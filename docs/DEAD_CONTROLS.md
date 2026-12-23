@@ -17,6 +17,7 @@ shows a message or changes nothing. LOST: the value is saved and nobody reads it
 | P5 Compatibility tab, Calculator, Media Player, Device Manager | 115-127 | | open |
 | P6 Setup's pages, `consent` | 128-137 | | open |
 | Printers, network places (items 2 and 4 of the milestone) | 21-23 | | open |
+| Event Viewer, the grayed node of Computer Management (item 6 of the milestone) | none: a missing snap-in, not a control | `claude/event-viewer` | written 2026-12-23, not built yet |
 
 ## Scope & Coverage
 

@@ -5,6 +5,8 @@
  * lists its children), a hosted snap-in (Device Manager, a child window of this one) or a snap-in that is not there (the
  * node is shown grayed, and its result pane says why).
  *
+ * The same window with only one snap-in is that snap-in's own console: eventvwr.msc shows Event Viewer as the root.
+ *
  * Copyright 2026 WineExplorer Desktop Environment Project
  *
  * This library is free software; you can redistribute it and/or
@@ -41,14 +43,14 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(compmgmt);
 
-enum kind { CONTAINER, HOSTED_DEVMGR, SERVICES, USERS, GROUPS, MISSING };
+enum kind { CONTAINER, HOSTED_DEVMGR, SERVICES, USERS, GROUPS, EVENTS, MISSING };
 
 /* the console tree, in the order of the string tables; parent is an index, -1 for the root */
 static const struct { int parent; enum kind kind; } nodes[] =
 {
     { -1, CONTAINER },       /*  0 Computer Management (Local) */
     {  0, CONTAINER },       /*  1 System Tools */
-    {  1, MISSING },         /*  2 Event Viewer */
+    {  1, EVENTS },          /*  2 Event Viewer */
     {  1, MISSING },         /*  3 Shared Folders */
     {  1, CONTAINER },       /*  4 Local Users and Groups */
     {  1, MISSING },         /*  5 Performance Logs and Alerts */
@@ -65,6 +67,10 @@ static const struct { int parent; enum kind kind; } nodes[] =
     {  4, GROUPS },          /* 16 Groups */
 };
 #define NODE_COUNT ARRAY_SIZE(nodes)
+#define EVENTS_NODE 2
+
+/* the entries below Event Viewer are the logs events.c knows: this plus their index is what the tree has for them */
+#define LOG_NODE 0x1000
 
 typedef HWND (WINAPI *CREATE_PANE)( HWND, int, int, int, int );
 typedef BOOL (WINAPI *PANE_COMMAND)( HWND, int );
@@ -73,12 +79,15 @@ HINSTANCE compmgmt_module;
 
 static struct
 {
-    HWND hwnd, tree, list, text, pane, svc, usr;
+    HWND hwnd, tree, list, text, pane, svc, usr, evt;
     HTREEITEM items[NODE_COUNT];
+    HTREEITEM logs[EVT_MAX_VIEWS];
+    int log_count;
+    int root;                   /* the node that is the root of the tree: 0, or the only snap-in of the console */
     int selected, split;
     BOOL dragging;
     HIMAGELIST images;
-    int image_computer, image_folder, image_missing;
+    int image_computer, image_folder, image_missing, image_log;
     HMODULE devmgr;
     CREATE_PANE create_pane;
     PANE_COMMAND pane_command;
@@ -92,6 +101,12 @@ const WCHAR *cm_string( UINT id )
 
     if (!LoadStringW( compmgmt_module, id, text, ARRAY_SIZE(buffer[0]) )) text[0] = 0;
     return text;
+}
+
+/* the console's name, for titles and questions */
+static const WCHAR *cm_title( void )
+{
+    return cm_string( cm.root == EVENTS_NODE ? IDS_EVT_TITLE : IDS_APPNAME );
 }
 
 static int stock_image( HIMAGELIST list, SHSTOCKICONID id, int fallback )
@@ -109,40 +124,86 @@ static int stock_image( HIMAGELIST list, SHSTOCKICONID id, int fallback )
 
 static void create_images( void )
 {
+    HICON log = evt_log_icon();
+
     cm.images = ImageList_Create( GetSystemMetrics( SM_CXSMICON ), GetSystemMetrics( SM_CYSMICON ),
                                   ILC_COLOR32 | ILC_MASK, 4, 4 );
     cm.image_computer = stock_image( cm.images, SIID_DESKTOPPC, 0 );
     cm.image_folder = stock_image( cm.images, SIID_FOLDER, 0 );
     cm.image_missing = stock_image( cm.images, SIID_FOLDER, 0 );
+    cm.image_log = log ? ImageList_AddIcon( cm.images, log ) : cm.image_folder;
+    if (log) DestroyIcon( log );
 }
 
 static int node_image( int node )
 {
     if (node == 0) return cm.image_computer;
+    if (nodes[node].kind == EVENTS) return cm.image_log;
     return nodes[node].kind == MISSING ? cm.image_missing : cm.image_folder;
+}
+
+static HTREEITEM insert_item( HTREEITEM parent, const WCHAR *text, int image, int node )
+{
+    TVINSERTSTRUCTW insert = {0};
+
+    insert.hParent = parent;
+    insert.hInsertAfter = TVI_LAST;
+    insert.item.mask = TVIF_TEXT | TVIF_IMAGE | TVIF_SELECTEDIMAGE | TVIF_PARAM;
+    insert.item.pszText = (WCHAR *)text;
+    insert.item.iImage = insert.item.iSelectedImage = image;
+    insert.item.lParam = node;
+    return (HTREEITEM)SendMessageW( cm.tree, TVM_INSERTITEMW, 0, (LPARAM)&insert );
 }
 
 static HTREEITEM add_node( int node )
 {
-    TVINSERTSTRUCTW insert = {0};
+    const WCHAR *name = cm_string( node && node == cm.root ? IDS_EVT_ROOT : IDS_NODE_BASE + node );
 
-    insert.hParent = nodes[node].parent < 0 ? TVI_ROOT : cm.items[nodes[node].parent];
-    insert.hInsertAfter = TVI_LAST;
-    insert.item.mask = TVIF_TEXT | TVIF_IMAGE | TVIF_SELECTEDIMAGE | TVIF_PARAM;
-    insert.item.pszText = (WCHAR *)cm_string( IDS_NODE_BASE + node );
-    insert.item.iImage = insert.item.iSelectedImage = node_image( node );
-    insert.item.lParam = node;
-    return (HTREEITEM)SendMessageW( cm.tree, TVM_INSERTITEMW, 0, (LPARAM)&insert );
+    return insert_item( node == cm.root ? TVI_ROOT : cm.items[nodes[node].parent], name, node_image( node ), node );
+}
+
+void cm_add_log( int index )
+{
+    if (!cm.items[EVENTS_NODE] || index != cm.log_count || index >= EVT_MAX_VIEWS) return;
+    cm.logs[cm.log_count++] = insert_item( cm.items[EVENTS_NODE], evt_view_name( index ), cm.image_log, LOG_NODE + index );
+}
+
+void cm_select_log( int index )
+{
+    if (index >= cm.log_count) return;
+    SendMessageW( cm.tree, TVM_SELECTITEM, TVGN_CARET, (LPARAM)(index < 0 ? cm.items[EVENTS_NODE] : cm.logs[index]) );
+}
+
+/* the entry must not be the selected one */
+void cm_remove_log( int index )
+{
+    TVITEMW item = {0};
+    int i;
+
+    if (index < 0 || index >= cm.log_count) return;
+    SendMessageW( cm.tree, TVM_DELETEITEM, 0, (LPARAM)cm.logs[index] );
+    cm.log_count--;
+    for (i = index; i < cm.log_count; i++)
+    {
+        cm.logs[i] = cm.logs[i + 1];
+        item.mask = TVIF_PARAM;
+        item.hItem = cm.logs[i];
+        item.lParam = LOG_NODE + i;
+        SendMessageW( cm.tree, TVM_SETITEMW, 0, (LPARAM)&item );
+    }
 }
 
 static void fill_tree( void )
 {
     unsigned int i;
 
-    for (i = 0; i < NODE_COUNT; i++) cm.items[i] = add_node( i );
-    SendMessageW( cm.tree, TVM_EXPAND, TVE_EXPAND, (LPARAM)cm.items[0] );
-    for (i = 1; i < NODE_COUNT; i++)
-        if (nodes[i].kind == CONTAINER) SendMessageW( cm.tree, TVM_EXPAND, TVE_EXPAND, (LPARAM)cm.items[i] );
+    /* a node comes after its parent in the table; with another root than the first only what is below that root */
+    for (i = 0; i < NODE_COUNT; i++)
+        if (i == (unsigned int)cm.root || (nodes[i].parent >= 0 && cm.items[nodes[i].parent])) cm.items[i] = add_node( i );
+    for (i = 0; i < (unsigned int)evt_view_count(); i++) cm_add_log( i );
+    SendMessageW( cm.tree, TVM_EXPAND, TVE_EXPAND, (LPARAM)cm.items[cm.root] );
+    for (i = 0; i < NODE_COUNT; i++)
+        if (cm.items[i] && nodes[i].kind == CONTAINER) SendMessageW( cm.tree, TVM_EXPAND, TVE_EXPAND, (LPARAM)cm.items[i] );
 }
 
 /* the Services commands at the top of the Action menu while the Services node is shown, as the selected service allows */
@@ -196,6 +257,26 @@ static void update_users_menu( HMENU action )
     EnableMenuItem( action, IDM_PROPERTIES, MF_BYCOMMAND | ((flags & USR_SELECTED) ? MF_ENABLED : MF_GRAYED) );
 }
 
+static BOOL events_shown( void )
+{
+    return cm.selected >= 0 && nodes[cm.selected].kind == EVENTS;
+}
+
+/* the commands of the shown snap-in at the top of the Action menu; the others' go */
+static void update_action( HMENU action )
+{
+    int i;
+
+    update_action_menu( action );
+    update_users_menu( action );
+    evt_update_action( action, events_shown() );
+    /* each of them takes only a separator away that is the first entry: the one of the snap-in that was shown before stays
+     * when the commands of the new one came above it */
+    for (i = GetMenuItemCount( action ) - 1; i > 0; i--)
+        if (GetMenuState( action, i, MF_BYPOSITION ) & GetMenuState( action, i - 1, MF_BYPOSITION ) & MF_SEPARATOR)
+            DeleteMenu( action, i, MF_BYPOSITION );
+}
+
 /* the menus of a snap-in come with it: Device Manager's views and its scan, the list views otherwise */
 static void update_menus( void )
 {
@@ -213,6 +294,7 @@ static void update_menus( void )
         AppendMenuW( view, MF_SEPARATOR, 0, NULL );
         AppendMenuW( view, MF_STRING, IDM_DM_SHOW_HIDDEN, L"Show &hidden devices" );
     }
+    else if (events_shown()) evt_fill_view_menu( view );
     else
     {
         UINT flags = container ? MF_STRING : MF_STRING | MF_GRAYED;
@@ -223,8 +305,7 @@ static void update_menus( void )
         AppendMenuW( view, flags, IDM_VIEW_DETAIL, L"&Detail" );
     }
     EnableMenuItem( action, IDM_PROPERTIES, MF_BYCOMMAND | MF_GRAYED );
-    update_action_menu( action );
-    update_users_menu( action );
+    update_action( action );
     EnableMenuItem( action, IDM_REFRESH, MF_BYCOMMAND | MF_ENABLED );
     DrawMenuBar( cm.hwnd );
 }
@@ -232,18 +313,19 @@ static void update_menus( void )
 /* a change was refused for want of rights: the console opens again as an administrator (the consent prompt) */
 BOOL cm_offer_elevation( HWND owner )
 {
-    WCHAR program[MAX_PATH], console[MAX_PATH + 24];
+    WCHAR program[MAX_PATH], console[MAX_PATH + 24], text[400];
     UINT n;
 
-    if (MessageBoxW( owner, cm_string( IDS_ASK_ELEVATE ), cm_string( IDS_ELEVATE_TITLE ), MB_YESNO | MB_ICONQUESTION ) != IDYES)
-        return FALSE;
+    swprintf( text, ARRAY_SIZE(text), cm_string( IDS_ASK_ELEVATE ), cm_title() );
+    if (MessageBoxW( owner, text, cm_string( IDS_ELEVATE_TITLE ), MB_YESNO | MB_ICONQUESTION ) != IDYES) return FALSE;
     /* the programs of the system folder, not whatever the current directory has under those names */
     n = GetSystemDirectoryW( program, ARRAY_SIZE(program) - 12 );
-    if (!n) return FALSE;
-    swprintf( console, ARRAY_SIZE(console), L"\"%ls\\compmgmt.msc\"", program );
+    if (!n || n >= ARRAY_SIZE(program) - 12) return FALSE;
+    swprintf( console, ARRAY_SIZE(console), L"\"%ls\\%ls.msc\"", program, cm.root == EVENTS_NODE ? L"eventvwr" : L"compmgmt" );
     wcscat( program, L"\\mmc.exe" );
     if ((INT_PTR)ShellExecuteW( owner, L"runas", program, console, NULL, SW_SHOWNORMAL ) <= 32) return FALSE;
-    if (IsWindow( cm.hwnd )) DestroyWindow( cm.hwnd );
+    /* not at once: the caller may be a page of a property sheet, which goes on using its data after the notification */
+    PostMessageW( cm.hwnd, WM_CLOSE, 0, 0 );
     return TRUE;
 }
 
@@ -285,6 +367,7 @@ static void layout( void )
     MoveWindow( cm.text, split + 4, 0, client.right - split - 4, client.bottom, TRUE );
     MoveWindow( cm.svc, split + 4, 0, client.right - split - 4, client.bottom, TRUE );
     MoveWindow( cm.usr, split + 4, 0, client.right - split - 4, client.bottom, TRUE );
+    MoveWindow( cm.evt, split + 4, 0, client.right - split - 4, client.bottom, TRUE );
     if (cm.pane) MoveWindow( cm.pane, split + 4, 0, client.right - split - 4, client.bottom, TRUE );
 }
 
@@ -313,15 +396,23 @@ static BOOL open_pane( void )
 
 static void select_node( int node )
 {
+    int log = node >= LOG_NODE ? node - LOG_NODE : -1;
     WCHAR message[900];
+
+    if (log >= 0) node = EVENTS_NODE;
+    if (node < 0 || node >= (int)NODE_COUNT) return;
     cm.selected = node;
     close_pane();
     ShowWindow( cm.list, SW_HIDE );
     ShowWindow( cm.text, SW_HIDE );
     ShowWindow( cm.svc, SW_HIDE );
     ShowWindow( cm.usr, SW_HIDE );
+    if (nodes[node].kind != EVENTS) evt_hide();
     switch (nodes[node].kind)
     {
+    case EVENTS:
+        evt_show( log );
+        break;
     case USERS:
     case GROUPS:
     {
@@ -361,7 +452,8 @@ static void select_node( int node )
 static void refresh( void )
 {
     if (cm.selected < 0) return;
-    if (nodes[cm.selected].kind == SERVICES) svc_refresh( cm.svc );
+    if (events_shown()) evt_refresh();
+    else if (nodes[cm.selected].kind == SERVICES) svc_refresh( cm.svc );
     else if (nodes[cm.selected].kind == USERS || nodes[cm.selected].kind == GROUPS) select_node( cm.selected );
     else if (cm.pane && cm.pane_command) cm.pane_command( cm.pane, 1 );
     else if (nodes[cm.selected].kind == CONTAINER) list_children( cm.selected );
@@ -414,13 +506,14 @@ static LRESULT CALLBACK window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
         create_list_columns();
         cm.svc = svc_create_view( hwnd );
         cm.usr = usr_create_view( hwnd );
+        cm.evt = evt_create_view( hwnd );
         cm.text = CreateWindowExW( WS_EX_CLIENTEDGE, L"STATIC", NULL, WS_CHILD | SS_LEFT, 0, 0, 0, 0, hwnd, NULL,
                                    compmgmt_module, NULL );
         SendMessageW( cm.text, WM_SETFONT, (WPARAM)GetStockObject( DEFAULT_GUI_FONT ), 0 );
         fill_tree();
         CheckMenuRadioItem( GetSubMenu( GetMenu( hwnd ), 1 ), IDM_VIEW_LARGE, IDM_VIEW_DETAIL, IDM_VIEW_DETAIL,
                             MF_BYCOMMAND );
-        SendMessageW( cm.tree, TVM_SELECTITEM, TVGN_CARET, (LPARAM)cm.items[0] );
+        SendMessageW( cm.tree, TVM_SELECTITEM, TVGN_CARET, (LPARAM)cm.items[cm.root] );
         return 0;
 
     case WM_SIZE:
@@ -487,6 +580,22 @@ static LRESULT CALLBACK window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
                 NMTREEVIEWW *nm = (NMTREEVIEWW *)lparam;
                 select_node( (int)nm->itemNew.lParam );
             }
+            else if (hdr->code == TVN_KEYDOWN && ((NMTVKEYDOWN *)lparam)->wVKey == VK_F5) refresh();
+            else if (hdr->code == TVN_KEYDOWN && ((NMTVKEYDOWN *)lparam)->wVKey == VK_TAB && events_shown()) SetFocus( cm.evt );
+            else if (hdr->code == NM_RCLICK)
+            {
+                TVHITTESTINFO hit = {{0}};
+                POINT pt;
+
+                /* the menu is of the entry under the pointer, which is selected first, as on Windows */
+                GetCursorPos( &pt );
+                hit.pt = pt;
+                ScreenToClient( cm.tree, &hit.pt );
+                if (!SendMessageW( cm.tree, TVM_HITTEST, 0, (LPARAM)&hit ) || !(hit.flags & TVHT_ONITEM)) break;
+                SendMessageW( cm.tree, TVM_SELECTITEM, TVGN_CARET, (LPARAM)hit.hItem );
+                if (events_shown()) evt_tree_menu( hwnd, pt.x, pt.y );
+                return 1;
+            }
             else if (hdr->code == NM_CUSTOMDRAW)
             {
                 NMTVCUSTOMDRAW *draw = (NMTVCUSTOMDRAW *)lparam;
@@ -550,7 +659,8 @@ static LRESULT CALLBACK window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
             svc_command( cm.svc, hwnd, LOWORD(wparam) );
             break;
         case IDM_PROPERTIES:
-            if (cm.selected >= 0 && nodes[cm.selected].kind == SERVICES) svc_command( cm.svc, hwnd, IDM_SVC_PROPERTIES );
+            if (events_shown()) evt_command( hwnd, IDM_PROPERTIES );
+            else if (cm.selected >= 0 && nodes[cm.selected].kind == SERVICES) svc_command( cm.svc, hwnd, IDM_SVC_PROPERTIES );
             else if (cm.selected >= 0 && (nodes[cm.selected].kind == USERS || nodes[cm.selected].kind == GROUPS))
                 SendMessageW( hwnd, WM_COMMAND, IDM_USR_PROPERTIES, 0 );
             break;
@@ -558,6 +668,11 @@ static LRESULT CALLBACK window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
             if (cm.selected >= 0 && (nodes[cm.selected].kind == USERS || nodes[cm.selected].kind == GROUPS) &&
                 IsWindow( hwnd ) && usr_command( cm.usr, hwnd, LOWORD(wparam) ) && IsWindow( hwnd ))
                 select_node( cm.selected );
+            break;
+        case IDM_EVT_OPEN: case IDM_EVT_SAVEAS: case IDM_EVT_NEWVIEW: case IDM_EVT_CLEAR: case IDM_EVT_DELETE:
+        case IDM_EVT_COLUMNS: case IDM_EVT_ALL: case IDM_EVT_FILTER: case IDM_EVT_NEWEST: case IDM_EVT_OLDEST:
+        case IDM_EVT_FIND: case IDM_EVT_EVENT: case IDM_EVT_LOG: case IDM_EXPORT:
+            if (events_shown()) evt_command( hwnd, LOWORD(wparam) );
             break;
         case IDM_EXIT: DestroyWindow( hwnd ); break;
         case IDM_VIEW_LARGE: case IDM_VIEW_SMALL: case IDM_VIEW_LIST: case IDM_VIEW_DETAIL:
@@ -580,16 +695,18 @@ static LRESULT CALLBACK window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
             }
             break;
         case IDM_ABOUT:
-            ShellAboutW( hwnd, cm_string( IDS_APPNAME ), NULL, NULL );
+            ShellAboutW( hwnd, cm_title(), NULL, NULL );
             break;
         }
         return 0;
 
     case WM_INITMENUPOPUP:
         if (!HIWORD(lparam) && (HMENU)wparam == GetSubMenu( GetMenu( hwnd ), 0 ))
+            update_action( (HMENU)wparam );
+        else if (!HIWORD(lparam) && events_shown() && (HMENU)wparam == GetSubMenu( GetMenu( hwnd ), 1 ))
         {
-            update_action_menu( (HMENU)wparam );
-            update_users_menu( (HMENU)wparam );
+            while (GetMenuItemCount( (HMENU)wparam ) > 0) DeleteMenu( (HMENU)wparam, 0, MF_BYPOSITION );
+            evt_fill_view_menu( (HMENU)wparam );
         }
         break;
 
@@ -609,17 +726,15 @@ static LRESULT CALLBACK window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
     return DefWindowProcW( hwnd, msg, wparam, lparam );
 }
 
-/***********************************************************************
- *              CompMgmt_ExecuteW (COMPMGMT.@)
- */
-BOOL WINAPI CompMgmt_ExecuteW( HWND parent, HINSTANCE instance, const WCHAR *machine, int show )
+/* the console with one node as its root */
+static BOOL run_console( HWND parent, const WCHAR *machine, int show, int root )
 {
     INITCOMMONCONTROLSEX icex = { sizeof(icex), ICC_TREEVIEW_CLASSES | ICC_LISTVIEW_CLASSES | ICC_BAR_CLASSES };
     WNDCLASSEXW wc = { sizeof(wc) };
     HWND hwnd;
     MSG msg;
 
-    TRACE( "%p %p %s %d\n", parent, instance, debugstr_w(machine), show );
+    TRACE( "%p %s %d %d\n", parent, debugstr_w(machine), show, root );
     if (machine && machine[0])
     {
         FIXME( "remote computers are not supported\n" );
@@ -636,18 +751,38 @@ BOOL WINAPI CompMgmt_ExecuteW( HWND parent, HINSTANCE instance, const WCHAR *mac
     RegisterClassExW( &wc );
 
     memset( &cm, 0, sizeof(cm) );
-    hwnd = CreateWindowExW( 0, wc.lpszClassName, cm_string( IDS_APPNAME ), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
-                            CW_USEDEFAULT, 800, 560, parent, NULL, compmgmt_module, NULL );
+    cm.root = root;
+    hwnd = CreateWindowExW( 0, wc.lpszClassName, cm_title(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 800, 560,
+                            parent, NULL, compmgmt_module, NULL );
     if (!hwnd) return FALSE;
+    if (root == EVENTS_NODE)
+        ModifyMenuW( GetMenu( hwnd ), IDM_ABOUT, MF_BYCOMMAND | MF_STRING, IDM_ABOUT, cm_string( IDS_EVT_ABOUT ) );
     ShowWindow( hwnd, show ? show : SW_SHOWNORMAL );
     UpdateWindow( hwnd );
     while (GetMessageW( &msg, NULL, 0, 0 ) > 0)
     {
+        if (evt_dialog_message( &msg )) continue;
         TranslateMessage( &msg );
         DispatchMessageW( &msg );
     }
     if (cm.devmgr) FreeLibrary( cm.devmgr );
     return TRUE;
+}
+
+/***********************************************************************
+ *              CompMgmt_ExecuteW (COMPMGMT.@)
+ */
+BOOL WINAPI CompMgmt_ExecuteW( HWND parent, HINSTANCE instance, const WCHAR *machine, int show )
+{
+    return run_console( parent, machine, show, 0 );
+}
+
+/***********************************************************************
+ *              EventVwr_ExecuteW (COMPMGMT.@)
+ */
+BOOL WINAPI EventVwr_ExecuteW( HWND parent, HINSTANCE instance, const WCHAR *machine, int show )
+{
+    return run_console( parent, machine, show, EVENTS_NODE );
 }
 
 /***********************************************************************

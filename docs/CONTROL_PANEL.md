@@ -19,7 +19,7 @@ window, `::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\::{21EC2020-3AEA-1069-A2DD-080
 | Accessibility Options (`access.cpl`) | missing | port ReactOS `access`; what Wine does not implement (StickyKeys, FilterKeys, ToggleKeys, MouseKeys, SoundSentry, SerialKeys) grayed |
 | Add Hardware (`hdwwiz.cpl`) | - | left out: Linux finds hardware itself |
 | Add or Remove Programs (`appwiz.cpl`) | Wine's ("Add/Remove Programs") | XP name; XP look later (left band: Change or Remove / Add New / Windows Components / Program Access and Defaults) |
-| Administrative Tools | missing | folder of the tools that exist (Data Sources (ODBC)); later |
+| Administrative Tools | missing here; a folder of the Start menu's Programs (Event Viewer, Wine Configuration) | folder of the tools that exist (Data Sources (ODBC)); later |
 | Automatic Updates (`wuaucpl.cpl`) | - | left out: the distribution updates the system |
 | Date and Time (`timedate.cpl`) | ours | done |
 | Display (`desk.cpl`) | ours | done |

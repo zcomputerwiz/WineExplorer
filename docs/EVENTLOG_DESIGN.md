@@ -287,3 +287,35 @@ questions are recorded here when they come.
 - **Tests:** `scripts/eventlog-probe.c` (64 and 32 bit) speaks the protocol directly, so it can also send what a
   client never would; `scripts/eventlog-corrupt.py` damages a stopped log for the load rule; section `s0_eventlog` of
   the normal suite has one check per item of L1's test list, and `own_prefix` checks the plain prefix's own log.
+
+## L3 as built (branch claude/event-viewer, 2026-12-23)
+
+Event Viewer, written before L2: `advapi32`'s classic API is still the stubs of "What exists", so the viewer speaks the
+pipe protocol itself. Only `src/dlls/compmgmt/eventlog.c` knows that; when L2 is there, it can go over to
+`OpenEventLogW`, `ReadEventLogW`, `NotifyChangeEventLog` and the others.
+
+- **Where:** `src/dlls/compmgmt`: `eventlog.c` (the service, the reading thread, saved files), `eventtext.c` (a record as
+  text), `events.c` and `events.rc` (the pane, the dialogs, the menus). The console window of Computer Management shows it
+  as the node Event Viewer; `EventVwr_ExecuteW` opens the same window with that node as the root, for `eventvwr.msc`
+  (`mmc.exe`). `eventvwr.exe` opens the console, and the Start menu's Administrative Tools has it.
+- **The logs** are Application, Security and System, then the other keys below `HKLM\...\EventLog`, so the journal's
+  `Linux` log is a node of its own under that name.
+- **Reading:** a thread asks for `INFO`, then for the records with `STREAM` from the first one it has not seen, and then
+  waits in a `NOTIFY` on a second connection; the window gets the replies as they are and keeps them, and the virtual list
+  shows them. `STREAM` rather than `READ` because the service finds a record by walking its list, which makes a backward
+  read of a large log slow. What the log drops is dropped here too (`oldest`), and another file (`created`, `next`) is
+  read from the start. A service that is stopped is asked again every 3 seconds.
+- **Rights are the service's:** a refusal is shown in place of the list with its reason and a button that opens the console
+  again as an administrator (the consent prompt). The program switches on `SeSecurityPrivilege` if its user holds it, as
+  the Security log asks for. Changing a log's settings writes its registry key, and is offered elevation when refused.
+- **Files:** `.evt` is written in the service's format, as "Backups are made by the client" says. Opening takes that format
+  and also Windows' own `.evt`, whose layout Microsoft documents ("Event Log File Format"); nothing in a file is believed
+  before it was checked. `.txt` and `.csv` have Windows' columns in Windows' order, in UTF-8 with a byte order mark.
+- **Clear with saving** uses `CLEAR` with the last record of the file (N6), after the file was flushed to the disk.
+- **Not there:** another computer (gray); parameter strings of messages (`%%n` with a `ParameterMessageFile`, which
+  Windows' auditing uses); the chosen columns, added views and filters are forgotten when the console closes.
+- **Needed in Wine** (`loader/wine.inf.in`, `[MscFiles]`): `eventvwr.msc,"@%11%\mmc.exe,-5"`. Without it `eventvwr.exe` finds
+  no console. Useful there too: an `EventMessageFile` for the source `WexMsiServer`, whose events are now shown with "The
+  description ... cannot be found".
+- **Test:** `scripts/eventvwr-check.sh` with `scripts/eventvwr-drive.c`: the window driven from another process, against the
+  EventLog service of a plain prefix.

@@ -45,3 +45,5 @@ IDI_MMC ICON mmc.ico
 3 WINE_DATA_FILE secpol.msc
 /* @makedep: compmgmt.msc */
 4 WINE_DATA_FILE compmgmt.msc
+/* @makedep: eventvwr.msc */
+5 WINE_DATA_FILE eventvwr.msc
