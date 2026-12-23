@@ -42,7 +42,7 @@ static const TBBUTTON Buttons[] =
 {   /* iBitmap,        idCommand,    fsState,         fsStyle,     bReserved[2], dwData, iString */
     {TBICON_PLAY,      IDC_PLAY,     TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0},
     {TBICON_STOP,      IDC_STOP,     TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0},
-    {TBICON_EJECT,     IDC_EJECT,    TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0},
+    {TBICON_EJECT,     IDC_EJECT,    0,               BTNS_BUTTON, {0}, 0, 0},
     {15,               0,            TBSTATE_ENABLED, BTNS_SEP,    {0}, 0, 0},
     {TBICON_BACKWARD,  IDC_BACKWARD, TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0},
     {TBICON_SEEKBACK,  IDC_SEEKBACK, TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0},
@@ -57,8 +57,19 @@ void EnableMenuItems(HWND hwnd)
     MCI_GENERIC_PARMS mciGeneric;
     MCI_DGV_RECT_PARMS mciVideoRect;
     MCI_DGV_WINDOW_PARMSW mciVideoWindow;
+    MCI_GETDEVCAPS_PARMS mciDevCaps;
+    BOOL canEject = FALSE;
 
     EnableMenuItem(hMainMenu, IDM_CLOSE_FILE, MF_BYCOMMAND | MF_ENABLED);
+
+    mciDevCaps.dwItem = MCI_GETDEVCAPS_CAN_EJECT;
+    mciDevCaps.dwReturn = 0;
+    if (mciSendCommand(wDeviceId, MCI_GETDEVCAPS, MCI_WAIT | MCI_GETDEVCAPS_ITEM, (DWORD_PTR)&mciDevCaps) == 0)
+    {
+        canEject = (BOOL)mciDevCaps.dwReturn;
+    }
+    if (hToolBar)
+        SendMessage(hToolBar, TB_ENABLEBUTTON, IDC_EJECT, MAKELONG(canEject, 0));
 
     mciError = mciSendCommand(wDeviceId, MCI_CONFIGURE, MCI_TEST, (DWORD_PTR)&mciGeneric);
     if (mciError == 0)
@@ -84,6 +95,8 @@ void DisableMenuItems(void)
     EnableMenuItem(hMainMenu, IDM_CLOSE_FILE, MF_BYCOMMAND | MF_GRAYED);
     EnableMenuItem(hMainMenu, IDM_DEVPROPS, MF_BYCOMMAND | MF_GRAYED);
     EnableMenuItem(hMainMenu, IDM_SWITCHVIEW, MF_BYCOMMAND | MF_GRAYED);
+    if (hToolBar)
+        SendMessage(hToolBar, TB_ENABLEBUTTON, IDC_EJECT, MAKELONG(FALSE, 0));
 }
 
 void ResizeClientArea(HWND hwnd, int nWidth, int nHeight)
@@ -727,6 +740,154 @@ SeekBackPlayback(HWND hwnd)
     else
     {
         SeekPlayback(hwnd, dwNewPos);
+    }
+}
+
+static VOID
+SkipToPosition(HWND hwnd, DWORD dwSeekFlags, DWORD dwTo)
+{
+    MCIERROR mciError;
+    MCI_SEEK_PARMS mciSeek;
+    MCI_PLAY_PARMS mciPlay;
+    MCI_STATUS_PARMS mciStatus;
+    BOOL bPlaying;
+
+    if (wDeviceId == 0) return;
+
+    bPlaying = (GetDeviceMode(hwnd) == MCI_MODE_PLAY);
+    mciSeek.dwCallback = (DWORD_PTR)hwnd;
+    mciSeek.dwTo = (DWORD_PTR)dwTo;
+    mciError = mciSendCommand(wDeviceId, MCI_SEEK, MCI_WAIT | dwSeekFlags, (DWORD_PTR)&mciSeek);
+    if (mciError != 0)
+    {
+        ShowMCIError(hwnd, mciError);
+        return;
+    }
+
+    if (bPlaying && !(dwSeekFlags & MCI_SEEK_TO_END))
+    {
+        mciPlay.dwCallback = (DWORD_PTR)hwnd;
+        mciError = mciSendCommand(wDeviceId, MCI_PLAY, MCI_NOTIFY, (DWORD_PTR)&mciPlay);
+        if (mciError != 0)
+        {
+            ShowMCIError(hwnd, mciError);
+        }
+    }
+    else if (dwSeekFlags & MCI_SEEK_TO_END)
+    {
+        KillTimer(hwnd, IDT_PLAYTIMER);
+        SendMessage(hToolBar, TB_SETCMDID, 0, IDC_PLAY);
+        SendMessage(hToolBar, TB_CHANGEBITMAP, IDC_PLAY, IDB_PLAYICON - IDB_PLAYICON);
+    }
+
+    mciStatus.dwItem = MCI_STATUS_POSITION;
+    mciStatus.dwReturn = 0;
+    if (mciSendCommand(wDeviceId, MCI_STATUS, MCI_STATUS_ITEM, (DWORD_PTR)&mciStatus) == 0)
+    {
+        SendMessage(hTrackBar, TBM_SETPOS, (WPARAM)TRUE, (LPARAM)mciStatus.dwReturn);
+    }
+    UpdateTimeDisplay(hTimeDisplay);
+    UpdateWindowCaption(hwnd);
+}
+
+static VOID
+SkipBackward(HWND hwnd)
+{
+    MCI_STATUS_PARMS mciStatus;
+    DWORD dwTimeFormat;
+    DWORD dwPos;
+    DWORD dwTrack;
+
+    if (wDeviceId == 0) return;
+
+    mciStatus.dwItem = MCI_STATUS_TIME_FORMAT;
+    mciStatus.dwReturn = 0;
+    if (mciSendCommand(wDeviceId, MCI_STATUS, MCI_STATUS_ITEM, (DWORD_PTR)&mciStatus) == 0)
+    {
+        dwTimeFormat = mciStatus.dwReturn;
+        if (dwTimeFormat == MCI_FORMAT_TMSF)
+        {
+            mciStatus.dwItem = MCI_STATUS_POSITION;
+            mciStatus.dwReturn = 0;
+            if (mciSendCommand(wDeviceId, MCI_STATUS, MCI_STATUS_ITEM, (DWORD_PTR)&mciStatus) == 0)
+            {
+                dwPos = mciStatus.dwReturn;
+                dwTrack = MCI_TMSF_TRACK(dwPos);
+                /* Match XP: within the first two seconds, jump to the previous CD track. */
+                if (dwTrack > 1 && MCI_TMSF_MINUTE(dwPos) == 0 && MCI_TMSF_SECOND(dwPos) < 2)
+                    dwTrack--;
+                SkipToPosition(hwnd, MCI_TO, MCI_MAKE_TMSF(dwTrack, 0, 0, 0));
+                return;
+            }
+        }
+    }
+
+    SkipToPosition(hwnd, MCI_SEEK_TO_START, 0);
+}
+
+static VOID
+SkipForward(HWND hwnd)
+{
+    MCI_STATUS_PARMS mciStatus;
+    DWORD dwTimeFormat;
+    DWORD dwTrack;
+    DWORD dwNumTracks;
+
+    if (wDeviceId == 0) return;
+
+    mciStatus.dwItem = MCI_STATUS_TIME_FORMAT;
+    mciStatus.dwReturn = 0;
+    if (mciSendCommand(wDeviceId, MCI_STATUS, MCI_STATUS_ITEM, (DWORD_PTR)&mciStatus) == 0)
+    {
+        dwTimeFormat = mciStatus.dwReturn;
+        if (dwTimeFormat == MCI_FORMAT_TMSF)
+        {
+            mciStatus.dwItem = MCI_STATUS_POSITION;
+            mciStatus.dwReturn = 0;
+            if (mciSendCommand(wDeviceId, MCI_STATUS, MCI_STATUS_ITEM, (DWORD_PTR)&mciStatus) == 0)
+            {
+                dwTrack = MCI_TMSF_TRACK(mciStatus.dwReturn);
+                mciStatus.dwItem = MCI_STATUS_NUMBER_OF_TRACKS;
+                mciStatus.dwReturn = 0;
+                if (mciSendCommand(wDeviceId, MCI_STATUS, MCI_STATUS_ITEM, (DWORD_PTR)&mciStatus) == 0)
+                {
+                    dwNumTracks = mciStatus.dwReturn;
+                    if (dwTrack < dwNumTracks)
+                    {
+                        SkipToPosition(hwnd, MCI_TO, MCI_MAKE_TMSF(dwTrack + 1, 0, 0, 0));
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    SkipToPosition(hwnd, MCI_SEEK_TO_END, 0);
+}
+
+static VOID
+EjectMedia(HWND hwnd)
+{
+    MCIERROR mciError;
+    MCI_GETDEVCAPS_PARMS mciDevCaps;
+    MCI_SET_PARMS mciSet;
+
+    if (wDeviceId == 0) return;
+
+    mciDevCaps.dwItem = MCI_GETDEVCAPS_CAN_EJECT;
+    mciDevCaps.dwReturn = 0;
+    if (mciSendCommand(wDeviceId, MCI_GETDEVCAPS, MCI_WAIT | MCI_GETDEVCAPS_ITEM, (DWORD_PTR)&mciDevCaps) != 0 ||
+        !mciDevCaps.dwReturn)
+    {
+        return;
+    }
+
+    StopPlayback(hwnd);
+    mciSet.dwCallback = (DWORD_PTR)hwnd;
+    mciError = mciSendCommand(wDeviceId, MCI_SET, MCI_WAIT | MCI_SET_DOOR_OPEN, (DWORD_PTR)&mciSet);
+    if (mciError != 0)
+    {
+        ShowMCIError(hwnd, mciError);
     }
 }
 
@@ -1386,9 +1547,11 @@ MainWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam)
                     break;
 
                 case IDC_EJECT:
+                    EjectMedia(hwnd);
                     break;
 
                 case IDC_BACKWARD:
+                    SkipBackward(hwnd);
                     break;
 
                 case IDC_SEEKBACK:
@@ -1400,6 +1563,7 @@ MainWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam)
                     break;
 
                 case IDC_FORWARD:
+                    SkipForward(hwnd);
                     break;
 
                 case IDM_OPEN_FILE:

@@ -109,6 +109,48 @@ wex_setup_publish() {
     chown root:root -- "$temp" && chmod 0644 -- "$temp" && mv -T -- "$temp" "$etc/$name"
 }
 
+# Build a UTF-16LE Windows Registry Editor Version 5.00 file for HKLM\Software\Microsoft\Windows NT\CurrentVersion
+# RegisteredOwner and RegisteredOrganization from the published owner file. Using a Python writer and UTF-16LE .reg
+# quoting keeps quotes, backslashes, percent signs and Cyrillic/UTF-8 names literal and blocks line/command injection.
+wex_setup_owner_reg() {
+    local owner_file=$1 out_reg=$2
+    [ -f "$owner_file" ] && [ ! -L "$owner_file" ] || return 1
+    python3 -I - "$owner_file" "$out_reg" <<'OWNERREG'
+import sys
+
+owner_file, out_reg = sys.argv[1:3]
+values = {}
+with open(owner_file, 'r', encoding='utf-8', errors='replace') as fh:
+    for line in fh:
+        line = line.rstrip('\r\n')
+        if '=' not in line:
+            continue
+        key, val = line.split('=', 1)
+        if key in ('RegisteredOwner', 'RegisteredOrganization'):
+            values[key] = val.replace('\x00', '')
+
+if not values:
+    sys.exit(1)
+
+def reg_quote(s):
+    return '"' + s.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+lines = [
+    'Windows Registry Editor Version 5.00',
+    '',
+    r'[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows NT\CurrentVersion]',
+]
+for key in ('RegisteredOwner', 'RegisteredOrganization'):
+    if key in values:
+        lines.append('%s=%s' % (reg_quote(key), reg_quote(values[key])))
+lines.append('')
+
+data = '\r\n'.join(lines).encode('utf-16-le')
+with open(out_reg, 'wb') as out:
+    out.write(b'\xff\xfe' + data)
+OWNERREG
+}
+
 # Arguments: diagnostic label, desktop name, done file, resolution, executable and its arguments.
 wex_setup_run() {
     local label=$1 desktop=$2 done_file=$3 resolution=$4

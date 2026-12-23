@@ -1196,7 +1196,11 @@ static void handle_context_menu(HWND hWnd, WPARAM wp, LPARAM lp)
     BOOL idm;
 
     LoadString(calc.hInstance, IDS_QUICKHELP, text, SIZEOF(text));
+#ifdef DISABLE_HTMLHELP_SUPPORT
+    AppendMenu(hMenu, MF_STRING | MF_GRAYED, IDM_HELP_HELP, text);
+#else
     AppendMenu(hMenu, MF_STRING | MF_ENABLED, IDM_HELP_HELP, text);
+#endif
     idm = TrackPopupMenu( hMenu,
                           TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
                           LOWORD(lp),
@@ -1948,7 +1952,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
     load_config();
     start_rpn_engine();
 
+#ifndef DISABLE_HTMLHELP_SUPPORT
     HtmlHelp_Start(hInstance);
+#endif
 
     Theme_Start(hInstance);
 
@@ -1999,7 +2005,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
     stop_rpn_engine();
 
     Theme_Stop();
+#ifndef DISABLE_HTMLHELP_SUPPORT
     HtmlHelp_Stop();
+#endif
 
     return 0;
 }

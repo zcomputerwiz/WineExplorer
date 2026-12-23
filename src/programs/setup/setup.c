@@ -40,8 +40,8 @@
 #include "resource.h"
 
 typedef struct {
-    char owner[128];
-    char org[128];
+    char owner[256];
+    char org[256];
     char comp_name[64];
     char admin_pass[128];
     char timezone[128];
@@ -221,9 +221,16 @@ static void SaveSettings(void)
     fo = fopen("Z:\\etc\\wineexplorer\\setup\\owner", "w");
     if (!fo) fo = fopen("/etc/wineexplorer/setup/owner", "w");
     if (fo) {
-        fprintf(fo, "RegisteredOwner=%s\nRegisteredOrganization=%s\n",
-                g_ctx.owner[0] ? g_ctx.owner : "Wine User",
-                g_ctx.org[0] ? g_ctx.org : "Home");
+        char owner_line[256], org_line[256];
+        size_t j;
+        snprintf(owner_line, sizeof(owner_line), "%s", g_ctx.owner[0] ? g_ctx.owner : "Wine User");
+        snprintf(org_line, sizeof(org_line), "%s", g_ctx.org[0] ? g_ctx.org : "Home");
+        /* Keep owner file strictly one key=value pair per line. */
+        for (j = 0; owner_line[j]; ++j)
+            if (owner_line[j] == '\r' || owner_line[j] == '\n') owner_line[j] = ' ';
+        for (j = 0; org_line[j]; ++j)
+            if (org_line[j] == '\r' || org_line[j] == '\n') org_line[j] = ' ';
+        fprintf(fo, "RegisteredOwner=%s\nRegisteredOrganization=%s\n", owner_line, org_line);
         fclose(fo);
     }
 
@@ -387,14 +394,6 @@ static INT_PTR CALLBACK RegionalPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
     switch (uMsg) {
         case WM_INITDIALOG:
             return TRUE;
-        case WM_COMMAND:
-            if (LOWORD(wParam) == IDC_CUSTOMLOCALE || LOWORD(wParam) == IDC_CUSTOMLAYOUT) {
-                MessageBoxA(hwnd,
-                            "Custom regional and keyboard settings can be configured from Regional and Language Options in Control Panel after installation completes.",
-                            "Regional and Language Options", MB_OK | MB_ICONINFORMATION);
-                return TRUE;
-            }
-            break;
         case WM_NOTIFY: {
             LPNMHDR pnmh = (LPNMHDR)lParam;
             if (pnmh->code == PSN_SETACTIVE) {
@@ -410,13 +409,19 @@ static INT_PTR CALLBACK RegionalPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
 static INT_PTR CALLBACK UserInfoPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
     switch (uMsg) {
-        case WM_INITDIALOG:
-            SetDlgItemTextA(hwnd, IDC_OWNER_NAME, g_ctx.owner);
-            SetDlgItemTextA(hwnd, IDC_ORG_NAME, g_ctx.org);
+        case WM_INITDIALOG: {
+            WCHAR wowner[128], worg[128];
+            wowner[0] = 0;
+            worg[0] = 0;
+            MultiByteToWideChar(CP_UTF8, 0, g_ctx.owner, -1, wowner, ARRAY_SIZE(wowner));
+            MultiByteToWideChar(CP_UTF8, 0, g_ctx.org, -1, worg, ARRAY_SIZE(worg));
+            SetDlgItemTextW(hwnd, IDC_OWNER_NAME, wowner);
+            SetDlgItemTextW(hwnd, IDC_ORG_NAME, worg);
             return TRUE;
+        }
         case WM_COMMAND:
             if (LOWORD(wParam) == IDC_OWNER_NAME && HIWORD(wParam) == EN_CHANGE) {
-                BOOL has_name = (GetWindowTextLengthA(GetDlgItem(hwnd, IDC_OWNER_NAME)) > 0);
+                BOOL has_name = (GetWindowTextLengthW(GetDlgItem(hwnd, IDC_OWNER_NAME)) > 0);
                 SendMessageA(GetParent(hwnd), PSM_SETWIZBUTTONS, 0,
                              (LPARAM)(has_name ? (PSWIZB_BACK | PSWIZB_NEXT) : PSWIZB_BACK));
                 return TRUE;
@@ -425,13 +430,17 @@ static INT_PTR CALLBACK UserInfoPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
         case WM_NOTIFY: {
             LPNMHDR pnmh = (LPNMHDR)lParam;
             if (pnmh->code == PSN_SETACTIVE) {
-                BOOL has_name = (GetWindowTextLengthA(GetDlgItem(hwnd, IDC_OWNER_NAME)) > 0);
+                BOOL has_name = (GetWindowTextLengthW(GetDlgItem(hwnd, IDC_OWNER_NAME)) > 0);
                 SendMessageA(GetParent(hwnd), PSM_SETWIZBUTTONS, 0,
                              (LPARAM)(has_name ? (PSWIZB_BACK | PSWIZB_NEXT) : PSWIZB_BACK));
                 return TRUE;
             } else if (pnmh->code == PSN_WIZNEXT) {
-                GetDlgItemTextA(hwnd, IDC_OWNER_NAME, g_ctx.owner, sizeof(g_ctx.owner));
-                GetDlgItemTextA(hwnd, IDC_ORG_NAME, g_ctx.org, sizeof(g_ctx.org));
+                WCHAR wowner[128], worg[128];
+                /* Read Unicode and store UTF-8 so Cyrillic and other non-ASCII names survive intact. */
+                GetDlgItemTextW(hwnd, IDC_OWNER_NAME, wowner, ARRAY_SIZE(wowner));
+                GetDlgItemTextW(hwnd, IDC_ORG_NAME, worg, ARRAY_SIZE(worg));
+                WideCharToMultiByte(CP_UTF8, 0, wowner, -1, g_ctx.owner, sizeof(g_ctx.owner), NULL, NULL);
+                WideCharToMultiByte(CP_UTF8, 0, worg, -1, g_ctx.org, sizeof(g_ctx.org), NULL, NULL);
                 if (!g_ctx.owner[0]) {
                     MessageBoxA(hwnd, "You must enter your name before continuing.", "Setup", MB_OK | MB_ICONEXCLAMATION);
                     SetWindowLongPtrA(hwnd, DWLP_MSGRESULT, -1);
@@ -577,7 +586,11 @@ static INT_PTR CALLBACK DateTimePageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                 {
                     HWND hDate = GetDlgItem(hwnd, IDC_DATEPICKER);
                     HWND hTime = GetDlgItem(hwnd, IDC_TIMEPICKER);
-                    SYSTEMTIME stDate, stTime, stCombined;
+                    SYSTEMTIME stDate, stTime, stCombined, stNow;
+                    FILETIME ftNow, ftNew;
+                    ULARGE_INTEGER a, b;
+                    DWORD err;
+                    char logmsg[128];
                     if (hDate && hTime &&
                         SendMessageW(hDate, DTM_GETSYSTEMTIME, 0, (LPARAM)&stDate) == GDT_VALID &&
                         SendMessageW(hTime, DTM_GETSYSTEMTIME, 0, (LPARAM)&stTime) == GDT_VALID) {
@@ -586,7 +599,25 @@ static INT_PTR CALLBACK DateTimePageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                         stCombined.wMinute = stTime.wMinute;
                         stCombined.wSecond = stTime.wSecond;
                         stCombined.wMilliseconds = 0;
-                        SetLocalTime(&stCombined);
+                        /* Relative delta matches timedate.cpl so Wine/host zone differences cancel out. */
+                        GetLocalTime(&stNow);
+                        if (SystemTimeToFileTime(&stNow, &ftNow) &&
+                            SystemTimeToFileTime(&stCombined, &ftNew)) {
+                            a.LowPart = ftNow.dwLowDateTime;
+                            a.HighPart = ftNow.dwHighDateTime;
+                            b.LowPart = ftNew.dwLowDateTime;
+                            b.HighPart = ftNew.dwHighDateTime;
+                            err = WexTimedateSetTime(GetParent(hwnd), ((INT64)b.QuadPart - (INT64)a.QuadPart) / 10, TRUE);
+                            snprintf(logmsg, sizeof(logmsg), "WexTimedateSetTime result: %lu", err);
+                            LogSetup(logmsg);
+                            if (err != ERROR_SUCCESS && err != ERROR_CANCELLED) {
+                                MessageBoxA(hwnd,
+                                            err == ERROR_NOT_SUPPORTED
+                                                ? "The system time service is not available. The date and time were not changed."
+                                                : "Setup could not change the date and time. You can adjust it later from Date and Time in Control Panel.",
+                                            "Date and Time Settings", MB_OK | MB_ICONWARNING);
+                            }
+                        }
                     }
                 }
             }
