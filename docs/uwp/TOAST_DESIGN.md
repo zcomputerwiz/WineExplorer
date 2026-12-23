@@ -4,7 +4,7 @@ Copyright 2026 WineExplorer contributors
 -->
 # Showing notifications (design note, 2026-12-23)
 
-Status: a proposal, nothing is built. Reviewed by the Session 0 reviewer (C1 to C4, S1 to S8 are in this text) and by Integration (the look).
+Status: GO for step 1 (Session 0 reviewer, 2026-12-23), nothing is built. Reviewed by the Session 0 reviewer (C1 to C4, S1 to S8 are in this text) and by Integration (the look).
 
 ## Why
 
@@ -154,13 +154,16 @@ popup gets the topmost layer by itself; if that is not enough, the taskbar's rol
 * **Sound:** the toast's `audio` element: `ms-winsoundevent:` names, `loop`, `silent`. The names are mapped to the sounds of the user's
   scheme; no file of the program is played in the first version.
 * **`scenario="alarm"`** (and `incomingCall`, `reminder` as far as they do the same): stays and rings until it is dismissed, is not pushed
-  out by others, not dropped by the time limit, and does not count into the total of 20. One source can have two of them.
-* **Locked:** an alarm rings then too. What the lock screen shows is a decision of its own; until it is made: that an alarm rings, and no
-  text of it. What Windows does is measured in a VM.
+  out by others, not dropped by the time limit, and does not count into the total of 20. One source can have two
+  of them, all sources together 10. More wait and come when one is dismissed; an alarm is never dropped. Only one sounds at a time, the
+  newest. The rate limit counts alarms as well.
+* **Locked:** an alarm rings then too. What the lock screen shows is a decision of its own; as on Windows, once that is
+  measured in a VM; until then it rings and shows no text.
 * **Schedule** (`ScheduledToastNotification`, which Clock needs): the shell keeps a user's schedule in a key under `HKCU` that containers
   cannot write; the owner of an entry is written by the shell, from the token of section 2. At most 4096 entries and 1 MiB for one
   program. While no shell runs, nothing rings; what was missed by less than 15 minutes is shown when the shell starts. Waking the
   computer is not part of this.
+* **Notifications turned off:** whether alarms are off then too: as on Windows, measured with the others.
 
 ## Steps
 
@@ -168,7 +171,10 @@ popup gets the topmost layer by itself; if that is not enough, the taskbar's rol
    `ToastNotification`, templates, `Show`, `Hide`, `Dismissed`, `Failed`; settings. Tests: a package and a desktop program that try to
    speak for each other, a caller in a container, a client that connects and says nothing, an impostor that owns the pipe's name first,
    pictures with wrong numbers.
-2. Clicks: the broker's new kind, `ActivationKind.ToastNotification`, running and not running; injected and posted clicks.
+2. Clicks: the broker's new kind, `ActivationKind.ToastNotification`, running and not running; injected and posted clicks. Any ordinary
+   desktop program can send the broker such a request, as it can call `ActivateApplication` today: the kind tells the application how
+   it was started, it proves no click. The broker runs unelevated only: under an elevated shell a click starts nothing, and a line is
+   logged.
 3. `org.freedesktop.Notifications` in `wexhost`; `notify-send` in both themes; a session where another service has the name.
 4. Sound, `scenario="alarm"`, schedules, with Clock's timer and alarm as the test.
 5. The Fluent card.
@@ -179,6 +185,5 @@ notifications or changes settings, never the host).
 ## Open
 
 * Orchestrator: may `notification-daemon` leave the image, or does our own service file replace its (section 1)?
-* To measure in a VM: an alarm while locked; a click on a desktop program's toast after the program has ended; what `Show` returns while
+* To measure in a VM: an alarm while locked, and with notifications off; a click on a desktop program's toast after the program has ended; what `Show` returns while
   notifications are off.
-* The user's: what the lock screen may show of an alarm.
