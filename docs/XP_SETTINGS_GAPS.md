@@ -148,18 +148,17 @@ No class B items: every gap could be done.
 
 | XP item | Here | Class |
 |---|---|---|
-| Network Connections folder | missing: `ncpa.c` calls `StartNCW`, which opens the Wi-Fi picker; the folder CLSID is registered but not served | C (the docs' "done" is wrong) |
-| New Connection Wizard | not a wizard | D |
-| LAN and wireless status: General, Support | works (packets only); wireless Support tab lacks Details and View Wireless Networks | A/C |
-| Properties: General (adapter, protocols, show icon) | works; Configure is a message box; "notify when limited" not saved | A/D |
-| Properties: Install, Uninstall | message boxes with reasons | B stated |
-| Properties: component list | IPv4 and IPv6 only ("only components the host really has") | B stated |
-| **TCP/IP properties** (IP, DNS, WINS, Options) | a message box, no editing | C, highest value (NetworkManager D-Bus) |
-| Authentication tab (802.1X) | absent | C (NetworkManager) |
-| Wireless Networks tab | absent; wireless "Properties" reuses the LAN dialog | C |
-| Advanced tab (Firewall, ICS) | disabled "inert" with the reason "Windows services; the host handles them" | B stated, weak (ICS could map to NetworkManager "shared") |
-| Repair, Wi-Fi connect | report success whatever the result | D |
-| Bridges | absent | C (low) |
+| Network Connections folder | shell folder `{7007ACC7-3202-11D1-AAD2-00805FC1270E}` in `netshell.dll`, hosted by Explorer (`wexbrowse`) with Network Tasks pane, groups by type, tile sub-lines, column sorting, and context menu (Enable/Disable or Connect/Disconnect, View Available Wireless Networks, Status, Repair, Rename, Properties; Bridge/Create Shortcut/Delete grayed); `ncpa.cpl` launches it and hides itself from the Control Panel folder when `hwnd == NULL` | A |
+| New Connection Wizard | `StartNCW` returns `E_NOTIMPL`; "Create a new connection" and "Set up a home or small office network" are grayed (NetworkManager's own tools create new VPN/bridge profiles) | B stated |
+| LAN and wireless status: General, Support, Details | speed, duration, bytes/packets, activity icon, signal bars, View Wireless Networks, Properties, Disable/Disconnect, Repair, Details dialog with physical address, IP/mask, gateway, DHCP server and lease times, DNS, WINS, IPv6 | A |
+| Properties: General (adapter, protocols, show icon, notify when limited) | `ShowIcon` and `NotifyLimited` stored per connection in HKCU and honored by `nettray.c` (with 10 s balloon delay when limited); TCP/IPv4 and IPv6 checkboxes toggle `disabled` method; Client for Microsoft Networks and File and Printer Sharing show Samba state without checkbox | A |
+| Properties: Configure, Install, Uninstall | grayed (`WS_DISABLED`) with comments: Linux kernel owns NIC drivers, clients/services/protocols come from distribution packages | B stated |
+| **TCP/IP properties** (IPv4 General & Advanced, IPv6) | IPv4 DHCP/static address/mask/gateway, DNS auto or two servers, Advanced (multiple addresses, gateways with metrics, DNS list and search suffixes with Up/Down; WINS and Options tabs grayed); IPv6 auto or manual address/prefix/gateway/DNS; validation (contiguous mask, class 1-223 != 127, host bits, gateway-outside-subnet warning); reads/writes NetworkManager `Update2`/`Reapply` and shows refusals plainly | A; WINS/Options B stated |
+| Authentication tab (802.1X) | absent; `wzcdlg` disables Connect and explains that Enterprise (802.1X) and WEP cannot be joined from the quick-connect dialog | B stated / C |
+| Wireless Networks tab | absent; wireless properties uses the connection Properties dialog and View Available Wireless Networks opens `wzcdlg` | C |
+| Advanced tab (Firewall, ICS) | grayed (`WS_DISABLED`) with comments: nftables guards the host, ICS is a NetworkManager profile | B stated |
+| Repair, Wi-Fi connect | Repair runs on a worker thread with progress dialog (re-activates connection to renew DHCP, calls `org.freedesktop.resolve1.Manager.FlushCaches` and honestly skips when absent); `wzcdlg` validates keys, clears key buffers, reports wrong key/timeout/etc. from `WexNetJoinWifi`, and deletes failed temporary profiles | A |
+| Bridges | user-made bridges/bonds/VLANs/teams are listed, enabled/disabled, renamed, and configured; NetworkManager-generated/volatile/external bridges (`Flags & 0xe`) are hidden; creating new bridges is grayed | A; creation B stated |
 | `wlanui` | `WlanUIEditProfile` runs `explorer /wlan`; 3 exports are stubs | D |
 
 The Control Panel **Category View** ("Pick a category") is not implemented either; `wexbrowse` shows the folder in Icons view only.

@@ -52,7 +52,34 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 
 static WLAN_NETWORK_ENTRY g_scan_entries[MAX_NETWORKS];
 static int g_scan_count = 0;
+static int g_selected_idx = -1;
 static HIMAGELIST g_hImageList = NULL;
+
+static void clear_key_fields(HWND hwnd)
+{
+    SetDlgItemTextW(hwnd, IDC_WZCQCFG_WEPK, L"");
+    SetDlgItemTextW(hwnd, IDC_WZCQCFG_WEPK2, L"");
+}
+
+/* NetworkManager is given a network key (WPA, WPA2, WPA3). A network that asks for a user name, or uses WEP, which the
+ * wireless service of Debian no longer has, cannot be joined from here. */
+static const WCHAR *not_possible(const WLAN_NETWORK_ENTRY *entry)
+{
+    if (wcsstr(entry->security, L"Enterprise"))
+        return L"This wireless network asks for a user name and a password or a certificate (802.1X). It cannot be joined with this dialog.";
+    if (!wcscmp(entry->security, L"WEP"))
+        return L"This wireless network uses WEP, which is not secure and which this computer no longer supports. Set the network to WPA2 or WPA3 to join it.";
+    return NULL;
+}
+
+/* a WPA key is 8 to 63 characters or 64 hexadecimal digits; WPA3 alone takes any length */
+static BOOL valid_key(const WLAN_NETWORK_ENTRY *entry, const WCHAR *key)
+{
+    size_t len = wcslen(key);
+
+    if (!wcscmp(entry->security, L"WPA3")) return len > 0;
+    return (len >= 8 && len <= 63) || (len == 64 && wcsspn(key, L"0123456789abcdefABCDEF") == 64);
+}
 
 static void update_security_pane(HWND hwnd, int selected_idx)
 {
@@ -68,6 +95,13 @@ static void update_security_pane(HWND hwnd, int selected_idx)
     HWND hKey2Edit = GetDlgItem(hwnd, IDC_WZCQCFG_WEPK2);
     HWND hShowPwdChk = GetDlgItem(hwnd, IDC_WZCQCFG_CHK_SHOWPWD);
     HWND hConnectBtn = GetDlgItem(hwnd, IDC_WZCQCFG_CONNECT);
+
+    if (selected_idx != g_selected_idx)
+    {
+        clear_key_fields(hwnd);
+        CheckDlgButton(hwnd, IDC_WZCQCFG_CHK_NOWK, BST_UNCHECKED);
+        g_selected_idx = selected_idx;
+    }
 
     if (selected_idx >= 0 && selected_idx < g_scan_count)
     {
@@ -87,6 +121,23 @@ static void update_security_pane(HWND hwnd, int selected_idx)
 
         SetWindowTextW(hKeyInfoLbl, L"You are currently connected to this network. To disconnect, click Disconnect.");
         ShowWindow(hKeyInfoLbl, SW_SHOW);
+        ShowWindow(hKeyLbl, SW_HIDE);
+        ShowWindow(hKeyEdit, SW_HIDE);
+        ShowWindow(hKey2Lbl, SW_HIDE);
+        ShowWindow(hKey2Edit, SW_HIDE);
+        ShowWindow(hShowPwdChk, SW_HIDE);
+    }
+    else if (selected_idx < 0 || selected_idx >= g_scan_count || not_possible(&g_scan_entries[selected_idx]))
+    {
+        /* nothing to connect to: say why Connect is gray */
+        SetWindowTextW(hConnectBtn, L"&Connect");
+        EnableWindow(hConnectBtn, FALSE);
+        SetWindowTextW(hKeyInfoLbl, selected_idx >= 0 && selected_idx < g_scan_count ?
+                       not_possible(&g_scan_entries[selected_idx]) : L"No wireless network was found. Click Refresh to look again.");
+        ShowWindow(hKeyInfoLbl, SW_SHOW);
+        ShowWindow(hWarningIco, SW_HIDE);
+        ShowWindow(hWarningLbl, SW_HIDE);
+        ShowWindow(hUnsecureChk, SW_HIDE);
         ShowWindow(hKeyLbl, SW_HIDE);
         ShowWindow(hKeyEdit, SW_HIDE);
         ShowWindow(hKey2Lbl, SW_HIDE);
@@ -137,6 +188,9 @@ static void refresh_network_list(HWND hwnd)
     int i, select_idx = 0;
 
     SendMessageW(hList, LVM_DELETEALLITEMS, 0, 0);
+    g_selected_idx = -1;
+    clear_key_fields(hwnd);
+    CheckDlgButton(hwnd, IDC_WZCQCFG_CHK_NOWK, BST_UNCHECKED);
     g_scan_count = net_backend_scan_wireless(g_scan_entries, MAX_NETWORKS);
 
     for (i = 0; i < g_scan_count; i++)
@@ -172,6 +226,7 @@ static void refresh_network_list(HWND hwnd)
         ListView_SetItemTextW(hList, i, 2, g_scan_entries[i].security);
     }
 
+    if (!g_scan_count) select_idx = -1;
     if (g_scan_count > 0)
     {
         LVITEMW lvi;
@@ -185,13 +240,73 @@ static void refresh_network_list(HWND hwnd)
     update_security_pane(hwnd, select_idx);
 }
 
+/* Joins the chosen network or leaves it, and says how it went. TRUE: joined, the dialog can close. */
+static BOOL connect_or_disconnect(HWND hwnd, const WLAN_NETWORK_ENTRY *entry)
+{
+    WCHAR key[128] = {0}, again[128] = {0}, info[200], error[700], text[900];
+    HCURSOR old;
+    BOOL ok;
+
+    if (entry->is_connected)
+    {
+        old = SetCursor(LoadCursorW(NULL, (const WCHAR *)IDC_WAIT));
+        ok = net_backend_disconnect(hwnd, error, ARRAY_SIZE(error));
+        SetCursor(old);
+        if (!ok) MessageBoxW(hwnd, error, L"Wireless Network Connection", MB_OK | MB_ICONERROR);
+        refresh_network_list(hwnd);
+        return FALSE;
+    }
+
+    if (entry->is_secure)
+    {
+        GetDlgItemTextW(hwnd, IDC_WZCQCFG_WEPK, key, ARRAY_SIZE(key));
+        GetDlgItemTextW(hwnd, IDC_WZCQCFG_WEPK2, again, ARRAY_SIZE(again));
+        ok = !wcscmp(key, again);
+        SecureZeroMemory(again, sizeof(again));
+        if (!valid_key(entry, key))
+        {
+            SecureZeroMemory(key, sizeof(key));
+            MessageBoxW(hwnd, L"The network key needs to have 8 to 63 characters, or 64 characters using only 0-9 and A-F.",
+                        L"Wireless Configuration", MB_OK | MB_ICONEXCLAMATION);
+            SetFocus(GetDlgItem(hwnd, IDC_WZCQCFG_WEPK));
+            return FALSE;
+        }
+        if (!ok)
+        {
+            SecureZeroMemory(key, sizeof(key));
+            MessageBoxW(hwnd, L"The network keys you typed do not match. Please reenter the network key in the confirmation text box.",
+                        L"Wireless Configuration", MB_OK | MB_ICONEXCLAMATION);
+            SetFocus(GetDlgItem(hwnd, IDC_WZCQCFG_WEPK2));
+            return FALSE;
+        }
+    }
+
+    GetDlgItemTextW(hwnd, IDC_WZCQCFG_LBL_INFO, info, ARRAY_SIZE(info));
+    swprintf(text, ARRAY_SIZE(text), L"Please wait while Windows connects to the network \"%ls\"...", entry->ssid);
+    SetDlgItemTextW(hwnd, IDC_WZCQCFG_LBL_INFO, text);
+    UpdateWindow(hwnd);
+    old = SetCursor(LoadCursorW(NULL, (const WCHAR *)IDC_WAIT));
+    ok = net_backend_connect_wireless(hwnd, entry->ssid, key, error, ARRAY_SIZE(error));
+    SetCursor(old);
+    SecureZeroMemory(key, sizeof(key));
+    SetDlgItemTextW(hwnd, IDC_WZCQCFG_LBL_INFO, info);
+    if (ok)
+    {
+        clear_key_fields(hwnd);
+        return TRUE;
+    }
+    swprintf(text, ARRAY_SIZE(text), L"Windows was unable to connect to the network \"%ls\".\n\n%ls", entry->ssid, error);
+    MessageBoxW(hwnd, text, L"Wireless Network Connection", MB_OK | MB_ICONERROR);
+    if (entry->is_secure) SetFocus(GetDlgItem(hwnd, IDC_WZCQCFG_WEPK));
+    return FALSE;
+}
+
 static INT_PTR CALLBACK WlanSelectDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     switch (msg)
     {
     case WM_INITDIALOG:
     {
-        HINSTANCE hInst = wlan_instance;
         HWND hList = GetDlgItem(hwnd, IDC_WZCQCFG_NETWORKS);
         HWND hWarnIco = GetDlgItem(hwnd, IDC_WZCQCFG_ICO_WARN);
         LVCOLUMNW col = {0};
@@ -290,49 +405,10 @@ static INT_PTR CALLBACK WlanSelectDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LP
             int sel = (int)SendMessageW(hList, LVM_GETNEXTITEM, (WPARAM)-1, LVNI_SELECTED);
             if (sel >= 0 && sel < g_scan_count)
             {
-                if (g_scan_entries[sel].is_connected)
-                {
-                    /* Disconnect */
-                    net_backend_disconnect();
-                    refresh_network_list(hwnd);
-                }
-                else
-                {
-                    WCHAR key1[128] = {0};
-                    WCHAR key2[128] = {0};
+                /* a copy: the list is read again when the network is left */
+                WLAN_NETWORK_ENTRY entry = g_scan_entries[sel];
 
-                    if (g_scan_entries[sel].is_secure)
-                    {
-                        GetDlgItemTextW(hwnd, IDC_WZCQCFG_WEPK, key1, 128);
-                        GetDlgItemTextW(hwnd, IDC_WZCQCFG_WEPK2, key2, 128);
-
-                        if (lstrlenW(key1) == 0)
-                        {
-                            MessageBoxW(hwnd, L"Please enter the network security key or passphrase.",
-                                        L"Wireless Configuration", MB_OK | MB_ICONEXCLAMATION);
-                            SetFocus(GetDlgItem(hwnd, IDC_WZCQCFG_WEPK));
-                            return TRUE;
-                        }
-
-                        if (lstrlenW(key2) > 0 && wcscmp(key1, key2) != 0)
-                        {
-                            MessageBoxW(hwnd, L"The network keys you typed do not match. Please reenter the network key in the confirmation text box.",
-                                        L"Wireless Configuration", MB_OK | MB_ICONEXCLAMATION);
-                            SetFocus(GetDlgItem(hwnd, IDC_WZCQCFG_WEPK2));
-                            return TRUE;
-                        }
-                    }
-
-                    /* Initiate Connection */
-                    SetCursor(LoadCursorW(NULL, (const WCHAR *)IDC_WAIT));
-                    net_backend_connect_wireless(g_scan_entries[sel].ssid, key1);
-                    SetCursor(LoadCursorW(NULL, (const WCHAR *)IDC_ARROW));
-
-                    MessageBoxW(hwnd, L"Windows has connected to the wireless network.",
-                                L"Wireless Network Connection", MB_OK | MB_ICONINFORMATION);
-                    refresh_network_list(hwnd);
-                    EndDialog(hwnd, IDOK);
-                }
+                if (connect_or_disconnect(hwnd, &entry)) EndDialog(hwnd, IDOK);
             }
             break;
         }
@@ -345,6 +421,8 @@ static INT_PTR CALLBACK WlanSelectDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LP
     }
 
     case WM_DESTROY:
+        clear_key_fields(hwnd);
+        g_selected_idx = -1;
         if (g_hImageList)
         {
             ImageList_Destroy(g_hImageList);

@@ -418,3 +418,14 @@ HMODULE WINAPI WexResIconModule(void)
     HMODULE pack = pack_module(L"wexres");
     return pack ? pack : resources_instance;
 }
+
+/* The file of WexResIconModule, for the shell's icon cache: a pack is loaded as data, so its handle does not tell. */
+BOOL WINAPI WexResIconPath(WCHAR *path, DWORD count)
+{
+    int i;
+
+    if (pack_module(L"wexres"))
+        for (i = 0; i < MAX_PACKS; i++)
+            if (!wcsicmp(packs[i].name, L"wexres")) { lstrcpynW(path, packs[i].path, count); return TRUE; }
+    return GetModuleFileNameW(resources_instance, path, count) != 0;
+}

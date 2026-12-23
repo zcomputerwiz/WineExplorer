@@ -28,7 +28,7 @@ window, `::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\::{21EC2020-3AEA-1069-A2DD-080
 | Game Controllers (`joy.cpl`) | Wine's | keep |
 | Internet Options (`inetcpl.cpl`) | Wine's ("Internet Settings") | XP name |
 | Keyboard, Mouse (`main.cpl`) | ours | done |
-| Network Connections (`ncpa.cpl`) | ours | done |
+| Network Connections (`ncpa.cpl`) | ours | done (shell folder `{7007ACC7-3202-11D1-AAD2-00805FC1270E}` in `netshell.dll`, opened by `ncpa.cpl` in Explorer with Network Tasks pane; lists NetworkManager Ethernet, Wi-Fi, VPN, and user-made bridges; Status/Details, Enable/Disable, Rename, Repair with DHCP renew and `systemd-resolved` cache flush, per-connection tray icon and limited-connectivity notification, TCP/IPv4 and IPv6 properties with validation and `Update2`/`Reapply`; Create a New Connection, Configure, Install, Uninstall, WINS, Options, Firewall, and ICS are grayed with reasons) |
 | Network Setup Wizard | - | left out: NetworkManager |
 | Phone and Modem Options (`telephon.cpl`) | - | left out: no TAPI devices |
 | Power Options (`powercfg.cpl`) | ours | done; Alarms and UPS pages missing ("Power schemes" below) |

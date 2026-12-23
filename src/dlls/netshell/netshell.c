@@ -22,6 +22,9 @@
  */
 
 #include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <wchar.h>
 #include <windef.h>
 #include <winbase.h>
 #include <winuser.h>
@@ -33,8 +36,8 @@
 #include "wine/debug.h"
 #include "resource.h"
 #include "wexnet.h"
-#include "wexwlan.h"
 #include "module.h"
+#include "netcon.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(netshell);
 
@@ -89,6 +92,15 @@ HRESULT WINAPI DllRegisterServer(void)
         RegCloseKey(hKey);
     }
 
+    /* a folder (netfolder.c), which can have a shortcut */
+    wsprintfW(subkey, L"CLSID\\%s\\ShellFolder", wszCLSID_NetCon);
+    if (RegCreateKeyExW(HKEY_CLASSES_ROOT, subkey, 0, NULL, 0, KEY_WRITE, NULL, &hKey, NULL) == ERROR_SUCCESS)
+    {
+        DWORD attributes = SFGAO_FOLDER | SFGAO_CANLINK;
+        RegSetValueExW(hKey, L"Attributes", 0, REG_DWORD, (const BYTE *)&attributes, sizeof(attributes));
+        RegCloseKey(hKey);
+    }
+
     /* Register in Control Panel Namespace */
     wsprintfW(subkey, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\ControlPanel\\NameSpace\\%s", wszCLSID_NetCon);
     if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, subkey, 0, NULL, 0, KEY_WRITE, NULL, &hKey, NULL) == ERROR_SUCCESS)
@@ -139,12 +151,12 @@ HRESULT WINAPI DllUnregisterServer(void)
     return S_OK;
 }
 
-/* Launch New Connection Wizard */
+/* The New Connection Wizard: there is none, "Create a new connection" is gray. VPNs and dial-up connections are made with
+ * the tools of the distribution and then appear in the folder. */
 HRESULT WINAPI StartNCW(HWND hwndParent, DWORD dwFlags, PVOID pReserved)
 {
     TRACE("(%p, 0x%lx, %p)\n", hwndParent, dwFlags, pReserved);
-    wlan_dialog_show(hwndParent);
-    return S_OK;
+    return E_NOTIMPL;
 }
 
 /* Validate connection name: no invalid file/URI characters and within bounds */
@@ -172,11 +184,11 @@ VOID WINAPI NcFreeNetconProperties(PVOID pProps)
     }
 }
 
-/* Launch connection configuration / status */
+/* Launch connection configuration / status: of the connection in use, since nothing here has the GUIDs of Windows */
 HRESULT WINAPI HrLaunchConnection(LPCWSTR pszName)
 {
     TRACE("(%s)\n", wine_dbgstr_w(pszName));
-    wlan_dialog_show(NULL);
+    netcon_status_dialog(NULL, NULL);
     return S_OK;
 }
 
@@ -190,28 +202,68 @@ HRESULT WINAPI HrLaunchConnectionEx(LPCWSTR pszName, DWORD dwFlags)
 HRESULT WINAPI RepairConnection(HWND hwndParent)
 {
     TRACE("(%p)\n", hwndParent);
-    wlan_status_show(hwndParent);
+    netcon_repair_dialog(hwndParent, NULL);
     return S_OK;
 }
 
 /* Create desktop icon shortcut for connection */
 HRESULT WINAPI HrCreateDesktopIcon(PVOID pPidl)
 {
-    TRACE("(%p)\n", pPidl);
-    return S_OK;
+    FIXME("(%p) stub\n", pPidl);
+    return E_NOTIMPL;
 }
 
 /* Rename connection */
 HRESULT WINAPI HrRenameConnection(PVOID pPidl, LPCWSTR pszNewName)
 {
-    TRACE("(%p, %s)\n", pPidl, wine_dbgstr_w(pszNewName));
+    FIXME("(%p, %s) stub\n", pPidl, wine_dbgstr_w(pszNewName));
     if (!NcIsValidConnectionName(pszNewName)) return E_INVALIDARG;
-    return S_OK;
+    return E_NOTIMPL;
 }
 
 /* Dial-up network file invocation */
 HRESULT WINAPI InvokeDunFile(LPCWSTR pszDunPath)
 {
-    TRACE("(%s)\n", wine_dbgstr_w(pszDunPath));
-    return S_OK;
+    FIXME("(%s) stub\n", wine_dbgstr_w(pszDunPath));
+    return E_NOTIMPL;
+}
+
+/* rundll32 netshell.dll,NetConnections_RunDLLW status|properties|repair|enable|disable KEY (netcon_open): one dialog of a
+ * kind and connection at a time, a second start brings the first to the front */
+void WINAPI NetConnections_RunDLLW(HWND hwnd, HINSTANCE inst, WCHAR *command, int show)
+{
+    WNDCLASSW wc = { .lpfnWndProc = DefWindowProcW, .hInstance = g_hinst };
+    WCHAR what[16], class_name[96], *key;
+    size_t len;
+    NETCON con;
+    HWND stub;
+
+    if (!command) return;
+    len = wcscspn(command, L" ");
+
+    lstrcpynW(what, command, min(len + 1, ARRAY_SIZE(what)));
+    key = command + len + wcsspn(command + len, L" ");
+    len = wcslen(key);
+    while (len && key[len - 1] == ' ') key[--len] = 0;
+
+    if (!wcscmp(what, L"enable") || !wcscmp(what, L"disable"))
+    {
+        if (netcon_find(key, &con)) netcon_enable(NULL, &con, what[0] == 'e');
+        return;
+    }
+    /* the owner of the dialog, which has no taskbar button then, as on Windows; its class names the dialog */
+    swprintf(class_name, ARRAY_SIZE(class_name), L"WexNetDialog %ls %.64ls", what, key);
+    if ((stub = FindWindowW(class_name, NULL)))
+    {
+        SetForegroundWindow(GetLastActivePopup(stub));
+        return;
+    }
+    wc.lpszClassName = class_name;
+    RegisterClassW(&wc);
+    if (!(stub = CreateWindowExW(WS_EX_TOOLWINDOW, class_name, NULL, WS_DISABLED | WS_CLIPSIBLINGS | WS_CAPTION, 0, 0, 0, 0,
+                                 NULL, NULL, g_hinst, NULL))) return;
+    if (!wcscmp(what, L"status")) netcon_status_dialog(stub, key);
+    else if (!wcscmp(what, L"properties")) netcon_properties_dialog(stub, key);
+    else if (!wcscmp(what, L"repair")) netcon_repair_dialog(stub, key);
+    DestroyWindow(stub);
 }

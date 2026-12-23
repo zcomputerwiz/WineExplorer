@@ -446,7 +446,15 @@ static void fill_file_menu(explorer_info *info, HMENU menu)
         AppendMenuW(menu, MF_STRING, IDM_FILE_RENAME, L"Rena&me");
         AppendMenuW(menu, MF_STRING, IDM_FILE_PROPERTIES, L"P&roperties");
     }
-    if ((new_menu = take_new_menu(bg)))
+    new_menu = take_new_menu(bg);
+    if (is_network_connections(info->pidl))
+    {
+        /* its New makes files; XP has New Connection there, a wizard we do not have (gray) */
+        if (new_menu) DestroyMenu(new_menu);
+        InsertMenuW(menu, 0, MF_BYPOSITION | MF_SEPARATOR, 0, NULL);
+        InsertMenuW(menu, 0, MF_BYPOSITION | MF_STRING | MF_GRAYED, 0, L"&New Connection...");
+    }
+    else if (new_menu)
     {
         InsertMenuW(menu, pos, MF_BYPOSITION | MF_POPUP, (UINT_PTR)new_menu, L"Ne&w");
         InsertMenuW(menu, pos + 1, MF_BYPOSITION | MF_SEPARATOR, 0, NULL);
@@ -585,7 +593,12 @@ void browser_init_menu_popup(explorer_info *info, HMENU menu)
     if (GetMenuState(menu, IDM_EDIT_CUT, MF_BYCOMMAND) != (UINT)-1 || GetMenuState(menu, IDM_FILE_DELETE, MF_BYCOMMAND) != (UINT)-1)
     {
         UINT flag = item_count(info, SVGIO_SELECTION) > 0 ? MF_ENABLED : MF_GRAYED;
+        BOOL network = is_network_connections(info->pidl);
         for (i = IDM_FILE_DELETE; i <= IDM_FILE_PROPERTIES; i++) EnableMenuItem(menu, i, MF_BYCOMMAND | flag);
+        /* connections are no files: they are not copied, moved or pasted */
+        if (network) flag = MF_GRAYED;
+        EnableMenuItem(menu, IDM_EDIT_PASTE, MF_BYCOMMAND | (network ? MF_GRAYED : MF_ENABLED));
+        EnableMenuItem(menu, IDM_EDIT_PASTELINK, MF_BYCOMMAND | (network ? MF_GRAYED : MF_ENABLED));
         EnableMenuItem(menu, IDM_EDIT_CUT, MF_BYCOMMAND | flag);
         EnableMenuItem(menu, IDM_EDIT_COPY, MF_BYCOMMAND | flag);
         EnableMenuItem(menu, IDM_EDIT_COPYTO, MF_BYCOMMAND | flag);
@@ -947,6 +960,8 @@ void browser_layout(explorer_info *info, int width, int height)
 
 /* ---- status bar ---- */
 
+static void arrange_connections(explorer_info *info);
+
 void browser_queue_update(explorer_info *info)
 {
     /* Do not postpone the update indefinitely while a folder is filling. */
@@ -978,6 +993,7 @@ void browser_update_ui(explorer_info *info)
     SendMessageW(info->status, SB_SETTEXTW, 0, (LPARAM)text);
     SendMessageW(info->status, SB_SETTEXTW, 1, (LPARAM)L"My Computer");
     SendMessageW(info->toolbar, TB_CHECKBUTTON, FOLDERS_BUTTON, info->show_folders);
+    if (is_network_connections(info->pidl)) arrange_connections(info);
     taskpane_update(info);
 }
 
@@ -989,6 +1005,78 @@ void browser_navigation_state(explorer_info *info, BOOL navigating)
     info->brand_frame = 0;
     if (info->brand) InvalidateRect(info->brand, NULL, FALSE);
     browser_update_ui(info);
+}
+
+/* ---- Network Connections ---- */
+
+/* Does the menu of the selected item offer a verb? */
+BOOL browser_selection_verb(explorer_info *info, const WCHAR *verb)
+{
+    IShellView *view = current_view(info);
+    IContextMenu *menu = NULL;
+    HMENU popup = CreatePopupMenu();
+    BOOL ret = FALSE;
+    WCHAR name[32];
+    int i;
+
+    if (view && SUCCEEDED(IShellView_GetItemObject(view, SVGIO_SELECTION, &IID_IContextMenu, (void **)&menu)) && menu)
+    {
+        if (popup && SUCCEEDED(IContextMenu_QueryContextMenu(menu, popup, 0, 1, 0x7fff, CMF_NORMAL | CMF_CANRENAME)))
+            for (i = 0; !ret && i < GetMenuItemCount(popup); i++)
+            {
+                MENUITEMINFOW item = { sizeof(item), MIIM_FTYPE | MIIM_ID | MIIM_STATE };
+
+                if (!GetMenuItemInfoW(popup, i, TRUE, &item) || (item.fType & MFT_SEPARATOR) || (item.fState & MFS_GRAYED)) continue;
+                ret = SUCCEEDED(IContextMenu_GetCommandString(menu, item.wID - 1, GCS_VERBW, NULL, (char *)name, ARRAY_SIZE(name))) &&
+                      !wcscmp(name, verb);
+            }
+        IContextMenu_Release(menu);
+    }
+    if (popup) DestroyMenu(popup);
+    if (view) IShellView_Release(view);
+    return ret;
+}
+
+/* Windows XP shows the connections in groups by their type, with the status and the adapter under the name of a tile. */
+static void arrange_connections(explorer_info *info)
+{
+    static const struct { int id; const WCHAR *type; } groups[] =
+        { { 1, L"LAN or High-Speed Internet" }, { 2, L"Virtual Private Network" }, { 3, L"Network Bridge" } };
+    HWND list = view_list(info);
+    int i, count = list ? (int)SendMessageW(list, LVM_GETITEMCOUNT, 0, 0) : 0;
+    unsigned int g;
+    WCHAR type[64];
+
+    /* the view takes them away when it reads the folder again */
+    if (count && !SendMessageW(list, LVM_HASGROUP, groups[0].id, 0))
+    {
+        for (g = 0; g < ARRAY_SIZE(groups); g++)
+        {
+            LVGROUP group = { sizeof(group), LVGF_HEADER | LVGF_GROUPID };
+
+            group.pszHeader = (WCHAR *)groups[g].type;
+            group.iGroupId = groups[g].id;
+            SendMessageW(list, LVM_INSERTGROUP, -1, (LPARAM)&group);
+        }
+        SendMessageW(list, LVM_ENABLEGROUPVIEW, TRUE, 0);
+    }
+    for (i = 0; i < count; i++)
+    {
+        UINT columns[2] = { 0, 0 };
+        LVTILEINFO tile = { sizeof(tile), i, ARRAY_SIZE(columns), columns };
+        LVITEMW item = { .iSubItem = 1, .pszText = type, .cchTextMax = ARRAY_SIZE(type) };
+
+        /* an item that has its lines already has its group too */
+        if (SendMessageW(list, LVM_GETTILEINFO, 0, (LPARAM)&tile) && columns[0] == 2) continue;
+        tile.cColumns = ARRAY_SIZE(columns);
+        columns[0] = 2;
+        columns[1] = 3;
+        SendMessageW(list, LVM_SETTILEINFO, 0, (LPARAM)&tile);
+        type[0] = 0;
+        SendMessageW(list, LVM_GETITEMTEXTW, i, (LPARAM)&item);
+        for (g = 0; g < ARRAY_SIZE(groups); g++)
+            if (!wcscmp(type, groups[g].type)) SendMessageW(list, LVM_MOVEITEMTOGROUP, i, groups[g].id);
+    }
 }
 
 /* ---- commands ---- */
@@ -1108,6 +1196,11 @@ void browser_command(explorer_info *info, UINT id)
     case IDM_EDIT_MOVETO: copy_to_folder(info, TRUE); break;
     case IDM_EDIT_SELECTALL: select_all(info); break;
     case IDM_EDIT_INVERT: invert_selection(info); break;
+    case IDM_NET_ENABLE: invoke_verb(info, SVGIO_SELECTION, "enable"); break;
+    case IDM_NET_DISABLE: invoke_verb(info, SVGIO_SELECTION, "disable"); break;
+    case IDM_NET_REPAIR: invoke_verb(info, SVGIO_SELECTION, "repair"); break;
+    case IDM_NET_STATUS: invoke_verb(info, SVGIO_SELECTION, "status"); break;
+    case IDM_NET_WIRELESS: invoke_verb(info, SVGIO_SELECTION, "wireless"); break;
     case IDM_VIEW_STANDARD:
     case IDM_VIEW_ADDRESS:
     {

@@ -86,6 +86,15 @@ struct net_scan_wifi_params { ULONG64 buffer; DWORD max; DWORD count; DWORD err;
 struct net_connect_wifi_params { char ssid[64]; char passphrase[128]; BOOL sae; DWORD err; };
 struct net_disconnect_params { DWORD err; };
 struct net_enable_params { DWORD err; };
+/* Network Connections (netshell.dll, wzcdlg.dll) */
+struct net_list_params { ULONG64 buffer; DWORD max; DWORD count; DWORD err; };
+struct net_get_details_params { char key[64]; WEX_NET_DETAILS details; DWORD err; };
+struct net_get_ip_params { char key[64]; WEX_NET_IP ip; DWORD err; };
+struct net_set_ip_params { char key[64]; WEX_NET_IP ip; DWORD which; char message[512]; DWORD err; };
+struct net_action_params { char key[64]; DWORD action; DWORD reason; char message[512]; DWORD err; };
+struct net_rename_params { char key[64]; char name[128]; char message[512]; DWORD err; };
+struct net_join_wifi_params { char ssid[64]; char passphrase[128]; BOOL sae; DWORD reason; char message[512]; DWORD err; };
+struct dns_flush_params { DWORD err; };
 struct display_get_params { WEX_DISPLAY display; DWORD err; };
 struct display_set_params { WEX_DISPLAY_MODE mode; BOOL persist; DWORD err; };
 extern NTSTATUS display_get(void *args);

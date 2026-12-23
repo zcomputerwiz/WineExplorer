@@ -71,17 +71,13 @@ typedef struct _NET_STATUS_INFO {
 
 void net_backend_init(void);
 BOOL net_backend_get_status(NET_STATUS_INFO *info);
-void net_backend_get_traffic(NET_STATUS_INFO *info);
 int  net_backend_scan_wireless(WLAN_NETWORK_ENTRY *entries, int max_entries);
-BOOL net_backend_connect_wireless(const WCHAR *ssid, const WCHAR *passphrase);
-BOOL net_backend_disconnect(void);
-BOOL net_backend_set_enabled(BOOL enable);
-BOOL net_backend_repair(void);
-BOOL net_backend_get_show_tray_icon(void);
-void net_backend_set_show_tray_icon(BOOL show);
+/* both wait for the result with owner disabled; error gets the reason in plain words when they fail */
+BOOL net_backend_connect_wireless(HWND owner, const WCHAR *ssid, const WCHAR *passphrase, WCHAR *error, int count);
+BOOL net_backend_disconnect(HWND owner, WCHAR *error, int count);
 
+/* the dialogs of the connection in use */
 void net_props_show(HWND parent);
 void wlan_status_show(HWND parent);
-HRESULT WINAPI StartNCW(HWND parent, DWORD flags, void *reserved);
 
 #endif /* __WINE_NET_BACKEND_H */

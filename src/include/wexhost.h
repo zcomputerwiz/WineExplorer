@@ -177,6 +177,101 @@ DWORD WINAPI WexNetConnectWifi( const char *ssid, const char *passphrase, BOOL s
 DWORD WINAPI WexNetDisconnect( void );
 DWORD WINAPI WexNetEnable( void );
 
+/* Network Connections (netshell.dll): the computer's adapters, and the profiles of NetworkManager that are connections of
+ * their own (VPN, and a bridge, bond or VLAN a person made). A connection is named by its key. */
+#define WEX_NET_VPN      3
+#define WEX_NET_BRIDGE   4
+
+#define WEX_NET_STATE_DISABLED      0
+#define WEX_NET_STATE_UNPLUGGED     1
+#define WEX_NET_STATE_DISCONNECTED  2   /* Wi-Fi without a network, Ethernet without an address, a VPN not connected */
+#define WEX_NET_STATE_CONNECTING    3
+#define WEX_NET_STATE_ACQUIRING     4   /* waits for an address */
+#define WEX_NET_STATE_CONNECTED     5
+#define WEX_NET_STATE_DISCONNECTING 6
+
+typedef struct
+{
+    char  key[64];            /* an adapter's interface name, a profile's UUID */
+    DWORD type;               /* WEX_NET_* */
+    DWORD state;              /* WEX_NET_STATE_* */
+    BOOL  managed;            /* NetworkManager looks after it: it can be enabled, disabled and repaired */
+    BOOL  has_profile;        /* it has settings to read and change (WexNetGetIp, WexNetSetIp) */
+    BOOL  limited;            /* limited or no connectivity */
+    char  ifname[32];         /* empty: none known */
+    char  name[128];          /* VPN and bridge: the profile's name in NetworkManager; adapters have none there */
+    char  driver[32];
+    char  hwaddr[24];
+    char  ssid[64];           /* Wi-Fi: network joined */
+    DWORD signal;             /* Wi-Fi: 0..100 */
+    DWORD speed_mbps;         /* 0 if unknown */
+} WEX_NET_CONNECTION;
+
+/* The lists below are separated by spaces, an address with its prefix length ("192.168.1.5/24"). */
+typedef struct
+{
+    DWORD duration;           /* seconds since the connection got its address, 0 if unknown */
+    BOOL  dhcp;
+    char  addresses[256];
+    char  gateway[16];
+    char  dns[256];
+    char  wins[128];
+    char  addresses6[512];
+    char  dhcp_server[16];
+    DWORD lease_obtained;     /* seconds since 1970, 0 if unknown */
+    DWORD lease_expires;
+} WEX_NET_DETAILS;
+
+#define WEX_NET_IP_AUTO     0
+#define WEX_NET_IP_MANUAL   1
+#define WEX_NET_IP_DISABLED 2
+#define WEX_NET_IP_OTHER    3   /* shared, link-local: shown, not changed */
+
+typedef struct
+{
+    DWORD method;             /* WEX_NET_IP_* */
+    DWORD method6;
+    char  addresses[512];
+    char  gateways[256];      /* "192.168.1.1/0": the metric follows the slash, 0 is automatic; the first is the usual one */
+    char  dns[256];           /* empty: the servers of DHCP */
+    char  search[256];        /* DNS suffixes to append */
+    char  addresses6[512];
+    char  gateway6[48];
+    char  dns6[256];
+} WEX_NET_IP;
+
+#define WEX_NET_SET_IP4 0x01
+#define WEX_NET_SET_IP6 0x02
+
+#define WEX_NET_ACTION_DISABLE 0   /* a VPN: disconnect */
+#define WEX_NET_ACTION_ENABLE  1   /* a VPN: connect */
+#define WEX_NET_ACTION_RENEW   2   /* connect again, which asks for a new address */
+#define WEX_NET_ACTION_LEAVE   3   /* Wi-Fi: leave the network, the adapter stays on */
+
+/* why a connection could not be made (ERROR_CONNECTION_ABORTED, ERROR_TIMEOUT) */
+#define WEX_NET_FAIL_OTHER     0
+#define WEX_NET_FAIL_KEY       1   /* the key or password is wrong or missing */
+#define WEX_NET_FAIL_ADDRESS   2   /* no address was given */
+#define WEX_NET_FAIL_TIMEOUT   3   /* the network did not answer in time */
+#define WEX_NET_FAIL_NOT_FOUND 4   /* the wireless network is out of range */
+#define WEX_NET_FAIL_CABLE     5   /* no cable */
+
+DWORD WINAPI WexNetList( WEX_NET_CONNECTION *list, DWORD max, DWORD *count );
+DWORD WINAPI WexNetGetDetails( const char *key, WEX_NET_DETAILS *details );
+DWORD WINAPI WexNetGetIp( const char *key, WEX_NET_IP *ip );
+/* These wait for polkit's password dialog and for the result, with the owner window disabled. message (may be NULL) gets
+ * NetworkManager's own words for a refusal. */
+DWORD WINAPI WexNetSetIp( HWND owner, const char *key, const WEX_NET_IP *ip, DWORD which, char *message, DWORD message_size );
+DWORD WINAPI WexNetAction( HWND owner, const char *key, DWORD action, DWORD *reason, char *message, DWORD message_size );
+/* the name of a profile (WEX_NET_VPN, WEX_NET_BRIDGE) */
+DWORD WINAPI WexNetRename( HWND owner, const char *key, const char *name, char *message, DWORD message_size );
+/* Joins a wireless network and waits until it is connected. The key goes to NetworkManager only; a network that could not
+ * be joined is not remembered there. */
+DWORD WINAPI WexNetJoinWifi( HWND owner, const char *ssid, const char *passphrase, BOOL sae, DWORD *reason,
+                             char *message, DWORD message_size );
+/* Empties the DNS cache of systemd-resolved; ERROR_NOT_SUPPORTED when it does not run, so that there is no cache. */
+DWORD WINAPI WexDnsFlush( void );
+
 /* the logged-in user: AccountsService */
 typedef struct { char name[64]; char real_name[128]; char icon_file[260]; } WEX_USER;
 
