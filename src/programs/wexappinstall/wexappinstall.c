@@ -25,7 +25,8 @@
  * the package, and Install and Cancel. Install is there only when the signature is trusted (measured on Windows 11: for a
  * package whose publisher is not trusted the button is greyed out and the window says why; there is no way around it in
  * the window). Everything about the package comes from "wexappx query", which reads it as the installer does, and the
- * installing is "wexappx install" without --development; this program parses nothing itself.
+ * installing is "wexappx install" without --development; this program parses nothing itself. An app whose framework
+ * packages are not installed says which ones, and looks again when the window becomes active.
  *
  *   wexappinstall PACKAGE
  *
@@ -51,6 +52,8 @@
 struct info
 {
     WCHAR state[32], name[128], display[256], publisher[512], signer[256], version[64], problem[256], note[512];
+    WCHAR missing[512];       /* the packages the app needs and that are not installed, one on a line */
+    BOOL component;           /* the setup offers one of them */
 };
 
 static struct info info;
@@ -93,6 +96,23 @@ static HANDLE run_wexappx( const WCHAR *args, HANDLE log )
     return process.hProcess;
 }
 
+/* missing=NAME version VERSION: "NAME, version VERSION or later" on a line of its own */
+static void add_missing( struct info *info, const WCHAR *value )
+{
+    /* the frameworks of the setup's component "UWP application frameworks" (scripts/wex-components.py) */
+    static const WCHAR *offered[] = { L"Microsoft.UI.Xaml.2.8 ", L"Microsoft.NET.Native.Framework.2.2 ",
+                                      L"Microsoft.NET.Native.Runtime.2.2 ", L"Microsoft.VCLibs.140.00" };
+    const WCHAR *version = wcsstr( value, L" version " );
+    WCHAR line[320];
+    unsigned int i;
+
+    if (!version) return;
+    swprintf( line, ARRAY_SIZE(line), L"%s%.*s, version %.40s or later", info->missing[0] ? L"\r\n" : L"",
+              (int)min( version - value, 200 ), value, version + 9 );
+    if (wcslen( info->missing ) + wcslen( line ) < ARRAY_SIZE(info->missing)) wcscat( info->missing, line );
+    for (i = 0; i < ARRAY_SIZE(offered); i++) if (!wcsncmp( value, offered[i], wcslen( offered[i] ) )) info->component = TRUE;
+}
+
 static void set_field( struct info *info, const WCHAR *key, size_t key_len, const WCHAR *value )
 {
     struct { const WCHAR *key; WCHAR *dest; size_t size; } fields[] =
@@ -104,6 +124,7 @@ static void set_field( struct info *info, const WCHAR *key, size_t key_len, cons
     };
     unsigned int i;
 
+    if (key_len == 7 && !wcsncmp( key, L"missing", 7 )) { add_missing( info, value ); return; }
     for (i = 0; i < ARRAY_SIZE(fields); i++)
         if (wcslen( fields[i].key ) == key_len && !wcsncmp( fields[i].key, key, key_len ) && wcslen( value ) < fields[i].size)
             wcscpy( fields[i].dest, value );
@@ -172,6 +193,15 @@ static void common_name( const WCHAR *subject, WCHAR *out, size_t size )
 /* why the install is not offered; empty when it is */
 static const WCHAR *refusal_text(void)
 {
+    static WCHAR needs[1024];
+
+    if (!wcscmp( info.state, L"trusted" ) && info.missing[0])
+    {
+        swprintf( needs, ARRAY_SIZE(needs), L"This app needs a package that is not installed on this computer:\r\n%s\r\n%s", info.missing,
+                  info.component ? L"Install \"UWP application frameworks\" from Administrative Tools, Windows Components, then come back to this window."
+                                 : L"If you have its file (.msix or .appx), open it to install it, then come back to this window." );
+        return needs;
+    }
     if (!wcscmp( info.state, L"trusted" )) return L"";
     if (!wcscmp( info.state, L"untrusted" ))
         return L"The certificate of the publisher of this package is not trusted on this computer, so the package cannot be "
@@ -274,6 +304,15 @@ static LRESULT CALLBACK window_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
 {
     switch (msg)
     {
+    case WM_ACTIVATE:
+        /* back from installing what was missing: look again */
+        if (LOWORD(wp) != WA_INACTIVE && info.missing[0] && !installing)
+        {
+            memset( &info, 0, sizeof(info) );
+            load_info();
+            update_texts();
+        }
+        break;
     case WM_CREATE:
     {
         HINSTANCE instance = GetModuleHandleW( NULL );

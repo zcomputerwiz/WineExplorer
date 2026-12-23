@@ -26,6 +26,7 @@ separate gates. A Winetricks verb is useful prior art, not a licensing grant.
 | copilot | Enabled | Enterprise x64 MSI pinned by SHA-256 and size, installed the same way; needs webview2 (see below) |
 | xact | Disabled pending matched-package/terms integration | First-party DirectX package acquired, but differs from historical pinned hash; outer terms are extractable. Need full applicable terms chain, bounded reviewed extraction and architecture-specific functional/audio proof |
 | physx | Disabled pending modern recipe/testing | 9.23.1019 package downloaded/hashed; old Winetricks bug cutoff is stale. Need matched terms extraction, reviewed recipe change and actual CPU/runtime/application compatibility tests; GPU acceleration is not implied |
+| Windows App Runtime (1.8, 2) | **Not offered** (owner, 2026-12-23) | Its terms do not allow our use: "to develop and test your applications, solely for use on Windows" (Microsoft Windows App SDK, section 1a). Read on 2026-12-23: `license.txt` in Microsoft's packages `microsoft.windowsappsdk.runtime` 1.8.260921001 and 2.7.2 on nuget.org (the same text in both), Microsoft's download page and its deployment guide, which name no other terms. Not read: the runtime's own installer and its redistributable zip. A package that the user brings installs with `wexappx` or a double click; an app without it says what is missing |
 
 No component is permanently rejected merely because a standalone vendor DOCX
 URL was not found. Current production acquisition supports the pinned VC DOCX;
