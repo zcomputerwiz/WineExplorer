@@ -205,7 +205,8 @@ title() { [ $1 = foot ] && echo "$FOOT_TITLE" || echo "$PLAIN_TITLE"; }
 colour() { [ $1 = foot ] && echo 338855 || echo 0000ff; }
 for name in $NAMES; do
     first=$(bbox start-$name $(colour $name) HEADLESS-1)
-    [ "$first" != none ] || [ "$CASE" = min-born ] || { echo "FAIL the $name window is not on HEADLESS-1 at the start"; RC=1; first="0 0 1 1"; }
+    # fs-output starts the session with the pointer on output 2, where the native window then opens; it takes no part in the case
+    [ "$first" != none ] || [ "$CASE" = min-born ] || [ "$CASE" = fs-output ] || { echo "FAIL the $name window is not on HEADLESS-1 at the start"; RC=1; first="0 0 1 1"; }
     read -r x0 y0 x1 y1 <<<"$first"
     OX0[$name]=$x0; OY0[$name]=$y0; OW[$name]=$((x1 - x0 + 1)); OH[$name]=$((y1 - y0 + 1))
     echo "$name at the start: bbox $first; $(ctl "$(title $name)" state)"

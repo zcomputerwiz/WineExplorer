@@ -20,6 +20,8 @@ OUT=${OUT:-/root/x11fx-out}
 BG=${BG:-3a6ea5}
 export DISPLAY=:97 WINEPREFIX=${WINEPREFIX:-/root/x11fx-pfx} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINEDEBUG=${WINEDEBUG:--all}
 unset WAYLAND_DISPLAY
+# a recycle bin of its own: the account's one can be full, and its icon is in the picture (batch 1265)
+export XDG_DATA_HOME=$OUT/data; rm -rf "${XDG_DATA_HOME:?}"
 mkdir -p "$OUT"
 XVFB_DISPLAY=$DISPLAY; . "$(dirname "$(readlink -f "$0")")/lib-stop-mine.sh"; stop_mine; sleep 1
 Xvfb :97 -screen 0 1280x800x24 +extension Composite +extension DAMAGE +extension RENDER >"$OUT/xvfb.log" 2>&1 &
