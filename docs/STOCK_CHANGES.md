@@ -6,6 +6,48 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## shell32, comdlg32, loader: Folder Options, Recycle Bin Properties, and SHGetSetSettings (Wine branch `claude/folder-options-wine`, 2026-12-23; not built or run yet)
+
+* `include/shlobj.h`: added missing XP/Vista `SSF_*` masks (`SSF_SERVERADMINUI`, `SSF_SORTCOLUMNS`, `SSF_FILTER`,
+  `SSF_WEBVIEW`, `SSF_SHOWSUPERHIDDEN`, `SSF_SEPPROCESS`, `SSF_NONETCRAWLING`, `SSF_STARTPANELON`, `SSF_SHOWSTARTPAGE`,
+  `SSF_AUTOCHECKSELECT`, `SSF_ICONSONLY`, `SSF_SHOWTYPEOVERLAY`, `SSF_SHOWSTATUSBAR`). `SHELLSTATE` binary layout (32
+  bytes, pack 1) is unchanged.
+* `dlls/shell32/shellord.c`: completed `SHGetSetSettings` (read and write) against the 36-byte `Explorer\ShellState`
+  binary value and `Explorer\Advanced` DWORD values, preserving unmasked fields and broadcasting `WM_SETTINGCHANGE`
+  (`L"ShellState"`). Fixed `SHGetSettings` `HideFileExt` inversion (`0` = show extensions, `1` = hide) and `dwDataSize`
+  reuse bug. Wired `SHObjectProperties` for `SHOP_FILEPATH` + `::{645FF040-5081-101B-9F08-00AA002F954E}` to open
+  Recycle Bin Properties.
+* `dlls/shell32/folder_options.c` (new, ported in part from ReactOS `dll/win32/shell32/dialogs/`), `Makefile.in`,
+  `shell32.spec`, `shell32.rgs`, `shresdef.h`, `shell32.rc`, `shell32_main.h`: added the single-instance Folder Options
+  property sheet (General, View, File Types; Offline Files omitted), `Options_RunDLL`/`A`/`W` (`0` General, `2` View,
+  `7` File Types; `6` is not bound to Recycle Bin because ReactOS uses `6` for Vista+ taskbar toolbars), Control Panel
+  CLSID `{6DFD7C5C-2451-11d3-A299-00C04F8EF6AF}` registration, and the global Recycle Bin Properties page. Enforced
+  `REST_NOFOLDEROPTIONS`.
+* `loader/wine.inf.in`: populated `HKLM\...\Explorer\Advanced\Folder\*` entries (supported items enabled; unimplemented
+  items marked `Grayed=1`; `SuperHidden\Policy\DontShowSuperHidden` policy key).
+* `dlls/shell32/enumidlist.c`: `CreateFolderEnumList` returns hidden system files only with `SHCONTF_INCLUDESUPERHIDDEN`, as documented;
+  `shfldr_fs.c` (a new folder's name) and `programs/winefile` ask for them. `wineboot` does not, so a hidden system file in the Startup folder is
+  no longer started. `shlview_cmenu.c`: New Folder no longer uses an unset ID list
+  when the folder could not be made.
+* `dlls/shell32/shlview.c`: obeys `Hidden` and `ShowSuperHidden` (plus `REST_DONTSHOWSUPERHIDDEN`) during fill/sync. Single click
+  (`SSF_DOUBLECLICKINWEBVIEW`): an item opens at `NM_CLICK` when the button went down on it (`press_item`) and was not dragged; not with
+  `LVS_EX_ONECLICKACTIVATE`, for which our list view activates when the button goes down. `LVS_EX_TRACKSELECT` selects the item pointed at,
+  and `NM_HOVER` refuses that while a name is edited, a button or Ctrl/Shift is held, or the item is selected already. No click starts
+  renaming then (`rename_wanted`). `IconUnderline`: `NM_CUSTOMDRAW`, in Details for the name only; the view sets the hot item.
+  A changed folder option (`WM_SETTINGCHANGE` with "ShellState", "Policy", IconUnderline or no section) reads the folder again and keeps
+  the selection; while a name is edited it waits for the end.
+* `dlls/shell32/shlexec.c`: a folder given by its ID list opens like one given by its path. The command line of the Folder class was used as
+  the file name, which failed with "Invalid name" since that command is quoted.
+* `programs/attrib/attrib.c`: several `+X` and `-X` arguments all count (`attrib +S +H` set only the hidden attribute).
+* `dlls/shell32/ebrowser.c`: `ICommDlgBrowser3_fnOnDefaultCommand` obeys `CABINETSTATE.fNewWindowMode` for
+  `CabinetWClass` windows.
+* `dlls/shell32/shlfileop.c`: `delete_files` obeys `BitBucket\NukeOnDelete` and `SSF_NOCONFIRMRECYCLE` on
+  `FOF_ALLOWUNDO` deletes.
+* `dlls/shell32/shlview_cmenu.c`: Recycle Bin folder background `Properties` opens `show_recycle_bin_properties`, a sheet in a process of its own (`Options_RunDLL 1000`, our own number).
+* `dlls/shell32/cpanelfolder.c`: hides `{6DFD7C5C-2451-11d3-A299-00C04F8EF6AF}` when `REST_NOFOLDEROPTIONS` is set.
+* `dlls/comdlg32/filedlg.c`, `dlls/comdlg32/itemdlg.c`: forward `WM_SETTINGCHANGE` to the embedded shell view.
+* Test: `dlls/shell32/tests/settings.c` (new, added to `tests/Makefile.in`). Also `scripts/folder-options-check.sh`, with the dialog and a folder window.
+
 ## rpcrt4: RpcServerInqCallAttributesW/A and RpcServerInqBindingHandle (WO-A, Wine branch `claude/rpc-call-attributes` 08c53f94 and dde6169d, 2026-12-12)
 
 * `dlls/rpcrt4/rpc_binding.c`, `rpcrt4.spec`, `include/rpcasync.h`, `include/rpcdce.h`: the two exports were stubs

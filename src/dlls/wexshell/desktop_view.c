@@ -202,6 +202,13 @@ static void populate_directory_items(const WCHAR *folder_path, int *cur_row, int
     WIN32_FIND_DATAW fd;
     HANDLE hFind;
     WCHAR search_path[MAX_PATH];
+    SHELLSTATE ss;
+    BOOL show_hidden, show_super_hidden;
+
+    memset(&ss, 0, sizeof(ss));
+    SHGetSetSettings(&ss, SSF_SHOWALLOBJECTS | SSF_SHOWSUPERHIDDEN, FALSE);
+    show_hidden = ss.fShowAllObjects != 0;
+    show_super_hidden = show_hidden && ss.fShowSuperHidden && !shell_restricted(L"DontShowSuperHidden");
 
     swprintf(search_path, MAX_PATH, L"%s\\*", folder_path);
     hFind = FindFirstFileW(search_path, &fd);
@@ -212,8 +219,14 @@ static void populate_directory_items(const WCHAR *folder_path, int *cur_row, int
         WCHAR full_path[MAX_PATH];
         SHFILEINFOW sfi;
         DESKTOP_ITEM_TYPE itype;
+        BOOL is_hidden = (fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) != 0;
+        BOOL is_super_hidden = is_hidden && (fd.dwFileAttributes & FILE_ATTRIBUTE_SYSTEM) != 0;
 
         if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..") || !wcscmp(fd.cFileName, L"desktop.ini"))
+            continue;
+        if (is_super_hidden && !show_super_hidden)
+            continue;
+        if (is_hidden && !show_hidden)
             continue;
 
         swprintf(full_path, MAX_PATH, L"%s\\%s", folder_path, fd.cFileName);
@@ -262,9 +275,89 @@ static void update_recycle_bin_icon(void)
     if (g_desktop_view.hwnd) InvalidateRect(g_desktop_view.hwnd, NULL, FALSE);
 }
 
+static void desktop_load_click_settings(void)
+{
+    SHELLSTATE ss;
+    DWORD val = 3, size = sizeof(val);
+
+    memset(&ss, 0, sizeof(ss));
+    SHGetSetSettings(&ss, SSF_DOUBLECLICKINWEBVIEW, FALSE);
+    g_desktop_view.single_click = !ss.fDoubleClickInWebView;
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer",
+                 L"IconUnderline", RRF_RT_REG_DWORD, NULL, &val, &size);
+    g_desktop_view.underline_mode = (val == 2) ? 2 : 0;
+}
+
+static BOOL same_item(const DESKTOP_ITEM *a, const DESKTOP_ITEM *b)
+{
+    return a->csidl == b->csidl && (a->csidl != -1 || !wcsicmp(a->target_path, b->target_path));
+}
+
+/* the place is on a monitor that is there (on one of them, or on the only one above the taskbar) */
+static BOOL position_is_visible(const DESKTOP_ITEM *item)
+{
+    POINT middle = { item->pos.x + g_desktop_view.grid_cx / 2, item->pos.y + g_desktop_view.grid_cy / 2 };
+    MONITORINFO info;
+
+    if (!g_desktop_view.host_monitors)
+        return item->pos.x < GetSystemMetrics(SM_CXSCREEN) && item->pos.y < rows_per_column() * g_desktop_view.grid_cy;
+    get_item_monitor(item, &info);
+    return PtInRect(&info.rcMonitor, middle);
+}
+
+/* After a refresh the icons are where the user has put them, and still selected; new ones take the first free places. */
+static void restore_positions(DESKTOP_ITEM **old, int old_count)
+{
+    int i, j, row = 0, col = 0;
+    BOOL *placed = calloc(g_desktop_view.item_count + 1, sizeof(*placed));
+
+    if (!placed) return;
+    for (i = 0; i < g_desktop_view.item_count; i++)
+    {
+        DESKTOP_ITEM *item = g_desktop_view.items[i];
+
+        for (j = 0; j < old_count && !same_item(item, old[j]); j++) {}
+        if (j == old_count) continue;
+        item->selected = old[j]->selected;
+        item->focused = old[j]->focused;
+        if (!position_is_visible(old[j])) continue;
+        item->pos = old[j]->pos;
+        item->base = old[j]->base;
+        item->grid_x = old[j]->grid_x;
+        item->grid_y = old[j]->grid_y;
+        update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
+        placed[i] = TRUE;
+    }
+    for (i = 0; i < g_desktop_view.item_count; i++)
+    {
+        DESKTOP_ITEM *item = g_desktop_view.items[i];
+
+        if (placed[i]) continue;
+        for (;; next_cell(&row, &col))
+        {
+            RECT cell, overlap;
+
+            SetRect(&cell, col * g_desktop_view.grid_cx, row * g_desktop_view.grid_cy,
+                    (col + 1) * g_desktop_view.grid_cx, (row + 1) * g_desktop_view.grid_cy);
+            for (j = 0; j < g_desktop_view.item_count; j++)
+                if (placed[j] && IntersectRect(&overlap, &cell, &g_desktop_view.items[j]->bounds)) break;
+            if (j == g_desktop_view.item_count) break;
+        }
+        item->grid_x = col;
+        item->grid_y = row;
+        item->pos.x = col * g_desktop_view.grid_cx;
+        item->pos.y = row * g_desktop_view.grid_cy;
+        update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
+        placed[i] = TRUE;
+    }
+    free(placed);
+}
+
 void desktop_view_refresh(void)
 {
-    int row = 0, col = 0;
+    static int last_grid_cx, last_grid_cy;
+    DESKTOP_ITEM **old_items;
+    int row = 0, col = 0, old_count, i;
     WCHAR user_desktop[MAX_PATH];
     WCHAR common_desktop[MAX_PATH];
     THEME_CONFIG config, *theme = &config;
@@ -274,8 +367,21 @@ void desktop_view_refresh(void)
      * view exists. Its grid dimensions are not initialized until creation. */
     if (!g_desktop_view.hwnd || !g_desktop_view.grid_cy) return;
 
+    desktop_load_click_settings();
+    g_desktop_view.hover_index = -1;
     user_desktop[0] = 0;
-    free_all_items();
+    /* the items are made anew: a press or a drag of one of them ends here */
+    if (g_desktop_view.drag_active || g_desktop_view.marquee_active)
+    {
+        g_desktop_view.drag_active = g_desktop_view.marquee_active = FALSE;
+        SetRectEmpty(&g_desktop_view.marquee_rect);
+        if (GetCapture() == g_desktop_view.hwnd) ReleaseCapture();
+    }
+    g_desktop_view.dragged_index = -1;
+    old_items = g_desktop_view.items;
+    old_count = g_desktop_view.item_count;
+    g_desktop_view.items = NULL;
+    g_desktop_view.item_count = g_desktop_view.item_capacity = 0;
     g_rb_full = -1;
 
     /* 1. The special folders shown on the desktop ("Desktop Items"), named and drawn by the namespace */
@@ -305,6 +411,17 @@ void desktop_view_refresh(void)
         if (wcsicmp(user_desktop, common_desktop) != 0)
             populate_directory_items(common_desktop, &row, &col);
     }
+
+    if (old_count && !g_desktop_view.auto_arrange && last_grid_cx == g_desktop_view.grid_cx && last_grid_cy == g_desktop_view.grid_cy)
+        restore_positions(old_items, old_count);
+    last_grid_cx = g_desktop_view.grid_cx;
+    last_grid_cy = g_desktop_view.grid_cy;
+    for (i = 0; i < old_count; i++)
+    {
+        if (old_items[i]->icon) DestroyIcon(old_items[i]->icon);
+        free(old_items[i]);
+    }
+    free(old_items);
 
     /* 3. Reload wallpaper if configured */
     if (theme)
@@ -714,12 +831,14 @@ static void draw_icon_tinted(HDC hdc, HICON icon, int x, int y, int size, COLORR
     if (info.hbmMask) DeleteObject(info.hbmMask);
 }
 
-static void draw_desktop_item(HDC hdc, DESKTOP_ITEM *item, HFONT font)
+static void draw_desktop_item(HDC hdc, DESKTOP_ITEM *item, HFONT font, HFONT underline_font, BOOL hovered)
 {
     RECT icon_rc, label_rc, text_rc;
     /* the selection is blue while no other window is active, gray otherwise */
     HWND fg = GetForegroundWindow();
     BOOL focus = !fg || GetAncestor(fg, GA_ROOT) == GetAncestor(g_desktop_view.hwnd, GA_ROOT);
+    BOOL underline = g_desktop_view.single_click && underline_font &&
+                     (g_desktop_view.underline_mode == 0 || hovered);
     HFONT old_font;
 
     item_layout(hdc, item, font, item->selected, &icon_rc, &label_rc);
@@ -734,7 +853,7 @@ static void draw_desktop_item(HDC hdc, DESKTOP_ITEM *item, HFONT font)
                        0, NULL, DI_NORMAL);
     }
 
-    old_font = SelectObject(hdc, font);
+    old_font = SelectObject(hdc, underline ? underline_font : font);
     SetBkMode(hdc, TRANSPARENT);
     text_rc = label_rc;
 
@@ -817,13 +936,25 @@ void desktop_view_paint(HDC hdc, const RECT *clip_rect)
     /* 2. Paint desktop icons */
     if (g_desktop_view.show_desktop_icons && !icons_held)
     {
+        HFONT underline_font = NULL;
+
+        if (g_desktop_view.single_click)
+        {
+            LOGFONTW lf;
+            if (GetObjectW(font, sizeof(lf), &lf))
+            {
+                lf.lfUnderline = TRUE;
+                underline_font = CreateFontIndirectW(&lf);
+            }
+        }
         for (i = 0; i < g_desktop_view.item_count; i++)
         {
             DESKTOP_ITEM *item = g_desktop_view.items[i];
             RECT intersect;
             if (IntersectRect(&intersect, &clip, &item->bounds))
-                draw_desktop_item(mem_dc, item, font);
+                draw_desktop_item(mem_dc, item, font, underline_font, i == g_desktop_view.hover_index);
         }
+        if (underline_font) DeleteObject(underline_font);
     }
 
     /* 3. Draw selection marquee */
@@ -907,33 +1038,43 @@ static void show_desktop_context_menu(HWND hwnd, POINT pt)
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hMenu, MF_STRING, IDM_PROPERTIES, L"P&roperties");
 
+    g_desktop_view.menu_open = TRUE;
     TrackPopupMenu(hMenu, TPM_LEFTALIGN | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, NULL);
+    g_desktop_view.menu_open = FALSE;
     DestroyMenu(hMenu);
+}
+
+static void delete_file(HWND hwnd, const WCHAR *path)
+{
+    WCHAR buf[MAX_PATH + 2];
+    SHFILEOPSTRUCTW op;
+
+    memset(buf, 0, sizeof(buf));
+    lstrcpynW(buf, path, MAX_PATH);
+
+    memset(&op, 0, sizeof(op));
+    op.hwnd = hwnd;
+    op.wFunc = FO_DELETE;
+    op.pFrom = buf;
+    op.fFlags = FOF_ALLOWUNDO;
+
+    SHFileOperationW(&op);
 }
 
 static void delete_selected_items(HWND hwnd)
 {
-    int i;
+    WCHAR (*paths)[MAX_PATH];
+    int i, count = 0;
+
+    /* first what is selected now: while a question is open the icons can be made anew, and others be selected */
+    if (!(paths = malloc((g_desktop_view.item_count + 1) * sizeof(*paths)))) return;
     for (i = 0; i < g_desktop_view.item_count; i++)
     {
-        DESKTOP_ITEM *item = g_desktop_view.items[i];
-        if (item->selected && item->type != DESKTOP_ITEM_NAMESPACE && item->target_path[0])
-        {
-            WCHAR buf[MAX_PATH + 2];
-            SHFILEOPSTRUCTW op;
-
-            memset(buf, 0, sizeof(buf));
-            lstrcpynW(buf, item->target_path, MAX_PATH);
-
-            memset(&op, 0, sizeof(op));
-            op.hwnd = hwnd;
-            op.wFunc = FO_DELETE;
-            op.pFrom = buf;
-            op.fFlags = FOF_ALLOWUNDO;
-
-            SHFileOperationW(&op);
-        }
+        const DESKTOP_ITEM *item = g_desktop_view.items[i];
+        if (item->selected && item->type != DESKTOP_ITEM_NAMESPACE && item->target_path[0]) lstrcpyW(paths[count++], item->target_path);
     }
+    for (i = 0; i < count; i++) delete_file(hwnd, paths[i]);
+    free(paths);
     desktop_view_refresh();
 }
 
@@ -944,6 +1085,7 @@ static void show_item_context_menu(HWND hwnd, DESKTOP_ITEM *item, POINT pt)
     BOOL is_my_network = item->csidl == CSIDL_NETWORK;
     BOOL is_recycle_bin = item->csidl == CSIDL_BITBUCKET;
     BOOL is_namespace = (item->type == DESKTOP_ITEM_NAMESPACE);
+    DESKTOP_ITEM copy = *item;   /* a refresh while the menu is open makes the items anew */
     UINT cmd;
 
     AppendMenuW(hMenu, MF_STRING | MF_DEFAULT, IDM_ITEM_OPEN, L"&Open");
@@ -968,9 +1110,12 @@ static void show_item_context_menu(HWND hwnd, DESKTOP_ITEM *item, POINT pt)
     AppendMenuW(hMenu, MF_STRING, IDM_ITEM_PROPERTIES, L"P&roperties");
 
     SetForegroundWindow(hwnd);
+    g_desktop_view.menu_open = TRUE;
     cmd = TrackPopupMenu(hMenu, TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD,
                          pt.x, pt.y, 0, hwnd, NULL);
+    g_desktop_view.menu_open = FALSE;
     DestroyMenu(hMenu);
+    item = &copy;
 
     switch (cmd)
     {
@@ -994,7 +1139,9 @@ static void show_item_context_menu(HWND hwnd, DESKTOP_ITEM *item, POINT pt)
         SHEmptyRecycleBinW(hwnd, NULL, 0);
         break;
     case IDM_ITEM_DELETE:
-        delete_selected_items(hwnd);
+        /* the icon the menu was opened for, whatever is selected by now */
+        if (item->type != DESKTOP_ITEM_NAMESPACE && item->target_path[0]) delete_file(hwnd, item->target_path);
+        desktop_view_refresh();
         break;
     case IDM_ITEM_PROPERTIES:
         if (is_my_computer)
@@ -1002,7 +1149,7 @@ static void show_item_context_menu(HWND hwnd, DESKTOP_ITEM *item, POINT pt)
         else if (is_my_network)
             ShellExecuteW(NULL, L"open", L"control.exe", L"ncpa.cpl", NULL, SW_SHOWNORMAL);
         else if (is_recycle_bin)
-            ShellExecuteW(NULL, L"open", L"rundll32.exe", L"shell32.dll,Options_RunDLL 7", NULL, SW_SHOWNORMAL);
+            SHObjectProperties(hwnd, SHOP_FILEPATH, L"::{645FF040-5081-101B-9F08-00AA002F954E}", NULL);
         else
             ShellExecuteW(NULL, L"properties", item->target_path, NULL, NULL, SW_SHOWNORMAL);
         break;
@@ -1064,7 +1211,11 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
     }
 
     case WM_SETTINGCHANGE:
-        if (wparam == SPI_SETDESKWALLPAPER) desktop_view_refresh();
+        if (wparam == SPI_SETDESKWALLPAPER ||
+            (wparam == 0 && (!lparam ||
+             !wcsicmp((const WCHAR *)lparam, L"ShellState") ||
+             !wcsicmp((const WCHAR *)lparam, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\IconUnderline"))))
+            desktop_view_refresh();
         return 0;
 
     case WM_DISPLAYCHANGE:
@@ -1144,6 +1295,8 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
 
             g_desktop_view.drag_active = TRUE;
             g_desktop_view.dragged_index = hit_idx;
+            g_desktop_view.drag_start = pt;
+            g_desktop_view.drag_moved = FALSE;
             g_desktop_view.drag_offset.x = pt.x - g_desktop_view.items[hit_idx]->pos.x;
             g_desktop_view.drag_offset.y = pt.y - g_desktop_view.items[hit_idx]->pos.y;
         }
@@ -1167,9 +1320,17 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
     {
         POINT pt = view_point(lparam);
 
-        if (g_desktop_view.drag_active && g_desktop_view.dragged_index >= 0)
+        if (!g_desktop_view.tracking_leave)
+        {
+            TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
+            g_desktop_view.tracking_leave = TrackMouseEvent(&tme);
+        }
+
+        if (g_desktop_view.drag_active && g_desktop_view.dragged_index >= 0 && g_desktop_view.dragged_index < g_desktop_view.item_count)
         {
             DESKTOP_ITEM *item = g_desktop_view.items[g_desktop_view.dragged_index];
+            if (abs(pt.x - g_desktop_view.drag_start.x) >= GetSystemMetrics(SM_CXDRAG) ||
+                abs(pt.y - g_desktop_view.drag_start.y) >= GetSystemMetrics(SM_CYDRAG)) g_desktop_view.drag_moved = TRUE;
             item->pos.x = pt.x - g_desktop_view.drag_offset.x;
             item->pos.y = pt.y - g_desktop_view.drag_offset.y;
             update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
@@ -1196,8 +1357,43 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             invalidate_screen_rect(&old_rc);
             invalidate_screen_rect(&g_desktop_view.marquee_rect);
         }
+        else if (g_desktop_view.single_click)
+        {
+            int hit = item_at(hwnd, pt);
+            if (hit != g_desktop_view.hover_index)
+            {
+                TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE | TME_HOVER, hwnd, HOVER_DEFAULT };
+
+                g_desktop_view.hover_index = hit;
+                g_desktop_view.tracking_leave = TrackMouseEvent(&tme);
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
+        }
         return 0;
     }
+
+    case WM_MOUSEHOVER:
+    {
+        /* single click: the icon pointed at gets selected */
+        POINT pt = view_point(lparam);
+        int hit = item_at(hwnd, pt), i;
+
+        if (!g_desktop_view.single_click || g_desktop_view.menu_open || hit < 0 || g_desktop_view.items[hit]->selected || g_desktop_view.drag_active ||
+            g_desktop_view.marquee_active || (wparam & (MK_CONTROL | MK_SHIFT | MK_LBUTTON | MK_RBUTTON))) return 0;
+        for (i = 0; i < g_desktop_view.item_count; i++)
+            g_desktop_view.items[i]->selected = g_desktop_view.items[i]->focused = (i == hit);
+        InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+    }
+
+    case WM_MOUSELEAVE:
+        g_desktop_view.tracking_leave = FALSE;
+        if (g_desktop_view.hover_index != -1)
+        {
+            g_desktop_view.hover_index = -1;
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
+        return 0;
 
     case WM_RECYCLE_BIN_CHANGED:
     {
@@ -1227,13 +1423,35 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
 
     case WM_LBUTTONUP:
     {
+        int clicked_idx = -1;
+
         ReleaseCapture();
 
         if (g_desktop_view.drag_active)
         {
+            DESKTOP_ITEM *clicked = NULL;
+
+            clicked_idx = g_desktop_view.dragged_index;
             g_desktop_view.drag_active = FALSE;
+            if (g_desktop_view.single_click && !(wparam & (MK_CONTROL | MK_SHIFT)) &&
+                clicked_idx >= 0 && clicked_idx < g_desktop_view.item_count &&
+                !g_desktop_view.drag_moved)
+            {
+                /* a click, not a drag: the icon stays where it was */
+                clicked = g_desktop_view.items[clicked_idx];
+                clicked->pos.x = g_desktop_view.drag_start.x - g_desktop_view.drag_offset.x;
+                clicked->pos.y = g_desktop_view.drag_start.y - g_desktop_view.drag_offset.y;
+                update_item_bounds(clicked, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
             if (g_desktop_view.align_to_grid)
                 desktop_view_align_to_grid();
+            if (clicked)
+            {
+                DESKTOP_ITEM copy = *clicked;
+                execute_item(&copy);
+                return 0;
+            }
         }
 
         if (g_desktop_view.marquee_active)
@@ -1250,8 +1468,13 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         POINT pt = view_point(lparam);
         int i;
 
+        if (g_desktop_view.single_click) return 0;
         i = item_at(hwnd, pt);
-        if (i >= 0) execute_item(g_desktop_view.items[i]);
+        if (i >= 0)
+        {
+            DESKTOP_ITEM copy = *g_desktop_view.items[i];
+            execute_item(&copy);
+        }
         return 0;
     }
 
@@ -1367,7 +1590,8 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             {
                 if (g_desktop_view.items[i]->selected)
                 {
-                    execute_item(g_desktop_view.items[i]);
+                    DESKTOP_ITEM copy = *g_desktop_view.items[i];
+                    execute_item(&copy);
                     break;
                 }
             }

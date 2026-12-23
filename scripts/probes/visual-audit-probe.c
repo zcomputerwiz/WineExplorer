@@ -29,6 +29,7 @@
  *                look comes from WM_NCACTIVATE), nothing leaves the backdrop
  *   -input       scenes that move the mouse and press buttons are allowed (lab machines only)
  *   -pos X Y, -size W H   the backdrop (default 60 60, 760 520)
+ *   -win W H     the size of the f-... windows, with their invisible borders (default 400 240)
  *   -settle MS   wait before a picture (default 700)
  * Every window belongs to an opaque, topmost backdrop of this program, and every picture is cropped to that backdrop.
  * The program changes no setting. Two pictures over white and black give each pixel's colour and opacity.
@@ -49,6 +50,7 @@
 
 static HINSTANCE inst;
 static HWND backdrop, win, extra;
+static int frame_w = 400, frame_h = 240;
 static COLORREF back_color = RGB(255, 255, 255);
 static COLORREF client_color = RGB(255, 255, 255);
 static const WCHAR *out_dir = L".";
@@ -343,7 +345,7 @@ static void run_frames(int argc, WCHAR **argv)
             swprintf(name, 128, L"%ls%ls", f->name, active ? L"" : L"-inactive");
             if (!wanted(name, argc, argv) || !host_wait()) continue;
             zero_nc = f->kind == 1;
-            win = make_window(f->style, f->ex, 180, 130, 400, 240, TRUE);
+            win = make_window(f->style, f->ex, 180, 130, frame_w, frame_h, TRUE);
             if (f->kind == 1)
             {
                 MARGINS m = { 0, 0, 1, 0 };
@@ -424,6 +426,8 @@ static const struct attr_scene
 {
     { L"a-dark", { 20 }, { 1 } },
     { L"a-capcolor", { 35 }, { 0x00c06020 } },
+    { L"a-capblack", { 35 }, { 0 } },                   /* a dark title without dark mode, */
+    { L"a-darkcapwhite", { 20, 35 }, { 1, 0x00ffffff } },   /* and dark mode with a light one */
     { L"a-textcolor", { 36 }, { 0x000000ff } },
     { L"a-bordercolor", { 34 }, { 0x0000c000 } },
     { L"a-bordernone", { 34 }, { 0xfffffffe } },
@@ -1232,6 +1236,7 @@ int wmain(int argc, WCHAR **argv)
         else if (!wcscmp(argv[i], L"-input")) opt_input = TRUE;
         else if (!wcscmp(argv[i], L"-settle") && i + 1 < argc) settle = _wtoi(argv[++i]);
         else if (!wcscmp(argv[i], L"-pos") && i + 2 < argc) { bx = _wtoi(argv[i + 1]); by = _wtoi(argv[i + 2]); i += 2; }
+        else if (!wcscmp(argv[i], L"-win") && i + 2 < argc) { frame_w = _wtoi(argv[i + 1]); frame_h = _wtoi(argv[i + 2]); i += 2; }
         else if (!wcscmp(argv[i], L"-size") && i + 2 < argc) { bw = _wtoi(argv[i + 1]); bh = _wtoi(argv[i + 2]); i += 2; }
         else { fwprintf(stderr, L"unknown option %ls\n", argv[i]); return 2; }
     }
