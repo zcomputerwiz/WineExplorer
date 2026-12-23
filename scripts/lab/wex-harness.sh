@@ -185,15 +185,21 @@ fi
 if want static; then
     echo static > "$H/step"
     echo "== static tests $(date +%T)"
-    # a changed server protocol needs a new number: two branches that each raised it merge without a conflict, and an old
-    # server would then run with new clients unnoticed (batches 1262 to 1264, 2026-12-22)
+    # a changed protocol needs a new number: two branches that each raised it merge without a conflict, and an old server would
+    # then run with new clients, or a user's server with another session 0, unnoticed (batches 1262 to 1264, 2026-12-22)
     if [ $KNOWN = 1 ]; then
-        pv() { "${G[@]}" --git-dir="$SHARED/modules/wine" show "$1:include/wine/server_protocol.h" 2>/dev/null | sed -n 's/^#define SERVER_PROTOCOL_VERSION \([0-9]*\).*/\1/p'; }
         wold=$("${SGIT[@]}" rev-parse "$BASE:wine") wnew=$("${SGIT[@]}" rev-parse "$REV:wine")
-        if ! "${G[@]}" --git-dir="$SHARED/modules/wine" diff --quiet "$wold" "$wnew" -- server/protocol.def; then
-            old=$(pv "$wold") new=$(pv "$wnew"); echo "server protocol changed: version $old, now $new"
-            [ "${new:-0}" -gt "${old:-0}" ] || fail "server/protocol.def changed and SERVER_PROTOCOL_VERSION did not rise ($old, $new)"
-        fi
+        proto()   # the file that holds the protocol, the header and the name of its number
+        {
+            local old new
+            "${G[@]}" --git-dir="$SHARED/modules/wine" diff --quiet "$wold" "$wnew" -- "$1" && return
+            old=$("${G[@]}" --git-dir="$SHARED/modules/wine" show "$wold:$2" 2>/dev/null | sed -n "s/^#define $3 *\([0-9]*\).*/\1/p")
+            new=$("${G[@]}" --git-dir="$SHARED/modules/wine" show "$wnew:$2" 2>/dev/null | sed -n "s/^#define $3 *\([0-9]*\).*/\1/p")
+            echo "$1 changed: $3 $old, now $new"
+            [ "${new:-0}" -gt "${old:-0}" ] || fail "$1 changed and $3 did not rise ($old, $new)"
+        }
+        proto server/protocol.def include/wine/server_protocol.h SERVER_PROTOCOL_VERSION
+        proto include/wine/wex_session0.h include/wine/wex_session0.h WEX_SESSION0_VERSION
     fi
     # As root: what the batch has always run. As wextest: tests that pass without rights (tried 2026-12-18). Not here:
     # test_component_machine_links, test_component_recovery, test_sysrun_conf, test_component_review and
