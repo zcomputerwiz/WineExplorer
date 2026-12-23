@@ -7,8 +7,9 @@
 #   Defaults; the open window follows each at once.
 #   General page: single click (opens when the button is released, not when it goes down, and not after a drag; pointing selects),
 #   underlined names, double click, a window for each folder.
-# Not covered: the full path in the address bar, Control Panel in My Computer, common tasks, Apply to All and Reset All Folders, File Types,
-# Recycle Bin Properties, the desktop.
+#   Apply to All Folders, and Recycle Bin Properties' two choices.
+# Not covered: the full path in the address bar, Control Panel in My Computer, common tasks, Reset All Folders, File Types. The desktop:
+# wexbuild-root/x11-desktop-click.sh.
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). Last line: PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/fopt-out}
@@ -136,6 +137,31 @@ at 500 380; xdotool click 1; at 290 155; xdotool keydown ctrl click 1 keyup ctrl
 options 0; click 200 299; ok_button      # underline only when pointed at
 at 500 380; xdotool click 1; shot hover0; same unselected hover0 "underline when pointed at: nothing is underlined"
 at 290 155; import -window "$EWIN" "$OUT/hover1.png"; changed hover0 hover1 "underline when pointed at: the name pointed at is"
+
+options 0; click 200 320; ok_button     # double click again
+# Apply to All Folders: only with the folder window it was opened from, and with the view that has now
+V='HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\WineExplorer\FolderViews'
+apply_all() { click 83 47; import -window "$FWIN" "$OUT/apply-$1.png"; click 122 148; sleep 0.6; }
+options 2; apply_all none; [ "$(count "^Folder views$")" = 0 ] && pass "Apply to All Folders does nothing without a folder window" || bad "Apply to All Folders asks although no folder window opened the dialog"
+click 291 438; till 60 '[ "$(count "^Folder Options$")" = 0 ]' || quit "Cancel does not close the dialog"
+at 500 380; xdotool click 1; sleep 0.5; xdotool key alt+t; sleep 0.8; import -window root "$OUT/tools-menu.png"; xdotool key f
+till 160 '[ "$(count "^Folder Options$")" = 1 ]' || quit "the Tools menu does not open Folder Options"
+FWIN=$(windows "^Folder Options$" | tail -n1); sleep 1.5; apply_all caller
+[ "$(count "^Folder views$")" = 1 ] && pass "Apply to All Folders asks" || bad "Apply to All Folders does not ask"
+xdotool key alt+y; sleep 1; got=$(reg_get "$V" DefaultViewMode); [ "$got" = 0x6 ] && pass "it stores the window's view, Tiles" || bad "DefaultViewMode is ${got:-missing}, not 0x6"
+ok_button
+
+# Recycle Bin Properties: the two choices exclude each other, both ways
+BIN='HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket'
+bin_sheet() {   # bin_sheet NAME X Y WANTED: a click there, OK, the registry
+    (timeout 600 ./wine rundll32.exe "shell32.dll,Options_RunDLL" 1000 >/dev/null 2>&1 &)
+    till 160 '[ "$(count "^Recycle Bin Properties$")" = 1 ]' || quit "no Recycle Bin Properties"
+    FWIN=$(windows "^Recycle Bin Properties$" | tail -n1); sleep 1.5; click "$2" "$3"; import -window "$FWIN" "$OUT/bin-$1.png"
+    xdotool key Return; till 60 '[ "$(count "^Recycle Bin Properties$")" = 0 ]' || quit "Recycle Bin Properties does not close"
+    sleep 0.5; got=$(reg_get "$BIN" NukeOnDelete); [ "$got" = "$4" ] && pass "Recycle Bin Properties, $1: NukeOnDelete is $4" || bad "Recycle Bin Properties, $1: NukeOnDelete is ${got:-missing}, not $4"
+}
+bin_sheet off 160 240 0x1
+bin_sheet on 160 172 0x0
 
 options 0; click 180 199; click 200 320; ok_button     # each folder in its own window, double click
 at 500 380; xdotool click 1; sleep 1; at 290 155; xdotool click --repeat 2 --delay 120 1
