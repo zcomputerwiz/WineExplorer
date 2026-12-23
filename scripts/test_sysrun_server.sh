@@ -8694,9 +8694,9 @@ for b in 64 32; do
         fail "s0_bridge: cannot build the BXSRV-23 probe ($b)"
 done
 BX23P="$ROOT/probes/bxsrv23probe64.exe"
-bx23_serve()   # name byte|message
+bx23_serve()   # name byte|message|ovbyte [prefix of the files it waits for: PREFIX-TAG.go, PREFIX-TAG.cont]
 {
-    s0_wine "$BX23P" serve "$1" "$2" 'D:(A;;0x12019f;;;WD)' 240 > "$ROOT/bx23-$1.out" 2>&1 &
+    s0_wine "$BX23P" serve "$1" "$2" 'D:(A;;0x12019f;;;WD)' 240 ${3:+"$3"} > "$ROOT/bx23-$1.out" 2>&1 &
     for i in $(seq 1 30); do grep -q '^serving=' "$ROOT/bx23-$1.out" 2>/dev/null && return 0; sleep 1; done
     cat "$ROOT/bx23-$1.out" >&2; fail "BXSRV-23: session 0's pipe $1 ($2) is not served"
 }
@@ -8809,21 +8809,6 @@ BX23STOPPED=""
 bx23_cont() { [ -n "$BX23STOPPED" ] && kill -CONT "$BX23STOPPED" 2>/dev/null || true; BX23STOPPED=""; }
 trap bx23_cont EXIT
 el_up "$STD"
-# the server of the run before can still be ending next to the new one, and server_pid names the first it finds: wait
-# until there is one, or the wrong one would be stopped and the other would go on reading
-bx23_one_server()   # user
-{
-    local p l n i
-    for i in $(seq 1 150); do
-        l=; n=0
-        for p in $(pgrep -u "$1" -x wineserver); do
-            grep -q '^State:.*Z' "/proc/$p/status" 2>/dev/null || { l="$l $p"; n=$((n + 1)); }
-        done
-        [ $n != 1 ] || { [ $i = 1 ] || echo "BXSRV-23: $1 had two servers for $((i - 1)) tenths of a second" >&2; echo $l; return 0; }
-        sleep 0.1
-    done
-    echo "BXSRV-23: the servers of $1 are$l" >&2
-}
 bx23_stop()   # PID: stopped, and really so before the test goes on
 {
     local i
@@ -8831,7 +8816,7 @@ bx23_stop()   # PID: stopped, and really so before the test goes on
     for i in $(seq 1 50); do grep -q '^State:.*T' "/proc/$1/status" 2>/dev/null && return 0; sleep 0.02; done
     fail "s0_bridge: the server $1 does not stop"
 }
-BX23UPID="$(bx23_one_server "$STD")"
+BX23UPID="$(server_pid "$STD")"
 BX23S0PID="$(server_pid "$S0U")"
 [ -n "$BX23UPID" ] && [ -n "$BX23S0PID" ] || fail "s0_bridge: missing wineserver pid ($BX23UPID / $BX23S0PID)"
 
