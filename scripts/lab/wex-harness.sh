@@ -208,7 +208,7 @@ if want static; then
     # test_oobe_review_layout fails on master (its probe string is gone from oobe.c); the test_g4_*, test_graphics_*,
     # test_gate_e_* and test_webview2_* files belong to the graphics lab.
     STATIC_ROOT="test_safemode test_font_tables test_runtime_repairs test_component_uwp_frameworks test_oobe_bridge test_oobe_review test_harness_watchdog test_harness_wait_capture"
-    STATIC_USER="test_assembly_registration test_component_machine_wine test_component_powershell test_component_terms test_component_uwp_xaml test_oobe_capture_audit test_timesync1 test_wexcommon test_wexrootsvc test_kbcheck test_conflict_markers test_package_versions"
+    STATIC_USER="test_assembly_registration test_component_machine_wine test_component_powershell test_component_terms test_component_uwp_xaml test_oobe_capture_audit test_timesync1 test_wexcommon test_wexrootsvc test_kbcheck test_conflict_markers test_package_versions test_secureboot"
     # shell tests, as root (bash FILE): setup's permission pass and rollback, with accounts and folders of its own in /tmp
     STATIC_SH="test_b3_machine_root"
     # from a copy with git's file modes (the D: worktree shows every file executable), where wextest can read it. The
@@ -427,6 +427,10 @@ if want bint; then
     # with elevation enforced, as installed: without it no test saw that every maximized window ended under the taskbar (BINT-74)
     x11case workarea x11-work-area.sh "PASS x11 work area"
     x11case workareaelev x11-work-area.sh "PASS x11 work area" ELEVATION=1
+    # batch 1265: Aero's menu bar, live thumbnails, a borderless full-screen window seen whole (BINT-70, 71, 69, 73)
+    x11case menuglass x11-menu-glass.sh "PASS x11 menu-glass"
+    x11case thumbs x11-thumbnails.sh "PASS x11 thumbnails"
+    x11case shape x11-fullscreen-shape.sh "PASS x11 fullscreen shape"
     # a slow setup step's evidence is kept from a run that passed as well
     for f in "$H"/x11*/slow-*.txt; do
         [ -e "$f" ] && mkdir -p "$K" && cp "$f" "$K/$(basename "${f%/*}")-${f##*/}"
@@ -550,6 +554,15 @@ if want wexcomp; then
             # BINT-37: the full-screen window follows a mode change (one output), or moves to the other monitor and back (two)
             pcase fs-monitor-mode CASE=fs-monitor OUTPUTS=1
             pcase fs-monitor-move CASE=fs-monitor OUTPUTS=2
+            # the desktop on the first monitor and a full-screen window on its own, wherever the pointer is
+            pcase fs-output CASE=fs-output
+            # the thumbnails and the first Alt+Tab in the Wayland session; the script makes a prefix of its own and wants a new OUT
+            THPFX=${L:?}/$TAG-thpfx; rm -rf "$THPFX" "$XO/thumbs"
+            COMP="$XC/build/labwc" W="$B" WINEPREFIX="$THPFX" OUT="$XO/thumbs" timeout 1200 \
+                bash "$D/scripts/wexbuild-root/wayland-thumbnails.sh" > "$XO/thumbs.log" 2>&1; rc=$?
+            tail -1 "$XO/thumbs.log"
+            [ $rc = 0 ] && tail -1 "$XO/thumbs.log" | grep -qx "PASS wayland thumbnails" ||
+                { keep "$XO/thumbs.log" "$XO/thumbs"; fail "wayland-thumbnails.sh (status $rc)"; }
             # the cases' wineserver may still hold the prefix (1.8 GB a copy); vm-prune removes any copy left behind
             # -w: the server writes the registry into the prefix as it ends, which would race the rm
             WINEPREFIX="$PCPFX" "$B/server/wineserver" -k 2>/dev/null
