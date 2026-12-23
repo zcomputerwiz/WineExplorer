@@ -52,6 +52,7 @@ sed 's/Themes.Aero.Aero.msstyles/Themes\\AeroOpen\\Aero.msstyles/' "$themes/Aero
 cp "$themes/Classic.theme" "$dir/WexClassic.theme"
 # as scripts/build_iconpack.py makes Fluent's
 (cat "$themes/Classic.theme"; printf '\n[WineExplorer]\nFrameStyle=modern\n') >"$dir/WexModern.theme"
+(cat "$themes/Classic.theme"; printf '\n[WineExplorer]\nFrameStyle=flat8\n') >"$dir/WexFlat.theme"
 RC=0
 ok() { echo "PASS $*"; }
 bad() { RC=1; echo "FAIL $*"; }
@@ -233,14 +234,20 @@ own=(glass "frame 0 asked 0 alpha 1 top 40 deep no" zero "frame 0 asked 0 alpha 
     plain "frame 0 asked 0 alpha 0 top -1 deep no" deaf "frame 0 asked 0 alpha 0 top -1 deep no")
 # after its margins of 0 are gone, uxtheme asks for the frame of "zero" as for any
 back=("${modern[@]}"); back[3]=${modern[5]}
+# the Windows 8 frame is opaque: no glass, but the program's margins come back after it
+flat=(glass "frame 3 asked 0 alpha 0 top -1 deep no" zero "frame 3 asked 1 alpha 0 top -1 deep no"
+    plain "frame 3 asked 1 alpha 0 top -1 deep no" deaf "frame 3 asked 1 alpha 0 top -1 deep no")
 states() { # WHEN SUFFIX KIND
     local i; local -n want=$3
     for i in 0 2 4 6; do same "$1, ${want[i]}" "$(now ${want[i]}$2)" "${want[i+1]}"; done
 }
-theme WexModern; for m in glass zero plain deaf; do watch $m $m 60; done; sleep 8; states "a modern theme" "" modern
+theme WexModern; for m in glass zero plain deaf; do watch $m $m 100; done; sleep 8; states "a modern theme" "" modern
 theme WexClassic; states "then one with its own frames" "" own
-for m in glass zero plain deaf; do watch $m-own $m 40; done; sleep 8; states "started under that" -own own
+for m in glass zero plain deaf; do watch $m-own $m 80; done; sleep 8; states "started under that" -own own
 theme WexModern; states "the modern theme again" "" back; states "and for those started before it" -own back
+theme WexFlat; states "the Windows 8 frame" "" flat; states "and for those started under own frames" -own flat
+theme WexModern; states "modern after Windows 8" "" back; states "and for those started under own frames, after Windows 8" -own back
+theme WexFlat; theme WexClassic; states "own frames after Windows 8" "" own
 for m in glass zero plain deaf; do for s in "" -own; do
     grep -q "deep yes" "$OUT/watch-$m$s.txt" && bad "$m$s: paints without an end" || ok "$m$s: no paint without an end"
 done; done
