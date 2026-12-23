@@ -579,6 +579,9 @@ if want wexcomp; then
             pcase held CASE=held
             # a window whose monitor goes is on the one that is left (BINT-65)
             for st in normal max full; do pcase unplug-$st CASE=unplug-windows OUTPUTS=2 STATE=$st WEX_LAB_OUTPUT_HOTPLUG=1; done
+            # maximized on the second monitor, at 150% on the right and at 100% on the left (BINT-83)
+            pcase max-monitor-right CASE=max-monitor OUTPUTS=2
+            pcase max-monitor-left CASE=max-monitor OUTPUTS=2 OUT2POS=-1280,0 OUT2SCALE=1
             # the thumbnails and the first Alt+Tab in the Wayland session; the script makes a prefix of its own and wants a new OUT
             THPFX=${L:?}/$TAG-thpfx; rm -rf "$THPFX" "$XO/thumbs"
             COMP="$XC/build/labwc" W="$B" WINEPREFIX="$THPFX" OUT="$XO/thumbs" timeout 1200 \
