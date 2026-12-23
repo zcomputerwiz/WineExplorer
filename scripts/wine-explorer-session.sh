@@ -64,7 +64,28 @@ if { [ "$WEXMODE" != normal ] || [ "$WEXOPTION" = vga ]; } && [ -z "$WIDTH" ] &&
     wex_low_resolution
 fi
 DISPLAY_PROFILE="${XDG_CONFIG_HOME:-$HOME/.config}/wineexplorer/display"
-if [ "$WEXMODE" = normal ] && [ "$WEXOPTION" != vga ] && [ -z "$WIDTH" ] && [ -r "$DISPLAY_PROFILE" ] \
+# With several monitors: the arrangement kept by Display Properties, "output x y rate(mHz) primary mode" for each, and only
+# when exactly these outputs are active. The mode of a single monitor (the profile above) is not for this case: it could
+# make the primary monitor overlap its neighbour.
+DISPLAY_LAYOUT="$DISPLAY_PROFILE-layout"
+wex_restore_layout() {
+    local active saved out x y rate primary mode args=()
+    saved=$(awk 'NF >= 6 {print $1}' "$DISPLAY_LAYOUT" | sort)
+    active=$(xrandr --current | awk '/ connected (primary )?[0-9]+x[0-9]+/ {print $1}' | sort)
+    [ -n "$saved" ] && [ "$saved" = "$active" ] || { echo "The saved arrangement is for other monitors, not used"; return 0; }
+    while read -r out x y rate primary mode; do
+        [[ "$x $y $rate" =~ ^-?[0-9]+\ -?[0-9]+\ [0-9]+$ ]] || return 0
+        args+=(--output "$out" --mode "$mode" --rate "$(awk -v rate="$rate" 'BEGIN {printf "%.3f", rate/1000}')" --pos "${x}x${y}")
+        [ "$primary" != 1 ] || args+=(--primary)
+    done < "$DISPLAY_LAYOUT"
+    xrandr "${args[@]}" || true
+}
+ACTIVE_OUTPUTS=0
+if [ "$WEXMODE" = normal ] && [ "$WEXOPTION" != vga ] && [ -z "$WIDTH" ] && command -v xrandr >/dev/null 2>&1; then
+    ACTIVE_OUTPUTS=$(xrandr --current 2>/dev/null | grep -cE ' connected (primary )?[0-9]+x[0-9]+')
+    if [ "$ACTIVE_OUTPUTS" -gt 1 ] && [ -r "$DISPLAY_LAYOUT" ]; then wex_restore_layout; fi
+fi
+if [ "$ACTIVE_OUTPUTS" -le 1 ] && [ "$WEXMODE" = normal ] && [ "$WEXOPTION" != vga ] && [ -z "$WIDTH" ] && [ -r "$DISPLAY_PROFILE" ] \
         && command -v xrandr >/dev/null 2>&1; then
     read -r SAVED_WIDTH SAVED_HEIGHT SAVED_RATE SAVED_MODE < "$DISPLAY_PROFILE"
     if [[ "$SAVED_WIDTH $SAVED_HEIGHT $SAVED_RATE" =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]]; then

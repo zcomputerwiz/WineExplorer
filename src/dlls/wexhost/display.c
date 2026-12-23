@@ -48,9 +48,9 @@
 /* The mode accepted in Display Properties, which the next normal session restores: "width height refresh(mHz)
  * name" in ~/.config/wineexplorer/display (wine-explorer-session.sh with xrandr, the Wayland session through
  * WEX_OUTPUT_MODE) */
-static DWORD persist_mode(const WEX_DISPLAY_MODE *mode,const char *name,int name_len)
+static DWORD persist_text(const char *file_name,const char *text)
 {
-    char dir[4096],path[4096],temp[4096]; const char *root=getenv("XDG_CONFIG_HOME"),*home=getenv("HOME"); FILE *file;
+    char dir[4096],path[4096],temp[4096]; const char *root=getenv("XDG_CONFIG_HOME"),*home=getenv("HOME"); FILE *file; int bad;
     if(root && root[0]=='/') snprintf(dir,sizeof(dir),"%s",root);
     else if(home) snprintf(dir,sizeof(dir),"%s/.config",home);
     else return ERROR_NOT_SUPPORTED;
@@ -58,11 +58,18 @@ static DWORD persist_mode(const WEX_DISPLAY_MODE *mode,const char *name,int name
     if(strlen(dir)+32>=sizeof(dir)) return ERROR_FILENAME_EXCED_RANGE;
     strcat(dir,"/wineexplorer");
     if(mkdir(dir,0700) && errno!=EEXIST) return ERROR_ACCESS_DENIED;
-    snprintf(path,sizeof(path),"%s/display",dir); snprintf(temp,sizeof(temp),"%s/display.tmp.%ld",dir,(long)getpid());
+    snprintf(path,sizeof(path),"%s/%s",dir,file_name); snprintf(temp,sizeof(temp),"%s/display.tmp.%ld",dir,(long)getpid());
     if(!(file=fopen(temp,"w"))) return ERROR_ACCESS_DENIED;
-    fprintf(file,"%u %u %u %.*s\n",(unsigned)mode->width,(unsigned)mode->height,(unsigned)mode->refresh,name_len,name);
-    if(fclose(file) || rename(temp,path)) { unlink(temp); return ERROR_WRITE_FAULT; }
+    bad=fputs(text,file)<0;
+    if(fclose(file) || bad || rename(temp,path)) { unlink(temp); return ERROR_WRITE_FAULT; }
     return ERROR_SUCCESS;
+}
+
+static DWORD persist_mode(const WEX_DISPLAY_MODE *mode,const char *name,int name_len)
+{
+    char text[256];
+    snprintf(text,sizeof(text),"%u %u %u %.*s\n",(unsigned)mode->width,(unsigned)mode->height,(unsigned)mode->refresh,name_len,name);
+    return persist_text("display",text);
 }
 
 /* A Wayland session: the compositor's own output, when it manages outputs (wexcomp does) */
@@ -194,6 +201,48 @@ static DWORD query(DISPLAY_CONTEXT *ctx,WEX_DISPLAY *display)
     return display->count && display->current.refresh ? ERROR_SUCCESS : ERROR_NOT_SUPPORTED;
 }
 
+/* The modes and places of all active outputs, for the next session with the same outputs: a line "output x y rate(mHz)
+ * primary(0/1) mode" for each in ~/.config/wineexplorer/display-layout (wine-explorer-session.sh). */
+NTSTATUS display_save_layout(void *args)
+{
+    struct display_save_layout_params *params=args; Display *display; XRRScreenResources *resources=NULL;
+    char text[4096]; int major=1,minor=3,i,j,length=0; RROutput primary; Window root;
+
+    params->err=ERROR_NOT_SUPPORTED;
+    if(getenv("WAYLAND_DISPLAY")) return STATUS_SUCCESS; /* the compositor's outputs, not Xwayland's */
+    pthread_once(&once,load_libraries);
+    if(!loaded || !(display=pXOpenDisplay(NULL))) return STATUS_SUCCESS;
+    root=pXDefaultRootWindow(display);
+    if(pXRRQueryVersion(display,&major,&minor) && (major>1 || (major==1 && minor>=3)))
+        resources=pXRRGetScreenResourcesCurrent(display,root);
+    if(resources)
+    {
+        primary=pXRRGetOutputPrimary(display,root);
+        params->err=ERROR_SUCCESS;
+        for(i=0;i<resources->noutput && !params->err;i++)
+        {
+            XRROutputInfo *output=pXRRGetOutputInfo(display,resources,resources->outputs[i]); XRRCrtcInfo *crtc=NULL;
+            if(output && output->connection==RR_Connected && output->crtc && (crtc=pXRRGetCrtcInfo(display,resources,output->crtc)))
+                for(j=0;j<resources->nmode;j++)
+                {
+                    const XRRModeInfo *mode=&resources->modes[j];
+                    if(mode->id!=crtc->mode) continue;
+                    length+=snprintf(text+length,sizeof(text)-length,"%.*s %d %d %u %d %.*s\n",output->nameLen,output->name,
+                                     crtc->x,crtc->y,(unsigned)describe(mode).refresh,resources->outputs[i]==primary,
+                                     (int)mode->nameLength,mode->name);
+                    if(length>=sizeof(text)) { params->err=ERROR_MORE_DATA; length=0; }
+                    break;
+                }
+            if(crtc) pXRRFreeCrtcInfo(crtc);
+            if(output) pXRRFreeOutputInfo(output);
+        }
+        pXRRFreeScreenResources(resources);
+        if(!params->err) params->err=length?persist_text("display-layout",text):ERROR_NOT_SUPPORTED;
+    }
+    pXCloseDisplay(display);
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS display_get(void *args)
 {
     struct display_get_params *params=args; DISPLAY_CONTEXT ctx;
@@ -257,6 +306,11 @@ done:
     return STATUS_SUCCESS;
 }
 #else
+NTSTATUS display_save_layout(void *args)
+{
+    ((struct display_save_layout_params *)args)->err=ERROR_NOT_SUPPORTED;
+    return STATUS_SUCCESS;
+}
 NTSTATUS display_get(void *args)
 {
     if(!wayland_get(args)) ((struct display_get_params *)args)->err=ERROR_NOT_SUPPORTED;

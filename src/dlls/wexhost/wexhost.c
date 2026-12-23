@@ -111,6 +111,15 @@ DWORD WINAPI WexDisplaySet(const WEX_DISPLAY_MODE *mode, BOOL persist)
     return params.err;
 }
 
+DWORD WINAPI WexDisplaySaveLayout(void)
+{
+    struct display_save_layout_params params={0};
+    if(!unix_ready) return ERROR_NOT_SUPPORTED;
+    if(safe_mode()) return ERROR_SUCCESS; /* lasts for the session, as in WexDisplaySet */
+    WEXHOST_CALL(display_save_layout,&params);
+    return params.err;
+}
+
 BOOL WINAPI DllMain( HINSTANCE inst, DWORD reason, void *reserved )
 {
     if (reason == DLL_PROCESS_ATTACH)

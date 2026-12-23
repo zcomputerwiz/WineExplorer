@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <windows.h>
+#include <commctrl.h>
 #include <stdio.h>
 
 static POINT click = { -99999, -99999 };
@@ -63,6 +64,66 @@ static void report( HWND hwnd, const WCHAR *path )
     fclose( f );
 }
 
+/* Display Properties, in its own process: the ids are those of desk.cpl's resource.h */
+#define ID_DISPLAY_LABEL 2401
+#define ID_RES_SLIDER    2402
+#define ID_RES_TEXT      2403
+#define ID_DISPLAY_COMBO 2406
+#define ID_APPLY_NOW     0x3021
+
+static HWND settings_page(void)
+{
+    HWND dialog = FindWindowW( L"#32770", L"Display Properties" ), page = NULL;
+
+    while ((page = FindWindowExW( dialog, page, L"#32770", NULL )) && !GetDlgItem( page, ID_DISPLAY_COMBO )) ;
+    return dialog ? page : NULL;
+}
+
+static void report_settings( const WCHAR *path )
+{
+    FILE *f = _wfopen( path, L"w" );
+    HWND page = settings_page(), combo = GetDlgItem( page, ID_DISPLAY_COMBO ), slider = GetDlgItem( page, ID_RES_SLIDER );
+    WCHAR text[300] = L"";
+    RECT rect;
+    int i;
+
+    if (!f) return;
+    if (page)
+    {
+        fprintf( f, "list %d\nlabel %d\ncount %d\nchosen %d\nmodes %d\n", IsWindowVisible( combo ),
+                 IsWindowVisible( GetDlgItem( page, ID_DISPLAY_LABEL )), (int)SendMessageW( combo, CB_GETCOUNT, 0, 0 ),
+                 (int)SendMessageW( combo, CB_GETCURSEL, 0, 0 ) + 1, (int)SendMessageW( slider, TBM_GETRANGEMAX, 0, 0 ) + 1 );
+        for (i = 0; i < (int)SendMessageW( combo, CB_GETCOUNT, 0, 0 ); i++)
+        {
+            SendMessageW( combo, CB_GETLBTEXT, i, (LPARAM)text );
+            fprintf( f, "name%d %ls\n", i + 1, text );
+        }
+        SendDlgItemMessageW( page, ID_RES_TEXT, WM_GETTEXT, ARRAYSIZE( text ), (LPARAM)text );
+        fprintf( f, "resolution %ls\napply %d\n", text, IsWindowEnabled( GetDlgItem( GetParent( page ), ID_APPLY_NOW )));
+        GetWindowRect( GetParent( page ), &rect );
+        put_rect( f, "dialog", &rect );
+    }
+    fprintf( f, "question %d\nend\n", FindWindowW( L"#32770", L"Monitor Settings" ) != NULL );
+    fclose( f );
+}
+
+/* moves the slider to the mode with this text, as "1024 by 768" */
+static void choose_resolution( const char *wanted )
+{
+    HWND page = settings_page(), slider = GetDlgItem( page, ID_RES_SLIDER );
+    int i, max = SendMessageW( slider, TBM_GETRANGEMAX, 0, 0 );
+    WCHAR text[300], want[100];
+
+    swprintf( want, ARRAYSIZE( want ), L"%hs pixels", wanted );
+    for (i = 0; i <= max; i++)
+    {
+        SendMessageW( slider, TBM_SETPOS, TRUE, i );
+        SendMessageW( page, WM_HSCROLL, MAKEWPARAM( TB_ENDTRACK, 0 ), (LPARAM)slider );
+        SendDlgItemMessageW( page, ID_RES_TEXT, WM_GETTEXT, ARRAYSIZE( text ), (LPARAM)text );
+        if (!lstrcmpW( text, want )) break;
+    }
+}
+
 int wmain( int argc, WCHAR **argv )
 {
     WNDCLASSW cls = { .lpfnWndProc = proc, .hInstance = GetModuleHandleW( NULL ), .lpszClassName = L"two_monitors",
@@ -117,6 +178,28 @@ int wmain( int argc, WCHAR **argv )
             report( hwnd, temp );
             MoveFileExW( temp, argv[2], MOVEFILE_REPLACE_EXISTING );
         }
+        else if (!strncmp( line, "settings-report", 15 ))
+        {
+            swprintf( temp, MAX_PATH, L"%ls.tmp", argv[2] );
+            report_settings( temp );
+            MoveFileExW( temp, argv[2], MOVEFILE_REPLACE_EXISTING );
+        }
+        else if (sscanf( line, "settings-monitor %d", &x ) == 1)
+        {
+            HWND page = settings_page(), combo = GetDlgItem( page, ID_DISPLAY_COMBO );
+            SendMessageW( combo, CB_SETCURSEL, x - 1, 0 );
+            SendMessageW( page, WM_COMMAND, MAKEWPARAM( ID_DISPLAY_COMBO, CBN_SELCHANGE ), (LPARAM)combo );
+        }
+        else if (!strncmp( line, "settings-resolution ", 20 ))
+        {
+            line[strcspn( line, "\r\n" )] = 0;
+            choose_resolution( line + 20 );
+        }
+        else if (!strncmp( line, "settings-apply", 14 ))
+            PostMessageW( GetDlgItem( GetParent( settings_page() ), ID_APPLY_NOW ), BM_CLICK, 0, 0 );
+        else if (!strncmp( line, "settings-close", 14 )) PostMessageW( GetParent( settings_page() ), WM_CLOSE, 0, 0 );
+        else if (!strncmp( line, "answer-", 7 ))
+            PostMessageW( FindWindowW( L"#32770", L"Monitor Settings" ), WM_COMMAND, line[7] == 'y' ? IDYES : IDNO, 0 );
         else if (!strncmp( line, "quit", 4 )) return 0;
     }
 }

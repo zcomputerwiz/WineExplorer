@@ -90,6 +90,8 @@ struct display_get_params { WEX_DISPLAY display; DWORD err; };
 struct display_set_params { WEX_DISPLAY_MODE mode; BOOL persist; DWORD err; };
 extern NTSTATUS display_get(void *args);
 extern NTSTATUS display_set(void *args);
+struct display_save_layout_params { DWORD err; };
+extern NTSTATUS display_save_layout(void *args);
 /* shellkeys.c: the shell's key combinations while a Linux program has the keyboard, for both window manager
  * backends. SHELL_MOD_* are the X11 and wlroots modifier masks (and wex_window_manager_v1's shell_key_modifiers). */
 #define SHELL_MOD_SHIFT 0x01

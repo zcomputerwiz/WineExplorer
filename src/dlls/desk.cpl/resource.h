@@ -95,6 +95,7 @@
 #define IDC_SET_RES_TEXT    2403
 #define IDC_SET_BPP_COMBO   2404
 #define IDC_SET_ADVANCED    2405
+#define IDC_SET_DISPLAY_COMBO 2406
 
 /* Original Virtual Desktop Dialog Controls */
 #define IDC_VIRTUAL_DESKTOP         2000
