@@ -113,7 +113,8 @@ static String^ Names(Windows::Foundation::Collections::IVectorView<Popup^>^ popu
 
 static void Lists(String^ when)
 {
-    Log(L"looks order " + when + L" by window " + Names(VisualTreeHelper::GetOpenPopups(Window::Current)));
+    try { Log(L"looks order " + when + L" by window " + Names(VisualTreeHelper::GetOpenPopups(Window::Current))); }
+    catch (Exception^ e) { Log(L"looks order " + when + L" by window failed " + e->HResult.ToString()); }
     try { Log(L"looks order " + when + L" by root " + Names(VisualTreeHelper::GetOpenPopupsForXamlRoot(root->XamlRoot))); }
     catch (Exception^ e) { Log(L"looks order " + when + L" by root failed " + e->HResult.ToString()); }
 }
@@ -121,6 +122,26 @@ static void Lists(String^ when)
 /* two popups at once, made in code and put nowhere, the second one over the first: the order of the lists, both ways to
  * ask, at once and 1 s later, and a null window */
 static Popup^ two[2];
+
+/* a third one, magenta, opened before the window has content; open until the other two close */
+static Popup^ early;
+
+static void Early()
+{
+    auto b = ref new Border();
+    b->Width = 60;
+    b->Height = 40;
+    b->Background = ref new SolidColorBrush(Argb(0xffff00ff));
+    early = ref new Popup();
+    early->Name = L"early";
+    early->Child = b;
+    early->HorizontalOffset = 500;
+    early->VerticalOffset = 500;
+    try { early->IsOpen = true; }
+    catch (Exception^ e) { Log(L"looks early open failed " + e->HResult.ToString()); }
+    Log(L"looks early IsOpen " + early->IsOpen.ToString());
+    Lists(L"before content");
+}
 
 static void Order()
 {
@@ -147,6 +168,7 @@ static void OrderEnd()
 {
     Lists(L"later");
     for (auto p : two) p->IsOpen = false;
+    early->IsOpen = false;
     Say(L"order end");
 }
 
@@ -193,6 +215,11 @@ static void Tick()
         Log(L"looks animations " + settings->AnimationsEnabled.ToString() + L", advanced effects " + settings->AdvancedEffectsEnabled.ToString() +
             L", bounds " + Window::Current->Bounds.X.ToString() + L"," + Window::Current->Bounds.Y.ToString() + L" " +
             Window::Current->Bounds.Width.ToString() + L"x" + Window::Current->Bounds.Height.ToString());
+    }
+    if (t == 4)
+    {
+        Log(L"looks early IsOpen " + early->IsOpen.ToString());
+        Lists(L"with content");
     }
     if (t == 6) Say(L"ready");
     if (t == 8) Order();
@@ -292,6 +319,7 @@ bool XamlProbe::RunLooksSession()
 
     root->RequestedTheme = ElementTheme::Light;
     dialog->RequestedTheme = ElementTheme::Light;
+    Early();
     Window::Current->Content = root;
     Window::Current->Activated += ref new WindowActivatedEventHandler([](Object^, Windows::UI::Core::WindowActivatedEventArgs^ e)
         { Say(e->WindowActivationState == Windows::UI::Core::CoreWindowActivationState::Deactivated ? L"window deactivated" : L"window activated"); });
