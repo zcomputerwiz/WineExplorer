@@ -160,6 +160,7 @@ struct window
     BOOL frame_glass;
     BOOL aero_frame;         /* a Vista/7 glass frame: visible to the window's edges */
     BOOL dark_frame;      /* and the window has a dark title: a stronger shadow */
+    BOOL full_frame;      /* and it is maximized or full screen: no shadow, border or corners */
     unsigned int border;  /* 8 no border, 16 its colour is in bits 8 to 31; else the usual one */
     int client[4];
     XRectangle kept_opaque[5];   /* opaque_parts before the client became empty (a minimize) */
@@ -448,7 +449,8 @@ static BOOL update_margins( struct window *w )
         w->frame_glass = count == 9 && (values[8] & 1);
         w->aero_frame = w->frame_glass && (values[8] & 2);
         w->dark_frame = w->frame_glass && (values[8] & 4);
-        w->border = w->frame_glass ? (unsigned int)values[8] & ~7u : 0;
+        w->full_frame = w->frame_glass && (values[8] & 32);
+        w->border = w->frame_glass ? (unsigned int)values[8] & ~(7u | 32u) : 0;
         w->client[0] = values[0];
         w->client[1] = values[1];
         w->client[2] = values[2];
@@ -462,11 +464,11 @@ static BOOL update_margins( struct window *w )
     {
         w->glass = FALSE;
         w->frame_glass = FALSE;
-        w->aero_frame = w->dark_frame = FALSE;
+        w->aero_frame = w->dark_frame = w->full_frame = FALSE;
     }
     if (data) pXFree( data );
     if (w->glass == old.glass && w->frame_glass == old.frame_glass && w->aero_frame == old.aero_frame &&
-        w->dark_frame == old.dark_frame && w->border == old.border &&
+        w->dark_frame == old.dark_frame && w->full_frame == old.full_frame && w->border == old.border &&
         (!w->glass || (!memcmp( w->client, old.client, sizeof(w->client) ) &&
                        !memcmp( w->margin, old.margin, sizeof(w->margin) ))))
         return FALSE;
@@ -1753,6 +1755,16 @@ static BOOL frame_bounds( const struct window *w, XRectangle *r )
     int inset = w->aero_frame || own_frame( w ) ? 0 : w->client[0] - 1;
     int win_w = w->attr.width + 2 * w->attr.border_width, win_h = w->attr.height + 2 * w->attr.border_width;
 
+    if (w->full_frame && w->glass && w->attr.depth == 32)
+    {
+        /* its frame is outside of its monitor, where there may be another; a scroll bar is on one side only */
+        inset = max( 0, min( w->client[0], win_w - w->client[0] - w->client[2] ));
+        r->x = inset;
+        r->y = min( inset, max( 0, w->client[1] ));
+        r->width = max( 1, win_w - 2 * inset );
+        r->height = max( 1, win_h - r->y - inset );
+        return TRUE;
+    }
     if (!w->glass || !w->frame_glass || w->attr.depth != 32 || (inset <= 0 && !w->aero_frame && !own_frame( w )) ||
         win_w <= 2 * inset || win_h <= inset) return FALSE;
     r->x = inset;
@@ -1821,6 +1833,7 @@ static void paint_window( struct window *w, XserverRegion parent_clip )
         XserverRegion visible;
         /* ponytail: Aero corners are 6 px all round; Windows 7 rounds the bottom less, unmeasured */
         if (w->corner != WEX_CORNER_SQUARE && !radius) radius = w->aero_frame ? 6 : 8;
+        if (w->full_frame) radius = 0;
         round = frame;
         if (draws_border( w, radius ) && frame.width > 2 && frame.height > 2)
         {
@@ -1832,7 +1845,7 @@ static void paint_window( struct window *w, XserverRegion parent_clip )
         pXFixesDestroyRegion( dpy, visible );
         round.x += w->x;
         round.y += w->y;
-        paint_frame_shadow( w, &round, radius, parent_clip );
+        if (!w->full_frame) paint_frame_shadow( w, &round, radius, parent_clip );
     }
     else if (radius)
     {

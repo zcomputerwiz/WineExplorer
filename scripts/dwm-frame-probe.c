@@ -5,7 +5,9 @@
  * titles; "large": the
  * first with a visible frame of 1000x700; "max": so, and
  * the first maximized; "own": the first has a frame of its own, WM_NCCALCSIZE leaves all to the client. "metrics" alone
- * writes the sizes of frames. With a third argument they come from other places, and the other one was active before
+ * writes the sizes of frames. "watch SECONDS MODE FILE" writes what becomes of a window while the themes change, each
+ * second: see watch(). "colors" writes which messages the program gets for the attributes that change its frame.
+ * With a third argument they come from other places, and the other one was active before
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright 2026 WineExplorer contributors
@@ -15,11 +17,93 @@
 #include <stdio.h>
 
 static HWND own_frame;
+static BOOL deaf, counting, color_in_paint;
+static int depth, deepest, moved, painted, nc_painted;
+
+static void set_color( HWND hwnd, DWORD attribute, DWORD color )
+{
+    DwmSetWindowAttribute( hwnd, attribute, &color, sizeof(color) );
+}
 
 static LRESULT CALLBACK window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
 {
+    LRESULT ret;
+
     if (msg == WM_NCCALCSIZE && hwnd == own_frame) return 0;
-    return DefWindowProcW( hwnd, msg, wparam, lparam );
+    if (deaf && (msg == WM_THEMECHANGED || msg == WM_SETTINGCHANGE)) return 0;
+    if (counting && (msg == WM_WINDOWPOSCHANGING || msg == WM_NCCALCSIZE || msg == WM_WINDOWPOSCHANGED)) moved++;
+    if (counting && (msg == WM_PAINT || msg == WM_ERASEBKGND)) painted++;
+    if (msg != WM_NCPAINT) return DefWindowProcW( hwnd, msg, wparam, lparam );
+    nc_painted++;
+    if (++depth > deepest) deepest = depth;
+    if (color_in_paint) set_color( hwnd, 35 /* DWMWA_CAPTION_COLOR */, 0x204060 );
+    ret = depth < 20 ? DefWindowProcW( hwnd, msg, wparam, lparam ) : 0;   /* an endless one is seen in deepest */
+    depth--;
+    return ret;
+}
+
+static void pump( DWORD ms )
+{
+    DWORD end = GetTickCount() + ms;
+    MSG msg;
+
+    for (; (int)(end - GetTickCount()) > 0; Sleep( 20 ))
+        while (PeekMessageW( &msg, 0, 0, 0, PM_REMOVE )) DispatchMessageW( &msg );
+}
+
+/* Paints the frame twice a second; a line for each: the kind of its frame, whether uxtheme asked for it, whether it has
+ * alpha, its top margin, and how deep WM_NCPAINT was nested. MODE: "glass" the program extends the frame by 40,
+ * "zero" by 0, "plain" not at all; "deaf" plain, and it keeps the messages of a new theme to itself. */
+static int watch( HWND hwnd, int seconds, const WCHAR *mode, const WCHAR *path )
+{
+    MARGINS margins = { 0, 0, mode[0] == 'g' ? 40 : 0, 0 };
+    FILE *f = _wfopen( path, L"w" );
+    int i, j;
+
+    if (!f) return 2;
+    if (mode[0] == 'g' || mode[0] == 'z') DwmExtendFrameIntoClientArea( hwnd, &margins );
+    deaf = mode[0] == 'd';
+    for (i = 0; i < seconds; i++)
+    {
+        deepest = 0;
+        for (j = 0; j < 2; j++)
+        {
+            RedrawWindow( hwnd, NULL, 0, RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW );
+            pump( 500 );
+        }
+        fprintf( f, "frame %lu asked %d alpha %d top %d deep %s\n", HandleToUlong( GetPropW( hwnd, L"__wine_dwm_frame" )),
+                 GetPropW( hwnd, L"__wine_aero_asked" ) != 0, GetPropW( hwnd, L"__wine_dwm_alpha" ) != 0,
+                 (int)HandleToUlong( GetPropW( hwnd, L"__wine_dwm_margin_top" )) - 1, deepest < 5 ? "no" : "yes" );
+        fflush( f );
+    }
+    fclose( f );
+    return 0;
+}
+
+/* 20 dark mode, 34 border, 35 caption, 36 text: new, then the same again. How many messages of a move, paints of the
+ * client area and paints of the frame */
+static int colors( HWND hwnd )
+{
+    static const DWORD attributes[] = { 20, 34, 35, 36 };
+    UINT i, j;
+
+    counting = TRUE;
+    for (i = 0; i < 4; i++)
+        for (j = 0; j < 2; j++)
+        {
+            moved = painted = nc_painted = 0;
+            set_color( hwnd, attributes[i], attributes[i] == 20 ? 1 : 0x2020c0 );
+            pump( 500 );
+            printf( "%lu %s: %d %d %d\n", attributes[i], j ? "again" : "new", moved, painted, nc_painted );
+        }
+    /* a program that sets its colour each time it paints its frame */
+    color_in_paint = TRUE;
+    RedrawWindow( hwnd, NULL, 0, RDW_INVALIDATE | RDW_FRAME );
+    pump( 1000 );
+    nc_painted = 0;
+    pump( 1000 );
+    printf( "at rest: %d\n", nc_painted );
+    return 0;
 }
 
 int wmain( int argc, WCHAR **argv )
@@ -65,7 +149,7 @@ int wmain( int argc, WCHAR **argv )
     }
     wc.hCursor = LoadCursorW( 0, (WCHAR *)IDC_ARROW );
     RegisterClassW( &wc );
-    if (argc > 2)
+    if (argc > 2 && wcscmp( argv[1], L"watch" ))
     {
         MARGINS margins = { 0, 0, 40, 0 };
         DWORD corner = argv[2][0] == 'r' ? 2 : argv[2][1] == 'q' ? 1 : 3;   /* DWMWCP_* */
@@ -120,13 +204,23 @@ int wmain( int argc, WCHAR **argv )
     }
     else
     hwnd = CreateWindowW( wc.lpszClassName, L"Frame", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 300, 200, 600, 300, 0, 0, 0, 0 );
+    if (argc > 4 && !wcscmp( argv[1], L"watch" )) return watch( hwnd, _wtoi( argv[2] ), argv[3], argv[4] );
     SetForegroundWindow( hwnd );
     for (end = GetTickCount() + 3000; (int)(end - GetTickCount()) > 0; Sleep( 20 ))
         while (PeekMessageW( &msg, 0, 0, 0, PM_REMOVE )) DispatchMessageW( &msg );
+    if (argc > 1 && !wcscmp( argv[1], L"colors" )) return colors( hwnd );
     placed = HandleToUlong( GetPropW( hwnd, L"__wine_nc_buttons" ));  /* NCFRAME_BUTTONS() of Wine's winuser.h */
     GetWindowRect( hwnd, &r );
     printf( "dpi %u\nwindow %ld %ld %ld %ld\nclose %lu\nbutton %lu\nheight %lu\n", GetDpiForWindow( hwnd ), r.left, r.top, r.right,
             r.bottom, placed & 0xff, placed >> 8 & 0x7f, placed >> 26 & 0x3f );
+    {
+        /* the lowest and the first row of the close button, in its middle */
+        POINT pt = { 0, 0 };
+        ClientToScreen( hwnd, &pt );
+        pt.x = r.right - (placed >> 15 & 0x3f) - (placed & 0xff) / 2;
+        printf( "hits %ld %ld\n", (long)SendMessageW( hwnd, WM_NCHITTEST, 0, MAKELPARAM( pt.x, pt.y - 2 )),
+                (long)SendMessageW( hwnd, WM_NCHITTEST, 0, MAKELPARAM( pt.x, r.top + 3 )));
+    }
     if (SUCCEEDED( DwmGetWindowAttribute( hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof(r) )))
         printf( "bounds %ld %ld %ld %ld\n", r.left, r.top, r.right, r.bottom );
     if (SUCCEEDED( DwmGetWindowAttribute( hwnd, DWMWA_CAPTION_BUTTON_BOUNDS, &r, sizeof(r) )))

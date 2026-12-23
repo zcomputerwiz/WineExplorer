@@ -7,7 +7,7 @@
 # not keep Aero's; border, shadows and round corners are those measured on Windows, light and dark; a theme that does not
 # ask for the modern frame keeps its own; and a window made again for another visual keeps the keyboard.
 # W: the Wine build under test. PROBE_CC: i686-w64-mingw32-gcc for the 32-bit program. OUT, WINEPREFIX (made new,
-# removed at the end). Pictures: OUT/*.png. The last line is PASS or FAIL. About six minutes.
+# removed at the end). Pictures: OUT/*.png. The last line is PASS or FAIL. About nine minutes.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11dwmframe-out}
 export WINEPREFIX=${WINEPREFIX:-/root/x11dwmframe-pfx}
@@ -216,6 +216,35 @@ got = [s[0] for s in sides(*ACTIVE, 1)]
 check("small corners: a weak shadow", near(got, [8, 2, 8, 26]), got)
 sys.exit(bad)
 PY
+# the program's part in a new colour: no messages of a move, no paint of its client area, its frame once; nothing for the same
+timeout 60 ./wine "$OUT/dwm-frame-probe.exe" colors 2>/dev/null | tr -d '\r' >"$OUT/colors.txt"
+for a in "20 dark mode" "34 border colour" "35 caption colour" "36 text colour"; do set -- $a; n=$1; shift
+    same "a new $*: messages of a move, paints, frame paints" "$(sed -n "s/^$n new: //p" "$OUT/colors.txt")" "0 0 1"
+    same "the same $* again" "$(sed -n "s/^$n again: //p" "$OUT/colors.txt")" "0 0 0"
+done
+same "a program that sets its colour while its frame is painted comes to rest" "$(sed -n 's/^at rest: //p' "$OUT/colors.txt")" 0
+# windows that live while the themes change: modern, own frames, modern; and own frames, modern. The first with glass keeps it
+watch() { # NAME MODE SECONDS
+    (timeout 120 ./wine "$OUT/dwm-frame-probe.exe" watch $3 $2 "Z:$OUT/watch-$1.txt" >/dev/null 2>&1 &); }
+now() { tail -1 "$OUT/watch-$1.txt" | tr -d '\r'; }
+modern=(glass "frame 1 asked 0 alpha 1 top 40 deep no" zero "frame 1 asked 0 alpha 1 top 0 deep no"
+    plain "frame 1 asked 1 alpha 1 top 0 deep no" deaf "frame 1 asked 1 alpha 1 top 0 deep no")
+own=(glass "frame 0 asked 0 alpha 1 top 40 deep no" zero "frame 0 asked 0 alpha 0 top -1 deep no"
+    plain "frame 0 asked 0 alpha 0 top -1 deep no" deaf "frame 0 asked 0 alpha 0 top -1 deep no")
+# after its margins of 0 are gone, uxtheme asks for the frame of "zero" as for any
+back=("${modern[@]}"); back[3]=${modern[5]}
+states() { # WHEN SUFFIX KIND
+    local i; local -n want=$3
+    for i in 0 2 4 6; do same "$1, ${want[i]}" "$(now ${want[i]}$2)" "${want[i+1]}"; done
+}
+theme WexModern; for m in glass zero plain deaf; do watch $m $m 60; done; sleep 8; states "a modern theme" "" modern
+theme WexClassic; states "then one with its own frames" "" own
+for m in glass zero plain deaf; do watch $m-own $m 40; done; sleep 8; states "started under that" -own own
+theme WexModern; states "the modern theme again" "" back; states "and for those started before it" -own back
+for m in glass zero plain deaf; do for s in "" -own; do
+    grep -q "deep yes" "$OUT/watch-$m$s.txt" && bad "$m$s: paints without an end" || ok "$m$s: no paint without an end"
+done; done
+till 80 '! pgrep -f "dwm-frame-probe.exe watch" >/dev/null'
 for d in 144 192; do
     ./wine reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d $d /f >/dev/null 2>&1
     timeout 30 ./server/wineserver -k; timeout 30 ./server/wineserver -w; sleep 1
@@ -225,6 +254,11 @@ for d in 144 192; do
         same "$1 of its buttons" "$(get $1)" $((($2 * d + 48) / 96))
     done
 done
+# buttons higher than 63 pixels are buttons down to their last row (20 HTCLOSE)
+./wine reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d 288 /f >/dev/null 2>&1
+timeout 30 ./server/wineserver -k; timeout 30 ./server/wineserver -w; sleep 1
+session; theme WexModern; shot modern-288
+same "a modern frame at 300 %: dpi, the close button's lowest and highest row" "$(get dpi) $(get hits)" "288 20 20"
 # the name of the X window with the keyboard
 focus() { python3 - <<'PY'
 import ctypes
