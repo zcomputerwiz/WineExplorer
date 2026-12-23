@@ -14,6 +14,8 @@
 #     in front that takes keys (lib-shell-kill.sh; ROUNDS, default 5, and PROGRAM_ROUNDS, default 3).
 #   CASE=fs-monitor: the taskbar when a full-screen window covers another monitor, or the same one in another size (BINT-37).
 #     OUTPUTS=1: the display mode changes and the window follows; OUTPUTS=2: the window moves to the other monitor and back.
+#   CASE=fs-output: the shell's desktop covers the first output, and a full-screen window (scripts/fs-output.c) the monitor it was
+#     made on, then the one it moves to, wherever the pointer is; the desktop also when the shell starts with the pointer on the second.
 #   CASE=min  (minimize and restore on HEADLESS-1): minimize, restore: as at the start; maximize, minimize, restore: still
 #             maximized; restore: as at the start.
 #   CASE=dpimove: scripts/dpimove.c under Wine (DM), four awareness variants: completes, and the window is where it was put on monitor 2.
@@ -62,13 +64,14 @@ python3 -c 'import PIL' 2>/dev/null || { echo "refusing to run: python3 has no P
 [ -n "$CTL" ] || { build_pe wex-winctl; CTL=$TOOLS/wex-winctl.exe; }
 case $CASE in
 dpimove) [ -n "$DM" ] || { build_pe dpimove -mwindows; DM=$TOOLS/dpimove.exe; } ;;
-dragback|fstaskbar|shell-kill) [ -n "$VP" ] || { build_wl wex-vpointer wlr-virtual-pointer-unstable-v1 vp.h; VP=$TOOLS/wex-vpointer; } ;;
+dragback|fstaskbar|shell-kill|fs-output) [ -n "$VP" ] || { build_wl wex-vpointer wlr-virtual-pointer-unstable-v1 vp.h; VP=$TOOLS/wex-vpointer; } ;;
 unplug-cycles) [ -n "$ZONE_CLIENT" ] || { build_wexcomp_client zone-cycles-client; ZONE_CLIENT=$TOOLS/zone-cycles-client; } ;;
 unplug-last) [ -n "$ZONE_ORPHAN_CLIENT" ] || { build_wexcomp_client zone-orphan-client; ZONE_ORPHAN_CLIENT=$TOOLS/zone-orphan-client; } ;;
 esac
 case $CASE in
 fs-table|fs-monitor|alttab|alttab-real|desk-click|fstaskbar|shell-kill) build_pe fs-twowin -mconsole; TWOWIN=$TOOLS/fs-twowin.exe ;;
 esac
+[ "$CASE" != fs-output ] || build_pe fs-output -mwindows
 case $CASE in alttab-real|shell-kill) build_wl vkey-client virtual-keyboard-unstable-v1 virtual-keyboard-unstable-v1-client-protocol.h -lxkbcommon ;; esac
 export WINEPREFIX   # the compositor has it too, so that stop_mine finds one left behind
 . "$SELF_DIR/lib-stop-mine.sh"; stop_mine; sleep 1
@@ -107,6 +110,9 @@ if [ ! -d "$WINEPREFIX/drive_c" ]; then
     trap 'kill $CPID 2>/dev/null' EXIT
 fi
 rm -f "$WINEPREFIX/drive_c/scale.stop"
+# the pointer on output 1 or 2 (1280x800 at 100 % beside 1280x800 at 150 %: a layout of 2133x800)
+pointer_on() { WAYLAND_DISPLAY=wex-shell-0 "$VP" 2133 800 move $(( $1 == 1 ? 400 : 1700 )) 300 sleep 300 >/dev/null 2>&1; }
+[ "$CASE" != fs-output ] || pointer_on 2
 (WAYLAND_DISPLAY=wex-shell-0 WEX_WAYLAND_NATIVE_WINDOWS=1 timeout 900 ./wine explorer.exe /shell >>"$L" 2>&1 &)
 sleep 15
 (WAYLAND_DISPLAY=wex-shell-0 timeout 900 ./wine "Z:$PROBE" >>"$L" 2>&1 &)
@@ -881,6 +887,21 @@ elif [ "$CASE" = fs-monitor ]; then
         done
         touch $TW/quit; sleep 2
     done
+elif [ "$CASE" = fs-output ]; then
+    # the colour of a place without icons, on both outputs
+    colours() { local o; for o in 1 2; do WAYLAND_DISPLAY=wex-shell-0 grim -o HEADLESS-$o "$OUT/$1-$o.png"
+        python3 -c 'import sys; from PIL import Image; print("%02x%02x%02x" % Image.open(sys.argv[1]).convert("RGB").getpixel((900, 600)))' "$OUT/$1-$o.png"; done | tr '\n' ' '; }
+    want() {   # want OUTPUT "text" NAME: the window's colour is on OUTPUT and not on the other one
+        local got; got=$(colours $3); case "$1 $got" in "1 c03060 c03060 "|"2 c03060 c03060 ") got="$got(both)";; "1 c03060 "*|"2 "*" c03060 ") echo "PASS $2: $got"; return;; esac
+        RC=1; echo "FAIL $2: $got (output 1, output 2)"; }
+    got=$(colours desktop); case "$got" in 000000*) RC=1; echo "FAIL the shell started with the pointer on output 2: no desktop on output 1: $got";; *) echo "PASS the shell started with the pointer on output 2: desktop on output 1: $got";; esac
+    for p in 1 2; do for m in 1 2; do
+        pointer_on $p
+        WAYLAND_DISPLAY=wex-shell-0 ./wine "Z:$TOOLS/fs-output.exe" $m 7 >/dev/null 2>&1 & fp=$!
+        sleep 5; want $m "pointer on $p, a window made on monitor $m" fs-$p-$m
+        sleep 7; want $((3 - m)) "pointer on $p, the window moved from monitor $m" fs-$p-$m-moved
+        wait $fp; sleep 1
+    done; done
 elif [ "$CASE" = fstaskbar ]; then
     # BINT-26 follow-up (bint31): the taskbar is not topmost and below a hosted full-screen window, and topmost again as soon as
     # another window (here the taskbar itself, as the Win key and the Start button do) or nothing full screen is in front.

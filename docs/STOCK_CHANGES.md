@@ -12021,3 +12021,11 @@ servers do not understand each other, so session 0's server, every user's server
 
 - `programs/winedbg/crashdlg.c`: `is_visible()` says no in session 0, whatever the window station says; `msgbox_res_id` asks it too, as
   `display_crash_dialog` does, and says "cancel" where nobody could answer.
+
+## winewayland.drv: a full-screen window goes to its own monitor (BINT-67, Wine branch `claude/fullscreen-output`, 2026-12-22)
+
+* `window.c`, `wayland_surface_update_state_toplevel`: `xdg_toplevel.set_fullscreen` names the output the window is on in Win32
+  (`fullscreen_output`, the rule of `wayland_output_scale_for_rect`), where it named none. It is sent again when a window that is
+  full screen already moves to another output (`fullscreen_output_id`); that part needs wexcomp `claude/fullscreen-output`, other
+  compositors may ignore it.
+* Test: `wayland-placement-cases.sh` `CASE=fs-output`.
