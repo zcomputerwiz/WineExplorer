@@ -223,6 +223,8 @@ STRINGTABLE
     IDS_EVT_TOO_MANY "No more logs can be shown. Delete one of the views you have added first."
     IDS_EVT_ABOUT "&About Event Viewer"
     IDS_EVT_ELEVATE "Open as an administrator..."
+    IDS_EVT_FILE_DAMAGED "The file %ls is damaged. Only %ls event(s) could be read."
+    IDS_EVT_DATA_TRUNCATED "(Showing first 64 KB of %lu bytes)"
 }
 
 STRINGTABLE
