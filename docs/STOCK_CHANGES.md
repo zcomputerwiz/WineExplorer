@@ -12165,3 +12165,10 @@ without the host, as before.
   of the virtual screen; X windows are placed again even when their Win32 position is the same (virtual desktop only: else
   the window manager does it).
 - Test: `scripts/wexbuild-root/x11-two-monitors.sh`, `CASE=unplug-windows` of `wayland-placement-cases.sh`.
+
+## winewayland.drv: a maximized window fills the work area of its own monitor (BINT-83, 2026-12-23)
+
+- `dlls/winewayland.drv/window.c` (`wayland_configure_window`): the work area a maximized window is put into is that of the
+  monitor its rectangle is on, not `SPI_GETWORKAREA`, which is the primary one's. A correction of e3be0174be ("maximized
+  work-area borders"); no other file.
+- Test: `CASE=max-monitor` of `scripts/wexbuild-root/wayland-placement-cases.sh`.

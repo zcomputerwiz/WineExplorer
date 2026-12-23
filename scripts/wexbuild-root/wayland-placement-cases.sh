@@ -18,6 +18,8 @@
 #     made on, then the one it moves to, wherever the pointer is; the desktop also when the shell starts with the pointer on the second.
 #   CASE=unplug-windows STATE=normal|max|full (OUTPUTS=2, needs WEX_LAB_OUTPUT_HOTPLUG=1): a window on HEADLESS-2 whose output goes:
 #             it is on the one that is left, at the same place there (or fills it), and stays there when the output returns (BINT-65).
+#   CASE=max-monitor (OUTPUTS=2; OUT2POS and OUT2SCALE): the plain window maximized on HEADLESS-2 fills it, in Win32 and on the
+#             screen, and a click lands where it is; restored; the same on HEADLESS-1, on HEADLESS-2 again, and full screen (BINT-83).
 #   CASE=min  (minimize and restore on HEADLESS-1): minimize, restore: as at the start; maximize, minimize, restore: still
 #             maximized; restore: as at the start.
 #   CASE=dpimove: scripts/dpimove.c under Wine (DM), four awareness variants: completes, and the window is where it was put on monitor 2.
@@ -69,7 +71,7 @@ python3 -c 'import PIL' 2>/dev/null || { echo "refusing to run: python3 has no P
 [ -n "$CTL" ] || { build_pe wex-winctl; CTL=$TOOLS/wex-winctl.exe; }
 case $CASE in
 dpimove) [ -n "$DM" ] || { build_pe dpimove -mwindows; DM=$TOOLS/dpimove.exe; } ;;
-dragback|fstaskbar|shell-kill|fs-output|held) [ -n "$VP" ] || { build_wl wex-vpointer wlr-virtual-pointer-unstable-v1 vp.h; VP=$TOOLS/wex-vpointer; } ;;
+dragback|fstaskbar|shell-kill|fs-output|held|max-monitor) [ -n "$VP" ] || { build_wl wex-vpointer wlr-virtual-pointer-unstable-v1 vp.h; VP=$TOOLS/wex-vpointer; } ;;
 unplug-cycles) [ -n "$ZONE_CLIENT" ] || { build_wexcomp_client zone-cycles-client; ZONE_CLIENT=$TOOLS/zone-cycles-client; } ;;
 unplug-last) [ -n "$ZONE_ORPHAN_CLIENT" ] || { build_wexcomp_client zone-orphan-client; ZONE_ORPHAN_CLIENT=$TOOLS/zone-orphan-client; } ;;
 esac
@@ -101,7 +103,7 @@ for i in $(seq 1 60); do [ -S "$R/wex-shell-0" ] && [ -S "$R/wayland-0" ] && bre
 [ -S "$R/wex-shell-0" ] || { echo "compositor socket missing"; head "$OUT/comp.log"; kill $CPID; exit 1; }
 randr() { WAYLAND_DISPLAY=wex-shell-0 wlr-randr "$@"; }
 randr --output HEADLESS-1 --custom-mode 1280x800 --pos 0,0 >/dev/null 2>&1
-[ "${OUTPUTS:-2}" = 1 ] || randr --output HEADLESS-2 --custom-mode 1280x800 --pos ${OUT2POS:-1280,0} --scale 1.5 >/dev/null 2>&1
+[ "${OUTPUTS:-2}" = 1 ] || randr --output HEADLESS-2 --custom-mode 1280x800 --pos ${OUT2POS:-1280,0} --scale ${OUT2SCALE:-1.5} >/dev/null 2>&1
 randr > "$OUT/outputs.txt" 2>&1
 export WINEPREFIX=${WINEPREFIX:-/root/pc-pfx} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINEDEBUG=${WINEDEBUG:--all}
 L=$OUT/wine.log; rm -f "$L"
@@ -682,6 +684,43 @@ elif [ "$CASE" = unplug-windows ]; then
     kill -USR2 $CPID; sleep $((FSETTLE * 2))
     echo "PASS-info plugged again: $(ctl "$t" state) monitors $(ctl monitors | tr '\n' '|')"; two "when it is plugged again"
     [ $STATE = full ] || inside "$STATE: it stays there when a monitor comes"
+elif [ "$CASE" = max-monitor ]; then
+    t=$(title plain); s2=${OUT2SCALE:-1.5}; IFS=, read -r px py <<<"${OUT2POS:-1280,0}"
+    m1=$(ctl monitors | grep "^0 0 "); m2=$(ctl monitors | grep -v "^0 0 ")
+    [ -n "$m1" ] && [ -n "$m2" ] && echo "PASS monitors $m1 and $m2" || { RC=1; echo "FAIL monitors: $(ctl monitors | tr '\n' '|')"; }
+    # the layout's box, for the pointer: both outputs
+    read -r bx by bw bh <<<"$(python3 -c "
+import math; px, py, s = $px, $py, $s2
+x0, y0 = min(0, px), min(0, py); print(x0, y0, math.ceil(max(1280, px + 1280 / s)) - x0, math.ceil(max(800, py + 800 / s)) - y0)")"
+    filled() {   # filled TEXT 1|2 [full]: the client area reaches to the monitor's sides, there and on the screen; a click at 200,200 of it
+        local text=$1 n=$2 l t0 r b c x0 y0 x1 y1 cl ct cr cb s ox oy got want
+        sleep 3; [ $n = 1 ] && { read -r l t0 r b <<<"$m1"; s=1 ox=0 oy=0; } || { read -r l t0 r b <<<"$m2"; s=$s2 ox=$px oy=$py; }
+        c=$(ctl "$t" state); read -r cl ct cr cb <<<"$(echo "$c" | sed 's/.*client //')"; cb=${cb%% *}
+        if [ $cl = $l ] && [ $cr = $r ] && [ $ct -ge $t0 ] && [ $ct -lt $((t0 + 40)) ] && [ $cb -le $b ] && [ $cb -gt $((b - 40)) ]; then
+            echo "PASS $text: $c"; else RC=1; echo "FAIL $text: $c, not on $l $t0 $r $b"; fi
+        c=$(bbox "$(echo "$text" | tr -c 'a-z0-9\n' -)" 0000ff HEADLESS-$n); read -r x0 y0 x1 y1 <<<"$c"
+        if [ "$c" != none ] && [ $x0 -le 1 ] && [ $x1 -ge 1278 ] && [ $y0 -lt 45 ] && [ $y1 -gt 755 ]; then echo "PASS $text, its picture: $c"
+        else RC=1; echo "FAIL $text, its picture on HEADLESS-$n: $c"; fi
+        ctl "$t" click >/dev/null
+        read -r x0 y0 <<<"$(python3 -c "print(round($ox - ($bx) + 200 / $s), round($oy - ($by) + 200 / $s))")"
+        WAYLAND_DISPLAY=wex-shell-0 "$VP" $bw $bh move $x0 $y0 sleep 200 down sleep 100 up sleep 300 >>"$OUT/pointer.log" 2>&1
+        got=$(ctl "$t" click); want="$((l + 200 - cl)) $((t0 + 200 - ct))"; read -r x0 y0 <<<"$got"; read -r x1 y1 <<<"$want"
+        if [ "$got" != none ] && near $x0 $x1 2 && near $y0 $y1 2; then echo "PASS $text, a click: $got"
+        else RC=1; echo "FAIL $text, a click: $got, expected $want"; fi
+    }
+    normal_at() { local c; sleep 3; c=$(ctl "$t" state); case "$c" in "window $2 $3 "*normal) echo "PASS $1: $c";; *) RC=1; echo "FAIL $1: $c, not at $2 $3";; esac; }
+    read -r l2 t2 _ _ <<<"$m2"
+    ctl "$t" move $((l2 + 100)) $((t2 + 100)) >/dev/null; normal_at "moved to the second" $((l2 + 100)) $((t2 + 100))
+    ctl "$t" max >/dev/null; filled "maximized on the second" 2
+    ctl "$t" restore >/dev/null; normal_at "restored on the second" $((l2 + 100)) $((t2 + 100))
+    ctl "$t" move 150 100 >/dev/null; normal_at "moved to the first" 150 100
+    ctl "$t" max >/dev/null; filled "maximized on the first" 1
+    ctl "$t" restore >/dev/null; normal_at "restored on the first" 150 100
+    ctl "$t" move $((l2 + 60)) $((t2 + 60)) >/dev/null; normal_at "moved to the second again" $((l2 + 60)) $((t2 + 60))
+    ctl "$t" smax >/dev/null; filled "maximized on the second again" 2
+    ctl "$t" srestore >/dev/null; normal_at "restored on the second again" $((l2 + 60)) $((t2 + 60))
+    ctl "$t" full >/dev/null; filled "full screen on the second" 2
+    ctl "$t" unfull >/dev/null; normal_at "and back" $((l2 + 60)) $((t2 + 60))
 elif [ "$CASE" = unplug ]; then
     # BINT-31 T1 (BINT-33): an output goes away, then a new one is plugged, while the taskbar is lowered (not topmost on its
     # output). Needs OUTPUTS=2 and WEX_LAB_OUTPUT_HOTPLUG=1 in the environment (the compositor's test-only SIGUSR2). The compositor
