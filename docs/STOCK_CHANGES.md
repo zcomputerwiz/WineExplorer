@@ -40,6 +40,8 @@ experimental entry below names its feature.
   the file name, which failed with "Invalid name" since that command is quoted.
 * `dlls/shell32/assoc.c`: a command stored as `REG_EXPAND_SZ` is expanded (`ASSOCSTR_COMMAND`, `_EXECUTABLE`, `_FRIENDLYAPPNAME`); File Types showed "(NONE)" for such
   a type. `loader/wine.inf.in`: `lnkfile` has `EditFlags` 1 (`FTA_Exclude`), and File Types leaves such types out.
+* `programs/explorer/desktop.c`: `IShellWindows` remembers the process of a registered window, and `FindWindowSW` drops entries whose window is gone or belongs to
+  another process (B318); `Revoke` frees the ID list.
 * `programs/attrib/attrib.c`: several `+X` and `-X` arguments all count (`attrib +S +H` set only the hidden attribute).
 * `dlls/shell32/ebrowser.c`: `ICommDlgBrowser3_fnOnDefaultCommand` obeys `CABINETSTATE.fNewWindowMode` for
   `CabinetWClass` windows.
