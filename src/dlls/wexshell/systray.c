@@ -2687,7 +2687,8 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         SetTimer( hwnd, IDT_THEMEREDRAW, 300, NULL );
         /* fall through */
     case WM_SETTINGCHANGE:
-        startmenu_view_user_changed();   /* User Accounts sends it after a new name or picture */
+        if (msg == WM_SETTINGCHANGE && lparam && !lstrcmpiW( (const WCHAR *)lparam, L"UserAccount" ))
+            startmenu_view_user_changed();   /* User Accounts sends it after a new name or picture */
         update_taskbar_layout();
         autohide_tick();
         refresh_inactive_icons();

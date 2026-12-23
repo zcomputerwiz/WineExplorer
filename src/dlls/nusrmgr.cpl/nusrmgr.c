@@ -185,7 +185,7 @@ static void start_task( enum page page )
     }
     /* the program of the system folder, not whatever the current directory has under that name */
     len = GetSystemDirectoryW( program, ARRAY_SIZE(program) - 16 );
-    if (!len) return;
+    if (!len || len >= ARRAY_SIZE(program) - 16) return;
     swprintf( arguments, ARRAY_SIZE(arguments), L"\"%s\\nusrmgr.cpl\",UserAccounts_RunDLL %u %s", program, page, current()->name );
     lstrcpyW( program + len, L"\\rundll32.exe" );
     if ((INT_PTR)ShellExecuteW( ua.dlg, L"runas", program, arguments, NULL, SW_SHOWNORMAL ) > 32) EndDialog( ua.dlg, 0 );
@@ -685,10 +685,13 @@ static BOOL check_own_password( void )
     char utf8[WEX_PASSWORD_UTF8_MAX];
     DWORD err;
 
+    memset( utf8, 0, sizeof(utf8) );
     GetDlgItemTextW( ua.dlg, IDC_EDIT_OLD, password, ARRAY_SIZE(password) );
     SetDlgItemTextW( ua.dlg, IDC_EDIT_OLD, L"" );
-    WideCharToMultiByte( CP_UTF8, 0, password, -1, utf8, sizeof(utf8), NULL, NULL );
-    err = password[0] ? WexPasswordChange( ua.dlg, utf8, NULL, NULL, 0 ) : ERROR_INVALID_PASSWORD;
+    if (password[0] && WideCharToMultiByte( CP_UTF8, 0, password, -1, utf8, sizeof(utf8), NULL, NULL ))
+        err = WexPasswordChange( ua.dlg, utf8, NULL, NULL, 0 );
+    else
+        err = ERROR_INVALID_PASSWORD;
     SecureZeroMemory( password, sizeof(password) );
     SecureZeroMemory( utf8, sizeof(utf8) );
     if (err) message( MB_ICONEXCLAMATION, err == ERROR_INVALID_PASSWORD ? IDS_MSG_OLD_WRONG : IDS_MSG_OLD_UNCHECKED );
@@ -736,7 +739,7 @@ static void apply_picture( void )
     DWORD err;
 
     if (index < 0) return;
-    if (index < picture_default_count()) picture = picture_default( index, SAVED_PICTURE );
+    if (index < (LPARAM)picture_default_count()) picture = picture_default( index, SAVED_PICTURE );
     else picture = picture_from_file( ua.browsed, SAVED_PICTURE );
     if (!picture) { message( MB_ICONEXCLAMATION, IDS_MSG_NOT_A_PICTURE, ua.browsed ); return; }
     err = picture_set( ua.dlg, current(), picture );
@@ -913,7 +916,7 @@ static void init_fonts( void )
 
 static void account_chosen( LPARAM index )
 {
-    if (index < 0 || index >= ua.count) return;
+    if (index < 0 || index >= (LPARAM)ua.count) return;
     ua.current = index;
     go( PAGE_ACCOUNT );
 }
@@ -1081,7 +1084,7 @@ void WINAPI UserAccounts_RunDLLW( HWND owner, HINSTANCE instance, const WCHAR *c
     unsigned int page = PAGE_HOME;
 
     TRACE( "%s\n", debugstr_w( command_line ) );
-    if (swscanf( command_line, L"%u %63ls", &page, name ) < 1 || page >= PAGE_COUNT) page = PAGE_HOME;
+    if (!command_line || swscanf( command_line, L"%u %63ls", &page, name ) < 1 || page >= PAGE_COUNT) page = PAGE_HOME;
     /* a step in the middle of a task has nothing before it here */
     if (page == PAGE_DELETE_SURE) page = PAGE_DELETE;
     if (page == PAGE_NEW_TYPE || page == PAGE_NEW_PASSWORD) page = PAGE_NEW_NAME;

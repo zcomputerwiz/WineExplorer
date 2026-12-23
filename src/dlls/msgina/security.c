@@ -53,9 +53,10 @@ WINE_DEFAULT_DEBUG_CHANNEL(msgina);
 static void user_name( WCHAR *name, DWORD size )
 {
     WCHAR domain[256], user[256];
-    DWORD len = ARRAY_SIZE(domain);
+    DWORD len = ARRAY_SIZE(domain), got;
 
-    if (!GetEnvironmentVariableW( L"USERDOMAIN", domain, len ) && !GetComputerNameW( domain, &len )) domain[0] = 0;
+    got = GetEnvironmentVariableW( L"USERDOMAIN", domain, len );
+    if ((!got || got >= len) && !GetComputerNameW( domain, &len )) domain[0] = 0;
     len = ARRAY_SIZE(user);
     if (!GetUserNameW( user, &len )) user[0] = 0;
     /* a domain account's Unix name carries its domain already */
@@ -112,6 +113,12 @@ static BOOL change_password( HWND dlg, struct passwords *p )
     GetDlgItemTextW( dlg, IDC_PWD_OLD, p->old_password, ARRAY_SIZE(p->old_password) );
     GetDlgItemTextW( dlg, IDC_PWD_NEW, p->new_password, ARRAY_SIZE(p->new_password) );
     GetDlgItemTextW( dlg, IDC_PWD_CONFIRM, p->confirm, ARRAY_SIZE(p->confirm) );
+    if (!p->old_password[0])
+    {
+        password_message( dlg, MB_ICONEXCLAMATION, IDS_PWD_WRONG );
+        retype( dlg, IDC_PWD_OLD );
+        return FALSE;
+    }
     if (lstrcmpW( p->new_password, p->confirm ))
     {
         password_message( dlg, MB_ICONEXCLAMATION, IDS_PWD_MISMATCH );
@@ -130,8 +137,13 @@ static BOOL change_password( HWND dlg, struct passwords *p )
         retype( dlg, IDC_PWD_NEW );
         return FALSE;
     }
-    WideCharToMultiByte( CP_UTF8, 0, p->old_password, -1, p->old8, sizeof(p->old8), NULL, NULL );
-    WideCharToMultiByte( CP_UTF8, 0, p->new_password, -1, p->new8, sizeof(p->new8), NULL, NULL );
+    if (!WideCharToMultiByte( CP_UTF8, 0, p->old_password, -1, p->old8, sizeof(p->old8), NULL, NULL ) ||
+        !WideCharToMultiByte( CP_UTF8, 0, p->new_password, -1, p->new8, sizeof(p->new8), NULL, NULL ))
+    {
+        password_message( dlg, MB_ICONERROR, IDS_PWD_REFUSED );
+        retype( dlg, IDC_PWD_OLD );
+        return FALSE;
+    }
     switch (WexPasswordChange( dlg, p->old8, p->new8, message, sizeof(message) ))
     {
     case ERROR_SUCCESS:
@@ -143,6 +155,7 @@ static BOOL change_password( HWND dlg, struct passwords *p )
         retype( dlg, IDC_PWD_OLD );
         return FALSE;
     case ERROR_PASSWORD_RESTRICTION:
+        reason[0] = 0;
         MultiByteToWideChar( CP_UTF8, 0, message, -1, reason, ARRAY_SIZE(reason) );
         password_message( dlg, MB_ICONEXCLAMATION, reason[0] ? IDS_PWD_REFUSED_WHY : IDS_PWD_REFUSED, reason );
         retype( dlg, IDC_PWD_NEW );

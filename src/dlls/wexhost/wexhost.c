@@ -532,7 +532,8 @@ DWORD WINAPI WexAccountGet( const char *name, WEX_ACCOUNT *info )
 {
     struct account_get_params params;
 
-    if (!unix_ready || !info) return ERROR_NOT_SUPPORTED;
+    if (!info) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
     memset( &params, 0, sizeof(params) );
     if (name && strlen( name ) >= sizeof(params.name)) return ERROR_INVALID_PARAMETER;
     if (name) strcpy( params.name, name );

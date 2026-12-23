@@ -92,14 +92,24 @@ HBITMAP picture_from_file( const WCHAR *path, int size )
     GpBitmap *src = NULL, *dst = NULL;
     GpGraphics *graphics = NULL;
     HBITMAP result = NULL;
-    UINT width = 0, height = 0;
-    int side;
+    LARGE_INTEGER file_size;
+    HANDLE handle;
+    UINT width = 0, height = 0, side;
 
+    handle = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL );
+    if (handle == INVALID_HANDLE_VALUE) return NULL;
+    if (!GetFileSizeEx( handle, &file_size ) || file_size.QuadPart <= 0 || file_size.QuadPart > 16 * 1024 * 1024)
+    {
+        CloseHandle( handle );
+        return NULL;
+    }
+    CloseHandle( handle );
     if (GdipCreateBitmapFromFile( path, &src ) != Ok) return NULL;
     GdipGetImageWidth( (GpImage *)src, &width );
     GdipGetImageHeight( (GpImage *)src, &height );
     side = min( width, height );
-    if (side && GdipCreateBitmapFromScan0( size, size, 0, PixelFormat32bppARGB, NULL, &dst ) == Ok &&
+    if (side && width <= 8192 && height <= 8192 &&
+        GdipCreateBitmapFromScan0( size, size, 0, PixelFormat32bppARGB, NULL, &dst ) == Ok &&
         GdipGetImageGraphicsContext( (GpImage *)dst, &graphics ) == Ok)
     {
         GdipGraphicsClear( graphics, 0xffffffff );   /* under the transparent parts of a picture */
@@ -119,7 +129,7 @@ HBITMAP picture_from_unix_file( const char *path, int size )
     WCHAR name[MAX_PATH + 16] = L"\\\\?\\unix", *p;
     int len = lstrlenW( name );
 
-    if (path[0] != '/' || !MultiByteToWideChar( CP_UTF8, 0, path, -1, name + len, ARRAY_SIZE(name) - len )) return NULL;
+    if (!path || path[0] != '/' || !MultiByteToWideChar( CP_UTF8, 0, path, -1, name + len, ARRAY_SIZE(name) - len )) return NULL;
     for (p = name + len; *p; p++) if (*p == '/') *p = '\\';
     return picture_from_file( name, size );
 }

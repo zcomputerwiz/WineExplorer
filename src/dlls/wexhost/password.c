@@ -82,7 +82,8 @@ static enum prompt find_prompt( const char *text )
 static void note_line( const char *line, char *message, size_t size )
 {
     while (*line == ' ' || *line == '\r') line++;
-    if (!*line || !strncmp( line, "passwd:", 7 ) || !strncmp( line, "Changing password", 17 )) return;
+    if (!*line || !strncmp( line, "passwd:", 7 ) || !strncmp( line, "Changing password", 17 ) ||
+        !strncmp( line, "Authentication failure", 22 )) return;
     snprintf( message, size, "%s", line );
 }
 
@@ -117,6 +118,7 @@ static enum password_result exchange_password( const char *old_password, const c
     pid_t pid;
 
     message[0] = 0;
+    if (strpbrk( old_password, "\r\n" ) || (new_password && strpbrk( new_password, "\r\n" ))) return PASSWORD_REFUSED;
     if (access( PASSWD_PROGRAM, X_OK ) || pipe2( to_child, O_CLOEXEC )) return PASSWORD_NO_SERVICE;
     if (pipe2( from_child, O_CLOEXEC ))
     {
@@ -175,7 +177,7 @@ static enum password_result exchange_password( const char *old_password, const c
         else
         {
             /* never a new password without the old one: that would be a reset, and lose what the old one protects */
-            if (!old_sent && old_password[0]) { done = 1; break; }
+            if (!old_sent) { done = 1; break; }
             accepted = 1;
             if (!new_password) { done = 1; break; }
             /* new, new again; a third time means that this one was refused, and message says why */
