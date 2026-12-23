@@ -5,7 +5,8 @@
 # dummy driver has the outputs. The second one is put right of the primary, left of it, below it and in another mode,
 # and unplugged and plugged again, all with the shell running; then the shell starts with it on the left. Each time: the
 # monitors and work areas programs see, taskbar on the primary only, desktop view over all, wallpaper on each, a window
-# maximized and full screen on the second, a click there, and where the window goes when its monitor goes.
+# maximized and full screen on the second, a click there, and where the window goes when its monitor goes. An icon dragged to the
+# second monitor stays there when a folder option changes (shell-setting.c).
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). SHELL_ARGS: default "/shell /monitors", as the
 # session script has it. PARTS: default "layouts metrics plug icons restart start settings one dock"; "composition"
 # (all effects on, in a run of its own) and BITS=32 (the test window as a 32-bit program) by request. Needs xserver-xorg-core and xserver-xorg-video-dummy. The last line is PASS or FAIL.
@@ -22,6 +23,8 @@ mkdir -p "$OUT" "$TOOLS"; rm -f "$OUT/display"
 CC=x86_64-w64-mingw32-gcc; [ "${BITS:-64}" = 64 ] || CC=i686-w64-mingw32-gcc
 $CC -municode -mwindows -o "$TOOLS/two-monitors.exe" "$SELF_DIR/../two-monitors.c" -luser32 -lgdi32 >"$OUT/build.log" 2>&1 ||
     tool_failed two-monitors "$OUT/build.log"
+x86_64-w64-mingw32-gcc -municode -o "$TOOLS/shell-setting.exe" "$SELF_DIR/../shell-setting.c" -lshell32 >"$OUT/build.log" 2>&1 ||
+    tool_failed shell-setting "$OUT/build.log"
 cat >"$OUT/xorg.conf" <<'EOC'
 Section "ServerFlags"
   Option "AutoAddDevices" "false"
@@ -223,10 +226,25 @@ if [[ " $PARTS " = *" icons "* ]]; then
     same "$tag: its cell is empty" "$(colours 0 0)" 1
     n=$(import -window root -crop 200x200+$((-680 - ox))+$((100 - oy)) +repage -depth 8 txt:- | grep -io '#[0-9a-f]\{6\}' | sort -u | wc -l)
     [ "$n" -gt 5 ] && ok "$tag: it is on the second" || bad "$tag: it is not on the second"
+    # a folder option changes and the desktop makes its icons anew: the one on the second monitor stays there
+    around() { import -window root -crop 200x200+$(($1 - ox))+$(($2 - oy)) +repage -depth 8 rgb:- | sha256sum; }
+    option() { lab_step "option-$1-$2" ./wine "Z:$TOOLS/shell-setting.exe" $1 $2; sleep 2; }
+    before=$(around -680 100); label=$(around 0 0; around 0 200; around 0 400); option extensions 1; tag=icons-option-left; picture
+    same "$tag: the icon on the second, left of the primary, stays" "$(around -680 100)" "$before"
+    same "$tag: its old cell stays empty" "$(colours 0 0)" 1
+    [ "$(around 0 0; around 0 200; around 0 400)" != "$label" ] && ok "$tag: the option took effect (a name has its extension)" || bad "$tag: the option changed nothing"
     layout 0x0 off; ox=0; tag=icons-unplugged; picture
     n=$(import -window root -crop 243x700+0+0 +repage -depth 8 txt:- | grep -io '#[0-9a-f]\{6\}' | sort -u | wc -l)
     [ "$n" -gt 5 ] && ok "$tag: it is back on the monitor that is left" || bad "$tag: it is gone with its monitor"
     layout 0x0 big2 1280x0
+    # the same on the right, where the places are beyond the primary's width
+    xdotool mousemove 40 30 mousedown 1; sleep 0.3
+    for p in "60 60" "700 100" "1500 150" "1741 192"; do set -- $p; xdotool mousemove $1 $2; sleep 0.2; done
+    xdotool mouseup 1; sleep 1; xdotool mousemove 640 700 click 1; sleep 1; tag=icons-dragged-right; picture
+    n=$(import -window root -crop 200x200+1640+100 +repage -depth 8 txt:- | grep -io '#[0-9a-f]\{6\}' | sort -u | wc -l)
+    [ "$n" -gt 5 ] && ok "$tag: it is on the second" || bad "$tag: it is not on the second"
+    before=$(around 1640 100); option extensions 0; tag=icons-option-right; picture
+    same "$tag: the icon on the second, right of the primary, stays" "$(around 1640 100)" "$before"
 fi
 if [[ " $PARTS " = *" restart "* ]]; then
     # the shell ends and starts again; the programs of the desktop stay

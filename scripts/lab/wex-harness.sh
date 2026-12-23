@@ -431,6 +431,10 @@ if want bint; then
     x11case menuglass x11-menu-glass.sh "PASS x11 menu-glass"
     x11case thumbs x11-thumbnails.sh "PASS x11 thumbnails"
     x11case shape x11-fullscreen-shape.sh "PASS x11 fullscreen shape"
+    # batch 1266: two monitors (Xorg with the dummy driver, BINT-65), Folder Options, the desktop's icons with single click
+    x11case two x11-two-monitors.sh "PASS x11 two monitors"
+    x11case folderopt ../folder-options-check.sh "PASS folder-options-check"
+    x11case deskclick x11-desktop-click.sh "PASS x11 desktop click"
     # a slow setup step's evidence is kept from a run that passed as well
     for f in "$H"/x11*/slow-*.txt; do
         [ -e "$f" ] && mkdir -p "$K" && cp "$f" "$K/$(basename "${f%/*}")-${f##*/}"
@@ -556,6 +560,8 @@ if want wexcomp; then
             pcase fs-monitor-move CASE=fs-monitor OUTPUTS=2
             # the desktop on the first monitor and a full-screen window on its own, wherever the pointer is
             pcase fs-output CASE=fs-output
+            # a window whose monitor goes is on the one that is left (BINT-65)
+            for st in normal max full; do pcase unplug-$st CASE=unplug-windows OUTPUTS=2 STATE=$st WEX_LAB_OUTPUT_HOTPLUG=1; done
             # the thumbnails and the first Alt+Tab in the Wayland session; the script makes a prefix of its own and wants a new OUT
             THPFX=${L:?}/$TAG-thpfx; rm -rf "$THPFX" "$XO/thumbs"
             COMP="$XC/build/labwc" W="$B" WINEPREFIX="$THPFX" OUT="$XO/thumbs" timeout 1200 \
