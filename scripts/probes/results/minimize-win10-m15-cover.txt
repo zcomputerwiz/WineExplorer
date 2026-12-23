@@ -1,0 +1,108 @@
+minimize probe; windows build: shell hook message 49192
+
+== cover: a program not in front, its window minimized: ShowWindow( SW_RESTORE )
+  the window in front came there by: SetForegroundWindow after a mouse input without movement
+  before                     taskbar topmost    ; from the top: TASKBAR front covering(minimized); foreground: front
+  200 ms later               taskbar not topmost; from the top: covering front TASKBAR; foreground: covering
+    shell hook 0x8004 covering
+    shell hook 0x35 covering
+  1.7 s later                taskbar not topmost; from the top: covering front TASKBAR; foreground: covering
+  the user goes to it        taskbar not topmost; from the top: covering front TASKBAR; foreground: covering
+  back to the other window   taskbar topmost    ; from the top: TASKBAR front covering; foreground: front
+    shell hook 0x8004 00000000000202b4 "main in front"
+  it is destroyed            taskbar topmost    ; from the top: TASKBAR front; foreground: front
+    shell hook 0x2 covering
+    shell hook 0x36 covering
+    shell hook 0x2 00000000000202e2 (destroyed)
+    shell hook 0x2 00000000000202e2 (destroyed)
+
+== cover: a program not in front, its window minimized: ShowWindow( SW_SHOWNOACTIVATE )
+  the window in front came there by: was in front already
+  before                     taskbar topmost    ; from the top: TASKBAR front covering(minimized); foreground: front
+  200 ms later               taskbar topmost    ; from the top: TASKBAR front covering; foreground: front
+    shell hook 0x35 covering
+    shell hook 0x2 0000000000020388 (destroyed)
+  1.7 s later                taskbar topmost    ; from the top: TASKBAR front covering; foreground: front
+    shell hook 0x2 00000000000100c0 (destroyed)
+  the user goes to it        taskbar not topmost; from the top: covering front TASKBAR; foreground: covering
+    shell hook 0x8004 covering
+    shell hook 0x2 0000000000010322 (destroyed)
+    shell hook 0x2 0000000000010324 (destroyed)
+    shell hook 0x2 0000000000010316 (destroyed)
+    shell hook 0x2 0000000000010316 (destroyed)
+  back to the other window   taskbar topmost    ; from the top: TASKBAR front covering; foreground: front
+    shell hook 0x8004 0000000000020372 "main in front"
+  it is destroyed            taskbar topmost    ; from the top: TASKBAR front; foreground: front
+    shell hook 0x2 covering
+    shell hook 0x36 covering
+    shell hook 0x2 000000000002036e (destroyed)
+    shell hook 0x2 000000000002036e (destroyed)
+
+== cover: a program not in front, its window hidden: ShowWindow( SW_SHOW )
+  the window in front came there by: was in front already
+  before                     taskbar topmost    ; from the top: TASKBAR front covering(hidden); foreground: front
+  200 ms later               taskbar topmost    ; from the top: TASKBAR front covering; foreground: front
+    shell hook 0x1 covering
+    shell hook 0x35 covering
+  1.7 s later                taskbar topmost    ; from the top: TASKBAR front covering; foreground: front
+  the user goes to it        taskbar not topmost; from the top: covering front TASKBAR; foreground: covering
+    shell hook 0x8004 covering
+  back to the other window   taskbar topmost    ; from the top: TASKBAR front covering; foreground: front
+    shell hook 0x8004 00000000000402e0 "main in front"
+  it is destroyed            taskbar topmost    ; from the top: TASKBAR front; foreground: front
+    shell hook 0x2 covering
+    shell hook 0x36 covering
+    shell hook 0x2 0000000000030372 (destroyed)
+    shell hook 0x2 0000000000030372 (destroyed)
+
+== cover: a program not in front, its window hidden: SetWindowPos( HWND_TOP, SWP_SHOWWINDOW | SWP_NOACTIVATE )
+  the window in front came there by: was in front already
+  before                     taskbar topmost    ; from the top: TASKBAR front covering(hidden); foreground: front
+  200 ms later               taskbar topmost    ; from the top: TASKBAR front covering; foreground: front
+    shell hook 0x1 covering
+    shell hook 0x35 covering
+  1.7 s later                taskbar topmost    ; from the top: TASKBAR front covering; foreground: front
+  the user goes to it        taskbar not topmost; from the top: covering front TASKBAR; foreground: covering
+    shell hook 0x8004 covering
+  back to the other window   taskbar topmost    ; from the top: TASKBAR front covering; foreground: front
+    shell hook 0x8004 0000000000040266 "main in front"
+  it is destroyed            taskbar topmost    ; from the top: TASKBAR front; foreground: front
+    shell hook 0x2 covering
+    shell hook 0x36 covering
+    shell hook 0x2 00000000000502e0 (destroyed)
+    shell hook 0x2 00000000000502e0 (destroyed)
+
+== cover: a program not in front, its window ordinary and behind: full-screen style and size, SWP_NOZORDER | SWP_NOACTIVATE
+  the window in front came there by: was in front already
+  before                     taskbar topmost    ; from the top: TASKBAR front covering; foreground: front
+  200 ms later               taskbar topmost    ; from the top: TASKBAR front covering; foreground: front
+    shell hook 0x35 covering
+  1.7 s later                taskbar topmost    ; from the top: TASKBAR front covering; foreground: front
+  the user goes to it        taskbar not topmost; from the top: covering front TASKBAR; foreground: covering
+    shell hook 0x8004 covering
+  back to the other window   taskbar topmost    ; from the top: TASKBAR front covering; foreground: front
+    shell hook 0x8004 0000000000060330 "main in front"
+  it is destroyed            taskbar topmost    ; from the top: TASKBAR front; foreground: front
+    shell hook 0x2 covering
+    shell hook 0x36 covering
+    shell hook 0x2 0000000000060254 (destroyed)
+    shell hook 0x2 0000000000060254 (destroyed)
+
+== cover: a program not in front, its window ordinary and behind: full-screen style and size, HWND_TOP, no flags
+  the window in front came there by: was in front already
+  before                     taskbar topmost    ; from the top: TASKBAR front covering; foreground: front
+  200 ms later               taskbar topmost    ; from the top: TASKBAR front covering; foreground: front
+    shell hook 0x35 covering
+  1.7 s later                taskbar topmost    ; from the top: TASKBAR front covering; foreground: front
+  the user goes to it        taskbar not topmost; from the top: covering front TASKBAR; foreground: covering
+    shell hook 0x8004 covering
+    shell hook 0x2 0000000000050394 (destroyed)
+  back to the other window   taskbar topmost    ; from the top: TASKBAR front covering; foreground: front
+    shell hook 0x8004 0000000000080252 "main in front"
+  it is destroyed            taskbar topmost    ; from the top: TASKBAR front; foreground: front
+    shell hook 0x2 covering
+    shell hook 0x36 covering
+    shell hook 0x2 0000000000070330 (destroyed)
+    shell hook 0x2 0000000000070330 (destroyed)
+
+done

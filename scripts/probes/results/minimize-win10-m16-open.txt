@@ -1,0 +1,645 @@
+minimize probe; windows build: shell hook message 49192
+
+== open: SW_MINIMIZE in a background thread; one own window above it, two below; in front: another program
+  the window in front came there by: SetForegroundWindow after a mouse input without movement
+  before       z-order from the top: 00000000000402c2 "probe bg ordinary" 00000000000401d6 "above" 0000000000040056 "target" 00000000000301dc "below" 00000000000202c4 "lowest"
+  before       foreground 00000000000402c2 "probe bg ordinary" | the thread's active 0000000000040056 "target" | focus 0000000000040056 "target"
+  on return    foreground 00000000000301dc "below" | the thread's active 00000000000301dc "below" | focus 00000000000301dc "below"
+  500 ms later foreground 00000000000301dc "below" | the thread's active 00000000000301dc "below" | focus 00000000000301dc "below"
+  500 ms later z-order from the top: 00000000000301dc "below" 00000000000402c2 "probe bg ordinary" 00000000000401d6 "above" 00000000000202c4 "lowest" 0000000000040056 "target" (minimized)
+    shell hook 0x6 00000000000402c2 "probe bg ordinary"
+    shell hook 0x5 00000065c57ff548 (destroyed)
+    shell hook 0x8004 00000000000301dc "below"
+       1 WM_KILLFOCUS         to 0000000000040056 "target" wparam 0 lparam 0, active then 0000000000040056 "target"
+       2 WM_WINDOWPOSCHANGING to 0000000000040056 "target" wparam 0 flags 0x8170, active then 0000000000040056 "target"
+       3 WM_SIZE              to 0000000000040056 "target" wparam 0x1 lparam 0, active then 0000000000040056 "target"
+       4 WM_NCACTIVATE        to 0000000000040056 "target" wparam 0x200000 lparam 0x301dc, active then 0000000000040056 "target"
+       5 WM_ACTIVATE          to 0000000000040056 "target" wparam 0x200000 lparam 0x301dc, active then 0000000000040056 "target"
+       6 WM_WINDOWPOSCHANGING to 00000000000301dc "below" wparam 0 flags 0x3, active then 00000000000301dc "below"
+       7 WM_NCACTIVATE        to 00000000000301dc "below" wparam 0x1 lparam 0x40056, active then 00000000000301dc "below"
+       8 WM_ACTIVATE          to 00000000000301dc "below" wparam 0x1 lparam 0x40056, active then 00000000000301dc "below"
+       9 WM_SETFOCUS          to 00000000000301dc "below" wparam 0 lparam 0, active then 00000000000301dc "below"
+
+== open: SW_HIDE in a background thread; one own window above it, two below; in front: another program
+  the window in front came there by: was in front already
+  before       z-order from the top: 00000000000502c2 "probe bg ordinary" 00000000000401dc "above" 0000000000050056 "target" 00000000000501d6 "below" 00000000000302c4 "lowest"
+  before       foreground 00000000000502c2 "probe bg ordinary" | the thread's active 0000000000050056 "target" | focus 0000000000050056 "target"
+  on return    foreground 00000000000502c2 "probe bg ordinary" | the thread's active 0000000000050056 "target" | focus 0
+  500 ms later foreground 00000000000502c2 "probe bg ordinary" | the thread's active 0000000000050056 "target" | focus 0
+  500 ms later z-order from the top: 00000000000502c2 "probe bg ordinary" 00000000000401dc "above" 00000000000501d6 "below" 00000000000302c4 "lowest"
+    shell hook 0x2 0000000000050056 "target"
+       1 WM_SHOWWINDOW        to 0000000000050056 "target" wparam 0 lparam 0, active then 0000000000050056 "target"
+       2 WM_WINDOWPOSCHANGING to 0000000000050056 "target" wparam 0 flags 0x83, active then 0000000000050056 "target"
+       3 WM_KILLFOCUS         to 0000000000050056 "target" wparam 0 lparam 0, active then 0000000000050056 "target"
+
+== open: DestroyWindow in a background thread; one own window above it, two below; in front: another program
+  the window in front came there by: was in front already
+  before       z-order from the top: 00000000000602c2 "probe bg ordinary" 00000000000601d6 "above" 0000000000060056 "target" 00000000000501dc "below" 00000000000402c4 "lowest"
+  before       foreground 00000000000602c2 "probe bg ordinary" | the thread's active 0000000000060056 "target" | focus 0000000000060056 "target"
+  on return    foreground 00000000000602c2 "probe bg ordinary" | the thread's active 00000000000501dc "below" | focus 00000000000501dc "below"
+  500 ms later foreground 00000000000602c2 "probe bg ordinary" | the thread's active 00000000000501dc "below" | focus 00000000000501dc "below"
+  500 ms later z-order from the top: 00000000000602c2 "probe bg ordinary" 00000000000501dc "below" 00000000000601d6 "above" 00000000000402c4 "lowest"
+    shell hook 0x2 0000000000060056 (destroyed)
+       1 WM_WINDOWPOSCHANGING to 0000000000060056 (destroyed) wparam 0 flags 0x97, active then 0000000000060056 (destroyed)
+       2 WM_NCACTIVATE        to 0000000000060056 (destroyed) wparam 0 lparam 0x501dc, active then 0000000000060056 (destroyed)
+       3 WM_ACTIVATE          to 0000000000060056 (destroyed) wparam 0 lparam 0x501dc, active then 0000000000060056 (destroyed)
+       4 WM_WINDOWPOSCHANGING to 00000000000501dc "below" wparam 0 flags 0x3, active then 00000000000501dc "below"
+       5 WM_NCACTIVATE        to 00000000000501dc "below" wparam 0 lparam 0x60056, active then 00000000000501dc "below"
+       6 WM_ACTIVATE          to 00000000000501dc "below" wparam 0x1 lparam 0x60056, active then 00000000000501dc "below"
+       7 WM_KILLFOCUS         to 0000000000060056 (destroyed) wparam 0x501dc lparam 0, active then 00000000000501dc "below"
+       8 WM_SETFOCUS          to 00000000000501dc "below" wparam 0x60056 lparam 0, active then 00000000000501dc "below"
+
+== open: SW_MINIMIZE in a background thread; two own windows below it; in front: another program
+  the window in front came there by: was in front already
+  before       z-order from the top: 0000000000050280 "probe bg ordinary" 00000000000701d6 "target" 00000000000601dc "below" 00000000000502c4 "lowest"
+  before       foreground 0000000000050280 "probe bg ordinary" | the thread's active 00000000000701d6 "target" | focus 00000000000701d6 "target"
+  on return    foreground 00000000000601dc "below" | the thread's active 00000000000601dc "below" | focus 00000000000601dc "below"
+  500 ms later foreground 00000000000601dc "below" | the thread's active 00000000000601dc "below" | focus 00000000000601dc "below"
+  500 ms later z-order from the top: 00000000000601dc "below" 0000000000050280 "probe bg ordinary" 00000000000502c4 "lowest" 00000000000701d6 "target" (minimized)
+    shell hook 0x5 00000065c57ff548 (destroyed)
+    shell hook 0x8004 00000000000601dc "below"
+       1 WM_KILLFOCUS         to 00000000000701d6 "target" wparam 0 lparam 0, active then 00000000000701d6 "target"
+       2 WM_WINDOWPOSCHANGING to 00000000000701d6 "target" wparam 0 flags 0x8170, active then 00000000000701d6 "target"
+       3 WM_SIZE              to 00000000000701d6 "target" wparam 0x1 lparam 0, active then 00000000000701d6 "target"
+       4 WM_NCACTIVATE        to 00000000000701d6 "target" wparam 0x200000 lparam 0x601dc, active then 00000000000701d6 "target"
+       5 WM_ACTIVATE          to 00000000000701d6 "target" wparam 0x200000 lparam 0x601dc, active then 00000000000701d6 "target"
+       6 WM_WINDOWPOSCHANGING to 00000000000601dc "below" wparam 0 flags 0x3, active then 00000000000601dc "below"
+       7 WM_NCACTIVATE        to 00000000000601dc "below" wparam 0x1 lparam 0x701d6, active then 00000000000601dc "below"
+       8 WM_ACTIVATE          to 00000000000601dc "below" wparam 0x1 lparam 0x701d6, active then 00000000000601dc "below"
+       9 WM_SETFOCUS          to 00000000000601dc "below" wparam 0 lparam 0, active then 00000000000601dc "below"
+
+== open: SW_HIDE in a background thread; two own windows below it; in front: another program
+  the window in front came there by: was in front already
+  before       z-order from the top: 0000000000070280 "probe bg ordinary" 00000000000802c4 "target" 000000000003003a "below" 00000000000b01d6 "lowest"
+  before       foreground 0000000000070280 "probe bg ordinary" | the thread's active 00000000000802c4 "target" | focus 00000000000802c4 "target"
+  on return    foreground 0000000000070280 "probe bg ordinary" | the thread's active 00000000000802c4 "target" | focus 0
+  500 ms later foreground 0000000000070280 "probe bg ordinary" | the thread's active 00000000000802c4 "target" | focus 0
+  500 ms later z-order from the top: 0000000000070280 "probe bg ordinary" 000000000003003a "below" 00000000000b01d6 "lowest"
+    shell hook 0x2 00000000000802c4 "target"
+       1 WM_SHOWWINDOW        to 00000000000802c4 "target" wparam 0 lparam 0, active then 00000000000802c4 "target"
+       2 WM_WINDOWPOSCHANGING to 00000000000802c4 "target" wparam 0 flags 0x83, active then 00000000000802c4 "target"
+       3 WM_KILLFOCUS         to 00000000000802c4 "target" wparam 0 lparam 0, active then 00000000000802c4 "target"
+
+== open: DestroyWindow in a background thread; two own windows below it; in front: another program
+  the window in front came there by: was in front already
+  before       z-order from the top: 0000000000080280 "probe bg ordinary" 0000000000030388 "target" 0000000000010392 "below" 00000000000d02d4 "lowest"
+  before       foreground 0000000000080280 "probe bg ordinary" | the thread's active 0000000000030388 "target" | focus 0000000000030388 "target"
+  on return    foreground 0000000000080280 "probe bg ordinary" | the thread's active 0000000000010392 "below" | focus 0000000000010392 "below"
+  500 ms later foreground 0000000000080280 "probe bg ordinary" | the thread's active 0000000000010392 "below" | focus 0000000000010392 "below"
+  500 ms later z-order from the top: 0000000000080280 "probe bg ordinary" 0000000000010392 "below" 00000000000d02d4 "lowest"
+    shell hook 0x2 0000000000030388 (destroyed)
+       1 WM_WINDOWPOSCHANGING to 0000000000030388 (destroyed) wparam 0 flags 0x97, active then 0000000000030388 (destroyed)
+       2 WM_NCACTIVATE        to 0000000000030388 (destroyed) wparam 0 lparam 0x10392, active then 0000000000030388 (destroyed)
+       3 WM_ACTIVATE          to 0000000000030388 (destroyed) wparam 0 lparam 0x10392, active then 0000000000030388 (destroyed)
+       4 WM_WINDOWPOSCHANGING to 0000000000010392 "below" wparam 0 flags 0x3, active then 0000000000010392 "below"
+       5 WM_NCACTIVATE        to 0000000000010392 "below" wparam 0 lparam 0x30388, active then 0000000000010392 "below"
+       6 WM_ACTIVATE          to 0000000000010392 "below" wparam 0x1 lparam 0x30388, active then 0000000000010392 "below"
+       7 WM_KILLFOCUS         to 0000000000030388 (destroyed) wparam 0x10392 lparam 0, active then 0000000000010392 "below"
+       8 WM_SETFOCUS          to 0000000000010392 "below" wparam 0x30388 lparam 0, active then 0000000000010392 "below"
+
+== open: SW_MINIMIZE in a background thread; two own windows above it, none below; in front: another program
+  the window in front came there by: was in front already
+  before       z-order from the top: 00000000000a006c "probe bg ordinary" 00000000000b0280 "highest" 0000000000020384 "above" 00000000001002d4 "target"
+  before       foreground 00000000000a006c "probe bg ordinary" | the thread's active 00000000001002d4 "target" | focus 00000000001002d4 "target"
+  on return    foreground 0000000000020384 "above" | the thread's active 0000000000020384 "above" | focus 0000000000020384 "above"
+  500 ms later foreground 0000000000020384 "above" | the thread's active 0000000000020384 "above" | focus 0000000000020384 "above"
+  500 ms later z-order from the top: 0000000000020384 "above" 00000000000a006c "probe bg ordinary" 00000000000b0280 "highest" 00000000001002d4 "target" (minimized)
+    shell hook 0x5 00000065c57ff548 (destroyed)
+    shell hook 0x8004 0000000000020384 "above"
+       1 WM_KILLFOCUS         to 00000000001002d4 "target" wparam 0 lparam 0, active then 00000000001002d4 "target"
+       2 WM_WINDOWPOSCHANGING to 00000000001002d4 "target" wparam 0 flags 0x8170, active then 00000000001002d4 "target"
+       3 WM_SIZE              to 00000000001002d4 "target" wparam 0x1 lparam 0, active then 00000000001002d4 "target"
+       4 WM_NCACTIVATE        to 00000000001002d4 "target" wparam 0x200000 lparam 0x20384, active then 00000000001002d4 "target"
+       5 WM_ACTIVATE          to 00000000001002d4 "target" wparam 0x200000 lparam 0x20384, active then 00000000001002d4 "target"
+       6 WM_WINDOWPOSCHANGING to 0000000000020384 "above" wparam 0 flags 0x3, active then 0000000000020384 "above"
+       7 WM_NCACTIVATE        to 0000000000020384 "above" wparam 0x1 lparam 0x1002d4, active then 0000000000020384 "above"
+       8 WM_ACTIVATE          to 0000000000020384 "above" wparam 0x1 lparam 0x1002d4, active then 0000000000020384 "above"
+       9 WM_SETFOCUS          to 0000000000020384 "above" wparam 0 lparam 0, active then 0000000000020384 "above"
+
+== open: SW_HIDE in a background thread; two own windows above it, none below; in front: another program
+  the window in front came there by: was in front already
+  before       z-order from the top: 0000000000080386 "probe bg ordinary" 0000000000090388 "highest" 00000000001102d4 "above" 0000000000090196 "target"
+  before       foreground 0000000000080386 "probe bg ordinary" | the thread's active 0000000000090196 "target" | focus 0000000000090196 "target"
+  on return    foreground 0000000000080386 "probe bg ordinary" | the thread's active 0000000000090196 "target" | focus 0
+  500 ms later foreground 0000000000080386 "probe bg ordinary" | the thread's active 0000000000090196 "target" | focus 0
+  500 ms later z-order from the top: 0000000000080386 "probe bg ordinary" 0000000000090388 "highest" 00000000001102d4 "above"
+    shell hook 0x2 0000000000090196 "target"
+       1 WM_SHOWWINDOW        to 0000000000090196 "target" wparam 0 lparam 0, active then 0000000000090196 "target"
+       2 WM_WINDOWPOSCHANGING to 0000000000090196 "target" wparam 0 flags 0x83, active then 0000000000090196 "target"
+       3 WM_KILLFOCUS         to 0000000000090196 "target" wparam 0 lparam 0, active then 0000000000090196 "target"
+
+== open: DestroyWindow in a background thread; two own windows above it, none below; in front: another program
+  the window in front came there by: was in front already
+  before       z-order from the top: 00000000000a003a "probe bg ordinary" 0000000000070384 "highest" 00000000000a02dc "above" 00000000000e026a "target"
+  before       foreground 00000000000a003a "probe bg ordinary" | the thread's active 00000000000e026a "target" | focus 00000000000e026a "target"
+  on return    foreground 00000000000a003a "probe bg ordinary" | the thread's active 0 | focus 0
+  500 ms later foreground 00000000000a003a "probe bg ordinary" | the thread's active 0 | focus 0
+  500 ms later z-order from the top: 00000000000a003a "probe bg ordinary" 0000000000070384 "highest" 00000000000a02dc "above"
+    shell hook 0x2 00000000000e026a (destroyed)
+       1 WM_WINDOWPOSCHANGING to 00000000000e026a (destroyed) wparam 0 flags 0x97, active then 00000000000e026a (destroyed)
+
+== open: SW_MINIMIZE in a background thread; it is a popup owned by "below", with "lowest" between the two; in front: another program
+  the window in front came there by: was in front already
+  before       z-order from the top: 00000000000b003a "probe bg ordinary" 0000000000080384 "lowest" 00000000000f026a "target" 00000000000b02dc "below"
+  before       foreground 00000000000b003a "probe bg ordinary" | the thread's active 00000000000f026a "target" | focus 00000000000f026a "target"
+  on return    foreground 00000000000b02dc "below" | the thread's active 00000000000b02dc "below" | focus 00000000000b02dc "below"
+  500 ms later foreground 00000000000b02dc "below" | the thread's active 00000000000b02dc "below" | focus 00000000000b02dc "below"
+  500 ms later z-order from the top: 00000000000f026a "target" (minimized) 00000000000b02dc "below" 00000000000b003a "probe bg ordinary" 0000000000080384 "lowest"
+    shell hook 0x8004 00000000000b02dc "below"
+       1 WM_KILLFOCUS         to 00000000000f026a "target" wparam 0 lparam 0, active then 00000000000f026a "target"
+       2 WM_WINDOWPOSCHANGING to 00000000000f026a "target" wparam 0 flags 0x8174, active then 00000000000f026a "target"
+       3 WM_SIZE              to 00000000000f026a "target" wparam 0x1 lparam 0, active then 00000000000f026a "target"
+       4 WM_NCACTIVATE        to 00000000000f026a "target" wparam 0x200000 lparam 0xb02dc, active then 00000000000f026a "target"
+       5 WM_ACTIVATE          to 00000000000f026a "target" wparam 0x200000 lparam 0xb02dc, active then 00000000000f026a "target"
+       6 WM_WINDOWPOSCHANGING to 00000000000f026a "target" wparam 0 flags 0x13, active then 00000000000b02dc "below"
+       7 WM_WINDOWPOSCHANGING to 00000000000b02dc "below" wparam 0 flags 0x3, active then 00000000000b02dc "below"
+       8 WM_NCACTIVATE        to 00000000000b02dc "below" wparam 0x1 lparam 0xf026a, active then 00000000000b02dc "below"
+       9 WM_ACTIVATE          to 00000000000b02dc "below" wparam 0x1 lparam 0xf026a, active then 00000000000b02dc "below"
+      10 WM_SETFOCUS          to 00000000000b02dc "below" wparam 0 lparam 0, active then 00000000000b02dc "below"
+
+== open: SW_HIDE in a background thread; it is a popup owned by "below", with "lowest" between the two; in front: another program
+  the window in front came there by: was in front already
+  before       z-order from the top: 00000000000c003a "probe bg ordinary" 00000000001302d4 "lowest" 00000000000c02dc "target" 0000000000100280 "below"
+  before       foreground 00000000000c003a "probe bg ordinary" | the thread's active 00000000000c02dc "target" | focus 00000000000c02dc "target"
+  on return    foreground 00000000000c003a "probe bg ordinary" | the thread's active 00000000000c02dc "target" | focus 0
+  500 ms later foreground 00000000000c003a "probe bg ordinary" | the thread's active 00000000000c02dc "target" | focus 0
+  500 ms later z-order from the top: 00000000000c003a "probe bg ordinary" 0000000000100280 "below" 00000000001302d4 "lowest"
+       1 WM_SHOWWINDOW        to 00000000000c02dc "target" wparam 0 lparam 0, active then 00000000000c02dc "target"
+       2 WM_WINDOWPOSCHANGING to 00000000000c02dc "target" wparam 0 flags 0x83, active then 00000000000c02dc "target"
+       3 WM_WINDOWPOSCHANGING to 0000000000100280 "below" wparam 0 flags 0x13, active then 00000000000c02dc "target"
+       4 WM_KILLFOCUS         to 00000000000c02dc "target" wparam 0 lparam 0, active then 00000000000c02dc "target"
+
+== open: DestroyWindow in a background thread; it is a popup owned by "below", with "lowest" between the two; in front: another program
+  the window in front came there by: was in front already
+  before       z-order from the top: 00000000000d003a "probe bg ordinary" 00000000001402d4 "lowest" 00000000000d02dc "target" 0000000000110280 "below"
+  before       foreground 00000000000d003a "probe bg ordinary" | the thread's active 00000000000d02dc "target" | focus 00000000000d02dc "target"
+  on return    foreground 00000000000d003a "probe bg ordinary" | the thread's active 0 | focus 0
+  500 ms later foreground 00000000000d003a "probe bg ordinary" | the thread's active 0 | focus 0
+  500 ms later z-order from the top: 00000000000d003a "probe bg ordinary" 00000000001402d4 "lowest" 0000000000110280 "below"
+       1 WM_WINDOWPOSCHANGING to 00000000000d02dc (destroyed) wparam 0 flags 0x97, active then 00000000000d02dc (destroyed)
+
+== open: SW_MINIMIZE in a background thread; the same, and the owner is a tool window; in front: another program
+  the window in front came there by: was in front already
+  before       z-order from the top: 00000000000e003a "probe bg ordinary" 00000000001502d4 "lowest" 00000000000e02dc "target" 0000000000120280 "below"
+  before       foreground 00000000000e003a "probe bg ordinary" | the thread's active 00000000000e02dc "target" | focus 00000000000e02dc "target"
+  on return    foreground 00000000000e003a "probe bg ordinary" | the thread's active 00000000000e02dc "target" | focus 0
+  500 ms later foreground 00000000000e003a "probe bg ordinary" | the thread's active 00000000000e02dc "target" | focus 0
+  500 ms later z-order from the top: 00000000000e003a "probe bg ordinary" 00000000001502d4 "lowest" 00000000000e02dc "target" (minimized) 0000000000120280 "below"
+       1 WM_KILLFOCUS         to 00000000000e02dc "target" wparam 0 lparam 0, active then 00000000000e02dc "target"
+       2 WM_WINDOWPOSCHANGING to 00000000000e02dc "target" wparam 0 flags 0x8174, active then 00000000000e02dc "target"
+       3 WM_SIZE              to 00000000000e02dc "target" wparam 0x1 lparam 0, active then 00000000000e02dc "target"
+
+== open: SW_HIDE in a background thread; the same, and the owner is a tool window; in front: another program
+  the window in front came there by: was in front already
+  before       z-order from the top: 00000000000f003a "probe bg ordinary" 00000000001602d4 "lowest" 00000000000f02dc "target" 0000000000130280 "below"
+  before       foreground 00000000000f003a "probe bg ordinary" | the thread's active 00000000000f02dc "target" | focus 00000000000f02dc "target"
+  on return    foreground 00000000000f003a "probe bg ordinary" | the thread's active 00000000000f02dc "target" | focus 0
+  500 ms later foreground 00000000000f003a "probe bg ordinary" | the thread's active 00000000000f02dc "target" | focus 0
+  500 ms later z-order from the top: 00000000000f003a "probe bg ordinary" 0000000000130280 "below" 00000000001602d4 "lowest"
+       1 WM_SHOWWINDOW        to 00000000000f02dc "target" wparam 0 lparam 0, active then 00000000000f02dc "target"
+       2 WM_WINDOWPOSCHANGING to 00000000000f02dc "target" wparam 0 flags 0x83, active then 00000000000f02dc "target"
+       3 WM_WINDOWPOSCHANGING to 0000000000130280 "below" wparam 0 flags 0x13, active then 00000000000f02dc "target"
+       4 WM_KILLFOCUS         to 00000000000f02dc "target" wparam 0 lparam 0, active then 00000000000f02dc "target"
+
+== open: DestroyWindow in a background thread; the same, and the owner is a tool window; in front: another program
+  the window in front came there by: was in front already
+  before       z-order from the top: 000000000010003a "probe bg ordinary" 0000000000140050 "lowest" 0000000000140280 "target" 00000000001202c2 "below"
+  before       foreground 000000000010003a "probe bg ordinary" | the thread's active 0000000000140280 "target" | focus 0000000000140280 "target"
+  on return    foreground 000000000010003a "probe bg ordinary" | the thread's active 0 | focus 0
+  500 ms later foreground 000000000010003a "probe bg ordinary" | the thread's active 0 | focus 0
+  500 ms later z-order from the top: 000000000010003a "probe bg ordinary" 0000000000140050 "lowest" 00000000001202c2 "below"
+       1 WM_WINDOWPOSCHANGING to 0000000000140280 (destroyed) wparam 0 flags 0x97, active then 0000000000140280 (destroyed)
+
+== open: SW_MINIMIZE in a background thread; a child of it has the focus, two own windows below it; in front: another program
+  the window in front came there by: was in front already
+  before       z-order from the top: 00000000000202ea "probe bg ordinary" 00000000001302c2 "target" 00000000000e0392 "below" 0000000000110386 "lowest"
+  before       foreground 00000000000202ea "probe bg ordinary" | the thread's active 00000000001302c2 "target" | focus 0000000000150280 "child of target"
+  on return    foreground 00000000000e0392 "below" | the thread's active 00000000000e0392 "below" | focus 00000000000e0392 "below"
+  500 ms later foreground 00000000000e0392 "below" | the thread's active 00000000000e0392 "below" | focus 00000000000e0392 "below"
+  500 ms later z-order from the top: 00000000000e0392 "below" 00000000000202ea "probe bg ordinary" 0000000000110386 "lowest" 00000000001302c2 "target" (minimized)
+    shell hook 0x5 00000065c57ff548 (destroyed)
+    shell hook 0x8004 00000000000e0392 "below"
+       1 WM_KILLFOCUS         to 0000000000150280 "child of target" wparam 0 lparam 0, active then 00000000001302c2 "target"
+       2 WM_WINDOWPOSCHANGING to 00000000001302c2 "target" wparam 0 flags 0x8170, active then 00000000001302c2 "target"
+       3 WM_SIZE              to 00000000001302c2 "target" wparam 0x1 lparam 0, active then 00000000001302c2 "target"
+       4 WM_NCACTIVATE        to 00000000001302c2 "target" wparam 0x200000 lparam 0xe0392, active then 00000000001302c2 "target"
+       5 WM_ACTIVATE          to 00000000001302c2 "target" wparam 0x200000 lparam 0xe0392, active then 00000000001302c2 "target"
+       6 WM_WINDOWPOSCHANGING to 00000000000e0392 "below" wparam 0 flags 0x3, active then 00000000000e0392 "below"
+       7 WM_NCACTIVATE        to 00000000000e0392 "below" wparam 0x1 lparam 0x1302c2, active then 00000000000e0392 "below"
+       8 WM_ACTIVATE          to 00000000000e0392 "below" wparam 0x1 lparam 0x1302c2, active then 00000000000e0392 "below"
+       9 WM_SETFOCUS          to 00000000000e0392 "below" wparam 0 lparam 0, active then 00000000000e0392 "below"
+
+== open: SW_HIDE in a background thread; a child of it has the focus, two own windows below it; in front: another program
+  the window in front came there by: was in front already
+  before       z-order from the top: 000000000015006c "probe bg ordinary" 00000000000f0392 "target" 0000000000120388 "below" 00000000001102dc "lowest"
+  before       foreground 000000000015006c "probe bg ordinary" | the thread's active 00000000000f0392 "target" | focus 00000000001402c2 "child of target"
+  on return    foreground 000000000015006c "probe bg ordinary" | the thread's active 00000000000f0392 "target" | focus 00000000001402c2 "child of target"
+  500 ms later foreground 000000000015006c "probe bg ordinary" | the thread's active 00000000000f0392 "target" | focus 00000000001402c2 "child of target"
+  500 ms later z-order from the top: 000000000015006c "probe bg ordinary" 0000000000120388 "below" 00000000001102dc "lowest"
+    shell hook 0x2 00000000000f0392 "target"
+       1 WM_SHOWWINDOW        to 00000000000f0392 "target" wparam 0 lparam 0, active then 00000000000f0392 "target"
+       2 WM_WINDOWPOSCHANGING to 00000000000f0392 "target" wparam 0 flags 0x83, active then 00000000000f0392 "target"
+
+== open: DestroyWindow in a background thread; a child of it has the focus, two own windows below it; in front: another program
+  the window in front came there by: was in front already
+  before       z-order from the top: 000000000013003a "probe bg ordinary" 0000000000100392 "target" 0000000000130388 "below" 00000000001202dc "lowest"
+  before       foreground 000000000013003a "probe bg ordinary" | the thread's active 0000000000100392 "target" | focus 00000000001502c2 "child of target"
+  on return    foreground 000000000013003a "probe bg ordinary" | the thread's active 0000000000130388 "below" | focus 0000000000130388 "below"
+  500 ms later foreground 000000000013003a "probe bg ordinary" | the thread's active 0000000000130388 "below" | focus 0000000000130388 "below"
+  500 ms later z-order from the top: 000000000013003a "probe bg ordinary" 0000000000130388 "below" 00000000001202dc "lowest"
+    shell hook 0x2 0000000000100392 (destroyed)
+       1 WM_WINDOWPOSCHANGING to 0000000000100392 (destroyed) wparam 0 flags 0x97, active then 0000000000100392 (destroyed)
+       2 WM_NCACTIVATE        to 0000000000100392 (destroyed) wparam 0 lparam 0x130388, active then 0000000000100392 (destroyed)
+       3 WM_ACTIVATE          to 0000000000100392 (destroyed) wparam 0 lparam 0x130388, active then 0000000000100392 (destroyed)
+       4 WM_WINDOWPOSCHANGING to 0000000000130388 "below" wparam 0 flags 0x3, active then 0000000000130388 "below"
+       5 WM_NCACTIVATE        to 0000000000130388 "below" wparam 0 lparam 0x100392, active then 0000000000130388 "below"
+       6 WM_ACTIVATE          to 0000000000130388 "below" wparam 0x1 lparam 0x100392, active then 0000000000130388 "below"
+       7 WM_KILLFOCUS         to 00000000001502c2 (destroyed) wparam 0x130388 lparam 0, active then 0000000000130388 "below"
+       8 WM_SETFOCUS          to 0000000000130388 "below" wparam 0x1502c2 lparam 0, active then 0000000000130388 "below"
+
+== open: SW_MINIMIZE in a background thread; "below" is of another thread with attached input; in front: another program
+  the window in front came there by: was in front already
+  before       z-order from the top: 000000000014003a "probe bg ordinary" 000000000004018e "target" 00000000001302dc "below" 0000000000140388 "lowest"
+  before       foreground 000000000014003a "probe bg ordinary" | the thread's active 000000000004018e "target" | focus 000000000004018e "target"
+  on return    foreground 00000000001302dc "below" | the thread's active 00000000001302dc "below" | focus 00000000001302dc "below"
+  500 ms later foreground 00000000001302dc "below" | the thread's active 00000000001302dc "below" | focus 00000000001302dc "below"
+  500 ms later z-order from the top: 00000000001302dc "below" 000000000014003a "probe bg ordinary" 0000000000140388 "lowest" 000000000004018e "target" (minimized)
+    shell hook 0x5 00000065c57ff548 (destroyed)
+    shell hook 0x8004 00000000001302dc "below"
+    shell hook 0x2 000000000002035c (destroyed)
+       1 WM_KILLFOCUS         to 000000000004018e "target" wparam 0 lparam 0, active then 000000000004018e "target"
+       2 WM_WINDOWPOSCHANGING to 000000000004018e "target" wparam 0 flags 0x8170, active then 000000000004018e "target"
+       3 WM_SIZE              to 000000000004018e "target" wparam 0x1 lparam 0, active then 000000000004018e "target"
+       4 WM_NCACTIVATE        to 000000000004018e "target" wparam 0x200000 lparam 0x1302dc, active then 000000000004018e "target"
+       5 WM_ACTIVATE          to 000000000004018e "target" wparam 0x200000 lparam 0x1302dc, active then 000000000004018e "target"
+       6 WM_WINDOWPOSCHANGING to 00000000001302dc "below" wparam 0 flags 0x3, active then 00000000001302dc "below"
+       7 WM_NCACTIVATE        to 00000000001302dc "below" wparam 0x1 lparam 0x4018e, active then 00000000001302dc "below"
+       8 WM_ACTIVATE          to 00000000001302dc "below" wparam 0x1 lparam 0x4018e, active then 00000000001302dc "below"
+       9 WM_SETFOCUS          to 00000000001302dc "below" wparam 0 lparam 0, active then 00000000001302dc "below"
+
+== open: SW_HIDE in a background thread; "below" is of another thread with attached input; in front: another program
+  the window in front came there by: was in front already
+  before       z-order from the top: 000000000015003a "probe bg ordinary" 000000000004017e "target" 0000000000040198 "below" 0000000000120384 "lowest"
+  before       foreground 000000000015003a "probe bg ordinary" | the thread's active 000000000004017e "target" | focus 000000000004017e "target"
+  on return    foreground 000000000015003a "probe bg ordinary" | the thread's active 000000000004017e "target" | focus 0
+  500 ms later foreground 000000000015003a "probe bg ordinary" | the thread's active 000000000004017e "target" | focus 0
+  500 ms later z-order from the top: 000000000015003a "probe bg ordinary" 0000000000040198 "below" 0000000000120384 "lowest"
+    shell hook 0x2 000000000004017e "target"
+       1 WM_SHOWWINDOW        to 000000000004017e "target" wparam 0 lparam 0, active then 000000000004017e "target"
+       2 WM_WINDOWPOSCHANGING to 000000000004017e "target" wparam 0 flags 0x83, active then 000000000004017e "target"
+       3 WM_KILLFOCUS         to 000000000004017e "target" wparam 0 lparam 0, active then 000000000004017e "target"
+
+== open: DestroyWindow in a background thread; "below" is of another thread with attached input; in front: another program
+  the window in front came there by: was in front already
+  before       z-order from the top: 000000000016003a "probe bg ordinary" 000000000005017e "target" 0000000000050198 "below" 0000000000130384 "lowest"
+  before       foreground 000000000016003a "probe bg ordinary" | the thread's active 000000000005017e "target" | focus 000000000005017e "target"
+  on return    foreground 000000000016003a "probe bg ordinary" | the thread's active 0000000000050198 "below" | focus 0000000000050198 "below"
+  500 ms later foreground 000000000016003a "probe bg ordinary" | the thread's active 0000000000050198 "below" | focus 0000000000050198 "below"
+  500 ms later z-order from the top: 000000000016003a "probe bg ordinary" 0000000000050198 "below" 0000000000130384 "lowest"
+    shell hook 0x2 000000000005017e (destroyed)
+       1 WM_WINDOWPOSCHANGING to 000000000005017e (destroyed) wparam 0 flags 0x97, active then 000000000005017e (destroyed)
+       2 WM_NCACTIVATE        to 000000000005017e (destroyed) wparam 0 lparam 0x50198, active then 000000000005017e (destroyed)
+       3 WM_ACTIVATE          to 000000000005017e (destroyed) wparam 0 lparam 0x50198, active then 000000000005017e (destroyed)
+       4 WM_WINDOWPOSCHANGING to 0000000000050198 "below" wparam 0 flags 0x3, active then 0000000000050198 "below"
+       5 WM_NCACTIVATE        to 0000000000050198 "below" wparam 0 lparam 0x5017e, active then 0000000000050198 "below"
+       6 WM_ACTIVATE          to 0000000000050198 "below" wparam 0x1 lparam 0x5017e, active then 0000000000050198 "below"
+       7 WM_KILLFOCUS         to 000000000005017e (destroyed) wparam 0x50198 lparam 0, active then 0000000000050198 "below"
+       8 WM_SETFOCUS          to 0000000000050198 "below" wparam 0x5017e lparam 0, active then 0000000000050198 "below"
+
+== open: DestroyWindow in a background thread; one own window above it, two below; in front: another thread of the program
+  the window in front came there by: SetForegroundWindow alone
+  before       z-order from the top: 00000000000402d8 "main in front" 000000000017003a "above" 00000000001400c6 "target" 00000000001a006c "below" 00000000000402e6 "lowest"
+  before       foreground 00000000000402d8 "main in front" | the thread's active 00000000001400c6 "target" | focus 00000000001400c6 "target"
+  on return    foreground 00000000000402d8 "main in front" | the thread's active 00000000001a006c "below" | focus 00000000001a006c "below"
+  500 ms later foreground 00000000000402d8 "main in front" | the thread's active 00000000001a006c "below" | focus 00000000001a006c "below"
+  500 ms later z-order from the top: 00000000000402d8 "main in front" 00000000001a006c "below" 000000000017003a "above" 00000000000402e6 "lowest"
+    shell hook 0x2 00000000001400c6 (destroyed)
+       1 WM_WINDOWPOSCHANGING to 00000000001400c6 (destroyed) wparam 0 flags 0x97, active then 00000000001400c6 (destroyed)
+       2 WM_NCACTIVATE        to 00000000001400c6 (destroyed) wparam 0 lparam 0x1a006c, active then 00000000001400c6 (destroyed)
+       3 WM_ACTIVATE          to 00000000001400c6 (destroyed) wparam 0 lparam 0x1a006c, active then 00000000001400c6 (destroyed)
+       4 WM_WINDOWPOSCHANGING to 00000000001a006c "below" wparam 0 flags 0x3, active then 00000000001a006c "below"
+       5 WM_NCACTIVATE        to 00000000001a006c "below" wparam 0 lparam 0x1400c6, active then 00000000001a006c "below"
+       6 WM_ACTIVATE          to 00000000001a006c "below" wparam 0x1 lparam 0x1400c6, active then 00000000001a006c "below"
+       7 WM_KILLFOCUS         to 00000000001400c6 (destroyed) wparam 0x1a006c lparam 0, active then 00000000001a006c "below"
+       8 WM_SETFOCUS          to 00000000001a006c "below" wparam 0x1400c6 lparam 0, active then 00000000001a006c "below"
+
+== open: DestroyWindow in a background thread; "below" is of another thread with attached input; in front: another thread of the program
+  the window in front came there by: SetForegroundWindow alone
+  before       z-order from the top: 00000000000602d8 "main in front" 00000000001b0050 "target" 0000000000020380 "below" 00000000001b006c "lowest"
+  before       foreground 00000000000602d8 "main in front" | the thread's active 00000000001b0050 "target" | focus 00000000001b0050 "target"
+  on return    foreground 00000000000602d8 "main in front" | the thread's active 0000000000020380 "below" | focus 0000000000020380 "below"
+  500 ms later foreground 00000000000602d8 "main in front" | the thread's active 0000000000020380 "below" | focus 0000000000020380 "below"
+  500 ms later z-order from the top: 00000000000602d8 "main in front" 0000000000020380 "below" 00000000001b006c "lowest"
+    shell hook 0x2 00000000001b0050 (destroyed)
+       1 WM_WINDOWPOSCHANGING to 00000000001b0050 (destroyed) wparam 0 flags 0x97, active then 00000000001b0050 (destroyed)
+       2 WM_NCACTIVATE        to 00000000001b0050 (destroyed) wparam 0 lparam 0x20380, active then 00000000001b0050 (destroyed)
+       3 WM_ACTIVATE          to 00000000001b0050 (destroyed) wparam 0 lparam 0x20380, active then 00000000001b0050 (destroyed)
+       4 WM_WINDOWPOSCHANGING to 0000000000020380 "below" wparam 0 flags 0x3, active then 0000000000020380 "below"
+       5 WM_NCACTIVATE        to 0000000000020380 "below" wparam 0 lparam 0x1b0050, active then 0000000000020380 "below"
+       6 WM_ACTIVATE          to 0000000000020380 "below" wparam 0x1 lparam 0x1b0050, active then 0000000000020380 "below"
+       7 WM_KILLFOCUS         to 00000000001b0050 (destroyed) wparam 0x20380 lparam 0, active then 0000000000020380 "below"
+       8 WM_SETFOCUS          to 0000000000020380 "below" wparam 0x1b0050 lparam 0, active then 0000000000020380 "below"
+
+== open: SW_MINIMIZE in a background thread; two own windows below it; in front: another program, topmost
+  the window in front came there by: was in front already
+  before       z-order from the top: 00000000000702d8 "probe bg ordinary" 00000000001c0050 "target" 0000000000090282 "below" 00000000000c0056 "lowest"
+  before       foreground 00000000000702d8 "probe bg ordinary" | the thread's active 00000000001c0050 "target" | focus 00000000001c0050 "target"
+  on return    foreground 0000000000090282 "below" | the thread's active 0000000000090282 "below" | focus 0000000000090282 "below"
+  500 ms later foreground 0000000000090282 "below" | the thread's active 0000000000090282 "below" | focus 0000000000090282 "below"
+  500 ms later z-order from the top: 00000000000702d8 "probe bg ordinary" 0000000000090282 "below" 00000000000c0056 "lowest" 00000000001c0050 "target" (minimized)
+    shell hook 0x5 00000065c57ff548 (destroyed)
+    shell hook 0x8004 0000000000090282 "below"
+       1 WM_KILLFOCUS         to 00000000001c0050 "target" wparam 0 lparam 0, active then 00000000001c0050 "target"
+       2 WM_WINDOWPOSCHANGING to 00000000001c0050 "target" wparam 0 flags 0x8170, active then 00000000001c0050 "target"
+       3 WM_SIZE              to 00000000001c0050 "target" wparam 0x1 lparam 0, active then 00000000001c0050 "target"
+       4 WM_NCACTIVATE        to 00000000001c0050 "target" wparam 0x200000 lparam 0x90282, active then 00000000001c0050 "target"
+       5 WM_ACTIVATE          to 00000000001c0050 "target" wparam 0x200000 lparam 0x90282, active then 00000000001c0050 "target"
+       6 WM_WINDOWPOSCHANGING to 0000000000090282 "below" wparam 0 flags 0x3, active then 0000000000090282 "below"
+       7 WM_NCACTIVATE        to 0000000000090282 "below" wparam 0x1 lparam 0x1c0050, active then 0000000000090282 "below"
+       8 WM_ACTIVATE          to 0000000000090282 "below" wparam 0x1 lparam 0x1c0050, active then 0000000000090282 "below"
+       9 WM_SETFOCUS          to 0000000000090282 "below" wparam 0 lparam 0, active then 0000000000090282 "below"
+
+== open: DestroyWindow in a background thread; two own windows below it; in front: another program, topmost
+  the window in front came there by: was in front already
+  before       z-order from the top: 00000000000802d8 "probe bg ordinary" 00000000000a0282 "target" 0000000000050278 "below" 00000000001a02dc "lowest"
+  before       foreground 00000000000802d8 "probe bg ordinary" | the thread's active 00000000000a0282 "target" | focus 00000000000a0282 "target"
+  on return    foreground 00000000000802d8 "probe bg ordinary" | the thread's active 0 | focus 0
+  500 ms later foreground 00000000000802d8 "probe bg ordinary" | the thread's active 0 | focus 0
+  500 ms later z-order from the top: 00000000000802d8 "probe bg ordinary" 0000000000050278 "below" 00000000001a02dc "lowest"
+    shell hook 0x2 00000000000a0282 (destroyed)
+       1 WM_WINDOWPOSCHANGING to 00000000000a0282 (destroyed) wparam 0 flags 0x97, active then 00000000000a0282 (destroyed)
+
+== open: SW_MINIMIZE in a background thread; two own windows below it; in front: another program, topmost, and below the thread's window, which is topmost too
+  the window in front came there by: was in front already
+  before       z-order from the top: 00000000000b0282 "target" 00000000000f0204 "probe bg ordinary" 0000000000060278 "below" 00000000001b02dc "lowest"
+  before       foreground 00000000000f0204 "probe bg ordinary" | the thread's active 00000000000b0282 "target" | focus 00000000000b0282 "target"
+  on return    foreground 0000000000060278 "below" | the thread's active 0000000000060278 "below" | focus 0000000000060278 "below"
+  500 ms later foreground 0000000000060278 "below" | the thread's active 0000000000060278 "below" | focus 0000000000060278 "below"
+  500 ms later z-order from the top: 00000000000f0204 "probe bg ordinary" 00000000000b0282 "target" (minimized) 0000000000060278 "below" 00000000001b02dc "lowest"
+    shell hook 0x5 00000065c57ff548 (destroyed)
+    shell hook 0x8004 0000000000060278 "below"
+       1 WM_KILLFOCUS         to 00000000000b0282 "target" wparam 0 lparam 0, active then 00000000000b0282 "target"
+       2 WM_WINDOWPOSCHANGING to 00000000000b0282 "target" wparam 0 flags 0x8170, active then 00000000000b0282 "target"
+       3 WM_SIZE              to 00000000000b0282 "target" wparam 0x1 lparam 0, active then 00000000000b0282 "target"
+       4 WM_NCACTIVATE        to 00000000000b0282 "target" wparam 0x200000 lparam 0x60278, active then 00000000000b0282 "target"
+       5 WM_ACTIVATE          to 00000000000b0282 "target" wparam 0x200000 lparam 0x60278, active then 00000000000b0282 "target"
+       6 WM_WINDOWPOSCHANGING to 0000000000060278 "below" wparam 0 flags 0x3, active then 0000000000060278 "below"
+       7 WM_NCACTIVATE        to 0000000000060278 "below" wparam 0x1 lparam 0xb0282, active then 0000000000060278 "below"
+       8 WM_ACTIVATE          to 0000000000060278 "below" wparam 0x1 lparam 0xb0282, active then 0000000000060278 "below"
+       9 WM_SETFOCUS          to 0000000000060278 "below" wparam 0 lparam 0, active then 0000000000060278 "below"
+
+== open: DestroyWindow in a background thread; two own windows below it; in front: another program, topmost, and below the thread's window, which is topmost too
+  the window in front came there by: was in front already
+  before       z-order from the top: 0000000000070278 "target" 00000000001f00c6 "probe bg ordinary" 00000000001c003a "below" 00000000001e0050 "lowest"
+  before       foreground 00000000001f00c6 "probe bg ordinary" | the thread's active 0000000000070278 "target" | focus 0000000000070278 "target"
+  on return    foreground 00000000001f00c6 "probe bg ordinary" | the thread's active 0 | focus 0
+  500 ms later foreground 00000000001f00c6 "probe bg ordinary" | the thread's active 0 | focus 0
+  500 ms later z-order from the top: 00000000001f00c6 "probe bg ordinary" 00000000001c003a "below" 00000000001e0050 "lowest"
+    shell hook 0x2 0000000000070278 (destroyed)
+       1 WM_WINDOWPOSCHANGING to 0000000000070278 (destroyed) wparam 0 flags 0x97, active then 0000000000070278 (destroyed)
+
+== open: SW_MINIMIZE in a background thread, which has just sent a mouse input; two own windows below it; in front: another program
+  the window in front came there by: was in front already
+  before       z-order from the top: 00000000002000c6 "probe bg ordinary" 0000000000080278 "target" 00000000001d003a "below" 00000000001f0050 "lowest"
+  before       foreground 00000000002000c6 "probe bg ordinary" | the thread's active 0000000000080278 "target" | focus 0000000000080278 "target"
+  after input  foreground 00000000002000c6 "probe bg ordinary" | the thread's active 0000000000080278 "target" | focus 0000000000080278 "target"
+  on return    foreground 00000000001d003a "below" | the thread's active 00000000001d003a "below" | focus 00000000001d003a "below"
+  500 ms later foreground 00000000001d003a "below" | the thread's active 00000000001d003a "below" | focus 00000000001d003a "below"
+  500 ms later z-order from the top: 00000000001d003a "below" 00000000002000c6 "probe bg ordinary" 00000000001f0050 "lowest" 0000000000080278 "target" (minimized)
+    shell hook 0x5 00000065c57ff548 (destroyed)
+    shell hook 0x8004 00000000001d003a "below"
+       1 WM_KILLFOCUS         to 0000000000080278 "target" wparam 0 lparam 0, active then 0000000000080278 "target"
+       2 WM_WINDOWPOSCHANGING to 0000000000080278 "target" wparam 0 flags 0x8170, active then 0000000000080278 "target"
+       3 WM_SIZE              to 0000000000080278 "target" wparam 0x1 lparam 0, active then 0000000000080278 "target"
+       4 WM_NCACTIVATE        to 0000000000080278 "target" wparam 0x200000 lparam 0x1d003a, active then 0000000000080278 "target"
+       5 WM_ACTIVATE          to 0000000000080278 "target" wparam 0x200000 lparam 0x1d003a, active then 0000000000080278 "target"
+       6 WM_WINDOWPOSCHANGING to 00000000001d003a "below" wparam 0 flags 0x3, active then 00000000001d003a "below"
+       7 WM_NCACTIVATE        to 00000000001d003a "below" wparam 0x1 lparam 0x80278, active then 00000000001d003a "below"
+       8 WM_ACTIVATE          to 00000000001d003a "below" wparam 0x1 lparam 0x80278, active then 00000000001d003a "below"
+       9 WM_SETFOCUS          to 00000000001d003a "below" wparam 0 lparam 0, active then 00000000001d003a "below"
+
+== open: SetForegroundWindow of its window "below" in a background thread; two own windows below it; in front: another thread of the program
+  the window in front came there by: SetForegroundWindow alone
+  before       z-order from the top: 00000000002100c6 "main in front" 0000000000200050 "target" 00000000000d0282 "below" 0000000000120204 "lowest"
+  before       foreground 00000000002100c6 "main in front" | the thread's active 0000000000200050 "target" | focus 0000000000200050 "target"
+  SetForegroundWindow returned 1
+  on return    foreground 00000000000d0282 "below" | the thread's active 00000000000d0282 "below" | focus 00000000000d0282 "below"
+  500 ms later foreground 00000000000d0282 "below" | the thread's active 00000000000d0282 "below" | focus 00000000000d0282 "below"
+  500 ms later z-order from the top: 00000000000d0282 "below" 00000000002100c6 "main in front" 0000000000200050 "target" 0000000000120204 "lowest"
+    shell hook 0x8004 00000000000d0282 "below"
+       1 WM_NCACTIVATE        to 0000000000200050 "target" wparam 0 lparam 0xd0282, active then 0000000000200050 "target"
+       2 WM_ACTIVATE          to 0000000000200050 "target" wparam 0 lparam 0xd0282, active then 0000000000200050 "target"
+       3 WM_WINDOWPOSCHANGING to 00000000000d0282 "below" wparam 0 flags 0x3, active then 00000000000d0282 "below"
+       4 WM_NCACTIVATE        to 00000000000d0282 "below" wparam 0x1 lparam 0x200050, active then 00000000000d0282 "below"
+       5 WM_ACTIVATE          to 00000000000d0282 "below" wparam 0x1 lparam 0x200050, active then 00000000000d0282 "below"
+       6 WM_KILLFOCUS         to 0000000000200050 "target" wparam 0xd0282 lparam 0, active then 00000000000d0282 "below"
+       7 WM_SETFOCUS          to 00000000000d0282 "below" wparam 0x200050 lparam 0, active then 00000000000d0282 "below"
+
+== open: SetForegroundWindow of its window "below" in a background thread; two own windows below it; in front: another program
+  the window in front came there by: was in front already
+  before       z-order from the top: 00000000002200c6 "probe bg ordinary" 00000000001e003a "target" 000000000021006c "below" 00000000000e0282 "lowest"
+  before       foreground 00000000002200c6 "probe bg ordinary" | the thread's active 00000000001e003a "target" | focus 00000000001e003a "target"
+  SetForegroundWindow returned 1
+  on return    foreground 000000000021006c "below" | the thread's active 000000000021006c "below" | focus 000000000021006c "below"
+  500 ms later foreground 000000000021006c "below" | the thread's active 000000000021006c "below" | focus 000000000021006c "below"
+  500 ms later z-order from the top: 000000000021006c "below" 00000000002200c6 "probe bg ordinary" 00000000001e003a "target" 00000000000e0282 "lowest"
+    shell hook 0x8004 000000000021006c "below"
+       1 WM_NCACTIVATE        to 00000000001e003a "target" wparam 0 lparam 0x21006c, active then 00000000001e003a "target"
+       2 WM_ACTIVATE          to 00000000001e003a "target" wparam 0 lparam 0x21006c, active then 00000000001e003a "target"
+       3 WM_WINDOWPOSCHANGING to 000000000021006c "below" wparam 0 flags 0x3, active then 000000000021006c "below"
+       4 WM_NCACTIVATE        to 000000000021006c "below" wparam 0x1 lparam 0x1e003a, active then 000000000021006c "below"
+       5 WM_ACTIVATE          to 000000000021006c "below" wparam 0x1 lparam 0x1e003a, active then 000000000021006c "below"
+       6 WM_KILLFOCUS         to 00000000001e003a "target" wparam 0x21006c lparam 0, active then 000000000021006c "below"
+       7 WM_SETFOCUS          to 000000000021006c "below" wparam 0x1e003a lparam 0, active then 000000000021006c "below"
+
+== background-thread: a thread that is not the foreground one ends its active dialog, which has an owner (EndDialog); in front: a window of another thread of the program
+  before       z-order from the top: 00000000002300c6 "main in front" 0000000000140204 "thread 1"
+  the window in front came there by: SetForegroundWindow alone
+  the thread's active window: before 00000000000a0278 (destroyed) | on return 0000000000140204 "thread 1" | 500 ms later 0000000000140204 "thread 1"
+  the thread's focus window:  before 00000000000a0278 (destroyed) | on return 0000000000140204 "thread 1" | 500 ms later 0000000000140204 "thread 1"
+  after EndDialog, before the dialog is destroyed: active 0000000000140204 "thread 1" | focus 0000000000140204 "thread 1"
+  the foreground:             before 00000000002300c6 "main in front" | on return 00000000002300c6 "main in front"
+  the thread of the window in front, right before: active 00000000002300c6 "main in front"
+  500 ms later foreground 00000000002300c6 "main in front" | active 00000000002300c6 "main in front"
+  500 ms later   0000000000140204 "thread 1" visible 1 iconic 0
+  500 ms later   00000000000a0278 (destroyed) visible 0 iconic 0
+  500 ms later   00000000002300c6 "main in front" visible 1 iconic 0
+  500 ms later   z-order from the top: 00000000002300c6 "main in front" 0000000000140204 "thread 1"
+       1 WM_WINDOWPOSCHANGING to 00000000000a0278 (destroyed) wparam 0 flags 0x97, active then 00000000000a0278 (destroyed)
+       2 WM_NCACTIVATE        to 00000000000a0278 (destroyed) wparam 0 lparam 0x140204, active then 00000000000a0278 (destroyed)
+       3 WM_ACTIVATE          to 00000000000a0278 (destroyed) wparam 0 lparam 0x140204, active then 00000000000a0278 (destroyed)
+       4 WM_WINDOWPOSCHANGING to 00000000000a0278 (destroyed) wparam 0 flags 0x13, active then 0000000000140204 "thread 1"
+       5 WM_WINDOWPOSCHANGING to 0000000000140204 "thread 1" wparam 0 flags 0x3, active then 0000000000140204 "thread 1"
+       6 WM_NCACTIVATE        to 0000000000140204 "thread 1" wparam 0 lparam 0xa0278, active then 0000000000140204 "thread 1"
+       7 WM_ACTIVATE          to 0000000000140204 "thread 1" wparam 0x1 lparam 0xa0278, active then 0000000000140204 "thread 1"
+       8 WM_KILLFOCUS         to 00000000000a0278 (destroyed) wparam 0x140204 lparam 0, active then 0000000000140204 "thread 1"
+       9 WM_SETFOCUS          to 0000000000140204 "thread 1" wparam 0xa0278 lparam 0, active then 0000000000140204 "thread 1"
+
+== background-thread: a thread that is not the foreground one ends its active dialog, which has an owner (EndDialog); in front: a window of another program
+  before       z-order from the top: 00000000002400c6 "probe bg ordinary" 00000000000b0278 "thread 1"
+  the window in front came there by: was in front already
+  the thread's active window: before 0000000000120056 (destroyed) | on return 00000000000b0278 "thread 1" | 500 ms later 00000000000b0278 "thread 1"
+  the thread's focus window:  before 0000000000120056 (destroyed) | on return 00000000000b0278 "thread 1" | 500 ms later 00000000000b0278 "thread 1"
+  after EndDialog, before the dialog is destroyed: active 00000000000b0278 "thread 1" | focus 00000000000b0278 "thread 1"
+  the foreground:             before 00000000002400c6 "probe bg ordinary" | on return 00000000002400c6 "probe bg ordinary"
+  the thread of the window in front, right before: active 00000000002400c6 "probe bg ordinary"
+  500 ms later foreground 00000000002400c6 "probe bg ordinary" | active 0
+  500 ms later   00000000000b0278 "thread 1" visible 1 iconic 0
+  500 ms later   0000000000120056 (destroyed) visible 0 iconic 0
+  500 ms later   00000000002400c6 "probe bg ordinary" visible 1 iconic 0
+  500 ms later   z-order from the top: 00000000002400c6 "probe bg ordinary" 00000000000b0278 "thread 1"
+       1 WM_WINDOWPOSCHANGING to 0000000000120056 (destroyed) wparam 0 flags 0x97, active then 0000000000120056 (destroyed)
+       2 WM_NCACTIVATE        to 0000000000120056 (destroyed) wparam 0 lparam 0xb0278, active then 0000000000120056 (destroyed)
+       3 WM_ACTIVATE          to 0000000000120056 (destroyed) wparam 0 lparam 0xb0278, active then 0000000000120056 (destroyed)
+       4 WM_WINDOWPOSCHANGING to 0000000000120056 (destroyed) wparam 0 flags 0x13, active then 00000000000b0278 "thread 1"
+       5 WM_WINDOWPOSCHANGING to 00000000000b0278 "thread 1" wparam 0 flags 0x3, active then 00000000000b0278 "thread 1"
+       6 WM_NCACTIVATE        to 00000000000b0278 "thread 1" wparam 0 lparam 0x120056, active then 00000000000b0278 "thread 1"
+       7 WM_ACTIVATE          to 00000000000b0278 "thread 1" wparam 0x1 lparam 0x120056, active then 00000000000b0278 "thread 1"
+       8 WM_KILLFOCUS         to 0000000000120056 (destroyed) wparam 0xb0278 lparam 0, active then 00000000000b0278 "thread 1"
+       9 WM_SETFOCUS          to 00000000000b0278 "thread 1" wparam 0x120056 lparam 0, active then 00000000000b0278 "thread 1"
+
+== nested: the WM_ACTIVATE handler of "first" activates "second"; DefWindowProc is not called
+  before       z-order from the top: 00000000000e0378 "main in front" 00000000001302e6 "second" 00000000001202d8 "first"
+  before       foreground 00000000000e0378 "main in front" | the thread's active 00000000000e0378 "main in front" | focus 00000000000e0378 "main in front"
+  SetForegroundWindow( first ) returned 0
+  on return    foreground 00000000001302e6 "second" | the thread's active 00000000001302e6 "second" | focus 00000000001302e6 "second"
+  500 ms later foreground 00000000001302e6 "second" | the thread's active 00000000001302e6 "second" | focus 00000000001302e6 "second"
+  500 ms later z-order from the top: 00000000001302e6 "second" 00000000001202d8 "first" 00000000000e0378 "main in front"
+    shell hook 0x8004 00000000001302e6 "second"
+    shell hook 0x8004 00000000001202d8 "first"
+       1 WM_NCACTIVATE        to 00000000000e0378 "main in front" wparam 0 lparam 0x1202d8, active then 00000000000e0378 "main in front"
+       2 WM_ACTIVATE          to 00000000000e0378 "main in front" wparam 0 lparam 0x1202d8, active then 00000000000e0378 "main in front"
+       3 WM_WINDOWPOSCHANGING to 00000000001202d8 "first" wparam 0 flags 0x3, active then 00000000001202d8 "first"
+       4 WM_NCACTIVATE        to 00000000001202d8 "first" wparam 0x1 lparam 0xe0378, active then 00000000001202d8 "first"
+       5 WM_ACTIVATE          to 00000000001202d8 "first" wparam 0x1 lparam 0xe0378, active then 00000000001202d8 "first"
+       6 WM_NCACTIVATE        to 00000000001202d8 "first" wparam 0 lparam 0x1302e6, active then 00000000001202d8 "first"
+       7 WM_ACTIVATE          to 00000000001202d8 "first" wparam 0 lparam 0x1302e6, active then 00000000001202d8 "first"
+       8 WM_WINDOWPOSCHANGING to 00000000001302e6 "second" wparam 0 flags 0x3, active then 00000000001302e6 "second"
+       9 WM_NCACTIVATE        to 00000000001302e6 "second" wparam 0x1 lparam 0x1202d8, active then 00000000001302e6 "second"
+      10 WM_ACTIVATE          to 00000000001302e6 "second" wparam 0x1 lparam 0x1202d8, active then 00000000001302e6 "second"
+      11 WM_KILLFOCUS         to 00000000000e0378 "main in front" wparam 0x1302e6 lparam 0, active then 00000000001302e6 "second"
+      12 WM_SETFOCUS          to 00000000001302e6 "second" wparam 0xe0378 lparam 0, active then 00000000001302e6 "second"
+
+== nested: the WM_ACTIVATE handler of "first" activates "second"; DefWindowProc is called first
+  before       z-order from the top: 00000000001402e6 "main in front" 00000000001302d8 "second" 00000000000f0378 "first"
+  before       foreground 00000000001402e6 "main in front" | the thread's active 00000000001402e6 "main in front" | focus 00000000001402e6 "main in front"
+  SetForegroundWindow( first ) returned 0
+  on return    foreground 00000000001302d8 "second" | the thread's active 00000000001302d8 "second" | focus 00000000001302d8 "second"
+  500 ms later foreground 00000000001302d8 "second" | the thread's active 00000000001302d8 "second" | focus 00000000001302d8 "second"
+  500 ms later z-order from the top: 00000000001302d8 "second" 00000000000f0378 "first" 00000000001402e6 "main in front"
+    shell hook 0x8004 00000000001302d8 "second"
+    shell hook 0x8004 00000000000f0378 "first"
+       1 WM_NCACTIVATE        to 00000000001402e6 "main in front" wparam 0 lparam 0xf0378, active then 00000000001402e6 "main in front"
+       2 WM_ACTIVATE          to 00000000001402e6 "main in front" wparam 0 lparam 0xf0378, active then 00000000001402e6 "main in front"
+       3 WM_WINDOWPOSCHANGING to 00000000000f0378 "first" wparam 0 flags 0x3, active then 00000000000f0378 "first"
+       4 WM_NCACTIVATE        to 00000000000f0378 "first" wparam 0x1 lparam 0x1402e6, active then 00000000000f0378 "first"
+       5 WM_ACTIVATE          to 00000000000f0378 "first" wparam 0x1 lparam 0x1402e6, active then 00000000000f0378 "first"
+       6 WM_KILLFOCUS         to 00000000001402e6 "main in front" wparam 0xf0378 lparam 0, active then 00000000000f0378 "first"
+       7 WM_SETFOCUS          to 00000000000f0378 "first" wparam 0x1402e6 lparam 0, active then 00000000000f0378 "first"
+       8 WM_NCACTIVATE        to 00000000000f0378 "first" wparam 0 lparam 0x1302d8, active then 00000000000f0378 "first"
+       9 WM_ACTIVATE          to 00000000000f0378 "first" wparam 0 lparam 0x1302d8, active then 00000000000f0378 "first"
+      10 WM_WINDOWPOSCHANGING to 00000000001302d8 "second" wparam 0 flags 0x3, active then 00000000001302d8 "second"
+      11 WM_NCACTIVATE        to 00000000001302d8 "second" wparam 0x1 lparam 0xf0378, active then 00000000001302d8 "second"
+      12 WM_ACTIVATE          to 00000000001302d8 "second" wparam 0x1 lparam 0xf0378, active then 00000000001302d8 "second"
+      13 WM_KILLFOCUS         to 00000000000f0378 "first" wparam 0x1302d8 lparam 0, active then 00000000001302d8 "second"
+      14 WM_SETFOCUS          to 00000000001302d8 "second" wparam 0xf0378 lparam 0, active then 00000000001302d8 "second"
+
+== nested: the WM_ACTIVATE handler of "first" activates "second"; DefWindowProc is called last
+  before       z-order from the top: 00000000001802e6 "main in front" 0000000000040066 "second" 0000000000040062 "first"
+  before       foreground 00000000001802e6 "main in front" | the thread's active 00000000001802e6 "main in front" | focus 00000000001802e6 "main in front"
+  SetForegroundWindow( first ) returned 0
+  on return    foreground 0000000000040066 "second" | the thread's active 0000000000040066 "second" | focus 0000000000040066 "second"
+  500 ms later foreground 0000000000040066 "second" | the thread's active 0000000000040066 "second" | focus 0000000000040066 "second"
+  500 ms later z-order from the top: 0000000000040066 "second" 0000000000040062 "first" 00000000001802e6 "main in front"
+    shell hook 0x8004 0000000000040066 "second"
+    shell hook 0x8004 0000000000040062 "first"
+       1 WM_NCACTIVATE        to 00000000001802e6 "main in front" wparam 0 lparam 0x40062, active then 00000000001802e6 "main in front"
+       2 WM_ACTIVATE          to 00000000001802e6 "main in front" wparam 0 lparam 0x40062, active then 00000000001802e6 "main in front"
+       3 WM_WINDOWPOSCHANGING to 0000000000040062 "first" wparam 0 flags 0x3, active then 0000000000040062 "first"
+       4 WM_NCACTIVATE        to 0000000000040062 "first" wparam 0x1 lparam 0x1802e6, active then 0000000000040062 "first"
+       5 WM_ACTIVATE          to 0000000000040062 "first" wparam 0x1 lparam 0x1802e6, active then 0000000000040062 "first"
+       6 WM_NCACTIVATE        to 0000000000040062 "first" wparam 0 lparam 0x40066, active then 0000000000040062 "first"
+       7 WM_ACTIVATE          to 0000000000040062 "first" wparam 0 lparam 0x40066, active then 0000000000040062 "first"
+       8 WM_WINDOWPOSCHANGING to 0000000000040066 "second" wparam 0 flags 0x3, active then 0000000000040066 "second"
+       9 WM_NCACTIVATE        to 0000000000040066 "second" wparam 0x1 lparam 0x40062, active then 0000000000040066 "second"
+      10 WM_ACTIVATE          to 0000000000040066 "second" wparam 0x1 lparam 0x40062, active then 0000000000040066 "second"
+      11 WM_KILLFOCUS         to 00000000001802e6 "main in front" wparam 0x40066 lparam 0, active then 0000000000040066 "second"
+      12 WM_SETFOCUS          to 0000000000040066 "second" wparam 0x1802e6 lparam 0, active then 0000000000040066 "second"
+
+== nested: the WM_ACTIVATE handler of "first" activates "second" and then "first" again; DefWindowProc is not called
+  before       z-order from the top: 0000000000050066 "main in front" 0000000000050062 "second" 00000000001902e6 "first"
+  before       foreground 0000000000050066 "main in front" | the thread's active 0000000000050066 "main in front" | focus 0000000000050066 "main in front"
+  SetForegroundWindow( first ) returned 0
+  on return    foreground 0000000000050062 "second" | the thread's active 0000000000050062 "second" | focus 0000000000050062 "second"
+  500 ms later foreground 0000000000050062 "second" | the thread's active 0000000000050062 "second" | focus 0000000000050062 "second"
+  500 ms later z-order from the top: 0000000000050062 "second" 00000000001902e6 "first" 0000000000050066 "main in front"
+    shell hook 0x8004 0000000000050062 "second"
+    shell hook 0x8004 00000000001902e6 "first"
+       1 WM_NCACTIVATE        to 0000000000050066 "main in front" wparam 0 lparam 0x1902e6, active then 0000000000050066 "main in front"
+       2 WM_ACTIVATE          to 0000000000050066 "main in front" wparam 0 lparam 0x1902e6, active then 0000000000050066 "main in front"
+       3 WM_WINDOWPOSCHANGING to 00000000001902e6 "first" wparam 0 flags 0x3, active then 00000000001902e6 "first"
+       4 WM_NCACTIVATE        to 00000000001902e6 "first" wparam 0x1 lparam 0x50066, active then 00000000001902e6 "first"
+       5 WM_ACTIVATE          to 00000000001902e6 "first" wparam 0x1 lparam 0x50066, active then 00000000001902e6 "first"
+       6 WM_NCACTIVATE        to 00000000001902e6 "first" wparam 0 lparam 0x50062, active then 00000000001902e6 "first"
+       7 WM_ACTIVATE          to 00000000001902e6 "first" wparam 0 lparam 0x50062, active then 00000000001902e6 "first"
+       8 WM_WINDOWPOSCHANGING to 0000000000050062 "second" wparam 0 flags 0x3, active then 0000000000050062 "second"
+       9 WM_NCACTIVATE        to 0000000000050062 "second" wparam 0x1 lparam 0x1902e6, active then 0000000000050062 "second"
+      10 WM_ACTIVATE          to 0000000000050062 "second" wparam 0x1 lparam 0x1902e6, active then 0000000000050062 "second"
+      11 WM_KILLFOCUS         to 0000000000050066 "main in front" wparam 0x50062 lparam 0, active then 0000000000050062 "second"
+      12 WM_SETFOCUS          to 0000000000050062 "second" wparam 0x50066 lparam 0, active then 0000000000050062 "second"
+
+== nested: the WM_ACTIVATE handler of "first" activates "second" and then "first" again; DefWindowProc is called first
+  before       z-order from the top: 000000000006005a "main in front" 000000000005005c "second" 00000000000201f8 "first"
+  before       foreground 000000000006005a "main in front" | the thread's active 000000000006005a "main in front" | focus 000000000006005a "main in front"
+  SetForegroundWindow( first ) returned 0
+  on return    foreground 000000000005005c "second" | the thread's active 000000000005005c "second" | focus 000000000005005c "second"
+  500 ms later foreground 000000000005005c "second" | the thread's active 000000000005005c "second" | focus 000000000005005c "second"
+  500 ms later z-order from the top: 000000000005005c "second" 00000000000201f8 "first" 000000000006005a "main in front"
+    shell hook 0x8004 000000000005005c "second"
+    shell hook 0x8004 00000000000201f8 "first"
+       1 WM_NCACTIVATE        to 000000000006005a "main in front" wparam 0 lparam 0x201f8, active then 000000000006005a "main in front"
+       2 WM_ACTIVATE          to 000000000006005a "main in front" wparam 0 lparam 0x201f8, active then 000000000006005a "main in front"
+       3 WM_WINDOWPOSCHANGING to 00000000000201f8 "first" wparam 0 flags 0x3, active then 00000000000201f8 "first"
+       4 WM_NCACTIVATE        to 00000000000201f8 "first" wparam 0x1 lparam 0x6005a, active then 00000000000201f8 "first"
+       5 WM_ACTIVATE          to 00000000000201f8 "first" wparam 0x1 lparam 0x6005a, active then 00000000000201f8 "first"
+       6 WM_KILLFOCUS         to 000000000006005a "main in front" wparam 0x201f8 lparam 0, active then 00000000000201f8 "first"
+       7 WM_SETFOCUS          to 00000000000201f8 "first" wparam 0x6005a lparam 0, active then 00000000000201f8 "first"
+       8 WM_NCACTIVATE        to 00000000000201f8 "first" wparam 0 lparam 0x5005c, active then 00000000000201f8 "first"
+       9 WM_ACTIVATE          to 00000000000201f8 "first" wparam 0 lparam 0x5005c, active then 00000000000201f8 "first"
+      10 WM_WINDOWPOSCHANGING to 000000000005005c "second" wparam 0 flags 0x3, active then 000000000005005c "second"
+      11 WM_NCACTIVATE        to 000000000005005c "second" wparam 0x1 lparam 0x201f8, active then 000000000005005c "second"
+      12 WM_ACTIVATE          to 000000000005005c "second" wparam 0x1 lparam 0x201f8, active then 000000000005005c "second"
+      13 WM_KILLFOCUS         to 00000000000201f8 "first" wparam 0x5005c lparam 0, active then 000000000005005c "second"
+      14 WM_SETFOCUS          to 000000000005005c "second" wparam 0x201f8 lparam 0, active then 000000000005005c "second"
+
+== raise: a window of a background thread is its thread's active one; the foreground thread calls SetForegroundWindow for it
+  before       the background thread: active 000000000007005a "behind"
+  before       z-order from the top: 0000000000100378 "main in front" 000000000007005a "behind"
+  SetForegroundWindow returned 1
+  on return    z-order from the top: 0000000000100378 "main in front" 000000000007005a "behind"
+  500 ms later foreground 000000000007005a "behind" | the thread's active 0 | focus 0
+  500 ms later the background thread: active 000000000007005a "behind"
+  500 ms later z-order from the top: 000000000007005a "behind" 0000000000100378 "main in front"
+    shell hook 0x8004 000000000007005a "behind"
+       1 WM_NCACTIVATE        to 0000000000100378 "main in front" wparam 0 lparam 0, active then 0000000000100378 "main in front"
+       2 WM_ACTIVATE          to 0000000000100378 "main in front" wparam 0 lparam 0, active then 0000000000100378 "main in front"
+       3 WM_KILLFOCUS         to 0000000000100378 "main in front" wparam 0 lparam 0, active then 0
+       4 WM_NCACTIVATE        to 000000000007005a "behind" wparam 0x1 lparam 0, active then 000000000007005a "behind"
+       5 WM_WINDOWPOSCHANGING to 000000000007005a "behind" wparam 0 flags 0x3, active then 000000000007005a "behind"
+
+== raise: a window of a background thread is not its thread's active one; the foreground thread calls SetForegroundWindow for it
+  before       the background thread: active 0000000000190388 "behind"
+  before       z-order from the top: 00000000000b02ea "main in front" 0000000000190388 "behind"
+  SetForegroundWindow returned 1
+  on return    z-order from the top: 00000000000b02ea "main in front" 0000000000190388 "behind"
+  500 ms later foreground 0000000000190388 "behind" | the thread's active 0 | focus 0
+  500 ms later the background thread: active 0000000000190388 "behind"
+  500 ms later z-order from the top: 0000000000190388 "behind" 00000000000b02ea "main in front"
+    shell hook 0x8004 0000000000190388 "behind"
+       1 WM_NCACTIVATE        to 00000000000b02ea "main in front" wparam 0 lparam 0, active then 00000000000b02ea "main in front"
+       2 WM_ACTIVATE          to 00000000000b02ea "main in front" wparam 0 lparam 0, active then 00000000000b02ea "main in front"
+       3 WM_KILLFOCUS         to 00000000000b02ea "main in front" wparam 0 lparam 0, active then 0
+       4 WM_NCACTIVATE        to 0000000000190388 "behind" wparam 0x1 lparam 0, active then 0000000000190388 "behind"
+       5 WM_WINDOWPOSCHANGING to 0000000000190388 "behind" wparam 0 flags 0x3, active then 0000000000190388 "behind"
+
+done
