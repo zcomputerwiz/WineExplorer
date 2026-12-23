@@ -167,6 +167,7 @@ shows a message or changes nothing. LOST: the value is saved and nobody reads it
 
 ## Notable Non-Defect Observations (Worth Tracking Separately)
 
+- **User Accounts (`nusrmgr.cpl`), Windows Security and Change Password (`msgina/security.c`), new on 2026-12-23:** after this inventory, so not in its counts. Every enabled control has a handler. Gray by state: "Create a password" of a limited user without one (the page says why), "Limited account" for the only administrator (the page says why), "Use Fast User Switching" while the Welcome screen is off, Lock Computer without a display manager that locks, Log Off and Shut Down under their Group Policy settings, Change Password for an account without a password. The classic logon's setting has readers: `logonui`, Ctrl+Alt+Delete, the Log Off dialog.
 - **`msgina/power_mgmt.c:554`:** Comment says `Stand By (Shift: Hibernate)` and `WEX_POWER_HIBERNATE` exists in `wexhost/unixlib.c:537`, but Shift-to-Hibernate is not wired (zero callers).
 - **`wexshell/systray.c:2102`:** Allocates `hToolbars = CreatePopupMenu()` even when `include_time == TRUE` without attaching or destroying it (minor handle leak).
 - **`wexshell/systray.c:2198-2279`:** Dead legacy `show_taskbar_contextmenu` (real button menu works in `taskband.c:615-672`).

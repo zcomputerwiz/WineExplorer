@@ -103,25 +103,46 @@ static LRESULT CALLBACK mouse_hook_proc(int nCode, WPARAM wParam, LPARAM lParam)
     return CallNextHookEx(g_mouse_hook, nCode, wParam, lParam);
 }
 
-/* The name shown for the user: the account's display name (AccountsService) when there is one, cached so
- * painting never talks to D-Bus. */
+/* The account's display name and picture (AccountsService), cached so that painting does not talk to D-Bus */
+static struct
+{
+    BOOL known;
+    WCHAR name[128];
+    HBITMAP picture;   /* NULL when the account has none */
+} shown_user;
+
+static void read_shown_user(void)
+{
+    WCHAR path[MAX_PATH + 16] = L"\\\\?\\unix", *p;
+    WEX_USER u;
+    DWORD len = ARRAY_SIZE(shown_user.name);
+    BOOL found = !WexUserGet(&u);
+
+    shown_user.known = TRUE;
+    if (shown_user.picture) DeleteObject(shown_user.picture);
+    shown_user.picture = NULL;
+    if (found && u.real_name[0])
+        MultiByteToWideChar(CP_UTF8, 0, u.real_name, -1, shown_user.name, ARRAY_SIZE(shown_user.name));
+    else if (!GetUserNameW(shown_user.name, &len))
+        lstrcpyW(shown_user.name, L"User");
+    len = lstrlenW(path);
+    if (found && u.icon_file[0] == '/' &&
+        MultiByteToWideChar(CP_UTF8, 0, u.icon_file, -1, path + len, ARRAY_SIZE(path) - len))
+    {
+        for (p = path; *p; p++) if (*p == '/') *p = '\\';
+        shown_user.picture = desktop_view_load_picture(path);
+    }
+}
+
+void startmenu_view_user_changed(void)
+{
+    shown_user.known = FALSE;
+}
+
 static void get_display_user_name(WCHAR *buf, DWORD count)
 {
-    static WCHAR cached[128];
-    static BOOL done;
-
-    if (!done)
-    {
-        WEX_USER u;
-        DWORD len = ARRAY_SIZE(cached);
-
-        done = TRUE;
-        if (!WexUserGet(&u) && u.real_name[0])
-            MultiByteToWideChar(CP_UTF8, 0, u.real_name, -1, cached, ARRAY_SIZE(cached));
-        else if (!GetUserNameW(cached, &len))
-            lstrcpyW(cached, L"User");
-    }
-    lstrcpynW(buf, cached, count);
+    if (!shown_user.known) read_shown_user();
+    lstrcpynW(buf, shown_user.name, count);
 }
 
 /* --- Helpers for Loading Shell and System Icons --- */
@@ -1709,8 +1730,11 @@ static void panel_draw_user(HDC hdc, HTHEME theme, struct start_skin *skin)
         content.left += m.cxLeftWidth; content.right -= m.cxRightWidth; content.top += m.cyTopHeight; content.bottom -= m.cyBottomHeight;
     }
 
-    /* the account picture: <all users>\Microsoft\User Account Pictures\<user name>.bmp, else the users icon */
-    if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_COMMON_APPDATA, NULL, SHGFP_TYPE_CURRENT, dir)) && GetUserNameW(user, &user_len))
+    /* the account picture: the one set in User Accounts, which the Welcome screen shows too; else <all users>\Microsoft\
+     * User Account Pictures\<user name>.bmp, else the users icon */
+    if (!shown_user.known) read_shown_user();
+    avatar = shown_user.picture;
+    if (!avatar && SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_COMMON_APPDATA, NULL, SHGFP_TYPE_CURRENT, dir)) && GetUserNameW(user, &user_len))
     {
         swprintf(file, MAX_PATH, L"%s\\Microsoft\\User Account Pictures\\%s.bmp", dir, user);
         avatar = LoadImageW(NULL, file, IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE | LR_CREATEDIBSECTION);
@@ -1736,7 +1760,7 @@ static void panel_draw_user(HDC hdc, HTHEME theme, struct start_skin *skin)
             DestroyIcon(icon);
         }
     }
-    if (avatar) DeleteObject(avatar);
+    if (avatar && avatar != shown_user.picture) DeleteObject(avatar);
 
     if (skin && skin->user_bitmap.hbmp)
     {

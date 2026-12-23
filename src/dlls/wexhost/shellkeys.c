@@ -41,7 +41,8 @@
 WINE_DEFAULT_DEBUG_CHANNEL(wexhost);
 
 /* The combinations, as XP's shell takes them: the Windows key with anything, Ctrl+Esc, Alt+Tab and Alt+Shift+Tab,
- * Alt+F4. keysym values are X11's, which xkb shares. */
+ * Alt+F4, Ctrl+Alt+Delete and Ctrl+Shift+Esc (Task Manager or Windows Security, wexshell's systray.c). keysym values are
+ * X11's, which xkb shares. */
 const struct shell_key_grab shell_key_grabs[] =
 {
     { XK_Super_L, SHELL_MOD_ANY },
@@ -50,6 +51,8 @@ const struct shell_key_grab shell_key_grabs[] =
     { XK_Tab, SHELL_MOD_ALT },
     { XK_Tab, SHELL_MOD_ALT | SHELL_MOD_SHIFT },
     { XK_F4, SHELL_MOD_ALT },
+    { XK_Delete, SHELL_MOD_CTRL | SHELL_MOD_ALT },
+    { XK_Escape, SHELL_MOD_CTRL | SHELL_MOD_SHIFT },
 };
 const unsigned int shell_key_grab_count = ARRAY_SIZE(shell_key_grabs);
 

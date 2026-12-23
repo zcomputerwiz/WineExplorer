@@ -113,6 +113,7 @@ void desktop_view_refresh(void);
 void desktop_view_auto_arrange(void);
 void desktop_view_align_to_grid(void);
 void desktop_view_load_wallpaper(const WCHAR *path);
+HBITMAP desktop_view_load_picture(const WCHAR *path);   /* any picture format; NULL when it cannot be read */
 void desktop_view_paint(HDC hdc, const RECT *clip_rect);
 void desktop_view_on_display_change(int width, int height);
 HWND desktop_view_get_hwnd(void);

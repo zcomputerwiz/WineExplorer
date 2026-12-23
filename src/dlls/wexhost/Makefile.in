@@ -16,6 +16,7 @@ SOURCES = \
 	lease.c \
 	hardware.c \
 	hostwatch.c \
+	password.c \
 	shellkeys.c \
 	tray.c \
 	tray_x11.c \

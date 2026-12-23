@@ -115,3 +115,8 @@ WEXHOST_UNIX_FUNC( unix_appsvc_start, appsvc_start )
 WEXHOST_UNIX_FUNC( unix_wm_output_origins, wm_output_origins )
 WEXHOST_UNIX_FUNC( unix_wm_shell_socket, wm_shell_socket )
 WEXHOST_UNIX_FUNC( unix_display_save_layout, display_save_layout )
+/* User Accounts (nusrmgr.cpl) and the Change Password dialog (msgina.dll) */
+WEXHOST_UNIX_FUNC( unix_account_get, account_get )
+WEXHOST_UNIX_FUNC( unix_account_delete, account_delete )
+WEXHOST_UNIX_FUNC( unix_account_set_picture, account_set_picture )
+WEXHOST_UNIX_FUNC( unix_password_change, password_change )

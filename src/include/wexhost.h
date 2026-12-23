@@ -183,6 +183,32 @@ DWORD WINAPI WexUserGet( WEX_USER *info );
  * session being the one LightDM saved for the account (may be empty). */
 DWORD WINAPI WexUsersList( char *buffer, DWORD size, DWORD *needed );
 
+/* One account as User Accounts (nusrmgr.cpl) shows it. name NULL: the caller's own. Creating and changing accounts goes
+ * through netapi32 (docs/LOCAL_USERS_DESIGN.md); these are the parts it has no call for. */
+typedef struct
+{
+    char   name[64], real_name[128], icon_file[260];   /* as in WEX_USER */
+    DWORD  uid;
+    BOOL   admin;        /* a computer administrator */
+    BOOL   blank;        /* no password: it logs on at the logon screen only (docs/BLANK_PASSWORDS.md) */
+    BOOL   logged_on;
+    UINT64 logon_time;   /* the caller's own account: when this login session began, in microseconds since 1970 (UTC);
+                          * 0 when logind does not say */
+} WEX_ACCOUNT;
+
+DWORD WINAPI WexAccountGet( const char *name, WEX_ACCOUNT *info );
+/* Deletes another user's account and, with remove_files, the home folder (AccountsService asks polkit for an
+ * administrator). NetUserDel is the way that keeps the files. ERROR_SHARING_VIOLATION: the user is logged on. */
+DWORD WINAPI WexAccountDelete( HWND owner, const char *name, BOOL remove_files );
+/* The account's picture, a file by its Unix path (at most 1 MB, readable by the caller); it is copied. The own picture
+ * (name NULL) needs no rights, another user's asks polkit for an administrator. */
+DWORD WINAPI WexAccountSetPicture( HWND owner, const char *name, const char *unix_path );
+/* Changes the caller's own password with the old one, through passwd(1), so that PAM's modules see both. new_password
+ * NULL only checks old_password. ERROR_INVALID_PASSWORD: old_password is wrong; ERROR_PASSWORD_RESTRICTION: the new
+ * one is refused, message (may be NULL) says why; ERROR_NOT_SUPPORTED: no passwd here. Clear the passwords afterwards. */
+#define WEX_PASSWORD_UTF8_MAX 512
+DWORD WINAPI WexPasswordChange( HWND owner, const char *old_password, const char *new_password, char *message, DWORD size );
+
 /* The LightDM greeter protocol (logonui.exe).  WexGreeterRead returns one event as text; see dlls/wexhost/greeter.c. */
 DWORD WINAPI WexGreeterConnect( void );
 DWORD WINAPI WexGreeterAuthenticate( const char *user, DWORD *sequence );

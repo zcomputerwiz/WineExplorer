@@ -516,7 +516,7 @@ static DWORD get_properties( const char *dest, const char *path, const char *ifa
                 case DBUS_TYPE_BOOLEAN: *(int *)props[i].out = v.b; break;
                 case DBUS_TYPE_BYTE: *(unsigned char *)props[i].out = (unsigned char)v.u; break;
                 case DBUS_TYPE_DOUBLE: *(double *)props[i].out = v.d; break;
-                case DBUS_TYPE_UINT32: *(dbus_uint32_t *)props[i].out = v.u; break;
+                case DBUS_TYPE_INT32: case DBUS_TYPE_UINT32: *(dbus_uint32_t *)props[i].out = v.u; break;
                 case DBUS_TYPE_INT64: *(dbus_int64_t *)props[i].out = v.x; break;
                 case DBUS_TYPE_UINT64: *(dbus_uint64_t *)props[i].out = v.t; break;
                 }
@@ -879,35 +879,44 @@ static NTSTATUS appsvc_start( void *args )
 
 /* ------------------------------------------------------------------ AccountsService: the logged-in user */
 
-static NTSTATUS user_get( void *args )
+/* the AccountsService object of the caller's account */
+static DWORD own_user_path( char *path, size_t size )
 {
-    struct user_get_params *params = args;
     DBusMessage *msg, *reply;
     DBusMessageIter it;
     dbus_int64_t uid = getuid();
-    char path[128] = "";
+    DWORD err;
+
+    path[0] = 0;
+    msg = load_dbus() ? p_dbus_message_new_method_call( "org.freedesktop.Accounts", "/org/freedesktop/Accounts",
+                                                        "org.freedesktop.Accounts", "FindUserById" ) : NULL;
+    if (msg) p_dbus_message_append_args( msg, DBUS_TYPE_INT64, &uid, DBUS_TYPE_INVALID );
+    err = call_system( msg, &reply );
+    if (msg) p_dbus_message_unref( msg );
+    if (err) return err;
+
+    if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_OBJECT_PATH)
+    {
+        const char *s;
+        p_dbus_message_iter_get_basic( &it, &s );
+        snprintf( path, size, "%s", s );
+    }
+    p_dbus_message_unref( reply );
+    return path[0] ? ERROR_SUCCESS : ERROR_NOT_FOUND;
+}
+
+static NTSTATUS user_get( void *args )
+{
+    struct user_get_params *params = args;
+    char path[128];
     struct prop props[] = {
         { "UserName", DBUS_TYPE_STRING, params->info.name, sizeof(params->info.name) },
         { "RealName", DBUS_TYPE_STRING, params->info.real_name, sizeof(params->info.real_name) },
         { "IconFile", DBUS_TYPE_STRING, params->info.icon_file, sizeof(params->info.icon_file) } };
 
     memset( &params->info, 0, sizeof(params->info) );
-    msg = load_dbus() ? p_dbus_message_new_method_call( "org.freedesktop.Accounts", "/org/freedesktop/Accounts",
-                                                        "org.freedesktop.Accounts", "FindUserById" ) : NULL;
-    if (msg) p_dbus_message_append_args( msg, DBUS_TYPE_INT64, &uid, DBUS_TYPE_INVALID );
-    params->err = call_system( msg, &reply );
-    if (msg) p_dbus_message_unref( msg );
-    if (params->err) return STATUS_SUCCESS;
-
-    if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_OBJECT_PATH)
-    {
-        const char *s;
-        p_dbus_message_iter_get_basic( &it, &s );
-        snprintf( path, sizeof(path), "%s", s );
-    }
-    p_dbus_message_unref( reply );
-    if (!path[0]) { params->err = ERROR_NOT_FOUND; return STATUS_SUCCESS; }
-    params->err = get_properties( "org.freedesktop.Accounts", path, "org.freedesktop.Accounts.User", props, ARRAYSIZE(props) );
+    if (!(params->err = own_user_path( path, sizeof(path) )))
+        params->err = get_properties( "org.freedesktop.Accounts", path, "org.freedesktop.Accounts.User", props, ARRAYSIZE(props) );
     return STATUS_SUCCESS;
 }
 
@@ -1201,6 +1210,132 @@ static NTSTATUS user_set_session( void *args )
         params->err = session[0] ? call_user( path, "SetXSession", DBUS_TYPE_STRING, &session ) : ERROR_SUCCESS;
         if (!params->err) params->err = call_user( path, "SetAutomaticLogin", DBUS_TYPE_BOOLEAN, &autologin );
     }
+    return STATUS_SUCCESS;
+}
+
+/* ------------------------------------------------------------------ User Accounts (nusrmgr.cpl)
+ * Reading one account, and the two changes netapi32 has no call for: the picture, and deleting an account with its files.
+ * AccountsService asks polkit: nothing for the own picture, an administrator for the rest. */
+
+static DWORD account_path( const char *name, char *path, size_t size )
+{
+    if (!load_dbus()) return ERROR_NOT_SUPPORTED;
+    if (!name[0]) return own_user_path( path, size );
+    return find_user_path( name, path, size ) ? ERROR_SUCCESS : ERROR_NO_SUCH_USER;
+}
+
+/* A user is in the group nopasswdlogin if and only if the password is empty (docs/BLANK_PASSWORDS.md); the shadow file
+ * itself is root's to read. */
+static BOOL password_is_blank( const char *name )
+{
+    struct group group, *found = NULL;
+    char buffer[16384], **member;
+
+    if (getgrnam_r( "nopasswdlogin", &group, buffer, sizeof(buffer), &found ) || !found) return FALSE;
+    for (member = group.gr_mem; *member; member++) if (!strcmp( *member, name )) return TRUE;
+    return FALSE;
+}
+
+static BOOL is_logged_on( const char *name )
+{
+    char logged[4096], key[80];
+
+    logged_on_users( logged, sizeof(logged) );
+    snprintf( key, sizeof(key), "\n%s\n", name );
+    return strstr( logged, key ) != NULL;
+}
+
+/* when the caller's login session began, in microseconds since 1970; 0 when logind does not say */
+static dbus_uint64_t session_start_time( void )
+{
+    DBusConnection *bus = get_system_bus();
+    DBusMessage *msg, *reply = NULL;
+    DBusMessageIter it;
+    char session[64], path[128] = "";
+    const char *id = session, *s;
+    dbus_uint64_t usec = 0;
+    struct prop props[] = { { "Timestamp", DBUS_TYPE_UINT64, &usec, 0 } };
+
+    if (!bus) return 0;
+    if (find_session_id( bus, session, sizeof(session) ) &&
+        (msg = p_dbus_message_new_method_call( LOGIN_DEST, LOGIN_PATH, LOGIN_IFACE, "GetSession" )))
+    {
+        p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &id, DBUS_TYPE_INVALID );
+        if (!call_system( msg, &reply ) && p_dbus_message_iter_init( reply, &it ) &&
+            p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_OBJECT_PATH)
+        {
+            p_dbus_message_iter_get_basic( &it, &s );
+            snprintf( path, sizeof(path), "%s", s );
+        }
+        if (reply) p_dbus_message_unref( reply );
+        p_dbus_message_unref( msg );
+    }
+    p_dbus_connection_unref( bus );
+    if (path[0]) get_properties( LOGIN_DEST, path, "org.freedesktop.login1.Session", props, ARRAYSIZE(props) );
+    return usec;
+}
+
+static NTSTATUS account_get( void *args )
+{
+    struct account_get_params *params = args;
+    WEX_ACCOUNT *info = &params->info;
+    dbus_uint64_t uid = 0;
+    dbus_int32_t type = 0;
+    char path[128];
+    struct prop props[] = {
+        { "UserName", DBUS_TYPE_STRING, info->name, sizeof(info->name) },
+        { "RealName", DBUS_TYPE_STRING, info->real_name, sizeof(info->real_name) },
+        { "IconFile", DBUS_TYPE_STRING, info->icon_file, sizeof(info->icon_file) },
+        { "Uid", DBUS_TYPE_UINT64, &uid, 0 },
+        { "AccountType", DBUS_TYPE_INT32, &type, 0 } };
+
+    params->name[sizeof(params->name) - 1] = 0;
+    memset( info, 0, sizeof(*info) );
+    if ((params->err = account_path( params->name, path, sizeof(path) ))) return STATUS_SUCCESS;
+    if ((params->err = get_properties( ACC_DEST, path, ACC_USER, props, ARRAYSIZE(props) ))) return STATUS_SUCCESS;
+    info->uid = uid;
+    info->admin = type == 1;
+    info->blank = password_is_blank( info->name );
+    info->logged_on = is_logged_on( info->name );
+    if (!params->name[0]) info->logon_time = session_start_time();
+    return STATUS_SUCCESS;
+}
+
+/* The caller is another user than the one deleted, so an administrator who deletes accounts remains: the last one
+ * cannot go this way. */
+static NTSTATUS account_delete( void *args )
+{
+    struct account_delete_params *params = args;
+    dbus_uint64_t user = 0;
+    dbus_bool_t system = TRUE, remove_files = params->remove_files != 0;
+    dbus_int64_t uid;
+    char path[128];
+    DBusMessage *msg;
+    struct prop props[] = { { "Uid", DBUS_TYPE_UINT64, &user, 0 }, { "SystemAccount", DBUS_TYPE_BOOLEAN, &system, 0 } };
+
+    params->name[sizeof(params->name) - 1] = 0;
+    if (!params->name[0]) { params->err = ERROR_INVALID_PARAMETER; return STATUS_SUCCESS; }
+    if ((params->err = account_path( params->name, path, sizeof(path) ))) return STATUS_SUCCESS;
+    if ((params->err = get_properties( ACC_DEST, path, ACC_USER, props, ARRAYSIZE(props) ))) return STATUS_SUCCESS;
+    if (system || user < 1000 || user == getuid()) { params->err = ERROR_ACCESS_DENIED; return STATUS_SUCCESS; }
+    if (is_logged_on( params->name )) { params->err = ERROR_SHARING_VIOLATION; return STATUS_SUCCESS; }
+    uid = user;
+    msg = p_dbus_message_new_method_call( ACC_DEST, ACC_PATH, "org.freedesktop.Accounts", "DeleteUser" );
+    if (msg) p_dbus_message_append_args( msg, DBUS_TYPE_INT64, &uid, DBUS_TYPE_BOOLEAN, &remove_files, DBUS_TYPE_INVALID );
+    params->err = call_system( msg, NULL );
+    if (msg) p_dbus_message_unref( msg );
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS account_set_picture( void *args )
+{
+    struct account_set_picture_params *params = args;
+    const char *file = params->path;
+    char path[128];
+
+    params->name[sizeof(params->name) - 1] = params->path[sizeof(params->path) - 1] = 0;
+    if (!(params->err = account_path( params->name, path, sizeof(path) )))
+        params->err = call_user( path, "SetIconFile", DBUS_TYPE_STRING, &file );
     return STATUS_SUCCESS;
 }
 
@@ -2122,6 +2257,9 @@ STUB( root_pass_set, struct root_pass_set_params )
 STUB( user_create, struct user_create_params )
 STUB( user_set_session, struct user_set_session_params )
 STUB( console_session, struct console_session_params )
+STUB( account_get, struct account_get_params )
+STUB( account_delete, struct account_delete_params )
+STUB( account_set_picture, struct account_set_picture_params )
 
 #endif
 

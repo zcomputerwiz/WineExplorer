@@ -41,7 +41,7 @@ window, `::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\::{21EC2020-3AEA-1069-A2DD-080
 | Speech (`sapi.cpl`) | - | later, if Wine's SAPI speaks |
 | System (`sysdm.cpl`) | ours | done |
 | Taskbar and Start Menu | in Explorer | Control Panel item opening the taskbar properties |
-| User Accounts (`nusrmgr.cpl`) | missing | XP's task pages: name and picture work, passwords through the Linux account (polkit) or grayed |
+| User Accounts (`nusrmgr.cpl`) | ours | XP's task pages, section "User Accounts" below; no password hints, no Passport |
 | Wireless Network Setup Wizard | - | left out: Network Connections handles wireless |
 
 ## Validation (2026-10-09)
@@ -62,6 +62,31 @@ through the root service `org.wineexplorer.TimeSync1` (`scripts/wex-timesync1.py
 controls gray and says the time service is missing. Tests: `scripts/test_timesync1.py`; end to end with a fake
 PolicyKit1 and timedate1 on the system bus (2026-11-22, dev build): check box, server list, drop-in and service restart
 all took effect, and the tab showed the new state.
+
+## User Accounts, Change Password, Windows Security (2026-12-23)
+
+`src/dlls/nusrmgr.cpl` is one window with a page at a time, tasks as links, as on XP. XP's is a web page with script; here the pages are
+made of ordinary controls in a dialog, so Tab, Enter and Esc work and there is no template per page.
+
+| Task | How |
+|---|---|
+| the list | the logon screen's (`WexUsersList`) without the accounts it hides (`SpecialAccounts\UserList`, the built-in Administrator: `wex_account_hidden` in `wexlogon.h`, which logonui uses too), so both show the same people |
+| create, name, type, another user's password, delete and keep the files | netapi32, as Computer Management: the accounts service of session 0 decides (`LOCAL_USERS_DESIGN.md`). Needs an elevated administrator: the first such task opens the window again through the elevation prompt, at that task |
+| the picture | AccountsService `SetIconFile` (`WexAccountSetPicture`): the own one without a question, another user's after polkit's password dialog. Twelve pictures drawn from shell32's icons, or any file. The Welcome screen and the Start menu show it |
+| delete with the files | AccountsService `DeleteUser` with its files (`WexAccountDelete`), after polkit's password dialog; the accounts helper never removes files. Kept files stay in the account's home folder (XP copies the desktop and My Documents to the administrator's desktop) |
+| the own password | the old password is asked, `passwd` changes it (`WexPasswordChange`; the reasons are in `LOCAL_USERS_DESIGN.md`, "The own password") |
+| no password | an administrator's; the own one is asked for first. A blank password works at the logon screen only (`BLANK_PASSWORDS.md`); a computer that refuses it asks for a password when an account is created |
+| Change the way users log on or off | Winlogon's `LogonType` and `AllowMultipleTSSessions`: the logon screen, Ctrl+Alt+Delete and the Log Off dialog read them |
+
+A new account's logon name is made from the name typed, as Setup does it, and can be changed before the account is made; later only the
+name shown changes, and the window says so.
+
+**Change Password** (`src/dlls/msgina/security.c`) is one dialog for User Accounts and Windows Security. **Windows Security** comes with
+Ctrl+Alt+Delete (a hotkey of the shell; for Linux programs a grab, `shellkeys.c`) when the classic logon is on, else the Task Manager, as on
+XP. Nothing depends on the keys: Windows+L, the Start menu, the taskbar's menu and User Accounts do the same.
+
+Tests: `scripts/user-accounts-check.sh` (`W=BUILD`, root, no VM: every task through the dialogs, with stand-ins for AccountsService, the
+accounts service and `passwd`) and `scripts/test_password_exchange.sh` (no Wine: the exchange with `passwd`, also with the machine's own).
 
 ## Root services on the system bus (2026-11-23)
 

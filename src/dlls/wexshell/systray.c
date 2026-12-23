@@ -35,6 +35,7 @@
 #include "shellfolders.h"
 #include "resource.h"
 #include "wexhost.h"
+#include "wexlogon.h"
 #include "wexwayland.h"
 #include "linux_windows.h"
 
@@ -51,6 +52,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(systray);
 #define IDHK_SYS_PROPERTIES 0x1fd
 #define IDHK_DESKTOP        0x1fe
 #define IDHK_LOCK           0x1ff
+#define IDHK_ATTENTION      0x200   /* Ctrl+Alt+Delete */
+#define IDHK_TASKMGR        0x201   /* Ctrl+Shift+Esc */
 #define TRAY_MINIMIZE_ALL_UNDO 416
 
 struct notify_data_icon
@@ -2635,6 +2638,20 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         case IDHK_SYS_PROPERTIES: ShellExecuteW( NULL, L"open", L"control.exe", L"sysdm.cpl", NULL, SW_SHOWNORMAL ); break;
         case IDHK_RESTORE_ALL: undo_apply(); break;
         case IDHK_LOCK: power_mgmt_execute_action( POWER_ACTION_LOCK ); break;
+        case IDHK_ATTENTION:
+        case IDHK_TASKMGR:
+        {
+            /* a key held down repeats its hotkey: one press starts one program */
+            static DWORD last;
+            DWORD now = GetTickCount();
+            BOOL again = last && now - last < 1000;
+
+            last = now;
+            if (again) break;
+            if (wparam == IDHK_ATTENTION) security_attention( hwnd );
+            else ShellExecuteW( NULL, L"open", L"taskmgr.exe", NULL, NULL, SW_SHOWNORMAL );
+            break;
+        }
         case IDHK_MINIMIZE_ALL:
         case IDHK_DESKTOP:
             if (wparam == IDHK_MINIMIZE_ALL && toolbars_desktop_shown()) break;
@@ -2670,6 +2687,7 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         SetTimer( hwnd, IDT_THEMEREDRAW, 300, NULL );
         /* fall through */
     case WM_SETTINGCHANGE:
+        startmenu_view_user_changed();   /* User Accounts sends it after a new name or picture */
         update_taskbar_layout();
         autohide_tick();
         refresh_inactive_icons();
@@ -2943,6 +2961,7 @@ void initialize_systray( BOOL arg_using_root, BOOL arg_enable_shell, BOOL arg_sh
             { IDHK_RUN, MOD_WIN, 'R' }, { IDHK_MINIMIZE_ALL, MOD_WIN, 'M' }, { IDHK_RESTORE_ALL, MOD_WIN | MOD_SHIFT, 'M' },
             { IDHK_EXPLORE, MOD_WIN, 'E' }, { IDHK_FIND, MOD_WIN, 'F' }, { IDHK_SYS_PROPERTIES, MOD_WIN, VK_PAUSE },
             { IDHK_DESKTOP, MOD_WIN, 'D' }, { IDHK_LOCK, MOD_WIN, 'L' },
+            { IDHK_ATTENTION, MOD_CONTROL | MOD_ALT, VK_DELETE }, { IDHK_TASKMGR, MOD_CONTROL | MOD_SHIFT, VK_ESCAPE },
         };
         unsigned int i;
         for (i = 0; i < ARRAY_SIZE(hotkeys); i++) RegisterHotKey( tray_window, hotkeys[i].id, hotkeys[i].mod, hotkeys[i].key );

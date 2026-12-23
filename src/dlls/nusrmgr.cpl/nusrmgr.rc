@@ -1,0 +1,176 @@
+/*
+ * User Accounts (nusrmgr.cpl) - resources
+ *
+ * Copyright 2026 WineExplorer contributors
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
+#include <windef.h>
+#include <winuser.h>
+
+#include "resource.h"
+
+#pragma makedep po
+
+/* @makedep: nusrmgr.ico */
+IDI_APPLET ICON "nusrmgr.ico"
+
+/* the shell and rundll32 activate it before they load the applet */
+/* @makedep: nusrmgr.manifest */
+123 RT_MANIFEST nusrmgr.manifest
+
+LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
+
+/* only the frame: nusrmgr.c makes the controls of each page */
+IDD_FRAME DIALOGEX 0, 0, 420, 290
+STYLE DS_SHELLFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+EXSTYLE WS_EX_APPWINDOW
+CAPTION "User Accounts"
+FONT 8, "MS Shell Dlg"
+{
+    CONTROL "", IDC_BAND, "Static", SS_OWNERDRAW, 0, 0, 420, 28
+}
+
+STRINGTABLE
+{
+    IDS_CPL_NAME "User Accounts"
+    IDS_CPL_INFO "Change accounts and passwords for people who use this computer."
+
+    IDS_BACK "Back"
+    IDS_HOME "Home"
+    IDS_CANCEL "Cancel"
+    IDS_ADMIN "Computer administrator"
+    IDS_LIMITED "Limited account"
+    IDS_PROTECTED "Password protected"
+    IDS_LOGON_NAME_IS "Logon name: %s"
+
+    IDS_PICK_TASK "Pick a task..."
+    IDS_PICK_ACCOUNT "Pick an account to change"
+    IDS_OR_PICK "or pick an account to change"
+    IDS_TASK_CHANGE "Change an account"
+    IDS_TASK_CREATE "Create a new account"
+    IDS_TASK_LOGON "Change the way users log on or off"
+    IDS_WHAT_CHANGE "What do you want to change about %s's account?"
+
+    IDS_ACC_NAME "Change the name"
+    IDS_ACC_CREATE_PASSWORD "Create a password"
+    IDS_ACC_PASSWORD "Change the password"
+    IDS_ACC_NO_PASSWORD "Remove the password"
+    IDS_ACC_PICTURE "Change the picture"
+    IDS_ACC_TYPE "Change the account type"
+    IDS_ACC_DELETE "Delete the account"
+    IDS_ACC_NAME + IDS_OWN "Change my name"
+    IDS_ACC_CREATE_PASSWORD + IDS_OWN "Create a password"
+    IDS_ACC_PASSWORD + IDS_OWN "Change my password"
+    IDS_ACC_NO_PASSWORD + IDS_OWN "Remove my password"
+    IDS_ACC_PICTURE + IDS_OWN "Change my picture"
+    IDS_ACC_TYPE + IDS_OWN "Change my account type"
+    IDS_BLANK_LIMITED "Your account has no password. A computer administrator has to give it the first one."
+}
+
+STRINGTABLE
+{
+    IDS_NAME_HEAD "Provide a new name for %s's account"
+    IDS_NAME_HEAD_OWN "Provide a new name for your account"
+    IDS_NAME_ASK "Type a new name:"
+    IDS_NAME_NOTE "This name will appear on the Welcome screen and on the Start menu. The logon name, %s, stays the same."
+    IDS_NAME_BUTTON "Change Name"
+
+    IDS_PW_HEAD "Change %s's password"
+    IDS_PW_HEAD_CREATE "Create a password for %s's account"
+    IDS_PW_HEAD_OWN "Create a password for your account"
+    IDS_PW_HEAD_NEW "Create a password for the new account"
+    /* the words of Computer Management's Set Password (compmgmt.rc, IDS_USR_PW_WARN): change both together */
+    IDS_PW_RESET_WARN "Changing the password lets the user log on with the new one. Anything the user has protected with the old password, such as stored passwords, may not be reachable afterwards."
+    IDS_PW_ASK "Type a new password:"
+    IDS_PW_ASK_AGAIN "Type the new password again to confirm:"
+    IDS_PW_NOTE "If the password contains capital letters, be sure to type them the same way every time you log on."
+    IDS_PW_BUTTON "Change Password"
+    IDS_PW_BUTTON_CREATE "Create Password"
+    IDS_NOPW_HEAD "Are you sure you want to remove %s's password?"
+    IDS_NOPW_HEAD_OWN "Are you sure you want to remove your password?"
+    IDS_NOPW_NOTE "If you remove the password, other people can log on to the account at this computer and change its settings. Without a password the account works at the logon screen only."
+    IDS_NOPW_ASK "To confirm, type your current password:"
+    IDS_NOPW_BUTTON "Remove Password"
+
+    IDS_PIC_HEAD "Pick a new picture for %s's account"
+    IDS_PIC_HEAD_OWN "Pick a new picture for your account"
+    IDS_PIC_NOTE "The picture will appear next to the name on the Welcome screen and on the Start menu."
+    IDS_PIC_BROWSE "Browse for more pictures..."
+    IDS_PIC_BUTTON "Change Picture"
+    IDS_PIC_FILTER "Pictures (*.bmp;*.gif;*.jpg;*.png)|*.bmp;*.dib;*.gif;*.jpg;*.jpeg;*.png|"
+}
+
+STRINGTABLE
+{
+    IDS_TYPE_HEAD "Pick a new account type for %s"
+    IDS_TYPE_HEAD_OWN "Pick a new account type for your account"
+    IDS_TYPE_HEAD_NEW "Pick an account type"
+    IDS_TYPE_ADMIN_TEXT "A computer administrator can create, change, and delete accounts, make changes for the whole computer, and install programs for everyone."
+    IDS_TYPE_LIMITED_TEXT "A limited account can change its own password, picture and desktop settings, and use its own files. It cannot change the computer for others."
+    IDS_TYPE_ONLY_ADMIN "This account cannot become a limited account, because it is the only computer administrator. Make another account a computer administrator first."
+    IDS_TYPE_BUTTON "Change Account Type"
+    IDS_NEW_BUTTON "Create Account"
+
+    IDS_DEL_HEAD "Do you want to keep %s's files?"
+    IDS_DEL_TEXT "If you keep the files, they stay on this computer, in the folder /home/%s, which only the system's administrator can open. If you delete them, everything in that folder is lost: documents, the desktop, e-mail messages, Internet favorites, and settings."
+    IDS_DEL_KEEP "Keep Files"
+    IDS_DEL_FILES "Delete Files"
+    IDS_DEL_LOGGED_ON "%s is logged on. Log the user off, then delete the account."
+    IDS_DEL_SURE_HEAD "Are you sure you want to delete %s's account?"
+    IDS_DEL_SURE_KEEP "The account will be deleted, and its files stay on this computer."
+    IDS_DEL_SURE_FILES "The account will be deleted together with all its files. This cannot be undone."
+    IDS_DEL_BUTTON "Delete Account"
+
+    IDS_NEW_HEAD "Name the new account"
+    IDS_NEW_ASK "Type a name for the new account:"
+    IDS_NEW_NOTE "This name will appear on the Welcome screen and on the Start menu."
+    IDS_NEW_LOGON "Logon name:"
+    IDS_NEW_LOGON_NOTE "The computer uses this name for the account and its folder. It has small letters, digits, - and _, begins with a letter, and stays the same when the name above is changed later."
+    IDS_NEXT "Next >"
+
+    IDS_LOGON_HEAD "Select logon and logoff options"
+    IDS_LOGON_WELCOME "Use the Welcome screen"
+    IDS_LOGON_WELCOME_TEXT "By using the Welcome screen, you can click your account name to log on. If you turn it off, the classic logon asks for the user name and the password, and Ctrl+Alt+Delete opens Windows Security instead of the Task Manager."
+    IDS_LOGON_SWITCHING "Use Fast User Switching"
+    IDS_LOGON_SWITCH_TEXT "With Fast User Switching, Log Off lets another person log on while your programs keep running."
+    IDS_LOGON_BUTTON "Apply Options"
+}
+
+STRINGTABLE
+{
+    IDS_MSG_NAME_EMPTY "Type a name."
+    IDS_MSG_LOGON_EMPTY "Type a logon name of at most 32 small letters, digits, - and _, which begins with a letter."
+    IDS_MSG_NAME_USED "An account named %s already exists. Type a different name."
+    IDS_MSG_MISMATCH "The passwords you typed do not match. Type the new password in both text boxes."
+    IDS_MSG_PW_EMPTY "Type a password."
+    IDS_MSG_OLD_WRONG "The password is incorrect. Letters in passwords must be typed using the correct case."
+    IDS_MSG_OLD_UNCHECKED "Your current password could not be checked, so it was not removed."
+    IDS_MSG_NOT_A_PICTURE "%s cannot be read as a picture."
+    IDS_MSG_FAILED "The change could not be made.\n\n%s"
+    IDS_MSG_NO_ACCOUNTS "The accounts of this computer cannot be shown.\n\n%s"
+
+    IDS_ERR_EXISTS "An account or a group with this logon name already exists. Type a different one."
+    IDS_ERR_BAD_NAME "The name cannot be used. A name has no colon and no comma; a logon name has small letters, digits, - and _ only, and is not one that the system uses itself."
+    IDS_ERR_PASSWORD_SHORT "The password is shorter than this computer requires."
+    IDS_ERR_NOT_FOUND "The account does not exist any more."
+    IDS_ERR_LAST_ADMIN "The computer needs at least one computer administrator."
+    IDS_ERR_LOGGED_ON "The user is logged on. Log the user off and try again."
+    IDS_ERR_DENIED "Only a computer administrator can do this."
+    IDS_ERR_UNREACHABLE "The accounts service of this computer does not answer."
+}

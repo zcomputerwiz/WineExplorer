@@ -14,6 +14,7 @@
  * Ctrl+Alt+Delete pressed twice switches to the classic "Log On to Windows" dialog (msgina.dll, wexlogon.h) on a
  * black screen, where any account's name can be typed, hidden ones and the built-in Administrator included.  It
  * fills in the last user, Winlogon's DefaultUserName, which every logon here records (in the greeter's HKCU).
+ * With the classic logon (LogonType 0, set in User Accounts) the dialog comes at once and the Welcome screen never.
  *
  * Copyright 2026 WineExplorer Desktop Environment Project
  *
@@ -202,10 +203,6 @@ static HBITMAP load_picture( const char *unix_path )
 
 /* ------------------------------------------------------------------ accounts */
 
-/* The accounts XP's Welcome screen leaves out: a REG_DWORD value of 0 named after the account (1 shows it) */
-static const WCHAR special_accounts[] =
-    L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\SpecialAccounts\\UserList";
-
 /* Safe Mode: SM_CLEANBOOT once Wine reports it (docs/SAFE_MODE_WORKORDER.md B2); until then wex-greeter.sh passes
  * the mode in WEXMODE, as the session scripts do for Explorer */
 static BOOL safe_mode( void )
@@ -215,20 +212,6 @@ static BOOL safe_mode( void )
     if (GetSystemMetrics( SM_CLEANBOOT )) return TRUE;
     if (!GetEnvironmentVariableW( L"WEXMODE", mode, ARRAY_SIZE(mode) )) return FALSE;
     return !lstrcmpiW( mode, L"safe" ) || !lstrcmpiW( mode, L"safenet" ) || !lstrcmpiW( mode, L"safecmd" );
-}
-
-/* A value in SpecialAccounts\UserList decides. Without one, the built-in Administrator (the account named
- * administrator, docs/SAFE_MODE_WORKORDER.md C4) shows only in Safe Mode, as on XP Professional. */
-static BOOL user_hidden( HKEY list, const char *name, BOOL safe )
-{
-    WCHAR wname[64];
-    DWORD value = 1, size = sizeof(value), type;
-
-    if (list && MultiByteToWideChar( CP_UTF8, 0, name, -1, wname, ARRAY_SIZE(wname) ) &&
-        !RegQueryValueExW( list, wname, NULL, &type, (BYTE *)&value, &size ) && type == REG_DWORD &&
-        size == sizeof(value))
-        return value == 0;
-    return !safe && !lstrcmpiA( name, "administrator" );
 }
 
 /* by the name on the tile, ignoring case as XP does, then by account name */
@@ -244,7 +227,6 @@ static void load_users( void )
 {
     char *buffer = NULL, *line, *next;
     DWORD needed = 0, size = 4096;
-    HKEY list = NULL;
     BOOL safe = safe_mode();
 
     user_count = 0;
@@ -258,7 +240,6 @@ static void load_users( void )
         if (err) { WARN( "no account list: %lu\n", err ); free( buffer ); return; }
         break;
     }
-    if (RegOpenKeyExW( HKEY_LOCAL_MACHINE, special_accounts, 0, KEY_READ, &list )) list = NULL;
     for (line = buffer; *line && user_count < MAX_USERS; line = next)
     {
         char *field[5] = { line }, *p = line;
@@ -269,7 +250,7 @@ static void load_users( void )
         else next = line + strlen( line );
         while (n < 5 && (p = strchr( p, '\t' ))) { *p++ = 0; field[n++] = p; }
         if (n < 3) continue;
-        if (user_hidden( list, field[0], safe ))
+        if (wex_account_hidden( field[0], safe ))
         {
             TRACE( "%s is hidden (SpecialAccounts\\UserList or the Administrator rule)\n", debugstr_a(field[0]) );
             continue;
@@ -281,7 +262,6 @@ static void load_users( void )
         u->picture = load_picture( field[2] );
         user_count++;
     }
-    if (list) RegCloseKey( list );
     free( buffer );
     /* XP lists the tiles alphabetically (measured 2026-11-11, docs/SAFE_MODE_WORKORDER.md C7); AccountsService
      * returns them in no set order */
@@ -911,12 +891,15 @@ static void show_classic( void )
     if (session_list) ShowWindow( session_list, SW_HIDE );
     InvalidateRect( main_window, NULL, FALSE );
     UpdateWindow( main_window );
-    load_default_user( params.user, ARRAY_SIZE(params.user) );
     params.logon = classic_logon;
-    ret = show( main_window, &params );
-    if (classic_dialog) WexGreeterCancel();
-    classic_dialog = NULL;
-    SecureZeroMemory( classic_secret, sizeof(classic_secret) );
+    do
+    {
+        load_default_user( params.user, ARRAY_SIZE(params.user) );
+        ret = show( main_window, &params );
+        if (classic_dialog) WexGreeterCancel();
+        classic_dialog = NULL;
+        SecureZeroMemory( classic_secret, sizeof(classic_secret) );
+    } while (ret == IDCANCEL && wex_classic_logon());   /* no Welcome screen behind it: the dialog comes again */
     if (ret == IDOK) return;   /* the session is starting: the screen stays black until LightDM takes over */
     classic = FALSE;
     if (session_list) ShowWindow( session_list, SW_SHOW );
@@ -1112,6 +1095,7 @@ int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, WCHAR *cmdline, int show )
     SetForegroundWindow( main_window );
     SetFocus( main_window );
     CloseHandle( CreateThread( NULL, 0, reader_thread, NULL, 0, NULL ) );
+    if (wex_classic_logon()) show_classic();   /* User Accounts, Change the way users log on or off */
 
     while (GetMessageW( &msg, NULL, 0, 0 ))
     {
