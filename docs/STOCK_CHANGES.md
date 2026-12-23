@@ -12016,3 +12016,11 @@ servers do not understand each other, so session 0's server, every user's server
 - Tests: `bxsrv23_rpc_fwd_close_delivers_answer`, `bxsrv23_rpc_fwd_unread_does_not_hold_stop` (`s0_bridge`),
   `bxsrv23_rpc_rev_close_delivers_answer`, `bxsrv23_rpc_rev_unread_does_not_hold_stop` (`s0_reverse`): pass, 2026-12-22. Wine's own
   tests rpcrt4 `rpc`, `server` and `cstub` and ole32 `marshal`, 64 and 32 bit: the same counts before and after, no failure.
+
+## server: COM's endpoints are no names of a service in session 0 (BXSRV-35, Wine branch `claude/bxsrv-35`, 2026-12-23)
+
+- `server/named_pipe.c` (`is_lrpc_pipe_name`): the exceptions of B17 and B284 (COM's `\pipe\OLE_<oxid>`, `epmapper`, `irpcss`, `irot`, `lsasspirpc`,
+  `LRPC<pid>`) now also hold for an endpoint written `\pipe\NAME`. The prefix `lrpc\` had used up the backslash that the rule looked for, so such names
+  went into session 0's remembered set and over the pipe bridge. Names already in a set stay there and are not looked up any more; an
+  administrator can delete them.
+- Test: `bxsrv35_com_endpoints_stay_out_of_the_set` (`s0_reverse`); fails on batch 1264's server.
