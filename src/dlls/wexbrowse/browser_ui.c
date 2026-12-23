@@ -1137,7 +1137,12 @@ void browser_command(explorer_info *info, UINT id)
     }
     case IDM_TOOLS_FOLDEROPTIONS:
         if (!wex_shell_restricted(L"NoFolderOptions"))
-            ShellExecuteW(info->main_window, L"open", L"rundll32.exe", L"shell32.dll,Options_RunDLL 0", NULL, SW_SHOWNORMAL);
+        {
+            WCHAR param[64];
+            /* "Apply to All Folders" is about this window's view */
+            swprintf(param, ARRAY_SIZE(param), L"shell32.dll,Options_RunDLL 0 %lu", HandleToUlong(info->main_window));
+            ShellExecuteW(info->main_window, L"open", L"rundll32.exe", param, NULL, SW_SHOWNORMAL);
+        }
         break;
     case IDM_HELP_ABOUT:
         ShellExecuteW(info->main_window, L"open", L"winver.exe", NULL, NULL, SW_SHOWNORMAL);

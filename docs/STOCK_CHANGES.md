@@ -6,7 +6,7 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
-## shell32, comdlg32, loader: Folder Options, Recycle Bin Properties, and SHGetSetSettings (Wine branch `claude/folder-options-wine`, 2026-12-23; not built or run yet)
+## shell32, comdlg32, loader: Folder Options, Recycle Bin Properties, and SHGetSetSettings (Wine branch `claude/folder-options`, batch 1266, 2026-12-23)
 
 * `include/shlobj.h`: added missing XP/Vista `SSF_*` masks (`SSF_SERVERADMINUI`, `SSF_SORTCOLUMNS`, `SSF_FILTER`,
   `SSF_WEBVIEW`, `SSF_SHOWSUPERHIDDEN`, `SSF_SEPPROCESS`, `SSF_NONETCRAWLING`, `SSF_STARTPANELON`, `SSF_SHOWSTARTPAGE`,
@@ -38,6 +38,8 @@ experimental entry below names its feature.
   the selection; while a name is edited it waits for the end.
 * `dlls/shell32/shlexec.c`: a folder given by its ID list opens like one given by its path. The command line of the Folder class was used as
   the file name, which failed with "Invalid name" since that command is quoted.
+* `dlls/shell32/assoc.c`: a command stored as `REG_EXPAND_SZ` is expanded (`ASSOCSTR_COMMAND`, `_EXECUTABLE`, `_FRIENDLYAPPNAME`); File Types showed "(NONE)" for such
+  a type. `loader/wine.inf.in`: `lnkfile` has `EditFlags` 1 (`FTA_Exclude`), and File Types leaves such types out.
 * `programs/attrib/attrib.c`: several `+X` and `-X` arguments all count (`attrib +S +H` set only the hidden attribute).
 * `dlls/shell32/ebrowser.c`: `ICommDlgBrowser3_fnOnDefaultCommand` obeys `CABINETSTATE.fNewWindowMode` for
   `CabinetWClass` windows.
@@ -12122,18 +12124,6 @@ servers do not understand each other, so session 0's server, every user's server
   went into session 0's remembered set and over the pipe bridge. Names already in a set are not looked up any more; they go
   when the set is full, with those whose image is gone (`evict_gone`, `server/session0_xpipe.c`; `is_lrpc_pipe_name` is in `session0.h` for it).
 - Test: `bxsrv35_com_endpoints_stay_out_of_the_set` (`s0_reverse`); fails on batch 1264's server.
-
-## winex11: a new surface without a shape clears the window's old one (BINT-73, `claude/x11-fullscreen-shape`)
-
-- `dlls/winex11.drv/bitblt.c` (`x11drv_surface_flush`, new `shape_synced` in the surface): the first flush of a window surface
-  that has no shape sets the X window's bounding shape to none. A surface reports only changes of its own shape, so the shape its
-  predecessor had set stayed on the window when the region went and the window grew.
-- `sync_window_surface_shape` (`bitblt.c`, called by `X11DRV_WindowPosChanged`, `claude/x11-fullscreen-shape-gl`): the same when
-  the window's position is applied, for a program that only draws with OpenGL or Vulkan: its new surface is never flushed, or it is
-  drawn directly and has none (then cleared once, `unshaped` in the window data, and only for a window without a region). Layered
-  windows are left out: `UpdateLayeredWindow` sets the alpha mask later, and their transparent parts would flash at each resize. It takes the surface's mutex under the window data lock, as `sync_empty_window_shape` does.
-- Not changed: a surface with a shape (region, color key, alpha mask) reports it with its first flush, as before.
-- Test: `scripts/wexbuild-root/x11-fullscreen-shape.sh` (64 and 32 bit), 2026-12-22.
 
 ## The monitors of the host on a virtual desktop (BINT-65, 2026-12-23)
 

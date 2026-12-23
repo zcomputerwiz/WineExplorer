@@ -165,8 +165,8 @@ The Control Panel **Category View** ("Pick a category") is not implemented eithe
 
 | XP item | Here | Class |
 |---|---|---|
-| **Folder Options** (General, View with Advanced list, File Types, Offline Files) | implemented in `wine/dlls/shell32/folder_options.c` (General, View, File Types; Offline Files omitted — no client-side caching), Tools > Folder Options enabled in `wexbrowse/browser_ui.c` (hidden under `NoFolderOptions`), Control Panel CLSID registered in `shell32.rgs`, `Options_RunDLL` 0/2/7 (not built/run yet). File Types New/Delete/Advanced and 10 Advanced tree options remain grayed (see below). | A (pending build/test); Offline Files B stated |
-| Hidden files, system files, file extensions, single-click, tasks pane, new-window browsing, full path in title/address bar | wired via `SHGetSetSettings` (`shellord.c`), `enumidlist.c`, `shlview.c`, `ebrowser.c`, `comdlg32`, `wexbrowse`, `wexshell/desktop_view.c` with `WM_SETTINGCHANGE` broadcast (not built/run yet) | A (pending build/test) |
+| **Folder Options** (General, View with Advanced list, File Types, Offline Files) | implemented in `wine/dlls/shell32/folder_options.c` (General, View, File Types; Offline Files omitted — no client-side caching), Tools > Folder Options enabled in `wexbrowse/browser_ui.c` (hidden under `NoFolderOptions`), Control Panel CLSID registered in `shell32.rgs`, `Options_RunDLL` 0/2/7. File Types New/Delete/Advanced and 10 Advanced tree options remain grayed (see below). | A (batch 1266); Offline Files B stated |
+| Hidden files, system files, file extensions, single-click, tasks pane, new-window browsing, full path in title/address bar | wired via `SHGetSetSettings` (`shellord.c`), `enumidlist.c`, `shlview.c`, `ebrowser.c`, `comdlg32`, `wexbrowse`, `wexshell/desktop_view.c` with `WM_SETTINGCHANGE` broadcast | A (batch 1266) |
 | View menu: Toolbars, Status Bar, Explorer Bar > Folders, views, Go To, Refresh | works | A |
 | View menu: Arrange Icons By, Choose Details, Customize This Folder, Explorer Bar Search/Favorites/History | absent | C |
 | Details columns | fixed five (`shell32/shfldr_fs.c:178-182`); no chooser, no Author/Title/dimensions | A, C |
@@ -180,7 +180,7 @@ The Control Panel **Category View** ("Pick a category") is not implemented eithe
 | Drive and My Computer Properties (General, Tools, Sharing, Quota) | missing; My Computer opens `sysdm.cpl` | C |
 | Send To | works (Desktop, My Documents, `SendTo`); no Mail Recipient, Compressed Folder | A, C |
 | Open With | works, hidden under the `NoFileAssociate` policy | A |
-| **Recycle Bin Properties** | global page implemented in `wine/dlls/shell32/folder_options.c` (desktop icon via `SHObjectProperties` and Recycle Bin folder background menu; `Options_RunDLL 6` not bound because ReactOS uses `6` for Vista+ taskbar toolbars): `NukeOnDelete` and delete-confirmation (`SSF_NOCONFIRMRECYCLE`) wired in `shlfileop.c`; maximum size grayed (freedesktop Trash in `recyclebin.c` has no size limit). Not built/run yet. | A (pending build/test); max size B stated |
+| **Recycle Bin Properties** | global page implemented in `wine/dlls/shell32/folder_options.c` (desktop icon via `SHObjectProperties` and Recycle Bin folder background menu; `Options_RunDLL 6` not bound because ReactOS uses `6` for Vista+ taskbar toolbars): `NukeOnDelete` and delete-confirmation (`SSF_NOCONFIRMRECYCLE`) wired in `shlfileop.c`; maximum size grayed (freedesktop Trash in `recyclebin.c` has no size limit). | A (batch 1266); max size B stated |
 | New menu | Folder, Shortcut; no Briefcase, Compressed Folder | A, C |
 | Task pane: Publish to the Web, E-mail, order prints | grayed ("not available on Wine") | B stated |
 
@@ -240,7 +240,7 @@ The Control Panel **Category View** ("Pick a category") is not implemented eithe
 Hardware Profiles (and its false message), Driver Signing, Error Reporting, Remote, Display Settings colour quality and
 Advanced, the Start-menu "Display as a menu" items and the classic menu options, Regional Options Advanced controls,
 the Network Advanced tab's reasons, the Sharing and Previous Versions pages of file Properties, "Computers and people"
-in the Search Companion. (Folder Options and Recycle Bin Properties were wired in 2026-12-23, pending build/test; remaining grayed items inside them are File Types New/Delete/Advanced, Recycle Bin maximum size, and 10 Advanced tree checkboxes marked `Grayed=1` in `wine.inf.in`.)
+in the Search Companion. (Folder Options and Recycle Bin Properties came with batch 1266; remaining grayed items inside them are File Types New/Delete/Advanced, Recycle Bin maximum size, and 10 Advanced tree checkboxes marked `Grayed=1` in `wine.inf.in`.)
 
 ## Documentation to correct
 

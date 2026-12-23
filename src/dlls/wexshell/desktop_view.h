@@ -71,6 +71,8 @@ typedef struct _DESKTOP_VIEW
     int grid_cx;
     int grid_cy;
     int icon_size;
+    int placed_cx;              /* the grid the items' places are counted in */
+    int placed_cy;
     UINT dpi;
 
     BOOL auto_arrange;

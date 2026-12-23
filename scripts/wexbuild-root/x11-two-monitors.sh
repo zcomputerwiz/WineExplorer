@@ -19,7 +19,7 @@ TOOLS=${TOOLS:-$OUT/tools}
 . "$SELF_DIR/lib-lab-tools.sh"
 own_x11_dir "$@"
 need_tools x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc Xorg xrandr xdotool import convert
-mkdir -p "$OUT" "$TOOLS"; rm -f "$OUT/display"
+mkdir -p "$OUT" "$TOOLS"; rm -rf "$OUT/display" "$OUT/config"
 CC=x86_64-w64-mingw32-gcc; [ "${BITS:-64}" = 64 ] || CC=i686-w64-mingw32-gcc
 $CC -municode -mwindows -o "$TOOLS/two-monitors.exe" "$SELF_DIR/../two-monitors.c" -luser32 -lgdi32 >"$OUT/build.log" 2>&1 ||
     tool_failed two-monitors "$OUT/build.log"

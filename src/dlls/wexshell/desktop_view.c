@@ -293,14 +293,29 @@ static BOOL same_item(const DESKTOP_ITEM *a, const DESKTOP_ITEM *b)
     return a->csidl == b->csidl && (a->csidl != -1 || !wcsicmp(a->target_path, b->target_path));
 }
 
-/* the place is on a monitor that is there (on one of them, or on the only one above the taskbar) */
+/* the work area of the monitor an item is on */
+static void get_item_work(const DESKTOP_ITEM *item, RECT *work)
+{
+    MONITORINFO info;
+
+    if (!g_desktop_view.host_monitors) SystemParametersInfoW(SPI_GETWORKAREA, 0, work, 0);
+    else
+    {
+        get_item_monitor(item, &info);
+        *work = info.rcWork;
+    }
+}
+
+/* the place is on a monitor that is there, and the first line of the label above the taskbar */
 static BOOL position_is_visible(const DESKTOP_ITEM *item)
 {
     POINT middle = { item->pos.x + g_desktop_view.grid_cx / 2, item->pos.y + g_desktop_view.grid_cy / 2 };
     MONITORINFO info;
+    RECT work;
 
-    if (!g_desktop_view.host_monitors)
-        return item->pos.x < GetSystemMetrics(SM_CXSCREEN) && item->pos.y < rows_per_column() * g_desktop_view.grid_cy;
+    get_item_work(item, &work);
+    if (item->pos.y + g_desktop_view.icon_size + g_desktop_view.grid_cy / 4 > work.bottom) return FALSE;
+    if (!g_desktop_view.host_monitors) return item->pos.x < GetSystemMetrics(SM_CXSCREEN);
     get_item_monitor(item, &info);
     return PtInRect(&info.rcMonitor, middle);
 }
@@ -355,7 +370,6 @@ static void restore_positions(DESKTOP_ITEM **old, int old_count)
 
 void desktop_view_refresh(void)
 {
-    static int last_grid_cx, last_grid_cy;
     DESKTOP_ITEM **old_items;
     int row = 0, col = 0, old_count, i;
     WCHAR user_desktop[MAX_PATH];
@@ -412,10 +426,10 @@ void desktop_view_refresh(void)
             populate_directory_items(common_desktop, &row, &col);
     }
 
-    if (old_count && !g_desktop_view.auto_arrange && last_grid_cx == g_desktop_view.grid_cx && last_grid_cy == g_desktop_view.grid_cy)
+    if (old_count && !g_desktop_view.auto_arrange && g_desktop_view.placed_cx == g_desktop_view.grid_cx && g_desktop_view.placed_cy == g_desktop_view.grid_cy)
         restore_positions(old_items, old_count);
-    last_grid_cx = g_desktop_view.grid_cx;
-    last_grid_cy = g_desktop_view.grid_cy;
+    g_desktop_view.placed_cx = g_desktop_view.grid_cx;
+    g_desktop_view.placed_cy = g_desktop_view.grid_cy;
     for (i = 0; i < old_count; i++)
     {
         if (old_items[i]->icon) DestroyIcon(old_items[i]->icon);
@@ -470,8 +484,10 @@ void desktop_view_align_to_grid(void)
     {
         DESKTOP_ITEM *item = g_desktop_view.items[i];
         MONITORINFO info;
-        int gx, gy;
+        RECT work, common;
+        int gx, gy, j;
 
+        get_item_work(item, &work);
         if (g_desktop_view.host_monitors)
         {
             get_item_monitor(item, &info);
@@ -480,6 +496,20 @@ void desktop_view_align_to_grid(void)
         }
         gx = max(0, (item->pos.x - item->base.x + g_desktop_view.grid_cx / 2) / g_desktop_view.grid_cx);
         gy = max(0, (item->pos.y - item->base.y + g_desktop_view.grid_cy / 2) / g_desktop_view.grid_cy);
+        /* the last cell that is whole on the monitor; when that is taken, one above it */
+        gx = min(gx, max(0, (work.right - item->base.x) / g_desktop_view.grid_cx - 1));
+        if (gy > max(0, (work.bottom - item->base.y) / g_desktop_view.grid_cy - 1))
+        {
+            for (gy = max(0, (work.bottom - item->base.y) / g_desktop_view.grid_cy - 1); gy > 0; gy--)
+            {
+                RECT cell = { item->base.x + gx * g_desktop_view.grid_cx, item->base.y + gy * g_desktop_view.grid_cy };
+                cell.right = cell.left + g_desktop_view.grid_cx;
+                cell.bottom = cell.top + g_desktop_view.grid_cy;
+                for (j = 0; j < g_desktop_view.item_count; j++)
+                    if (j != i && IntersectRect(&common, &cell, &g_desktop_view.items[j]->bounds)) break;
+                if (j == g_desktop_view.item_count) break;
+            }
+        }
         item->grid_x = gx;
         item->grid_y = gy;
         item->pos.x = item->base.x + gx * g_desktop_view.grid_cx;
@@ -511,6 +541,21 @@ static void move_item_to_free_cell(DESKTOP_ITEM *item)
         }
         if (i == g_desktop_view.item_count) return;
     }
+}
+
+/* the taskbar has set another work area, which comes after the change of the screen */
+static void keep_items_visible(void)
+{
+    int i;
+
+    if (g_desktop_view.auto_arrange)
+    {
+        desktop_view_auto_arrange();
+        return;
+    }
+    for (i = 0; i < g_desktop_view.item_count; i++)
+        if (!position_is_visible(g_desktop_view.items[i])) move_item_to_free_cell(g_desktop_view.items[i]);
+    if (g_desktop_view.hwnd) InvalidateRect(g_desktop_view.hwnd, NULL, TRUE);
 }
 
 void desktop_view_on_display_change(int width, int height)
@@ -553,10 +598,7 @@ void desktop_view_on_display_change(int width, int height)
             DESKTOP_ITEM *item = g_desktop_view.items[i];
             if (g_desktop_view.host_monitors)
             {
-                MONITORINFO info;
-                POINT middle = { item->pos.x + g_desktop_view.grid_cx / 2, item->pos.y + g_desktop_view.grid_cy / 2 };
-                get_item_monitor(item, &info);
-                if (!PtInRect(&info.rcMonitor, middle)) move_item_to_free_cell(item);
+                if (!position_is_visible(item)) move_item_to_free_cell(item);
                 continue;
             }
             if (item->pos.x > max_x) item->pos.x = max_x;
@@ -630,6 +672,11 @@ void desktop_view_load_wallpaper(const WCHAR *path)
 
 /* C2: no icons until the Safe Mode message box is answered */
 static BOOL icons_held;
+
+static BOOL icons_shown(void)
+{
+    return g_desktop_view.show_desktop_icons && !icons_held;
+}
 
 void desktop_view_hold_icons(BOOL hold)
 {
@@ -902,10 +949,13 @@ static BOOL item_hit(HDC hdc, DESKTOP_ITEM *item, HFONT font, POINT pt)
 /* topmost item under a screen point, or -1 */
 static int item_at(HWND hwnd, POINT pt)
 {
-    HDC hdc = GetDC(hwnd);
-    HFONT font = create_label_font();
+    HDC hdc;
+    HFONT font;
     int i, found = -1;
 
+    if (!icons_shown()) return -1;
+    hdc = GetDC(hwnd);
+    font = create_label_font();
     for (i = g_desktop_view.item_count - 1; i >= 0 && found < 0; i--)
         if (item_hit(hdc, g_desktop_view.items[i], font, pt)) found = i;
     DeleteObject(font);
@@ -934,7 +984,7 @@ void desktop_view_paint(HDC hdc, const RECT *clip_rect)
     draw_wallpaper(mem_dc, &view);
 
     /* 2. Paint desktop icons */
-    if (g_desktop_view.show_desktop_icons && !icons_held)
+    if (icons_shown())
     {
         HFONT underline_font = NULL;
 
@@ -1188,7 +1238,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         int i, current = -1, length = lstrlenW(type_prefix), start;
         BOOL cycle;
 
-        if (wparam < 32 || (GetKeyState(VK_CONTROL) & 0x8000)) return 0;
+        if (wparam < 32 || (GetKeyState(VK_CONTROL) & 0x8000) || !icons_shown()) return 0;
         if (now - type_tick > 1000) length = 0;
         cycle = length == 1 && towupper(type_prefix[0]) == towupper((WCHAR)wparam);
         if (!cycle && length < ARRAY_SIZE(type_prefix) - 1) type_prefix[length++] = wparam;
@@ -1211,7 +1261,8 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
     }
 
     case WM_SETTINGCHANGE:
-        if (wparam == SPI_SETDESKWALLPAPER ||
+        if (wparam == SPI_SETWORKAREA) keep_items_visible();
+        else if (wparam == SPI_SETDESKWALLPAPER ||
             (wparam == 0 && (!lparam ||
              !wcsicmp((const WCHAR *)lparam, L"ShellState") ||
              !wcsicmp((const WCHAR *)lparam, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\IconUnderline"))))
@@ -1235,21 +1286,23 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
 
         if (dpi)
         {
-            int icon_size = GetSystemMetricsForDpi(SM_CXICON, dpi);
+            int icon_size = GetSystemMetricsForDpi(SM_CXICON, dpi), old_cx = max(1, g_desktop_view.grid_cx), old_cy = max(1, g_desktop_view.grid_cy);
             g_desktop_view.dpi = dpi;
             g_desktop_view.icon_size = icon_size > 0 ? icon_size : MulDiv(32, dpi, USER_DEFAULT_SCREEN_DPI);
             g_desktop_view.grid_cx = MulDiv(81, dpi, USER_DEFAULT_SCREEN_DPI);
             g_desktop_view.grid_cy = MulDiv(81, dpi, USER_DEFAULT_SCREEN_DPI);
-            if (!g_desktop_view.auto_arrange && g_desktop_view.align_to_grid)
+            for (i = 0; !g_desktop_view.auto_arrange && i < g_desktop_view.item_count; i++)
             {
-                for (i = 0; i < g_desktop_view.item_count; i++)
-                {
-                    DESKTOP_ITEM *item = g_desktop_view.items[i];
-                    item->pos.x = item->base.x + item->grid_x * g_desktop_view.grid_cx;
-                    item->pos.y = item->base.y + item->grid_y * g_desktop_view.grid_cy;
-                    update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
-                }
+                DESKTOP_ITEM *item = g_desktop_view.items[i];
+                item->pos.x = item->base.x + (g_desktop_view.align_to_grid ? item->grid_x * g_desktop_view.grid_cx
+                                              : MulDiv(item->pos.x - item->base.x, g_desktop_view.grid_cx, old_cx));
+                item->pos.y = item->base.y + (g_desktop_view.align_to_grid ? item->grid_y * g_desktop_view.grid_cy
+                                              : MulDiv(item->pos.y - item->base.y, g_desktop_view.grid_cy, old_cy));
+                update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
             }
+            /* the places are in the new measure, so a refresh keeps them */
+            g_desktop_view.placed_cx = g_desktop_view.grid_cx;
+            g_desktop_view.placed_cy = g_desktop_view.grid_cy;
         }
         /* Desktop surface fills the screen from (0,0): take the screen size only, never the suggested position. */
         desktop_view_on_display_change(screen_w, screen_h);
@@ -1579,6 +1632,8 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
     case WM_KEYDOWN:
     {
         int i;
+        /* icons that are not shown are not opened or deleted either */
+        if (!icons_shown() && wparam != VK_F3 && wparam != VK_F5) break;
         switch (wparam)
         {
         case VK_F3:

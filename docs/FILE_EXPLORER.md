@@ -59,7 +59,7 @@ and in the corner of their folders, XP's 210 pixel task pane.
 Left for later: details view groups, the drives' free space line in Tiles, Undo of New Folder.
 Also done: Filmstrip (picture folders), XP's thumbnail selection frame, folder thumbnails with their pictures.
 
-Also added (not yet built or run): Folder Options (Tools > Folder Options, Control Panel, `Options_RunDLL` 0/2/7;
+Also added (batch 1266, tests `scripts/folder-options-check.sh` and `x11-desktop-click.sh`): Folder Options (Tools > Folder Options, Control Panel, `Options_RunDLL` 0/2/7;
 General, View, File Types tabs; Offline Files omitted), `SHGetSetSettings` read/write support, live `WM_SETTINGCHANGE`
 refresh in folder views, the desktop, and file dialogs, `NoFolderOptions` enforcement, and global Recycle Bin
 Properties (`NukeOnDelete`, delete confirmation dialog; maximum size grayed because freedesktop Trash has no limit).

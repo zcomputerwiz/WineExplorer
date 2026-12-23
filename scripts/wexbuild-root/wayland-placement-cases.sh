@@ -620,9 +620,14 @@ elif [ "$CASE" = unplug-windows ]; then
         if [ $((($2 + $4) / 2)) -ge $6 ] && [ $((($2 + $4) / 2)) -lt $8 ] && [ $((($3 + $5) / 2)) -ge $7 ] && [ $((($3 + $5) / 2)) -lt $9 ]; then
             echo "PASS $1: $2 $3 $4 $5 on $6 $7 $8 $9"; else RC=1; echo "FAIL $1: $2 $3 $4 $5 is not on $6 $7 $8 $9"; fi
     }
-    second=$(ctl monitors | sed -n 2p | awk '{print $1}')
-    ctl "$t" move $((second + 100)) 100 >/dev/null; sleep $FSETTLE
+    two() { local n; n=$(ctl monitors | grep -c .); [ "$n" = 2 ] && echo "PASS two monitors $1" || { RC=1; echo "FAIL $n monitors $1, not two"; }; }
+    two "at the start"
+    read -r l2 t2 r2 b2 _ <<<"$(ctl monitors | sed -n 2p)"
+    ctl "$t" move $((l2 + 100)) 100 >/dev/null; sleep $FSETTLE
     [ $STATE = normal ] || ctl "$t" $STATE >/dev/null; sleep $FSETTLE
+    set -- $(rect)   # or the rest says nothing
+    if [ -n "$b2" ] && [ $((($1 + $3) / 2)) -ge $l2 ] && [ $((($1 + $3) / 2)) -lt $r2 ]; then echo "PASS $STATE: the window is on the second monitor: $* on $l2 $t2 $r2 $b2"
+    else RC=1; echo "FAIL $STATE: the window is not on the second monitor before the unplug: $* on $l2 $t2 $r2 $b2"; fi
     echo "PASS-info before: $(ctl "$t" state) monitors $(ctl monitors | tr '\n' '|')"
     kill -USR2 $CPID; sleep $((FSETTLE * 2))
     n=$(ctl monitors | grep -c .); [ "$n" = 1 ] && echo "PASS one monitor is left" || { RC=1; echo "FAIL $n monitors after the unplug"; }
@@ -637,7 +642,7 @@ elif [ "$CASE" = unplug-windows ]; then
     [ $STATE != max ] || ctl "$t" restore >/dev/null; [ $STATE != full ] || ctl "$t" unfull >/dev/null; sleep $FSETTLE
     [ $STATE = full ] || inside "$STATE: and when it is a normal window again"   # after full the program (wex-winctl) puts it where it was
     kill -USR2 $CPID; sleep $((FSETTLE * 2))
-    echo "PASS-info plugged again: $(ctl "$t" state) monitors $(ctl monitors | tr '\n' '|')"
+    echo "PASS-info plugged again: $(ctl "$t" state) monitors $(ctl monitors | tr '\n' '|')"; two "when it is plugged again"
     [ $STATE = full ] || inside "$STATE: it stays there when a monitor comes"
 elif [ "$CASE" = unplug ]; then
     # BINT-31 T1 (BINT-33): an output goes away, then a new one is plugged, while the taskbar is lowered (not topmost on its

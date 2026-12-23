@@ -50,11 +50,13 @@ import -window root "$OUT/start.png"
 
 away; xdotool mousemove $DDD click 1; sleep 3; opened && bad "double click mode: one click opened the folder" || ok "double click mode: one click opens nothing"
 away; xdotool click 1; option single 1 confirm 0
-xdotool mousemove $DDD; sleep 0.3; xdotool mousedown 1; sleep 2; opened && bad "pressing the button opened the folder" || ok "pressing the button opens nothing"
-xdotool mouseup 1; till 40 opened && ok "releasing it opens the folder" || bad "releasing it does not open the folder"
-import -window root "$OUT/opened.png"
-xdotool search --onlyvisible --name '^ddd$' | while read -r w; do xdotool windowkill "$w"; done; sleep 2
-opened && bad "the folder window does not close"
+close_folder() { xdotool search --onlyvisible --name '^ddd$' | while read -r w; do xdotool windowkill "$w"; done; sleep 2; opened && bad "the folder window does not close"; }
+# a click first: how long the window takes here says how long "opens nothing" has to be watched
+s=$SECONDS; xdotool mousemove $DDD; sleep 0.3; xdotool click 1; till 60 opened && ok "a click opens the folder" || bad "a click does not open the folder"
+watch=$(((SECONDS - s) * 2 + 3)); import -window root "$OUT/opened.png"; close_folder
+away; xdotool mousemove $DDD; sleep 0.3; xdotool mousedown 1; sleep $watch; opened && bad "pressing the button opened the folder" || ok "pressing the button opens nothing ($watch s)"
+xdotool mouseup 1; till 60 opened && ok "releasing it opens the folder" || bad "releasing it does not open the folder"
+close_folder
 
 # to 500,300 and, with the same press, back to near its start: that is a drag, not a click
 xdotool mousemove $CCC; sleep 0.3; xdotool mousedown 1; for p in "100 500" "300 400" "500 300"; do xdotool mousemove $p; sleep 0.2; done; xdotool mouseup 1; sleep 1
@@ -65,7 +67,7 @@ placed=$(region 81x81+460+262); [ "$placed" != "$(region 81x81+700+262)" ] && ok
 option hidden 1; away; import -window root "$OUT/option.png"
 [ "$(region 81x81+460+262)" = "$placed" ] && ok "a folder option changes: the icon stays there" || bad "a folder option changes: the icon moved"
 option hidden 0; away
-xdotool mousemove $DDD; sleep 0.3; xdotool mousedown 1; for p in "80 640" "200 600" "80 650" "$DDD"; do xdotool mousemove $p; sleep 0.2; done; xdotool mouseup 1; sleep 3
+xdotool mousemove $DDD; sleep 0.3; xdotool mousedown 1; for p in "80 640" "200 600" "80 650" "$DDD"; do xdotool mousemove $p; sleep 0.2; done; xdotool mouseup 1; sleep $watch
 opened && bad "an icon dragged away and back opened" || ok "an icon dragged away and back does not open"
 
 away; xdotool click 1; before=$(region 81x81+0+405); xdotool mousemove $AAA; sleep 1.5; import -window root "$OUT/pointed.png"
@@ -93,6 +95,7 @@ for answer in n y; do
 done
 [ ! -e "$XDG_DATA_HOME/Trash/files/bbb.txt" ] && ok "and not in the Recycle Bin" || bad "bbb.txt is in the Recycle Bin"
 [ -e "$D/ccc.txt" ] && [ -d "$D/ddd" ] && ok "nothing else was deleted" || bad "another icon is gone"
+opened && bad "the folder is open at the end" || ok "nothing was opened late"
 
 [ $RC = 0 ] && { echo "PASS x11 desktop click"; exit 0; }
 echo "FAIL x11 desktop click"; exit 1
