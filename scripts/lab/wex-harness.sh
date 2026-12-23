@@ -201,6 +201,11 @@ if want static; then
         proto server/protocol.def include/wine/server_protocol.h SERVER_PROTOCOL_VERSION
         proto include/wine/wex_session0.h include/wine/wex_session0.h WEX_SESSION0_VERSION
     fi
+    # the vendors' licence texts as reviewed: a component whose text has gone or changed cannot be installed any more, and no
+    # other check installs uwp-frameworks or vcrun2022 (BXAML-88). Reads only; no answer from the network is no failure.
+    ( "${G[@]}" --git-dir="$SHARED" archive "$REV" scripts | tar x -C "$H" && timeout 300 python3 "$H/scripts/wex-components.py" --check-terms ) > "$H/terms.log" 2>&1
+    case $? in 0) echo "licence texts as reviewed" ;; 1) tail -12 "$H/terms.log"; fail "a component's licence text has gone or changed (wex-components.py --check-terms)" ;;
+        *) echo "WARNING: the licence texts could not be checked:"; tail -3 "$H/terms.log" ;; esac
     # As root: what the batch has always run. As wextest: tests that pass without rights (tried 2026-12-18). Not here:
     # test_component_machine_links, test_component_recovery, test_sysrun_conf, test_component_review and
     # test_component_runtime_artifacts need root and have not been checked for what they change on the machine;
