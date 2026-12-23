@@ -144,10 +144,31 @@ title. On the view thread the Store goes from `Application.CreateInstance` (and 
   empty list) starts after the first lookup;
 * the Windows version: the prefix set to Windows 11 (`winecfg -v win11`) fails the same way.
 
-**Parked (2026-12-15).** Neither Windows 10 nor Windows 11 asks for `OneSettingsManager`, so there is no Windows behaviour
+**Parked from 2026-12-15 to 2026-12-23** (solved, see "Phase 7" below; `OneSettingsManager` had nothing to do with it). Neither Windows 10 nor Windows 11 asks for `OneSettingsManager`, so there is no Windows behaviour
 to trace for a Wine class, and the check that sends the Store there on Wine is unknown. The Store waits for a new lead
 (for example a difference in what Wine's `Application`, `DispatcherQueue` or the activation hand the Store before the
 `App` constructor). On the lab VM, use the shared folder and the Run box, not guest control.
+
+## Phase 7: past the App constructor (2026-12-23)
+
+Lab runs t1 to t8 (`store7.sh` on wexgpo3, Store 22611.1401.8.0 x64, batch 1263's Wine). With XamlShim 0.3.32 as released the Store
+stopped where it did on 2026-12-15 (t1). What was in the way, in the order it came up:
+
+| What | Where | State |
+| --- | --- | --- |
+| No inner object when a composable class is made without an outer one. C#/WinRT's constructors release it always, and `Marshal.Release` throws for null: the `pUnk` above. Windows 10 gives the object itself | XamlShim (BXAML-84) | fixed on `wex/composed-inner` |
+| `Application.UnhandledException` could not be subscribed to | XamlShim | fixed there |
+| Some pages did not decode: an enum constant above 0x7FFFFFFF overflowed in XbfKit | XamlShim, XbfKit's source (MIT) carried | fixed there |
+| A setting set to null (`FirstLaunchTime`) was refused. Windows 10 takes the entry away and answers S_OK | Wine `windows.storage.applicationdata` | fixed on `claude/store-start` |
+| `Windows.UI.Xaml.DependencyObjectCollection` did not exist (the behaviours' collection derives from it) | XamlShim | there on the branch; `VectorChanged` is accepted but not raised |
+| `Windows.Web.Http.HttpClient.DefaultRequestHeaders` answers E_NOTIMPL: the class is an empty shell | Wine `twinapi.appcore` | **open: the Store ends here** |
+
+It gets through its `App` constructor, `OnLaunched` returns S_OK, its 402 pages are read and its styles built, and it makes its navigation view
+model; then the web client ends it with an unhandled `NotImplementedException`. No window content yet.
+
+Seen on the way and open: `Windows.UI.Xaml.Media.XamlLight` and `Windows.ApplicationModel.Store.Preview.InstallControl.AppInstallManager` do not
+exist (neither ends it so far); boxed `Thickness`; setters of some of the Store's own classes answer "not implemented" (`ResponsiveListBreakpoint`,
+`VisibilityConverter`); Win2D's `CanvasAnimatedControl` and `EqualPanel` are not found by the page reader.
 
 ## Where missing pieces come from
 
