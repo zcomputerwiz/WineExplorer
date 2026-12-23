@@ -6360,7 +6360,7 @@ rm -rf "$LT" "$LJ" "$LU" "$LP"
 [ -n "$through" ] || ok bxsrv37_a_users_link_gives_an_elevated_program_no_more_than_the_user_has
 # a folder of the user's own in the machine root, exchanged for a link all the time while an elevated program renames a file there. That it
 # passes proves little; it is there because the name of an open file was once taken without looking whether it is still that file
-x86_64-w64-mingw32-gcc -O2 -Wall -municode -D_WIN32_WINNT=0x0601 -o "$ROOT/probes/linksprobe.exe" "$SRC/scripts/elevated_links_probe.c" || fail "BXSRV-37: cannot build the probe"
+x86_64-w64-mingw32-gcc -O2 -Wall -municode -D_WIN32_WINNT=0x0601 -o "$ROOT/probes/linksprobe.exe" "$SRC/scripts/elevated_links_probe.c" -lntdll || fail "BXSRV-37: cannot build the probe"
 chmod 755 "$ROOT/probes/linksprobe.exe"; LS="$M/drive_c/ProgramData/wexswap"; LK="$M/drive_c/windows/wexswap"; rm -rf "$LS" "$LK"
 install -d -o "$ADM" -g "$(id -gn "$ADM")" -m 755 "$LS" "$LS/d"; install -d -o root -g "$GRP" -m 2775 "$LK"
 echo user | run_as "$ADM" tee "$LS/d/f.txt" >/dev/null; echo machine > "$LK/f.txt"; chown "root:$GRP" "$LK/f.txt"; chmod 664 "$LK/f.txt"; run_as "$ADM" ln -s "$LK" "$LS/l"
@@ -6383,6 +6383,46 @@ echo "twice: $(cat "$LO/twice1.txt" "$LO/twice2.txt" 2>/dev/null | tr -d '\r' | 
 run_as "$ADM" python3 -I "$ROOT/exchange.py" "$LS/d" "$LS/l" "$LO/stop" 90 > "$LO/exchange.txt" 2>&1 & XP=$!
 el_cmd c7_links_swap "$ADM" "$(winpath "$ROOT/probes/linksprobe.exe") rename C:\\ProgramData\\wexswap\\d ${WEX_LINKS_COUNT:-3000} $(winpath "$LO/out.txt")"
 : > "$LO/stop"; wait $XP 2>/dev/null || true; echo "swap: $(tr -d '\r' < "$LO/out.txt" 2>/dev/null) $(cat "$LO/exchange.txt")"
+# files whose name the server cannot keep, removed on close: the path is too long for Linux, or the name goes away right after the open. The
+# user's server ended with a crash there, and every program of the session with it
+# (a program of a dead server waits for ever, so each case has its time)
+NONAME=""; NOBAD=""; LQ="$(winpath "$ROOT/probes/linksprobe.exe")"
+noname_cmd()   # name ARGUMENTS: elevated; after a crash the session is started again
+{
+    local kp ok=1
+    ( sleep 60; pkill -KILL -u "$ADM" -f 'linksprobe[.]exe|wexelevate_probe64[.]exe' ) >/dev/null 2>&1 & kp=$!
+    ( el_cmd "$1" "$ADM" "$LQ $2" ) 2>/dev/null || ok=
+    kill "$kp" $(pgrep -P "$kp") 2>/dev/null || true; wait "$kp" 2>/dev/null || true   # both at once: it must not go on to its pkill
+    [ -n "$ok" ] || { el_down "$ADM" || true; el_up "$ADM"; }
+}
+noname_note() { local r; r="$(cat "$2" 2>/dev/null | tr -d '\r')" || true; NONAME="$NONAME $1 [${r:-no answer}]"; grep -q "$3" <<<"$r" || NOBAD="$NOBAD $1"; }
+rm -f "$LO/stop"
+for c in 0 1 2; do
+    run_as "$ADM" mkdir "$LS/deep$c"; run_as "$STD" mkdir -p "/home/$STD/wexdeep$c"
+    noname_cmd c7_links_deep "deep C:\\ProgramData\\wexswap\\deep$c $(winpath "$LO/deep$c.txt") $c"
+    noname_note "elevated$c" "$LO/deep$c.txt" '^length=[4-9][0-9]* file=00000000 after=0'
+    # the same without elevation, in the server of an ordinary user
+    ( wine_as "$STD" "$ROOT/probes/linksprobe.exe" deep "$(winpath "/home/$STD/wexdeep$c")" "$(winpath "$LO/std$c.txt")" $c >/dev/null 2>&1 ) & XP=$!
+    for _ in $(seq 1 300); do kill -0 $XP 2>/dev/null || break; sleep 0.2; done
+    ! kill -0 $XP 2>/dev/null || pkill -KILL -u "$STD" -f 'linksprobe[.]exe' || true; wait $XP 2>/dev/null || true
+    noname_note "user$c" "$LO/std$c.txt" '^length=[4-9][0-9]* file=00000000 after=0'
+    rm -rf "/home/$STD/wexdeep$c"
+done
+cat > "$ROOT/flicker.py" <<'E'
+import os, sys, time
+n = 0; end = time.time() + 60
+while not os.path.exists(sys.argv[2]) and time.time() < end:
+    os.close(os.open(sys.argv[1], os.O_CREAT | os.O_WRONLY, 0o644))
+    try: os.unlink(sys.argv[1])
+    except FileNotFoundError: pass
+    n += 1
+print("made", n)
+E
+chmod 644 "$ROOT/flicker.py"
+run_as "$ADM" python3 -I "$ROOT/flicker.py" "$LS/gone.txt" "$LO/stop" > "$LO/flicker.txt" 2>&1 & XP=$!
+noname_cmd c7_links_gone "gone C:\\ProgramData\\wexswap\\gone.txt 20000 $(winpath "$LO/gone.txt")"
+: > "$LO/stop"; wait $XP 2>/dev/null || true
+noname_note gone "$LO/gone.txt" '^opened=[1-9][0-9]* after=0'; echo "without a name:$NONAME ($(cat "$LO/flicker.txt"))"
 if [ -n "${WEX_LINKS_TIME:-}" ]; then
     el_cmd c7_links_time "$ADM" "$(winpath "$ROOT/probes/linksprobe.exe") time 5000 $(winpath "$LO/time.txt") C:\\windows\\win.ini C:\\windows\\wexmissing.txt C:\\windows\\wexmissing\\x.txt $(winpath "$ROOT/exchange.py") $(winpath "/home/$ADM/wexmissing.txt")"
     tr -d '\r' < "$LO/time.txt" | sed 's/^/time: /'
@@ -6393,10 +6433,12 @@ MSG=""; [ "$(cat "$LK"/{f,m,t1,t2}.txt 2>/dev/null | sort | uniq -c | tr -s ' ')
 grep -q '^first=0 second=0' "$LO/twice1.txt" && [ "$(ls "$LS/own1")" = h.txt ] && [ -L "$LS/own1/h.txt" ] || MSG="$MSG; the link was not renamed twice"
 grep -q '^first=0 second=0' "$LO/twice2.txt" && [ -z "$(ls "$LS/own2")" ] || MSG="$MSG; the link was not renamed and removed"
 grep -q '^renamed=[1-9]' "$LO/out.txt" || MSG="$MSG; the elevated program renamed nothing"; grep -q '^exchanged [1-9]' "$LO/exchange.txt" || MSG="$MSG; nothing was exchanged"
+[ -z "$NOBAD" ] || MSG="$MSG; the user's server did not live on after a file without a name was removed on close:$NOBAD"
 rm -rf "$LS" "$LK" "$LO"; [ -z "$MSG" ] || echo "FAIL: BXSRV-37: $MSG" >&2
 [ -z "$through" ] || fail "an elevated program went through a user's link:$through"
-[ -z "$MSG" ] || fail "the exchanged folder"
+[ -z "$MSG" ] || fail "BXSRV-37:$MSG"
 ok bxsrv37_an_exchanged_folder_does_not_lend_its_name_to_another_file
+ok bxsrv37_a_file_without_a_name_does_not_end_the_users_server
 true; ); section_leave $?; fi
 if section c7_owner; then set +e; ( section_enter
 # What an elevated program makes in the machine root belongs to the account of admins_user (docs/ELEVATED_FILE_OWNERSHIP.md,
