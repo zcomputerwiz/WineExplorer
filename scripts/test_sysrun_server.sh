@@ -9714,7 +9714,9 @@ sleep 2
 [ "$(rv_names)" = "$N0" ] || { s0_wine reg query "$RVKEY" | head >&2; fail b284_t2_dynamic_endpoints_stay_out_of_the_set; }
 ok b284_t2_dynamic_endpoints_stay_out_of_the_set
 # BXSRV-35: nor do COM's, whose endpoints are \pipe\OLE_<oxid>, or the ones each session has of its own
-for n in 'pipe\OLE_0000074c00000750' OLE_0000074c00000751 'pipe\epmapper' LRPC00000123.00000001; do rv_s0 create "lrpc\\$n" 1 >/dev/null; done
+for n in 'pipe\OLE_0000074c00000750' OLE_0000074c00000751 'pipe\epmapper' LRPC00000123.00000001; do
+    rv_expect bxsrv35_endpoint_is_made '^created=0$' "$(rv_s0 create "lrpc\\$n" 1)"
+done
 sleep 2
 RVCOM="$(s0_wine reg query "$RVKEY" 2>/dev/null | tr -d '\r' | grep -iE 'OLE_|epmapper|LRPC0' || true)"
 [ -z "$RVCOM" ] || { echo "$RVCOM" >&2; fail bxsrv35_com_endpoints_stay_out_of_the_set; }
@@ -9745,13 +9747,14 @@ rv_fill()
     local i
     { echo; echo '[System\\WineExplorer\\Session0LrpcNames] 0'
       for i in $(seq 1 4093); do echo "\"lrpc\\\\WexFill$i\"=\"/bin/sh\""; done
-      for i in 1 2 3; do echo "\"lrpc\\\\WexGone$i\"=\"/nonexistent/b284/gone$i.exe\""; done; } >> "$M/system.reg"
+      echo '"lrpc\\pipe\\OLE_0000074c00000752"="/bin/sh"'   # BXSRV-35: from before the fix, its image is there
+      for i in 1 2; do echo "\"lrpc\\\\WexGone$i\"=\"/nonexistent/b284/gone$i.exe\""; done; } >> "$M/system.reg"
 }
 hive_edit rv_fill
 [ "$(rv_names)" = 4096 ] || fail "s0_reverse: the set was not filled ($(rv_names))"
 rv_s0 create 'lrpc\WexB284F1' 1 >/dev/null
 sleep 2
-rv_has WexB284F1 && ! rv_has WexGone1 && [ "$(rv_names)" = 4094 ] || { echo "names: $(rv_names)" >&2; rv_log; fail b284_t2_full_set_evicts_gone_images_first; }
+rv_has WexB284F1 && ! rv_has WexGone1 && ! rv_has 'pipe\\OLE_0000074c00000752' && [ "$(rv_names)" = 4094 ] || { echo "names: $(rv_names)" >&2; rv_log; fail b284_t2_full_set_evicts_gone_images_first; }
 ok b284_t2_full_set_evicts_gone_images_first
 rv_s0 create 'lrpc\WexB284F2' 1 >/dev/null; rv_s0 create 'lrpc\WexB284F3' 1 >/dev/null
 rv_s0 create 'lrpc\WexB284F4' 1 >/dev/null; rv_s0 create 'lrpc\WexB284F5' 1 >/dev/null

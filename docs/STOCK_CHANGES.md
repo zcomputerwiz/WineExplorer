@@ -12021,6 +12021,6 @@ servers do not understand each other, so session 0's server, every user's server
 
 - `server/named_pipe.c` (`is_lrpc_pipe_name`): the exceptions of B17 and B284 (COM's `\pipe\OLE_<oxid>`, `epmapper`, `irpcss`, `irot`, `lsasspirpc`,
   `LRPC<pid>`) now also hold for an endpoint written `\pipe\NAME`. The prefix `lrpc\` had used up the backslash that the rule looked for, so such names
-  went into session 0's remembered set and over the pipe bridge. Names already in a set stay there and are not looked up any more; an
-  administrator can delete them.
+  went into session 0's remembered set and over the pipe bridge. Names already in a set are not looked up any more; they go
+  when the set is full, with those whose image is gone (`evict_gone`, `server/session0_xpipe.c`; `is_lrpc_pipe_name` is in `session0.h` for it).
 - Test: `bxsrv35_com_endpoints_stay_out_of_the_set` (`s0_reverse`); fails on batch 1264's server.
