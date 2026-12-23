@@ -52,7 +52,7 @@
 
 static bool install_vintner(SetupState *state);
 static SetupStage screen_start_files_failed(SetupState *state);
-static void screen_start_mode(const SetupState *state, WexStartMode mode);
+static void screen_uefi_start_missing(const SetupState *state);
 
 #define ROOT_MIN_MB 8      /* smallest new partition, as on the Create partition screen */
 
@@ -2259,8 +2259,15 @@ SetupStage screen_init(SetupState *state)
 
     system("umount /target/run /target/sys /target/proc /target/dev/pts /target/dev 2>/dev/null || true");
 
-    WexStartMode start_mode = wex_start_mode_from_log("/target/var/log/vintner-install.log");
-    if (start_mode != WEX_START_NORMAL && !state->unattended) screen_start_mode(state, start_mode);
+    if (wex_uefi_start_missing("/target/var/log/vintner-install.log")) {
+        FILE *f = fopen("/target/var/log/wineexplorer-setup.log", "a");
+        if (f) {
+            fprintf(f, "Text phase: %s; the reason is in vintner-install.log\n",
+                    state->is_uefi ? "the firmware has no entry for the installed system" : "the installed system starts in BIOS mode only");
+            fclose(f);
+        }
+        if (!state->unattended) screen_uefi_start_missing(state);
+    }
 
     sleep(1);
     return STAGE_REBOOT;
@@ -2392,9 +2399,9 @@ static SetupStage screen_start_files_failed(SetupState *state)
     }
 }
 
-/* The installation is complete, but the firmware does not start it in UEFI mode. An unattended Setup does not ask; the log
- * has the reason there. */
-static void screen_start_mode(const SetupState *state, WexStartMode mode)
+/* The installation is complete, but the firmware does not start it in UEFI mode. Setup's own start decides what to say: a
+ * computer that started it through UEFI may have no BIOS mode at all. An unattended Setup does not ask. */
+static void screen_uefi_start_missing(const SetupState *state)
 {
     ui_clear_screen();
     ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
@@ -2402,7 +2409,7 @@ static void screen_start_mode(const SetupState *state, WexStartMode mode)
     int margin_x = (COLS > 80) ? (COLS - 80) / 4 + 6 : 6;
 
     attron(COLOR_PAIR(PAIR_NORMAL));
-    if (mode == WEX_START_BIOS_ONLY) {
+    if (!state->is_uefi) {
         mvprintw(base_y, margin_x, "WineExplorer is installed, but this computer starts it in BIOS mode only.");
         mvprintw(base_y + 2, margin_x, "The disk also has the start file of another system for UEFI mode, and Setup");
         mvprintw(base_y + 3, margin_x, "left it alone. If WineExplorer does not start, choose BIOS mode (often called");
@@ -2410,8 +2417,8 @@ static void screen_start_mode(const SetupState *state, WexStartMode mode)
     } else {
         mvprintw(base_y, margin_x, "WineExplorer is installed, but this computer does not start it yet.");
         mvprintw(base_y + 2, margin_x, "The disk also has the start file of another system, and Setup left it alone.");
-        mvprintw(base_y + 3, margin_x, "The firmware did not accept an entry of its own for WineExplorer. Add one in");
-        mvprintw(base_y + 4, margin_x, "the computer's firmware settings, for this file on the EFI partition:");
+        mvprintw(base_y + 3, margin_x, "Setup could not add an entry for WineExplorer to the firmware. Add one in the");
+        mvprintw(base_y + 4, margin_x, "computer's firmware settings, for this file on the EFI partition:");
         attron(COLOR_PAIR(PAIR_HIGHLIGHT));
         mvprintw(base_y + 6, margin_x + 4, "%s", state->secure_boot ? "\\EFI\\vintner\\shimx64.efi" : "\\EFI\\vintner\\systemd-bootx64.efi");
         attron(COLOR_PAIR(PAIR_NORMAL));

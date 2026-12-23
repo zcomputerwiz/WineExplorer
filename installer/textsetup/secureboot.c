@@ -320,22 +320,17 @@ bool wex_last_meaningful_line(const char *path, char *out, size_t out_size, size
     return true;
 }
 
-WexStartMode wex_start_mode_from_log(const char *path)
+bool wex_uefi_start_missing(const char *path)
 {
-    WexStartMode mode = WEX_START_NORMAL;
-    bool uefi_only = false;
+    bool missing = false;
     char line[1024];
     FILE *f = path ? fopen(path, "r") : NULL;
 
-    if (!f) return WEX_START_NORMAL;
+    if (!f) return false;
     while (fgets(line, sizeof(line), f)) {
-        if (!strncmp(line, "--- vintner install ", 20)) {
-            mode = WEX_START_NORMAL;
-            uefi_only = strstr(line, "--firmware uefi") != NULL;
-        } else if (strstr(line, "the stock loaders were left in place: the firmware does not start vintner on UEFI")) {
-            mode = uefi_only ? WEX_START_NOT_YET : WEX_START_BIOS_ONLY;
-        }
+        if (!strncmp(line, "--- vintner install ", 20)) missing = false;
+        else if (strstr(line, WEX_VINTNER_LEFT WEX_VINTNER_NO_UEFI)) missing = true;
     }
     fclose(f);
-    return mode;
+    return missing;
 }
