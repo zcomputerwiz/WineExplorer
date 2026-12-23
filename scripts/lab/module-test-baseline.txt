@@ -13,10 +13,11 @@
 #        inter   WINETEST_INTERACTIVE=1
 #
 # Known failures (the rows with a number other than 0):
-#   user32:msg 188, user32:win 2, dxgi:dxgi 67   the Xvfb display (no mode switch, no window manager)
+#   user32:msg 184, user32:win 2, dxgi:dxgi 67   the Xvfb display (no mode switch, no window manager)
 #   dwrite:layout 2                              the lab's fonts (no font for U+3058)
 #   advapi32:security 4                          run as root
 #   kernel32:sync 1                              "Test succeeded inside todo block" (sync.c:340)
+#   uxtheme:v4 1                                 the size of an atlas part's strip (v4.c:313: 16x8 expected, 16x16), the same in batch 1264
 #
 # rpcrt4:rpc and rpcrt4:server are serial: both listen on the fixed TCP port 4114 (rpc.c endpoint, server.c PORT),
 # which their x86_64 and i386 runs share on the host, so run side by side one of them fails (rpcrt4:server in
@@ -47,6 +48,17 @@ kernel32:thread                  0    0   core
 kernel32:version                 0    0   core
 kernelbase:process               0    0   core
 msctf:inputprocessor             0    0
+msi:action                       0    0
+msi:automation                   0    0
+msi:db                           0    0
+msi:format                       0    0
+msi:install                      0    0
+msi:msi                          0    0
+msi:package                      0    0
+msi:patch                        0    0
+msi:record                       0    0
+msi:source                       0    0
+msi:suminfo                      0    0
 msxml3:domdoc                    0    0
 msxml3:httpreq                   0    0
 msxml3:saxreader                 0    0
@@ -74,12 +86,17 @@ twinapi.appcore:activities       0    0
 twinapi.appcore:capabilities     0    0
 twinapi.appcore:datatransfer     0    0
 twinapi.appcore:settings         0    0
+twinapi.appcore:titlebar         0    0
 twinapi.appcore:twinapi          0    0
 twinapi.appcore:viewmode         0    0
 twinapi.appcore:visibility       0    0
+uxtheme:glass                    0    0
+uxtheme:ncframe                  0    0   serial
+uxtheme:system                   0    0
+uxtheme:v4                       1    1
 user32:clipboard                 0    0   core serial inter
 user32:input                     0    0   core serial
-user32:msg                       188  188 core serial
+user32:msg                       184  184 core serial
 user32:win                       2    2   core serial
 userenv:userenv                  0    0   core
 win32u:win32u                    0    0   core serial

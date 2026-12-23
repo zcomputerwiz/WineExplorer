@@ -27,7 +27,8 @@
 #            module, and the test was not flaky in the last two batches (/var/tmp/wex-batch/flaky-history.txt).
 #            A changed module with tests but no baseline row fails the batch until it has one.
 #   appsvc   the app-service fixtures (broker, client, packaged, wexappx, XAML) and the U1.1 fixture from /root/u11-fx
-#   bint     the Wayland frame rounding sweep (BINT-7)
+#   bint     the Wayland frame rounding sweep (BINT-7); the shell and programs killed in the X11 session (BINT-57; the
+#            Wayland session's case runs in the wexcomp step, which builds the compositor)
 #   x11fx    the X11 composer's pixels against the pinned reference /root/x11fx-golden, made by hand from a shipped
 #            batch's picture (WEX_X11FX_BLESS=1 replaces it with this run's picture after a deliberate change)
 #   wexcomp  wexcomp's own tests at the commit REV pins, then the placement cases (full screen, maximize, full screen from the start) on its compositor
@@ -184,6 +185,22 @@ fi
 if want static; then
     echo static > "$H/step"
     echo "== static tests $(date +%T)"
+    # a changed protocol needs a new number: two branches that each raised it merge without a conflict, and an old server would
+    # then run with new clients, or a user's server with another session 0, unnoticed (batches 1262 to 1264, 2026-12-22)
+    if [ $KNOWN = 1 ]; then
+        wold=$("${SGIT[@]}" rev-parse "$BASE:wine") wnew=$("${SGIT[@]}" rev-parse "$REV:wine")
+        proto()   # the file that holds the protocol, the header and the name of its number
+        {
+            local old new
+            "${G[@]}" --git-dir="$SHARED/modules/wine" diff --quiet "$wold" "$wnew" -- "$1" && return
+            old=$("${G[@]}" --git-dir="$SHARED/modules/wine" show "$wold:$2" 2>/dev/null | sed -n "s/^#define $3 *\([0-9]*\).*/\1/p")
+            new=$("${G[@]}" --git-dir="$SHARED/modules/wine" show "$wnew:$2" 2>/dev/null | sed -n "s/^#define $3 *\([0-9]*\).*/\1/p")
+            echo "$1 changed: $3 $old, now $new"
+            [ "${new:-0}" -gt "${old:-0}" ] || fail "$1 changed and $3 did not rise ($old, $new)"
+        }
+        proto server/protocol.def include/wine/server_protocol.h SERVER_PROTOCOL_VERSION
+        proto include/wine/wex_session0.h include/wine/wex_session0.h WEX_SESSION0_VERSION
+    fi
     # As root: what the batch has always run. As wextest: tests that pass without rights (tried 2026-12-18). Not here:
     # test_component_machine_links, test_component_recovery, test_sysrun_conf, test_component_review and
     # test_component_runtime_artifacts need root and have not been checked for what they change on the machine;
@@ -191,7 +208,9 @@ if want static; then
     # test_oobe_review_layout fails on master (its probe string is gone from oobe.c); the test_g4_*, test_graphics_*,
     # test_gate_e_* and test_webview2_* files belong to the graphics lab.
     STATIC_ROOT="test_safemode test_font_tables test_runtime_repairs test_component_uwp_frameworks test_oobe_bridge test_oobe_review test_harness_watchdog test_harness_wait_capture"
-    STATIC_USER="test_assembly_registration test_component_machine_wine test_component_powershell test_component_terms test_component_uwp_xaml test_oobe_capture_audit test_timesync1 test_wexcommon test_wexrootsvc test_kbcheck test_conflict_markers"
+    STATIC_USER="test_assembly_registration test_component_machine_wine test_component_powershell test_component_terms test_component_uwp_xaml test_oobe_capture_audit test_timesync1 test_wexcommon test_wexrootsvc test_kbcheck test_conflict_markers test_package_versions test_secureboot"
+    # shell tests, as root (bash FILE): setup's permission pass and rollback, with accounts and folders of its own in /tmp
+    STATIC_SH="test_b3_machine_root"
     # from a copy with git's file modes (the D: worktree shows every file executable), where wextest can read it. The
     # whole tree at REV (about 50 MB, no submodules): the tests read installer/, assets/, src/ and tools/ next to
     # scripts/ (batch 1245 copied scripts/ alone and four of them failed).
@@ -212,6 +231,11 @@ if want static; then
     }
     for t in $STATIC_ROOT; do static "" "$t"; done
     for t in $STATIC_USER; do static wextest "$t"; done
+    for t in $STATIC_SH; do
+        rc=0; out=$(cd "$ST/scripts" && timeout 600 bash "$t.sh" 2>&1) || rc=$?
+        echo "$t: $(grep -c '=PASS$' <<<"$out") passed, status $rc"
+        [ $rc = 0 ] || { grep '^FAIL' <<<"$out" | head -4; echo "$out" > "$H/static-$t.log"; keep "$H/static-$t.log"; fail "static $t (status $rc)"; }
+    done
     rm -rf "$ST"
 fi
 
@@ -232,7 +256,10 @@ modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: 
     wd=-all; [ "$dt" != rpcrt4:server ] || wd=err+all,warn+rpc,warn+ncacn_np,+pid,+tid,+timestamp
     ru=; if [[ " $flags" == *" user "* ]]; then chown wextest: "$dir"; ru="runuser -u wextest -- env HOME=$dir"; fi
     ( cd "$dir" && $ru env -u WAYLAND_DISPLAY -u XDG_RUNTIME_DIR $iv WINEPREFIX=$dir/pfx WINEDEBUG=$wd \
-        timeout 900 xvfb-run -a -s '-screen 0 1280x800x24' "$B/wine" "$e" "$t" > win.log 2>&1 ); rc=$?
+        timeout 900 xvfb-run -a -s '-screen 0 1280x800x24' "$B/wine" "$e" "$t" > win.log 2> debug.log ); rc=$?
+    # apart while it runs, or a line of the debug channels can land inside the summary (rpcrt4:server in batch 1265: passed,
+    # and read as "ended without a summary")
+    { echo "---- standard error"; cat "$dir/debug.log"; } >> "$dir/win.log"
     n=$(grep -a 'tests executed' "$dir/win.log" | tail -1 | sed -n 's/.*, \([0-9]*\) failures\{0,1\}).*/\1/p')
     echo "${n:--1} $rc" > "$H/mod/$d-$t-$a$sfx.res"
     find "$dir" -mindepth 1 -maxdepth 1 ! -name win.log -exec rm -rf {} +
@@ -371,6 +398,46 @@ if want bint; then
     REGRESS=1 bash "$R/scripts/wexbuild-root/wayland-frame-rounding.sh" "$D/wine" > "$H/bint-regress.log" 2>&1
     tail -1 "$H/bint-regress.log"
     tail -1 "$H/bint-regress.log" | grep -q '^PASS' || { keep "$H/bint-regress.log"; fail "BINT-7: the old mapping is not caught"; }
+    echo "== BINT-57 shell-kill, X11 $(date +%T)"
+    SKPFX=/root/$TAG-x11sk-pfx; [ ! -d "$SKPFX" ] || WINEPREFIX=$SKPFX "$B/server/wineserver" -k 2>/dev/null; rm -rf "${SKPFX:?}"
+    W=$B OUT="$H/x11sk" WINEPREFIX=$SKPFX timeout 900 bash "$R/scripts/wexbuild-root/x11-shell-kill.sh" > "$H/x11-shell-kill.log" 2>&1; rc=$?
+    grep -a '^NOTE ' "$H/x11-shell-kill.log"
+    tail -2 "$H/x11-shell-kill.log"
+    # the last line says so, or it did not run
+    [ $rc = 0 ] && tail -1 "$H/x11-shell-kill.log" | grep -qx 'PASS x11 shell-kill' ||
+        { keep "$H/x11-shell-kill.log" "$H/x11sk"; fail "BINT-57 shell-kill, X11 (status $rc)"; }
+    echo "== BINT-37 full-screen taskbar after a mode change, X11 $(date +%T)"
+    TBPFX=/root/$TAG-x11tb-pfx; [ ! -d "$TBPFX" ] || WINEPREFIX=$TBPFX "$B/server/wineserver" -k 2>/dev/null; rm -rf "${TBPFX:?}"
+    W=$B OUT="$H/x11tb" WINEPREFIX=$TBPFX ROW=mode ROUNDS=5 timeout 900 bash "$R/scripts/wexbuild-root/x11-fullscreen-taskbar.sh" > "$H/x11-taskbar-mode.log" 2>&1; rc=$?
+    grep -a '^NOTE ' "$H/x11-taskbar-mode.log"
+    tail -1 "$H/x11-taskbar-mode.log"
+    # all five rounds: a VOID round leaves fewer
+    [ $rc = 0 ] && tail -1 "$H/x11-taskbar-mode.log" | grep -qxF 'PASS x11 full-screen taskbar mode (5 of 5)' ||
+        { keep "$H/x11-taskbar-mode.log" "$H/x11tb"; fail "BINT-37 full-screen taskbar mode, X11 (status $rc)"; }
+    # programs outlive the shell, also when its desktop window is gone (BINT-63); Alt+Tab has every program's icon
+    x11case()   # name, script, last line, [env...]
+    {
+        local n=$1 s=$2 last=$3 pfx=/root/$TAG-x11$1-pfx rc; shift 3
+        echo "== $s ($n) $(date +%T)"
+        [ ! -d "$pfx" ] || WINEPREFIX=$pfx "$B/server/wineserver" -k 2>/dev/null; rm -rf "${pfx:?}"
+        env W="$B" OUT="$H/x11$n" WINEPREFIX="$pfx" "$@" timeout 2400 bash "$R/scripts/wexbuild-root/$s" > "$H/x11-$n.log" 2>&1; rc=$?
+        tail -1 "$H/x11-$n.log"
+        [ $rc = 0 ] && tail -1 "$H/x11-$n.log" | grep -qxF "$last" || { keep "$H/x11-$n.log" "$H/x11$n"; fail "$s $n (status $rc)"; }
+    }
+    x11case gone x11-shell-gone.sh "PASS x11 shell-gone"
+    x11case gonesame x11-shell-gone.sh "PASS x11 shell-gone" WAYS=0 SAME_ID=1 COMPOSITION=1
+    x11case icons x11-alttab-icons.sh "PASS x11 alttab-icons"
+    # with elevation enforced, as installed: without it no test saw that every maximized window ended under the taskbar (BINT-74)
+    x11case workarea x11-work-area.sh "PASS x11 work area"
+    x11case workareaelev x11-work-area.sh "PASS x11 work area" ELEVATION=1
+    # batch 1265: Aero's menu bar, live thumbnails, a borderless full-screen window seen whole (BINT-70, 71, 69, 73)
+    x11case menuglass x11-menu-glass.sh "PASS x11 menu-glass"
+    x11case thumbs x11-thumbnails.sh "PASS x11 thumbnails"
+    x11case shape x11-fullscreen-shape.sh "PASS x11 fullscreen shape"
+    # a slow setup step's evidence is kept from a run that passed as well
+    for f in "$H"/x11*/slow-*.txt; do
+        [ -e "$f" ] && mkdir -p "$K" && cp "$f" "$K/$(basename "${f%/*}")-${f##*/}"
+    done
 fi
 
 # ---- x11fx ------------------------------------------------------------------------------------------------------------
@@ -463,11 +530,18 @@ if want wexcomp; then
                     fail "placement cases: batch $d.dll (${a%%:*}) missing"
                 fi
             done; done
+            # a batch that changes wine.inf makes the first start update the prefix (20 s), which is longer than a case waits
+            # for the shell: the first case of batch 1262 failed for that and passed the second time
+            ( cd "$B" && WINEPREFIX="$PCPFX" WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" \
+                timeout 300 env -u WAYLAND_DISPLAY -u DISPLAY ./wine wineboot -u ) > "$XO/pc-update.log" 2>&1 ||
+                { keep "$XO/pc-update.log"; fail "placement cases: the prefix was not updated (status $?)"; }
+            WINEPREFIX="$PCPFX" timeout 60 "$B/server/wineserver" -w 2>/dev/null
             PC="$D/scripts/wexbuild-root/wayland-placement-cases.sh"
             # NAMES is the window kinds a case runs: foot is the native client, whichever program NATIVE says stands for it
             pcase() {   # name, env...
                 local name=$1; shift
                 env COMP="$XC/build/labwc" W="$B" WINEPREFIX="$PCPFX" NAMES="foot" OUT="$XO/pc-$name" WINEDEBUG=-all "$@" timeout 900 bash "$PC" > "$XO/pc-$name.log" 2>&1; rc=$?
+                grep -a -E '^(NOTE |shell-kill: )' "$XO/pc-$name.log"
                 tail -1 "$XO/pc-$name.log"
                 grep -a -q '^FAIL' "$XO/pc-$name.log" && rc=1
                 # positive evidence: a case that did not run (a renamed CASE, an unknown NATIVE, an early exit 0) is a failure
@@ -479,6 +553,19 @@ if want wexcomp; then
                 pcase max-$n NATIVE=$n CASE=max
             done
             pcase fullscreen-early NATIVE=resnap RESNAP_SNAP=7 CASE=fullscreen-early
+            pcase shell-kill CASE=shell-kill
+            # BINT-37: the full-screen window follows a mode change (one output), or moves to the other monitor and back (two)
+            pcase fs-monitor-mode CASE=fs-monitor OUTPUTS=1
+            pcase fs-monitor-move CASE=fs-monitor OUTPUTS=2
+            # the desktop on the first monitor and a full-screen window on its own, wherever the pointer is
+            pcase fs-output CASE=fs-output
+            # the thumbnails and the first Alt+Tab in the Wayland session; the script makes a prefix of its own and wants a new OUT
+            THPFX=${L:?}/$TAG-thpfx; rm -rf "$THPFX" "$XO/thumbs"
+            COMP="$XC/build/labwc" W="$B" WINEPREFIX="$THPFX" OUT="$XO/thumbs" timeout 1200 \
+                bash "$D/scripts/wexbuild-root/wayland-thumbnails.sh" > "$XO/thumbs.log" 2>&1; rc=$?
+            tail -1 "$XO/thumbs.log"
+            [ $rc = 0 ] && tail -1 "$XO/thumbs.log" | grep -qx "PASS wayland thumbnails" ||
+                { keep "$XO/thumbs.log" "$XO/thumbs"; fail "wayland-thumbnails.sh (status $rc)"; }
             # the cases' wineserver may still hold the prefix (1.8 GB a copy); vm-prune removes any copy left behind
             # -w: the server writes the registry into the prefix as it ends, which would race the rm
             WINEPREFIX="$PCPFX" "$B/server/wineserver" -k 2>/dev/null

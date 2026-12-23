@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+"""Tests for commit-derived wineexplorer and wineexplorer-session package versions."""
+
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(os.path.dirname(os.path.realpath(__file__))).parent
+PACKAGE_WINE = ROOT / "installer" / "package-wine.sh"
+BUILD_ISO = ROOT / "installer" / "build-iso.sh"
+BUILD_TEST_ISO = ROOT / "installer" / "tests" / "build-test-iso.sh"
+
+
+def find_bash():
+    if os.name == "nt":
+        for candidate in (
+            r"C:\Program Files\Git\bin\bash.exe",
+            r"C:\Program Files\Git\usr\bin\bash.exe",
+        ):
+            if os.path.isfile(candidate):
+                return candidate
+    bash = shutil.which("bash")
+    if bash:
+        return bash
+    raise unittest.SkipTest("bash not found")
+
+
+BASH = None
+
+
+def setUpModule():
+    global BASH
+    BASH = find_bash()
+
+
+def run_print_versions(script, env=None, cwd=None):
+    full_env = os.environ.copy()
+    if env is not None:
+        full_env.update(env)
+    return subprocess.run(
+        [BASH, str(script), "--print-versions"],
+        capture_output=True, text=True, env=full_env, cwd=cwd, check=False,
+    )
+
+
+def parse_versions(stdout):
+    parsed = {}
+    for line in stdout.strip().splitlines():
+        key, value = line.split("=", 1)
+        parsed[key] = value
+    return parsed
+
+
+def copy_package_script(dest_root):
+    installer_dir = Path(dest_root) / "installer"
+    installer_dir.mkdir(parents=True, exist_ok=True)
+    target = installer_dir / "package-wine.sh"
+    shutil.copy2(PACKAGE_WINE, target)
+    os.chmod(target, 0o755)
+    return target
+
+
+def git_run(repo, *args, env=None):
+    full_env = os.environ.copy()
+    full_env.update({
+        "GIT_AUTHOR_NAME": "Test User",
+        "GIT_AUTHOR_EMAIL": "test@example.invalid",
+        "GIT_COMMITTER_NAME": "Test User",
+        "GIT_COMMITTER_EMAIL": "test@example.invalid",
+        "GIT_AUTHOR_DATE": "2026-12-22T02:12:00-06:00",
+        "GIT_COMMITTER_DATE": "2026-12-22T02:12:00-06:00",
+    })
+    if env:
+        full_env.update(env)
+    result = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True, text=True, env=full_env, check=False,
+    )
+    if result.returncode != 0:
+        raise AssertionError(f"git {' '.join(args)} failed: {result.stderr}")
+    return result.stdout.strip()
+
+
+class TestPackageVersions(unittest.TestCase):
+    def test_env_override_and_reproducibility(self):
+        suffix = "wex20261222081200.2478c3d1ced0"
+        with tempfile.TemporaryDirectory() as tmp:
+            script = copy_package_script(tmp)
+            first = run_print_versions(script, env={"WEX_PACKAGE_VERSION_SUFFIX": suffix})
+            second = run_print_versions(script, env={"WEX_PACKAGE_VERSION_SUFFIX": suffix})
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(first.stdout, second.stdout)
+        self.assertEqual(first.stderr, "")
+        self.assertEqual(parse_versions(first.stdout), {
+            "wineexplorer": f"11.19+{suffix}-1",
+            "wineexplorer-session": f"1.0+{suffix}-1",
+        })
+
+    def test_invalid_env_override_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = copy_package_script(tmp)
+            for bad in ("bad/suffix", "-1", "wex bad", "wex:1", "wex_1"):
+                with self.subTest(bad=bad):
+                    result = run_print_versions(script, env={"WEX_PACKAGE_VERSION_SUFFIX": bad})
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Invalid WEX_PACKAGE_VERSION_SUFFIX", result.stderr)
+
+    def test_git_checkout_clean_dirty_and_env_precedence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            script = copy_package_script(repo)
+            tracked = repo / "tracked.txt"
+            tracked.write_text("one\n", encoding="utf-8")
+            git_run(repo, "init", "-q")
+            git_run(repo, "add", "installer/package-wine.sh", "tracked.txt")
+            git_run(repo, "commit", "-q", "-m", "initial")
+            commit = git_run(repo, "rev-parse", "HEAD")
+            # 2026-12-22T02:12:00-06:00 == 2026-12-22T08:12:00Z
+            expected_suffix = f"wex20261222081200.{commit[:12]}"
+
+            clean_env = {"WEX_PACKAGE_VERSION_SUFFIX": ""}
+            first = run_print_versions(script, env=clean_env)
+            second = run_print_versions(script, env=clean_env)
+            self.assertEqual(first.returncode, 0, first.stderr)
+            self.assertEqual(first.stdout, second.stdout)
+            self.assertEqual(first.stderr, "")
+            self.assertEqual(parse_versions(first.stdout), {
+                "wineexplorer": f"11.19+{expected_suffix}-1",
+                "wineexplorer-session": f"1.0+{expected_suffix}-1",
+            })
+
+            # Untracked files do not mark the checkout dirty.
+            (repo / "untracked.txt").write_text("ignored\n", encoding="utf-8")
+            untracked = run_print_versions(script, env=clean_env)
+            self.assertEqual(untracked.returncode, 0, untracked.stderr)
+            self.assertEqual(parse_versions(untracked.stdout), {
+                "wineexplorer": f"11.19+{expected_suffix}-1",
+                "wineexplorer-session": f"1.0+{expected_suffix}-1",
+            })
+
+            # Unstaged tracked change adds .dirty.
+            tracked.write_text("two\n", encoding="utf-8")
+            dirty = run_print_versions(script, env=clean_env)
+            self.assertEqual(dirty.returncode, 0, dirty.stderr)
+            self.assertEqual(parse_versions(dirty.stdout), {
+                "wineexplorer": f"11.19+{expected_suffix}.dirty-1",
+                "wineexplorer-session": f"1.0+{expected_suffix}.dirty-1",
+            })
+
+            # Staged tracked change also adds .dirty.
+            git_run(repo, "add", "tracked.txt")
+            staged = run_print_versions(script, env=clean_env)
+            self.assertEqual(staged.returncode, 0, staged.stderr)
+            self.assertEqual(parse_versions(staged.stdout), {
+                "wineexplorer": f"11.19+{expected_suffix}.dirty-1",
+                "wineexplorer-session": f"1.0+{expected_suffix}.dirty-1",
+            })
+
+            # Explicit variable overrides even a dirty checkout.
+            override = run_print_versions(script, env={"WEX_PACKAGE_VERSION_SUFFIX": "wex20261223000000.abcdef012345"})
+            self.assertEqual(override.returncode, 0, override.stderr)
+            self.assertEqual(parse_versions(override.stdout), {
+                "wineexplorer": "11.19+wex20261223000000.abcdef012345-1",
+                "wineexplorer-session": "1.0+wex20261223000000.abcdef012345-1",
+            })
+
+    def test_git_worktree_dot_git_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            main = Path(tmp) / "main"
+            wt = Path(tmp) / "wt"
+            main.mkdir()
+            copy_package_script(main)
+            git_run(main, "init", "-q")
+            git_run(main, "add", "installer/package-wine.sh")
+            git_run(main, "commit", "-q", "-m", "initial")
+            commit = git_run(main, "rev-parse", "HEAD")
+            git_run(main, "worktree", "add", "-q", "--detach", str(wt), commit)
+            self.assertTrue((wt / ".git").is_file())
+            result = run_print_versions(wt / "installer" / "package-wine.sh", env={"WEX_PACKAGE_VERSION_SUFFIX": ""})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(parse_versions(result.stdout), {
+                "wineexplorer": f"11.19+wex20261222081200.{commit[:12]}-1",
+                "wineexplorer-session": f"1.0+wex20261222081200.{commit[:12]}-1",
+            })
+
+    def test_no_git_checkout_falls_back_with_warning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # Plain directory outside any git repo.
+            plain = Path(tmp) / "plain"
+            script = copy_package_script(plain)
+            result = run_print_versions(script, env={"WEX_PACKAGE_VERSION_SUFFIX": ""})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("WARNING:", result.stderr)
+            self.assertEqual(parse_versions(result.stdout), {
+                "wineexplorer": "11.19-wineexplorer1",
+                "wineexplorer-session": "1.0-1",
+            })
+
+            # Directory nested inside an enclosing git repo without its own .git.
+            outer = Path(tmp) / "outer"
+            outer.mkdir()
+            git_run(outer, "init", "-q")
+            (outer / "dummy.txt").write_text("x\n", encoding="utf-8")
+            git_run(outer, "add", "dummy.txt")
+            git_run(outer, "commit", "-q", "-m", "outer")
+            nested_script = copy_package_script(outer / "export")
+            nested = run_print_versions(nested_script, env={"WEX_PACKAGE_VERSION_SUFFIX": ""})
+            self.assertEqual(nested.returncode, 0, nested.stderr)
+            self.assertIn("WARNING:", nested.stderr)
+            self.assertEqual(parse_versions(nested.stdout), {
+                "wineexplorer": "11.19-wineexplorer1",
+                "wineexplorer-session": "1.0-1",
+            })
+
+    def test_missing_git_binary_falls_back_with_warning(self):
+        dirname_bin = shutil.which("dirname")
+        if os.name == "nt":
+            # Git Bash prepends /usr/bin on Windows, which holds git alongside dirname.
+            git_dir = Path(BASH).parent.parent / "usr" / "bin"
+            if (git_dir / "dirname.exe").is_file():
+                dirname_bin = str(git_dir / "dirname.exe")
+        if not dirname_bin:
+            self.skipTest("dirname not found; cannot build minimal PATH without git")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            script = copy_package_script(repo)
+            git_run(repo, "init", "-q")
+            git_run(repo, "add", "installer/package-wine.sh")
+            git_run(repo, "commit", "-q", "-m", "initial")
+
+            fake_bin = Path(tmp) / "bin"
+            fake_bin.mkdir()
+            link_path = fake_bin / Path(dirname_bin).name
+            try:
+                os.symlink(dirname_bin, link_path)
+            except OSError:
+                shutil.copy2(dirname_bin, link_path)
+            if os.name == "nt":
+                # On Windows Git Bash, copy nothing else and disable git via a failing shim?
+                # No: if git is in /usr/bin and Git Bash finds it anyway, skip this subtest.
+                check_git = subprocess.run(
+                    [BASH, "-c", "command -v git"],
+                    capture_output=True, text=True,
+                    env={"PATH": str(fake_bin)}, check=False,
+                )
+                if check_git.returncode == 0:
+                    self.skipTest("Git Bash still exposes git on PATH; run on Linux to test missing git")
+
+            result = subprocess.run(
+                [BASH, str(script), "--print-versions"],
+                capture_output=True, text=True,
+                env={"PATH": str(fake_bin), "WEX_PACKAGE_VERSION_SUFFIX": ""},
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("WARNING:", result.stderr)
+            self.assertEqual(parse_versions(result.stdout), {
+                "wineexplorer": "11.19-wineexplorer1",
+                "wineexplorer-session": "1.0-1",
+            })
+
+    def test_scripts_syntax_and_wiring(self):
+        for path in (PACKAGE_WINE, BUILD_ISO, BUILD_TEST_ISO):
+            with self.subTest(script=path.name):
+                res = subprocess.run([BASH, "-n", str(path)], capture_output=True, text=True, check=False)
+                self.assertEqual(res.returncode, 0, res.stderr)
+
+        pkg = PACKAGE_WINE.read_text(encoding="utf-8")
+        iso = BUILD_ISO.read_text(encoding="utf-8")
+        test_iso = BUILD_TEST_ISO.read_text(encoding="utf-8")
+
+        self.assertIn("Version: $WINE_VERSION", pkg)
+        self.assertIn("Version: $SESSION_VERSION", pkg)
+        self.assertIn("wineexplorer_${WINE_VERSION}_amd64.deb", pkg)
+        self.assertIn("wineexplorer-session_${SESSION_VERSION}_all.deb", pkg)
+        self.assertIn("Replaces: wineexplorer (<< 11.19-wineexplorer2)", pkg)
+        self.assertIsNone(re.search(r"^Version:\s*(11\.19-wineexplorer1|1\.0-1)\s*$", pkg, re.M))
+        self.assertNotIn('wineexplorer_11.19-wineexplorer1_amd64.deb', pkg)
+        self.assertNotIn('wineexplorer-session_1.0-1_all.deb', pkg)
+        self.assertIn('WEX_PACKAGE_VERSION_SUFFIX="${WEX_PACKAGE_VERSION_SUFFIX:-}"', iso)
+        self.assertIn('WEX_PACKAGE_VERSION_SUFFIX="wex${WEX_COMMIT_TIME}.${WEX_REV:0:12}"', test_iso)
+        self.assertIn('WEX_PACKAGE_VERSION_SUFFIX="$WEX_PACKAGE_VERSION_SUFFIX"', test_iso)
+        self.assertIn('rev-parse "$REV^{commit}"', test_iso)
+
+    def test_dpkg_compare_versions(self):
+        dpkg = shutil.which("dpkg")
+        if not dpkg:
+            self.skipTest("dpkg not installed; skipping dpkg --compare-versions checks")
+        checks = [
+            ("11.19-wineexplorer1", "lt", "11.19+wex20261222081200.2478c3d1ced0-1"),
+            ("11.19-wineexplorer2", "lt", "11.19+wex20261222081200.2478c3d1ced0-1"),
+            ("11.19-wineexplorer1", "lt", "11.19-wineexplorer2"),
+            ("1.0-1", "lt", "1.0+wex20261222081200.2478c3d1ced0-1"),
+            ("11.19+wex20261222081200.2478c3d1ced0-1", "lt", "11.19+wex20261222081200.2478c3d1ced0.dirty-1"),
+            ("11.19+wex20261222081200.2478c3d1ced0.dirty-1", "lt", "11.19+wex20261222081201.000000000000-1"),
+            ("1.0+wex20261222081200.2478c3d1ced0-1", "lt", "1.0+wex20261222081201.000000000000-1"),
+        ]
+        for left, op, right in checks:
+            with self.subTest(left=left, op=op, right=right):
+                res = subprocess.run([dpkg, "--compare-versions", left, op, right], check=False)
+                self.assertEqual(res.returncode, 0, f"expected {left} {op} {right}")
+
+
+if __name__ == "__main__":
+    unittest.main()

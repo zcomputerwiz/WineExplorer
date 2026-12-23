@@ -356,23 +356,23 @@ COMPONENTS_METADATA = {
         'disabled': False,
         'disabled_reason': '',
         # Apache-2.0 (XamlShim, Uno) followed by every bundled third-party licence (.NET, SkiaSharp, HarfBuzz, ICU)
-        'terms_url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.29/TERMS.txt',
-        'terms_sha256': '8e4739262dca87175515a7e25a4c65163bc52342c97ea2432cd6ff6a4a9be620',
-        'terms_text_sha256': '8e4739262dca87175515a7e25a4c65163bc52342c97ea2432cd6ff6a4a9be620',
-        'release': '0.3.29',
+        'terms_url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.32/TERMS.txt',
+        'terms_sha256': 'd7f300d6b86b11bc7d3197145365e0fbc6342e1cc838baacf4c534f69e9357ad',
+        'terms_text_sha256': 'd7f300d6b86b11bc7d3197145365e0fbc6342e1cc838baacf4c534f69e9357ad',
+        'release': '0.3.32',
         'execution_policy': 'uwp-xaml-extract-register-v1',
         # x64 for 64-bit applications, x86 (its own directory and the 32-bit registry view) for 32-bit ones
         'payloads': [
-            {'name': 'xamlshim-0.3.29-win-x64.zip', 'architecture': 'x64', 'size': 60168371,
-             'sha256': '33f4e1628634c68e1545b7f3f33df68301404bb47709a43666902c6baad45d6c',
-             'url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.29/xamlshim-0.3.29-win-x64.zip'},
-            {'name': 'xamlshim-0.3.29-win-x86.zip', 'architecture': 'x86', 'size': 56377395,
-             'sha256': '319caa22f075fb617e2c9b928786b82f6bf050a6d9f75b6ea6c4ebf8e1a1ec08',
-             'url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.29/xamlshim-0.3.29-win-x86.zip'},
+            {'name': 'xamlshim-0.3.32-win-x64.zip', 'architecture': 'x64', 'size': 60187380,
+             'sha256': 'a2d42ec25c46c42c5d31af126a3fff57102edc195eb112050b2e437baa330ec4',
+             'url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.32/xamlshim-0.3.32-win-x64.zip'},
+            {'name': 'xamlshim-0.3.32-win-x86.zip', 'architecture': 'x86', 'size': 56396343,
+             'sha256': 'dcf41e3a8bb99c32fa9bd262e6ffd69111d826d9f4fa76da41715548ab78fcc0',
+             'url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.32/xamlshim-0.3.32-win-x86.zip'},
         ],
         'recipe_files': [
-            ('xamlshim-0.3.29-win-x64.zip', '33f4e1628634c68e1545b7f3f33df68301404bb47709a43666902c6baad45d6c'),
-            ('xamlshim-0.3.29-win-x86.zip', '319caa22f075fb617e2c9b928786b82f6bf050a6d9f75b6ea6c4ebf8e1a1ec08'),
+            ('xamlshim-0.3.32-win-x64.zip', 'a2d42ec25c46c42c5d31af126a3fff57102edc195eb112050b2e437baa330ec4'),
+            ('xamlshim-0.3.32-win-x86.zip', 'dcf41e3a8bb99c32fa9bd262e6ffd69111d826d9f4fa76da41715548ab78fcc0'),
         ],
     },
     # Microsoft's framework packages that UWP applications declare as dependencies (the Windows Calculator 11.2607
@@ -3157,9 +3157,23 @@ STAGE_AREA_NAME = '.uwp-stage'
 MAX_MACHINE_FILE_BYTES = 1024 * 1024
 
 
+def machine_tree_owner():
+    """The account that owns what is below the machine root's drive_c (sysrun.conf's admins_user,
+    docs/ELEVATED_FILE_OWNERSHIP.md), looked up in /etc/passwd itself as the servers do; None when there is none."""
+    name = sysrun_value('admins_user')
+    if not name or os.getuid() != 0:
+        return None
+    for line in Path('/etc/passwd').read_text(encoding='utf-8', errors='surrogateescape').splitlines():
+        fields = line.split(':')
+        if len(fields) > 2 and fields[0] == name and fields[2].isdigit():
+            return int(fields[2]) or None
+    return None
+
+
 def machine_open_dir(parent_fd, name, admin_gid, create=False):
     """A directory of the machine root as a descriptor, opened from its parent without following a link and checked: root
-    owns it, others cannot write it, and group write is the machine group's alone. CREATE makes it (2775, machine group)."""
+    or the account of the tree owns it, others cannot write it (or it is sticky: they add to it, and cannot replace what
+    is there), and group write is the machine group's alone. CREATE makes it (2775, machine group)."""
     try:
         fd = os.open(name, DIR_OPEN_FLAGS, dir_fd=parent_fd)
     except FileNotFoundError:
@@ -3178,7 +3192,9 @@ def machine_open_dir(parent_fd, name, admin_gid, create=False):
     try:
         info = os.fstat(fd)
         group_ok = not info.st_mode & 0o020 or info.st_gid == admin_gid
-        if info.st_uid != UWP_XAML_OWNER or info.st_mode & 0o002 or not group_ok:
+        others = info.st_mode & 0o002 and not info.st_mode & stat.S_ISVTX
+        owner_ok = info.st_uid == UWP_XAML_OWNER or info.st_uid == machine_tree_owner()
+        if not owner_ok or others or not group_ok:
             raise ValueError(f'Untrusted directory: {name}')
     except BaseException:
         os.close(fd)

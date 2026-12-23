@@ -4,9 +4,11 @@
 # the ISO with the packages. textsetup runs it in the live system as root once the files are copied to TARGET and the
 # live packages are purged from it, with the live system's /dev, /dev/pts, /proc, /sys and /run bound into TARGET.
 #
-#   install-vintner.sh TARGET DISK ROOT_PART BOOT_STORAGE_PART ESP_PART BIOS_BOOT_PART
+#   install-vintner.sh TARGET DISK ROOT_PART BOOT_STORAGE_PART ESP_PART BIOS_BOOT_PART [MOK_PASSWORD_FILE]
 #
 # ESP_PART or BIOS_BOOT_PART may be empty; the disk is made to start on each firmware it has a partition for.
+# When MOK_PASSWORD_FILE (on /run or inside TARGET) and ESP_PART are both given, vintner install is invoked with
+# --secure-boot B --mok-password-file <path in chroot>; the file's content is never read or logged here.
 # The packages are read from /setup/vintner (WEX_VINTNER_DEBS). Everything goes to TARGET/var/log/vintner-install.log.
 # Exit status 0 only when the disk now starts through Vintner Boot and the stock loader is gone.
 set -eu
@@ -17,6 +19,7 @@ ROOT_PART=$3
 BS_PART=$4
 ESP_PART=${5:-}
 BIOS_PART=${6:-}
+MOK_PW_FILE=${7:-}
 DEBS=${WEX_VINTNER_DEBS:-/setup/vintner}
 WORK=/var/tmp/wex-vintner
 BS_DIR=/mnt/wex-bootstorage
@@ -120,7 +123,37 @@ fi
 
 # 6. vintner install: stage, publish generation 1, take booting over, remove the stock loader, verify.
 #    The recovery images' menu titles are "WineExplorer Recovery Console" and the same with " (backup)" (decision
-#    D6).
+#    D6). With a MOK password file and an ESP, enroll the tier-B Secure Boot key.
+if [ -n "$MOK_PW_FILE" ] && [ -n "$ESP_PART" ]; then
+    if [ ! -f "$MOK_PW_FILE" ] || [ ! -r "$MOK_PW_FILE" ] || [ ! -s "$MOK_PW_FILE" ]; then
+        echo "MOK password file is missing, unreadable, or empty: $MOK_PW_FILE"
+        exit 1
+    fi
+    TARGET_ABS=${TARGET%/}
+    case "$MOK_PW_FILE" in
+        "$TARGET_ABS"/*)
+            MOK_PW_CHROOT=${MOK_PW_FILE#"$TARGET_ABS"}
+            ;;
+        /run/*)
+            if [ ! -f "$TARGET_ABS$MOK_PW_FILE" ]; then
+                echo "MOK password file is not visible in $TARGET: $MOK_PW_FILE"
+                exit 1
+            fi
+            MOK_PW_CHROOT=$MOK_PW_FILE
+            ;;
+        *)
+            echo "MOK password file must be on /run or inside $TARGET: $MOK_PW_FILE"
+            exit 1
+            ;;
+    esac
+    for sbtool in sbsign sbverify; do
+        if ! in_target /bin/sh -c 'command -v "$1" >/dev/null 2>&1' _ "$sbtool"; then
+            echo "$sbtool is missing in target (package sbsigntool is required for Secure Boot)"
+            exit 1
+        fi
+    done
+    set -- "$@" --secure-boot B --mok-password-file "$MOK_PW_CHROOT"
+fi
 set -- "$@" --recovery-title "WineExplorer Recovery Console"
 echo "--- vintner install --disk $DISK --firmware $firmware $*"
 in_target vintner install --disk "$DISK" --firmware "$firmware" --target / --esp /boot/efi --boot-storage "$BS_DIR" \

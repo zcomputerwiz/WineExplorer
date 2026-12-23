@@ -6,7 +6,7 @@ Each VM lives in a state directory (default /tmp/vmtest/<name>) holding its disk
 screenshots, so every command is a separate invocation:
 Set VMTEST_DIR to a persistent directory if /tmp is a RAM filesystem.
 
-  vmtest.py start NAME [--iso PATH] [--disk-gb 20] [--mem 4096] [--efi]   boot (CD first when --iso is given)
+  vmtest.py start NAME [--iso PATH] [--disk-gb 20] [--mem 4096] [--efi | --efi-secure]   boot (CD first when --iso is given)
   vmtest.py stop NAME                                                     power off
   vmtest.py reset NAME                                                    press the Reset button (QMP system_reset)
   vmtest.py shutdown NAME [--timeout 120]                                 ACPI shutdown and wait for exit
@@ -82,15 +82,21 @@ def qmp(name, cmd, **args):
 # Without the split firmware files, the combined image as before (no variables kept).
 OVMF_CODE = "/usr/share/OVMF/OVMF_CODE_4M.fd"
 OVMF_VARS = "/usr/share/OVMF/OVMF_VARS_4M.fd"
+OVMF_CODE_MS = "/usr/share/OVMF/OVMF_CODE_4M.ms.fd"
+OVMF_VARS_MS = "/usr/share/OVMF/OVMF_VARS_4M.ms.fd"
 
-def efi_firmware(d):
-    if not (os.path.exists(OVMF_CODE) and os.path.exists(OVMF_VARS)):
+def efi_firmware(d, secure=False):
+    code = OVMF_CODE_MS if secure else OVMF_CODE
+    vars_tpl = OVMF_VARS_MS if secure else OVMF_VARS
+    if not (os.path.exists(code) and os.path.exists(vars_tpl)):
+        if secure:
+            sys.exit(f"missing Secure Boot OVMF firmware: {code} and {vars_tpl}")
         return ["-bios", "/usr/share/ovmf/OVMF.fd"]
     store = os.path.join(d, "efivars.fd")
     if not os.path.exists(store):
-        with open(OVMF_VARS, "rb") as src, open(store, "wb") as dst:
+        with open(vars_tpl, "rb") as src, open(store, "wb") as dst:
             dst.write(src.read())
-    return ["-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={OVMF_CODE}",
+    return ["-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={code}",
             "-drive", f"if=pflash,format=raw,unit=1,file={store}"]
 
 # systemd-boot's LoaderConfigTimeoutOneShot (vendor GUID of the Boot Loader Interface): the menu shows at the next start
@@ -149,7 +155,8 @@ def start(a):
             usb_disk = controllers[disk_if]   # after the xhci controller below: the device needs its bus
         else:
             disk_args += controllers[disk_if]
-    cmd = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "2", "-m", str(a.mem), "-machine", "q35",
+    machine = "q35,smm=on" if a.efi_secure else "q35"
+    cmd = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "2", "-m", str(a.mem), "-machine", machine,
            *disk_args, "-vga", "std", "-display", "none",
            "-nic", "user,model=virtio-net-pci", "-device", "qemu-xhci", "-device", "usb-tablet", *usb_disk,
            "-qmp", f"unix:{d}/qmp.sock,server,nowait",
@@ -160,8 +167,10 @@ def start(a):
            "-device", "ide-cd,drive=cd,bus=ide.1,id=cdrom", "-boot", "order=dc" if a.iso else "order=c",
            # last, so the devices before it keep the PCI addresses the installed disks were set up with
            "-device", "virtio-balloon-pci,free-page-reporting=on"]
-    if a.efi:
-        cmd += efi_firmware(d)
+    if a.efi or a.efi_secure:
+        cmd += efi_firmware(d, secure=a.efi_secure)
+        if a.efi_secure:
+            cmd += ["-global", "driver=cfi.pflash01,property=secure,value=on"]
     # more QEMU arguments for one test, for example a second network card (installer/tests/ad/machine.sh)
     cmd += shlex.split(os.environ.get("VMTEST_QEMU_EXTRA", ""))
     if a.paused:   # the CPU waits for "cont": input that must already be there when the firmware or loader runs
@@ -454,6 +463,8 @@ def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="op", required=True)
     s = sub.add_parser("start"); s.add_argument("name"); s.add_argument("--iso"); s.add_argument("--efi", action="store_true")
+    s.add_argument("--efi-secure", action="store_true",
+                   help="UEFI with Secure Boot (OVMF_CODE_4M.ms.fd/OVMF_VARS_4M.ms.fd, SMM, secure pflash)")
     s.add_argument("--disk-gb", type=int, default=20); s.add_argument("--mem", type=int, default=4096)
     s.add_argument("--paused", action="store_true")
     for op in ("stop", "reset", "eject", "cont"):

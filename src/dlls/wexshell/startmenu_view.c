@@ -1107,6 +1107,15 @@ static void close_start_menu(void)
     if (hwnd && IsWindowVisible(hwnd) && !IsIconic(hwnd)) SetForegroundWindow(hwnd);
 }
 
+static BOOL g_classic_menu_tracking;
+
+/* The taskbar is not the active window any more. The classic menu ends then, like the two-column one: on Wayland its menu loop never
+ * sees a click on a window of another program (BINT-56). */
+void startmenu_view_tray_deactivated(void)
+{
+    if (g_classic_menu_tracking) EndMenu();
+}
+
 static void show_classic_start_menu(HWND tray_hwnd, const RECT *btn_rect)
 {
     HMENU hMenu = CreatePopupMenu();
@@ -1242,8 +1251,10 @@ static void show_classic_start_menu(HWND tray_hwnd, const RECT *btn_rect)
     remember_foreground();
     take_foreground(tray_hwnd);
     SetTimer(tray_hwnd, 9999, 15, NULL);
+    g_classic_menu_tracking = TRUE;
     cmd = TrackPopupMenu(hMenu, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD,
                          btn_rect->left + banner_w - banner_overlap, btn_rect->top, 0, tray_hwnd, NULL);
+    g_classic_menu_tracking = FALSE;
     KillTimer(tray_hwnd, 9999);
     /* closed by a click elsewhere: what was clicked gets the front */
     if (!cmd && GetAsyncKeyState(VK_LBUTTON) >= 0 && GetAsyncKeyState(VK_RBUTTON) >= 0) return_foreground(tray_hwnd);

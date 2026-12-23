@@ -40,6 +40,51 @@ wexcomp_src() {
     return 1
 }
 
+# lab_evidence NAME WHY: what the processes of this prefix are doing, to $OUT/slow-NAME.txt: per process the command line, per
+# thread its state, wait channel, system call and kernel stack, then gdb's backtraces (the Unix side) when gdb is installed.
+# Prints one NOTE line that names the file. (BINT-57's kill test once stood 13 minutes in its setup and left nothing to read.)
+lab_evidence() {
+    local f=$OUT/slow-$1.txt p t pids=
+    for p in $(ps -eo pid --no-headers); do
+        [ "$p" != $$ ] && tr '\0' '\n' 2>/dev/null </proc/$p/environ | grep -qxF "WINEPREFIX=$WINEPREFIX" && pids="$pids $p"
+    done
+    {
+        echo "$(date '+%F %T') $2"; cat /proc/loadavg; head -3 /proc/meminfo
+        for p in $pids; do
+            [ -d /proc/$p ] || continue
+            echo; echo "== $p $(tr '\0' ' ' </proc/$p/cmdline | cut -c1-200), running $(ps -o etime= -p $p | tr -d ' ')"
+            for t in /proc/$p/task/*; do
+                echo "  ${t##*/} $(cat $t/comm) state $(awk '/^State/{print $2}' $t/status) wchan $(cat $t/wchan) syscall $(cat $t/syscall)"
+                sed 's/^/      /' $t/stack
+            done
+        done
+        command -v gdb >/dev/null && for p in $pids; do
+            case "$(cat /proc/$p/comm)" in bash|timeout|sleep|grep|ps|Xvfb|'') continue ;; esac
+            echo; echo "== backtraces of $p"; timeout -k 5 30 gdb -batch -nx -p $p -ex 'thread apply all bt 25' </dev/null
+        done
+    } >"$f" 2>/dev/null
+    echo "NOTE $2: evidence in $f"
+}
+
+# lab_step NAME COMMAND...: one step of a prefix's setup, its output in $OUT/step-NAME.log. After LAB_STEP_LOG_AFTER seconds
+# (default 120; a step takes under 30) it writes lab_evidence once and goes on waiting; after LAB_STEP_LIMIT (default 300)
+# it kills the command and ends the script with a FAIL line. The command's own status is not looked at, as wineboot's never was.
+lab_step() {
+    local name=$1 p s=$SECONDS told=; shift
+    "$@" >"$OUT/step-$name.log" 2>&1 &
+    p=$!
+    while kill -0 $p 2>/dev/null; do
+        if [ -z "$told" ] && [ $((SECONDS - s)) -ge "${LAB_STEP_LOG_AFTER:-120}" ]; then
+            told=1; lab_evidence "$name" "setup step $name takes longer than ${LAB_STEP_LOG_AFTER:-120} s"
+        fi
+        [ $((SECONDS - s)) -lt "${LAB_STEP_LIMIT:-300}" ] || {
+            kill -9 $p; wait $p 2>/dev/null; echo "FAIL setup step $name did not end in ${LAB_STEP_LIMIT:-300} s"; exit 1; }
+        sleep 0.2
+    done
+    wait $p 2>/dev/null
+    return 0
+}
+
 # build_pe NAME [GCC OPTIONS...]: scripts/NAME.c to $TOOLS/NAME.exe
 build_pe() {
     local name=$1; shift

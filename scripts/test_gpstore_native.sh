@@ -22,7 +22,7 @@ groupadd "$GRP"
 useradd -M -N -s /usr/sbin/nologin -g "$GRP" "$S0"
 useradd -M -N -s /usr/sbin/nologin -G "$GRP" "$ADM"
 mkdir -p "$BIN"
-cc -O2 -Wall -Wextra -o "$BIN/gpt" "$SRC/scripts/gpstore-native-test.c" "$SRC/src/dlls/wexgpstore/native.c" ||
+cc -O2 -Wall -Wextra -I"$SRC/wine/include" -o "$BIN/gpt" "$SRC/scripts/gpstore-native-test.c" "$SRC/src/dlls/wexgpstore/native.c" ||
     fail "cannot build the driver"
 chmod 1777 "$BIN"   # (a scratch directory too: the throw-away users write their output files here)
 

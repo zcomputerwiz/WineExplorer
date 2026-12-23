@@ -5,7 +5,8 @@
  * while a window of the full-screen window's own thread is in front). Window "fs-twowin full" is a WS_POPUP over the whole
  * primary monitor, "fs-twowin second" a captioned window on the same thread. Commands are files in the directory named by
  * argv[1], each removed when taken: "second" gives the second window the foreground, "full" the full-screen one, "raise" sends it to the bottom and back to the top of the z-order (a restack as games do: HWND_TOP alone is no change to Wine when the window is on top), "caption" gives the full-screen window a caption in place (SetWindowLong + SWP_FRAMECHANGED, same rectangle), "shrink" makes
- * the full-screen window small (a caption-less 300x200 window), "kill" destroys it, "give" gives the ordinary
+ * the full-screen window small (a caption-less 300x200 window), "fit" gives it the size its monitor has now, "othermon" moves it
+ * over the whole of another monitor, "low" sets the display mode 800x600 and "high" the usual one again (no window is changed), "kill" destroys it, "give" gives the ordinary
  * window of the other program (started with "other") the foreground, "quit" ends the program.
  * Prints the thread of its console window (if any) next to its own thread. Build:
  *   x86_64-w64-mingw32-gcc -municode -mwindows -O2 -o fs-twowin.exe scripts/fs-twowin.c -luser32 -lgdi32 -lkernel32 */
@@ -53,6 +54,23 @@ static void make_cover( const WCHAR *kind, HWND full )
     cover = CreateWindowExW( ex, L"fs_twowin", L"fs-twowin cover", style, 0, 0, w, h, owner, NULL, inst, NULL );
     if (!wcscmp( kind, L"overlay" )) SetLayeredWindowAttributes( cover, 0, 0, LWA_ALPHA );
     SetWindowPos( cover, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW );
+}
+
+static BOOL CALLBACK other_monitor( HMONITOR monitor, HDC hdc, RECT *rect, LPARAM lp )
+{
+    HMONITOR *found = (HMONITOR *)lp;
+    if (monitor == *found) return TRUE;
+    *found = monitor;
+    return FALSE;
+}
+static void cover_monitor( HWND hwnd, BOOL other )
+{
+    HMONITOR monitor = MonitorFromWindow( hwnd, MONITOR_DEFAULTTONEAREST );
+    MONITORINFO info = { sizeof(info) };
+    if (other) EnumDisplayMonitors( NULL, NULL, other_monitor, (LPARAM)&monitor );
+    GetMonitorInfoW( monitor, &info );
+    SetWindowPos( hwnd, NULL, info.rcMonitor.left, info.rcMonitor.top, info.rcMonitor.right - info.rcMonitor.left,
+                  info.rcMonitor.bottom - info.rcMonitor.top, SWP_NOZORDER | SWP_NOACTIVATE );
 }
 
 static BOOL take( const WCHAR *dir, const WCHAR *name )
@@ -181,6 +199,14 @@ int wmain( int argc, WCHAR **argv )
         }
         if (take( dir, L"move" )) SetWindowPos( second, NULL, 150, 150, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );   /* a pure move */
         if (take( dir, L"shrink" )) SetWindowPos( full, NULL, 200, 200, 300, 200, SWP_NOZORDER );
+        if (take( dir, L"fit" )) cover_monitor( full, FALSE );
+        if (take( dir, L"low" ))
+        {
+            DEVMODEW mode = { .dmSize = sizeof(mode), .dmFields = DM_PELSWIDTH | DM_PELSHEIGHT, .dmPelsWidth = 800, .dmPelsHeight = 600 };
+            ChangeDisplaySettingsW( &mode, CDS_FULLSCREEN );
+        }
+        if (take( dir, L"high" )) ChangeDisplaySettingsW( NULL, 0 );
+        if (take( dir, L"othermon" )) cover_monitor( full, TRUE );
         if (take( dir, L"kill" )) DestroyWindow( full );
         if (take( dir, L"quit" )) alive = FALSE;
         Sleep( 50 );

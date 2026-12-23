@@ -38,8 +38,15 @@ if search --no-floppy --file --set=wexdisk /etc/wineexplorer/setup/stage; then
     menuentry "Continue Setup from the hard disk" --hotkey=c {
         if [ "${grub_platform}" = "efi" ]; then
             # Vintner Boot (docs/VINTNER_BOOT.md section 4.5): its loader on the disk's EFI system partition.
-            search --no-floppy --file --set=wexesp /EFI/vintner/systemd-bootx64.efi
-            chainloader ($wexesp)/EFI/vintner/systemd-bootx64.efi
+            # Installed for Secure Boot it is the shim, and there is no systemd-bootx64.efi.
+            # The loader looks for its own files on the device it is told it came from, and with Secure Boot on GRUB
+            # tells it $root, whatever device the path names: so root is that partition.
+            if search --no-floppy --file --set=root /EFI/vintner/shimx64.efi; then
+                chainloader /EFI/vintner/shimx64.efi
+            else
+                search --no-floppy --file --set=root /EFI/vintner/systemd-bootx64.efi
+                chainloader /EFI/vintner/systemd-bootx64.efi
+            fi
         else
             # Vintner Boot on BIOS: the disk's own boot code.
             regexp --set=1:wexhd '^(hd[0-9]+)' "$wexdisk"
@@ -80,4 +87,31 @@ submenu "Advanced options..." --hotkey=a {
     fi
 }
 EOF
+fi
+
+# Secure Boot: with a key waiting to be confirmed, the first shim that starts looks for MokManager (mmx64.efi) beside itself.
+# That is this medium's shim when it stays in and boots first, and live-build leaves MokManager out: the machine then said
+# "MokManager is missing on removable media" and started again without end (batch 1265). It is taken from Vintner's package,
+# which lies packed in the live system for Setup (build-iso.sh), is signed by Debian like the shim, and goes into the EFI partition's image and beside the shim in the ISO's own tree.
+if [ -e EFI/boot/bootx64.efi ]; then
+    MM=$(mktemp)
+    for DEB in ../chroot/setup/vintner/vintner-platform_*_amd64.deb; do
+        [ -f "$DEB" ] || { echo "9000-grub-menu: no vintner-platform package in chroot/setup/vintner" >&2; exit 1; }
+        dpkg-deb --fsys-tarfile "$DEB" | tar -xOf - ./usr/lib/vintner/payloads/uefi/mmx64.efi > "$MM"
+    done
+    IMG=boot/grub/efi.img
+    [ -s "$MM" ] || { echo "9000-grub-menu: no MokManager in $DEB" >&2; exit 1; }
+    [ -s "$IMG" ] || { echo "9000-grub-menu: no $IMG" >&2; exit 1; }
+    install -m644 "$MM" EFI/boot/mmx64.efi
+    EFITMP=$(mktemp -d)
+    mcopy -s -n -m -i "$IMG" ::EFI ::boot "$EFITMP/"
+    install -m644 "$MM" "$EFITMP/EFI/boot/mmx64.efi"
+    # as live-build does it: as small as possible, in multiples of 32 KB, with some room for the directories
+    KB=$(du -s -k --apparent-size "$EFITMP" | cut -f1)
+    rm -f "$IMG.new"
+    mkfs.msdos -C "$IMG.new" $(( (KB + 151) / 32 * 32 )) >/dev/null
+    mcopy -s -m -i "$IMG.new" "$EFITMP/EFI" "$EFITMP/boot" ::
+    mdir -b -i "$IMG.new" ::EFI/boot | grep -qi '/mmx64.efi$' || { echo "9000-grub-menu: MokManager did not get into $IMG" >&2; exit 1; }
+    mv "$IMG.new" "$IMG"
+    rm -rf "$MM" "$EFITMP"
 fi

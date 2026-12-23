@@ -12,8 +12,9 @@
 #   --iso     install them first from FILE.iso (built with --unattended or not: the test's unattend.sif is put in),
 #             both firmwares at once, through Vintner Boot (install-unattended.sh, check-vintner.py)
 #   STAGE     defaults accounts classic rundialog popups shellrestart wayland startrec journal uwpxaml waylandrestart
+#             shellkeys (the shell's keys over a Linux program, and Win+L; X11, then Wayland)
 #             (all when none is named), or NAME=PHASE,PHASE
-#             for other phases of safe-mode.sh. Each stage on each firmware is one job on its own overlay
+#             for other phases of safe-mode.sh; update: see WEX_CHAIN_UPDATE_FROM. Each stage on each firmware is one job on its own overlay
 #             (NAME-STAGE-FW), so jobs do not share a disk. The overlays are forked from one provisioned baseline
 #             per firmware (NAME-base-FW: the test accounts and the provisioning boot, once; WEX_CHAIN_BASELINE=0
 #             provisions each overlay itself instead).
@@ -22,6 +23,10 @@
 #
 # Environment passed on to safe-mode.sh: WEX_TEST_PROBES, WEX_TEST_WINE, WEX_SAFEMODE_FILES (default installed),
 # WEX_TEST_XAML_ZIP (uwpxaml; scripts/lab/wex-batch.sh sets it from the host's component cache).
+# WEX_CHAIN_UPDATE_FROM=OLD: the stage "update" (part of the default stages when this is set): the disks OLD-bios and
+# OLD-uefi, installed from the last shipped image, get this image's packages twice (update-install.sh, which never
+# writes OLD's disks), then the logons on the updated machine. The packages come from --iso (packages-from-iso.sh), or
+# from the folder WEX_CHAIN_UPDATE_DEBS. About 20 minutes for each firmware.
 # Results: /var/tmp/wex-chain/NAME/ (one log per job, the failure screenshots, summary.txt); the exit status is 0
 # when every job passed. A firmware whose install or baseline failed is left out, and the others' stages still run.
 set -u
@@ -51,8 +56,10 @@ phases_of() {   # the safe-mode.sh phases of a stage; nothing for the defaults
     case "$1" in
         defaults) ;;
         accounts|classic|rundialog|popups|startrec|shellrestart|journal|uwpxaml) echo "$1" ;;
+        update) echo safe normal waylandauto waylandsafe waylandcmd ;;   # the logons after the updates
         wayland) echo waylanddisplay waylandsafe waylandcmd ;;
         waylandrestart) echo waylandshellrestart ;;
+        shellkeys) echo shellkeys waylandshellkeys ;;
         *=*) echo "${1#*=}" | tr ',' ' ' ;;
         *) return 1 ;;
     esac
@@ -62,10 +69,17 @@ stage_name() { echo "${1%%=*}"; }
 STAGES=("$@")
 NAMED=${#STAGES[@]}
 # the longest first, so the short ones fill the lanes around it
-[ ${#STAGES[@]} -gt 0 ] || STAGES=(defaults startrec wayland classic accounts rundialog popups shellrestart journal uwpxaml waylandrestart)
+[ ${#STAGES[@]} -gt 0 ] || STAGES=(defaults startrec shellkeys wayland classic accounts rundialog popups shellrestart journal uwpxaml waylandrestart)
+[ "$NAMED" != 0 ] || [ -z "${WEX_CHAIN_UPDATE_FROM:-}" ] || STAGES=(update "${STAGES[@]}")
 for s in "${STAGES[@]}"; do
     phases_of "$s" >/dev/null || { echo "unknown stage $s"; exit 2; }
 done
+UPDATE_FROM=${WEX_CHAIN_UPDATE_FROM:-}
+if [[ " ${STAGES[*]} " == *" update "* ]]; then
+    [[ "$UPDATE_FROM" =~ ^[a-zA-Z0-9_-]+$ ]] && [ "$UPDATE_FROM" != "$NAME" ] ||
+        { echo "the stage update needs WEX_CHAIN_UPDATE_FROM, the NAME of the last shipped image's installed disks"; exit 2; }
+    [ -n "${WEX_CHAIN_UPDATE_DEBS:-}${ISO}" ] || { echo "the stage update needs --iso or WEX_CHAIN_UPDATE_DEBS"; exit 2; }
+fi
 
 export VMTEST_DIR=${VMTEST_DIR:-/var/tmp/vmtest-gpt}
 export WEX_SAFEMODE_FILES=${WEX_SAFEMODE_FILES:-installed}
@@ -146,6 +160,15 @@ if [ -n "$ISO" ]; then   # the installs, both firmwares at once
     [ "$overall" = 0 ] || log "stages only on $FWS"
 fi
 
+if [ -n "$UPDATE_FROM" ] && [[ " ${STAGES[*]} " == *" update "* ]] && [ -z "${WEX_CHAIN_UPDATE_DEBS:-}" ]; then
+    rm -rf "$OUT/debs"
+    if bash "$SRC/installer/tests/packages-from-iso.sh" "$ISO" "$OUT/debs" > "$OUT/packages.log" 2>&1; then
+        log "PASS the packages of $(basename "$ISO") for the update"
+    else
+        log "FAIL the packages of $(basename "$ISO") for the update: $(grep -m1 '^FAIL\|^no ' "$OUT/packages.log")"   # the stage fails
+    fi
+fi
+
 present=
 for fw in $FWS; do
     if [ -f "$VMTEST_DIR/$NAME-$fw/disk.qcow2" ]; then
@@ -157,6 +180,9 @@ for fw in $FWS; do
 done
 FWS=${present# }
 [ -n "$FWS" ] || exit 1
+for fw in $FWS; do   # nothing else in the chain shows it when the launcher has not got its rights (BXSRV-25)
+    r=$(bash "$SRC/installer/tests/check-launcher.sh" "$NAME-$fw" 2>&1) && log "PASS $r" || { log "FAIL launcher $fw: $r"; overall=1; }
+done
 
 # One provisioned baseline per firmware (review 2026-11-23, "Needs a decision" #2): the overlay, the test accounts
 # and prefixes and the provisioning boot once (NAME-base-FW, safe-mode.sh WEX_SAFEMODE_BASELINE=make), and every
@@ -164,6 +190,7 @@ FWS=${present# }
 # checked, once per firmware; the stages start from the disk it left (Vintner Boot's counts and generation as after
 # a provisioning boot of their own). WEX_CHAIN_BASELINE=0: each stage provisions its own overlay, as before.
 BASELINE=${WEX_CHAIN_BASELINE:-1}
+[ "${STAGES[*]}" != update ] || BASELINE=0   # the updated machine is another one
 if [ "$BASELINE" = 1 ]; then
     log "provisioned baselines on $FWS"
     for fw in $FWS; do
@@ -193,15 +220,29 @@ if [ "$BASELINE" = 1 ]; then
     [ -n "$FWS" ] || { log "no baseline; no stages run"; exit 1; }
 fi
 
+run_update() {   # run_update FW: the last shipped image's machine gets this image's packages, then the logons
+    local fw=$1 debs=${WEX_CHAIN_UPDATE_DEBS:-$OUT/debs}
+    [ -f "$VMTEST_DIR/$UPDATE_FROM-$fw/disk.qcow2" ] ||
+        { echo "FAIL: no installed disk $UPDATE_FROM-$fw (run-chain.sh --iso its image $UPDATE_FROM defaults makes it)"; return 1; }
+    WEX_TEST_FIRMWARE=$fw bash "$SRC/installer/tests/update-install.sh" --times 2 --user --logs --debs "$debs" \
+        "$UPDATE_FROM-$fw" "$NAME-updated-$fw" || return 1
+    # shellcheck disable=SC2046   # the phases are words
+    WEX_TEST_FIRMWARE=$fw WEX_SAFEMODE_BASELINE='' bash "$SRC/installer/tests/safe-mode.sh" "$NAME-updated-$fw" \
+        "$NAME-update-$fw" $(phases_of update)
+}
 run_job() {   # run_job STAGE FW
     local stage=$1 fw=$2 name test rc t0 source=$NAME-$fw mode=
     name=$(stage_name "$stage")
     test=$NAME-$name-$fw
     if [ "$BASELINE" = 1 ]; then source=$NAME-base-$fw mode=use; fi
     t0=$(date +%s)
-    # shellcheck disable=SC2046   # the phases are words
-    WEX_TEST_FIRMWARE=$fw WEX_SAFEMODE_BASELINE=$mode bash "$SRC/installer/tests/safe-mode.sh" "$source" "$test" \
-        $(phases_of "$stage") > "$OUT/$name-$fw.log" 2>&1
+    if [ "$stage" = update ]; then
+        run_update "$fw" > "$OUT/$name-$fw.log" 2>&1
+    else
+        # shellcheck disable=SC2046   # the phases are words
+        WEX_TEST_FIRMWARE=$fw WEX_SAFEMODE_BASELINE=$mode bash "$SRC/installer/tests/safe-mode.sh" "$source" "$test" \
+            $(phases_of "$stage") > "$OUT/$name-$fw.log" 2>&1
+    fi
     rc=$?
     for f in "$VMTEST_DIR/$test"/safe-mode/*-fail.png; do
         [ -f "$f" ] && cp "$f" "$OUT/$name-$fw-$(basename "$f")"
@@ -240,7 +281,7 @@ for stage in "${STAGES[@]}"; do
         if [ "$rc" = 0 ]; then
             log "PASS $name $fw ($minutes min)"
         else
-            log "FAIL $name $fw ($minutes min): $(grep '^FAIL' "$OUT/$name-$fw.log" | head -n 3 | tr '\n' ' ')"
+            log "FAIL $name $fw ($minutes min): $(grep '^FAIL\|^not ok' "$OUT/$name-$fw.log" | head -n 3 | cut -c1-300 | tr '\n' ' ')"
             overall=1
         fi
     done

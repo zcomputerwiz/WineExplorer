@@ -4733,7 +4733,7 @@ Project modules: `dlls/wexhost` (`elevate.c`, export `WexElevateRun`, imports `a
 | `dlls/winex11.drv/window.c` (`sync_window_position`, `restack_below`, `visible_window_before`, `create_whole_window`), `event.c` (`set_input_focus`) | in a virtual desktop, a window that is not the top one is restacked in X directly below the window it follows in the Win32 z-order (stock only ever raises, for the sake of window managers), and focusing a window no longer raises it in X; without it an activated window covers topmost ones such as the taskbar. Since Wine e71d91ab13e (2026-11-24) an X window is also put in its Win32 place as soon as it is created: X puts a new window on top, and a visible window that gets a new X window (a layered one does, for its visual) covered the windows above it, so Edge's first-run page hid its own sign-in window (B107) | only in a virtual desktop, unmanaged windows |
 | `dlls/winex11.drv/event.c` (`X11DRV_ActivateWindow`) | in a virtual desktop the window that becomes active is raised to the top of the Win32 z-order, as Windows does on activation (Wine leaves it to the X window manager, and the row above removed the X raise); the X stacking follows, below topmost windows. Before, clicking a window or its taskbar button activated it without bringing it to the front | only in a virtual desktop, unmanaged windows |
 | `dlls/winex11.drv/event.c` (`set_input_focus`) | in a virtual desktop `XSetInputFocus` uses `CurrentTime` instead of the thread's last message time converted through the process's own X clock offset: a process whose first X event came late (the shell at boot) stamped its requests too early, the X server ignored them as older than the last focus change, and a window became active in Win32 while X kept the keyboard on another process's window, so wineserver sent the keys there (B178: the consent prompt active, the password typed into Startup and Recovery). No window manager takes part and wineserver already orders the foreground changes, so the latest request wins; without the timestamp only the foreground window may take the focus, so a thread that has just lost the foreground cannot take the keys back when one of its windows maps | only in a virtual desktop |
-| `dlls/win32u/sysparams.c` (`SPI_SETWORKAREA`/`SPI_GETWORKAREA`) | the work area is the monitor's and every process sees it, like on Windows and ReactOS (stock kept it per process, so windows maximized in other processes covered the taskbar): it is written to the monitor's registry key, the monitor serial is bumped so other processes reload, and a volatile copy in `HKLM\Software\Wine\WorkArea` (by monitor path) is applied again whenever the monitors are rebuilt from the driver, which every process entering a virtual desktop does; it is dropped once it no longer fits the monitor. `SPI_GETWORKAREA` reads the primary monitor every time. As on Windows, the rectangle has to lie on one monitor, and a non-zero uiParam (the taskbar passes TRUE) fits the maximized windows of that monitor to the new work area | always (only matters once something sets a work area) |
+| `dlls/win32u/sysparams.c` (`SPI_SETWORKAREA`/`SPI_GETWORKAREA`) | the work area is the monitor's and every process sees it, like on Windows and ReactOS (stock kept it per process, so windows maximized in other processes covered the taskbar): it is written to the monitor's registry key, the monitor serial is bumped so other processes reload, and a volatile copy in `HKLM\HARDWARE\DEVICEMAP\WineWorkArea` (by monitor path; not below `Software`, where 32-bit processes are redirected and a limited user may not write, BINT-74) is applied again whenever the monitors are rebuilt from the driver, which every process entering a virtual desktop does; it is dropped once it no longer fits the monitor. `SPI_GETWORKAREA` reads the primary monitor every time. As on Windows, the rectangle has to lie on one monitor, and a non-zero uiParam (the taskbar passes TRUE) fits the maximized windows of that monitor to the new work area | always (only matters once something sets a work area) |
 | `dlls/shell32` (`shell32.rc`, `shresdef.h`, `shell32.rgs`) | Windows XP names in the namespace: string 8964 "Recycle Bin" (was "Trash", with the delete prompts worded like XP), new string 9227 "My Documents" as the `LocalizedString` of CLSID_MyDocuments (string 46 stays the folder name "Documents") | always |
 | `dlls/shell32/shell32.rc` | icon 32 (`IDI_SHELL_EMPTY_RECYCLE_BIN`, Wine's own `trash_file.ico`): stock Wine defines the id and returns it for `SIID_RECYCLER`, but has no such icon, so an empty Recycle Bin was drawn blank | always (bug fix) |
 | `dlls/shell32/iconcache.c`, `shellord.c` (`FileIconInit`) | shell32's own icons can be replaced through `HKLM\...\Explorer\Shell Icons` like on Windows and ReactOS (stock Wine only did it for overlays): value `n` replaces icon index n, an icon asked for by resource id stands for index id - 1 for the first 54 icons (no gaps there), and beyond that a value named after the negative id (`-137`) is used, which Windows has no use for. A replacement that cannot be loaded falls back to shell32's icon. WineExplorer addition: the icons of a module in the system directory (Control Panel applets such as `desk.cpl`) are taken from the file named by the value of that module's name (no extension) in `HKCU\Software\WineExplorer\Module Icons`, with the module's own icon ids; other modules are never replaced. `FileIconInit(TRUE)` (was a stub) reloads the cached icons of shell32 and of system modules in place so a theme change shows without new image indexes. Explorer writes both keys from the theme's icon pack (`src/dlls/wexres/shellres.c`) | always (only matters when Shell Icons or Module Icons has values) |
@@ -10887,7 +10887,9 @@ header; a lab that swaps only the wineserver must swap `wex-s0-run` too (found i
   (C2: one accept path), and a stand-in is never bridged on to a third server.
 - `server/mapping.c`, `server/file.h`: `get_process_image_fd`, the main exe's file (R1 records the image's Unix path).
 - `server/registry.c`: the remembered set's key `HKLM\System\WineExplorer\Session0LrpcNames` (SYSTEM and
-  Administrators only), its find/add/remove helpers, a save within a second of a change.
+  Administrators only), its find/add/remove helpers, a save within a second of a change. A key there without a stored
+  descriptor gets the same one by default (`key_in_lrpc_names` in `key_get_sd`, BXSRV-33), in session 0 and in a user's server,
+  and has it stored at the next name.
 - `server/session0_xpipe.c` (new), `server/Makefile.in`: session 0's side (the set, the queries with their 1 s cache,
   the opens held 5 s for the opener's next open, which takes the held end only with the same access, quality of
   service and token description, byte for byte, as the reviewer's R1 asks; the 5 s reply timeout) and a user's server's side (`x_pipe_serve`:
@@ -11679,6 +11681,59 @@ Wine branch `claude/wayland-private-socket`; `dlls/winewayland.drv/{wayland.c,wa
   a window), an elevated program, another prefix; on a second monitor at scale 1.5 the same place and picture as a program the
   shell started.
 
+## win32u: minimizing the active window activates another window; tool windows come last (BINT-37, BINT-53, `claude/minimize-activate-r2`)
+
+Measured on Windows 10 with `scripts/probes/minimize-probe.c` (8fba9f89 and 6c1fa567; logs `minimize-win10-m1.txt`
+`-m2.txt` and `-m8-tool.txt` in `scripts/probes/results` on `claude/minimize-probe-results`) and user32 `test_minimize_window`.
+
+- `dlls/win32u/window.c`, new `activate_after_minimize`, called from `show_window` for `SW_MINIMIZE` and `SW_FORCEMINIMIZE` when the
+  window has become iconic: if the active window is the minimized one or one that it owns, and it is the foreground window (or there
+  is none), the first activatable window from the top of the z-order is activated. The owner is not tried first and windows owned by
+  the minimized one are skipped. Windows also posts 0x8004 with 0 when no window is left (in the BINT-37 section below). In a background thread nothing
+  changes but the focus: the minimized window stays the active one and the thread's focus becomes 0, as on
+  Windows when another thread of the same program is in front (BINT-40 has the other cases). `SW_SHOWMINIMIZED` and `SW_SHOWMINNOACTIVE` activate nothing.
+  Ownership two levels deep (a window owned by an owned window) is treated like one level; this
+  was not measured.
+- (The search itself is now in the server, see "one rule for the next window" below.)
+  `activate_after_minimize` and `activate_other_window` (hide and destroy) pass over windows with `WS_EX_TOOLWINDOW` first and take
+  them only when no other window is left. Windows 10 does so on minimize, `SW_HIDE` and destroy, also when the program's own tool
+  window is next in the z-order or has `WS_EX_APPWINDOW` (run m8, 12 foreground rows). The shell's taskbar and desktop window are
+  tool windows; before, the taskbar, which lies directly below a full-screen window, could get the front (BINT-53).
+- `window_min_maximize` hides the owned windows (`NtUserShowOwnedPopups`) before the owner changes, for all four minimize commands;
+  `show_window` shows them again after the owner has left the minimized state. `dlls/win32u/defwnd.c` loses its own calls for
+  `SC_MINIMIZE` (which hid them after the owner's `WM_SIZE`), `SC_MAXIMIZE` and `SC_RESTORE`. The hiding comes after the
+  `HCBT_MINMAX` hook, so a hook that refuses the minimize leaves the owned windows visible; Windows' order there was not measured.
+- Tests: `user32:win` `test_minimize_window` loses five `todo_wine` and gains the owned window's visibility for every command and an
+  owned window that ignores `WM_SHOWWINDOW`; new `test_minimize_background_thread`; `user32:msg` new `test_minimize_owner` (order of
+  the owned window's `WM_SHOWWINDOW` and the owner's `WM_SIZE`); `test_ShowWindow` row 46 (`SW_RESTORE` after a minimize) loses the
+  `todo` of its EVENT_SYSTEM_FOREGROUND and row 42 (`SW_SHOWMAXIMIZED` after a minimize) now requires that event: Windows 10 sends it
+  right after `HCBT_ACTIVATE` for both, with nothing or another program behind (`minimize-probe.exe --from-minimized`, run m6).
+- A thread that is not the foreground one (another window is in front) hides or destroys its active window, or ends its active dialog.
+  Measured on Windows 10 in runs m5 and m8, with another thread or another program in front; the foreground never changes:
+  - `SW_HIDE` (`show_window`): the hidden window stays the thread's active window, the focus becomes 0, no activation message.
+  - `DestroyWindow` (`activate_other_window`): the thread's next window becomes active and gets the focus, with `WM_NCACTIVATE` 0
+    and `WM_ACTIVATE` 1. The thread's own tool window is not taken. With no window left nothing is activated and nothing sent.
+  - `EndDialog` of a dialog without an owner (`NtUserCallHwnd_ActivateOtherWindow`): no window is active, nothing is sent
+    (`clear_active_window` in `input.c`).
+  Before, Wine tried to activate the next window on the screen, whoever had it; that failed, and the thread had no active window.
+  The search is in the server (`NEXT_WINDOW_BACKGROUND`, `is_background_thread`), which also says in the reply of
+  `get_next_active_window` (`background`) that it searched for a background thread, so that both sides go by the same moment.
+  Not measured on Windows: which of several windows is taken (Wine: the next one below, then from the top), a popup's owner (Wine
+  takes it when it is of the same thread), a hidden window whose child has the focus (Wine leaves the focus there), and attached
+  threads (`AttachThreadInput`, a child window of another thread): Wine takes only windows of the thread that destroys its window,
+  before it could be one of the other thread.
+- `activate_other_window`: when the foreground cannot be given to the next window, that window is activated, and none only when that
+  fails too. The test was the wrong way round; it is now as in wine-6.0's `WINPOS_ActivateOtherWindow`.
+- Test: `user32:win` `test_background_thread_window`, five cases, 8 failures without the change.
+- Remaining differences: BINT-39 and BINT-40 in `KNOWN_BUGS.md`.
+- Checked: 96b10144's win32u on Wine 8a4efed1 with batch 1260's Alt+Tab, Start menu, socket and compositor changes: the 40 rows of `--tool` end as on Windows 10; a program destroys its front
+  window, 200 of 200; minimize gives the front and the keyboard to the program behind, 24 of 24 on Wayland (0 of 24 before) and
+  12 of 12 on X11 (0 of 12 before). user32 on Xvfb, `win` with the X11 driver of batch 1260 (BINT-46): `win`, `input` and `dialog`: no new failure at either width; `win` 23 to 25 failures before, 0
+  to 2 after (two mouse checks that fail now and then without the change too). `msg`: 207 before, 184 after, with nine new lines
+  per width: `test_ShowWindow` rows 42 and 46 and line 5751 (`ShowWindow(SW_RESTORE):overlapped`), old mismatches of the X11 runs
+  (B246) that these rows now reach. `test32.exe` and the 32-bit Notepad open their windows.
+- Not tested under an X11 window manager: the X11 runs use the shell in Wine's virtual desktop.
+
 ## windows.storage.applicationdata: settings are read and written in the registry at each call (BXAML-63, 2026-12-21)
 
 Wine f89e9689 (branch `claude/appdata-settings-shared`); `applicationdata.c`, `propertyset.c`, `private.h`.
@@ -11688,3 +11743,340 @@ Wine f89e9689 (branch `claude/appdata-settings-shared`); `applicationdata.c`, `p
 - A looked-up composite is a new object each time, names ignore case and keep their first spelling, the empty name is refused, and
   `DateTime` values are stored (`dt:<ticks>`), as measured on Windows 11. Existing settings are read as before.
 - Not done: `MapChanged` for a change by another process.
+
+## server: the next window when a thread ends with the foreground window (BINT-57, `claude/foreground-after-process-end`)
+
+When a process or thread ends without destroying its windows, the server removes them and clears the foreground input. Nobody chose
+another window, and no event told the shell, whose taskbar stayed below the full-screen window that was gone. Stock Wine has the same gap.
+
+- `server/window.c`, `destroy_thread_windows`: if the thread has the foreground window, `find_window_to_activate` chooses the next one
+  before the windows go: the owner of a popup, the next window below, then the first from the top; visible, enabled, not minimized,
+  not of a process that is being terminated. Tool windows of the shell (taskbar and desktop) and of the ending process come last,
+  from the top, so the taskbar before the desktop. Another program's tool window and a window with `WS_EX_NOACTIVATE` are taken like
+  any other. All of this is what Windows 10 does (`minimize-probe.exe --ended` and `--next`, runs m11 to m14), except the ending
+  process's own tool windows, where the rows with `DestroyWindow` of runs m8 to m10 are the model.
+- `server/queue.c`, `set_desktop_foreground_window`: makes the window's input the foreground one and sends `WM_WINE_SETACTIVEWINDOW`,
+  as `set_foreground_window` in win32u does. A window whose thread hangs gets it when the thread answers again; until then no window
+  is in front, as on Windows. If it ends before that, `get_thread_foreground_window` finds the waiting message and the server chooses
+  again; the same holds after `SetForegroundWindow` to a hung program.
+- `server/hook.c`, `post_window_event`: `EVENT_OBJECT_HIDE` and `EVENT_OBJECT_DESTROY` for the top-level windows of the ended thread, to
+  hooks that run out of context. Windows sends them for a terminated process too. The shell's full-screen rule hears of the end this
+  way, not through the next window. `post_win_event` gets the thread that the event is about as a parameter.
+  It holds the hook chain and the queue meanwhile: waking up a thread of a process that was killed makes the server clean up that
+  thread at once and free its hooks. Without this, `kill -9` of the shell crashed the server.
+- Checked on the files of batch 1261 with only this server: 17 Wayland cases without a failure (`proc` and `quit` with no window or
+  a Linux window left: 24 of 24; batch 1261: 0 of 24), the shell killed 32 times with the server and the published socket intact,
+  the front program and the next one killed together, or the next one stopped and killed later (20 rounds each: the third program is
+  in front with the keyboard),
+  user32's win, msg, input and dialog tests in both widths, and the probe's `--ended` and `--next` rows on X11.
+- Not done: hooks that run in context do not get these events (no thread is left to run them), child windows get none.
+- Tests: `user32:win`, new `test_ended_process`.
+
+## server, win32u: one rule for the next window (BINT-53, `claude/next-window-in-server`)
+
+win32u had two searches for the window to activate (destroy and hide; minimize) and the server a third (end of a thread), each with
+its own order. Now the server has the only one, `find_window_to_activate` in `server/window.c`, and win32u asks for it with the new
+request `get_next_active_window` (window, reason). `can_activate_window`, `is_tool_window` and both searches in
+`dlls/win32u/window.c` are gone.
+
+- Callers and reasons: `send_destroy_message` DESTROY; `show_window` for `SW_HIDE` HIDE; `NtUserCallHwnd_ActivateOtherWindow`
+  (`EndDialog`, which hides the dialog) HIDE; `activate_after_minimize` MINIMIZE; `destroy_thread_windows` in the server itself
+  THREAD_END, a value that a request cannot pass.
+- Order: the owner of a popup, the windows below, then from the top; after a minimize only from the top, without what the window
+  owns. Windows that can be activated are ranked, and the higher ranks are always searched from the top:
+
+  | window | destroy, thread end | hide | minimize |
+  |---|---|---|---|
+  | ordinary, also with `WS_EX_NOACTIVATE` | 1st | 1st | 1st |
+  | another program's tool window | 1st | 1st | last |
+  | the program's own tool window | 2nd | last | last |
+  | the shell's tool windows (taskbar, desktop) | 3rd | 2nd | 2nd |
+
+- What changes for a user: with no window left the taskbar gets the front as on Windows, not now and then the desktop; after
+  `SW_HIDE` the taskbar comes before the program's own tool window; another program's tool window is taken on destroy and hide.
+- A popup inside another window (`SetParent`) can be the active one: the outer window can be next (`user32:win`,
+  `test_SetParent`).
+- Checked against the Windows 10 logs (`minimize-probe.exe`, X11): the window in front 500 ms after the call is the same in all rows
+  of `--left` (12, m10) and `--tool` (40, m8); `--ended` and `--next` (34, m11 to m14) are the same but for the first row of each run,
+  where the Windows log is not reliable, and one accepted row (only a thread ends and its program has another window: Wine takes that).
+- Remaining: right after `ShowWindow` with hide or minimize a program can see no foreground window for a moment, Windows names the
+  next one at once. A minimized window goes to the end of the z-order on Windows, here it keeps a place further up (BINT-59).
+
+## win32u: the shell hook window is told as Windows 10 does (BINT-37, `claude/bint37-r2`)
+
+- `dlls/win32u/window.c`: `shell_window_changed` posts to the SHELLHOOK window (`notify_shell_hook`, not the `WH_SHELL`
+  `call_hooks`, which stay where they were) HSHELL_WINDOWCREATED when a window the taskbar lists (unowned and not a tool
+  window, or owned with `WS_EX_APPWINDOW`) is shown, HSHELL_WINDOWDESTROYED when it is hidden or destroyed after that (a
+  per-window `WIN_SHELL_NOTIFIED` flag: a window destroyed while hidden, or a style change while shown, post nothing),
+  HSHELL_MONITORCHANGED (0x10) at the creation of an unowned non-tool top-level window, and HSHELL_FULLSCREENENTER/EXIT
+  (53/54) when a visible, not iconic, caption-less top-level window starts or stops containing its monitor (a
+  `WIN_FULLSCREEN_CANDIDATE` flag, evaluated at set_window_pos, a style change and destroy; DESTROYED goes before EXIT).
+  Not done: MONITORCHANGED when a window moves to another monitor (unmeasured; needs a two-display VM).
+- `dlls/win32u/input.c`: the activation of the window in front posts HSHELL_RUDEAPPACTIVATED (0x8004),
+  and no longer HSHELL_WINDOWACTIVATED (4): Windows 10 posts 0x8004 only (probe a15). The window is 0 for a tool window that
+  is not WS_EX_APPWINDOW, or for a window of the shell (a window the taskbar does not track; probes a16, a18), and as the root
+  owner for an owned window that is not WS_EX_APPWINDOW (a19). Nothing is posted for a window activated while it is hidden
+  (a21: dialogs, popups; MessageBox, DialogBox). 0x8004 with window 0 also when the foreground goes to no window at a destroy,
+  hide or minimize (`window.c` `notify_foreground_gone`, a17). Known extra post: a #32770 shown with SW_SHOW without focus at creation posts
+  0x8004(owner) (Windows posts nothing; harmless).
+- `dlls/win32u/input.c`: `is_untracked_window` knows two class names of the WE shell (Shell_TrayWnd, SHELLDLL_DefView): a
+  deliberate coupling, Windows' own taskbar tracks these windows the same way.
+- `dlls/win32u/window.c`: `set_window_pos` tells the FULLSCREENENTER/EXIT of a window shown and activated by one call after the
+  activation (`SHELL_NO_FULLSCREEN` / `SHELL_ONLY_FULLSCREEN`), so the taskbar sees it as the foreground window.
+- `dlls/win32u/window.c`: the taskbar lists a window with WS_EX_APPWINDOW (also a tool window or an owned one), else an unowned
+  window that is not a tool window; tool windows are full-screen candidates like others (probe a10).
+- `dlls/user32/hook.c`: the stale HSHELL table comment.
+- Test: `user32:win` `test_shell_hook_notifications` (create/show/hide/show/destroy for an unowned, a tool, an owned and an
+  owned-APPWINDOW window; destroy while hidden; the activation code). Branch `claude/bint37-shellhook`.
+- Evidence: Windows 10 19045 probes a5-a15 (orchestrator, `appbar-probe`).
+- The notice goes out after the driver's raise, at the end of `set_active_window`: the taskbar looks at the z-order when it is told,
+  and nothing makes it look again. So it now comes after the program's own `WM_ACTIVATE` and `WM_SETFOCUS` handlers: while a program is
+  busy in one of them, its taskbar button and the return of the taskbar are late, and so is the driver's raise. An activation made
+  inside such a handler is told once, by the inner one (`foreground_activations`; `user32:win` `test_activation_in_handler`).
+- Only the window in front is told as activated. A window that becomes active in the background tells nothing, as on Windows 10
+  (`minimize-probe.c`, runs m1 and m5), and is told when it comes to the front later (`active_in_background`, not measured on
+  Windows). Wine does not raise the activated window itself (BINT-41), only some drivers do; those rows of `test_activation_raise`
+  are `todo_wine`. Known limit: with attached threads, when one thread activates the window in the background and the other brings it
+  to the front, there is no late 0x8004.
+- `user_destroy_window` hides the window first and tells afterwards. Told before, a quick taskbar still found the full-screen window
+  and stayed lowered (2 of about 200 rounds; `user32:win` checks the order).
+- A window that covers a monitor before and after a change, but another one or one of another size (it moves to the other monitor, or
+  follows a new display mode), tells FULLSCREENEXIT and then FULLSCREENENTER: `covered_rect` in the `WND` keeps the monitor's
+  rectangle of the last ENTER (`update_fullscreen_candidate`). The taskbar no longer listens to location changes, so without it the
+  taskbar stayed over a game that raised the resolution and then its window's size (X11, 3 of 3 rounds), and stayed lowered after
+  a full-screen window left its monitor. What Windows posts here is not measured. Tests: `x11-fullscreen-taskbar.sh` `ROW=mode`,
+  `CASE=fs-monitor` with `OUTPUTS=1` and `2`.
+- `dlls/winex11.drv/event.c`, `X11DRV_Expose`: no `update_window_zorder` request in a virtual desktop (BINT-60). X exposes every window
+  below a full-screen one when the shell's compositor redirects it again, and the server then put them above it; the taskbar's rule
+  walks that order. Without a virtual desktop nothing changes: a window manager may have raised the window.
+- `server/window.c`, `notify_shell_window_destroyed`: when a thread ends without destroying its windows (a program that is killed,
+  or one that returns from `main`), the server posts DESTROYED for each window the taskbar lists and FULLSCREENEXIT for each that
+  covered its monitor, as Windows 10 does (`minimize-probe.exe --ended`, runs m11 and m12). Without it the taskbar stayed lowered
+  when a full-screen program that was not in front was killed (10 of 10 rounds; with it 0 of 10). The queue is held while posting, for
+  the same reason as in `post_window_event`. The rectangles are compared in the window's DPI (`covers_monitor`): a DPI-unaware
+  full-screen program on a scaled monitor told no FULLSCREENEXIT before. `user32:win` checks that only when it runs with a system
+  DPI other than 96 (`LogPixels` 144). Test: `user32:win` `test_shell_hook_notifications`: a terminated full-screen process, and one
+  with nine windows, where each listed one is told once and those hidden or destroyed before are not told again.
+
+# Elevated programs' files belong to Administrators (BXSRV-25, 2026-12-22)
+
+Design: `docs/ELEVATED_FILE_OWNERSHIP.md`. No file of stock Wine changes in step 2; all of these are WineExplorer's own.
+
+- Step 2, the account: the launcher `wex-sysrun` gives the user's server a second user id, the account `admins_user` of
+  `sysrun.conf` (`wexadmins`), as its saved uid. Nothing uses it yet: no file changes its owner before step 3.
+  - `include/wine/wex_sysrun_conf.h`: `wex_sysrun_conf_admins_uid`, the account's number from `/etc/passwd` itself.
+  - `include/wine/wex_sysrun_peer.h`: the peer test asks for that saved uid; users `server/session0.c` (`peer_trusted`)
+    and `dlls/ntdll/unix/sysrun.c` (`sysrun_server_ok`).
+  - `server/sysrun.c` (`sysrun_init`): makes the user the effective uid first thing; a server with the system group but
+    without the account, or with a second uid that the launcher did not give, ends with a message.
+- Step 3, the files. Everything below happens only for a client of the system role in a folder of the machine root;
+  without the launcher nothing changes.
+  - `server/sysrun.c`, `sysrun.h`: `sysrun_open`, `sysrun_mkdir` make what is new with the file system uid of `admins_user`;
+    what is there is opened without `O_CREAT`. A file that only that owner may open is opened again as it. `sysrun_unlink`,
+    `sysrun_rmdir`, `sysrun_rename` and a delete on close (`server/fd.c`, `unlink_closed_fd`) work in sticky folders.
+  - `server/file.c`: `sysrun_fchmod` acts as the owner and never sets a setuid bit, nor a setgid bit on a file; `create_file`
+    gives a new entry the whole mode of its descriptor, which the parent's default ACL had cut; `sd_system_group_mode`: ACEs for
+    Users, Authenticated Users, Interactive and Everyone give the others' bits; `sd_set_inherited_users`: what is made
+    later in such a folder, through its default ACL (also from `dir_set_sd_mode` in `server/change.c`).
+  - `server/file.c` (`sd_machine_folder_bits`), also from `server/change.c`: a folder where Users may add but not remove is sticky.
+  - `server/fd.c` (`set_reparse_point`, `delete_reparse_point`): the link's data is written with the system group and as the owner.
+  - `server/file.c` (`create_file`), Q1 and BWO-2: a folder that an elevated program makes without a descriptor in a
+    sticky folder of the machine root that every user may write (`C:\ProgramData`) becomes such a folder too. A descriptor given at
+    the creation counts in such folders as in the others. `sysrun_open`: another user's file there opens for reading with
+    `OPEN_ALWAYS`, which `fs.protected_regular` refuses.
+  - `server/protocol.def`, `set_owned_file_info` (new), and `dlls/ntdll/unix/file.c` (`NtSetInformationFile`,
+    `FileBasicInformation`): times and attributes of such a file, asked of the server after `EPERM`, for elevated programs only.
+  - `dlls/ntdll/unix/file.c` (`check_cow_break_symlink`, `create_cow_file`): the copy that replaces a linked DLL of Wine's is
+    made by the server for an elevated program.
+  - `server/token.c` (`security_unix_uid_to_sid`): that account is Administrators.
+  - `server/fd.c` (`set_fd_name`): a file of the user's own that an elevated program moves or links there is named in the log.
+
+## msi: deferred custom actions without impersonation run as SYSTEM in session 0 (B108, 2026-11-26)
+
+Wine `claude/msi-system-host-r2` (ten commits on batch 1258's Wine 5a46445f; first built on d4f070ee as
+`claude/msi-noimpersonate-system` 20f95d63). Design: `MSI_NOIMPERSONATE_SYSTEM.md`, option B with
+the draft 4 corrections. A deferred action with `msidbCustomActionTypeNoImpersonate` of an elevated
+administrator's per-machine install (a full token or an unfiltered administrator's; `package->Context` is the machine)
+runs as SYSTEM in session 0 when the session 0 service
+`wexmsiserver` is there. Only without session 0 (a plain prefix, development mode) does it run as the installing user, as
+before (the WARN stays for that case); a stopped service, a refusal or a dead host fails the action. A rollback gets one
+new host per architecture after its host died. An install that is SYSTEM already runs its actions itself.
+
+- `dlls/msi/syshost.c` (new): the client (connect to `\\.\pipe\WexSession0\wexmsiserver`, send the action's binary,
+  relay the action's ncalrpc channels to this process's own msi endpoint, filtered: a bind to the msi interface only;
+  requests GetProperty, ProcessMessage, GetMode, GetLanguage, FormatRecord, CloseHandle on a restricted handle and
+  GetActionInfo of an action of the host; anything else gets a fault with `ERROR_ACCESS_DENIED`) and the host
+  (`__wine_msi_syshost`: a random local ncalrpc endpoint with a SYSTEM-only DACL, the binaries written into a folder
+  of its own under `C:\windows\Installer\WexSys*` with SYSTEM and Administrators only, removed at the end; EXE actions
+  started from there, from `C:\`).
+- `dlls/msi/custom.c`: types 1 (DLL in the Binary table) and 2 (EXE in the Binary table) go to the host when
+  `msi_syshost_wanted`; `__wine_msi_call_dll_function` became `custom_call_dll_function` (an endpoint name and the
+  host's own copy of the DLL); `s_remote_GetActionInfo` gives a host's action a restricted handle; other action types
+  without impersonation keep running as the user with a FIXME naming the action (script actions run in the client in
+  Wine).
+  A SYSTEM action's binary is sent from the package's own stream and never written on this side; an elevated install's
+  other binaries, nested packages, patches and shared assemblies (`msi_create_program_file`, also in `files.c` and
+  `action.c`) are made in `C:\windows\Installer`, as Windows' `MSI*.tmp`, not in the user's temporary folder. They
+  belong to Administrators there (BXSRV-25); msi also keeps a binary open against changes until the install ends and compares it with
+  the package; `package.c` checks the package copy's hash again once the database holds it (BXSRV-24).
+  The cached package in `C:\windows\Installer`, whose actions run at a repair or an uninstall, belongs to Administrators as well: this
+  host needs BXSRV-25 (`ELEVATED_FILE_OWNERSHIP.md`) and must not ship without it.
+- `dlls/msi/handle.c`: a restricted flag on a handle (`alloc_msihandle_restricted`, `msi_handle_is_restricted`).
+- `dlls/msi/package.c`: `s_remote_GetProperty` on a restricted handle answers only `CustomActionData`, `ProductCode`
+  and `UserSID` (others are empty, as for a deferred action on Windows); `s_remote_FormatRecord` formats without the
+  package's properties; the package's end stops its hosts.
+- `dlls/msi/msipriv.h`, `msi.spec` (`__wine_msi_syshost`), `Makefile.in`.
+- `programs/msiexec/msiexec.c`: `-WexSysHost <handle>` runs the host on the inherited connection.
+- `server/named_pipe.c`, `pipe_bridge_allowed`: `wexmsiserver` (needs a session link, like `eventlog`).
+- `loader/wine.inf.in`: the service `wexmsiserver` (LocalSystem, auto start, `WexStartInSession0Only`).
+- `include/wine/wex_msisys.h` (new, in `include/Makefile.in`): the request and the frames.
+
+WineExplorer side: `src/programs/wexmsiserver` (the service: the gate is the server's caller class
+`WEX_CALLER_ELEVATED_ADMIN` on the bridged connection, and the request's per-machine flag;
+it starts `msiexec -WexSysHost` as its child and hands it the connection as the only inherited handle; an event in the
+System log for each host and each refusal). The host has the service's environment, with the session 0 service logs its
+`WINEDEBUGLOG` too, so what an action prints goes into the service's log. Tests: suite section `c7_msi` (the EXE and the 32- and 64-bit DLL actions
+without impersonation as SYSTEM in session 0 with a deferred action's view, an impersonated one as the elevated user,
+the folder removed, the gate's refusals of a limited administrator and of a per-user request); `scripts/msisys_probe.c`.
+
+## winex11.drv: programs outlive the desktop window of a shell that ended (BINT-63, Wine branch `claude/x11-desktop-gone`, 2026-12-22)
+
+In a virtual desktop the X windows of every program are children of the X desktop window, which belongs to the shell's process. When
+that process ends, X destroys them all, unless `WINE_X11_RETAIN_DESKTOP` keeps the desktop window and the new shell can take it over.
+
+* `desktop.c`, `x11drv_main.c`: `is_foreign_desktop()`; `BadWindow` and `BadDrawable` are ignored in a process whose desktop window
+  belongs to another one. They ended the program before.
+* `window.c`, `create_whole_window`: the creation is checked; when the desktop window is gone the window has no X window until there
+  is a new one.
+* `window.c`, `X11DRV_SetDesktopWindow`: a process that makes or adopts a desktop window posts `WM_X11DRV_DESKTOP_REPLACED` to the
+  windows of the others. Each gets a new X window in it (`replace_whole_window`). It is posted also when the X id is the old one:
+  the X server gives a dead client's ids out again.
+* Pixmaps are made with the real root window as their drawable (`bitblt.c`, `brush.c`, `graphics.c`, `init.c`, `mouse.c`,
+  `xrender.c`), not the desktop window: it is there while no shell is. Only the screen and the depth of the drawable count.
+* `window.c`: the new manager removes the dead one's clip window property before it tells the programs, so none keeps the old id.
+* Known limit: an OpenGL window stays empty in the new shell (one check; Vulkan not tested).
+* Test: `scripts/wexbuild-root/x11-shell-gone.sh`, 64 and 32 bit: 76 of 76 checks, also with `COMPOSITION=1`. With `SAME_ID=1`,
+  21 of 21; without the message for an unchanged id the windows stayed away in 4 of 4 rounds.
+
+## server: FlushFileBuffers waits for remote reads on bridged named pipes (BXSRV-23, `claude/pipe-bridge-flush-r2`)
+
+**Session link version 18** (`WEX_SESSION0_VERSION` in `include/wine/wex_session0.h`; old and new
+servers do not understand each other, so session 0's server, every user's server, and `wex-s0-run` ship together).
+
+- `include/wine/wex_session0.h`: bumped `WEX_SESSION0_VERSION` from 17 to 18 for the pipe bridge acknowledgement frame.
+- `server/named_pipe.c`: added read acknowledgements (`PIPE_BRIDGE_ACK = 0xfffffffe`, followed by little-endian `uint64_t`
+  message count and `uint64_t` byte count, 20 bytes total) and credit-based flow control (`PIPE_BRIDGE_MAX_QUEUED` bytes or one
+  frame up to `PIPE_BRIDGE_MAX_MESSAGE` when `tx_in_flight_bytes` is zero, and `PIPE_BRIDGE_MAX_UNACKED_MSGS` 16384 messages) on
+  the pipe bridge stream socket, in both directions (forward and B284 reverse).
+  - `pipe_end_flush` keeps the flush pending on `ASYNC_TYPE_WAIT` while the bridge's local `message_queue` is non-empty or
+    `tx_unacked_msgs` is non-zero; `pipe_bridge_flush` is the one place that completes a pending flush with `STATUS_SUCCESS`
+    (when both `message_queue` is empty and `tx_unacked_msgs` is zero, including when a write it waited for was cancelled), and
+    any disconnect/EOF/error wakes it through `pipe_end_disconnect` with `STATUS_PIPE_BROKEN` or `STATUS_PIPE_DISCONNECTED`.
+  - `message_queue_read` calls `pipe_bridge_note_read` only when a whole queued message is completed and freed (both fast and
+    slow paths, covering message mode, byte mode, partial reads and zero-length messages); `reselect_read_queue` calls
+    `pipe_bridge_flush` to transmit pending ACKs between frames and ahead of new messages, saving partial ACKs in `tx_ack` /
+    `tx_ack_pos` so a full socket never loses or tears an ACK. `PIPE_BRIDGE_DISCONNECT` is only sent when neither `tx_head_pos`
+    nor `tx_ack_pos` is non-zero.
+  - Because senders respect the credit window, receivers keep `POLLIN` enabled (including while draining queued data after a
+    close, discarding in-window incoming frames into a stack buffer with no allocation and a per-event byte budget) so ACKs,
+    disconnects, and EOF never deadlock behind a paused `POLLIN`. When the 64-frame per-poll budget ends `pipe_bridge_poll_event`
+    while `POLLIN` and `POLLHUP`/`POLLERR` are both set, the bridge stays alive to read the rest at the next poll event.
+  - **C2 (broken peer):** every protocol violation and failed allocation sets `bridge->broken = 1` via `goto broken;`;
+    `pipe_bridge_closed` cuts it off immediately with `pipe_bridge_finish` and no drain (ordinary remote close keeps draining).
+  - **C4 (half-sent frame cancelled or nonblocking):** `reselect_write_queue` keeps the head message of a bridge's queue when
+    `tx_head_pos != 0` (via `pipe_bridge_frame_started`), releasing/completing its async as before (and reporting `in_size`
+    rather than `read_pos` in nonblocking mode so the writer does not resend the rest, N1) and still counting its remaining
+    bytes in `avail` until `pipe_bridge_flush` finishes sending the frame.
+  - **C3 (no assert):** `pipe_bridge_note_read` logs any read-accounting mismatch to `stderr` (only when `broken` is not yet
+    set), marks `bridge->broken = 1`, and calls `shutdown( sock, SHUT_RDWR )` instead of `assert()`, freeing nothing inside
+    the call.
+  - **Drain timeout:** the 10 s idle drain timeout resets whenever an ACK arrives while draining, capped at 60 s total
+    (`monotonic_time`, `PIPE_BRIDGE_DRAIN_IDLE_SECS` / `PIPE_BRIDGE_DRAIN_MAX_SECS`).
+  - Security: invalid ACKs (zero count, count > `tx_unacked_msgs`, bytes > `tx_in_flight_bytes`, or clearing all messages with
+    bytes remaining), frames past the window, `PIPE_BRIDGE_MAX_UNACKED_MSGS` exceeded, and `PIPE_BRIDGE_DISCONNECT` from a
+    session close the connection immediately with no memory allocation, no wrap-around, and a 64-frame per-poll budget.
+  - `pipe_bridge_deliver` returns 0 on OOM so the caller marks the bridge broken and closes it immediately rather than silently
+    dropping a message and leaving a flush stuck forever.
+- WineExplorer: `scripts/bxsrv23-flush-probe.c` (modes `flush`, `msg2`, `zero`, `partial`, `noflush`, `close`, `kill`,
+  `client-flush`, `burst`, `burst-client`, `big`, `both`, `cancel`, `cancel-mid`, `nowait-mid`, `poke-client`, `unread`,
+  `rst-flush`), `scripts/lab/bridge-poke.py`, `scripts/b284-reverse-probe.c` (`rpc1000`, `serve-rpc-stop`, `raw-rpc-close`,
+  `raw-rpc-unread`), and rows in `s0_bridge`, `s0_reverse`, and `s0_reconnect` (`scripts/test_sysrun_server.sh`).
+- Run on wexgpo2, 2026-12-22: these sections, `s0_service` and `c7_msi` pass (144 checks). On the server without the change 21 of
+  the 27 new checks of `s0_bridge` fail; the other six (disconnect without a flush, the two bursts, 6 MB both ways, the two RPC
+  closes) are guards for what must stay as it was. There an older check of B104 lost its answer too (error 233), once in two runs.
+
+## rpcrt4: do not call FlushFileBuffers when closing a named-pipe RPC connection (BXSRV-23, `claude/pipe-bridge-flush-r2`)
+
+- `dlls/rpcrt4/rpc_transport.c` (`rpcrt4_conn_np_close`): removed `FlushFileBuffers(connection->pipe)` before
+  `CloseHandle(connection->pipe)`. A closed pipe handle still delivers everything that was written (including over the session 0
+  bridge via its draining path), whereas `FlushFileBuffers` now waits for the remote reader and would hold `RPCRT4_io_thread`,
+  worker threads, and `RpcMgmtWaitServerListen` indefinitely for a client that does not read.
+- What this does not cure: a client that never reads can still hold a service's stop through a pending write once 4 MB of
+  answers are unread; stock Wine on a local pipe behaves the same way.
+- Tests: `bxsrv23_rpc_fwd_close_delivers_answer`, `bxsrv23_rpc_fwd_unread_does_not_hold_stop` (`s0_bridge`),
+  `bxsrv23_rpc_rev_close_delivers_answer`, `bxsrv23_rpc_rev_unread_does_not_hold_stop` (`s0_reverse`): pass, 2026-12-22. Wine's own
+  tests rpcrt4 `rpc`, `server` and `cstub` and ole32 `marshal`, 64 and 32 bit: the same counts before and after, no failure.
+
+## winedbg: no dialog in session 0 (B312, 2026-12-23)
+
+- `programs/winedbg/crashdlg.c`: `is_visible()` says no in session 0, whatever the window station says; `msgbox_res_id` asks it too, as
+  `display_crash_dialog` does, and says "cancel" where nobody could answer.
+
+## winewayland.drv: a full-screen window goes to its own monitor (BINT-67, Wine branch `claude/fullscreen-output`, 2026-12-22)
+
+* `window.c`, `wayland_surface_update_state_toplevel`: `xdg_toplevel.set_fullscreen` names the output the window is on in Win32
+  (`fullscreen_output`, the rule of `wayland_output_scale_for_rect`), where it named none. It is sent again when a window that is
+  full screen already moves to another output (`fullscreen_output_id`); that part needs wexcomp `claude/fullscreen-output`, other
+  compositors may ignore it.
+* Test: `wayland-placement-cases.sh` `CASE=fs-output`.
+
+## winex11.drv, uxtheme: menu bar and scroll bars of a glass frame are opaque (BINT-70, Wine branch `claude/visual-a-menu-bar`, 2026-12-22)
+
+* `winex11.drv/window.c`, `sync_window_dwm_margins`: GDI draws the menu bar and the scroll bars without alpha, so the X11 compositor
+  must not blend them. They go into `_WEX_DWM_MARGINS` as negative margins (`add_opaque_bars`): the opaque part reaches over them. A
+  side where the program extended the frame itself keeps its margin. -1 stays "sheet of glass".
+* `uxtheme/window.c`, `draw_glass_nc_frame`: the scroll bars' area starts with the face colour, not with nothing: the corners of the
+  thumb and the edge of the size box were black.
+* X11 only; the Wayland session did not have the fault.
+
+## dwmapi: effects set before the broker is there (BINT-72, Wine branch `claude/dwm-early-effects`, 2026-12-22)
+
+* `dwm_client.c`: a `DWM_OP_SET_ATTR` or `DWM_OP_THUMB_SET` that finds no broker arms a thread pool timer, which hands over the whole
+  state (`dwm_resend_state`): 100 ms apart for 2 s, then each second for 30 s. Only with `DwmService` on. The module is pinned then.
+* `dwmapi_main.c`, `dwm_resend_state`: it can now run beside the program's own calls, so a value or thumbnail that changed since the
+  copy was taken is sent again, and an unregistered thumbnail is deleted.
+
+## winewayland: the state is compared with the one last asked for or accepted (BXAML-73, Wine branch `claude/wayland-accepted-state`, 2026-12-22)
+
+- `dlls/winewayland.drv/window.c` (`wayland_surface_update_state_toplevel`), `wayland_surface.c`, `waylanddrv.h` (`state_asked`, `asked_state`):
+  what to ask of the compositor (maximized, full screen) is found by comparing the window's state with what was last asked for, until a
+  config of the compositor is taken over, then with the config accepted last. Before it was the state of the picture drawn last, so a
+  program that was maximized and restored with no picture in between stayed maximized.
+- Together with BINT-67 (a full-screen window names its output): a window that is full screen in that sense and moves to another output is
+  asked for there at once, also before its next picture.
+
+## msiexec: /f repairs a product, by its package or its code (B314, Wine branch `claude/msiexec-repair`, 2026-12-23)
+
+- `programs/msiexec/msiexec.c`: `MsiReinstallProduct` takes a product code, so `/f` with a package failed with 1605; the code is read from
+  the package's `Property` table now, and `/f` with a product code, a FIXME before, calls it too. With `v` the given package itself is
+  installed over the old one (`REINSTALL=ALL REINSTALLMODE=...`), which may be a newer version of the product.
+
+## winex11: a new surface without a shape clears the window's old one (BINT-73, `claude/x11-fullscreen-shape`)
+
+- `dlls/winex11.drv/bitblt.c` (`x11drv_surface_flush`, new `shape_synced` in the surface): the first flush of a window surface
+  that has no shape sets the X window's bounding shape to none. A surface reports only changes of its own shape, so the shape its
+  predecessor had set stayed on the window when the region went and the window grew.
+- `sync_window_surface_shape` (`bitblt.c`, called by `X11DRV_WindowPosChanged`, `claude/x11-fullscreen-shape-gl`): the same when
+  the window's position is applied, for a program that only draws with OpenGL or Vulkan: its new surface is never flushed, or it is
+  drawn directly and has none (then cleared once, `unshaped` in the window data, and only for a window without a region). Layered
+  windows are left out: `UpdateLayeredWindow` sets the alpha mask later, and their transparent parts would flash at each resize. It takes the surface's mutex under the window data lock, as `sync_empty_window_shape` does.
+- Not changed: a surface with a shape (region, color key, alpha mask) reports it with its first flush, as before.
+- Test: `scripts/wexbuild-root/x11-fullscreen-shape.sh` (64 and 32 bit), 2026-12-22.
+
+## server: COM's endpoints are no names of a service in session 0 (BXSRV-35, Wine branch `claude/bxsrv-35`, 2026-12-23)
+
+- `server/named_pipe.c` (`is_lrpc_pipe_name`): the exceptions of B17 and B284 (COM's `\pipe\OLE_<oxid>`, `epmapper`, `irpcss`, `irot`, `lsasspirpc`,
+  `LRPC<pid>`) now also hold for an endpoint written `\pipe\NAME`. The prefix `lrpc\` had used up the backslash that the rule looked for, so such names
+  went into session 0's remembered set and over the pipe bridge. Names already in a set are not looked up any more; they go
+  when the set is full, with those whose image is gone (`evict_gone`, `server/session0_xpipe.c`; `is_lrpc_pipe_name` is in `session0.h` for it).
+- Test: `bxsrv35_com_endpoints_stay_out_of_the_set` (`s0_reverse`); fails on batch 1264's server.

@@ -47,6 +47,7 @@
 /* Screen Steps */
 typedef enum {
     STAGE_WELCOME = 0,
+    STAGE_SECUREBOOT,
     STAGE_LICENSE,
     STAGE_PARTITION,
     STAGE_FORMAT,
@@ -113,6 +114,10 @@ typedef struct {
     bool format_esp;       /* Setup created the ESP: format it even if an old signature is found */
     bool format_boot_storage;
     bool wipe_bios_boot;   /* Setup created the BIOS boot partition: clear old file system signatures in it */
+    bool secure_boot;      /* UEFI SecureBoot efivar reports 1 */
+    char mok_password[257];
+    bool mok_password_from_unattend;
+    bool mok_password_invalid;
 } SetupState;
 
 /* Screen helper routines */
@@ -128,6 +133,7 @@ int ui_getch(void);
 
 /* Stage Screens */
 SetupStage screen_welcome(SetupState *state);
+SetupStage screen_secureboot(SetupState *state);
 SetupStage screen_license(SetupState *state);
 SetupStage screen_partition(SetupState *state);
 SetupStage screen_format(SetupState *state);

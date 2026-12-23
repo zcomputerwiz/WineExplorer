@@ -304,12 +304,30 @@ static void update_path_box(explorer_info *info)
 
 int WINAPI Shell_GetCachedImageIndexW(const WCHAR *path, int index, UINT flags);
 
+/* the window's icon: the small one for the caption and the taskbar, the large one for Alt+Tab; the window takes them over */
+static void set_window_icon(HWND hwnd, WPARAM kind, HICON icon)
+{
+    HICON old;
+
+    if (icon && (old = (HICON)SendMessageW(hwnd, WM_SETICON, kind, (LPARAM)icon))) DestroyIcon(old);
+}
+
+static void set_folder_icons(HWND hwnd, const ITEMIDLIST *pidl)
+{
+    SHFILEINFOW sfi = {0};
+
+    if (SHGetFileInfoW((const WCHAR *)pidl, 0, &sfi, sizeof(sfi), SHGFI_PIDL | SHGFI_ICON | SHGFI_SMALLICON))
+        set_window_icon(hwnd, ICON_SMALL, sfi.hIcon);
+    if (SHGetFileInfoW((const WCHAR *)pidl, 0, &sfi, sizeof(sfi), SHGFI_PIDL | SHGFI_ICON | SHGFI_LARGEICON))
+        set_window_icon(hwnd, ICON_BIG, sfi.hIcon);
+}
+
 /* "Search Results" in the title, the address box and the window icon, like Windows' search folder */
 static void show_search_title(explorer_info *info)
 {
     COMBOBOXEXITEMW item = { CBEIF_TEXT | CBEIF_IMAGE | CBEIF_SELECTEDIMAGE };
     WCHAR srchui[MAX_PATH];
-    HICON icon = NULL, old;
+    HICON icon = NULL, large = NULL;
     HMODULE module;
     int image = -1;
 
@@ -325,10 +343,11 @@ static void show_search_title(explorer_info *info)
     if ((module = LoadLibraryExW(srchui, NULL, LOAD_LIBRARY_AS_DATAFILE)))
     {
         icon = LoadImageW(module, MAKEINTRESOURCEW(24000), IMAGE_ICON, 16, 16, 0);
+        large = LoadImageW(module, MAKEINTRESOURCEW(24000), IMAGE_ICON, 32, 32, 0);
         FreeLibrary(module);
     }
-    if (!icon) icon = shellres_icon(23, 16);
-    if (icon && (old = (HICON)SendMessageW(info->main_window, WM_SETICON, ICON_SMALL, (LPARAM)icon))) DestroyIcon(old);
+    set_window_icon(info->main_window, ICON_SMALL, icon ? icon : shellres_icon(23, 16));
+    set_window_icon(info->main_window, ICON_BIG, large ? large : shellres_icon(23, 32));
 }
 
 /* the title, address and icon of the folder being shown */
@@ -336,17 +355,12 @@ static void show_folder_title(explorer_info *info)
 {
     IShellFolder *parent;
     PCUITEMID_CHILD child_pidl;
-    SHFILEINFOW sfi = {0};
     STRRET strret;
     WCHAR *name;
 
     if (!info->pidl) return;
     update_path_box(info);
-    if (SHGetFileInfoW((const WCHAR *)info->pidl, 0, &sfi, sizeof(sfi), SHGFI_PIDL | SHGFI_ICON | SHGFI_SMALLICON))
-    {
-        HICON old = (HICON)SendMessageW(info->main_window, WM_SETICON, ICON_SMALL, (LPARAM)sfi.hIcon);
-        if (old) DestroyIcon(old);
-    }
+    set_folder_icons(info->main_window, info->pidl);
     if (SUCCEEDED(SHBindToParent(info->pidl, &IID_IShellFolder, (void **)&parent, &child_pidl)))
     {
         if (SUCCEEDED(IShellFolder_GetDisplayNameOf(parent, child_pidl, SHGDN_FORADDRESSBAR, &strret)) &&
@@ -446,15 +460,7 @@ static HRESULT WINAPI IExplorerBrowserEventsImpl_fnOnNavigationComplete(IExplore
         WCHAR folder[MAX_PATH];
         search_ui_set_scope(This->info->search, view_folder_path(This->info, folder) ? folder : NULL);
     }
-    {
-        /* the window shows the icon of the folder it is in */
-        SHFILEINFOW sfi = {0};
-        if (SHGetFileInfoW((const WCHAR *)pidl, 0, &sfi, sizeof(sfi), SHGFI_PIDL | SHGFI_ICON | SHGFI_SMALLICON))
-        {
-            HICON old = (HICON)SendMessageW(This->info->main_window, WM_SETICON, ICON_SMALL, (LPARAM)sfi.hIcon);
-            if (old) DestroyIcon(old);
-        }
-    }
+    set_folder_icons(This->info->main_window, pidl);   /* the window shows the icon of the folder it is in */
 
     hres = SHBindToParent(pidl, &IID_IShellFolder, (void **)&parent, &child_pidl);
     if (SUCCEEDED(hres))

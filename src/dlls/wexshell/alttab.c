@@ -116,11 +116,6 @@ static void update_preview(void)
     fit_size( source.right - source.left, source.bottom - source.top, band_w, band_h, TRUE, &w, &h );
     x = DIALOG_MARGIN + (band_w - w) / 2;
     y = DIALOG_MARGIN + (band_h - h) / 2;
-    /* the destination rectangle is relative to the switcher's window, which has a border */
-    GetWindowRect( switch_hwnd, &source );
-    MapWindowPoints( NULL, switch_hwnd, (POINT *)&source, 1 );
-    x -= source.left;
-    y -= source.top;
     props.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE;
     SetRect( &props.rcDestination, x, y, x + w, y + h );
     props.fVisible = TRUE;
@@ -156,28 +151,18 @@ static BOOL load_settings(void)
     return enabled;
 }
 
-static HICON window_icon( HWND hwnd )
-{
-    HICON icon = NULL;
-
-    SendMessageTimeoutW( hwnd, WM_GETICON, ICON_BIG, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, (DWORD_PTR *)&icon );
-    if (!icon) icon = (HICON)GetClassLongPtrW( hwnd, GCLP_HICON );
-    if (!icon) SendMessageTimeoutW( hwnd, WM_GETICON, ICON_SMALL2, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, (DWORD_PTR *)&icon );
-    if (icon) return CopyIcon( icon );
-    return shellres_icon( 3, CX_ICON );   /* the generic program icon */
-}
-
 static BOOL CALLBACK add_window( HWND hwnd, LPARAM lparam )
 {
     if (count == MAX_WINDOWS) return FALSE;
     if (!taskband_is_task_window( hwnd )) return TRUE;
     windows[count] = hwnd;
-    icons[count] = window_icon( hwnd );
+    icons[count] = taskband_copy_window_icon( hwnd, TRUE );
     count++;
     return TRUE;
 }
 
-/* The active window comes first, as in Windows' list. It need not be the topmost one: an activation doesn't always raise. */
+/* The active window comes first, as in Windows' list. It need not be the topmost one: an activation doesn't always raise.
+ * A dialog that isn't in the list itself stands for the window that owns it. */
 static void active_window_first(void)
 {
     HWND active = GetForegroundWindow();
@@ -185,6 +170,11 @@ static void active_window_first(void)
     int i;
 
     for (i = 0; i < count && windows[i] != active; i++) ;
+    if (i == count)
+    {
+        active = GetAncestor( active, GA_ROOTOWNER );
+        for (i = 0; i < count && windows[i] != active; i++) ;
+    }
     if (!i || i == count) return;
     icon = icons[i];
     memmove( windows + 1, windows, i * sizeof(*windows) );

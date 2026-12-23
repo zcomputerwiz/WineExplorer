@@ -72,7 +72,8 @@ way.
   - Since wexcomp `1f8e5d3a` (`protocol_is_shell_only` in `src/server.c`), the protocols that make a client part of
     the shell are offered only on the private socket `wex-shell-0`: layer-shell (panels, desktop layers),
     ext-session-lock, wlr-output-management, wlr-output-power, wlr-gamma-control, wlr-foreign-toplevel-management
-    and both workspace protocols.
+    and both workspace protocols. Since BINT-54 layer-shell and ext-session-lock are offered to nobody
+    (`WAYLAND_ONE_WINDOW_DESIGN.md`).
   - Explorer and every Windows program it starts use that socket (`WAYLAND_DISPLAY=wex-shell-0`). Native programs
     get `wayland-0` (`src/dlls/wexhost/apps.c`) and no longer see these protocols, and neither do XWayland and
     sandboxed clients.

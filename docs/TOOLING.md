@@ -94,7 +94,9 @@ See [WEXDEV.md](WEXDEV.md) for exact commands, overrides, dependencies and accep
   sessions that run at the same time their own `WINEPREFIX` and `OUT`. The scripts
   stop only what runs in their own `WINEPREFIX` (`lib-stop-mine.sh`), never by name alone: a `pkill -f app-id=wex-` at the end of
   `wayland-hosted-resize.sh` once took the foot of another run, whose `CASE=max` then failed with "not on the output".
-* `scripts/wexbuild-root/x11-fullscreen-taskbar.sh` (`W=BUILD ROW=below|close ROUNDS=5`): the taskbar comes back over a full-screen program in the X11 session (Xvfb, our shell as the window manager). Measure a baseline with the shell that shipped with the older Wine, not with a newer one: the full-screen rule of BINT-37 waits for a message older Wine builds never send. Runs with other `OUT` and `WINEPREFIX` may run at the same time.
+* `scripts/wexbuild-root/x11-work-area.sh` (`W=BUILD ELEVATION=1`, without it nothing is limited): the first 64-bit and the first 32-bit program of an X11 session (Xvfb, one monitor) see the work area end at the taskbar, and their maximized windows end there (BINT-74, `work-area-probe.c`).
+* `scripts/wexbuild-root/x11-fullscreen-taskbar.sh` (`W=BUILD ROW=below|close|mode ROUNDS=5`): the taskbar comes back over a full-screen program in the X11 session (Xvfb, our shell as the window manager). Measure a baseline with the shell that shipped with the older Wine, not with a newer one: the full-screen rule of BINT-37 waits for a message older Wine builds never send. Runs with other `OUT` and `WINEPREFIX` may run at the same time. `ROW=mode` here and `CASE=fs-monitor` of `wayland-placement-cases.sh` (`OUTPUTS=1` a mode change, `OUTPUTS=2` the other monitor) are the only rows that see a full-screen window change what it covers; the harness runs both.
+* A setup step of `x11-shell-kill.sh`, `x11-fullscreen-taskbar.sh` or `wayland-placement-cases.sh` that takes over two minutes writes `OUT/slow-STEP.txt` (processes, threads with wait channels and stacks, gdb backtraces) and a `NOTE` line; after five minutes the run fails. So does a shell in the two X11 scripts that opens no desktop or taskbar.
 * `scripts/wexbuild-root/x11-effects-compare.sh` (with `x11-effects-compare.py` and `scripts/dwm-effects-probe.c`, built with `x86_64-w64-mingw32-gcc -municode -mwindows -o /root/dwm-effects-probe.exe scripts/dwm-effects-probe.c -luser32 -lgdi32 -ldwmapi`): the X11 composer's rounded corners, class drop shadows and backdrops as pixels, for changes to `src/dlls/wexhost/compose.c` and `x11wm.c`. Run it in the wexbuild distribution on the old build with `SAVE=DIR`, then on the new build with `COMPARE=DIR` (`MAXDIFF` pixels allowed, default 0; the taskbar is not compared). Without either it runs four sanity checks on the screenshot. Uses display `:97`, prefix `/root/x11fx-pfx` (made when missing, kept), `W` (default `/root/WE-b141/build/wow64`), `OUT` (default `/root/x11fx-out`); kills every Xvfb and wineserver, so exclusive distro only; about 45 s. Two runs of the same build give 0 differing pixels; halving the corner radius gives 304. The test map (`scripts/lab/test-map.txt`) names it as `x11fx`, which `wex-test.sh` prints rather than runs.
 * `scripts/theme-gallery-probe.c`: from repo root, `x86_64-w64-mingw32-gcc -municode -mwindows -o theme-gallery-probe.exe scripts/theme-gallery-probe.c -luxtheme -lcomctl32 -lgdi32 -luser32 -ladvapi32`. Run `theme-gallery-probe.exe STYLE LOG`, where STYLE is a `.msstyles` path or `-` to keep the current style and LOG is optional. It applies a style, opens two control galleries for 40 seconds and overwrites the specified log. Inspect source for temporary manifest behavior before use.
 * `scripts/sync-files.py`: `python3 scripts/sync-files.py BASE [--deleted] [--full]` prints selected project and stock paths; `--deleted` selects deletions, `--full` includes tracked `src` files. Requires initialized Wine submodule; does not itself copy. `python3 scripts/sync-archive.py PATH_LIST > archive.tar` streams listed repo files as tar, normalizing known text extensions to LF and preserving tracked Git modes. `python3 scripts/sync-overlay.py SOURCE PATH_LIST > overlay.tar` streams mapped private overlays. `python3 scripts/sync-delete.py DEST_ROOT < PATH_LIST` unlinks listed files/symlinks inside that root: destructive, validate the list and destination first. Runtime depends on selected files.
@@ -157,6 +159,10 @@ See [WEXDEV.md](WEXDEV.md) for exact commands, overrides, dependencies and accep
     - WSLg mounts `/tmp/.X11-unix` read-only without the sticky bit, so XWayland, and with it the compositor, cannot
       start. `run.sh` remounts it; do the same for a compositor started by hand.
     - Keep `tests/wex/output` in the copy: `check-handles.py` writes there.
+    - `run.sh` ends with `run-closed-protocols.sh` (nobody gets the session lock and the layer shell, BINT-54).
+    - The SceneFX build (`-Dscenefx=enabled`) runs the same suites with `modprobe vgem` and
+      `WLR_RENDERER_ALLOW_SOFTWARE=1 WEX_BLUR_TEST_VGEM=1`. There, `run-effects.sh` fails its one check for the pixman
+      renderer ("Surface Effects (Pixman)"); that is expected.
 * `tests/uwp/lab-helpers/` (the UWP / Windows App SDK lab in the owned U1 guest): `lab.sh` drives the guest from the host
   (`push`, `wait`; put anything with `$`, quotes or `;` in a pushed script, not inline), `notepad-run.sh` and
   `notepad-bypass-run.sh` run Notepad on a candidate build (the bypass is lab-only and restored by the script),
@@ -340,6 +346,38 @@ session building a tree of its own (`bash .../scripts/lab/wex-make.sh -C <build/
 Rules for sessions: never run `make -jN` directly on the test machine; never build or check out in another session's
 tree (the ISO build's `/root/WineExplorer` included); stop lab VMs that are no longer needed (each holds 4-8 GB and a
 share of the CPU). A queue that keeps ready builds per commit for all sessions is the next step (not yet).
+
+## Which checks when, until the project is feature complete (2026-12-22)
+
+The owner left the amount of testing to the Orchestrator: there is no production release and no user yet, and only lab machines
+are affected. This replaces "the full suite and the image before every merge" in the two sections below; their commands still hold.
+
+1. **Each change: the targeted run** (`wex-test.sh`, "Targeted runs" below), by its author, with a new test for what it fixes. A second
+   session reviews changes to the server, session 0, permissions, protocols, the installer and booting.
+2. **Merging a batch: the landing check, about an hour,** on the merged tree. It answers one question: does the result build,
+   install, log on and draw, and do the areas the batch touches still work?
+
+   ```
+   WEX_HARNESS_STEPS="mode0 static modules" WEX_HARNESS_M0_FWS=uefi \
+   WEX_HARNESS_M0_STAGES="rundialog shellkeys wayland waylandrestart" \
+   WEX_BATCH_SUITE=normal WEX_SUITE_ONLY=SECTIONS scripts/lab/wex-harness.sh REV TAG BASE
+   ```
+
+   (`normal` builds first; `normalsuite` expects the batch's build and refuses another.) SECTIONS are the suite sections of the
+   touched areas. Add `bint`, `x11fx` and `wexcomp` to the steps when the batch changes
+   windows, drawing or the compositor; add BIOS and the stages `defaults startrec` when it changes booting, Setup or the packages; add
+   the package update when it changes setup scripts or packages. A failure is explained before the merge, as always.
+3. **Once a night: the whole harness** on what master holds by then, composition on reduced (full about once a week, or after a
+   change to the composition code). It does not hold a merge that has passed its landing check. A failure is the first work of the
+   next day, and nothing more is merged into that area until it is understood.
+4. **Full before the merge, still,** for what can lose data or lock people out on a machine that takes the update: how session 0
+   stores accounts, keys, permissions or hives, encryption of stored secrets, and Setup's partitioning.
+5. **At the feature-complete milestone and for every release from then on:** everything, both composition modes in full, on both
+   firmwares, with updates from the release before it, real installers and the Windows comparisons, and no unexplained failure.
+
+Why: the faults that mattered in batches 1258 to 1263 were found by targeted runs on the merged tree, by review and by updating
+installed disks; the four-hour runs mostly found faults of tests and of the test machine. They stay useful for what nobody thought
+of, and a night costs nobody a day.
 
 ## Added 2026-11-18: Which checks when (owner's rule)
 
@@ -617,6 +655,14 @@ Notes:
   probes, the provisioning part of `safe-mode.sh`, the installed disk) are refused: make the baseline again.
   `WEX_CHAIN_BASELINE=0` provisions each overlay itself, as before. A single stage by hand:
   `WEX_SAFEMODE_BASELINE=use safe-mode.sh NAME-base-uefi NAME-mine-uefi PHASE`.
+* **The update stage** (since batch 1262). No batch had ever updated an installed machine until 1258's update locked everybody
+  out (BXSRV-28). `WEX_CHAIN_UPDATE_FROM=OLD` adds the stage `update` to the chain: OLD's installed disks (`OLD-bios`, `OLD-uefi`, from
+  the last shipped image; never written) get the new image's packages with dpkg, twice, each with a restart; then session 0's
+  private files, the user's settings and files, elevated programs' locked files, every installed file against the packages, session
+  0's service logs, and five logons (automatic, Welcome screen and safe mode on X11, three Wayland sessions). `vm-prune.sh` must keep OLD's disks; if they
+  are gone, `run-chain.sh --iso OLD.iso OLD defaults` installs them again. The packages come out of the new image
+  (`installer/tests/packages-from-iso.sh`, needs Debian's `dpkg-repack`), because `build-iso.sh` deletes the ones it built. By hand:
+  `installer/tests/update-install.sh --help`. OLD is the last shipped image before the one tested. About 20 minutes for each firmware.
 * **A failed install or baseline** leaves that firmware out; the other firmware's stages still run, and the chain
   still fails.
 * **Readiness from windows, not OCR.** The desktop is up when the X11 session's X server shows the shell's
@@ -798,12 +844,12 @@ steps says PARTIAL and is the way to rerun what failed):
 |---|---|---|
 | `mode0` | `wex-batch.sh`, composition off (the product default): full suite, whole chain on both firmwares | `WEX_HARNESS_M0_STAGES`, `WEX_HARNESS_M0_FWS` |
 | `mode1` | composition on: reduced (the drawing sections and stages, UEFI, on mode0's build) or full (as mode0) | `WEX_HARNESS_MODE1=auto\|reduced\|full\|off` |
-| `static` | the python unittest files that need no build | the lists in the script |
+| `static` | the python unittest files that need no build; `test_b3_machine_root.sh` (setup's permission pass) | the lists in the script |
 | `modules` | Wine tests on the batch build, both architectures, against the baseline file | `WEX_HARNESS_MODTESTS=auto\|all`, `WEX_HARNESS_JOBS` |
 | `appsvc` | app-service fixtures: broker, client, packaged, wexappx, XAML; the U1.1 fixture (`tests/uwp/u1_1/run-fixture.sh`, about 90 s) from `/root/u11-fx`, the unpacked tar of `make-fixture.ps1` on the host: made again after a change of `view.cpp`, `plm.cpp` or the launcher, else the step fails with "did not run" | |
-| `bint` | the Wayland frame rounding sweep (BINT-7) and its regression check | |
+| `bint` | the Wayland frame rounding sweep (BINT-7) and its regression check; `x11-shell-kill.sh`: the shell, and programs with the front, killed in the X11 session: same wineserver, a window in front that takes keys (BINT-57). Log `x11-shell-kill.log`, last line `PASS x11 shell-kill`. `x11-fullscreen-shape.sh` (`W`, `OUT`, `WINEPREFIX`; about a minute): a borderless full-screen window is seen whole (GDI, OpenGL, Direct3D 11, Vulkan), a layered window keeps its shape while it grows, a region and a color key stay through a resize (BINT-73), last line `PASS x11 fullscreen shape`. `x11-fullscreen-taskbar.sh ROW=mode`: the taskbar stays below a full-screen program that changes the display mode (BINT-37, BINT-60). Log `x11-taskbar-mode.log`, last line `PASS x11 full-screen taskbar mode (5 of 5)`. `x11-shell-gone.sh`: programs run on and get their windows back when the shell is killed and started again, with and without `WINE_X11_RETAIN_DESKTOP` (BINT-63; `COMPOSITION=1`, `WAYS=0 SAME_ID=1`), last line `PASS x11 shell-gone`. `x11-alttab-icons.sh`: Alt+Tab shows a different picture for every program, last line `PASS x11 alttab-icons`. `x11-work-area.sh`, also with `ELEVATION=1`: a maximized window ends at the taskbar (BINT-74), last line `PASS x11 work area`. `x11-menu-glass.sh` (log `x11-menuglass.log`): menu bar, scroll bars and clock under Aero, last line `PASS x11 menu-glass`. `x11-thumbnails.sh` (log `x11-thumbs.log`): live thumbnails with the default style and Aero, last line `PASS x11 thumbnails` | |
 | `x11fx` | the X11 composer's pixels against `/root/x11fx-golden`, 0 pixels of difference | `WEX_X11FX_BLESS=1` |
-| `wexcomp` | wexcomp's own tests at the commit REV pins | |
+| `wexcomp` | wexcomp's own tests at the commit REV pins, then the placement cases on that compositor, `CASE=shell-kill` (log `pc-shell-kill.log`) and `CASE=fs-monitor` with one and two outputs (`pc-fs-monitor-mode.log`, `pc-fs-monitor-move.log`) and `CASE=fs-output` (`pc-fs-output.log`: a full-screen window is on its own monitor, also when it moves before its first picture) among them; `wayland-thumbnails.sh` (COMP, W; log `thumbs.log`): x11-thumbnails' window in the Wayland session at 100% and 150%, and the first Alt+Tab, about 2 minutes, last line `PASS wayland thumbnails` | |
 
 **Composition on (`mode1`), owner's decision 2026-12-18.** Composition is off by default, so the full run is mode0's.
 `auto` runs mode1 reduced only when every path the batch changes is on a short list of paths that cannot change what

@@ -97,7 +97,7 @@ CONTENT=${READ#*$'\n'}
 read -r NEW REC_PID REC_START REST <<<"$CONTENT"
 case "$NEW" in 0|1) ;; *) untrusted "the record $RECORD holds no switch value" ;; esac
 [ "$REC_PID" = "$S0_PID" ] && [ "$REC_START" = "$S0_START" ] && [ -z "$REST" ] ||
-    untrusted "the record $RECORD is not this session 0 process's"
+    untrusted "the record $RECORD is not this session 0 process's (it names ${REC_PID:-none} started ${REC_START:-?}, session 0 is $S0_PID started $S0_START)"
 
 OLD=$(head -c 2 "$APPLIED" 2>/dev/null)
 record_applied() {

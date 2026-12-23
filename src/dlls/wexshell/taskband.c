@@ -34,10 +34,12 @@
 #include <shlwapi.h>
 
 #include "wextheme.h"
+#include "shellres.h"
 #include "taskband.h"
 #include "taskbar_props.h"
 #include "linux_windows.h"
 #include "module.h"
+extern void tray_shell_hook(WPARAM code, HWND hwnd);   /* systray.c */
 
 
 #define TASKBAND_CLASS L"MSTaskListWClass"
@@ -105,50 +107,59 @@ static BOOL is_window_taskbar_candidate(HWND hwnd)
     return TRUE;
 }
 
-/* The small icon of the window's program, extracted from its executable (cached per process). */
-static HICON get_process_icon(HWND hwnd)
+/* The icon of the window's program, extracted from its executable (cached per process). */
+static HICON get_process_icon(HWND hwnd, BOOL large)
 {
-    static struct { DWORD pid; HICON icon; } cache[64];
+    static struct { DWORD pid; BOOL large; HICON icon; } cache[128];
     static unsigned int next;
     WCHAR path[MAX_PATH];
     DWORD pid, len = MAX_PATH;
-    HICON small_icon = NULL;
+    HICON icon = NULL;
     HANDLE process;
     unsigned int i;
 
     GetWindowThreadProcessId(hwnd, &pid);
     for (i = 0; i < ARRAY_SIZE(cache); i++)
-        if (cache[i].pid == pid && cache[i].icon) return cache[i].icon;
+        if (cache[i].pid == pid && cache[i].large == large && cache[i].icon) return cache[i].icon;
 
     if (!(process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid))) return NULL;
     if (QueryFullProcessImageNameW(process, 0, path, &len))
-        ExtractIconExW(path, 0, NULL, &small_icon, 1);
+        ExtractIconExW(path, 0, large ? &icon : NULL, large ? NULL : &icon, 1);
     CloseHandle(process);
-    if (!small_icon) return NULL;
+    if (!icon) return NULL;
 
     i = next++ % ARRAY_SIZE(cache);
     if (cache[i].icon) DestroyIcon(cache[i].icon);
     cache[i].pid = pid;
-    cache[i].icon = small_icon;
-    return small_icon;
+    cache[i].large = large;
+    cache[i].icon = icon;
+    return icon;
 }
 
-static HICON get_window_task_icon(HWND hwnd)
+/* The icon of a window, a copy: 16x16 for its taskbar button, 32x32 for Alt+Tab. */
+HICON taskband_copy_window_icon(HWND hwnd, BOOL large)
 {
-    static const WPARAM kinds[] = { 2 /* ICON_SMALL2 */, ICON_SMALL, ICON_BIG };
+    static const WPARAM small_kinds[] = { 2 /* ICON_SMALL2 */, ICON_SMALL, ICON_BIG };
+    static const WPARAM large_kinds[] = { ICON_BIG, 2 /* ICON_SMALL2 */, ICON_SMALL };
+    const WPARAM *kinds = large ? large_kinds : small_kinds;
     HICON icon = NULL;
     DWORD_PTR res;
     unsigned int i;
 
-    for (i = 0; i < ARRAY_SIZE(kinds) && !icon; i++)
+    for (i = 0; i < ARRAY_SIZE(small_kinds) && !icon; i++)
+    {
         if (SendMessageTimeoutW(hwnd, WM_GETICON, kinds[i], 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, &res) &&
             res)
             icon = CopyIcon((HICON)res);
-    if (!icon && (res = GetClassLongPtrW(hwnd, GCLP_HICONSM))) icon = CopyIcon((HICON)res);
+        /* the class's large icon before a small one of the window, as win32u chooses */
+        if (!icon && large && !i && (res = GetClassLongPtrW(hwnd, GCLP_HICON))) icon = CopyIcon((HICON)res);
+    }
+    if (!icon && !large && (res = GetClassLongPtrW(hwnd, GCLP_HICONSM))) icon = CopyIcon((HICON)res);
     /* Wine icon handles are process-local. Use the actual window's published
      * pixels before falling back to its executable, which loses folder icons. */
-    if (!icon) icon = linux_windows_copy_icon(hwnd, 16);
-    if (!icon && (res = (DWORD_PTR)get_process_icon(hwnd))) icon = CopyIcon((HICON)res);
+    if (!icon) icon = linux_windows_copy_icon(hwnd, large ? 32 : 16);
+    if (!icon && (res = (DWORD_PTR)get_process_icon(hwnd, large))) icon = CopyIcon((HICON)res);
+    if (!icon && large) icon = shellres_icon(3, 32);   /* the generic program icon */
     if (!icon) icon = CopyIcon(LoadIconW(NULL, (const WCHAR *)IDI_APPLICATION));
     return icon;
 }
@@ -298,7 +309,7 @@ void taskband_add_window(HWND hwnd)
     GetWindowThreadProcessId(hwnd, &item->process_id);
     fill_group_info(item);
     GetWindowTextW(hwnd, item->title, sizeof(item->title)/sizeof(WCHAR));
-    item->icon = get_window_task_icon(hwnd);
+    item->icon = taskband_copy_window_icon(hwnd, FALSE);
     item->minimized = IsIconic(hwnd);
     item->active = (hwnd == GetAncestor(GetForegroundWindow(), GA_ROOTOWNER));
     item->seen = TRUE;
@@ -450,7 +461,7 @@ void taskband_update_window(HWND hwnd)
 
     GetWindowTextW(hwnd, item->title, sizeof(item->title)/sizeof(WCHAR));
     if (item->icon) DestroyIcon(item->icon);
-    item->icon = get_window_task_icon(hwnd);
+    item->icon = taskband_copy_window_icon(hwnd, FALSE);
     /* HSHELL_REDRAW can arrive before the other process's X11 property update.
      * Refresh once after the notification has settled, rather than caching the
      * previous folder's pixels until another shell event happens. */
@@ -780,7 +791,10 @@ static void show_group_menu(HWND hwnd, TASK_ITEM *group, POINT pt)
 static LRESULT CALLBACK taskband_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     if (msg && msg == g_taskband.shell_hook_msg)
+    {
+        tray_shell_hook(wparam, (HWND)lparam);   /* the taskbar's full-screen rule (BINT-37) */
         return taskband_handle_shell_hook(wparam, lparam);
+    }
 
     switch (msg)
     {
@@ -929,7 +943,7 @@ static LRESULT CALLBACK taskband_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM
                 if (!item->icon_dirty) continue;
                 item->icon_dirty = FALSE;
                 if (item->icon) DestroyIcon(item->icon);
-                item->icon = get_window_task_icon(item->target_hwnd);
+                item->icon = taskband_copy_window_icon(item->target_hwnd, FALSE);
                 InvalidateRect(hwnd, button_rect(item), FALSE);
             }
             return 0;

@@ -6,6 +6,62 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+# Compute versions that sort above the old fixed ones (11.19-wineexplorer1, 1.0-1) under Debian's rules:
+# upstream_version is compared first, where "" < "+" (only "~" sorts before ""), so 11.19+wex... >> 11.19 and
+# 1.0+wex... >> 1.0 regardless of the debian revision.
+# WEX_PACKAGE_VERSION_SUFFIX (e.g. wex20261222081200.2478c3d1ced0 or ...dirty) lets callers that package a
+# git archive export (installer/tests/build-test-iso.sh) pass the exported commit's suffix instead of reading
+# the build clone's HEAD.
+WINE_VERSION_BASE="11.19"
+SESSION_VERSION_BASE="1.0"
+WINE_VERSION_FALLBACK="11.19-wineexplorer1"
+SESSION_VERSION_FALLBACK="1.0-1"
+
+compute_package_versions()
+{
+    local suffix="${WEX_PACKAGE_VERSION_SUFFIX:-}"
+    local revision commit_time dirty diff_rc
+
+    if [ -n "$suffix" ]; then
+        if [[ ! "$suffix" =~ ^[A-Za-z0-9][A-Za-z0-9.+~]*$ ]]; then
+            echo "ERROR: Invalid WEX_PACKAGE_VERSION_SUFFIX: $suffix" >&2
+            exit 1
+        fi
+        WINE_VERSION="${WINE_VERSION_BASE}+${suffix}-1"
+        SESSION_VERSION="${SESSION_VERSION_BASE}+${suffix}-1"
+        return 0
+    fi
+
+    if command -v git >/dev/null 2>&1 && [ -e "$ROOT_DIR/.git" ] &&
+       revision=$(git -c safe.directory='*' -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null) &&
+       [[ "$revision" =~ ^[0-9a-f]{40}$ ]] &&
+       commit_time=$(TZ=UTC git -c safe.directory='*' -C "$ROOT_DIR" log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD 2>/dev/null) &&
+       [[ "$commit_time" =~ ^[0-9]{14}$ ]]; then
+        dirty=""
+        diff_rc=0
+        # Ignore dirty submodule worktrees because scripts/assemble.sh modifies wine/ during a normal build;
+        # a moved submodule commit (gitlink mismatch) or any changed tracked file in this repo still adds .dirty.
+        git -c safe.directory='*' -C "$ROOT_DIR" diff --ignore-submodules=dirty --quiet HEAD -- 2>/dev/null || diff_rc=$?
+        if [ "$diff_rc" -ne 0 ]; then
+            dirty=".dirty"
+        fi
+        suffix="wex${commit_time}.${revision:0:12}${dirty}"
+        WINE_VERSION="${WINE_VERSION_BASE}+${suffix}-1"
+        SESSION_VERSION="${SESSION_VERSION_BASE}+${suffix}-1"
+    else
+        echo "WARNING: No git checkout found at $ROOT_DIR (or git unavailable); using fixed fallback package versions." >&2
+        WINE_VERSION="$WINE_VERSION_FALLBACK"
+        SESSION_VERSION="$SESSION_VERSION_FALLBACK"
+    fi
+}
+
+compute_package_versions
+if [ "${1:-}" = "--print-versions" ]; then
+    printf 'wineexplorer=%s\nwineexplorer-session=%s\n' "$WINE_VERSION" "$SESSION_VERSION"
+    exit 0
+fi
+
 BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/build/wow64}"
 OUT_DIR="${OUT_DIR:-$SCRIPT_DIR/live-build/config/packages.chroot}"
 
@@ -56,7 +112,7 @@ trap 'rm -rf -- "$PACKAGE_STAGE"' EXIT
 STAGE_WINE="$PACKAGE_STAGE/wine"
 STAGE_SESSION="$PACKAGE_STAGE/session"
 
-echo "=== 1. Packaging wineexplorer ==="
+echo "=== 1. Packaging wineexplorer ($WINE_VERSION) ==="
 mkdir -p "$STAGE_WINE/DEBIAN"
 mkdir -p "$STAGE_WINE/usr/local"
 
@@ -220,7 +276,7 @@ chmod 755 "$STAGE_WINE/DEBIAN/postinst"
 
 cat > "$STAGE_WINE/DEBIAN/control" <<EOF
 Package: wineexplorer
-Version: 11.19-wineexplorer1
+Version: $WINE_VERSION
 Section: otherosfs
 Priority: optional
 Architecture: amd64
@@ -232,9 +288,9 @@ Description: Wine customized and configured with Windows XP / Server 2003 shell
 EOF
 
 stage_license_documents "$STAGE_WINE" wineexplorer
-pack_deb "$STAGE_WINE" wine "$OUT_DIR/wineexplorer_11.19-wineexplorer1_amd64.deb"
+pack_deb "$STAGE_WINE" wine "$OUT_DIR/wineexplorer_${WINE_VERSION}_amd64.deb"
 
-echo "=== 2. Packaging wineexplorer-session ==="
+echo "=== 2. Packaging wineexplorer-session ($SESSION_VERSION) ==="
 mkdir -p "$STAGE_SESSION/DEBIAN"
 mkdir -p "$STAGE_SESSION/usr/local/bin"
 mkdir -p "$STAGE_SESSION/usr/local/sbin"
@@ -565,15 +621,17 @@ exit 0
 EOF
 chmod 755 "$STAGE_SESSION/DEBIAN/postinst"
 
+# Replaces: matches only the package from before the split, 11.19-wineexplorer1; 11.19+wex...-1 sorts above 11.19-wineexplorer2
+# (said here: a package's control file must not hold comments)
 cat > "$STAGE_SESSION/DEBIAN/control" <<EOF
 Package: wineexplorer-session
-Version: 1.0-1
+Version: $SESSION_VERSION
 Section: x11
 Priority: optional
 Architecture: all
 Maintainer: WineExplorer Team <wineexplorer@local>
 Recommends: systemd-zram-generator
-Depends: wineexplorer, wexcomp, acl, logrotate, locales, lightdm, lightdm-gtk-greeter, accountsservice, xterm, xorg, xserver-xorg-video-all, xserver-xorg-input-all, x11-xserver-utils, x11-utils, xdotool, libfdisk1, libblkid1, ncurses-bin, desktop-base, python3, python3-dbus, python3-gi, vulkan-tools, winetricks, cabextract, zenity, pkexec, xvfb, xauth
+Depends: wineexplorer, wexcomp, acl, logrotate, libcap2-bin, locales, lightdm, lightdm-gtk-greeter, accountsservice, xterm, xorg, xserver-xorg-video-all, xserver-xorg-input-all, x11-xserver-utils, x11-utils, xdotool, libfdisk1, libblkid1, ncurses-bin, desktop-base, python3, python3-dbus, python3-gi, vulkan-tools, winetricks, cabextract, zenity, pkexec, xvfb, xauth
 Replaces: wineexplorer (<< 11.19-wineexplorer2)
 Description: WineExplorer session scripts and desktop configuration
  Session scripts, Xorg configurations, LightDM greeter and systemd setup units
@@ -581,7 +639,7 @@ Description: WineExplorer session scripts and desktop configuration
 EOF
 
 stage_license_documents "$STAGE_SESSION" wineexplorer-session
-pack_deb "$STAGE_SESSION" session "$OUT_DIR/wineexplorer-session_1.0-1_all.deb"
+pack_deb "$STAGE_SESSION" session "$OUT_DIR/wineexplorer-session_${SESSION_VERSION}_all.deb"
 
 # Clean up staging
 rm -rf "$STAGE_WINE" "$STAGE_SESSION"

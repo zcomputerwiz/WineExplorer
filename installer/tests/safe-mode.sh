@@ -488,7 +488,7 @@ open_menu() {
     # A start that misses the menu goes on to the desktop, where the start-up check counts it, and so saves the
     # control set as Last Known Good (2026-11-12, OVMF: lastgood then "restored" the change it had to undo). The disk
     # is snapshotted first and put back before the second try. One snapshot at a time, replaced at the next menu.
-    local try oneshot menu_wait
+    local try oneshot menu_wait err
     qemu-img snapshot -d menu-try "$STATE/disk.qcow2" >/dev/null 2>&1
     qemu-img snapshot -c menu-try "$STATE/disk.qcow2" || fail "cannot snapshot the overlay before the menu"
     for try in 1 2 3; do
@@ -498,7 +498,12 @@ open_menu() {
         # 2026-11-18): the loader shows the menu at this start without any key, whatever the load, and deletes the
         # variable. Taps of F8 stay the fallback for a VM without a variable store (no split OVMF files).
         oneshot=0
-        if [ "$FIRMWARE" != bios ] && "${V[@]}" loader-timeout "$TEST" 120 >/dev/null 2>&1; then oneshot=1; fi
+        if [ "$FIRMWARE" != bios ]; then
+            if err=$("${V[@]}" loader-timeout "$TEST" 120 2>&1 >/dev/null); then oneshot=1
+            else   # said aloud: without virt-fw-vars batch 1261 missed the menu three times (2026-12-22)
+                echo "  WARNING: the boot menu cannot be made to wait, F8 is tapped instead: $(tail -n 1 <<< "$err")"
+            fi
+        fi
         "${V[@]}" start "$TEST" "${START_ARGS[@]}" --paused >/dev/null || fail "QEMU did not start"
         menu_wait=30
         if [ "$FIRMWARE" = bios ]; then

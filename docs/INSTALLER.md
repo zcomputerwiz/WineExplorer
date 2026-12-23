@@ -104,6 +104,10 @@ The installer polish work completed the visual parity and integration items:
 
 The installation medium is a bootable hybrid ISO image produced using Debian's `live-build` tool (`installer/build-iso.sh`). The boot environment and installed target payload share the same compressed root squashfs (`/live/filesystem.squashfs`).
 
+### Package Versioning
+
+`installer/package-wine.sh` versions `wineexplorer` and `wineexplorer-session` from the packaged WineExplorer commit, matching `installer/package-wexcomp.sh`: `11.19+wex<YYYYMMDDHHMMSS>.<hash12>-1` and `1.0+wex<YYYYMMDDHHMMSS>.<hash12>-1` (UTC committer timestamp and the first 12 characters of the commit hash). Because Debian compares `upstream_version` before the debian revision and treats an empty string as sorting below `+`, both sort above the old fixed versions (`11.19-wineexplorer1`, `1.0-1`), while `wineexplorer-session`'s `Replaces: wineexplorer (<< 11.19-wineexplorer2)` still matches only the old pre-split package. `installer/tests/build-test-iso.sh` passes the exported commit's suffix via `WEX_PACKAGE_VERSION_SUFFIX` (e.g. `wex20261222081200.2478c3d1ced0`) through `installer/build-iso.sh` to `package-wine.sh` so the build clone's own `HEAD` is ignored. Without that variable, `package-wine.sh` reads the checkout it lives in, appends `.dirty` when tracked files in the checkout (or submodule gitlinks) differ from `HEAD`, and falls back to the fixed versions with a warning when git or a checkout is unavailable. Dirty submodule working trees are ignored during the check because `scripts/assemble.sh` modifies `wine/` in place during a normal build.
+
 ### Stage 1: Text-Mode Setup (`installer/textsetup/`)
 - **Console Environment**: Runs on `tty1` via `wex-textsetup.service` with `StandardOutput=tty` and kernel flags `quiet loglevel=3 systemd.show_status=false`.
 - **Display**: 80×25 VGA text console cloning Windows XP: blue background (`0x0000AA`), white text, yellow highlight headers, status bar at line 24.
@@ -229,6 +233,7 @@ OemSkipEula = Yes
 AutomaticUpdates = Yes
 TargetDisk = /dev/sda
 Repartition = Yes
+; MokPassword = ""           (with Secure Boot on: 1-256 printable ASCII chars, no spaces)
 
 [GuiUnattended]
 TimeZone = "UTC"
@@ -274,6 +279,44 @@ WORK_DIR=/root/iso-work/work OUT_ISO=/root/iso-work/wineexplorer.iso ./installer
 # 3. Run interactive end-to-end installation test in QEMU/KVM
 ./installer/tests/install-interactive.sh /root/iso-work/wineexplorer.iso /root/install-test-password.txt wex-test-vm
 ```
+
+---
+
+## Secure Boot
+
+Text-mode Setup supports UEFI installations with Secure Boot enabled using Vintner Boot tier B (a per-machine signing
+key enrolled once as a Machine Owner Key through MokManager):
+
+- **Detection**: Setup reads `/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c` (4 attribute
+  bytes followed by a single value byte; `1` means enabled). On BIOS, without `efivarfs`, or on any read error, Setup
+  treats Secure Boot as off and behaves unchanged; on UEFI it says so in `/var/log/vintner-install.log`.
+- **Notice and one-time password**: When Secure Boot is on, Setup shows an early notice page (before anything is
+  written to disk) explaining the one-time MokManager step. At the end of Stage 1, Setup generates an 8-character
+  password from `/dev/urandom` (no modulo bias) out of 23 lowercase letters and digits: without `l`, `o`, `i`, `0`, `1`, `u`,
+  `v` (easily confused), and without the letters that a German or French keyboard has elsewhere (`a m q w y z`), because MokManager assumes a US
+  keyboard; shows it spaced out clearly with the MokManager steps (**Enroll MOK**, **Continue**, **Yes**, password,
+  **Reboot**), and waits for **ENTER** with no countdown. If enrollment fails, turning Secure Boot off in firmware
+  settings lets the installed system start with nothing lost.
+- **Password handling**: Setup writes the password to a mode-`0600` temporary file on `/run` (tmpfs, bind-mounted into
+  `/target/run`), passes its filename as the optional 7th argument to `install-vintner.sh` using `execv`, and unlinks
+  the file on every exit path (including failure). `install-vintner.sh` never reads or logs the file's contents; it
+  passes `--secure-boot B --mok-password-file <chroot path>` to `vintner install` when an ESP is also present.
+- **`sbsigntool` requirement**: `installer/build-iso.sh` adds `sbsigntool` (`sbsign` and `sbverify`) to the live
+  system through `vintner.list.chroot`. `layout.inf` copies it into the target and text-mode Setup does not purge it.
+  `install-vintner.sh` verifies both `sbsign` and `sbverify` inside the target chroot and fails with a clear message if
+  either is missing. Installs with `--firmware both` (BIOS boot + ESP) remain supported.
+- **Failure screen**: If the start-up step fails for any reason, Setup shows the last meaningful line of the target's
+  `/var/log/vintner-install.log` (control characters filtered and cut to the screen width) alongside
+  "Setup cannot continue". With Secure Boot on it adds what to do if MokManager appears at the next start (the request may
+  already be written, for a password that nobody has seen): "Continue boot".
+- **Unattended installs**: `[Unattended] MokPassword` supplies a 1–256 character printable ASCII password with no
+  spaces. If omitted or empty with Secure Boot on, Setup generates one, shows the final password page, and waits for
+  **ENTER**; if provided and valid, Setup reboots without waiting.
+- **Important**: Turning Secure Boot **on** later on a system that was installed with Secure Boot off stops the system
+  from starting, because its boot loader was not set up and enrolled for Secure Boot.
+- **Test script**: `installer/tests/secureboot-install.sh ISO [VM_PREFIX]` tests both a Secure Boot on install (via
+  `scripts/vmtest.py start --efi-secure`, driving MokManager by OCR and key presses, reporting Secure Boot state,
+  kernel lockdown status, and `vintner status`) and an unchanged Secure Boot off install.
 
 ---
 

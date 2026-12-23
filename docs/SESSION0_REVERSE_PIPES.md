@@ -212,7 +212,7 @@ outward:
   - **Storage (draft 5, the reviewer's recommendation):** a key in session 0's machine registry,
     `HKLM\System\WineExplorer\Session0LrpcNames`. Each value is named after an endpoint name, and its data
     (`REG_SZ`) is the creating image. The key's descriptor gives SYSTEM and Administrators full control and nobody
-    else any access. Session 0's server already persists the machine registry with an atomic save in a format it
+    else any access; a key that came without a stored descriptor has the same default (BXSRV-33). Session 0's server already persists the machine registry with an atomic save in a format it
     already parses, and machine-registry writes go through session 0 anyway. So the set needs no new path, parser
     or `fsync` code in `server/`, which keeps the stock change smaller. An administrator who clears it with regedit
     does an ordinary admin action. Draft 4's file (`/var/lib/wineexplorer/session0-lrpc-names`) is dropped.

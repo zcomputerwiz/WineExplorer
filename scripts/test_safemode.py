@@ -146,10 +146,10 @@ class TestSyntax(unittest.TestCase):
         chain = (tests / "run-chain.sh").read_text(encoding="utf-8")
         phases = set(re.findall(r"^phase_([a-z0-9]+)\(\)", VM_TEST.read_text(encoding="utf-8"), re.M))
         for stage in ("accounts", "classic", "rundialog", "startrec", "waylanddisplay", "waylandsafe", "waylandcmd",
-                      "waylandshellrestart"):
+                      "waylandshellrestart", "shellkeys", "waylandshellkeys"):
             self.assertIn(stage, phases)
             self.assertIn(stage, chain)
-        self.assertIn("STAGES=(defaults startrec wayland classic accounts rundialog popups shellrestart journal uwpxaml "
+        self.assertIn("STAGES=(defaults startrec shellkeys wayland classic accounts rundialog popups shellrestart journal uwpxaml "
                       "waylandrestart)", chain)
         self.assertIn('bash "$SRC/installer/tests/safe-mode.sh"', chain)   # the copy, not the checkout
         # and the runner itself runs from the copy (an edit of the checkout's copy broke a run once)
@@ -2459,7 +2459,13 @@ class TestUnitsAndLoader(unittest.TestCase):
         iso_menu = (installer / "live-build" / "config" / "hooks" / "live" / "9000-grub-menu.binary").read_text(
             encoding="utf-8")
         self.assertNotIn("configfile /boot/grub/grub.cfg", iso_menu)
-        self.assertIn("chainloader ($wexesp)/EFI/vintner/systemd-bootx64.efi", iso_menu)
+        # installed for Secure Boot the disk has the shim instead; asked for first. The loader's own device is $root
+        # (B315): no device in the path
+        self.assertIn("--set=root /EFI/vintner/shimx64.efi", iso_menu)
+        self.assertIn("--set=root /EFI/vintner/systemd-bootx64.efi", iso_menu)
+        self.assertLess(iso_menu.index("chainloader /EFI/vintner/shimx64.efi"),
+                        iso_menu.index("chainloader /EFI/vintner/systemd-bootx64.efi"))
+        self.assertNotIn("chainloader (", iso_menu)
         self.assertNotIn("desktop-base", (installer / "live-build" / "config" / "hooks" / "normal" /
                                           "0500-enable-services.hook.chroot").read_text(encoding="utf-8"))
         self.assertNotIn("wineexplorer.cfg", (installer / "textsetup" / "install-vintner.sh").read_text(encoding="utf-8"))
