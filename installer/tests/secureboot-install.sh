@@ -102,11 +102,11 @@ $mok_ready || fail "MokManager did not appear within 1200s"
 
 # Drive MokManager: Enroll MOK -> Continue -> Yes -> password -> Reboot.
 "${V[@]}" key "$VM_ON" down ret >/dev/null
-"${V[@]}" wait "$VM_ON" "Continue" --timeout 30 || fail "MokManager Enroll MOK screen did not show Continue"
+"${V[@]}" wait "$VM_ON" "View key" --timeout 30 || fail "MokManager did not show the key (View key 0, Continue)"
 "${V[@]}" shot "$VM_ON" "$STATE/mok-enroll.png" >/dev/null
 
 "${V[@]}" key "$VM_ON" down ret >/dev/null
-"${V[@]}" wait "$VM_ON" "Yes" --timeout 30 || fail "MokManager confirmation screen did not show Yes"
+"${V[@]}" wait "$VM_ON" "Enroll the key" --timeout 30 || fail "MokManager did not ask \"Enroll the key(s)?\" (No, Yes)"
 "${V[@]}" shot "$VM_ON" "$STATE/mok-confirm.png" >/dev/null
 
 "${V[@]}" key "$VM_ON" down ret >/dev/null
