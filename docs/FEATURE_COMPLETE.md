@@ -2,7 +2,7 @@
 <!-- Copyright 2026 WineExplorer contributors -->
 # Feature complete: a proposal (2026-12-22)
 
-**Draft for the owner.** Decided so far: Wayland may be a preview (question 2); the rest is open. "Feature complete" is the point after which only fixes, polish and releases follow.
+**Decided by the owner (2026-12-22 and 23):** Wayland may be a preview, Fluent has to be polished and Aero functional, a selection of Store apps has to work out of the box, and the Microsoft Store itself is a goal. Open: real test PCs (question 4) and where updates come from (question 5). "Feature complete" is the point after which only fixes, polish and releases follow.
 From then on every release gets the whole test run (`TOOLING.md`, "Which checks when").
 
 The rule used for the list: a person who knows Windows XP uses the system for a week, at home or in a small office, without
@@ -24,24 +24,36 @@ Marks: **C** checked in the code on 2026-12-22, **D** from our documents, which 
 | 8 | **Stored passwords and keys are protected per user** (BXSRV-12) | In work; ships as a whole | in work |
 | 9 | **Secure Boot:** Setup explains it at once, then supports it | The boot loader can do it, Setup cannot (C) | M |
 | 10 | **Updates:** versions that grow, an update that keeps settings and files, and a way to get it without a terminal | Versions and the update test are done today (C); no update channel yet | M |
-| 11 | **The themes that are offered are whole:** Aero and Fluent as in `VISUAL_AUDIT_2026-12-22.md`, packages A to D | Luna and Classic are; Fluent has no visual style (C) | L |
+| 11 | **Fluent is polished** (`VISUAL_AUDIT_2026-12-22.md`, packages A to D). Aero is functional: it can be chosen and used without faults, but need not look finished | Luna and Classic are whole; Fluent has no visual style (C) | L |
 | 12 | **High contrast** and the keyboard aids (Sticky Keys and the like) | Off, always (D) | M |
 | 13 | **One browser and one mail or office program installed by the user, that keep working** | Edge as a component works; installed by a user it fails (B108, D) | M |
 
+## Goals from the owner's answers of 2026-12-23
+
+| # | What | Today | Size |
+| --- | --- | --- | --- |
+| 14 | **Packaged apps "just work" out of the box:** a selection of packages from the Windows 10 machine and the Windows 11 host installs, starts, can be used and closes, on a fresh installation without tricks. The list and the result of each are in `docs/uwp/APP_SELECTION.md` (to be made) | Calculator and Notepad run (C) | L |
+| 15 | **The Microsoft Store works:** a goal of its own, in steps: it starts and shows its pages; search and an app's page; a free app is installed; signing in | Installs and starts, fails in its `App` constructor (`docs/uwp/STORE_APP.md`, parked 2026-12-15 with XamlShim 0.3.14, not tried since) | L, unknown in parts |
+
+Limits for both: Microsoft's packages are used in the lab only and never enter a repository, CI or a release. No licence check or copy protection is
+worked around: an app that Windows itself would refuse to run without a licence is noted as such. Signing in is done by the owner, by hand.
+Whether 15 holds the milestone is decided when the first steps show how far it is; it is worked on in any case.
+
 ## Can come after
 
-Animations and the Windows 7 and 10 taskbar functions (audit packages F and G). Wayland as the default session. The Microsoft Store
-program (parked) and signing in with a Microsoft account. Office with Click-to-Run. Event subscriptions, Disk Management and the other
+Animations and the Windows 7 and 10 taskbar functions (audit packages F and G). Wayland as the default session. Aero's finish. Office with Click-to-Run. Event subscriptions, Disk Management and the other
 snap-ins that are gray today. Group Policy beyond what is read now. Magnifier, Narrator and the on-screen keyboard. Translations.
 RAID roots.
 
 ## Questions that decide the size
 
-1. **Fluent and Aero:** must both be whole for the milestone, or is one modern theme enough, with the other marked as a preview?
+1. **Fluent and Aero: decided by the owner on 2026-12-23:** "Fluent should be polished. Aero should be functional, but isn't strictly required."
 2. **Wayland: decided by the owner on 2026-12-22.** The milestone may be reached with X11 as the supported session and Wayland as a preview.
    Setup and the session list must then say "preview", and faults that only Wayland has don't hold the milestone.
-3. **Store apps:** is "Calculator and Notepad run when installed from a package" enough?
-4. **Real hardware:** the labs are virtual machines, nearly all without a real graphics card. The milestone needs at least one or two real PCs.
+3. **Store apps: decided by the owner on 2026-12-23:** yes, and "we should test a selection of packages from the Windows 10 vm and Windows 11 host to
+   ensure they 'just work' out of the box". "The Store working should be a goal, so if that hasn't been done yet we can focus on it" (14 and 15).
+4. **Real hardware (open):** the labs are virtual machines, nearly all without a real graphics card. The milestone needs at least one or two real PCs.
+5. **Updates (open):** where installed PCs get them from; suggested: one signed package repository for WineExplorer and Vintner Boot together.
 
 ## Documents to correct on the way
 
