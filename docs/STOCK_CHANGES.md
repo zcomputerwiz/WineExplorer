@@ -11921,3 +11921,7 @@ System log for each host and each refusal). The host has the service's environme
 `WINEDEBUGLOG` too, so what an action prints goes into the service's log. Tests: suite section `c7_msi` (the EXE and the 32- and 64-bit DLL actions
 without impersonation as SYSTEM in session 0 with a deferred action's view, an impersonated one as the elevated user,
 the folder removed, the gate's refusals of a limited administrator and of a per-user request); `scripts/msisys_probe.c`.
+
+## winedbg: no message box on a window station that is not shown (B312, 2026-12-23)
+
+- `programs/winedbg/crashdlg.c`: `msgbox_res_id` asks `is_visible()` as `display_crash_dialog` does, and says "cancel" where nobody could answer.
