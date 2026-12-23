@@ -907,7 +907,7 @@ rsaenh follow it. dssenh and schannel need the same look.
 Office and licensing prefixes, the U1 guests) and which need a rebuild, so a refused blob there is not taken for a
 regression. The list is not made yet. The ISO's template is built fresh each time and is not affected.
 
-### 4.11 Automatic logon: the second protector (reviewed 2026-12-22: direction GO, C1 to C5 below; not built)
+### 4.11 Automatic logon: the second protector (reviewed 2026-12-22: GO to build; not built)
 
 **The problem.** Nobody types a password at an automatic logon. The keys then open only through a `file` protector, and the module drops
 that one at the second password logon (D3). An account with a password that is logged on automatically after that finds its keys closed:
@@ -920,15 +920,27 @@ saved passwords nor saves new ones, until somebody logs on with the password. No
 AccountsService (`SetAutomaticLogin`) or by editing lightdm's files. **Windows** keeps the password itself as an LSA secret and logs on
 with it, so the keys open.
 
-**1. The setting: lightdm is asked, there is no parser of ours.** The root parent runs `/usr/sbin/lightdm --show-config` (a fixed path, an empty
-environment, a deadline) and reads the merged settings. Measured on lightdm 1.32.0-6+deb13u1: it reads `*.conf` only, in name order, from
+**1. The setting: lightdm is asked, there is no parser of ours.** The root parent has `/usr/sbin/lightdm --show-config` run and reads the merged
+settings. Measured on lightdm 1.32.0-6+deb13u1: it reads `*.conf` only, in name order, from
 `lightdm.conf.d` below `/usr/share`, `/usr/local/share`, `/etc/xdg` and `/etc`, then `/etc/lightdm/lightdm.conf`; the last value counts, an empty one
 too; `[SeatDefaults]` is `[Seat:*]` (our own installer writes it); `[Seat:seat0]` and `[Seat:seat*]` stay sections of their own; a file with one
-bad line is skipped as a whole, with a warning ahead of the settings. The answer is one of three:
-- **yes:** a seat section's `autologin-user` is this account;
-- **no:** the output is as expected, and no section names it;
-- **unknown:** anything else: lightdm missing, failed or late, a line we do not know (such as that warning), or a `pam-autologin-service` other
-  than `lightdm-autologin` (the module would never see the logon of point 5). Then no protector is made or removed, and one line is logged.
+bad line is skipped as a whole, with a warning ahead of the settings and status 0. It answers without root too, in 6 ms (warm), and has a line for
+each file or folder that it cannot read. The answer is one of three:
+- **yes:** any seat section's `autologin-user` is this account, on purpose also when a more specific section empties it again;
+- **no:** the output has the expected form, and no section names it;
+- **unknown:** anything else: lightdm missing, failed or late, more than 64 KB, a line cut off, or a line of another form than a section, `X  key=value`,
+  the list of sources or an empty one (such as that warning); or a `pam-autologin-service` other than `lightdm-autologin` (the module would never
+  see the logon of point 6). Lines are judged by their form, not by known keys: a new key of a new lightdm is no "unknown". One line at warning level
+  names lightdm's settings as the cause.
+
+The answer decides point 3 and whether the new record of point 5 gets a kept protector, nothing else: "unknown" makes and removes nothing in point 3 and
+gives the new record none. The change of point 4 and the removals of points 5 and 6 do not depend on it.
+
+**How it is started.** Only at a password logon that has a job, after the account was accepted; not for a password change and not in `lightdm-autologin`.
+The process closes every descriptor above 2 (the caller may be lightdm's session child or sshd's monitor), has `/dev/null` for input and one pipe
+for its output, an empty environment, `/` as its folder, default signal handlers, an empty signal mask and a process group of its own; it becomes
+`nobody` without groups and with `no_new_privs`, and then does nothing but the exec, or ends. The parent waits as in `run_job` (SIGCHLD at its default, a parent-death signal in the child, `pidfd` and `poll`), at most 1 s, which
+counts against the 8 s of the whole step; after that it ends the group and waits for exactly that process.
 
 **2. The digest (C1).** Locking an account puts `!` before the hash, and our own tools do that. A shadow field that starts with `!` or `*` gives
 no digest, so nothing is decided from it: a locked account does not look like a reset one.
@@ -943,8 +955,8 @@ protector or a `pending` one opened it.
   write, and no removal takes a record's last protector. `make_link` must tell "it has one" from "it could not be added"; only the first
   counts as having one.
 
-**4. A change to a blank password (C2)** turns kept protectors into active ones, on every record, and the old password's protector goes as it
-does today. Else the next password, for which `pam_unix` asks no old one, would look like a reset.
+**4. A change to a blank password (C2)** turns kept protectors into active ones, on every record. The old password's protector stays, marked
+`pending`, as today. Else the next password, for which `pam_unix` asks no old one, would look like a reset.
 
 **5. An administrator's reset.** No `password` protector opens, every stamp differs (4.8.3), and the current record has a kept protector: that is a
 reset too, and not a record to go on with. A new record is made; **the kept protectors of all older records go in the same write, before the
@@ -966,17 +978,19 @@ account's programs protected: saved passwords, private keys. It is the same on W
 on until the first one after it was switched off. Switching it off does not change the secret: a backup or an image of the disk made in between
 still opens the record's values, later ones too.
 
-**Limits.** An administrator who clears the password leaves an empty field: no digest, no signal, and the kept protector goes on opening the old
+**Limits.** While lightdm's settings cannot be read as a whole (a file with a bad line, say), the answer stays "unknown", and a kept protector stays
+also after automatic logon was switched off: the safe side for the data, not for its secrecy, which is why it is logged. An administrator who clears the password leaves an empty field: no digest, no signal, and the kept protector goes on opening the old
 values at the automatic logon, where Windows would close them. Root can read them anyway. Domain accounts are not in this (4.9): their kept protector
 would need an `active` backup record first. Safe Mode refuses the automatic logon in PAM and leaves lightdm's files alone; a password logon there
 still finds "yes".
 
 **Tests.** `test-protect`: kept made in place for all open records; not at a first logon, by a `file` protector alone or by a pending one; gone with "no", nothing
 changed with "unknown"; reset with a kept protector, also with an older record that has a kept one and a link: closed, and not linked to the
-new record; the old password back; password, blank, new password with "yes": the values still open; lock and unlock with an automatic logon in
+new record; reset with "unknown": the new record has no kept one, the older ones are closed; the old password back; password, blank, new password with "yes": the values still open; lock and unlock with an automatic logon in
 between; a disabled blank account; an automatic logon after a reset only removes; a record's last protector stays. The reading of `--show-config`: the
-cases measured above, a wrong service, a late or missing lightdm. `test-pam` with a service `lightdm-autologin`. On the machine: password logon,
-restart with automatic logon, the value opens; then the reset, a restart, and it does not.
+cases measured above, as `nobody` and with files it cannot read, a new key, too much output, a wrong service, a late or missing lightdm; no
+descriptor of the caller reaches it. `test-pam` with a service `lightdm-autologin`. On the machine: password logon,
+restart with automatic logon, the value opens; then the reset, a restart, and it does not. The time of the command at the first logon after a cold start.
 
 ## 5. Smallest change to stock Wine
 
