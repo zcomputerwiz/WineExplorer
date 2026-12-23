@@ -251,8 +251,88 @@ static void Tick()
     }
 }
 
+/* With LocalState\tips.txt: tooltips that the keyboard opens and a slider's own one, for keys and a drag from outside. Logs
+ * each change of what is open and where, of the focus and of the slider. */
+static Slider^ slider;
+static String^ shown;
+
+static void TipsTick()
+{
+    String^ now = L"";
+    auto popups = VisualTreeHelper::GetOpenPopups(Window::Current);
+    for (unsigned int i = 0; i < popups->Size; i++)
+        if (auto t = dynamic_cast<ToolTip^>(popups->GetAt(i)->Child))
+        {
+            auto text = dynamic_cast<TextBlock^>(t->Content);
+            now += L" [" + (text ? text->Text : t->Content ? t->Content->ToString() : L"") + L" " + Place(t) + L"]";
+        }
+    now += L" slider " + slider->Value.ToString();
+    if (now != shown) Log(L"tips open" + now + L" at " + Now());
+    shown = now;
+    if (++ticks == 10)
+    {
+        Log(L"tips place slider " + Place(slider));
+        slider->KeyDown += ref new Input::KeyEventHandler([](Object^, Input::KeyRoutedEventArgs^) { Log(L"tips key at " + Now()); });
+        slider->ValueChanged += ref new RangeBaseValueChangedEventHandler([](Object^, RangeBaseValueChangedEventArgs^ e) { Log(L"tips value " + e->NewValue.ToString() + L" at " + Now()); });
+        Log(L"tips ready");
+    }
+    if (ticks == 450)
+    {
+        Log(L"tips exit");
+        timer->Stop();
+        Application::Current->Exit();
+    }
+}
+
+static void RunTips()
+{
+    auto panel = ref new Canvas();
+    panel->Background = ref new SolidColorBrush(Argb(0xff808080));
+    for (int i = 0; i < 3; i++)
+    {
+        Control^ c;
+        if (i == 1)
+        {
+            slider = ref new Slider();
+            slider->Width = 300;
+            slider->Value = 50;
+            c = slider;
+        }
+        else
+        {
+            auto b = ref new Button();
+            b->Content = i ? L"last" : L"first";
+            auto t = ref new ToolTip();
+            t->Content = i ? L"last tip" : L"first tip";
+            if (i) t->Placement = PlacementMode::Bottom;
+            ToolTipService::SetToolTip(b, t);
+            c = b;
+        }
+        c->Name = i == 0 ? L"first" : i == 1 ? L"slider" : L"last";
+        c->GotFocus += ref new RoutedEventHandler([](Object^ s, RoutedEventArgs^) { Log(L"tips focus " + safe_cast<FrameworkElement^>(s)->Name); });
+        Canvas::SetLeft(c, 40);
+        Canvas::SetTop(c, 100 + 100 * i);
+        panel->Children->Append(c);
+    }
+    panel->RequestedTheme = ElementTheme::Light;
+    Window::Current->Content = panel;
+    Windows::UI::ViewManagement::ApplicationView::GetForCurrentView()->TryResizeView(Size(640, 480));
+    Window::Current->Activate();
+    timer = ref new DispatcherTimer();
+    TimeSpan span;
+    span.Duration = 1000000;
+    timer->Interval = span;
+    timer->Tick += ref new EventHandler<Object^>([](Object^, Object^) { TipsTick(); });
+    timer->Start();
+}
+
 bool XamlProbe::RunLooksSession()
 {
+    if (GetFileAttributesW((Windows::Storage::ApplicationData::Current->LocalFolder->Path + L"\\tips.txt")->Data()) != INVALID_FILE_ATTRIBUTES)
+    {
+        RunTips();
+        return true;
+    }
     auto path = Windows::Storage::ApplicationData::Current->LocalFolder->Path + L"\\looks.txt";
     if (GetFileAttributesW(path->Data()) == INVALID_FILE_ATTRIBUTES) return false;
     FILE* file = nullptr;
