@@ -224,6 +224,8 @@ typedef struct {
 } WEX_DISPLAY;
 DWORD WINAPI WexDisplayGet(WEX_DISPLAY *display);
 DWORD WINAPI WexDisplaySet(const WEX_DISPLAY_MODE *mode, BOOL persist);
+/* Several outputs (X11): keeps the present modes and places of all of them for the next logon. */
+DWORD WINAPI WexDisplaySaveLayout(void);
 
 /* Linux windows: wexhost is the X11 window manager for every program that is not ours (native Linux programs,
  * Steam, Proton games).  The shell puts each of their windows into a Win32 window of its own (the "host"), so the

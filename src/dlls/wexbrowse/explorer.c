@@ -88,6 +88,13 @@ static LRESULT CALLBACK view_notify_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
     /* Group Policy "Remove the shortcut menu of folders": the view shows none, by the mouse or by the keyboard. It
      * is read when the menu is asked for, so that a refresh that applies the policy counts at once. */
     if (msg == WM_CONTEXTMENU && wex_shell_restricted(L"NoViewContextMenu")) return 0;
+    if (msg == WM_COMMAND)
+    {
+        LRESULT ret = DefSubclassProc(hwnd, msg, wparam, lparam);
+        /* the view's own menu can change the view; a command can also have closed the window */
+        if (IsWindow(hwnd) && info->view_window == hwnd) browser_view_command_done(info);
+        return ret;
+    }
     if (msg == WM_NOTIFY)
     {
         NMHDR *nm = (NMHDR *)lparam;
@@ -298,7 +305,23 @@ static void update_path_box(explorer_info *info)
         IEnumIDList_Release(ids);
     }
     else WARN( "Could not enumerate the desktop\n" );
-    SendMessageW(info->path_box,CBEM_SETITEMW,0,(LPARAM)&main_item);
+    {
+        DWORD full_addr = 1, size = sizeof(full_addr);
+        WCHAR full_path[MAX_PATH];
+
+        RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState",
+                     L"FullPathAddress", RRF_RT_REG_DWORD, NULL, &full_addr, &size);
+        if (full_addr && info->pidl && SHGetPathFromIDListW(info->pidl, full_path) && full_path[0])
+        {
+            COMBOBOXEXITEMW addr_item = main_item;
+            addr_item.pszText = full_path;
+            SendMessageW(info->path_box, CBEM_SETITEMW, 0, (LPARAM)&addr_item);
+        }
+        else
+        {
+            SendMessageW(info->path_box, CBEM_SETITEMW, 0, (LPARAM)&main_item);
+        }
+    }
     CoTaskMemFree(main_item.pszText);
 }
 
@@ -361,6 +384,18 @@ static void show_folder_title(explorer_info *info)
     if (!info->pidl) return;
     update_path_box(info);
     set_folder_icons(info->main_window, info->pidl);
+    {
+        DWORD full_title = 0, size = sizeof(full_title);
+        WCHAR full_path[MAX_PATH];
+
+        RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState",
+                     L"FullPath", RRF_RT_REG_DWORD, NULL, &full_title, &size);
+        if (full_title && SHGetPathFromIDListW(info->pidl, full_path) && full_path[0])
+        {
+            SetWindowTextW(info->main_window, full_path);
+            return;
+        }
+    }
     if (SUCCEEDED(SHBindToParent(info->pidl, &IID_IShellFolder, (void **)&parent, &child_pidl)))
     {
         if (SUCCEEDED(IShellFolder_GetDisplayNameOf(parent, child_pidl, SHGDN_FORADDRESSBAR, &strret)) &&
@@ -371,6 +406,13 @@ static void show_folder_title(explorer_info *info)
         }
         IShellFolder_Release(parent);
     }
+}
+
+/* the title, address and icon of what the window shows */
+static void show_title(explorer_info *info)
+{
+    if (info->search && search_ui_results_visible(info->search)) show_search_title(info);
+    else show_folder_title(info);
 }
 
 static void relayout_window(explorer_info *info)
@@ -411,11 +453,6 @@ void browser_exit_search(explorer_info *info)
 static HRESULT WINAPI IExplorerBrowserEventsImpl_fnOnNavigationComplete(IExplorerBrowserEvents *iface, PCIDLIST_ABSOLUTE pidl)
 {
     IExplorerBrowserEventsImpl *This = impl_from_IExplorerBrowserEvents(iface);
-    IShellFolder *parent;
-    PCUITEMID_CHILD child_pidl;
-    HRESULT hres;
-    STRRET strret;
-    WCHAR *name;
 
     if (This->info->sw)
     {
@@ -450,7 +487,7 @@ static HRESULT WINAPI IExplorerBrowserEventsImpl_fnOnNavigationComplete(IExplore
         }
         else browser_exit_search(This->info);
     }
-    update_path_box(This->info);
+    show_folder_title(This->info);
     browser_navigation_state(This->info, FALSE);
     browser_apply_folder_view(This->info);
     taskpane_set_watermark(This->info);
@@ -460,24 +497,7 @@ static HRESULT WINAPI IExplorerBrowserEventsImpl_fnOnNavigationComplete(IExplore
         WCHAR folder[MAX_PATH];
         search_ui_set_scope(This->info->search, view_folder_path(This->info, folder) ? folder : NULL);
     }
-    set_folder_icons(This->info->main_window, pidl);   /* the window shows the icon of the folder it is in */
-
-    hres = SHBindToParent(pidl, &IID_IShellFolder, (void **)&parent, &child_pidl);
-    if (SUCCEEDED(hres))
-    {
-        hres = IShellFolder_GetDisplayNameOf(parent, child_pidl, SHGDN_FORADDRESSBAR, &strret);
-        if (SUCCEEDED(hres))
-            hres = StrRetToStrW(&strret, child_pidl, &name);
-        if (SUCCEEDED(hres))
-        {
-            SetWindowTextW(This->info->main_window, name);
-            CoTaskMemFree(name);
-        }
-
-        IShellFolder_Release(parent);
-    }
-
-    return hres;
+    return S_OK;
 }
 
 static HRESULT WINAPI IExplorerBrowserEventsImpl_fnOnNavigationFailed(IExplorerBrowserEvents *iface, PCIDLIST_ABSOLUTE pidl)
@@ -950,13 +970,24 @@ static LRESULT CALLBACK explorer_wnd_proc(HWND hwnd, UINT uMsg, WPARAM wParam, L
     case WM_SIZE:
         if (info) update_window_size(info,HIWORD(lParam),LOWORD(lParam));
         break;
+    case WM_SETTINGCHANGE:
+        /* a folder option or a policy; the view tells them from the many other settings the same way */
+        if (info && !wParam && (!lParam || !wcsicmp((const WCHAR *)lParam, L"ShellState") || !wcsicmp((const WCHAR *)lParam, L"Policy") ||
+            !wcsicmp((const WCHAR *)lParam, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\IconUnderline")))
+        {
+            show_title(info);
+            browser_apply_folder_view(info);
+            relayout_window(info);
+            if (info->view_window)
+                SendMessageW(info->view_window, WM_SETTINGCHANGE, wParam, lParam);
+            browser_queue_update(info);
+        }
+        break;
     case WM_THEMECHANGED:
         /* a new theme can bring other shell icons (Shell Icons key): reload them in place and show them */
         shellres_reset();
         shellres_reload_shell_icons();
-        if (!info) {}
-        else if (info->search && search_ui_results_visible(info->search)) show_search_title(info);
-        else show_folder_title(info);
+        if (info) show_title(info);
         RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
         return DefWindowProcW(hwnd, uMsg, wParam, lParam);
     case WM_COPYDATA:

@@ -271,6 +271,43 @@ run_setup2 --update >/tmp/b3-mig-$$.log 2>&1 || { cat /tmp/b3-mig-$$.log; fail "
 snapshot_of "$FIX2" > /tmp/b3-mig2-$$.txt
 cmp -s /tmp/b3-mig1-$$.txt /tmp/b3-mig2-$$.txt || { diff /tmp/b3-mig1-$$.txt /tmp/b3-mig2-$$.txt || true; fail "migration is not idempotent"; }
 echo "b3_migration_idempotent=PASS"
+# what the installation's account (wexsetup, gone since) made in ProgramData has a system number that nobody has (B313): it is setup's; a
+# user's folder there stays the user's, and one of a deleted user in a trusted name still stops the setup
+gone=900; while getent passwd "$gone" >/dev/null; do gone=$((gone + 1)); done; [ "$gone" -lt 1000 ] || fail "no free system number"
+PD="$FIX2/drive_c/ProgramData"; [ "$(stat -c '%a' "$PD")" = 1777 ] || fail "ProgramData is $(stat -c '%a' "$PD")"
+mkdir -p "$PD/Microsoft/Windows/Templates" "$PD/OfTheUser"; echo x > "$PD/Microsoft/Windows/Templates/image.txt"
+chown -R "$gone:$gone" "$PD/Microsoft"; chmod -R u=rwX,g=rwX,o=rX "$PD/Microsoft"; setfacl -R -b "$PD/Microsoft"; chown "$DESKTOP_USER" "$PD/OfTheUser"
+# what is private or open keeps its mode: a file that a service locked in a closed folder, a folder opened to users in ProgramData
+echo x > "$FIX2/drive_c/windows/locked.key"; chmod 600 "$FIX2/drive_c/windows/locked.key"; setfacl -b "$FIX2/drive_c/windows/locked.key"
+mkdir "$PD/Open"; setfacl -b -k "$PD/Open"; chmod 1777 "$PD/Open"; chown "$gone:$gone" "$FIX2/drive_c/windows/locked.key" "$PD/Open"
+for i in 1 2; do
+    run_setup2 --update >/tmp/b3-img-$$.log 2>&1 || { cat /tmp/b3-img-$$.log; fail "update $i of a system with folders of the installation's account failed"; }
+    for f in Microsoft Microsoft/Windows Microsoft/Windows/Templates Microsoft/Windows/Templates/image.txt; do
+        [ "$(stat -c '%U:%G' "$PD/$f")" = "root:$GROUP2" ] || fail "after update $i the installation's $f belongs to $(stat -c '%u:%g' "$PD/$f")"
+    done
+    [ "$(stat -c '%a' "$PD/Microsoft")" = 2775 ] || fail "after update $i ProgramData/Microsoft is $(stat -c '%a' "$PD/Microsoft")"
+    # (the first run only: without wexadmins, as in this fixture, the pass gives it to root, whose files are setup's at the next run)
+    [ "$i" != 1 ] || [ "$(stat -c '%a' "$FIX2/drive_c/windows/locked.key")" = 600 ] || fail "after update $i a private file of the installation's account is $(stat -c '%a' "$FIX2/drive_c/windows/locked.key")"
+    [ "$(stat -c '%a' "$PD/Open")" = 1777 ] || fail "after update $i an open folder of the installation's account is $(stat -c '%a' "$PD/Open")"
+    [ "$(stat -c '%U' "$PD/OfTheUser")" = "$DESKTOP_USER" ] || fail "after update $i a user's folder in ProgramData belongs to $(stat -c '%U' "$PD/OfTheUser")"
+done
+gone=61000; while getent passwd "$gone" >/dev/null; do gone=$((gone + 1)); done
+chown "$gone" "$PD/Microsoft"
+if run_setup2 --update >/tmp/b3-img-$$.log 2>&1; then fail "a deleted user's ProgramData/Microsoft was accepted"; fi
+grep -q "every program trusts what is in it" /tmp/b3-img-$$.log || fail "the refusal of a deleted user's folder has the wrong reason"
+chown root "$PD/Microsoft"; rm -r "$PD/OfTheUser" "$PD/Open" "$FIX2/drive_c/windows/locked.key"
+echo "b3_files_of_the_installations_account_are_taken_back=PASS"
+# the cause: the first setup promotes the template prefix, which belongs to the account the installation runs as
+FIX3="/tmp/disposable-promote-$$"; SK3="$FIX3-skel"
+mkdir -p "$SK3/drive_c/windows/system32" "$SK3/drive_c/Program Files" "$SK3/drive_c/Program Files (x86)" \
+    "$SK3/drive_c/ProgramData/Microsoft/Windows/Templates" "$SK3/drive_c/users/Public/Documents/Sub"
+echo x > "$SK3/drive_c/ProgramData/Microsoft/Windows/Templates/t.txt"; touch "$SK3/system.reg" "$SK3/userdef.reg" "$SK3/user.reg"
+chown -R "$DESKTOP_USER" "$SK3"
+WEX_MACHINE_ROOT="$FIX3" WEX_SKEL_PFX="$SK3" WEX_MACHINE_GROUP="$GROUP2" WEX_BACKUP_DIR="$FIX3-backup" WEX_SKIP_WINEBOOT=1 WEX_SYSRUN_ENABLE=0 \
+    WEX_SESSION0=0 WEX_ELEVATION=0 bash "$SETUP" apply >/tmp/b3-pro-$$.log 2>&1 || { cat /tmp/b3-pro-$$.log; fail "the first setup from a template failed"; }
+BAD="$(find "$FIX3/drive_c" -user "$DESKTOP_USER" -print)"; rm -rf "$FIX3" "$SK3" "$FIX3-backup"
+[ -z "$BAD" ] || fail "after the first setup the installation's account still owns: $BAD"
+echo "b3_the_template_leaves_nothing_of_its_owner=PASS"
 # The system group may not be sudo (desktop users would write the machine root).
 if WEX_MACHINE_ROOT="$FIX2" WEX_BACKUP_DIR="$FIX2-backup" WEX_SKIP_WINEBOOT=1 WEX_SYSRUN_ENABLE=0 WEX_SESSION0=0 WEX_ELEVATION=0 WEX_MACHINE_GROUP=sudo \
     bash "$SETUP" --update >/tmp/b3-sudo-$$.log 2>&1; then

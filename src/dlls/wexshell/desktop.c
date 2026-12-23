@@ -1353,6 +1353,10 @@ BOOL WINAPI WexShellStart(DWORD version, HWND hwnd, UINT width, UINT height,
             if (GetUserObjectInformationW( desk, UOI_FLAGS, &uof, sizeof(uof), NULL ))
             {
                 uof.dwFlags |= DF_WINE_SHELL_DESKTOP;
+                /* the Wayland session: the compositor leaves Wine's windows to Wine, so win32u keeps them on the outputs
+                 * that there are, by the same rule as in the X11 session (explorer's /monitors) */
+                if (!(uof.dwFlags & (DF_WINE_VIRTUAL_DESKTOP | DF_WINE_ROOT_DESKTOP)) &&
+                    GetModuleHandleW( L"winewayland.drv" )) uof.dwFlags |= DF_WINE_HOST_MONITORS;
                 SetUserObjectInformationW( desk, UOI_FLAGS, &uof, sizeof(uof) );
             }
 

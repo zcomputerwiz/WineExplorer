@@ -61,6 +61,14 @@ needs compositor output-management support, not a universal D-Bus display servic
 handle a session, the applet uses only modes enumerated and tested by Wine's display driver. Multi-monitor physical
 configuration and rollback if the entire CPL process is forcibly killed remain future work.
 
+### Several monitors (BINT-65)
+
+With several monitors Settings lists them, and the picture shows where they are; a click there or the list chooses the one
+the resolution is for. After Yes the arrangement goes to `~/.config/wineexplorer/display-layout`, one line for each output:
+`output x y rate(mHz) primary(0/1) rotation mode`. The X11 session script restores it at logon, only when exactly these outputs are
+active; the profile for one monitor is then not used. The monitors cannot be dragged to other places yet, and a Wayland
+session does not save them.
+
 ## Validation (2026-10-09)
 
 - Targeted builds of Explorer, desk.cpl, uxtheme, wexhost PE/Unix, and winex11 succeeded.

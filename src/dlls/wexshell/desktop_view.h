@@ -52,14 +52,17 @@ typedef struct _DESKTOP_ITEM
     RECT  bounds;
     BOOL  selected;
     BOOL  focused;
-    int   grid_x;
+    int   grid_x;               /* the cell on its monitor */
     int   grid_y;
+    POINT base;                 /* the origin of its monitor, in screen coordinates as pos and bounds */
 } DESKTOP_ITEM;
 
 typedef struct _DESKTOP_VIEW
 {
     HWND hwnd;
     HWND parent_desktop;
+    BOOL  host_monitors;        /* the desktop has the monitors of the host (explorer's /monitors) */
+    POINT origin;               /* the screen position of the view's client area */
 
     DESKTOP_ITEM **items;
     int item_count;
@@ -68,6 +71,8 @@ typedef struct _DESKTOP_VIEW
     int grid_cx;
     int grid_cy;
     int icon_size;
+    int placed_cx;              /* the grid the items' places are counted in */
+    int placed_cy;
     UINT dpi;
 
     BOOL auto_arrange;
@@ -83,7 +88,16 @@ typedef struct _DESKTOP_VIEW
     /* Dragging item */
     BOOL  drag_active;
     POINT drag_offset;
+    POINT drag_start;
     int   dragged_index;
+    BOOL  drag_moved;       /* farther than a click: it stays a drag when it comes back */
+    BOOL  menu_open;        /* pointing at an icon selects none meanwhile */
+
+    /* Folder Options click/underline state */
+    BOOL  single_click;
+    int   underline_mode;   /* 0 = always, 2 = hover only */
+    int   hover_index;
+    BOOL  tracking_leave;
 
     /* Wallpaper image */
     HBITMAP hbm_wallpaper;

@@ -111,6 +111,15 @@ DWORD WINAPI WexDisplaySet(const WEX_DISPLAY_MODE *mode, BOOL persist)
     return params.err;
 }
 
+DWORD WINAPI WexDisplaySaveLayout(void)
+{
+    struct display_save_layout_params params={0};
+    if(!unix_ready) return ERROR_NOT_SUPPORTED;
+    if(safe_mode()) return ERROR_SUCCESS; /* lasts for the session, as in WexDisplaySet */
+    WEXHOST_CALL(display_save_layout,&params);
+    return params.err;
+}
+
 BOOL WINAPI DllMain( HINSTANCE inst, DWORD reason, void *reserved )
 {
     if (reason == DLL_PROCESS_ATTACH)
@@ -1390,6 +1399,22 @@ static INT thumbnail_coord( INT value, DWORD scale, int rounding )
     return result;
 }
 
+/* Where a window's client area starts in the window, in pixels: rcDestination counts from there. */
+static POINT client_origin( HWND hwnd )
+{
+    DPI_AWARENESS_CONTEXT context = SetThreadDpiAwarenessContext( DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 );
+    WINDOWINFO info = { sizeof(info) };
+    POINT origin = { 0, 0 };
+
+    if (GetWindowInfo( hwnd, &info ))
+    {
+        origin.x = info.rcClient.left - info.rcWindow.left;
+        origin.y = info.rcClient.top - info.rcWindow.top;
+    }
+    SetThreadDpiAwarenessContext( context );
+    return origin;
+}
+
 /* Resolve on every poll, including unchanged broker revisions. X11 retains its
  * compose-side duplicate suppression; Wayland caches only successful sends. */
 DWORD WINAPI WexWmApplyThumbnails( const WEX_WINDOW_THUMB *records, DWORD count )
@@ -1410,15 +1435,19 @@ DWORD WINAPI WexWmApplyThumbnails( const WEX_WINDOW_THUMB *records, DWORD count 
     {
         struct wm_apply_effects_params dest = { 0 }, src = { 0 };
         const WEX_WINDOW_THUMB *t = &records[i];
+        INT dest_rect[4];
+        POINT origin;
         if (!effect_identity( t->dest, backend, &dest ) || !effect_identity( t->src, backend, &src ) ||
             dest.backend != backend || src.backend != backend) continue;
+        origin = client_origin( t->dest );
+        for (j = 0; j < 4; j++) dest_rect[j] = t->dest_rect[j] + (j & 1 ? origin.y : origin.x);
         if (backend == WEX_WM_BACKEND_X11)
         {
             x11[n].dest_window = dest.window;
             x11[n].src = src.window;
             x11[n].flags = t->flags;
             x11[n].opacity = t->opacity;
-            memcpy( x11[n].dest, t->dest_rect, sizeof(t->dest_rect) );
+            memcpy( x11[n].dest, dest_rect, sizeof(dest_rect) );
             memcpy( x11[n].source, t->source_rect, sizeof(t->source_rect) );
         }
         else
@@ -1431,7 +1460,7 @@ DWORD WINAPI WexWmApplyThumbnails( const WEX_WINDOW_THUMB *records, DWORD count 
             scales[n][1] = src.scale;
             for (j = 0; j < 4; j++)
             {
-                out[n].dest_rect[j] = thumbnail_coord( t->dest_rect[j], dest.scale, 0 );
+                out[n].dest_rect[j] = thumbnail_coord( dest_rect[j], dest.scale, 0 );
                 out[n].source_rect[j] = thumbnail_coord( t->source_rect[j], src.scale, j < 2 ? -1 : 1 );
             }
         }

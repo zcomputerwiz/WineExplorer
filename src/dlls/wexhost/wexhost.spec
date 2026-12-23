@@ -22,6 +22,7 @@
 @ stdcall WexNetEnable()
 @ stdcall WexDisplayGet(ptr)
 @ stdcall WexDisplaySet(ptr long)
+@ stdcall WexDisplaySaveLayout()
 @ stdcall WexWmStart(int64 ptr ptr)
 @ stdcall WexWmStartEx(long int64 ptr ptr)
 @ stdcall WexWmGetCapabilities(ptr ptr)

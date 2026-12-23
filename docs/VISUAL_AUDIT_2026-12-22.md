@@ -2,6 +2,9 @@
 <!-- Copyright 2026 WineExplorer contributors -->
 # Visual audit against Windows 10 and Windows 11 (2026-12-22)
 
+> Correction, 2026-12-23: the probe was marked as a program for Windows 5.02 (MinGW's default). On Windows 10 and 11 such programs get a narrower frame on windows without
+> a sizing frame (dialogs): 3 and 26 px instead of 8 and 31. Those numbers hold for old programs only; everything else is the same. See `probe-results/WINDOWS11_SHADOW.md`.
+
 The question: what still needs work on the DWM, the compositors and the themes, seen from what a user sees on Windows 10 and
 11. This is an inspection; no product code was changed. The base is batch 1263 (`bda71bc7`, Wine `69087b5c`, wexcomp
 `b8b5c5ef`), and for the installed system the images of batch 1261.

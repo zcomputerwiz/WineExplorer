@@ -162,6 +162,8 @@ struct window
     BOOL dark_frame;      /* and the window has a dark title: a stronger shadow */
     unsigned int border;  /* 8 no border, 16 its colour is in bits 8 to 31; else the usual one */
     int client[4];
+    XRectangle kept_opaque[5];   /* opaque_parts before the client became empty (a minimize) */
+    unsigned int kept_opaque_count;
     int margin[4];
     unsigned int backdrop;   /* WEX_BACKDROP_* */
     unsigned int tint;       /* with WEX_BACKDROP_TINT: 0xAABBGGRR */
@@ -272,7 +274,8 @@ static void free_window( struct window *w, BOOL destroyed )
  * Windows. A named window pixmap stays valid after the unmap. Freed when the window is destroyed or mapped again.
  * ponytail: 16 slots, oldest replaced first; a per-window budget if taskbars with more minimized windows matter. */
 #define RETAINED_MAX 16
-static struct retained { Window id; Pixmap pixmap; Picture picture; int width, height, depth; UINT64 when; } retained[RETAINED_MAX];
+static struct retained { Window id; Pixmap pixmap; Picture picture; int width, height, depth; UINT64 when;
+                         XRectangle opaque[5]; unsigned int opaque_count; } retained[RETAINED_MAX];
 static unsigned int retained_next;
 
 static UINT64 now_ms(void)
@@ -307,6 +310,31 @@ static void drop_retained( Window id )
     if (id && (r = find_retained( id ))) free_retained( r );
 }
 
+/* The parts of a glass window that are drawn without their alpha (GDI leaves it 0), in window coordinates: the client less
+ * its margins, and the frame unless that is glass too. The rest of the window blends. */
+static unsigned int opaque_parts( const struct window *w, XRectangle parts[5] )
+{
+    int win_w = w->attr.width + 2 * w->attr.border_width, win_h = w->attr.height + 2 * w->attr.border_width;
+    int left = w->client[0], top = w->client[1], right = left + w->client[2], bottom = top + w->client[3];
+    BOOL full_glass = w->margin[0] == -1 || w->margin[1] == -1 || w->margin[2] == -1 || w->margin[3] == -1;
+    int box[5][4] = {{ left + w->margin[0], top + w->margin[2], right - w->margin[1], bottom - w->margin[3] },
+                     { 0, 0, win_w, top }, { 0, bottom, win_w, win_h },
+                     { 0, top, left, bottom }, { right, top, win_w, bottom }};
+    unsigned int i, count = 0;
+
+    if (!w->glass || w->attr.depth != 32) return 0;
+    for (i = full_glass ? 1 : 0; i < (w->frame_glass ? 1 : 5); i++)
+    {
+        if (box[i][2] <= box[i][0] || box[i][3] <= box[i][1]) continue;
+        parts[count].x = box[i][0];
+        parts[count].y = box[i][1];
+        parts[count].width = box[i][2] - box[i][0];
+        parts[count].height = box[i][3] - box[i][1];
+        count++;
+    }
+    return count;
+}
+
 /* Wine shrinks a window to its icon size just before unmapping it on minimize: a picture kept at that resize
  * (less than a second ago) is the one to show, not the icon-sized one */
 static void retain_surface( struct window *w )
@@ -324,6 +352,12 @@ static void retain_surface( struct window *w )
     r->height = w->attr.height + 2 * w->attr.border_width;
     r->depth = w->attr.depth;
     r->when = now_ms();
+    if (w->glass && (!w->client[2] || !w->client[3]))   /* the margins are the icon's already, the picture is not */
+    {
+        memcpy( r->opaque, w->kept_opaque, sizeof(r->opaque) );
+        r->opaque_count = w->kept_opaque_count;
+    }
+    else r->opaque_count = opaque_parts( w, r->opaque );
     w->picture = w->pixmap = 0;
 }
 
@@ -408,6 +442,8 @@ static BOOL update_margins( struct window *w )
         actual == XA_CARDINAL && format == 32 && (count == 8 || count == 9))
     {
         unsigned long *values = (unsigned long *)data;
+        if (w->client[2] && w->client[3] && (!values[2] || !values[3]))
+            w->kept_opaque_count = opaque_parts( w, w->kept_opaque );
         w->glass = TRUE;
         w->frame_glass = count == 9 && (values[8] & 1);
         w->aero_frame = w->frame_glass && (values[8] & 2);
@@ -1561,6 +1597,12 @@ static void damage_thumbnail_destinations( Window src )
     }
 }
 
+/* value * num / den, to the nearest; none is negative */
+static int scale_coord( int value, int num, int den )
+{
+    return value <= 0 ? 0 : ((INT64)value * num + den / 2) / den;
+}
+
 /* Live thumbnails (P8): after a destination window, scale each visible source into it, inside the clip that
  * window was painted with. Sources are top-level windows tracked here; minimized ones have no pixels yet. */
 static void paint_thumbnails( struct window *dest )
@@ -1575,7 +1617,9 @@ static void paint_thumbnails( struct window *dest )
         XTransform transform = {{{ 0 }}};
         XRenderColor color = { 0, 0, 0, 0 };
         Picture mask = 0, picture;
-        int sx, sy, sw, sh, depth, dw = t->dest[2] - t->dest[0], dh = t->dest[3] - t->dest[1];
+        XRectangle opaque[5];
+        unsigned int j, opaque_count, part_count = 0;
+        int sx, sy, sw, sh, depth, op, dw = t->dest[2] - t->dest[0], dh = t->dest[3] - t->dest[1];
 
         if (t->dest_window != dest->id || !(t->flags & WEX_THUMB_VISIBLE) || dw <= 0 || dh <= 0) continue;
         if ((src = find_window( t->src )) && !(is_offscreen( src ) && find_retained( t->src )))
@@ -1585,6 +1629,7 @@ static void paint_thumbnails( struct window *dest )
             sw = src->attr.width + 2 * src->attr.border_width;
             sh = src->attr.height + 2 * src->attr.border_width;
             depth = src->attr.depth;
+            opaque_count = opaque_parts( src, opaque );
         }
         else if ((r = find_retained( t->src )))   /* minimized: its last picture */
         {
@@ -1592,6 +1637,8 @@ static void paint_thumbnails( struct window *dest )
             sw = r->width;
             sh = r->height;
             depth = r->depth;
+            opaque_count = r->opaque_count;
+            memcpy( opaque, r->opaque, sizeof(opaque) );
         }
         else continue;
         sx = sy = 0;
@@ -1615,8 +1662,41 @@ static void paint_thumbnails( struct window *dest )
         }
         pXRenderSetPictureTransform( dpy, picture, &transform );
         pXRenderSetPictureFilter( dpy, picture, "bilinear", NULL, 0 );
-        pXRenderComposite( dpy, mask || depth == 32 ? PictOpOver : PictOpSrc, picture, mask,
-                           back_picture, 0, 0, 0, 0, dest->x + t->dest[0], dest->y + t->dest[1], dw, dh );
+        /* where the opaque parts land, inside the thumbnail */
+        for (j = 0; j < opaque_count; j++)
+        {
+            int left = scale_coord( max( opaque[j].x - sx, 0 ), dw, sw );
+            int top = scale_coord( max( opaque[j].y - sy, 0 ), dh, sh );
+            int right = scale_coord( min( opaque[j].x + opaque[j].width - sx, sw ), dw, sw );
+            int bottom = scale_coord( min( opaque[j].y + opaque[j].height - sy, sh ), dh, sh );
+
+            if (right <= left || bottom <= top) continue;
+            opaque[part_count].x = dest->x + t->dest[0] + left;
+            opaque[part_count].y = dest->y + t->dest[1] + top;
+            opaque[part_count].width = right - left;
+            opaque[part_count].height = bottom - top;
+            part_count++;
+        }
+        if (part_count)
+        {
+            XserverRegion parts = pXFixesCreateRegion( dpy, opaque, part_count );
+
+            pXFixesIntersectRegion( dpy, scratch, clip, parts );
+            pXFixesSetPictureClipRegion( dpy, back_picture, 0, 0, scratch );
+            /* the picture's alpha means nothing here: take the opacity's share of what is below away, then add the
+             * picture's share */
+            if (mask) pXRenderFillRectangle( dpy, PictOpOver, back_picture, &color, dest->x + t->dest[0],
+                                             dest->y + t->dest[1], dw, dh );
+            pXRenderComposite( dpy, mask ? PictOpAdd : PictOpSrc, picture, mask, back_picture, 0, 0, 0, 0,
+                               dest->x + t->dest[0], dest->y + t->dest[1], dw, dh );
+            pXFixesSubtractRegion( dpy, scratch, clip, parts );
+            pXFixesSetPictureClipRegion( dpy, back_picture, 0, 0, scratch );
+            pXFixesDestroyRegion( dpy, parts );
+        }
+        op = mask || depth == 32 ? PictOpOver : PictOpSrc;
+        pXRenderComposite( dpy, op, picture, mask, back_picture, 0, 0, 0, 0,
+                           dest->x + t->dest[0], dest->y + t->dest[1], dw, dh );
+        if (part_count) pXFixesSetPictureClipRegion( dpy, back_picture, 0, 0, clip );
         memset( &transform, 0, sizeof(transform) );
         transform.matrix[0][0] = transform.matrix[1][1] = transform.matrix[2][2] = XDoubleToFixed( 1 );
         pXRenderSetPictureTransform( dpy, picture, &transform );
@@ -1821,6 +1901,8 @@ static void paint_window( struct window *w, XserverRegion parent_clip )
         else if (w->backdrop & (WEX_BACKDROP_BLUR | WEX_BACKDROP_ACRYLIC | WEX_BACKDROP_GRADIENT)) paint_accent( w );
         composite_window( w, PictOpOver );
         pXFixesDestroyRegion( dpy, glass );
+        /* thumbnails go over the whole window, not only its glass */
+        set_paint_clip( shape, parent_clip, 0 );
     }
     else
     {

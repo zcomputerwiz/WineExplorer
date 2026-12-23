@@ -6,6 +6,52 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## shell32, comdlg32, loader: Folder Options, Recycle Bin Properties, and SHGetSetSettings (Wine branch `claude/folder-options`, batch 1266, 2026-12-23)
+
+* `include/shlobj.h`: added missing XP/Vista `SSF_*` masks (`SSF_SERVERADMINUI`, `SSF_SORTCOLUMNS`, `SSF_FILTER`,
+  `SSF_WEBVIEW`, `SSF_SHOWSUPERHIDDEN`, `SSF_SEPPROCESS`, `SSF_NONETCRAWLING`, `SSF_STARTPANELON`, `SSF_SHOWSTARTPAGE`,
+  `SSF_AUTOCHECKSELECT`, `SSF_ICONSONLY`, `SSF_SHOWTYPEOVERLAY`, `SSF_SHOWSTATUSBAR`). `SHELLSTATE` binary layout (32
+  bytes, pack 1) is unchanged.
+* `dlls/shell32/shellord.c`: completed `SHGetSetSettings` (read and write) against the 36-byte `Explorer\ShellState`
+  binary value and `Explorer\Advanced` DWORD values, preserving unmasked fields and broadcasting `WM_SETTINGCHANGE`
+  (`L"ShellState"`). Fixed `SHGetSettings` `HideFileExt` inversion (`0` = show extensions, `1` = hide) and `dwDataSize`
+  reuse bug. Wired `SHObjectProperties` for `SHOP_FILEPATH` + `::{645FF040-5081-101B-9F08-00AA002F954E}` to open
+  Recycle Bin Properties.
+* `dlls/shell32/folder_options.c` (new, ported in part from ReactOS `dll/win32/shell32/dialogs/`), `Makefile.in`,
+  `shell32.spec`, `shell32.rgs`, `shresdef.h`, `shell32.rc`, `shell32_main.h`: added the single-instance Folder Options
+  property sheet (General, View, File Types; Offline Files omitted), `Options_RunDLL`/`A`/`W` (`0` General, `2` View,
+  `7` File Types; `6` is not bound to Recycle Bin because ReactOS uses `6` for Vista+ taskbar toolbars), Control Panel
+  CLSID `{6DFD7C5C-2451-11d3-A299-00C04F8EF6AF}` registration, and the global Recycle Bin Properties page. Enforced
+  `REST_NOFOLDEROPTIONS`.
+* `loader/wine.inf.in`: populated `HKLM\...\Explorer\Advanced\Folder\*` entries (supported items enabled; unimplemented
+  items marked `Grayed=1`; `SuperHidden\Policy\DontShowSuperHidden` policy key).
+* `dlls/shell32/enumidlist.c`: `CreateFolderEnumList` returns hidden system files only with `SHCONTF_INCLUDESUPERHIDDEN`, as documented;
+  `shfldr_fs.c` (a new folder's name) and `programs/winefile` ask for them. `wineboot` does not, so a hidden system file in the Startup folder is
+  no longer started. `shlview_cmenu.c`: New Folder no longer uses an unset ID list
+  when the folder could not be made.
+* `dlls/shell32/shlview.c`: obeys `Hidden` and `ShowSuperHidden` (plus `REST_DONTSHOWSUPERHIDDEN`) during fill/sync. Single click
+  (`SSF_DOUBLECLICKINWEBVIEW`): an item opens at `NM_CLICK` when the button went down on it (`press_item`) and was not dragged; not with
+  `LVS_EX_ONECLICKACTIVATE`, for which our list view activates when the button goes down. `LVS_EX_TRACKSELECT` selects the item pointed at,
+  and `NM_HOVER` refuses that while a name is edited, a button or Ctrl/Shift is held, or the item is selected already. No click starts
+  renaming then (`rename_wanted`). `IconUnderline`: `NM_CUSTOMDRAW`, in Details for the name only; the view sets the hot item.
+  A changed folder option (`WM_SETTINGCHANGE` with "ShellState", "Policy", IconUnderline or no section) reads the folder again and keeps
+  the selection; while a name is edited it waits for the end.
+* `dlls/shell32/shlexec.c`: a folder given by its ID list opens like one given by its path. The command line of the Folder class was used as
+  the file name, which failed with "Invalid name" since that command is quoted.
+* `dlls/shell32/assoc.c`: a command stored as `REG_EXPAND_SZ` is expanded (`ASSOCSTR_COMMAND`, `_EXECUTABLE`, `_FRIENDLYAPPNAME`); File Types showed "(NONE)" for such
+  a type. `loader/wine.inf.in`: `lnkfile` has `EditFlags` 1 (`FTA_Exclude`), and File Types leaves such types out.
+* `programs/explorer/desktop.c`: `IShellWindows` remembers the process of a registered window, and `FindWindowSW` drops entries whose window is gone or belongs to
+  another process (B318); `Revoke` frees the ID list.
+* `programs/attrib/attrib.c`: several `+X` and `-X` arguments all count (`attrib +S +H` set only the hidden attribute).
+* `dlls/shell32/ebrowser.c`: `ICommDlgBrowser3_fnOnDefaultCommand` obeys `CABINETSTATE.fNewWindowMode` for
+  `CabinetWClass` windows.
+* `dlls/shell32/shlfileop.c`: `delete_files` obeys `BitBucket\NukeOnDelete` and `SSF_NOCONFIRMRECYCLE` on
+  `FOF_ALLOWUNDO` deletes.
+* `dlls/shell32/shlview_cmenu.c`: Recycle Bin folder background `Properties` opens `show_recycle_bin_properties`, a sheet in a process of its own (`Options_RunDLL 1000`, our own number).
+* `dlls/shell32/cpanelfolder.c`: hides `{6DFD7C5C-2451-11d3-A299-00C04F8EF6AF}` when `REST_NOFOLDEROPTIONS` is set.
+* `dlls/comdlg32/filedlg.c`, `dlls/comdlg32/itemdlg.c`: forward `WM_SETTINGCHANGE` to the embedded shell view.
+* Test: `dlls/shell32/tests/settings.c` (new, added to `tests/Makefile.in`). Also `scripts/folder-options-check.sh`, with the dialog and a folder window.
+
 ## rpcrt4: RpcServerInqCallAttributesW/A and RpcServerInqBindingHandle (WO-A, Wine branch `claude/rpc-call-attributes` 08c53f94 and dde6169d, 2026-12-12)
 
 * `dlls/rpcrt4/rpc_binding.c`, `rpcrt4.spec`, `include/rpcasync.h`, `include/rpcdce.h`: the two exports were stubs
@@ -11849,6 +11895,13 @@ request `get_next_active_window` (window, reason). `can_activate_window`, `is_to
 - `dlls/winex11.drv/event.c`, `X11DRV_Expose`: no `update_window_zorder` request in a virtual desktop (BINT-60). X exposes every window
   below a full-screen one when the shell's compositor redirects it again, and the server then put them above it; the taskbar's rule
   walks that order. Without a virtual desktop nothing changes: a window manager may have raised the window.
+- `dlls/winex11.drv/mouse.c`, `send_mouse_input`, `event.c`, `server/queue.c`, `queue_mouse_message`, `server/protocol.def`: the same for
+  the mouse (BINT-77). The server raises the window of a move (upstream ea6a3f395f5); in a virtual desktop the driver adds the new flag
+  `SEND_HWMSG_KEEP_ZORDER`, also where it flushes the motion that win32u collected, as that goes with the flags of the flush. A new bit in a field
+  that exists: the protocol's version stays.
+- `server/window.c`, `is_window_visible`: ends at the topmost parent. Since upstream 8bc4cedf9d7 it went on to `is_visible( NULL )` and said
+  no for every window, so that the server used no window that a driver named with a mouse message (`find_hardware_message_window`,
+  `update_desktop_cursor_pos`). Message-only windows are still not visible: their parent has no `WS_VISIBLE`. To be sent upstream.
 - `server/window.c`, `notify_shell_window_destroyed`: when a thread ends without destroying its windows (a program that is killed,
   or one that returns from `main`), the server posts DESTROYED for each window the taskbar lists and FULLSCREENEXIT for each that
   covered its monitor, as Windows 10 does (`minimize-probe.exe --ended`, runs m11 and m12). Without it the taskbar stayed lowered
@@ -12021,3 +12074,91 @@ servers do not understand each other, so session 0's server, every user's server
 
 - `programs/winedbg/crashdlg.c`: `is_visible()` says no in session 0, whatever the window station says; `msgbox_res_id` asks it too, as
   `display_crash_dialog` does, and says "cancel" where nobody could answer.
+
+## winewayland.drv: a full-screen window goes to its own monitor (BINT-67, Wine branch `claude/fullscreen-output`, 2026-12-22)
+
+* `window.c`, `wayland_surface_update_state_toplevel`: `xdg_toplevel.set_fullscreen` names the output the window is on in Win32
+  (`fullscreen_output`, the rule of `wayland_output_scale_for_rect`), where it named none. It is sent again when a window that is
+  full screen already moves to another output (`fullscreen_output_id`); that part needs wexcomp `claude/fullscreen-output`, other
+  compositors may ignore it.
+* Test: `wayland-placement-cases.sh` `CASE=fs-output`.
+
+## winex11.drv, uxtheme: menu bar and scroll bars of a glass frame are opaque (BINT-70, Wine branch `claude/visual-a-menu-bar`, 2026-12-22)
+
+* `winex11.drv/window.c`, `sync_window_dwm_margins`: GDI draws the menu bar and the scroll bars without alpha, so the X11 compositor
+  must not blend them. They go into `_WEX_DWM_MARGINS` as negative margins (`add_opaque_bars`): the opaque part reaches over them. A
+  side where the program extended the frame itself keeps its margin. -1 stays "sheet of glass".
+* `uxtheme/window.c`, `draw_glass_nc_frame`: the scroll bars' area starts with the face colour, not with nothing: the corners of the
+  thumb and the edge of the size box were black.
+* X11 only; the Wayland session did not have the fault.
+
+## dwmapi: effects set before the broker is there (BINT-72, Wine branch `claude/dwm-early-effects`, 2026-12-22)
+
+* `dwm_client.c`: a `DWM_OP_SET_ATTR` or `DWM_OP_THUMB_SET` that finds no broker arms a thread pool timer, which hands over the whole
+  state (`dwm_resend_state`): 100 ms apart for 2 s, then each second for 30 s. Only with `DwmService` on. The module is pinned then.
+* `dwmapi_main.c`, `dwm_resend_state`: it can now run beside the program's own calls, so a value or thumbnail that changed since the
+  copy was taken is sent again, and an unregistered thumbnail is deleted.
+
+## winewayland: the state is compared with the one last asked for or accepted (BXAML-73, Wine branch `claude/wayland-accepted-state`, 2026-12-22)
+
+- `dlls/winewayland.drv/window.c` (`wayland_surface_update_state_toplevel`), `wayland_surface.c`, `waylanddrv.h` (`state_asked`, `asked_state`):
+  what to ask of the compositor (maximized, full screen) is found by comparing the window's state with what was last asked for, until a
+  config of the compositor is taken over, then with the config accepted last. Before it was the state of the picture drawn last, so a
+  program that was maximized and restored with no picture in between stayed maximized.
+- Together with BINT-67 (a full-screen window names its output): a window that is full screen in that sense and moves to another output is
+  asked for there at once, also before its next picture.
+
+## msiexec: /f repairs a product, by its package or its code (B314, Wine branch `claude/msiexec-repair`, 2026-12-23)
+
+- `programs/msiexec/msiexec.c`: `MsiReinstallProduct` takes a product code, so `/f` with a package failed with 1605; the code is read from
+  the package's `Property` table now, and `/f` with a product code, a FIXME before, calls it too. With `v` the given package itself is
+  installed over the old one (`REINSTALL=ALL REINSTALLMODE=...`), which may be a newer version of the product.
+
+## winex11: a new surface without a shape clears the window's old one (BINT-73, `claude/x11-fullscreen-shape`)
+
+- `dlls/winex11.drv/bitblt.c` (`x11drv_surface_flush`, new `shape_synced` in the surface): the first flush of a window surface
+  that has no shape sets the X window's bounding shape to none. A surface reports only changes of its own shape, so the shape its
+  predecessor had set stayed on the window when the region went and the window grew.
+- `sync_window_surface_shape` (`bitblt.c`, called by `X11DRV_WindowPosChanged`, `claude/x11-fullscreen-shape-gl`): the same when
+  the window's position is applied, for a program that only draws with OpenGL or Vulkan: its new surface is never flushed, or it is
+  drawn directly and has none (then cleared once, `unshaped` in the window data, and only for a window without a region). Layered
+  windows are left out: `UpdateLayeredWindow` sets the alpha mask later, and their transparent parts would flash at each resize. It takes the surface's mutex under the window data lock, as `sync_empty_window_shape` does.
+- Not changed: a surface with a shape (region, color key, alpha mask) reports it with its first flush, as before.
+- Test: `scripts/wexbuild-root/x11-fullscreen-shape.sh` (64 and 32 bit), 2026-12-22.
+
+## server: COM's endpoints are no names of a service in session 0 (BXSRV-35, Wine branch `claude/bxsrv-35`, 2026-12-23)
+
+- `server/named_pipe.c` (`is_lrpc_pipe_name`): the exceptions of B17 and B284 (COM's `\pipe\OLE_<oxid>`, `epmapper`, `irpcss`, `irot`, `lsasspirpc`,
+  `LRPC<pid>`) now also hold for an endpoint written `\pipe\NAME`. The prefix `lrpc\` had used up the backslash that the rule looked for, so such names
+  went into session 0's remembered set and over the pipe bridge. Names already in a set are not looked up any more; they go
+  when the set is full, with those whose image is gone (`evict_gone`, `server/session0_xpipe.c`; `is_lrpc_pipe_name` is in `session0.h` for it).
+- Test: `bxsrv35_com_endpoints_stay_out_of_the_set` (`s0_reverse`); fails on batch 1264's server.
+
+## The monitors of the host on a virtual desktop (BINT-65, 2026-12-23)
+
+Stock Wine gives a virtual desktop one monitor. The X11 session runs on one, so with two monitors programs saw one wide
+one. `explorer.exe /desktop=... /monitors` (the session script) sets the desktop flag `DF_WINE_HOST_MONITORS`; without it
+everything is as before. With one monitor on the host the desktop has its one virtual monitor, and programs change its mode
+without the host, as before.
+
+- `include/ntuser.h`, `server/winstation.c`: the flag, passed on to new desktops and set on an existing one like the other two.
+- `programs/explorer/desktop.c`: `/monitors`; the desktop has the size of the virtual screen and follows it.
+- `dlls/win32u/sysparams.c`: such a desktop has the driver's monitors when several are active (`include/wine/gdi_driver.h`:
+  `WINE_DISPLAY_DEVICE_MULTIPLE`, a private state bit; the driver's function table is unchanged, so is its version).
+- `dlls/win32u/sysparams.c` (`move_windows_with_monitors`), `defwnd.c`, `window.c`: when the monitors change, the desktop's
+  process moves the windows: with their monitor, or to the primary one when it is gone, at the same place on it; maximized
+  and full-screen ones fill it; a restored window's saved place is brought back in the same way. They stay there when the monitor returns, as up to Windows 10; the exact place, the maximized and the minimized case are assumed (BINT-65). The Wayland session has the
+  same rule: wexshell sets the flag on its root desktop (`desktop_follows_monitors` asks for the flag only), because the
+  compositor leaves Wine's windows alone.
+- `dlls/win32u/sysparams.c` (`display_mode_changed`): on such a desktop all windows get `WM_DISPLAYCHANGE` when the host's
+  monitors changed, as on Windows; stock Wine tells the desktop window only. Once per change, without waiting for answers.
+- `dlls/win32u/sysparams.c` (`update_virtual_source_mode`): with one monitor left, or when its size changes on the host, such a desktop
+  takes the host's size: the stored one can be another monitor's (a laptop that is docked and closed). A mode set by a
+  program stays while the host's is the same. While the only monitor is off the host has no size: the last one is kept.
+- `dlls/winex11.drv/display.c`: changing the mode of one monitor keeps the others.
+- `dlls/winex11.drv/xrandr.c` (`xrandr14_get_gpus`): the kept current modes are dropped when the devices are listed anew. Only
+  the desktop's process hears of a change by the host; another process passed on the modes from before it.
+- `dlls/winex11.drv/window.c`, `x11drv.h` (`origin`): a monitor that comes left of or above the primary one moves the origin
+  of the virtual screen; X windows are placed again even when their Win32 position is the same (virtual desktop only: else
+  the window manager does it).
+- Test: `scripts/wexbuild-root/x11-two-monitors.sh`, `CASE=unplug-windows` of `wayland-placement-cases.sh`.

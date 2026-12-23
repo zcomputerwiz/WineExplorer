@@ -21,7 +21,7 @@
 #   - every run a disk outside DIR is built on, anywhere in its backing chain (lab machines and other projects' VMs
 #     often sit on a chain run's installed disk; the search covers the file system of --scan-root, default /);
 #   - anything that is not a chain run (lab machines are listed in docs/LABS.md and never pruned by this script).
-# Also removed: the harness's placement-case prefixes /var/tmp/wex-batch/b*-pcpfx left behind by a failed or killed
+# Also removed: the harness's prefixes /var/tmp/wex-batch/b*-pcpfx and b*-thpfx (placement cases, thumbnails) left behind by a failed or killed
 # harness (not changed in the last H hours).
 # Defaults: DIR=${VMTEST_DIR:-/var/tmp/vmtest-gpt}, --iso-dir /mnt/d/WSL/wex-iso, --scan-root /.
 set -u
@@ -147,7 +147,7 @@ fi
 PCDIR=/var/tmp/wex-batch pcs=() pctotal=0
 LIVEPFX=$(for s in $(pgrep -x wineserver 2>/dev/null); do
     tr '\0' '\n' < /proc/$s/environ 2>/dev/null | sed -n 's/^WINEPREFIX=//p' | while IFS= read -r w; do realpath -m "$w"; done; done)
-for p in "$PCDIR"/b*-pcpfx; do
+for p in "$PCDIR"/b*-pcpfx "$PCDIR"/b*-thpfx; do
     [ -d "$p" ] || continue
     if grep -qxF "$(realpath -m "$p")" <<< "$LIVEPFX"; then printf 'keep  %s (a running wineserver uses it)\n' "$(basename "$p")"; continue; fi
     if [ -n "$(find "$p" -maxdepth 1 -mmin -$((RECENT * 60)) -print -quit 2>/dev/null)" ]; then
@@ -170,7 +170,7 @@ for n in "${!WHY[@]}"; do
 done
 for f in "${isos[@]+"${isos[@]}"}"; do rm -f "$f"; done
 for p in "${pcs[@]+"${pcs[@]}"}"; do
-    case "$p" in /var/tmp/wex-batch/b*-pcpfx) rm -rf -- "$p" ;; esac
+    case "$p" in /var/tmp/wex-batch/b*-pcpfx|/var/tmp/wex-batch/b*-thpfx) rm -rf -- "$p" ;; esac
 done
 echo "deleted; fstrim:"
 fstrim -v / 2>&1 || echo "fstrim failed (the space stays inside ext4.vhdx until it is compacted)"
