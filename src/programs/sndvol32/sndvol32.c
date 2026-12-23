@@ -3,9 +3,9 @@
  *
  * Copyright 2026 WineExplorer Desktop Environment Project
  *
- * Implements the authentic Windows XP / Server 2003 Volume Control mixer application,
- * supporting multi-channel playback strips (Master, Wave, Synth, CD, Mic, Line In),
- * tray popup mode (/t), and seamless integration with Linux audio servers.
+ * Windows XP's Volume Control: a mixer window with a strip for each control, the recording window (/r), and the
+ * small slider of the taskbar's speaker (/t). The controls are the ones the session's sound server has (wexhost):
+ * a playback device is "Volume Control", what the programs play is "Wave", each recording device has a strip.
  *
  * This library is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -29,251 +29,447 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <shellapi.h>
-#include <mmsystem.h>
+#include <wexhost.h>
 
 #include "resource.h"
 
+#define WM_AUDIO_CHANGED (WM_APP + 1)
+#define MAX_DEVICES 16
+#define MAX_STREAMS 64
+#define MAX_STRIPS  (MAX_DEVICES + 1)
+
+/* the strips the user turned off in Properties: a value with the control's name for each */
+#define HIDDEN_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Applets\\Volume Control\\Hidden"
+
 static HINSTANCE g_hInstance = NULL;
-static int g_master_volume = 75;
-static BOOL g_master_mute = FALSE;
 
-/* Execute host command asynchronously */
-static void run_cmd_async(const char *cmd)
+/* one control of the mixer, as the sound server has it now */
+struct control
 {
-    STARTUPINFOA si = {0};
-    PROCESS_INFORMATION pi = {0};
-    char cmd_line[512];
+    DWORD kind, index;    /* for the WexAudioSet calls */
+    WCHAR title[128];
+    WCHAR key[256];       /* its name in HIDDEN_KEY */
+    BOOL enabled;         /* "Wave" has nothing to set while no program plays */
+    BOOL can_balance, mute, selected;
+    int volume, balance;
+};
 
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
+struct strip
+{
+    HWND hwnd;
+    struct control control;
+};
 
-    snprintf(cmd_line, sizeof(cmd_line), "sh -c \"%s\" 2>/dev/null", cmd);
-    if (CreateProcessA(NULL, cmd_line, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi))
-    {
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-    }
+static struct strip g_strips[MAX_STRIPS];
+static int g_strip_count;
+static BOOL g_recording;
+static char g_chosen[256];         /* the playback device chosen in Properties; empty: the default one */
+static WCHAR g_device_name[256];   /* for the status bar */
+static HWND g_status;
+
+/* ---- the sound server ---- */
+
+static DWORD list_devices(DWORD kind, WEX_AUDIO_ITEM *items, DWORD max, DWORD *count)
+{
+    DWORD err = WexAudioList(kind, items, max, count);
+
+    *count = min(*count, max);
+    return err == ERROR_MORE_DATA ? ERROR_SUCCESS : err;
 }
 
-/* Execute host command and capture output */
-static BOOL run_cmd_capture(const char *cmd, char *out_buf, DWORD max_len)
+static void to_wide(const char *text, WCHAR *buffer, int size)
 {
-    HANDLE hReadPipe, hWritePipe;
-    SECURITY_ATTRIBUTES sa;
-    STARTUPINFOA si;
-    PROCESS_INFORMATION pi;
-    char cmd_line[512];
-    DWORD bytes_read = 0;
-    BOOL success = FALSE;
-
-    if (!out_buf || max_len == 0) return FALSE;
-    out_buf[0] = '\0';
-
-    sa.nLength = sizeof(SECURITY_ATTRIBUTES);
-    sa.bInheritHandle = TRUE;
-    sa.lpSecurityDescriptor = NULL;
-
-    if (!CreatePipe(&hReadPipe, &hWritePipe, &sa, 0)) return FALSE;
-    SetHandleInformation(hReadPipe, HANDLE_FLAG_INHERIT, 0);
-
-    memset(&si, 0, sizeof(si));
-    si.cb = sizeof(si);
-    si.hStdError = hWritePipe;
-    si.hStdOutput = hWritePipe;
-    si.dwFlags |= STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
-
-    memset(&pi, 0, sizeof(pi));
-    snprintf(cmd_line, sizeof(cmd_line), "sh -c \"%s\"", cmd);
-
-    if (CreateProcessA(NULL, cmd_line, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi))
-    {
-        CloseHandle(hWritePipe);
-        hWritePipe = NULL;
-
-        if (WaitForSingleObject(pi.hProcess, 800) == WAIT_OBJECT_0)
-        {
-            ReadFile(hReadPipe, out_buf, max_len - 1, &bytes_read, NULL);
-            if (bytes_read > 0)
-            {
-                out_buf[bytes_read] = '\0';
-                success = TRUE;
-            }
-        }
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-    }
-
-    if (hWritePipe) CloseHandle(hWritePipe);
-    CloseHandle(hReadPipe);
-    return success;
+    if (!MultiByteToWideChar(CP_UTF8, 0, text, -1, buffer, size)) buffer[size - 1] = 0;
 }
 
-static void query_audio_state(void)
+static void set_from_item(struct control *control, const WEX_AUDIO_ITEM *item, DWORD kind)
 {
-    char buf[256];
+    memset(control, 0, sizeof(*control));
+    control->kind = kind;
+    control->index = item->index;
+    control->enabled = TRUE;
+    control->can_balance = item->can_balance;
+    control->mute = item->mute;
+    control->volume = item->volume;
+    control->balance = item->balance;
+}
 
-    /* Check PipeWire */
-    if (run_cmd_capture("wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null", buf, sizeof(buf)))
-    {
-        char *p = strstr(buf, "Volume:");
-        if (p)
-        {
-            float val = 0.0f;
-            if (sscanf(p + 7, "%f", &val) == 1)
-            {
-                g_master_volume = (int)(val * 100.0f + 0.5f);
-                if (g_master_volume < 0) g_master_volume = 0;
-                if (g_master_volume > 100) g_master_volume = 100;
-            }
-        }
-        g_master_mute = (strstr(buf, "[MUTED]") != NULL);
-        return;
-    }
+/* Volume Control: the chosen playback device, or the default one; Wave: all streams of all programs */
+static int read_playback(struct control *controls)
+{
+    static WEX_AUDIO_ITEM devices[MAX_DEVICES], streams[MAX_STREAMS];
+    const WEX_AUDIO_ITEM *device = NULL;
+    struct control *wave = &controls[1];
+    DWORD count, i;
 
-    /* Check PulseAudio */
-    if (run_cmd_capture("pactl get-sink-volume @DEFAULT_SINK@ 2>/dev/null", buf, sizeof(buf)))
+    g_device_name[0] = 0;
+    if (list_devices(WEX_AUDIO_PLAYBACK, devices, ARRAY_SIZE(devices), &count) || !count) return 0;
+    for (i = 0; i < count; i++) if (g_chosen[0] && !strcmp(devices[i].name, g_chosen)) device = &devices[i];
+    for (i = 0; i < count && !device; i++) if (devices[i].is_default) device = &devices[i];
+    if (!device) device = &devices[0];
+    to_wide(device->description, g_device_name, ARRAY_SIZE(g_device_name));
+
+    set_from_item(&controls[0], device, WEX_AUDIO_PLAYBACK);
+    lstrcpyW(controls[0].title, L"Volume Control");
+    lstrcpyW(controls[0].key, L"Volume Control");
+
+    memset(wave, 0, sizeof(*wave));
+    wave->kind = WEX_AUDIO_STREAM;
+    wave->index = WEX_AUDIO_DEFAULT;
+    lstrcpyW(wave->title, L"Wave");
+    lstrcpyW(wave->key, L"Wave");
+    if (!list_devices(WEX_AUDIO_STREAM, streams, ARRAY_SIZE(streams), &count) && count)
     {
-        char *pct = strchr(buf, '%');
-        if (pct)
+        wave->enabled = wave->mute = TRUE;
+        for (i = 0; i < count; i++)
         {
-            char *p = pct - 1;
-            while (p > buf && (*p >= '0' && *p <= '9')) p--;
-            g_master_volume = atoi(p + 1);
+            /* the loudest one stands for all; muted when every one is */
+            if (!streams[i].mute) wave->mute = FALSE;
+            if (streams[i].can_balance) wave->can_balance = TRUE;
+            if (i && (int)streams[i].volume <= wave->volume) continue;
+            wave->volume = streams[i].volume;
+            wave->balance = streams[i].balance;
         }
     }
-    if (run_cmd_capture("pactl get-sink-mute @DEFAULT_SINK@ 2>/dev/null", buf, sizeof(buf)))
-    {
-        g_master_mute = (strstr(buf, "yes") != NULL);
-        return;
-    }
-
-    /* Check WinMM */
-    {
-        DWORD vol = 0;
-        if (waveOutGetVolume(0, &vol) == MMSYSERR_NOERROR)
-        {
-            g_master_volume = (int)((LOWORD(vol) * 100) / 0xFFFF);
-        }
-    }
+    return 2;
 }
 
-static void set_audio_volume(int vol)
+static int read_recording(struct control *controls)
 {
-    char cmd[256];
-    if (vol < 0) vol = 0;
-    if (vol > 100) vol = 100;
-    g_master_volume = vol;
+    static WEX_AUDIO_ITEM devices[MAX_DEVICES];
+    DWORD count, i, j;
 
-    /* Dispatch to available audio server */
-    snprintf(cmd, sizeof(cmd), "wpctl set-volume @DEFAULT_AUDIO_SINK@ %.2f 2>/dev/null || "
-                               "pactl set-sink-volume @DEFAULT_SINK@ %d%% 2>/dev/null || "
-                               "amixer sset Master %d%% 2>/dev/null",
-             (float)vol / 100.0f, vol, vol);
-    run_cmd_async(cmd);
-
-    /* Also forward to WinMM */
+    lstrcpyW(g_device_name, L"All recording devices");
+    if (list_devices(WEX_AUDIO_RECORDING, devices, ARRAY_SIZE(devices), &count)) return 0;
+    for (i = 0; i < count; i++)
     {
-        DWORD raw = (vol * 0xFFFF) / 100;
-        waveOutSetVolume(0, MAKELONG(raw, raw));
+        BOOL alone = TRUE;
+
+        set_from_item(&controls[i], &devices[i], WEX_AUDIO_RECORDING);
+        controls[i].selected = devices[i].is_default && !devices[i].mute;
+        to_wide(devices[i].name, controls[i].key, ARRAY_SIZE(controls[i].key));
+        /* XP's name of the line, unless two devices would have the same */
+        for (j = 0; j < count; j++) if (j != i && devices[j].line == devices[i].line) alone = FALSE;
+        if (alone && devices[i].line == WEX_AUDIO_LINE_MICROPHONE) lstrcpyW(controls[i].title, L"Microphone");
+        else if (alone && devices[i].line == WEX_AUDIO_LINE_LINEIN) lstrcpyW(controls[i].title, L"Line In");
+        else to_wide(devices[i].description, controls[i].title, ARRAY_SIZE(controls[i].title));
     }
+    return count;
 }
 
-static void set_audio_mute(BOOL mute)
+static int read_controls(BOOL recording, struct control *controls)
 {
-    char cmd[256];
-    g_master_mute = mute;
-
-    snprintf(cmd, sizeof(cmd), "wpctl set-mute @DEFAULT_AUDIO_SINK@ %d 2>/dev/null || "
-                               "pactl set-sink-mute @DEFAULT_SINK@ %d 2>/dev/null || "
-                               "amixer sset Master %s 2>/dev/null",
-             mute ? 1 : 0, mute ? 1 : 0, mute ? "mute" : "unmute");
-    run_cmd_async(cmd);
-
-    if (mute)
-        waveOutSetVolume(0, 0);
-    else
-        set_audio_volume(g_master_volume);
+    return recording ? read_recording(controls) : read_playback(controls);
 }
 
-/* Setup trackbar defaults */
-static void init_slider_channel(HWND hDlg, int id_balance, int id_volume, int id_mute, int default_vol)
+/* ---- which strips are shown ---- */
+
+static BOOL is_hidden(const WCHAR *key)
 {
-    HWND hBal = GetDlgItem(hDlg, id_balance);
-    HWND hVol = GetDlgItem(hDlg, id_volume);
+    DWORD value = 0, size = sizeof(value);
 
-    if (hBal)
-    {
-        SendMessageW(hBal, TBM_SETRANGE, TRUE, MAKELPARAM(0, 100));
-        SendMessageW(hBal, TBM_SETPOS, TRUE, 50); /* Center balance */
-    }
-
-    if (hVol)
-    {
-        SendMessageW(hVol, TBM_SETRANGE, TRUE, MAKELPARAM(0, 100));
-        SendMessageW(hVol, TBM_SETPAGESIZE, 0, 10);
-        /* Vertical trackbar: 0 is top, 100 is bottom */
-        SendMessageW(hVol, TBM_SETPOS, TRUE, 100 - default_vol);
-    }
+    return !RegGetValueW(HKEY_CURRENT_USER, HIDDEN_KEY, key, RRF_RT_REG_DWORD, NULL, &value, &size) && value;
 }
 
-static INT_PTR CALLBACK MainDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+static void set_hidden(const WCHAR *key, BOOL hidden)
 {
+    DWORD value = 1;
+
+    if (hidden) RegSetKeyValueW(HKEY_CURRENT_USER, HIDDEN_KEY, key, REG_DWORD, &value, sizeof(value));
+    else RegDeleteKeyValueW(HKEY_CURRENT_USER, HIDDEN_KEY, key);
+}
+
+/* ---- a strip ---- */
+
+static void show_strip(struct strip *strip, const struct control *control)
+{
+    HWND balance = GetDlgItem(strip->hwnd, IDC_STRIP_BALANCE), volume = GetDlgItem(strip->hwnd, IDC_STRIP_VOLUME);
+    int kept = strip->control.balance;
+
+    strip->control = *control;
+    /* a device at volume 0 has no balance; the slider keeps the one it had, for when the volume comes back */
+    if (!control->volume) strip->control.balance = kept;
+    SendMessageW(volume, TBM_SETPOS, TRUE, 100 - control->volume);
+    SendMessageW(balance, TBM_SETPOS, TRUE, strip->control.balance);
+    EnableWindow(volume, control->enabled);
+    EnableWindow(balance, control->enabled && control->can_balance);
+    EnableWindow(GetDlgItem(strip->hwnd, IDC_STRIP_MUTE), control->enabled);
+    CheckDlgButton(strip->hwnd, IDC_STRIP_MUTE, control->mute ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(strip->hwnd, IDC_STRIP_SELECT, control->selected ? BST_CHECKED : BST_UNCHECKED);
+}
+
+static INT_PTR CALLBACK StripDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    struct strip *strip = (struct strip *)GetWindowLongPtrW(hwnd, DWLP_USER);
+    struct control *control;
+    HWND item;
+    BOOL on;
+
     switch (msg)
     {
     case WM_INITDIALOG:
-    {
-        query_audio_state();
+        strip = (struct strip *)lparam;
+        SetWindowLongPtrW(hwnd, DWLP_USER, lparam);
+        SetDlgItemTextW(hwnd, IDC_STRIP_NAME, strip->control.title);
+        item = GetDlgItem(hwnd, IDC_STRIP_BALANCE);
+        SendMessageW(item, TBM_SETRANGEMIN, FALSE, -100);
+        SendMessageW(item, TBM_SETRANGEMAX, FALSE, 100);
+        SendMessageW(item, TBM_SETTICFREQ, 100, 0);   /* the ends and the middle */
+        SendMessageW(item, TBM_SETLINESIZE, 0, 10);
+        SendMessageW(item, TBM_SETPAGESIZE, 0, 25);
+        item = GetDlgItem(hwnd, IDC_STRIP_VOLUME);
+        SendMessageW(item, TBM_SETRANGE, FALSE, MAKELPARAM(0, 100));
+        SendMessageW(item, TBM_SETTICFREQ, 20, 0);
+        SendMessageW(item, TBM_SETLINESIZE, 0, 2);
+        SendMessageW(item, TBM_SETPAGESIZE, 0, 20);
+        /* XP's recording window has Select where the playback window has Mute */
+        ShowWindow(GetDlgItem(hwnd, strip->control.kind == WEX_AUDIO_RECORDING ? IDC_STRIP_MUTE : IDC_STRIP_SELECT), SW_HIDE);
+        if (strip->control.kind == WEX_AUDIO_PLAYBACK) SetDlgItemTextW(hwnd, IDC_STRIP_MUTE, L"&Mute all");
+        return FALSE;
 
-        SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)LoadIconW(g_hInstance, MAKEINTRESOURCEW(IDI_MIXER)));
-        SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)LoadIconW(g_hInstance, MAKEINTRESOURCEW(IDI_MIXER)));
-
-        /* Configure Master Volume column */
-        init_slider_channel(hwnd, IDC_MASTER_BALANCE, IDC_MASTER_VOLUME, IDC_MASTER_MUTE, g_master_volume);
-        CheckDlgButton(hwnd, IDC_MASTER_MUTE, g_master_mute ? BST_CHECKED : BST_UNCHECKED);
-
-        /* Configure other playback channels */
-        init_slider_channel(hwnd, IDC_WAVE_BALANCE, IDC_WAVE_VOLUME, IDC_WAVE_MUTE, 85);
-        init_slider_channel(hwnd, IDC_SYNTH_BALANCE, IDC_SYNTH_VOLUME, IDC_SYNTH_MUTE, 80);
-        init_slider_channel(hwnd, IDC_CD_BALANCE, IDC_CD_VOLUME, IDC_CD_MUTE, 70);
-        init_slider_channel(hwnd, IDC_MIC_BALANCE, IDC_MIC_VOLUME, IDC_MIC_MUTE, 60);
-        init_slider_channel(hwnd, IDC_LINE_BALANCE, IDC_LINE_VOLUME, IDC_LINE_MUTE, 65);
-
-        return TRUE;
-    }
-
+    case WM_HSCROLL:
     case WM_VSCROLL:
-    {
-        HWND hTrack = (HWND)lparam;
-        if (hTrack == GetDlgItem(hwnd, IDC_MASTER_VOLUME))
+        control = &strip->control;
+        control->volume = 100 - (int)SendDlgItemMessageW(hwnd, IDC_STRIP_VOLUME, TBM_GETPOS, 0, 0);
+        control->balance = (int)SendDlgItemMessageW(hwnd, IDC_STRIP_BALANCE, TBM_GETPOS, 0, 0);
+        WexAudioSetVolume(control->kind, control->index, control->volume, control->balance);
+        /* what the server made of it, also when it refused */
+        if (LOWORD(wparam) == TB_ENDTRACK) PostMessageW(GetParent(hwnd), WM_AUDIO_CHANGED, 0, 0);
+        return TRUE;
+
+    case WM_COMMAND:
+        if (HIWORD(wparam) != BN_CLICKED) break;
+        control = &strip->control;
+        on = IsDlgButtonChecked(hwnd, LOWORD(wparam)) == BST_CHECKED;
+        if (LOWORD(wparam) == IDC_STRIP_MUTE) WexAudioSetMute(control->kind, control->index, on);
+        else if (LOWORD(wparam) == IDC_STRIP_SELECT)
         {
-            int pos = (int)SendMessageW(hTrack, TBM_GETPOS, 0, 0);
-            int vol = 100 - pos;
-            set_audio_volume(vol);
+            /* programs record from the selected device; without its mark they hear nothing from it */
+            if (on) WexAudioSetDefault(control->kind, control->index);
+            WexAudioSetMute(control->kind, control->index, !on);
         }
+        else break;
+        PostMessageW(GetParent(hwnd), WM_AUDIO_CHANGED, 0, 0);
         return TRUE;
     }
+    return FALSE;
+}
+
+/* ---- the mixer window ---- */
+
+/* the window is as wide as its strips */
+static void layout(HWND hwnd)
+{
+    RECT strip = { 0, 0, 64, 156 }, rect, status, client;
+    int i, width, height;
+
+    MapDialogRect(hwnd, &strip);
+    width = strip.right * max(g_strip_count, 1);
+    for (i = 0; i < g_strip_count; i++)
+    {
+        SetWindowPos(g_strips[i].hwnd, NULL, i * strip.right, 0, strip.right, strip.bottom, SWP_NOZORDER | SWP_SHOWWINDOW);
+        /* a line between two strips, none at the right edge */
+        ShowWindow(GetDlgItem(g_strips[i].hwnd, IDC_STRIP_LINE), i < g_strip_count - 1 ? SW_SHOW : SW_HIDE);
+    }
+    GetWindowRect(g_status, &status);
+    height = strip.bottom + status.bottom - status.top;
+    SetRect(&rect, 0, 0, width, height);
+    AdjustWindowRectEx(&rect, GetWindowLongW(hwnd, GWL_STYLE), TRUE, GetWindowLongW(hwnd, GWL_EXSTYLE));
+    SetWindowPos(hwnd, NULL, 0, 0, rect.right - rect.left, rect.bottom - rect.top, SWP_NOMOVE | SWP_NOZORDER);
+    /* with a single strip the menu may take a second line */
+    GetClientRect(hwnd, &client);
+    if (client.bottom < height)
+        SetWindowPos(hwnd, NULL, 0, 0, rect.right - rect.left, rect.bottom - rect.top + height - client.bottom,
+                     SWP_NOMOVE | SWP_NOZORDER);
+    SendMessageW(g_status, WM_SIZE, 0, 0);   /* it places itself at the bottom */
+}
+
+static void refresh(HWND hwnd)
+{
+    static struct control controls[MAX_STRIPS];
+    int count, i, shown = 0;
+    BOOL same;
+
+    count = read_controls(g_recording, controls);
+    for (i = 0; i < count; i++) if (!is_hidden(controls[i].key)) controls[shown++] = controls[i];
+    if (!shown) shown = count;   /* the only one left that was not hidden is gone */
+
+    same = shown == g_strip_count;
+    for (i = 0; same && i < shown; i++)
+        same = controls[i].kind == g_strips[i].control.kind && !wcscmp(controls[i].key, g_strips[i].control.key) &&
+               !wcscmp(controls[i].title, g_strips[i].control.title);
+    if (!same)
+    {
+        /* a slider that is dragged keeps its window; its TB_ENDTRACK comes back here */
+        for (i = 0; i < g_strip_count; i++) if (IsChild(g_strips[i].hwnd, GetCapture())) return;
+        for (i = 0; i < g_strip_count; i++) DestroyWindow(g_strips[i].hwnd);
+        for (g_strip_count = i = 0; i < shown; i++)
+        {
+            g_strips[i].control = controls[i];
+            g_strips[i].hwnd = CreateDialogParamW(g_hInstance, MAKEINTRESOURCEW(IDD_STRIP), hwnd, StripDlgProc,
+                                                  (LPARAM)&g_strips[i]);
+            if (!g_strips[i].hwnd) break;
+            g_strip_count++;
+        }
+        layout(hwnd);
+    }
+    for (i = 0; i < g_strip_count; i++)
+        if (!IsChild(g_strips[i].hwnd, GetCapture())) show_strip(&g_strips[i], &controls[i]);
+
+    SetWindowTextW(hwnd, g_recording ? L"Recording Control" : L"Volume Control");
+    SetWindowTextW(g_status, count ? g_device_name : L"No sound device");
+}
+
+/* ---- Properties ---- */
+
+struct properties
+{
+    WEX_AUDIO_ITEM devices[MAX_DEVICES];
+    DWORD device_count;
+    struct control controls[MAX_STRIPS];
+    int count;
+    BOOL recording;
+};
+
+/* the list of the controls that the chosen kind has, each with a box for whether it is shown */
+static void show_properties(HWND hwnd, struct properties *props)
+{
+    HWND list = GetDlgItem(hwnd, IDC_PROP_CONTROLS), combo = GetDlgItem(hwnd, IDC_PROP_DEVICE);
+    LVITEMW item = { LVIF_TEXT };
+    WCHAR name[256];
+    DWORD i;
+    int j;
+
+    /* Playback is for one device at a time; Recording has all of them side by side, to select one */
+    SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+    if (props->recording)
+    {
+        SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)L"All recording devices");
+        SendMessageW(combo, CB_SETCURSEL, 0, 0);
+    }
+    else for (i = 0; i < props->device_count; i++)
+    {
+        const WEX_AUDIO_ITEM *device = &props->devices[i];
+
+        to_wide(device->description, name, ARRAY_SIZE(name));
+        SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)name);
+        if (g_chosen[0] ? !strcmp(device->name, g_chosen) : device->is_default) SendMessageW(combo, CB_SETCURSEL, i, 0);
+    }
+    if (SendMessageW(combo, CB_GETCURSEL, 0, 0) == CB_ERR) SendMessageW(combo, CB_SETCURSEL, 0, 0);
+    EnableWindow(combo, !props->recording && props->device_count > 1);
+
+    SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
+    props->count = read_controls(props->recording, props->controls);
+    for (j = 0; j < props->count; j++)
+    {
+        item.iItem = j;
+        item.pszText = props->controls[j].title;
+        SendMessageW(list, LVM_INSERTITEMW, 0, (LPARAM)&item);
+        ListView_SetCheckState(list, j, !is_hidden(props->controls[j].key));
+    }
+}
+
+static BOOL any_checked(HWND hwnd, const struct properties *props)
+{
+    HWND list = GetDlgItem(hwnd, IDC_PROP_CONTROLS);
+    int i;
+
+    for (i = 0; i < props->count; i++) if (ListView_GetCheckState(list, i)) return TRUE;
+    return FALSE;
+}
+
+static INT_PTR CALLBACK PropertiesDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    static struct properties props;
+    LVCOLUMNW column = { LVCF_WIDTH };
+    HWND list = GetDlgItem(hwnd, IDC_PROP_CONTROLS);
+    DWORD count;
+    RECT rect;
+    int i;
+
+    switch (msg)
+    {
+    case WM_INITDIALOG:
+        SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_CHECKBOXES, LVS_EX_CHECKBOXES);
+        GetClientRect(list, &rect);
+        column.cx = rect.right - GetSystemMetrics(SM_CXVSCROLL);
+        SendMessageW(list, LVM_INSERTCOLUMNW, 0, (LPARAM)&column);
+        list_devices(WEX_AUDIO_PLAYBACK, props.devices, ARRAY_SIZE(props.devices), &props.device_count);
+        EnableWindow(GetDlgItem(hwnd, IDC_PROP_PLAYBACK), props.device_count != 0);
+        WexAudioList(WEX_AUDIO_RECORDING, NULL, 0, &count);
+        EnableWindow(GetDlgItem(hwnd, IDC_PROP_RECORDING), count != 0);
+        props.recording = g_recording;
+        CheckRadioButton(hwnd, IDC_PROP_PLAYBACK, IDC_PROP_OTHER, props.recording ? IDC_PROP_RECORDING : IDC_PROP_PLAYBACK);
+        show_properties(hwnd, &props);
+        EnableWindow(GetDlgItem(hwnd, IDOK), any_checked(hwnd, &props));
+        return TRUE;
+
+    case WM_NOTIFY:
+        /* a window without any strip is of no use */
+        if (((NMHDR *)lparam)->idFrom == IDC_PROP_CONTROLS && ((NMHDR *)lparam)->code == LVN_ITEMCHANGED)
+            EnableWindow(GetDlgItem(hwnd, IDOK), any_checked(hwnd, &props));
+        break;
 
     case WM_COMMAND:
         switch (LOWORD(wparam))
         {
-        case IDC_MASTER_MUTE:
-            if (HIWORD(wparam) == BN_CLICKED)
-            {
-                BOOL mute = (IsDlgButtonChecked(hwnd, IDC_MASTER_MUTE) == BST_CHECKED);
-                set_audio_mute(mute);
-            }
+        case IDC_PROP_PLAYBACK:
+        case IDC_PROP_RECORDING:
+            if (HIWORD(wparam) != BN_CLICKED || props.recording == (LOWORD(wparam) == IDC_PROP_RECORDING)) break;
+            props.recording = !props.recording;
+            show_properties(hwnd, &props);
+            /* a list without any mark sends no LVN_ITEMCHANGED that would say so */
+            EnableWindow(GetDlgItem(hwnd, IDOK), any_checked(hwnd, &props));
             return TRUE;
 
+        case IDOK:
+            for (i = 0; i < props.count; i++) set_hidden(props.controls[i].key, !ListView_GetCheckState(list, i));
+            g_recording = props.recording;
+            i = SendDlgItemMessageW(hwnd, IDC_PROP_DEVICE, CB_GETCURSEL, 0, 0);
+            if (!g_recording && i >= 0 && i < props.device_count)
+                lstrcpynA(g_chosen, props.devices[i].is_default ? "" : props.devices[i].name, sizeof(g_chosen));
+            /* fall through */
+        case IDCANCEL:
+            EndDialog(hwnd, LOWORD(wparam));
+            return TRUE;
+        }
+        break;
+    }
+    return FALSE;
+}
+
+static INT_PTR CALLBACK MainDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    MSG next;
+
+    switch (msg)
+    {
+    case WM_INITDIALOG:
+        SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)LoadIconW(g_hInstance, MAKEINTRESOURCEW(IDI_MIXER)));
+        SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)LoadIconW(g_hInstance, MAKEINTRESOURCEW(IDI_MIXER)));
+        g_status = CreateWindowExW(0, STATUSCLASSNAMEW, NULL, WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, hwnd, NULL, g_hInstance, NULL);
+        WexHostSubscribe(hwnd, WM_AUDIO_CHANGED, WEX_HOST_CHANGE_AUDIO);
+        layout(hwnd);
+        refresh(hwnd);
+        if (g_strip_count) SetFocus(GetDlgItem(g_strips[0].hwnd, IDC_STRIP_VOLUME));
+        return FALSE;
+
+    case WM_AUDIO_CHANGED:
+        while (PeekMessageW(&next, hwnd, WM_AUDIO_CHANGED, WM_AUDIO_CHANGED, PM_REMOVE)) /* one look for all */;
+        refresh(hwnd);
+        return TRUE;
+
+    case WM_COMMAND:
+        switch (LOWORD(wparam))
+        {
         case IDM_PROPERTIES:
-            ShellExecuteW(NULL, L"open", L"control.exe", L"mmsys.cpl", NULL, SW_SHOWNORMAL);
+            if (DialogBoxParamW(g_hInstance, MAKEINTRESOURCEW(IDD_PROPERTIES), hwnd, PropertiesDlgProc, 0) == IDOK)
+                refresh(hwnd);
             return TRUE;
 
         case IDM_EXIT:
         case IDCANCEL:
             EndDialog(hwnd, IDOK);
-            PostQuitMessage(0);
             return TRUE;
 
         case IDM_ABOUT:
@@ -283,114 +479,139 @@ static INT_PTR CALLBACK MainDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
         }
         break;
 
-    case WM_CLOSE:
-        EndDialog(hwnd, IDOK);
-        PostQuitMessage(0);
-        return TRUE;
+    case WM_DESTROY:
+        WexHostUnsubscribe(hwnd);
+        break;
     }
 
     return FALSE;
 }
 
-/* Tray Mode Dialog Proc */
+/* ---- the taskbar's slider (/t) ---- */
+
+static void show_tray_volume(HWND hwnd)
+{
+    static struct control controls[MAX_STRIPS];
+    HWND slider = GetDlgItem(hwnd, IDC_TRAY_VOLUME_SLIDER), mute = GetDlgItem(hwnd, IDC_TRAY_VOLUME_MUTE);
+    int count = read_playback(controls);
+
+    EnableWindow(slider, count);
+    EnableWindow(mute, count);
+    if (!count || GetCapture() == slider) return;
+    SendMessageW(slider, TBM_SETPOS, TRUE, 100 - controls[0].volume);
+    SendMessageW(mute, BM_SETCHECK, controls[0].mute ? BST_CHECKED : BST_UNCHECKED, 0);
+}
+
 static INT_PTR CALLBACK TrayDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
+    HWND slider = GetDlgItem(hwnd, IDC_TRAY_VOLUME_SLIDER);
+    POINT pt;
+    RECT rc;
+
     switch (msg)
     {
     case WM_INITDIALOG:
-    {
-        HWND hTrack;
-        POINT pt;
-        RECT rc;
-        int w, h;
-
-        hTrack = GetDlgItem(hwnd, IDC_TRAY_VOLUME_SLIDER);
-        query_audio_state();
-
-        if (hTrack)
-        {
-            SendMessageW(hTrack, TBM_SETRANGE, TRUE, MAKELPARAM(0, 100));
-            SendMessageW(hTrack, TBM_SETPAGESIZE, 0, 10);
-            SendMessageW(hTrack, TBM_SETPOS, TRUE, 100 - g_master_volume);
-        }
-
-        CheckDlgButton(hwnd, IDC_TRAY_VOLUME_MUTE, g_master_mute ? BST_CHECKED : BST_UNCHECKED);
+        SendMessageW(slider, TBM_SETRANGE, TRUE, MAKELPARAM(0, 100));
+        SendMessageW(slider, TBM_SETPAGESIZE, 0, 10);
+        WexHostSubscribe(hwnd, WM_AUDIO_CHANGED, WEX_HOST_CHANGE_AUDIO);
+        show_tray_volume(hwnd);
 
         /* Position dialog near cursor */
         GetCursorPos(&pt);
         GetWindowRect(hwnd, &rc);
-        w = rc.right - rc.left;
-        h = rc.bottom - rc.top;
-        SetWindowPos(hwnd, HWND_TOPMOST, pt.x - (w / 2), pt.y - h - 4, 0, 0, SWP_NOSIZE | SWP_SHOWWINDOW);
+        SetWindowPos(hwnd, HWND_TOPMOST, pt.x - (rc.right - rc.left) / 2, pt.y - (rc.bottom - rc.top) - 4, 0, 0,
+                     SWP_NOSIZE | SWP_SHOWWINDOW);
         return TRUE;
-    }
+
+    case WM_AUDIO_CHANGED:
+        show_tray_volume(hwnd);
+        return TRUE;
 
     case WM_VSCROLL:
-    {
-        HWND hTrack = GetDlgItem(hwnd, IDC_TRAY_VOLUME_SLIDER);
-        if (hTrack && (HWND)lparam == hTrack)
-        {
-            int pos = (int)SendMessageW(hTrack, TBM_GETPOS, 0, 0);
-            set_audio_volume(100 - pos);
-        }
+        if ((HWND)lparam != slider) break;
+        WexAudioSetVolume(WEX_AUDIO_PLAYBACK, WEX_AUDIO_DEFAULT, 100 - (int)SendMessageW(slider, TBM_GETPOS, 0, 0),
+                          WEX_AUDIO_KEEP_BALANCE);
         return TRUE;
-    }
 
     case WM_COMMAND:
         switch (LOWORD(wparam))
         {
         case IDC_TRAY_VOLUME_MUTE:
             if (HIWORD(wparam) == BN_CLICKED)
-            {
-                BOOL mute = (IsDlgButtonChecked(hwnd, IDC_TRAY_VOLUME_MUTE) == BST_CHECKED);
-                set_audio_mute(mute);
-            }
+                WexAudioSetMute(WEX_AUDIO_PLAYBACK, WEX_AUDIO_DEFAULT,
+                                IsDlgButtonChecked(hwnd, IDC_TRAY_VOLUME_MUTE) == BST_CHECKED);
             return TRUE;
 
         case IDCANCEL:
             EndDialog(hwnd, IDCANCEL);
-            PostQuitMessage(0);
             return TRUE;
         }
         break;
 
     case WM_ACTIVATE:
-        if (LOWORD(wparam) == WA_INACTIVE)
-        {
-            EndDialog(hwnd, IDOK);
-            PostQuitMessage(0);
-            return TRUE;
-        }
+        if (LOWORD(wparam) != WA_INACTIVE) break;
+        EndDialog(hwnd, IDOK);
+        return TRUE;
+
+    case WM_DESTROY:
+        WexHostUnsubscribe(hwnd);
         break;
     }
 
     return FALSE;
 }
 
+/* the dialogs have window classes of their own, as XP's, by which other programs find them */
+static void register_dialog_class(const WCHAR *name)
+{
+    WNDCLASSW wc;
+
+    GetClassInfoW(NULL, (const WCHAR *)WC_DIALOG, &wc);
+    wc.style &= ~CS_GLOBALCLASS;
+    wc.hInstance = g_hInstance;
+    wc.lpszClassName = name;
+    RegisterClassW(&wc);
+}
+
+/* TRUE when the command line has the switch, in either case and with either sign */
+static BOOL has_switch(const WCHAR *line, WCHAR letter)
+{
+    const WCHAR *p;
+
+    for (p = line; p && *p; p++)
+        if ((*p == '/' || *p == '-') && (p == line || p[-1] == ' ') && towlower(p[1]) == letter && (!p[2] || p[2] == ' '))
+            return TRUE;
+    return FALSE;
+}
+
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLine, int nCmdShow)
 {
-    INITCOMMONCONTROLSEX icex;
-    BOOL bTrayMode = FALSE;
+    INITCOMMONCONTROLSEX icex = { sizeof(icex), ICC_BAR_CLASSES | ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES };
+    DWORD playback, recording, err;
 
     g_hInstance = hInstance;
-
-    icex.dwSize = sizeof(icex);
-    icex.dwICC = ICC_BAR_CLASSES | ICC_STANDARD_CLASSES;
     InitCommonControlsEx(&icex);
+    register_dialog_class(L"Volume Control");
+    register_dialog_class(L"Tray Volume");
 
-    if (lpCmdLine && (wcsstr(lpCmdLine, L"/t") || wcsstr(lpCmdLine, L"-t") || wcsstr(lpCmdLine, L"/T")))
-    {
-        bTrayMode = TRUE;
-    }
-
-    if (bTrayMode)
+    if (has_switch(lpCmdLine, 't'))
     {
         DialogBoxW(hInstance, MAKEINTRESOURCEW(IDD_TRAYMASTER), NULL, TrayDlgProc);
-    }
-    else
-    {
-        DialogBoxW(hInstance, MAKEINTRESOURCEW(IDD_MIXER_MAIN), NULL, MainDlgProc);
+        return 0;
     }
 
+    err = WexAudioList(WEX_AUDIO_PLAYBACK, NULL, 0, &playback);
+    WexAudioList(WEX_AUDIO_RECORDING, NULL, 0, &recording);
+    if (!playback && !recording)
+    {
+        /* XP's own message at this point; a mixer without a device has nothing to show */
+        MessageBoxW(NULL, err == ERROR_NOT_SUPPORTED ?
+                    L"The sound service of this computer is not running. This program will now close." :
+                    L"There are no active mixer devices available. This program will now close.",
+                    L"Volume Control", MB_OK | MB_ICONWARNING);
+        return 1;
+    }
+    g_recording = !playback || (recording && has_switch(lpCmdLine, 'r'));
+    DialogBoxW(hInstance, MAKEINTRESOURCEW(IDD_MIXER_MAIN), NULL, MainDlgProc);
     return 0;
 }

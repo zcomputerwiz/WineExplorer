@@ -121,23 +121,26 @@ No class B items: every gap could be done.
 | Sounds: scheme, Save As, Delete | no handlers | D |
 | Sounds: event list | hard-coded 21 rows, no apply; the real store `HKCU\AppEvents\Schemes` is read by `themeui/theme_engine.c` | D; C |
 | Sounds: Browse, Play, Stop | works | A |
-| Audio: device combos | list real winmm devices; the choice is never applied | D |
+| Audio: device combos | list real winmm devices; the choice is never applied (`WexAudioSetDefault` in `wexhost` does it, 2026-12-23) | D |
 | Audio: Advanced, MIDI Volume, About; "use only default devices" | dead or missing | D |
 | Voice tab | absent (`wine/dlls/sapi` exists) | C |
 | Hardware tab | absent | C |
-| `sndvol32`: master volume, `/t` tray mode | works | A |
-| `sndvol32`: Wave, SW Synth, CD, Mic, Line, balance, Advanced, Options | fake sliders with fixed values, no handlers, Mic/Line shown without hardware | D |
+| `sndvol32`: Volume Control, Wave, balance, Mute, `/t` tray mode | works (2026-12-23); Wave is all programs' streams together and gray while nothing plays | A |
+| `sndvol32`: recording window (Options > Properties, `/r`), a strip with Select for each recording device | works (2026-12-23) | A |
+| `sndvol32`: SW Synth, CD Player; tone controls (Advanced Controls), Help | no such controls on Linux: no strips, menu items gray | B stated |
 
 ## 7. Power Options (`powercfg.cpl`; XP has 6 tabs, ours 4)
 
 | XP item | Here | Class |
 |---|---|---|
-| Power Schemes: scheme list | persists `CurrentPowerPolicy`; the tray reads it | A |
-| Power Schemes: 8 timeouts, Save As, Delete | hard-coded per scheme, never saved; no handlers | D |
+| Power Schemes: scheme list, Save As, Delete | works, stored as on XP; the tray menu has the same list (2026-12-23) | A |
+| Power Schemes: monitor, standby, hibernation | works on X11 (DPMS, logind); hibernation needs logind's yes and standby Never; gray on Wayland | A |
+| Power Schemes: hard disks | gray: no service sets it for a user | B stated |
 | Alarms tab | absent | C (UPower thresholds) |
-| Power Meter: source and percent | works; per-battery detail is static text, one battery | A, D |
-| Advanced: taskbar icon, password on resume, power button, lid | defaults only, nothing read or saved | D; C (wexhost `WexPowerCan`/`WexPowerDo` over logind) |
-| Hibernate | enable box always checked, not saved; space figures real | D; C |
+| Power Meter | works, all batteries as one; the page is there only with a battery, as on XP | A |
+| Advanced: taskbar icon, password on resume | works; the password needs LightDM (the session's lock) | A |
+| Advanced: power button, lid | gray, showing logind's setting: it is the administrator's, for the whole computer | B stated |
+| Hibernate | the box is gray and shows whether logind can hibernate; space figures real | B stated |
 | APM tab | absent | B (XP shows it only on non-ACPI machines; unstated) |
 | UPS tab | absent | C (UPower, NUT or apcupsd) |
 

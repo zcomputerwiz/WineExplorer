@@ -1,0 +1,254 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+# audio-power-check.sh: Volume Control and Power Options through their dialogs, without a VM.
+#   Sound: a real PulseAudio of the test's own with two playback and two recording devices that lead nowhere (PipeWire answers
+#   the same protocol). The sliders and boxes of sndvol32 are moved, pactl says what the server has; then pactl changes
+#   something and the window has to follow. The devices, Wave with two programs, Recording with Select, Properties, /r, gray menu items.
+#   Power: the shell runs on Xorg with the dummy driver (it has DPMS, Xvfb does not) and a system bus of the test's own with
+#   power-fake-bus.py. The schemes of powercfg.cpl are changed, saved under a new name and deleted; xset says what the X
+#   server does; a standby after a minute without input, with the lock before it.
+# Not covered: a real sleep, the greeter, PipeWire itself, Wayland (the settings are gray there).
+# W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). PARTS: default "sound power sleep" (sleep takes
+# four minutes). Needs pulseaudio, pulseaudio-utils, dbus, python3-dbus, python3-gi, xserver-xorg-core,
+# xserver-xorg-video-dummy, x11-xserver-utils, xdotool. Last line: PASS or FAIL audio-power-check.
+[ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
+OUT=${OUT:-/root/audiopower-out}
+export WINEPREFIX=${WINEPREFIX:-/root/audiopower-pfx}
+[ ! -e "$WINEPREFIX" ] || { echo "refusing to run: $WINEPREFIX exists (it is made new and removed)"; exit 2; }
+SELF_DIR=$(cd "$(dirname "$0")" && pwd)   # own_x11_dir starts this script again from there
+. "$SELF_DIR/wexbuild-root/lib-lab-tools.sh"
+own_x11_dir "$@"
+need_tools x86_64-w64-mingw32-gcc Xorg xset xdotool import pulseaudio pactl pacat dbus-daemon dbus-send python3
+python3 -c 'import dbus; from gi.repository import GLib' 2>/dev/null || { echo "refusing to run: python3-dbus or python3-gi is missing"; exit 2; }
+PARTS=${PARTS:-sound power sleep}
+mkdir -p "$OUT"; rm -rf "$OUT/display" "$OUT/run" "$OUT/config" "$OUT"/*.log "$OUT"/*.png; mkdir -m 700 "$OUT/run"
+x86_64-w64-mingw32-gcc -municode -o "$OUT/audio-power-check.exe" "$SELF_DIR/audio-power-check.c" -luser32 >"$OUT/build.log" 2>&1 ||
+    tool_failed audio-power-check "$OUT/build.log"
+export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINE_X11_RETAIN_DESKTOP=1
+export XDG_RUNTIME_DIR=$OUT/run XDG_CONFIG_HOME=$OUT/config PULSE_SERVER=unix:$OUT/run/pulse.sock
+export XDG_SEAT_PATH=/org/freedesktop/DisplayManager/Seat0 XDG_SESSION_ID=test
+unset WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS
+PIDS=
+finish() { (cd "$W" && ./server/wineserver -k); kill $PIDS 2>/dev/null; rm -rf "${WINEPREFIX:?}"; }
+trap finish EXIT
+till() { local i; for i in $(seq "$1"); do eval "$2" && return 0; sleep 0.25; done; return 1; }
+FAIL=0
+pass() { echo "PASS $*"; }
+bad() { echo "FAIL $*"; FAIL=1; import -window root "$OUT/fail-$((++SHOT)).png" 2>/dev/null; }
+quit() { bad "$*"; echo "FAIL audio-power-check"; exit 1; }
+same() { [ "$2" = "$3" ] && pass "$1 ($2)" || bad "$1: ${2:-nothing}, expected $3"; }
+
+# ---- the servers: X with DPMS, sound, system bus
+# Debian's PulseAudio and PipeWire keep a program's volume apart from the device's
+mkdir -p "$OUT/config/pulse"; echo "flat-volumes = no" >"$OUT/config/pulse/daemon.conf"
+pactl() { LC_ALL=C command pactl "$@"; }
+cat >"$OUT/xorg.conf" <<'EOC'
+Section "ServerFlags"
+  Option "AutoAddDevices" "false"
+  Option "AutoAddGPU" "false"
+  Option "DontVTSwitch" "true"
+EndSection
+Section "Device"
+  Identifier "D"
+  Driver "dummy"
+  VideoRam 64000
+EndSection
+Section "Monitor"
+  Identifier "M"
+  HorizSync 5.0-1000.0
+  VertRefresh 5.0-200.0
+  Option "DPMS" "true"
+  Modeline "1280x800" 83.50 1280 1352 1480 1680 800 803 809 831
+EndSection
+Section "Screen"
+  Identifier "S"
+  Device "D"
+  Monitor "M"
+  DefaultDepth 24
+  SubSection "Display"
+    Depth 24
+    Modes "1280x800"
+  EndSubSection
+EndSection
+EOC
+Xorg -noreset -config "$OUT/xorg.conf" -logfile "$OUT/xorg.log" -novtswitch -sharevts -keeptty -displayfd 3 3>"$OUT/display" >"$OUT/xorg.out" 2>&1 &
+PIDS="$PIDS $!"
+till 80 '[ -s "$OUT/display" ]' || { echo "FAIL no X server"; exit 1; }
+export DISPLAY=:$(cat "$OUT/display")
+xset q | grep -q 'DPMS is' || { echo "refusing to run: this X server has no DPMS (xorg.log)"; exit 2; }
+xset s off -dpms                                        # as wine-explorer-session.sh starts
+
+pulseaudio -n --daemonize=no --use-pid-file=no --exit-idle-time=-1 --log-target=stderr \
+    -L "module-native-protocol-unix socket=$OUT/run/pulse.sock auth-anonymous=1" \
+    -L "module-null-sink sink_name=speakers sink_properties=device.description=Speakers" \
+    -L "module-null-sink sink_name=headphones sink_properties=device.description=Headphones" \
+    -L "module-remap-source source_name=deskmic master=headphones.monitor source_properties='device.description=DeskMicrophone device.form_factor=microphone'" \
+    -L "module-remap-source source_name=tape master=headphones.monitor source_properties=device.description=TapeRecorder" \
+    >"$OUT/pulse.log" 2>&1 &
+PIDS="$PIDS $!"
+till 40 'pactl info >/dev/null 2>&1' || quit "no sound server (pulse.log)"
+till 40 'pactl list short sources | grep -q tape' || quit "the sound server has not all devices (pulse.log)"
+pactl set-default-sink speakers; pactl set-default-source tape
+pactl set-sink-volume speakers 50%; pactl set-sink-volume headphones 30%
+
+dbus-daemon --session --nofork --address="unix:path=$OUT/run/system-bus" >"$OUT/bus.log" 2>&1 &
+PIDS="$PIDS $!"
+till 40 '[ -S "$OUT/run/system-bus" ]' || quit "no system bus"
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=$OUT/run/system-bus
+: >"$OUT/calls.log"
+python3 "$SELF_DIR/power-fake-bus.py" "$DBUS_SYSTEM_BUS_ADDRESS" "$OUT/calls.log" >"$OUT/fake.log" 2>&1 &
+PIDS="$PIDS $!"
+till 40 'grep -q READY "$OUT/fake.log"' || quit "the stand-in services do not start (fake.log)"
+fake() { dbus-send --bus="$DBUS_SYSTEM_BUS_ADDRESS" --print-reply --dest=org.wineexplorer.Test1 /test "org.wineexplorer.Test1.$@" >/dev/null; }
+
+cd "$W" || exit 2
+lab_step boot ./wine wineboot -i; timeout 60 ./server/wineserver -w
+lab_step reg-x11 ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d x11 /f
+lab_step reg-desktop ./wine reg add 'HKCU\Software\Wine\Explorer\Desktops\Default' /v EnableShell /t REG_DWORD /d 1 /f
+cp "$OUT/audio-power-check.exe" "$WINEPREFIX/drive_c/"
+timeout 30 ./server/wineserver -w
+(timeout 1500 ./wine explorer.exe /desktop=Default,1280x800 /shell >"$OUT/shell.log" 2>&1 &)
+hand() { timeout 60 ./wine 'C:\audio-power-check.exe' "$@" 2>/dev/null | tr -d '\r'; }
+till 60 '[ "$(hand window class:Shell_TrayWnd)" = 1 ]' || quit "no taskbar"
+sleep 3
+
+# ---- sound
+sink() { pactl get-sink-volume "$1" | grep -o '[0-9]*%' | tr -d '%' | head -2 | paste -sd ' '; }       # left right
+sink_mute() { pactl get-sink-mute "$1" | sed 's/Mute: //'; }
+stream_volumes() { pactl list sink-inputs | sed -n 's/^\tVolume:.* \([0-9]*\)% .*/\1/p' | paste -sd ' '; }
+strip() { hand strips | sed -n "$1p"; }
+strip_is() { WANT=$2; till 24 '[ "$(strip '"$1"')" = "$WANT" ]'; same "$3" "$(strip "$1")" "$2"; }
+if [[ " $PARTS " = *" sound "* ]]; then
+    # a click on the speaker in the notification area opens the slider (WM_APP+210, WM_LBUTTONUP; 1501 its trackbar)
+    hand lparam 'class:Volume Tray Window' 0x80d2 1002 0x202
+    till 40 '[ "$(hand pos "class:#32770" 1501)" = 50 ]' && pass "the taskbar's slider shows the volume" || bad "the taskbar's slider: $(hand pos 'class:#32770' 1501)"
+    pactl set-sink-volume speakers 65%
+    till 40 '[ "$(hand pos "class:#32770" 1501)" = 35 ]' && pass "and follows another program" || bad "the taskbar's slider does not follow: $(hand pos 'class:#32770' 1501)"
+    import -window root "$OUT/tray.png"
+    hand command 'class:#32770' 2; pactl set-sink-volume speakers 50%
+    (./wine sndvol32.exe >/dev/null 2>&1 &)
+    till 80 '[ "$(hand window "class:Volume Control")" = 1 ]' || quit "sndvol32 opens no window"
+    strip_is 1 "Volume Control|50|0|0|0|1" "the master strip shows the default device"
+    strip_is 2 "Wave|0|0|0|0|0" "Wave is gray while nothing plays"
+    same "there is no strip for what the computer does not have" "$(hand strips | wc -l)" 2
+    import -window root "$OUT/mixer.png"
+    same "Advanced Controls" "$(hand menu 'class:Volume Control' 102)" gray
+    same "Help Topics" "$(hand menu 'class:Volume Control' 201)" gray
+
+    hand slide 1 volume 80; same "volume 80" "$(sink speakers)" "80 80"
+    hand slide 1 balance -50; same "balance half to the left" "$(sink speakers)" "80 40"
+    hand slide 1 volume 40; same "the balance stays when the volume changes" "$(sink speakers)" "40 20"
+    hand slide 1 volume 0; hand slide 1 volume 60; same "and over volume 0" "$(sink speakers)" "60 30"
+    same "the other device is left alone" "$(sink headphones)" "30 30"
+    hand press 1 mute; same "Mute all" "$(sink_mute speakers)" yes
+    hand press 1 mute; same "Mute all off" "$(sink_mute speakers)" no
+
+    pactl set-sink-volume speakers 25%; strip_is 1 "Volume Control|25|0|0|0|1" "the window follows another program"
+    pactl set-sink-mute speakers 1; strip_is 1 "Volume Control|25|0|1|0|1" "also when that one mutes"
+    pactl set-sink-mute speakers 0
+    pacat --playback --volume=65536 /dev/zero >/dev/null 2>&1 & A=$!
+    pacat --playback --volume=32768 /dev/zero >/dev/null 2>&1 & B=$!
+    PIDS="$PIDS $A $B"
+    till 24 '[ "$(strip 2 | cut -d"|" -f1,2,6)" = "Wave|100|1" ]'
+    same "two programs play: Wave shows the louder one" "$(strip 2 | cut -d'|' -f1,2,6)" "Wave|100|1"
+    hand slide 2 volume 70; same "Wave sets both" "$(stream_volumes)" "70 70"
+    hand press 2 mute; same "Wave mutes both" "$(pactl list sink-inputs | grep -c 'Mute: yes')" 2
+    kill $A $B; strip_is 2 "Wave|0|0|0|0|0" "and is gray again after they ended"
+
+    pactl set-default-sink headphones; strip_is 1 "Volume Control|30|0|0|0|1" "another default device: the strip is that one"
+    pactl set-default-sink speakers
+
+    hand command 'class:Volume Control' 101                              # Options > Properties
+    till 60 '[ "$(hand window Properties)" = 1 ]' || quit "no Properties"
+    same "Properties: the devices" "$(hand items Properties 1011 | sort | paste -sd ' ')" "Headphones Speakers"
+    same "Properties: Other is gray" "$(hand get Properties 1014 | cut -d' ' -f2)" 0
+    import -window root "$OUT/properties.png"
+    hand choose Properties 1011 Headphones; hand click Properties 1
+    strip_is 1 "Volume Control|30|0|0|0|1" "the device chosen in Properties"
+    hand slide 1 volume 35; same "its volume" "$(sink headphones)" "35 35"; same "not the default device's" "$(sink speakers)" "25 25"
+    hand command 'class:Volume Control' 101; till 60 '[ "$(hand window Properties)" = 1 ]' || quit "no Properties"
+    hand click Properties 1013; sleep 1; hand click Properties 1; sleep 1    # Recording, OK
+    hand strips >"$OUT/recording.txt"; import -window root "$OUT/recording.png"
+    same "Recording has a strip for each device" "$(cut -d'|' -f1 "$OUT/recording.txt" | sort | paste -sd ' ')" "Microphone TapeRecorder"
+    same "Select marks the default one" "$(grep '|1|1$' "$OUT/recording.txt" | cut -d'|' -f1)" TapeRecorder
+    N=$(grep -n '^Microphone' "$OUT/recording.txt" | cut -d: -f1)
+    hand press "$N" select; sleep 1
+    same "Select makes it the default" "$(pactl get-default-source)" deskmic
+    same "and the mark moves" "$(hand strips | grep '|1|1$' | cut -d'|' -f1)" Microphone
+    hand slide "$N" volume 45
+    same "the recording volume" "$(pactl get-source-volume deskmic | grep -o '[0-9]*%' | head -1)" 45%
+    hand command 'class:Volume Control' 103
+    till 40 '[ "$(hand window "class:Volume Control")" = 0 ]' && pass "Exit closes it" || bad "Exit does not close it"
+
+    (./wine sndvol32.exe /r >/dev/null 2>&1 &)
+    till 80 '[ "$(hand window "Recording Control")" = 1 ]' && pass "/r starts with the recording devices" || bad "/r: no Recording Control"
+    hand command 'class:Volume Control' 103; sleep 1
+fi
+
+# ---- power schemes. The ids: 1001 list, 1002 Save As, 1003 Delete, 1004/1005 monitor, 1006 disk, 1008/1009 standby, 1010 hibernate,
+# 1014 the name in Save Scheme, 0x3021 Apply
+SHEET='Power Options Properties'
+CFG='HKCU\Control Panel\PowerCfg'
+dpms() { xset q | awk '/Standby:/ {s = $2} /DPMS is/ {e = $3} END {print e == "Enabled" ? s : "off"}'; }
+dpms_is() { WANT=$1; till 24 '[ "$(dpms)" = "$WANT" ]'; same "$2" "$(dpms)" "$1"; }
+active() { ./wine reg query "$CFG" /v CurrentPowerPolicy 2>/dev/null | awk '$1 == "CurrentPowerPolicy" {print $3}' | tr -d '\r'; }
+open_sheet() { (./wine control.exe "powercfg.cpl$1" >/dev/null 2>&1 &); till 80 '[ "$(hand window "$SHEET")" = 1 ]' || quit "no Power Options"; sleep 1; }
+close_sheet() { hand click "$SHEET" 1; till 40 '[ "$(hand window "$SHEET")" = 0 ]' || quit "Power Options does not close"; sleep 1; }
+if [[ " $PARTS " = *" power "* ]]; then
+    dpms_is 1200 "the shell applies Home/Office Desk: monitor after 20 minutes"
+    same "the processor's profile" "$(grep -c '^set ActiveProfile balanced' "$OUT/calls.log")" 1
+    fake Battery boolean:true boolean:true; dpms_is 300 "on batteries: after 5 minutes"
+    fake Battery boolean:true boolean:false; dpms_is 1200 "plugged in again"
+
+    open_sheet; import -window root "$OUT/schemes.png"
+    same "XP's six schemes" "$(hand items "$SHEET" 1001 | wc -l)" 6
+    same "the hard disk time is gray" "$(hand get "$SHEET" 1006 | cut -d' ' -f2)" 0
+    same "hibernation is gray without logind's yes" "$(hand get "$SHEET" 1010 | cut -d' ' -f2)" 0
+    hand choose "$SHEET" 1001 "Max Battery"
+    same "Max Battery: monitor" "$(hand get "$SHEET" 1005 | sed 's/.* text //')" "After 1 min"
+    dpms_is 1200 "nothing changes before Apply"
+    hand click "$SHEET" 12321; dpms_is 900 "Apply: monitor after 15 minutes"
+    same "the active scheme is stored" "$(active)" 5
+    hand choose "$SHEET" 1004 "After 3 mins"; hand click "$SHEET" 12321; dpms_is 180 "a changed time is applied"
+
+    hand choose "$SHEET" 1004 "Never"; hand click "$SHEET" 1002
+    till 40 '[ "$(hand window "Save Scheme")" = 1 ]' || quit "no Save Scheme"
+    hand type "Save Scheme" 1014 "Film night"; hand click "Save Scheme" 1; sleep 1
+    same "Save As: a seventh scheme" "$(hand items "$SHEET" 1001 | tail -1)" "Film night"
+    hand click "$SHEET" 12321; dpms_is off "the monitor never turns off in it"
+    hand choose "$SHEET" 1001 "Max Battery"
+    same "the scheme it came from is as before" "$(hand get "$SHEET" 1004 | sed 's/.* text //')" "After 3 mins"
+    close_sheet; same "OK stores the scheme shown" "$(active)" 5
+
+    open_sheet; hand choose "$SHEET" 1001 "Film night"; hand click "$SHEET" 1003; sleep 1
+    till 40 '[ "$(hand window "Power Schemes")" = 1 ]' && hand command "Power Schemes" 6 || bad "Delete does not ask"
+    sleep 1
+    same "Delete" "$(hand items "$SHEET" 1001 | wc -l)" 6
+    hand page "$SHEET" 2; sleep 0.5; import -window root "$OUT/advanced.png"
+    same "the power button is shown" "$(hand get "$SHEET" 1203)" "enabled 0 visible 1 checked 0 text Shut down"
+    same "the password prompt can be chosen" "$(hand get "$SHEET" 1202 | cut -d' ' -f1-6)" "enabled 1 visible 1 checked 1"
+    hand page "$SHEET" 3; sleep 0.5
+    same "Enable hibernation shows no" "$(hand get "$SHEET" 1301 | cut -d' ' -f1-6)" "enabled 0 visible 1 checked 0"
+    close_sheet
+    open_sheet ,,1; same "Open Power Meter's page" "$(hand get "$SHEET" 1103)" "enabled 1 visible 1 checked 0 text 80%"
+    import -window root "$OUT/meter.png"; close_sheet
+fi
+
+if [[ " $PARTS " = *" sleep "* ]]; then
+    open_sheet; hand choose "$SHEET" 1001 "Presentation"; hand choose "$SHEET" 1008 "After 1 min"
+    : >"$OUT/calls.log"; close_sheet
+    fake Blocked string:sleep; xdotool key shift; sleep 100
+    same "no standby while a program blocks it" "$(grep -c '^suspend' "$OUT/calls.log")" 0
+    fake Blocked string:; xdotool key shift; sleep 40
+    same "no standby before the time is over" "$(grep -c '^suspend' "$OUT/calls.log")" 0
+    till 320 'grep -q "^awake" "$OUT/calls.log"' && pass "standby after a minute without input" || bad "no standby"
+    sleep 2; cp "$OUT/calls.log" "$OUT/calls-sleep.log"
+    same "first the lock, then the sleep" "$(sed -n '/^suspend/,/^awake/p' "$OUT/calls-sleep.log" | paste -sd ,)" \
+        "suspend,lock,inhibitor released,asleep after the inhibitors,awake"
+    same "the shell waits for the next one" "$(tail -1 "$OUT/calls-sleep.log")" "inhibit sleep delay"
+    sleep 35; same "it does not sleep again at once" "$(grep -c '^suspend' "$OUT/calls.log")" 1
+fi
+
+[ "$FAIL" = 0 ] && { echo "PASS audio-power-check"; exit 0; }
+echo "FAIL audio-power-check"; exit 1

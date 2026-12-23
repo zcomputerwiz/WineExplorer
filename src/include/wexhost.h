@@ -93,6 +93,8 @@ DWORD WINAPI WexBatteryGet( WEX_BATTERY *info );
  * the window. Posted notifications are hints: always re-read the full state. */
 #define WEX_HOST_CHANGE_NETWORK 0x01
 #define WEX_HOST_CHANGE_POWER   0x02
+#define WEX_HOST_CHANGE_AUDIO   0x04   /* a sound device or a program's stream: read WexAudioList again */
+#define WEX_HOST_CHANGE_SLEEP   0x08   /* the computer goes to sleep or woke up: WexSleepDelay says which */
 DWORD WINAPI WexHostSubscribe( HWND window, UINT message, DWORD changes );
 void WINAPI WexHostUnsubscribe( HWND window );
 
@@ -585,6 +587,67 @@ DWORD WINAPI WexOobeReviewQuery( const char *op_id, char *status, DWORD status_s
                                  ULONG64 *total, char *fingerprint, DWORD fingerprint_size,
                                  char *err_buf, DWORD err_size );
 DWORD WINAPI WexOobeReviewCancel( const char *op_id, char *err_buf, DWORD err_size );
+
+/* Sound: the session's sound server (PipeWire or PulseAudio) through libpulse. ERROR_NOT_SUPPORTED: no library or no
+ * server. A call takes a few milliseconds; a server that hangs is given up after three seconds. */
+#define WEX_AUDIO_PLAYBACK  0   /* playback devices */
+#define WEX_AUDIO_RECORDING 1   /* recording devices */
+#define WEX_AUDIO_STREAM    2   /* what the programs play (their own streams) */
+
+#define WEX_AUDIO_LINE_OTHER      0
+#define WEX_AUDIO_LINE_MICROPHONE 1
+#define WEX_AUDIO_LINE_LINEIN     2
+
+typedef struct
+{
+    DWORD index;              /* names it in the calls below, as long as it exists */
+    DWORD volume;             /* 0..100, of the louder channel */
+    INT   balance;            /* -100 (left only) .. 100 (right only) */
+    DWORD left, right;        /* 0..100, what volume and balance make */
+    BOOL  can_balance;        /* FALSE: mono */
+    BOOL  mute;
+    BOOL  is_default;         /* devices: programs use this one unless they choose another */
+    BOOL  playing;            /* streams: not paused */
+    DWORD line;               /* recording devices: WEX_AUDIO_LINE_* */
+    char  name[256];          /* the server's name of the device, the same after a restart */
+    char  description[256];   /* for the user, UTF-8; streams: the program */
+} WEX_AUDIO_ITEM;
+
+#define WEX_AUDIO_DEFAULT      0xffffffff   /* index: the default device; WEX_AUDIO_STREAM: all of them */
+#define WEX_AUDIO_KEEP_BALANCE 0x7fffffff
+
+/* Up to max items; *count gets how many there are (ERROR_MORE_DATA when that is more than max). A computer without
+ * sound devices has none. */
+DWORD WINAPI WexAudioList( DWORD kind, WEX_AUDIO_ITEM *items, DWORD max, DWORD *count );
+/* ERROR_NOT_FOUND: there is no such device or stream (any more), or no stream at all for WEX_AUDIO_DEFAULT. */
+DWORD WINAPI WexAudioSetVolume( DWORD kind, DWORD index, DWORD volume, INT balance );
+DWORD WINAPI WexAudioSetMute( DWORD kind, DWORD index, BOOL mute );
+/* Default playback or recording device, kept by the sound server for the next session. */
+DWORD WINAPI WexAudioSetDefault( DWORD kind, DWORD index );
+
+/* Power schemes: since when nobody used mouse or keyboard, in milliseconds and over all programs, and whether
+ * WexMonitorTimeoutSet works here. X11 only (ERROR_NOT_SUPPORTED in a Wayland session). */
+DWORD WINAPI WexIdleGet( DWORD *idle, BOOL *monitor_off );
+/* The monitor turns off after this many seconds without input (at most 65535); 0: never. Lasts for the session. */
+DWORD WINAPI WexMonitorTimeoutSet( DWORD seconds );
+
+typedef struct
+{
+    BOOL session_active;      /* this login session is the one on the screen */
+    BOOL sleep_blocked;       /* a program asked that the computer does not go to sleep by itself (logind inhibitor) */
+    BOOL has_lid;
+    char power_key[32];       /* logind's settings: "poweroff", "suspend", "hibernate", "ignore", ... */
+    char lid_switch[32];
+    char profile[32];         /* the processor's power profile, empty without power-profiles-daemon */
+} WEX_POWER_INFO;
+
+/* logind, UPower and power-profiles-daemon. ERROR_NOT_SUPPORTED: no logind. */
+DWORD WINAPI WexPowerInfoGet( WEX_POWER_INFO *info );
+/* "power-saver", "balanced" or "performance" (a processor without that one gets "balanced") */
+DWORD WINAPI WexPowerProfileSet( const char *profile );
+/* hold: the computer waits with going to sleep (logind gives five seconds) until this is called with FALSE, so that the
+ * session can be locked first. *pending (may be NULL): TRUE from WEX_HOST_CHANGE_SLEEP before the sleep to the one after. */
+DWORD WINAPI WexSleepDelay( BOOL hold, BOOL *pending );
 
 #ifdef __cplusplus
 }

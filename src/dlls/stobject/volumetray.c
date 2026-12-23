@@ -28,6 +28,7 @@
 
 #include <windows.h>
 #include <shellapi.h>
+#include <wexhost.h>
 
 #include "wine/debug.h"
 #include "resource.h"
@@ -41,7 +42,7 @@
 WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 
 #define WM_VOLUMETRAY_NOTIFY (WM_APP + 210)
-#define IDT_VOLUMETRAY_TIMER 102
+#define WM_VOLUMETRAY_CHANGED (WM_APP + 211)
 #define VOLUMETRAY_CLASS_NAME L"Volume Tray Window"
 /* bits of Applets\SysTray "Services" as on Windows: 1 power, 2 unplug or eject hardware, 4 volume */
 #define STSERVICE_VOLUME 0x00000004
@@ -147,8 +148,6 @@ static LRESULT CALLBACK VolumeTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LP
     {
     case WM_CREATE:
     {
-        audio_backend_init();
-
         memset(&g_vol_nid, 0, sizeof(g_vol_nid));
         g_vol_nid.cbSize = sizeof(NOTIFYICONDATAW);
         g_vol_nid.hWnd = hwnd;
@@ -156,17 +155,23 @@ static LRESULT CALLBACK VolumeTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LP
         g_vol_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         g_vol_nid.uCallbackMessage = WM_VOLUMETRAY_NOTIFY;
 
+        /* the first notification comes when the sound server answers, also when it starts after the shell */
+        if (WexHostSubscribe(hwnd, WM_VOLUMETRAY_CHANGED, WEX_HOST_CHANGE_AUDIO))
+            WARN("no notification of volume changes\n");
         update_vol_tray_icon_and_tooltip(hwnd);
-        SetTimer(hwnd, IDT_VOLUMETRAY_TIMER, 500, NULL);
         return 0;
     }
 
-    case WM_TIMER:
-        if (wparam == IDT_VOLUMETRAY_TIMER)
-        {
-            update_vol_tray_icon_and_tooltip(hwnd);
-        }
+    case WM_VOLUMETRAY_CHANGED:
+    {
+        MSG next;
+
+        /* a dragged slider sends many: one look for all that wait */
+        while (PeekMessageW(&next, hwnd, WM_VOLUMETRAY_CHANGED, WM_VOLUMETRAY_CHANGED, PM_REMOVE)) /* nothing */;
+        update_vol_tray_icon_and_tooltip(hwnd);
+        trayvol_refresh();
         return 0;
+    }
 
     case WM_SETTINGCHANGE:
         /* Follow mmsys.cpl "Place volume icon in the taskbar" changes immediately */
@@ -211,7 +216,7 @@ static LRESULT CALLBACK VolumeTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LP
     }
 
     case WM_DESTROY:
-        KillTimer(hwnd, IDT_VOLUMETRAY_TIMER);
+        WexHostUnsubscribe(hwnd);
         trayvol_dismiss();
         if (g_vol_icon_shown)
         {
@@ -223,7 +228,6 @@ static LRESULT CALLBACK VolumeTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LP
             DestroyIcon(g_vol_nid.hIcon);
             g_vol_nid.hIcon = NULL;
         }
-        audio_backend_shutdown();
         g_hwnd_volumetray = NULL;
         return 0;
     }

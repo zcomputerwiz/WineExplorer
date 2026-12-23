@@ -31,7 +31,7 @@ window, `::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\::{21EC2020-3AEA-1069-A2DD-080
 | Network Connections (`ncpa.cpl`) | ours | done |
 | Network Setup Wizard | - | left out: NetworkManager |
 | Phone and Modem Options (`telephon.cpl`) | - | left out: no TAPI devices |
-| Power Options (`powercfg.cpl`) | ours | done |
+| Power Options (`powercfg.cpl`) | ours | done; Alarms and UPS pages missing ("Power schemes" below) |
 | Printers and Faxes | Wine's Printers folder | check it lists the CUPS printers |
 | Regional and Language Options (`intl.cpl`) | ReactOS port | formats and location use Wine user locale overrides; non-Unicode system locale, code-page installation, and input-method controls are disabled; Languages details remain future work |
 | Scanners and Cameras | - | left out for now (SANE later) |
@@ -62,6 +62,43 @@ through the root service `org.wineexplorer.TimeSync1` (`scripts/wex-timesync1.py
 controls gray and says the time service is missing. Tests: `scripts/test_timesync1.py`; end to end with a fake
 PolicyKit1 and timedate1 on the system bus (2026-11-22, dev build): check box, server list, drop-in and service restart
 all took effect, and the tab showed the new state.
+
+## Sound (2026-12-23)
+
+Everything that sets or shows a volume goes through `wexhost`'s `WexAudio*` functions (`src/dlls/wexhost/audio.c`), a client
+of the pulse protocol: `sndvol32`, the speaker in the notification area (`stobject`), and for `mmsys.cpl` the default
+playback and recording device. Why libpulse:
+
+- PipeWire (`pipewire-pulse`) and PulseAudio both speak it, and `winepulse.drv` needs the library anyway, so there is no
+  new dependency; the PipeWire library would leave PulseAudio out, and there is no D-Bus interface;
+- Windows' own interface, `IAudioEndpointVolume` (`mmdevapi`), which the tray used until now, has no balance, no change
+  notification and no other programs' streams in Wine, and does nothing for 32-bit programs.
+
+The library is loaded at run time. A subscription (`WexHostSubscribe` with `WEX_HOST_CHANGE_AUDIO`) replaces the look
+twice a second. A computer without a sound device has no speaker icon, and Volume Control says so and ends, as on XP; the
+server's stand-in device (`auto_null`, "Dummy Output") does not count as one.
+
+## Power schemes (2026-12-23)
+
+`powercfg.cpl` keeps the schemes where XP does, `HKCU\Control Panel\PowerCfg` (the layout is in
+`src/include/wexpowercfg.h`; hibernation times, which XP has in the machine's hive, are values of ours next to them).
+`stobject`, which lives as long as the shell, applies the active one (`powerpolicy.c`):
+
+| Setting | Done by |
+|---|---|
+| Turn off monitor | the X server (DPMS); `WexMonitorTimeoutSet` |
+| System standby, hibernation | every half minute the shell compares the X server's idle time (`WexIdleGet`: input of all programs) and asks logind; only when that needs no password and this session is the one on the screen, and not while a program plays sound or holds a logind inhibitor for `sleep` or `idle` |
+| Processor | power-profiles-daemon: Always On `performance`, Max Battery on batteries `power-saver`, else `balanced` |
+| Prompt for password on resume | a logind delay inhibitor; at `PrepareForSleep` LightDM's `Lock`, then the inhibitor goes |
+| Hard disks, power button, lid | not ours: gray, with the reason in the page |
+
+A full-screen program that plays sound keeps the monitor on, and so do Linux programs through the X server. Windows
+programs in a window ask with `SetThreadExecutionState`, which Wine does not carry out yet; the shell already looks at
+`NtPowerInformation(SystemExecutionState)`, so a change there is enough. In a Wayland session monitor, standby and hibernation
+are gray: `wexcomp` has the protocols (`ext-idle-notify-v1`, `wlr-output-power-management-v1`), `wexhost` no client yet.
+
+Test of both: `scripts/audio-power-check.sh` (a PulseAudio of its own, Xorg with the dummy driver, and
+`scripts/power-fake-bus.py` for logind, UPower, power-profiles-daemon and LightDM).
 
 ## Root services on the system bus (2026-11-23)
 
