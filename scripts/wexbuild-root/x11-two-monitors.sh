@@ -171,6 +171,13 @@ fi
 if [[ " $PARTS " = *" composition "* ]]; then
     ps -C dwm.exe >/dev/null 2>&1 && ok "composition: the DWM runs" || bad "composition: no dwm.exe"
     layout 1024x0 big2 0x0; check composition-left -1024 0 0 768
+    # Alt+Tab and the taskbar's preview, for the eye (previews-*.png): the window is on the second monitor
+    (timeout 60 ./wine notepad.exe >/dev/null 2>&1 &); sleep 4
+    for i in 1 2; do # the first one of a session can come up empty (cured by claude/dwm-early-effects)
+        xdotool keydown Alt_L key Tab; sleep 3; tag=previews-alttab$i; picture; xdotool keyup Alt_L; sleep 1
+    done
+    xdotool mousemove $((160 - ox)) $((785 - oy)); sleep 2.5; tag=previews-taskbar; picture; xdotool mousemove $((640 - ox)) $((400 - oy))
+    timeout 30 ./wine taskkill /f /im notepad.exe >/dev/null 2>&1; sleep 1
     layout 0x0 off; tag=composition-unplugged; ask; picture; same "$tag: the window is on the one that is left" "$(get window)" 60,60,360,260
     layout 0x0 big2 1280x0; check composition-right 1280 0 2304 768
 fi
