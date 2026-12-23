@@ -74,6 +74,7 @@ twinapi.appcore:activities       0    0
 twinapi.appcore:capabilities     0    0
 twinapi.appcore:datatransfer     0    0
 twinapi.appcore:settings         0    0
+twinapi.appcore:titlebar         0    0
 twinapi.appcore:twinapi          0    0
 twinapi.appcore:viewmode         0    0
 twinapi.appcore:visibility       0    0
