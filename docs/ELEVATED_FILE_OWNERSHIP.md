@@ -435,5 +435,6 @@ in one batch with it.
   the batch's image: an installation with the text phase (the launcher's capability), a BIOS machine, two package updates with
   logons, and Edge, Office, an NSIS, an Inno and a WiX installer, each installed, repaired and removed. Then N1's log is
   read: one hit from a common installer decides step 4.
-- 2026-12-23, after batch 1262: the image's `wexadmins` has another number than the installed system's (B313). `take_back_image_files` in
-  `setup-machine-root.sh` gives what belongs to a system number without an account back to the setup, before the trusted folders of ProgramData are checked.
+- 2026-12-23, after batch 1262 (B313): the template's `ProgramData` was copied with its owner `wexsetup`, the installation's account, which is
+  deleted afterwards. It is root's at the copy now; `take_back_setup_files` in `setup-machine-root.sh` repairs systems installed from 1262,
+  before the trusted folders of ProgramData are checked: what belongs to a system number without an account, neither private nor open.

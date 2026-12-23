@@ -222,22 +222,26 @@ ensure_machine_prefix_links()
     chown "root:$MACHINE_GROUP" "$MACHINE_ROOT"
 }
 
-# B313: the image is made with other account numbers than the installed system gets. What wexadmins made in it then belongs to a
-# system number (below UID_MIN) that no account has. Everywhere else the permission pass below gives it to today's wexadmins;
-# in a folder open to users it would leave it alone, as a user's. No user can have made it: users' numbers begin at UID_MIN, and
+# B313: a system installed from batch 1262 has folders in ProgramData that belong to wexsetup, the account the installation ran as,
+# which is gone: a system number (below UID_MIN) that no account has. Everywhere else the permission pass below corrects that;
+# in a folder open to users it leaves a strange owner alone, as a user's. No user can have made it: users' numbers begin at UID_MIN, and
 # a deleted user's things keep theirs, so they still stop the setup below.
-take_back_image_files()
+# Only what everybody may read and not everybody may write: for the pass root's things are setup's, with the tree's mode, so a private
+# file would become readable and a folder opened to users closed. In closed folders the pass gives those to wexadmins with their mode.
+# A file with a second name is left alone, since a user can move such a name about while this runs.
+take_back_setup_files()
 {
     local uid_min
     uid_min="$(awk '$1 == "UID_MIN" { print $2; exit }' /etc/login.defs 2>/dev/null)"
     [ -d "$MACHINE_ROOT/drive_c" ] || return 0
-    find "$MACHINE_ROOT/drive_c" -xdev -nouser -uid "-${uid_min:-1000}" -printf '  taken back from the image (uid %U): %P\n' \
-        -exec chown -h "root:$MACHINE_GROUP" {} +
+    find "$MACHINE_ROOT/drive_c" -xdev -uid "-${uid_min:-1000}" -nouser \
+        \( -type l -o -perm -004 ! -perm -002 \( -type d -o -links 1 \) \) \
+        -printf '  taken back from the installation (uid %U): %P\n' -exec chown -h "root:$MACHINE_GROUP" {} +
 }
 
 ensure_common_shell_dirs()
 {
-    take_back_image_files
+    take_back_setup_files
     # Every user may add to ProgramData (BWO-2). The folders in it that everybody trusts are made below, once; but an
     # administrator may have deleted one, and then the next user could take its name.
     local d
@@ -359,10 +363,13 @@ if [ ! -d "$MACHINE_ROOT/drive_c/windows/system32" ]; then
         ensure_common_shell_dirs
         if [ -d "$SKEL_PFX/drive_c/ProgramData" ] && [ ! -L "$SKEL_PFX/drive_c/ProgramData" ]; then
             cp -a "$SKEL_PFX/drive_c/ProgramData"/. "$MACHINE_ROOT/drive_c/ProgramData/"
+            # the template belongs to wexsetup, which goes when the installation ends; nobody else has been here yet (B313)
+            chown -hR "root:$MACHINE_GROUP" "$MACHINE_ROOT/drive_c/ProgramData"
             rm -rf "$SKEL_PFX/drive_c/ProgramData"
         fi
         if [ -d "$SKEL_PFX/drive_c/users/Public" ] && [ ! -L "$SKEL_PFX/drive_c/users/Public" ]; then
             cp -a "$SKEL_PFX/drive_c/users/Public"/. "$MACHINE_ROOT/drive_c/users/Public/"
+            chown -hR "root:$MACHINE_GROUP" "$MACHINE_ROOT/drive_c/users/Public"
             rm -rf "$SKEL_PFX/drive_c/users/Public"
         fi
         [ ! -f "$SKEL_PFX/system.reg" ] || cp "$SKEL_PFX/system.reg" "$MACHINE_ROOT/"
