@@ -1633,7 +1633,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
     {
         int i;
         /* icons that are not shown are not opened or deleted either */
-        if (!icons_shown() && wparam != VK_F3 && wparam != VK_F5) break;
+        if (!icons_shown() && wparam != VK_F3 && wparam != VK_F5) return DefWindowProcW(hwnd, msg, wparam, lparam);
         switch (wparam)
         {
         case VK_F3:
