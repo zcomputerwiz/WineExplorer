@@ -181,6 +181,7 @@ static void __RPC_STUB level_proc( PRPC_MESSAGE msg )
     }
     msg->BufferLength = sizeof(out);
     if (!I_RpcGetBuffer( msg )) memcpy( msg->Buffer, out, sizeof(out) );
+    if (rpc_stop_event) SetEvent( rpc_stop_event );
 }
 
 static RPC_DISPATCH_FUNCTION level_table[] = { level_proc };
@@ -291,6 +292,196 @@ static int call_rpc( const char *ep, int level )
     }
     RpcBindingFree( &b );
     RpcStringFreeA( &str );
+    return 0;
+}
+
+static HANDLE rpc_stop_event;
+
+static DWORD WINAPI rpc_stop_thread( void *arg )
+{
+    ULONGLONG t0;
+
+    (void)arg;
+    WaitForSingleObject( rpc_stop_event, INFINITE );
+    Sleep( 50 );  /* let level_proc return and write PKT_RESPONSE */
+    t0 = GetTickCount64();
+    RpcMgmtStopServerListening( NULL );
+    RpcMgmtWaitServerListen();
+    say( "stopped=0 ms=%lu", (unsigned long)(GetTickCount64() - t0) );
+    return 0;
+}
+
+static int serve_rpc_stop( const char *ep, const char *stop_file )
+{
+    RPC_STATUS st;
+    ULONGLONG t0;
+
+    if ((st = RpcServerUseProtseqEpA( (RPC_CSTR)"ncalrpc", RPC_C_PROTSEQ_MAX_REQS_DEFAULT, (RPC_CSTR)ep, NULL )))
+    {
+        say( "serving=error %ld", st );
+        return 1;
+    }
+    if ((st = RpcServerRegisterIf( &level_server_if, NULL, NULL )))
+    {
+        say( "serving=error register %ld", st );
+        return 1;
+    }
+    if (!strcmp( stop_file, "-" ))
+    {
+        rpc_stop_event = CreateEventA( NULL, TRUE, FALSE, NULL );
+        CloseHandle( CreateThread( NULL, 0, rpc_stop_thread, NULL, 0, NULL ) );
+    }
+    if ((st = RpcServerListen( 1, RPC_C_LISTEN_MAX_CALLS_DEFAULT, TRUE )))
+    {
+        say( "serving=error %ld", st );
+        return 1;
+    }
+    say( "serving=%s", ep );
+    if (strcmp( stop_file, "-" ))
+    {
+        while (GetFileAttributesA( stop_file ) == INVALID_FILE_ATTRIBUTES) Sleep( 20 );
+        t0 = GetTickCount64();
+        RpcMgmtStopServerListening( NULL );
+        RpcMgmtWaitServerListen();
+        say( "stopped=0 ms=%lu", (unsigned long)(GetTickCount64() - t0) );
+    }
+    else
+    {
+        Sleep( 5000 );
+    }
+    return 0;
+}
+
+static HANDLE open_lrpc_pipe( const char *ep, DWORD *out_err )
+{
+    char path[MAX_PATH];
+    HANDLE h = INVALID_HANDLE_VALUE;
+    DWORD err = 0;
+    int busy = 0;
+
+    snprintf( path, sizeof(path), "\\\\.\\pipe\\lrpc\\%s", ep );
+    for (;;)
+    {
+        h = CreateFileA( path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL );
+        if (h != INVALID_HANDLE_VALUE) break;
+        err = GetLastError();
+        if (err != ERROR_PIPE_BUSY || busy++ >= 4) break;
+        if (!WaitNamedPipeA( path, NMPWAIT_USE_DEFAULT_WAIT ))
+        {
+            err = GetLastError();
+            break;
+        }
+    }
+    *out_err = err;
+    return h;
+}
+
+static void build_rpc_bind( unsigned char pkt[72] )
+{
+    unsigned short ver = 0;
+    unsigned char drep[4] = { 0x10, 0, 0, 0 };
+    unsigned short flen = 72, tsize = 0x16d0, rsize = 0x16d0, cid = 0;
+    unsigned int call_id = 1;
+    static const unsigned char ndr[20] = {
+        0x04, 0x5d, 0x88, 0x8a, 0xeb, 0x1c, 0xc9, 0x11, 0x9f, 0xe8, 0x08, 0x00, 0x2b, 0x10, 0x48, 0x60,
+        0x02, 0x00, 0x00, 0x00
+    };
+    static const unsigned char ifid[20] = {
+        0x1e, 0x5c, 0x2a, 0x6f, 0x4b, 0x8d, 0x7a, 0x4e, 0x9b, 0x31, 0x52, 0x84, 0x0c, 0x7d, 0x1e, 0x2f,
+        0x01, 0x00, 0x00, 0x00
+    };
+
+    (void)ver;
+    memset( pkt, 0, 72 );
+    pkt[0] = 5; pkt[1] = 0; pkt[2] = 11; pkt[3] = 3;  /* PKT_BIND, FIRST|LAST */
+    memcpy( pkt + 4, drep, 4 );
+    memcpy( pkt + 8, &flen, 2 );
+    memcpy( pkt + 12, &call_id, 4 );
+    memcpy( pkt + 16, &tsize, 2 );
+    memcpy( pkt + 18, &rsize, 2 );
+    pkt[24] = 1;  /* num_elements */
+    memcpy( pkt + 28, &cid, 2 );
+    pkt[30] = 1;  /* num_syntaxes */
+    memcpy( pkt + 32, ifid, 20 );
+    memcpy( pkt + 52, ndr, 20 );
+}
+
+static int raw_rpc_close( const char *ep )
+{
+    unsigned char bind_pkt[72], req_pkt[28], resp[512];
+    unsigned char drep[4] = { 0x10, 0, 0, 0 };
+    unsigned short flen = 28;
+    unsigned int call_id = 2, alloc_hint = 4;
+    DWORD err = 0, n = 0;
+    HANDLE h;
+    int sys_ok = 0;
+
+    h = open_lrpc_pipe( ep, &err );
+    if (h == INVALID_HANDLE_VALUE) { say( "rpc-close open=%lu", err ); return 1; }
+    build_rpc_bind( bind_pkt );
+    if (!WriteFile( h, bind_pkt, sizeof(bind_pkt), &n, NULL ) || n != sizeof(bind_pkt))
+    {
+        say( "rpc-close bind_write=%lu", GetLastError() );
+        CloseHandle( h );
+        return 1;
+    }
+    if (!ReadFile( h, resp, sizeof(resp), &n, NULL ) || n < 16 || resp[2] != 12)
+    {
+        say( "rpc-close bind_ack_err=%lu n=%lu ptype=%u", GetLastError(), n, n >= 3 ? resp[2] : 255 );
+        CloseHandle( h );
+        return 1;
+    }
+    memset( req_pkt, 0, sizeof(req_pkt) );
+    req_pkt[0] = 5; req_pkt[1] = 0; req_pkt[2] = 0; req_pkt[3] = 3;  /* PKT_REQUEST, FIRST|LAST */
+    memcpy( req_pkt + 4, drep, 4 );
+    memcpy( req_pkt + 8, &flen, 2 );
+    memcpy( req_pkt + 12, &call_id, 4 );
+    memcpy( req_pkt + 16, &alloc_hint, 4 );
+    if (!WriteFile( h, req_pkt, sizeof(req_pkt), &n, NULL ) || n != sizeof(req_pkt))
+    {
+        say( "rpc-close req_write=%lu", GetLastError() );
+        CloseHandle( h );
+        return 1;
+    }
+    /* Wait 1 s so the server answers and closes immediately before we read. */
+    Sleep( 1000 );
+    memset( resp, 0, sizeof(resp) );
+    if (!ReadFile( h, resp, sizeof(resp), &n, NULL ))
+    {
+        say( "rpc-close read=%lu", GetLastError() );
+        CloseHandle( h );
+        return 1;
+    }
+    if (n >= 32 && resp[2] == 2)
+    {
+        int out[2] = { 0, 0 };
+        memcpy( out, resp + 24, sizeof(out) );
+        sys_ok = out[1];
+    }
+    say( "rpc-close ok=%d ptype=%u n=%lu system=%d", (n >= 32 && resp[2] == 2) ? 1 : 0,
+         n >= 3 ? resp[2] : 255, n, sys_ok );
+    CloseHandle( h );
+    return (n >= 32 && resp[2] == 2) ? 0 : 1;
+}
+
+static int raw_rpc_unread( const char *ep, int secs )
+{
+    unsigned char bind_pkt[72];
+    DWORD err = 0, n = 0;
+    HANDLE h;
+
+    h = open_lrpc_pipe( ep, &err );
+    if (h == INVALID_HANDLE_VALUE) { say( "rpc-unread open=%lu", err ); return 1; }
+    build_rpc_bind( bind_pkt );
+    if (!WriteFile( h, bind_pkt, sizeof(bind_pkt), &n, NULL ) || n != sizeof(bind_pkt))
+    {
+        say( "rpc-unread bind_write=%lu", GetLastError() );
+        CloseHandle( h );
+        return 1;
+    }
+    say( "bound=sent" );
+    Sleep( secs * 1000 );
+    CloseHandle( h );
     return 0;
 }
 
@@ -779,6 +970,9 @@ int main( int argc, char **argv )
         return serve_pipe( argv[2], atoi( argv[3] ), argc > 4 ? argv[4] : NULL );
     if (!strcmp( cmd, "call-rpc" ) && argc > 2) return call_rpc( argv[2], argc > 3 ? atoi( argv[3] ) : 2 );
     if (!strcmp( cmd, "rpc1000" ) && argc > 2) return rpc1000( argv[2], argc > 3 ? atoi( argv[3] ) : 1000 );
+    if (!strcmp( cmd, "serve-rpc-stop" ) && argc > 3) return serve_rpc_stop( argv[2], argv[3] );
+    if (!strcmp( cmd, "raw-rpc-close" ) && argc > 2) return raw_rpc_close( argv[2] );
+    if (!strcmp( cmd, "raw-rpc-unread" ) && argc > 3) return raw_rpc_unread( argv[2], atoi( argv[3] ) );
     if (!strcmp( cmd, "call-pipe" ) && argc > 2) return call_pipe( argv[2], argc > 3 ? atoi( argv[3] ) : -1 );
     if (!strcmp( cmd, "wait" ) && argc > 3) return wait_pipe( argv[2], strtoul( argv[3], NULL, 0 ) );
     if (!strcmp( cmd, "poll" ) && argc > 3) return poll_pipe( argv[2], atoi( argv[3] ) );

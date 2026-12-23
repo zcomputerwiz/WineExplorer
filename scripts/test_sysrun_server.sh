@@ -8792,7 +8792,7 @@ line="$(bx23_wait_line WexBx23Byte bg1)" || { cat "$ROOT/bx23-WexBx23Byte.out" >
 grep -q 'ok=1 err=0 wrote=8388608' <<<"$line" || { echo "$line" >&2; fail "bxsrv23_big_8mb_flush ($line)"; }
 ok bxsrv23_big_8mb_flush
 
-bx23_serve WexBx23Ov ovbyte
+bx23_serve WexBx23Ov ovbyte "Z:$ROOT/bx23-sync"
 
 bx23_run bxsrv23_both_6mb_no_deadlock both WexBx23Ov bo1
 line="$(bx23_wait_line WexBx23Ov bo1)" || { cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_both_6mb_no_deadlock (no server line)"; }
@@ -8804,10 +8804,130 @@ line="$(bx23_wait_line WexBx23Ov cx1)" || { cat "$ROOT/bx23-WexBx23Ov.out" >&2; 
 grep -q 'ok=1 pending=1 pend_err=997 cancelled=1 cancel_err=995 flush_ok=1 flush_err=0' <<<"$line" || { echo "$line" >&2; fail "bxsrv23_cancel_pending_write_ends_flush ($line)"; }
 ok bxsrv23_cancel_pending_write_ends_flush
 
-bx23_run bxsrv23_cancel_mid_write_keeps_framing cancel-mid WexBx23Ov cm1
-line="$(bx23_wait_line WexBx23Ov cm1)" || { cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_cancel_mid_write_keeps_framing (no server line)"; }
-grep -q 'ok=1 .*tail_ok=1 tail_err=0 flush_ok=1 flush_err=0' <<<"$line" || { echo "$line" >&2; fail "bxsrv23_cancel_mid_write_keeps_framing ($line)"; }
+# Always SIGCONT the user's wineserver even if a check below fails.
+BX23STOPPED=""
+bx23_cont() { [ -n "$BX23STOPPED" ] && kill -CONT "$BX23STOPPED" 2>/dev/null || true; BX23STOPPED=""; }
+trap bx23_cont EXIT
+el_up "$STD"
+BX23UPID="$(server_pid "$STD")"
+BX23S0PID="$(server_pid "$S0U")"
+[ -n "$BX23UPID" ] && [ -n "$BX23S0PID" ] || fail "s0_bridge: missing wineserver pid ($BX23UPID / $BX23S0PID)"
+
+# C4: stop the reader's wineserver with SIGSTOP before the 3 MB overlapped write and continue it after the cancel,
+# so the frame is always half sent; demand exact 3 MB + 19 bytes.
+rm -f "$ROOT/bx23-sync-cm1.go" "$ROOT/bx23-sync-cm1.cont"
+wine_as "$STD" "$BX23P" cancel-mid WexBx23Ov cm1 > "$ROOT/bx23-cm1-cli.out" 2>/dev/null &
+BX23CM=$!
+for i in $(seq 1 100); do grep -q '^server tag=cm1 case=cancel-mid ready=1' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null && break; sleep 0.05; done
+grep -q '^server tag=cm1 case=cancel-mid ready=1' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null || { cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_cancel_mid_write_keeps_framing (not ready)"; }
+BX23STOPPED="$BX23UPID"; kill -STOP "$BX23UPID"
+touch "$ROOT/bx23-sync-cm1.go"
+for i in $(seq 1 100); do grep -q '^server tag=cm1 case=cancel-mid cancelled_done=1' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null && break; sleep 0.05; done
+bx23_cont
+touch "$ROOT/bx23-sync-cm1.cont"
+wait "$BX23CM" 2>/dev/null || true
+grep -q '^cancel-mid=PASS' "$ROOT/bx23-cm1-cli.out" || { tr -d '\r' < "$ROOT/bx23-cm1-cli.out" >&2; cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_cancel_mid_write_keeps_framing (client)"; }
+line="$(bx23_wait_line WexBx23Ov cm1 | tail -1)"
+# Wait for the final "ok=" summary line (ready=1 and cancelled_done=1 precede it).
+for i in $(seq 1 100); do line="$(grep '^server tag=cm1 case=cancel-mid ok=' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null | tr -d '\r' | head -1)"; [ -n "$line" ] && break; sleep 0.1; done
+grep -q 'ok=1 pending=1 pend_err=997 cancelled=1 cancel_err=995 tail_ok=1 tail_err=0 flush_ok=1 flush_err=0' <<<"$line" ||
+    { echo "$line" >&2; fail "bxsrv23_cancel_mid_write_keeps_framing ($line)"; }
 ok bxsrv23_cancel_mid_write_keeps_framing
+
+# N1: same with a PIPE_NOWAIT writer; cancelling a second queued write triggers reselect_write_queue on the half-sent
+# 3 MB frame. Expect wrote=3145728 and exact 3 MB + 19 bytes (no duplicated bytes).
+rm -f "$ROOT/bx23-sync-nw1.go" "$ROOT/bx23-sync-nw1.cont"
+wine_as "$STD" "$BX23P" nowait-mid WexBx23Ov nw1 > "$ROOT/bx23-nw1-cli.out" 2>/dev/null &
+BX23NW=$!
+for i in $(seq 1 100); do grep -q '^server tag=nw1 case=nowait-mid ready=1' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null && break; sleep 0.05; done
+grep -q '^server tag=nw1 case=nowait-mid ready=1' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null || { cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_nowait_mid_write_no_duplicates (not ready)"; }
+BX23STOPPED="$BX23UPID"; kill -STOP "$BX23UPID"
+touch "$ROOT/bx23-sync-nw1.go"
+for i in $(seq 1 100); do grep -q '^server tag=nw1 case=nowait-mid done=1' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null && break; sleep 0.05; done
+bx23_cont
+touch "$ROOT/bx23-sync-nw1.cont"
+wait "$BX23NW" 2>/dev/null || true
+grep -q '^nowait-mid=PASS' "$ROOT/bx23-nw1-cli.out" || { tr -d '\r' < "$ROOT/bx23-nw1-cli.out" >&2; cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_nowait_mid_write_no_duplicates (client)"; }
+line=""
+for i in $(seq 1 100); do line="$(grep '^server tag=nw1 case=nowait-mid ok=' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null | tr -d '\r' | head -1)"; [ -n "$line" ] && break; sleep 0.1; done
+grep -q 'ok=1 pending=1 pend_err=997 trig=1 wrote=3145728 resend_err=0 tail_ok=1 tail_err=0 flush_ok=1 flush_err=0' <<<"$line" ||
+    { echo "$line" >&2; fail "bxsrv23_nowait_mid_write_no_duplicates ($line)"; }
+ok bxsrv23_nowait_mid_write_no_duplicates
+
+# Hostile peer tests (C2): inject raw broken frames via bridge-poke.py (pidfd_getfd on shipped binaries, no hook)
+# while > 4 MB wait for a silent client. Every broken connection must end in < 2 s with its fd gone in session 0,
+# a second bridge of the same user still working, and session 0 keeping the same pid.
+POKEPY="$SRC/scripts/lab/bridge-poke.py"
+bx23_poke_case()   # name tag cmd(J|W) from(user|s0) hexbytes
+{
+    local name="$1" tag="$2" pcmd="$3" from="$4" hex="$5"
+    local go="$ROOT/bx23-poke-$tag.go" cli="$ROOT/bx23-poke-$tag.out"
+    local s0b="$ROOT/bx23-s0-$tag.before" ub="$ROOT/bx23-u-$tag.before"
+    local send_pid send_before line
+    rm -f "$go"
+    wine_as "$STD" "$BX23P" poke-client WexBx23Ov "$tag" "Z:$go" "$pcmd" > "$cli" 2>/dev/null &
+    local cp=$!
+    for i in $(seq 1 100); do grep -q '^poke=pre' "$cli" 2>/dev/null && break; sleep 0.05; done
+    grep -q '^poke=pre' "$cli" 2>/dev/null || { cat "$cli" >&2; kill "$cp" 2>/dev/null || true; fail "$name (client not pre)"; }
+    python3 "$POKEPY" snapshot "$BX23S0PID" > "$s0b" || fail "$name (s0 snapshot)"
+    python3 "$POKEPY" snapshot "$BX23UPID" > "$ub" || fail "$name (user snapshot)"
+    touch "$go"
+    for i in $(seq 1 100); do grep -q '^poke=ready' "$cli" 2>/dev/null && break; sleep 0.05; done
+    grep -q '^poke=ready' "$cli" 2>/dev/null || { cat "$cli" >&2; kill "$cp" 2>/dev/null || true; fail "$name (client not ready)"; }
+    sleep 0.5
+    if [ "$from" = user ]; then send_pid="$BX23UPID"; send_before="$ub"; else send_pid="$BX23S0PID"; send_before="$s0b"; fi
+    python3 "$POKEPY" send "$send_pid" "$send_before" "$hex" || { kill "$cp" 2>/dev/null || true; fail "$name (poke send)"; }
+    python3 "$POKEPY" wait-gone "$BX23S0PID" "$s0b" 2.0 || { kill "$cp" 2>/dev/null || true; fail "$name (s0 fd still present after 2 s)"; }
+    line="$(bx23_wait_line WexBx23Ov "$tag")" || { kill "$cp" 2>/dev/null || true; fail "$name (no server line)"; }
+    grep -q 'ok=0 err=109' <<<"$line" || { echo "$line" >&2; kill "$cp" 2>/dev/null || true; fail "$name ($line)"; }
+    kill "$cp" 2>/dev/null || true
+    wait "$cp" 2>/dev/null || true
+    [ "$(server_pid "$S0U")" = "$BX23S0PID" ] || fail "$name (session 0 pid changed)"
+    bx23_run "${name}_second" flush WexBx23Byte "ok$tag"
+    ok "$name"
+}
+# Exact little-endian payloads:
+#   oversize:         u32(16*1024*1024 + 1)
+#   ack_zero:         u32(0xfffffffe), u64(0),  u64(0)
+#   ack_many_msgs:    u32(0xfffffffe), u64(65), u64(4194304)
+#   ack_many_bytes:   u32(0xfffffffe), u64(1),  u64(4194305)
+#   ack_leftover:     u32(0xfffffffe), u64(64), u64(4194240)
+#   disconnect:       u32(0xffffffff)
+#   over_window:      u32(1), u8(0x41)   (after client wrote exactly 4 MB)
+bx23_poke_case bxsrv23_poke_oversize          pk1 J user 01000001
+bx23_poke_case bxsrv23_poke_ack_zero          pk2 J user feffffff00000000000000000000000000000000
+bx23_poke_case bxsrv23_poke_ack_too_many_msgs pk3 J user feffffff41000000000000000000400000000000
+bx23_poke_case bxsrv23_poke_ack_too_many_byte pk4 J user feffffff01000000000000000100400000000000
+bx23_poke_case bxsrv23_poke_ack_leftover      pk5 J user feffffff4000000000000000c0ff3f0000000000
+bx23_poke_case bxsrv23_poke_disconnect_user   pk6 J user ffffffff
+bx23_poke_case bxsrv23_poke_over_window       pk7 W user 0100000041
+bx23_poke_case bxsrv23_poke_s0_oversize       pk8 J s0   01000001
+
+# Forward RPC tests (rpcrt4_conn_np_close drops FlushFileBuffers):
+x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/b284probe64.exe" "$SRC/scripts/b284-reverse-probe.c" -lrpcrt4 -lwtsapi32 -ladvapi32 ||
+    fail "s0_bridge: cannot build b284probe64.exe for RPC close tests"
+B284P64="$ROOT/probes/b284probe64.exe"
+s0_wine "$B284P64" serve-rpc-stop WexBx23RpcFwdC - > "$ROOT/bx23-rfwdc-srv.out" 2>&1 &
+for i in $(seq 1 60); do grep -q '^serving=WexBx23RpcFwdC' "$ROOT/bx23-rfwdc-srv.out" 2>/dev/null && break; sleep 0.2; done
+OUT="$(wine_as "$STD" "$B284P64" raw-rpc-close WexBx23RpcFwdC 2>/dev/null | tr -d '\r')" || true
+grep -q '^rpc-close ok=1 ptype=2 ' <<<"$OUT" || { echo "$OUT" >&2; cat "$ROOT/bx23-rfwdc-srv.out" >&2; fail "bxsrv23_rpc_fwd_close_delivers_answer"; }
+ok bxsrv23_rpc_fwd_close_delivers_answer
+
+rm -f "$ROOT/bx23-rfu.stop"
+s0_wine "$B284P64" serve-rpc-stop WexBx23RpcFwdU "Z:$ROOT/bx23-rfu.stop" > "$ROOT/bx23-rfwdu-srv.out" 2>&1 &
+BX23RFU=$!
+for i in $(seq 1 60); do grep -q '^serving=WexBx23RpcFwdU' "$ROOT/bx23-rfwdu-srv.out" 2>/dev/null && break; sleep 0.2; done
+wine_as "$STD" "$B284P64" raw-rpc-unread WexBx23RpcFwdU 15 > "$ROOT/bx23-rfwdu-cli.out" 2>/dev/null &
+BX23RFUC=$!
+for i in $(seq 1 60); do grep -q '^bound=sent' "$ROOT/bx23-rfwdu-cli.out" 2>/dev/null && break; sleep 0.2; done
+sleep 0.3
+touch "$ROOT/bx23-rfu.stop"
+for i in $(seq 1 60); do grep -q '^stopped=0 ' "$ROOT/bx23-rfwdu-srv.out" 2>/dev/null && break; sleep 0.1; done
+ms="$(sed -n 's/^stopped=0 ms=\([0-9][0-9]*\).*/\1/p' "$ROOT/bx23-rfwdu-srv.out" | tr -d '\r')"
+kill "$BX23RFUC" 2>/dev/null || true; wait "$BX23RFUC" 2>/dev/null || true
+wait "$BX23RFU" 2>/dev/null || true
+[ -n "$ms" ] && [ "$ms" -lt 5000 ] || { cat "$ROOT/bx23-rfwdu-srv.out" >&2; fail "bxsrv23_rpc_fwd_unread_does_not_hold_stop (ms=${ms:-none})"; }
+ok bxsrv23_rpc_fwd_unread_does_not_hold_stop
 
 # C5 smoke: one client leaves its answer unread (holding one listener thread in FlushFileBuffers); another client
 # still completes normally, and when the unread client exits the pending flush ends with ERROR_BROKEN_PIPE (109).
@@ -8941,6 +9061,29 @@ OUT="$(rv_s0 rpc1000 WexB284A 1000)"
 echo "bxsrv23_rpc1000: $OUT"
 grep -q '^rpc1000 count=1000 ok=1000 fail=0 ' <<<"$OUT" || { echo "$OUT" >&2; rv_log; fail bxsrv23_rpc1000_through_bridge; }
 ok bxsrv23_rpc1000_through_bridge
+
+# Reverse RPC tests (rpcrt4_conn_np_close drops FlushFileBuffers):
+wine_as "$STD" "$RVP" serve-rpc-stop WexBx23RpcRevC - > "$ROOT/bx23-rrevc-srv.out" 2>/dev/null &
+for i in $(seq 1 60); do grep -q '^serving=WexBx23RpcRevC' "$ROOT/bx23-rrevc-srv.out" 2>/dev/null && break; sleep 0.2; done
+OUT="$(s0_wine "$RVP" raw-rpc-close WexBx23RpcRevC 2>/dev/null | tr -d '\r')" || true
+grep -q '^rpc-close ok=1 ptype=2 ' <<<"$OUT" || { echo "$OUT" >&2; cat "$ROOT/bx23-rrevc-srv.out" >&2; rv_log; fail "bxsrv23_rpc_rev_close_delivers_answer"; }
+ok bxsrv23_rpc_rev_close_delivers_answer
+
+rm -f "$ROOT/bx23-rru.stop"
+wine_as "$STD" "$RVP" serve-rpc-stop WexBx23RpcRevU "Z:$ROOT/bx23-rru.stop" > "$ROOT/bx23-rrevu-srv.out" 2>/dev/null &
+BX23RRU=$!
+for i in $(seq 1 60); do grep -q '^serving=WexBx23RpcRevU' "$ROOT/bx23-rrevu-srv.out" 2>/dev/null && break; sleep 0.2; done
+s0_wine "$RVP" raw-rpc-unread WexBx23RpcRevU 15 > "$ROOT/bx23-rrevu-cli.out" 2>/dev/null &
+BX23RRUC=$!
+for i in $(seq 1 60); do grep -q '^bound=sent' "$ROOT/bx23-rrevu-cli.out" 2>/dev/null && break; sleep 0.2; done
+sleep 0.3
+touch "$ROOT/bx23-rru.stop"
+for i in $(seq 1 60); do grep -q '^stopped=0 ' "$ROOT/bx23-rrevu-srv.out" 2>/dev/null && break; sleep 0.1; done
+ms="$(sed -n 's/^stopped=0 ms=\([0-9][0-9]*\).*/\1/p' "$ROOT/bx23-rrevu-srv.out" | tr -d '\r')"
+kill "$BX23RRUC" 2>/dev/null || true; wait "$BX23RRUC" 2>/dev/null || true
+wait "$BX23RRU" 2>/dev/null || true
+[ -n "$ms" ] && [ "$ms" -lt 5000 ] || { cat "$ROOT/bx23-rrevu-srv.out" >&2; fail "bxsrv23_rpc_rev_unread_does_not_hold_stop (ms=${ms:-none})"; }
+ok bxsrv23_rpc_rev_unread_does_not_hold_stop
 sleep 1
 # (the serving probe's file is written by a Windows program: CRLF)
 rv_expect b284_t4_pipe_client_is_system_at_identification '^client level=1 user=S-1-5-18 .*csession=0 pid=[0-9]+$' \

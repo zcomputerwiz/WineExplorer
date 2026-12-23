@@ -11704,11 +11704,13 @@ servers do not understand each other, so session 0's server, every user's server
     while `POLLIN` and `POLLHUP`/`POLLERR` are both set, the bridge stays alive to read the rest at the next poll event.
   - **C2 (broken peer):** every protocol violation and failed allocation sets `bridge->broken = 1` via `goto broken;`;
     `pipe_bridge_closed` cuts it off immediately with `pipe_bridge_finish` and no drain (ordinary remote close keeps draining).
-  - **C3 (no assert):** `pipe_bridge_note_read` logs any read-accounting mismatch to `stderr`, marks `bridge->broken = 1`, and
-    calls `shutdown( sock, SHUT_RDWR )` instead of `assert()`, freeing nothing inside the call.
   - **C4 (half-sent frame cancelled or nonblocking):** `reselect_write_queue` keeps the head message of a bridge's queue when
-    `tx_head_pos != 0` (releasing/completing its async as before and still counting its remaining bytes in `avail`) until
-    `pipe_bridge_flush` finishes sending the frame.
+    `tx_head_pos != 0` (via `pipe_bridge_frame_started`), releasing/completing its async as before (and reporting `in_size`
+    rather than `read_pos` in nonblocking mode so the writer does not resend the rest, N1) and still counting its remaining
+    bytes in `avail` until `pipe_bridge_flush` finishes sending the frame.
+  - **C3 (no assert):** `pipe_bridge_note_read` logs any read-accounting mismatch to `stderr` (only when `broken` is not yet
+    set), marks `bridge->broken = 1`, and calls `shutdown( sock, SHUT_RDWR )` instead of `assert()`, freeing nothing inside
+    the call.
   - **Drain timeout:** the 10 s idle drain timeout resets whenever an ACK arrives while draining, capped at 60 s total
     (`monotonic_time`, `PIPE_BRIDGE_DRAIN_IDLE_SECS` / `PIPE_BRIDGE_DRAIN_MAX_SECS`).
   - Security: invalid ACKs (zero count, count > `tx_unacked_msgs`, bytes > `tx_in_flight_bytes`, or clearing all messages with
@@ -11717,6 +11719,19 @@ servers do not understand each other, so session 0's server, every user's server
   - `pipe_bridge_deliver` returns 0 on OOM so the caller marks the bridge broken and closes it immediately rather than silently
     dropping a message and leaving a flush stuck forever.
 - WineExplorer: `scripts/bxsrv23-flush-probe.c` (modes `flush`, `msg2`, `zero`, `partial`, `noflush`, `close`, `kill`,
-  `client-flush`, `burst`, `burst-client`, `big`, `both`, `cancel`, `cancel-mid`, `unread`, `rst-flush`),
-  `scripts/b284-reverse-probe.c` (`rpc1000`), and rows in `s0_bridge`, `s0_reverse`, and `s0_reconnect`
-  (`scripts/test_sysrun_server.sh`). Not built or run yet.
+  `client-flush`, `burst`, `burst-client`, `big`, `both`, `cancel`, `cancel-mid`, `nowait-mid`, `poke-client`, `unread`,
+  `rst-flush`), `scripts/lab/bridge-poke.py`, `scripts/b284-reverse-probe.c` (`rpc1000`, `serve-rpc-stop`, `raw-rpc-close`,
+  `raw-rpc-unread`), and rows in `s0_bridge`, `s0_reverse`, and `s0_reconnect` (`scripts/test_sysrun_server.sh`). Not run yet.
+
+## rpcrt4: do not call FlushFileBuffers when closing a named-pipe RPC connection (BXSRV-23, `claude/pipe-bridge-flush-r2`)
+
+Not run yet.
+
+- `dlls/rpcrt4/rpc_transport.c` (`rpcrt4_conn_np_close`): removed `FlushFileBuffers(connection->pipe)` before
+  `CloseHandle(connection->pipe)`. A closed pipe handle still delivers everything that was written (including over the session 0
+  bridge via its draining path), whereas `FlushFileBuffers` now waits for the remote reader and would hold `RPCRT4_io_thread`,
+  worker threads, and `RpcMgmtWaitServerListen` indefinitely for a client that does not read.
+- What this does not cure: a client that never reads can still hold a service's stop through a pending write once 4 MB of
+  answers are unread; stock Wine on a local pipe behaves the same way.
+- Tests: `bxsrv23_rpc_fwd_close_delivers_answer`, `bxsrv23_rpc_fwd_unread_does_not_hold_stop` (`s0_bridge`),
+  `bxsrv23_rpc_rev_close_delivers_answer`, `bxsrv23_rpc_rev_unread_does_not_hold_stop` (`s0_reverse`). Not run yet.

@@ -16,10 +16,11 @@
  */
 
 /* For scripts/test_sysrun_server.sh, sections s0_bridge and s0_reverse.
- *   serve NAME byte|message|ovbyte SDDL SECONDS
+ *   serve NAME byte|message|ovbyte SDDL SECONDS [SYNC_PREFIX]
  *                                          serve \\.\pipe\lrpc\NAME with 4 listener threads (SDDL "-" uses the
  *                                          default descriptor); prints "serving=NAME", then one
- *                                          "server tag=TAG case=CASE ..." line per client
+ *                                          "server tag=TAG case=CASE ..." line per client. Optional SYNC_PREFIX
+ *                                          gives "<SYNC_PREFIX>-<TAG>.go/.cont" for SIGSTOP tests.
  *   flush NAME TAG                         write + flush + disconnect; client sleeps 500 ms before reading
  *   msg2 NAME TAG                          message mode: two messages + flush + disconnect; client sleeps 500 ms
  *                                          before message 1 and 300 ms before message 2
@@ -42,9 +43,13 @@
  *   cancel NAME TAG                        ovbyte: server fills the 4 MB credit window, queues a pending 64 KB
  *                                          overlapped write, starts FlushFileBuffers on another thread, cancels the
  *                                          write, and client reads the 4 MB after 1000 ms
- *   cancel-mid NAME TAG                    ovbyte (C4): server starts a 3 MB overlapped write (client sleeps 800 ms),
- *                                          cancels it immediately, writes "AFTER-CANCEL" + "TAIL-OK", flushes and
- *                                          disconnects; client verifies intact tail (and intact 3 MB if started)
+ *   cancel-mid NAME TAG                    ovbyte (C4): with reader's server SIGSTOPped by the suite, server starts a
+ *                                          3 MB overlapped write, cancels it immediately, waits for SIGCONT, then
+ *                                          writes "AFTER-CANCEL" + "TAIL-OK" and flushes; client demands 3 MB + 19
+ *   nowait-mid NAME TAG                    ovbyte (N1): same with PIPE_NOWAIT writer; cancelling a second queued write
+ *                                          forces reselect_write_queue on the half-sent 3 MB frame; no byte duplicates
+ *   poke-client NAME TAG GO_FILE J|W       prints "poke=pre", waits for GO_FILE, opens ovbyte pipe, sends J (server
+ *                                          queues 5 MB) or W (also writes 4 MB from client), prints "poke=ready", sleeps
  *   unread NAME TAG SECS                   send 'F' and hold the handle open without reading for SECS seconds
  *   rst-flush NAME TAG                     send 'H', write "HOLD-MSG", call FlushFileBuffers (for session 0 restart)
  *
@@ -475,9 +480,16 @@ struct serve_ctx
     DWORD pipe_mode;
     int   overlapped;
     int   use_sa;
+    char  sync_prefix[MAX_PATH];
     SECURITY_ATTRIBUTES sa;
     HANDLE h;
 };
+
+static void wait_file( const char *path )
+{
+    if (!path || !path[0]) return;
+    while (GetFileAttributesA( path ) == INVALID_FILE_ATTRIBUTES) Sleep( 20 );
+}
 
 static void do_server_flush( HANDLE h, const char *tag, const char *case_name )
 {
@@ -653,9 +665,11 @@ static void server_handle_cancel( HANDLE h, const char *tag )
     free( fc );
 }
 
-static void server_handle_cancel_mid( HANDLE h, const char *tag )
+static void server_handle_cancel_mid( struct serve_ctx *ctx, const char *tag )
 {
+    HANDLE h = ctx->h;
     unsigned char *big = malloc( CMID_TOTAL );
+    char go_path[MAX_PATH + 32], cont_path[MAX_PATH + 32];
     OVERLAPPED ov;
     DWORD got = 0, pend_err = 0, cancel_err = 0, tail_err = 0, flush_err = 0;
     int pending = 0, cancelled = 0, tail_ok = 0, flush_ok = 0;
@@ -667,7 +681,17 @@ static void server_handle_cancel_mid( HANDLE h, const char *tag )
         fflush( stdout );
         return;
     }
+    go_path[0] = cont_path[0] = 0;
+    if (ctx->sync_prefix[0])
+    {
+        snprintf( go_path, sizeof(go_path), "%s-%s.go", ctx->sync_prefix, tag );
+        snprintf( cont_path, sizeof(cont_path), "%s-%s.cont", ctx->sync_prefix, tag );
+    }
     fill_pattern( big, 0x42, 0, CMID_TOTAL );
+    printf( "server tag=%s case=cancel-mid ready=1\n", tag );
+    fflush( stdout );
+    wait_file( go_path );
+
     memset( &ov, 0, sizeof(ov) );
     ov.hEvent = CreateEventA( NULL, TRUE, FALSE, NULL );
     t0 = GetTickCount64();
@@ -678,7 +702,7 @@ static void server_handle_cancel_mid( HANDLE h, const char *tag )
         if (pend_err == ERROR_IO_PENDING)
         {
             pending = 1;
-            /* cancel immediately so the 3 MB frame is likely part-way onto the socket (C4) */
+            /* cancel while the reader's wineserver is SIGSTOPped so the 3 MB frame is half sent (C4) */
             SetLastError( 0xdeadbeef );
             if (!CancelIoEx( h, &ov ))
                 cancel_err = GetLastError();
@@ -695,6 +719,11 @@ static void server_handle_cancel_mid( HANDLE h, const char *tag )
     }
     CloseHandle( ov.hEvent );
     free( big );
+    printf( "server tag=%s case=cancel-mid cancelled_done=1 pending=%d cancelled=%d cancel_err=%lu\n",
+            tag, pending, cancelled, cancel_err );
+    fflush( stdout );
+    wait_file( cont_path );
+
     tail_ok = write_exact_ex( h, msg_after, (DWORD)strlen( msg_after ), &tail_err, 1, 10000 ) &&
               write_exact_ex( h, msg_tail, (DWORD)strlen( msg_tail ), &tail_err, 1, 10000 );
     if (tail_ok)
@@ -704,8 +733,153 @@ static void server_handle_cancel_mid( HANDLE h, const char *tag )
         flush_err = flush_ok ? 0 : GetLastError();
     }
     printf( "server tag=%s case=cancel-mid ok=%d pending=%d pend_err=%lu cancelled=%d cancel_err=%lu tail_ok=%d tail_err=%lu flush_ok=%d flush_err=%lu ms=%lu\n",
-            tag, (tail_ok && flush_ok) ? 1 : 0, pending, pend_err, cancelled, cancel_err,
+            tag, (pending && cancelled && tail_ok && flush_ok) ? 1 : 0, pending, pend_err, cancelled, cancel_err,
             tail_ok, tail_err, flush_ok, flush_err, (unsigned long)(GetTickCount64() - t0) );
+    fflush( stdout );
+}
+
+static void server_handle_nowait_mid( struct serve_ctx *ctx, const char *tag )
+{
+    HANDLE h = ctx->h;
+    unsigned char *big = malloc( CMID_TOTAL );
+    char go_path[MAX_PATH + 32], cont_path[MAX_PATH + 32];
+    OVERLAPPED ov_big, ov_trig;
+    DWORD mode_nw = PIPE_READMODE_BYTE | PIPE_NOWAIT, mode_w = PIPE_READMODE_BYTE | PIPE_WAIT;
+    DWORD got = 0, got2 = 0, wrote = 0, pend_err = 0, trig_err = 0, resend_err = 0, tail_err = 0, flush_err = 0;
+    int pending = 0, trig_pending = 0, tail_ok = 0, flush_ok = 0;
+    ULONGLONG t0;
+
+    if (!big)
+    {
+        printf( "server tag=%s case=nowait-mid ok=0 err=%lu\n", tag, (unsigned long)ERROR_OUTOFMEMORY );
+        fflush( stdout );
+        return;
+    }
+    go_path[0] = cont_path[0] = 0;
+    if (ctx->sync_prefix[0])
+    {
+        snprintf( go_path, sizeof(go_path), "%s-%s.go", ctx->sync_prefix, tag );
+        snprintf( cont_path, sizeof(cont_path), "%s-%s.cont", ctx->sync_prefix, tag );
+    }
+    fill_pattern( big, 0x42, 0, CMID_TOTAL );
+    SetNamedPipeHandleState( h, &mode_nw, NULL, NULL );
+    printf( "server tag=%s case=nowait-mid ready=1\n", tag );
+    fflush( stdout );
+    wait_file( go_path );
+
+    memset( &ov_big, 0, sizeof(ov_big) );
+    memset( &ov_trig, 0, sizeof(ov_trig) );
+    ov_big.hEvent = CreateEventA( NULL, TRUE, FALSE, NULL );
+    ov_trig.hEvent = CreateEventA( NULL, TRUE, FALSE, NULL );
+    t0 = GetTickCount64();
+    SetLastError( 0xdeadbeef );
+    if (WriteFile( h, big, CMID_TOTAL, &wrote, &ov_big ))
+        got = wrote;
+    else
+    {
+        pend_err = GetLastError();
+        if (pend_err == ERROR_IO_PENDING)
+        {
+            pending = 1;
+            /* cancel a second queued write to trigger reselect_write_queue on the half-sent 3 MB frame (N1) */
+            SetLastError( 0xdeadbeef );
+            if (!WriteFile( h, "!", 1, &got2, &ov_trig ) && GetLastError() == ERROR_IO_PENDING)
+            {
+                trig_pending = 1;
+                CancelIoEx( h, &ov_trig );
+                if (!GetOverlappedResult( h, &ov_trig, &got2, TRUE )) trig_err = GetLastError();
+            }
+            if (GetOverlappedResult( h, &ov_big, &wrote, TRUE )) got = wrote;
+            else pend_err = GetLastError();
+        }
+    }
+    CloseHandle( ov_big.hEvent );
+    CloseHandle( ov_trig.hEvent );
+    printf( "server tag=%s case=nowait-mid done=1 pending=%d trig=%d trig_err=%lu wrote=%lu\n",
+            tag, pending, trig_pending, trig_err, got );
+    fflush( stdout );
+    wait_file( cont_path );
+
+    SetNamedPipeHandleState( h, &mode_w, NULL, NULL );
+    /* If N1 were missing, got < CMID_TOTAL and a real PIPE_NOWAIT writer would resend the rest (duplicating bytes). */
+    if (pending && got < CMID_TOTAL)
+        write_exact_ex( h, big + got, CMID_TOTAL - got, &resend_err, 1, 10000 );
+    free( big );
+    tail_ok = !resend_err &&
+              write_exact_ex( h, msg_after, (DWORD)strlen( msg_after ), &tail_err, 1, 10000 ) &&
+              write_exact_ex( h, msg_tail, (DWORD)strlen( msg_tail ), &tail_err, 1, 10000 );
+    if (tail_ok)
+    {
+        SetLastError( 0xdeadbeef );
+        flush_ok = FlushFileBuffers( h ) ? 1 : 0;
+        flush_err = flush_ok ? 0 : GetLastError();
+    }
+    printf( "server tag=%s case=nowait-mid ok=%d pending=%d pend_err=%lu trig=%d wrote=%lu resend_err=%lu tail_ok=%d tail_err=%lu flush_ok=%d flush_err=%lu ms=%lu\n",
+            tag, (pending && trig_pending && got == CMID_TOTAL && tail_ok && flush_ok) ? 1 : 0,
+            pending, pend_err, trig_pending, got, resend_err, tail_ok, tail_err, flush_ok, flush_err,
+            (unsigned long)(GetTickCount64() - t0) );
+    fflush( stdout );
+}
+
+static void server_handle_poke( HANDLE h, const char *tag )
+{
+    unsigned char *fill = malloc( FILL_CHUNK );
+    unsigned char *extra = malloc( 1024u * 1024u );
+    OVERLAPPED ov;
+    DWORD off = 0, got = 0, err = 0;
+    ULONGLONG t0;
+    BOOL ok;
+
+    if (!fill || !extra)
+    {
+        free( fill );
+        free( extra );
+        printf( "server tag=%s case=poke ok=0 err=%lu\n", tag, (unsigned long)ERROR_OUTOFMEMORY );
+        fflush( stdout );
+        return;
+    }
+    /* Exactly 4 MB (64 x 64 KB) completes into the socket/user queue; the 1 MB write stays unsent in
+     * bridge->message_queue, so session 0 is idle at a clean frame boundary with > 4 MB waiting. */
+    while (off < FILL_TOTAL)
+    {
+        fill_pattern( fill, 0xaa, off, FILL_CHUNK );
+        if (!write_exact_ex( h, fill, FILL_CHUNK, &err, 1, 10000 ))
+        {
+            printf( "server tag=%s case=poke ok=0 fill_err=%lu off=%lu\n", tag, err, off );
+            fflush( stdout );
+            free( fill );
+            free( extra );
+            return;
+        }
+        off += FILL_CHUNK;
+    }
+    free( fill );
+    memset( extra, 0x55, 1024u * 1024u );
+    memset( &ov, 0, sizeof(ov) );
+    ov.hEvent = CreateEventA( NULL, TRUE, FALSE, NULL );
+    t0 = GetTickCount64();
+    SetLastError( 0xdeadbeef );
+    ok = WriteFile( h, extra, 1024u * 1024u, &got, &ov );
+    if (!ok && GetLastError() == ERROR_IO_PENDING)
+    {
+        DWORD wait = WaitForSingleObject( ov.hEvent, 15000 );
+        if (wait == WAIT_TIMEOUT)
+        {
+            CancelIoEx( h, &ov );
+            GetOverlappedResult( h, &ov, &got, TRUE );
+            err = ERROR_TIMEOUT;
+        }
+        else
+        {
+            ok = GetOverlappedResult( h, &ov, &got, TRUE );
+            err = ok ? 0 : GetLastError();
+        }
+    }
+    else err = ok ? 0 : GetLastError();
+    CloseHandle( ov.hEvent );
+    free( extra );
+    printf( "server tag=%s case=poke ok=%d err=%lu ms=%lu\n",
+            tag, ok ? 1 : 0, err, (unsigned long)(GetTickCount64() - t0) );
     fflush( stdout );
 }
 
@@ -852,7 +1026,16 @@ static DWORD WINAPI serve_thread( void *arg )
                 break;
 
             case 'V':
-                server_handle_cancel_mid( ctx->h, tag );
+                server_handle_cancel_mid( ctx, tag );
+                break;
+
+            case 'U':
+                server_handle_nowait_mid( ctx, tag );
+                break;
+
+            case 'J':
+            case 'W':
+                server_handle_poke( ctx->h, tag );
                 break;
 
             case 'H':
@@ -871,7 +1054,7 @@ static DWORD WINAPI serve_thread( void *arg )
     }
 }
 
-static void mode_serve( const char *name, const char *kind, const char *sddl, DWORD seconds )
+static void mode_serve( const char *name, const char *kind, const char *sddl, DWORD seconds, const char *sync_prefix )
 {
     static struct serve_ctx ctx[4];
     DWORD open_mode = PIPE_ACCESS_DUPLEX, pipe_mode = PIPE_WAIT;
@@ -900,6 +1083,8 @@ static void mode_serve( const char *name, const char *kind, const char *sddl, DW
         ctx[i].pipe_mode = pipe_mode;
         ctx[i].overlapped = overlapped;
         ctx[i].use_sa = use_sa;
+        ctx[i].sync_prefix[0] = 0;
+        if (sync_prefix) snprintf( ctx[i].sync_prefix, sizeof(ctx[i].sync_prefix), "%s", sync_prefix );
         ctx[i].sa.nLength = sizeof(ctx[i].sa);
         ctx[i].sa.bInheritHandle = FALSE;
         ctx[i].sa.lpSecurityDescriptor = NULL;
@@ -1329,19 +1514,19 @@ static void mode_cancel( const char *name, const char *tag )
     free( buf );
 }
 
-static void mode_cancel_mid( const char *name, const char *tag )
+static void mode_mid_client( const char *name, const char *tag, char cmd, const char *label )
 {
     DWORD cap = CMID_TOTAL + 64, total = 0, got = 0, err = 0, bad_at = 0;
     DWORD after_len = (DWORD)strlen( msg_after ), tail_len = (DWORD)strlen( msg_tail );
-    DWORD want_tail = after_len + tail_len;
+    DWORD want_tail = after_len + tail_len, want_total = CMID_TOTAL + want_tail;
     unsigned char *buf = malloc( cap );
     char what[260], expect_tail[32];
-    int tail_ok = 0, body_ok = 1;
+    int tail_ok = 0, body_ok = 0;
     HANDLE h;
 
     if (!buf)
     {
-        check( 0, "cancel-mid: out of memory" );
+        check( 0, "mid-client: out of memory" );
         return;
     }
     memcpy( expect_tail, msg_after, after_len );
@@ -1352,9 +1537,10 @@ static void mode_cancel_mid( const char *name, const char *tag )
         free( buf );
         return;
     }
-    if (send_cmd( h, 'V', tag, 0 ))
+    if (send_cmd( h, cmd, tag, 0 ))
     {
-        Sleep( 800 );
+        /* reader's wineserver is SIGSTOPped by the suite during the write/cancel and continued before this wakes */
+        Sleep( 1500 );
         for (;;)
         {
             DWORD chunk = cap - total;
@@ -1373,20 +1559,59 @@ static void mode_cancel_mid( const char *name, const char *tag )
             }
             total += got;
         }
-        if (total == CMID_TOTAL + want_tail)
+        if (total == want_total)
+        {
             body_ok = verify_pattern( buf, 0x42, 0, CMID_TOTAL, &bad_at );
-        else if (total != want_tail)
-            body_ok = 0;
-        if (total >= want_tail)
-            tail_ok = !memcmp( buf + total - want_tail, expect_tail, want_tail );
+            tail_ok = !memcmp( buf + CMID_TOTAL, expect_tail, want_tail );
+        }
         snprintf( what, sizeof(what),
-                  "cancel-mid: total=%lu (expect %lu or %lu), body_ok=%d bad_at=%lu, tail_ok=%d, end_err=%lu (expect %lu)",
-                  total, want_tail, (unsigned long)CMID_TOTAL + want_tail, body_ok, bad_at, tail_ok,
-                  err, (unsigned long)ERROR_PIPE_NOT_CONNECTED );
-        check( body_ok && tail_ok && err == ERROR_PIPE_NOT_CONNECTED, what );
+                  "%s: total=%lu (expect %lu), body_ok=%d bad_at=%lu, tail_ok=%d, end_err=%lu (expect %lu)",
+                  label, total, want_total, body_ok, bad_at, tail_ok, err, (unsigned long)ERROR_PIPE_NOT_CONNECTED );
+        check( total == want_total && body_ok && tail_ok && err == ERROR_PIPE_NOT_CONNECTED, what );
     }
     CloseHandle( h );
     free( buf );
+}
+
+static void mode_poke_client( const char *name, const char *tag, const char *go_file, char cmd )
+{
+    unsigned char *fill = NULL;
+    DWORD off = 0, err = 0;
+    HANDLE h;
+
+    /* Print poke=pre BEFORE opening the pipe so the suite can snapshot /proc/<pid>/fd with no extra sockets. */
+    printf( "poke=pre\n" );
+    fflush( stdout );
+    wait_file( go_file );
+    h = open_client_pipe( name, 0, 1 );
+    if (h == INVALID_HANDLE_VALUE) return;
+    if (send_cmd( h, cmd, tag, 1 ))
+    {
+        if (cmd == 'W')
+        {
+            fill = malloc( FILL_CHUNK );
+            if (!fill) { check( 0, "poke-client: out of memory" ); CloseHandle( h ); return; }
+            while (off < FILL_TOTAL)
+            {
+                fill_pattern( fill, 0x33, off, FILL_CHUNK );
+                if (!write_exact_ex( h, fill, FILL_CHUNK, &err, 1, 10000 ))
+                {
+                    printf( "FAIL poke-client write err=%lu off=%lu\n", err, off );
+                    fflush( stdout );
+                    free( fill );
+                    CloseHandle( h );
+                    return;
+                }
+                off += FILL_CHUNK;
+            }
+            free( fill );
+        }
+        /* Stay completely silent so the user's bridge socket is at a clean frame boundary. */
+        printf( "poke=ready\n" );
+        fflush( stdout );
+        Sleep( 20000 );
+    }
+    CloseHandle( h );
 }
 
 static void mode_unread( const char *name, const char *tag, DWORD seconds )
@@ -1444,7 +1669,7 @@ int main( int argc, char **argv )
     const char *mode = argc > 1 ? argv[1] : "";
 
     if (!strcmp( mode, "serve" ) && argc > 5)
-        mode_serve( argv[2], argv[3], argv[4], strtoul( argv[5], NULL, 0 ) );
+        mode_serve( argv[2], argv[3], argv[4], strtoul( argv[5], NULL, 0 ), argc > 6 ? argv[6] : NULL );
     else if (!strcmp( mode, "flush" ) && argc > 3) mode_flush( argv[2], argv[3] );
     else if (!strcmp( mode, "msg2" ) && argc > 3) mode_msg2( argv[2], argv[3] );
     else if (!strcmp( mode, "zero" ) && argc > 3) mode_zero( argv[2], argv[3] );
@@ -1458,7 +1683,10 @@ int main( int argc, char **argv )
     else if (!strcmp( mode, "big" ) && argc > 3) mode_big( argv[2], argv[3] );
     else if (!strcmp( mode, "both" ) && argc > 3) mode_both( argv[2], argv[3] );
     else if (!strcmp( mode, "cancel" ) && argc > 3) mode_cancel( argv[2], argv[3] );
-    else if (!strcmp( mode, "cancel-mid" ) && argc > 3) mode_cancel_mid( argv[2], argv[3] );
+    else if (!strcmp( mode, "cancel-mid" ) && argc > 3) mode_mid_client( argv[2], argv[3], 'V', "cancel-mid" );
+    else if (!strcmp( mode, "nowait-mid" ) && argc > 3) mode_mid_client( argv[2], argv[3], 'U', "nowait-mid" );
+    else if (!strcmp( mode, "poke-client" ) && argc > 5)
+        mode_poke_client( argv[2], argv[3], argv[4], argv[5][0] );
     else if (!strcmp( mode, "unread" ) && argc > 4) mode_unread( argv[2], argv[3], strtoul( argv[4], NULL, 0 ) );
     else if (!strcmp( mode, "rst-flush" ) && argc > 3) mode_rst_flush( argv[2], argv[3] );
     else
