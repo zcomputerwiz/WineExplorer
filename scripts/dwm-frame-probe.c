@@ -1,7 +1,9 @@
 /*
  * Windows for x11-dwm-frame.sh: a plain one that prints where its caption buttons are, and stays for a while; or with
  * "round", "square" or "small" (corners) two with a glass frame over white, the first one inactive, and a popup of a class
- * with a shadow. With a third argument they come from other places, and the other one was active before
+ * with a shadow; "plain": the two as any program has them, nothing asked of DWM; "max": so, and
+ * the first maximized; "own": the first has a frame of its own, WM_NCCALCSIZE leaves all to the client. "metrics" alone
+ * writes the sizes of frames. With a third argument they come from other places, and the other one was active before
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright 2026 WineExplorer contributors
@@ -10,9 +12,17 @@
 #include <dwmapi.h>
 #include <stdio.h>
 
+static HWND own_frame;
+
+static LRESULT CALLBACK window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
+{
+    if (msg == WM_NCCALCSIZE && hwnd == own_frame) return 0;
+    return DefWindowProcW( hwnd, msg, wparam, lparam );
+}
+
 int wmain( int argc, WCHAR **argv )
 {
-    WNDCLASSW wc = { .lpfnWndProc = DefWindowProcW, .lpszClassName = L"dwm-frame-probe",
+    WNDCLASSW wc = { .lpfnWndProc = window_proc, .lpszClassName = L"dwm-frame-probe",
                      .hbrBackground = (HBRUSH)GetStockObject( WHITE_BRUSH ) };
     DWORD end, placed;
     HWND hwnd, other = 0;
@@ -20,6 +30,28 @@ int wmain( int argc, WCHAR **argv )
     MSG msg;
 
     SetProcessDpiAwarenessContext( DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 );
+    if (argc > 1 && !wcscmp( argv[1], L"metrics" ))
+    {
+        /* frame, padding, caption, minimum size, and what a window, a dialog and two popups add to their client area */
+        static const UINT dpis[] = { 96, 120, 144, 192 };
+        static const DWORD styles[] = { WS_OVERLAPPEDWINDOW, WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_POPUP | WS_DLGFRAME,
+                                        WS_POPUP | WS_THICKFRAME };
+        UINT i, j;
+        for (i = 0; i < 4; i++)
+        {
+            printf( "%u: %d %d %d %d %d", dpis[i], GetSystemMetricsForDpi( SM_CXSIZEFRAME, dpis[i] ),
+                    GetSystemMetricsForDpi( SM_CXPADDEDBORDER, dpis[i] ), GetSystemMetricsForDpi( SM_CYCAPTION, dpis[i] ),
+                    GetSystemMetricsForDpi( SM_CXMINTRACK, dpis[i] ), GetSystemMetricsForDpi( SM_CYMINTRACK, dpis[i] ));
+            for (j = 0; j < 4; j++)
+            {
+                SetRectEmpty( &r );
+                AdjustWindowRectExForDpi( &r, styles[j], FALSE, 0, dpis[i] );
+                printf( " %ld,%ld", r.right, -r.top );
+            }
+            printf( "\n" );
+        }
+        return 0;
+    }
     wc.hCursor = LoadCursorW( 0, (WCHAR *)IDC_ARROW );
     RegisterClassW( &wc );
     if (argc > 2)
@@ -36,13 +68,18 @@ int wmain( int argc, WCHAR **argv )
         wc.lpszClassName = L"dwm-frame-probe";
         other = CreateWindowW( wc.lpszClassName, L"Inactive", WS_OVERLAPPEDWINDOW, 100, 450, 500, 200, 0, 0, 0, 0 );
         hwnd = CreateWindowW( wc.lpszClassName, L"Frame", WS_OVERLAPPEDWINDOW, 300, 100, 600, 250, 0, 0, 0, 0 );
-        DwmExtendFrameIntoClientArea( other, &margins );
-        DwmExtendFrameIntoClientArea( hwnd, &margins );
-        DwmSetWindowAttribute( other, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corner, sizeof(corner) );
-        DwmSetWindowAttribute( hwnd, 33, &corner, sizeof(corner) );
+        if (argv[2][0] == 'o') own_frame = hwnd;
+        if (own_frame) SetWindowPos( hwnd, 0, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER );
+        if (wcschr( L"rs", argv[2][0] ))
+        {
+            DwmExtendFrameIntoClientArea( other, &margins );
+            DwmExtendFrameIntoClientArea( hwnd, &margins );
+            DwmSetWindowAttribute( other, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corner, sizeof(corner) );
+            DwmSetWindowAttribute( hwnd, 33, &corner, sizeof(corner) );
+        }
         ShowWindow( other, SW_SHOW );
-        ShowWindow( hwnd, SW_SHOW );
-        if (argc > 3)
+        ShowWindow( hwnd, argv[2][0] == 'm' ? SW_MAXIMIZE : SW_SHOW );
+        if (argc > 3 && argv[2][0] == 'r')
         {
             SetWindowPos( hwnd, 0, 390, 180, 0, 0, SWP_NOSIZE | SWP_NOZORDER );
             SetWindowPos( other, 0, 40, 420, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );
@@ -62,6 +99,10 @@ int wmain( int argc, WCHAR **argv )
     GetWindowRect( hwnd, &r );
     printf( "dpi %u\nwindow %ld %ld %ld %ld\nclose %lu\nbutton %lu\nheight %lu\n", GetDpiForWindow( hwnd ), r.left, r.top, r.right,
             r.bottom, placed & 0xff, placed >> 8 & 0x7f, placed >> 26 & 0x3f );
+    if (SUCCEEDED( DwmGetWindowAttribute( hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof(r) )))
+        printf( "bounds %ld %ld %ld %ld\n", r.left, r.top, r.right, r.bottom );
+    if (SUCCEEDED( DwmGetWindowAttribute( hwnd, DWMWA_CAPTION_BUTTON_BOUNDS, &r, sizeof(r) )))
+        printf( "buttons %ld %ld %ld %ld\n", r.left, r.top, r.right, r.bottom );
     fflush( stdout );
     for (end = GetTickCount() + (argc > 1 ? _wtoi( argv[1] ) : 5) * 1000; (int)(end - GetTickCount()) > 0; Sleep( 20 ))
         while (PeekMessageW( &msg, 0, 0, 0, PM_REMOVE )) DispatchMessageW( &msg );

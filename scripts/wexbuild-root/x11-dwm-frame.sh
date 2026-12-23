@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
 # x11-dwm-frame.sh: frames of plain windows with all DWM settings on in the X11 session, without a VM (visual audit of
-# 2026-12-22, rows 14, 15, 21, 25, 27 and 28): Aero's caption buttons grow with the DPI, a theme without a colour of its own does not keep
+# 2026-12-22, rows 2, 14, 15, 16, 21, 25, 27, 28 and 31): the sizes of frames are
+# those of Windows, also maximized and for a window with a frame of its own; Aero's caption buttons grow with the DPI, a theme without a colour of its own does not keep
 # Aero's, the flat frame's border runs above its buttons, and shadows and round
 # corners are those measured on Windows. W: the Wine build under test. OUT, WINEPREFIX (made new,
 # removed at the end). Pictures: OUT/*.png. The last line is PASS or FAIL.
@@ -64,13 +65,29 @@ same "a theme without a colour does not keep Aero's: the title" "$(pixel 600 212
 ./wine reg delete 'HKCU\Software\Microsoft\Windows\DWM' /v ColorizationColor /f >/dev/null 2>&1; shot border
 same "without a colour: the title" "$(pixel 600 212)" '#F3F3F3'
 border=$(pixel 600 200)
+same "its buttons" "$(get close) $(get button)" "46 46"
 [ "$border" != '#F3F3F3' ] && ok "the flat frame has a border ($border)" || bad "no border"
-for x in 850 870 890 898; do same "the border above the buttons, at $x" "$(pixel $x 200)" "$border"; done
-for y in 205 215 225; do same "the border beside the buttons, at $y" "$(pixel 899 $y)" "$border"; done
+# the visible frame is 307 to 893: beside it are the invisible resize bands
+for x in 760 800 850 870 880; do same "the border above the buttons, at $x" "$(pixel $x 200)" "$border"; done
+for y in 212 220 230; do same "the border beside the buttons, at $y" "$(pixel 892 $y)" "$border"; done
+# measured on Windows 11: sizing frame, padding, caption, smallest size, and what a window, a dialog and popups add
+timeout 60 ./wine "$OUT/dwm-frame-probe.exe" metrics 2>/dev/null | tr -d '\r' >"$OUT/metrics.txt"
+while read -r dpi want; do same "sizes at $dpi" "$(sed -n "s/^$dpi //p" "$OUT/metrics.txt")" "$want"; done <<'END'
+96: 4 4 23 136 39 8,31 8,31 3,3 7,7
+120: 4 5 29 166 47 9,38 9,38 3,3 8,8
+144: 5 6 34 198 56 11,45 11,45 3,3 10,10
+192: 5 8 45 258 71 13,58 13,58 3,3 12,12
+END
 # shadows and corners, over white
 two() { tag=$1; (timeout 60 ./wine "$OUT/dwm-frame-probe.exe" 6 $2 $3 >"$OUT/$tag.txt" 2>/dev/null &)
     till 60 'grep -q height "$OUT/$tag.txt"' || bad "$tag: no window"; sleep 1; import -window root "$OUT/$tag.png"; sleep 7; }
-two round round; two square square; two small small; two moved round moved
+two round round; two square square; two small small; two moved round moved; two plain plain; two max max; two own own
+tag=plain; same "plain: the bounds of its frame" "$(get bounds)" "307 100 893 343"
+same "plain: the bounds of its buttons" "$(get buttons)" "446 1 592 31"
+tag=own; same "own: its bounds are the window" "$(get bounds)" "300 100 900 350"
+tag=max; same "maximized: the window reaches over the screen by its frame" "$(get window | cut -d' ' -f1-3)" "-8 -8 1288"
+same "maximized: the title reaches the top" "$(pixel 600 0)" '#F3F3F3'
+same "maximized: the title is 23 high" "$(pixel 600 22) $(pixel 600 23)" '#F3F3F3 #FFFFFF'
 python3 - "$OUT" <<'PY' || RC=1
 import sys
 from PIL import Image
@@ -78,13 +95,13 @@ bad = 0
 def check(what, ok, value):
     global bad
     print(f"{'PASS' if ok else 'FAIL'} {what} ({value})"); bad |= not ok
-def near(a, b): return len(a) == len(b) and all(abs(x - y) <= 1 for x, y in zip(a, b))
+def near(a, b, by=1): return len(a) == len(b) and all(abs(x - y) <= by for x, y in zip(a, b))
 def dark(x, y): return 255 - im.getpixel((x, y))[1]
 def sides(l, t, r, b, n):   # n pixels outwards from the edges of the visible frame l, t, r, b, in the middle of each side
     x, y = (l + r) // 2, (t + b) // 2
     return ([dark(l - 1 - i, y) for i in range(n)], [dark(x, t - 1 - i) for i in range(n)],
             [dark(r + i, y) for i in range(n)], [dark(x, b + i) for i in range(n)])
-ACTIVE, INACTIVE, POPUP = (303, 100, 897, 347), (103, 450, 597, 647), (1050, 450, 1170, 550)
+ACTIVE, INACTIVE, POPUP, OWN = (307, 100, 893, 343), (107, 450, 593, 643), (1050, 450, 1170, 550), (300, 100, 900, 350)
 im = Image.open(sys.argv[1] + "/square.png").convert("RGB")
 want = ("42 34 28 23 19 16 15 13 11 9 7 5 4 3 2 1 1 0 0 0 0 0", "39 32 26 20 16 14 13 11 9 7 5 4 3 2 1 1 0 0 0 0 0 0",
         "56 48 42 36 31 28 25 22 20 17 15 13 11 9 7 5 4 3 2 1 1 0", "60 52 46 40 36 32 28 25 22 20 17 15 13 11 9 7 5 4 3 2 1 1")
@@ -93,16 +110,24 @@ for name, got, w in zip(("left", "above", "right", "below"), sides(*ACTIVE, 22),
 check("square, inactive: weaker", near([s[0] for s in sides(*INACTIVE, 1)], [30, 28, 50, 54]), [s[0] for s in sides(*INACTIVE, 1)])
 for name, got, w in zip(("left", "above", "right", "below"), sides(*POPUP, 6), ([0] * 6, [0] * 6, [113, 84, 43, 14, 3, 0], [113, 84, 43, 14, 3, 0])):
     check(f"a popup's shadow {name}", near(got, w), got)
-im = Image.open(sys.argv[1] + "/round.png").convert("RGB")
-for name, box, first, reach in (("active", ACTIVE, (47, 25, 47, 73), (34, 21, 34, 68)), ("inactive", INACTIVE, (34, 16, 33, 54), (30, 11, 30, 64))):
+for file, name, box, first, reach in ((f, *rest) for f in ("round", "plain", "own") for rest in (("active", OWN if f == "own" else ACTIVE, (42, 28, 42, 78), (33, 25, 33, 71)), ("inactive", INACTIVE, (29, 17, 29, 56), (27, 11, 27, 64)))):
+    im = Image.open(f"{sys.argv[1]}/{file}.png").convert("RGB")
     got = sides(*box, 80)
-    check(f"round, {name}: beside the border", near([s[0] for s in got], first), [s[0] for s in got])
+    check(f"{file}, {name}: beside the border", near([s[0] for s in got], first, 5), [s[0] for s in got])
     ends = [next(i for i, v in enumerate(s) if v <= 2) for s in got]
-    check(f"round, {name}: the reach", all(abs(e - w) <= 2 for e, w in zip(ends, reach)), ends)
+    check(f"{file}, {name}: the reach", all(abs(e - w) <= 5 for e, w in zip(ends, reach)), ends)
 def levels(l, t, n): return len({im.getpixel((l + x, t + y))[1] for x in range(n) for y in range(n)})
 l, t, r, b = ACTIVE
+# not the same along a side: measured on Windows 11 beside a window of 386x233, at the same distance from the corners
+im = Image.open(sys.argv[1] + "/plain.png").convert("RGB")
+got = [dark(l - 1, t + 13), dark(l + 24, t - 1), dark(r - 25, t - 1), dark(l + 24, b), dark(l - 1, b - 12)]
+check("plain: weaker above, stronger below, softer at the corners", near(got, [25, 22, 22, 65, 48], 7), got)
+got = [dark(r + i, b + i) for i in range(0, 32, 4)]
+check("plain: the diagonal", near(got, [42, 32, 25, 18, 13, 8, 5, 3], 5), got)
+title = im.getpixel((600, 110)); check("plain: the title is opaque", title == (243, 243, 243), title)
+im = Image.open(sys.argv[1] + "/round.png").convert("RGB")
 diagonal = [im.getpixel((l + i, t + i))[1] for i in range(8)]
-check("round: the corner is smooth, and no hole is left beside the shadow", diagonal[0] < 250 and levels(l, t, 8) > 12, diagonal)
+check("round: the corner is smooth, and no hole is left beside the shadow", diagonal[0] < 253 and levels(l, t, 8) > 12, diagonal)
 check("round: the border follows the corner", min(diagonal[1:5]) < 215 and diagonal[6] == 255, diagonal)
 moved = Image.open(sys.argv[1] + "/moved.png").convert("RGB")
 trail = sum(im.getpixel((x, y)) != moved.getpixel((x, y)) for x in range(1280) for y in range(760))

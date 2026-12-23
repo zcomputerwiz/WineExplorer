@@ -37,6 +37,7 @@
 #include <stdint.h>
 #include <pthread.h>
 #include <time.h>
+#include <math.h>
 #if defined(SONAME_LIBX11) && defined(SONAME_LIBXCOMPOSITE) && defined(SONAME_LIBXFIXES) && defined(SONAME_LIBXRENDER)
 #define COMPOSE_X11
 #include <X11/Xlib.h>
@@ -436,7 +437,7 @@ static BOOL update_margins( struct window *w )
 /* Damage a window's area with the reach of its shadows (P14). x, y: the window's inside corner in root coordinates,
  * as struct window keeps it. */
 #define CLASS_REACH 16
-#define FRAME_REACH 80   /* the longest of shadow_shapes: the last pixels of MAX_REACH are empty */
+#define FRAME_REACH 88   /* the longest of shadow_shapes */
 static void damage_rect( const struct window *w, int x, int y, int width, int height, int border )
 {
     int reach = w->glass && w->frame_glass ? FRAME_REACH : CLASS_REACH;
@@ -1156,9 +1157,11 @@ static BOOL name_surface( struct window *w )
 /* Shadows. Each kind is one picture of its corners and one of each side (one pixel wide, repeated), drawn once and used for
  * windows of any size. The numbers were measured on Windows (docs/VISUAL_AUDIT_2026-12-22.md): the alpha beside the middle of
  * each side, from the edge outwards. Where only the first one and the last above 2 are known the fall is
- * cubic, with the length that fits both; on the sides known in full that is within a few steps. The corners are not measured: the sides are blended by the angle. On Windows 10
- * neither shadow grows with the DPI. */
-#define MAX_REACH 97
+ * cubic, with the length that fits both. The corners of these are not measured: the sides are blended by the angle.
+ * Windows 11's shadow is not the same along a side: it is that of two blurred boxes, moved down. These were fitted to the
+ * sides, the edges and a diagonal of one window of 386x233; they are within 6 steps of 255 there, 2 on average.
+ * On Windows 10 neither shadow grows with the DPI. */
+#define MAX_REACH FRAME_REACH
 enum shadow_kind
 {
     SHADOW_SQUARE, SHADOW_SQUARE_INACTIVE,   /* Windows 10 */
@@ -1174,6 +1177,7 @@ static const struct shadow_shape
     int radius;            /* of the frame's corners; how far the corner pictures reach into the frame */
     BYTE reach[4], first[4];   /* the length, and the alpha beside the edge */
     const BYTE *side[4];       /* in full, reach numbers */
+    struct { double alpha, sigma, down, grow; } box[2];   /* or two boxes the size of the frame */
 } shadow_shapes[SHADOW_KINDS] =
 {
 #define SQUARE_SIDES \
@@ -1185,8 +1189,8 @@ static const struct shadow_shape
     { 0, { 18, 19, 17, 16 }, { 30, 28, 50, 54 } },
     { 6, { 17, 16, 21, 22 }, { 42, 39, 56, 60 }, SQUARE_SIDES },
     { 6, { 18, 19, 17, 16 }, { 30, 28, 50, 54 } },
-    { 8, { 52, 37, 52, MAX_REACH }, { 47, 25, 47, 73 } },
-    { 8, { 49, 22, 49, 96 }, { 34, 16, 33, 54 } },
+    { 8, { 48, 40, 48, MAX_REACH }, .box = {{ 0.171, 13.2, 7.4, 8.6 }, { 0.173, 21.1, 47.2, -9.6 }} },
+    { 8, { 48, 40, 48, MAX_REACH }, .box = {{ 0.108, 6.5, 1.9, 2.4 }, { 0.156, 20.5, 37.7, -3.8 }} },
     { 4, { 16, 1, 16, 26 }, { 8, 2, 8, 26 } },
     { 5, { 0, 0, 5, 5 }, { 0, 0, 113, 113 },
       { NULL, NULL, (const BYTE[]){ 113, 84, 43, 14, 3 }, (const BYTE[]){ 113, 84, 43, 14, 3 } } },
@@ -1243,16 +1247,6 @@ static double side_alpha( const struct shadow_shape *shape, int side, double d )
     return a + (b - a) * (d - i);
 }
 
-static double root_of( double v )
-{
-    double x = v > 1 ? v : 1;
-    int i;
-
-    if (v <= 0) return 0;
-    for (i = 0; i < 20; i++) x = (x + v / x) / 2;
-    return x;
-}
-
 static struct shadow *get_shadow( enum shadow_kind kind )
 {
     const struct shadow_shape *shape = &shadow_shapes[kind];
@@ -1294,7 +1288,7 @@ static struct shadow *get_shadow( enum shadow_kind kind )
                 }
                 else
                 {
-                    double d = root_of( sq ) - shape->radius - 0.5;
+                    double d = sqrt( sq ) - shape->radius - 0.5;
                     a = (side_alpha( shape, h, d ) * dx * dx + side_alpha( shape, v, d ) * dy * dy) / sq;
                 }
                 bytes[y * cx + x] = a + 0.5;
@@ -1305,11 +1299,88 @@ static struct shadow *get_shadow( enum shadow_kind kind )
     return shadow;
 }
 
+/* A shadow of blurred boxes: the corners reach far into the frame, and the sides between them are one pixel each. A frame
+ * smaller than two such corners has pictures of its own; the last ones are kept. */
+#define BOX_IN_X 72
+#define BOX_IN_Y 112
+#define BOX_COUNT 8
+static struct box_shadow { enum shadow_kind kind; int w, h; struct mask corner[4], side[4]; } box_shadows[BOX_COUNT];
+
+static void free_box_shadow( struct box_shadow *s )
+{
+    int i;
+    for (i = 0; i < 4; i++) { free_mask( &s->corner[i] ); free_mask( &s->side[i] ); }
+    s->w = s->h = 0;
+}
+
+static const struct box_shadow *get_box_shadow( enum shadow_kind kind, int w, int h )
+{
+    const struct shadow_shape *shape = &shadow_shapes[kind];
+    double across[2][2 * (BOX_IN_X + MAX_REACH)], down[2][2 * (BOX_IN_Y + MAX_REACH)];
+    int i, j, x, y, left = shape->reach[LEFT], top = shape->reach[TOP], cx, cy;
+    struct box_shadow *s;
+    static int next;
+    BYTE *bytes;
+
+    w = min( w, 2 * BOX_IN_X );
+    h = min( h, 2 * BOX_IN_Y );
+    for (i = 0; i < BOX_COUNT; i++)
+        if (box_shadows[i].w == w && box_shadows[i].h == h && box_shadows[i].kind == kind) return &box_shadows[i];
+    s = &box_shadows[next];
+    next = (next + 1) % BOX_COUNT;
+    free_box_shadow( s );
+    cx = left + w + shape->reach[RIGHT];
+    cy = top + h + shape->reach[BOTTOM];
+    if (!(bytes = malloc( cx * cy ))) return NULL;
+    s->kind = kind;
+    s->w = w;
+    s->h = h;
+    for (i = 0; i < 2; i++)
+    {
+        double k = 1 / (shape->box[i].sigma * sqrt( 2 )), grow = shape->box[i].grow, move = shape->box[i].down;
+        for (x = 0; x < cx; x++)
+            across[i][x] = (erf( (x - left + 0.5 + grow) * k ) - erf( (x - left + 0.5 - w - grow) * k )) / 2;
+        for (y = 0; y < cy; y++)
+            down[i][y] = (erf( (y - top + 0.5 + grow - move) * k ) - erf( (y - top + 0.5 - h - grow - move) * k )) / 2;
+    }
+#define ALPHA( x, y ) (255 * (1 - (1 - shape->box[0].alpha * across[0][x] * down[0][y]) * \
+                              (1 - shape->box[1].alpha * across[1][x] * down[1][y])) + 0.5)
+    for (i = 0; i < 4; i++)   /* left top, right top, left bottom, right bottom */
+    {
+        int x1 = i & 1 ? left + w / 2 : 0, x2 = i & 1 ? cx : left + w / 2;
+        int y1 = i & 2 ? top + h / 2 : 0, y2 = i & 2 ? cy : top + h / 2;
+
+        for (y = y1; y < y2; y++)
+            for (x = x1; x < x2; x++)
+            {
+                /* nothing where the round frame covers all of a pixel: glass would show it */
+                int in_x = i & 1 ? left + w - 1 - x : x - left, in_y = i & 2 ? top + h - 1 - y : y - top;
+                int dx = max( shape->radius - in_x, 0 ), dy = max( shape->radius - in_y, 0 );
+                BOOL covered = in_x >= 0 && in_y >= 0 && dx * dx + dy * dy <= shape->radius * shape->radius;
+                bytes[(y - y1) * (x2 - x1) + x - x1] = covered ? 0 : ALPHA( x, y );
+            }
+        make_mask( &s->corner[i], bytes, x2 - x1, y2 - y1, FALSE );
+    }
+    for (i = 0; i < 4; i++)
+    {
+        int size = i == LEFT ? left : i == TOP ? top : shape->reach[i];
+
+        for (j = 0; j < size; j++)
+            bytes[j] = i == LEFT ? ALPHA( j, top + h / 2 ) : i == RIGHT ? ALPHA( left + w + j, top + h / 2 ) :
+                       i == TOP ? ALPHA( left + w / 2, j ) : ALPHA( left + w / 2, top + h + j );
+        make_mask( &s->side[i], bytes, i == LEFT || i == RIGHT ? size : 1, i == LEFT || i == RIGHT ? 1 : size, TRUE );
+    }
+#undef ALPHA
+    free( bytes );
+    return s;
+}
+
 /* around the rectangle r (root coordinates), with the clip that is set */
 static void draw_shadow( const struct window *w, enum shadow_kind kind, const XRectangle *r )
 {
     const struct shadow_shape *shape = &shadow_shapes[kind];
-    const struct shadow *shadow = get_shadow( kind );
+    const struct box_shadow *box = shape->box[0].alpha ? get_box_shadow( kind, r->width, r->height ) : NULL;
+    const struct shadow *shadow = box ? NULL : get_shadow( kind );
     int left = shape->reach[LEFT], top = shape->reach[TOP], right = shape->reach[RIGHT], bottom = shape->reach[BOTTOM];
     int in = min( shape->radius, min( r->width, r->height ) / 2 ), cut = shape->radius - in;
     int inner_w = r->width - 2 * in, inner_h = r->height - 2 * in, x2 = r->x + r->width, y2 = r->y + r->height;
@@ -1321,6 +1392,21 @@ static void draw_shadow( const struct window *w, enum shadow_kind kind, const XR
 #define DRAW( mask, mx, my, x, y, cx, cy ) \
     if ((mask).picture && (cx) > 0 && (cy) > 0) \
         pXRenderComposite( dpy, PictOpOver, black, (mask).picture, back_picture, 0, 0, mx, my, x, y, cx, cy )
+    if (box)
+    {
+        int l = box->w / 2, t = box->h / 2, rest_x = box->w - l, rest_y = box->h - t;
+
+        DRAW( box->corner[0], 0, 0, r->x - left, r->y - top, left + l, top + t );
+        DRAW( box->corner[1], 0, 0, x2 - rest_x, r->y - top, right + rest_x, top + t );
+        DRAW( box->corner[2], 0, 0, r->x - left, y2 - rest_y, left + l, bottom + rest_y );
+        DRAW( box->corner[3], 0, 0, x2 - rest_x, y2 - rest_y, right + rest_x, bottom + rest_y );
+        DRAW( box->side[LEFT], 0, 0, r->x - left, r->y + t, left, r->height - box->h );
+        DRAW( box->side[TOP], 0, 0, r->x + l, r->y - top, r->width - box->w, top );
+        DRAW( box->side[RIGHT], 0, 0, x2, r->y + t, right, r->height - box->h );
+        DRAW( box->side[BOTTOM], 0, 0, r->x + l, y2, r->width - box->w, bottom );
+        pXRenderFreePicture( dpy, black );
+        return;
+    }
     DRAW( shadow->side[LEFT], 0, 0, r->x - left, r->y + in, left, inner_h );
     DRAW( shadow->side[TOP], 0, 0, r->x + in, r->y - top, inner_w, top );
     DRAW( shadow->side[RIGHT], 0, 0, x2, r->y + in, right, inner_h );
@@ -1440,6 +1526,7 @@ static void free_shapes(void)
     for (i = 0; i <= MAX_RADIUS; i++)
         for (j = 0; j < 4; j++) { free_mask( &corners[i].outside[j] ); free_mask( &corners[i].ring[j] ); }
     memset( shadows, 0, sizeof(shadows) );
+    for (i = 0; i < BOX_COUNT; i++) free_box_shadow( &box_shadows[i] );
     free_mask( &kept );
     free_mask( &pixel );
 }
@@ -1542,12 +1629,18 @@ static void paint_thumbnails( struct window *dest )
  * maximized window (its frame is off screen).
  * ponytail: the band is the client's left offset less the border, taken for the right and bottom too (a left
  * scroll bar or uneven frame metrics would skew it); publish the insets if that matters. */
+/* a window that draws its own frame: its client area is all of it (Chromium, Electron) */
+static BOOL own_frame( const struct window *w )
+{
+    return !w->client[0] && !w->client[1] && w->client[2] == w->attr.width && w->client[3] == w->attr.height;
+}
+
 static BOOL frame_bounds( const struct window *w, XRectangle *r )
 {
-    int inset = w->aero_frame ? 0 : w->client[0] - 1;
+    int inset = w->aero_frame || own_frame( w ) ? 0 : w->client[0] - 1;
     int win_w = w->attr.width + 2 * w->attr.border_width, win_h = w->attr.height + 2 * w->attr.border_width;
 
-    if (!w->glass || !w->frame_glass || w->attr.depth != 32 || (inset <= 0 && !w->aero_frame) ||
+    if (!w->glass || !w->frame_glass || w->attr.depth != 32 || (inset <= 0 && !w->aero_frame && !own_frame( w )) ||
         win_w <= 2 * inset || win_h <= inset) return FALSE;
     r->x = inset;
     r->y = 0;
@@ -1697,7 +1790,7 @@ static void paint_window( struct window *w, XserverRegion parent_clip )
     }
     pXFixesDestroyRegion( dpy, shape );
     /* an Aero frame has its corners drawn in the style */
-    if (radius) paint_corners( w, &round, radius, has_frame && !w->aero_frame, FALSE, parent_clip );
+    if (radius) paint_corners( w, &round, radius, has_frame && !w->aero_frame && !own_frame( w ), FALSE, parent_clip );
     paint_thumbnails( w );
 }
 
