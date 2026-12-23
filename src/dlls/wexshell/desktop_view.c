@@ -918,33 +918,43 @@ static void show_desktop_context_menu(HWND hwnd, POINT pt)
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hMenu, MF_STRING, IDM_PROPERTIES, L"P&roperties");
 
+    g_desktop_view.menu_open = TRUE;
     TrackPopupMenu(hMenu, TPM_LEFTALIGN | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, NULL);
+    g_desktop_view.menu_open = FALSE;
     DestroyMenu(hMenu);
+}
+
+static void delete_file(HWND hwnd, const WCHAR *path)
+{
+    WCHAR buf[MAX_PATH + 2];
+    SHFILEOPSTRUCTW op;
+
+    memset(buf, 0, sizeof(buf));
+    lstrcpynW(buf, path, MAX_PATH);
+
+    memset(&op, 0, sizeof(op));
+    op.hwnd = hwnd;
+    op.wFunc = FO_DELETE;
+    op.pFrom = buf;
+    op.fFlags = FOF_ALLOWUNDO;
+
+    SHFileOperationW(&op);
 }
 
 static void delete_selected_items(HWND hwnd)
 {
-    int i;
+    WCHAR (*paths)[MAX_PATH];
+    int i, count = 0;
+
+    /* first what is selected now: while a question is open the icons can be made anew, and others be selected */
+    if (!(paths = malloc((g_desktop_view.item_count + 1) * sizeof(*paths)))) return;
     for (i = 0; i < g_desktop_view.item_count; i++)
     {
-        DESKTOP_ITEM *item = g_desktop_view.items[i];
-        if (item->selected && item->type != DESKTOP_ITEM_NAMESPACE && item->target_path[0])
-        {
-            WCHAR buf[MAX_PATH + 2];
-            SHFILEOPSTRUCTW op;
-
-            memset(buf, 0, sizeof(buf));
-            lstrcpynW(buf, item->target_path, MAX_PATH);
-
-            memset(&op, 0, sizeof(op));
-            op.hwnd = hwnd;
-            op.wFunc = FO_DELETE;
-            op.pFrom = buf;
-            op.fFlags = FOF_ALLOWUNDO;
-
-            SHFileOperationW(&op);
-        }
+        const DESKTOP_ITEM *item = g_desktop_view.items[i];
+        if (item->selected && item->type != DESKTOP_ITEM_NAMESPACE && item->target_path[0]) lstrcpyW(paths[count++], item->target_path);
     }
+    for (i = 0; i < count; i++) delete_file(hwnd, paths[i]);
+    free(paths);
     desktop_view_refresh();
 }
 
@@ -980,8 +990,10 @@ static void show_item_context_menu(HWND hwnd, DESKTOP_ITEM *item, POINT pt)
     AppendMenuW(hMenu, MF_STRING, IDM_ITEM_PROPERTIES, L"P&roperties");
 
     SetForegroundWindow(hwnd);
+    g_desktop_view.menu_open = TRUE;
     cmd = TrackPopupMenu(hMenu, TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD,
                          pt.x, pt.y, 0, hwnd, NULL);
+    g_desktop_view.menu_open = FALSE;
     DestroyMenu(hMenu);
     item = &copy;
 
@@ -1007,7 +1019,9 @@ static void show_item_context_menu(HWND hwnd, DESKTOP_ITEM *item, POINT pt)
         SHEmptyRecycleBinW(hwnd, NULL, 0);
         break;
     case IDM_ITEM_DELETE:
-        delete_selected_items(hwnd);
+        /* the icon the menu was opened for, whatever is selected by now */
+        if (item->type != DESKTOP_ITEM_NAMESPACE && item->target_path[0]) delete_file(hwnd, item->target_path);
+        desktop_view_refresh();
         break;
     case IDM_ITEM_PROPERTIES:
         if (is_my_computer)
@@ -1162,6 +1176,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             g_desktop_view.drag_active = TRUE;
             g_desktop_view.dragged_index = hit_idx;
             g_desktop_view.drag_start = pt;
+            g_desktop_view.drag_moved = FALSE;
             g_desktop_view.drag_offset.x = pt.x - g_desktop_view.items[hit_idx]->pos.x;
             g_desktop_view.drag_offset.y = pt.y - g_desktop_view.items[hit_idx]->pos.y;
         }
@@ -1194,6 +1209,8 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         if (g_desktop_view.drag_active && g_desktop_view.dragged_index >= 0 && g_desktop_view.dragged_index < g_desktop_view.item_count)
         {
             DESKTOP_ITEM *item = g_desktop_view.items[g_desktop_view.dragged_index];
+            if (abs(pt.x - g_desktop_view.drag_start.x) >= GetSystemMetrics(SM_CXDRAG) ||
+                abs(pt.y - g_desktop_view.drag_start.y) >= GetSystemMetrics(SM_CYDRAG)) g_desktop_view.drag_moved = TRUE;
             item->pos.x = pt.x - g_desktop_view.drag_offset.x;
             item->pos.y = pt.y - g_desktop_view.drag_offset.y;
             update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
@@ -1241,7 +1258,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         POINT pt = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
         int hit = item_at(hwnd, pt), i;
 
-        if (!g_desktop_view.single_click || hit < 0 || g_desktop_view.items[hit]->selected || g_desktop_view.drag_active ||
+        if (!g_desktop_view.single_click || g_desktop_view.menu_open || hit < 0 || g_desktop_view.items[hit]->selected || g_desktop_view.drag_active ||
             g_desktop_view.marquee_active || (wparam & (MK_CONTROL | MK_SHIFT | MK_LBUTTON | MK_RBUTTON))) return 0;
         for (i = 0; i < g_desktop_view.item_count; i++)
             g_desktop_view.items[i]->selected = g_desktop_view.items[i]->focused = (i == hit);
@@ -1286,7 +1303,6 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
 
     case WM_LBUTTONUP:
     {
-        POINT pt = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
         int clicked_idx = -1;
 
         ReleaseCapture();
@@ -1299,8 +1315,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             g_desktop_view.drag_active = FALSE;
             if (g_desktop_view.single_click && !(wparam & (MK_CONTROL | MK_SHIFT)) &&
                 clicked_idx >= 0 && clicked_idx < g_desktop_view.item_count &&
-                abs(pt.x - g_desktop_view.drag_start.x) < GetSystemMetrics(SM_CXDRAG) &&
-                abs(pt.y - g_desktop_view.drag_start.y) < GetSystemMetrics(SM_CYDRAG))
+                !g_desktop_view.drag_moved)
             {
                 /* a click, not a drag: the icon stays where it was */
                 clicked = g_desktop_view.items[clicked_idx];
@@ -1457,7 +1472,8 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             {
                 if (g_desktop_view.items[i]->selected)
                 {
-                    execute_item(g_desktop_view.items[i]);
+                    DESKTOP_ITEM copy = *g_desktop_view.items[i];
+                    execute_item(&copy);
                     break;
                 }
             }

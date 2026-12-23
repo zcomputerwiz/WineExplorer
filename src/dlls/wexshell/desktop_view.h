@@ -85,6 +85,8 @@ typedef struct _DESKTOP_VIEW
     POINT drag_offset;
     POINT drag_start;
     int   dragged_index;
+    BOOL  drag_moved;       /* farther than a click: it stays a drag when it comes back */
+    BOOL  menu_open;        /* pointing at an icon selects none meanwhile */
 
     /* Folder Options click/underline state */
     BOOL  single_click;

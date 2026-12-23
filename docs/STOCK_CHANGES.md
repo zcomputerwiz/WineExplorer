@@ -26,7 +26,8 @@ experimental entry below names its feature.
 * `loader/wine.inf.in`: populated `HKLM\...\Explorer\Advanced\Folder\*` entries (supported items enabled; unimplemented
   items marked `Grayed=1`; `SuperHidden\Policy\DontShowSuperHidden` policy key).
 * `dlls/shell32/enumidlist.c`: `CreateFolderEnumList` returns hidden system files only with `SHCONTF_INCLUDESUPERHIDDEN`, as documented;
-  `shfldr_fs.c` (a new folder's name) and `programs/winefile` ask for them. `shlview_cmenu.c`: New Folder no longer uses an unset ID list
+  `shfldr_fs.c` (a new folder's name) and `programs/winefile` ask for them. `wineboot` does not, so a hidden system file in the Startup folder is
+  no longer started. `shlview_cmenu.c`: New Folder no longer uses an unset ID list
   when the folder could not be made.
 * `dlls/shell32/shlview.c`: obeys `Hidden` and `ShowSuperHidden` (plus `REST_DONTSHOWSUPERHIDDEN`) during fill/sync. Single click
   (`SSF_DOUBLECLICKINWEBVIEW`): an item opens at `NM_CLICK` when the button went down on it (`press_item`) and was not dragged; not with
