@@ -39,11 +39,13 @@ if search --no-floppy --file --set=wexdisk /etc/wineexplorer/setup/stage; then
         if [ "${grub_platform}" = "efi" ]; then
             # Vintner Boot (docs/VINTNER_BOOT.md section 4.5): its loader on the disk's EFI system partition.
             # Installed for Secure Boot it is the shim, and there is no systemd-bootx64.efi.
-            if search --no-floppy --file --set=wexesp /EFI/vintner/shimx64.efi; then
-                chainloader ($wexesp)/EFI/vintner/shimx64.efi
+            # The loader looks for its own files on the device it is told it came from, and with Secure Boot on GRUB
+            # tells it $root, whatever device the path names: so root is that partition.
+            if search --no-floppy --file --set=root /EFI/vintner/shimx64.efi; then
+                chainloader /EFI/vintner/shimx64.efi
             else
-                search --no-floppy --file --set=wexesp /EFI/vintner/systemd-bootx64.efi
-                chainloader ($wexesp)/EFI/vintner/systemd-bootx64.efi
+                search --no-floppy --file --set=root /EFI/vintner/systemd-bootx64.efi
+                chainloader /EFI/vintner/systemd-bootx64.efi
             fi
         else
             # Vintner Boot on BIOS: the disk's own boot code.

@@ -81,7 +81,8 @@ echo "=== Case 1: Secure Boot ON ($VM_ON) ==="
 "${V[@]}" stop "$VM_ON" 2>/dev/null || true
 rm -rf "$STATE"
 if [ "${WEX_SB_STICK:-0}" = 1 ]; then
-    VMTEST_QEMU_EXTRA="-drive if=none,id=stick,file=$SB_ISO,format=raw,readonly=on -device usb-storage,drive=stick,bootindex=0,removable=on" \
+    # OVMF makes only the devices of the boot order ready: without an index the stick's menu does not see the disk (B323)
+    VMTEST_QEMU_EXTRA="-drive if=none,id=stick,file=$SB_ISO,format=raw,readonly=on -device usb-storage,drive=stick,bootindex=0,removable=on -global virtio-blk-pci.bootindex=1" \
         "${V[@]}" start "$VM_ON" --efi-secure
 else
     "${V[@]}" start "$VM_ON" --iso "$SB_ISO" --efi-secure
