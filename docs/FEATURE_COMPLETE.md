@@ -2,7 +2,7 @@
 <!-- Copyright 2026 WineExplorer contributors -->
 # Feature complete: a proposal (2026-12-22)
 
-**Decided by the owner (2026-12-22 and 23):** Wayland may be a preview, Fluent has to be polished and Aero functional, a selection of Store apps has to work out of the box, and the Microsoft Store itself is a goal. Open: real test PCs (question 4) and where updates come from (question 5). "Feature complete" is the point after which only fixes, polish and releases follow.
+**Decided by the owner (2026-12-22 and 23):** Wayland may be a preview, Fluent has to be polished and Aero functional, a selection of Store apps has to work out of the box, and the Microsoft Store itself is a goal. Tests on a real PC come last. Open: where updates come from (question 5). "Feature complete" is the point after which only fixes, polish and releases follow.
 From then on every release gets the whole test run (`TOOLING.md`, "Which checks when").
 
 The rule used for the list: a person who knows Windows XP uses the system for a week, at home or in a small office, without
@@ -52,7 +52,10 @@ RAID roots.
    Setup and the session list must then say "preview", and faults that only Wayland has don't hold the milestone.
 3. **Store apps: decided by the owner on 2026-12-23:** yes, and "we should test a selection of packages from the Windows 10 vm and Windows 11 host to
    ensure they 'just work' out of the box". "The Store working should be a goal, so if that hasn't been done yet we can focus on it" (14 and 15).
-4. **Real hardware (open):** the labs are virtual machines, nearly all without a real graphics card. The milestone needs at least one or two real PCs.
+4. **Real hardware: decided by the owner on 2026-12-23:** "Yes, we'll do that last. I'll get a PC ready at that point." So the last
+   step before the milestone is an installation and a round of tests on a real PC with a graphics card. Until then the labs are virtual
+   machines; what they cannot show (graphics drivers, sleep and wake, Wi-Fi, sound, the firmware's own start menu) is collected here
+   for that day.
 5. **Updates (open):** where installed PCs get them from; suggested: one signed package repository for WineExplorer and Vintner Boot together.
 
 ## Documents to correct on the way
