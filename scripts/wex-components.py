@@ -321,11 +321,9 @@ COMPONENTS_METADATA = {
     'powershell': {
         'title': 'PowerShell 7',
         'publisher': 'Microsoft Corporation',
-        'description': 'Installs PowerShell 7, the command shell and scripting language, with the WexComputer module '
-                       '(Add-Computer, Remove-Computer, Test-ComputerSecureChannel, Reset-ComputerMachinePassword). '
-                       'It runs in a console window; the computer cmdlets need the image\'s domain join support. No '
-                       'installer program runs: the release archive is verified and unpacked.',
-        'size': '~110 MiB download, ~256 MiB installed (x64)',
+        'description': 'The PowerShell 7 command shell and scripting language, in a console window, with '
+                       'commands to join and leave a domain.',
+        'size': '~110 MiB download',
         'reboot': False,
         'disabled': False,
         'disabled_reason': '',
@@ -352,11 +350,9 @@ COMPONENTS_METADATA = {
     'uwp-xaml': {
         'title': 'UWP XAML support (Uno Platform)',
         'publisher': 'WineExplorer contributors and the Uno Platform',
-        'description': "Lets UWP applications that use XAML (Windows.UI.Xaml) show their user interface: Wine's "
-                       'windows.ui.xaml.dll serves these classes from this component, built on the Uno Platform '
-                       'and the .NET runtime. No winetricks and no installer program run: the archive is verified, '
-                       'unpacked and registered.',
-        'size': '~110 MiB download, ~270 MiB installed (x64 and x86)',
+        'description': 'Lets UWP applications such as Calculator show their user interface; built on the Uno '
+                       'Platform and the .NET runtime.',
+        'size': '~110 MiB download',
         'reboot': False,
         'disabled': False,
         'disabled_reason': '',
@@ -386,11 +382,9 @@ COMPONENTS_METADATA = {
     'uwp-frameworks': {
         'title': 'UWP application frameworks (Microsoft)',
         'publisher': 'Microsoft Corporation',
-        'description': 'Framework packages that UWP applications depend on: Windows UI Library 2.8, the .NET Native '
-                       'framework and runtime 2.2, and the Visual C++ runtime libraries for UWP and for desktop '
-                       'bridge applications. They are verified, unpacked and registered for every user; no '
-                       'installer program runs.',
-        'size': '~238 MiB download, ~45 MiB installed (x64)',
+        'description': 'Libraries that UWP applications such as Calculator need: Windows UI Library 2.8, '
+                       '.NET Native 2.2 and the Visual C++ runtime for UWP.',
+        'size': '~238 MiB download',
         'reboot': False,
         'disabled': False,
         'disabled_reason': '',
@@ -469,10 +463,9 @@ COMPONENTS_METADATA = {
     'windows-app-runtime': {
         'title': 'Windows App Runtime (Microsoft)',
         'publisher': 'Microsoft Corporation',
-        'description': 'Windows App Runtime 1.8 and 2, the framework packages that newer Microsoft Store applications such as '
-                       'Notepad, Paint, Photos and Clock depend on. They are verified, unpacked and registered for every '
-                       'user; no installer program runs. Microsoft\'s terms limit how it may be used: please read them.',
-        'size': '~308 MiB download, ~331 MiB installed (x64 and x86)',
+        'description': 'For newer Store apps such as Notepad, Paint and Clock. Microsoft\'s terms allow it '
+                       '"solely for use on Windows": please read them.',
+        'size': '~308 MiB download',
         'reboot': False,
         'disabled': False,
         'disabled_reason': '',
@@ -3201,7 +3194,7 @@ def cache_uwp_xaml_payload(verb, cache, arch='x64'):
     return cache_pinned_download(verb, uwp_xaml_payload(verb, arch), cache, UWP_XAML_REDIRECTS, 'UWP XAML')
 
 
-def cache_pinned_download(verb, payload, cache, redirects, label, deadline=600):
+def cache_pinned_download(verb, payload, cache, redirects, label, deadline=None):
     """PAYLOAD ({name, url, size, sha256}) in the root-owned cache directory of VERB, downloaded over https from the
     approved hosts REDIRECTS within DEADLINE seconds when it is not there yet, and checked against its size and hash
     either way."""
@@ -3229,7 +3222,8 @@ def cache_pinned_download(verb, payload, cache, redirects, label, deadline=600):
             with tempfile.NamedTemporaryFile(dir=destination, prefix='.download-', delete=False) as out:
                 temporary = Path(out.name)
                 total, digest = 0, hashlib.sha256()
-                deadline = time.monotonic() + deadline
+                # ten minutes, and more for a large file: a line of 1 Mbit/s must be able to finish it
+                deadline = time.monotonic() + (deadline or max(600, payload['size'] // 125000))
                 while True:
                     chunk = response.read(65536)
                     if not chunk:
