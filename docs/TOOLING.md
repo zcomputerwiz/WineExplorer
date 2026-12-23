@@ -624,7 +624,7 @@ Notes:
   0's service logs, and five logons (automatic, Welcome screen and safe mode on X11, three Wayland sessions). `vm-prune.sh` must keep OLD's disks; if they
   are gone, `run-chain.sh --iso OLD.iso OLD defaults` installs them again. The packages come out of the new image
   (`installer/tests/packages-from-iso.sh`, needs Debian's `dpkg-repack`), because `build-iso.sh` deletes the ones it built. By hand:
-  `installer/tests/update-install.sh --help`. For batch 1262 OLD is `b1260r2a`. About 20 minutes for each firmware.
+  `installer/tests/update-install.sh --help`. OLD is the last shipped image before the one tested. About 20 minutes for each firmware.
 * **A failed install or baseline** leaves that firmware out; the other firmware's stages still run, and the chain
   still fails.
 * **Readiness from windows, not OCR.** The desktop is up when the X11 session's X server shows the shell's

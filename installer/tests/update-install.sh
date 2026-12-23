@@ -93,8 +93,23 @@ in_machine()   # in_machine NAME < SCRIPT: one start that runs SCRIPT as root an
 }
 # what each start defines: check NAME: session 0's private files are its account's and it reads them, now
 GUEST='M=/var/lib/wineexplorer/machine; S0=$(sed -n "s/^session0_user=//p" /etc/wineexplorer/sysrun.conf)
+launcher() {   # its rights, which setup gives it anew at every update; without them elevated programs make files of the user again (BXSRV-25)
+    local l=/usr/local/libexec/wineexplorer/wex-sysrun g a got
+    grep -q "setcap cap_setuid" /usr/local/bin/wex-setup-machine.sh || return 0   # a release before that
+    g=$(sed -n "s/^group=//p" /etc/wineexplorer/sysrun.conf); a=$(sed -n "s/^admins_user=//p" /etc/wineexplorer/sysrun.conf)
+    got="$(stat -c "%a %U:%G" $l 2>&1) $(/usr/sbin/getcap $l 2>&1)"
+    if [ -n "$g" ] && [ -n "$a" ] && [ "$got" = "2755 root:$g $l cap_setuid=ep" ]; then echo "ok $1_launcher_rights"; else echo "not ok $1_launcher_rights: $got, account ${a:-none}"; fi
+}
+server_ids() {   # and they work: the server of the logged on user can take the account of elevated programs
+    local a u p got
+    a=$(id -u "$(sed -n "s/^admins_user=//p" /etc/wineexplorer/sysrun.conf)" 2>/dev/null) && grep -q "setcap cap_setuid" /usr/local/bin/wex-setup-machine.sh || return 0
+    u=$(id -u "$U"); for p in $(seq 30); do p=$(pgrep -u "$U" -x wineserver | head -1); [ -z "$p" ] || break; sleep 2; done
+    got=$(awk "/^Uid:/ { print \$2, \$3, \$4, \$5 }" "/proc/$p/status" 2>&1)
+    if [ "$got" = "$u $u $a $u" ]; then echo "ok $1_server_can_take_the_administrators_account"; else echo "not ok $1_server_can_take_the_administrators_account: uids $got, want $u $u $a $u"; fi
+}
 check() {
     local f bad= seen=0 since
+    launcher "$1"
     for f in "$M"/session0.* "$M/wexsd.key"; do [ -f "$f" ] || continue; seen=$((seen + 1)); [ "$(stat -c %U "$f")" = "$S0" ] || bad="$bad ${f##*/}=$(stat -c %U:%a "$f")"; done
     if [ "$seen" -ge 3 ] && [ -z "$bad" ]; then echo "ok $1_files_are_session_0s"; else echo "not ok $1_files_are_session_0s: $seen files,$bad"; fi
     for f in "$M/session0.ids" "$M/wexsd.key"; do runuser -u "$S0" -- cat "$f" >/dev/null 2>&1 || bad="$bad unreadable:${f##*/}"; done
@@ -111,6 +126,7 @@ user_make() {
     echo "user before: $(uwine "reg query \"$UK\" /v Kept" | grep -o before-the-update), shared document $(stat -c %U:%G:%a "$UD" 2>&1)"
 }
 user_check() {
+    server_ids "$1"
     if [ "$(uwine "reg query \"$UK\" /v Kept" | grep -o before-the-update)" = before-the-update ]; then echo "ok $1_users_registry"; else echo "not ok $1_users_registry"; fi
     if [ "$(su - "$U" -c "cat ~/wex-update-test.txt")" = mine ]; then echo "ok $1_users_own_file"; else echo "not ok $1_users_own_file"; fi
     echo "shared document $1: $(stat -c %U:%G:%a "$UD" 2>&1), $(su - "$U" -c "echo more >> \"$UD\"" 2>/dev/null && echo "the user can change it" || echo "the user can no longer change it")"

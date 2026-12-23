@@ -178,6 +178,9 @@ for fw in $FWS; do
 done
 FWS=${present# }
 [ -n "$FWS" ] || exit 1
+for fw in $FWS; do   # nothing else in the chain shows it when the launcher has not got its rights (BXSRV-25)
+    r=$(bash "$SRC/installer/tests/check-launcher.sh" "$NAME-$fw" 2>&1) && log "PASS $r" || { log "FAIL launcher $fw: $r"; overall=1; }
+done
 
 # One provisioned baseline per firmware (review 2026-11-23, "Needs a decision" #2): the overlay, the test accounts
 # and prefixes and the provisioning boot once (NAME-base-FW, safe-mode.sh WEX_SAFEMODE_BASELINE=make), and every
