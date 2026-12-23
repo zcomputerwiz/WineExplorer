@@ -35,7 +35,8 @@ mount --bind "$OUT/passwd" /usr/bin/passwd && mount --bind "$OUT/group" /etc/gro
 
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINE_X11_RETAIN_DESKTOP=1 TZ=UTC
 export LC_ALL=C.UTF-8
-unset WAYLAND_DISPLAY DISPLAY XDG_SESSION_ID
+# XDG_RUNTIME_DIR: WSL has a Wayland session of its own there, and the windows would go to it
+unset WAYLAND_DISPLAY DISPLAY XDG_SESSION_ID XDG_RUNTIME_DIR
 cd "$W" || exit 2
 Xvfb -displayfd 3 -screen 0 1280x800x24 3>"$OUT/display" >"$OUT/xvfb.log" 2>&1 &
 XPID=$!
