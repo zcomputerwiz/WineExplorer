@@ -5,6 +5,8 @@
 # OVMF_VARS_4M.ms.fd, qemu-nbd, xorriso, Tesseract and ImageMagick. Both VMs end stopped.
 #
 #   secureboot-install.sh ISO [VM_PREFIX]
+#   WEX_SB_STICK=1 secureboot-install.sh ISO [VM_PREFIX]   only case 1, installed from a USB stick that stays in and boots
+#                                                          first: the stick's "Continue Setup" entry starts the disk's shim
 #
 # Reuses scripts/vmtest.py, installer/tests/prepare-unattended-iso.py, installer/tests/install-unattended.sh,
 # nbd-connect.sh, check-disk-layout.py, check-vintner.py and check-lightdm.py.
@@ -78,7 +80,12 @@ python3 "$HERE/prepare-unattended-iso.py" "$ISO" "$SB_SIF" "$SB_ISO"
 echo "=== Case 1: Secure Boot ON ($VM_ON) ==="
 "${V[@]}" stop "$VM_ON" 2>/dev/null || true
 rm -rf "$STATE"
-"${V[@]}" start "$VM_ON" --iso "$SB_ISO" --efi-secure
+if [ "${WEX_SB_STICK:-0}" = 1 ]; then
+    VMTEST_QEMU_EXTRA="-drive if=none,id=stick,file=$SB_ISO,format=raw,readonly=on -device usb-storage,drive=stick,bootindex=0,removable=on" \
+        "${V[@]}" start "$VM_ON" --efi-secure
+else
+    "${V[@]}" start "$VM_ON" --iso "$SB_ISO" --efi-secure
+fi
 
 # Wait for MokManager after text-mode Setup completes and restarts.
 # Note: with MokPassword set in unattend.sif, Setup does not pause for ENTER before rebooting.
@@ -87,6 +94,9 @@ deadline=$((SECONDS + 1200))
 while [ "$SECONDS" -lt "$deadline" ]; do
     screen=$("${V[@]}" text "$VM_ON" 2>/dev/null || true)
     low=$(printf '%s' "$screen" | tr '[:upper:]' '[:lower:]')
+    if [ ! -e "$STATE/continue-menu.png" ] && printf '%s' "$low" | grep -q "continue setup"; then
+        "${V[@]}" shot "$VM_ON" "$STATE/continue-menu.png" >/dev/null || true
+    fi
     if printf '%s' "$low" | grep -q "enroll mok"; then
         mok_ready=true
         break
@@ -176,6 +186,8 @@ qemu-nbd --disconnect "$NBD" >/dev/null
 CONNECTED=false
 
 echo "PASS (Case 1): Secure Boot ON install, MokManager enrollment, and guest checks; evidence in $STATE"
+
+[ "${WEX_SB_STICK:-0}" != 1 ] || exit 0
 
 # --- Case 2: UEFI with Secure Boot OFF (unchanged) ---
 echo "=== Case 2: Secure Boot OFF ($VM_OFF) ==="

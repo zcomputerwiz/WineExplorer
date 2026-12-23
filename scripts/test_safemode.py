@@ -2460,6 +2460,9 @@ class TestUnitsAndLoader(unittest.TestCase):
             encoding="utf-8")
         self.assertNotIn("configfile /boot/grub/grub.cfg", iso_menu)
         self.assertIn("chainloader ($wexesp)/EFI/vintner/systemd-bootx64.efi", iso_menu)
+        # installed for Secure Boot the disk has the shim instead; asked for first
+        self.assertLess(iso_menu.index("chainloader ($wexesp)/EFI/vintner/shimx64.efi"),
+                        iso_menu.index("chainloader ($wexesp)/EFI/vintner/systemd-bootx64.efi"))
         self.assertNotIn("desktop-base", (installer / "live-build" / "config" / "hooks" / "normal" /
                                           "0500-enable-services.hook.chroot").read_text(encoding="utf-8"))
         self.assertNotIn("wineexplorer.cfg", (installer / "textsetup" / "install-vintner.sh").read_text(encoding="utf-8"))

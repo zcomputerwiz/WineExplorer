@@ -17,6 +17,7 @@
 #   dwrite:layout 2                              the lab's fonts (no font for U+3058)
 #   advapi32:security 4                          run as root
 #   kernel32:sync 1                              "Test succeeded inside todo block" (sync.c:340)
+#   uxtheme:v4 1                                 the size of an atlas part's strip (v4.c:313: 16x8 expected, 16x16), the same in batch 1264
 #
 # rpcrt4:rpc and rpcrt4:server are serial: both listen on the fixed TCP port 4114 (rpc.c endpoint, server.c PORT),
 # which their x86_64 and i386 runs share on the host, so run side by side one of them fails (rpcrt4:server in
@@ -89,6 +90,10 @@ twinapi.appcore:titlebar         0    0
 twinapi.appcore:twinapi          0    0
 twinapi.appcore:viewmode         0    0
 twinapi.appcore:visibility       0    0
+uxtheme:glass                    0    0
+uxtheme:ncframe                  0    0   serial
+uxtheme:system                   0    0
+uxtheme:v4                       1    1
 user32:clipboard                 0    0   core serial inter
 user32:input                     0    0   core serial
 user32:msg                       184  184 core serial
