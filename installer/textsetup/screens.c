@@ -857,7 +857,7 @@ static void screen_bios_boot_unusable(void)
     screen_setup_message(lines, sizeof(lines) / sizeof(lines[0]));
 }
 
-/* true: go on all the same */
+/* true: go on all the same. The only protection there is: vintner install does not refuse (their decision, 2026-12-23). */
 static bool screen_other_system_stops(void)
 {
     ui_clear_screen();
