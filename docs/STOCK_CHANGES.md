@@ -12189,6 +12189,9 @@ settings off too, where it was always 0. That value is 0 by default.
   the same value does nothing.
 - A new theme while windows live (`uxtheme/window.c`, `dwmapi_main.c`): each window's frame is refreshed once, also when `win32u` or the program has
   not heard of the theme yet. A program that extended its frame keeps its margins under a theme with frames of its own and gets them back after it.
+  The same after a theme with the opaque Windows 8 frame (`DwmFrameStyle` 2), which sets the glass margins to 0: `get_glass_margins` then takes
+  what the program asked for. `win32u` passes the frame style with each frame it has painted (`NCFRAME_DWM_STYLE`, `include/winuser.h`,
+  `win32u/defwnd.c`), so a running program also takes on a change between two styles that both have composed frames.
 - `dlls/winex11.drv/window.c`: passes those two on to the X11 compositor, and whether the window is maximized or full screen: such a window has no
   shadow, border or round corners, which would be seen on the next monitor.
 - `include/winuser.h`, `win32u/defwnd.c`: a button height of 63 in `__wine_nc_buttons` stands for "down to the end of the caption" (from about 225 %).
