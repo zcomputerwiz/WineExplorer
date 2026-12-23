@@ -2,7 +2,7 @@
 <!-- Copyright 2026 WineExplorer contributors -->
 # Feature complete: a proposal (2026-12-22)
 
-**Draft for the owner. Nothing here is decided.** "Feature complete" is the point after which only fixes, polish and releases follow.
+**Draft for the owner.** Decided so far: Wayland may be a preview (question 2); the rest is open. "Feature complete" is the point after which only fixes, polish and releases follow.
 From then on every release gets the whole test run (`TOOLING.md`, "Which checks when").
 
 The rule used for the list: a person who knows Windows XP uses the system for a week, at home or in a small office, without
@@ -38,7 +38,8 @@ RAID roots.
 ## Questions that decide the size
 
 1. **Fluent and Aero:** must both be whole for the milestone, or is one modern theme enough, with the other marked as a preview?
-2. **Wayland:** may the milestone be reached with X11 as the only supported session and Wayland as a preview?
+2. **Wayland: decided by the owner on 2026-12-22.** The milestone may be reached with X11 as the supported session and Wayland as a preview.
+   Setup and the session list must then say "preview", and faults that only Wayland has don't hold the milestone.
 3. **Store apps:** is "Calculator and Notepad run when installed from a package" enough?
 4. **Real hardware:** the labs are virtual machines, nearly all without a real graphics card. The milestone needs at least one or two real PCs.
 
