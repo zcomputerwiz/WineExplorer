@@ -23,10 +23,11 @@ Times from the call to the first and the last picture that changed, first round 
 | Dialog | 69 to 551 / 51 to 548 ms | 67 to 166 / 82 to 175 ms | 89 to 174 / 37 to 68 ms | one picture, 45 / 28 ms |
 
 - **Ours has no opening or closing animation** of flyouts, menus and tooltips (BXAML-82).
-- **Places and sizes.** The dialog and its parts are the same to the pixel. The flyout is 1 px lower in ours (297, Windows 296).
+- **Places and sizes.** The dialog and its parts are the same to the pixel. Flyouts and menus are 1 px lower in ours (297, Windows 296;
+  BXAML-83).
   A tooltip opened with `IsOpen` went to 0,20 in ours; fixed (BXAML-80), 560,292 on both sides now.
-- **Menu height: open.** Windows 106 px, ours 130 px for three items (32 and 40 px each). Menus are narrower after keyboard or
-  mouse input. The last input before the Windows run was a key; ours had none. Not a comparison yet.
+- **Menu height: the same.** 104x106 for three items on both sides when a key or a click came before (ours: tbr1280, tbr1281;
+  Windows after a key). Ours was 130 px high in the first runs, which had no input at all; Windows was not run that way.
 - **Shadow: open.** Ours draws one around menus (18 px at the sides, 25 below, at most 17 of 255). The VM shows none around any
   popup, but it has no graphics card, which may be why.
 - **Open popups.** `GetOpenPopups` names the one in front first, on both sides. A dialog counts as two on Windows (the second
