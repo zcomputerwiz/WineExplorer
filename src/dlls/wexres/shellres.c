@@ -350,7 +350,7 @@ HWND shellres_go_button(HWND parent, UINT id)
         DeleteObject(bmp);
         SendMessageW(go, i ? TB_SETHOTIMAGELIST : TB_SETIMAGELIST, 0, (LPARAM)list);
     }
-    button.iString = SendMessageW(go, TB_ADDSTRINGW, 0, (LPARAM)L"Go ");
+    button.iString = SendMessageW(go, TB_ADDSTRINGW, 0, (LPARAM)L"Go\0");
     SendMessageW(go, TB_ADDBUTTONSW, 1, (LPARAM)&button);
     SendMessageW(go, TB_AUTOSIZE, 0, 0);
     return go;

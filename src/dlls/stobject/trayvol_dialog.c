@@ -141,6 +141,10 @@ static INT_PTR CALLBACK TrayVolDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
 
 void trayvol_toggle(HWND hwnd_tray_icon, POINT pt_cursor)
 {
+    MONITORINFO mi = { sizeof(mi) };
+    RECT rcWin, rcWork;
+    int x, y, width, height;
+
     if (trayvol_is_visible())
     {
         trayvol_dismiss();
@@ -156,18 +160,15 @@ void trayvol_toggle(HWND hwnd_tray_icon, POINT pt_cursor)
         return;
     }
 
-    RECT rcWin, rcWork;
-    HMONITOR hMon = MonitorFromPoint(pt_cursor, MONITOR_DEFAULTTONEAREST);
-    MONITORINFO mi = { sizeof(mi) };
-    GetMonitorInfoW(hMon, &mi);
+    GetMonitorInfoW(MonitorFromPoint(pt_cursor, MONITOR_DEFAULTTONEAREST), &mi);
     rcWork = mi.rcWork;
 
     GetWindowRect(g_hwnd_trayvol, &rcWin);
-    int width = rcWin.right - rcWin.left;
-    int height = rcWin.bottom - rcWin.top;
+    width = rcWin.right - rcWin.left;
+    height = rcWin.bottom - rcWin.top;
 
-    int x = pt_cursor.x - (width / 2);
-    int y = pt_cursor.y - height - 4;
+    x = pt_cursor.x - (width / 2);
+    y = pt_cursor.y - height - 4;
 
     /* Clamp inside working area */
     if (x + width > rcWork.right) x = rcWork.right - width - 4;

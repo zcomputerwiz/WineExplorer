@@ -149,14 +149,16 @@ static void get_display_user_name(WCHAR *buf, DWORD count)
 
 static HICON load_shell_icon(int index, int size)
 {
+    HICON hLarge = NULL;
+    HICON hSmall = NULL;
+    UINT count;
+
     if (index < 0)
     {
         HICON icon = shellres_icon(-index, size);
         if (icon) return icon;
     }
-    HICON hLarge = NULL;
-    HICON hSmall = NULL;
-    UINT count = ExtractIconExW(L"shell32.dll", index, &hLarge, &hSmall, 1);
+    count = ExtractIconExW(L"shell32.dll", index, &hLarge, &hSmall, 1);
     if (count > 0)
     {
         if (size >= 32 && hLarge)
@@ -323,12 +325,11 @@ static HBITMAP get_padded_icon_bitmap(int id, int size, int left, int right)
 static HBITMAP get_padded_icon_bitmap_app(const WCHAR *app, int id, int size, int left, int right)
 {
     HICON icon = app ? shellres_app_icon(app, size) : NULL;
-
-    if (!icon) icon = load_shell_icon(-id, size);
     HDC screen = GetDC(NULL), dc = CreateCompatibleDC(screen);
     HBITMAP bmp = CreateCompatibleBitmap(screen, left + size + right, size), old = SelectObject(dc, bmp);
     RECT rc = { 0, 0, left + size + right, size };
 
+    if (!icon) icon = load_shell_icon(-id, size);
     FillRect(dc, &rc, GetSysColorBrush(COLOR_MENU));
     if (icon)
     {

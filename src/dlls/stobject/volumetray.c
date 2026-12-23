@@ -118,6 +118,8 @@ static void update_vol_tray_icon_and_tooltip(HWND hwnd)
 static void show_volume_context_menu(HWND hwnd, POINT pt)
 {
     HMENU hMenu = CreatePopupMenu();
+    UINT cmd;
+
     if (!hMenu) return;
 
     AppendMenuW(hMenu, MF_STRING, IDM_VOL_OPEN_MIXER, L"&Open Volume Control");
@@ -126,8 +128,8 @@ static void show_volume_context_menu(HWND hwnd, POINT pt)
     SetMenuDefaultItem(hMenu, IDM_VOL_OPEN_MIXER, FALSE);
 
     SetForegroundWindow(hwnd);
-    UINT cmd = TrackPopupMenu(hMenu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
-                              pt.x, pt.y, 0, hwnd, NULL);
+    cmd = TrackPopupMenu(hMenu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+                         pt.x, pt.y, 0, hwnd, NULL);
     DestroyMenu(hMenu);
 
     switch (cmd)
@@ -237,10 +239,10 @@ static LRESULT CALLBACK VolumeTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LP
 
 BOOL volumetray_init(HWND hwnd_tray)
 {
-    if (g_hwnd_volumetray) return TRUE;
-
     WNDCLASSEXW wc = {0};
     HINSTANCE hInst = stobject_module();
+
+    if (g_hwnd_volumetray) return TRUE;
 
     wc.cbSize = sizeof(WNDCLASSEXW);
     wc.lpfnWndProc = VolumeTrayWndProc;

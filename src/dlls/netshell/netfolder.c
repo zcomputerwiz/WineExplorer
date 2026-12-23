@@ -56,6 +56,9 @@ BOOL WINAPI NcIsValidConnectionName(LPCWSTR pszName);
 
 /* The name is where a file's name is in an item of type 0x34 (a value with a Unicode name), so that the shell's own
  * functions, which know nothing of us, find it for the text and the order of an item. */
+#ifndef SHCIDS_COLUMNMASK
+#define SHCIDS_COLUMNMASK 0x0000ffff   /* not in Wine's shobjidl.h */
+#endif
 #define ITEM_TYPE  0x34
 #define ITEM_MAGIC 0x6e6f434e   /* NCon */
 
@@ -430,7 +433,7 @@ static HRESULT WINAPI icon_GetIconLocation(IExtractIconW *iface, UINT flags, WCH
     return S_OK;
 }
 
-static HRESULT WINAPI icon_Extract(IExtractIconW *iface, const WCHAR *file, UINT index, HICON *large, HICON *small, UINT size)
+static HRESULT WINAPI icon_Extract(IExtractIconW *iface, const WCHAR *file, UINT index, HICON *big_icon, HICON *small_icon, UINT size)
 {
     return S_FALSE;   /* the caller loads it from the file */
 }
