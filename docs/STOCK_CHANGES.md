@@ -12168,8 +12168,8 @@ without the host, as before.
 
 - `dlls/win32u/font.c` (`font_SelectFont`), `sysparams.c` (`get_font_smoothing`), `defwnd.c`, `freetype.c`: the quality of the
   LOGFONT and `SPI_SETFONTSMOOTHING`, `SPI_SETFONTSMOOTHINGTYPE`, `SPI_SETFONTSMOOTHINGORIENTATION` count, in running programs too
-  (read again after `WM_SETTINGCHANGE`), before fontconfig's answer. fontconfig gives the order of the subpixels where the user has
-  not chosen one.
+  (read again after `WM_SETTINGCHANGE`), instead of fontconfig's answer, which now only gives the order of the subpixels.
+- `dlls/winex11.drv/xrender.c`: `Xft.antialias` and `Xft.rgba` of the X resources no longer come before the setting.
 - `dlls/gdi32/tests/font.c`: `test_font_smoothing`.
 
 ### A primary display without a mode (2026-12-23, B321)
