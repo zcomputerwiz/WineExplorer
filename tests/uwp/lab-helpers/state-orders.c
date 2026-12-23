@@ -39,18 +39,20 @@ static void run( DWORD ms )
 }
 
 /* M maximize, R restore, F full screen, O full screen off; a digit waits that many tenths of a second, others none */
-static void order( const char *steps, int width )
+static void order( const char *steps )
 {
     MONITORINFO mi = { sizeof(mi) };
     DWORD style = 0;
     BOOL zoomed = FALSE, full = FALSE, ok;
-    RECT old = { 0 }, rc;
+    RECT old = { 0 }, start, rc;
     const char *s;
     HWND hwnd;
 
     hwnd = CreateWindowW( L"state_orders", L"state orders", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 200, 150, 500, 400, 0, 0, 0, 0 );
     SetForegroundWindow( hwnd );
     run( 800 );
+    /* on a scaled output the new window gets another size than the one asked for, before any order */
+    GetWindowRect( hwnd, &start );
     for (s = steps; *s; s++) switch (*s)
     {
     case 'M': ShowWindow( hwnd, SW_MAXIMIZE ); zoomed = TRUE; break;
@@ -75,10 +77,11 @@ static void order( const char *steps, int width )
     GetWindowRect( hwnd, &rc );
     GetMonitorInfoW( MonitorFromWindow( hwnd, MONITOR_DEFAULTTOPRIMARY ), &mi );
     ok = !!IsZoomed( hwnd ) == zoomed && (full ? EqualRect( &rc, &mi.rcMonitor ) :
-         zoomed ? rc.right - rc.left >= mi.rcWork.right - mi.rcWork.left : rc.right - rc.left == 500 && rc.bottom - rc.top == 400);
+         zoomed ? rc.right - rc.left >= mi.rcWork.right - mi.rcWork.left : rc.right - rc.left == start.right - start.left && rc.bottom - rc.top == start.bottom - start.top);
     if (!ok) failures++;
-    printf( "%s %s %-9s ends %s%s, %ld,%ld-%ld,%ld\n", ok ? "PASS" : "FAIL", silent ? "never draws" : "draws      ", steps,
-            IsZoomed( hwnd ) ? "maximized" : "normal", full ? " (full screen wanted)" : "", rc.left, rc.top, rc.right, rc.bottom );
+    printf( "%s %s %-9s ends %s%s, %ld,%ld-%ld,%ld, started %ldx%ld\n", ok ? "PASS" : "FAIL", silent ? "never draws" : "draws      ", steps,
+            IsZoomed( hwnd ) ? "maximized" : "normal", full ? " (full screen wanted)" : "", rc.left, rc.top, rc.right, rc.bottom,
+            start.right - start.left, start.bottom - start.top );
     fflush( stdout );
     DestroyWindow( hwnd );
     run( 200 );
@@ -96,7 +99,7 @@ int main(void)
     wc.hbrBackground = GetStockObject( GRAY_BRUSH );
     RegisterClassW( &wc );
     for (silent = 0; silent < 2; silent++)
-        for (i = 0; i < sizeof(orders) / sizeof(*orders); i++) order( orders[i], 0 );
+        for (i = 0; i < sizeof(orders) / sizeof(*orders); i++) order( orders[i] );
     printf( "%d failures\n", failures );
     return failures;
 }
