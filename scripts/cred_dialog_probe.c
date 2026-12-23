@@ -99,14 +99,16 @@ int main( int argc, char **argv )
             return 1;
         }
 
+        DWORD exit_code = STILL_ACTIVE;
+
         rec = (const struct wex_s1_answer_record *)buf;
         if (rec->kind != WEX_S1_ANSWER_KIND ||
             rec->version != WEX_S1_ANSWER_VERSION ||
             rec->length != WEX_S1_ANSWER_LENGTH ||
-            rec->answer_kind != WEX_ANSWER_KIND_CONFIRM ||
+            rec->answer_kind != WEX_ANSWER_KIND_CANCEL ||
             rec->request_id != 0x12345678abcdef01ULL)
         {
-            fprintf( stderr, "FAIL: record mismatch (kind=%u, ans_kind=%u, req_id=%llx)\n",
+            fprintf( stderr, "FAIL: confirm was not refused with CANCEL (kind=%u, ans_kind=%u, req_id=%llx)\n",
                      rec->kind, rec->answer_kind, (unsigned long long)rec->request_id );
             TerminateProcess( pi.hProcess, 1 );
             CloseHandle( pi.hProcess );
@@ -116,10 +118,16 @@ int main( int argc, char **argv )
         }
 
         WaitForSingleObject( pi.hProcess, 5000 );
+        GetExitCodeProcess( pi.hProcess, &exit_code );
         CloseHandle( pi.hProcess );
         CloseHandle( pi.hThread );
         CloseHandle( hpipe );
-        printf( "PROBE_PASS_CONFIRM\n" );
+        if (exit_code == ERROR_SUCCESS)
+        {
+            fprintf( stderr, "FAIL: confirm exited with ERROR_SUCCESS without verifier\n" );
+            return 1;
+        }
+        printf( "PROBE_PASS_CONFIRM_REFUSED\n" );
         return 0;
     }
     else if (!strcmp( mode, "cancel" ))

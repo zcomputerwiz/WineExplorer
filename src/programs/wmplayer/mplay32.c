@@ -556,6 +556,7 @@ CloseMciDevice(VOID)
         mciError = mciSendCommand(wDeviceId, MCI_CLOSE, MCI_WAIT, (DWORD_PTR)&mciGeneric);
         if (mciError != 0) return mciError;
         wDeviceId = 0;
+        dwSkipTrack = 0;
     }
 
     UpdateTimeDisplay(hTimeDisplay);
@@ -711,6 +712,7 @@ SeekPlayback(HWND hwnd, DWORD dwNewPos)
 
     if (wDeviceId == 0) return;
 
+    dwSkipTrack = 0;
     mciSeek.dwTo = (DWORD_PTR)dwNewPos;
     mciError = mciSendCommand(wDeviceId, MCI_SEEK, MCI_WAIT | MCI_TO, (DWORD_PTR)&mciSeek);
     if (mciError != 0)

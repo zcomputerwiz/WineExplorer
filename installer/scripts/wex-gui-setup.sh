@@ -41,12 +41,14 @@ wex_setup_publish workgroup
 # Template prefix for new users (AccountsService copies /etc/skel into each new home): their first logon then
 # does not build a prefix.  The runner's own profile folder is dropped; Wine creates each user's on first use.
 OWNER_REG=""
-OWNER_TMP=$(mktemp /tmp/wex-owner.XXXXXX.reg)
-if wex_setup_owner_reg /etc/wineexplorer/owner "$OWNER_TMP" 2>/dev/null; then
-    OWNER_REG=$OWNER_TMP
-    chmod 644 "$OWNER_REG"
-else
-    rm -f -- "$OWNER_TMP"
+if [ -f /etc/wineexplorer/owner ]; then
+    OWNER_TMP=$(mktemp /tmp/wex-owner.XXXXXX.reg)
+    if wex_setup_owner_reg /etc/wineexplorer/owner "$OWNER_TMP" 2>/dev/null; then
+        OWNER_REG=$OWNER_TMP
+        chmod 644 "$OWNER_REG"
+    else
+        rm -f -- "$OWNER_TMP"
+    fi
 fi
 OWNER_REG="$OWNER_REG" su -s /bin/bash wexsetup -c '
     export WINEPREFIX=/etc/skel/.wine WINELINKFAKEDLLS=1 WINEDLLOVERRIDES="winemenubuilder.exe=d" WINEDEBUG=-all

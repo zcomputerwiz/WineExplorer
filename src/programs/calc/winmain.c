@@ -743,6 +743,9 @@ static void update_menu(HWND hWnd)
         }
     }
     CheckMenuItem(hMenu, IDM_VIEW_GROUP, MF_BYCOMMAND|(calc.usesep ? MF_CHECKED : MF_UNCHECKED));
+#ifdef DISABLE_HTMLHELP_SUPPORT
+    EnableMenuItem(GetMenu(hWnd), IDM_HELP_HELP, MF_BYCOMMAND | MF_GRAYED);
+#endif
 }
 
 typedef struct {

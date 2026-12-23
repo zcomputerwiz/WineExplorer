@@ -40,8 +40,8 @@
 #include "resource.h"
 
 typedef struct {
-    char owner[256];
-    char org[256];
+    char owner[512];
+    char org[512];
     char comp_name[64];
     char admin_pass[128];
     char timezone[128];
@@ -49,6 +49,7 @@ typedef struct {
     char locale[64];
     char layout[64];
     bool typical_net;
+    bool datetime_modified;
     bool unattended;
     bool completed;
     char unattend_path[MAX_PATH];
@@ -163,19 +164,28 @@ static void CheckUnattended(void)
     MultiByteToWideChar(CP_UTF8, 0, g_ctx.unattend_path, -1, wpath, MAX_PATH);
 
     /* [UserData] */
-    if (GetPrivateProfileStringW(L"UserData", L"FullName", L"", buf, 256, wpath)) {
-        WideCharToMultiByte(CP_UTF8, 0, buf, -1, g_ctx.owner, sizeof(g_ctx.owner), NULL, NULL);
+    if (GetPrivateProfileStringW(L"UserData", L"FullName", L"", buf, ARRAY_SIZE(buf), wpath)) {
+        if (!WideCharToMultiByte(CP_UTF8, 0, buf, -1, g_ctx.owner, sizeof(g_ctx.owner), NULL, NULL))
+            g_ctx.owner[0] = '\0';
+        g_ctx.owner[sizeof(g_ctx.owner) - 1] = '\0';
     }
-    if (GetPrivateProfileStringW(L"UserData", L"OrgName", L"", buf, 256, wpath)) {
-        WideCharToMultiByte(CP_UTF8, 0, buf, -1, g_ctx.org, sizeof(g_ctx.org), NULL, NULL);
+    if (GetPrivateProfileStringW(L"UserData", L"OrgName", L"", buf, ARRAY_SIZE(buf), wpath)) {
+        if (!WideCharToMultiByte(CP_UTF8, 0, buf, -1, g_ctx.org, sizeof(g_ctx.org), NULL, NULL))
+            g_ctx.org[0] = '\0';
+        g_ctx.org[sizeof(g_ctx.org) - 1] = '\0';
     }
-    if (GetPrivateProfileStringW(L"UserData", L"ComputerName", L"", buf, 256, wpath)) {
-        WideCharToMultiByte(CP_UTF8, 0, buf, -1, g_ctx.comp_name, sizeof(g_ctx.comp_name), NULL, NULL);
+    if (GetPrivateProfileStringW(L"UserData", L"ComputerName", L"", buf, ARRAY_SIZE(buf), wpath)) {
+        if (!WideCharToMultiByte(CP_UTF8, 0, buf, -1, g_ctx.comp_name, sizeof(g_ctx.comp_name), NULL, NULL))
+            g_ctx.comp_name[0] = '\0';
+        g_ctx.comp_name[sizeof(g_ctx.comp_name) - 1] = '\0';
     }
 
     /* [GuiUnattended] */
-    if (GetPrivateProfileStringW(L"GuiUnattended", L"AdminPassword", L"", buf, 256, wpath)) {
-        WideCharToMultiByte(CP_UTF8, 0, buf, -1, g_ctx.admin_pass, sizeof(g_ctx.admin_pass), NULL, NULL);
+    if (GetPrivateProfileStringW(L"GuiUnattended", L"AdminPassword", L"", buf, ARRAY_SIZE(buf), wpath)) {
+        if (!WideCharToMultiByte(CP_UTF8, 0, buf, -1, g_ctx.admin_pass, sizeof(g_ctx.admin_pass), NULL, NULL))
+            g_ctx.admin_pass[0] = '\0';
+        g_ctx.admin_pass[sizeof(g_ctx.admin_pass) - 1] = '\0';
+        SecureZeroMemory(buf, sizeof(buf));
     }
     if (GetPrivateProfileStringW(L"GuiUnattended", L"TimeZone", L"", buf, 256, wpath)) {
         char raw[128];
@@ -221,7 +231,7 @@ static void SaveSettings(void)
     fo = fopen("Z:\\etc\\wineexplorer\\setup\\owner", "w");
     if (!fo) fo = fopen("/etc/wineexplorer/setup/owner", "w");
     if (fo) {
-        char owner_line[256], org_line[256];
+        char owner_line[512], org_line[512];
         size_t j;
         snprintf(owner_line, sizeof(owner_line), "%s", g_ctx.owner[0] ? g_ctx.owner : "Wine User");
         snprintf(org_line, sizeof(org_line), "%s", g_ctx.org[0] ? g_ctx.org : "Home");
@@ -245,6 +255,7 @@ static void SaveSettings(void)
     /* 4. Root / Admin Password via WexRootPasswordSet (AccountsService User0) */
     if (g_ctx.admin_pass[0]) {
         err = WexRootPasswordSet(g_ctx.admin_pass);
+        SecureZeroMemory(g_ctx.admin_pass, sizeof(g_ctx.admin_pass));
         snprintf(logmsg, sizeof(logmsg), "WexRootPasswordSet result: %lu", err);
         LogSetup(logmsg);
     }
@@ -415,6 +426,8 @@ static INT_PTR CALLBACK UserInfoPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
             worg[0] = 0;
             MultiByteToWideChar(CP_UTF8, 0, g_ctx.owner, -1, wowner, ARRAY_SIZE(wowner));
             MultiByteToWideChar(CP_UTF8, 0, g_ctx.org, -1, worg, ARRAY_SIZE(worg));
+            wowner[ARRAY_SIZE(wowner) - 1] = 0;
+            worg[ARRAY_SIZE(worg) - 1] = 0;
             SetDlgItemTextW(hwnd, IDC_OWNER_NAME, wowner);
             SetDlgItemTextW(hwnd, IDC_ORG_NAME, worg);
             return TRUE;
@@ -439,8 +452,12 @@ static INT_PTR CALLBACK UserInfoPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                 /* Read Unicode and store UTF-8 so Cyrillic and other non-ASCII names survive intact. */
                 GetDlgItemTextW(hwnd, IDC_OWNER_NAME, wowner, ARRAY_SIZE(wowner));
                 GetDlgItemTextW(hwnd, IDC_ORG_NAME, worg, ARRAY_SIZE(worg));
-                WideCharToMultiByte(CP_UTF8, 0, wowner, -1, g_ctx.owner, sizeof(g_ctx.owner), NULL, NULL);
-                WideCharToMultiByte(CP_UTF8, 0, worg, -1, g_ctx.org, sizeof(g_ctx.org), NULL, NULL);
+                if (!WideCharToMultiByte(CP_UTF8, 0, wowner, -1, g_ctx.owner, sizeof(g_ctx.owner), NULL, NULL))
+                    g_ctx.owner[0] = '\0';
+                if (!WideCharToMultiByte(CP_UTF8, 0, worg, -1, g_ctx.org, sizeof(g_ctx.org), NULL, NULL))
+                    g_ctx.org[0] = '\0';
+                g_ctx.owner[sizeof(g_ctx.owner) - 1] = '\0';
+                g_ctx.org[sizeof(g_ctx.org) - 1] = '\0';
                 if (!g_ctx.owner[0]) {
                     MessageBoxA(hwnd, "You must enter your name before continuing.", "Setup", MB_OK | MB_ICONEXCLAMATION);
                     SetWindowLongPtrA(hwnd, DWLP_MSGRESULT, -1);
@@ -473,6 +490,8 @@ static INT_PTR CALLBACK ComputerPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                 GetDlgItemTextA(hwnd, IDC_ADMIN_PASS2, pass2, sizeof(pass2));
 
                 if (!ValidateComputerName(comp)) {
+                    SecureZeroMemory(pass1, sizeof(pass1));
+                    SecureZeroMemory(pass2, sizeof(pass2));
                     MessageBoxA(hwnd,
                                 "The computer name entered is invalid. Standard names may contain letters, numbers, and hyphens (up to 15 characters), but no spaces or quotes.",
                                 "Setup", MB_OK | MB_ICONEXCLAMATION);
@@ -481,6 +500,8 @@ static INT_PTR CALLBACK ComputerPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                 }
 
                 if (strcmp(pass1, pass2) != 0) {
+                    SecureZeroMemory(pass1, sizeof(pass1));
+                    SecureZeroMemory(pass2, sizeof(pass2));
                     MessageBoxA(hwnd, "The passwords you entered do not match. Please re-enter your password.", "Setup", MB_OK | MB_ICONEXCLAMATION);
                     SetWindowLongPtrA(hwnd, DWLP_MSGRESULT, -1);
                     return TRUE;
@@ -488,6 +509,8 @@ static INT_PTR CALLBACK ComputerPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
 
                 snprintf(g_ctx.comp_name, sizeof(g_ctx.comp_name), "%s", comp);
                 snprintf(g_ctx.admin_pass, sizeof(g_ctx.admin_pass), "%s", pass1);
+                SecureZeroMemory(pass1, sizeof(pass1));
+                SecureZeroMemory(pass2, sizeof(pass2));
             }
             break;
         }
@@ -510,6 +533,7 @@ static INT_PTR CALLBACK DateTimePageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
             GetLocalTime(&st);
             if (hDate) SendMessageW(hDate, DTM_SETSYSTEMTIME, GDT_VALID, (LPARAM)&st);
             if (hTime) SendMessageW(hTime, DTM_SETSYSTEMTIME, GDT_VALID, (LPARAM)&st);
+            g_ctx.datetime_modified = false;
 
             SendMessageW(hCombo, CB_RESETCONTENT, 0, 0);
             for (i = 0; i < ARRAY_SIZE(g_xp_timezones); ++i) {
@@ -569,7 +593,11 @@ static INT_PTR CALLBACK DateTimePageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
             break;
         case WM_NOTIFY: {
             LPNMHDR pnmh = (LPNMHDR)lParam;
-            if (pnmh->code == PSN_SETACTIVE) {
+            if (pnmh->code == DTN_DATETIMECHANGE &&
+                (pnmh->idFrom == IDC_DATEPICKER || pnmh->idFrom == IDC_TIMEPICKER)) {
+                g_ctx.datetime_modified = true;
+                return TRUE;
+            } else if (pnmh->code == PSN_SETACTIVE) {
                 SendMessageA(GetParent(hwnd), PSM_SETWIZBUTTONS, 0, (LPARAM)(PSWIZB_BACK | PSWIZB_NEXT));
                 return TRUE;
             } else if (pnmh->code == PSN_WIZNEXT) {
@@ -583,7 +611,7 @@ static INT_PTR CALLBACK DateTimePageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                         }
                     }
                 }
-                {
+                if (g_ctx.datetime_modified) {
                     HWND hDate = GetDlgItem(hwnd, IDC_DATEPICKER);
                     HWND hTime = GetDlgItem(hwnd, IDC_TIMEPICKER);
                     SYSTEMTIME stDate, stTime, stCombined, stNow;
@@ -703,8 +731,8 @@ static int CALLBACK PropSheetCallback(HWND hwndDlg, UINT uMsg, LPARAM lParam)
 
 static void ShowSetupWizard(HWND hParent)
 {
-    PROPSHEETPAGEA psp[6];
-    PROPSHEETHEADERA psh;
+    PROPSHEETPAGEW psp[6];
+    PROPSHEETHEADERW psh;
     int page_count = 0;
 
     if (g_ctx.unattended) {
@@ -716,14 +744,14 @@ static void ShowSetupWizard(HWND hParent)
     memset(psp, 0, sizeof(psp));
 
     #define ADD_PAGE(id, proc, title_id, subtitle_id) do { \
-        psp[page_count].dwSize = sizeof(PROPSHEETPAGEA); \
+        psp[page_count].dwSize = sizeof(PROPSHEETPAGEW); \
         psp[page_count].dwFlags = PSP_USETITLE | PSP_USEHEADERTITLE | PSP_USEHEADERSUBTITLE; \
         psp[page_count].hInstance = g_hInstance; \
-        psp[page_count].pszTemplate = MAKEINTRESOURCEA(id); \
+        psp[page_count].pszTemplate = MAKEINTRESOURCEW(id); \
         psp[page_count].pfnDlgProc = proc; \
-        psp[page_count].pszTitle = "Setup"; \
-        psp[page_count].pszHeaderTitle = MAKEINTRESOURCEA(title_id); \
-        psp[page_count].pszHeaderSubTitle = MAKEINTRESOURCEA(subtitle_id); \
+        psp[page_count].pszTitle = L"Setup"; \
+        psp[page_count].pszHeaderTitle = MAKEINTRESOURCEW(title_id); \
+        psp[page_count].pszHeaderSubTitle = MAKEINTRESOURCEW(subtitle_id); \
         page_count++; \
     } while(0)
 
@@ -735,17 +763,17 @@ static void ShowSetupWizard(HWND hParent)
     ADD_PAGE(IDD_PAGE_WORKGRP,  WorkgrpPageProc,  IDS_TITLE_WORKGRP,  IDS_SUBTITLE_WORKGRP);
 
     memset(&psh, 0, sizeof(psh));
-    psh.dwSize = sizeof(PROPSHEETHEADERA);
+    psh.dwSize = sizeof(PROPSHEETHEADERW);
     psh.dwFlags = PSH_PROPSHEETPAGE | PSH_WIZARD97 | PSH_HEADER | PSH_USECALLBACK;
     psh.pfnCallback = PropSheetCallback;
     psh.hwndParent = hParent;
     psh.hInstance = g_hInstance;
-    psh.pszCaption = "Debian GNU/Linux with WineExplorer Setup";
+    psh.pszCaption = L"Debian GNU/Linux with WineExplorer Setup";
     psh.nPages = page_count;
     psh.nStartPage = 0;
     psh.ppsp = psp;
 
-    PropertySheetA(&psh);
+    PropertySheetW(&psh);
 }
 
 static void RunAutomaticSetupSteps(HWND hwnd)
@@ -866,6 +894,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
     /* Continue automatic stages */
     RunAutomaticSetupSteps(g_hBillboard);
+    SecureZeroMemory(g_ctx.admin_pass, sizeof(g_ctx.admin_pass));
 
     DestroyWindow(g_hBillboard);
 

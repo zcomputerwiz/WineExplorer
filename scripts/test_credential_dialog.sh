@@ -268,8 +268,8 @@ if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 && command -v x86_64-w64-mi
                 cat "$FIXTURE/probe_confirm.out"
                 fail "Confirm probe failed"
             }
-        grep -q "PROBE_PASS_CONFIRM" "$FIXTURE/probe_confirm.out" || fail "Confirm probe did not pass"
-        echo "PASS headless dialog Confirm action transmits valid S1 Confirm record"
+        grep -q "PROBE_PASS_CONFIRM_REFUSED" "$FIXTURE/probe_confirm.out" || fail "Confirm refusal probe did not pass"
+        echo "PASS headless dialog without credential verifier refuses Confirm and transmits S1 Cancel record"
         rm -f "$HOOK_DIR"/cred.p_confirm.*
 
         # 3. Cancel probe test
@@ -362,8 +362,8 @@ if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 && command -v x86_64-w64-mi
                 cat "$FIXTURE/probe_confirm.out"
                 fail "Confirm probe failed"
             }
-        grep -q "PROBE_PASS_CONFIRM" "$FIXTURE/probe_confirm.out" || fail "Confirm probe did not pass"
-        echo "PASS headless dialog Confirm action transmits valid S1 Confirm record"
+        grep -q "PROBE_PASS_CONFIRM_REFUSED" "$FIXTURE/probe_confirm.out" || fail "Confirm refusal probe did not pass"
+        echo "PASS headless dialog without credential verifier refuses Confirm and transmits S1 Cancel record"
         rm -f "$HOOK_DIR"/cred.p_confirm.*
 
         # 3. Cancel probe test
