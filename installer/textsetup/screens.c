@@ -287,8 +287,8 @@ static int scan_partitions(DiskDevice *disk, int disk_idx, PartitionEntry *entri
             format_partition_device(pe->device, sizeof(pe->device), disk->device, pe->partno);
 
             /* Probe filesystem: only a partition that is on disk has one; a new one shows New (Raw) */
-            blkid_probe pr = partition_on_disk(pe->device, pe->start_sector, pe->num_sectors, disk->sector_size)
-                                 ? blkid_new_probe_from_filename(pe->device) : NULL;
+            pe->on_disk = partition_on_disk(pe->device, pe->start_sector, pe->num_sectors, disk->sector_size);
+            blkid_probe pr = pe->on_disk ? blkid_new_probe_from_filename(pe->device) : NULL;
             if (pr) {
                 blkid_do_probe(pr);
                 const char *val = NULL;
@@ -717,7 +717,7 @@ static bool setup_unfinished_on(const char *dev)
 static bool disk_starts_through_vintner(const PartitionEntry *entries, int n)
 {
     for (int i = 0; i < n; ++i) {
-        if (entries[i].is_free_space || entries[i].sys_kind != SYS_BOOT_STORAGE) continue;
+        if (!entries[i].on_disk || entries[i].sys_kind != SYS_BOOT_STORAGE) continue;
         if (file_on_partition(entries[i].device, "vfat", "/vintner/state/manifest-a") ||
             file_on_partition(entries[i].device, "vfat", "/vintner/state/manifest-b"))
             return true;
@@ -819,14 +819,73 @@ static bool partition_holds_data(const char *dev)
     return data;
 }
 
-static bool other_system_starts_from(const PartitionEntry *entries, int n)
+/* An EFI system partition with a folder of a system other than ours: \EFI\BOOT is the fallback of whoever came first. */
+static bool esp_has_other_system(const char *dev)
 {
-    if (disk_starts_through_vintner(entries, n)) return false;
-    for (int i = 0; i < n; ++i) {
-        if (!entries[i].is_free_space && entries[i].sys_kind == SYS_BIOS_BOOT && partition_holds_data(entries[i].device))
-            return true;
+    char dir[] = "/run/wexsetup-XXXXXX", path[64];
+    bool other = false;
+
+    if (!mkdtemp(dir)) return false;
+    if (mount(dev, dir, "vfat", MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL) == 0) {
+        snprintf(path, sizeof(path), "%s/EFI", dir);
+        DIR *efi = opendir(path);
+        struct dirent *de;
+        while (efi && (de = readdir(efi)))
+            if (de->d_name[0] != '.' && strcasecmp(de->d_name, "BOOT") && strcasecmp(de->d_name, "vintner")) other = true;
+        if (efi) closedir(efi);
+        umount(dir);
     }
-    return false;
+    rmdir(dir);
+    return other;
+}
+
+/* What a disk held before Setup changed anything, in memory or on it: partitions that were created or deleted in the list
+ * since then say nothing about the systems that start from the disk. created: the system partitions Setup made since (bits
+ * of SystemPartKind); they are formatted whatever an old partition at the same place left there. */
+typedef struct {
+    bool bios_boot_used;   /* a loader in the BIOS boot partition */
+    bool vintner;          /* the disk starts through Vintner Boot */
+    bool esp_other;        /* another system is set up for UEFI */
+    unsigned created;
+} DiskFacts;
+
+static DiskFacts read_disk_facts(const PartitionEntry *entries, int n)
+{
+    DiskFacts facts = { .vintner = disk_starts_through_vintner(entries, n) };
+    for (int i = 0; i < n; ++i) {
+        if (!entries[i].on_disk) continue;
+        if (entries[i].sys_kind == SYS_BIOS_BOOT && partition_holds_data(entries[i].device)) facts.bios_boot_used = true;
+        if (entries[i].sys_kind == SYS_ESP && esp_has_other_system(entries[i].device)) facts.esp_other = true;
+    }
+    return facts;
+}
+
+static unsigned missing_system_kinds(const PartitionEntry *entries, int n)
+{
+    unsigned kinds = 0;
+    for (size_t k = 0; k < NUM_SYSTEM_PARTS; ++k)
+        if (!disk_has_system_part(entries, n, system_parts[k].kind)) kinds |= 1u << system_parts[k].kind;
+    return kinds;
+}
+
+typedef enum { OTHER_NONE, OTHER_MAYBE, OTHER_YES } OtherSystem;
+
+/* Whether another system starts from this disk that is still there afterwards; target is the partition WineExplorer goes to
+ * (-1: free space). On a disk of ours another Linux may have taken the start back since (its GRUB installs itself again with
+ * its updates): any other partition with a Linux file system counts as a possible one. */
+static OtherSystem other_system_on_disk(const DiskFacts *facts, const PartitionEntry *entries, int n, int target)
+{
+    static const char *const linux_types[] = { "ext2", "ext3", "ext4", "btrfs", "xfs", "LVM2_member", "crypto_LUKS" };
+    bool other = false, other_linux = false;
+
+    for (int i = 0; i < n; ++i) {
+        if (i == target || !entries[i].on_disk || entries[i].sys_kind != SYS_NONE) continue;
+        other = true;
+        for (size_t k = 0; k < sizeof(linux_types) / sizeof(linux_types[0]); ++k)
+            if (!strcmp(entries[i].fstype, linux_types[k])) other_linux = true;
+    }
+    if (facts->vintner) return other_linux ? OTHER_MAYBE : OTHER_NONE;
+    return facts->bios_boot_used && other ? OTHER_YES : OTHER_NONE;
 }
 
 /* Vintner Boot needs one BIOS boot partition of at least 1 MB (its rule L6); shown before the disk is changed. */
@@ -858,7 +917,7 @@ static void screen_bios_boot_unusable(void)
 }
 
 /* true: go on all the same. The only protection there is: vintner install does not refuse (their decision, 2026-12-23). */
-static bool screen_other_system_stops(void)
+static bool screen_other_system_stops(OtherSystem other)
 {
     ui_clear_screen();
     ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
@@ -866,12 +925,45 @@ static bool screen_other_system_stops(void)
     int margin_x = (COLS > 80) ? (COLS - 80) / 4 + 6 : 6;
 
     attron(COLOR_PAIR(PAIR_NORMAL));
-    mvprintw(base_y, margin_x, "Another operating system starts from this disk. This computer can start only");
-    mvprintw(base_y + 1, margin_x, "one system from a disk, so if you continue, THE OTHER SYSTEM WILL NO LONGER");
-    mvprintw(base_y + 2, margin_x, "START. Its files are not deleted.");
+    if (other == OTHER_YES) {
+        mvprintw(base_y, margin_x, "Another operating system starts from this disk. This computer can start only");
+        mvprintw(base_y + 1, margin_x, "one system from a disk, so if you continue, THE OTHER SYSTEM WILL NO LONGER");
+        mvprintw(base_y + 2, margin_x, "START. Its files are not deleted.");
+    } else {
+        mvprintw(base_y, margin_x, "Another operating system may start from this disk. This computer can start");
+        mvprintw(base_y + 1, margin_x, "only one system from a disk, so if you continue, such a system will no longer");
+        mvprintw(base_y + 2, margin_x, "start. Its files are not deleted.");
+    }
     mvprintw(base_y + 4, margin_x, "To keep both, install WineExplorer on another hard disk.");
     mvprintw(base_y + 6, margin_x + 2, "- To return to the previous screen without changing the disk, press ESC.");
     mvprintw(base_y + 7, margin_x + 2, "- To continue, press C.");
+    attroff(COLOR_PAIR(PAIR_NORMAL));
+    ui_draw_status("C=Continue  ESC=Cancel");
+
+    while (1) {
+        int ch = ui_getch();
+        if (ch == 'c' || ch == 'C') return true;
+        if (ch == 27) return false;
+    }
+}
+
+/* Setup was started through the BIOS, and the disk has a system set up for UEFI: ours then starts in BIOS mode only, the
+ * other one in UEFI mode, and one has to know the firmware's switch to change between them. true: go on */
+static bool screen_bios_mode_only(void)
+{
+    ui_clear_screen();
+    ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
+    int base_y = (LINES > 25) ? (LINES - 25) / 3 + 3 : 5;
+    int margin_x = (COLS > 80) ? (COLS - 80) / 4 + 6 : 6;
+
+    attron(COLOR_PAIR(PAIR_NORMAL));
+    mvprintw(base_y, margin_x, "The operating system on this disk starts in UEFI mode, but Setup was started");
+    mvprintw(base_y + 1, margin_x, "in BIOS mode. WineExplorer would then start in BIOS mode only.");
+    mvprintw(base_y + 3, margin_x, "It is better to start again from the CD or USB stick in UEFI mode. The");
+    mvprintw(base_y + 4, margin_x, "firmware's boot menu usually lists the stick twice; choose the entry with");
+    mvprintw(base_y + 5, margin_x, "\"UEFI\" in its name.");
+    mvprintw(base_y + 7, margin_x + 2, "- To return to the previous screen without changing the disk, press ESC.");
+    mvprintw(base_y + 8, margin_x + 2, "- To continue in BIOS mode, press C.");
     attroff(COLOR_PAIR(PAIR_NORMAL));
     ui_draw_status("C=Continue  ESC=Cancel");
 
@@ -1019,8 +1111,10 @@ SetupStage screen_partition(SetupState *state)
 
     PartitionEntry entries[MAX_DISKS][MAX_PARTS];
     int num_entries[MAX_DISKS];
+    DiskFacts facts[MAX_DISKS];
     for (int d = 0; d < num_disks; ++d) {
         num_entries[d] = scan_partitions(&disks[d], d, entries[d], MAX_PARTS);
+        facts[d] = read_disk_facts(entries[d], num_entries[d]);
     }
 
     /* Unattended execution */
@@ -1282,6 +1376,7 @@ SetupStage screen_partition(SetupState *state)
                         uint64_t end = pe->start_sector + pe->num_sectors;
                         size_t new_pno = 0;
                         bool created = false;
+                        facts[d].created |= missing_system_kinds(entries[d], num_entries[d]);
                         if (create_missing_system_partitions(&disks[d], entries[d], num_entries[d], &start, end) == 0) {
                             start = align_mb(&disks[d], start);
                             uint64_t num_sec = mb_to_sectors(&disks[d], new_mb);
@@ -1347,13 +1442,14 @@ SetupStage screen_partition(SetupState *state)
                 }
 
                 /* On a UEFI computer the other system's partition is left alone and only UEFI is set up (below). */
-                bool other_system = other_system_starts_from(entries[d], num_entries[d]);
+                OtherSystem other_system = other_system_on_disk(&facts[d], entries[d], num_entries[d], pe->is_free_space ? -1 : e);
                 if (!state->is_uefi) {
                     if (!bios_boot_usable(entries[d], num_entries[d])) {
                         screen_bios_boot_unusable();
                         continue;
                     }
-                    if (other_system && !screen_other_system_stops()) continue;
+                    if (facts[d].esp_other && !screen_bios_mode_only()) continue;
+                    if (other_system != OTHER_NONE && !screen_other_system_stops(other_system)) continue;
                 }
 
                 /* Missing system partitions go at the start of the chosen free space, or, when an existing
@@ -1378,9 +1474,7 @@ SetupStage screen_partition(SetupState *state)
                     snprintf(state->target_fstype, sizeof(state->target_fstype), "%s", pe->fstype);
                 }
 
-                bool made_bios_boot = !disk_has_system_part(entries[d], num_entries[d], SYS_BIOS_BOOT);
-                bool made_esp = !disk_has_system_part(entries[d], num_entries[d], SYS_ESP);
-                bool made_boot_storage = !disk_has_system_part(entries[d], num_entries[d], SYS_BOOT_STORAGE);
+                facts[d].created |= missing_system_kinds(entries[d], num_entries[d]);
                 bool ok = (sys_mb == 0 ||
                            create_missing_system_partitions(disk, entries[d], num_entries[d], &start, end) == 0);
                 if (ok && target_is_free) {
@@ -1410,11 +1504,11 @@ SetupStage screen_partition(SetupState *state)
 
                 snprintf(state->target_disk, sizeof(state->target_disk), "%s", disk->device);
                 record_target_layout(state, entries[d], num_entries[d]);
-                if (state->is_uefi && (other_system || !bios_boot_usable(entries[d], num_entries[d])))
+                if (state->is_uefi && (other_system != OTHER_NONE || !bios_boot_usable(entries[d], num_entries[d])))
                     state->bios_boot_part[0] = '\0';   /* install-vintner.sh then takes --firmware uefi */
-                state->format_esp = made_esp;
-                state->format_boot_storage = made_boot_storage;
-                state->wipe_bios_boot = made_bios_boot;
+                state->format_esp = facts[d].created & (1u << SYS_ESP);
+                state->format_boot_storage = facts[d].created & (1u << SYS_BOOT_STORAGE);
+                state->wipe_bios_boot = (facts[d].created & (1u << SYS_BIOS_BOOT)) && state->bios_boot_part[0];
                 state->target_disk_idx = d;
                 state->target_disk_size_mb = disk->size_mb;
                 snprintf(state->target_disk_bus, sizeof(state->target_disk_bus), "%s", disk->bus);
