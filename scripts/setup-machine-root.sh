@@ -222,8 +222,22 @@ ensure_machine_prefix_links()
     chown "root:$MACHINE_GROUP" "$MACHINE_ROOT"
 }
 
+# B313: the image is made with other account numbers than the installed system gets. What wexadmins made in it then belongs to a
+# system number (below UID_MIN) that no account has. Everywhere else the permission pass below gives it to today's wexadmins;
+# in a folder open to users it would leave it alone, as a user's. No user can have made it: users' numbers begin at UID_MIN, and
+# a deleted user's things keep theirs, so they still stop the setup below.
+take_back_image_files()
+{
+    local uid_min
+    uid_min="$(awk '$1 == "UID_MIN" { print $2; exit }' /etc/login.defs 2>/dev/null)"
+    [ -d "$MACHINE_ROOT/drive_c" ] || return 0
+    find "$MACHINE_ROOT/drive_c" -xdev -nouser -uid "-${uid_min:-1000}" -printf '  taken back from the image (uid %U): %P\n' \
+        -exec chown -h "root:$MACHINE_GROUP" {} +
+}
+
 ensure_common_shell_dirs()
 {
+    take_back_image_files
     # Every user may add to ProgramData (BWO-2). The folders in it that everybody trusts are made below, once; but an
     # administrator may have deleted one, and then the next user could take its name.
     local d

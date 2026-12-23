@@ -435,3 +435,5 @@ in one batch with it.
   the batch's image: an installation with the text phase (the launcher's capability), a BIOS machine, two package updates with
   logons, and Edge, Office, an NSIS, an Inno and a WiX installer, each installed, repaired and removed. Then N1's log is
   read: one hit from a common installer decides step 4.
+- 2026-12-23, after batch 1262: the image's `wexadmins` has another number than the installed system's (B313). `take_back_image_files` in
+  `setup-machine-root.sh` gives what belongs to a system number without an account back to the setup, before the trusted folders of ProgramData are checked.

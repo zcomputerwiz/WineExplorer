@@ -271,6 +271,26 @@ run_setup2 --update >/tmp/b3-mig-$$.log 2>&1 || { cat /tmp/b3-mig-$$.log; fail "
 snapshot_of "$FIX2" > /tmp/b3-mig2-$$.txt
 cmp -s /tmp/b3-mig1-$$.txt /tmp/b3-mig2-$$.txt || { diff /tmp/b3-mig1-$$.txt /tmp/b3-mig2-$$.txt || true; fail "migration is not idempotent"; }
 echo "b3_migration_idempotent=PASS"
+# what the image's wexadmins made in ProgramData has a system number that no account of this system has (B313): it is setup's; a
+# user's folder there stays the user's, and one of a deleted user in a trusted name still stops the setup
+gone=900; while getent passwd "$gone" >/dev/null; do gone=$((gone + 1)); done; [ "$gone" -lt 1000 ] || fail "no free system number"
+PD="$FIX2/drive_c/ProgramData"; [ "$(stat -c '%a' "$PD")" = 1777 ] || fail "ProgramData is $(stat -c '%a' "$PD")"
+mkdir -p "$PD/Microsoft/Windows/Templates" "$PD/OfTheUser"; echo x > "$PD/Microsoft/Windows/Templates/image.txt"
+chown -R "$gone:$gone" "$PD/Microsoft"; chmod -R u=rwX,g=rwX,o=rX "$PD/Microsoft"; setfacl -R -b "$PD/Microsoft"; chown "$DESKTOP_USER" "$PD/OfTheUser"
+for i in 1 2; do
+    run_setup2 --update >/tmp/b3-img-$$.log 2>&1 || { cat /tmp/b3-img-$$.log; fail "update $i of a system whose image had other account numbers failed"; }
+    for f in Microsoft Microsoft/Windows Microsoft/Windows/Templates Microsoft/Windows/Templates/image.txt; do
+        [ "$(stat -c '%U:%G' "$PD/$f")" = "root:$GROUP2" ] || fail "after update $i the image's $f belongs to $(stat -c '%u:%g' "$PD/$f")"
+    done
+    [ "$(stat -c '%a' "$PD/Microsoft")" = 2775 ] || fail "after update $i ProgramData/Microsoft is $(stat -c '%a' "$PD/Microsoft")"
+    [ "$(stat -c '%U' "$PD/OfTheUser")" = "$DESKTOP_USER" ] || fail "after update $i a user's folder in ProgramData belongs to $(stat -c '%U' "$PD/OfTheUser")"
+done
+gone=61000; while getent passwd "$gone" >/dev/null; do gone=$((gone + 1)); done
+chown "$gone" "$PD/Microsoft"
+if run_setup2 --update >/tmp/b3-img-$$.log 2>&1; then fail "a deleted user's ProgramData/Microsoft was accepted"; fi
+grep -q "every program trusts what is in it" /tmp/b3-img-$$.log || fail "the refusal of a deleted user's folder has the wrong reason"
+chown root "$PD/Microsoft"; rm -r "$PD/OfTheUser"
+echo "b3_files_of_the_images_accounts_are_taken_back=PASS"
 # The system group may not be sudo (desktop users would write the machine root).
 if WEX_MACHINE_ROOT="$FIX2" WEX_BACKUP_DIR="$FIX2-backup" WEX_SKIP_WINEBOOT=1 WEX_SYSRUN_ENABLE=0 WEX_SESSION0=0 WEX_ELEVATION=0 WEX_MACHINE_GROUP=sudo \
     bash "$SETUP" --update >/tmp/b3-sudo-$$.log 2>&1; then
