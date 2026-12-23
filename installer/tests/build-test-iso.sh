@@ -32,6 +32,10 @@ W=(git -c safe.directory='*' -C "$DST/wine")
 
 [ -d "$DST/build/wow64" ] || { echo "no $DST/build/wow64: set up the build clone first (docs/TOOLING.md)"; exit 1; }
 rev_of() { "${G[@]}" -C "$REPO" rev-parse "$REV:$1"; }
+WEX_REV=$("${G[@]}" -C "$REPO" rev-parse "$REV^{commit}") || { echo "cannot resolve $REV"; exit 1; }
+WEX_COMMIT_TIME=$(TZ=UTC "${G[@]}" -C "$REPO" log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S "$WEX_REV") || { echo "cannot read commit time of $REV"; exit 1; }
+[[ "$WEX_REV" =~ ^[0-9a-f]{40}$ ]] && [[ "$WEX_COMMIT_TIME" =~ ^[0-9]{14}$ ]] || { echo "invalid version metadata for $REV: $WEX_COMMIT_TIME $WEX_REV"; exit 1; }
+WEX_PACKAGE_VERSION_SUFFIX="wex${WEX_COMMIT_TIME}.${WEX_REV:0:12}"
 WREV=$(rev_of wine) && CREV=$(rev_of wexcomp) && VREV=$(rev_of vintner) || { echo "cannot read the gitlinks"; exit 1; }
 # what the Wine build depends on besides Wine itself: the sources the assembly links in
 INPUTS="$WREV $(rev_of src) $(rev_of scripts/assemble.py) $(rev_of scripts/assemble.sh)" || exit 1
@@ -91,11 +95,12 @@ if [ "${WEX_STAGE_ONLY:-0}" = 1 ]; then    # quick-stage.sh: the sources are in 
     exit 0
 fi
 
-echo "=== $(date +%T) build-iso.sh --clean"
+echo "=== $(date +%T) build-iso.sh --clean (package suffix: $WEX_PACKAGE_VERSION_SUFFIX)"
 mkdir -p /root/out "$OUTDIR"
 start=$(date +%s)
 cd "$DST" || exit 1
 WEX_LB_CACHE=/root/lb-cache WEX_FAST_SQUASH=${WEX_FAST_SQUASH:-1} WEX_BUILD_TIMES=1 \
+    WEX_PACKAGE_VERSION_SUFFIX="$WEX_PACKAGE_VERSION_SUFFIX" \
     WORK_DIR=/root/iso-build OUT_ISO=/root/out/$NAME.iso bash installer/build-iso.sh --clean > "/root/iso-build-$NAME.log" 2>&1 \
     || { tail -n 60 "/root/iso-build-$NAME.log"; echo "ISO BUILD FAILED"; exit 1; }
 echo "built in $(( ($(date +%s) - start) / 60 )) min"
