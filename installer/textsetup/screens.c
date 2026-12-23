@@ -819,7 +819,8 @@ static bool partition_holds_data(const char *dev)
     return data;
 }
 
-/* An EFI system partition with a folder of a system other than ours: \EFI\BOOT is the fallback of whoever came first. */
+/* An EFI system partition with a folder of a system other than ours: \EFI\BOOT is the fallback of whoever came first. One that
+ * cannot be mounted counts as none: only the hint about the BIOS mode is lost with it. */
 static bool esp_has_other_system(const char *dev)
 {
     char dir[] = "/run/wexsetup-XXXXXX", path[64];
@@ -858,6 +859,15 @@ static DiskFacts read_disk_facts(const PartitionEntry *entries, int n)
         if (entries[i].sys_kind == SYS_ESP && esp_has_other_system(entries[i].device)) facts.esp_other = true;
     }
     return facts;
+}
+
+/* The system set up for UEFI is still there: its EFI partition was not deleted in the list, nor made anew by Setup. */
+static bool uefi_system_left(const DiskFacts *facts, const PartitionEntry *entries, int n)
+{
+    if (!facts->esp_other || (facts->created & (1u << SYS_ESP))) return false;
+    for (int i = 0; i < n; ++i)
+        if (entries[i].on_disk && entries[i].sys_kind == SYS_ESP) return true;
+    return false;
 }
 
 static unsigned missing_system_kinds(const PartitionEntry *entries, int n)
@@ -1448,7 +1458,7 @@ SetupStage screen_partition(SetupState *state)
                         screen_bios_boot_unusable();
                         continue;
                     }
-                    if (facts[d].esp_other && !screen_bios_mode_only()) continue;
+                    if (uefi_system_left(&facts[d], entries[d], num_entries[d]) && !screen_bios_mode_only()) continue;
                     if (other_system != OTHER_NONE && !screen_other_system_stops(other_system)) continue;
                 }
 

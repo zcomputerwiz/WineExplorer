@@ -11,7 +11,7 @@ W=$(cd "$(dirname "$0")/../.." && pwd); D=$(mktemp -d); cp "$W"/installer/textse
 { printf '%s\n' '#include "textsetup.h"' '#include <fcntl.h>' '#include <unistd.h>' '#include <stdio.h>' '#include <stdlib.h>' '#include <string.h>' '#include <strings.h>' '#include <dirent.h>' '#include <sys/mount.h>' '#include <sys/stat.h>'
   sed -n '/^#define GUID_BIOS_BOOT/,/^#define GUID_LINUX/p;/^#define GPT_ATTR_NO_AUTO/p;/^static const struct {$/,/^#define NUM_SYSTEM_PARTS/p' $D/screens.c
   for f in disk_has_system_part file_on_partition disk_starts_through_vintner partition_holds_data esp_has_other_system; do sed -n "/^static bool $f/,/^}/p" $D/screens.c; done
-  sed -n '/^typedef struct {$/,/^} DiskFacts;/p;/^static DiskFacts read_disk_facts/,/^}/p;/^static unsigned missing_system_kinds/,/^}/p;/^typedef enum { OTHER_NONE/p;/^static OtherSystem other_system_on_disk/,/^}/p' $D/screens.c
+  sed -n '/^typedef struct {$/,/^} DiskFacts;/p;/^static DiskFacts read_disk_facts/,/^}/p;/^static bool uefi_system_left/,/^}/p;/^static unsigned missing_system_kinds/,/^}/p;/^typedef enum { OTHER_NONE/p;/^static OtherSystem other_system_on_disk/,/^}/p' $D/screens.c
 cat <<'E'
 static PartitionEntry part(SystemPartKind k, const char *dev, const char *fs, bool on_disk) { PartitionEntry p = {0}; p.sys_kind = k; p.size_mb = 100; p.on_disk = on_disk; snprintf(p.device, sizeof(p.device), "%s", dev); snprintf(p.fstype, sizeof(p.fstype), "%s", fs); return p; }
 static int bad;
@@ -35,8 +35,10 @@ int main(int c, char **v)
     f = read_disk_facts(sd, 3); is("another system with boot storage of its own", other_system_on_disk(&f, sd, 3, -1), OTHER_YES);
     f = read_disk_facts(unread, 3); is("boot storage that cannot be read", other_system_on_disk(&f, unread, 3, -1), OTHER_YES);
     f = read_disk_facts(empty, 2); is("an empty BIOS boot partition", other_system_on_disk(&f, empty, 2, -1), OTHER_NONE);
-    f = read_disk_facts(&esp_deb, 1); is("UEFI: a system with a folder of its own", f.esp_other, 1);
-    f = read_disk_facts(&esp_ours, 1); is("UEFI: only BOOT and vintner", f.esp_other, 0);
+    f = read_disk_facts(&esp_deb, 1); is("UEFI: a system with a folder of its own", uefi_system_left(&f, &esp_deb, 1), 1);
+    is("UEFI: its partition deleted in the list", uefi_system_left(&f, gone, 3), 0);
+    f.created = 1u << SYS_ESP; is("UEFI: made anew at the same place", uefi_system_left(&f, &esp_deb, 1), 0);
+    f = read_disk_facts(&esp_ours, 1); is("UEFI: only BOOT and vintner", uefi_system_left(&f, &esp_ours, 1), 0);
     is("made anew: boot storage and EFI, not BIOS boot", missing_system_kinds(other, 2), (1 << SYS_BOOT_STORAGE) | (1 << SYS_ESP));
     return bad;
 }
