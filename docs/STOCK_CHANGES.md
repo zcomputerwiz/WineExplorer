@@ -12046,6 +12046,21 @@ servers do not understand each other, so session 0's server, every user's server
 * `dwmapi_main.c`, `dwm_resend_state`: it can now run beside the program's own calls, so a value or thumbnail that changed since the
   copy was taken is sent again, and an unregistered thumbnail is deleted.
 
+## winewayland: the state is compared with the one last asked for or accepted (BXAML-73, Wine branch `claude/wayland-accepted-state`, 2026-12-22)
+
+- `dlls/winewayland.drv/window.c` (`wayland_surface_update_state_toplevel`), `wayland_surface.c`, `waylanddrv.h` (`state_asked`, `asked_state`):
+  what to ask of the compositor (maximized, full screen) is found by comparing the window's state with what was last asked for, until a
+  config of the compositor is taken over, then with the config accepted last. Before it was the state of the picture drawn last, so a
+  program that was maximized and restored with no picture in between stayed maximized.
+- Together with BINT-67 (a full-screen window names its output): a window that is full screen in that sense and moves to another output is
+  asked for there at once, also before its next picture.
+
+## msiexec: /f repairs a product, by its package or its code (B314, Wine branch `claude/msiexec-repair`, 2026-12-23)
+
+- `programs/msiexec/msiexec.c`: `MsiReinstallProduct` takes a product code, so `/f` with a package failed with 1605; the code is read from
+  the package's `Property` table now, and `/f` with a product code, a FIXME before, calls it too. With `v` the given package itself is
+  installed over the old one (`REINSTALL=ALL REINSTALLMODE=...`), which may be a newer version of the product.
+
 ## winex11: a new surface without a shape clears the window's old one (BINT-73, `claude/x11-fullscreen-shape`)
 
 - `dlls/winex11.drv/bitblt.c` (`x11drv_surface_flush`, new `shape_synced` in the surface): the first flush of a window surface
