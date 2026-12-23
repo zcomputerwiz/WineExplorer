@@ -12016,3 +12016,11 @@ servers do not understand each other, so session 0's server, every user's server
 - Tests: `bxsrv23_rpc_fwd_close_delivers_answer`, `bxsrv23_rpc_fwd_unread_does_not_hold_stop` (`s0_bridge`),
   `bxsrv23_rpc_rev_close_delivers_answer`, `bxsrv23_rpc_rev_unread_does_not_hold_stop` (`s0_reverse`): pass, 2026-12-22. Wine's own
   tests rpcrt4 `rpc`, `server` and `cstub` and ole32 `marshal`, 64 and 32 bit: the same counts before and after, no failure.
+
+## winex11: a new surface without a shape clears the window's old one (BINT-73, `claude/x11-fullscreen-shape`)
+
+- `dlls/winex11.drv/bitblt.c` (`x11drv_surface_flush`, new `shape_synced` in the surface): the first flush of a window surface
+  that has no shape sets the X window's bounding shape to none. A surface reports only changes of its own shape, so the shape its
+  predecessor had set stayed on the window when the region went and the window grew.
+- Not changed: a surface with a shape (region, color key, alpha mask) reports it with its first flush, as before.
+- Test: `scripts/wexbuild-root/x11-fullscreen-shape.sh` (64 and 32 bit), 2026-12-22.
