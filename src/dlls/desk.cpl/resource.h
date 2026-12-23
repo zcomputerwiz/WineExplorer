@@ -38,6 +38,10 @@
 #define IDS_THEME_FILTER    20
 #define IDS_THEME_SAVE_FAIL 21
 #define IDS_THEME_DEL_FAIL  22
+#define IDS_ALL_FILES       23
+#define IDS_ICON_FILTER     24
+#define IDS_ICON_NONE       25
+#define IDS_ICON_UNUSABLE   26
 
 #define IDS_CUST_MYDOCS     30
 #define IDS_CUST_MYCOMP     31
@@ -78,6 +82,7 @@
 #define IDD_CONFIRMSETTINGS 1007
 #define IDD_WAITSETTINGS    1008
 #define IDD_EFFECTS         1009
+#define IDD_PICKICON        1010
 
 /* Control IDs: Common */
 #define IDC_STATIC          -1
@@ -105,6 +110,11 @@
 #define IDC_CUST_CHANGEICON 2214
 #define IDC_CUST_DEFAULTICON 2215
 #define IDC_CUST_ICONLIST   2216
+
+/* Change Icon Dialog */
+#define IDC_PICK_FILE       2220
+#define IDC_PICK_BROWSE     2221
+#define IDC_PICK_LIST       2222
 
 /* Appearance Tab */
 #define IDC_APP_PREVIEW     2300

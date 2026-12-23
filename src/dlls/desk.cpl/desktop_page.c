@@ -22,8 +22,10 @@
 #include <commctrl.h>
 #include <commdlg.h>
 #include <shlobj.h>
+#include <shellapi.h>
 #include <shlwapi.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "resource.h"
 #include "preview.h"
@@ -42,7 +44,9 @@ static const WCHAR *position_names[] = {
 
 static const WCHAR hide_new_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel";
 static const WCHAR hide_classic_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\ClassicStartMenu";
-static const WCHAR explorer_clsid_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CLSID";
+/* where the shell (shellfolder_icon) and the theme files ([CLSID\...\DefaultIcon]) have the icons of the desktop */
+static const WCHAR user_clsid_key[] = L"Software\\Classes\\CLSID";
+static const WCHAR default_icon_file[] = L"%SystemRoot%\\system32\\shell32.dll";
 
 static const struct
 {
@@ -70,6 +74,15 @@ typedef struct
 static CUST_ICON_ITEM g_cust_icons[5];
 static HIMAGELIST g_cust_imagelist;
 
+/* The shell takes no icons of these files from the registry (themes name them by their position in the files of
+ * Windows, ours are laid out differently) and shows its own icon instead. */
+static BOOL is_unusable_icon_file(const WCHAR *path)
+{
+    const WCHAR *file = PathFindFileNameW(path);
+
+    return !wcsicmp(file, L"shell32.dll") || !wcsicmp(file, L"explorer.exe") || !wcsicmp(file, L"mydocs.dll");
+}
+
 static void init_cust_icon_defaults(void)
 {
     static const struct
@@ -79,11 +92,12 @@ static void init_cust_icon_defaults(void)
         const WCHAR *value_name;
         int default_index;
     } defs[5] = {
-        { IDS_CUST_MYDOCS,   L"{450D8FBA-AD25-11D0-98A8-0800361B1103}", NULL,     235 },
-        { IDS_CUST_MYCOMP,   L"{20D04FE0-3AEA-1069-A2D8-08002B30309D}", NULL,     16 },
-        { IDS_CUST_MYNET,    L"{208D2C60-3AEA-1069-A2D7-08002B30309D}", NULL,     18 },
-        { IDS_CUST_RB_FULL,  L"{645FF040-5081-101B-9F08-00AA002F954E}", L"full",  33 },
-        { IDS_CUST_RB_EMPTY, L"{645FF040-5081-101B-9F08-00AA002F954E}", L"empty", 32 },
+        /* negative: the resource ids in shell32, not positions */
+        { IDS_CUST_MYDOCS,   L"{450D8FBA-AD25-11D0-98A8-0800361B1103}", NULL,     -235 },
+        { IDS_CUST_MYCOMP,   L"{20D04FE0-3AEA-1069-A2D8-08002B30309D}", NULL,     -16 },
+        { IDS_CUST_MYNET,    L"{208D2C60-3AEA-1069-A2D7-08002B30309D}", NULL,     -18 },
+        { IDS_CUST_RB_FULL,  L"{645FF040-5081-101B-9F08-00AA002F954E}", L"full",  -33 },
+        { IDS_CUST_RB_EMPTY, L"{645FF040-5081-101B-9F08-00AA002F954E}", L"empty", -32 },
     };
     int i;
 
@@ -97,22 +111,26 @@ static void init_cust_icon_defaults(void)
         g_cust_icons[i].clsid = defs[i].clsid;
         g_cust_icons[i].value_name = defs[i].value_name;
         g_cust_icons[i].default_index = defs[i].default_index;
-        lstrcpyW(g_cust_icons[i].path, L"%SystemRoot%\\system32\\shell32.dll");
+        lstrcpyW(g_cust_icons[i].path, default_icon_file);
         g_cust_icons[i].icon_index = defs[i].default_index;
 
-        swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s\\DefaultIcon", explorer_clsid_key, defs[i].clsid);
+        swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s\\DefaultIcon", user_clsid_key, defs[i].clsid);
         if (!RegGetValueW(HKEY_CURRENT_USER, subkey, defs[i].value_name,
                           RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, NULL, spec, &size) && spec[0])
         {
             WCHAR *comma = wcsrchr(spec, L',');
+            int index = 0;
+
             if (comma)
             {
-                g_cust_icons[i].icon_index = _wtoi(comma + 1);
+                index = _wtoi(comma + 1);
                 *comma = 0;
             }
-            else
-                g_cust_icons[i].icon_index = 0;
-            lstrcpynW(g_cust_icons[i].path, spec, ARRAY_SIZE(g_cust_icons[i].path));
+            if (!is_unusable_icon_file(spec))
+            {
+                g_cust_icons[i].icon_index = index;
+                lstrcpynW(g_cust_icons[i].path, spec, ARRAY_SIZE(g_cust_icons[i].path));
+            }
         }
     }
 }
@@ -121,24 +139,164 @@ static HICON load_cust_icon(const WCHAR *raw_path, int index)
 {
     WCHAR path[MAX_PATH];
     HICON hicon = NULL;
+    DWORD len = ExpandEnvironmentStringsW(raw_path, path, ARRAY_SIZE(path));
 
-    ExpandEnvironmentStringsW(raw_path, path, ARRAY_SIZE(path));
-    ExtractIconExW(path, index, &hicon, NULL, 1);
+    if (len && len <= ARRAY_SIZE(path)) ExtractIconExW(path, index, &hicon, NULL, 1);
     if (!hicon)
         hicon = CopyIcon(LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION));
     return hicon;
 }
 
+/* Change Icon: shell32's PickIconDlg is a stub in Wine */
+typedef struct
+{
+    WCHAR path[MAX_PATH];
+    int index;
+    HICON *icons;
+    int count;
+} ICON_PICK;
+
+static void pick_free_icons(ICON_PICK *pick)
+{
+    int i;
+
+    for (i = 0; i < pick->count; i++) if (pick->icons[i]) DestroyIcon(pick->icons[i]);
+    free(pick->icons);
+    pick->icons = NULL;
+    pick->count = 0;
+}
+
+static void pick_load_icons(HWND hwnd, ICON_PICK *pick, const WCHAR *path)
+{
+    HWND list = GetDlgItem(hwnd, IDC_PICK_LIST);
+    UINT count, i;
+
+    SendMessageW(list, LB_RESETCONTENT, 0, 0);
+    pick_free_icons(pick);
+    lstrcpynW(pick->path, path, ARRAY_SIZE(pick->path));
+    SetDlgItemTextW(hwnd, IDC_PICK_FILE, pick->path);
+    if (!pick->path[0]) return;
+
+    count = ExtractIconExW(pick->path, -1, NULL, NULL, 0);
+    if (count == (UINT)-1) count = 0;
+    if (count > 1024) count = 1024;
+    if (count && (pick->icons = calloc(count, sizeof(*pick->icons))))
+    {
+        ExtractIconExW(pick->path, 0, pick->icons, NULL, count);
+        pick->count = count;
+        for (i = 0; i < count; i++) SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)pick->icons[i]);
+        SendMessageW(list, LB_SETCURSEL, pick->index >= 0 && pick->index < pick->count ? pick->index : 0, 0);
+    }
+    EnableWindow(GetDlgItem(hwnd, IDOK), pick->count > 0);
+}
+
+static void pick_message(HWND hwnd, UINT id)
+{
+    WCHAR text[128], caption[64];
+
+    GetWindowTextW(hwnd, caption, ARRAY_SIZE(caption));
+    LoadStringW((HINSTANCE)GetWindowLongPtrW(hwnd, GWLP_HINSTANCE), id, text, ARRAY_SIZE(text));
+    MessageBoxW(hwnd, text, caption, MB_OK | MB_ICONEXCLAMATION);
+}
+
+static INT_PTR CALLBACK pick_icon_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    ICON_PICK *pick = (ICON_PICK *)GetWindowLongPtrW(hwnd, DWLP_USER);
+
+    switch (msg)
+    {
+    case WM_INITDIALOG:
+    {
+        WCHAR path[MAX_PATH];
+
+        pick = (ICON_PICK *)lparam;
+        SetWindowLongPtrW(hwnd, DWLP_USER, lparam);
+        SendDlgItemMessageW(hwnd, IDC_PICK_LIST, LB_SETCOLUMNWIDTH, 40, 0);
+        lstrcpyW(path, pick->path);
+        EnableWindow(GetDlgItem(hwnd, IDOK), FALSE);
+        pick_load_icons(hwnd, pick, path);
+        return TRUE;
+    }
+
+    case WM_MEASUREITEM:
+        ((MEASUREITEMSTRUCT *)lparam)->itemHeight = 40;
+        return TRUE;
+
+    case WM_DRAWITEM:
+    {
+        DRAWITEMSTRUCT *dis = (DRAWITEMSTRUCT *)lparam;
+
+        if (dis->CtlID != IDC_PICK_LIST) break;
+        FillRect(dis->hDC, &dis->rcItem, GetSysColorBrush((dis->itemState & ODS_SELECTED) ? COLOR_HIGHLIGHT : COLOR_WINDOW));
+        if (dis->itemID != (UINT)-1 && dis->itemData)
+            DrawIconEx(dis->hDC, dis->rcItem.left + 4, dis->rcItem.top + 4, (HICON)dis->itemData, 32, 32, 0, NULL, DI_NORMAL);
+        if (dis->itemState & ODS_FOCUS) DrawFocusRect(dis->hDC, &dis->rcItem);
+        return TRUE;
+    }
+
+    case WM_COMMAND:
+        switch (LOWORD(wparam))
+        {
+        case IDC_PICK_BROWSE:
+        {
+            WCHAR file[MAX_PATH] = L"", filter[256];
+            OPENFILENAMEW ofn;
+
+            preview_file_filter((HINSTANCE)GetWindowLongPtrW(hwnd, GWLP_HINSTANCE), IDS_ICON_FILTER,
+                                L"*.ico;*.icl;*.exe;*.dll", filter);
+            memset(&ofn, 0, sizeof(ofn));
+            ofn.lStructSize = sizeof(ofn);
+            ofn.hwndOwner = hwnd;
+            ofn.lpstrFilter = filter;
+            ofn.lpstrFile = file;
+            ofn.nMaxFile = ARRAY_SIZE(file);
+            ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+            if (GetOpenFileNameW(&ofn))
+            {
+                if (is_unusable_icon_file(file)) pick_message(hwnd, IDS_ICON_UNUSABLE);
+                else
+                {
+                    pick->index = 0;
+                    pick_load_icons(hwnd, pick, file);
+                    if (!pick->count) pick_message(hwnd, IDS_ICON_NONE);
+                }
+            }
+            return TRUE;
+        }
+
+        case IDC_PICK_LIST:
+            if (HIWORD(wparam) != LBN_DBLCLK) break;
+            /* fall through */
+        case IDOK:
+            pick->index = (int)SendDlgItemMessageW(hwnd, IDC_PICK_LIST, LB_GETCURSEL, 0, 0);
+            if (pick->index >= 0) EndDialog(hwnd, IDOK);
+            return TRUE;
+
+        case IDCANCEL:
+            EndDialog(hwnd, IDCANCEL);
+            return TRUE;
+        }
+        break;
+
+    case WM_DESTROY:
+        if (pick) pick_free_icons(pick);
+        break;
+    }
+    return FALSE;
+}
+
+/* the list of the Start menu in use, which is the one the shell reads */
 static BOOL read_desktop_icon_shown(const WCHAR *clsid)
 {
-    DWORD hidden = 0, size = sizeof(hidden);
+    DWORD hidden = 0, style = 1, size = sizeof(style);
 
-    if (!RegGetValueW(HKEY_CURRENT_USER, hide_new_key, clsid, RRF_RT_REG_DWORD, NULL, &hidden, &size))
-        return !hidden;
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"Start_Style",
+                     RRF_RT_REG_DWORD, NULL, &style, &size))
+        style = 1;
     size = sizeof(hidden);
-    if (!RegGetValueW(HKEY_CURRENT_USER, hide_classic_key, clsid, RRF_RT_REG_DWORD, NULL, &hidden, &size))
-        return !hidden;
-    return TRUE;
+    if (RegGetValueW(HKEY_CURRENT_USER, style ? hide_new_key : hide_classic_key, clsid, RRF_RT_REG_DWORD, NULL, &hidden, &size))
+        return TRUE;
+    return !hidden;
 }
 
 static void save_desktop_icon_shown(const WCHAR *clsid, BOOL show)
@@ -156,6 +314,15 @@ static void save_desktop_icon_shown(const WCHAR *clsid, BOOL show)
         RegSetValueExW(key, clsid, 0, REG_DWORD, (const BYTE *)&hidden, sizeof(hidden));
         RegCloseKey(key);
     }
+}
+
+static void select_cust_icon(HWND list, int index)
+{
+    LVITEMW item;
+
+    memset(&item, 0, sizeof(item));
+    item.state = item.stateMask = LVIS_SELECTED | LVIS_FOCUSED;
+    SendMessageW(list, LVM_SETITEMSTATE, index, (LPARAM)&item);
 }
 
 static INT_PTR CALLBACK custdesktop_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
@@ -176,7 +343,7 @@ static INT_PTR CALLBACK custdesktop_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam,
 
         init_cust_icon_defaults();
         g_cust_imagelist = ImageList_Create(32, 32, ILC_COLOR32 | ILC_MASK, 5, 1);
-        ListView_SetImageList(hlist, g_cust_imagelist, LVSIL_NORMAL);
+        SendMessageW(hlist, LVM_SETIMAGELIST, LVSIL_NORMAL, (LPARAM)g_cust_imagelist);
 
         for (i = 0; i < ARRAY_SIZE(g_cust_icons); i++)
         {
@@ -193,9 +360,9 @@ static INT_PTR CALLBACK custdesktop_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam,
             item.iItem = i;
             item.pszText = label;
             item.iImage = img;
-            ListView_InsertItem(hlist, &item);
+            SendMessageW(hlist, LVM_INSERTITEMW, 0, (LPARAM)&item);
         }
-        ListView_SetItemState(hlist, 0, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+        select_cust_icon(hlist, 0);
         return TRUE;
     }
 
@@ -205,25 +372,29 @@ static INT_PTR CALLBACK custdesktop_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam,
         case IDC_CUST_CHANGEICON:
         {
             HWND hlist = GetDlgItem(hwnd, IDC_CUST_ICONLIST);
-            int sel = ListView_GetNextItem(hlist, -1, LVNI_SELECTED);
+            int sel = (int)SendMessageW(hlist, LVM_GETNEXTITEM, -1, LVNI_SELECTED);
 
             if (sel >= 0 && sel < ARRAY_SIZE(g_cust_icons))
             {
-                WCHAR path[MAX_PATH];
-                int index = g_cust_icons[sel].icon_index;
+                ICON_PICK pick;
+                DWORD len;
 
-                ExpandEnvironmentStringsW(g_cust_icons[sel].path, path, ARRAY_SIZE(path));
-                if (PickIconDlg(hwnd, path, ARRAY_SIZE(path), &index))
+                memset(&pick, 0, sizeof(pick));
+                pick.index = g_cust_icons[sel].icon_index;
+                len = ExpandEnvironmentStringsW(g_cust_icons[sel].path, pick.path, ARRAY_SIZE(pick.path));
+                if (!len || len > ARRAY_SIZE(pick.path) || is_unusable_icon_file(pick.path)) pick.path[0] = 0;
+                if (DialogBoxParamW((HINSTANCE)GetWindowLongPtrW(hwnd, GWLP_HINSTANCE), MAKEINTRESOURCEW(IDD_PICKICON),
+                                    hwnd, pick_icon_dlg_proc, (LPARAM)&pick) == IDOK)
                 {
                     HICON hicon;
-                    lstrcpynW(g_cust_icons[sel].path, path, ARRAY_SIZE(g_cust_icons[sel].path));
-                    g_cust_icons[sel].icon_index = index;
+                    lstrcpynW(g_cust_icons[sel].path, pick.path, ARRAY_SIZE(g_cust_icons[sel].path));
+                    g_cust_icons[sel].icon_index = pick.index;
                     g_cust_icons[sel].modified = TRUE;
                     g_cust_icons[sel].restore_default = FALSE;
-                    hicon = load_cust_icon(path, index);
+                    hicon = load_cust_icon(pick.path, pick.index);
                     ImageList_ReplaceIcon(g_cust_imagelist, sel, hicon);
                     DestroyIcon(hicon);
-                    ListView_RedrawItems(hlist, sel, sel);
+                    SendMessageW(hlist, LVM_REDRAWITEMS, sel, sel);
                 }
             }
             return TRUE;
@@ -232,32 +403,32 @@ static INT_PTR CALLBACK custdesktop_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam,
         case IDC_CUST_DEFAULTICON:
         {
             HWND hlist = GetDlgItem(hwnd, IDC_CUST_ICONLIST);
-            int sel = ListView_GetNextItem(hlist, -1, LVNI_SELECTED);
+            int sel = (int)SendMessageW(hlist, LVM_GETNEXTITEM, -1, LVNI_SELECTED);
 
             if (sel >= 0 && sel < ARRAY_SIZE(g_cust_icons))
             {
                 HICON hicon;
-                lstrcpyW(g_cust_icons[sel].path, L"%SystemRoot%\\system32\\shell32.dll");
+                lstrcpyW(g_cust_icons[sel].path, default_icon_file);
                 g_cust_icons[sel].icon_index = g_cust_icons[sel].default_index;
                 g_cust_icons[sel].modified = TRUE;
                 g_cust_icons[sel].restore_default = TRUE;
                 hicon = load_cust_icon(g_cust_icons[sel].path, g_cust_icons[sel].icon_index);
                 ImageList_ReplaceIcon(g_cust_imagelist, sel, hicon);
                 DestroyIcon(hicon);
-                ListView_RedrawItems(hlist, sel, sel);
+                SendMessageW(hlist, LVM_REDRAWITEMS, sel, sel);
             }
             return TRUE;
         }
 
         case IDOK:
         {
-            LPITEMIDLIST pidl = NULL;
             int i;
 
             for (i = 0; i < ARRAY_SIZE(g_desktop_toggles); i++)
             {
                 BOOL show = (IsDlgButtonChecked(hwnd, g_desktop_toggles[i].ctrl_id) == BST_CHECKED);
-                save_desktop_icon_shown(g_desktop_toggles[i].clsid, show);
+                if (show != read_desktop_icon_shown(g_desktop_toggles[i].clsid))
+                    save_desktop_icon_shown(g_desktop_toggles[i].clsid, show);
             }
 
             for (i = 0; i < ARRAY_SIZE(g_cust_icons); i++)
@@ -266,7 +437,7 @@ static INT_PTR CALLBACK custdesktop_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam,
                 HKEY key;
 
                 if (!g_cust_icons[i].modified) continue;
-                swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s\\DefaultIcon", explorer_clsid_key, g_cust_icons[i].clsid);
+                swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s\\DefaultIcon", user_clsid_key, g_cust_icons[i].clsid);
                 if (g_cust_icons[i].restore_default)
                 {
                     if (!RegOpenKeyExW(HKEY_CURRENT_USER, subkey, 0, KEY_SET_VALUE, &key))
@@ -287,13 +458,9 @@ static INT_PTR CALLBACK custdesktop_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam,
                 }
             }
 
-            /* Notify Explorer as Windows XP does when desktop icons or visibility change */
+            /* the shell's desktop lists its items again on this setting change, not on SHChangeNotify */
             SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL);
-            if (SUCCEEDED(SHGetSpecialFolderLocation(NULL, CSIDL_DESKTOP, &pidl)))
-            {
-                SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_IDLIST, pidl, NULL);
-                ILFree(pidl);
-            }
+            SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"ShellState", SMTO_ABORTIFHUNG, 1000, NULL);
             EndDialog(hwnd, IDOK);
             return TRUE;
         }
@@ -305,11 +472,7 @@ static INT_PTR CALLBACK custdesktop_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam,
         break;
 
     case WM_DESTROY:
-        if (g_cust_imagelist)
-        {
-            ImageList_Destroy(g_cust_imagelist);
-            g_cust_imagelist = NULL;
-        }
+        g_cust_imagelist = NULL;   /* the list view owns it (no LVS_SHAREIMAGELISTS) and destroys it */
         break;
     }
     return FALSE;

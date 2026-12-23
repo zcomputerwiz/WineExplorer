@@ -34,14 +34,19 @@ BEGIN
     IDS_EFF_SCROLL      "Scroll effect"
     IDS_EFF_STANDARD    "Standard"
     IDS_EFF_CLEARTYPE   "ClearType"
+    IDS_THEME_FILTER    "Theme Files (*.theme)"
     IDS_THEME_SAVE_FAIL "The theme could not be saved."
     IDS_THEME_DEL_FAIL  "The theme could not be deleted."
+    IDS_ALL_FILES       "All Files (*.*)"
+    IDS_ICON_FILTER     "Icon Files (*.ico;*.icl;*.exe;*.dll)"
+    IDS_ICON_NONE       "There are no icons in this file."
+    IDS_ICON_UNUSABLE   "The desktop does not take icons from this system file. Choose another file."
     IDS_CUST_MYDOCS     "My Documents"
     IDS_CUST_MYCOMP     "My Computer"
     IDS_CUST_MYNET      "My Network Places"
     IDS_CUST_RB_FULL    "Recycle Bin (full)"
     IDS_CUST_RB_EMPTY   "Recycle Bin (empty)"
-    IDS_ADV_STYLE_NOTE  "Some settings may not be visible while a visual style is active; they are saved for Windows Classic."
+    IDS_ADV_STYLE_NOTE  "The visual style in use overrides most of these settings; programs that draw without it follow them."
     IDS_ADV_DESKTOP     "Desktop"
     IDS_ADV_3DOBJECTS   "3D Objects"
     IDS_ADV_ACTIVETITLE "Active Title Bar"
@@ -158,10 +163,25 @@ BEGIN
     AUTOCHECKBOX    "My &Network Places", IDC_CUST_MYNET, 14, 34, 96, 10
     AUTOCHECKBOX    "&Internet Explorer", IDC_CUST_IE, 116, 34, 96, 10
     CONTROL         "", IDC_CUST_ICONLIST, "SysListView32", LVS_ICON | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 14, 52, 202, 72
-    PUSHBUTTON      "&Change Icon...", IDC_CUST_CHANGEICON, 14, 130, 72, 14
+    PUSHBUTTON      "C&hange Icon...", IDC_CUST_CHANGEICON, 14, 130, 72, 14
     PUSHBUTTON      "&Restore Default", IDC_CUST_DEFAULTICON, 92, 130, 72, 14
     DEFPUSHBUTTON   "OK", IDOK, 115, 158, 50, 14
     PUSHBUTTON      "Cancel", IDCANCEL, 172, 158, 50, 14
+END
+
+/* Change Icon Dialog */
+IDD_PICKICON DIALOGEX 0, 0, 200, 152
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Change Icon"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "Look for icons in this &file:", IDC_STATIC, 7, 7, 186, 8
+    EDITTEXT        IDC_PICK_FILE, 7, 17, 130, 13, ES_AUTOHSCROLL | ES_READONLY
+    PUSHBUTTON      "&Browse...", IDC_PICK_BROWSE, 143, 16, 50, 14
+    LTEXT           "&Select an icon from the list below:", IDC_STATIC, 7, 38, 186, 8
+    LISTBOX         IDC_PICK_LIST, 7, 48, 186, 76, LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_MULTICOLUMN | LBS_NOINTEGRALHEIGHT | WS_HSCROLL | WS_BORDER | WS_TABSTOP
+    DEFPUSHBUTTON   "OK", IDOK, 88, 131, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 143, 131, 50, 14
 END
 
 /* Effects Dialog */
@@ -175,7 +195,7 @@ BEGIN
     AUTOCHECKBOX    "&Use the following method to smooth edges of screen fonts:", IDC_EFF_FONTSMOOTH, 7, 42, 238, 12
     COMBOBOX        IDC_EFF_FONTSMOOTH_COMBO, 20, 56, 140, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     AUTOCHECKBOX    "Use &large icons", IDC_EFF_LARGEICONS, 7, 80, 238, 12
-    AUTOCHECKBOX    "Show shado&ws under menus", IDC_EFF_MENUSHADOWS, 7, 96, 238, 12
+    AUTOCHECKBOX    "&Show shadows under menus", IDC_EFF_MENUSHADOWS, 7, 96, 238, 12
     AUTOCHECKBOX    "Show &window contents while dragging", IDC_EFF_DRAGFULL, 7, 112, 238, 12
     AUTOCHECKBOX    "&Hide underlined letters for keyboard navigation until I press the Alt key", IDC_EFF_HIDECUES, 7, 128, 238, 20, BS_MULTILINE | BS_TOP
     DEFPUSHBUTTON   "OK", IDOK, 140, 174, 50, 14

@@ -38,6 +38,17 @@ BEGIN
     IDS_STARTREC_SMALL_DUMP  "Small memory dump (64 KB)"
     IDS_STARTREC_KERNEL_DUMP "Kernel memory dump"
     IDS_STARTREC_FULL_DUMP   "Complete memory dump"
+    IDS_FX_MENU_ANIM         "Fade or slide menus into view"
+    IDS_FX_TOOLTIP_ANIM      "Fade or slide ToolTips into view"
+    IDS_FX_DROP_SHADOW       "Show shadows under menus"
+    IDS_FX_CURSOR_SHADOW     "Show shadows under mouse pointer"
+    IDS_FX_DRAG_FULL         "Show window contents while dragging"
+    IDS_FX_COMBO_ANIM        "Slide open combo boxes"
+    IDS_FX_FONT_SMOOTH       "Smooth edges of screen fonts"
+    IDS_FX_LISTBOX_SMOOTH    "Smooth-scroll list boxes"
+    IDS_FX_WEBVIEW           "Use common tasks in folders"
+    IDS_FX_VISUAL_STYLES     "Use visual styles on windows and buttons"
+    IDS_FX_NO_STYLE          "No visual style could be switched on. Choose one on the Appearance page of Display Properties."
 END
 
 /* General Page */

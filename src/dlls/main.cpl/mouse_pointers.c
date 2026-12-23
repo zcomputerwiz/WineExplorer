@@ -67,17 +67,23 @@ static int g_scheme_count;
 static WCHAR g_scheme_name[128];
 static DWORD g_scheme_source;
 static BOOL g_cursor_shadow = TRUE;
+static BOOL g_pointers_dirty;
 
 static HICON load_shared_cursor(const CURSOR_ENTRY *entry)
 {
     LPCWSTR id = entry->ocr_id ? entry->ocr_id : (LPCWSTR)MAKEINTRESOURCEW(OCR_NORMAL);
-    return (HICON)LoadImageW(NULL, id, IMAGE_CURSOR, 32, 32, LR_SHARED | LR_DEFAULTSIZE);
+    /* from user32 itself: with a NULL instance it is the cursor of the scheme in use, not the built-in one */
+    HANDLE cursor = LoadImageW(GetModuleHandleW(L"user32.dll"), id, IMAGE_CURSOR, 32, 32, LR_SHARED | LR_DEFAULTSIZE);
+
+    if (!cursor) cursor = LoadImageW(NULL, id, IMAGE_CURSOR, 32, 32, LR_SHARED | LR_DEFAULTSIZE);
+    return cursor;
 }
 
 static void set_entry_cursor(CURSOR_ENTRY *entry, const WCHAR *path)
 {
     WCHAR expanded[MAX_PATH];
     HICON hnew = NULL;
+    DWORD len;
 
     if (entry->is_custom && entry->hicon)
         DestroyIcon(entry->hicon);
@@ -86,8 +92,9 @@ static void set_entry_cursor(CURSOR_ENTRY *entry, const WCHAR *path)
     if (path && path[0])
     {
         lstrcpynW(entry->file_path, path, ARRAY_SIZE(entry->file_path));
-        ExpandEnvironmentStringsW(path, expanded, ARRAY_SIZE(expanded));
-        hnew = (HICON)LoadImageW(NULL, expanded, IMAGE_CURSOR, 32, 32, LR_LOADFROMFILE);
+        len = ExpandEnvironmentStringsW(path, expanded, ARRAY_SIZE(expanded));
+        if (len && len <= ARRAY_SIZE(expanded))
+            hnew = (HICON)LoadImageW(NULL, expanded, IMAGE_CURSOR, 32, 32, LR_LOADFROMFILE);
     }
     else
         entry->file_path[0] = 0;
@@ -118,12 +125,13 @@ static void parse_scheme_paths(const WCHAR *value, SCHEME_ENTRY *entry)
     const WCHAR *p = value;
     int slot;
 
+    /* the entry held another scheme before the list was read again */
+    for (slot = 0; slot < SCHEME_SLOTS; slot++) entry->paths[slot][0] = 0;
     for (slot = 0; slot < SCHEME_SLOTS; slot++)
     {
         const WCHAR *comma;
         size_t len;
 
-        entry->paths[slot][0] = 0;
         if (!p || !*p) break;
         comma = wcschr(p, L',');
         len = comma ? (size_t)(comma - p) : wcslen(p);
@@ -161,12 +169,13 @@ static void enumerate_schemes_key(HKEY root, const WCHAR *subkey, BOOL is_system
         return;
     for (idx = 0; g_scheme_count < MAX_SCHEMES; idx++)
     {
-        WCHAR name[128], value[SCHEME_SLOTS * MAX_PATH];
-        DWORD name_len = ARRAY_SIZE(name), val_len = sizeof(value), type = 0;
+        WCHAR name[128], value[SCHEME_SLOTS * MAX_PATH + 1];
+        DWORD name_len = ARRAY_SIZE(name), val_len = SCHEME_SLOTS * MAX_PATH * sizeof(WCHAR), type = 0;
         LONG res = RegEnumValueW(key, idx, name, &name_len, NULL, &type, (BYTE *)value, &val_len);
 
-        if (res == ERROR_NO_MORE_ITEMS) break;
+        if (res != ERROR_SUCCESS && res != ERROR_MORE_DATA) break;
         if (res != ERROR_SUCCESS || !name[0] || (type != REG_SZ && type != REG_EXPAND_SZ)) continue;
+        value[val_len / sizeof(WCHAR)] = 0;   /* a value may be stored without its end */
         lstrcpynW(g_schemes[g_scheme_count].name, name, ARRAY_SIZE(g_schemes[g_scheme_count].name));
         g_schemes[g_scheme_count].is_system = is_system;
         parse_scheme_paths(value, &g_schemes[g_scheme_count]);
@@ -207,19 +216,19 @@ static void load_current_cursors(void)
     DWORD size;
     int i;
 
-    g_scheme_name[0] = 0;
-    g_scheme_source = 0;
+    /* a value of another type fails, but its bytes may be in the buffer */
     size = sizeof(g_scheme_name);
-    RegGetValueW(HKEY_CURRENT_USER, CURSORS_KEY, NULL, RRF_RT_REG_SZ, NULL, g_scheme_name, &size);
+    if (RegGetValueW(HKEY_CURRENT_USER, CURSORS_KEY, NULL, RRF_RT_REG_SZ, NULL, g_scheme_name, &size)) g_scheme_name[0] = 0;
     size = sizeof(g_scheme_source);
-    RegGetValueW(HKEY_CURRENT_USER, CURSORS_KEY, L"Scheme Source", RRF_RT_REG_DWORD, NULL, &g_scheme_source, &size);
+    if (RegGetValueW(HKEY_CURRENT_USER, CURSORS_KEY, L"Scheme Source", RRF_RT_REG_DWORD, NULL, &g_scheme_source, &size))
+        g_scheme_source = 0;
 
     for (i = 0; i < ARRAY_SIZE(g_cursors); i++)
     {
-        WCHAR path[MAX_PATH] = { 0 };
+        WCHAR path[MAX_PATH];
         size = sizeof(path);
-        RegGetValueW(HKEY_CURRENT_USER, CURSORS_KEY, g_cursors[i].reg_name,
-                     RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, NULL, path, &size);
+        if (RegGetValueW(HKEY_CURRENT_USER, CURSORS_KEY, g_cursors[i].reg_name,
+                         RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, NULL, path, &size)) path[0] = 0;
         set_entry_cursor(&g_cursors[i], path);
     }
 }
@@ -243,6 +252,38 @@ static void save_current_cursors(void)
     RegCloseKey(key);
 }
 
+static void scheme_message(HWND hwnd, UINT id)
+{
+    WCHAR text[128], caption[64];
+
+    GetWindowTextW(hwnd, caption, ARRAY_SIZE(caption));
+    LoadStringW(g_hinst, id, text, ARRAY_SIZE(text));
+    MessageBoxW(hwnd, text, caption, MB_OK | MB_ICONEXCLAMATION);
+}
+
+static void pointers_changed(HWND hwnd)
+{
+    g_pointers_dirty = TRUE;
+    SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
+}
+
+static BOOL save_scheme(const WCHAR *name)
+{
+    WCHAR *buf = calloc(SCHEME_SLOTS * MAX_PATH, sizeof(WCHAR));
+    BOOL ret = FALSE;
+    HKEY key;
+
+    if (!buf) return FALSE;
+    format_scheme_paths(buf, SCHEME_SLOTS * MAX_PATH);
+    if (!RegCreateKeyExW(HKEY_CURRENT_USER, USER_SCHEMES_KEY, 0, NULL, REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, NULL, &key, NULL))
+    {
+        ret = !RegSetValueExW(key, name, 0, REG_EXPAND_SZ, (const BYTE *)buf, (lstrlenW(buf) + 1) * sizeof(WCHAR));
+        RegCloseKey(key);
+    }
+    free(buf);
+    return ret;
+}
+
 static INT_PTR CALLBACK save_scheme_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     WCHAR *out = (WCHAR *)GetWindowLongPtrW(hwnd, DWLP_USER);
@@ -252,7 +293,7 @@ static INT_PTR CALLBACK save_scheme_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam,
     case WM_INITDIALOG:
         out = (WCHAR *)lparam;
         SetWindowLongPtrW(hwnd, DWLP_USER, lparam);
-        if (out && out[0])
+        if (out[0])
             SetDlgItemTextW(hwnd, ID_SCHEMEFILENAME, out);
         SendDlgItemMessageW(hwnd, ID_SCHEMEFILENAME, EM_SETLIMITTEXT, 127, 0);
         SendDlgItemMessageW(hwnd, ID_SCHEMEFILENAME, EM_SETSEL, 0, -1);
@@ -270,13 +311,11 @@ static INT_PTR CALLBACK save_scheme_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam,
             while (end > start && (end[-1] == L' ' || end[-1] == L'\t')) *--end = 0;
             if (!start[0])
             {
-                WCHAR msg_text[128];
-                LoadStringW(g_hinst, IDS_SCHEME_NAME_EMPTY, msg_text, ARRAY_SIZE(msg_text));
-                MessageBoxW(hwnd, msg_text, L"Save Scheme", MB_OK | MB_ICONEXCLAMATION);
+                scheme_message(hwnd, IDS_SCHEME_NAME_EMPTY);
                 SetFocus(GetDlgItem(hwnd, ID_SCHEMEFILENAME));
                 return TRUE;
             }
-            if (out) lstrcpynW(out, start, 128);
+            lstrcpynW(out, start, 128);
             EndDialog(hwnd, IDOK);
             return TRUE;
         }
@@ -300,6 +339,7 @@ INT_PTR CALLBACK pointer_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         WCHAR str[128];
         int i;
 
+        g_pointers_dirty = FALSE;
         load_current_cursors();
 
         SystemParametersInfoW(SPI_GETCURSORSHADOW, 0, &g_cursor_shadow, 0);
@@ -394,7 +434,7 @@ INT_PTR CALLBACK pointer_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
 
         case ID_CURSORSHADOW:
             g_cursor_shadow = (IsDlgButtonChecked(hwnd, ID_CURSORSHADOW) == BST_CHECKED);
-            SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
+            pointers_changed(hwnd);
             break;
 
         case ID_DEFAULT:
@@ -405,7 +445,7 @@ INT_PTR CALLBACK pointer_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
                 set_entry_cursor(&g_cursors[sel], L"");
                 SendDlgItemMessageW(hwnd, ID_PREVIEW, STM_SETICON, (WPARAM)g_cursors[sel].hicon, 0);
                 InvalidateRect(GetDlgItem(hwnd, ID_CURSORLIST), NULL, TRUE);
-                SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
+                pointers_changed(hwnd);
             }
             break;
         }
@@ -429,7 +469,7 @@ INT_PTR CALLBACK pointer_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
                 set_entry_cursor(&g_cursors[sel], file);
                 SendDlgItemMessageW(hwnd, ID_PREVIEW, STM_SETICON, (WPARAM)g_cursors[sel].hicon, 0);
                 InvalidateRect(GetDlgItem(hwnd, ID_CURSORLIST), NULL, TRUE);
-                SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
+                pointers_changed(hwnd);
             }
             break;
         }
@@ -442,25 +482,15 @@ INT_PTR CALLBACK pointer_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
             if (DialogBoxParamW(g_hinst, MAKEINTRESOURCEW(DLG_MOUSE_POINTER_SCHEMESAVE),
                                 hwnd, save_scheme_dlg_proc, (LPARAM)name) == IDOK)
             {
-                WCHAR *buf = calloc(SCHEME_SLOTS * MAX_PATH, sizeof(WCHAR));
-                HKEY key;
-
-                if (buf)
+                if (!save_scheme(name))
                 {
-                    format_scheme_paths(buf, SCHEME_SLOTS * MAX_PATH);
-                    if (!RegCreateKeyExW(HKEY_CURRENT_USER, USER_SCHEMES_KEY, 0, NULL,
-                                         REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, NULL, &key, NULL))
-                    {
-                        RegSetValueExW(key, name, 0, REG_EXPAND_SZ, (const BYTE *)buf,
-                                       (lstrlenW(buf) + 1) * sizeof(WCHAR));
-                        RegCloseKey(key);
-                    }
-                    free(buf);
+                    scheme_message(hwnd, IDS_SCHEME_SAVE_FAIL);
+                    break;
                 }
                 lstrcpynW(g_scheme_name, name, ARRAY_SIZE(g_scheme_name));
                 g_scheme_source = 1;
                 reload_schemes(hwnd, g_scheme_name);
-                SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
+                pointers_changed(hwnd);
             }
             break;
         }
@@ -487,7 +517,8 @@ INT_PTR CALLBACK pointer_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
                 sel = (int)SendDlgItemMessageW(hwnd, ID_CURSORLIST, LB_GETCURSEL, 0, 0);
                 if (sel >= 0 && sel < ARRAY_SIZE(g_cursors))
                     SendDlgItemMessageW(hwnd, ID_PREVIEW, STM_SETICON, (WPARAM)g_cursors[sel].hicon, 0);
-                SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
+                SetFocus(GetDlgItem(hwnd, ID_SCHEMECOMBO));   /* Delete had it and is gray now */
+                pointers_changed(hwnd);
             }
             break;
         }
@@ -509,7 +540,7 @@ INT_PTR CALLBACK pointer_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
                     cur_item = (int)SendDlgItemMessageW(hwnd, ID_CURSORLIST, LB_GETCURSEL, 0, 0);
                     if (cur_item >= 0 && cur_item < ARRAY_SIZE(g_cursors))
                         SendDlgItemMessageW(hwnd, ID_PREVIEW, STM_SETICON, (WPARAM)g_cursors[cur_item].hicon, 0);
-                    SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
+                    pointers_changed(hwnd);
                 }
             }
             break;
@@ -519,11 +550,12 @@ INT_PTR CALLBACK pointer_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
     case WM_NOTIFY:
     {
         NMHDR *nmhdr = (NMHDR *)lparam;
-        if (nmhdr->code == PSN_APPLY)
+        if (nmhdr->code == PSN_APPLY && g_pointers_dirty)
         {
+            g_pointers_dirty = FALSE;
             save_current_cursors();
-            SystemParametersInfoW(SPI_SETCURSORSHADOW, 0, (void *)(ULONG_PTR)g_cursor_shadow,
-                                  SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+            /* announced to the other windows once, with the cursors */
+            SystemParametersInfoW(SPI_SETCURSORSHADOW, 0, (void *)(ULONG_PTR)g_cursor_shadow, SPIF_UPDATEINIFILE);
             SystemParametersInfoW(SPI_SETCURSORS, 0, 0, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
             return TRUE;
         }

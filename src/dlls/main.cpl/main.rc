@@ -105,6 +105,7 @@ BEGIN
     IDS_CURSOR_UPARROW      "Alternate Select"
     IDS_CURSOR_HAND         "Link Select"
     IDS_SCHEME_NAME_EMPTY   "Please enter a name for the cursor scheme."
+    IDS_SCHEME_SAVE_FAIL    "The cursor scheme could not be saved."
 END
 
 /* Mouse Buttons Dialog */

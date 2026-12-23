@@ -36,7 +36,10 @@
 
 static HINSTANCE g_hInstance = NULL;
 
-#define STSERVICE_VOLUME 0x00000001
+/* bits of Applets\SysTray "Services" as on Windows: 1 power, 2 unplug or eject hardware, 4 volume; all on by default */
+#define STSERVICE_VOLUME 0x00000004
+#define STSERVICE_ALL    0x00000007
+#define SYSTRAY_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Applets\\SysTray"
 
 /* Helper to execute host command asynchronously */
 static void run_cmd_async(const char *cmd)
@@ -185,6 +188,15 @@ static void set_audio_mute(BOOL mute)
         waveOutSetVolume(0, 0);
 }
 
+static DWORD read_tray_services(void)
+{
+    DWORD services, size = sizeof(services);
+
+    if (RegGetValueW(HKEY_CURRENT_USER, SYSTRAY_KEY, L"Services", RRF_RT_REG_DWORD, NULL, &services, &size))
+        return STSERVICE_ALL;
+    return services;
+}
+
 /* Page 1: Volume */
 static INT_PTR CALLBACK VolumePageProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
@@ -206,19 +218,7 @@ static INT_PTR CALLBACK VolumePageProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
 
         CheckDlgButton(hwnd, IDC_VOL_MUTE, muted ? BST_CHECKED : BST_UNCHECKED);
 
-        /* Read tray service flag */
-        {
-            HKEY hKey;
-            DWORD services = STSERVICE_VOLUME;
-            DWORD size = sizeof(services);
-            if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Applets\\SysTray",
-                              0, KEY_READ, &hKey) == ERROR_SUCCESS)
-            {
-                RegQueryValueExW(hKey, L"Services", NULL, NULL, (LPBYTE)&services, &size);
-                RegCloseKey(hKey);
-            }
-            CheckDlgButton(hwnd, IDC_VOL_SYSTRAY, (services & STSERVICE_VOLUME) ? BST_CHECKED : BST_UNCHECKED);
-        }
+        CheckDlgButton(hwnd, IDC_VOL_SYSTRAY, (read_tray_services() & STSERVICE_VOLUME) ? BST_CHECKED : BST_UNCHECKED);
 
         /* Populate speaker setup list */
         if (hSetup)
@@ -261,18 +261,17 @@ static INT_PTR CALLBACK VolumePageProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
             {
                 BOOL show_tray = (IsDlgButtonChecked(hwnd, IDC_VOL_SYSTRAY) == BST_CHECKED);
                 HKEY hKey;
-                if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Applets\\SysTray",
-                                   0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &hKey, NULL) == ERROR_SUCCESS)
+                if (RegCreateKeyExW(HKEY_CURRENT_USER, SYSTRAY_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &hKey, NULL) == ERROR_SUCCESS)
                 {
-                    DWORD services = STSERVICE_VOLUME;
-                    DWORD size = sizeof(services);
-                    RegQueryValueExW(hKey, L"Services", NULL, NULL, (LPBYTE)&services, &size);
+                    DWORD services = read_tray_services();
+                    HWND tray = FindWindowW(L"Volume Tray Window", NULL);
+
                     if (show_tray) services |= STSERVICE_VOLUME;
                     else services &= ~STSERVICE_VOLUME;
                     RegSetValueExW(hKey, L"Services", 0, REG_DWORD, (const BYTE *)&services, sizeof(services));
                     RegCloseKey(hKey);
-                    /* Notify volumetray immediately instead of waiting for its poll timer */
-                    SendNotifyMessageW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"Applets\\SysTray");
+                    /* stobject's volume icon follows at once; without the message its timer finds the change */
+                    if (tray) SendMessageTimeoutW(tray, WM_SETTINGCHANGE, 0, (LPARAM)L"Applets\\SysTray", SMTO_ABORTIFHUNG, 1000, NULL);
                 }
             }
             return TRUE;
@@ -300,6 +299,7 @@ typedef struct
     WCHAR key[128];
     WCHAR label[128];
     WCHAR current[MAX_PATH];
+    WCHAR saved[MAX_PATH];   /* what the registry has */
 } SOUND_EVENT;
 
 typedef struct
@@ -314,6 +314,7 @@ static int g_event_count;
 static SOUND_SCHEME g_schemes[MAX_SOUND_SCHEMES];
 static int g_scheme_count;
 static WCHAR g_active_scheme[128];
+static WCHAR g_saved_scheme[128];   /* what the registry has */
 static BOOL g_snd_dirty;
 static BOOL g_snd_updating;
 static WCHAR g_snd_none[64];
@@ -329,6 +330,25 @@ static BOOL is_full_path(const WCHAR *path)
     return (path[0] && path[1] == L':') || wcschr(path, L'\\') != NULL || wcschr(path, L'/') != NULL;
 }
 
+/* The file of a sound as winmm wants it: PlaySound opens the registry's string as it is, without variables and
+ * without looking in the Media folder.  OUT holds MAX_PATH characters; FALSE when the path does not fit. */
+static BOOL get_sound_path(const WCHAR *sound, WCHAR *out)
+{
+    WCHAR expanded[MAX_PATH], windir[MAX_PATH];
+    DWORD len = ExpandEnvironmentStringsW(sound, expanded, ARRAY_SIZE(expanded));
+
+    out[0] = 0;
+    if (!len || len > ARRAY_SIZE(expanded)) return FALSE;
+    if (is_full_path(expanded)) lstrcpyW(out, expanded);
+    else
+    {
+        GetWindowsDirectoryW(windir, ARRAY_SIZE(windir));
+        if (lstrlenW(windir) + lstrlenW(expanded) + 8 > MAX_PATH) return FALSE;
+        swprintf(out, MAX_PATH, L"%s\\Media\\%s", windir, expanded);
+    }
+    return TRUE;
+}
+
 static const WCHAR *sound_basename(const WCHAR *path)
 {
     const WCHAR *p = wcsrchr(path, L'\\');
@@ -337,21 +357,71 @@ static const WCHAR *sound_basename(const WCHAR *path)
     return p ? p + 1 : path;
 }
 
-static void read_reg_default_sz(HKEY root, const WCHAR *subkey, WCHAR *out, DWORD out_chars)
+static BOOL read_reg_default_sz(HKEY root, const WCHAR *subkey, WCHAR *out, DWORD out_chars)
 {
     DWORD size = out_chars * sizeof(WCHAR);
-    out[0] = 0;
-    RegGetValueW(root, subkey, NULL, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, NULL, out, &size);
+    BOOL found = !RegGetValueW(root, subkey, NULL, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, NULL, out, &size);
+
+    if (!found) out[0] = 0;   /* a value of another type leaves its bytes in the buffer */
+    return found;
 }
 
-static void write_reg_default_sz(HKEY root, const WCHAR *subkey, const WCHAR *val)
+static BOOL write_reg_default_sz(HKEY root, const WCHAR *subkey, const WCHAR *val)
 {
+    BOOL ret = FALSE;
     HKEY hkey;
+
     if (!RegCreateKeyExW(root, subkey, 0, NULL, REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, NULL, &hkey, NULL))
     {
-        RegSetValueExW(hkey, L"", 0, REG_EXPAND_SZ, (const BYTE *)val, (lstrlenW(val) + 1) * sizeof(WCHAR));
+        ret = !RegSetValueExW(hkey, L"", 0, REG_EXPAND_SZ, (const BYTE *)val, (lstrlenW(val) + 1) * sizeof(WCHAR));
         RegCloseKey(hkey);
     }
+    return ret;
+}
+
+/* The key that keeps the sounds of the default scheme.  Nothing writes the events' ".Default" keys here, and this page
+ * must not either: winmm plays what is in them instead of ".Current". */
+#define ORIGINAL_KEY L".Original"
+
+/* the sounds of a scheme into the events; the caller shows and applies them */
+static void read_scheme_sounds(const WCHAR *scheme)
+{
+    int i;
+
+    for (i = 0; i < g_event_count; i++)
+    {
+        WCHAR subkey[384], *sound = g_events[i].current;
+
+        sound[0] = 0;
+        if (!wcsicmp(scheme, L".None")) continue;
+        swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s\\%s", APPEVENTS_APPS_KEY, g_events[i].key, scheme);
+        if (read_reg_default_sz(HKEY_CURRENT_USER, subkey, sound, MAX_PATH) || wcsicmp(scheme, L".Default")) continue;
+        swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s\\" ORIGINAL_KEY, APPEVENTS_APPS_KEY, g_events[i].key);
+        /* not kept yet: the default scheme is the one in use, or nothing is known of it */
+        if (!read_reg_default_sz(HKEY_CURRENT_USER, subkey, sound, MAX_PATH) && !wcsicmp(g_saved_scheme, L".Default"))
+            lstrcpyW(sound, g_events[i].saved);
+    }
+}
+
+static void apply_sounds(void)
+{
+    WCHAR subkey[384], path[MAX_PATH];
+    int i;
+
+    for (i = 0; i < g_event_count; i++)
+    {
+        /* going away from the default sounds for the first time: keep them, or "Windows Default" had nothing to give */
+        swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s\\" ORIGINAL_KEY, APPEVENTS_APPS_KEY, g_events[i].key);
+        if (!wcsicmp(g_saved_scheme, L".Default") && !read_reg_default_sz(HKEY_CURRENT_USER, subkey, path, ARRAY_SIZE(path)))
+            write_reg_default_sz(HKEY_CURRENT_USER, subkey, g_events[i].saved);
+
+        if (!wcscmp(g_events[i].current, g_events[i].saved)) continue;
+        if (!g_events[i].current[0] || !get_sound_path(g_events[i].current, path)) path[0] = 0;
+        swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s\\.Current", APPEVENTS_APPS_KEY, g_events[i].key);
+        if (write_reg_default_sz(HKEY_CURRENT_USER, subkey, path)) lstrcpyW(g_events[i].saved, g_events[i].current);
+    }
+    write_reg_default_sz(HKEY_CURRENT_USER, APPEVENTS_SCHEMES_KEY, g_active_scheme);
+    lstrcpyW(g_saved_scheme, g_active_scheme);
 }
 
 static int find_scheme_index(const WCHAR *key)
@@ -402,6 +472,7 @@ static void load_sound_schemes(HWND hwnd, const WCHAR *select_key)
                     lstrcpynW(g_schemes[existing].display, disp, 128);
                 continue;
             }
+            if (name[0] == L'.') continue;   /* .Current and the like: Delete must not reach them */
             lstrcpynW(g_schemes[g_scheme_count].key, name, 128);
             swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s", APPEVENTS_NAMES_KEY, name);
             read_reg_default_sz(HKEY_CURRENT_USER, subkey, disp, ARRAY_SIZE(disp));
@@ -425,34 +496,41 @@ static void load_sound_schemes(HWND hwnd, const WCHAR *select_key)
 
 static void load_sound_events(void)
 {
-    static const struct { const WCHAR *key; const WCHAR *label; } fallback[] = {
-        { L"SystemAsterisk",    L"Asterisk" },
-        { L"Close",             L"Close Program" },
-        { L"SystemHand",        L"Critical Stop" },
-        { L".Default",          L"Default Beep" },
-        { L"DeviceConnect",     L"Device Connect" },
-        { L"DeviceDisconnect",  L"Device Disconnect" },
-        { L"SystemExclamation", L"Exclamation" },
-        { L"SystemExit",        L"Exit Windows" },
-        { L"Maximize",          L"Maximize" },
-        { L"MenuCommand",       L"Menu Command" },
-        { L"MenuPopup",         L"Menu Popup" },
-        { L"Minimize",          L"Minimize" },
-        { L"MailBeep",          L"New Mail Notification" },
-        { L"Open",              L"Open Program" },
-        { L"AppGPFault",        L"Program Error" },
-        { L"SystemQuestion",    L"Question" },
-        { L"RestoreDown",       L"Restore Down" },
-        { L"RestoreUp",         L"Restore Up" },
-        { L"SystemStart",       L"Start Windows" },
-        { L"WindowsLogoff",     L"Windows Logoff" },
-        { L"WindowsLogon",      L"Windows Logon" },
+    /* the events of Windows; the registry has only those a theme or this page gave a sound */
+    static const struct { const WCHAR *key; UINT label; } known[] = {
+        { L"SystemAsterisk",    IDS_EVENT_ASTERISK },
+        { L"Close",             IDS_EVENT_CLOSE },
+        { L"SystemHand",        IDS_EVENT_HAND },
+        { L".Default",          IDS_EVENT_DEFAULT },
+        { L"DeviceConnect",     IDS_EVENT_CONNECT },
+        { L"DeviceDisconnect",  IDS_EVENT_DISCONNECT },
+        { L"SystemExclamation", IDS_EVENT_EXCLAMATION },
+        { L"SystemExit",        IDS_EVENT_EXIT },
+        { L"Maximize",          IDS_EVENT_MAXIMIZE },
+        { L"MenuCommand",       IDS_EVENT_MENUCOMMAND },
+        { L"MenuPopup",         IDS_EVENT_MENUPOPUP },
+        { L"Minimize",          IDS_EVENT_MINIMIZE },
+        { L"MailBeep",          IDS_EVENT_MAIL },
+        { L"Open",              IDS_EVENT_OPEN },
+        { L"AppGPFault",        IDS_EVENT_GPFAULT },
+        { L"SystemQuestion",    IDS_EVENT_QUESTION },
+        { L"RestoreDown",       IDS_EVENT_RESTOREDOWN },
+        { L"RestoreUp",         IDS_EVENT_RESTOREUP },
+        { L"SystemStart",       IDS_EVENT_START },
+        { L"WindowsLogoff",     IDS_EVENT_LOGOFF },
+        { L"WindowsLogon",      IDS_EVENT_LOGON },
     };
     HKEY hApps;
     DWORD idx;
     int i;
 
-    g_event_count = 0;
+    for (i = 0; i < (int)ARRAY_SIZE(known); i++)
+    {
+        lstrcpyW(g_events[i].key, known[i].key);
+        LoadStringW(g_hInstance, known[i].label, g_events[i].label, ARRAY_SIZE(g_events[i].label));
+    }
+    g_event_count = (int)ARRAY_SIZE(known);
+
     if (!RegOpenKeyExW(HKEY_CURRENT_USER, APPEVENTS_APPS_KEY, 0, KEY_ENUMERATE_SUB_KEYS, &hApps))
     {
         for (idx = 0; g_event_count < MAX_SOUND_EVENTS; idx++)
@@ -462,26 +540,24 @@ static void load_sound_events(void)
 
             if (RegEnumKeyExW(hApps, idx, key, &key_len, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
                 break;
-            lstrcpynW(g_events[g_event_count].key, key, 128);
+            for (i = 0; i < (int)ARRAY_SIZE(known); i++) if (!wcsicmp(key, known[i].key)) break;
+            if (i < (int)ARRAY_SIZE(known)) continue;
+            lstrcpyW(g_events[g_event_count].key, key);
             swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s", APPEVENTS_LABELS_KEY, key);
             read_reg_default_sz(HKEY_CURRENT_USER, subkey, label, ARRAY_SIZE(label));
-            lstrcpynW(g_events[g_event_count].label, label[0] ? label : key, 128);
-            swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s\\.Current", APPEVENTS_APPS_KEY, key);
-            read_reg_default_sz(HKEY_CURRENT_USER, subkey, g_events[g_event_count].current, MAX_PATH);
+            lstrcpyW(g_events[g_event_count].label, label[0] ? label : key);
             g_event_count++;
         }
         RegCloseKey(hApps);
     }
 
-    if (g_event_count == 0)
+    for (i = 0; i < g_event_count; i++)
     {
-        for (i = 0; i < (int)ARRAY_SIZE(fallback); i++)
-        {
-            lstrcpynW(g_events[i].key, fallback[i].key, 128);
-            lstrcpynW(g_events[i].label, fallback[i].label, 128);
-            g_events[i].current[0] = 0;
-        }
-        g_event_count = (int)ARRAY_SIZE(fallback);
+        WCHAR subkey[300];
+
+        swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s\\.Current", APPEVENTS_APPS_KEY, g_events[i].key);
+        read_reg_default_sz(HKEY_CURRENT_USER, subkey, g_events[i].current, MAX_PATH);
+        lstrcpyW(g_events[i].saved, g_events[i].current);
     }
 }
 
@@ -514,11 +590,15 @@ static void show_event_sound(HWND hwnd, int index)
     g_snd_updating = TRUE;
     if (index >= 0 && index < g_event_count && g_events[index].current[0])
     {
-        const WCHAR *val = g_events[index].current;
-        if (SendMessageW(hFile, CB_FINDSTRINGEXACT, -1, (LPARAM)val) == CB_ERR)
-            SetWindowTextW(hFile, val);
-        else
-            SendMessageW(hFile, CB_SELECTSTRING, -1, (LPARAM)val);
+        const WCHAR *val = g_events[index].current, *name = sound_basename(val);
+        WCHAR media[MAX_PATH];
+        int found = CB_ERR;
+
+        /* the list has the names of the files in the Media folder */
+        if (get_sound_path(name, media) && !wcsicmp(val, name == val ? name : media))
+            found = (int)SendMessageW(hFile, CB_FINDSTRINGEXACT, -1, (LPARAM)name);
+        SendMessageW(hFile, CB_SETCURSEL, found, 0);
+        if (found == CB_ERR) SetWindowTextW(hFile, val);
     }
     else
         SendMessageW(hFile, CB_SETCURSEL, 0, 0);
@@ -581,6 +661,38 @@ static void set_event_sound(HWND hwnd, int sel, const WCHAR *path)
     SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
 }
 
+static void scheme_message(HWND hwnd, UINT id)
+{
+    WCHAR text[128], caption[64];
+
+    GetWindowTextW(hwnd, caption, ARRAY_SIZE(caption));
+    LoadStringW(g_hInstance, id, text, ARRAY_SIZE(text));
+    MessageBoxW(hwnd, text, caption, MB_OK | MB_ICONEXCLAMATION);
+}
+
+/* Save the sounds shown as a scheme.  The registry key gets the name without backslashes, which would make keys below
+ * keys; the name itself is the value.  KEY holds 128 characters. */
+static BOOL save_sound_scheme(const WCHAR *name, WCHAR *key)
+{
+    WCHAR subkey[384], *p;
+    BOOL ret;
+    int i;
+
+    for (i = 0; i < g_scheme_count; i++)   /* saving under a name that exists replaces that scheme */
+        if (!g_schemes[i].is_builtin && !wcsicmp(g_schemes[i].display, name)) break;
+    lstrcpynW(key, i < g_scheme_count ? g_schemes[i].key : name, 128);
+    for (p = key; *p; p++) if (*p == '\\') *p = '_';
+
+    swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s", APPEVENTS_NAMES_KEY, key);
+    ret = write_reg_default_sz(HKEY_CURRENT_USER, subkey, name);
+    for (i = 0; i < g_event_count && ret; i++)
+    {
+        swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s\\%s", APPEVENTS_APPS_KEY, g_events[i].key, key);
+        ret = write_reg_default_sz(HKEY_CURRENT_USER, subkey, g_events[i].current);
+    }
+    return ret;
+}
+
 static INT_PTR CALLBACK save_snd_scheme_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     WCHAR *out = (WCHAR *)GetWindowLongPtrW(hwnd, DWLP_USER);
@@ -590,8 +702,7 @@ static INT_PTR CALLBACK save_snd_scheme_proc(HWND hwnd, UINT msg, WPARAM wparam,
     case WM_INITDIALOG:
         out = (WCHAR *)lparam;
         SetWindowLongPtrW(hwnd, DWLP_USER, lparam);
-        if (out && out[0] && wcscmp(out, L".Default") && wcscmp(out, L".None"))
-            SetDlgItemTextW(hwnd, IDC_SND_SCHEMENAME, out);
+        SetDlgItemTextW(hwnd, IDC_SND_SCHEMENAME, out);
         SendDlgItemMessageW(hwnd, IDC_SND_SCHEMENAME, EM_SETLIMITTEXT, 127, 0);
         SendDlgItemMessageW(hwnd, IDC_SND_SCHEMENAME, EM_SETSEL, 0, -1);
         SetFocus(GetDlgItem(hwnd, IDC_SND_SCHEMENAME));
@@ -600,7 +711,8 @@ static INT_PTR CALLBACK save_snd_scheme_proc(HWND hwnd, UINT msg, WPARAM wparam,
     case WM_COMMAND:
         if (LOWORD(wparam) == IDOK)
         {
-            WCHAR raw[128], *start, *end, msg_text[128];
+            WCHAR raw[128], *start, *end;
+            int i;
             GetDlgItemTextW(hwnd, IDC_SND_SCHEMENAME, raw, ARRAY_SIZE(raw));
             start = raw;
             while (*start == L' ' || *start == L'\t') start++;
@@ -608,17 +720,18 @@ static INT_PTR CALLBACK save_snd_scheme_proc(HWND hwnd, UINT msg, WPARAM wparam,
             while (end > start && (end[-1] == L' ' || end[-1] == L'\t')) *--end = 0;
             if (!start[0])
             {
-                LoadStringW(g_hInstance, IDS_SND_SCHEME_EMPTY, msg_text, ARRAY_SIZE(msg_text));
-                MessageBoxW(hwnd, msg_text, L"Save Scheme As", MB_OK | MB_ICONEXCLAMATION);
+                scheme_message(hwnd, IDS_SND_SCHEME_EMPTY);
                 return TRUE;
             }
-            if (!wcsicmp(start, L".Default") || !wcsicmp(start, L".None"))
+            for (i = 0; i < g_scheme_count; i++)
+                if (g_schemes[i].is_builtin && !wcsicmp(start, g_schemes[i].display)) break;
+            /* a key with a leading dot next to the schemes is not a scheme: .Default, .Current, .Original */
+            if (start[0] == L'.' || i < g_scheme_count)
             {
-                LoadStringW(g_hInstance, IDS_SND_SCHEME_BUILTIN, msg_text, ARRAY_SIZE(msg_text));
-                MessageBoxW(hwnd, msg_text, L"Save Scheme As", MB_OK | MB_ICONEXCLAMATION);
+                scheme_message(hwnd, IDS_SND_SCHEME_BUILTIN);
                 return TRUE;
             }
-            if (out) lstrcpynW(out, start, 128);
+            lstrcpynW(out, start, 128);
             EndDialog(hwnd, IDOK);
             return TRUE;
         }
@@ -661,6 +774,7 @@ static INT_PTR CALLBACK SoundsPageProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
         g_snd_dirty = FALSE;
         read_reg_default_sz(HKEY_CURRENT_USER, APPEVENTS_SCHEMES_KEY, g_active_scheme, ARRAY_SIZE(g_active_scheme));
         if (!g_active_scheme[0]) lstrcpyW(g_active_scheme, L".Default");
+        lstrcpyW(g_saved_scheme, g_active_scheme);
 
         load_sound_schemes(hwnd, g_active_scheme);
         populate_sound_files_combo(hwnd);
@@ -695,14 +809,7 @@ static INT_PTR CALLBACK SoundsPageProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
         }
         else if (pnm && pnm->code == PSN_APPLY && g_snd_dirty)
         {
-            int i;
-            write_reg_default_sz(HKEY_CURRENT_USER, APPEVENTS_SCHEMES_KEY, g_active_scheme);
-            for (i = 0; i < g_event_count; i++)
-            {
-                WCHAR subkey[384];
-                swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s\\.Current", APPEVENTS_APPS_KEY, g_events[i].key);
-                write_reg_default_sz(HKEY_CURRENT_USER, subkey, g_events[i].current);
-            }
+            apply_sounds();
             g_snd_dirty = FALSE;
             return TRUE;
         }
@@ -716,23 +823,11 @@ static INT_PTR CALLBACK SoundsPageProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
             if (HIWORD(wparam) == CBN_SELCHANGE)
             {
                 int sel = (int)SendDlgItemMessageW(hwnd, IDC_SND_SCHEME, CB_GETCURSEL, 0, 0);
-                int i;
 
                 if (sel >= 0 && sel < g_scheme_count)
                 {
                     lstrcpynW(g_active_scheme, g_schemes[sel].key, ARRAY_SIZE(g_active_scheme));
-                    for (i = 0; i < g_event_count; i++)
-                    {
-                        if (!wcsicmp(g_active_scheme, L".None"))
-                            g_events[i].current[0] = 0;
-                        else
-                        {
-                            WCHAR subkey[384];
-                            swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s\\%s",
-                                     APPEVENTS_APPS_KEY, g_events[i].key, g_active_scheme);
-                            read_reg_default_sz(HKEY_CURRENT_USER, subkey, g_events[i].current, MAX_PATH);
-                        }
-                    }
+                    read_scheme_sounds(g_active_scheme);
                     EnableWindow(GetDlgItem(hwnd, IDC_SND_DELETE), !g_schemes[sel].is_builtin);
                     refresh_events_listview(hwnd);
                     g_snd_dirty = TRUE;
@@ -743,24 +838,19 @@ static INT_PTR CALLBACK SoundsPageProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
 
         case IDC_SND_SAVEAS:
         {
-            WCHAR name[128];
+            int sel = find_scheme_index(g_active_scheme);
+            WCHAR name[128] = { 0 }, key[128];
 
-            lstrcpynW(name, g_active_scheme, ARRAY_SIZE(name));
+            if (sel >= 0 && !g_schemes[sel].is_builtin) lstrcpyW(name, g_schemes[sel].display);
             if (DialogBoxParamW(g_hInstance, MAKEINTRESOURCEW(IDD_SND_SAVESCHEME),
                                 hwnd, save_snd_scheme_proc, (LPARAM)name) == IDOK)
             {
-                WCHAR subkey[384];
-                int i;
-
-                swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s", APPEVENTS_NAMES_KEY, name);
-                write_reg_default_sz(HKEY_CURRENT_USER, subkey, name);
-                for (i = 0; i < g_event_count; i++)
+                if (!save_sound_scheme(name, key))
                 {
-                    swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s\\%s",
-                             APPEVENTS_APPS_KEY, g_events[i].key, name);
-                    write_reg_default_sz(HKEY_CURRENT_USER, subkey, g_events[i].current);
+                    scheme_message(GetParent(hwnd), IDS_SND_SAVE_FAIL);
+                    return TRUE;
                 }
-                lstrcpynW(g_active_scheme, name, ARRAY_SIZE(g_active_scheme));
+                lstrcpyW(g_active_scheme, key);
                 load_sound_schemes(hwnd, g_active_scheme);
                 g_snd_dirty = TRUE;
                 SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
@@ -773,17 +863,12 @@ static INT_PTR CALLBACK SoundsPageProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
             int sel = (int)SendDlgItemMessageW(hwnd, IDC_SND_SCHEME, CB_GETCURSEL, 0, 0);
             if (sel >= 0 && sel < g_scheme_count && !g_schemes[sel].is_builtin)
             {
-                int i;
                 delete_scheme_event_keys(g_schemes[sel].key);
                 lstrcpyW(g_active_scheme, L".Default");
-                for (i = 0; i < g_event_count; i++)
-                {
-                    WCHAR subkey[384];
-                    swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s\\.Default", APPEVENTS_APPS_KEY, g_events[i].key);
-                    read_reg_default_sz(HKEY_CURRENT_USER, subkey, g_events[i].current, MAX_PATH);
-                }
+                read_scheme_sounds(g_active_scheme);
                 load_sound_schemes(hwnd, g_active_scheme);
                 refresh_events_listview(hwnd);
+                SetFocus(GetDlgItem(hwnd, IDC_SND_SCHEME));   /* Delete had it and is gray now */
                 g_snd_dirty = TRUE;
                 SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
             }
@@ -799,7 +884,13 @@ static INT_PTR CALLBACK SoundsPageProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
                 if (HIWORD(wparam) == CBN_SELCHANGE)
                 {
                     int idx = (int)SendDlgItemMessageW(hwnd, IDC_SND_FILE, CB_GETCURSEL, 0, 0);
-                    if (idx >= 0) SendDlgItemMessageW(hwnd, IDC_SND_FILE, CB_GETLBTEXT, idx, (LPARAM)path);
+                    WCHAR name[MAX_PATH] = { 0 };
+
+                    if (idx > 0)   /* 0 is (None) */
+                    {
+                        SendDlgItemMessageW(hwnd, IDC_SND_FILE, CB_GETLBTEXT, idx, (LPARAM)name);
+                        get_sound_path(name, path);
+                    }
                 }
                 else
                     GetDlgItemTextW(hwnd, IDC_SND_FILE, path, ARRAY_SIZE(path));
@@ -809,22 +900,10 @@ static INT_PTR CALLBACK SoundsPageProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
 
         case IDC_SND_PLAY:
         {
-            WCHAR path[MAX_PATH], expanded[MAX_PATH];
+            WCHAR path[MAX_PATH], full[MAX_PATH];
             GetDlgItemTextW(hwnd, IDC_SND_FILE, path, ARRAY_SIZE(path));
-            if (!is_none_sound(path))
-            {
-                ExpandEnvironmentStringsW(path, expanded, ARRAY_SIZE(expanded));
-                if (is_full_path(expanded))
-                    PlaySoundW(expanded, NULL, SND_FILENAME | SND_ASYNC);
-                else
-                {
-                    WCHAR fullpath[MAX_PATH];
-                    GetWindowsDirectoryW(fullpath, ARRAY_SIZE(fullpath));
-                    lstrcatW(fullpath, L"\\Media\\");
-                    lstrcatW(fullpath, expanded);
-                    PlaySoundW(fullpath, NULL, SND_FILENAME | SND_ASYNC);
-                }
-            }
+            if (!is_none_sound(path) && get_sound_path(path, full))
+                PlaySoundW(full, NULL, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
             return TRUE;
         }
 
@@ -846,10 +925,8 @@ static INT_PTR CALLBACK SoundsPageProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
             ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY;
             if (GetOpenFileNameW(&ofn))
             {
-                g_snd_updating = TRUE;
-                SetDlgItemTextW(hwnd, IDC_SND_FILE, file);
-                g_snd_updating = FALSE;
                 set_event_sound(hwnd, ev, file);
+                show_event_sound(hwnd, ev);
             }
             return TRUE;
         }

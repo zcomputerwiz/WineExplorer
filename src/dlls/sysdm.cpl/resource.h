@@ -60,6 +60,17 @@
 #define IDS_STARTREC_SMALL_DUMP  12
 #define IDS_STARTREC_KERNEL_DUMP 13
 #define IDS_STARTREC_FULL_DUMP   14
+#define IDS_FX_MENU_ANIM         21
+#define IDS_FX_TOOLTIP_ANIM      22
+#define IDS_FX_DROP_SHADOW       23
+#define IDS_FX_CURSOR_SHADOW     24
+#define IDS_FX_DRAG_FULL         25
+#define IDS_FX_COMBO_ANIM        26
+#define IDS_FX_FONT_SMOOTH       27
+#define IDS_FX_LISTBOX_SMOOTH    28
+#define IDS_FX_WEBVIEW           29
+#define IDS_FX_VISUAL_STYLES     30
+#define IDS_FX_NO_STYLE          31
 
 /* General Page Controls */
 #define IDC_GEN_OS_LABEL       2001

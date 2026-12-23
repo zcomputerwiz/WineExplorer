@@ -43,7 +43,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 #define WM_VOLUMETRAY_NOTIFY (WM_APP + 210)
 #define IDT_VOLUMETRAY_TIMER 102
 #define VOLUMETRAY_CLASS_NAME L"Volume Tray Window"
-#define STSERVICE_VOLUME 0x00000001
+/* bits of Applets\SysTray "Services" as on Windows: 1 power, 2 unplug or eject hardware, 4 volume */
+#define STSERVICE_VOLUME 0x00000004
 
 static HWND g_hwnd_volumetray = NULL;
 static NOTIFYICONDATAW g_vol_nid = {0};
@@ -56,8 +57,9 @@ static BOOL is_volume_icon_enabled(void)
     DWORD services = STSERVICE_VOLUME;
     DWORD size = sizeof(services);
 
-    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Applets\\SysTray",
-                 L"Services", RRF_RT_REG_DWORD, NULL, &services, &size);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Applets\\SysTray",
+                     L"Services", RRF_RT_REG_DWORD, NULL, &services, &size))
+        return TRUE;
     return (services & STSERVICE_VOLUME) != 0;
 }
 

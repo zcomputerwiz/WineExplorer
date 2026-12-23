@@ -28,6 +28,29 @@
 #define IDS_SND_NO_SOUNDS        12
 #define IDS_SND_SCHEME_EMPTY     13
 #define IDS_SND_SCHEME_BUILTIN   14
+#define IDS_SND_SAVE_FAIL        15
+
+#define IDS_EVENT_ASTERISK       30
+#define IDS_EVENT_CLOSE          31
+#define IDS_EVENT_HAND           32
+#define IDS_EVENT_DEFAULT        33
+#define IDS_EVENT_CONNECT        34
+#define IDS_EVENT_DISCONNECT     35
+#define IDS_EVENT_EXCLAMATION    36
+#define IDS_EVENT_EXIT           37
+#define IDS_EVENT_MAXIMIZE       38
+#define IDS_EVENT_MENUCOMMAND    39
+#define IDS_EVENT_MENUPOPUP      40
+#define IDS_EVENT_MINIMIZE       41
+#define IDS_EVENT_MAIL           42
+#define IDS_EVENT_OPEN           43
+#define IDS_EVENT_GPFAULT        44
+#define IDS_EVENT_QUESTION       45
+#define IDS_EVENT_RESTOREDOWN    46
+#define IDS_EVENT_RESTOREUP      47
+#define IDS_EVENT_START          48
+#define IDS_EVENT_LOGOFF         49
+#define IDS_EVENT_LOGON          50
 
 #define IDI_CPL_MMSYS            100
 #define IDI_SYSSOUND             101

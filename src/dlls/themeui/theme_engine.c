@@ -95,41 +95,37 @@ static const COLOR_MAP color_table[] =
 
 static void expand_theme_path(const WCHAR *src, WCHAR *dst, DWORD dst_len)
 {
-    WCHAR temp[MAX_PATH];
-    WCHAR windir[MAX_PATH];
-    WCHAR resdir[MAX_PATH];
-
-    GetWindowsDirectoryW(windir, MAX_PATH);
-    lstrcpyW(resdir, windir);
-    lstrcatW(resdir, L"\\Resources");
-
-    /* Handle common theme path variables */
-    if (wcsstr(src, L"%ResourceDir%"))
+    static const struct { const WCHAR *name, *folder; } vars[] =
     {
-        const WCHAR *p = src + lstrlenW(L"%ResourceDir%");
-        lstrcpyW(temp, resdir);
-        lstrcatW(temp, p);
+        { L"%ResourceDir%", L"\\Resources" }, { L"%WinDir%", L"" }, { L"%SystemRoot%", L"" },
+    };
+    WCHAR temp[MAX_PATH], windir[MAX_PATH];
+    const WCHAR *folder = NULL, *rest = src;
+    unsigned int i;
+    DWORD len;
+
+    /* the variables theme files start their paths with */
+    for (i = 0; i < ARRAY_SIZE(vars) && !folder; i++)
+    {
+        if (wcsnicmp(src, vars[i].name, lstrlenW(vars[i].name))) continue;
+        folder = vars[i].folder;
+        rest = src + lstrlenW(vars[i].name);
     }
-    else if (wcsstr(src, L"%WinDir%"))
+
+    /* a theme file comes from anywhere: a path that is too long is dropped, not written past the buffer */
+    dst[0] = 0;
+    if (folder)
     {
-        const WCHAR *p = src + lstrlenW(L"%WinDir%");
+        GetWindowsDirectoryW(windir, MAX_PATH);
+        if (lstrlenW(windir) + lstrlenW(folder) + 1 + lstrlenW(rest) >= MAX_PATH) return;
         lstrcpyW(temp, windir);
-        if (*p != L'\\' && *p != L'/') lstrcatW(temp, L"\\");
-        lstrcatW(temp, p);
+        lstrcatW(temp, folder);
+        if (*rest != L'\\' && *rest != L'/') lstrcatW(temp, L"\\");
+        lstrcatW(temp, rest);
+        src = temp;
     }
-    else if (wcsstr(src, L"%SystemRoot%"))
-    {
-        const WCHAR *p = src + lstrlenW(L"%SystemRoot%");
-        lstrcpyW(temp, windir);
-        if (*p != L'\\' && *p != L'/') lstrcatW(temp, L"\\");
-        lstrcatW(temp, p);
-    }
-    else
-    {
-        lstrcpynW(temp, src, MAX_PATH);
-    }
-
-    ExpandEnvironmentStringsW(temp, dst, dst_len);
+    len = ExpandEnvironmentStringsW(src, dst, dst_len);
+    if (!len || len > dst_len) dst[0] = 0;
 }
 
 static BOOL parse_rgb_string(const WCHAR *str, COLORREF *out_color)
