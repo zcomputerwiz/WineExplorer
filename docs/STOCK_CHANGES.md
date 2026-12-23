@@ -12189,3 +12189,21 @@ without the host, as before.
   work area. Sources without a size are not scaled. `update_virtual_source_mode` forgets the stored mode also when the host had no
   size before (a session started with its only monitor off).
 - Test: `scripts/wexbuild-root/x11-two-monitors.sh`, part `dark`.
+
+## server: the system group only on paths that no user can change (BXSRV-37, 2026-12-23)
+
+- `server/sysrun.c` (ours): `find_place` finds the folder of a path's entry step by step with open descriptors, or in one call with `openat2` for a
+  name on drive C: without a link. It says whether the group may be used there: the folder lies in the machine root, and every link on the way
+  belongs to root, admins_user or session 0's account and is in a folder of one of them. Only links on the file system of the machine root or of `/` count. `sysrun_open`, `_mkdir`, `_rmdir`, `_unlink`, `_rename`, `_link`,
+  `_stat`, `_lstat` and `_realpath` work relative to that folder and never follow the entry itself.
+- `own_prefix_path`: a client with the group whose prefix is the user's own (an administrator's desktop in Safe Mode, the session's services.exe) names
+  C: and Z: through the user's links. Told apart by the name: only one spelled `PREFIX/dosdevices/c:/` or `/z:/`, where PREFIX is the folder that this
+  server serves (`config_dir_fd`, by device and inode), and only while the link leads to the machine root's folder of the same name, or to `/`.
+  An elevated program's prefix is the machine root, so its names never start like that.
+- `find_users_place`: anywhere else an elevated client has the user's rights. The group is used there only for files and folders that the user owns, who could
+  open them up anyway: for what an elevated program has locked in the user's folders, and so that new files keep the system group.
+- `server/fd.c`: every descriptor that `sysrun_open` returns is noted (`sysrun_note_fd`), and `closed_fd.sysrun` says where the file's **name** is, which decides
+  about rename, link, reparse points and removal on close (a link is renamed and removed itself). `sysrun_check_name` asks whether that name
+  still leads straight to the opened file; `root_name_ok` the same for a folder that a name is relative to. `dup_fd_object` and `create_anonymous_fd` keep the note right.
+- `server/file.c`: `create_file`'s two lookups go through `sysrun_fstatat`; `sysrun_fchmod`, `sd_set_inherited_users` and `set_owned_file_info` use the
+  group and the owner's rights only for a descriptor that was opened with the group in the machine root.
