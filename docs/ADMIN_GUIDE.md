@@ -185,6 +185,21 @@ The script creates a backup in `~/.wine/pre-split-backup-<timestamp>`, replaces 
 
 ---
 
+### 4.6 Automatic Logon and Protected Data
+
+Programs protect saved passwords and private keys with keys that open with the user's logon password (`CryptProtectData`, `docs/DPAPI_SECRETS.md`).
+At an automatic logon nobody types it, so an account that lightdm logs on automatically (`autologin-user`) keeps a second key that opens without the
+password. As on Windows, this means: **whoever can start the computer, or read its disk, can open what this account's programs protected.**
+
+- After you switch automatic logon on for an account with a password, log it on once with the password. Until then its programs cannot open
+  their protected data; the journal says so at each automatic logon (`journalctl | grep pam_wexprotect`).
+- After you switch it off, the second key goes at the next logon with the password. A backup or a disk image made in between still opens the
+  data, also what was saved later.
+- When you reset the password (Computer Management, `passwd NAME` as root), the data from before stays closed, also at an automatic logon, until the old
+  password is set again. To clear the password instead does not close it.
+- The setting is read from lightdm itself. While one of its files has a bad line or cannot be read, the second key is neither made nor
+  removed; the journal has a warning at each logon.
+
 ## 5. DWM Registry Feature Gates
 
 Desktop Window Manager (DWM) features, composition behavior, and visual styles are controlled via registry values located in `HKCU\Software\WineExplorer\Shell` (and related project subkeys).
