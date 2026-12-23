@@ -688,6 +688,23 @@ static void screen_setup_message(const char *const *lines, int nlines)
     }
 }
 
+/* TRUE when the text phase has already installed on this partition and the graphical phase has not finished: the mark
+ * that the CD's menu looks for as well. Read only, without the journal; the partition is left as it is. */
+static bool setup_unfinished_on(const char *dev)
+{
+    char dir[] = "/run/wexsetup-XXXXXX", path[64];
+    bool found = false;
+
+    if (!mkdtemp(dir)) return false;
+    if (mount(dev, dir, "ext4", MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, "noload") == 0) {
+        snprintf(path, sizeof(path), "%s/etc/wineexplorer/setup/stage", dir);
+        found = access(path, F_OK) == 0;
+        umount(dir);
+    }
+    rmdir(dir);
+    return found;
+}
+
 static void screen_mbr_disk(void)
 {
     static const char *const lines[] = {
@@ -941,6 +958,29 @@ SetupStage screen_partition(SetupState *state)
         int existing_parts = 0;
         for (int i = 0; i < num_entries[target_d]; ++i) {
             if (!entries[target_d][i].is_free_space) existing_parts++;
+        }
+
+        /* B323: the computer has started from the CD or USB stick again instead of the disk. Going on would erase what
+         * the round before has installed, without end. */
+        for (int i = 0; i < num_entries[target_d]; ++i) {
+            const PartitionEntry *pe = &entries[target_d][i];
+            if (pe->is_free_space || strcmp(pe->fstype, "ext4") != 0 || !setup_unfinished_on(pe->device)) continue;
+            close_all_disks(disks, num_disks);
+            static const char *const lines[] = {
+                "Setup has already copied its files to this computer's hard disk, but the",
+                "computer has started from the CD or USB stick again. No disk has been",
+                "changed.",
+                "",
+                "To continue Setup, take out the CD or USB stick and press ENTER to restart",
+                "your computer.",
+                "",
+                "To install again from the beginning, restart from the CD or USB stick and",
+                "choose \"Install Debian with WineExplorer\".",
+            };
+            screen_setup_message(lines, sizeof(lines) / sizeof(lines[0]));
+            sync();
+            system("reboot || systemctl reboot || true");
+            return STAGE_QUIT;
         }
 
         if (existing_parts > 0 && !state->repartition) {
