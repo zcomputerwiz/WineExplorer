@@ -202,7 +202,13 @@ static DWORD query(DISPLAY_CONTEXT *ctx,WEX_DISPLAY *display)
 }
 
 /* The modes and places of all active outputs, for the next session with the same outputs: a line "output x y rate(mHz)
- * primary(0/1) mode" for each in ~/.config/wineexplorer/display-layout (wine-explorer-session.sh). */
+ * primary(0/1) rotation mode" for each in ~/.config/wineexplorer/display-layout (wine-explorer-session.sh). */
+/* as xrandr --rotate has it; a mirrored picture is not kept */
+static const char *rotation_name(Rotation rotation)
+{
+    return rotation&RR_Rotate_90?"left":rotation&RR_Rotate_180?"inverted":rotation&RR_Rotate_270?"right":"normal";
+}
+
 NTSTATUS display_save_layout(void *args)
 {
     struct display_save_layout_params *params=args; Display *display; XRRScreenResources *resources=NULL;
@@ -227,8 +233,8 @@ NTSTATUS display_save_layout(void *args)
                 {
                     const XRRModeInfo *mode=&resources->modes[j];
                     if(mode->id!=crtc->mode) continue;
-                    length+=snprintf(text+length,sizeof(text)-length,"%.*s %d %d %u %d %.*s\n",output->nameLen,output->name,
-                                     crtc->x,crtc->y,(unsigned)describe(mode).refresh,resources->outputs[i]==primary,
+                    length+=snprintf(text+length,sizeof(text)-length,"%.*s %d %d %u %d %s %.*s\n",output->nameLen,output->name,
+                                     crtc->x,crtc->y,(unsigned)describe(mode).refresh,resources->outputs[i]==primary,rotation_name(crtc->rotation),
                                      (int)mode->nameLength,mode->name);
                     if(length>=sizeof(text)) { params->err=ERROR_MORE_DATA; length=0; }
                     break;

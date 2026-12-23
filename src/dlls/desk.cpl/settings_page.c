@@ -294,6 +294,21 @@ static INT_PTR CALLBACK confirm_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
     return FALSE;
 }
 
+/* The mode from before the change. After a change of the host's mode Wine knows it only when the host's event has come, and
+ * refuses the size until then. */
+static BOOL restore_mode(DEVMODEW *mode,DWORD flags)
+{
+    DWORD deadline=GetTickCount()+5000; MSG msg;
+
+    while(ChangeDisplaySettingsExW(NULL,mode,NULL,flags,NULL)!=DISP_CHANGE_SUCCESSFUL)
+    {
+        if((int)(GetTickCount()-deadline)>=0) return FALSE;
+        MsgWaitForMultipleObjects(0,NULL,FALSE,100,QS_SENDMESSAGE);
+        PeekMessageW(&msg,NULL,0,0,PM_NOREMOVE); /* handles sent messages only */
+    }
+    return TRUE;
+}
+
 /* one of several monitors; the others can have moved with it, so all of them go back */
 static BOOL apply_screen(HWND hwnd)
 {
@@ -352,7 +367,7 @@ static BOOL apply(HWND hwnd)
         { refresh(hwnd); return TRUE; }
     }
     if(native && WexDisplaySet(&change.old_host,FALSE)) restored=FALSE;
-    if(ChangeDisplaySettingsExW(NULL,&change.old_mode,NULL,keep==IDYES?CDS_UPDATEREGISTRY:0,NULL)!=DISP_CHANGE_SUCCESSFUL) restored=FALSE;
+    if(!restore_mode(&change.old_mode,keep==IDYES?CDS_UPDATEREGISTRY:0)) restored=FALSE;
     refresh(hwnd);
     if(!restored) MessageBoxW(hwnd,L"The previous display mode could not be restored.",L"Display Properties",MB_OK|MB_ICONEXCLAMATION);
     return ready==IDYES && keep!=IDYES && restored;

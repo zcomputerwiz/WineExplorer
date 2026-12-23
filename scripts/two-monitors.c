@@ -38,6 +38,8 @@ static BOOL CALLBACK put_monitor( HMONITOR monitor, HDC dc, RECT *rect, LPARAM l
     return TRUE;
 }
 
+static LONG change = -99;   /* what ChangeDisplaySettings returned */
+
 static void report( HWND hwnd, const WCHAR *path )
 {
     FILE *f = _wfopen( path, L"w" );
@@ -50,6 +52,7 @@ static void report( HWND hwnd, const WCHAR *path )
     if (!f) return;
     GetWindowRect( hwnd, &rect );
     put_rect( f, "window", &rect );
+    fprintf( f, "change %ld\n", change );
     fprintf( f, "zoomed %d\nclick %ld,%ld\nmonitors %d\n", !!IsZoomed( hwnd ), click.x, click.y, GetSystemMetrics( SM_CMONITORS ));
     fprintf( f, "virtual %d,%d,%d,%d\n", GetSystemMetrics( SM_XVIRTUALSCREEN ), GetSystemMetrics( SM_YVIRTUALSCREEN ),
              GetSystemMetrics( SM_CXVIRTUALSCREEN ), GetSystemMetrics( SM_CYVIRTUALSCREEN ));
@@ -173,6 +176,11 @@ int wmain( int argc, WCHAR **argv )
             SetWindowLongW( hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE );
             SetWindowPos( hwnd, HWND_TOP, info.rcMonitor.left, info.rcMonitor.top, info.rcMonitor.right - info.rcMonitor.left,
                           info.rcMonitor.bottom - info.rcMonitor.top, SWP_FRAMECHANGED );
+        }
+        else if (sscanf( line, "mode %d %d", &x, &y ) == 2)
+        {
+            DEVMODEW mode = { .dmSize = sizeof(mode), .dmFields = DM_PELSWIDTH | DM_PELSHEIGHT, .dmPelsWidth = x, .dmPelsHeight = y };
+            change = ChangeDisplaySettingsW( &mode, 0 );
         }
         else if (!strncmp( line, "span", 4 ) || !strncmp( line, "primary", 7 ))
         {

@@ -7,7 +7,7 @@
 # monitors and work areas programs see, taskbar on the primary only, desktop view over all, wallpaper on each, a window
 # maximized and full screen on the second, a click there, and where the window goes when its monitor goes.
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). SHELL_ARGS: default "/shell /monitors", as the
-# session script has it. PARTS: default "layouts metrics plug icons restart start settings"; "composition"
+# session script has it. PARTS: default "layouts metrics plug icons restart start settings one dock"; "composition"
 # (all effects on, in a run of its own) and BITS=32 (the test window as a 32-bit program) by request. Needs xserver-xorg-core and xserver-xorg-video-dummy. The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11two-out}
@@ -99,7 +99,7 @@ get() { sed -n "s/^$1 //p" "$OUT/answer-$tag.txt" | head -1; }
 # the colour of the screen at a Win32 point; the X screen starts at the upper left corner of all monitors
 pixel() { import -window root -crop 1x1+$(($1 - ox))+$(($2 - oy)) -depth 8 txt:- 2>/dev/null | grep -io '#[0-9a-f]\{6\}' | head -1; }
 picture() { import -window root "$OUT/$tag.png"; }
-session() { (timeout 1500 ./wine explorer.exe /desktop=Default,2304x800 ${SHELL_ARGS:-/shell /monitors} >>"$OUT/shell.log" 2>&1 &)
+session() { (timeout 1500 ./wine explorer.exe /desktop=Default,${DESK:-2304x800} ${SHELL_ARGS:-/shell /monitors} >>"$OUT/shell.log" 2>&1 &)
     till 120 'xwininfo -root -tree 2>/dev/null | grep -q "\"explorer.exe\".* 1280x[2-9][0-9]+"' || bad "no taskbar"; sleep 4; }
 probe() { (timeout 1500 ./wine 'C:\two-monitors.exe' 'C:\cmd.txt' 'C:\answer.txt' >/dev/null 2>&1 &); sleep 3; }
 # check TAG L T R B: the second monitor's rectangle in Win32 coordinates; the primary is always 0,0-1280,800
@@ -136,7 +136,7 @@ check() {
     import -window root "$OUT/$tag-full.png"
     tell normal; tell move $((l + 60)) $((t + 60)) 300 200
 }
-PARTS=${PARTS:-layouts metrics plug icons restart start settings}
+PARTS=${PARTS:-layouts metrics plug icons restart start settings one dock}
 export XDG_CONFIG_HOME=$OUT/config
 session; probe
 if [[ " $PARTS " = *" layouts "* ]]; then
@@ -243,11 +243,13 @@ session; probe
 check start-left -1024 0 0 768
 fi
 # Display Properties with both monitors: choose one, change its mode, say no and yes, unplug it with the dialog open
-if [[ " $PARTS " = *" settings "* ]]; then
+dsettings() {   # the Settings page: open it, ask it
     dask() { rm -f "$C/answer.txt"; tell settings-report; till 20 'grep -q "^end" "$C/answer.txt" 2>/dev/null' || bad "no answer"
         tr -d '\r' <"$C/answer.txt" >"$OUT/answer-$tag.txt"; }
     question() { till 40 'dask; [ "$(get question)" = '$1' ]' || bad "$tag: the question is $(get question), expected $1"; }
-    layout 0x0 big2 1280x0; ox=0; oy=0; tag=settings
+}
+if [[ " $PARTS " = *" settings "* ]]; then
+    dsettings; layout 0x0 big2 1280x0; ox=0; oy=0; tag=settings
     tell move 1340 60 300 200
     (timeout 600 ./wine rundll32 shell32.dll,Control_RunDLL desk.cpl desk,@Settings /open >/dev/null 2>&1 &)
     till 40 'dask; [ -n "$(get list)" ]' || { bad "$tag: the Settings page does not open"; picture; exit 1; }
@@ -277,6 +279,7 @@ if [[ " $PARTS " = *" settings "* ]]; then
     same "$tag: the second monitor in the new mode" "$(get monitor)" 1280,0,2080,600
     cp "$XDG_CONFIG_HOME/wineexplorer/display-layout" "$OUT/layout.txt" 2>/dev/null
     same "$tag: both are kept for the next logon" "$(cut -d' ' -f1-3,5 "$OUT/layout.txt" 2>/dev/null | tr '\n' ';')" "DUMMY0 0 0 1;DUMMY1 1280 0 0;"
+    same "$tag: with their rotation" "$(cut -d' ' -f6 "$OUT/layout.txt" | tr '\n' ';')" "normal;normal;"
     tag=settings-primary; tell settings-monitor 1; tell settings-resolution 1024 by 768; tell settings-apply; question 1; tell answer-yes; question 0
     sleep 2; ask; picture
     same "$tag: the primary one in the new mode" "$(get primary)" 0,0,1024,768
@@ -296,6 +299,52 @@ if [[ " $PARTS " = *" settings "* ]]; then
     same "logon with the same monitors" "$(restore same)" "DUMMY0 connected primary 1280x800+0+0;DUMMY1 connected 800x600+1280+0;"
     layout 0x0 off
     same "logon with one of them" "$(restore one)" "DUMMY0 connected primary 1280x800+0+0;"
+    # a turned one, if this X server can turn them
+    layout 0x0 big2 1280x0
+    if xrandr --output DUMMY1 --rotate left --pos 1280x0 2>/dev/null && xrandr --current | grep -q '^DUMMY1 connected 768x1024'; then
+        printf 'DUMMY0 0 0 59810 1 normal 1280x800\nDUMMY1 1280 0 60000 0 left big2\n' >"$XDG_CONFIG_HOME/wineexplorer/display-layout"
+        xrandr --output DUMMY1 --rotate normal
+        same "logon with a turned one" "$(restore turned)" "DUMMY0 connected primary 1280x800+0+0;DUMMY1 connected 768x1024+1280+0;"
+        xrandr --output DUMMY1 --rotate normal
+    else echo "INFO this X server does not turn a monitor"; fi
+fi
+if [[ " $PARTS " = *" one "* ]]; then
+    # a session with one monitor, as most have it: /monitors must not change anything
+    dsettings; layout 0x0 off; ox=0; oy=0; rm -f "$XDG_CONFIG_HOME/wineexplorer/display-layout"
+    timeout 30 ./server/wineserver -k; timeout 30 ./server/wineserver -w; sleep 1
+    : >"$OUT/shell.log"; WINEDEBUG=err+explorer DESK=1280x800 session; probe; tag=one; ask
+    same "$tag: one monitor" "$(get monitors),$(get primary)" 1,0,0,1280,800
+    same "$tag: no error of explorer's at the start" "$(grep -c 'err:explorer' "$OUT/shell.log")" 0
+    for m in "800 600" "640 480" "1280 800"; do set -- $m; tag=one-$1; tell mode $1 $2; sleep 2; ask; picture
+        same "$tag: a program changes the mode" "$(get change),$(get monitors),$(get primary)" "0,1,0,0,$1,$2"
+        same "$tag: the desktop and the taskbar follow" "$(get view) $(get tray | cut -d, -f3,4)" "0,0,$1,$2 $1,$2"
+    done
+    tag=one-settings
+    (timeout 600 ./wine rundll32 shell32.dll,Control_RunDLL desk.cpl desk,@Settings /open >/dev/null 2>&1 &)
+    till 40 'dask; [ -n "$(get list)" ]' || bad "$tag: the Settings page does not open"
+    same "$tag: a name, no list" "$(get list),$(get label)" 0,1
+    tag=one-no; tell settings-resolution 1024 by 768; tell settings-apply; question 1; ask; same "$tag: the new mode" "$(get primary)" 0,0,1024,768
+    tell answer-no; question 0; sleep 1; xrandr -q >/dev/null; sleep 3; ask; same "$tag: the one before is back" "$(get primary)" 0,0,1280,800
+    tag=one-yes; tell settings-resolution 1024 by 768; tell settings-apply; question 1; tell answer-yes; question 0; sleep 2; ask; picture
+    same "$tag: the new mode stays" "$(get primary) $(get tray | cut -d, -f3,4)" "0,0,1024,768 1024,768"
+    tell settings-close
+fi
+if [[ " $PARTS " = *" dock "* ]]; then
+    # a laptop: starts with its panel alone, gets a second, other monitor, goes on with that one, and comes back
+    layout 0x0 off; ox=0; oy=0
+    timeout 30 ./server/wineserver -k; timeout 30 ./server/wineserver -w; sleep 1
+    DESK=1280x800 session; probe
+    layout 0x0 big2 1280x0; tag=dock-both; ask; same "$tag" "$(get monitors) $(get primary) $(get monitor)" "2 0,0,1280,800 1280,0,2304,768"
+    for r in closed again; do
+        xrandr --output DUMMY0 --off --output DUMMY1 --mode big2 --pos 0x0 --primary; xrandr -q >/dev/null; sleep 3
+        tag=dock-$r; ask; picture
+        same "$tag: the other monitor alone" "$(get monitors) $(get primary)" "1 0,0,1024,768"
+        same "$tag: desktop and taskbar" "$(get view) $(get tray | cut -d, -f3,4)" "0,0,1024,768 1024,768"
+        same "$tag: the work area" "$(get primarywork)" "0,0,1024,$(get tray | cut -d, -f2)"
+        layout 0x0 off; tag=dock-$r-back; ask; picture
+        same "$tag: the first one alone" "$(get monitors) $(get primary) $(get view)" "1 0,0,1280,800 0,0,1280,800"
+        layout 0x0 big2 1280x0
+    done
 fi
 [ "$RC" = 0 ] && echo "PASS x11 two monitors" || echo "FAIL x11 two monitors"
 exit $RC

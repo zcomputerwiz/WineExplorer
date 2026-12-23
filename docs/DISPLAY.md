@@ -65,7 +65,7 @@ configuration and rollback if the entire CPL process is forcibly killed remain f
 
 With several monitors Settings lists them, and the picture shows where they are; a click there or the list chooses the one
 the resolution is for. After Yes the arrangement goes to `~/.config/wineexplorer/display-layout`, one line for each output:
-`output x y rate(mHz) primary(0/1) mode`. The X11 session script restores it at logon, only when exactly these outputs are
+`output x y rate(mHz) primary(0/1) rotation mode`. The X11 session script restores it at logon, only when exactly these outputs are
 active; the profile for one monitor is then not used. The monitors cannot be dragged to other places yet, and a Wayland
 session does not save them.
 

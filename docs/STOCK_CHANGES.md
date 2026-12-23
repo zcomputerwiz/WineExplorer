@@ -12033,7 +12033,8 @@ servers do not understand each other, so session 0's server, every user's server
 
 Stock Wine gives a virtual desktop one monitor. The X11 session runs on one, so with two monitors programs saw one wide
 one. `explorer.exe /desktop=... /monitors` (the session script) sets the desktop flag `DF_WINE_HOST_MONITORS`; without it
-everything is as before, and with one monitor on the host as well.
+everything is as before. With one monitor on the host the desktop has its one virtual monitor, and programs change its mode
+without the host, as before.
 
 - `include/ntuser.h`, `server/winstation.c`: the flag, passed on to new desktops and set on an existing one like the other two.
 - `programs/explorer/desktop.c`: `/monitors`; the desktop has the size of the virtual screen and follows it.
@@ -12046,7 +12047,12 @@ everything is as before, and with one monitor on the host as well.
   compositor leaves Wine's windows alone.
 - `dlls/win32u/sysparams.c` (`display_mode_changed`): on such a desktop all windows get `WM_DISPLAYCHANGE` when the host's
   monitors changed, as on Windows; stock Wine tells the desktop window only. Once per change, without waiting for answers.
+- `dlls/win32u/sysparams.c` (`add_virtual_source`): with one monitor left, or when its size changes on the host, such a desktop
+  takes the host's size: the stored one can be another monitor's (a laptop that is docked and closed). A mode set by a
+  program stays while the host's is the same.
 - `dlls/winex11.drv/display.c`: changing the mode of one monitor keeps the others.
+- `dlls/winex11.drv/xrandr.c` (`xrandr14_get_gpus`): the kept current modes are dropped when the devices are listed anew. Only
+  the desktop's process hears of a change by the host; another process passed on the modes from before it.
 - `dlls/winex11.drv/window.c`, `x11drv.h` (`origin`): a monitor that comes left of or above the primary one moves the origin
   of the virtual screen; X windows are placed again even when their Win32 position is the same (virtual desktop only: else
   the window manager does it).

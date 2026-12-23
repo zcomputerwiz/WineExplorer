@@ -69,13 +69,13 @@ DISPLAY_PROFILE="${XDG_CONFIG_HOME:-$HOME/.config}/wineexplorer/display"
 # make the primary monitor overlap its neighbour.
 DISPLAY_LAYOUT="$DISPLAY_PROFILE-layout"
 wex_restore_layout() {
-    local active saved out x y rate primary mode args=()
-    saved=$(awk 'NF >= 6 {print $1}' "$DISPLAY_LAYOUT" | sort)
+    local active saved out x y rate primary rotation mode args=()
+    saved=$(awk 'NF >= 7 {print $1}' "$DISPLAY_LAYOUT" | sort)
     active=$(xrandr --current | awk '/ connected (primary )?[0-9]+x[0-9]+/ {print $1}' | sort)
     [ -n "$saved" ] && [ "$saved" = "$active" ] || { echo "The saved arrangement is for other monitors, not used"; return 0; }
-    while read -r out x y rate primary mode; do
+    while read -r out x y rate primary rotation mode; do
         [[ "$x $y $rate" =~ ^-?[0-9]+\ -?[0-9]+\ [0-9]+$ ]] || return 0
-        args+=(--output "$out" --mode "$mode" --rate "$(awk -v rate="$rate" 'BEGIN {printf "%.3f", rate/1000}')" --pos "${x}x${y}")
+        args+=(--output "$out" --mode "$mode" --rate "$(awk -v rate="$rate" 'BEGIN {printf "%.3f", rate/1000}')" --pos "${x}x${y}" --rotate "$rotation")
         [ "$primary" != 1 ] || args+=(--primary)
     done < "$DISPLAY_LAYOUT"
     xrandr "${args[@]}" || true
