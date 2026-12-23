@@ -92,6 +92,7 @@
 #define IDS_NOPW_NOTE           72
 #define IDS_NOPW_ASK            73
 #define IDS_NOPW_BUTTON         74
+#define IDS_NOPW_OWN_WARN       75
 
 #define IDS_PIC_HEAD            80
 #define IDS_PIC_HEAD_OWN        81

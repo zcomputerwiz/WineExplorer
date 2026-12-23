@@ -74,6 +74,16 @@ start_fake || { cat "$OUT/fake.err"; echo "FAIL start_fake"; exit 1; }
 cat "$OUT/online.txt"
 grep -q "^COMPLETE: 0 failures" "$OUT/online.txt" && pass "online probe" || bad "online probe"
 grep -q '"op": "Delete"' "$OUT/bus.log" && pass "failed Wi-Fi profile deleted" || bad "failed Wi-Fi profile was not deleted"
+python3 - "$OUT/bus.log" <<'PY' && pass "Wi-Fi joins leave one profile" || bad "Wi-Fi joins did not leave one profile"
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+wifi = [r for r in rows if r.get('ssid') == 'HomeWifi']
+adds = [r for r in wifi if r.get('op') == 'AddAndActivateConnection']
+acts = [r for r in wifi if r.get('op') == 'ActivateConnection']
+assert len(adds) == 2, 'expected 2 AddAndActivateConnection calls, got %d' % len(adds)
+assert len(acts) >= 3, 'expected >= 3 ActivateConnection calls, got %d' % len(acts)
+assert wifi and wifi[-1].get('wifi_profiles') == 1, 'expected 1 HomeWifi profile, got %r' % (wifi[-1] if wifi else None)
+PY
 grep -q 'wrongpass\|correctpass' "$OUT/bus.log" "$OUT/online.log" && bad "Wi-Fi passphrase appeared in a log" || pass "Wi-Fi passphrase absent from logs"
 grep -q '"op": "Update2"' "$OUT/bus.log" && pass "Update2 called" || bad "Update2 not called"
 grep -q '"op": "Reapply"' "$OUT/bus.log" && pass "Reapply called" || bad "Reapply not called"

@@ -312,6 +312,7 @@ def commands():
             next_uid[0] += 1
             make(c['name'])
         elif c['op'] == 'delete':
+            log(op='DeleteUser', uid=users[c['name']]['uid'], remove=bool(c.get('remove', False)))
             objects.pop(c['name']).remove_from_connection()
             del users[c['name']]
         else:

@@ -162,6 +162,24 @@ static void update_security_pane(HWND hwnd, int selected_idx)
         /* Connect button enabled only if unsecure checkbox is checked */
         EnableWindow(hConnectBtn, SendMessageW(hUnsecureChk, BM_GETCHECK, 0, 0) == BST_CHECKED);
     }
+    else if (g_scan_entries[selected_idx].is_saved)
+    {
+        /* Saved profile: ask for the key only if the saved one is refused */
+        SetWindowTextW(hConnectBtn, L"&Connect");
+        EnableWindow(hConnectBtn, TRUE);
+
+        ShowWindow(hWarningIco, SW_HIDE);
+        ShowWindow(hWarningLbl, SW_HIDE);
+        ShowWindow(hUnsecureChk, SW_HIDE);
+
+        SetWindowTextW(hKeyInfoLbl, L"This wireless network is saved on this computer. Click Connect to join it.");
+        ShowWindow(hKeyInfoLbl, SW_SHOW);
+        ShowWindow(hKeyLbl, SW_HIDE);
+        ShowWindow(hKeyEdit, SW_HIDE);
+        ShowWindow(hKey2Lbl, SW_HIDE);
+        ShowWindow(hKey2Edit, SW_HIDE);
+        ShowWindow(hShowPwdChk, SW_HIDE);
+    }
     else
     {
         /* Protected Network */
@@ -241,11 +259,11 @@ static void refresh_network_list(HWND hwnd)
 }
 
 /* Joins the chosen network or leaves it, and says how it went. TRUE: joined, the dialog can close. */
-static BOOL connect_or_disconnect(HWND hwnd, const WLAN_NETWORK_ENTRY *entry)
+static BOOL connect_or_disconnect(HWND hwnd, WLAN_NETWORK_ENTRY *entry, int idx)
 {
     WCHAR key[128] = {0}, again[128] = {0}, info[200], error[700], text[900];
     HCURSOR old;
-    BOOL ok;
+    BOOL ok, need_key = entry->is_secure && !entry->is_saved;
 
     if (entry->is_connected)
     {
@@ -257,7 +275,7 @@ static BOOL connect_or_disconnect(HWND hwnd, const WLAN_NETWORK_ENTRY *entry)
         return FALSE;
     }
 
-    if (entry->is_secure)
+    if (need_key)
     {
         GetDlgItemTextW(hwnd, IDC_WZCQCFG_WEPK, key, ARRAY_SIZE(key));
         GetDlgItemTextW(hwnd, IDC_WZCQCFG_WEPK2, again, ARRAY_SIZE(again));
@@ -297,7 +315,18 @@ static BOOL connect_or_disconnect(HWND hwnd, const WLAN_NETWORK_ENTRY *entry)
     }
     swprintf(text, ARRAY_SIZE(text), L"Windows was unable to connect to the network \"%ls\".\n\n%ls", entry->ssid, error);
     MessageBoxW(hwnd, text, L"Wireless Network Connection", MB_OK | MB_ICONERROR);
-    if (entry->is_secure) SetFocus(GetDlgItem(hwnd, IDC_WZCQCFG_WEPK));
+    if (entry->is_secure)
+    {
+        if (entry->is_saved && wcsstr(error, L"network key or password"))
+        {
+            entry->is_saved = FALSE;
+            if (idx >= 0 && idx < g_scan_count && !wcscmp(g_scan_entries[idx].ssid, entry->ssid))
+                g_scan_entries[idx].is_saved = FALSE;
+            update_security_pane(hwnd, idx);
+        }
+        if (IsWindowVisible(GetDlgItem(hwnd, IDC_WZCQCFG_WEPK)))
+            SetFocus(GetDlgItem(hwnd, IDC_WZCQCFG_WEPK));
+    }
     return FALSE;
 }
 
@@ -408,7 +437,7 @@ static INT_PTR CALLBACK WlanSelectDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LP
                 /* a copy: the list is read again when the network is left */
                 WLAN_NETWORK_ENTRY entry = g_scan_entries[sel];
 
-                if (connect_or_disconnect(hwnd, &entry)) EndDialog(hwnd, IDOK);
+                if (connect_or_disconnect(hwnd, &entry, sel)) EndDialog(hwnd, IDOK);
             }
             break;
         }

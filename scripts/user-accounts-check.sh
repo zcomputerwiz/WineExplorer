@@ -108,6 +108,7 @@ drive "deleting, the files stay" "$UA" click:1018 has:1057 has:1058 click:1057 s
 logged "the account is gone" "delete doradoe"
 accounts 2 carol
 drive "deleting with the files" "$UA" shows:"Carol C" click:1018 has:1058 click:1058 shows:"cannot be undone" click:1 has:1012 close gone
+logged "the account is gone, with its files" "delete carol remove"
 bus_logged "AccountsService removes them" '"op": "DeleteUser", "uid": 50003' '"remove": true'
 accounts 2 dave
 drive "a user who is logged on is not deleted" "$UA" click:1018 shows:"is logged on" none:1057 none:1058 none:1 close gone
@@ -127,7 +128,7 @@ drive "Change Password with a wrong old password" "Change Password" has:1542 tex
 [ "$(cat "$OUT/pw/password")" = old-secret ] && pass "nothing was changed" || bad "the password was changed"
 drive "Change Password" "Change Password" text:1542=old-secret text:1543=new-secret text:1544=new-secret click:1 box:"has been changed" gone
 [ "$(cat "$OUT/pw/password")" = new-secret ] && grep -qx exchange "$OUT/pw/log" && pass "passwd got the old and the new password" || bad "passwd: $(cat "$OUT/pw/log")"
-drive "removing the own password asks for it" "$UA" click:1015 has:1042 text:1042=guess click:1 box:"incorrect" text:1042=new-secret click:1 has:1014 none:1015 close gone
+drive "removing the own password asks for it" "$UA" click:1015 shows:"saved passwords and encrypted data" has:1042 text:1042=guess click:1 box:"incorrect" text:1042=new-secret click:1 has:1014 none:1015 close gone
 logged "only then it is removed" "password root blank"
 [ "$(cat "$OUT/pw/password")" = new-secret ] && pass "checking it changed nothing" || bad "the check changed the password"
 

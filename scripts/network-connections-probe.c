@@ -22,6 +22,7 @@ static DWORD (WINAPI *pWexNetSetIp)(HWND, const char *, const WEX_NET_IP *, DWOR
 static DWORD (WINAPI *pWexNetAction)(HWND, const char *, DWORD, DWORD *, char *, DWORD);
 static DWORD (WINAPI *pWexNetRename)(HWND, const char *, const char *, char *, DWORD);
 static DWORD (WINAPI *pWexNetJoinWifi)(HWND, const char *, const char *, BOOL, DWORD *, char *, DWORD);
+static DWORD (WINAPI *pWexNetScanWifi)(WEX_WIFI_AP *, DWORD, DWORD *);
 static DWORD (WINAPI *pWexDnsFlush)(void);
 
 static void check(int cond, const char *label)
@@ -43,6 +44,7 @@ static int load_wexhost(void)
     LOAD(WexNetAction);
     LOAD(WexNetRename);
     LOAD(WexNetJoinWifi);
+    LOAD(WexNetScanWifi);
     LOAD(WexDnsFlush);
 #undef LOAD
     return 1;
@@ -113,14 +115,25 @@ static void run_no_reapply(void)
     check(err == ERROR_SUCCESS, "WexNetSetIp falls back to ActivateConnection when Reapply fails");
 }
 
+static int find_ap(const WEX_WIFI_AP *aps, DWORD count, const char *ssid)
+{
+    DWORD i;
+    for (i = 0; i < count; i++)
+        if (!strcmp(aps[i].ssid, ssid)) return (int)i;
+    return -1;
+}
+
 static void run_online(void)
 {
+    static const char long_suffix[] =
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.cccccccccccccccccccccccccccccc.example";
     WEX_NET_CONNECTION list[16];
+    WEX_WIFI_AP aps[16];
     WEX_NET_DETAILS det;
     WEX_NET_IP ip;
     DWORD count = 0, err, reason = 0;
     char msg[512];
-    int eth, wifi, vpn, br, docker;
+    int eth, wifi, vpn, br, docker, ap;
 
     err = pWexNetList(list, 16, &count);
     check(err == ERROR_SUCCESS, "WexNetList succeeds");
@@ -157,7 +170,7 @@ static void run_online(void)
     strcpy(ip.addresses, "192.168.10.50/24");
     strcpy(ip.gateways, "192.168.10.1/100");
     strcpy(ip.dns, "9.9.9.9 1.1.1.1");
-    strcpy(ip.search, "corp.example");
+    strcpy(ip.search, long_suffix);
     ip.method6 = WEX_NET_IP_MANUAL;
     strcpy(ip.addresses6, "2001:db8::50/64");
     strcpy(ip.gateway6, "2001:db8::1");
@@ -169,10 +182,10 @@ static void run_online(void)
     err = pWexNetGetIp("eth0", &ip);
     check(err == ERROR_SUCCESS && ip.method == WEX_NET_IP_MANUAL &&
           !strcmp(ip.addresses, "192.168.10.50/24") && !strcmp(ip.gateways, "192.168.10.1/100") &&
-          !strcmp(ip.dns, "9.9.9.9 1.1.1.1") && !strcmp(ip.search, "corp.example") &&
+          !strcmp(ip.dns, "9.9.9.9 1.1.1.1") && strlen(ip.search) == 100 && !strcmp(ip.search, long_suffix) &&
           ip.method6 == WEX_NET_IP_MANUAL && !strcmp(ip.addresses6, "2001:db8::50/64") &&
           !strcmp(ip.gateway6, "2001:db8::1") && !strcmp(ip.dns6, "2001:4860:4860::8888"),
-          "WexNetGetIp reads back written IPv4 and IPv6 settings");
+          "WexNetGetIp reads back written IPv4 (100-char DNS suffix) and IPv6 settings");
 
     err = pWexNetRename(NULL, "11111111-1111-1111-1111-111111111111", "Office VPN", msg, sizeof(msg));
     check(err == ERROR_SUCCESS, "WexNetRename updates VPN profile name");
@@ -180,12 +193,36 @@ static void run_online(void)
     err = pWexNetAction(NULL, "eth0", WEX_NET_ACTION_RENEW, &reason, msg, sizeof(msg));
     check(err == ERROR_SUCCESS, "WexNetAction renew succeeds");
 
+    count = 0;
+    err = pWexNetScanWifi(aps, 16, &count);
+    ap = find_ap(aps, count, "HomeWifi");
+    check(err == ERROR_SUCCESS && ap >= 0 && !aps[ap].saved, "HomeWifi is not saved before first join");
+
     err = pWexNetJoinWifi(NULL, "HomeWifi", "wrongpass", FALSE, &reason, msg, sizeof(msg));
     check(err == ERROR_CONNECTION_ABORTED && reason == WEX_NET_FAIL_KEY,
           "WexNetJoinWifi reports wrong key instead of claiming success");
 
     err = pWexNetJoinWifi(NULL, "HomeWifi", "correctpass", FALSE, &reason, msg, sizeof(msg));
     check(err == ERROR_SUCCESS, "WexNetJoinWifi succeeds with correct key");
+
+    count = 0;
+    err = pWexNetScanWifi(aps, 16, &count);
+    ap = find_ap(aps, count, "HomeWifi");
+    check(err == ERROR_SUCCESS && ap >= 0 && aps[ap].saved, "HomeWifi is marked saved after first join");
+
+    err = pWexNetJoinWifi(NULL, "HomeWifi", "", FALSE, &reason, msg, sizeof(msg));
+    check(err == ERROR_SUCCESS, "second WexNetJoinWifi activates saved profile without a key");
+
+    err = pWexNetJoinWifi(NULL, "HomeWifi", "wrongpass", FALSE, &reason, msg, sizeof(msg));
+    check(err == ERROR_CONNECTION_ABORTED && reason == WEX_NET_FAIL_KEY,
+          "WexNetJoinWifi reports refused key on saved profile");
+
+    err = pWexNetJoinWifi(NULL, "HomeWifi", "", FALSE, &reason, msg, sizeof(msg));
+    check(err == ERROR_CONNECTION_ABORTED && reason == WEX_NET_FAIL_KEY,
+          "WexNetJoinWifi reports refused saved key without a new key");
+
+    err = pWexNetJoinWifi(NULL, "HomeWifi", "correctpass", FALSE, &reason, msg, sizeof(msg));
+    check(err == ERROR_SUCCESS, "WexNetJoinWifi updates saved profile with right key");
 
     err = pWexDnsFlush();
     check(err == ERROR_SUCCESS, "WexDnsFlush succeeds when systemd-resolved is present");

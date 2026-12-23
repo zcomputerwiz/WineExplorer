@@ -7,7 +7,7 @@
 # writes log: one line per run, "exchange" when it got the right old password and the new one twice.
 # Modes: normal; short (refuses a new password under six characters, as pam_unix does); young (the old password is right, but
 # too new to be changed); domain (winbind's prompts); mute (says nothing and ends); hang (never answers); crash (ends after
-# the first new password).
+# the first new password); kill-after (killed after both new passwords); hang-after (never answers after both new passwords).
 DIR=${FAKE_PASSWD_DIR:-$(cd "$(dirname "$(readlink -f "$0")")" && pwd)}
 mode=$(cat "$DIR/mode" 2>/dev/null || echo normal)
 log() { echo "$*" >> "$DIR/log"; }
@@ -27,6 +27,8 @@ for _ in 1 2 3; do
     ask "$NEW"; first=$REPLY
     [ "$mode" != crash ] || { log crash; exit 1; }
     ask "$AGAIN"
+    [ "$mode" != kill-after ] || { log kill-after; kill -9 $$; }
+    [ "$mode" != hang-after ] || { log hang-after; sleep 60; exit 1; }
     [ "$REPLY" = "$first" ] || { echo "Sorry, passwords do not match." >&2; continue; }
     if [ "$mode" = short ] && [ ${#first} -lt 6 ]; then echo "You must choose a longer password." >&2; continue; fi
     printf '%s' "$first" > "$DIR/password"

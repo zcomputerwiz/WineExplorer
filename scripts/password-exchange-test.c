@@ -2,7 +2,7 @@
  * The exchange with passwd(1) of src/dlls/wexhost/password.c without Wine, for test_password_exchange.sh
  *
  * Reads the old and the new password as two lines of its standard input (one line: only the check of the old one) and
- * prints "done", "wrong", "refused: REASON" or "no service". The build names the program it runs (PASSWD_PROGRAM).
+ * prints "done", "wrong", "refused: REASON", "no service" or "uncertain". The build names the program it runs (PASSWD_PROGRAM).
  *
  * Copyright 2026 WineExplorer contributors
  *
@@ -14,7 +14,7 @@
 
 int main( void )
 {
-    static const char *const names[] = { "done", "wrong", "refused", "no service" };
+    static const char *const names[] = { "done", "wrong", "refused", "no service", "uncertain" };
     char old_password[512] = "", new_password[512], message[256];
     enum password_result result;
     int change;

@@ -19,7 +19,8 @@
  *   WEXA_CREATE_USER    (name, full name, u32 type, hash[, u32 locked]) -> record
  *                       hash: a crypt(3) $6$ hash, or the empty string for a blank password (docs/BLANK_PASSWORDS.md);
  *                       locked: 1 makes the account disabled in the same operation (absent: enabled)
- *   WEXA_DELETE_USER    (name)                           -> ()
+ *   WEXA_DELETE_USER    (name[, u32 remove_files])     -> ()
+ *                       remove_files: 1 deletes the home folder too (absent: keep files)
  *   WEXA_RENAME_USER    (name, new name)                 -> ()
  *   WEXA_SET_FULLNAME   (name, full name)                -> ()
  *   WEXA_SET_LOCKED     (name, u32 locked)               -> ()

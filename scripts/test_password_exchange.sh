@@ -54,6 +54,8 @@ check "the prompts of a domain account"   domain 'old-secret\nnew-secret\n' done
 check "a passwd that says nothing"        mute   'old-secret\nnew-secret\n' 'no service' old-secret mute
 check "a passwd that ends in the middle"  crash  'old-secret\nnew-secret\n' refused old-secret crash
 check "a passwd that does not answer"     hang   'old-secret\nnew-secret\n' 'no service' old-secret
+check "a passwd killed after both new passwords"  kill-after 'old-secret\nnew-secret\n' uncertain old-secret kill-after
+check "a passwd hanging after both new passwords" hang-after 'old-secret\nnew-secret\n' uncertain old-secret hang-after
 
 have_tools() { local t; for t in passwd useradd chpasswd chage runuser unshare; do command -v $t >/dev/null || return 1; done; }
 if [ "$(id -u)" != 0 ] || ! have_tools; then

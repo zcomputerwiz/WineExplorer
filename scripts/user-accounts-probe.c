@@ -131,8 +131,11 @@ static WORD serve_request( WORD op, struct reader *r, BYTE *out, DWORD *out_len 
         *out_len = put_user( out, user_count++ );
         break;
     case WEXA_DELETE_USER:
-        append( log_file, "delete %s\n", name );
-        append( commands_file, "{\"op\": \"delete\", \"name\": \"%s\"}\n", name );
+        value = 0;
+        if (r->pos < r->len) value = get_number( r );
+        if (r->bad || r->pos != r->len || value > 1) return WEXA_BAD_REQUEST;
+        append( log_file, "delete %s%s\n", name, value ? " remove" : "" );
+        append( commands_file, "{\"op\": \"delete\", \"name\": \"%s\", \"remove\": %s}\n", name, value ? "true" : "false" );
         users[user] = users[--user_count];
         break;
     case WEXA_SET_FULLNAME:

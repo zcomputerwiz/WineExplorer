@@ -552,8 +552,9 @@ static void show_page( enum page page )
         add_text( LEFT, TOP + 24, WIDTH, 3, NULL, IDS_NOPW_NOTE );
         if (current()->own)
         {
-            add_text( LEFT, TOP + 56, WIDTH, 1, NULL, IDS_NOPW_ASK );
-            add_edit( IDC_EDIT_OLD, ES_PASSWORD, PASSWORD_MAX, TOP + 67 );
+            add_text( LEFT, TOP + 56, WIDTH, 3, NULL, IDS_NOPW_OWN_WARN );
+            add_text( LEFT, TOP + 88, WIDTH, 1, NULL, IDS_NOPW_ASK );
+            add_edit( IDC_EDIT_OLD, ES_PASSWORD, PASSWORD_MAX, TOP + 99 );
         }
         else add_text( LEFT, TOP + 56, WIDTH, 3, NULL, IDS_PW_RESET_WARN );
         add_buttons( IDS_NOPW_BUTTON );
@@ -664,7 +665,7 @@ static void apply_password( void )
     GetDlgItemTextW( ua.dlg, IDC_EDIT_CONFIRM, confirm, ARRAY_SIZE(confirm) );
     SetDlgItemTextW( ua.dlg, IDC_EDIT_PASSWORD, L"" );
     SetDlgItemTextW( ua.dlg, IDC_EDIT_CONFIRM, L"" );
-    same = !lstrcmpW( password, confirm );
+    same = !wcscmp( password, confirm );
     SecureZeroMemory( confirm, sizeof(confirm) );
     SetFocus( GetDlgItem( ua.dlg, IDC_EDIT_PASSWORD ) );
     if (!same) message( MB_ICONEXCLAMATION, IDS_MSG_MISMATCH );

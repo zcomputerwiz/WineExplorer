@@ -409,7 +409,6 @@ struct account_get_params { char name[64]; WEX_ACCOUNT info; DWORD err; };   /* 
 C_ASSERT( FIELD_OFFSET(WEX_ACCOUNT, logon_time) == 472 );
 C_ASSERT( sizeof(WEX_ACCOUNT) == 480 );
 C_ASSERT( FIELD_OFFSET(struct account_get_params, err) == 544 );
-struct account_delete_params { char name[64]; BOOL remove_files; DWORD err; };
 struct account_set_picture_params { char name[64]; char path[1024]; DWORD err; };
 struct password_change_params
 {

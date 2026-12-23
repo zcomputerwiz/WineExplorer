@@ -3,8 +3,8 @@
  *
  * The list is the logon screen's (WexUsersList), without the accounts it hides, so that both show the same people. Changes go
  * the way of Computer Management: netapi32, whose accounts service in session 0 decides who may do what and keeps the last
- * administrator (docs/LOCAL_USERS_DESIGN.md). netapi32 has no call for a picture and none that deletes an account's files:
- * those go to AccountsService through wexhost, and polkit asks for an administrator.
+ * administrator (docs/LOCAL_USERS_DESIGN.md); deleting an account's files uses netapi32's private WexNetUserDel. netapi32 has
+ * no call for a picture: that goes to AccountsService through wexhost, and polkit asks for an administrator for another user's.
  *
  * Copyright 2026 WineExplorer contributors
  *
@@ -184,7 +184,16 @@ DWORD account_set_password( const struct account *account, const WCHAR *password
 
 DWORD account_delete( HWND owner, const struct account *account, BOOL delete_files )
 {
-    if (delete_files) return WexAccountDelete( owner, account->id, TRUE );
+    (void)owner;
+    if (delete_files)
+    {
+        NET_API_STATUS (WINAPI *pWexNetUserDel)( LPCWSTR, LPCWSTR, BOOL );
+        HMODULE netapi = GetModuleHandleW( L"netapi32.dll" );
+
+        pWexNetUserDel = netapi ? (void *)GetProcAddress( netapi, "WexNetUserDel" ) : NULL;
+        if (!pWexNetUserDel) return ERROR_NOT_SUPPORTED;
+        return pWexNetUserDel( NULL, account->name, TRUE );
+    }
     return NetUserDel( NULL, account->name );
 }
 
