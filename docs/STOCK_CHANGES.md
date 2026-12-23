@@ -12024,7 +12024,7 @@ servers do not understand each other, so session 0's server, every user's server
   predecessor had set stayed on the window when the region went and the window grew.
 - `sync_window_surface_shape` (`bitblt.c`, called by `X11DRV_WindowPosChanged`, `claude/x11-fullscreen-shape-gl`): the same when
   the window's position is applied, for a program that only draws with OpenGL or Vulkan: its new surface is never flushed, or it is
-  drawn directly and has none (then cleared once, `unshaped` in the window data, and only for a window without a region that is
-  not layered). It takes the surface's mutex under the window data lock, as `sync_empty_window_shape` does.
+  drawn directly and has none (then cleared once, `unshaped` in the window data, and only for a window without a region). Layered
+  windows are left out: `UpdateLayeredWindow` sets the alpha mask later, and their transparent parts would flash at each resize. It takes the surface's mutex under the window data lock, as `sync_empty_window_shape` does.
 - Not changed: a surface with a shape (region, color key, alpha mask) reports it with its first flush, as before.
 - Test: `scripts/wexbuild-root/x11-fullscreen-shape.sh` (64 and 32 bit), 2026-12-22.
