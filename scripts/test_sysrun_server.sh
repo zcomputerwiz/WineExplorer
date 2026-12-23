@@ -2521,7 +2521,9 @@ el_up()
 {
     # The server and service children inherit bootstrap stderr. Preserve it in
     # S6 runs; otherwise their gated denial-site diagnostics disappear.
-    local log=/dev/null
+    # B155: kept, because a program that dies of an X error (Xlib writes it and ends the process itself) or of a lost connection says so
+    # only there; for the server that is a normal end with exit code 0
+    local log="$ROOT/el-session.log"
     [ "${WEX_E1S6_LAB:-0}" != 1 ] || log="$ROOT/e1s6-wine.log"
     [ -z "${WEX_EL_LOG:-}" ] || log="$WEX_EL_LOG"   # diagnostics: keep server/service stderr of a normal run
     local ready="$ROOT/el_hold.$1" i sd_pid t0=$SECONDS
@@ -5239,7 +5241,7 @@ input_secure() { [[ "$(input_now)" == *"err 5"* ]]; }
 wait_input_default() { local i; for i in $(seq 1 30); do [ "$(input_now)" = Default ] && return 0; sleep 1; done; return 1; }
 consent_alive() { local p; for p in $(pgrep -f "$1"); do grep -q '^State:.*Z' "/proc/$p/status" 2>/dev/null || return 0; done; return 1; }   # a live (not zombie) process
 # B278: capture on failure. The test broker appends its consent decisions (request id, image, consent pid, exit code)
-# to $EL/broker.log; the service's own stderr is not kept.
+# to $EL/broker.log; the service's own stderr is in el-session.log (el_up).
 el_consent_ps() { local p; for p in $(pgrep -f 'system32.consent[_]test'); do echo "consent_test unix pid $p: $(grep '^State:' "/proc/$p/status" 2>/dev/null) $(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -o '/testid [0-9a-f]*')"; done; }
 el_evidence()
 {
@@ -5252,6 +5254,8 @@ el_evidence()
         done
         echo "--- B278 evidence: the broker's consent log"; cat "$EL/broker.log" 2>&1 || true
         echo "--- B278 evidence: consent processes now"; el_consent_ps || true
+        echo "--- B155 evidence: the session's error output (last lines without fixme)"
+        grep -av 'fixme:' "${WEX_EL_LOG:-$ROOT/el-session.log}" 2>/dev/null | tail -n 60 | cut -c1-300 || true
         echo "--- B278 evidence: kernel messages"; dmesg 2>/dev/null | tail -n 20 | grep -i -E 'segfault|killed|oom|trap' || true
     } >&2
     return 0
@@ -5367,11 +5371,25 @@ if section c5_concurrent; then set +e; ( section_enter
 # threads' first RPC connections must join one association group, or one thread's service handle is unknown on the other's
 # connection (error 6), as before the rpcrt4 fix. Approving one does not approve the other.
 el_clean
+rm -f "$ROOT/conc.stop" "$ROOT/conc.ps"
 run_as "$ADM" cp "$ROOT/probes/wexelevate_probe64.exe" "/home/$ADM/wexel/a.exe"
 bprobe "$ADM" 64 concurrent "$(winpath /home/$ADM/wexel/a.exe)" "$(winpath /home/$ADM/wexel/b.exe)" "$(winpath $EL/out.a)" "$(winpath $EL/out.b)" \
     > "$ROOT/conc.log" 2>&1 & CSP=$!
+# B155: which consent process was there when, and how much error output the session had by then: a window died before anybody answered, about
+# when the second one came up. How it ended on the Unix side says the kernel's accounting: every such end has exit code 0 for the server
+python3 -I "$SRC/scripts/process-ends.py" on "$ROOT/conc.acct" 2>/dev/null || echo "NOTE: no process accounting here"
+: > "$ROOT/conc.watch"
+( for _ in $(seq 1 2400); do [ ! -e "$ROOT/conc.stop" ] || break; echo "$(date +%T.%N | cut -c1-12) log=$(stat -c %s "${WEX_EL_LOG:-$ROOT/el-session.log}" 2>/dev/null) $(el_consent_ps | tr '\n' ' ')"; sleep 0.1; done > "$ROOT/conc.watch" ) & CSW=$!
+conc_evidence()
+{
+    { cat "$ROOT/conc.log"; cat "$ROOT/conc.ps" 2>/dev/null
+      echo "--- B155 evidence: how the processes of $ADM ended"; python3 -I "$SRC/scripts/process-ends.py" off
+      python3 -I "$SRC/scripts/process-ends.py" show "$ROOT/conc.acct" "$(id -u "$ADM")" | tail -n 40
+      echo "--- B155 evidence: the consent processes over time (each change; log: bytes of error output)"; awk '{ t = $1; $1 = ""; if ($0 != last) print t $0; last = $0 }' "$ROOT/conc.watch"; } >&2
+    el_evidence
+}
 for _ in $(seq 1 90); do [ "$(ls "$EL"/consent.*.shown 2>/dev/null | wc -l)" = 2 ] && break; sleep 1; done
-[ "$(ls "$EL"/consent.*.shown 2>/dev/null | wc -l)" = 2 ] || { cat "$ROOT/conc.log" >&2; el_evidence; fail "two consent windows expected"; }
+[ "$(ls "$EL"/consent.*.shown 2>/dev/null | wc -l)" = 2 ] || { touch "$ROOT/conc.stop"; wait "$CSW"; conc_evidence; fail "two consent windows expected"; }
 sleep 0.5
 # B278: which window got which answer, and the consent processes then (the broker's log names each request's pid)
 for f in "$EL"/consent.*.shown; do
@@ -5379,8 +5397,11 @@ for f in "$EL"/consent.*.shown; do
     else touch "${f%.shown}.cancel"; echo "c5_concurrent: cancelled ${f##*/}"; fi
 done
 el_consent_ps > "$ROOT/conc.ps"
-wait "$CSP" || { cat "$ROOT/conc.log" >&2; cat "$ROOT/conc.ps" >&2; el_evidence; fail "concurrent consent"; }
-grep -q '^concurrent=PASS' "$ROOT/conc.log" || { cat "$ROOT/conc.log" >&2; cat "$ROOT/conc.ps" >&2; el_evidence; fail "concurrent consent: no PASS"; }
+CSR=0; wait "$CSP" || CSR=$?; touch "$ROOT/conc.stop"; wait "$CSW" || true
+echo "c5_concurrent: $(python3 -I "$SRC/scripts/process-ends.py" show "$ROOT/conc.acct" "$(id -u "$ADM")" | grep -c consent) ends of consent programs recorded"
+[ "$CSR" = 0 ] || { conc_evidence; fail "concurrent consent"; }
+grep -q '^concurrent=PASS' "$ROOT/conc.log" || { conc_evidence; fail "concurrent consent: no PASS"; }
+python3 -I "$SRC/scripts/process-ends.py" off 2>/dev/null || true; rm -f "$ROOT/conc.acct"
 ok c5_approving_one_request_does_not_approve_the_other
 true; ); section_leave $?; fi
 

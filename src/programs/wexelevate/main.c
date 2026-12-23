@@ -110,10 +110,13 @@
 static void __attribute__((format(printf, 2, 3))) consent_log( ULONGLONG id, const char *format, ... )
 {
     char line[1024];
+    SYSTEMTIME time;
     va_list args;
     int n, m;
 
-    n = snprintf( line, sizeof(line), "wexelevate: request %08lx%08lx: ", (DWORD)(id >> 32), (DWORD)id );
+    GetLocalTime( &time );
+    n = snprintf( line, sizeof(line), "wexelevate: %02u:%02u:%02u.%03u request %08lx%08lx: ", time.wHour, time.wMinute, time.wSecond,
+                  time.wMilliseconds, (DWORD)(id >> 32), (DWORD)id );
     if (n < 0 || n >= (int)sizeof(line)) return;
     va_start( args, format );
     m = vsnprintf( line + n, sizeof(line) - n, format, args );
