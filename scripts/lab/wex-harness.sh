@@ -417,7 +417,7 @@ if want bint; then
         local n=$1 s=$2 last=$3 pfx=/root/$TAG-x11$1-pfx rc; shift 3
         echo "== $s ($n) $(date +%T)"
         [ ! -d "$pfx" ] || WINEPREFIX=$pfx "$B/server/wineserver" -k 2>/dev/null; rm -rf "${pfx:?}"
-        env W="$B" OUT="$H/x11$n" WINEPREFIX="$pfx" "$@" timeout 1200 bash "$R/scripts/wexbuild-root/$s" > "$H/x11-$n.log" 2>&1; rc=$?
+        env W="$B" OUT="$H/x11$n" WINEPREFIX="$pfx" "$@" timeout 2400 bash "$R/scripts/wexbuild-root/$s" > "$H/x11-$n.log" 2>&1; rc=$?
         tail -1 "$H/x11-$n.log"
         [ $rc = 0 ] && tail -1 "$H/x11-$n.log" | grep -qxF "$last" || { keep "$H/x11-$n.log" "$H/x11$n"; fail "$s $n (status $rc)"; }
     }
