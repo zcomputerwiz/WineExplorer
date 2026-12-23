@@ -99,6 +99,28 @@ for b in 64 32; do
     till 80 '[ -n "$(find "$OUT/paper" -type f -size +0 2>/dev/null)" ]' && pass "$b bit: it arrives at the printer ($(ls "$OUT/paper" | head -1))" || bad "$b bit: nothing arrives at the printer"
 done
 
+# two programs that print at the same time: each document arrives whole
+rm -f "$OUT"/paper/*; lp_root cupsdisable LabIPP
+for x in Alpha Beta; do probe 64 pages LabIPP "Long$x" 60 >"$OUT/long-$x" & done; wait %- %+ 2>/dev/null; till 240 '[ -s "$OUT/long-Alpha" ] && [ -s "$OUT/long-Beta" ]'
+is "two long documents at once" "$(cat "$OUT/long-Alpha" "$OUT/long-Beta" | tr '\n' ' ')" "printed printed "
+for x in Alpha Beta; do
+    F=$(grep -a -l "(Long$x page 1)\|Long$x" "$OUT"/cups/spool/d* 2>/dev/null | head -1); O=Alpha; [ $x = Alpha ] && O=Beta
+    N=$(grep -a -c '^%%Page:' "$F" 2>/dev/null)
+    [ "$N" = 60 ] && ! grep -a -q "Long$O" "$F" && pass "Long$x has its 60 pages and nothing of the other" || bad "Long$x: ${N:-no file} pages in ${F:-no file}, $(grep -a -c "Long$O" "$F" 2>/dev/null) lines of the other"
+done
+lp_root cancel -a LabIPP; lp_root cupsenable LabIPP
+[ -z "$(find "$OUT/home" -name '*.SPL' 2>/dev/null)" ] && pass "no spool file is left" || bad "spool files: $(find "$OUT/home" -name '*.SPL' | head -3 | tr '\n' ' ')"
+
+# the wizard's way of adding, as root and as the user
+chmod 755 /root 2>/dev/null
+is "a limited user may not add a printer" "$(probe 64 add LabWiz ipp://127.0.0.1:8631/ipp/print | cut -d' ' -f1,2)" "status 0xc0000022"
+GOT=$(env CUPS_SERVER="$OUT/cups/sock" WINEPREFIX="$OUT/rootpfx" WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" timeout 300 xvfb-run -a "$W/wine" "$OUT/probe64.exe" add LabWiz ipp://127.0.0.1:8631/ipp/print 2>/dev/null | tr -d '\r')
+is "root adds one as the wizard does" "$(echo "$GOT" | cut -d' ' -f1,2)" "status 0"; echo "     $GOT"
+till 40 'lp_root lpstat -p LabWiz 2>/dev/null | grep -q "is idle"' && pass "it is ready" || bad "it is not ready: $(lp_root lpstat -p LabWiz 2>&1)"
+rm -f "$OUT"/paper/*; is "a page for it" "$(probe 64 print LabWiz "Wizard page" | tail -1)" printed
+till 80 '[ -n "$(find "$OUT/paper" -type f -size +0 2>/dev/null)" ]' && pass "it arrives" || bad "nothing arrives: $(grep -a 'LabWiz\|Wizard' "$OUT/cups/error_log" | tail -2 | cut -c1-200)"
+lp_root lpadmin -x LabWiz 2>/dev/null; env WINEPREFIX="$OUT/rootpfx" "$W/server/wineserver" -k
+
 # a stopped printer keeps its jobs
 lp_root cupsdisable LabIPP
 is "a page for a stopped printer" "$(probe 64 print LabIPP "Waiting page" | tail -1)" printed

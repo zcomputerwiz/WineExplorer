@@ -7,6 +7,8 @@
  *   job NAME ID COMMAND     SetJob: pause, resume, cancel
  *   printer NAME COMMAND    SetPrinter: pause, resume, purge; prints the error
  *   default [NAME]          sets or prints the default printer
+ *   pages NAME TITLE COUNT  a long document; each page has its title and number
+ *   add NAME URI            as the Add Printer wizard does
  */
 #include <windows.h>
 #include <winspool.h>
@@ -48,19 +50,27 @@ static int list_printers( void )
     return 0;
 }
 
-static int print_page( const WCHAR *name, const WCHAR *title )
+static int print_pages( const WCHAR *name, const WCHAR *title, int count )
 {
     DOCINFOW doc = { sizeof(doc), title };
     HDC dc = CreateDCW( L"WINSPOOL", name, NULL, NULL );
-    int job;
+    WCHAR line[300];
+    int job, page, row;
 
     if (!dc) { printf( "no DC, error %lu\n", GetLastError() ); return 1; }
     job = StartDocW( dc, &doc );
     if (job <= 0) { printf( "StartDoc %d, error %lu\n", job, GetLastError() ); DeleteDC( dc ); return 1; }
-    if (StartPage( dc ) <= 0) printf( "StartPage error %lu\n", GetLastError() );
-    TextOutW( dc, 200, 200, title, lstrlenW( title ) );
-    Rectangle( dc, 200, 400, 1200, 800 );
-    if (EndPage( dc ) <= 0) printf( "EndPage error %lu\n", GetLastError() );
+    for (page = 1; page <= count; page++)
+    {
+        if (StartPage( dc ) <= 0) printf( "StartPage error %lu\n", GetLastError() );
+        for (row = 0; row < (count > 1 ? 40 : 1); row++)
+        {
+            wsprintfW( line, L"%.200s page %d", title, page );
+            TextOutW( dc, 200, 200 + row * 100, line, lstrlenW( line ) );
+        }
+        Rectangle( dc, 200, 4300, 1200, 4500 );
+        if (EndPage( dc ) <= 0) { printf( "EndPage error %lu\n", GetLastError() ); break; }
+    }
     if (EndDoc( dc ) <= 0) { printf( "EndDoc error %lu\n", GetLastError() ); DeleteDC( dc ); return 1; }
     DeleteDC( dc );
     printf( "printed\n" );
@@ -97,7 +107,20 @@ int wmain( int argc, WCHAR **argv )
     int ret = 2;
 
     if (argc == 2 && !lstrcmpW( argv[1], L"list" )) return list_printers();
-    if (argc == 4 && !lstrcmpW( argv[1], L"print" )) return print_page( argv[2], argv[3] );
+    if (argc == 4 && !lstrcmpW( argv[1], L"print" )) return print_pages( argv[2], argv[3], 1 );
+    if (argc == 5 && !lstrcmpW( argv[1], L"pages" )) return print_pages( argv[2], argv[3], _wtoi( argv[4] ) );
+    if (argc == 4 && !lstrcmpW( argv[1], L"add" ))
+    {
+        LONG (CDECL *add)( const WCHAR *, const WCHAR *, const WCHAR *, const WCHAR *, const WCHAR *, int, int *, WCHAR *, unsigned int ) =
+            (void *)GetProcAddress( LoadLibraryW( L"winspool.drv" ), "__wine_cups_add_printer" );
+        WCHAR message[256] = L"";
+        int ipp = 0;
+        LONG status = add ? add( argv[2], argv[3], NULL, NULL, L"everywhere", 0, &ipp, message, ARRAYSIZE(message) ) : -1;
+
+        printf( "status %#lx ipp %#x ", status, ipp );
+        put( message ); putchar( '\n' );
+        return status != 0;
+    }
     if (argc >= 2 && !lstrcmpW( argv[1], L"default" ))
     {
         WCHAR name[256] = L"";
