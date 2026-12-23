@@ -196,6 +196,11 @@ want = "64 60 56 52 48 44 41 38 35 30 28 25 23 20 18 15 14 12 10 9 8 7 6 5"
 check("dark, active: top", near(got[1], [int(v) for v in want.split()], 4), got[1])
 want = "151 149 147 144 141 139 136 134 131 128 125 122 119 117 114 110 108 105 102 99 96 94 90 87"
 check("dark, active: below", near(got[3], [int(v) for v in want.split()], 4), got[3])
+for name, (dl, dt, dr, db) in (("active", ACTIVE), ("inactive", INACTIVE)):
+    pixels = [im.getpixel((x, y)) for y in range(dt + 6, dt + 26) for x in range(dl + 30, dl + 130)]
+    title = max(set(pixels), key=pixels.count); text = max(min(p) for p in pixels)
+    check("dark, %s: the title" % name, near(title, (32, 32, 32), 1), title)
+    check("dark, %s: its text is light" % name, text > (200 if name == "active" else 100), text)
 im = Image.open(sys.argv[1] + "/dark.png").convert("RGB"); got = sides(*INACTIVE, 24)
 want = "64 59 53 48 43 38 34 30 26 23 20 19 17 14 13 12 11 10 9 8 8 7 7 6"
 check("dark, inactive: left", near(got[0], [int(v) for v in want.split()], 4), got[0])
