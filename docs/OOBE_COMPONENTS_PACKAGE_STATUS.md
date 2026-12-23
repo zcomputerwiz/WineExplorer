@@ -142,7 +142,7 @@ components install them with msiexec as session 0's account, which is SYSTEM to 
   work around B108.
 - **Terms:** web pages, not documents. Edge: `https://explore.microsoft.com/en-us/edge/terms` (Microsoft Software
   License Terms, Microsoft Edge, as the MSI's own `edge://terms` shows). Copilot: the Microsoft Copilot Terms of Use,
-  `https://www.microsoft.com/en-us/microsoft-copilot/for-individuals/termsofuse` (its supplemental terms; they refer to
+  `https://www.microsoft.com/en-us/copilot/termsofuse` (its supplemental terms; they refer to
   the Microsoft Services Agreement). The pages' markup changes with every site build, so `extract_html_terms` takes
   the text of the page's `<main>` element (no scripts or styles) from the agreement's heading (`terms_start`) on, and
   that text's hash is what is pinned (`terms_sha256` and `terms_text_sha256` are the same). The pages are fetched with

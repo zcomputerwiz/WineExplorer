@@ -256,5 +256,62 @@ class TrustedCacheTests(unittest.TestCase):
             components.license_text('corefonts', self.directory)
 
 
+
+class MovedTermsTests(unittest.TestCase):
+    """A vendor's document that is gone from its address (BXAML-88); a synthetic document, no network."""
+
+    OLD = 'https://visualstudio.microsoft.com/old/terms.docx'
+    PAGE = 'https://visualstudio.microsoft.com/license-terms/product/'
+
+    def setUp(self):
+        self.raw = document()
+        self.meta = {'title': 'Synthetic runtime', 'publisher': 'Synthetic Vendor', 'terms_url': self.OLD, 'terms_page': self.PAGE,
+                     'terms_sha256': hashlib.sha256(self.raw).hexdigest(),
+                     'terms_text_sha256': hashlib.sha256(components.extract_docx_terms(self.raw).encode()).hexdigest()}
+        patcher = patch.dict(components.COMPONENTS_METADATA, {'synthetic': self.meta})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.asked = []
+
+    def fetch(self, answers):
+        """vendor_terms_text with a web of ANSWERS {address: bytes}; every other address is 404"""
+        def download(url, headers=None, approved_hosts=None):
+            self.asked.append(url)
+            if url not in answers:
+                raise components.urllib.error.HTTPError(url, 404, 'Not Found', None, None)
+            return answers[url], None
+        with patch.object(components, '_terms_download', download):
+            return components.vendor_terms_text('synthetic')
+
+    def test_the_same_bytes_at_a_new_address_are_taken(self):
+        new = 'https://visualstudio.microsoft.com/new/terms-2.docx'
+        page = f'<a href="https://visualstudio.microsoft.com/new/other.docx">x</a><a href="{new}">terms</a>'.encode()
+        text = self.fetch({self.PAGE: page, new: self.raw, 'https://visualstudio.microsoft.com/new/other.docx': document('<w:p/>')})
+        self.assertIn('First test clause.', text)
+
+    def test_other_bytes_or_another_host_are_refused(self):
+        for link, data in (('https://visualstudio.microsoft.com/new/terms.docx', document('<w:p/>')), ('https://example.invalid/terms.docx', self.raw)):
+            with self.assertRaises(components.VendorTermsChanged):
+                self.fetch({self.PAGE: f'<a href="{link}">terms</a>'.encode(), link: data})
+        self.assertNotIn('https://example.invalid/terms.docx', self.asked)
+
+    def test_the_message_says_what_happened(self):
+        with self.assertRaisesRegex(components.VendorTermsChanged, 'Synthetic Vendor has moved or changed its licence page for Synthetic runtime.*nothing was installed'):
+            self.fetch({})
+
+    def test_no_network_is_not_a_changed_page(self):
+        def download(url, headers=None, approved_hosts=None):
+            raise components.urllib.error.URLError('no route')
+        with patch.object(components, '_terms_download', download), self.assertRaises(ConnectionError):
+            components.vendor_terms_text('synthetic')
+
+    def test_check_reports_and_exit_codes(self):
+        for error, code in ((None, 0), (components.VendorTermsChanged('gone'), 1), (ConnectionError('no route'), 2)):
+            with patch.object(components, 'COMPONENTS_METADATA', {'synthetic': self.meta, 'inside': {'title': 'x'}, 'off': {'disabled': True}}), \
+                    patch.object(components, 'vendor_terms_text', side_effect=error, return_value='text'), patch('builtins.print') as out:
+                self.assertEqual(components.check_vendor_terms(), code)
+            self.assertEqual(out.call_count, 3)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
