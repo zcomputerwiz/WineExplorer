@@ -9104,10 +9104,16 @@ ok dpapi_machine_key_set_is_made
 mv "$M/wex/protect/machine" "$M/wex/protect/machine.away" || fail "s0_dpapi: cannot move the machine secret away"
 OUT="$(dp_s0 keyset use)" || true   # the secret comes back whatever happens
 mv -f "$M/wex/protect/machine.away" "$M/wex/protect/machine"
-dp_expect dpapi_a_closed_machine_key_is_not_replaced '^acquire=0x0 get=0x8009000b gen=0x8009000b$' "$OUT"
+dp_expect dpapi_a_closed_machine_key_is_not_replaced '^acquire=0x8009000b$' "$OUT"
 OUT="$(dp_s0 keyset show)"
 [ "$(sed -n 's/.* pub=//p' <<<"$OUT")" = "$KP" ] || { echo "$OUT" >&2; fail dpapi_the_first_machine_key_is_still_there; }
 ok dpapi_the_first_machine_key_is_still_there
+# a machine key set that the user may only read (K4 of DPAPI_SECRETS.md section 8, Windows' errors): it opens, nothing is made over it
+dp_expect dpapi_a_machine_key_is_its_makers '^acquire=0x80090016$' "$(dp_user keyset show)"
+grep -q '^grant=0x0$' <<<"$(dp_s0 grant)" || fail "s0_dpapi: cannot give users the right to read the machine key"
+dp_expect dpapi_a_read_only_machine_key_is_not_replaced '^acquire=0x0 gen=0x5$' "$(dp_user keyset over)"
+[ "$(dp_user keyset show | sed -n 's/^acquire=0x0 get=0x0 pub=//p')" = "$KP" ] || { dp_user keyset show >&2; fail dpapi_the_user_reads_the_machine_key; }
+ok dpapi_the_user_reads_the_machine_key
 dp_s0 keyset del >/dev/null
 
 # session 0 impersonating the user: forwarded by SID to the user's own server, which answers for its own SID only
@@ -9179,6 +9185,7 @@ pl_logon() { printf '%s\n' "$1" | unshare -m sh -c 'mount --bind "$0/pam.d" /etc
 pl_logoff() { "$PWD_DIR/wex-protect-revoke" "$STD_ID" || plfail "s0_dpapi_logon: the logoff step"; }
 pl_file() { setpriv --reuid "$STD_ID" --regid "$(id -g "$STD")" --clear-groups "$PWD_DIR/test-keyring" "$STD_SID" "$DPH/$STD_SID" 2>&1; }
 dpl_user() { wine_as "$STD" "$DPD/dpapi64.exe" "$@" 2>/dev/null | tr -d '\r'; }
+dp_s0() { s0_wine "$DPD/dpapi64.exe" "$@" | tr -d '\r'; }   # (as in s0_dpapi, which need not have run)
 dp_blob() { sed -n 's/^prot=0x0 blob=\([0-9a-f]*\)$/\1/p' <<<"$1"; }
 pl_is() { grep -Eq "$2" <<<"$3" || { echo "$3" >&2; pl_file >&2; plfail "$1"; }; ok "$1"; }
 kill_servers; rm -rf "$DPH"; "$PWD_DIR/wex-protect-revoke" "$STD_ID"
@@ -9192,6 +9199,7 @@ pl_logon "$PA"; pl_is dpl_the_second_logon_leaves_the_password_only '^record=0 o
 pl_is dpl_an_older_blob_opens_with_the_key_from_the_logon '^unprot=0x0 match=1$' "$(dpl_user unprot "$U0")"
 U1="$(dp_blob "$(dpl_user prot user)")"; [ -n "$U1" ] || plfail "s0_dpapi_logon: no blob after a logon"
 KU="$(dpl_user userkeyset make | sed -n 's/.* pub=//p')"; [ -n "$KU" ] || plfail "s0_dpapi_logon: no user key set"
+dpl_user dsskeyset del >/dev/null; KD="$(dpl_user dsskeyset make | sed -n 's/.* pub=//p')"; [ -n "$KD" ] || plfail "s0_dpapi_logon: no DSS key set"
 # rsaenh stores a new key pair when it is made, not when the key set is closed: a program that crashes keeps its key
 dpl_user newkeyset del >/dev/null; KL="$(dpl_user newkeyset lose | sed -n 's/.* pub=//p')"
 [ -n "$KL" ] && [ "$(dpl_user newkeyset show | sed -n 's/.* pub=//p')" = "$KL" ] || plfail dpl_a_new_key_is_stored_at_once
@@ -9204,7 +9212,16 @@ pl_is dpl_schannel_uses_a_stored_key '^credentials=0x0$' "$(dpl_user credentials
 pl_logoff
 pl_is dpl_closed_keys_protect_nothing '^prot=0x5$' "$(dpl_user prot user)"
 pl_is dpl_closed_keys_unprotect_nothing '^unprot=0x8009000b$' "$(dpl_user unprot "$U1")"
-pl_is dpl_a_closed_user_key_is_not_replaced '^acquire=0x0 get=0x8009000b gen=0x8009000b$' "$(dpl_user userkeyset use)"
+# (K2 of DPAPI_SECRETS.md section 8: as on Windows the key set does not open, its name stays taken)
+pl_is dpl_a_closed_user_key_is_not_replaced '^acquire=0x8009000b$' "$(dpl_user userkeyset use)"
+pl_is dpl_a_closed_dss_key_is_not_replaced '^acquire=0x8009000b$' "$(dpl_user dsskeyset use)"
+pl_is dpl_a_closed_key_sets_name_is_taken '^acquire=0x8009000f$' "$(dpl_user userkeyset make)"
+pl_is dpl_a_closed_dss_key_sets_name_is_taken '^acquire=0x8009000f$' "$(dpl_user dsskeyset make)"
+# crypt32 does not take the machine's key set of the same name instead, although the user may read it
+dp_s0 keyset del >/dev/null 2>&1; KM="$(dp_s0 keyset make | sed -n 's/.* pub=//p')"; dp_s0 grant >/dev/null
+[ -n "$KM" ] && [ "$(dpl_user keyset show | sed -n 's/^acquire=0x0 get=0x0 pub=//p')" = "$KM" ] || plfail "s0_dpapi_logon: the user cannot read the machine key set"
+pl_is dpl_the_machines_key_is_not_taken_for_a_closed_one '^certkey=0x8009200b$' "$(dpl_user certkey "$TLS")"
+dpl_user newkeyset del >/dev/null
 # a new key that cannot be stored: the program is told, and no key is there afterwards that nobody can open
 pl_is dpl_a_key_that_cannot_be_stored_is_not_made '^acquire=0x0 gen=0x5$' "$(dpl_user newkeyset make)"
 pl_is dpl_schannel_ends_cleanly_with_a_closed_key '^credentials=0x8009[0-9a-f]{4}$' "$(dpl_user credentials "$TLS")"
@@ -9212,6 +9229,10 @@ pl_logon "$PA"
 pl_is dpl_the_next_logon_opens_them_again '^unprot=0x0 match=1$' "$(dpl_user unprot "$U1")"
 [ "$(dpl_user userkeyset show | sed -n 's/.* pub=//p')" = "$KU" ] || plfail dpl_the_user_key_is_still_there
 ok dpl_the_user_key_is_still_there
+[ "$(dpl_user dsskeyset show | sed -n 's/.* pub=//p')" = "$KD" ] || plfail dpl_the_dss_key_is_still_there
+ok dpl_the_dss_key_is_still_there
+pl_is dpl_an_open_key_is_found_for_a_certificate '^certkey=0x0$' "$(dpl_user certkey "$TLS")"
+dp_s0 keyset del >/dev/null 2>&1
 pl_is dpl_and_no_key_that_was_not_stored '^acquire=0x0 get=0x8009000d$' "$(dpl_user newkeyset show)"
 dpl_user newkeyset del >/dev/null
 pl_is dpl_schannel_works_again '^credentials=0x0$' "$(dpl_user credentials "$TLS")"
@@ -9221,12 +9242,14 @@ pl_logoff; pl_set "$PB"; pl_logon "$PB"
 pl_is dpl_after_a_reset_older_blobs_are_closed '^unprot=0x8009000b$' "$(dpl_user unprot "$U1")"
 U2="$(dp_blob "$(dpl_user prot user)")"; [ -n "$U2" ] || plfail dpl_after_a_reset_new_blobs_work
 pl_is dpl_after_a_reset_new_blobs_work '^unprot=0x0 match=1$' "$(dpl_user unprot "$U2")"
+# a key set with a closed key pair and an open one: it does not open, nothing in it is written, it can be deleted and made anew
+for t in rsa dss; do pl_is dpl_one_closed_pair_closes_the_set_$t '^mixed=0x8009000b new=0x8009000f same=1 del=0x0 again=0x0$' "$(dpl_user mixed $t)"; done
 pl_logoff; pl_set "$PA"; pl_logon "$PA"
 pl_is dpl_the_old_password_back_opens_the_older_blobs '^unprot=0x0 match=1$' "$(dpl_user unprot "$U1")"
 pl_is dpl_and_not_the_resets '^unprot=0x8009000b$' "$(dpl_user unprot "$U2")"
 pl_logoff; pl_logon "$PA"
 pl_is dpl_and_again_at_the_logon_after_it '^unprot=0x0 match=1$' "$(dpl_user unprot "$U1")"
-dpl_user userkeyset del >/dev/null
+dpl_user userkeyset del >/dev/null; dpl_user dsskeyset del >/dev/null
 
 # session 0 with the user's token while the user's server answers nothing, answers again, and is gone
 rm -f "$DPD"/step*; s0_wine "$DPD/dpapi64.exe" held 'C:\ProgramData\wexdpapi' 3 > "$ROOT/dpl-held.out" 2>&1 & HELD=$!

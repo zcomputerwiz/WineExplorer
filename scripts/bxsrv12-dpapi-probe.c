@@ -15,8 +15,15 @@
  *   impprot NAME QOS                   ask the server to protect as this client; QOS none, identification or
  *                                      impersonation; prints prot=0xERR and blob=HEX as prot
  *   impunprot NAME QOS HEX             ask the server to unprotect HEX as this client; prints unprot= as unprot
- *   keyset|userkeyset|newkeyset OP     a key set of the probe's own, the machine's, the user's, and another of the user's;
- *                                      OP: make, use, show, del, or lose (make a key and end at once, as a crash)
+ *   keyset|userkeyset|newkeyset|dsskeyset OP
+ *                                      a key set of the probe's own, the machine's, the user's, another of the user's, and one with
+ *                                      a DSA key; OP: make, use, show, del, lose (make a key and end at once, as a crash), or over (make
+ *                                      a key in a set that exists, whatever it has)
+ *   grant                              (session 0) every user may read the machine's key set of keyset; prints grant=0xERR
+ *   mixed rsa|dss                      the closed key pair of userkeyset or dsskeyset beside an open one in one set: does it open
+ *                                      (mixed=), is its name taken (new=), are the open pair's stored bytes the same afterwards
+ *                                      (same=), and can it be deleted (del=) and made anew (again=)
+ *   certkey HEX                        the key of that certificate when it names the key set of userkeyset; prints certkey=0xERR
  *   credentials make|HEX               a certificate of the probe's own with a key pair in the user's store (cert=HEX); use it
  *                                      for schannel (AcquireCredentialsHandle); prints credentials=0xSTATUS
  */
@@ -27,6 +34,7 @@
 #include <schannel.h>
 #include <winternl.h>
 #include <wtsapi32.h>
+#include <sddl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -244,7 +252,7 @@ static int impcall(const char *name, const char *qos, const char *hex)
 
 /* a key set of the probe's own, the machine's or the user's: "make" it, "use" it as programs do (no key: generate one),
  * "show" its public key, "del" it */
-static int keyset(const char *op, DWORD where, const char *name)
+static int keyset(const char *op, DWORD where, const char *name, BOOL dss)
 {
     BYTE pub[1024];
     DWORD size = sizeof(pub);
@@ -252,12 +260,12 @@ static int keyset(const char *op, DWORD where, const char *name)
     HCRYPTKEY key;
     BOOL ret;
 
-    ret = CryptAcquireContextA(&prov, name, MS_ENHANCED_PROV_A, PROV_RSA_FULL, where |
+    ret = CryptAcquireContextA(&prov, name, dss ? MS_DEF_DSS_PROV_A : MS_ENHANCED_PROV_A, dss ? PROV_DSS : PROV_RSA_FULL, where |
                                (!strcmp(op, "make") || !strcmp(op, "lose") ? CRYPT_NEWKEYSET : !strcmp(op, "del") ? CRYPT_DELETEKEYSET : 0));
     printf("acquire=0x%lx", ret ? 0 : GetLastError());
     if (ret && strcmp(op, "del"))
     {
-        if (!strcmp(op, "make") || !strcmp(op, "lose")) ret = FALSE;
+        if (!strcmp(op, "make") || !strcmp(op, "lose") || !strcmp(op, "over")) ret = FALSE;
         else
         {
             ret = CryptGetUserKey(prov, AT_SIGNATURE, &key);
@@ -279,6 +287,96 @@ static int keyset(const char *op, DWORD where, const char *name)
         CryptReleaseContext(prov, 0);
     }
     printf("\n");
+    return 0;
+}
+
+/* a machine key set is its maker's and the administrators' only; as the access list that an administrator can give one on Windows */
+static int grant(void)
+{
+    PSECURITY_DESCRIPTOR sd;
+    HKEY key;
+    LONG err;
+
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorA("D:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KR;;;BU)", SDDL_REVISION_1, &sd, NULL)) return 1;
+    if (!(err = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\Wine\\Crypto\\RSA\\wex dpapi probe", 0, WRITE_DAC, &key)))
+    {
+        err = RegSetKeySecurity(key, DACL_SECURITY_INFORMATION, sd);
+        RegCloseKey(key);
+    }
+    LocalFree(sd);
+    printf("grant=0x%lx\n", err);
+    return 0;
+}
+
+/* a set with the closed key pair of another one, copied in the registry, and an open pair of its own */
+static int mixed(BOOL dss)
+{
+    static const char mix[] = "wex dpapi probe mixed", path[] = "Software\\Wine\\Crypto\\%s\\%s";
+    const char *type = dss ? "DSS" : "RSA", *prov_name = dss ? MS_DEF_DSS_PROV_A : MS_ENHANCED_PROV_A;
+    const DWORD prov_type = dss ? PROV_DSS : PROV_RSA_FULL;
+    BYTE closed[MAX_BLOB], before[MAX_BLOB], after[MAX_BLOB];
+    DWORD closed_size = sizeof(closed), before_size = sizeof(before), after_size = sizeof(after), err[4];
+    char from[200], to[200];
+    HCRYPTPROV prov;
+    HCRYPTKEY key;
+    BOOL same;
+
+    sprintf(from, path, type, dss ? "wex dpapi probe dss" : "wex dpapi probe");
+    sprintf(to, path, type, mix);
+    CryptAcquireContextA(&prov, mix, prov_name, prov_type, CRYPT_DELETEKEYSET);
+    if (!CryptAcquireContextA(&prov, mix, prov_name, prov_type, CRYPT_NEWKEYSET) || !CryptGenKey(prov, AT_SIGNATURE, 1024 << 16, &key))
+    {
+        printf("FAIL cannot make the set 0x%lx\n", GetLastError());
+        return 1;
+    }
+    CryptDestroyKey(key);
+    CryptReleaseContext(prov, 0);
+    if (RegGetValueA(HKEY_CURRENT_USER, from, "SignatureKeyPair", RRF_RT_ANY, NULL, closed, &closed_size) ||
+        RegSetKeyValueA(HKEY_CURRENT_USER, to, "KeyExchangeKeyPair", REG_BINARY, closed, closed_size) ||
+        RegGetValueA(HKEY_CURRENT_USER, to, "SignatureKeyPair", RRF_RT_ANY, NULL, before, &before_size))
+    {
+        printf("FAIL cannot copy the closed pair\n");
+        return 1;
+    }
+    err[0] = CryptAcquireContextA(&prov, mix, prov_name, prov_type, 0) ? 0 : GetLastError();
+    err[1] = CryptAcquireContextA(&prov, mix, prov_name, prov_type, CRYPT_NEWKEYSET) ? 0 : GetLastError();
+    same = !RegGetValueA(HKEY_CURRENT_USER, to, "SignatureKeyPair", RRF_RT_ANY, NULL, after, &after_size) &&
+           after_size == before_size && !memcmp(before, after, before_size);
+    after_size = sizeof(after);
+    same = same && !RegGetValueA(HKEY_CURRENT_USER, to, "KeyExchangeKeyPair", RRF_RT_ANY, NULL, after, &after_size) &&
+           after_size == closed_size && !memcmp(closed, after, closed_size);
+    err[2] = CryptAcquireContextA(&prov, mix, prov_name, prov_type, CRYPT_DELETEKEYSET) ? 0 : GetLastError();
+    err[3] = CryptAcquireContextA(&prov, mix, prov_name, prov_type, CRYPT_NEWKEYSET) ? 0 : GetLastError();
+    if (!err[3])
+    {
+        CryptReleaseContext(prov, 0);
+        CryptAcquireContextA(&prov, mix, prov_name, prov_type, CRYPT_DELETEKEYSET);
+    }
+    printf("mixed=0x%lx new=0x%lx same=%d del=0x%lx again=0x%lx\n", err[0], err[1], same, err[2], err[3]);
+    return 0;
+}
+
+/* crypt32 tries the machine's key set of the same name when the user's does not open; not when that is only closed */
+static int certkey(const char *hex)
+{
+    static WCHAR container[] = L"wex dpapi probe", provider[] = MS_ENHANCED_PROV_W;
+    CRYPT_KEY_PROV_INFO info = { container, provider, PROV_RSA_FULL, 0, 0, NULL, AT_SIGNATURE };
+    BYTE encoded[MAX_BLOB];
+    const CERT_CONTEXT *cert;
+    HCRYPTPROV prov;
+    DWORD size, spec;
+    BOOL free_prov, ret;
+
+    if (!(size = from_hex(hex, encoded, sizeof(encoded))) || !(cert = CertCreateCertificateContext(X509_ASN_ENCODING, encoded, size)) ||
+        !CertSetCertificateContextProperty(cert, CERT_KEY_PROV_INFO_PROP_ID, 0, &info))
+    {
+        printf("FAIL certificate 0x%lx\n", GetLastError());
+        return 1;
+    }
+    ret = CryptAcquireCertificatePrivateKey(cert, 0, NULL, &prov, &spec, &free_prov);
+    printf("certkey=0x%lx\n", ret ? 0 : GetLastError());
+    if (ret && free_prov) CryptReleaseContext(prov, 0);
+    CertFreeCertificateContext(cert);
     return 0;
 }
 
@@ -506,9 +604,13 @@ int main(int argc, char **argv)
         return 0;
     }
     if (!strcmp(mode, "tokens") && argc == 2) return tokens();
-    if (!strcmp(mode, "keyset") && argc == 3) return keyset(argv[2], CRYPT_MACHINE_KEYSET, "wex dpapi probe");
-    if (!strcmp(mode, "userkeyset") && argc == 3) return keyset(argv[2], 0, "wex dpapi probe");
-    if (!strcmp(mode, "newkeyset") && argc == 3) return keyset(argv[2], 0, "wex dpapi probe 2");
+    if (!strcmp(mode, "keyset") && argc == 3) return keyset(argv[2], CRYPT_MACHINE_KEYSET, "wex dpapi probe", FALSE);
+    if (!strcmp(mode, "userkeyset") && argc == 3) return keyset(argv[2], 0, "wex dpapi probe", FALSE);
+    if (!strcmp(mode, "newkeyset") && argc == 3) return keyset(argv[2], 0, "wex dpapi probe 2", FALSE);
+    if (!strcmp(mode, "dsskeyset") && argc == 3) return keyset(argv[2], 0, "wex dpapi probe dss", TRUE);
+    if (!strcmp(mode, "grant") && argc == 2) return grant();
+    if (!strcmp(mode, "mixed") && argc == 3) return mixed(!strcmp(argv[2], "dss"));
+    if (!strcmp(mode, "certkey") && argc == 3) return certkey(argv[2]);
     if (!strcmp(mode, "credentials") && argc == 3) return credentials(argv[2]);
     if (!strcmp(mode, "held") && argc == 4) return held(argv[2], atoi(argv[3]));
     if (!strcmp(mode, "impserve") && argc == 4) return impserve(argv[2], atoi(argv[3]));

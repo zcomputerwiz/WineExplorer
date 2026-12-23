@@ -1133,24 +1133,25 @@ an unprotect whose record is not open is `NTE_BAD_KEY_STATE`; a protect without 
 `ERROR_ACCESS_DENIED` (measurement 4). crypt32 uses each for its direction.
 
 **Stored key pairs, measured on Windows 10 19045, 2026-12-23** (`scripts/bxsrv12-key-winprobe.c`; a throwaway account, key sets of the probe's own,
-no key bytes printed; "open" means that the pair signs and the signature fits). RSA and DSS gave the same except where noted. "Ours" is from the code of
-Wine 5e6efae2, except the rows that the suite tests (`s0_dpapi_logon`).
+no key bytes printed; "open" means that the pair signs and the signature fits). RSA and DSS gave the same except where noted. "Ours" is what the suite
+tests (`s0_dpapi`, `s0_dpapi_logon`).
 
 | | Windows | Ours |
 |---|---|---|
 | K1: a pair is made and the process ends without closing the key set | it is stored, and open afterwards | the same (suite) |
-| K2: after a reset, `CryptAcquireContext` of a set with a closed pair, also when its other place is empty | **`NTE_BAD_KEY_STATE` (0x8009000B)** | **succeeds**; `CryptGetUserKey` then gives `NTE_BAD_KEY_STATE` |
+| K2: after a reset, `CryptAcquireContext` of a set with a closed pair, also when its other place is empty | `NTE_BAD_KEY_STATE` (0x8009000B) | the same |
 | K2: the same with `CRYPT_NEWKEYSET` | `NTE_EXISTS` (0x8009000F) | the same |
-| K2: `CryptGenKey` and `CryptImportKey` over the closed pair, or into the empty place beside it | not reachable: the set does not open | over it `NTE_BAD_KEY_STATE`; **into the empty place it succeeds** |
+| K2: `CryptGenKey` and `CryptImportKey` over the closed pair, or into the empty place beside it | not reachable: the set does not open | the same |
 | K2: `CRYPT_DELETEKEYSET`, then a new set of that name | both succeed, another pair | the same |
 | K2: a new key set with the new password | works | the same |
-| K3: the old password back | every pair of before is open again; the set that was made anew after the reset does not open (`NTE_BAD_KEY_STATE`) | the pairs the same; the set opens, its pair does not |
-| K4: a machine key set that the user may only read | it opens and signs; `CryptGenKey` and `CryptImportKey` give `ERROR_ACCESS_DENIED`; the stored pair is unchanged | the call fails with the registry's error and the pair stays |
+| K3: the old password back | every pair of before is open again; the set that was made anew after the reset does not open (`NTE_BAD_KEY_STATE`) | the same (the set made anew: not tested) |
+| K4: a machine key set that the user may only read | it opens and signs; `CryptGenKey` and `CryptImportKey` give `ERROR_ACCESS_DENIED`; the stored pair is unchanged | the same |
 | K4: an empty one of that kind | `CryptGetUserKey`: `NTE_NO_KEY`; signing: RSA `NTE_BAD_KEYSET`, DSS `NTE_NO_KEY`; `CryptGenKey`: `ERROR_ACCESS_DENIED` | not compared |
+| A certificate whose key set (the user's) is closed, while the machine has one of the same name: `CryptAcquireCertificatePrivateKey` | not measured | `CRYPT_E_NO_KEY_PROPERTY`; the machine's key is not taken |
 
-**The difference, to be decided:** with a closed pair Windows does not open the key set at all, so a program can neither use its other place nor think that the
-set is fine. Proposed: rsaenh's and dssenh's open does the same, `NTE_BAD_KEY_STATE` when a stored pair of the set does not open. `CRYPT_NEWKEYSET` then
-still gives `NTE_EXISTS` and deleting still works, since neither needs the pair.
+Until this measurement our key set opened and only its use failed (`NTE_BAD_KEY_STATE` from `CryptGetUserKey`), and a program could make a new pair in the
+empty place beside a closed one. Changed 2026-12-23, as the reviewer decided. The flags for a closed pair in an open key set are gone with it: they
+were set only while a set was opened.
 
 ## 9. Tests (when built)
 

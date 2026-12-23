@@ -31,11 +31,15 @@ experimental entry below names its feature.
 * `server/wex_secret.c` (new): SHA-256, HMAC, random bytes and the checked secret-file reads and atomic creation, moved
   out of `server/stored_sd.c`, which now uses them (its machine key is created atomically too).
 * `dlls/rsaenh/rsaenh.c`, `dlls/dssenh/main.c`: a stored key pair in the v2 format (or a later one) that does not open is **closed**, not
-  absent. `CryptGetUserKey` on it, and generating or importing a key pair over it, fail with `NTE_BAD_KEY_STATE`, and
-  the stored value stays. Before, the container opened empty, a program was told `NTE_NO_KEY`, made a new key, and that
+  absent. As on Windows (measured 2026-12-23, `DPAPI_SECRETS.md` section 8) the key set does not open then: `CryptAcquireContext` fails with
+  `NTE_BAD_KEY_STATE`, whatever its other key pair is, and writes nothing (rsaenh otherwise stores a container's keys again when it is released);
+  `CRYPT_NEWKEYSET` gives `NTE_EXISTS`. Before BXSRV-12 the container opened empty, a program was told `NTE_NO_KEY`, made a new key, and that
   was written over the stored one. With stock crypt32 that could not happen for a passing reason; with keys from the
   server it can (session 0 down, a busy key folder, a user's keys closed). A value in any other format still counts as
-  no key. The error code is ours until measured on Windows. `CRYPT_DELETEKEYSET` still removes such a key set.
+  no key. `CRYPT_DELETEKEYSET` still removes such a key set. rsaenh's `read_key_container` also closes the registry key that it opens (stock Wine
+  leaves one handle behind for each open).
+* `dlls/crypt32/cert.c` (`CRYPT_AcquirePrivateKeyFromProvInfo`): the machine's key set of the same name is not tried when the user's is only closed
+  (`NTE_BAD_KEY_STATE`); it would be another key. The caller gets `CRYPT_E_NO_KEY_PROPERTY` as before; what Windows gives is not measured.
 * Why: BXSRV-12 (`docs/DPAPI_SECRETS.md`); stock Wine's blobs open for anyone with the same user name.
 * Test: `dlls/crypt32/tests/protectdata.c` (`test_scopes_and_changes`, `test_impersonation_level`: both scopes, a new
   salt per blob, changed bytes, an unknown secret id, a relabelled scope, identification), 70 tests at 64 and 32 bits
@@ -77,7 +81,7 @@ experimental entry below names its feature.
   `CRYPT_VERIFYCONTEXT` stores nothing (an imported pair was written to the registry before).
 * Why: stock Wine wrote a generated pair only when the key set was closed, and ignored every failure. A program that crashed, or whose
   key could not be protected (a user's keys closed, session 0 stopped), had been told that its key exists and lost it. dssenh
-  stores at once and reports already. The error code (5 for closed keys, crypt32's own) is not measured on Windows.
+  stores at once and reports already. Windows gives 5 too when a key pair cannot be stored in a key set that the user may only read.
 * Test: suite section `s0_dpapi_logon` (`dpl_a_new_key_is_stored_at_once`, `dpl_a_key_that_cannot_be_stored_is_not_made`,
   `dpl_and_no_key_that_was_not_stored`); `dlls/rsaenh/tests/rsaenh.c` `test_store_one_pair`. Wine's other rsaenh, dssenh, crypt32 (protectdata, cert, msg), schannel and advapi32 crypt
   tests give the same counts before and after, at 64 and 32 bits.
