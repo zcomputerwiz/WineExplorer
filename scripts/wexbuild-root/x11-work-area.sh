@@ -3,6 +3,8 @@
 # Copyright 2026 WineExplorer contributors
 # x11-work-area.sh: the work area ends at the taskbar for the first 64-bit and the first 32-bit program of an X11 session
 # (BINT-74), and a program of each kind that is maximized stops there. Xvfb, one monitor, no VM.
+# ELEVATION=1: with elevation enforced, the programs and the shell limited, as on an installed system.
+# PROGRAMS: default "x86_64 i686 x86_64", in this order.
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11wa-out}
@@ -15,7 +17,7 @@ own_x11_dir "$@"
 need_tools x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc Xvfb
 mkdir -p "$OUT" "$TOOLS"; rm -f "$OUT/display" "$OUT"/slow-*.txt
 for b in x86_64 i686; do
-    $b-w64-mingw32-gcc -municode -o "$TOOLS/work-area-$b.exe" "$SELF_DIR/../work-area-probe.c" -luser32 >"$OUT/build.log" 2>&1 ||
+    $b-w64-mingw32-gcc -municode -o "$TOOLS/work-area-$b.exe" "$SELF_DIR/../work-area-probe.c" -luser32 -ladvapi32 >"$OUT/build.log" 2>&1 ||
         tool_failed work-area-probe "$OUT/build.log"
 done
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d"
@@ -31,10 +33,12 @@ export DISPLAY=:$(cat "$OUT/display")
 lab_step boot ./wine wineboot -i; timeout 30 ./server/wineserver -w
 lab_step reg-x11 ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d x11 /f
 lab_step reg-desktop ./wine reg add 'HKCU\Software\Wine\Explorer\Desktops\Default' /v EnableShell /t REG_DWORD /d 1 /f
+[ "${ELEVATION:-0}" = 0 ] ||
+    lab_step reg-elevation ./wine reg add 'HKLM\Software\Wine\Elevation' /v Helper /t REG_SZ /d 'C:\windows\system32\consent.exe' /f
 timeout 30 ./server/wineserver -w
 (timeout 600 ./wine explorer.exe /desktop=Default,1280x800 /shell >"$OUT/shell.log" 2>&1 &)
 RC=0
-for b in x86_64 i686 x86_64; do
+for b in ${PROGRAMS:-x86_64 i686 x86_64}; do
     r=$(timeout 90 ./wine "Z:$TOOLS/work-area-$b.exe" 2>>"$OUT/probe.err" | tr -d '\r')
     case $r in "PASS "*) echo "$r" ;; *) RC=1; echo "${r:-FAIL $b: no answer}" ;; esac
 done
