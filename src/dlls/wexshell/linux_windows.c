@@ -1020,6 +1020,13 @@ static void handle_event( const WEX_WM_EVENT *event )
         SendInput( 1, &input, sizeof(input) );
         return;
     }
+    if (event->type == WEX_WM_REFOCUS)
+    {
+        /* the driver makes a window's X window again when its visual changes, as with DwmExtendFrameIntoClientArea:
+         * no change of the foreground, but the X focus and the active window's shadow have to follow */
+        PostMessageW( events_hwnd, WM_LINUX_FOREGROUND, (WPARAM)GetForegroundWindow(), 0 );
+        return;
+    }
     if (!(lw = find_window( event->window ))) return;
 
     switch (event->type)

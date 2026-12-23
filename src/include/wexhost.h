@@ -249,6 +249,9 @@ DWORD WINAPI WexDisplaySaveLayout(void);
 #define WEX_WM_OBSERVED  14   /* complete observed state, not a request; X11: only rect and serial, the answer to a
                                * _NET_WM_SYNC_REQUEST resize (the client has drawn at that size) */
 
+#define WEX_WM_REFOCUS   15   /* X11, no window: the X window WexWmFocus chose last is gone and others appeared, as when Wine
+                               * makes the X window of the foreground window again: call WexWmFocus for that one */
+
 #define WEX_WM_TYPE_NORMAL   0
 #define WEX_WM_TYPE_DIALOG   1
 #define WEX_WM_TYPE_UTILITY  2

@@ -431,6 +431,8 @@ if want bint; then
     x11case menuglass x11-menu-glass.sh "PASS x11 menu-glass"
     x11case thumbs x11-thumbnails.sh "PASS x11 thumbnails"
     x11case shape x11-fullscreen-shape.sh "PASS x11 fullscreen shape"
+    # the window in front keeps the keyboard when Wine makes its X window again (BINT-76)
+    x11case remade x11-remade-focus.sh "PASS x11 remade-focus"
     # a slow setup step's evidence is kept from a run that passed as well
     for f in "$H"/x11*/slow-*.txt; do
         [ -e "$f" ] && mkdir -p "$K" && cp "$f" "$K/$(basename "${f%/*}")-${f##*/}"
