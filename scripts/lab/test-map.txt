@@ -135,6 +135,7 @@ src/dlls/wexhost/compose.c              normalsuite,lab,x11fx
 src/dlls/wexhost/x11wm.c                normalsuite,lab,x11fx
 scripts/dwm-effects-probe.c             x11fx
 scripts/wexbuild-root/x11-effects-compare.*  x11fx
+src/dlls/wexhost/password.c             sh:scripts/test_password_exchange.sh,image
 src/dlls/wexhost/*                      normalsuite,lab,py:scripts/test_oobe_bridge.py,py:scripts/test_oobe_review.py
 src/programs/wexelevate/*               normalsuite,lab
 src/programs/consent/*                  normalsuite,lab
@@ -171,6 +172,15 @@ scripts/assemble.py                     py:scripts/test_assembly_registration.py
 scripts/test_assembly_registration.py   py:scripts/test_assembly_registration.py
 scripts/check-oobe-captures.py          py:scripts/test_oobe_capture_audit.py
 scripts/test_oobe_*.py                  py:scripts/test_oobe_bridge.py,py:scripts/test_oobe_review.py,py:scripts/test_oobe_review_layout.py,py:scripts/test_oobe_capture_audit.py
+
+# User Accounts, Change Password and Windows Security: scripts/user-accounts-check.sh needs a build (the harness runs it in bint)
+src/dlls/nusrmgr.cpl/*                  image
+src/dlls/msgina/*                       py:scripts/test_safemode.py,image
+src/programs/logonui/*                  py:scripts/test_safemode.py,chain
+scripts/password-exchange-test.c        sh:scripts/test_password_exchange.sh
+scripts/test_password_exchange.sh       sh:scripts/test_password_exchange.sh
+scripts/fake-passwd.sh                  sh:scripts/test_password_exchange.sh
+scripts/user-accounts-*                 none
 
 # what the image installs and boots
 installer/systemd/*                     chain

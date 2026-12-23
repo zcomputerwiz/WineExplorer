@@ -1174,7 +1174,7 @@ void desktop_view_on_display_change(int width, int height)
 }
 
 /* Decode any picture format (JPEG, PNG, GIF ...) with the imaging component */
-static HBITMAP load_picture(const WCHAR *path)
+HBITMAP desktop_view_load_picture(const WCHAR *path)
 {
     static const GUID clsid_factory = { 0xcacaf262, 0x9370, 0x4615, { 0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a } };
     static const GUID iid_factory = { 0xec5ec8a9, 0xc395, 0x4314, { 0x9c, 0x77, 0x54, 0xd7, 0xa9, 0x35, 0xff, 0x70 } };
@@ -1224,7 +1224,7 @@ void desktop_view_load_wallpaper(const WCHAR *path)
         BITMAP bm;
         g_desktop_view.hbm_wallpaper = (HBITMAP)LoadImageW(NULL, path, IMAGE_BITMAP, 0, 0,
                                                            LR_LOADFROMFILE | LR_CREATEDIBSECTION);
-        if (!g_desktop_view.hbm_wallpaper) g_desktop_view.hbm_wallpaper = load_picture(path);
+        if (!g_desktop_view.hbm_wallpaper) g_desktop_view.hbm_wallpaper = desktop_view_load_picture(path);
         if (g_desktop_view.hbm_wallpaper && GetObjectW(g_desktop_view.hbm_wallpaper, sizeof(bm), &bm))
         {
             g_desktop_view.wallpaper_width = bm.bmWidth;

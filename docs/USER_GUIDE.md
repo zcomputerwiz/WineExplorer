@@ -122,6 +122,20 @@ To prevent visual clutter, seldom-used tray icons are automatically hidden behin
 
 ---
 
+### 4.3 User Accounts and Passwords
+
+Control Panel, **User Accounts** (`nusrmgr.cpl`):
+
+- **A computer administrator** sees all accounts and can create one, change its name, picture, password and type, or delete it with or without its files. Windows asks before the first change, as for every change to the computer. The only administrator cannot become limited, and nobody deletes the own account.
+- **A limited user** changes the own password and picture.
+- **Your own password** is changed with the old one. An administrator who changes somebody else's password resets it: what that user protected with the old password (stored passwords, for example) may no longer open.
+- **An account without a password** logs on at the logon screen only. An administrator gives a limited account its first password.
+- **Change the way users log on or off** turns the Welcome screen off. The logon screen then asks for the user name and the password, and `Ctrl + Alt + Delete` opens **Windows Security** instead of the Task Manager.
+
+If a virtual machine's window keeps `Ctrl + Alt + Delete` for itself, everything in Windows Security has another way: `Win + L` locks, the Start menu logs off and shuts down, the taskbar's menu opens the Task Manager, and User Accounts changes the password.
+
+---
+
 ## 5. Themes, Visual Styles & Display Settings
 
 Visual styles and customization are managed through **Display Properties** (`desk.cpl`), accessible by right-clicking the desktop and selecting **Properties** or via Control Panel.
@@ -190,6 +204,8 @@ The following keyboard shortcuts have been verified by inspection of the WineExp
 | `Win + F` | Open **Search Companion** | `src/dlls/wexshell/systray.c` (`IDHK_FIND`) |
 | `Win + Pause / Break` | Open **System Properties** (`sysdm.cpl`) | `src/dlls/wexshell/systray.c` (`IDHK_SYS_PROPERTIES`) |
 | `Win + L` | **Lock** the computer / switch session | `src/dlls/wexshell/systray.c` (`IDHK_LOCK`) |
+| `Ctrl + Alt + Delete` | Open the **Task Manager**; with the classic logon, **Windows Security** (Lock Computer, Log Off, Shut Down, Change Password, Task Manager) | `src/dlls/wexshell/systray.c` (`IDHK_ATTENTION`), `src/dlls/msgina/security.c` |
+| `Ctrl + Shift + Esc` | Open the **Task Manager** | `src/dlls/wexshell/systray.c` (`IDHK_TASKMGR`) |
 | `Ctrl + Esc` | Open or toggle the **Start Menu** | `src/dlls/wexshell/desktop.c` (`IDHK_TASKLIST`) |
 | `Windows Key` | Open or toggle the **Start Menu** (press and release alone) | `src/dlls/wexshell/desktop.c` (`winkey_hook`) |
 

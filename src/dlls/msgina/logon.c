@@ -37,11 +37,10 @@
 #include "wine/debug.h"
 #include "wexlogon.h"
 #include "wexpower.h"
+#include "msgina_private.h"
 #include "resource.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(msgina);
-
-extern HINSTANCE msgina_instance;
 
 /* XP's dialog stands above the screen's middle: its top is at 95 on an 800 x 600 screen (the one size measured),
  * which is where a template 411 pixels high would be centred. XP's template has rows a workgroup machine does not
@@ -54,7 +53,6 @@ struct logon
 {
     WEX_LOGON_DIALOG *params;
     BOOL busy;
-    HFONT product_font, small_font;
 };
 
 static void hgradient( HDC hdc, int left, int top, int right, int bottom, COLORREF from, COLORREF to )
@@ -77,15 +75,27 @@ static void hgradient( HDC hdc, int left, int top, int right, int bottom, COLORR
     GdiGradientFill( hdc, v, 2, &gr, 1, GRADIENT_FILL_RECT_H );
 }
 
+static HFONT make_font( int height, int weight )
+{
+    LOGFONTW lf = {0};
+
+    lf.lfHeight = height;
+    lf.lfWeight = weight;
+    lf.lfQuality = ANTIALIASED_QUALITY;
+    lstrcpyW( lf.lfFaceName, L"Tahoma" );
+    return CreateFontIndirectW( &lf );
+}
+
 /* WineExplorer's banner: the Welcome screen's blues, Wine's logo (the interim logo, as on the Welcome screen), the
- * product's name and a copyright line where XP has its own */
-static void draw_banner( const DRAWITEMSTRUCT *item, const struct logon *data )
+ * product's name and a copyright line where XP has its own. Also Windows Security's and Change Password's (security.c). */
+void logon_draw_banner( const DRAWITEMSTRUCT *item )
 {
     static const COLORREF dark = RGB(74, 110, 206), light = RGB(150, 186, 242), glow = RGB(240, 152, 76);
     HDC hdc = item->hDC;
     RECT rc = item->rcItem, text_rc;
     int w = rc.right - rc.left, h = rc.bottom - rc.top, field = h - BANNER_STRIPE, logo_x = rc.left + w * 27 / 100;
     WCHAR product[64], copyright[128], line[160];
+    HFONT product_font = make_font( -30, FW_BOLD ), small_font = make_font( -11, FW_NORMAL );
     HICON logo;
     HGDIOBJ old;
 
@@ -102,25 +112,16 @@ static void draw_banner( const DRAWITEMSTRUCT *item, const struct logon *data )
     SetTextColor( hdc, RGB(255, 255, 255) );
     LoadStringW( msgina_instance, IDS_LOGON_PRODUCT, product, ARRAY_SIZE(product) );
     SetRect( &text_rc, logo_x + 58, rc.top, rc.right - 8, rc.top + field - 12 );
-    old = SelectObject( hdc, data->product_font );
+    old = SelectObject( hdc, product_font );
     DrawTextW( hdc, product, -1, &text_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX );
     LoadStringW( msgina_instance, IDS_LOGON_COPYRIGHT, copyright, ARRAY_SIZE(copyright) );
     swprintf( line, ARRAY_SIZE(line), L"Copyright \x00a9 2026\n%s", copyright );
     SetRect( &text_rc, rc.left + 5, rc.top + field - 32, rc.right - 8, rc.top + field - 3 );
-    SelectObject( hdc, data->small_font );
+    SelectObject( hdc, small_font );
     DrawTextW( hdc, line, -1, &text_rc, DT_LEFT | DT_BOTTOM | DT_NOPREFIX );
     SelectObject( hdc, old );
-}
-
-static HFONT make_font( int height, int weight )
-{
-    LOGFONTW lf = {0};
-
-    lf.lfHeight = height;
-    lf.lfWeight = weight;
-    lf.lfQuality = ANTIALIASED_QUALITY;
-    lstrcpyW( lf.lfFaceName, L"Tahoma" );
-    return CreateFontIndirectW( &lf );
+    DeleteObject( product_font );
+    DeleteObject( small_font );
 }
 
 static void move_button( HWND dlg, int id, int x )   /* x in dialog units, on the buttons' row */
@@ -208,8 +209,6 @@ static INT_PTR CALLBACK logon_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM lp
     case WM_INITDIALOG:
         data = (struct logon *)lparam;
         SetWindowLongPtrW( dlg, DWLP_USER, (LONG_PTR)data );
-        data->product_font = make_font( -30, FW_BOLD );
-        data->small_font = make_font( -11, FW_NORMAL );
         SendDlgItemMessageW( dlg, IDC_LOGON_USER, EM_LIMITTEXT, WEX_LOGON_NAME_MAX - 1, 0 );
         SendDlgItemMessageW( dlg, IDC_LOGON_PASSWORD, EM_LIMITTEXT, PASSWORD_MAX, 0 );
         SetDlgItemTextW( dlg, IDC_LOGON_USER, data->params->user );
@@ -220,9 +219,9 @@ static INT_PTR CALLBACK logon_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM lp
         return FALSE;
 
     case WM_DRAWITEM:
-        if (wparam == IDC_LOGON_BANNER && data)
+        if (wparam == IDC_LOGON_BANNER)
         {
-            draw_banner( (const DRAWITEMSTRUCT *)lparam, data );
+            logon_draw_banner( (const DRAWITEMSTRUCT *)lparam );
             return TRUE;
         }
         break;
@@ -258,14 +257,6 @@ static INT_PTR CALLBACK logon_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM lp
         case IDC_LOGON_SHUTDOWN:
             power_mgmt_show_shutdown_dialog( dlg );
             return TRUE;
-        }
-        break;
-
-    case WM_DESTROY:
-        if (data)
-        {
-            DeleteObject( data->product_font );
-            DeleteObject( data->small_font );
         }
         break;
     }

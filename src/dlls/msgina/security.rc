@@ -1,0 +1,84 @@
+/*
+ * Windows Security and Change Password - resources
+ *
+ * The same width, banner and font as "Log On to Windows" (logon.rc). A computer without a domain has no "Log on to" box.
+ *
+ * Copyright 2026 WineExplorer contributors
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
+#include "windef.h"
+#include "winuser.h"
+#include "resource.h"
+
+#pragma makedep po
+
+LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
+
+IDD_SECURITY DIALOGEX 0, 0, 274, 164
+STYLE DS_MODALFRAME | DS_SETFOREGROUND | DS_CENTER | WS_POPUP | WS_CAPTION
+EXSTYLE WS_EX_TOPMOST
+CAPTION "Windows Security"
+FONT 8, "Tahoma"
+BEGIN
+    CONTROL         "", IDC_LOGON_BANNER, "Static", SS_OWNERDRAW, 0, 0, 274, 57
+    GROUPBOX        "Logon Information", -1, 7, 62, 260, 38
+    LTEXT           "", IDC_SEC_USER, 14, 74, 246, 8, SS_NOPREFIX
+    LTEXT           "", IDC_SEC_SINCE, 14, 86, 246, 8, SS_NOPREFIX
+    LTEXT           "Use the Task Manager to close a program that is not responding.", -1, 7, 108, 260, 8
+    PUSHBUTTON      "Loc&k Computer", IDC_SEC_LOCK, 7, 122, 84, 14
+    PUSHBUTTON      "&Log Off...", IDC_SEC_LOGOFF, 95, 122, 84, 14
+    PUSHBUTTON      "&Shut Down...", IDC_SEC_SHUTDOWN, 183, 122, 84, 14
+    PUSHBUTTON      "&Change Password...", IDC_SEC_PASSWORD, 7, 142, 84, 14
+    PUSHBUTTON      "&Task Manager", IDC_SEC_TASKMGR, 95, 142, 84, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 183, 142, 84, 14
+END
+
+IDD_CHANGE_PASSWORD DIALOGEX 0, 0, 274, 160
+STYLE DS_MODALFRAME | DS_SETFOREGROUND | DS_CENTER | WS_POPUP | WS_CAPTION
+CAPTION "Change Password"
+FONT 8, "Tahoma"
+BEGIN
+    CONTROL         "", IDC_LOGON_BANNER, "Static", SS_OWNERDRAW, 0, 0, 274, 57
+    LTEXT           "User name:", -1, 6, 70, 80, 8
+    /* the own account only: another user's password is set in User Accounts */
+    EDITTEXT        IDC_PWD_USER, 92, 68, 162, 12, ES_AUTOHSCROLL | ES_READONLY | NOT WS_TABSTOP
+    LTEXT           "&Old Password:", -1, 6, 86, 80, 8
+    EDITTEXT        IDC_PWD_OLD, 92, 84, 162, 12, ES_AUTOHSCROLL | ES_PASSWORD
+    LTEXT           "&New Password:", -1, 6, 102, 80, 8
+    EDITTEXT        IDC_PWD_NEW, 92, 100, 162, 12, ES_AUTOHSCROLL | ES_PASSWORD
+    LTEXT           "&Confirm New Password:", -1, 6, 118, 84, 8
+    EDITTEXT        IDC_PWD_CONFIRM, 92, 116, 162, 12, ES_AUTOHSCROLL | ES_PASSWORD
+    DEFPUSHBUTTON   "OK", IDOK, 163, 139, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 217, 139, 50, 14
+END
+
+STRINGTABLE
+{
+    IDS_SEC_USER "You are logged on as %s."
+    IDS_SEC_SINCE "Logon Date:  %s"
+    IDS_PWD_TITLE "Change Password"
+    IDS_PWD_CHANGED "Your password has been changed."
+    IDS_PWD_MISMATCH "The passwords you typed do not match. Type the new password in both text boxes."
+    IDS_PWD_EMPTY "Type a new password. Only a computer administrator can take an account's password away, in User Accounts in Control Panel."
+    IDS_PWD_SHORT "Your password must have at least %u characters. Type a different password. Type it again in both text boxes."
+    IDS_PWD_WRONG "The old password is incorrect. Letters in passwords must be typed using the correct case."
+    IDS_PWD_REFUSED "Your new password was not accepted. Type a different password. Type it again in both text boxes."
+    IDS_PWD_REFUSED_WHY "Your new password was not accepted:\n\n%s\n\nType a different password. Type it again in both text boxes."
+    IDS_PWD_NO_SERVICE "Your password could not be changed: this computer's password service does not answer."
+}

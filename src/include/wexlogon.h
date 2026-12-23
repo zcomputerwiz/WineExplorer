@@ -1,5 +1,6 @@
 /*
- * The classic "Log On to Windows" dialog (msgina.dll) and its caller, the Welcome screen (logonui.exe)
+ * The dialogs of msgina.dll that belong to the logon: "Log On to Windows", whose caller is the Welcome screen
+ * (logonui.exe), Windows Security and Change Password; and Winlogon's settings, which several programs read
  *
  * Copyright 2026 WineExplorer contributors
  *
@@ -46,5 +47,43 @@ typedef struct WEX_LOGON_DIALOG
 /* IDOK when the session started, IDCANCEL for Cancel (back to the Welcome screen) */
 typedef INT_PTR (__cdecl *WEX_LOGON_SHOW_DIALOG)( HWND owner, WEX_LOGON_DIALOG *params );
 INT_PTR __cdecl logon_show_dialog( HWND owner, WEX_LOGON_DIALOG *params );
+
+/* Ctrl+Alt+Delete in a session: Windows Security with the classic logon, Task Manager with the Welcome screen, as on XP */
+void __cdecl security_attention( HWND owner );
+/* Change Password for the user who is logged on, with the old password. IDOK when it was changed. */
+INT_PTR __cdecl security_change_password( HWND owner );
+
+/* ---- Winlogon's settings. User Accounts writes the first two ("Change the way users log on or off"). ---- */
+
+#define WEX_WINLOGON_KEY L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon"
+
+static inline DWORD wex_winlogon_dword( const WCHAR *name, DWORD def )
+{
+    DWORD value, size = sizeof(value);
+
+    if (RegGetValueW( HKEY_LOCAL_MACHINE, WEX_WINLOGON_KEY, name, RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY, NULL, &value, &size ))
+        return def;
+    return value;
+}
+
+/* LogonType 0: the classic logon in place of the Welcome screen */
+static inline BOOL wex_classic_logon( void ) { return !wex_winlogon_dword( L"LogonType", 1 ); }
+/* AllowMultipleTSSessions 0: Fast User Switching is off, Log Off Windows offers no Switch User */
+static inline BOOL wex_user_switching( void ) { return wex_winlogon_dword( L"AllowMultipleTSSessions", 1 ) != 0; }
+
+/* An account that XP's Welcome screen and User Accounts leave out. A REG_DWORD named after the account in
+ * SpecialAccounts\UserList decides: 0 hides it, 1 shows it. Without one, the built-in Administrator (the account named
+ * administrator, docs/SAFE_MODE_WORKORDER.md C4) shows only in Safe Mode, as on XP Professional. */
+static inline BOOL wex_account_hidden( const char *name, BOOL safe_mode )
+{
+    WCHAR wname[64];
+    DWORD value = 1, size = sizeof(value);
+
+    if (MultiByteToWideChar( CP_UTF8, 0, name, -1, wname, sizeof(wname) / sizeof(WCHAR) ) &&
+        !RegGetValueW( HKEY_LOCAL_MACHINE, WEX_WINLOGON_KEY L"\\SpecialAccounts\\UserList", wname,
+                       RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY, NULL, &value, &size ))
+        return value == 0;
+    return !safe_mode && !lstrcmpiA( name, "administrator" );
+}
 
 #endif /* __WEX_LOGON_H */

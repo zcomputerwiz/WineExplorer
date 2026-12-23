@@ -434,6 +434,7 @@ if want bint; then
     # batch 1266: two monitors (Xorg with the dummy driver, BINT-65), Folder Options, the desktop's icons with single click
     x11case two x11-two-monitors.sh "PASS x11 two monitors"
     x11case folderopt ../folder-options-check.sh "PASS folder-options-check"
+    x11case accounts ../user-accounts-check.sh "PASS user-accounts-check"
     x11case deskclick x11-desktop-click.sh "PASS x11 desktop click"
     # the window in front keeps the keyboard when Wine makes its X window again (BINT-76)
     x11case remade x11-remade-focus.sh "PASS x11 remade-focus"

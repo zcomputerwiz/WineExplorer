@@ -528,6 +528,66 @@ DWORD WINAPI WexUsersList( char *buffer, DWORD size, DWORD *needed )
     return params.err;
 }
 
+DWORD WINAPI WexAccountGet( const char *name, WEX_ACCOUNT *info )
+{
+    struct account_get_params params;
+
+    if (!info) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    memset( &params, 0, sizeof(params) );
+    if (name && strlen( name ) >= sizeof(params.name)) return ERROR_INVALID_PARAMETER;
+    if (name) strcpy( params.name, name );
+    WEXHOST_CALL( account_get, &params );
+    if (!params.err) *info = params.info;
+    return params.err;
+}
+
+DWORD WINAPI WexAccountDelete( HWND owner, const char *name, BOOL remove_files )
+{
+    struct account_delete_params params;
+
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    if (!name || !*name || strlen( name ) >= sizeof(params.name)) return ERROR_INVALID_PARAMETER;
+    memset( &params, 0, sizeof(params) );
+    strcpy( params.name, name );
+    params.remove_files = remove_files;
+    run_pumped( owner, unix_account_delete, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexAccountSetPicture( HWND owner, const char *name, const char *unix_path )
+{
+    struct account_set_picture_params params;
+
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    if (name && strlen( name ) >= sizeof(params.name)) return ERROR_INVALID_PARAMETER;
+    if (!unix_path || strlen( unix_path ) >= sizeof(params.path)) return ERROR_INVALID_PARAMETER;
+    memset( &params, 0, sizeof(params) );
+    if (name) strcpy( params.name, name );
+    strcpy( params.path, unix_path );
+    run_pumped( owner, unix_account_set_picture, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexPasswordChange( HWND owner, const char *old_password, const char *new_password, char *message, DWORD size )
+{
+    struct password_change_params params;
+
+    if (message && size) message[0] = 0;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    if (!old_password || strlen( old_password ) >= sizeof(params.old_password)) return ERROR_INVALID_PARAMETER;
+    if (new_password && strlen( new_password ) >= sizeof(params.new_password)) return ERROR_INVALID_PARAMETER;
+    memset( &params, 0, sizeof(params) );
+    strcpy( params.old_password, old_password );
+    if (new_password) strcpy( params.new_password, new_password );
+    else params.check_only = TRUE;
+    run_pumped( owner, unix_password_change, &params );
+    SecureZeroMemory( params.old_password, sizeof(params.old_password) );
+    SecureZeroMemory( params.new_password, sizeof(params.new_password) );
+    if (message && size) lstrcpynA( message, params.message, size );
+    return params.err;
+}
+
 static DWORD greeter_call( unsigned int func, const char *text, DWORD *value )
 {
     struct greeter_params params = {0};

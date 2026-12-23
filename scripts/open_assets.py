@@ -57,6 +57,7 @@ TABLE = {
     "dlls/ncpa.cpl/netfol.ico": ("copy", "dll/shellext/netshell/res/netshell.ico"),
     "dlls/netshell/foldwiz.ico": ("copy", "dll/shellext/netshell/res/netsetup.ico"),
     "dlls/netshell/netfol.ico": ("copy", "dll/shellext/netshell/res/netshell.ico"),
+    "dlls/nusrmgr.cpl/nusrmgr.ico": ("copy", "wine:dlls/shell32/resources/users.ico"),
     "dlls/powercfg.cpl/batt.ico": ("copy", "dll/cpl/powercfg/resources/batteryfull.ico"),
     "dlls/powercfg.cpl/hibernate.ico": ("copy", "dll/cpl/powercfg/resources/hibernate.ico"),
     "dlls/powercfg.cpl/plug.ico": ("copy", "dll/cpl/powercfg/resources/ac.ico"),

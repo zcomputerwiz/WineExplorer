@@ -18,6 +18,7 @@ SOURCES = \
 	hardware.c \
 	hostwatch.c \
 	idle.c \
+	password.c \
 	shellkeys.c \
 	tray.c \
 	tray_x11.c \

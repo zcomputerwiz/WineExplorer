@@ -22,3 +22,31 @@
 #define IDS_LOGON_PRODUCT    1514
 #define IDS_LOGON_COPYRIGHT  1515
 #define IDS_LOGON_SESSION    1516
+
+/* Windows Security and Change Password (security.c, security.rc); the banner is IDC_LOGON_BANNER */
+#define IDD_SECURITY         1530
+#define IDC_SEC_USER         1531
+#define IDC_SEC_SINCE        1532
+#define IDC_SEC_LOCK         1533
+#define IDC_SEC_LOGOFF       1534
+#define IDC_SEC_SHUTDOWN     1535
+#define IDC_SEC_PASSWORD     1536
+#define IDC_SEC_TASKMGR      1537
+
+#define IDD_CHANGE_PASSWORD  1540
+#define IDC_PWD_USER         1541
+#define IDC_PWD_OLD          1542
+#define IDC_PWD_NEW          1543
+#define IDC_PWD_CONFIRM      1544
+
+#define IDS_SEC_USER         1550
+#define IDS_SEC_SINCE        1551
+#define IDS_PWD_TITLE        1552
+#define IDS_PWD_CHANGED      1553
+#define IDS_PWD_MISMATCH     1554
+#define IDS_PWD_EMPTY        1555
+#define IDS_PWD_SHORT        1556
+#define IDS_PWD_WRONG        1557
+#define IDS_PWD_REFUSED      1558
+#define IDS_PWD_REFUSED_WHY  1559
+#define IDS_PWD_NO_SERVICE   1560

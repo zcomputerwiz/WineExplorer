@@ -197,9 +197,10 @@ The Control Panel **Category View** ("Pick a category") is not implemented eithe
 | Windows Update, Windows Catalog | `wupdmgr.exe` does not exist; Catalog opens a dead link | D |
 | Log Off, Switch User, Turn Off Computer | works (logind, LightDM greeter); Stand By grayed when logind says no (B stated); Shift for Hibernate not wired (`WEX_POWER_HIBERNATE` exists) | A, C; Disconnect B |
 | Welcome screen, classic Log On | works; no "N programs running", no password hint | A, C |
-| Fast User Switching | works; no toggle UI | A, C |
-| **User Accounts** (`nusrmgr`), Users and Passwords (`netplwiz`) | missing; wexhost has create/list/get and root password only, no delete, rename, picture or password change | C (AccountsService with polkit; `docs/WINLOGON_AND_DWM.md` W6) |
-| **Windows Security dialog** (Ctrl+Alt+Del in a session) | only the Welcome screen handles the key | C/D (`WINLOGON_AND_DWM.md` W5) |
+| Fast User Switching | works; turned off in User Accounts | A |
+| **User Accounts** (`nusrmgr`) | `src/dlls/nusrmgr.cpl` (2026-12-23): create, name, password, picture, type, delete, Welcome screen and Fast User Switching (`docs/CONTROL_PANEL.md`); no password hint, no first password by a limited user himself, the built-in Administrator is not shown | A |
+| Users and Passwords (`netplwiz`, `control userpasswords2`) | missing; automatic logon is set by Setup only | C (`docs/WINLOGON_AND_DWM.md` W6) |
+| **Windows Security dialog** (Ctrl+Alt+Del in a session) | `src/dlls/msgina/security.c` (2026-12-23), with the classic logon; Task Manager with the Welcome screen; Change Password | A |
 
 ## 11. Administrative tools and other applets
 
@@ -233,7 +234,7 @@ The Control Panel **Category View** ("Pick a category") is not implemented eithe
 2. Network Connections folder and TCP/IP properties over NetworkManager; honest Repair and Connect results.
 3. Persistence for Pointers, Sounds and Power Options (registry keys already read elsewhere); Power through wexhost.
 4. Screen Saver tab; Appearance Effects and Advanced; Themes Save As and Delete.
-5. User Accounts and Users and Passwords over AccountsService; Windows Security dialog.
+5. Users and Passwords (`netplwiz`) with automatic logon. (User Accounts and Windows Security: done 2026-12-23.)
 6. Computer Management with Services, Event Viewer and Local Users and Groups snap-ins.
 7. Printers and Faxes over `EnumPrinters`; Scheduled Tasks folder; Fonts folder; XP names for Add or Remove Programs and
    Internet Options.

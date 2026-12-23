@@ -102,3 +102,8 @@
 @ stdcall WexPowerInfoGet(ptr)
 @ stdcall WexPowerProfileSet(str)
 @ stdcall WexSleepDelay(long ptr)
+# User Accounts (nusrmgr.cpl) and the Change Password dialog (msgina.dll)
+@ stdcall WexAccountGet(str ptr)
+@ stdcall WexAccountDelete(long str long)
+@ stdcall WexAccountSetPicture(long str str)
+@ stdcall WexPasswordChange(long str str ptr long)

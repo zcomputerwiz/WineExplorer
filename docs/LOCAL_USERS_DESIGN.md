@@ -453,6 +453,30 @@ plain prefix and `scripts/accounts_service_probe.c` as its client: 28 checks, al
 request, the helper's statuses passing through, the wait for the map in its three cases, two slow changes served in order with the
 helper never seeing two at once, and the cap of connections).
 
+### The own password (2026-12-23)
+
+The chain above is for administrators, and what it does to a password is a **reset**: it carries a new hash and no old password. A user's
+own change must hand PAM both, because a module hooked into the change can only then seal again what the old password protects
+(BXSRV-12's `pam_wexprotect` acts for the PAM services `lightdm`, `login`, `sshd` and `passwd`). The ways a program in a session has:
+
+| Way | Old password in the exchange | Works without rights |
+|---|---|---|
+| AccountsService `SetPassword` (polkit's `change-own-password`) | no: a hash, a reset | yes, after polkit asks |
+| `pam_chauthtok` in the program itself | yes | no: `pam_unix` can check the old password (`unix_chkpwd`), but only root writes the shadow file, and the other modules run without root too |
+| a root service of ours that calls `pam_chauthtok` | only if it checks the old one itself: for root `pam_unix` asks no old password | a new privileged path that handles two clear passwords |
+| **`passwd(1)`**, chosen | yes, both, with PAM's service `passwd` | yes: it is the setuid program for exactly this, and it binds the change to the caller's uid |
+
+`WexPasswordChange` (`src/dlls/wexhost/password.c`) runs `/usr/bin/passwd` with pipes for its input and output, as GNOME's settings do,
+and answers its prompts. It never answers "New password" before "Current password" was asked and answered, so it cannot turn into a
+reset. The passwords are never an argument, in the environment or in a file, and all copies are cleared. winbind's prompts work the same
+way, so a domain user can change the domain password. With no new password the call only checks the old one: it leaves `passwd` at the prompt for the new
+one. User Accounts asks for that before it removes the own password.
+
+**A blank password** cannot be changed this way: Debian's `common-password` has no `nullok`, so `passwd` refuses an empty old password. A
+limited user without a password is told that an administrator gives the first one. Two ways to open this, neither taken here: the helper could
+accept `WEXA_SET_PASSWORD` from an account for itself while it is in `nopasswdlogin` (a new permission for the verdict "user"), or `nullok`
+for the service `passwd` only.
+
 ### The reviewer's findings on the helper (F1 to F6, 2026-11-24), and what was done
 
 | | Finding | Done |

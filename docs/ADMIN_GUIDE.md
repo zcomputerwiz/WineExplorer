@@ -216,6 +216,8 @@ Desktop Window Manager (DWM) features, composition behavior, and visual styles a
 | `HKCU\Software\WineExplorer\StartMenu`: `SkinOptions` | `REG_SZ` | `""` | Feature option flags for the active Start menu skin. |
 | `HKCU\Software\WineExplorer\Search`: `Character` | `REG_DWORD` | `1` | Enables animated Search Companion assistant character. |
 | `HKCU\Software\WineExplorer\Search`: `CharacterFile` | `REG_SZ` | `rover.acs` | Agent character file name loaded from `C:\windows\srchasst\chars\`. |
+| `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon`: `LogonType` | `REG_DWORD` | `1` | `0`: the logon screen shows the classic "Log On to Windows" dialog instead of the Welcome screen, and Ctrl+Alt+Delete in a session opens Windows Security instead of the Task Manager. Set in User Accounts, "Change the way users log on or off". |
+| `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon`: `AllowMultipleTSSessions` | `REG_DWORD` | `1` | `0`: Fast User Switching is off, Log Off Windows offers no Switch User. Set in the same place. |
 | `HKLM\Software\WineExplorer\ElevationTest`: `SecureDesktopTest` | `REG_DWORD` | `0` | Test gate forcing UAC elevation prompts to execute on the isolated secure desktop. |
 
 ---

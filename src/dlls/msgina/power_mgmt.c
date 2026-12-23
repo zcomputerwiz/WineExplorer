@@ -35,6 +35,7 @@
 #include "wine/debug.h"
 #include "wextheme.h"
 #include "wexpower.h"
+#include "wexlogon.h"
 #include "wexres.h"
 #include "wexshellpolicy.h"
 #include "resource.h"
@@ -574,7 +575,7 @@ void power_mgmt_show_logoff_dialog(HWND parent)
           { L"&Log Off", POWER_ACTION_LOGOFF, 3, -1 } }, 2 };
     int action;
 
-    dlg.choices[0].enabled = power_can(WEX_POWER_SWITCHUSER);
+    dlg.choices[0].enabled = power_can(WEX_POWER_SWITCHUSER) && wex_user_switching();
     dlg.choices[1].enabled = TRUE;
     load_art(&dlg, TRUE);
     if ((action = run_dialog(parent, &dlg)) >= 0) power_mgmt_execute_action(action);

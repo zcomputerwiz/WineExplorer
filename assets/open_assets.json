@@ -188,6 +188,11 @@
   "source": "reactos/dll/shellext/netshell/res/netshell.ico"
  },
  {
+  "path": "src/dlls/nusrmgr.cpl/nusrmgr.ico",
+  "kind": "copy",
+  "source": "wine/dlls/shell32/resources/users.ico"
+ },
+ {
   "path": "src/dlls/powercfg.cpl/batt.ico",
   "kind": "copy",
   "source": "reactos/dll/cpl/powercfg/resources/batteryfull.ico"
