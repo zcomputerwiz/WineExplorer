@@ -34,6 +34,7 @@
 #define COBJMACROS
 #include <windows.h>
 #include <wexwayland.h>
+#include <ntuser.h>
 #include <shlobj.h>
 #include <shellapi.h>
 #include <shlwapi.h>
@@ -82,6 +83,46 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 static DESKTOP_VIEW g_desktop_view;
 static WCHAR type_prefix[MAX_PATH];
 static DWORD type_tick;
+
+/* The part of the screen that the view covers: the primary monitor, or all of them on a desktop with the monitors of the
+ * host. Items and mouse points are kept in screen coordinates; only the client area starts at the view's origin. */
+static void get_view_rect(RECT *rect, int width, int height)
+{
+    if (g_desktop_view.host_monitors)
+    {
+        rect->left = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        rect->top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        width = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    }
+    else rect->left = rect->top = 0;
+    rect->right = rect->left + width;
+    rect->bottom = rect->top + height;
+}
+
+static POINT view_point(LPARAM lparam)
+{
+    POINT pt = { (short)LOWORD(lparam) + g_desktop_view.origin.x, (short)HIWORD(lparam) + g_desktop_view.origin.y };
+    return pt;
+}
+
+static void invalidate_screen_rect(const RECT *rect)
+{
+    RECT rc = *rect;
+    OffsetRect(&rc, -g_desktop_view.origin.x, -g_desktop_view.origin.y);
+    InvalidateRect(g_desktop_view.hwnd, &rc, FALSE);
+}
+
+/* the monitor of an item, by the middle of its cell */
+static void get_item_monitor(const DESKTOP_ITEM *item, MONITORINFO *info)
+{
+    POINT pt = { item->pos.x + g_desktop_view.grid_cx / 2, item->pos.y + g_desktop_view.grid_cy / 2 };
+
+    info->cbSize = sizeof(*info);
+    if (GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), info)) return;
+    SetRect(&info->rcMonitor, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+    info->rcWork = info->rcMonitor;
+}
 
 static void update_item_bounds(DESKTOP_ITEM *item, int grid_cx, int grid_cy)
 {
@@ -288,6 +329,7 @@ void desktop_view_auto_arrange(void)
         DESKTOP_ITEM *item = g_desktop_view.items[i];
         item->grid_x = col;
         item->grid_y = row;
+        item->base.x = item->base.y = 0;
         item->pos.x = col * g_desktop_view.grid_cx;
         item->pos.y = row * g_desktop_view.grid_cy;
         update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
@@ -310,12 +352,21 @@ void desktop_view_align_to_grid(void)
     for (i = 0; i < g_desktop_view.item_count; i++)
     {
         DESKTOP_ITEM *item = g_desktop_view.items[i];
-        int gx = max(0, (item->pos.x + g_desktop_view.grid_cx / 2) / g_desktop_view.grid_cx);
-        int gy = max(0, (item->pos.y + g_desktop_view.grid_cy / 2) / g_desktop_view.grid_cy);
+        MONITORINFO info;
+        int gx, gy;
+
+        if (g_desktop_view.host_monitors)
+        {
+            get_item_monitor(item, &info);
+            item->base.x = info.rcMonitor.left;
+            item->base.y = info.rcMonitor.top;
+        }
+        gx = max(0, (item->pos.x - item->base.x + g_desktop_view.grid_cx / 2) / g_desktop_view.grid_cx);
+        gy = max(0, (item->pos.y - item->base.y + g_desktop_view.grid_cy / 2) / g_desktop_view.grid_cy);
         item->grid_x = gx;
         item->grid_y = gy;
-        item->pos.x = gx * g_desktop_view.grid_cx;
-        item->pos.y = gy * g_desktop_view.grid_cy;
+        item->pos.x = item->base.x + gx * g_desktop_view.grid_cx;
+        item->pos.y = item->base.y + gy * g_desktop_view.grid_cy;
         update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
     }
 
@@ -323,11 +374,33 @@ void desktop_view_align_to_grid(void)
         InvalidateRect(g_desktop_view.hwnd, NULL, TRUE);
 }
 
+/* The monitor of an item is gone or has become smaller: the item goes to the first free cell of the primary monitor. */
+static void move_item_to_free_cell(DESKTOP_ITEM *item)
+{
+    int i, cell, rows = rows_per_column();
+
+    item->base.x = item->base.y = 0;
+    for (cell = 0; cell <= g_desktop_view.item_count; cell++)
+    {
+        item->grid_x = cell / rows;
+        item->grid_y = cell % rows;
+        item->pos.x = item->grid_x * g_desktop_view.grid_cx;
+        item->pos.y = item->grid_y * g_desktop_view.grid_cy;
+        update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
+        for (i = 0; i < g_desktop_view.item_count; i++)
+        {
+            RECT common;
+            if (g_desktop_view.items[i] != item && IntersectRect(&common, &item->bounds, &g_desktop_view.items[i]->bounds)) break;
+        }
+        if (i == g_desktop_view.item_count) return;
+    }
+}
+
 void desktop_view_on_display_change(int width, int height)
 {
     int i;
     int max_x, max_y;
-    RECT rc;
+    RECT rc, view;
 
     if (!width || !height)
     {
@@ -338,10 +411,14 @@ void desktop_view_on_display_change(int width, int height)
     if (g_desktop_view.hwnd)
     {
         GetClientRect(g_desktop_view.hwnd, &rc);
-        if (rc.right != width || rc.bottom != height)
+        get_view_rect(&view, width, height);
+        if (rc.right != view.right - view.left || rc.bottom != view.bottom - view.top ||
+            g_desktop_view.origin.x != view.left || g_desktop_view.origin.y != view.top)
         {
-            SetWindowPos(g_desktop_view.hwnd, NULL, 0, 0, width, height,
-                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            g_desktop_view.origin.x = view.left;
+            g_desktop_view.origin.y = view.top;
+            SetWindowPos(g_desktop_view.hwnd, NULL, view.left, view.top, view.right - view.left, view.bottom - view.top,
+                         (g_desktop_view.host_monitors ? 0 : SWP_NOMOVE) | SWP_NOZORDER | SWP_NOACTIVATE);
         }
     }
 
@@ -357,6 +434,14 @@ void desktop_view_on_display_change(int width, int height)
         for (i = 0; i < g_desktop_view.item_count; i++)
         {
             DESKTOP_ITEM *item = g_desktop_view.items[i];
+            if (g_desktop_view.host_monitors)
+            {
+                MONITORINFO info;
+                POINT middle = { item->pos.x + g_desktop_view.grid_cx / 2, item->pos.y + g_desktop_view.grid_cy / 2 };
+                get_item_monitor(item, &info);
+                if (!PtInRect(&info.rcMonitor, middle)) move_item_to_free_cell(item);
+                continue;
+            }
             if (item->pos.x > max_x) item->pos.x = max_x;
             if (item->pos.y > max_y) item->pos.y = max_y;
             update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
@@ -486,15 +571,52 @@ static void draw_safe_mode(HDC hdc, int screen_w, int screen_h)
     if (font) DeleteObject(font);
 }
 
-static void draw_wallpaper(HDC hdc, int screen_w, int screen_h)
+struct wallpaper
+{
+    HDC hdc, image;
+    int width, height, style;
+};
+
+/* the wallpaper is centered or stretched on each monitor, tiles go on over all of them */
+static BOOL CALLBACK draw_monitor_wallpaper(HMONITOR monitor, HDC dc, RECT *rect, LPARAM lparam)
+{
+    const struct wallpaper *paper = (const struct wallpaper *)lparam;
+    int screen_w = rect->right - rect->left, screen_h = rect->bottom - rect->top;
+    int w = paper->width, h = paper->height, x, y, state = SaveDC(paper->hdc);
+
+    IntersectClipRect(paper->hdc, rect->left, rect->top, rect->right, rect->bottom);
+    switch (paper->style)
+    {
+    case WALLPAPER_STYLE_CENTER:
+        BitBlt(paper->hdc, rect->left + (screen_w - w) / 2, rect->top + (screen_h - h) / 2, w, h, paper->image, 0, 0, SRCCOPY);
+        break;
+
+    case WALLPAPER_STYLE_TILE:
+        for (y = rect->top - ((rect->top % h) + h) % h; y < rect->bottom; y += h)
+            for (x = rect->left - ((rect->left % w) + w) % w; x < rect->right; x += w)
+                BitBlt(paper->hdc, x, y, w, h, paper->image, 0, 0, SRCCOPY);
+        break;
+
+    case WALLPAPER_STYLE_STRETCH:
+    default:
+        SetStretchBltMode(paper->hdc, HALFTONE);
+        StretchBlt(paper->hdc, rect->left, rect->top, screen_w, screen_h, paper->image, 0, 0, w, h, SRCCOPY);
+        break;
+    }
+    RestoreDC(paper->hdc, state);
+    return TRUE;
+}
+
+static void draw_wallpaper(HDC hdc, const RECT *view)
 {
     THEME_CONFIG config, *theme = &config;
-    RECT screen_rc = {0, 0, screen_w, screen_h};
+    RECT screen_rc = *view;
     HBRUSH bg_brush;
 
     if (desktop_view_safe_mode())
     {
-        draw_safe_mode(hdc, screen_w, screen_h);
+        FillRect(hdc, &screen_rc, GetStockObject(BLACK_BRUSH));
+        draw_safe_mode(hdc, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
         return;
     }
     theme_get_current(theme);
@@ -506,31 +628,11 @@ static void draw_wallpaper(HDC hdc, int screen_w, int screen_h)
     {
         HDC mem_dc = CreateCompatibleDC(hdc);
         HBITMAP old_bm = SelectObject(mem_dc, g_desktop_view.hbm_wallpaper);
-        int w = g_desktop_view.wallpaper_width;
-        int h = g_desktop_view.wallpaper_height;
-        int style = theme ? theme->wallpaper_style : WALLPAPER_STYLE_STRETCH;
+        struct wallpaper paper = { hdc, mem_dc, max(1, g_desktop_view.wallpaper_width), max(1, g_desktop_view.wallpaper_height),
+                                   theme ? theme->wallpaper_style : WALLPAPER_STYLE_STRETCH };
 
-        switch (style)
-        {
-        case WALLPAPER_STYLE_CENTER:
-            BitBlt(hdc, (screen_w - w) / 2, (screen_h - h) / 2, w, h, mem_dc, 0, 0, SRCCOPY);
-            break;
-
-        case WALLPAPER_STYLE_TILE:
-        {
-            int x, y;
-            for (y = 0; y < screen_h; y += h)
-                for (x = 0; x < screen_w; x += w)
-                    BitBlt(hdc, x, y, w, h, mem_dc, 0, 0, SRCCOPY);
-            break;
-        }
-
-        case WALLPAPER_STYLE_STRETCH:
-        default:
-            SetStretchBltMode(hdc, HALFTONE);
-            StretchBlt(hdc, 0, 0, screen_w, screen_h, mem_dc, 0, 0, w, h, SRCCOPY);
-            break;
-        }
+        if (!g_desktop_view.host_monitors) draw_monitor_wallpaper(NULL, NULL, &screen_rc, (LPARAM)&paper);
+        else EnumDisplayMonitors(NULL, NULL, draw_monitor_wallpaper, (LPARAM)&paper);
 
         SelectObject(mem_dc, old_bm);
         DeleteDC(mem_dc);
@@ -678,7 +780,7 @@ static BOOL item_hit(HDC hdc, DESKTOP_ITEM *item, HFONT font, POINT pt)
     return PtInRect(&icon_rc, pt) || PtInRect(&label_rc, pt);
 }
 
-/* topmost item under a client point, or -1 */
+/* topmost item under a screen point, or -1 */
 static int item_at(HWND hwnd, POINT pt)
 {
     HDC hdc = GetDC(hwnd);
@@ -694,18 +796,23 @@ static int item_at(HWND hwnd, POINT pt)
 
 void desktop_view_paint(HDC hdc, const RECT *clip_rect)
 {
-    int screen_w = GetSystemMetrics(SM_CXSCREEN);
-    int screen_h = GetSystemMetrics(SM_CYSCREEN);
+    RECT view, clip = *clip_rect;
     HDC mem_dc = CreateCompatibleDC(hdc);
-    HBITMAP mem_bm = CreateCompatibleBitmap(hdc, screen_w, screen_h);
-    HBITMAP old_bm = SelectObject(mem_dc, mem_bm);
+    HBITMAP mem_bm, old_bm;
     HFONT font;
     int i;
+
+    get_view_rect(&view, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+    mem_bm = CreateCompatibleBitmap(hdc, view.right - view.left, view.bottom - view.top);
+    old_bm = SelectObject(mem_dc, mem_bm);
+    /* everything is drawn in screen coordinates */
+    SetViewportOrgEx(mem_dc, -view.left, -view.top, NULL);
+    OffsetRect(&clip, view.left, view.top);
 
     font = create_label_font();
 
     /* 1. Paint wallpaper & solid background */
-    draw_wallpaper(mem_dc, screen_w, screen_h);
+    draw_wallpaper(mem_dc, &view);
 
     /* 2. Paint desktop icons */
     if (g_desktop_view.show_desktop_icons && !icons_held)
@@ -714,7 +821,7 @@ void desktop_view_paint(HDC hdc, const RECT *clip_rect)
         {
             DESKTOP_ITEM *item = g_desktop_view.items[i];
             RECT intersect;
-            if (IntersectRect(&intersect, clip_rect, &item->bounds))
+            if (IntersectRect(&intersect, &clip, &item->bounds))
                 draw_desktop_item(mem_dc, item, font);
         }
     }
@@ -728,7 +835,7 @@ void desktop_view_paint(HDC hdc, const RECT *clip_rect)
     /* Transfer back buffer to screen */
     BitBlt(hdc, clip_rect->left, clip_rect->top,
            clip_rect->right - clip_rect->left, clip_rect->bottom - clip_rect->top,
-           mem_dc, clip_rect->left, clip_rect->top, SRCCOPY);
+           mem_dc, clip.left, clip.top, SRCCOPY);
 
     DeleteObject(font);
     SelectObject(mem_dc, old_bm);
@@ -987,8 +1094,8 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
                 for (i = 0; i < g_desktop_view.item_count; i++)
                 {
                     DESKTOP_ITEM *item = g_desktop_view.items[i];
-                    item->pos.x = item->grid_x * g_desktop_view.grid_cx;
-                    item->pos.y = item->grid_y * g_desktop_view.grid_cy;
+                    item->pos.x = item->base.x + item->grid_x * g_desktop_view.grid_cx;
+                    item->pos.y = item->base.y + item->grid_y * g_desktop_view.grid_cy;
                     update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
                 }
             }
@@ -1021,7 +1128,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
 
     case WM_LBUTTONDOWN:
     {
-        POINT pt = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
+        POINT pt = view_point(lparam);
         int i, hit_idx = -1;
 
         SetFocus(hwnd);
@@ -1058,7 +1165,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
 
     case WM_MOUSEMOVE:
     {
-        POINT pt = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
+        POINT pt = view_point(lparam);
 
         if (g_desktop_view.drag_active && g_desktop_view.dragged_index >= 0)
         {
@@ -1086,8 +1193,8 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
                     IntersectRect(&intersect, &g_desktop_view.marquee_rect, &g_desktop_view.items[i]->bounds);
             }
 
-            InvalidateRect(hwnd, &old_rc, FALSE);
-            InvalidateRect(hwnd, &g_desktop_view.marquee_rect, FALSE);
+            invalidate_screen_rect(&old_rc);
+            invalidate_screen_rect(&g_desktop_view.marquee_rect);
         }
         return 0;
     }
@@ -1132,7 +1239,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         if (g_desktop_view.marquee_active)
         {
             g_desktop_view.marquee_active = FALSE;
-            InvalidateRect(hwnd, &g_desktop_view.marquee_rect, FALSE);
+            invalidate_screen_rect(&g_desktop_view.marquee_rect);
             SetRectEmpty(&g_desktop_view.marquee_rect);
         }
         return 0;
@@ -1140,7 +1247,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
 
     case WM_LBUTTONDBLCLK:
     {
-        POINT pt = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
+        POINT pt = view_point(lparam);
         int i;
 
         i = item_at(hwnd, pt);
@@ -1150,12 +1257,10 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
 
     case WM_RBUTTONUP:
     {
-        POINT pt = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
-        POINT screen_pt = pt;
+        POINT pt = view_point(lparam);
         int i, hit_idx = -1;
 
         SetFocus(hwnd);
-        ClientToScreen(hwnd, &screen_pt);
 
         hit_idx = item_at(hwnd, pt);
 
@@ -1171,11 +1276,11 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             for (i = 0; i < g_desktop_view.item_count; i++)
                 g_desktop_view.items[i]->selected = g_desktop_view.items[i]->focused = (i == hit_idx);
             InvalidateRect(hwnd, NULL, FALSE);
-            show_item_context_menu(hwnd, g_desktop_view.items[hit_idx], screen_pt);
+            show_item_context_menu(hwnd, g_desktop_view.items[hit_idx], pt);
         }
         else if (!shell_restricted(L"NoViewContextMenu"))
         {
-            show_desktop_context_menu(hwnd, screen_pt);
+            show_desktop_context_menu(hwnd, pt);
         }
         return 0;
     }
@@ -1336,9 +1441,16 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
 
 HWND desktop_view_create(HWND parent_desktop, int width, int height)
 {
+    USEROBJECTFLAGS uof;
     WNDCLASSW wc;
+    RECT view;
 
     memset(&g_desktop_view, 0, sizeof(g_desktop_view));
+    g_desktop_view.host_monitors = GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_FLAGS, &uof,
+                                                             sizeof(uof), NULL) && (uof.dwFlags & DF_WINE_HOST_MONITORS);
+    get_view_rect(&view, width, height);
+    g_desktop_view.origin.x = view.left;
+    g_desktop_view.origin.y = view.top;
     g_desktop_view.parent_desktop = parent_desktop;
     g_desktop_view.grid_cx = 81;   /* XP measured: icon spacing 75 plus padding */
     g_desktop_view.grid_cy = 81;
@@ -1357,7 +1469,7 @@ HWND desktop_view_create(HWND parent_desktop, int width, int height)
     /* Wine cannot focus a child directly under its special desktop window. */
     g_desktop_view.hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, DESKTOP_VIEW_CLASS, NULL,
                                           WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
-                                          0, 0, width, height,
+                                          view.left, view.top, view.right - view.left, view.bottom - view.top,
                                           parent_desktop, NULL, wc.hInstance, NULL);
 
     /* waylanddpi: start at the DPI of the view's monitor; WM_DPICHANGED follows changes */

@@ -93,6 +93,8 @@ echo "Winlogon Shell=$SHELL_CMD"
 
 if [ "$SHELL_BASE" = "explorer.exe" ]; then
     SHELL_ARGS=(/shell)
+    # with several monitors the desktop has them all, not one of the given size (Safe Mode and VGA Mode keep one)
+    if [ "$WEXMODE" = normal ] && [ "$WEXOPTION" != vga ]; then SHELL_ARGS+=(/monitors); fi
 else
     SHELL_ARGS=("$SHELL_CMD")
 fi
