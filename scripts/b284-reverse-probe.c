@@ -143,6 +143,8 @@ static int __stdcall auth_fn( RPC_BINDING_HANDLE client, unsigned long op, RPC_S
 
 static void pipe_path( char *path, size_t n, const char *name );
 
+static HANDLE rpc_stop_event;   /* serve-rpc-stop: a call arrived */
+
 static void __RPC_STUB level_proc( PRPC_MESSAGE msg )
 {
     char user[256];
@@ -295,7 +297,6 @@ static int call_rpc( const char *ep, int level )
     return 0;
 }
 
-static HANDLE rpc_stop_event;
 
 static DWORD WINAPI rpc_stop_thread( void *arg )
 {
