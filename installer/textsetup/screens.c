@@ -406,7 +406,7 @@ SetupStage screen_secureboot(SetupState *state)
     int margin_x = (COLS > 80) ? (COLS - 80) / 4 + 6 : 6;
 
     attron(COLOR_PAIR(PAIR_NORMAL));
-    mvprintw(base_y, margin_x, "Secure Boot is turned on on this computer.");
+    mvprintw(base_y, margin_x, "This computer has Secure Boot turned on.");
     mvprintw(base_y + 2, margin_x, "Setup supports Secure Boot. At the first restart after Setup finishes,");
     mvprintw(base_y + 3, margin_x, "a blue screen (MokManager) will ask you once to confirm a signing key");
     mvprintw(base_y + 4, margin_x, "for WineExplorer.");
