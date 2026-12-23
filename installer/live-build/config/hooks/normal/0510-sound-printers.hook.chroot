@@ -3,7 +3,8 @@
 # Copyright 2026 WineExplorer contributors
 # Printing (docs/CONTROL_PANEL.md, "Printers"): CUPS answers this computer's programs on its socket and nobody else. No TCP port, no
 # web pages, nothing shared. An administrator of the computer (group sudo, as AccountsService sets it) manages the printers, like
-# root and lpadmin; everybody prints and manages their own jobs.
+# root and lpadmin; everybody prints and manages their own jobs. The server's own settings are root's: CUPS lets a member of sudo in by
+# the socket without a question, and cupsctl could open it to the network again.
 set -e
 
 CONF=/etc/cups/cupsd.conf
@@ -14,6 +15,12 @@ sed -i -E '/^[[:space:]]*(Listen[[:space:]]+(localhost|\*|[0-9.:]*[0-9]):?[0-9]*
 printf '\n# WineExplorer: this computer only\nBrowsing No\nWebInterface No\n' >> "$CONF"
 if grep -q '^SystemGroup' "$FILES"; then sed -i 's/^SystemGroup.*/SystemGroup lpadmin sudo root/' "$FILES"
 else echo 'SystemGroup lpadmin sudo root' >> "$FILES"; fi
+
+# <Location /admin/conf> (cupsd.conf itself, cupsctl) and <Location /admin/log>
+awk '/^[[:space:]]*<Location \/admin\/(conf|log)>/ { inside = 1 } /^[[:space:]]*<\/Location>/ { inside = 0 }
+     inside && /^[[:space:]]*Require[[:space:]]/ { print "  Require user root"; n++; next } { print } END { exit n != 2 }' "$CONF" > "$CONF.new" ||
+    { echo "0510-sound-printers: $CONF has other sections for /admin/conf and /admin/log than expected" >&2; exit 1; }
+cat "$CONF.new" > "$CONF"; rm "$CONF.new"
 
 grep -q '^Listen /run/cups/cups.sock' "$CONF" || { echo "0510-sound-printers: CUPS has no socket in $CONF" >&2; exit 1; }
 if grep -E '^[[:space:]]*(Port|Listen)[[:space:]]' "$CONF" | grep -v '/run/cups/cups.sock'; then
@@ -26,6 +33,11 @@ systemctl enable cups.socket cups.path 2>/dev/null
 for unit in cups.socket cups.path; do
     [ "$(systemctl is-enabled "$unit" 2>/dev/null)" = enabled ] || { echo "0510-sound-printers: $unit is not enabled" >&2; exit 1; }
 done
+
+# Printers on the network are found through Avahi, which tells the network nothing about this computer: neither its name nor its address
+AVAHI=/etc/avahi/avahi-daemon.conf
+sed -i -E 's/^#?disable-publishing=.*/disable-publishing=yes/' "$AVAHI"
+[ "$(sed -n '/^\[publish\]/,/^\[/p' "$AVAHI" | grep -c '^disable-publishing=yes$')" = 1 ] || { echo "0510-sound-printers: Avahi would publish this computer" >&2; exit 1; }
 
 # Sound: PipeWire as each user's own service, with the PulseAudio protocol that Wine and Volume Control speak
 for unit in pipewire.socket pipewire-pulse.socket wireplumber.service; do
