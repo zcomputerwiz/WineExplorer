@@ -8,8 +8,8 @@ Packages that are installed on the Windows 11 host or the Windows 10 lab VM, cho
 minute, close, start again and uninstall on a **fresh installation of the shipped image, without lab switches**. The packages are copied into
 the lab only: never into a repository, CI or a release. Nothing around licence checks or encrypted packages; no signing in.
 
-**State: draft of 2026-12-23. The list is from the host's manifests; nothing below has been run for this list.** The versions on the Windows 10 VM are
-still to be read.
+**State: list of 2026-12-23, from the manifests on both machines; nothing below has been run for this list.** The version is the host's unless it
+says VM.
 
 | # | Application | Package, version (host) | Kind | Frameworks | Why it is here |
 | --- | --- | --- | --- | --- | --- |
@@ -28,11 +28,20 @@ still to be read.
 | 13 | Snipping Tool | Microsoft.ScreenSketch 11.2610.26.0 | full trust | WinUI 2.8, App Runtime 2 | Takes the screen; both XAML generations |
 | 14 | Terminal | Microsoft.WindowsTerminal 1.25.3521.0 | full trust, XAML islands | WinUI 2.8 | XAML islands, consoles, open source |
 | 15 | Quick Assist | MicrosoftCorporationII.QuickAssist 2.0.29.0 | full trust | VCLibs | Small shell around a web page |
-| 16 | Weather | Microsoft.BingWeather, from the Windows 10 VM | UWP, XAML | to be read | Network, live data. The host has only a 1 MB stub that fetches the application from the Store |
+| 16 | Weather | Microsoft.BingWeather 4.54.63057.0, VM | UWP, XAML | WinUI 2.8, .NET Native 2.2 | Network, live data |
+| 17 | Sticky Notes | Microsoft.MicrosoftStickyNotes 6.1.4.0, VM | UWP, XAML | .NET Native 2.2, no WinUI 2 | Several windows, ink, a database |
+| 18 | Maps | Microsoft.WindowsMaps 11.2506.3.0, VM | UWP, XAML | WinUI 2.7, .NET Native 2.2 | The map control; how it fails without one |
+| 19 | Snip & Sketch | Microsoft.ScreenSketch 10.2008.3001.0, VM | UWP, XAML, C++ | WinUI 2.4 | The older UWP form of number 13; ink |
+| 20 | Paint 3D | Microsoft.MSPaint 6.1907.29027.0, VM | UWP, XAML, C++ | WinUI 2.0 | The oldest WinUI 2; Direct3D in a SwapChainPanel |
 
-**Not in the list, and why.** News, Maps and Sticky Notes on the host are the same kind of stub (Maps or Sticky Notes from the VM can take a place if the
-real ones are there). Power Automate (1.2 GB), Phone Link, Outlook and Clipchamp are useful only with an account or another device. A 32-bit
-package was not found on the host: one is still wanted.
+**Order.** Calculator and Notepad first, as the minimum; then the small ones without an account or a device (7, 19, 3, 16, 4), then the rest.
+
+**Not in the list, and why.** Weather, News, Maps and Sticky Notes on the host are 1 MB stubs that fetch the application from the Store, so these come
+from the VM. Mail, Phone Link, Outlook, OneNote, Skype, Clipchamp and the Xbox applications are useful only with an account or another device; Power
+Automate is 1.2 GB.
+
+**A 32-bit package is missing.** Every application on both machines is x64 or neutral. One has to come from elsewhere: our own `cx-probe` is built
+for x86 and runs, but it is not a real application.
 
 ## Results
 
