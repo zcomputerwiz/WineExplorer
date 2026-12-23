@@ -8,6 +8,7 @@
 #   Power: the shell runs on Xorg with the dummy driver (it has DPMS, Xvfb does not) and a system bus of the test's own with
 #   power-fake-bus.py. The schemes of powercfg.cpl are changed, saved under a new name and deleted; xset says what the X
 #   server does; a standby after a minute without input, with the lock before it.
+# Debian 13's dummy driver (0.4.0) has no DPMS any more: there the parts power and sleep need the real display of a VM.
 # Not covered: a real sleep, the greeter, PipeWire itself, Wayland (the settings are gray there).
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). PARTS: default "sound power sleep" (sleep takes
 # four minutes). Needs pulseaudio, pulseaudio-utils, dbus, python3-dbus, python3-gi, xserver-xorg-core,
@@ -76,7 +77,9 @@ Xorg -noreset -config "$OUT/xorg.conf" -logfile "$OUT/xorg.log" -novtswitch -sha
 PIDS="$PIDS $!"
 till 80 '[ -s "$OUT/display" ]' || { echo "FAIL no X server"; exit 1; }
 export DISPLAY=:$(cat "$OUT/display")
-xset q | grep -q 'DPMS is' || { echo "refusing to run: this X server has no DPMS (xorg.log)"; exit 2; }
+case " $PARTS " in *" power "*|*" sleep "*)
+    xset q | grep -q 'DPMS is' || { echo "refusing to run: this X server has no DPMS (xorg.log); PARTS=sound works without"; exit 2; } ;;
+esac
 xset s off -dpms                                        # as wine-explorer-session.sh starts
 
 pulseaudio -n --daemonize=no --use-pid-file=no --exit-idle-time=-1 --log-target=stderr \
