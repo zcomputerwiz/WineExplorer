@@ -89,17 +89,21 @@ fi
 
 # Secure Boot: with a key waiting to be confirmed, the first shim that starts looks for MokManager (mmx64.efi) beside itself.
 # That is this medium's shim when it stays in and boots first, and live-build leaves MokManager out: the machine then said
-# "MokManager is missing on removable media" and started again without end (batch 1265). It is taken from Vintner's payload,
-# signed by Debian like the shim, and goes into the EFI partition's image and beside the shim in the ISO's own tree.
+# "MokManager is missing on removable media" and started again without end (batch 1265). It is taken from Vintner's package,
+# which lies packed in the live system for Setup (build-iso.sh), is signed by Debian like the shim, and goes into the EFI partition's image and beside the shim in the ISO's own tree.
 if [ -e EFI/boot/bootx64.efi ]; then
-    MM=../chroot/usr/lib/vintner/payloads/uefi/mmx64.efi
+    MM=$(mktemp)
+    for DEB in ../chroot/setup/vintner/vintner-platform_*_amd64.deb; do
+        [ -f "$DEB" ] || { echo "9000-grub-menu: no vintner-platform package in chroot/setup/vintner" >&2; exit 1; }
+        dpkg-deb --fsys-tarfile "$DEB" | tar -xOf - ./usr/lib/vintner/payloads/uefi/mmx64.efi > "$MM"
+    done
     IMG=boot/grub/efi.img
-    [ -s "$MM" ] || { echo "9000-grub-menu: no MokManager at $MM" >&2; exit 1; }
+    [ -s "$MM" ] || { echo "9000-grub-menu: no MokManager in $DEB" >&2; exit 1; }
     [ -s "$IMG" ] || { echo "9000-grub-menu: no $IMG" >&2; exit 1; }
-    cp "$MM" EFI/boot/mmx64.efi
+    install -m644 "$MM" EFI/boot/mmx64.efi
     EFITMP=$(mktemp -d)
     mcopy -s -n -m -i "$IMG" ::EFI ::boot "$EFITMP/"
-    cp "$MM" "$EFITMP/EFI/boot/mmx64.efi"
+    install -m644 "$MM" "$EFITMP/EFI/boot/mmx64.efi"
     # as live-build does it: as small as possible, in multiples of 32 KB, with some room for the directories
     KB=$(du -s -k --apparent-size "$EFITMP" | cut -f1)
     rm -f "$IMG.new"
@@ -107,5 +111,5 @@ if [ -e EFI/boot/bootx64.efi ]; then
     mcopy -s -m -i "$IMG.new" "$EFITMP/EFI" "$EFITMP/boot" ::
     mdir -b -i "$IMG.new" ::EFI/boot | grep -qi '/mmx64.efi$' || { echo "9000-grub-menu: MokManager did not get into $IMG" >&2; exit 1; }
     mv "$IMG.new" "$IMG"
-    rm -rf "$EFITMP"
+    rm -rf "$MM" "$EFITMP"
 fi
