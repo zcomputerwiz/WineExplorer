@@ -8,6 +8,7 @@ OemSkipEula = Yes
 AutomaticUpdates = Yes
 ; TargetDisk = /dev/sda      (default: the first disk; Setup stops if the named disk is missing)
 Repartition = Yes
+; MokPassword = ""           (Secure Boot on: 1-256 printable ASCII chars, no spaces; empty/omitted generates one and waits for ENTER)
 
 [GuiUnattended]
 TimeZone = "UTC"

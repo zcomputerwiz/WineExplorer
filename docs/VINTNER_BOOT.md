@@ -98,10 +98,16 @@ WineExplorer would need it for a "Restart into Recovery Console" action. Vintner
 standard library. A privileged WineExplorer D-Bus service runs them, which keeps the `CLAUDE.md` preference for
 D-Bus on WineExplorer's side.
 
-**V7. Secure Boot beyond tier A.** Only tier A is implemented: a per-machine key enrolled in `db`, which needs the
-firmware in setup mode (`docs/secure-boot.md`). Tiers B (MOK) and C (Debian-signed) are not. WineExplorer does not
-boot with Secure Boot on today (unsigned GRUB installed with `--removable`), so this is not a regression. Ordinary
-PCs with Secure Boot on stay unsupported until tier B or C exists.
+**V7. Secure Boot beyond tier A.** Vintner Boot originally implemented only tier A (a per-machine key enrolled in
+`db`, which needs the firmware in setup mode; `docs/secure-boot.md`), with tiers B (MOK) and C (Debian-signed) not
+yet available. WineExplorer's text-mode Setup now supports tier B when `SecureBoot` efivar reports on: Setup shows
+an early notice, creates an 8-character unbiased password (or reads `[Unattended] MokPassword`), passes it to
+`install-vintner.sh` through a mode-`0600` file on `/run`, verifies `sbsign`/`sbverify` (from `sbsigntool`, kept from
+the live image) in the target, calls `vintner install --secure-boot B --mok-password-file <chroot path>`, and shows
+the password with the MokManager steps before restarting (waiting for `ENTER` unless supplied unattended). With
+Secure Boot off, nothing changes. Tier C (Debian-signed) remains unimplemented. **Important:** turning Secure Boot
+**on** later, on a system installed with Secure Boot off, stops it from starting. (This Setup change has not yet been
+built or tested in a VM; see `installer/tests/secureboot-install.sh` and `scripts/test_secureboot.py`.)
 
 **V8. Open Vintner bugs that would affect WineExplorer.**
 
