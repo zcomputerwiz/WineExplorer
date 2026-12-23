@@ -923,6 +923,7 @@ SetupStage screen_partition(SetupState *state)
     /* Unattended execution */
     if (state->unattended) {
         int target_d = 0;   /* no TargetDisk: the first disk, as XP's unattended Setup */
+        bool disk_named = state->target_disk[0] != '\0';
         if (state->target_disk[0]) {
             target_d = -1;
             for (int d = 0; d < num_disks; ++d) {
@@ -961,14 +962,21 @@ SetupStage screen_partition(SetupState *state)
         }
 
         /* B323: the computer has started from the CD or USB stick again instead of the disk. Going on would erase what
-         * the round before has installed, without end. */
-        for (int i = 0; i < num_entries[target_d]; ++i) {
-            const PartitionEntry *pe = &entries[target_d][i];
-            if (pe->is_free_space || strcmp(pe->fstype, "ext4") != 0 || !setup_unfinished_on(pe->device)) continue;
+         * the round before has installed, without end. Without TargetDisk every disk counts: the first disk of this
+         * start need not be the first of the one before. */
+        bool unfinished = false;
+        for (int d = 0; d < num_disks; ++d) {
+            if (disk_named && d != target_d) continue;
+            for (int i = 0; i < num_entries[d] && !unfinished; ++i) {
+                const PartitionEntry *pe = &entries[d][i];
+                unfinished = !pe->is_free_space && strcmp(pe->fstype, "ext4") == 0 && setup_unfinished_on(pe->device);
+            }
+        }
+        if (unfinished) {
             close_all_disks(disks, num_disks);
             static const char *const lines[] = {
-                "Setup has already copied its files to this computer's hard disk, but the",
-                "computer has started from the CD or USB stick again. No disk has been",
+                "Setup has already copied its files to a hard disk of this computer, but",
+                "the computer has started from the CD or USB stick again. No disk has been",
                 "changed.",
                 "",
                 "To continue Setup, take out the CD or USB stick and press ENTER to restart",
