@@ -104,6 +104,10 @@ The installer polish work completed the visual parity and integration items:
 
 The installation medium is a bootable hybrid ISO image produced using Debian's `live-build` tool (`installer/build-iso.sh`). The boot environment and installed target payload share the same compressed root squashfs (`/live/filesystem.squashfs`).
 
+### Package Versioning
+
+`installer/package-wine.sh` versions `wineexplorer` and `wineexplorer-session` from the packaged WineExplorer commit, matching `installer/package-wexcomp.sh`: `11.19+wex<YYYYMMDDHHMMSS>.<hash12>-1` and `1.0+wex<YYYYMMDDHHMMSS>.<hash12>-1` (UTC committer timestamp and the first 12 characters of the commit hash). Because Debian compares `upstream_version` before the debian revision and treats an empty string as sorting below `+`, both sort above the old fixed versions (`11.19-wineexplorer1`, `1.0-1`), while `wineexplorer-session`'s `Replaces: wineexplorer (<< 11.19-wineexplorer2)` still matches only the old pre-split package. `installer/tests/build-test-iso.sh` passes the exported commit's suffix via `WEX_PACKAGE_VERSION_SUFFIX` (e.g. `wex20261222081200.2478c3d1ced0`) through `installer/build-iso.sh` to `package-wine.sh` so the build clone's own `HEAD` is ignored. Without that variable, `package-wine.sh` reads the checkout it lives in, appends `.dirty` when tracked files in the checkout (or submodule gitlinks) differ from `HEAD`, and falls back to the fixed versions with a warning when git or a checkout is unavailable. Dirty submodule working trees are ignored during the check because `scripts/assemble.sh` modifies `wine/` in place during a normal build.
+
 ### Stage 1: Text-Mode Setup (`installer/textsetup/`)
 - **Console Environment**: Runs on `tty1` via `wex-textsetup.service` with `StandardOutput=tty` and kernel flags `quiet loglevel=3 systemd.show_status=false`.
 - **Display**: 80×25 VGA text console cloning Windows XP: blue background (`0x0000AA`), white text, yellow highlight headers, status bar at line 24.
