@@ -185,6 +185,16 @@ fi
 if want static; then
     echo static > "$H/step"
     echo "== static tests $(date +%T)"
+    # a changed server protocol needs a new number: two branches that each raised it merge without a conflict, and an old
+    # server would then run with new clients unnoticed (batches 1262 to 1264, 2026-12-22)
+    if [ $KNOWN = 1 ]; then
+        pv() { "${G[@]}" --git-dir="$SHARED/modules/wine" show "$1:include/wine/server_protocol.h" 2>/dev/null | sed -n 's/^#define SERVER_PROTOCOL_VERSION \([0-9]*\).*/\1/p'; }
+        wold=$("${SGIT[@]}" rev-parse "$BASE:wine") wnew=$("${SGIT[@]}" rev-parse "$REV:wine")
+        if ! "${G[@]}" --git-dir="$SHARED/modules/wine" diff --quiet "$wold" "$wnew" -- server/protocol.def; then
+            old=$(pv "$wold") new=$(pv "$wnew"); echo "server protocol changed: version $old, now $new"
+            [ "${new:-0}" -gt "${old:-0}" ] || fail "server/protocol.def changed and SERVER_PROTOCOL_VERSION did not rise ($old, $new)"
+        fi
+    fi
     # As root: what the batch has always run. As wextest: tests that pass without rights (tried 2026-12-18). Not here:
     # test_component_machine_links, test_component_recovery, test_sysrun_conf, test_component_review and
     # test_component_runtime_artifacts need root and have not been checked for what they change on the machine;
@@ -395,8 +405,21 @@ if want bint; then
     # all five rounds: a VOID round leaves fewer
     [ $rc = 0 ] && tail -1 "$H/x11-taskbar-mode.log" | grep -qxF 'PASS x11 full-screen taskbar mode (5 of 5)' ||
         { keep "$H/x11-taskbar-mode.log" "$H/x11tb"; fail "BINT-37 full-screen taskbar mode, X11 (status $rc)"; }
+    # programs outlive the shell, also when its desktop window is gone (BINT-63); Alt+Tab has every program's icon
+    x11case()   # name, script, last line, [env...]
+    {
+        local n=$1 s=$2 last=$3 pfx=/root/$TAG-x11$1-pfx rc; shift 3
+        echo "== $s ($n) $(date +%T)"
+        [ ! -d "$pfx" ] || WINEPREFIX=$pfx "$B/server/wineserver" -k 2>/dev/null; rm -rf "${pfx:?}"
+        env W="$B" OUT="$H/x11$n" WINEPREFIX="$pfx" "$@" timeout 1200 bash "$R/scripts/wexbuild-root/$s" > "$H/x11-$n.log" 2>&1; rc=$?
+        tail -1 "$H/x11-$n.log"
+        [ $rc = 0 ] && tail -1 "$H/x11-$n.log" | grep -qxF "$last" || { keep "$H/x11-$n.log" "$H/x11$n"; fail "$s $n (status $rc)"; }
+    }
+    x11case gone x11-shell-gone.sh "PASS x11 shell-gone"
+    x11case gonesame x11-shell-gone.sh "PASS x11 shell-gone" WAYS=0 SAME_ID=1 COMPOSITION=1
+    x11case icons x11-alttab-icons.sh "PASS x11 alttab-icons"
     # a slow setup step's evidence is kept from a run that passed as well
-    for f in "$H"/x11sk/slow-*.txt "$H"/x11tb/slow-*.txt; do
+    for f in "$H"/x11*/slow-*.txt; do
         [ -e "$f" ] && mkdir -p "$K" && cp "$f" "$K/$(basename "${f%/*}")-${f##*/}"
     done
 fi
