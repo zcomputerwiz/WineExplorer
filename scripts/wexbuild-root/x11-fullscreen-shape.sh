@@ -16,7 +16,7 @@ own_x11_dir "$@"
 need_tools x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc Xvfb xwininfo import convert
 mkdir -p "$OUT" "$TOOLS"; rm -f "$OUT/display"
 for a in x86_64:64 i686:32; do
-    ${a%%:*}-w64-mingw32-gcc -municode -mwindows -o "$TOOLS/shape${a##*:}.exe" "$SELF_DIR/../fullscreen-shape.c" -luser32 -lgdi32 \
+    ${a%%:*}-w64-mingw32-gcc -municode -mwindows -o "$TOOLS/shape${a##*:}.exe" "$SELF_DIR/../fullscreen-shape.c" -luser32 -lgdi32 -lopengl32 \
         >"$OUT/build.log" 2>&1 || tool_failed fullscreen-shape "$OUT/build.log"
 done
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINE_X11_RETAIN_DESKTOP=1
@@ -46,19 +46,19 @@ magenta() {
     [ -n "$c" ] || { bad "$1: no picture"; return; }
     [ "$([ "$c" = '#FF00FF' ] && echo yes || echo no)" = "$4" ] && ok "$1: $5 ($c)" || bad "$1: $5 ($c)"
 }
-for bits in 64 32; do for mode in full region colorkey; do
+for bits in 64 32; do for mode in full gl region glregion colorkey; do
     cp "$TOOLS/shape$bits.exe" "$WINEPREFIX/drive_c/"
     (timeout 60 ./wine "C:\\shape$bits.exe" $mode >/dev/null 2>&1 &)
     till 40 'xwininfo -name "Fullscreen shape" >/dev/null 2>&1' || bad "$mode, $bits bit: no window"
     sleep 1.5; shot $mode-$bits-before; sleep 5; shot $mode-$bits-after
     xwininfo -name "Fullscreen shape" -shape >"$OUT/$mode-$bits.txt" 2>&1
     case $mode in
-    full)
+    full|gl)
         magenta $mode-$bits-before 350 320 yes "the window is seen"
         magenta $mode-$bits-after 30 30 yes "its upper left corner is seen on the whole screen"
         magenta $mode-$bits-after 640 400 yes "the middle"
         magenta $mode-$bits-after 1279 799 yes "the last pixel" ;;
-    region)
+    region|glregion)
         magenta $mode-$bits-before 240 300 yes "inside the region"
         magenta $mode-$bits-before 400 300 no "outside of it"
         magenta $mode-$bits-after 240 300 yes "larger: inside the region"
