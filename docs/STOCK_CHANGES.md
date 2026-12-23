@@ -12161,5 +12161,5 @@ without the host, as before.
 - `dlls/win32u/font.c`, `freetype.c`, `ntgdi_private.h`: character widths and text extents, and `GetGlyphOutline` with
   `GGO_METRICS`, use the load flags of the rendering mode of the device context (with the internal flag
   `WINE_GGO_METRICS_ONLY`, nothing is rendered) instead of always the hinted outline, so a font's embedded bitmaps count
-  where text is drawn with them. The metrics are cached per mode. Printers, metafiles and grayscale text are unchanged.
+  where text is drawn with them. The metrics are cached per mode. Printers and grayscale text are unchanged.
 - `dlls/gdi32/tests/font.c`: `test_text_width_matches_drawn`.
