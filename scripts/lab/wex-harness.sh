@@ -582,6 +582,7 @@ if want wexcomp; then
             # maximized on the second monitor, at 150% on the right and at 100% on the left (BINT-83)
             pcase max-monitor-right CASE=max-monitor OUTPUTS=2
             pcase max-monitor-left CASE=max-monitor OUTPUTS=2 OUT2POS=-1280,0 OUT2SCALE=1
+            pcase max-monitor-dpi CASE=max-monitor OUTPUTS=2 LOGPIXELS=144
             # the thumbnails and the first Alt+Tab in the Wayland session; the script makes a prefix of its own and wants a new OUT
             THPFX=${L:?}/$TAG-thpfx; rm -rf "$THPFX" "$XO/thumbs"
             COMP="$XC/build/labwc" W="$B" WINEPREFIX="$THPFX" OUT="$XO/thumbs" timeout 1200 \

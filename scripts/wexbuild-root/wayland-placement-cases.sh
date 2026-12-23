@@ -20,6 +20,7 @@
 #             it is on the one that is left, at the same place there (or fills it), and stays there when the output returns (BINT-65).
 #   CASE=max-monitor (OUTPUTS=2; OUT2POS and OUT2SCALE): the plain window maximized on HEADLESS-2 fills it, in Win32 and on the
 #             screen, and a click lands where it is; restored; the same on HEADLESS-1, on HEADLESS-2 again, and full screen (BINT-83).
+#             LOGPIXELS=144: the same at a system scale of 150%, where the probe, which is not DPI-aware, has scaled coordinates.
 #   CASE=min  (minimize and restore on HEADLESS-1): minimize, restore: as at the start; maximize, minimize, restore: still
 #             maximized; restore: as at the start.
 #   CASE=dpimove: scripts/dpimove.c under Wine (DM), four awareness variants: completes, and the window is where it was put on monitor 2.
@@ -113,6 +114,7 @@ if [ ! -d "$WINEPREFIX/drive_c" ]; then
     MADE=$WINEPREFIX; [ ! -e "$WINEPREFIX" ] || MADE=$WINEPREFIX/drive_c
     trap 'kill $CPID 2>/dev/null; ./server/wineserver -k; timeout 30 ./server/wineserver -w; rm -rf "${MADE:?}"' EXIT
     WAYLAND_DISPLAY=wex-shell-0 lab_step boot ./wine wineboot -i
+    [ -z "$LOGPIXELS" ] || WAYLAND_DISPLAY=wex-shell-0 lab_step reg-dpi ./wine reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d $LOGPIXELS /f
     WAYLAND_DISPLAY=wex-shell-0 lab_step reg-wayland ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d wayland /f
     timeout 30 ./server/wineserver -w
     trap 'kill $CPID 2>/dev/null' EXIT
@@ -688,6 +690,7 @@ elif [ "$CASE" = max-monitor ]; then
     t=$(title plain); s2=${OUT2SCALE:-1.5}; IFS=, read -r px py <<<"${OUT2POS:-1280,0}"
     m1=$(ctl monitors | grep "^0 0 "); m2=$(ctl monitors | grep -v "^0 0 ")
     [ -n "$m1" ] && [ -n "$m2" ] && echo "PASS monitors $m1 and $m2" || { RC=1; echo "FAIL monitors: $(ctl monitors | tr '\n' '|')"; }
+    z=${LOGPIXELS:-96}; edge=$((40 * z / 96))   # as much as a caption or the taskbar takes
     # the layout's box, for the pointer: both outputs
     read -r bx by bw bh <<<"$(python3 -c "
 import math; px, py, s = $px, $py, $s2
@@ -696,19 +699,21 @@ x0, y0 = min(0, px), min(0, py); print(x0, y0, math.ceil(max(1280, px + 1280 / s
         local text=$1 n=$2 l t0 r b c x0 y0 x1 y1 cl ct cr cb s ox oy got want
         sleep 3; [ $n = 1 ] && { read -r l t0 r b <<<"$m1"; s=1 ox=0 oy=0; } || { read -r l t0 r b <<<"$m2"; s=$s2 ox=$px oy=$py; }
         c=$(ctl "$t" state); read -r cl ct cr cb <<<"$(echo "$c" | sed 's/.*client //')"; cb=${cb%% *}
-        if [ $cl = $l ] && [ $cr = $r ] && [ $ct -ge $t0 ] && [ $ct -lt $((t0 + 40)) ] && [ $cb -le $b ] && [ $cb -gt $((b - 40)) ]; then
+        # 1280 pixels are not a whole number of the program's at 150%: a pixel more or less there
+        if near $cl $l $((z > 96)) && near $cr $r $((z > 96)) && [ $ct -ge $t0 ] && [ $ct -lt $((t0 + edge)) ] && [ $cb -le $((b + (z > 96))) ] && [ $cb -gt $((b - edge)) ]; then
             echo "PASS $text: $c"; else RC=1; echo "FAIL $text: $c, not on $l $t0 $r $b"; fi
         c=$(bbox "$(echo "$text" | tr -c 'a-z0-9\n' -)" 0000ff HEADLESS-$n); read -r x0 y0 x1 y1 <<<"$c"
-        if [ "$c" != none ] && [ $x0 -le 1 ] && [ $x1 -ge 1278 ] && [ $y0 -lt 45 ] && [ $y1 -gt 755 ]; then echo "PASS $text, its picture: $c"
+        if [ "$c" != none ] && [ $x0 -le 1 ] && [ $x1 -ge 1278 ] && [ $y0 -lt $((edge + 5)) ] && [ $y1 -gt $((795 - edge)) ]; then echo "PASS $text, its picture: $c"
         else RC=1; echo "FAIL $text, its picture on HEADLESS-$n: $c"; fi
         ctl "$t" click >/dev/null
         read -r x0 y0 <<<"$(python3 -c "print(round($ox - ($bx) + 200 / $s), round($oy - ($by) + 200 / $s))")"
         WAYLAND_DISPLAY=wex-shell-0 "$VP" $bw $bh move $x0 $y0 sleep 200 down sleep 100 up sleep 300 >>"$OUT/pointer.log" 2>&1
-        got=$(ctl "$t" click); want="$((l + 200 - cl)) $((t0 + 200 - ct))"; read -r x0 y0 <<<"$got"; read -r x1 y1 <<<"$want"
+        got=$(ctl "$t" click); want="$(((l + 200 - cl) * 96 / z)) $(((t0 + 200 - ct) * 96 / z))"; read -r x0 y0 <<<"$got"; read -r x1 y1 <<<"$want"
         if [ "$got" != none ] && near $x0 $x1 2 && near $y0 $y1 2; then echo "PASS $text, a click: $got"
         else RC=1; echo "FAIL $text, a click: $got, expected $want"; fi
     }
-    normal_at() { local c; sleep 3; c=$(ctl "$t" state); case "$c" in "window $2 $3 "*normal) echo "PASS $1: $c";; *) RC=1; echo "FAIL $1: $c, not at $2 $3";; esac; }
+    normal_at() { local c x y; sleep 3; c=$(ctl "$t" state); read -r _ x y _ <<<"$c"
+        if near $x $2 $((z > 96)) && near $y $3 $((z > 96)) && [[ "$c" = *normal ]]; then echo "PASS $1: $c"; else RC=1; echo "FAIL $1: $c, not at $2 $3"; fi; }
     read -r l2 t2 _ _ <<<"$m2"
     ctl "$t" move $((l2 + 100)) $((t2 + 100)) >/dev/null; normal_at "moved to the second" $((l2 + 100)) $((t2 + 100))
     ctl "$t" max >/dev/null; filled "maximized on the second" 2
