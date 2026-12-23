@@ -12207,3 +12207,10 @@ without the host, as before.
   still leads straight to the opened file; `root_name_ok` the same for a folder that a name is relative to. `dup_fd_object` and `create_anonymous_fd` keep the note right.
 - `server/file.c`: `create_file`'s two lookups go through `sysrun_fstatat`; `sysrun_fchmod`, `sd_set_inherited_users` and `set_owned_file_info` use the
   group and the owner's rights only for a descriptor that was opened with the group in the machine root.
+
+## winewayland.drv: a maximized window fills the work area of its own monitor (BINT-83, 2026-12-23)
+
+- `dlls/winewayland.drv/window.c` (`wayland_configure_window`): the work area a maximized window is put into is that of the
+  monitor its rectangle is on, not `SPI_GETWORKAREA`, which is the primary one's. A correction of e3be0174be ("maximized
+  work-area borders"); no other file.
+- Test: `CASE=max-monitor` of `scripts/wexbuild-root/wayland-placement-cases.sh`.

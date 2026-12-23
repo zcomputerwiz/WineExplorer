@@ -40,6 +40,8 @@ static LRESULT CALLBACK proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
                 Sleep( 200 );
         return 0;
     }
+    /* where in the client area the button was pressed last, for "wex-winctl TITLE click" */
+    if (msg == WM_LBUTTONDOWN) SetPropW( hwnd, L"wexclick", (HANDLE)(ULONG_PTR)(DWORD)(lp | 0x80008000) );
     return DefWindowProcW( hwnd, msg, wp, lp );
 }
 
