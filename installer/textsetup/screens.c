@@ -688,21 +688,41 @@ static void screen_setup_message(const char *const *lines, int nlines)
     }
 }
 
-/* TRUE when the text phase has already installed on this partition and the graphical phase has not finished: the mark
- * that the CD's menu looks for as well. Read only, without the journal; the partition is left as it is. */
-static bool setup_unfinished_on(const char *dev)
+/* Whether a partition has this file (a path from its root). Read only, ext4 without its journal; the partition is left as
+ * it is. */
+static bool file_on_partition(const char *dev, const char *fstype, const char *file)
 {
-    char dir[] = "/run/wexsetup-XXXXXX", path[64];
+    char dir[] = "/run/wexsetup-XXXXXX", path[128];
     bool found = false;
 
     if (!mkdtemp(dir)) return false;
-    if (mount(dev, dir, "ext4", MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, "noload") == 0) {
-        snprintf(path, sizeof(path), "%s/etc/wineexplorer/setup/stage", dir);
+    if (mount(dev, dir, fstype, MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, strcmp(fstype, "ext4") ? NULL : "noload") == 0) {
+        snprintf(path, sizeof(path), "%s%s", dir, file);
         found = access(path, F_OK) == 0;
         umount(dir);
     }
     rmdir(dir);
     return found;
+}
+
+/* TRUE when the text phase has already installed on this partition and the graphical phase has not finished: the mark
+ * that the CD's menu looks for as well. */
+static bool setup_unfinished_on(const char *dev)
+{
+    return file_on_partition(dev, "ext4", "/etc/wineexplorer/setup/stage");
+}
+
+/* A disk that starts through Vintner Boot: its boot storage has the state's manifest, twice in case one is damaged. The
+ * partition type alone says nothing, other systems use it too. */
+static bool disk_starts_through_vintner(const PartitionEntry *entries, int n)
+{
+    for (int i = 0; i < n; ++i) {
+        if (entries[i].is_free_space || entries[i].sys_kind != SYS_BOOT_STORAGE) continue;
+        if (file_on_partition(entries[i].device, "vfat", "/vintner/state/manifest-a") ||
+            file_on_partition(entries[i].device, "vfat", "/vintner/state/manifest-b"))
+            return true;
+    }
+    return false;
 }
 
 static void screen_mbr_disk(void)
@@ -780,8 +800,9 @@ static bool screen_system_partitions_notice(const PartitionEntry *entries, int n
 }
 
 /* B326: a BIOS computer starts one loader from a disk: the one its boot sector names, which lies in the BIOS boot
- * partition. When that partition holds something and Setup did not make it (a disk Setup prepared has boot storage as
- * well), it is another system's GRUB. A partition that cannot be read counts as used. */
+ * partition. When that partition holds something and the disk does not start through Vintner Boot, it is another
+ * system's GRUB. A partition that cannot be read counts as used. (Not seen: another system that took the disk's start back
+ * after Vintner was installed.) */
 static bool partition_holds_data(const char *dev)
 {
     unsigned char buf[4096];
@@ -800,7 +821,7 @@ static bool partition_holds_data(const char *dev)
 
 static bool other_system_starts_from(const PartitionEntry *entries, int n)
 {
-    if (disk_has_system_part(entries, n, SYS_BOOT_STORAGE)) return false;
+    if (disk_starts_through_vintner(entries, n)) return false;
     for (int i = 0; i < n; ++i) {
         if (!entries[i].is_free_space && entries[i].sys_kind == SYS_BIOS_BOOT && partition_holds_data(entries[i].device))
             return true;
