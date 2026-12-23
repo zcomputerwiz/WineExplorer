@@ -51,6 +51,13 @@ static Windows::UI::Color Argb(unsigned int c)
     return Windows::UI::ColorHelper::FromArgb((unsigned char)(c >> 24), (unsigned char)(c >> 16), (unsigned char)(c >> 8), (unsigned char)c);
 }
 
+static String^ Hex(Windows::UI::Color c)
+{
+    wchar_t text[16];
+    swprintf_s(text, L"%02x%02x%02x%02x", c.A, c.R, c.G, c.B);
+    return ref new String(text);
+}
+
 static Border^ Patch(String^ name, int row, Brush^ brush)
 {
     auto b = ref new Border();
@@ -78,6 +85,7 @@ static AcrylicBrush^ Acrylic(AcrylicBackgroundSource source, unsigned int tint, 
 static void Popups(String^ what)
 {
     auto popups = VisualTreeHelper::GetOpenPopups(Window::Current);
+    Log(L"looks popups " + what + L" " + popups->Size.ToString());
     for (unsigned int i = 0; i < popups->Size; i++)
         if (auto child = dynamic_cast<FrameworkElement^>(popups->GetAt(i)->Child))
         {
@@ -132,6 +140,9 @@ static void Tick()
         for (unsigned int i = 0; i < root->Children->Size; i++)
             if (auto e = dynamic_cast<FrameworkElement^>(root->Children->GetAt(i)))
                 if (e->Name->Length()) Log(L"looks place " + e->Name + L" " + Place(e));
+        auto fresh = ref new AcrylicBrush();
+        Log(L"looks new brush: transition " + (fresh->TintTransitionDuration.Duration / 10000).ToString() + L" ms, opacity " + fresh->TintOpacity.ToString() +
+            L", source " + ((int)fresh->BackgroundSource).ToString() + L", tint " + Hex(fresh->TintColor) + L", fallback " + Hex(fresh->FallbackColor));
         auto settings = ref new Windows::UI::ViewManagement::UISettings();
         Log(L"looks animations " + settings->AnimationsEnabled.ToString() + L", advanced effects " + settings->AdvancedEffectsEnabled.ToString() +
             L", bounds " + Window::Current->Bounds.X.ToString() + L"," + Window::Current->Bounds.Y.ToString() + L" " +
