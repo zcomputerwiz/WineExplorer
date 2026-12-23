@@ -687,6 +687,8 @@ def tests_async_delete(binary, tmp):
                 break
             time.sleep(0.25)
         time.sleep(1.5)
+        c.close()   # the helper has closed it already: idle for more than 5 s
+        c = rig.connect()
         all_calls = rig.calls()
         after_calls = all_calls[calls_during_start:]
         check(not any(x.get('user') == 'ghost' or x.get('value') == 'Nope' or x.get('value') == 'carolx' for x in after_calls),
@@ -717,6 +719,8 @@ def tests_async_delete(binary, tmp):
                 break
             time.sleep(0.25)
         time.sleep(1.5)
+        c.close()
+        c = rig.connect()
         c.req(frame(GET, s('alice'), verdict=USER))
         syncs_after = sum(1 for x in rig.calls() if x['op'] == 'StartUnit' and x['unit'] == 'wex-accounts-sync.service')
         check(syncs_after == syncs_before + 1,
