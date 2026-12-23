@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import socket
@@ -977,19 +978,36 @@ class OobeCoordinatorTests(unittest.TestCase):
 class CatalogParserTests(unittest.TestCase):
     def test_catalog_contains_distinct_components_in_order(self):
         expected_verbs = ['vcrun2022', 'corefonts', 'tahoma', 'd3dcompiler_47', 'xact', 'physx', 'webview2', 'edge',
-                          'copilot', 'powershell', 'uwp-xaml', 'uwp-frameworks']
+                          'copilot', 'powershell', 'uwp-xaml', 'uwp-frameworks', 'windows-app-runtime']
         actual_verbs = list(components.COMPONENTS_METADATA.keys())
         self.assertEqual(actual_verbs, expected_verbs)
 
     def test_all_components_have_explicit_reasons(self):
         for verb, meta in components.COMPONENTS_METADATA.items():
             if verb in ('vcrun2022', 'corefonts', 'd3dcompiler_47', 'webview2', 'edge', 'copilot', 'powershell', 'uwp-xaml',
-                        'uwp-frameworks'):
+                        'uwp-frameworks', 'windows-app-runtime'):
                 self.assertFalse(meta.get('disabled'), f"{verb} must be enabled for release candidate")
                 self.assertEqual(meta.get('disabled_reason', ''), '')
             else:
                 self.assertTrue(meta.get('disabled'), f"{verb} must be disabled")
                 self.assertTrue(len(meta.get('disabled_reason', '').strip()) > 0, f"{verb} must have disabled_reason")
+
+    def test_catalog_fits_the_setup_page(self):
+        """src/programs/oobe/oobe_catalog.h empties a field that does not fit; its page shows about two lines of the
+        description and one short line of the size; wexhost reads 4095 bytes of the whole answer and drops the rest."""
+        header = (ROOT / 'src/programs/oobe/oobe_catalog.h').read_text(encoding='utf-8')
+        room = {name: int(size) for name, size in re.findall(r'char (\w+)\[(\d+)\];', header)}
+        total = 0
+        for verb, meta in components.COMPONENTS_METADATA.items():
+            row = [verb, meta['title'], meta['publisher'], meta['description'], meta['size'], '0', '0', '1',
+                   meta.get('disabled_reason', ''), 'R:17179869184:1']
+            for name, text in zip(('verb', 'title', 'publisher', 'description', 'size'), row):
+                self.assertLess(len(text.encode()), room[name], f'{verb}: {name}')
+            self.assertLess(len(row[8].encode()), room['disabled_reason'], verb)
+            self.assertLessEqual(len(meta['description'].encode()), 170, f'{verb}: the page does not show all of it')
+            self.assertLessEqual(len(meta['size'].encode()), 21, f'{verb}: the page does not show all of it')
+            total += len('\t'.join(row).encode()) + 1
+        self.assertLess(total, 4096)
 
     def test_catalog_row_formatting(self):
         for verb, meta in components.COMPONENTS_METADATA.items():
