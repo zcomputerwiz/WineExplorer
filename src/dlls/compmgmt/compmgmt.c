@@ -290,7 +290,8 @@ static void update_menus( void )
         AppendMenuW( view, MF_STRING, IDM_DM_BY_TYPE, L"Devices by &type" );
         AppendMenuW( view, MF_STRING, IDM_DM_BY_CONNECTION, L"Devices by &connection" );
         AppendMenuW( view, MF_STRING, IDM_DM_RES_BY_TYPE, L"Resources by t&ype" );
-        AppendMenuW( view, MF_STRING, IDM_DM_RES_BY_CONNECTION, L"Resources by c&onnection" );
+        /* Bridge resource windows are unavailable from sysfs without privileges. */
+        AppendMenuW( view, MF_STRING | MF_GRAYED, IDM_DM_RES_BY_CONNECTION, L"Resources by c&onnection" );
         AppendMenuW( view, MF_SEPARATOR, 0, NULL );
         AppendMenuW( view, MF_STRING, IDM_DM_SHOW_HIDDEN, L"Show &hidden devices" );
     }

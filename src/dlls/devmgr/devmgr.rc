@@ -41,7 +41,7 @@ IDM_MAIN MENU
         MENUITEM "Devices by t&ype", IDM_BY_TYPE
         MENUITEM "Devices by co&nnection", IDM_BY_CONNECTION
         MENUITEM "Resources by ty&pe", IDM_RES_BY_TYPE
-        MENUITEM "Resources by con&nection", IDM_RES_BY_CONNECTION
+        MENUITEM "Resources by con&nection", IDM_RES_BY_CONNECTION, GRAYED
         MENUITEM SEPARATOR
         MENUITEM "Sho&w hidden devices", IDM_SHOW_HIDDEN
         MENUITEM SEPARATOR

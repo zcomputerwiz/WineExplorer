@@ -460,6 +460,10 @@ static INT_PTR CALLBACK acppage_dlg_proc(HWND hwnd, UINT msg, WPARAM wParam, LPA
                          IsDlgButtonChecked(hwnd, IDC_CHKRUNCOMPATIBILITY) == BST_CHECKED);
             SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
             return TRUE;
+        case IDC_COMPATIBILITYMODE:
+            if (HIWORD(wParam) == CBN_SELCHANGE)
+                SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
+            return TRUE;
         case IDC_CHKRUNIN256COLORS:
         case IDC_CHKRUNIN640480RES:
         case IDC_CHKDISABLEVISUALTHEMES:

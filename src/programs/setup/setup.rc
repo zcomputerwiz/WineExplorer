@@ -31,11 +31,12 @@ FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT "The system locale should match the language of the applications you want to use. The user locale controls how numbers, currencies, and dates appear.", IDC_STATIC, 15, 7, 287, 20
     LTEXT "Standards and formats are currently set to English (United States).", IDC_LOCALETEXT, 15, 32, 287, 16
-    PUSHBUTTON "&Customize...", IDC_CUSTOMLOCALE, 245, 50, 57, 14
+    /* No reusable POSIX locale or X11 keyboard layout list exists in textsetup or intl.cpl. */
+    PUSHBUTTON "&Customize...", IDC_CUSTOMLOCALE, 245, 50, 57, 14, WS_DISABLED
     LTEXT "", IDC_STATIC, 15, 70, 287, 1, SS_ETCHEDHORZ
     LTEXT "The keyboard layout controls the characters that appear when you type.", IDC_STATIC, 15, 78, 287, 12
     LTEXT "Text input language and method is set to US keyboard layout.", IDC_LAYOUTTEXT, 15, 94, 287, 16
-    PUSHBUTTON "C&ustomize...", IDC_CUSTOMLAYOUT, 245, 114, 57, 14
+    PUSHBUTTON "C&ustomize...", IDC_CUSTOMLAYOUT, 245, 114, 57, 14, WS_DISABLED
 END
 
 IDD_PAGE_USERINFO DIALOGEX 0, 0, 317, 143
@@ -87,7 +88,8 @@ BEGIN
     LTEXT "Networking software allows this computer to connect to other computers, networks, and the Internet.", IDC_STATIC, 15, 7, 287, 20
     AUTORADIOBUTTON "&Typical settings", IDC_NET_TYPICAL, 15, 35, 287, 10, WS_GROUP | WS_TABSTOP
     LTEXT "Creates network connections using standard networking components (DHCP, TCP/IP).", IDC_STATIC, 27, 48, 275, 18
-    AUTORADIOBUTTON "C&ustom settings", IDC_NET_CUSTOM, 15, 72, 287, 10
+    /* Setup configures networking with DHCP only. */
+    AUTORADIOBUTTON "C&ustom settings", IDC_NET_CUSTOM, 15, 72, 287, 10, WS_DISABLED
     LTEXT "Allows you to manually configure networking components.", IDC_STATIC, 27, 85, 275, 18
 END
 
@@ -100,7 +102,8 @@ BEGIN
     AUTORADIOBUTTON "&No, this computer is not on a network, or is on a network without a domain.", IDC_RADIO_WORKGROUP, 15, 28, 287, 10, WS_GROUP | WS_TABSTOP
     LTEXT "Make this computer a member of the following workgroup:", IDC_STATIC, 27, 42, 275, 10
     LTEXT "WORK&GROUP:", IDC_STATIC, 27, 56, 60, 8
-    EDITTEXT IDC_WORKGROUP, 95, 54, 140, 14, WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | ES_UPPERCASE
+    /* Samba is not installed on a fresh system and nothing reads a non-domain workgroup. */
+    EDITTEXT IDC_WORKGROUP, 95, 54, 140, 14, WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | ES_UPPERCASE | WS_DISABLED
     AUTORADIOBUTTON "&Yes, make this computer a member of this domain:", IDC_RADIO_DOMAIN, 15, 78, 287, 10, WS_DISABLED
     EDITTEXT IDC_DOMAIN, 95, 92, 140, 14, WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | ES_UPPERCASE | WS_DISABLED
 END
@@ -116,7 +119,7 @@ BEGIN
     IDS_TITLE_DATETIME      "Date and Time Settings"
     IDS_SUBTITLE_DATETIME   "Set the correct date and time for your computer."
     IDS_TITLE_NETWORK       "Networking Settings"
-    IDS_SUBTITLE_NETWORK    "Select whether to use typical or custom network settings."
+    IDS_SUBTITLE_NETWORK    "Setup will configure standard network settings using DHCP."
     IDS_TITLE_WORKGRP       "Workgroup or Computer Domain"
     IDS_SUBTITLE_WORKGRP    "A workgroup is a simple collection of computers that share resources."
     IDS_ERR_COMPNAME_EMPTY  "You must specify a computer name."

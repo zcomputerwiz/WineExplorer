@@ -40,11 +40,25 @@ wex_setup_publish workgroup
 
 # Template prefix for new users (AccountsService copies /etc/skel into each new home): their first logon then
 # does not build a prefix.  The runner's own profile folder is dropped; Wine creates each user's on first use.
-su -s /bin/bash wexsetup -c '
+OWNER_REG=""
+if [ -f /etc/wineexplorer/owner ]; then
+    OWNER_TMP=$(mktemp /tmp/wex-owner.XXXXXX.reg)
+    if wex_setup_owner_reg /etc/wineexplorer/owner "$OWNER_TMP" 2>/dev/null; then
+        OWNER_REG=$OWNER_TMP
+        chmod 644 "$OWNER_REG"
+    else
+        rm -f -- "$OWNER_TMP"
+    fi
+fi
+OWNER_REG="$OWNER_REG" su -s /bin/bash wexsetup -c '
     export WINEPREFIX=/etc/skel/.wine WINELINKFAKEDLLS=1 WINEDLLOVERRIDES="winemenubuilder.exe=d" WINEDEBUG=-all
     /usr/local/bin/wine wineboot -u
+    if [ -n "$OWNER_REG" ] && [ -f "$OWNER_REG" ]; then
+        /usr/local/bin/wine regedit.exe /S "$OWNER_REG" || echo "Owner registry import failed"
+    fi
     /usr/local/bin/wineserver -w
 ' || echo "Template prefix generation failed"
+[ -z "$OWNER_REG" ] || rm -f -- "$OWNER_REG"
 rm -rf /etc/skel/.wine/drive_c/users/wexsetup /var/lib/wexsetup/.wine
 # the hives still name the runner's profile here: wex-setup-machine.sh copies them into the machine root (session 0's
 # own HKCU keeps that profile, B221) and then strips the template (setup-machine-root.sh)
