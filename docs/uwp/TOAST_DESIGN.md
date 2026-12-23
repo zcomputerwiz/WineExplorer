@@ -61,8 +61,12 @@ Without a shell (it is restarted, or a session has none) `Show` succeeds, as wit
      The shell does not own the name itself, so a restarted shell loses nothing either.
    * **Another desktop on the same machine keeps its service:** the helper works only if `XDG_CURRENT_DESKTOP` names WineExplorer.
      Otherwise, or without the variable, it does not take the name and starts instead what the next service file for the name in the
-     order of `XDG_DATA_DIRS` says. Our session script sets the variable today but does not pass it to D-Bus; it has to
-     (`dbus-update-activation-environment`), before anything else is started.
+     order of `XDG_DATA_DIRS` says. Our session script sets the variable; whether D-Bus gets to know it is checked on an
+     installed machine first, for X11 and Wayland: LightDM sets it from the session's `.desktop` file, and Debian's Xsession scripts pass
+     some variables on. Where it is missing, the script passes it with `dbus-update-activation-environment`: only named variables
+     (this one, and what the helper needs: `DISPLAY`, `XAUTHORITY`, `WAYLAND_DISPLAY`), never `--all`.
+   * **The next session:** what the user's service manager was told stays there after logging off. The session unsets it at its end, and
+     because a session can end without that, the helper also checks that our shell's session is the current one.
    * If another service has the name already, the shell shows the notifications of Windows programs and leaves the Linux ones to it.
 
    `Notify` returns a real id, and `NotificationClosed` comes with its reason.
@@ -186,7 +190,9 @@ popup gets the topmost layer by itself; if that is not enough, the taskbar's rol
    it was started, it proves no click. The broker runs unelevated only: under an elevated shell a click starts nothing, and a line is
    logged.
 3. The helper for `org.freedesktop.Notifications`; `notify-send` in both themes, and before the shell is up; `notification-daemon`
-   installed; another desktop's session; a session where another service has the name.
+   installed; another desktop's session; a session where another service has the name. The change
+   to `wine-explorer-session-common.sh` goes through the Orchestrator and is shown to Integration (the Wayland session starts from the
+   same script); before a batch: a logon to both sessions, and to another desktop after ours.
 4. Sound, `scenario="alarm"`, schedules, with Clock's timer and alarm as the test.
 5. The Fluent card.
 
