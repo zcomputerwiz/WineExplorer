@@ -42,8 +42,7 @@
 
 /* WEXPROT_LINK: an older record's secret, sealed with a newer record's (only this module reads it) */
 enum { WEXPROT_PASSWORD = 1, WEXPROT_FILE = 2, WEXPROT_DOMAIN_BACKUP = 3, WEXPROT_LINK = 4 };
-/* WEXPROT_KEPT: a "file" protector that stays beside a password on purpose (automatic logon, 4.8.5). Reserved: it is
- * read and kept, and nothing writes it yet */
+/* WEXPROT_KEPT: a "file" protector that stays beside a password on purpose (automatic logon, 4.11) */
 enum { WEXPROT_ACTIVE = 0, WEXPROT_PENDING = 1, WEXPROT_KEPT = 2 };
 
 struct wexprot_protector

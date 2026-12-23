@@ -143,7 +143,22 @@ static void fresh(void)
     closedir( dir );
     ctx.digest = digest;
     ctx.budget_ms = 0;
+    ctx.automatic = PROTECT_AUTOMATIC_UNKNOWN;
     load();
+}
+
+/* the file as the test has changed it */
+static void save(void)
+{
+    uint8_t *data;
+    size_t size;
+    int fd;
+
+    if (wexprot_write( &file, &data, &size )) { ok( 0, "save" ); return; }
+    fd = openat( dir_fd, name, O_WRONLY | O_TRUNC );
+    ok( fd != -1 && write( fd, data, size ) == (ssize_t)size, "save" );
+    close( fd );
+    wexprot_free_data( data, size );
 }
 
 static int leftovers(void)
@@ -660,6 +675,187 @@ static void test_folder(void)
     ok( !renameat( home_fd, "elsewhere", home_fd, ".local/share/wineexplorer" ), "rename back" );
 }
 
+/* ---- automatic logon (4.11) ---- */
+
+static void automatic_logon(void)
+{
+    key_count = 0;
+    last_log[0] = 0;
+    protect_automatic_logon( &ctx, dir_fd );
+    ok( !key_count, "an automatic logon gave out a key" );
+    load();
+}
+
+/* what Wine's server can open without a password: the records with a "file" protector */
+static int opens_without_password( const uint8_t id[16] )
+{
+    uint32_t i, j;
+
+    for (i = 0; i < file.count; i++)
+        if (!memcmp( file.records[i].id, id, 16 ))
+            for (j = 0; j < file.records[i].count; j++) if (file.records[i].protectors[j].type == WEXPROT_FILE) return 1;
+    return 0;
+}
+
+#define KEPT(rec) count( rec, WEXPROT_FILE, WEXPROT_KEPT )
+
+static void test_automatic(void)
+{
+    uint8_t first[16], second[16], third[16];
+    struct stat st1, st2;
+    int i;
+
+    /* made where D3 drops the file protector, in place, and only one */
+    fresh();
+    shadow( "$y$one" );
+    ctx.automatic = PROTECT_AUTOMATIC_YES;
+    logon( "alpha" );
+    ok( count( 0, WEXPROT_FILE, 0 ) == 1 && !KEPT( 0 ), "kept at the first logon" );
+    logon( "alpha" );
+    ok( KEPT( 0 ) == 1 && !count( 0, WEXPROT_FILE, 0 ) && count( 0, WEXPROT_PASSWORD, 0 ) == 1, "not kept at the second logon" );
+    memcpy( first, file.records[0].id, 16 );
+    fstatat( dir_fd, name, &st1, 0 );
+    logon( "alpha" );
+    fstatat( dir_fd, name, &st2, 0 );
+    ok( st1.st_ino == st2.st_ino && KEPT( 0 ) == 1, "written again without a change" );
+    automatic_logon();
+    ok( opens_without_password( first ), "an automatic logon without a reset closed it" );
+
+    /* unknown changes nothing about it; no removes it; switched on again it is back at the next logon */
+    ctx.automatic = PROTECT_AUTOMATIC_UNKNOWN;
+    logon( "alpha" );
+    ok( KEPT( 0 ) == 1, "unknown removed it" );
+    ctx.automatic = PROTECT_AUTOMATIC_NO;
+    logon( "alpha" );
+    ok( !KEPT( 0 ) && count( 0, WEXPROT_PASSWORD, 0 ) == 1 && has_key( first ), "no left it" );
+    ctx.automatic = PROTECT_AUTOMATIC_UNKNOWN;
+    logon( "alpha" );
+    ok( !KEPT( 0 ), "unknown made one" );
+    ctx.automatic = PROTECT_AUTOMATIC_YES;
+    logon( "alpha" );
+    ok( KEPT( 0 ) == 1, "not added again" );
+
+    /* the user's own change; the old password while it is pending proves nothing about the new one */
+    change( "alpha", "beta" );
+    ok( KEPT( 0 ) == 1, "a change took it" );
+    ctx.automatic = PROTECT_AUTOMATIC_NO;
+    logon( "alpha" );
+    ok( KEPT( 0 ) == 1 && has_key( first ), "a pending protector removed it" );
+    ctx.automatic = PROTECT_AUTOMATIC_YES;
+    shadow( "$y$two" );
+    logon( "beta" );
+    ok( KEPT( 0 ) == 1 && has_key( first ) && !count( 0, WEXPROT_PASSWORD, 1 ), "logon after the change" );
+
+    /* locked and unlocked: no digest meanwhile, and the same entry again */
+    ctx.digest = NULL;
+    automatic_logon();
+    ok( opens_without_password( first ), "a locked account looked like a reset" );
+    ctx.digest = digest;
+    automatic_logon();
+    ok( opens_without_password( first ), "unlocked, it looked like a reset" );
+
+    /* an administrator's reset: another record, the old one closed, the new one kept at once */
+    shadow( "$y$three" );
+    logon( "gamma" );
+    ok( file.count == 2 && !has_key( first ) && !opens_without_password( first ), "a reset left the old record open" );
+    ok( key_count == 1 && KEPT( 0 ) == 1 && !count( 1, WEXPROT_LINK, 0 ), "the record after a reset" );
+    memcpy( second, file.records[0].id, 16 );
+    logon( "gamma" );
+    ok( file.count == 2 && has_key( second ) && !has_key( first ), "it rotates again" );
+    /* the old password back */
+    shadow( "$y$four" );
+    logon( "beta" );
+    ok( file.count == 3 && has_key( first ) && !has_key( second ), "the old password back" );
+    memcpy( third, file.records[0].id, 16 );
+    logon( "beta" );
+    ok( has_key( first ) && has_key( third ) && opens_without_password( first ) && opens_without_password( third ),
+        "the older record is not kept too" );
+    ok( !opens_without_password( second ), "a closed record is kept" );
+
+    /* reset again: both that were kept close, and the link of the older one leads nowhere now */
+    shadow( "$y$five" );
+    logon( "delta" );
+    ok( file.count == 4 && key_count == 1 && !opens_without_password( first ) && !opens_without_password( third ), "reset with older ones" );
+    for (i = 0; i < (int)file.count; i++) ok( file.records[i].count > 0, "record %d has no protector left", i );
+    logon( "delta" );
+    ok( key_count == 1 && !has_key( first ) && !has_key( third ), "a closed record was linked to the new one" );
+
+    /* a reset while the setting is unknown: the old ones close, the new one is not kept */
+    ctx.automatic = PROTECT_AUTOMATIC_UNKNOWN;
+    memcpy( first, file.records[0].id, 16 );
+    ok( opens_without_password( first ), "setup of the next case" );
+    shadow( "$y$six" );
+    logon( "epsilon" );
+    ok( !opens_without_password( first ) && !has_key( first ) && !KEPT( 0 ) && key_count == 1, "a reset with unknown" );
+
+    /* the reset, then an automatic logon before any with the password: only a removal */
+    fresh();
+    shadow( "$y$one" );
+    ctx.automatic = PROTECT_AUTOMATIC_YES;
+    logon( "alpha" ); logon( "alpha" );
+    memcpy( first, file.records[0].id, 16 );
+    shadow( "$y$two" );
+    automatic_logon();
+    ok( file.count == 1 && !opens_without_password( first ) && count( 0, WEXPROT_PASSWORD, 0 ) == 1, "an automatic logon after a reset" );
+    logon( "beta" );
+    ok( file.count == 2 && !has_key( first ), "the password logon after it" );
+    shadow( "$y$three" );
+    logon( "alpha" );
+    ok( has_key( first ), "the old password back, after it" );
+
+    /* password, blank, another password: that is no reset */
+    fresh();
+    shadow( "$y$one" );
+    ctx.automatic = PROTECT_AUTOMATIC_YES;
+    logon( "alpha" ); logon( "alpha" );
+    memcpy( first, file.records[0].id, 16 );
+    change( "alpha", "" );
+    ok( count( 0, WEXPROT_FILE, 0 ) == 1 && !KEPT( 0 ), "blank: not an ordinary file protector" );
+    ctx.digest = NULL;      /* an empty field */
+    automatic_logon();
+    ok( opens_without_password( first ), "a blank account's automatic logon" );
+    ctx.digest = digest;
+    shadow( "$y$two" );     /* pam_unix asks no old password: the module saw nothing */
+    automatic_logon();
+    ok( opens_without_password( first ), "a password after a blank one looked like a reset" );
+    logon( "beta" );
+    ok( file.count == 1 && has_key( first ), "blank, then a password: the user is locked out" );
+    logon( "beta" );
+    ok( has_key( first ) && KEPT( 0 ) == 1 && count( 0, WEXPROT_FILE, 0 ) == 0, "and it is kept again" );
+
+    /* no file, and nothing to remove: nothing is made */
+    fresh();
+    automatic_logon();
+    ok( !file.count && !leftovers(), "an automatic logon made something" );
+
+    /* never a record's last protector: an older record that has only its kept one, and a reset */
+    fresh();
+    shadow( "$y$one" );
+    ctx.automatic = PROTECT_AUTOMATIC_YES;
+    logon( "alpha" ); logon( "alpha" );
+    memcpy( first, file.records[0].id, 16 );
+    shadow( "$y$two" );
+    logon( "beta" );
+    shadow( "$y$three" );
+    logon( "alpha" ); logon( "alpha" );
+    for (i = 0; i < (int)file.count && memcmp( file.records[i].id, first, 16 ); i++) ;
+    ok( i && i < (int)file.count && KEPT( i ) == 1, "setup of the last protector" );
+    if (i < (int)file.count)
+    {
+        struct wexprot_record *rec = &file.records[i];
+        int j;
+
+        for (j = rec->count; j-- > 0;) if (rec->protectors[j].type != WEXPROT_FILE) wexprot_remove_protector( rec, j );
+        save();
+        shadow( "$y$four" );
+        automatic_logon();
+        ok( !KEPT( 0 ) && opens_without_password( first ), "an automatic logon took the last protector" );
+        logon( "gamma" );
+        ok( opens_without_password( first ), "a password logon took the last protector" );
+    }
+    ctx.automatic = PROTECT_AUTOMATIC_UNKNOWN;
+}
+
 int main( int argc, char **argv )
 {
     char cmd[128];
@@ -678,6 +874,7 @@ int main( int argc, char **argv )
     test_blank_with_a_link_to_an_older_record();
     test_changed_between_auth_and_session();
     test_kept();
+    test_automatic();
     test_server_first();
     test_bad_files();
     test_moved_protector();

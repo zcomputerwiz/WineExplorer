@@ -37,12 +37,16 @@
 #define PROTECT_OPSLIMIT_MAX 10
 #define PROTECT_MEMLIMIT_MAX 262144
 
+/* is the account logged on automatically (4.11)? Unknown makes and removes no kept protector */
+enum protect_automatic { PROTECT_AUTOMATIC_UNKNOWN = 0, PROTECT_AUTOMATIC_NO, PROTECT_AUTOMATIC_YES };
+
 struct protect
 {
     const void    *sid;            /* the account's */
     size_t         sid_len;
     const char    *name;           /* the file's: the SID as a string */
     const uint8_t *digest;         /* protect_shadow_digest of the shadow entry, or NULL when it cannot be read */
+    enum protect_automatic automatic;  /* for protect_logon */
     unsigned int   opslimit;       /* 0: the defaults above */
     unsigned int   memlimit;
     unsigned int   budget_ms;      /* the time for key derivations; 0: no limit */
@@ -70,5 +74,9 @@ void protect_logon( const struct protect *ctx, int dir_fd, const char *password 
 
 /* The user's own password change, the old password known. An empty new password gives a "file" protector. */
 void protect_change( const struct protect *ctx, int dir_fd, const char *old_password, const char *new_password );
+
+/* An automatic logon: there is no password, and nothing is opened, made or given out. After an administrator's reset the
+ * kept protectors go, so that the older secrets are closed (4.11, 6) */
+void protect_automatic_logon( const struct protect *ctx, int dir_fd );
 
 #endif /* PROTECT_H */
