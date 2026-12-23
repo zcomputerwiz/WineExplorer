@@ -8809,7 +8809,29 @@ BX23STOPPED=""
 bx23_cont() { [ -n "$BX23STOPPED" ] && kill -CONT "$BX23STOPPED" 2>/dev/null || true; BX23STOPPED=""; }
 trap bx23_cont EXIT
 el_up "$STD"
-BX23UPID="$(server_pid "$STD")"
+# the server of the run before can still be ending next to the new one, and server_pid names the first it finds: wait
+# until there is one, or the wrong one would be stopped and the other would go on reading
+bx23_one_server()   # user
+{
+    local p l n i
+    for i in $(seq 1 150); do
+        l=; n=0
+        for p in $(pgrep -u "$1" -x wineserver); do
+            grep -q '^State:.*Z' "/proc/$p/status" 2>/dev/null || { l="$l $p"; n=$((n + 1)); }
+        done
+        [ $n != 1 ] || { [ $i = 1 ] || echo "BXSRV-23: $1 had two servers for $((i - 1)) tenths of a second" >&2; echo $l; return 0; }
+        sleep 0.1
+    done
+    echo "BXSRV-23: the servers of $1 are$l" >&2
+}
+bx23_stop()   # PID: stopped, and really so before the test goes on
+{
+    local i
+    BX23STOPPED="$1"; kill -STOP "$1"
+    for i in $(seq 1 50); do grep -q '^State:.*T' "/proc/$1/status" 2>/dev/null && return 0; sleep 0.02; done
+    fail "s0_bridge: the server $1 does not stop"
+}
+BX23UPID="$(bx23_one_server "$STD")"
 BX23S0PID="$(server_pid "$S0U")"
 [ -n "$BX23UPID" ] && [ -n "$BX23S0PID" ] || fail "s0_bridge: missing wineserver pid ($BX23UPID / $BX23S0PID)"
 
@@ -8820,7 +8842,7 @@ wine_as "$STD" "$BX23P" cancel-mid WexBx23Ov cm1 > "$ROOT/bx23-cm1-cli.out" 2>/d
 BX23CM=$!
 for i in $(seq 1 100); do grep -q '^server tag=cm1 case=cancel-mid ready=1' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null && break; sleep 0.05; done
 grep -q '^server tag=cm1 case=cancel-mid ready=1' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null || { cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_cancel_mid_write_keeps_framing (not ready)"; }
-BX23STOPPED="$BX23UPID"; kill -STOP "$BX23UPID"
+bx23_stop "$BX23UPID"
 touch "$ROOT/bx23-sync-cm1.go"
 for i in $(seq 1 100); do grep -q '^server tag=cm1 case=cancel-mid cancelled_done=1' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null && break; sleep 0.05; done
 bx23_cont
@@ -8841,7 +8863,7 @@ wine_as "$STD" "$BX23P" nowait-mid WexBx23Ov nw1 > "$ROOT/bx23-nw1-cli.out" 2>/d
 BX23NW=$!
 for i in $(seq 1 100); do grep -q '^server tag=nw1 case=nowait-mid ready=1' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null && break; sleep 0.05; done
 grep -q '^server tag=nw1 case=nowait-mid ready=1' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null || { cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_nowait_mid_write_no_duplicates (not ready)"; }
-BX23STOPPED="$BX23UPID"; kill -STOP "$BX23UPID"
+bx23_stop "$BX23UPID"
 touch "$ROOT/bx23-sync-nw1.go"
 for i in $(seq 1 100); do grep -q '^server tag=nw1 case=nowait-mid done=1' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null && break; sleep 0.05; done
 bx23_cont
