@@ -295,8 +295,8 @@ static void run_online(void)
 
     /* W5: profile with no key and psk-flags missing/0 clears psk on WEX_NET_FAIL_KEY */
     err = pWexNetJoinWifi(NULL, "NoKeyWifi", "wrongpass", FALSE, &reason, msg, sizeof(msg));
-    check(err == ERROR_CONNECTION_ABORTED && reason == WEX_NET_FAIL_KEY,
-          "W5: NoKeyWifi reports refused key");
+    check(err == ERROR_CONNECTION_ABORTED && reason == (WEX_NET_FAIL_KEY | WEX_NET_FAIL_RESTORE_FAILED),
+          "W5: NoKeyWifi reports refused key, and that no saved one is left");
 
     /* W5: profile with psk-flags=1 and unreadable secret clears psk and restores psk-flags=1 */
     err = pWexNetJoinWifi(NULL, "KeyringNoSecWifi", "wrongpass", FALSE, &reason, msg, sizeof(msg));

@@ -13,6 +13,7 @@
  *   WEXA_LIST_USERS     ([u32 start])                    -> u32 total, u32 first, u32 count, count x record
  *   WEXA_GET_USER       (name)                           -> record
  *   WEXA_ADMIN_MEMBERS  ([u32 start])                    -> u32 total, u32 first, u32 count, count x name
+ *                       from the group file, so it can still name an account that is being deleted
  * The two lists come in pages: a page holds what fits in one frame (it stops before a record that does not), `first` is
  * the start index asked for (0 when there is none), `total` the number of entries; ask again with start = first + count
  * until that reaches total. A page may hold fewer than the frame could, never a partial record.
