@@ -36,6 +36,7 @@
 #include <time.h>
 
 #include "wexhost.h"
+#include "wexdlgtext.h"
 #include <wextimezone.h>
 #include "resource.h"
 
@@ -43,7 +44,7 @@ typedef struct {
     char owner[128];
     char org[128];
     char comp_name[64];
-    char admin_pass[128];
+    char admin_pass[WEX_PASSWORD_MAX];   /* UTF-8, as the logon screen sends it */
     char timezone[128];
     char workgroup[64];
     char locale[64];
@@ -175,7 +176,11 @@ static void CheckUnattended(void)
 
     /* [GuiUnattended] */
     if (GetPrivateProfileStringW(L"GuiUnattended", L"AdminPassword", L"", buf, 256, wpath)) {
-        WideCharToMultiByte(CP_UTF8, 0, buf, -1, g_ctx.admin_pass, sizeof(g_ctx.admin_pass), NULL, NULL);
+        if (!WideCharToMultiByte(CP_UTF8, 0, buf, -1, g_ctx.admin_pass, sizeof(g_ctx.admin_pass), NULL, NULL)) {
+            SecureZeroMemory(g_ctx.admin_pass, sizeof(g_ctx.admin_pass));
+            LogSetup("AdminPassword in the answer file is too long: the Administrator account gets no password and stays locked.");
+        }
+        SecureZeroMemory(buf, sizeof(buf));
     }
     if (GetPrivateProfileStringW(L"GuiUnattended", L"TimeZone", L"", buf, 256, wpath)) {
         char raw[128];
@@ -449,8 +454,10 @@ static INT_PTR CALLBACK ComputerPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
     switch (uMsg) {
         case WM_INITDIALOG:
             SetDlgItemTextA(hwnd, IDC_COMP_NAME, g_ctx.comp_name);
-            SetDlgItemTextA(hwnd, IDC_ADMIN_PASS1, g_ctx.admin_pass);
-            SetDlgItemTextA(hwnd, IDC_ADMIN_PASS2, g_ctx.admin_pass);
+            SendDlgItemMessageW(hwnd, IDC_ADMIN_PASS1, EM_LIMITTEXT, 127, 0);
+            SendDlgItemMessageW(hwnd, IDC_ADMIN_PASS2, EM_LIMITTEXT, 127, 0);
+            wex_set_dlg_text(hwnd, IDC_ADMIN_PASS1, g_ctx.admin_pass);
+            wex_set_dlg_text(hwnd, IDC_ADMIN_PASS2, g_ctx.admin_pass);
             return TRUE;
         case WM_NOTIFY: {
             LPNMHDR pnmh = (LPNMHDR)lParam;
@@ -458,12 +465,16 @@ static INT_PTR CALLBACK ComputerPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                 SendMessageA(GetParent(hwnd), PSM_SETWIZBUTTONS, 0, (LPARAM)(PSWIZB_BACK | PSWIZB_NEXT));
                 return TRUE;
             } else if (pnmh->code == PSN_WIZNEXT) {
-                char comp[64], pass1[128], pass2[128];
+                char comp[64], pass1[WEX_PASSWORD_MAX], pass2[WEX_PASSWORD_MAX];
+                BOOL fits, same;
                 GetDlgItemTextA(hwnd, IDC_COMP_NAME, comp, sizeof(comp));
-                GetDlgItemTextA(hwnd, IDC_ADMIN_PASS1, pass1, sizeof(pass1));
-                GetDlgItemTextA(hwnd, IDC_ADMIN_PASS2, pass2, sizeof(pass2));
+                fits = wex_get_dlg_text(hwnd, IDC_ADMIN_PASS1, pass1, sizeof(pass1));
+                fits = wex_get_dlg_text(hwnd, IDC_ADMIN_PASS2, pass2, sizeof(pass2)) && fits;
+                same = fits && !strcmp(pass1, pass2);
+                SecureZeroMemory(pass2, sizeof(pass2));
 
                 if (!ValidateComputerName(comp)) {
+                    SecureZeroMemory(pass1, sizeof(pass1));
                     MessageBoxA(hwnd,
                                 "The computer name entered is invalid. Standard names may contain letters, numbers, and hyphens (up to 15 characters), but no spaces or quotes.",
                                 "Setup", MB_OK | MB_ICONEXCLAMATION);
@@ -471,14 +482,17 @@ static INT_PTR CALLBACK ComputerPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                     return TRUE;
                 }
 
-                if (strcmp(pass1, pass2) != 0) {
-                    MessageBoxA(hwnd, "The passwords you entered do not match. Please re-enter your password.", "Setup", MB_OK | MB_ICONEXCLAMATION);
+                if (!same) {
+                    SecureZeroMemory(pass1, sizeof(pass1));
+                    MessageBoxA(hwnd, fits ? "The passwords you entered do not match. Please re-enter your password."
+                                           : "The password is too long. Please type a shorter password.", "Setup", MB_OK | MB_ICONEXCLAMATION);
                     SetWindowLongPtrA(hwnd, DWLP_MSGRESULT, -1);
                     return TRUE;
                 }
 
                 snprintf(g_ctx.comp_name, sizeof(g_ctx.comp_name), "%s", comp);
                 snprintf(g_ctx.admin_pass, sizeof(g_ctx.admin_pass), "%s", pass1);
+                SecureZeroMemory(pass1, sizeof(pass1));
             }
             break;
         }

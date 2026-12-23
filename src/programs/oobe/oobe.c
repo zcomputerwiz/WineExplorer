@@ -31,6 +31,7 @@
 #include <ctype.h>
 
 #include "wexhost.h"
+#include "wexdlgtext.h"
 #include "resource.h"
 #include "oobe_catalog.h"
 #include "oobe_worker.h"
@@ -111,7 +112,16 @@ static void CheckUnattended(void)
                 g_ctx.users[idx].is_admin = (GetPrivateProfileIntW(L"WexOobe", admin_key, (idx == 0) ? 1 : 0, wpath) != 0);
                 swprintf(pass_key, 32, L"User%dPassword", i);
                 if (GetPrivateProfileStringW(L"WexOobe", pass_key, L"", buf, 256, wpath)) {
-                    WideCharToMultiByte(CP_UTF8, 0, buf, -1, g_ctx.users[idx].password, sizeof(g_ctx.users[idx].password), NULL, NULL);
+                    BOOL fits = WideCharToMultiByte(CP_UTF8, 0, buf, -1, g_ctx.users[idx].password, sizeof(g_ctx.users[idx].password), NULL, NULL) != 0;
+                    SecureZeroMemory(buf, sizeof(buf));
+                    if (!fits) {
+                        /* an account that is to have a password is never made without one: somebody has to type it */
+                        SecureZeroMemory(&g_ctx.users[idx], sizeof(g_ctx.users[idx]));
+                        g_ctx.user_count = idx;
+                        g_ctx.unattended = false;
+                        LogOobe("A user's password in the answer file is too long: the accounts have to be entered by hand.");
+                        break;
+                    }
                 }
             }
         }
@@ -1205,7 +1215,7 @@ static INT_PTR CALLBACK OobeUsersProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARA
     switch (uMsg) {
         case WM_INITDIALOG:
             if (g_ctx.user_count > 0) {
-                SetDlgItemTextA(hwnd, IDC_USER1, g_ctx.users[0].real_name[0] ? g_ctx.users[0].real_name : g_ctx.users[0].name);
+                wex_set_dlg_text(hwnd, IDC_USER1, g_ctx.users[0].real_name[0] ? g_ctx.users[0].real_name : g_ctx.users[0].name);
             }
             return TRUE;
         case WM_NOTIFY: {
@@ -1220,8 +1230,15 @@ static INT_PTR CALLBACK OobeUsersProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARA
                 for (i = 0; i < 5; ++i) {
                     char raw[128];
                     char clean[64];
-                    GetDlgItemTextA(hwnd, ids[i], raw, sizeof(raw));
+                    BOOL fits = wex_get_dlg_text(hwnd, ids[i], raw, sizeof(raw));
                     SanitizeUsername(raw, clean, sizeof(clean));
+                    if (!fits || (raw[0] && !clean[0])) {
+                        MessageBoxA(hwnd, fits ? "A user name needs at least one letter from A to Z or one digit."
+                                               : "This user name is too long. Type a shorter name.", "OOBE", MB_OK | MB_ICONEXCLAMATION);
+                        SetFocus(GetDlgItem(hwnd, ids[i]));
+                        SetWindowLongPtrA(hwnd, DWLP_MSGRESULT, -1);
+                        return TRUE;
+                    }
                     /* the built-in Administrator account exists already (docs/SAFE_MODE_WORKORDER.md C4) */
                     if (!strcmp(clean, "administrator")) {
                         MessageBoxA(hwnd, "Administrator is the name of a built-in account. Type a different name.",
@@ -1254,6 +1271,8 @@ static INT_PTR CALLBACK OobePasswordProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
 {
     switch (uMsg) {
         case WM_INITDIALOG:
+            SendDlgItemMessageW(hwnd, IDC_PASS_EDIT1, EM_LIMITTEXT, 127, 0);
+            SendDlgItemMessageW(hwnd, IDC_PASS_EDIT2, EM_LIMITTEXT, 127, 0);
             return TRUE;
         case WM_NOTIFY: {
             LPNMHDR pnmh = (LPNMHDR)lParam;
@@ -1266,12 +1285,17 @@ static INT_PTR CALLBACK OobePasswordProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                 SendMessageA(GetParent(hwnd), PSM_SETWIZBUTTONS, 0, (LPARAM)(PSWIZB_BACK | PSWIZB_NEXT));
                 return TRUE;
             } else if (pnmh->code == PSN_WIZNEXT) {
-                char p1[128], p2[128];
-                GetDlgItemTextA(hwnd, IDC_PASS_EDIT1, p1, sizeof(p1));
-                GetDlgItemTextA(hwnd, IDC_PASS_EDIT2, p2, sizeof(p2));
+                char p1[WEX_PASSWORD_MAX], p2[WEX_PASSWORD_MAX];
+                BOOL fits, same;
 
-                if (strcmp(p1, p2) != 0) {
-                    MessageBoxA(hwnd, "The passwords do not match. Please re-enter your password.", "OOBE", MB_OK | MB_ICONEXCLAMATION);
+                fits = wex_get_dlg_text(hwnd, IDC_PASS_EDIT1, p1, sizeof(p1));
+                fits = wex_get_dlg_text(hwnd, IDC_PASS_EDIT2, p2, sizeof(p2)) && fits;
+                same = fits && !strcmp(p1, p2);
+                SecureZeroMemory(p2, sizeof(p2));
+                if (!same) {
+                    SecureZeroMemory(p1, sizeof(p1));
+                    MessageBoxA(hwnd, fits ? "The passwords do not match. Please re-enter your password."
+                                           : "The password is too long. Please type a shorter password.", "OOBE", MB_OK | MB_ICONEXCLAMATION);
                     SetWindowLongPtrA(hwnd, DWLP_MSGRESULT, -1);
                     return TRUE;
                 }
@@ -1279,6 +1303,7 @@ static INT_PTR CALLBACK OobePasswordProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                 if (g_ctx.user_count > 0) {
                     snprintf(g_ctx.users[0].password, sizeof(g_ctx.users[0].password), "%s", p1);
                 }
+                SecureZeroMemory(p1, sizeof(p1));
             }
             break;
         }
