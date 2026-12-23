@@ -440,6 +440,8 @@ if want bint; then
     x11case deskclick x11-desktop-click.sh "PASS x11 desktop click"
     # the window in front keeps the keyboard when Wine makes its X window again (BINT-76)
     x11case remade x11-remade-focus.sh "PASS x11 remade-focus"
+    # and does not go below the desktop then; the mouse goes through the holes of windows (BINT-77)
+    x11case order x11-remade-order.sh "PASS x11 remade-order"
     # a slow setup step's evidence is kept from a run that passed as well
     for f in "$H"/x11*/slow-*.txt; do
         [ -e "$f" ] && mkdir -p "$K" && cp "$f" "$K/$(basename "${f%/*}")-${f##*/}"
@@ -565,6 +567,8 @@ if want wexcomp; then
             pcase fs-monitor-move CASE=fs-monitor OUTPUTS=2
             # the desktop on the first monitor and a full-screen window on its own, wherever the pointer is
             pcase fs-output CASE=fs-output
+            # a button held without a capture (BINT-77)
+            pcase held CASE=held
             # a window whose monitor goes is on the one that is left (BINT-65)
             for st in normal max full; do pcase unplug-$st CASE=unplug-windows OUTPUTS=2 STATE=$st WEX_LAB_OUTPUT_HOTPLUG=1; done
             # the thumbnails and the first Alt+Tab in the Wayland session; the script makes a prefix of its own and wants a new OUT

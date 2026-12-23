@@ -11895,6 +11895,16 @@ request `get_next_active_window` (window, reason). `can_activate_window`, `is_to
 - `dlls/winex11.drv/event.c`, `X11DRV_Expose`: no `update_window_zorder` request in a virtual desktop (BINT-60). X exposes every window
   below a full-screen one when the shell's compositor redirects it again, and the server then put them above it; the taskbar's rule
   walks that order. Without a virtual desktop nothing changes: a window manager may have raised the window.
+- `dlls/winex11.drv/mouse.c`, `send_mouse_input`, `event.c`, `server/queue.c`, `queue_mouse_message`, `server/protocol.def`: the same for
+  the mouse (BINT-77). The server raises the window of a move (upstream ea6a3f395f5); in a virtual desktop the driver adds the new flag
+  `SEND_HWMSG_KEEP_ZORDER`, also where it flushes the motion that win32u collected, as that goes with the flags of the flush. A new bit in a field
+  that exists: the protocol's version stays.
+- `server/window.c`, `is_window_visible`: ends at the topmost parent. Since upstream 8bc4cedf9d7 it went on to `is_visible( NULL )` and said
+  no for every window, so that the server used no window that a driver named with a mouse message (`find_hardware_message_window`,
+  `update_desktop_cursor_pos`). Message-only windows are still not visible: their parent has no `WS_VISIBLE`.
+- `server/queue.c`, `queue_mouse_message`, `server/user.h`, `server/winstation.c` (`press_win`): a button held without a capture. X and
+  Wayland name the window where it was pressed until the release; once the mouse has left what was under it at the press, the message goes
+  to the window under it, as on Windows. Without this the program would drop the moves and the release (BINT-77).
 - `server/window.c`, `notify_shell_window_destroyed`: when a thread ends without destroying its windows (a program that is killed,
   or one that returns from `main`), the server posts DESTROYED for each window the taskbar lists and FULLSCREENEXIT for each that
   covered its monitor, as Windows 10 does (`minimize-probe.exe --ended`, runs m11 and m12). Without it the taskbar stayed lowered
