@@ -12155,3 +12155,11 @@ without the host, as before.
   of the virtual screen; X windows are placed again even when their Win32 position is the same (virtual desktop only: else
   the window manager does it).
 - Test: `scripts/wexbuild-root/x11-two-monitors.sh`, `CASE=unplug-windows` of `wayland-placement-cases.sh`.
+
+### Text is measured the way it is drawn (2026-12-23, B319)
+
+- `dlls/win32u/font.c`, `freetype.c`, `ntgdi_private.h`: character widths and text extents, and `GetGlyphOutline` with
+  `GGO_METRICS`, use the load flags of the rendering mode of the device context (with the internal flag
+  `WINE_GGO_METRICS_ONLY`, nothing is rendered) instead of always the hinted outline, so a font's embedded bitmaps count
+  where text is drawn with them. The metrics are cached per mode. Printers, metafiles and grayscale text are unchanged.
+- `dlls/gdi32/tests/font.c`: `test_text_width_matches_drawn`.
