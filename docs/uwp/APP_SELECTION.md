@@ -42,18 +42,17 @@ Automate is 1.2 GB.
 **A 32-bit package is missing.** Every application on both machines is x64 or neutral. One has to come from elsewhere: our own `cx-probe` is built
 for x86 and runs, but it is not a real application.
 
-**The Windows App Runtime.** Clock (3), Notepad (2), Photos (11), Paint (12) and the Snipping Tool (13) depend on it. We do not offer it as a component,
-because its terms allow it only "to develop and test your applications, solely for use on Windows" (decided by the owner on 2026-12-23;
-`docs/OOBE_COMPONENTS_PACKAGE_STATUS.md`). A user who has the package can install it from its file, and the installer window says which one is
-missing. These five are not broken, and they are not tested here either: the runtime is not used in our lab until that is decided.
+**The Windows App Runtime.** Clock (3), Notepad (2), Photos (11), Paint (12) and the Snipping Tool (13) depend on it. Since the owner's
+decision of 2026-12-23 it is an optional component of its own, `windows-app-runtime`: the user reads Microsoft's terms, accepts them and
+downloads it from Microsoft (`docs/OOBE_COMPONENTS_PACKAGE_STATUS.md`). These five are on the list of what has to work.
 
 ## Results
 
 | # | Installs | Starts | Usable for a minute | Closes, starts again | Uninstalls | Where it stops |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | yes | yes | yes | yes | yes | Works with a fault: the second start has a window of 1200x900 (BXAML-87) |
-| 3 | only with a framework the user brings | | | | | Microsoft.WindowsAppRuntime.1.8 |
-| 2, 11, 12, 13 | only with a framework the user brings (by their manifests, not run) | | | | | Microsoft.WindowsAppRuntime.2 |
+| 3 | yes, with the component windows-app-runtime | **no**: the process ends after 10 to 25 s without a window, unhandled 0x80004001 (not implemented) | | | | to be found; asked for without an answer before it: Windows.Security.Credentials.PasswordVault, Windows.ApplicationModel.Background.TimeTrigger |
+| 2, 11, 12, 13 | need the component windows-app-runtime (2) by their manifests; not run yet | | | | | |
 | 4 | yes | **no** | | | yes | No window. Reads its pages and styles, then a type initializer fails (0x80131534); not looked into yet |
 | 14 | yes | **no** | | | yes | No window. Ends some seconds after its application resources are read; not looked into yet |
 
