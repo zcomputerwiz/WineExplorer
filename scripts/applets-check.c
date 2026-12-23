@@ -98,7 +98,7 @@ static HANDLE launch_cpl(const WCHAR *args)
     memset(&si, 0, sizeof(si));
     si.cb = sizeof(si);
     memset(&pi, 0, sizeof(pi));
-    swprintf(cmd, 512, L"rundll32.exe shell32.dll,Control_RunDLL %s", args);
+    swprintf(cmd, 512, L"rundll32.exe shell32.dll,Control_RunDLL %ls", args);
     if (!CreateProcessW(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
         return NULL;
     CloseHandle(pi.hThread);
@@ -221,7 +221,7 @@ static void test_theme_save(HWND sheet, HWND page, const WCHAR *dir)
     HANDLE f;
     HWND dlg, name;
 
-    swprintf(path, MAX_PATH, L"%s\\AppletsCheckSaved.theme", dir);
+    swprintf(path, MAX_PATH, L"%ls\\AppletsCheckSaved.theme", dir);
     click_btn_post(page, IDC_THEME_SAVEAS);
     dlg = wait_window(L"Save As", 5000);
     report(dlg != NULL, "desk.cpl themes: Save As opens file dialog");
@@ -266,9 +266,9 @@ static void test_desk_themes(void)
         report(FALSE, "desk.cpl themes: SHGetFolderPathW APPDATA");
         return;
     }
-    swprintf(dir, MAX_PATH, L"%s\\Microsoft\\Windows\\Themes", appdata);
+    swprintf(dir, MAX_PATH, L"%ls\\Microsoft\\Windows\\Themes", appdata);
     SHCreateDirectoryExW(NULL, dir, NULL);
-    swprintf(path, MAX_PATH, L"%s\\AppletsCheckUser.theme", dir);
+    swprintf(path, MAX_PATH, L"%ls\\AppletsCheckUser.theme", dir);
     f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f != INVALID_HANDLE_VALUE)
     {

@@ -174,7 +174,8 @@ for w in "${WINS[@]}"; do xdotool windowkill "$w" 2>/dev/null; done; sleep 1
 before_wins=$(xwininfo -root -tree 2>/dev/null | grep -c '".*"' || true)
 xdotool mousemove 25 785; sleep 0.3; xdotool click 1; sleep 0.7
 import -window root "$OUT/classic-start.png"
-xdotool key u; sleep 0.5; xdotool key c; sleep 0.5; xdotool key o; sleep 0.5; xdotool key h; sleep 0.5
+# Catalog, Program Access, Help; not u, which is Turn Off Computer's as well as Windows Update's
+xdotool key c; sleep 0.5; xdotool key o; sleep 0.5; xdotool key h; sleep 0.5
 xdotool key Escape; sleep 0.5
 after_wins=$(xwininfo -root -tree 2>/dev/null | grep -c '".*"' || true)
 [ "$after_wins" -le "$before_wins" ] \
