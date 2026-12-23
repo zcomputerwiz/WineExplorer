@@ -147,10 +147,14 @@ HICON taskband_copy_window_icon(HWND hwnd, BOOL large)
     unsigned int i;
 
     for (i = 0; i < ARRAY_SIZE(small_kinds) && !icon; i++)
+    {
         if (SendMessageTimeoutW(hwnd, WM_GETICON, kinds[i], 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, &res) &&
             res)
             icon = CopyIcon((HICON)res);
-    if (!icon && (res = GetClassLongPtrW(hwnd, large ? GCLP_HICON : GCLP_HICONSM))) icon = CopyIcon((HICON)res);
+        /* the class's large icon before a small one of the window, as win32u chooses */
+        if (!icon && large && !i && (res = GetClassLongPtrW(hwnd, GCLP_HICON))) icon = CopyIcon((HICON)res);
+    }
+    if (!icon && !large && (res = GetClassLongPtrW(hwnd, GCLP_HICONSM))) icon = CopyIcon((HICON)res);
     /* Wine icon handles are process-local. Use the actual window's published
      * pixels before falling back to its executable, which loses folder icons. */
     if (!icon) icon = linux_windows_copy_icon(hwnd, large ? 32 : 16);
