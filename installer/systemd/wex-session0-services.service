@@ -44,7 +44,10 @@ ExecStartPre=/bin/test -S /run/wineexplorer-session0/session0
 # value before it was ready; the step ends with 0 whatever it finds, so wineboot runs all the same. It is capped at
 # 60 s (each loginctl call in it at 5 s), well inside the unit's TimeoutStartSec, which it shares with wineboot.
 ExecStartPre=-/usr/bin/timeout 60 /usr/local/sbin/wex-session0-switch
-ExecStart=/usr/local/sbin/wex-s0-run WINEDEBUG=${WINEDEBUG} "WINEDLLOVERRIDES=mscoree,mshtml=;winemenubuilder.exe=d" wineboot.exe --init
+# Everything that session 0 starts later has these overrides too. mscoree stays on: the loader takes it for every plain .NET library, so
+# without it no .NET program runs as SYSTEM (B311). appwiz.cpl is off instead: it is what offers to install Mono, in a window
+# that nobody would see here.
+ExecStart=/usr/local/sbin/wex-s0-run WINEDEBUG=${WINEDEBUG} "WINEDLLOVERRIDES=appwiz.cpl,mshtml=;winemenubuilder.exe=d" wineboot.exe --init
 # the host's domain join, for Windows programs (docs/GROUP_POLICY.md, step 2); a failure does not fail the unit
 # (a Unix script that calls wine several times: --unix gives its tree the capability)
 ExecStartPost=-/usr/local/sbin/wex-s0-run --unix WINEDEBUG=-all "WINEDLLOVERRIDES=mscoree,mshtml=;winemenubuilder.exe=d" /usr/local/bin/wex-domain-state.sh
