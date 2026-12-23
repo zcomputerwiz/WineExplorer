@@ -11681,7 +11681,7 @@ Wine branch `claude/wayland-private-socket`; `dlls/winewayland.drv/{wayland.c,wa
 
 ## server: FlushFileBuffers waits for remote reads on bridged named pipes (BXSRV-23, `claude/pipe-bridge-flush-r2`)
 
-Not built or run yet. **Session link version 18** (`WEX_SESSION0_VERSION` in `include/wine/wex_session0.h`; old and new
+**Session link version 18** (`WEX_SESSION0_VERSION` in `include/wine/wex_session0.h`; old and new
 servers do not understand each other, so session 0's server, every user's server, and `wex-s0-run` ship together).
 
 - `include/wine/wex_session0.h`: bumped `WEX_SESSION0_VERSION` from 17 to 18 for the pipe bridge acknowledgement frame.
@@ -11721,11 +11721,12 @@ servers do not understand each other, so session 0's server, every user's server
 - WineExplorer: `scripts/bxsrv23-flush-probe.c` (modes `flush`, `msg2`, `zero`, `partial`, `noflush`, `close`, `kill`,
   `client-flush`, `burst`, `burst-client`, `big`, `both`, `cancel`, `cancel-mid`, `nowait-mid`, `poke-client`, `unread`,
   `rst-flush`), `scripts/lab/bridge-poke.py`, `scripts/b284-reverse-probe.c` (`rpc1000`, `serve-rpc-stop`, `raw-rpc-close`,
-  `raw-rpc-unread`), and rows in `s0_bridge`, `s0_reverse`, and `s0_reconnect` (`scripts/test_sysrun_server.sh`). Not run yet.
+  `raw-rpc-unread`), and rows in `s0_bridge`, `s0_reverse`, and `s0_reconnect` (`scripts/test_sysrun_server.sh`).
+- Run on wexgpo2, 2026-12-22: these sections, `s0_service` and `c7_msi` pass (144 checks). On the server without the change 21 of
+  the 27 new checks of `s0_bridge` fail; the other six (disconnect without a flush, the two bursts, 6 MB both ways, the two RPC
+  closes) are guards for what must stay as it was. There an older check of B104 lost its answer too (error 233), once in two runs.
 
 ## rpcrt4: do not call FlushFileBuffers when closing a named-pipe RPC connection (BXSRV-23, `claude/pipe-bridge-flush-r2`)
-
-Not run yet.
 
 - `dlls/rpcrt4/rpc_transport.c` (`rpcrt4_conn_np_close`): removed `FlushFileBuffers(connection->pipe)` before
   `CloseHandle(connection->pipe)`. A closed pipe handle still delivers everything that was written (including over the session 0
@@ -11734,4 +11735,5 @@ Not run yet.
 - What this does not cure: a client that never reads can still hold a service's stop through a pending write once 4 MB of
   answers are unread; stock Wine on a local pipe behaves the same way.
 - Tests: `bxsrv23_rpc_fwd_close_delivers_answer`, `bxsrv23_rpc_fwd_unread_does_not_hold_stop` (`s0_bridge`),
-  `bxsrv23_rpc_rev_close_delivers_answer`, `bxsrv23_rpc_rev_unread_does_not_hold_stop` (`s0_reverse`). Not run yet.
+  `bxsrv23_rpc_rev_close_delivers_answer`, `bxsrv23_rpc_rev_unread_does_not_hold_stop` (`s0_reverse`): pass, 2026-12-22. Wine's own
+  tests rpcrt4 `rpc`, `server` and `cstub` and ole32 `marshal`, 64 and 32 bit: the same counts before and after, no failure.

@@ -8694,6 +8694,13 @@ for b in 64 32; do
         fail "s0_bridge: cannot build the BXSRV-23 probe ($b)"
 done
 BX23P="$ROOT/probes/bxsrv23probe64.exe"
+bx23_closed_first()   # check-name server-output: the RPC server closed before the client read (1 s after its request), or
+{                     # the case shows nothing
+    local ms i
+    for i in $(seq 1 20); do ms="$(tr -d '\r' < "$2" | sed -n 's/^stopped=0 ms=\([0-9]*\)$/\1/p' | head -1)"; [ -z "$ms" ] || break; sleep 0.1; done
+    [ -n "$ms" ] && [ "$ms" -lt 900 ] || { cat "$2" >&2; fail "$1 (the server closed after ${ms:-?} ms, not before the read)"; }
+    echo "$1: the server had closed after $ms ms"
+}
 bx23_serve()   # name byte|message|ovbyte [prefix of the files it waits for: PREFIX-TAG.go, PREFIX-TAG.cont]
 {
     s0_wine "$BX23P" serve "$1" "$2" 'D:(A;;0x12019f;;;WD)' 240 ${3:+"$3"} > "$ROOT/bx23-$1.out" 2>&1 &
@@ -8919,6 +8926,7 @@ s0_wine "$B284P64" serve-rpc-stop WexBx23RpcFwdC - > "$ROOT/bx23-rfwdc-srv.out" 
 for i in $(seq 1 60); do grep -q '^serving=WexBx23RpcFwdC' "$ROOT/bx23-rfwdc-srv.out" 2>/dev/null && break; sleep 0.2; done
 OUT="$(wine_as "$STD" "$B284P64" raw-rpc-close WexBx23RpcFwdC 2>/dev/null | tr -d '\r')" || true
 grep -q '^rpc-close ok=1 ptype=2 ' <<<"$OUT" || { echo "$OUT" >&2; cat "$ROOT/bx23-rfwdc-srv.out" >&2; fail "bxsrv23_rpc_fwd_close_delivers_answer"; }
+bx23_closed_first bxsrv23_rpc_fwd_close_delivers_answer "$ROOT/bx23-rfwdc-srv.out"
 ok bxsrv23_rpc_fwd_close_delivers_answer
 
 rm -f "$ROOT/bx23-rfu.stop"
@@ -9075,6 +9083,9 @@ wine_as "$STD" "$RVP" serve-rpc-stop WexBx23RpcRevC - > "$ROOT/bx23-rrevc-srv.ou
 for i in $(seq 1 60); do grep -q '^serving=WexBx23RpcRevC' "$ROOT/bx23-rrevc-srv.out" 2>/dev/null && break; sleep 0.2; done
 OUT="$(s0_wine "$RVP" raw-rpc-close WexBx23RpcRevC 2>/dev/null | tr -d '\r')" || true
 grep -q '^rpc-close ok=1 ptype=2 ' <<<"$OUT" || { echo "$OUT" >&2; cat "$ROOT/bx23-rrevc-srv.out" >&2; rv_log; fail "bxsrv23_rpc_rev_close_delivers_answer"; }
+MS="$(tr -d '\r' < "$ROOT/bx23-rrevc-srv.out" | sed -n 's/^stopped=0 ms=\([0-9]*\)$/\1/p' | head -1)"
+[ -n "$MS" ] && [ "$MS" -lt 900 ] || { cat "$ROOT/bx23-rrevc-srv.out" >&2; fail "bxsrv23_rpc_rev_close_delivers_answer (the server closed after ${MS:-?} ms, not before the read)"; }
+echo "bxsrv23_rpc_rev_close_delivers_answer: the server had closed after $MS ms"
 ok bxsrv23_rpc_rev_close_delivers_answer
 
 rm -f "$ROOT/bx23-rru.stop"
