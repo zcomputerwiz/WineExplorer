@@ -47,6 +47,17 @@ kernel32:thread                  0    0   core
 kernel32:version                 0    0   core
 kernelbase:process               0    0   core
 msctf:inputprocessor             0    0
+msi:action                       0    0
+msi:automation                   0    0
+msi:db                           0    0
+msi:format                       0    0
+msi:install                      0    0
+msi:msi                          0    0
+msi:package                      0    0
+msi:patch                        0    0
+msi:record                       0    0
+msi:source                       0    0
+msi:suminfo                      0    0
 msxml3:domdoc                    0    0
 msxml3:httpreq                   0    0
 msxml3:saxreader                 0    0
