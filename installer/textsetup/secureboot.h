@@ -29,10 +29,11 @@
 /* UEFI SecureBoot efivarfs entry: 4 attribute bytes followed by 1 value byte (1 = enabled). */
 #define WEX_SECUREBOOT_EFIVAR "/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
 
-/* Generated one-time MOK password: 8 lowercase letters/digits, omitting l, o, i, 0, 1. */
+/* Generated one-time MOK password: 8 lowercase letters/digits without l, o, i, 0, 1, and without the letters that a German or French
+ * keyboard has in another place than the US layout that MokManager assumes (a, m, q, w, y, z): 25 characters, about 37 bits. */
 #define WEX_MOK_PASSWORD_LEN 8
 #define WEX_MOK_PASSWORD_MAX_LEN 256
-#define WEX_MOK_PASSWORD_ALPHABET "abcdefghjkmnpqrstuvwxyz23456789"
+#define WEX_MOK_PASSWORD_ALPHABET "bcdefghjknprstuvx23456789"
 
 /* Zero memory without the compiler optimising the wipe away. */
 void wex_secure_zero(void *buf, size_t len);
@@ -40,6 +41,8 @@ void wex_secure_zero(void *buf, size_t len);
 /* Return true only when path contains a 5-byte SecureBoot efivar whose value byte is 1. */
 bool wex_secureboot_enabled_from_path(const char *path);
 bool wex_secureboot_enabled(void);
+/* The variable is not there: BIOS, no efivarfs, or a firmware without Secure Boot. */
+bool wex_secureboot_unknown(void);
 
 /* Generate an unbiased WEX_MOK_PASSWORD_LEN-character password into out. */
 bool wex_mok_password_generate_from_fd(int fd, char *out, size_t out_size);

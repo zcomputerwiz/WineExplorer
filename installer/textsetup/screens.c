@@ -2028,6 +2028,10 @@ static bool install_vintner(SetupState *state)
         return false;
     }
 
+    if (state->is_uefi && state->efi_part[0] && wex_secureboot_unknown()) {
+        append_vintner_log("Secure Boot: its state cannot be read; installed as if it were off (if the computer does not start, turn it off)");
+    }
+
     char pw_path[64] = "";
     if (state->secure_boot && state->efi_part[0]) {
         if (!mok_cleanup_registered) {
@@ -2104,6 +2108,11 @@ static SetupStage screen_start_files_failed(SetupState *state)
     } else {
         mvprintw(11, 6, "Setup cannot continue. Press F3 to quit.");
     }
+    if (state->secure_boot) {
+        /* the request to confirm the key may already be written: MokManager then asks for a password that nobody has seen */
+        mvprintw(16, 6, "If a blue screen (MokManager) appears when the computer starts again,");
+        mvprintw(17, 6, "choose \"Continue boot\".");
+    }
     attroff(COLOR_PAIR(PAIR_NORMAL));
     ui_draw_status("F3=Quit");
     while (1) {
@@ -2141,7 +2150,7 @@ SetupStage screen_reboot(SetupState *state)
         mvprintw(base_y + 5, margin_x + 8, "[  %s  ]", spaced);
         attroff(A_BOLD);
         attron(COLOR_PAIR(PAIR_NORMAL));   /* attroff of a pair would leave pair 0, not the page's colour */
-        mvprintw(base_y + 6, margin_x + 8, "(%d characters, lowercase, no spaces)", WEX_MOK_PASSWORD_LEN);
+        mvprintw(base_y + 6, margin_x + 8, "(%d characters, lowercase, no spaces; US keyboard layout)", WEX_MOK_PASSWORD_LEN);
 
         mvprintw(base_y + 8, margin_x, "Follow these steps on the blue screen:");
         mvprintw(base_y + 9, margin_x + 2, "1. Enroll MOK");

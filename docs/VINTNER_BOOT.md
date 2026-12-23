@@ -106,8 +106,8 @@ an early notice, creates an 8-character unbiased password (or reads `[Unattended
 the live image) in the target, calls `vintner install --secure-boot B --mok-password-file <chroot path>`, and shows
 the password with the MokManager steps before restarting (waiting for `ENTER` unless supplied unattended). With
 Secure Boot off, nothing changes. Tier C (Debian-signed) remains unimplemented. **Important:** turning Secure Boot
-**on** later, on a system installed with Secure Boot off, stops it from starting. (This Setup change has not yet been
-built or tested in a VM; see `installer/tests/secureboot-install.sh` and `scripts/test_secureboot.py`.)
+**on** later, on a system installed with Secure Boot off, stops it from starting. Tested in a VM on 2026-12-23 with
+OVMF's Microsoft certificates (`installer/tests/secureboot-install.sh`: Secure Boot on and off); not yet on a real PC.
 
 **V8. Open Vintner bugs that would affect WineExplorer.**
 

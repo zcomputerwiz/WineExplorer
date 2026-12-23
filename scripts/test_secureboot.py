@@ -38,10 +38,10 @@ class TestSecureBootSource(unittest.TestCase):
         alpha_match = re.search(r'#define\s+WEX_MOK_PASSWORD_ALPHABET\s+"([^"]+)"', header)
         self.assertIsNotNone(alpha_match)
         alpha = alpha_match.group(1)
-        expected = "".join(c for c in "abcdefghijklmnopqrstuvwxyz" if c not in "loi") + "23456789"
+        expected = "".join(c for c in "abcdefghijklmnopqrstuvwxyz" if c not in "loiamqwyz") + "23456789"
         self.assertEqual(set(alpha), set(expected))
         self.assertEqual(len(alpha), len(expected))
-        for forbidden in ("l", "o", "i", "0", "1", " "):
+        for forbidden in ("l", "o", "i", "0", "1", " ", "a", "m", "q", "w", "y", "z"):
             self.assertNotIn(forbidden, alpha)
 
         source = SECUREBOOT_C.read_text(encoding="utf-8")

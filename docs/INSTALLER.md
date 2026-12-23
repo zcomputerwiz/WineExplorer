@@ -285,11 +285,12 @@ key enrolled once as a Machine Owner Key through MokManager):
 
 - **Detection**: Setup reads `/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c` (4 attribute
   bytes followed by a single value byte; `1` means enabled). On BIOS, without `efivarfs`, or on any read error, Setup
-  treats Secure Boot as off and behaves unchanged.
+  treats Secure Boot as off and behaves unchanged; on UEFI it says so in `/var/log/vintner-install.log`.
 - **Notice and one-time password**: When Secure Boot is on, Setup shows an early notice page (before anything is
   written to disk) explaining the one-time MokManager step. At the end of Stage 1, Setup generates an 8-character
-  password from `/dev/urandom` using lowercase `a-z` and `2-9` without `l`, `o` or `i` (no modulo bias, US-keyboard
-  safe), shows it spaced out clearly with the MokManager steps (**Enroll MOK**, **Continue**, **Yes**, password,
+  password from `/dev/urandom` (no modulo bias) out of 25 lowercase letters and digits: without `l`, `o`, `i`, `0`, `1`, and
+  without the letters that a German or French keyboard has elsewhere (`a m q w y z`), because MokManager assumes a US
+  keyboard; shows it spaced out clearly with the MokManager steps (**Enroll MOK**, **Continue**, **Yes**, password,
   **Reboot**), and waits for **ENTER** with no countdown. If enrollment fails, turning Secure Boot off in firmware
   settings lets the installed system start with nothing lost.
 - **Password handling**: Setup writes the password to a mode-`0600` temporary file on `/run` (tmpfs, bind-mounted into
@@ -302,7 +303,8 @@ key enrolled once as a Machine Owner Key through MokManager):
   either is missing. Installs with `--firmware both` (BIOS boot + ESP) remain supported.
 - **Failure screen**: If the start-up step fails for any reason, Setup shows the last meaningful line of the target's
   `/var/log/vintner-install.log` (control characters filtered and cut to the screen width) alongside
-  "Setup cannot continue".
+  "Setup cannot continue". With Secure Boot on it adds what to do if MokManager appears at the next start (the request may
+  already be written, for a password that nobody has seen): "Continue boot".
 - **Unattended installs**: `[Unattended] MokPassword` supplies a 1–256 character printable ASCII password with no
   spaces. If omitted or empty with Secure Boot on, Setup generates one, shows the final password page, and waits for
   **ENTER**; if provided and valid, Setup reboots without waiting.

@@ -93,10 +93,10 @@ static void test_password_generation(const char *dir)
     char path[512];
     char pw[32];
 
-    /* Bytes 248..255 must be rejected (256 % 31 == 8) so there is no modulo bias. */
+    /* Bytes 250..255 must be rejected (256 % 25 == 6) so there is no modulo bias. */
     unsigned char stream[] = {
-        248, 249, 250, 251, 252, 253, 254, 255,
-        0, 1, 2, 3, 4, 5, 6, 30
+        250, 251, 252, 253, 254, 255,
+        0, 1, 2, 3, 4, 5, 6, 249
     };
     snprintf(path, sizeof(path), "%s/bias_stream", dir);
     write_bytes(path, stream, sizeof(stream));
@@ -106,10 +106,10 @@ static void test_password_generation(const char *dir)
     assert(wex_mok_password_generate_from_fd(fd, pw, sizeof(pw)));
     close(fd);
     assert(strlen(pw) == WEX_MOK_PASSWORD_LEN);
-    assert(strcmp(pw, "abcdefg9") == 0);
+    assert(strcmp(pw, "bcdefgh9") == 0);
 
     /* Short stream (only rejected bytes) must fail cleanly. */
-    unsigned char short_stream[] = { 248, 249, 250, 255 };
+    unsigned char short_stream[] = { 250, 251, 254, 255 };
     snprintf(path, sizeof(path), "%s/short_stream", dir);
     write_bytes(path, short_stream, sizeof(short_stream));
     fd = open(path, O_RDONLY);
@@ -127,6 +127,7 @@ static void test_password_generation(const char *dir)
         for (size_t i = 0; i < WEX_MOK_PASSWORD_LEN; ++i) {
             assert(strchr(WEX_MOK_PASSWORD_ALPHABET, pw[i]) != NULL);
             assert(pw[i] != 'l' && pw[i] != 'o' && pw[i] != 'i' && pw[i] != '0' && pw[i] != '1');
+            assert(!strchr("amqwyz", pw[i]));   /* in another place on a German or French keyboard */
         }
     }
 }

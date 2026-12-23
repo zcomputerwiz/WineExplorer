@@ -78,6 +78,11 @@ bool wex_secureboot_enabled(void)
     return wex_secureboot_enabled_from_path(WEX_SECUREBOOT_EFIVAR);
 }
 
+bool wex_secureboot_unknown(void)
+{
+    return access(WEX_SECUREBOOT_EFIVAR, R_OK) != 0;
+}
+
 bool wex_mok_password_generate_from_fd(int fd, char *out, size_t out_size)
 {
     if (fd < 0 || !out || out_size < WEX_MOK_PASSWORD_LEN + 1) {
