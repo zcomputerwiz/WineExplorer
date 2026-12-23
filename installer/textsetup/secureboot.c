@@ -319,3 +319,23 @@ bool wex_last_meaningful_line(const char *path, char *out, size_t out_size, size
     }
     return true;
 }
+
+WexStartMode wex_start_mode_from_log(const char *path)
+{
+    WexStartMode mode = WEX_START_NORMAL;
+    bool uefi_only = false;
+    char line[1024];
+    FILE *f = path ? fopen(path, "r") : NULL;
+
+    if (!f) return WEX_START_NORMAL;
+    while (fgets(line, sizeof(line), f)) {
+        if (!strncmp(line, "--- vintner install ", 20)) {
+            mode = WEX_START_NORMAL;
+            uefi_only = strstr(line, "--firmware uefi") != NULL;
+        } else if (strstr(line, "the stock loaders were left in place: the firmware does not start vintner on UEFI")) {
+            mode = uefi_only ? WEX_START_NOT_YET : WEX_START_BIOS_ONLY;
+        }
+    }
+    fclose(f);
+    return mode;
+}

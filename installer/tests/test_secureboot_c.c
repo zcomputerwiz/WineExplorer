@@ -206,6 +206,29 @@ static void test_last_meaningful_line(const char *dir)
     assert(strcmp(out, "error: ...") == 0);
 }
 
+static void test_start_mode(const char *dir)
+{
+#define LEFT "the stock loaders were left in place: the firmware does not start vintner on UEFI: EFI/BOOT/BOOTX64.EFI was left alone\n"
+#define BOTH "--- vintner install --disk /dev/sda --firmware both --recovery-title x\n"
+#define UEFI "--- vintner install --disk /dev/sda --firmware uefi --recovery-title x\n"
+    static const struct { const char *log; WexStartMode mode; } cases[] = {
+        { BOTH "installed: 9 changes\n=== done\n", WEX_START_NORMAL },
+        { BOTH LEFT "installed: 9 changes\n=== done\n", WEX_START_BIOS_ONLY },
+        { UEFI LEFT "installed: 9 changes\n=== done\n", WEX_START_NOT_YET },
+        { BOTH LEFT "=== FAILED (exit 1)\n" UEFI "installed: 9 changes\n=== done\n", WEX_START_NORMAL },   /* a second run */
+        { BOTH "the stock loaders were left in place: the BIOS boot code was not written\n", WEX_START_NORMAL },
+        { "", WEX_START_NORMAL },
+    };
+    char path[512];
+    snprintf(path, sizeof(path), "%s/start.log", dir);
+    assert(wex_start_mode_from_log(path) == WEX_START_NORMAL);
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        write_bytes(path, (const unsigned char *)cases[i].log, strlen(cases[i].log));
+        assert(wex_start_mode_from_log(path) == cases[i].mode);
+    }
+    unlink(path);
+}
+
 int main(void)
 {
     char tmpl[] = "/tmp/wex-sb-test-XXXXXX";
@@ -216,6 +239,7 @@ int main(void)
     test_password_generation(dir);
     test_password_validation_and_temp(dir);
     test_last_meaningful_line(dir);
+    test_start_mode(dir);
 
     /* Remove temp fixtures. */
     const char *files[] = {

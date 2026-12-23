@@ -58,4 +58,14 @@ bool wex_mok_password_create_temp(const char *dir, char *out_path, size_t out_pa
 /* Extract the last meaningful sanitized line from a log file, truncated to max_cols. */
 bool wex_last_meaningful_line(const char *path, char *out, size_t out_size, size_t max_cols);
 
+/* How the installed system starts, from the log of install-vintner.sh. vintner install ends with 0 also when the firmware
+ * does not start it in UEFI mode: another system's start file was left alone and no boot entry could be written. Only the
+ * log's last installation counts. */
+typedef enum {
+    WEX_START_NORMAL,
+    WEX_START_BIOS_ONLY,   /* the BIOS boot code was written, UEFI does not start it */
+    WEX_START_NOT_YET      /* installed for UEFI only, and nothing starts it */
+} WexStartMode;
+WexStartMode wex_start_mode_from_log(const char *path);
+
 #endif /* WEX_SECUREBOOT_H */

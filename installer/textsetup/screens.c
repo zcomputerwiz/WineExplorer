@@ -52,6 +52,7 @@
 
 static bool install_vintner(SetupState *state);
 static SetupStage screen_start_files_failed(SetupState *state);
+static void screen_start_mode(const SetupState *state, WexStartMode mode);
 
 #define ROOT_MIN_MB 8      /* smallest new partition, as on the Create partition screen */
 
@@ -2258,6 +2259,9 @@ SetupStage screen_init(SetupState *state)
 
     system("umount /target/run /target/sys /target/proc /target/dev/pts /target/dev 2>/dev/null || true");
 
+    WexStartMode start_mode = wex_start_mode_from_log("/target/var/log/vintner-install.log");
+    if (start_mode != WEX_START_NORMAL && !state->unattended) screen_start_mode(state, start_mode);
+
     sleep(1);
     return STAGE_REBOOT;
 }
@@ -2385,6 +2389,40 @@ static SetupStage screen_start_files_failed(SetupState *state)
     while (1) {
         int ch = ui_getch();
         if (ch == KEY_F(3) || ch == 'q' || ch == 'Q') return STAGE_QUIT;
+    }
+}
+
+/* The installation is complete, but the firmware does not start it in UEFI mode. An unattended Setup does not ask; the log
+ * has the reason there. */
+static void screen_start_mode(const SetupState *state, WexStartMode mode)
+{
+    ui_clear_screen();
+    ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
+    int base_y = (LINES > 25) ? (LINES - 25) / 3 + 3 : 5;
+    int margin_x = (COLS > 80) ? (COLS - 80) / 4 + 6 : 6;
+
+    attron(COLOR_PAIR(PAIR_NORMAL));
+    if (mode == WEX_START_BIOS_ONLY) {
+        mvprintw(base_y, margin_x, "WineExplorer is installed, but this computer starts it in BIOS mode only.");
+        mvprintw(base_y + 2, margin_x, "The disk also has the start file of another system for UEFI mode, and Setup");
+        mvprintw(base_y + 3, margin_x, "left it alone. If WineExplorer does not start, choose BIOS mode (often called");
+        mvprintw(base_y + 4, margin_x, "\"Legacy\" or \"CSM\") in the computer's firmware settings.");
+    } else {
+        mvprintw(base_y, margin_x, "WineExplorer is installed, but this computer does not start it yet.");
+        mvprintw(base_y + 2, margin_x, "The disk also has the start file of another system, and Setup left it alone.");
+        mvprintw(base_y + 3, margin_x, "The firmware did not accept an entry of its own for WineExplorer. Add one in");
+        mvprintw(base_y + 4, margin_x, "the computer's firmware settings, for this file on the EFI partition:");
+        attron(COLOR_PAIR(PAIR_HIGHLIGHT));
+        mvprintw(base_y + 6, margin_x + 4, "%s", state->secure_boot ? "\\EFI\\vintner\\shimx64.efi" : "\\EFI\\vintner\\systemd-bootx64.efi");
+        attron(COLOR_PAIR(PAIR_NORMAL));
+    }
+    mvprintw(base_y + 9, margin_x, "To continue, press ENTER.");
+    attroff(COLOR_PAIR(PAIR_NORMAL));
+    ui_draw_status("ENTER=Continue");
+
+    while (1) {
+        int ch = ui_getch();
+        if (ch == 10 || ch == 13 || ch == KEY_ENTER) return;
     }
 }
 
