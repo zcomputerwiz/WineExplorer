@@ -424,6 +424,9 @@ if want bint; then
     x11case gone x11-shell-gone.sh "PASS x11 shell-gone"
     x11case gonesame x11-shell-gone.sh "PASS x11 shell-gone" WAYS=0 SAME_ID=1 COMPOSITION=1
     x11case icons x11-alttab-icons.sh "PASS x11 alttab-icons"
+    # with elevation enforced, as installed: without it no test saw that every maximized window ended under the taskbar (BINT-74)
+    x11case workarea x11-work-area.sh "PASS x11 work area"
+    x11case workareaelev x11-work-area.sh "PASS x11 work area" ELEVATION=1
     # a slow setup step's evidence is kept from a run that passed as well
     for f in "$H"/x11*/slow-*.txt; do
         [ -e "$f" ] && mkdir -p "$K" && cp "$f" "$K/$(basename "${f%/*}")-${f##*/}"
