@@ -156,23 +156,12 @@ static BOOL load_settings(void)
     return enabled;
 }
 
-static HICON window_icon( HWND hwnd )
-{
-    HICON icon = NULL;
-
-    SendMessageTimeoutW( hwnd, WM_GETICON, ICON_BIG, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, (DWORD_PTR *)&icon );
-    if (!icon) icon = (HICON)GetClassLongPtrW( hwnd, GCLP_HICON );
-    if (!icon) SendMessageTimeoutW( hwnd, WM_GETICON, ICON_SMALL2, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, (DWORD_PTR *)&icon );
-    if (icon) return CopyIcon( icon );
-    return shellres_icon( 3, CX_ICON );   /* the generic program icon */
-}
-
 static BOOL CALLBACK add_window( HWND hwnd, LPARAM lparam )
 {
     if (count == MAX_WINDOWS) return FALSE;
     if (!taskband_is_task_window( hwnd )) return TRUE;
     windows[count] = hwnd;
-    icons[count] = window_icon( hwnd );
+    icons[count] = taskband_copy_window_icon( hwnd, TRUE );
     count++;
     return TRUE;
 }
