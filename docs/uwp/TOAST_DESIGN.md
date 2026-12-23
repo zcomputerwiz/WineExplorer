@@ -84,7 +84,8 @@ A click counts only as real input on the notification's window (as for the conse
 * `org.freedesktop.Notifications`: the capabilities say `body`, `actions` and `icon-static`, not `body-markup`; tags are shown as text.
 * Pictures: for a package only files inside it or its own data (`ms-appx:`, `ms-appdata:`), read **by the program** and sent as
   pixels, at most 256x256. Never a web address. For Linux programs the pixels of `image-data` with the same limit, or a named icon.
-* Limits: 20 waiting notifications for the session, 5 for one source; more replace that source's oldest. A `Tag`/`Group` or
+* Limits, counted apart for Windows and for Linux programs: 20 waiting notifications each, 5 for one source; more replace that
+  source's oldest. Apart, because a Linux program's name is only its claim: under many names it could push out an alarm. A `Tag`/`Group` or
   `replaces_id` replaces the earlier one.
 
 ## 5. Settings
@@ -98,13 +99,27 @@ than its time limit is dropped.
 
 ## 6. The look
 
-One queue, two ways to draw it, chosen by the theme:
+One queue, two ways to draw it (settled with Integration, 2026-12-23):
 
 * **Classic and Luna:** the balloon tip at the notification area, as XP has it, with the program's icon there while it is shown.
-* **Fluent:** a card at the bottom right above the taskbar: icon and name, title, text, picture, a close button.
+* **Fluent:** a card at the bottom right: icon and name, title, text, picture, a close button.
 
-Integration has the Fluent look: is a card right, or the balloon in Fluent colours? Under Wayland the balloon works as far as the
-tray does; the card would be a layer surface like the shell's menus. X11 comes first.
+The theme chooses, as it does for window frames: the card for a theme that asks for the modern look (`HKCU\Software\WineExplorer\Shell`,
+`DwmFrameStyle` = 0; it comes with `claude/dwm-frame`), the balloon otherwise.
+
+The card is an ordinary window that the shell draws; there is no shared card code to reuse. It paints only its contents, the
+compositor adds the effects around it:
+
+* `WS_POPUP`, `WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`, as the taskbar's preview (`taskband_preview.c`); it never takes the
+  focus;
+* round corners by `DWMWA_WINDOW_CORNER_PREFERENCE` = 2, the shadow by `CS_DROPSHADOW` (Fluent's own shadow will come from the
+  compositor's side);
+* with the DWM settings off, which is how we ship: a plain rectangle with a border of one pixel, no transparency;
+* colours, fonts and sizes in one table, scaled by DPI: system colours and the message font until Fluent's controls set the values;
+* placed by the primary monitor's work area, and moved when the taskbar or the monitors change.
+
+Wayland: no layer surface, our driver has none. The shell's windows are toplevels that the compositor places by role, and a topmost
+popup gets the topmost layer by itself; if that is not enough, the taskbar's role (`WEX_WAYLAND_ROLE_PROP`). X11 comes first.
 
 ## 7. Alarms
 
@@ -129,5 +144,5 @@ notifications or changes settings, never the host).
 1. **Reviewer:** is the session user's pipe with the caller's binding enough for section 2, or should the activation in section 3 ask
    the server again whether the AUMID still belongs to an installed package? (I would do both.)
 2. **Reviewer:** desktop programs and COM activators: leave them out for good, or allow machine-wide registered ones?
-3. **Integration:** the look in section 6, and whether the card should be drawn by the shell or by the compositor's shell parts.
-4. **Both:** should Linux programs share the queue limits with Windows programs, or have their own?
+
+Answered by Integration: the look and who draws it (section 6), and limits of their own for both kinds of programs (section 4).
