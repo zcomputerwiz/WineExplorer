@@ -171,16 +171,18 @@ u_g1=$(geom "${WINS[0]}"); u_g2=$(geom "${WINS[1]}")
 for w in "${WINS[@]}"; do xdotool windowkill "$w" 2>/dev/null; done; sleep 1
 
 # 8. Classic Start menu grayed entries
-before_wins=$(xwininfo -root -tree 2>/dev/null | grep -c '".*"' || true)
+# the windows on the screen by name; the shell makes more of its own that are never shown
+shown() { local w; for w in $(xdotool search --onlyvisible --name '..*' 2>/dev/null); do xdotool getwindowname "$w" 2>/dev/null; done | sort; }
+before_wins=$(shown)
 xdotool mousemove 25 785; sleep 0.3; xdotool click 1; sleep 0.7
 import -window root "$OUT/classic-start.png"
 # Catalog, Program Access, Help; not u, which is Turn Off Computer's as well as Windows Update's
 xdotool key c; sleep 0.5; xdotool key o; sleep 0.5; xdotool key h; sleep 0.5
 xdotool key Escape; sleep 0.5
-after_wins=$(xwininfo -root -tree 2>/dev/null | grep -c '".*"' || true)
-[ "$after_wins" -le "$before_wins" ] \
+after_wins=$(shown)
+[ "$after_wins" = "$before_wins" ] \
     && ok "classic start grayed entries launched nothing (inspect $OUT/classic-start.png)" \
-    || bad "classic start grayed entries opened a window ($before_wins -> $after_wins)"
+    || bad "classic start grayed entries opened a window: $(diff <(echo "$before_wins") <(echo "$after_wins") | grep '^[<>]' | tr '\n' ' ')"
 
 [ $RC = 0 ] && { echo "PASS x11 shell menus"; exit 0; }
 echo "FAIL x11 shell menus"; exit 1
