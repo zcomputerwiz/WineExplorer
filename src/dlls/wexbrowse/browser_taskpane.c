@@ -260,7 +260,7 @@ static void rebuild(explorer_info *info)
 {
     HWND list = current_list(info);
     int selected = list ? (int)SendMessageW(list, LVM_GETSELECTEDCOUNT, 0, 0) : 0;
-    WCHAR name[MAX_PATH], type[80], date[80], size[80], status[80], device[160], folder_name[MAX_PATH] = {0}, signature[512];
+    WCHAR name[MAX_PATH], type[80], date[80], size[80], status[80], device[160], folder_name[MAX_PATH] = {0}, signature[768];
     BOOL computer = is_my_computer(info), network = is_network_connections(info->pidl), has_path;
     WCHAR path[MAX_PATH], media_path[MAX_PATH];
     enum media media;
@@ -285,7 +285,8 @@ static void rebuild(explorer_info *info)
         selected_column(list, L"Date Modified", date, ARRAY_SIZE(date));
         selected_column(list, L"Size", size, ARRAY_SIZE(size));
     }
-    swprintf(signature, ARRAY_SIZE(signature), L"%p|%d|%d|%.200s|%s|%s|%s|%s", info->pidl, selected, computer, name, type, date, size, status);
+    swprintf(signature, ARRAY_SIZE(signature), L"%p|%d|%d|%d|%.160s|%.80s|%.60s|%.60s|%.80s|%.80s",
+             info->pidl, selected, computer, network, name, type, date, size, status, device);
     if (!wcscmp(signature, g_pane.signature)) return;
     lstrcpynW(g_pane.signature, signature, ARRAY_SIZE(g_pane.signature));
     if (g_pane.scroll_pidl != info->pidl) g_pane.scroll = 0;   /* another folder starts at the top */

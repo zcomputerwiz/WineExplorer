@@ -132,7 +132,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, char *command, int sh
             CHECK(SUCCEEDED(IOleCommandTarget_Exec(target, &group, OLECMDID_NEW, 0, NULL, NULL)) &&
                   FindWindowW(L"Connections Tray", NULL), "connection tray starts");
             SetTimer(NULL, 0, 300, cancel_menu);
-            SendMessageW(FindWindowW(L"Connections Tray", NULL), WM_APP + 200, 1001, WM_RBUTTONUP);
+            SendMessageW(FindWindowW(L"Connections Tray", NULL), WM_APP + 200, 1, WM_RBUTTONUP);
             CHECK(!FindWindowW(L"#32768", NULL), "connection menu cancels");
             IOleCommandTarget_Exec(target, &group, OLECMDID_SAVE, 0, NULL, NULL);
             CHECK(!FindWindowW(L"Connections Tray", NULL), "connection tray stops");

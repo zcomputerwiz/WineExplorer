@@ -236,6 +236,7 @@ int netcon_list(NETCON *list, int max)
         free(raw);
         return kernel_connection(list);
     }
+    if (count > NETCON_MAX) count = NETCON_MAX;
     qsort(raw, count, sizeof(*raw), compare_connections);
     for (i = 0; i < count && n < max; i++)
     {
@@ -496,8 +497,14 @@ BOOL netcon_rename(HWND owner, const NETCON *con, const WCHAR *name)
         /* an adapter has no name in NetworkManager: this one is the user's own */
         swprintf(path, ARRAY_SIZE(path), L"%s\\%s", options_key, con->key);
         err = RegSetKeyValueW(HKEY_CURRENT_USER, path, L"Name", REG_SZ, name, (wcslen(name) + 1) * sizeof(WCHAR));
-        if (!err) netcon_changed();
-        return !err;
+        if (!err)
+        {
+            netcon_changed();
+            return TRUE;
+        }
+        swprintf(text, ARRAY_SIZE(text), L"%s could not be renamed.\n\nThe new name could not be saved.", con->name);
+        MessageBoxW(owner, text, L"Network Connections", MB_OK | MB_ICONERROR);
+        return FALSE;
     }
     netcon_key(con, key);
     if (!WideCharToMultiByte(CP_UTF8, 0, name, -1, utf8, sizeof(utf8), NULL, NULL)) err = ERROR_FILENAME_EXCED_RANGE;

@@ -87,12 +87,24 @@ static BOOL network_background_menu(explorer_info *info, LPARAM pos)
     UINT command;
     POINT pt = { (short)LOWORD(pos), (short)HIWORD(pos) };
 
-    if (!list || SendMessageW(list, LVM_GETSELECTEDCOUNT, 0, 0)) return FALSE;
+    if (!list) return FALSE;
+    if (pos == -1)
+    {
+        if (SendMessageW(list, LVM_GETSELECTEDCOUNT, 0, 0)) return FALSE;
+        GetCursorPos(&pt);
+    }
+    else
+    {
+        LVHITTESTINFO ht = {0};
+
+        ht.pt = pt;
+        ScreenToClient(list, &ht.pt);
+        if (SendMessageW(list, LVM_HITTEST, 0, (LPARAM)&ht) >= 0) return FALSE;
+    }
     menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, IDM_VIEW_REFRESH, L"R&efresh");
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"&New Connection...");   /* no wizard: see StartNCW in netshell.dll */
-    if (pos == -1) GetCursorPos(&pt);
     command = TrackPopupMenu(menu, TPM_RETURNCMD, pt.x, pt.y, 0, info->main_window, NULL);
     DestroyMenu(menu);
     if (command) browser_command(info, command);
@@ -104,7 +116,8 @@ struct connection_order { IShellFolder *folder; int column; BOOL down; };
 static int CALLBACK compare_connections(LPARAM a, LPARAM b, LPARAM data)
 {
     const struct connection_order *sort = (const struct connection_order *)data;
-    int order = (short)HRESULT_CODE(IShellFolder_CompareIDs(sort->folder, sort->column, (LPCITEMIDLIST)a, (LPCITEMIDLIST)b));
+    HRESULT hr = IShellFolder_CompareIDs(sort->folder, sort->column, (LPCITEMIDLIST)a, (LPCITEMIDLIST)b);
+    int order = SUCCEEDED(hr) ? (short)HRESULT_CODE(hr) : 0;
 
     return sort->down ? -order : order;
 }

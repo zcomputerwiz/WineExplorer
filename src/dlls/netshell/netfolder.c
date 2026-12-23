@@ -10,7 +10,8 @@
 #define COBJMACROS
 #include <stdio.h>
 #include <stdlib.h>
-#include <initguid.h>
+#include <string.h>
+#include <wchar.h>
 #include <windows.h>
 #include <ole2.h>
 #include <shellapi.h>
@@ -27,10 +28,25 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(netshell);
 
-DEFINE_GUID(CLSID_NetworkConnections, 0x7007acc7, 0x3202, 0x11d1, 0xaa, 0xd2, 0x00, 0x80, 0x5f, 0xc1, 0x27, 0x0e);
+static const CLSID CLSID_NetworkConnections =
+    {0x7007acc7, 0x3202, 0x11d1, {0xaa, 0xd2, 0x00, 0x80, 0x5f, 0xc1, 0x27, 0x0e}};
 
-/* exported by shell32, declared nowhere */
-HRESULT WINAPI CIDLData_CreateFromIDArray(LPCITEMIDLIST folder, UINT count, LPCITEMIDLIST *items, IDataObject **out);
+/* exported by shell32 as ordinal 83 (NONAME in shell32.spec), not declared in headers */
+typedef HRESULT (WINAPI *create_data_object_fn)(LPCITEMIDLIST folder, DWORD count, LPCITEMIDLIST *items, IDataObject **out);
+
+static HRESULT create_data_object(LPCITEMIDLIST folder, UINT count, LPCITEMIDLIST *items, IDataObject **out)
+{
+    static create_data_object_fn create_fn;
+    HMODULE shell32;
+
+    if (!create_fn)
+    {
+        if (!(shell32 = GetModuleHandleW(L"shell32.dll"))) shell32 = LoadLibraryW(L"shell32.dll");
+        if (shell32) create_fn = (create_data_object_fn)GetProcAddress(shell32, MAKEINTRESOURCEA(83));
+    }
+    if (!create_fn) return E_NOTIMPL;
+    return create_fn(folder, count, items, out);
+}
 
 BOOL WINAPI NcIsValidConnectionName(LPCWSTR pszName);
 
@@ -123,7 +139,7 @@ static void run_command(HWND hwnd, const NETCON *con, enum command command)
     if (!command_enabled(con, command)) return;
     switch (command)
     {
-    case CMD_SWITCH:     netcon_enable(window, con, !netcon_is_on(con)); break;
+    case CMD_SWITCH:     netcon_open(window, netcon_is_on(con) ? L"disable" : L"enable", con->key); break;
     case CMD_WIRELESS:   wlan_dialog_show(window); break;
     case CMD_STATUS:     netcon_open(window, L"status", con->key); break;
     case CMD_REPAIR:     netcon_open(window, L"repair", con->key); break;
@@ -220,8 +236,20 @@ static DWORD WINAPI monitor_thread(void *arg)
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)monitor);
         WexHostSubscribe(hwnd, WM_NETCON_CHANGED, WEX_HOST_CHANGE_NETWORK);
         monitor_update(monitor);
-        while (MsgWaitForMultipleObjects(1, &monitor->stop, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
-            while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+        for (;;)
+        {
+            DWORD wait;
+
+            if (WaitForSingleObject(monitor->stop, 0) == WAIT_OBJECT_0) break;
+            while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+            {
+                if (msg.message == WM_QUIT) goto stop_loop;
+                DispatchMessageW(&msg);
+            }
+            wait = MsgWaitForMultipleObjects(1, &monitor->stop, FALSE, INFINITE, QS_ALLINPUT);
+            if (wait == WAIT_OBJECT_0 || wait == WAIT_FAILED) break;
+        }
+stop_loop:
         WexHostUnsubscribe(hwnd);
         DestroyWindow(hwnd);
     }
@@ -311,7 +339,15 @@ static HRESULT WINAPI enum_Next(IEnumIDList *iface, ULONG count, LPITEMIDLIST *i
     ULONG n = 0;
 
     while (n < count && items_enum->pos < items_enum->count)
-        if (!(items[n++] = make_item(&items_enum->list[items_enum->pos++]))) return E_OUTOFMEMORY;
+    {
+        if (!(items[n] = make_item(&items_enum->list[items_enum->pos++])))
+        {
+            while (n) ILFree(items[--n]);
+            if (fetched) *fetched = 0;
+            return E_OUTOFMEMORY;
+        }
+        n++;
+    }
     if (fetched) *fetched = n;
     return n == count ? S_OK : S_FALSE;
 }
@@ -753,7 +789,7 @@ static HRESULT WINAPI folder_GetUIObjectOf(IShellFolder2 *iface, HWND hwnd, UINT
     if (IsEqualGUID(iid, &IID_IContextMenu)) return menu_create(&con, count, iid, out);
     if (IsEqualGUID(iid, &IID_IExtractIconW) && count == 1) return icon_create(&con, iid, out);
     if (IsEqualGUID(iid, &IID_IDataObject) && folder->pidl)
-        return CIDLData_CreateFromIDArray(folder->pidl, count, items, (IDataObject **)out);
+        return create_data_object(folder->pidl, count, items, (IDataObject **)out);
     return E_NOINTERFACE;
 }
 

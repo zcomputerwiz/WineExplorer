@@ -194,9 +194,11 @@ static void init_dialog(HWND hwnd, struct props *p)
     p->ready = TRUE;
     {
         LVITEMW item = { .state = LVIS_SELECTED | LVIS_FOCUSED, .stateMask = LVIS_SELECTED | LVIS_FOCUSED };
+        int row = 0;
 
-        SendMessageW(list, LVM_SETITEMSTATE, ITEM_IP4, (LPARAM)&item);
-        SendMessageW(list, LVM_ENSUREVISIBLE, ITEM_IP4, FALSE);
+        for (i = 0; i < p->count; i++) if (p->items[i] == ITEM_IP4) { row = i; break; }
+        SendMessageW(list, LVM_SETITEMSTATE, row, (LPARAM)&item);
+        SendMessageW(list, LVM_ENSUREVISIBLE, row, FALSE);
     }
 
     CheckDlgButton(hwnd, IDC_NETPROP_SHOWICON, netcon_get_option(p->con.key, NETCON_SHOW_ICON) ? BST_CHECKED : BST_UNCHECKED);

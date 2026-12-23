@@ -447,10 +447,10 @@ static void fill_file_menu(explorer_info *info, HMENU menu)
         AppendMenuW(menu, MF_STRING, IDM_FILE_PROPERTIES, L"P&roperties");
     }
     new_menu = take_new_menu(bg);
-    if (new_menu && is_network_connections(info->pidl))
+    if (is_network_connections(info->pidl))
     {
         /* its New makes files; XP has New Connection there, a wizard we do not have (gray) */
-        DestroyMenu(new_menu);
+        if (new_menu) DestroyMenu(new_menu);
         InsertMenuW(menu, 0, MF_BYPOSITION | MF_SEPARATOR, 0, NULL);
         InsertMenuW(menu, 0, MF_BYPOSITION | MF_STRING | MF_GRAYED, 0, L"&New Connection...");
     }

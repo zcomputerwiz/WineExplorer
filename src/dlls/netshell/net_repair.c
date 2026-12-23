@@ -55,7 +55,12 @@ static DWORD WINAPI repair_thread(void *arg)
     /* without systemd-resolved nothing keeps names, so there is nothing to clear */
     if (err && err != ERROR_NOT_SUPPORTED)
     {
-        if (!repair->failed) lstrcpynW(repair->why, L"The DNS cache could not be cleared.", ARRAY_SIZE(repair->why));
+        if (!repair->failed)
+            lstrcpynW(repair->why,
+                      err == ERROR_ACCESS_DENIED || err == ERROR_CANCELLED ?
+                      L"Clearing the DNS cache needs administrator permission, and it was not given." :
+                      L"The DNS cache could not be cleared.",
+                      ARRAY_SIZE(repair->why));
         repair->failed = TRUE;
     }
     PostMessageW(repair->dialog, WM_REPAIR_STEP, 1, !err ? STEP_DONE : err == ERROR_NOT_SUPPORTED ? STEP_SKIPPED : STEP_FAILED);

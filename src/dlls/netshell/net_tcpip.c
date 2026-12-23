@@ -43,9 +43,11 @@ static void address_text(DWORD address, WCHAR *text)
 static BOOL parse_address(const WCHAR *text, DWORD *address)
 {
     unsigned int a, b, c, d;
+    int used = 0;
 
     *address = 0;
-    if (swscanf(text, L"%u.%u.%u.%u", &a, &b, &c, &d) != 4 || a > 255 || b > 255 || c > 255 || d > 255) return FALSE;
+    if (swscanf(text, L"%u.%u.%u.%u%n", &a, &b, &c, &d, &used) != 4 || text[used] ||
+        a > 255 || b > 255 || c > 255 || d > 255) return FALSE;
     *address = a << 24 | b << 16 | c << 8 | d;
     return TRUE;
 }
@@ -155,8 +157,12 @@ static BOOL accept_gateways(HWND hwnd, const WEX_NET_IP *ip)
 /* Puts words in the place of the first ones of a list; the others stay behind them. */
 static void replace_words(char *list, size_t size, int count, const WCHAR *first, const WCHAR *second)
 {
-    char *old = _strdup(list);
-    const char *rest = old;
+    size_t old_len = strlen(list);
+    char *old = malloc(old_len + 1);
+    const char *rest;
+
+    if (old) memcpy(old, list, old_len + 1);
+    rest = old;
 
     list[0] = 0;
     if (first[0]) list_add(list, size, first);
@@ -203,7 +209,8 @@ static BOOL read_ask(HWND hwnd, struct ask *ask)
         return say(hwnd, L"Type an address of four numbers, as in 192.168.1.1.");
     if (ask->dialog != IDD_ASK_ADDRESS)
     {
-        if (!check_host(hwnd, ask->address)) return FALSE;
+        /* 127.x is a resolver on this computer, which Linux often has */
+        if ((ask->dialog != IDD_ASK_SERVER || ask->address >> 24 != 127) && !check_host(hwnd, ask->address)) return FALSE;
         if (ask->dialog != IDD_ASK_GATEWAY) return TRUE;
         ask->metric = 0;
         if (IsDlgButtonChecked(hwnd, IDC_ASK_AUTOMETRIC)) return TRUE;
@@ -350,6 +357,7 @@ static void change_address(HWND hwnd, BOOL add)
 
     if (!add)
     {
+        if (row < 0) return;
         get_cell(list, row, 0, address, ARRAY_SIZE(address));
         get_cell(list, row, 1, mask, ARRAY_SIZE(mask));
         parse_address(address, &ask.address);
@@ -371,6 +379,7 @@ static void change_gateway(HWND hwnd, BOOL add)
 
     if (!add)
     {
+        if (row < 0) return;
         get_cell(list, row, 0, address, ARRAY_SIZE(address));
         get_cell(list, row, 1, metric, ARRAY_SIZE(metric));
         parse_address(address, &ask.address);
@@ -476,11 +485,17 @@ static INT_PTR CALLBACK advanced_ip_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
         case IDC_ADV_GATEWAY_ADD:  change_gateway(hwnd, TRUE); break;
         case IDC_ADV_GATEWAY_EDIT: change_gateway(hwnd, FALSE); break;
         case IDC_ADV_ADDRESS_REMOVE:
-            SendDlgItemMessageW(hwnd, IDC_ADV_ADDRESSES, LVM_DELETEITEM, selected_row(GetDlgItem(hwnd, IDC_ADV_ADDRESSES)), 0);
+        {
+            int row = selected_row(GetDlgItem(hwnd, IDC_ADV_ADDRESSES));
+            if (row >= 0) SendDlgItemMessageW(hwnd, IDC_ADV_ADDRESSES, LVM_DELETEITEM, row, 0);
             break;
+        }
         case IDC_ADV_GATEWAY_REMOVE:
-            SendDlgItemMessageW(hwnd, IDC_ADV_GATEWAYS, LVM_DELETEITEM, selected_row(GetDlgItem(hwnd, IDC_ADV_GATEWAYS)), 0);
+        {
+            int row = selected_row(GetDlgItem(hwnd, IDC_ADV_GATEWAYS));
+            if (row >= 0) SendDlgItemMessageW(hwnd, IDC_ADV_GATEWAYS, LVM_DELETEITEM, row, 0);
             break;
+        }
         default: return FALSE;
         }
         update_ip_buttons(hwnd, ip);
@@ -545,11 +560,13 @@ static BOOL words_command(HWND hwnd, const struct words *words, int id)
     }
     else if (id == words->buttons[2])
     {
+        if (selected < 0) return TRUE;
         SendMessageW(list, LB_DELETESTRING, selected, 0);
         SendMessageW(list, LB_SETCURSEL, min(selected, (int)SendMessageW(list, LB_GETCOUNT, 0, 0) - 1), 0);
     }
     else if (id == words->buttons[3] || id == words->buttons[4])
     {
+        if (selected < 0) return TRUE;
         SendMessageW(list, LB_DELETESTRING, selected, 0);
         put_word(list, id == words->buttons[3] ? selected - 1 : selected + 1, text);
     }
@@ -714,12 +731,15 @@ static BOOL read_general(HWND hwnd, WEX_NET_IP *ip, BOOL check)
             return say(hwnd, state == FIELD_BLANK ? L"The connection needs an IP address. Type one, or have an address assigned automatically." :
                        L"The IP address is not complete. It consists of four numbers, as in 192.168.1.5.");
         }
-        if (check && get_field(hwnd, IDC_TCP_MASK, &mask) != FIELD_FULL)
+        if (get_field(hwnd, IDC_TCP_MASK, &mask) != FIELD_FULL)
         {
-            SetFocus(GetDlgItem(hwnd, IDC_TCP_MASK));
-            return say(hwnd, L"The connection needs a subnet mask. It consists of four numbers, as in 255.255.255.0.");
+            if (check)
+            {
+                SetFocus(GetDlgItem(hwnd, IDC_TCP_MASK));
+                return say(hwnd, L"The connection needs a subnet mask. It consists of four numbers, as in 255.255.255.0.");
+            }
+            mask = default_mask(address);
         }
-        get_field(hwnd, IDC_TCP_MASK, &mask);
         if (check && !check_address(hwnd, address, mask))
         {
             SetFocus(GetDlgItem(hwnd, IDC_TCP_ADDRESS));
@@ -738,7 +758,11 @@ static BOOL read_general(HWND hwnd, WEX_NET_IP *ip, BOOL check)
             SetFocus(GetDlgItem(hwnd, IDC_TCP_GATEWAY));
             return say(hwnd, L"The default gateway is not complete. It consists of four numbers, as in 192.168.1.1, or is left empty.");
         }
-        if (check && state == FIELD_FULL && !check_host(hwnd, gateway)) return FALSE;
+        if (check && state == FIELD_FULL && !check_host(hwnd, gateway))
+        {
+            SetFocus(GetDlgItem(hwnd, IDC_TCP_GATEWAY));
+            return FALSE;
+        }
         word[0] = 0;
         if (state == FIELD_FULL)
         {
@@ -768,7 +792,11 @@ static BOOL read_general(HWND hwnd, WEX_NET_IP *ip, BOOL check)
                 return say(hwnd, L"The address of the DNS server is not complete. It consists of four numbers, as in 192.168.1.1.");
             }
             /* 127.0.0.1 is a resolver on this computer, which Linux often has */
-            if (check && state == FIELD_FULL && address >> 24 != 127 && !check_host(hwnd, address)) return FALSE;
+            if (check && state == FIELD_FULL && address >> 24 != 127 && !check_host(hwnd, address))
+            {
+                SetFocus(GetDlgItem(hwnd, ids[i]));
+                return FALSE;
+            }
             if (state == FIELD_FULL) address_text(address, texts[i]);
         }
         replace_words(new.dns, sizeof(new.dns), 2, first, second);
@@ -866,13 +894,14 @@ static void fill_general6(HWND hwnd, const WEX_NET_IP *ip)
 }
 
 /* An IPv6 address in the usual form; empty is allowed when it is not needed. */
-static BOOL get_address6(HWND hwnd, int id, BOOL needed, WCHAR *text)
+static BOOL get_address6(HWND hwnd, int id, BOOL needed, BOOL allow_loopback, WCHAR *text)
 {
     IN6_ADDR address;
 
     GetDlgItemTextW(hwnd, id, text, 64);
     if (!text[0] && !needed) return TRUE;
-    if (InetPtonW(AF_INET6, text, &address) == 1 && !IN6_IS_ADDR_UNSPECIFIED(&address) && !IN6_IS_ADDR_MULTICAST(&address))
+    if (InetPtonW(AF_INET6, text, &address) == 1 && !IN6_IS_ADDR_UNSPECIFIED(&address) &&
+        !IN6_IS_ADDR_MULTICAST(&address) && (allow_loopback || !IN6_IS_ADDR_LOOPBACK(&address)))
     {
         InetNtopW(AF_INET6, &address, text, 64);
         return TRUE;
@@ -895,7 +924,7 @@ static BOOL read_general6(HWND hwnd, WEX_NET_IP *ip)
     }
     else
     {
-        if (!get_address6(hwnd, IDC_TCP_ADDRESS, TRUE, first)) return FALSE;
+        if (!get_address6(hwnd, IDC_TCP_ADDRESS, TRUE, FALSE, first)) return FALSE;
         prefix = GetDlgItemInt(hwnd, IDC_TCP_MASK, NULL, FALSE);
         if (!GetWindowTextLengthW(GetDlgItem(hwnd, IDC_TCP_MASK))) prefix = 64;   /* a network's usual length */
         if (prefix < 1 || prefix > 128)
@@ -905,15 +934,15 @@ static BOOL read_general6(HWND hwnd, WEX_NET_IP *ip)
         }
         swprintf(word, ARRAY_SIZE(word), L"%s/%u", first, prefix);
         replace_words(new.addresses6, sizeof(new.addresses6), 1, word, NULL);
-        if (!get_address6(hwnd, IDC_TCP_GATEWAY, FALSE, first)) return FALSE;
+        if (!get_address6(hwnd, IDC_TCP_GATEWAY, FALSE, FALSE, first)) return FALSE;
         new.gateway6[0] = 0;
-        list_add(new.gateway6, sizeof(new.gateway6), first);
+        if (first[0]) list_add(new.gateway6, sizeof(new.gateway6), first);
         new.method6 = WEX_NET_IP_MANUAL;
     }
     if (IsDlgButtonChecked(hwnd, IDC_TCP_DNS_AUTO)) new.dns6[0] = 0;
     else
     {
-        if (!get_address6(hwnd, IDC_TCP_DNS1, FALSE, first) || !get_address6(hwnd, IDC_TCP_DNS2, FALSE, second)) return FALSE;
+        if (!get_address6(hwnd, IDC_TCP_DNS1, FALSE, TRUE, first) || !get_address6(hwnd, IDC_TCP_DNS2, FALSE, TRUE, second)) return FALSE;
         replace_words(new.dns6, sizeof(new.dns6), 2, first, second);
     }
     *ip = new;

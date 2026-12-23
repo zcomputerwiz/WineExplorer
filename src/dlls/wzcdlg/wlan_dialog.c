@@ -52,7 +52,14 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 
 static WLAN_NETWORK_ENTRY g_scan_entries[MAX_NETWORKS];
 static int g_scan_count = 0;
+static int g_selected_idx = -1;
 static HIMAGELIST g_hImageList = NULL;
+
+static void clear_key_fields(HWND hwnd)
+{
+    SetDlgItemTextW(hwnd, IDC_WZCQCFG_WEPK, L"");
+    SetDlgItemTextW(hwnd, IDC_WZCQCFG_WEPK2, L"");
+}
 
 /* NetworkManager is given a network key (WPA, WPA2, WPA3). A network that asks for a user name, or uses WEP, which the
  * wireless service of Debian no longer has, cannot be joined from here. */
@@ -88,6 +95,13 @@ static void update_security_pane(HWND hwnd, int selected_idx)
     HWND hKey2Edit = GetDlgItem(hwnd, IDC_WZCQCFG_WEPK2);
     HWND hShowPwdChk = GetDlgItem(hwnd, IDC_WZCQCFG_CHK_SHOWPWD);
     HWND hConnectBtn = GetDlgItem(hwnd, IDC_WZCQCFG_CONNECT);
+
+    if (selected_idx != g_selected_idx)
+    {
+        clear_key_fields(hwnd);
+        CheckDlgButton(hwnd, IDC_WZCQCFG_CHK_NOWK, BST_UNCHECKED);
+        g_selected_idx = selected_idx;
+    }
 
     if (selected_idx >= 0 && selected_idx < g_scan_count)
     {
@@ -174,6 +188,9 @@ static void refresh_network_list(HWND hwnd)
     int i, select_idx = 0;
 
     SendMessageW(hList, LVM_DELETEALLITEMS, 0, 0);
+    g_selected_idx = -1;
+    clear_key_fields(hwnd);
+    CheckDlgButton(hwnd, IDC_WZCQCFG_CHK_NOWK, BST_UNCHECKED);
     g_scan_count = net_backend_scan_wireless(g_scan_entries, MAX_NETWORKS);
 
     for (i = 0; i < g_scan_count; i++)
@@ -273,7 +290,11 @@ static BOOL connect_or_disconnect(HWND hwnd, const WLAN_NETWORK_ENTRY *entry)
     SetCursor(old);
     SecureZeroMemory(key, sizeof(key));
     SetDlgItemTextW(hwnd, IDC_WZCQCFG_LBL_INFO, info);
-    if (ok) return TRUE;
+    if (ok)
+    {
+        clear_key_fields(hwnd);
+        return TRUE;
+    }
     swprintf(text, ARRAY_SIZE(text), L"Windows was unable to connect to the network \"%s\".\n\n%s", entry->ssid, error);
     MessageBoxW(hwnd, text, L"Wireless Network Connection", MB_OK | MB_ICONERROR);
     if (entry->is_secure) SetFocus(GetDlgItem(hwnd, IDC_WZCQCFG_WEPK));
@@ -286,7 +307,6 @@ static INT_PTR CALLBACK WlanSelectDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LP
     {
     case WM_INITDIALOG:
     {
-        HINSTANCE hInst = wlan_instance;
         HWND hList = GetDlgItem(hwnd, IDC_WZCQCFG_NETWORKS);
         HWND hWarnIco = GetDlgItem(hwnd, IDC_WZCQCFG_ICO_WARN);
         LVCOLUMNW col = {0};
@@ -401,6 +421,8 @@ static INT_PTR CALLBACK WlanSelectDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LP
     }
 
     case WM_DESTROY:
+        clear_key_fields(hwnd);
+        g_selected_idx = -1;
         if (g_hImageList)
         {
             ImageList_Destroy(g_hImageList);

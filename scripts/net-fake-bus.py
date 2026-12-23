@@ -1,0 +1,591 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+"""A stand-in for NetworkManager (and optionally systemd-resolved) on a private D-Bus for
+scripts/network-connections-check.sh.
+
+Usage: net-fake-bus.py BUS-ADDRESS LOGFILE
+Prints READY when bus names are owned.
+Environment:
+  FAKE_NO_RESOLVED=1   do not own org.freedesktop.resolve1
+  FAKE_WIFI_KEY=...    accepted WPA2 passphrase (default: correctpass)
+  FAKE_DROP_FILE=...   if this file exists when ActivateConnection/Update2 runs, return UnknownConnection
+Control files alongside LOGFILE:
+  LOGFILE.deny         refuse Update2 with PermissionDenied
+  LOGFILE.bad          refuse Update2 with InvalidProperty error message
+  LOGFILE.no_reapply   fail Device.Reapply so client falls back to ActivateConnection
+Every mutating call is appended to LOGFILE as JSON. Wi-Fi passphrases are never logged.
+"""
+import json
+import os
+import sys
+import time
+
+import dbus
+import dbus.service
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import GLib
+
+NM_DEST = 'org.freedesktop.NetworkManager'
+NM_PATH = '/org/freedesktop/NetworkManager'
+NM_DEV = 'org.freedesktop.NetworkManager.Device'
+NM_WIRED = 'org.freedesktop.NetworkManager.Device.Wired'
+NM_WIFI = 'org.freedesktop.NetworkManager.Device.Wireless'
+NM_AP = 'org.freedesktop.NetworkManager.AccessPoint'
+NM_SETTINGS = 'org.freedesktop.NetworkManager.Settings'
+NM_SETTINGS_PATH = '/org/freedesktop/NetworkManager/Settings'
+NM_CONN = 'org.freedesktop.NetworkManager.Settings.Connection'
+NM_ACTIVE = 'org.freedesktop.NetworkManager.Connection.Active'
+NM_IP4 = 'org.freedesktop.NetworkManager.IP4Config'
+NM_IP6 = 'org.freedesktop.NetworkManager.IP6Config'
+NM_DHCP4 = 'org.freedesktop.NetworkManager.DHCP4Config'
+
+RES_DEST = 'org.freedesktop.resolve1'
+RES_PATH = '/org/freedesktop/resolve1'
+RES_IFACE = 'org.freedesktop.resolve1.Manager'
+
+address, logfile = sys.argv[1], sys.argv[2]
+accepted_key = os.environ.get('FAKE_WIFI_KEY', 'correctpass')
+no_resolved = os.environ.get('FAKE_NO_RESOLVED', '') == '1'
+
+DBusGMainLoop(set_as_default=True)
+bus = dbus.bus.BusConnection(address)
+
+now = int(time.time())
+next_active_id = [10]
+next_conn_id = [10]
+objects = {}
+
+
+def log(**kw):
+    with open(logfile, 'a') as f:
+        f.write(json.dumps(kw) + '\n')
+
+
+def flag_file(suffix):
+    return os.path.exists(logfile + suffix)
+
+
+def deep_plain(val):
+    if isinstance(val, dbus.Dictionary):
+        return {str(k): deep_plain(v) for k, v in val.items()}
+    if isinstance(val, dbus.Array):
+        return [deep_plain(v) for v in val]
+    if isinstance(val, dbus.Byte):
+        return int(val)
+    if isinstance(val, dbus.Boolean):
+        return bool(val)
+    if isinstance(val, (dbus.Int16, dbus.Int32, dbus.Int64, dbus.UInt16, dbus.UInt32, dbus.UInt64)):
+        return int(val)
+    if isinstance(val, dbus.String):
+        return str(val)
+    return val
+
+
+def to_variant_dict(d):
+    out = {}
+    for k, v in d.items():
+        if isinstance(v, str):
+            out[k] = dbus.String(v, variant_level=1)
+        elif isinstance(v, bool):
+            out[k] = dbus.Boolean(v, variant_level=1)
+        elif isinstance(v, int):
+            out[k] = dbus.UInt32(v, variant_level=1)
+        else:
+            out[k] = v
+    return dbus.Dictionary(out, signature='sv')
+
+
+class IP4Config(dbus.service.Object):
+    def __init__(self, path, addresses, gateway, dns, wins=None):
+        self.path = path
+        self.props = {
+            'AddressData': dbus.Array([
+                dbus.Dictionary({'address': dbus.String(a, variant_level=1),
+                                 'prefix': dbus.UInt32(p, variant_level=1)}, signature='sv')
+                for a, p in addresses
+            ], signature='a{sv}'),
+            'Gateway': dbus.String(gateway),
+            'NameserverData': dbus.Array([
+                dbus.Dictionary({'address': dbus.String(d, variant_level=1)}, signature='sv')
+                for d in dns
+            ], signature='a{sv}'),
+            'WinsServerData': dbus.Array([dbus.String(w) for w in (wins or [])], signature='s'),
+        }
+        dbus.service.Object.__init__(self, bus, path)
+
+    @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='ss', out_signature='v')
+    def Get(self, iface, prop):
+        if prop in self.props:
+            return self.props[prop]
+        raise dbus.exceptions.DBusException('unknown prop ' + prop, name='org.freedesktop.DBus.Error.InvalidArgs')
+
+    @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='s', out_signature='a{sv}')
+    def GetAll(self, iface):
+        return dbus.Dictionary(self.props, signature='sv')
+
+
+class IP6Config(dbus.service.Object):
+    def __init__(self, path, addresses):
+        self.props = {
+            'AddressData': dbus.Array([
+                dbus.Dictionary({'address': dbus.String(a, variant_level=1),
+                                 'prefix': dbus.UInt32(p, variant_level=1)}, signature='sv')
+                for a, p in addresses
+            ], signature='a{sv}'),
+        }
+        dbus.service.Object.__init__(self, bus, path)
+
+    @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='ss', out_signature='v')
+    def Get(self, iface, prop):
+        if prop in self.props:
+            return self.props[prop]
+        raise dbus.exceptions.DBusException('unknown prop ' + prop, name='org.freedesktop.DBus.Error.InvalidArgs')
+
+    @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='s', out_signature='a{sv}')
+    def GetAll(self, iface):
+        return dbus.Dictionary(self.props, signature='sv')
+
+
+class DHCP4Config(dbus.service.Object):
+    def __init__(self, path, server, lease_time, expiry):
+        self.props = {
+            'Options': dbus.Dictionary({
+                'dhcp_server_identifier': dbus.String(server, variant_level=1),
+                'dhcp_lease_time': dbus.String(str(lease_time), variant_level=1),
+                'expiry': dbus.String(str(expiry), variant_level=1),
+            }, signature='sv'),
+        }
+        dbus.service.Object.__init__(self, bus, path)
+
+    @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='ss', out_signature='v')
+    def Get(self, iface, prop):
+        if prop in self.props:
+            return self.props[prop]
+        raise dbus.exceptions.DBusException('unknown prop ' + prop, name='org.freedesktop.DBus.Error.InvalidArgs')
+
+    @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='s', out_signature='a{sv}')
+    def GetAll(self, iface):
+        return dbus.Dictionary(self.props, signature='sv')
+
+
+class Connection(dbus.service.Object):
+    def __init__(self, path, settings, flags=0):
+        self.path = path
+        self.settings = settings
+        self.flags = flags
+        self.deleted = False
+        dbus.service.Object.__init__(self, bus, path)
+
+    def uuid(self):
+        return str(self.settings['connection']['uuid'])
+
+    @dbus.service.method(NM_CONN, in_signature='', out_signature='a{sa{sv}}')
+    def GetSettings(self):
+        # Match real NetworkManager: never return secrets from GetSettings.
+        out = {}
+        for sec, kv in self.settings.items():
+            clean = dict(kv)
+            if sec == '802-11-wireless-security':
+                clean.pop('psk', None)
+            out[sec] = dbus.Dictionary(clean, signature='sv')
+        return dbus.Dictionary(out, signature='sa{sv}')
+
+    @dbus.service.method(NM_CONN, in_signature='a{sa{sv}}ua{sv}', out_signature='a{sv}')
+    def Update2(self, new_settings, flags, args):
+        if flag_file('.deny'):
+            raise dbus.exceptions.DBusException(
+                'Insufficient privileges.',
+                name='org.freedesktop.NetworkManager.Settings.Connection.PermissionDenied')
+        if flag_file('.bad'):
+            raise dbus.exceptions.DBusException(
+                'ipv4.addresses: invalid prefix',
+                name='org.freedesktop.NetworkManager.Settings.Connection.InvalidProperty')
+        plain = deep_plain(new_settings)
+        # Never log secret material
+        if '802-11-wireless-security' in plain:
+            plain['802-11-wireless-security'].pop('psk', None)
+        log(op='Update2', uuid=self.uuid(), flags=int(flags), settings=plain)
+        self.settings = {str(s): dict(kv) for s, kv in new_settings.items()}
+        self.Updated()
+        return dbus.Dictionary({}, signature='sv')
+
+    @dbus.service.method(NM_CONN, in_signature='', out_signature='')
+    def Delete(self):
+        log(op='Delete', uuid=self.uuid(), path=self.path)
+        self.deleted = True
+        connections.pop(self.path, None)
+        self.remove_from_connection()
+        settings_obj.ConnectionRemoved(dbus.ObjectPath(self.path))
+
+    @dbus.service.signal(NM_CONN, signature='')
+    def Updated(self):
+        pass
+
+    @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='ss', out_signature='v')
+    def Get(self, iface, prop):
+        if prop == 'Flags':
+            return dbus.UInt32(self.flags)
+        raise dbus.exceptions.DBusException('unknown prop ' + prop, name='org.freedesktop.DBus.Error.InvalidArgs')
+
+    @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='s', out_signature='a{sv}')
+    def GetAll(self, iface):
+        return dbus.Dictionary({'Flags': dbus.UInt32(self.flags)}, signature='sv')
+
+
+class ActiveConnection(dbus.service.Object):
+    def __init__(self, path, uuid, conn_path, dev_paths, ip4='/', ip6='/', dhcp4='/', state=2):
+        self.path = path
+        self.props = {
+            'Uuid': dbus.String(uuid),
+            'Connection': dbus.ObjectPath(conn_path),
+            'Devices': dbus.Array([dbus.ObjectPath(p) for p in dev_paths], signature='o'),
+            'State': dbus.UInt32(state),
+            'Ip4Config': dbus.ObjectPath(ip4),
+            'Ip6Config': dbus.ObjectPath(ip6),
+            'Dhcp4Config': dbus.ObjectPath(dhcp4),
+        }
+        dbus.service.Object.__init__(self, bus, path)
+
+    @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='ss', out_signature='v')
+    def Get(self, iface, prop):
+        if prop in self.props:
+            return self.props[prop]
+        raise dbus.exceptions.DBusException('unknown prop ' + prop, name='org.freedesktop.DBus.Error.InvalidArgs')
+
+    @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='s', out_signature='a{sv}')
+    def GetAll(self, iface):
+        return dbus.Dictionary(self.props, signature='sv')
+
+    @dbus.service.signal(NM_ACTIVE, signature='uu')
+    def StateChanged(self, state, reason):
+        pass
+
+
+class AccessPoint(dbus.service.Object):
+    def __init__(self, path, ssid, strength, flags=0, wpa=0, rsn=0):
+        self.path = path
+        self.props = {
+            'Ssid': dbus.Array([dbus.Byte(b) for b in ssid.encode('utf-8')], signature='y'),
+            'Strength': dbus.Byte(strength),
+            'Flags': dbus.UInt32(flags),
+            'WpaFlags': dbus.UInt32(wpa),
+            'RsnFlags': dbus.UInt32(rsn),
+        }
+        dbus.service.Object.__init__(self, bus, path)
+
+    @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='s', out_signature='a{sv}')
+    def GetAll(self, iface):
+        return dbus.Dictionary(self.props, signature='sv')
+
+
+class Device(dbus.service.Object):
+    def __init__(self, path, ifname, driver, dev_type, state, hwaddr,
+                 carrier=True, speed=1000, active='/', avail=None,
+                 ip4='/', ip4_conn=4, ip6_conn=4, aps=None, active_ap='/'):
+        self.path = path
+        self.ifname = ifname
+        self.dev_props = {
+            'Interface': dbus.String(ifname),
+            'Driver': dbus.String(driver),
+            'DeviceType': dbus.UInt32(dev_type),
+            'State': dbus.UInt32(state),
+            'ActiveConnection': dbus.ObjectPath(active),
+            'AvailableConnections': dbus.Array([dbus.ObjectPath(p) for p in (avail or [])], signature='o'),
+            'Ip4Config': dbus.ObjectPath(ip4),
+            'Ip4Connectivity': dbus.UInt32(ip4_conn),
+            'Ip6Connectivity': dbus.UInt32(ip6_conn),
+            'StateReason': dbus.Struct((dbus.UInt32(state), dbus.UInt32(39 if state == 30 else 0)), signature='uu'),
+        }
+        self.wired_props = {
+            'HwAddress': dbus.String(hwaddr),
+            'Carrier': dbus.Boolean(carrier),
+            'Speed': dbus.UInt32(speed),
+        }
+        self.wifi_props = {
+            'HwAddress': dbus.String(hwaddr),
+            'ActiveAccessPoint': dbus.ObjectPath(active_ap),
+            'Bitrate': dbus.UInt32(speed * 1000),
+        }
+        self.aps = aps or []
+        dbus.service.Object.__init__(self, bus, path)
+
+    @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='ss', out_signature='v')
+    def Get(self, iface, prop):
+        for d in (self.dev_props, self.wired_props, self.wifi_props):
+            if prop in d:
+                return d[prop]
+        raise dbus.exceptions.DBusException('unknown prop ' + prop, name='org.freedesktop.DBus.Error.InvalidArgs')
+
+    @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='s', out_signature='a{sv}')
+    def GetAll(self, iface):
+        if iface == NM_WIRED:
+            return dbus.Dictionary(self.wired_props, signature='sv')
+        if iface == NM_WIFI:
+            return dbus.Dictionary(self.wifi_props, signature='sv')
+        return dbus.Dictionary(self.dev_props, signature='sv')
+
+    @dbus.service.method(NM_DEV, in_signature='', out_signature='')
+    def Disconnect(self):
+        log(op='Disconnect', device=self.ifname)
+        old = int(self.dev_props['State'])
+        self.dev_props['State'] = dbus.UInt32(30)
+        self.dev_props['StateReason'] = dbus.Struct((dbus.UInt32(30), dbus.UInt32(39)), signature='uu')
+        self.dev_props['ActiveConnection'] = dbus.ObjectPath('/')
+        self.StateChanged(30, old, 39)
+
+    @dbus.service.method(NM_DEV, in_signature='a{sa{sv}}tu', out_signature='')
+    def Reapply(self, connection, version_id, flags):
+        log(op='Reapply', device=self.ifname, flags=int(flags))
+        if flag_file('.no_reapply'):
+            raise dbus.exceptions.DBusException(
+                'cannot reapply',
+                name='org.freedesktop.NetworkManager.Device.IncompatibleConnection')
+
+    @dbus.service.method(NM_WIFI, in_signature='a{sv}', out_signature='')
+    def RequestScan(self, options):
+        log(op='RequestScan', device=self.ifname)
+
+    @dbus.service.method(NM_WIFI, in_signature='', out_signature='ao')
+    def GetAllAccessPoints(self):
+        return [dbus.ObjectPath(p) for p in self.aps]
+
+    @dbus.service.signal(NM_DEV, signature='uuu')
+    def StateChanged(self, new_state, old_state, reason):
+        pass
+
+
+connections = {}
+active_connections = {}
+devices = {}
+
+
+class Settings(dbus.service.Object):
+    def __init__(self):
+        dbus.service.Object.__init__(self, bus, NM_SETTINGS_PATH)
+
+    @dbus.service.method(NM_SETTINGS, in_signature='', out_signature='ao')
+    def ListConnections(self):
+        return [dbus.ObjectPath(p) for p in connections]
+
+    @dbus.service.method(NM_SETTINGS, in_signature='s', out_signature='o')
+    def GetConnectionByUuid(self, uuid):
+        for path, c in connections.items():
+            if c.uuid() == str(uuid):
+                return dbus.ObjectPath(path)
+        raise dbus.exceptions.DBusException('no connection', name='org.freedesktop.NetworkManager.Settings.InvalidConnection')
+
+    @dbus.service.signal(NM_SETTINGS, signature='o')
+    def NewConnection(self, path):
+        pass
+
+    @dbus.service.signal(NM_SETTINGS, signature='o')
+    def ConnectionRemoved(self, path):
+        pass
+
+
+class NetworkManager(dbus.service.Object):
+    def __init__(self):
+        self.wireless_enabled = True
+        self.wireless_hw_enabled = True
+        dbus.service.Object.__init__(self, bus, NM_PATH)
+
+    @dbus.service.method(NM_DEST, in_signature='', out_signature='ao')
+    def GetDevices(self):
+        return [dbus.ObjectPath(p) for p in devices]
+
+    @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='ss', out_signature='v')
+    def Get(self, iface, prop):
+        if prop == 'ActiveConnections':
+            return dbus.Array([dbus.ObjectPath(p) for p in active_connections], signature='o')
+        if prop == 'WirelessEnabled':
+            return dbus.Boolean(self.wireless_enabled)
+        if prop == 'WirelessHardwareEnabled':
+            return dbus.Boolean(self.wireless_hw_enabled)
+        raise dbus.exceptions.DBusException('unknown prop ' + prop, name='org.freedesktop.DBus.Error.InvalidArgs')
+
+    @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='s', out_signature='a{sv}')
+    def GetAll(self, iface):
+        return dbus.Dictionary({
+            'WirelessEnabled': dbus.Boolean(self.wireless_enabled),
+            'WirelessHardwareEnabled': dbus.Boolean(self.wireless_hw_enabled),
+            'ActiveConnections': dbus.Array([dbus.ObjectPath(p) for p in active_connections], signature='o'),
+        }, signature='sv')
+
+    @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='ssv', out_signature='')
+    def Set(self, iface, prop, val):
+        if prop == 'WirelessEnabled':
+            self.wireless_enabled = bool(val)
+            log(op='SetWirelessEnabled', value=self.wireless_enabled)
+            wdev = devices.get('/org/freedesktop/NetworkManager/Devices/2')
+            if wdev:
+                old = int(wdev.dev_props['State'])
+                new_st = 30 if self.wireless_enabled else 20
+                wdev.dev_props['State'] = dbus.UInt32(new_st)
+                wdev.StateChanged(new_st, old, 0)
+            return
+        raise dbus.exceptions.DBusException('readonly ' + prop, name='org.freedesktop.DBus.Error.InvalidArgs')
+
+    @dbus.service.method(NM_DEST, in_signature='ooo', out_signature='o')
+    def ActivateConnection(self, conn_path, dev_path, specific):
+        conn = connections.get(str(conn_path))
+        if not conn:
+            raise dbus.exceptions.DBusException('no connection', name='org.freedesktop.NetworkManager.UnknownConnection')
+        log(op='ActivateConnection', uuid=conn.uuid(), device=str(dev_path))
+        aid = next_active_id[0]
+        next_active_id[0] += 1
+        apath = '/org/freedesktop/NetworkManager/ActiveConnection/%d' % aid
+        dev_list = [str(dev_path)] if str(dev_path) != '/' else []
+        ac = ActiveConnection(apath, conn.uuid(), str(conn_path), dev_list, state=1)
+        active_connections[apath] = ac
+        if str(dev_path) in devices:
+            devices[str(dev_path)].dev_props['State'] = dbus.UInt32(100)
+            devices[str(dev_path)].dev_props['ActiveConnection'] = dbus.ObjectPath(apath)
+
+        def finish():
+            ac.props['State'] = dbus.UInt32(2)
+            ac.StateChanged(2, 0)
+            return False
+
+        GLib.timeout_add(100, finish)
+        return dbus.ObjectPath(apath)
+
+    @dbus.service.method(NM_DEST, in_signature='o', out_signature='')
+    def DeactivateConnection(self, active_path):
+        ac = active_connections.pop(str(active_path), None)
+        if ac:
+            log(op='DeactivateConnection', path=str(active_path))
+            ac.StateChanged(4, 2)
+            ac.remove_from_connection()
+
+    @dbus.service.method(NM_DEST, in_signature='a{sa{sv}}oo', out_signature='oo')
+    def AddAndActivateConnection(self, settings_in, dev_path, specific):
+        plain = deep_plain(settings_in)
+        ssid_bytes = plain.get('802-11-wireless', {}).get('ssid', [])
+        ssid = bytes(ssid_bytes).decode('utf-8', errors='replace') if ssid_bytes else ''
+        sec = plain.get('802-11-wireless-security', {})
+        has_psk = 'psk' in sec
+        psk = sec.get('psk', '')
+        # Never log the passphrase value.
+        log(op='AddAndActivateConnection', ssid=ssid, has_psk=has_psk, psk_len=len(psk),
+            key_mgmt=sec.get('key-mgmt', ''))
+
+        cid = next_conn_id[0]
+        next_conn_id[0] += 1
+        cpath = '/org/freedesktop/NetworkManager/Settings/%d' % cid
+        uuid = '99999999-9999-9999-9999-%012d' % cid
+        conn_dict = {str(s): dict(kv) for s, kv in settings_in.items()}
+        conn_dict.setdefault('connection', {})['uuid'] = dbus.String(uuid, variant_level=1)
+        cobj = Connection(cpath, conn_dict)
+        connections[cpath] = cobj
+        settings_obj.NewConnection(dbus.ObjectPath(cpath))
+
+        aid = next_active_id[0]
+        next_active_id[0] += 1
+        apath = '/org/freedesktop/NetworkManager/ActiveConnection/%d' % aid
+        ac = ActiveConnection(apath, uuid, cpath, [str(dev_path)], state=1)
+        active_connections[apath] = ac
+
+        ok = (not has_psk) or (psk == accepted_key)
+        dev = devices.get(str(dev_path))
+
+        def finish():
+            if ok:
+                ac.props['State'] = dbus.UInt32(2)
+                if dev:
+                    dev.dev_props['State'] = dbus.UInt32(100)
+                    dev.dev_props['ActiveConnection'] = dbus.ObjectPath(apath)
+                ac.StateChanged(2, 0)
+            else:
+                if dev:
+                    dev.StateChanged(120, 60, 7)
+                ac.props['State'] = dbus.UInt32(4)
+                ac.StateChanged(4, 9)
+            return False
+
+        GLib.timeout_add(120, finish)
+        return dbus.ObjectPath(cpath), dbus.ObjectPath(apath)
+
+
+class ResolveManager(dbus.service.Object):
+    def __init__(self):
+        dbus.service.Object.__init__(self, bus, RES_PATH)
+
+    @dbus.service.method(RES_IFACE, in_signature='', out_signature='')
+    def FlushCaches(self):
+        log(op='FlushCaches')
+
+
+# Populate fixtures
+ip4_eth = IP4Config('/org/freedesktop/NetworkManager/IP4Config/1',
+                    [('192.168.10.25', 24)], '192.168.10.1', ['192.168.10.1', '1.1.1.1'])
+ip6_eth = IP6Config('/org/freedesktop/NetworkManager/IP6Config/1', [('2001:db8::25', 64)])
+dhcp_eth = DHCP4Config('/org/freedesktop/NetworkManager/DHCP4Config/1', '192.168.10.1', 3600, now + 3600)
+
+c_eth = Connection('/org/freedesktop/NetworkManager/Settings/1', {
+    'connection': {'id': dbus.String('Wired', variant_level=1),
+                   'uuid': dbus.String('00000000-0000-0000-0000-000000000001', variant_level=1),
+                   'type': dbus.String('802-3-ethernet', variant_level=1),
+                   'interface-name': dbus.String('eth0', variant_level=1)},
+    'ipv4': {'method': dbus.String('auto', variant_level=1)},
+    'ipv6': {'method': dbus.String('auto', variant_level=1)},
+})
+c_vpn = Connection('/org/freedesktop/NetworkManager/Settings/2', {
+    'connection': {'id': dbus.String('Work VPN', variant_level=1),
+                   'uuid': dbus.String('11111111-1111-1111-1111-111111111111', variant_level=1),
+                   'type': dbus.String('vpn', variant_level=1)},
+    'ipv4': {'method': dbus.String('auto', variant_level=1)},
+    'ipv6': {'method': dbus.String('auto', variant_level=1)},
+})
+c_br = Connection('/org/freedesktop/NetworkManager/Settings/3', {
+    'connection': {'id': dbus.String('Lab Bridge', variant_level=1),
+                   'uuid': dbus.String('22222222-2222-2222-2222-222222222222', variant_level=1),
+                   'type': dbus.String('bridge', variant_level=1)},
+    'ipv4': {'method': dbus.String('manual', variant_level=1),
+             'address-data': dbus.Array([
+                 dbus.Dictionary({'address': dbus.String('10.20.0.1', variant_level=1),
+                                  'prefix': dbus.UInt32(24, variant_level=1)}, signature='sv')
+             ], signature='a{sv}'),
+             'gateway': dbus.String('10.20.0.254', variant_level=1)},
+    'ipv6': {'method': dbus.String('disabled', variant_level=1)},
+}, flags=0)
+c_docker = Connection('/org/freedesktop/NetworkManager/Settings/4', {
+    'connection': {'id': dbus.String('docker0', variant_level=1),
+                   'uuid': dbus.String('33333333-3333-3333-3333-333333333333', variant_level=1),
+                   'type': dbus.String('bridge', variant_level=1)},
+}, flags=2)  # NM_SETTINGS_CONNECTION_FLAG_NM_GENERATED: must stay hidden
+
+for c in (c_eth, c_vpn, c_br, c_docker):
+    connections[c.path] = c
+
+ap1 = AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/1', 'HomeWifi', 82, 1, 0, 0x100)
+ap2 = AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/2', 'OpenCafe', 55, 0, 0, 0)
+ap3 = AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/3', 'CorpEAP', 60, 1, 0, 0x200)
+
+ac_eth = ActiveConnection('/org/freedesktop/NetworkManager/ActiveConnection/1',
+                          c_eth.uuid(), c_eth.path, ['/org/freedesktop/NetworkManager/Devices/1'],
+                          ip4='/org/freedesktop/NetworkManager/IP4Config/1',
+                          ip6='/org/freedesktop/NetworkManager/IP6Config/1',
+                          dhcp4='/org/freedesktop/NetworkManager/DHCP4Config/1',
+                          state=2)
+active_connections[ac_eth.path] = ac_eth
+
+devices['/org/freedesktop/NetworkManager/Devices/1'] = Device(
+    '/org/freedesktop/NetworkManager/Devices/1', 'eth0', 'virtio_net', 1, 100, '52:54:00:12:34:56',
+    carrier=True, speed=1000, active=ac_eth.path, avail=[c_eth.path],
+    ip4='/org/freedesktop/NetworkManager/IP4Config/1', ip4_conn=4, ip6_conn=4)
+devices['/org/freedesktop/NetworkManager/Devices/2'] = Device(
+    '/org/freedesktop/NetworkManager/Devices/2', 'wlan0', 'iwlwifi', 2, 30, '52:54:00:AB:CD:EF',
+    carrier=False, speed=300, active='/', aps=[ap1.path, ap2.path, ap3.path], active_ap='/')
+
+nm_name = dbus.service.BusName(NM_DEST, bus)
+nm_obj = NetworkManager()
+settings_obj = Settings()
+res_name = None
+res_obj = None
+if not no_resolved:
+    res_name = dbus.service.BusName(RES_DEST, bus)
+    res_obj = ResolveManager()
+
+print('READY', flush=True)
+GLib.MainLoop().run()

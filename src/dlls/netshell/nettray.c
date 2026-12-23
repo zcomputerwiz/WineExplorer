@@ -259,10 +259,7 @@ static void take_snapshot(void)
 
 static struct tray_icon *find_icon(UINT id)
 {
-    unsigned int i;
-
     if (id >= 1 && id <= ARRAY_SIZE(g_icons) && g_icons[id - 1].con.key[0]) return &g_icons[id - 1];
-    for (i = 0; i < ARRAY_SIZE(g_icons); i++) if (g_icons[i].con.key[0]) return &g_icons[i];
     return NULL;
 }
 
@@ -275,9 +272,10 @@ static void show_menu(HWND hwnd, const NETCON *shown)
     POINT pt;
 
     AppendMenuW(menu, netcon_can_switch(&con) ? MF_STRING : MF_STRING | MF_GRAYED, IDM_NET_SWITCH,
-                con.type == WEX_NET_VPN ? L"Disc&onnect" : on ? L"&Disable" : L"&Enable");
+                con.type == WEX_NET_VPN ? (on ? L"Disc&onnect" : L"C&onnect") : on ? L"&Disable" : L"&Enable");
     AppendMenuW(menu, MF_STRING, IDM_NET_STATUS, L"&Status");
-    AppendMenuW(menu, con.managed && con.has_profile ? MF_STRING : MF_STRING | MF_GRAYED, IDM_NET_REPAIR, L"Re&pair");
+    AppendMenuW(menu, con.managed && con.has_profile && con.state != WEX_NET_STATE_DISABLED ? MF_STRING : MF_STRING | MF_GRAYED,
+                IDM_NET_REPAIR, L"Re&pair");
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     if (con.type == WEX_NET_WIFI)
     {
@@ -379,11 +377,10 @@ create_failed:
 
     case WM_DESTROY:
         WexHostUnsubscribe(hwnd);
-        SetEvent(g_stop);
-        WaitForSingleObject(g_worker, INFINITE);
-        CloseHandle(g_worker);
-        CloseHandle(g_stop);
-        CloseHandle(g_refresh);
+        if (g_stop) SetEvent(g_stop);
+        if (g_worker) { WaitForSingleObject(g_worker, INFINITE); CloseHandle(g_worker); }
+        if (g_stop) CloseHandle(g_stop);
+        if (g_refresh) CloseHandle(g_refresh);
         g_worker = g_stop = g_refresh = NULL;
         KillTimer(hwnd, IDT_NETTRAY_TIMER);
         for (i = 0; i < ARRAY_SIZE(g_icons); i++) hide_icon(&g_icons[i]);

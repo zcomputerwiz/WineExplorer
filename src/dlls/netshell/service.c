@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <ole2.h>
 #include <docobj.h>
+#include <shlobj.h>
 #include <shlguid.h>
 #include "nettray.h"
 #include "netcon.h"

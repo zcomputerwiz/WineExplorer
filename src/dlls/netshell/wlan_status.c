@@ -409,6 +409,7 @@ static INT_PTR CALLBACK status_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
             break;
         case IDC_BTN_SM_WIRELESS:
             wlan_dialog_show(hwnd);
+            if (!read_connection(hwnd, s)) EndDialog(hwnd, IDCANCEL);
             break;
         case IDCANCEL:
             EndDialog(hwnd, IDCANCEL);
