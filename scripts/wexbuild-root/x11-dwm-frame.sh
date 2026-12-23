@@ -59,6 +59,9 @@ c=$(get close) b=$(get button) h=$(get height)
 theme WexClassic; shot flat
 # the flat frame's title is F3F3F3 when no colour is chosen
 same "a theme without a colour does not keep Aero's: the title" "$(pixel 600 212)" '#F3F3F3'
+# without any colour, whatever the check above found: border and title would be the same
+./wine reg delete 'HKCU\Software\Microsoft\Windows\DWM' /v ColorizationColor /f >/dev/null 2>&1; shot border
+same "without a colour: the title" "$(pixel 600 212)" '#F3F3F3'
 border=$(pixel 600 200)
 [ "$border" != '#F3F3F3' ] && ok "the flat frame has a border ($border)" || bad "no border"
 for x in 850 870 890 898; do same "the border above the buttons, at $x" "$(pixel $x 200)" "$border"; done
