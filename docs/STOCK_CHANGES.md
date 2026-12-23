@@ -12016,3 +12016,8 @@ servers do not understand each other, so session 0's server, every user's server
 - Tests: `bxsrv23_rpc_fwd_close_delivers_answer`, `bxsrv23_rpc_fwd_unread_does_not_hold_stop` (`s0_bridge`),
   `bxsrv23_rpc_rev_close_delivers_answer`, `bxsrv23_rpc_rev_unread_does_not_hold_stop` (`s0_reverse`): pass, 2026-12-22. Wine's own
   tests rpcrt4 `rpc`, `server` and `cstub` and ole32 `marshal`, 64 and 32 bit: the same counts before and after, no failure.
+
+## winedbg: no dialog in session 0 (B312, 2026-12-23)
+
+- `programs/winedbg/crashdlg.c`: `is_visible()` says no in session 0, whatever the window station says; `msgbox_res_id` asks it too, as
+  `display_crash_dialog` does, and says "cancel" where nobody could answer.
