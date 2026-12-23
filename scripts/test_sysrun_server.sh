@@ -9327,17 +9327,41 @@ rv_expect b284_t6b_absent_name_fails_the_wait '^open=2 busy=1 failed_at=wait$' "
 
 # T2 (R1): a name a session 0 program made stays session 0's after it ends, also across a restart of session 0; the
 # set is in the machine registry, which a standard user cannot read
+RVOLD="$(grep -a -F -A5 'Session0LrpcNames]' "$M/system.reg" | cut -c1-300 || true)"   # was the key there already?
 rv_s0 create 'lrpc\WexB284S' 1 >/dev/null
 sleep 2
 rv_has WexB284S || { s0_wine reg query "$RVKEY" >&2; rv_log; fail b284_t2_session0_name_is_remembered; }
 ok b284_t2_session0_name_is_remembered
-! wine_as "$STD" reg query "$RVKEY" >/dev/null 2>&1 || fail b284_t2_standard_user_cannot_read_the_set
+RVK='System\WineExplorer\Session0LrpcNames'
+RVOUT="$(rv_user "$STD" open-key "$RVK")"
+if ! grep -q '^key=5 ' <<<"$RVOUT"; then   # access denied and no other error; else what was read, and the key as stored
+    { echo "the standard user's open: $RVOUT"; echo "once more: $(rv_user "$STD" open-key "$RVK")"
+      echo "as a listing:"; wine_as "$STD" reg query "$RVKEY" 2>&1 | tr -d '\r' | head -8 || true
+      echo "servers (user, start, age):"; ps -C wineserver -o user:12,lstart,etimes,args || true
+      echo "in system.reg before the name was made:"; echo "${RVOLD:-no such key}"
+      echo "the key as session 0 shows it:"; s0_wine reg query "$RVKEY" | tr -d '\r' | head -12
+      echo "in system.reg ($(stat -c %y "$M/system.reg")):"; grep -a -F -A5 'Session0LrpcNames]' "$M/system.reg" | cut -c1-300; } >&2
+    rv_log 20; fail b284_t2_standard_user_cannot_read_the_set
+fi
 ok b284_t2_standard_user_cannot_read_the_set
+rv_expect b284_t2_system_reads_the_set '^key=0 names=[1-9]' "$(rv_s0 open-key "$RVK")"
+# the stored descriptor, byte for byte: owner and group SYSTEM, a protected DACL, full control for SYSTEM and for
+# Administrators. One that is damaged is saved, and refused at the next start (BXSRV-33)
+RVSD=041000000c0000000c0000000000000034000000010100000000000512000000010100000000000512000000
+RVSD=${RVSD}0200340002000000000014003f000f00010100000000000512000000000018003f000f0001020000000000052000000020020000
+rv_stored() { grep -a -F -A3 'Session0LrpcNames]' "$M/system.reg" | sed -n 's/^#sd=//p'; }
+rv_expect b284_t2_the_stored_descriptor "^$RVSD\$" "$(rv_stored)"
 rv_serve "$STD" pipe 'lrpc\WexB284S' 240
 rv_expect b284_t2_users_squatter_is_not_reached '^open=2 ' "$(rv_s0 call-pipe 'lrpc\WexB284S')"
 s0_stop; s0_start
 for i in $(seq 1 60); do rv_s0 wait 'lrpc\WexB284P' 1000 | grep -q '^wait=0' && break; sleep 0.5; done
 rv_expect b284_t2_the_set_survives_a_restart '^open=2 ' "$(rv_s0 call-pipe 'lrpc\WexB284S')"
+# (saved again by the new server: with what it loaded)
+rv_s0 create 'lrpc\WexB284S2' 1 >/dev/null; sleep 2
+rv_expect b284_t2_and_its_descriptor_too "^$RVSD\$" "$(rv_stored)"
+RVBAD="$(grep -a 'Malformed security descriptor' "$ROOT/session0.log" | tail -3 | cut -c1-300)" || true
+[ -z "$RVBAD" ] || { echo "$RVBAD" >&2; fail b284_t2_no_descriptor_was_refused; }
+ok b284_t2_no_descriptor_was_refused
 # C1: dynamic endpoints never enter the set
 N0="$(rv_names)"
 rv_expect b284_t2_dynamic_endpoints_made '^endpoints=5000 status=0' "$(rv_s0 endpoints 5000)"
@@ -9559,6 +9583,27 @@ ok b284_t4_elevated_way_back_as_the_admin_or_refused
 echo "b284: way back: elevated administrator's thread $(grep '^back ' <<<"$ELB" | head -1)"
 rv_expect b284_t4_elevated_admins_server_gets_impersonation '^rpclevel=2 system=1 status=0$' "$RVELEV"
 wait "$RVEP" || true
+
+# The set's key when it came without a descriptor (written into system.reg here): the default is as closed as the one
+# the server makes. An elevated administrator reads it, a limited program does not. (Session 0 is the one that answers:
+# without it a program gets an error, never its own server's copy of the machine's registry, s0_connect in ntdll)
+rv_bare() { { echo; echo '[System\\WineExplorer\\Session0LrpcNames] 0'; echo '"lrpc\\WexB284Bare"="/bin/sh"'; } >> "$M/system.reg"; }
+rv_rebare() { sed '/Session0LrpcNames\]/,/^$/{/^#sd=/d}' "$M/system.reg" > "$ROOT/b284.reg"; cat "$ROOT/b284.reg" > "$M/system.reg"; rm -f "$ROOT/b284.reg"; }
+s0_wine reg delete "$RVKEY" /f >/dev/null 2>&1 || true
+hive_edit rv_bare
+! grep -a -F -A3 'Session0LrpcNames]' "$M/system.reg" | grep -q '^#sd=' || fail "s0_reverse: the key has a descriptor"
+rv_expect b284_bare_key_system_reads_it '^key=0 names=1$' "$(rv_s0 open-key "$RVK")"
+rv_expect b284_bare_key_limited_admin_is_denied '^key=5 ' "$(rv_user "$ADM" open-key "$RVK")"
+rm -f "$EL/b284-key.txt"
+bprobe "$ADM" 64 runcmd "$(winpath "$EL/b284probe.exe")" "open-key $RVK $(winpath "$EL/b284-key.txt")" 0 > "$ROOT/b284-elev-run.out" 2>&1 || true
+rv_expect b284_bare_key_elevated_admin_reads_it '^key=0 names=1$' "$(tr -d '\r' < "$EL/b284-key.txt" 2>/dev/null || cat "$ROOT/b284-elev-run.out")"
+rv_s0 create 'lrpc\WexB284Heal' 1 >/dev/null; sleep 2
+rv_expect b284_bare_key_gets_its_descriptor_at_the_next_name "^$RVSD\$" "$(rv_stored)"
+el_down "$ADM"; kill_servers; el_up "$STD"
+hive_edit rv_rebare
+rv_expect b284_bare_key_standard_user_is_denied '^key=5 ' "$(rv_user "$STD" open-key "$RVK")"
+s0_wine reg delete "$RVKEY" /f >/dev/null 2>&1 || true
+el_down "$STD"; el_up "$ADM"
 pkill -u "$S0U" -f b284probe 2>/dev/null || true
 el_clean
 el_down "$ADM"
