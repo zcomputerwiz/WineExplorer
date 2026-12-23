@@ -166,14 +166,14 @@ static UINT default_view_mode(explorer_info *info)
     LPITEMIDLIST controls;
     DWORD value, size = sizeof(value);
     UINT mode = FVM_TILE, len;
+    BOOL is_pictures = view_folder_path(info, path) &&
+                       SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_MYPICTURES, NULL, SHGFP_TYPE_CURRENT, pictures)) &&
+                       !wcsnicmp(path, pictures, (len = wcslen(pictures))) && (!path[len] || path[len] == '\\');
 
     if (!RegGetValueW(HKEY_CURRENT_USER, folder_views_key, L"DefaultViewMode", RRF_RT_REG_DWORD, NULL, &value, &size) &&
         value >= FVM_ICON && value <= FVM_THUMBSTRIP)
-        return value;
-    if (view_folder_path(info, path) &&
-        SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_MYPICTURES, NULL, SHGFP_TYPE_CURRENT, pictures)) &&
-        !wcsnicmp(path, pictures, (len = wcslen(pictures))) && (!path[len] || path[len] == '\\'))
-        return FVM_THUMBNAIL;
+        return value == FVM_THUMBSTRIP && !is_pictures ? FVM_THUMBNAIL : value;   /* only picture folders have the filmstrip */
+    if (is_pictures) return FVM_THUMBNAIL;
     if (SUCCEEDED(SHGetSpecialFolderLocation(NULL, CSIDL_CONTROLS, &controls)))
     {
         if (ILIsEqual(controls, info->pidl)) mode = FVM_ICON;
@@ -209,6 +209,13 @@ static UINT get_view_mode(explorer_info *info)
         IFolderView_Release(fv);
     }
     return mode;
+}
+
+/* a view chosen in the view's own menu counts like one from the View menu */
+void browser_view_command_done(explorer_info *info)
+{
+    UINT mode = get_view_mode(info);
+    if (mode != info->view_mode) set_view_mode(info, mode);
 }
 
 /* The shell view's list control (Details, List, Icons ...) */

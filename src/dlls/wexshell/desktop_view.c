@@ -247,9 +247,63 @@ static void desktop_load_click_settings(void)
     g_desktop_view.underline_mode = (val == 2) ? 2 : 0;
 }
 
+static BOOL same_item(const DESKTOP_ITEM *a, const DESKTOP_ITEM *b)
+{
+    return a->csidl == b->csidl && (a->csidl != -1 || !wcsicmp(a->target_path, b->target_path));
+}
+
+/* After a refresh the icons are where the user has put them, and still selected; new ones take the first free places. */
+static void restore_positions(DESKTOP_ITEM **old, int old_count)
+{
+    int i, j, rows = rows_per_column(), width = GetSystemMetrics(SM_CXSCREEN), row = 0, col = 0;
+    BOOL *placed = calloc(g_desktop_view.item_count + 1, sizeof(*placed));
+
+    if (!placed) return;
+    for (i = 0; i < g_desktop_view.item_count; i++)
+    {
+        DESKTOP_ITEM *item = g_desktop_view.items[i];
+
+        for (j = 0; j < old_count && !same_item(item, old[j]); j++) {}
+        if (j == old_count) continue;
+        item->selected = old[j]->selected;
+        item->focused = old[j]->focused;
+        if (old[j]->pos.x >= width || old[j]->pos.y >= rows * g_desktop_view.grid_cy) continue;
+        item->pos = old[j]->pos;
+        item->grid_x = old[j]->grid_x;
+        item->grid_y = old[j]->grid_y;
+        update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
+        placed[i] = TRUE;
+    }
+    for (i = 0; i < g_desktop_view.item_count; i++)
+    {
+        DESKTOP_ITEM *item = g_desktop_view.items[i];
+
+        if (placed[i]) continue;
+        for (;; next_cell(&row, &col))
+        {
+            RECT cell, overlap;
+
+            SetRect(&cell, col * g_desktop_view.grid_cx, row * g_desktop_view.grid_cy,
+                    (col + 1) * g_desktop_view.grid_cx, (row + 1) * g_desktop_view.grid_cy);
+            for (j = 0; j < g_desktop_view.item_count; j++)
+                if (placed[j] && IntersectRect(&overlap, &cell, &g_desktop_view.items[j]->bounds)) break;
+            if (j == g_desktop_view.item_count) break;
+        }
+        item->grid_x = col;
+        item->grid_y = row;
+        item->pos.x = col * g_desktop_view.grid_cx;
+        item->pos.y = row * g_desktop_view.grid_cy;
+        update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
+        placed[i] = TRUE;
+    }
+    free(placed);
+}
+
 void desktop_view_refresh(void)
 {
-    int row = 0, col = 0;
+    static int last_grid_cx, last_grid_cy;
+    DESKTOP_ITEM **old_items;
+    int row = 0, col = 0, old_count, i;
     WCHAR user_desktop[MAX_PATH];
     WCHAR common_desktop[MAX_PATH];
     THEME_CONFIG config, *theme = &config;
@@ -262,7 +316,18 @@ void desktop_view_refresh(void)
     desktop_load_click_settings();
     g_desktop_view.hover_index = -1;
     user_desktop[0] = 0;
-    free_all_items();
+    /* the items are made anew: a press or a drag of one of them ends here */
+    if (g_desktop_view.drag_active || g_desktop_view.marquee_active)
+    {
+        g_desktop_view.drag_active = g_desktop_view.marquee_active = FALSE;
+        SetRectEmpty(&g_desktop_view.marquee_rect);
+        if (GetCapture() == g_desktop_view.hwnd) ReleaseCapture();
+    }
+    g_desktop_view.dragged_index = -1;
+    old_items = g_desktop_view.items;
+    old_count = g_desktop_view.item_count;
+    g_desktop_view.items = NULL;
+    g_desktop_view.item_count = g_desktop_view.item_capacity = 0;
     g_rb_full = -1;
 
     /* 1. The special folders shown on the desktop ("Desktop Items"), named and drawn by the namespace */
@@ -292,6 +357,17 @@ void desktop_view_refresh(void)
         if (wcsicmp(user_desktop, common_desktop) != 0)
             populate_directory_items(common_desktop, &row, &col);
     }
+
+    if (old_count && !g_desktop_view.auto_arrange && last_grid_cx == g_desktop_view.grid_cx && last_grid_cy == g_desktop_view.grid_cy)
+        restore_positions(old_items, old_count);
+    last_grid_cx = g_desktop_view.grid_cx;
+    last_grid_cy = g_desktop_view.grid_cy;
+    for (i = 0; i < old_count; i++)
+    {
+        if (old_items[i]->icon) DestroyIcon(old_items[i]->icon);
+        free(old_items[i]);
+    }
+    free(old_items);
 
     /* 3. Reload wallpaper if configured */
     if (theme)
@@ -879,6 +955,7 @@ static void show_item_context_menu(HWND hwnd, DESKTOP_ITEM *item, POINT pt)
     BOOL is_my_network = item->csidl == CSIDL_NETWORK;
     BOOL is_recycle_bin = item->csidl == CSIDL_BITBUCKET;
     BOOL is_namespace = (item->type == DESKTOP_ITEM_NAMESPACE);
+    DESKTOP_ITEM copy = *item;   /* a refresh while the menu is open makes the items anew */
     UINT cmd;
 
     AppendMenuW(hMenu, MF_STRING | MF_DEFAULT, IDM_ITEM_OPEN, L"&Open");
@@ -906,6 +983,7 @@ static void show_item_context_menu(HWND hwnd, DESKTOP_ITEM *item, POINT pt)
     cmd = TrackPopupMenu(hMenu, TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD,
                          pt.x, pt.y, 0, hwnd, NULL);
     DestroyMenu(hMenu);
+    item = &copy;
 
     switch (cmd)
     {
@@ -1113,7 +1191,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             g_desktop_view.tracking_leave = TrackMouseEvent(&tme);
         }
 
-        if (g_desktop_view.drag_active && g_desktop_view.dragged_index >= 0)
+        if (g_desktop_view.drag_active && g_desktop_view.dragged_index >= 0 && g_desktop_view.dragged_index < g_desktop_view.item_count)
         {
             DESKTOP_ITEM *item = g_desktop_view.items[g_desktop_view.dragged_index];
             item->pos.x = pt.x - g_desktop_view.drag_offset.x;
@@ -1147,10 +1225,27 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             int hit = item_at(hwnd, pt);
             if (hit != g_desktop_view.hover_index)
             {
+                TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE | TME_HOVER, hwnd, HOVER_DEFAULT };
+
                 g_desktop_view.hover_index = hit;
+                g_desktop_view.tracking_leave = TrackMouseEvent(&tme);
                 InvalidateRect(hwnd, NULL, FALSE);
             }
         }
+        return 0;
+    }
+
+    case WM_MOUSEHOVER:
+    {
+        /* single click: the icon pointed at gets selected */
+        POINT pt = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
+        int hit = item_at(hwnd, pt), i;
+
+        if (!g_desktop_view.single_click || hit < 0 || g_desktop_view.items[hit]->selected || g_desktop_view.drag_active ||
+            g_desktop_view.marquee_active || (wparam & (MK_CONTROL | MK_SHIFT | MK_LBUTTON | MK_RBUTTON))) return 0;
+        for (i = 0; i < g_desktop_view.item_count; i++)
+            g_desktop_view.items[i]->selected = g_desktop_view.items[i]->focused = (i == hit);
+        InvalidateRect(hwnd, NULL, FALSE);
         return 0;
     }
 
@@ -1218,7 +1313,8 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
                 desktop_view_align_to_grid();
             if (clicked)
             {
-                execute_item(clicked);
+                DESKTOP_ITEM copy = *clicked;
+                execute_item(&copy);
                 return 0;
             }
         }
@@ -1239,7 +1335,11 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
 
         if (g_desktop_view.single_click) return 0;
         i = item_at(hwnd, pt);
-        if (i >= 0) execute_item(g_desktop_view.items[i]);
+        if (i >= 0)
+        {
+            DESKTOP_ITEM copy = *g_desktop_view.items[i];
+            execute_item(&copy);
+        }
         return 0;
     }
 

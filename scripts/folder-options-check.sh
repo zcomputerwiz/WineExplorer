@@ -1,17 +1,21 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
-# folder-options-check.sh: Folder Options through its dialog, without a VM: every setting is changed with the mouse or the keyboard, then the
+# folder-options-check.sh: Folder Options through its dialog, without a VM: settings are changed with the mouse or the keyboard, then the
 # registry and an open folder window are looked at.
-#   View page: hidden files, extensions, protected system files, Restore Defaults; the open window follows each at once.
-#   General page: single click (opens when the button is released, not when it goes down, and not after a drag), double click, a window for
-#   each folder.
+#   View page: hidden files, protected system files with their warning, extensions, the full path in the title bar, Cancel, Restore
+#   Defaults; the open window follows each at once.
+#   General page: single click (opens when the button is released, not when it goes down, and not after a drag; pointing selects),
+#   underlined names, double click, a window for each folder.
+# Not covered: the full path in the address bar, Control Panel in My Computer, common tasks, Apply to All and Reset All Folders, File Types,
+# Recycle Bin Properties, the desktop.
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). Last line: PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/fopt-out}
 export WINEPREFIX=${WINEPREFIX:-/root/fopt-pfx}
 [ ! -e "$WINEPREFIX" ] || { echo "refusing to run: $WINEPREFIX exists (it is made new and removed)"; exit 2; }
-. "$(cd "$(dirname "$0")" && pwd)/wexbuild-root/lib-lab-tools.sh"
+SELF_DIR=$(cd "$(dirname "$0")" && pwd)   # own_x11_dir starts this script again from there
+. "$SELF_DIR/wexbuild-root/lib-lab-tools.sh"
 own_x11_dir "$@"
 need_tools Xvfb xdotool import python3
 mkdir -p "$OUT"; rm -f "$OUT/display" "$OUT"/*.png
@@ -50,16 +54,20 @@ sleep 3; EWIN=$(windows "^fopt-test$" | tail -n1)
 
 # what the window shows; the tooltip and the caret stay out by keeping the pointer in a corner
 shot() { xdotool mousemove 1279 799; sleep 1.5; import -window "$EWIN" "$OUT/$1.png"; }
-differ() { ! python3 - "$OUT/$1.png" "$OUT/$2.png" <<'PY'
+compare() { python3 - "$OUT/$1.png" "$OUT/$2.png" <<'PY'
 import sys
-from PIL import Image, ImageChops
-a, b = (Image.open(f).convert("RGB") for f in sys.argv[1:3])
-# the list with the names: right of the task pane, below the address bar, without the title
-sys.exit(1 if a.size != b.size or ImageChops.difference(a.crop((215, 125, a.width - 5, a.height - 32)), b.crop((215, 125, b.width - 5, b.height - 32))).getbbox() else 0)
+try:
+    from PIL import Image, ImageChops
+    a, b = (Image.open(f).convert("RGB") for f in sys.argv[1:3])
+    # the list with the names: right of the task pane, below the address bar, without the title
+    box = (215, 125, a.width - 5, a.height - 32)
+    sys.exit(4 if a.size != b.size else 3 if ImageChops.difference(a.crop(box), b.crop(box)).getbbox() else 0)
+except Exception as e:
+    print(e); sys.exit(5)
 PY
 }
-changed() { differ "$1" "$2" && pass "$3" || bad "$3: the window looks the same ($1, $2)"; }
-same() { differ "$1" "$2" && bad "$3: the window differs ($1, $2)" || pass "$3"; }
+changed() { compare "$1" "$2"; case $? in 3) pass "$3";; 0) bad "$3: the window looks the same ($1, $2)";; *) bad "$3: no comparison ($1, $2)";; esac; }
+same() { compare "$1" "$2"; case $? in 0) pass "$3";; 3) bad "$3: the window differs ($1, $2)";; *) bad "$3: no comparison ($1, $2)";; esac; }
 
 options() {     # options PAGE: open the dialog; click X Y in it
     (timeout 600 ./wine rundll32.exe "shell32.dll,Options_RunDLL" "$1" >/dev/null 2>&1 &)
@@ -68,7 +76,15 @@ options() {     # options PAGE: open the dialog; click X Y in it
 }
 click() { xdotool mousemove --window "$FWIN" "$1" "$2"; sleep 0.2; xdotool click 1; sleep 0.4; }
 ok_button() { click 212 438; till 60 '[ "$(count "^Folder Options$")" = 0 ]' || quit "the dialog does not close"; sleep 1; }
-row() { echo $((213 + 16 * $1)); }     # a line of the Advanced settings list
+row() { echo $((213 + 16 * $1)); }     # a line of the Advanced settings list, sorted by its text:
+# 0 Files and Folders, 6 full path in the title bar, 8 Hidden files and folders, 9 Do not show, 10 Show, 11 extensions, 12 protected files
+from_heading() { click 150 "$(row 8)"; for _ in $(seq "$1"); do xdotool key Down; sleep 0.05; done; xdotool key space; sleep 0.8; }
+at() { xdotool mousemove --window "$EWIN" "$1" "$2"; sleep 0.3; }
+title() { xdotool getwindowname "$EWIN" 2>/dev/null; }
+is() { for _ in $(seq 24); do [ "$(title)" = "$1" ] && { pass "$2"; return; }; sleep 0.25; done; bad "$2: the window is $(title)"; }
+stays() { sleep 1.5; [ "$(title)" = fopt-test ] && pass "$1" || bad "$1: the window is $(title)"; }
+goback() { at 45 66; xdotool click 1; is "${1:-fopt-test}" "Back"; sleep 1.5; }
+dblclick() { xdotool click --repeat 2 --delay 120 1; }
 
 shot defaults
 options 2; import -window "$FWIN" "$OUT/view-page.png"
@@ -76,44 +92,50 @@ click 327 398; ok_button                 # Restore Defaults
 check_reg Hidden 0x2; check_reg HideFileExt 0x1; check_reg ShowSuperHidden 0x0
 shot restored; same defaults restored "Restore Defaults is what a new user has"
 
-options 2; click 150 "$(row 9)"; import -window "$FWIN" "$OUT/view-hidden.png"; ok_button      # Show hidden files and folders
+options 2; click 150 "$(row 10)"; import -window "$FWIN" "$OUT/view-hidden.png"; ok_button
 check_reg Hidden 0x1; check_reg ShowSuperHidden 0x0
 shot hidden; changed restored hidden "the open window shows the hidden file"
 
-options 2; click 150 "$(row 7)"          # the heading, then down to: Hide protected operating system files; Space
-for _ in $(seq 10); do xdotool key Down; sleep 0.05; done; xdotool key space; sleep 0.4
-import -window "$FWIN" "$OUT/view-super.png"; ok_button
+options 2; from_heading 4; import -window root "$OUT/warning.png"
+[ "$(count "^Warning$")" = 1 ] && pass "protected files: a warning" || bad "protected files: no warning"
+xdotool key alt+n; sleep 0.8; ok_button; check_reg ShowSuperHidden 0x0
+shot no; same hidden no "warning answered with No: nothing changes"
+options 2; from_heading 4; xdotool key alt+y; sleep 0.8; import -window "$FWIN" "$OUT/view-super.png"; ok_button
 check_reg ShowSuperHidden 0x1; check_reg Hidden 0x1
 shot super; changed hidden super "the open window shows the system file"
 
-options 2; click 150 "$(row 7)"; for _ in 1 2 3; do xdotool key Down; sleep 0.05; done; xdotool key space; sleep 0.4; ok_button
-check_reg HideFileExt 0x0
+options 2; from_heading 3; ok_button; check_reg HideFileExt 0x0
 shot extensions; changed super extensions "the open window shows the extensions"
 
-options 2; click 150 "$(row 9)"; click 291 438; till 60 '[ "$(count "^Folder Options$")" = 0 ]'   # Cancel
-check_reg Hidden 0x1
+options 2; click 150 "$(row 9)"; click 291 438                      # Do not show, then Cancel
+till 60 '[ "$(count "^Folder Options$")" = 0 ]' || quit "Cancel does not close the dialog"
+check_reg Hidden 0x1; shot cancelled; same extensions cancelled "Cancel changes nothing"
 options 2; click 327 398; ok_button
 check_reg Hidden 0x2; check_reg HideFileExt 0x1; check_reg ShowSuperHidden 0x0
 shot back; same defaults back "after Restore Defaults the open window is as before"
 
-# the first item is the folder asub, in Tiles
-at() { xdotool mousemove --window "$EWIN" "$1" "$2"; sleep 0.8; }
-title() { xdotool getwindowname "$EWIN" 2>/dev/null; }
-is() { till 24 '[ "$(title)" = "'"$1"'" ]' && pass "$2" || bad "$2: the window is $(title)"; }
-stays() { sleep 1.5; [ "$(title)" = fopt-test ] && pass "$1" || bad "$1: the window is $(title)"; }
-goback() { at 45 66; xdotool click 1; is fopt-test "Back"; sleep 1.5; }
+options 2; click 150 "$(row 6)"; ok_button; is 'C:\fopt-test' "full path in the title bar, at once"
+at 290 155; dblclick; is 'C:\fopt-test\asub' "full path in the title bar, after going to a folder"; goback 'C:\fopt-test'
+options 2; click 150 "$(row 6)"; ok_button; is fopt-test "the title is the folder's name again"
 
-shot unselected; at 290 155; xdotool click 1; stays "double click mode: one click only selects"
+# the first item is the folder asub, in Tiles
+# (an item that was clicked keeps the dotted rectangle in every picture)
+at 290 155; xdotool click 1; sleep 1; at 500 380; xdotool click 1; shot unselected; at 290 155; xdotool click 1; stays "double click mode: one click only selects"
 shot selected; changed unselected selected "the click selected the item"
-sleep 1; at 290 155; xdotool click --repeat 2 --delay 120 1; is asub "double click mode: a double click opens"; goback
+at 290 155; dblclick; is asub "double click mode: a double click opens"; goback
 
 options 0; import -window "$FWIN" "$OUT/general-page.png"; click 200 261; import -window "$FWIN" "$OUT/general-single.png"; ok_button
-shot single; changed defaults single "single click mode: the names are underlined"
-at 290 155; xdotool mousedown 1; stays "single click mode: pressing the button opens nothing"
+at 500 380; xdotool click 1; shot single; changed unselected single "single click mode: the names are underlined"
+at 290 155; sleep 1.2; import -window "$EWIN" "$OUT/pointed.png"; changed single pointed "single click mode: pointing at an item selects it"
+xdotool mousedown 1; stays "single click mode: pressing the button opens nothing"
 xdotool mouseup 1; is asub "single click mode: releasing it opens"; goback
 at 290 155; xdotool mousedown 1; sleep 0.3; for x in 296 310 330 360; do xdotool mousemove --window "$EWIN" $x 300; sleep 0.15; done
 xdotool mouseup 1; stays "single click mode: a drag opens nothing"
-till 8 '[ ! -e "$T/none" ]'; at 290 155; xdotool keydown ctrl click 1 keyup ctrl; stays "single click mode: Ctrl and a click only select"
+at 500 380; xdotool click 1; at 290 155; xdotool keydown ctrl click 1 keyup ctrl; stays "single click mode: Ctrl and a click open nothing"
+
+options 0; click 200 299; ok_button      # underline only when pointed at
+at 500 380; xdotool click 1; shot hover0; same unselected hover0 "underline when pointed at: nothing is underlined"
+at 290 155; import -window "$EWIN" "$OUT/hover1.png"; changed hover0 hover1 "underline when pointed at: the name pointed at is"
 
 options 0; click 180 199; click 200 320; ok_button     # each folder in its own window, double click
 at 500 380; xdotool click 1; sleep 1; at 290 155; xdotool click --repeat 2 --delay 120 1

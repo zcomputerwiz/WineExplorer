@@ -25,19 +25,27 @@ experimental entry below names its feature.
   `REST_NOFOLDEROPTIONS`.
 * `loader/wine.inf.in`: populated `HKLM\...\Explorer\Advanced\Folder\*` entries (supported items enabled; unimplemented
   items marked `Grayed=1`; `SuperHidden\Policy\DontShowSuperHidden` policy key).
-* `dlls/shell32/enumidlist.c`: `CreateFolderEnumList` hides super-hidden (`FILE_ATTRIBUTE_HIDDEN |
-  FILE_ATTRIBUTE_SYSTEM`) items unless `SHCONTF_INCLUDESUPERHIDDEN` is set.
-* `dlls/shell32/shlview.c`: obeys `Hidden` and `ShowSuperHidden` (plus `REST_DONTSHOWSUPERHIDDEN`) during fill/sync;
-  obeys single-click (`SSF_DOUBLECLICKINWEBVIEW`) and `IconUnderline` (`LVS_EX_ONECLICKACTIVATE | LVS_EX_TRACKSELECT`,
-  `LVN_ITEMACTIVATE`, `NM_CUSTOMDRAW` underline); handles `WM_SETTINGCHANGE` to update click style and refresh.
+* `dlls/shell32/enumidlist.c`: `CreateFolderEnumList` returns hidden system files only with `SHCONTF_INCLUDESUPERHIDDEN`, as documented;
+  `shfldr_fs.c` (a new folder's name) and `programs/winefile` ask for them. `shlview_cmenu.c`: New Folder no longer uses an unset ID list
+  when the folder could not be made.
+* `dlls/shell32/shlview.c`: obeys `Hidden` and `ShowSuperHidden` (plus `REST_DONTSHOWSUPERHIDDEN`) during fill/sync. Single click
+  (`SSF_DOUBLECLICKINWEBVIEW`): an item opens at `NM_CLICK` when the button went down on it (`press_item`) and was not dragged; not with
+  `LVS_EX_ONECLICKACTIVATE`, for which our list view activates when the button goes down. `LVS_EX_TRACKSELECT` selects the item pointed at,
+  and `NM_HOVER` refuses that while a name is edited, a button or Ctrl/Shift is held, or the item is selected already. No click starts
+  renaming then (`rename_wanted`). `IconUnderline`: `NM_CUSTOMDRAW`, in Details for the name only; the view sets the hot item.
+  A changed folder option (`WM_SETTINGCHANGE` with "ShellState", "Policy", IconUnderline or no section) reads the folder again and keeps
+  the selection; while a name is edited it waits for the end.
+* `dlls/shell32/shlexec.c`: a folder given by its ID list opens like one given by its path. The command line of the Folder class was used as
+  the file name, which failed with "Invalid name" since that command is quoted.
+* `programs/attrib/attrib.c`: several `+X` and `-X` arguments all count (`attrib +S +H` set only the hidden attribute).
 * `dlls/shell32/ebrowser.c`: `ICommDlgBrowser3_fnOnDefaultCommand` obeys `CABINETSTATE.fNewWindowMode` for
   `CabinetWClass` windows.
 * `dlls/shell32/shlfileop.c`: `delete_files` obeys `BitBucket\NukeOnDelete` and `SSF_NOCONFIRMRECYCLE` on
   `FOF_ALLOWUNDO` deletes.
-* `dlls/shell32/shlview_cmenu.c`: Recycle Bin folder background `Properties` opens `show_recycle_bin_properties`.
+* `dlls/shell32/shlview_cmenu.c`: Recycle Bin folder background `Properties` opens `show_recycle_bin_properties`, a sheet in a process of its own (`Options_RunDLL 1000`, our own number).
 * `dlls/shell32/cpanelfolder.c`: hides `{6DFD7C5C-2451-11d3-A299-00C04F8EF6AF}` when `REST_NOFOLDEROPTIONS` is set.
 * `dlls/comdlg32/filedlg.c`, `dlls/comdlg32/itemdlg.c`: forward `WM_SETTINGCHANGE` to the embedded shell view.
-* Test: `dlls/shell32/tests/settings.c` (new, added to `tests/Makefile.in`). Not compiled or run in this environment.
+* Test: `dlls/shell32/tests/settings.c` (new, added to `tests/Makefile.in`). Also `scripts/folder-options-check.sh`, with the dialog and a folder window.
 
 ## rpcrt4: RpcServerInqCallAttributesW/A and RpcServerInqBindingHandle (WO-A, Wine branch `claude/rpc-call-attributes` 08c53f94 and dde6169d, 2026-12-12)
 

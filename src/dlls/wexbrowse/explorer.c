@@ -88,6 +88,13 @@ static LRESULT CALLBACK view_notify_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
     /* Group Policy "Remove the shortcut menu of folders": the view shows none, by the mouse or by the keyboard. It
      * is read when the menu is asked for, so that a refresh that applies the policy counts at once. */
     if (msg == WM_CONTEXTMENU && wex_shell_restricted(L"NoViewContextMenu")) return 0;
+    if (msg == WM_COMMAND)
+    {
+        LRESULT ret = DefSubclassProc(hwnd, msg, wparam, lparam);
+        /* the view's own menu can change the view; a command can also have closed the window */
+        if (IsWindow(hwnd) && info->view_window == hwnd) browser_view_command_done(info);
+        return ret;
+    }
     if (msg == WM_NOTIFY)
     {
         NMHDR *nm = (NMHDR *)lparam;
@@ -401,6 +408,13 @@ static void show_folder_title(explorer_info *info)
     }
 }
 
+/* the title, address and icon of what the window shows */
+static void show_title(explorer_info *info)
+{
+    if (info->search && search_ui_results_visible(info->search)) show_search_title(info);
+    else show_folder_title(info);
+}
+
 static void relayout_window(explorer_info *info)
 {
     RECT rc;
@@ -439,11 +453,6 @@ void browser_exit_search(explorer_info *info)
 static HRESULT WINAPI IExplorerBrowserEventsImpl_fnOnNavigationComplete(IExplorerBrowserEvents *iface, PCIDLIST_ABSOLUTE pidl)
 {
     IExplorerBrowserEventsImpl *This = impl_from_IExplorerBrowserEvents(iface);
-    IShellFolder *parent;
-    PCUITEMID_CHILD child_pidl;
-    HRESULT hres;
-    STRRET strret;
-    WCHAR *name;
 
     if (This->info->sw)
     {
@@ -478,7 +487,7 @@ static HRESULT WINAPI IExplorerBrowserEventsImpl_fnOnNavigationComplete(IExplore
         }
         else browser_exit_search(This->info);
     }
-    update_path_box(This->info);
+    show_folder_title(This->info);
     browser_navigation_state(This->info, FALSE);
     browser_apply_folder_view(This->info);
     taskpane_set_watermark(This->info);
@@ -488,24 +497,7 @@ static HRESULT WINAPI IExplorerBrowserEventsImpl_fnOnNavigationComplete(IExplore
         WCHAR folder[MAX_PATH];
         search_ui_set_scope(This->info->search, view_folder_path(This->info, folder) ? folder : NULL);
     }
-    set_folder_icons(This->info->main_window, pidl);   /* the window shows the icon of the folder it is in */
-
-    hres = SHBindToParent(pidl, &IID_IShellFolder, (void **)&parent, &child_pidl);
-    if (SUCCEEDED(hres))
-    {
-        hres = IShellFolder_GetDisplayNameOf(parent, child_pidl, SHGDN_FORADDRESSBAR, &strret);
-        if (SUCCEEDED(hres))
-            hres = StrRetToStrW(&strret, child_pidl, &name);
-        if (SUCCEEDED(hres))
-        {
-            SetWindowTextW(This->info->main_window, name);
-            CoTaskMemFree(name);
-        }
-
-        IShellFolder_Release(parent);
-    }
-
-    return hres;
+    return S_OK;
 }
 
 static HRESULT WINAPI IExplorerBrowserEventsImpl_fnOnNavigationFailed(IExplorerBrowserEvents *iface, PCIDLIST_ABSOLUTE pidl)
@@ -983,7 +975,7 @@ static LRESULT CALLBACK explorer_wnd_proc(HWND hwnd, UINT uMsg, WPARAM wParam, L
         if (info && !wParam && (!lParam || !wcsicmp((const WCHAR *)lParam, L"ShellState") || !wcsicmp((const WCHAR *)lParam, L"Policy") ||
             !wcsicmp((const WCHAR *)lParam, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\IconUnderline")))
         {
-            show_folder_title(info);
+            show_title(info);
             browser_apply_folder_view(info);
             relayout_window(info);
             if (info->view_window)
@@ -995,9 +987,7 @@ static LRESULT CALLBACK explorer_wnd_proc(HWND hwnd, UINT uMsg, WPARAM wParam, L
         /* a new theme can bring other shell icons (Shell Icons key): reload them in place and show them */
         shellres_reset();
         shellres_reload_shell_icons();
-        if (!info) {}
-        else if (info->search && search_ui_results_visible(info->search)) show_search_title(info);
-        else show_folder_title(info);
+        if (info) show_title(info);
         RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
         return DefWindowProcW(hwnd, uMsg, wParam, lParam);
     case WM_COPYDATA:
