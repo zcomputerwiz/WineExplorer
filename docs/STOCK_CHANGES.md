@@ -11838,3 +11838,18 @@ request `get_next_active_window` (window, reason). `can_activate_window`, `is_to
   full-screen program on a scaled monitor told no FULLSCREENEXIT before. `user32:win` checks that only when it runs with a system
   DPI other than 96 (`LogPixels` 144). Test: `user32:win` `test_shell_hook_notifications`: a terminated full-screen process, and one
   with nine windows, where each listed one is told once and those hidden or destroyed before are not told again.
+
+## winex11.drv: programs outlive the desktop window of a shell that ended (BINT-63, Wine branch `claude/x11-desktop-gone`, 2026-12-22)
+
+In a virtual desktop the X windows of every program are children of the X desktop window, which belongs to the shell's process. When
+that process ends, X destroys them all, unless `WINE_X11_RETAIN_DESKTOP` keeps the desktop window and the new shell can take it over.
+
+* `desktop.c`, `x11drv_main.c`: `is_foreign_desktop()`; `BadWindow` and `BadDrawable` are ignored in a process whose desktop window
+  belongs to another one. They ended the program before.
+* `window.c`, `create_whole_window`: the creation is checked; when the desktop window is gone the window has no X window until there
+  is a new one.
+* `window.c`, `X11DRV_SetDesktopWindow`: a process that makes or adopts a desktop window posts `WM_X11DRV_DESKTOP_REPLACED` to the
+  windows of the others. Each gets a new X window in it (`replace_whole_window`). It is posted also when the X id is the old one:
+  the X server gives a dead client's ids out again.
+* Test: `scripts/wexbuild-root/x11-shell-gone.sh`, 64 and 32 bit: 76 of 76 checks, also with `COMPOSITION=1`. With `SAME_ID=1`,
+  21 of 21; without the message for an unchanged id the windows stayed away in 4 of 4 rounds.
