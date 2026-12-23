@@ -175,4 +175,5 @@ STRINGTABLE
     IDS_ERR_LOGGED_ON "The user is logged on. Log the user off and try again."
     IDS_ERR_DENIED "Only a computer administrator can do this."
     IDS_ERR_UNREACHABLE "The accounts service of this computer does not answer."
+    IDS_ERR_BUSY "Another account is being deleted. Try again when that is done."
 }

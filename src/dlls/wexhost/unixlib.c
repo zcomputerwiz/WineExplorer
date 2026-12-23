@@ -2913,14 +2913,15 @@ static void append_ip6( DBusMessageIter *dict, const WEX_NET_IP *ip )
     append_dns( dict, ip->dns6, AF_INET6 );
 }
 
-/* what a change of a profile replaces; NULL: stays */
+/* what a change of a profile replaces; NULL/FALSE: stays */
 struct nm_change
 {
     const WEX_NET_IP *ip4, *ip6;
     const char *id;
-    const char *psk;                /* non-NULL: replace 802-11-wireless-security key fields */
-    const char *key_mgmt;           /* when psk != NULL: value to write, or NULL to omit */
-    const dbus_uint32_t *psk_flags; /* when psk != NULL: value to write, or NULL to omit */
+    const char *psk;                /* non-NULL: replace 802-11-wireless-security key fields and write this psk */
+    BOOL clear_psk;                 /* TRUE (with psk == NULL): replace key fields and omit psk */
+    const char *key_mgmt;           /* when psk != NULL || clear_psk: value to write, or NULL to omit */
+    const dbus_uint32_t *psk_flags; /* when psk != NULL || clear_psk: value to write, or NULL to omit */
 };
 
 /* Is this key given anew? NetworkManager's settings have the addresses and routes twice, in an old and a new form, and
@@ -2934,7 +2935,7 @@ static BOOL is_replaced( const struct nm_change *change, const char *section, co
     unsigned int i;
 
     if (change->id && !strcmp( section, "connection" )) return !strcmp( key, "id" );
-    if (change->psk && !strcmp( section, "802-11-wireless-security" ))
+    if ((change->psk || change->clear_psk) && !strcmp( section, "802-11-wireless-security" ))
         return !strcmp( key, "key-mgmt" ) || !strcmp( key, "psk" ) || !strcmp( key, "psk-flags" );
     if (!ip4 && !ip6) return FALSE;
     for (i = 0; i < ARRAYSIZE(ip_keys); i++) if (!strcmp( key, ip_keys[i] )) return TRUE;
@@ -2962,10 +2963,10 @@ static void append_section( DBusMessageIter *conn, const char *name, DBusMessage
             if (!is_replaced( change, name, key )) copy_value( &entry, &dict );
         }
     if (change->id && !strcmp( name, "connection" )) append_str_var( &dict, "id", change->id );
-    if (change->psk && !strcmp( name, "802-11-wireless-security" ))
+    if ((change->psk || change->clear_psk) && !strcmp( name, "802-11-wireless-security" ))
     {
         if (change->key_mgmt) append_str_var( &dict, "key-mgmt", change->key_mgmt );
-        append_str_var( &dict, "psk", change->psk );
+        if (change->psk) append_str_var( &dict, "psk", change->psk );
         if (change->psk_flags) append_basic_var( &dict, "psk-flags", DBUS_TYPE_UINT32, "u", change->psk_flags );
     }
     if (change->ip4 && !strcmp( name, "ipv4" )) append_ip4( &dict, change->ip4, old );
@@ -3003,7 +3004,8 @@ static DWORD update_profile( const char *path, const struct nm_change *change, c
         }
     if (change->ip4 && !has_ip4) append_section( &conn, "ipv4", NULL, change, old );
     if (change->ip6 && !has_ip6) append_section( &conn, "ipv6", NULL, change, old );
-    if (change->psk && !has_sec) append_section( &conn, "802-11-wireless-security", NULL, change, old );
+    if ((change->psk || (change->clear_psk && (change->key_mgmt || change->psk_flags))) && !has_sec)
+        append_section( &conn, "802-11-wireless-security", NULL, change, old );
     p_dbus_message_iter_close_container( &it, &conn );
     p_dbus_message_iter_append_basic( &it, DBUS_TYPE_UINT32, &flags );
     p_dbus_message_iter_open_container( &it, DBUS_TYPE_ARRAY, "{sv}", &args );
@@ -3572,7 +3574,7 @@ static NTSTATUS net_join_wifi( void *args )
             if (!params->err)
             {
                 dbus_uint32_t psk_flags = 0;
-                struct nm_change change = { NULL, NULL, NULL, params->passphrase,
+                struct nm_change change = { NULL, NULL, NULL, params->passphrase, FALSE,
                                             params->sae ? "sae" : "wpa-psk", &psk_flags };
                 params->err = update_profile( saved, &change, params->message, sizeof(params->message) );
                 updated = !params->err;
@@ -3591,17 +3593,30 @@ static NTSTATUS net_join_wifi( void *args )
                 params->err = activate_and_wait( msg, dev, NULL, 0, &params->reason, params->message, sizeof(params->message) );
                 p_dbus_message_unref( msg );
             }
-            if (params->err && updated && backup.has_psk)
+            if (params->err && updated)
             {
-                struct nm_change restore = {
-                    NULL, NULL, NULL,
-                    backup.psk,
-                    backup.has_key_mgmt ? backup.key_mgmt : NULL,
-                    backup.has_psk_flags ? &backup.psk_flags : NULL
-                };
-                char restore_msg[512];
-                DWORD restore_err = update_profile( saved, &restore, restore_msg, sizeof(restore_msg) );
-                if (restore_err) WARN( "could not restore previous Wi-Fi key: %lu\n", restore_err );
+                BOOL restore_psk = backup.has_psk;
+                BOOL clear_psk = !backup.has_psk &&
+                                 ((backup.has_psk_flags && backup.psk_flags != 0) ||
+                                  (params->reason & WEX_NET_FAIL_REASON_MASK) == WEX_NET_FAIL_KEY);
+
+                if (restore_psk || clear_psk)
+                {
+                    struct nm_change restore = {
+                        NULL, NULL, NULL,
+                        restore_psk ? backup.psk : NULL,
+                        clear_psk,
+                        backup.has_key_mgmt ? backup.key_mgmt : NULL,
+                        backup.has_psk_flags ? &backup.psk_flags : NULL
+                    };
+                    char restore_msg[512];
+                    DWORD restore_err = update_profile( saved, &restore, restore_msg, sizeof(restore_msg) );
+                    if (restore_err)
+                    {
+                        WARN( "could not restore previous Wi-Fi key: %lu\n", restore_err );
+                        params->reason |= WEX_NET_FAIL_RESTORE_FAILED;
+                    }
+                }
             }
         }
     }

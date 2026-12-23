@@ -191,6 +191,8 @@ class Accounts(dbus.service.Object):
 
     @dbus.service.method('org.freedesktop.Accounts', in_signature='s', out_signature='o')
     def FindUserByName(self, name):
+        if os.path.exists(logfile + '.slowfind'):
+            time.sleep(12)
         if str(name) not in users:
             raise dbus.exceptions.DBusException('no such user', name='org.freedesktop.Accounts.Error.Failed')
         return dbus.ObjectPath(path_of(str(name)))
@@ -213,31 +215,24 @@ class Accounts(dbus.service.Object):
         make(name)
         return dbus.ObjectPath(path_of(name))
 
-    @dbus.service.method('org.freedesktop.Accounts', in_signature='xb', async_callbacks=('reply_cb', 'error_cb'))
-    def DeleteUser(self, uid, remove, reply_cb, error_cb):
+    @dbus.service.method('org.freedesktop.Accounts', in_signature='xb')
+    def DeleteUser(self, uid, remove):
+        """Block in DeleteUser (as real AccountsService does via g_spawn_sync on userdel) when .slowdel is set."""
         uid_i, rem_b = int(uid), bool(remove)
         log(op='DeleteUser', uid=uid_i, remove=rem_b)
-
-        def finish():
-            if os.path.exists(logfile + '.faildel'):
-                log(op='DeleteUserDone', uid=uid_i, remove=rem_b, ok=False)
-                error_cb(dbus.exceptions.DBusException('injected delete failure',
-                                                       name='org.freedesktop.Accounts.Error.Failed'))
-                return False
-            for n, u in list(users.items()):
-                if u['uid'] == uid_i:
-                    objects.pop(n).remove_from_connection()
-                    del users[n]
-                    log(op='DeleteUserDone', uid=uid_i, remove=rem_b, ok=True)
-                    reply_cb()
-                    return False
-            error_cb(dbus.exceptions.DBusException('none', name='org.freedesktop.Accounts.Error.Failed'))
-            return False
-
         if rem_b and os.path.exists(logfile + '.slowdel'):
-            GLib.timeout_add(12000, finish)
-            return
-        finish()
+            time.sleep(12)
+        if os.path.exists(logfile + '.faildel'):
+            log(op='DeleteUserDone', uid=uid_i, remove=rem_b, ok=False)
+            raise dbus.exceptions.DBusException('injected delete failure',
+                                                name='org.freedesktop.Accounts.Error.Failed')
+        for n, u in list(users.items()):
+            if u['uid'] == uid_i:
+                objects.pop(n).remove_from_connection()
+                del users[n]
+                log(op='DeleteUserDone', uid=uid_i, remove=rem_b, ok=True)
+                return
+        raise dbus.exceptions.DBusException('none', name='org.freedesktop.Accounts.Error.Failed')
 
 
 class Login(dbus.service.Object):

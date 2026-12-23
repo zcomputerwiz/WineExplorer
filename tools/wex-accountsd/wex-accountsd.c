@@ -33,7 +33,6 @@
 #include <limits.h>
 #include <poll.h>
 #include <pwd.h>
-#include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -95,28 +94,29 @@ static const char *group_path = "/etc/group", *passwd_path = "/etc/passwd", *com
 #define DELETE_FILES_TIMEOUT_USEC (30ULL * 60 * 1000000ULL) /* explicit bound for an asynchronous DeleteUser(remove_files=1) call */
 #define CONN_IDLE_USEC (5 * 1000000ULL)             /* matches SO_RCVTIMEO on an idle client connection */
 
+struct user_info
+{
+    char path[256], name[64], full[256];
+    uint32_t uid, type, locked;
+    int system_account;
+};
+
 struct pending_delete
 {
-    struct pending_delete *next;
     sd_bus_slot *slot;
     uint32_t uid;
     char logname[64];
     char err_name[128];
+    struct user_info *snap;   /* taken before DeleteUser; excludes the account being deleted */
+    uint32_t snap_count;
     int waiting;
     int done;
     int status;
 };
 
 static sd_bus *bus;
-static struct pending_delete *pending_deletes;
-static volatile sig_atomic_t stop_requested;
+static struct pending_delete *pending_delete;
 static unsigned int uid_min = 1000, uid_max = 60000;
-
-static void on_stop_signal( int sig )
-{
-    (void)sig;
-    stop_requested = 1;
-}
 
 static uint64_t monotonic_usec( void )
 {
@@ -351,25 +351,27 @@ static int open_bus( void )
     return 1;
 }
 
-static void abort_pending_deletes( const char *why )
+static void free_pending_delete( struct pending_delete *pd )
 {
-    struct pending_delete *pd = pending_deletes;
+    if (!pd) return;
+    if (pd->slot) sd_bus_slot_unref( pd->slot );
+    free( pd->snap );
+    free( pd );
+}
 
-    pending_deletes = NULL;
-    while (pd)
-    {
-        struct pending_delete *next = pd->next;
+static void abort_pending_delete( const char *why )
+{
+    struct pending_delete *pd = pending_delete;
 
-        if (pd->slot) sd_bus_slot_unref( pd->slot );
-        logf_( "deferred delete of user '%s' (uid %u) no longer tracked: %s", pd->logname, pd->uid, why );
-        free( pd );
-        pd = next;
-    }
+    if (!pd) return;
+    pending_delete = NULL;
+    logf_( "deferred delete of user '%s' (uid %u) no longer tracked: %s", pd->logname, pd->uid, why );
+    free_pending_delete( pd );
 }
 
 static void drop_bus( void )
 {
-    abort_pending_deletes( "bus closed" );
+    abort_pending_delete( "bus closed" );
     if (bus) sd_bus_flush_close_unref( bus );
     bus = NULL;
 }
@@ -472,13 +474,6 @@ static int uid_in_range( uid_t uid )
     return uid != 0 && uid != 65534 && uid >= uid_min && uid <= uid_max;
 }
 
-struct user_info
-{
-    char path[256], name[64], full[256];
-    uint32_t uid, type, locked;
-    int system_account;
-};
-
 static int prop_string( const char *path, const char *name, char *out, size_t size )
 {
     sd_bus_error err = SD_BUS_ERROR_NULL;
@@ -530,9 +525,13 @@ static int find_user( const char *name, struct user_info *u )
     r = sd_bus_call_method( bus, ACC_DEST, ACC_PATH, ACC_IFACE, "FindUserByName", &err, &reply, "s", name );
     if (r < 0)
     {
-        r = map_error( r, &err );
+        int is_timeout = (r == -ETIMEDOUT) ||
+                         (err.name && (strstr( err.name, "Timeout" ) || strstr( err.name, "NoReply" )));
+        int status = map_error( r, &err );
         sd_bus_error_free( &err );
-        return r == WEXA_BUSY ? WEXA_NOT_FOUND : r;
+        if (is_timeout)
+            return status == WEXA_UNAVAILABLE ? WEXA_UNAVAILABLE : WEXA_BUSY;
+        return status == WEXA_BUSY ? WEXA_NOT_FOUND : status;
     }
     sd_bus_error_free( &err );
     if (sd_bus_message_read( reply, "o", &path ) < 0 || !path) { sd_bus_message_unref( reply ); return WEXA_BUSY; }
@@ -755,18 +754,18 @@ static size_t record_size( const struct user_info *u )
     return 2 + (n > WEXA_MAX_STR ? WEXA_MAX_STR : n) + 2 + (f > WEXA_MAX_STR ? WEXA_MAX_STR : f) + 12;
 }
 
-/* F1: a page of the users. The reply is u32 total, u32 first (the start asked for), u32 count in this page, then the
- * records; the page stops before a record that does not fit, and the client asks again from first + count. */
-static int op_list( struct writer *w, uint32_t start )
+/* Collect regular non-system users from AccountsService; optionally exclude one uid (for the delete snapshot). */
+static int collect_users( struct user_info **out, uint32_t *total_out, int has_exclude, uint32_t exclude_uid, int strict )
 {
     sd_bus_error err = SD_BUS_ERROR_NULL;
     sd_bus_message *reply = NULL;
     const char *path;
     struct user_info *all = malloc( MAX_LIST * sizeof(*all) );
-    uint32_t total = 0, count = 0, i;
-    size_t count_at;
+    uint32_t total = 0;
     int r;
 
+    *out = NULL;
+    *total_out = 0;
     if (!all) return WEXA_BUSY;
     r = sd_bus_call_method( bus, ACC_DEST, ACC_PATH, ACC_IFACE, "ListCachedUsers", &err, &reply, "" );
     if (r < 0) { r = map_error( r, &err ); sd_bus_error_free( &err ); free( all ); return r; }
@@ -775,14 +774,35 @@ static int op_list( struct writer *w, uint32_t start )
     {
         struct user_info u;
         char name[64], pathcopy[256];
+        int pr, fr;
 
         snprintf( pathcopy, sizeof(pathcopy), "%s", path );
         /* the name is a property of the user object */
-        if (prop_string( pathcopy, "UserName", name, sizeof(name) ) < 0 || find_user( name, &u ) != WEXA_OK) continue;
+        if ((pr = prop_string( pathcopy, "UserName", name, sizeof(name) )) < 0)
+        {
+            if (strict) { sd_bus_message_unref( reply ); free( all ); return map_error( pr, NULL ); }
+            continue;
+        }
+        if ((fr = find_user( name, &u )) != WEXA_OK)
+        {
+            if (strict && fr != WEXA_NOT_FOUND) { sd_bus_message_unref( reply ); free( all ); return fr; }
+            continue;
+        }
         if (!uid_in_range( u.uid ) || u.system_account) continue;
+        if (has_exclude && u.uid == exclude_uid) continue;
         all[total++] = u;
     }
     sd_bus_message_unref( reply );
+    *out = all;
+    *total_out = total;
+    return WEXA_OK;
+}
+
+static int write_user_page( struct writer *w, uint32_t start, const struct user_info *all, uint32_t total )
+{
+    uint32_t count = 0, i;
+    size_t count_at;
+
     wr_u32( w, total );
     wr_u32( w, start );
     count_at = w->used;
@@ -794,8 +814,22 @@ static int op_list( struct writer *w, uint32_t start )
         count++;
     }
     memcpy( w->p + count_at, &count, 4 );
-    free( all );
     return w->bad ? WEXA_BAD_ARGUMENT : WEXA_OK;
+}
+
+/* F1: a page of the users. The reply is u32 total, u32 first (the start asked for), u32 count in this page, then the
+ * records; the page stops before a record that does not fit, and the client asks again from first + count. */
+static int op_list( struct writer *w, uint32_t start )
+{
+    struct user_info *all = NULL;
+    uint32_t total = 0;
+    int r;
+
+    if (pending_delete) return write_user_page( w, start, pending_delete->snap, pending_delete->snap_count );
+    if ((r = collect_users( &all, &total, 0, 0, 0 )) != WEXA_OK) return r;
+    r = write_user_page( w, start, all, total );
+    free( all );
+    return r;
 }
 
 /* the same paging for the members of the administrator group: u32 total, u32 first, u32 count, the names */
@@ -858,15 +892,6 @@ static void set_logname( char *out, const char *name )
     memcpy( out, name, n + 1 );
 }
 
-static struct pending_delete *find_pending_delete( uint32_t uid )
-{
-    struct pending_delete *pd;
-
-    for (pd = pending_deletes; pd; pd = pd->next)
-        if (pd->uid == uid) return pd;
-    return NULL;
-}
-
 static int delete_user_cb( sd_bus_message *m, void *userdata, sd_bus_error *ret_error )
 {
     struct pending_delete *pd = userdata;
@@ -887,32 +912,21 @@ static int delete_user_cb( sd_bus_message *m, void *userdata, sd_bus_error *ret_
     return 0;
 }
 
-/* Reap deferred DeleteUser calls whose reply arrived; sync_after_change runs outside sd_bus_process. */
-static void reap_pending_deletes( void )
+/* Reap the deferred DeleteUser call once its reply has arrived; sync_after_change runs outside sd_bus_process
+ * and only after pending_delete is cleared so nothing touches AccountsService while it is blocked. */
+static void reap_pending_delete( void )
 {
-    struct pending_delete **pp = &pending_deletes, *done_list = NULL, *pd;
+    struct pending_delete *pd = pending_delete;
 
-    while (*pp)
-    {
-        pd = *pp;
-        if (!pd->done || pd->waiting) { pp = &pd->next; continue; }
-        *pp = pd->next;
-        pd->next = done_list;
-        done_list = pd;
-    }
-    while (done_list)
-    {
-        pd = done_list;
-        done_list = pd->next;
-        if (pd->slot) sd_bus_slot_unref( pd->slot );
-        if (pd->status != WEXA_OK)
-            logf_( "deferred delete of user '%s' (uid %u) failed: status %d (%s)",
-                   pd->logname, pd->uid, pd->status, pd->err_name );
-        else
-            logf_( "deferred delete of user '%s' (uid %u) completed", pd->logname, pd->uid );
-        free( pd );
-        if (bus) sync_after_change();
-    }
+    if (!pd || !pd->done || pd->waiting) return;
+    pending_delete = NULL;
+    if (pd->status != WEXA_OK)
+        logf_( "deferred delete of user '%s' (uid %u) failed: status %d (%s)",
+               pd->logname, pd->uid, pd->status, pd->err_name );
+    else
+        logf_( "deferred delete of user '%s' (uid %u) completed", pd->logname, pd->uid );
+    free_pending_delete( pd );
+    if (bus) sync_after_change();
 }
 
 static void drain_bus( void )
@@ -927,23 +941,14 @@ static void drain_bus( void )
         drop_bus();
         return;
     }
-    reap_pending_deletes();
+    reap_pending_delete();
 }
 
-static void unlink_pending_delete( struct pending_delete *target )
-{
-    struct pending_delete **pp = &pending_deletes;
-
-    while (*pp)
-    {
-        if (*pp == target) { *pp = target->next; return; }
-        pp = &(*pp)->next;
-    }
-}
-
-/* DeleteUser with remove_files=1 may take minutes (userdel removes the home folder and Wine prefix).
- * Send it asynchronously with an explicit long timeout, wait up to DELETE_WAIT_USEC (~8 s), and if it
- * has not answered yet return WEXA_DELETE_PENDING while the event loop continues serving requests. */
+/* DeleteUser with remove_files=1 blocks AccountsService's main thread (g_spawn_sync on userdel).
+ * Take a snapshot (without the account being deleted) first; if that fails, do not start the deletion.
+ * Send DeleteUser asynchronously with an explicit 30-minute timeout, wait up to DELETE_WAIT_USEC (~8 s),
+ * and if it has not answered yet return WEXA_DELETE_PENDING while serving reads from the snapshot and
+ * returning WEXA_BUSY for all changes. */
 static int op_delete_user_files( const struct user_info *u, const char *logname )
 {
     struct pending_delete *pd;
@@ -956,19 +961,24 @@ static int op_delete_user_files( const struct user_info *u, const char *logname 
     pd->waiting = 1;
     set_logname( pd->logname, logname );
 
+    if ((r = collect_users( &pd->snap, &pd->snap_count, 1, u->uid, 1 )) != WEXA_OK)
+    {
+        free_pending_delete( pd );
+        return r == WEXA_UNAVAILABLE ? WEXA_UNAVAILABLE : WEXA_BUSY;
+    }
+
     r = sd_bus_message_new_method_call( bus, &m, ACC_DEST, ACC_PATH, ACC_IFACE, "DeleteUser" );
     if (r >= 0) r = sd_bus_message_append( m, "xb", (int64_t)u->uid, 1 );
-    if (r < 0) { if (m) sd_bus_message_unref( m ); free( pd ); return WEXA_BUSY; }
+    if (r < 0) { if (m) sd_bus_message_unref( m ); free_pending_delete( pd ); return WEXA_BUSY; }
 
     r = sd_bus_call_async( bus, &pd->slot, m, delete_user_cb, pd, DELETE_FILES_TIMEOUT_USEC );
     sd_bus_message_unref( m );
-    if (r < 0) { free( pd ); return map_error( r, NULL ); }
+    if (r < 0) { free_pending_delete( pd ); return map_error( r, NULL ); }
 
-    pd->next = pending_deletes;
-    pending_deletes = pd;
+    pending_delete = pd;
 
     deadline = monotonic_usec() + DELETE_WAIT_USEC;
-    while (!pd->done && !stop_requested)
+    while (!pd->done)
     {
         struct pollfd pfd;
         int fd, events, pr;
@@ -993,27 +1003,20 @@ static int op_delete_user_files( const struct user_info *u, const char *logname 
     if (pd->done)
     {
         status = pd->status;
-        unlink_pending_delete( pd );
-        if (pd->slot) sd_bus_slot_unref( pd->slot );
-        free( pd );
-        reap_pending_deletes();
+        pending_delete = NULL;
+        free_pending_delete( pd );
         if (status == WEXA_OK && bus) sync_after_change();
         return status;
     }
     if (r < 0)
     {
-        unlink_pending_delete( pd );
-        if (pd->slot) sd_bus_slot_unref( pd->slot );
-        free( pd );
+        pending_delete = NULL;
+        free_pending_delete( pd );
         drop_bus();
         return map_error( r, NULL );
     }
-    if (stop_requested)
-        logf_( "deferred delete of user '%s' (uid %u) interrupted by shutdown", pd->logname, pd->uid );
-    else
-        logf_( "deferred delete of user '%s' (uid %u) still running after %llu s",
-               pd->logname, pd->uid, (unsigned long long)(DELETE_WAIT_USEC / 1000000ULL) );
-    reap_pending_deletes();
+    logf_( "deferred delete of user '%s' (uid %u) still running after %llu s",
+           pd->logname, pd->uid, (unsigned long long)(DELETE_WAIT_USEC / 1000000ULL) );
     return WEXA_DELETE_PENDING;
 }
 
@@ -1152,7 +1155,8 @@ static int handle_op( const struct wexa_request *req, const uint8_t *body, struc
     change = req->op >= WEXA_CREATE_USER;
     if (req->verdict == WEXA_VERDICT_NONE || req->verdict > WEXA_VERDICT_ELEVATED) return WEXA_DENIED;
     if (change && req->verdict != WEXA_VERDICT_ELEVATED) return WEXA_DENIED;
-    if (!open_bus()) return WEXA_UNAVAILABLE;
+    if (change && pending_delete) return WEXA_BUSY;
+    if (!pending_delete && !open_bus()) return WEXA_UNAVAILABLE;
 
     switch (req->op)
     {
@@ -1171,6 +1175,17 @@ static int handle_op( const struct wexa_request *req, const uint8_t *body, struc
         rd_str( &r, name, sizeof(name) );
         if (r.bad || r.p != r.end) return WEXA_BAD_REQUEST;
         set_logname( logname, name );
+        if (pending_delete)
+        {
+            uint32_t i;
+            for (i = 0; i < pending_delete->snap_count; i++)
+                if (!strcmp( pending_delete->snap[i].name, name ))
+                {
+                    wr_record( w, &pending_delete->snap[i] );
+                    return WEXA_OK;
+                }
+            return WEXA_NOT_FOUND;
+        }
         if (!valid_user_name( name ) && !getpwnam( name )) return WEXA_NOT_FOUND;
         if ((status = find_user( name, &u )) != WEXA_OK) return status;
         if (!uid_in_range( u.uid ) || u.system_account) return WEXA_NOT_FOUND;
@@ -1236,7 +1251,6 @@ static int handle_op( const struct wexa_request *req, const uint8_t *body, struc
         if (u.uid == req->caller_uid) return WEXA_DENIED;
         if (is_admin_name( name ) && !other_active_admins( name )) return WEXA_LAST_ADMIN;
         if (is_logged_in( u.uid )) return WEXA_LOGGED_IN;
-        if (find_pending_delete( u.uid )) return WEXA_BUSY;
         if (value) return op_delete_user_files( &u, logname );
         {
             sd_bus_error err = SD_BUS_ERROR_NULL;
@@ -1353,7 +1367,7 @@ static int serve_datagram( int fd, uint8_t *buf )
     rep.status = (uint16_t)handle( &req, buf + sizeof(req), &w, logname );
     explicit_bzero( buf, (size_t)n );   /* the request may hold a hash: it does not stay in the receive buffer (F4) */
     if (rep.status != WEXA_OK) w.used = 0;
-    if (rep.status == WEXA_UNAVAILABLE && (!pending_deletes || !bus || sd_bus_is_open( bus ) <= 0)) drop_bus();
+    if (rep.status == WEXA_UNAVAILABLE && (!pending_delete || !bus || sd_bus_is_open( bus ) <= 0)) drop_bus();
     rep.body_len = (uint32_t)w.used;
     memcpy( out, &rep, sizeof(rep) );
     /* a line per request: the operation, the kind of verdict, the account named and the result; never the hash */
@@ -1376,15 +1390,16 @@ static void serve_connection( int fd )
     if (!peer_ok( fd )) { logf_( "peer refused" ); return; }
     setsockopt( fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv) );
     /* once per start of the helper: the root-run reconcile repairs the passwordless group (a member whose field is not
-     * empty is removed, an empty field's account is added), so that a change made outside of us never stands */
-    if (!blank_checked && bus)
+     * empty is removed, an empty field's account is added), so that a change made outside of us never stands.
+     * Postponed while a deferred DeleteUser runs so no bus call races it. */
+    if (!blank_checked && bus && !pending_delete)
     {
         blank_checked = 1;
         if (start_blank_reconcile() != WEXA_OK) logf_( "the blank-password reconcile could not be started" );
     }
     idle_deadline = monotonic_usec() + CONN_IDLE_USEC;
 
-    while (!stop_requested)
+    for (;;)
     {
         struct pollfd pfds[2];
         nfds_t nfds = 1;
@@ -1392,11 +1407,15 @@ static void serve_connection( int fd )
         int bus_idx = -1, r;
 
         drain_bus();
-        if (stop_requested) break;
+        if (!blank_checked && bus && !pending_delete)
+        {
+            blank_checked = 1;
+            if (start_blank_reconcile() != WEXA_OK) logf_( "the blank-password reconcile could not be started" );
+        }
         pfds[0].fd = fd;
         pfds[0].events = POLLIN;
         pfds[0].revents = 0;
-        if (bus && pending_deletes)
+        if (bus && pending_delete)
         {
             int bfd = sd_bus_get_fd( bus ), bev = sd_bus_get_events( bus );
             if (bfd >= 0 && bev >= 0)
@@ -1483,16 +1502,7 @@ int main( int argc, char **argv )
     if (sd_listen_fds( 0 ) == 1) listener = SD_LISTEN_FDS_START;
     else { logf_( "no socket from systemd" ); return 1; }
     if (listener < 0) { logf_( "cannot listen: %s", strerror( errno ) ); return 1; }
-    {
-        struct sigaction sa;
-
-        memset( &sa, 0, sizeof(sa) );
-        sa.sa_handler = on_stop_signal;
-        sigemptyset( &sa.sa_mask );
-        sigaction( SIGTERM, &sa, NULL );
-        sigaction( SIGINT, &sa, NULL );
-    }
-    while (!stop_requested)
+    for (;;)
     {
         struct pollfd pfds[2];
         nfds_t nfds = 1;
@@ -1500,11 +1510,10 @@ int main( int argc, char **argv )
         int has_idle = 0, bus_idx = -1, fd, r;
 
         drain_bus();
-        if (stop_requested) break;
         pfds[0].fd = listener;
         pfds[0].events = POLLIN;
         pfds[0].revents = 0;
-        if (bus && pending_deletes)
+        if (bus && pending_delete)
         {
             int bfd = sd_bus_get_fd( bus ), bev = sd_bus_get_events( bus );
             if (bfd >= 0 && bev >= 0)
@@ -1528,7 +1537,7 @@ int main( int argc, char **argv )
             if (bus_idx >= 0) { drain_bus(); continue; }
             break;   /* idle: socket activation starts us again */
         }
-        if (r < 0) { if (errno == EINTR) continue; close( listener ); abort_pending_deletes( "poll error" ); drop_bus(); return 1; }
+        if (r < 0) { if (errno == EINTR) continue; close( listener ); abort_pending_delete( "poll error" ); drop_bus(); return 1; }
         if (bus_idx >= 0 && pfds[bus_idx].revents) drain_bus();
         if (pfds[0].revents & POLLIN)
         {
@@ -1538,8 +1547,8 @@ int main( int argc, char **argv )
         }
     }
     close( listener );
-    if (bus && pending_deletes) drain_bus();
-    if (pending_deletes) abort_pending_deletes( "service stopping; AccountsService continues the deletion" );
+    if (bus && pending_delete) drain_bus();
+    if (pending_delete) abort_pending_delete( "service stopping; AccountsService continues the deletion" );
     drop_bus();
     return 0;
 }

@@ -803,15 +803,31 @@ static void apply_page( void )
     }
     case PAGE_DELETE_SURE:
     {
+        WCHAR deleted[64];
         DWORD err;
 
         wait_cursor();
+        lstrcpynW( deleted, current()->name, ARRAY_SIZE(deleted) );
         err = account_delete( ua.dlg, current(), ua.delete_files );
         if (err == ERROR_IO_PENDING)
         {
+            unsigned int i;
+
             SetCursor( LoadCursorW( NULL, (const WCHAR *)IDC_ARROW ) );
             message( MB_ICONINFORMATION, IDS_MSG_DEL_PENDING, current()->display );
-            reload( NULL );
+            if (reload( NULL ))
+            {
+                /* AccountsService may be blocked while userdel runs: drop the deleted account locally */
+                for (i = 0; i < ua.count; i++)
+                {
+                    if (lstrcmpiW( ua.accounts[i].name, deleted )) continue;
+                    DeleteObject( ua.accounts[i].picture );
+                    memmove( &ua.accounts[i], &ua.accounts[i + 1], (ua.count - i - 1) * sizeof(ua.accounts[0]) );
+                    ua.count--;
+                    break;
+                }
+                ua.current = own_index();
+            }
             go( PAGE_HOME );
             break;
         }

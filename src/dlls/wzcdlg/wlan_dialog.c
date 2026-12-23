@@ -352,8 +352,19 @@ static BOOL connect_or_disconnect(HWND hwnd, WLAN_NETWORK_ENTRY *entry, int idx)
     {
         if (entry->is_saved)
         {
-            g_retry_saved_idx = idx;
-            g_retry_saved_reason = reason;
+            if (reason & WEX_NET_FAIL_RESTORE_FAILED)
+            {
+                entry->is_saved = FALSE;
+                if (idx >= 0 && idx < g_scan_count && !wcscmp(g_scan_entries[idx].ssid, entry->ssid))
+                    g_scan_entries[idx].is_saved = FALSE;
+                g_retry_saved_idx = -1;
+                g_retry_saved_reason = 0;
+            }
+            else
+            {
+                g_retry_saved_idx = idx;
+                g_retry_saved_reason = reason & WEX_NET_FAIL_REASON_MASK;
+            }
             update_security_pane(hwnd, idx);
         }
         if (IsWindowVisible(GetDlgItem(hwnd, IDC_WZCQCFG_WEPK)))

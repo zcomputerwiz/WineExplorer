@@ -452,17 +452,28 @@ void netcon_error_text(DWORD err, DWORD reason, const char *message, WCHAR *text
         return;
     case ERROR_TIMEOUT:
     case ERROR_CONNECTION_ABORTED:
-        lstrcpynW(text, reasons[reason < ARRAY_SIZE(reasons) ? reason : 0], count);
-        return;
+        lstrcpynW(text, reasons[(reason & WEX_NET_FAIL_REASON_MASK) < ARRAY_SIZE(reasons) ? (reason & WEX_NET_FAIL_REASON_MASK) : 0], count);
+        break;
+    default:
+        lstrcpynW(text, L"NetworkManager did not accept the change.", count);
+        if (message && message[0])
+        {
+            from_utf8(message, detail, ARRAY_SIZE(detail));
+            if (lstrlenW(text) + 3 < count)
+            {
+                int avail = count - lstrlenW(text) - 3;
+                lstrcatW(text, L"\n\n");
+                lstrcpynW(text + lstrlenW(text), detail, avail + 1);
+            }
+        }
+        break;
     }
-    lstrcpynW(text, L"NetworkManager did not accept the change.", count);
-    if (!message || !message[0]) return;
-    from_utf8(message, detail, ARRAY_SIZE(detail));
-    if (lstrlenW(text) + 3 < count)
+    if ((reason & WEX_NET_FAIL_RESTORE_FAILED) && lstrlenW(text) + 3 < count)
     {
-        int avail = count - lstrlenW(text) - 3;
-        lstrcatW(text, L"\n\n");
-        lstrcpynW(text + lstrlenW(text), detail, avail + 1);
+        static const WCHAR restore_note[] =
+            L"\n\nThe previous network key could not be restored. Type the network key to connect again.";
+        int avail = count - lstrlenW(text) - 1;
+        lstrcpynW(text + lstrlenW(text), restore_note, avail + 1);
     }
 }
 
