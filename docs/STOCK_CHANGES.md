@@ -11957,3 +11957,62 @@ that process ends, X destroys them all, unless `WINE_X11_RETAIN_DESKTOP` keeps t
 * Known limit: an OpenGL window stays empty in the new shell (one check; Vulkan not tested).
 * Test: `scripts/wexbuild-root/x11-shell-gone.sh`, 64 and 32 bit: 76 of 76 checks, also with `COMPOSITION=1`. With `SAME_ID=1`,
   21 of 21; without the message for an unchanged id the windows stayed away in 4 of 4 rounds.
+
+## server: FlushFileBuffers waits for remote reads on bridged named pipes (BXSRV-23, `claude/pipe-bridge-flush-r2`)
+
+**Session link version 18** (`WEX_SESSION0_VERSION` in `include/wine/wex_session0.h`; old and new
+servers do not understand each other, so session 0's server, every user's server, and `wex-s0-run` ship together).
+
+- `include/wine/wex_session0.h`: bumped `WEX_SESSION0_VERSION` from 17 to 18 for the pipe bridge acknowledgement frame.
+- `server/named_pipe.c`: added read acknowledgements (`PIPE_BRIDGE_ACK = 0xfffffffe`, followed by little-endian `uint64_t`
+  message count and `uint64_t` byte count, 20 bytes total) and credit-based flow control (`PIPE_BRIDGE_MAX_QUEUED` bytes or one
+  frame up to `PIPE_BRIDGE_MAX_MESSAGE` when `tx_in_flight_bytes` is zero, and `PIPE_BRIDGE_MAX_UNACKED_MSGS` 16384 messages) on
+  the pipe bridge stream socket, in both directions (forward and B284 reverse).
+  - `pipe_end_flush` keeps the flush pending on `ASYNC_TYPE_WAIT` while the bridge's local `message_queue` is non-empty or
+    `tx_unacked_msgs` is non-zero; `pipe_bridge_flush` is the one place that completes a pending flush with `STATUS_SUCCESS`
+    (when both `message_queue` is empty and `tx_unacked_msgs` is zero, including when a write it waited for was cancelled), and
+    any disconnect/EOF/error wakes it through `pipe_end_disconnect` with `STATUS_PIPE_BROKEN` or `STATUS_PIPE_DISCONNECTED`.
+  - `message_queue_read` calls `pipe_bridge_note_read` only when a whole queued message is completed and freed (both fast and
+    slow paths, covering message mode, byte mode, partial reads and zero-length messages); `reselect_read_queue` calls
+    `pipe_bridge_flush` to transmit pending ACKs between frames and ahead of new messages, saving partial ACKs in `tx_ack` /
+    `tx_ack_pos` so a full socket never loses or tears an ACK. `PIPE_BRIDGE_DISCONNECT` is only sent when neither `tx_head_pos`
+    nor `tx_ack_pos` is non-zero.
+  - Because senders respect the credit window, receivers keep `POLLIN` enabled (including while draining queued data after a
+    close, discarding in-window incoming frames into a stack buffer with no allocation and a per-event byte budget) so ACKs,
+    disconnects, and EOF never deadlock behind a paused `POLLIN`. When the 64-frame per-poll budget ends `pipe_bridge_poll_event`
+    while `POLLIN` and `POLLHUP`/`POLLERR` are both set, the bridge stays alive to read the rest at the next poll event.
+  - **C2 (broken peer):** every protocol violation and failed allocation sets `bridge->broken = 1` via `goto broken;`;
+    `pipe_bridge_closed` cuts it off immediately with `pipe_bridge_finish` and no drain (ordinary remote close keeps draining).
+  - **C4 (half-sent frame cancelled or nonblocking):** `reselect_write_queue` keeps the head message of a bridge's queue when
+    `tx_head_pos != 0` (via `pipe_bridge_frame_started`), releasing/completing its async as before (and reporting `in_size`
+    rather than `read_pos` in nonblocking mode so the writer does not resend the rest, N1) and still counting its remaining
+    bytes in `avail` until `pipe_bridge_flush` finishes sending the frame.
+  - **C3 (no assert):** `pipe_bridge_note_read` logs any read-accounting mismatch to `stderr` (only when `broken` is not yet
+    set), marks `bridge->broken = 1`, and calls `shutdown( sock, SHUT_RDWR )` instead of `assert()`, freeing nothing inside
+    the call.
+  - **Drain timeout:** the 10 s idle drain timeout resets whenever an ACK arrives while draining, capped at 60 s total
+    (`monotonic_time`, `PIPE_BRIDGE_DRAIN_IDLE_SECS` / `PIPE_BRIDGE_DRAIN_MAX_SECS`).
+  - Security: invalid ACKs (zero count, count > `tx_unacked_msgs`, bytes > `tx_in_flight_bytes`, or clearing all messages with
+    bytes remaining), frames past the window, `PIPE_BRIDGE_MAX_UNACKED_MSGS` exceeded, and `PIPE_BRIDGE_DISCONNECT` from a
+    session close the connection immediately with no memory allocation, no wrap-around, and a 64-frame per-poll budget.
+  - `pipe_bridge_deliver` returns 0 on OOM so the caller marks the bridge broken and closes it immediately rather than silently
+    dropping a message and leaving a flush stuck forever.
+- WineExplorer: `scripts/bxsrv23-flush-probe.c` (modes `flush`, `msg2`, `zero`, `partial`, `noflush`, `close`, `kill`,
+  `client-flush`, `burst`, `burst-client`, `big`, `both`, `cancel`, `cancel-mid`, `nowait-mid`, `poke-client`, `unread`,
+  `rst-flush`), `scripts/lab/bridge-poke.py`, `scripts/b284-reverse-probe.c` (`rpc1000`, `serve-rpc-stop`, `raw-rpc-close`,
+  `raw-rpc-unread`), and rows in `s0_bridge`, `s0_reverse`, and `s0_reconnect` (`scripts/test_sysrun_server.sh`).
+- Run on wexgpo2, 2026-12-22: these sections, `s0_service` and `c7_msi` pass (144 checks). On the server without the change 21 of
+  the 27 new checks of `s0_bridge` fail; the other six (disconnect without a flush, the two bursts, 6 MB both ways, the two RPC
+  closes) are guards for what must stay as it was. There an older check of B104 lost its answer too (error 233), once in two runs.
+
+## rpcrt4: do not call FlushFileBuffers when closing a named-pipe RPC connection (BXSRV-23, `claude/pipe-bridge-flush-r2`)
+
+- `dlls/rpcrt4/rpc_transport.c` (`rpcrt4_conn_np_close`): removed `FlushFileBuffers(connection->pipe)` before
+  `CloseHandle(connection->pipe)`. A closed pipe handle still delivers everything that was written (including over the session 0
+  bridge via its draining path), whereas `FlushFileBuffers` now waits for the remote reader and would hold `RPCRT4_io_thread`,
+  worker threads, and `RpcMgmtWaitServerListen` indefinitely for a client that does not read.
+- What this does not cure: a client that never reads can still hold a service's stop through a pending write once 4 MB of
+  answers are unread; stock Wine on a local pipe behaves the same way.
+- Tests: `bxsrv23_rpc_fwd_close_delivers_answer`, `bxsrv23_rpc_fwd_unread_does_not_hold_stop` (`s0_bridge`),
+  `bxsrv23_rpc_rev_close_delivers_answer`, `bxsrv23_rpc_rev_unread_does_not_hold_stop` (`s0_reverse`): pass, 2026-12-22. Wine's own
+  tests rpcrt4 `rpc`, `server` and `cstub` and ole32 `marshal`, 64 and 32 bit: the same counts before and after, no failure.
