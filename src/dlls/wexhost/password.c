@@ -56,7 +56,8 @@ enum password_result
     PASSWORD_DONE,       /* changed; or, when it was only to be checked, right */
     PASSWORD_WRONG,      /* the old password is not the user's */
     PASSWORD_REFUSED,    /* the new one is not taken; message says why, when PAM said it */
-    PASSWORD_NO_SERVICE  /* no passwd on this system, or it did not answer */
+    PASSWORD_NO_SERVICE, /* no passwd on this system, or it did not answer */
+    PASSWORD_UNCERTAIN   /* passwd was killed or stopped answering after both new passwords were sent */
 };
 
 enum prompt { PROMPT_NONE, PROMPT_OLD, PROMPT_NEW };
@@ -182,9 +183,9 @@ static enum password_result exchange_password( const char *old_password, const c
             if (!new_password) { done = 1; break; }
             /* new, new again; a third time means that this one was refused, and message says why */
             if (new_sent == 2) { done = 1; break; }
-            new_sent++;
             message[0] = 0;
-            if (!answer( to_child[1], new_password )) done = 1;
+            if (!answer( to_child[1], new_password )) { done = 1; break; }
+            new_sent++;
         }
         len = 0;
         text[0] = 0;
@@ -199,7 +200,10 @@ static enum password_result exchange_password( const char *old_password, const c
         while (waitpid( pid, &status, 0 ) < 0 && errno == EINTR) ;
     }
 
-    if (pid <= 0 || hung || (WIFEXITED(status) && WEXITSTATUS(status) == 127)) return PASSWORD_NO_SERVICE;
+    if (pid <= 0 || (WIFEXITED(status) && WEXITSTATUS(status) == 127)) return PASSWORD_NO_SERVICE;
+    if (accepted && new_password && new_sent == 2 && !done && (hung || WIFSIGNALED(status)))
+        return PASSWORD_UNCERTAIN;
+    if (hung) return PASSWORD_NO_SERVICE;
     if (accepted)
     {
         if (!new_password) return PASSWORD_DONE;
@@ -236,10 +240,14 @@ NTSTATUS password_change( void *args )
     TRACE( "result %u\n", result );
     switch (result)
     {
-    case PASSWORD_DONE:    params->err = ERROR_SUCCESS; break;
-    case PASSWORD_WRONG:   params->err = ERROR_INVALID_PASSWORD; break;
-    case PASSWORD_REFUSED: params->err = ERROR_PASSWORD_RESTRICTION; break;
-    default:               params->err = ERROR_NOT_SUPPORTED; break;
+    case PASSWORD_DONE:      params->err = ERROR_SUCCESS; break;
+    case PASSWORD_WRONG:     params->err = ERROR_INVALID_PASSWORD; break;
+    case PASSWORD_REFUSED:   params->err = ERROR_PASSWORD_RESTRICTION; break;
+    case PASSWORD_UNCERTAIN:
+        snprintf( params->message, sizeof(params->message), "It is not certain which password counts now. Try the new one first." );
+        params->err = ERROR_GEN_FAILURE;
+        break;
+    default:                 params->err = ERROR_NOT_SUPPORTED; break;
     }
     return STATUS_SUCCESS;
 }

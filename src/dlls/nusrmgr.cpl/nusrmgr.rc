@@ -105,6 +105,7 @@ STRINGTABLE
     IDS_NOPW_HEAD "Are you sure you want to remove %s's password?"
     IDS_NOPW_HEAD_OWN "Are you sure you want to remove your password?"
     IDS_NOPW_NOTE "If you remove the password, other people can log on to the account at this computer and change its settings. Without a password the account works at the logon screen only."
+    IDS_NOPW_OWN_WARN "If you remove your password, saved passwords and encrypted data protected with it may be lost and cannot be recovered."
     IDS_NOPW_ASK "To confirm, type your current password:"
     IDS_NOPW_BUTTON "Remove Password"
 

@@ -169,6 +169,7 @@ typedef struct
     BOOL  connected;
     BOOL  sae_only;           /* WPA3-only network */
     char  security[24];       /* "WPA2-PSK", "WPA3", ... empty when open */
+    BOOL  saved;              /* a saved profile exists in NetworkManager */
 } WEX_WIFI_AP;
 
 DWORD WINAPI WexNetGetStatus( WEX_NET_STATUS *status );
@@ -265,8 +266,8 @@ DWORD WINAPI WexNetSetIp( HWND owner, const char *key, const WEX_NET_IP *ip, DWO
 DWORD WINAPI WexNetAction( HWND owner, const char *key, DWORD action, DWORD *reason, char *message, DWORD message_size );
 /* the name of a profile (WEX_NET_VPN, WEX_NET_BRIDGE) */
 DWORD WINAPI WexNetRename( HWND owner, const char *key, const char *name, char *message, DWORD message_size );
-/* Joins a wireless network and waits until it is connected. The key goes to NetworkManager only; a network that could not
- * be joined is not remembered there. */
+/* Joins a wireless network and waits until it is connected. A saved profile for the SSID is activated (and updated when a
+ * key is given); otherwise a new one is made, and a failed new one is not remembered. */
 DWORD WINAPI WexNetJoinWifi( HWND owner, const char *ssid, const char *passphrase, BOOL sae, DWORD *reason,
                              char *message, DWORD message_size );
 /* Empties the DNS cache of systemd-resolved; ERROR_NOT_SUPPORTED when it does not run, so that there is no cache. */
@@ -294,15 +295,13 @@ typedef struct
 } WEX_ACCOUNT;
 
 DWORD WINAPI WexAccountGet( const char *name, WEX_ACCOUNT *info );
-/* Deletes another user's account and, with remove_files, the home folder (AccountsService asks polkit for an
- * administrator). NetUserDel is the way that keeps the files. ERROR_SHARING_VIOLATION: the user is logged on. */
-DWORD WINAPI WexAccountDelete( HWND owner, const char *name, BOOL remove_files );
 /* The account's picture, a file by its Unix path (at most 1 MB, readable by the caller); it is copied. The own picture
  * (name NULL) needs no rights, another user's asks polkit for an administrator. */
 DWORD WINAPI WexAccountSetPicture( HWND owner, const char *name, const char *unix_path );
 /* Changes the caller's own password with the old one, through passwd(1), so that PAM's modules see both. new_password
  * NULL only checks old_password. ERROR_INVALID_PASSWORD: old_password is wrong; ERROR_PASSWORD_RESTRICTION: the new
- * one is refused, message (may be NULL) says why; ERROR_NOT_SUPPORTED: no passwd here. Clear the passwords afterwards. */
+ * one is refused, message (may be NULL) says why; ERROR_NOT_SUPPORTED: no passwd here; ERROR_GEN_FAILURE: passwd was
+ * killed or stopped answering after both new passwords were sent, message says what to try. Clear the passwords afterwards. */
 #define WEX_PASSWORD_UTF8_MAX 512
 DWORD WINAPI WexPasswordChange( HWND owner, const char *old_password, const char *new_password, char *message, DWORD size );
 

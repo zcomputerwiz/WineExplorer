@@ -218,15 +218,36 @@ def tests_operations(rig):
     check(c.req(frame(CREATE, s('gina') + s('G,G') + u(0) + s(HASH)))[0] == BAD_ARG, 'create: a full name with a comma')
     check(c.req(frame(CREATE, s('gina') + s('G') + u(2) + s(HASH)))[0] == BAD_ARG, 'create: an unknown type')
 
-    # delete
+    # delete (with and without the optional remove-files flag)
     check(c.req(frame(DELETE, s('dave')))[0] == LOGGED_IN, 'delete: a logged-in user')
+    check(c.req(frame(DELETE, s('dave') + u(1)))[0] == LOGGED_IN, 'delete: a logged-in user (remove files)')
     check(c.req(frame(DELETE, s('alice'), caller=50001))[0] == DENIED, "delete: the caller's own account")
+    check(c.req(frame(DELETE, s('alice') + u(1), caller=50001))[0] == DENIED, "delete: the caller's own account (remove files)")
     check(c.req(frame(DELETE, s('builtin')))[0] == DENIED, 'delete: the built-in administrator')
     check(c.req(frame(DELETE, s('svc')))[0] == DENIED, 'delete: a system account')
     check(c.req(frame(DELETE, s('alice')))[0] == LAST_ADMIN, 'delete: the last administrator (bob is locked)')
+    check(c.req(frame(DELETE, s('alice') + u(1)))[0] == LAST_ADMIN, 'delete: the last administrator (remove files)')
     check(c.req(frame(DELETE, s('nobody-here')))[0] == NOT_FOUND, 'delete: an unknown user')
-    check(c.req(frame(DELETE, s('eve')))[0] == OK, 'delete: a user')
-    check(any(x['op'] == 'DeleteUser' and x['remove'] is False for x in rig.calls()), 'delete: files are never removed')
+    check(c.req(frame(DELETE, s('eve') + u(2)))[0] == BAD_REQUEST, 'delete: a bad remove-files flag')
+    check(c.req(frame(DELETE, s('eve') + b'xy'))[0] == BAD_REQUEST, 'delete: trailing bytes after name')
+    check(c.req(frame(DELETE, s('eve') + u(1) + u(1)))[0] == BAD_REQUEST, 'delete: two flags')
+    syncs_before = sum(1 for x in rig.calls() if x['op'] == 'StartUnit' and x['unit'] == 'wex-accounts-sync.service')
+    check(c.req(frame(DELETE, s('eve')))[0] == OK, 'delete: a user (absent flag keeps files)')
+    del_calls = [x for x in rig.calls() if x['op'] == 'DeleteUser']
+    check(del_calls and del_calls[-1]['remove'] is False, 'delete: absent flag passes remove=False')
+    check(sum(1 for x in rig.calls() if x['op'] == 'StartUnit' and x['unit'] == 'wex-accounts-sync.service') == syncs_before + 1,
+          'delete: asks for the account map sync (keep files)')
+    check(c.req(frame(CREATE, s('eva') + s('Eva E') + u(0) + s(HASH)))[0] == OK, 'create: eva for explicit u(0) delete')
+    check(c.req(frame(DELETE, s('eva') + u(0)))[0] == OK, 'delete: a user with remove_files=0')
+    del_calls = [x for x in rig.calls() if x['op'] == 'DeleteUser']
+    check(del_calls and del_calls[-1]['remove'] is False, 'delete: remove_files=0 passes remove=False')
+    check(c.req(frame(CREATE, s('eli') + s('Eli E') + u(0) + s(HASH)))[0] == OK, 'create: eli for remove_files=1 delete')
+    syncs_before = sum(1 for x in rig.calls() if x['op'] == 'StartUnit' and x['unit'] == 'wex-accounts-sync.service')
+    check(c.req(frame(DELETE, s('eli') + u(1)))[0] == OK, 'delete: a user with remove_files=1')
+    del_calls = [x for x in rig.calls() if x['op'] == 'DeleteUser']
+    check(del_calls and del_calls[-1]['remove'] is True, 'delete: remove_files=1 passes remove=True')
+    check(sum(1 for x in rig.calls() if x['op'] == 'StartUnit' and x['unit'] == 'wex-accounts-sync.service') == syncs_before + 1,
+          'delete: asks for the account map sync (remove files)')
 
     # rename, full name, lock, type, password
     check(c.req(frame(RENAME, s('carol') + s('root')))[0] == BAD_ARG, 'rename: to a reserved name')
@@ -246,7 +267,10 @@ def tests_operations(rig):
     check(c.req(frame(LOCKED, s('carol2') + u(2)))[0] == BAD_REQUEST, 'lock: a bad flag')
     check(c.req(frame(TYPE, s('carol2') + u(1)))[0] == OK, 'type: promote')
     check(c.req(frame(TYPE, s('carol2') + u(0)))[0] == OK, 'type: demote')
-    check(c.req(frame(TYPE, s('alice') + u(0), caller=50001))[0] == DENIED, 'type: the caller cannot demote itself')
+    check(c.req(frame(TYPE, s('alice') + u(0), caller=50001))[0] == OK, 'type: the caller can demote itself when another admin is active')
+    check(c.req(frame(TYPE, s('alice') + u(1), caller=50001))[0] == OK, 'type: promote alice back')
+    check(c.req(frame(LOCKED, s('bob') + u(1)))[0] == OK, 'lock: bob again')
+    check(c.req(frame(TYPE, s('alice') + u(0), caller=50001))[0] == LAST_ADMIN, 'type: the caller cannot demote itself when it is the last active admin')
     check(c.req(frame(TYPE, s('builtin') + u(0)))[0] == DENIED, 'type: the built-in administrator')
     check(c.req(frame(PASSWORD, s('carol2') + s(HASH2)))[0] == OK, 'password: a hash')
     check(c.req(frame(PASSWORD, s('carol2') + s('hunter2')))[0] == BAD_ARG, 'password: a plain password is refused')
@@ -425,6 +449,15 @@ def tests_findings(binary, tmp):
         r = c.req(frame(ADMINS, verdict=USER))
         got = sorted(parse_name_page(r[1])[2]) if r and r[0] == OK else None
         check(got == ['alice', 'bob', 'primary1'], 'nit: administrators from the group and passwd files, primary group included (%s)' % got)
+        c.close()
+        # delete: a non-system user whose uid is outside login.defs UID_MIN..UID_MAX is refused (with and without files)
+        ld = os.path.join(d, 'login.defs')
+        with open(ld, 'w') as f:
+            f.write('UID_MIN 1000\nUID_MAX 50002\n')
+        rig.start_helper(extra=['--login-defs', ld])
+        c = rig.connect()
+        check(c.req(frame(DELETE, s('carol')))[0] == DENIED, 'delete: an id outside the login range is refused')
+        check(c.req(frame(DELETE, s('carol') + u(1)))[0] == DENIED, 'delete: an id outside the login range is refused (remove files)')
         c.close()
     finally:
         rig.close()

@@ -989,7 +989,10 @@ static int handle_op( const struct wexa_request *req, const uint8_t *body, struc
 
     case WEXA_DELETE_USER:
         rd_str( &r, name, sizeof(name) );
-        if (r.bad || r.p != r.end) return WEXA_BAD_REQUEST;
+        /* an optional trailing u32: 1 deletes the home folder too; absent keeps the files */
+        value = 0;
+        if (!r.bad && r.p != r.end) value = rd_u32( &r );
+        if (r.bad || r.p != r.end || value > 1) return WEXA_BAD_REQUEST;
         set_logname( logname, name );
         if ((status = find_user( name, &u )) != WEXA_OK) return status;
         if ((status = check_target( &u, req->caller_uid )) != WEXA_OK) return status;
@@ -998,7 +1001,8 @@ static int handle_op( const struct wexa_request *req, const uint8_t *body, struc
         if (is_logged_in( u.uid )) return WEXA_LOGGED_IN;
         {
             sd_bus_error err = SD_BUS_ERROR_NULL;
-            int rr = sd_bus_call_method( bus, ACC_DEST, ACC_PATH, ACC_IFACE, "DeleteUser", &err, NULL, "xb", (int64_t)u.uid, 0 );
+            int rr = sd_bus_call_method( bus, ACC_DEST, ACC_PATH, ACC_IFACE, "DeleteUser", &err, NULL, "xb",
+                                         (int64_t)u.uid, value ? 1 : 0 );
 
             if (rr < 0) { rr = map_error( rr, &err ); sd_bus_error_free( &err ); return rr; }
         }
@@ -1056,7 +1060,6 @@ static int handle_op( const struct wexa_request *req, const uint8_t *body, struc
         set_logname( logname, name );
         if ((status = find_user( name, &u )) != WEXA_OK) return status;
         if ((status = check_target( &u, req->caller_uid )) != WEXA_OK) return status;
-        if (!value && u.uid == req->caller_uid) return WEXA_DENIED;
         if (!value && is_admin_name( name ) && !other_active_admins( name )) return WEXA_LAST_ADMIN;
         return call_user_method( &u, "SetAccountType", "i", (int)value );
 

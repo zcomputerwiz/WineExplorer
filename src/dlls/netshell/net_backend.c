@@ -628,6 +628,7 @@ int net_backend_scan_wireless(WLAN_NETWORK_ENTRY *entries, int max_entries)
         e->signal_bars = signal_to_bars(e->signal_percent);
         e->is_connected = aps[i].connected;
         e->is_secure = aps[i].secured;
+        e->is_saved = aps[i].saved;
         if (aps[i].secured)
             MultiByteToWideChar(CP_UTF8, 0, aps[i].security, -1, e->security, MAX_SECURITY_LEN);
         else

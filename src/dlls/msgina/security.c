@@ -119,7 +119,7 @@ static BOOL change_password( HWND dlg, struct passwords *p )
         retype( dlg, IDC_PWD_OLD );
         return FALSE;
     }
-    if (lstrcmpW( p->new_password, p->confirm ))
+    if (wcscmp( p->new_password, p->confirm ))
     {
         password_message( dlg, MB_ICONEXCLAMATION, IDS_PWD_MISMATCH );
         retype( dlg, IDC_PWD_NEW );
@@ -159,6 +159,10 @@ static BOOL change_password( HWND dlg, struct passwords *p )
         MultiByteToWideChar( CP_UTF8, 0, message, -1, reason, ARRAY_SIZE(reason) );
         password_message( dlg, MB_ICONEXCLAMATION, reason[0] ? IDS_PWD_REFUSED_WHY : IDS_PWD_REFUSED, reason );
         retype( dlg, IDC_PWD_NEW );
+        return FALSE;
+    case ERROR_GEN_FAILURE:
+        retype( dlg, IDC_PWD_OLD );
+        password_message( dlg, MB_ICONWARNING, IDS_PWD_UNCERTAIN );
         return FALSE;
     default:
         password_message( dlg, MB_ICONERROR, IDS_PWD_NO_SERVICE );

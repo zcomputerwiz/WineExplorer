@@ -128,7 +128,6 @@ WEXHOST_UNIX_FUNC( unix_power_profile_set, power_profile_set )
 WEXHOST_UNIX_FUNC( unix_sleep_delay, sleep_delay )
 /* User Accounts (nusrmgr.cpl) and the Change Password dialog (msgina.dll) */
 WEXHOST_UNIX_FUNC( unix_account_get, account_get )
-WEXHOST_UNIX_FUNC( unix_account_delete, account_delete )
 WEXHOST_UNIX_FUNC( unix_account_set_picture, account_set_picture )
 WEXHOST_UNIX_FUNC( unix_password_change, password_change )
 /* Network Connections (netshell.dll, wzcdlg.dll) */

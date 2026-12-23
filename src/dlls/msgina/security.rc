@@ -81,4 +81,5 @@ STRINGTABLE
     IDS_PWD_REFUSED "Your new password was not accepted. Type a different password. Type it again in both text boxes."
     IDS_PWD_REFUSED_WHY "Your new password was not accepted:\n\n%s\n\nType a different password. Type it again in both text boxes."
     IDS_PWD_NO_SERVICE "Your password could not be changed: this computer's password service does not answer."
+    IDS_PWD_UNCERTAIN "It is not certain which password counts now. Try the new one first."
 }

@@ -542,19 +542,6 @@ DWORD WINAPI WexAccountGet( const char *name, WEX_ACCOUNT *info )
     return params.err;
 }
 
-DWORD WINAPI WexAccountDelete( HWND owner, const char *name, BOOL remove_files )
-{
-    struct account_delete_params params;
-
-    if (!unix_ready) return ERROR_NOT_SUPPORTED;
-    if (!name || !*name || strlen( name ) >= sizeof(params.name)) return ERROR_INVALID_PARAMETER;
-    memset( &params, 0, sizeof(params) );
-    strcpy( params.name, name );
-    params.remove_files = remove_files;
-    run_pumped( owner, unix_account_delete, &params );
-    return params.err;
-}
-
 DWORD WINAPI WexAccountSetPicture( HWND owner, const char *name, const char *unix_path )
 {
     struct account_set_picture_params params;

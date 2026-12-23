@@ -46,6 +46,7 @@ typedef struct _WLAN_NETWORK_ENTRY {
     BOOL  is_secure;
     BOOL  is_connected;
     BOOL  is_adhoc;
+    BOOL  is_saved;
 } WLAN_NETWORK_ENTRY;
 
 typedef struct _NET_STATUS_INFO {

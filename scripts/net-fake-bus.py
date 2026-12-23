@@ -96,6 +96,26 @@ def to_variant_dict(d):
     return dbus.Dictionary(out, signature='sv')
 
 
+def wifi_profile_count(ssid):
+    count = 0
+    for c in connections.values():
+        plain = deep_plain(c.settings)
+        if plain.get('connection', {}).get('type') != '802-11-wireless':
+            continue
+        raw = plain.get('802-11-wireless', {}).get('ssid', [])
+        if bytes(raw).decode('utf-8', errors='replace') == ssid:
+            count += 1
+    return count
+
+
+def wifi_ssid_of(settings):
+    plain = deep_plain(settings)
+    if plain.get('connection', {}).get('type') != '802-11-wireless':
+        return None
+    raw = plain.get('802-11-wireless', {}).get('ssid', [])
+    return bytes(raw).decode('utf-8', errors='replace') if raw else None
+
+
 class IP4Config(dbus.service.Object):
     def __init__(self, path, addresses, gateway, dns, wins=None):
         self.path = path
@@ -205,16 +225,28 @@ class Connection(dbus.service.Object):
         # Never log secret material
         if '802-11-wireless-security' in plain:
             plain['802-11-wireless-security'].pop('psk', None)
-        log(op='Update2', uuid=self.uuid(), flags=int(flags), settings=plain)
-        self.settings = {str(s): dict(kv) for s, kv in new_settings.items()}
+        old_sec = self.settings.get('802-11-wireless-security', {})
+        old_psk = old_sec.get('psk')
+        updated = {str(s): dict(kv) for s, kv in new_settings.items()}
+        if old_psk is not None and 'psk' not in updated.get('802-11-wireless-security', {}):
+            updated.setdefault('802-11-wireless-security', {})['psk'] = old_psk
+        extra = {}
+        ssid = wifi_ssid_of(updated)
+        if ssid is not None:
+            extra['ssid'] = ssid
+            extra['wifi_profiles'] = wifi_profile_count(ssid)
+        log(op='Update2', uuid=self.uuid(), flags=int(flags), settings=plain, **extra)
+        self.settings = updated
         self.Updated()
         return dbus.Dictionary({}, signature='sv')
 
     @dbus.service.method(NM_CONN, in_signature='', out_signature='')
     def Delete(self):
-        log(op='Delete', uuid=self.uuid(), path=self.path)
+        ssid = wifi_ssid_of(self.settings)
         self.deleted = True
         connections.pop(self.path, None)
+        extra = {'ssid': ssid, 'wifi_profiles': wifi_profile_count(ssid)} if ssid is not None else {}
+        log(op='Delete', uuid=self.uuid(), path=self.path, **extra)
         self.remove_from_connection()
         settings_obj.ConnectionRemoved(dbus.ObjectPath(self.path))
 
@@ -431,20 +463,32 @@ class NetworkManager(dbus.service.Object):
         conn = connections.get(str(conn_path))
         if not conn:
             raise dbus.exceptions.DBusException('no connection', name='org.freedesktop.NetworkManager.UnknownConnection')
-        log(op='ActivateConnection', uuid=conn.uuid(), device=str(dev_path))
+        ssid = wifi_ssid_of(conn.settings)
+        extra = {'ssid': ssid, 'wifi_profiles': wifi_profile_count(ssid)} if ssid is not None else {}
+        log(op='ActivateConnection', uuid=conn.uuid(), device=str(dev_path), **extra)
         aid = next_active_id[0]
         next_active_id[0] += 1
         apath = '/org/freedesktop/NetworkManager/ActiveConnection/%d' % aid
         dev_list = [str(dev_path)] if str(dev_path) != '/' else []
         ac = ActiveConnection(apath, conn.uuid(), str(conn_path), dev_list, state=1)
         active_connections[apath] = ac
-        if str(dev_path) in devices:
-            devices[str(dev_path)].dev_props['State'] = dbus.UInt32(100)
-            devices[str(dev_path)].dev_props['ActiveConnection'] = dbus.ObjectPath(apath)
+        sec = deep_plain(conn.settings.get('802-11-wireless-security', {}))
+        has_psk = 'psk' in sec
+        ok = (not has_psk) or (sec.get('psk', '') == accepted_key)
+        dev = devices.get(str(dev_path))
 
         def finish():
-            ac.props['State'] = dbus.UInt32(2)
-            ac.StateChanged(2, 0)
+            if ok:
+                ac.props['State'] = dbus.UInt32(2)
+                if dev:
+                    dev.dev_props['State'] = dbus.UInt32(100)
+                    dev.dev_props['ActiveConnection'] = dbus.ObjectPath(apath)
+                ac.StateChanged(2, 0)
+            else:
+                if dev:
+                    dev.StateChanged(120, 60, 7)
+                ac.props['State'] = dbus.UInt32(4)
+                ac.StateChanged(4, 9)
             return False
 
         GLib.timeout_add(100, finish)
@@ -466,10 +510,6 @@ class NetworkManager(dbus.service.Object):
         sec = plain.get('802-11-wireless-security', {})
         has_psk = 'psk' in sec
         psk = sec.get('psk', '')
-        # Never log the passphrase value.
-        log(op='AddAndActivateConnection', ssid=ssid, has_psk=has_psk, psk_len=len(psk),
-            key_mgmt=sec.get('key-mgmt', ''))
-
         cid = next_conn_id[0]
         next_conn_id[0] += 1
         cpath = '/org/freedesktop/NetworkManager/Settings/%d' % cid
@@ -479,6 +519,9 @@ class NetworkManager(dbus.service.Object):
         cobj = Connection(cpath, conn_dict)
         connections[cpath] = cobj
         settings_obj.NewConnection(dbus.ObjectPath(cpath))
+        # Never log the passphrase value.
+        log(op='AddAndActivateConnection', ssid=ssid, has_psk=has_psk, psk_len=len(psk),
+            key_mgmt=sec.get('key-mgmt', ''), wifi_profiles=wifi_profile_count(ssid))
 
         aid = next_active_id[0]
         next_active_id[0] += 1
