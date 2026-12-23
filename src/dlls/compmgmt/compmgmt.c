@@ -131,7 +131,7 @@ static void create_images( void )
     cm.image_computer = stock_image( cm.images, SIID_DESKTOPPC, 0 );
     cm.image_folder = stock_image( cm.images, SIID_FOLDER, 0 );
     cm.image_missing = stock_image( cm.images, SIID_FOLDER, 0 );
-    cm.image_log = ImageList_AddIcon( cm.images, log );
+    cm.image_log = log ? ImageList_AddIcon( cm.images, log ) : cm.image_folder;
     if (log) DestroyIcon( log );
 }
 
@@ -170,6 +170,7 @@ void cm_add_log( int index )
 
 void cm_select_log( int index )
 {
+    if (index >= cm.log_count) return;
     SendMessageW( cm.tree, TVM_SELECTITEM, TVGN_CARET, (LPARAM)(index < 0 ? cm.items[EVENTS_NODE] : cm.logs[index]) );
 }
 
@@ -179,6 +180,7 @@ void cm_remove_log( int index )
     TVITEMW item = {0};
     int i;
 
+    if (index < 0 || index >= cm.log_count) return;
     SendMessageW( cm.tree, TVM_DELETEITEM, 0, (LPARAM)cm.logs[index] );
     cm.log_count--;
     for (i = index; i < cm.log_count; i++)
@@ -318,7 +320,7 @@ BOOL cm_offer_elevation( HWND owner )
     if (MessageBoxW( owner, text, cm_string( IDS_ELEVATE_TITLE ), MB_YESNO | MB_ICONQUESTION ) != IDYES) return FALSE;
     /* the programs of the system folder, not whatever the current directory has under those names */
     n = GetSystemDirectoryW( program, ARRAY_SIZE(program) - 12 );
-    if (!n) return FALSE;
+    if (!n || n >= ARRAY_SIZE(program) - 12) return FALSE;
     swprintf( console, ARRAY_SIZE(console), L"\"%ls\\%ls.msc\"", program, cm.root == EVENTS_NODE ? L"eventvwr" : L"compmgmt" );
     wcscat( program, L"\\mmc.exe" );
     if ((INT_PTR)ShellExecuteW( owner, L"runas", program, console, NULL, SW_SHOWNORMAL ) <= 32) return FALSE;
@@ -398,6 +400,7 @@ static void select_node( int node )
     WCHAR message[900];
 
     if (log >= 0) node = EVENTS_NODE;
+    if (node < 0 || node >= (int)NODE_COUNT) return;
     cm.selected = node;
     close_pane();
     ShowWindow( cm.list, SW_HIDE );

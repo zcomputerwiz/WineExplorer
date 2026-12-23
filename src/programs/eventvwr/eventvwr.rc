@@ -26,7 +26,7 @@ LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
 STRINGTABLE
 {
     IDS_TITLE "Event Viewer"
-    IDS_REMOTE "Event Viewer shows the logs of this computer only. The logs of %s cannot be opened."
+    IDS_REMOTE "Event Viewer shows the logs of this computer only. The logs of %ls cannot be opened."
     IDS_CANNOT_OPEN "Event Viewer could not be started."
 }
 

@@ -23,6 +23,7 @@
 
 #include <stdarg.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -109,6 +110,7 @@ static DWORD send_request( struct evt_conn *c, unsigned int op, unsigned int arg
     if (size > sizeof(msg) - sizeof(hdr)) return ERROR_INVALID_PARAMETER;
     memcpy( msg, &hdr, sizeof(hdr) );
     if (size) memcpy( msg + sizeof(hdr), body, size );
+    ResetEvent( c->ov.hEvent );
     return finish_io( c, WriteFile( c->pipe, msg, hdr.size, NULL, &c->ov ), &done );
 }
 
@@ -119,6 +121,7 @@ static DWORD call( struct evt_conn *c, unsigned int op, unsigned int arg0, unsig
     DWORD err, done = 0;
 
     if ((err = send_request( c, op, arg0, arg1, body, size ))) return err;
+    ResetEvent( c->ov.hEvent );
     if ((err = finish_io( c, ReadFile( c->pipe, c->reply, WEX_EVTLOG_MAX_MSG, NULL, &c->ov ), &done ))) return err;
     if (done < sizeof(hdr)) return ERROR_INVALID_DATA;
     memcpy( &hdr, c->reply, sizeof(hdr) );
@@ -194,11 +197,14 @@ static DWORD subscribe( struct evt_conn *c )
     DWORD err;
 
     if ((err = send_request( c, WEX_EVTLOG_NOTIFY, 0, 0, NULL, 0 ))) return err;
+    ResetEvent( c->ov.hEvent );
     if (!ReadFile( c->pipe, c->reply, WEX_EVTLOG_MAX_MSG, NULL, &c->ov ) && GetLastError() != ERROR_IO_PENDING)
         return GetLastError();
     c->reading = TRUE;
     return 0;
 }
+
+static void write_header( struct evt_writer *w );
 
 DWORD evt_clear( const WCHAR *log, struct evt_writer *w )
 {
@@ -217,6 +223,29 @@ DWORD evt_clear( const WCHAR *log, struct evt_writer *w )
             if (err || (err = w->err)) break;
         }
         if (err != ERROR_HANDLE_EOF) break;
+        if (w->format == EVT_FORMAT_EVT)
+        {
+            LARGE_INTEGER zero = {{0}};
+
+            /* Update the header with the records written so far before asking the service to clear, then return to EOF
+             * in case ERROR_RETRY appends more records. */
+            if (!SetFilePointerEx( w->file, zero, NULL, FILE_BEGIN ))
+            {
+                err = w->err = GetLastError();
+                break;
+            }
+            write_header( w );
+            if (w->err)
+            {
+                err = w->err;
+                break;
+            }
+            if (!SetFilePointerEx( w->file, zero, NULL, FILE_END ))
+            {
+                err = w->err = GetLastError();
+                break;
+            }
+        }
         if (!FlushFileBuffers( w->file ))
         {
             err = GetLastError();
@@ -251,11 +280,14 @@ static DWORD skip_string( const BYTE *rec, DWORD offset, DWORD size )
 
 const EVENTLOGRECORD *evt_next_record( const BYTE *data, DWORD size, DWORD *pos )
 {
-    const EVENTLOGRECORD *rec = (const EVENTLOGRECORD *)(data + *pos);
-    DWORD left = size - *pos, end, offset, i;
+    const EVENTLOGRECORD *rec;
+    DWORD left, end, offset, i;
 
     /* a saved file may hold anything: nothing in a record is believed before it was looked at */
-    if (*pos > size || left < sizeof(*rec) + sizeof(DWORD)) return NULL;
+    if (*pos > size || (*pos % sizeof(DWORD))) return NULL;
+    left = size - *pos;
+    if (left < sizeof(*rec) + sizeof(DWORD)) return NULL;
+    rec = (const EVENTLOGRECORD *)(data + *pos);
     if (rec->Length < sizeof(*rec) + sizeof(DWORD) || rec->Length > left || rec->Length % sizeof(DWORD) ||
         rec->Reserved != RECORD_SIGNATURE)
         return NULL;
@@ -269,13 +301,17 @@ const EVENTLOGRECORD *evt_next_record( const BYTE *data, DWORD size, DWORD *pos 
         for (i = 0, offset = rec->StringOffset; i < rec->NumStrings; i++)
             if (!(offset = skip_string( (const BYTE *)rec, offset, end ))) return NULL;
     }
-    if (rec->DataLength && (rec->DataOffset > end || rec->DataLength > end - rec->DataOffset)) return NULL;
+    if (rec->DataLength && (rec->DataOffset < sizeof(*rec) || rec->DataOffset > end || rec->DataLength > end - rec->DataOffset))
+        return NULL;
     if (rec->UserSidLength)
     {
-        const SID *sid = (const SID *)((const BYTE *)rec + rec->UserSidOffset);
+        const SID *sid;
 
-        if (rec->UserSidOffset > end || rec->UserSidLength > end - rec->UserSidOffset || rec->UserSidLength < 8 ||
-            sid->Revision != SID_REVISION || sid->SubAuthorityCount > SID_MAX_SUB_AUTHORITIES ||
+        if (rec->UserSidOffset < sizeof(*rec) || rec->UserSidOffset > end || rec->UserSidLength > end - rec->UserSidOffset ||
+            rec->UserSidLength < 8)
+            return NULL;
+        sid = (const SID *)((const BYTE *)rec + rec->UserSidOffset);
+        if (sid->Revision != SID_REVISION || sid->SubAuthorityCount > SID_MAX_SUB_AUTHORITIES ||
             rec->UserSidLength < GetSidLengthRequired( sid->SubAuthorityCount ))
             return NULL;
     }
@@ -316,7 +352,7 @@ static ULONGLONG filetime( const FILETIME *time )
 
 /* moves the records of a file's contents together to the start of data; FALSE when it is no log file. As the service does
  * when it loads its logs, this ends at the first record that is not whole. */
-static BOOL gather_records( BYTE **data, DWORD size, DWORD *records )
+static BOOL gather_records( BYTE **data, DWORD size, DWORD *records, DWORD *err )
 {
     const struct wex_file_header *wex = (const struct wex_file_header *)*data;
     const struct nt_file_header *nt = (const struct nt_file_header *)*data;
@@ -326,19 +362,27 @@ static BOOL gather_records( BYTE **data, DWORD size, DWORD *records )
     BOOL ours;
     BYTE *ring;
 
+    *err = ERROR_EVENTLOG_FILE_CORRUPT;
     if (size < sizeof(*nt)) return FALSE;
     ours = !memcmp( wex->magic, WEX_FILE_MAGIC, sizeof(wex->magic) ) && wex->version == 1;
     if (ours) pos = sizeof(*wex);
     else
     {
-        if (nt->header_size != sizeof(*nt) || nt->signature != RECORD_SIGNATURE) return FALSE;
+        if (nt->header_size != sizeof(*nt) || nt->header_size_end != sizeof(*nt) || nt->signature != RECORD_SIGNATURE)
+            return FALSE;
         start = nt->start;
         end = nt->end;
-        if (start < sizeof(*nt) || start > size || end < sizeof(*nt) || end > size) return FALSE;
+        if (start < sizeof(*nt) || start > size || end < sizeof(*nt) || end > size ||
+            (start % sizeof(DWORD)) || (end % sizeof(DWORD)))
+            return FALSE;
         pos = start;
         if (end < start)
         {
-            if (!(ring = malloc( size ))) return FALSE;
+            if (!(ring = malloc( size )))
+            {
+                *err = ERROR_NOT_ENOUGH_MEMORY;
+                return FALSE;
+            }
             memcpy( ring, *data + start, size - start );
             memcpy( ring + size - start, *data + sizeof(*nt), end - sizeof(*nt) );
             free( *data );
@@ -356,7 +400,9 @@ static BOOL gather_records( BYTE **data, DWORD size, DWORD *records )
         {
             if (size - after < sizeof(trailer)) break;
             memcpy( &trailer, *data + after, sizeof(trailer) );
-            if (trailer.crc != RtlComputeCrc32( 0, (const BYTE *)rec, rec->Length )) break;
+            if (trailer.crc != RtlComputeCrc32( 0, (const BYTE *)rec, rec->Length ) ||
+                trailer.number != rec->RecordNumber)
+                break;
         }
         end = after - pos;
         memmove( *data + used, *data + pos, end );
@@ -364,6 +410,7 @@ static BOOL gather_records( BYTE **data, DWORD size, DWORD *records )
         pos = ours ? after + sizeof(trailer) : after;
     }
     *records = used;
+    *err = 0;
     return TRUE;
 }
 
@@ -377,10 +424,10 @@ static DWORD read_file( const WCHAR *path, BYTE **data, DWORD *size, struct wex_
     *data = NULL;
     if (file == INVALID_HANDLE_VALUE) return GetLastError();
     if (!GetFileSizeEx( file, &length )) err = GetLastError();
-    else if (length.QuadPart > FILE_MAX) err = ERROR_FILE_TOO_LARGE;
+    else if (length.QuadPart < 0 || length.QuadPart > FILE_MAX) err = ERROR_FILE_TOO_LARGE;
     else if (!(*data = malloc( length.LowPart + 1 ))) err = ERROR_NOT_ENOUGH_MEMORY;
     else if (!ReadFile( file, *data, length.LowPart, &done, NULL )) err = GetLastError();
-    else if (!gather_records( data, done, size )) err = ERROR_EVENTLOG_FILE_CORRUPT;
+    else gather_records( data, done, size, &err );
     if (!err)
     {
         info->file_size = length.QuadPart;
@@ -420,16 +467,33 @@ static void write_header( struct evt_writer *w )
     write_bytes( w, &hdr, sizeof(hdr) );
 }
 
+/* Write to a sibling temporary file created with CREATE_NEW, then atomically replace path on close so a failed write
+ * or clear never truncates or deletes a pre-existing file. */
 DWORD evt_writer_open( struct evt_writer *w, const WCHAR *path, enum evt_format format, const WCHAR *log )
 {
     static const BYTE utf8_mark[] = { 0xef, 0xbb, 0xbf };
+    static LONG seq;
+    DWORD attempt, err = ERROR_FILE_EXISTS;
+    int path_len;
 
     memset( w, 0, sizeof(*w) );
+    w->file = INVALID_HANDLE_VALUE;
     w->format = format;
     w->log = log;
-    lstrcpynW( w->path, path, ARRAY_SIZE(w->path) );
-    w->file = CreateFileW( path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
-    if (w->file == INVALID_HANDLE_VALUE) return w->err = GetLastError();
+    path_len = lstrlenW( path );
+    if (path_len <= 0 || path_len >= MAX_PATH) return w->err = ERROR_INVALID_NAME;
+    lstrcpyW( w->path, path );
+    if (path_len + 22 >= MAX_PATH) return w->err = ERROR_FILENAME_EXCED_RANGE;
+    for (attempt = 0; attempt < 32; attempt++)
+    {
+        swprintf( w->tmp_path, ARRAY_SIZE(w->tmp_path), L"%ls.tmp.%lu.%lu", path,
+                  (unsigned long)GetCurrentProcessId(), (unsigned long)InterlockedIncrement( &seq ) );
+        w->file = CreateFileW( w->tmp_path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL );
+        if (w->file != INVALID_HANDLE_VALUE) break;
+        err = GetLastError();
+        if (err != ERROR_FILE_EXISTS) return w->err = err;
+    }
+    if (w->file == INVALID_HANDLE_VALUE) return w->err = err;
     if (format == EVT_FORMAT_EVT) write_header( w );
     else write_bytes( w, utf8_mark, sizeof(utf8_mark) );
     return w->err;
@@ -458,10 +522,20 @@ void evt_writer_add( struct evt_writer *w, const EVENTLOGRECORD *rec )
         return;
     }
     len = WideCharToMultiByte( CP_UTF8, 0, line, -1, NULL, 0, NULL, NULL );
-    if ((utf8 = malloc( len )))
+    if (len <= 0)
     {
-        WideCharToMultiByte( CP_UTF8, 0, line, -1, utf8, len, NULL, NULL );
-        write_bytes( w, utf8, len - 1 );
+        w->err = GetLastError();
+        if (!w->err) w->err = ERROR_INVALID_DATA;
+    }
+    else if ((utf8 = malloc( (size_t)len )))
+    {
+        int written = WideCharToMultiByte( CP_UTF8, 0, line, -1, utf8, len, NULL, NULL );
+        if (written <= 0)
+        {
+            w->err = GetLastError();
+            if (!w->err) w->err = ERROR_INVALID_DATA;
+        }
+        else write_bytes( w, utf8, (DWORD)(written - 1) );
         free( utf8 );
     }
     else w->err = ERROR_NOT_ENOUGH_MEMORY;
@@ -473,12 +547,23 @@ DWORD evt_writer_close( struct evt_writer *w )
     if (w->file == INVALID_HANDLE_VALUE) return w->err;
     if (w->format == EVT_FORMAT_EVT && !w->err)
     {
-        if (SetFilePointer( w->file, 0, NULL, FILE_BEGIN ) == INVALID_SET_FILE_POINTER) w->err = GetLastError();
-        write_header( w );   /* with the number after the last record */
+        LARGE_INTEGER zero = {{0}};
+
+        if (!SetFilePointerEx( w->file, zero, NULL, FILE_BEGIN )) w->err = GetLastError();
+        else write_header( w );   /* with the number after the last record */
     }
+    if (!w->err && !FlushFileBuffers( w->file )) w->err = GetLastError();
     CloseHandle( w->file );
     w->file = INVALID_HANDLE_VALUE;
-    if (w->err && !w->keep) DeleteFileW( w->path );   /* half a file would pass for a whole one */
+    if (!w->err || w->keep)
+    {
+        if (!MoveFileExW( w->tmp_path, w->path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH ))
+        {
+            if (!w->err) w->err = GetLastError();
+            if (!w->keep) DeleteFileW( w->tmp_path );
+        }
+    }
+    else DeleteFileW( w->tmp_path );   /* half a file would pass for a whole one */
     return w->err;
 }
 
@@ -491,6 +576,7 @@ struct evt_reader
     HANDLE    thread, stop, wake;
     DWORD     next;          /* the number of the first record not sent yet */
     ULONGLONG created;       /* of the log the records came from */
+    BOOL      started;       /* at least one EVT_NEWS_INFO has been seen */
     int       count;
     struct evt_target targets[1];
 };
@@ -511,19 +597,29 @@ static struct evt_news *new_news( struct evt_reader *r, enum evt_news_kind kind 
     return news;
 }
 
-static void post_news( struct evt_reader *r, struct evt_news *news )
+static BOOL post_news( struct evt_reader *r, struct evt_news *news )
 {
-    if (news && !PostMessageW( r->notify, WM_EVT_NEWS, 0, (LPARAM)news )) evt_free_news( news );
+    int tries;
+
+    if (!news) return FALSE;
+    for (tries = 0; tries < 200; tries++)
+    {
+        if (PostMessageW( r->notify, WM_EVT_NEWS, 0, (LPARAM)news )) return TRUE;
+        /* Backpressure when the UI thread's message queue is full on a large log. */
+        if (WaitForSingleObject( r->stop, 50 ) == WAIT_OBJECT_0) break;
+    }
+    evt_free_news( news );
+    return FALSE;
 }
 
-static void post_info( struct evt_reader *r, const struct wex_evtlog_information *info, BOOL again )
+static BOOL post_info( struct evt_reader *r, const struct wex_evtlog_information *info, BOOL again )
 {
     struct evt_news *news = new_news( r, EVT_NEWS_INFO );
 
-    if (!news) return;
+    if (!news) return FALSE;
     news->info = *info;
     news->again = again;
-    post_news( r, news );
+    return post_news( r, news );
 }
 
 static void post_failed( struct evt_reader *r, DWORD status )
@@ -543,17 +639,18 @@ static DWORD follow_log( struct evt_reader *r, struct evt_conn *c )
     struct evt_conn sub;
     HANDLE wait[3];
     BOOL again, subscribed, changed;
-    DWORD err, ret;
+    DWORD err, ret, old_next;
 
     for (;;)
     {
         if ((err = query_info( c, &info ))) return err;
         /* the service may have started with a new file meanwhile: then nothing that was sent is right */
-        again = info.created != r->created || info.next < r->next;
+        again = !r->started || info.created != r->created || info.next < r->next;
         if (again) r->next = 0;
+        r->started = TRUE;
         r->created = info.created;
-        post_info( r, &info, again );
-        while (!(err = next_records( c, &r->next )))
+        if (!post_info( r, &info, again )) return WaitForSingleObject( r->stop, 0 ) == WAIT_OBJECT_0 ? ERROR_CANCELLED : ERROR_NOT_ENOUGH_QUOTA;
+        while ((old_next = r->next, !(err = next_records( c, &r->next ))))
         {
             if (!(news = new_news( r, EVT_NEWS_RECORDS ))) return ERROR_NOT_ENOUGH_MEMORY;
             if (!(news->data = malloc( c->body_size )))
@@ -563,17 +660,23 @@ static DWORD follow_log( struct evt_reader *r, struct evt_conn *c )
             }
             memcpy( news->data, c->body, c->body_size );
             news->size = c->body_size;
-            post_news( r, news );
+            if (!post_news( r, news ))
+            {
+                r->next = old_next;
+                return WaitForSingleObject( r->stop, 0 ) == WAIT_OBJECT_0 ? ERROR_CANCELLED : ERROR_NOT_ENOUGH_QUOTA;
+            }
             if (!WaitForSingleObject( r->stop, 0 )) return ERROR_CANCELLED;
         }
         if (err != ERROR_HANDLE_EOF) return err;
-        post_news( r, new_news( r, EVT_NEWS_DONE ) );
+        if (!post_news( r, new_news( r, EVT_NEWS_DONE ) ))
+            return WaitForSingleObject( r->stop, 0 ) == WAIT_OBJECT_0 ? ERROR_CANCELLED : ERROR_NOT_ENOUGH_QUOTA;
 
         /* A subscription takes a connection of its own. A record written between the read above and the subscription
          * gives no word, so the log is looked at once more; without a subscription it is looked at every 5 seconds. */
         subscribed = !open_log( &sub, r->targets[0].path, r->stop, INFINITE ) && !subscribe( &sub );
         err = query_info( c, &now );
-        changed = !err && (now.next != (r->next > info.next ? r->next : info.next) || now.oldest != info.oldest);
+        changed = !err && (now.created != info.created || now.next != (r->next > info.next ? r->next : info.next) ||
+                           now.oldest != info.oldest);
         wait[0] = r->stop;
         wait[1] = r->wake;
         wait[2] = sub.ov.hEvent;
@@ -616,7 +719,11 @@ static DWORD CALLBACK read_file_thread( void *arg )
     struct evt_news *news = new_news( r, EVT_NEWS_RECORDS );
     DWORD err;
 
-    if (!news) return 0;
+    if (!news)
+    {
+        post_failed( r, ERROR_NOT_ENOUGH_MEMORY );
+        return 0;
+    }
     memset( &info, 0, sizeof(info) );
     if ((err = read_file( r->targets[0].path, &news->data, &news->size, &info )))
     {

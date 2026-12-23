@@ -330,7 +330,8 @@ static void show_rows( DWORD keep )
 {
     int count = ev.current >= 0 ? (int)ev.row_count : ev.view_count, i, index = -1, old = selected_row();
 
-    for (i = 0; keep && index < 0 && i < count; i++) if (row( i )->RecordNumber == keep) index = i;
+    for (i = 0; ev.current >= 0 && keep && index < 0 && i < count; i++)
+        if (row( i ) && row( i )->RecordNumber == keep) index = i;
     SendMessageW( ev.list, LVM_SETITEMCOUNT, count, LVSICF_NOSCROLL );
     if (ev.current >= 0 && index != old) select_row( index, FALSE );
     if (ev.event) enable_arrows();
@@ -417,7 +418,12 @@ static void add_block( BYTE *data, DWORD size )
     }
     while ((rec = evt_next_record( data, size, &pos )))
     {
-        if (!grow( &ev.records, ev.record_count, &ev.record_size, sizeof(*ev.records) )) break;
+        if (!grow( &ev.records, ev.record_count, &ev.record_size, sizeof(*ev.records) ))
+        {
+            ev.complete = FALSE;
+            ev.status = ERROR_NOT_ENOUGH_MEMORY;
+            break;
+        }
         ev.records[ev.record_count++] = rec;
     }
     if (ev.record_count == first)
@@ -518,12 +524,12 @@ static void default_columns( void )
 static void get_item( LVITEMW *item )
 {
     const EVENTLOGRECORD *rec = ev.current >= 0 ? row( item->iItem ) : NULL;
-    const struct evt_view *v = ev.current == -1 && item->iItem < ev.view_count ? &ev.views[item->iItem] : NULL;
+    const struct evt_view *v = ev.current == -1 && item->iItem >= 0 && item->iItem < ev.view_count ? &ev.views[item->iItem] : NULL;
 
     if (item->mask & LVIF_IMAGE) item->iImage = rec ? (int)evt_type( rec ) : EVT_TYPE_COUNT;
     if (!(item->mask & LVIF_TEXT) || item->cchTextMax <= 0) return;
     item->pszText[0] = 0;
-    if (rec && item->iSubItem < ev.column_count)
+    if (rec && item->iSubItem >= 0 && item->iSubItem < ev.column_count)
         evt_column_text( log_name(), rec, ev.columns[item->iSubItem], item->pszText, item->cchTextMax );
     else if (v)
     {
@@ -570,7 +576,7 @@ static void on_news( struct evt_news *news )
         break;
     case EVT_NEWS_DONE:
         ev.reading = FALSE;
-        ev.complete = TRUE;
+        if (!ev.status) ev.complete = TRUE;
         sort_rows();
         show_rows( keep );
         break;
@@ -582,7 +588,7 @@ static void on_news( struct evt_news *news )
         show_header();
         break;
     case EVT_NEWS_SIZE:
-        if (ev.current != -1 || news->index >= ev.view_count) break;
+        if (ev.current != -1 || news->index < 0 || news->index >= ev.view_count) break;
         StrFormatByteSizeW( news->info.file_size, ev.views[news->index].size, ARRAY_SIZE(ev.views[0].size) );
         SendMessageW( ev.list, LVM_REDRAWITEMS, news->index, news->index );
         break;
@@ -752,8 +758,9 @@ static BOOL clear( HWND owner )
         SetCursor( cursor );
         if (write_err && !err)
         {
-            message( owner, IDS_EVT_SAVE_ERROR, path, write_err );   /* nothing was cleared that the file has not */
-            return FALSE;
+            message( owner, IDS_EVT_SAVE_ERROR, writer.keep ? writer.tmp_path : path, write_err );
+            if (writer.keep) evt_refresh();
+            return writer.keep;
         }
     }
     else
@@ -842,13 +849,17 @@ static void copy_event( HWND dlg )
     }
     if (text.s && (memory = GlobalAlloc( GMEM_MOVEABLE, (text.len + 1) * sizeof(WCHAR) )))
     {
-        memcpy( GlobalLock( memory ), text.s, (text.len + 1) * sizeof(WCHAR) );
-        GlobalUnlock( memory );
-        if (OpenClipboard( dlg ))
+        void *dst = GlobalLock( memory );
+        if (dst)
         {
-            EmptyClipboard();
-            if (SetClipboardData( CF_UNICODETEXT, memory )) memory = NULL;
-            CloseClipboard();
+            memcpy( dst, text.s, (text.len + 1) * sizeof(WCHAR) );
+            GlobalUnlock( memory );
+            if (OpenClipboard( dlg ))
+            {
+                EmptyClipboard();
+                if (SetClipboardData( CF_UNICODETEXT, memory )) memory = NULL;
+                CloseClipboard();
+            }
         }
         if (memory) GlobalFree( memory );
     }
@@ -1330,6 +1341,8 @@ static DWORD write_settings( DWORD max_size, DWORD retention )
     HKEY key;
     DWORD err;
 
+    if (!log_name()[0] || lstrlenW( log_name() ) >= EVT_NAME_MAX || wcspbrk( log_name(), L"\\/" ))
+        return ERROR_INVALID_PARAMETER;
     swprintf( path, ARRAY_SIZE(path), L"%ls\\%ls", EVENTLOG_KEY, log_name() );
     if ((err = RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, KEY_SET_VALUE, &key ))) return err;
     if (!(err = RegSetValueExW( key, L"MaxSize", 0, REG_DWORD, (const BYTE *)&max_size, sizeof(max_size) )))
@@ -1511,9 +1524,10 @@ static void enable_columns( HWND dlg )
 static void move_column( HWND dlg, int from, int to, int place )
 {
     int index = (int)SendDlgItemMessageW( dlg, from, LB_GETCURSEL, 0, 0 );
-    int column = (int)SendDlgItemMessageW( dlg, from, LB_GETITEMDATA, index, 0 );
+    int column;
 
     if (index < 0) return;
+    column = (int)SendDlgItemMessageW( dlg, from, LB_GETITEMDATA, index, 0 );
     SendDlgItemMessageW( dlg, from, LB_DELETESTRING, index, 0 );
     add_column( dlg, to, place, column );
     if (from != to && SendDlgItemMessageW( dlg, from, LB_SETCURSEL, index, 0 ) == LB_ERR)
@@ -1749,12 +1763,12 @@ void evt_command( HWND owner, UINT command )
         break;
     case IDM_EVT_COLUMNS:
     {
-        int selected = selected_row();
+        DWORD keep = selected_number();
 
         if (DialogBoxParamW( compmgmt_module, MAKEINTRESOURCEW( IDD_EVT_COLUMNS ), owner, columns_proc, 0 ) != IDOK) break;
         if (!IsWindow( ev.list )) break;
         set_columns();
-        select_row( selected, FALSE );
+        show_rows( keep );
         break;
     }
     }
@@ -1795,7 +1809,7 @@ static LRESULT on_notify( NMHDR *hdr )
     {
         DWORD keep = selected_number();
 
-        if (ev.current < 0 || nm->iSubItem >= ev.column_count) break;
+        if (ev.current < 0 || nm->iSubItem < 0 || nm->iSubItem >= ev.column_count) break;
         ev.backwards = ev.sort == (int)ev.columns[nm->iSubItem] ? !ev.backwards : FALSE;
         ev.sort = ev.columns[nm->iSubItem];
         rebuild_rows( keep );
@@ -1850,6 +1864,8 @@ static LRESULT CALLBACK pane_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         while (PeekMessageW( &pending, hwnd, WM_EVT_NEWS, WM_EVT_NEWS, PM_REMOVE ))
             evt_free_news( (struct evt_news *)pending.lParam );
         ev.current = -2;
+        ev.loaded = ev.reading = ev.complete = FALSE;
+        ev.status = 0;
         free_records();
         free( ev.blocks );
         free( ev.records );

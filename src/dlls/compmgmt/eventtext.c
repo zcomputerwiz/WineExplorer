@@ -22,6 +22,7 @@
  */
 
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -46,6 +47,7 @@ static void add_chars( struct evt_text *text, const WCHAR *s, size_t len )
 {
     WCHAR *grown;
 
+    if (len > SIZE_MAX / sizeof(WCHAR) / 2 || text->len + 1 > SIZE_MAX / sizeof(WCHAR) / 2 - len) return;
     if (text->len + len + 1 > text->size)
     {
         size_t size = (text->len + len + 1) * 2;
@@ -64,18 +66,126 @@ void evt_add( struct evt_text *text, const WCHAR *s )
     add_chars( text, s, lstrlenW( s ) );
 }
 
-/* line ends of every kind as an edit control wants them */
+/* Length of an ANSI escape sequence starting at s[0] == 0x1b (CSI ESC '[' ... @..~, or ESC + one char). */
+static size_t ansi_escape_len( const WCHAR *s )
+{
+    size_t i = 1;
+
+    if (s[i] == '[')
+    {
+        i++;
+        while (s[i] && !(s[i] >= 0x40 && s[i] <= 0x7e)) i++;
+        if (s[i]) i++;
+        return i;
+    }
+    return s[i] ? 2 : 1;
+}
+
+static BOOL is_control_char( WCHAR ch )
+{
+    return ch < 0x20 || ch == 0x7f || (ch >= 0x80 && ch <= 0x9f);
+}
+
+/* Replace unpaired UTF-16 surrogates so later UTF-8 conversion cannot emit invalid sequences. */
+static size_t sanitize_surrogate( const WCHAR *s, WCHAR *out )
+{
+    WCHAR ch = s[0];
+
+    if (ch >= 0xd800 && ch <= 0xdbff)
+    {
+        if (s[1] >= 0xdc00 && s[1] <= 0xdfff)
+        {
+            out[0] = ch;
+            out[1] = s[1];
+            return 2;
+        }
+        out[0] = 0xfffd;
+        return 1;
+    }
+    if (ch >= 0xdc00 && ch <= 0xdfff)
+    {
+        out[0] = 0xfffd;
+        return 1;
+    }
+    out[0] = ch;
+    return 1;
+}
+
+/* Copy untrusted text into a single-line fixed buffer: strip ANSI escapes, replace control characters with spaces, and
+ * replace unpaired UTF-16 surrogates with U+FFFD. */
+static void sanitize_copy( WCHAR *dst, int size, const WCHAR *src )
+{
+    int out = 0;
+
+    if (size <= 0) return;
+    while (*src && out < size - 1)
+    {
+        if (*src == 0x1b)
+        {
+            src += ansi_escape_len( src );
+            dst[out++] = ' ';
+            continue;
+        }
+        if (is_control_char( *src ))
+        {
+            dst[out++] = ' ';
+            src++;
+            continue;
+        }
+        if (*src >= 0xd800 && *src <= 0xdbff && src[1] >= 0xdc00 && src[1] <= 0xdfff)
+        {
+            if (out + 2 >= size) break;
+            dst[out++] = *src++;
+            dst[out++] = *src++;
+            continue;
+        }
+        dst[out++] = (*src >= 0xd800 && *src <= 0xdfff) ? 0xfffd : *src;
+        src++;
+    }
+    dst[out] = 0;
+}
+
+/* line ends of every kind as an edit control wants them, with ANSI escapes, unsafe control characters and unpaired
+ * UTF-16 surrogates sanitized */
 static void add_lines( struct evt_text *text, const WCHAR *s )
 {
     const WCHAR *start = s;
+    WCHAR pair[2];
 
     for (; *s; s++)
     {
-        if (*s != '\r' && *s != '\n') continue;
-        add_chars( text, start, s - start );
-        add_chars( text, L"\r\n", 2 );
-        if (*s == '\r' && s[1] == '\n') s++;
-        start = s + 1;
+        if (*s == '\r' || *s == '\n')
+        {
+            add_chars( text, start, s - start );
+            add_chars( text, L"\r\n", 2 );
+            if (*s == '\r' && s[1] == '\n') s++;
+            start = s + 1;
+        }
+        else if (*s == 0x1b)
+        {
+            add_chars( text, start, s - start );
+            add_chars( text, L" ", 1 );
+            s += ansi_escape_len( s ) - 1;
+            start = s + 1;
+        }
+        else if (*s != '\t' && is_control_char( *s ))
+        {
+            add_chars( text, start, s - start );
+            add_chars( text, L" ", 1 );
+            start = s + 1;
+        }
+        else if (*s >= 0xd800 && *s <= 0xdfff)
+        {
+            size_t n = sanitize_surrogate( s, pair );
+            if (n == 2)
+            {
+                s++;
+                continue;
+            }
+            add_chars( text, start, s - start );
+            add_chars( text, pair, 1 );
+            start = s + 1;
+        }
     }
     add_chars( text, start, s - start );
 }
@@ -97,6 +207,9 @@ void evt_error_text( DWORD err, WCHAR *buffer, int size )
 
 /* ------------------------------------------------------------------------------------------------ the sources */
 
+#define MAX_SOURCES  512
+#define MAX_ACCOUNTS 512
+
 struct source
 {
     struct source *next;
@@ -107,17 +220,20 @@ struct source
     WCHAR   name[1];
 };
 static struct source *sources;
+static int source_count;
 
 /* the files a value of a source's key names, separated by semicolons */
 static int load_files( HKEY key, const WCHAR *value, HMODULE *modules, int max )
 {
     WCHAR raw[1024], expanded[2048], *file, *end;
-    DWORD type, size = sizeof(raw) - sizeof(WCHAR);
+    DWORD type, size = sizeof(raw) - sizeof(WCHAR), n;
     int count = 0;
 
     if (RegQueryValueExW( key, value, NULL, &type, (BYTE *)raw, &size ) || (type != REG_SZ && type != REG_EXPAND_SZ)) return 0;
+    if (size < sizeof(WCHAR)) return 0;
     raw[size / sizeof(WCHAR)] = 0;
-    if (!ExpandEnvironmentStringsW( raw, expanded, ARRAY_SIZE(expanded) )) return 0;
+    n = ExpandEnvironmentStringsW( raw, expanded, ARRAY_SIZE(expanded) );
+    if (!n || n > ARRAY_SIZE(expanded)) return 0;
     for (file = expanded; file && count < max; file = end)
     {
         if ((end = wcschr( file, ';' ))) *end++ = 0;
@@ -134,7 +250,9 @@ static HKEY open_source( const WCHAR *log, const WCHAR *name )
     DWORD i, len;
     HKEY key, logs;
 
-    if (!name[0] || lstrlenW( name ) >= EVT_NAME_MAX) return NULL;
+    /* Untrusted source/log names must not traverse registry keys. */
+    if (!name[0] || lstrlenW( name ) >= EVT_NAME_MAX || wcspbrk( name, L"\\/" )) return NULL;
+    if (lstrlenW( log ) >= EVT_NAME_MAX || wcspbrk( log, L"\\/" )) return NULL;
     if (log[0])
     {
         swprintf( path, ARRAY_SIZE(path), L"%ls\\%ls\\%ls", EVENTLOG_KEY, log, name );
@@ -159,6 +277,7 @@ static struct source *find_source( const WCHAR *log, const WCHAR *name )
 
     for (source = sources; source; source = source->next)
         if (!lstrcmpiW( source->name, name ) && !lstrcmpiW( source->log, log )) return source;
+    if (source_count >= MAX_SOURCES || lstrlenW( name ) >= EVT_NAME_MAX) return NULL;
     if (!(source = calloc( 1, sizeof(*source) + lstrlenW( name ) * sizeof(WCHAR) ))) return NULL;
     lstrcpyW( source->name, name );
     lstrcpynW( source->log, log, ARRAY_SIZE(source->log) );
@@ -170,6 +289,7 @@ static struct source *find_source( const WCHAR *log, const WCHAR *name )
     }
     source->next = sources;
     sources = source;
+    source_count++;
     return source;
 }
 
@@ -182,6 +302,7 @@ struct account
     BYTE  sid[SECURITY_MAX_SID_SIZE];
 };
 static struct account *accounts;
+static int account_count;
 
 static const struct account *find_account( PSID sid )
 {
@@ -192,8 +313,13 @@ static const struct account *find_account( PSID sid )
 
     for (account = accounts; account; account = account->next)
         if (EqualSid( (PSID)account->sid, sid )) return account;
+    if (account_count >= MAX_ACCOUNTS) return NULL;
     if (!(account = calloc( 1, sizeof(*account) ))) return NULL;
-    CopySid( sizeof(account->sid), (PSID)account->sid, sid );
+    if (!CopySid( sizeof(account->sid), (PSID)account->sid, sid ))
+    {
+        free( account );
+        return NULL;
+    }
     if (!LookupAccountSidW( NULL, sid, account->name, &name_len, account->domain, &domain_len, &use ))
     {
         account->name[0] = account->domain[0] = 0;
@@ -203,8 +329,11 @@ static const struct account *find_account( PSID sid )
             LocalFree( string );
         }
     }
+    account->name[ARRAY_SIZE(account->name) - 1] = 0;
+    account->domain[ARRAY_SIZE(account->domain) - 1] = 0;
     account->next = accounts;
     accounts = account;
+    account_count++;
     return account;
 }
 
@@ -219,6 +348,7 @@ void evt_free_text_caches( void )
         accounts = account->next;
         free( account );
     }
+    account_count = 0;
     while ((source = sources))
     {
         sources = source->next;
@@ -226,6 +356,7 @@ void evt_free_text_caches( void )
         for (i = 0; i < source->category_count; i++) FreeLibrary( source->categories[i] );
         free( source );
     }
+    source_count = 0;
 }
 
 /* ------------------------------------------------------------------------------------------------ the fields */
@@ -285,19 +416,24 @@ DWORD evt_unix_time( const SYSTEMTIME *local )
 void evt_user_text( const EVENTLOGRECORD *rec, BOOL domain, WCHAR *buffer, int size )
 {
     const struct account *account = NULL;
+    WCHAR raw[2 * EVT_NAME_MAX + 2];
 
+    if (size <= 0) return;
     if (rec->UserSidLength) account = find_account( (PSID)((const BYTE *)rec + rec->UserSidOffset) );
-    if (!account) lstrcpynW( buffer, cm_string( IDS_EVT_NO_USER ), size );
-    else if (domain && account->domain[0]) _snwprintf( buffer, size, L"%ls\\%ls", account->domain, account->name );
-    else lstrcpynW( buffer, account->name, size );
-    buffer[size - 1] = 0;
+    if (!account) lstrcpynW( raw, cm_string( IDS_EVT_NO_USER ), ARRAY_SIZE(raw) );
+    else if (domain && account->domain[0]) _snwprintf( raw, ARRAY_SIZE(raw), L"%ls\\%ls", account->domain, account->name );
+    else lstrcpynW( raw, account->name, ARRAY_SIZE(raw) );
+    raw[ARRAY_SIZE(raw) - 1] = 0;
+    sanitize_copy( buffer, size, raw );
 }
 
 static void category_text( const WCHAR *log, const EVENTLOGRECORD *rec, WCHAR *buffer, int size )
 {
     struct source *source;
+    WCHAR raw[2 * EVT_NAME_MAX];
     int i;
 
+    if (size <= 0) return;
     if (!rec->EventCategory)
     {
         lstrcpynW( buffer, cm_string( IDS_EVT_NONE ), size );
@@ -307,9 +443,10 @@ static void category_text( const WCHAR *log, const EVENTLOGRECORD *rec, WCHAR *b
         for (i = 0; i < source->category_count; i++)
         {
             if (!FormatMessageW( FORMAT_MESSAGE_FROM_HMODULE | FORMAT_MESSAGE_IGNORE_INSERTS, source->categories[i],
-                                 rec->EventCategory, 0, buffer, size, NULL ))
+                                 rec->EventCategory, 0, raw, ARRAY_SIZE(raw), NULL ))
                 continue;
-            trim_end( buffer );
+            trim_end( raw );
+            sanitize_copy( buffer, size, raw );
             return;
         }
     swprintf( buffer, size, L"(%u)", rec->EventCategory );
@@ -319,6 +456,7 @@ void evt_column_text( const WCHAR *log, const EVENTLOGRECORD *rec, enum evt_colu
 {
     SYSTEMTIME time;
 
+    if (size <= 0) return;
     buffer[0] = 0;
     switch (column)
     {
@@ -334,7 +472,7 @@ void evt_column_text( const WCHAR *log, const EVENTLOGRECORD *rec, enum evt_colu
         GetTimeFormatW( LOCALE_USER_DEFAULT, 0, &time, NULL, buffer, size );
         break;
     case EVT_COL_SOURCE:
-        lstrcpynW( buffer, evt_source( rec ), size );
+        sanitize_copy( buffer, size, evt_source( rec ) );
         break;
     case EVT_COL_CATEGORY:
         category_text( log, rec, buffer, size );
@@ -346,7 +484,7 @@ void evt_column_text( const WCHAR *log, const EVENTLOGRECORD *rec, enum evt_colu
         evt_user_text( rec, FALSE, buffer, size );
         break;
     case EVT_COL_COMPUTER:
-        lstrcpynW( buffer, evt_computer( rec ), size );
+        sanitize_copy( buffer, size, evt_computer( rec ) );
         break;
     default:
         break;
@@ -355,14 +493,16 @@ void evt_column_text( const WCHAR *log, const EVENTLOGRECORD *rec, enum evt_colu
 
 /* ------------------------------------------------------------------------------------------------ the description */
 
+#define MAX_FALLBACK_STRINGS_LEN 65536
+
 WCHAR *evt_description( const WCHAR *log, const EVENTLOGRECORD *rec )
 {
-    const WCHAR *string = (const WCHAR *)((const BYTE *)rec + rec->StringOffset);
+    const WCHAR *string = rec->NumStrings ? (const WCHAR *)((const BYTE *)rec + rec->StringOffset) : L"";
     struct source *source = find_source( log, evt_source( rec ) );
     struct evt_text text = { NULL }, strings = { NULL };
-    WCHAR *message = NULL, *format;
+    WCHAR *message = NULL, *format, src_name[EVT_NAME_MAX];
     const WCHAR **args;
-    int i, count = rec->NumStrings + 128;
+    size_t i, count = (size_t)rec->NumStrings + 128, format_len;
 
     /* a message may ask for more strings (%1 to %99) than the event has: the rest is empty */
     if (!(args = malloc( count * sizeof(*args) ))) return NULL;
@@ -371,7 +511,7 @@ WCHAR *evt_description( const WCHAR *log, const EVENTLOGRECORD *rec )
         args[i] = i < rec->NumStrings ? string : L"";
         if (i < rec->NumStrings) string += lstrlenW( string ) + 1;
     }
-    for (i = 0; source && !message && i < source->message_count; i++)
+    for (i = 0; source && !message && i < (size_t)source->message_count; i++)
         FormatMessageW( FORMAT_MESSAGE_FROM_HMODULE | FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_ARGUMENT_ARRAY,
                         source->messages[i], rec->EventID, 0, (WCHAR *)&message, 0, (va_list *)args );
     if (message)
@@ -382,15 +522,21 @@ WCHAR *evt_description( const WCHAR *log, const EVENTLOGRECORD *rec )
     }
     else
     {
+        sanitize_copy( src_name, ARRAY_SIZE(src_name), evt_source( rec ) );
         for (i = 0; i < rec->NumStrings; i++)
         {
+            if (strings.len >= MAX_FALLBACK_STRINGS_LEN)
+            {
+                evt_add( &strings, L"..." );
+                break;
+            }
             if (i) evt_add( &strings, L", " );
             evt_add( &strings, args[i] );
         }
-        count = 1024 + lstrlenW( evt_source( rec ) ) + (int)strings.len + 20;
-        if ((format = malloc( count * sizeof(WCHAR) )))
+        format_len = 1024 + lstrlenW( src_name ) + strings.len + 20;
+        if ((format = malloc( format_len * sizeof(WCHAR) )))
         {
-            swprintf( format, count, cm_string( IDS_EVT_NO_DESCRIPTION ), rec->EventID & 0xffff, evt_source( rec ),
+            swprintf( format, format_len, cm_string( IDS_EVT_NO_DESCRIPTION ), rec->EventID & 0xffff, src_name,
                       strings.s ? strings.s : L"" );
             add_lines( &text, format );
             free( format );
@@ -403,7 +549,7 @@ WCHAR *evt_description( const WCHAR *log, const EVENTLOGRECORD *rec )
 
 WCHAR *evt_data_text( const EVENTLOGRECORD *rec, BOOL words )
 {
-    const BYTE *data = (const BYTE *)rec + rec->DataOffset;
+    const BYTE *data = rec->DataLength ? (const BYTE *)rec + rec->DataOffset : NULL;
     DWORD per_line = words ? 16 : 8, i, j, n, word;
     struct evt_text text = { NULL };
     WCHAR line[128], *p;

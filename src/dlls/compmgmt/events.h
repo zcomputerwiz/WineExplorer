@@ -86,6 +86,7 @@ struct evt_writer
     BOOL            keep;
     const WCHAR    *log;        /* where the sources' message files are looked for first */
     WCHAR           path[MAX_PATH];
+    WCHAR           tmp_path[MAX_PATH];
 };
 
 DWORD evt_writer_open( struct evt_writer *w, const WCHAR *path, enum evt_format format, const WCHAR *log );

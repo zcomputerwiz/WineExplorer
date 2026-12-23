@@ -42,13 +42,23 @@ static int fail( HINSTANCE instance, UINT id, const WCHAR *name )
 int WINAPI wWinMain( HINSTANCE instance, HINSTANCE previous, WCHAR *cmdline, int show )
 {
     WCHAR dir[MAX_PATH], program[MAX_PATH + 16], console[MAX_PATH + 32], **argv;
+    UINT n;
     int argc;
 
     /* on Windows an argument is the name of another computer */
-    if ((argv = CommandLineToArgvW( GetCommandLineW(), &argc )) && argc > 1 && argv[1][0] != '/')
-        return fail( instance, IDS_REMOTE, argv[1] );
+    if ((argv = CommandLineToArgvW( GetCommandLineW(), &argc )))
+    {
+        if (argc > 1 && argv[1][0] != '/')
+        {
+            int ret = fail( instance, IDS_REMOTE, argv[1] );
+            LocalFree( argv );
+            return ret;
+        }
+        LocalFree( argv );
+    }
     /* the files of the system folder, not whatever the current directory has under those names */
-    if (!GetSystemDirectoryW( dir, ARRAY_SIZE(dir) )) return 1;
+    n = GetSystemDirectoryW( dir, ARRAY_SIZE(dir) );
+    if (!n || n >= ARRAY_SIZE(dir)) return 1;
     swprintf( program, ARRAY_SIZE(program), L"%ls\\mmc.exe", dir );
     swprintf( console, ARRAY_SIZE(console), L"\"%ls\\eventvwr.msc\"", dir );
     if ((INT_PTR)ShellExecuteW( NULL, L"open", program, console, NULL, show ) <= 32)
