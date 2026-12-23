@@ -11851,5 +11851,9 @@ that process ends, X destroys them all, unless `WINE_X11_RETAIN_DESKTOP` keeps t
 * `window.c`, `X11DRV_SetDesktopWindow`: a process that makes or adopts a desktop window posts `WM_X11DRV_DESKTOP_REPLACED` to the
   windows of the others. Each gets a new X window in it (`replace_whole_window`). It is posted also when the X id is the old one:
   the X server gives a dead client's ids out again.
+* Pixmaps are made with the real root window as their drawable (`bitblt.c`, `brush.c`, `graphics.c`, `init.c`, `mouse.c`,
+  `xrender.c`), not the desktop window: it is there while no shell is. Only the screen and the depth of the drawable count.
+* `window.c`: the new manager removes the dead one's clip window property before it tells the programs, so none keeps the old id.
+* Known limit: an OpenGL window stays empty in the new shell (one check; Vulkan not tested).
 * Test: `scripts/wexbuild-root/x11-shell-gone.sh`, 64 and 32 bit: 76 of 76 checks, also with `COMPOSITION=1`. With `SAME_ID=1`,
   21 of 21; without the message for an unchanged id the windows stayed away in 4 of 4 rounds.
