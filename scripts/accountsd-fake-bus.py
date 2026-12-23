@@ -241,17 +241,17 @@ class Login(dbus.service.Object):
 
     @dbus.service.method('org.freedesktop.login1.Manager', in_signature='s', out_signature='o')
     def GetSession(self, session):
-        return dbus.ObjectPath('/org/freedesktop/login1/session/_fake')
+        return dbus.ObjectPath('/org/freedesktop/login1/session/_31')
 
     @dbus.service.method('org.freedesktop.login1.Manager', in_signature='u', out_signature='o')
     def GetSessionByPID(self, pid):
-        return dbus.ObjectPath('/org/freedesktop/login1/session/_fake')
+        return dbus.ObjectPath('/org/freedesktop/login1/session/_31')
 
 
 class Session(dbus.service.Object):
     """The caller's session, which began on 2026-12-23 at 08:09:10 UTC"""
     def __init__(self):
-        dbus.service.Object.__init__(self, bus, '/org/freedesktop/login1/session/_fake')
+        dbus.service.Object.__init__(self, bus, '/org/freedesktop/login1/session/_31')
 
     @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='s', out_signature='a{sv}')
     def GetAll(self, iface):

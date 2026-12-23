@@ -3645,7 +3645,8 @@ static void *agent_loop( void *arg )
     return NULL;
 }
 
-/* "/org/freedesktop/login1/session/_31" -> "1": components escape non-alphanumerics as _xx */
+/* "/org/freedesktop/login1/session/_31" -> "1": components escape non-alphanumerics as _xx. FALSE for a name that is not
+ * plain ASCII: libdbus ends the program when it is given a string that is not UTF-8. */
 static BOOL session_id_from_path( const char *path, char *out, size_t size )
 {
     const char *p = strrchr( path, '/' );
@@ -3656,6 +3657,7 @@ static BOOL session_id_from_path( const char *path, char *out, size_t size )
     {
         if (*p == '_' && p[1] && p[2]) { char hex[3] = { p[1], p[2], 0 }; out[n++] = (char)strtol( hex, NULL, 16 ); p += 3; }
         else out[n++] = *p++;
+        if (out[n - 1] <= ' ' || out[n - 1] > '~') return FALSE;
     }
     out[n] = 0;
     return n > 0;
