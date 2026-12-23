@@ -172,6 +172,15 @@ int wmain( int argc, WCHAR **argv )
             SetWindowPos( hwnd, HWND_TOP, info.rcMonitor.left, info.rcMonitor.top, info.rcMonitor.right - info.rcMonitor.left,
                           info.rcMonitor.bottom - info.rcMonitor.top, SWP_FRAMECHANGED );
         }
+        else if (!strncmp( line, "span", 4 ) || !strncmp( line, "primary", 7 ))
+        {
+            /* as programs do that know only the system metrics */
+            BOOL span = line[0] == 's';
+            SetWindowLongW( hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE );
+            SetWindowPos( hwnd, HWND_TOP, span ? GetSystemMetrics( SM_XVIRTUALSCREEN ) : 0, span ? GetSystemMetrics( SM_YVIRTUALSCREEN ) : 0,
+                          GetSystemMetrics( span ? SM_CXVIRTUALSCREEN : SM_CXSCREEN ), GetSystemMetrics( span ? SM_CYVIRTUALSCREEN : SM_CYSCREEN ),
+                          SWP_FRAMECHANGED );
+        }
         else if (!strncmp( line, "report", 6 ))
         {
             swprintf( temp, MAX_PATH, L"%ls.tmp", argv[2] );

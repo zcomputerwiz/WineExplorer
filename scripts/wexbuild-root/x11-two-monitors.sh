@@ -7,7 +7,8 @@
 # monitors and work areas programs see, taskbar on the primary only, desktop view over all, wallpaper on each, a window
 # maximized and full screen on the second, a click there, and where the window goes when its monitor goes.
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). SHELL_ARGS: default "/shell /monitors", as the
-# session script has it. PARTS: default "layouts start settings". Needs xserver-xorg-core and xserver-xorg-video-dummy. The last line is PASS or FAIL.
+# session script has it. PARTS: default "layouts metrics plug icons restart start settings"; "composition"
+# (all effects on, in a run of its own) and BITS=32 (the test window as a 32-bit program) by request. Needs xserver-xorg-core and xserver-xorg-video-dummy. The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11two-out}
 export WINEPREFIX=${WINEPREFIX:-/root/x11two-pfx}
@@ -16,9 +17,10 @@ TOOLS=${TOOLS:-$OUT/tools}
 [ ! -e "$WINEPREFIX" ] || { echo "refusing to run: $WINEPREFIX exists (it is made new and removed)"; exit 2; }
 . "$SELF_DIR/lib-lab-tools.sh"
 own_x11_dir "$@"
-need_tools x86_64-w64-mingw32-gcc Xorg xrandr xdotool import convert
+need_tools x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc Xorg xrandr xdotool import convert
 mkdir -p "$OUT" "$TOOLS"; rm -f "$OUT/display"
-x86_64-w64-mingw32-gcc -municode -mwindows -o "$TOOLS/two-monitors.exe" "$SELF_DIR/../two-monitors.c" -luser32 -lgdi32 >"$OUT/build.log" 2>&1 ||
+CC=x86_64-w64-mingw32-gcc; [ "${BITS:-64}" = 64 ] || CC=i686-w64-mingw32-gcc
+$CC -municode -mwindows -o "$TOOLS/two-monitors.exe" "$SELF_DIR/../two-monitors.c" -luser32 -lgdi32 >"$OUT/build.log" 2>&1 ||
     tool_failed two-monitors "$OUT/build.log"
 cat >"$OUT/xorg.conf" <<'EOC'
 Section "ServerFlags"
@@ -81,6 +83,13 @@ lab_step reg-style ./wine reg add 'HKCU\Control Panel\Desktop' /v WallpaperStyle
 lab_step reg-tile ./wine reg add 'HKCU\Control Panel\Desktop' /v TileWallpaper /t REG_SZ /d 0 /f
 timeout 30 ./server/wineserver -w
 cp "$TOOLS/two-monitors.exe" "$C/"
+if [[ " ${PARTS:-} " = *" composition "* ]]; then
+    for v in Composition DwmService DwmAlpha DwmMaterials DwmFrameEffects AltTabThumbnails TaskbarThumbnails; do
+        lab_step reg-$v ./wine reg add 'HKCU\Software\WineExplorer\Shell' /v $v /t REG_DWORD /d 1 /f
+    done
+fi
+for d in "$C"/users/*/Desktop; do [ ! -d "$d" ] || echo "a file on the desktop" >"$d/probe.txt"; done
+timeout 30 ./server/wineserver -w
 ok() { echo "PASS $*"; }
 bad() { RC=1; echo "FAIL $*"; }
 same() { if [ "$2" = "$3" ]; then ok "$1 ($2)"; else bad "$1: $2, expected $3"; fi; }
@@ -104,6 +113,7 @@ check() {
     same "$tag: the second monitor" "$(get monitor)" "$l,$t,$r,$b"
     same "$tag: its work area is all of it" "$(get monitorwork)" "$l,$t,$r,$b"
     same "$tag: the taskbar is on the primary one" "$(get tray | sed 's/^0,7[0-9]*,1280,800$/ok/')" ok
+    [ "$(pixel 640 795)" != "$(pixel 640 700)" ] && ok "$tag: and seen there" || bad "$tag: the taskbar is not seen on the primary one"
     same "$tag: the primary work area ends at the taskbar" "$(get primarywork)" "0,0,1280,$(get tray | cut -d, -f2)"
     same "$tag: the desktop view is over all" "$(get view)" "$ox,$oy,$vr,$vb"
     w=$(((l + r) / 2)); h=$(((t + b) / 2))
@@ -126,7 +136,7 @@ check() {
     import -window root "$OUT/$tag-full.png"
     tell normal; tell move $((l + 60)) $((t + 60)) 300 200
 }
-PARTS=${PARTS:-layouts start settings}
+PARTS=${PARTS:-layouts metrics plug icons restart start settings}
 export XDG_CONFIG_HOME=$OUT/config
 session; probe
 if [[ " $PARTS " = *" layouts "* ]]; then
@@ -157,6 +167,67 @@ check smaller 1280 0 2080 600
 layout 1024x0 big2 0x0; check left -1024 0 0 768
 layout 0x0 big2 100x800; check below 100 800 1124 1568
 layout 0x768 big2 0x0; check above 0 -768 1024 0
+fi
+if [[ " $PARTS " = *" composition "* ]]; then
+    ps -C dwm.exe >/dev/null 2>&1 && ok "composition: the DWM runs" || bad "composition: no dwm.exe"
+    layout 1024x0 big2 0x0; check composition-left -1024 0 0 768
+    layout 0x0 off; tag=composition-unplugged; ask; picture; same "$tag: the window is on the one that is left" "$(get window)" 60,60,360,260
+    layout 0x0 big2 1280x0; check composition-right 1280 0 2304 768
+fi
+if [[ " $PARTS " = *" metrics "* ]]; then
+    for x in left right; do
+        if [ $x = left ]; then layout 1024x0 big2 0x0; ox=-1024; else layout 0x0 big2 1280x0; ox=0; fi; oy=0
+        [ $x = left ] && l=-1024 || l=1280
+        tag=span-$x; tell span; ask; picture
+        same "$tag: a window over the virtual screen" "$(get window)" "$ox,0,$((ox + 2304)),800"
+        same "$tag: seen on the primary" "$(pixel 640 400)" '#FF00FF'
+        same "$tag: seen on the second" "$(pixel $((l + 500)) 400)" '#FF00FF'
+        tag=primary-$x; tell primary; ask; picture
+        same "$tag: a full-screen window that knows only the primary" "$(get window)" 0,0,1280,800
+        same "$tag: over the taskbar" "$(pixel 640 790)" '#FF00FF'
+        [ "$(pixel $((l + 500)) 300)" != '#FF00FF' ] && ok "$tag: not on the second" || bad "$tag: it is on the second"
+        tell normal; tell move 100 100 300 200
+    done
+fi
+if [[ " $PARTS " = *" plug "* ]]; then
+    # from one monitor to two and back, while a window is maximized or full screen on the first
+    for x in max full; do
+        layout 0x0 off; ox=0; oy=0; tell normal; tell move 100 100 300 200; tell $x; tag=plug-$x; ask; before=$(get window)
+        layout 0x0 big2 1280x0; ask; picture
+        same "$tag: two monitors, the window as before" "$(get monitors) $(get window)" "2 $before"
+        same "$tag: the second shows the desktop" "$(pixel 1792 384)" '#00FF00'
+        layout 1024x0 big2 0x0; ox=-1024; ask
+        same "$tag: the second one on the left, the window as before" "$(get window)" "$before"
+        same "$tag: seen in its middle" "$(pixel 640 400)" '#FF00FF'
+        same "$tag: the second shows the desktop there" "$(pixel -512 384)" '#00FF00'
+        layout 0x0 off; ox=0; ask; same "$tag: one monitor again" "$(get monitors) $(get window)" "1 $before"
+        tell normal; tell move 100 100 300 200
+    done
+fi
+if [[ " $PARTS " = *" icons "* ]]; then
+    layout 1024x0 big2 0x0; ox=-1024; oy=0; tell normal; tell move 700 500 300 200; tag=icons; picture
+    # colours in a cell of 81 x 81: one where there is only the desktop
+    colours() { import -window root -crop 81x81+$(($1 - ox))+$(($2 - oy)) +repage -depth 8 txt:- | grep -io '#[0-9a-f]\{6\}' | sort -u | wc -l; }
+    [ "$(colours 0 0)" -gt 5 ] && ok "$tag: an icon in the primary's first cell" || bad "$tag: no icon in the primary's first cell"
+    same "$tag: none on the second" "$(colours -619 162)" 1
+    xdotool mousemove $((40 - ox)) $((30 - oy)) mousedown 1; sleep 0.3
+    for p in "20 60" "-100 100" "-400 150" "-579 192"; do set -- $p; xdotool mousemove $(($1 - ox)) $(($2 - oy)); sleep 0.2; done
+    xdotool mouseup 1; sleep 1; xdotool mousemove $((640 - ox)) $((700 - oy)) click 1; sleep 1; tag=icons-dragged; picture
+    same "$tag: its cell is empty" "$(colours 0 0)" 1
+    n=$(import -window root -crop 200x200+$((-680 - ox))+$((100 - oy)) +repage -depth 8 txt:- | grep -io '#[0-9a-f]\{6\}' | sort -u | wc -l)
+    [ "$n" -gt 5 ] && ok "$tag: it is on the second" || bad "$tag: it is not on the second"
+    layout 0x0 off; ox=0; tag=icons-unplugged; picture
+    n=$(import -window root -crop 243x700+0+0 +repage -depth 8 txt:- | grep -io '#[0-9a-f]\{6\}' | sort -u | wc -l)
+    [ "$n" -gt 5 ] && ok "$tag: it is back on the monitor that is left" || bad "$tag: it is gone with its monitor"
+    layout 0x0 big2 1280x0
+fi
+if [[ " $PARTS " = *" restart "* ]]; then
+    # the shell ends and starts again; the programs of the desktop stay
+    layout 1024x0 big2 0x0; ox=-1024; oy=0; tell normal; tell move -900 60 300 200
+    timeout 30 ./wine taskkill /f /im explorer.exe >/dev/null 2>&1; sleep 3
+    session; tag=restart; ask
+    same "$tag: the window is where it was" "$(get window)" -900,60,-600,260
+    check restarted -1024 0 0 768
 fi
 if [[ " $PARTS " = *" start "* ]]; then
 layout 1024x0 big2 0x0
