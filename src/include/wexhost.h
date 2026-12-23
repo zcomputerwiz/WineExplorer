@@ -256,7 +256,7 @@ typedef struct
 #define WEX_NET_FAIL_NOT_FOUND      4   /* the wireless network is out of range */
 #define WEX_NET_FAIL_CABLE          5   /* no cable */
 #define WEX_NET_FAIL_REASON_MASK    0x00ff
-#define WEX_NET_FAIL_RESTORE_FAILED 0x0100   /* flag: restoring the previous Wi-Fi key after a failed join was refused */
+#define WEX_NET_FAIL_RESTORE_FAILED 0x0100   /* flag: the previous Wi-Fi key is not back after a failed join */
 
 DWORD WINAPI WexNetList( WEX_NET_CONNECTION *list, DWORD max, DWORD *count );
 DWORD WINAPI WexNetGetDetails( const char *key, WEX_NET_DETAILS *details );
