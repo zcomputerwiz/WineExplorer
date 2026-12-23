@@ -102,10 +102,19 @@ if [ -e EFI/boot/bootx64.efi ]; then
     cp "$MM" "$EFITMP/EFI/boot/mmx64.efi"
     # as live-build does it: as small as possible, in multiples of 32 KB, with some room for the directories
     KB=$(du -s -k --apparent-size "$EFITMP" | cut -f1)
+    mdir -/ -b -i "$IMG" :: | sort > "$EFITMP.old"
     rm -f "$IMG.new"
     mkfs.msdos -C "$IMG.new" $(( (KB + 151) / 32 * 32 )) >/dev/null
     mcopy -s -m -i "$IMG.new" "$EFITMP/EFI" "$EFITMP/boot" ::
-    mdir -b -i "$IMG.new" ::EFI/boot | grep -qi '/mmx64.efi$' || { echo "9000-grub-menu: MokManager did not get into $IMG" >&2; exit 1; }
+    # exactly MokManager more than before: nothing that live-build puts there gets lost
+    mdir -/ -b -i "$IMG.new" :: | sort > "$EFITMP.new"
+    ADDED=$(grep -v -x -F -f "$EFITMP.old" "$EFITMP.new" || true)
+    LOST=$(grep -v -x -F -f "$EFITMP.new" "$EFITMP.old" || true)
+    if [ "$ADDED" != "::/EFI/boot/mmx64.efi" ] || [ -n "$LOST" ]; then
+        echo "9000-grub-menu: $IMG got ($ADDED) and lost ($LOST), expected MokManager only" >&2; exit 1
+    fi
     mv "$IMG.new" "$IMG"
-    rm -rf "$EFITMP"
+    rm -rf "$EFITMP" "$EFITMP.old" "$EFITMP.new"
+else
+    echo "9000-grub-menu: no EFI/boot/bootx64.efi: live-build made no EFI part for Secure Boot" >&2; exit 1
 fi

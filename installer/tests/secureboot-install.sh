@@ -146,8 +146,8 @@ while [ "$SECONDS" -lt "$deadline" ]; do
     sleep 1
 done
 $desktop || fail "no desktop after MokManager enrollment"
-if [ "${WEX_SB_STICK:-0}" = 1 ] && ! ls "$STATE"/continue-menu-*.png >/dev/null 2>&1; then
-    fail "the stick's \"Continue Setup\" menu was never seen: this run says nothing about it"
+if [ "${WEX_SB_STICK:-0}" = 1 ] && [ ! -e "$STATE/continue-menu-after.png" ]; then
+    fail "the stick's \"Continue Setup\" menu was not seen after the key was confirmed: this run says nothing about it"
 fi
 "${V[@]}" wait "$VM_ON" "Recycle Bin" --timeout 30 || fail "desktop icons missing"
 "${V[@]}" shot "$VM_ON" "$STATE/desktop.png" >/dev/null
