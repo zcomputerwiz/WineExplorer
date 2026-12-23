@@ -78,6 +78,8 @@ static HWND find_control( const WCHAR *title, int id )
     struct search search = { id };
     HWND dialog = find_dialog( title );
 
+    /* its own first: the up and down arrows of a time field have OK's number */
+    if (dialog && id && (search.found = GetDlgItem( dialog, id ))) return search.found;
     if (dialog) EnumChildWindows( dialog, check_control, (LPARAM)&search );
     return search.found;
 }
