@@ -12029,3 +12029,12 @@ servers do not understand each other, so session 0's server, every user's server
   full screen already moves to another output (`fullscreen_output_id`); that part needs wexcomp `claude/fullscreen-output`, other
   compositors may ignore it.
 * Test: `wayland-placement-cases.sh` `CASE=fs-output`.
+
+## winex11.drv, uxtheme: menu bar and scroll bars of a glass frame are opaque (BINT-70, Wine branch `claude/visual-a-menu-bar`, 2026-12-22)
+
+* `winex11.drv/window.c`, `sync_window_dwm_margins`: GDI draws the menu bar and the scroll bars without alpha, so the X11 compositor
+  must not blend them. They go into `_WEX_DWM_MARGINS` as negative margins (`add_opaque_bars`): the opaque part reaches over them. A
+  side where the program extended the frame itself keeps its margin. -1 stays "sheet of glass".
+* `uxtheme/window.c`, `draw_glass_nc_frame`: the scroll bars' area starts with the face colour, not with nothing: the corners of the
+  thumb and the edge of the size box were black.
+* X11 only; the Wayland session did not have the fault.
