@@ -87,6 +87,13 @@ else
     "${V[@]}" start "$VM_ON" --iso "$SB_ISO" --efi-secure
 fi
 
+# the stick's menu shows for five seconds at a start: a picture and a note of when it was seen
+saw_menu() {   # saw_menu TEXT WHEN
+    if printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | grep -q "continue setup"; then
+        [ -e "$STATE/continue-menu-$2.png" ] || { "${V[@]}" shot "$VM_ON" "$STATE/continue-menu-$2.png" >/dev/null || true; echo "\"Continue Setup\" menu seen $2 the key"; }
+    fi
+}
+
 # Wait for MokManager after text-mode Setup completes and restarts.
 # Note: with MokPassword set in unattend.sif, Setup does not pause for ENTER before rebooting.
 mok_ready=false
@@ -94,9 +101,7 @@ deadline=$((SECONDS + 1200))
 while [ "$SECONDS" -lt "$deadline" ]; do
     screen=$("${V[@]}" text "$VM_ON" 2>/dev/null || true)
     low=$(printf '%s' "$screen" | tr '[:upper:]' '[:lower:]')
-    if [ ! -e "$STATE/continue-menu.png" ] && printf '%s' "$low" | grep -q "continue setup"; then
-        "${V[@]}" shot "$VM_ON" "$STATE/continue-menu.png" >/dev/null || true
-    fi
+    saw_menu "$screen" before
     if printf '%s' "$low" | grep -q "enroll mok"; then
         mok_ready=true
         break
@@ -133,7 +138,17 @@ sleep 4
 "${V[@]}" key "$VM_ON" ret >/dev/null
 
 # Continue through GUI setup and OOBE to the desktop.
-"${V[@]}" wait "$VM_ON" "My Documents" --timeout 900 || fail "no desktop after MokManager enrollment"
+desktop=false; deadline=$((SECONDS + 900))
+while [ "$SECONDS" -lt "$deadline" ]; do
+    screen=$("${V[@]}" text "$VM_ON" 2>/dev/null || true)
+    saw_menu "$screen" after
+    if printf '%s' "$screen" | grep -q "My Documents"; then desktop=true; break; fi
+    sleep 1
+done
+$desktop || fail "no desktop after MokManager enrollment"
+if [ "${WEX_SB_STICK:-0}" = 1 ] && ! ls "$STATE"/continue-menu-*.png >/dev/null 2>&1; then
+    fail "the stick's \"Continue Setup\" menu was never seen: this run says nothing about it"
+fi
 "${V[@]}" wait "$VM_ON" "Recycle Bin" --timeout 30 || fail "desktop icons missing"
 "${V[@]}" shot "$VM_ON" "$STATE/desktop.png" >/dev/null
 
