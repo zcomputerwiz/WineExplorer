@@ -22,12 +22,14 @@
 
 #include "textsetup.h"
 #include "copydirs.h"
+#include "secureboot.h"
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/mount.h>
 #include <sys/sendfile.h>
 #include <sys/xattr.h>
 #include <sys/statvfs.h>
+#include <sys/wait.h>
 #include <fcntl.h>
 #include <dirent.h>
 #include <libgen.h>
@@ -377,6 +379,43 @@ SetupStage screen_welcome(SetupState *state)
     mvprintw(base_y + 6, margin_x + 2, "- To set up Debian GNU/Linux with WineExplorer now, press ENTER.");
     mvprintw(base_y + 8, margin_x + 2, "- To quit Setup without installing Debian GNU/Linux with WineExplorer,");
     mvprintw(base_y + 9, margin_x + 4, "press F3.");
+    attroff(COLOR_PAIR(PAIR_NORMAL));
+
+    ui_draw_status("ENTER=Continue  F3=Quit");
+
+    while (1) {
+        int ch = ui_getch();
+        if (ch == 10 || ch == 13 || ch == KEY_ENTER) {
+            return STAGE_SECUREBOOT;
+        } else if (ch == KEY_F(3) || ch == 'q' || ch == 'Q') {
+            return STAGE_QUIT;
+        }
+    }
+}
+
+SetupStage screen_secureboot(SetupState *state)
+{
+    if (!state->secure_boot || state->unattended) {
+        return STAGE_LICENSE;
+    }
+
+    ui_clear_screen();
+    ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
+
+    int base_y = (LINES > 25) ? (LINES - 25) / 3 + 3 : 4;
+    int margin_x = (COLS > 80) ? (COLS - 80) / 4 + 6 : 6;
+
+    attron(COLOR_PAIR(PAIR_NORMAL));
+    mvprintw(base_y, margin_x, "This computer has Secure Boot turned on.");
+    mvprintw(base_y + 2, margin_x, "Setup supports Secure Boot. At the first restart after Setup finishes,");
+    mvprintw(base_y + 3, margin_x, "a blue screen (MokManager) will ask you once to confirm a signing key");
+    mvprintw(base_y + 4, margin_x, "for WineExplorer.");
+    mvprintw(base_y + 6, margin_x, "Setup will show a one-time password at the end of this phase. Write it");
+    mvprintw(base_y + 7, margin_x, "down so you can enter it on that blue screen.");
+
+    mvprintw(base_y + 9, margin_x + 2, "- To continue Setup, press ENTER.");
+    mvprintw(base_y + 11, margin_x + 2, "- To quit Setup without installing Debian GNU/Linux with WineExplorer,");
+    mvprintw(base_y + 12, margin_x + 4, "press F3.");
     attroff(COLOR_PAIR(PAIR_NORMAL));
 
     ui_draw_status("ENTER=Continue  F3=Quit");
@@ -1956,27 +1995,124 @@ SetupStage screen_init(SetupState *state)
     return STAGE_REBOOT;
 }
 
+static char active_mok_pw_file[64];
+static bool mok_cleanup_registered = false;
+
+static void cleanup_mok_pw_file(void)
+{
+    if (active_mok_pw_file[0]) {
+        unlink(active_mok_pw_file);
+        active_mok_pw_file[0] = '\0';
+    }
+}
+
+static void append_vintner_log(const char *msg)
+{
+    safe_mkdir_p("/target/var/log");
+    FILE *f = fopen("/target/var/log/vintner-install.log", "a");
+    if (f) {
+        fprintf(f, "%s\n", msg);
+        fclose(f);
+    }
+}
+
 /* Vintner Boot (install-vintner.sh). True when the disk now starts through it. */
 static bool install_vintner(SetupState *state)
 {
-    char cmd[1024];
-    if (access(VINTNER_STEP, X_OK) != 0 || !state->boot_storage_part[0]) return false;
-    snprintf(cmd, sizeof(cmd), "%s /target '%s' '%s' '%s' '%s' '%s'", VINTNER_STEP, state->target_disk,
-             state->target_part, state->boot_storage_part, state->efi_part, state->bios_boot_part);
-    return system(cmd) == 0;
+    if (access(VINTNER_STEP, X_OK) != 0) {
+        append_vintner_log("install-vintner.sh is missing or not executable");
+        return false;
+    }
+    if (!state->boot_storage_part[0]) {
+        append_vintner_log("boot storage partition is missing");
+        return false;
+    }
+
+    if (state->is_uefi && state->efi_part[0] && wex_secureboot_unknown()) {
+        append_vintner_log("Secure Boot: its state cannot be read; installed as if it were off (if the computer does not start, turn it off)");
+    }
+
+    char pw_path[64] = "";
+    if (state->secure_boot && state->efi_part[0]) {
+        if (!mok_cleanup_registered) {
+            atexit(cleanup_mok_pw_file);
+            mok_cleanup_registered = true;
+        }
+        if (!state->mok_password[0] &&
+            !wex_mok_password_generate(state->mok_password, sizeof(state->mok_password))) {
+            append_vintner_log("failed to generate MOK password from /dev/urandom");
+            return false;
+        }
+        if (!wex_mok_password_create_temp("/run", pw_path, sizeof(pw_path), state->mok_password)) {
+            append_vintner_log("failed to create temporary MOK password file on /run");
+            return false;
+        }
+        snprintf(active_mok_pw_file, sizeof(active_mok_pw_file), "%s", pw_path);
+    }
+
+    char *argv[] = {
+        (char *)VINTNER_STEP,
+        (char *)"/target",
+        state->target_disk,
+        state->target_part,
+        state->boot_storage_part,
+        state->efi_part,
+        state->bios_boot_part,
+        pw_path[0] ? pw_path : NULL,
+        NULL
+    };
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        cleanup_mok_pw_file();
+        append_vintner_log("failed to start install-vintner.sh");
+        return false;
+    }
+    if (pid == 0) {
+        execv(VINTNER_STEP, argv);
+        _exit(127);
+    }
+
+    int status = 0;
+    pid_t r;
+    while ((r = waitpid(pid, &status, 0)) < 0 && errno == EINTR) {
+    }
+    cleanup_mok_pw_file();
+    return r == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
 /* The start-up files could not be installed (decision D5 in docs/VINTNER_BOOT.md): no fallback to another loader;
  * running Setup again starts over. */
 static SetupStage screen_start_files_failed(SetupState *state)
 {
+    char detail[256] = "";
+    int cols = (COLS > 0) ? COLS : VGA_COLS;
+    size_t max_w = (cols > 16) ? (size_t)(cols - 12) : 40;
+    if (max_w >= sizeof(detail)) {
+        max_w = sizeof(detail) - 1;
+    }
+    wex_last_meaningful_line("/target/var/log/vintner-install.log", detail, sizeof(detail), max_w);
+
     ui_clear_screen();
     ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
     attron(COLOR_PAIR(PAIR_NORMAL));
     mvprintw(6, 6, "Setup could not install the start-up files on %s.", state->target_disk);
     mvprintw(8, 6, "Your computer cannot start from this disk. The details are in");
     mvprintw(9, 6, "/var/log/vintner-install.log on the partition Setup installed to.");
-    mvprintw(11, 6, "Setup cannot continue. Press F3 to quit.");
+    if (detail[0]) {
+        mvprintw(11, 6, "Last log message:");
+        attron(COLOR_PAIR(PAIR_HIGHLIGHT));
+        mvprintw(12, 6, "%s", detail);
+        attron(COLOR_PAIR(PAIR_NORMAL));   /* attroff would leave pair 0 */
+        mvprintw(14, 6, "Setup cannot continue. Press F3 to quit.");
+    } else {
+        mvprintw(11, 6, "Setup cannot continue. Press F3 to quit.");
+    }
+    if (state->secure_boot) {
+        /* the request to confirm the key may already be written: MokManager then asks for a password that nobody has seen */
+        mvprintw(16, 6, "If a blue screen (MokManager) appears when the computer starts again,");
+        mvprintw(17, 6, "choose \"Continue boot\".");
+    }
     attroff(COLOR_PAIR(PAIR_NORMAL));
     ui_draw_status("F3=Quit");
     while (1) {
@@ -1987,40 +2123,88 @@ static SetupStage screen_start_files_failed(SetupState *state)
 
 SetupStage screen_reboot(SetupState *state)
 {
-    (void)state;
     ui_clear_screen();
     ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
 
-    int base_y = (LINES > 25) ? (LINES - 25) / 3 + 3 : 5;
     int margin_x = (COLS > 80) ? (COLS - 80) / 4 + 6 : 6;
 
-    attron(COLOR_PAIR(PAIR_NORMAL));
-    mvprintw(base_y, margin_x, "This portion of Setup has completed successfully.");
-    mvprintw(base_y + 2, margin_x, "If there is a CD in the drive, remove it.");
-    mvprintw(base_y + 4, margin_x, "To restart your computer, press ENTER.");
-    mvprintw(base_y + 5, margin_x, "Your computer will restart in 15 seconds.");
-    attroff(COLOR_PAIR(PAIR_NORMAL));
+    if (state->secure_boot && !state->mok_password_from_unattend && state->mok_password[0]) {
+        char spaced[WEX_MOK_PASSWORD_LEN * 3 + 1];
+        size_t o = 0;
+        for (size_t i = 0; state->mok_password[i] != '\0' && o + 3 < sizeof(spaced); ++i) {
+            if (i > 0) {
+                spaced[o++] = ' ';
+                spaced[o++] = ' ';
+            }
+            spaced[o++] = state->mok_password[i];
+        }
+        spaced[o] = '\0';
 
-    /* Red countdown bar */
-    nodelay(stdscr, TRUE);
-    for (int sec = 15; sec >= 0; --sec) {
-        int pct = ((15 - sec) * 100) / 15;
-        ui_draw_centered_progressbar(pct, PAIR_REBOOT);
+        int base_y = (LINES > 25) ? (LINES - 25) / 3 + 3 : 4;
+        attron(COLOR_PAIR(PAIR_NORMAL));
+        mvprintw(base_y, margin_x, "This portion of Setup has completed successfully.");
+        mvprintw(base_y + 2, margin_x, "At the first restart, a blue screen (MokManager) will ask you to");
+        mvprintw(base_y + 3, margin_x, "confirm the signing key for WineExplorer. Write down this password:");
 
-        char msg[128];
-        snprintf(msg, sizeof(msg), "ENTER=Restart Computer   Rebooting in %d seconds...", sec);
-        ui_draw_status(msg);
+        attron(COLOR_PAIR(PAIR_HIGHLIGHT) | A_BOLD);
+        mvprintw(base_y + 5, margin_x + 8, "[  %s  ]", spaced);
+        attroff(A_BOLD);
+        attron(COLOR_PAIR(PAIR_NORMAL));   /* attroff of a pair would leave pair 0, not the page's colour */
+        mvprintw(base_y + 6, margin_x + 8, "(%d characters, lowercase, no spaces; US keyboard layout)", WEX_MOK_PASSWORD_LEN);
 
-        for (int ms = 0; ms < 10; ++ms) {
-            int ch = getch();
-            if (ch == 10 || ch == KEY_ENTER) {
-                sec = 0;
+        mvprintw(base_y + 8, margin_x, "Follow these steps on the blue screen:");
+        mvprintw(base_y + 9, margin_x + 2, "1. Enroll MOK");
+        mvprintw(base_y + 10, margin_x + 2, "2. Continue");
+        mvprintw(base_y + 11, margin_x + 2, "3. Yes");
+        mvprintw(base_y + 12, margin_x + 2, "4. Type the password above and press ENTER");
+        mvprintw(base_y + 13, margin_x + 2, "5. Reboot");
+
+        mvprintw(base_y + 15, margin_x, "If this goes wrong, turn Secure Boot off in your firmware settings");
+        mvprintw(base_y + 16, margin_x, "and start the computer again. Nothing has been lost.");
+
+        mvprintw(base_y + 18, margin_x, "Remove any CD and press ENTER to restart your computer.");
+        attroff(COLOR_PAIR(PAIR_NORMAL));
+        ui_draw_status("ENTER=Restart Computer");
+
+        while (1) {
+            int ch = ui_getch();
+            if (ch == 10 || ch == 13 || ch == KEY_ENTER) {
                 break;
             }
-            usleep(100000);
         }
+        wex_secure_zero(spaced, sizeof(spaced));
+        wex_secure_zero(state->mok_password, sizeof(state->mok_password));
+    } else {
+        int base_y = (LINES > 25) ? (LINES - 25) / 3 + 3 : 5;
+        attron(COLOR_PAIR(PAIR_NORMAL));
+        mvprintw(base_y, margin_x, "This portion of Setup has completed successfully.");
+        mvprintw(base_y + 2, margin_x, "If there is a CD in the drive, remove it.");
+        mvprintw(base_y + 4, margin_x, "To restart your computer, press ENTER.");
+        mvprintw(base_y + 5, margin_x, "Your computer will restart in 15 seconds.");
+        attroff(COLOR_PAIR(PAIR_NORMAL));
+
+        /* Red countdown bar */
+        nodelay(stdscr, TRUE);
+        for (int sec = 15; sec >= 0; --sec) {
+            int pct = ((15 - sec) * 100) / 15;
+            ui_draw_centered_progressbar(pct, PAIR_REBOOT);
+
+            char msg[128];
+            snprintf(msg, sizeof(msg), "ENTER=Restart Computer   Rebooting in %d seconds...", sec);
+            ui_draw_status(msg);
+
+            for (int ms = 0; ms < 10; ++ms) {
+                int ch = getch();
+                if (ch == 10 || ch == KEY_ENTER) {
+                    sec = 0;
+                    break;
+                }
+                usleep(100000);
+            }
+        }
+        nodelay(stdscr, FALSE);
+        wex_secure_zero(state->mok_password, sizeof(state->mok_password));
     }
-    nodelay(stdscr, FALSE);
 
     sync();
     system("umount -R /target 2>/dev/null || true");
