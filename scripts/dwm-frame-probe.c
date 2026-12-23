@@ -1,10 +1,13 @@
 /*
- * A plain window for x11-dwm-frame.sh: prints where its caption buttons are, then stays for a while
+ * Windows for x11-dwm-frame.sh: a plain one that prints where its caption buttons are, and stays for a while; or with
+ * "round", "square" or "small" (corners) two with a glass frame over white, the first one inactive, and a popup of a class
+ * with a shadow. With a third argument they come from other places, and the other one was active before
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright 2026 WineExplorer contributors
  */
 #include <windows.h>
+#include <dwmapi.h>
 #include <stdio.h>
 
 int wmain( int argc, WCHAR **argv )
@@ -12,13 +15,45 @@ int wmain( int argc, WCHAR **argv )
     WNDCLASSW wc = { .lpfnWndProc = DefWindowProcW, .lpszClassName = L"dwm-frame-probe",
                      .hbrBackground = (HBRUSH)GetStockObject( WHITE_BRUSH ) };
     DWORD end, placed;
-    HWND hwnd;
+    HWND hwnd, other = 0;
     RECT r;
     MSG msg;
 
     SetProcessDpiAwarenessContext( DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 );
     wc.hCursor = LoadCursorW( 0, (WCHAR *)IDC_ARROW );
     RegisterClassW( &wc );
+    if (argc > 2)
+    {
+        MARGINS margins = { 0, 0, 40, 0 };
+        DWORD corner = argv[2][0] == 'r' ? 2 : argv[2][1] == 'q' ? 1 : 3;   /* DWMWCP_* */
+
+        CreateWindowExW( WS_EX_TOOLWINDOW, wc.lpszClassName, L"", WS_POPUP | WS_VISIBLE, 0, 0, 1280, 760, 0, 0, 0, 0 );
+        wc.style = CS_DROPSHADOW;
+        wc.lpszClassName = L"dwm-frame-popup";
+        RegisterClassW( &wc );
+        CreateWindowExW( WS_EX_TOPMOST | WS_EX_NOACTIVATE, wc.lpszClassName, L"", WS_POPUP | WS_VISIBLE,
+                         1050, 450, 120, 100, 0, 0, 0, 0 );
+        wc.lpszClassName = L"dwm-frame-probe";
+        other = CreateWindowW( wc.lpszClassName, L"Inactive", WS_OVERLAPPEDWINDOW, 100, 450, 500, 200, 0, 0, 0, 0 );
+        hwnd = CreateWindowW( wc.lpszClassName, L"Frame", WS_OVERLAPPEDWINDOW, 300, 100, 600, 250, 0, 0, 0, 0 );
+        DwmExtendFrameIntoClientArea( other, &margins );
+        DwmExtendFrameIntoClientArea( hwnd, &margins );
+        DwmSetWindowAttribute( other, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corner, sizeof(corner) );
+        DwmSetWindowAttribute( hwnd, 33, &corner, sizeof(corner) );
+        ShowWindow( other, SW_SHOW );
+        ShowWindow( hwnd, SW_SHOW );
+        if (argc > 3)
+        {
+            SetWindowPos( hwnd, 0, 390, 180, 0, 0, SWP_NOSIZE | SWP_NOZORDER );
+            SetWindowPos( other, 0, 40, 420, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );
+            SetForegroundWindow( other );
+            for (end = GetTickCount() + 2000; (int)(end - GetTickCount()) > 0; Sleep( 20 ))
+                while (PeekMessageW( &msg, 0, 0, 0, PM_REMOVE )) DispatchMessageW( &msg );
+            SetWindowPos( hwnd, 0, 300, 100, 0, 0, SWP_NOSIZE );
+            SetWindowPos( other, 0, 100, 450, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );
+        }
+    }
+    else
     hwnd = CreateWindowW( wc.lpszClassName, L"Frame", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 300, 200, 600, 300, 0, 0, 0, 0 );
     SetForegroundWindow( hwnd );
     for (end = GetTickCount() + 3000; (int)(end - GetTickCount()) > 0; Sleep( 20 ))

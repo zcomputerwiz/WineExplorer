@@ -1295,6 +1295,7 @@ NTSTATUS x11_wm_focus( void *args )
 
     if (!begin_call( &params->err )) return STATUS_SUCCESS;
     params->err = ERROR_SUCCESS;
+    compose_active( params->window );
     client = find_client( params->window );
     if (!client) client = find_client_by_parent( params->window );
     if (!pXGetWindowAttributes( display, params->window, &attrs ) || attrs.map_state != IsViewable)

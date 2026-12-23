@@ -108,6 +108,7 @@ static xcb_void_cookie_t (*pxcb_present_notify_msc)( xcb_connection_t *, uint32_
 #define PRESENT_LOST_US              500000   /* a blank that never comes: tick at the paint as without Present */
 
 #define X11_FUNCS \
+    FUNC(XCreateImage) \
     FUNC(XQueryTree) FUNC(XGetWindowAttributes) FUNC(XFree) FUNC(XSelectInput) \
     FUNC(XSync) FUNC(XInternAtom) FUNC(XGetSelectionOwner) FUNC(XSetSelectionOwner) \
     FUNC(XCreateSimpleWindow) FUNC(XDestroyWindow) FUNC(XGetWindowProperty) \
@@ -148,8 +149,8 @@ struct window
     long added_mask;
     Bool added_shape;
     BOOL seen;
-    Pixmap pixmap, shadow_pixmap;
-    Picture picture, alpha, shadow_picture;
+    Pixmap pixmap;
+    Picture picture, alpha;
     BOOL shadow;
     unsigned int corner;
     Damage damage;
@@ -171,6 +172,7 @@ struct window
 
 static Display *dpy;
 static Window root, desktop, owner, overlay;
+static Window active_window;   /* the foreground window (compose_active): its shadow is stronger */
 static Atom selection, opacity_atom, shadow_atom, margins_atom, backdrop_atom;
 static int *x_error, damage_base, shape_base;
 static BOOL enabled, redirected_root, redirected_desktop, tree_dirty, full_repaint, dirty;
@@ -242,10 +244,7 @@ static void free_surface( struct window *w )
 {
     if (w->picture) pXRenderFreePicture( dpy, w->picture );
     if (w->pixmap) pXFreePixmap( dpy, w->pixmap );
-    if (w->shadow_picture) pXRenderFreePicture( dpy, w->shadow_picture );
-    if (w->shadow_pixmap) pXFreePixmap( dpy, w->shadow_pixmap );
     w->picture = w->pixmap = 0;
-    w->shadow_picture = w->shadow_pixmap = 0;
 }
 
 static void free_window( struct window *w, BOOL destroyed )
@@ -436,14 +435,16 @@ static BOOL update_margins( struct window *w )
 
 /* Damage a window's area with the reach of its shadows (P14). x, y: the window's inside corner in root coordinates,
  * as struct window keeps it. */
-#define MOVE_REACH 16
-static void damage_rect( int x, int y, int width, int height, int border )
+#define CLASS_REACH 16
+#define FRAME_REACH 80   /* the longest of shadow_shapes: the last pixels of MAX_REACH are empty */
+static void damage_rect( const struct window *w, int x, int y, int width, int height, int border )
 {
+    int reach = w->glass && w->frame_glass ? FRAME_REACH : CLASS_REACH;
     XRectangle r;
-    r.x = x - border - MOVE_REACH;
-    r.y = y - border - MOVE_REACH;
-    r.width = width + 2 * (border + MOVE_REACH);
-    r.height = height + 2 * (border + MOVE_REACH);
+    r.x = x - border - reach;
+    r.y = y - border - reach;
+    r.width = width + 2 * (border + reach);
+    r.height = height + 2 * (border + reach);
     pXFixesSetRegion( dpy, scratch, &r, 1 );
     pXFixesUnionRegion( dpy, damage_region, damage_region, scratch );
     dirty = TRUE;
@@ -451,7 +452,7 @@ static void damage_rect( int x, int y, int width, int height, int border )
 
 static void damage_window( const struct window *w )
 {
-    damage_rect( w->x, w->y, w->attr.width, w->attr.height, w->attr.border_width );
+    damage_rect( w, w->x, w->y, w->attr.width, w->attr.height, w->attr.border_width );
 }
 
 static struct window *track_window( Window id, Window parent )
@@ -1152,43 +1153,295 @@ static BOOL name_surface( struct window *w )
     return TRUE;
 }
 
-/* Cache six overlapping translucent rectangles per size. Their nested edges
- * approximate a short blur, with the body offset four pixels right/down.
- * This is original code; no reference compositor implementation is copied. */
-static void paint_shadow( struct window *w, XserverRegion parent_clip )
+/* Shadows. Each kind is one picture of its corners and one of each side (one pixel wide, repeated), drawn once and used for
+ * windows of any size. The numbers were measured on Windows (docs/VISUAL_AUDIT_2026-12-22.md): the alpha beside the middle of
+ * each side, from the edge outwards. Where only the first one and the last above 2 are known the fall is
+ * cubic, with the length that fits both; on the sides known in full that is within a few steps. The corners are not measured: the sides are blended by the angle. On Windows 10
+ * neither shadow grows with the DPI. */
+#define MAX_REACH 97
+enum shadow_kind
+{
+    SHADOW_SQUARE, SHADOW_SQUARE_INACTIVE,   /* Windows 10 */
+    SHADOW_AERO, SHADOW_AERO_INACTIVE,       /* not measured: Windows 10's around round corners */
+    SHADOW_ROUND, SHADOW_ROUND_INACTIVE,     /* Windows 11 */
+    SHADOW_SMALL,                            /* Windows 11's small corners */
+    SHADOW_CLASS,                            /* menus, tooltips and lists (CS_DROPSHADOW), Windows 10: right and below only */
+    SHADOW_KINDS
+};
+enum { LEFT, TOP, RIGHT, BOTTOM };
+static const struct shadow_shape
+{
+    int radius;            /* of the frame's corners; how far the corner pictures reach into the frame */
+    BYTE reach[4], first[4];   /* the length, and the alpha beside the edge */
+    const BYTE *side[4];       /* in full, reach numbers */
+} shadow_shapes[SHADOW_KINDS] =
+{
+#define SQUARE_SIDES \
+    { (const BYTE[]){ 42, 34, 28, 23, 19, 16, 15, 13, 11, 9, 7, 5, 4, 3, 2, 1, 1 }, \
+      (const BYTE[]){ 39, 32, 26, 20, 16, 14, 13, 11, 9, 7, 5, 4, 3, 2, 1, 1 }, \
+      (const BYTE[]){ 56, 48, 42, 36, 31, 28, 25, 22, 20, 17, 15, 13, 11, 9, 7, 5, 4, 3, 2, 1, 1 }, \
+      (const BYTE[]){ 60, 52, 46, 40, 36, 32, 28, 25, 22, 20, 17, 15, 13, 11, 9, 7, 5, 4, 3, 2, 1, 1 } }
+    { 0, { 17, 16, 21, 22 }, { 42, 39, 56, 60 }, SQUARE_SIDES },
+    { 0, { 18, 19, 17, 16 }, { 30, 28, 50, 54 } },
+    { 6, { 17, 16, 21, 22 }, { 42, 39, 56, 60 }, SQUARE_SIDES },
+    { 6, { 18, 19, 17, 16 }, { 30, 28, 50, 54 } },
+    { 8, { 52, 37, 52, MAX_REACH }, { 47, 25, 47, 73 } },
+    { 8, { 49, 22, 49, 96 }, { 34, 16, 33, 54 } },
+    { 4, { 16, 1, 16, 26 }, { 8, 2, 8, 26 } },
+    { 5, { 0, 0, 5, 5 }, { 0, 0, 113, 113 },
+      { NULL, NULL, (const BYTE[]){ 113, 84, 43, 14, 3 }, (const BYTE[]){ 113, 84, 43, 14, 3 } } },
+#undef SQUARE_SIDES
+};
+
+/* alpha masks made here, in the X server */
+struct mask { Pixmap pixmap; Picture picture; };
+static struct shadow { BOOL made; struct mask corner[4], side[4]; } shadows[SHADOW_KINDS];
+
+static void free_mask( struct mask *m )
+{
+    if (m->picture) pXRenderFreePicture( dpy, m->picture );
+    if (m->pixmap) pXFreePixmap( dpy, m->pixmap );
+    memset( m, 0, sizeof(*m) );
+}
+
+/* bytes: cx * cy alpha values. An empty mask is no error: nothing is drawn with it. */
+static BOOL make_mask( struct mask *m, const BYTE *bytes, int cx, int cy, BOOL repeat )
+{
+    XRenderPictFormat *format = pXRenderFindStandardFormat( dpy, PictStandardA8 );
+    XRenderPictureAttributes attr = { .repeat = RepeatNormal };
+    XImage *image;
+    GC gc;
+    int y;
+
+    if (cx <= 0 || cy <= 0) return TRUE;
+    if (!format || !(image = pXCreateImage( dpy, NULL, 8, ZPixmap, 0, NULL, cx, cy, 8, 0 ))) return FALSE;
+    if (!(image->data = malloc( image->bytes_per_line * cy ))) { XDestroyImage( image ); return FALSE; }
+    for (y = 0; y < cy; y++) memcpy( image->data + y * image->bytes_per_line, bytes + y * cx, cx );
+    *x_error = 0;
+    m->pixmap = pXCreatePixmap( dpy, root, cx, cy, 8 );
+    gc = pXCreateGC( dpy, m->pixmap, 0, NULL );
+    pXPutImage( dpy, m->pixmap, gc, image, 0, 0, 0, 0, cx, cy );
+    pXFreeGC( dpy, gc );
+    XDestroyImage( image );
+    m->picture = pXRenderCreatePicture( dpy, m->pixmap, format, repeat ? CPRepeat : 0, &attr );
+    if (sync_ok()) return TRUE;
+    free_mask( m );
+    return FALSE;
+}
+
+/* the alpha at distance d (0: beside the edge) of a side */
+static double side_alpha( const struct shadow_shape *shape, int side, double d )
+{
+    int reach = shape->reach[side], i = d;
+    double a, b;
+
+    if (d < 0) return shape->first[side] * max( 1 + d, 0 );   /* under the smooth edge of the corner */
+    if (d >= reach) return 0;
+    if (!shape->side[side]) return shape->first[side] * (1 - d / reach) * (1 - d / reach) * (1 - d / reach);
+    a = shape->side[side][i];
+    b = i + 1 < reach ? shape->side[side][i + 1] : 0;
+    return a + (b - a) * (d - i);
+}
+
+static double root_of( double v )
+{
+    double x = v > 1 ? v : 1;
+    int i;
+
+    if (v <= 0) return 0;
+    for (i = 0; i < 20; i++) x = (x + v / x) / 2;
+    return x;
+}
+
+static struct shadow *get_shadow( enum shadow_kind kind )
+{
+    const struct shadow_shape *shape = &shadow_shapes[kind];
+    struct shadow *shadow = &shadows[kind];
+    BYTE *bytes;
+    int i, x, y;
+
+    if (shadow->made) return shadow;
+    shadow->made = TRUE;   /* a failure is not tried again */
+    if (!(bytes = malloc( (MAX_REACH + 16) * (MAX_REACH + 16) ))) return shadow;
+    for (i = 0; i < 4; i++)
+    {
+        int reach = shape->reach[i];
+        for (x = 0; x < reach; x++) bytes[i == LEFT || i == TOP ? reach - 1 - x : x] = side_alpha( shape, i, x ) + 0.5;
+        make_mask( &shadow->side[i], bytes, i == LEFT || i == RIGHT ? reach : 1, i == LEFT || i == RIGHT ? 1 : reach, TRUE );
+    }
+    for (i = 0; i < 4; i++)   /* left top, right top, left bottom, right bottom */
+    {
+        int h = i & 1 ? RIGHT : LEFT, v = i & 2 ? BOTTOM : TOP;
+        int cx = shape->reach[h] + shape->radius, cy = shape->reach[v] + shape->radius;
+
+        for (y = 0; y < cy; y++)
+            for (x = 0; x < cx; x++)
+            {
+                /* from the middle of the corner's circle, outwards */
+                double dx = (h == LEFT ? cx - 1 - x : x) + 0.5, dy = (v == TOP ? cy - 1 - y : y) + 0.5, sq = dx * dx + dy * dy, a;
+
+                if (kind == SHADOW_CLASS)
+                {
+                    /* a box moved to the right and down: it begins as softly as it ends */
+                    int in = shape->radius, ox = (int)dx - in, oy = (int)dy - in;
+                    a = 0;
+                    if (h == RIGHT && v == BOTTOM && (ox >= 0 || oy >= 0))
+                        a = side_alpha( shape, RIGHT, max( ox, 0 ) ) * side_alpha( shape, BOTTOM, max( oy, 0 ) ) / 113;
+                    else if (h == RIGHT && v == TOP && ox >= 0 && oy < 0)
+                        a = side_alpha( shape, RIGHT, ox ) * side_alpha( shape, BOTTOM, (int)dy ) / 113;
+                    else if (h == LEFT && v == BOTTOM && oy >= 0 && ox < 0)
+                        a = side_alpha( shape, BOTTOM, oy ) * side_alpha( shape, RIGHT, (int)dx ) / 113;
+                }
+                else
+                {
+                    double d = root_of( sq ) - shape->radius - 0.5;
+                    a = (side_alpha( shape, h, d ) * dx * dx + side_alpha( shape, v, d ) * dy * dy) / sq;
+                }
+                bytes[y * cx + x] = a + 0.5;
+            }
+        make_mask( &shadow->corner[i], bytes, cx, cy, FALSE );
+    }
+    free( bytes );
+    return shadow;
+}
+
+/* around the rectangle r (root coordinates), with the clip that is set */
+static void draw_shadow( const struct window *w, enum shadow_kind kind, const XRectangle *r )
+{
+    const struct shadow_shape *shape = &shadow_shapes[kind];
+    const struct shadow *shadow = get_shadow( kind );
+    int left = shape->reach[LEFT], top = shape->reach[TOP], right = shape->reach[RIGHT], bottom = shape->reach[BOTTOM];
+    int in = min( shape->radius, min( r->width, r->height ) / 2 ), cut = shape->radius - in;
+    int inner_w = r->width - 2 * in, inner_h = r->height - 2 * in, x2 = r->x + r->width, y2 = r->y + r->height;
+    XRenderColor color = { 0, 0, 0, 0xffff };
+    Picture black;
+
+    if (w->opacity != 0xffffffff) color.alpha = w->opacity >> 16;   /* a fading window fades its shadow too */
+    black = pXRenderCreateSolidFill( dpy, &color );
+#define DRAW( mask, mx, my, x, y, cx, cy ) \
+    if ((mask).picture && (cx) > 0 && (cy) > 0) \
+        pXRenderComposite( dpy, PictOpOver, black, (mask).picture, back_picture, 0, 0, mx, my, x, y, cx, cy )
+    DRAW( shadow->side[LEFT], 0, 0, r->x - left, r->y + in, left, inner_h );
+    DRAW( shadow->side[TOP], 0, 0, r->x + in, r->y - top, inner_w, top );
+    DRAW( shadow->side[RIGHT], 0, 0, x2, r->y + in, right, inner_h );
+    DRAW( shadow->side[BOTTOM], 0, 0, r->x + in, y2, inner_w, bottom );
+    DRAW( shadow->corner[0], 0, 0, r->x - left, r->y - top, left + in, top + in );
+    DRAW( shadow->corner[1], cut, 0, x2 - in, r->y - top, right + in, top + in );
+    DRAW( shadow->corner[2], 0, cut, r->x - left, y2 - in, left + in, bottom + in );
+    DRAW( shadow->corner[3], cut, cut, x2 - in, y2 - in, right + in, bottom + in );
+#undef DRAW
+    pXRenderFreePicture( dpy, black );
+}
+
+/* the shadow of a CS_DROPSHADOW class, outside the window */
+static void paint_shadow( const struct window *w, XserverRegion parent_clip )
+{
+    int border = w->attr.border_width;
+    XRectangle r = { w->x - border, w->y - border, w->attr.width + 2 * border, w->attr.height + 2 * border };
+
+    if (!w->shadow) return;
+    pXFixesIntersectRegion( dpy, clip, damage_region, parent_clip ? parent_clip : damage_region );
+    pXFixesSetPictureClipRegion( dpy, back_picture, 0, 0, clip );
+    draw_shadow( w, SHADOW_CLASS, &r );
+}
+
+/* Smooth corners: what is below a window's corners is kept before the window is painted, and laid over them again as far as
+ * the round shape does not cover each pixel. This way it is the same for opaque, glass and fading windows. */
+#define MAX_RADIUS 16
+static struct { struct mask outside[4], ring[4]; } corners[MAX_RADIUS + 1];
+static struct mask kept;   /* four corners beside each other, in the back buffer's format */
+static struct mask pixel;  /* one pixel of a frame's border, repeated */
+
+/* how much of pixel x, y (from the corner of the frame) is within radius of the corner's middle, 0 to 1 */
+static double coverage( int radius, double within, int x, int y )
+{
+    int i, j, count = 0;
+
+    for (i = 0; i < 16; i++)
+        for (j = 0; j < 16; j++)
+        {
+            double dx = radius - x - (i + 0.5) / 16, dy = radius - y - (j + 0.5) / 16;
+            count += dx * dx + dy * dy <= within * within;
+        }
+    return count / 256.0;
+}
+
+static BOOL prepare_corners( int radius )
+{
+    BYTE outside[MAX_RADIUS * MAX_RADIUS], ring[MAX_RADIUS * MAX_RADIUS];
+    XRenderPictureAttributes attr = { .repeat = RepeatNormal };
+    XRenderPictFormat *format;
+    XWindowAttributes window;
+    int i, x, y;
+
+    if (!kept.picture)
+    {
+        if (!pXGetWindowAttributes( dpy, overlay, &window ) || !(format = pXRenderFindVisualFormat( dpy, window.visual )))
+            return FALSE;
+        *x_error = 0;
+        kept.pixmap = pXCreatePixmap( dpy, root, 4 * MAX_RADIUS, MAX_RADIUS, window.depth );
+        kept.picture = pXRenderCreatePicture( dpy, kept.pixmap, format, 0, NULL );
+        if (!(format = pXRenderFindStandardFormat( dpy, PictStandardARGB32 ))) return FALSE;
+        pixel.pixmap = pXCreatePixmap( dpy, root, 1, 1, 32 );
+        pixel.picture = pXRenderCreatePicture( dpy, pixel.pixmap, format, CPRepeat, &attr );
+        if (!sync_ok()) { free_mask( &kept ); free_mask( &pixel ); return FALSE; }
+    }
+    for (i = 0; i < 4 && !corners[radius].ring[i].picture; i++)
+    {
+        for (y = 0; y < radius; y++)
+            for (x = 0; x < radius; x++)
+            {
+                int cx = i & 1 ? radius - 1 - x : x, cy = i & 2 ? radius - 1 - y : y;
+                outside[y * radius + x] = (1 - coverage( radius, radius, cx, cy )) * 255 + 0.5;
+                ring[y * radius + x] = (1 - coverage( radius, radius - 1, cx, cy )) * 255 + 0.5;
+            }
+        if (!make_mask( &corners[radius].outside[i], outside, radius, radius, FALSE ) ||
+            !make_mask( &corners[radius].ring[i], ring, radius, radius, FALSE )) return FALSE;
+    }
+    return TRUE;
+}
+
+/* what: the frame in root coordinates; keep before the window is painted, else round after it */
+static void paint_corners( struct window *w, const XRectangle *what, int radius, BOOL ring, BOOL keep, XserverRegion parent_clip )
 {
     int i, border = w->attr.border_width;
-    int cx = w->attr.width + 2 * border + 8, cy = w->attr.height + 2 * border + 8;
-    if (!w->shadow) return;
-    if (!w->shadow_picture)
-    {
-        XRenderColor color = { 0, 0, 0, 0 };
-        XRenderPictFormat *format = pXRenderFindStandardFormat( dpy, PictStandardARGB32 );
-        if (!format) return;
-        *x_error = 0;
-        w->shadow_pixmap = pXCreatePixmap( dpy, root, cx, cy, 32 );
-        w->shadow_picture = pXRenderCreatePicture( dpy, w->shadow_pixmap, format, 0, NULL );
-        pXRenderFillRectangle( dpy, PictOpSrc, w->shadow_picture, &color, 0, 0, cx, cy );
-        for (i = 0; i < 6 && cx > 2 * i && cy > 2 * i; i++)
-        {
-            color.alpha = 600 + i * 650;
-            pXRenderFillRectangle( dpy, PictOpOver, w->shadow_picture, &color,
-                                  i, i, cx - 2 * i, cy - 2 * i );
-        }
-        if (!sync_ok())
-        {
-            if (w->shadow_picture) pXRenderFreePicture( dpy, w->shadow_picture );
-            if (w->shadow_pixmap) pXFreePixmap( dpy, w->shadow_pixmap );
-            w->shadow_picture = w->shadow_pixmap = 0;
-            return;
-        }
-    }
-    pXFixesUnionRegion( dpy, clip, damage_region, damage_region );
-    if (parent_clip) pXFixesIntersectRegion( dpy, clip, clip, parent_clip );
+
+    pXFixesIntersectRegion( dpy, clip, damage_region, parent_clip ? parent_clip : damage_region );
     pXFixesSetPictureClipRegion( dpy, back_picture, 0, 0, clip );
-    /* A fading window fades its shadow too. No extra X window/input surface. */
-    pXRenderComposite( dpy, PictOpOver, w->shadow_picture, w->alpha, back_picture,
-                       0, 0, 0, 0, w->x - border, w->y - border, cx, cy );
+    for (i = 0; i < 4; i++)
+    {
+        int x = i & 1 ? what->x + what->width - radius : what->x, y = i & 2 ? what->y + what->height - radius : what->y;
+
+        if (keep)
+        {
+            pXRenderComposite( dpy, PictOpSrc, back_picture, None, kept.picture, x, y, 0, 0, i * MAX_RADIUS, 0, radius, radius );
+            continue;
+        }
+        if (ring)
+        {
+            /* the border follows the corner, in the colour it has beside it */
+            int px = i & 2 ? what->x : what->x + radius + 1, py = i & 2 ? what->y + what->height / 2 : what->y;
+            pXRenderComposite( dpy, PictOpSrc, w->picture, w->alpha, pixel.picture, px - w->x + border, py - w->y + border,
+                               0, 0, 0, 0, 1, 1 );
+            pXRenderComposite( dpy, PictOpOver, pixel.picture, corners[radius].ring[i].picture, back_picture,
+                               0, 0, 0, 0, x, y, radius, radius );
+        }
+        pXRenderComposite( dpy, PictOpOver, kept.picture, corners[radius].outside[i].picture, back_picture,
+                           i * MAX_RADIUS, 0, 0, 0, x, y, radius, radius );
+    }
+}
+
+static void free_shapes(void)
+{
+    int i, j;
+
+    for (i = 0; i < SHADOW_KINDS; i++)
+        for (j = 0; j < 4; j++) { free_mask( &shadows[i].corner[j] ); free_mask( &shadows[i].side[j] ); }
+    for (i = 0; i <= MAX_RADIUS; i++)
+        for (j = 0; j < 4; j++) { free_mask( &corners[i].outside[j] ); free_mask( &corners[i].ring[j] ); }
+    memset( shadows, 0, sizeof(shadows) );
+    free_mask( &kept );
+    free_mask( &pixel );
 }
 
 static BOOL is_thumbnail_source( Window id )
@@ -1284,55 +1537,6 @@ static void paint_thumbnails( struct window *dest )
     }
 }
 
-/* Cut the corners of rectangle r (radius at most 16) out of region. */
-static void round_corners( XserverRegion region, const XRectangle *r, unsigned int radius )
-{
-    XRectangle corner_rects[64];
-    int corner_count = 0, y;
-
-    if (radius > 16) radius = 16;
-    for (y = 0; y < radius; y++)
-    {
-        int k = radius - y;
-        int m = 4 * (radius * radius - k * (k - 1)) - 1;
-        int s = 0, inset;
-
-        while ((s + 1) * (s + 1) <= m) s++;
-        inset = radius - (s + 1) / 2;
-        if (!inset) continue;
-
-        corner_rects[corner_count].x = r->x;
-        corner_rects[corner_count].y = r->y + y;
-        corner_rects[corner_count].width = inset;
-        corner_rects[corner_count].height = 1;
-        corner_count++;
-
-        corner_rects[corner_count].x = r->x + r->width - inset;
-        corner_rects[corner_count].y = r->y + y;
-        corner_rects[corner_count].width = inset;
-        corner_rects[corner_count].height = 1;
-        corner_count++;
-
-        corner_rects[corner_count].x = r->x;
-        corner_rects[corner_count].y = r->y + r->height - 1 - y;
-        corner_rects[corner_count].width = inset;
-        corner_rects[corner_count].height = 1;
-        corner_count++;
-
-        corner_rects[corner_count].x = r->x + r->width - inset;
-        corner_rects[corner_count].y = r->y + r->height - 1 - y;
-        corner_rects[corner_count].width = inset;
-        corner_rects[corner_count].height = 1;
-        corner_count++;
-    }
-    if (corner_count > 0)
-    {
-        XserverRegion corners = pXFixesCreateRegion( dpy, corner_rects, corner_count );
-        pXFixesSubtractRegion( dpy, region, region, corners );
-        pXFixesDestroyRegion( dpy, corners );
-    }
-}
-
 /* Glass frames (P10b) have invisible resize bands left, right and below, like Windows 10 and 11: the visible frame
  * is the client, the caption and a one-pixel border; an Aero frame (P13) is visible to the window's edges. Not for a
  * maximized window (its frame is off screen).
@@ -1352,21 +1556,23 @@ static BOOL frame_bounds( const struct window *w, XRectangle *r )
     return w->x + inset > 0 || w->x + inset + r->width < width;
 }
 
-/* A soft shadow around the visible frame, slightly lower than above, outside the frame only. */
-static void paint_frame_shadow( const struct window *w, const XRectangle *frame, XserverRegion parent_clip )
+/* The shadow around the visible frame, outside of it only: glass would show it. frame: root coordinates */
+static void paint_frame_shadow( const struct window *w, const XRectangle *frame, int radius, XserverRegion parent_clip )
 {
-    static const int spread = 10;
-    XRenderColor color = { 0, 0, 0, 0x0600 };
-    XRectangle r = { w->x + frame->x, w->y + frame->y, frame->width, frame->height };
-    XserverRegion hole = pXFixesCreateRegion( dpy, &r, 1 );
-    int i;
+    BOOL active = w->id == active_window;
+    enum shadow_kind kind = w->aero_frame ? (active ? SHADOW_AERO : SHADOW_AERO_INACTIVE) :
+                            !radius ? (active ? SHADOW_SQUARE : SHADOW_SQUARE_INACTIVE) :
+                            radius <= 4 ? SHADOW_SMALL : active ? SHADOW_ROUND : SHADOW_ROUND_INACTIVE;
+    int in = shadow_shapes[kind].radius;
+    /* all but the squares of the corners */
+    XRectangle r[2] = {{ frame->x + in, frame->y, max( frame->width - 2 * in, 0 ), frame->height },
+                       { frame->x, frame->y + in, frame->width, max( frame->height - 2 * in, 0 ) }};
+    XserverRegion hole = pXFixesCreateRegion( dpy, r, 2 );
 
     pXFixesIntersectRegion( dpy, clip, damage_region, parent_clip ? parent_clip : damage_region );
     pXFixesSubtractRegion( dpy, clip, clip, hole );
     pXFixesSetPictureClipRegion( dpy, back_picture, 0, 0, clip );
-    for (i = 1; i <= spread; i++)
-        pXRenderFillRectangle( dpy, PictOpOver, back_picture, &color, r.x - i, r.y - i + 2,
-                               r.width + 2 * i, r.height + 2 * i );
+    draw_shadow( w, kind, frame );
     pXFixesDestroyRegion( dpy, hole );
 }
 
@@ -1392,7 +1598,7 @@ static void composite_window( struct window *w, int op )
 static void paint_window( struct window *w, XserverRegion parent_clip )
 {
     XserverRegion shape;
-    XRectangle frame;
+    XRectangle frame, round = { 0 };
     BOOL has_frame;
     unsigned int radius;
     int border;
@@ -1406,25 +1612,29 @@ static void paint_window( struct window *w, XserverRegion parent_clip )
         /* the visible frame is round unless the window asked for square corners, as on Windows 11 */
         XserverRegion visible = pXFixesCreateRegion( dpy, &frame, 1 );
         /* ponytail: Aero corners are 6 px all round; Windows 7 rounds the bottom less, unmeasured */
-        if (w->corner != WEX_CORNER_SQUARE) round_corners( visible, &frame, radius ? radius : w->aero_frame ? 6 : 8 );
+        if (w->corner != WEX_CORNER_SQUARE && !radius) radius = w->aero_frame ? 6 : 8;
         pXFixesIntersectRegion( dpy, shape, shape, visible );
         pXFixesDestroyRegion( dpy, visible );
-        paint_frame_shadow( w, &frame, parent_clip );
+        round = frame;
+        round.x += w->x;
+        round.y += w->y;
+        paint_frame_shadow( w, &round, radius, parent_clip );
     }
     else if (radius)
     {
-        int win_w = w->attr.width + 2 * border;
-        int win_h = w->attr.height + 2 * border;
         int count = 0;
         XRectangle *rects = pXFixesFetchRegion( dpy, shape, &count );
 
-        if (rects)
-        {
-            if (count == 1 && rects[0].width == win_w && rects[0].height == win_h)
-                round_corners( shape, &rects[0], radius );
-            pXFree( rects );
-        }
+        round.width = w->attr.width + 2 * border;
+        round.height = w->attr.height + 2 * border;
+        round.x = w->x - border;
+        round.y = w->y - border;
+        if (!rects || count != 1 || rects[0].width != round.width || rects[0].height != round.height) radius = 0;
+        if (rects) pXFree( rects );
     }
+    if (radius > MAX_RADIUS) radius = MAX_RADIUS;
+    if (round.width < 2 * radius || round.height < 2 * radius || (radius && !prepare_corners( radius ))) radius = 0;
+    if (radius) paint_corners( w, &round, radius, FALSE, TRUE, parent_clip );
     if (w->glass && w->attr.depth == 32)
     {
         XserverRegion glass;
@@ -1486,6 +1696,8 @@ static void paint_window( struct window *w, XserverRegion parent_clip )
         composite_window( w, w->attr.depth == 32 || w->alpha ? PictOpOver : PictOpSrc );
     }
     pXFixesDestroyRegion( dpy, shape );
+    /* an Aero frame has its corners drawn in the style */
+    if (radius) paint_corners( w, &round, radius, has_frame && !w->aero_frame, FALSE, parent_clip );
     paint_thumbnails( w );
 }
 
@@ -1591,6 +1803,17 @@ DWORD compose_corner( unsigned long id, unsigned int radius )
     w->corner = radius;
     tree_dirty = full_repaint = dirty = TRUE;
     return ERROR_SUCCESS;
+}
+
+/* the foreground window's X window, or 0 */
+void compose_active( unsigned long id )
+{
+    struct window *w;
+
+    if (id == active_window) return;
+    if (enabled && (w = find_window( active_window ))) damage_window( w );
+    active_window = id;
+    if (enabled && (w = find_window( active_window ))) damage_window( w );
 }
 
 static UINT64 now_us(void)
@@ -1789,6 +2012,7 @@ DWORD compose_set( void *display, unsigned long root_window, unsigned long deskt
             pXSetSelectionOwner( dpy, selection, None, CurrentTime );
         pXDestroyWindow( dpy, owner );
         present_stop();
+        free_shapes();
         pXSync( dpy, False );
         owner = damage_region = scratch = clip = 0;
         enabled = dirty = tree_dirty = full_repaint = FALSE;
@@ -1936,7 +2160,7 @@ void compose_event( void *xevent )
         if (!(w = find_window( id ))) break;
         if (move_only( w, &event->xconfigure )) return;
         damage_window( w );
-        damage_rect( w->x + event->xconfigure.x - w->attr.x, w->y + event->xconfigure.y - w->attr.y,
+        damage_rect( w, w->x + event->xconfigure.x - w->attr.x, w->y + event->xconfigure.y - w->attr.y,
                      event->xconfigure.width, event->xconfigure.height, event->xconfigure.border_width );
         full = id == desktop || id == mica_source || is_thumbnail_source( id );
         if (event->xconfigure.width != w->attr.width || event->xconfigure.height != w->attr.height)
@@ -2109,6 +2333,7 @@ DWORD compose_clock( void *page, HANDLE event ) { return page ? ERROR_NOT_SUPPOR
 DWORD compose_thumbnails( const struct compose_thumb *list, unsigned int count ) { return count ? ERROR_NOT_SUPPORTED : ERROR_SUCCESS; }
 DWORD compose_peek( unsigned long target, const UINT64 *keep, unsigned int count ) { return target ? ERROR_NOT_SUPPORTED : ERROR_SUCCESS; }
 void compose_event( void *event ) { }
+void compose_active( unsigned long window ) { }
 void compose_paint(void) { }
 long compose_event_mask( unsigned long window, long wm_mask ) { return wm_mask; }
 

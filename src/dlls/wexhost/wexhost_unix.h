@@ -293,6 +293,7 @@ extern NTSTATUS composition_clock_wait(void *args);
 extern DWORD compose_set(void *display, unsigned long root, unsigned long desktop, int *x_error, BOOL enabled);
 extern BOOL compose_enabled(void);
 extern DWORD compose_shadow(unsigned long window, BOOL shadow);
+extern void compose_active(unsigned long window);
 extern DWORD compose_corner(unsigned long window, unsigned int radius);
 extern DWORD compose_backdrop(unsigned long window, unsigned int backdrop, unsigned int tint, const INT *region,
                               unsigned int blend);
