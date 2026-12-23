@@ -846,6 +846,43 @@ static void test_blank_by_an_administrator(void)
     load();
     ok( file.count == 1 && opens_without_password( first ) && ring->count == 1, "the user's own change looked like a reset" );
 
+    /* the same with automatic logon: the kept protector must not carry the older data over, nor lose what is protected meanwhile */
+    for (i = 0; i < 2; i++)
+    {
+        fresh();
+        ctx.automatic = PROTECT_AUTOMATIC_YES;
+        shadow( "$y$one" );
+        logon( "alpha" ); logon( "alpha" );
+        memcpy( first, file.records[0].id, 16 );
+        ok( count( 0, WEXPROT_FILE, WEXPROT_KEPT ) == 1, "setup: no kept protector" );
+        if (i)
+        {
+            /* the user's own change: nothing closes */
+            change( "alpha", "" );
+            shadow( "" );
+            protect_blank_logon( &ctx, dir_fd );
+            load();
+            ok( file.count == 1 && opens_without_password( first ) && !count( 0, WEXPROT_FILE, WEXPROT_KEPT ), "the user's own change with a kept protector" );
+            shadow( "$y$two" );
+            logon( "beta" ); logon( "beta" );
+            ok( file.count == 1 && in_ring( first ), "and a password after it" );
+            break;
+        }
+        shadow( "" );
+        protect_blank_logon( &ctx, dir_fd );
+        load();
+        memcpy( second, file.records[0].id, 16 );
+        ok( file.count == 2 && opens_without_password( second ) && !opens_without_password( first ) && !count( 0, WEXPROT_FILE, WEXPROT_KEPT ) && !count( 1, WEXPROT_FILE, WEXPROT_KEPT ), "blanked with a kept protector" );
+        ok( !ring->count, "%d keys left beside a kept protector", ring->count );
+        shadow( "$y$two" );
+        logon( "beta" ); logon( "beta" );
+        ok( file.count == 2 && in_ring( second ) && !in_ring( first ), "what was protected while the account was blank is lost" );
+        shadow( "$y$three" );
+        logon( "alpha" );
+        ok( in_ring( first ), "the old password back, with automatic logon" );
+    }
+    ctx.automatic = PROTECT_AUTOMATIC_UNKNOWN;
+
     /* the new record cannot be written: closed, and the file is as it was */
     fresh();
     shadow( "$y$one" );

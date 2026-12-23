@@ -953,13 +953,16 @@ static int blank_logon_once( const struct protect *ctx, int dir_fd )
     int again = 0;
 
     if (start( &w, ctx, dir_fd )) return 0;
-    /* without a file Wine's server makes one that opens without a password, at the first use. The user's own change has made the "file"
-     * protector already (protect_change) */
-    if (w.file.count && open_from_file( &w.file.records[0], secret ))
+    /* Without a file Wine's server makes one that opens without a password, at the first use. The user's own change has made an active "file"
+     * protector already, also of a kept one (protect_change). A kept one still there means that somebody else took the password away: the
+     * record counts as closed too. If it stayed in use, the next password would look like a reset of it, and what was protected in between
+     * would be lost */
+    if (w.file.count && (has_kept( &w.file.records[0] ) || open_from_file( &w.file.records[0], secret )))
     {
         take_keys_back( &w );
         if (!add_new_blank_secret( &w, secret ))
         {
+            remove_kept( &w, 1 );  /* in the same write */
             if (!commit( &w )) report( ctx, "the password was taken away: a new record is made, the older ones are kept for the old password" );
             else again = w.raced;
         }

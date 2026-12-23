@@ -343,13 +343,16 @@ protector is the old password's. Until this was found the module did nothing the
 is a fact, as a changed one is, so it counts as a reset: at the logon the module takes the loaded keys back (4.10.3) and makes a new record with a `file` protector (`protect_blank_logon`). The old record stays in the history with its
 `password` protector: that password opens it again when it is set back. Not touched: a locked field (`!`, `*`), an automatic logon of an account that has a password, and an account whose user has made the change itself (its record has
 the `file` protector from `chauthtok`).
+A **kept** protector (automatic logon) does not count as a way in here, and goes in the same write: if the record stayed in use through it, the next password would look like a reset of it, and everything protected while the account was
+blank would be lost (review, C1). So there is one rule: whoever changes a password without giving the old one closes the older data, blank or not, with automatic logon or without, as on Windows.
+**A small limit:** an account that is cleared and expired at once (`passwd -d` and `chage -d 0`) sets its password at the logon, with none kept from `auth`: that one session can protect nothing, and the next logon makes it good.
 
 **Open: the own password removed in User Accounts.** The dialog checks the old password and then has an empty one set by the accounts helper, without PAM's password stack: for the module that is the case above, and the older data
 is closed although its password was known. Planned (Session 0 reviewer, 2026-12-23), after this step and together with User Accounts:
 - A mode of the module's helper that runs as the user, reads the old password from stdin and calls `protect_change` with an empty new one. No setuid bit, not as root, not dumpable while it holds the password; it answers yes or no.
 - One call in `wexhost` for the dialog: check the password, change the protector, set the empty password, and take the `file` protector back if that fails (only when the old password opens the record).
 - If the dialog ends in between, the `file` protector stays beside a valid password until the module removes it at a later password logon: the data can be read without the password meanwhile, by whoever can read the user's own closed folder.
-- Until then the dialog warns that saved passwords and keys can be lost.
+- Until then the dialog warns that saved passwords and keys can be lost. The helper has to be there before an image with the new User Accounts goes to people, because the older data also closes with automatic logon on.
 
 #### 4.8.6 Machine scope and SYSTEM
 

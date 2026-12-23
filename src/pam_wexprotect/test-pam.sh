@@ -208,7 +208,13 @@ drop; setpw "$A"; logon login "$A"; keys | grep -q '^record=[0-9]* open=yes pass
 drop; rm -rf "$H/.local"; passwd -d "$U" >/dev/null; blank; [ ! -e "$H/.local" ] && pass blank_makes_nothing_for_an_account_without_a_record || bad blank_makes_nothing_for_an_account_without_a_record
 # an automatic logon of such an account
 setpw "$A"; logon login "$A"; logon login "$A"; drop; passwd -d "$U" >/dev/null; automatic; want blank_at_an_automatic_logon $'records=2\nrecord=0 open=no file\nrecord=1 open=no password'
-rm -rf "$H/.local"; setpw "$A"
+# the same with a kept protector: the older data closes, and what is protected while the account is blank stays (review of 99f29d7bc)
+for s in blank automatic; do
+    rm -rf "$H/.local"; setpw "$A"; settings "$U"; logon login "$A"; logon login "$A"; want "blank_${s}_with_a_kept_one_before" $'records=1\nrecord=0 open=yes password file(kept)'
+    drop; passwd -d "$U" >/dev/null; $s; want "blank_${s}_with_a_kept_one" $'records=2\nrecord=0 open=no file\nrecord=1 open=no password'
+    setpw "$C"; logon login "$C"; logon login "$C"; want "blank_${s}_then_a_password" $'records=2\nrecord=0 open=yes file(kept) password\nrecord=1 open=no password'; drop
+done
+settings ""; rm -rf "$H/.local"; setpw "$A"
 
 # not in the map, and a domain account: nothing is made, the logon works
 rm -rf "$H/.local"; printf 'WEXACCOUNTS 1 1 1 2 3 9999\n' > accounts.map
