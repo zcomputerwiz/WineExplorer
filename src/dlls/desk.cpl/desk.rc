@@ -40,7 +40,6 @@ BEGIN
     IDS_ALL_FILES       "All Files (*.*)"
     IDS_ICON_FILTER     "Icon Files (*.ico;*.icl;*.exe;*.dll)"
     IDS_ICON_NONE       "There are no icons in this file."
-    IDS_ICON_UNUSABLE   "The desktop does not take icons from this system file. Choose another file."
     IDS_CUST_MYDOCS     "My Documents"
     IDS_CUST_MYCOMP     "My Computer"
     IDS_CUST_MYNET      "My Network Places"

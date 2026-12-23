@@ -44,8 +44,10 @@ static const WCHAR *position_names[] = {
 
 static const WCHAR hide_new_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel";
 static const WCHAR hide_classic_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\ClassicStartMenu";
-/* where the shell (shellfolder_icon) and the theme files ([CLSID\...\DefaultIcon]) have the icons of the desktop */
-static const WCHAR user_clsid_key[] = L"Software\\Classes\\CLSID";
+/* the icons the user has chosen here, and those of a theme file ([CLSID\...\DefaultIcon]); the shell (shellfolder_icon)
+ * takes the user's first */
+static const WCHAR user_clsid_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CLSID";
+static const WCHAR theme_clsid_key[] = L"Software\\Classes\\CLSID";
 static const WCHAR default_icon_file[] = L"%SystemRoot%\\system32\\shell32.dll";
 
 static const struct
@@ -74,13 +76,34 @@ typedef struct
 static CUST_ICON_ITEM g_cust_icons[5];
 static HIMAGELIST g_cust_imagelist;
 
-/* The shell takes no icons of these files from the registry (themes name them by their position in the files of
- * Windows, ours are laid out differently) and shows its own icon instead. */
-static BOOL is_unusable_icon_file(const WCHAR *path)
+/* The shell takes no icons of these files from a theme (themes name them by their position in the files of Windows, ours are
+ * laid out differently) and shows its own icon instead. What the user picks from our files is fine. */
+static BOOL is_unusable_theme_icon(const WCHAR *path)
 {
     const WCHAR *file = PathFindFileNameW(path);
 
     return !wcsicmp(file, L"shell32.dll") || !wcsicmp(file, L"explorer.exe") || !wcsicmp(file, L"mydocs.dll");
+}
+
+/* a DefaultIcon value of the user's or of the theme's, "file,index" */
+static BOOL read_cust_icon(const WCHAR *root, CUST_ICON_ITEM *item)
+{
+    WCHAR subkey[256], spec[MAX_PATH + 16], *comma;
+    DWORD size = sizeof(spec);
+    int index = 0;
+
+    swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s\\DefaultIcon", root, item->clsid);
+    if (RegGetValueW(HKEY_CURRENT_USER, subkey, item->value_name, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
+                     NULL, spec, &size) || !spec[0]) return FALSE;
+    if ((comma = wcsrchr(spec, ',')))
+    {
+        index = _wtoi(comma + 1);
+        *comma = 0;
+    }
+    if (root == theme_clsid_key && is_unusable_theme_icon(spec)) return FALSE;
+    item->icon_index = index;
+    lstrcpynW(item->path, spec, ARRAY_SIZE(item->path));
+    return TRUE;
 }
 
 static void init_cust_icon_defaults(void)
@@ -103,9 +126,6 @@ static void init_cust_icon_defaults(void)
 
     for (i = 0; i < 5; i++)
     {
-        WCHAR subkey[256], spec[MAX_PATH + 16];
-        DWORD size = sizeof(spec);
-
         memset(&g_cust_icons[i], 0, sizeof(g_cust_icons[i]));
         g_cust_icons[i].name_id = defs[i].name_id;
         g_cust_icons[i].clsid = defs[i].clsid;
@@ -114,24 +134,7 @@ static void init_cust_icon_defaults(void)
         lstrcpyW(g_cust_icons[i].path, default_icon_file);
         g_cust_icons[i].icon_index = defs[i].default_index;
 
-        swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s\\DefaultIcon", user_clsid_key, defs[i].clsid);
-        if (!RegGetValueW(HKEY_CURRENT_USER, subkey, defs[i].value_name,
-                          RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, NULL, spec, &size) && spec[0])
-        {
-            WCHAR *comma = wcsrchr(spec, L',');
-            int index = 0;
-
-            if (comma)
-            {
-                index = _wtoi(comma + 1);
-                *comma = 0;
-            }
-            if (!is_unusable_icon_file(spec))
-            {
-                g_cust_icons[i].icon_index = index;
-                lstrcpynW(g_cust_icons[i].path, spec, ARRAY_SIZE(g_cust_icons[i].path));
-            }
-        }
+        if (!read_cust_icon(user_clsid_key, &g_cust_icons[i])) read_cust_icon(theme_clsid_key, &g_cust_icons[i]);
     }
 }
 
@@ -253,13 +256,9 @@ static INT_PTR CALLBACK pick_icon_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, L
             ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
             if (GetOpenFileNameW(&ofn))
             {
-                if (is_unusable_icon_file(file)) pick_message(hwnd, IDS_ICON_UNUSABLE);
-                else
-                {
-                    pick->index = 0;
-                    pick_load_icons(hwnd, pick, file);
-                    if (!pick->count) pick_message(hwnd, IDS_ICON_NONE);
-                }
+                pick->index = 0;
+                pick_load_icons(hwnd, pick, file);
+                if (!pick->count) pick_message(hwnd, IDS_ICON_NONE);
             }
             return TRUE;
         }
@@ -382,7 +381,7 @@ static INT_PTR CALLBACK custdesktop_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam,
                 memset(&pick, 0, sizeof(pick));
                 pick.index = g_cust_icons[sel].icon_index;
                 len = ExpandEnvironmentStringsW(g_cust_icons[sel].path, pick.path, ARRAY_SIZE(pick.path));
-                if (!len || len > ARRAY_SIZE(pick.path) || is_unusable_icon_file(pick.path)) pick.path[0] = 0;
+                if (!len || len > ARRAY_SIZE(pick.path)) pick.path[0] = 0;
                 if (DialogBoxParamW((HINSTANCE)GetWindowLongPtrW(hwnd, GWLP_HINSTANCE), MAKEINTRESOURCEW(IDD_PICKICON),
                                     hwnd, pick_icon_dlg_proc, (LPARAM)&pick) == IDOK)
                 {

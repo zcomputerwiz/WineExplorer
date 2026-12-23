@@ -41,7 +41,6 @@
 #define IDS_ALL_FILES       23
 #define IDS_ICON_FILTER     24
 #define IDS_ICON_NONE       25
-#define IDS_ICON_UNUSABLE   26
 
 #define IDS_CUST_MYDOCS     30
 #define IDS_CUST_MYCOMP     31
