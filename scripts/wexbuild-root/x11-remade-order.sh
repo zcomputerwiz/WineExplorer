@@ -4,9 +4,9 @@
 # x11-remade-order.sh: a window keeps its place in the z-order when Wine makes its X window again under the mouse
 # (UpdateLayeredWindow): it is not below the shell's desktop then, in Wine's order and in X's (BINT-77). And the mouse
 # still goes where it did: over a window with a hole (a region, a colour key, transparent pixels) to the window that also
-# gets the click, and while a button is held to the window that captured it; the cursor is that window's, also when
+# gets the click, and while a button is held to the window that captured it, or without a capture to the one under it; the cursor is that window's, also when
 # another program has it; and a window is dragged by its caption. Without the DWM settings (the default) and with all, 64-
-# and 32-bit, in the X11 session, without a VM. About nine minutes.
+# and 32-bit, in the X11 session, without a VM. About eleven minutes.
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11remadeorder-out}
@@ -52,6 +52,14 @@ PY
 }
 # what the program was told since the last call, into $new
 told() { sleep 0.7; new=$(tr -d '\r' <"$log" | tail -n +$((seen + 1)) | sort -u | tr '\n' ' '); seen=$(wc -l <"$log"); }
+# press at one place, move to another and release there; what the windows were told from the press to the release
+press() { # LABEL X0 Y0 X1 Y1 EXPECTED
+    local n=$(wc -l <"$log") got
+    xdotool mousemove $2 $3 sleep 0.4 mousedown 1 sleep 0.4 mousemove $4 $5 sleep 0.4 mouseup 1 sleep 0.4
+    got=$(tr -d '\r' <"$log" | tail -n +$((n + 1)) | sed -n '/^down/,/^up/p' | uniq | tr '\n' ' ')
+    # a move over the pressed window before the mouse left it
+    same "$1" "$(sed 's/^\(down \([a-z]*\)\) move \2 /\1 /' <<<"$got")" "$6 "
+}
 lab_step boot ./wine wineboot -i; timeout 30 ./server/wineserver -w
 lab_step reg-x11 ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d x11 /f
 lab_step reg-desktop ./wine reg add 'HKCU\Software\Wine\Explorer\Desktops\Default' /v EnableShell /t REG_DWORD /d 1 /f
@@ -100,6 +108,32 @@ for on in 0 1; do
             same "$what: and beside it" "$again" "$front"
             till 150 'grep -q "^gone" "$log"'
         done
+        # a button held without a capture: X goes on naming the window where it was pressed
+        for n in one two; do
+            log=$OUT/held-$n-$a-$on.txt; what="$a, settings $on, held without a capture, windows of $n"; : >"$log"
+            xdotool mousemove 1000 650
+            if [ $n = one ]; then
+                (timeout 60 ./wine "$OUT/order-$a.exe" held >>"$log" 2>/dev/null; echo gone >>"$log") &
+                till 100 'grep -q "^ready" "$log"' || bad "$what: the program did not start"
+            else
+                (timeout 60 ./wine "$OUT/order-$a.exe" held back >>"$log" 2>/dev/null; echo gone >>"$log") &
+                till 100 'grep -q "^ready" "$log"' || bad "$what: the program below did not start"
+                (timeout 60 ./wine "$OUT/order-$a.exe" held front >>"$log" 2>/dev/null &)
+                till 100 '[ $(grep -c "^ready" "$log") = 2 ]' || bad "$what: the program above did not start"
+            fi
+            press "$what: from the window below to the one above" 330 220 440 280 "down back move front up front"
+            press "$what: from the window above to the one below" 440 280 330 220 "down front move back up back"
+            press "$what: a click into the hole" 550 350 550 350 "down back up back"
+            till 150 'grep -q "^gone" "$log"'
+        done
+        # the thread sleeps while the mouse goes on to its other window and stops there: the last move is not lost
+        log=$OUT/slow-$a-$on.txt; what="$a, settings $on, held without a capture"; : >"$log"; xdotool mousemove 1000 650
+        (timeout 60 ./wine "$OUT/order-$a.exe" slow >>"$log" 2>/dev/null; echo gone >>"$log") &
+        till 100 'grep -q "^ready" "$log"' || bad "$what: the slow program did not start"
+        xdotool mousemove 330 220 sleep 0.4 mousedown 1 sleep 0.15 mousemove 340 230 sleep 0.1 mousemove 440 280 sleep 1.5
+        same "$what: the last move while the program slept" "$(tr -d '\r' <"$log" | tail -1)" "move front"
+        xdotool mouseup 1
+        till 150 'grep -q "^gone" "$log"'
         for hole in region colorkey alpha; do
             log=$OUT/$hole-$a-$on.txt; : >"$log"; seen=0; what="$a, settings $on, a hole by $hole"
             xdotool mousemove 1000 650

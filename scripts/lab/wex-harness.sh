@@ -564,6 +564,8 @@ if want wexcomp; then
             pcase fs-monitor-move CASE=fs-monitor OUTPUTS=2
             # the desktop on the first monitor and a full-screen window on its own, wherever the pointer is
             pcase fs-output CASE=fs-output
+            # a button held without a capture (BINT-77)
+            pcase held CASE=held
             # a window whose monitor goes is on the one that is left (BINT-65)
             for st in normal max full; do pcase unplug-$st CASE=unplug-windows OUTPUTS=2 STATE=$st WEX_LAB_OUTPUT_HOTPLUG=1; done
             # the thumbnails and the first Alt+Tab in the Wayland session; the script makes a prefix of its own and wants a new OUT

@@ -2,7 +2,8 @@
  * Windows for x11-remade-order.sh. "order N": N windows, one after the other, that get another X window under the mouse
  * (UpdateLayeredWindow); says how many are below the shell's desktop then. "region", "colorkey" or "alpha": a window with
  * a hole over another one; says which one gets the mouse. A button held down captures it. With "back" or "front" only that
- * one, with a cursor of its own. "drag": a window that says where it is after it was moved
+ * one, with a cursor of its own. "held": as "alpha", but a button does not capture the mouse and no click changes the
+ * z-order; "slow": the same, and the thread sleeps for a while after the press. "drag": a window that says where it is after it was moved
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright 2026 WineExplorer contributors
@@ -14,6 +15,7 @@
 static HWND front;
 static HWND find_desktop( HWND above );
 static HBRUSH key;
+static BOOL held, slow;
 
 static LRESULT CALLBACK proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
 {
@@ -31,7 +33,8 @@ static LRESULT CALLBACK proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
             return 1;
         }
         break;
-    case WM_LBUTTONDOWN: printf( "down %s\n", name ); SetCapture( hwnd ); return 0;
+    case WM_MOUSEACTIVATE: if (held) return MA_NOACTIVATE; break;
+    case WM_LBUTTONDOWN: printf( "down %s\n", name ); if (!held) SetCapture( hwnd ); if (slow) Sleep( 800 ); return 0;
     case WM_EXITSIZEMOVE:
     {
         RECT rect;
@@ -96,6 +99,8 @@ int main( int argc, char **argv )
     HWND hwnd = 0;
 
     if (argc < 2) return 1;
+    slow = !strcmp( argv[1], "slow" );
+    held = slow || !strcmp( argv[1], "held" );
     setvbuf( stdout, NULL, _IONBF, 0 );
     wc.lpszClassName = L"remade-order";
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);

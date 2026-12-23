@@ -26,6 +26,9 @@
 #   CASE=grow (RESNAP, foot): a program grows the window by 15x12 px: it must not end at its old size; then moves it by
 #             30,20 and grows it by 15x12 in one call: not the old size at the new place (review G1); then by 80x60 px:
 #             that size must survive a scale cycle (150% and back).
+#   CASE=held (OUTPUTS=1): a mouse button held without a capture (x11-remade-order-probe.c): the window under the mouse is told,
+#             not the one where it was pressed (BINT-77). And whether a window that is made layered under the mouse goes below
+#             the desktop (BINT-78, a NOTE).
 #   In CASE=max every restore and return to 100% must also come back to the size after the first snap (the first
 #   restore with no scale change), within 1 px: the intent does not drift by a cell per round (RESNAP review).
 #   CASE=move (a move between outputs at different scales): move each window onto HEADLESS-2 (150%): it is on that
@@ -43,7 +46,7 @@ SELF_DIR=$(cd "$(dirname "$0")" && pwd)   # the script changes directory later
 TOOLS=${TOOLS:-$OUT/tools}
 CASE=${CASE:-max}
 # what a case cannot do without, unless the caller says otherwise
-case $CASE in dragback|unplug-last|shell-kill) OUTPUTS=${OUTPUTS:-1} ;; esac
+case $CASE in dragback|unplug-last|shell-kill|held) OUTPUTS=${OUTPUTS:-1} ;; esac
 case $CASE in unplug*) export WEX_LAB_OUTPUT_HOTPLUG=${WEX_LAB_OUTPUT_HOTPLUG:-1} ;; esac
 [ "$CASE" != unplug-cycles ] || COMP_ARGS=${COMP_ARGS:--V}   # it reads the zone counts of the log
 NAMES=${NAMES:-plain foot}
@@ -66,7 +69,7 @@ python3 -c 'import PIL' 2>/dev/null || { echo "refusing to run: python3 has no P
 [ -n "$CTL" ] || { build_pe wex-winctl; CTL=$TOOLS/wex-winctl.exe; }
 case $CASE in
 dpimove) [ -n "$DM" ] || { build_pe dpimove -mwindows; DM=$TOOLS/dpimove.exe; } ;;
-dragback|fstaskbar|shell-kill|fs-output) [ -n "$VP" ] || { build_wl wex-vpointer wlr-virtual-pointer-unstable-v1 vp.h; VP=$TOOLS/wex-vpointer; } ;;
+dragback|fstaskbar|shell-kill|fs-output|held) [ -n "$VP" ] || { build_wl wex-vpointer wlr-virtual-pointer-unstable-v1 vp.h; VP=$TOOLS/wex-vpointer; } ;;
 unplug-cycles) [ -n "$ZONE_CLIENT" ] || { build_wexcomp_client zone-cycles-client; ZONE_CLIENT=$TOOLS/zone-cycles-client; } ;;
 unplug-last) [ -n "$ZONE_ORPHAN_CLIENT" ] || { build_wexcomp_client zone-orphan-client; ZONE_ORPHAN_CLIENT=$TOOLS/zone-orphan-client; } ;;
 esac
@@ -74,6 +77,7 @@ case $CASE in
 fs-table|fs-monitor|alttab|alttab-real|desk-click|fstaskbar|shell-kill) build_pe fs-twowin -mconsole; TWOWIN=$TOOLS/fs-twowin.exe ;;
 esac
 [ "$CASE" != fs-output ] || build_pe fs-output -mwindows
+[ "$CASE" != held ] || { x86_64-w64-mingw32-gcc -o "$TOOLS/order.exe" "$SELF_DIR/../x11-remade-order-probe.c" -luser32 -lgdi32 || exit 2; }
 case $CASE in alttab-real|shell-kill) build_wl vkey-client virtual-keyboard-unstable-v1 virtual-keyboard-unstable-v1-client-protocol.h -lxkbcommon ;; esac
 export WINEPREFIX   # the compositor has it too, so that stop_mine finds one left behind
 . "$SELF_DIR/lib-stop-mine.sh"; stop_mine; sleep 1
@@ -378,6 +382,39 @@ elif [ "$CASE" = dpimove ]; then
         if [ -n "$wl" ] && near "$wl" $((ml + 100)) $TOL && near "$wt" 100 $TOL; then echo "PASS dpimove $1 apply $2: on monitor 2 at ($wl,$wt)"
         else RC=1; echo "FAIL dpimove $1 apply $2: asked for ($((ml + 100)),100) on monitor 2, got (${wl:-none},${wt:-none})"; fi
     done
+elif [ "$CASE" = held ]; then
+    vp() { WAYLAND_DISPLAY=wex-shell-0 "$VP" 1280 800 "$@" >> "$OUT/pointer.log" 2>&1; }
+    press() { # LABEL X0 Y0 X1 Y1 EXPECTED [KNOWN FAULT]: as in x11-remade-order.sh
+        local n=$(wc -l < "$log") got
+        vp move $2 $3 sleep 400 down sleep 400 move $4 $5 sleep 400 up sleep 400
+        got=$(tr -d '\r' < "$log" | tail -n +$((n + 1)) | sed -n '/^down/,/^up/p' | uniq | tr '\n' ' ' | sed 's/^\(down \([a-z]*\)\) move \2 /\1 /')
+        if [ "$got" = "$6 " ]; then echo "PASS $1 ($got)"
+        elif [ "$got" = "$7 " ]; then echo "NOTE $1: $got, expected $6: the known fault BINT-79"
+        else RC=1; echo "FAIL $1: $got, expected $6"; fi
+    }
+    for n in one two; do
+        log=$OUT/held-$n.txt; : > "$log"; what="held without a capture, windows of $n"
+        for part in $([ $n = one ] && echo all || echo back front); do
+            c=$(grep -c "^ready" "$log")
+            (WAYLAND_DISPLAY=wex-shell-0 timeout 60 ./wine "$TOOLS/order.exe" held ${part#all} >> "$log" 2>>"$L"; echo gone >> "$log") &
+            for i in $(seq 100); do [ $(grep -c "^ready" "$log") -gt $c ] && break; sleep 0.2; done
+        done
+        press "$what: from the window below to the one above" 330 220 440 280 "down back move front up front"
+        press "$what: from the window above to the one below" 440 280 330 220 "down front move back up back" "down front up front"
+        for i in $(seq 150); do grep -q "^gone" "$log" && break; sleep 0.2; done; sleep 3
+    done
+    # the thread sleeps while the mouse goes on to its other window and stops there: the last move is not lost
+    log=$OUT/slow.txt; : > "$log"
+    (WAYLAND_DISPLAY=wex-shell-0 timeout 60 ./wine "$TOOLS/order.exe" slow >> "$log" 2>>"$L"; echo gone >> "$log") &
+    for i in $(seq 100); do grep -q "^ready" "$log" && break; sleep 0.2; done
+    vp move 330 220 sleep 400 down sleep 150 move 340 230 sleep 100 move 440 280 sleep 3000 up & vpid=$!
+    sleep 2.5; got=$(tr -d '\r' < "$log" | tail -1); wait $vpid
+    if [ "$got" = "move front" ]; then echo "PASS the last move while the program slept"; else RC=1; echo "FAIL the last move while the program slept: $got, expected move front"; fi
+    for i in $(seq 150); do grep -q "^gone" "$log" && break; sleep 0.2; done; sleep 3
+    log=$OUT/order.txt
+    vp move 600 350 sleep 60000 & vpid=$!
+    WAYLAND_DISPLAY=wex-shell-0 timeout 120 ./wine "$TOOLS/order.exe" order 40 > "$log" 2>>"$L"; kill $vpid 2>/dev/null
+    echo "NOTE BINT-78: of 40 windows made layered under the mouse, below the desktop: $(tr -d '\r' < "$log" | sed -n 's/^after //p') (before: $(tr -d '\r' < "$log" | sed -n 's/^before //p'))"
 elif [ "$CASE" = dragback ]; then
     # The plain window asked to be at (0,0), dragged away with the pointer (the compositor's own moves), then dragged back to
     # (0,0): both drags must reach Win32. The driver does not convert a position that is the echo of one of its own requests;
