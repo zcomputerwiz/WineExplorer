@@ -67,6 +67,15 @@ scripts/test_accountsd_units.py         py:scripts/test_accountsd_units.py
 tools/wex-accountsd/*                   py:scripts/test_accountsd.py
 scripts/test_accountsd.py               py:scripts/test_accountsd.py
 scripts/accountsd-fake-bus.py           py:scripts/test_accountsd.py
+# protected data and the password (docs/DPAPI_SECRETS.md 4.9.11); its lab tests (test-pam.sh, test-recover.sh, wex-bkrp's) are run by hand
+installer/stage-protect.sh              sh:scripts/test_protect_package.sh
+installer/pam/wexprotect                sh:scripts/test_protect_package.sh
+installer/systemd/wex-protect-recover.* sh:scripts/test_protect_package.sh
+installer/systemd/wex-bkrp-key.*        sh:scripts/test_protect_package.sh
+installer/systemd/dropins/user-wexprotect.conf sh:scripts/test_protect_package.sh
+scripts/test_protect_package.sh         sh:scripts/test_protect_package.sh
+src/pam_wexprotect/*                    sh:scripts/test_protect_package.sh
+src/wex-bkrp/*                          sh:scripts/test_protect_package.sh
 scripts/test_domain_join.sh             sh:scripts/test_domain_join.sh
 scripts/test_preg.sh                    sh:scripts/test_preg.sh
 scripts/test_secpol_model.sh            sh:scripts/test_secpol_model.sh
