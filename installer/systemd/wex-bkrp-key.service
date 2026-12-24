@@ -11,6 +11,9 @@ ConditionPathExists=/etc/krb5.keytab
 Type=oneshot
 ExecStart=/usr/local/libexec/wineexplorer/wex-bkrp-key
 TimeoutStartSec=5min
+# no controller was reached: again in half an hour, since new accounts wait for this key
+Restart=on-failure
+RestartSec=30min
 StateDirectory=wineexplorer/bkrp
 StateDirectoryMode=0755
 NoNewPrivileges=yes

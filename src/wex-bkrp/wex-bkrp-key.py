@@ -25,6 +25,7 @@ STATE = '/var/lib/wineexplorer/bkrp'
 WAIT = 24 * 3600
 ENV = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG': 'C'}
 UNREACHABLE = 1
+TRY_AGAIN = 75              # EX_TEMPFAIL: the unit starts it again after a while
 MAX_ANSWER = 16 + 16 + 8 * 1024
 
 
@@ -99,6 +100,9 @@ def keep(folder, guid, cert, now):
         preferred = os.readlink(link)
     except OSError:
         preferred = None
+    for n in os.listdir(folder):
+        if n.startswith('.new-'):               # of a run that was stopped
+            os.unlink(os.path.join(folder, n))
     if preferred == name:
         try:
             with open(os.path.join(folder, name), 'rb') as f:
@@ -111,7 +115,8 @@ def keep(folder, guid, cert, now):
             return 'other key, same name'
         forget_candidate(folder)
         return 'same'
-    if preferred:
+    # (a link that is lost or leads nowhere is not a first key when there were others)
+    if preferred or any(n.endswith('.cer') for n in os.listdir(folder)):
         seen_name, seen = read_candidate(folder)
         if seen_name != name or seen > now:
             write(folder, 'candidate', ('%s %d\n' % (name, now)).encode('ascii'))
@@ -126,10 +131,6 @@ def keep(folder, guid, cert, now):
     else:
         write(folder, name, cert)
     tmp = os.path.join(folder, '.new-link')
-    try:
-        os.unlink(tmp)
-    except FileNotFoundError:
-        pass
     os.symlink(name, tmp)
     os.rename(tmp, link)
     forget_candidate(folder)
@@ -145,7 +146,7 @@ def main():
     status, guid, cert = fetch()
     if status == UNREACHABLE:
         log(syslog.LOG_INFO, 'the domain\'s backup key was not fetched: no controller could be reached and proved; tried again later')
-        return 0
+        return TRY_AGAIN
     if status:
         log(syslog.LOG_WARNING, 'the domain\'s backup key was not fetched (status %d)' % status)
         return 1

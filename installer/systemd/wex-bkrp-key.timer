@@ -5,7 +5,9 @@ Description=Look once a day for the domain's public DPAPI backup key (WineExplor
 
 [Timer]
 OnBootSec=2min
-OnUnitActiveSec=1d
+# (by the calendar: a laptop's time asleep counts too, and a day that was missed is made up for)
+OnCalendar=daily
+Persistent=true
 RandomizedDelaySec=10min
 
 [Install]

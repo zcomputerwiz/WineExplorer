@@ -48,6 +48,13 @@ with tempfile.TemporaryDirectory() as d:
           offer(A, t + 6 * DAY + 1) == 'adopted' and preferred(d) == '%s.cer' % A)
     os.unlink('%s/%s.cer' % (d, A))
     check('a lost file of the preferred key is written again', offer(A, t + 7 * DAY) == 'same' and os.path.exists('%s/%s.cer' % (d, A)))
+    os.unlink(d + '/preferred')
+    check('with the link lost, a known key is no first key: it waits', offer(A, t + 7 * DAY + 60) == 'waiting' and not os.path.lexists(d + '/preferred') and
+          offer(A, t + 8 * DAY + 60) == 'adopted' and preferred(d) == '%s.cer' % A)
+    open(d + '/.new-left', 'w').close()
+    os.symlink('nowhere', d + '/.new-link')
+    check('what a stopped run left is removed', offer(A, t + 8 * DAY + 70) == 'same' and not [n for n in os.listdir(d) if n.startswith('.new-')])
+    t += DAY
     open(d + '/candidate', 'w').write('nonsense')
     check('a damaged note starts the wait anew', offer(C, t + 8 * DAY) == 'waiting' and preferred(d) == '%s.cer' % A)
     check('everybody may read the files', all(os.stat('%s/%s' % (d, n)).st_mode & 0o777 == 0o644 for n in os.listdir(d) if n != 'preferred'))
