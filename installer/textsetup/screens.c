@@ -2449,7 +2449,7 @@ static void screen_mok_missed(void)
     mvprintw(base_y + 4, margin_x + 2, "2. Choose \"Enroll key from disk\".");
     mvprintw(base_y + 5, margin_x + 2, "3. Choose the disk EFI, not BOOTSTORAGE. (Without such names, the right");
     mvprintw(base_y + 6, margin_x + 5, "one is where step 4 finds the file. ESC goes back.)");
-    mvprintw(base_y + 7, margin_x + 2, "4. Choose EFI, then vintner, then machine-cert.cer.");
+    mvprintw(base_y + 7, margin_x + 2, "4. Choose EFI/, then vintner/, then machine-cert.cer.");
     mvprintw(base_y + 8, margin_x + 2, "5. Choose Continue, Yes and Reboot. There is no password this time.");
     mvprintw(base_y + 10, margin_x, "If the message comes again, no key was pressed in time: begin again.");
     mvprintw(base_y + 12, margin_x, "Or turn Secure Boot off in your firmware settings; WineExplorer starts");
