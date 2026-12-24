@@ -450,6 +450,25 @@ static void self_lower(void)
     CloseHandle(own);
 }
 
+/* the same through ntdll's own call, as winebrowser and others start Unix programs */
+static void run_spawnvp(const char *unix_root, const char *expect)
+{
+    LONG (WINAPI *spawnvp)(char * const argv[], int wait);
+    char sh[] = "/bin/sh", p[] = "-p", c[] = "-c", cmd[2 * MAX_PATH], *argv[] = { sh, p, c, cmd, NULL };
+    WCHAR out[MAX_PATH];
+
+    spawnvp = (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "__wine_unix_spawnvp");
+    if (!check(spawnvp != NULL, "ntdll has __wine_unix_spawnvp")) return;
+    swprintf(out, ARRAYSIZE(out), L"Z:\\tmp\\wex_native_%lu_spawnvp.txt", GetCurrentProcessId());
+    DeleteFileW(out);
+    snprintf(cmd, sizeof(cmd), "if test -r %s/wex_grponly/f.txt; then printf visible; else printf hidden; fi > /tmp/wex_native_%lu_spawnvp.txt",
+             unix_root, GetCurrentProcessId());
+    fflush(stdout);
+    check(!spawnvp(argv, TRUE), "the spawnvp Unix child starts");
+    check(content_is(out, expect), "the spawnvp Unix child: group-only file hidden");
+    DeleteFileW(out);
+}
+
 /* starts /bin/sh -p, which writes "visible" or "hidden" (the group-only file) to /tmp, read back through Z: */
 static void run_native(const WCHAR *unix_root, const WCHAR *variant, HANDLE parent, const char *expect)
 {
@@ -495,9 +514,8 @@ static void run_native(const WCHAR *unix_root, const WCHAR *variant, HANDLE pare
     DeleteFileW(out);
 }
 
-/* A Unix program has no token; it keeps the system group only when the token it would run with keeps it: this
- * process's own (an administrator's: kept), a designated parent's at Low, this process's after lowering it to Low
- * (both lost). */
+/* A Unix program never gets the system group (BXSRV-39): not as this process's child (an administrator's), nor as a designated
+ * parent's at Low, nor after this process lowered its own token to Low. */
 static void native_children(const char *unix_root_a)
 {
     BYTE low[SECURITY_MAX_SID_SIZE];
@@ -512,7 +530,9 @@ static void native_children(const char *unix_root_a)
     CreateWellKnownSid(WinLowLabelSid, NULL, low, &size);
     if (!check(OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &own), "open the own token")) return;
     check(group_only_visible(), "this process has the system group (it sees the group-only file)");
-    run_native(unix_root, L"own", NULL, "visible");
+    run_native(unix_root, L"own", NULL, "hidden");
+    run_spawnvp(unix_root_a, "hidden");
+    check(group_only_visible(), "this process still has the system group");
 
     GetModuleFileNameW(NULL, self, MAX_PATH);
     swprintf(cmd, ARRAYSIZE(cmd), L"\"%ls\" hold", self);
