@@ -193,14 +193,20 @@ half in every batch).
 - **New programs in an old session** get `ERROR_SERVICE_NOT_ACTIVE` from `CryptProtectData` and `CryptUnprotectData`, and one
   line in the log: the server does not know the request. Nothing is made, changed or written in the old format. A key set in
   the new format counts as closed (`NTE_BAD_KEY_STATE`). This lasts until the user's **old server has ended**: a second
-  logon beside a session that is still open joins the old server. The other way round, a session 0 that has not been
-  restarted, the machine scope fails the same way until it is.
+  logon beside a session that is still open joins the old server. The other way round, with a session 0 that has not been
+  restarted, the machine scope fails the same way until it is; a log off does not help there, a restart of the computer does.
+  Such a session 0 does not know `RSA2` and `DSS2` as places of key sets either. A program of SYSTEM or an administrator that
+  asks for a new machine key set then gets no key, but an empty set stays, with the machine's default rights instead of its
+  maker's and SYSTEM's alone: a key made in it later is readable by all administrators. So nothing in the update may make key
+  sets before session 0 has restarted. A standard user is refused there.
 - **Old programs that keep running** hold the old `crypt32` and `rsaenh`. What they protect in that time is in the old format
   and is not readable later. That is why an update should ask for a log off.
 - **They cannot touch the machine's new key sets.** An old `rsaenh` cannot read a v2 key pair, takes its key set for empty,
   and could store another key in it or delete it. So the machine's key sets have places of their own, `Crypto\RSA2` and
   `Crypto\DSS2`, with the same rules as `RSA` and `DSS` (`key_is_keyset_dir`; none are virtualized). The old places are not
-  read: a machine key set from before does not exist for new programs (`NTE_BAD_KEYSET`), and they make a new one. A user's
+  read: a machine key set from before the update answers `NTE_BAD_KEYSET`, and programs make a new one. **A certificate in the
+  machine's store that names such a key set has lost its private key and must be requested again.** The old sets stay in the
+  registry, in the old weak format and with their old rights, until a later batch removes them (BXSRV-43). A user's
   key sets stay where they are: while the user's old server runs, nobody can make a v2 blob of that user.
 
 **What an import would need** (not part of BXSRV-12, no tool now). The old derivation lives in the import tool, not in
