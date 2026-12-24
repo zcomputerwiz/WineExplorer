@@ -12394,3 +12394,10 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
 - `add_modes`: a saved mode that is "detached" is replaced when the monitor is attached, as after unplugging and plugging in.
 - `move_windows_with_monitors`: the window of a program that is not DPI-aware covers its monitor also when it is a pixel off by rounding.
 - Test: `scripts/wexbuild-root/temporary-mode.sh`.
+
+## win32u: a maximized window is not seen on the monitor beside it (BINT-82, Wine branch `claude/x11-maximized-edge`, 2026-12-24)
+
+- `dlls/win32u/window.c`, `get_maximized_shape`: the visible part of a maximized top-level window that reaches onto another monitor by its frame
+  is cut at its own monitor's edge, through the shape of its window surface, as Windows does without composition. The window's rectangle, its region
+  and hit testing are unchanged. With one monitor, with a window region, and for a frame that the compositor draws (`__wine_dwm_frame`) nothing changes.
+- Test: `scripts/wexbuild-root/x11-two-monitors.sh`, rows "maximized, nothing of it on the primary".
