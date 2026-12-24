@@ -103,6 +103,7 @@ typedef struct _DESKTOP_VIEW
     HBITMAP hbm_wallpaper;
     int     wallpaper_width;
     int     wallpaper_height;
+    int     wallpaper_style;
 } DESKTOP_VIEW;
 
 /* Desktop View API */
@@ -112,7 +113,6 @@ void desktop_view_destroy(void);
 void desktop_view_refresh(void);
 void desktop_view_auto_arrange(void);
 void desktop_view_align_to_grid(void);
-void desktop_view_load_wallpaper(const WCHAR *path);
 void desktop_view_paint(HDC hdc, const RECT *clip_rect);
 void desktop_view_on_display_change(int width, int height);
 HWND desktop_view_get_hwnd(void);

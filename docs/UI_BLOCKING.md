@@ -322,3 +322,21 @@ Require explicit duplicate-handle, close/reuse, thread exit and fork
 tests as well as native coverage for the platform paths before
 replacing the lock. No Wine or server code changed; no Part A regression,
 stress or performance numbers are claimed.
+
+### Wallpaper refresh
+
+The `wallpaper` fixture sets a pink BMP in the disposable prefix, verifies
+the painted desktop, gates the BMP path, and posts F5. Times below are
+desktop view / tray replies to `WM_NULL`, in ms.
+
+| Probe | Before | After |
+|---|---|---|
+| x86_64 | 501 / 501 (both timed out) | 0 / 1 (both replied) |
+| i386 | 500 / 501 (both timed out) | 0 / 0 (both replied) |
+
+Both post-fix runs intercepted the BMP `fstatat` on an Explorer worker
+instead of its main thread. The pink pixel remained painted with the gate
+held. The desktop keeps its last bitmap and style until the current
+request finishes; switching paths or destroying the view drops the
+pending result. Both wexshell targets built. A stalled non-BMP WIC
+decode and healthy wallpaper transition latency were not measured.

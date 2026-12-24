@@ -179,11 +179,47 @@ static int show_task_app(const WCHAR *trigger)
     return 0;
 }
 
+static int set_test_wallpaper(const WCHAR *path)
+{
+    BITMAPFILEHEADER file = {0};
+    BITMAPINFOHEADER info = {0};
+    DWORD written, pixels[16];
+    HANDLE bmp;
+    BOOL ok;
+    unsigned int i;
+
+    file.bfType = 0x4d42;
+    file.bfOffBits = sizeof(file) + sizeof(info);
+    file.bfSize = file.bfOffBits + sizeof(pixels);
+    info.biSize = sizeof(info);
+    info.biWidth = info.biHeight = 4;
+    info.biPlanes = 1;
+    info.biBitCount = 32;
+    for (i = 0; i < ARRAYSIZE(pixels); ++i) pixels[i] = 0x00ee2299;
+    bmp = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (bmp == INVALID_HANDLE_VALUE) return 2;
+    ok = WriteFile(bmp, &file, sizeof(file), &written, NULL) && written == sizeof(file) &&
+         WriteFile(bmp, &info, sizeof(info), &written, NULL) && written == sizeof(info) &&
+         WriteFile(bmp, pixels, sizeof(pixels), &written, NULL) && written == sizeof(pixels);
+    CloseHandle(bmp);
+    if (!ok) return 2;
+    /* This is the disposable fixture's own Wine prefix. */
+    return !SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (void *)path, SPIF_UPDATEINIFILE);
+}
+
+static BOOL test_wallpaper_visible(void)
+{
+    HDC dc = GetDC(NULL);
+    COLORREF pixel = GetPixel(dc, GetSystemMetrics(SM_CXSCREEN) / 2, GetSystemMetrics(SM_CYSCREEN) / 2);
+    ReleaseDC(NULL, dc);
+    return pixel == RGB(0xee, 0x22, 0x99);
+}
+
 int wmain(int argc, WCHAR **argv)
 {
     HANDLE thread;
     HWND tray, panel, toolbar = NULL;
-    BOOL close_test, visual, menu, toolbar_test, task_test;
+    BOOL close_test, visual, menu, toolbar_test, task_test, wallpaper_test;
     LPARAM menu_point = 0;
     unsigned int i;
     const WCHAR *label;
@@ -191,6 +227,7 @@ int wmain(int argc, WCHAR **argv)
     if (argc == 4 && !wcscmp(argv[1], L"link")) return make_link(argv[2], argv[3]);
     if (argc == 4 && !wcscmp(argv[1], L"menu-link")) return make_menu_link(argv[2], argv[3]);
     if (argc == 3 && !wcscmp(argv[1], L"task-app")) return show_task_app(argv[2]);
+    if (argc == 3 && !wcscmp(argv[1], L"set-wallpaper")) return set_test_wallpaper(argv[2]);
     if (argc == 3 && !wcscmp(argv[1], L"open"))
     {
         HANDLE file = CreateFileW(argv[2], GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
@@ -209,6 +246,7 @@ int wmain(int argc, WCHAR **argv)
     menu = !wcscmp(argv[1], L"programs") || !wcscmp(argv[1], L"recent");
     toolbar_test = !wcscmp(argv[1], L"toolbar");
     task_test = !wcscmp(argv[1], L"task");
+    wallpaper_test = !wcscmp(argv[1], L"wallpaper");
     canary_ready = CreateEventW(NULL, TRUE, FALSE, NULL);
     thread = CreateThread(NULL, 0, run_canary, NULL, 0, NULL);
     if (!thread || WaitForSingleObject(canary_ready, 5000) || !canary) return 2;
@@ -224,7 +262,8 @@ int wmain(int argc, WCHAR **argv)
             desktop = NULL;
             EnumWindows(collect, 0);
             if (!desktop) EnumChildWindows(GetShellWindow(), find_desktop_view, 0);
-            if (desktop && (close_test || visual || menu || toolbar_test || task_test || (folder && drives))) break;
+            if (desktop && (close_test || visual || menu || toolbar_test || task_test || wallpaper_test ||
+                            (folder && drives))) break;
         }
         Sleep(250);
     }
@@ -236,6 +275,11 @@ int wmain(int argc, WCHAR **argv)
     add(tray);
     add(desktop);
     add(canary);
+    if (wallpaper_test && !test_wallpaper_visible())
+    {
+        puts("Missing fixture: custom wallpaper isn't visible");
+        return 2;
+    }
     if (toolbar_test || task_test)
     {
         toolbar = FindWindowExW(tray, NULL, task_test ? L"MSTaskListWClass" : L"WineTaskbarToolbar", NULL);
@@ -279,7 +323,7 @@ int wmain(int argc, WCHAR **argv)
     puts("READY");
     fflush(stdout);
     if (!wait_file(argv[2])) return 2;
-    if (!wcscmp(argv[1], L"desktop") || close_test) PostMessageW(desktop, WM_KEYDOWN, VK_F5, 0);
+    if (!wcscmp(argv[1], L"desktop") || close_test || wallpaper_test) PostMessageW(desktop, WM_KEYDOWN, VK_F5, 0);
     else if (!wcscmp(argv[1], L"shortcut")) PostMessageW(desktop, WM_KEYDOWN, VK_RETURN, 0);
     else if (!wcscmp(argv[1], L"drive")) PostMessageW(drives, WM_COMMAND, BROWSER_DETAILS, 0);
     else if (!wcscmp(argv[1], L"folder")) PostMessageW(folder, WM_COMMAND, BROWSER_REFRESH, 0);
@@ -317,6 +361,7 @@ int wmain(int argc, WCHAR **argv)
         return 0;
     }
     sample("armed");
+    if (wallpaper_test) printf("armed test wallpaper %s\n", test_wallpaper_visible() ? "still visible" : "not visible");
     if (menu)
     {
         HWND popup = NULL;

@@ -59,6 +59,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 #define DESKTOP_VIEW_CLASS L"SHELLDLL_DefView"
 #define WM_RECYCLE_BIN_CHANGED (WM_APP + 61)
 #define IDT_DESKTOP_FOLDERS 1
+#define IDT_DESKTOP_WALLPAPER 2
 #ifndef WM_DPICHANGED
 #define WM_DPICHANGED 0x02E0
 #endif
@@ -83,6 +84,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 #define IDM_PROPERTIES        115
 
 static DESKTOP_VIEW g_desktop_view;
+
+static void request_wallpaper(const WCHAR *path, int style);
 static WCHAR type_prefix[MAX_PATH];
 static DWORD type_tick;
 
@@ -619,7 +622,7 @@ static void refresh_desktop(DWORD listing_budget)
     check_desktop_listings(listing_budget, TRUE);
     theme_refresh_wallpaper();
     theme_get_current(&config);
-    desktop_view_load_wallpaper(config.wallpaper_path);
+    request_wallpaper(config.wallpaper_path, config.wallpaper_style);
 }
 
 void desktop_view_refresh(void)
@@ -825,26 +828,106 @@ static HBITMAP load_picture(const WCHAR *path)
     return bitmap;
 }
 
-void desktop_view_load_wallpaper(const WCHAR *path)
+struct wallpaper_result
 {
-    if (g_desktop_view.hbm_wallpaper)
-    {
-        DeleteObject(g_desktop_view.hbm_wallpaper);
-        g_desktop_view.hbm_wallpaper = NULL;
-    }
+    WCHAR path[MAX_PATH];
+    HBITMAP bitmap;
+    BITMAP dimensions;
+};
 
-    if (path && path[0] && PathFileExistsW(path))
+static struct
+{
+    WCHAR path[MAX_PATH];
+    struct path_job *job;
+    struct wallpaper_result *result;
+    int style;
+    BOOL reload;
+} wallpaper_request;
+
+static void free_wallpaper_result(void *arg)
+{
+    struct wallpaper_result *result = arg;
+    if (result->bitmap) DeleteObject(result->bitmap);
+    free(result);
+}
+
+static void load_wallpaper(void *arg)
+{
+    struct wallpaper_result *result = arg;
+
+    if (!PathFileExistsW(result->path)) return;
+    result->bitmap = LoadImageW(NULL, result->path, IMAGE_BITMAP, 0, 0,
+                                LR_LOADFROMFILE | LR_CREATEDIBSECTION);
+    if (!result->bitmap) result->bitmap = load_picture(result->path);
+    if (result->bitmap && !GetObjectW(result->bitmap, sizeof(result->dimensions), &result->dimensions))
     {
-        BITMAP bm;
-        g_desktop_view.hbm_wallpaper = (HBITMAP)LoadImageW(NULL, path, IMAGE_BITMAP, 0, 0,
-                                                           LR_LOADFROMFILE | LR_CREATEDIBSECTION);
-        if (!g_desktop_view.hbm_wallpaper) g_desktop_view.hbm_wallpaper = load_picture(path);
-        if (g_desktop_view.hbm_wallpaper && GetObjectW(g_desktop_view.hbm_wallpaper, sizeof(bm), &bm))
+        DeleteObject(result->bitmap);
+        result->bitmap = NULL;
+    }
+}
+
+static void show_wallpaper(struct wallpaper_result *result, int style)
+{
+    if (g_desktop_view.hbm_wallpaper) DeleteObject(g_desktop_view.hbm_wallpaper);
+    g_desktop_view.hbm_wallpaper = result ? result->bitmap : NULL;
+    if (result) result->bitmap = NULL;
+    g_desktop_view.wallpaper_width = result ? result->dimensions.bmWidth : 0;
+    g_desktop_view.wallpaper_height = result ? result->dimensions.bmHeight : 0;
+    g_desktop_view.wallpaper_style = style;
+    InvalidateRect(g_desktop_view.hwnd, NULL, TRUE);
+}
+
+static void check_wallpaper(DWORD budget)
+{
+    if (!wallpaper_request.job && wallpaper_request.reload)
+    {
+        struct wallpaper_result *result = calloc(1, sizeof(*result));
+        if (result)
         {
-            g_desktop_view.wallpaper_width = bm.bmWidth;
-            g_desktop_view.wallpaper_height = bm.bmHeight;
+            lstrcpyW(result->path, wallpaper_request.path);
+            wallpaper_request.job = path_job_start(result->path, result, load_wallpaper, free_wallpaper_result);
+            if (wallpaper_request.job)
+            {
+                wallpaper_request.result = result;
+                wallpaper_request.reload = FALSE;
+            }
+            else free(result);
         }
     }
+    if (path_job_wait(wallpaper_request.job, budget))
+    {
+        show_wallpaper(wallpaper_request.result, wallpaper_request.style);
+        path_job_release(wallpaper_request.job);
+        wallpaper_request.job = NULL;
+        wallpaper_request.result = NULL;
+    }
+    if (wallpaper_request.job || wallpaper_request.reload)
+        SetTimer(g_desktop_view.hwnd, IDT_DESKTOP_WALLPAPER, 50, NULL);
+    else KillTimer(g_desktop_view.hwnd, IDT_DESKTOP_WALLPAPER);
+}
+
+static void drop_wallpaper_request(void)
+{
+    path_job_release(wallpaper_request.job);
+    memset(&wallpaper_request, 0, sizeof(wallpaper_request));
+}
+
+static void request_wallpaper(const WCHAR *path, int style)
+{
+    if (wcscmp(path, wallpaper_request.path))
+    {
+        drop_wallpaper_request();
+        lstrcpyW(wallpaper_request.path, path);
+    }
+    wallpaper_request.style = style;
+    if (!path[0])
+    {
+        show_wallpaper(NULL, style);
+        KillTimer(g_desktop_view.hwnd, IDT_DESKTOP_WALLPAPER);
+        return;
+    }
+    if (!wallpaper_request.job) wallpaper_request.reload = TRUE;
+    check_wallpaper(50);
 }
 
 /* C2: no icons until the Safe Mode message box is answered */
@@ -950,7 +1033,6 @@ static BOOL CALLBACK draw_monitor_wallpaper(HMONITOR monitor, HDC dc, RECT *rect
 
 static void draw_wallpaper(HDC hdc, const RECT *view)
 {
-    THEME_CONFIG config, *theme = &config;
     RECT screen_rc = *view;
     HBRUSH bg_brush;
 
@@ -960,7 +1042,6 @@ static void draw_wallpaper(HDC hdc, const RECT *view)
         draw_safe_mode(hdc, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
         return;
     }
-    theme_get_current(theme);
     bg_brush = CreateSolidBrush(GetSysColor(COLOR_BACKGROUND));
     FillRect(hdc, &screen_rc, bg_brush);
     DeleteObject(bg_brush);
@@ -970,7 +1051,7 @@ static void draw_wallpaper(HDC hdc, const RECT *view)
         HDC mem_dc = CreateCompatibleDC(hdc);
         HBITMAP old_bm = SelectObject(mem_dc, g_desktop_view.hbm_wallpaper);
         struct wallpaper paper = { hdc, mem_dc, max(1, g_desktop_view.wallpaper_width), max(1, g_desktop_view.wallpaper_height),
-                                   theme ? theme->wallpaper_style : WALLPAPER_STYLE_STRETCH };
+                                   g_desktop_view.wallpaper_style };
 
         if (!g_desktop_view.host_monitors) draw_monitor_wallpaper(NULL, NULL, &screen_rc, (LPARAM)&paper);
         else EnumDisplayMonitors(NULL, NULL, draw_monitor_wallpaper, (LPARAM)&paper);
@@ -1645,6 +1726,11 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
     }
 
     case WM_TIMER:
+        if (wparam == IDT_DESKTOP_WALLPAPER)
+        {
+            check_wallpaper(0);
+            return 0;
+        }
         if (wparam == IDT_DESKTOP_FOLDERS)
         {
             if (!g_desktop_view.drag_active && !g_desktop_view.marquee_active && !g_desktop_view.menu_open)
@@ -1654,6 +1740,10 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         return DefWindowProcW(hwnd, msg, wparam, lparam);
 
     case WM_DESTROY:
+        KillTimer(hwnd, IDT_DESKTOP_WALLPAPER);
+        drop_wallpaper_request();
+        if (g_desktop_view.hbm_wallpaper) DeleteObject(g_desktop_view.hbm_wallpaper);
+        g_desktop_view.hbm_wallpaper = NULL;
         KillTimer(hwnd, IDT_DESKTOP_FOLDERS);
         clear_desktop_folder(&desktop_folders[0]);
         clear_desktop_folder(&desktop_folders[1]);

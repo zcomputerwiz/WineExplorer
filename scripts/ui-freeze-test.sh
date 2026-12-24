@@ -4,13 +4,13 @@
 set -euo pipefail
 
 source_dir=$(cd -- "$(dirname -- "$0")" && pwd)
-usage() { echo "Usage: $0 WOW64_BUILD OWNED_OUTPUT_PARENT desktop|shortcut|drive|folder|server|close|visual|programs|recent|toolbar|task [32|64]" >&2; exit 2; }
+usage() { echo "Usage: $0 WOW64_BUILD OWNED_OUTPUT_PARENT desktop|shortcut|drive|folder|server|close|visual|programs|recent|toolbar|task|wallpaper [32|64]" >&2; exit 2; }
 
 if [[ ${1:-} != --inside ]]; then
     [[ $# -ge 3 && $# -le 4 ]] || usage
     build=$(realpath -- "$1")
     output=$(realpath -- "$2")
-    case $3 in desktop|shortcut|drive|folder|server|close|visual|programs|recent|toolbar|task) ;; *) usage ;; esac
+    case $3 in desktop|shortcut|drive|folder|server|close|visual|programs|recent|toolbar|task|wallpaper) ;; *) usage ;; esac
     case ${4:-64} in 32|64) ;; *) usage ;; esac
     test -x "$build/wine" && test -x "$build/server/wineserver"
     run=$(mktemp -d -- "$output/freeze-$3.XXXXXX")
@@ -33,7 +33,7 @@ mkdir -p "$WEX_FREEZE_PATH" "$HOME/Desktop" "$WINEPREFIX" "$XDG_DATA_HOME"
 hostcc=gcc
 case "$bits" in 32) pecc=i686-w64-mingw32-gcc ;; 64) pecc=x86_64-w64-mingw32-gcc ;; esac
 "$hostcc" -Wall -Wextra -Werror -fPIC -shared -o "$run/preload.so" "$source_dir/ui-freeze-preload.c" -ldl
-"$pecc" -Wall -Wextra -Werror -municode -o "$run/probe.exe" "$source_dir/ui-freeze-probe.c" -lole32 -luuid
+"$pecc" -Wall -Wextra -Werror -municode -o "$run/probe.exe" "$source_dir/ui-freeze-probe.c" -lole32 -luuid -lgdi32
 
 winpath() { printf 'Z:%s' "${1//\//\\}"; }
 pause_until() {
@@ -81,7 +81,7 @@ elif [[ $scenario == desktop || $scenario == close ]]; then
     export WEX_FREEZE_PATH
     WEX_FREEZE_PATH=$(realpath -- "$linkdir/FreezeMount")
 elif [[ $scenario != visual ]]; then
-    case "$scenario" in programs|recent|task) ;; *) ln -s -- "$WEX_FREEZE_PATH" "$linkdir/FreezeMount" ;; esac
+    case "$scenario" in programs|recent|task|wallpaper) ;; *) ln -s -- "$WEX_FREEZE_PATH" "$linkdir/FreezeMount" ;; esac
 fi
 if [[ $scenario == visual ]]; then
     python3 "$source_dir/ui-freeze-visual.py" fixture "$linkdir"
@@ -89,6 +89,8 @@ elif [[ $scenario == programs || $scenario == recent ]]; then
     timeout 30 "$WINELOADER" "$run/probe.exe" menu-link "$scenario" "$(winpath "$WEX_FREEZE_PATH")" >"$run/link.log" 2>&1
 elif [[ $scenario == task ]]; then
     cp "$run/probe.exe" "$WEX_FREEZE_PATH/FreezeTask.exe"
+elif [[ $scenario == wallpaper ]]; then
+    timeout 30 "$WINELOADER" "$run/probe.exe" set-wallpaper "$(winpath "$WEX_FREEZE_PATH/test.bmp")" >"$run/wallpaper.log" 2>&1
 elif [[ $scenario != toolbar ]]; then
     ln -s -- "$HOME/stalled" "$WINEPREFIX/dosdevices/t:"
     timeout 30 "$WINELOADER" "$run/probe.exe" link "$(winpath "$linkdir/FreezeShortcut.lnk")" 'T:\' >"$run/link.log" 2>&1
@@ -111,7 +113,8 @@ sleep 3
 if [[ $scenario == task ]]; then
     env -u LD_PRELOAD "$WINELOADER" "$WEX_FREEZE_PATH/FreezeTask.exe" task-app "$(winpath "$run/trigger")" >"$run/task.log" 2>&1 & pids+=("$!")
     pause_until 100 grep -qs '^APP_READY$' "$run/task.log" || { cat "$run/task.log"; exit 1; }
-elif [[ $scenario != close && $scenario != visual && $scenario != programs && $scenario != recent && $scenario != toolbar ]]; then
+elif [[ $scenario != close && $scenario != visual && $scenario != programs && $scenario != recent &&
+        $scenario != toolbar && $scenario != wallpaper ]]; then
     "$WINELOADER" explorer.exe "$(winpath "$folder")" >"$run/folder.log" 2>&1 & pids+=("$!")
     "$WINELOADER" explorer.exe '::{20D04FE0-3AEA-1069-A2D8-08002B30309D}' >"$run/drives.log" 2>&1 & pids+=("$!")
 fi
