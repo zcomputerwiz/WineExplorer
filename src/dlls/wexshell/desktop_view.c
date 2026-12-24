@@ -2642,6 +2642,22 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
     }
 }
 
+/* Programs that read the printers in the registry or win.ini, without a call into winspool, need them listed there. The first call of
+ * winspool that wants printers does it otherwise, so nothing waits for CUPS here, and a machine without it is done at once. */
+static DWORD CALLBACK list_printers(void *arg)
+{
+    BOOL (CDECL *sync_printers)(void);
+    HMODULE winspool;
+    int i;
+
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    if (!(winspool = LoadLibraryW(L"winspool.drv"))) return 0;
+    if ((sync_printers = (void *)GetProcAddress(winspool, "__wine_cups_sync_printers")))
+        for (i = 0; !sync_printers() && i < 2; i++) Sleep(31000);   /* winspool asks again after 30 s at the earliest */
+    FreeLibrary(winspool);
+    return 0;
+}
+
 HWND desktop_view_create(HWND parent_desktop, int width, int height)
 {
     USEROBJECTFLAGS uof;
@@ -2722,6 +2738,13 @@ HWND desktop_view_create(HWND parent_desktop, int width, int height)
     }
 
     desktop_view_refresh();
+    if (g_desktop_view.hwnd)
+    {
+        static LONG listed;
+        HANDLE thread;
+
+        if (!InterlockedExchange(&listed, 1) && (thread = CreateThread(NULL, 0, list_printers, NULL, 0, NULL))) CloseHandle(thread);
+    }
     return g_desktop_view.hwnd;
 }
 
