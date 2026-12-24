@@ -26,6 +26,9 @@
 #            as flaky only when the rerun matches, the batch run had a summary, the batch does not change the
 #            module, and the test was not flaky in the last two batches (/var/tmp/wex-batch/flaky-history.txt).
 #            A changed module with tests but no baseline row fails the batch until it has one.
+#            A test that ran fewer than three quarters of the tests it ran in the last batch fails too: a part that
+#            skips itself has no failures (/var/tmp/wex-batch/module-counts.txt; WEX_HARNESS_FEWER_OK="MODULE:TEST ..."
+#            when fewer are meant).
 #   appsvc   the app-service fixtures (broker, client, packaged, wexappx, XAML) and the U1.1 fixture from /root/u11-fx
 #   bint     the Wayland frame rounding sweep (BINT-7); the shell and programs killed in the X11 session (BINT-57; the
 #            Wayland session's case runs in the wexcomp step, which builds the compositor)
@@ -247,9 +250,10 @@ fi
 # ---- Wine tests of the batch build against the baseline -------------------------------------------------------------
 BL=$D/scripts/lab/module-test-baseline.txt
 bl_rows() { grep -v '^[[:space:]]*#' "$BL" | awk 'NF >= 3'; }
-modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: no summary line) into its .res
+modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: no summary line), its exit code and the
+          # number of tests that ran into its .res
 {
-    local dt=$1 a=$2 sfx=${3:-} d=${1%%:*} t=${1#*:} e dir iv ru flags n rc
+    local dt=$1 a=$2 sfx=${3:-} d=${1%%:*} t=${1#*:} e dir iv ru flags n c rc
     e=$B/dlls/$d/tests/$a-windows/${d}_test.exe
     dir=/var/tmp/wt$TAG-$d-$t-$a$sfx
     rm -rf "$dir"; mkdir -p "$dir"
@@ -266,15 +270,24 @@ modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: 
     # and read as "ended without a summary")
     { echo "---- standard error"; cat "$dir/debug.log"; } >> "$dir/win.log"
     n=$(grep -a 'tests executed' "$dir/win.log" | tail -1 | sed -n 's/.*, \([0-9]*\) failures\{0,1\}).*/\1/p')
-    echo "${n:--1} $rc" > "$H/mod/$d-$t-$a$sfx.res"
+    c=$(grep -a 'tests executed' "$dir/win.log" | tail -1 | sed -n 's/.*[^0-9]\([0-9][0-9]*\) tests executed.*/\1/p')
+    echo "${n:--1} $rc ${c:-0}" > "$H/mod/$d-$t-$a$sfx.res"
     find "$dir" -mindepth 1 -maxdepth 1 ! -name win.log -exec rm -rf {} +
+}
+# How many tests ran, per batch: "TAG MODULE:TEST ARCH COUNT" per line. A count that is refused is not written, or the
+# next batch would take it for the usual one.
+COUNTS=$L/module-counts.txt
+fewer_tests() # module:test, arch, count: true, and says it, when that is under three quarters of the last other batch's
+{
+    awk -v k="$1 $2" -v t="$TAG" -v n="$3" '$1 != t && $2 " " $3 == k { p = $4; b = $1 }
+        END { if (p < 20 || n * 4 >= p * 3) exit 1; print n " tests ran, " p " in " b }' "$COUNTS"
 }
 if want modules; then
     echo modules > "$H/step"
     echo "== Wine tests on the batch build, both architectures, Xvfb $(date +%T)"
     rm -rf "$H/mod"; mkdir -p "$H/mod"
     # flaky differences of earlier batches: "TAG MODULE:TEST ARCH COUNT BASELINE" per line (vm-prune.sh leaves the file)
-    HIST=$L/flaky-history.txt; touch "$HIST"
+    HIST=$L/flaky-history.txt; touch "$HIST" "$COUNTS"
     # and "TAG -" for every run, so "the last two batches" counts batches, not only the ones with a flaky test
     PRIOR_FLAKY=$(awk -v t="$TAG" '$1 != t && !s[$1]++ { print $1 }' "$HIST" | tail -2 | tr '\n' ' ')
     grep -q "^$TAG -\$" "$HIST" || echo "$TAG -" >> "$HIST"
@@ -313,11 +326,11 @@ if want modules; then
         read -r _ w64 w32 _ < <(bl_rows | awk -v k="$dt" '$1 == k')
         for a in x86_64 i386; do
             w=$w64; [ $a = x86_64 ] || w=$w32
-            read -r n rc < "$H/mod/$d-$t-$a.res" 2>/dev/null || n=missing
+            c=0 run=; read -r n rc c < "$H/mod/$d-$t-$a.res" 2>/dev/null || n=missing
             if [ "$n" = noexe ]; then fail "$dt $a: no test program in the build"; continue; fi
             if [ "$n" != "$w" ]; then
                 modtest "$dt" $a .rerun
-                read -r n2 rc2 < "$H/mod/$d-$t-$a.rerun.res"
+                read -r n2 rc2 c < "$H/mod/$d-$t-$a.rerun.res"; run=.rerun
                 keepas "/var/tmp/wt$TAG-$d-$t-$a/win.log" "$d-$t-$a.first.log"
                 keepas "/var/tmp/wt$TAG-$d-$t-$a.rerun/win.log" "$d-$t-$a.rerun.log"
                 if [ "$dt" = rpcrt4:server ]; then   # the trace log is big: compressed, and its size said once
@@ -341,6 +354,12 @@ if want modules; then
                 fi
                 [ "$dt" != rpcrt4:server ] || gzip -9f "$K/$d-$t-$a.first.log" "$K/$d-$t-$a.rerun.log" 2>/dev/null
             elif [ "$w" != 0 ]; then known="$known $dt/$a=$w"
+            fi
+            if [[ " ${WEX_HARNESS_FEWER_OK:-} " != *" $dt "* ]] && less=$(fewer_tests "$dt" $a "${c:-0}"); then
+                keepas "/var/tmp/wt$TAG-$d-$t-$a$run/win.log" "$d-$t-$a.fewer.log"
+                fail "$dt $a: $less; a part of the test skips itself? $K/$d-$t-$a.fewer.log"
+                grep -a 'Tests skipped' "$K/$d-$t-$a.fewer.log" | sort | uniq -c | sort -rn | head -5 | cut -c1-200
+            else echo "$TAG $dt $a ${c:-0}" >> "$COUNTS"
             fi
         done
     done
