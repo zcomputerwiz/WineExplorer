@@ -47,6 +47,7 @@ graphicscapture:graphicscapture  0    0
 ieframe:intshcut                 0    0
 kernel32:change                  0    0   core
 kernel32:file                    0    0   core user
+kernel32:loader                  0    0
 kernel32:process                 0    0   core
 kernel32:sync                    1    1   core
 kernel32:thread                  0    0   core
@@ -81,6 +82,8 @@ ntdll:reg                        0    0   core
 ntdll:rtl                        0    0   core
 ntdll:sync                       0    0   core
 ntdll:thread                     0    0   core
+ole32:compobj                    0    0
+riched20:txtsrv                  0    0
 rpcrt4:cstub                     0    0   core
 rpcrt4:rpc                       0    0   core serial
 rpcrt4:server                    0    0   core serial
@@ -104,6 +107,7 @@ user32:input                     0    0   core serial
 user32:msg                       184  184 core serial
 user32:win                       2    2   core serial
 userenv:userenv                  0    0   core
+virtdisk:virtdisk                0    0
 win32u:win32u                    0    0   core serial
 windows.applicationmodel:model   0    0
 windows.applicationmodel:valueset 0   0
