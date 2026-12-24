@@ -195,6 +195,10 @@ passes; the stress loops take 160 to 240 ms.
   `CopyAsync(folder, name)` and `MoveAsync(folder, name)` work and `MoveAsync` updates the object's `Name` and `Path`;
   `DeleteAsync` of a deleted file is `0x80070002`; deleting a folder removes its content.
 * `GetFileFromApplicationUriAsync` takes `ms-appdata:///local/...` and `ms-appx:///...` (the package folder).
+* The change tracker of a library (2026-12-24, needs the capability `musicLibrary`): after `Enable` the first batch is
+  empty and `GetLastChangeId` gives 0; `StorageLibraryLastChangeId.Unknown` is the largest 64-bit number. Wine watches no
+  files: its first batch has one change, `ChangeTrackingLost`, with the id Unknown, until it is accepted or the tracker is
+  reset; then it is empty with the id 0. A program that keeps a list of files reads them all again after such a change.
 
 Wine, 2026-11-13, candidate `u11-2` of `codex/uwp-runtime`: the same `view.exe` bits pass all 59 checks on x64 and
 x86 (`run-wine-lifecycle.sh` runs application `ViewStorage` after the application data runs). What is in Wine now:

@@ -1362,6 +1362,50 @@ template <typename F> static int32_t hresult_of(F call)
     catch (hresult_error const &e) { return e.code(); }
 }
 
+/* The change tracker of the music library (capability musicLibrary): only this package's own tracking, which is switched off
+ * again. What a first read gives is information: a system that was not watching has to say that changes were lost. */
+static void check_change_tracker()
+{
+    using namespace Windows::Storage;
+    try
+    {
+        auto library = StorageLibrary::GetLibraryAsync(KnownLibraryId::Music).get();
+        auto tracker = library.ChangeTracker();
+        check("change_tracker_of_a_library", tracker != nullptr);
+        if (!tracker) return;
+        check("change_tracker_enable", hresult_of([&] { tracker.Enable(); }) == 0);
+        auto reader = tracker.GetChangeReader();
+        check("change_reader", reader != nullptr);
+        auto changes = reader.ReadBatchAsync().get();
+        info("change tracker: %u changes at the first read", changes.Size());
+        for (auto const &change : changes)
+        {
+            info("change: type %d, path %s", (int)change.ChangeType(), change.Path().empty() ? "empty" : "set");
+            break;
+        }
+        auto again = reader.ReadBatchAsync().get();
+        check("change_reader_gives_the_same_until_accepted", again.Size() == changes.Size());
+        info("change tracker: last change id %llu", (unsigned long long)reader.GetLastChangeId());
+        check("change_reader_accept", hresult_of([&] { reader.AcceptChangesAsync().get(); }) == 0);
+        check("change_reader_is_empty_after_accept", tracker.GetChangeReader().ReadBatchAsync().get().Size() == 0);
+        check("change_tracker_reset", hresult_of([&] { tracker.Reset(); }) == 0);
+        check("change_reader_is_empty_after_reset", tracker.GetChangeReader().ReadBatchAsync().get().Size() == 0);
+        info("change tracker: last change id after a reset %llu", (unsigned long long)tracker.GetChangeReader().GetLastChangeId());
+        tracker = nullptr;
+        library = nullptr;
+        /* the reader outlives its tracker */
+        check("change_reader_without_its_tracker", reader.ReadBatchAsync().get().Size() == 0);
+        reader = nullptr;
+        tracker = StorageLibrary::GetLibraryAsync(KnownLibraryId::Music).get().ChangeTracker();
+        check("change_tracker_disable", hresult_of([&] { tracker.Disable(); }) == 0);
+    }
+    catch (hresult_error const &e)
+    {
+        info("change tracker: exception 0x%08X", (unsigned)e.code());
+        check("change_tracker_throws_no_exception", false);
+    }
+}
+
 static void run_storage()
 {
     using namespace Windows::Storage;
@@ -2166,6 +2210,7 @@ static void run_storage()
         info("pickers: exception 0x%08X '%s'", (unsigned)e.code(), to_string(e.message()).c_str());
         check("pickers_throw_no_exception", false);
     }
+    check_change_tracker();
     data.ClearAsync(ApplicationDataLocality::Local).get();
     put("READY");
     put("Uninitialize");
