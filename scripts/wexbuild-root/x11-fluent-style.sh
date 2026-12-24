@@ -15,10 +15,11 @@ TOOLS=${TOOLS:-$OUT/tools}
 own_x11_dir "$@"
 CC=x86_64-w64-mingw32-gcc; [ "$BITS" = 32 ] && CC=i686-w64-mingw32-gcc
 need_tools Xvfb import python3 rsvg-convert $CC
-mkdir -p "$OUT"; rm -f "${OUT:?}/display" "${OUT:?}"/*.png "${OUT:?}"/*.txt
+mkdir -p "$OUT"; rm -f "${OUT:?}/display" "${OUT:?}"/*.png "${OUT:?}"/*.txt "${OUT:?}"/*.bmp
 $CC -O2 -municode -o "$OUT/numbers.exe" "$SELF_DIR/../style-numbers-probe.c" -luxtheme -lgdi32 -luser32 || exit 2
 $CC -O2 -municode -mwindows -o "$OUT/gallery.exe" "$SELF_DIR/../theme-gallery-probe.c" -luxtheme -lcomctl32 -lgdi32 -luser32 -ladvapi32 || exit 2
 $CC -O2 -municode -mwindows -o "$OUT/scroll.exe" "$SELF_DIR/../scroll-hover-probe.c" -lgdi32 -luser32 -lcomctl32 || exit 2
+$CC -O2 -municode -mwindows -o "$OUT/layout.exe" "$SELF_DIR/../control-layout-probe.c" -luxtheme -lcomctl32 -lgdi32 -luser32 || exit 2
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINE_X11_RETAIN_DESKTOP=1
 unset WAYLAND_DISPLAY DISPLAY
 cd "$W" || exit 2
@@ -53,6 +54,7 @@ cp "$themes/Classic.theme" "$themes/Luna.theme" "$dir/"
 (timeout 900 ./wine explorer.exe /desktop=Default,1280x800 /shell >"$OUT/shell.log" 2>&1 &)
 sleep 15
 gallery() { (THEME_PAGE=$1 timeout 60 ./wine "$OUT/gallery.exe" - >/dev/null 2>&1 &); sleep 4; }
+layout() { timeout 90 ./wine "$OUT/layout.exe" "Z:$OUT/layout-$1" >/dev/null 2>&1; tr -d '\r' <"$OUT/layout-$1.txt" >"$OUT/numbers-$1.txt"; }
 theme() { (timeout 60 ./wine explorer.exe "/theme:C:\\windows\\Resources\\Themes\\$1.theme" >/dev/null 2>&1 &); sleep 8; }
 look()      # NAME: a picture, the colours, fonts and sizes, the frame colour
 {
@@ -68,10 +70,11 @@ theme Classic; gallery; look classic
 theme Fluent; look fluent                       # the gallery was made with Classic
 ./wine taskkill /f /im gallery.exe >/dev/null 2>&1; gallery states; look fluent-states
 ./wine taskkill /f /im gallery.exe >/dev/null 2>&1; timeout 60 ./wine "$OUT/scroll.exe" "Z:$OUT/scroll.log" >/dev/null 2>&1
-tr -d '\r' <"$OUT/scroll.log" >"$OUT/scroll.txt"; gallery
+tr -d '\r' <"$OUT/scroll.log" >"$OUT/scroll.txt"; layout fluent; gallery
 theme Classic; look classic-again
 theme Luna; look luna
 theme Fluent; theme Luna; look luna-again
+./wine taskkill /f /im gallery.exe >/dev/null 2>&1; layout luna; gallery
 theme AeroOpen; look aero
 theme Fluent; look fluent-after-aero
 theme AeroOpen; look aero-again
@@ -113,6 +116,28 @@ n = count(im, (40, 40, 960, 460), (0xd4, 0xd0, 0xc8), 0); check("nothing of the 
 n = count(im, (40, 200, 480, 330), (0xf9, 0xf9, 0xf9), 0); check("the tab control has the style's page", n > 15000, f"{n} pixels")
 scroll = text("scroll")
 check("the thumbs of scroll bars follow the mouse", "PASSED" in scroll, "; ".join(l for l in scroll if l.startswith("FAIL"))[:300])
+# menus, tool tips, lists and trees: what scripts/control-layout-probe.c measured on Windows 11
+def shot(theme, name): return Image.open(f"{out}/layout-{theme}-{name}.bmp").convert("RGB")
+def part(im, colour): return count(im, (0, 0) + im.size, colour, 0)
+numbers = text("numbers-fluent"); luna = text("numbers-luna")
+check("the layout probe ran to its end", "done" in numbers and "done" in luna)
+heights = [l.split("x")[-1] for l in numbers if l.startswith("  item ")]
+check("menu: seven items, the separator 9 high, the others alike", len(heights) == 7 and heights[5] == "9" and len(set(heights)) == 2, " ".join(heights))
+for name, colour, least in (("menu", (0xf9, 0xf9, 0xf9), 20000), ("menu", (0xe5, 0xe5, 0xe5), 700), ("menu", (0xd7, 0xd7, 0xd7), 200),
+                            ("tip", (0xf9, 0xf9, 0xf9), 600), ("tip", (0xe5, 0xe5, 0xe5), 100), ("tip-balloon", (0x00, 0x33, 0x99), 40),
+                            ("explorer-list-focus", (0xcc, 0xe8, 0xff), 4000), ("explorer-list-focus", (0x00, 0x78, 0xd4), 500),
+                            ("plain-list-focus", (0x00, 0x78, 0xd4), 4000)):
+    n = part(shot("fluent", name), colour); check(f"{name}: {'%02x%02x%02x' % colour}", n > least, f"{n} pixels")
+n = part(shot("fluent", "menu-first"), (0, 0, 0)) - part(shot("fluent", "menu"), (0, 0, 0))
+check("menu: the keyboard's item has a black outline", n > 400, f"{n} pixels more")
+n = part(shot("fluent", "explorer-list-hot"), (0xff, 0xff, 0xff)) - part(shot("fluent", "explorer-list-focus"), (0xff, 0xff, 0xff))
+check("list of Explorer: the item under the mouse has a look", n < -2000, f"{-n} white pixels less")
+im, was = shot("fluent", "plain-list-hot"), shot("fluent", "plain-list-focus")
+check("other lists: the item under the mouse has none", im.tobytes() == was.tobytes())
+frames = lambda lines: [l.split("style ")[1].split()[0] for l in lines if l.startswith("  text ")]
+check("tool tips: no frame of the window with Fluent, but with Luna", frames(numbers)[0] == "94000003" and frames(luna)[0] == "94800003",
+      " ".join(frames(numbers)[:1] + frames(luna)[:1]))
+check("Luna's menu and tool tip have nothing of it", not part(shot("luna", "menu"), (0xf9, 0xf9, 0xf9)) and not part(shot("luna", "tip"), (0xf9, 0xf9, 0xf9)))
 for name in ("fluent", "fluent-after-aero"):
     # Windows Classic's raised button: a dark line right and below. A push button of the style has none.
     n = count(picture(name), (0, 772, 70, 800), (0x69, 0x69, 0x69)); check(f"{name}: the Start button is a classic one", n > 40, f"{n} pixels")

@@ -298,7 +298,7 @@ PASS (Bob desktop 5 s after logon); screenshots in /tmp/vmtest/gemini-wow64-test
 
 ---
 
-## Visual style (2026-12-24, slices 1 and 2 of 4)
+## Visual style (2026-12-24, slices 1 to 3 of 4)
 
 `src/resources/themes/fluent-open` is an open visual style for the Fluent theme, in the light look of Windows 11:
 
@@ -310,14 +310,27 @@ PASS (Bob desktop 5 s after logon); screenshots in /tmp/vmtest/gemini-wow64-test
 - `installer/package-wine.sh` builds `Fluent.msstyles` beside the icon pack.
 
 What it has: push buttons, check boxes, radio buttons, group boxes, command links, edits, combo boxes (slice 1); scroll bars
-and tabs (slice 2). Everything else is drawn as with Windows Classic, in Fluent's colours, until its slice: lists, headers,
-tool tips, menus, status bars, tool bars, spin buttons, progress and track bars (3); the dark parts (4).
+and tabs (slice 2); headers, tree glyphs, status bars, tool bars, spin buttons, progress and track bars, menus, tool tips and
+the items of lists and trees (slice 3). The dark parts come with slice 4.
 
 - **Scroll bars** are a thin line without arrows. While the mouse is on the bar, or holds its thumb, the line is thick and
   the arrows show, as on Windows 11. The width of both follows the scale. The arrows grow with the scale too; Windows 11 keeps
   them at one size from 144 DPI on.
 - **Tabs** at the top are flat with a line around them. Tabs at the side or below are drawn as with Windows Classic, as
   Wine does for every theme.
+
+- **Menus** have the measures of Windows 11: a row is 7 pixels higher than its text, the text starts at 35. The item under the
+  mouse is filled; the item that the keyboard chose has a black outline. Differences: Windows fills the first item of a
+  submenu that the right arrow key opened, here it has the outline; the bar's items change under the mouse only while a menu
+  is open; the arrows of a menu that scrolls look as before.
+- **Tool tips** have no window frame but the style's own. The title of a balloon is larger on Windows.
+- **Lists and trees** have the light blue selection only with `SetWindowTheme(hwnd, L"Explorer", NULL)`, as on Windows; all
+  others keep the highlight colour. Windows draws the lines of the header on through the rows of such a list; here they end at
+  the header. Compared with Windows: report view with whole-row selection, 96 DPI. Not compared: the icon views, trees with
+  `TVS_TRACKSELECT`, and menus, tool tips and lists at higher DPI (looked at with 144 only).
+- **Tool bars:** the arrow of a button with `BTNS_WHOLEDROPDOWN` is still the old triangle, and the text of a disabled button
+  is embossed.
+- `scripts/control-layout-probe.c` writes the measures and pictures of menus, tool tips, lists and trees, for a comparison.
 
 - **Window frames** are not in the style: `uxtheme` draws them (`FrameStyle`).
 - **The taskbar and the Start menu** stay as they were with Fluent. `theme_is_visual_styles_active()` (`themeui.dll`) says

@@ -12356,3 +12356,18 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
 - Limits: the rule goes by the product name, and only Office 2024 was checked. The override `riched20=builtin` for a
   program takes it back.
 - Test: `kernel32` loader, `test_office_dll_order`.
+
+## Menus, tool tips and list items drawn by the visual style (2026-12-24)
+
+Only a style that has the parts changes anything (`MENU_POPUPITEM`, `TTP_STANDARD`, `LVP_LISTITEM`, `TVP_TREEITEM`). Of the open styles
+that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/control-layout-probe.c`, 24 pictures each).
+
+- `include/winuser.h` (`NCFRAME_MENU`, `NCFRAME_MENU_DRAWN`), `dlls/uxtheme/window.c` (`draw_menu_part`): the callback that draws window
+  frames also draws the parts of menus, so that no new callback is needed. Without a device context it only says whether the style has them.
+- `dlls/win32u/menu.c`: a popup menu without a brush of its own and the menu bar ask for the parts; the layout of a themed popup menu;
+  whether the keyboard or the mouse chose the item.
+- `include/vsstyle.h`, `dlls/uxtheme/stylemap.c`: the menu parts 26 and 27 (`POPUPITEMKBFOCUS`, `POPUPITEMFOCUSABLE`).
+- `dlls/comctl32/tooltips.c`: background, colours and margins from the style, no `WS_BORDER` then.
+- `dlls/comctl32/listview.c`, `treeview.c`: the look of the items from the style, for lists also of the item under the mouse. A list whose
+  items the style draws paints its background each time, because the look is translucent. Version 5 of the library has none of this.
+- Test: `scripts/wexbuild-root/x11-fluent-style.sh`.
