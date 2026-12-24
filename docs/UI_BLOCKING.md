@@ -98,3 +98,57 @@ The server-only case goes through the `create_file` request in
 `wine/server/file.c:1025`, and `open_fd` in `wine/server/fd.c:2098`.
 No Wine server change was made. Client workers cannot keep window RPCs
 responsive if this server request is itself stalled.
+
+### Desktop refresh repair
+
+The user and public Desktop directories now each have a background
+snapshot; the view keeps its previous snapshot until a replacement is
+ready. The Recycle Bin query also runs off the UI thread. It must move
+with the listing: listing-only runs still timed out on the desktop and
+tray. A trace stopped before returning from the trash query while the
+listing worker was in `lstat`. Wine's directory enumeration holds the
+process-wide `dir_mutex` (`wine/dlls/ntdll/unix/file.c:2633–2658`).
+
+| Sampler | Desktop F5 before: desktop / tray | After: desktop / tray | Unrelated windows after |
+|---|---|---|---|
+| 64-bit | 500 / 500 ms, both timed out | 0 / 1 ms, both replied | Both folder windows and the canary replied in 0 ms |
+| 32-bit | 501 / 501 ms, both timed out | 1 / 1 ms, both replied | Both folder windows and the canary replied in 0 ms |
+
+These are paired runs with the isolated real Desktop subdirectory.
+The interposer recorded `lstat` on `Desktop/FreezeMount` in all four
+runs; after the fix the blocked TID was a worker, not the shell UI TID.
+Both architectures of `wexshell` built. The existing
+`scripts/wexbuild-root/x11-desktop-click.sh` passed with both refresh
+changes, including click, drag, Folder Options and Recycle Bin checks.
+The native gate self-test and both Windows probe builds passed.
+
+The job owns its input, result, event and module reference. Refresh
+coalesces requests per path; the UI waits at most 50 ms total for
+listings and polls pending completions thereafter. The view drops stale
+results and releases its job references without joining on destruction.
+There is a global cap of eight jobs and one active job per key. A blocked
+directory enumeration can still delay that directory's entire snapshot,
+including healthy siblings not yet returned by Wine, and the trash
+content can wait behind Wine's directory lock. A close-while-blocked
+lifetime test and direct visual latency measurements were not run.
+
+### Design decision for the remaining rows
+
+The other inventory rows are not repaired. In particular, the link
+activation and folder-window stalls are confirmed, but the drive
+free-space row has not yet been reproduced in isolation. Keep using
+bounded STA jobs for metadata that can return detached values (paths,
+PIDLs, icons and bitmaps), with no window or apartment-owned object held
+by the worker. Use that approach for the remaining desktop metadata
+callers and give folder views a single navigation generation across
+enumeration, selection details, thumbnails and watch registration.
+
+Do not run the whole shortcut verb or file operation on arbitrary
+Explorer threads as a substitute: Wine's shell execution changes the
+process current directory (`wine/dlls/shell32/shlexec.c:554,585,1442–1452`),
+and mutating operations have confirmation, progress, cancellation and
+undo semantics. Recommend an isolated, bounded command broker for those
+actions, with UI-owned confirmation and progress. Agree separately on
+the boundary for genuinely stuck server-side I/O: an in-process job or
+a helper in the **same wineserver** does not remove that failure mode.
+The server was intentionally left unchanged.

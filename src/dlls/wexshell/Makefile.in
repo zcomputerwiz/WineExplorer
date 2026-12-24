@@ -13,6 +13,7 @@ SOURCES = \
 	appbar.c \
 	desktop.c \
 	desktop_view.c \
+	path_job.c \
 	dwm_bridge.c \
 	command.c \
 	explorer.rc \

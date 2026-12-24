@@ -47,6 +47,7 @@
 #include <wincodec.h>
 #include "desktop_view.h"
 #include "linux_windows.h"
+#include "path_job.h"
 #include "shellfolders.h"
 #include "shellres.h"
 #include "wexwlan.h"
@@ -57,6 +58,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 
 #define DESKTOP_VIEW_CLASS L"SHELLDLL_DefView"
 #define WM_RECYCLE_BIN_CHANGED (WM_APP + 61)
+#define IDT_DESKTOP_FOLDERS 1
 #ifndef WM_DPICHANGED
 #define WM_DPICHANGED 0x02E0
 #endif
@@ -132,8 +134,8 @@ static void update_item_bounds(DESKTOP_ITEM *item, int grid_cx, int grid_cy)
     item->bounds.bottom = item->pos.y + grid_cy;
 }
 
-static void add_desktop_item(DESKTOP_ITEM_TYPE type, const WCHAR *display_name,
-                             const WCHAR *target_path, HICON icon, int gx, int gy)
+static DESKTOP_ITEM *add_desktop_item(DESKTOP_ITEM_TYPE type, const WCHAR *display_name,
+                                      const WCHAR *target_path, HICON icon, int gx, int gy)
 {
     DESKTOP_ITEM *item;
 
@@ -141,13 +143,13 @@ static void add_desktop_item(DESKTOP_ITEM_TYPE type, const WCHAR *display_name,
     {
         int new_cap = g_desktop_view.item_capacity ? g_desktop_view.item_capacity * 2 : 32;
         DESKTOP_ITEM **new_items = realloc(g_desktop_view.items, new_cap * sizeof(DESKTOP_ITEM*));
-        if (!new_items) return;
+        if (!new_items) goto failed;
         g_desktop_view.items = new_items;
         g_desktop_view.item_capacity = new_cap;
     }
 
     item = calloc(1, sizeof(DESKTOP_ITEM));
-    if (!item) return;
+    if (!item) goto failed;
 
     item->type = type;
     item->csidl = -1;
@@ -161,6 +163,11 @@ static void add_desktop_item(DESKTOP_ITEM_TYPE type, const WCHAR *display_name,
     update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
 
     g_desktop_view.items[g_desktop_view.item_count++] = item;
+    return item;
+
+failed:
+    if (icon) DestroyIcon(icon);
+    return NULL;
 }
 
 static void free_all_items(void)
@@ -197,68 +204,162 @@ static void next_cell(int *row, int *col)
     }
 }
 
-static void populate_directory_items(const WCHAR *folder_path, int *cur_row, int *cur_col)
+struct desktop_entry
 {
+    DESKTOP_ITEM_TYPE type;
+    WCHAR name[MAX_PATH], path[MAX_PATH];
+    HICON icon;
+};
+
+struct desktop_listing
+{
+    WCHAR path[MAX_PATH];
+    struct desktop_entry *entries;
+    size_t count;
+    BOOL show_hidden, show_super_hidden, complete;
+};
+
+static struct desktop_folder
+{
+    WCHAR path[MAX_PATH];
+    struct path_job *job;
+    struct desktop_listing *pending, *visible;
+    BOOL reload;
+} desktop_folders[2];
+
+static void free_listing(void *arg)
+{
+    struct desktop_listing *list = arg;
+    size_t i;
+
+    if (!list) return;
+    for (i = 0; i < list->count; i++)
+        if (list->entries[i].icon) DestroyIcon(list->entries[i].icon);
+    free(list->entries);
+    free(list);
+}
+
+static void read_desktop_directory(void *arg)
+{
+    struct desktop_listing *list = arg;
     WIN32_FIND_DATAW fd;
     HANDLE hFind;
     WCHAR search_path[MAX_PATH];
-    SHELLSTATE ss;
-    BOOL show_hidden, show_super_hidden;
+    size_t capacity = 0;
 
-    memset(&ss, 0, sizeof(ss));
-    SHGetSetSettings(&ss, SSF_SHOWALLOBJECTS | SSF_SHOWSUPERHIDDEN, FALSE);
-    show_hidden = ss.fShowAllObjects != 0;
-    show_super_hidden = show_hidden && ss.fShowSuperHidden && !shell_restricted(L"DontShowSuperHidden");
-
-    swprintf(search_path, MAX_PATH, L"%s\\*", folder_path);
+    if (swprintf(search_path, MAX_PATH, L"%s\\*", list->path) < 0) return;
     hFind = FindFirstFileW(search_path, &fd);
-    if (hFind == INVALID_HANDLE_VALUE) return;
+    if (hFind == INVALID_HANDLE_VALUE)
+    {
+        DWORD error = GetLastError();
+        list->complete = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+        return;
+    }
 
     do
     {
         WCHAR full_path[MAX_PATH];
+        struct desktop_entry *entry;
         SHFILEINFOW sfi;
-        DESKTOP_ITEM_TYPE itype;
         BOOL is_hidden = (fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) != 0;
         BOOL is_super_hidden = is_hidden && (fd.dwFileAttributes & FILE_ATTRIBUTE_SYSTEM) != 0;
 
         if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..") || !wcscmp(fd.cFileName, L"desktop.ini"))
             continue;
-        if (is_super_hidden && !show_super_hidden)
+        if (is_super_hidden && !list->show_super_hidden)
             continue;
-        if (is_hidden && !show_hidden)
+        if (is_hidden && !list->show_hidden)
             continue;
 
-        swprintf(full_path, MAX_PATH, L"%s\\%s", folder_path, fd.cFileName);
+        if (swprintf(full_path, MAX_PATH, L"%s\\%s", list->path, fd.cFileName) < 0) continue;
+        if (list->count == capacity)
+        {
+            size_t new_capacity = capacity ? capacity * 2 : 32;
+            struct desktop_entry *entries = realloc(list->entries, new_capacity * sizeof(*entries));
+            if (!entries) goto out;
+            list->entries = entries;
+            capacity = new_capacity;
+        }
+        entry = &list->entries[list->count++];
 
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-            itype = DESKTOP_ITEM_FOLDER;
+            entry->type = DESKTOP_ITEM_FOLDER;
         else if (PathMatchSpecW(fd.cFileName, L"*.lnk"))
-            itype = DESKTOP_ITEM_SHORTCUT;
+            entry->type = DESKTOP_ITEM_SHORTCUT;
         else
-            itype = DESKTOP_ITEM_FILE;
+            entry->type = DESKTOP_ITEM_FILE;
 
         ZeroMemory(&sfi, sizeof(sfi));
         SHGetFileInfoW(full_path, fd.dwFileAttributes, &sfi, sizeof(sfi),
                        SHGFI_ICON | SHGFI_LARGEICON | SHGFI_DISPLAYNAME);
 
-        add_desktop_item(itype, sfi.szDisplayName[0] ? sfi.szDisplayName : fd.cFileName,
-                         full_path, sfi.hIcon, *cur_col, *cur_row);
-
-        next_cell(cur_row, cur_col);
+        lstrcpynW(entry->path, full_path, MAX_PATH);
+        lstrcpynW(entry->name, sfi.szDisplayName[0] ? sfi.szDisplayName : fd.cFileName, MAX_PATH);
+        entry->icon = sfi.hIcon;
     } while (FindNextFileW(hFind, &fd));
 
+    list->complete = GetLastError() == ERROR_NO_MORE_FILES;
+out:
     FindClose(hFind);
+}
+
+static void start_listing(struct desktop_folder *folder)
+{
+    struct desktop_listing *list;
+    SHELLSTATE ss = {0};
+
+    if (folder->job || !folder->reload || !folder->path[0]) return;
+    if (!(list = calloc(1, sizeof(*list)))) return;
+    lstrcpynW(list->path, folder->path, MAX_PATH);
+    SHGetSetSettings(&ss, SSF_SHOWALLOBJECTS | SSF_SHOWSUPERHIDDEN, FALSE);
+    list->show_hidden = ss.fShowAllObjects != 0;
+    list->show_super_hidden = list->show_hidden && ss.fShowSuperHidden && !shell_restricted(L"DontShowSuperHidden");
+    folder->job = path_job_start(list->path, list, read_desktop_directory, free_listing);
+    if (!folder->job)
+    {
+        free_listing(list);
+        return;
+    }
+    folder->pending = list;
+    folder->reload = FALSE;
+}
+
+static BOOL collect_listing(struct desktop_folder *folder, DWORD timeout)
+{
+    struct desktop_listing *list = folder->pending;
+
+    if (!path_job_wait(folder->job, timeout)) return FALSE;
+    folder->pending = NULL;
+    if (!folder->reload && list->complete)
+    {
+        free_listing(folder->visible);
+        folder->visible = list;
+        /* Transfer the result before releasing the job's final reference. */
+        path_job_take_context(folder->job);
+        path_job_release(folder->job);
+        folder->job = NULL;
+        return TRUE;
+    }
+    path_job_release(folder->job);
+    folder->job = NULL;
+    return FALSE;
 }
 
 static int g_rb_full = -1;
 static ULONG recycle_bin_notify;
+static struct path_job *recycle_job;
+static int *recycle_result;
+static BOOL recycle_reload;
 
 /* The Recycle Bin icon shows whether it holds anything */
-static void update_recycle_bin_icon(void)
+static void query_recycle_bin(void *arg)
 {
     SHQUERYRBINFO info = { sizeof(info) };
-    BOOL full = SUCCEEDED(SHQueryRecycleBinW(NULL, &info)) && info.i64NumItems > 0;
+    if (SUCCEEDED(SHQueryRecycleBinW(NULL, &info))) *(int *)arg = info.i64NumItems > 0;
+}
+
+static void update_recycle_bin_icon(BOOL full)
+{
     int i;
 
     if (full == g_rb_full) return;
@@ -273,6 +374,21 @@ static void update_recycle_bin_icon(void)
         }
     }
     if (g_desktop_view.hwnd) InvalidateRect(g_desktop_view.hwnd, NULL, FALSE);
+}
+
+static void start_recycle_query(void)
+{
+    int *result;
+
+    if (!recycle_reload || recycle_job || !(result = malloc(sizeof(*result)))) return;
+    *result = -1;
+    if (!(recycle_job = path_job_start(L"<desktop recycle bin>", result, query_recycle_bin, free)))
+    {
+        free(result);
+        return;
+    }
+    recycle_result = result;
+    recycle_reload = FALSE;
 }
 
 static void desktop_load_click_settings(void)
@@ -368,22 +484,12 @@ static void restore_positions(DESKTOP_ITEM **old, int old_count)
     free(placed);
 }
 
-void desktop_view_refresh(void)
+static void show_desktop_listings(void)
 {
     DESKTOP_ITEM **old_items;
     int row = 0, col = 0, old_count, i;
-    WCHAR user_desktop[MAX_PATH];
-    WCHAR common_desktop[MAX_PATH];
-    THEME_CONFIG config, *theme = &config;
-    theme_get_current(theme);
 
-    /* Theme notifications can arrive on a plain Wine desktop before the shell
-     * view exists. Its grid dimensions are not initialized until creation. */
-    if (!g_desktop_view.hwnd || !g_desktop_view.grid_cy) return;
-
-    desktop_load_click_settings();
     g_desktop_view.hover_index = -1;
-    user_desktop[0] = 0;
     /* the items are made anew: a press or a drag of one of them ends here */
     if (g_desktop_view.drag_active || g_desktop_view.marquee_active)
     {
@@ -396,7 +502,6 @@ void desktop_view_refresh(void)
     old_count = g_desktop_view.item_count;
     g_desktop_view.items = NULL;
     g_desktop_view.item_count = g_desktop_view.item_capacity = 0;
-    g_rb_full = -1;
 
     /* 1. The special folders shown on the desktop ("Desktop Items"), named and drawn by the namespace */
     {
@@ -405,25 +510,31 @@ void desktop_view_refresh(void)
 
         for (i = 0; i < n; i++)
         {
+            DESKTOP_ITEM *item;
             if (!shellfolder_name(csidls[i], name, ARRAY_SIZE(name))) continue;
             if (csidls[i] == CSIDL_NETWORK && shell_restricted(L"NoNetHood")) continue;   /* Group Policy */
-            add_desktop_item(DESKTOP_ITEM_NAMESPACE, name, shellfolder_clsid(csidls[i]),
-                             shellfolder_icon(csidls[i], csidls[i] == CSIDL_BITBUCKET ? L"empty" : NULL, g_desktop_view.icon_size), col, row);
-            g_desktop_view.items[g_desktop_view.item_count - 1]->csidl = csidls[i];
+            item = add_desktop_item(DESKTOP_ITEM_NAMESPACE, name, shellfolder_clsid(csidls[i]),
+                                    shellfolder_icon(csidls[i], csidls[i] == CSIDL_BITBUCKET ?
+                                                     (g_rb_full > 0 ? L"full" : L"empty") : NULL,
+                                                     g_desktop_view.icon_size), col, row);
+            if (!item) continue;
+            item->csidl = csidls[i];
             next_cell(&row, &col);
         }
     }
 
-    /* 2. Populate physical user and common desktop directory items */
-    if (SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, 0, user_desktop) == S_OK)
+    for (i = 0; i < ARRAY_SIZE(desktop_folders); ++i)
     {
-        populate_directory_items(user_desktop, &row, &col);
-    }
-
-    if (SHGetFolderPathW(NULL, CSIDL_COMMON_DESKTOPDIRECTORY, NULL, 0, common_desktop) == S_OK)
-    {
-        if (wcsicmp(user_desktop, common_desktop) != 0)
-            populate_directory_items(common_desktop, &row, &col);
+        const struct desktop_listing *list = desktop_folders[i].visible;
+        size_t j;
+        if (!list) continue;
+        for (j = 0; j < list->count; ++j)
+        {
+            const struct desktop_entry *entry = &list->entries[j];
+            if (add_desktop_item(entry->type, entry->name, entry->path,
+                                 entry->icon ? CopyIcon(entry->icon) : NULL, col, row))
+                next_cell(&row, &col);
+        }
     }
 
     if (old_count && !g_desktop_view.auto_arrange && g_desktop_view.placed_cx == g_desktop_view.grid_cx && g_desktop_view.placed_cy == g_desktop_view.grid_cy)
@@ -436,18 +547,79 @@ void desktop_view_refresh(void)
         free(old_items[i]);
     }
     free(old_items);
+    InvalidateRect(g_desktop_view.hwnd, NULL, TRUE);
+}
 
-    /* 3. Reload wallpaper if configured */
-    if (theme)
+static void check_desktop_listings(DWORD budget, BOOL redraw)
+{
+    ULONGLONG until = GetTickCount64() + budget;
+    BOOL pending = FALSE;
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(desktop_folders); ++i)
     {
-        theme_refresh_wallpaper();
-        theme_get_current(theme);
-        desktop_view_load_wallpaper(theme->wallpaper_path);
+        struct desktop_folder *folder = &desktop_folders[i];
+        ULONGLONG now = GetTickCount64();
+        if (collect_listing(folder, now < until ? (DWORD)(until - now) : 0)) redraw = TRUE;
+        start_listing(folder);
+        pending |= !!folder->job || folder->reload;
     }
+    if (path_job_wait(recycle_job, 0))
+    {
+        if (!recycle_reload && *recycle_result >= 0) update_recycle_bin_icon(*recycle_result);
+        path_job_release(recycle_job);
+        recycle_job = NULL;
+        recycle_result = NULL;
+    }
+    start_recycle_query();
+    pending |= !!recycle_job || recycle_reload;
+    if (pending)
+    {
+        if (!SetTimer(g_desktop_view.hwnd, IDT_DESKTOP_FOLDERS, 50, NULL))
+            WARN("Could not schedule desktop listing completion\n");
+    }
+    else KillTimer(g_desktop_view.hwnd, IDT_DESKTOP_FOLDERS);
+    if (redraw) show_desktop_listings();
+}
 
-    update_recycle_bin_icon();
-    if (g_desktop_view.hwnd)
-        InvalidateRect(g_desktop_view.hwnd, NULL, TRUE);
+static void clear_desktop_folder(struct desktop_folder *folder)
+{
+    path_job_release(folder->job);
+    free_listing(folder->visible);
+    memset(folder, 0, sizeof(*folder));
+}
+
+void desktop_view_refresh(void)
+{
+    static const int csidls[] = {CSIDL_DESKTOPDIRECTORY, CSIDL_COMMON_DESKTOPDIRECTORY};
+    THEME_CONFIG config;
+    unsigned int i;
+
+    /* A plain Wine desktop does not have a shell view. */
+    if (!g_desktop_view.hwnd || !g_desktop_view.grid_cy) return;
+    desktop_load_click_settings();
+    for (i = 0; i < ARRAY_SIZE(desktop_folders); ++i)
+    {
+        struct desktop_folder *folder = &desktop_folders[i];
+        WCHAR path[MAX_PATH];
+        if (FAILED(SHGetFolderPathW(NULL, csidls[i] | CSIDL_FLAG_DONT_VERIFY, NULL, 0, path)) ||
+            (i && !wcsicmp(path, desktop_folders[0].path))) path[0] = 0;
+        if (wcsicmp(path, folder->path))
+        {
+            clear_desktop_folder(folder);
+            lstrcpynW(folder->path, path, MAX_PATH);
+        }
+        folder->reload = !!path[0];
+        start_listing(folder);
+    }
+    /* Wine serializes directory reads within a process. Do not query trash
+     * on the UI thread while a desktop listing might hold that lock. */
+    recycle_reload = TRUE;
+    start_recycle_query();
+    check_desktop_listings(50, TRUE);
+    theme_refresh_wallpaper();
+    theme_get_current(&config);
+    desktop_view_load_wallpaper(config.wallpaper_path);
 }
 
 void desktop_view_auto_arrange(void)
@@ -1461,11 +1633,29 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         LONG event;
         HANDLE lock = SHChangeNotification_Lock((HANDLE)wparam, (DWORD)lparam, &pidls, &event);
         if (lock) SHChangeNotification_Unlock(lock);
-        update_recycle_bin_icon();
+        recycle_reload = TRUE;
+        start_recycle_query();
+        check_desktop_listings(0, FALSE);
         return 0;
     }
 
+    case WM_TIMER:
+        if (wparam == IDT_DESKTOP_FOLDERS)
+        {
+            if (!g_desktop_view.drag_active && !g_desktop_view.marquee_active && !g_desktop_view.menu_open)
+                check_desktop_listings(0, FALSE);
+            return 0;
+        }
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+
     case WM_DESTROY:
+        KillTimer(hwnd, IDT_DESKTOP_FOLDERS);
+        clear_desktop_folder(&desktop_folders[0]);
+        clear_desktop_folder(&desktop_folders[1]);
+        path_job_release(recycle_job);
+        recycle_job = NULL;
+        recycle_result = NULL;
+        recycle_reload = FALSE;
         if (recycle_bin_notify) SHChangeNotifyDeregister(recycle_bin_notify);
         recycle_bin_notify = 0;
         return 0;
