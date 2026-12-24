@@ -3082,14 +3082,18 @@ if section svc_security; then set +e; ( section_enter
     sd_take WexSd1Ren2 rename rename=00000000
     sd_take WexSd1MkLnk link link=0
     hive_flush
-    LOG0="$(wc -l < "$ROOT/session0.log")"
+    # session 0's service manager starts here with its errors kept (it inherits this stderr)
+    SDERR="$ROOT/s0-svc-security.err"; : > "$SDERR"; chmod 666 "$SDERR"
+    ! s0_services_live || fail "svc_security: session 0's service manager runs before its errors are kept"
+    (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all,err+service WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' \
+        cmd.exe /c exit </dev/null >/dev/null 2>>"$SDERR") || true
     s0_services_up
     prefix_server_env "$STD" -k 2>/dev/null || true; prefix_server_env "$STD" -w 2>/dev/null || true
     for s in Mk MkOwn Ren Ren2 MkLnk; do sd_denied WexSd1$s a_restart; done
     # the descriptor is read at each opening, and the user cannot fill the log that way
     for i in 1 2 3; do sd_denied WexSd1Mk "opening_again_$i"; done
-    N="$(tail -n +"$((LOG0 + 1))" "$ROOT/session0.log" | grep -a -c '"WexSd1Mk": security descriptor not used' || true)"
-    [ "$N" = 1 ] || soft_fail "svc_security: session 0's log says $N times, not once, that WexSd1Mk's descriptor is not used"
+    N="$(grep -a -c '"WexSd1Mk": security descriptor not used' "$SDERR" || true)"
+    [ "$N" = 1 ] || { tail -20 "$SDERR" >&2; soft_fail "svc_security: session 0's service manager says $N times, not once, that WexSd1Mk's descriptor is not used"; }
     soft_end
     ok svc_security_a_user_cannot_give_a_service_a_descriptor
 
