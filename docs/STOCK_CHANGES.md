@@ -12273,3 +12273,40 @@ settings off too, where it was always 0. That value is 0 by default.
   With the settings off nothing changes.
 - Test: `scripts/wexbuild-root/x11-dwm-frame.sh`, `uxtheme:ncframe`.
 
+## combase: CoRegisterActivationFilter (B328, Wine branch `claude/combase-activation-filter`, 2026-12-23)
+
+`dlls/combase/combase.c`. Was a stub that returned E_NOTIMPL; Word 2024 ends itself on that.
+
+- One filter per process, kept without a reference. The same filter again succeeds, another one gets
+  CO_E_NOT_SUPPORTED, NULL gets E_INVALIDARG.
+- `com_get_class_object` asks it once there is an apartment. A failure is returned as it is; a replacement class goes
+  to the filter again until it leaves the class alone.
+- Measured on Windows 11, 32-bit and 64-bit. Open: the activation type is always ACTIVATIONTYPE_UNCATEGORIZED.
+- Test: `ole32` compobj, `test_CoRegisterActivationFilter`. It stays last, because a filter cannot be removed.
+
+## virtdisk: an ordinary volume is not a virtual disk (B329, Wine branch `claude/virtdisk-not-virtual`, 2026-12-23)
+
+`dlls/virtdisk/virtdisk_main.c`, `GetStorageDependencyInformation`. The stub returned success with no entries; Word 2024
+uses the first entry after a success.
+
+- ERROR_VIRTDISK_NOT_VIRTUAL_DISK when host volumes are asked for. The buffer must hold one version 2 entry, and the
+  version is the caller's (1 or 2). Measured on Windows 11, 32-bit and 64-bit.
+- Known difference: the buffer is cleared for every handle; Windows leaves it alone for a file or a folder.
+- Test: `virtdisk` (0 failures in Wine and on Windows 11).
+
+## riched20: a text host without a format (B331, Wine branch `claude/riched20-null-format`, 2026-12-23)
+
+`dlls/riched20/para.c`. `TxGetCharFormat` and `TxGetParaFormat` may succeed without giving a format, as Excel 2024's host
+does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test_no_host_format`.
+
+## ntdll: Office's own DLLs beat a builtin of the same name (B331, Wine branch `claude/office-dll-load-order`, 2026-12-23)
+
+- `dlls/ntdll/unix/loadorder.c`, `version_heuristics`: a file outside the system directory whose vendor is Microsoft and
+  whose product name starts with "Microsoft Office" gets `native,builtin`. Overrides still come first.
+- Why: Office's `riched20.dll` has exports that the one in Windows lacks, and Office calls them.
+- Reach: of all files of an Office 2024 installation that share a name with a builtin, `riched20.dll` is the only one with
+  that product name. The Visual C++ runtimes, `dbghelp`, `odbc32` and `ucrtbase` in it keep the builtin.
+- Limits: the rule goes by the product name, and only Office 2024 was checked. The override `riched20=builtin` for a
+  program takes it back.
+- Test: `kernel32` loader, `test_office_dll_order`.
+
