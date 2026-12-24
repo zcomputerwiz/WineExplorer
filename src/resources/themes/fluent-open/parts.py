@@ -260,6 +260,8 @@ def veil(x, width, height, colour, radius):
 NOTHING = '<rect width="1" height="1" fill="none"/>'
 picture("MENUBARITEM", 11, 9, [NOTHING, veil(1, 9, 9, "rgba(0,0,0,0.04)", 1), veil(1, 9, 9, "rgba(0,0,0,0.024)", 1), NOTHING, NOTHING, NOTHING])
 picture("MENUITEM", 17, 11, [NOTHING, veil(3, 11, 11, "#f0f0f0", 3), NOTHING, veil(3, 11, 11, "#f0f0f0", 3)])
+picture("TASKSECONDARY", 1, 2, ['<rect width="1" height="1" fill="#dfdfdf"/><rect y="1" width="1" height="1" fill="#f0f0f0"/>'])
+picture("TASKLINE", 1, 2, ['<rect width="1" height="1" fill="#dfdfdf"/><rect y="1" width="1" height="1" fill="#ffffff"/>'])
 picture("MENUSEPARATOR", 13, 9, ['<rect x="6" y="4" width="1" height="1" fill="#d7d7d7"/>'])
 picture("MENUITEMKEY", 17, 11, [box(3, 0, 11, 11, "none", "#000000", radius=3)] * 2)
 # for the menus that programs draw themselves
