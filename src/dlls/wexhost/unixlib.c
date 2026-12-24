@@ -59,6 +59,7 @@
 
 #include "wine/debug.h"
 #include "wexhost_unix.h"
+#include "wexutf8.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL( wexhost );
 
@@ -117,6 +118,45 @@ DBUS_FUNCS;
 static pthread_once_t dbus_once = PTHREAD_ONCE_INIT;
 static BOOL dbus_loaded;
 
+static typeof( dbus_message_iter_append_basic ) *append_basic_unchecked;
+
+/* Both functions that put text into a message, in place of libdbus' own: with a string that is not UTF-8 those end the program (B352).
+ * Leaving the value out would end it as well, when the container around it is closed. */
+static dbus_bool_t append_basic_text( DBusMessageIter *iter, int type, const void *value )
+{
+    const char *text;
+    dbus_bool_t ret;
+    char *copy;
+
+    if (type != DBUS_TYPE_STRING || ((text = *(const char * const *)value) && wex_utf8_valid( text )))
+        return append_basic_unchecked( iter, type, value );
+    if (!(copy = strdup( text ? text : "" ))) return FALSE;
+    WARN( "a text for D-Bus is not UTF-8, repaired\n" );   /* not shown: it can be a password */
+    wex_utf8_repair( copy );
+    ret = append_basic_unchecked( iter, type, &copy );
+    explicit_bzero( copy, strlen( copy ) );
+    free( copy );
+    return ret;
+}
+
+/* basic types only */
+static dbus_bool_t append_args_text( DBusMessage *msg, int type, ... )
+{
+    dbus_bool_t ret = TRUE;
+    DBusMessageIter iter;
+    va_list args;
+
+    p_dbus_message_iter_init_append( msg, &iter );
+    va_start( args, type );
+    while (ret && type != DBUS_TYPE_INVALID)
+    {
+        ret = append_basic_text( &iter, type, va_arg( args, const void * ) );
+        type = va_arg( args, int );
+    }
+    va_end( args );
+    return ret;
+}
+
 static void load_dbus_once( void )
 {
     void *handle;
@@ -125,6 +165,9 @@ static void load_dbus_once( void )
 #define DO_FUNC( f ) if (!(p_##f = dlsym( handle, #f ))) { ERR( "missing %s\n", #f ); return; }
     DBUS_FUNCS;
 #undef DO_FUNC
+    append_basic_unchecked = p_dbus_message_iter_append_basic;
+    p_dbus_message_iter_append_basic = append_basic_text;
+    p_dbus_message_append_args = append_args_text;
     if (!p_dbus_threads_init_default()) return;
     dbus_loaded = TRUE;
 }
@@ -940,11 +983,17 @@ static void logged_on_users( char *out, size_t size )
     p_dbus_message_unref( reply );
 }
 
+static void one_line( char *text )
+{
+    for (; *text; text++) if (*text == '\t' || *text == '\n') *text = ' ';
+}
+
 /* The accounts the logon screen offers: AccountsService's cached users without system accounts and without locked
  * ones (they cannot log on; XP leaves disabled accounts off the Welcome screen too, and the built-in Administrator
  * stays locked while it has no password), one per line as "name\treal name\ticon file\tlogged on (0 or 1)\tsession"
  * (the session LightDM saved for the account, AccountsService's XSession, which may be empty). needed gets the size
- * including the terminating NUL. */
+ * including the terminating NUL. An account that is not in this list cannot log on at all, so a tab or a line break
+ * in a full name, which users may be able to set for themselves, becomes a space (B350). */
 static NTSTATUS users_list( void *args )
 {
     struct users_list_params *params = args;
@@ -981,8 +1030,10 @@ static NTSTATUS users_list( void *args )
             p_dbus_message_iter_get_basic( &arr, &path );
             p_dbus_message_iter_next( &arr );
             if (get_properties( "org.freedesktop.Accounts", path, "org.freedesktop.Accounts.User", props, ARRAYSIZE(props) )
-                || system || locked || !name[0] || strpbrk( name, "\t\n" ) || strpbrk( real, "\t\n" ) || strpbrk( icon, "\t\n" ))
+                || system || locked || !name[0] || strpbrk( name, "\t\n" ))
                 continue;
+            one_line( real );
+            if (strpbrk( icon, "\t\n" )) icon[0] = 0;
             if (strpbrk( session, "\t\n" )) session[0] = 0;
             snprintf( key, sizeof(key), "\n%s\n", name );
             n = snprintf( line, sizeof(line), "%s\t%s\t%s\t%d\t%s\n", name, real, icon, strstr( logged, key ) != NULL,
