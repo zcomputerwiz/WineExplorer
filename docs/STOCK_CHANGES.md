@@ -12182,8 +12182,9 @@ without the host, as before.
   (`NotifyUngrab`), and only when the cursor has not moved in the last 100 ms (`cursor_moved_recently`). `SetCursorPos` makes a grab
   itself, and the event reached another process after the program had moved the mouse on. A mouse that moves into a window sends a
   `MotionNotify` as well. `keymapnotify_hwnd` is set for every event, as before. Without a virtual desktop nothing changes.
-- `dlls/win32u/input.c`, `NtUserGetCursorPos`: the age of the last cursor move is compared as a signed number. The move can be later
-  than the tick count, which the server updates only now and then; it looked very old then, and the driver was asked for the position.
+- `dlls/win32u/input.c`, `NtUserGetCursorPos`: the last cursor move may be up to a second later than the tick count, which the server
+  updates only now and then; it looked very old then, and the driver was asked for the position. Not a signed comparison: a new desktop's
+  last move is 0, which would be a fresh one on a machine that has been up for 25 to 49 days.
 - Tests: `dlls/user32/tests/input.c` (`test_SetCursorPos`, a loop with `ClipCursor`; `test_shared_queue_click`, keys too),
   `scripts/wexbuild-root/x11-mouse-echo.sh`.
 
