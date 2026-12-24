@@ -203,6 +203,52 @@ picture("TABITEMLEFT", 9, 9, [tab(f, b, "round", "line") for f, b in TAB])
 picture("TABITEMRIGHT", 11, 9, [tab(f, b, "round" if i == 2 else "", "round") for i, (f, b) in enumerate(TAB)])
 picture("TABPANE", 9, 9, ['<rect width="9" height="9" fill="#f3f3f3"/>' + box(0, 0, 7, 7, "#f9f9f9", "#e5e5e5", radius=0)])
 
+# ---- header: the columns are parted by a thin line, the empty rest has it at its end, too ----
+picture("HEADERITEM", 5, 3, [f'<rect width="5" height="3" fill="{f}"/><rect x="4" width="1" height="3" fill="{e}"/>'
+                            for f, e in (("#ffffff", "#e5e5e5"), ("#d9ebf9", "#d9ebf9"), ("#bcdcf4", "#bcdcf4"))])
+
+# ---- tree view: the box with a plus or a minus ----
+for size in (9, 11, 18):
+    middle, reach, width = size / 2, size * 0.28, 2 if size >= 18 else 1
+    across = f'<rect x="{middle - reach:.2f}" y="{middle - width / 2}" width="{2 * reach:.2f}" height="{width}" fill="#4b63a7" shape-rendering="crispEdges"/>'
+    down = f'<rect x="{middle - width / 2}" y="{middle - reach:.2f}" width="{width}" height="{2 * reach:.2f}" fill="#4b63a7" shape-rendering="crispEdges"/>'
+    back = box(0, 0, size, size, "#fafafa", "#919191", radius=size / 9, line=width)
+    picture(f"TREEGLYPH{size}", size, size, [back + across + down, back + across])
+
+# ---- status bar: a line at the end of a pane ----
+picture("STATUSPANE", 3, 3, ['<rect x="2" width="1" height="3" fill="#d7d7d7"/>'])
+
+# ---- progress bar: normal, error, paused, partial ----
+picture("PROGRESSBAR", 5, 5, [box(0, 0, 5, 5, "#e6e6e6", "#bcbcbc", radius=0)])
+picture("PROGRESSFILL", 5, 5, [f'<rect width="5" height="5" fill="{c}"/>' for c in ("#0f7b0f", "#c42b1c", "#9d5d00", "#0070cb")])
+
+# ---- up-down control ----
+SPIN = [("#fafafa", "#d2d2d2", "#bcbcbc", "#1a1a1a"), ("#d8e6f1", "#0078d4", "#006bbe", "#17181a"),
+        ("#f3f3f3", "#e5e5e5", None, "#5f5f5f"), ("#f3f3f3", "#e5e5e5", None, "#9b9b9b")]
+picture("SPINBUTTON", 7, 7, [f'<rect width="7" height="7" fill="#f0f0f0"/>' + box(0, 0, 7, 7, f, b, l, radius=1) for f, b, l, _ in SPIN])
+for size in (7, 9, 11, 14):
+    for name, turn in (("UP", 0), ("DOWN", 180), ("RIGHT", 90), ("LEFT", 270)):
+        picture(f"SPIN{name}{size}", size, size, [scroll_arrow(size, turn, c, 0.65) for _, _, _, c in SPIN])
+
+# ---- trackbar: a square thumb, or one that points to the marks; normal, hot, pressed, focused, disabled ----
+THUMBS = ["#0078d7", "#171717", "#cccccc", "#0078d7", "#cccccc"]
+picture("TRACK", 3, 3, [box(0, 0, 3, 3, "#e7eaea", "#d6d6d6", radius=0)])
+picture("TRACKTHUMB", 3, 3, [f'<rect width="3" height="3" fill="{c}"/>' for c in THUMBS])
+for name, points, size in (("DOWN", "0,0 11,0 11,13.5 5.5,19 0,13.5", (11, 19)), ("UP", "0,19 11,19 11,5.5 5.5,0 0,5.5", (11, 19)),
+                           ("RIGHT", "0,0 13.5,0 19,5.5 13.5,11 0,11", (19, 11)), ("LEFT", "19,0 5.5,0 0,5.5 5.5,11 19,11", (19, 11))):
+    picture(f"TRACKTHUMB{name}", *size, [f'<polygon points="{points}" fill="{c}"/>' for c in THUMBS])
+
+# ---- toolbar: nothing until the mouse is on the button; one clear line below it; normal, hot, pressed, disabled, checked, both ----
+CLEAR = '<rect width="7" height="8" fill="none"/>'
+HOT, PRESSED = ("#e5f3ff", "#cce8ff"), ("#cce8ff", "#99d1ff")
+tool_states = [None, HOT, PRESSED, None, PRESSED, PRESSED]
+picture("TOOLBUTTON", 7, 8, [box(0, 0, 7, 7, *s, radius=1) if s else CLEAR for s in tool_states])
+for size in (5, 6, 8, 10, 13):
+    chevron = [(0.7, size * 0.28), (size / 2, size * 0.72), (size - 0.7, size * 0.28)]
+    picture(f"TOOLARROW{size}", size, size, [line(chevron, "#707276" if i == 3 else "#282828", size / 6) for i in range(6)])
+picture("TOOLSEPARATOR", 5, 1, ['<rect x="2" width="1" height="1" fill="rgba(0,0,0,0.16)"/>'])
+picture("TOOLSEPARATORVERT", 1, 5, ['<rect y="2" width="1" height="1" fill="rgba(0,0,0,0.16)"/>'])
+
 
 def main():
     out = Path(sys.argv[1])
