@@ -447,6 +447,31 @@ static void apply_dwm_settings(const WCHAR *path)
     }
 }
 
+static BOOL CALLBACK post_theme_changed_child(HWND hwnd, LPARAM lparam)
+{
+    PostMessageW(hwnd, WM_THEMECHANGED, 0, 0);
+    return TRUE;
+}
+
+static BOOL CALLBACK post_theme_changed(HWND hwnd, LPARAM lparam)
+{
+    PostMessageW(hwnd, WM_THEMECHANGED, 0, 0);
+    EnumChildWindows(hwnd, post_theme_changed_child, 0);
+    return TRUE;
+}
+
+/* The colours of a theme without a visual style. uxtheme has told all windows of the change before they are set, and a control that
+ * was quick has read the colours from before the first theme, so the windows are told again when that made a difference. */
+static void apply_classic_colors(THEME_CONFIG *cfg)
+{
+    BOOL changed = FALSE;
+    int i;
+
+    for (i = 0; i < cfg->num_colors; i++) if (GetSysColor(cfg->color_indices[i]) != cfg->color_values[i]) changed = TRUE;
+    SetSysColors(cfg->num_colors, cfg->color_indices, cfg->color_values);
+    if (changed) EnumWindows(post_theme_changed, 0);
+}
+
 BOOL theme_apply(THEME_CONFIG *cfg)
 {
     HMODULE huxtheme;
@@ -524,7 +549,7 @@ BOOL theme_apply(THEME_CONFIG *cfg)
 
     /* 2. System colors from the theme (the visual style supplies its own; Classic needs these) */
     if (cfg->has_custom_colors && cfg->num_colors > 0 && !cfg->has_visual_styles)
-        SetSysColors(cfg->num_colors, cfg->color_indices, cfg->color_values);
+        apply_classic_colors(cfg);
 
     /* 3. Sounds, desktop icons and cursors */
     apply_registry_sections(cfg->theme_path);
