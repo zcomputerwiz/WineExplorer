@@ -12230,4 +12230,4 @@ without the host, as before.
   escapes and return `0`.
 - Why: B344. The logon screens (`logonui.exe`, `msgina.dll`) show the active XKB layout and reset back to the first layout
   without changing `GetKeyboardLayout`, `GetKeyboardLayoutList`, `ActivateKeyboardLayout`, or event handling (B345).
-- Status: written, not built. Test: `scripts/logon-layout-check.sh` (`msgina` classic dialog under Xvfb).
+- Test: `scripts/logon-layout-check.sh` (`msgina` classic dialog under Xvfb).

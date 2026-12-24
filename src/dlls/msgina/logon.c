@@ -314,6 +314,47 @@ static void setup_lang_tooltip( HWND dlg, struct logon *data )
     SendMessageW( data->lang_tip, TTM_SETMAXTIPWIDTH, 0, 300 );
 }
 
+/* Shows or hides the active layout. The timer runs as long as the driver answers: a second layout can come while the dialog is
+ * open, with the first key of the real keyboard. */
+static void poll_lang_indicator( HWND dlg, struct logon *data )
+{
+    WEX_KBD_GROUP kg = { 0 };
+
+    if (!data->lang_hwnd) return;
+    if (!get_keyboard_group( &kg ))
+    {
+        if (data->lang_timer) KillTimer( dlg, TIMER_LANG_LAYOUT );
+        data->lang_timer = FALSE;
+        kg.count = 0;
+    }
+    else if (!data->lang_timer && SetTimer( dlg, TIMER_LANG_LAYOUT, LANG_POLL_MS, NULL )) data->lang_timer = TRUE;
+
+    if (kg.count <= 1)
+    {
+        if (data->lang_shown) ShowWindow( data->lang_hwnd, SW_HIDE );
+        data->lang_shown = data->have_last_kbd = FALSE;
+        return;
+    }
+    if (data->lang_shown)
+    {
+        update_lang_indicator( data, &kg );
+        return;
+    }
+    if (!data->lang_font)
+    {
+        HDC hdc = GetDC( dlg );
+        int dpi = hdc ? GetDeviceCaps( hdc, LOGPIXELSY ) : 96;
+
+        if (hdc) ReleaseDC( dlg, hdc );
+        if ((data->lang_font = make_font( -MulDiv( 8, dpi, 72 ), FW_BOLD )))
+            SendMessageW( data->lang_hwnd, WM_SETFONT, (WPARAM)data->lang_font, FALSE );
+    }
+    if (!data->lang_tip) setup_lang_tooltip( dlg, data );
+    data->lang_shown = TRUE;
+    update_lang_indicator( data, &kg );
+    ShowWindow( data->lang_hwnd, SW_SHOWNOACTIVATE );
+}
+
 static INT_PTR CALLBACK logon_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM lparam )
 {
     struct logon *data = (struct logon *)GetWindowLongPtrW( dlg, DWLP_USER );
@@ -322,8 +363,6 @@ static INT_PTR CALLBACK logon_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM lp
     {
     case WM_INITDIALOG:
     {
-        WEX_KBD_GROUP kg;
-
         data = (struct logon *)lparam;
         SetWindowLongPtrW( dlg, DWLP_USER, (LONG_PTR)data );
         reset_keyboard_layout();
@@ -334,26 +373,7 @@ static INT_PTR CALLBACK logon_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM lp
         SendDlgItemMessageW( dlg, IDC_LOGON_PASSWORD, EM_LIMITTEXT, PASSWORD_MAX, 0 );
         SetDlgItemTextW( dlg, IDC_LOGON_USER, data->params->user );
         set_expanded( dlg, FALSE );
-        if (data->lang_hwnd && get_keyboard_group( &kg ) && kg.count > 1)
-        {
-            HDC hdc;
-            int dpi = 96;
-
-            if ((hdc = GetDC( dlg )))
-            {
-                dpi = GetDeviceCaps( hdc, LOGPIXELSY );
-                ReleaseDC( dlg, hdc );
-            }
-            data->lang_font = make_font( -MulDiv( 8, dpi, 72 ), FW_BOLD );
-            if (data->lang_font)
-                SendMessageW( data->lang_hwnd, WM_SETFONT, (WPARAM)data->lang_font, FALSE );
-            data->lang_shown = TRUE;
-            setup_lang_tooltip( dlg, data );
-            update_lang_indicator( data, &kg );
-            ShowWindow( data->lang_hwnd, SW_SHOWNOACTIVATE );
-            if (SetTimer( dlg, TIMER_LANG_LAYOUT, LANG_POLL_MS, NULL ))
-                data->lang_timer = TRUE;
-        }
+        poll_lang_indicator( dlg, data );
         place( dlg );
         /* the last user's name is filled in and the password has the focus, as on XP */
         focus( dlg, data->params->user[0] ? IDC_LOGON_PASSWORD : IDC_LOGON_USER );
@@ -370,21 +390,9 @@ static INT_PTR CALLBACK logon_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM lp
         break;
 
     case WM_TIMER:
-        if (wparam == TIMER_LANG_LAYOUT && data && data->lang_shown)
+        if (wparam == TIMER_LANG_LAYOUT && data)
         {
-            WEX_KBD_GROUP kg;
-            if (!get_keyboard_group( &kg ) || kg.count <= 1)
-            {
-                ShowWindow( data->lang_hwnd, SW_HIDE );
-                data->lang_shown = FALSE;
-                data->have_last_kbd = FALSE;
-                if (data->lang_timer)
-                {
-                    KillTimer( dlg, TIMER_LANG_LAYOUT );
-                    data->lang_timer = FALSE;
-                }
-            }
-            else update_lang_indicator( data, &kg );
+            poll_lang_indicator( dlg, data );
             return TRUE;
         }
         break;

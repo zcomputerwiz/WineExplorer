@@ -101,6 +101,11 @@ for b in 64 32; do
     fi
     GOT=$(cat "$OUT/state" 2>/dev/null)
     [ "$GOT" = "NONE" ] && echo "PASS $b bit: single layout hides indicator" || { echo "FAIL $b bit: single layout got '$GOT' (want NONE)"; FAIL=1; }
+    # a second layout that comes while the dialog is open, as with the first key of a real keyboard
+    setxkbmap -layout us,ru -option -option grp:alt_shift_toggle
+    till 24 '[ "$(cat "$OUT/state" 2>/dev/null)" = "EN" ]'
+    GOT=$(cat "$OUT/state" 2>/dev/null)
+    [ "$GOT" = "EN" ] && echo "PASS $b bit: a second layout shows the indicator" || { echo "FAIL $b bit: second layout got '$GOT' (want EN)"; FAIL=1; }
     close_dlg
 done
 [ $FAIL = 0 ] && { echo "PASS logon-layout-check"; exit 0; }
