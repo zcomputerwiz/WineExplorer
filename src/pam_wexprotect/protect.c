@@ -64,6 +64,7 @@
 #define BACKUP_MIN      28          /* the copy's fixed part */
 #define BACKUP_MAX      1024
 #define BACKUPS_MAX     4           /* for one record: keys of the domain over time */
+#define PENDING_MAX     3           /* earlier passwords of one record */
 
 _Static_assert( sizeof(((struct protect_kek *)0)->key) == crypto_aead_xchacha20poly1305_ietf_KEYBYTES, "the key's size" );
 _Static_assert( SALT_SIZE == 16 && NONCE_SIZE == 24 && PASSWORD_PAYLOAD_SIZE == 114, "the file's layout" );
@@ -176,6 +177,16 @@ static int is_backup( const struct wexprot_protector *prot )
 {
     return prot->type == WEXPROT_DOMAIN_BACKUP && prot->len >= BACKUP_WRAPPED + BACKUP_MIN && prot->len <= BACKUP_WRAPPED + BACKUP_MAX &&
            (prot->state == WEXPROT_ACTIVE || prot->state == WEXPROT_PENDING);
+}
+
+/* the oldest pending passwords go: one that is changed elsewhere again and again would leave one each time */
+static void limit_pending( struct wexprot_record *rec )
+{
+    uint32_t i, count = 0;
+
+    for (i = rec->count; i-- > 0;)
+        if (is_password( &rec->protectors[i] ) && rec->protectors[i].state == WEXPROT_PENDING && ++count > PENDING_MAX)
+            wexprot_remove_protector( rec, i );
 }
 
 /* has a controller given this record's secret back once? */
@@ -457,6 +468,9 @@ static int commit( struct work *w )
     start = now_ms();
     remove_leftovers( w->dir_fd );
     got = read_file( w->ctx, w->dir_fd, &now, &now_size );
+#ifdef PROTECT_TEST_HOOKS
+    if (getenv( "WEX_TEST_RACED" )) got = -1;
+#endif
     if (got < 0 || now_size != w->size || (now_size && memcmp( now, w->data, now_size )))
     {
         report( w->ctx, "the protector file was changed by someone else: this change is dropped" );
@@ -839,13 +853,24 @@ static int open_from_keyring( const struct work *w, const struct wexprot_record 
     return -1;
 }
 
+/* is there an active "password" protector with this payload? */
+static int has_password_of( const struct wexprot_record *rec, const uint8_t payload[PASSWORD_PAYLOAD_SIZE] )
+{
+    uint32_t i;
+
+    for (i = 0; i < rec->count; i++)
+        if (is_password( &rec->protectors[i] ) && rec->protectors[i].state == WEXPROT_ACTIVE &&
+            !memcmp( rec->protectors[i].payload, payload, PASSWORD_PAYLOAD_SIZE )) return 1;
+    return 0;
+}
+
 /* 1 when a reset was seen but another logon was faster in making the new record: its key went with the older ones, so the
  * caller tries again with the file as it is now */
 static int logon_once( const struct protect *ctx, int dir_fd, const char *password )
 {
     uint8_t secret[WEXPROT_SECRET_SIZE], payload[PASSWORD_PAYLOAD_SIZE];
     struct wexprot_record *rec;
-    int index, skipped = 0, changed = 0, new_password = 0, active = 0, again = 0, from_keyring = 0;
+    int index, skipped = 0, changed = 0, new_password = 0, active = 0, again = 0, from_keyring = 0, kept = 0;
     struct protect_kek kek;
     struct work w;
     uint32_t i;
@@ -883,18 +908,28 @@ static int logon_once( const struct protect *ctx, int dir_fd, const char *passwo
          * opened at a later logon (an account whose password was changed between its logon and its session, say) */
         if (skipped || !have_time( &w ))
             report( ctx, "no time to make a password protector at this logon" );
-        else if (!seal( &w, rec->id, secret, password, payload ))
+        else if (!make_kek( &w, password, &kek ))
         {
-            for (i = rec->count; i-- > 0;)
+            /* In place of an earlier password's, which the service would make the active one. This one goes when the file has its protector: until then
+             * the service can finish what a lost write or the deadline stopped */
+            if (ctx->domain)
             {
-                if (!is_password( &rec->protectors[i] )) continue;
-                /* (without a file protector they stay until the new one has opened, D3) */
-                if (from_keyring) rec->protectors[i].state = WEXPROT_PENDING;
-                else wexprot_remove_protector( rec, i );
+                ctx->keep_kek( ctx->arg, &kek );
+                kept = 1;
             }
-            if (!wexprot_add_protector( rec, WEXPROT_PASSWORD, WEXPROT_ACTIVE, payload, sizeof(payload) )) changed = 1;
-            /* one of an earlier password: the service would make that the active one */
-            if (ctx->domain) ctx->keep_kek( ctx->arg, NULL );
+            if (!seal_with( &w, rec->id, secret, &kek, payload ))
+            {
+                for (i = rec->count; i-- > 0;)
+                {
+                    if (!is_password( &rec->protectors[i] )) continue;
+                    /* (without a file protector they stay until the new one has opened, D3) */
+                    if (from_keyring) rec->protectors[i].state = WEXPROT_PENDING;
+                    else wexprot_remove_protector( rec, i );
+                }
+                limit_pending( rec );
+                if (!wexprot_add_protector( rec, WEXPROT_PASSWORD, WEXPROT_ACTIVE, payload, sizeof(payload) )) changed = 1;
+            }
+            sodium_memzero( &kek, sizeof(kek) );
         }
     }
     else if (ctx->domain && (skipped || has_backup( rec )))
@@ -963,9 +998,12 @@ static int logon_once( const struct protect *ctx, int dir_fd, const char *passwo
 
     /* without an open current record its password is tried on the older ones all the same, as Windows opens what it can */
     changed |= open_history( &w, password, new_password || !w.opened[0].yes, index >= 0, active );
-    if (changed) commit( &w );
+    /* before the write, which is what the deadline would stop */
+    if (kept) ctx->recover( ctx->arg, PROTECT_KEPT );
     if (ctx->domain && !w.opened[0].yes) ctx->recover( ctx->arg, PROTECT_CLOSED );
     else if (ctx->domain && !has_backup( &w.file.records[0] )) ctx->recover( ctx->arg, PROTECT_NO_BACKUP );
+    /* (KEPT and changed: the new protector is part of this write) */
+    if (changed && !commit( &w ) && kept && has_password_of( &w.file.records[0], payload )) ctx->keep_kek( ctx->arg, NULL );
 
 done:
     sodium_memzero( secret, sizeof(secret) );
@@ -977,7 +1015,8 @@ done:
 void protect_logon( const struct protect *ctx, int dir_fd, const char *password )
 {
     if (!password || !*password) return;  /* never a key from an empty string */
-    if (logon_once( ctx, dir_fd, password )) logon_once( ctx, dir_fd, password );
+    /* twice too slow: nothing is known about the file as it is now, so the service has a look */
+    if (logon_once( ctx, dir_fd, password ) && logon_once( ctx, dir_fd, password ) && ctx->domain) ctx->recover( ctx->arg, PROTECT_CLOSED );
 }
 
 void protect_change( const struct protect *ctx, int dir_fd, const char *old_password, const char *new_password )
@@ -1015,7 +1054,19 @@ void protect_change( const struct protect *ctx, int dir_fd, const char *old_pass
         }
         goto done;
     }
-    if (!blank && seal( &w, rec->id, secret, new_password, payload )) goto done;
+    if (!blank)
+    {
+        if (make_kek( &w, new_password, &kek )) goto done;
+        if (ctx->domain)
+        {
+            /* until the file has its protector, as at a logon */
+            ctx->keep_kek( ctx->arg, &kek );
+            ctx->recover( ctx->arg, PROTECT_KEPT );
+        }
+        i = seal_with( &w, rec->id, secret, &kek, payload );
+        sodium_memzero( &kek, sizeof(kek) );
+        if (i) goto done;
+    }
 
     /* the protector that opened stays, pending, until the new one has opened at a logon; other pending ones go */
     for (i = rec->count; i-- > 0;)
@@ -1028,6 +1079,7 @@ void protect_change( const struct protect *ctx, int dir_fd, const char *old_pass
             if ((int)i < index) index--;
         }
     }
+    limit_pending( rec );
     if (!blank) i = !wexprot_add_protector( rec, WEXPROT_PASSWORD, WEXPROT_ACTIVE, payload, sizeof(payload) );
     else if (open_from_file( rec, payload )) i = !wexprot_add_protector( rec, WEXPROT_FILE, WEXPROT_ACTIVE, secret, sizeof(secret) );
     else i = 1;  /* it has one */
@@ -1137,6 +1189,7 @@ int protect_use_kek( const struct protect *ctx, int dir_fd, const uint8_t id[WEX
         else if (!seal_with( &w, id, secret, kek, payload ))
         {
             for (i = 0; i < rec->count; i++) if (is_password( &rec->protectors[i] )) rec->protectors[i].state = WEXPROT_PENDING;
+            limit_pending( rec );
             if (!wexprot_add_protector( rec, WEXPROT_PASSWORD, WEXPROT_ACTIVE, payload, sizeof(payload) )) ret = commit( &w );
         }
         sodium_memzero( payload, sizeof(payload) );
@@ -1144,6 +1197,29 @@ int protect_use_kek( const struct protect *ctx, int dir_fd, const uint8_t id[WEX
         i = w.raced;
         finish( &w );
         if (!i) break;
+    }
+    return ret;
+}
+
+int protect_secret_back( const struct protect *ctx, int dir_fd, const uint8_t id[WEXPROT_ID_SIZE], const uint8_t secret[WEXPROT_SECRET_SIZE] )
+{
+    int ret = -1, tries, index, raced;
+    struct work w;
+
+    for (tries = 0; tries < 2 && ret; tries++)
+    {
+        if (start( &w, ctx, dir_fd )) return -1;
+        if ((index = find_record( &w, id, secret )) >= 0)
+        {
+            memcpy( w.opened[index].secret, secret, WEXPROT_SECRET_SIZE );
+            w.opened[index].yes = 1;
+            if (index) w.opened[0].yes = !open_from_keyring( &w, &w.file.records[0], w.opened[0].secret );
+            else ctx->add_key( ctx->arg, id, secret );
+            ret = open_history( &w, NULL, 0, 0, 0 ) ? commit( &w ) : 0;
+        }
+        raced = w.raced;
+        finish( &w );
+        if (!raced) break;
     }
     return ret;
 }

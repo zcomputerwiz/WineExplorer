@@ -1302,7 +1302,7 @@ static void test_domain(void)
     ok( !key_count && wanted == PROTECT_CLOSED, "a wrong secret from the keyring was taken" );
     memcpy( shared.secret, secret, 32 );
     logon( "gamma" );
-    ok( key_count == 1 && PASSWORDS( 0, WEXPROT_ACTIVE ) == 1 && PASSWORDS( 0, WEXPROT_PENDING ) == 1 && !wanted, "the secret of another session" );
+    ok( key_count == 1 && PASSWORDS( 0, WEXPROT_ACTIVE ) == 1 && PASSWORDS( 0, WEXPROT_PENDING ) == 1 && wanted == PROTECT_KEPT && !has_kek, "the secret of another session" );
     shared.yes = 0;
     logon( "gamma" );
     ok( key_count == 1 && !PASSWORDS( 0, WEXPROT_PENDING ), "its password at the next logon" );
@@ -1332,6 +1332,39 @@ static void test_domain(void)
     logon( "iota" );
     ok( key_count == 1 && !memcmp( keys[0].secret, secret, 32 ), "the kept key was not the new password's" );
 
+    /* a write that fails: the right key is kept, and the service finishes the work */
+    shared.yes = 1;
+    setenv( "WEX_TEST_NO_WRITE", "1", 1 );
+    logon( "kappa" );
+    unsetenv( "WEX_TEST_NO_WRITE" );
+    ok( key_count == 1 && has_kek && wanted == PROTECT_KEPT, "a logon whose write failed" );
+    ok( !protect_use_kek( &ctx, dir_fd, id, secret, &kept ), "use its key" );
+    setenv( "WEX_TEST_NO_WRITE", "1", 1 );
+    change( "kappa", "lambda" );
+    unsetenv( "WEX_TEST_NO_WRITE" );
+    ok( has_kek && wanted == PROTECT_KEPT, "a change whose write failed" );
+    shared.yes = 0;
+    logon( "kappa" );
+    ok( key_count == 1 && !has_kek, "the password before the change" );
+    logon( "lambda" );
+    ok( !key_count && has_kek && wanted == PROTECT_CLOSED && !protect_use_kek( &ctx, dir_fd, id, secret, &kept ), "the password of the change" );
+    logon( "lambda" );
+    ok( key_count == 1 && !memcmp( keys[0].secret, secret, 32 ), "it opens the record afterwards" );
+
+    /* changed elsewhere again and again */
+    shared.yes = 1;
+    for (i = 0; i < 6; i++)
+    {
+        char password[8] = "mu0";
+        password[2] += i;
+        logon( password );
+        ok( key_count == 1 && PASSWORDS( 0, WEXPROT_ACTIVE ) == 1 && PASSWORDS( 0, WEXPROT_PENDING ) <= 3, "change %d elsewhere", i );
+    }
+    ok( PASSWORDS( 0, WEXPROT_PENDING ) == 3, "the earlier passwords at the end" );
+    shared.yes = 0;
+    logon( "mu4" );
+    ok( key_count == 1, "the newest of the earlier passwords went, not the oldest" );
+
     /* no copy anywhere and no net: a new record at once, the old one stays for its password (C3) */
     domain_account( "alpha", 0, id, secret );
     for (i = file.records[0].count; i-- > 0;) if (file.records[0].protectors[i].type == WEXPROT_FILE) wexprot_remove_protector( &file.records[0], i );
@@ -1340,6 +1373,40 @@ static void test_domain(void)
     ok( file.count == 2 && key_count == 1 && NET( 0 ) == 1 && wanted == PROTECT_NO_BACKUP && !memcmp( file.records[1].id, id, 16 ), "nothing to wait for" );
     logon( "alpha" );
     ok( file.count == 2 && has_key( id ), "the old password opens the old record" );
+
+    /* an older record's secret comes back: from then on the current one opens it (its link), without the secret of the current one it is for now only */
+    domain_account( "alpha", 0, id, secret );
+    for (i = file.records[0].count; i-- > 0;) if (file.records[0].protectors[i].type == WEXPROT_FILE) wexprot_remove_protector( &file.records[0], i );
+    save();
+    logon( "beta" );
+    ok( file.count == 2 && key_count == 1 && !has_key( id ), "setup of an older record" );
+    shared.yes = 1; memcpy( shared.id, keys[0].id, 16 ); memcpy( shared.secret, keys[0].secret, 32 );
+    memset( wrong, 7, sizeof(wrong) );
+    key_count = 0;
+    ok( protect_secret_back( &ctx, dir_fd, id, wrong ) && !key_count, "a wrong secret came back" );
+    shared.yes = 0;
+    ok( !protect_secret_back( &ctx, dir_fd, id, secret ) && has_key( id ), "back without the current one" );
+    load();
+    ok( !count( 1, WEXPROT_LINK, WEXPROT_ACTIVE ), "a link to a closed record" );
+    shared.yes = 1; key_count = 0;
+    ok( !protect_secret_back( &ctx, dir_fd, id, secret ) && has_key( id ), "back with the current one" );
+    load();
+    ok( count( 1, WEXPROT_LINK, WEXPROT_ACTIVE ) == 1, "no link to the current record" );
+    shared.yes = 0;
+    logon( "beta" );
+    ok( key_count == 2 && has_key( id ), "the older record at the next logon" );
+    /* and the current one's: what is linked to it opens with it */
+    key_count = 0;
+    ok( !protect_secret_back( &ctx, dir_fd, shared.id, shared.secret ) && key_count == 2, "the current record's secret and its links" );
+
+    /* another writer is faster each time: the service is asked all the same */
+    domain_account( "alpha", 0, id, secret );
+    for (i = file.records[0].count; i-- > 0;) if (file.records[0].protectors[i].type == WEXPROT_FILE) wexprot_remove_protector( &file.records[0], i );
+    save();
+    setenv( "WEX_TEST_RACED", "1", 1 );
+    logon( "beta" );
+    unsetenv( "WEX_TEST_RACED" );
+    ok( file.count == 1 && !key_count && wanted == PROTECT_CLOSED, "a logon that lost twice" );
 
     /* a logon with too little time concludes nothing */
     domain_account( "alpha", 1, id, secret );

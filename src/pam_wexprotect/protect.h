@@ -52,7 +52,8 @@ struct protect_kek
 
 /* what a domain account's recovery service is wanted for */
 enum protect_recover { PROTECT_NO_BACKUP = 1,   /* the secret is open, but no controller could give it back yet */
-                       PROTECT_CLOSED };        /* the password was changed elsewhere: the secret has to come back */
+                       PROTECT_CLOSED,          /* the password was changed elsewhere: the secret has to come back */
+                       PROTECT_KEPT };          /* the secret is open and the key of this password kept, in case the file does not get its protector now */
 
 struct protect
 {
@@ -116,6 +117,11 @@ void protect_blank_logon( const struct protect *ctx, int dir_fd );
  * this one has opened at a logon */
 int protect_use_kek( const struct protect *ctx, int dir_fd, const uint8_t id[WEXPROT_ID_SIZE],
                      const uint8_t secret[WEXPROT_SECRET_SIZE], const struct protect_kek *kek );
+
+/* The secret of record ID is back: it and what its links open go into the keyring. An older record is linked to the current one, when that one's secret is
+ * in the keyring, so that later logons open it without a controller. After protect_use_kek, never before it: a logon with a still newer password
+ * would find the secret there and seal it, and the kept key's password would become the active one after it */
+int protect_secret_back( const struct protect *ctx, int dir_fd, const uint8_t id[WEXPROT_ID_SIZE], const uint8_t secret[WEXPROT_SECRET_SIZE] );
 
 /* A wrapped copy of the record's secret for the domain's controller (a Client-Side-Wrapped Secret of [MS-BKRP] 2.2.2, not looked into): pending, until
  * the controller has given back what it was made of */
