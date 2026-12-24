@@ -397,22 +397,37 @@ static void apply_registry_sections(const WCHAR *path)
 static void apply_dwm_settings(const WCHAR *path)
 {
     WCHAR value[64];
-    DWORD frame_style = 0;
+    DWORD frame_style = 3;
     HKEY key;
 
-    /* [WineExplorer] FrameStyle: "aero"/"1" = Vista/7 glass; "flat8"/"2" = opaque accent; else modern. */
+    /* [WineExplorer] FrameStyle: "aero"/"1" = Vista/7 glass; "flat8"/"2" = opaque accent; "modern"/"0" = Windows 10/11.
+     * A theme without one keeps the frames of its visual style, or Classic's, as XP's themes do. */
     GetPrivateProfileStringW(L"WineExplorer", L"FrameStyle", L"", value, sizeof(value)/sizeof(WCHAR), path);
     if (!wcsicmp(value, L"aero") || !wcscmp(value, L"1")) frame_style = 1;
     else if (!wcsicmp(value, L"flat8") || !wcscmp(value, L"2")) frame_style = 2;
+    else if (!wcsicmp(value, L"modern") || !wcscmp(value, L"0")) frame_style = 0;
     if (!RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\WineExplorer\\Shell", 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL))
     {
         RegSetValueExW(key, L"DwmFrameStyle", 0, REG_DWORD, (const BYTE *)&frame_style, sizeof(frame_style));
         RegCloseKey(key);
     }
 
-    /* [VisualStyles] ColorizationColor: hex like "0X6B74B8FC"; leave the registry alone if missing or unparsable */
+    /* [VisualStyles] ColorizationColor: hex like "0X6B74B8FC". A theme without one takes back what the theme before it
+     * set (visual audit, row 25), but not a colour the user or a program chose since. */
     GetPrivateProfileStringW(L"VisualStyles", L"ColorizationColor", L"", value, sizeof(value)/sizeof(WCHAR), path);
-    if (value[0])
+    if (!value[0])
+    {
+        DWORD color, set_by_theme, size = sizeof(DWORD);
+
+        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\WineExplorer\\Shell", L"ThemeColorizationColor", RRF_RT_REG_DWORD,
+                         NULL, &set_by_theme, &size))
+            set_by_theme = 0x6B74B8FC; /* AeroOpen's, applied before this value was kept */
+        size = sizeof(DWORD);
+        if (!RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", L"ColorizationColor", RRF_RT_REG_DWORD,
+                          NULL, &color, &size) && color == set_by_theme)
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", L"ColorizationColor");
+    }
+    else
     {
         const WCHAR *start = value;
         DWORD color;
@@ -425,6 +440,8 @@ static void apply_dwm_settings(const WCHAR *path)
         {
             RegSetValueExW(key, L"ColorizationColor", 0, REG_DWORD, (const BYTE *)&color, sizeof(color));
             RegCloseKey(key);
+            RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\WineExplorer\\Shell", L"ThemeColorizationColor", REG_DWORD,
+                            &color, sizeof(color));
         }
     }
 }

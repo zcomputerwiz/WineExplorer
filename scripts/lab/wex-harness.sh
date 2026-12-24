@@ -452,6 +452,9 @@ if want bint; then
     # a program that moves the mouse gets no earlier position back; games, and a native menu that moves it (B322)
     x11case echo x11-mouse-echo.sh "PASS x11 mouse-echo"
     x11case smoothing x11-font-smoothing.sh "PASS x11 font smoothing"
+    # the frames, borders and shadows of windows with the DWM settings on, for a 64-bit and a 32-bit program
+    x11case frame x11-dwm-frame.sh "PASS x11 dwm-frame"
+    x11case frame32 x11-dwm-frame.sh "PASS x11 dwm-frame" PROBE_CC=i686-w64-mingw32-gcc
     # a slow setup step's evidence is kept from a run that passed as well
     for f in "$H"/x11*/slow-*.txt; do
         [ -e "$f" ] && mkdir -p "$K" && cp "$f" "$K/$(basename "${f%/*}")-${f##*/}"
