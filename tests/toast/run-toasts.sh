@@ -66,9 +66,9 @@ done
 arch=x86_64
 convert -size 96x64 gradient:red-blue "$run/picture.png"
 t picture app $id "With a picture" "Its proportions are kept, and a long text is broken into lines that a balloon tip has room for." "Z:$run/picture.png" & sleep 4; shot 2-picture; wait $!
-# the user closes it: the button at the balloon's top right
-t closed app $id "Close me" "with the button" & sleep 4; shot 3-close
-[ -x "$run/../close-balloon" ] && "$run/../close-balloon"; wait $!
+# the user closes it by a click on it
+t closed app $id "Close me" "with a click" & sleep 4; shot 3-close; xdotool mousemove 1200 712 click 1; wait $!
+has closed 'Dismissed: UserCanceled' && pass "closed by a click" || fail "closed by a click"
 
 # a packaged application: the name of its manifest, whatever it says itself
 stage="$run/pkg"; mkdir "$stage"

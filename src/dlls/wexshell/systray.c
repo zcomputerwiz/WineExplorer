@@ -284,6 +284,30 @@ static void update_systray_balloon_position(void)
     SendMessageW( balloon_window, TTM_TRACKPOSITION, 0, MAKELONG( pos.x, pos.y ));
 }
 
+static BOOL notify_owner( struct icon *icon, UINT msg, LPARAM lparam );
+
+/* A click on a balloon closes it and tells the icon's program, as on XP. (comctl32's tooltips have no close button.) */
+static LRESULT CALLBACK balloon_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT_PTR id, DWORD_PTR data )
+{
+    struct icon *icon = balloon_icon;
+
+    switch (msg)
+    {
+    case WM_MOUSEACTIVATE:
+        return MA_NOACTIVATE;
+    case WM_LBUTTONUP:
+        if (hwnd != balloon_window || !icon) break;
+        icon->closed = TRUE;
+        SetTimer( icon->window, BALLOON_SHOW_TIMER, 0, NULL );
+        if (!icon->toast) notify_owner( icon, NIN_BALLOONUSERCLICK, 0 );    /* may delete the icon */
+        return 0;
+    case WM_NCDESTROY:
+        RemoveWindowSubclass( hwnd, balloon_proc, id );
+        break;
+    }
+    return DefSubclassProc( hwnd, msg, wparam, lparam );
+}
+
 static void balloon_create_timer( struct icon *icon )
 {
     TTTOOLINFOW ti;
@@ -293,6 +317,7 @@ static void balloon_create_timer( struct icon *icon )
                                       WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX | TTS_BALLOON | TTS_CLOSE,
                                       CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
                                       icon->window, NULL, NULL, NULL );
+    SetWindowSubclass( balloon_window, balloon_proc, 1, 0 );
 
     memset( &ti, 0, sizeof(ti) );
     ti.cbSize = sizeof(TTTOOLINFOW);
