@@ -3,10 +3,11 @@
 # Copyright 2026 WineExplorer contributors
 """Signed Debian package repository tool for WineExplorer.
 
-Uses direct index generation (Packages, Packages.xz, by-hash/SHA256, InRelease)
-and gpg instead of reprepro, because Debian trixie's reprepro 5.4.6 does not
-natively emit Acquire-By-Hash directories, always writes MD5Sum/SHA1 alongside
-SHA256, and has no built-in approval-checked resign for Phased-Update-Percentage.
+Writes the index itself (Packages, Packages.xz, by-hash/SHA256, InRelease) and signs it with gpg.
+
+Each source in a suite has an approval of its own: the hashes of its packages and entries, and the
+steps of its phasing. "resign" compares everything with the approvals and changes nothing but the
+percentages. Every command holds one lock, so that the timer's resign cannot undo a "stop".
 
 Signing runs gpg with --local-user and the caller's GNUPGHOME; this tool never
 generates, prompts for, or prints any key or passphrase.
@@ -15,8 +16,10 @@ generates, prompts for, or prints any key or passphrase.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import email.utils
+import functools
 import gzip
 import hashlib
 import io
@@ -31,6 +34,11 @@ import sys
 import tarfile
 import tempfile
 from typing import Callable
+
+try:
+    import fcntl
+except ImportError:  # the unit tests run on Windows, too; the release machine is Debian
+    fcntl = None
 
 
 ORIGIN = "WineExplorer"
@@ -94,6 +102,11 @@ STANZA_FIELD_ORDER = (
     "Phased-Update-Percentage",
     "Description",
 )
+
+
+# What a control file may hold. dpkg and APT ignore the case of field names, the checks here do not: so only these
+# spellings are taken. The fields of the index itself, and Essential and its like, are not among them.
+CONTROL_FIELDS = (frozenset(STANZA_FIELD_ORDER) | {"Homepage"}) - {"Filename", "Size", "SHA256", "Phased-Update-Percentage"}
 
 
 class RepoError(RuntimeError):
@@ -274,6 +287,8 @@ def parse_deb822_stanzas(text: str) -> list[dict[str, str]]:
         if ":" not in raw_line:
             raise RepoError(f"malformed deb822 line: {raw_line!r}")
         key, val = raw_line.split(":", 1)
+        if key.strip().lower() in (k.lower() for k in current):
+            raise RepoError(f"field appears twice: {key.strip()}")
         last_key = key.strip()
         current[last_key] = val.strip()
     if current:
@@ -380,6 +395,9 @@ def read_deb_metadata(deb_path: Path) -> tuple[dict[str, str], list[dict[str, st
     stanzas = parse_deb822_stanzas(control_text)
     if len(stanzas) != 1:
         raise RepoError(f"control file must have exactly one stanza: {deb_path}")
+    unknown = sorted(set(stanzas[0]) - CONTROL_FIELDS)
+    if unknown:
+        raise RepoError(f"unexpected or differently spelled control field in {deb_path}: {', '.join(unknown)}")
     scripts.sort(key=lambda s: s["name"])
     return stanzas[0], scripts
 
@@ -425,6 +443,25 @@ def repo_state_path(repo: Path) -> Path:
 def approval_path(repo: Path, suite: str, source: str, version: str) -> Path:
     safe_ver = version.replace(":", "_").replace("~", "_")
     return repo / "state" / "approvals" / f"{suite}__{source}__{safe_ver}.json"
+
+
+@contextlib.contextmanager
+def repo_lock(repo: Path):
+    """One command at a time, from reading the state to saving it. Waits for the other one."""
+    if not repo_state_path(repo).is_file():
+        raise RepoError(f"not an initialized WineExplorer repository: {repo}")
+    with (repo / "state" / "lock").open("a") as fh:
+        if fcntl is not None:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+        yield
+
+
+def locked(func):
+    @functools.wraps(func)
+    def wrapper(repo: Path, *args, **kwargs):
+        with repo_lock(repo):
+            return func(repo, *args, **kwargs)
+    return wrapper
 
 
 def load_state(repo: Path) -> dict:
@@ -479,6 +516,11 @@ def default_gpg_sign(release_bytes: bytes, signer_fpr: str, gnupghome: str | Non
 SignFunc = Callable[[bytes, str, str | None], bytes]
 
 
+def packages_index(pkgs: dict[str, dict[str, str]]) -> bytes:
+    # each stanza ends with a newline: this leaves the empty line between two
+    return "\n".join(render_stanza(pkgs[name]) for name in sorted(pkgs)).encode("utf-8")
+
+
 def write_suite_indices(
     repo: Path,
     state: dict,
@@ -496,8 +538,7 @@ def write_suite_indices(
     if norm_signer not in state["fingerprints"]:
         raise RepoError(f"signer fingerprint {norm_signer} is not in repository fingerprints")
     pkgs: dict[str, dict[str, str]] = state["suites"][suite]["packages"]
-    stanzas = [render_stanza(pkgs[name]) for name in sorted(pkgs)]
-    packages_bytes = "\n".join(stanzas).encode("utf-8")  # each ends with a newline: this leaves the empty line between two
+    packages_bytes = packages_index(pkgs)
     packages_xz_bytes = lzma.compress(packages_bytes, format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64)
 
     dist_dir = repo / "dists" / suite
@@ -592,7 +633,7 @@ def build_approval(state: dict, suite: str, source: str, version: str, steps: li
     if not matching:
         raise RepoError(f"no packages for source={source} version={version} in suite={suite}")
     entries = {}
-    for name in sorted(pkgs):
+    for name in sorted(matching):
         f = pkgs[name]
         entries[name] = {
             "package": f["Package"],
@@ -614,72 +655,55 @@ def build_approval(state: dict, suite: str, source: str, version: str, steps: li
     }
 
 
-def verify_suite_against_approval(repo: Path, state: dict, suite: str, approval: dict) -> None:
-    """Ensure on-disk Packages, state, and pool .debs match the approval exactly
-    except for Phased-Update-Percentage on the approved (source, version)."""
-    pkgs = state["suites"][suite]["packages"]
-    approved_pkgs: dict = approval["packages"]
-    if set(pkgs.keys()) != set(approved_pkgs.keys()):
-        raise RepoError("package set differs from approval")
+def source_of(fields: dict[str, str]) -> str:
+    return fields.get("Source", fields["Package"])
 
+
+def load_approvals(repo: Path, state: dict, suite: str) -> dict[str, dict]:
+    """Return {source: approval} for every source in the suite; each needs one of its present version."""
+    pkgs = state["suites"][suite]["packages"]
+    if not pkgs:
+        raise RepoError(f"suite {suite} is empty")
+    approvals: dict[str, dict] = {}
+    for source in sorted({source_of(f) for f in pkgs.values()}):
+        rel = state["suites"][suite]["approvals"].get(source)
+        if not rel or not (repo / rel).is_file():
+            raise RepoError(f"no approval for source {source} in {suite}: run schedule")
+        approvals[source] = read_json(repo / rel)
+    return approvals
+
+
+def verify_packages_against_approvals(repo: Path, state: dict, suite: str, approvals: dict[str, dict]) -> None:
+    """State and pool are exactly what was approved, but for Phased-Update-Percentage."""
+    pkgs = state["suites"][suite]["packages"]
+    approved = {name: ap for a in approvals.values() for name, ap in a["packages"].items()}
+    if set(pkgs) != set(approved):
+        raise RepoError("package set differs from approval")
     for name in sorted(pkgs):
         f = pkgs[name]
-        ap = approved_pkgs[name]
+        ap = approved[name]
         if f["Filename"] != ap["filename"] or int(f["Size"]) != ap["size"] or f["SHA256"] != ap["sha256"]:
             raise RepoError(f"package metadata differs from approval for {name}")
-        if canonical_stanza_digest(f) != ap["canonical_stanza_sha256"]:
+        if source_of(f) != ap["source"] or canonical_stanza_digest(f) != ap["canonical_stanza_sha256"]:
             raise RepoError(f"package stanza differs from approval for {name}")
         deb_file = repo / f["Filename"]
         if not deb_file.is_file():
             raise RepoError(f"pool file missing for {name}: {deb_file}")
-        actual_size, actual_sha = sha256_file(deb_file)
-        if actual_size != ap["size"] or actual_sha != ap["sha256"]:
+        if sha256_file(deb_file) != (ap["size"], ap["sha256"]):
             raise RepoError(f"pool file hash mismatch for {name}: {deb_file}")
 
-    # Also verify the live Packages index file on disk hasn't been tampered with
-    # beyond Phased-Update-Percentage on the approved source/version.
+
+def verify_index_on_disk(repo: Path, state: dict, suite: str) -> None:
+    """The published index is the one this tool wrote last, percentages included."""
     bin_dir = repo / "dists" / suite / COMPONENT / f"binary-{ARCH}"
-    packages_path = bin_dir / "Packages"
-    packages_xz_path = bin_dir / "Packages.xz"
-    if not packages_path.is_file():
-        raise RepoError(f"missing Packages file: {packages_path}")
-    packages_raw = packages_path.read_bytes()
-    if packages_xz_path.is_file():
-        try:
-            xz_raw = lzma.decompress(packages_xz_path.read_bytes())
-        except lzma.LZMAError as exc:
-            raise RepoError(f"corrupt Packages.xz file: {packages_xz_path}") from exc
-        if xz_raw != packages_raw:
+    try:
+        packages_raw = (bin_dir / "Packages").read_bytes()
+        if lzma.decompress((bin_dir / "Packages.xz").read_bytes()) != packages_raw:
             raise RepoError("on-disk Packages.xz differs from Packages")
-    live_stanzas = parse_deb822_stanzas(packages_raw.decode("utf-8"))
-    live_by_pkg = {s["Package"]: s for s in live_stanzas if "Package" in s}
-    if set(live_by_pkg.keys()) != set(approved_pkgs.keys()):
-        raise RepoError("on-disk Packages set differs from approval")
-    for name, live in live_by_pkg.items():
-        ap = approved_pkgs[name]
-        if canonical_stanza_digest(live) != ap["canonical_stanza_sha256"]:
-            raise RepoError(f"on-disk Packages entry differs from approval for {name}")
-        # For non-target packages, even Phased-Update-Percentage must not change.
-        if not (ap["source"] == approval["source"] and ap["version"] == approval["version"]):
-            expected_pct = pkgs[name].get("Phased-Update-Percentage")
-            if live.get("Phased-Update-Percentage") != expected_pct:
-                raise RepoError(f"unexpected Phased-Update-Percentage change on {name}")
-        else:
-            # If someone altered the percentage on disk away from recorded state, refuse.
-            expected_pct = pkgs[name].get("Phased-Update-Percentage")
-            if live.get("Phased-Update-Percentage") != expected_pct:
-                raise RepoError(f"on-disk Phased-Update-Percentage for {name} differs from recorded state")
-
-
-def load_active_approval(repo: Path, suite: str) -> tuple[Path, dict]:
-    state = load_state(repo)
-    rel = state["suites"][suite].get("active_approval")
-    if not rel:
-        raise RepoError(f"no active approval scheduled for suite={suite}")
-    path = repo / rel
-    if not path.is_file():
-        raise RepoError(f"active approval file missing: {path}")
-    return path, read_json(path)
+    except (OSError, lzma.LZMAError) as exc:
+        raise RepoError(f"on-disk index of {suite} cannot be read: {exc}") from exc
+    if packages_raw != packages_index(state["suites"][suite]["packages"]):
+        raise RepoError("on-disk Packages differs from the recorded state")
 
 
 # --- Commands ---
@@ -697,7 +721,7 @@ def cmd_init(repo: Path, fingerprints_raw: str) -> dict:
         "origin": ORIGIN,
         "fingerprints": fprs,
         "suites": {
-            suite: {"packages": {}, "active_approval": None, "last_release": None}
+            suite: {"packages": {}, "approvals": {}, "last_release": None}
             for suite in SUITES
         },
     }
@@ -705,6 +729,7 @@ def cmd_init(repo: Path, fingerprints_raw: str) -> dict:
     return state
 
 
+@locked
 def cmd_add(
     repo: Path,
     deb_paths: list[Path],
@@ -817,6 +842,7 @@ def cmd_add(
     return {"suite": suite, "added": sorted(seen_pkgs), "maintainer_scripts": script_report, "release": meta}
 
 
+@locked
 def cmd_promote(
     repo: Path,
     source: str,
@@ -876,6 +902,7 @@ def cmd_promote(
 
     for name, f in to_promote.items():
         stable_pkgs[name] = f
+    state["suites"]["stable"]["approvals"].pop(source, None)  # it was for the version before
 
     meta = write_suite_indices(
         repo, state, "stable", signer_fpr=signer_fpr, gnupghome=gnupghome, now=now, sign_func=sign_func
@@ -884,6 +911,7 @@ def cmd_promote(
     return {"promoted": sorted(to_promote), "source": source, "version": version, "release": meta}
 
 
+@locked
 def cmd_schedule(
     repo: Path,
     suite: str,
@@ -892,6 +920,7 @@ def cmd_schedule(
     *,
     steps: list[dict[str, int]] | None = None,
     start: dt.datetime | None = None,
+    after_stop: bool = False,
 ) -> dict:
     if suite not in SUITES:
         raise RepoError(f"invalid suite: {suite}")
@@ -902,12 +931,20 @@ def cmd_schedule(
     state = load_state(repo)
     approval = build_approval(state, suite, source, version, steps, start)
     path = approval_path(repo, suite, source, version)
-    atomic_write_json(path, approval)
-    state["suites"][suite]["active_approval"] = str(path.relative_to(repo)).replace("\\", "/")
+    if path.is_file() and read_json(path).get("stopped") and not after_stop:
+        raise RepoError(f"{source} {version} was stopped; --after-stop lets it go out again")
+    record_approval(repo, state, suite, source, version, approval)
     save_state(repo, state)
     return approval
 
 
+def record_approval(repo: Path, state: dict, suite: str, source: str, version: str, approval: dict) -> None:
+    path = approval_path(repo, suite, source, version)
+    atomic_write_json(path, approval)
+    state["suites"][suite]["approvals"][source] = path.relative_to(repo).as_posix()
+
+
+@locked
 def cmd_resign(
     repo: Path,
     suite: str,
@@ -915,34 +952,41 @@ def cmd_resign(
     signer_fpr: str,
     gnupghome: str | None = None,
     now: dt.datetime | None = None,
+    rebuild: bool = False,
     sign_func: SignFunc = default_gpg_sign,
 ) -> dict:
+    """Move every source along its schedule and sign again.
+
+    rebuild is the way back when a run ended between writing the index and saving the state: the index on disk is
+    then not compared but written anew, from entries and packages that still have to match the approvals.
+    """
     if suite not in SUITES:
         raise RepoError(f"invalid suite: {suite}")
     if now is None:
         now = parse_iso_utc(None)
     state = load_state(repo)
-    ap_path, approval = load_active_approval(repo, suite)
     last_rel = state["suites"][suite].get("last_release")
     if last_rel and now < parse_iso_utc(last_rel["date"]):
         raise RepoError(
             f"refusing resign with older Date ({now.isoformat()} < {last_rel['date']})"
         )
-    verify_suite_against_approval(repo, state, suite, approval)
+    approvals = load_approvals(repo, state, suite)
+    verify_packages_against_approvals(repo, state, suite, approvals)
+    if not rebuild:
+        verify_index_on_disk(repo, state, suite)
 
-    pct = due_percentage(approval, now)
-    pkgs = state["suites"][suite]["packages"]
-    for f in pkgs.values():
-        if f.get("Source", f["Package"]) == approval["source"] and f["Version"] == approval["version"]:
-            f["Phased-Update-Percentage"] = str(pct)
+    percentages = {source: due_percentage(approval, now) for source, approval in approvals.items()}
+    for f in state["suites"][suite]["packages"].values():
+        f["Phased-Update-Percentage"] = str(percentages[source_of(f)])
 
     meta = write_suite_indices(
         repo, state, suite, signer_fpr=signer_fpr, gnupghome=gnupghome, now=now, sign_func=sign_func
     )
     save_state(repo, state)
-    return {"suite": suite, "source": approval["source"], "version": approval["version"], "percentage": pct, "stopped": bool(approval.get("stopped")), "release": meta, "approval": str(ap_path)}
+    return {"suite": suite, "percentages": percentages, "stopped": sorted(s for s, a in approvals.items() if a.get("stopped")), "release": meta}
 
 
+@locked
 def cmd_stop(
     repo: Path,
     suite: str,
@@ -964,12 +1008,13 @@ def cmd_stop(
     if not matching:
         raise RepoError(f"no packages for source={source} version={version} in suite={suite}")
 
-    ap_path = approval_path(repo, suite, source, version)
-    if ap_path.is_file():
-        approval = read_json(ap_path)
-        approval["stopped"] = True
-        atomic_write_json(ap_path, approval)
-        state["suites"][suite]["active_approval"] = str(ap_path.relative_to(repo)).replace("\\", "/")
+    # The approval is written first: whatever happens to the rest, no later resign gives it to anybody.
+    rel = state["suites"][suite]["approvals"].get(source)
+    approval = read_json(repo / rel) if rel and (repo / rel).is_file() else None
+    if approval is None or approval["version"] != version:
+        approval = build_approval(state, suite, source, version, [{"day": 0, "percentage": 0}], now)
+    approval["stopped"] = True
+    record_approval(repo, state, suite, source, version, approval)
 
     for name in matching:
         pkgs[name]["Phased-Update-Percentage"] = "0"
@@ -981,32 +1026,20 @@ def cmd_stop(
     return {"suite": suite, "source": source, "version": version, "percentage": 0, "stopped": True, "release": meta}
 
 
+@locked
 def cmd_status(repo: Path) -> dict:
     state = load_state(repo)
     out: dict = {"origin": state["origin"], "fingerprints": state["fingerprints"], "suites": {}}
     for suite in SUITES:
         sdata = state["suites"][suite]
-        approval_info = None
-        if sdata.get("active_approval"):
-            ap_file = repo / sdata["active_approval"]
-            if ap_file.is_file():
-                ap = read_json(ap_file)
-                try:
-                    verify_suite_against_approval(repo, state, suite, ap)
-                    ok = True
-                    err = None
-                except RepoError as exc:
-                    ok = False
-                    err = str(exc)
-                approval_info = {
-                    "source": ap["source"],
-                    "version": ap["version"],
-                    "stopped": bool(ap.get("stopped")),
-                    "steps": ap["steps"],
-                    "start_utc": ap["start_utc"],
-                    "matches": ok,
-                    "error": err,
-                }
+        try:
+            approvals = load_approvals(repo, state, suite)
+            verify_packages_against_approvals(repo, state, suite, approvals)
+            verify_index_on_disk(repo, state, suite)
+            error = None
+        except RepoError as exc:
+            approvals = {}
+            error = str(exc)
         out["suites"][suite] = {
             "packages": [
                 {
@@ -1019,7 +1052,10 @@ def cmd_status(repo: Path) -> dict:
                 for name, f in sorted(sdata["packages"].items())
             ],
             "last_release": sdata.get("last_release"),
-            "active_approval": approval_info,
+            "approvals": {
+                source: {k: a.get(k) for k in ("version", "stopped", "steps", "start_utc")} for source, a in approvals.items()
+            },
+            "error": error,
         }
     return out
 
@@ -1057,6 +1093,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sched.add_argument("--version", required=True)
     p_sched.add_argument("--steps", default="0:5,1:25,3:100")
     p_sched.add_argument("--start")
+    p_sched.add_argument("--after-stop", action="store_true", help="Let a stopped version go out again.")
 
     p_resign = sub.add_parser("resign", help="Verify approval, apply due phasing step, and resign InRelease.")
     p_resign.add_argument("--repo", type=Path, required=True)
@@ -1064,6 +1101,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_resign.add_argument("--signer", required=True)
     p_resign.add_argument("--gnupghome")
     p_resign.add_argument("--now")
+    p_resign.add_argument("--rebuild", action="store_true", help="Write the index anew after an interrupted run.")
 
     p_stop = sub.add_parser("stop", help="Stop rollout by setting Phased-Update-Percentage to 0.")
     p_stop.add_argument("--repo", type=Path, required=True)
@@ -1116,6 +1154,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.version,
                 steps=parse_steps(args.steps),
                 start=parse_iso_utc(args.start),
+                after_stop=args.after_stop,
             )
             print(json.dumps(res, indent=2))
         elif args.cmd == "resign":
@@ -1125,6 +1164,7 @@ def main(argv: list[str] | None = None) -> int:
                 signer_fpr=args.signer,
                 gnupghome=args.gnupghome,
                 now=parse_iso_utc(args.now),
+                rebuild=args.rebuild,
             )
             print(json.dumps(res, indent=2))
         elif args.cmd == "stop":
@@ -1150,10 +1190,10 @@ def main(argv: list[str] | None = None) -> int:
                     for p in sdata["packages"]:
                         ph = f" (phased {p['phasing']}%)" if p["phasing"] is not None else ""
                         print(f"  {p['package']} {p['version']} [{p['source']}]{ph}")
-                    if sdata["active_approval"]:
-                        ap = sdata["active_approval"]
-                        st = "OK" if ap["matches"] else f"MISMATCH: {ap['error']}"
-                        print(f"  approval: {ap['source']} {ap['version']} stopped={ap['stopped']} {st}")
+                    for source, ap in sdata["approvals"].items():
+                        print(f"  approval: {source} {ap['version']} stopped={bool(ap['stopped'])}")
+                    if sdata["packages"] and sdata["error"]:
+                        print(f"  PROBLEM: {sdata['error']}")
         return 0
     except RepoError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

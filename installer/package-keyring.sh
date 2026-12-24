@@ -51,6 +51,9 @@ find_key()
     printf '%s\n' "$found"
 }
 
+# Without gpg nobody could tell a secret key from a public one here.
+command -v gpg >/dev/null 2>&1 || { echo "ERROR: gpg is required" >&2; exit 1; }
+
 KEY_MAIN=$(find_key main)
 KEY_SIGNING=$(find_key signing)
 KEY_RESERVE=$(find_key reserve)
@@ -69,49 +72,33 @@ for k in "$KEY_MAIN" "$KEY_SIGNING" "$KEY_RESERVE"; do
     fi
 done
 
-dearmor_into()
-{
-    local src=$1 dst=$2
-    if grep -a -q "BEGIN PGP PUBLIC KEY BLOCK" "$src"; then
-        if command -v gpg >/dev/null 2>&1; then
-            gpg --dearmor --output "$dst" "$src"
-        else
-            echo "ERROR: gpg is required to dearmor $src" >&2
-            exit 1
-        fi
-    else
-        cp -f "$src" "$dst"
-    fi
-}
-
 BIN_KEYS=()
 for role in main signing reserve; do
     src_var="KEY_${role^^}"
     dst="$STAGE/$role.pgp"
-    dearmor_into "${!src_var}" "$dst"
+    if grep -a -q "BEGIN PGP PUBLIC KEY BLOCK" "${!src_var}"; then
+        gpg --batch --dearmor --output "$dst" "${!src_var}"
+    else
+        cp -f "${!src_var}" "$dst"
+    fi
+    listing=$(gpg --batch --show-keys --with-colons "$dst")
+    if grep -qE '^(sec|ssb):' <<< "$listing"; then
+        echo "ERROR: refusing the secret key given as $role" >&2
+        exit 1
+    fi
+    if [ "$(grep -c '^pub:' <<< "$listing")" -ne 1 ]; then
+        echo "ERROR: expected exactly one public key as $role" >&2
+        exit 1
+    fi
     BIN_KEYS+=("$dst")
 done
+cat "${BIN_KEYS[@]}" > "$KEYRING"
 
-if command -v gpg >/dev/null 2>&1; then
-    for dst in "${BIN_KEYS[@]}"; do
-        if gpg --show-keys --with-colons "$dst" 2>/dev/null | grep -q '^sec:'; then
-            echo "ERROR: refusing secret key packet in $dst" >&2
-            exit 1
-        fi
-    done
-    cat "${BIN_KEYS[@]}" > "$KEYRING"
-    fpr_count=$(gpg --show-keys --with-colons "$KEYRING" 2>/dev/null | awk -F: '$1 == "pub" { c++ } END { print c+0 }')
-    if [ "$fpr_count" -ne 3 ]; then
-        echo "ERROR: expected exactly 3 public keys in keyring, found $fpr_count" >&2
-        exit 1
-    fi
-    unique_count=$(gpg --show-keys --with-colons "$KEYRING" 2>/dev/null | awk -F: '$1 == "fpr" { print $10 }' | sort -u | wc -l)
-    if [ "$unique_count" -lt 3 ]; then
-        echo "ERROR: expected 3 distinct key fingerprints, found $unique_count" >&2
-        exit 1
-    fi
-else
-    cat "${BIN_KEYS[@]}" > "$KEYRING"
+# The fingerprints of the primary keys only: a subkey has an fpr line, too.
+distinct=$(gpg --batch --show-keys --with-colons "$KEYRING" | awk -F: '$1 == "pub" { want = 1 } $1 == "fpr" && want { print $10; want = 0 }' | sort -u | wc -l)
+if [ "$distinct" -ne 3 ]; then
+    echo "ERROR: expected 3 different keys, found $distinct" >&2
+    exit 1
 fi
 
 chmod 644 "$KEYRING"

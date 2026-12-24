@@ -355,10 +355,10 @@ class TestWexRepo(unittest.TestCase):
         wex_repo.cmd_schedule(self.repo, "stable", "wineexplorer", v1, start=self.t0)
 
         r0 = wex_repo.cmd_resign(self.repo, "stable", signer_fpr=FPR_SIGN, now=self.t0, sign_func=fake_sign)
-        self.assertEqual(r0["percentage"], 5)
+        self.assertEqual(r0["percentages"]["wineexplorer"], 5)
 
         r1 = wex_repo.cmd_resign(self.repo, "stable", signer_fpr=FPR_SIGN, now=self.t0 + dt.timedelta(days=1), sign_func=fake_sign)
-        self.assertEqual(r1["percentage"], 25)
+        self.assertEqual(r1["percentages"]["wineexplorer"], 25)
 
         # Older resign Date refused.
         with self.assertRaises(wex_repo.RepoError):
@@ -381,7 +381,7 @@ class TestWexRepo(unittest.TestCase):
         xz_index.write_bytes(orig_xz)
 
         r3 = wex_repo.cmd_resign(self.repo, "stable", signer_fpr=FPR_SIGN, now=self.t0 + dt.timedelta(days=3), sign_func=fake_sign)
-        self.assertEqual(r3["percentage"], 100)
+        self.assertEqual(r3["percentages"]["wineexplorer"], 100)
 
         # Stop forces 0 even after reaching 100.
         stopped = wex_repo.cmd_stop(
@@ -390,11 +390,97 @@ class TestWexRepo(unittest.TestCase):
         self.assertEqual(stopped["percentage"], 0)
         self.assertTrue(stopped["stopped"])
         r_after = wex_repo.cmd_resign(self.repo, "stable", signer_fpr=FPR_MAIN, now=self.t0 + dt.timedelta(days=5), sign_func=fake_sign)
-        self.assertEqual(r_after["percentage"], 0)
+        self.assertEqual(r_after["percentages"]["wineexplorer"], 0)
 
         status = wex_repo.cmd_status(self.repo)
-        self.assertTrue(status["suites"]["stable"]["active_approval"]["matches"])
-        self.assertTrue(status["suites"]["stable"]["active_approval"]["stopped"])
+        self.assertIsNone(status["suites"]["stable"]["error"])
+        self.assertTrue(status["suites"]["stable"]["approvals"]["wineexplorer"]["stopped"])
+        # a stopped version goes out again only when that is said
+        with self.assertRaises(wex_repo.RepoError):
+            wex_repo.cmd_schedule(self.repo, "stable", "wineexplorer", v1, start=self.t0)
+        wex_repo.cmd_schedule(self.repo, "stable", "wineexplorer", v1, start=self.t0, after_stop=True)
+
+    def make_vintner(self, version: str) -> list[Path]:
+        return [
+            make_deb(self.debs / f"{name}_{version}_amd64.deb",
+                     {"Package": name, "Source": "vintner", "Version": version, "Architecture": "amd64", "Maintainer": "Test <test@example.invalid>", "Description": name})
+            for name in ("vintner-core", "vintner-platform")
+        ]
+
+    def two_sources(self) -> str:
+        """wineexplorer in stable since t0, vintner since a day later, both with the usual steps."""
+        v1 = "11.19+wex20261223000001.111111111111-1"
+        day = dt.timedelta(days=1)
+        common = {"signer_fpr": FPR_SIGN, "sign_func": fake_sign}
+        wex_repo.cmd_add(self.repo, make_release_debs(self.debs, v1), now=self.t0, **common)
+        wex_repo.cmd_promote(self.repo, "wineexplorer", v1, now=self.t0, **common)
+        wex_repo.cmd_schedule(self.repo, "stable", "wineexplorer", v1, start=self.t0)
+        wex_repo.cmd_add(self.repo, self.make_vintner("2.0-1"), now=self.t0 + day, **common)
+        wex_repo.cmd_promote(self.repo, "vintner", "2.0-1", now=self.t0 + day, **common)
+        with self.assertRaises(wex_repo.RepoError):  # not approved yet: nothing is signed
+            wex_repo.cmd_resign(self.repo, "stable", now=self.t0 + day, **common)
+        wex_repo.cmd_schedule(self.repo, "stable", "vintner", "2.0-1", start=self.t0 + day)
+        return v1
+
+    def test_each_source_has_its_own_schedule_and_stop(self):
+        v1 = self.two_sources()
+        common = {"signer_fpr": FPR_SIGN, "sign_func": fake_sign}
+        at = lambda days: self.t0 + dt.timedelta(days=days)
+        self.assertEqual(wex_repo.cmd_resign(self.repo, "stable", now=at(1), **common)["percentages"], {"wineexplorer": 25, "vintner": 5})
+        self.assertEqual(wex_repo.cmd_resign(self.repo, "stable", now=at(3), **common)["percentages"], {"wineexplorer": 100, "vintner": 25})
+        wex_repo.cmd_stop(self.repo, "stable", "vintner", "2.0-1", now=at(3), **common)
+        text = (self.repo / "dists" / "stable" / "main" / "binary-amd64" / "Packages").read_text(encoding="utf-8")
+        self.assertEqual((text.count("Percentage: 0" + chr(10)), text.count("Percentage: 100" + chr(10))), (2, 3))
+        self.assertEqual(wex_repo.cmd_resign(self.repo, "stable", now=at(9), **common)["percentages"], {"wineexplorer": 100, "vintner": 0})
+        with self.assertRaises(wex_repo.RepoError):
+            wex_repo.cmd_stop(self.repo, "stable", "wineexplorer", v1 + "x", now=at(9), **common)
+
+    def test_stop_without_an_approval_can_be_signed_again(self):
+        v1 = "11.19+wex20261223000001.111111111111-1"
+        common = {"signer_fpr": FPR_SIGN, "sign_func": fake_sign}
+        wex_repo.cmd_add(self.repo, make_release_debs(self.debs, v1), now=self.t0, **common)
+        wex_repo.cmd_stop(self.repo, "testing", "wineexplorer", v1, now=self.t0, **common)
+        later = self.t0 + dt.timedelta(days=30)
+        self.assertEqual(wex_repo.cmd_resign(self.repo, "testing", now=later, **common)["percentages"], {"wineexplorer": 0})
+
+    def test_rebuild_after_an_interrupted_run(self):
+        self.two_sources()
+        common = {"signer_fpr": FPR_SIGN, "sign_func": fake_sign}
+        at = lambda days: self.t0 + dt.timedelta(days=days)
+        wex_repo.cmd_resign(self.repo, "stable", now=at(1), **common)
+        state = wex_repo.repo_state_path(self.repo)
+        before = state.read_bytes()
+        wex_repo.cmd_resign(self.repo, "stable", now=at(3), **common)
+        state.write_bytes(before)  # as if the run had ended before saving
+        with self.assertRaises(wex_repo.RepoError):
+            wex_repo.cmd_resign(self.repo, "stable", now=at(4), **common)
+        self.assertEqual(wex_repo.cmd_resign(self.repo, "stable", now=at(4), rebuild=True, **common)["percentages"], {"wineexplorer": 100, "vintner": 100})
+        self.assertEqual(wex_repo.cmd_resign(self.repo, "stable", now=at(5), **common)["percentages"], {"wineexplorer": 100, "vintner": 100})
+        # but never with a package that is not the approved one
+        deb = next((self.repo / "pool").rglob("wexcomp_*.deb"))
+        deb.write_bytes(deb.read_bytes() + b"x")
+        with self.assertRaises(wex_repo.RepoError):
+            wex_repo.cmd_resign(self.repo, "stable", now=at(6), rebuild=True, **common)
+
+    @unittest.skipIf(wex_repo.fcntl is None, "no fcntl on this system")
+    def test_commands_wait_for_each_other(self):
+        import threading
+        done = []
+        with wex_repo.repo_lock(self.repo):
+            t = threading.Thread(target=lambda: done.append(wex_repo.cmd_status(self.repo)))
+            t.start()
+            t.join(0.5)
+            self.assertEqual(done, [])
+        t.join(10)
+        self.assertEqual(len(done), 1)
+
+    def test_control_fields_are_taken_only_as_we_spell_them(self):
+        good = {"Package": "wineexplorer", "Source": "wineexplorer", "Version": "11.19+wex1-1", "Architecture": "amd64", "Description": "x"}
+        for n, extra in enumerate(({"provides": "libc6"}, {"PROVIDES": "libc6"}, {"Essential": "yes"}, {"Filename": "pool/x"}, {"X-Other": "1"}, {"package": "libc6"})):
+            with self.subTest(extra=extra):
+                deb = make_deb(self.debs / f"f{n}.deb", {**good, **extra})
+                with self.assertRaises(wex_repo.RepoError):
+                    wex_repo.cmd_add(self.repo, [deb], signer_fpr=FPR_SIGN, now=self.t0, sign_func=fake_sign)
 
 
 class TestUpdateAptHelpers(unittest.TestCase):
@@ -414,25 +500,29 @@ class TestUpdateAptHelpers(unittest.TestCase):
                     wex_update.validate_repo_url(bad)
 
     def test_is_valid_debian_uri(self):
-        self.assertTrue(wex_update.is_valid_debian_uri("http://deb.debian.org/debian"))
-        self.assertTrue(wex_update.is_valid_debian_uri("https://deb.debian.org/debian/"))
-        self.assertTrue(wex_update.is_valid_debian_uri("https://security.debian.org/debian-security"))
-        self.assertTrue(wex_update.is_valid_debian_uri("http://ftp.de.debian.org/debian"))
+        for good in (
+            "http://deb.debian.org/debian",
+            "https://deb.debian.org/debian/",
+            "https://security.debian.org/debian-security",
+            "http://security.debian.org/",
+            "http://mirror.example:8080/pub/linux/debian/",
+        ):
+            with self.subTest(good=good):
+                self.assertTrue(wex_update.is_valid_debian_uri(good))
         for bad in (
-            "http://evil.example/debian",
-            "http://deb.debian.org:8080/debian",
-            "http://deb.debian.org/notdebian",
-            "http://deb.debian.org/debian/../evil",
+            "http://other.example/ubuntu",
+            "http://mirror.example/debian/../other",
+            "http://user:word@mirror.example/debian",
             "file:///debian",
-            "https://deb.debian.org/debian?x=1",
+            "https://mirror.example/debian?x=1",
         ):
             with self.subTest(bad=bad):
                 self.assertFalse(wex_update.is_valid_debian_uri(bad))
-        # an entry that names Debian's keyring may use any mirror, but no other scheme and no password
-        self.assertTrue(wex_update.is_valid_debian_uri("http://mirror.example:8080/pub/debian", any_host=True))
-        for bad in ("file:///debian", "http://u:p@mirror.example/debian", "http://mirror.example/debian/../evil"):
+        # an entry that names Debian's keyring may have any path, but no other scheme and no password
+        self.assertTrue(wex_update.is_valid_debian_uri("http://mirror.example/trixie", names_keyring=True))
+        for bad in ("file:///debian", "http://user:word@mirror.example/debian"):
             with self.subTest(bad=bad):
-                self.assertFalse(wex_update.is_valid_debian_uri(bad, any_host=True))
+                self.assertFalse(wex_update.is_valid_debian_uri(bad, names_keyring=True))
 
     def test_only_ours_are_updated(self):
         out = "\n".join([
@@ -443,14 +533,41 @@ class TestUpdateAptHelpers(unittest.TestCase):
         ])
         self.assertEqual(wex_update.parse_simulation(out)[0], ("libc6", "2.41-1", "2.41-2"))
         saved = wex_update.installed_version, wex_update.simulate
+
+        def plan(upgrade, install):
+            def simulate(args):
+                res = upgrade if args[0] == "upgrade" else install
+                if isinstance(res, Exception):
+                    raise res
+                return res
+            wex_update.simulate = simulate
+            return wex_update.make_plan({})
+
+        libc = [("libc6", "2.41-1", "2.41-2")]
+        newer = [("wineexplorer-session", "11.19+a-1", "11.19+b-1")]
         try:
             wex_update.installed_version = lambda pkg: "11.19+a-1"
-            wex_update.simulate = lambda args: wex_update.parse_simulation(out)
-            self.assertEqual(wex_update.apt_action_args({}), ["install", "--no-remove", "wineexplorer-session"])
-            wex_update.simulate = lambda args: [("libc6", "2.41-1", "2.41-2")]
-            self.assertEqual(wex_update.apt_action_args({}), [])
+            due = plan(wex_update.parse_simulation(out), newer)
+            self.assertEqual((due.state, due.action), ("due", ("install", "--no-remove", "wineexplorer-session")))
+            self.assertEqual(plan(libc, []), wex_update.Plan("none"))
+            self.assertEqual(plan(libc, newer), wex_update.Plan("later"))
+            held = plan(libc, wex_update.UpdateError("unmet dependencies"))
+            self.assertEqual((held.state, held.action, held.reason), ("held-back", (), "unmet dependencies"))
         finally:
             wex_update.installed_version, wex_update.simulate = saved
+
+    def test_iter_packages(self):
+        h = "b" * 64
+        text = (f"Package: a\nVersion: 1:2-3\nArchitecture: amd64\nDescription: x\n Package: not a field\nSize: 5\nSHA256: {h}\n\n"
+                f"Package: broken\nVersion: 1\n\nPackage: b\nVersion: 2\nArchitecture: all\nSize: 6\nSHA256: {h}\n").encode()
+        want = {"a_1%3a2-3_amd64.deb": (5, h, "a", "1:2-3"), "b_2_all.deb": (6, h, "b", "2")}
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, data in (("Packages", text), ("Packages.xz", lzma.compress(text)), ("Packages.gz", gzip.compress(text))):
+                path = Path(tmp) / name
+                path.write_bytes(data)
+                out = {}
+                wex_update.collect_packages(wex_update.iter_packages(path), out)
+                self.assertEqual(out, want, name)
 
     def test_parse_proxy_dump_filters_strictly(self):
         dump = "\n".join([

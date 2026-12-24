@@ -19,6 +19,7 @@ import email.utils
 import errno
 import gzip
 import hashlib
+import io
 import json
 import lzma
 import os
@@ -57,6 +58,7 @@ STATE_DIR = Path("/var/lib/wineexplorer/update")
 APT_STATE_DIR = STATE_DIR / "apt"
 LISTS_DIR = STATE_DIR / "lists"
 SOURCES_OUT_DIR = STATE_DIR / "sources.list.d"
+SOURCES_OWN_DIR = STATE_DIR / "sources-own.d"  # only ours: see cmd_check
 LAST_RELEASE_FILE = STATE_DIR / "last-release.json"
 
 CACHE_DIR = Path("/var/cache/wineexplorer/update")
@@ -81,7 +83,7 @@ ORIGIN_NAME = "WineExplorer"
 DEBIAN_HOST_RE = re.compile(
     r"^(?:deb\.debian\.org|security\.debian\.org|ftp\.debian\.org|cdn-fastly\.deb\.debian\.org|ftp\.[a-z]{2}\.debian\.org)$"
 )
-DEBIAN_PATH_RE = re.compile(r"^/(?:debian|debian-security)(?:/[A-Za-z0-9._-]+)*/?$")
+DEBIAN_PATH_RE = re.compile(r"^(?:/[A-Za-z0-9._~-]+)*/(?:debian|debian-security)/?$")
 SUITE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 COMPONENT_SET = frozenset({"main", "contrib", "non-free", "non-free-firmware"})
 ARCH_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -241,7 +243,7 @@ def verify_tree_ownership() -> None:
     for f in (Path(__file__), APT_CONF, EMPTY_CONF, PREFS_SELF, SOURCE_CONF, WEX_KEYRING):
         check_root_owned_path(f, expect_dir=False)
 
-    for d in (STATE_DIR, APT_STATE_DIR, LISTS_DIR, SOURCES_OUT_DIR, CACHE_DIR, ARCHIVES_DIR, LOG_DIR):
+    for d in (STATE_DIR, APT_STATE_DIR, LISTS_DIR, SOURCES_OUT_DIR, SOURCES_OWN_DIR, CACHE_DIR, ARCHIVES_DIR, LOG_DIR):
         check_root_owned_path(d, allow_missing=True, expect_dir=True)
 
 
@@ -253,6 +255,7 @@ def ensure_runtime_dirs() -> None:
         LISTS_DIR,
         LISTS_DIR / "partial",
         SOURCES_OUT_DIR,
+        SOURCES_OWN_DIR,
         CACHE_DIR,
         ARCHIVES_DIR,
         ARCHIVES_DIR / "partial",
@@ -359,30 +362,23 @@ def find_debian_keyring() -> Path | None:
     return None
 
 
-def is_valid_debian_uri(uri: str, *, any_host: bool = False) -> bool:
-    """Accept official Debian archive URIs over http/https.
+def is_valid_debian_uri(uri: str, *, names_keyring: bool = False) -> bool:
+    """Whether a source entry looks like Debian's archive or a mirror of it, over http/https.
 
-    any_host is for an entry that names Debian's keyring itself: then the
-    signature says that it is Debian, and the host may be any mirror.
+    An entry that names Debian's keyring, one on Debian's own hosts, or one whose path ends in /debian or
+    /debian-security. A wrong guess does no harm: our copy of the entry always names Debian's keyring, so
+    anything else fails the signature, and Debian's lists failing does not keep ours away (cmd_check).
     """
     if any(ch.isspace() or ord(ch) < 32 or ch in "\"'`;" for ch in uri):
         return False
     parsed = urllib.parse.urlsplit(uri)
-    if parsed.scheme not in ("http", "https"):
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return False
-    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+    if parsed.username or parsed.password or parsed.query or parsed.fragment or ".." in parsed.path.split("/"):
         return False
-    if any_host:
-        return bool(parsed.hostname) and ".." not in parsed.path.split("/")
-    if parsed.port is not None:
-        return False
-    host = (parsed.hostname or "").lower().rstrip(".")
-    if not DEBIAN_HOST_RE.fullmatch(host):
-        return False
-    path = parsed.path or ""
-    if ".." in path.split("/"):
-        return False
-    return bool(DEBIAN_PATH_RE.fullmatch(path))
+    if names_keyring or DEBIAN_HOST_RE.fullmatch(parsed.hostname.lower().rstrip(".")):
+        return True
+    return bool(DEBIAN_PATH_RE.fullmatch(parsed.path))
 
 
 def parse_deb822_stanzas(text: str) -> list[dict[str, str]]:
@@ -441,7 +437,7 @@ def parse_system_debian_sources() -> list[dict[str, str]]:
     def add_entry(uris: list[str], suites: list[str], comps: list[str], archs: list[str] | None, signed_by: str | None) -> None:
         if not check_signed_by(signed_by):
             return
-        safe_uris = [u for u in uris if is_valid_debian_uri(u, any_host=bool(signed_by))]
+        safe_uris = [u for u in uris if is_valid_debian_uri(u, names_keyring=bool(signed_by))]
         if not safe_uris:
             return
         safe_suites = [s for s in suites if SUITE_RE.fullmatch(s) and ".." not in s.split("/")]
@@ -536,12 +532,12 @@ def render_deb822(stanzas: list[dict[str, str]]) -> str:
     return ("\n\n".join(blocks) + "\n") if blocks else ""
 
 
-def write_sources_files(cfg: SourceConfig) -> None:
-    """Write our WineExplorer deb822 source and filtered Debian sources."""
+def write_sources_files(cfg: SourceConfig) -> bool:
+    """Write our own source and the filtered Debian ones; returns whether there is one of Debian."""
     ensure_runtime_dirs()
     # Clear any unexpected entries in our generated sources.list.d directory.
-    for child in SOURCES_OUT_DIR.iterdir():
-        if child.name not in ("wineexplorer.sources", "debian.sources"):
+    for child in [*SOURCES_OUT_DIR.iterdir(), *SOURCES_OWN_DIR.iterdir()]:
+        if child.name != "wineexplorer.sources" and child != SOURCES_OUT_DIR / "debian.sources":
             if child.is_dir() and not child.is_symlink():
                 shutil.rmtree(child)
             else:
@@ -552,9 +548,11 @@ def write_sources_files(cfg: SourceConfig) -> None:
         "URIs": cfg.url,
         "Suites": cfg.suite,
         "Components": cfg.component,
+        "Architectures": "amd64",
         "Signed-By": str(WEX_KEYRING),
     }
-    atomic_write_text(SOURCES_OUT_DIR / "wineexplorer.sources", render_deb822([wex_stanza]))
+    for directory in (SOURCES_OUT_DIR, SOURCES_OWN_DIR):
+        atomic_write_text(directory / "wineexplorer.sources", render_deb822([wex_stanza]))
 
     debian_stanzas = parse_system_debian_sources()
     debian_path = SOURCES_OUT_DIR / "debian.sources"
@@ -562,6 +560,7 @@ def write_sources_files(cfg: SourceConfig) -> None:
         atomic_write_text(debian_path, render_deb822(debian_stanzas))
     elif debian_path.exists() or debian_path.is_symlink():
         debian_path.unlink()
+    return bool(debian_stanzas)
 
 
 def parse_proxy_dump(dump_text: str) -> list[str]:
@@ -695,14 +694,28 @@ def verify_inrelease_signature(inrelease_path: Path, keyring: Path, tmp_dir: Pat
     return out_path.read_text(encoding="utf-8", errors="strict")
 
 
-def decode_packages_file(path: Path) -> str:
-    """Read a root-owned Packages index file (plain, .xz, or .gz)."""
-    raw = read_root_file_bytes(path)
-    if path.suffix == ".xz":
-        return lzma.decompress(raw).decode("utf-8", errors="strict")
-    if path.suffix == ".gz":
-        return gzip.decompress(raw).decode("utf-8", errors="strict")
-    return raw.decode("utf-8", errors="strict")
+def iter_packages(path: Path):
+    """Yield the few fields we need of each stanza of a Packages index (plain, .xz or .gz).
+
+    Line by line: Debian's index is some 50 MB, and as a whole it took more than 300 MB in memory.
+    """
+    wanted = {"Package", "Version", "Architecture", "Size", "SHA256"}
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "rb") as raw:
+        opened = lzma.open(raw) if path.suffix == ".xz" else gzip.open(raw) if path.suffix == ".gz" else raw
+        fields: dict[str, str] = {}
+        with io.TextIOWrapper(opened, encoding="utf-8", errors="strict") as text:
+            for line in text:
+                if not line.strip():
+                    if fields:
+                        yield fields
+                        fields = {}
+                elif line[0] not in " \t":
+                    key, sep, value = line.partition(":")
+                    if sep and key in wanted:
+                        fields[key] = value.strip()
+        if fields:
+            yield fields
 
 
 def verify_lists_and_collect_packages(
@@ -711,12 +724,13 @@ def verify_lists_and_collect_packages(
     *,
     check_valid_until: bool,
     check_monotonic_date: bool,
+    debian: bool = True,
     now: dt.datetime | None = None,
 ) -> tuple[dt.datetime, dict[str, tuple[int, str, str, str]]]:
     """Verify WineExplorer's InRelease, index hashes, and optional Debian indices.
 
     Returns (release_date_utc, allowed_debs) where allowed_debs maps
-    deb basename (and unquoted basename) -> (size, sha256, package, version).
+    APT's archive name -> (size, sha256, package, version). debian=False looks at our own lists only.
     """
     if now is None:
         now = dt.datetime.now(dt.timezone.utc)
@@ -796,14 +810,14 @@ def verify_lists_and_collect_packages(
                 )
             if Path(rel_key).name.startswith("Packages"):
                 verified_pkg_lists += 1
-                collect_packages_from_text(decode_packages_file(entry), allowed_debs)
+                collect_packages(iter_packages(entry), allowed_debs)
 
         if verified_pkg_lists == 0:
             raise UpdateError("no verified Packages index found for WineExplorer source")
 
         # Also verify any Debian InRelease + Packages files present in lists_dir so
         # Debian dependency .debs in archives/ are checked just as strictly.
-        debian_keyring = find_debian_keyring()
+        debian_keyring = find_debian_keyring() if debian else None
         if debian_keyring is not None:
             for entry in sorted(lists_dir.iterdir()):
                 if not entry.name.endswith("_InRelease") or entry.name == inrelease_path.name:
@@ -832,29 +846,25 @@ def verify_lists_and_collect_packages(
                     if act_size != exp_size or act_sha != exp_sha:
                         raise UpdateError(f"hash mismatch for Debian list {idx.name}")
                     if Path(matches[0]).name.startswith("Packages"):
-                        collect_packages_from_text(decode_packages_file(idx), allowed_debs)
+                        collect_packages(iter_packages(idx), allowed_debs)
 
     return rel_date, allowed_debs
 
 
-def collect_packages_from_text(text: str, out: dict[str, tuple[int, str, str, str]]) -> None:
-    """Record (size, sha256, package, version) keyed by APT archive filename."""
-    for stanza in parse_deb822_stanzas(text):
-        pkg = stanza.get("Package")
-        ver = stanza.get("Version")
-        arch = stanza.get("Architecture")
-        size_str = stanza.get("Size")
+def archive_name(package: str, version: str, arch: str) -> str:
+    """The name under which APT keeps a package in its archives directory."""
+    return f"{package}_{version.replace(':', '%3a')}_{arch}.deb"
+
+
+def collect_packages(stanzas, out: dict[str, tuple[int, str, str, str]]) -> None:
+    """Record (size, sha256, package, version) under APT's archive name. What came first stays: ours."""
+    for stanza in stanzas:
+        size = stanza.get("Size", "")
         sha = stanza.get("SHA256", "").lower()
-        filename = stanza.get("Filename")
-        if not (pkg and ver and arch and size_str and HEX64_RE.fullmatch(sha) and size_str.isdigit() and filename):
+        if not {"Package", "Version", "Architecture"} <= stanza.keys() or not size.isdigit() or not HEX64_RE.fullmatch(sha):
             continue
-        entry = (int(size_str), sha, pkg, ver)
-        out[Path(filename).name] = entry
-        # APT encodes ':' in epochs as '%3a' inside /var/cache/apt/archives filenames.
-        apt_name = f"{pkg}_{ver.replace(':', '%3a')}_{arch}.deb"
-        out[apt_name] = entry
-        plain_name = f"{pkg}_{ver}_{arch}.deb"
-        out[plain_name] = entry
+        pkg, ver = stanza["Package"], stanza["Version"]
+        out.setdefault(archive_name(pkg, ver, stanza["Architecture"]), (int(size), sha, pkg, ver))
 
 
 def verify_archives_dir(archives_dir: Path, allowed_debs: dict[str, tuple[int, str, str, str]]) -> int:
@@ -874,7 +884,7 @@ def verify_archives_dir(archives_dir: Path, allowed_debs: dict[str, tuple[int, s
         if entry.suffix != ".deb":
             raise UpdateError(f"unexpected file in archives: {entry.name}")
         actual_size, actual_sha = hash_root_file(entry)
-        expected = allowed_debs.get(entry.name) or allowed_debs.get(urllib.parse.unquote(entry.name))
+        expected = allowed_debs.get(entry.name)
         if expected is None:
             raise UpdateError(f"cached package is not listed in any verified index: {entry.name}")
         exp_size, exp_sha, pkg, ver = expected
@@ -898,7 +908,7 @@ def drop_unusable_archives(archives_dir: Path, allowed_debs: dict[str, tuple[int
             continue
         if entry.is_dir() and not entry.is_symlink():
             raise UpdateError(f"unexpected directory in archives: {entry.name}")
-        expected = allowed_debs.get(entry.name) or allowed_debs.get(urllib.parse.unquote(entry.name))
+        expected = allowed_debs.get(entry.name)
         try:
             if expected is not None and hash_root_file(entry) == expected[:2]:
                 continue
@@ -993,8 +1003,16 @@ def simulate(args: list[str]) -> list[tuple[str, str, str]]:
     return parse_simulation(res.stdout)
 
 
-def apt_action_args(allowed_debs: dict[str, tuple[int, str, str, str]]) -> list[str]:
-    """Return the fixed apt-get action for a first install or an update, or [] when there is nothing to do.
+@dataclass(frozen=True)
+class Plan:
+    """What there is to do. state: "none", "due", "later" (not this computer's turn yet) or "held-back"."""
+    state: str
+    action: tuple[str, ...] = ()
+    reason: str = ""
+
+
+def make_plan(allowed_debs: dict[str, tuple[int, str, str, str]]) -> Plan:
+    """Decide on the fixed apt-get action for a first install or an update.
 
     Only our packages and what they need: Debian's own updates belong to unattended-upgrades. But APT follows
     Phased-Update-Percentage only in "upgrade", not for a package named to "install". So "upgrade" is asked (simulated)
@@ -1005,56 +1023,97 @@ def apt_action_args(allowed_debs: dict[str, tuple[int, str, str, str]]) -> list[
         available_pkgs = {pkg for _, _, pkg, _ in allowed_debs.values()}
         if KEYRING_PACKAGE in available_pkgs and installed_version(KEYRING_PACKAGE) is None:
             targets.append(KEYRING_PACKAGE)
-        return ["install", "--no-remove", *targets]
+        return Plan("due", ("install", "--no-remove", *targets))
     due = {pkg for pkg, _, _ in simulate(["upgrade", "--with-new-pkgs"])}
     targets = [pkg for pkg in UPDATE_PACKAGES if pkg in due]
-    return ["install", "--no-remove", *targets] if targets else []
+    if targets:
+        return Plan("due", ("install", "--no-remove", *targets))
+    # "upgrade" says nothing in both cases: not our turn yet, or it cannot be installed. By name the second one fails.
+    ours = [pkg for pkg in UPDATE_PACKAGES if installed_version(pkg) is not None]
+    try:
+        newer = simulate(["install", "--no-remove", *ours])
+    except UpdateError as exc:
+        return Plan("held-back", reason=str(exc))
+    return Plan("later" if newer else "none")
+
+
+def say_nothing_to_do(what: str, plan: Plan) -> int:
+    print(f"OK {what}: nothing to do ({plan.state})" + (chr(10) + plan.reason if plan.reason else ""))
+    return 0
+
+
+def remove_tree(path: Path) -> None:
+    if path.is_symlink():
+        raise UpdateError(f"refusing symlink: {path}")
+    if path.exists():
+        shutil.rmtree(path)
+
+
+def fetch_lists(start: Path, target: Path, sources: Path, *, cleanup: bool) -> None:
+    """apt-get update into target, starting from the lists in start: what has not changed is not fetched again."""
+    remove_tree(target)
+    shutil.copytree(start, target, symlinks=True, ignore=shutil.ignore_patterns("partial", "lock", "auxfiles"))
+    (target / "partial").mkdir(mode=0o755)
+    res = run_apt(
+        [
+            "-o", f"Dir::State::lists={target}",
+            "-o", f"Dir::Etc::SourceParts={sources}",
+            "-o", f"APT::Get::List-Cleanup={'true' if cleanup else 'false'}",
+            "-o", "Acquire::PDiffs=false",
+            # by default APT keeps the old lists and reports success when a source does not answer
+            "update", "--error-on=any",
+        ],
+        use_proxy=True,
+        capture=True,
+    )
+    if res.returncode != 0:
+        raise UpdateError("apt-get update failed:" + chr(10) + (res.stderr or res.stdout).strip())
+
+
+def drop_other_lists(lists_dir: Path, cfg: SourceConfig) -> None:
+    """Keep only our own lists."""
+    prefix, _ = find_repo_inrelease(lists_dir, cfg)
+    for entry in lists_dir.iterdir():
+        if entry.is_file() and not entry.name.startswith(f"{prefix}_dists_{cfg.suite}_"):
+            entry.unlink()
 
 
 def cmd_check(cfg: SourceConfig) -> int:
-    write_sources_files(cfg)
-    staging = STATE_DIR / "lists.new"
+    has_debian = write_sources_files(cfg)
+    own = STATE_DIR / "lists.new"
+    everything = STATE_DIR / "lists.all"
     backup = STATE_DIR / "lists.old"
-    for path in (staging, backup):
-        if path.exists() or path.is_symlink():
-            shutil.rmtree(path)
-    # Start from the lists of the last time: what has not changed is not fetched again (Debian's are 10 MB).
-    shutil.copytree(LISTS_DIR, staging, symlinks=True, ignore=shutil.ignore_patterns("partial", "lock", "auxfiles"))
-    (staging / "partial").mkdir(mode=0o755)
-    os.chown(staging, 0, 0)
-    os.chown(staging / "partial", 0, 0)
     try:
-        res = run_apt(
-            # --error-on=any: by default APT keeps the old lists and reports success when a source does not answer
-            ["-o", f"Dir::State::lists={staging}", "-o", "Acquire::PDiffs=false", "update", "--error-on=any"],
-            use_proxy=True,
-            capture=True,
-        )
-        if res.returncode != 0:
-            err = (res.stderr or res.stdout).strip()
-            raise UpdateError(f"apt-get update failed:\n{err}")
-
-        rel_date, _ = verify_lists_and_collect_packages(
-            staging,
-            cfg,
-            check_valid_until=True,
-            check_monotonic_date=True,
-        )
-
-        # Swap staging into LISTS_DIR only after signature, expiry, hash, and
-        # monotonic Date checks have all passed.
-        if LISTS_DIR.exists():
-            os.rename(LISTS_DIR, backup)
-        os.rename(staging, LISTS_DIR)
-        if backup.exists():
-            shutil.rmtree(backup)
-        save_last_release_date(cfg, rel_date)
-    except Exception:
-        if staging.exists():
-            shutil.rmtree(staging)
-        if backup.exists() and not LISTS_DIR.exists():
+        # Ours alone, and it must succeed.
+        fetch_lists(LISTS_DIR, own, SOURCES_OWN_DIR, cleanup=False)
+        rel_date, _ = verify_lists_and_collect_packages(own, cfg, check_valid_until=True, check_monotonic_date=True, debian=False)
+        chosen = own
+        # Then all. Debian's lists serve only for what our packages need: a mirror that does not answer must not keep
+        # our updates away, so the lists of the last time stay then.
+        try:
+            fetch_lists(own, everything, SOURCES_OUT_DIR, cleanup=True)
+            rel_date, _ = verify_lists_and_collect_packages(everything, cfg, check_valid_until=True, check_monotonic_date=True)
+            chosen = everything
+            if not has_debian:
+                print("WARNING: no source of Debian found; an update that needs a new package from there will be held back", file=sys.stderr)
+        except UpdateError as exc:
+            print(f"WARNING: Debian's lists are the ones of the last time: {exc}", file=sys.stderr)
+            try:
+                verify_lists_and_collect_packages(own, cfg, check_valid_until=True, check_monotonic_date=True)
+            except UpdateError as old:
+                print(f"WARNING: and those cannot be used either: {old}", file=sys.stderr)
+                drop_other_lists(own, cfg)
+        remove_tree(backup)
+        os.rename(LISTS_DIR, backup)
+        try:
+            os.rename(chosen, LISTS_DIR)
+        except OSError:
             os.rename(backup, LISTS_DIR)
-        raise
+            raise
+        save_last_release_date(cfg, rel_date)
+    finally:
+        for path in (own, everything, backup):
+            remove_tree(path)
     print(f"OK check: {cfg.suite} {rel_date.isoformat()}")
     return 0
 
@@ -1071,12 +1130,12 @@ def cmd_list(cfg: SourceConfig) -> int:
     for size, _, pkg, ver in allowed_debs.values():
         sizes[(pkg, ver)] = size
 
-    action = apt_action_args(allowed_debs)
+    plan = make_plan(allowed_debs)
     items = [
         {"package": pkg, "installed": inst, "candidate": cand, "size": sizes.get((pkg, cand), 0)}
-        for pkg, inst, cand in (simulate(action) if action else [])
+        for pkg, inst, cand in (simulate(list(plan.action)) if plan.action else [])
     ]
-    print(json.dumps(items, indent=2))
+    print(json.dumps({"state": plan.state, "reason": plan.reason, "packages": items}, indent=2))
     return 0
 
 
@@ -1089,11 +1148,10 @@ def cmd_download(cfg: SourceConfig) -> int:
         check_monotonic_date=False,
     )
     drop_unusable_archives(ARCHIVES_DIR, allowed_debs)
-    action = apt_action_args(allowed_debs)
-    if not action:
-        print("OK download: nothing to do")
-        return 0
-    res = run_apt(["-y", "-d", *action], use_proxy=True, capture=False)
+    plan = make_plan(allowed_debs)
+    if not plan.action:
+        return say_nothing_to_do("download", plan)
+    res = run_apt(["-y", "-d", *plan.action], use_proxy=True, capture=False)
     if res.returncode != 0:
         raise UpdateError(f"apt-get download failed with exit {res.returncode}")
     count = verify_archives_dir(ARCHIVES_DIR, allowed_debs)
@@ -1124,10 +1182,9 @@ def cmd_install(cfg: SourceConfig) -> int:
         check_monotonic_date=False,
     )
     verify_archives_dir(ARCHIVES_DIR, allowed_debs)
-    action = apt_action_args(allowed_debs)
-    if not action:
-        print("OK install: nothing to do")
-        return 0
+    plan = make_plan(allowed_debs)
+    if not plan.action:
+        return say_nothing_to_do("install", plan)
     res = run_apt(
         [
             "-y",
@@ -1135,7 +1192,7 @@ def cmd_install(cfg: SourceConfig) -> int:
             "-o", "Acquire::Retries=0",
             "-o", "DPkg::Options::=--force-confdef",
             "-o", "DPkg::Options::=--force-confold",
-            *action,
+            *plan.action,
         ],
         use_proxy=False,
         capture=False,

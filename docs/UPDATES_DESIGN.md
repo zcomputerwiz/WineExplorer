@@ -82,6 +82,11 @@ Our source is **not** in `/etc/apt/sources.list.d`. A user's `apt upgrade` would
 - It asks nothing: `DEBIAN_FRONTEND=noninteractive`, no input, `--force-confdef` and `--force-confold`. `wineexplorer-session` has conffiles, and a question in the offline boot would hang it.
 - Its pins: our origin -1, and 500 for our names only.
 - It installs our packages and what they need, with `--no-remove`. Debian's other updates stay with `unattended-upgrades`.
+- It asks our source first and alone; only that must succeed. Then all of them: when a mirror of Debian does not answer, its lists of the last time stay and `check` says so. A mirror counts as Debian's if the entry names Debian's keyring or its path ends in `/debian`
+  or `/debian-security`; the copy we use always names that keyring, so a wrong guess fails the signature.
+- `list` tells four states apart: `none`, `due`, `later` (not this computer's turn yet) and `held-back`, with APT's reason, when something our packages need is missing.
+- From U5 on `wineexplorer-session` depends on `wineexplorer-archive-keyring`.
+- **On the release machine** each source has its own approval and schedule, so Vintner Boot and WineExplorer can go out at the same time, and stopping one leaves the other alone. All commands take one lock: the timer's new signature cannot undo a stop.
 - **In the system's configuration our names are pinned to -1 for every origin.** Otherwise any source the user adds could offer a `wineexplorer` with a higher version. The pins in our own
   configuration say what we may deliver; this one says that only we may deliver it. U1 looks at what `apt install`, `apt -f install` and `apt autoremove` do with
   the installed ones then: neither remove them nor refuse unrelated work.

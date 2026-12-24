@@ -144,6 +144,18 @@ DEBS_OUT="$WORK/debs"
 mkdir -p "$DEBS_OUT"
 bash "$PKG_KEYRING" "$PUB_DIR" "$DEBS_OUT" "11.19+wex20261223000001.000000000001-1" >/dev/null
 
+# --- Test 0: the keyring package refuses a secret key without armour, and one key given three times ---
+mkdir -p "$WORK/k1" "$WORK/k2" "$WORK/kout"
+cp "$PUB_DIR"/*.pgp "$WORK/k1/"; gpg --batch --export-secret-keys "$FPR_RESV" > "$WORK/k1/reserve.pgp"
+for role in main signing reserve; do cp "$PUB_DIR/main.pgp" "$WORK/k2/$role.pgp"; done
+KEYRING_OK=1
+for k in k1 k2; do bash "$PKG_KEYRING" "$WORK/$k" "$WORK/kout" "1-1" >/dev/null 2>&1 && KEYRING_OK=0; done
+if [ "$KEYRING_OK" = 1 ] && [ -z "$(ls "$WORK/kout")" ] && [ -f "$DEBS_OUT/wineexplorer-archive-keyring_11.19+wex20261223000001.000000000001-1_all.deb" ]; then
+    pass "keyring_refuses_secret_and_repeated_keys"
+else
+    fail "keyring_refuses_secret_and_repeated_keys" "a package was built, or the right one was not"
+fi
+
 make_pkg() {
     local dir="$WORK/pkg-$1-$2"
     mkdir -p "$dir/DEBIAN" "$dir/usr/share/doc/$1"
@@ -278,15 +290,21 @@ fi
 # --- Test 2: update v1 -> v2 with wex-update-apt alone ---
 python3 "$WEX_REPO" add --repo "$MAIN_REPO" --suite testing --signer "$FPR_SIGN" --now "$(ts_plus 10)" \
     "$DEBS_OUT/wineexplorer_${V2}_amd64.deb" "$DEBS_OUT/wexcomp_${V2}_amd64.deb" "$DEBS_OUT/wineexplorer-session_${V2}_all.deb" >/dev/null
-if inchroot /usr/lib/wineexplorer/update/wex-update-apt check >/dev/null &&
-   inchroot /usr/lib/wineexplorer/update/wex-update-apt download >/dev/null &&
-   inchroot /usr/lib/wineexplorer/update/wex-update-apt verify >/dev/null &&
-   inchroot /usr/lib/wineexplorer/update/wex-update-apt install >/dev/null &&
-   all_at_ver "$V2"; then
+# Debian's mirror does not answer meanwhile: that must not keep ours away
+cp "$CHROOT_DIR/etc/apt/sources.list" "$WORK/sources.keep"
+echo 'deb http://127.0.0.1:1/debian trixie main' > "$CHROOT_DIR/etc/apt/sources.list"
+if inchroot $W check >/dev/null 2> "$WORK/debian.log" && grep "^WARNING: Debian's lists" "$WORK/debian.log" >/dev/null &&
+   ls "$CHROOT_DIR"/var/lib/wineexplorer/update/lists/*debian*_Packages* >/dev/null 2>&1; then
+    pass "debian_unreachable_ours_still_checked"
+else
+    fail "debian_unreachable_ours_still_checked" "$(tail -n 2 "$WORK/debian.log")"
+fi
+if inchroot $W download >/dev/null && inchroot $W verify >/dev/null && inchroot $W install >/dev/null && all_at_ver "$V2"; then
     pass "update_v1_to_v2"
 else
     fail "update_v1_to_v2" "expected all three at $V2"
 fi
+cp "$WORK/sources.keep" "$CHROOT_DIR/etc/apt/sources.list"
 
 # --- Test 3: apt-get upgrade in chroot leaves ours alone even when v3 exists ---
 python3 "$WEX_REPO" add --repo "$MAIN_REPO" --suite testing --signer "$FPR_SIGN" --now "$(ts_plus 20)" \
@@ -309,6 +327,19 @@ if grep -q "$V3" <<< "$offered" && ! grep -q '"hello"' <<< "$offered"; then
 else
     fail "debian_packages_not_offered" "$(tr -d '\n' <<< "$offered" | cut -c1-300)"
 fi
+
+# --- Test 3c: our own server does not answer ---
+LISTS_BEFORE=$(lists_sum)
+cp "$CHROOT_DIR/etc/wineexplorer/update/source.conf" "$WORK/source.keep"
+kill "$HTTP_PID"; wait "$HTTP_PID" 2>/dev/null
+if ! inchroot $W check >/dev/null 2>&1 && [ "$(lists_sum)" = "$LISTS_BEFORE" ] && inchroot $W list | grep '"state": "due"' >/dev/null; then
+    pass "ours_unreachable_lists_stay"
+else
+    fail "ours_unreachable_lists_stay" "check succeeded or the lists changed"
+fi
+python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$SRV_ROOT" >> "$WORK/http.log" 2>&1 &
+HTTP_PID=$!
+sleep 0.5
 
 # --- Test 4: changed .deb on the server ---
 BACKUP_DEB="$WORK/orig_v3.deb"
@@ -583,18 +614,18 @@ for i in $(seq 1 60); do
     case $n in 3) all=$((all + 1)); due=$this;; 0) none=$((none + 1)); later=$this;; *) part=$((part + 1));; esac
 done
 ours() { [ -n "$1" ] || { echo -; return; }; echo "$1" > /etc/machine-id; /usr/lib/wineexplorer/update/wex-update-apt list | grep -c '"package"'; }
-echo "$all $none $part $(ours "$due") $(ours "$later")"
+echo "$all $none $part $(ours "$due") $(ours "$later") $(/usr/lib/wineexplorer/update/wex-update-apt list | sed -n 's/.*"state": "\(.*\)".*/\1/p')"
 if [ -n "$id" ]; then echo "$id" > /etc/machine-id; else rm -f /etc/machine-id; fi
 EOF
-read -r all none part due later <<< "$(as_system)"
-if [ "${all:-0}" -ge 1 ] && [ "$all" -le 10 ] && [ "$none" -ge 50 ] && [ "$part" = 0 ] && [ "$due" = 3 ] && [ "$later" = 0 ]; then
+read -r all none part due later state <<< "$(as_system)"
+if [ "${all:-0}" -ge 1 ] && [ "$all" -le 10 ] && [ "$none" -ge 50 ] && [ "$part" = 0 ] && [ "$due" = 3 ] && [ "$later" = 0 ] && [ "$state" = later ]; then
     pass "phasing_5_percent ($all of 60 due, always all three packages)"
 else
-    fail "phasing_5_percent" "due '$all', not '$none', part '$part', our program: due '$due', not due '$later'"
+    fail "phasing_5_percent" "due '$all', not '$none', part '$part', our program: due '$due', not due '$later' ($state)"
 fi
 python3 "$WEX_REPO" stop --repo "$MAIN_REPO" --suite testing --source wineexplorer --version "$V5" --signer "$FPR_MAIN" --now "$(ts_plus 70)" >/dev/null
 inchroot $W check >/dev/null
-read -r all none part due later <<< "$(as_system)"
+read -r all none part due later state <<< "$(as_system)"
 if [ "$all" = 0 ] && [ "$none" = 60 ] && [ "$part" = 0 ]; then
     pass "stopped_release_goes_to_nobody"
 else
@@ -669,6 +700,12 @@ EOF
 inchroot /usr/lib/wineexplorer/update/wex-update-apt check >/dev/null 2>&1 || true
 inchroot /usr/lib/wineexplorer/update/wex-update-apt download >/dev/null 2>&1 || true
 inchroot /usr/lib/wineexplorer/update/wex-update-apt install >/dev/null 2>&1 || true
+HELD=$(inchroot $W list)
+if grep '"state": "held-back"' <<< "$HELD" >/dev/null && grep "wexcomp (= $V6)" <<< "$HELD" >/dev/null; then
+    pass "held_back_is_said_with_the_reason"
+else
+    fail "held_back_is_said_with_the_reason" "$(tr -d '\n' <<< "$HELD" | cut -c1-400)"
+fi
 if all_at_ver "$V4"; then
     pass "missing_package_installs_nothing"
 else
