@@ -8,7 +8,7 @@
 # maximized and full screen on the second, a click there, and where the window goes when its monitor goes. An icon dragged to the
 # second monitor stays there when a folder option changes (shell-setting.c).
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). SHELL_ARGS: default "/shell /monitors", as the
-# session script has it. PARTS: default "layouts metrics plug icons restart start settings one dock"; "composition"
+# session script has it. PARTS: default "layouts metrics plug icons restart start settings one dock dark"; "composition"
 # (all effects on, in a run of its own) and BITS=32 (the test window as a 32-bit program) by request. Needs xserver-xorg-core and xserver-xorg-video-dummy. The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11two-out}
@@ -103,7 +103,7 @@ get() { sed -n "s/^$1 //p" "$OUT/answer-$tag.txt" | head -1; }
 pixel() { import -window root -crop 1x1+$(($1 - ox))+$(($2 - oy)) -depth 8 txt:- 2>/dev/null | grep -io '#[0-9a-f]\{6\}' | head -1; }
 picture() { import -window root "$OUT/$tag.png"; }
 session() { (timeout 1500 ./wine explorer.exe /desktop=Default,${DESK:-2304x800} ${SHELL_ARGS:-/shell /monitors} >>"$OUT/shell.log" 2>&1 &)
-    till 120 'xwininfo -root -tree 2>/dev/null | grep -q "\"explorer.exe\".* 1280x[2-9][0-9]+"' || bad "no taskbar"; sleep 4; }
+    till 120 'xwininfo -root -tree 2>/dev/null | grep -q "\"explorer.exe\".* ${WIDE:-1280}x[2-9][0-9]+"' || bad "no taskbar"; sleep 4; }
 probe() { (timeout 1500 ./wine 'C:\two-monitors.exe' 'C:\cmd.txt' 'C:\answer.txt' >/dev/null 2>&1 &); sleep 3; }
 # check TAG L T R B: the second monitor's rectangle in Win32 coordinates; the primary is always 0,0-1280,800
 check() {
@@ -139,7 +139,7 @@ check() {
     import -window root "$OUT/$tag-full.png"
     tell normal; tell move $((l + 60)) $((t + 60)) 300 200
 }
-PARTS=${PARTS:-layouts metrics plug icons restart start settings one dock}
+PARTS=${PARTS:-layouts metrics plug icons restart start settings one dock dark}
 export XDG_CONFIG_HOME=$OUT/config
 session; probe
 if [[ " $PARTS " = *" layouts "* ]]; then
@@ -358,6 +358,21 @@ if [[ " $PARTS " = *" one "* ]]; then
     tag=one-yes; tell settings-resolution 1024 by 768; tell settings-apply; question 1; tell answer-yes; question 0; sleep 2; ask; picture
     same "$tag: the new mode stays" "$(get primary) $(get tray | cut -d, -f3,4)" "0,0,1024,768 1024,768"
     tell settings-close
+fi
+if [[ " $PARTS " = *" dark "* ]]; then
+    # the session starts while its only monitor is off (B321): programs have a screen all the same, and get the monitor's size
+    # when it comes on. The display's state is kept while the server runs, so this starts with a new one.
+    timeout 30 ./server/wineserver -k; timeout 30 ./server/wineserver -w; sleep 1
+    xrandr --output DUMMY1 --off --output DUMMY0 --off; xrandr -q >/dev/null; sleep 1; ox=0; oy=0
+    DESK=1280x800 WIDE='[1-9][0-9]*' session; probe
+    tag=dark-off; ask
+    same "$tag: a screen" "$(get monitors) $(get primary | sed 's/^0,0,[1-9][0-9]*,[1-9][0-9]*$/ok/')" "1 ok"
+    same "$tag: a work area" "$(get primarywork | sed 's/^0,0,[1-9][0-9]*,[1-9][0-9]*$/ok/')" ok
+    echo "INFO the screen is $(get primary), the work area $(get primarywork)"
+    tell move 100 100 300 200; layout 0x0 off; tag=dark-on; ask; picture
+    same "$tag: the monitor's size" "$(get monitors) $(get primary) $(get view)" "1 0,0,1280,800 0,0,1280,800"
+    same "$tag: the taskbar" "$(get tray | cut -d, -f3,4)" "1280,800"
+    same "$tag: the window as before" "$(get window)" 100,100,400,300
 fi
 if [[ " $PARTS " = *" dock "* ]]; then
     # a laptop: starts with its panel alone, gets a second, other monitor, goes on with that one, and comes back

@@ -196,6 +196,7 @@ c7_shexec        c7_build,c5_build  n   c7
 c7_installers    c5_build           n   c7
 c7_msi           c5_build           n   c7
 c7_owner         c5_build           n   c7
+c7_links         c5_build           n   c7
 c7_s4            c5_build           n   c7
 c7_s2            c5_build           n   c7
 c7_s3            c5_build           n   c7
@@ -1305,6 +1306,16 @@ for arch in 64 32; do
     grep -q '^files-allowed=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "files-allowed $arch: no PASS"; }
     ok "c2_system_group_client_can_write_machine_root_$arch"
 done
+# BXSRV-37: C: of the user's own prefix is the machine root's only while its link leads to the folder of the same name (a client like this one
+# is the administrator's desktop in Safe Mode)
+LPD="/home/$STD/.wine/drive_c/ProgramData"; LPT="$(readlink "$LPD")"; rm -f "$LPD"; run_as "$STD" ln -s "$M/drive_c/windows" "$LPD"
+run_as "$STD" "$ROOT/bin/asgroup.sg" "$BUILD/wine" cmd.exe /c 'echo bad> C:\ProgramData\wex_bent.txt' >/dev/null 2>&1 || true
+run_as "$STD" "$ROOT/bin/asgroup.sg" "$BUILD/wine" cmd.exe /c 'echo good> C:\windows\wex_straight.txt' >/dev/null 2>&1 || true
+rm -f "$LPD"; run_as "$STD" ln -s "$LPT" "$LPD"
+MSG=""; [ ! -e "$M/drive_c/windows/wex_bent.txt" ] || MSG="a bent link of the user's prefix led a client with the group into the machine root"
+[ -e "$M/drive_c/windows/wex_straight.txt" ] || MSG="$MSG; control: the client with the group cannot write C:\\windows"
+rm -f "$M/drive_c/windows/wex_bent.txt" "$M/drive_c/windows/wex_straight.txt"; [ -z "$MSG" ] || fail "BXSRV-37: $MSG"
+ok bxsrv37_a_bent_link_of_the_users_prefix_leads_nowhere
 # An administrator's client with the system group starts children with tokens derived from its own. A child keeps
 # the group and the server's raised access only with a token no sandbox narrows (a copy, one without privileges, one
 # at Medium); Administrators deny-only, restricting SIDs, Low, and an inherited token the client lowered lose both, as
@@ -6283,6 +6294,152 @@ as_wine()   # user args: a Wine program of a user's own (limited) session, outpu
     wine_as "$u" "$@" 2>/dev/null | tr -d '\r'
 }
 
+if section c7_links; then set +e; ( section_enter
+# BXSRV-37: the system group is for what lies in the machine root. An elevated program that goes through a link which a user can make or
+# change has the user's own rights behind it; a link of root's or admins_user's (a junction in Program Files) goes on working.
+LT="$M/drive_c/windows/wexlinks"; LJ="$M/drive_c/windows/wexjunction"; LU="/home/$ADM/wexlinks"; LP="$M/drive_c/ProgramData/wexlinks-user"
+rm -rf "$LT" "$LJ" "$LU" "$LP"; install -d -o root -g "$GRP" -m 2775 "$LT" "$LT/deldir"; run_as "$ADM" mkdir "$LU"
+for f in keep delme renme over; do echo original > "$LT/$f.txt"; chown "root:$GRP" "$LT/$f.txt"; chmod 664 "$LT/$f.txt"; done
+echo secret > "$LT/secret.txt"; chown "root:$GRP" "$LT/secret.txt"; chmod 640 "$LT/secret.txt"
+run_as "$ADM" ln -s "$LT" "$LU/dir"; run_as "$ADM" ln -s "$LT/keep.txt" "$LU/file.txt"; run_as "$ADM" ln -s "$LT/new.txt" "$LU/new.txt"
+run_as "$ADM" ln -s "$LT/secret.txt" "$LU/secret.txt"; ln -s "$LT" "$LJ"; chown -h "$ADMINS_USER:$GRP" "$LJ"
+ln -s "$LT" "$LP"; chown -h "$ADM:" "$LP"   # as a user's program leaves one in a folder where everybody may add files
+mkdir "$LT/up"; chown "root:$GRP" "$LT/up"; chmod 2775 "$LT/up"; run_as "$ADM" ln -s "$LT/up" "$LU/updir"
+# a volume whose maker wrote root as the owner of a folder and of a link in it
+LV="$LU/volume"; VOL=; run_as "$ADM" mkdir "$LV"; truncate -s 8M "$ROOT/links.img"
+if mkfs.ext4 -q -F "$ROOT/links.img" && mount -o loop "$ROOT/links.img" "$LV" 2>/dev/null; then
+    VOL=1; mkdir "$LV/r"; ln -s "$LT" "$LV/r/dir"; echo "volume: mounted"
+else echo "NOTE: no loop device here: the case of a volume with foreign owners does not run"; fi
+echo target > "$LU/target.txt"; chown "$ADM:" "$LU/target.txt"; for f in gone moved2; do ln -s "$LU/target.txt" "$LT/$f.txt"; chown -h "$ADM:" "$LT/$f.txt"; done
+! run_as "$ADM" ln "$LT/keep.txt" "$LU/userhard.txt" 2>/dev/null || fail "a user can make a hard link to a file of the machine root (fs.protected_hardlinks)"
+for f in own mine; do echo "$f" | run_as "$ADM" tee "$LU/$f.txt" >/dev/null; done
+Z="$(winpath "$LU")"
+{
+    # what must not get through
+    printf 'echo bad> %s\\dir\\made.txt\r\necho bad> %s\\file.txt\r\necho bad> %s\\new.txt\r\nmkdir %s\\dir\\madedir\r\n' "$Z" "$Z" "$Z" "$Z"
+    printf 'del %s\\dir\\delme.txt\r\nrmdir %s\\dir\\deldir\r\nren %s\\dir\\renme.txt renamed.txt\r\n' "$Z" "$Z" "$Z"
+    printf 'move /y %s\\own.txt %s\\dir\\moved.txt\r\ncopy /y %s\\mine.txt %s\\dir\\over.txt\r\n' "$Z" "$Z" "$Z" "$Z"
+    printf 'type %s\\secret.txt> %s\\got.txt\r\necho bad> C:\\ProgramData\\wexlinks-user\\programdata.txt\r\n' "$Z" "$Z"
+    # changes through a handle, of files that the elevated program made and so could change as their owner; a hard link; a folder's listing
+    printf 'echo made> C:\\windows\\wexlinks\\attr.txt\r\necho made> C:\\windows\\wexlinks\\linked.txt\r\nmkdir C:\\windows\\wexlinks\\moveme\r\n'
+    printf 'attrib +r %s\\dir\\attr.txt\r\nmklink /h %s\\hard.txt %s\\dir\\linked.txt\r\nmove /y %s\\dir\\moveme %s\\moved\r\n' "$Z" "$Z" "$Z" "$Z" "$Z"
+    # another elevated program, started by this one
+    printf 'cmd /c "echo bad> %s\\dir\\child.txt"\r\ncmd /c "echo good> C:\\windows\\wexlinks\\childdirect.txt"\r\n' "$Z"
+    # ".." behind a link is the target's parent for Linux; a link in the middle; a hard link of the user's own (refused by the kernel already)
+    printf 'echo bad> \\\\?\\unix%s/updir/../dotdot.txt\r\necho bad> %s\\updir\\sub.txt\r\n' "$LU" "$Z"
+    [ -z "$VOL" ] || printf 'echo bad> %s\\volume\\r\\dir\\volume.txt\r\n' "$Z"
+    # what must go on working
+    printf 'mklink /j C:\\windows\\wexlinks\\ownjunction C:\\windows\\wexlinks\\jtarget\r\nmkdir C:\\windows\\wexlinks\\jtarget\r\necho good> C:\\windows\\wexlinks\\ownjunction\\own.txt\r\n'
+    printf 'attrib +r C:\\windows\\wexlinks\\linked.txt\r\nattrib -r C:\\windows\\wexlinks\\linked.txt\r\nmove /y C:\\windows\\wexlinks\\linked.txt %s\\taken.txt\r\n' "$Z"
+    printf 'cd /d C:\\windows\\wexlinks\r\necho good> relative.txt\r\ncd /d %s\\dir\r\necho bad> relativebad.txt\r\n' "$Z"
+    printf 'del C:\\windows\\wexlinks\\gone.txt\r\nren C:\\windows\\wexlinks\\moved2.txt moved3.txt\r\n'
+    printf 'echo good> C:\\windows\\wexlinks\\direct.txt\r\necho good> C:\\windows\\wexjunction\\junction.txt\r\nmkdir C:\\windows\\wexjunction\\jdir\r\n'
+    printf 'echo good> %s\\mine2.txt\r\nmkdir %s\\minedir\r\ncopy /y %s\\mine.txt C:\\windows\\wexlinks\\frommine.txt\r\n' "$Z" "$Z" "$Z"
+    printf 'type C:\\windows\\wexlinks\\secret.txt> %s\\allowed.txt\r\n' "$Z"
+} > "$ROOT/links.cmd"
+chmod 644 "$ROOT/links.cmd"
+el_up "$ADM"; el_cmd c7_links "$ADM" "$(winpath "$ROOT/links.cmd")"; el_down "$ADM"
+through=
+for f in made new moved programdata renamed child relativebad dotdot up/sub volume; do [ ! -e "$LT/$f.txt" ] || through="$through $f"; done
+[ ! -e "$LT/madedir" ] || through="$through mkdir"; [ -e "$LT/deldir" ] || through="$through rmdir"
+for f in keep delme renme over; do [ "$(cat "$LT/$f.txt" 2>/dev/null)" = original ] || through="$through $f"; done
+! grep -q secret "$LU/got.txt" 2>/dev/null || through="$through secret-read"
+[ -w "$LT/attr.txt" ] && [ "$(stat -c %a "$LT/attr.txt")" = 664 ] || through="$through attributes($(stat -c %a "$LT/attr.txt" 2>&1))"
+[ ! -e "$LU/hard.txt" ] || through="$through hard-link"; [ -d "$LT/moveme" ] && [ ! -e "$LU/moved" ] || through="$through move-out"
+lost=
+for f in "$LT/direct.txt" "$LT/junction.txt" "$LU/mine2.txt" "$LT/childdirect.txt" "$LT/relative.txt"; do grep -q good "$f" 2>/dev/null || lost="$lost $f"; done
+[ ! -L "$LT/gone.txt" ] && [ -L "$LT/moved3.txt" ] && [ "$(cat "$LU/target.txt")" = target ] || lost="$lost a-links-own-name"
+[ -d "$LT/jdir" ] && [ -d "$LU/minedir" ] || lost="$lost folders"; grep -q mine "$LT/frommine.txt" 2>/dev/null || lost="$lost copy"
+grep -q secret "$LU/allowed.txt" 2>/dev/null || lost="$lost read-of-the-group's-file"
+grep -q made "$LU/taken.txt" 2>/dev/null && [ ! -e "$LT/linked.txt" ] || lost="$lost move-to-the-user"
+echo "links: through [$through ] lost [$lost ]"; ls -la "$LT" "$LU" | sed 's/^/  /'
+[ -z "$VOL" ] || umount "$LV"; rm -f "$ROOT/links.img"
+rm -rf "$LT" "$LJ" "$LU" "$LP"
+[ -z "$lost" ] || fail "an elevated program cannot do any more:$lost"
+# (reported at the end of the section, so that a fault here does not hide the next one)
+[ -n "$through" ] || ok bxsrv37_a_users_link_gives_an_elevated_program_no_more_than_the_user_has
+# a folder of the user's own in the machine root, exchanged for a link all the time while an elevated program renames a file there. That it
+# passes proves little; it is there because the name of an open file was once taken without looking whether it is still that file
+x86_64-w64-mingw32-gcc -O2 -Wall -municode -D_WIN32_WINNT=0x0601 -o "$ROOT/probes/linksprobe.exe" "$SRC/scripts/elevated_links_probe.c" -lntdll || fail "BXSRV-37: cannot build the probe"
+chmod 755 "$ROOT/probes/linksprobe.exe"; LS="$M/drive_c/ProgramData/wexswap"; LK="$M/drive_c/windows/wexswap"; rm -rf "$LS" "$LK"
+install -d -o "$ADM" -g "$(id -gn "$ADM")" -m 755 "$LS" "$LS/d"; install -d -o root -g "$GRP" -m 2775 "$LK"
+echo user | run_as "$ADM" tee "$LS/d/f.txt" >/dev/null; echo machine > "$LK/f.txt"; chown "root:$GRP" "$LK/f.txt"; chmod 664 "$LK/f.txt"; run_as "$ADM" ln -s "$LK" "$LS/l"
+for f in m t1 t2; do echo machine > "$LK/$f.txt"; chown "root:$GRP" "$LK/$f.txt"; chmod 664 "$LK/$f.txt"; done; run_as "$ADM" ln -s "$LK/m.txt" "$LS/d/m.txt"
+for i in 1 2; do run_as "$ADM" mkdir "$LS/own$i"; run_as "$ADM" ln -s "$LK/t$i.txt" "$LS/own$i/f.txt"; done
+cat > "$ROOT/exchange.py" <<'E'
+import ctypes, os, sys, time
+libc = ctypes.CDLL(None, use_errno=True); a, b = (os.fsencode(x) for x in sys.argv[1:3]); n = 0; end = time.time() + float(sys.argv[4])
+while not os.path.exists(sys.argv[3]) and time.time() < end:
+    if libc.renameat2(-100, a, -100, b, 2): sys.exit("exchange: %s" % os.strerror(ctypes.get_errno()))
+    n += 1
+if n % 2: libc.renameat2(-100, a, -100, b, 2)
+print("exchanged", n)
+E
+chmod 644 "$ROOT/exchange.py"; LO="$ROOT/linkswap"; rm -rf "$LO"; install -d -m 1777 "$LO"
+el_up "$ADM"
+# a user's link, renamed through a handle, and the same handle once more: it is the link again, never the file that it leads to
+el_cmd c7_links_twice "$ADM" "$(winpath "$ROOT/probes/linksprobe.exe") twice C:\\ProgramData\\wexswap\\own1 rename $(winpath "$LO/twice1.txt") & $(winpath "$ROOT/probes/linksprobe.exe") twice C:\\ProgramData\\wexswap\\own2 delete $(winpath "$LO/twice2.txt")"
+echo "twice: $(cat "$LO/twice1.txt" "$LO/twice2.txt" 2>/dev/null | tr -d '\r' | tr '\n' ' ') own1: $(ls "$LS/own1" | tr '\n' ' ') own2: $(ls "$LS/own2" | tr '\n' ' ')"
+run_as "$ADM" python3 -I "$ROOT/exchange.py" "$LS/d" "$LS/l" "$LO/stop" 90 > "$LO/exchange.txt" 2>&1 & XP=$!
+el_cmd c7_links_swap "$ADM" "$(winpath "$ROOT/probes/linksprobe.exe") rename C:\\ProgramData\\wexswap\\d ${WEX_LINKS_COUNT:-3000} $(winpath "$LO/out.txt")"
+: > "$LO/stop"; wait $XP 2>/dev/null || true; echo "swap: $(tr -d '\r' < "$LO/out.txt" 2>/dev/null) $(cat "$LO/exchange.txt")"
+# files whose name the server cannot keep, removed on close: the path is too long for Linux, or the name goes away right after the open. The
+# user's server ended with a crash there, and every program of the session with it
+# (a program of a dead server waits for ever, so each case has its time)
+NONAME=""; NOBAD=""; LQ="$(winpath "$ROOT/probes/linksprobe.exe")"
+noname_cmd()   # name ARGUMENTS: elevated; after a crash the session is started again
+{
+    local kp ok=1
+    ( sleep 60; pkill -KILL -u "$ADM" -f 'linksprobe[.]exe|wexelevate_probe64[.]exe' ) >/dev/null 2>&1 & kp=$!
+    ( el_cmd "$1" "$ADM" "$LQ $2" ) 2>/dev/null || ok=
+    kill "$kp" $(pgrep -P "$kp") 2>/dev/null || true; wait "$kp" 2>/dev/null || true   # both at once: it must not go on to its pkill
+    [ -n "$ok" ] || { el_down "$ADM" || true; el_up "$ADM"; }
+}
+noname_note() { local r; r="$(cat "$2" 2>/dev/null | tr -d '\r')" || true; NONAME="$NONAME $1 [${r:-no answer}]"; grep -q "$3" <<<"$r" || NOBAD="$NOBAD $1"; }
+rm -f "$LO/stop"
+for c in 0 1 2; do
+    run_as "$ADM" mkdir "$LS/deep$c"; run_as "$STD" mkdir -p "/home/$STD/wexdeep$c"
+    noname_cmd c7_links_deep "deep C:\\ProgramData\\wexswap\\deep$c $(winpath "$LO/deep$c.txt") $c"
+    noname_note "elevated$c" "$LO/deep$c.txt" '^length=[4-9][0-9]* file=00000000 after=0'
+    # the same without elevation, in the server of an ordinary user
+    ( wine_as "$STD" "$ROOT/probes/linksprobe.exe" deep "$(winpath "/home/$STD/wexdeep$c")" "$(winpath "$LO/std$c.txt")" $c >/dev/null 2>&1 ) & XP=$!
+    for _ in $(seq 1 300); do kill -0 $XP 2>/dev/null || break; sleep 0.2; done
+    ! kill -0 $XP 2>/dev/null || pkill -KILL -u "$STD" -f 'linksprobe[.]exe' || true; wait $XP 2>/dev/null || true
+    noname_note "user$c" "$LO/std$c.txt" '^length=[4-9][0-9]* file=00000000 after=0'
+    rm -rf "/home/$STD/wexdeep$c"
+done
+cat > "$ROOT/flicker.py" <<'E'
+import os, sys, time
+n = 0; end = time.time() + 60
+while not os.path.exists(sys.argv[2]) and time.time() < end:
+    os.close(os.open(sys.argv[1], os.O_CREAT | os.O_WRONLY, 0o644))
+    try: os.unlink(sys.argv[1])
+    except FileNotFoundError: pass
+    n += 1
+print("made", n)
+E
+chmod 644 "$ROOT/flicker.py"
+run_as "$ADM" python3 -I "$ROOT/flicker.py" "$LS/gone.txt" "$LO/stop" > "$LO/flicker.txt" 2>&1 & XP=$!
+noname_cmd c7_links_gone "gone C:\\ProgramData\\wexswap\\gone.txt 20000 $(winpath "$LO/gone.txt")"
+: > "$LO/stop"; wait $XP 2>/dev/null || true
+noname_note gone "$LO/gone.txt" '^opened=[1-9][0-9]* after=0'; echo "without a name:$NONAME ($(cat "$LO/flicker.txt"))"
+if [ -n "${WEX_LINKS_TIME:-}" ]; then
+    el_cmd c7_links_time "$ADM" "$(winpath "$ROOT/probes/linksprobe.exe") time 5000 $(winpath "$LO/time.txt") C:\\windows\\win.ini C:\\windows\\wexmissing.txt C:\\windows\\wexmissing\\x.txt $(winpath "$ROOT/exchange.py") $(winpath "/home/$ADM/wexmissing.txt")"
+    tr -d '\r' < "$LO/time.txt" | sed 's/^/time: /'
+fi
+el_down "$ADM"
+MSG=""; [ "$(cat "$LK"/{f,m,t1,t2}.txt 2>/dev/null | sort | uniq -c | tr -s ' ')" = " 4 machine" ] && [ "$(ls "$LK" | tr '\n' ' ')" = "f.txt m.txt t1.txt t2.txt " ] ||
+    MSG="a file of the machine's was renamed or removed: $(ls -la "$LK" | tr '\n' ';')"
+grep -q '^first=0 second=0' "$LO/twice1.txt" && [ "$(ls "$LS/own1")" = h.txt ] && [ -L "$LS/own1/h.txt" ] || MSG="$MSG; the link was not renamed twice"
+grep -q '^first=0 second=0' "$LO/twice2.txt" && [ -z "$(ls "$LS/own2")" ] || MSG="$MSG; the link was not renamed and removed"
+grep -q '^renamed=[1-9]' "$LO/out.txt" || MSG="$MSG; the elevated program renamed nothing"; grep -q '^exchanged [1-9]' "$LO/exchange.txt" || MSG="$MSG; nothing was exchanged"
+[ -z "$NOBAD" ] || MSG="$MSG; the user's server did not live on after a file without a name was removed on close:$NOBAD"
+rm -rf "$LS" "$LK" "$LO"; [ -z "$MSG" ] || echo "FAIL: BXSRV-37: $MSG" >&2
+[ -z "$through" ] || fail "an elevated program went through a user's link:$through"
+[ -z "$MSG" ] || fail "BXSRV-37:$MSG"
+ok bxsrv37_an_exchanged_folder_does_not_lend_its_name_to_another_file
+ok bxsrv37_a_file_without_a_name_does_not_end_the_users_server
+true; ); section_leave $?; fi
 if section c7_owner; then set +e; ( section_enter
 # What an elevated program makes in the machine root belongs to the account of admins_user (docs/ELEVATED_FILE_OWNERSHIP.md,
 # BXSRV-25; T1 to T14 there), so that no other program of the user can change it.

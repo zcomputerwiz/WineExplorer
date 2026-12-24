@@ -26,6 +26,7 @@ separate gates. A Winetricks verb is useful prior art, not a licensing grant.
 | copilot | Enabled | Enterprise x64 MSI pinned by SHA-256 and size, installed the same way; needs webview2 (see below) |
 | xact | Disabled pending matched-package/terms integration | First-party DirectX package acquired, but differs from historical pinned hash; outer terms are extractable. Need full applicable terms chain, bounded reviewed extraction and architecture-specific functional/audio proof |
 | physx | Disabled pending modern recipe/testing | 9.23.1019 package downloaded/hashed; old Winetricks bug cutoff is stale. Need matched terms extraction, reviewed recipe change and actual CPU/runtime/application compatibility tests; GPU acceleration is not implied |
+| windows-app-runtime (1.8 and 2) | **Offered** since the owner's decision of 2026-12-23 (optional, x64 and x86) | A component of its own because its terms are: "to develop and test your applications, solely for use on Windows" (Microsoft Windows App SDK, section 1a). The owner decided knowing that sentence: nothing of the runtime is in our packages; the user is shown the full terms, accepts them, and downloads it from Microsoft, as with the other components. Read on 2026-12-23: `license.txt` in Microsoft's packages `microsoft.windowsappsdk.runtime` 1.8.260921001 and 2.7.2 on nuget.org (the same file in both), the download page and the deployment guide, which name no other terms. Not read: the runtime's own installer and its redistributable zip. Left out: the Main, Singleton and DDLM packages (push notifications, unpackaged applications). About 337 MiB installed |
 
 No component is permanently rejected merely because a standalone vendor DOCX
 URL was not found. Current production acquisition supports the pinned VC DOCX;
@@ -142,7 +143,7 @@ components install them with msiexec as session 0's account, which is SYSTEM to 
   work around B108.
 - **Terms:** web pages, not documents. Edge: `https://explore.microsoft.com/en-us/edge/terms` (Microsoft Software
   License Terms, Microsoft Edge, as the MSI's own `edge://terms` shows). Copilot: the Microsoft Copilot Terms of Use,
-  `https://www.microsoft.com/en-us/microsoft-copilot/for-individuals/termsofuse` (its supplemental terms; they refer to
+  `https://www.microsoft.com/en-us/copilot/termsofuse` (its supplemental terms; they refer to
   the Microsoft Services Agreement). The pages' markup changes with every site build, so `extract_html_terms` takes
   the text of the page's `<main>` element (no scripts or styles) from the agreement's heading (`terms_start`) on, and
   that text's hash is what is pinned (`terms_sha256` and `terms_text_sha256` are the same). The pages are fetched with

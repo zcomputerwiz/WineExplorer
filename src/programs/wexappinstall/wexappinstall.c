@@ -25,7 +25,8 @@
  * the package, and Install and Cancel. Install is there only when the signature is trusted (measured on Windows 11: for a
  * package whose publisher is not trusted the button is greyed out and the window says why; there is no way around it in
  * the window). Everything about the package comes from "wexappx query", which reads it as the installer does, and the
- * installing is "wexappx install" without --development; this program parses nothing itself.
+ * installing is "wexappx install" without --development; this program parses nothing itself. An app whose framework
+ * packages are not installed says which ones, and looks again when the window becomes active.
  *
  *   wexappinstall PACKAGE
  *
@@ -51,6 +52,22 @@
 struct info
 {
     WCHAR state[32], name[128], display[256], publisher[512], signer[256], version[64], problem[256], note[512];
+    WCHAR missing[1024];      /* the packages the app needs and that are not installed, one on a line */
+    unsigned int components;  /* which components of the setup bring some of them, a bit for each entry of component_titles */
+    BOOL others;              /* no component brings one of them */
+};
+
+/* The components of the setup that bring framework packages, and the packages (scripts/wex-components.py): a name covers every
+ * package whose name begins with it. scripts/test_component_uwp_frameworks.py compares the lists. */
+static const WCHAR *component_titles[] = { L"UWP application frameworks", L"Windows App Runtime" };
+static const struct { const WCHAR *name; unsigned int component; } offered[] =
+{
+    { L"Microsoft.UI.Xaml.2.8", 0 },
+    { L"Microsoft.NET.Native.Framework.2.2", 0 },
+    { L"Microsoft.NET.Native.Runtime.2.2", 0 },
+    { L"Microsoft.VCLibs.140.00", 0 },
+    { L"Microsoft.WindowsAppRuntime.1.8", 1 },
+    { L"Microsoft.WindowsAppRuntime.2", 1 },
 };
 
 static struct info info;
@@ -59,7 +76,7 @@ static HWND main_window, heading, details, source, message, install_button, canc
 static HFONT font, heading_font;
 static HANDLE install_process, install_log = INVALID_HANDLE_VALUE;
 static WCHAR log_path[MAX_PATH];
-static BOOL installing;
+static BOOL installing, was_inactive;
 
 static void wexappx_path( WCHAR *path, DWORD size )
 {
@@ -93,6 +110,26 @@ static HANDLE run_wexappx( const WCHAR *args, HANDLE log )
     return process.hProcess;
 }
 
+/* missing=NAME version VERSION: "NAME, version VERSION or later" on a line of its own */
+static void add_missing( struct info *info, const WCHAR *value )
+{
+    const WCHAR *version = wcsstr( value, L" version " );
+    WCHAR line[320];
+    unsigned int i;
+
+    if (!version) return;
+    swprintf( line, ARRAY_SIZE(line), L"\r\n%.*s, version %.40s or later", (int)min( version - value, 200 ), value, version + 9 );
+    if (wcslen( info->missing ) + wcslen( line ) < ARRAY_SIZE(info->missing)) wcscat( info->missing, line );
+    for (i = 0; i < ARRAY_SIZE(offered); i++)
+    {
+        size_t len = wcslen( offered[i].name );
+        /* the whole name, or the name with a further part (Microsoft.VCLibs.140.00.UWPDesktop) */
+        if (!wcsncmp( value, offered[i].name, len ) && (value[len] == ' ' || value[len] == '.')) break;
+    }
+    if (i < ARRAY_SIZE(offered)) info->components |= 1u << offered[i].component;
+    else info->others = TRUE;
+}
+
 static void set_field( struct info *info, const WCHAR *key, size_t key_len, const WCHAR *value )
 {
     struct { const WCHAR *key; WCHAR *dest; size_t size; } fields[] =
@@ -104,6 +141,7 @@ static void set_field( struct info *info, const WCHAR *key, size_t key_len, cons
     };
     unsigned int i;
 
+    if (key_len == 7 && !wcsncmp( key, L"missing", 7 )) { add_missing( info, value ); return; }
     for (i = 0; i < ARRAY_SIZE(fields); i++)
         if (wcslen( fields[i].key ) == key_len && !wcsncmp( fields[i].key, key, key_len ) && wcslen( value ) < fields[i].size)
             wcscpy( fields[i].dest, value );
@@ -172,6 +210,31 @@ static void common_name( const WCHAR *subject, WCHAR *out, size_t size )
 /* why the install is not offered; empty when it is */
 static const WCHAR *refusal_text(void)
 {
+    static WCHAR needs[2048];
+
+    if (!wcscmp( info.state, L"trusted" ) && info.missing[0])
+    {
+        BOOL first = TRUE;
+        unsigned int i;
+
+        /* how to get them comes before the list, so that a long list cannot push it out of the window */
+        wcscpy( needs, L"This app needs packages that are not installed on this computer. " );
+        for (i = 0; i < ARRAY_SIZE(component_titles); i++)
+        {
+            if (!(info.components & (1u << i))) continue;
+            wcscat( needs, first ? L"Install \"" : L" and \"" );
+            wcscat( needs, component_titles[i] );
+            wcscat( needs, L"\"" );
+            first = FALSE;
+        }
+        if (!first) wcscat( needs, L" from Administrative Tools, Windows Components" );
+        if (info.others)
+            wcscat( needs, first ? L"If you have their files (.msix or .appx), open them to install them"
+                                 : L", and open the files (.msix or .appx) of the others" );
+        wcscat( needs, L". Then come back to this window." );
+        wcscat( needs, info.missing );
+        return needs;
+    }
     if (!wcscmp( info.state, L"trusted" )) return L"";
     if (!wcscmp( info.state, L"untrusted" ))
         return L"The certificate of the publisher of this package is not trusted on this computer, so the package cannot be "
@@ -274,6 +337,20 @@ static LRESULT CALLBACK window_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
 {
     switch (msg)
     {
+    case WM_ACTIVATE:
+        /* back from installing what was missing: look again (not when the window is shown for the first time) */
+        if (LOWORD(wp) == WA_INACTIVE) was_inactive = TRUE;
+        else if (was_inactive)
+        {
+            was_inactive = FALSE;
+            if (info.missing[0] && !installing)
+            {
+                memset( &info, 0, sizeof(info) );
+                load_info();
+                update_texts();
+            }
+        }
+        break;
     case WM_CREATE:
     {
         HINSTANCE instance = GetModuleHandleW( NULL );
@@ -281,14 +358,14 @@ static LRESULT CALLBACK window_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
 
         main_window = hwnd;
 
-        heading = CreateWindowW( L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT | SS_ENDELLIPSIS, 24, 20, 420, 36, hwnd, NULL, instance, NULL );
-        details = CreateWindowW( L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT, 24, 66, 420, 44, hwnd, NULL, instance, NULL );
-        source = CreateWindowW( L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT | SS_PATHELLIPSIS, 24, 112, 572, 22, hwnd, NULL, instance, NULL );
-        message = CreateWindowW( L"STATIC", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | SS_LEFT, 24, 150, 572, 100, hwnd, NULL, instance, NULL );
-        install_button = CreateWindowW( L"BUTTON", L"Install", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 396, 276, 96, 28, hwnd, (HMENU)ID_INSTALL, instance, NULL );
-        cancel_button = CreateWindowW( L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 500, 276, 96, 28, hwnd, (HMENU)ID_CANCEL, instance, NULL );
-        font = CreateFontW( -15, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI" );
-        heading_font = CreateFontW( -26, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI" );
+        heading = CreateWindowW( L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, 24, 20, 420, 36, hwnd, NULL, instance, NULL );
+        details = CreateWindowW( L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX, 24, 66, 420, 44, hwnd, NULL, instance, NULL );
+        source = CreateWindowW( L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX | SS_PATHELLIPSIS, 24, 112, 572, 22, hwnd, NULL, instance, NULL );
+        message = CreateWindowW( L"STATIC", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | SS_LEFT | SS_NOPREFIX, 24, 144, 572, 170, hwnd, NULL, instance, NULL );
+        install_button = CreateWindowW( L"BUTTON", L"Install", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 396, 326, 96, 28, hwnd, (HMENU)ID_INSTALL, instance, NULL );
+        cancel_button = CreateWindowW( L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 500, 326, 96, 28, hwnd, (HMENU)ID_CANCEL, instance, NULL );
+        font = CreateFontW( -15, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, DEFAULT_QUALITY, 0, L"Segoe UI" );
+        heading_font = CreateFontW( -26, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, DEFAULT_QUALITY, 0, L"Segoe UI" );
         SendMessageW( heading, WM_SETFONT, (WPARAM)heading_font, TRUE );
         SendMessageW( details, WM_SETFONT, (WPARAM)font, TRUE );
         SendMessageW( source, WM_SETFONT, (WPARAM)font, TRUE );
@@ -360,7 +437,7 @@ int WINAPI wWinMain( HINSTANCE instance, HINSTANCE previous, WCHAR *command, int
     RegisterClassW( &wc );
     SystemParametersInfoW( SPI_GETWORKAREA, 0, &area, 0 );
     window = CreateWindowW( L"WexAppInstall", L"App Installer", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE,
-                            (area.right - area.left - 640) / 2, (area.bottom - area.top - 400) / 2, 640, 400, NULL, NULL, instance, NULL );
+                            (area.right - area.left - 640) / 2, (area.bottom - area.top - 410) / 2, 640, 410, NULL, NULL, instance, NULL );
     if (!window) return 1;
     while (GetMessageW( &msg, NULL, 0, 0 ))
     {

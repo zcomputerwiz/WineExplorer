@@ -22,7 +22,8 @@
 /* wex-winctl monitors                 one line per monitor: left top right bottom (virtual-screen pixels)
  * wex-winctl TITLE state              window and client rectangles, and min/max/normal; exit 1 if there is none
  * wex-winctl TITLE max | restore      ShowWindow(SW_MAXIMIZE / SW_RESTORE)
- * wex-winctl TITLE full | unfull      full screen as games do it (caption and thick frame off, SetWindowPos to the whole screen) and back
+ * wex-winctl TITLE full | unfull      full screen as games do it (caption and thick frame off, SetWindowPos to its whole monitor) and back
+ * wex-winctl TITLE click              where scale-window-probe.exe was clicked last (client area), "none"; forgets it
  * wex-winctl TITLE smax | srestore   PostMessage(WM_SYSCOMMAND, SC_MAXIMIZE / SC_RESTORE): what the caption buttons send
  * wex-winctl TITLE move X Y           SetWindowPos to X,Y (window rectangle, size kept)
  * wex-winctl TITLE grow DX DY         SetWindowPos larger by DX,DY at the same top left
@@ -216,8 +217,11 @@ int wmain( int argc, WCHAR **argv )
         SetPropW( hwnd, L"wexfs", (HANDLE)(style | 1) );   /* | 1 so that a style of 0 is not "no property" */
         SetWindowLongPtrW( hwnd, GWL_STYLE, style & ~(LONG_PTR)(WS_CAPTION | WS_THICKFRAME) );
         /* as tests/uwp/lab-helpers/fullscreen-control.c does: the window is put on the whole screen by SetWindowPos, it is
-         * not maximized again */
-        SetWindowPos( hwnd, NULL, 0, 0, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ),
+         * not maximized again. The screen is the monitor it is on. */
+        MONITORINFO mi = { sizeof(mi) };
+        GetMonitorInfoW( MonitorFromWindow( hwnd, MONITOR_DEFAULTTONEAREST ), &mi );
+        SetWindowPos( hwnd, NULL, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
+                      mi.rcMonitor.bottom - mi.rcMonitor.top,
                       SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED );
     }
     else if (!wcscmp( argv[2], L"unfull" ))
@@ -260,6 +264,12 @@ int wmain( int argc, WCHAR **argv )
     }
     else if (!wcscmp( argv[2], L"smax" )) PostMessageW( hwnd, WM_SYSCOMMAND, SC_MAXIMIZE, 0 );
     else if (!wcscmp( argv[2], L"srestore" )) PostMessageW( hwnd, WM_SYSCOMMAND, SC_RESTORE, 0 );
+    else if (!wcscmp( argv[2], L"click" ))
+    {
+        DWORD pos = (DWORD)(ULONG_PTR)RemovePropW( hwnd, L"wexclick" );
+        if (pos) printf( "%lu %lu\n", pos & 0x7fff, pos >> 16 & 0x7fff );
+        else printf( "none\n" );
+    }
     else if (!wcscmp( argv[2], L"move" ) && argc >= 5)
         SetWindowPos( hwnd, NULL, _wtoi( argv[3] ), _wtoi( argv[4] ), 0, 0,
                       SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );

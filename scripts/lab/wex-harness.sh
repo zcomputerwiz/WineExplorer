@@ -201,6 +201,11 @@ if want static; then
         proto server/protocol.def include/wine/server_protocol.h SERVER_PROTOCOL_VERSION
         proto include/wine/wex_session0.h include/wine/wex_session0.h WEX_SESSION0_VERSION
     fi
+    # the vendors' licence texts as reviewed: a component whose text has gone or changed cannot be installed any more, and no
+    # other check installs uwp-frameworks or vcrun2022 (BXAML-88). Reads only; no answer from the network is no failure.
+    ( "${G[@]}" --git-dir="$SHARED" archive "$REV" scripts | tar x -C "$H" && timeout 300 python3 "$H/scripts/wex-components.py" --check-terms ) > "$H/terms.log" 2>&1
+    case $? in 0) echo "licence texts as reviewed" ;; 1) tail -12 "$H/terms.log"; fail "a component's licence text has gone or changed (wex-components.py --check-terms)" ;;
+        *) echo "WARNING: the licence texts could not be checked:"; tail -3 "$H/terms.log" ;; esac
     # As root: what the batch has always run. As wextest: tests that pass without rights (tried 2026-12-18). Not here:
     # test_component_machine_links, test_component_recovery, test_sysrun_conf, test_component_review and
     # test_component_runtime_artifacts need root and have not been checked for what they change on the machine;
@@ -437,11 +442,14 @@ if want bint; then
     # batch 1266: two monitors (Xorg with the dummy driver, BINT-65), Folder Options, the desktop's icons with single click
     x11case two x11-two-monitors.sh "PASS x11 two monitors"
     x11case folderopt ../folder-options-check.sh "PASS folder-options-check"
+    # what is typed as a password in Setup and OOBE is what the logon screen sends (B325)
+    x11case dlgtext ../dlgtext-check.sh "PASS dlgtext-check"
     x11case deskclick x11-desktop-click.sh "PASS x11 desktop click"
     # the window in front keeps the keyboard when Wine makes its X window again (BINT-76)
     x11case remade x11-remade-focus.sh "PASS x11 remade-focus"
     # and does not go below the desktop then; the mouse goes through the holes of windows (BINT-77)
     x11case order x11-remade-order.sh "PASS x11 remade-order"
+    x11case smoothing x11-font-smoothing.sh "PASS x11 font smoothing"
     # a slow setup step's evidence is kept from a run that passed as well
     for f in "$H"/x11*/slow-*.txt; do
         [ -e "$f" ] && mkdir -p "$K" && cp "$f" "$K/$(basename "${f%/*}")-${f##*/}"
@@ -571,6 +579,10 @@ if want wexcomp; then
             pcase held CASE=held
             # a window whose monitor goes is on the one that is left (BINT-65)
             for st in normal max full; do pcase unplug-$st CASE=unplug-windows OUTPUTS=2 STATE=$st WEX_LAB_OUTPUT_HOTPLUG=1; done
+            # maximized on the second monitor, at 150% on the right and at 100% on the left (BINT-83)
+            pcase max-monitor-right CASE=max-monitor OUTPUTS=2
+            pcase max-monitor-left CASE=max-monitor OUTPUTS=2 OUT2POS=-1280,0 OUT2SCALE=1
+            pcase max-monitor-dpi CASE=max-monitor OUTPUTS=2 LOGPIXELS=144
             # the thumbnails and the first Alt+Tab in the Wayland session; the script makes a prefix of its own and wants a new OUT
             THPFX=${L:?}/$TAG-thpfx; rm -rf "$THPFX" "$XO/thumbs"
             COMP="$XC/build/labwc" W="$B" WINEPREFIX="$THPFX" OUT="$XO/thumbs" timeout 1200 \

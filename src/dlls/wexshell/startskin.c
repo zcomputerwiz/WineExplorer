@@ -632,7 +632,7 @@ static HFONT parse_font(const WCHAR *str, const WCHAR *def_face, int def_size, i
     return CreateFontW(-MulDiv(size, dpi, 72), 0, 0, 0, weight,
                        italic, FALSE, FALSE, DEFAULT_CHARSET,
                        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                       CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
+                       DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
                        face);
 }
 

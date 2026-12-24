@@ -84,6 +84,14 @@ class RecoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Invalid operation ID'):
             c.reconcile_operation('../anything', 'Inspected synthetic fixture')
 
+    def test_the_journal_takes_an_operation_of_every_component(self):
+        operations = {c.new_operation_id(verb): {'verb': verb, 'sha': 'a' * 64, 'status': 'SUCCESS'} for verb in c.COMPONENTS}
+        self.assertTrue(any('-' in operation for operation in operations))
+        self.journal.write_text(json.dumps(operations))
+        self.assertEqual(c.read_operation_journal(), operations)
+        with self.assertRaisesRegex(ValueError, 'Invalid operation ID'):
+            c.new_operation_id('../anything')
+
     def test_completed_or_missing_operation_not_rewritten(self):
         self.reconcile()
         before = self.journal.read_bytes()
