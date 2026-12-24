@@ -805,6 +805,8 @@ static void read_file_menu(void *arg)
         qsort(listing->entries, listing->count, sizeof(*listing->entries), compare_recent);
 }
 
+static const struct file_menu_listing *collect_file_menu(struct file_menu_slot *slot, ULONGLONG until);
+
 static void start_file_menu(struct file_menu_slot *slot, int csidl, BOOL seed)
 {
     struct file_menu_listing *listing;
@@ -816,6 +818,7 @@ static void start_file_menu(struct file_menu_slot *slot, int csidl, BOOL seed)
         clear_file_menu_slot(slot);
         lstrcpyW(slot->path, path);
     }
+    collect_file_menu(slot, 0);
     if (slot->job || !path[0] || !(listing = calloc(1, sizeof(*listing)))) return;
     lstrcpyW(listing->path, path);
     listing->recent = csidl == CSIDL_RECENT;

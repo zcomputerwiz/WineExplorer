@@ -479,3 +479,13 @@ covered by this fixture.
   Earlier shortcut runs stopped the server as soon as the target
   appeared and left four test helpers; those exact PIDs were stopped.
   The runner now waits for helper exit while its server remains live.
+
+### Review follow-up: Start list freshness (C1)
+
+The `recent-fresh` and `programs-fresh` fixtures leave the Start panel
+open without visiting the flyout, then add a document to Recent or
+install a program shortcut. Both new items were missing on the previous
+build and present on the first flyout after the fix, at both probe
+widths. The oracle is Wine's menu trace from the shell process. Earlier
+probe attempts failed to inspect cross-process menu handles; they are
+not counted. Both wexshell targets built.
