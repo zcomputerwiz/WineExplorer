@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# WineExplorer: a unit of the user manager. Every quarter of an hour the service goes on with what it could not finish; without anything to do its
+# condition ends it before a program starts. (By the calendar: a unit that is only skipped would not start a timer that counts from its end)
+[Unit]
+Description=Try again to recover this account's protected data (WineExplorer)
+
+[Timer]
+OnCalendar=*:0/15
+RandomizedDelaySec=1min
+
+[Install]
+WantedBy=default.target

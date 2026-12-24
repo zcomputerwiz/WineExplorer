@@ -82,6 +82,86 @@ experimental entry below names its feature.
 * `dlls/comdlg32/filedlg.c`, `dlls/comdlg32/itemdlg.c`: forward `WM_SETTINGCHANGE` to the embedded shell view.
 * Test: `dlls/shell32/tests/settings.c` (new, added to `tests/Makefile.in`). Also `scripts/folder-options-check.sh`, with the dialog and a folder window.
 
+## crypt32, ntdll, server: CryptProtectData keys held by the server, per SID and for the machine (BXSRV-12 step 1, Wine branch `claude/bxsrv12-step1` 1bec049d, abcaf7a8, 32096668, 5ef54e2b, 2ac4297f, 243e5c5b and f2c9cf88, 2026-12-21)
+
+* `dlls/crypt32/protectdata.c`: new blobs are format v2 (`docs/DPAPI_SECRETS.md` 4.4). The key comes from the server
+  (`NtWexGetProtectKey`); the data is AES-256-CBC with an encrypt-then-MAC HMAC-SHA-512 over the whole serialized blob,
+  checked before decrypting, all through bcrypt. info1 holds the secret id, data0 the scope (`CRYPTPROTECT_LOCAL_MACHINE`
+  is honoured). The old format ("Wine Crypt32 ok", keyed by the user name and a constant, so anyone could forge it) was
+  still read in step 1; step 2 removes it (next section). The errors are the ones measured on Windows (section 8): no such key
+  `NTE_BAD_KEY_STATE`, no key store `ERROR_PATH_NOT_FOUND`, identification or anonymous token 6000 (protect) and 5
+  (unprotect), keys not open 5 (protect) and `NTE_BAD_KEY_STATE` (unprotect), a changed blob or wrong entropy
+  `ERROR_INVALID_DATA`. Passing conditions keep errors of their own (`ERROR_TIMEOUT`, `ERROR_NOT_ENOUGH_MEMORY`,
+  `ERROR_BUSY` after the client's retries of a busy key folder), never a lost key or a bad blob. The reader refuses a
+  description that is not one null-terminated string and a stated length that wraps (stock reads past both).
+* `dlls/ntdll/sec.c`, `ntdll.spec`, `include/winternl.h`: the private export `NtWexGetProtectKey` (a server request,
+  as `NtLookupWexAccountSid`; it waits when another server answers).
+* `server/wex_protect.c` (new), `protocol.def` (`get_protect_key`, `get_protect_key_result`): the key is
+  HMAC-SHA256 of a 32-byte secret, the scope and a salt the server draws; a secret never leaves the server. A user's own
+  SID in a user's server: the WEXPROT file in `~/.local/share/wineexplorer/protect` (a file protector in step 1); any
+  other SID, and every SID without session 0, `<prefix>/wex/protect/<SID>`; the machine in session 0's prefix (or the
+  one prefix without session 0). Made at first use, atomically. An identification or anonymous token is refused.
+* `server/session0_x.c`, `include/wine/wex_session0.h` (`WEX_X_PROTECT`): a user's server asks session 0 for a machine
+  key; session 0 asks the user's own server (by SID, through the accounts map) for the key of a thread impersonating
+  that user, and fails as Windows without a loaded profile when it is not running. Only the derived key crosses.
+* `server/wex_secret.c` (new): SHA-256, HMAC, random bytes and the checked secret-file reads and atomic creation, moved
+  out of `server/stored_sd.c`, which now uses them (its machine key is created atomically too).
+* `dlls/rsaenh/rsaenh.c`, `dlls/dssenh/main.c`: a stored key pair in the v2 format (or a later one) that does not open is **closed**, not
+  absent. As on Windows (measured 2026-12-23, `DPAPI_SECRETS.md` section 8) the key set does not open then: `CryptAcquireContext` fails with
+  `NTE_BAD_KEY_STATE`, whatever its other key pair is, and writes nothing (rsaenh otherwise stores a container's keys again when it is released);
+  `CRYPT_NEWKEYSET` gives `NTE_EXISTS`. Before BXSRV-12 the container opened empty, a program was told `NTE_NO_KEY`, made a new key, and that
+  was written over the stored one. With stock crypt32 that could not happen for a passing reason; with keys from the
+  server it can (session 0 down, a busy key folder, a user's keys closed). A value in any other format still counts as
+  no key. `CRYPT_DELETEKEYSET` still removes such a key set. rsaenh's `read_key_container` also closes the registry key that it opens (stock Wine
+  leaves one handle behind for each open).
+* `dlls/crypt32/cert.c` (`CRYPT_AcquirePrivateKeyFromProvInfo`): the machine's key set of the same name is not tried when the user's is only closed
+  (`NTE_BAD_KEY_STATE`); it would be another key. The caller gets `CRYPT_E_NO_KEY_PROPERTY` as before; what Windows gives is not measured.
+* Why: BXSRV-12 (`docs/DPAPI_SECRETS.md`); stock Wine's blobs open for anyone with the same user name.
+* Test: `dlls/crypt32/tests/protectdata.c` (`test_scopes_and_changes`, `test_impersonation_level`: both scopes, a new
+  salt per blob, changed bytes, an unknown secret id, a relabelled scope, identification), 70 tests at 64 and 32 bits
+  with no failures; suite section `s0_dpapi` (`scripts/bxsrv12-dpapi-probe.c`): the home and prefix files, both
+  forwards, other accounts' blobs, identification, 32-bit clients, and a machine key set whose secret is moved away
+  (the first key is still there afterwards). `dlls/rsaenh/tests/rsaenh.c` and `dlls/dssenh/tests/dssenh.c`
+  `test_closed_key`: 5 failures each at 64 and 32 bits without the guard, the stored key pair overwritten; none with it.
+
+## crypt32: Wine's old CryptProtectData format is no longer read (BXSRV-12 step 2, Wine branch `claude/bxsrv12-step2` ac07c80e, 2026-12-21)
+
+* `dlls/crypt32/protectdata.c`: the old decryption is removed (the key from the user name and a constant, the unkeyed
+  SHA-1 fingerprint, `valid_protect_data`), with step 1's `ReadLegacyProtectedData` setting and its
+  `CRYPT_I_NEW_PROTECTION_REQUIRED` answer. A blob that is not v2 fails with `ERROR_INVALID_DATA`.
+* Why: anyone could make such a blob, so a program that accepts one accepts forgeries. The owner decided on 2026-12-21
+  that no existing Wine install is upgraded in place; an import may read old data in a tool of its own
+  (`docs/DPAPI_SECRETS.md` 4.6, 4.10.7). Prefixes from before step 1 lose what they saved in the old format.
+* Test: `dlls/crypt32/tests/protectdata.c` `test_old_wine_format` makes a genuine old blob. Step 1's code opened it (2
+  failures of 90 at each width); without the old path it is refused (90 tests, no failures, 64 and 32 bits).
+
+## server: session 0 opens a user's CryptProtectData keys only with a token of that user's session (BXSRV-12 step 2, Wine branch `claude/bxsrv12-step2` b69a6bec, 2026-12-21)
+
+* `server/wex_protect.c` (`peer_of_token`), `server/token.c` (`token_link_session`): session 0 asks a user's own server for a key
+  only when the impersonation token is link-bound, and asks the server of the session the token is bound to, if that is
+  the server of the token's user. Step 1 looked at the token's SID alone. Copies and filtered copies of a session's
+  token keep the binding.
+* Why: a token that session 0 makes for a user without a logon (NtCreateToken, an S4U logon one day) must not open that
+  user's data, as on Windows (`docs/DPAPI_SECRETS.md` 4.10.2). Nothing can make one today: no Wine token has
+  SeCreateTokenPrivilege.
+* Test: suite section `s0_dpapi` (the probe's `tokens` mode): the session's token, a duplicate and a filtered copy work.
+  With the privilege check lifted in a lab build, a token made in session 0 is refused; without this change it opened the
+  user's blob.
+
+## rsaenh: a key pair is stored when it is made, or not made (BXSRV-12 step 2, Wine branch `claude/bxsrv12-step2` 10a8d117, 2026-12-22)
+
+* `dlls/rsaenh/rsaenh.c` (`store_key_pair`, `store_key_container_key` (new), `create_container_key`, `release_and_install_key`,
+  `import_private_key`, `RSAENH_CPGenKey`): `CryptGenKey` and `CryptImportKey` write a key pair of a persistent key set at once, and
+  fail with the storing's error when that is not possible; the key set then keeps the pair that it had. Only the new pair is
+  written, so that one registry value decides and the other pair is not at risk. A key set opened with
+  `CRYPT_VERIFYCONTEXT` stores nothing (an imported pair was written to the registry before).
+* Why: stock Wine wrote a generated pair only when the key set was closed, and ignored every failure. A program that crashed, or whose
+  key could not be protected (a user's keys closed, session 0 stopped), had been told that its key exists and lost it. dssenh
+  stores at once and reports already. Windows gives 5 too when a key pair cannot be stored in a key set that the user may only read.
+* Test: suite section `s0_dpapi_logon` (`dpl_a_new_key_is_stored_at_once`, `dpl_a_key_that_cannot_be_stored_is_not_made`,
+  `dpl_and_no_key_that_was_not_stored`); `dlls/rsaenh/tests/rsaenh.c` `test_store_one_pair`. Wine's other rsaenh, dssenh, crypt32 (protectdata, cert, msg), schannel and advapi32 crypt
+  tests give the same counts before and after, at 64 and 32 bits.
+
 ## rpcrt4: RpcServerInqCallAttributesW/A and RpcServerInqBindingHandle (WO-A, Wine branch `claude/rpc-call-attributes` 08c53f94 and dde6169d, 2026-12-12)
 
 * `dlls/rpcrt4/rpc_binding.c`, `rpcrt4.spec`, `include/rpcasync.h`, `include/rpcdce.h`: the two exports were stubs

@@ -1,0 +1,267 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * wex-protect-recover: a domain account's CryptProtectData secret and the domain controller (docs/DPAPI_SECRETS.md 4.9.10).
+ *
+ * Copyright 2026 WineExplorer contributors
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
+/* A unit of the user manager starts it on the flag that pam_wexprotect sets, and a timer again while something is left to do. One run does what is
+ * possible now and ends:
+ *   - the secret is open (in the user keyring), but no controller can give it back yet: a copy is wrapped for the domain's key and restored once;
+ *   - the password was changed elsewhere: the controller gives the secret back, and the kept key of the new password becomes its protector;
+ *   - older records that nothing opens any more: the same, and a link to the current one.
+ * It asks the controller without any lock, and protect.c reads the file again before each change. */
+
+#include <errno.h>
+#include <fcntl.h>
+#include <pwd.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <syslog.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "bkrp.h"
+#include "flag.h"
+#include "keyring.h"
+#include "protect.h"
+#include "recovery.h"
+
+#define WRAP_MS      35000      /* the helper ends itself after 30 s */
+#define REQUESTS_MAX 12         /* to the controller, in one run */
+#define FIRST_WAIT   3600       /* s, after a refusal; */
+#define NEXT_WAIT    86400      /* and after each later one (S2) */
+
+struct service
+{
+    struct protect ctx;
+    struct recovery r;
+    uint8_t        cert[BKRP_CERTIFICATE_MAX];
+    size_t         cert_len;    /* 0: the domain's key is not here (yet) */
+    uint8_t        guid[16];    /* its name, as in a wrapped copy */
+    int            left;        /* there is something to do another time */
+    int            refused;     /* a controller refused something in this run */
+};
+
+/* S-1-5-21-a-b-c-rid */
+static int parse_sid( const char *name, uint8_t sid[28] )
+{
+    unsigned int sub[5] = { 21 }, i, j;
+    char again[64];
+
+    if (sscanf( name, "S-1-5-21-%10u-%10u-%10u-%10u", &sub[1], &sub[2], &sub[3], &sub[4] ) != 4) return -1;
+    snprintf( again, sizeof(again), "S-1-5-21-%u-%u-%u-%u", sub[1], sub[2], sub[3], sub[4] );
+    if (strcmp( name, again )) return -1;
+    memcpy( sid, "\1\5\0\0\0\0\0\5", 8 );
+    for (i = 0; i < 5; i++) for (j = 0; j < 4; j++) sid[8 + 4 * i + j] = sub[i] >> (8 * j);
+    return 0;
+}
+
+/* ---- what protect.c calls ---- */
+
+static void log_msg( void *arg, const char *msg )
+{
+    (void)arg;
+    syslog( LOG_INFO, "%s", msg );
+}
+
+static int add_key( void *arg, const uint8_t id[WEXPROT_ID_SIZE], const uint8_t secret[WEXPROT_SECRET_SIZE] )
+{
+    const struct service *s = arg;
+
+    if (!keyring_add( s->ctx.name, id, secret )) return 0;
+    syslog( LOG_WARNING, "a key cannot be put into the keyring (error %d)", errno );
+    return -1;
+}
+
+static int get_key( void *arg, const uint8_t id[WEXPROT_ID_SIZE], uint8_t secret[WEXPROT_SECRET_SIZE] )
+{
+    const struct service *s = arg;
+
+    return keyring_get( s->ctx.name, id, secret );
+}
+
+/* (only a logon does these) */
+static int remove_keys( void *arg ) { (void)arg; return 0; }
+static void keep_kek( void *arg, const struct protect_kek *kek ) { (void)arg; (void)kek; }
+static void recover( void *arg, enum protect_recover why ) { (void)arg; (void)why; }
+
+/* ---- the work ---- */
+
+/* a copy that a controller has given back once, for the key that the domain prefers now */
+static void make_copy( struct service *s, const struct wexprot_record *rec, const uint8_t secret[WEXPROT_SECRET_SIZE] )
+{
+    uint8_t back[WEXPROT_SECRET_SIZE], out[BKRP_WRAPPED_MAX];
+    const uint8_t *wrapped;
+    uint32_t i, format;
+    int status;
+    size_t len;
+
+    if (!s->cert_len)
+    {
+        for (i = 0; i < rec->count; i++)
+            if (rec->protectors[i].state == WEXPROT_ACTIVE && protect_backup_data( &rec->protectors[i], &wrapped )) return;
+        s->left = 1;
+        return;
+    }
+    for (format = 3; format >= 2; format--) if (recovery_find_copy( rec, s->guid, format, WEXPROT_ACTIVE, &wrapped )) return;
+    s->left = 1;
+    for (format = 3; format >= 2; format--)
+    {
+        if (!(len = recovery_find_copy( rec, s->guid, format, WEXPROT_PENDING, &wrapped )))
+        {
+            if ((status = bkrp_wrap( format, s->cert, s->cert_len, s->ctx.sid, s->ctx.sid_len, secret, out, &len, WRAP_MS )))
+            {
+                syslog( LOG_WARNING, "no copy can be made for the domain's key (status %d)", status );
+                return;
+            }
+            if (protect_add_backup( &s->ctx, s->r.dir_fd, rec->id, out, len )) return;
+            wrapped = out;
+        }
+        status = recovery_ask( &s->r, wrapped, len, back );
+        if (status == BKRP_OK && !memcmp( back, secret, sizeof(back) ))
+        {
+            if (!protect_confirm_backup( &s->ctx, s->r.dir_fd, rec->id, wrapped, len, back ))
+            {
+                syslog( LOG_NOTICE, "the domain can give this account's key back from now on" );
+                s->left = 0;
+            }
+            explicit_bzero( back, sizeof(back) );
+            return;
+        }
+        explicit_bzero( back, sizeof(back) );
+        if (status != BKRP_OK && status != BKRP_REFUSED && status != BKRP_BAD_REQUEST) return;
+        syslog( LOG_WARNING, "the domain controller does not give the key back that was wrapped in format %u", format );
+        s->refused = 1;  /* the older format, then */
+    }
+}
+
+static void work( struct service *s )
+{
+    uint8_t secret[WEXPROT_SECRET_SIZE];
+    struct wexprot file;
+    int open, status, copy_left;
+    uint32_t i;
+
+    if (protect_read( &s->ctx, s->r.dir_fd, &file )) return;
+    if (!file.count) goto done;
+    if ((open = recovery_from_keyring( &s->r, &file.records[0], secret ))) s->left = !!recovery_use_kept_key( &s->r, &file.records[0], secret );
+    else if (!(status = recovery_restore( &s->r, &file.records[0], secret )))
+    {
+        s->left = !!recovery_finish( &s->r, &file.records[0], secret );
+        open = 1;
+    }
+    else if (status > 0)
+    {
+        s->left = 1;
+        if (status == BKRP_REFUSED)
+        {
+            syslog( LOG_WARNING, "the domain controller refuses to give this account's key back" );
+            s->refused = 1;
+            protect_note_refusal( &s->ctx, s->r.dir_fd, file.records[0].id, time( NULL ) );
+        }
+    }
+    if (!open) goto done;
+
+    protect_forget_refusal( &s->ctx, s->r.dir_fd );
+    copy_left = s->left;
+    s->left = 0;
+    make_copy( s, &file.records[0], secret );
+    s->left |= copy_left;
+    /* what neither a password nor a link has opened */
+    for (i = 1; i < file.count; i++)
+    {
+        if (recovery_from_keyring( &s->r, &file.records[i], secret ) || (status = recovery_restore( &s->r, &file.records[i], secret )) == -1) continue;
+        if (status == BKRP_OK && !protect_secret_back( &s->ctx, s->r.dir_fd, file.records[i].id, secret )) continue;
+        s->left = 1;
+        if (status == BKRP_REFUSED) s->refused = 1;
+        else break;
+    }
+done:
+    explicit_bzero( secret, sizeof(secret) );
+    wexprot_free( &file );
+}
+
+int main(void)
+{
+    static struct service s;
+    struct rlimit none = { 0, 0 };
+    struct passwd *pw;
+    struct flag flag;
+    uint8_t sid[28];
+    int home_fd;
+    time_t now;
+
+    /* a secret passes through this process (S4) */
+    if (setrlimit( RLIMIT_CORE, &none ) || prctl( PR_SET_DUMPABLE, 0 )) return 1;
+    openlog( "wex-protect-recover", 0, LOG_AUTHPRIV );
+    signal( SIGPIPE, SIG_IGN );
+    umask( 077 );
+    if (getuid() < 1000 || getuid() != geteuid() || !flag_take( &flag )) return 0;
+    now = time( NULL );
+    if (flag.next > now && flag.next <= now + NEXT_WAIT) return 0;  /* (a time further away is none of ours) */
+    if (parse_sid( flag.sid_name, sid ))
+    {
+        flag_drop( &flag );
+        return 0;
+    }
+    s.ctx.sid = sid;
+    s.ctx.sid_len = sizeof(sid);
+    s.ctx.name = flag.sid_name;
+    s.ctx.domain = 1;
+    s.ctx.add_key = add_key;
+    s.ctx.get_key = get_key;
+    s.ctx.remove_keys = remove_keys;
+    s.ctx.keep_kek = keep_kek;
+    s.ctx.recover = recover;
+    s.ctx.log = log_msg;
+    s.ctx.arg = &s;
+    s.r.ctx = &s.ctx;
+    s.r.ccache = flag.ccache[0] ? flag.ccache : NULL;
+    s.r.requests = REQUESTS_MAX;
+    s.r.dir_fd = -1;
+    if ((pw = getpwuid( getuid() )) && (home_fd = open( pw->pw_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC )) != -1)
+    {
+        s.r.dir_fd = protect_open_folder( home_fd, 0 );
+        if (s.r.dir_fd == -1 && errno == ENOENT)  /* nothing was protected yet */
+        {
+            flag_drop( &flag );
+            return 0;
+        }
+        close( home_fd );
+    }
+    if (s.r.dir_fd == -1 || protect_init() || keyring_prepare())
+    {
+        syslog( LOG_WARNING, "the protector folder or the keyring cannot be used (error %d)", errno );
+        return 1;
+    }
+    if (!recovery_preferred( flag.sid_name, s.guid, s.cert, &s.cert_len )) s.cert_len = 0;
+    work( &s );
+    if (!s.left) flag_drop( &flag );
+    else
+    {
+        flag.refusals = s.refused ? flag.refusals + 1 : 0;
+        flag.next = !s.refused ? 0 : time( NULL ) + (flag.refusals == 1 ? FIRST_WAIT : NEXT_WAIT);
+        flag_keep( &flag );
+    }
+    return 0;
+}

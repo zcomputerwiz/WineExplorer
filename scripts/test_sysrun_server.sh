@@ -212,6 +212,8 @@ s0_link2         s0_base            n   s0
 s0_programs      s0_base            n   s0
 s0_service       s0_base            n   s0
 s0_stored_sd     s0_base            n   s0
+s0_dpapi         s0_base            n   s0
+s0_dpapi_logon   s0_base            n   s0
 s0_owner_rights  s0_base,c5_build   n   s0
 s0_owner_runs    s0_base,c5_build   n   s0
 s0_links         s0_base            n   s0
@@ -9365,6 +9367,258 @@ echo "s0 links: through [$through ] lost [$lost ]"; rm -rf "$SL" "$ST" "$SO"
 [ -z "$lost" ] || fail "a program of session 0 cannot do any more:$lost"
 [ -z "$through" ] || fail "a program of session 0 went through a user's link:$through"
 ok bxsrv38_a_users_link_leads_session0s_programs_nowhere
+true; ); section_leave $?; fi
+
+if section s0_dpapi; then set +e; ( section_enter
+# BXSRV-12 (docs/DPAPI_SECRETS.md, build step 1): CryptProtectData's keys come from the server. A user's own keys are
+# in the user's home (WEXPROT, 4.8.2); the machine's only in session 0's prefix (C3): a user's server asks session 0
+# for a machine-scope key, and session 0 asks the user's own server for the key of a thread impersonating that user
+# (4.2). Only a derived key crosses. The errors are Windows' (section 8): another account's user blob
+# NTE_BAD_KEY_STATE, an identification token ERROR_ENCRYPTION_FAILED (protect) and ERROR_ACCESS_DENIED (unprotect).
+for b in 64 32; do
+    CC=x86_64-w64-mingw32-gcc; [ $b = 64 ] || CC=i686-w64-mingw32-gcc
+    $CC -O2 -Wall -o "$ROOT/probes/dpapi$b.exe" "$SRC/scripts/bxsrv12-dpapi-probe.c" -lcrypt32 -ladvapi32 -lwtsapi32 -lsecur32 ||
+        fail "s0_dpapi: cannot build the probe ($b)"
+done
+DPD="$M/drive_c/ProgramData/wexdpapi"
+mkdir -p "$DPD" && cp "$ROOT/probes/dpapi64.exe" "$ROOT/probes/dpapi32.exe" "$DPD/" && chmod 755 "$DPD" "$DPD"/*.exe ||
+    fail "s0_dpapi: cannot place the probe in ProgramData"
+dp_s0() { s0_wine "$DPD/dpapi${DPB:-64}.exe" "$@" | tr -d '\r'; }   # a program of session 0 (LocalSystem)
+dp_user() { wine_as "$STD" "$DPD/dpapi${DPB:-64}.exe" "$@" 2>/dev/null | tr -d '\r'; }
+dp_blob() { sed -n 's/^prot=0x0 blob=\([0-9a-f]*\)$/\1/p' <<<"$1"; }
+dp_expect()   # check-name want-regex output
+{
+    grep -Eq "$2" <<<"$3" || { echo "$3" >&2; grep -a 'wex_protect\|x0:' "$ROOT/session0.log" 2>/dev/null | tail -5 >&2 || true; fail "$1"; }
+    ok "$1"
+}
+kill_servers
+el_up "$STD"
+STD_HOME="$(getent passwd "$STD" | cut -d: -f6)"
+DPH="$STD_HOME/.local/share/wineexplorer/protect"
+
+# the user's own scope, in the user's server: one protector file in the home, mode 600, nothing in the prefix
+OUT="$(dp_user prot user)"; U1="$(dp_blob "$OUT")"
+[ -n "$U1" ] || { echo "$OUT" >&2; fail dpapi_user_protects_in_its_own_scope; }
+ok dpapi_user_protects_in_its_own_scope
+dp_expect dpapi_user_unprotects_its_own_blob '^unprot=0x0 match=1$' "$(dp_user unprot "$U1")"
+dp_expect dpapi_32bit_user_unprotects_the_64bit_blob '^unprot=0x0 match=1$' "$(DPB=32 dp_user unprot "$U1")"
+dp_expect dpapi_fresh_blob_needs_no_new_protection '^verify=0x0 last=0x0$' "$(dp_user verify "$U1")"
+OUT="$(dp_user prot user)"; U2="$(dp_blob "$OUT")"
+[ -n "$U2" ] && [ "$U1" != "$U2" ] || { echo "$OUT" >&2; fail dpapi_two_blobs_of_the_same_text_differ; }
+ok dpapi_two_blobs_of_the_same_text_differ
+DPF="$(ls "$DPH" 2>/dev/null)"
+[[ "$DPF" == S-1-5-21-* ]] && [ "$(wc -l <<<"$DPF")" = 1 ] && [ "$(stat -c '%a %U' "$DPH/$DPF")" = "600 $STD" ] &&
+    [ "$(stat -c '%a' "$DPH")" = 700 ] || { ls -la "$DPH" >&2; fail dpapi_users_keys_are_in_its_home_mode_600; }
+ok dpapi_users_keys_are_in_its_home_mode_600
+[ ! -e "$STD_HOME/.wine/wex/protect/$DPF" ] || fail dpapi_users_keys_are_not_in_its_prefix
+ok dpapi_users_keys_are_not_in_its_prefix
+
+# the machine scope: the user's server asks session 0 (C3); only session 0's prefix holds the machine's secret
+OUT="$(dp_user prot machine)"; UM="$(dp_blob "$OUT")"
+[ -n "$UM" ] || { echo "$OUT" >&2; fail dpapi_user_protects_in_machine_scope_through_session0; }
+ok dpapi_user_protects_in_machine_scope_through_session0
+dp_expect dpapi_session0_opens_the_users_machine_blob '^unprot=0x0 match=1$' "$(dp_s0 unprot "$UM")"
+OUT="$(dp_s0 prot machine)"; SM="$(dp_blob "$OUT")"
+[ -n "$SM" ] || { echo "$OUT" >&2; fail dpapi_session0_protects_in_machine_scope; }
+ok dpapi_session0_protects_in_machine_scope
+dp_expect dpapi_user_opens_session0s_machine_blob '^unprot=0x0 match=1$' "$(dp_user unprot "$SM")"
+dp_expect dpapi_32bit_user_opens_session0s_machine_blob '^unprot=0x0 match=1$' "$(DPB=32 dp_user unprot "$SM")"
+[ ! -e "$STD_HOME/.wine/wex/protect/machine" ] || fail dpapi_no_machine_secret_in_a_users_prefix
+ok dpapi_no_machine_secret_in_a_users_prefix
+[ "$(stat -c '%a' "$M/wex/protect/machine" 2>/dev/null)" = 600 ] ||
+    { find "$M" "$STD_HOME" -path '*wex/protect*' -ls 2>/dev/null | head >&2; fail dpapi_machine_secret_in_session0s_prefix; }
+ok dpapi_machine_secret_in_session0s_prefix
+
+# another account's user blob: no such key, as on Windows (run 4); SYSTEM without impersonating holds no key of the
+# user's (Windows: ERROR_PATH_NOT_FOUND while SYSTEM has no key store, else the same NTE_BAD_KEY_STATE)
+dp_expect dpapi_system_cannot_open_the_users_blob_without_impersonating '^unprot=0x(3|8009000b)$' "$(dp_s0 unprot "$U1")"
+OUT="$(dp_s0 prot user)"; SU="$(dp_blob "$OUT")"
+[ -n "$SU" ] || { echo "$OUT" >&2; fail dpapi_system_protects_in_its_own_scope; }
+ok dpapi_system_protects_in_its_own_scope
+dp_expect dpapi_system_opens_its_own_blob '^unprot=0x0 match=1$' "$(dp_s0 unprot "$SU")"
+dp_expect dpapi_user_cannot_open_systems_user_blob '^unprot=0x8009000b$' "$(dp_user unprot "$SU")"
+
+# rsaenh: a stored machine key pair whose protecting key is out of reach is closed, not absent. A program that finds "no
+# key" makes a new one, which was then written over the stored one. The machine's secret is moved away for the time
+dp_s0 keyset del >/dev/null
+OUT="$(dp_s0 keyset make)"; KP="$(sed -n 's/.* pub=//p' <<<"$OUT")"
+[ -n "$KP" ] || { echo "$OUT" >&2; fail dpapi_machine_key_set_is_made; }
+ok dpapi_machine_key_set_is_made
+mv "$M/wex/protect/machine" "$M/wex/protect/machine.away" || fail "s0_dpapi: cannot move the machine secret away"
+OUT="$(dp_s0 keyset use)" || true   # the secret comes back whatever happens
+mv -f "$M/wex/protect/machine.away" "$M/wex/protect/machine"
+dp_expect dpapi_a_closed_machine_key_is_not_replaced '^acquire=0x8009000b$' "$OUT"
+OUT="$(dp_s0 keyset show)"
+[ "$(sed -n 's/.* pub=//p' <<<"$OUT")" = "$KP" ] || { echo "$OUT" >&2; fail dpapi_the_first_machine_key_is_still_there; }
+ok dpapi_the_first_machine_key_is_still_there
+# a machine key set that the user may only read (K4 of DPAPI_SECRETS.md section 8, Windows' errors): it opens, nothing is made over it
+dp_expect dpapi_a_machine_key_is_its_makers '^acquire=0x80090016$' "$(dp_user keyset show)"
+grep -q '^grant=0x0$' <<<"$(dp_s0 grant)" || fail "s0_dpapi: cannot give users the right to read the machine key"
+dp_expect dpapi_a_read_only_machine_key_is_not_replaced '^acquire=0x0 gen=0x5$' "$(dp_user keyset over)"
+[ "$(dp_user keyset show | sed -n 's/^acquire=0x0 get=0x0 pub=//p')" = "$KP" ] || { dp_user keyset show >&2; fail dpapi_the_user_reads_the_machine_key; }
+ok dpapi_the_user_reads_the_machine_key
+dp_s0 keyset del >/dev/null
+
+# session 0 impersonating the user: forwarded by SID to the user's own server, which answers for its own SID only
+s0_wine "$DPD/dpapi64.exe" impserve WexDpapi 240 > "$ROOT/dpapi-serve.out" 2>&1 &
+for i in $(seq 1 30); do grep -q '^serving=' "$ROOT/dpapi-serve.out" 2>/dev/null && break; sleep 1; done
+grep -q '^serving=' "$ROOT/dpapi-serve.out" || { cat "$ROOT/dpapi-serve.out" >&2; fail "s0_dpapi: session 0's pipe is not served"; }
+OUT="$(dp_user impprot WexDpapi impersonation)" || true; IU="$(dp_blob "$OUT")"
+[ -n "$IU" ] || { echo "$OUT" >&2; grep -a 'wex_protect\|x0:' "$ROOT/session0.log" 2>/dev/null | tail -5 >&2 || true; fail dpapi_session0_protects_as_the_impersonated_user; }
+ok dpapi_session0_protects_as_the_impersonated_user
+dp_expect dpapi_user_opens_what_session0_protected_as_it '^unprot=0x0 match=1$' "$(dp_user unprot "$IU")"
+dp_expect dpapi_session0_opens_the_users_blob_as_the_user '^unprot=0x0 match=1$' "$(dp_user impunprot WexDpapi impersonation "$U1")"
+dp_expect dpapi_no_quality_of_service_is_impersonation '^unprot=0x0 match=1$' "$(dp_user impunprot WexDpapi none "$U2")"
+dp_expect dpapi_32bit_client_impersonated '^unprot=0x0 match=1$' "$(DPB=32 dp_user impunprot WexDpapi impersonation "$U1")"
+dp_expect dpapi_impersonated_user_cannot_open_systems_blob '^unprot=0x8009000b$' "$(dp_user impunprot WexDpapi impersonation "$SU")"
+# the gate (4.10.2): session 0 opens a user's keys only with a token that came from the user's session or was made for
+# it, copies included. A token it makes itself (NtCreateToken) opens none; no Wine token may make one while the elevation
+# rules are on (0xc0000061), which is as good
+OUT="$(dp_s0 tokens)" || true
+for t in session duplicate filtered; do
+    dp_expect "dpapi_session0_opens_keys_with_the_users_${t}_token" "^$t prot=0x0 unprot=0x0 match=1\$" "$OUT"
+done
+dp_expect dpapi_a_token_without_a_logon_opens_no_keys '^made (status=0xc0000061|prot=0x5 unprot=0x8009000b match=0)$' "$OUT"
+grep '^made' <<<"$OUT"
+# C2: an identification token gets no keys, refused in session 0 before anything is forwarded (Windows: 6000 and 5)
+dp_expect dpapi_identification_cannot_protect '^prot=0x1770$' "$(dp_user impprot WexDpapi identification)"
+dp_expect dpapi_identification_cannot_unprotect '^unprot=0x5$' "$(dp_user impunprot WexDpapi identification "$U1")"
+pkill -u "$S0U" -f dpapi64.exe 2>/dev/null || true
+
+# session 0 stopped while the user is logged on: the machine's scope ends in an error, at once, and no machine secret is
+# made in the user's prefix instead (its blobs would open nowhere else); the user's own keys do not need session 0
+s0_stop; T=$SECONDS
+OUT="$(dp_user prot machine)"; echo "machine scope without session 0: $OUT, $((SECONDS - T)) s"
+dp_expect dpapi_machine_scope_fails_without_session0 '^prot=0x[1-9a-f][0-9a-f]*$' "$OUT"
+[ $((SECONDS - T)) -lt 20 ] || fail dpapi_machine_scope_fails_without_waiting
+OUT="$(dp_user unprot "$UM")"; echo "a machine blob without session 0: $OUT"
+dp_expect dpapi_a_machine_blob_stays_closed_without_session0 '^unprot=0x[1-9a-f][0-9a-f]*$' "$OUT"
+[ ! -e "$STD_HOME/.wine/wex/protect/machine" ] && [ ! -e "$DPH/machine" ] ||
+    { ls -la "$STD_HOME/.wine/wex/protect" "$DPH" >&2; fail dpapi_no_machine_secret_is_made_without_session0; }
+ok dpapi_no_machine_secret_is_made_without_session0
+dp_expect dpapi_the_users_own_blobs_open_without_session0 '^unprot=0x0 match=1$' "$(dp_user unprot "$U1")"
+dp_expect dpapi_the_user_protects_without_session0 '^prot=0x0 blob=' "$(dp_user prot user)"
+s0_start; kill_servers; el_up "$STD"
+dp_expect dpapi_the_machine_blob_opens_when_session0_is_back '^unprot=0x0 match=1$' "$(dp_user unprot "$UM")"
+kill_servers
+true; ); section_leave $?; fi
+if section s0_dpapi_logon; then set +e; ( section_enter
+# BXSRV-12 step 2 (docs/DPAPI_SECRETS.md 4.10): the login module and Wine together. A logon through PAM opens the user's
+# keys, Windows programs use them, and they are closed after the logoff step. The module is the one that ships; its PAM
+# files are in a mount namespace of each logon's own. The passwords are random and never printed; the account's shadow
+# entry is put back at the end.
+command -v pamtester >/dev/null && [ -f /usr/include/sodium.h ] || { echo "SKIP: s0_dpapi_logon needs pamtester and libsodium-dev"; exit 0; }
+$(command -v x86_64-w64-mingw32-gcc) -O2 -Wall -o "$ROOT/probes/dpapi64.exe" "$SRC/scripts/bxsrv12-dpapi-probe.c" -lcrypt32 -ladvapi32 -lwtsapi32 -lsecur32 ||
+    fail "s0_dpapi_logon: cannot build the probe"
+DPD="$M/drive_c/ProgramData/wexdpapi"; mkdir -p "$DPD" && cp "$ROOT/probes/dpapi64.exe" "$DPD/" && chmod 755 "$DPD" "$DPD/dpapi64.exe" || fail "s0_dpapi_logon: the probe's place"
+PWD_DIR="$ROOT/pamwex"; rm -rf "$PWD_DIR"; cp -r "$SRC/src/pam_wexprotect" "$PWD_DIR" && chmod 755 "$PWD_DIR" &&
+    make -s -C "$PWD_DIR" clean all test-keyring >"$ROOT/pamwex.log" 2>&1 || { tail -5 "$ROOT/pamwex.log" >&2; fail "s0_dpapi_logon: cannot build the module"; }
+mkdir -p "$PWD_DIR/pam.d"; for i in auth account session password; do echo "$i required pam_deny.so"; done > "$PWD_DIR/pam.d/other"
+printf 'auth [success=1 default=ignore] pam_unix.so\nauth requisite pam_deny.so\nauth optional %s/pam_wexprotect.so\nauth required pam_permit.so\naccount required pam_permit.so\nsession required pam_permit.so\nsession optional %s/pam_wexprotect.so\n' "$PWD_DIR" "$PWD_DIR" > "$PWD_DIR/pam.d/login"
+make -s -C "$PWD_DIR" check >"$ROOT/pamwex.log" 2>&1 || { grep FAIL "$ROOT/pamwex.log" >&2; fail "s0_dpapi_logon: the module's own tests"; }
+ok dpl_the_modules_own_tests
+STD_ID="$(id -u "$STD")"; STD_HOME="$(getent passwd "$STD" | cut -d: -f6)"; DPH="$STD_HOME/.local/share/wineexplorer/protect"
+STD_SID="S-1-5-21-$(awk -v n="$STD" '$1 == n && $4 == "active" { print $(NF-3) "-" $(NF-2) "-" $(NF-1) "-" $NF }' /etc/wineexplorer/accounts.map)"
+OLDHASH="$(getent shadow "$STD" | cut -d: -f2)"
+pl_done() { usermod -p "$OLDHASH" "$STD" 2>/dev/null; "$PWD_DIR/wex-protect-revoke" "$STD_ID" 2>/dev/null; rm -rf "$DPH" "$PWD_DIR"; }
+plfail() { pkill -CONT -u "$STD" -x wineserver 2>/dev/null; pl_done; fail "$@"; }
+pl_pw() { head -c 18 /dev/urandom | base64; }
+pl_set() { printf '%s:%s\n' "$STD" "$1" | chpasswd || plfail "s0_dpapi_logon: chpasswd"; }
+pl_logon() { printf '%s\n' "$1" | unshare -m sh -c 'mount --bind "$0/pam.d" /etc/pam.d && exec pamtester login "$1" authenticate open_session' "$PWD_DIR" "$STD" >"$ROOT/pl.out" 2>&1 || { tail -2 "$ROOT/pl.out" >&2; plfail "s0_dpapi_logon: the logon failed"; }; }
+pl_logoff() { "$PWD_DIR/wex-protect-revoke" "$STD_ID" || plfail "s0_dpapi_logon: the logoff step"; }
+pl_file() { setpriv --reuid "$STD_ID" --regid "$(id -g "$STD")" --clear-groups "$PWD_DIR/test-keyring" "$STD_SID" "$DPH/$STD_SID" 2>&1; }
+dpl_user() { wine_as "$STD" "$DPD/dpapi64.exe" "$@" 2>/dev/null | tr -d '\r'; }
+dpl_s0() { s0_wine "$DPD/dpapi64.exe" "$@" | tr -d '\r'; }   # (s0_dpapi has the same as dp_s0, but need not have run)
+dp_blob() { sed -n 's/^prot=0x0 blob=\([0-9a-f]*\)$/\1/p' <<<"$1"; }
+pl_is() { grep -Eq "$2" <<<"$3" || { echo "$3" >&2; pl_file >&2; plfail "$1"; }; ok "$1"; }
+kill_servers; rm -rf "$DPH"; "$PWD_DIR/wex-protect-revoke" "$STD_ID"
+el_up "$STD"
+PA="$(pl_pw)"; PB="$(pl_pw)"; pl_set "$PA"
+
+# a program first, then the logon: the module reads the file that Wine's server made, and binds its secret to the password
+U0="$(dp_blob "$(dpl_user prot user)")"; [ -n "$U0" ] || plfail "s0_dpapi_logon: no blob before a logon"
+pl_logon "$PA"; pl_is dpl_the_module_opens_the_servers_file '^record=0 open=yes .*file.*password|^record=0 open=yes password.*file' "$(pl_file)"
+pl_logon "$PA"; pl_is dpl_the_second_logon_leaves_the_password_only '^record=0 open=yes password$' "$(pl_file)"
+pl_is dpl_an_older_blob_opens_with_the_key_from_the_logon '^unprot=0x0 match=1$' "$(dpl_user unprot "$U0")"
+U1="$(dp_blob "$(dpl_user prot user)")"; [ -n "$U1" ] || plfail "s0_dpapi_logon: no blob after a logon"
+KU="$(dpl_user userkeyset make | sed -n 's/.* pub=//p')"; [ -n "$KU" ] || plfail "s0_dpapi_logon: no user key set"
+dpl_user dsskeyset del >/dev/null; KD="$(dpl_user dsskeyset make | sed -n 's/.* pub=//p')"; [ -n "$KD" ] || plfail "s0_dpapi_logon: no DSS key set"
+# rsaenh stores a new key pair when it is made, not when the key set is closed: a program that crashes keeps its key
+dpl_user newkeyset del >/dev/null; KL="$(dpl_user newkeyset lose | sed -n 's/.* pub=//p')"
+[ -n "$KL" ] && [ "$(dpl_user newkeyset show | sed -n 's/.* pub=//p')" = "$KL" ] || plfail dpl_a_new_key_is_stored_at_once
+ok dpl_a_new_key_is_stored_at_once
+dpl_user newkeyset del >/dev/null
+TLS="$(dpl_user credentials make | sed -n 's/.*cert=//p')"; [ -n "$TLS" ] || plfail "s0_dpapi_logon: no certificate"
+pl_is dpl_schannel_uses_a_stored_key '^credentials=0x0$' "$(dpl_user credentials "$TLS")"
+
+# after the logoff step the keys are closed: Windows' errors (measurements 4 and 8), and a stored key pair stays
+pl_logoff
+pl_is dpl_closed_keys_protect_nothing '^prot=0x5$' "$(dpl_user prot user)"
+pl_is dpl_closed_keys_unprotect_nothing '^unprot=0x8009000b$' "$(dpl_user unprot "$U1")"
+# (K2 of DPAPI_SECRETS.md section 8: as on Windows the key set does not open, its name stays taken)
+pl_is dpl_a_closed_user_key_is_not_replaced '^acquire=0x8009000b$' "$(dpl_user userkeyset use)"
+pl_is dpl_a_closed_dss_key_is_not_replaced '^acquire=0x8009000b$' "$(dpl_user dsskeyset use)"
+pl_is dpl_a_closed_key_sets_name_is_taken '^acquire=0x8009000f$' "$(dpl_user userkeyset make)"
+pl_is dpl_a_closed_dss_key_sets_name_is_taken '^acquire=0x8009000f$' "$(dpl_user dsskeyset make)"
+# crypt32 does not take the machine's key set of the same name instead, although the user may read it
+dpl_s0 keyset del >/dev/null 2>&1; KM="$(dpl_s0 keyset make | sed -n 's/.* pub=//p')"; dpl_s0 grant >/dev/null
+[ -n "$KM" ] && [ "$(dpl_user keyset show | sed -n 's/^acquire=0x0 get=0x0 pub=//p')" = "$KM" ] || plfail "s0_dpapi_logon: the user cannot read the machine key set"
+pl_is dpl_the_machines_key_is_not_taken_for_a_closed_one '^certkey=0x8009200b$' "$(dpl_user certkey "$TLS")"
+dpl_user newkeyset del >/dev/null
+# a new key that cannot be stored: the program is told, and no key is there afterwards that nobody can open
+pl_is dpl_a_key_that_cannot_be_stored_is_not_made '^acquire=0x0 gen=0x5$' "$(dpl_user newkeyset make)"
+pl_is dpl_schannel_ends_cleanly_with_a_closed_key '^credentials=0x8009[0-9a-f]{4}$' "$(dpl_user credentials "$TLS")"
+pl_logon "$PA"
+pl_is dpl_the_next_logon_opens_them_again '^unprot=0x0 match=1$' "$(dpl_user unprot "$U1")"
+[ "$(dpl_user userkeyset show | sed -n 's/.* pub=//p')" = "$KU" ] || plfail dpl_the_user_key_is_still_there
+ok dpl_the_user_key_is_still_there
+[ "$(dpl_user dsskeyset show | sed -n 's/.* pub=//p')" = "$KD" ] || plfail dpl_the_dss_key_is_still_there
+ok dpl_the_dss_key_is_still_there
+pl_is dpl_an_open_key_is_found_for_a_certificate '^certkey=0x0$' "$(dpl_user certkey "$TLS")"
+dpl_s0 keyset del >/dev/null 2>&1
+pl_is dpl_and_no_key_that_was_not_stored '^acquire=0x0 get=0x8009000d$' "$(dpl_user newkeyset show)"
+dpl_user newkeyset del >/dev/null
+pl_is dpl_schannel_works_again '^credentials=0x0$' "$(dpl_user credentials "$TLS")"
+
+# an administrator's reset, and the old password back (measurements 8 and 9)
+pl_logoff; pl_set "$PB"; pl_logon "$PB"
+pl_is dpl_after_a_reset_older_blobs_are_closed '^unprot=0x8009000b$' "$(dpl_user unprot "$U1")"
+U2="$(dp_blob "$(dpl_user prot user)")"; [ -n "$U2" ] || plfail dpl_after_a_reset_new_blobs_work
+pl_is dpl_after_a_reset_new_blobs_work '^unprot=0x0 match=1$' "$(dpl_user unprot "$U2")"
+# a key set with a closed key pair and an open one: it does not open, nothing in it is written, it can be deleted and made anew
+for t in rsa dss; do pl_is dpl_one_closed_pair_closes_the_set_$t '^mixed=0x8009000b new=0x8009000f same=1 del=0x0 again=0x0$' "$(dpl_user mixed $t)"; done
+pl_logoff; pl_set "$PA"; pl_logon "$PA"
+pl_is dpl_the_old_password_back_opens_the_older_blobs '^unprot=0x0 match=1$' "$(dpl_user unprot "$U1")"
+pl_is dpl_and_not_the_resets '^unprot=0x8009000b$' "$(dpl_user unprot "$U2")"
+pl_logoff; pl_logon "$PA"
+pl_is dpl_and_again_at_the_logon_after_it '^unprot=0x0 match=1$' "$(dpl_user unprot "$U1")"
+dpl_user userkeyset del >/dev/null; dpl_user dsskeyset del >/dev/null
+
+# session 0 with the user's token while the user's server answers nothing, answers again, and is gone
+rm -f "$DPD"/step*; s0_wine "$DPD/dpapi64.exe" held 'C:\ProgramData\wexdpapi' 3 > "$ROOT/dpl-held.out" 2>&1 & HELD=$!
+pl_step() { local i; for i in $(seq 1 "$2"); do grep -q "^$1 took=\|^FAIL" "$ROOT/dpl-held.out" && break; sleep 0.5; done; tr -d '\r' < "$ROOT/dpl-held.out"; }
+for i in $(seq 1 60); do grep -q '^step0\|^FAIL' "$ROOT/dpl-held.out" && break; sleep 0.5; done
+pl_is dpl_session0_uses_the_logons_keys '^step0 prot=0x0 unprot=0x0 match=1' "$(tr -d '\r' < "$ROOT/dpl-held.out")"
+pkill -STOP -u "$STD" -x wineserver; : > "$DPD/step1"; sleep 2
+s0_wine "$DPD/dpapi64.exe" prot user | tr -d '\r' | grep -q '^prot=0x0' || plfail dpl_session0_goes_on_while_a_users_server_is_stuck
+ok dpl_session0_goes_on_while_a_users_server_is_stuck
+OUT="$(pl_step step1 150)"; pkill -CONT -u "$STD" -x wineserver
+pl_is dpl_a_stuck_server_ends_in_a_timeout '^step1 prot=0x5b4 unprot=0x5b4' "$OUT"
+sleep 1; : > "$DPD/step2"
+pl_is dpl_and_works_again_afterwards '^step2 prot=0x0 unprot=0x0 match=1' "$(pl_step step2 60)"
+prefix_server_env "$STD" -k || true; prefix_server_env "$STD" -w; sleep 1; : > "$DPD/step3"
+pl_is dpl_without_the_users_server_the_keys_are_closed '^step3 prot=0x5 unprot=0x8009000b' "$(pl_step step3 60)"
+wait $HELD 2>/dev/null; rm -f "$DPD"/step*
+
+# the first use while someone holds the folder's lock: tried again for 2 s, then busy, never "no key"
+kill_servers; el_up "$STD"; pl_logoff; rm -f "$DPH"/S-*
+as_wine "$STD" cmd.exe /c exit >/dev/null
+( exec 9<"$DPH"; flock 9; sleep 6 ) & LOCKER=$!; sleep 0.3
+pl_is dpl_a_lock_held_too_long_is_busy '^prot=0xaa$' "$(dpl_user prot user)"
+wait $LOCKER
+pl_is dpl_and_the_next_call_makes_the_key '^prot=0x0 blob=' "$(dpl_user prot user)"
+pl_done
+kill_servers
 true; ); section_leave $?; fi
 
 if section s0_owner_rights; then set +e; ( section_enter

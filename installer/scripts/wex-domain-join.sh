@@ -32,7 +32,7 @@ ETC=${WEX_JOIN_ETC:-/etc}
 HERE=$(dirname -- "$(readlink -f -- "$0")")
 STATE_TOOL=${WEX_DOMAIN_STATE:-/usr/local/bin/wex-domain-state.sh}
 [ -e "$STATE_TOOL" ] || STATE_TOOL=$HERE/wex-domain-state.sh
-PACKAGES="samba winbind libnss-winbind libpam-winbind krb5-user"
+PACKAGES="samba winbind libnss-winbind libpam-winbind krb5-user python3-samba python3-cryptography"
 RENAME_PACKAGES="ldap-utils libsasl2-modules-gssapi-mit"
 
 # serve mode (a request on standard input from the socket, docs/DOMAIN_JOIN.md, "How the API reaches root") answers with
@@ -205,6 +205,8 @@ write_smb_conf()   # WORKGROUP REALM NETBIOS-NAME
     idmap config $1 : range = 20000-99999
     winbind use default domain = no
     winbind offline logon = yes
+    # else a session that began without a controller never gets a Kerberos ticket (docs/DPAPI_SECRETS.md 4.9.10)
+    winbind refresh tickets = yes
     template shell = /bin/bash
     template homedir = /home/%D/%U
 EOF
@@ -218,6 +220,29 @@ write_krb5_conf()   # REALM
     dns_lookup_realm = false
     dns_lookup_kdc = true
 EOF
+}
+
+# "winbind refresh tickets" has winbindd keep the passwords of the domain users who are logged on, in memory that is not swapped: no core dump of it either
+WINBIND_CONF=$ETC/systemd/system/winbind.service.d/wineexplorer.conf
+write_winbind_conf()
+{
+    mkdir -p "$(dirname -- "$WINBIND_CONF")" && printf '# WineExplorer: written by the domain join, removed by the leave\n[Service]\nLimitCORE=0\n' | replace_file "$WINBIND_CONF" &&
+        systemctl daemon-reload >/dev/null 2>&1
+}
+
+# The recovery of a domain account's protected data after a password change elsewhere (docs/DPAPI_SECRETS.md 4.9): the domain's public backup key, looked at now
+# and once a day, and each user's service. Without them, or without Samba's Python parts, the data is stored as before, not bound to the password
+recovery_on()
+{
+    python3 -I -c 'import cryptography, samba.gensec, samba.samba3.libsmb_samba_internal' >/dev/null 2>&1 ||
+        note "warning: python3-samba or python3-cryptography is missing: protected data of domain users is not bound to their passwords"
+    systemctl enable --now wex-bkrp-key.timer >/dev/null 2>&1 && systemctl start --no-block wex-bkrp-key.service >/dev/null 2>&1 &&
+        systemctl --global enable wex-protect-recover.path wex-protect-recover.timer >/dev/null 2>&1
+}
+recovery_off()
+{
+    systemctl --global disable wex-protect-recover.path wex-protect-recover.timer >/dev/null 2>&1
+    systemctl disable --now wex-bkrp-key.timer >/dev/null 2>&1
 }
 
 # a Kerberos ticket of the administrator in a cache of its own, from the password on standard input
@@ -326,8 +351,10 @@ cmd_join()
         note "warning: $ADDED was not written: a leave will keep mkhomedir"
     DEBIAN_FRONTEND=noninteractive pam-auth-update --enable winbind mkhomedir >/dev/null 2>&1 || note "warning: pam-auth-update did not enable winbind and mkhomedir"
     install -d -m 0755 "/home/$workgroup"
+    write_winbind_conf || note "warning: $WINBIND_CONF was not written: a core dump of winbind could hold passwords"
     systemctl enable --now winbind >/dev/null 2>&1 || note "warning: winbind did not start"
     systemctl restart winbind >/dev/null 2>&1
+    recovery_on || note "warning: the recovery of protected data was not turned on"
     net ads testjoin >/dev/null 2>&1 || fail 31 "joined, but net ads testjoin does not confirm it yet"
     STATE_DIRTY=0; refresh_state
     note "joined to $domain ($workgroup)"
@@ -404,7 +431,9 @@ cmd_leave()
     # shellcheck disable=SC2086 # the profile names are words
     DEBIAN_FRONTEND=noninteractive pam-auth-update --remove $profiles >/dev/null 2>&1 || note "warning: pam-auth-update did not remove $profiles"
     rm -f "$ADDED"
+    recovery_off
     systemctl disable --now winbind >/dev/null 2>&1
+    rm -f "$WINBIND_CONF"; rmdir "$(dirname -- "$WINBIND_CONF")" 2>/dev/null; systemctl daemon-reload >/dev/null 2>&1
     if [ -e "$ETC/samba/smb.conf.wex-pre-join" ]; then restore_first "$ETC/samba/smb.conf"
     else printf '[global]\n    workgroup = WORKGROUP\n' | replace_file "$ETC/samba/smb.conf" || note "warning: smb.conf was not reset"; fi
     restore_first "$ETC/krb5.conf"

@@ -19,7 +19,7 @@ development VM's source overlay for an ISO. Never run make install in
 assembled checkout and stages it with DESTDIR.
 
 Native text setup build dependencies include `build-essential`, `pkg-config`,
-`libfdisk-dev`, `libblkid-dev` and `libncurses-dev`, in addition to the Wine and
+`libfdisk-dev`, `libblkid-dev`, `libncurses-dev`, `libpam0g-dev` and `libsodium-dev`, in addition to the Wine and
 Debian live-build toolchains.
 
 Existing live-build state requires `--clean`; incremental chroot reuse is not

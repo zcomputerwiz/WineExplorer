@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# WineExplorer: a unit of the user manager. PathExists, so a flag that a logon made before the manager started counts too. The service renames the flag
+# as its first step: one that stayed would start it again and again (docs/DPAPI_SECRETS.md 4.9.10, C4)
+[Unit]
+Description=Wait for a request to recover this account's protected data (WineExplorer)
+
+[Path]
+PathExists=%t/wexprotect/recover
+Unit=wex-protect-recover.service
+
+[Install]
+WantedBy=default.target

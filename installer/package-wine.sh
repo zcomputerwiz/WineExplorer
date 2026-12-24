@@ -492,6 +492,8 @@ install -D -m755 "$ROOT_DIR/src/wex-appservice-start/wex-appservice-start" \
     "$STAGE_SESSION/usr/local/libexec/wineexplorer/wex-appservice-start"
 install -D -m644 "$SCRIPT_DIR/dbus/session/org.wineexplorer.AppServiceStart1.service" \
     "$STAGE_SESSION/usr/share/dbus-1/services/org.wineexplorer.AppServiceStart1.service"
+# an account's protected data and its password (docs/DPAPI_SECRETS.md 4.9.11): the PAM module, its profile, the logoff step, the domain's part
+bash "$SCRIPT_DIR/stage-protect.sh" "$STAGE_SESSION"
 # /etc overrides the generator's own /usr/lib/systemd/zram-generator.conf, which systemd-zram-generator owns
 install -d "$STAGE_SESSION/etc/systemd" "$STAGE_SESSION/usr/lib/sysctl.d"
 install -m644 "$SCRIPT_DIR/systemd/zram-generator.conf" "$STAGE_SESSION/etc/systemd/zram-generator.conf"
@@ -557,20 +559,21 @@ for f in /var/lib/AccountsService/users/*; do
 done
 # Two pam_exec lines, added once, consult the boot mode: no automatic logon in Safe Mode, and administrators only
 # in Safe Mode with Command Prompt. The account phase knows the user name even for a typed-in logon.
-for pam in /etc/pam.d/lightdm /etc/pam.d/lightdm-autologin; do
-    if [ -f "$pam" ]; then sed -i -e '/wex-safemode-pam-check\.sh/d' -e '/wex-domain-admit-pam\.sh/d' "$pam"; fi
-done
+# Each file is made whole beside the old one and then takes its place: an update that stops leaves one or the other.
 # A third line admits a domain account (DOMAIN\user) at its logon: wex-accounts gives it its record and groups, or
 # the logon fails (docs/DOMAIN_LOGON.md); a local account passes. It comes after common-account, so pam_winbind has
 # accepted the account first.
-if [ -f /etc/pam.d/lightdm ]; then
-    echo "account requisite pam_exec.so quiet stdout /usr/local/sbin/wex-safemode-pam-check.sh" >> /etc/pam.d/lightdm
-    echo "account requisite pam_exec.so quiet /usr/local/sbin/wex-domain-admit-pam.sh" >> /etc/pam.d/lightdm
-fi
-if [ -f /etc/pam.d/lightdm-autologin ]; then
-    echo "account requisite pam_exec.so quiet /usr/local/sbin/wex-safemode-pam-check.sh autologin" >> /etc/pam.d/lightdm-autologin
-    echo "account requisite pam_exec.so quiet /usr/local/sbin/wex-domain-admit-pam.sh" >> /etc/pam.d/lightdm-autologin
-fi
+account_lines()   # SERVICE LINE LINE
+{
+    [ -f "/etc/pam.d/$1" ] || return 0
+    cp -p "/etc/pam.d/$1" "/etc/pam.d/.$1.wex-new"
+    { sed -e '/wex-safemode-pam-check\.sh/d' -e '/wex-domain-admit-pam\.sh/d' "/etc/pam.d/$1"; printf '%s\n' "$2" "$3"; } > "/etc/pam.d/.$1.wex-new"
+    if cmp -s "/etc/pam.d/.$1.wex-new" "/etc/pam.d/$1"; then rm -f "/etc/pam.d/.$1.wex-new"; else sync "/etc/pam.d/.$1.wex-new"; mv -f "/etc/pam.d/.$1.wex-new" "/etc/pam.d/$1"; fi
+}
+account_lines lightdm "account requisite pam_exec.so quiet stdout /usr/local/sbin/wex-safemode-pam-check.sh" \
+    "account requisite pam_exec.so quiet /usr/local/sbin/wex-domain-admit-pam.sh"
+account_lines lightdm-autologin "account requisite pam_exec.so quiet /usr/local/sbin/wex-safemode-pam-check.sh autologin" \
+    "account requisite pam_exec.so quiet /usr/local/sbin/wex-domain-admit-pam.sh"
 # The start-up check: a start counts once the logon screen is up (Vintner Boot's boot-complete.target waits for it).
 systemctl enable wex-startup-check.service || true
 # Every boot records its mode in /run/wineexplorer/bootmode, where Wine reads it (SafeBoot\Option, SM_CLEANBOOT).
@@ -608,6 +611,18 @@ if getent passwd administrator >/dev/null 2>&1 && [ ! -e /var/lib/AccountsServic
 fi
 
 systemctl daemon-reload || true
+# The module that binds an account's protected data to its password, in the common PAM files. When an administrator has changed those by hand
+# pam-auth-update leaves them alone: logons work, and the data stays unbound (docs/DPAPI_SECRETS.md 4.9.11)
+DEBIAN_FRONTEND=noninteractive pam-auth-update --package || true
+for pam in common-auth common-session common-password; do
+    grep -q '^[^#]*pam_wexprotect' /etc/pam.d/$pam 2>/dev/null ||
+        logger -p authpriv.warning -t wineexplorer-session "/etc/pam.d/$pam has no pam_wexprotect line: protected data is not bound to the password as long as one of the three common files has none (see pam-auth-update)" || true
+done
+# A computer that joined its domain before these units were there: what the join does now
+if [ "$(/usr/local/bin/wex-domain-state.sh --kind 2>/dev/null)" = winbind ]; then
+    systemctl enable wex-bkrp-key.timer || true
+    systemctl --global enable wex-protect-recover.path wex-protect-recover.timer || true
+fi
 # The system locale (wex-locale-gen): en_US.UTF-8, Setup's default, is generated here, so the image is built with it,
 # and so is the machine's own when it differs. The unit generates a locale chosen in Setup at the next start.
 /usr/local/sbin/wex-locale-gen en_US.UTF-8 || true
@@ -626,6 +641,18 @@ fi
 exit 0
 EOF
 chmod 755 "$STAGE_SESSION/DEBIAN/postinst"
+# the PAM files name the module no longer when its file goes
+cat > "$STAGE_SESSION/DEBIAN/prerm" <<'EOF'
+#!/bin/sh
+set -e
+if [ "$1" = remove ]; then
+    DEBIAN_FRONTEND=noninteractive pam-auth-update --package --remove wexprotect || true
+    systemctl --global disable wex-protect-recover.path wex-protect-recover.timer || true
+    systemctl disable --now wex-bkrp-key.timer || true
+fi
+exit 0
+EOF
+chmod 755 "$STAGE_SESSION/DEBIAN/prerm"
 
 # Replaces: matches only the package from before the split, 11.19-wineexplorer1; 11.19+wex...-1 sorts above 11.19-wineexplorer2
 # (said here: a package's control file must not hold comments)
@@ -637,7 +664,7 @@ Priority: optional
 Architecture: all
 Maintainer: WineExplorer Team <wineexplorer@local>
 Recommends: systemd-zram-generator
-Depends: wineexplorer, wexcomp, acl, logrotate, libcap2-bin, locales, console-setup, kbd, lightdm, lightdm-gtk-greeter, accountsservice, xterm, xorg, xserver-xorg-video-all, xserver-xorg-input-all, x11-xserver-utils, x11-utils, xdotool, libfdisk1, libblkid1, ncurses-bin, desktop-base, python3, python3-dbus, python3-gi, vulkan-tools, winetricks, cabextract, zenity, pkexec, xvfb, xauth
+Depends: wineexplorer, wexcomp, acl, logrotate, libcap2-bin, libpam0g, libpam-runtime, libsodium23, locales, console-setup, kbd, lightdm, lightdm-gtk-greeter, accountsservice, xterm, xorg, xserver-xorg-video-all, xserver-xorg-input-all, x11-xserver-utils, x11-utils, xdotool, libfdisk1, libblkid1, ncurses-bin, desktop-base, python3, python3-dbus, python3-gi, vulkan-tools, winetricks, cabextract, zenity, pkexec, xvfb, xauth
 Replaces: wineexplorer (<< 11.19-wineexplorer2)
 Description: WineExplorer session scripts and desktop configuration
  Session scripts, Xorg configurations, LightDM greeter and systemd setup units

@@ -185,6 +185,39 @@ The script creates a backup in `~/.wine/pre-split-backup-<timestamp>`, replaces 
 
 ---
 
+### 4.6 Automatic Logon and Protected Data
+
+Programs protect saved passwords and private keys with keys that open with the user's logon password (`CryptProtectData`, `docs/DPAPI_SECRETS.md`).
+At an automatic logon nobody types it, so an account that lightdm logs on automatically (`autologin-user`) keeps a second key that opens without the
+password. As on Windows, this means: **whoever can start the computer, or read its disk, can open what this account's programs protected.**
+
+- After you switch automatic logon on for an account with a password, log it on once with the password. Until then its programs cannot open
+  their protected data; the journal says so at each automatic logon (`journalctl | grep pam_wexprotect`).
+- After you switch it off, the second key goes at the next logon with the password. A backup or a disk image made in between still opens the
+  data, also what was saved later.
+- When you reset the password (Computer Management, `passwd NAME` as root), the data from before stays closed, also at an automatic logon, until the old
+  password is set again. Clearing the password closes it in the same way; programs can protect new data then.
+- The reset takes effect at the user's next logon, and then for all of their sessions: programs that are still open lose the data from before too.
+- The setting is read from lightdm itself. While one of its files has a bad line or cannot be read, the second key is neither made nor
+  removed; the journal has a warning at each logon.
+
+**The three common PAM files belong together.** `pam_wexprotect` needs its line in `common-auth`, `common-session` and `common-password` (`pam-auth-update` writes them). When one has none, because it was changed by hand or the profile was switched off, protected
+data is **not bound to the password**: whoever can read the user's own files can open it. Nothing is lost by it, and the journal says so (`journalctl | grep pam_wexprotect`). An older system started from the boot menu, or the time in which the package is removed, does
+not have the module: data that is bound to the password stays closed there and opens again afterwards.
+
+### 4.7 Domain Accounts and Protected Data
+
+On a computer joined to a domain, the key of an account's protected data opens with the domain password. When that password is changed on another computer, a domain controller gives the key back, as on Windows.
+
+- **Until a controller has been reached once** (the first logon with the network there, and the domain's backup key fetched by `wex-bkrp-key.service`), the key is stored in the user's home readable for the user and for root, not bound to
+  the password. The journal says so at each logon (`journalctl | grep pam_wexprotect`).
+- **After a change elsewhere without a controller**, saved passwords and private keys stay closed until one answers. The user's service `wex-protect-recover` goes on by itself; no new logon is needed.
+- **On a site with only a read-only controller**, recovery needs a writable controller that the computer can reach: read-only ones do not have the domain's backup key.
+- **When a controller refuses for a day** (the domain has lost its backup key), the next logon starts with a new key. What was protected before stays closed, and opens again with the earlier password or when the controller gives the key back.
+- **winbind keeps the passwords of logged-on domain users in its memory** (`winbind refresh tickets = yes`), so that a session that began offline gets its Kerberos ticket later. Core dumps of winbind are off for that reason.
+- **Computers joined before 2026-12-24** need two things by hand: `winbind refresh tickets = yes` in the `[global]` part of `/etc/samba/smb.conf`, and a file `/etc/systemd/system/winbind.service.d/wineexplorer.conf` with `[Service]` and
+  `LimitCORE=0`; then `systemctl daemon-reload` and `systemctl restart winbind`.
+
 ## 5. DWM Registry Feature Gates
 
 Desktop Window Manager (DWM) features, composition behavior, and visual styles are controlled via registry values located in `HKCU\Software\WineExplorer\Shell` (and related project subkeys).

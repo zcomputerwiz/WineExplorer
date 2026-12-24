@@ -110,8 +110,12 @@ service restores the user's policy into it at logon with no change (it matches e
 
 **F. The host configuration.** Joining the host (the installer's or an administrator's `net ads join`) sets
 `template shell = /bin/bash` and `template homedir = /home/%D/%U` (not `/home/%U`: a domain user must not share a
-local account's home), `winbind use default domain = no`, `winbind offline logon = yes`, and `pam_winbind`
+local account's home), `winbind use default domain = no`, `winbind offline logon = yes`, `winbind refresh tickets = yes`, and `pam_winbind`
 with `cached_login` and `krb5_auth`, and `pam_mkhomedir`. The lab's `machine-guest.sh` does the same.
+
+`winbind refresh tickets` (since 2026-12-24) gives a session that began without a controller its Kerberos ticket when one is back; without it there is none until the next logon
+([DPAPI_SECRETS.md](DPAPI_SECRETS.md) 4.9.10, measured). Its cost: winbindd, a process of root, keeps the password and its NT and LM hashes of each logged-on domain user in locked memory until the logoff. The join therefore also turns off
+core dumps of winbind (`/etc/systemd/system/winbind.service.d/wineexplorer.conf`, `LimitCORE=0`; the leave removes it). A computer joined before that date needs both by hand (Administrator Guide, 4.7).
 
 ## Agreed with the system tier session (2026-11-15)
 
@@ -198,7 +202,8 @@ parser and the token are the system tier's security core) before they merge.
     never "NT AUTHORITY"). `LOGONSERVER` stays `\\COMPUTER`; Windows gives `\\DC` for a domain account (WO 4 or
     later).
   - The lab (`machine-guest.sh`, `client-provision.sh`) joins with `winbind use default domain = no`,
-    `template homedir = /home/%D/%U`, `template shell = /bin/bash` and `winbind offline logon = yes`.
+    `template homedir = /home/%D/%U`, `template shell = /bin/bash`, `winbind offline logon = yes` and
+    `winbind refresh tickets = yes`.
   - Tests: `scripts/test_accounts_map.sh` (the PAM step: a local account passes without the tool, a domain account
     is refused without it, admitted through it with `PAM_USER` and `PAM_TYPE` and nothing else of the environment,
     refused when it refuses),
