@@ -882,6 +882,7 @@ static LRESULT CALLBACK toolbar_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
                                         0, 0, 100, 200, hwnd, (HMENU)IDC_ADDRESS, explorer_hInstance, NULL);
             SendMessageW(tb->combo, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), FALSE);
             tb->go = shellres_go_button(hwnd, IDC_GO);
+            SetWindowTheme(tb->go, L"TaskBar", NULL);   /* its text is on the taskbar */
             load_address_history(tb);
         }
         else if (tb->kind == TOOLBAR_SEARCH)
@@ -935,7 +936,13 @@ static LRESULT CALLBACK toolbar_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
     }
 
     case WM_ERASEBKGND:
+        /* WM_PAINT does it; but the Go button is transparent and asks for what is behind it */
+        if (WindowFromDC((HDC)wparam) != hwnd) paint_toolbar(tb, (HDC)wparam);
         return 1;
+
+    case WM_PRINTCLIENT:
+        paint_toolbar(tb, (HDC)wparam);
+        return 0;
 
     case WM_MOUSEMOVE:
     {
