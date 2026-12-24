@@ -298,7 +298,7 @@ PASS (Bob desktop 5 s after logon); screenshots in /tmp/vmtest/gemini-wow64-test
 
 ---
 
-## Visual style (2026-12-24, slice 1 of 4)
+## Visual style (2026-12-24, slices 1 and 2 of 4)
 
 `src/resources/themes/fluent-open` is an open visual style for the Fluent theme, in the light look of Windows 11:
 
@@ -309,9 +309,15 @@ PASS (Bob desktop 5 s after logon); screenshots in /tmp/vmtest/gemini-wow64-test
 - `Fluent.theme`: the theme file. `scripts/build_iconpack.py` adds the icon pack and the cursors.
 - `installer/package-wine.sh` builds `Fluent.msstyles` beside the icon pack.
 
-What it has: push buttons, check boxes, radio buttons, group boxes, command links, edits, combo boxes. Everything else is
-drawn as with Windows Classic, in Fluent's colours, until its slice: scroll bars and tabs (2); lists, headers, tool tips,
-menus, status bars, tool bars, spin buttons, progress and track bars (3); the dark parts (4).
+What it has: push buttons, check boxes, radio buttons, group boxes, command links, edits, combo boxes (slice 1); scroll bars
+and tabs (slice 2). Everything else is drawn as with Windows Classic, in Fluent's colours, until its slice: lists, headers,
+tool tips, menus, status bars, tool bars, spin buttons, progress and track bars (3); the dark parts (4).
+
+- **Scroll bars** are a thin line without arrows. While the mouse is on the bar, or holds its thumb, the line is thick and
+  the arrows show, as on Windows 11. The width of both follows the scale. The arrows grow with the scale too; Windows 11 keeps
+  them at one size from 144 DPI on.
+- **Tabs** at the top are flat with a line around them. Tabs at the side or below are drawn as with Windows Classic, as
+  Wine does for every theme.
 
 - **Window frames** are not in the style: `uxtheme` draws them (`FrameStyle`).
 - **The taskbar and the Start menu** stay as they were with Fluent. `theme_is_visual_styles_active()` (`themeui.dll`) says
