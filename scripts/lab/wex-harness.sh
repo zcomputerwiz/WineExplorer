@@ -250,8 +250,8 @@ fi
 # ---- Wine tests of the batch build against the baseline -------------------------------------------------------------
 BL=$D/scripts/lab/module-test-baseline.txt
 bl_rows() { grep -v '^[[:space:]]*#' "$BL" | awk 'NF >= 3'; }
-modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: no summary line), its exit code and the
-          # number of tests that ran into its .res
+modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: no summary line; -2: no failures, but an
+          # exit code, 124 when it hung after the summary), its exit code and the number of tests that ran into its .res
 {
     local dt=$1 a=$2 sfx=${3:-} d=${1%%:*} t=${1#*:} e dir iv ru flags n c rc
     e=$B/dlls/$d/tests/$a-windows/${d}_test.exe
@@ -271,6 +271,7 @@ modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: 
     { echo "---- standard error"; cat "$dir/debug.log"; } >> "$dir/win.log"
     n=$(grep -a 'tests executed' "$dir/win.log" | tail -1 | sed -n 's/.*, \([0-9]*\) failures\{0,1\}).*/\1/p')
     c=$(grep -a 'tests executed' "$dir/win.log" | tail -1 | sed -n 's/.*[^0-9]\([0-9][0-9]*\) tests executed.*/\1/p')
+    [ "$n" != 0 ] || [ "$rc" = 0 ] || n=-2
     echo "${n:--1} $rc ${c:-0}" > "$H/mod/$d-$t-$a$sfx.res"
     find "$dir" -mindepth 1 -maxdepth 1 ! -name win.log -exec rm -rf {} +
 }
@@ -340,6 +341,7 @@ if want modules; then
                 why=
                 if [ "$n2" != "$w" ]; then why="$n2 failures alone too"
                 elif [ "$n" = -1 ]; then why="the batch run ended without a summary (a crash or a timeout)"
+                elif [ "$n" = -2 ]; then why="the batch run had no failures but ended with exit code $rc"
                 elif changed_mod "$d"; then why="the batch changes $d"
                 elif awk -v k="$dt $a" -v p="$PRIOR_FLAKY" 'BEGIN { split(p, t, " ") } { for (i in t) if ($1 == t[i] && $2 " " $3 == k) f = 1 } END { exit !f }' "$HIST" 2>/dev/null; then
                     why="it was flaky in one of the last two batches as well"
