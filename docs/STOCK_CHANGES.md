@@ -12265,6 +12265,41 @@ same handle, list, messages and key table.
 - Tests: `dlls/user32/tests/input.c` (`test_SetCursorPos`, a loop with `ClipCursor`; `test_shared_queue_click`, keys too),
   `scripts/wexbuild-root/x11-mouse-echo.sh`.
 
+## wpnapps: programs' notifications are shown by WineExplorer's shell (Wine branch `claude/badges`, over `claude/toast-notifier`, 2026-12-24)
+
+- `dlls/wpnapps/toast.c`, `content.c`, `shell.c` (new), `toast_notification.c`, `main.c`, `private.h`, `classes.idl`, `Makefile.in`:
+  `ToastNotification` objects with their events, `ToastNotifier.Show`, `Hide` and `Setting`. The module reads title, text and one
+  picture from the XML in the program's own process and sends them to the shell over
+  `\\.\pipe\WineExplorerToast-<user SID>-<session>`. Pictures: a package's own files and data (`ms-appx`, `ms-appdata`), for a desktop
+  program a file that it can read itself, never the web. Without the shell a notification is dropped, and `Setting` says that they
+  are turned off. Scheduled notifications, history, buttons and `Activated` are not done.
+- `dlls/wpnapps/badge.c` (new): `BadgeUpdateManager` and `BadgeNotification`. An update succeeds and is not shown (BXAML-91).
+- `include/wine/wex_toast.h` (new, in `include/Makefile.in`): the messages and their check, used by both ends.
+- `include/wine/wex_pipe.h`: `wex_pipe_server_is_shell`, the client's check that `explorer.exe` of the Windows directory or of
+  `system32` is at the other end. `wex_pipe_server_is` checks as before.
+- `dlls/windows.applicationmodel` (`appinfo.c`, `resources.c`, `private.h`, `.spec`): the private export `WexApplicationName`, the
+  name of an installed package's application from its manifest and `resources.pri`, for the shell. It reads files that the package
+  wrote, so it needs the limits of `pri.c` from `claude/pri-many-languages`.
+- `dlls/windows.storage` (`folder.c`, `.spec`): the private export `WexResolveApplicationUri`, the file of an `ms-appx` or `ms-appdata`
+  address of the calling application, for wpnapps.
+- WineExplorer: `src/dlls/wexshell/toastpipe.c`, `toastqueue.c`, `toasts.c`, `systray.c`; `src/include/wexcaller.h` (who a pipe's caller is,
+  shared with `appservicebroker`).
+- Tests: `dlls/wpnapps/tests/wpnapps.c`; WineExplorer `tests/toast` (`queuetest`, `messagetest`, `run-toasts.sh` with the shell on Xvfb).
+
+## windows.globalization, twinapi.appcore: what Windows' Clock asks for (2026-12-24)
+
+- `dlls/windows.globalization/main.c` (Wine branch `claude/week-start`): `GlobalizationPreferences` gives the first day of the week,
+  the calendar, the clock and the currency of the user's locale; `WeekStartsOn` was E_NOTIMPL, the others empty lists.
+- `dlls/windows.globalization/date_time_formatter.c` (`claude/datetime-patterns`): `DateTimeFormatter` works by patterns
+  (`{hour.integer}:{minute.integer(2)}`), an application's own or those of a template, which come from the locale's NLS patterns and have
+  left-to-right marks around their parts, as on Windows. Templates that Windows refuses are E_INVALIDARG; before, they gave a short date.
+  `FormatUsingTimeZone` knows the time zones of `calendar.c`; before, every zone but UTC was the local one.
+- `dlls/windows.globalization/calendar.c`, `private.h`: `time_zone_convert` for the formatter; names of time zones whatever their case.
+- `dlls/twinapi.appcore/secondary_tile.c` (new), `async_value.c`, `main.c`, `private.h`, `classes.idl`, `Makefile.in`;
+  `include/windows.ui.startscreen.idl`, `include/windows.ui.popups.idl` (`claude/secondary-tile`): the statics of
+  `Windows.UI.StartScreen.SecondaryTile`: no tile exists, the lists are empty; a program without a package gets ERROR_NOT_FOUND. Making a
+  tile is not implemented.
+- Tests: `dlls/windows.globalization/tests/globalization.c`, `dlls/twinapi.appcore/tests/activities.c`; the new checks pass on Windows 11 too.
 ### Text is measured the way it is drawn (2026-12-23, B319)
 
 - `dlls/win32u/font.c`, `freetype.c`, `ntgdi_private.h`: character widths and text extents, and `GetGlyphOutline` with
