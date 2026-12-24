@@ -134,7 +134,7 @@ static WORD serve_request( WORD op, struct reader *r, BYTE *out, DWORD *out_len 
         value = 0;
         if (r->pos < r->len) value = get_number( r );
         if (r->bad || r->pos != r->len || value > 1) return WEXA_BAD_REQUEST;
-        swprintf( marker, ARRAY_SIZE(marker), L"%ls.delpending", log_file );
+        swprintf( marker, ARRAYSIZE(marker), L"%ls.delpending", log_file );
         if (value && GetFileAttributesW( marker ) != INVALID_FILE_ATTRIBUTES)
         {
             append( log_file, "delete %s remove pending\n", name );

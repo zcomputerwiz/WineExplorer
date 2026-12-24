@@ -93,7 +93,8 @@ adds = [r for r in wifi if r.get('op') == 'AddAndActivateConnection']
 acts = [r for r in wifi if r.get('op') == 'ActivateConnection']
 assert len(adds) == 2, 'expected 2 AddAndActivateConnection calls, got %d' % len(adds)
 assert len(acts) >= 4, 'expected >= 4 ActivateConnection calls, got %d' % len(acts)
-assert wifi and wifi[-1].get('wifi_profiles') == 1, 'expected 1 HomeWifi profile, got %r' % (wifi[-1] if wifi else None)
+counts = [r['wifi_profiles'] for r in wifi if 'wifi_profiles' in r]
+assert counts and counts[-1] == 1, 'expected 1 HomeWifi profile, got %r' % counts
 
 # W1: 802.1X profile CorpEAP never got Update2
 eap_updates = [r for r in rows if r.get('op') == 'Update2' and r.get('ssid') == 'CorpEAP']
@@ -116,14 +117,17 @@ assert kr[2]['op'] == 'Update2' and kr[2].get('psk_flags') == 1 and kr[2].get('p
 
 # W5: NoKeyWifi (psk-flags missing) had GetSecrets empty and failed with WEX_NET_FAIL_KEY -> second Update2 without psk
 nk = [r for r in rows if r.get('ssid') == 'NoKeyWifi' and r.get('op') in ('GetSecrets', 'Update2')]
-assert [r['op'] for r in nk] == ['GetSecrets', 'Update2', 'Update2'], 'expected clear-psk Update2 for NoKeyWifi: %r' % nk
-assert nk[1].get('has_psk_in_request') is True and nk[2].get('has_psk_in_request') is False, nk
+# (two of them: psk-flags=2 drops the refused key, then the flags as they were)
+assert [r['op'] for r in nk] == ['GetSecrets', 'Update2', 'Update2', 'Update2'], 'expected clear-psk Update2 for NoKeyWifi: %r' % nk
+assert nk[1].get('has_psk_in_request') is True and not nk[2].get('has_psk_in_request') and not nk[3].get('has_psk_in_request'), nk
+assert nk[2].get('psk_flags') == 2 and not nk[3].get('has_psk_flags'), nk
 
 # W5: KeyringNoSecWifi (psk-flags=1, unreadable secret) -> second Update2 restores psk-flags=1 without psk
 kns = [r for r in rows if r.get('ssid') == 'KeyringNoSecWifi' and r.get('op') in ('GetSecrets', 'Update2')]
-assert [r['op'] for r in kns] == ['GetSecrets', 'Update2', 'Update2'], 'expected clear-psk Update2 for KeyringNoSecWifi: %r' % kns
+assert [r['op'] for r in kns] == ['GetSecrets', 'Update2', 'Update2', 'Update2'], 'expected clear-psk Update2 for KeyringNoSecWifi: %r' % kns
 assert kns[1].get('psk_flags') == 0 and kns[1].get('has_psk_in_request') is True, kns[1]
-assert kns[2].get('psk_flags') == 1 and kns[2].get('has_psk_in_request') is False, kns[2]
+assert kns[2].get('psk_flags') == 2 and not kns[2].get('has_psk_in_request'), kns[2]   # drops the refused key
+assert kns[3].get('psk_flags') == 1 and not kns[3].get('has_psk_in_request'), kns[3]
 PY
 grep -q 'wrongpass\|correctpass\|hotspotsecret' "$OUT/bus.log" "$OUT/online.log" "$OUT/scan.log" && bad "Wi-Fi passphrase appeared in a log" || pass "Wi-Fi passphrase absent from logs"
 grep -q '"op": "Update2"' "$OUT/bus.log" && pass "Update2 called" || bad "Update2 not called"
@@ -146,9 +150,10 @@ assert kr[1].get('psk_flags') == 0 and kr[1].get('psk_matches_accepted') is Fals
 assert kr[2].get('psk_flags') == 1 and kr[2].get('psk_matches_accepted') is True, kr[2]
 
 kns = [r for r in rows if r.get('ssid') == 'KeyringNoSecWifi' and r.get('op') in ('GetSecrets', 'Update2')]
-assert [r['op'] for r in kns] == ['GetSecrets', 'Update2', 'Update2'], 'unexpected KeyringNoSecWifi sequence on timeout: %r' % kns
+assert [r['op'] for r in kns] == ['GetSecrets', 'Update2', 'Update2', 'Update2'], 'unexpected KeyringNoSecWifi sequence on timeout: %r' % kns
 assert kns[1].get('psk_flags') == 0 and kns[1].get('has_psk_in_request') is True, kns[1]
-assert kns[2].get('psk_flags') == 1 and kns[2].get('has_psk_in_request') is False, kns[2]
+assert kns[2].get('psk_flags') == 2 and not kns[2].get('has_psk_in_request'), kns[2]   # drops the refused key
+assert kns[3].get('psk_flags') == 1 and not kns[3].get('has_psk_in_request'), kns[3]
 
 nk = [r for r in rows if r.get('ssid') == 'NoKeyWifi' and r.get('op') in ('GetSecrets', 'Update2')]
 assert [r['op'] for r in nk] == ['GetSecrets', 'Update2'], 'NoKeyWifi should keep new key on non-KEY failure: %r' % nk

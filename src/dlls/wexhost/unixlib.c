@@ -3610,7 +3610,19 @@ static NTSTATUS net_join_wifi( void *args )
                         backup.has_psk_flags ? &backup.psk_flags : NULL
                     };
                     char restore_msg[512];
-                    DWORD restore_err = update_profile( saved, &restore, restore_msg, sizeof(restore_msg) );
+                    DWORD restore_err = ERROR_SUCCESS;
+
+                    /* Update2 without a key keeps the refused one, also behind the flags of a keyring; "not saved" (2) drops it.
+                     * Seen with NetworkManager 1.52.1 */
+                    if (clear_psk)
+                    {
+                        static const dbus_uint32_t not_saved = 2;
+                        struct nm_change drop = restore;
+
+                        drop.psk_flags = &not_saved;
+                        restore_err = update_profile( saved, &drop, restore_msg, sizeof(restore_msg) );
+                    }
+                    if (!restore_err) restore_err = update_profile( saved, &restore, restore_msg, sizeof(restore_msg) );
                     if (restore_err)
                     {
                         WARN( "could not restore previous Wi-Fi key: %lu\n", restore_err );
