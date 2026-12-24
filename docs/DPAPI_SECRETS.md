@@ -800,6 +800,74 @@ the service finished the work (test 11, the silence played in the helper's place
 - *The limit:* the ticket is the word of the KDC that gave it. A read-only controller that keeps this computer's own key (or the user's) can be that KDC, and then could give out a ticket for any name. Nothing on this side shows that. But whoever
   has the computer's key can already make tickets that this computer accepts from an administrator, so nothing is lost by it that was not lost before. (Reasoned, not tried.)
 - To see in the run against a Windows Server (S6): that it accepts the seal under this name for `protected_storage`. Samba does.
+- *Without the new proof* the read-only controller answered a restore in both formats with 87 as well (measured with the helper as it was). With both controllers there winbind named the writable one at each of four starts, so in a small network the
+  read-only one shows up only when the other is away or far.
+
+#### 4.9.11 Step 5: putting the parts together (plan, 2026-12-24, before the review)
+
+What is new here is packaging, the PAM lines of an image, and tests on an installed machine. No new behaviour, except the one line of point 3.
+
+**1. Files.** Everything goes into `wineexplorer-session`, which already has the join's tools and other native programs. (4.9.6 wanted `wex-bkrp` in the join tools' package: that is this one.)
+
+| File | Where | On |
+|---|---|---|
+| `pam_wexprotect.so` | `/usr/lib/x86_64-linux-gnu/security/` | through the profile of point 2 |
+| the profile `wexprotect` | `/usr/share/pam-configs/` | `pam-auth-update --package` in the postinst |
+| `wex-protect-revoke` | `/usr/local/libexec/wineexplorer/` | drop-in `/usr/lib/systemd/system/user@.service.d/50-wexprotect.conf`: `ExecStopPost=-+... %i` |
+| `wex-protect-recover` | the same | `.service`, `.path`, `.timer` in `/usr/lib/systemd/user/`; **the join** turns `.path` and `.timer` on (`systemctl --global enable`), the leave turns them off: without a domain there is no timer in anybody's session |
+| `wex-bkrp` with its GPL-3.0 text, `wex-bkrp-key` | the same | `wex-bkrp-key.timer` and one start by the join; off by the leave (the cached keys stay, 4.9.5) |
+
+- New dependencies: `libpam0g`, `libsodium23`. The join's own list gets `python3-samba` and `python3-cryptography`; the join only warns when they are missing (accounts then stay on `file`).
+- The build machine needs `libpam0g-dev` and `libsodium-dev`. The module is built without `LAB` and without `PROTECT_TEST_HOOKS`; the image test looks for the hooks' names in it.
+- Removing the package takes the profile out of the stacks first (`prerm`: `pam-auth-update --package --remove wexprotect`). A line whose module is gone does no harm: a logon still works and a wrong password is still refused (tried with `pamtester`).
+
+**2. The profile.** `Default: yes`, `Priority: -10`, type `Additional` for auth, session (`Session-Interactive-Only: yes`) and password, each line `optional pam_wexprotect.so`. Tried in a copy of a plain Debian 13:
+
+- With `Priority: 0` the session line came **before** `pam_systemd`, where `/run/user/UID` is not there yet, so the flag for the recovery service would be lost. With `-10` it is the last one, after `pam_systemd` and `pam_mkhomedir`.
+- auth: after the primary block (`pam_unix`, then `pam_winbind`, deny, permit). password: after the primary block, so a change that was refused never gets there.
+- `common-session-noninteractive` does not get it (cron, systemd-user).
+- When an administrator has changed `common-*` by hand, `pam-auth-update` leaves them alone. The postinst then says so in the journal and goes on. Accounts stay on `file` protectors: nothing is lost, and nothing is bound to the password.
+
+**3. The services.**
+
+| | auth | session | what to see to |
+|---|---|---|---|
+| `lightdm` | `wex-blank-pam.sh`'s pair, then `common-auth` | `common-session` | the pair, below |
+| `lightdm-autologin` | none | `common-session` | 4.11, as tested in r4 |
+| `login` | `common-auth` | `common-session` | nothing: `pam_keyinit` comes before, and the child makes a session keyring of its own |
+| `sshd` (not in the image) | `common-auth` | `common-session` | password logons and keyboard-interactive (N3); a logon with a key opens nothing |
+| `passwd` | – | – | `common-password` |
+
+**A gap at the greeter.** The pair lets a member of `nopasswdlogin` who *has* a password in with `[success=done]`, which ends the stack before `common-auth`: our line never sees the password, and the protected data stays closed. The reconcile takes such a member
+out of the group, but it can be late, which is why the pair exists. So the pair becomes four lines, all our own, so that the jumps count nothing else:
+
+```
+auth [success=ignore default=3] pam_succeed_if.so quiet user ingroup nopasswdlogin
+auth [success=ok default=2] pam_unix.so nullok
+auth optional pam_wexprotect.so
+auth sufficient pam_permit.so
+```
+
+`pam_permit` is reached only after `pam_unix` has accepted the password. `scripts/test_blank_password.sh` gets the cases: member with an empty field, member with a password (right, wrong), no member, and each of them without the module's file.
+
+**4. Merging.** r4 is on batch 1264. The Wine branch and this one are merged with the batch's base first: new numbers for the server protocol and the session link are taken then, as the other branches' order requires. The Wine part, the module and the packages go into one batch: a Wine that
+expects bound secrets without the module works (accounts stay on `file`), a module without that Wine would make files nobody reads.
+
+**5. Tests on an installed machine** (own VM, packages of the merged tree, through setup's update pass as for r4):
+
+1. *Files and stacks:* the table of 1, owners and modes; the order of 2 in all four `common-*` files; no test hook in the module; `libpam` finds every module; after removing the package the stacks are as before and a logon works.
+2. *A local account* at the greeter, on the console and over ssh (`openssh-server` in the test only): first logon, second logon (`file` goes), `passwd`, an administrator's reset, blank, automatic logon, the lock screen. A Windows program (32-bit and 64-bit) protects data in
+   one session and opens it in the next; from another account it does not open.
+3. *The logoff:* the keys are gone 10 s after the last session, and stay when a second session goes on.
+4. *A domain account* with the lab's controllers (the VM on their switch): the join by `wex-domain-join.sh` itself, then logon at the greeter, with logind and the units: the copy is made without anybody starting the service; a change elsewhere; the cable out, a cached logon, the
+   cable in: open again by the timer or a new flag. Time from the password to the desktop, with and without.
+5. *A child domain:* the helper against a child's controller; the replication name has the child's DNS name.
+6. *A Windows Server* (S6): fetch, wrap in both formats, restore, the replication name, and its answer to a record of another account.
+7. The suite's DPAPI sections and the full harness before the merge: this can lock people out of their data.
+
+**6. Order of work:** (a) packaging, the profile and the greeter's lines, with their script tests; (b) the merge; (c) tests 1 to 3; (d) 4 and 5; (e) 6, when the machine is free; (f) the full harness. The reviewer gets (a) alone, then the merge.
+
+**Questions for the review.** Q1: are the recovery units right as something the join turns on, or should they always be on? Q2: is it enough to say it in the journal when the PAM files were changed by hand, or should the User Accounts window say that data is not bound to the password?
 
 ### 4.10 Step 2 in detail: the PAM module for local accounts
 
