@@ -166,7 +166,28 @@ real_helper
 service; want refused_the_older_one_comes_back $'records=2\nrecord=0 open=yes password copy\nrecord=1 open=yes copy password link'; flag refused_nothing_left ''
 logoff; logon refused_next_logon 5; want refused_the_link_opens_it $'records=2\nrecord=0 open=yes password copy\nrecord=1 open=yes copy password link'; flag refused_nothing_to_ask_for ''; logoff
 
-if [ -n "$WIN" ]; then echo "recover (Windows Server): $N checks, $F failures"; [ $F = 0 ]; exit; fi
+if [ -n "$WIN" ]; then
+    # Several restores with one set of tickets, as the user. The helper says the domain's realm in a file of its own (wex-bkrp.py, say_the_realm): without it the first
+    # connection works and a Windows controller refuses the later ones; Samba takes them all. The second helper, without that file, shows that this check can fail
+    logon row_logon 5
+    cat > "$P$T/row.py" <<'E'
+import os, struct, subprocess, sys
+def ask(op, data):
+    r = subprocess.run(['/usr/bin/python3', '-I', sys.argv[2]], input=b'WXBK' + struct.pack('<III', 1, op, len(data)) + data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return struct.unpack_from('<I', r.stdout, 8)[0], r.stdout[16:]
+p = sys.argv[1].split('-'); sid = bytes([1, len(p) - 3]) + int(p[2]).to_bytes(6, 'big') + b''.join(struct.pack('<I', int(x)) for x in p[3:])
+cert, secret = open(sys.argv[3], 'rb').read(), os.urandom(32)
+record = ask(2, struct.pack('<II', 3, len(cert)) + cert + struct.pack('<I', len(sid)) + sid + secret)[1]
+print(' '.join('ok' if ask(3, record) == (0, secret) else 'no' for _ in range(3)))
+E
+    sed "s#'/proc/self/fd/%d:%s' % (fd, '/etc/krb5.conf')#'/etc/krb5.conf'#" "$P$T/wex-bkrp" > "$P$T/wex-bkrp-without"; chmod 755 "$P$T/wex-bkrp-without"
+    row() { as env KRB5CCNAME="FILE:$1" python3 -I $T/row.py "$SID" $T/$2 /var/lib/wineexplorer/bkrp/${SID%-*}/preferred; }
+    out=$(row /tmp/krb5cc_$ID wex-bkrp); [ "$out" = 'ok ok ok' ] && pass row_three_restores_as_the_user || bad row_three_restores_as_the_user "[$out]"
+    logoff; logon row_logon_again 5
+    out=$(row /tmp/krb5cc_$ID wex-bkrp-without); [ "$out" = 'ok no no' ] && pass row_and_without_the_realm_only_the_first || bad row_and_without_the_realm_only_the_first "[$out]"
+    logoff
+    echo "recover (Windows Server): $N checks, $F failures"; [ $F = 0 ]; exit
+fi
 # another key of the domain (4.9.7, 7): the controller makes one when its preferred one is gone, and still has the old one
 KEYS=/var/lib/wineexplorer/bkrp/${SID%-*}; OLD=$(pc readlink $KEYS/preferred); tr -d '\r' < "$S/../wex-bkrp/wex-bkrp-key.py" > "$P$T/key.py"
 b sh dc ldbdel -H /var/lib/samba/private/sam.ldb --relax "CN=BCKUPKEY_PREFERRED Secret,CN=System,DC=bxlab,DC=test" >/dev/null 2>&1 || bad key_the_domain_forgets_it
