@@ -201,6 +201,18 @@ password. As on Windows, this means: **whoever can start the computer, or read i
 - The setting is read from lightdm itself. While one of its files has a bad line or cannot be read, the second key is neither made nor
   removed; the journal has a warning at each logon.
 
+### 4.7 Domain Accounts and Protected Data
+
+On a computer joined to a domain, the key of an account's protected data opens with the domain password. When that password is changed on another computer, a domain controller gives the key back, as on Windows.
+
+- **Until a controller has been reached once** (the first logon with the network there, and the domain's backup key fetched by `wex-bkrp-key.service`), the key is stored in the user's home readable for the user and for root, not bound to
+  the password. The journal says so at each logon (`journalctl | grep pam_wexprotect`).
+- **After a change elsewhere without a controller**, saved passwords and private keys stay closed until one answers. The user's service `wex-protect-recover` goes on by itself; no new logon is needed.
+- **When a controller refuses for a day** (the domain has lost its backup key), the next logon starts with a new key. What was protected before stays closed, and opens again with the earlier password or when the controller gives the key back.
+- **winbind keeps the passwords of logged-on domain users in its memory** (`winbind refresh tickets = yes`), so that a session that began offline gets its Kerberos ticket later. Core dumps of winbind are off for that reason.
+- **Computers joined before 2026-12-24** need two things by hand: `winbind refresh tickets = yes` in the `[global]` part of `/etc/samba/smb.conf`, and a file `/etc/systemd/system/winbind.service.d/wineexplorer.conf` with `[Service]` and
+  `LimitCORE=0`; then `systemctl daemon-reload` and `systemctl restart winbind`.
+
 ## 5. DWM Registry Feature Gates
 
 Desktop Window Manager (DWM) features, composition behavior, and visual styles are controlled via registry values located in `HKCU\Software\WineExplorer\Shell` (and related project subkeys).

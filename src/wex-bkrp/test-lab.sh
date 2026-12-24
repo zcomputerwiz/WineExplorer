@@ -14,7 +14,8 @@ for _ in $(seq 40); do $B sh pc wbinfo --ping-dc >/dev/null 2>&1 && break; sleep
 echo "winbind: $($B sh pc wbinfo --ping-dc 2>&1)"
 for u in bxuser1 bxuser2; do
     $B sh dc samba-tool user show $u >/dev/null 2>&1 || $B sh dc samba-tool user create $u --random-password >/dev/null 2>&1
-    [ -s "$D/pc$W/$u.keytab" ] || { $B sh dc rm -f /root/$u.keytab; $B sh dc samba-tool domain exportkeytab /root/$u.keytab --principal=$u@$R >/dev/null 2>&1; install -m 600 "$D/dc/root/$u.keytab" "$D/pc$W/$u.keytab"; }
+    # made anew each time: src/pam_wexprotect/test-recover.sh changes the password
+    $B sh dc rm -f /root/$u.keytab; $B sh dc samba-tool domain exportkeytab /root/$u.keytab --principal=$u@$R >/dev/null 2>&1; install -m 600 "$D/dc/root/$u.keytab" "$D/pc$W/$u.keytab"
 done
 sid() { $B sh dc samba-tool user show "$1" --attributes=objectSid | sed -n 's/^objectSid: //p'; }
 U1=$(sid bxuser1); U2=$(sid bxuser2)

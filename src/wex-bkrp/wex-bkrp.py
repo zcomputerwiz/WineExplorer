@@ -19,7 +19,8 @@ output, and nothing imports it. It reads ONE request and writes ONE answer:
                                                                   answer: a Client-Side-Wrapped Secret (2.2.2); no network
     3 restore  a Client-Side-Wrapped Secret                       answer: the secret
 
-An end without a complete answer (its time ran out, it crashed, it was stopped) counts as "unreachable".
+"Refused" is only what the call itself returned, since a record is given up in the end when that goes on (4.9.10, C3): a controller without the
+service, or a fault in it, is "unreachable". An end without a complete answer (its time ran out, it crashed, it was stopped) counts as "unreachable".
 
 Who asks is the owner of the Kerberos tickets in KRB5CCNAME: the computer's account for "fetch", the user for "restore" (the controller gives a
 secret only to the account that the record names). There is no password and no other authentication than Kerberos. winbind names a controller, but that
@@ -265,7 +266,7 @@ class Pipe:
         self.send(self.d.DCERPC_PKT_BIND, body, token)
         kind, _, _, body, _, answer = self.parts(self.receive())
         if kind != self.d.DCERPC_PKT_BIND_ACK or not answer or self.bind_result(body):
-            raise Problem(REFUSED, 'the controller refuses the interface')
+            raise Problem(UNREACHABLE, 'the controller does not offer the interface')    # (says nothing about a record)
         done, token = self.sec.update(answer)
         if token:
             self.send(self.d.DCERPC_PKT_AUTH3, bytes(4), token)
@@ -295,7 +296,7 @@ class Pipe:
         while True:
             kind, flags, call, body, pad, token = self.parts(self.receive())
             if kind == self.d.DCERPC_PKT_FAULT:
-                raise Problem(REFUSED, 'the controller answers with fault %#x' % (struct.unpack_from('<I', body, 8)[0] if len(body) >= 12 else 0))
+                raise Problem(UNREACHABLE, 'the controller answers with fault %#x' % (struct.unpack_from('<I', body, 8)[0] if len(body) >= 12 else 0))
             if kind != self.d.DCERPC_PKT_RESPONSE or call != self.call_id or not token or len(body) < 8 + pad:
                 raise Problem(FAILED, 'not a sealed answer to this request')
             plain = self.sec.unwrap(token + body[8:])

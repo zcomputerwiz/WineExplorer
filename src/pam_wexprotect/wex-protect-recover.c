@@ -46,10 +46,6 @@
 #include "protect.h"
 #include "recovery.h"
 
-#ifndef BKRP_STATE
-#define BKRP_STATE "/var/lib/wineexplorer/bkrp"
-#endif
-
 #define WRAP_MS      35000      /* the helper ends itself after 30 s */
 #define REQUESTS_MAX 12         /* to the controller, in one run */
 #define FIRST_WAIT   3600       /* s, after a refusal; */
@@ -67,7 +63,7 @@ struct service
 };
 
 /* S-1-5-21-a-b-c-rid */
-static int parse_sid( const char *name, uint8_t sid[28], size_t *domain_len )
+static int parse_sid( const char *name, uint8_t sid[28] )
 {
     unsigned int sub[5] = { 21 }, i, j;
     char again[64];
@@ -77,32 +73,7 @@ static int parse_sid( const char *name, uint8_t sid[28], size_t *domain_len )
     if (strcmp( name, again )) return -1;
     memcpy( sid, "\1\5\0\0\0\0\0\5", 8 );
     for (i = 0; i < 5; i++) for (j = 0; j < 4; j++) sid[8 + 4 * i + j] = sub[i] >> (8 * j);
-    *domain_len = strrchr( name, '-' ) - name;
     return 0;
-}
-
-/* the domain's preferred key, which wex-bkrp-key keeps: root's own files */
-static void read_certificate( struct service *s, size_t domain_len )
-{
-    char path[160], name[64];
-    unsigned int part[11];
-    struct stat st;
-    ssize_t got;
-    int fd, i;
-
-    snprintf( path, sizeof(path), BKRP_STATE "/%.*s/preferred", (int)domain_len, s->ctx.name );
-    if ((got = readlink( path, name, sizeof(name) - 1 )) <= 0) return;
-    name[got] = 0;
-    if (got != 40 || sscanf( name, "%8x-%4x-%4x-%2x%2x-%2x%2x%2x%2x%2x%2x.cer", &part[0], &part[1], &part[2], &part[3], &part[4], &part[5], &part[6],
-                             &part[7], &part[8], &part[9], &part[10] ) != 11) return;
-    for (i = 0; i < 4; i++) s->guid[i] = part[0] >> (8 * i);
-    for (i = 0; i < 2; i++) s->guid[4 + i] = part[1] >> (8 * i);
-    for (i = 0; i < 2; i++) s->guid[6 + i] = part[2] >> (8 * i);
-    for (i = 0; i < 8; i++) s->guid[8 + i] = part[3 + i];
-    if ((fd = open( path, O_RDONLY | O_NONBLOCK | O_CLOEXEC )) == -1) return;
-    if (!fstat( fd, &st ) && S_ISREG( st.st_mode ) && !st.st_uid && !(st.st_mode & (S_IWGRP | S_IWOTH)) && st.st_size > 0 &&
-        st.st_size <= (off_t)sizeof(s->cert) && (got = read( fd, s->cert, sizeof(s->cert) )) == st.st_size) s->cert_len = got;
-    close( fd );
 }
 
 /* ---- what protect.c calls ---- */
@@ -136,18 +107,6 @@ static void recover( void *arg, enum protect_recover why ) { (void)arg; (void)wh
 
 /* ---- the work ---- */
 
-/* a copy of the record for the domain's key, in this format: its length */
-static size_t find_copy( const struct service *s, const struct wexprot_record *rec, uint32_t format, int state, const uint8_t **wrapped )
-{
-    uint32_t i;
-    size_t len;
-
-    for (i = 0; i < rec->count; i++)
-        if (rec->protectors[i].state == state && (len = protect_backup_data( &rec->protectors[i], wrapped )) && (*wrapped)[0] == format &&
-            !memcmp( *wrapped + 12, s->guid, sizeof(s->guid) )) return len;
-    return 0;
-}
-
 /* a copy that a controller has given back once, for the key that the domain prefers now */
 static void make_copy( struct service *s, const struct wexprot_record *rec, const uint8_t secret[WEXPROT_SECRET_SIZE] )
 {
@@ -164,11 +123,11 @@ static void make_copy( struct service *s, const struct wexprot_record *rec, cons
         s->left = 1;
         return;
     }
-    for (format = 3; format >= 2; format--) if (find_copy( s, rec, format, WEXPROT_ACTIVE, &wrapped )) return;
+    for (format = 3; format >= 2; format--) if (recovery_find_copy( rec, s->guid, format, WEXPROT_ACTIVE, &wrapped )) return;
     s->left = 1;
     for (format = 3; format >= 2; format--)
     {
-        if (!(len = find_copy( s, rec, format, WEXPROT_PENDING, &wrapped )))
+        if (!(len = recovery_find_copy( rec, s->guid, format, WEXPROT_PENDING, &wrapped )))
         {
             if ((status = bkrp_wrap( format, s->cert, s->cert_len, s->ctx.sid, s->ctx.sid_len, secret, out, &len, WRAP_MS )))
             {
@@ -246,7 +205,6 @@ int main(void)
 {
     static struct service s;
     struct rlimit none = { 0, 0 };
-    size_t domain_len;
     struct passwd *pw;
     struct flag flag;
     uint8_t sid[28];
@@ -261,7 +219,7 @@ int main(void)
     if (getuid() < 1000 || getuid() != geteuid() || !flag_take( &flag )) return 0;
     now = time( NULL );
     if (flag.next > now && flag.next <= now + NEXT_WAIT) return 0;  /* (a time further away is none of ours) */
-    if (parse_sid( flag.sid_name, sid, &domain_len ))
+    if (parse_sid( flag.sid_name, sid ))
     {
         flag_drop( &flag );
         return 0;
@@ -296,7 +254,7 @@ int main(void)
         syslog( LOG_WARNING, "the protector folder or the keyring cannot be used (error %d)", errno );
         return 1;
     }
-    read_certificate( &s, domain_len );
+    if (!recovery_preferred( flag.sid_name, s.guid, s.cert, &s.cert_len )) s.cert_len = 0;
     work( &s );
     if (!s.left) flag_drop( &flag );
     else

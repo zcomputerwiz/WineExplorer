@@ -182,7 +182,7 @@ static void child_recover( void *arg, enum protect_recover why )
 {
     struct job *job = arg;
 
-    job->closed = why == PROTECT_CLOSED;
+    if (why == PROTECT_CLOSED) job->closed = 1;
     if (flag_set( job->account.sid_name, job->ccache ))
         syslog( LOG_AUTHPRIV | LOG_INFO, "pam_wexprotect: %s: the recovery service cannot be asked for (error %d)", job->pw.pw_name, errno );
     if (why == PROTECT_NO_BACKUP)
@@ -190,9 +190,10 @@ static void child_recover( void *arg, enum protect_recover why )
                 "bound to the password", job->pw.pw_name );
 }
 
-/* The password was changed elsewhere, and a controller may be there now: one try with what is left of the time, so that the session starts with the secret
- * open. The flag is set already: whatever stops this, the service goes on */
-static void restore_now( const struct job *job, const struct protect *ctx, int dir_fd, unsigned int start )
+/* After a domain account's logon. The password was changed elsewhere (CLOSED), and a controller may be there now: one try with what is left of the time, so that the
+ * session starts with the secret open. The flag for the service is set already then: whatever stops this, the service goes on. And at every logon: the flag says what
+ * is left, also what protect.c does not see (an older record that is still closed, another key of the domain) */
+static void after_logon( struct job *job, const struct protect *ctx, int dir_fd, unsigned int start )
 {
     struct recovery r = { .ctx = ctx, .dir_fd = dir_fd, .ccache = job->ccache, .requests = 2, .quiet = 1 };
     unsigned int end = start - job->used_ms + DEADLINE_MS - SPARE_MS;
@@ -204,8 +205,15 @@ static void restore_now( const struct job *job, const struct protect *ctx, int d
     if (!r.deadline_ms) r.deadline_ms = 1;
     signal( SIGPIPE, SIG_IGN );
     if (protect_read( ctx, dir_fd, &file )) return;
-    if (file.count && !recovery_restore( &r, &file.records[0], secret ) && !recovery_finish( &r, &file.records[0], secret )) flag_withdraw();
-    explicit_bzero( secret, sizeof(secret) );
+    if (job->closed && file.count && !recovery_restore( &r, &file.records[0], secret ))
+    {
+        recovery_finish( &r, &file.records[0], secret );
+        explicit_bzero( secret, sizeof(secret) );
+        wexprot_free( &file );
+        if (protect_read( ctx, dir_fd, &file )) return;
+    }
+    if (recovery_wanted( &r, &file )) flag_set( job->account.sid_name, job->ccache );
+    else flag_withdraw();
     wexprot_free( &file );
 }
 
@@ -260,7 +268,7 @@ static void __attribute__((noreturn)) run_child( struct job *job, pid_t parent )
         else
         {
             protect_logon( &ctx, dir_fd, job->password );
-            if (job->closed) restore_now( job, &ctx, dir_fd, start );
+            if (job->account.domain) after_logon( job, &ctx, dir_fd, start );
         }
     }
     else syslog( LOG_AUTHPRIV | LOG_WARNING, "pam_wexprotect: the protector folder cannot be used (error %d)", errno );

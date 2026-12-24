@@ -1471,6 +1471,17 @@ static void test_domain(void)
     logon( "alpha" );
     ok( file.count == 2 && has_key( id ), "the older record's own password" );
 
+    /* a note does not outlive the record's being open: much later one refusal is one again */
+    domain_account( "alpha", 1, id, secret );
+    logon( "beta" );
+    protect_note_refusal( &ctx, dir_fd, id, 1000000 );
+    logon( "alpha" );
+    ok( key_count == 1 && faccessat( dir_fd, "S-1-5-21-1-2-3-1000.refused", F_OK, 0 ), "the note stayed when the record opened" );
+    logon( "beta" );
+    protect_note_refusal( &ctx, dir_fd, id, 9000000 );
+    logon( "beta" );
+    ok( file.count == 1 && has_kek, "an old refusal and a new one made a day" );
+
     /* never more than four copies, and never without the last active one */
     domain_account( "alpha", 1, id, secret );
     for (i = 2; i < 9; i++)

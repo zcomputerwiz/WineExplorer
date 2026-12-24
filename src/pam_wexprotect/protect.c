@@ -550,6 +550,7 @@ void protect_forget_refusal( const struct protect *ctx, int dir_fd )
     char name[96];
 
     refusal_note( ctx, name );
+    if (faccessat( dir_fd, name, F_OK, AT_SYMLINK_NOFOLLOW ) && errno == ENOENT) return;
     while (flock( dir_fd, LOCK_EX )) if (errno != EINTR) return;
     unlinkat( dir_fd, name, 0 );
     flock( dir_fd, LOCK_UN );
@@ -1067,6 +1068,8 @@ static int logon_once( const struct protect *ctx, int dir_fd, const char *passwo
     else if (ctx->domain && !has_backup( &w.file.records[0] )) ctx->recover( ctx->arg, PROTECT_NO_BACKUP );
     /* (KEPT and changed: the new protector is part of this write) */
     if (changed && !commit( &w ) && kept && has_password_of( &w.file.records[0], payload )) ctx->keep_kek( ctx->arg, NULL );
+    /* else one refusal, much later, would make a day of an old one */
+    if (ctx->domain && w.opened[0].yes) protect_forget_refusal( ctx, dir_fd );
 
 done:
     sodium_memzero( secret, sizeof(secret) );

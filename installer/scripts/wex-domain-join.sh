@@ -222,6 +222,14 @@ write_krb5_conf()   # REALM
 EOF
 }
 
+# "winbind refresh tickets" has winbindd keep the passwords of the domain users who are logged on, in memory that is not swapped: no core dump of it either
+WINBIND_CONF=$ETC/systemd/system/winbind.service.d/wineexplorer.conf
+write_winbind_conf()
+{
+    mkdir -p "$(dirname -- "$WINBIND_CONF")" && printf '# WineExplorer: written by the domain join, removed by the leave\n[Service]\nLimitCORE=0\n' | replace_file "$WINBIND_CONF" &&
+        systemctl daemon-reload >/dev/null 2>&1
+}
+
 # a Kerberos ticket of the administrator in a cache of its own, from the password on standard input
 CCDIR=
 get_ticket()   # NAME@REALM (with PRINCIPAL_OPT from principal_of)
@@ -328,6 +336,7 @@ cmd_join()
         note "warning: $ADDED was not written: a leave will keep mkhomedir"
     DEBIAN_FRONTEND=noninteractive pam-auth-update --enable winbind mkhomedir >/dev/null 2>&1 || note "warning: pam-auth-update did not enable winbind and mkhomedir"
     install -d -m 0755 "/home/$workgroup"
+    write_winbind_conf || note "warning: $WINBIND_CONF was not written: a core dump of winbind could hold passwords"
     systemctl enable --now winbind >/dev/null 2>&1 || note "warning: winbind did not start"
     systemctl restart winbind >/dev/null 2>&1
     net ads testjoin >/dev/null 2>&1 || fail 31 "joined, but net ads testjoin does not confirm it yet"
@@ -407,6 +416,7 @@ cmd_leave()
     DEBIAN_FRONTEND=noninteractive pam-auth-update --remove $profiles >/dev/null 2>&1 || note "warning: pam-auth-update did not remove $profiles"
     rm -f "$ADDED"
     systemctl disable --now winbind >/dev/null 2>&1
+    rm -f "$WINBIND_CONF"; rmdir "$(dirname -- "$WINBIND_CONF")" 2>/dev/null; systemctl daemon-reload >/dev/null 2>&1
     if [ -e "$ETC/samba/smb.conf.wex-pre-join" ]; then restore_first "$ETC/samba/smb.conf"
     else printf '[global]\n    workgroup = WORKGROUP\n' | replace_file "$ETC/samba/smb.conf" || note "warning: smb.conf was not reset"; fi
     restore_first "$ETC/krb5.conf"

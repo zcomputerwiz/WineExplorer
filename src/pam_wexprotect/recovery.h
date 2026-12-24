@@ -50,6 +50,16 @@ int recovery_restore( struct recovery *r, const struct wexprot_record *rec, uint
 /* The current record's secret is at hand: is there a kept key of a password that waits for it (C2)? 0 when none is left */
 int recovery_use_kept_key( const struct recovery *r, const struct wexprot_record *rec, const uint8_t secret[WEXPROT_SECRET_SIZE] );
 
+/* The domain's preferred key, which wex-bkrp-key keeps: 1 with its GUID as in a wrapped copy, and the certificate (BKRP_CERTIFICATE_MAX bytes) when CERT is given */
+int recovery_preferred( const char *sid_name, uint8_t guid[16], uint8_t *cert, size_t *cert_len );
+
+/* a copy of the record for this key, FORMAT 0 for any: its length */
+size_t recovery_find_copy( const struct wexprot_record *rec, const uint8_t guid[16], uint32_t format, int state, const uint8_t **wrapped );
+
+/* Is there something for the service to do? The current record is closed and a controller could open it; it is open and has no copy for the domain's preferred
+ * key; a kept key waits; an older record is closed and a controller could open it */
+int recovery_wanted( const struct recovery *r, const struct wexprot *file );
+
 /* the current record's secret came back: the kept key first, then the keyring. 0 when nothing is left to do */
 int recovery_finish( const struct recovery *r, const struct wexprot_record *rec, const uint8_t secret[WEXPROT_SECRET_SIZE] );
 

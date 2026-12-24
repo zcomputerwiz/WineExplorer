@@ -3,7 +3,7 @@
 # Copyright 2026 WineExplorer contributors
 #
 # test-recover.sh BUILT: a domain account's protected data with a real controller, winbind, wex-bkrp and the recovery service (docs/DPAPI_SECRETS.md 4.9.7,
-# tests 2 to 5, 10 and 11). Root, on a lab machine with the lab domain of scripts/lab/bxdom.sh, after src/wex-bkrp/test-lab.sh. BUILT: a folder with the
+# tests 2 to 5, 7, 10 and 11). Root, on a lab machine with the lab domain of scripts/lab/bxdom.sh, after src/wex-bkrp/test-lab.sh. BUILT: a folder with the
 # programs of "make all test-keyring test-domain". One throwaway user; its passwords are random, go through files of root and are never printed.
 # The user manager and logind are not there: the service is started by hand, and /run/user/UID made by hand.
 set -u
@@ -60,7 +60,7 @@ logon()   # NAME PASSWORD-NUMBER [ignore]
     for _ in $(seq 600); do [ -s "$P$T/open" ] && break; sleep 0.1; done
     read -r LOGON < "$P$T/open"; [ "${LOGON%% *}" = open ] && pass "$1" || bad "$1" "[$LOGON]"
 }
-logoff() { rm -f "$P$T/open"; wait; as $T/wex-protect-revoke; }
+logoff() { rm -f "$P$T/open"; wait; as $T/wex-protect-revoke; rm -rf "$RUN"; }    # (/run/user/UID goes with the last session)
 want() { local out; out=$(as $T/test-keyring "$SID" "$FOLDER/$SID" 2>&1); [ "$out" = "$2" ] && pass "$1" || bad "$1" "[$(tr '\n' '|' <<<"$out")]"; }
 kept() { local out; out=$(as $T/test-domain "$SID" "$FOLDER" kept 2>&1); [ "$out" = "kept=$2" ] && pass "$1" || bad "$1" "[$out]"; }
 service() { local t; t=$(date +%s%N); as $T/wex-protect-recover; echo "  the service took $((($(date +%s%N) - t) / 1000000)) ms"; }
@@ -84,6 +84,22 @@ logoff; logon the_new_password 2; want the_new_password_opens_it $'records=1\nre
 # the laptop (4.9.7, 5 and 10): winbind learns the password while a controller is there, which does not get to the restore; then there is none
 stand_in() { printf 'import os, struct, subprocess, sys\nsys.stdin.buffer.read()\n%s\n' "$1" > "$P/usr/local/libexec/wineexplorer/wex-bkrp"; }
 answer() { echo "sys.stdout.buffer.write(b'WXBK' + struct.pack('<III', 1, $1, 0))"; }
+# between the caller and the real helper: "refuse" refuses every restore and remembers it, "known" only those, "learn" remembers and passes on
+between()
+{
+    cat > "$P/usr/local/libexec/wineexplorer/wex-bkrp" <<E
+import hashlib, os, struct, subprocess, sys
+data, mode, known = sys.stdin.buffer.read(), '$1', '/tmp/known'
+op, name = struct.unpack_from('<I', data, 8)[0], hashlib.sha256(data).hexdigest() + '\\n'
+seen = open(known).read() if os.path.exists(known) else ''
+if op == 3 and mode != 'known':
+    open(known, 'a').write(name)
+if mode == 'refuse' or (mode == 'known' and op == 3 and name in seen):
+    sys.stdout.buffer.write(b'WXBK' + struct.pack('<III', 1, 2, 0))
+else:
+    sys.stdout.buffer.write(subprocess.run(['/usr/bin/python3', '-I', '$T/wex-bkrp'], input=data, stdout=subprocess.PIPE).stdout)
+E
+}
 real_helper() { install -m 755 "$P$T/wex-bkrp" "$P/usr/local/libexec/wineexplorer/wex-bkrp"; }
 stand_in "$(answer 1)"; elsewhere 3; logon laptop_learns 3; logoff; link down; real_helper
 logon laptop_cached 3; echo "  $LOGON"
@@ -116,7 +132,7 @@ service; want silent_the_service_finishes $'records=1\nrecord=0 open=yes copy pa
 logoff; logon silent_next_logon 4; want silent_next_logon_opens $'records=1\nrecord=0 open=yes copy password'; logoff
 
 # a controller that refuses (played in the helper's place), S2 and C3
-stand_in "$(answer 2)"
+pc rm -f /tmp/known; between refuse
 elsewhere 5; logon refused_logon 5
 service
 [ -s "$P$FOLDER/$SID.refused" ] && [ "$(cut -d' ' -f2 "$P$FOLDER/$SID.refused")" = "$(cut -d' ' -f3 "$P$FOLDER/$SID.refused")" ] && pass refused_is_noted || bad refused_is_noted
@@ -127,9 +143,24 @@ W=$(($(sed -n 's/^next=//p' "$RUN/recover.busy") - $(date +%s))); [ "$W" -gt 860
 want refused_nothing_is_lost $'records=1\nrecord=0 open=no copy password'
 A= B=0 C=0; read -r A B C < "$P$FOLDER/$SID.refused"; printf '%s %s %s\n' "$A" $((B - 90000)) "$C" > "$P$T/note"; cat "$P$T/note" > "$P$FOLDER/$SID.refused"
 logoff; logon refused_for_a_day 5; [ ! -e "$P$FOLDER/$SID.refused" ] && pass refused_the_note_goes || bad refused_the_note_goes; want refused_a_new_record $'records=2\nrecord=0 open=yes password file\nrecord=1 open=no copy password'
+# it goes on refusing the older record only: the new one gets its copy, and the next logon asks for the older one again (C2)
+between known; service; want refused_the_new_one_gets_its_copy $'records=2\nrecord=0 open=yes password file copy\nrecord=1 open=no copy password'; flag refused_the_older_one_is_left 'recover.busy '
+logoff; logon refused_a_later_logon 5; want refused_the_older_one_is_still_closed $'records=2\nrecord=0 open=yes password copy\nrecord=1 open=no copy password'; flag refused_asks_again 'recover '
 real_helper
-# and the controller changes its mind: a copy of the new record, and the older one is linked to it (S2 of the review)
-service; want refused_the_older_one_comes_back $'records=2\nrecord=0 open=yes password file copy\nrecord=1 open=yes copy password link'; flag refused_nothing_left ''
-logoff; logon refused_next_logon 5; want refused_the_link_opens_it $'records=2\nrecord=0 open=yes password copy\nrecord=1 open=yes copy password link'; logoff
+# and the controller changes its mind: the older one is linked to the new one (S2 of the review)
+service; want refused_the_older_one_comes_back $'records=2\nrecord=0 open=yes password copy\nrecord=1 open=yes copy password link'; flag refused_nothing_left ''
+logoff; logon refused_next_logon 5; want refused_the_link_opens_it $'records=2\nrecord=0 open=yes password copy\nrecord=1 open=yes copy password link'; flag refused_nothing_to_ask_for ''; logoff
+
+# another key of the domain (4.9.7, 7): the controller makes one when its preferred one is gone, and still has the old one
+KEYS=/var/lib/wineexplorer/bkrp/${SID%-*}; OLD=$(pc readlink $KEYS/preferred); tr -d '\r' < "$S/../wex-bkrp/wex-bkrp-key.py" > "$P$T/key.py"
+b sh dc ldbdel -H /var/lib/samba/private/sam.ldb --relax "CN=BCKUPKEY_PREFERRED Secret,CN=System,DC=bxlab,DC=test" >/dev/null 2>&1 || bad key_the_domain_forgets_it
+pc python3 -I $T/key.py 2>/dev/null; [ "$(pc readlink $KEYS/preferred)" = "$OLD" ] && [ -s "$P$KEYS/candidate" ] && pass key_waits_a_day || bad key_waits_a_day
+logon key_logon_before 5; flag key_nothing_to_ask_for_yet ''; logoff
+read -r A B < "$P$KEYS/candidate"; echo "$A $((B - 90000))" > "$P$KEYS/candidate"
+pc python3 -I $T/key.py 2>/dev/null; [ "$(pc readlink $KEYS/preferred)" != "$OLD" ] && pass key_is_adopted || bad key_is_adopted
+logon key_logon_after 5; flag key_asks_for_a_copy 'recover '
+pc rm -f /tmp/known; between learn; service; want key_a_second_copy $'records=2\nrecord=0 open=yes password copy copy\nrecord=1 open=yes copy password link'; flag key_nothing_left ''; logoff
+elsewhere 1; between known; logon key_the_old_one_restores 1; want key_the_copy_for_the_old_key_opens_it $'records=2\nrecord=0 open=yes password(pending) copy copy password\nrecord=1 open=yes copy password link'; logoff
+real_helper; elsewhere 2; logon key_the_new_one_restores 2; want key_the_copy_for_the_new_key_opens_it $'records=2\nrecord=0 open=yes password(pending) copy copy password(pending) password\nrecord=1 open=yes copy password link'; logoff
 echo "recover: $N checks, $F failures"
 [ $F = 0 ]

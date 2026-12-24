@@ -749,7 +749,8 @@ record to the current one, else every session would ask the controller for it ag
 | not set (the join until now) | no ticket for the rest of the session (looked at for 6.5 min); winbind tried once and had no credentials for it ("no memory creds") |
 | `yes` | the ticket is there 8 s after the cable (1 s in a later run: winbind tries at times of its own), under the same name |
 
-So `wex-domain-join.sh` sets it. What it costs: winbindd, which is root, then keeps the passwords of logged-on domain users in its (locked) memory for as long as they are logged on. Computers that joined before need the line too.
+So `wex-domain-join.sh` sets it. What it costs (the reviewer, from Samba's source): winbindd, which is root, keeps the password and its NT and LM hashes of each logged-on domain user in locked memory until pam_winbind's logoff. So the
+join also writes `LimitCORE=0` for winbind.service. Computers that joined before need both (Administrator Guide, 4.7).
 
 **10. (c) as built.** `wex-protect-recover` (C, the user's; `bkrp.c` speaks to the helper, `flag.c` has the flag) and three units of the user manager: `.path` on the flag, `.service`, `.timer` every quarter of an hour.
 
@@ -757,7 +758,8 @@ So `wex-domain-join.sh` sets it. What it costs: winbindd, which is root, then ke
   place, so a logon always tries at once. The tickets' name is in a file of its own, `ccache`, because a password change in a session (`passwd`) sets the flag without knowing it.
 - **One run:** the current record's secret from the keyring, else from a controller (its active copies, the newest first); then the kept KEK, and only then the secret into the keyring (S3 of the review); then the copy for the domain's
   preferred key (format 3, and 2 when that is refused); then older records that nothing opened, which get their link.
-- **"Refused"** is the controller's own error, a copy the helper cannot read, or another secret than the record's. Everything else, a malformed answer too, is "unreachable" and never counts for C3.
+- **"Refused"** is the error that `BackuprKey` itself returned, a copy the helper cannot read, or another secret than the record's. Everything else is "unreachable" and never counts for C3: a malformed answer, a controller
+  without the interface, a fault. Those say something about the controller, not about the record.
 - **C3, second case:** the service notes the first and the latest refusal in `<SID>.refused`. A logon whose password opens nothing makes a new record when the two are a day apart. A session that is open then waits for its next logon: only a
   logon has shown that the password is right.
 - Not in it: the server's part of the flag (N6: a DPAPI call that finds no secret sets it), a start when the network comes up (the timer's quarter of an hour covers it), and the restore at the logon (11).
@@ -777,7 +779,15 @@ It shares the code with the service (`recovery.c`), so the order is the same: ke
   of time had left a program of its own behind (found by the test).
 
 In the lab domain a logon after a change elsewhere took 0.34 s from the password to the open session, restore included. With a helper that never answers it took 5.2 s, also under a program that ignores `SIGCHLD`; nothing stayed behind, and
-the service finished the work (test 11, the silence played in the helper's place). `test-recover.sh` has 57 checks with this.
+the service finished the work (test 11, the silence played in the helper's place). `test-recover.sh` had 57 checks with this.
+
+**12. After the review of (c).**
+
+- **What is left is read off the file at every logon** (`recovery_wanted`), not only when a logon found something closed: the current record without an active copy for the domain's *preferred* key, a kept KEK, and older records that are
+  still closed and that a controller could open. The last was missing: the flag goes with the session, so a record that was given up (C3) would never have been tried again. The first was missing for a domain that changes its key.
+- **The note of refusals goes as soon as the current record is open** at a logon. Else one refusal, months later, would have made a day of an old one.
+- **Test 7, a changed key:** the lab's controller made a new one when its preferred one was taken away. `wex-bkrp-key` waited its day (the note's time was set back for it), the next logon asked for the service, the record got a second copy,
+  and after password changes elsewhere each of the two opened it, the one for the old key too. `test-recover.sh` has 75 checks now.
 
 ### 4.10 Step 2 in detail: the PAM module for local accounts
 
