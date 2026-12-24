@@ -12176,6 +12176,14 @@ without the host, as before.
   `drop_hardware_message` now. Ordinary messages are not touched: their thread asks again and wakes the next one itself.
 - Test: `dlls/user32/tests/input.c`, `test_shared_queue_click`.
 
+## winex11.drv: a thread hears of a new keyboard layout before its first key (B340, Wine branch `claude/altgr-running-program`, 2026-12-24)
+
+- `dlls/winex11.drv/x11drv_main.c`, `x11drv_init_thread_data`: the keyboard map of the thread's connection is loaded at once. Xlib selects
+  the server's layout events (`XkbNewKeyboardNotify`, `XkbMapNotify`) only when it loads the map, which was at the first key press. The
+  server tells the layout of a keyboard with that key press, so the change was missed and AltGr stayed Alt. Cost for each thread with a
+  display: 3 requests, about 57 us and 7.5 KB, where opening the connection takes about 400 us and 50 KB.
+- Test: `scripts/wexbuild-root/altgr-layout.sh`.
+
 ## winex11.drv, win32u: no earlier cursor position comes back (B322, BINT-62 (b), Wine branch `claude/x11-mouse-echo`, 2026-12-23)
 
 - `dlls/winex11.drv/mouse.c`, `X11DRV_EnterNotify`: in a virtual desktop an enter event is a mouse move only at the end of a grab
