@@ -5727,6 +5727,10 @@ statics (before, the class was not registered, and only C++/WinRT's fallback of 
 found it); `dlls/windows.storage/storage_private.idl` loses that interface. Not done: `LoadPriFiles`, resources in
 other PRI files (resource packs, framework packages), `CreateMatchingContext`, `MapChanged` events of the qualifiers,
 `GetValueAsStreamAsync`, embedded data.
+2026-12-24 (BXAML-92): `pri.c` reads the second, 32-bit part of a large map's tables, and the candidates' qualifiers point into
+the file's index table instead of a copy that was too short for many languages. A file is refused when a set names a qualifier it
+does not have, or when its strings, which entries can share, come to more than 256 MB in all; overlapping item groups end the
+assignment. New `tests/resources.c` (writes its own file; Windows 11 reads it with the same results).
 
 2026-11-14 (U1.1c, suspend and resume, measured on Windows 11, `tests/uwp/u1_1` application `ViewSuspend`):
 `dlls/twinapi.appcore`: new `lifecycle.c` (Suspending with a deadline and a deferral, Resuming, EnteredBackground,
