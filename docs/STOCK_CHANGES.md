@@ -12166,6 +12166,27 @@ without the host, as before.
   the window manager does it).
 - Test: `scripts/wexbuild-root/x11-two-monitors.sh`, `CASE=unplug-windows` of `wayland-placement-cases.sh`.
 
+## server: an internal hardware message wakes the next thread when it is taken (BINT-85, Wine branch `claude/shared-queue-wake`, 2026-12-23)
+
+- `server/queue.c`: `WM_WINE_SETCURSOR` and `WM_WINE_CLIPCURSOR` are removed when they are handed over. `process_driver_events` asks for
+  internal messages only, and no internal bit is left then, so the thread sends no further request. Another thread with the same
+  input that had been told to wait for it stayed asleep, with a click or key in the queue. `wake_next_hardware_thread` sets the bits
+  of the thread the first message left is for.
+- Messages before it that no thread of this input will get are dropped on the way, as `get_hardware_message` does; both use
+  `drop_hardware_message` now. Ordinary messages are not touched: their thread asks again and wakes the next one itself.
+- Test: `dlls/user32/tests/input.c`, `test_shared_queue_click`.
+
+## winex11.drv, win32u: no earlier cursor position comes back (B322, BINT-62 (b), Wine branch `claude/x11-mouse-echo`, 2026-12-23)
+
+- `dlls/winex11.drv/mouse.c`, `X11DRV_EnterNotify`: in a virtual desktop an enter event is a mouse move only at the end of a grab
+  (`NotifyUngrab`), and only when the cursor has not moved in the last 100 ms (`cursor_moved_recently`). `SetCursorPos` makes a grab
+  itself, and the event reached another process after the program had moved the mouse on. A mouse that moves into a window sends a
+  `MotionNotify` as well. `keymapnotify_hwnd` is set for every event, as before. Without a virtual desktop nothing changes.
+- `dlls/win32u/input.c`, `NtUserGetCursorPos`: the age of the last cursor move is compared as a signed number. The move can be later
+  than the tick count, which the server updates only now and then; it looked very old then, and the driver was asked for the position.
+- Tests: `dlls/user32/tests/input.c` (`test_SetCursorPos`, a loop with `ClipCursor`; `test_shared_queue_click`, keys too),
+  `scripts/wexbuild-root/x11-mouse-echo.sh`.
+
 ### Text is measured the way it is drawn (2026-12-23, B319)
 
 - `dlls/win32u/font.c`, `freetype.c`, `ntgdi_private.h`: character widths and text extents, and `GetGlyphOutline` with
