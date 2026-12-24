@@ -354,3 +354,21 @@ the items of lists and trees, and task dialogs (slice 3); the dark parts (slice 
 - **Not there**: the fading between two states (Windows: 100 to 225 ms); Wine's controls do not do that for any theme.
 - **Changing themes**: a theme file without `ColorizationColor` takes back the frame colour that the theme before it set, and the open
   Luna and Aero styles define every system colour, so nothing of Fluent is left after the way back.
+
+## High contrast (2026-12-24)
+
+`HighContrastBlack.theme` and `HighContrastWhite.theme` are themes without a visual style, as high contrast is on Windows: programs see no
+active style, and everything is drawn from the system colours. The values are those that `GetSysColor` gives on Windows 11 for the two
+schemes. `[VisualStyles] HighContrast=3` (black) or `4` (white) marks such a theme.
+
+- **The flag and the theme belong together.** Choosing one of the themes sets the flag that programs read with `SPI_GETHIGHCONTRAST`; choosing
+  another takes it back. A program that calls `SPI_SETHIGHCONTRAST` only sets the flag: the taskbar hears of it and applies the
+  theme (`theme_follow_high_contrast()`, `themeui.dll`). The theme before it is kept in `Themes\HighContrast\Pre-High Contrast Scheme`,
+  for the way back.
+- **Frames** (`uxtheme`, `paint_high_contrast_nc`): caption and borders in the caption's colour, a line around them, square corners, buttons in
+  the colours of push buttons. **Menus** (`win32u`): the window's colour, a line around them, and boxes round check marks.
+- **Differences from Windows 11:** no shadow round windows (Windows keeps it); the pressed look of a caption button and the glyphs of maximized
+  windows are not measured; menu rows are as high as Windows Classic's, Windows keeps those of its style; the menu highlight and the second
+  colours of the captions are the first ones' (Windows gives 800080 and 008000 there, which nothing in its own look shows).
+- **Not there:** the key combination (left Alt, left Shift, Print Screen), a page in the control panel, the schemes with other colours.
+- `scripts/high-contrast-probe.c` shows the state, and switches high contrast as a program does. Test: `scripts/wexbuild-root/x11-high-contrast.sh`.

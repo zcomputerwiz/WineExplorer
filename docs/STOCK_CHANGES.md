@@ -12279,8 +12279,8 @@ without the host, as before.
   standard bar loses the look also when the mouse goes on to another part of the frame, for which there is no `WM_NCMOUSELEAVE`.
 - `dlls/uxtheme/scrollbar.c`: with a style whose arrows have 20 pictures the parts that the mouse is not over have the state `HOVER` while
   it is over the bar or holds it. Styles with 16 (Luna, Aero) are drawn as before.
-- The same file: the track of a scroll bar control is the style's, unless the parent answers `WM_CTLCOLORSCROLLBAR` with a brush of its own.
-  Before, the brush of `DefWindowProc` replaced it, a dither pattern. Not measured on Windows; `comctl32:misc` covers only a parent with a
+- The same file: the track of a scroll bar control is the style's, unless the parent answers `WM_CTLCOLORSCROLLBAR` with a brush of its own, as on Windows 11 (measured 2026-12-24).
+  Before, the brush of `DefWindowProc` replaced it, a dither pattern. `comctl32:misc` covers only a parent with a
   brush of its own, which counts as before.
 - `dlls/comctl32_v6/combo.c` (`CBPaintText`): the background mode of the device context is put back.
 - Test: `scripts/scroll-hover-probe.c`, run by `x11-fluent-style.sh`.
@@ -12388,3 +12388,11 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - `dlls/comctl32/treeview.c`: a tree with a theme fills its background with its own colour (`TVM_SETBKCOLOR`), not always with the window colour.
 - `dlls/comctl32_v6/taskdialog.c`: the arrow of the details comes from the style if it has `TDLG_EXPANDOBUTTON`.
 - Test: `scripts/wexbuild-root/x11-fluent-style.sh`.
+
+## High contrast (2026-12-24)
+
+- `dlls/win32u/sysparams.c`, `dlls/user32/sysparams.c`, `dlls/wow64win/user.c`: `SPI_GETHIGHCONTRAST` said "off" with flags 0, `SPI_SETHIGHCONTRAST` did
+  nothing. Now the flags and the scheme's name are kept in `Control Panel\Accessibility\HighContrast`, as on Windows. The flags are read
+  again each time, because another process may have switched them. Never used, the flags are 7e, as on Windows 11.
+- `dlls/win32u/menu.c`, `dlls/uxtheme/window.c`: menus and window frames in high contrast, only with the flag on and without a visual style.
+- Test: `user32` sysparams, `test_SPI_SETHIGHCONTRAST`; `scripts/wexbuild-root/x11-high-contrast.sh`.

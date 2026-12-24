@@ -488,16 +488,36 @@ static void apply_high_contrast_flag(const WCHAR *path, const WCHAR *old)
     SystemParametersInfoW(SPI_SETHIGHCONTRAST, sizeof(info), &info, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
 }
 
-/* The sizes of Windows 11, which keeps them in high contrast; a theme without a visual style has those of Windows Classic else. */
-static void apply_high_contrast_sizes(void)
+/* The sizes of Windows 11, which keeps them in high contrast; other themes without a visual style have those of Windows Classic. The
+ * sizes until now, in pixels at the system's DPI, are kept for the next theme that is not one of high contrast. */
+static void switch_high_contrast_sizes(BOOL on)
 {
     NONCLIENTMETRICSW metrics = { sizeof(metrics) };
+    int dpi = GetDpiForSystem(), sizes[6];   /* the DPI, border, captions, scroll bars */
+    DWORD size = sizeof(sizes);
 
-    if (!SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, 96)) return;
-    metrics.iCaptionHeight = metrics.iSmCaptionHeight = 22;
-    metrics.iScrollWidth = metrics.iScrollHeight = 17;
-    metrics.iPaddedBorderWidth = 4;
-    SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(metrics), &metrics, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE | 0x80000000 /* SPIF_WINE_SET_HEIGHTS */);
+    if (!SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0x80000000 /* SPIF_WINE_SET_HEIGHTS */)) return;
+    if (on)
+    {
+        int old[6] = { dpi, metrics.iBorderWidth, metrics.iCaptionHeight, metrics.iSmCaptionHeight, metrics.iScrollWidth, metrics.iScrollHeight };
+
+        RegSetKeyValueW(HKEY_CURRENT_USER, high_contrast_key, L"WineSizes", REG_BINARY, old, sizeof(old));
+        metrics.iBorderWidth = MulDiv(5, dpi, 96);   /* with the padding, which programs see as a part of the frame here */
+        metrics.iCaptionHeight = metrics.iSmCaptionHeight = MulDiv(22, dpi, 96);
+        metrics.iScrollWidth = metrics.iScrollHeight = MulDiv(17, dpi, 96);
+    }
+    else
+    {
+        if (RegGetValueW(HKEY_CURRENT_USER, high_contrast_key, L"WineSizes", RRF_RT_REG_BINARY, NULL, sizes, &size) ||
+            size != sizeof(sizes) || sizes[0] <= 0) return;
+        metrics.iBorderWidth = MulDiv(sizes[1], dpi, sizes[0]);
+        metrics.iCaptionHeight = MulDiv(sizes[2], dpi, sizes[0]);
+        metrics.iSmCaptionHeight = MulDiv(sizes[3], dpi, sizes[0]);
+        metrics.iScrollWidth = MulDiv(sizes[4], dpi, sizes[0]);
+        metrics.iScrollHeight = MulDiv(sizes[5], dpi, sizes[0]);
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, high_contrast_key, L"WineSizes");
+    }
+    SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(metrics), &metrics, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
 }
 
 /* A program switched high contrast with SystemParametersInfo: the shell applies the theme for it, or the one before. */
@@ -579,6 +599,8 @@ BOOL theme_apply(THEME_CONFIG *cfg)
     }
 
     read_current_theme(old_theme);
+    /* before a visual style keeps the sizes it finds for the way back to a theme without one */
+    if (theme_high_contrast(old_theme) && !theme_high_contrast(cfg->theme_path)) switch_high_contrast_sizes(FALSE);
 
     /* Remember the theme first (Windows keeps the active theme in HKCU\\...\\Themes) */
     if (!RegCreateKeyExW(HKEY_CURRENT_USER, themes_key, 0, NULL, 0, KEY_SET_VALUE, NULL, &hkey, NULL))
@@ -631,7 +653,7 @@ BOOL theme_apply(THEME_CONFIG *cfg)
     /* 2. System colors from the theme (the visual style supplies its own; Classic needs these) */
     if (cfg->has_custom_colors && cfg->num_colors > 0 && !cfg->has_visual_styles)
     {
-        if (theme_high_contrast(cfg->theme_path)) apply_high_contrast_sizes();
+        if (theme_high_contrast(cfg->theme_path) && !theme_high_contrast(old_theme)) switch_high_contrast_sizes(TRUE);
         apply_classic_colors(cfg);
     }
 
