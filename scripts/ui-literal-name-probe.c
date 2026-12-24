@@ -9,6 +9,7 @@
  *   several   the same for two items, "a b" and NAME
  *   paste     the item's menu: Copy, then Paste in the menu of the folder TARGET
  *   move      the same with Cut, for two items, "a b" and NAME
+ *   folder-copy, folder-move  the folder NAME alone: Copy or Cut, then Paste in the folder TARGET
  *   module    what our own modules ask before they pass on "a b" and NAME (wexfilenames.h); prints 1 (usable) or 0
  */
 #define COBJMACROS
@@ -81,7 +82,7 @@ static HRESULT invoke_on_items(HWND owner, WCHAR *directory, const WCHAR *name, 
     HRESULT hr;
 
     if (FAILED(hr = open_folder(owner, directory, &folder))) return hr;
-    if (IShellFolder_EnumObjects(folder, owner, SHCONTF_NONFOLDERS, &entries) != S_OK)
+    if (IShellFolder_EnumObjects(folder, owner, SHCONTF_FOLDERS | SHCONTF_NONFOLDERS, &entries) != S_OK)
     {
         IShellFolder_Release(folder);
         return E_FAIL;
@@ -152,6 +153,9 @@ int wmain(int argc, WCHAR **argv)
     else if (!wcscmp(argv[1], L"paste") && argc == 5 && SUCCEEDED(hr = invoke_on_items(owner, argv[2], argv[3], NULL, "copy")))
         hr = paste_into(owner, argv[4]);
     else if (!wcscmp(argv[1], L"move") && argc == 5 && SUCCEEDED(hr = invoke_on_items(owner, argv[2], argv[3], L"a b", "cut")))
+        hr = paste_into(owner, argv[4]);
+    else if (!wcsncmp(argv[1], L"folder-", 7) && argc == 5 &&
+             SUCCEEDED(hr = invoke_on_items(owner, argv[2], argv[3], NULL, wcscmp(argv[1], L"folder-move") ? "copy" : "cut")))
         hr = paste_into(owner, argv[4]);
     KillTimer(NULL, timer);
     DestroyWindow(owner);
