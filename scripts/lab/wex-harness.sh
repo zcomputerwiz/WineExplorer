@@ -269,8 +269,8 @@ modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: 
     # apart while it runs, or a line of the debug channels can land inside the summary (rpcrt4:server in batch 1265: passed,
     # and read as "ended without a summary")
     { echo "---- standard error"; cat "$dir/debug.log"; } >> "$dir/win.log"
-    n=$(grep -a 'tests executed' "$dir/win.log" | tail -1 | sed -n 's/.*, \([0-9]*\) failures\{0,1\}).*/\1/p')
-    c=$(grep -a 'tests executed' "$dir/win.log" | tail -1 | sed -n 's/.*[^0-9]\([0-9][0-9]*\) tests executed.*/\1/p')
+    # a test that starts itself as a child has a result line for each; the test's own is the one with the most tests, whichever ends last
+    n= c=; read -r c n < <(sed -n 's/.*[^0-9]\([0-9][0-9]*\) tests executed.*, \([0-9]*\) failures\{0,1\}).*/\1 \2/p' "$dir/win.log" | sort -n | tail -1)
     [ "$n" != 0 ] || [ "$rc" = 0 ] || n=-2
     echo "${n:--1} $rc ${c:-0}" > "$H/mod/$d-$t-$a$sfx.res"
     find "$dir" -mindepth 1 -maxdepth 1 ! -name win.log -exec rm -rf {} +
