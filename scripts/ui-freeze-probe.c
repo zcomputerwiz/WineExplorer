@@ -133,15 +133,43 @@ static BOOL wait_file(const WCHAR *path)
     return FALSE;
 }
 
+static int make_menu_link(const WCHAR *kind, const WCHAR *target)
+{
+    WCHAR dir[MAX_PATH], link[MAX_PATH];
+    int csidl = !wcscmp(kind, L"programs") ? CSIDL_PROGRAMS : CSIDL_RECENT;
+
+    if (FAILED(SHGetFolderPathW(NULL, csidl | CSIDL_FLAG_CREATE, NULL, 0, dir)) ||
+        swprintf(link, ARRAYSIZE(link), L"%ls\\FreezeMenu.lnk", dir) < 0) return 2;
+    return make_link(link, target);
+}
+
+static HWND open_start_panel(HWND tray)
+{
+    HWND start = FindWindowExW(tray, NULL, L"Start", NULL), panel;
+    unsigned int i;
+
+    if (!start || !PostMessageW(start, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(10, 10)) ||
+        !PostMessageW(start, WM_LBUTTONUP, 0, MAKELPARAM(10, 10))) return NULL;
+    for (i = 0; i < 50; i++)
+    {
+        panel = FindWindowW(L"WineStartMenuWnd", NULL);
+        if (panel && IsWindowVisible(panel)) return panel;
+        Sleep(100);
+    }
+    return NULL;
+}
+
 int wmain(int argc, WCHAR **argv)
 {
     HANDLE thread;
-    HWND tray;
-    BOOL close_test, visual;
+    HWND tray, panel;
+    BOOL close_test, visual, menu;
+    LPARAM menu_point = 0;
     unsigned int i;
     const WCHAR *label;
 
     if (argc == 4 && !wcscmp(argv[1], L"link")) return make_link(argv[2], argv[3]);
+    if (argc == 4 && !wcscmp(argv[1], L"menu-link")) return make_menu_link(argv[2], argv[3]);
     if (argc == 3 && !wcscmp(argv[1], L"open"))
     {
         HANDLE file = CreateFileW(argv[2], GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
@@ -157,6 +185,7 @@ int wmain(int argc, WCHAR **argv)
     if (_setmode(_fileno(stdout), _O_BINARY) < 0) return 2;
     close_test = !wcscmp(argv[1], L"close");
     visual = !wcscmp(argv[1], L"visual");
+    menu = !wcscmp(argv[1], L"programs") || !wcscmp(argv[1], L"recent");
     canary_ready = CreateEventW(NULL, TRUE, FALSE, NULL);
     thread = CreateThread(NULL, 0, run_canary, NULL, 0, NULL);
     if (!thread || WaitForSingleObject(canary_ready, 5000) || !canary) return 2;
@@ -172,7 +201,7 @@ int wmain(int argc, WCHAR **argv)
             desktop = NULL;
             EnumWindows(collect, 0);
             if (!desktop) EnumChildWindows(GetShellWindow(), find_desktop_view, 0);
-            if (desktop && (close_test || visual || (folder && drives))) break;
+            if (desktop && (close_test || visual || menu || (folder && drives))) break;
         }
         Sleep(250);
     }
@@ -184,6 +213,18 @@ int wmain(int argc, WCHAR **argv)
     add(tray);
     add(desktop);
     add(canary);
+    if (menu)
+    {
+        RECT rc = {0};
+        if (!(panel = open_start_panel(tray)) || !GetClientRect(panel, &rc) ||
+            rc.right != 380 || rc.bottom != 440)
+        {
+            fprintf(stderr, "Missing default Start panel: %p size %ld x %ld\n", panel, rc.right, rc.bottom);
+            return 2;
+        }
+        add(panel);
+        menu_point = !wcscmp(argv[1], L"programs") ? MAKELPARAM(80, 383) : MAKELPARAM(270, 104);
+    }
     if (visual)
     {
         ULONGLONG start;
@@ -209,6 +250,7 @@ int wmain(int argc, WCHAR **argv)
     else if (!wcscmp(argv[1], L"shortcut")) PostMessageW(desktop, WM_KEYDOWN, VK_RETURN, 0);
     else if (!wcscmp(argv[1], L"drive")) PostMessageW(drives, WM_COMMAND, BROWSER_DETAILS, 0);
     else if (!wcscmp(argv[1], L"folder")) PostMessageW(folder, WM_COMMAND, BROWSER_REFRESH, 0);
+    else if (menu) PostMessageW(panel, WM_LBUTTONDOWN, MK_LBUTTON, menu_point);
     else if (wcscmp(argv[1], L"server")) return 2;
     if (!wait_file(argv[3])) return 2;
     if (close_test)
@@ -241,6 +283,17 @@ int wmain(int argc, WCHAR **argv)
         return 0;
     }
     sample("armed");
+    if (menu)
+    {
+        HWND popup = NULL;
+        while ((popup = FindWindowExW(NULL, popup, L"#32768", NULL)))
+        {
+            DWORD pid;
+            GetWindowThreadProcessId(popup, &pid);
+            if (pid == shell_pid && IsWindowVisible(popup)) break;
+        }
+        printf("armed Start popup %s\n", popup ? "visible" : "not visible");
+    }
     puts("DONE");
     return 0;
 }

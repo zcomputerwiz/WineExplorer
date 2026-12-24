@@ -176,6 +176,38 @@ PID/TID; the foreground Wine loader PID was not the final Explorer PID
 under WoW64. The final gate check uses the test prefix's unique Desktop
 path and `explorer.exe` in the interposer log.
 
+#### Follow-up: Programs and My Recent Documents
+
+The `programs` and `recent` cases open the default two-column Start
+panel, arm a stall on the target of an otherwise local shortcut, and
+open the flyout. There is no `T:` alias in these cases. `fstatat` on the
+target stalled on the shell UI TID before, and on an icon worker after.
+
+| Flyout / probe | Before: Desktop / tray / Start panel | After: Desktop / tray / Start panel |
+|---|---|---|
+| Programs / x86_64 | 501 / 501 / 500 ms, timeouts | 1 / 0 / 0 ms, replies |
+| Programs / i386 | 500 / 500 / 500 ms, timeouts | 0 / 0 / 1 ms, replies |
+| Recent / x86_64 | 500 / 500 / 500 ms, timeouts | 0 / 1 / 1 ms, replies |
+| Recent / i386 | 500 / 500 / 500 ms, timeouts | 0 / 1 / 0 ms, replies |
+
+Before, 15 of 16 windows timed out in each run, and the flyout
+wasn't visible. After, all 16 replied, and the flyout was visible
+while the gate was still held. The canary replied in all eight runs.
+The first Programs repair runs did not hit the gate within the icon
+budget. Priming the directory snapshots and prioritizing the current
+flyout over nested menu icons made the paired case exercise the worker.
+
+Programs and Recent listings are now plain snapshots with a shared
+50 ms wait budget for refresh and icon jobs. The UI uses known names
+and supplies a generic icon when extraction hasn't finished. It drops
+unused icon results; reopening the menu requests icons again. The
+eight-job cap is unchanged. This test did not cover classic-menu
+presentation, a stalled Programs or Recent root, or launching a
+stalled target. A cold or blocked subtree can still delay publication
+of its root snapshot. The existing Start skin acceptance runner
+was skipped: it remounts/chmods the machine's X socket directory
+and uses directories outside this assignment.
+
 ### Design decision for the remaining rows
 
 The other inventory rows are not repaired. In particular, the link

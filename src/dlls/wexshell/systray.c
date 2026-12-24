@@ -2422,6 +2422,7 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         KillTimer(hwnd, IDT_AUTOHIDE);
         KillTimer(hwnd, IDT_ICON_AGING);
         tray_polling = FALSE;
+        startmenu_clear_file_menus();
         WexTrayStop();
         shellservices_stop();
         break;
