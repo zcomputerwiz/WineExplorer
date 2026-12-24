@@ -290,6 +290,20 @@ static int check_fresh_menu(HWND panel, LPARAM point, BOOL programs, BOOL art, c
         return 2;
     }
     Sleep(art ? 1200 : 200); /* allow paints and late icon updates */
+    if (art)
+    {
+        /* close both, programs-late opens them again */
+        for (i = 0; i < 50 && ((popup = find_shell_popup()) || IsWindowVisible(panel)); i++)
+        {
+            PostMessageW(popup ? popup : panel, WM_KEYDOWN, VK_ESCAPE, 0);
+            Sleep(100);
+        }
+        if (i == 50)
+        {
+            puts("FAIL Start did not close");
+            return 2;
+        }
+    }
     puts("DONE");
     return 0;
 }

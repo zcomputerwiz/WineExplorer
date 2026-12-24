@@ -4,13 +4,13 @@
 set -euo pipefail
 
 source_dir=$(cd -- "$(dirname -- "$0")" && pwd)
-usage() { echo "Usage: $0 WOW64_BUILD OWNED_OUTPUT_PARENT desktop|shortcut|drive|folder|server|close|visual|programs|recent|programs-fresh|recent-fresh|programs-art|recent-quota|toolbar|task|wallpaper|shortcut-action|shortcut-local|delete-action|delete-local [32|64]" >&2; exit 2; }
+usage() { echo "Usage: $0 WOW64_BUILD OWNED_OUTPUT_PARENT desktop|shortcut|drive|folder|server|close|visual|programs|recent|programs-fresh|recent-fresh|programs-art|programs-late|recent-quota|toolbar|task|wallpaper|shortcut-action|shortcut-local|delete-action|delete-local [32|64]" >&2; exit 2; }
 
 if [[ ${1:-} != --inside ]]; then
     [[ $# -ge 3 && $# -le 4 ]] || usage
     build=$(realpath -- "$1")
     output=$(realpath -- "$2")
-    case $3 in desktop|shortcut|drive|folder|server|close|visual|programs|recent|programs-fresh|recent-fresh|programs-art|recent-quota|toolbar|task|wallpaper|shortcut-action|shortcut-local|delete-action|delete-local) ;; *) usage ;; esac
+    case $3 in desktop|shortcut|drive|folder|server|close|visual|programs|recent|programs-fresh|recent-fresh|programs-art|programs-late|recent-quota|toolbar|task|wallpaper|shortcut-action|shortcut-local|delete-action|delete-local) ;; *) usage ;; esac
     case ${4:-64} in 32|64) ;; *) usage ;; esac
     test -x "$build/wine" && test -x "$build/server/wineserver"
     run=$(mktemp -d -- "$output/freeze-$3.XXXXXX")
@@ -22,6 +22,12 @@ fi
 
 shift
 build=$1 run=$2 scenario=$3 bits=$4
+# programs-late: programs-art with links to a program that is not there and then comes
+late_target=
+if [[ $scenario == programs-late ]]; then
+    scenario=programs-art late_target=LateProgram.exe
+    export FREEZE_ART_TARGET="C:\\windows\\$late_target"
+fi
 cd "$build"
 export HOME="$run/home" XDG_DATA_HOME="$run/data" WINEPREFIX="$run/prefix"
 export WINESERVER="$build/server/wineserver" WINELOADER="$build/wine"
@@ -141,8 +147,11 @@ elif [[ $scenario != close && $scenario != visual && $scenario != programs && $s
     "$WINELOADER" explorer.exe '::{20D04FE0-3AEA-1069-A2D8-08002B30309D}' >"$run/drives.log" 2>&1 & pids+=("$!")
 fi
 # The sampler is a separate process, not subject to the file interposer.
+start_probe() {
 env -u LD_PRELOAD "$WINELOADER" "$run/probe.exe" "$scenario" "$(winpath "$run/trigger")" \
     "$(winpath "$run/sample")" >"$run/probe.log" 2>&1 & probe=$!; pids+=("$probe")
+}
+start_probe
 probe_says() { grep -qs "^$1$" "$run/probe.log" || ! kill -0 "$probe" 2>/dev/null; }
 pause_until 380 probe_says READY || :
 if ! grep -qs '^READY$' "$run/probe.log"; then
@@ -159,7 +168,20 @@ if [[ $scenario == *-fresh || $scenario == programs-art ]]; then
         generic=$(grep -c 'initial Programs icon .*ReviewArt.* generic$' "$run/shell.log" || :)
         late=$(grep -c 'late Programs icon .*ReviewArt' "$run/shell.log" || :)
         echo "Programs fixture: $generic generic of $total initial icons; $late updated while open"
-        [[ $total == 150 ]]
+        [[ $total == 150 ]] || exit 1
+        [[ -n $late_target ]] || exit 0
+        [[ $generic == 150 ]] || { echo "FAIL a missing program's picture counts as its own"; exit 1; }
+        # the program comes: the next opening asks again and shows its own picture
+        cp "$WINEPREFIX/drive_c/windows/notepad.exe" "$WINEPREFIX/drive_c/windows/$late_target"
+        seen=$(wc -l <"$run/shell.log")
+        rm "$run/trigger" "$run/probe.log"
+        start_probe
+        pause_until 380 probe_says READY || :
+        touch "$run/trigger"
+        wait "$probe" || { cat "$run/probe.log"; echo "FAIL second opening"; exit 1; }
+        loaded=$(tail -n "+$((seen + 1))" "$run/shell.log" | grep -c ' Programs icon .*ReviewArt.* loaded$' || :)
+        echo "Programs fixture: $loaded of 150 with the program's own picture at the next opening"
+        (( loaded > 0 ))
         exit $?
     fi
     name=ReviewNewDocument

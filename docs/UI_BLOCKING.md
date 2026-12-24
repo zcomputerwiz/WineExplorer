@@ -510,7 +510,7 @@ not pixels or popup opening latency.
 - A timer that waits for something asks every 50 ms for the first second and once a second after that (`path_job_poll_delay`).
 - A wallpaper that is asked for again while it is being read is read once more, so a rewritten file shows its new picture.
 - A shortcut whose program is not there gives a general picture. It counts as such and is asked for again at the next opening, so a
-  program on a drive that comes later gets its own (`programs-art` with `FREEZE_ART_TARGET`).
+  program on a drive that comes later gets its own (`programs-late`).
 - The icon workers read the theme's icon pack while the shell may drop it (`shellres_reset` after a theme change): one lock in
   `src/dlls/wexres/shellres.c`, held until the picture has been taken out. Test: `scripts/shellres-threads-test.c`.
 - Known limits: the icons of Programs are kept by the shortcut's path and time, so a program that is updated in place keeps its old

@@ -441,6 +441,8 @@ void shellres_premultiply(HBITMAP bitmap)
 }
 
 
+/* The module is given out without the lock: today every caller is on the thread that resets, or in a process where only one thread does
+ * both. If folder windows ever run in the shell's process on threads of their own, this has to give out pictures instead. */
 HMODULE WINAPI WexResIconModule(void)
 {
     HMODULE pack;

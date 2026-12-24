@@ -708,7 +708,7 @@ static void publish_program_icons(BOOL reset)
             if (g_menu_bitmaps[j].icon) DestroyIcon(g_menu_bitmaps[j].icon);
             g_menu_bitmaps[j].icon = icon;
             g_program_icon_shown[i] = !reset;
-            if (!reset) TRACE("late Programs icon %s\n", debugstr_w(g_program_paths[i]));
+            if (!reset) TRACE("late Programs icon %s %s\n", debugstr_w(g_program_paths[i]), entry->generic ? "generic" : "loaded");
             redraw = TRUE;
             break;
         }
