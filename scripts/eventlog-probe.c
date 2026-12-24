@@ -22,7 +22,7 @@
  * "status=N" is a Win32 error code (0 success).
  *
  *   squat                          create \\.\pipe\WexSession0\eventlog (a session must be refused)
- *   report SOURCE TYPE ID [STR...] RegisterEventSource + ReportEvent
+ *   report SOURCE TYPE ID [STR...] RegisterEventSource + ReportEvent; backslash uXXXX in a string is that character
  *   read LOG [back] [seek N]        all records (or from N), one "rec=" line each
  *   forgecursor LOG SOURCE ID      LOG's oldest journal cursor record's data, reported again through SOURCE
  *   count LOG | oldest LOG | info LOG
@@ -512,7 +512,23 @@ int main( int argc, char **argv )
         int i, count = argc - 5 > 64 ? 64 : argc - 5;
         BYTE *body;
 
-        for (i = 0; i < count; i++) strings[i] = wide( argv[5 + i] );
+        for (i = 0; i < count; i++)
+        {
+            WCHAR *p, digits[5] = {0};
+
+            /* backslash uXXXX: a character that the command line cannot carry (four hexadecimal digits: C:/users is a path) */
+            strings[i] = p = wide( argv[5 + i] );
+            while ((p = wcsstr( p, L"\\u" )))
+            {
+                if (wcslen( p ) >= 6) memcpy( digits, p + 2, 4 * sizeof(WCHAR) );
+                if (wcslen( p ) >= 6 && wcsspn( digits, L"0123456789abcdefABCDEF" ) == 4)
+                {
+                    *p = wcstoul( digits, NULL, 16 );
+                    memmove( p + 1, p + 6, (wcslen( p + 6 ) + 1) * sizeof(WCHAR) );
+                }
+                p++;
+            }
+        }
         if ((status = open_handle( pipe, WEX_EVTLOG_OPEN_SOURCE, wide( argv[2] ), &handle )))
         {
             printf( "report=%lu (open)\n", (unsigned long)status );
