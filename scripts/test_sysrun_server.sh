@@ -975,6 +975,7 @@ cleanup()
     if [ "$BASHPID" != "$$" ]; then echo "cleanup skipped in subshell $BASHPID (rc=$rc, $BASH_COMMAND)" >&2; exit "$rc"; fi
     section_summary   # (once: a suite that ended early lists what it did not reach)
     watch_release
+    [ ! -e "$ROOT/conc.acct" ] || python3 -I "$SRC/scripts/process-ends.py" off   # c5_concurrent's shell was killed before its trap
     r8e2e_restore     # the build tree's broker and consent, if the R8 end-to-end case ended early
     ! type e1s6_stop >/dev/null 2>&1 || e1s6_stop
     ! type standin_off >/dev/null 2>&1 || standin_off
@@ -2522,8 +2523,10 @@ el_up()
     # The server and service children inherit bootstrap stderr. Preserve it in
     # S6 runs; otherwise their gated denial-site diagnostics disappear.
     # B155: kept, because a program that dies of an X error (Xlib writes it and ends the process itself) or of a lost connection says so
-    # only there; for the server that is a normal end with exit code 0
+    # only there; for the server that is a normal end with exit code 0. Anew for each session, with the one before beside it: a run with much
+    # WINEDEBUG must not fill the disk
     local log="$ROOT/el-session.log"
+    [ ! -e "$log" ] || mv -f "$log" "$log.1"
     [ "${WEX_E1S6_LAB:-0}" != 1 ] || log="$ROOT/e1s6-wine.log"
     [ -z "${WEX_EL_LOG:-}" ] || log="$WEX_EL_LOG"   # diagnostics: keep server/service stderr of a normal run
     local ready="$ROOT/el_hold.$1" i sd_pid t0=$SECONDS
@@ -5377,6 +5380,12 @@ bprobe "$ADM" 64 concurrent "$(winpath /home/$ADM/wexel/a.exe)" "$(winpath /home
     > "$ROOT/conc.log" 2>&1 & CSP=$!
 # B155: which consent process was there when, and how much error output the session had by then: a window died before anybody answered, about
 # when the second one came up. How it ended on the Unix side says the kernel's accounting: every such end has exit code 0 for the server
+# (off again on every way out of the section, or the kernel would write a record for every process of the machine until a restart; section_dump
+# is the section's own exit trap and needs its status)
+trap 'c5rc=$? c5cmd="$BASH_COMMAND"; set +e
+      case "$c5rc:$c5cmd" in 0:*|*:exit*) ;; *) echo "FAIL: section c5_concurrent ended at a failing command: $c5cmd" >&2 ;; esac
+      conc_off; (exit "$c5rc"); section_dump' EXIT
+conc_off() { touch "$ROOT/conc.stop"; python3 -I "$SRC/scripts/process-ends.py" off 2>/dev/null; rm -f "$ROOT/conc.acct"; }
 python3 -I "$SRC/scripts/process-ends.py" on "$ROOT/conc.acct" 2>/dev/null || echo "NOTE: no process accounting here"
 : > "$ROOT/conc.watch"
 ( for _ in $(seq 1 2400); do [ ! -e "$ROOT/conc.stop" ] || break; echo "$(date +%T.%N | cut -c1-12) log=$(stat -c %s "${WEX_EL_LOG:-$ROOT/el-session.log}" 2>/dev/null) $(el_consent_ps | tr '\n' ' ')"; sleep 0.1; done > "$ROOT/conc.watch" ) & CSW=$!
@@ -5401,7 +5410,6 @@ CSR=0; wait "$CSP" || CSR=$?; touch "$ROOT/conc.stop"; wait "$CSW" || true
 echo "c5_concurrent: $(python3 -I "$SRC/scripts/process-ends.py" show "$ROOT/conc.acct" "$(id -u "$ADM")" | grep -c consent) ends of consent programs recorded"
 [ "$CSR" = 0 ] || { conc_evidence; fail "concurrent consent"; }
 grep -q '^concurrent=PASS' "$ROOT/conc.log" || { conc_evidence; fail "concurrent consent: no PASS"; }
-python3 -I "$SRC/scripts/process-ends.py" off 2>/dev/null || true; rm -f "$ROOT/conc.acct"
 ok c5_approving_one_request_does_not_approve_the_other
 true; ); section_leave $?; fi
 
