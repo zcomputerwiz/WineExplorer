@@ -172,6 +172,8 @@ sed 's/^ *//' "$FX/etc/samba/smb.conf" | grep -qx 'netbios name = WEXBOX' || { c
 sed 's/^ *//' "$FX/etc/samba/smb.conf" | grep -qx 'security = ads' || fail 'no security = ads'
 sed 's/^ *//' "$FX/etc/samba/smb.conf" | grep -qx 'winbind refresh tickets = yes' || fail 'a session that began without a controller would get no ticket'
 grep -qx 'LimitCORE=0' "$FX/etc/systemd/system/winbind.service.d/wineexplorer.conf" || fail 'winbind may leave a core dump'
+grep -q '^systemctl enable --now wex-bkrp-key.timer' "$FX/calls.log" && grep -q '^systemctl start --no-block wex-bkrp-key.service' "$FX/calls.log" &&
+    grep -q '^systemctl --global enable wex-protect-recover.path wex-protect-recover.timer' "$FX/calls.log" || fail 'the recovery of protected data was not turned on'
 [ "$(grep -n -m1 '^systemctl daemon-reload' "$FX/calls.log" | cut -d: -f1)" -lt "$(grep -n -m1 '^systemctl enable --now winbind' "$FX/calls.log" | cut -d: -f1)" ] || fail 'winbind started before its setting was read'
 sed 's/^ *//' "$FX/etc/samba/smb.conf" | grep -qx 'idmap config AD : range = 20000-99999' || fail 'no idmap range of the domain'
 grep -q 'default_realm = AD.WEXLAB.EXAMPLE' "$FX/etc/krb5.conf" || fail 'krb5.conf has no default realm'
@@ -256,6 +258,8 @@ grep -q '^shadow:         files$' "$FX/etc/nsswitch.conf" && grep -q '^passwd:  
 grep -q '^pam-auth-update --remove winbind' "$FX/calls.log" && grep -q '^systemctl disable --now winbind' "$FX/calls.log" || fail 'winbind was not taken out'
 [ "$(cat "$FX/etc/samba/smb.conf")" = "${ORIG_SMB%$'\n'}" ] && [ ! -e "$FX/etc/samba/smb.conf.wex-pre-join" ] || fail 'smb.conf was not put back'
 [ ! -e "$FX/etc/systemd/system/winbind.service.d" ] || fail 'the setting for winbind was left'
+grep -q '^systemctl disable --now wex-bkrp-key.timer' "$FX/calls.log" && grep -q '^systemctl --global disable wex-protect-recover.path wex-protect-recover.timer' "$FX/calls.log" ||
+    fail 'the recovery of protected data was not turned off'
 [ "$(cat "$FX/etc/krb5.conf")" = "${ORIG_KRB%$'\n'}" ] || fail 'krb5.conf was not put back'
 # the leave takes out what the join put in: mkhomedir too, and the join's first nsswitch.conf is not left for a later
 # failed join to put back

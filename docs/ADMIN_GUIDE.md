@@ -208,6 +208,7 @@ On a computer joined to a domain, the key of an account's protected data opens w
 - **Until a controller has been reached once** (the first logon with the network there, and the domain's backup key fetched by `wex-bkrp-key.service`), the key is stored in the user's home readable for the user and for root, not bound to
   the password. The journal says so at each logon (`journalctl | grep pam_wexprotect`).
 - **After a change elsewhere without a controller**, saved passwords and private keys stay closed until one answers. The user's service `wex-protect-recover` goes on by itself; no new logon is needed.
+- **On a site with only a read-only controller**, recovery needs a writable controller that the computer can reach: read-only ones do not have the domain's backup key.
 - **When a controller refuses for a day** (the domain has lost its backup key), the next logon starts with a new key. What was protected before stays closed, and opens again with the earlier password or when the controller gives the key back.
 - **winbind keeps the passwords of logged-on domain users in its memory** (`winbind refresh tickets = yes`), so that a session that began offline gets its Kerberos ticket later. Core dumps of winbind are off for that reason.
 - **Computers joined before 2026-12-24** need two things by hand: `winbind refresh tickets = yes` in the `[global]` part of `/etc/samba/smb.conf`, and a file `/etc/systemd/system/winbind.service.d/wineexplorer.conf` with `[Service]` and

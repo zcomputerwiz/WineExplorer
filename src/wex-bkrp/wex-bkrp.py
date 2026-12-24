@@ -277,6 +277,8 @@ class Pipe:
         try:
             db = Ldb('ldap://' + controller, session_info=system_session(), credentials=self.creds, lp=lp)
             settings = str(db.search('', ldb.SCOPE_BASE, attrs=['dsServiceName'])[0]['dsServiceName'][0])
+            # A SECURITY CHECK, not only parsing: the name proves something because its middle part is a GUID. With its own host name there, a read-only
+            # controller may register the same form for itself (the rule of the validated write, and Samba's acl_validate_spn_value)
             return str(uuid.UUID(bytes_le=bytes(db.search(settings, ldb.SCOPE_BASE, attrs=['objectGUID'])[0]['objectGUID'][0])))
         except (ldb.LdbError, KeyError, IndexError, ValueError) as e:
             raise Problem(UNREACHABLE, '%s does not give its replication name: %s' % (controller, type(e).__name__))

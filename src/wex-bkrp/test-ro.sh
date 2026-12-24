@@ -33,10 +33,11 @@ def change(spn, flag):
     m = ldb.Message(dn); m['servicePrincipalName'] = ldb.MessageElement([spn], flag, 'servicePrincipalName')
     try: db.modify(m); return True
     except ldb.LdbError as e: return e.args[0]
-for spn, may in (('TERMSRV/ro.bxlab.test', True), ('E3514235-4B06-11D1-AB04-00C04FC2DCD2/%s/bxlab.test' % own, False)):
+# (the third may be registered, and the helper never asks for it: a host name is no GUID)
+for spn, may in (('TERMSRV/ro.bxlab.test', True), ('E3514235-4B06-11D1-AB04-00C04FC2DCD2/ro.bxlab.test/bxlab.test', None), ('E3514235-4B06-11D1-AB04-00C04FC2DCD2/%s/bxlab.test' % own, False)):
     change(spn, ldb.FLAG_MOD_DELETE)
     done = change(spn, ldb.FLAG_MOD_ADD)
-    good = (done is True) == may
+    good = may is None or (done is True) == may
     bad |= not good
     print('%s: %s, %s' % (spn, 'registered' if done is True else 'refused, %d' % done, 'PASS' if good else 'FAIL'))
     change(spn, ldb.FLAG_MOD_DELETE)

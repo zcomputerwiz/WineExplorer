@@ -796,9 +796,11 @@ the service finished the work (test 11, the silence played in the helper's place
   write takes three-part names only with `ldap` and `GC` ([MS-ADTS] 3.1.1.5.3.1.1.4). In the lab the read-only controller's own account was refused (19), while `TERMSRV/<its host name>` was accepted.
 - *How it is used:* the host says its DSA GUID over LDAP, which is only a hint. With another controller's GUID the KDC gives a ticket that the host cannot read; with its own, none. The seal is made for this ticket, so it proves the controller **and** that
   it is writable, for `fetch` and for `restore`.
-- *Another one is looked for* when winbind's controller is no writable one, or no controller at all: Samba's locator, asked for a writable one. Its answer is a hint too and has to pass the same proof. Without any, the result is "unreachable".
-- *The limit:* the ticket is the word of the KDC that gave it. A read-only controller that keeps this computer's own key (or the user's) can be that KDC, and then could give out a ticket for any name. Nothing on this side shows that. But whoever
-  has the computer's key can already make tickets that this computer accepts from an administrator, so nothing is lost by it that was not lost before. (Reasoned, not tried.)
+- *Another one is looked for* when winbind's controller is no writable one, or a computer that is no controller: Samba's locator, asked for a writable one. Its answer is a hint too and has to pass the same proof. Without any, the result is "unreachable".
+- *The limit:* the ticket is the word of the KDC that gave it. A read-only controller that keeps this computer's own key (or the user's) can be that KDC, and then could give out a ticket for any name. Nothing on this side shows that. What it
+  wins is the key fetch on this computer. But with the computer's key it is already the authority for logons here: it can say who a user is and which groups they are in, administrators too, and an administrator here gets every secret at the next
+  logon. For the users of other computers nothing changes: a secret is wrapped only where its user logs on. (Reasoned, with the reviewer; not tried.)
+- *The middle part has to be a GUID.* For classes other than `ldap` and `GC` the validated write lets a read-only controller register `E3514235-.../<its own host name>/<domain>` (the reviewer, from Samba's source). The helper takes only a GUID there.
 - To see in the run against a Windows Server (S6): that it accepts the seal under this name for `protected_storage`. Samba does.
 - *Without the new proof* the read-only controller answered a restore in both formats with 87 as well (measured with the helper as it was). With both controllers there winbind named the writable one at each of four starts. With only the
   read-only one within reach (and as the name server) `wbinfo --ping-dc` had no answer in four minutes. So this lab never saw winbind name one by itself; a site of its own for the read-only controller, the usual case, was not tried.
@@ -868,6 +870,33 @@ expects bound secrets without the module works (accounts stay on `file`), a modu
 **6. Order of work:** (a) packaging, the profile and the greeter's lines, with their script tests; (b) the merge; (c) tests 1 to 3; (d) 4 and 5; (e) 6, when the machine is free; (f) the full harness. The reviewer gets (a) alone, then the merge.
 
 **Questions for the review.** Q1: are the recovery units right as something the join turns on, or should they always be on? Q2: is it enough to say it in the journal when the PAM files were changed by hand, or should the User Accounts window say that data is not bound to the password?
+
+**(a) as built (2026-12-24), without the greeter's lines of point 3.** `installer/stage-protect.sh` builds and places the files of point 1; `package-wine.sh` calls it, and `scripts/test_protect_package.sh` runs the same script, so the test sees what the package gets. It builds from
+scratch in a folder of its own: a module left over from a test build looks for its files elsewhere. The join and the leave turn the domain's part on and off (`recovery_on`, `recovery_off`); the postinst does it for a computer that is joined already. The test makes the PAM files in
+a mount namespace, for a local machine and one with winbind, and checks the order, the removal, and that files changed by hand are left alone. Not tried yet: the packages themselves on an installed machine.
+
+#### 4.9.12 The run against a Windows Server (S6), prepared
+
+It waits for the evaluation ISO, which the owner has to register for. The controller's proof is in one place (`Pipe.__init__` in `wex-bkrp.py`), so a change after this run stays small.
+
+**The machines.** On wexgpo2 with QEMU, in a network of their own without a way out (a switch in a namespace, as `bxdom.sh` makes it), new throwaway domain, throwaway accounts, random passwords that nobody sees. Needed: for the Windows Server (Desktop Experience is not needed)
+2 processors, 4 GB of memory and a 40 GB disk (sparse; about 15 GB used is a guess); for a second one as read-only controller the same again, only while M5 runs; for the member a namespace as in the lab domain, under 1 GB of each. A snapshot after the installation and one after the
+promotion. The clock is the host's: Kerberos allows five minutes.
+
+**What is measured, in this order.** Each has to be answered before the next one says anything.
+
+| | What | Expected | If not |
+|---|---|---|---|
+| M1 | The names in the controller's `servicePrincipalName`; a ticket for `E3514235-.../<DSA GUID>/<domain>` for a computer and for a user | there, [MS-DRSR] 2.2.3.2 | the proof needs another name |
+| M2 | The seal under that name for `protected_storage` over SMB: bind, and the first call | accepted: the name belongs to the account whose key opens the ticket | seal for `ldap/HOST/DOMAIN`, with the ticket of M1 only as a condition before it: weaker, back to the review |
+| M3 | `fetch`: the certificate and the checks of 4.9.3 (2048 bits, common name, self-signature, the GUID in `subjectUniqueID`) | passes; the key is made at the first request | the check that fails is looked at with the certificate's fields, which are public |
+| M4 | `wrap` in formats 3 and 2, `restore` of both; a changed byte; another account's record; the error numbers | both formats; the call's own status for the rest (4.9.10, point 12) | which format is made first |
+| M5 | A read-only controller: its names, its answers, whether its own account can register the name | no such name; refused | as M1 |
+| M6 | A child domain: the third part of the name, the child's own key | the child's DNS name, a key of its own | which domain's name the helper asks for |
+| M7 | `test-recover.sh`'s cases with this controller: changed elsewhere, cable out and in, a new key of the domain | as with Samba | |
+| M8 | How long a logon with the restore takes, and one with the controller's SMB service stopped | under 1 s; about 5 s | the limits of 4.9.4 |
+
+Every step has a script before the machine is started, and what it prints is names, numbers and yes or no. Never a real domain, never a key.
 
 ### 4.10 Step 2 in detail: the PAM module for local accounts
 

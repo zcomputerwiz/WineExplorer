@@ -486,6 +486,8 @@ install -D -m755 "$ROOT_DIR/src/wex-appservice-start/wex-appservice-start" \
     "$STAGE_SESSION/usr/local/libexec/wineexplorer/wex-appservice-start"
 install -D -m644 "$SCRIPT_DIR/dbus/session/org.wineexplorer.AppServiceStart1.service" \
     "$STAGE_SESSION/usr/share/dbus-1/services/org.wineexplorer.AppServiceStart1.service"
+# an account's protected data and its password (docs/DPAPI_SECRETS.md 4.9.11): the PAM module, its profile, the logoff step, the domain's part
+bash "$SCRIPT_DIR/stage-protect.sh" "$STAGE_SESSION"
 # /etc overrides the generator's own /usr/lib/systemd/zram-generator.conf, which systemd-zram-generator owns
 install -d "$STAGE_SESSION/etc/systemd" "$STAGE_SESSION/usr/lib/sysctl.d"
 install -m644 "$SCRIPT_DIR/systemd/zram-generator.conf" "$STAGE_SESSION/etc/systemd/zram-generator.conf"
@@ -565,6 +567,18 @@ if [ -f /etc/pam.d/lightdm-autologin ]; then
     echo "account requisite pam_exec.so quiet /usr/local/sbin/wex-safemode-pam-check.sh autologin" >> /etc/pam.d/lightdm-autologin
     echo "account requisite pam_exec.so quiet /usr/local/sbin/wex-domain-admit-pam.sh" >> /etc/pam.d/lightdm-autologin
 fi
+# The module that binds an account's protected data to its password, in the common PAM files. When an administrator has changed those by hand
+# pam-auth-update leaves them alone: logons work, and the data stays unbound (docs/DPAPI_SECRETS.md 4.9.11)
+DEBIAN_FRONTEND=noninteractive pam-auth-update --package || true
+for pam in common-auth common-session common-password; do
+    grep -q pam_wexprotect /etc/pam.d/$pam 2>/dev/null ||
+        logger -p authpriv.warning -t wineexplorer-session "/etc/pam.d/$pam was changed by hand and has no pam_wexprotect: protected data is not bound to the password (run pam-auth-update)" || true
+done
+# A computer that joined its domain before these units were there: what the join does now
+if [ -e /etc/wineexplorer/domain-join-added ]; then
+    systemctl enable wex-bkrp-key.timer || true
+    systemctl --global enable wex-protect-recover.path wex-protect-recover.timer || true
+fi
 # The start-up check: a start counts once the logon screen is up (Vintner Boot's boot-complete.target waits for it).
 systemctl enable wex-startup-check.service || true
 # Every boot records its mode in /run/wineexplorer/bootmode, where Wine reads it (SafeBoot\Option, SM_CLEANBOOT).
@@ -620,6 +634,18 @@ fi
 exit 0
 EOF
 chmod 755 "$STAGE_SESSION/DEBIAN/postinst"
+# the PAM files name the module no longer when its file goes
+cat > "$STAGE_SESSION/DEBIAN/prerm" <<'EOF'
+#!/bin/sh
+set -e
+if [ "$1" = remove ]; then
+    DEBIAN_FRONTEND=noninteractive pam-auth-update --package --remove wexprotect || true
+    systemctl --global disable wex-protect-recover.path wex-protect-recover.timer || true
+    systemctl disable --now wex-bkrp-key.timer || true
+fi
+exit 0
+EOF
+chmod 755 "$STAGE_SESSION/DEBIAN/prerm"
 
 # Replaces: matches only the package from before the split, 11.19-wineexplorer1; 11.19+wex...-1 sorts above 11.19-wineexplorer2
 # (said here: a package's control file must not hold comments)
@@ -631,7 +657,7 @@ Priority: optional
 Architecture: all
 Maintainer: WineExplorer Team <wineexplorer@local>
 Recommends: systemd-zram-generator
-Depends: wineexplorer, wexcomp, acl, logrotate, libcap2-bin, locales, lightdm, lightdm-gtk-greeter, accountsservice, xterm, xorg, xserver-xorg-video-all, xserver-xorg-input-all, x11-xserver-utils, x11-utils, xdotool, libfdisk1, libblkid1, ncurses-bin, desktop-base, python3, python3-dbus, python3-gi, vulkan-tools, winetricks, cabextract, zenity, pkexec, xvfb, xauth
+Depends: wineexplorer, wexcomp, acl, logrotate, libcap2-bin, libpam0g, libpam-runtime, libsodium23, locales, lightdm, lightdm-gtk-greeter, accountsservice, xterm, xorg, xserver-xorg-video-all, xserver-xorg-input-all, x11-xserver-utils, x11-utils, xdotool, libfdisk1, libblkid1, ncurses-bin, desktop-base, python3, python3-dbus, python3-gi, vulkan-tools, winetricks, cabextract, zenity, pkexec, xvfb, xauth
 Replaces: wineexplorer (<< 11.19-wineexplorer2)
 Description: WineExplorer session scripts and desktop configuration
  Session scripts, Xorg configurations, LightDM greeter and systemd setup units
