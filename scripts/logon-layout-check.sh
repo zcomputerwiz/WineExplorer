@@ -74,6 +74,7 @@ for b in 64 32; do
     if ! open_dlg "$b"; then
         echo "FAIL $b bit: no dialog"; FAIL=1; close_dlg; continue
     fi
+    till 24 '[ "$(cat "$OUT/state" 2>/dev/null)" = "EN" ]'   # the first state can be older than the window
     GOT=$(cat "$OUT/state" 2>/dev/null)
     [ "$GOT" = "EN" ] && echo "PASS $b bit: initial layout EN" || { echo "FAIL $b bit: initial layout got '$GOT' (want EN)"; FAIL=1; }
 
@@ -90,6 +91,7 @@ for b in 64 32; do
     if ! open_dlg "$b"; then
         echo "FAIL $b bit: reopen failed"; FAIL=1; close_dlg; continue
     fi
+    till 24 '[ "$(cat "$OUT/state" 2>/dev/null)" = "EN" ]'
     GOT=$(cat "$OUT/state" 2>/dev/null)
     [ "$GOT" = "EN" ] && echo "PASS $b bit: reopened layout reset to EN" || { echo "FAIL $b bit: reopened layout got '$GOT' (want EN)"; FAIL=1; }
 
@@ -99,6 +101,7 @@ for b in 64 32; do
     if ! open_dlg "$b"; then
         echo "FAIL $b bit: single-layout dialog failed"; FAIL=1; close_dlg; continue
     fi
+    sleep 1.5   # time for the box to appear, which it must not
     GOT=$(cat "$OUT/state" 2>/dev/null)
     [ "$GOT" = "NONE" ] && echo "PASS $b bit: single layout hides indicator" || { echo "FAIL $b bit: single layout got '$GOT' (want NONE)"; FAIL=1; }
     # a second layout that comes while the dialog is open, as with the first key of a real keyboard
