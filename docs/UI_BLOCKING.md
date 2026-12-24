@@ -229,6 +229,26 @@ attempts looked up the toolbar by caption and failed to find it;
 the measured runs identify the default band by window class.
 Other toolbar kinds use the same loader but were not exercised here.
 
+#### Follow-up: task-button executable metadata
+
+The `task` case starts an iconless test program with its executable
+on the test path, then shows its first task window after arming.
+The task's group description lookup was another blocking executable
+read on the same path, before the icon fallback. Both now share a
+`path_job`; the task can draw a generic icon and basename until the
+result is ready. Published window icons still take precedence.
+
+| Probe | Before: Desktop / tray / task band | After: Desktop / tray / task band |
+|---|---|---|
+| x86_64 | 500 / 500 / 501 ms, timeouts | 2 / 1 / 1 ms, replies |
+| i386 | 500 / 501 / 500 ms, timeouts | 0 / 1 / 0 ms, replies |
+
+`fstatat` on the test executable moved from the main TID to a worker;
+the canary replied in all four runs. The first build failed because
+Wine's RPC headers define `small` as a macro. Renaming the fields to
+`small_icon` and `large_icon` fixed both builds. The fixture sampled
+window responsiveness, not pixel parity for grouped buttons or Alt+Tab.
+
 ### Design decision for the remaining rows
 
 The other inventory rows are not repaired. In particular, the link

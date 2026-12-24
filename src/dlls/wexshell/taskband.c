@@ -39,6 +39,7 @@
 #include "taskbar_props.h"
 #include "linux_windows.h"
 #include "module.h"
+#include "path_job.h"
 extern void tray_shell_hook(WPARAM code, HWND hwnd);   /* systray.c */
 
 
@@ -107,37 +108,129 @@ static BOOL is_window_taskbar_candidate(HWND hwnd)
     return TRUE;
 }
 
-/* The icon of the window's program, extracted from its executable (cached per process). */
-static HICON get_process_icon(HWND hwnd, BOOL large)
+struct process_art
 {
-    static struct { DWORD pid; BOOL large; HICON icon; } cache[128];
-    static unsigned int next;
     WCHAR path[MAX_PATH];
-    DWORD pid, len = MAX_PATH;
-    HICON icon = NULL;
-    HANDLE process;
+    WCHAR name[64];
+    HICON large_icon, small_icon;
+};
+
+static struct process_art_slot
+{
+    DWORD pid;
+    struct path_job *job;
+    struct process_art *art;
+} process_art_cache[128];
+static unsigned int next_process_art;
+
+static void free_process_art(void *arg)
+{
+    struct process_art *art = arg;
+    if (art->large_icon) DestroyIcon(art->large_icon);
+    if (art->small_icon) DestroyIcon(art->small_icon);
+    free(art);
+}
+
+static void clear_process_art(struct process_art_slot *slot)
+{
+    if (slot->job) path_job_release(slot->job);
+    else if (slot->art) free_process_art(slot->art);
+    memset(slot, 0, sizeof(*slot));
+}
+
+static void read_process_art(void *arg)
+{
+    struct process_art *art = arg;
+    struct { WORD lang, code; } *translation;
+    WCHAR query[64], description_path[MAX_PATH], *value;
+    const WCHAR *description_file = art->path;
+    DWORD size;
+    void *data;
+    UINT n;
+
+    ExtractIconExW(art->path, 0, &art->large_icon, &art->small_icon, 1);
+    /* The shell's version resources moved into the plugin; the executable is stock Wine. */
+    if (!lstrcmpiW(PathFindFileNameW(art->path), L"explorer.exe") &&
+        GetModuleFileNameW(explorer_hInstance, description_path, ARRAY_SIZE(description_path)))
+        description_file = description_path;
+    if (!(size = GetFileVersionInfoSizeW(description_file, NULL)) || !(data = malloc(size))) return;
+    if (GetFileVersionInfoW(description_file, 0, size, data) &&
+        VerQueryValueW(data, L"\\VarFileInfo\\Translation", (void **)&translation, &n) && n >= sizeof(*translation))
+    {
+        swprintf(query, ARRAY_SIZE(query), L"\\StringFileInfo\\%04x%04x\\FileDescription", translation->lang, translation->code);
+        if (VerQueryValueW(data, query, (void **)&value, &n) && n > 1)
+            lstrcpynW(art->name, value, ARRAY_SIZE(art->name));
+    }
+    free(data);
+}
+
+static BOOL get_process_path(DWORD pid, WCHAR *path)
+{
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    DWORD len = MAX_PATH;
+    BOOL ok;
+
+    if (!process) return FALSE;
+    ok = QueryFullProcessImageNameW(process, 0, path, &len);
+    CloseHandle(process);
+    return ok;
+}
+
+static const struct process_art *get_process_art(DWORD pid, const WCHAR *path, DWORD initial_wait)
+{
+    struct process_art_slot *slot = NULL;
+    struct process_art *art;
     unsigned int i;
 
+    for (i = 0; i < ARRAY_SIZE(process_art_cache); i++)
+        if (process_art_cache[i].pid == pid && process_art_cache[i].art &&
+            !wcsicmp(process_art_cache[i].art->path, path))
+        {
+            slot = &process_art_cache[i];
+            break;
+        }
+    if (!slot)
+    {
+        struct path_job *job;
+        if (!(art = calloc(1, sizeof(*art)))) return NULL;
+        lstrcpyW(art->path, path);
+        if (!(job = path_job_start(path, art, read_process_art, free_process_art)))
+        {
+            free(art);
+            return NULL;
+        }
+        slot = &process_art_cache[next_process_art++ % ARRAY_SIZE(process_art_cache)];
+        clear_process_art(slot);
+        slot->job = job;
+        slot->pid = pid;
+        slot->art = art;
+    }
+    else initial_wait = 0;
+    if (slot->job)
+    {
+        if (!path_job_wait(slot->job, initial_wait)) return NULL;
+        path_job_take_context(slot->job);
+        path_job_release(slot->job);
+        slot->job = NULL;
+    }
+    return slot->art;
+}
+
+static HICON get_process_icon(HWND hwnd, BOOL large, BOOL *pending)
+{
+    WCHAR path[MAX_PATH];
+    const struct process_art *art;
+    DWORD pid;
+
     GetWindowThreadProcessId(hwnd, &pid);
-    for (i = 0; i < ARRAY_SIZE(cache); i++)
-        if (cache[i].pid == pid && cache[i].large == large && cache[i].icon) return cache[i].icon;
-
-    if (!(process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid))) return NULL;
-    if (QueryFullProcessImageNameW(process, 0, path, &len))
-        ExtractIconExW(path, 0, large ? &icon : NULL, large ? NULL : &icon, 1);
-    CloseHandle(process);
-    if (!icon) return NULL;
-
-    i = next++ % ARRAY_SIZE(cache);
-    if (cache[i].icon) DestroyIcon(cache[i].icon);
-    cache[i].pid = pid;
-    cache[i].large = large;
-    cache[i].icon = icon;
-    return icon;
+    if (!get_process_path(pid, path)) return NULL;
+    art = get_process_art(pid, path, pending ? 0 : 50);
+    if (pending) *pending = !art;
+    return art ? (large ? art->large_icon : art->small_icon) : NULL;
 }
 
 /* The icon of a window, a copy: 16x16 for its taskbar button, 32x32 for Alt+Tab. */
-HICON taskband_copy_window_icon(HWND hwnd, BOOL large)
+static HICON copy_window_icon(HWND hwnd, BOOL large, BOOL *pending)
 {
     static const WPARAM small_kinds[] = { 2 /* ICON_SMALL2 */, ICON_SMALL, ICON_BIG };
     static const WPARAM large_kinds[] = { ICON_BIG, 2 /* ICON_SMALL2 */, ICON_SMALL };
@@ -146,6 +239,7 @@ HICON taskband_copy_window_icon(HWND hwnd, BOOL large)
     DWORD_PTR res;
     unsigned int i;
 
+    if (pending) *pending = FALSE;
     for (i = 0; i < ARRAY_SIZE(small_kinds) && !icon; i++)
     {
         if (SendMessageTimeoutW(hwnd, WM_GETICON, kinds[i], 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, &res) &&
@@ -158,47 +252,88 @@ HICON taskband_copy_window_icon(HWND hwnd, BOOL large)
     /* Wine icon handles are process-local. Use the actual window's published
      * pixels before falling back to its executable, which loses folder icons. */
     if (!icon) icon = linux_windows_copy_icon(hwnd, large ? 32 : 16);
-    if (!icon && (res = (DWORD_PTR)get_process_icon(hwnd, large))) icon = CopyIcon((HICON)res);
+    if (!icon && (res = (DWORD_PTR)get_process_icon(hwnd, large, pending))) icon = CopyIcon((HICON)res);
     if (!icon && large) icon = shellres_icon(3, 32);   /* the generic program icon */
     if (!icon) icon = CopyIcon(LoadIconW(NULL, (const WCHAR *)IDI_APPLICATION));
     return icon;
 }
 
+HICON taskband_copy_window_icon(HWND hwnd, BOOL large)
+{
+    return copy_window_icon(hwnd, large, NULL);
+}
+
 /* Windows XP groups the buttons of one program: its path is the key, its description the group's name */
 static void fill_group_info(TASK_ITEM *item)
 {
-    struct { WORD lang, code; } *translation;
-    WCHAR cls[64], query[64], description_path[MAX_PATH], *value;
-    const WCHAR *description_file;
-    DWORD len = MAX_PATH, size;
-    HANDLE process;
-    void *data;
-    UINT n;
+    WCHAR cls[64];
+    const struct process_art *art;
 
     item->group_key[0] = item->group_name[0] = 0;
     /* the hosts of Linux programs' windows all belong to Explorer */
     if (GetClassNameW(item->target_hwnd, cls, ARRAY_SIZE(cls)) && !wcscmp(cls, L"WineExplorerLinuxWindow")) return;
-    if (!(process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, item->process_id))) return;
-    if (!QueryFullProcessImageNameW(process, 0, item->group_key, &len)) item->group_key[0] = 0;
-    CloseHandle(process);
-    if (!item->group_key[0]) return;
+    if (!get_process_path(item->process_id, item->group_key))
+    {
+        item->group_key[0] = 0;
+        return;
+    }
 
     lstrcpynW(item->group_name, PathFindFileNameW(item->group_key), ARRAY_SIZE(item->group_name));
     PathRemoveExtensionW(item->group_name);
-    description_file = item->group_key;
-    /* The shell's version resources moved into the plugin; the executable is stock Wine. */
-    if (!lstrcmpiW(PathFindFileNameW(item->group_key), L"explorer.exe") &&
-        GetModuleFileNameW(explorer_hInstance, description_path, ARRAY_SIZE(description_path)))
-        description_file = description_path;
-    if (!(size = GetFileVersionInfoSizeW(description_file, NULL)) || !(data = malloc(size))) return;
-    if (GetFileVersionInfoW(description_file, 0, size, data) &&
-        VerQueryValueW(data, L"\\VarFileInfo\\Translation", (void **)&translation, &n) && n >= sizeof(*translation))
+    art = get_process_art(item->process_id, item->group_key, 50);
+    item->group_name_pending = !art;
+    if (art && art->name[0]) lstrcpyW(item->group_name, art->name);
+}
+
+static void collect_process_art(HWND hwnd)
+{
+    TASK_ITEM *item;
+    BOOL pending = FALSE;
+    unsigned int i;
+
+    for (item = g_taskband.tasks; item; item = item->next)
     {
-        swprintf(query, ARRAY_SIZE(query), L"\\StringFileInfo\\%04x%04x\\FileDescription", translation->lang, translation->code);
-        if (VerQueryValueW(data, query, (void **)&value, &n) && n > 1)
-            lstrcpynW(item->group_name, value, ARRAY_SIZE(item->group_name));
+        const struct process_art *art;
+        const WCHAR *path = item->group_key;
+        WCHAR fallback[MAX_PATH];
+        DWORD pid;
+
+        if ((!item->group_name_pending && !item->process_icon_pending) ||
+            !GetWindowThreadProcessId(item->target_hwnd, &pid) || pid != item->process_id) continue;
+        if (!*path)
+        {
+            if (!get_process_path(pid, fallback)) continue;
+            path = fallback;
+        }
+        if (!(art = get_process_art(pid, path, 0)))
+        {
+            pending = TRUE;
+            continue;
+        }
+        if (item->group_name_pending && art->name[0]) lstrcpyW(item->group_name, art->name);
+        if (item->process_icon_pending && art->small_icon)
+        {
+            HICON icon = CopyIcon(art->small_icon);
+            if (icon)
+            {
+                if (item->icon) DestroyIcon(item->icon);
+                item->icon = icon;
+            }
+        }
+        item->group_name_pending = item->process_icon_pending = FALSE;
+        InvalidateRect(hwnd, NULL, FALSE);
     }
-    free(data);
+
+    for (i = 0; i < ARRAY_SIZE(process_art_cache); ++i)
+    {
+        struct process_art_slot *slot = &process_art_cache[i];
+        if (!slot->job) continue;
+        for (item = g_taskband.tasks; item; item = item->next)
+            if (item->process_id == slot->pid &&
+                (item->group_name_pending || item->process_icon_pending)) break;
+        if (!item) clear_process_art(slot);
+    }
+    if (!pending) KillTimer(hwnd, 3);
 }
 
 /* the rectangle of the button that shows the window: its own or its group's */
@@ -309,12 +444,13 @@ void taskband_add_window(HWND hwnd)
     GetWindowThreadProcessId(hwnd, &item->process_id);
     fill_group_info(item);
     GetWindowTextW(hwnd, item->title, sizeof(item->title)/sizeof(WCHAR));
-    item->icon = taskband_copy_window_icon(hwnd, FALSE);
+    item->icon = copy_window_icon(hwnd, FALSE, &item->process_icon_pending);
     item->minimized = IsIconic(hwnd);
     item->active = (hwnd == GetAncestor(GetForegroundWindow(), GA_ROOTOWNER));
     item->seen = TRUE;
     item->icon_dirty = TRUE;
     SetTimer(g_taskband.hwnd, 2, 100, NULL);
+    if (item->group_name_pending || item->process_icon_pending) SetTimer(g_taskband.hwnd, 3, 50, NULL);
     item->next = NULL;
 
     if (!g_taskband.tasks)
@@ -461,12 +597,13 @@ void taskband_update_window(HWND hwnd)
 
     GetWindowTextW(hwnd, item->title, sizeof(item->title)/sizeof(WCHAR));
     if (item->icon) DestroyIcon(item->icon);
-    item->icon = taskband_copy_window_icon(hwnd, FALSE);
+    item->icon = copy_window_icon(hwnd, FALSE, &item->process_icon_pending);
     /* HSHELL_REDRAW can arrive before the other process's X11 property update.
      * Refresh once after the notification has settled, rather than caching the
      * previous folder's pixels until another shell event happens. */
     item->icon_dirty = TRUE;
     SetTimer(g_taskband.hwnd, 2, 100, NULL);
+    if (item->process_icon_pending) SetTimer(g_taskband.hwnd, 3, 50, NULL);
     item->minimized = IsIconic(hwnd);
 
     if (g_taskband.hwnd)
@@ -934,6 +1071,11 @@ static LRESULT CALLBACK taskband_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM
     }
 
     case WM_TIMER:
+        if (wparam == 3)
+        {
+            collect_process_art(hwnd);
+            return 0;
+        }
         if (wparam == 2)
         {
             TASK_ITEM *item;
@@ -943,7 +1085,8 @@ static LRESULT CALLBACK taskband_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM
                 if (!item->icon_dirty) continue;
                 item->icon_dirty = FALSE;
                 if (item->icon) DestroyIcon(item->icon);
-                item->icon = taskband_copy_window_icon(item->target_hwnd, FALSE);
+                item->icon = copy_window_icon(item->target_hwnd, FALSE, &item->process_icon_pending);
+                if (item->process_icon_pending) SetTimer(hwnd, 3, 50, NULL);
                 InvalidateRect(hwnd, button_rect(item), FALSE);
             }
             return 0;
@@ -956,10 +1099,15 @@ static LRESULT CALLBACK taskband_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM
         break;
 
     case WM_DESTROY:
+    {
+        unsigned int i;
         taskband_preview_hide();
         KillTimer(hwnd, 1);
         KillTimer(hwnd, 2);
+        KillTimer(hwnd, 3);
+        for (i = 0; i < ARRAY_SIZE(process_art_cache); ++i) clear_process_art(&process_art_cache[i]);
         return 0;
+    }
 
     case WM_NCHITTEST:
     {

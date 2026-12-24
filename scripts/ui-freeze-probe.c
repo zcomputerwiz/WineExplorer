@@ -159,17 +159,38 @@ static HWND open_start_panel(HWND tray)
     return NULL;
 }
 
+static int show_task_app(const WCHAR *trigger)
+{
+    WNDCLASSW cls = {0};
+    HWND hwnd;
+    MSG msg;
+
+    cls.lpfnWndProc = DefWindowProcW;
+    cls.lpszClassName = L"FreezeTaskClass";
+    cls.hInstance = GetModuleHandleW(NULL);
+    if (_setmode(_fileno(stdout), _O_BINARY) < 0 || !RegisterClassW(&cls)) return 2;
+    puts("APP_READY");
+    fflush(stdout);
+    if (!wait_file(trigger)) return 2;
+    hwnd = CreateWindowW(cls.lpszClassName, L"FreezeTask", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                         500, 300, 240, 160, NULL, NULL, cls.hInstance, NULL);
+    if (!hwnd) return 2;
+    while (GetMessageW(&msg, NULL, 0, 0) > 0) DispatchMessageW(&msg);
+    return 0;
+}
+
 int wmain(int argc, WCHAR **argv)
 {
     HANDLE thread;
     HWND tray, panel, toolbar = NULL;
-    BOOL close_test, visual, menu, toolbar_test;
+    BOOL close_test, visual, menu, toolbar_test, task_test;
     LPARAM menu_point = 0;
     unsigned int i;
     const WCHAR *label;
 
     if (argc == 4 && !wcscmp(argv[1], L"link")) return make_link(argv[2], argv[3]);
     if (argc == 4 && !wcscmp(argv[1], L"menu-link")) return make_menu_link(argv[2], argv[3]);
+    if (argc == 3 && !wcscmp(argv[1], L"task-app")) return show_task_app(argv[2]);
     if (argc == 3 && !wcscmp(argv[1], L"open"))
     {
         HANDLE file = CreateFileW(argv[2], GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
@@ -187,6 +208,7 @@ int wmain(int argc, WCHAR **argv)
     visual = !wcscmp(argv[1], L"visual");
     menu = !wcscmp(argv[1], L"programs") || !wcscmp(argv[1], L"recent");
     toolbar_test = !wcscmp(argv[1], L"toolbar");
+    task_test = !wcscmp(argv[1], L"task");
     canary_ready = CreateEventW(NULL, TRUE, FALSE, NULL);
     thread = CreateThread(NULL, 0, run_canary, NULL, 0, NULL);
     if (!thread || WaitForSingleObject(canary_ready, 5000) || !canary) return 2;
@@ -202,7 +224,7 @@ int wmain(int argc, WCHAR **argv)
             desktop = NULL;
             EnumWindows(collect, 0);
             if (!desktop) EnumChildWindows(GetShellWindow(), find_desktop_view, 0);
-            if (desktop && (close_test || visual || menu || toolbar_test || (folder && drives))) break;
+            if (desktop && (close_test || visual || menu || toolbar_test || task_test || (folder && drives))) break;
         }
         Sleep(250);
     }
@@ -214,12 +236,12 @@ int wmain(int argc, WCHAR **argv)
     add(tray);
     add(desktop);
     add(canary);
-    if (toolbar_test)
+    if (toolbar_test || task_test)
     {
-        toolbar = FindWindowExW(tray, NULL, L"WineTaskbarToolbar", NULL);
+        toolbar = FindWindowExW(tray, NULL, task_test ? L"MSTaskListWClass" : L"WineTaskbarToolbar", NULL);
         if (!toolbar)
         {
-            puts("Missing default Quick Launch toolbar");
+            puts("Missing requested taskbar band");
             return 2;
         }
         add(toolbar);
@@ -263,7 +285,7 @@ int wmain(int argc, WCHAR **argv)
     else if (!wcscmp(argv[1], L"folder")) PostMessageW(folder, WM_COMMAND, BROWSER_REFRESH, 0);
     else if (menu) PostMessageW(panel, WM_LBUTTONDOWN, MK_LBUTTON, menu_point);
     else if (toolbar_test) PostMessageW(tray, WM_THEMECHANGED, 0, 0);
-    else if (wcscmp(argv[1], L"server")) return 2;
+    else if (!task_test && wcscmp(argv[1], L"server")) return 2;
     if (!wait_file(argv[3])) return 2;
     if (close_test)
     {

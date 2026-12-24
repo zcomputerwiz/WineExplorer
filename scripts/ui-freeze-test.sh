@@ -4,13 +4,13 @@
 set -euo pipefail
 
 source_dir=$(cd -- "$(dirname -- "$0")" && pwd)
-usage() { echo "Usage: $0 WOW64_BUILD OWNED_OUTPUT_PARENT desktop|shortcut|drive|folder|server|close|visual|programs|recent|toolbar [32|64]" >&2; exit 2; }
+usage() { echo "Usage: $0 WOW64_BUILD OWNED_OUTPUT_PARENT desktop|shortcut|drive|folder|server|close|visual|programs|recent|toolbar|task [32|64]" >&2; exit 2; }
 
 if [[ ${1:-} != --inside ]]; then
     [[ $# -ge 3 && $# -le 4 ]] || usage
     build=$(realpath -- "$1")
     output=$(realpath -- "$2")
-    case $3 in desktop|shortcut|drive|folder|server|close|visual|programs|recent|toolbar) ;; *) usage ;; esac
+    case $3 in desktop|shortcut|drive|folder|server|close|visual|programs|recent|toolbar|task) ;; *) usage ;; esac
     case ${4:-64} in 32|64) ;; *) usage ;; esac
     test -x "$build/wine" && test -x "$build/server/wineserver"
     run=$(mktemp -d -- "$output/freeze-$3.XXXXXX")
@@ -81,12 +81,14 @@ elif [[ $scenario == desktop || $scenario == close ]]; then
     export WEX_FREEZE_PATH
     WEX_FREEZE_PATH=$(realpath -- "$linkdir/FreezeMount")
 elif [[ $scenario != visual ]]; then
-    case "$scenario" in programs|recent) ;; *) ln -s -- "$WEX_FREEZE_PATH" "$linkdir/FreezeMount" ;; esac
+    case "$scenario" in programs|recent|task) ;; *) ln -s -- "$WEX_FREEZE_PATH" "$linkdir/FreezeMount" ;; esac
 fi
 if [[ $scenario == visual ]]; then
     python3 "$source_dir/ui-freeze-visual.py" fixture "$linkdir"
 elif [[ $scenario == programs || $scenario == recent ]]; then
     timeout 30 "$WINELOADER" "$run/probe.exe" menu-link "$scenario" "$(winpath "$WEX_FREEZE_PATH")" >"$run/link.log" 2>&1
+elif [[ $scenario == task ]]; then
+    cp "$run/probe.exe" "$WEX_FREEZE_PATH/FreezeTask.exe"
 elif [[ $scenario != toolbar ]]; then
     ln -s -- "$HOME/stalled" "$WINEPREFIX/dosdevices/t:"
     timeout 30 "$WINELOADER" "$run/probe.exe" link "$(winpath "$linkdir/FreezeShortcut.lnk")" 'T:\' >"$run/link.log" 2>&1
@@ -106,7 +108,10 @@ fi
 WINEDEBUG=${WEX_FREEZE_SHELL_DEBUG:-err+all,warn+explorer} \
     "$WINELOADER" explorer.exe /desktop=Default,1280x800 /shell >"$run/shell.log" 2>&1 & shell=$!; pids+=("$shell")
 sleep 3
-if [[ $scenario != close && $scenario != visual && $scenario != programs && $scenario != recent && $scenario != toolbar ]]; then
+if [[ $scenario == task ]]; then
+    env -u LD_PRELOAD "$WINELOADER" "$WEX_FREEZE_PATH/FreezeTask.exe" task-app "$(winpath "$run/trigger")" >"$run/task.log" 2>&1 & pids+=("$!")
+    pause_until 100 grep -qs '^APP_READY$' "$run/task.log" || { cat "$run/task.log"; exit 1; }
+elif [[ $scenario != close && $scenario != visual && $scenario != programs && $scenario != recent && $scenario != toolbar ]]; then
     "$WINELOADER" explorer.exe "$(winpath "$folder")" >"$run/folder.log" 2>&1 & pids+=("$!")
     "$WINELOADER" explorer.exe '::{20D04FE0-3AEA-1069-A2D8-08002B30309D}' >"$run/drives.log" 2>&1 & pids+=("$!")
 fi
