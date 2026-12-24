@@ -19,53 +19,62 @@ supported=${WEX_LOCALE_SUPPORTED:-/usr/share/i18n/SUPPORTED}
 
 want=${1:-}
 if [ -z "$want" ]; then
+    wants=
     for f in "$default_file" "$conf_file"; do
         [ -r "$f" ] || continue
-        want=$(sed -n 's/^[[:space:]]*LANG=//p' "$f" | tail -n 1 | tr -d "\"'")
-        [ -z "$want" ] || break
+        wants=$(sed -n 's/^[[:space:]]*LANG=//p; s/^[[:space:]]*LC_[A-Z_]*=//p' "$f" | tr -d "\"'" | awk '!seen[$0]++')
+        [ -z "$wants" ] || break
     done
-fi
-[ -n "$want" ] || exit 0
-case "$want" in
-    C|POSIX|C.*) exit 0 ;;   # built into glibc
-esac
-
-# The name `locale -a` prints: the codeset in lower case without punctuation (en_US.UTF-8 is en_US.utf8)
-name=${want%%[.@]*}
-rest=${want#"$name"}
-codeset=
-modifier=
-case "$rest" in
-    .*) codeset=${rest#.}; codeset=${codeset%%@*} ;;
-esac
-case "$rest" in
-    *@*) modifier=@${rest#*@} ;;
-esac
-normal=$name
-if [ -n "$codeset" ]; then
-    normal=$normal.$(printf '%s' "$codeset" | tr -cd '[:alnum:]' | tr '[:upper:]' '[:lower:]')
-fi
-normal=$normal$modifier
-if locale -a 2>/dev/null | grep -qxF -e "$want" -e "$normal"; then
-    exit 0
-fi
-
-line=$(awk -v w="$want" '$1 == w { print; exit }' "$supported" 2>/dev/null)
-if [ -z "$line" ]; then
-    echo "wex-locale-gen: glibc cannot generate $want (not in $supported)" >&2
-    exit 0
-fi
-# Turn it on in locale.gen: uncomment its line, or add the line from SUPPORTED
-if [ -f "$gen_file" ] && awk -v w="$want" '
-        { s = $0; sub(/^#[[:space:]]*/, "", s); split(s, f, /[[:space:]]+/) }
-        f[1] == w { found = 1 }
-        END { exit !found }' "$gen_file"; then
-    awk -v w="$want" '
-        { s = $0; sub(/^#[[:space:]]*/, "", s); split(s, f, /[[:space:]]+/)
-          if (f[1] == w) print s; else print }' "$gen_file" > "$gen_file.wex-tmp" \
-        && mv -f "$gen_file.wex-tmp" "$gen_file"
 else
-    printf '%s\n' "$line" >> "$gen_file"
+    wants=$want
 fi
-echo "wex-locale-gen: generating $want"
+[ -n "$wants" ] || exit 0
+
+need_gen=0
+for want in $wants; do
+    case "$want" in
+        ''|C|POSIX|C.*) continue ;;   # built into glibc
+    esac
+
+    # The name `locale -a` prints: the codeset in lower case without punctuation (en_US.UTF-8 is en_US.utf8)
+    name=${want%%[.@]*}
+    rest=${want#"$name"}
+    codeset=
+    modifier=
+    case "$rest" in
+        .*) codeset=${rest#.}; codeset=${codeset%%@*} ;;
+    esac
+    case "$rest" in
+        *@*) modifier=@${rest#*@} ;;
+    esac
+    normal=$name
+    if [ -n "$codeset" ]; then
+        normal=$normal.$(printf '%s' "$codeset" | tr -cd '[:alnum:]' | tr '[:upper:]' '[:lower:]')
+    fi
+    normal=$normal$modifier
+    if locale -a 2>/dev/null | grep -qxF -e "$want" -e "$normal"; then
+        continue
+    fi
+
+    line=$(awk -v w="$want" '$1 == w { print; exit }' "$supported" 2>/dev/null)
+    if [ -z "$line" ]; then
+        echo "wex-locale-gen: glibc cannot generate $want (not in $supported)" >&2
+        continue
+    fi
+    # Turn it on in locale.gen: uncomment its line, or add the line from SUPPORTED
+    if [ -f "$gen_file" ] && awk -v w="$want" '
+            { s = $0; sub(/^#[[:space:]]*/, "", s); split(s, f, /[[:space:]]+/) }
+            f[1] == w { found = 1 }
+            END { exit !found }' "$gen_file"; then
+        awk -v w="$want" '
+            { s = $0; sub(/^#[[:space:]]*/, "", s); split(s, f, /[[:space:]]+/)
+              if (f[1] == w) print s; else print }' "$gen_file" > "$gen_file.wex-tmp" \
+            && mv -f "$gen_file.wex-tmp" "$gen_file"
+    else
+        printf '%s\n' "$line" >> "$gen_file"
+    fi
+    echo "wex-locale-gen: generating $want"
+    need_gen=1
+done
+[ "$need_gen" = 1 ] || exit 0
 locale-gen

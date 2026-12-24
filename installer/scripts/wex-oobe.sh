@@ -43,6 +43,11 @@ chmod 660 /var/log/wineexplorer-oobe.log
 
 wex_setup_start_xorg
 
+# Ensure OOBE's bare Xorg uses the keyboard layout published by Setup before the first key press.
+if [ -x /usr/local/sbin/wex-apply-regional ]; then
+    DISPLAY=:0 /usr/local/sbin/wex-apply-regional --apply-x11 || echo "Warning: could not apply keyboard layout for OOBE" >&2
+fi
+
 # Query active X resolution dynamically
 RES=$(wex_setup_resolution)
 echo "Detected display resolution: $RES"

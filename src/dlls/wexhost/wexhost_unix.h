@@ -132,6 +132,7 @@ extern NTSTATUS hw_list(void *args);
 
 struct users_list_params { ULONG64 buffer; DWORD size; DWORD needed; DWORD err; };
 struct locale_set_params { char locale[64]; char layout[64]; DWORD err; };
+struct keyboard_set_now_params { char model[32]; char layout[64]; char variant[64]; char options[64]; DWORD err; };
 struct root_pass_set_params { char password[WEX_PASSWORD_MAX]; DWORD err; };
 struct user_create_params { char name[64]; char real_name[128]; int account_type; char password[WEX_PASSWORD_MAX]; DWORD err; };
 struct user_set_session_params { char name[64]; char session[64]; BOOL autologin; DWORD err; };

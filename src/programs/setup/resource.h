@@ -27,12 +27,25 @@
 #define IDD_PAGE_DATETIME       104
 #define IDD_PAGE_NETWORK        105
 #define IDD_PAGE_WORKGRP        106
+#define IDD_CUSTOM_LOCALE       107
+#define IDD_CUSTOM_KEYBOARD     108
 
 #define IDC_STATIC              -1
 #define IDC_LOCALETEXT          1001
 #define IDC_LAYOUTTEXT          1002
 #define IDC_CUSTOMLOCALE        1003
 #define IDC_CUSTOMLAYOUT        1004
+
+#define IDC_LOCALE_COMBO        1060
+#define IDC_SAMPLE_NUMBER       1061
+#define IDC_SAMPLE_CURRENCY     1062
+#define IDC_SAMPLE_TIME         1063
+#define IDC_SAMPLE_SDATE        1064
+#define IDC_SAMPLE_LDATE        1065
+#define IDC_GEO_COMBO           1066
+
+#define IDC_KB_COMBO            1070
+#define IDC_KB_NOTE             1071
 
 #define IDC_OWNER_NAME          1010
 #define IDC_ORG_NAME            1011

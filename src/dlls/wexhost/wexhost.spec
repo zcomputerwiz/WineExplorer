@@ -60,6 +60,7 @@
 @ stdcall WexCompositionGetEnabled(ptr)
 @ stdcall WexCompositionSetShadow(int64 long)
 @ stdcall WexLocaleSet(str str)
+@ stdcall WexKeyboardSetNow(str str str str)
 @ stdcall WexRootPasswordSet(str)
 @ stdcall WexUserCreate(str str long str)
 @ stdcall WexUserSetSession(str str long)
