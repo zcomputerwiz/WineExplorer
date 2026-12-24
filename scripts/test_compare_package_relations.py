@@ -12,7 +12,7 @@ import tempfile
 import unittest
 
 
-SCRIPT = Path(os.path.dirname(os.path.realpath(__file))) / "compare_package_relations.py"
+SCRIPT = Path(os.path.dirname(os.path.realpath(__file__))) / "compare_package_relations.py"
 
 
 def make_package(folder, name, version="1", arch="amd64", pre="", depends="", recommends="", nested=False):
