@@ -12381,7 +12381,15 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - `dlls/uxtheme/msstyles.c`: a section `App::Class.Part` inherits from `Class.Part` of the same style. Before, it had only the properties written
   in it, and all others came from the globals. Luna's `App::Class` sections gain parts by this; Aero's pictures are the same, and so are the
   classes without an application (`scripts/style-numbers-probe.c`).
-- `dlls/uxtheme/scrollbar.c`, `system.c` (`UXTHEME_OpenScrollBarTheme`): the scroll bars of a window follow the name given to `SetWindowTheme`.
+- `dlls/uxtheme/scrollbar.c`, `system.c` (`UXTHEME_OpenScrollBarTheme`): the scroll bars of a window follow the names given to `SetWindowTheme`.
+  A class list replaces their class, as for controls; one that the style does not have gives the classic bars (measured on Windows 11).
+- `dlls/uxtheme/system.c` (`UXTHEME_SetWindowProperty`): `SetWindowTheme` with an empty string works, with every style. There is no atom with
+  an empty name, so the call failed, and `SetWindowTheme( hwnd, L"", L"" )`, the usual way to turn the style off, did nothing.
+- `dlls/comctl32/listview.c` (`LISTVIEW_TrackLeave`): a list that marks the item under the mouse asks for `WM_MOUSELEAVE` only when nobody has,
+  and keeps the program's own `WM_MOUSEHOVER`. Tests: `comctl32` listview, `test_hover_with_marked_items`; `uxtheme` system,
+  `test_SetWindowTheme_names`.
+- With Fluent active, `user32` msg fails at one step (msg.c, 42: `SW_SHOWMAXIMIZED` of a minimized window), as without a style: the focus comes
+  before `WM_WINDOWPOSCHANGED`, `WM_MOVE` and `WM_SIZE`. Only the frame change that Wine sends in between without a style is missing there.
   `dlls/uxtheme/scrollbar.c` (`draw_corner`): the corner between them has the colour `FillColorHint` of the style's scroll bar class, if there is one.
   For that `dlls/win32u/defwnd.c` fills the corner before it draws the bars, no longer after.
 - `dlls/uxtheme/system.c`, `uxtheme.spec`: `SetPreferredAppMode`, `AllowDarkModeForWindow`, `IsDarkModeAllowedForWindow` were stubs,
