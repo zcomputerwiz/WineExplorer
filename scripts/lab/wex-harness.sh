@@ -453,6 +453,8 @@ if want bint; then
     x11case echo x11-mouse-echo.sh "PASS x11 mouse-echo"
     # AltGr in a program that ran before the keyboard's layout came (B340)
     x11case altgr altgr-layout.sh "PASS altgr-layout x11"
+    # two layouts and Alt+Shift: which keys, characters and messages programs get, and who may change the layout (B345)
+    x11case layout x11-layout-change.sh "PASS x11-layout-change"
     x11case smoothing x11-font-smoothing.sh "PASS x11 font smoothing"
     # a slow setup step's evidence is kept from a run that passed as well
     for f in "$H"/x11*/slow-*.txt; do
