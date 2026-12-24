@@ -12369,7 +12369,7 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
   escapes and return `0`.
 - Why: B344. The logon screens (`logonui.exe`, `msgina.dll`) show the active XKB layout and reset back to the first layout
   without changing `GetKeyboardLayout`, `GetKeyboardLayoutList`, `ActivateKeyboardLayout`, or event handling (B345).
-- Status: written, not built. Test: `scripts/logon-layout-check.sh` (`msgina` classic dialog under Xvfb).
+- Test: `scripts/logon-layout-check.sh` (`msgina` classic dialog under Xvfb).
 
 ## win32u, explorer: windows stay while a program has a display mode for itself (BINT-84, BINT-86, BINT-88, Wine branch `claude/temporary-display-mode`, 2026-12-24)
 
@@ -12386,4 +12386,3 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
 - `add_modes`: a saved mode that is "detached" is replaced when the monitor is attached, as after unplugging and plugging in.
 - `move_windows_with_monitors`: the window of a program that is not DPI-aware covers its monitor also when it is a pixel off by rounding.
 - Test: `scripts/wexbuild-root/temporary-mode.sh`.
-
