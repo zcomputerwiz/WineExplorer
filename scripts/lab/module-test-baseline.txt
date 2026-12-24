@@ -52,6 +52,7 @@ dataexchange:dataexchange        0    0
 dcomp:dcomp                      0    0
 dssenh:dssenh                    0    0
 dwmapi:dwmapi                    0    0
+dwrite:font                      0    0
 dwrite:layout                    2    2
 dxgi:dxgi                        67   67  serial
 gdi32:bitmap                     0    0
@@ -143,6 +144,7 @@ windows.globalization:globalization 0 0
 windows.graphics:codec           0    0
 windows.graphics:graphics        0    0
 windows.graphics:imaging         0    0
+windows.media.playback.mediaplayer:mediaplayer 0 0
 windows.media:media              0    0
 windows.media:mediaprops         0    0
 windows.storage.applicationdata:data 0 0
