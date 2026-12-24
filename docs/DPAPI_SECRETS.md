@@ -918,7 +918,7 @@ promotion. The clock is the host's: Kerberos allows five minutes.
 
 Every step has a script before the machine is started, and what it prints is names, numbers and yes or no. Never a real domain, never a key.
 
-**Results, Windows Server 2025 (10.0.26100) with its defaults, 2026-12-24.** M0 to M4, M7 and M8 are done; M5 and M6 are not. M5 has to be done before anybody outside the lab uses a domain: that a read-only controller lacks the replication name was seen with Samba only.
+**Results, Windows Server 2025 (10.0.26100) with its defaults, 2026-12-24.** M0 to M5, M7 and M8 are done; M6 (a child domain) is not.
 
 - **M0:** LDAP signing on, signed SMB required. Our LDAP question and the SMB connection go through as they are.
 - **M1, M2: the proof holds.** The controller has the replication name, the KDC gives a ticket for it, and the server accepts the seal under it for `protected_storage`. No fallback is needed.
@@ -929,6 +929,11 @@ Every step has a script before the machine is started, and what it prints is nam
   valid for one year, which nobody looks at here. So the helper takes the certificate apart itself and takes the encoding less strictly than the library did (the
   reviewer compared the two on about 50 certificates: what gets through now still has the whole domain name, the right key and GUID and a good signature). The checks are the same: 2048 bits, one common name that is the whole domain name, a good self-signature, one GUID of 16 bytes.
 - **M4:** both formats are restored. Refusals come from the call itself: a changed secret 87, a changed access check 13, another account's record 12, an unknown key 0xC0000034 (a changed GUID; Samba gives 13). All of them count as "refused" (4.9.10, point 12).
+- **M5: a read-only controller** (a second server of the same version, promoted as one). It is as with Samba in every point:
+  - It has `ldap/<host>/<domain>` and not the replication name, and the KDC has no ticket for the latter. The same when the read-only controller itself is the only KDC that is asked: none for its own name, and it passes on one for the writable controller's.
+  - Its own account may register `TERMSRV/<its host>`, is refused `E3514235-.../<its DSA GUID>/<domain>` (0x8007202F, a constraint), and **may** register the same form with its host name in the middle. So the GUID there is what the proof rests on, on Windows too.
+  - Asked directly, past our proof, it answers `fetch` and `restore` in both formats with 87 from the call itself. Without the proof that would count as "refused".
+  - When winbind names it, the helper leaves it and gets the key and the secret from the writable one.
 - **M7: the module and the service** (`BXWIN=1 test-recover.sh`, 68 checks, no failure; three restores in a row as the user, and the counter-test without the realm file, are among them): the copy made and proved, a change elsewhere given back at the logon, the cable out and in, a helper that never answers, a day of refusals, the older record's link. Every restore ran as the
   user, so the helper reads its own realm file although it is not dumpable. Not in it: another key of the domain, which this controller was not made to change; and the refusing and the silent controller are played, as on Samba.
 - **M8, times:** 0.6 s from the end of the authentication to the open session with a restore in it (Samba 0.3 to 0.7 s), 5.2 s with a helper that never answers. After the cable was back winbind had a ticket after 26 s (Samba 1 to 9 s), and the service was done 1 s later.

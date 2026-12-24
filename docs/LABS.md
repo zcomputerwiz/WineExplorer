@@ -72,6 +72,7 @@ Long-lived lab machines. Chain runs in `/var/tmp/vmtest-gpt` are covered by the 
 | `base` (C2R) | wexgpo2 `/root/vmtest-c2r` | (base: batch 1169's composition-off ISO `b1169a.iso`, UEFI, through `prepare-unattended-iso.py` as `run-chain.sh --iso` does; that fixture kept as `iso/unattended.iso`, 3.3 GB) | 9.0 GB | Office Click-to-Run work (B215 on) | `c2r-o24` and later C2R lab disks are gone | base only (`chmod a-w`), never booted |
 | `c2r-o24` | wexgpo2 `/root/vmtest-c2r` | `base` (C2R) | | Office Click-to-Run work: Office 2024 LTSC x86 by ODT, Word opens and saves | the C2R track's life | `scripts/vmtest.py` with `VMTEST_DIR=/root/vmtest-c2r`; media and keys stay outside the repo |
 | `bxwin1` | wexgpo2 `/root/bxwin` | the owner's download of the Windows Server 2025 evaluation (`D:\WSL\ms-server-eval`, with its SHA-256) | | BXSRV-12: domain recovery against a real controller. Later Group Policy, joining and logon | 180 days from 2026-12-24 (the evaluation) | `scripts/lab/bxwin.sh`, below |
+| `bxwin2` | wexgpo2 `/root/bxwin` | the same ISO | | BXSRV-12: a read-only controller of `bxwin.test` | 180 days from 2026-12-24 | `bxwin.sh install bxwin2`; snapshots `installed`, `rodc` (with `bxwin1` at `dc-with-rodc`) |
 | `SPP-Win10` | VirtualBox on the Windows host | | | **not ours: never touch** | | |
 
 The `spp-lab*` disks are standalone copies of similar installs (9.8 to 34 GB each). Rebuilt as overlays on one base
