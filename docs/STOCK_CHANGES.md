@@ -12356,6 +12356,14 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
   program takes it back.
 - Test: `kernel32` loader, `test_office_dll_order`.
 
+## jsproxy, winhttp: what comes from the network is not trusted (B346, B347, batch 1269, 2026-12-24)
+
+- `dlls/jsproxy/main.c`, `restrict_engine`: the JScript engine that runs a proxy script gets `INTERFACESAFE_FOR_UNTRUSTED_DATA` and
+  `INTERFACE_USES_SECURITY_MANAGER` through `IObjectSafety`. The site has no security manager, so `new ActiveXObject` is refused. If the engine
+  cannot be restricted, the script is not run. A result that is not a string is no result; it was read as a string before.
+- `dlls/winhttp/request.c`, `read_more_data`: returns when the receive failed, before the length (-1 then) is added to the read buffer's size.
+- Tests: `dlls/jsproxy/tests/jsproxy.c` (`test_script_limits`), `dlls/winhttp/tests/winhttp.c` (`test_reset_in_headers`).
+
 ## winex11.drv: private ExtEscape codes to reset and query the XKB keyboard group (B344, Wine branch `claude/logon-layout-wine`, 2026-12-24)
 
 - `dlls/winex11.drv/x11drv.h`, `keyboard.c` (`X11DRV_ResetKeyboardGroup`, `X11DRV_GetKeyboardGroup`), `init.c`
