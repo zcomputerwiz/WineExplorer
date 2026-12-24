@@ -12221,6 +12221,38 @@ without the host, as before.
   the focus or an active one. Without one it was a message for the thread itself, which not every message loop takes.
 - Test: `scripts/wexbuild-root/altgr-layout.sh`.
 
+## winex11.drv, win32u, user32: programs know which of several keyboard layouts is active (B345, BINT-92, Wine branch `claude/x11-active-layout`, 2026-12-24)
+
+As measured on Windows 11 with `scripts/keyboard-layout-probe.c`. With a single layout in the X server's keyboard map nothing changes: the
+same handle, list, messages and key table.
+
+- `dlls/winex11.drv/keyboard.c`: every group of the map has its table of virtual keys (`group_keyc2vkey`) and, if there are several layouts,
+  its HKL (`init_group_hkls`: 04070407, or 0xf000 with the layout id; a variant that Windows does not have, such as `de(nodeadkeys)`, stands for
+  the plain layout unless that is there too). A layout without Latin letters has virtual keys by place. `ToUnicodeEx`, `VkKeyScanEx` and
+  `MapVirtualKeyEx` answer for the layout they are given; for one the X server does not have they answer as before, for the active one, where
+  Windows gives nothing. A key goes up as the virtual key that went down.
+- `x11drv_update_keyboard_layout` gives the thread in front the layout that is active in the X server, when it changes (`XkbStateNotify`, group only)
+  and when the thread comes to the front (`event.c`). The thread is told in the event's handler, as with `FocusIn`; a posted message would not
+  reach a program that asks for keys only. `WM_INPUTLANGCHANGE` goes to the focus window, no `WM_INPUTLANGCHANGEREQUEST`, as on Windows; a new
+  map of the keyboard posts one only when there is a single layout, since a program that reads it late would undo the user's next change.
+- `X11DRV_ActivateKeyboardLayout`: a program in front changes the group of the X server (`XkbLockGroup`), so native programs have the layout too;
+  one behind changes its thread only. In front means here: in front among the windows of its desktop, and with the X focus. Another user's
+  program or one of session 0 can be the first without the second. A window that is being activated gets the X focus after its messages; its
+  layout is kept (`wanted_layout`) and set then.
+- `include/wine/gdi_driver.h`, `dlls/win32u/driver.c`: new driver function `pGetKeyboardLayout`, the active layout or 0 (version 111). It does not load
+  the driver: explorer asks before it has a desktop window, and loading the driver starts another explorer.
+- `dlls/win32u/input.c`: a thread starts with the active layout; `GetKeyboardLayout` of the thread in front gives it to others (indicators); layouts of the
+  driver's list may have another language than the user (and an IME on top of one, `LLLLe001`, which `xim.c` activates while composing); `HKL_NEXT` and
+  `HKL_PREV` go through that list.
+- `dlls/user32/input.c`, `LoadKeyboardLayoutW`: a layout that the session has is returned with its own handle; others as before.
+- Left out: `KLF_SETFORPROCESS` sets the thread's layout, the others of the process get it when they come to the front; `GetKeyboardLayout` for other
+  threads that are not in front; the layout for each window (Windows' setting). Wayland is not touched (BINT-91).
+- Cost: a change of the layout is one event per thread with a display, 0.2 ms for 50 of them; Shift causes none. The first key of another
+  keyboard is there after 5 ms with the shell and 30 programs open, and later ones after 2, as without the change (three rounds each).
+- Test: `scripts/wexbuild-root/x11-layout-change.sh`. By hand with an input method (ibus 1.5.32 with ibus-hangul over XIM, us,de, 64- and 32-bit): Alt+Shift while
+  composing gives the syllable and then the German layout; the next one is composed with e0010407; without the input method the German keys
+  and AltGr+Q are right, and so is the change back.
+
 ## winex11.drv, win32u: no earlier cursor position comes back (B322, BINT-62 (b), Wine branch `claude/x11-mouse-echo`, 2026-12-23)
 
 - `dlls/winex11.drv/mouse.c`, `X11DRV_EnterNotify`: in a virtual desktop an enter event is a mouse move only at the end of a grab

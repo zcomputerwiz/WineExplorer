@@ -457,6 +457,8 @@ if want bint; then
     x11case altgr altgr-layout.sh "PASS altgr-layout x11"
     # windows while a game has a display mode for itself (BINT-84)
     x11case tempmode temporary-mode.sh "PASS temporary-mode x11 2"
+    # two layouts and Alt+Shift: which keys, characters and messages programs get, and who may change the layout (B345)
+    x11case layout x11-layout-change.sh "PASS x11-layout-change"
     x11case smoothing x11-font-smoothing.sh "PASS x11 font smoothing"
     # the frames, borders and shadows of windows with the DWM settings on, for a 64-bit and a 32-bit program
     x11case frame x11-dwm-frame.sh "PASS x11 dwm-frame"
