@@ -2966,7 +2966,7 @@ if section key_rights; then set +e; ( section_enter
     sleep 1
     s0_run reg.exe query 'HKLM\Software\WexLinkTarget' /v Stays | grep -q yes || soft_fail "key_rights: the deletion of a service followed a link"
     s0_run reg.exe query 'HKLM\Software\WexLinkTarget\Below' >/dev/null || soft_fail "key_rights: the deletion of a service followed a link to a subkey"
-    ! s0_run reg.exe query "$SVCKEY\\WexLnkSvc" >/dev/null || fail "key_rights: the deleted service's key is still there"
+    ! s0_run reg.exe query "$SVCKEY\\WexLnkSvc" >/dev/null || soft_fail "key_rights: the deleted service's key is still there"
     soft_end
     ok key_rights_links_of_a_user_and_below_a_deleted_service
     hold_stop

@@ -114,6 +114,27 @@ experimental entry below names its feature.
   so the Windows side is the probe: its executables give the host's rows under Wine at both widths (README). Other
   protocol sequences are not measured, so the test checks ncalrpc only.
 
+## server, services: the registry's rights and the owners of objects as on Windows (BXSRV-41, BXSRV-42, Wine branch `claude/bxsrv-41`, 2026-12-24)
+
+* `server/registry.c` `rename_key` (`check_rename`, `check_rename_tree`): the parent must give KEY_CREATE_SUB_KEY, the key
+  and every key below it DELETE, KEY_QUERY_VALUE, KEY_ENUMERATE_SUB_KEYS and KEY_NOTIFY. While elevation is enforced.
+* `server/registry.c` `key_inherit_sd` (`key_set_creator_sd`): a key below a parent whose own DACL passes nothing on gets
+  its creator as owner and full access for the creator, Administrators and SYSTEM. It had no descriptor of its own.
+* `server/handle.c` `set_security_object`, `server/token.c` `sd_check_owner`: the caller's token must be able to give the
+  owner (its user, a group with SE_GROUP_OWNER, or SeRestorePrivilege enabled), else STATUS_INVALID_OWNER, also if that
+  is the owner already. For every kind of object, while elevation is enforced; creation had this check. The proxies of
+  session 0's objects refuse every descriptor as before, but a foreign owner now with this status.
+* `server/registry.c` `check_create_subkey`: a link needs KEY_CREATE_LINK on the parent, with KEY_CREATE_SUB_KEY.
+* `server/registry.c` `link_target_allowed`: a link in a user's hive leads into that user's hives only (`<SID>` and
+  `<SID>_Classes`); anything else gives STATUS_ACCESS_DENIED to everybody, elevated or not. Always: it says where a name
+  leads and is no access check. Links in the machine's keys may lead anywhere.
+* `programs/services/services.c` `delete_key_tree`: a service's key is deleted without following links in it.
+  `RegDeleteTreeW` follows them on Windows too and is unchanged.
+* Measured on Windows 11 without elevation, with `scripts/key-rights-probe.c`. Windows gives error 183 where a link lacks
+  KEY_CREATE_LINK, we give 5; the probe accepts any refusal.
+* Test: suite section `key_rights` (that probe as a standard user and as an administrator's limited program, 64 and 32
+  bit; elevated; a link in a user's hive followed by a program of session 0; a service deleted with a link in its key).
+
 ## server: an ACL's own size and its ACEs' sizes are checked (BXSRV-7, Wine branches `claude/acl-valid-standalone` 34b71e7a and `claude/b297-acl-size` 04f98858, 2026-12-16)
 
 * `server/token.c` `acl_is_valid`: an ACL whose own size is below its header or above the data sent is refused, its ACEs
