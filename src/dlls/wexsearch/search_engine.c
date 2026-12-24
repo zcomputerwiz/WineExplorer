@@ -31,13 +31,22 @@
 
 #define TEXT_CHUNK (1024 * 1024)
 
+/* Threads of searches, stopped ones included.  A stopped search whose thread hangs in a call to a share that does not
+ * answer keeps that thread until the call returns; it posts nothing more and frees itself then.  So that searches
+ * started again and again on a dead share do not pile up threads without end, search_start starts no more than
+ * MAX_THREADS: beyond that it fails (returns NULL, as when no thread can be made) until hung calls return. */
+#define MAX_THREADS 64
+static LONG thread_count;
+
 struct search_job
 {
     SEARCH_CRITERIA c;
     HWND notify;
     UINT id;
     volatile LONG stop;
-    HANDLE thread;
+    CRITICAL_SECTION cs;   /* held while posting and while stopping */
+    LONG refs;             /* the caller's and the thread's: the last to let go frees the job */
+    HMODULE module;        /* keeps the DLL loaded while the thread runs */
     LONG count;
     DWORD last_folder_tick;
     WCHAR windir[MAX_PATH];
@@ -156,6 +165,17 @@ static BOOL file_contains(struct search_job *job, const WCHAR *path)
 
 /* ---- the walk ---- */
 
+/* posts unless the search was stopped; search_stop takes the same lock, so nothing is posted after it returned */
+static BOOL post(struct search_job *job, UINT msg, LPARAM lparam)
+{
+    BOOL ok = FALSE;
+
+    EnterCriticalSection(&job->cs);
+    if (!job->stop) ok = PostMessageW(job->notify, msg, job->id, lparam);
+    LeaveCriticalSection(&job->cs);
+    return ok;
+}
+
 static void post_folder(struct search_job *job, const WCHAR *folder)
 {
     DWORD now = GetTickCount();
@@ -163,7 +183,7 @@ static void post_folder(struct search_job *job, const WCHAR *folder)
 
     if (now - job->last_folder_tick < 150) return;
     job->last_folder_tick = now;
-    if ((copy = _wcsdup(folder))) PostMessageW(job->notify, WM_SEARCH_FOLDER, job->id, (LPARAM)copy);
+    if ((copy = _wcsdup(folder)) && !post(job, WM_SEARCH_FOLDER, (LPARAM)copy)) free(copy);
 }
 
 static void found(struct search_job *job, const WCHAR *path, const WIN32_FIND_DATAW *fd)
@@ -175,8 +195,8 @@ static void found(struct search_job *job, const WCHAR *path, const WIN32_FIND_DA
     r->attributes = fd->dwFileAttributes;
     r->size = ((ULONGLONG)fd->nFileSizeHigh << 32) | fd->nFileSizeLow;
     r->modified = fd->ftLastWriteTime;
-    InterlockedIncrement(&job->count);
-    PostMessageW(job->notify, WM_SEARCH_RESULT, job->id, (LPARAM)r);
+    if (post(job, WM_SEARCH_RESULT, (LPARAM)r)) InterlockedIncrement(&job->count);
+    else free(r);
 }
 
 static BOOL skip_folder(struct search_job *job, const WCHAR *path, DWORD attributes)
@@ -215,13 +235,26 @@ static void walk(struct search_job *job, const WCHAR *folder, int depth)
     FindClose(find);
 }
 
+static void job_release(struct search_job *job)
+{
+    if (InterlockedDecrement(&job->refs)) return;
+    DeleteCriticalSection(&job->cs);
+    textmatch_destroy(job->tm);
+    free(job->read_buf);
+    free(job);
+}
+
 static DWORD WINAPI search_thread(void *arg)
 {
     struct search_job *job = arg;
+    HMODULE module = job->module;
     int i;
 
     for (i = 0; i < job->c.root_count && !job->stop; i++) walk(job, job->c.roots[i], 0);
-    PostMessageW(job->notify, WM_SEARCH_DONE, job->id, job->count);
+    post(job, WM_SEARCH_DONE, job->count);
+    job_release(job);
+    InterlockedDecrement(&thread_count);
+    FreeLibraryAndExitThread(module, 0);
     return 0;
 }
 
@@ -247,23 +280,38 @@ SEARCH_JOB *search_start(const SEARCH_CRITERIA *c, HWND notify, UINT id)
             return NULL;
         }
     }
-    if (!(job->thread = CreateThread(NULL, 0, search_thread, job, 0, NULL)))
+    InitializeCriticalSection(&job->cs);
+    job->refs = 2;
+    if (InterlockedIncrement(&thread_count) <= MAX_THREADS &&
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (const WCHAR *)search_thread, &job->module))
     {
-        textmatch_destroy(job->tm);
-        free(job->read_buf);
-        free(job);
-        return NULL;
+        HANDLE thread = CreateThread(NULL, 0, search_thread, job, 0, NULL);
+
+        if (thread)
+        {
+            CloseHandle(thread);
+            return job;
+        }
+        FreeLibrary(job->module);
     }
-    return job;
+    InterlockedDecrement(&thread_count);
+    DeleteCriticalSection(&job->cs);
+    textmatch_destroy(job->tm);
+    free(job->read_buf);
+    free(job);
+    return NULL;
 }
 
 void search_stop(SEARCH_JOB *job)
 {
+    MSG msg;
+
     if (!job) return;
-    InterlockedExchange(&job->stop, 1);
-    WaitForSingleObject(job->thread, INFINITE);
-    CloseHandle(job->thread);
-    textmatch_destroy(job->tm);
-    free(job->read_buf);
-    free(job);
+    EnterCriticalSection(&job->cs);
+    job->stop = 1;
+    LeaveCriticalSection(&job->cs);
+    /* what it posted before is still queued: take it out now, so that no payload is lost when the window goes */
+    while (PeekMessageW(&msg, job->notify, WM_SEARCH_RESULT, WM_SEARCH_DONE, PM_REMOVE | PM_QS_POSTMESSAGE))
+        if (msg.message != WM_SEARCH_DONE) free((void *)msg.lParam);
+    job_release(job);
 }
