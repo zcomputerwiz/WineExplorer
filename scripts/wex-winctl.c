@@ -20,6 +20,7 @@
  */
 
 /* wex-winctl monitors                 one line per monitor: left top right bottom (virtual-screen pixels)
+ * wex-winctl tray-rect                the taskbar: left top right bottom
  * wex-winctl TITLE state              window and client rectangles, and min/max/normal; exit 1 if there is none
  * wex-winctl TITLE max | restore      ShowWindow(SW_MAXIMIZE / SW_RESTORE)
  * wex-winctl TITLE full | unfull      full screen as games do it (caption and thick frame off, SetWindowPos to its whole monitor) and back
@@ -87,6 +88,13 @@ int wmain( int argc, WCHAR **argv )
     if (argc >= 2 && !wcscmp( argv[1], L"monitors" ))
     {
         EnumDisplayMonitors( NULL, NULL, monitor_proc, 0 );
+        return 0;
+    }
+    if (argc >= 2 && !wcscmp( argv[1], L"tray-rect" ))
+    {
+        /* 30 pixels high with a visual style that draws the taskbar, 28 without one */
+        if (!(hwnd = FindWindowW( L"Shell_TrayWnd", NULL )) || !GetWindowRect( hwnd, &win )) { printf( "none\n" ); return 1; }
+        printf( "%ld %ld %ld %ld\n", win.left, win.top, win.right, win.bottom );
         return 0;
     }
     if (argc >= 2 && !wcscmp( argv[1], L"tray" ))
