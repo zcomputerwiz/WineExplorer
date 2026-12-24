@@ -6,7 +6,7 @@
 # frame still takes the mouse for resizing. Headless wexcomp, explorer /shell with all DWM settings on; pictures with grim.
 # COMP and W: the compositor and the wow64 build under test. WLR_RENDERER: pixman (default) or gles2 with a SceneFX build
 # of wexcomp. PROBE_CC as in x11-dwm-frame.sh. OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or
-# FAIL. About four minutes.
+# FAIL. About six minutes.
 [ -n "$W" ] && [ -x "$COMP" ] || { echo "refusing to run: W and COMP name the builds under test"; exit 2; }
 OUT=${OUT:-/root/wldwmframe-out}
 export WINEPREFIX=${WINEPREFIX:-/root/wldwmframe-pfx}
@@ -16,7 +16,7 @@ TOOLS=${TOOLS:-$OUT/tools}
 . "$SELF_DIR/lib-lab-tools.sh"
 own_x11_dir "$@"
 PROBE_CC=${PROBE_CC:-x86_64-w64-mingw32-gcc}
-need_tools grim wlr-randr convert python3 "$PROBE_CC"
+need_tools gcc pkg-config grim wlr-randr convert python3 "$PROBE_CC"
 mkdir -p "$OUT"; rm -f "$OUT"/*.png "$OUT"/*.txt
 [ -n "$VP" ] || { build_wl wex-vpointer wlr-virtual-pointer-unstable-v1 vp.h; VP=$TOOLS/wex-vpointer; }
 "$PROBE_CC" -municode -Wl,--major-subsystem-version=6,--minor-subsystem-version=0 -o "$OUT/dwm-frame-probe.exe" \
@@ -35,7 +35,9 @@ cat >"$R/cfg/rc.xml" <<'END'
   <core><decoration>none</decoration></core>
 </labwc_config>
 END
-"$COMP" -C "$R/cfg" >"$OUT/comp.log" 2>&1 &
+gcc -shared -fPIC -o "$OUT/output-damage-log.so" "$SELF_DIR/../output-damage-log.c" $(pkg-config --cflags wlroots-0.18) -DWLR_USE_UNSTABLE -ldl &&
+    "$PROBE_CC" -municode -o "$OUT/small-damage-probe.exe" "$SELF_DIR/../small-damage-probe.c" -lgdi32 -luser32 || exit 2
+OUTPUT_DAMAGE_LOG=$OUT/damage.txt LD_PRELOAD=$OUT/output-damage-log.so "$COMP" -C "$R/cfg" >"$OUT/comp.log" 2>&1 &
 CPID=$!
 finish() { (cd "$W" && ./server/wineserver -k); kill $CPID 2>/dev/null; rm -rf "${WINEPREFIX:?}" "${R:?}"; }
 trap finish EXIT
@@ -93,21 +95,41 @@ print(max(max(abs(a - b) for a, b in zip(l, l[1:])) for l in (row, col)))
 PY
 )
 [ "${got:-99}" -le 4 ] && ok "no seams in the shadow (steps of at most $got)" || bad "a seam in the shadow (a step of $got)"
-# at 150 % (here with programs for 96 DPI) the frame ends between logical pixels: still sharp, and the border whole
-wlr-randr --output HEADLESS-1 --custom-mode 1920x1200 --scale 1.5 >/dev/null 2>&1; sleep 3
-two scaled dark
-python3 - "$OUT" <<'PY' || RC=1
+# a window that changes 10x10 pixels: no more than these are drawn again, and sent to a GPU
+small() { local from
+    (timeout 60 ./wine "$OUT/small-damage-probe.exe" 12 >"$OUT/small.txt" 2>/dev/null &)
+    till 60 'grep -q ready "$OUT/small.txt"' || { bad "at $1 %: no window that changes"; return; }
+    sleep 1; from=$(wc -l <"$OUT/damage.txt"); sleep 4
+    tail -n +$((from + 1)) "$OUT/damage.txt" | python3 -c '
+import sys, statistics
+seen = {}
+for line in sys.stdin: seen.setdefault(line.split()[1], []).append(int(line.split()[2]))
+frame = statistics.median(seen.get("frame", [0])); sent = statistics.median(seen.get("upload", []) + seen.get("texture", []) or [0])
+ok = 0 < frame <= 1000 and (sys.argv[2] == "pixman" or 0 < sent <= 1000)
+print("PASS" if ok else "FAIL", f"at {sys.argv[1]} %: a change of 10x10 pixels draws {frame:.0f} pixels again and sends {sent:.0f}"); sys.exit(not ok)
+' "$1" "$WLR_RENDERER" || RC=1
+    sleep 9; }
+small 100
+# at a scale that is no whole number (here with programs for 96 DPI) the frame ends between logical pixels: still sharp, and
+# the border whole. The modes are multiples of the scale: grim resizes the picture otherwise.
+for mode in "125 1600x1000" "150 1920x1200" "175 1680x1050"; do
+    set -- $mode; pc=$1
+    wlr-randr --output HEADLESS-1 --custom-mode $2 --scale ${pc:0:1}.${pc:1} >/dev/null 2>&1; sleep 3
+    two scaled$pc dark
+    [ $pc = 175 ] || small $pc
+    python3 - "$OUT/scaled$pc" $pc <<'PY' || RC=1
 import sys
 from PIL import Image
-o = sys.argv[1]; im = Image.open(o + "/scaled.png").convert("L"); px = im.getpixel
-l, t, r, b = [int(v) for line in open(o + "/scaled.txt") if line.startswith("bounds") for v in line.split()[1:]]
-# the window itself begins at a logical pixel: y 100 is 66.67, so 67, so 100.5, so 101
-top = [int(line.split()[2]) for line in open(o + "/scaled.txt") if line.startswith("window")][0]
-move = int(int(top / 1.5 + 0.5) * 1.5 + 0.5) - top; t += move; b += move
+o = sys.argv[1]; scale = int(sys.argv[2]) / 100; im = Image.open(o + ".png").convert("L"); px = im.getpixel
+said = {line.split()[0]: [int(v) for v in line.split()[1:5]] for line in open(o + ".txt") if line.startswith(("window", "bounds"))}
+l, t, r, b = said["bounds"]
+# the window itself begins at a logical pixel: at 150 % y 100 is 66.67, so 67, so 100.5, so 101
+move = [int(int(v / scale + 0.5) * scale + 0.5) - v for v in said["window"][:2]]
+l += move[0]; r += move[0]; t += move[1]; b += move[1]
 x, y = (l + r) // 2 + 100, (t + b) // 2; rc = 0
 def check(ok, text):
     global rc
-    print("PASS" if ok else "FAIL", "at 150 %:", text); rc |= not ok
+    print("PASS" if ok else "FAIL", f"at {sys.argv[2]} %:", text); rc |= not ok
 title = {px((i, j)) for i in range(l + 4, l + 60) for j in range(t + 4, t + 26)}
 check(title == {32, 255}, f"the title is not blurred (values {sorted(title)[:8]})")
 for name, at in (("left", lambda d: (l + d, y)), ("right", lambda d: (r - 1 - d, y)), ("bottom", lambda d: (x, b - 1 - d))):
@@ -117,5 +139,6 @@ v = [px((x, t + d)) for d in (0, 1, 2)]
 check(v[0] > 60 and v[1:] == [32, 32], f"top: one pixel of border, then the title {v}")
 sys.exit(rc)
 PY
+done
 [ $RC = 0 ] && echo "PASS wayland dwm-frame" || echo "FAIL wayland dwm-frame"
 exit $RC

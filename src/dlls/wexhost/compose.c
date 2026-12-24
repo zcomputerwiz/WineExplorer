@@ -1217,6 +1217,7 @@ enum shadow_kind
     SHADOW_KINDS
 };
 enum { LEFT, TOP, RIGHT, BOTTOM };
+/* The same numbers are in wexcomp's wex-shadow.c; scripts/wexbuild-root/dwm-frame-check.py checks both. */
 static const struct shadow_shape
 {
     int radius;            /* of the frame's corners; how far the corner pictures reach into the frame */
