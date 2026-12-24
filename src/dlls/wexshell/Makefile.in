@@ -28,6 +28,7 @@ SOURCES = \
 	notifyprops.c \
 	startprops.c \
 	systray.c \
+	toastqueue.c \
 	taskband.c \
 	taskband_preview.c \
 	toolbars.c \
