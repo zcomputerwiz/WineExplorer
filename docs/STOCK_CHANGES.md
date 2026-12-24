@@ -12485,3 +12485,14 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - `dlls/win32u/menu.c`, `dlls/uxtheme/window.c`: menus and window frames in high contrast, only with the flag on and without a visual style.
 - `dlls/win32u/defwnd.c`, `has_wide_captions()`: true in high contrast too, as with the modern frames.
 - Test: `user32` sysparams, `test_SPI_SETHIGHCONTRAST`; `scripts/wexbuild-root/x11-high-contrast.sh`.
+
+## winewayland: the visible frame of a window, for wexcomp (package C on Wayland) (2026-12-24)
+
+- `dlls/winewayland.drv/wayland_wex.c` (`update_frame()`), `wayland.c`, `waylanddrv.h`, `wex-window-v1.xml`: a window with a composed frame has an
+  invisible band for resizing around the frame that is seen. The driver sends its insets to the compositor (`wex_window_v1.set_frame`, version
+  22), with the kind of frame, dark mode, the border's colour and whether the window is maximized or full screen, as `winex11.drv` does with
+  `_WEX_DWM_MARGINS`. With an older compositor, or without `DwmFrameEffects`, nothing is sent and nothing changes.
+- `dlls/winewayland.drv/window.c` (`wayland_configure_window()`): the configure that ends a resize with the mouse has its last size, which is
+  taken as well. The compositor did not say that the user resizes a window, so Wine windows did not follow the mouse at all (wexcomp
+  `interactive.c`, `xdg.c`).
+- Test: `scripts/wexbuild-root/wayland-dwm-frame.sh`.

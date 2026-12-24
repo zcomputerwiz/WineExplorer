@@ -61,16 +61,16 @@ print("screen", w, h, "window pixel", im.getpixel((500, 360)))
 rc = 0
 bg = im.getpixel((x1 + 30, 360))
 def dark(p): return sum(bg) - sum(p)
-# XP's class shadow (the X11 compositor's six nested rectangles, 8 px right of and below the window, fading out):
-# below and right: darker at the edge than 6 px out, and gone by 12 px; above and left: none at all
+# the class shadow of Windows 10, as in the X11 session: 5 px right of and below the window, fading out:
+# black at 84 of 255 one pixel out and 14 three pixels out, and gone by 12 px; above and left: none at all
 for name, at in (("bottom", lambda d: (500, y1 + d)), ("right", lambda d: (x1 + d, 360))):
-    a, b, c = (im.getpixel(at(d)) for d in (1, 6, 12))
-    print(f"{name}: 1 px out {a} (darker by {dark(a)}), 6 px {b} (by {dark(b)}), 12 px {c} (by {dark(c)})")
-    if not (dark(a) >= 20 and dark(a) > dark(b) > 0 and dark(c) == 0):
-        rc = 1; print(f"  FAIL {name}: not a shadow that falls off over 8 px")
+    a, b, c = (im.getpixel(at(d)) for d in (1, 3, 12))
+    print(f"{name}: 1 px out {a} (darker by {dark(a)}), 3 px {b} (by {dark(b)}), 12 px {c} (by {dark(c)})")
+    if abs(dark(a) / sum(bg) - 84 / 255) > 0.015 or abs(dark(b) / sum(bg) - 14 / 255) > 0.015 or dark(c) != 0:
+        rc = 1; print(f"  FAIL {name}: not a shadow that falls off over 5 px")
 for name, p in (("top", (500, y0 - 2)), ("left", (x0 - 2, 360))):
     print(f"{name}: 2 px out {im.getpixel(p)} (darker by {dark(im.getpixel(p))})")
-    if dark(im.getpixel(p)) != 0: rc = 1; print(f"  FAIL {name}: a shadow where XP's has none")
-print("PASS XP's class shadow around a CS_DROPSHADOW window" if rc == 0 else "FAIL the class shadow is not XP's")
+    if dark(im.getpixel(p)) != 0: rc = 1; print(f"  FAIL {name}: a shadow where Windows has none")
+print("PASS the class shadow around a CS_DROPSHADOW window" if rc == 0 else "FAIL the class shadow is not that of Windows")
 raise SystemExit(rc)
 EOF
