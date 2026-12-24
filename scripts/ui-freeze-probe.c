@@ -137,6 +137,7 @@ int wmain(int argc, WCHAR **argv)
 {
     HANDLE thread;
     HWND tray;
+    BOOL close_test, visual;
     unsigned int i;
     const WCHAR *label;
 
@@ -154,6 +155,8 @@ int wmain(int argc, WCHAR **argv)
     }
     if (argc != 4) return 2;
     if (_setmode(_fileno(stdout), _O_BINARY) < 0) return 2;
+    close_test = !wcscmp(argv[1], L"close");
+    visual = !wcscmp(argv[1], L"visual");
     canary_ready = CreateEventW(NULL, TRUE, FALSE, NULL);
     thread = CreateThread(NULL, 0, run_canary, NULL, 0, NULL);
     if (!thread || WaitForSingleObject(canary_ready, 5000) || !canary) return 2;
@@ -169,7 +172,7 @@ int wmain(int argc, WCHAR **argv)
             desktop = NULL;
             EnumWindows(collect, 0);
             if (!desktop) EnumChildWindows(GetShellWindow(), find_desktop_view, 0);
-            if (desktop && folder && drives) break;
+            if (desktop && (close_test || visual || (folder && drives))) break;
         }
         Sleep(250);
     }
@@ -181,6 +184,18 @@ int wmain(int argc, WCHAR **argv)
     add(tray);
     add(desktop);
     add(canary);
+    if (visual)
+    {
+        ULONGLONG start;
+        puts("READY");
+        fflush(stdout);
+        if (!wait_file(argv[2])) return 2;
+        start = GetTickCount64();
+        if (!SendMessageTimeoutW(desktop, WM_KEYDOWN, VK_F5, 0, SMTO_BLOCK, 3000, NULL)) return 2;
+        printf("refresh: F5 returned in %llu ms\n", GetTickCount64() - start);
+        puts("DONE");
+        return 0;
+    }
     if (!wcscmp(argv[1], L"shortcut"))
     {
         for (label = L"FreezeShortcut"; *label; ++label)
@@ -190,12 +205,41 @@ int wmain(int argc, WCHAR **argv)
     puts("READY");
     fflush(stdout);
     if (!wait_file(argv[2])) return 2;
-    if (!wcscmp(argv[1], L"desktop")) PostMessageW(desktop, WM_KEYDOWN, VK_F5, 0);
+    if (!wcscmp(argv[1], L"desktop") || close_test) PostMessageW(desktop, WM_KEYDOWN, VK_F5, 0);
     else if (!wcscmp(argv[1], L"shortcut")) PostMessageW(desktop, WM_KEYDOWN, VK_RETURN, 0);
     else if (!wcscmp(argv[1], L"drive")) PostMessageW(drives, WM_COMMAND, BROWSER_DETAILS, 0);
     else if (!wcscmp(argv[1], L"folder")) PostMessageW(folder, WM_COMMAND, BROWSER_REFRESH, 0);
     else if (wcscmp(argv[1], L"server")) return 2;
     if (!wait_file(argv[3])) return 2;
+    if (close_test)
+    {
+        DWORD tid = GetWindowThreadProcessId(tray, NULL);
+        HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, shell_pid);
+        ULONGLONG start = GetTickCount64();
+        if (!process || !SendMessageTimeoutW(desktop, WM_CLOSE, 0, 0, SMTO_BLOCK, 1000, NULL) ||
+            IsWindow(desktop))
+        {
+            puts("FAIL desktop view did not close while gate held");
+            return 2;
+        }
+        printf("view closed in %llu ms\n", GetTickCount64() - start);
+        fflush(stdout);
+        if (!SendMessageTimeoutW(tray, WM_NULL, 0, 0, SMTO_BLOCK, 500, NULL))
+        {
+            puts("FAIL tray stopped answering when the view closed");
+            return 2;
+        }
+        start = GetTickCount64();
+        if (!PostThreadMessageW(tid, WM_QUIT, 0, 0) || WaitForSingleObject(process, 5000) != WAIT_OBJECT_0)
+        {
+            puts("FAIL shell did not exit while gate held");
+            return 2;
+        }
+        CloseHandle(process);
+        printf("shell exited in %llu ms\n", GetTickCount64() - start);
+        puts("DONE");
+        return 0;
+    }
     sample("armed");
     puts("DONE");
     return 0;

@@ -589,7 +589,7 @@ static void clear_desktop_folder(struct desktop_folder *folder)
     memset(folder, 0, sizeof(*folder));
 }
 
-void desktop_view_refresh(void)
+static void refresh_desktop(DWORD listing_budget)
 {
     static const int csidls[] = {CSIDL_DESKTOPDIRECTORY, CSIDL_COMMON_DESKTOPDIRECTORY};
     THEME_CONFIG config;
@@ -616,10 +616,15 @@ void desktop_view_refresh(void)
      * on the UI thread while a desktop listing might hold that lock. */
     recycle_reload = TRUE;
     start_recycle_query();
-    check_desktop_listings(50, TRUE);
+    check_desktop_listings(listing_budget, TRUE);
     theme_refresh_wallpaper();
     theme_get_current(&config);
     desktop_view_load_wallpaper(config.wallpaper_path);
+}
+
+void desktop_view_refresh(void)
+{
+    refresh_desktop(50);
 }
 
 void desktop_view_auto_arrange(void)
@@ -1990,7 +1995,9 @@ HWND desktop_view_create(HWND parent_desktop, int width, int height)
         }
     }
 
-    desktop_view_refresh();
+    /* A cold icon cache may take longer than a refresh. Give the first
+     * paint a longer but bounded chance to contain all the local icons. */
+    refresh_desktop(1000);
     return g_desktop_view.hwnd;
 }
 

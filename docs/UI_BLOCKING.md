@@ -56,6 +56,10 @@ Each invocation creates a new prefix and home, and preserves its logs.
 Cases are `desktop` (F5), `shortcut` (open a selected Desktop link),
 `drive` (My Computer, switch to Details), `folder` (folder refresh), and
 `server` (open a test file on `T:` and inject delays only in wineserver).
+`close` verifies view destruction and shell exit while the Desktop
+listing gate is held. `visual` needs Python 3 and Pillow with XCB
+support; it measures the first X11 frame with all 60 numbered files
+and checks icon and label pixels through F5.
 The desktop case stalls a real test subdirectory of Desktop, separate
 from `T:`; the other cases use aliases of the same stalled directory.
 The test arms the gate only after collecting the window handles
@@ -129,8 +133,48 @@ results and releases its job references without joining on destruction.
 There is a global cap of eight jobs and one active job per key. A blocked
 directory enumeration can still delay that directory's entire snapshot,
 including healthy siblings not yet returned by Wine, and the trash
-content can wait behind Wine's directory lock. A close-while-blocked
-lifetime test and direct visual latency measurements were not run.
+content can wait behind Wine's directory lock.
+
+#### Follow-up: shutdown and healthy Desktop presentation
+
+The close test sends `WM_CLOSE` to the actual desktop *view*, checks
+that it no longer exists, pings the remaining tray, posts `WM_QUIT`
+to the shell UI thread, and waits on the shell process handle. The
+Linux gate stays held throughout. The unchanged shell fails at the
+1-second close deadline; its blocked `lstat` is on the main TID.
+
+| Probe | Unchanged: close / exit | Listing repair, 50 ms initial wait | Listing repair, up to 1 s initial wait |
+|---|---|---|---|
+| x86_64 | Close timed out; exit not attempted | 7 / 19 ms | 6 / 19 ms |
+| i386 | Close timed out; exit not attempted | 5 / 17 ms | 6 / 17 ms |
+
+| Probe | Unchanged: launch to all icons / F5 handler | 50 ms initial wait | Up to 1 s initial wait |
+|---|---|---|---|
+| x86_64 | 1859.9 / 545 ms | 1653.8 / 109 ms | 3103.0 / 235 ms |
+| i386 | 1841.7 / 537 ms | 2152.9 / 137 ms | 1970.5 / 110 ms |
+
+These are samples from fresh Xvfb prefixes on the same WoW64 build.
+The probe width does not change the shell's architecture. Launch time
+includes loader, service and shell startup, and varies substantially.
+Fixture file pages were discarded with `POSIX_FADV_DONTNEED`; shared
+filesystem metadata and system DLL caches were not flushed. The 50 ms
+startup policy showed a namespace-only frame before the physical icons
+in both successful runs. With a one-second budget **only at view
+creation**, both runs showed the complete icon set in the first
+nonempty sampled frame. That does not establish logon-time parity:
+the observed full-desktop times were still later than the unchanged
+runs. F5 kept the 50 ms listing budget. Every successful visual run
+showed zero dropped or changed icon cells through F5 and for a second
+afterward (roughly 21–29 ms between the frames bracketing completion).
+F5 handler round-trip is not a paint timestamp; the icons remained
+visible throughout sampling. Shorter transients may escape sampling.
+
+Earlier fixture attempts that missed the shell view or tried to track
+custom shortcut icon colors did not produce visual measurements.
+A failed PID-matching close attempt logged the real Explorer's worker
+PID/TID; the foreground Wine loader PID was not the final Explorer PID
+under WoW64. The final gate check uses the test prefix's unique Desktop
+path and `explorer.exe` in the interposer log.
 
 ### Design decision for the remaining rows
 

@@ -4,13 +4,13 @@
 set -euo pipefail
 
 source_dir=$(cd -- "$(dirname -- "$0")" && pwd)
-usage() { echo "Usage: $0 WOW64_BUILD OWNED_OUTPUT_PARENT desktop|shortcut|drive|folder|server [32|64]" >&2; exit 2; }
+usage() { echo "Usage: $0 WOW64_BUILD OWNED_OUTPUT_PARENT desktop|shortcut|drive|folder|server|close|visual [32|64]" >&2; exit 2; }
 
 if [[ ${1:-} != --inside ]]; then
     [[ $# -ge 3 && $# -le 4 ]] || usage
     build=$(realpath -- "$1")
     output=$(realpath -- "$2")
-    case $3 in desktop|shortcut|drive|folder|server) ;; *) usage ;; esac
+    case $3 in desktop|shortcut|drive|folder|server|close|visual) ;; *) usage ;; esac
     case ${4:-64} in 32|64) ;; *) usage ;; esac
     test -x "$build/wine" && test -x "$build/server/wineserver"
     run=$(mktemp -d -- "$output/freeze-$3.XXXXXX")
@@ -71,16 +71,20 @@ else
 fi
 touch "$folder/sample.txt"
 touch "$WEX_FREEZE_PATH/server-open.txt"
-if [[ $scenario == desktop ]]; then
+if [[ $scenario == desktop || $scenario == close ]]; then
     # Isolate enumeration from unrelated queries of T: during desktop refresh.
     mkdir -- "$linkdir/FreezeMount"
     export WEX_FREEZE_PATH
     WEX_FREEZE_PATH=$(realpath -- "$linkdir/FreezeMount")
-else
+elif [[ $scenario != visual ]]; then
     ln -s -- "$WEX_FREEZE_PATH" "$linkdir/FreezeMount"
 fi
-ln -s -- "$HOME/stalled" "$WINEPREFIX/dosdevices/t:"
-timeout 30 "$WINELOADER" "$run/probe.exe" link "$(winpath "$linkdir/FreezeShortcut.lnk")" 'T:\' >"$run/link.log" 2>&1
+if [[ $scenario == visual ]]; then
+    python3 "$source_dir/ui-freeze-visual.py" fixture "$linkdir"
+else
+    ln -s -- "$HOME/stalled" "$WINEPREFIX/dosdevices/t:"
+    timeout 30 "$WINELOADER" "$run/probe.exe" link "$(winpath "$linkdir/FreezeShortcut.lnk")" 'T:\' >"$run/link.log" 2>&1
+fi
 
 # Boot and the shortcut helper can start an implicit desktop. Start the
 # measured shell in a fresh server session on the same disposable prefix.
@@ -88,27 +92,57 @@ kill "$server"
 wait "$server" || true
 pids=()
 "$WINESERVER" -f -p >"$run/server.log" 2>&1 & server=$!; pids+=("$server")
+if [[ $scenario == visual ]]; then
+    python3 "$source_dir/ui-freeze-visual.py" watch "$run" >"$run/visual.log" 2>&1 & observer=$!; pids+=("$observer")
+    pause_until 30 test -f "$run/observer-ready" || { cat "$run/visual.log"; exit 1; }
+    python3 "$source_dir/ui-freeze-visual.py" stamp "$run/launch-ns"
+fi
 WINEDEBUG=${WEX_FREEZE_SHELL_DEBUG:-err+all,warn+explorer} \
-    "$WINELOADER" explorer.exe /desktop=Default,1280x800 /shell >"$run/shell.log" 2>&1 & pids+=("$!")
+    "$WINELOADER" explorer.exe /desktop=Default,1280x800 /shell >"$run/shell.log" 2>&1 & shell=$!; pids+=("$shell")
 sleep 3
-"$WINELOADER" explorer.exe "$(winpath "$folder")" >"$run/folder.log" 2>&1 & pids+=("$!")
-"$WINELOADER" explorer.exe '::{20D04FE0-3AEA-1069-A2D8-08002B30309D}' >"$run/drives.log" 2>&1 & pids+=("$!")
+if [[ $scenario != close && $scenario != visual ]]; then
+    "$WINELOADER" explorer.exe "$(winpath "$folder")" >"$run/folder.log" 2>&1 & pids+=("$!")
+    "$WINELOADER" explorer.exe '::{20D04FE0-3AEA-1069-A2D8-08002B30309D}' >"$run/drives.log" 2>&1 & pids+=("$!")
+fi
 # The sampler is a separate process, not subject to the file interposer.
 env -u LD_PRELOAD "$WINELOADER" "$run/probe.exe" "$scenario" "$(winpath "$run/trigger")" \
-    "$(winpath "$run/sample")" >"$run/probe.log" 2>&1 & pids+=("$!")
-if ! pause_until 380 grep -qs '^READY$' "$run/probe.log"; then
+    "$(winpath "$run/sample")" >"$run/probe.log" 2>&1 & probe=$!; pids+=("$probe")
+probe_says() { grep -qs "^$1$" "$run/probe.log" || ! kill -0 "$probe" 2>/dev/null; }
+pause_until 380 probe_says READY || :
+if ! grep -qs '^READY$' "$run/probe.log"; then
     cat "$run/probe.log"; echo "FAIL fixture never ready"; exit 1
+fi
+if [[ $scenario == visual ]]; then
+    icons_ready() { test -f "$run/icons-ready" || ! kill -0 "$observer" 2>/dev/null; }
+    pause_until 440 icons_ready || :
+    test -f "$run/icons-ready" || { cat "$run/visual.log"; echo "FAIL icons never ready"; exit 1; }
+    python3 "$source_dir/ui-freeze-visual.py" cool "$linkdir"
+    touch "$run/trigger"
+    pause_until 50 probe_says DONE || :
+    grep -qs '^DONE$' "$run/probe.log" || { cat "$run/probe.log"; exit 1; }
+    sleep 1
+    touch "$run/visual-done"
+    rc=0
+    wait "$observer" || rc=$?
+    cat "$run/visual.log" "$run/probe.log"
+    exit "$rc"
 fi
 touch "$WEX_FREEZE_GATE" "$run/trigger"
 if [[ $scenario == server ]]; then
     "$WINELOADER" "$run/probe.exe" open 'T:\server-open.txt' >"$run/open.log" 2>&1 & pids+=("$!")
 fi
-if ! pause_until 60 test -s "$WEX_FREEZE_LOG"; then
+if [[ $scenario == close ]]; then
+    if ! pause_until 60 grep -qs '^[0-9][0-9]*/[0-9][0-9]* explorer.exe .* /.*Desktop/FreezeMount$' "$WEX_FREEZE_LOG"; then
+        echo "FAIL no blocked Desktop listing in the measured prefix"
+        exit 2
+    fi
+elif ! pause_until 60 test -s "$WEX_FREEZE_LOG"; then
     echo "NOTE no intercepted call for $scenario; sampling anyway"
 fi
 touch "$run/sample"
-if ! pause_until 200 grep -qs '^DONE$' "$run/probe.log"; then
-    echo "FAIL sampler did not finish within 20 s while gate held (server pid $server)"
+pause_until 200 probe_says DONE || :
+if ! grep -qs '^DONE$' "$run/probe.log"; then
+    echo "FAIL sampler did not finish successfully while gate held (server pid $server)"
     cat "$run/probe.log"
     if [[ -s $WEX_FREEZE_LOG ]]; then cat "$WEX_FREEZE_LOG"; fi
     if [[ $scenario == server ]] && grep -q "^$server/" "$WEX_FREEZE_LOG"; then
