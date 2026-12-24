@@ -241,13 +241,15 @@ static HWND find_shell_popup(void)
 
 static int make_art_programs(void)
 {
-    WCHAR dir[MAX_PATH], path[MAX_PATH];
+    WCHAR dir[MAX_PATH], path[MAX_PATH], target[MAX_PATH];
     unsigned int i;
 
+    /* FREEZE_ART_TARGET: another program, for example one that is not there */
+    if (!GetEnvironmentVariableW(L"FREEZE_ART_TARGET", target, ARRAYSIZE(target))) lstrcpyW(target, L"C:\\windows\\notepad.exe");
     if (FAILED(SHGetFolderPathW(NULL, CSIDL_PROGRAMS | CSIDL_FLAG_CREATE, NULL, 0, dir))) return 2;
     for (i = 0; i < 150; i++)
         if (swprintf(path, ARRAYSIZE(path), L"%ls\\ReviewArt%03u.lnk", dir, i) < 0 ||
-            make_link(path, L"C:\\windows\\notepad.exe")) return 2;
+            make_link(path, target)) return 2;
     return 0;
 }
 

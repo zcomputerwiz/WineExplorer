@@ -260,7 +260,7 @@ if [[ $scenario == recent-quota ]]; then
         cat "$run/probe.log"
         exit 1
     fi
-    test "$recent_jobs" = 4
+    (( recent_jobs == 3 )) || { echo "FAIL $recent_jobs blocked workers, MAX_RECENT_ICON_JOBS is 3"; exit 1; }
     grep -qs '^armed Start popup visible$' "$run/probe.log"
 fi
 rm -f -- "$WEX_FREEZE_GATE"

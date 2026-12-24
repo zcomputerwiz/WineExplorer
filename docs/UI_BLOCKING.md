@@ -500,14 +500,20 @@ not pixels or popup opening latency.
 
 ### Review follow-up: the icon queue (C2, C3), and asking less often
 
-- Icons take at most four of the eight job slots (`path_job_start_icon`), so listings, wallpaper and the checks before an action
-  always find one. `recent-quota`: with eight dead links in My Recent Documents four workers hang and a new file is on the desktop
-  after 111 to 346 ms.
+- Each kind of icon has a limit of its own (`path_job_start_icon`: Programs four, My Recent Documents three, task buttons two) and
+  four of the 13 job slots stay for listings, wallpaper and the checks before an action, which always find one. `recent-quota`: with
+  eight dead links in My Recent Documents three workers hang and a new file is on the desktop after 117 to 215 ms.
 - The icons of Programs are read by up to four workers from one queue. A thread for each icon was slow on a busy machine: with four
   busy loops on the two processors of the test, 8 to 22 of 150 icons came while the menu was open, now 79 to 98. On a machine with
   a load of about 9 the first opening after the start shows no generic icon, at 18 between 0 and 102 of 150, and each of them came
   while the menu was open. A generic icon is asked for again at the next opening.
 - A timer that waits for something asks every 50 ms for the first second and once a second after that (`path_job_poll_delay`).
 - A wallpaper that is asked for again while it is being read is read once more, so a rewritten file shows its new picture.
-- Not done: several items deleted at once on a dead share still wait 250 ms each; names with `*` or `?` are still patterns for
-  `SHFileOperationW`.
+- A shortcut whose program is not there gives a general picture. It counts as such and is asked for again at the next opening, so a
+  program on a drive that comes later gets its own (`programs-art` with `FREEZE_ART_TARGET`).
+- The icon workers read the theme's icon pack while the shell may drop it (`shellres_reset` after a theme change): one lock in
+  `src/dlls/wexres/shellres.c`, held until the picture has been taken out. Test: `scripts/shellres-threads-test.c`.
+- Known limits: the icons of Programs are kept by the shortcut's path and time, so a program that is updated in place keeps its old
+  icon until the shell or the theme starts anew. Four shortcuts in Programs that point to a dead share hold all four workers, and
+  icons that are not kept yet stay general until the share answers; the menu itself opens and works.
+- Not done: several items deleted at once on a dead share still wait 250 ms each.

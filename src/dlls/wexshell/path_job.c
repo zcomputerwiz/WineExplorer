@@ -6,7 +6,7 @@
 #include "path_job.h"
 #include <objbase.h>
 
-#define MAX_PATH_JOBS 8
+#define MAX_PATH_JOBS (MAX_PROGRAM_ICON_JOBS + MAX_RECENT_ICON_JOBS + MAX_TASK_ICON_JOBS + 4)
 
 struct path_job
 {
@@ -14,7 +14,7 @@ struct path_job
     HANDLE done;
     HMODULE module;
     unsigned int slot;
-    BOOL icon;
+    enum path_job_kind kind;
     WCHAR *key;
     void *context;
     void (*run)(void *);
@@ -58,11 +58,13 @@ static DWORD WINAPI run_job(void *arg)
 }
 
 static struct path_job *start_job(const WCHAR *key, void *context, void (*run)(void *),
-                                  void (*destroy)(void *), BOOL icon)
+                                  void (*destroy)(void *), enum path_job_kind kind)
 {
+    static const unsigned int limits[PATH_JOB_KINDS] =
+        { MAX_PATH_JOBS, MAX_PROGRAM_ICON_JOBS, MAX_RECENT_ICON_JOBS, MAX_TASK_ICON_JOBS };
     struct path_job *job;
     HANDLE thread;
-    unsigned int i, icons = 0, slot = MAX_PATH_JOBS;
+    unsigned int i, same = 0, slot = MAX_PATH_JOBS;
 
     if (!(job = calloc(1, sizeof(*job)))) return NULL;
     if (!(job->key = wcsdup(key)) || !(job->done = CreateEventW(NULL, TRUE, FALSE, NULL))) goto failed;
@@ -72,18 +74,18 @@ static struct path_job *start_job(const WCHAR *key, void *context, void (*run)(v
     job->context = context;
     job->run = run;
     job->destroy = destroy;
-    job->icon = icon;
+    job->kind = kind;
     AcquireSRWLockExclusive(&slots_lock);
     for (i = 0; i < MAX_PATH_JOBS; ++i)
     {
         if (slots[i])
         {
             if (CompareStringOrdinal(slots[i]->key, -1, key, -1, TRUE) == CSTR_EQUAL) break;
-            if (slots[i]->icon) ++icons;
+            if (slots[i]->kind == kind) ++same;
         }
         else if (slot == MAX_PATH_JOBS) slot = i;
     }
-    if (icon && icons >= MAX_PATH_ICON_JOBS) slot = MAX_PATH_JOBS;
+    if (same >= limits[kind]) slot = MAX_PATH_JOBS;
     if (i == MAX_PATH_JOBS && slot < MAX_PATH_JOBS) slots[job->slot = slot] = job;
     ReleaseSRWLockExclusive(&slots_lock);
     if (i != MAX_PATH_JOBS || slot == MAX_PATH_JOBS) goto failed;
@@ -105,12 +107,12 @@ failed:
 
 struct path_job *path_job_start(const WCHAR *key, void *context, void (*run)(void *), void (*destroy)(void *))
 {
-    return start_job(key, context, run, destroy, FALSE);
+    return start_job(key, context, run, destroy, PATH_JOB_OTHER);
 }
 
-struct path_job *path_job_start_icon(const WCHAR *key, void *context, void (*run)(void *), void (*destroy)(void *))
+struct path_job *path_job_start_icon(enum path_job_kind kind, const WCHAR *key, void *context, void (*run)(void *), void (*destroy)(void *))
 {
-    return start_job(key, context, run, destroy, TRUE);
+    return start_job(key, context, run, destroy, kind);
 }
 
 BOOL path_job_wait(struct path_job *job, DWORD timeout)

@@ -371,7 +371,11 @@ static HICON get_file_icon(const WCHAR *file_path, int size, BOOL *generic)
     {
         memset(&sfi, 0, sizeof(sfi));
         if (SHGetFileInfoW(file_path, 0, &sfi, sizeof(sfi), SHGFI_ICON | SHGFI_SMALLICON) && sfi.hIcon)
+        {
+            /* shell32 has a picture for a missing target too */
+            if (target[0] && GetFileAttributesW(target) == INVALID_FILE_ATTRIBUTES) *generic = TRUE;
             hIcon = sfi.hIcon;
+        }
         else
         {
             if (target[0]) ExtractIconExW(target, 0, NULL, &hIcon, 1);
@@ -470,7 +474,7 @@ static void fill_file_menu_icons(HMENU top, HMENU const *menus, UINT first, cons
                 if (!(result = calloc(1, sizeof(*result)))) break;
                 lstrcpyW(result->path, paths[i]);
                 result->size = 16;
-                icons[i].job = path_job_start_icon(result->path, result, read_file_menu_icon, free_file_menu_icon);
+                icons[i].job = path_job_start_icon(PATH_JOB_RECENT_ICON, result->path, result, read_file_menu_icon, free_file_menu_icon);
                 if (icons[i].job) icons[i].result = result;
                 else free(result);
             }
@@ -504,7 +508,7 @@ static void fill_file_menu_icons(HMENU top, HMENU const *menus, UINT first, cons
 #define IDT_PROGRAM_ICONS 1
 #define MAX_PROGRAM_ICONS (2 * MAX_PROGRAM_ENTRIES)
 
-/* The icons to be read are in a queue, and up to MAX_PATH_ICON_JOBS workers take them one by one: a thread for each icon was several
+/* The icons to be read are in a queue, and up to MAX_PROGRAM_ICON_JOBS workers take them one by one: a thread for each icon was several
  * times slower. A link whose target does not answer holds its worker only. An item belongs to its entry and to the queue or worker. */
 struct icon_item
 {
@@ -515,7 +519,7 @@ struct icon_item
 
 static SRWLOCK icon_queue_lock = SRWLOCK_INIT;
 static struct icon_item *icon_queue, **icon_queue_tail = &icon_queue;
-static struct path_job *icon_workers[MAX_PATH_ICON_JOBS];
+static struct path_job *icon_workers[MAX_PROGRAM_ICON_JOBS];
 
 static void release_icon_item(struct icon_item *item)
 {
@@ -578,7 +582,7 @@ static void start_icon_workers(void)
         }
         if (icon_workers[i] || !icon_queue || !(context = malloc(1))) continue;
         swprintf(name, ARRAY_SIZE(name), L"<program icons %u>", i);
-        if (!(icon_workers[i] = path_job_start_icon(name, context, read_icon_queue, free))) free(context);
+        if (!(icon_workers[i] = path_job_start_icon(PATH_JOB_PROGRAM_ICON, name, context, read_icon_queue, free))) free(context);
     }
 }
 
@@ -696,7 +700,7 @@ static void publish_program_icons(BOOL reset)
         HICON icon;
         if (!g_program_bitmaps[i] || g_program_icon_shown[i] == !reset) continue;
         entry = reset ? NULL : find_program_icon(g_program_paths[i], g_program_times[i], g_program_icon_size, FALSE);
-        icon = reset ? load_shell_icon(0, g_program_icon_size) : entry && entry->icon ? CopyIcon(entry->icon) : NULL;
+        icon = reset ? load_shell_icon(0, g_program_icon_size) : entry && entry->ready && entry->icon ? CopyIcon(entry->icon) : NULL;
         if (!icon) continue;
         for (j = 0; j < g_menu_bitmap_count; ++j)
         {
@@ -1171,7 +1175,7 @@ static void set_program_menu_icons(ULONGLONG until)
         struct program_icon *entry = find_program_icon(g_program_paths[i], g_program_times[i], g_program_icon_size, FALSE);
         HICON icon = entry && entry->icon ? CopyIcon(entry->icon) : NULL;
 
-        g_program_icon_shown[i] = !!icon;
+        g_program_icon_shown[i] = icon && entry->ready;   /* a stand-in is replaced when the program's own comes */
         g_program_bitmaps[i] = icon ? icon_to_menu_bitmap(icon, g_program_icon_size)
                                     : get_shell32_icon_bitmap(0, g_program_icon_size);
         if (!g_program_bitmaps[i]) continue;
@@ -1196,7 +1200,7 @@ static void append_programs(HMENU menu, const struct file_menu_entry *entries, s
             if (!sub)
             {
                 if (!(sub = create_picture_menu())) continue;
-                append_menu_item_icon(menu, MF_POPUP, (UINT_PTR)sub, filename, get_shell32_icon_bitmap(20, 16));
+                append_menu_item_icon(menu, MF_POPUP, (UINT_PTR)sub, filename, get_shell32_icon_bitmap(20, g_program_icon_size));
             }
             append_programs(sub, entries, i + 1, entries[i].next);
         }

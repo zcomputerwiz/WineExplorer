@@ -34,6 +34,17 @@ extern HINSTANCE resources_instance;
 
 static struct { WCHAR name[24]; WCHAR path[MAX_PATH]; HMODULE module; BOOL tried; } packs[MAX_PACKS];
 
+/* The shell's workers read icons while its own thread can change the theme: whoever uses packs[] or a module out of it holds this
+ * until done with the module, which shellres_reset() frees. (The callers of WexResIconModule are on the thread that resets.) */
+static CRITICAL_SECTION packs_cs;
+static CRITICAL_SECTION_DEBUG packs_cs_debug =
+{
+    0, 0, &packs_cs,
+    { &packs_cs_debug.ProcessLocksList, &packs_cs_debug.ProcessLocksList },
+    0, 0, { (DWORD_PTR)(__FILE__ ": packs_cs") }
+};
+static CRITICAL_SECTION packs_cs = { &packs_cs_debug, -1, 0, 0, 0, 0 };
+
 /* Folder of the active theme's icon packs: "IconPack=" in the [WineExplorer] section of the .theme file that
  * is current (HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\CurrentTheme). */
 static BOOL theme_pack_dir(WCHAR *dir)
@@ -71,7 +82,7 @@ static BOOL theme_pack_dir(WCHAR *dir)
     return TRUE;
 }
 
-/* The pack DLL of a module, loaded as data, or NULL */
+/* The pack DLL of a module, loaded as data, or NULL; with packs_cs */
 static HMODULE pack_module(const WCHAR *name)
 {
     int i;
@@ -108,16 +119,24 @@ static HMODULE pack_module(const WCHAR *name)
 void shellres_reset(void)
 {
     int i;
+
+    EnterCriticalSection(&packs_cs);
     for (i = 0; i < MAX_PACKS; i++)
     {
         if (packs[i].module) FreeLibrary(packs[i].module);
         memset(&packs[i], 0, sizeof(packs[i]));
     }
+    LeaveCriticalSection(&packs_cs);
 }
 
 BOOL shellres_has_pack(const WCHAR *module)
 {
-    return pack_module(module) != NULL;
+    BOOL ret;
+
+    EnterCriticalSection(&packs_cs);
+    ret = pack_module(module) != NULL;
+    LeaveCriticalSection(&packs_cs);
+    return ret;
 }
 
 /* ---- shell32's own icons ---- */
@@ -228,7 +247,7 @@ static BOOL sync_module_icons(void)
  * TRUE if anything changed (then shellres_reload_shell_icons() shows it in this process). */
 BOOL shellres_sync_shell_icons(void)
 {
-    HMODULE pack = pack_module(L"shell32");
+    HMODULE pack;
     const WCHAR *path = NULL;
     WCHAR name[16], data[MAX_PATH + 16];
     DWORD i, name_len, data_len, type;
@@ -236,8 +255,10 @@ BOOL shellres_sync_shell_icons(void)
     HKEY key;
     int n;
 
-    for (n = 0; pack && n < MAX_PACKS; n++) if (packs[n].module == pack) path = packs[n].path;
     if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, shell_icons_key, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &key, NULL)) return FALSE;
+    EnterCriticalSection(&packs_cs);
+    pack = pack_module(L"shell32");
+    for (n = 0; pack && n < MAX_PACKS; n++) if (packs[n].module == pack) path = packs[n].path;
 
     for (i = 0;;)
     {
@@ -260,6 +281,7 @@ BOOL shellres_sync_shell_icons(void)
         EnumResourceNamesW(pack, (LPCWSTR)RT_GROUP_ICON, add_shell_icon, (LONG_PTR)&ctx);
         changed |= ctx.changed;
     }
+    LeaveCriticalSection(&packs_cs);
     RegCloseKey(key);
     changed |= sync_module_icons();
     return changed;
@@ -288,16 +310,20 @@ HICON shellres_app_icon(const WCHAR *exe, int size)
 /* an icon of any module of the genuine pack (explorer, browseui ...) by resource id */
 HICON shellres_module_icon(const WCHAR *module, int id, int size)
 {
-    HMODULE pack = pack_module(module);
-    return pack ? LoadImageW(pack, MAKEINTRESOURCEW(id), IMAGE_ICON, size, size, LR_DEFAULTCOLOR) : NULL;
+    HMODULE pack;
+    HICON icon = NULL;
+
+    EnterCriticalSection(&packs_cs);
+    if ((pack = pack_module(module))) icon = LoadImageW(pack, MAKEINTRESOURCEW(id), IMAGE_ICON, size, size, LR_DEFAULTCOLOR);
+    LeaveCriticalSection(&packs_cs);
+    return icon;
 }
 
 HICON shellres_icon(int id, int size)
 {
-    HMODULE pack = pack_module(L"shell32"), shell32;
-    HICON icon = NULL;
+    HICON icon = shellres_module_icon(L"shell32", id, size);
+    HMODULE shell32;
 
-    if (pack) icon = LoadImageW(pack, MAKEINTRESOURCEW(id), IMAGE_ICON, size, size, LR_DEFAULTCOLOR);
     if (icon) return icon;
 
     shell32 = LoadLibraryExW(L"shell32.dll", NULL, LOAD_LIBRARY_AS_DATAFILE);
@@ -309,10 +335,12 @@ HICON shellres_icon(int id, int size)
 
 HBITMAP shellres_bitmap(const WCHAR *module, int id, int fallback_id)
 {
-    HMODULE pack = pack_module(module);
+    HMODULE pack;
     HBITMAP bmp = NULL;
 
-    if (pack) bmp = LoadImageW(pack, MAKEINTRESOURCEW(id), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
+    EnterCriticalSection(&packs_cs);
+    if ((pack = pack_module(module))) bmp = LoadImageW(pack, MAKEINTRESOURCEW(id), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
+    LeaveCriticalSection(&packs_cs);
     if (!bmp && fallback_id) bmp = LoadImageW(resources_instance, MAKEINTRESOURCEW(fallback_id), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
     return bmp;
 }
@@ -415,6 +443,10 @@ void shellres_premultiply(HBITMAP bitmap)
 
 HMODULE WINAPI WexResIconModule(void)
 {
-    HMODULE pack = pack_module(L"wexres");
+    HMODULE pack;
+
+    EnterCriticalSection(&packs_cs);
+    pack = pack_module(L"wexres");
+    LeaveCriticalSection(&packs_cs);
     return pack ? pack : resources_instance;
 }
