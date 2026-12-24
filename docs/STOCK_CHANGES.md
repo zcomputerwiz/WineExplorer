@@ -12274,6 +12274,9 @@ same handle, list, messages and key table.
   program a file that it can read itself, never the web. Without the shell a notification is dropped, and `Setting` says that they
   are turned off. Scheduled notifications, history, buttons and `Activated` are not done.
 - `dlls/wpnapps/badge.c` (new): `BadgeUpdateManager` and `BadgeNotification`. An update succeeds and is not shown (BXAML-91).
+- `dlls/wpnapps/tile.c` (new, Wine branch `claude/tile-updater`): `TileUpdateManager`, `TileUpdater` and `TileNotification`. The Start menu has no live
+  tiles: an update succeeds and is not shown, and `Setting` says that they are turned off. `AddToSchedule`, periodic updates and the templates
+  are not implemented. A program without a package gets ERROR_NOT_FOUND, as on Windows 11. Clock asks for it when a timer starts.
 - `include/wine/wex_toast.h` (new, in `include/Makefile.in`): the messages and their check, used by both ends.
 - `include/wine/wex_pipe.h`: `wex_pipe_server_is_shell`, the client's check that `explorer.exe` of the Windows directory or of
   `system32` is at the other end. `wex_pipe_server_is` checks as before.
