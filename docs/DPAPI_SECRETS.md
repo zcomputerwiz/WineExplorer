@@ -353,8 +353,12 @@ is closed although its password was known. Planned (Session 0 reviewer, 2026-12-
 - One call in `wexhost` for the dialog: check the password, change the protector, set the empty password, and take the `file` protector back if that fails (only when the old password opens the record).
 - If the dialog ends in between, the `file` protector stays beside a valid password until the module removes it at a later password logon: the data can be read without the password meanwhile, by whoever can read the user's own closed folder.
 - **The helper is built (2026-12-24):** `wex-protect-blank SID`, the old password on standard input; exit 0 done, 1 this password does not open the data and nothing was changed, 2 nothing is protected yet, 3 it did not work. `--undo` for the case that the empty password
-  was not set after all: the password that opens the record is active again, and the `file` protectors go, those of older records too when their link opens them. It runs as the user, without a setuid bit, not dumpable, and takes no path. **Still open:** the call in `wexhost`
-  and the dialog, which are not on master yet; they come with the merge of step 5. The order there: check the password, `wex-protect-blank`, the accounts helper's empty password, and `--undo` when that fails.
+  was not set after all: the password that opens the record is active again, and the `file` protectors stay as **kept** ones until the next logon with the password, which knows whether the
+  account is logged on automatically (the helper does not, and the change had made the kept ones plain). It runs as the user, without a setuid bit, not dumpable, and takes no path. **Still open:** the call in `wexhost`
+  and the dialog, which are not on master yet; they come with the merge of step 5. The order there: check the password, `wex-protect-blank`, the accounts helper's empty password, and `--undo` **only when it is certain** that the empty password was not set (after a time-out the account's state is asked first; if that says nothing either, the
+  `file` protector stays: an undo after a change that did happen makes the next blank logon look like a reset). Exit 2 goes on silently; after 1 and 3 (3: one more try first) the dialog says that saved passwords and keys will be closed, and the user decides.
+  - **Bound again by itself** (review, H1): a `pending` password that opens the record at a logon becomes `active` when there is no active one. So neither a dialog that ended in between nor the same password set again leaves the data open for good.
+  - Without the shadow entry (the helper has none) a kept protector does not make up for a password that opens nothing: it may have been reset (H3).
 - Until then the dialog warns that saved passwords and keys can be lost. The helper has to be there before an image with the new User Accounts goes to people, because the older data also closes with automatic logon on.
 
 #### 4.8.6 Machine scope and SYSTEM

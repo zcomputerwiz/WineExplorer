@@ -676,8 +676,8 @@ static int remove_kept( struct work *w, uint32_t first )
 }
 
 /* the current record opened with its password protector INDEX: what it makes superfluous goes, its stamp follows the
- * shadow entry. 1 when the file has to be written */
-static int tidy_current( struct work *w, uint32_t index )
+ * shadow entry. 1 when the file has to be written; *ACTIVE: it is the active protector, now at least */
+static int tidy_current( struct work *w, uint32_t index, int *active )
 {
     struct wexprot_record *rec = &w->file.records[0];
     struct wexprot_protector *prot = &rec->protectors[index];
@@ -694,8 +694,16 @@ static int tidy_current( struct work *w, uint32_t index )
             changed = 1;
         }
     }
-    /* a pending one opened: the password change that followed it did not take effect, so its successor is no proof */
-    if (prot->state != WEXPROT_ACTIVE) return changed;
+    if (prot->state != WEXPROT_ACTIVE)
+    {
+        /* a pending one opened: the password change that followed it did not take effect, so its successor is no proof */
+        for (i = 0; i < rec->count; i++) if (is_password( &rec->protectors[i] ) && rec->protectors[i].state == WEXPROT_ACTIVE) return changed;
+        /* There is no successor: the password was to be taken away (protect_change with an empty one), and it is still there or there again. Else the "file"
+         * protector that was made for the empty one would stay for good */
+        prot->state = WEXPROT_ACTIVE;
+        changed = 1;
+    }
+    *active = 1;
     for (i = rec->count; i-- > 0;)
     {
         if (i == index) continue;
@@ -956,9 +964,8 @@ static int logon_once( const struct protect *ctx, int dir_fd, const char *passwo
         ctx->add_key( ctx->arg, rec->id, secret );
         memcpy( w.opened[0].secret, secret, sizeof(secret) );
         w.opened[0].yes = 1;
-        active = rec->protectors[index].state == WEXPROT_ACTIVE;
         /* something to tidy: the first logon with a changed password, which an older record may have had */
-        changed = new_password = tidy_current( &w, index );
+        changed = new_password = tidy_current( &w, index, &active );
         /* the module's line was taken out of the password stack later: a way in without the password again, before the next change */
         if (ctx->changes_unseen && !ctx->domain && open_from_file( rec, payload ) &&
             !wexprot_add_protector( rec, WEXPROT_FILE, WEXPROT_ACTIVE, secret, WEXPROT_SECRET_SIZE )) changed = 1;
@@ -1111,16 +1118,16 @@ int protect_change( const struct protect *ctx, int dir_fd, const char *old_passw
     if (old_password && *old_password) index = open_with_password( &w, rec, old_password, secret, &skipped );
     /* a temporary password after an administrator's reset opens no password protector; the kept one would carry the old secret
      * over to the new password. The next logon makes a new record (4.11, 5) */
-    if (index < 0 && has_kept( rec ) && password_was_reset( &w ))
+    if (index < 0 && has_kept( rec ) && (password_was_reset( &w ) || (!ctx->digest && !ctx->domain)))  /* without the shadow entry it may be one */
     {
-        report( ctx, "the password was reset before this change: nothing is changed, the next logon makes a new record" );
-        ret = PROTECT_NO;
+        report( ctx, "the old password does not open the current record, and it may have been reset before this change: nothing is changed" );
+        if (!skipped) ret = PROTECT_NO;
         goto done;
     }
     if (index < 0 && open_from_file( rec, secret ) && open_from_keyring( &w, rec, secret ))
     {
         report( ctx, "the old password does not open the current record: nothing is changed" );
-        ret = PROTECT_NO;
+        if (!skipped) ret = PROTECT_NO;  /* (else it was not tried on every protector) */
         /* a domain account's that waits for a controller: from now on for this password */
         if (ctx->domain && !blank)
         {
@@ -1186,13 +1193,14 @@ done:
 int protect_change_undone( const struct protect *ctx, int dir_fd, const char *password )
 {
     int index, skipped = 0, ret = -1;
+    uint8_t secret[WEXPROT_SECRET_SIZE];
     struct wexprot_record *rec;
     struct work w;
     uint32_t i;
 
     if (!password || !*password || start( &w, ctx, dir_fd )) return -1;
     if (!w.file.count) ret = PROTECT_NONE;
-    else if ((index = open_with_password( &w, rec = &w.file.records[0], password, w.opened[0].secret, &skipped )) < 0) ret = PROTECT_NO;
+    else if ((index = open_with_password( &w, rec = &w.file.records[0], password, w.opened[0].secret, &skipped )) < 0) ret = skipped ? -1 : PROTECT_NO;
     else
     {
         /* the one that was pending for the empty password; other passwords are older */
@@ -1203,11 +1211,13 @@ int protect_change_undone( const struct protect *ctx, int dir_fd, const char *pa
             wexprot_remove_protector( rec, i );
             if ((int)i < index) index--;
         }
-        if (may_drop_file( &w, rec )) drop_file_protectors( rec, 1 );
-        /* the older ones got theirs for the empty password too: they go where a link to the current record opens the same */
+        /* Whether this account is logged on automatically is not known here, and the change has made its kept protectors into plain ones. So they stay as kept ones,
+         * also of the older records that a link opens: the next logon with the password removes them where there is no automatic logon */
+        if (!open_from_file( rec, secret )) keep_file_protector( rec, w.opened[0].secret );
         for (i = 1; i < w.file.count; i++)
-            if (follow_link( &w, i ) && may_drop_file( &w, &w.file.records[i] )) drop_file_protectors( &w.file.records[i], 1 );
+            if (follow_link( &w, i ) && !open_from_file( &w.file.records[i], secret )) keep_file_protector( &w.file.records[i], w.opened[i].secret );
         if (!commit( &w )) ret = PROTECT_DONE;
+        sodium_memzero( secret, sizeof(secret) );
     }
     finish( &w );
     return ret;

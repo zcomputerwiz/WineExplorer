@@ -1586,9 +1586,12 @@ static void test_own_password_removed(void)
     ok( opens_without_password( id ), "a wrong password changed something" );
     ok( protect_change_undone( &ctx, dir_fd, "alpha" ) == PROTECT_DONE, "undo" );
     load();
-    ok( !NET( 0 ) && PASSWORDS( 0, WEXPROT_ACTIVE ) == 1 && !PASSWORDS( 0, WEXPROT_PENDING ) && !opens_without_password( id ) && !opens_without_password( old_id ), "after the undo" );
+    ok( !NET( 0 ) && KEPT( 0 ) == 1 && PASSWORDS( 0, WEXPROT_ACTIVE ) == 1 && !PASSWORDS( 0, WEXPROT_PENDING ), "after the undo" );
+    ctx.automatic = PROTECT_AUTOMATIC_NO;
     logon( "alpha" );
     ok( file.count == 3 && has_key( id ) && has_key( old_id ), "the password after the undo" );
+    ok( !opens_without_password( id ) && !opens_without_password( old_id ), "the data still opens without a password after the undo and a logon" );
+    ctx.automatic = PROTECT_AUTOMATIC_UNKNOWN;
 
     /* and set: a blank logon changes nothing, the next password binds again */
     protect_change( &ctx, dir_fd, "alpha", "" );
@@ -1599,6 +1602,60 @@ static void test_own_password_removed(void)
     shadow( "$y$four" );
     logon( "gamma" ); logon( "gamma" );
     ok( file.count == 3 && has_key( id ) && has_key( old_id ) && !NET( 0 ), "the next password" );
+
+    /* the empty password was never set, and nobody undid it (the dialog ended): bound again at the next logons */
+    fresh();
+    shadow( "$y$one" );
+    logon( "alpha" ); logon( "alpha" );
+    memcpy( id, keys[0].id, 16 );
+    protect_change( &ctx, dir_fd, "alpha", "" );
+    logon( "alpha" ); logon( "alpha" );
+    ok( file.count == 1 && has_key( id ) && !NET( 0 ) && !KEPT( 0 ) && PASSWORDS( 0, WEXPROT_ACTIVE ) == 1 && !PASSWORDS( 0, WEXPROT_PENDING ), "the dialog ended in between: unbound for good" );
+    /* it was set, and later the same password again */
+    protect_change( &ctx, dir_fd, "alpha", "" );
+    shadow( "" ); protect_blank_logon( &ctx, dir_fd );
+    shadow( "$y$two" );
+    logon( "alpha" ); logon( "alpha" );
+    ok( file.count == 1 && has_key( id ) && !NET( 0 ) && !KEPT( 0 ) && PASSWORDS( 0, WEXPROT_ACTIVE ) == 1, "the same password set again: unbound for good" );
+    /* a pending one that has a successor changes nothing, as before */
+    change( "alpha", "beta" );
+    logon( "alpha" );
+    ok( key_count == 1 && PASSWORDS( 0, WEXPROT_ACTIVE ) == 1 && PASSWORDS( 0, WEXPROT_PENDING ) == 1, "a pending one took its successor's place" );
+    logon( "beta" );
+    ok( key_count == 1 && !PASSWORDS( 0, WEXPROT_PENDING ), "the successor afterwards" );
+
+    /* with automatic logon: undone, and the next automatic logon finds the data open */
+    fresh();
+    shadow( "$y$one" );
+    ctx.automatic = PROTECT_AUTOMATIC_YES;
+    logon( "alpha" ); logon( "alpha" );
+    memcpy( id, keys[0].id, 16 );
+    ctx.automatic = PROTECT_AUTOMATIC_UNKNOWN;
+    ok( KEPT( 0 ) == 1 && protect_change( &ctx, dir_fd, "alpha", "" ) == PROTECT_DONE && protect_change_undone( &ctx, dir_fd, "alpha" ) == PROTECT_DONE, "setup with automatic logon" );
+    ok( !protect_automatic_logon( &ctx, dir_fd ), "the undo closed the data for automatic logon" );
+    load();
+    ok( KEPT( 0 ) == 1, "the kept one after the undo" );
+    /* the helper has no shadow entry: a wrong password is not made good by the kept one */
+    ctx.digest = NULL;
+    {
+        uint8_t before[WEXPROT_MAX], after[WEXPROT_MAX];
+        ssize_t size, size2;
+        int fd = openat( dir_fd, name, O_RDONLY );
+
+        size = read( fd, before, sizeof(before) ); close( fd );
+        ok( protect_change( &ctx, dir_fd, "wrong", "" ) == PROTECT_NO, "a wrong password was taken because of the kept one" );
+        fd = openat( dir_fd, name, O_RDONLY ); size2 = read( fd, after, sizeof(after) ); close( fd );
+        ok( size > 0 && size == size2 && !memcmp( before, after, size ), "and changed the file" );
+    }
+    /* no time to try every password: that is no "no" */
+    fresh();
+    shadow( "$y$one" );
+    ctx.opslimit = 3; ctx.memlimit = 65536;
+    logon( "alpha" ); logon( "alpha" );
+    change( "alpha", "beta" );
+    ctx.budget_ms = 1;
+    ok( protect_change( &ctx, dir_fd, "wrong", "" ) == -1, "a password that was not tried on everything got a no" );
+    ctx.budget_ms = 0; ctx.opslimit = 1; ctx.memlimit = 8;
 
     fresh();
     ok( protect_change( &ctx, dir_fd, "alpha", "" ) == PROTECT_NONE && protect_change_undone( &ctx, dir_fd, "alpha" ) == PROTECT_NONE && !file.count, "without a file" );

@@ -357,13 +357,13 @@ static int prepare_job( const char *user, struct job *job, char *buf, size_t siz
 
     if (getpwnam_r( user, &job->pw, buf, size, &found ) || !found || job->pw.pw_uid < FIRST_UID) return 0;
     if (account_lookup( job->pw.pw_name, job->pw.pw_uid, &job->account )) return 0;
+    if (job->account.domain) return 1;  /* its password is the domain's: no shadow entry says anything about it */
     if (!sees_changes())
     {
         job->changes_unseen = 1;
         syslog( LOG_AUTHPRIV | LOG_WARNING, "pam_wexprotect: " PASSWORD_STACK " has no pam_wexprotect line, so a change of the own password would not be "
                 "seen: protected data of %s is not bound to the password", job->pw.pw_name );
     }
-    if (job->account.domain) return 1;  /* its password is the domain's: no shadow entry says anything about it */
     if ((shadow_buf = malloc( 16384 )))
     {
         if (!getspnam_r( user, &sp, shadow_buf, 16384, &entry ) && entry)

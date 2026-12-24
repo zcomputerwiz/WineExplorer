@@ -106,7 +106,8 @@ void protect_logon( const struct protect *ctx, int dir_fd, const char *password 
 enum protect_result { PROTECT_DONE = 0, PROTECT_NO, PROTECT_NONE };
 int protect_change( const struct protect *ctx, int dir_fd, const char *old_password, const char *new_password );
 
-/* The password was to be taken away (protect_change with an empty one), and then it was not: PASSWORD, which has to open the record, protects it alone again */
+/* The password was to be taken away (protect_change with an empty one), and then it was not: PASSWORD, which has to open the record, is its protector again. The "file"
+ * protectors stay as kept ones until the next logon, which knows whether this account is logged on automatically */
 int protect_change_undone( const struct protect *ctx, int dir_fd, const char *password );
 
 /* An automatic logon: there is no password, and nothing is made or given out. After an administrator's reset the kept

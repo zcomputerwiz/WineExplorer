@@ -23,10 +23,11 @@
  * would take it for an administrator's. This is its part of it, run by the user's own session as the user:
  *
  *   wex-protect-blank SID         before the empty password is set: the data opens without a password too, if the old one opens it
- *   wex-protect-blank --undo SID  it was not set after all: the password alone again
+ *   wex-protect-blank --undo SID  it was certainly not set after all: the password again. Never on a guess: when the empty password is there, the next logon
+ *                                 would take it for an administrator's change and close the data
  *
  * The old password comes on standard input, one line or up to the end. Exit 0: done; 1: this password does not open the data, nothing was changed; 2: there is
- * nothing protected yet; 3: it did not work. No setuid bit: it can only do what the user can. */
+ * nothing protected yet; 3: it did not work, or not everything was tried. No setuid bit: it can only do what the user can. */
 
 #include <errno.h>
 #include <fcntl.h>

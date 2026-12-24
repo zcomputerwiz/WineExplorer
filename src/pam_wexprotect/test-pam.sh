@@ -222,7 +222,9 @@ rm -rf "$H/.local"; setpw "$A"; own "$A"; [ $? = 2 ] && pass own_nothing_there |
 logon login "$A"; drop; logon login "$A"; drop; own "$B"; [ $? = 1 ] && pass own_wrong_password || bad own_wrong_password; want own_and_nothing_changed $'records=1\nrecord=0 open=no password'
 own "$A" && pass own_taken_away || bad own_taken_away; passwd -d "$U" >/dev/null; blank; want own_the_data_stays_open $'records=1\nrecord=0 open=no password(pending) file'
 setpw "$C"; logon login "$C"; want own_then_a_new_password $'records=1\nrecord=0 open=yes file password'; drop; logon login "$C"; want own_bound_again $'records=1\nrecord=0 open=yes password'; drop
-own "$C" && own "$C" --undo && pass own_undone || bad own_undone; want own_undone_as_before $'records=1\nrecord=0 open=no password'
+own "$C" && own "$C" --undo && pass own_undone || bad own_undone; logon login "$C"; drop; want own_undone_and_a_logon $'records=1\nrecord=0 open=no password'
+own "$C"; logon login "$C"; drop; logon login "$C"; drop; want own_nobody_undid_it $'records=1\nrecord=0 open=no password'
+own "$C"; passwd -d "$U" >/dev/null; blank; setpw "$C"; logon login "$C"; drop; logon login "$C"; drop; want own_the_same_password_again $'records=1\nrecord=0 open=no password'
 own "$C" "../$SID" 2>/dev/null; [ $? = 3 ] && pass own_no_other_arguments || bad own_no_other_arguments
 rm -rf "$H/.local"; setpw "$A"
 
