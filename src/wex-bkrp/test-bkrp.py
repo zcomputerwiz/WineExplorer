@@ -7,6 +7,8 @@
     test-bkrp.py HELPER restore CERT SID      as a user: wraps random test secrets for SID and restores them, and what is refused; SID is the user's
     test-bkrp.py HELPER foreign CERT SID      as a user: a record for another account's SID is refused
     test-bkrp.py HELPER offline CERT SID      no ticket, or no controller: a clear status, and nothing hangs
+    test-bkrp.py HELPER fake CERT SID         winbind names a computer of the domain that is no controller (the lab puts a program in wbinfo's place)
+    test-bkrp.py HELPER silent CERT SID       a controller that takes the connection and never answers: the helper ends by itself
 """
 import os
 import struct
@@ -20,12 +22,15 @@ NAMES = ['ok', 'unreachable', 'refused', 'bad request', 'bad key', 'failed']
 failures = 0
 
 
-def ask(op, data=b'', *args, raw=None):
+def ask(op, data=b'', *args, raw=None, env_more=None):
     env = {'PATH': '/usr/bin:/bin', 'LANG': 'C'}
     if 'KRB5CCNAME' in os.environ:
         env['KRB5CCNAME'] = os.environ['KRB5CCNAME']
+    env.update(env_more or {})
     r = subprocess.run(['/usr/bin/python3', '-I', HELPER, *args], input=raw if raw is not None else b'WXBK' + struct.pack('<III', 1, op, len(data)) + data,
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=60)
+    if r.returncode < 0 and not r.stdout:
+        return 'signal %d' % -r.returncode, b'', r.stderr.decode().strip()
     magic, version, status, size = struct.unpack_from('<4sIII', r.stdout)
     assert magic == b'WXBK' and version == 1 and len(r.stdout) == 16 + size, r.stdout[:32]
     return status, r.stdout[16:], r.stderr.decode().strip()
@@ -47,7 +52,8 @@ def wrap(cert, version, sid, secret):
 
 
 def fetch():
-    status, cert, log = ask(1)
+    protected()
+    status, cert, log = ask(1, env_more={'PASSWD': 'nonsense', 'USER': 'administrator%nonsense', 'LOGNAME': 'nobody'})
     check('fetch', status == OK and len(cert) > 256, log or '%d bytes' % len(cert))
     if status == OK:
         with open(CERT, 'wb') as f:
@@ -57,6 +63,38 @@ def fetch():
                       ('an unknown operation', b'WXBK' + struct.pack('<III', 1, 9, 0)), ('fetch with data', b'WXBK' + struct.pack('<III', 1, 1, 1) + b'x')):
         status, out, log = ask(0, raw=raw)
         check('refuses ' + name, status == BAD_REQUEST and not out, NAMES[status])
+
+
+def protected():
+    """the helper while it waits for its request: no core dump, not dumpable"""
+    p = subprocess.Popen(['/usr/bin/python3', '-I', HELPER], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    for _ in range(100):
+        time.sleep(0.05)
+        limit = [l.split()[4:6] for l in open('/proc/%d/limits' % p.pid) if l.startswith('Max core')][0]
+        if limit == ['0', '0']:
+            break
+    owner = os.stat('/proc/%d/environ' % p.pid).st_uid
+    dumpable = subprocess.run(['grep', '-c', '^CoreDumping:.0', '/proc/%d/status' % p.pid], stdout=subprocess.PIPE).stdout.strip()
+    p.stdin.close()
+    p.wait(10)
+    check('no core dump of the helper', limit == ['0', '0'], 'limit %s, files of its process belong to %d, %s' % (limit, owner, dumpable.decode()))
+
+
+def fake():
+    cert = open(CERT, 'rb').read()
+    record = wrap(cert, 3, sid_bytes(sys.argv[4]), os.urandom(32))[1]
+    for name, op, data in (('fetch', 1, b''), ('restore', 3, record)):
+        status, out, log = ask(op, data)
+        check('%s from a computer that is no controller: nothing is sent to it' % name, status == UNREACHABLE and not out and 'no ticket for ldap/' in log, log.split('\n')[-1])
+
+
+def silent():
+    cert = open(CERT, 'rb').read()
+    record = wrap(cert, 3, sid_bytes(sys.argv[4]), os.urandom(32))[1]
+    start = time.monotonic()
+    status, out, log = ask(3, record)
+    took = time.monotonic() - start
+    check('a controller that never answers', not out and status in (UNREACHABLE, 'signal 14') and took < 35, '%s after %.0f s' % (status, took))
 
 
 def restore():
@@ -103,6 +141,6 @@ def offline():
     check('no answer from a controller', status == UNREACHABLE and not out, '%s; %.1f s' % (log, time.monotonic() - start))
 
 
-{'fetch': fetch, 'restore': restore, 'foreign': foreign, 'offline': offline}[MODE]()
+{'fetch': fetch, 'restore': restore, 'foreign': foreign, 'offline': offline, 'fake': fake, 'silent': silent}[MODE]()
 print('%s: %s' % (MODE, 'FAIL, %d' % failures if failures else 'PASS'))
 sys.exit(1 if failures else 0)

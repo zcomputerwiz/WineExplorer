@@ -19,13 +19,16 @@ output, and nothing imports it. It reads ONE request and writes ONE answer:
     3 restore  a Client-Side-Wrapped Secret                       answer: the secret
 
 Who asks is the owner of the Kerberos tickets in KRB5CCNAME: the computer's account for "fetch", the user for "restore" (the controller gives a
-secret only to the account that the record names). There is no password, no other authentication than Kerberos, and no controller but the one that
-winbind's authenticated channel names (or --controller, for the lab). Messages go to standard error and never contain data of a request."""
-import argparse
+secret only to the account that the record names). There is no password and no other authentication than Kerberos. winbind names a controller, but that
+is only a hint: before anything is sent to it, the KDC has to have a ticket for ldap/HOST/DOMAIN, a name that only a controller of the domain can
+have, and the calls are sealed for that ticket. Messages go to standard error and never contain data of a request."""
+import ctypes
 import hashlib
 import hmac
 import os
 import re
+import resource
+import signal
 import struct
 import subprocess
 import sys
@@ -39,6 +42,7 @@ MAX_DATA = 16 * 1024
 MAX_REPLY = 64 * 1024
 MAX_CERTIFICATE = 8 * 1024
 NONCE = 32
+SECONDS = 30                # for the whole request; who starts this at a logon ends it earlier
 
 INTERFACE = ('3dde7c30-165d-11d1-ab8f-00805f14db40', 1)            # [MS-BKRP] 1.9
 NDR = ('8a885d04-1ceb-11c9-9fe8-08002b104860', 2)
@@ -171,20 +175,22 @@ def run(argv):
         return ''
 
 
-def controller_of_the_channel():
-    """the controller at the other end of winbind's Netlogon channel, which is authenticated with the computer account's password: not a name from DNS,
-    which any host of the domain could answer for (4.9.4, D1)"""
+def a_controller():
+    """the name of the controller that winbind talks to. Only a hint: winbind has it from an answer that nobody signed. Pipe proves it (4.9.4)"""
     m = re.search(r'to "([A-Za-z0-9.-]{1,255})" succeeded', run(['wbinfo', '--ping-dc']))
     if not m or '.' not in m.group(1):
-        raise Problem(UNREACHABLE, 'winbind has no authenticated channel to a controller now')
+        raise Problem(UNREACHABLE, 'winbind has no connection to a controller now')
     return m.group(1)
 
 
 class Pipe:
     """one connection to the interface: Kerberos only, every request and reply sealed. (The general connection of Samba's bindings crashes as soon as
-    it is to authenticate, 4.25.4; this is made of the parts below it.)"""
+    it is to authenticate, 4.25.4; this is made of the parts below it.)
 
-    def __init__(self, controller, lp):
+    The seal proves the controller: its ticket is for ldap/HOST/DOMAIN. A computer of the domain can neither register such a name for itself nor get
+    one from the mapping of short names, as it could with cifs. The SMB connection around it proves nothing and need not."""
+
+    def __init__(self, controller, domain, lp):
         from samba import credentials, gensec, ntstatus, NTSTATUSError
         from samba.dcerpc import dcerpc
         from samba.samba3 import libsmb_samba_internal as libsmb
@@ -198,27 +204,38 @@ class Pipe:
         self.creds.set_kerberos_state(credentials.MUST_USE_KERBEROS)
         self.s3 = s3param.get_context()             # (the SMB client takes only this kind)
         self.s3.load(lp.configfile)
+        self.rest = b''
         try:
-            self.smb = libsmb.Conn(controller, 'IPC$', self.s3, self.creds)
-            self.pipe = self.smb.create('protected_storage', DesiredAccess=0x12019f, ShareAccess=3, CreateDisposition=1)
-            self.sec = gensec.Security.start_client({'lp_ctx': lp, 'target_hostname': controller})
+            # the ticket first: without it nothing is sent to that host. (Samba joins the two to ldap/HOST/DOMAIN)
+            self.sec = gensec.Security.start_client({'lp_ctx': lp, 'target_hostname': domain})
             self.sec.set_credentials(self.creds)
-            self.sec.set_target_service('cifs')
+            self.sec.set_target_service('ldap/' + controller)
             for f in (gensec.FEATURE_SIGN, gensec.FEATURE_SEAL, gensec.FEATURE_DCE_STYLE):
                 self.sec.want_feature(f)
             self.sec.start_mech_by_authtype(self.auth, self.level)
-            self.bind(gensec)
+            done, token = self.sec.update(b'')
         except NTSTATUSError as e:
-            raise Problem(UNREACHABLE, 'no connection to %s with these tickets: %s' % (controller, e.args[1]))
+            raise Problem(UNREACHABLE, 'no ticket for ldap/%s/%s: %s' % (controller, domain, e.args[1]))
+        try:
+            self.smb = libsmb.Conn(controller, 'IPC$', self.s3, self.creds, ipc=True)
+            self.pipe = self.smb.create('protected_storage', DesiredAccess=0x12019f, ShareAccess=3, CreateDisposition=1)
+            self.bind(gensec, token)
+        except NTSTATUSError as e:
+            raise Problem(UNREACHABLE, 'no connection to %s: %s' % (controller, e.args[1]))
 
     def receive(self):
-        data = b''
+        """one packet; what a read brings beyond it is kept for the next"""
+        data = self.rest
         while len(data) < 16 or len(data) < struct.unpack_from('<H', data, 8)[0]:
             part = self.smb.read(self.pipe, 0, 4280)
             if not part or len(data) > MAX_REPLY:
                 raise Problem(FAILED, 'the controller ended the connection')
             data += part
-        return data
+        size, = struct.unpack_from('<H', data, 8)
+        if size < 16:
+            raise Problem(FAILED, 'a malformed packet from the controller')
+        self.rest = data[size:]
+        return data[:size]
 
     def send(self, kind, body, token, pad=0):
         tail = struct.pack('<BBBBI', self.auth, self.level, pad, 0, 1) + token
@@ -237,21 +254,31 @@ class Pipe:
         end = size - auth
         return data[2], data[3], call, data[16:end - 8], data[end - 6], data[end:size]
 
-    def bind(self, gensec):
+    def bind(self, gensec, token):
         def syntax(pair):
             return uuid.UUID(pair[0]).bytes_le + struct.pack('<I', pair[1])
         body = struct.pack('<HHIB3xHBB', 4280, 4280, 0, 1, 0, 1, 0) + syntax(INTERFACE) + syntax(NDR)
-        done, token = self.sec.update(b'')
         self.call_id += 1
         self.send(self.d.DCERPC_PKT_BIND, body, token)
         kind, _, _, body, _, answer = self.parts(self.receive())
-        if kind != self.d.DCERPC_PKT_BIND_ACK or not answer:
+        if kind != self.d.DCERPC_PKT_BIND_ACK or not answer or self.bind_result(body):
             raise Problem(REFUSED, 'the controller refuses the interface')
         done, token = self.sec.update(answer)
         if token:
             self.send(self.d.DCERPC_PKT_AUTH3, bytes(4), token)
         if not done or not self.sec.have_feature(gensec.FEATURE_SEAL) or not self.sec.have_feature(gensec.FEATURE_SIGN):
             raise Problem(FAILED, 'the connection is not sealed')
+
+    @staticmethod
+    def bind_result(body):
+        """the answer to the one interface that was offered: 0 is accepted"""
+        try:
+            at = 10 + struct.unpack_from('<H', body, 8)[0]        # behind the sizes, the group and the second address
+            at += -at % 4
+            count, result = struct.unpack_from('<B3xH', body, at)
+            return result if count == 1 else -1
+        except struct.error:
+            return -1
 
     def request(self, op, stub):
         pad = -len(stub) % 16
@@ -302,15 +329,19 @@ class Pipe:
 
 # ---- requests ----
 
-def serve(op, data, controller):
+def serve(op, data):
     from samba import param
     lp = param.LoadParm()
     lp.load_default()
-    domain = lp.get('realm') or ''
+    domain = (lp.get('realm') or '').lower()
+    if not re.fullmatch(r'[a-z0-9-]+(\.[a-z0-9-]+)+', domain):
+        raise Problem(UNREACHABLE, 'this computer is in no domain')
+    if op in (FETCH, RESTORE) and not os.environ.get('KRB5CCNAME'):       # (else the library takes a file in /tmp)
+        raise Problem(UNREACHABLE, 'no tickets were given')
     if op == FETCH:
         if data:
             raise Problem(BAD_REQUEST, 'a fetch request with data')
-        cert = Pipe(controller or controller_of_the_channel(), lp).backupkey(RETRIEVE_KEY, b'')
+        cert = Pipe(a_controller(), domain, lp).backupkey(RETRIEVE_KEY, b'')
         check_certificate(cert, domain)
         return cert
     if op == WRAP:
@@ -327,7 +358,7 @@ def serve(op, data, controller):
         return wrap(version, key, guid, sid, secret)
     if op == RESTORE:
         check_wrapped(data)
-        out = Pipe(controller or controller_of_the_channel(), lp).backupkey(RESTORE_SECRET, data)
+        out = Pipe(a_controller(), domain, lp).backupkey(RESTORE_SECRET, data)
         if len(out) < 5 or not hmac.compare_digest(out[:4], bytes(4)):        # 2.2.3
             raise Problem(FAILED, 'not a restored secret')
         return out[4:]
@@ -335,9 +366,14 @@ def serve(op, data, controller):
 
 
 def main():
-    p = argparse.ArgumentParser()
-    p.add_argument('--controller', help='for the lab: this one, instead of the one that winbind names')
-    args = p.parse_args()
+    # a secret passes through this process: no core dump, also not when a library crashes, and nobody attaches to it
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    if ctypes.CDLL(None, use_errno=True).prctl(4, 0, 0, 0, 0):            # PR_SET_DUMPABLE
+        return 1
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    signal.alarm(SECONDS)
+    for name in ('PASSWD', 'PASSWD_FD', 'PASSWD_FILE', 'USER', 'LOGNAME'):  # Samba would take a password or another account from these
+        os.environ.pop(name, None)
     stdin, stdout = sys.stdin.buffer, sys.stdout.buffer
     status, out = FAILED, b''
     try:
@@ -350,7 +386,7 @@ def main():
         data = stdin.read(size)
         if len(data) != size:
             raise Problem(BAD_REQUEST, 'a request that is cut')
-        status, out = OK, serve(op, data, args.controller)
+        status, out = OK, serve(op, data)
     except Problem as e:
         status, out = e.status, b''
         print('wex-bkrp: %s' % e, file=sys.stderr)

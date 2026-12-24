@@ -502,20 +502,15 @@ keep a copy of each domain user's DPAPI master key that only a domain controller
   DNS answer passes such a check. On a restore that only fails (it cannot unwrap, and the `kcv` catches anything
   else); on the key fetch it could hand out its own public key, and every domain user's `S` on this computer would
   then be wrapped for it. So the controller must be proved, not just authenticated:
-  - **The controller comes from the computer's authenticated secure channel, not from raw DNS.** Winbind's Netlogon
-    secure channel is authenticated with the computer account's password, which only a controller holds (a
-    read-only controller only if it caches that password, and N5 excludes those). `wex-bkrp` asks winbind which
-    controller is the peer of its established secure channel (`wbinfo --ping-dc` or `--dc-info`, which report that
-    peer; not `--dsgetdcname`, a locator call that may be answered from DNS or an LDAP ping, I1; lab test 8 (b)
-    decides and the chosen command is written here) and talks to that host by the name winbind gives. With that
-    authenticated name, Kerberos for `cifs/<that name>` ties the connection to that controller: a spoofed address
-    makes the handshake fail. On an sssd join, which has no Netlogon channel, the fetch is not
-    done (the domain stays on `file` protectors) until the second check below is shown to work.
-  - **Second check, independently:** the Kerberos service name is the three-part `ldap/<host>/<domain DNS name>` form
-    that only a controller registers ([MS-DRSR] 2.2.4.2; whether a computer account's validated SPN write can add it,
-    [MS-ADTS] 3.1.1.5.3.1.1.4, is to be verified against the spec and in the lab before relying on it).
+  - **The Kerberos service name proves it: `ldap/<host>/<domain DNS name>`**, in the security context that seals the calls (review of step 3, C1; built). Only a controller has such a
+    name ([MS-DRSR] 2.2.4.2). Measured in the lab: a computer's own account cannot register it for itself (refused, 19), and the KDC has no ticket for it. It has to be `ldap`: a name with `cifs` is
+    mapped to `host`, and the third part gets lost on the way. The helper asks for this ticket **before** it connects, so nothing is sent to a host that is not proved. The SMB connection
+    around the calls keeps `cifs/<host>` and proves nothing: whoever only passes it on sees sealed data.
+  - **winbind's name is only a hint** (`wbinfo --ping-dc`). An earlier version of this section took it for proved, because the Netlogon channel is authenticated. That was wrong: the channel shows that a
+    controller is at the far end, but the name comes from an answer that nobody signed. For the same reason a join with sssd can use the helper as soon as something names a controller there.
+  - To look at before step 5: a child domain, whose DNS name differs from the forest's.
   - **A changed preferred key is not adopted at first sight**: the new GUID must be returned by two fetches at least
-    24 hours apart (each from the secure channel's controller; winbind gives one controller, so there is no
+    24 hours apart (each from a proved controller; winbind names one controller, so there is no
     two-controller alternative, I5) before `preferred` moves; the change is logged at warning level.
     The old protector stays meanwhile, so waiting loses nothing.
   - **Writable controllers only (N5):** read-only controllers do not hold the backup key; the locator asks for a
@@ -648,17 +643,23 @@ random and never shown; tickets come from key tables of the lab's own controller
 - **`BACKUPKEY_RESTORE_GUID` works with both formats** for a user's own record, with the user's ticket. So we write **format 3** (AES-256, SHA-512). The specification lets a client use 3 when it is told to; format 2
   stays in the helper for a controller that refuses 3 (the first restore of a record, 4.9.2, shows it).
 - What the controller refuses: a record with another account's SID with error 12 (`ERROR_INVALID_ACCESS`), an unknown key GUID or a changed access check with 13, a changed secret with 87. The specification names
-  other numbers for some of these, so the caller must not go by the number: refused is refused, and the record stays.
+  other numbers for some of these, so the caller must not go by the number. **A refusal never deletes or retires a record:** an `active` one is tried again later, as after "unreachable"; a `pending` one
+  of format 3 is made once more in format 2.
 - **`subjectUniqueID`** has the 16 bytes that name the key. The cryptography module does not give the field; the helper reads it from the DER itself. The certificate is signed by its own key.
-- **The controller of the secure channel:** `wbinfo --ping-dc` answers `checking the NETLOGON for domain[BXLAB] dc connection to "dc.bxlab.test" succeeded`: the name for 4.9.4 (I1). To test with a fake one: lab test 8 (b).
-- Without a ticket the helper answers "unreachable" after 0.2 s.
+- **The controller of the secure channel:** `wbinfo --ping-dc` answers `checking the NETLOGON for domain[BXLAB] dc connection to "dc.bxlab.test" succeeded`: a hint, not a proof (4.9.4).
+- **The three-part service name** (4.9.4): Samba's security context asks for it when the service is set to `ldap/<host>` and the host name to `<domain>`; the other way round it does not work.
+- Without a ticket the helper answers "unreachable" after 0.1 s. A controller that takes the connection and never answers: "unreachable" after 20 s, Samba's own limit (test 11, the helper alone).
 
 **The helper** is `src/wex-bkrp/wex-bkrp.py` (GPL-3.0-or-later), its tests `test-bkrp.py` and `test-lab.sh` beside it. What differs from 4.9.4 and 4.9.6:
 - The pipe protocol, version 1 (its text is at the top of the program): `wrap` gets the **certificate**, not its GUID, so the helper reads no file; the caller reads the cached one, and the helper checks it again before it wraps. `wrap` also gets the
   SID and the format.
 - An answer has one of six states: done, unreachable (try again later), refused by the controller, bad request, unusable key, failed. Only the message on standard error says more, and never data of a request.
 - The CN is compared with the realm of the computer's own `smb.conf`.
-- `--controller` is for the lab. Whoever starts the helper in the product never passes it; the reviewer may want it out.
+- The caller reads the certificate only from the root-owned cache, and takes the GUID for its record from bytes 12 to 28 of the wrapped answer.
+- **It protects what passes through it** (C2): no core dump (`RLIMIT_CORE` 0) and not dumpable, set by the helper itself, since a start of a program resets the latter. It ends itself after 30 s, whoever started it.
+  Without `KRB5CCNAME` it does nothing, and it drops the variables from which Samba would take a password or another account.
+- There is no option to name a controller. The lab puts a program in `wbinfo`'s place for test 8 (b), which passes: a computer of the domain that is no controller gets nothing.
+- Before step 5: one run against a Windows Server controller (its certificate, the three-part name, the unsealing of its answers).
 
 ### 4.10 Step 2 in detail: the PAM module for local accounts
 
