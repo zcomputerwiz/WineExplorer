@@ -27,6 +27,7 @@
  *   leave-links    (suite only) leave HKCU\Software\WexKeyRightsLinks with a value "Stays" and two links, "own" to
  *             itself and "machine" to HKLM\Software\WexLinkTarget; prints sid=<the user's SID>
  *   owners-admin   an elevated one can name Administrators, and anybody with SeRestorePrivilege
+ * A second argument names a file for the output (an elevated program has no console here).
  * All but the last use a volatile key of their own below HKCU\Software, a temporary file and this process, and remove
  * what they made. Prints "ok ..." / "FAIL ..." lines and "<mode>=PASS" or "<mode>=FAIL".
  */
@@ -368,6 +369,35 @@ static void test_unchanged_owner(void)
     CloseHandle( event );
 }
 
+/* a new key whose descriptor names SYSTEM as owner */
+static void test_create_owned( BOOL allowed )
+{
+    SECURITY_ATTRIBUTES sa = { sizeof(sa) };
+    WCHAR *owner;
+    LSTATUS err;
+    HKEY key;
+
+    ConvertStringSecurityDescriptorToSecurityDescriptorW( L"O:SYD:(A;;KA;;;WD)", SDDL_REVISION_1, &sa.lpSecurityDescriptor, NULL );
+    err = RegCreateKeyExW( root, L"owned", 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, &sa, &key, NULL );
+    if (allowed)
+    {
+        check( !err, "create", "a key that SYSTEM owns, with SeRestorePrivilege", err );
+        if (!err)
+        {
+            owner = get_owner( key );
+            check( owner && !wcscmp( owner, L"S-1-5-18" ), "the owner of", "the new key is SYSTEM", 0 );
+            LocalFree( owner );
+        }
+    }
+    else check( err == ERROR_INVALID_OWNER, "refused, create", "a key that SYSTEM owns", err );
+    if (!err)
+    {
+        pNtDeleteKey( key );
+        RegCloseKey( key );
+    }
+    LocalFree( sa.lpSecurityDescriptor );
+}
+
 static BOOL enable_restore(void)
 {
     TOKEN_PRIVILEGES tp = { 1 };
@@ -431,7 +461,9 @@ static void test_owners( BOOL admin )
             ret = set_owner( handles[i], L"SY" );
             check( ret, "set the owner of", detail, ret ? 0 : GetLastError() );
         }
+        test_create_owned( TRUE );
     }
+    else test_create_owned( FALSE );
     RegCloseKey( handles[0] );
     for (i = 1; i < 5; i++) CloseHandle( handles[i] );
     if (!admin) test_unchanged_owner();
@@ -456,6 +488,7 @@ int main( int argc, char **argv )
     CloseHandle( token );
 
     if (!strcmp( mode, "leave-links" )) return leave_links();
+    if (argc > 2 && !freopen( argv[2], "w", stdout )) return 3;
 
     swprintf( root_name, 64, L"Software\\WexKeyRights%lu", GetCurrentProcessId() );
     if (RegCreateKeyExW( HKEY_CURRENT_USER, root_name, 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, NULL, &root, &disposition ) ||

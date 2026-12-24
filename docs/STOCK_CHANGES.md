@@ -124,6 +124,9 @@ experimental entry below names its feature.
   owner (its user, a group with SE_GROUP_OWNER, or SeRestorePrivilege enabled), else STATUS_INVALID_OWNER, also if that
   is the owner already. For every kind of object, while elevation is enforced; creation had this check. The proxies of
   session 0's objects refuse every descriptor as before, but a foreign owner now with this status.
+  For a registry client of session 0 it is enough that the token holds SeRestorePrivilege and could enable it
+  (`token_may_give_any_owner`): session 0 has the token as it was when the client opened its channel. So a program that
+  holds the privilege and has not enabled it may name any owner for a key, where Windows gives error 1307.
 * `server/registry.c` `check_create_subkey`: a link needs KEY_CREATE_LINK on the parent, with KEY_CREATE_SUB_KEY.
 * `server/registry.c` `link_target_allowed`: a link in a user's hive leads into that user's hives only (`<SID>` and
   `<SID>_Classes`); anything else gives STATUS_ACCESS_DENIED to everybody, elevated or not. Always: it says where a name

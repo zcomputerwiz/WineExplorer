@@ -2929,8 +2929,9 @@ if section key_rights; then set +e; ( section_enter
     el_clean; touch "$EL/approve.all"
     for arch in 64 32; do
         run_as "$ADM" install -m 0755 "$ROOT/probes/keyrights$arch.exe" "$EL/keyrights$arch.exe"
-        OUT="$(bprobe "$ADM" 64 runcmd "$(winpath "$EL/keyrights$arch.exe")" owners-admin 0)" || true
-        grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; soft_fail "key_rights: the owners an elevated administrator may set, $arch bit"; continue; }
+        rm -f "$EL/out.keyrights"
+        OUT="$(bprobe "$ADM" 64 runcmd "$(winpath "$EL/keyrights$arch.exe")" "owners-admin $(winpath "$EL/out.keyrights")" 0)" || true
+        grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; grep -v '^ok ' "$EL/out.keyrights" >&2; soft_fail "key_rights: the owners an elevated administrator may set, $arch bit"; continue; }
         ok key_rights_owners_elevated_$arch
     done
     # an elevated program that follows a link in the user's hive does not leave it either
