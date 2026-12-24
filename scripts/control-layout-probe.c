@@ -6,7 +6,7 @@
  *
  * Writes the rectangles to OUT.txt and pictures of the screen to OUT-*.bmp, to be compared with Windows. The pictures of a run on Windows
  * stay out of the repository.
- * Usage: control-layout-probe.exe OUT
+ * Usage: control-layout-probe.exe OUT; LAYOUT_DARK=1 in the environment: as a program in dark mode, for its menus
  * Build: x86_64-w64-mingw32-gcc -O2 -municode -mwindows -o control-layout-probe.exe control-layout-probe.c -luxtheme -lcomctl32 -lgdi32 -luser32
  */
 
@@ -341,6 +341,11 @@ int WINAPI wWinMain( HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int sho
 
     lstrcpynW( prefix, cmdline, MAX_PATH - 40 );
     _snwprintf( path, MAX_PATH, L"%ls.txt", prefix );
+    if (GetEnvironmentVariableW( L"LAYOUT_DARK", NULL, 0 ))   /* a program in dark mode: SetPreferredAppMode(ForceDark) */
+    {
+        int (WINAPI *set_app_mode)( int ) = (void *)GetProcAddress( LoadLibraryW( L"uxtheme.dll" ), MAKEINTRESOURCEA(135) );
+        if (set_app_mode) set_app_mode( 2 );
+    }
     if (!prefix[0] || !(out = _wfopen( path, L"w" ))) return 1;
     activate_v6();
     SetProcessDPIAware();

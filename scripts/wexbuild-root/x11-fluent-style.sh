@@ -21,6 +21,7 @@ $CC -O2 -municode -mwindows -o "$OUT/gallery.exe" "$SELF_DIR/../theme-gallery-pr
 $CC -O2 -municode -mwindows -o "$OUT/scroll.exe" "$SELF_DIR/../scroll-hover-probe.c" -lgdi32 -luser32 -lcomctl32 || exit 2
 $CC -O2 -municode -mwindows -o "$OUT/layout.exe" "$SELF_DIR/../control-layout-probe.c" -luxtheme -lcomctl32 -lgdi32 -luser32 || exit 2
 $CC -O2 -municode -mwindows -o "$OUT/dark.exe" "$SELF_DIR/../dark-controls-probe.c" -luxtheme -lcomctl32 -lgdi32 -luser32 || exit 2
+$CC -O2 -municode -o "$OUT/mode.exe" "$SELF_DIR/../dark-mode-probe.c" -luxtheme -lgdi32 -luser32 -ladvapi32 || exit 2
 $CC -O2 -municode -mwindows -o "$OUT/task.exe" "$SELF_DIR/../task-dialog-probe.c" -lcomctl32 -lgdi32 -luser32 || exit 2
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINE_X11_RETAIN_DESKTOP=1
 unset WAYLAND_DISPLAY DISPLAY
@@ -73,7 +74,7 @@ theme Fluent; look fluent                       # the gallery was made with Clas
 ./wine taskkill /f /im gallery.exe >/dev/null 2>&1; gallery states; look fluent-states
 ./wine taskkill /f /im gallery.exe >/dev/null 2>&1; timeout 60 ./wine "$OUT/scroll.exe" "Z:$OUT/scroll.log" >/dev/null 2>&1
 tr -d '\r' <"$OUT/scroll.log" >"$OUT/scroll.txt"; layout fluent; timeout 60 ./wine "$OUT/task.exe" "Z:$OUT/task" >/dev/null 2>&1
-timeout 60 ./wine "$OUT/dark.exe" "Z:$OUT/dark" >/dev/null 2>&1; gallery
+timeout 60 ./wine "$OUT/dark.exe" "Z:$OUT/dark" >/dev/null 2>&1; timeout 60 ./wine "$OUT/mode.exe" "Z:$OUT/mode.log" dark >/dev/null 2>&1; gallery
 theme Classic; look classic-again
 theme Luna; look luna
 theme Fluent; theme Luna; look luna-again
@@ -144,9 +145,18 @@ n = part(shot("luna", "tip"), (0xff, 0xff, 0xe1)); check("Luna's tool tip is the
 n = part(shot("luna", "menu"), (0xf9, 0xf9, 0xf9)); check("Luna's menu too", n < 1000, f"{n} pixels of Fluent's colour, some are in the shadow")
 im = Image.open(f"{out}/dark-tree.bmp").convert("RGB")
 for what, place, want in (("push button", (20, 15), (0x33,) * 3), ("list of a combo box", (20, 108), (0x33,) * 3), ("scroll bar of a text", (285, 230), (0x17,) * 3),
-                          ("scroll bar of a tree", (605, 130), (0x17,) * 3), ("scroll bar", (20, 288), (0x17,) * 3), ("background of a tree", (560, 60), (0x20,) * 3)):
+                          ("corner between two scroll bars", (292, 262), (0x38,) * 3), ("scroll bar of a tree", (605, 130), (0x17,) * 3), ("scroll bar", (20, 288), (0x17,) * 3), ("background of a tree", (560, 60), (0x20,) * 3)):
     check(f"dark look: {what}", im.getpixel(place) == want, "%02x%02x%02x" % im.getpixel(place))
 n = part(im, (0x60, 0xcd, 0xff)); check("dark look: marks and the selected item of the tree in light blue", n > 200, f"{n} pixels")
+modes = {}
+for line in open(f"{out}/mode.log", errors="replace").read().splitlines():
+    if line.startswith("mode "): modes[line[5]] = found = []
+    elif modes: found.append(line)
+def dark(mode, start): return next((l for l in modes.get(mode, []) if l.split("button")[0].strip() == start), "")
+for what, line, want in (("a program that did not ask has a light menu", dark("0", "no window"), "menu f9f9f9"), ("a program that allows it has a dark menu", dark("1", "no window"), "menu 2b2b2b"),
+                         ("its windows stay light until it allows each", dark("1", "0>-1>0 Explorer"), "button fdfdfd"), ("then they are dark", dark("1", "0>0>1 Explorer"), "button 333333"),
+                         ("combo boxes too", dark("1", "0>0>1 CFD"), "combo 333333"), ("a program can stay light", dark("3", "0>0>0 Explorer"), "button fdfdfd")):
+    check(f"dark mode: {what}", want in line, line.strip()[:120])
 def task(name): return Image.open(f"{out}/task-{name}.bmp").convert("RGB")
 im = task("full"); column = [im.getpixel((1, y)) for y in range(im.height)]
 check("task dialog: a white panel, a line, a gray one", column[0] == (255, 255, 255) and column[-1] == (0xf0, 0xf0, 0xf0) and column.count((0xdf, 0xdf, 0xdf)) == 2,

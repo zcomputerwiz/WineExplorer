@@ -298,9 +298,10 @@ PASS (Bob desktop 5 s after logon); screenshots in /tmp/vmtest/gemini-wow64-test
 
 ---
 
-## Visual style (2026-12-24, slices 1 to 3 of 4)
+## Visual style (2026-12-24)
 
-`src/resources/themes/fluent-open` is an open visual style for the Fluent theme, in the light look of Windows 11:
+`src/resources/themes/fluent-open` is an open visual style for the Fluent theme, in the light look of Windows 11, with the dark parts for
+programs that ask for them:
 
 - `textfiles/NormalFluent.INI`: colours, fonts and sizes, as measured on Windows 11 with `scripts/style-numbers-probe.c`.
 - `parts.py`: draws the pictures of the parts as SVG when the style is built. They are our own drawings from the measured
@@ -311,7 +312,7 @@ PASS (Bob desktop 5 s after logon); screenshots in /tmp/vmtest/gemini-wow64-test
 
 What it has: push buttons, check boxes, radio buttons, group boxes, command links, edits, combo boxes (slice 1); scroll bars
 and tabs (slice 2); headers, tree glyphs, status bars, tool bars, spin buttons, progress and track bars, menus, tool tips,
-the items of lists and trees, and task dialogs (slice 3). The dark parts come with slice 4.
+the items of lists and trees, and task dialogs (slice 3); the dark parts (slice 4).
 
 - **Scroll bars** are a thin line without arrows. While the mouse is on the bar, or holds its thumb, the line is thick and
   the arrows show, as on Windows 11. The width of both follows the scale. The arrows grow with the scale too; Windows 11 keeps
@@ -329,7 +330,16 @@ the items of lists and trees, and task dialogs (slice 3). The dark parts come wi
   the header. Compared with Windows: report view with whole-row selection, 96 DPI. Not compared: the icon views, trees with
   `TVS_TRACKSELECT`, and menus, tool tips and lists at higher DPI (looked at with 144 only).
 - **Task dialogs** have the white panel, the blue instruction and the line above the buttons. The arrangement of the controls is
-  Wine's own.
+  Wine's own: Windows leaves more room above and below the panel, has smaller buttons without a dotted line when the dialog opens, and
+  round icons in newer colours.
+- **Dark parts:** `SetWindowTheme(hwnd, L"DarkMode_Explorer", NULL)` gives dark buttons, edits, scroll bars, trees and tool tips,
+  `DarkMode_CFD` dark combo boxes and edits, `DarkMode_ItemsView` dark lists and headers. This works for every program, as on Windows.
+  `SetPreferredAppMode`, `AllowDarkModeForWindow` and their queries (ordinals of `uxtheme`) follow the rules measured on Windows 11
+  (`scripts/dark-mode-probe.c`): while the applications are set to dark, the windows that a program allows get the dark parts for
+  their usual names, and its popup menus are dark. The Fluent theme itself stays light: no switch for a dark desktop yet.
+  Differences: the text of dark radio buttons is white here, on Windows it stays black; an edit without anything to scroll sideways
+  shows no arrows in its disabled bar, a disabled scroll bar control shows them, and on Windows it is the other way round. Windows 11
+  also has the newer names `DarkMode_DarkTheme` and `DarkMode_Explorer` for tabs, tool bars, combo boxes and progress bars; here they are light.
 - **Transition times:** the style has those of Windows 11 for push buttons, edits, combo boxes and spin buttons, for programs that ask
   (`GetThemeTransitionDuration`). Nothing fades here: `BeginBufferedAnimation` is a stub in Wine.
 - **Tool bars:** the arrow of a button with `BTNS_WHOLEDROPDOWN` is still the old triangle, and the text of a disabled button

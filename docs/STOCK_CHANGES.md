@@ -12373,3 +12373,18 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - `dlls/comctl32_v6/taskdialog.c`: with a style that has `TDLG_PRIMARYPANEL`, the panels, the line above the footer, the font and colour of the
   instruction, and a little more room between the panels. Without one nothing changes.
 - Test: `scripts/wexbuild-root/x11-fluent-style.sh`.
+
+## uxtheme: sections of an application, and dark mode (2026-12-24)
+
+- `dlls/uxtheme/msstyles.c`: a section `App::Class.Part` inherits from `Class.Part` of the same style. Before, it had only the properties written
+  in it, and all others came from the globals. Luna's `App::Class` sections gain parts by this; Aero's pictures are the same, and so are the
+  classes without an application (`scripts/style-numbers-probe.c`).
+- `dlls/uxtheme/scrollbar.c`, `system.c` (`UXTHEME_OpenScrollBarTheme`): the scroll bars of a window follow the name given to `SetWindowTheme`.
+  `dlls/uxtheme/scrollbar.c` (`draw_corner`): the corner between them has the colour `FillColorHint` of the style's scroll bar class, if there is one.
+  For that `dlls/win32u/defwnd.c` fills the corner before it draws the bars, no longer after.
+- `dlls/uxtheme/system.c`, `uxtheme.spec`: `SetPreferredAppMode`, `AllowDarkModeForWindow`, `IsDarkModeAllowedForWindow` were stubs,
+  `IsDarkModeAllowedForApp` (139) is new. The rules are measured on Windows 11 (`scripts/dark-mode-probe.c`). Without such a call, or with a style
+  without `DarkMode` sections, nothing changes.
+- `dlls/comctl32/treeview.c`: a tree with a theme fills its background with its own colour (`TVM_SETBKCOLOR`), not always with the window colour.
+- `dlls/comctl32_v6/taskdialog.c`: the arrow of the details comes from the style if it has `TDLG_EXPANDOBUTTON`.
+- Test: `scripts/wexbuild-root/x11-fluent-style.sh`.
