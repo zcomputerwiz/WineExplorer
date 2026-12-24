@@ -125,8 +125,13 @@ experimental entry below names its feature.
   is the owner already. For every kind of object, while elevation is enforced; creation had this check. The proxies of
   session 0's objects refuse every descriptor as before, but a foreign owner now with this status.
   For a registry client of session 0 it is enough that the token holds SeRestorePrivilege and could enable it
-  (`token_may_give_any_owner`): session 0 has the token as it was when the client opened its channel. So a program that
-  holds the privilege and has not enabled it may name any owner for a key, where Windows gives error 1307.
+  (`token_may_give_any_owner`): session 0 has the token as it was when the client opened its channel. This opens nothing
+  that was closed: the program can enable the privilege and start a child, whose own channel then has it enabled. Which
+  privileges the token holds is the word of the user's server; session 0 checks the token's user only, so the system
+  role of a user's session counts with SYSTEM's privileges (B133). Below High the privilege does not count.
+  Known differences, for keys only:
+  - a program that holds the privilege and has not enabled it may name any owner (Windows: error 1307);
+  - so may one that has removed the privilege, or lowered its integrity, after it first used the registry.
 * `server/registry.c` `check_create_subkey`: a link needs KEY_CREATE_LINK on the parent, with KEY_CREATE_SUB_KEY.
 * `server/registry.c` `link_target_allowed`: a link in a user's hive leads into that user's hives only (`<SID>` and
   `<SID>_Classes`); anything else gives STATUS_ACCESS_DENIED to everybody, elevated or not. Always: it says where a name
