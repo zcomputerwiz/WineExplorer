@@ -24,6 +24,7 @@
  *   create    owner and DACL of a new key that inherits nothing
  *   links     the right to make a link, and where a link in a user's hive may lead
  *   owners    an ordinary token cannot make somebody else the owner of a key, file, pipe, section or process
+ *   impersonate    the registry checks the thread's token, not the process's
  *   leave-links    (suite only) leave HKCU\Software\WexKeyRightsLinks with a value "Stays" and two links, "own" to
  *             itself and "machine" to HKLM\Software\WexLinkTarget; prints sid=<the user's SID>
  *   owners-admin   an elevated one can name Administrators, and anybody with SeRestorePrivilege
@@ -412,6 +413,120 @@ static BOOL enable_restore(void)
     return ret;
 }
 
+/* the thread takes a copy of the process's token without its privileges and with one group or user for denial only */
+static BOOL impersonate_without( const WCHAR *name )
+{
+    HANDLE token, restricted, copy;
+    SID_AND_ATTRIBUTES disable = { 0 };
+    BOOL ret = FALSE;
+
+    if (!ConvertStringSidToSidW( name, &disable.Sid )) return FALSE;
+    if (OpenProcessToken( GetCurrentProcess(), TOKEN_ALL_ACCESS, &token ))
+    {
+        if (CreateRestrictedToken( token, DISABLE_MAX_PRIVILEGE, 1, &disable, 0, NULL, 0, NULL, &restricted ))
+        {
+            if (DuplicateTokenEx( restricted, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenImpersonation, &copy ))
+            {
+                ret = SetThreadToken( NULL, copy );
+                CloseHandle( copy );
+            }
+            CloseHandle( restricted );
+        }
+        CloseHandle( token );
+    }
+    LocalFree( disable.Sid );
+    return ret;
+}
+
+/* a key that only the user may open is closed to a thread whose token has the user for denial only */
+static void test_impersonate(void)
+{
+    SECURITY_ATTRIBUTES sa = { sizeof(sa) };
+    WCHAR sddl[200];
+    LSTATUS err;
+    HKEY key, key2;
+
+    swprintf( sddl, 200, L"D:P(A;;KA;;;%ls)", me );
+    ConvertStringSecurityDescriptorToSecurityDescriptorW( sddl, SDDL_REVISION_1, &sa.lpSecurityDescriptor, NULL );
+    err = RegCreateKeyExW( root, L"imp", 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, &sa, &key, NULL );
+    LocalFree( sa.lpSecurityDescriptor );
+    check( !err, "create", "a key for the user only", err );
+    if (err) return;
+    err = RegOpenKeyExW( root, L"imp", 0, KEY_READ, &key2 );
+    check( !err, "open", "the key as the process", err );
+    if (!err) RegCloseKey( key2 );
+    check( impersonate_without( me ), "impersonate", "a token with the user for denial only", GetLastError() );
+    err = RegOpenKeyExW( root, L"imp", 0, KEY_READ, &key2 );
+    if (!err) RegCloseKey( key2 );
+    RevertToSelf();
+    check( err == ERROR_ACCESS_DENIED, "refused, open", "the key while impersonating", err );
+    pNtDeleteKey( key );
+    RegCloseKey( key );
+}
+
+/* a program with a Low copy of this process's token: it may change the owner of the key, but not to SYSTEM (an elevated
+ * token's SeRestorePrivilege cannot be enabled at Low) */
+static void test_low_owner(void)
+{
+    TOKEN_MANDATORY_LABEL label = { { NULL, SE_GROUP_INTEGRITY } };
+    SECURITY_ATTRIBUTES sa = { sizeof(sa) };
+    PROCESS_INFORMATION pi = { 0 };
+    STARTUPINFOW si = { sizeof(si) };
+    WCHAR exe[MAX_PATH], cmd[MAX_PATH + 120];
+    HANDLE token, copy = 0;
+    DWORD code = ~0u;
+    LSTATUS err;
+    HKEY key;
+    BOOL ret;
+
+    ConvertStringSecurityDescriptorToSecurityDescriptorW( L"D:P(A;;KA;;;WD)S:(ML;;NW;;;LW)", SDDL_REVISION_1,
+                                                          &sa.lpSecurityDescriptor, NULL );
+    err = RegCreateKeyExW( root, L"low", 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, &sa, &key, NULL );
+    LocalFree( sa.lpSecurityDescriptor );
+    check( !err, "create", "a key with the label Low", err );
+    if (err) return;
+    ConvertStringSidToSidW( L"S-1-16-4096", &label.Label.Sid );
+    ret = OpenProcessToken( GetCurrentProcess(), TOKEN_ALL_ACCESS, &token ) &&
+          DuplicateTokenEx( token, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenPrimary, &copy ) &&
+          SetTokenInformation( copy, TokenIntegrityLevel, &label, sizeof(label) + GetLengthSid( label.Label.Sid ) );
+    check( ret, "make", "a Low copy of the token", ret ? 0 : GetLastError() );
+    GetModuleFileNameW( NULL, exe, MAX_PATH );
+    swprintf( cmd, MAX_PATH + 120, L"\"%ls\" low-owner %ls\\low", exe, root_name );
+    ret = CreateProcessAsUserW( copy, exe, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi );
+    check( ret, "start", "a program with it", ret ? 0 : GetLastError() );
+    if (ret)
+    {
+        WaitForSingleObject( pi.hProcess, 60000 );
+        GetExitCodeProcess( pi.hProcess, &code );
+        CloseHandle( pi.hThread );
+        CloseHandle( pi.hProcess );
+        /* its answers for its own SID and for SYSTEM */
+        check( LOWORD(code) == 0, "at Low, set the owner of", "a key: one's own SID", LOWORD(code) );
+        check( HIWORD(code) == ERROR_INVALID_OWNER, "refused at Low, the owner of", "a key: SYSTEM", HIWORD(code) );
+    }
+    CloseHandle( copy );
+    CloseHandle( token );
+    LocalFree( label.Label.Sid );
+    pNtDeleteKey( key );
+    RegCloseKey( key );
+}
+
+/* the program of test_low_owner */
+static int low_owner( const char *path )
+{
+    DWORD own, system;
+    WCHAR name[100];
+    LSTATUS err;
+    HKEY key;
+
+    swprintf( name, 100, L"%hs", path );
+    if ((err = RegOpenKeyExW( HKEY_CURRENT_USER, name, 0, WRITE_OWNER, &key ))) return MAKELONG( err, err );
+    own = set_owner( key, me ) ? 0 : GetLastError();
+    system = set_owner( key, L"SY" ) ? 0 : GetLastError();
+    RegCloseKey( key );
+    return MAKELONG( own, system );
+}
+
 static void test_owners( BOOL admin )
 {
     static const char *kinds[] = { "a key", "a file", "a pipe", "a section", "a process" };
@@ -467,8 +582,18 @@ static void test_owners( BOOL admin )
             check( ret, "set the owner of", detail, ret ? 0 : GetLastError() );
         }
         test_create_owned( TRUE );
+        /* the privilege is on in the process, and the thread's token does not have it */
+        check( impersonate_without( L"BA" ), "impersonate", "a token without privileges and Administrators", GetLastError() );
+        for (i = 0; i < 5; i++)
+        {
+            sprintf( detail, "%s: SYSTEM, while impersonating a limited token", kinds[i] );
+            ret = set_owner( handles[i], L"SY" );
+            check( !ret && GetLastError() == ERROR_INVALID_OWNER, "refused, the owner of", detail, ret ? 0 : GetLastError() );
+        }
+        RevertToSelf();
     }
     else test_create_owned( FALSE );
+    test_low_owner();
     RegCloseKey( handles[0] );
     for (i = 1; i < 5; i++) CloseHandle( handles[i] );
     if (!admin) test_unchanged_owner();
@@ -493,6 +618,7 @@ int main( int argc, char **argv )
     CloseHandle( token );
 
     if (!strcmp( mode, "leave-links" )) return leave_links();
+    if (!strcmp( mode, "low-owner" ) && argc > 2) return low_owner( argv[2] );
     if (argc > 2 && !freopen( argv[2], "w", stdout )) return 3;
 
     swprintf( root_name, 64, L"Software\\WexKeyRights%lu", GetCurrentProcessId() );
@@ -508,7 +634,8 @@ int main( int argc, char **argv )
     else if (!strcmp( mode, "links" )) test_links();
     else if (!strcmp( mode, "owners" )) test_owners( FALSE );
     else if (!strcmp( mode, "owners-admin" )) test_owners( TRUE );
-    else { printf( "usage: probe <rename|create|links|owners|owners-admin>\n" ); failures++; }
+    else if (!strcmp( mode, "impersonate" )) test_impersonate();
+    else { printf( "usage: probe <rename|create|links|owners|owners-admin|impersonate>\n" ); failures++; }
 
     wipe( root );
     check( !pNtDeleteKey( root ), "clean", "the probe's key is removed", 0 );
