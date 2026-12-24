@@ -59,12 +59,15 @@ slept. How long a looping sound goes on (the VM has no sound).
 - **The time.** The shell waits for the next entry's time, but never longer than 30 seconds, looks at the folder again and compares with the time in UTC. It does not rely on
   messages: `WM_TIMECHANGE` is sent only by our own Date and Time applet, not after a correction by NTP or `timedatectl`, and nothing sends
   `WM_POWERBROADCAST`. This covers standby, NTP, a clock set by hand and a change of the time zone.
-- **Claiming.** A shell claims a due entry by renaming its file; the new name has the logon and the number of tries. Of two shells only one can
-  succeed, so two sessions of one user need no mutex that another program could hold. The session in use claims at once; one that is locked
+- **Claiming.** A shell claims a due entry by renaming its file; the new name has the logon, the time of the claim and the number of tries. Both
+  names are in the same folder, or the renaming would not be one step. Of two shells only one can succeed, so two sessions of one user need no mutex that another program could hold. The session in use claims at once; one that is locked
   or in the background waits 5 seconds first, so that the notification comes where the user is.
 - **Neither lost nor twice.** Claimed means "due"; when it is on the screen the file is renamed once more to "shown". A plain one is then removed, an
   alarm when the user has answered. A shell that starts again **in the same logon** shows what is due and not shown, an alarm that has no
   answer, and what became due while no shell ran. It is shown twice only if the shell ends between the screen and the second renaming.
+- **A claim whose shell has died.** The next shell of the same logon takes it back when it starts. The shell of another session of the user takes it
+  when the claim is older than a minute, is not marked "shown", and no shell answers on the pipe of the session that claimed it; again by
+  renaming, so that only one can. This counts as a try.
 - **A limit on tries.** The second try is without the picture. After that the entry is removed and logged, so that a notification that ends the shell
   cannot keep it from staying up.
 - **Another logon.** What became due while the computer was off or nobody was logged on is not shown, an alarm too, as Windows does it for a machine
