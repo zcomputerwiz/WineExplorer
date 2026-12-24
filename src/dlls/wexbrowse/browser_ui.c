@@ -1170,7 +1170,7 @@ void browser_command(explorer_info *info, UINT id)
         break;
     case GO_BUTTON:
     {
-        WCHAR text[MAX_PATH];
+        WCHAR text[MAX_PATH] = { 0 };
         HWND edit = (HWND)SendMessageW(info->path_box, CBEM_GETEDITCONTROL, 0, 0);
         LPITEMIDLIST pidl;
 
