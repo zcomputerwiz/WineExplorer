@@ -100,6 +100,11 @@ for a, b in (("classic", "classic-again"), ("luna", "luna-again"), ("aero", "aer
 check("Fluent has no frame colour of Aero's", not any(l.startswith("frame") for l in text("fluent-after-aero")))
 for name, style in (("classic", 3), ("luna", 3), ("aero", 1), ("fluent", 0), ("fluent-after-aero", 0)):
     check(f"{name}: the style of its frames", f"style of the frames 0x{style}" in text(name), style)
+# a theme that comes with other frames must leave no height behind: Classic, Fluent, Classic, Luna, Fluent, Luna, Aero, Fluent, Aero
+for name, height in (("classic", 18), ("fluent", 22), ("classic-again", 18), ("luna", 25), ("luna-again", 25), ("aero", 25),
+                     ("fluent-after-aero", 22), ("aero-again", 25)):
+    sizes = [l for l in text(name) if l.startswith("scroll")]
+    check(f"{name}: a caption of {height} pixels", len(sizes) == 1 and f" caption {height} " in sizes[0], "; ".join(sizes))
 n = count(picture("fluent"), (150, 48, 330, 62), (0xf3, 0xf3, 0xf3), 1); check("the caption is that of the modern frame", n > 2500, f"{n} of 2520 pixels")
 im = picture("fluent")
 n = count(im, (40, 40, 480, 220), (0x00, 0x5f, 0xb8)); check("check box and radio button are Fluent's after the change", n > 100, f"{n} pixels")

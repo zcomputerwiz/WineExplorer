@@ -206,6 +206,27 @@ static void test_last_meaningful_line(const char *dir)
     assert(strcmp(out, "error: ...") == 0);
 }
 
+static void test_uefi_start_missing(const char *dir)
+{
+#define LEFT "  " WEX_VINTNER_LEFT WEX_VINTNER_NO_UEFI ": EFI/BOOT/BOOTX64.EFI was left alone\n"
+#define RUN "--- vintner install --disk /dev/sda --firmware both --recovery-title x\n"
+    static const struct { const char *log; bool missing; } cases[] = {
+        { RUN "installed: 9 changes\n=== done\n", false },
+        { RUN LEFT "installed: 9 changes\n=== done\n", true },
+        { RUN LEFT "=== FAILED (exit 1)\n" RUN "installed: 9 changes\n=== done\n", false },   /* a second run */
+        { RUN "  " WEX_VINTNER_LEFT "the BIOS boot code was not written\n", false },
+        { "", false },
+    };
+    char path[512];
+    snprintf(path, sizeof(path), "%s/start.log", dir);
+    assert(!wex_uefi_start_missing(path));
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        write_bytes(path, (const unsigned char *)cases[i].log, strlen(cases[i].log));
+        assert(wex_uefi_start_missing(path) == cases[i].missing);
+    }
+    unlink(path);
+}
+
 int main(void)
 {
     char tmpl[] = "/tmp/wex-sb-test-XXXXXX";
@@ -216,6 +237,7 @@ int main(void)
     test_password_generation(dir);
     test_password_validation_and_temp(dir);
     test_last_meaningful_line(dir);
+    test_uefi_start_missing(dir);
 
     /* Remove temp fixtures. */
     const char *files[] = {

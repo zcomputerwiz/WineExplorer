@@ -87,6 +87,7 @@ typedef struct {
     uint64_t num_sectors;
     size_t partno;
     bool is_free_space;
+    bool on_disk;          /* the kernel has it at this place and size; false: only in Setup's unwritten table */
     bool is_esp;
     SystemPartKind sys_kind;
     int disk_index;

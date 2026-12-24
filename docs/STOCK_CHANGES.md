@@ -6,6 +6,23 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## winhttp: compressed answers (B330, Wine branch `claude/winhttp-gzip`, batch 1268, 2026-12-23)
+
+* `dlls/winhttp/request.c`, `gzip_fill_buffer`: new output is written behind the bytes that are not read yet. It went on top of them when a program read more than the buffer had left, for example 10000 bytes at a time from the
+  buffer of 8192: the data came out damaged, without an error.
+* The same function: when the compressed data ends inside a chunked answer, the rest of that answer is read too, up to 64 KB; if it does not end there, the connection is closed and the request reads nothing more. The last chunk stayed
+  on a kept connection, and the next request read it as its answer (`ERROR_WINHTTP_INVALID_SERVER_RESPONSE`). Windows waits for that end as well (measured on Windows 11).
+* Both faults are stock Wine's. Always on. Test: `winhttp:winhttp` `test_gzip_large_and_keepalive`.
+
+## wpnapps, windows.ui, twinapi.appcore: what the Store, Clock and other applications ask for at their start (batch 1268, 2026-12-23)
+
+* `dlls/wpnapps/toast_notification.c` (branch `claude/toast-notifier`): `CreateToastNotifier()` of the calling application, with the empty schedule; `ERROR_NOT_FOUND` without a package identity. Notifications are not shown: the notifier says
+  that they are turned off, and `Show` and `Hide` succeed. The Windows Clock ended at its start without it.
+* `dlls/windows.ui/compositioneffect.c`, new, and `include/windows.ui.composition.idl` (branch `claude/effect-parameter`): `CompositionEffectSourceParameter`, the name of an effect's source.
+* `dlls/twinapi.appcore/core_application.c` (branch `claude/core-properties`): `CoreApplication.Properties`, one property set for the process, empty at first. Nobody is told when it changes yet: `MapChanged` of wintypes' `PropertySet`
+  is not implemented. The Microsoft Store ended at its start without it.
+* The behaviour was measured on Windows 11; always on. Tests: `wpnapps:wpnapps`, `windows.ui:compositioneffect`, `twinapi.appcore:twinapi`.
+
 ## shell32, comdlg32, loader: Folder Options, Recycle Bin Properties, and SHGetSetSettings (Wine branch `claude/folder-options`, batch 1266, 2026-12-23)
 
 * `include/shlobj.h`: added missing XP/Vista `SSF_*` masks (`SSF_SERVERADMINUI`, `SSF_SORTCOLUMNS`, `SSF_FILTER`,
@@ -12166,6 +12183,28 @@ without the host, as before.
   the window manager does it).
 - Test: `scripts/wexbuild-root/x11-two-monitors.sh`, `CASE=unplug-windows` of `wayland-placement-cases.sh`.
 
+## server: an internal hardware message wakes the next thread when it is taken (BINT-85, Wine branch `claude/shared-queue-wake`, 2026-12-23)
+
+- `server/queue.c`: `WM_WINE_SETCURSOR` and `WM_WINE_CLIPCURSOR` are removed when they are handed over. `process_driver_events` asks for
+  internal messages only, and no internal bit is left then, so the thread sends no further request. Another thread with the same
+  input that had been told to wait for it stayed asleep, with a click or key in the queue. `wake_next_hardware_thread` sets the bits
+  of the thread the first message left is for.
+- Messages before it that no thread of this input will get are dropped on the way, as `get_hardware_message` does; both use
+  `drop_hardware_message` now. Ordinary messages are not touched: their thread asks again and wakes the next one itself.
+- Test: `dlls/user32/tests/input.c`, `test_shared_queue_click`.
+
+## winex11.drv, win32u: no earlier cursor position comes back (B322, BINT-62 (b), Wine branch `claude/x11-mouse-echo`, 2026-12-23)
+
+- `dlls/winex11.drv/mouse.c`, `X11DRV_EnterNotify`: in a virtual desktop an enter event is a mouse move only at the end of a grab
+  (`NotifyUngrab`), and only when the cursor has not moved in the last 100 ms (`cursor_moved_recently`). `SetCursorPos` makes a grab
+  itself, and the event reached another process after the program had moved the mouse on. A mouse that moves into a window sends a
+  `MotionNotify` as well. `keymapnotify_hwnd` is set for every event, as before. Without a virtual desktop nothing changes.
+- `dlls/win32u/input.c`, `NtUserGetCursorPos`: the last cursor move may be up to a second later than the tick count, which the server
+  updates only now and then; it looked very old then, and the driver was asked for the position. Not a signed comparison: a new desktop's
+  last move is 0, which would be a fresh one on a machine that has been up for 25 to 49 days.
+- Tests: `dlls/user32/tests/input.c` (`test_SetCursorPos`, a loop with `ClipCursor`; `test_shared_queue_click`, keys too),
+  `scripts/wexbuild-root/x11-mouse-echo.sh`.
+
 ### Text is measured the way it is drawn (2026-12-23, B319)
 
 - `dlls/win32u/font.c`, `freetype.c`, `ntgdi_private.h`: character widths and text extents, and `GetGlyphOutline` with
@@ -12280,3 +12319,40 @@ settings off too, where it was always 0. That value is 0 by default.
   gone); the others fail at the same lines without this change, with other messages.
   With the settings off nothing changes.
 - Test: `scripts/wexbuild-root/x11-dwm-frame.sh`, `uxtheme:ncframe`.
+
+## combase: CoRegisterActivationFilter (B328, Wine branch `claude/combase-activation-filter`, 2026-12-23)
+
+`dlls/combase/combase.c`. Was a stub that returned E_NOTIMPL; Word 2024 ends itself on that.
+
+- One filter per process, kept without a reference. The same filter again succeeds, another one gets
+  CO_E_NOT_SUPPORTED, NULL gets E_INVALIDARG.
+- `com_get_class_object` asks it once there is an apartment. A failure is returned as it is; a replacement class goes
+  to the filter again until it leaves the class alone.
+- Measured on Windows 11, 32-bit and 64-bit. Open: the activation type is always ACTIVATIONTYPE_UNCATEGORIZED.
+- Test: `ole32` compobj, `test_CoRegisterActivationFilter`. It stays last, because a filter cannot be removed.
+
+## virtdisk: an ordinary volume is not a virtual disk (B329, Wine branch `claude/virtdisk-not-virtual`, 2026-12-23)
+
+`dlls/virtdisk/virtdisk_main.c`, `GetStorageDependencyInformation`. The stub returned success with no entries; Word 2024
+uses the first entry after a success.
+
+- ERROR_VIRTDISK_NOT_VIRTUAL_DISK when host volumes are asked for. The buffer must hold one version 2 entry, and the
+  version is the caller's (1 or 2). Measured on Windows 11, 32-bit and 64-bit.
+- Known difference: the buffer is cleared for every handle; Windows leaves it alone for a file or a folder.
+- Test: `virtdisk` (0 failures in Wine and on Windows 11).
+
+## riched20: a text host without a format (B331, Wine branch `claude/riched20-null-format`, 2026-12-23)
+
+`dlls/riched20/para.c`. `TxGetCharFormat` and `TxGetParaFormat` may succeed without giving a format, as Excel 2024's host
+does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test_no_host_format`.
+
+## ntdll: Office's own DLLs beat a builtin of the same name (B331, Wine branch `claude/office-dll-load-order`, 2026-12-23)
+
+- `dlls/ntdll/unix/loadorder.c`, `version_heuristics`: a file outside the system directory whose vendor is Microsoft and
+  whose product name starts with "Microsoft Office" gets `native,builtin`. Overrides still come first.
+- Why: Office's `riched20.dll` has exports that the one in Windows lacks, and Office calls them.
+- Reach: of all files of an Office 2024 installation that share a name with a builtin, `riched20.dll` is the only one with
+  that product name. The Visual C++ runtimes, `dbghelp`, `odbc32` and `ucrtbase` in it keep the builtin.
+- Limits: the rule goes by the product name, and only Office 2024 was checked. The override `riched20=builtin` for a
+  program takes it back.
+- Test: `kernel32` loader, `test_office_dll_order`.
