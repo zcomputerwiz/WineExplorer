@@ -28,6 +28,7 @@ The `scripts/wexbuild-root` files are a read-only 2026-11-05 mirror, not proof o
 | Use ChromiumLab VM B | `launch-16g-b.py`, `wait-ssh-b.sh`, `g-b.sh` | Separate overlay and SSH port 2236; coordinate VM ownership. |
 | Sync a selected source delta | `scripts/sync-files.py`, `sync-archive.py`, `sync-overlay.py` | Archive streams to stdout; deletion is a separate destructive step. |
 | Add project license headers | `python3 scripts/add-license.py --dry-run` | Without `--dry-run` modifies eligible source files. |
+| Check an installed test disk for files of the wrong width | `scripts/lab/installed-disk-widths.sh DISK...` | Read-only, as root where the disks are; for installed and updated images before a batch ships (B356). |
 
 ## Tests that provision a system role
 
