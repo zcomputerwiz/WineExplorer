@@ -20,8 +20,13 @@
 # before common-auth, which lets a member in without a password, also one who has a password (the group is kept by the
 # reconcile, which can be late or fail). In the services named in WEX_BLANK_PAM_SERVICES (default: lightdm) that exist that
 # line is replaced, before the first @include common-auth, by
-#   auth [success=ignore default=1] pam_succeed_if.so quiet user ingroup nopasswdlogin
-#   auth [success=done default=ignore] pam_unix.so nullok
+#   auth [success=ignore default=3] pam_succeed_if.so quiet user ingroup nopasswdlogin
+#   auth [success=ok default=2] pam_unix.so nullok
+#   -auth optional pam_wexprotect.so
+#   auth [success=done default=ignore] pam_unix.so nullok use_first_pass
+# The third line lets the module of docs/DPAPI_SECRETS.md see a member's password, which common-auth would show it otherwise ("-": no message when it is not
+# installed). The fourth ends the stack, and asks pam_unix once more instead of saying yes: a line that somebody puts in between makes the jumps land on the
+# wrong line, and then whoever comes there still needs the password.
 # A member whose field is empty gets in without a prompt (pam_unix accepts an empty field with nullok), a member who has a
 # password must type it, and everyone else falls through to common-auth. Only these services keep nullok. The screen locker,
 # when there is one, must call such a service. The greeter is assumed to be lightdm.
@@ -36,8 +41,10 @@ PROFILE=$ROOT/usr/share/pam-configs/unix
 DISTRIB=$ROOT/usr/share/wineexplorer/pam-config-unix.distrib
 PAMD=$ROOT/etc/pam.d
 SERVICES=${WEX_BLANK_PAM_SERVICES:-lightdm}
-LINE1='auth [success=ignore default=1] pam_succeed_if.so quiet user ingroup nopasswdlogin'
-LINE2='auth [success=done default=ignore] pam_unix.so nullok'
+LINE1='auth [success=ignore default=3] pam_succeed_if.so quiet user ingroup nopasswdlogin'
+LINE2='auth [success=ok default=2] pam_unix.so nullok'
+LINE3='-auth optional pam_wexprotect.so'
+LINE4='auth [success=done default=ignore] pam_unix.so nullok use_first_pass'
 
 die() { echo "wex-blank-pam: $*" >&2; exit 1; }
 
@@ -51,18 +58,20 @@ drop_nullok() {
 add_group_line() {
     f=$PAMD/$1
     [ -f "$f" ] || return 0
-    if grep -qxF -- "$LINE1" "$f" && grep -qxF -- "$LINE2" "$f" && ! grep -v -xF -e "$LINE1" "$f" | grep -q 'ingroup nopasswdlogin'; then
-        return 0
-    fi
-    # any other rule that lets the group in, and an earlier copy of ours, are taken out; ours go before common-auth
-    awk -v l1="$LINE1" -v l2="$LINE2" '
-        $0 == l1 || $0 == l2 { next }
-        /pam_succeed_if\.so.*ingroup nopasswdlogin/ { next }
-        !done && $0 ~ /^@include[ \t]+common-auth/ { print l1; print l2; done = 1 }
+    # Taken out: any rule that lets the group in, any auth line of pam_unix with nullok (it would take an empty field from everybody), the module's line: Debian's,
+    # and ours of any version. Then the four go in, together and directly before common-auth. The file is made whole beside the old one, which stays until the
+    # rename: an update that stops leaves one or the other
+    n=$PAMD/.$1.wex-new
+    cp -p -- "$f" "$n" || return 1
+    awk -v l1="$LINE1" -v l2="$LINE2" -v l3="$LINE3" -v l4="$LINE4" '
+        /^-?auth[ \t]/ && (/pam_succeed_if\.so.*ingroup nopasswdlogin/ || /pam_unix\.so.*nullok/ || /pam_wexprotect\.so/) { next }
+        !done && $0 ~ /^@include[ \t]+common-auth/ { print l1; print l2; print l3; print l4; done = 1 }
         { print }
         END { if (!done) exit 3 }
-    ' "$f" > "$f.new" || { rm -f "$f.new"; echo "wex-blank-pam: $1 has no @include common-auth: not changed" >&2; return 1; }
-    cat "$f.new" > "$f" && rm -f "$f.new"
+    ' "$f" > "$n" || { rm -f "$n"; echo "wex-blank-pam: $1 has no @include common-auth: not changed" >&2; return 1; }
+    if cmp -s "$n" "$f"; then rm -f "$n"; return 0; fi
+    sync "$n" 2> /dev/null
+    mv -f -- "$n" "$f" || { rm -f "$n"; return 1; }
     echo "wex-blank-pam: $1 now lets an empty password in only for members of nopasswdlogin"
 }
 
@@ -70,7 +79,7 @@ add_group_line() {
 remaining_nullok() {
     set --
     for s in $SERVICES; do set -- "$@" "--exclude=$s"; done
-    grep -rn --exclude='*.pam-old' --exclude='*.dpkg-*' --exclude='*~' "$@" nullok "$PAMD" 2> /dev/null
+    grep -rn --exclude='*.pam-old' --exclude='*.dpkg-*' --exclude='*~' --exclude='.*.wex-new' "$@" nullok "$PAMD" 2> /dev/null
 }
 
 case ${1:-} in

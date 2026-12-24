@@ -553,32 +553,21 @@ for f in /var/lib/AccountsService/users/*; do
 done
 # Two pam_exec lines, added once, consult the boot mode: no automatic logon in Safe Mode, and administrators only
 # in Safe Mode with Command Prompt. The account phase knows the user name even for a typed-in logon.
-for pam in /etc/pam.d/lightdm /etc/pam.d/lightdm-autologin; do
-    if [ -f "$pam" ]; then sed -i -e '/wex-safemode-pam-check\.sh/d' -e '/wex-domain-admit-pam\.sh/d' "$pam"; fi
-done
+# Each file is made whole beside the old one and then takes its place: an update that stops leaves one or the other.
 # A third line admits a domain account (DOMAIN\user) at its logon: wex-accounts gives it its record and groups, or
 # the logon fails (docs/DOMAIN_LOGON.md); a local account passes. It comes after common-account, so pam_winbind has
 # accepted the account first.
-if [ -f /etc/pam.d/lightdm ]; then
-    echo "account requisite pam_exec.so quiet stdout /usr/local/sbin/wex-safemode-pam-check.sh" >> /etc/pam.d/lightdm
-    echo "account requisite pam_exec.so quiet /usr/local/sbin/wex-domain-admit-pam.sh" >> /etc/pam.d/lightdm
-fi
-if [ -f /etc/pam.d/lightdm-autologin ]; then
-    echo "account requisite pam_exec.so quiet /usr/local/sbin/wex-safemode-pam-check.sh autologin" >> /etc/pam.d/lightdm-autologin
-    echo "account requisite pam_exec.so quiet /usr/local/sbin/wex-domain-admit-pam.sh" >> /etc/pam.d/lightdm-autologin
-fi
-# The module that binds an account's protected data to its password, in the common PAM files. When an administrator has changed those by hand
-# pam-auth-update leaves them alone: logons work, and the data stays unbound (docs/DPAPI_SECRETS.md 4.9.11)
-DEBIAN_FRONTEND=noninteractive pam-auth-update --package || true
-for pam in common-auth common-session common-password; do
-    grep -q pam_wexprotect /etc/pam.d/$pam 2>/dev/null ||
-        logger -p authpriv.warning -t wineexplorer-session "/etc/pam.d/$pam was changed by hand and has no pam_wexprotect: protected data is not bound to the password (run pam-auth-update)" || true
-done
-# A computer that joined its domain before these units were there: what the join does now
-if [ -e /etc/wineexplorer/domain-join-added ]; then
-    systemctl enable wex-bkrp-key.timer || true
-    systemctl --global enable wex-protect-recover.path wex-protect-recover.timer || true
-fi
+account_lines()   # SERVICE LINE LINE
+{
+    [ -f "/etc/pam.d/$1" ] || return 0
+    cp -p "/etc/pam.d/$1" "/etc/pam.d/.$1.wex-new"
+    { sed -e '/wex-safemode-pam-check\.sh/d' -e '/wex-domain-admit-pam\.sh/d' "/etc/pam.d/$1"; printf '%s\n' "$2" "$3"; } > "/etc/pam.d/.$1.wex-new"
+    if cmp -s "/etc/pam.d/.$1.wex-new" "/etc/pam.d/$1"; then rm -f "/etc/pam.d/.$1.wex-new"; else sync "/etc/pam.d/.$1.wex-new"; mv -f "/etc/pam.d/.$1.wex-new" "/etc/pam.d/$1"; fi
+}
+account_lines lightdm "account requisite pam_exec.so quiet stdout /usr/local/sbin/wex-safemode-pam-check.sh" \
+    "account requisite pam_exec.so quiet /usr/local/sbin/wex-domain-admit-pam.sh"
+account_lines lightdm-autologin "account requisite pam_exec.so quiet /usr/local/sbin/wex-safemode-pam-check.sh autologin" \
+    "account requisite pam_exec.so quiet /usr/local/sbin/wex-domain-admit-pam.sh"
 # The start-up check: a start counts once the logon screen is up (Vintner Boot's boot-complete.target waits for it).
 systemctl enable wex-startup-check.service || true
 # Every boot records its mode in /run/wineexplorer/bootmode, where Wine reads it (SafeBoot\Option, SM_CLEANBOOT).
@@ -616,6 +605,22 @@ if getent passwd administrator >/dev/null 2>&1 && [ ! -e /var/lib/AccountsServic
 fi
 
 systemctl daemon-reload || true
+# The module that binds an account's protected data to its password, in the common PAM files. When an administrator has changed those by hand
+# pam-auth-update leaves them alone: logons work, and the data stays unbound (docs/DPAPI_SECRETS.md 4.9.11)
+DEBIAN_FRONTEND=noninteractive pam-auth-update --package || true
+for pam in common-auth common-session common-password; do
+    grep -q pam_wexprotect /etc/pam.d/$pam 2>/dev/null ||
+        logger -p authpriv.warning -t wineexplorer-session "/etc/pam.d/$pam was changed by hand and has no pam_wexprotect: protected data is not bound to the password (run pam-auth-update)" || true
+done
+# The greeter's lines for blank passwords, on a machine that has them (its setup made them): the module has a line there too
+if grep -q '^auth.*ingroup nopasswdlogin' /etc/pam.d/lightdm 2>/dev/null && [ -x /usr/local/libexec/wineexplorer/wex-blank-pam.sh ]; then
+    /usr/local/libexec/wineexplorer/wex-blank-pam.sh apply || true
+fi
+# A computer that joined its domain before these units were there: what the join does now
+if [ "$(/usr/local/bin/wex-domain-state.sh --kind 2>/dev/null)" = winbind ]; then
+    systemctl enable wex-bkrp-key.timer || true
+    systemctl --global enable wex-protect-recover.path wex-protect-recover.timer || true
+fi
 # The system locale (wex-locale-gen): en_US.UTF-8, Setup's default, is generated here, so the image is built with it,
 # and so is the machine's own when it differs. The unit generates a locale chosen in Setup at the next start.
 /usr/local/sbin/wex-locale-gen en_US.UTF-8 || true

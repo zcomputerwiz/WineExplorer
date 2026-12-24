@@ -840,17 +840,19 @@ What is new here is packaging, the PAM lines of an image, and tests on an instal
 | `sshd` (not in the image) | `common-auth` | `common-session` | password logons and keyboard-interactive (N3); a logon with a key opens nothing |
 | `passwd` | – | – | `common-password` |
 
-**A gap at the greeter.** The pair lets a member of `nopasswdlogin` who *has* a password in with `[success=done]`, which ends the stack before `common-auth`: our line never sees the password, and the protected data stays closed. The reconcile takes such a member
-out of the group, but it can be late, which is why the pair exists. So the pair becomes four lines, all our own, so that the jumps count nothing else:
+**A gap at the greeter (built 2026-12-24).** The pair let a member of `nopasswdlogin` who *has* a password in with `[success=done]`, which ended the stack before `common-auth`: our line never saw the password, and the protected data stayed closed. The reconcile
+takes such a member out of the group, but it can be late, which is why the pair exists. `wex-blank-pam.sh` now writes four lines, together and directly before `common-auth`:
 
 ```
 auth [success=ignore default=3] pam_succeed_if.so quiet user ingroup nopasswdlogin
 auth [success=ok default=2] pam_unix.so nullok
-auth optional pam_wexprotect.so
-auth sufficient pam_permit.so
+-auth optional pam_wexprotect.so
+auth [success=done default=ignore] pam_unix.so nullok use_first_pass
 ```
 
-`pam_permit` is reached only after `pam_unix` has accepted the password. `scripts/test_blank_password.sh` gets the cases: member with an empty field, member with a password (right, wrong), no member, and each of them without the module's file.
+The last one was `pam_permit` in the plan. The review: a line that somebody puts in between makes `default=3` land there, and then anybody would be let in. `pam_unix` asks again, so whoever lands there still needs the password. Before the four go in, every line
+of their kinds goes out, Debian's and ours of any version. The file is made whole beside the old one and renamed, so an update that stops leaves the old one; the postinst does the same with its own two lines. `scripts/test_blank_password.sh`: from every earlier state
+to the same four lines, stopped before the rename, and through PAM: a blank member (asked for nothing), a member with a password (the module's place sees it, asked once), wrong passwords, a line in between, no module file.
 
 **4. Merging.** r4 is on batch 1264. The Wine branch and this one are merged with the batch's base first: new numbers for the server protocol and the session link are taken then, as the other branches' order requires. The Wine part, the module and the packages go into one batch: a Wine that
 expects bound secrets without the module works (accounts stay on `file`), a module without that Wine would make files nobody reads.
@@ -869,7 +871,10 @@ expects bound secrets without the module works (accounts stay on `file`), a modu
 
 **6. Order of work:** (a) packaging, the profile and the greeter's lines, with their script tests; (b) the merge; (c) tests 1 to 3; (d) 4 and 5; (e) 6, when the machine is free; (f) the full harness. The reviewer gets (a) alone, then the merge.
 
-**Questions for the review.** Q1: are the recovery units right as something the join turns on, or should they always be on? Q2: is it enough to say it in the journal when the PAM files were changed by hand, or should the User Accounts window say that data is not bound to the password?
+**From the review of the plan (GO, 2026-12-24).** Q1: the join turns the recovery units on and the leave off, and the postinst does it on a computer that is joined already. Q2: the journal's line and one in the admin guide are enough. C3: the helper for
+taking away one's **own** password (4.8.5) belongs to step 5, before the merge: no image may have this and the new User Accounts without it. C4, two more tests on the installed machine: the older system started from the boot menu and then the new one
+again, and the package removed and installed again; in between the data is closed, nothing writes over the file, and all of it opens afterwards. The image test compares the whole order of the stacks. From the Orchestrator, for the merge: after an update
+from the last shipped image a logon works with a password, blank at the console, automatic, and after a wrong password first; an update that stops halfway leaves the old lines whole.
 
 **(a) as built (2026-12-24), without the greeter's lines of point 3.** `installer/stage-protect.sh` builds and places the files of point 1; `package-wine.sh` calls it, and `scripts/test_protect_package.sh` runs the same script, so the test sees what the package gets. It builds from
 scratch in a folder of its own: a module left over from a test build looks for its files elsewhere. The join and the leave turn the domain's part on and off (`recovery_on`, `recovery_off`); the postinst does it for a computer that is joined already. The test makes the PAM files in

@@ -40,6 +40,7 @@ check "the module reads the machine's accounts map" sh -c "strings '$M' | grep -
 [ "$(nm -D --defined-only "$M" | awk '{ print $3 }' | grep -v '^pam_sm_' | wc -l)" = 0 ] && ok "the module gives away nothing but its PAM functions" || bad "the module gives away nothing but its PAM functions"
 [ "$(nm -D --defined-only "$M" | grep -c ' pam_sm_\(authenticate\|setcred\|open_session\|close_session\|chauthtok\)$')" = 5 ] && ok "all five of them" || bad "all five of them"
 ldd "$M" "$L"/wex-protect-re* | grep -q 'not found' && bad "their libraries" || ok "their libraries"
+check "the greeter's module line" grep -qx "LINE3='-auth optional pam_wexprotect.so'" "$R/installer/blank/wex-blank-pam.sh"
 check "postinst puts the profile in" grep -q '^DEBIAN_FRONTEND=noninteractive pam-auth-update --package ||' "$R/installer/package-wine.sh"
 check "prerm takes it out" grep -q 'pam-auth-update --package --remove wexprotect' "$R/installer/package-wine.sh"
 for p in libpam0g libpam-runtime libsodium23; do check "the package depends on $p" sh -c "grep '^Depends: wineexplorer,' '$R/installer/package-wine.sh' | grep -q ' $p,'"; done
