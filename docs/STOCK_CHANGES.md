@@ -12444,6 +12444,7 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
   its place is not followed. This check is ours; whether Windows has one was not tested. It relies on BXSRV-41.
 - The descriptor is read again whenever a service is opened (`service_reload_security`): a package update restarts
   session 0 before it writes the registry, so services.exe has not seen a new descriptor when it starts.
+- That a descriptor is not used is logged once for each service (`report_service_security`), not at each opening.
 - A stored descriptor must be `REG_BINARY`, self-relative, inside the value, with an owner, a group and a DACL; anything
   else gives the default. Before, `IsValidSecurityDescriptor` alone decided: one without a DACL admitted everybody, and
   offsets outside the value were followed. A DACL without entries is valid and admits nobody.
