@@ -12394,3 +12394,11 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
 - `add_modes`: a saved mode that is "detached" is replaced when the monitor is attached, as after unplugging and plugging in.
 - `move_windows_with_monitors`: the window of a program that is not DPI-aware covers its monitor also when it is a pixel off by rounding.
 - Test: `scripts/wexbuild-root/temporary-mode.sh`.
+
+## kernelbase: the status block of an asynchronous registry notification is not on the stack (B332, Wine branch `claude/regnotify-status-block`, 2026-12-24)
+
+- `dlls/kernelbase/registry.c` (`RegNotifyChangeKeyValue`): an asynchronous notification gets one static status block; a
+  synchronous one keeps the block on the stack.
+- Why: B332. A layer that implements `NtNotifyChangeKey` itself (App-V, under Click-to-Run Office) writes the block after
+  the function has returned, and overwrote a return address. Windows 11 uses one block in kernelbase's data as well.
+- Test: advapi32 `registry`; Word and Excel 2024 with the race forced.
