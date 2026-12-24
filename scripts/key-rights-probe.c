@@ -24,6 +24,8 @@
  *   create    owner and DACL of a new key that inherits nothing
  *   links     the right to make a link, and where a link in a user's hive may lead
  *   owners    an ordinary token cannot make somebody else the owner of a key, file, pipe, section or process
+ *   leave-links    (suite only) leave HKCU\Software\WexKeyRightsLinks with a value "Stays" and two links, "own" to
+ *             itself and "machine" to HKLM\Software\WexLinkTarget; prints sid=<the user's SID>
  *   owners-admin   an elevated one can name Administrators, and anybody with SeRestorePrivilege
  * All but the last use a volatile key of their own below HKCU\Software, a temporary file and this process, and remove
  * what they made. Prints "ok ..." / "FAIL ..." lines and "<mode>=PASS" or "<mode>=FAIL".
@@ -243,6 +245,21 @@ static LSTATUS make_link( HKEY parent, const WCHAR *name, const WCHAR *target )
     return err;
 }
 
+static int leave_links(void)
+{
+    WCHAR path[300];
+    HKEY key = make_key( HKEY_CURRENT_USER, L"Software\\WexKeyRightsLinks" );
+    LSTATUS err;
+
+    err = RegSetValueExW( key, L"Stays", 0, REG_SZ, (const BYTE *)L"mine", sizeof(L"mine") );
+    swprintf( path, 300, L"\\REGISTRY\\USER\\%ls\\Software\\WexKeyRightsLinks", me );
+    if (!err) err = make_link( key, L"own", path );
+    if (!err) err = make_link( key, L"machine", L"\\REGISTRY\\MACHINE\\Software\\WexLinkTarget" );
+    RegCloseKey( key );
+    printf( "sid=%ls\nerror=%lu\n", me, err );
+    return err != 0;
+}
+
 static void test_links(void)
 {
     static const struct { const char *what; DWORD rights; int allowed; } tests[] =
@@ -437,6 +454,8 @@ int main( int argc, char **argv )
     wcscpy( me, str );
     LocalFree( str );
     CloseHandle( token );
+
+    if (!strcmp( mode, "leave-links" )) return leave_links();
 
     swprintf( root_name, 64, L"Software\\WexKeyRights%lu", GetCurrentProcessId() );
     if (RegCreateKeyExW( HKEY_CURRENT_USER, root_name, 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, NULL, &root, &disposition ) ||

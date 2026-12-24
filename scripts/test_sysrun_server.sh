@@ -2933,6 +2933,17 @@ if section key_rights; then set +e; ( section_enter
     grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "key_rights: links, elevated"; }
     ok key_rights_links_elevated
 
+    # a program of session 0, which holds the user's hive, follows a link in it among the user's own keys only
+    s0_run reg.exe add 'HKLM\Software\WexLinkTarget' /v Stays /d yes /f >/dev/null
+    OUT="$(wine_as "$STD" "$ROOT/probes/keyrights64.exe" leave-links 2>&1 | tr -d '\r')" || true
+    USID="$(sed -n 's/^sid=//p' <<<"$OUT")"
+    grep -q '^error=0' <<<"$OUT" && [ -n "$USID" ] || { echo "$OUT" >&2; fail "key_rights: the user's links could not be made"; }
+    UKEY="HKU\\$USID\\Software\\WexKeyRightsLinks"
+    s0_run reg.exe query "$UKEY\\own" /v Stays | grep -q mine || fail "key_rights: session 0 does not follow a link among the user's own keys"
+    ! s0_run reg.exe query "$UKEY\\machine" /v Stays | grep -q yes || fail "key_rights: session 0 follows a user's link to the machine's keys"
+    s0_run reg.exe query 'HKLM\Software\WexLinkTarget' /v Stays | grep -q yes || fail "key_rights: no link target (the check above proves nothing)"
+    ok key_rights_session0_stays_in_the_users_hive
+
     SVCKEY='HKLM\System\CurrentControlSet\Services'
     # a service is deleted with its key, and what a registry link below the key leads to stays
     s0_run reg.exe add 'HKLM\Software\WexLinkTarget' /v Stays /d yes /f >/dev/null
