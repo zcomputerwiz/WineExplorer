@@ -29,6 +29,7 @@
 #include "wexpower.h"
 #include "wexnet.h"
 #include "wexwlan.h"
+#include "desktop_view.h"
 #include "wine/debug.h"
 WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 
@@ -220,7 +221,20 @@ static BOOL desktop_open_shortcut(const WCHAR *path, const WCHAR *args)
     return ShellExecuteExW(&execute);
 }
 
-static void run_desktop_open(void)
+BOOL desktop_delete_path(HWND owner, const WCHAR *path)
+{
+    WCHAR from[MAX_PATH + 1] = {0};
+    SHFILEOPSTRUCTW op = {0};
+
+    lstrcpynW(from, path, MAX_PATH);
+    op.hwnd = owner;
+    op.wFunc = FO_DELETE;
+    op.pFrom = from;
+    op.fFlags = FOF_ALLOWUNDO;
+    return !SHFileOperationW(&op) && !op.fAnyOperationsAborted;
+}
+
+static void run_desktop_action(BOOL deleting)
 {
     WCHAR **argv;
     int argc;
@@ -228,26 +242,29 @@ static void run_desktop_open(void)
 
     if ((argv = CommandLineToArgvW(GetCommandLineW(), &argc)))
     {
-        if (argc == 4 && argv[2][0] && SUCCEEDED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED)))
+        if (argc == (deleting ? 3 : 4) && argv[2][0] && lstrlenW(argv[2]) < MAX_PATH &&
+            SUCCEEDED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED)))
         {
-            TRACE("Desktop action helper opening %s\n", debugstr_w(argv[2]));
-            ok = desktop_open_shortcut(argv[2], argv[3]);
+            TRACE("Desktop action helper %s %s\n", deleting ? "deleting" : "opening", debugstr_w(argv[2]));
+            ok = deleting ? desktop_delete_path(NULL, argv[2]) : desktop_open_shortcut(argv[2], argv[3]);
             CoUninitialize();
         }
         LocalFree(argv);
     }
-    if (!ok) WARN("Desktop shortcut helper did not open the item\n");
+    if (!ok) TRACE("Desktop action helper did not complete the operation\n");
     ExitProcess(ok ? EXIT_SUCCESS : EXIT_FAILURE);
 }
 
 BOOL WINAPI WexShellCommand(DWORD version, WCHAR *cmdline, int cmdshow)
 {
     static const WCHAR desktop_open[] = L"/wex-desktop-open ";
+    static const WCHAR desktop_delete[] = L"/wex-desktop-delete ";
     WCHAR *p;
     if (version != WEX_SHELL_VERSION || !cmdline) return FALSE;
     p = cmdline;
     while (iswspace(*p)) p++;
-    if (!wcsncmp(p, desktop_open, ARRAY_SIZE(desktop_open) - 1)) run_desktop_open();
+    if (!wcsncmp(p, desktop_open, ARRAY_SIZE(desktop_open) - 1)) run_desktop_action(FALSE);
+    if (!wcsncmp(p, desktop_delete, ARRAY_SIZE(desktop_delete) - 1)) run_desktop_action(TRUE);
     for (p = cmdline; *p; p++)
     {
         if ((p == cmdline || iswspace(p[-1])) && !wcsnicmp(p, L"/shell", 6) &&

@@ -423,3 +423,33 @@ via `ShellExecuteExW` in an Explorer helper. Wine's `start.exe` performs
 additional fallback and error handling and is not equivalent. A quick
 probe is not a guarantee: a path can stop answering after the check or
 link resolution can search locations not present in the stored link.
+
+### Deleting from the desktop
+
+The `delete-action` fixture selects an otherwise empty test folder and
+presses Delete while the folder is held. After sampling it releases the
+gate, answers the folder confirmation, and checks that the folder
+actually moved to the test prefix's Recycle Bin.
+
+| Probe | Before: Desktop / tray (ms, timeouts) | After (ms, replies) |
+|---|---|---|
+| x86_64 | 501 / 500 | 0 / 1 |
+| i386 | 500 / 500 | 0 / 0 |
+
+After the repair, the preflight and the separate delete process both
+reached the gate. That process owned the confirmation dialog at both
+widths. The ungated `delete-local` runs instead confirmed in the shell
+process, and both recycled the folder. The first baseline attempts
+measured the stall but failed to confirm: Wine paints the prompt rather
+than exposing it as static control text. The corrected probe matches
+the folder confirmation by caption and buttons in the disposable
+desktop; both corrected baselines passed.
+
+The preflight checks the item being deleted, not the target of an
+unrelated link. The healthy path retains the original owner and flags;
+the helper runs the same `SHFileOperationW(FO_DELETE, FOF_ALLOWUNDO)` and
+the view refreshes on completion without waiting for it. In-flight
+helpers are limited to one per item and eight total; closing the view
+only closes their process handles. Mixed healthy/stalled selections,
+cancel and a directory with a separately stalled descendant were not
+covered by this fixture.

@@ -46,6 +46,38 @@ static BOOL wait_target(void)
     return FALSE;
 }
 
+static BOOL CALLBACK confirm_fixture_delete(HWND hwnd, LPARAM arg)
+{
+    WCHAR name[64], title[128];
+    DWORD pid;
+
+    GetClassNameW(hwnd, name, ARRAYSIZE(name));
+    GetWindowTextW(hwnd, title, ARRAYSIZE(title));
+    if (!IsWindowVisible(hwnd) || wcscmp(name, L"#32770") ||
+        wcscmp(title, L"Confirm Folder Delete") || !GetDlgItem(hwnd, IDYES) || !GetDlgItem(hwnd, IDNO))
+        return TRUE;
+    /* Wine paints the prompt itself, rather than exposing it as control text.
+     * The only folder delete issued in this disposable desktop is the fixture. */
+    GetWindowThreadProcessId(hwnd, &pid);
+    printf("Delete confirmation from %s (pid %lu)\n", pid == shell_pid ? "shell" : "another process", pid);
+    *(BOOL *)arg = PostMessageW(hwnd, WM_COMMAND, IDYES, 0);
+    return FALSE;
+}
+
+static BOOL wait_delete_confirmation(void)
+{
+    BOOL confirmed = FALSE;
+    unsigned int i;
+
+    for (i = 0; i < 80; ++i)
+    {
+        EnumWindows(confirm_fixture_delete, (LPARAM)&confirmed);
+        if (confirmed) return TRUE;
+        Sleep(100);
+    }
+    return FALSE;
+}
+
 static DWORD WINAPI send_test_theme(void *arg)
 {
     const WCHAR *path = arg;
@@ -253,7 +285,7 @@ int wmain(int argc, WCHAR **argv)
     HANDLE thread;
     HWND tray, panel, toolbar = NULL;
     BOOL close_test, visual, menu, toolbar_test, task_test, wallpaper_test;
-    BOOL theme_test, open_test;
+    BOOL theme_test, open_test, delete_test;
     WCHAR theme_path[MAX_PATH];
     LPARAM menu_point = 0;
     unsigned int i;
@@ -284,6 +316,7 @@ int wmain(int argc, WCHAR **argv)
     wallpaper_test = !wcscmp(argv[1], L"wallpaper");
     theme_test = !wcscmp(argv[1], L"theme");
     open_test = !wcscmp(argv[1], L"shortcut-action") || !wcscmp(argv[1], L"shortcut-local");
+    delete_test = !wcscmp(argv[1], L"delete-action") || !wcscmp(argv[1], L"delete-local");
     canary_ready = CreateEventW(NULL, TRUE, FALSE, NULL);
     thread = CreateThread(NULL, 0, run_canary, NULL, 0, NULL);
     if (!thread || WaitForSingleObject(canary_ready, 5000) || !canary) return 2;
@@ -300,7 +333,7 @@ int wmain(int argc, WCHAR **argv)
             EnumWindows(collect, 0);
             if (!desktop) EnumChildWindows(GetShellWindow(), find_desktop_view, 0);
             if (desktop && (close_test || visual || menu || toolbar_test || task_test || wallpaper_test || theme_test ||
-                            open_test ||
+                            open_test || delete_test ||
                             (folder && drives))) break;
         }
         Sleep(250);
@@ -352,9 +385,9 @@ int wmain(int argc, WCHAR **argv)
         puts("DONE");
         return 0;
     }
-    if (!wcscmp(argv[1], L"shortcut") || open_test)
+    if (!wcscmp(argv[1], L"shortcut") || open_test || delete_test)
     {
-        for (label = L"FreezeShortcut"; *label; ++label)
+        for (label = delete_test ? L"FreezeDelete" : L"FreezeShortcut"; *label; ++label)
             if (!SendMessageTimeoutW(desktop, WM_CHAR, *label, 0, SMTO_BLOCK, 500, NULL)) return 2;
     }
     sample("healthy");
@@ -363,6 +396,7 @@ int wmain(int argc, WCHAR **argv)
     if (!wait_file(argv[2])) return 2;
     if (!wcscmp(argv[1], L"desktop") || close_test || wallpaper_test) PostMessageW(desktop, WM_KEYDOWN, VK_F5, 0);
     else if (!wcscmp(argv[1], L"shortcut") || open_test) PostMessageW(desktop, WM_KEYDOWN, VK_RETURN, 0);
+    else if (delete_test) PostMessageW(desktop, WM_KEYDOWN, VK_DELETE, 0);
     else if (!wcscmp(argv[1], L"drive")) PostMessageW(drives, WM_COMMAND, BROWSER_DETAILS, 0);
     else if (!wcscmp(argv[1], L"folder")) PostMessageW(folder, WM_COMMAND, BROWSER_REFRESH, 0);
     else if (menu) PostMessageW(panel, WM_LBUTTONDOWN, MK_LBUTTON, menu_point);
@@ -419,7 +453,7 @@ int wmain(int argc, WCHAR **argv)
         }
         printf("armed Start popup %s\n", popup ? "visible" : "not visible");
     }
-    if (open_test)
+    if (open_test || delete_test)
     {
         const WCHAR *end = wcsrchr(argv[2], L'\\');
         WCHAR released[MAX_PATH];
@@ -428,8 +462,16 @@ int wmain(int argc, WCHAR **argv)
         puts("SAMPLED");
         fflush(stdout);
         if (!wait_file(released)) return 2;
-        if (!wait_target()) { puts("FAIL shortcut did not open its target"); return 2; }
-        puts("Shortcut target opened");
+        if (open_test)
+        {
+            if (!wait_target()) { puts("FAIL shortcut did not open its target"); return 2; }
+            puts("Shortcut target opened");
+        }
+        else if (!wait_delete_confirmation())
+        {
+            puts("FAIL no confirmation for the selected test folder");
+            return 2;
+        }
     }
     puts("DONE");
     return 0;

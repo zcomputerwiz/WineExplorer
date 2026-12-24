@@ -1286,16 +1286,17 @@ void desktop_view_paint(HDC hdc, const RECT *clip_rect)
 struct desktop_probe
 {
     WCHAR path[MAX_PATH];
+    BOOL check_link;
     BOOL answered;
 };
 
-static void probe_shortcut(void *arg)
+static void probe_desktop_path(void *arg)
 {
     struct desktop_probe *probe = arg;
     IShellLinkW *link;
     IPersistFile *file;
 
-    if (GetFileAttributesW(probe->path) != INVALID_FILE_ATTRIBUTES &&
+    if (GetFileAttributesW(probe->path) != INVALID_FILE_ATTRIBUTES && probe->check_link &&
         SUCCEEDED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&link)))
     {
         if (SUCCEEDED(IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&file)))
@@ -1317,7 +1318,7 @@ static void probe_shortcut(void *arg)
     probe->answered = TRUE;
 }
 
-static BOOL desktop_path_answers(const WCHAR *path)
+static BOOL desktop_path_answers(const WCHAR *path, BOOL check_link)
 {
     struct path_job *job;
     struct desktop_probe *probe = calloc(1, sizeof(*probe));
@@ -1325,7 +1326,8 @@ static BOOL desktop_path_answers(const WCHAR *path)
 
     if (!probe) return FALSE;
     lstrcpyW(probe->path, path);
-    if (!(job = path_job_start(probe->path, probe, probe_shortcut, free)))
+    probe->check_link = check_link;
+    if (!(job = path_job_start(probe->path, probe, probe_desktop_path, free)))
     {
         free(probe);
         return FALSE;
@@ -1339,6 +1341,7 @@ static struct
 {
     HANDLE process;
     WCHAR path[MAX_PATH];
+    BOOL deleting;
 } desktop_actions[8];
 
 /* Destination allows two characters for every input character, plus quotes. */
@@ -1364,19 +1367,21 @@ static WCHAR *quote_action_argument(WCHAR *out, const WCHAR *arg)
 static void reap_desktop_actions(BOOL closing)
 {
     unsigned int i;
-    BOOL active = FALSE;
+    BOOL active = FALSE, changed = FALSE;
 
     for (i = 0; i < ARRAY_SIZE(desktop_actions); ++i)
     {
         if (!desktop_actions[i].process) continue;
         if (closing || WaitForSingleObject(desktop_actions[i].process, 0) != WAIT_TIMEOUT)
         {
+            changed |= desktop_actions[i].deleting;
             CloseHandle(desktop_actions[i].process);
             desktop_actions[i].process = NULL;
         }
         else active = TRUE;
     }
     if (!active) KillTimer(g_desktop_view.hwnd, IDT_DESKTOP_ACTIONS);
+    if (changed && !closing) desktop_view_refresh();
 }
 
 static BOOL desktop_action_pending(const WCHAR *path)
@@ -1389,9 +1394,9 @@ static BOOL desktop_action_pending(const WCHAR *path)
     return FALSE;
 }
 
-static void hand_off_shortcut(const WCHAR *path, const WCHAR *args)
+static void hand_off_action(const WCHAR *path, const WCHAR *args, BOOL deleting)
 {
-    WCHAR app[MAX_PATH], cmd[4 * MAX_PATH + 64] = L"explorer.exe /wex-desktop-open ";
+    WCHAR app[MAX_PATH], cmd[4 * MAX_PATH + 64];
     STARTUPINFOW startup = {sizeof(startup)};
     PROCESS_INFORMATION process;
     UINT len, i, slot = ARRAY_SIZE(desktop_actions);
@@ -1415,9 +1420,13 @@ static void hand_off_shortcut(const WCHAR *path, const WCHAR *args)
         return;
     }
     lstrcpyW(app + len, L"\\explorer.exe");
+    lstrcpyW(cmd, deleting ? L"explorer.exe /wex-desktop-delete " : L"explorer.exe /wex-desktop-open ");
     end = quote_action_argument(cmd + lstrlenW(cmd), path);
-    *end++ = ' ';
-    quote_action_argument(end, args);
+    if (!deleting)
+    {
+        *end++ = ' ';
+        quote_action_argument(end, args);
+    }
     if (!CreateProcessW(app, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process))
     {
         WARN("Cannot start the desktop action helper: %lu\n", GetLastError());
@@ -1427,6 +1436,7 @@ static void hand_off_shortcut(const WCHAR *path, const WCHAR *args)
     TRACE("Started Desktop action helper pid %lu for %s\n", process.dwProcessId, debugstr_w(path));
     desktop_actions[slot].process = process.hProcess;
     lstrcpyW(desktop_actions[slot].path, path);
+    desktop_actions[slot].deleting = deleting;
     SetTimer(g_desktop_view.hwnd, IDT_DESKTOP_ACTIONS, 200, NULL);
 }
 
@@ -1448,10 +1458,10 @@ static void execute_item(DESKTOP_ITEM *item)
     if (item->type == DESKTOP_ITEM_SHORTCUT)
     {
         if (desktop_action_pending(item->target_path)) return;
-        if (desktop_path_answers(item->target_path))
+        if (desktop_path_answers(item->target_path, TRUE))
             ShellExecuteW(NULL, L"open", item->target_path,
                           item->arguments[0] ? item->arguments : NULL, NULL, SW_SHOWNORMAL);
-        else hand_off_shortcut(item->target_path, item->arguments);
+        else hand_off_action(item->target_path, item->arguments, FALSE);
         return;
     }
 
@@ -1512,19 +1522,9 @@ static void show_desktop_context_menu(HWND hwnd, POINT pt)
 
 static void delete_file(HWND hwnd, const WCHAR *path)
 {
-    WCHAR buf[MAX_PATH + 2];
-    SHFILEOPSTRUCTW op;
-
-    memset(buf, 0, sizeof(buf));
-    lstrcpynW(buf, path, MAX_PATH);
-
-    memset(&op, 0, sizeof(op));
-    op.hwnd = hwnd;
-    op.wFunc = FO_DELETE;
-    op.pFrom = buf;
-    op.fFlags = FOF_ALLOWUNDO;
-
-    SHFileOperationW(&op);
+    if (desktop_action_pending(path)) return;
+    if (desktop_path_answers(path, FALSE)) desktop_delete_path(hwnd, path);
+    else hand_off_action(path, NULL, TRUE);
 }
 
 static void delete_selected_items(HWND hwnd)

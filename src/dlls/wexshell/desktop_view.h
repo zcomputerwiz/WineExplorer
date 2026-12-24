@@ -118,5 +118,6 @@ void desktop_view_on_display_change(int width, int height);
 HWND desktop_view_get_hwnd(void);
 BOOL desktop_view_safe_mode(void);
 void desktop_view_hold_icons(BOOL hold);
+BOOL desktop_delete_path(HWND owner, const WCHAR *path);
 
 #endif /* __WINE_EXPLORER_DESKTOP_VIEW_H */

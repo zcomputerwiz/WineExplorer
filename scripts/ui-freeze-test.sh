@@ -4,13 +4,13 @@
 set -euo pipefail
 
 source_dir=$(cd -- "$(dirname -- "$0")" && pwd)
-usage() { echo "Usage: $0 WOW64_BUILD OWNED_OUTPUT_PARENT desktop|shortcut|drive|folder|server|close|visual|programs|recent|toolbar|task|wallpaper|theme|shortcut-action|shortcut-local [32|64]" >&2; exit 2; }
+usage() { echo "Usage: $0 WOW64_BUILD OWNED_OUTPUT_PARENT desktop|shortcut|drive|folder|server|close|visual|programs|recent|toolbar|task|wallpaper|theme|shortcut-action|shortcut-local|delete-action|delete-local [32|64]" >&2; exit 2; }
 
 if [[ ${1:-} != --inside ]]; then
     [[ $# -ge 3 && $# -le 4 ]] || usage
     build=$(realpath -- "$1")
     output=$(realpath -- "$2")
-    case $3 in desktop|shortcut|drive|folder|server|close|visual|programs|recent|toolbar|task|wallpaper|theme|shortcut-action|shortcut-local) ;; *) usage ;; esac
+    case $3 in desktop|shortcut|drive|folder|server|close|visual|programs|recent|toolbar|task|wallpaper|theme|shortcut-action|shortcut-local|delete-action|delete-local) ;; *) usage ;; esac
     case ${4:-64} in 32|64) ;; *) usage ;; esac
     test -x "$build/wine" && test -x "$build/server/wineserver"
     run=$(mktemp -d -- "$output/freeze-$3.XXXXXX")
@@ -97,6 +97,9 @@ elif [[ $scenario == shortcut-* ]]; then
     mkdir "$WEX_FREEZE_PATH/FreezeTarget"
     timeout 30 "$WINELOADER" "$run/probe.exe" link "$(winpath "$linkdir/FreezeShortcut.lnk")" \
         "$(winpath "$WEX_FREEZE_PATH/FreezeTarget")" >"$run/link.log" 2>&1
+elif [[ $scenario == delete-* ]]; then
+    mkdir "$linkdir/FreezeDelete"
+    WEX_FREEZE_PATH=$(realpath -- "$linkdir/FreezeDelete")
 elif [[ $scenario != toolbar ]]; then
     ln -s -- "$HOME/stalled" "$WINEPREFIX/dosdevices/t:"
     timeout 30 "$WINELOADER" "$run/probe.exe" link "$(winpath "$linkdir/FreezeShortcut.lnk")" 'T:\' >"$run/link.log" 2>&1
@@ -176,7 +179,7 @@ if [[ $scenario == *-action || $scenario == *-local ]]; then
 fi
 pause_until 200 probe_says DONE || :
 if ! grep -qs '^DONE$' "$run/probe.log"; then
-    echo "FAIL sampler did not finish successfully while gate held (server pid $server)"
+    echo "FAIL sampler did not finish successfully (server pid $server)"
     cat "$run/probe.log"
     if [[ -s $WEX_FREEZE_LOG ]]; then cat "$WEX_FREEZE_LOG"; fi
     if [[ $scenario == *-action || $scenario == *-local ]]; then
@@ -197,5 +200,16 @@ rm -f -- "$WEX_FREEZE_GATE"
 cat "$run/probe.log"
 printf 'Server pid: %s\n' "$server"
 if [[ -s $WEX_FREEZE_LOG ]]; then cat "$WEX_FREEZE_LOG"; fi
+if [[ $scenario == delete-* ]]; then
+    if ! pause_until 60 test -d "$XDG_DATA_HOME/Trash/files/FreezeDelete" || [[ -e "$linkdir/FreezeDelete" ]]; then
+        echo "FAIL confirmed test folder did not move to the Recycle Bin"
+        exit 1
+    fi
+    echo "Test folder moved to the Recycle Bin"
+    if [[ $scenario == delete-local ]] && ! grep -q '^Delete confirmation from shell ' "$run/probe.log"; then
+        echo "FAIL healthy delete did not use the shell dialog"
+        exit 1
+    fi
+fi
 if grep -q '^healthy .* no-reply' "$run/probe.log"; then echo "FAIL unresponsive control"; exit 1; fi
 if [[ $scenario != *-local && ! -s $WEX_FREEZE_LOG ]]; then echo "INCONCLUSIVE no intercepted call"; exit 2; fi
