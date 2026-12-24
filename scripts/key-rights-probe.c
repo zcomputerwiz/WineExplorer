@@ -28,8 +28,11 @@
  *   leave-links    (suite only) leave HKCU\Software\WexKeyRightsLinks with a value "Stays" and two links, "own" to
  *             itself and "machine" to HKLM\Software\WexLinkTarget; prints sid=<the user's SID>
  *   owners-admin   an elevated one can name Administrators, and anybody with SeRestorePrivilege
- * A second argument names a file for the output (an elevated program has no console here).
- * All but the last use a volatile key of their own below HKCU\Software, a temporary file and this process, and remove
+ *   take <service> <how>   (suite only) try to give a service a descriptor that lets everybody start it, by a subkey
+ *             "Security" that is made (create), made and given to Administrators (owner), renamed (rename) or a link to
+ *             another service's (link); prints what each step returned, and judges nothing: the service manager does
+ * A second argument to any other mode names a file for the output (an elevated program has no console here).
+ * All but leave-links and take use a volatile key of their own below HKCU\Software, a temporary file and this process, and remove
  * what they made. Prints "ok ..." / "FAIL ..." lines and "<mode>=PASS" or "<mode>=FAIL".
  */
 #include <windows.h>
@@ -603,6 +606,63 @@ static void test_owners( BOOL admin )
     if (!admin) test_unchanged_owner();
 }
 
+static const WCHAR services[] = L"System\\CurrentControlSet\\Services\\";
+
+static int take( const char *service, const char *how )
+{
+    PSECURITY_DESCRIPTOR sd, owner;
+    WCHAR path[200];
+    NTSTATUS status;
+    ULONG size;
+    LSTATUS err;
+    HKEY key, sub = 0;
+
+    swprintf( path, 200, L"%ls%hs", services, service );
+    ConvertStringSecurityDescriptorToSecurityDescriptorW( L"O:SYG:SYD:(A;;0x2019d;;;AU)(A;;0xf01ff;;;BA)(A;;0xf01ff;;;SY)",
+                                                          SDDL_REVISION_1, &sd, &size );
+    if (!strcmp( how, "create" ) || !strcmp( how, "owner" ))
+    {
+        err = RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, KEY_CREATE_SUB_KEY, &key );
+        printf( "open=%lu\n", err );
+        if (err) return 1;
+        err = RegCreateKeyExW( key, L"Security", 0, NULL, 0, KEY_ALL_ACCESS, NULL, &sub, NULL );
+        printf( "create=%lu\n", err );
+        if (err) return 1;
+        printf( "value=%lu\n", RegSetValueExW( sub, L"Security", 0, REG_BINARY, sd, size ) );
+        if (!strcmp( how, "owner" ))
+        {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW( L"O:BAD:P(A;;KA;;;BA)(A;;KA;;;SY)", SDDL_REVISION_1, &owner, NULL );
+            printf( "owner=%lu\n", RegSetKeySecurity( sub, OWNER_SECURITY_INFORMATION, owner ) );
+            printf( "dacl=%lu\n", RegSetKeySecurity( sub, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, owner ) );
+        }
+        RegCloseKey( sub );
+        RegCloseKey( key );
+        return 0;
+    }
+    if (!strcmp( how, "rename" ))
+    {
+        wcscat( path, L"\\Parameters" );
+        err = RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, KEY_READ | KEY_WRITE, &key );
+        printf( "open=%lu\n", err );
+        if (err) return 1;
+        printf( "value=%lu\n", RegSetValueExW( key, L"Security", 0, REG_BINARY, sd, size ) );
+        status = rename_key( key, L"Security" );
+        printf( "rename=%08lx\n", (unsigned long)status );
+        RegCloseKey( key );
+        return 0;
+    }
+    if (!strcmp( how, "link" ))
+    {
+        err = RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, KEY_CREATE_SUB_KEY, &key );
+        printf( "open=%lu\n", err );
+        if (err) return 1;
+        printf( "link=%lu\n", make_link( key, L"Security", L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\WexSd1Win\\Security" ) );
+        RegCloseKey( key );
+        return 0;
+    }
+    return 2;
+}
+
 int main( int argc, char **argv )
 {
     const char *mode = argc > 1 ? argv[1] : "";
@@ -614,6 +674,7 @@ int main( int argc, char **argv )
 
     pNtRenameKey = (void *)GetProcAddress( ntdll, "NtRenameKey" );
     pNtDeleteKey = (void *)GetProcAddress( ntdll, "NtDeleteKey" );
+    if (!strcmp( mode, "take" ) && argc > 3) return take( argv[2], argv[3] );
     if (!OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &token ) ||
         !GetTokenInformation( token, TokenUser, buffer, sizeof(buffer), &size ) ||
         !ConvertSidToStringSidW( ((TOKEN_USER *)buffer)->User.Sid, &str )) return 2;
