@@ -46,6 +46,29 @@ for x86 and runs, but it is not a real application.
 decision of 2026-12-23 it is an optional component of its own, `windows-app-runtime`: the user reads Microsoft's terms, accepts them and
 downloads it from Microsoft (`docs/OOBE_COMPONENTS_PACKAGE_STATUS.md`). These five are on the list of what has to work.
 
+## Pages
+
+The rule since 2026-12-24: every page of an application is opened by a click, not only the first one. Clock had started and closed without a
+fault while four of its six pages ended it. One row a page: does it open, what is wrong, and the KNOWN_BUGS row or the fix.
+
+| Application | Page | Opens | What is wrong | Row or fix |
+| --- | --- | --- | --- | --- |
+| Calculator 11.2607.0.0 | Standard (7 + 8 = 15) | yes | nothing found; the same picture as with XamlShim 0.3.32 | |
+| | Menu | yes | nothing found | |
+| | Date calculation | yes | nothing found; the calendar pickers were not opened | |
+| | Scientific, Programmer, Graphing, converters, Settings | not clicked in this round | | |
+| Clock 11.2610.8.0 | Focus sessions | yes | "Get started" was not clicked | |
+| | Timer | yes | nothing found; no timer was started | shim: lists of framework objects, Uno.UI change 22 (the ring) |
+| | Alarm | yes | nothing found; no alarm was made or rang | Wine claude/week-start, claude/datetime-patterns |
+| | Stopwatch | yes | nothing found; it was not started | |
+| | World clock | yes | **the entries of the cities are empty** | Wine claude/secondary-tile, shim: relative pictures; the entries are being looked at |
+| | Settings | yes | nothing found; its links and switches were not used | |
+| | Sign in | not clicked | signing in is not tested | |
+| Notepad, Terminal, Microsoft Store | | to do | | Terminal ends at its start (BXAML-94); the Store shows its frame only |
+
+Lab runs of 2026-12-24 on wexgpo3: Wine of batch 1267 with the branches that wait for review, XamlShim wex/navigation 0eb303d4, English (US). Not a
+shipped image: there Timer and Alarm still end Clock until those branches and a shim after 0.3.33 are in it.
+
 ## Results
 
 | # | Installs | Starts | Usable for a minute | Closes, starts again | Uninstalls | Where it stops |
