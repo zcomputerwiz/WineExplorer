@@ -452,6 +452,8 @@ if want bint; then
     x11case remade x11-remade-focus.sh "PASS x11 remade-focus"
     # and does not go below the desktop then; the mouse goes through the holes of windows (BINT-77)
     x11case order x11-remade-order.sh "PASS x11 remade-order"
+    # a program that moves the mouse gets no earlier position back; games, and a native menu that moves it (B322)
+    x11case echo x11-mouse-echo.sh "PASS x11 mouse-echo"
     x11case smoothing x11-font-smoothing.sh "PASS x11 font smoothing"
     # the frames, borders and shadows of windows with the DWM settings on, for a 64-bit and a 32-bit program
     x11case frame x11-dwm-frame.sh "PASS x11 dwm-frame"

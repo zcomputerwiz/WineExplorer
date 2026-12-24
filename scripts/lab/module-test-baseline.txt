@@ -13,12 +13,15 @@
 #        inter   WINETEST_INTERACTIVE=1
 #
 # Known failures (the rows with a number other than 0):
-#   user32:msg 184, user32:win 2, dxgi:dxgi 67   the Xvfb display (no mode switch, no window manager)
+#   user32:msg 184, dxgi:dxgi 67                the Xvfb display (no mode switch, no window manager)
 #   dwrite:layout 2                              the lab's fonts (no font for U+3058)
 #   advapi32:security 4                          run as root
 #   kernel32:sync 1                              "Test succeeded inside todo block" (sync.c:340)
 #   gdi32:dc 3                                   the Xvfb display (no gamma ramp)
 #   uxtheme:v4 1                                 the size of an atlas part's strip (v4.c:313: 16x8 expected, 16x16), the same in batch 1264
+#
+# winhttp has only its url row: winhttp:winhttp and winhttp:notification ask test.winehq.org and other servers, so their
+# counts depend on the network (22 failures and a time-out in the lab, with and without our changes); run them by hand.
 #
 # rpcrt4:rpc and rpcrt4:server are serial: both listen on the fixed TCP port 4114 (rpc.c endpoint, server.c PORT),
 # which their x86_64 and i386 runs share on the host, so run side by side one of them fails (rpcrt4:server in
@@ -61,6 +64,7 @@ graphicscapture:graphicscapture  0    0
 ieframe:intshcut                 0    0
 kernel32:change                  0    0   core
 kernel32:file                    0    0   core user
+kernel32:loader                  0    0
 kernel32:process                 0    0   core
 kernel32:sync                    1    1   core
 kernel32:thread                  0    0   core
@@ -95,6 +99,8 @@ ntdll:reg                        0    0   core
 ntdll:rtl                        0    0   core
 ntdll:sync                       0    0   core
 ntdll:thread                     0    0   core
+ole32:compobj                    0    0
+riched20:txtsrv                  0    0
 rpcrt4:cstub                     0    0   core
 rpcrt4:rpc                       0    0   core serial
 rpcrt4:server                    0    0   core serial
@@ -116,8 +122,9 @@ uxtheme:v4                       1    1
 user32:clipboard                 0    0   core serial inter
 user32:input                     0    0   core serial
 user32:msg                       184  184 core serial
-user32:win                       2    2   core serial
+user32:win                       0    0   core serial
 userenv:userenv                  0    0   core
+virtdisk:virtdisk                0    0
 win32u:win32u                    0    0   core serial
 windows.applicationmodel:model   0    0
 windows.applicationmodel:valueset 0   0
@@ -131,9 +138,12 @@ windows.storage:storage          0    0
 windows.ui.input.inking:inking   0    0
 windows.ui.xaml:xaml             0    0
 windows.ui:accountssettings      0    0
+windows.ui:compositioneffect     0    0
 windows.ui:compositor            0    0
 windows.ui:corewindow            0    0
 windows.ui:uisettings            0    0
+winhttp:url                      0    0
+wpnapps:wpnapps                  0    0
 windowscodecs:bitmap             0    0
 windowscodecs:converter          0    0
 windowscodecs:imageencoder       0    0

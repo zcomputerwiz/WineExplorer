@@ -319,3 +319,18 @@ bool wex_last_meaningful_line(const char *path, char *out, size_t out_size, size
     }
     return true;
 }
+
+bool wex_uefi_start_missing(const char *path)
+{
+    bool missing = false;
+    char line[1024];
+    FILE *f = path ? fopen(path, "r") : NULL;
+
+    if (!f) return false;
+    while (fgets(line, sizeof(line), f)) {
+        if (!strncmp(line, "--- vintner install ", 20)) missing = false;
+        else if (strstr(line, WEX_VINTNER_LEFT WEX_VINTNER_NO_UEFI)) missing = true;
+    }
+    fclose(f);
+    return missing;
+}
