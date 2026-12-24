@@ -31,6 +31,7 @@
 #include <shellapi.h>
 #include <stdio.h>
 #include <string.h>
+#include <wexdlgtext.h>
 #include <wexhost.h>
 #include <wexjoin.h>
 
@@ -498,11 +499,16 @@ INT_PTR CALLBACK compname_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
         NMHDR *nmhdr = (NMHDR *)lparam;
         if (nmhdr->code == PSN_APPLY && g_have_host)
         {
-            WCHAR desc[128];
             char pretty[128];
 
-            GetDlgItemTextW(hwnd, IDC_COMP_DESC, desc, ARRAY_SIZE(desc));
-            WideCharToMultiByte(CP_UTF8, 0, desc, -1, pretty, sizeof(pretty), NULL, NULL);
+            if (!wex_get_dlg_text(hwnd, IDC_COMP_DESC, pretty, sizeof(pretty)))
+            {
+                MessageBoxW(hwnd, L"The computer description is too long or contains invalid text.",
+                            L"System Properties", MB_OK | MB_ICONWARNING);
+                SetFocus(GetDlgItem(hwnd, IDC_COMP_DESC));
+                SetWindowLongPtrW(hwnd, DWLP_MSGRESULT, PSNRET_INVALID_NOCHANGEPAGE);
+                return TRUE;
+            }
             if (strcmp(pretty, g_host.pretty_name))
             {
                 DWORD err = WexHostnameSet(hwnd, pretty, TRUE);

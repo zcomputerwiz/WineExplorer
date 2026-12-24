@@ -706,7 +706,7 @@ BOOL WINAPI DeviceManager_ExecuteA( HWND parent, HINSTANCE instance, const char 
     WCHAR name[MAX_PATH];
 
     if (!machine) return DeviceManager_ExecuteW( parent, instance, NULL, show );
-    MultiByteToWideChar( CP_ACP, 0, machine, -1, name, MAX_PATH );
+    if (!MultiByteToWideChar( CP_ACP, 0, machine, -1, name, ARRAY_SIZE(name) )) return FALSE;
     return DeviceManager_ExecuteW( parent, instance, name, show );
 }
 

@@ -300,6 +300,7 @@ static INT_PTR CALLBACK WlanSelectDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LP
                 {
                     WCHAR key1[128] = {0};
                     WCHAR key2[128] = {0};
+                    BOOL started;
 
                     if (g_scan_entries[sel].is_secure)
                     {
@@ -319,16 +320,27 @@ static INT_PTR CALLBACK WlanSelectDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LP
                             MessageBoxW(hwnd, L"The network keys you typed do not match. Please reenter the network key in the confirmation text box.",
                                         L"Wireless Configuration", MB_OK | MB_ICONEXCLAMATION);
                             SetFocus(GetDlgItem(hwnd, IDC_WZCQCFG_WEPK2));
+                            SecureZeroMemory(key1, sizeof(key1));
+                            SecureZeroMemory(key2, sizeof(key2));
                             return TRUE;
                         }
                     }
 
                     /* Initiate Connection */
                     SetCursor(LoadCursorW(NULL, (const WCHAR *)IDC_WAIT));
-                    net_backend_connect_wireless(g_scan_entries[sel].ssid, key1);
+                    started = net_backend_connect_wireless(g_scan_entries[sel].ssid, key1);
                     SetCursor(LoadCursorW(NULL, (const WCHAR *)IDC_ARROW));
+                    SecureZeroMemory(key1, sizeof(key1));
+                    SecureZeroMemory(key2, sizeof(key2));
 
-                    MessageBoxW(hwnd, L"Windows has connected to the wireless network.",
+                    if (!started)
+                    {
+                        MessageBoxW(hwnd, L"Windows could not connect to the wireless network. Check the network key and try again.",
+                                    L"Wireless Network Connection", MB_OK | MB_ICONWARNING);
+                        return TRUE;
+                    }
+                    /* NetworkManager has accepted the request; whether the key is right shows only later */
+                    MessageBoxW(hwnd, L"Windows is connecting to the wireless network. The connection's icon shows when it is connected.",
                                 L"Wireless Network Connection", MB_OK | MB_ICONINFORMATION);
                     refresh_network_list(hwnd);
                     EndDialog(hwnd, IDOK);
