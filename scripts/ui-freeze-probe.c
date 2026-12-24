@@ -4,6 +4,8 @@
 #define COBJMACROS
 #include <windows.h>
 #include <shlobj.h>
+#include <fcntl.h>
+#include <io.h>
 #include <stdio.h>
 #include <wchar.h>
 
@@ -46,7 +48,11 @@ static BOOL CALLBACK collect(HWND hwnd, LPARAM unused)
         if (wcsstr(title, L"My Computer")) drives = hwnd;
         add(hwnd);
     }
-    else if (pid == shell_pid) add(hwnd);
+    else if (pid == shell_pid)
+    {
+        if (!wcscmp(name, L"SHELLDLL_DefView")) desktop = hwnd;
+        add(hwnd);
+    }
     return TRUE;
 }
 
@@ -147,6 +153,7 @@ int wmain(int argc, WCHAR **argv)
         return 0;
     }
     if (argc != 4) return 2;
+    if (_setmode(_fileno(stdout), _O_BINARY) < 0) return 2;
     canary_ready = CreateEventW(NULL, TRUE, FALSE, NULL);
     thread = CreateThread(NULL, 0, run_canary, NULL, 0, NULL);
     if (!thread || WaitForSingleObject(canary_ready, 5000) || !canary) return 2;
@@ -159,9 +166,9 @@ int wmain(int argc, WCHAR **argv)
         {
             GetWindowThreadProcessId(tray, &shell_pid);
             count = 0;
-            EnumWindows(collect, 0);
             desktop = NULL;
-            EnumChildWindows(GetShellWindow(), find_desktop_view, 0);
+            EnumWindows(collect, 0);
+            if (!desktop) EnumChildWindows(GetShellWindow(), find_desktop_view, 0);
             if (desktop && folder && drives) break;
         }
         Sleep(250);

@@ -71,11 +71,25 @@ else
 fi
 touch "$folder/sample.txt"
 touch "$WEX_FREEZE_PATH/server-open.txt"
-ln -s -- "$WEX_FREEZE_PATH" "$linkdir/FreezeMount"
-ln -s -- "$WEX_FREEZE_PATH" "$WINEPREFIX/dosdevices/t:"
+if [[ $scenario == desktop ]]; then
+    # Isolate enumeration from unrelated queries of T: during desktop refresh.
+    mkdir -- "$linkdir/FreezeMount"
+    export WEX_FREEZE_PATH
+    WEX_FREEZE_PATH=$(realpath -- "$linkdir/FreezeMount")
+else
+    ln -s -- "$WEX_FREEZE_PATH" "$linkdir/FreezeMount"
+fi
+ln -s -- "$HOME/stalled" "$WINEPREFIX/dosdevices/t:"
 timeout 30 "$WINELOADER" "$run/probe.exe" link "$(winpath "$linkdir/FreezeShortcut.lnk")" 'T:\' >"$run/link.log" 2>&1
 
-"$WINELOADER" explorer.exe /desktop=Default,1280x800 /shell >"$run/shell.log" 2>&1 & pids+=("$!")
+# Boot and the shortcut helper can start an implicit desktop. Start the
+# measured shell in a fresh server session on the same disposable prefix.
+kill "$server"
+wait "$server" || true
+pids=()
+"$WINESERVER" -f -p >"$run/server.log" 2>&1 & server=$!; pids+=("$server")
+WINEDEBUG=${WEX_FREEZE_SHELL_DEBUG:-err+all,warn+explorer} \
+    "$WINELOADER" explorer.exe /desktop=Default,1280x800 /shell >"$run/shell.log" 2>&1 & pids+=("$!")
 sleep 3
 "$WINELOADER" explorer.exe "$(winpath "$folder")" >"$run/folder.log" 2>&1 & pids+=("$!")
 "$WINELOADER" explorer.exe '::{20D04FE0-3AEA-1069-A2D8-08002B30309D}' >"$run/drives.log" 2>&1 & pids+=("$!")

@@ -41,7 +41,8 @@ claim that every path through the feature makes the call.
 Totals: 27 rows. Nine are desktop-wide only, fifteen are window-scoped
 (including Properties, whose desktop impact is unverified), one spans
 desktop and window depending on the caller, one is background-only, and
-one has no separate stall established. No runtime observations yet.
+one has no separate stall established. Runtime evidence below qualifies
+the source-only classifications.
 
 ## Reproduction
 
@@ -55,8 +56,9 @@ Each invocation creates a new prefix and home, and preserves its logs.
 Cases are `desktop` (F5), `shortcut` (open a selected Desktop link),
 `drive` (My Computer, switch to Details), `folder` (folder refresh), and
 `server` (open a test file on `T:` and inject delays only in wineserver).
-The stalled directory is shared by the Desktop symlink and the `T:`
-mapping. The test arms the gate only after collecting the window handles
+The desktop case stalls a real test subdirectory of Desktop, separate
+from `T:`; the other cases use aliases of the same stalled directory.
+The test arms the gate only after collecting the window handles
 and sampling them against healthy storage. The separate probe sends
 `WM_NULL` with a 500 ms timeout. A test-owned canary window on a different
 thread provides a control. The drive details and folder refresh samples
@@ -75,3 +77,24 @@ glibc calls, not raw syscalls or libc-internal calls that bypass symbol
 interposition. It follows existing symlinks for matching (including
 directory FDs and Wine drive aliases), rather than modelling the precise
 kernel semantics of no-follow calls on a real mount.
+
+### Unchanged baseline
+
+WoW64 build in `wexgpo3`, 64-bit sampler, 17 windows including the canary.
+Initial fixture runs failed to find the project desktop after `wineboot`,
+or produced a CRLF `READY` the host did not match. The measured runs
+restarted the owned server after boot and used binary probe stdout.
+
+| Action | While gate held | First intercepted call |
+|---|---|---|
+| Desktop F5 (initial shared-alias fixture) | 14/17 timeouts (500–513 ms); desktop and tray each 500 ms. Two folder windows and canary replied in 0–1 ms. | Shell UI `lstat` on `Desktop/FreezeMount`. |
+| Open the desktop link | 14/17 timeouts (500–512 ms); desktop 500 ms, tray 501 ms. Two folder windows and canary replied in 0–1 ms. | Shell UI `fstatat` on `dosdevices/t:/.pif`. |
+| Switch My Computer to Details | 14/17 timeouts (500–503 ms); desktop and tray each 501 ms, both folder windows and canary 0 ms. This run caught a desktop-thread drive probe, **not** a confirmed free-space stall in My Computer. | Shell UI `stat` on `dosdevices/t:`. |
+| Refresh the stalled folder | 1/17 timeouts: that folder at 501 ms. All other windows including tray, desktop and canary replied in 0–4 ms. | Folder UI `fstatat` on the stalled path's `desktop.ini`. |
+| Server-only `CreateFileW` test | All 17 controls replied before arming. No armed samples completed in 20 s; sampler resumed when the gate was removed. | PID/TID 2316352/2316352, `wineserver`, `open` on `dosdevices/t:/server-open.txt`. |
+
+The server-only case goes through the `create_file` request in
+`wine/dlls/ntdll/unix/file.c:4303`, its synchronous handler in
+`wine/server/file.c:1025`, and `open_fd` in `wine/server/fd.c:2098`.
+No Wine server change was made. Client workers cannot keep window RPCs
+responsive if this server request is itself stalled.
