@@ -155,6 +155,7 @@ drive set "Application Properties" $MAXSIZE 8001; drive click "Application Prope
 till 20 'probe info Application | grep -q "maxsize=8257536 "' && pass "the maximum size reaches the service, in steps of 64 KB" || bad "the service has $(probe info Application)"
 
 probe fill WexCheck 5000 20 | grep -q 'fill=0 n=5000' || bad "filling the log"
+till 160 '[ "$(rows)" = 5004 ]'   # they come in as the service tells them: 16 to 24 s on a busy machine
 wait_rows "a log of 5004 events" 5004; drive command $NEWEST; sleep 0.5; has "its newest" "$(drive row 0)" "|2000|"
 has "its oldest" "$(drive row 5003)" "|Linux Kernel|"; shot large
 
@@ -171,7 +172,7 @@ till 40 'drive reason | grep -q "service is not running"' && pass "the service s
 till 80 '[ "$(rows)" = 1 ] && ! drive reason >/dev/null' && pass "it starts again: the events are back" || bad "the service runs again: $(drive reason) $(rows) rows"
 BIDI_RLO=$(printf '\xe2\x80\xae')
 ESC=$(printf '\033')
-LC_ALL=C.UTF-8 probe report WexCheck 4 201 "${ESC}[31mred${BIDI_RLO}clean ${ESC}[1234567890123456789012345678901mkeep" >/dev/null
+probe report WexCheck 4 201 "${ESC}[31mred\u202Eclean ${ESC}[1234567890123456789012345678901mkeep" >/dev/null
 wait_rows "an event with escape and bidi characters" 2
 drive command $NEWEST; sleep 0.5
 drive select 0; drive command $EVENT; dialog "Event Properties"
