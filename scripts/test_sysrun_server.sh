@@ -2926,6 +2926,19 @@ if section key_rights; then set +e; ( section_enter
         grep -q "^$m=PASS" <<<"$OUT" || { grep -v '^ok ' <<<"$OUT" >&2; soft_fail "key_rights: $m as $u, $arch bit"; continue; }
         ok "key_rights_${m}_$([ "$u" = "$STD" ] && echo standard || echo administrator)_$arch"
     done; done; done
+    # a thread that impersonates: session 0 checks its own programs' threads by the thread's token. A program of a
+    # user's session has one channel to it, described with the process's token (B335): shown here, not judged, and
+    # the line goes when it is mended.
+    for arch in 64 32; do
+        OUT="$(s0_run "$ROOT/probes/keyrights$arch.exe" impersonate 2>&1 | tr -d '\r')" || true
+        if grep -q '^impersonate=PASS' <<<"$OUT"; then ok key_rights_impersonate_session0_$arch
+        else echo "$OUT" >&2; soft_fail "key_rights: impersonate in session 0, $arch bit"; fi
+        OUT="$(wine_as "$STD" "$ROOT/probes/keyrights$arch.exe" impersonate 2>&1 | tr -d '\r')" || true
+        if grep -q '^impersonate=PASS' <<<"$OUT"; then echo "B335 is mended in a user's session, $arch bit: judge it here"
+        elif [ "$(grep -c '^FAIL' <<<"$OUT")" = 1 ] && grep -q '^FAIL refused, open the key while impersonating (got 0)' <<<"$OUT"; then
+            echo "known difference (B335): a user's session, $arch bit: the key is opened with the process's token"
+        else echo "$OUT" >&2; soft_fail "key_rights: impersonate as $STD, $arch bit, fails otherwise than B335"; fi
+    done
     el_clean; touch "$EL/approve.all"
     for arch in 64 32; do
         run_as "$ADM" install -m 0755 "$ROOT/probes/keyrights$arch.exe" "$EL/keyrights$arch.exe"

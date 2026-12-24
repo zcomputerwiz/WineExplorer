@@ -131,7 +131,9 @@ experimental entry below names its feature.
   role of a user's session counts with SYSTEM's privileges (B133). Below High the privilege does not count.
   Known differences, for keys only:
   - a program that holds the privilege and has not enabled it may name any owner (Windows: error 1307);
-  - so may one that has removed the privilege, or lowered its integrity, after it first used the registry.
+  - so may one that has removed the privilege, or lowered its integrity, after it first used the registry;
+  - so may a thread that impersonates a token without the privilege, in a program of a user's session (B335).
+  The first two are part of B336: session 0 has the token as it was at the program's first use of the registry.
 * `server/registry.c` `check_create_subkey`: a link needs KEY_CREATE_LINK on the parent, with KEY_CREATE_SUB_KEY.
 * `server/registry.c` `link_target_allowed`: a link in a user's hive leads into that user's hives only (`<SID>` and
   `<SID>_Classes`); anything else gives STATUS_ACCESS_DENIED to everybody, elevated or not. Always: it says where a name
@@ -141,7 +143,8 @@ experimental entry below names its feature.
 * Measured on Windows 11 without elevation, with `scripts/key-rights-probe.c`. Windows gives error 183 where a link lacks
   KEY_CREATE_LINK, we give 5; the probe accepts any refusal.
 * Test: suite section `key_rights` (that probe as a standard user and as an administrator's limited program, 64 and 32
-  bit; elevated; a link in a user's hive followed by a program of session 0; a service deleted with a link in its key).
+  bit; elevated; a link in a user's hive followed by a program of session 0; a service deleted with a link in its key;
+  an impersonating thread, judged in session 0 and shown for a user's session).
 
 ## server: an ACL's own size and its ACEs' sizes are checked (BXSRV-7, Wine branches `claude/acl-valid-standalone` 34b71e7a and `claude/b297-acl-size` 04f98858, 2026-12-16)
 
