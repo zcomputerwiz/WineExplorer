@@ -4,13 +4,13 @@
 set -euo pipefail
 
 source_dir=$(cd -- "$(dirname -- "$0")" && pwd)
-usage() { echo "Usage: $0 WOW64_BUILD OWNED_OUTPUT_PARENT desktop|shortcut|drive|folder|server|close|visual|programs|recent|programs-fresh|recent-fresh|programs-art|recent-quota|toolbar|task|wallpaper|theme|shortcut-action|shortcut-local|delete-action|delete-local [32|64]" >&2; exit 2; }
+usage() { echo "Usage: $0 WOW64_BUILD OWNED_OUTPUT_PARENT desktop|shortcut|drive|folder|server|close|visual|programs|recent|programs-fresh|recent-fresh|programs-art|recent-quota|toolbar|task|wallpaper|shortcut-action|shortcut-local|delete-action|delete-local [32|64]" >&2; exit 2; }
 
 if [[ ${1:-} != --inside ]]; then
     [[ $# -ge 3 && $# -le 4 ]] || usage
     build=$(realpath -- "$1")
     output=$(realpath -- "$2")
-    case $3 in desktop|shortcut|drive|folder|server|close|visual|programs|recent|programs-fresh|recent-fresh|programs-art|recent-quota|toolbar|task|wallpaper|theme|shortcut-action|shortcut-local|delete-action|delete-local) ;; *) usage ;; esac
+    case $3 in desktop|shortcut|drive|folder|server|close|visual|programs|recent|programs-fresh|recent-fresh|programs-art|recent-quota|toolbar|task|wallpaper|shortcut-action|shortcut-local|delete-action|delete-local) ;; *) usage ;; esac
     case ${4:-64} in 32|64) ;; *) usage ;; esac
     test -x "$build/wine" && test -x "$build/server/wineserver"
     run=$(mktemp -d -- "$output/freeze-$3.XXXXXX")
@@ -86,7 +86,7 @@ elif [[ $scenario == desktop || $scenario == close ]]; then
     export WEX_FREEZE_PATH
     WEX_FREEZE_PATH=$(realpath -- "$linkdir/FreezeMount")
 elif [[ $scenario != visual ]]; then
-    case "$scenario" in programs|recent|recent-quota|task|wallpaper|theme|*-action|*-local|*-fresh|programs-art) ;; *) ln -s -- "$WEX_FREEZE_PATH" "$linkdir/FreezeMount" ;; esac
+    case "$scenario" in programs|recent|recent-quota|task|wallpaper|*-action|*-local|*-fresh|programs-art) ;; *) ln -s -- "$WEX_FREEZE_PATH" "$linkdir/FreezeMount" ;; esac
 fi
 if [[ $scenario == visual ]]; then
     python3 "$source_dir/ui-freeze-visual.py" fixture "$linkdir"
@@ -99,8 +99,6 @@ elif [[ $scenario == task ]]; then
     cp "$run/probe.exe" "$WEX_FREEZE_PATH/FreezeTask.exe"
 elif [[ $scenario == wallpaper ]]; then
     timeout 30 "$WINELOADER" "$run/probe.exe" set-wallpaper "$(winpath "$WEX_FREEZE_PATH/test.bmp")" >"$run/wallpaper.log" 2>&1
-elif [[ $scenario == theme ]]; then
-    printf '[Theme]\r\nDisplayName=Freeze fixture\r\n' > "$WEX_FREEZE_PATH/Freeze.theme"
 elif [[ $scenario == shortcut-* ]]; then
     mkdir "$WEX_FREEZE_PATH/FreezeTarget"
     timeout 30 "$WINELOADER" "$run/probe.exe" link "$(winpath "$linkdir/FreezeShortcut.lnk")" \
@@ -137,7 +135,7 @@ if [[ $scenario == task ]]; then
     env -u LD_PRELOAD "$WINELOADER" "$WEX_FREEZE_PATH/FreezeTask.exe" task-app "$(winpath "$run/trigger")" >"$run/task.log" 2>&1 & pids+=("$!")
     pause_until 100 grep -qs '^APP_READY$' "$run/task.log" || { cat "$run/task.log"; exit 1; }
 elif [[ $scenario != close && $scenario != visual && $scenario != programs && $scenario != recent && $scenario != recent-quota &&
-        $scenario != toolbar && $scenario != wallpaper && $scenario != theme && $scenario != *-action &&
+        $scenario != toolbar && $scenario != wallpaper && $scenario != *-action &&
         $scenario != *-local && $scenario != *-fresh && $scenario != programs-art ]]; then
     "$WINELOADER" explorer.exe "$(winpath "$folder")" >"$run/folder.log" 2>&1 & pids+=("$!")
     "$WINELOADER" explorer.exe '::{20D04FE0-3AEA-1069-A2D8-08002B30309D}' >"$run/drives.log" 2>&1 & pids+=("$!")
@@ -188,6 +186,8 @@ if [[ $scenario == visual ]]; then
     cat "$run/visual.log" "$run/probe.log"
     exit "$rc"
 fi
+# The icons are read ahead and kept: a link that looks changed is read again, now from a target that does not answer.
+if [[ $scenario == programs ]]; then find "$WINEPREFIX/drive_c/users" -name FreezeMenu.lnk -exec touch {} +; fi
 if [[ $scenario != *-local ]]; then touch "$WEX_FREEZE_GATE"; fi
 touch "$run/trigger"
 if [[ $scenario == server ]]; then

@@ -122,3 +122,11 @@ void path_job_take_context(struct path_job *job)
 {
     job->context = NULL;
 }
+
+UINT path_job_poll_delay(ULONGLONG *since, BOOL fresh)
+{
+    ULONGLONG now = GetTickCount64();
+
+    if (fresh || !*since) *since = now;
+    return now - *since < 1000 ? 50 : 1000;
+}

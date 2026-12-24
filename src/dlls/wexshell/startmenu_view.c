@@ -504,23 +504,118 @@ static void fill_file_menu_icons(HMENU top, HMENU const *menus, UINT first, cons
 #define IDT_PROGRAM_ICONS 1
 #define MAX_PROGRAM_ICONS (2 * MAX_PROGRAM_ENTRIES)
 
+/* The icons to be read are in a queue, and up to MAX_PATH_ICON_JOBS workers take them one by one: a thread for each icon was several
+ * times slower. A link whose target does not answer holds its worker only. An item belongs to its entry and to the queue or worker. */
+struct icon_item
+{
+    LONG refs, done, dropped;
+    struct icon_item *next;
+    struct file_menu_icon file;
+};
+
+static SRWLOCK icon_queue_lock = SRWLOCK_INIT;
+static struct icon_item *icon_queue, **icon_queue_tail = &icon_queue;
+static struct path_job *icon_workers[MAX_PATH_ICON_JOBS];
+
+static void release_icon_item(struct icon_item *item)
+{
+    if (!item || InterlockedDecrement(&item->refs)) return;
+    if (item->file.icon) DestroyIcon(item->file.icon);
+    free(item);
+}
+
+static struct icon_item *take_icon_item(void)
+{
+    struct icon_item *item;
+
+    AcquireSRWLockExclusive(&icon_queue_lock);
+    if ((item = icon_queue) && !(icon_queue = item->next)) icon_queue_tail = &icon_queue;
+    ReleaseSRWLockExclusive(&icon_queue_lock);
+    return item;
+}
+
+static struct icon_item *queue_icon_item(const WCHAR *path, int size)
+{
+    struct icon_item *item = calloc(1, sizeof(*item));
+
+    if (!item) return NULL;
+    item->refs = 2;
+    item->file.size = size;
+    lstrcpyW(item->file.path, path);
+    AcquireSRWLockExclusive(&icon_queue_lock);
+    *icon_queue_tail = item;
+    icon_queue_tail = &item->next;
+    ReleaseSRWLockExclusive(&icon_queue_lock);
+    return item;
+}
+
+static void read_icon_queue(void *arg)
+{
+    struct icon_item *item;
+
+    while ((item = take_icon_item()))
+    {
+        if (!item->dropped) read_file_menu_icon(&item->file);
+        InterlockedExchange(&item->done, TRUE);
+        release_icon_item(item);
+    }
+}
+
+/* a worker that ends while something is put into the queue is replaced at the next look */
+static void start_icon_workers(void)
+{
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(icon_workers); ++i)
+    {
+        WCHAR name[32];
+        void *context;
+
+        if (path_job_wait(icon_workers[i], 0))
+        {
+            path_job_release(icon_workers[i]);
+            icon_workers[i] = NULL;
+        }
+        if (icon_workers[i] || !icon_queue || !(context = malloc(1))) continue;
+        swprintf(name, ARRAY_SIZE(name), L"<program icons %u>", i);
+        if (!(icon_workers[i] = path_job_start_icon(name, context, read_icon_queue, free))) free(context);
+    }
+}
+
+static void stop_icon_workers(void)
+{
+    struct icon_item *item;
+    unsigned int i;
+
+    while ((item = take_icon_item())) release_icon_item(item);
+    for (i = 0; i < ARRAY_SIZE(icon_workers); ++i)
+    {
+        path_job_release(icon_workers[i]);
+        icon_workers[i] = NULL;
+    }
+}
+
 static struct program_icon
 {
     WCHAR path[MAX_PATH];
     FILETIME time;
     int size;
     HICON icon;
-    struct path_job *job;
-    struct file_menu_icon *result;
+    struct icon_item *item;
     ULONGLONG used;
     BOOL ready, generic;
 } program_icons[MAX_PROGRAM_ICONS];
 static ULONGLONG program_icon_serial;
 static BOOL prefetch_programs_again;
+static ULONGLONG program_icons_since;
 
 static void clear_program_icon(struct program_icon *entry)
 {
-    path_job_release(entry->job);
+    if (entry->item)
+    {
+        InterlockedExchange(&entry->item->dropped, TRUE);
+        release_icon_item(entry->item);
+    }
     if (entry->icon) DestroyIcon(entry->icon);
     memset(entry, 0, sizeof(*entry));
 }
@@ -536,10 +631,14 @@ static struct program_icon *find_program_icon(const WCHAR *path, FILETIME time, 
         if (entry->used && entry->size == size && !CompareFileTime(&entry->time, &time) &&
             !wcscmp(entry->path, path))
         {
-            if (request) entry->used = ++program_icon_serial;
+            if (request)
+            {
+                entry->used = ++program_icon_serial;
+                if (entry->generic) entry->ready = FALSE;   /* the target did not answer or had no icon: ask again */
+            }
             return entry;
         }
-        if (!entry->job && (!oldest || entry->used < oldest->used)) oldest = entry;
+        if (!entry->item && (!oldest || entry->used < oldest->used)) oldest = entry;
     }
     if (!request || !oldest) return NULL;
     clear_program_icon(oldest);
@@ -552,42 +651,29 @@ static struct program_icon *find_program_icon(const WCHAR *path, FILETIME time, 
 
 static BOOL pump_program_icons(void)
 {
-    unsigned int i, active = 0;
+    unsigned int i;
     BOOL pending = FALSE;
 
     for (i = 0; i < ARRAY_SIZE(program_icons); ++i)
     {
         struct program_icon *entry = &program_icons[i];
-        if (path_job_wait(entry->job, 0))
+
+        if (entry->item && InterlockedCompareExchange(&entry->item->done, 0, 0))
         {
-            entry->icon = entry->result->icon;
-            entry->generic = entry->result->generic;
-            entry->result->icon = NULL;
+            if (entry->icon) DestroyIcon(entry->icon);
+            entry->icon = entry->item->file.icon;
+            entry->generic = entry->item->file.generic;
+            entry->item->file.icon = NULL;
             entry->ready = TRUE;
-            path_job_release(entry->job);
-            entry->job = NULL;
-            entry->result = NULL;
+            release_icon_item(entry->item);
+            entry->item = NULL;
+            program_icons_since = GetTickCount64();   /* many icons, but they do come */
         }
-        active += !!entry->job;
-    }
-    for (i = 0; i < ARRAY_SIZE(program_icons); ++i)
-    {
-        struct program_icon *entry = &program_icons[i];
-        struct file_menu_icon *result;
         if (!entry->used || entry->ready) continue;
+        if (!entry->item) entry->item = queue_icon_item(entry->path, entry->size);
         pending = TRUE;
-        if (active >= MAX_PATH_ICON_JOBS) break;
-        if (entry->job || !(result = calloc(1, sizeof(*result)))) continue;
-        lstrcpyW(result->path, entry->path);
-        result->size = entry->size;
-        entry->job = path_job_start_icon(entry->path, result, read_file_menu_icon, free_file_menu_icon);
-        if (entry->job)
-        {
-            entry->result = result;
-            ++active;
-        }
-        else free(result);
     }
+    start_icon_workers();
     return pending;
 }
 
@@ -884,6 +970,7 @@ void startmenu_clear_file_menus(void)
 
     if (g_startbutton_hwnd) KillTimer(g_startbutton_hwnd, IDT_PROGRAM_ICONS);
     for (i = 0; i < ARRAY_SIZE(program_icons); ++i) clear_program_icon(&program_icons[i]);
+    stop_icon_workers();
     clear_file_menu_slot(&programs_slots[0]);
     clear_file_menu_slot(&programs_slots[1]);
     clear_file_menu_slot(&recent_slot);
@@ -1045,11 +1132,21 @@ static void CALLBACK update_program_icons(HWND hwnd, UINT msg, UINT_PTR id, DWOR
     previous_size = size;
     pending |= pump_program_icons();
     publish_program_icons(FALSE);
-    if (!pending) KillTimer(hwnd, id);
+    if (pending)
+    {
+        UINT delay = path_job_poll_delay(&program_icons_since, FALSE);
+        SetTimer(hwnd, id, delay > 50 ? delay : 10, update_program_icons);
+    }
+    else
+    {
+        program_icons_since = 0;
+        KillTimer(hwnd, id);
+    }
 }
 
 static void queue_program_icons(void)
 {
+    program_icons_since = GetTickCount64();
     if (g_startbutton_hwnd) SetTimer(g_startbutton_hwnd, IDT_PROGRAM_ICONS, 10, update_program_icons);
 }
 

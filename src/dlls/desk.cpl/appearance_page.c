@@ -31,7 +31,6 @@
 #include "preview.h"
 #define MAX_STYLES 96
 #define MAX_CHOICES 32
-#define WEX_APPLY_THEME 0x57455448
 typedef struct { WCHAR name[MAX_PATH+1], display[MAX_PATH+1], tip[MAX_PATH+1]; } THEME_NAMES;
 typedef HRESULT (WINAPI *ENUM_CHOICE)(LPWSTR,LPWSTR,DWORD,THEME_NAMES *);
 static WCHAR styles[MAX_STYLES][MAX_PATH], classic[MAX_CHOICES][MAX_PATH];

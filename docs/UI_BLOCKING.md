@@ -16,7 +16,7 @@ claim that every path through the feature makes the call.
 | Desktop folder watch: `src/dlls/wexshell/desktop.c:554,564,699` | Dedicated watcher | Start the desktop: watch thread calls `CreateFileW` for the user and public Desktop directories in sequence. A blocked first open can delay both subscriptions; the view's own enumeration above is separate. | Only content | Read only |
 | Taskbar icon fallback: `src/dlls/wexshell/taskband.c:111,127,161,312,464,946` | Shell UI | Open a program, or refresh its task button: if no window/class icon was found, a process-icon cache miss queries the executable path and calls `ExtractIconExW` on it. Notifications carrying an already supplied icon don't take this path. | Whole desktop | Observed on the version-resource read in the same metadata path |
 | Taskbar folder toolbars: `src/dlls/wexshell/toolbars.c:195,252,1153,1378` | Shell UI | Enable Quick Launch/Desktop or a folder toolbar: `load_items` calls `add_folder_items`, enumerates the folder and looks up each icon using `SHGetFileInfoW`. | Whole desktop | Observed refreshing Quick Launch |
-| Tray receiver: `src/dlls/wexshell/systray.c:2434–2451` | Shell UI | The synchronous legacy theme `WM_COPYDATA` receiver checks the supplied path with `GetFileAttributesW`, then loads/applies the theme. Current Display Properties uses a caller-side apply. Normal notify-icon packets go to `handle_incoming` instead. | Whole desktop | Observed with a legacy message |
+| Tray receiver | Shell UI | Removed: the legacy theme `WM_COPYDATA` message, which let any program of the session have the shell read a file. Display Properties applies a theme in its own process. | None left | Removed |
 | Start Programs: `src/dlls/wexshell/startmenu_view.c:348,624,663,686,1167,2063` | Shell UI | Open Programs / All Programs: the menu walks Start Menu folders with `FindFirstFileW` / `FindNextFileW` and populates item bitmaps. For a link, `get_file_icon_bitmap` loads the link and probes the target with `PathIsDirectoryW` before choosing an icon. | Whole desktop | Observed opening the flyout |
 | My Recent Documents: `src/dlls/wexshell/startmenu_view.c:2096–2140,330–373` | Shell UI | Open the flyout: enumerate and sort Recent entries, then call `get_file_icon_bitmap` for each displayed link; a healthy Recent folder does not make the target probes safe. | Whole desktop | Observed opening the flyout |
 | Desktop shortcut open: `src/dlls/wexshell/desktop_view.c:1027–1053`; `wine/dlls/shell32/shelllink.c:267,1115–1155,2470` | Shell UI | Double-click a shortcut: `execute_item` calls `ShellExecuteW` in the desktop thread. Shell link loading opens the link; for a relative link without an absolute path, `ShellLink_UpdatePath` probes link-relative and working-directory candidates with `GetFileAttributesW`. The shortcut verb also calls `Resolve` before execution. | Whole desktop | Observed activating a link |
@@ -275,6 +275,12 @@ the boundary for genuinely stuck server-side I/O: an in-process job or
 a helper in the **same wineserver** does not remove that failure mode.
 The server was intentionally left unchanged.
 
+## What is left first: the server's own file calls
+
+The largest remaining risk is not in the shell. The wineserver opens files, and directories for a listing, in its only thread. On a
+share whose attributes are still cached the client's `stat` passes and the server's open then hangs, and with it every program of
+the prefix (the `server` case under Reproduction shows it). That needs a design of its own.
+
 ## Follow-up: Wine directory query lock (Part A)
 
 Audited at the Wine pin above. `NtQueryDirectoryFile` is the only
@@ -341,31 +347,10 @@ request finishes; switching paths or destroying the view drops the
 pending result. Both wexshell targets built. A stalled non-BMP WIC
 decode and healthy wallpaper transition latency were not measured.
 
-### Theme messages: compatibility decision pending
+### Theme messages: removed
 
-The `theme` fixture sends the legacy `WM_COPYDATA` selector `0x57455448`
-with a `.theme` file behind the gate. The desktop view / tray timed
-out at 501 / 500 ms at both probe widths. The independent canary
-answered in 0 ms; the intercepted `fstatat` was in the Explorer main
-thread. No after measurement: the receiver is unchanged.
-
-The checked-in Display Properties pages no longer send that packet.
-`theme_page_proc` and `appearance_page.c` apply in the calling process
-via `theme_apply_file`; they use its return value to show an error.
-The tray still accepts the old packet and returns the result of applying
-the theme, not just of queuing it. It also synchronously reopens the
-active `.theme` in `theme_reload()` on `WM_THEMECHANGED`, including
-after a caller-side apply.
-
-Recommend retiring the old packet if compatibility with external
-senders is not required, and loading a plain theme snapshot off-thread
-for `WM_THEMECHANGED`. Keep application and error reporting in the
-caller. If the packet must stay, its synchronous success contract
-needs a replacement protocol: moving only the initial parse would
-still leave `.msstyles`, profile sections, icon packs, cursors and
-wallpaper reads on the tray thread; moving all of `theme_apply` into
-a worker would also move broadcasts and mutate live shared theme state.
-Returning success before that work completes would hide failures.
+The receiver of the legacy `WM_COPYDATA` selector `0x57455448` blocked desktop and tray for as long as the file did not answer. Nothing
+sends it any more, so receiver, defines and test case are gone.
 
 ### Remaining drive probe: network tray traffic
 
@@ -512,3 +497,17 @@ the popup was still open. A trace-only build of `origin/master`
 Both wexshell targets built. These runs used new prefixes on local
 storage, not an OS cache flush; the trace counts icon assignments,
 not pixels or popup opening latency.
+
+### Review follow-up: the icon queue (C2, C3), and asking less often
+
+- Icons take at most four of the eight job slots (`path_job_start_icon`), so listings, wallpaper and the checks before an action
+  always find one. `recent-quota`: with eight dead links in My Recent Documents four workers hang and a new file is on the desktop
+  after 111 to 346 ms.
+- The icons of Programs are read by up to four workers from one queue. A thread for each icon was slow on a busy machine: with four
+  busy loops on the two processors of the test, 8 to 22 of 150 icons came while the menu was open, now 79 to 98. On a machine with
+  a load of about 9 the first opening after the start shows no generic icon, at 18 between 0 and 102 of 150, and each of them came
+  while the menu was open. A generic icon is asked for again at the next opening.
+- A timer that waits for something asks every 50 ms for the first second and once a second after that (`path_job_poll_delay`).
+- A wallpaper that is asked for again while it is being read is read once more, so a rewritten file shows its new picture.
+- Not done: several items deleted at once on a dead share still wait 250 ms each; names with `*` or `?` are still patterns for
+  `SHFileOperationW`.

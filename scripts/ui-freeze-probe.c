@@ -78,15 +78,6 @@ static BOOL wait_delete_confirmation(void)
     return FALSE;
 }
 
-static DWORD WINAPI send_test_theme(void *arg)
-{
-    const WCHAR *path = arg;
-    COPYDATASTRUCT data = {0x57455448, (wcslen(path) + 1) * sizeof(WCHAR), (void *)path};
-    HWND tray = FindWindowW(L"Shell_TrayWnd", NULL);
-
-    return SendMessageW(tray, WM_COPYDATA, 0, (LPARAM)&data) ? 0 : 1;
-}
-
 static void add(HWND hwnd)
 {
     unsigned int i;
@@ -362,9 +353,8 @@ int wmain(int argc, WCHAR **argv)
     HANDLE thread;
     HWND tray, panel, toolbar = NULL;
     BOOL close_test, visual, menu, toolbar_test, task_test, wallpaper_test;
-    BOOL theme_test, open_test, delete_test, fresh_menu, programs_menu, art_menu;
+    BOOL open_test, delete_test, fresh_menu, programs_menu, art_menu;
     BOOL recent_quota;
-    WCHAR theme_path[MAX_PATH];
     LPARAM menu_point = 0;
     unsigned int i;
     const WCHAR *label;
@@ -397,7 +387,6 @@ int wmain(int argc, WCHAR **argv)
     toolbar_test = !wcscmp(argv[1], L"toolbar");
     task_test = !wcscmp(argv[1], L"task");
     wallpaper_test = !wcscmp(argv[1], L"wallpaper");
-    theme_test = !wcscmp(argv[1], L"theme");
     open_test = !wcscmp(argv[1], L"shortcut-action") || !wcscmp(argv[1], L"shortcut-local");
     delete_test = !wcscmp(argv[1], L"delete-action") || !wcscmp(argv[1], L"delete-local");
     canary_ready = CreateEventW(NULL, TRUE, FALSE, NULL);
@@ -415,7 +404,7 @@ int wmain(int argc, WCHAR **argv)
             desktop = NULL;
             EnumWindows(collect, 0);
             if (!desktop) EnumChildWindows(GetShellWindow(), find_desktop_view, 0);
-            if (desktop && (close_test || visual || menu || toolbar_test || task_test || wallpaper_test || theme_test ||
+            if (desktop && (close_test || visual || menu || toolbar_test || task_test || wallpaper_test ||
                             open_test || delete_test ||
                             (folder && drives))) break;
         }
@@ -486,14 +475,6 @@ int wmain(int argc, WCHAR **argv)
     else if (!wcscmp(argv[1], L"folder")) PostMessageW(folder, WM_COMMAND, BROWSER_REFRESH, 0);
     else if (menu) PostMessageW(panel, WM_LBUTTONDOWN, MK_LBUTTON, menu_point);
     else if (toolbar_test) PostMessageW(tray, WM_THEMECHANGED, 0, 0);
-    else if (theme_test)
-    {
-        const WCHAR *end = wcsrchr(argv[2], L'\\');
-        if (!end || swprintf(theme_path, ARRAYSIZE(theme_path), L"%.*ls\\home\\stalled\\Freeze.theme",
-                             (int)(end - argv[2]), argv[2]) < 0 ||
-            !(thread = CreateThread(NULL, 0, send_test_theme, theme_path, 0, NULL))) return 2;
-        CloseHandle(thread);
-    }
     else if (!task_test && wcscmp(argv[1], L"server")) return 2;
     if (!wait_file(argv[3])) return 2;
     if (close_test)

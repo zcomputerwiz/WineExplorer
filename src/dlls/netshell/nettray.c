@@ -211,6 +211,8 @@ static void update_tray_icon_and_tooltip(HWND hwnd)
 
 static void update_snapshot(HWND hwnd, BOOL traffic)
 {
+    static ULONGLONG since;
+    BOOL fresh = FALSE;
     DWORD budget = 0;
 
     if (!g_snapshot_job && (g_refresh_pending || traffic))
@@ -226,6 +228,7 @@ static void update_snapshot(HWND hwnd, BOOL traffic)
             {
                 g_snapshot = snapshot;
                 g_refresh_pending = FALSE;
+                fresh = TRUE;
                 if (!snapshot->full) budget = 50;
             }
             else free(snapshot);
@@ -240,8 +243,12 @@ static void update_snapshot(HWND hwnd, BOOL traffic)
         g_snapshot = NULL;
         if (show) update_tray_icon_and_tooltip(hwnd);
     }
-    if (g_snapshot_job || g_refresh_pending) SetTimer(hwnd, IDT_NETTRAY_RESULT, 50, NULL);
-    else KillTimer(hwnd, IDT_NETTRAY_RESULT);
+    if (g_snapshot_job || g_refresh_pending) SetTimer(hwnd, IDT_NETTRAY_RESULT, path_job_poll_delay(&since, fresh), NULL);
+    else
+    {
+        since = 0;
+        KillTimer(hwnd, IDT_NETTRAY_RESULT);
+    }
 }
 
 static void refresh_tray(HWND hwnd)

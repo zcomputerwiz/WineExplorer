@@ -107,6 +107,7 @@ typedef struct _TOOLBAR
     BOOL tracking, chevron_hot, chevron_down;
     BOOL show_text, menu_open;
     struct toolbar_folder_slot folders[2];
+    ULONGLONG pending_since;
 } TOOLBAR;
 
 static TOOLBAR g_tb[TOOLBAR_COUNT];
@@ -396,8 +397,12 @@ static BOOL collect_toolbar_listings(TOOLBAR *tb, DWORD budget, BOOL redraw)
     }
     if (tb->hwnd)
     {
-        if (pending) SetTimer(tb->hwnd, IDT_FOLDER_LIST, 50, NULL);
-        else KillTimer(tb->hwnd, IDT_FOLDER_LIST);
+        if (pending) SetTimer(tb->hwnd, IDT_FOLDER_LIST, path_job_poll_delay(&tb->pending_since, budget != 0), NULL);
+        else
+        {
+            tb->pending_since = 0;
+            KillTimer(tb->hwnd, IDT_FOLDER_LIST);
+        }
     }
     if (redraw) rebuild_items(tb);
     return redraw;

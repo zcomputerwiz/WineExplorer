@@ -285,6 +285,13 @@ static void fill_group_info(TASK_ITEM *item)
     if (art && art->name[0]) lstrcpyW(item->group_name, art->name);
 }
 
+static ULONGLONG process_art_since;
+
+static void start_process_art_poll(HWND hwnd)
+{
+    SetTimer(hwnd, 3, path_job_poll_delay(&process_art_since, TRUE), NULL);
+}
+
 static void collect_process_art(HWND hwnd)
 {
     TASK_ITEM *item;
@@ -321,6 +328,7 @@ static void collect_process_art(HWND hwnd)
             }
         }
         item->group_name_pending = item->process_icon_pending = FALSE;
+        process_art_since = 0;   /* they do come */
         InvalidateRect(hwnd, NULL, FALSE);
     }
 
@@ -333,7 +341,12 @@ static void collect_process_art(HWND hwnd)
                 (item->group_name_pending || item->process_icon_pending)) break;
         if (!item) clear_process_art(slot);
     }
-    if (!pending) KillTimer(hwnd, 3);
+    if (pending) SetTimer(hwnd, 3, path_job_poll_delay(&process_art_since, FALSE), NULL);
+    else
+    {
+        process_art_since = 0;
+        KillTimer(hwnd, 3);
+    }
 }
 
 /* the rectangle of the button that shows the window: its own or its group's */
@@ -450,7 +463,7 @@ void taskband_add_window(HWND hwnd)
     item->seen = TRUE;
     item->icon_dirty = TRUE;
     SetTimer(g_taskband.hwnd, 2, 100, NULL);
-    if (item->group_name_pending || item->process_icon_pending) SetTimer(g_taskband.hwnd, 3, 50, NULL);
+    if (item->group_name_pending || item->process_icon_pending) start_process_art_poll(g_taskband.hwnd);
     item->next = NULL;
 
     if (!g_taskband.tasks)
@@ -603,7 +616,7 @@ void taskband_update_window(HWND hwnd)
      * previous folder's pixels until another shell event happens. */
     item->icon_dirty = TRUE;
     SetTimer(g_taskband.hwnd, 2, 100, NULL);
-    if (item->process_icon_pending) SetTimer(g_taskband.hwnd, 3, 50, NULL);
+    if (item->process_icon_pending) start_process_art_poll(g_taskband.hwnd);
     item->minimized = IsIconic(hwnd);
 
     if (g_taskband.hwnd)
@@ -1086,7 +1099,7 @@ static LRESULT CALLBACK taskband_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM
                 item->icon_dirty = FALSE;
                 if (item->icon) DestroyIcon(item->icon);
                 item->icon = copy_window_icon(item->target_hwnd, FALSE, &item->process_icon_pending);
-                if (item->process_icon_pending) SetTimer(hwnd, 3, 50, NULL);
+                if (item->process_icon_pending) start_process_art_poll(hwnd);
                 InvalidateRect(hwnd, button_rect(item), FALSE);
             }
             return 0;

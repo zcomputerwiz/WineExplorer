@@ -2433,23 +2433,7 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         return 0;
 
     case WM_COPYDATA:
-    {
-        COPYDATASTRUCT *data = (COPYDATASTRUCT *)lparam;
-        if (data->dwData == 0x57455448) /* Display Properties: apply a .theme file */
-        {
-            THEME_CONFIG config;
-            DWORD attrs;
-            if (!data->lpData || data->cbData < sizeof(WCHAR) || data->cbData > MAX_PATH * sizeof(WCHAR) ||
-                data->cbData % sizeof(WCHAR) ||
-                ((const WCHAR *)data->lpData)[data->cbData / sizeof(WCHAR) - 1]) return FALSE;
-            attrs = GetFileAttributesW(data->lpData);
-            if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY)) return FALSE;
-            if (!theme_load_file(data->lpData, &config) || !theme_apply(&config)) return FALSE;
-            PostMessageW(hwnd, WM_THEMECHANGED, 0, 0);
-            return TRUE;
-        }
-        return handle_incoming((HWND)wparam, data);
-    }
+        return handle_incoming((HWND)wparam, (COPYDATASTRUCT *)lparam);
 
     case WM_DISPLAYCHANGE:
         update_fullscreen_app( 0, NULL );

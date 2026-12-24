@@ -21,5 +21,8 @@ BOOL path_job_wait(struct path_job *job, DWORD timeout);
 /* Only the submitter may take the context, after a successful wait. */
 void path_job_take_context(struct path_job *job);
 void path_job_release(struct path_job *job);
+/* How long a timer waits before it looks again: a quick answer is shown at once, a share that hangs is asked once a second.
+ * since: when the waiting began or something last came, 0 when nothing is waited for; fresh: something new was asked for just now */
+UINT path_job_poll_delay(ULONGLONG *since, BOOL fresh);
 
 #endif

@@ -559,8 +559,9 @@ static void show_desktop_listings(void)
 
 static void check_desktop_listings(DWORD budget, BOOL redraw)
 {
+    static ULONGLONG since;
     ULONGLONG until = GetTickCount64() + budget;
-    BOOL pending = FALSE;
+    BOOL pending = FALSE, fresh = budget || redraw;
     unsigned int i;
 
     for (i = 0; i < ARRAY_SIZE(desktop_folders); ++i)
@@ -582,10 +583,14 @@ static void check_desktop_listings(DWORD budget, BOOL redraw)
     pending |= !!recycle_job || recycle_reload;
     if (pending)
     {
-        if (!SetTimer(g_desktop_view.hwnd, IDT_DESKTOP_FOLDERS, 50, NULL))
+        if (!SetTimer(g_desktop_view.hwnd, IDT_DESKTOP_FOLDERS, path_job_poll_delay(&since, fresh), NULL))
             WARN("Could not schedule desktop listing completion\n");
     }
-    else KillTimer(g_desktop_view.hwnd, IDT_DESKTOP_FOLDERS);
+    else
+    {
+        since = 0;
+        KillTimer(g_desktop_view.hwnd, IDT_DESKTOP_FOLDERS);
+    }
     if (redraw) show_desktop_listings();
 }
 
@@ -883,6 +888,8 @@ static void show_wallpaper(struct wallpaper_result *result, int style)
 
 static void check_wallpaper(DWORD budget)
 {
+    static ULONGLONG since;
+
     if (!wallpaper_request.job && wallpaper_request.reload)
     {
         struct wallpaper_result *result = calloc(1, sizeof(*result));
@@ -900,14 +907,19 @@ static void check_wallpaper(DWORD budget)
     }
     if (path_job_wait(wallpaper_request.job, budget))
     {
-        show_wallpaper(wallpaper_request.result, wallpaper_request.style);
+        /* the file can have changed since the job read it: then the next one's picture counts */
+        if (!wallpaper_request.reload) show_wallpaper(wallpaper_request.result, wallpaper_request.style);
         path_job_release(wallpaper_request.job);
         wallpaper_request.job = NULL;
         wallpaper_request.result = NULL;
     }
     if (wallpaper_request.job || wallpaper_request.reload)
-        SetTimer(g_desktop_view.hwnd, IDT_DESKTOP_WALLPAPER, 50, NULL);
-    else KillTimer(g_desktop_view.hwnd, IDT_DESKTOP_WALLPAPER);
+        SetTimer(g_desktop_view.hwnd, IDT_DESKTOP_WALLPAPER, path_job_poll_delay(&since, budget != 0), NULL);
+    else
+    {
+        since = 0;
+        KillTimer(g_desktop_view.hwnd, IDT_DESKTOP_WALLPAPER);
+    }
 }
 
 static void drop_wallpaper_request(void)
@@ -930,7 +942,7 @@ static void request_wallpaper(const WCHAR *path, int style)
         KillTimer(g_desktop_view.hwnd, IDT_DESKTOP_WALLPAPER);
         return;
     }
-    if (!wallpaper_request.job) wallpaper_request.reload = TRUE;
+    wallpaper_request.reload = TRUE;
     check_wallpaper(50);
 }
 
