@@ -592,8 +592,7 @@ accounts get their `ProfileList` entry only from `wex-domain-admit-pam.sh`):
 8. a fake controller: (a) a second Samba with the same domain name but not the real keys, or a DNS answer pointing
    elsewhere: refused by Kerberos mutual authentication, nothing written; (b) **a real member of the domain that is
    not a controller** (a computer account made by a domain user, answering as a controller through a spoofed DNS
-   answer): refused before any `BackuprKey` call, by the secure-channel check and the `ldap/<host>/<domain>` check
-   each on its own; and a changed preferred key from one fetch only is not adopted (D1);
+   answer): refused before anything is sent to it, by the `ldap/<host>/<domain>` name; and a changed preferred key from one fetch only is not adopted (D1);
 9. `sudo -u` with the module in its stack does not rotate (N4), and the local cases of 4.8.3;
 10. **the laptop case (D2):** a password changed on another computer, the cache learns it online, then logons with
     the controller unreachable: each logon leaves the pending KEK, nothing opens; when the controller is back the
