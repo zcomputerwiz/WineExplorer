@@ -6,6 +6,19 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## windows.web.http, winhttp: the web client of applications, and proxies (Wine branch `claude/web-http`, batch 1269, 2026-12-24)
+
+* `dlls/windows.web.http`, new: `Windows.Web.Http` (client, messages, contents, headers and their value classes), its filter `HttpBaseProtocolFilter` with cookies and the check of server certificates, all over winhttp. The first pieces of it leave
+  `dlls/twinapi.appcore` (`http_client.c`, `http_filter.c`). `include/windows.web.http.idl`, `windows.security.cryptography.certificates.idl` and `windows.networking.sockets.idl` have the declarations.
+* `dlls/winhttp/session.c`: `WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY` and the user's proxy settings: a fixed proxy with its list of exceptions, a script, detection; the next proxy of a script's answer when one does not answer. A script sees of a secure
+  address only its scheme, host and port, may be 1 MB large and must be there after 10 seconds. This machine's own addresses never go to a proxy.
+* `dlls/winhttp/request.c`, `net.c`, `socket.c`: when a proxy refuses the tunnel for a secure request, the program gets its answer (status and headers, no body), nothing of the request leaves unprotected, and the proxy's cookies and redirects do not count
+  for the origin. The proxy's credentials go to the proxy only. An answer that ends early is an error in winhttp and complete for `Windows.Web.Http`.
+* `include/wine/winhttp_priv.h`, new: two private options for `windows.web.http`: a check before the request leaves, and whether a proxy refused.
+* `dlls/iertutil`: `CombineUri`; `dlls/windows.storage/streams.c`: `GetInputStreamAt` and `GetOutputStreamAt`.
+* The behaviour was measured on Windows 11. Gaps: NTLM and Negotiate at a proxy that must open a tunnel; a script that never ends holds up the other requests of its program; HTTP/2. Always on. Tests: `windows.web.http:http`,
+  `winhttp:winhttp` (`test_proxy_routing`, `test_chunked_eof`), `iertutil:iertutil`, `windows.storage:storage`.
+
 ## winhttp: compressed answers (B330, Wine branch `claude/winhttp-gzip`, batch 1268, 2026-12-23)
 
 * `dlls/winhttp/request.c`, `gzip_fill_buffer`: new output is written behind the bytes that are not read yet. It went on top of them when a program read more than the buffer had left, for example 10000 bytes at a time from the

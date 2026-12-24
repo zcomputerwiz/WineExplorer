@@ -142,6 +142,7 @@ windows.ui:compositioneffect     0    0
 windows.ui:compositor            0    0
 windows.ui:corewindow            0    0
 windows.ui:uisettings            0    0
+windows.web.http:http            0    0
 winhttp:url                      0    0
 wpnapps:wpnapps                  0    0
 windowscodecs:bitmap             0    0
