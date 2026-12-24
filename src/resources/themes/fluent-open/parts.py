@@ -135,6 +135,74 @@ for width, height in ((9, 5), (11, 6), (14, 8), (18, 10), (22, 12), (27, 15)):
     chevron = [(0.7, 0.7), (width / 2, height - 0.7), (width - 0.7, 0.7)]
     picture(f"COMBOARROW{width}", width, height, [line(chevron, c, width / 9 * 1.05) for c in ("#3d3d3d", "#3d3d3d", "#3d3d3d", "#a6a6a6")])
 
+# ---- scroll bar: a line that becomes a thick bar while the mouse is on the scroll bar; one white line at the left or at the top ----
+BAR, EDGE, THUMB = "#f0f0f0", "#ffffff", "#858585"
+# DPI: width of the bar, where the line starts and how wide it is, the same for the thick bar
+SCROLL_SIZES = {96: (17, 8, 2, 6, 6), 120: (21, 9, 3, 7, 7), 144: (26, 10, 6, 7, 12), 192: (34, 12, 10, 7, 20), 240: (43, 13, 17, 7, 29), 288: (51, 15, 21, 7, 37)}
+ARROW_SIZES = {96: 8, 120: 9, 144: 11, 192: 15, 240: 18, 288: 22}
+
+
+def track(width, height, vertical):
+    edge = f'width="1" height="{height}"' if vertical else f'width="{width}" height="1"'
+    return f'<rect width="{width}" height="{height}" fill="{BAR}"/><rect {edge} fill="{EDGE}"/>'
+
+
+def thumb(width, vertical, start, thick):
+    # the length is stretched; only the ends are drawn as they are
+    length, radius = 15, min(thick * 0.4, 3)
+    place = (f'x="{start}" y="0" width="{thick}" height="{length}"' if vertical else f'x="0" y="{start}" width="{length}" height="{thick}"')
+    size = (width, length) if vertical else (length, width)
+    return track(*size, vertical) + (f'<rect {place} rx="{radius}" fill="{THUMB}"/>' if thick else "")
+
+
+def scroll_arrow(size, turn, colour, scale):
+    """A triangle with round corners that points up, turned by turn degrees."""
+    points = " ".join(f"{(x - 0.5) * scale * size:.3f},{(y - 0.5) * scale * size:.3f}" for x, y in ((0.1, 0.78), (0.5, 0.26), (0.9, 0.78)))
+    return (f'<g transform="translate({size / 2},{size / 2}) rotate({turn})"><polygon points="{points}" fill="{colour}" stroke="{colour}" '
+            f'stroke-width="{size / 9:.3f}" stroke-linejoin="round"/></g>')
+
+
+picture("SCROLLTRACKVERT", 3, 1, [track(3, 1, True)])
+picture("SCROLLTRACKHORZ", 1, 3, [track(1, 3, False)])
+for dpi, (width, start, thin, hot_start, hot) in SCROLL_SIZES.items():
+    # normal, hot, pressed, disabled, the mouse on another part of the bar
+    states = [(start, thin), (hot_start, hot), (hot_start, hot), (0, 0), (hot_start, hot)]
+    picture(f"SCROLLTHUMBVERT{dpi}", width, 15, [thumb(width, True, *s) for s in states])
+    picture(f"SCROLLTHUMBHORZ{dpi}", 15, width, [thumb(width, False, *s) for s in states])
+# the arrows are there only while the mouse is on the bar, or when they are disabled
+picture("SCROLLBUTTON", 3, 3, [track(3, 3, i in (0, 1, 2, 3, 4, 5, 6, 7, 16, 17)) for i in range(20)])
+for dpi, size in ARROW_SIZES.items():
+    looks = [None, ("#666666", 1), ("#666666", 0.8), ("#a4a4a4", 1)]
+    picture(f"SCROLLARROW{dpi}", size, size,
+            [scroll_arrow(size, turn, *look) if look else f'<rect width="{size}" height="{size}" fill="none"/>'
+             for turn in (0, 180, 270, 90) for look in looks] + [scroll_arrow(size, turn, "#858585", 0.9) for turn in (0, 180, 270, 90)])
+# size grip: six dots in the corner that is dragged
+DOTS = [(11, 5), (8, 8), (11, 8), (5, 11), (8, 11), (11, 11)]
+for size, dot in ((16, 2), (20, 3)):
+    places = [(x * size // 16, y * size // 16) for x, y in DOTS]
+    far = size - dot
+    picture(f"SIZEBOX{size}", size, size,
+            ["".join(f'<rect x="{x if right else far - x}" y="{y if low else far - y}" width="{dot}" height="{dot}" fill="#bfbfbf" shape-rendering="crispEdges"/>'
+                     for x, y in places) for right, low in ((1, 1), (0, 1), (1, 0), (0, 0)) * 2])
+
+# ---- tab: the tabs share the line between them ----
+TAB = [("#f3f3f3", "#e5e5e5"), ("#ededed", "#e5e5e5"), ("#f9f9f9", "#e5e5e5"), ("#ececec", "#d9d9d9"), ("#ffffff", "#0078d7")]
+
+
+def tab(fill, border, left, right, width=9):
+    """No line below; left and right: "line", "round" for the end of the row, or "" where the neighbour has the line. Two clear pixels follow the last tab."""
+    low, end = 9, width - 0.5
+    path = f"M0.5,{low} V2 Q0.5,0.5 2,0.5" if left == "round" else f"M0.5,{low} V0.5" if left else "M0,0.5"
+    path += f" H{end - 1.5} Q{end},0.5 {end},2 V{low}" if right == "round" else f" H{end} V{low}"
+    inside = f'<path d="{path} H{0.5 if left else 0} Z" fill="{fill}"/>'
+    return inside + f'<path d="{path}" fill="none" stroke="{border}"/>'
+
+
+picture("TABITEM", 9, 9, [tab(f, b, *(("round", "round") if i == 2 else ("", "line"))) for i, (f, b) in enumerate(TAB)])
+picture("TABITEMLEFT", 9, 9, [tab(f, b, "round", "line") for f, b in TAB])
+picture("TABITEMRIGHT", 11, 9, [tab(f, b, "round" if i == 2 else "", "round") for i, (f, b) in enumerate(TAB)])
+picture("TABPANE", 9, 9, ['<rect width="9" height="9" fill="#f3f3f3"/>' + box(0, 0, 7, 7, "#f9f9f9", "#e5e5e5", radius=0)])
+
 
 def main():
     out = Path(sys.argv[1])

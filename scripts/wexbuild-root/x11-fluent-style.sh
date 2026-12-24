@@ -18,6 +18,7 @@ need_tools Xvfb import python3 rsvg-convert $CC
 mkdir -p "$OUT"; rm -f "${OUT:?}/display" "${OUT:?}"/*.png "${OUT:?}"/*.txt
 $CC -O2 -municode -o "$OUT/numbers.exe" "$SELF_DIR/../style-numbers-probe.c" -luxtheme -lgdi32 -luser32 || exit 2
 $CC -O2 -municode -mwindows -o "$OUT/gallery.exe" "$SELF_DIR/../theme-gallery-probe.c" -luxtheme -lcomctl32 -lgdi32 -luser32 -ladvapi32 || exit 2
+$CC -O2 -municode -mwindows -o "$OUT/scroll.exe" "$SELF_DIR/../scroll-hover-probe.c" -lgdi32 -luser32 -lcomctl32 || exit 2
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINE_X11_RETAIN_DESKTOP=1
 unset WAYLAND_DISPLAY DISPLAY
 cd "$W" || exit 2
@@ -63,6 +64,8 @@ look()      # NAME: a picture, the colours, fonts and sizes, the frame colour
 theme Classic; gallery; look classic
 theme Fluent; look fluent                       # the gallery was made with Classic
 ./wine taskkill /f /im gallery.exe >/dev/null 2>&1; gallery states; look fluent-states
+./wine taskkill /f /im gallery.exe >/dev/null 2>&1; timeout 60 ./wine "$OUT/scroll.exe" "Z:$OUT/scroll.log" >/dev/null 2>&1
+tr -d '\r' <"$OUT/scroll.log" >"$OUT/scroll.txt"; gallery
 theme Classic; look classic-again
 theme Luna; look luna
 theme Fluent; theme Luna; look luna-again
@@ -96,6 +99,9 @@ im = picture("fluent")
 n = count(im, (40, 40, 480, 220), (0x00, 0x5f, 0xb8)); check("check box and radio button are Fluent's after the change", n > 100, f"{n} pixels")
 n = count(im, (40, 40, 480, 220), (0x00, 0x78, 0xd4)); check("the default button has its border", n > 180, f"{n} pixels")
 n = count(im, (40, 40, 960, 460), (0xd4, 0xd0, 0xc8), 0); check("nothing of the windows has Classic's button face", n == 0, f"{n} pixels")
+n = count(im, (40, 200, 480, 330), (0xf9, 0xf9, 0xf9), 0); check("the tab control has the style's page", n > 15000, f"{n} pixels")
+scroll = text("scroll")
+check("the thumbs of scroll bars follow the mouse", "PASSED" in scroll, "; ".join(l for l in scroll if l.startswith("FAIL"))[:300])
 for name in ("fluent", "fluent-after-aero"):
     # Windows Classic's raised button: a dark line right and below. A push button of the style has none.
     n = count(picture(name), (0, 772, 70, 800), (0x69, 0x69, 0x69)); check(f"{name}: the Start button is a classic one", n > 40, f"{n} pixels")
