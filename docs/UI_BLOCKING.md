@@ -157,3 +157,51 @@ actions, with UI-owned confirmation and progress. Agree separately on
 the boundary for genuinely stuck server-side I/O: an in-process job or
 a helper in the **same wineserver** does not remove that failure mode.
 The server was intentionally left unchanged.
+
+## Follow-up: Wine directory query lock (Part A)
+
+Audited at the Wine pin above. `NtQueryDirectoryFile` is the only
+consumer of `dir_mutex` (`dlls/ntdll/unix/file.c:2633–2658`). It holds the
+lock from saving `.` and changing the process cwd to the directory FD
+through restoring the cwd. Under it:
+
+- The directory-cache RPC gives the client a slot for a server directory
+  object, not for a pathname. Duplicated handles share the filter and
+  scan cursor; separately opened handles have independent cursors.
+  `get_cached_dir_data` applies freed slot indices, resizes the table,
+  builds/invalidates snapshots and resets the cursor if requested.
+  The server marks returned freed indices reusable **before** the client
+  consumes the reply (`server/change.c:157–214,1201–1224`). Moving the
+  RPC and processing its reply under separate locks can apply an old
+  free notification to a newly reused index.
+- `read_directory_data` builds and sorts the names; `get_dir_data_entry`
+  refreshes each entry's stat, reparse tag and DOS attributes and
+  advances the cursor according to the requested buffer and flags.
+  These functions have caller or snapshot-owned buffers. The Unix
+  directory stream and exact-name fast paths use the temporary cwd.
+  The VFAT path seeks and restores the offset on the underlying open
+  file description. Both the stat and xattr calls in `get_file_info`
+  currently depend on the cwd. The ordinary wrong-case pathname lookup
+  in `find_file_in_dir` already uses `openat`/`fstatat` and does not
+  acquire `dir_mutex` directly.
+- The pinned `mutex_lock` is a plain pthread lock, not the
+  signal-masking `server_enter_uninterrupted_section`; the latter
+  protects short server transactions and also masks SIGQUIT.
+  A killed thread must not leave the cwd changed, a shared cache entry
+  permanently busy, or a cache release notification unprocessed.
+  Case-sensitivity detection also has its own `fs_cache_mutex` on the
+  guarded platform path; disk work must not migrate under that lock.
+
+Part A is deferred: replacing the mutex alone leaves the process-wide
+cwd race; separating the cache without a directory-object lifetime
+and slot-reuse protocol risks stale handles and corrupted cursors.
+Even with an FD-relative implementation on Linux, this environment
+cannot establish compatibility for the `getattrlist` case-insensitive
+name path or the VFAT short-name/offset path. Recommend an FD-relative
+metadata patch first (including an equivalent xattr strategy for each
+supported platform), then a short cache-publication transaction with
+refcounted entries and an owner-death policy for same-handle I/O.
+Require explicit duplicate-handle, close/reuse, thread exit and fork
+tests as well as native coverage for the platform paths before
+replacing the lock. No Wine or server code changed; no Part A regression,
+stress or performance numbers are claimed.
