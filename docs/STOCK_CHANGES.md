@@ -12359,7 +12359,7 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
 
 ## Menus, tool tips and list items drawn by the visual style (2026-12-24)
 
-Only a style that has the parts changes anything (`MENU_POPUPITEM`, `TTP_STANDARD`, `LVP_LISTITEM`, `TVP_TREEITEM`). Of the open styles
+Only a style that has the parts changes anything (`MENU_POPUPITEM`, `TTP_STANDARD`, `LVP_LISTITEM`, `TVP_TREEITEM`, `TDLG_PRIMARYPANEL`). Of the open styles
 that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/control-layout-probe.c`, 24 pictures each).
 
 - `include/winuser.h` (`NCFRAME_MENU`, `NCFRAME_MENU_DRAWN`), `dlls/uxtheme/window.c` (`draw_menu_part`): the callback that draws window
@@ -12370,4 +12370,6 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - `dlls/comctl32/tooltips.c`: background, colours and margins from the style, no `WS_BORDER` then.
 - `dlls/comctl32/listview.c`, `treeview.c`: the look of the items from the style, for lists also of the item under the mouse. A list whose
   items the style draws paints its background each time, because the look is translucent. Version 5 of the library has none of this.
+- `dlls/comctl32_v6/taskdialog.c`: with a style that has `TDLG_PRIMARYPANEL`, the panels, the line above the footer, the font and colour of the
+  instruction, and a little more room between the panels. Without one nothing changes.
 - Test: `scripts/wexbuild-root/x11-fluent-style.sh`.

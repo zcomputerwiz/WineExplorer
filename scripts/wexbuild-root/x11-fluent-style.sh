@@ -20,6 +20,7 @@ $CC -O2 -municode -o "$OUT/numbers.exe" "$SELF_DIR/../style-numbers-probe.c" -lu
 $CC -O2 -municode -mwindows -o "$OUT/gallery.exe" "$SELF_DIR/../theme-gallery-probe.c" -luxtheme -lcomctl32 -lgdi32 -luser32 -ladvapi32 || exit 2
 $CC -O2 -municode -mwindows -o "$OUT/scroll.exe" "$SELF_DIR/../scroll-hover-probe.c" -lgdi32 -luser32 -lcomctl32 || exit 2
 $CC -O2 -municode -mwindows -o "$OUT/layout.exe" "$SELF_DIR/../control-layout-probe.c" -luxtheme -lcomctl32 -lgdi32 -luser32 || exit 2
+$CC -O2 -municode -mwindows -o "$OUT/task.exe" "$SELF_DIR/../task-dialog-probe.c" -lcomctl32 -lgdi32 -luser32 || exit 2
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINE_X11_RETAIN_DESKTOP=1
 unset WAYLAND_DISPLAY DISPLAY
 cd "$W" || exit 2
@@ -70,7 +71,7 @@ theme Classic; gallery; look classic
 theme Fluent; look fluent                       # the gallery was made with Classic
 ./wine taskkill /f /im gallery.exe >/dev/null 2>&1; gallery states; look fluent-states
 ./wine taskkill /f /im gallery.exe >/dev/null 2>&1; timeout 60 ./wine "$OUT/scroll.exe" "Z:$OUT/scroll.log" >/dev/null 2>&1
-tr -d '\r' <"$OUT/scroll.log" >"$OUT/scroll.txt"; layout fluent; gallery
+tr -d '\r' <"$OUT/scroll.log" >"$OUT/scroll.txt"; layout fluent; timeout 60 ./wine "$OUT/task.exe" "Z:$OUT/task" >/dev/null 2>&1; gallery
 theme Classic; look classic-again
 theme Luna; look luna
 theme Fluent; theme Luna; look luna-again
@@ -139,6 +140,11 @@ check("tool tips: no frame of the window with Fluent, but with Luna", frames(num
       " ".join(frames(numbers)[:1] + frames(luna)[:1]))
 n = part(shot("luna", "tip"), (0xff, 0xff, 0xe1)); check("Luna's tool tip is the old one", n > 400, f"{n} yellow pixels")
 n = part(shot("luna", "menu"), (0xf9, 0xf9, 0xf9)); check("Luna's menu too", n < 1000, f"{n} pixels of Fluent's colour, some are in the shadow")
+def task(name): return Image.open(f"{out}/task-{name}.bmp").convert("RGB")
+im = task("full"); column = [im.getpixel((1, y)) for y in range(im.height)]
+check("task dialog: a white panel, a line, a gray one", column[0] == (255, 255, 255) and column[-1] == (0xf0, 0xf0, 0xf0) and column.count((0xdf, 0xdf, 0xdf)) == 2,
+      f"{column.count((255, 255, 255))} white, {column.count((0xdf, 0xdf, 0xdf))} lines, {column.count((0xf0, 0xf0, 0xf0))} gray")
+n = part(task("simple"), (0x00, 0x33, 0x99)); check("task dialog: the instruction is blue", n > 100, f"{n} pixels")
 for name in ("fluent", "fluent-after-aero"):
     # Windows Classic's raised button: a dark line right and below. A push button of the style has none.
     n = count(picture(name), (0, 772, 70, 800), (0x69, 0x69, 0x69)); check(f"{name}: the Start button is a classic one", n > 40, f"{n} pixels")

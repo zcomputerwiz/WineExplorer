@@ -310,8 +310,8 @@ PASS (Bob desktop 5 s after logon); screenshots in /tmp/vmtest/gemini-wow64-test
 - `installer/package-wine.sh` builds `Fluent.msstyles` beside the icon pack.
 
 What it has: push buttons, check boxes, radio buttons, group boxes, command links, edits, combo boxes (slice 1); scroll bars
-and tabs (slice 2); headers, tree glyphs, status bars, tool bars, spin buttons, progress and track bars, menus, tool tips and
-the items of lists and trees (slice 3). The dark parts come with slice 4.
+and tabs (slice 2); headers, tree glyphs, status bars, tool bars, spin buttons, progress and track bars, menus, tool tips,
+the items of lists and trees, and task dialogs (slice 3). The dark parts come with slice 4.
 
 - **Scroll bars** are a thin line without arrows. While the mouse is on the bar, or holds its thumb, the line is thick and
   the arrows show, as on Windows 11. The width of both follows the scale. The arrows grow with the scale too; Windows 11 keeps
@@ -328,9 +328,14 @@ the items of lists and trees (slice 3). The dark parts come with slice 4.
   others keep the highlight colour. Windows draws the lines of the header on through the rows of such a list; here they end at
   the header. Compared with Windows: report view with whole-row selection, 96 DPI. Not compared: the icon views, trees with
   `TVS_TRACKSELECT`, and menus, tool tips and lists at higher DPI (looked at with 144 only).
+- **Task dialogs** have the white panel, the blue instruction and the line above the buttons. The arrangement of the controls is
+  Wine's own.
+- **Transition times:** the style has those of Windows 11 for push buttons, edits, combo boxes and spin buttons, for programs that ask
+  (`GetThemeTransitionDuration`). Nothing fades here: `BeginBufferedAnimation` is a stub in Wine.
 - **Tool bars:** the arrow of a button with `BTNS_WHOLEDROPDOWN` is still the old triangle, and the text of a disabled button
   is embossed.
-- `scripts/control-layout-probe.c` writes the measures and pictures of menus, tool tips, lists and trees, for a comparison.
+- `scripts/control-layout-probe.c` writes the measures and pictures of menus, tool tips, lists and trees, for a comparison, `scripts/task-dialog-probe.c`
+  pictures of three task dialogs.
 
 - **Window frames** are not in the style: `uxtheme` draws them (`FrameStyle`).
 - **The taskbar and the Start menu** stay as they were with Fluent. `theme_is_visual_styles_active()` (`themeui.dll`) says
