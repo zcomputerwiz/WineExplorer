@@ -228,7 +228,7 @@ int main(void)
     entered = CreateEventW(NULL, FALSE, FALSE, NULL);
     wnd = CreateWindowExW(0, L"STATIC", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
     GetTempPathW(MAX_PATH, tmp);
-    swprintf(base, MAX_PATH, L"%ssearch-stop-%lu", tmp, GetCurrentProcessId());
+    wsprintfW(base, L"%ssearch-stop-%lu", tmp, GetCurrentProcessId());
     CreateDirectoryW(base, NULL);
     PathCombineW(path, base, L"sub");
     CreateDirectoryW(path, NULL);
@@ -247,6 +247,14 @@ int main(void)
     finds(L"", L"needle", 3, "the files with the phrase");
     finds(L"*.txt", L"needle", 2, "the .txt files with the phrase");
 
+    {
+        static const WCHAR *made[] = { L"a.txt", L"b.txt", L"c.log", L"sub\\d.txt", L"sub\\e.dat" };
+        int i;
+        for (i = 0; i < (int)ARRAY_SIZE(made); i++) { PathCombineW(path, base, made[i]); DeleteFileW(path); }
+        PathCombineW(path, base, L"sub");
+        RemoveDirectoryW(path);
+        RemoveDirectoryW(base);
+    }
     printf("%s search-stop-test: %d failed\n", fails ? "FAIL" : "PASS", fails);
     return fails != 0;
 }
