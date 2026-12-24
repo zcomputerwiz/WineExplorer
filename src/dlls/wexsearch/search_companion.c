@@ -1413,6 +1413,7 @@ static void start_search(SEARCH_UI *ui)
     }
 
     if (ui->job) search_stop(ui->job);
+    ui->job = NULL;
     ui->found = 0;
     ui->job_id++;
     ui->searching[0] = 0;

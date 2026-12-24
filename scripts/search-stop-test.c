@@ -82,12 +82,25 @@ static UINT pump_id;
 static int pump_n, pump_results;
 static BOOL pump_done;
 
+/* a job that the window stops from inside its first message of one kind, and what comes after that */
+static SEARCH_JOB *inside_job;
+static UINT inside_msg;
+static int inside_after;
+static BOOL inside_stopped;
+
 /* the window of the test: counts the search messages that reach it */
 static LRESULT CALLBACK test_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     if (msg < WM_SEARCH_RESULT || msg > WM_SEARCH_DONE) return DefWindowProcW(hwnd, msg, wparam, lparam);
     if (wparam == pump_id && msg == WM_SEARCH_RESULT) pump_results++;
     if (wparam == pump_id && msg == WM_SEARCH_DONE) pump_done = TRUE;
+    if (inside_stopped) inside_after++;
+    if (inside_job && msg == inside_msg)
+    {
+        search_stop(inside_job);
+        inside_job = NULL;
+        inside_stopped = TRUE;
+    }
     if (msg != WM_SEARCH_DONE) free((void *)lparam);
     pump_n++;
     return 0;
@@ -233,6 +246,47 @@ static void finds(const WCHAR *names, const WCHAR *text, int want, const char *w
     check(!allocs, "nothing leaks");
 }
 
+/* as Search Companion does at the end of a search */
+static void stop_inside(UINT msg, const char *what)
+{
+    SEARCH_CRITERIA c;
+    char label[128];
+    DWORD start;
+    MSG m;
+    int i, after = 0, never = 0;
+
+    for (i = 0; i < 300 && never < 3; i++)
+    {
+        search_criteria_init(&c);
+        lstrcpyW(c.roots[0], base);
+        c.root_count = 1;
+        inside_msg = msg;
+        inside_after = 0;
+        inside_stopped = FALSE;
+        inside_job = search_start(&c, wnd, 9);
+        start = GetTickCount();
+        while (!inside_stopped && GetTickCount() - start < 3000)
+        {
+            while (!inside_stopped && PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+            Sleep(0);
+        }
+        if (!inside_stopped)
+        {
+            never++;
+            if (inside_job) search_stop(inside_job);
+            inside_job = NULL;
+        }
+        pump(i % 20 ? 2 : 40, ~0u, NULL, NULL);
+        after += inside_after;
+    }
+    inside_stopped = FALSE;
+    sprintf(label, "300 searches stopped from inside %s: %d messages after it, %d never came", what, after, never);
+    check(!after && !never, label);
+    check(all_threads_ended(10000), "no thread is left");
+    pump(200, ~0u, NULL, NULL);
+    check(!allocs, "nothing leaks");
+}
+
 int main(void)
 {
     WCHAR tmp[MAX_PATH], path[MAX_PATH];
@@ -255,6 +309,9 @@ int main(void)
     write_file(L"sub\\d.txt", "the needle again");
     write_file(L"sub\\e.dat", "nothing");
 
+    stop_inside(WM_SEARCH_RESULT, "a result");
+    stop_inside(WM_SEARCH_FOLDER, "a folder");
+    stop_inside(WM_SEARCH_DONE, "the end");
     stop_while_blocked("a read", &block_read, TRUE);
     stop_while_blocked("a folder listing", &block_find, FALSE);
     many(FALSE);
