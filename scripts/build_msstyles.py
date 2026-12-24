@@ -4,6 +4,9 @@
 
 Usage:
     python3 scripts/build_msstyles.py SRC_DIR OUT.msstyles
+
+SRC_DIR/svg/*.svg become bitmaps. A SRC_DIR/parts.py is run with the work directory first: it writes more svg/*.svg there, and
+what else the .rc file includes.
 """
 
 import re
@@ -125,8 +128,11 @@ def build_msstyles(src_dir: Path, out_file: Path) -> None:
                 shutil.copytree(s, work / sub)
 
         # Render any SVGs in src_dir/svg/*.svg into work/bitmaps/<NAME>.bmp
-        svg_dir = src_dir / "svg"
-        if svg_dir.is_dir():
+        if (src_dir / "parts.py").is_file():
+            subprocess.run([sys.executable, str(src_dir / "parts.py"), str(work)], check=True)
+        for svg_dir in (src_dir / "svg", work / "svg"):
+            if not svg_dir.is_dir():
+                continue
             (work / "bitmaps").mkdir(parents=True, exist_ok=True)
             for svg_file in sorted(svg_dir.glob("*.svg")):
                 target_bmp = work / "bitmaps" / f"{svg_file.stem}.bmp"

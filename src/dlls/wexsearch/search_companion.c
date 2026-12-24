@@ -210,9 +210,14 @@ static void draw_link_picture(SEARCH_UI *ui, HDC hdc, const ITEM *it, int x, int
     }
 }
 
+/* the colours of Windows XP's panes, with a style for the shell; one for controls only (Fluent) gets the system's */
 static BOOL themed(void)
 {
-    return IsThemeActive();
+    HTHEME theme = IsThemeActive() ? OpenThemeData(NULL, L"TaskBar") : NULL;
+    BOOL ret = theme && IsThemePartDefined(theme, TBP_BACKGROUNDBOTTOM, 0);
+
+    if (theme) CloseThemeData(theme);
+    return ret;
 }
 
 static COLORREF balloon_color(void)
