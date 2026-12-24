@@ -451,6 +451,8 @@ if want bint; then
     x11case order x11-remade-order.sh "PASS x11 remade-order"
     # a program that moves the mouse gets no earlier position back; games, and a native menu that moves it (B322)
     x11case echo x11-mouse-echo.sh "PASS x11 mouse-echo"
+    # AltGr in a program that ran before the keyboard's layout came (B340)
+    x11case altgr altgr-layout.sh "PASS altgr-layout x11"
     x11case smoothing x11-font-smoothing.sh "PASS x11 font smoothing"
     # the frames, borders and shadows of windows with the DWM settings on, for a 64-bit and a 32-bit program
     x11case frame x11-dwm-frame.sh "PASS x11 dwm-frame"
@@ -595,6 +597,13 @@ if want wexcomp; then
             tail -1 "$XO/thumbs.log"
             [ $rc = 0 ] && tail -1 "$XO/thumbs.log" | grep -qx "PASS wayland thumbnails" ||
                 { keep "$XO/thumbs.log" "$XO/thumbs"; fail "wayland-thumbnails.sh (status $rc)"; }
+            # AltGr in a program that ran before the keyboard's layout came, and two layouts (B340); a prefix of its own as well
+            AGPFX=${L:?}/$TAG-agpfx; rm -rf "${AGPFX:?}"
+            SESSION=wayland COMP="$XC/build/labwc" W="$B" WINEPREFIX="$AGPFX" OUT="$XO/altgr" timeout 1200 \
+                bash "$D/scripts/wexbuild-root/altgr-layout.sh" > "$XO/altgr.log" 2>&1; rc=$?
+            tail -1 "$XO/altgr.log"
+            [ $rc = 0 ] && tail -1 "$XO/altgr.log" | grep -qx "PASS altgr-layout wayland" ||
+                { keep "$XO/altgr.log" "$XO/altgr"; fail "altgr-layout.sh, Wayland (status $rc)"; }
             # the cases' wineserver may still hold the prefix (1.8 GB a copy); vm-prune removes any copy left behind
             # -w: the server writes the registry into the prefix as it ends, which would race the rm
             WINEPREFIX="$PCPFX" "$B/server/wineserver" -k 2>/dev/null

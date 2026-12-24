@@ -43,7 +43,7 @@ start() { # LOG PROGRAM MODE SECONDS: in a desktop that is smaller than the X sc
     : >"$1"
     (timeout 90 ./wine explorer.exe /desktop=echo,800x600 "Z:$2" $3 $4 "Z:$1" >>"$OUT/wine.err" 2>&1 &)
 }
-result() { till 300 'grep -q ^RESULT "$1"'; tr -d '\r' <"$1" | sed -n 's/^RESULT //p'; }
+result() { local log=$1; till 300 'grep -q ^RESULT "$log"'; tr -d '\r' <"$1" | sed -n 's/^RESULT //p'; }
 for a in x86_64 i686; do
     log=$OUT/$a-echo.txt; start "$log" "$OUT/echo-$a.exe" echo 0; r=$(result "$log"); sleep 1
     [ "$r" = "echo: rounds 100, wrong 0 0 0" ] && ok "$a, $r" || bad "$a, ${r:-echo: no answer}"

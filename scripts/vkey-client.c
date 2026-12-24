@@ -8,6 +8,8 @@
  * usage: vkey-client TOKEN...        (WAYLAND_DISPLAY names the compositor's main socket)
  *   dN      key N (evdev code, decimal) down          uN   key N up
  *   m0      no modifier depressed                     ma   Alt depressed     mas   Alt and Shift depressed
+ *   gN      no modifier depressed, and the layout N of several (0 is the first)
+ *   mg      AltGr depressed (key 100). XKB_DEFAULT_LAYOUT in the environment is the keyboard's layout, as for any xkbcommon program
  *   sN      sleep N milliseconds
  * The tokens are checked before any key is sent. Whatever way the tool ends once its keyboard exists (the end of the tokens,
  * SIGTERM, SIGINT), every key still down is released and the modifiers are cleared: a compositor does not do the second when a
@@ -85,7 +87,8 @@ main(int argc, char **argv)
 		const char *t = argv[i];
 		bool ok = ((t[0] == 'd' || t[0] == 'u') && atoi(t + 1) > 0 && atoi(t + 1) < 256) ||
 			(t[0] == 's' && atoi(t + 1) >= 0 && t[1]) ||
-			!strcmp(t, "m0") || !strcmp(t, "ma") || !strcmp(t, "mas");
+			(t[0] == 'g' && t[1] >= '0' && t[1] <= '3' && !t[2]) ||
+			!strcmp(t, "m0") || !strcmp(t, "ma") || !strcmp(t, "mas") || !strcmp(t, "mg");
 		if (!ok) {
 			fprintf(stderr, "unknown token %s\n", t);
 			return 2;
@@ -128,6 +131,7 @@ main(int argc, char **argv)
 
 	uint32_t alt = 1u << xkb_keymap_mod_get_index(keymap, XKB_MOD_NAME_ALT);
 	uint32_t shift = 1u << xkb_keymap_mod_get_index(keymap, XKB_MOD_NAME_SHIFT);
+	uint32_t altgr = 1u << xkb_keymap_mod_get_index(keymap, "Mod5");
 
 	bool down[256] = { false };
 	struct sigaction sa = { .sa_handler = on_signal };
@@ -145,8 +149,11 @@ main(int argc, char **argv)
 			down[atoi(t + 1)] = false;
 			zwp_virtual_keyboard_v1_key(keyboard, now_ms(), atoi(t + 1), WL_KEYBOARD_KEY_STATE_RELEASED);
 			break;
+		case 'g':
+			zwp_virtual_keyboard_v1_modifiers(keyboard, 0, 0, 0, atoi(t + 1));
+			break;
 		case 'm':
-			zwp_virtual_keyboard_v1_modifiers(keyboard, !strcmp(t, "ma") ? alt : !strcmp(t, "mas") ? alt | shift : 0, 0, 0, 0);
+			zwp_virtual_keyboard_v1_modifiers(keyboard, !strcmp(t, "ma") ? alt : !strcmp(t, "mas") ? alt | shift : !strcmp(t, "mg") ? altgr : 0, 0, 0, 0);
 			break;
 		case 's':
 			wl_display_roundtrip(display);
