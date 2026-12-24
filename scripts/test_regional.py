@@ -344,7 +344,7 @@ class TestApplyRegional(unittest.TestCase):
         self.assertIn("\nconsole-setup\n", pkg_list)
         self.assertIn("\nkbd\n", pkg_list)
         pkg_sh = (REPO_ROOT / "installer" / "package-wine.sh").read_text(encoding="utf-8")
-        self.assertRegex(pkg_sh, r"Depends:[^\n]*\bconsole-setup\b[^\n]*\bkbd\b")
+        self.assertRegex(pkg_sh, r"\nRecommends:[^\n]*\bconsole-setup\b[^\n]*\bkbd\b")
         x11_sess = (REPO_ROOT / "scripts" / "wine-explorer-session.sh").read_text(encoding="utf-8")
         self.assertEqual(x11_sess.count("LC_ALL=C awk -v rate="), 2)
         wl_sess = (REPO_ROOT / "scripts" / "wine-explorer-wayland-session.sh").read_text(encoding="utf-8")

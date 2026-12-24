@@ -629,6 +629,8 @@ chmod 755 "$STAGE_SESSION/DEBIAN/postinst"
 
 # Replaces: matches only the package from before the split, 11.19-wineexplorer1; 11.19+wex...-1 sorts above 11.19-wineexplorer2
 # (said here: a package's control file must not hold comments)
+# Depends: only what the shipped versions depend on, or an update without a network leaves the package unpacked (batch 1269). Something new goes
+# into Recommends and into the image's package list, and the scripts have to manage without it (scripts/test_package_versions.py).
 cat > "$STAGE_SESSION/DEBIAN/control" <<EOF
 Package: wineexplorer-session
 Version: $SESSION_VERSION
@@ -636,8 +638,8 @@ Section: x11
 Priority: optional
 Architecture: all
 Maintainer: WineExplorer Team <wineexplorer@local>
-Recommends: systemd-zram-generator
-Depends: wineexplorer, wexcomp, acl, logrotate, libcap2-bin, locales, console-setup, kbd, lightdm, lightdm-gtk-greeter, accountsservice, xterm, xorg, xserver-xorg-video-all, xserver-xorg-input-all, x11-xserver-utils, x11-utils, xdotool, libfdisk1, libblkid1, ncurses-bin, desktop-base, python3, python3-dbus, python3-gi, vulkan-tools, winetricks, cabextract, zenity, pkexec, xvfb, xauth
+Recommends: systemd-zram-generator, console-setup, kbd
+Depends: wineexplorer, wexcomp, acl, logrotate, libcap2-bin, locales, lightdm, lightdm-gtk-greeter, accountsservice, xterm, xorg, xserver-xorg-video-all, xserver-xorg-input-all, x11-xserver-utils, x11-utils, xdotool, libfdisk1, libblkid1, ncurses-bin, desktop-base, python3, python3-dbus, python3-gi, vulkan-tools, winetricks, cabextract, zenity, pkexec, xvfb, xauth
 Replaces: wineexplorer (<< 11.19-wineexplorer2)
 Description: WineExplorer session scripts and desktop configuration
  Session scripts, Xorg configurations, LightDM greeter and systemd setup units
