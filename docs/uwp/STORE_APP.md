@@ -176,6 +176,26 @@ Seen on the way and open: `Windows.UI.Xaml.Media.XamlLight`, `Windows.Applicatio
 `Windows.UI.Notifications.BadgeUpdateManager` and `Windows.ApplicationModel.PackageCatalog` do not exist (none ends it so far); boxed `Thickness`; setters of some of the application's own classes
 answer "not implemented"; Win2D's `CanvasAnimatedControl` and a panel of a control library are not found by the page reader.
 
+## Phase 8: what an offline run should look like (2026-12-24)
+
+Every run in the lab is offline: in a network of its own that leads nowhere, by the lab's wrapper script. The scripts refuse to start the
+Store anywhere else. **One run was not:** w39 on 2026-12-24 ran for 36 s outside that barrier with only a stand-in proxy set, without an
+account; the proxy was asked for nothing, but the run logged no network calls, so it is not provable that nothing went out, and its result is
+not one of an offline run.
+
+What Windows 10 (19045) does without the internet, Store 22611.1401.10.0, no account, one run each:
+
+| | no network card | card up, address and name server that do not answer |
+| --- | --- | --- |
+| at 5 s | a page of grey placeholders: a banner with neighbours, a pager, a heading, cards | the same |
+| "Check your connection" (automation id `UnavailablePage`) | between 5 and 10 s | between 30 and 35 s |
+| after that, until 300 s | the same page | the same |
+
+There is no waiting ring in either. Ours (22611.1401.8.0) shows its frame and a ring until the end of the run (80 s), **also without a network
+card** (w42). So it does not wait for the network but for something before its first page. It asks
+`NetworkInformation` once and makes its web client ready; no request and no name has been seen from it inside the barrier. The goal for
+these runs is the table above.
+
 ## Where missing pieces come from
 
 (An inventory of what the Store takes from the system was removed: it was counted from strings of the package's binaries, which the owner's
