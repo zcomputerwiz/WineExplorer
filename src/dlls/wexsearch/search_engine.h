@@ -59,9 +59,10 @@ typedef struct search_job SEARCH_JOB;
 
 void search_criteria_init(SEARCH_CRITERIA *c);   /* XP's defaults: subfolders and system folders, no hidden files */
 SEARCH_JOB *search_start(const SEARCH_CRITERIA *c, HWND notify, UINT id);
-/* Stops the search and returns at once, without waiting for its thread; call it on the thread of the window.  After
- * it, the job posts nothing more, and its messages still queued are taken out and freed.  The job is freed by
- * whichever of search_stop and the ending thread comes last. */
+/* Stops the search and returns at once, without waiting for its thread and without handling messages; call it, like
+ * search_start, on the thread of the window.  After it, nothing of the job reaches the window; its messages still
+ * queued free their payload when they are handled.  The job is freed by whichever of search_stop, the ending thread
+ * and its last queued message comes last. */
 void search_stop(SEARCH_JOB *job);
 
 /* "Local Hard Drives": the fixed drives, without the one that shows the whole Linux file system */

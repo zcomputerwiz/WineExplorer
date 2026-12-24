@@ -44,8 +44,8 @@ struct search_job
     HWND notify;
     UINT id;
     volatile LONG stop;
-    CRITICAL_SECTION cs;   /* held while posting and while stopping */
-    LONG refs;             /* the caller's and the thread's: the last to let go frees the job */
+    HWND relay;            /* the thread posts here; see relay_proc */
+    LONG refs;             /* the caller's, the thread's and one per message on its way: the last frees the job */
     HMODULE module;        /* keeps the DLL loaded while the thread runs */
     LONG count;
     DWORD last_folder_tick;
@@ -165,15 +165,14 @@ static BOOL file_contains(struct search_job *job, const WCHAR *path)
 
 /* ---- the walk ---- */
 
-/* posts unless the search was stopped; search_stop takes the same lock, so nothing is posted after it returned */
+/* posts to the relay window, which holds a reference of the job until it has handled the message */
 static BOOL post(struct search_job *job, UINT msg, LPARAM lparam)
 {
-    BOOL ok = FALSE;
-
-    EnterCriticalSection(&job->cs);
-    if (!job->stop) ok = PostMessageW(job->notify, msg, job->id, lparam);
-    LeaveCriticalSection(&job->cs);
-    return ok;
+    if (job->stop) return FALSE;
+    InterlockedIncrement(&job->refs);
+    if (PostMessageW(job->relay, msg, (WPARAM)job, lparam)) return TRUE;
+    InterlockedDecrement(&job->refs);   /* never the last: the thread holds one */
+    return FALSE;
 }
 
 static void post_folder(struct search_job *job, const WCHAR *folder)
@@ -238,10 +237,44 @@ static void walk(struct search_job *job, const WCHAR *folder, int depth)
 static void job_release(struct search_job *job)
 {
     if (InterlockedDecrement(&job->refs)) return;
-    DeleteCriticalSection(&job->cs);
     textmatch_destroy(job->tm);
     free(job->read_buf);
     free(job);
+}
+
+/* The thread posts to a message-only window of the thread that started the search, not to the window itself.  It runs
+ * on the same thread as search_stop, so it passes a message on to the window only while the job is not stopped, and
+ * frees the payload otherwise.  So nothing of a stopped job reaches a window, also not one that took a reused handle,
+ * and no payload is lost when the window goes: search_stop need not look into the queue, which would also run the
+ * messages other threads send to the window. */
+static LRESULT CALLBACK relay_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    struct search_job *job = (struct search_job *)wparam;
+
+    if (msg < WM_SEARCH_RESULT || msg > WM_SEARCH_DONE) return DefWindowProcW(hwnd, msg, wparam, lparam);
+    if (!job->stop && IsWindow(job->notify)) SendMessageW(job->notify, msg, job->id, lparam);
+    else if (msg != WM_SEARCH_DONE) free((void *)lparam);
+    job_release(job);
+    return 0;
+}
+
+/* one relay window per thread; it lives as long as the thread and keeps the DLL loaded for it */
+static HWND relay_window(void)
+{
+    static const WCHAR class[] = L"WexSearchRelay";
+    WNDCLASSW wc = {0};
+    HMODULE module;
+    HWND hwnd = NULL;
+
+    while ((hwnd = FindWindowExW(HWND_MESSAGE, hwnd, class, NULL)))
+        if (GetWindowThreadProcessId(hwnd, NULL) == GetCurrentThreadId()) return hwnd;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (const WCHAR *)relay_proc, &module)) return NULL;
+    wc.lpfnWndProc = relay_proc;
+    wc.hInstance = module;
+    wc.lpszClassName = class;
+    RegisterClassW(&wc);
+    if (!(hwnd = CreateWindowExW(0, class, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, module, NULL))) FreeLibrary(module);
+    return hwnd;
 }
 
 static DWORD WINAPI search_thread(void *arg)
@@ -280,9 +313,9 @@ SEARCH_JOB *search_start(const SEARCH_CRITERIA *c, HWND notify, UINT id)
             return NULL;
         }
     }
-    InitializeCriticalSection(&job->cs);
     job->refs = 2;
-    if (InterlockedIncrement(&thread_count) <= MAX_THREADS &&
+    job->relay = relay_window();
+    if (InterlockedIncrement(&thread_count) <= MAX_THREADS && job->relay &&
         GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (const WCHAR *)search_thread, &job->module))
     {
         HANDLE thread = CreateThread(NULL, 0, search_thread, job, 0, NULL);
@@ -295,23 +328,17 @@ SEARCH_JOB *search_start(const SEARCH_CRITERIA *c, HWND notify, UINT id)
         FreeLibrary(job->module);
     }
     InterlockedDecrement(&thread_count);
-    DeleteCriticalSection(&job->cs);
     textmatch_destroy(job->tm);
     free(job->read_buf);
     free(job);
     return NULL;
 }
 
+/* relay_proc runs on this thread, so after this nothing of the job reaches the window; its queued messages free their
+ * payload when the relay handles them */
 void search_stop(SEARCH_JOB *job)
 {
-    MSG msg;
-
     if (!job) return;
-    EnterCriticalSection(&job->cs);
     job->stop = 1;
-    LeaveCriticalSection(&job->cs);
-    /* what it posted before is still queued: take it out now, so that no payload is lost when the window goes */
-    while (PeekMessageW(&msg, job->notify, WM_SEARCH_RESULT, WM_SEARCH_DONE, PM_REMOVE | PM_QS_POSTMESSAGE))
-        if (msg.message != WM_SEARCH_DONE) free((void *)msg.lParam);
     job_release(job);
 }

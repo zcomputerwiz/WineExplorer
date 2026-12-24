@@ -78,26 +78,39 @@ static void check(BOOL ok, const char *what)
     if (!ok) fails++;
 }
 
-/* takes out the search messages that arrive within ms; returns how many there were */
+static UINT pump_id;
+static int pump_n, pump_results;
+static BOOL pump_done;
+
+/* the window of the test: counts the search messages that reach it */
+static LRESULT CALLBACK test_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    if (msg < WM_SEARCH_RESULT || msg > WM_SEARCH_DONE) return DefWindowProcW(hwnd, msg, wparam, lparam);
+    if (wparam == pump_id && msg == WM_SEARCH_RESULT) pump_results++;
+    if (wparam == pump_id && msg == WM_SEARCH_DONE) pump_done = TRUE;
+    if (msg != WM_SEARCH_DONE) free((void *)lparam);
+    pump_n++;
+    return 0;
+}
+
+/* handles the messages of this thread for ms; returns how many search messages reached the window */
 static int pump(DWORD ms, UINT id, int *results, BOOL *done)
 {
     DWORD start = GetTickCount();
     MSG msg;
-    int n = 0;
 
+    pump_id = id;
+    pump_n = pump_results = 0;
+    pump_done = FALSE;
     do
     {
-        while (PeekMessageW(&msg, wnd, WM_SEARCH_RESULT, WM_SEARCH_DONE, PM_REMOVE))
-        {
-            if (msg.wParam == id && msg.message == WM_SEARCH_RESULT && results) (*results)++;
-            if (msg.wParam == id && msg.message == WM_SEARCH_DONE && done) *done = TRUE;
-            if (msg.message != WM_SEARCH_DONE) free((void *)msg.lParam);
-            n++;
-        }
-        if (done && *done) break;
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+        if (done && pump_done) break;
         Sleep(5);
     } while (GetTickCount() - start < ms);
-    return n;
+    if (results) *results = pump_results;
+    if (done) *done = pump_done;
+    return pump_n;
 }
 
 static BOOL all_threads_ended(DWORD ms)
@@ -223,10 +236,14 @@ static void finds(const WCHAR *names, const WCHAR *text, int want, const char *w
 int main(void)
 {
     WCHAR tmp[MAX_PATH], path[MAX_PATH];
+    WNDCLASSW wc = {0};
 
     gate = CreateEventW(NULL, TRUE, TRUE, NULL);
     entered = CreateEventW(NULL, FALSE, FALSE, NULL);
-    wnd = CreateWindowExW(0, L"STATIC", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+    wc.lpfnWndProc = test_proc;
+    wc.lpszClassName = L"SearchStopTest";
+    RegisterClassW(&wc);
+    wnd = CreateWindowExW(0, wc.lpszClassName, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
     GetTempPathW(MAX_PATH, tmp);
     wsprintfW(base, L"%ssearch-stop-%lu", tmp, GetCurrentProcessId());
     CreateDirectoryW(base, NULL);
