@@ -12501,3 +12501,10 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
   (split: the work is in `cow_break_symlink`) has the server open the link's folder once (`open_cow_folder`), and the look at the link, the new file, the rename and the removal go through
   that descriptor. Without the folder nothing is replaced. A program with only the user's rights works by name as before.
 - Test: section `s0_links` of `scripts/test_sysrun_server.sh`.
+
+## localspl: a port's target with the user's rights (BXSRV-40, 2026-12-24)
+
+- `dlls/localspl/cups.c`: an elevated program has the system group beside its user's groups. The file that a port names is opened with the user's group only
+  (`open_with_users_rights`: for the calling thread alone, signals blocked, not dumpable again after each change), and a port's command (`|command`, `LPR:`)
+  starts without the system group (`drop_system_group` in the forked child). A process with one group only, as every program without elevation and session 0's, runs as before.
+- Test: section `c7_print` of `scripts/test_sysrun_server.sh`, `scripts/elevated_print_probe.c`.
