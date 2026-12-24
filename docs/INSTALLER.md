@@ -295,8 +295,10 @@ key enrolled once as a Machine Owner Key through MokManager):
   password from `/dev/urandom` (no modulo bias) out of 23 lowercase letters and digits: without `l`, `o`, `i`, `0`, `1`, `u`,
   `v` (easily confused), and without the letters that a German or French keyboard has elsewhere (`a m q w y z`), because MokManager assumes a US
   keyboard; shows it spaced out clearly with the MokManager steps (**Enroll MOK**, **Continue**, **Yes**, password,
-  **Reboot**), and waits for **ENTER** with no countdown. If enrollment fails, turning Secure Boot off in firmware
-  settings lets the installed system start with nothing lost.
+  **Reboot**), and waits for **ENTER** with no countdown. The page says that the blue screen asks only once: MokManager
+  deletes the request before it shows its menu, so after "Continue boot", or when the computer is turned off there, the installed
+  system does not start with Secure Boot on. The way back: "Enroll key from disk" in MokManager (which appears again) and
+  `EFI/vintner/machine-cert.cer`, or Secure Boot off in the firmware settings. Nothing is lost either way.
 - **Password handling**: Setup writes the password to a mode-`0600` temporary file on `/run` (tmpfs, bind-mounted into
   `/target/run`), passes its filename as the optional 7th argument to `install-vintner.sh` using `execv`, and unlinks
   the file on every exit path (including failure). `install-vintner.sh` never reads or logs the file's contents; it

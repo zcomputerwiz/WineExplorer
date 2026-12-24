@@ -2471,8 +2471,10 @@ SetupStage screen_reboot(SetupState *state)
         mvprintw(base_y + 12, margin_x + 2, "4. Type the password above and press ENTER");
         mvprintw(base_y + 13, margin_x + 2, "5. Reboot");
 
-        mvprintw(base_y + 15, margin_x, "If this goes wrong, turn Secure Boot off in your firmware settings");
-        mvprintw(base_y + 16, margin_x, "and start the computer again. Nothing has been lost.");
+        mvprintw(base_y + 14, margin_x, "The blue screen asks only once. Do not turn the computer off there, and");
+        mvprintw(base_y + 15, margin_x, "do not choose \"Continue boot\". If you missed it, choose \"Enroll key");
+        mvprintw(base_y + 16, margin_x, "from disk\" and the file EFI/vintner/machine-cert.cer, or turn Secure");
+        mvprintw(base_y + 17, margin_x, "Boot off in your firmware settings. Nothing has been lost.");
 
         mvprintw(base_y + 18, margin_x, "Remove any CD and press ENTER to restart your computer.");
         attroff(COLOR_PAIR(PAIR_NORMAL));
