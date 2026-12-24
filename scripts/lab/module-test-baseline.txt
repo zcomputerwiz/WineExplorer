@@ -70,6 +70,8 @@ gdi32:pen                        0    0
 graphicscapture:capture          0    0
 graphicscapture:graphicscapture  0    0
 ieframe:intshcut                 0    0
+iertutil:iertutil                0    0
+jsproxy:jsproxy                  0    0
 kernel32:change                  0    0   core
 kernel32:file                    0    0   core user
 kernel32:loader                  0    0
