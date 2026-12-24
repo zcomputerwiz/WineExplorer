@@ -800,8 +800,8 @@ the service finished the work (test 11, the silence played in the helper's place
 - *The limit:* the ticket is the word of the KDC that gave it. A read-only controller that keeps this computer's own key (or the user's) can be that KDC, and then could give out a ticket for any name. Nothing on this side shows that. But whoever
   has the computer's key can already make tickets that this computer accepts from an administrator, so nothing is lost by it that was not lost before. (Reasoned, not tried.)
 - To see in the run against a Windows Server (S6): that it accepts the seal under this name for `protected_storage`. Samba does.
-- *Without the new proof* the read-only controller answered a restore in both formats with 87 as well (measured with the helper as it was). With both controllers there winbind named the writable one at each of four starts, so in a small network the
-  read-only one shows up only when the other is away or far.
+- *Without the new proof* the read-only controller answered a restore in both formats with 87 as well (measured with the helper as it was). With both controllers there winbind named the writable one at each of four starts. With only the
+  read-only one within reach (and as the name server) `wbinfo --ping-dc` had no answer in four minutes. So this lab never saw winbind name one by itself; a site of its own for the read-only controller, the usual case, was not tried.
 
 #### 4.9.11 Step 5: putting the parts together (plan, 2026-12-24, before the review)
 
