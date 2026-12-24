@@ -631,6 +631,22 @@ shipping batch, onto master or development, or behind a default-off switch, unti
 5. **All together:** the PAM lines installed, image tests for local and domain accounts, then one batch.
 The hole of section 1 stays open until step 5 ships.
 
+#### 4.9.9 Step 3, measured in the lab (2026-12-24)
+
+The lab domain `BXLAB` runs on wexgpo3 (`scripts/lab/bxdom.sh`): a Samba controller and a member, each a small Debian 13 of its own with samba 4.25.4 from
+backports, the version that a joined computer gets now. The two have a network of their own without a way out. Accounts and passwords are throwaway, the passwords
+random and never shown; tickets come from key tables of the lab's own controller.
+
+- **`python3-samba` has no module for this protocol** (`samba.dcerpc.backupkey`), neither 4.25.4 from backports nor Debian 13's own 4.22.11. So 4.9.6's
+  "its `backupkey` RPC client" does not exist for us; the helper packs the one operation itself.
+- **Samba's general RPC connection crashes** in the Python bindings (`samba.dcerpc.base.ClientConnection`, 4.25.4, SIGSEGV) as soon as it is to authenticate, for every interface.
+  Not used. The helper is made of the parts below it: the SMB client (`libsmb_samba_internal`), the security context (`gensec`, Kerberos type 16, packet privacy) and the packet
+  formats. O6 (a) stands: the same package, the same licence, less that can change under us.
+- **`BACKUPKEY_RETRIEVE_BACKUP_KEY_GUID` works** with the computer account's ticket: 732 bytes, an X.509 v3 certificate, RSA 2,048 bits, the same one twice. Only a ticket for
+  `cifs/<controller>` is needed. Without a ticket the SMB connection already fails.
+- **The subject's CN is the domain's DNS name in capitals** (`CN=BXLAB.TEST`): 4.9.3's check compares without regard to case.
+- Still to measure: `subjectUniqueID`; `BACKUPKEY_RESTORE_GUID` with versions 2 and 3 for a throwaway user's own test record; how winbind names the controller of its secure channel (4.9.4).
+
 ### 4.10 Step 2 in detail: the PAM module for local accounts
 
 Step 2 builds 4.8 for local accounts: `pam_wexprotect.so` (`auth`, `open_session`, `chauthtok`), `password`
