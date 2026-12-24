@@ -53,7 +53,7 @@ extern "C" {
 typedef struct {
     const char *klid;        /* 8 lowercase hex digits, e.g. "00000407" */
     const WCHAR *name;       /* Windows display name */
-    const char *xkb_model;   /* xkeyboard-config model, e.g. "pc105" or "abnt2" */
+    const char *xkb_model;   /* xkeyboard-config model, e.g. "pc105" */
     const char *xkb_layout;  /* single xkeyboard-config layout, e.g. "de" */
     const char *xkb_variant; /* single xkeyboard-config variant, or "" */
     BOOL non_latin;          /* TRUE: paired with "us" and grp:alt_shift_toggle */
@@ -91,7 +91,7 @@ static const WEX_KEYBOARD_LAYOUT g_wex_keyboards[] = {
     { "0000080a", L"Latin American", "pc105", "latam", "", FALSE },
     { "00000410", L"Italian", "pc105", "it", "", FALSE },
     { "00000816", L"Portuguese", "pc105", "pt", "", FALSE },
-    { "00010416", L"Portuguese (Brazil ABNT2)", "abnt2", "br", "", FALSE },
+    { "00010416", L"Portuguese (Brazil ABNT2)", "pc105", "br", "", FALSE },
     { "00000413", L"Dutch", "pc105", "nl", "", FALSE },
     { "00000406", L"Danish", "pc105", "dk", "", FALSE },
     { "00000414", L"Norwegian", "pc105", "no", "", FALSE },

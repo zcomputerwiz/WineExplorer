@@ -239,10 +239,10 @@ class TestApplyRegional(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertFalse(kb_out.exists())
 
-    def test_abnt2_uses_abnt2_model_and_variant_entries_preserved(self):
+    def test_abnt2_and_variant_entries_preserved(self):
         keyboards, _ = mod.load_tables(HEADER)
         abnt = mod.effective_xkb(keyboards["00010416"])
-        self.assertEqual(abnt, {"model": "abnt2", "layout": "br", "variant": "", "options": ""})
+        self.assertEqual(abnt, {"model": "pc105", "layout": "br", "variant": "", "options": ""})
         us_intl = mod.effective_xkb(keyboards["00020409"])
         self.assertEqual(us_intl, {"model": "pc105", "layout": "us", "variant": "intl", "options": ""})
 
