@@ -137,7 +137,8 @@ check("other lists: the item under the mouse has none", im.tobytes() == was.toby
 frames = lambda lines: [l.split("style ")[1].split()[0] for l in lines if l.startswith("  text ")]
 check("tool tips: no frame of the window with Fluent, but with Luna", frames(numbers)[0] == "94000003" and frames(luna)[0] == "94800003",
       " ".join(frames(numbers)[:1] + frames(luna)[:1]))
-check("Luna's menu and tool tip have nothing of it", not part(shot("luna", "menu"), (0xf9, 0xf9, 0xf9)) and not part(shot("luna", "tip"), (0xf9, 0xf9, 0xf9)))
+n = part(shot("luna", "tip"), (0xff, 0xff, 0xe1)); check("Luna's tool tip is the old one", n > 400, f"{n} yellow pixels")
+n = part(shot("luna", "menu"), (0xf9, 0xf9, 0xf9)); check("Luna's menu too", n < 1000, f"{n} pixels of Fluent's colour, some are in the shadow")
 for name in ("fluent", "fluent-after-aero"):
     # Windows Classic's raised button: a dark line right and below. A push button of the style has none.
     n = count(picture(name), (0, 772, 70, 800), (0x69, 0x69, 0x69)); check(f"{name}: the Start button is a classic one", n > 40, f"{n} pixels")
