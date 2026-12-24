@@ -1,6 +1,6 @@
 # Updates: a signed repository, installed like Windows does, shared on the local network
 
-Status: design, 2026-12-23, for review. Nothing is built. The owner decided the direction the same day: signatures are necessary, the model is
+Status: design, second version, 2026-12-23, after the first review (direction accepted; sections 3, 5 and 8 changed on its points). Nothing is built. The owner decided the direction the same day: signatures are necessary, the model is
 Microsoft's update service including the sharing between computers, first the signed repository, then the sharing.
 
 ## 1. What exists
@@ -35,7 +35,14 @@ Microsoft's update service including the sharing between computers, first the si
 | APT 3.0.4: a package file of the right size but with changed content lies in `archives/` | **taken without a check** |
 | APT 3.0.4: the same file comes from a server | refused, "Hash Sum mismatch" |
 
-The last two rows decide where the sharing may sit (section 7): never by putting files into `archives/`.
+| The package packed in independent pieces: one `xz` stream with a block per file (`--block-list`), dpkg 1.22 | installs; when one of five files changes, the other four blocks stay the same, byte by byte; 2 KB more in 15 MB |
+| The same with several `xz` or `zstd` streams one after the other | dpkg reads the first one only and fails |
+| APT's `mirror+file` list, a helper on the loopback address first, the origin second: the helper has the file; has not; has a changed one | taken from the helper; origin; hash compared, then origin |
+| The same, the helper accepts and says nothing (time limit 2 s) | origin after 4 s |
+| The same, **nobody listens at the helper's port** | **APT fails**, also with `Acquire::Retries=0` |
+
+The two rows about `archives/` decide where the sharing may sit (section 7): never by putting files there. The row about pieces decides
+section 4, the last one a rule in section 7.
 
 ## 2. What it has to do
 
@@ -52,59 +59,89 @@ upgrade to the next Debian release (a later design), serving anything over the i
 
 ## 3. The repository
 
-- **Plain files:** `dists/{stable,testing}/` and `pool/`, made with `reprepro`. Any web server or object store can hold them. TLS is used, but nothing
-  depends on it.
+- **Plain files:** `dists/{stable,testing}/` and `pool/`, made with `reprepro`. Any web server or object store can hold them.
 - **Suites:** `testing` is what the lab's machines follow, `stable` what users get. A version moves from one to the other unchanged, bit by bit.
-- **`InRelease`:** SHA-256 only, `Acquire-By-Hash: yes`, `Valid-Until` 14 days ahead, `Signed-By` with the fingerprints. The release machine signs
-  it anew every 3 days, so a computer that sees no newer index for two weeks says so (section 6) and does not take an old one.
-- **The source** on the computer: `wineexplorer.sources` (deb822) with `Signed-By: /usr/share/keyrings/wineexplorer-archive-keyring.pgp`. The key is
-  valid for this source alone, not for Debian's.
-- **Only our names:** `preferences.d/wineexplorer` gives the origin priority -1 and 500 for `wineexplorer*`, `wexcomp` and `vintner-*`. So a mistake of
-  ours never replaces a package of Debian's. It is no protection against a stolen key: our own packages run scripts as root.
+- **`InRelease`:** SHA-256 only, `Acquire-By-Hash: yes`, `Valid-Until` 14 days ahead. A job on the release machine signs it anew every 3 days, and only if the hashes of the
+  lists are the ones of the last approved release. A computer that sees no newer index for two weeks says so (section 6) and does not take an old one.
+- **`InRelease` always comes from the origin over TLS.** While no key is stolen the signature is enough; if one is, its thief still has to get an index
+  to the computers, and TLS to our own address is the second lock.
+- **One release, one source:** all packages of a release (`wineexplorer*`, `wexcomp`, `wineexplorer-session`; the same for `vintner-*` among themselves) have the same `Source` and
+  version, and depend on each other with `(= version)`. Phasing goes by source, version and machine, so without this a computer could get the new session with the old Wine.
+- **The repository tool refuses** a package of ours that provides, replaces or conflicts with a name that is not ours.
+
+### Our own APT configuration
+
+Our source is **not** in `/etc/apt/sources.list.d`. A user's `apt upgrade` would replace Wine under the running session, and an expired index of ours would make their
+`apt update` fail. So:
+
+- `/usr/lib/wineexplorer/update/apt.conf` has its own source list, pins, lists and archives. Only our service uses it (section 5). It also reads Debian's sources, for
+  dependencies. `APT::Get::AllowUnauthenticated`, `Acquire::AllowInsecureRepositories` and `Acquire::AllowDowngradeToInsecureRepositories` are false there, explicitly.
+- Its pins: our origin -1, and 500 for our names only.
+- **In the system's configuration our names are pinned to -1 for every origin.** Otherwise any source the user adds could offer a `wineexplorer` with a higher version. The pins in our own
+  configuration say what we may deliver; this one says that only we may deliver it.
+- `Signed-By` in our source names our keyring, `/usr/share/keyrings/wineexplorer-archive-keyring.pgp`; it is valid nowhere else.
 
 ### Keys
 
-- **The main key** is the owner's: offline, made and kept by the owner alone, never on a machine that agents use. It only certifies the signing keys.
-- **Two signing keys**, both in the keyring package from the first release: one in use, one in reserve in another place. If the first is lost or
-  stolen, the reserve signs, and the next `wineexplorer-archive-keyring` drops the old one. Without a reserve in the field, a lost key means that no
-  installed computer can ever be reached again.
-- **The release machine** holds the signing key in use, does nothing else and runs no agents. What it signs, it has built itself or
-  compared: most of a build is reproducible today (57 of 2,893 files differ between two batches, and 32 of those by at most 64 bytes, to be
-  looked at). When the last differences are gone, two machines build and the signature needs two equal results.
+- **The main key** is the owner's: offline, made and kept by the owner alone, never on a machine that agents use. APT accepts the keys that are in the keyring and does not follow certifications, so
+  it is in the keyring from the first release: if both signing keys are gone, the owner can sign an index by hand, and no installed computer is lost.
+- **Two signing keys** in the keyring from the first release: one in use, one in reserve in another place. `Signed-By` inside `InRelease` names all three from the first release on, because that field decides who may sign the next
+  index. U1 tries the change to the reserve, and to the main key, on a computer that has seen only the first.
+- **The release machine** holds the signing key in use, does nothing else and runs no agents. **It builds only a tag that the owner has signed**
+  (section 10), because a machine without agents still builds what agents have committed.
+- Two machines build and compare before a signature, when the last differences are gone: 57 of 2,893 files differ between two batches today, and 32 of those by at most 64 bytes, to be looked at.
 - The same key signs the ISO's `SHA256SUMS`.
 
-## 4. The packages
+## 4. Small updates
 
 `wineexplorer` is one package of 521 MB, so one changed byte costs 521 MB. In this order:
 
 1. **Split:** `wineexplorer-mono`, `wineexplorer-gecko` and `wineexplorer-data` (ICU, NLS tables) change a few times a year. What is only for building (static
    libraries, headers) leaves the package.
-2. **Deltas:** beside a package lie deltas from the last three stable versions. The computer puts the new package together from the old one and the
-   delta. The result has to be the signed package **bit by bit**, and APT checks it as if it had come from the server (section 7), so the
-   delta needs no trust for what it produces. It does need it for what it runs: a `debdelta` file holds a script. So the signed index lists the
-   deltas' hashes, a delta is checked before it is opened, and it is applied by a user of its own without network and without rights
-   elsewhere. If that is more than we want, a format of our own without a script is small: `zstd --patch-from` over the unpacked `data.tar`, and the packing
-   repeated with fixed settings.
-3. **The old package stays on disk** (about 300 MB after the split) as the base for the next delta and as the way back (section 8). With less than 10 GB free it goes,
-   and the next update is a full one.
+2. **Pieces:** `data.tar.xz` is packed as one stream of independent blocks, cut at file boundaries (small files together, large ones alone). dpkg reads it like any other (measured).
+   Beside the package lies a list of the blocks with offset, length and SHA-256; the signed index holds the list's hash. The computer takes the blocks it already has from
+   the old `.deb`, whatever version that is, fetches the others with HTTP ranges from the origin, and has the new package **bit by bit**. It is then given to APT as a file from the helper of section 7 and checked like
+   any other. No script, no packing on the user's computer, no deltas to be made per old version. By the measurement above about 15 MB per update.
+   - Unchanged files need unchanged time stamps, because those are in the tar. `wine.inf` and `ntdll.so` get a new one in every release: `wineboot` and the session decide by it whether a prefix has to be updated.
+   - The packing (version of `xz`, its settings, the cuts) is fixed on the release machine. A change of it costs one full download, no more.
+3. **The old package stays on disk** (about 300 MB after the split), for the pieces and as the way back (section 8). With less than 10 GB free it goes, and the next update is a full one.
+
+Looked at and left: `debdelta` (5 MB instead of 15, but the file holds a script that runs on the computer, it needs one delta per old version, and it has to pack 2.2 GB again with exactly our
+compressor) and `zstd --patch-from` (the same packing, and it wants the old file in memory).
 
 ## 5. Installing
 
-A running session cannot have Wine replaced under it: programs started afterwards do not match the server that still runs, and session 0
-serves every user. So there are two kinds:
+A running session cannot have Wine replaced under it: programs started afterwards do not match the server that still runs, and session 0 serves every user. So there are two kinds:
 
-- **Debian's packages:** as today, by `unattended-upgrades`, while the computer runs.
-- **`wineexplorer*`, `wexcomp`, `vintner-*`:** downloaded and checked while the computer runs, installed when nothing of ours does. We take systemd's offline update for
-  it: the computer restarts into `system-update.target`, only the installation runs there, then it restarts or turns off, whichever was asked for.
-  - Our screen says "Installing updates, 2 of 3. Do not turn off your computer".
-  - Before it starts: enough disk space, not on a battery below 30 %, all packages complete and checked again.
-  - `system-update.target` removes its own mark first, so a failure leads to an ordinary start and never to a loop.
-  - After a power cut the next start runs `dpkg --configure -a` and tries once more; then it goes on with what is installed and says so.
-  - Vintner's own steps (loader and recovery images at shutdown) stay as they are.
+- **Debian's packages:** as today, by `unattended-upgrades`, while the computer runs. Our names are pinned away there (section 3).
+- **Ours:** downloaded while the computer runs, installed when nothing of ours does, in systemd's offline update (`system-update.target`).
 
-Session 0 never does root's work here. The work belongs to a system service with a D-Bus interface: **PackageKit** (1.3.1 in trixie) has downloading only, the offline update, polkit
-actions and progress, and `wexhost` talks to it. To be tried first, because it saves us a daemon that runs as root: whether it leaves our pinning and
-the phasing alone, and whether it can be kept to our packages. If not, a small service of ours over `libapt`, with the same few calls.
+**Before the restart:** the packages are complete and checked, there is space for unpacking twice over, the battery is above 30 % or the computer is plugged in.
+
+**In the offline boot**, in this order, each step written to `/var/lib/wineexplorer/update/state` first:
+
+1. The mark is removed (systemd's rule), so that whatever happens the next start is an ordinary one.
+2. **Everything is checked again, as root, directly before dpkg:** the signature of `InRelease`, the hash of each list, the hash of every `.deb`, Debian's dependencies included. APT itself does not look at files that are already there
+   (measured), and after a power cut a file can have its full size and wrong contents.
+3. The set to be installed is worked out again without a network. If it differs from what was downloaded, because `unattended-upgrades` has changed something since, nothing is installed and the computer starts normally.
+4. `dpkg` through APT with our configuration. The packages' own scripts **do not touch the machine's hives**: they leave a mark. `setup-machine-root.sh` needs session 0 for that, which hangs on `multi-user.target` and does not run
+   here; root's own server cannot open the machine's keys (B81).
+5. Restart or turn off, as asked for.
+
+**At the next ordinary start**, before the logon screen, one unit (`wex-update-finish.service`, after `wex-session0.service`, before `lightdm.service`) does the machine's step once per update, not once per package, and removes the mark.
+
+**The logon screen starts only if all our packages are `install ok installed` and of the same release.** A power cut in the middle of unpacking leaves a package that `dpkg --configure -a` cannot finish; it has to be installed again
+from its file. So: if the state is not good, the installation is repeated from the kept files, in the offline boot; after the second failure the computer goes to the recovery console with a sentence about it, never to a
+desktop with a mix of old and new Wine.
+
+**What a session may ask for.** A small service of ours, `wex-update.service`, on the system bus: `Status`, `Check`, `Download`, `InstallAtRestart(restart | off)`, `Cancel`. No names, no paths, no addresses in any call. It runs `apt-get` as a child with the
+fixed configuration. The four modes (section 6) are for administrators, the rest for who is logged on at the computer. PackageKit was looked at and left: it offers every session calls with names, paths and flags, and in April 2026 one of them made any local
+user root (CVE-2026-41651). `49-wexsetup.rules` still allows all of PackageKit's actions to Setup's account; that line goes if nothing uses it.
+
+**Vintner:** a boot into `system-update.target` never reaches `boot-complete.target`, so a generation that is not yet GOOD uses up one of its tries there. U2 looks at a kernel update in the same restart. To be tried as well: `systemctl soft-reboot` into the update,
+which needs no firmware, no boot menu and no try, and makes "turn off" one start shorter, if the generator for offline updates runs then.
+
+Our screen says "Installing updates, 2 of 3. Do not turn off your computer".
 
 ## 6. What people see
 
@@ -118,19 +155,17 @@ the phasing alone, and whether it can be kept to our packages. If not, a small s
 
 ## 7. Sharing on the local network (second stage)
 
-**The rule:** another computer is a slower or faster server and nothing more. What it gives goes through APT's own download, which compares the hash with the
-signed index. It is never put into `archives/` (section 1, measured).
+**The rule:** another computer is a slower or faster server and nothing more. What it gives goes through APT's own download, which compares the hash with the signed index. It is never put into `archives/` (measured, section 1).
 
-- **Fetching:** `wex-update-proxy`, on the loopback address only, is the proxy for our source and Debian's (`Acquire::http::Proxy::HOST`). For
-  each file whose hash is in a list that APT has verified it asks the computers it knows for `GET /sha256/HASH`, for at most 300 ms, and takes the origin (TLS) if none has it.
-  `InRelease` always comes from the origin. A file with a wrong hash is thrown away, that computer is not asked again for a day, and the origin is
-  used at once. Whole files, no pieces: with deltas nearly all are small, and a local network is fast.
-- **Serving:** `wex-update-share`, a user of its own, in systemd's sandbox, reads one folder. It answers `GET` and ranges for `/sha256/HASH`, for files that the **current** signed index names, and nothing else: no list, no names, no upload. At most four at a time and half of the link.
-- **Finding each other:** DNS-SD, `_wexupdate._tcp`, with a random name that changes daily. Our image makes Avahi publish nothing at all
-  (hook `0510`, for good reasons: neither name nor address). This needs an exception that publishes this one service and a random host name, and nothing else of the computer.
-- **When:** only in a network that the user has called their own. We ask once per network, "Share updates with other computers on this network?", with
-  No as the answer in networks nobody was asked about. Never over a VPN, on a metered connection or on battery. Never beyond the local network: no
-  service of ours in the middle, no port opened in the router.
+- **Fetching:** APT's own mirror list does the choosing: `http://127.0.0.1:PORT/` first and for packages only, the origin over TLS second (`mirror+file`). Measured: a file the helper does not have, or has changed, comes from the origin; the index never goes to the helper.
+  **If nobody listens at the port, APT fails instead of going on.** So systemd holds the port (socket activation), and when a download fails with the helper, `wex-update.service` repeats it without.
+- **The helper** (`wex-update-share`, a user of its own, in systemd's sandbox) looks in its own folder first (that is where a package put together from pieces lies), then asks the computers it knows for `GET /sha256/HASH`: at most 300 ms for the first answer, a minimum speed after that. A file with a wrong hash is thrown away and
+  that computer is not asked again for a day.
+- **Serving:** the same service answers `GET` and ranges for `/sha256/HASH`, for files that the **current** signed index of **our** source names, and nothing else: no list, no names, no upload. Debian's packages are left out at first, because asking for them tells the network which programs a computer has. At most four at a time and half of the link.
+- **Finding each other:** DNS-SD through Avahi, `_wexupdate._tcp`. Our image publishes nothing today (`disable-publishing=yes`, hook `0510`). That becomes `no`, with `publish-addresses`, `-hinfo`, `-workstation` and `-domain` set to `no` explicitly, and the bus policy allows `EntryGroupNew` to this
+  service's user only; otherwise any user's program could publish. The service publishes a random host name and its address in the same group, on the one interface of the user's own network. Hook `0510` checks all of these lines.
+- **When:** only in a network that the user has called their own. We ask once per network, "Share updates with other computers on this network?"; nobody asked means no. A network is known by its saved Wi-Fi connection, a wired one by the MAC address of its gateway, since all wired ones look the same otherwise. Never over
+  a VPN, on a metered connection or on battery, and never beyond the local network.
 - **What it reveals:** who asks for a file shows the network that it is about to install it, and who has it shows that it is up to date. That is why there is no list, and why public networks are left out.
 
 For a company or a school one computer with `apt-cacher-ng` does the same job today; the policy "specify intranet update service location" can point to it.
@@ -138,36 +173,40 @@ For a company or a school one computer with `apt-cacher-ng` does the same job to
 ## 8. Going wrong
 
 - **Phasing:** `Phased-Update-Percentage` in the index: 5 % on the first day, 25 % on the second, all on the fourth. The computer decides by a number from its machine ID, nothing is reported to us. APT 3.0.4 knows the
-  field; whether Debian's defaults and `unattended-upgrades` follow it has to be tried.
-- **Stopping:** the percentage goes to 0. **Taking back:** the good contents are released again under a higher version number, because APT does not go back by itself.
-- **On the computer:** after two starts that did not reach the desktop following an update, the recovery console offers "Remove the last update", which installs the
-  kept package (section 4.3). It is by hand in the first version.
+  field; whether `apt-get` follows it with our configuration is part of U1.
+- **Stopping:** the percentage goes to 0. **Taking back** for everybody: the good contents are released again under a higher version number, because APT does not go back by itself.
+- **On one computer:** after two starts that did not reach the desktop following an update, the recovery console offers "Remove the last update". It is by hand in the first version. It installs the kept packages of the release before.
+  - Their index has expired by then. So their hashes are written to `/var/lib/wineexplorer/update/kept`, readable and writable by root only, when they are checked for the first time, and are compared with that.
+  - The version that was removed is written down and **refused from then on**; otherwise the next night installs it again. A higher one is taken.
+- **What a release has changed stays changed** when its packages go: the machine's hives, the accounts map, the protected records, the prefixes of the users. So this is a rule for every release: **a new format may be written only if the stable release before can read it.** A new format thus needs two releases, one that
+  reads it and one that writes it. U2 tests going back, with a session of the old release on data the new one has written; from then on that test belongs to the check of every release.
 - **We learn of trouble** from people only: there is no telemetry.
 
 ## 9. Order of work
 
 | Step | What | Done when |
 |---|---|---|
-| U1 | Repository tool with test keys; `testing` on the lab network; source, keyring, pinning in the packages | a lab machine goes from one batch to the next by `apt` alone; a changed package, list, index, an old index and a wrong key are each refused |
-| U2 | Offline installation with our screen; "Install updates and turn off" | both firmwares; power cut at five moments; a full disk; a package that fails; an open session with unsaved work is asked |
+| U1 | One source and exact dependencies for a release; repository tool with test keys; our own APT configuration, pins in both; `testing` in the lab | a lab machine downloads one batch after another with our configuration alone; `apt upgrade` leaves ours alone; a changed package, list, index, an old index, a wrong key and a foreign `wineexplorer` of a higher version are each refused; change to the reserve key and to the main key on a computer that knew only the first |
+| U2 | `wex-update.service`, the offline installation, the machine's step at the next start, going back | both firmwares; hives, descriptors and the elevation value are right afterwards; power cut at five moments, two of them while unpacking; a full disk; a package that fails; `unattended-upgrades` in between; a kernel update in the same restart; an old release on the data of the new one |
 | U3 | Automatic Updates page, shield, Windows Update list | drives U1 and U2 in the lab, X11 and Wayland, standard user and administrator |
 | U4 | Split of the package | the update from an unsplit version leaves nothing behind |
 | U5 | The owner's keys, the server, the release machine, the first `stable` | an update on a computer outside the lab |
-| U6 | Deltas | a normal update under 20 MB; a wrong base, a damaged and a foreign delta lead to the full package |
-| U7 | Sharing | three machines, one download; a machine that lies, is slow or vanishes costs time only; nothing is announced in a network nobody was asked about |
+| U6 | Pieces | a normal update under 20 MB, from the last version and from one three versions old; a wrong old package, a damaged list and a server without ranges lead to the full package |
+| U7 | Sharing | three machines, one download; a machine that lies, is slow or vanishes costs time only; a helper that is dead stops nothing; nothing is announced in a network nobody was asked about |
 
-U1 to U5 before the first release, U6 and U7 after it. U4 before U5, since the split is easier while no user has the big package.
+U1 to U5 before the first release, U6 and U7 after it. U4 before U5, since the split is easier while no user has the big package. The packing of U6 is worth doing with U4, so that the first release can be the first old package.
 
 ## 10. For the owner to decide, none of it before U5
 
 1. **The address.** It is written into every installed computer, so it should be a name that belongs to you, whoever stores the files.
-2. **Where the files lie.** About 3 GB, and per computer and update 521 MB without deltas, a few MB with them. To be compared then: an object store without
+2. **Where the files lie.** About 3 GB, and per computer and update 521 MB without pieces, about 15 MB with them. The place must serve HTTP ranges. To be compared then: an object store without
    fees for traffic, a release page of a code host, a small server of your own.
 3. **The keys:** the main key on a hardware token or an encrypted stick, with a copy in a second place.
+4. **Who releases:** the proposal is that the release machine builds only what you have signed (a signed tag), so that nothing reaches users without you, whatever agents have committed. That costs you one signature per release.
 
-## 11. For the reviewer
+## 11. Open, to be measured in U1 and U2
 
-- PackageKit or a service of our own (section 5): which has less that runs as root for a request from a session?
-- Deltas: `debdelta` with its script in a sandbox, or our own format?
-- The exception in Avahi: one service with a random host name, or a responder of our own that knows nothing but this service?
-- Pinning by name: is there a way for a package of ours to pull in one from our source that should come from Debian?
+- Does `apt-get` with our own configuration follow the phasing?
+- Does the generator for offline updates run after `systemctl soft-reboot`?
+- Do Vintner's tries and "did not start successfully" stay right over an offline update?
+- How are the files cut into blocks so that few change and the package does not grow: by size, or by module?
