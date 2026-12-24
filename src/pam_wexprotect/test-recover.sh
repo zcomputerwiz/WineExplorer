@@ -53,7 +53,7 @@ rm -rf "$P$H" "$M/run/user/$ID"; mkdir -p "$P$H" "$M/run/user/$ID"; chown "$ID:$
 FOLDER=$H/.local/share/wineexplorer/protect; RUN=$M/run/user/$ID/wexprotect
 
 as() { pc setpriv --reuid "$ID" --regid "$GID" --clear-groups "$@"; }
-logon()   # NAME PASSWORD-NUMBER [ignore]
+logon()   # NAME PASSWORD-NUMBER [ignore|closed]
 {
     rm -f "$P$T/open"
     pc python3 -I $T/logon.py "$U" $T/open ${3:-} < "$D/pw/recover$2" >/dev/null 2>&1 &
@@ -161,6 +161,6 @@ pc python3 -I $T/key.py 2>/dev/null; [ "$(pc readlink $KEYS/preferred)" != "$OLD
 logon key_logon_after 5; flag key_asks_for_a_copy 'recover '
 pc rm -f /tmp/known; between learn; service; want key_a_second_copy $'records=2\nrecord=0 open=yes password copy copy\nrecord=1 open=yes copy password link'; flag key_nothing_left ''; logoff
 elsewhere 1; between known; logon key_the_old_one_restores 1; want key_the_copy_for_the_old_key_opens_it $'records=2\nrecord=0 open=yes password(pending) copy copy password\nrecord=1 open=yes copy password link'; logoff
-real_helper; elsewhere 2; logon key_the_new_one_restores 2; want key_the_copy_for_the_new_key_opens_it $'records=2\nrecord=0 open=yes password(pending) copy copy password(pending) password\nrecord=1 open=yes copy password link'; logoff
+real_helper; elsewhere 2; logon key_the_new_one_restores 2 closed; want key_the_copy_for_the_new_key_opens_it $'records=2\nrecord=0 open=yes password(pending) copy copy password(pending) password\nrecord=1 open=yes copy password link'; logoff
 echo "recover: $N checks, $F failures"
 [ $F = 0 ]

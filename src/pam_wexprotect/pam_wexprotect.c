@@ -205,9 +205,11 @@ static void after_logon( struct job *job, const struct protect *ctx, int dir_fd,
     if (!r.deadline_ms) r.deadline_ms = 1;
     signal( SIGPIPE, SIG_IGN );
     if (protect_read( ctx, dir_fd, &file )) return;
-    if (job->closed && file.count && !recovery_restore( &r, &file.records[0], secret ))
+    if (job->closed && file.count)
     {
-        recovery_finish( &r, &file.records[0], secret );
+        /* (a logon that lost the race for the file twice does not know that another one has opened it) */
+        if (recovery_from_keyring( &r, &file.records[0], secret )) recovery_use_kept_key( &r, &file.records[0], secret );
+        else if (!recovery_restore( &r, &file.records[0], secret )) recovery_finish( &r, &file.records[0], secret );
         explicit_bzero( secret, sizeof(secret) );
         wexprot_free( &file );
         if (protect_read( ctx, dir_fd, &file )) return;
