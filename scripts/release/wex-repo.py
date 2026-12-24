@@ -63,10 +63,14 @@ OUR_EXACT_NAMES = frozenset({
 })
 OUR_PREFIXES = ("wineexplorer-", "vintner-")
 
-# Checked installer/package-wine.sh (2026-12-23): its only relation field is
-# wineexplorer-session's `Replaces: wineexplorer (<< 11.19-wineexplorer2)`, and
-# `wineexplorer` is ours. No foreign names are currently allowlisted.
-ALLOWED_FOREIGN_RELATIONS: dict[str, frozenset[str]] = {}
+# The only names of others our packages may mention in RELATION_FIELDS, by package and field: Vintner Boot takes the place
+# of the other boot loaders (seen in vintner-platform 0.0.0+git20261223175816). Anything new here is a decision.
+ALLOWED_FOREIGN_RELATIONS: dict[tuple[str, str], frozenset[str]] = {
+    ("vintner-platform", "Conflicts"): frozenset({
+        "grub-cloud-amd64", "grub-coreboot", "grub-efi-amd64", "grub-efi-ia32", "grub-ieee1275", "grub-pc", "grub-xen",
+        "refind", "shim-signed", "systemd-boot",
+    }),
+}
 
 RELATION_FIELDS = ("Provides", "Conflicts", "Breaks", "Replaces")
 MAINTAINER_SCRIPTS = ("preinst", "postinst", "prerm", "postrm")
@@ -111,6 +115,11 @@ CONTROL_FIELDS = (frozenset(STANZA_FIELD_ORDER) | {"Homepage"}) - {"Filename", "
 
 class RepoError(RuntimeError):
     """Raised when a repository rule, validation check, or signing step fails."""
+
+
+def source_of(fields: dict[str, str]) -> str:
+    """The name of the source package, without the version that may follow it in brackets."""
+    return fields.get("Source", fields["Package"]).split("(", 1)[0].strip()
 
 
 def is_our_package(name: str) -> bool:
@@ -418,10 +427,10 @@ def parse_relation_names(value: str) -> list[str]:
 
 def check_foreign_relations(fields: dict[str, str]) -> None:
     pkg = fields["Package"]
-    allowed_extra = ALLOWED_FOREIGN_RELATIONS.get(pkg, frozenset())
     for field in RELATION_FIELDS:
         if field not in fields:
             continue
+        allowed_extra = ALLOWED_FOREIGN_RELATIONS.get((pkg, field), frozenset())
         for target in parse_relation_names(fields[field]):
             if not is_our_package(target) and target not in allowed_extra:
                 raise RepoError(
@@ -469,6 +478,21 @@ def load_state(repo: Path) -> dict:
     if not p.is_file():
         raise RepoError(f"not an initialized WineExplorer repository: {repo}")
     return read_json(p)
+
+
+def publishing_time(state: dict, suite: str, given: dt.datetime | None) -> dt.datetime:
+    """The Date of the next index: always later than the last one, or computers would keep the older index.
+
+    Called with the lock held. A command that waited for another one must not use the time from before the wait.
+    """
+    last_release = state["suites"][suite].get("last_release")
+    last = parse_iso_utc(last_release["date"]) if last_release else None
+    if given is None:
+        now = parse_iso_utc(None)
+        return max(now, last + dt.timedelta(seconds=1)) if last else now
+    if last and given < last:
+        raise RepoError(f"refusing an older Date than the last one ({given.isoformat()} < {last.isoformat()})")
+    return given
 
 
 def save_state(repo: Path, state: dict) -> None:
@@ -629,7 +653,7 @@ def due_percentage(approval: dict, now: dt.datetime) -> int:
 
 def build_approval(state: dict, suite: str, source: str, version: str, steps: list[dict[str, int]], start: dt.datetime) -> dict:
     pkgs = state["suites"][suite]["packages"]
-    matching = [name for name, f in pkgs.items() if f.get("Source", f["Package"]) == source and f["Version"] == version]
+    matching = [name for name, f in pkgs.items() if source_of(f) == source and f["Version"] == version]
     if not matching:
         raise RepoError(f"no packages for source={source} version={version} in suite={suite}")
     entries = {}
@@ -637,7 +661,7 @@ def build_approval(state: dict, suite: str, source: str, version: str, steps: li
         f = pkgs[name]
         entries[name] = {
             "package": f["Package"],
-            "source": f.get("Source", f["Package"]),
+            "source": source_of(f),
             "version": f["Version"],
             "filename": f["Filename"],
             "size": int(f["Size"]),
@@ -653,10 +677,6 @@ def build_approval(state: dict, suite: str, source: str, version: str, steps: li
         "stopped": False,
         "packages": entries,
     }
-
-
-def source_of(fields: dict[str, str]) -> str:
-    return fields.get("Source", fields["Package"])
 
 
 def load_approvals(repo: Path, state: dict, suite: str) -> dict[str, dict]:
@@ -747,10 +767,9 @@ def cmd_add(
         raise RepoError("add requires at least one .deb file")
     if phasing is not None and not (0 <= phasing <= 100):
         raise RepoError(f"phasing percentage must be 0..100, got {phasing}")
-    if now is None:
-        now = parse_iso_utc(None)
 
     state = load_state(repo)
+    now = publishing_time(state, suite, now)
     existing = state["suites"][suite]["packages"]
 
     parsed_items = []
@@ -766,7 +785,7 @@ def cmd_add(
         pkg = fields.get("Package", "")
         ver = fields.get("Version", "")
         arch = fields.get("Architecture", "")
-        source = fields.get("Source", pkg).split("(", 1)[0].strip()
+        source = source_of(fields) if pkg else ""
         if not SAFE_PKG_RE.fullmatch(pkg):
             raise RepoError(f"invalid Package name {pkg!r} in {deb_path}")
         if not SAFE_PKG_RE.fullmatch(source):
@@ -807,7 +826,7 @@ def cmd_add(
                 raise RepoError(f"pool file already exists with different contents: {rel}")
 
         stanza = dict(fields)
-        stanza["Source"] = source
+        stanza.setdefault("Source", source)
         stanza["Filename"] = rel
         stanza["Size"] = str(size)
         stanza["SHA256"] = sha
@@ -822,7 +841,7 @@ def cmd_add(
     for source, new_ver in batch_source_versions.items():
         leftover = [
             name for name, f in existing.items()
-            if f.get("Source", f["Package"]) == source and name not in batch_sources[source]
+            if source_of(f) == source and name not in batch_sources[source]
         ]
         if leftover:
             raise RepoError(
@@ -854,18 +873,17 @@ def cmd_promote(
     now: dt.datetime | None = None,
     sign_func: SignFunc = default_gpg_sign,
 ) -> dict:
-    if now is None:
-        now = parse_iso_utc(None)
     if phasing is not None and not (0 <= phasing <= 100):
         raise RepoError(f"phasing percentage must be 0..100, got {phasing}")
     state = load_state(repo)
+    now = publishing_time(state, "stable", now)
     testing_pkgs = state["suites"]["testing"]["packages"]
     stable_pkgs = state["suites"]["stable"]["packages"]
 
     to_promote = {
         name: dict(f)
         for name, f in testing_pkgs.items()
-        if f.get("Source", f["Package"]) == source and f["Version"] == version
+        if source_of(f) == source and f["Version"] == version
     }
     if not to_promote:
         raise RepoError(f"no packages for source={source} version={version} in testing")
@@ -873,7 +891,7 @@ def cmd_promote(
     # Verify all packages of that source in testing share this version.
     other_in_testing = [
         name for name, f in testing_pkgs.items()
-        if f.get("Source", f["Package"]) == source and f["Version"] != version
+        if source_of(f) == source and f["Version"] != version
     ]
     if other_in_testing:
         raise RepoError(f"source {source!r} in testing has mixed versions: {sorted(other_in_testing)}")
@@ -895,7 +913,7 @@ def cmd_promote(
     # Refuse leaving an older package of the same source behind in stable.
     leftover = [
         name for name, f in stable_pkgs.items()
-        if f.get("Source", f["Package"]) == source and name not in to_promote
+        if source_of(f) == source and name not in to_promote
     ]
     if leftover:
         raise RepoError(f"promoting source {source!r} would leave mixed versions: {sorted(leftover)}")
@@ -962,14 +980,8 @@ def cmd_resign(
     """
     if suite not in SUITES:
         raise RepoError(f"invalid suite: {suite}")
-    if now is None:
-        now = parse_iso_utc(None)
     state = load_state(repo)
-    last_rel = state["suites"][suite].get("last_release")
-    if last_rel and now < parse_iso_utc(last_rel["date"]):
-        raise RepoError(
-            f"refusing resign with older Date ({now.isoformat()} < {last_rel['date']})"
-        )
+    now = publishing_time(state, suite, now)
     approvals = load_approvals(repo, state, suite)
     verify_packages_against_approvals(repo, state, suite, approvals)
     if not rebuild:
@@ -1000,11 +1012,10 @@ def cmd_stop(
 ) -> dict:
     if suite not in SUITES:
         raise RepoError(f"invalid suite: {suite}")
-    if now is None:
-        now = parse_iso_utc(None)
     state = load_state(repo)
+    now = publishing_time(state, suite, now)
     pkgs = state["suites"][suite]["packages"]
-    matching = [name for name, f in pkgs.items() if f.get("Source", f["Package"]) == source and f["Version"] == version]
+    matching = [name for name, f in pkgs.items() if source_of(f) == source and f["Version"] == version]
     if not matching:
         raise RepoError(f"no packages for source={source} version={version} in suite={suite}")
 
@@ -1044,7 +1055,7 @@ def cmd_status(repo: Path) -> dict:
             "packages": [
                 {
                     "package": name,
-                    "source": f.get("Source", name),
+                    "source": source_of(f),
                     "version": f["Version"],
                     "phasing": f.get("Phased-Update-Percentage"),
                     "filename": f["Filename"],
@@ -1132,7 +1143,7 @@ def main(argv: list[str] | None = None) -> int:
                 signer_fpr=args.signer,
                 gnupghome=args.gnupghome,
                 phasing=args.phasing,
-                now=parse_iso_utc(args.now),
+                now=parse_iso_utc(args.now) if args.now else None,
             )
             print(json.dumps(res, indent=2))
         elif args.cmd == "promote":
@@ -1143,7 +1154,7 @@ def main(argv: list[str] | None = None) -> int:
                 signer_fpr=args.signer,
                 gnupghome=args.gnupghome,
                 phasing=args.phasing,
-                now=parse_iso_utc(args.now),
+                now=parse_iso_utc(args.now) if args.now else None,
             )
             print(json.dumps(res, indent=2))
         elif args.cmd == "schedule":
@@ -1163,7 +1174,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.suite,
                 signer_fpr=args.signer,
                 gnupghome=args.gnupghome,
-                now=parse_iso_utc(args.now),
+                now=parse_iso_utc(args.now) if args.now else None,
                 rebuild=args.rebuild,
             )
             print(json.dumps(res, indent=2))
@@ -1175,7 +1186,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.version,
                 signer_fpr=args.signer,
                 gnupghome=args.gnupghome,
-                now=parse_iso_utc(args.now),
+                now=parse_iso_utc(args.now) if args.now else None,
             )
             print(json.dumps(res, indent=2))
         elif args.cmd == "status":

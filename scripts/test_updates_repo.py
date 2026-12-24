@@ -403,7 +403,8 @@ class TestWexRepo(unittest.TestCase):
     def make_vintner(self, version: str) -> list[Path]:
         return [
             make_deb(self.debs / f"{name}_{version}_amd64.deb",
-                     {"Package": name, "Source": "vintner", "Version": version, "Architecture": "amd64", "Maintainer": "Test <test@example.invalid>", "Description": name})
+                     {"Package": name, "Source": "vintner (0.0.0)", "Version": version, "Architecture": "amd64", "Maintainer": "Test <test@example.invalid>",
+                      **({"Conflicts": "grub-pc, shim-signed, systemd-boot"} if name == "vintner-platform" else {}), "Description": name})
             for name in ("vintner-core", "vintner-platform")
         ]
 
@@ -434,6 +435,24 @@ class TestWexRepo(unittest.TestCase):
         self.assertEqual(wex_repo.cmd_resign(self.repo, "stable", now=at(9), **common)["percentages"], {"wineexplorer": 100, "vintner": 0})
         with self.assertRaises(wex_repo.RepoError):
             wex_repo.cmd_stop(self.repo, "stable", "wineexplorer", v1 + "x", now=at(9), **common)
+
+    def test_only_vintner_may_conflict_with_boot_loaders(self):
+        for n, extra in enumerate(({"Package": "vintner-core", "Conflicts": "grub-pc"}, {"Package": "vintner-platform", "Provides": "grub-pc"},
+                                   {"Package": "vintner-platform", "Conflicts": "libc6"})):
+            with self.subTest(extra=extra):
+                deb = make_deb(self.debs / f"v{n}.deb", {"Source": "vintner", "Version": "2.0-1", "Architecture": "amd64", "Description": "x", **extra})
+                with self.assertRaises(wex_repo.RepoError):
+                    wex_repo.cmd_add(self.repo, [deb], signer_fpr=FPR_SIGN, now=self.t0, sign_func=fake_sign)
+
+    def test_each_index_is_newer_than_the_last(self):
+        v1 = "11.19+wex20261223000001.111111111111-1"
+        ahead = wex_repo.parse_iso_utc(None) + dt.timedelta(hours=1)
+        common = {"signer_fpr": FPR_SIGN, "sign_func": fake_sign}
+        wex_repo.cmd_add(self.repo, make_release_debs(self.debs, v1), now=ahead, **common)
+        stopped = wex_repo.cmd_stop(self.repo, "testing", "wineexplorer", v1, **common)
+        self.assertEqual(wex_repo.parse_iso_utc(stopped["release"]["date"]), ahead + dt.timedelta(seconds=1))
+        with self.assertRaises(wex_repo.RepoError):
+            wex_repo.cmd_stop(self.repo, "testing", "wineexplorer", v1, now=ahead, **common)
 
     def test_stop_without_an_approval_can_be_signed_again(self):
         v1 = "11.19+wex20261223000001.111111111111-1"

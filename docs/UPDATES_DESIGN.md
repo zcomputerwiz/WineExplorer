@@ -87,6 +87,7 @@ Our source is **not** in `/etc/apt/sources.list.d`. A user's `apt upgrade` would
 - `list` tells four states apart: `none`, `due`, `later` (not this computer's turn yet) and `held-back`, with APT's reason, when something our packages need is missing.
 - From U5 on `wineexplorer-session` depends on `wineexplorer-archive-keyring`.
 - **On the release machine** each source has its own approval and schedule, so Vintner Boot and WineExplorer can go out at the same time, and stopping one leaves the other alone. All commands take one lock: the timer's new signature cannot undo a stop.
+- **When the job refuses to sign, a person has to hear of it** (U5), not only a log: after 14 days without a new signature every computer reports that it gets no updates.
 - **In the system's configuration our names are pinned to -1 for every origin.** Otherwise any source the user adds could offer a `wineexplorer` with a higher version. The pins in our own
   configuration say what we may deliver; this one says that only we may deliver it. U1 looks at what `apt install`, `apt -f install` and `apt autoremove` do with
   the installed ones then: neither remove them nor refuse unrelated work.
