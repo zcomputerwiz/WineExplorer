@@ -26,6 +26,11 @@ advapi32:registry                0    0   core
 advapi32:security                4    4   core
 advapi32:service                 0    0   core
 combase:roapi                    0    0
+comdlg32:filedlg                 0    0
+comdlg32:finddlg                 0    0
+comdlg32:fontdlg                 0    0
+comdlg32:itemdlg                 0    0
+comdlg32:printdlg                0    0
 coremessaging:coremessaging      0    0
 d2d1:d2d1                        0    0
 d3d10core:d3d10core              0    0   serial
