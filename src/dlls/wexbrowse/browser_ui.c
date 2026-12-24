@@ -32,6 +32,7 @@
 #include <commctrl.h>
 
 #include "resource.h"
+#include "wexfilenames.h"
 #include "browser.h"
 #include "search_dispatch.h"
 #include "wexres.h"
@@ -345,7 +346,7 @@ static void copy_to_folder(explorer_info *info, BOOL move)
             op.pFrom = files;
             op.pTo = dest;
             op.fFlags = FOF_ALLOWUNDO;
-            SHFileOperationW(&op);
+            if (file_names_usable(info->main_window, files)) SHFileOperationW(&op);
         }
         ILFree(pidl);
     }

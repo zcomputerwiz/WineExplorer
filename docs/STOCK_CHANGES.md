@@ -12356,6 +12356,13 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
   program takes it back.
 - Test: `kernel32` loader, `test_office_dll_order`.
 
+## shell32: a listed file name is never a pattern (B359, 2026-12-24)
+
+- `dlls/shell32/shlfileop.c`, `file_operation_on_items`: `SHFileOperationW` for names out of a listing, a selection or the clipboard. With `*` or
+  `?` in one of them it does nothing, says so (unless `FOF_NOERRORUI`) and returns `ERROR_INVALID_NAME`. `SHFileOperationW` itself is unchanged.
+- Callers: delete and drop in `shfldr_fs.c`, Send To and Paste in `shlview_cmenu.c`, `undo.c`. Two new strings, `IDS_NAME_NOT_USABLE` and its title.
+- Our own modules have the same check in `src/include/wexfilenames.h`. Test: `scripts/ui-literal-name-test.sh`.
+
 ## jsproxy, winhttp: what comes from the network is not trusted (B346, B347, batch 1269, 2026-12-24)
 
 - `dlls/jsproxy/main.c`, `restrict_engine`: the JScript engine that runs a proxy script gets `INTERFACESAFE_FOR_UNTRUSTED_DATA` and
