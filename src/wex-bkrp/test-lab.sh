@@ -26,6 +26,7 @@ as()   # PRINCIPAL KEYTAB MODE [SID]
     $B sh pc env KRB5CCNAME=FILE:$W/cc kdestroy
 }
 as 'PC$' '' fetch
+as bxuser1 $W/bxuser1.keytab certificates bxlab.test
 as bxuser1 $W/bxuser1.keytab restore "$U1"
 as bxuser1 $W/bxuser1.keytab foreign "$U2"
 # a computer of the domain that is no controller (4.9.7, 8 (b)): winbind is made to name it, and the helper finds the real one. And its account cannot get a controller's name (8, C1)
