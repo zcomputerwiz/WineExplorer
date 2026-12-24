@@ -136,7 +136,12 @@ lifetime test and direct visual latency measurements were not run.
 
 The other inventory rows are not repaired. In particular, the link
 activation and folder-window stalls are confirmed, but the drive
-free-space row has not yet been reproduced in isolation. Keep using
+free-space row has not yet been reproduced in isolation. In a rerun on
+the repaired build, opening the link still timed out on desktop/tray
+at 500/501 ms. The drive scenario still blocked the desktop/tray at
+502/500 ms on a shell-UI `stat` of `T:`; My Computer replied in 0 ms.
+This second drive probe is not explained by the now-background trash
+query and still needs attribution. Keep using
 bounded STA jobs for metadata that can return detached values (paths,
 PIDLs, icons and bitmaps), with no window or apartment-owned object held
 by the worker. Use that approach for the remaining desktop metadata
