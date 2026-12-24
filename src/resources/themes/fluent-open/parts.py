@@ -63,13 +63,13 @@ CROSS = [[(0.31, 0.31), (0.69, 0.69)], [(0.69, 0.31), (0.31, 0.69)]]
 GLYPH_SIZES = {13: 96, 16: 120, 26: 192, 32: 240, 38: 288}
 
 
-def check_box(size, value, state):
+def check_box(size, value, state, off=OFF, on=ON):
     width = 2 if size >= 26 else 1
     radius = size * 0.17
     if value == "off":
-        fill, border = OFF[state]
+        fill, border = off[state]
         return box(0, 0, size, size, fill, border, radius=radius, line=width)
-    fill, mark = ON[state]
+    fill, mark = on[state]
     back = f'<rect width="{size}" height="{size}" rx="{size * 0.2:.2f}" fill="{fill}"/>'
     stroke = max(1.1, size / 13)
     if value == "on":
@@ -79,16 +79,16 @@ def check_box(size, value, state):
     return back + "".join(line(scaled(c, size), mark, stroke) for c in CROSS)
 
 
-def radio_button(size, on, state):
+def radio_button(size, checked, state, off=OFF, on=ON, pressed="#ffffff"):
     middle = size / 2
     width = 2 if size >= 26 else 1
-    if on:
-        fill, mark = ON[state]
+    if checked:
+        fill, mark = on[state]
         dot = (0.23, 0.27, 0.19, 0.23)[state] * size
         return (f'<circle cx="{middle}" cy="{middle}" r="{middle}" fill="{fill}"/>'
                 f'<circle cx="{middle}" cy="{middle}" r="{dot:.3f}" fill="{mark}"/>')
-    fill, border = OFF[state]
-    dot = f'<circle cx="{middle}" cy="{middle}" r="{size * 0.15:.3f}" fill="#ffffff"/>' if state == 2 else ""
+    fill, border = off[state]
+    dot = f'<circle cx="{middle}" cy="{middle}" r="{size * 0.15:.3f}" fill="{pressed}"/>' if state == 2 else ""
     return (f'<circle cx="{middle}" cy="{middle}" r="{middle - width / 2}" fill="{fill}" stroke="{border}" stroke-width="{width}"/>'
             + dot)
 
@@ -131,7 +131,8 @@ picture("COMBOBUTTONEND", 9, 9, ['<rect width="9" height="9" fill="none"/>', box
                                box(0, 0, 9, 9, "#cce4f7", "#005fb7", radius=2), '<rect width="9" height="9" fill="none"/>'])
 picture("COMBOBORDER", 9, 9, [box(0, 0, 9, 9, f, b, radius=2) for f, b in
                             (("#ffffff", "#8d8d8d"), ("#fcfcfc", "#8d8d8d"), ("#ffffff", "#0078d4"), ("#fefefe", "#c8c8c8"))])
-for width, height in ((9, 5), (11, 6), (14, 8), (18, 10), (22, 12), (27, 15)):
+CHEVRON_SIZES = ((9, 5), (11, 6), (14, 8), (18, 10), (22, 12), (27, 15))
+for width, height in CHEVRON_SIZES:
     chevron = [(0.7, 0.7), (width / 2, height - 0.7), (width - 0.7, 0.7)]
     picture(f"COMBOARROW{width}", width, height, [line(chevron, c, width / 9 * 1.05) for c in ("#3d3d3d", "#3d3d3d", "#3d3d3d", "#a6a6a6")])
 
@@ -142,17 +143,17 @@ SCROLL_SIZES = {96: (17, 8, 2, 6, 6), 120: (21, 9, 3, 7, 7), 144: (26, 10, 6, 7,
 ARROW_SIZES = {96: 8, 120: 9, 144: 11, 192: 15, 240: 18, 288: 22}
 
 
-def track(width, height, vertical):
+def track(width, height, vertical, bar=BAR, line_colour=EDGE):
     edge = f'width="1" height="{height}"' if vertical else f'width="{width}" height="1"'
-    return f'<rect width="{width}" height="{height}" fill="{BAR}"/><rect {edge} fill="{EDGE}"/>'
+    return f'<rect width="{width}" height="{height}" fill="{bar}"/><rect {edge} fill="{line_colour}"/>'
 
 
-def thumb(width, vertical, start, thick):
+def thumb(width, vertical, start, thick, colour=THUMB, bar=BAR, line_colour=EDGE):
     # the length is stretched; only the ends are drawn as they are
     length, radius = 15, min(thick * 0.4, 3)
     place = (f'x="{start}" y="0" width="{thick}" height="{length}"' if vertical else f'x="0" y="{start}" width="{length}" height="{thick}"')
     size = (width, length) if vertical else (length, width)
-    return track(*size, vertical) + (f'<rect {place} rx="{radius}" fill="{THUMB}"/>' if thick else "")
+    return track(*size, vertical, bar, line_colour) + (f'<rect {place} rx="{radius}" fill="{colour}"/>' if thick else "")
 
 
 def scroll_arrow(size, turn, colour, scale):
@@ -292,6 +293,59 @@ picture("TREEITEM", 7, 7, ITEMS[:5] + [ITEMS[2]])
 for size in (16, 20, 24, 32, 40, 48):
     picture(f"TREECHEVRON{size}", size, size, [line(scaled(p, size), c, size / 14) for p, c in
                                               (([(0.4, 0.27), (0.63, 0.5), (0.4, 0.73)], "#858585"), ([(0.27, 0.4), (0.5, 0.63), (0.73, 0.4)], "#404040"))])
+
+# ---- the dark look: programs ask for it with SetWindowTheme, L"DarkMode_Explorer" or L"DarkMode_CFD" for boxes with a border ----
+picture("DARKBUTTON", 13, 11, [
+    box(1, 1, 11, 9, "#333333", "#9b9b9b", "#8b8b8b", radius=0.2),
+    box(1, 1, 11, 9, "#454545", "#9b9b9b", "#8b8b8b", radius=0.2),
+    box(1, 1, 11, 9, "#666666", "#9b9b9b", radius=0.2),
+    box(1, 1, 11, 9, "#333333", "#404040", radius=0.2),
+    box(1, 1, 11, 9, "#333333", "#ffffff", "#e5e5e5", radius=0.2),
+    box(1, 1, 11, 9, "#333333", "#ffffff", "#e5e5e5", radius=0.2),
+])
+DARK_OFF = [("#242424", "#aaaaaa"), ("#313131", "#aaaaaa"), ("#373737", "#4a4a4a"), ("#282828", "#4a4a4a")]
+DARK_RADIO_OFF = [("#242424", "#aaaaaa"), ("#313131", "#aaaaaa"), ("#323232", "#454545"), ("#373737", "#4a4a4a")]
+DARK_ON = [("#60cdff", "#000000"), ("#5bbde9", "#000000"), ("#55acd4", "#2b566a"), ("#4a4a4a", "#aaaaaa")]
+DARK_RADIO_ON = [(c, "#000000") for c, _ in DARK_ON]
+for size in GLYPH_SIZES:
+    picture(f"DARKCHECKBOX{size}", size, size,
+            [check_box(size, v, s, DARK_OFF, DARK_ON) for v in ("off", "on", "mixed", "on", "excluded") for s in range(4)])
+    picture(f"DARKRADIOBUTTON{size}", size, size,
+            [radio_button(size, on, s, DARK_RADIO_OFF, DARK_RADIO_ON, "#000000") for on in (False, True) for s in range(4)])
+
+DARK_COMBO = [("#333333", "#9b9b9b"), ("#454545", "#9b9b9b"), ("#666666", "#9b9b9b"), ("#333333", "#404040")]
+picture("DARKCOMBOBUTTON", 9, 9, [box(0, 0, 9, 9, f, b, radius=0) for f, b in DARK_COMBO])
+picture("DARKCOMBOBUTTONEND", 9, 9, ['<rect width="9" height="9" fill="none"/>', box(0, 0, 9, 9, "#454545", "#c8c8c8", radius=0),
+                                   box(0, 0, 9, 9, "#666666", "#ffffff", radius=0), '<rect width="9" height="9" fill="none"/>'])
+for name, off in (("COMBOBORDER", "#333333"), ("EDITBORDER", "#383838")):
+    picture(f"DARK{name}", 9, 9, [box(0, 0, 9, 9, f, b, radius=0) for f, b in
+                                (("#383838", "#9b9b9b"), ("#383838", "#c8c8c8"), ("#383838", "#ffffff"), (off, "#404040"))])
+for width, height in CHEVRON_SIZES:
+    chevron = [(0.7, 0.7), (width / 2, height - 0.7), (width - 0.7, 0.7)]
+    picture(f"DARKCOMBOARROW{width}", width, height, [line(chevron, c, width / 9 * 1.05) for c in ("#cccccc", "#ffffff", "#cccccc", "#5c5c5c")])
+
+DARK_BAR, DARK_THUMB = "#171717", "#959595"
+picture("DARKSCROLLTRACK", 1, 1, [f'<rect width="1" height="1" fill="{DARK_BAR}"/>'])
+picture("DARKSCROLLBUTTON", 3, 3, [f'<rect width="3" height="3" fill="{DARK_BAR}"/>'] * 20)
+for dpi, (width, start, thin, hot_start, hot) in SCROLL_SIZES.items():
+    states = [(start, thin), (hot_start, hot), (hot_start, hot), (0, 0), (hot_start, hot)]
+    for name, vertical in (("VERT", True), ("HORZ", False)):
+        size = (width, 15) if vertical else (15, width)
+        picture(f"DARKSCROLLTHUMB{name}{dpi}", *size, [thumb(width, vertical, *s, DARK_THUMB, DARK_BAR, DARK_BAR) for s in states])
+for dpi, size in ARROW_SIZES.items():
+    looks = [None, ("#cdcdcd", 1), ("#cdcdcd", 0.8), ("#505050", 1)]
+    picture(f"DARKSCROLLARROW{dpi}", size, size,
+            [scroll_arrow(size, turn, *look) if look else f'<rect width="{size}" height="{size}" fill="none"/>'
+             for turn in (0, 180, 270, 90) for look in looks] + [scroll_arrow(size, turn, DARK_THUMB, 0.9) for turn in (0, 180, 270, 90)])
+
+picture("DARKTREEITEM", 7, 7, [NOTHING, veil(0, 7, 7, "#4d4d4d", 0.8), item("#626262", "#60cdff"), NOTHING,
+                             veil(0, 7, 7, "#333333", 0.8), item("#505050", "#c3c3c3")])
+# closed and open, and the same with the mouse on it
+for size in (16, 20, 24, 32, 40, 48):
+    for name, colours in (("", ("#d9d9d9", "#ffffff")), ("HOT", ("#ffffff", "#d9d9d9"))):
+        picture(f"DARKTREECHEVRON{name}{size}", size, size, [line(scaled(p, size), c, size / 14) for p, c in
+                zip(([(0.4, 0.27), (0.63, 0.5), (0.4, 0.73)], [(0.27, 0.4), (0.5, 0.63), (0.73, 0.4)]), colours)])
+picture("DARKTOOLTIP", 5, 5, [box(0, 0, 5, 5, "#2b2b2b", "#767676", radius=0)])
 
 
 def main():
