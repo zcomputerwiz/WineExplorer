@@ -196,6 +196,7 @@ c7_shexec        c7_build,c5_build  n   c7
 c7_installers    c5_build           n   c7
 c7_msi           c5_build           n   c7
 c7_owner         c5_build           n   c7
+c7_unix          c5_build           n   c7
 c7_links         c5_build           n   c7
 c7_s4            c5_build           n   c7
 c7_s2            c5_build           n   c7
@@ -1336,13 +1337,13 @@ for arch in 64 32; do
     grep -q '^sandbox-children=PASS' <<<"$OUT" || { MSG="sandbox-children $arch: no PASS"; break; }
     ok "c2_sandbox_child_loses_system_group_$arch"
 done
-# A Unix program (/bin/sh) the client starts has no token: it keeps the group only when the token it would run with
-# keeps it (the client's own), not as the child of a Low designated parent nor after the client lowered its own token.
+# A Unix program (/bin/sh) the client starts never gets the group, whatever the token (BXSRV-39): not from the client itself, by
+# CreateProcess and by ntdll's own call, nor as the child of a Low designated parent, nor after the client lowered its own token.
 for arch in 64 32; do
     [ -z "$MSG" ] || break
     OUT="$(run_as "$STD" "$ROOT/bin/asgroup.sg" "$BUILD/wine" "$ROOT/probes/probe$arch.exe" native-children "$WINM" "$M" 2>&1)"
     grep -q '^native-children=PASS' <<<"$OUT" || { MSG="native-children $arch: no PASS"; break; }
-    ok "c2_unix_child_follows_token_$arch"
+    ok "c2_unix_child_never_has_the_system_group_$arch"
 done
 # A running process whose token stops keeping the group loses the group and the raised access at once: the client
 # lowers its own token to Low, and a suspended child it gives a Low token (ProcessAccessToken) runs without them.
@@ -6315,6 +6316,44 @@ build_linksprobe()
         fail "BXSRV-37: cannot build the probe"
     chmod 755 "$ROOT/probes/linksprobe.exe"
 }
+if section c7_unix; then set +e; ( section_enter
+# BXSRV-39: a Unix program that an elevated program starts is an ordinary program of the user: which one runs is the user's choice (here the
+# browser of HKCU\Software\Wine\WineBrowser). It holds the system group nowhere, not as its saved group either
+UX="$ROOT/unix"; rm -rf "$UX"; install -d -m 1777 "$UX"; UM="$M/drive_c/windows/wexunix.txt"; rm -f "$UM"
+cat > "$UX/ids.c" <<'EOF'
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <unistd.h>
+int main( int argc, char **argv )
+{
+    gid_t r, e, s;
+    char self[4000], path[4096];
+    ssize_t n = readlink( "/proc/self/exe", self, sizeof(self) - 1 );   /* (argv[0] is a Windows name when CreateProcess starts it) */
+    FILE *f;
+
+    if (n <= 0) return 1;
+    self[n] = 0;
+    getresgid( &r, &e, &s );
+    snprintf( path, sizeof(path), "%s.%s", self, argc > 1 && argv[1][0] == 'h' ? "browser" : "direct" );
+    if (!(f = fopen( path, "w" ))) return 1;
+    fprintf( f, "%d %d %d\n", (int)r, (int)e, (int)s );
+    return fclose( f );
+}
+EOF
+gcc -O2 -Wall -o "$UX/ids" "$UX/ids.c" && cp "$UX/ids" "$UX/direct.exe" || fail "c7_unix: cannot build the program"   # (cmd starts no name without one)
+as_wine "$ADM" reg.exe add 'HKCU\Software\Wine\WineBrowser' /v Browsers /d "$UX/ids" /f >/dev/null || fail "c7_unix: cannot set the browser"
+el_up "$ADM"
+el_cmd c7_unix "$ADM" "echo good> C:\\windows\\wexunix.txt & $(winpath "$UX/direct.exe") & C:\\windows\\system32\\winebrowser.exe http://wex.invalid/"
+for i in $(seq 1 100); do [ ! -s "$UX/ids.browser" ] || [ ! -s "$UX/direct.exe.direct" ] || break; sleep 0.1; done
+as_wine "$ADM" reg.exe delete 'HKCU\Software\Wine\WineBrowser' /v Browsers /f >/dev/null || true
+el_down "$ADM"
+echo "c7_unix: browser [$(cat "$UX/ids.browser" 2>&1)] direct [$(cat "$UX/direct.exe.direct" 2>&1)], the user's group $ADM_GID, the system group $GRP_GID"
+BAD=; [ "$(stat -c %U "$UM" 2>/dev/null)" = "$ADMINS_USER" ] || BAD="the control: the program that started them was not elevated"
+for f in ids.browser direct.exe.direct; do [ "$(cat "$UX/$f" 2>/dev/null)" = "$ADM_GID $ADM_GID $ADM_GID" ] || BAD="$BAD; $f"; done
+rm -rf "$UX" "$UM"
+[ -z "$BAD" ] || fail "BXSRV-39: a Unix program started by an elevated one: $BAD"
+ok bxsrv39_a_unix_program_that_an_elevated_one_starts_has_the_users_groups_only
+true; ); section_leave $?; fi
 
 if section c7_links; then set +e; ( section_enter
 # BXSRV-37: the system group is for what lies in the machine root. An elevated program that goes through a link which a user can make or

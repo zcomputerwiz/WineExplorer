@@ -8374,7 +8374,7 @@ Wine `claude/bugfix-round6` (5d883674, b481c183, 76d38ca3; server protocol 1009)
 and `get_token_info` replies `keep_group`), `dlls/ntdll/unix/process.c` (`NtCreateUserProcess`, `spawn_process`,
 `fork_and_exec`, `unix_child_drops_group`, `__wine_unix_spawnvp`), `dlls/ntdll/unix/sysrun.c` and `unix_private.h`
 (`sysrun_must_drop_group` removed). WineExplorer: the c2 rows `c2_sandbox_child_loses_system_group_64/_32` and
-`c2_unix_child_follows_token_64/_32` (`scripts/sysrun_server_probe.c` modes `sandbox-children`, `child-files`,
+`c2_unix_child_never_has_the_system_group_64/_32` (`scripts/sysrun_server_probe.c` modes `sandbox-children`, `child-files`,
 `native-children`).
 
 - **Fault** (Codex review): a process with the system group that started a child with a token derived from its own
@@ -8393,11 +8393,9 @@ and `get_token_info` replies `keep_group`), `dlls/ntdll/unix/process.c` (`NtCrea
   - `new_process` returns the answer; ntdll drops the Unix group in the child before the exec otherwise (also for a
     child that inherits the token of a process that lowered its own), and `sysrun_process_created` clears the raised
     access by the same answer whenever the system role is active, with or without enforced elevation.
-  - A Unix program runs without a token but with its starter's Unix group: it keeps the group only when the token it
-    would run with keeps it, the designated parent's or the starter's own (`get_token_info` answers
-    `token_keeps_system_group`), in `NtCreateUserProcess` and `__wine_unix_spawnvp` (Codex: both passed the group on
-    after the starter lowered its own token, and to the child of a narrowed designated parent). An explicit token,
-    or no answer, drops it; a group that cannot be dropped fails the start like a failed exec.
+  - A Unix program runs without a token and never gets its starter's system group, in `NtCreateUserProcess` and
+    `__wine_unix_spawnvp` (`unix_child_drops_group`; until 2026-12-24 it kept the group when the token that it would run
+    with kept it). A group that cannot be dropped fails the start like a failed exec.
 - **Left:** a running process that lowers its own token, or whose token is replaced (`ProcessAccessToken`), keeps
   its Unix group and raised access; its children, Windows or Unix programs, do not (round 7 below). LUA_TOKEN
   alignment: done in round 7 (the section "LUA_TOKEN keeps the elevation type").
