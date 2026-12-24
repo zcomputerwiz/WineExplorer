@@ -74,7 +74,8 @@ class ComparePackageRelationsTest(unittest.TestCase):
 
             result = self.run_compare(old, new)
             self.assertEqual(result.returncode, 1, result.stdout)
-            self.assertIn("Changed Depends: base (>= 1) -> base (>= 2)", result.stdout)
+            self.assertIn("Removed Depends: base (>= 1)", result.stdout)
+            self.assertIn("Added Depends: base (>= 2)", result.stdout)
             self.assertIn("outside package", result.stdout)
             self.assertIn("Added package: new-only:all", result.stdout)
             self.assertIn("Removed package: old-only:all", result.stdout)

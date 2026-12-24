@@ -114,8 +114,6 @@ def alternative_implies(g, h):
         return version_satisfies(h, gv)
     if gop in (">=", ">>"):
         if hop == ">=":
-            if gop == ">=":
-                return compare_versions(hv, "le", gv)
             return compare_versions(hv, "le", gv)
         if hop == ">>":
             if gop == ">=":
@@ -123,8 +121,6 @@ def alternative_implies(g, h):
             return compare_versions(hv, "le", gv)
     if gop in ("<=", "<<"):
         if hop == "<=":
-            if gop == "<=":
-                return compare_versions(hv, "ge", gv)
             return compare_versions(hv, "ge", gv)
         if hop == "<<":
             if gop == "<=":
@@ -200,171 +196,65 @@ def package_map(packages):
     return result
 
 
-def meets_alternative(alt, new_packages, new_names, old_names):
-    candidates = [p for p in new_packages
-                  if p["name"] == alt["name"]]
-    for package in candidates:
-        if alt["operator"] and not version_satisfies(alt, package["version"]):
-            continue
-        return True
-    for package in new_packages:
+def met_by_own(alt, packages):
+    """Whether one of our own packages is or provides what the relation asks for, in a version that fits."""
+    for package in packages:
+        if package["name"] == alt["name"] and version_satisfies(alt, package["version"]):
+            return True
         for group in package["provides"]:
             for provided in group["alternatives"]:
-                if provided["name"] != alt["name"]:
-                    continue
-                if alt["operator"] and (
-                    not provided["operator"] or
-                    not version_satisfies(alt, provided["version"])
-                ):
-                    continue
-                return True
-    return alt["name"] in new_names or alt["name"] in old_names
+                if provided["name"] == alt["name"] and (not alt["operator"] or (
+                        provided["operator"] and version_satisfies(alt, provided["version"]))):
+                    return True
+    return False
+
+
+def required(package):
+    """What must be installed for a package. A recommended package may be missing."""
+    return package["relations"]["Pre-Depends"] + package["relations"]["Depends"] if package else []
 
 
 def compare_sides(old_packages, new_packages):
+    result = {"errors": [], "package_changes": [], "relation_changes": [], "outside_requirements": []}
     old_map, new_map = package_map(old_packages), package_map(new_packages)
-    duplicate_errors = []
     for side, mapping in (("old", old_map), ("new", new_map)):
         for (name, arch), packages in mapping.items():
-            versions = sorted(set(p["version"] for p in packages))
-            if len(versions) > 1:
-                duplicate_errors.append(
-                    "%s side has two versions of %s %s: %s" % (
-                        side, name, arch, ", ".join(sorted(p["path"] for p in packages))))
-    if duplicate_errors:
-        return {"errors": duplicate_errors, "package_changes": [],
-                "relation_changes": [], "outside_requirements": []}
+            if len({p["version"] for p in packages}) > 1:
+                result["errors"].append("%s side has two versions of %s %s: %s" % (
+                    side, name, arch, ", ".join(sorted(p["path"] for p in packages))))
+    if result["errors"]:
+        return result
 
-    package_changes = []
-    for key in sorted(set(old_map) | set(new_map)):
-        if key not in old_map:
-            package_changes.append({"type": "added", "name": key[0],
-                                    "arch": key[1],
-                                    "files": [p["path"] for p in new_map[key]]})
-        elif key not in new_map:
-            package_changes.append({"type": "removed", "name": key[0],
-                                    "arch": key[1],
-                                    "files": [p["path"] for p in old_map[key]]})
+    for key in sorted(set(old_map) ^ set(new_map)):
+        kind, files = ("removed", old_map[key]) if key in old_map else ("added", new_map[key])
+        result["package_changes"].append({"type": kind, "name": key[0], "arch": key[1],
+                                          "files": [p["path"] for p in files]})
 
-    new_names = {p["name"] for p in new_packages}
-    old_names = {p["name"] for p in old_packages}
-    relation_changes, outside_requirements = [], []
-
-    old_required = set()
-    for package in old_packages:
-        for field in ("Pre-Depends", "Depends"):
-            for group in package["relations"][field]:
-                old_required.update(a["name"] for a in group["alternatives"])
-
-    for key in sorted(set(new_map)):
-        name, arch = key
+    own_names = {p["name"] for p in new_packages}
+    for key in sorted(new_map):
         new_package = new_map[key][0]
         old_package = old_map[key][0] if key in old_map else None
-
         for field in FIELDS:
-            old_groups = (old_package["relations"][field]
-                          if old_package else [])
-            new_groups = new_package["relations"][field]
-            old_by_key = {g["key"]: g for g in old_groups}
-            new_by_key = {g["key"]: g for g in new_groups}
-
-            matched_old, matched_new = set(), set()
-            for old_key in old_by_key:
-                if old_key in new_by_key:
-                    matched_old.add(old_key)
-                    matched_new.add(old_key)
-            for old_key, old_group in old_by_key.items():
-                for new_key, new_group in new_by_key.items():
-                    if len(old_group["alternatives"]) == len(new_group["alternatives"]) == 1:
-                        ga, ha = old_group["alternatives"][0], new_group["alternatives"][0]
-                        if ga["name"] == ha["name"]:
-                            relation_changes.append({
-                                "type": "changed", "field": field,
-                                "package": name, "arch": arch,
-                                "old": alt_text(ga), "new": alt_text(ha),
-                                "outside": False,
-                            })
-                            matched_old.add(old_key); matched_new.add(new_key)
-                            if field in ("Pre-Depends", "Depends"):
-                                implied = group_implies(old_group, new_group)
-                                own = alt_version_owned(ha, new_packages)
-                                outside = not implied and not own and ha["name"] not in new_names and ha["name"] not in old_names
-                                mismatch = not implied and ha["name"] in new_names and ha["operator"] and not own
-                                if outside or mismatch:
-                                    relation_changes[-1]["outside"] = True
-                                    if mismatch:
-                                        relation_changes[-1]["new_package_version_mismatch"] = True
-                                    outside_requirements.append(relation_changes[-1])
-                            break
-
-            for old_key, old_group in old_by_key.items():
-                if old_key not in matched_old:
-                    relation_changes.append({
-                        "type": "removed", "field": field, "package": name,
-                        "arch": arch, "relation": old_group["text"]})
-            for new_key, new_group in new_by_key.items():
-                if new_key not in matched_new:
-                    already = set()
-                    for alt in new_group["alternatives"]:
-                        for package in old_packages:
-                            for old_field in ("Pre-Depends", "Depends"):
-                                if any(a["name"] == alt["name"]
-                                       for g in package["relations"][old_field]
-                                       for a in g["alternatives"]):
-                                    already.add("%s:%s" % (package["name"], package["arch"]))
-
-                    event = {"type": "added", "field": field,
-                             "package": name, "arch": arch,
-                             "relation": new_group["text"],
-                             "outside": False,
-                             "already_required": bool(already),
-                             "already_required_by": sorted(already)}
-                    relation_changes.append(event)
-
-                    if field in ("Pre-Depends", "Depends"):
-                        old_implication_groups = []
-                        if old_package:
-                            old_implication_groups += old_package["relations"]["Pre-Depends"]
-                            old_implication_groups += old_package["relations"]["Depends"]
-                        implied = any(group_implies(g, new_group)
-                                      for g in old_implication_groups)
-                        own = any(meets_alternative(a, new_packages, new_names, old_names)
-                                  and alt_version_owned(a, new_packages)
-                                  for a in new_group["alternatives"])
-                        outside = not implied and not own and not any(
-                            alt["name"] in new_names or alt["name"] in old_names
-                            for alt in new_group["alternatives"])
-                        mismatch = not implied and any(
-                            alt["name"] in new_names and alt["operator"] and
-                            not alt_version_owned(alt, new_packages)
-                            for alt in new_group["alternatives"])
-                        if outside or mismatch:
-                            event["outside"] = True
-                            if mismatch:
-                                event["new_package_version_mismatch"] = True
-                            outside_requirements.append(event)
-
-    return {"errors": [], "package_changes": package_changes,
-            "relation_changes": relation_changes,
-            "outside_requirements": outside_requirements}
-
-
-def alt_version_owned(alt, new_packages):
-    direct = [p for p in new_packages if p["name"] == alt["name"]]
-    if direct:
-        if not alt["operator"]:
-            return True
-        return any(version_satisfies(alt, p["version"]) for p in direct)
-    for package in new_packages:
-        for group in package["provides"]:
-            for provided in group["alternatives"]:
-                if provided["name"] != alt["name"]:
+            old_groups = {g["key"]: g for g in old_package["relations"][field]} if old_package else {}
+            new_groups = {g["key"]: g for g in new_package["relations"][field]}
+            base = {"field": field, "package": key[0], "arch": key[1]}
+            result["relation_changes"] += [dict(base, type="removed", relation=group["text"])
+                                           for k, group in old_groups.items() if k not in new_groups]
+            for k, group in new_groups.items():
+                if k in old_groups:
                     continue
-                if not alt["operator"]:
-                    return True
-                if provided["operator"] and version_satisfies(alt, provided["version"]):
-                    return True
-    return False
+                names = {a["name"] for a in group["alternatives"]}
+                already = sorted({"%s:%s" % (p["name"], p["arch"]) for p in old_packages for g in required(p)
+                                  for a in g["alternatives"] if a["name"] in names})
+                met = (any(group_implies(g, group) for g in required(old_package)) or
+                       any(met_by_own(a, new_packages) for a in group["alternatives"]))
+                event = dict(base, type="added", relation=group["text"], outside=not met,
+                             new_package_version_mismatch=not met and bool(names & own_names),
+                             already_required=bool(already), already_required_by=already)
+                result["relation_changes"].append(event)
+                if field != "Recommends" and not met:
+                    result["outside_requirements"].append(event)
+    return result
 
 
 def plain_output(old, new, result):
@@ -374,13 +264,8 @@ def plain_output(old, new, result):
             "Added" if change["type"] == "added" else "Removed",
             change["name"], change["arch"]))
     for event in result["relation_changes"]:
-        if event["type"] == "changed":
-            line = "Changed %s: %s -> %s" % (
-                event["field"], event["old"], event["new"])
-        else:
-            line = "%s %s: %s" % (
-                "Added" if event["type"] == "added" else "Removed",
-                event["field"], event["relation"])
+        line = "%s %s: %s" % (
+            "Added" if event["type"] == "added" else "Removed", event["field"], event["relation"])
         line += " (package %s:%s)" % (event["package"], event["arch"])
         if event.get("outside"):
             line += " [outside package]"
@@ -392,7 +277,7 @@ def plain_output(old, new, result):
     if result["outside_requirements"]:
         print("New external requirements:")
         for event in result["outside_requirements"]:
-            print("  %s: %s" % (event["field"], event.get("relation", event.get("new", ""))))
+            print("  %s: %s" % (event["field"], event["relation"]))
     for error in result["errors"]:
         print("ERROR: " + error)
 
