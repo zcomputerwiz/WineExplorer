@@ -493,8 +493,7 @@ GetNumberSetting(
 
     if (szNumDecimalSep[0] == L'\0')
     {
-        /* TODO: Show error message */
-
+        ShowEmptyFieldError(hwndDlg, IDC_NUMBERDSYMBOL);
         return FALSE;
     }
 
@@ -511,8 +510,7 @@ GetNumberSetting(
 
     if (szNumThousandSep[0] == L'\0')
     {
-        /* TODO: Show error message */
-
+        ShowEmptyFieldError(hwndDlg, IDC_NUMBERSDIGITGRSYM);
         return FALSE;
     }
 
@@ -529,8 +527,7 @@ GetNumberSetting(
 
     if (szNumNegativeSign[0] == L'\0')
     {
-        /* TODO: Show error message */
-
+        ShowEmptyFieldError(hwndDlg, IDC_NUMBERSNSIGNSYM);
         return FALSE;
     }
 
@@ -552,8 +549,7 @@ GetNumberSetting(
 
     if (szNumListSep[0] == L'\0')
     {
-        /* TODO: Show error message */
-
+        ShowEmptyFieldError(hwndDlg, IDC_NUMBERSLSEP);
         return FALSE;
     }
 
@@ -632,7 +628,11 @@ NumbersPageProc(HWND hwndDlg,
                 {
                     pGlobalData->bUserLocaleChanged = TRUE;
                     UpdateNumSamples(hwndDlg, pGlobalData);
+                    SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, PSNRET_NOERROR);
                 }
+                else
+                    SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, PSNRET_INVALID_NOCHANGEPAGE);
+                return TRUE;
             }
             break;
     }

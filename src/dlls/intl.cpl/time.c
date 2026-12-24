@@ -175,8 +175,7 @@ GetTimeSetting(
     /* Check the time format */
     if (szTimeFormat[0] == L'\0')
     {
-        /* TODO: Show error message */
-
+        ShowEmptyFieldError(hwndDlg, IDC_TIMEFORMAT);
         return FALSE;
     }
 
@@ -189,8 +188,7 @@ GetTimeSetting(
     /* Check the time separator */
     if (szTimeSep[0] == L'\0')
     {
-        /* TODO: Show error message */
-
+        ShowEmptyFieldError(hwndDlg, IDC_TIMESEPARATOR);
         return FALSE;
     }
 
@@ -272,7 +270,11 @@ TimePageProc(HWND hwndDlg,
                 {
                     pGlobalData->bUserLocaleChanged = TRUE;
                     UpdateTimeSample(hwndDlg, pGlobalData);
+                    SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, PSNRET_NOERROR);
                 }
+                else
+                    SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, PSNRET_INVALID_NOCHANGEPAGE);
+                return TRUE;
             }
             break;
     }

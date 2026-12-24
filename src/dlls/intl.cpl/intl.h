@@ -172,6 +172,11 @@ ResourceMessageBox(
     UINT uCaptionId,
     UINT uMessageId);
 
+VOID
+ShowEmptyFieldError(
+    HWND hwnd,
+    UINT controlId);
+
 /* languages.c */
 INT_PTR CALLBACK
 LanguagesPageProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam);

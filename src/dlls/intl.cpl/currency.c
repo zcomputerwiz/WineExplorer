@@ -283,8 +283,7 @@ GetCurrencySetting(
 
     if (szCurrSymbol[0] == L'\0')
     {
-        /* TODO: Show error message */
-
+        ShowEmptyFieldError(hwndDlg, IDC_CURRENCYSYMBOL);
         return FALSE;
     }
 
@@ -306,8 +305,7 @@ GetCurrencySetting(
 
     if (szCurrDecimalSep[0] == L'\0')
     {
-        /* TODO: Show error message */
-
+        ShowEmptyFieldError(hwndDlg, IDC_CURRENCYDECSEP);
         return FALSE;
     }
 
@@ -324,8 +322,7 @@ GetCurrencySetting(
 
     if (szCurrThousandSep[0] == L'\0')
     {
-        /* TODO: Show error message */
-
+        ShowEmptyFieldError(hwndDlg, IDC_CURRENCYGRPSEP);
         return FALSE;
     }
 
@@ -399,7 +396,11 @@ CurrencyPageProc(HWND hwndDlg,
                 {
                     pGlobalData->bUserLocaleChanged = TRUE;
                     UpdateExamples(hwndDlg, pGlobalData);
+                    SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, PSNRET_NOERROR);
                 }
+                else
+                    SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, PSNRET_INVALID_NOCHANGEPAGE);
+                return TRUE;
             }
             break;
     }

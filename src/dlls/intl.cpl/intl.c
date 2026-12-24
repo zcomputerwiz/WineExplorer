@@ -77,6 +77,15 @@ ResourceMessageBox(
     return MessageBoxW(hwnd, szErrorText, szErrorCaption, uType);
 }
 
+VOID
+ShowEmptyFieldError(
+    HWND hwnd,
+    UINT controlId)
+{
+    ResourceMessageBox(hwnd, MB_OK | MB_ICONERROR, IDS_ERROR, IDS_ERROR_EMPTY_FIELD);
+    SetFocus(GetDlgItem(hwnd, controlId));
+}
+
 static VOID
 InitIntlPropSheetPage(PROPSHEETPAGEW *psp, WORD idDlg, DLGPROC DlgProc, LPARAM lParam)
 {
