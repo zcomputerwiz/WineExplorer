@@ -50,7 +50,6 @@
 #include <objbase.h>
 #include <gdiplus.h>
 
-#include "wexdlgtext.h"
 #include "wexhost.h"
 #include "wexlogon.h"
 #include "wexpower.h"
@@ -104,6 +103,8 @@ static RECT go_rect, help_rect, turnoff_rect;
 static BOOL classic;                       /* the Welcome screen has made way for it: a black screen */
 static unsigned int sas_presses;
 static HWND classic_dialog;                /* while a logon typed in it runs */
+/* more than the 127 of the classic dialog and of Setup: a password set with a Linux tool can be longer */
+#define PASSWORD_EDIT_CHARS 255
 static char classic_secret[512];
 static BOOL classic_typed, classic_answered;   /* a password was typed; it went to PAM */
 static WCHAR classic_name[WEX_LOGON_NAME_MAX];  /* the account's name as Winlogon remembers it */
@@ -717,7 +718,7 @@ static void wrong_password( void )
 
 static void send_password( void )
 {
-    WCHAR password[256];
+    WCHAR password[PASSWORD_EDIT_CHARS + 1];
     char secret[512];
     BOOL sent;
 
@@ -1000,7 +1001,7 @@ static LRESULT CALLBACK main_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         }
         password_edit = CreateWindowExW( 0, L"EDIT", NULL, WS_CHILD | ES_PASSWORD | ES_AUTOHSCROLL, 0, 0, 10, 10, hwnd,
                                          NULL, instance, NULL );
-        SendMessageW( password_edit, EM_LIMITTEXT, WEX_PASSWORD_CHARS, 0 );   /* as the classic dialog; always fits into the answer to PAM */
+        SendMessageW( password_edit, EM_LIMITTEXT, PASSWORD_EDIT_CHARS, 0 );
         SendMessageW( password_edit, WM_SETFONT, (WPARAM)font_edit, FALSE );
         SetWindowLongPtrW( password_edit, GWLP_USERDATA,
                            SetWindowLongPtrW( password_edit, GWLP_WNDPROC, (LONG_PTR)edit_proc ) );

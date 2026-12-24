@@ -126,15 +126,17 @@ static dbus_bool_t append_basic_text( DBusMessageIter *iter, int type, const voi
 {
     const char *text;
     dbus_bool_t ret;
+    size_t len;
     char *copy;
 
     if (type != DBUS_TYPE_STRING || ((text = *(const char * const *)value) && wex_utf8_valid( text )))
         return append_basic_unchecked( iter, type, value );
     if (!(copy = strdup( text ? text : "" ))) return FALSE;
     WARN( "a text for D-Bus is not UTF-8, repaired\n" );   /* not shown: it can be a password */
+    len = strlen( copy );
     wex_utf8_repair( copy );
     ret = append_basic_unchecked( iter, type, &copy );
-    explicit_bzero( copy, strlen( copy ) );
+    explicit_bzero( copy, len );
     free( copy );
     return ret;
 }
@@ -1516,6 +1518,12 @@ static NTSTATUS net_connect_wifi( void *args )
 
     params->ssid[sizeof(params->ssid) - 1] = 0;
     params->passphrase[sizeof(params->passphrase) - 1] = 0;
+    if (!wex_utf8_valid( params->passphrase ))   /* a repaired key would only be a wrong one */
+    {
+        memset( params->passphrase, 0, sizeof(params->passphrase) );
+        params->err = ERROR_INVALID_PARAMETER;
+        return STATUS_SUCCESS;
+    }
     if (!load_dbus() || !nm_first_wifi( dev, sizeof(dev) )) { params->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
 
     msg = p_dbus_message_new_method_call( NM_DEST, NM_PATH, NM_IFACE, "AddAndActivateConnection" );
