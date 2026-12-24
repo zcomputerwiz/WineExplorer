@@ -129,9 +129,9 @@ def certificates():
     good, small = rsa.generate_private_key(65537, 2048), rsa.generate_private_key(65537, 1024)
     guid, utf16 = os.urandom(16), (domain + '\0').encode('utf-16-le')
 
-    def make(name=domain.encode(), tag=0x13, serial=b'\x11' * 16, key=good, algorithm=PKCS1 + b'\x0b', digest=hashes.SHA256, unique=None, signer=None, names=1):
+    def make(name=domain.encode(), tag=0x13, serial=b'\x11' * 16, key=good, algorithm=PKCS1 + b'\x0b', digest=hashes.SHA256, unique=None, signer=None, names=1, outer=0x31, inner=0x30):
         alg = tlv(0x30, tlv(6, algorithm), tlv(5))
-        dn = tlv(0x30, *[tlv(0x31, tlv(0x30, tlv(6, bytes((0x55, 4, 3))), tlv(tag, name)))] * names)
+        dn = tlv(0x30, *[tlv(outer, tlv(inner, tlv(6, bytes((0x55, 4, 3))), tlv(tag, name)))] * names)
         spki = key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
         ids = [tlv(t, b'\0' + guid) for t in (0x81, 0x82)] if unique is None else unique
         tbs = tlv(0x30, tlv(0xa0, tlv(2, b'\2')), tlv(2, serial), alg, dn, tlv(0x30, tlv(0x17, b'260101000000Z'), tlv(0x17, b'270101000000Z')), dn, spki, *ids)
@@ -145,7 +145,7 @@ def certificates():
         check('a certificate with its name as %s' % name, status == OK and out[12:28] == guid, log)
     other = 'x' + domain
     for name, cert in (('another domain', make(other.encode())), ('another domain in UTF-16', make((other + '\0').encode('utf-16-le'))), ('the domain and more behind a zero', make((domain + '\0x').encode())),
-                       ('the domain and more behind a zero in UTF-16', make((domain + '\0x').encode('utf-16-le'))), ('two names', make(names=2)), ('no name', make(names=0)),
+                       ('the domain and more behind a zero in UTF-16', make((domain + '\0x').encode('utf-16-le'))), ('a number in place of its name', make(tag=2)), ('a wrong tag for the set', make(outer=0x30)), ('a wrong tag for the attribute', make(inner=0x31)), ('two names', make(names=2)), ('no name', make(names=0)),
                        ('a key of 1024 bits', make(key=small)), ('another key\'s signature', make(signer=rsa.generate_private_key(65537, 2048))), ('an unknown signature', make(algorithm=PKCS1 + b'\x04')),
                        ('no GUID', make(unique=[])), ('a short GUID', make(unique=[tlv(0x82, b'\0' + guid[:8])])), ('two GUIDs', make(unique=[tlv(0x82, b'\0' + guid)] * 2)),
                        ('something behind it', make() + b'\0'), ('a length that is too long', make()[:-20])):

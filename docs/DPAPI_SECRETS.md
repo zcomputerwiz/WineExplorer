@@ -918,7 +918,7 @@ promotion. The clock is the host's: Kerberos allows five minutes.
 
 Every step has a script before the machine is started, and what it prints is names, numbers and yes or no. Never a real domain, never a key.
 
-**Results, Windows Server 2025 (10.0.26100) with its defaults, 2026-12-24.** M0 to M4 are done; M5 to M8 are not.
+**Results, Windows Server 2025 (10.0.26100) with its defaults, 2026-12-24.** M0 to M4, M7 and M8 are done; M5 and M6 are not. M5 has to be done before anybody outside the lab uses a domain: that a read-only controller lacks the replication name was seen with Samba only.
 
 - **M0:** LDAP signing on, signed SMB required. Our LDAP question and the SMB connection go through as they are.
 - **M1, M2: the proof holds.** The controller has the replication name, the KDC gives a ticket for it, and the server accepts the seal under it for `protected_storage`. No fallback is needed.
@@ -926,8 +926,12 @@ Every step has a script before the machine is started, and what it prints is nam
   connection worked, but the ticket is kept under the wrong realm, and Windows refused every later connection made with it (bind refused, reason 9). With the mapping of the domain to its realm all of them work. The helper says it itself, for its own process, in front of the
   computer's settings (`say_the_realm`), and names the reason of a refused bind.
 - **M3: the certificate is unlike Samba's.** The common name is UTF-16 with a zero at its end inside a PrintableString; the serial number is negative, which the library warns about and its next version refuses; it is signed with SHA-1 under the old identifier 1.3.14.3.2.29; it is
-  valid for one year, which nobody looks at here. So the helper takes the certificate apart itself and accepts exactly these forms beside the plain ones. The checks are the same: 2048 bits, one common name that is the whole domain name, a good self-signature, one GUID of 16 bytes.
+  valid for one year, which nobody looks at here. So the helper takes the certificate apart itself and takes the encoding less strictly than the library did (the
+  reviewer compared the two on about 50 certificates: what gets through now still has the whole domain name, the right key and GUID and a good signature). The checks are the same: 2048 bits, one common name that is the whole domain name, a good self-signature, one GUID of 16 bytes.
 - **M4:** both formats are restored. Refusals come from the call itself: a changed secret 87, a changed access check 13, another account's record 12, an unknown key 0xC0000034 (a changed GUID; Samba gives 13). All of them count as "refused" (4.9.10, point 12).
+- **M7: the module and the service** (`BXWIN=1 test-recover.sh`, 64 checks, no failure): the copy made and proved, a change elsewhere given back at the logon, the cable out and in, a helper that never answers, a day of refusals, the older record's link. Every restore ran as the
+  user, so the helper reads its own realm file although it is not dumpable. Not in it: another key of the domain, which this controller was not made to change; and the refusing and the silent controller are played, as on Samba.
+- **M8, times:** 0.6 s from the end of the authentication to the open session with a restore in it (Samba 0.3 to 0.7 s), 5.2 s with a helper that never answers. After the cable was back winbind had a ticket after 26 s (Samba 1 to 9 s), and the service was done 1 s later.
 
 ### 4.10 Step 2 in detail: the PAM module for local accounts
 
