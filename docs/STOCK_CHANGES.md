@@ -12216,3 +12216,18 @@ without the host, as before.
 - The same place, and `wayland_surface.c` (`wayland_surface_get_rect_in_monitor`): the monitor is looked up in raw coordinates, as the
   rectangles are, whatever the thread's DPI awareness; the frame's width is taken in raw pixels.
 - Test: `CASE=max-monitor` of `scripts/wexbuild-root/wayland-placement-cases.sh`.
+
+## winex11.drv: private ExtEscape codes to reset and query the XKB keyboard group (B344, Wine branch `claude/logon-layout-wine`, 2026-12-24)
+
+- `dlls/winex11.drv/x11drv.h`, `keyboard.c` (`X11DRV_ResetKeyboardGroup`, `X11DRV_GetKeyboardGroup`), `init.c`
+  (`X11DRV_ExtEscape`): added `X11DRV_RESET_KBD_GROUP` (value `4`) and `X11DRV_GET_KBD_GROUP` (value `5`), plus fixed-size
+  `struct x11drv_escape_kbd_group { UINT count; UINT group; UINT lang; }`, under `X11DRV_ESCAPE` (`6789`).
+  `RESET` takes no caller data beyond the code, locks XKB group 0 with `XkbLockGroup( gdi_display, XkbUseCoreKbd, 0 )`
+  under `XLockDisplay`/`XUnlockDisplay`, and flushes on success. `GET` validates `out_data` and `out_count >= sizeof(...)`
+  (writes nothing and returns `FALSE` otherwise), reads active group and `num_groups` via `XkbGetState`/`XkbGetControls`
+  under `XLockDisplay`/`XUnlockDisplay`, then reads `xkb_layouts` under `kbd_mutex` (never nested) for `count`
+  (`xkb_group >= 0`, capped by `num_groups`) and `lang` of the active group (`0` if unknown). Other drivers ignore both
+  escapes and return `0`.
+- Why: B344. The logon screens (`logonui.exe`, `msgina.dll`) show the active XKB layout and reset back to the first layout
+  without changing `GetKeyboardLayout`, `GetKeyboardLayoutList`, `ActivateKeyboardLayout`, or event handling (B345).
+- Status: written, not built. Test: `scripts/logon-layout-check.sh` (`msgina` classic dialog under Xvfb).
