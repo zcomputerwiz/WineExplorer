@@ -17,6 +17,7 @@
 #   dwrite:layout 2                              the lab's fonts (no font for U+3058)
 #   advapi32:security 4                          run as root
 #   kernel32:sync 1                              "Test succeeded inside todo block" (sync.c:340)
+#   gdi32:dc 3                                   the Xvfb display (no gamma ramp)
 #   uxtheme:v4 1                                 the size of an atlas part's strip (v4.c:313: 16x8 expected, 16x16), the same in batch 1264
 #
 # rpcrt4:rpc and rpcrt4:server are serial: both listen on the fixed TCP port 4114 (rpc.c endpoint, server.c PORT),
@@ -42,6 +43,19 @@ dssenh:dssenh                    0    0
 dwmapi:dwmapi                    0    0
 dwrite:layout                    2    2
 dxgi:dxgi                        67   67  serial
+gdi32:bitmap                     0    0
+gdi32:brush                      0    0
+gdi32:clipping                   0    0
+gdi32:dc                         3    3    serial
+gdi32:dib                        0    0
+gdi32:font                       0    0
+gdi32:gdiobj                     0    0
+gdi32:generated                  0    0
+gdi32:mapping                    0    0
+gdi32:metafile                   0    0
+gdi32:palette                    0    0
+gdi32:path                       0    0
+gdi32:pen                        0    0
 graphicscapture:capture          0    0
 graphicscapture:graphicscapture  0    0
 ieframe:intshcut                 0    0

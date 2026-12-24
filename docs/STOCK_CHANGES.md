@@ -12186,3 +12186,54 @@ without the host, as before.
   than the tick count, which the server updates only now and then; it looked very old then, and the driver was asked for the position.
 - Tests: `dlls/user32/tests/input.c` (`test_SetCursorPos`, a loop with `ClipCursor`; `test_shared_queue_click`, keys too),
   `scripts/wexbuild-root/x11-mouse-echo.sh`.
+
+### Text is measured the way it is drawn (2026-12-23, B319)
+
+- `dlls/win32u/font.c`, `freetype.c`, `ntgdi_private.h`: character widths and text extents, and `GetGlyphOutline` with
+  `GGO_METRICS`, use the load flags of the rendering mode of the device context (with the internal flag
+  `WINE_GGO_METRICS_ONLY`, nothing is rendered) instead of always the hinted outline, so a font's embedded bitmaps count
+  where text is drawn with them. The metrics are cached per mode. Printers and grayscale text are unchanged.
+- `dlls/gdi32/tests/font.c`: `test_text_width_matches_drawn`.
+
+### The font smoothing setting decides how text is drawn (2026-12-23, B320)
+
+- `dlls/win32u/font.c` (`font_SelectFont`), `sysparams.c` (`get_font_smoothing`), `defwnd.c`, `freetype.c`: the quality of the
+  LOGFONT and `SPI_SETFONTSMOOTHING`, `SPI_SETFONTSMOOTHINGTYPE`, `SPI_SETFONTSMOOTHINGORIENTATION` count, in running programs too
+  (read again after `WM_SETTINGCHANGE`), instead of fontconfig's answer, which now only gives the order of the subpixels.
+- `dlls/winex11.drv/xrender.c`: `Xft.antialias` and `Xft.rgba` of the X resources no longer come before the setting.
+- `dlls/gdi32/tests/font.c`: `test_font_smoothing`.
+
+### A primary display without a mode (2026-12-23, B321)
+
+- `dlls/win32u/sysparams.c` (`set_default_screen`, `source_has_size`): when no attached source has a size after the state of the
+  displays is read from the registry, the primary one, or else the first, gets its physical mode or 1024x768, and its monitor that
+  work area. Sources without a size are not scaled. `update_virtual_source_mode` forgets the stored mode also when the host had no
+  size before (a session started with its only monitor off).
+- Test: `scripts/wexbuild-root/x11-two-monitors.sh`, part `dark`.
+
+## server: the system group only on paths that no user can change (BXSRV-37, 2026-12-23)
+
+- `server/sysrun.c` (ours): `find_place` finds the folder of a path's entry step by step with open descriptors, or in one call with `openat2` for a
+  name on drive C: without a link. It says whether the group may be used there: the folder lies in the machine root, and every link on the way
+  belongs to root, admins_user or session 0's account and is in a folder of one of them. Only links on the file system of the machine root or of `/` count. `sysrun_open`, `_mkdir`, `_rmdir`, `_unlink`, `_rename`, `_link`,
+  `_stat`, `_lstat` and `_realpath` work relative to that folder and never follow the entry itself.
+- `own_prefix_path`: a client with the group whose prefix is the user's own (an administrator's desktop in Safe Mode, the session's services.exe) names
+  C: and Z: through the user's links. Told apart by the name: only one spelled `PREFIX/dosdevices/c:/` or `/z:/`, where PREFIX is the folder that this
+  server serves (`config_dir_fd`, by device and inode), and only while the link leads to the machine root's folder of the same name, or to `/`.
+  An elevated program's prefix is the machine root, so its names never start like that.
+- `find_users_place`: anywhere else an elevated client has the user's rights. The group is used there only for files and folders that the user owns, who could
+  open them up anyway: for what an elevated program has locked in the user's folders, and so that new files keep the system group.
+- `server/fd.c`: every descriptor that `sysrun_open` returns is noted (`sysrun_note_fd`), and `closed_fd.sysrun` says where the file's **name** is, which decides
+  about rename, link, reparse points and removal on close (a link is renamed and removed itself). `sysrun_check_name` asks whether that name
+  still leads straight to the opened file; `root_name_ok` the same for a folder that a name is relative to. `dup_fd_object` and `create_anonymous_fd` keep the note right.
+- `server/file.c`: `create_file`'s two lookups go through `sysrun_fstatat`; `sysrun_fchmod`, `sd_set_inherited_users` and `set_owned_file_info` use the
+  group and the owner's rights only for a descriptor that was opened with the group in the machine root.
+
+## winewayland.drv: a maximized window fills the work area of its own monitor (BINT-83, 2026-12-23)
+
+- `dlls/winewayland.drv/window.c` (`wayland_configure_window`): the work area a maximized window is put into is that of the
+  monitor its rectangle is on, not `SPI_GETWORKAREA`, which is the primary one's. A correction of e3be0174be ("maximized
+  work-area borders").
+- The same place, and `wayland_surface.c` (`wayland_surface_get_rect_in_monitor`): the monitor is looked up in raw coordinates, as the
+  rectangles are, whatever the thread's DPI awareness; the frame's width is taken in raw pixels.
+- Test: `CASE=max-monitor` of `scripts/wexbuild-root/wayland-placement-cases.sh`.

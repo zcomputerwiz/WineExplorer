@@ -1600,7 +1600,8 @@ static void query_line( HANDLE out, const WCHAR *key, const WCHAR *value )
 /*
  * wexappx query PACKAGE RESULT: what the installer window shows, written to the file RESULT as UTF-16 lines key=value
  * (state: trusted, untrusted, unsigned, invalid, inconsistent, mismatch, revoked; name, display, publisher, signer,
- * version, problem, note). Installs nothing and changes nothing but RESULT.
+ * version, problem, note, and one line missing=NAME version VERSION for each dependency that is not installed). Installs
+ * nothing and changes nothing but RESULT.
  */
 static int query( const WCHAR *package, const WCHAR *result )
 {
@@ -1613,6 +1614,8 @@ static int query( const WCHAR *package, const WCHAR *result )
     BYTE *data;
     enum sig_class sig;
     static const BYTE bom[2] = { 0xff, 0xfe };
+    WCHAR resolved[PACKAGE_FULL_NAME_MAX_LENGTH + 1], missing[512];
+    unsigned int i;
     DWORD written;
 
     memset( &manifest, 0, sizeof(manifest) );
@@ -1644,6 +1647,12 @@ static int query( const WCHAR *package, const WCHAR *result )
     query_line( out, L"version", manifest.version );
     query_line( out, L"problem", problem );
     query_line( out, L"note", note );
+    for (i = 0; i < manifest.dep_count; i++)
+    {
+        if (resolve_dependency( &manifest, &manifest.deps[i], resolved, ARRAY_SIZE(resolved) )) continue;
+        swprintf( missing, ARRAY_SIZE(missing), L"%s version %s", manifest.deps[i].name, manifest.deps[i].min_version );
+        query_line( out, L"missing", missing );
+    }
     CloseHandle( out );
     return 0;
 }
@@ -1693,8 +1702,8 @@ static int install( const WCHAR *package, BOOL development, BOOL machine )
     /* every dependency has to be installed (a framework package is installed before the packages that need it) */
     for (i = 0; i < manifest.dep_count; i++)
         if (!resolve_dependency( &manifest, &manifest.deps[i], resolved[i], ARRAY_SIZE(resolved[i]) ))
-            return fail( L"the package depends on %s (version %s or later), which is not installed", manifest.deps[i].name,
-                         manifest.deps[i].min_version );
+            return fail( L"the package depends on %s (version %s or later), which is not installed; install that package first, "
+                         L"from its own file", manifest.deps[i].name, manifest.deps[i].min_version );
 
     if (!get_store_dir( store, ARRAY_SIZE(store), machine ))
         return fail( machine ? L"no package directory on drive C: (Program Files\\WindowsApps)" : L"no per-user package directory on drive C:" );

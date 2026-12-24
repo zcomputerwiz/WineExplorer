@@ -72,6 +72,7 @@ COMPONENTS = {
     'powershell': 'PowerShell 7 (optional)',
     'uwp-xaml': 'UWP XAML support, Uno Platform (optional)',
     'uwp-frameworks': 'UWP application frameworks, Microsoft (optional)',
+    'windows-app-runtime': 'Windows App Runtime, Microsoft (optional)',
 }
 
 COMPONENTS_METADATA = {
@@ -83,7 +84,10 @@ COMPONENTS_METADATA = {
         'reboot': False,
         'disabled': False,
         'disabled_reason': '',
-        'terms_url': 'https://visualstudio.microsoft.com/wp-content/uploads/2021/09/Visual-C-Runtime-2015-2022-License-1.docx',
+        # moved by Microsoft in 2026, the same bytes; terms_page is Microsoft's page that links the document
+        'terms_url': 'https://visualstudio.microsoft.com/wp-content/uploads/2026/07/'
+                     'Visual-C-Runtime-2015-2022-License-1-2-1.docx',
+        'terms_page': 'https://visualstudio.microsoft.com/license-terms/vs2022-cruntime/',
         'terms_sha256': 'f1e3d56ceb2ad68aae0711b910375009e651ac5530fa0760f0dea6e81e54fae1',
         'terms_text_sha256': '993abe4df09446971c7a72f0b5c6cd1f0f69e57d574a2c9729582438708f3df0',
         'release': '14.44.35211.0',
@@ -289,11 +293,12 @@ COMPONENTS_METADATA = {
         'reboot': False,
         'disabled': False,
         'disabled_reason': '',
-        'terms_url': 'https://www.microsoft.com/en-us/microsoft-copilot/for-individuals/termsofuse',
+        'terms_url': 'https://www.microsoft.com/en-us/copilot/termsofuse',
         'terms_format': 'html',
-        'terms_start': 'Microsoft Copilot Supplemental Terms of Use',
-        'terms_sha256': '4ff50cf1129b8db34fc1162383c10904f73d1d60dd655b6e2dcd19ff7f636cb5',
-        'terms_text_sha256': '4ff50cf1129b8db34fc1162383c10904f73d1d60dd655b6e2dcd19ff7f636cb5',
+        # the page of 2026-12: the text pinned before, with headings in normal letters and this paragraph moved to the top
+        'terms_start': 'If you live in (or your principal place of business is in) the United States',
+        'terms_sha256': 'c3ee22d59b19307729eba3dbcfe5eb77bebaaec171faab05bdb85ad0f1994f81',
+        'terms_text_sha256': 'c3ee22d59b19307729eba3dbcfe5eb77bebaaec171faab05bdb85ad0f1994f81',
         'release': '158.0.4370.33',
         'execution_policy': 'edgeupdate-msi-machine-v1',
         'payloads': [
@@ -316,11 +321,9 @@ COMPONENTS_METADATA = {
     'powershell': {
         'title': 'PowerShell 7',
         'publisher': 'Microsoft Corporation',
-        'description': 'Installs PowerShell 7, the command shell and scripting language, with the WexComputer module '
-                       '(Add-Computer, Remove-Computer, Test-ComputerSecureChannel, Reset-ComputerMachinePassword). '
-                       'It runs in a console window; the computer cmdlets need the image\'s domain join support. No '
-                       'installer program runs: the release archive is verified and unpacked.',
-        'size': '~110 MiB download, ~256 MiB installed (x64)',
+        'description': 'The PowerShell 7 command shell and scripting language, in a console window, with '
+                       'commands to join and leave a domain.',
+        'size': '~110 MiB download',
         'reboot': False,
         'disabled': False,
         'disabled_reason': '',
@@ -347,11 +350,9 @@ COMPONENTS_METADATA = {
     'uwp-xaml': {
         'title': 'UWP XAML support (Uno Platform)',
         'publisher': 'WineExplorer contributors and the Uno Platform',
-        'description': "Lets UWP applications that use XAML (Windows.UI.Xaml) show their user interface: Wine's "
-                       'windows.ui.xaml.dll serves these classes from this component, built on the Uno Platform '
-                       'and the .NET runtime. No winetricks and no installer program run: the archive is verified, '
-                       'unpacked and registered.',
-        'size': '~110 MiB download, ~270 MiB installed (x64 and x86)',
+        'description': 'Lets UWP applications such as Calculator show their user interface; built on the Uno '
+                       'Platform and the .NET runtime.',
+        'size': '~110 MiB download',
         'reboot': False,
         'disabled': False,
         'disabled_reason': '',
@@ -381,11 +382,9 @@ COMPONENTS_METADATA = {
     'uwp-frameworks': {
         'title': 'UWP application frameworks (Microsoft)',
         'publisher': 'Microsoft Corporation',
-        'description': 'Framework packages that UWP applications depend on: Windows UI Library 2.8, the .NET Native '
-                       'framework and runtime 2.2, and the Visual C++ runtime libraries for UWP and for desktop '
-                       'bridge applications. They are verified, unpacked and registered for every user; no '
-                       'installer program runs.',
-        'size': '~238 MiB download, ~45 MiB installed (x64)',
+        'description': 'Libraries that UWP applications such as Calculator need: Windows UI Library 2.8, '
+                       '.NET Native 2.2 and the Visual C++ runtime for UWP.',
+        'size': '~238 MiB download',
         'reboot': False,
         'disabled': False,
         'disabled_reason': '',
@@ -402,10 +401,12 @@ COMPONENTS_METADATA = {
              'url': 'https://raw.githubusercontent.com/Microsoft/dotnet/master/releases/UWP/LICENSE.TXT',
              'sha256': 'ac3997606b407ffb3843dab93b62cc20976841932159cb062684b840dd2c2a5e'},
             {'title': 'Microsoft Visual C++ runtime (Microsoft.VCLibs.140.00 and .UWPDesktop)', 'format': 'docx',
-             'url': 'https://visualstudio.microsoft.com/wp-content/uploads/2021/09/Visual-C-Runtime-2015-2022-License-1.docx',
+             'url': 'https://visualstudio.microsoft.com/wp-content/uploads/2026/07/'
+                    'Visual-C-Runtime-2015-2022-License-1-2-1.docx',
+             'page': 'https://visualstudio.microsoft.com/license-terms/vs2022-cruntime/',
              'sha256': 'f1e3d56ceb2ad68aae0711b910375009e651ac5530fa0760f0dea6e81e54fae1'},
         ],
-        'terms_sha256': '9dab9215fb4673cf9c785c379ea74c33cb7ae66927ecee21281e541425072bfb',     # the document set
+        'terms_sha256': 'ae76d0198a84c7363ceb3f08386b9da640a74c2116cdb0f602ababf393f92336',     # the document set
         'terms_text_sha256': '0a57dd992785db77dbd9b6924ebd8294859d25cc6890bb1397da9615e4dedd3c',
         'release': 'calculator-11.2607',
         'execution_policy': 'uwp-frameworks-extract-register-v1',
@@ -452,6 +453,59 @@ COMPONENTS_METADATA = {
                  {'member': 'Microsoft.VCLibs.x64.14.00.Desktop.appx', 'size': 6757465,
                   'sha256': '077a3d1a5d0622bd3004dca85f5e192d6e98ec79b83d4aa06766759ea6c09c3d',
                   'name': 'Microsoft.VCLibs.140.00.UWPDesktop', 'version': '14.0.33728.0', 'architecture': 'x64'}]},
+        ],
+    },
+    # Microsoft's Windows App Runtime (the framework package of Windows App SDK applications: Notepad, Paint, Photos, Clock and
+    # others), offered since the owner's decision of 2026-12-23. A component of its own because its terms are: section 1a allows
+    # it "to develop and test your applications, solely for use on Windows". The user reads them in full, accepts them, and
+    # downloads the packages from Microsoft; nothing of them is in WineExplorer. The other packages of the runtime (Main,
+    # Singleton, DDLM: push notifications and unpackaged applications) are no frameworks and are left out.
+    'windows-app-runtime': {
+        'title': 'Windows App Runtime (Microsoft)',
+        'publisher': 'Microsoft Corporation',
+        'description': 'For newer Store apps such as Notepad, Paint and Clock. Microsoft\'s terms allow it '
+                       '"solely for use on Windows": please read them.',
+        'size': '~308 MiB download',
+        'reboot': False,
+        'disabled': False,
+        'disabled_reason': '',
+        # the licence inside Microsoft's package; the file in the 1.8 package is the same, byte for byte
+        'terms_url': '',
+        'terms_documents': [
+            {'title': 'Microsoft Windows App SDK (Windows App Runtime 1.8 and 2)', 'format': 'zip-member',
+             'url': 'https://api.nuget.org/v3-flatcontainer/microsoft.windowsappsdk.runtime/2.7.2/'
+                    'microsoft.windowsappsdk.runtime.2.7.2.nupkg',
+             'size': 172694115, 'member': 'license.txt',
+             'sha256': '5b11e6347756e40fe0274bc08c97f89201b94f0d50181a09a00f1f4740840501'},
+        ],
+        'terms_sha256': '58e37f1a1899d29a8f759439b21711f673be9152d873318d02488aabaaacb5f8',     # the document set
+        'terms_text_sha256': 'd3fc5d6f17735f1348ebd4440b48dd8d9dc5cd07313aaf1a0545bc6bb1f9ff37',
+        'release': '1.8.260921001 and 2.7.2',
+        'execution_policy': 'uwp-frameworks-extract-register-v1',
+        'publisher_name': 'CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US',
+        'containers': [
+            {'name': 'microsoft.windowsappsdk.runtime.1.8.260921001.nupkg', 'format': 'zip', 'size': 150325608,
+             'sha256': '7c354110e299c4854713f75c6d47b594de8c1989e5914dc72b43037ef2c6cf14',
+             'url': 'https://api.nuget.org/v3-flatcontainer/microsoft.windowsappsdk.runtime/1.8.260921001/'
+                    'microsoft.windowsappsdk.runtime.1.8.260921001.nupkg',
+             'packages': [
+                 {'member': 'tools/MSIX/win10-x64/Microsoft.WindowsAppRuntime.1.8.msix', 'size': 43025663,
+                  'sha256': '07af369968cd15c56a7fc8865b7190643a7adef49b8191752ff17094e4efe504',
+                  'name': 'Microsoft.WindowsAppRuntime.1.8', 'version': '8000.994.2142.0', 'architecture': 'x64'},
+                 {'member': 'tools/MSIX/win10-x86/Microsoft.WindowsAppRuntime.1.8.msix', 'size': 21691200,
+                  'sha256': '0af2a0e5fd6ed43d46240f930a5fdc6fcab46da5acf10fa12c4a7aee0fc9a74c',
+                  'name': 'Microsoft.WindowsAppRuntime.1.8', 'version': '8000.994.2142.0', 'architecture': 'x86'}]},
+            {'name': 'microsoft.windowsappsdk.runtime.2.7.2.nupkg', 'format': 'zip', 'size': 172694115,
+             'sha256': '635593bfb285050f72806e50fe2d0d29a2a4371bc89348c446df49dde91ad4a2',
+             'url': 'https://api.nuget.org/v3-flatcontainer/microsoft.windowsappsdk.runtime/2.7.2/'
+                    'microsoft.windowsappsdk.runtime.2.7.2.nupkg',
+             'packages': [
+                 {'member': 'tools/MSIX/win10-x64/Microsoft.WindowsAppRuntime.2.msix', 'size': 50488827,
+                  'sha256': '4ff1580cb977007b4b55c636efbccf4ade7da5e94c0ec7e0f267d16d2ce0f092',
+                  'name': 'Microsoft.WindowsAppRuntime.2', 'version': '2.7.2.0', 'architecture': 'x64'},
+                 {'member': 'tools/MSIX/win10-x86/Microsoft.WindowsAppRuntime.2.msix', 'size': 23975761,
+                  'sha256': '594578f2a6fc25fe03fc26b37010b5c31ee796935c54f22cbc59f3db5c9dac3a',
+                  'name': 'Microsoft.WindowsAppRuntime.2', 'version': '2.7.2.0', 'architecture': 'x86'}]},
         ],
     },
 }
@@ -1522,7 +1576,7 @@ def extract_html_terms(data, start):
     text = html_text(data.decode('utf-8'), main_only=True)
     index = text.find('\n' + start)
     if not start or (index < 0 and not text.startswith(start)):
-        raise ValueError('Terms page does not contain the reviewed agreement')
+        raise VendorTermsChanged('Terms page does not contain the reviewed agreement')
     text = text[index + 1:] if index >= 0 else text
     if len(text.strip()) < 500:
         raise ValueError('Incomplete extracted terms')
@@ -1582,8 +1636,35 @@ class _RangeReader(io.RawIOBase):
         return len(data)
 
 
+class VendorTermsChanged(ValueError):
+    """The vendor's licence page or document is gone or is not the reviewed one: nothing may be installed."""
+
+
+def _moved_terms_document(document):
+    """The pinned document at a new address: a .docx linked from the vendor's own licence page (document['page'], both on
+    TERMS_DOCUMENT_HOSTS) whose bytes are the pinned ones. None when there is none: other bytes are never taken."""
+    page = document.get('page', '')
+    if not page.startswith(TERMS_DOCUMENT_HOSTS):
+        return None
+    try:
+        data, _ = _terms_download(page, {'User-Agent': 'WineExplorer-components/1.0'}, TERMS_DOCUMENT_HOSTS)
+    except (OSError, ValueError):
+        return None
+    links = re.findall(r'href="(https://[^"]+\.docx)"', data[:MAX_TERMS_BYTES].decode('utf-8', 'replace'))
+    for link in list(dict.fromkeys(links))[:5]:
+        if link == document['url'] or not link.startswith(TERMS_DOCUMENT_HOSTS):
+            continue
+        try:
+            data, _ = _terms_download(link, approved_hosts=TERMS_DOCUMENT_HOSTS)
+        except (OSError, ValueError):
+            continue
+        if len(data) <= MAX_TERMS_BYTES and hashlib.sha256(data).hexdigest() == document['sha256']:
+            return data
+    return None
+
+
 def terms_document_text(verb, document, approved_hosts=None):
-    """The text of one pinned terms document: {url, sha256, format: txt | docx | zip-member [, member, size]}."""
+    """The text of one pinned terms document: {url, sha256, format: txt | docx | zip-member [, member, size] [, page]}."""
     url = document['url']
     if approved_hosts is not None and not url.startswith(approved_hosts):
         raise ValueError('Unapproved vendor document location')
@@ -1599,8 +1680,14 @@ def terms_document_text(verb, document, approved_hosts=None):
             # Microsoft's web servers refuse Wget's name; this one is honest about what fetches the page
             data, _ = _terms_download(url, {'User-Agent': 'WineExplorer-components/1.0'}, approved_hosts)
         else:
-            data, _ = _terms_download(url, approved_hosts=approved_hosts)
+            try:
+                data, _ = _terms_download(url, approved_hosts=approved_hosts)
+            except urllib.error.HTTPError as err:
+                if err.code not in (404, 410) or (data := _moved_terms_document(document)) is None:
+                    raise
     except urllib.error.URLError as err:
+        if isinstance(err, urllib.error.HTTPError) and err.code in (404, 410):
+            raise VendorTermsChanged(f'the document is gone ({err.code}): {url}')
         raise ConnectionError(f'Failed to retrieve vendor terms for {verb} from {url}: {err.reason}')
     if len(data) > MAX_TERMS_BYTES:
         raise ValueError('Vendor document exceeded its size limit; review required')
@@ -1608,10 +1695,10 @@ def terms_document_text(verb, document, approved_hosts=None):
         # the page's markup changes with every site build: the extracted agreement is what is pinned
         text = extract_html_terms(data, document.get('start', ''))
         if hashlib.sha256(text.encode()).hexdigest() != document['sha256']:
-            raise ValueError('Vendor terms changed; review required')
+            raise VendorTermsChanged('Vendor terms changed; review required')
         return text
     if hashlib.sha256(data).hexdigest() != document['sha256']:
-        raise ValueError('Vendor document changed or exceeded its size limit; review required')
+        raise VendorTermsChanged('Vendor document changed or exceeded its size limit; review required')
     if document['format'] == 'webview2-json':
         return extract_webview2_terms(data)
     if document['format'] == 'docx':
@@ -1620,6 +1707,72 @@ def terms_document_text(verb, document, approved_hosts=None):
         # a plain UTF-8 licence document; its bytes are pinned above, the text of the whole set by the caller
         return data.decode('utf-8-sig', errors='strict')
     raise ValueError('Unreviewed vendor document format')
+
+
+def vendor_terms_text(verb):
+    """The vendor's terms for VERB from the network, exactly the reviewed text, or an exception. Reads only."""
+    meta = COMPONENTS_METADATA[verb]
+    try:
+        return _vendor_terms_text(verb, meta)
+    except VendorTermsChanged as error:
+        raise VendorTermsChanged(
+            f'{meta["publisher"]} has moved or changed its licence page for {meta["title"]}. WineExplorer cannot show you '
+            'the terms it was reviewed with, so nothing was installed. This needs an update of WineExplorer. '
+            f'({error})') from error
+
+
+def _vendor_terms_text(verb, meta):
+    if meta.get('terms_documents'):
+        # several vendor documents, each pinned by its bytes, shown one after the other under their titles
+        if not meta.get('terms_sha256') or meta['terms_sha256'] != terms_documents_identity(meta['terms_documents']):
+            raise ValueError('No reviewed document set for ' + verb)
+        text = '\n\n'.join(f'{document["title"]}\n{"=" * len(document["title"])}\n\n'
+                           f'{terms_document_text(verb, document, TERMS_DOCUMENT_HOSTS).strip()}'
+                           for document in meta['terms_documents']) + '\n'
+    else:
+        terms_url = meta.get('terms_url')
+        if not terms_url:
+            raise FileNotFoundError(f'Authentic vendor terms for {verb} must be provisioned in {TERMS}/{verb}.txt')
+        if not terms_url.startswith('https://') or not meta.get('terms_sha256') or not meta.get('terms_text_sha256'):
+            raise ValueError('No reviewed document and extraction identity for ' + verb)
+        text = terms_document_text(verb, {'url': terms_url, 'sha256': meta['terms_sha256'],
+                                          'start': meta.get('terms_start', ''), 'page': meta.get('terms_page', ''),
+                                          'format': meta['terms_format'] if meta.get('terms_format') in
+                                          ('webview2-json', 'html') else
+                                          'docx' if terms_url.endswith('.docx') else
+                                          'txt' if terms_url.endswith('.txt') and
+                                          meta.get('execution_policy') == UWP_XAML_POLICY else 'unreviewed'})
+    if not meta.get('terms_text_sha256'):
+        raise ValueError('No reviewed extraction identity for ' + verb)
+    if hashlib.sha256(text.encode()).hexdigest() != meta['terms_text_sha256']:
+        raise ValueError('Terms extraction changed; full document review required')
+
+    if len(text.strip()) < 500:
+        raise ValueError(f'Retrieved terms for {verb} too short ({len(text.strip())} chars); full vendor terms required')
+
+    return text
+
+
+def check_vendor_terms():
+    """--check-terms: every component whose terms are on the vendor's site, fetched and compared with the reviewed text.
+    Installs and stores nothing. 1 when a text is gone or changed, 2 when one could not be reached, else 0."""
+    result = 0
+    for verb, meta in COMPONENTS_METADATA.items():
+        if meta.get('disabled'):
+            print(f'skipped  {verb}: disabled')
+        elif not (meta.get('terms_url') or meta.get('terms_documents')):
+            print(f'skipped  {verb}: its terms are inside the package')
+        else:
+            try:
+                vendor_terms_text(verb)
+                print(f'ok       {verb}')
+            except OSError as error:
+                print(f'NO REPLY {verb}: {error}')
+                result = result or 2
+            except ValueError as error:
+                print(f'CHANGED  {verb}: {error}')
+                result = 1
+    return result
 
 
 def fetch_vendor_terms(verb, directory=None):
@@ -1643,34 +1796,7 @@ def fetch_vendor_terms(verb, directory=None):
             # Insecure ownership/paths still fail above, never taking this path.
             pass
 
-    if meta.get('terms_documents'):
-        # several vendor documents, each pinned by its bytes, shown one after the other under their titles
-        if not meta.get('terms_sha256') or meta['terms_sha256'] != terms_documents_identity(meta['terms_documents']):
-            raise ValueError('No reviewed document set for ' + verb)
-        text = '\n\n'.join(f'{document["title"]}\n{"=" * len(document["title"])}\n\n'
-                           f'{terms_document_text(verb, document, TERMS_DOCUMENT_HOSTS).strip()}'
-                           for document in meta['terms_documents']) + '\n'
-    else:
-        terms_url = meta.get('terms_url')
-        if not terms_url:
-            raise FileNotFoundError(f'Authentic vendor terms for {verb} must be provisioned in {directory}/{verb}.txt')
-        if not terms_url.startswith('https://') or not meta.get('terms_sha256') or not meta.get('terms_text_sha256'):
-            raise ValueError('No reviewed document and extraction identity for ' + verb)
-        text = terms_document_text(verb, {'url': terms_url, 'sha256': meta['terms_sha256'],
-                                          'start': meta.get('terms_start', ''),
-                                          'format': meta['terms_format'] if meta.get('terms_format') in
-                                          ('webview2-json', 'html') else
-                                          'docx' if terms_url.endswith('.docx') else
-                                          'txt' if terms_url.endswith('.txt') and
-                                          meta.get('execution_policy') == UWP_XAML_POLICY else 'unreviewed'})
-    if not meta.get('terms_text_sha256'):
-        raise ValueError('No reviewed extraction identity for ' + verb)
-    if hashlib.sha256(text.encode()).hexdigest() != meta['terms_text_sha256']:
-        raise ValueError('Terms extraction changed; full document review required')
-
-    if len(text.strip()) < 500:
-        raise ValueError(f'Retrieved terms for {verb} too short ({len(text.strip())} chars); full vendor terms required')
-
+    text = vendor_terms_text(verb)
     # If running as root, cache into directory securely
     if os.getuid() == 0:
         directory.mkdir(parents=True, exist_ok=True)
@@ -3068,7 +3194,7 @@ def cache_uwp_xaml_payload(verb, cache, arch='x64'):
     return cache_pinned_download(verb, uwp_xaml_payload(verb, arch), cache, UWP_XAML_REDIRECTS, 'UWP XAML')
 
 
-def cache_pinned_download(verb, payload, cache, redirects, label, deadline=600):
+def cache_pinned_download(verb, payload, cache, redirects, label, deadline=None):
     """PAYLOAD ({name, url, size, sha256}) in the root-owned cache directory of VERB, downloaded over https from the
     approved hosts REDIRECTS within DEADLINE seconds when it is not there yet, and checked against its size and hash
     either way."""
@@ -3096,7 +3222,8 @@ def cache_pinned_download(verb, payload, cache, redirects, label, deadline=600):
             with tempfile.NamedTemporaryFile(dir=destination, prefix='.download-', delete=False) as out:
                 temporary = Path(out.name)
                 total, digest = 0, hashlib.sha256()
-                deadline = time.monotonic() + deadline
+                # ten minutes, and more for a large file: a line of 1 Mbit/s must be able to finish it
+                deadline = time.monotonic() + (deadline or max(600, payload['size'] // 125000))
                 while True:
                     chunk = response.read(65536)
                     if not chunk:
@@ -4169,8 +4296,9 @@ def uwp_frameworks_check_identity(data, package, publisher):
     return appx_full_name(name, version, architecture, publisher)
 
 
-FRAMEWORK_RECORD_MAX_BYTES = 60000   # the server reads a record of 64 KiB at most
-UWP_RECORD_LIMIT = 65536
+# WEX_RECORD_MAX_BYTES of Wine's include/wine/wex_appx_record.h: what the server and kernelbase read of a record
+UWP_RECORD_LIMIT = 512 * 1024
+FRAMEWORK_RECORD_MAX_BYTES = 400000   # as wexappx (MAX_RECORD_CHARS)
 FRAMEWORK_CLASS_ID = re.compile(r'^[A-Za-z0-9._-]{1,255}$')
 FRAMEWORK_SERVER_COMPONENT = re.compile(r'^[A-Za-z0-9_()+,. -]+$')
 
@@ -4209,7 +4337,7 @@ def uwp_frameworks_record(full_name, publisher, manifest=b''):
         for class_id, path in appx_manifest_classes(manifest):
             line = f'class\t{class_id}\t{path}\n'
             if (len(text) + len(line)) * 2 > FRAMEWORK_RECORD_MAX_BYTES:
-                break
+                raise ValueError('The package declares too many classes for its record: ' + full_name)
             text += line
     if any(ord(ch) < 0x20 and ch not in '\t\n' or ord(ch) > 0x7e for ch in text):
         raise ValueError('Framework record is not plain ASCII')
@@ -4953,6 +5081,18 @@ def checked_operation_directory():
     return OPERATION_STATE
 
 
+# "op_", the component's name, which may have a hyphen (uwp-frameworks), and a number of its own. Made and checked by this
+# alone: a record that the check refuses makes the whole journal unreadable, and every later installation fails.
+OPERATION_ID = re.compile(r'op_[a-z0-9_-]{1,120}')
+
+
+def new_operation_id(verb):
+    operation = f'op_{verb}_{uuid.uuid4().hex}'
+    if not OPERATION_ID.fullmatch(operation):
+        raise ValueError('Invalid operation ID')
+    return operation
+
+
 def read_operation_journal():
     journal = OPERATION_STATE / 'operations.json'
     if not journal.exists() and not journal.is_symlink():
@@ -4964,7 +5104,7 @@ def read_operation_journal():
     if not isinstance(records, dict):
         raise ValueError('Invalid operation journal')
     for key, record in records.items():
-        if (not isinstance(record, dict) or not re.fullmatch(r'op_[a-z0-9_]{1,120}', key)
+        if (not isinstance(record, dict) or not OPERATION_ID.fullmatch(key)
                 or record.get('verb') not in COMPONENTS
                 or record.get('status') not in ('RUNNING', 'UNKNOWN', 'SUCCESS', 'FAILED')):
             raise ValueError('Invalid operation journal record')
@@ -4989,7 +5129,7 @@ def reconcile_operation(operation, note):
         raise PermissionError('Operation reconciliation requires authenticated root administration')
     if MACHINE.is_symlink() or not MACHINE.is_dir() or MACHINE.stat().st_uid != 0:
         raise ValueError('Machine prefix must be a root-owned real directory')
-    if not re.fullmatch(r'op_[a-z0-9_]{1,120}', operation):
+    if not OPERATION_ID.fullmatch(operation):
         raise ValueError('Invalid operation ID')
     if not note or not 10 <= len(note.strip()) <= 512 or any(ord(c) < 32 for c in note):
         raise ValueError('Supply an inspection note of 10-512 printable characters (no secrets)')
@@ -5236,7 +5376,7 @@ def run_oobe_coordinator():
                         conn.sendall(b"ERR Another installation is active or requires administrator reconciliation\n")
                         continue
 
-                    op_id = f"op_{verb}_{uuid.uuid4().hex}"
+                    op_id = new_operation_id(verb)
                     op_state = {
                         'verb': verb,
                         'sha': accepted_sha,
@@ -5428,6 +5568,8 @@ def main():
     parser.add_argument('--install', nargs=2, metavar=('VERB', 'ACCEPTED_SHA256'), help=argparse.SUPPRESS)
     parser.add_argument('--prepare-terms', metavar='VERB', help=argparse.SUPPRESS)
     parser.add_argument('--review-download', metavar='VERB', help=argparse.SUPPRESS)
+    parser.add_argument('--check-terms', action='store_true',
+                        help='Fetch the terms of every component and compare them with the reviewed ones; installs nothing')
     parser.add_argument('--uninstall', metavar='VERB', help='Remove a component that supports it (uwp-xaml), as root')
     parser.add_argument('--refresh-uwp-frameworks', action='store_true',
                         help='Update-time repair, as root: add the class lines to the records of installed UWP frameworks')
@@ -5439,6 +5581,10 @@ def main():
     parser.add_argument('action', nargs='?', choices=['install', 'list', 'review'])
     parser.add_argument('verbs', nargs='*')
     args = parser.parse_args()
+    if args.check_terms:
+        if any(value for name, value in vars(args).items() if name != 'check_terms'):
+            parser.error('--check-terms goes alone')
+        sys.exit(check_vendor_terms())
     privileged_actions = sum(bool(value) for value in (args.install, args.prepare_terms, args.review_download,
                              args.oobe_coordinator, args.apply_user_defaults, args.reconcile_operation,
                              args.uninstall, args.refresh_uwp_frameworks))

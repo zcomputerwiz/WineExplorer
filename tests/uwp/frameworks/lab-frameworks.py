@@ -1,13 +1,13 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
-"""Lab: the uwp-frameworks install and uninstall steps of wex-components.py against a Wine prefix standing in for the
+"""Lab: the install and uninstall steps of uwp-frameworks (or of VERB, windows-app-runtime) of wex-components.py against a Wine prefix standing in for the
 machine root, as the unprivileged lab user. Only the download location differs from setup: the pinned containers are
 fetched into DOWNLOADS (once) and checked against the same sizes and hashes; extraction, identity checks, unpack,
 catalog records, verification and the receipt are the component's own code.
 
-  lab-frameworks.py install COMPONENTS_PY PREFIX DOWNLOADS
-  lab-frameworks.py uninstall COMPONENTS_PY PREFIX"""
+  lab-frameworks.py install COMPONENTS_PY PREFIX DOWNLOADS [VERB]
+  lab-frameworks.py uninstall COMPONENTS_PY PREFIX [VERB]"""
 import hashlib
 import importlib.util
 import os
@@ -16,6 +16,8 @@ import sys
 import urllib.request
 
 action, components, prefix = sys.argv[1], sys.argv[2], Path(sys.argv[3]).resolve()
+verb = (sys.argv[5:] if action == 'install' else sys.argv[4:]) or ['uwp-frameworks']
+verb = verb[0]
 spec = importlib.util.spec_from_file_location('components', components)
 c = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(c)
@@ -45,16 +47,16 @@ if action == 'install':
     downloads.mkdir(exist_ok=True)
     c.cache_pinned_download = lab_download
     # the cache argument is where the work directory goes: <cache>/<verb>/.work-*
-    (downloads / 'uwp-frameworks').mkdir(exist_ok=True)
-    c.install_uwp_frameworks_into('uwp-frameworks', prefix, downloads, 'lab')
-    receipt = prefix.parent / 'component-receipts' / 'uwp-frameworks.json'
+    (downloads / verb).mkdir(exist_ok=True)
+    c.install_uwp_frameworks_into(verb, prefix, downloads, 'lab')
+    receipt = prefix.parent / 'component-receipts' / (verb + '.json')
     import json
     for name, files in json.loads(receipt.read_text())['packages'].items():
         print(f'installed {name} ({len(files)} files)')
     c.verify_uwp_frameworks(prefix, json.loads(receipt.read_text()), full=True)
     print('verify full: ok')
 elif action == 'uninstall':
-    c.uninstall_uwp_frameworks('uwp-frameworks', prefix)
+    c.uninstall_uwp_frameworks(verb, prefix)
     print('uninstalled')
 else:
     sys.exit(__doc__)
