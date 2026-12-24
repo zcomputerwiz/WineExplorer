@@ -12430,7 +12430,8 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
 ## services: a service's descriptor in the subkey Security (B333, Wine branch `claude/service-security-subkey`, 2026-12-24)
 
 - `programs/services/services.c` (`open_service_security_key`, `security_key_trusted`, `valid_service_descriptor`,
-  `load_service_security`, `report_misplaced_security`), `rpc.c` (`svcctl_SetServiceObjectSecurity`), `services.h`,
+  `load_service_security`, `service_reload_security`, `report_misplaced_security`), `rpc.c`
+  (`svcctl_SetServiceObjectSecurity`, `svcctl_OpenServiceW`), `services.h`,
   `loader/wine.inf.in` (the `wexelevate` line), `programs/services/tests/service.c` (`test_security_key`).
 - Why: Windows keeps a service's descriptor in `Services\<name>\Security`, value `Security`. We used a value of the
   service's own key, so a service registered the Windows way got the default descriptor.
@@ -12438,9 +12439,11 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
   installation in use has one except the lab machines (the broker's, from wine.inf).
 - Who may write it: the subkey inherits the rights of the service's key, as on Windows (Administrators and SYSTEM). The
   right to create a subkey is not the right to set the key's values, so while access checks are on the subkey counts
-  only if SYSTEM or Administrators own it (else the default, and `SetServiceObjectSecurity` fails with
-  `ERROR_INVALID_OWNER`). A registry link in its place is not followed. The owner check is ours; whether
-  Windows has one was not tested.
+  only if SYSTEM or Administrators own it and its DACL lets nobody else set values, create subkeys, delete it or change
+  its descriptor (else the default, and `SetServiceObjectSecurity` fails with `ERROR_INVALID_OWNER`). A registry link in
+  its place is not followed. This check is ours; whether Windows has one was not tested. It relies on BXSRV-41.
+- The descriptor is read again whenever a service is opened (`service_reload_security`): a package update restarts
+  session 0 before it writes the registry, so services.exe has not seen a new descriptor when it starts.
 - A stored descriptor must be `REG_BINARY`, self-relative, inside the value, with an owner, a group and a DACL; anything
   else gives the default. Before, `IsValidSecurityDescriptor` alone decided: one without a DACL admitted everybody, and
   offsets outside the value were followed. A DACL without entries is valid and admits nobody.
