@@ -93,5 +93,29 @@ print(max(max(abs(a - b) for a, b in zip(l, l[1:])) for l in (row, col)))
 PY
 )
 [ "${got:-99}" -le 4 ] && ok "no seams in the shadow (steps of at most $got)" || bad "a seam in the shadow (a step of $got)"
+# at 150 % (here with programs for 96 DPI) the frame ends between logical pixels: still sharp, and the border whole
+wlr-randr --output HEADLESS-1 --custom-mode 1920x1200 --scale 1.5 >/dev/null 2>&1; sleep 3
+two scaled dark
+python3 - "$OUT" <<'PY' || RC=1
+import sys
+from PIL import Image
+o = sys.argv[1]; im = Image.open(o + "/scaled.png").convert("L"); px = im.getpixel
+l, t, r, b = [int(v) for line in open(o + "/scaled.txt") if line.startswith("bounds") for v in line.split()[1:]]
+# the window itself begins at a logical pixel: y 100 is 66.67, so 67, so 100.5, so 101
+top = [int(line.split()[2]) for line in open(o + "/scaled.txt") if line.startswith("window")][0]
+move = int(int(top / 1.5 + 0.5) * 1.5 + 0.5) - top; t += move; b += move
+x, y = (l + r) // 2 + 100, (t + b) // 2; rc = 0
+def check(ok, text):
+    global rc
+    print("PASS" if ok else "FAIL", "at 150 %:", text); rc |= not ok
+title = {px((i, j)) for i in range(l + 4, l + 60) for j in range(t + 4, t + 26)}
+check(title == {32, 255}, f"the title is not blurred (values {sorted(title)[:8]})")
+for name, at in (("left", lambda d: (l + d, y)), ("right", lambda d: (r - 1 - d, y)), ("bottom", lambda d: (x, b - 1 - d))):
+    v = [px(at(d)) for d in (0, 1, 2)]
+    check(v[0] < 200 and v[1:] == [255, 255], f"{name}: one pixel of border, then the window {v}")
+v = [px((x, t + d)) for d in (0, 1, 2)]
+check(v[0] > 60 and v[1:] == [32, 32], f"top: one pixel of border, then the title {v}")
+sys.exit(rc)
+PY
 [ $RC = 0 ] && echo "PASS wayland dwm-frame" || echo "FAIL wayland dwm-frame"
 exit $RC
