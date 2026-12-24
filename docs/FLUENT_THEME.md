@@ -364,7 +364,9 @@ schemes. `[VisualStyles] HighContrast=3` (black) or `4` (white) marks such a the
 - **The flag and the theme belong together.** Choosing one of the themes sets the flag that programs read with `SPI_GETHIGHCONTRAST`; choosing
   another takes it back. A program that calls `SPI_SETHIGHCONTRAST` only sets the flag: the taskbar hears of it and applies the
   theme (`theme_follow_high_contrast()`, `themeui.dll`). The theme before it is kept in `Themes\HighContrast\Pre-High Contrast Scheme`,
-  for the way back.
+  for the way back. Windows 11 keeps the flag and the scheme's name for good and switches the theme even when the program passes neither
+  `SPIF_UPDATEINIFILE` nor `SPIF_SENDCHANGE` (measured), and so do we. A taskbar that starts looks once whether flag and theme agree. A
+  theme file with `HighContrast=1` or `2` has the name "High Contrast #1" or "#2" in the flag and stays.
 - **Frames** (`uxtheme`, `paint_high_contrast_nc`): caption and borders in the caption's colour, a line around them, square corners, buttons in
   the colours of push buttons. Every window with a caption has the width of a sizing frame, dialogs too, except in programs for a Windows
   before Vista. **Menus** (`win32u`): the window's colour, a line around them, and boxes round check marks.

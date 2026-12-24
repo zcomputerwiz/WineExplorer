@@ -473,21 +473,19 @@ static void apply_high_contrast_flag(const WCHAR *path, const WCHAR *old)
 {
     HIGHCONTRASTW info = { sizeof(info) };
     int scheme = theme_high_contrast(path);
-    BOOL same;
 
     if (scheme && *old && !theme_high_contrast(old))
         RegSetKeyValueW(HKEY_CURRENT_USER, high_contrast_key, L"Pre-High Contrast Scheme", REG_SZ, old, (lstrlenW(old) + 1) * sizeof(WCHAR));
     if (!SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(info), &info, 0)) return;
-    same = !(info.dwFlags & HCF_HIGHCONTRASTON) == !scheme &&
-           (!scheme || (info.lpszDefaultScheme && !wcscmp(info.lpszDefaultScheme, high_contrast_schemes[scheme])));
+    if (!(info.dwFlags & HCF_HIGHCONTRASTON) == !scheme &&
+        (!scheme || (info.lpszDefaultScheme && !wcscmp(info.lpszDefaultScheme, high_contrast_schemes[scheme])))) return;
     if (scheme)
     {
         info.dwFlags |= HCF_HIGHCONTRASTON;
         info.lpszDefaultScheme = (WCHAR *)high_contrast_schemes[scheme];
     }
     else info.dwFlags &= ~HCF_HIGHCONTRASTON;
-    /* the theme stays for good, and so must the flag, which a program may have switched for this session only */
-    SystemParametersInfoW(SPI_SETHIGHCONTRAST, sizeof(info), &info, SPIF_UPDATEINIFILE | (same ? 0 : SPIF_SENDCHANGE));
+    SystemParametersInfoW(SPI_SETHIGHCONTRAST, sizeof(info), &info, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
 }
 
 /* The sizes of Windows 11, which keeps them in high contrast; other themes without a visual style have those of Windows Classic. The

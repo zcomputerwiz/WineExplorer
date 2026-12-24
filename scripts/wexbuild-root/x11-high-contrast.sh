@@ -62,16 +62,23 @@ contrast switch-white on "High Contrast White"
 contrast switch-off off; look after
 theme HighContrastWhite; look theme-white
 theme Classic; look classic
-# a program that switches for the session only: the theme stays, so the flag must too; and back
+# a program that passes no SPIF_UPDATEINIFILE, or no SPIF_SENDCHANGE either: kept for good and the theme follows, as on Windows 11
 contrast switch-session on "High Contrast White" session; look session
 contrast switch-session-off off "High Contrast White" session; look session-off
+contrast switch-silent on "High Contrast White" silent; look silent
+contrast switch-silent-black on "High Contrast Black" silent; look silent-black
+contrast switch-silent-off off "High Contrast Black" silent; look silent-off
 # a theme file with one of the other names stays
 sed 's/^HighContrast=3/HighContrast=1/' "$dir/HighContrastBlack.theme" >"$dir/HighContrastOne.theme"
 theme HighContrastOne; look theme-one; theme Classic
 # switched while there is no shell: it follows when it starts
 ./wine taskkill /f /im explorer.exe >/dev/null 2>&1; sleep 3
-(sleep 21; timeout 600 ./wine explorer.exe /desktop=Default,1280x800 /shell >>"$OUT/shell.log" 2>&1 &)
-contrast switch-no-shell on "High Contrast White"; sleep 20; look no-shell
+# in the registry: a program with a window would start the shell again
+key='HKCU\Control Panel\Accessibility\HighContrast'
+./wine reg add "$key" /v Flags /t REG_SZ /d 127 /f >/dev/null 2>&1
+./wine reg add "$key" /v 'High Contrast Scheme' /t REG_SZ /d 'High Contrast White' /f >/dev/null 2>&1
+(timeout 600 ./wine explorer.exe /desktop=Default,1280x800 /shell >>"$OUT/shell.log" 2>&1 &)
+sleep 25; look no-shell
 python3 - "$OUT" <<'PY'
 import sys
 from PIL import Image
@@ -87,11 +94,13 @@ def theme(name): return next((l.split("'")[1] for l in text(name) if "CurrentThe
 print("\n".join(text("black")[:12]))
 for name, on, file in (("before", 0, "Fluent.theme"), ("black", 1, "HighContrastBlack.theme"), ("white", 1, "HighContrastWhite.theme"), ("after", 0, "Fluent.theme"),
                        ("theme-white", 1, "HighContrastWhite.theme"), ("classic", 0, "Classic.theme"),
-                       ("session", 1, "HighContrastWhite.theme"), ("session-off", 0, "Classic.theme"), ("theme-one", 1, "HighContrastOne.theme"),
+                       ("session", 1, "HighContrastWhite.theme"), ("session-off", 0, "Classic.theme"),
+                       ("silent", 1, "HighContrastWhite.theme"), ("silent-black", 1, "HighContrastBlack.theme"), ("silent-off", 0, "Classic.theme"),
+                       ("theme-one", 1, "HighContrastOne.theme"),
                        ("no-shell", 1, "HighContrastWhite.theme")):
     check(f"{name}: the flag", has(name, "flags 7f" if on else "flags 7e"), "on" if on else "off")
     check(f"{name}: the theme", theme(name).lower().endswith(file.lower()), theme(name))
-for name, flags in (("session", 127), ("session-off", 126)): check(f"{name}: the flag is kept for the next logon", has(name, f"HighContrast\\Flags: type 1 '{flags}'"))
+for name, flags in (("session", 127), ("session-off", 126), ("silent", 127), ("silent-off", 126)): check(f"{name}: the flag is kept for the next logon", has(name, f"HighContrast\\Flags: type 1 '{flags}'"))
 check("theme-one: the name in the flag", has("theme-one", "scheme 'High Contrast #1'"))
 check("the name of the scheme", has("black", "High Contrast Black") and has("white", "High Contrast White"))
 same = lambda a, b: [f"{x} / {y}" for x, y in zip(text(a), text(b)) if x != y and "contrast" not in (x + y).lower()]
