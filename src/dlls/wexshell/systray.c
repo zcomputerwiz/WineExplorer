@@ -2934,6 +2934,7 @@ void initialize_systray( BOOL arg_using_root, BOOL arg_enable_shell, BOOL arg_sh
     {
         /* the full-screen rule is evaluated on SHELLHOOK messages (tray_shell_hook), not on WinEvents (BINT-37) */
         PostMessageW( tray_window, WM_TRAY_FSCHECK, 0, 0 );
+        PostMessageW( tray_window, WM_TRAY_HIGHCONTRAST, 0, 0 );   /* a program may have switched it while there was no taskbar */
     }
 
     /* waylanddpi: start at the DPI of the taskbar's monitor; WM_DPICHANGED follows changes */

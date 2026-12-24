@@ -6,9 +6,9 @@
  *
  * Writes the state: SPI_GETHIGHCONTRAST, the values in the registry, the visual style and the system's colours. With "on" or "off" it
  * switches high contrast with SPI_SETHIGHCONTRAST, and lists the messages that a window of its own gets in the time after it. SCHEME is
- * the name given with it. It does not put anything back: run it with "off" after it. The frame of a captioned window without a sizing
+ * the name given with it; "session" after it leaves out SPIF_UPDATEINIFILE. It does not put anything back: run it with "off" after it. The frame of a captioned window without a sizing
  * frame depends on the program's subsystem version (6 and later: as wide as a sizing frame).
- * Usage: high-contrast-probe.exe LOG [on|off [SCHEME]]
+ * Usage: high-contrast-probe.exe LOG [on|off [SCHEME [session]]]
  * Build: x86_64-w64-mingw32-gcc -O2 -municode -o high-contrast-probe.exe high-contrast-probe.c -luxtheme -ldwmapi -lgdi32 -luser32 -ladvapi32
  *        -Wl,--major-subsystem-version,6,--minor-subsystem-version,0
  */
@@ -123,7 +123,7 @@ int wmain( int argc, WCHAR **argv )
         if (argc > 3) hc.lpszDefaultScheme = argv[3];
         start = GetTickCount();
         SetLastError( 0xdeadbeef );
-        ret = SystemParametersInfoW( SPI_SETHIGHCONTRAST, sizeof(hc), &hc, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE );
+        ret = SystemParametersInfoW( SPI_SETHIGHCONTRAST, sizeof(hc), &hc, SPIF_SENDCHANGE | (argc > 4 ? 0 : SPIF_UPDATEINIFILE) );
         fprintf( out, "== set %ls: %d error %lu after %lu ms\n", argv[2], ret, GetLastError(), GetTickCount() - start );
         while (GetTickCount() - start < 20000)
         {
