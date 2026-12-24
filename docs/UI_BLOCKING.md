@@ -366,3 +366,31 @@ still leave `.msstyles`, profile sections, icon packs, cursors and
 wallpaper reads on the tray thread; moving all of `theme_apply` into
 a worker would also move broadcasts and mutate live shared theme state.
 Returning success before that work completes would hide failures.
+
+### Remaining drive probe: network tray traffic
+
+The armed `drive` fixture does not establish a My Computer free-space
+stall. A native stack at the main-thread `stat` of `dosdevices/t:`
+resolved to `get_drives_info` -> `find_drive_nt_root` during
+`NtOpenFile`. The same shell thread's Wine trace shows an open of
+`\\??\\unix\\proc\\net\\dev`. The caller is the Connections Tray
+traffic timer (`netshell/nettray.c` -> `net_backend_get_traffic` ->
+`read_interface_counters`). Wine maps the Unix file to a drive and
+stats every drive alias under its drive-identity cache mutex. The
+separate `GetDriveTypeA(T:)` seen during setup is from `SHGetFileInfoW`
+on the test shortcut, already on a desktop listing worker.
+
+The network tray now uses `path_job` for both traffic and the existing
+background status snapshot. It has one in-flight job, retains the
+previous icon while waiting, discards outdated samples, and no longer
+joins a blocked status job at shutdown. Both netshell targets built.
+
+| Probe | Before: Desktop / tray / My Computer (ms) | After (ms) |
+|---|---|---|
+| x86_64 | 501 / 500 (timeouts) / 1 (reply) | 0 / 0 / 0 |
+| i386 | 501 / 502 (timeouts) / 1 (reply) | 0 / 0 / 0 |
+
+Both after-runs hit the same `stat` on an Explorer worker. The
+drive-identity cache lock is unchanged; other Unix-path opens that
+need it can still wait behind the stalled probe. Actual free-space
+latency and network icon animation were not measured.
