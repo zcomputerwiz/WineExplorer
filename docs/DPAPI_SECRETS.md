@@ -760,12 +760,24 @@ So `wex-domain-join.sh` sets it. What it costs: winbindd, which is root, then ke
 - **"Refused"** is the controller's own error, a copy the helper cannot read, or another secret than the record's. Everything else, a malformed answer too, is "unreachable" and never counts for C3.
 - **C3, second case:** the service notes the first and the latest refusal in `<SID>.refused`. A logon whose password opens nothing makes a new record when the two are a day apart. A session that is open then waits for its next logon: only a
   logon has shown that the password is right.
-- Not in it: the server's part of the flag (N6: a DPAPI call that finds no secret sets it), a start when the network comes up (the timer's quarter of an hour covers it), and the emergency restore at the logon (d).
+- Not in it: the server's part of the flag (N6: a DPAPI call that finds no secret sets it), a start when the network comes up (the timer's quarter of an hour covers it), and the restore at the logon (11).
 
 Tests: `test-recover.sh`, on the member of the lab domain with real winbind, controller and helper: 42 checks for tests 2 to 5 and 10 of 4.9.7, S2, both cases of C3 and the older record's link. The module stood after `pam_winbind` as an
 `optional` line in the `login` stack and got the password there (N2). Only the refusing controller is played, by a program in the helper's place, and the day of refusals is written into the note. A copy in format 3 was taken by Samba, so
 format 2 has not been used here. The test starts the service by hand. The units were tried apart from it, under the user manager of a throwaway user: three flags one after the other start it three times, the path unit goes on waiting, a
 `recover.busy` that is not due stays, and without a flag the condition ends it. Not tried: a real domain logon with logind and the units together (step 5), and `lightdm` or `sshd` in place of `login`.
+
+**11. (d) as built: the restore at the logon.** When the password opened nothing, the module's child asks the controller itself after everything else, with what is left of the time: at most 5 s, and 0.7 s of the 8 s stay for the file.
+It shares the code with the service (`recovery.c`), so the order is the same: kept KEK, file, keyring.
+
+- The flag is set *before* it tries, so that whatever stops it, the service goes on; when it worked, the flag is withdrawn. If the service has taken it already, both ask, and the second finds the work done.
+- Without the ticket file nothing is asked, by the service neither: after a cached logon the helper would wait 5 s for winbind to look for a controller.
+- A refusal at the logon is not noted: the service asks again right after it and does that.
+- The helper has its own standard error (none), signal mask and descriptors, whatever the program around the module has done with them. The parent ends the whole process group whenever the child has ended: a helper that ran out
+  of time had left a program of its own behind (found by the test).
+
+In the lab domain a logon after a change elsewhere took 0.34 s from the password to the open session, restore included. With a helper that never answers it took 5.2 s, also under a program that ignores `SIGCHLD`; nothing stayed behind, and
+the service finished the work (test 11, the silence played in the helper's place). `test-recover.sh` has 57 checks with this.
 
 ### 4.10 Step 2 in detail: the PAM module for local accounts
 

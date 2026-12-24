@@ -43,6 +43,9 @@ struct flag
 /* CCACHE may be NULL: an earlier logon's stays. 0 on success */
 int flag_set( const char *sid_name, const char *ccache );
 
+/* what it asked for is done already: it goes, if the service has not taken it yet */
+void flag_withdraw(void);
+
 /* Take the flag, or go on with the one that was taken: 1, with an open dir_fd; 0 when there is none */
 int flag_take( struct flag *flag );
 /* it stays, with the refusals and the time in FLAG */

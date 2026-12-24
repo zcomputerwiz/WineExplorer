@@ -35,7 +35,7 @@ enum { BKRP_OK = 0, BKRP_UNREACHABLE, BKRP_REFUSED, BKRP_BAD_REQUEST, BKRP_BAD_K
 int bkrp_wrap( uint32_t format, const void *cert, size_t cert_len, const void *sid, size_t sid_len, const uint8_t secret[32],
                uint8_t *out, size_t *out_len, unsigned int timeout_ms );
 
-/* the secret back from a controller, asked with the tickets of CCACHE */
-int bkrp_restore( const char *ccache, const void *wrapped, size_t len, uint8_t secret[32], unsigned int timeout_ms );
+/* the secret back from a controller, asked with the tickets of CCACHE. QUIET: the helper's messages go nowhere */
+int bkrp_restore( const char *ccache, const void *wrapped, size_t len, uint8_t secret[32], unsigned int timeout_ms, int quiet );
 
 #endif /* BKRP_H */

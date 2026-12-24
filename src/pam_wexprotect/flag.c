@@ -117,6 +117,15 @@ int flag_set( const char *sid_name, const char *ccache )
     return ret;
 }
 
+void flag_withdraw(void)
+{
+    int dir_fd = open_folder( 0 );
+
+    if (dir_fd == -1) return;
+    unlinkat( dir_fd, "recover", 0 );
+    close( dir_fd );
+}
+
 int flag_take( struct flag *flag )
 {
     char text[256], *line, *save;

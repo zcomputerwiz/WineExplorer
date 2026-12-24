@@ -8,20 +8,21 @@ CFLAGS += -D_GNU_SOURCE
 
 TESTS = test-wexprot test-protect test-lightdm
 CORE = protect.c wexprot.c
-HEADERS = account.h bkrp.h flag.h keyring.h lightdm.h protect.h wexprot.h
+HEADERS = account.h bkrp.h flag.h keyring.h lightdm.h protect.h recovery.h wexprot.h
+DOMAIN = bkrp.c flag.c recovery.c
 
 all: pam_wexprotect.so wex-protect-revoke wex-protect-recover
 
-pam_wexprotect.so: pam_wexprotect.c account.c flag.c keyring.c lightdm.c $(CORE) $(HEADERS)
-	$(CC) $(CFLAGS) $(LAB) -fPIC -shared -fvisibility=hidden -Wl,-z,relro,-z,now,-z,defs pam_wexprotect.c account.c flag.c keyring.c lightdm.c $(CORE) \
+pam_wexprotect.so: pam_wexprotect.c account.c keyring.c lightdm.c $(DOMAIN) $(CORE) $(HEADERS)
+	$(CC) $(CFLAGS) $(LAB) -fPIC -shared -fvisibility=hidden -Wl,-z,relro,-z,now,-z,defs pam_wexprotect.c account.c keyring.c lightdm.c $(DOMAIN) $(CORE) \
 	    -lpam -lsodium -o $@
 
 wex-protect-revoke: wex-protect-revoke.c keyring.c keyring.h
 	$(CC) $(CFLAGS) wex-protect-revoke.c keyring.c -o $@
 
 # as the user, from a unit of the user manager
-wex-protect-recover: wex-protect-recover.c bkrp.c flag.c keyring.c $(CORE) $(HEADERS)
-	$(CC) $(CFLAGS) $(LAB) -Wl,-z,relro,-z,now wex-protect-recover.c bkrp.c flag.c keyring.c $(CORE) -lsodium -o $@
+wex-protect-recover: wex-protect-recover.c keyring.c $(DOMAIN) $(CORE) $(HEADERS)
+	$(CC) $(CFLAGS) $(LAB) -Wl,-z,relro,-z,now wex-protect-recover.c keyring.c $(DOMAIN) $(CORE) -lsodium -o $@
 
 test-wexprot: test-wexprot.c wexprot.c wexprot.h
 	$(CC) $(CFLAGS) test-wexprot.c wexprot.c -o $@

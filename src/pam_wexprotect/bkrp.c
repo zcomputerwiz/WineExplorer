@@ -59,25 +59,34 @@ static void put_u32( uint8_t *p, uint32_t val )
     p[0] = val; p[1] = val >> 8; p[2] = val >> 16; p[3] = val >> 24;
 }
 
-static void __attribute__((noreturn)) run_helper( int in, int out, const char *ccache, pid_t parent )
+static void __attribute__((noreturn)) run_helper( int in, int out, const char *ccache, pid_t parent, int quiet )
 {
     char *argv[] = { "python3", "-I", BKRP_HELPER, NULL };
     char *env[] = { "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", NULL, NULL };
     char var[300];
+    sigset_t none;
+    int null;
 
     /* it survives the exec, and Python's own start-up is covered too (I3) */
     prctl( PR_SET_PDEATHSIG, SIGKILL );
     if (getppid() != parent) _exit( 127 );
     if (ccache && snprintf( var, sizeof(var), "KRB5CCNAME=%s", ccache ) < (int)sizeof(var)) env[2] = var;
-    /* (both are above 2: pipes, made with the three standard descriptors open) */
+    /* (a program that logs people on may have closed its standard descriptors: then the pipes have these numbers) */
+    if ((in = fcntl( in, F_DUPFD, 3 )) == -1 || (out = fcntl( out, F_DUPFD, 3 )) == -1) _exit( 127 );
+    if (quiet && ((null = open( "/dev/null", O_WRONLY )) == -1 || dup2( null, 2 ) == -1)) _exit( 127 );
     if (dup2( in, 0 ) == -1 || dup2( out, 1 ) == -1 || close_range( 3, ~0u, 0 ) || chdir( "/" )) _exit( 127 );
+    /* its alarm has to reach it, whatever the program around the module has blocked */
+    sigemptyset( &none );
+    sigprocmask( SIG_SETMASK, &none, NULL );
     signal( SIGPIPE, SIG_DFL );
+    signal( SIGALRM, SIG_DFL );
     execve( "/usr/bin/python3", argv, env );
     _exit( 127 );
 }
 
 /* REQUEST has HEAD free bytes in front. The answer's data in OUT, at most MAX bytes */
-static int call( uint32_t op, const char *ccache, uint8_t *request, size_t size, uint8_t *out, size_t max, size_t *out_len, unsigned int timeout_ms )
+static int call( uint32_t op, const char *ccache, uint8_t *request, size_t size, uint8_t *out, size_t max, size_t *out_len, unsigned int timeout_ms,
+                 int quiet )
 {
     uint8_t answer[HEAD + BKRP_WRAPPED_MAX + 1];
     unsigned int start = now_ms(), used;
@@ -96,7 +105,7 @@ static int call( uint32_t op, const char *ccache, uint8_t *request, size_t size,
         close( to[0] ); close( to[1] );
         return status;
     }
-    if (!(pid = fork())) run_helper( to[0], from[1], ccache, parent );
+    if (!(pid = fork())) run_helper( to[0], from[1], ccache, parent, quiet );
     close( to[0] );
     close( from[1] );
     /* less than a pipe holds, so this never waits */
@@ -152,12 +161,12 @@ int bkrp_wrap( uint32_t format, const void *cert, size_t cert_len, const void *s
     memcpy( p + 4, sid, sid_len );
     p += 4 + sid_len;
     memcpy( p, secret, 32 );
-    status = call( 2, NULL, request, p + 32 - (request + HEAD), out, BKRP_WRAPPED_MAX, out_len, timeout_ms );
+    status = call( 2, NULL, request, p + 32 - (request + HEAD), out, BKRP_WRAPPED_MAX, out_len, timeout_ms, 0 );
     explicit_bzero( request, sizeof(request) );
     return status;
 }
 
-int bkrp_restore( const char *ccache, const void *wrapped, size_t len, uint8_t secret[32], unsigned int timeout_ms )
+int bkrp_restore( const char *ccache, const void *wrapped, size_t len, uint8_t secret[32], unsigned int timeout_ms, int quiet )
 {
     uint8_t request[HEAD + BKRP_WRAPPED_MAX];
     size_t got = 0;
@@ -165,7 +174,7 @@ int bkrp_restore( const char *ccache, const void *wrapped, size_t len, uint8_t s
 
     if (len > BKRP_WRAPPED_MAX) return BKRP_BAD_REQUEST;
     memcpy( request + HEAD, wrapped, len );
-    status = call( 3, ccache, request, len, secret, 32, &got, timeout_ms );
+    status = call( 3, ccache, request, len, secret, 32, &got, timeout_ms, quiet );
     if (status == BKRP_OK && got != 32) status = BKRP_FAILED;
     if (status != BKRP_OK) explicit_bzero( secret, 32 );
     return status;

@@ -62,6 +62,7 @@
 #include "keyring.h"
 #include "lightdm.h"
 #include "protect.h"
+#include "recovery.h"
 
 /* the rest of the module is hidden: it shares its process with every other module */
 #define EXPORT __attribute__((visibility("default")))
@@ -69,6 +70,8 @@
 #define DEADLINE_MS  8000   /* the parent ends the child then */
 #define BUDGET_MS    6000   /* the child's own limit for key derivations */
 #define ASK_MS       1000   /* for lightdm's answer; out of the two above */
+#define RESTORE_MS   5000   /* for a domain controller's, at most (4.9.4); */
+#define SPARE_MS     700    /* and so much is left of the deadline after it, to write the file */
 #ifndef LIGHTDM
 #define LIGHTDM      "/usr/sbin/lightdm"
 #endif
@@ -130,6 +133,7 @@ struct job
     int            blank;         /* the account has no password: the shadow field is there and empty */
     enum protect_automatic automatic;
     unsigned int   used_ms;       /* of the deadline and the budget, before the child */
+    int            closed;        /* (in the child) a domain account's secret has to come back */
     const char    *ccache;        /* the logon's Kerberos tickets, for a domain account's recovery service; or NULL */
 };
 
@@ -176,13 +180,33 @@ static void child_keep_kek( void *arg, const struct protect_kek *kek )
 
 static void child_recover( void *arg, enum protect_recover why )
 {
-    const struct job *job = arg;
+    struct job *job = arg;
 
+    job->closed = why == PROTECT_CLOSED;
     if (flag_set( job->account.sid_name, job->ccache ))
         syslog( LOG_AUTHPRIV | LOG_INFO, "pam_wexprotect: %s: the recovery service cannot be asked for (error %d)", job->pw.pw_name, errno );
     if (why == PROTECT_NO_BACKUP)
         syslog( LOG_AUTHPRIV | LOG_INFO, "pam_wexprotect: %s: no domain controller has a copy of this account's key yet, so its protected data is not "
                 "bound to the password", job->pw.pw_name );
+}
+
+/* The password was changed elsewhere, and a controller may be there now: one try with what is left of the time, so that the session starts with the secret
+ * open. The flag is set already: whatever stops this, the service goes on */
+static void restore_now( const struct job *job, const struct protect *ctx, int dir_fd, unsigned int start )
+{
+    struct recovery r = { .ctx = ctx, .dir_fd = dir_fd, .ccache = job->ccache, .requests = 2, .quiet = 1 };
+    unsigned int end = start - job->used_ms + DEADLINE_MS - SPARE_MS;
+    uint8_t secret[WEXPROT_SECRET_SIZE];
+    struct wexprot file;
+
+    r.deadline_ms = recovery_now_ms() + RESTORE_MS;
+    if ((int)(r.deadline_ms - end) > 0) r.deadline_ms = end;
+    if (!r.deadline_ms) r.deadline_ms = 1;
+    signal( SIGPIPE, SIG_IGN );
+    if (protect_read( ctx, dir_fd, &file )) return;
+    if (file.count && !recovery_restore( &r, &file.records[0], secret ) && !recovery_finish( &r, &file.records[0], secret )) flag_withdraw();
+    explicit_bzero( secret, sizeof(secret) );
+    wexprot_free( &file );
 }
 
 static int become_user( const struct passwd *pw )
@@ -191,16 +215,17 @@ static int become_user( const struct passwd *pw )
            getuid() == pw->pw_uid && geteuid() == pw->pw_uid && setuid( 0 ) == -1;
 }
 
-static void __attribute__((noreturn)) run_child( const struct job *job, pid_t parent )
+static void __attribute__((noreturn)) run_child( struct job *job, pid_t parent )
 {
     struct protect ctx =
     {
         .sid = job->account.sid, .sid_len = job->account.sid_len, .name = job->account.sid_name,
         .digest = job->have_digest ? job->digest : NULL, .budget_ms = BUDGET_MS - job->used_ms,
         .automatic = job->automatic,
-        .add_key = child_add_key, .remove_keys = child_remove_keys, .log = child_log, .arg = (void *)job,
+        .add_key = child_add_key, .remove_keys = child_remove_keys, .log = child_log, .arg = job,
         .domain = job->account.domain, .get_key = child_get_key, .keep_kek = child_keep_kek, .recover = child_recover,
     };
+    unsigned int start = recovery_now_ms();
     int home_fd, dir_fd;
 
     /* the groups are root's to drop, so before the uid */
@@ -232,7 +257,11 @@ static void __attribute__((noreturn)) run_child( const struct job *job, pid_t pa
     if ((dir_fd = protect_open_folder( home_fd, 1 )) != -1)
     {
         if (job->new_password) protect_change( &ctx, dir_fd, job->password, job->new_password );
-        else protect_logon( &ctx, dir_fd, job->password );
+        else
+        {
+            protect_logon( &ctx, dir_fd, job->password );
+            if (job->closed) restore_now( job, &ctx, dir_fd, start );
+        }
     }
     else syslog( LOG_AUTHPRIV | LOG_WARNING, "pam_wexprotect: the protector folder cannot be used (error %d)", errno );
     _exit( 0 );
@@ -249,7 +278,7 @@ static unsigned int now_ms(void)
 }
 
 /* run the child under the deadline. How it ended does not matter to the logon */
-static void run_job( pam_handle_t *pamh, const struct job *job )
+static void run_job( pam_handle_t *pamh, struct job *job )
 {
     struct sigaction dfl = { .sa_handler = SIG_DFL }, old;
     unsigned int start = now_ms(), used;
@@ -274,11 +303,11 @@ static void run_job( pam_handle_t *pamh, const struct job *job )
             used = now_ms() - start + job->used_ms;
             got = fd == -1 ? 0 : poll( &pfd, 1, used < DEADLINE_MS ? DEADLINE_MS - used : 0 );
         } while (got == -1 && errno == EINTR);
-        if (got <= 0)
-        {
-            kill( pid, SIGKILL );
-            pam_syslog( pamh, LOG_WARNING, "the key step did not end in %d s: it was stopped", DEADLINE_MS / 1000 );
-        }
+        if (got <= 0) pam_syslog( pamh, LOG_WARNING, "the key step did not end in %d s: it is stopped", DEADLINE_MS / 1000 );
+        /* Also when it has ended by itself: the helper may have been stopped in the middle of something that it had started. The number is still the child's,
+         * nobody has waited for it yet */
+        kill( -pid, SIGKILL );
+        kill( pid, SIGKILL );
         if (fd != -1) close( fd );
         while (waitpid( pid, NULL, 0 ) == -1 && errno == EINTR) ;
     }

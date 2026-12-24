@@ -1,13 +1,17 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
-"""For test-recover.sh. A logon through PAM (service "login") that stays open until a file is gone:  test-recover.py USER FILE
-The password comes on standard input and is never printed. FILE gets one line when the session is open or the logon has failed."""
+"""For test-recover.sh. A logon through PAM (service "login") that stays open until a file is gone:  test-recover.py USER FILE [ignore]
+The password comes on standard input and is never printed. FILE gets one line when the session is open or the logon has failed.
+With "ignore" the program ignores SIGCHLD, as some that log people on do."""
 import ctypes
 import os
+import signal
 import sys
 import time
 
 user, state = sys.argv[1], sys.argv[2]
+if sys.argv[3:] == ['ignore']:
+    signal.signal(signal.SIGCHLD, signal.SIG_IGN)
 password = sys.stdin.readline().rstrip('\n').encode()
 pam, libc = ctypes.CDLL('libpam.so.0'), ctypes.CDLL(None)
 libc.calloc.restype = libc.strdup.restype = ctypes.c_void_p

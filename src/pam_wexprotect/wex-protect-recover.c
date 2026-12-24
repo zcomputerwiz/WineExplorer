@@ -44,12 +44,13 @@
 #include "flag.h"
 #include "keyring.h"
 #include "protect.h"
+#include "recovery.h"
 
 #ifndef BKRP_STATE
 #define BKRP_STATE "/var/lib/wineexplorer/bkrp"
 #endif
 
-#define HELPER_MS    35000      /* the helper ends itself after 30 s */
+#define WRAP_MS      35000      /* the helper ends itself after 30 s */
 #define REQUESTS_MAX 12         /* to the controller, in one run */
 #define FIRST_WAIT   3600       /* s, after a refusal; */
 #define NEXT_WAIT    86400      /* and after each later one (S2) */
@@ -57,12 +58,10 @@
 struct service
 {
     struct protect ctx;
-    int            dir_fd;
-    const char    *ccache;
+    struct recovery r;
     uint8_t        cert[BKRP_CERTIFICATE_MAX];
     size_t         cert_len;    /* 0: the domain's key is not here (yet) */
     uint8_t        guid[16];    /* its name, as in a wrapped copy */
-    int            requests;
     int            left;        /* there is something to do another time */
     int            refused;     /* a controller refused something in this run */
 };
@@ -137,71 +136,6 @@ static void recover( void *arg, enum protect_recover why ) { (void)arg; (void)wh
 
 /* ---- the work ---- */
 
-static int is_records( const struct wexprot_record *rec, const uint8_t secret[WEXPROT_SECRET_SIZE] )
-{
-    uint8_t kcv[WEXPROT_KCV_SIZE];
-
-    protect_kcv( secret, kcv );
-    return !memcmp( kcv, rec->kcv, sizeof(kcv) );
-}
-
-static int from_keyring( const struct service *s, const struct wexprot_record *rec, uint8_t secret[WEXPROT_SECRET_SIZE] )
-{
-    return !keyring_get( s->ctx.name, rec->id, secret ) && is_records( rec, secret );
-}
-
-static int ask( struct service *s, const void *wrapped, size_t len, uint8_t secret[WEXPROT_SECRET_SIZE] )
-{
-    if (!s->ccache || s->requests++ >= REQUESTS_MAX) return BKRP_UNREACHABLE;
-    return bkrp_restore( s->ccache, wrapped, len, secret, HELPER_MS );
-}
-
-/* The record's secret from a controller: BKRP_OK; BKRP_REFUSED when each of its active copies was refused or is of no use; BKRP_UNREACHABLE when
- * that is not known; -1 when it has none */
-static int restore( struct service *s, const struct wexprot_record *rec, uint8_t secret[WEXPROT_SECRET_SIZE] )
-{
-    const uint8_t *wrapped;
-    int ret = -1, status;
-    uint32_t i;
-    size_t len;
-
-    for (i = rec->count; i-- > 0;)  /* the newest first */
-    {
-        if (rec->protectors[i].state != WEXPROT_ACTIVE || !(len = protect_backup_data( &rec->protectors[i], &wrapped ))) continue;
-        status = ask( s, wrapped, len, secret );
-        if (status == BKRP_OK && is_records( rec, secret )) return BKRP_OK;
-        if (status == BKRP_OK)
-        {
-            syslog( LOG_WARNING, "the domain controller gave another secret back than the record's: it is not used" );
-            explicit_bzero( secret, WEXPROT_SECRET_SIZE );
-        }
-        else if (status != BKRP_REFUSED && status != BKRP_BAD_REQUEST) return BKRP_UNREACHABLE;
-        ret = BKRP_REFUSED;
-    }
-    return ret;
-}
-
-/* the current record's secret is at hand: is there a kept key of a password that waits for it (C2)? */
-static void use_kept_key( struct service *s, const struct wexprot_record *rec, const uint8_t secret[WEXPROT_SECRET_SIZE] )
-{
-    struct protect_kek kek, now;
-
-    if (keyring_get_pending( s->ctx.name, &kek, sizeof(kek) )) return;
-    if (protect_use_kek( &s->ctx, s->dir_fd, rec->id, secret, &kek )) s->left = 1;
-    else
-    {
-        syslog( LOG_INFO, "the new password opens the protected data from now on" );
-        /* a newer logon may have put another one there (S3) */
-        if (!keyring_get_pending( s->ctx.name, &now, sizeof(now) ))
-        {
-            if (!memcmp( now.salt, kek.salt, sizeof(kek.salt) )) keyring_drop_pending( s->ctx.name );
-            else s->left = 1;
-        }
-        explicit_bzero( &now, sizeof(now) );
-    }
-    explicit_bzero( &kek, sizeof(kek) );
-}
-
 /* a copy of the record for the domain's key, in this format: its length */
 static size_t find_copy( const struct service *s, const struct wexprot_record *rec, uint32_t format, int state, const uint8_t **wrapped )
 {
@@ -236,18 +170,18 @@ static void make_copy( struct service *s, const struct wexprot_record *rec, cons
     {
         if (!(len = find_copy( s, rec, format, WEXPROT_PENDING, &wrapped )))
         {
-            if ((status = bkrp_wrap( format, s->cert, s->cert_len, s->ctx.sid, s->ctx.sid_len, secret, out, &len, HELPER_MS )))
+            if ((status = bkrp_wrap( format, s->cert, s->cert_len, s->ctx.sid, s->ctx.sid_len, secret, out, &len, WRAP_MS )))
             {
                 syslog( LOG_WARNING, "no copy can be made for the domain's key (status %d)", status );
                 return;
             }
-            if (protect_add_backup( &s->ctx, s->dir_fd, rec->id, out, len )) return;
+            if (protect_add_backup( &s->ctx, s->r.dir_fd, rec->id, out, len )) return;
             wrapped = out;
         }
-        status = ask( s, wrapped, len, back );
+        status = recovery_ask( &s->r, wrapped, len, back );
         if (status == BKRP_OK && !memcmp( back, secret, sizeof(back) ))
         {
-            if (!protect_confirm_backup( &s->ctx, s->dir_fd, rec->id, wrapped, len, back ))
+            if (!protect_confirm_backup( &s->ctx, s->r.dir_fd, rec->id, wrapped, len, back ))
             {
                 syslog( LOG_NOTICE, "the domain can give this account's key back from now on" );
                 s->left = 0;
@@ -269,15 +203,12 @@ static void work( struct service *s )
     int open, status, copy_left;
     uint32_t i;
 
-    if (protect_read( &s->ctx, s->dir_fd, &file )) return;
+    if (protect_read( &s->ctx, s->r.dir_fd, &file )) return;
     if (!file.count) goto done;
-    if ((open = from_keyring( s, &file.records[0], secret ))) use_kept_key( s, &file.records[0], secret );
-    else if (!(status = restore( s, &file.records[0], secret )))
+    if ((open = recovery_from_keyring( &s->r, &file.records[0], secret ))) s->left = !!recovery_use_kept_key( &s->r, &file.records[0], secret );
+    else if (!(status = recovery_restore( &s->r, &file.records[0], secret )))
     {
-        syslog( LOG_NOTICE, "a domain controller has given this account's key back" );
-        /* in this order: a logon that finds the secret in the keyring may seal a still newer password, which must stay the active one */
-        use_kept_key( s, &file.records[0], secret );
-        if (protect_secret_back( &s->ctx, s->dir_fd, file.records[0].id, secret )) s->left = 1;
+        s->left = !!recovery_finish( &s->r, &file.records[0], secret );
         open = 1;
     }
     else if (status > 0)
@@ -287,12 +218,12 @@ static void work( struct service *s )
         {
             syslog( LOG_WARNING, "the domain controller refuses to give this account's key back" );
             s->refused = 1;
-            protect_note_refusal( &s->ctx, s->dir_fd, file.records[0].id, time( NULL ) );
+            protect_note_refusal( &s->ctx, s->r.dir_fd, file.records[0].id, time( NULL ) );
         }
     }
     if (!open) goto done;
 
-    protect_forget_refusal( &s->ctx, s->dir_fd );
+    protect_forget_refusal( &s->ctx, s->r.dir_fd );
     copy_left = s->left;
     s->left = 0;
     make_copy( s, &file.records[0], secret );
@@ -300,8 +231,8 @@ static void work( struct service *s )
     /* what neither a password nor a link has opened */
     for (i = 1; i < file.count; i++)
     {
-        if (from_keyring( s, &file.records[i], secret ) || (status = restore( s, &file.records[i], secret )) == -1) continue;
-        if (status == BKRP_OK && !protect_secret_back( &s->ctx, s->dir_fd, file.records[i].id, secret )) continue;
+        if (recovery_from_keyring( &s->r, &file.records[i], secret ) || (status = recovery_restore( &s->r, &file.records[i], secret )) == -1) continue;
+        if (status == BKRP_OK && !protect_secret_back( &s->ctx, s->r.dir_fd, file.records[i].id, secret )) continue;
         s->left = 1;
         if (status == BKRP_REFUSED) s->refused = 1;
         else break;
@@ -346,19 +277,21 @@ int main(void)
     s.ctx.recover = recover;
     s.ctx.log = log_msg;
     s.ctx.arg = &s;
-    s.ccache = flag.ccache[0] ? flag.ccache : NULL;
-    s.dir_fd = -1;
+    s.r.ctx = &s.ctx;
+    s.r.ccache = flag.ccache[0] ? flag.ccache : NULL;
+    s.r.requests = REQUESTS_MAX;
+    s.r.dir_fd = -1;
     if ((pw = getpwuid( getuid() )) && (home_fd = open( pw->pw_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC )) != -1)
     {
-        s.dir_fd = protect_open_folder( home_fd, 0 );
-        if (s.dir_fd == -1 && errno == ENOENT)  /* nothing was protected yet */
+        s.r.dir_fd = protect_open_folder( home_fd, 0 );
+        if (s.r.dir_fd == -1 && errno == ENOENT)  /* nothing was protected yet */
         {
             flag_drop( &flag );
             return 0;
         }
         close( home_fd );
     }
-    if (s.dir_fd == -1 || protect_init() || keyring_prepare())
+    if (s.r.dir_fd == -1 || protect_init() || keyring_prepare())
     {
         syslog( LOG_WARNING, "the protector folder or the keyring cannot be used (error %d)", errno );
         return 1;
