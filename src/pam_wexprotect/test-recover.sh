@@ -29,7 +29,7 @@ bad() { N=$((N+1)); F=$((F+1)); echo "$1=FAIL ${2:-}"; }
 check() { local n=$1; shift; "$@" && pass "$n" || bad "$n"; }
 CONF=$P/etc/samba/smb.conf
 stop_winbind() { local p; for p in $(pgrep -x winbindd); do [ "$(readlink /proc/$p/root)" = "$P" ] && kill "$p"; done; sleep 2; }
-finish() { rm -f "$P$T/open"; link up; [ ! -s "$P$T/smb.conf" ] || { stop_winbind; cat "$P$T/smb.conf" > "$CONF"; rm -f "$P$T/smb.conf"; }; rm -f "$D"/pw/recover*; }
+finish() { rm -f "$P$T/open"; link up; [ ! -s "$P$T/smb.conf" ] || { stop_winbind; cat "$P$T/smb.conf" > "$CONF"; rm -f "$P$T/smb.conf"; }; rm -f "$D"/pw/recover[0-9]; }
 
 b up || exit 1
 M=/proc/$(cat "$D/pc.pid")/root    # the member as it sees itself: its /run is a mount of its own
