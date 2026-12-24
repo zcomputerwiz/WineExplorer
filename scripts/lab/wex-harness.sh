@@ -460,6 +460,9 @@ if want bint; then
     x11case menuglass x11-menu-glass.sh "PASS x11 menu-glass"
     x11case thumbs x11-thumbnails.sh "PASS x11 thumbnails"
     x11case shape x11-fullscreen-shape.sh "PASS x11 fullscreen shape"
+    # the Fluent visual style, and changes of theme with programs open (BINT-94, 95)
+    x11case fluent x11-fluent-style.sh "PASS x11 fluent-style"
+    x11case fluent32 x11-fluent-style.sh "PASS x11 fluent-style" BITS=32
     # batch 1266: two monitors (Xorg with the dummy driver, BINT-65), Folder Options, the desktop's icons with single click
     x11case two x11-two-monitors.sh "PASS x11 two monitors"
     x11case folderopt ../folder-options-check.sh "PASS folder-options-check"

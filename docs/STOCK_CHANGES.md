@@ -12354,6 +12354,35 @@ same handle, list, messages and key table.
   rectangles are, whatever the thread's DPI awareness; the frame's width is taken in raw pixels.
 - Test: `CASE=max-monitor` of `scripts/wexbuild-root/wayland-placement-cases.sh`.
 
+## The Fluent visual style: newer edit and combo box parts, live system colours (2026-12-24)
+
+- `dlls/comctl32_v6/edit.c` (`EDIT_WM_NCPaint`): with a style that has the parts `EP_EDITBORDER_*` the border of an edit is
+  one of them, in the states normal, focused and disabled. The hot state is not drawn.
+- `dlls/comctl32_v6/combo.c`: with a style that has `CP_BORDER`, `CP_READONLY` and `CP_DROPDOWNBUTTONRIGHT` a combo box is
+  one frame with a state of its own; a drop-down list that is not owner-drawn is one button, and its text has no highlight
+  behind it. The older styles (Luna, Aero) do not have these parts and are drawn as before.
+- `dlls/win32u/sysparams.c` (`reload_sys_colors`), `message.c`: a process reads the system colours again when
+  `WM_SYSCOLORCHANGE` arrives from another process. Before, it kept what it had read first, until it was started again.
+- `dlls/win32u/sysparams.c` (`set_rgb_entry`), `brush.c`, `pen.c`: the brushes and pens of the system colours change their
+  colour in place, as on Windows, where the handle of `GetSysColorBrush` stays good. Before, they were deleted, in the one
+  process that set the colours.
+- `dlls/comctl32/commctrl.c` (`COMCTL32_ThemeChanged`): the controls' own copy of the system colours is read again.
+- Test: `scripts/wexbuild-root/x11-fluent-style.sh`.
+
+## Scroll bars under the mouse (2026-12-24, BINT-97, BINT-98)
+
+- `dlls/win32u/scroll.c` (`hover_info`, `get_hover_hit_test`), `defwnd.c`: the bar and the part that the mouse is over are kept, and a bar
+  that is painted for another reason than the mouse (a new position, `WM_NCPAINT`) has that look. Before, it was painted as if the mouse
+  were elsewhere, or, while a bar was held, every bar of every window as if the mouse were on that part of it. `update_scroll_hover`: a
+  standard bar loses the look also when the mouse goes on to another part of the frame, for which there is no `WM_NCMOUSELEAVE`.
+- `dlls/uxtheme/scrollbar.c`: with a style whose arrows have 20 pictures the parts that the mouse is not over have the state `HOVER` while
+  it is over the bar or holds it. Styles with 16 (Luna, Aero) are drawn as before.
+- The same file: the track of a scroll bar control is the style's, unless the parent answers `WM_CTLCOLORSCROLLBAR` with a brush of its own.
+  Before, the brush of `DefWindowProc` replaced it, a dither pattern. Not measured on Windows; `comctl32:misc` covers only a parent with a
+  brush of its own, which counts as before.
+- `dlls/comctl32_v6/combo.c` (`CBPaintText`): the background mode of the device context is put back.
+- Test: `scripts/scroll-hover-probe.c`, run by `x11-fluent-style.sh`.
+
 ## win32u/uxtheme/dwmapi/winex11: Windows 10/11 frames for every window (package C) (2026-12-23)
 
 All of it only with `DwmFrameEffects` on and `DwmFrameStyle` 0; the sizes were measured on Windows 11

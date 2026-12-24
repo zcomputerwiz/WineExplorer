@@ -221,6 +221,9 @@ echo "Building Fluent theme package..."
         "$STAGE_WINE/usr/local/share/wineexplorer/themes" \
         --source fluent="$SRC_CACHE/fluentui-system-icons" \
         --source tela="$SRC_CACHE/tela"
+    python3 "$ROOT_DIR/scripts/build_msstyles.py" \
+        "$ROOT_DIR/src/resources/themes/fluent-open" \
+        "$STAGE_WINE/usr/local/share/wineexplorer/themes/Fluent/Fluent.msstyles"
     python3 "$ROOT_DIR/scripts/build_iconpack.py" "$ROOT_DIR/assets/iconpacks/xp.json" \
         "$STAGE_WINE/usr/local/share/wineexplorer/themes" \
         --source reactos="$SRC_CACHE/reactos" \

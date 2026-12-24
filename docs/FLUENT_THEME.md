@@ -295,3 +295,34 @@ PASS (Bob desktop 5 s after logon); screenshots in /tmp/vmtest/gemini-wow64-test
   - `docs/ASSETS.md` (updated rip-check verification and cursor sources)
   - `docs/STOCK_CHANGES.md` (documented `user32` cursor reset and `shell32` module icon override)
   - `docs/iconpacks/fluent.md` & `docs/iconpacks/fluent-preview.png` (regenerated icon provenance)
+
+---
+
+## Visual style (2026-12-24, slices 1 and 2 of 4)
+
+`src/resources/themes/fluent-open` is an open visual style for the Fluent theme, in the light look of Windows 11:
+
+- `textfiles/NormalFluent.INI`: colours, fonts and sizes, as measured on Windows 11 with `scripts/style-numbers-probe.c`.
+- `parts.py`: draws the pictures of the parts as SVG when the style is built. They are our own drawings from the measured
+  sizes and colours; nothing is copied or traced. Borders are one pixel at every scale, as on Windows; check boxes, radio
+  buttons and arrows have a picture for each scale (96, 120, 144, 192, 240, 288 DPI).
+- `Fluent.theme`: the theme file. `scripts/build_iconpack.py` adds the icon pack and the cursors.
+- `installer/package-wine.sh` builds `Fluent.msstyles` beside the icon pack.
+
+What it has: push buttons, check boxes, radio buttons, group boxes, command links, edits, combo boxes (slice 1); scroll bars
+and tabs (slice 2). Everything else is drawn as with Windows Classic, in Fluent's colours, until its slice: lists, headers,
+tool tips, menus, status bars, tool bars, spin buttons, progress and track bars (3); the dark parts (4).
+
+- **Scroll bars** are a thin line without arrows. While the mouse is on the bar, or holds its thumb, the line is thick and
+  the arrows show, as on Windows 11. The width of both follows the scale. The arrows grow with the scale too; Windows 11 keeps
+  them at one size from 144 DPI on.
+- **Tabs** at the top are flat with a line around them. Tabs at the side or below are drawn as with Windows Classic, as
+  Wine does for every theme.
+
+- **Window frames** are not in the style: `uxtheme` draws them (`FrameStyle`).
+- **The taskbar and the Start menu** stay as they were with Fluent. `theme_is_visual_styles_active()` (`themeui.dll`) says
+  yes only for a style with a taskbar part, so the shell does not take the style's push button for its Start button.
+- **Desktop colour**: the blue of the theme file. Windows 11 has black there, under its wallpaper.
+- **Not there**: the fading between two states (Windows: 100 to 225 ms); Wine's controls do not do that for any theme.
+- **Changing themes**: a theme file without `ColorizationColor` takes back the frame colour that the theme before it set, and the open
+  Luna and Aero styles define every system colour, so nothing of Fluent is left after the way back.
