@@ -394,3 +394,32 @@ Both after-runs hit the same `stat` on an Explorer worker. The
 drive-identity cache lock is unchanged; other Unix-path opens that
 need it can still wait behind the stalled probe. Actual free-space
 latency and network icon animation were not measured.
+
+### Opening desktop shortcuts
+
+The `shortcut-action` fixture activates a local `.lnk` to a stalled
+folder. It keeps the gate held past the 250 ms preflight, samples the
+windows, then releases the gate and checks that the target opens.
+
+| Probe | Before: Desktop / tray (ms, timeouts) | After (ms, replies) |
+|---|---|---|
+| x86_64 | 501 / 500 | 0 / 0 |
+| i386 | 500 / 501 | 0 / 0 |
+
+Before, the Explorer main thread blocked checking `FreezeTarget.pif`
+during `ShellExecuteW`. After, a shell worker blocked on the target and
+a separate Explorer PID reached the `.pif` check with the gate still
+held. Both target windows opened after release. Both ungated shortcut
+controls also opened their targets. Startup of the helper is not needed
+when the preflight answers; those controls did not measure focus or
+click-to-open latency. Earlier baseline runs reached the expected
+timeout and opened the target but the runner exited 1 when it removed
+the gate twice; the corrected baseline returned 0 at each width.
+
+The worker loads the link without resolving it interactively, and
+checks the item, stored target and working folder. The fast path keeps
+the original `ShellExecuteW`; the slow path uses the same verb and flags
+via `ShellExecuteExW` in an Explorer helper. Wine's `start.exe` performs
+additional fallback and error handling and is not equivalent. A quick
+probe is not a guarantee: a path can stop answering after the check or
+link resolution can search locations not present in the stored link.

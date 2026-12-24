@@ -60,6 +60,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 #define WM_RECYCLE_BIN_CHANGED (WM_APP + 61)
 #define IDT_DESKTOP_FOLDERS 1
 #define IDT_DESKTOP_WALLPAPER 2
+#define IDT_DESKTOP_ACTIONS 3
 #ifndef WM_DPICHANGED
 #define WM_DPICHANGED 0x02E0
 #endif
@@ -1282,6 +1283,153 @@ void desktop_view_paint(HDC hdc, const RECT *clip_rect)
     DeleteDC(mem_dc);
 }
 
+struct desktop_probe
+{
+    WCHAR path[MAX_PATH];
+    BOOL answered;
+};
+
+static void probe_shortcut(void *arg)
+{
+    struct desktop_probe *probe = arg;
+    IShellLinkW *link;
+    IPersistFile *file;
+
+    if (GetFileAttributesW(probe->path) != INVALID_FILE_ATTRIBUTES &&
+        SUCCEEDED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&link)))
+    {
+        if (SUCCEEDED(IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&file)))
+        {
+            if (SUCCEEDED(IPersistFile_Load(file, probe->path, STGM_READ)))
+            {
+                WCHAR path[MAX_PATH];
+
+                if (IShellLinkW_GetPath(link, path, ARRAY_SIZE(path), NULL, SLGP_RAWPATH) == S_OK && path[0])
+                    GetFileAttributesW(path);
+                if (SUCCEEDED(IShellLinkW_GetWorkingDirectory(link, path, ARRAY_SIZE(path))) && path[0])
+                    GetFileAttributesW(path);
+            }
+            IPersistFile_Release(file);
+        }
+        IShellLinkW_Release(link);
+    }
+    /* A prompt error or missing target still counts as a reply. */
+    probe->answered = TRUE;
+}
+
+static BOOL desktop_path_answers(const WCHAR *path)
+{
+    struct path_job *job;
+    struct desktop_probe *probe = calloc(1, sizeof(*probe));
+    BOOL answered;
+
+    if (!probe) return FALSE;
+    lstrcpyW(probe->path, path);
+    if (!(job = path_job_start(probe->path, probe, probe_shortcut, free)))
+    {
+        free(probe);
+        return FALSE;
+    }
+    answered = path_job_wait(job, 250) && probe->answered;
+    path_job_release(job);
+    return answered;
+}
+
+static struct
+{
+    HANDLE process;
+    WCHAR path[MAX_PATH];
+} desktop_actions[8];
+
+/* Destination allows two characters for every input character, plus quotes. */
+static WCHAR *quote_action_argument(WCHAR *out, const WCHAR *arg)
+{
+    *out++ = '"';
+    for (;;)
+    {
+        size_t slashes = 0, i;
+
+        while (*arg == '\\') { ++slashes; ++arg; }
+        if (!*arg || *arg == '"') slashes *= 2;
+        if (*arg == '"') ++slashes;
+        for (i = 0; i < slashes; ++i) *out++ = '\\';
+        if (!*arg) break;
+        *out++ = *arg++;
+    }
+    *out++ = '"';
+    *out = 0;
+    return out;
+}
+
+static void reap_desktop_actions(BOOL closing)
+{
+    unsigned int i;
+    BOOL active = FALSE;
+
+    for (i = 0; i < ARRAY_SIZE(desktop_actions); ++i)
+    {
+        if (!desktop_actions[i].process) continue;
+        if (closing || WaitForSingleObject(desktop_actions[i].process, 0) != WAIT_TIMEOUT)
+        {
+            CloseHandle(desktop_actions[i].process);
+            desktop_actions[i].process = NULL;
+        }
+        else active = TRUE;
+    }
+    if (!active) KillTimer(g_desktop_view.hwnd, IDT_DESKTOP_ACTIONS);
+}
+
+static BOOL desktop_action_pending(const WCHAR *path)
+{
+    unsigned int i;
+
+    reap_desktop_actions(FALSE);
+    for (i = 0; i < ARRAY_SIZE(desktop_actions); ++i)
+        if (desktop_actions[i].process && !wcsicmp(desktop_actions[i].path, path)) return TRUE;
+    return FALSE;
+}
+
+static void hand_off_shortcut(const WCHAR *path, const WCHAR *args)
+{
+    WCHAR app[MAX_PATH], cmd[4 * MAX_PATH + 64] = L"explorer.exe /wex-desktop-open ";
+    STARTUPINFOW startup = {sizeof(startup)};
+    PROCESS_INFORMATION process;
+    UINT len, i, slot = ARRAY_SIZE(desktop_actions);
+    WCHAR *end;
+
+    reap_desktop_actions(FALSE);
+    for (i = 0; i < ARRAY_SIZE(desktop_actions); ++i)
+    {
+        if (!desktop_actions[i].process) slot = i;
+        else if (!wcsicmp(desktop_actions[i].path, path)) return;
+    }
+    if (slot == ARRAY_SIZE(desktop_actions))
+    {
+        WARN("Too many pending desktop actions for %s\n", debugstr_w(path));
+        return;
+    }
+    len = GetSystemDirectoryW(app, ARRAY_SIZE(app));
+    if (!len || len + ARRAY_SIZE(L"\\explorer.exe") > ARRAY_SIZE(app))
+    {
+        WARN("Cannot find the desktop action helper\n");
+        return;
+    }
+    lstrcpyW(app + len, L"\\explorer.exe");
+    end = quote_action_argument(cmd + lstrlenW(cmd), path);
+    *end++ = ' ';
+    quote_action_argument(end, args);
+    if (!CreateProcessW(app, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process))
+    {
+        WARN("Cannot start the desktop action helper: %lu\n", GetLastError());
+        return;
+    }
+    CloseHandle(process.hThread);
+    TRACE("Started Desktop action helper pid %lu for %s\n", process.dwProcessId, debugstr_w(path));
+    desktop_actions[slot].process = process.hProcess;
+    lstrcpyW(desktop_actions[slot].path, path);
+    SetTimer(g_desktop_view.hwnd, IDT_DESKTOP_ACTIONS, 200, NULL);
+}
+
 static void execute_item(DESKTOP_ITEM *item)
 {
     WCHAR param[MAX_PATH * 2];
@@ -1294,6 +1442,16 @@ static void execute_item(DESKTOP_ITEM *item)
     if (item->type == DESKTOP_ITEM_NAMESPACE)
     {
         shellfolder_open(item->csidl, FALSE);
+        return;
+    }
+
+    if (item->type == DESKTOP_ITEM_SHORTCUT)
+    {
+        if (desktop_action_pending(item->target_path)) return;
+        if (desktop_path_answers(item->target_path))
+            ShellExecuteW(NULL, L"open", item->target_path,
+                          item->arguments[0] ? item->arguments : NULL, NULL, SW_SHOWNORMAL);
+        else hand_off_shortcut(item->target_path, item->arguments);
         return;
     }
 
@@ -1726,6 +1884,11 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
     }
 
     case WM_TIMER:
+        if (wparam == IDT_DESKTOP_ACTIONS)
+        {
+            reap_desktop_actions(FALSE);
+            return 0;
+        }
         if (wparam == IDT_DESKTOP_WALLPAPER)
         {
             check_wallpaper(0);
@@ -1740,6 +1903,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         return DefWindowProcW(hwnd, msg, wparam, lparam);
 
     case WM_DESTROY:
+        reap_desktop_actions(TRUE);
         KillTimer(hwnd, IDT_DESKTOP_WALLPAPER);
         drop_wallpaper_request();
         if (g_desktop_view.hbm_wallpaper) DeleteObject(g_desktop_view.hbm_wallpaper);

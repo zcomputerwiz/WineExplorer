@@ -207,10 +207,47 @@ static BOOL open_browser(const WCHAR *root, const WCHAR *selection, BOOL mode, i
     return open ? open(root, selection, mode, show) : FALSE;
 }
 
+static BOOL desktop_open_shortcut(const WCHAR *path, const WCHAR *args)
+{
+    SHELLEXECUTEINFOW execute = {sizeof(execute)};
+
+    /* Match ShellExecuteW on the desktop, including its UI flags. */
+    execute.fMask = SEE_MASK_FLAG_NO_UI;
+    execute.lpVerb = L"open";
+    execute.lpFile = path;
+    execute.lpParameters = args && args[0] ? args : NULL;
+    execute.nShow = SW_SHOWNORMAL;
+    return ShellExecuteExW(&execute);
+}
+
+static void run_desktop_open(void)
+{
+    WCHAR **argv;
+    int argc;
+    BOOL ok = FALSE;
+
+    if ((argv = CommandLineToArgvW(GetCommandLineW(), &argc)))
+    {
+        if (argc == 4 && argv[2][0] && SUCCEEDED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED)))
+        {
+            TRACE("Desktop action helper opening %s\n", debugstr_w(argv[2]));
+            ok = desktop_open_shortcut(argv[2], argv[3]);
+            CoUninitialize();
+        }
+        LocalFree(argv);
+    }
+    if (!ok) WARN("Desktop shortcut helper did not open the item\n");
+    ExitProcess(ok ? EXIT_SUCCESS : EXIT_FAILURE);
+}
+
 BOOL WINAPI WexShellCommand(DWORD version, WCHAR *cmdline, int cmdshow)
 {
+    static const WCHAR desktop_open[] = L"/wex-desktop-open ";
     WCHAR *p;
     if (version != WEX_SHELL_VERSION || !cmdline) return FALSE;
+    p = cmdline;
+    while (iswspace(*p)) p++;
+    if (!wcsncmp(p, desktop_open, ARRAY_SIZE(desktop_open) - 1)) run_desktop_open();
     for (p = cmdline; *p; p++)
     {
         if ((p == cmdline || iswspace(p[-1])) && !wcsnicmp(p, L"/shell", 6) &&

@@ -4,13 +4,13 @@
 set -euo pipefail
 
 source_dir=$(cd -- "$(dirname -- "$0")" && pwd)
-usage() { echo "Usage: $0 WOW64_BUILD OWNED_OUTPUT_PARENT desktop|shortcut|drive|folder|server|close|visual|programs|recent|toolbar|task|wallpaper|theme [32|64]" >&2; exit 2; }
+usage() { echo "Usage: $0 WOW64_BUILD OWNED_OUTPUT_PARENT desktop|shortcut|drive|folder|server|close|visual|programs|recent|toolbar|task|wallpaper|theme|shortcut-action|shortcut-local [32|64]" >&2; exit 2; }
 
 if [[ ${1:-} != --inside ]]; then
     [[ $# -ge 3 && $# -le 4 ]] || usage
     build=$(realpath -- "$1")
     output=$(realpath -- "$2")
-    case $3 in desktop|shortcut|drive|folder|server|close|visual|programs|recent|toolbar|task|wallpaper|theme) ;; *) usage ;; esac
+    case $3 in desktop|shortcut|drive|folder|server|close|visual|programs|recent|toolbar|task|wallpaper|theme|shortcut-action|shortcut-local) ;; *) usage ;; esac
     case ${4:-64} in 32|64) ;; *) usage ;; esac
     test -x "$build/wine" && test -x "$build/server/wineserver"
     run=$(mktemp -d -- "$output/freeze-$3.XXXXXX")
@@ -81,7 +81,7 @@ elif [[ $scenario == desktop || $scenario == close ]]; then
     export WEX_FREEZE_PATH
     WEX_FREEZE_PATH=$(realpath -- "$linkdir/FreezeMount")
 elif [[ $scenario != visual ]]; then
-    case "$scenario" in programs|recent|task|wallpaper|theme) ;; *) ln -s -- "$WEX_FREEZE_PATH" "$linkdir/FreezeMount" ;; esac
+    case "$scenario" in programs|recent|task|wallpaper|theme|*-action|*-local) ;; *) ln -s -- "$WEX_FREEZE_PATH" "$linkdir/FreezeMount" ;; esac
 fi
 if [[ $scenario == visual ]]; then
     python3 "$source_dir/ui-freeze-visual.py" fixture "$linkdir"
@@ -93,6 +93,10 @@ elif [[ $scenario == wallpaper ]]; then
     timeout 30 "$WINELOADER" "$run/probe.exe" set-wallpaper "$(winpath "$WEX_FREEZE_PATH/test.bmp")" >"$run/wallpaper.log" 2>&1
 elif [[ $scenario == theme ]]; then
     printf '[Theme]\r\nDisplayName=Freeze fixture\r\n' > "$WEX_FREEZE_PATH/Freeze.theme"
+elif [[ $scenario == shortcut-* ]]; then
+    mkdir "$WEX_FREEZE_PATH/FreezeTarget"
+    timeout 30 "$WINELOADER" "$run/probe.exe" link "$(winpath "$linkdir/FreezeShortcut.lnk")" \
+        "$(winpath "$WEX_FREEZE_PATH/FreezeTarget")" >"$run/link.log" 2>&1
 elif [[ $scenario != toolbar ]]; then
     ln -s -- "$HOME/stalled" "$WINEPREFIX/dosdevices/t:"
     timeout 30 "$WINELOADER" "$run/probe.exe" link "$(winpath "$linkdir/FreezeShortcut.lnk")" 'T:\' >"$run/link.log" 2>&1
@@ -109,14 +113,17 @@ if [[ $scenario == visual ]]; then
     pause_until 30 test -f "$run/observer-ready" || { cat "$run/visual.log"; exit 1; }
     python3 "$source_dir/ui-freeze-visual.py" stamp "$run/launch-ns"
 fi
-WINEDEBUG=${WEX_FREEZE_SHELL_DEBUG:-err+all,warn+explorer} \
+shell_debug=${WEX_FREEZE_SHELL_DEBUG:-err+all,warn+explorer}
+case "$scenario" in *-action|*-local) shell_debug="$shell_debug,trace+explorer" ;; esac
+WINEDEBUG=$shell_debug \
     "$WINELOADER" explorer.exe /desktop=Default,1280x800 /shell >"$run/shell.log" 2>&1 & shell=$!; pids+=("$shell")
 sleep 3
 if [[ $scenario == task ]]; then
     env -u LD_PRELOAD "$WINELOADER" "$WEX_FREEZE_PATH/FreezeTask.exe" task-app "$(winpath "$run/trigger")" >"$run/task.log" 2>&1 & pids+=("$!")
     pause_until 100 grep -qs '^APP_READY$' "$run/task.log" || { cat "$run/task.log"; exit 1; }
 elif [[ $scenario != close && $scenario != visual && $scenario != programs && $scenario != recent &&
-        $scenario != toolbar && $scenario != wallpaper && $scenario != theme ]]; then
+        $scenario != toolbar && $scenario != wallpaper && $scenario != theme && $scenario != *-action &&
+        $scenario != *-local ]]; then
     "$WINELOADER" explorer.exe "$(winpath "$folder")" >"$run/folder.log" 2>&1 & pids+=("$!")
     "$WINELOADER" explorer.exe '::{20D04FE0-3AEA-1069-A2D8-08002B30309D}' >"$run/drives.log" 2>&1 & pids+=("$!")
 fi
@@ -143,7 +150,8 @@ if [[ $scenario == visual ]]; then
     cat "$run/visual.log" "$run/probe.log"
     exit "$rc"
 fi
-touch "$WEX_FREEZE_GATE" "$run/trigger"
+if [[ $scenario != *-local ]]; then touch "$WEX_FREEZE_GATE"; fi
+touch "$run/trigger"
 if [[ $scenario == server ]]; then
     "$WINELOADER" "$run/probe.exe" open 'T:\server-open.txt' >"$run/open.log" 2>&1 & pids+=("$!")
 fi
@@ -152,25 +160,42 @@ if [[ $scenario == close ]]; then
         echo "FAIL no blocked Desktop listing in the measured prefix"
         exit 2
     fi
-elif ! pause_until 60 test -s "$WEX_FREEZE_LOG"; then
+elif [[ $scenario != *-local ]] && ! pause_until 60 test -s "$WEX_FREEZE_LOG"; then
     echo "NOTE no intercepted call for $scenario; sampling anyway"
 fi
+# Leave the gate armed past the preflight budget and helper startup.
+if [[ $scenario == *-action ]]; then sleep 1; fi
 touch "$run/sample"
+if [[ $scenario == *-action || $scenario == *-local ]]; then
+    pause_until 200 probe_says SAMPLED || :
+    if ! grep -qs '^SAMPLED$' "$run/probe.log"; then
+        cat "$run/probe.log"; echo "FAIL action sampler did not finish"; exit 1
+    fi
+    rm -f -- "$WEX_FREEZE_GATE"
+    touch "$run/released"
+fi
 pause_until 200 probe_says DONE || :
 if ! grep -qs '^DONE$' "$run/probe.log"; then
     echo "FAIL sampler did not finish successfully while gate held (server pid $server)"
     cat "$run/probe.log"
     if [[ -s $WEX_FREEZE_LOG ]]; then cat "$WEX_FREEZE_LOG"; fi
+    if [[ $scenario == *-action || $scenario == *-local ]]; then
+        grep 'Desktop action helper' "$run/shell.log" || :
+        if [[ $scenario == *-local ]] && grep -q 'Desktop action helper' "$run/shell.log"; then
+            echo "FAIL healthy action started the helper"
+            exit 1
+        fi
+    fi
     if [[ $scenario == server ]] && grep -q "^$server/" "$WEX_FREEZE_LOG"; then
-        rm -- "$WEX_FREEZE_GATE"
+        rm -f -- "$WEX_FREEZE_GATE"
         pause_until 100 grep -qs '^DONE$' "$run/probe.log" &&
             echo "NOTE sampler resumed after releasing the wineserver"
     fi
     exit 1
 fi
-rm -- "$WEX_FREEZE_GATE"
+rm -f -- "$WEX_FREEZE_GATE"
 cat "$run/probe.log"
 printf 'Server pid: %s\n' "$server"
 if [[ -s $WEX_FREEZE_LOG ]]; then cat "$WEX_FREEZE_LOG"; fi
 if grep -q '^healthy .* no-reply' "$run/probe.log"; then echo "FAIL unresponsive control"; exit 1; fi
-if [[ ! -s $WEX_FREEZE_LOG ]]; then echo "INCONCLUSIVE no intercepted call"; exit 2; fi
+if [[ $scenario != *-local && ! -s $WEX_FREEZE_LOG ]]; then echo "INCONCLUSIVE no intercepted call"; exit 2; fi
