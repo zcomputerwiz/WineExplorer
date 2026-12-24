@@ -56,7 +56,8 @@ look()      # NAME: a picture, and the state in a file of its own
 theme Classic; look classic-before; theme Fluent; (THEME_PAGE=x timeout 300 ./wine "$OUT/gallery.exe" - >/dev/null 2>&1 &); sleep 4; look before
 contrast switch-on on; look black
 timeout 90 ./wine "$OUT/layout.exe" "Z:$OUT/layout" >/dev/null 2>&1
-contrast switch-white on "High Contrast White"; look white
+contrast switch-white on "High Contrast White"
+./wine taskkill /f /im gallery.exe >/dev/null 2>&1; (THEME_PAGE=x timeout 300 ./wine "$OUT/gallery.exe" - >/dev/null 2>&1 &); sleep 4; look white
 contrast switch-off off; look after
 theme HighContrastWhite; look theme-white
 theme Classic; look classic
@@ -83,8 +84,10 @@ d = same("before", "after"); check("off again: the state is as before", not d, "
 d = same("classic-before", "classic"); check("Windows Classic after it: the state is as before", not d, "; ".join(d[:4]))
 check("the sizes of Windows 11", has("black", "caption 23 frame 8"), text("black")[-2])
 im = picture("black"); w = picture("white")
-# the gallery's first window: 440 x 420 at 40, 40; its frame is 8 wide, the caption 30 high
-check("black: a line round the window, then the caption's colour", [im.getpixel((x, 300)) for x in (40, 41, 47)] == [(0, 0, 0), (0xf5, 0xc5, 0x2a), (0xf5, 0xc5, 0x2a)], [im.getpixel((x, 300)) for x in (40, 41, 47)])
+# the gallery's first window: 440 x 420 at 40, 40. The one that was open before "black" keeps its narrow frame (BINT-96), the one started in "white" has 8 and 30
+edge = lambda im, xs: [im.getpixel((x, 300)) for x in xs]
+check("black: a line round the window, then the caption's colour", edge(im, (40, 41, 42)) == [(0, 0, 0), (0xf5, 0xc5, 0x2a), (0xf5, 0xc5, 0x2a)], edge(im, (40, 41, 42)))
+check("white: the same, seven pixels wide", edge(w, (40, 41, 47, 48)) == [(255,) * 3, (0x36, 0x58, 0x79), (0x36, 0x58, 0x79), (0xff, 0xfa, 0xef)], edge(w, (40, 41, 47, 48)))
 n = count(im, (56, 340, 462, 425), (255,) * 3); check("black: the list has followed the colours", n < 2000, f"{n} white pixels")
 n = count(im, (150, 42, 330, 68), (0xf5, 0xc5, 0x2a)); check("black: the active window's caption", n > 3000, f"{n} pixels")
 n = count(w, (150, 42, 330, 68), (0x36, 0x58, 0x79)); check("white: the active window's caption", n > 3000, f"{n} pixels")
