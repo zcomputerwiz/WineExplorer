@@ -12216,3 +12216,18 @@ without the host, as before.
 - The same place, and `wayland_surface.c` (`wayland_surface_get_rect_in_monitor`): the monitor is looked up in raw coordinates, as the
   rectangles are, whatever the thread's DPI awareness; the frame's width is taken in raw pixels.
 - Test: `CASE=max-monitor` of `scripts/wexbuild-root/wayland-placement-cases.sh`.
+
+## The Fluent visual style: newer edit and combo box parts, live system colours (2026-12-24)
+
+- `dlls/comctl32_v6/edit.c` (`EDIT_WM_NCPaint`): with a style that has the parts `EP_EDITBORDER_*` the border of an edit is
+  one of them, in the states normal, focused and disabled. The hot state is not drawn.
+- `dlls/comctl32_v6/combo.c`: with a style that has `CP_BORDER`, `CP_READONLY` and `CP_DROPDOWNBUTTONRIGHT` a combo box is
+  one frame with a state of its own; a drop-down list that is not owner-drawn is one button, and its text has no highlight
+  behind it. The older styles (Luna, Aero) do not have these parts and are drawn as before.
+- `dlls/win32u/sysparams.c` (`reload_sys_colors`), `message.c`: a process reads the system colours again when
+  `WM_SYSCOLORCHANGE` arrives from another process. Before, it kept what it had read first, until it was started again.
+- `dlls/win32u/sysparams.c` (`set_rgb_entry`), `brush.c`, `pen.c`: the brushes and pens of the system colours change their
+  colour in place, as on Windows, where the handle of `GetSysColorBrush` stays good. Before, they were deleted, in the one
+  process that set the colours.
+- `dlls/comctl32/commctrl.c` (`COMCTL32_ThemeChanged`): the controls' own copy of the system colours is read again.
+- Test: `scripts/wexbuild-root/x11-fluent-style.sh`.
