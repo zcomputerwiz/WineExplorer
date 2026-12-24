@@ -12394,3 +12394,10 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
 - `add_modes`: a saved mode that is "detached" is replaced when the monitor is attached, as after unplugging and plugging in.
 - `move_windows_with_monitors`: the window of a program that is not DPI-aware covers its monitor also when it is a pixel off by rounding.
 - Test: `scripts/wexbuild-root/temporary-mode.sh`.
+
+## winewayland: the last size of a resize with the mouse (BINT-100) (2026-12-24)
+
+- `dlls/winewayland.drv/window.c` (`wayland_configure_window()`): a size is also taken from the configure that ends a resize with the mouse.
+  It has no `resizing` state any more, but it is the last size the user gave. The compositor never sent that state, so a Windows program's
+  window did not follow the mouse at all (wexcomp `interactive.c`, `xdg.c`, `view_impl.set_resizing`).
+- Test: `scripts/wexbuild-root/wayland-mouse-resize.sh`.
