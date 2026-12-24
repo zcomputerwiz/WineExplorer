@@ -39,6 +39,7 @@
 #include "shellres.h"
 #include "search_dispatch.h"
 #include "module.h"
+#include "path_job.h"
 
 
 #define TB_CLASS        L"WineTaskbarToolbar"
@@ -64,6 +65,7 @@ static int gripper_w(void)
 #define IDM_REFRESH     4
 #define IDM_OVERFLOW    100
 #define MAX_ITEMS_OVERFLOW 64
+#define IDT_FOLDER_LIST 1
 
 typedef struct _TB_ITEM
 {
@@ -73,6 +75,22 @@ typedef struct _TB_ITEM
     HICON icon;
     int x, w;               /* position inside the toolbar, when it fits */
 } TB_ITEM;
+
+struct toolbar_listing
+{
+    WCHAR path[MAX_PATH];
+    TB_ITEM items[MAX_ITEMS];
+    int count;
+    BOOL complete;
+};
+
+struct toolbar_folder_slot
+{
+    WCHAR path[MAX_PATH];
+    struct path_job *job;
+    struct toolbar_listing *pending, *visible;
+    BOOL reload;
+};
 
 typedef struct _TOOLBAR
 {
@@ -87,7 +105,8 @@ typedef struct _TOOLBAR
     int visible;            /* items that fit; the rest are in the chevron menu */
     int hot, down;
     BOOL tracking, chevron_hot, chevron_down;
-    BOOL show_text;
+    BOOL show_text, menu_open;
+    struct toolbar_folder_slot folders[2];
 } TOOLBAR;
 
 static TOOLBAR g_tb[TOOLBAR_COUNT];
@@ -192,29 +211,74 @@ static void add_item(TOOLBAR *tb, const WCHAR *path, const WCHAR *name, HICON ic
     item->csidl = -1;
 }
 
-static void add_folder_items(TOOLBAR *tb, const WCHAR *dir)
+static void read_toolbar_listing(void *arg)
 {
+    struct toolbar_listing *listing = arg;
     WCHAR pattern[MAX_PATH];
     WIN32_FIND_DATAW fd;
     HANDLE find;
-    int first = tb->count;
+    DWORD error;
 
-    swprintf(pattern, MAX_PATH, L"%s\\*", dir);
-    if ((find = FindFirstFileW(pattern, &fd)) == INVALID_HANDLE_VALUE) return;
+    if (swprintf(pattern, MAX_PATH, L"%s\\*", listing->path) < 0) return;
+    if ((find = FindFirstFileW(pattern, &fd)) == INVALID_HANDLE_VALUE)
+    {
+        error = GetLastError();
+        listing->complete = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+        return;
+    }
     do
     {
         SHFILEINFOW info = {0};
         WCHAR path[MAX_PATH];
+        TB_ITEM *item;
 
         if ((fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) || !wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..") ||
             !wcsicmp(fd.cFileName, L"desktop.ini") || !wcsicmp(fd.cFileName, L"Show Desktop.scf"))
             continue;
-        swprintf(path, MAX_PATH, L"%s\\%s", dir, fd.cFileName);
+        if (swprintf(path, MAX_PATH, L"%s\\%s", listing->path, fd.cFileName) < 0) continue;
         SHGetFileInfoW(path, fd.dwFileAttributes, &info, sizeof(info), SHGFI_ICON | SHGFI_SMALLICON | SHGFI_DISPLAYNAME);
-        add_item(tb, path, info.szDisplayName[0] ? info.szDisplayName : fd.cFileName, info.hIcon);
-    } while (FindNextFileW(find, &fd));
+        item = &listing->items[listing->count++];
+        lstrcpyW(item->path, path);
+        lstrcpyW(item->name, info.szDisplayName[0] ? info.szDisplayName : fd.cFileName);
+        item->icon = info.hIcon;
+    } while (listing->count < MAX_ITEMS && FindNextFileW(find, &fd));
+    listing->complete = listing->count == MAX_ITEMS || GetLastError() == ERROR_NO_MORE_FILES;
     FindClose(find);
-    qsort(&tb->items[first], tb->count - first, sizeof(TB_ITEM), compare_items);
+}
+
+static void free_toolbar_listing(void *arg)
+{
+    struct toolbar_listing *listing = arg;
+    int i;
+
+    if (!listing) return;
+    for (i = 0; i < listing->count; i++)
+        if (listing->items[i].icon) DestroyIcon(listing->items[i].icon);
+    free(listing);
+}
+
+static void clear_toolbar_folder(struct toolbar_folder_slot *slot)
+{
+    path_job_release(slot->job);
+    free_toolbar_listing(slot->visible);
+    memset(slot, 0, sizeof(*slot));
+}
+
+static void start_toolbar_listing(struct toolbar_folder_slot *slot)
+{
+    struct toolbar_listing *listing;
+
+    if (slot->job || !slot->reload) return;
+    if (!(listing = calloc(1, sizeof(*listing)))) return;
+    lstrcpyW(listing->path, slot->path);
+    slot->job = path_job_start(slot->path, listing, read_toolbar_listing, free_toolbar_listing);
+    if (!slot->job)
+    {
+        free(listing);
+        return;
+    }
+    slot->pending = listing;
+    slot->reload = FALSE;
 }
 
 static BOOL toolbar_folder(int kind, WCHAR *dir)
@@ -224,15 +288,13 @@ static BOOL toolbar_folder(int kind, WCHAR *dir)
     switch (kind)
     {
     case TOOLBAR_QUICKLAUNCH:
-        if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, SHGFP_TYPE_CURRENT, base))) return FALSE;
-        swprintf(dir, MAX_PATH, L"%s\\Microsoft\\Internet Explorer\\Quick Launch", base);
-        return TRUE;
+        if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA | CSIDL_FLAG_DONT_VERIFY, NULL, SHGFP_TYPE_CURRENT, base))) return FALSE;
+        return swprintf(dir, MAX_PATH, L"%s\\Microsoft\\Internet Explorer\\Quick Launch", base) >= 0;
     case TOOLBAR_LINKS:
-        if (FAILED(SHGetFolderPathW(NULL, CSIDL_FAVORITES, NULL, SHGFP_TYPE_CURRENT, base))) return FALSE;
-        swprintf(dir, MAX_PATH, L"%s\\Links", base);
-        return TRUE;
+        if (FAILED(SHGetFolderPathW(NULL, CSIDL_FAVORITES | CSIDL_FLAG_DONT_VERIFY, NULL, SHGFP_TYPE_CURRENT, base))) return FALSE;
+        return swprintf(dir, MAX_PATH, L"%s\\Links", base) >= 0;
     case TOOLBAR_DESKTOP:
-        return SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, SHGFP_TYPE_CURRENT, dir));
+        return SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY | CSIDL_FLAG_DONT_VERIFY, NULL, SHGFP_TYPE_CURRENT, dir));
     }
     if (IS_CUSTOM(kind) && g_custom_dir[kind - TOOLBAR_CUSTOM][0])
     {
@@ -249,23 +311,33 @@ static void free_items(TOOLBAR *tb)
     tb->count = 0;
 }
 
-static void load_items(TOOLBAR *tb)
+static void append_toolbar_listing(TOOLBAR *tb, const struct toolbar_listing *listing)
 {
-    WCHAR dir[MAX_PATH];
+    int i, first = tb->count;
 
+    if (!listing) return;
+    for (i = 0; i < listing->count && tb->count < MAX_ITEMS; i++)
+    {
+        const TB_ITEM *item = &listing->items[i];
+        add_item(tb, item->path, item->name, item->icon ? CopyIcon(item->icon) : NULL);
+    }
+    qsort(&tb->items[first], tb->count - first, sizeof(TB_ITEM), compare_items);
+}
+
+static void rebuild_items(TOOLBAR *tb)
+{
     free_items(tb);
+    tb->hot = tb->down = -1;
     switch (tb->kind)
     {
     case TOOLBAR_QUICKLAUNCH:
         add_item(tb, L"", L"Show Desktop", shellres_module_icon(L"explorer", 103, 16));
-        if (toolbar_folder(tb->kind, dir)) add_folder_items(tb, dir);
+        append_toolbar_listing(tb, tb->folders[0].visible);
         if (tb->count == 1)
         {
             /* a fresh profile: "Launch Internet Explorer Browser", like the default Quick Launch of Windows */
-        {
             HICON icon = shellres_app_icon(L"iexplore.exe", 16);
             add_item(tb, L"iexplore.exe", L"Launch Internet Explorer Browser", icon ? icon : shellres_icon(3, 16));
-        }
         }
         break;
     case TOOLBAR_LINKS:
@@ -273,7 +345,7 @@ static void load_items(TOOLBAR *tb)
     case TOOLBAR_CUSTOM + 1:
     case TOOLBAR_CUSTOM + 2:
     case TOOLBAR_CUSTOM + 3:
-        if (toolbar_folder(tb->kind, dir)) add_folder_items(tb, dir);
+        append_toolbar_listing(tb, tb->folders[0].visible);
         break;
     case TOOLBAR_DESKTOP:
     {
@@ -289,10 +361,72 @@ static void load_items(TOOLBAR *tb)
             if (tb->count > before) tb->items[before].csidl = csidls[i];
         }
     }
-        if (toolbar_folder(tb->kind, dir)) add_folder_items(tb, dir);
-        if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_COMMON_DESKTOPDIRECTORY, NULL, SHGFP_TYPE_CURRENT, dir))) add_folder_items(tb, dir);
+        append_toolbar_listing(tb, tb->folders[0].visible);
+        append_toolbar_listing(tb, tb->folders[1].visible);
         break;
     }
+}
+
+static BOOL collect_toolbar_listings(TOOLBAR *tb, DWORD budget, BOOL redraw)
+{
+    ULONGLONG until = GetTickCount64() + budget;
+    BOOL pending = FALSE;
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(tb->folders); ++i)
+    {
+        struct toolbar_folder_slot *slot = &tb->folders[i];
+        ULONGLONG now = GetTickCount64();
+
+        if (path_job_wait(slot->job, now < until ? (DWORD)(until - now) : 0))
+        {
+            if (!slot->reload && slot->pending->complete)
+            {
+                free_toolbar_listing(slot->visible);
+                slot->visible = slot->pending;
+                path_job_take_context(slot->job);
+                redraw = TRUE;
+            }
+            path_job_release(slot->job);
+            slot->job = NULL;
+            slot->pending = NULL;
+        }
+        start_toolbar_listing(slot);
+        pending |= !!slot->job || slot->reload;
+    }
+    if (tb->hwnd)
+    {
+        if (pending) SetTimer(tb->hwnd, IDT_FOLDER_LIST, 50, NULL);
+        else KillTimer(tb->hwnd, IDT_FOLDER_LIST);
+    }
+    if (redraw) rebuild_items(tb);
+    return redraw;
+}
+
+static void queue_toolbar_listing(struct toolbar_folder_slot *slot, const WCHAR *path)
+{
+    if (wcsicmp(slot->path, path))
+    {
+        clear_toolbar_folder(slot);
+        lstrcpyW(slot->path, path);
+    }
+    slot->reload = !!path[0];
+    start_toolbar_listing(slot);
+}
+
+static void load_items(TOOLBAR *tb)
+{
+    WCHAR path[MAX_PATH];
+
+    if (!toolbar_folder(tb->kind, path)) path[0] = 0;
+    queue_toolbar_listing(&tb->folders[0], path);
+    if (tb->kind == TOOLBAR_DESKTOP)
+    {
+        if (FAILED(SHGetFolderPathW(NULL, CSIDL_COMMON_DESKTOPDIRECTORY | CSIDL_FLAG_DONT_VERIFY,
+                                    NULL, SHGFP_TYPE_CURRENT, path))) path[0] = 0;
+        queue_toolbar_listing(&tb->folders[1], path);
+    }
+    collect_toolbar_listings(tb, 50, TRUE);
 }
 
 /* ---- layout ---- */
@@ -660,7 +794,9 @@ static void show_context_menu(TOOLBAR *tb, POINT screen)
     }
     if (GetMenuItemCount(menu) > 0) AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING, IDM_CLOSE, L"&Close Toolbar");
+    tb->menu_open = TRUE;
     cmd = TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD, screen.x, screen.y, 0, tb->hwnd, NULL);
+    tb->menu_open = FALSE;
     DestroyMenu(menu);
 
     switch (cmd)
@@ -893,6 +1029,25 @@ static LRESULT CALLBACK toolbar_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
             EnableWindow(tb->edit, wexsearch_available());
             tb->search_icon = shellres_icon(23, 16);
         }
+        return 0;
+
+    case WM_TIMER:
+        if (wparam != IDT_FOLDER_LIST) return DefWindowProcW(hwnd, msg, wparam, lparam);
+        /* Don't move buttons while a command or a click refers to their indices. */
+        if (!tb->menu_open && !tb->chevron_down && tb->down < 0 && g_drag_kind < 0 &&
+            collect_toolbar_listings(tb, 0, FALSE))
+        {
+            place_items(tb);
+            update_tooltips(tb);
+            InvalidateRect(hwnd, NULL, TRUE);
+            PostMessageW(GetParent(hwnd), WM_SETTINGCHANGE, 0, 0);
+        }
+        return 0;
+
+    case WM_DESTROY:
+        KillTimer(hwnd, IDT_FOLDER_LIST);
+        clear_toolbar_folder(&tb->folders[0]);
+        clear_toolbar_folder(&tb->folders[1]);
         return 0;
 
     case WM_SIZE:
@@ -1153,6 +1308,14 @@ static void create_one(HWND tray, int kind)
     load_items(tb);
     tb->hwnd = CreateWindowExW(0, TB_CLASS, tb_name(kind), WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
                                0, 0, preferred_width(tb), 28, tray, NULL, explorer_hInstance, (void *)(INT_PTR)kind);
+    if (tb->hwnd && (tb->folders[0].job || tb->folders[0].reload || tb->folders[1].job || tb->folders[1].reload))
+        SetTimer(tb->hwnd, IDT_FOLDER_LIST, 50, NULL);
+    if (!tb->hwnd)
+    {
+        clear_toolbar_folder(&tb->folders[0]);
+        clear_toolbar_folder(&tb->folders[1]);
+        free_items(tb);
+    }
     if (kind == TOOLBAR_SEARCH && tb->edit) SetWindowSubclass(tb->edit, search_edit_proc, 1, 0);
     if (kind == TOOLBAR_ADDRESS && tb->combo)
     {

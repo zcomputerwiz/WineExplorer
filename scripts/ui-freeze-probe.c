@@ -162,8 +162,8 @@ static HWND open_start_panel(HWND tray)
 int wmain(int argc, WCHAR **argv)
 {
     HANDLE thread;
-    HWND tray, panel;
-    BOOL close_test, visual, menu;
+    HWND tray, panel, toolbar = NULL;
+    BOOL close_test, visual, menu, toolbar_test;
     LPARAM menu_point = 0;
     unsigned int i;
     const WCHAR *label;
@@ -186,6 +186,7 @@ int wmain(int argc, WCHAR **argv)
     close_test = !wcscmp(argv[1], L"close");
     visual = !wcscmp(argv[1], L"visual");
     menu = !wcscmp(argv[1], L"programs") || !wcscmp(argv[1], L"recent");
+    toolbar_test = !wcscmp(argv[1], L"toolbar");
     canary_ready = CreateEventW(NULL, TRUE, FALSE, NULL);
     thread = CreateThread(NULL, 0, run_canary, NULL, 0, NULL);
     if (!thread || WaitForSingleObject(canary_ready, 5000) || !canary) return 2;
@@ -201,7 +202,7 @@ int wmain(int argc, WCHAR **argv)
             desktop = NULL;
             EnumWindows(collect, 0);
             if (!desktop) EnumChildWindows(GetShellWindow(), find_desktop_view, 0);
-            if (desktop && (close_test || visual || menu || (folder && drives))) break;
+            if (desktop && (close_test || visual || menu || toolbar_test || (folder && drives))) break;
         }
         Sleep(250);
     }
@@ -213,6 +214,16 @@ int wmain(int argc, WCHAR **argv)
     add(tray);
     add(desktop);
     add(canary);
+    if (toolbar_test)
+    {
+        toolbar = FindWindowExW(tray, NULL, L"WineTaskbarToolbar", NULL);
+        if (!toolbar)
+        {
+            puts("Missing default Quick Launch toolbar");
+            return 2;
+        }
+        add(toolbar);
+    }
     if (menu)
     {
         RECT rc = {0};
@@ -251,6 +262,7 @@ int wmain(int argc, WCHAR **argv)
     else if (!wcscmp(argv[1], L"drive")) PostMessageW(drives, WM_COMMAND, BROWSER_DETAILS, 0);
     else if (!wcscmp(argv[1], L"folder")) PostMessageW(folder, WM_COMMAND, BROWSER_REFRESH, 0);
     else if (menu) PostMessageW(panel, WM_LBUTTONDOWN, MK_LBUTTON, menu_point);
+    else if (toolbar_test) PostMessageW(tray, WM_THEMECHANGED, 0, 0);
     else if (wcscmp(argv[1], L"server")) return 2;
     if (!wait_file(argv[3])) return 2;
     if (close_test)

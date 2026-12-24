@@ -208,6 +208,27 @@ of its root snapshot. The existing Start skin acceptance runner
 was skipped: it remounts/chmods the machine's X socket directory
 and uses directories outside this assignment.
 
+#### Follow-up: folder toolbars
+
+The `toolbar` case refreshes the default Quick Launch band using
+the tray's normal `WM_THEMECHANGED` path, with an isolated directory
+inside Quick Launch stalled. Keeping the last successful per-folder
+listing lets the band keep drawing while the next listing is blocked.
+The worker owns its listing and icons, and the band drops its job
+references on destruction. The loader uses the existing eight-job
+cap and a 50 ms foreground budget per band.
+
+| Probe | Before: Desktop / tray / toolbar | After: Desktop / tray / toolbar |
+|---|---|---|
+| x86_64 | 500 / 501 / 500 ms, timeouts | 0 / 2 / 1 ms, replies |
+| i386 | 501 / 501 / 500 ms, timeouts | 1 / 2 / 0 ms, replies |
+
+`lstat` on the test directory moved from the main TID to a worker;
+the canary replied in all four measured runs. Two initial baseline
+attempts looked up the toolbar by caption and failed to find it;
+the measured runs identify the default band by window class.
+Other toolbar kinds use the same loader but were not exercised here.
+
 ### Design decision for the remaining rows
 
 The other inventory rows are not repaired. In particular, the link
