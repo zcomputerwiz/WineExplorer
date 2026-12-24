@@ -31,6 +31,7 @@
 #include <shlwapi.h>
 #include <mmsystem.h>
 #include <uxtheme.h>
+#include <vsstyle.h>
 
 #include "wine/debug.h"
 #include "wextheme.h"
@@ -410,7 +411,8 @@ static void apply_dwm_settings(const WCHAR *path)
         RegCloseKey(key);
     }
 
-    /* [VisualStyles] ColorizationColor: hex like "0X6B74B8FC"; leave the registry alone if missing or unparsable */
+    /* [VisualStyles] ColorizationColor: hex like "0X6B74B8FC"; without it the colour of the theme before goes, and
+     * dwmapi's own is in use */
     GetPrivateProfileStringW(L"VisualStyles", L"ColorizationColor", L"", value, sizeof(value)/sizeof(WCHAR), path);
     if (value[0])
     {
@@ -427,6 +429,7 @@ static void apply_dwm_settings(const WCHAR *path)
             RegCloseKey(key);
         }
     }
+    else RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", L"ColorizationColor");
 }
 
 BOOL theme_apply(THEME_CONFIG *cfg)
@@ -562,26 +565,34 @@ void theme_set_start_menu_style(int style)
     current_theme.start_menu_style = style;
 }
 
+/* Whether the shell is drawn with the visual style. A style for controls only (Fluent) has no parts for the taskbar;
+ * the shell looks as with Windows Classic then. Asking is needed: "Start::Button" of such a style is a push button. */
 BOOL theme_is_visual_styles_active(void)
 {
-    return IsThemeActive();
+    HTHEME theme;
+    BOOL ret;
+
+    if (!IsThemeActive() || !(theme = OpenThemeData(NULL, L"TaskBar"))) return FALSE;
+    ret = IsThemePartDefined(theme, TBP_BACKGROUNDBOTTOM, 0);
+    CloseThemeData(theme);
+    return ret;
 }
 
 /* Taskbar rows as measured on Windows XP: the first row is 30 pixels with a visual style and 28 for Windows Classic,
  * every further row adds 30 (Classic 26) */
 int theme_taskbar_first_row(void)
 {
-    return IsThemeActive() ? 30 : 28;
+    return theme_is_visual_styles_active() ? 30 : 28;
 }
 
 int theme_taskbar_row_pitch(void)
 {
-    return IsThemeActive() ? 30 : 26;
+    return theme_is_visual_styles_active() ? 30 : 26;
 }
 
 HTHEME theme_open(HWND hwnd, const WCHAR *classes)
 {
-    return IsThemeActive() ? OpenThemeData(hwnd, classes) : NULL;
+    return theme_is_visual_styles_active() ? OpenThemeData(hwnd, classes) : NULL;
 }
 
 void theme_play_sound(const WCHAR *event_name)
@@ -671,11 +682,8 @@ void theme_reload(void)
     }
     if (path[0] && PathFileExistsW(path))
         theme_load_file(path, &current_theme);
-    if (!IsThemeActive())
-    {
-        current_theme.has_visual_styles = FALSE;
-        current_theme.start_menu_style = THEME_STARTMENU_CLASSIC;
-    }
+    if (!IsThemeActive()) current_theme.has_visual_styles = FALSE;
+    if (!theme_is_visual_styles_active()) current_theme.start_menu_style = THEME_STARTMENU_CLASSIC;
 }
 
 void theme_init(HWND hwnd_main)
