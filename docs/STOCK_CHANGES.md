@@ -12251,3 +12251,13 @@ without the host, as before.
 - The same place, and `wayland_surface.c` (`wayland_surface_get_rect_in_monitor`): the monitor is looked up in raw coordinates, as the
   rectangles are, whatever the thread's DPI awareness; the frame's width is taken in raw pixels.
 - Test: `CASE=max-monitor` of `scripts/wexbuild-root/wayland-placement-cases.sh`.
+
+## mfplat: the reason when a source object could not be created (Wine branch `claude/media-player-engine`, 2026-12-24)
+
+- `dlls/mfplat/main.c` (`resolver_end_create_object`): `EndCreateObjectFromURL` and `EndCreateObjectFromByteStream` failed with E_POINTER when the
+  creation had failed, because the asynchronous result has no object then, and the queued result with the reason stayed in the list. Two failures
+  at the same time on one resolver can swap their reasons.
+- Used by `windows.media.playback.mediaplayer` (`engine.c`, ours in all but the frame), which plays a source with Media Foundation's media engine and
+  tells the program why one cannot be opened. Media Foundation is started once in it and never stopped: `MFShutdown` waits for the callbacks of
+  its workers, and the last reference to an engine may be given up in one of them.
+- Test: `dlls/windows.media.playback.mediaplayer/tests/mediaplayer.c` (`test_playing`), a second of silence.
