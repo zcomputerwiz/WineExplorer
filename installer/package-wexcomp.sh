@@ -3,7 +3,17 @@
 # Copyright 2026 WineExplorer contributors
 # Build/package the pinned compositor, without installing onto the build host.
 set -euo pipefail
-ROOT_DIR=$(cd "$(dirname "$0")/.." && pwd)
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+ROOT_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
+# shellcheck source=package-version.sh
+. "$SCRIPT_DIR/package-version.sh"
+
+wex_compute_package_version "$ROOT_DIR"
+if [ "${1:-}" = "--print-versions" ]; then
+    printf 'wexcomp=%s\n' "$WEX_PACKAGE_VERSION"
+    exit 0
+fi
+
 source_dir="$ROOT_DIR/wexcomp"
 build_dir="${WEXCOMP_BUILD_DIR:-$ROOT_DIR/build/wexcomp}"
 out_dir="${OUT_DIR:-$ROOT_DIR/installer/live-build/config/packages.chroot}"
@@ -12,9 +22,6 @@ git -C "$source_dir" diff --quiet HEAD -- || { echo 'Compositor source has uncom
 # SceneFX is linked statically into wexcomp-fx and its MIT notice must ship with it: check before the long builds
 test -f "$source_dir/subprojects/scenefx/LICENSE" || { echo 'The vendored SceneFX has no LICENSE; its notice must ship with wexcomp-fx.' >&2; exit 1; }
 revision=$(git -C "$source_dir" rev-parse HEAD)
-# the commit's time before its hash, so that a later commit always has the higher version (a hash alone does not sort);
-# "wex" sorts after the "git" of the older versions (0.8.3+git<hash>), so an installed one is upgraded
-commit_time=$(TZ=UTC git -C "$source_dir" log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)
 fx_build_dir="${WEXCOMP_FX_BUILD_DIR:-${build_dir}-fx}"
 if [ ! -f "$build_dir/build.ninja" ]; then
     meson setup "$build_dir" "$source_dir" --prefix=/usr/local -Dxwayland=enabled -Dman-pages=disabled -Dtest=disabled
@@ -48,8 +55,9 @@ if [ -f "$source_dir/subprojects/libsfdo/LICENSE" ]; then
     install -m644 "$source_dir/subprojects/libsfdo/LICENSE" "$package_dir/usr/share/doc/wexcomp/libsfdo-LICENSE"
 fi
 printf '%s\n' "$revision" > "$package_dir/usr/share/doc/wexcomp/source-commit"
-cat > "$stage/debian/control" <<'EOF'
-Source: wexcomp
+arch=$(dpkg --print-architecture)
+cat > "$stage/debian/control" <<EOF
+Source: $WEX_SOURCE_PACKAGE
 Section: x11
 Priority: optional
 Maintainer: WineExplorer contributors <wineexplorer@localhost>
@@ -62,8 +70,9 @@ depends=$(cd "$stage" && dpkg-shlibdeps -O -e "$package_dir/usr/local/bin/wexcom
 depends=${depends#shlibs:Depends=}
 cat > "$package_dir/DEBIAN/control" <<EOF
 Package: wexcomp
-Version: 0.8.3+wex${commit_time}.${revision:0:12}-1
-Architecture: $(dpkg --print-architecture)
+Source: $WEX_SOURCE_PACKAGE
+Version: $WEX_PACKAGE_VERSION
+Architecture: $arch
 Section: x11
 Priority: optional
 Maintainer: WineExplorer contributors <wineexplorer@localhost>
@@ -71,5 +80,6 @@ Depends: $depends, xwayland, libseat1, dbus-user-session
 Description: WineExplorer Wayland compositor
  The project's pinned labwc fork, including its private shell socket and
  native window grouping. X11 remains the default WineExplorer session.
+ Built from wexcomp commit ${revision:0:12}.
 EOF
-dpkg-deb --build --root-owner-group "$package_dir" "$out_dir/wexcomp_0.8.3+wex${commit_time}.${revision:0:12}-1_amd64.deb"
+dpkg-deb --build --root-owner-group "$package_dir" "$out_dir/wexcomp_${WEX_PACKAGE_VERSION}_${arch}.deb"

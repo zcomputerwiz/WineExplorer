@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+# APT preferences used only by /usr/lib/wineexplorer/update/wex-update-apt.
+# Installed to /usr/lib/wineexplorer/update/preferences.d/wineexplorer.
+#
+# In apt_preferences(5), the first matching record determines priority.
+
+# Keep already-installed versions at their normal default priority (100) so
+# they are never treated as forbidden (priority < 0).
+Package: wineexplorer wineexplorer-* wexcomp vintner-*
+Pin: release a=now
+Pin-Priority: 100
+
+# Allow WineExplorer's own package names from our signed origin only.
+Package: wineexplorer wineexplorer-* wexcomp vintner-*
+Pin: release o=WineExplorer
+Pin-Priority: 500
+
+# Refuse our package names from any other origin.
+Package: wineexplorer wineexplorer-* wexcomp vintner-*
+Pin: version *
+Pin-Priority: -1
+
+# Refuse every other package name from our origin so it can never override Debian.
+Package: *
+Pin: release o=WineExplorer
+Pin-Priority: -1

@@ -7,58 +7,17 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-# Compute versions that sort above the old fixed ones (11.19-wineexplorer1, 1.0-1) under Debian's rules:
-# upstream_version is compared first, where "" < "+" (only "~" sorts before ""), so 11.19+wex... >> 11.19 and
-# 1.0+wex... >> 1.0 regardless of the debian revision.
-# WEX_PACKAGE_VERSION_SUFFIX (e.g. wex20261222081200.2478c3d1ced0 or ...dirty) lets callers that package a
-# git archive export (installer/tests/build-test-iso.sh) pass the exported commit's suffix instead of reading
-# the build clone's HEAD.
-WINE_VERSION_BASE="11.19"
-SESSION_VERSION_BASE="1.0"
-WINE_VERSION_FALLBACK="11.19-wineexplorer1"
-SESSION_VERSION_FALLBACK="1.0-1"
+# Compute the shared release version for wineexplorer, wineexplorer-session, and wexcomp
+# via installer/package-version.sh so all three move together under Source: wineexplorer.
+# shellcheck source=package-version.sh
+. "$SCRIPT_DIR/package-version.sh"
 
-compute_package_versions()
-{
-    local suffix="${WEX_PACKAGE_VERSION_SUFFIX:-}"
-    local revision commit_time dirty diff_rc
-
-    if [ -n "$suffix" ]; then
-        if [[ ! "$suffix" =~ ^[A-Za-z0-9][A-Za-z0-9.+~]*$ ]]; then
-            echo "ERROR: Invalid WEX_PACKAGE_VERSION_SUFFIX: $suffix" >&2
-            exit 1
-        fi
-        WINE_VERSION="${WINE_VERSION_BASE}+${suffix}-1"
-        SESSION_VERSION="${SESSION_VERSION_BASE}+${suffix}-1"
-        return 0
-    fi
-
-    if command -v git >/dev/null 2>&1 && [ -e "$ROOT_DIR/.git" ] &&
-       revision=$(git -c safe.directory='*' -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null) &&
-       [[ "$revision" =~ ^[0-9a-f]{40}$ ]] &&
-       commit_time=$(TZ=UTC git -c safe.directory='*' -C "$ROOT_DIR" log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD 2>/dev/null) &&
-       [[ "$commit_time" =~ ^[0-9]{14}$ ]]; then
-        dirty=""
-        diff_rc=0
-        # Ignore dirty submodule worktrees because scripts/assemble.sh modifies wine/ during a normal build;
-        # a moved submodule commit (gitlink mismatch) or any changed tracked file in this repo still adds .dirty.
-        git -c safe.directory='*' -C "$ROOT_DIR" diff --ignore-submodules=dirty --quiet HEAD -- 2>/dev/null || diff_rc=$?
-        if [ "$diff_rc" -ne 0 ]; then
-            dirty=".dirty"
-        fi
-        suffix="wex${commit_time}.${revision:0:12}${dirty}"
-        WINE_VERSION="${WINE_VERSION_BASE}+${suffix}-1"
-        SESSION_VERSION="${SESSION_VERSION_BASE}+${suffix}-1"
-    else
-        echo "WARNING: No git checkout found at $ROOT_DIR (or git unavailable); using fixed fallback package versions." >&2
-        WINE_VERSION="$WINE_VERSION_FALLBACK"
-        SESSION_VERSION="$SESSION_VERSION_FALLBACK"
-    fi
-}
-
-compute_package_versions
+wex_compute_package_version "$ROOT_DIR"
+WINE_VERSION="$WEX_PACKAGE_VERSION"
+SESSION_VERSION="$WEX_PACKAGE_VERSION"
 if [ "${1:-}" = "--print-versions" ]; then
-    printf 'wineexplorer=%s\nwineexplorer-session=%s\n' "$WINE_VERSION" "$SESSION_VERSION"
+    printf 'wineexplorer=%s\nwineexplorer-session=%s\nwexcomp=%s\n' \
+        "$WINE_VERSION" "$SESSION_VERSION" "$WEX_PACKAGE_VERSION"
     exit 0
 fi
 
@@ -276,6 +235,7 @@ chmod 755 "$STAGE_WINE/DEBIAN/postinst"
 
 cat > "$STAGE_WINE/DEBIAN/control" <<EOF
 Package: wineexplorer
+Source: $WEX_SOURCE_PACKAGE
 Version: $WINE_VERSION
 Section: otherosfs
 Priority: optional
@@ -488,6 +448,28 @@ install -D -m644 "$SCRIPT_DIR/dbus/session/org.wineexplorer.AppServiceStart1.ser
     "$STAGE_SESSION/usr/share/dbus-1/services/org.wineexplorer.AppServiceStart1.service"
 # /etc overrides the generator's own /usr/lib/systemd/zram-generator.conf, which systemd-zram-generator owns
 install -d "$STAGE_SESSION/etc/systemd" "$STAGE_SESSION/usr/lib/sysctl.d"
+
+# WineExplorer signed repository client configuration (docs/UPDATES_DESIGN.md section 3)
+install -d -m 0755 "$STAGE_SESSION/usr/lib/wineexplorer/update/apt.conf.d" \
+    "$STAGE_SESSION/usr/lib/wineexplorer/update/preferences.d" \
+    "$STAGE_SESSION/usr/lib/wineexplorer/update/trusted.gpg.d" \
+    "$STAGE_SESSION/usr/lib/wineexplorer/update/auth.conf.d" \
+    "$STAGE_SESSION/etc/wineexplorer/update" \
+    "$STAGE_SESSION/etc/apt/preferences.d" \
+    "$STAGE_SESSION/var/lib/wineexplorer/update/apt" \
+    "$STAGE_SESSION/var/lib/wineexplorer/update/lists/partial" \
+    "$STAGE_SESSION/var/lib/wineexplorer/update/sources.list.d" \
+    "$STAGE_SESSION/var/cache/wineexplorer/update/archives/partial" \
+    "$STAGE_SESSION/var/log/wineexplorer/update"
+install -m 0644 "$SCRIPT_DIR/update/apt.conf" "$STAGE_SESSION/usr/lib/wineexplorer/update/apt.conf"
+install -m 0644 "$SCRIPT_DIR/update/preferences-self" "$STAGE_SESSION/usr/lib/wineexplorer/update/preferences.d/wineexplorer"
+install -m 0755 "$SCRIPT_DIR/update/wex-update-apt" "$STAGE_SESSION/usr/lib/wineexplorer/update/wex-update-apt"
+: > "$STAGE_SESSION/usr/lib/wineexplorer/update/empty.conf"
+chmod 0644 "$STAGE_SESSION/usr/lib/wineexplorer/update/empty.conf"
+install -m 0644 "$SCRIPT_DIR/update/source.conf" "$STAGE_SESSION/etc/wineexplorer/update/source.conf"
+echo /etc/wineexplorer/update/source.conf >> "$STAGE_SESSION/DEBIAN/conffiles"
+install -m 0644 "$SCRIPT_DIR/update/preferences-system" "$STAGE_SESSION/etc/apt/preferences.d/wineexplorer"
+echo /etc/apt/preferences.d/wineexplorer >> "$STAGE_SESSION/DEBIAN/conffiles"
 install -m644 "$SCRIPT_DIR/systemd/zram-generator.conf" "$STAGE_SESSION/etc/systemd/zram-generator.conf"
 echo /etc/systemd/zram-generator.conf >> "$STAGE_SESSION/DEBIAN/conffiles"
 # no network logon for root or the Administrator account if an SSH server is ever installed (SAFE_MODE_WORKORDER C4)
@@ -625,13 +607,14 @@ chmod 755 "$STAGE_SESSION/DEBIAN/postinst"
 # (said here: a package's control file must not hold comments)
 cat > "$STAGE_SESSION/DEBIAN/control" <<EOF
 Package: wineexplorer-session
+Source: $WEX_SOURCE_PACKAGE
 Version: $SESSION_VERSION
 Section: x11
 Priority: optional
 Architecture: all
 Maintainer: WineExplorer Team <wineexplorer@local>
 Recommends: systemd-zram-generator
-Depends: wineexplorer, wexcomp, acl, logrotate, libcap2-bin, locales, lightdm, lightdm-gtk-greeter, accountsservice, xterm, xorg, xserver-xorg-video-all, xserver-xorg-input-all, x11-xserver-utils, x11-utils, xdotool, libfdisk1, libblkid1, ncurses-bin, desktop-base, python3, python3-dbus, python3-gi, vulkan-tools, winetricks, cabextract, zenity, pkexec, xvfb, xauth
+Depends: wineexplorer (= $WINE_VERSION), wexcomp (= $WEX_PACKAGE_VERSION), acl, logrotate, libcap2-bin, locales, lightdm, lightdm-gtk-greeter, accountsservice, xterm, xorg, xserver-xorg-video-all, xserver-xorg-input-all, x11-xserver-utils, x11-utils, xdotool, libfdisk1, libblkid1, ncurses-bin, desktop-base, python3, python3-dbus, python3-gi, vulkan-tools, winetricks, cabextract, zenity, pkexec, xvfb, xauth
 Replaces: wineexplorer (<< 11.19-wineexplorer2)
 Description: WineExplorer session scripts and desktop configuration
  Session scripts, Xorg configurations, LightDM greeter and systemd setup units

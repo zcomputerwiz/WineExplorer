@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
-"""Tests for commit-derived wineexplorer and wineexplorer-session package versions."""
+"""Tests for commit-derived wineexplorer, wineexplorer-session, and wexcomp package versions."""
 
 import os
 from pathlib import Path
@@ -12,9 +12,12 @@ import tempfile
 import unittest
 
 ROOT = Path(os.path.dirname(os.path.realpath(__file__))).parent
+PACKAGE_VERSION = ROOT / "installer" / "package-version.sh"
 PACKAGE_WINE = ROOT / "installer" / "package-wine.sh"
+PACKAGE_WEXCOMP = ROOT / "installer" / "package-wexcomp.sh"
 BUILD_ISO = ROOT / "installer" / "build-iso.sh"
 BUILD_TEST_ISO = ROOT / "installer" / "tests" / "build-test-iso.sh"
+QUICK_STAGE = ROOT / "installer" / "tests" / "quick-stage.sh"
 
 
 def find_bash():
@@ -60,10 +63,11 @@ def parse_versions(stdout):
 def copy_package_script(dest_root):
     installer_dir = Path(dest_root) / "installer"
     installer_dir.mkdir(parents=True, exist_ok=True)
-    target = installer_dir / "package-wine.sh"
-    shutil.copy2(PACKAGE_WINE, target)
-    os.chmod(target, 0o755)
-    return target
+    for src in (PACKAGE_VERSION, PACKAGE_WINE, PACKAGE_WEXCOMP):
+        target = installer_dir / src.name
+        shutil.copy2(src, target)
+        os.chmod(target, 0o755)
+    return installer_dir / "package-wine.sh"
 
 
 def git_run(repo, *args, env=None):
@@ -98,10 +102,17 @@ class TestPackageVersions(unittest.TestCase):
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertEqual(first.stdout, second.stdout)
         self.assertEqual(first.stderr, "")
+        expected = f"11.19+{suffix}-1"
         self.assertEqual(parse_versions(first.stdout), {
-            "wineexplorer": f"11.19+{suffix}-1",
-            "wineexplorer-session": f"1.0+{suffix}-1",
+            "wineexplorer": expected,
+            "wineexplorer-session": expected,
+            "wexcomp": expected,
         })
+        wexcomp = run_print_versions(
+            PACKAGE_WEXCOMP, env={"WEX_PACKAGE_VERSION_SUFFIX": suffix}
+        )
+        self.assertEqual(wexcomp.returncode, 0, wexcomp.stderr)
+        self.assertEqual(parse_versions(wexcomp.stdout), {"wexcomp": expected})
 
     def test_invalid_env_override_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -120,11 +131,13 @@ class TestPackageVersions(unittest.TestCase):
             tracked = repo / "tracked.txt"
             tracked.write_text("one\n", encoding="utf-8")
             git_run(repo, "init", "-q")
-            git_run(repo, "add", "installer/package-wine.sh", "tracked.txt")
+            git_run(repo, "add", "installer/package-version.sh", "installer/package-wine.sh", "installer/package-wexcomp.sh", "tracked.txt")
             git_run(repo, "commit", "-q", "-m", "initial")
             commit = git_run(repo, "rev-parse", "HEAD")
             # 2026-12-22T02:12:00-06:00 == 2026-12-22T08:12:00Z
             expected_suffix = f"wex20261222081200.{commit[:12]}"
+            expected = f"11.19+{expected_suffix}-1"
+            expected_dirty = f"11.19+{expected_suffix}.dirty-1"
 
             clean_env = {"WEX_PACKAGE_VERSION_SUFFIX": ""}
             first = run_print_versions(script, env=clean_env)
@@ -133,17 +146,22 @@ class TestPackageVersions(unittest.TestCase):
             self.assertEqual(first.stdout, second.stdout)
             self.assertEqual(first.stderr, "")
             self.assertEqual(parse_versions(first.stdout), {
-                "wineexplorer": f"11.19+{expected_suffix}-1",
-                "wineexplorer-session": f"1.0+{expected_suffix}-1",
+                "wineexplorer": expected,
+                "wineexplorer-session": expected,
+                "wexcomp": expected,
             })
+            wexcomp = run_print_versions(script.parent / "package-wexcomp.sh", env=clean_env)
+            self.assertEqual(wexcomp.returncode, 0, wexcomp.stderr)
+            self.assertEqual(parse_versions(wexcomp.stdout), {"wexcomp": expected})
 
             # Untracked files do not mark the checkout dirty.
             (repo / "untracked.txt").write_text("ignored\n", encoding="utf-8")
             untracked = run_print_versions(script, env=clean_env)
             self.assertEqual(untracked.returncode, 0, untracked.stderr)
             self.assertEqual(parse_versions(untracked.stdout), {
-                "wineexplorer": f"11.19+{expected_suffix}-1",
-                "wineexplorer-session": f"1.0+{expected_suffix}-1",
+                "wineexplorer": expected,
+                "wineexplorer-session": expected,
+                "wexcomp": expected,
             })
 
             # Unstaged tracked change adds .dirty.
@@ -151,8 +169,9 @@ class TestPackageVersions(unittest.TestCase):
             dirty = run_print_versions(script, env=clean_env)
             self.assertEqual(dirty.returncode, 0, dirty.stderr)
             self.assertEqual(parse_versions(dirty.stdout), {
-                "wineexplorer": f"11.19+{expected_suffix}.dirty-1",
-                "wineexplorer-session": f"1.0+{expected_suffix}.dirty-1",
+                "wineexplorer": expected_dirty,
+                "wineexplorer-session": expected_dirty,
+                "wexcomp": expected_dirty,
             })
 
             # Staged tracked change also adds .dirty.
@@ -160,8 +179,9 @@ class TestPackageVersions(unittest.TestCase):
             staged = run_print_versions(script, env=clean_env)
             self.assertEqual(staged.returncode, 0, staged.stderr)
             self.assertEqual(parse_versions(staged.stdout), {
-                "wineexplorer": f"11.19+{expected_suffix}.dirty-1",
-                "wineexplorer-session": f"1.0+{expected_suffix}.dirty-1",
+                "wineexplorer": expected_dirty,
+                "wineexplorer-session": expected_dirty,
+                "wexcomp": expected_dirty,
             })
 
             # Explicit variable overrides even a dirty checkout.
@@ -169,7 +189,8 @@ class TestPackageVersions(unittest.TestCase):
             self.assertEqual(override.returncode, 0, override.stderr)
             self.assertEqual(parse_versions(override.stdout), {
                 "wineexplorer": "11.19+wex20261223000000.abcdef012345-1",
-                "wineexplorer-session": "1.0+wex20261223000000.abcdef012345-1",
+                "wineexplorer-session": "11.19+wex20261223000000.abcdef012345-1",
+                "wexcomp": "11.19+wex20261223000000.abcdef012345-1",
             })
 
     def test_git_worktree_dot_git_file(self):
@@ -179,16 +200,18 @@ class TestPackageVersions(unittest.TestCase):
             main.mkdir()
             copy_package_script(main)
             git_run(main, "init", "-q")
-            git_run(main, "add", "installer/package-wine.sh")
+            git_run(main, "add", "installer/package-version.sh", "installer/package-wine.sh", "installer/package-wexcomp.sh")
             git_run(main, "commit", "-q", "-m", "initial")
             commit = git_run(main, "rev-parse", "HEAD")
             git_run(main, "worktree", "add", "-q", "--detach", str(wt), commit)
             self.assertTrue((wt / ".git").is_file())
             result = run_print_versions(wt / "installer" / "package-wine.sh", env={"WEX_PACKAGE_VERSION_SUFFIX": ""})
             self.assertEqual(result.returncode, 0, result.stderr)
+            expected = f"11.19+wex20261222081200.{commit[:12]}-1"
             self.assertEqual(parse_versions(result.stdout), {
-                "wineexplorer": f"11.19+wex20261222081200.{commit[:12]}-1",
-                "wineexplorer-session": f"1.0+wex20261222081200.{commit[:12]}-1",
+                "wineexplorer": expected,
+                "wineexplorer-session": expected,
+                "wexcomp": expected,
             })
 
     def test_no_git_checkout_falls_back_with_warning(self):
@@ -201,7 +224,8 @@ class TestPackageVersions(unittest.TestCase):
             self.assertIn("WARNING:", result.stderr)
             self.assertEqual(parse_versions(result.stdout), {
                 "wineexplorer": "11.19-wineexplorer1",
-                "wineexplorer-session": "1.0-1",
+                "wineexplorer-session": "11.19-wineexplorer1",
+                "wexcomp": "11.19-wineexplorer1",
             })
 
             # Directory nested inside an enclosing git repo without its own .git.
@@ -217,7 +241,8 @@ class TestPackageVersions(unittest.TestCase):
             self.assertIn("WARNING:", nested.stderr)
             self.assertEqual(parse_versions(nested.stdout), {
                 "wineexplorer": "11.19-wineexplorer1",
-                "wineexplorer-session": "1.0-1",
+                "wineexplorer-session": "11.19-wineexplorer1",
+                "wexcomp": "11.19-wineexplorer1",
             })
 
     def test_missing_git_binary_falls_back_with_warning(self):
@@ -234,7 +259,7 @@ class TestPackageVersions(unittest.TestCase):
             repo.mkdir()
             script = copy_package_script(repo)
             git_run(repo, "init", "-q")
-            git_run(repo, "add", "installer/package-wine.sh")
+            git_run(repo, "add", "installer/package-version.sh", "installer/package-wine.sh", "installer/package-wexcomp.sh")
             git_run(repo, "commit", "-q", "-m", "initial")
 
             fake_bin = Path(tmp) / "bin"
@@ -265,28 +290,41 @@ class TestPackageVersions(unittest.TestCase):
             self.assertIn("WARNING:", result.stderr)
             self.assertEqual(parse_versions(result.stdout), {
                 "wineexplorer": "11.19-wineexplorer1",
-                "wineexplorer-session": "1.0-1",
+                "wineexplorer-session": "11.19-wineexplorer1",
+                "wexcomp": "11.19-wineexplorer1",
             })
 
     def test_scripts_syntax_and_wiring(self):
-        for path in (PACKAGE_WINE, BUILD_ISO, BUILD_TEST_ISO):
+        for path in (PACKAGE_VERSION, PACKAGE_WINE, PACKAGE_WEXCOMP, BUILD_ISO, BUILD_TEST_ISO, QUICK_STAGE):
             with self.subTest(script=path.name):
                 res = subprocess.run([BASH, "-n", str(path)], capture_output=True, text=True, check=False)
                 self.assertEqual(res.returncode, 0, res.stderr)
 
         pkg = PACKAGE_WINE.read_text(encoding="utf-8")
+        comp = PACKAGE_WEXCOMP.read_text(encoding="utf-8")
         iso = BUILD_ISO.read_text(encoding="utf-8")
         test_iso = BUILD_TEST_ISO.read_text(encoding="utf-8")
+        quick_stage = QUICK_STAGE.read_text(encoding="utf-8")
 
+        self.assertIn("Source: $WEX_SOURCE_PACKAGE", pkg)
         self.assertIn("Version: $WINE_VERSION", pkg)
         self.assertIn("Version: $SESSION_VERSION", pkg)
+        self.assertIn("Depends: wineexplorer (= $WINE_VERSION), wexcomp (= $WEX_PACKAGE_VERSION),", pkg)
         self.assertIn("wineexplorer_${WINE_VERSION}_amd64.deb", pkg)
         self.assertIn("wineexplorer-session_${SESSION_VERSION}_all.deb", pkg)
         self.assertIn("Replaces: wineexplorer (<< 11.19-wineexplorer2)", pkg)
-        self.assertIsNone(re.search(r"^Version:\s*(11\.19-wineexplorer1|1\.0-1)\s*$", pkg, re.M))
+        self.assertIn("package-version.sh", pkg)
+        self.assertIn("package-version.sh", comp)
+        self.assertIn("Source: $WEX_SOURCE_PACKAGE", comp)
+        self.assertIn("Version: $WEX_PACKAGE_VERSION", comp)
+        self.assertIn("source-commit", comp)
+        self.assertIn("wexcomp_${WEX_PACKAGE_VERSION}_${arch}.deb", comp)
+        self.assertIsNone(re.search(r"^Version:\s*(11\.19-wineexplorer1|1\.0-1|0\.8\.3)", pkg, re.M))
+        self.assertNotIn("0.8.3+wex", comp)
         self.assertNotIn('wineexplorer_11.19-wineexplorer1_amd64.deb', pkg)
         self.assertNotIn('wineexplorer-session_1.0-1_all.deb', pkg)
-        self.assertIn('WEX_PACKAGE_VERSION_SUFFIX="${WEX_PACKAGE_VERSION_SUFFIX:-}"', iso)
+        self.assertEqual(iso.count('WEX_PACKAGE_VERSION_SUFFIX="${WEX_PACKAGE_VERSION_SUFFIX:-}"'), 2)
+        self.assertEqual(quick_stage.count('WEX_PACKAGE_VERSION_SUFFIX="${WEX_PACKAGE_VERSION_SUFFIX:-}"'), 2)
         self.assertIn('WEX_PACKAGE_VERSION_SUFFIX="wex${WEX_COMMIT_TIME}.${WEX_REV:0:12}"', test_iso)
         self.assertIn('WEX_PACKAGE_VERSION_SUFFIX="$WEX_PACKAGE_VERSION_SUFFIX"', test_iso)
         self.assertIn('rev-parse "$REV^{commit}"', test_iso)
@@ -299,10 +337,14 @@ class TestPackageVersions(unittest.TestCase):
             ("11.19-wineexplorer1", "lt", "11.19+wex20261222081200.2478c3d1ced0-1"),
             ("11.19-wineexplorer2", "lt", "11.19+wex20261222081200.2478c3d1ced0-1"),
             ("11.19-wineexplorer1", "lt", "11.19-wineexplorer2"),
-            ("1.0-1", "lt", "1.0+wex20261222081200.2478c3d1ced0-1"),
+            ("1.0-1", "lt", "11.19-wineexplorer1"),
+            ("1.0+wex20261222081200.2478c3d1ced0-1", "lt", "11.19-wineexplorer1"),
+            ("1.0+wex20261222081200.2478c3d1ced0-1", "lt", "11.19+wex20261222081200.2478c3d1ced0-1"),
+            ("0.8.3+gitabcdef012345-1", "lt", "11.19-wineexplorer1"),
+            ("0.8.3+wex20261222081200.2478c3d1ced0-1", "lt", "11.19-wineexplorer1"),
+            ("0.8.3+wex20261222081200.2478c3d1ced0-1", "lt", "11.19+wex20261222081200.2478c3d1ced0-1"),
             ("11.19+wex20261222081200.2478c3d1ced0-1", "lt", "11.19+wex20261222081200.2478c3d1ced0.dirty-1"),
             ("11.19+wex20261222081200.2478c3d1ced0.dirty-1", "lt", "11.19+wex20261222081201.000000000000-1"),
-            ("1.0+wex20261222081200.2478c3d1ced0-1", "lt", "1.0+wex20261222081201.000000000000-1"),
         ]
         for left, op, right in checks:
             with self.subTest(left=left, op=op, right=right):

@@ -23,10 +23,14 @@ WEX_STAGE_ONLY=1 bash "$HERE/build-test-iso.sh" "$REV" "$NAME" || exit 1
 echo "=== $(date +%T) staging"
 rm -rf "$ST" && mkdir -p "$ST/stage"
 cd "$DST" || exit 1
-WEX_STAGE_DIR=$ST/stage bash installer/package-wine.sh > "$ST/package-wine.log" 2>&1 \
+WEX_STAGE_DIR=$ST/stage \
+    WEX_PACKAGE_VERSION_SUFFIX="${WEX_PACKAGE_VERSION_SUFFIX:-}" \
+    bash installer/package-wine.sh > "$ST/package-wine.log" 2>&1 \
     || { tail -n 30 "$ST/package-wine.log"; exit 1; }
 mkdir -p "$ST/debs"
-OUT_DIR=$ST/debs bash installer/package-wexcomp.sh > "$ST/package-wexcomp.log" 2>&1 \
+OUT_DIR=$ST/debs \
+    WEX_PACKAGE_VERSION_SUFFIX="${WEX_PACKAGE_VERSION_SUFFIX:-}" \
+    bash installer/package-wexcomp.sh > "$ST/package-wexcomp.log" 2>&1 \
     || { tail -n 30 "$ST/package-wexcomp.log"; exit 1; }
 dpkg-deb -x "$ST"/debs/wexcomp_*.deb "$ST/stage/wexcomp"
 

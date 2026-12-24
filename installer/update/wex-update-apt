@@ -1,0 +1,1113 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+"""Root-only APT wrapper for WineExplorer's own signed package repository.
+
+This program is the only caller of apt-get/apt-cache for WineExplorer packages.
+It accepts no package names, paths, or URLs; runs with a clean environment and
+stdin from /dev/null; isolates APT via /usr/lib/wineexplorer/update/apt.conf;
+re-asserts the three APT security settings via -o; takes over only validated
+Acquire::http(s)::Proxy settings from the system; and verifies InRelease,
+package lists, and cached .deb files against our keyring before installing.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import datetime as dt
+import email.utils
+import errno
+import gzip
+import hashlib
+import json
+import lzma
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import urllib.parse
+
+
+UPDATE_LIB = Path("/usr/lib/wineexplorer/update")
+APT_CONF = UPDATE_LIB / "apt.conf"
+EMPTY_CONF = UPDATE_LIB / "empty.conf"
+APT_CONF_D = UPDATE_LIB / "apt.conf.d"
+PREFS_D = UPDATE_LIB / "preferences.d"
+PREFS_SELF = PREFS_D / "wineexplorer"
+TRUSTED_D = UPDATE_LIB / "trusted.gpg.d"
+AUTH_CONF_D = UPDATE_LIB / "auth.conf.d"
+
+SOURCE_CONF_DIR = Path("/etc/wineexplorer/update")
+SOURCE_CONF = SOURCE_CONF_DIR / "source.conf"
+
+WEX_KEYRING = Path("/usr/share/keyrings/wineexplorer-archive-keyring.pgp")
+DEBIAN_KEYRINGS = (
+    Path("/usr/share/keyrings/debian-archive-keyring.gpg"),
+    Path("/usr/share/keyrings/debian-archive-keyring.pgp"),
+)
+
+SYSTEM_SOURCES_LIST = Path("/etc/apt/sources.list")
+SYSTEM_SOURCES_D = Path("/etc/apt/sources.list.d")
+
+STATE_DIR = Path("/var/lib/wineexplorer/update")
+APT_STATE_DIR = STATE_DIR / "apt"
+LISTS_DIR = STATE_DIR / "lists"
+SOURCES_OUT_DIR = STATE_DIR / "sources.list.d"
+LAST_RELEASE_FILE = STATE_DIR / "last-release.json"
+
+CACHE_DIR = Path("/var/cache/wineexplorer/update")
+ARCHIVES_DIR = CACHE_DIR / "archives"
+LOG_DIR = Path("/var/log/wineexplorer/update")
+
+SECURITY_OPTS = (
+    "-o", "APT::Get::AllowUnauthenticated=false",
+    "-o", "Acquire::AllowInsecureRepositories=false",
+    "-o", "Acquire::AllowDowngradeToInsecureRepositories=false",
+)
+
+# Fixed package set managed on first install (never taken from CLI arguments).
+# wineexplorer-session depends on exact versions of wineexplorer and wexcomp.
+CORE_INSTALL_PACKAGES = ("wineexplorer-session",)
+KEYRING_PACKAGE = "wineexplorer-archive-keyring"
+ORIGIN_NAME = "WineExplorer"
+
+# Allowed Debian archive hosts and paths when importing Debian sources for deps.
+DEBIAN_HOST_RE = re.compile(
+    r"^(?:deb\.debian\.org|security\.debian\.org|ftp\.debian\.org|cdn-fastly\.deb\.debian\.org|ftp\.[a-z]{2}\.debian\.org)$"
+)
+DEBIAN_PATH_RE = re.compile(r"^/(?:debian|debian-security)(?:/[A-Za-z0-9._-]+)*/?$")
+SUITE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
+COMPONENT_SET = frozenset({"main", "contrib", "non-free", "non-free-firmware"})
+ARCH_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+SAFE_PKG_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]*$")
+SAFE_VER_RE = re.compile(r"^[A-Za-z0-9.+:~-]+$")
+PROXY_LINE_RE = re.compile(
+    r'^(Acquire::https?::Proxy(?:::[A-Za-z0-9._:\[\]-]+)?)\s+"([^"]*)";$'
+)
+PROXY_VAL_RE = re.compile(
+    r"^(?:DIRECT|(?:https?|socks5h?)://[A-Za-z0-9._:\[\]-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~:/@!$&'()*+,;=-]*)?)$"
+)
+# Allow slightly ahead Release Date timestamps for small clock skew only.
+MAX_FUTURE_SKEW_SEC = 600
+VALID_COMMANDS = ("check", "list", "download", "verify", "install")
+
+
+class UpdateError(RuntimeError):
+    """Raised when configuration, trust checks, or APT operations fail."""
+
+
+@dataclass(frozen=True)
+class SourceConfig:
+    url: str
+    suite: str
+    component: str
+
+
+def clean_apt_env() -> dict[str, str]:
+    """Return the minimal environment used for our APT child processes."""
+    return {
+        "APT_CONFIG": str(APT_CONF),
+        "DEBIAN_FRONTEND": "noninteractive",
+        "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+        "LANG": "C.UTF-8",
+    }
+
+
+def clean_system_env() -> dict[str, str]:
+    """Return a minimal environment without APT_CONFIG for reading system config."""
+    return {
+        "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+        "LANG": "C.UTF-8",
+    }
+
+
+def check_root_owned_path(path: Path, *, allow_missing: bool = False, expect_dir: bool | None = None) -> None:
+    """Refuse symlinks, non-root ownership, or group/other write bits."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        if allow_missing:
+            return
+        raise UpdateError(f"required path is missing: {path}")
+    if stat.S_ISLNK(st.st_mode):
+        raise UpdateError(f"refusing symlink: {path}")
+    if st.st_uid != 0:
+        raise UpdateError(f"refusing path not owned by root: {path} (uid {st.st_uid})")
+    if st.st_mode & 0o022:
+        raise UpdateError(f"refusing group/other-writable path: {path} (mode {oct(st.st_mode & 0o777)})")
+    if expect_dir is True and not stat.S_ISDIR(st.st_mode):
+        raise UpdateError(f"expected directory: {path}")
+    if expect_dir is False and not stat.S_ISREG(st.st_mode):
+        raise UpdateError(f"expected regular file: {path}")
+
+
+def read_root_file_bytes(path: Path) -> bytes:
+    """Open a regular root-owned file without following symlinks and read it."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise UpdateError(f"refusing symlink: {path}") from exc
+        raise UpdateError(f"cannot open {path}: {exc}") from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise UpdateError(f"expected regular file: {path}")
+        if st.st_uid != 0:
+            raise UpdateError(f"refusing file not owned by root: {path} (uid {st.st_uid})")
+        if st.st_mode & 0o022:
+            raise UpdateError(f"refusing group/other-writable file: {path} (mode {oct(st.st_mode & 0o777)})")
+        chunks = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
+def hash_root_file(path: Path) -> tuple[int, str]:
+    """Open a regular root-owned file with O_NOFOLLOW and return (size, sha256)."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise UpdateError(f"refusing symlink: {path}") from exc
+        raise UpdateError(f"cannot open {path}: {exc}") from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise UpdateError(f"expected regular file: {path}")
+        if st.st_uid != 0:
+            raise UpdateError(f"refusing file not owned by root: {path} (uid {st.st_uid})")
+        if st.st_mode & 0o022:
+            raise UpdateError(f"refusing group/other-writable file: {path} (mode {oct(st.st_mode & 0o777)})")
+        digest = hashlib.sha256()
+        total = 0
+        while True:
+            chunk = os.read(fd, 1024 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            digest.update(chunk)
+        return total, digest.hexdigest()
+    finally:
+        os.close(fd)
+
+
+def verify_tree_ownership() -> None:
+    """Verify every file and directory we trust is root-owned and non-writable by others."""
+    if os.geteuid() != 0:
+        raise UpdateError("wex-update-apt must run as root")
+
+    # Parent directories must not let an unprivileged user rename our trees aside.
+    for parent in (UPDATE_LIB.parent, SOURCE_CONF_DIR.parent, STATE_DIR.parent, CACHE_DIR.parent):
+        check_root_owned_path(parent, allow_missing=True, expect_dir=True)
+
+    for d in (UPDATE_LIB, APT_CONF_D, PREFS_D, TRUSTED_D, AUTH_CONF_D, SOURCE_CONF_DIR):
+        check_root_owned_path(d, expect_dir=True)
+        for child in d.iterdir():
+            check_root_owned_path(child)
+
+    for f in (Path(__file__), APT_CONF, EMPTY_CONF, PREFS_SELF, SOURCE_CONF, WEX_KEYRING):
+        check_root_owned_path(f, expect_dir=False)
+
+    for d in (STATE_DIR, APT_STATE_DIR, LISTS_DIR, SOURCES_OUT_DIR, CACHE_DIR, ARCHIVES_DIR, LOG_DIR):
+        check_root_owned_path(d, allow_missing=True, expect_dir=True)
+
+
+def ensure_runtime_dirs() -> None:
+    """Create missing runtime directories with root:root 0755."""
+    for d in (
+        STATE_DIR,
+        APT_STATE_DIR,
+        LISTS_DIR,
+        LISTS_DIR / "partial",
+        SOURCES_OUT_DIR,
+        CACHE_DIR,
+        ARCHIVES_DIR,
+        ARCHIVES_DIR / "partial",
+        LOG_DIR,
+    ):
+        if d.exists() or d.is_symlink():
+            check_root_owned_path(d, expect_dir=True)
+        else:
+            d.mkdir(parents=True, mode=0o755)
+            os.chown(d, 0, 0)
+            os.chmod(d, 0o755)
+
+
+def atomic_write_text(path: Path, text: str, mode: int = 0o644) -> None:
+    """Atomically write a root-owned text file via a sibling temp file."""
+    parent = path.parent
+    check_root_owned_path(parent, expect_dir=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=str(parent))
+    tmp_path = Path(tmp_name)
+    try:
+        os.fchmod(fd, mode)
+        os.fchown(fd, 0, 0)
+        data = text.encode("utf-8")
+        view = memoryview(data)
+        while view:
+            written = os.write(fd, view)
+            view = view[written:]
+        os.fsync(fd)
+        os.close(fd)
+        fd = -1
+        os.replace(tmp_path, path)
+    except Exception:
+        if fd >= 0:
+            os.close(fd)
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def validate_repo_url(url: str) -> str:
+    """Validate WineExplorer's repository URL.
+
+    Production repositories must use https://. Plain http:// is accepted only
+    for literal loopback addresses (127.0.0.1 / [::1]) so the isolated lab test
+    can serve a local test repository on 127.0.0.1.
+    """
+    if any(ch.isspace() or ord(ch) < 32 or ch in "\"'`;" for ch in url):
+        raise UpdateError(f"invalid characters in repository url: {url!r}")
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise UpdateError(f"repository url must not include credentials, query, or fragment: {url}")
+    if parsed.scheme == "https":
+        if not parsed.hostname:
+            raise UpdateError(f"repository url missing host: {url}")
+    elif parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "::1"):
+        pass
+    else:
+        raise UpdateError(f"repository url must use https:// (or http://127.0.0.1 for local tests): {url}")
+    normalized = url if url.endswith("/") else url + "/"
+    return normalized
+
+
+def load_source_conf(path: Path = SOURCE_CONF) -> SourceConfig:
+    """Parse /etc/wineexplorer/update/source.conf."""
+    raw = read_root_file_bytes(path).decode("utf-8", errors="strict")
+    values: dict[str, str] = {}
+    for lineno, line in enumerate(raw.splitlines(), 1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if "=" not in stripped:
+            raise UpdateError(f"{path}:{lineno}: expected key = value")
+        key, val = stripped.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if key not in ("url", "suite", "component"):
+            raise UpdateError(f"{path}:{lineno}: unknown key {key!r}")
+        if key in values:
+            raise UpdateError(f"{path}:{lineno}: duplicate key {key!r}")
+        values[key] = val
+    for req in ("url", "suite", "component"):
+        if req not in values or not values[req]:
+            raise UpdateError(f"{path}: missing required key {req!r}")
+    url = validate_repo_url(values["url"])
+    suite = values["suite"]
+    component = values["component"]
+    if not SUITE_RE.fullmatch(suite) or ".." in suite.split("/"):
+        raise UpdateError(f"{path}: invalid suite {suite!r}")
+    if component not in COMPONENT_SET:
+        raise UpdateError(f"{path}: invalid component {component!r}")
+    return SourceConfig(url=url, suite=suite, component=component)
+
+
+def find_debian_keyring() -> Path | None:
+    """Return the system Debian archive keyring if present and root-owned."""
+    for candidate in DEBIAN_KEYRINGS:
+        try:
+            check_root_owned_path(candidate, expect_dir=False)
+            return candidate
+        except UpdateError:
+            continue
+    return None
+
+
+def is_valid_debian_uri(uri: str) -> bool:
+    """Accept only official Debian archive URIs over http/https."""
+    if any(ch.isspace() or ord(ch) < 32 or ch in "\"'`;" for ch in uri):
+        return False
+    parsed = urllib.parse.urlsplit(uri)
+    if parsed.scheme not in ("http", "https"):
+        return False
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        return False
+    if parsed.port is not None:
+        return False
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if not DEBIAN_HOST_RE.fullmatch(host):
+        return False
+    path = parsed.path or ""
+    if ".." in path.split("/"):
+        return False
+    return bool(DEBIAN_PATH_RE.fullmatch(path))
+
+
+def parse_deb822_stanzas(text: str) -> list[dict[str, str]]:
+    """Parse deb822 / RFC-822 style stanzas preserving multi-line field bodies."""
+    stanzas: list[dict[str, str]] = []
+    current: dict[str, str] = {}
+    last_key: str | None = None
+    for raw_line in text.splitlines():
+        if raw_line.strip().startswith("#") and last_key is None:
+            continue
+        if not raw_line.strip():
+            if current:
+                stanzas.append(current)
+                current = {}
+                last_key = None
+            continue
+        if raw_line[0] in (" ", "\t"):
+            if last_key is not None:
+                current[last_key] = current[last_key] + "\n" + raw_line
+            continue
+        if ":" not in raw_line:
+            raise UpdateError(f"malformed deb822 line: {raw_line!r}")
+        key, val = raw_line.split(":", 1)
+        last_key = key.strip()
+        current[last_key] = val.strip()
+    if current:
+        stanzas.append(current)
+    return stanzas
+
+
+def parse_system_debian_sources() -> list[dict[str, str]]:
+    """Extract only safe Debian `deb` entries from /etc/apt/sources.list*.
+
+    All APT source options (trusted=yes, allow-insecure, check-valid-until=no,
+    etc.) are stripped, and Signed-By is forced to Debian's archive keyring.
+    """
+    debian_keyring = find_debian_keyring()
+    if debian_keyring is None:
+        return []
+    allowed_keyrings = {str(p.resolve()) for p in DEBIAN_KEYRINGS if p.exists()}
+    results: list[dict[str, str]] = []
+
+    def check_signed_by(value: str | None) -> bool:
+        if not value:
+            return True
+        if "\n" in value or "BEGIN PGP" in value:
+            return False
+        try:
+            p = Path(value.strip())
+            if not p.is_absolute():
+                return False
+            check_root_owned_path(p, expect_dir=False)
+            return str(p.resolve()) in allowed_keyrings
+        except UpdateError:
+            return False
+
+    def add_entry(uris: list[str], suites: list[str], comps: list[str], archs: list[str] | None, signed_by: str | None) -> None:
+        if not check_signed_by(signed_by):
+            return
+        safe_uris = [u for u in uris if is_valid_debian_uri(u)]
+        if not safe_uris:
+            return
+        safe_suites = [s for s in suites if SUITE_RE.fullmatch(s) and ".." not in s.split("/")]
+        safe_comps = [c for c in comps if c in COMPONENT_SET]
+        if not safe_suites or not safe_comps:
+            return
+        entry = {
+            "Types": "deb",
+            "URIs": " ".join(safe_uris),
+            "Suites": " ".join(safe_suites),
+            "Components": " ".join(safe_comps),
+            "Signed-By": str(debian_keyring),
+        }
+        if archs:
+            safe_archs = [a for a in archs if ARCH_RE.fullmatch(a)]
+            if safe_archs:
+                entry["Architectures"] = " ".join(safe_archs)
+        results.append(entry)
+
+    def read_one_line_file(path: Path) -> None:
+        try:
+            raw = read_root_file_bytes(path).decode("utf-8", errors="replace")
+        except UpdateError:
+            return
+        for line in raw.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            # Strip trailing inline comment separated by whitespace.
+            stripped = stripped.split(" #", 1)[0].strip()
+            if not stripped.startswith("deb ") and not stripped.startswith("deb\t"):
+                continue
+            rest = stripped[3:].strip()
+            signed_by = None
+            archs = None
+            if rest.startswith("["):
+                end = rest.find("]")
+                if end < 0:
+                    continue
+                opts_str = rest[1:end]
+                rest = rest[end + 1:].strip()
+                for opt in opts_str.split():
+                    if opt.startswith("signed-by="):
+                        signed_by = opt.split("=", 1)[1]
+                    elif opt.startswith("arch="):
+                        archs = [a for a in opt.split("=", 1)[1].split(",") if a]
+                    # Every other option (trusted=yes, allow-insecure, etc.) is dropped.
+            parts = rest.split()
+            if len(parts) < 3:
+                continue
+            add_entry([parts[0]], [parts[1]], parts[2:], archs, signed_by)
+
+    def read_deb822_file(path: Path) -> None:
+        try:
+            raw = read_root_file_bytes(path).decode("utf-8", errors="replace")
+            stanzas = parse_deb822_stanzas(raw)
+        except UpdateError:
+            return
+        for stanza in stanzas:
+            enabled = stanza.get("Enabled", "yes").strip().lower()
+            if enabled in ("no", "false", "0"):
+                continue
+            types = stanza.get("Types", "").split()
+            if "deb" not in types:
+                continue
+            uris = stanza.get("URIs", "").split()
+            suites = stanza.get("Suites", "").split()
+            comps = stanza.get("Components", "").split()
+            archs = stanza.get("Architectures", "").split() if "Architectures" in stanza else None
+            signed_by = stanza.get("Signed-By")
+            add_entry(uris, suites, comps, archs, signed_by)
+
+    if SYSTEM_SOURCES_LIST.exists() or SYSTEM_SOURCES_LIST.is_symlink():
+        read_one_line_file(SYSTEM_SOURCES_LIST)
+
+    if SYSTEM_SOURCES_D.exists() and not SYSTEM_SOURCES_D.is_symlink():
+        for entry in sorted(SYSTEM_SOURCES_D.iterdir()):
+            if entry.suffix == ".list":
+                read_one_line_file(entry)
+            elif entry.suffix == ".sources":
+                read_deb822_file(entry)
+
+    return results
+
+
+def render_deb822(stanzas: list[dict[str, str]]) -> str:
+    """Serialize deb822 source stanzas with deterministic key order."""
+    blocks = []
+    for stanza in stanzas:
+        lines = [f"{k}: {v}" for k, v in stanza.items()]
+        blocks.append("\n".join(lines))
+    return ("\n\n".join(blocks) + "\n") if blocks else ""
+
+
+def write_sources_files(cfg: SourceConfig) -> None:
+    """Write our WineExplorer deb822 source and filtered Debian sources."""
+    ensure_runtime_dirs()
+    # Clear any unexpected entries in our generated sources.list.d directory.
+    for child in SOURCES_OUT_DIR.iterdir():
+        if child.name not in ("wineexplorer.sources", "debian.sources"):
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child)
+            else:
+                child.unlink(missing_ok=True)
+
+    wex_stanza = {
+        "Types": "deb",
+        "URIs": cfg.url,
+        "Suites": cfg.suite,
+        "Components": cfg.component,
+        "Signed-By": str(WEX_KEYRING),
+    }
+    atomic_write_text(SOURCES_OUT_DIR / "wineexplorer.sources", render_deb822([wex_stanza]))
+
+    debian_stanzas = parse_system_debian_sources()
+    debian_path = SOURCES_OUT_DIR / "debian.sources"
+    if debian_stanzas:
+        atomic_write_text(debian_path, render_deb822(debian_stanzas))
+    elif debian_path.exists() or debian_path.is_symlink():
+        debian_path.unlink()
+
+
+def parse_proxy_dump(dump_text: str) -> list[str]:
+    """Extract only validated Acquire::http(s)::Proxy entries as -o args."""
+    opts: list[str] = []
+    for line in dump_text.splitlines():
+        match = PROXY_LINE_RE.match(line.strip())
+        if not match:
+            continue
+        key, val = match.group(1), match.group(2)
+        if not val or not PROXY_VAL_RE.fullmatch(val):
+            continue
+        opts.extend(["-o", f"{key}={val}"])
+    return opts
+
+
+def read_system_proxy_opts() -> list[str]:
+    """Read Acquire::http(s)::Proxy settings from the system APT configuration."""
+    res = subprocess.run(
+        ["apt-config", "dump"],
+        env=clean_system_env(),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        return []
+    return parse_proxy_dump(res.stdout)
+
+
+def uri_to_apt_prefix_candidates(url: str) -> list[str]:
+    """Return possible APT URItoFileName prefixes for a repository base URL.
+
+    APT strips the scheme and trailing slash, replaces '/' with '_', and on
+    Linux may encode ':' in host:port as ':', '%3a', or '_' depending on caller.
+    """
+    parsed = urllib.parse.urlsplit(url)
+    path = parsed.path.rstrip("/").replace("/", "_")
+    netloc = parsed.netloc
+    candidates = [
+        f"{netloc}{path}",
+        f"{netloc.replace(':', '%3a')}{path}",
+        f"{netloc.replace(':', '_')}{path}",
+    ]
+    seen: list[str] = []
+    for c in candidates:
+        if c not in seen:
+            seen.append(c)
+    return seen
+
+
+def find_repo_inrelease(lists_dir: Path, cfg: SourceConfig) -> tuple[str, Path]:
+    """Locate the unique InRelease file matching cfg.url and cfg.suite."""
+    matches: list[tuple[str, Path]] = []
+    for prefix in uri_to_apt_prefix_candidates(cfg.url):
+        candidate = lists_dir / f"{prefix}_dists_{cfg.suite}_InRelease"
+        if candidate.exists() or candidate.is_symlink():
+            matches.append((prefix, candidate))
+    if not matches:
+        expected = uri_to_apt_prefix_candidates(cfg.url)[0]
+        raise UpdateError(
+            f"missing InRelease for {cfg.url} {cfg.suite}: {lists_dir / (expected + '_dists_' + cfg.suite + '_InRelease')}"
+        )
+    if len(matches) > 1:
+        raise UpdateError(f"ambiguous InRelease files for {cfg.url} {cfg.suite}: {[str(p) for _, p in matches]}")
+    return matches[0]
+
+
+def parse_release_date(value: str, field_name: str) -> dt.datetime:
+    """Parse an RFC 2822 Release timestamp into a timezone-aware UTC datetime."""
+    try:
+        parsed = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError) as exc:
+        raise UpdateError(f"invalid {field_name} header: {value!r}") from exc
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt.timezone.utc)
+    return parsed.astimezone(dt.timezone.utc)
+
+
+def parse_sha256_section(value: str) -> dict[str, tuple[int, str]]:
+    """Parse a Release file's SHA256 section into {relpath: (size, sha256)}."""
+    entries: dict[str, tuple[int, str]] = {}
+    for line in value.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        parts = stripped.split()
+        if len(parts) != 3:
+            raise UpdateError(f"malformed SHA256 entry in InRelease: {line!r}")
+        sha, size_str, relpath = parts
+        sha = sha.lower()
+        if not HEX64_RE.fullmatch(sha) or not size_str.isdigit():
+            raise UpdateError(f"invalid SHA256 entry in InRelease: {line!r}")
+        if relpath.startswith("/") or ".." in relpath.split("/"):
+            raise UpdateError(f"unsafe path in InRelease SHA256 section: {relpath!r}")
+        entries[relpath] = (int(size_str), sha)
+    return entries
+
+
+def verify_inrelease_signature(inrelease_path: Path, keyring: Path, tmp_dir: Path) -> str:
+    """Verify an inline-signed InRelease using gpgv or sqv and return signed payload."""
+    check_root_owned_path(inrelease_path, expect_dir=False)
+    check_root_owned_path(keyring, expect_dir=False)
+    out_path = tmp_dir / "Release.verified"
+    gpgv = shutil.which("gpgv")
+    sqv = shutil.which("sqv")
+    if sqv:
+        cmd = [sqv, f"--keyring={keyring}", f"--output={out_path}", "--cleartext", str(inrelease_path)]
+        tool_name = "sqv"
+    elif gpgv:
+        cmd = [gpgv, "--keyring", str(keyring), "--output", str(out_path), str(inrelease_path)]
+        tool_name = "gpgv"
+    else:
+        raise UpdateError("neither sqv nor gpgv is available to verify InRelease")
+    res = subprocess.run(
+        cmd,
+        env=clean_system_env(),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout).strip().splitlines()
+        msg = detail[-1] if detail else f"exit {res.returncode}"
+        raise UpdateError(f"InRelease signature rejected by {tool_name}: {msg}")
+    if not out_path.is_file():
+        raise UpdateError(f"{tool_name} succeeded without writing verified payload")
+    return out_path.read_text(encoding="utf-8", errors="strict")
+
+
+def decode_packages_file(path: Path) -> str:
+    """Read a root-owned Packages index file (plain, .xz, or .gz)."""
+    raw = read_root_file_bytes(path)
+    if path.suffix == ".xz":
+        return lzma.decompress(raw).decode("utf-8", errors="strict")
+    if path.suffix == ".gz":
+        return gzip.decompress(raw).decode("utf-8", errors="strict")
+    return raw.decode("utf-8", errors="strict")
+
+
+def verify_lists_and_collect_packages(
+    lists_dir: Path,
+    cfg: SourceConfig,
+    *,
+    check_valid_until: bool,
+    check_monotonic_date: bool,
+    now: dt.datetime | None = None,
+) -> tuple[dt.datetime, dict[str, tuple[int, str, str, str]]]:
+    """Verify WineExplorer's InRelease, index hashes, and optional Debian indices.
+
+    Returns (release_date_utc, allowed_debs) where allowed_debs maps
+    deb basename (and unquoted basename) -> (size, sha256, package, version).
+    """
+    if now is None:
+        now = dt.datetime.now(dt.timezone.utc)
+    prefix, inrelease_path = find_repo_inrelease(lists_dir, cfg)
+
+    with tempfile.TemporaryDirectory(prefix="wex-verify-") as tmp_str:
+        tmp_dir = Path(tmp_str)
+        os.chmod(tmp_dir, 0o700)
+        payload = verify_inrelease_signature(inrelease_path, WEX_KEYRING, tmp_dir)
+        stanzas = parse_deb822_stanzas(payload)
+        if len(stanzas) != 1:
+            raise UpdateError("verified InRelease must contain exactly one stanza")
+        rel = stanzas[0]
+
+        if rel.get("Origin") != ORIGIN_NAME:
+            raise UpdateError(f"unexpected InRelease Origin: {rel.get('Origin')!r}")
+        if rel.get("Suite") != cfg.suite and rel.get("Codename") != cfg.suite:
+            raise UpdateError(f"InRelease suite/codename mismatch for {cfg.suite}")
+        if "MD5Sum" in rel or "SHA1" in rel:
+            raise UpdateError("InRelease must use SHA256 only (found MD5Sum/SHA1)")
+        if "SHA256" not in rel:
+            raise UpdateError("InRelease missing SHA256 section")
+        if "Date" not in rel:
+            raise UpdateError("InRelease missing Date header")
+
+        rel_date = parse_release_date(rel["Date"], "Date")
+        if rel_date > now + dt.timedelta(seconds=MAX_FUTURE_SKEW_SEC):
+            raise UpdateError(f"InRelease Date is too far in the future: {rel['Date']}")
+
+        if check_valid_until:
+            if "Valid-Until" not in rel:
+                raise UpdateError("InRelease missing Valid-Until header")
+            valid_until = parse_release_date(rel["Valid-Until"], "Valid-Until")
+            if now > valid_until:
+                raise UpdateError(f"InRelease expired at {rel['Valid-Until']}")
+
+        if check_monotonic_date:
+            prev_date = load_last_release_date(cfg)
+            if prev_date is not None and rel_date < prev_date:
+                raise UpdateError(
+                    f"refusing older InRelease ({rel_date.isoformat()} < {prev_date.isoformat()})"
+                )
+
+        sha_map = parse_sha256_section(rel["SHA256"])
+        if not sha_map:
+            raise UpdateError("InRelease SHA256 section is empty")
+
+        allowed_debs: dict[str, tuple[int, str, str, str]] = {}
+        verified_pkg_lists = 0
+        dist_prefix = f"{prefix}_dists_{cfg.suite}_"
+
+        # Check every index file belonging to our repo in lists_dir against SHA256.
+        for entry in sorted(lists_dir.iterdir()):
+            if entry.name in ("partial", "lock"):
+                continue
+            if entry.name == "auxfiles" and entry.is_dir() and not entry.is_symlink():
+                check_root_owned_path(entry, expect_dir=True)
+                continue
+            if not entry.name.startswith(dist_prefix) or entry.name == inrelease_path.name:
+                continue
+            check_root_owned_path(entry, expect_dir=False)
+            suffix = entry.name[len(dist_prefix):]
+            # APT flattens slashes to underscores in lists/ filenames.
+            rel_candidates = [
+                k for k in sha_map if k.replace("/", "_") == suffix
+            ]
+            if not rel_candidates:
+                raise UpdateError(f"unexpected unverified list file: {entry.name}")
+            # If APT decompressed Packages.xz to Packages, match either directly.
+            rel_key = rel_candidates[0]
+            expected_size, expected_sha = sha_map[rel_key]
+            actual_size, actual_sha = hash_root_file(entry)
+            if actual_size != expected_size or actual_sha != expected_sha:
+                raise UpdateError(
+                    f"hash mismatch for {entry.name}: got {actual_size}/{actual_sha}, "
+                    f"expected {expected_size}/{expected_sha}"
+                )
+            if Path(rel_key).name.startswith("Packages"):
+                verified_pkg_lists += 1
+                collect_packages_from_text(decode_packages_file(entry), allowed_debs)
+
+        if verified_pkg_lists == 0:
+            raise UpdateError("no verified Packages index found for WineExplorer source")
+
+        # Also verify any Debian InRelease + Packages files present in lists_dir so
+        # Debian dependency .debs in archives/ are checked just as strictly.
+        debian_keyring = find_debian_keyring()
+        if debian_keyring is not None:
+            for entry in sorted(lists_dir.iterdir()):
+                if not entry.name.endswith("_InRelease") or entry.name == inrelease_path.name:
+                    continue
+                deb_prefix = entry.name[:-len("_InRelease")] + "_"
+                deb_payload = verify_inrelease_signature(entry, debian_keyring, tmp_dir)
+                deb_stanzas = parse_deb822_stanzas(deb_payload)
+                if len(deb_stanzas) != 1 or "SHA256" not in deb_stanzas[0]:
+                    raise UpdateError(f"invalid verified Debian InRelease: {entry.name}")
+                deb_sha_map = parse_sha256_section(deb_stanzas[0]["SHA256"])
+                for idx in sorted(lists_dir.iterdir()):
+                    if idx.name in ("partial", "lock"):
+                        continue
+                    if idx.name == "auxfiles" and idx.is_dir() and not idx.is_symlink():
+                        check_root_owned_path(idx, expect_dir=True)
+                        continue
+                    if not idx.name.startswith(deb_prefix) or idx.name == entry.name:
+                        continue
+                    check_root_owned_path(idx, expect_dir=False)
+                    suffix = idx.name[len(deb_prefix):]
+                    matches = [k for k in deb_sha_map if k.replace("/", "_") == suffix]
+                    if not matches:
+                        raise UpdateError(f"unexpected unverified Debian list file: {idx.name}")
+                    exp_size, exp_sha = deb_sha_map[matches[0]]
+                    act_size, act_sha = hash_root_file(idx)
+                    if act_size != exp_size or act_sha != exp_sha:
+                        raise UpdateError(f"hash mismatch for Debian list {idx.name}")
+                    if Path(matches[0]).name.startswith("Packages"):
+                        collect_packages_from_text(decode_packages_file(idx), allowed_debs)
+
+    return rel_date, allowed_debs
+
+
+def collect_packages_from_text(text: str, out: dict[str, tuple[int, str, str, str]]) -> None:
+    """Record (size, sha256, package, version) keyed by APT archive filename."""
+    for stanza in parse_deb822_stanzas(text):
+        pkg = stanza.get("Package")
+        ver = stanza.get("Version")
+        arch = stanza.get("Architecture")
+        size_str = stanza.get("Size")
+        sha = stanza.get("SHA256", "").lower()
+        filename = stanza.get("Filename")
+        if not (pkg and ver and arch and size_str and HEX64_RE.fullmatch(sha) and size_str.isdigit() and filename):
+            continue
+        entry = (int(size_str), sha, pkg, ver)
+        out[Path(filename).name] = entry
+        # APT encodes ':' in epochs as '%3a' inside /var/cache/apt/archives filenames.
+        apt_name = f"{pkg}_{ver.replace(':', '%3a')}_{arch}.deb"
+        out[apt_name] = entry
+        plain_name = f"{pkg}_{ver}_{arch}.deb"
+        out[plain_name] = entry
+
+
+def verify_archives_dir(archives_dir: Path, allowed_debs: dict[str, tuple[int, str, str, str]]) -> int:
+    """Verify every .deb in archives_dir matches an entry in verified Packages indices."""
+    if not archives_dir.exists() and not archives_dir.is_symlink():
+        return 0
+    check_root_owned_path(archives_dir, expect_dir=True)
+    checked = 0
+    for entry in sorted(archives_dir.iterdir()):
+        if entry.name == "partial":
+            check_root_owned_path(entry, expect_dir=True)
+            for part in entry.iterdir():
+                raise UpdateError(f"unexpected partial download in archives: {part.name}")
+            continue
+        if entry.name == "lock":
+            check_root_owned_path(entry, expect_dir=False)
+            continue
+        if entry.suffix != ".deb":
+            raise UpdateError(f"unexpected file in archives: {entry.name}")
+        actual_size, actual_sha = hash_root_file(entry)
+        expected = allowed_debs.get(entry.name) or allowed_debs.get(urllib.parse.unquote(entry.name))
+        if expected is None:
+            raise UpdateError(f"cached package is not listed in any verified index: {entry.name}")
+        exp_size, exp_sha, pkg, ver = expected
+        if actual_size != exp_size or actual_sha != exp_sha:
+            raise UpdateError(
+                f"cached package hash mismatch for {entry.name} ({pkg} {ver}): "
+                f"got {actual_size}/{actual_sha}, expected {exp_size}/{exp_sha}"
+            )
+        checked += 1
+    return checked
+
+
+def load_last_release_date(cfg: SourceConfig) -> dt.datetime | None:
+    """Return the last accepted InRelease Date for (url, suite), if recorded."""
+    if not LAST_RELEASE_FILE.exists() and not LAST_RELEASE_FILE.is_symlink():
+        return None
+    raw = read_root_file_bytes(LAST_RELEASE_FILE).decode("utf-8", errors="strict")
+    data = json.loads(raw)
+    key = f"{cfg.url}|{cfg.suite}"
+    value = data.get(key)
+    if not value:
+        return None
+    parsed = dt.datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt.timezone.utc)
+    return parsed.astimezone(dt.timezone.utc)
+
+
+def save_last_release_date(cfg: SourceConfig, rel_date: dt.datetime) -> None:
+    """Atomically persist the latest accepted InRelease Date."""
+    data: dict[str, str] = {}
+    if LAST_RELEASE_FILE.exists() and not LAST_RELEASE_FILE.is_symlink():
+        raw = read_root_file_bytes(LAST_RELEASE_FILE).decode("utf-8", errors="strict")
+        existing = json.loads(raw)
+        if isinstance(existing, dict):
+            data = {str(k): str(v) for k, v in existing.items()}
+    data[f"{cfg.url}|{cfg.suite}"] = rel_date.astimezone(dt.timezone.utc).isoformat()
+    atomic_write_text(LAST_RELEASE_FILE, json.dumps(data, indent=2, sort_keys=True) + "\n")
+
+
+def run_apt(args: list[str], *, use_proxy: bool = False, capture: bool = False) -> subprocess.CompletedProcess[str]:
+    """Run apt-get with our clean environment, stdin=/dev/null, and security flags."""
+    cmd = ["apt-get", *SECURITY_OPTS]
+    if use_proxy:
+        cmd.extend(read_system_proxy_opts())
+    cmd.extend(args)
+    return subprocess.run(
+        cmd,
+        env=clean_apt_env(),
+        stdin=subprocess.DEVNULL,
+        capture_output=capture,
+        text=True,
+        check=False,
+    )
+
+
+def installed_version(pkg: str) -> str | None:
+    """Return the dpkg installed version if installed, else None."""
+    if not SAFE_PKG_RE.fullmatch(pkg):
+        return None
+    res = subprocess.run(
+        ["dpkg-query", "-W", "-f=${db:Status-Status}\t${Version}\n", pkg],
+        env=clean_system_env(),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        return None
+    line = res.stdout.strip()
+    if "\t" not in line:
+        return None
+    status, ver = line.split("\t", 1)
+    if status != "installed" or not ver:
+        return None
+    return ver
+
+
+def apt_action_args(allowed_debs: dict[str, tuple[int, str, str, str]]) -> list[str]:
+    """Return fixed apt-get action arguments for first install or upgrade."""
+    if installed_version("wineexplorer-session") is None:
+        targets = list(CORE_INSTALL_PACKAGES)
+        available_pkgs = {pkg for _, _, pkg, _ in allowed_debs.values()}
+        if KEYRING_PACKAGE in available_pkgs and installed_version(KEYRING_PACKAGE) is None:
+            targets.append(KEYRING_PACKAGE)
+        return ["install", *targets]
+    return ["upgrade", "--with-new-pkgs"]
+
+
+def cmd_check(cfg: SourceConfig) -> int:
+    write_sources_files(cfg)
+    staging = STATE_DIR / "lists.new"
+    backup = STATE_DIR / "lists.old"
+    for path in (staging, backup):
+        if path.exists() or path.is_symlink():
+            shutil.rmtree(path)
+    (staging / "partial").mkdir(parents=True, mode=0o755)
+    os.chown(staging, 0, 0)
+    os.chown(staging / "partial", 0, 0)
+    try:
+        res = run_apt(
+            ["-o", f"Dir::State::lists={staging}", "update"],
+            use_proxy=True,
+            capture=True,
+        )
+        if res.returncode != 0:
+            err = (res.stderr or res.stdout).strip()
+            raise UpdateError(f"apt-get update failed:\n{err}")
+
+        rel_date, _ = verify_lists_and_collect_packages(
+            staging,
+            cfg,
+            check_valid_until=True,
+            check_monotonic_date=True,
+        )
+
+        # Swap staging into LISTS_DIR only after signature, expiry, hash, and
+        # monotonic Date checks have all passed.
+        if LISTS_DIR.exists():
+            os.rename(LISTS_DIR, backup)
+        os.rename(staging, LISTS_DIR)
+        if backup.exists():
+            shutil.rmtree(backup)
+        save_last_release_date(cfg, rel_date)
+    except Exception:
+        if staging.exists():
+            shutil.rmtree(staging)
+        if backup.exists() and not LISTS_DIR.exists():
+            os.rename(backup, LISTS_DIR)
+        raise
+    print(f"OK check: {cfg.suite} {rel_date.isoformat()}")
+    return 0
+
+
+def cmd_list(cfg: SourceConfig) -> int:
+    write_sources_files(cfg)
+    _, allowed_debs = verify_lists_and_collect_packages(
+        LISTS_DIR,
+        cfg,
+        check_valid_until=False,
+        check_monotonic_date=False,
+    )
+    sizes: dict[tuple[str, str], int] = {}
+    for size, _, pkg, ver in allowed_debs.values():
+        sizes[(pkg, ver)] = size
+
+    action = apt_action_args(allowed_debs)
+    res = run_apt(["-s", "--no-download", *action], use_proxy=False, capture=True)
+    if res.returncode != 0:
+        err = (res.stderr or res.stdout).strip()
+        raise UpdateError(f"apt-get simulation failed:\n{err}")
+
+    inst_re = re.compile(r"^Inst\s+(\S+)(?:\s+\[([^\]]+)\])?\s+\(([^\s\)]+)")
+    items = []
+    for line in res.stdout.splitlines():
+        m = inst_re.match(line)
+        if not m:
+            continue
+        pkg, inst, cand = m.group(1), m.group(2), m.group(3)
+        pkg_base = pkg.split(":", 1)[0]
+        if not SAFE_PKG_RE.fullmatch(pkg_base) or not SAFE_VER_RE.fullmatch(cand):
+            continue
+        items.append({
+            "package": pkg,
+            "installed": inst or "",
+            "candidate": cand,
+            "size": sizes.get((pkg_base, cand), 0),
+        })
+    print(json.dumps(items, indent=2))
+    return 0
+
+
+def cmd_download(cfg: SourceConfig) -> int:
+    write_sources_files(cfg)
+    _, allowed_debs = verify_lists_and_collect_packages(
+        LISTS_DIR,
+        cfg,
+        check_valid_until=True,
+        check_monotonic_date=False,
+    )
+    # Remove nothing silently if tampered: verify existing cache first.
+    verify_archives_dir(ARCHIVES_DIR, allowed_debs)
+    action = apt_action_args(allowed_debs)
+    res = run_apt(["-y", "-d", *action], use_proxy=True, capture=False)
+    if res.returncode != 0:
+        raise UpdateError(f"apt-get download failed with exit {res.returncode}")
+    count = verify_archives_dir(ARCHIVES_DIR, allowed_debs)
+    print(f"OK download: verified {count} package(s)")
+    return 0
+
+
+def cmd_verify(cfg: SourceConfig) -> int:
+    # Offline check: verify signature, index hashes, and cached .deb hashes.
+    # Valid-Until is intentionally not enforced here (design section 5).
+    rel_date, allowed_debs = verify_lists_and_collect_packages(
+        LISTS_DIR,
+        cfg,
+        check_valid_until=False,
+        check_monotonic_date=False,
+    )
+    count = verify_archives_dir(ARCHIVES_DIR, allowed_debs)
+    print(f"OK verify: {cfg.suite} {rel_date.isoformat()}, {count} cached package(s)")
+    return 0
+
+
+def cmd_install(cfg: SourceConfig) -> int:
+    write_sources_files(cfg)
+    _, allowed_debs = verify_lists_and_collect_packages(
+        LISTS_DIR,
+        cfg,
+        check_valid_until=False,
+        check_monotonic_date=False,
+    )
+    verify_archives_dir(ARCHIVES_DIR, allowed_debs)
+    action = apt_action_args(allowed_debs)
+    res = run_apt(
+        [
+            "-y",
+            "--no-download",
+            "-o", "Acquire::Retries=0",
+            "-o", "DPkg::Options::=--force-confdef",
+            "-o", "DPkg::Options::=--force-confold",
+            *action,
+        ],
+        use_proxy=False,
+        capture=False,
+    )
+    if res.returncode != 0:
+        raise UpdateError(f"apt-get install failed with exit {res.returncode}")
+    # Drop superseded .debs only after a successful install so a tampered file
+    # placed in archives/ before verify/install is always caught.
+    run_apt(["-y", "autoclean"], use_proxy=False, capture=True)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    if len(args) != 1 or args[0] not in VALID_COMMANDS:
+        print(f"usage: wex-update-apt {{{'|'.join(VALID_COMMANDS)}}}", file=sys.stderr)
+        return 2
+    cmd = args[0]
+    try:
+        verify_tree_ownership()
+        ensure_runtime_dirs()
+        cfg = load_source_conf()
+        if cmd == "check":
+            return cmd_check(cfg)
+        if cmd == "list":
+            return cmd_list(cfg)
+        if cmd == "download":
+            return cmd_download(cfg)
+        if cmd == "verify":
+            return cmd_verify(cfg)
+        if cmd == "install":
+            return cmd_install(cfg)
+        return 2
+    except UpdateError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

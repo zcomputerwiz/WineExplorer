@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+# System APT preferences installed to /etc/apt/preferences.d/wineexplorer.
+#
+# Prevents any source added to the system's APT configuration from supplying or
+# upgrading WineExplorer, wexcomp, or Vintner Boot packages; only
+# /usr/lib/wineexplorer/update/wex-update-apt manages them.
+#
+# Why two stanzas instead of a single Pin-Priority: -1:
+# Under apt_preferences(5), P < 0 prevents a version from being installed. A
+# blanket "Pin: version *" with -1 also matches the installed version recorded
+# in /var/lib/dpkg/status (release a=now), lowering it from 100 to -1. Keeping
+# release a=now at 100 first (first match wins) leaves installed packages alone
+# during `apt install`, `apt -f install`, and `apt autoremove`, while blocking
+# every non-installed version from every origin.
+
+Package: wineexplorer wineexplorer-* wexcomp vintner-*
+Pin: release a=now
+Pin-Priority: 100
+
+Package: wineexplorer wineexplorer-* wexcomp vintner-*
+Pin: version *
+Pin-Priority: -1
