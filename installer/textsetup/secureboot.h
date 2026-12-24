@@ -58,4 +58,13 @@ bool wex_mok_password_create_temp(const char *dir, char *out_path, size_t out_pa
 /* Extract the last meaningful sanitized line from a log file, truncated to max_cols. */
 bool wex_last_meaningful_line(const char *path, char *out, size_t out_size, size_t max_cols);
 
+/* vintner install ends with 0 also when the firmware does not start the installed system in UEFI mode: another system's
+ * start file was left alone and no boot entry could be written. Only its log says so, in these words (two constants in its
+ * program). installer/check-vintner-words.sh reads them from here and stops the ISO build when the program lacks one. */
+#define WEX_VINTNER_LEFT    "the stock loaders were left in place: "
+#define WEX_VINTNER_NO_UEFI "the firmware does not start vintner on UEFI"
+
+/* True when the log's last installation ended that way. */
+bool wex_uefi_start_missing(const char *path);
+
 #endif /* WEX_SECUREBOOT_H */
