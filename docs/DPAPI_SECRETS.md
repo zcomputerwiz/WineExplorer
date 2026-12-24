@@ -669,7 +669,7 @@ Built so far: `wex-bkrp-key` (`src/wex-bkrp/wex-bkrp-key.py`, its unit and timer
 offered a day after it was first seen. The helper's answer to `fetch` has the key's GUID in front of the certificate, so that the service does not take it apart. Not tried yet under
 systemd with the unit's restrictions.
 
-**1. The `domain-backup` protector** (type 3). Payload: u16 format of the record (2 or 3), u16 length of its length field's reserve (0), the Client-Side-Wrapped Secret as it is. Its key's GUID is in the
+**1. The `domain-backup` protector** (type 3). Payload: u16 format of the record (2 or 3), u16 reserved (0), the Client-Side-Wrapped Secret as it is. Its key's GUID is in the
 record itself (bytes 12 to 28). States: `pending` until one restore returned the secret with the record's `kcv`, then `active`. At most four for one record of ours (keys of the domain over time);
 the server and the older module skip what they do not know, so nothing changes for them.
 
