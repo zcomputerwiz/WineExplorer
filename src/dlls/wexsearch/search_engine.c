@@ -21,14 +21,13 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <wctype.h>
 #include <windows.h>
 #include <shlwapi.h>
 
 #include "search_engine.h"
+#include "textmatch.h"
 
 #define TEXT_CHUNK (1024 * 1024)
 
@@ -42,10 +41,9 @@ struct search_job
     LONG count;
     DWORD last_folder_tick;
     WCHAR windir[MAX_PATH];
-    /* the phrase as the file may store it */
-    char text_a[512];
-    WCHAR text_w[256];
-    int len_a, len_w;
+    /* compiled phrase matcher and reusable chunk buffer */
+    TEXTMATCH *tm;
+    BYTE *read_buf;
 };
 
 void search_criteria_init(SEARCH_CRITERIA *c)
@@ -137,60 +135,21 @@ static BOOL size_matches(const SEARCH_CRITERIA *c, ULONGLONG size, BOOL folder)
 
 /* ---- "A word or phrase in the file" ---- */
 
-static BOOL bytes_equal(const char *a, const char *b, int len, BOOL case_sensitive)
-{
-    int i;
-    if (case_sensitive) return !memcmp(a, b, len);
-    for (i = 0; i < len; i++)
-        if (a[i] != b[i] && tolower((unsigned char)a[i]) != tolower((unsigned char)b[i])) return FALSE;
-    return TRUE;
-}
-
-static BOOL wide_equal(const WCHAR *a, const BYTE *b, int len, BOOL case_sensitive)
-{
-    int i;
-    for (i = 0; i < len; i++)
-    {
-        WCHAR ch = b[2 * i] | (b[2 * i + 1] << 8);
-        if (ch != a[i] && (case_sensitive || towlower(ch) != towlower(a[i]))) return FALSE;
-    }
-    return TRUE;
-}
-
-static BOOL buffer_contains(struct search_job *job, const BYTE *buf, DWORD len)
-{
-    BOOL cs = job->c.case_sensitive;
-    DWORD i;
-
-    if (job->len_a)
-        for (i = 0; i + job->len_a <= len; i++)
-            if (bytes_equal((const char *)buf + i, job->text_a, job->len_a, cs)) return TRUE;
-    if (job->len_w)
-        for (i = 0; i + 2 * job->len_w <= len; i++)
-            if (wide_equal(job->text_w, buf + i, job->len_w, cs)) return TRUE;
-    return FALSE;
-}
-
 static BOOL file_contains(struct search_job *job, const WCHAR *path)
 {
-    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-                              OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
-    DWORD keep = max(job->len_a, 2 * job->len_w), got;
-    BYTE *buf;
+    HANDLE file;
+    DWORD got;
     BOOL found = FALSE;
-    DWORD have = 0;
 
+    if (!job->tm || !job->read_buf) return FALSE;
+    file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                       OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     if (file == INVALID_HANDLE_VALUE) return FALSE;
-    if (!(buf = malloc(TEXT_CHUNK + keep))) { CloseHandle(file); return FALSE; }
-    /* read in chunks; the end of a chunk is kept so that a phrase across two chunks is still found */
-    while (!found && !job->stop && ReadFile(file, buf + have, TEXT_CHUNK, &got, NULL) && got)
-    {
-        DWORD len = have + got;
-        found = buffer_contains(job, buf, len);
-        have = min(keep, len);
-        memmove(buf, buf + len - have, have);
-    }
-    free(buf);
+    textmatch_reset(job->tm);
+    /* read in chunks; textmatch keeps the tail across chunk borders so multi-byte letters and phrases are intact */
+    while (!found && !job->stop && ReadFile(file, job->read_buf, TEXT_CHUNK, &got, NULL) && got)
+        found = textmatch_feed(job->tm, job->read_buf, got);
+    if (!found && !job->stop) found = textmatch_finish(job->tm);
     CloseHandle(file);
     return found;
 }
@@ -277,15 +236,21 @@ SEARCH_JOB *search_start(const SEARCH_CRITERIA *c, HWND notify, UINT id)
     GetWindowsDirectoryW(job->windir, MAX_PATH);
     if (c->text[0])
     {
-        lstrcpynW(job->text_w, c->text, ARRAY_SIZE(job->text_w));
-        job->len_w = lstrlenW(job->text_w);
-        job->len_a = WideCharToMultiByte(CP_ACP, 0, c->text, -1, job->text_a, sizeof(job->text_a), NULL, NULL);
-        if (job->len_a) job->len_a--;
-        /* UTF-8 is what Linux files use for text; it is the ANSI form for ASCII phrases */
-        if (!job->len_a) job->len_a = WideCharToMultiByte(CP_UTF8, 0, c->text, -1, job->text_a, sizeof(job->text_a), NULL, NULL) - 1;
+        job->c.text[ARRAY_SIZE(job->c.text) - 1] = 0;
+        job->tm = textmatch_create(job->c.text, job->c.case_sensitive, CP_ACP);
+        job->read_buf = malloc(TEXT_CHUNK);
+        if (!job->tm || !job->read_buf)
+        {
+            textmatch_destroy(job->tm);
+            free(job->read_buf);
+            free(job);
+            return NULL;
+        }
     }
     if (!(job->thread = CreateThread(NULL, 0, search_thread, job, 0, NULL)))
     {
+        textmatch_destroy(job->tm);
+        free(job->read_buf);
         free(job);
         return NULL;
     }
@@ -298,5 +263,7 @@ void search_stop(SEARCH_JOB *job)
     InterlockedExchange(&job->stop, 1);
     WaitForSingleObject(job->thread, INFINITE);
     CloseHandle(job->thread);
+    textmatch_destroy(job->tm);
+    free(job->read_buf);
     free(job);
 }
