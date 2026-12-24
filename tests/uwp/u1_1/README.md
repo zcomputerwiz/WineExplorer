@@ -136,6 +136,13 @@ without items is refused with 800705b6 and leaves nothing behind, an array of ob
 stores nothing. Wine before `claude/settings-types` refused `TimeSpan`, `Guid`, `Point`, `Size`, `Rect` and all arrays;
 Media Player ended at its first `Guid`.
 
+The first run writes with a locale that has a decimal comma set in ucrtbase, the second reads without one.
+
+Limits: a value of 8192 bytes (a string of 4095 characters with its end; each string of an array counts 4 bytes and its end),
+more gives 80073dc8, also inside a composite value. A composite value of 65536 bytes, more gives 80073dc7: 8 bytes, and for
+each entry 12 bytes, the name with its end and the value, up to a multiple of 8 (checked with names of 5 to 10 characters).
+A name of 254 characters, more gives 80073dc9. The old value stays when a new one is refused.
+
 ### Settings of two processes (measured on Windows, passes on Wine from f89e9689: BXAML-63)
 
 2026-12-21, six applications (`run-settings.ps1`; on Wine a part of `run-wine-lifecycle.sh`). A writer's launcher

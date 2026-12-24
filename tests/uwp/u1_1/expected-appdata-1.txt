@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
 # The checks of view.exe application ViewAppdata, run 1 of 2 in one installation (Windows 11 build 26300, 2026-11-13). MapChanged checks: Windows 11 build 26300, x64 and x86, 2026-12-15. Types of the settings: the same build, x64 and x86, 2026-12-24.
+PASS a_locale_with_a_decimal_comma_is_set
 PASS composite_mapchanged_can_be_added
 PASS composite_mapchanged_clear_raises_one_event_per_item_and_one_more
 PASS composite_mapchanged_insert_raises_one_event
@@ -19,11 +20,25 @@ PASS package_identity
 PASS roaming_folder_is_RoamingState_of_the_family
 PASS roaming_settings_are_separate
 PASS roaming_settings_locality_is_roaming
+PASS settings_a_refused_value_leaves_the_old_one
 PASS settings_bool
 PASS settings_composite
 PASS settings_container_exists
 PASS settings_double
 PASS settings_int
+PASS settings_limit_bytes
+PASS settings_limit_composite_integers_10
+PASS settings_limit_composite_integers_5
+PASS settings_limit_composite_integers_6
+PASS settings_limit_composite_integers_7
+PASS settings_limit_composite_integers_8
+PASS settings_limit_composite_integers_9
+PASS settings_limit_composite_string
+PASS settings_limit_composite_strings
+PASS settings_limit_int64_array
+PASS settings_limit_name
+PASS settings_limit_string
+PASS settings_limit_string_array
 PASS settings_locality_is_local
 PASS settings_mapchanged_can_be_added
 PASS settings_mapchanged_insert_raises_one_event

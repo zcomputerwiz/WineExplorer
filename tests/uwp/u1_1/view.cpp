@@ -48,6 +48,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <clocale>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -513,6 +514,11 @@ static std::vector<std::pair<hstring, Windows::Foundation::IInspectable>> typed_
 static void check_typed_values(Windows::Storage::ApplicationDataContainer const &settings, bool write)
 {
     auto values = settings.CreateContainer(L"Types", Windows::Storage::ApplicationDataCreateDisposition::Always).Values();
+    /* A program that has set a locale with a decimal comma writes, one without it reads. The locale of ucrtbase, which the
+     * system's modules use; this program has a C runtime of its own. */
+    using setlocale_type = char *(__cdecl *)(int, char const *);
+    auto set = reinterpret_cast<setlocale_type>(GetProcAddress(LoadLibraryExW(L"ucrtbase.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32), "setlocale"));
+    if (write) check("a_locale_with_a_decimal_comma_is_set", set && set(LC_ALL, "de-DE"));
     for (auto const &[name, value] : typed_values())
     {
         std::string wanted = describe_value(value), got;
@@ -535,6 +541,42 @@ static void check_typed_values(Windows::Storage::ApplicationDataContainer const 
         check(("settings_refuse_" + to_string(name)).c_str(), hr == HRESULT_FROM_WIN32(ERROR_INCORRECT_SIZE) && !values.HasKey(name));
     }
     if (!write) return;
+    set(LC_ALL, "C");
+    {
+        using V = Windows::Foundation::PropertyValue;
+        /* the largest that is taken, the first that is refused, and its error */
+        auto limit = [&](char const *what, unsigned most, HRESULT error, auto make) {
+            auto attempt = [&](unsigned n) { try { values.Insert(L"Limit", make(n)); return S_OK; } catch (hresult_error const &e) { return (HRESULT)e.code(); } };
+            HRESULT below = attempt(most), above = attempt(most + 1);
+            if (below != S_OK || above != error) info("limit %s: %u gives %08x, %u gives %08x", what, most, (unsigned)below, most + 1, (unsigned)above);
+            check((std::string("settings_limit_") + what).c_str(), below == S_OK && above == error);
+        };
+        HRESULT const value_size = HRESULT_FROM_WIN32(ERROR_STATE_SETTING_VALUE_SIZE_LIMIT_EXCEEDED);
+        HRESULT const composite_size = HRESULT_FROM_WIN32(ERROR_STATE_COMPOSITE_SETTING_VALUE_SIZE_LIMIT_EXCEEDED);
+        limit("string", 4095, value_size, [](unsigned n) { return V::CreateString(hstring(std::wstring(n, L'x'))); });
+        limit("bytes", 8192, value_size, [](unsigned n) { return V::CreateUInt8Array(std::vector<uint8_t>(n, 1)); });
+        limit("int64_array", 1024, value_size, [](unsigned n) { return V::CreateInt64Array(std::vector<int64_t>(n, 1)); });
+        limit("string_array", 315, value_size, [](unsigned n) { return V::CreateStringArray(std::vector<hstring>(n, L"0123456789")); });
+        limit("composite_string", 4095, value_size, [](unsigned n) { Windows::Storage::ApplicationDataCompositeValue c; c.Insert(L"a", V::CreateString(hstring(std::wstring(n, L'x')))); return c.as<Windows::Foundation::IInspectable>(); });
+        limit("composite_strings", 32, composite_size, [](unsigned n) { Windows::Storage::ApplicationDataCompositeValue c; for (unsigned i = 0; i < n; i++) c.Insert(to_hstring(i), V::CreateString(hstring(std::wstring(1000, L'x')))); return c.as<Windows::Foundation::IInspectable>(); });
+        for (unsigned length : { 5u, 6u, 7u, 8u, 9u, 10u })
+        {
+            /* where the program may be off by a few bytes: names of several lengths */
+            unsigned const each = (12 + (length + 1) * 2 + 4 + 7) & ~7u, most = (65536 - 8) / each;
+            limit(("composite_integers_" + std::to_string(length)).c_str(), most, composite_size, [length](unsigned n) { Windows::Storage::ApplicationDataCompositeValue c; for (unsigned i = 0; i < n; i++) { std::wstring name = std::to_wstring(10000 + i); name.resize(length, L'k'); c.Insert(hstring(name), V::CreateInt32(1)); } return c.as<Windows::Foundation::IInspectable>(); });
+        }
+        values.Insert(L"Limit", V::CreateString(L"small"));
+        try { values.Insert(L"Limit", V::CreateString(hstring(std::wstring(5000, L'x')))); } catch (hresult_error const &) {}
+        check("settings_a_refused_value_leaves_the_old_one", unbox_value_or<hstring>(values.TryLookup(L"Limit"), L"") == L"small");
+        values.Remove(L"Limit");
+        HRESULT name_errors[2] = { S_OK, S_OK };
+        for (unsigned n = 0; n < 2; n++)
+        {
+            hstring key(std::wstring(254 + n, L'k'));
+            try { values.Insert(key, V::CreateInt32(1)); values.Remove(key); } catch (hresult_error const &e) { name_errors[n] = e.code(); }
+        }
+        check("settings_limit_name", name_errors[0] == S_OK && name_errors[1] == HRESULT_FROM_WIN32(ERROR_STATE_SETTING_NAME_SIZE_LIMIT_EXCEEDED));
+    }
     try { values.Insert(L"Objects", Windows::Foundation::PropertyValue::CreateInspectableArray({ box_value(1) })); info("an array of objects can be stored"); }
     catch (hresult_error const &e) { info("an array of objects: %08x", (unsigned)e.code()); }
     try { values.Insert(L"Nothing", nullptr); info("null can be stored, has key %d", values.HasKey(L"Nothing")); }
