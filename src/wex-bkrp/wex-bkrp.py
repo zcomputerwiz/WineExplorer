@@ -25,7 +25,8 @@ service, or a fault in it, is "unreachable". An end without a complete answer (i
 Who asks is the owner of the Kerberos tickets in KRB5CCNAME: the computer's account for "fetch", the user for "restore" (the controller gives a
 secret only to the account that the record names). There is no password and no other authentication than Kerberos. winbind names a controller, but that
 is only a hint: before anything is sent to it, the KDC has to have a ticket for ldap/HOST/DOMAIN, a name that only a controller of the domain can
-have, and the calls are sealed for that ticket. Messages go to standard error and never contain data of a request."""
+have. A read-only controller has it too, and could be in the wrong hands without the domain being so. So the calls are sealed for the name that
+controllers replicate from, which a read-only one must not have ([MS-DRSR] 2.2.3.2). When winbind names such a one, another is looked for. Messages go to standard error and never contain data of a request."""
 import ctypes
 import hashlib
 import hmac
@@ -51,6 +52,7 @@ SECONDS = 30                # for the whole request; who starts this at a logon 
 INTERFACE = ('3dde7c30-165d-11d1-ab8f-00805f14db40', 1)            # [MS-BKRP] 1.9
 NDR = ('8a885d04-1ceb-11c9-9fe8-08002b104860', 2)
 RETRIEVE_KEY = uuid.UUID('018ff48a-eaba-40c6-8f6d-72370240e967')   # BACKUPKEY_RETRIEVE_BACKUP_KEY_GUID
+REPLICATION = 'E3514235-4B06-11D1-AB04-00C04FC2DCD2'                 # the service of "REPLICATION/<the controller's DSA GUID>/<domain>"
 RESTORE_SECRET = uuid.UUID('47270c64-2fc7-499b-ac5b-0e37cdce899a')  # BACKUPKEY_RESTORE_GUID
 
 
@@ -187,12 +189,42 @@ def a_controller():
     return m.group(1)
 
 
+def controllers(domain, lp):
+    """winbind's, then one that says it is writable (a hint as well), each once"""
+    first = a_controller()
+    yield first
+    try:
+        from samba.dcerpc import nbt
+        from samba.net import Net
+        flags = nbt.NBT_SERVER_LDAP | nbt.NBT_SERVER_DS | nbt.NBT_SERVER_KDC | nbt.NBT_SERVER_WRITABLE
+        found = Net(None, lp=lp).finddc(domain=domain, flags=flags).pdc_dns_name
+    except Exception as e:
+        raise Problem(UNREACHABLE, 'no writable controller was found: %s' % type(e).__name__)
+    if re.fullmatch(r'[A-Za-z0-9.-]{1,255}', found or '') and found.lower() != first.lower():
+        yield found
+
+
+def connect(domain, lp):
+    """a connection to a writable controller"""
+    names, problem = controllers(domain, lp), None
+    while True:
+        try:
+            name = next(names, None)
+            if name:
+                return Pipe(name, domain, lp)
+        except Problem as e:
+            print('wex-bkrp: %s' % e, file=sys.stderr)
+            problem = e
+            continue
+        raise Problem(problem.status, 'no controller is left to ask')
+
+
 class Pipe:
     """one connection to the interface: Kerberos only, every request and reply sealed. (The general connection of Samba's bindings crashes as soon as
     it is to authenticate, 4.25.4; this is made of the parts below it.)
 
-    The seal proves the controller: its ticket is for ldap/HOST/DOMAIN. A computer of the domain can neither register such a name for itself nor get
-    one from the mapping of short names, as it could with cifs. The SMB connection around it proves nothing and need not."""
+    The seal proves the controller, and that it is a writable one: its ticket is for REPLICATION/<DSA GUID>/DOMAIN. The GUID comes from the host itself,
+    over LDAP; a wrong one gives no ticket, or one that the host cannot read. The SMB connection around it proves nothing and need not."""
 
     def __init__(self, controller, domain, lp):
         from samba import credentials, gensec, ntstatus, NTSTATUSError
@@ -210,22 +242,44 @@ class Pipe:
         self.s3.load(lp.configfile)
         self.rest = b''
         try:
-            # the ticket first: without it nothing is sent to that host. (Samba joins the two to ldap/HOST/DOMAIN)
-            self.sec = gensec.Security.start_client({'lp_ctx': lp, 'target_hostname': domain})
-            self.sec.set_credentials(self.creds)
-            self.sec.set_target_service('ldap/' + controller)
-            for f in (gensec.FEATURE_SIGN, gensec.FEATURE_SEAL, gensec.FEATURE_DCE_STYLE):
-                self.sec.want_feature(f)
-            self.sec.start_mech_by_authtype(self.auth, self.level)
-            done, token = self.sec.update(b'')
+            # the ticket first: without it nothing is sent to that host. A computer of the domain can neither register such a name for itself nor
+            # get one from the mapping of short names, as it could with cifs
+            self.ticket(gensec, lp, 'ldap/' + controller, domain)
         except NTSTATUSError as e:
             raise Problem(UNREACHABLE, 'no ticket for ldap/%s/%s: %s' % (controller, domain, e.args[1]))
+        dsa = self.dsa_guid(controller, lp)
+        try:
+            token = self.ticket(gensec, lp, '%s/%s' % (REPLICATION, dsa), domain)
+        except NTSTATUSError as e:
+            raise Problem(UNREACHABLE, '%s is not a writable controller (no ticket for its replication name: %s)' % (controller, e.args[1]))
         try:
             self.smb = libsmb.Conn(controller, 'IPC$', self.s3, self.creds, ipc=True)
             self.pipe = self.smb.create('protected_storage', DesiredAccess=0x12019f, ShareAccess=3, CreateDisposition=1)
             self.bind(gensec, token)
         except NTSTATUSError as e:
             raise Problem(UNREACHABLE, 'no connection to %s: %s' % (controller, e.args[1]))
+
+    def ticket(self, gensec, lp, service, domain):
+        """a security context for SERVICE/DOMAIN (Samba joins the two), and its first token"""
+        self.sec = gensec.Security.start_client({'lp_ctx': lp, 'target_hostname': domain})
+        self.sec.set_credentials(self.creds)
+        self.sec.set_target_service(service)
+        for f in (gensec.FEATURE_SIGN, gensec.FEATURE_SEAL, gensec.FEATURE_DCE_STYLE):
+            self.sec.want_feature(f)
+        self.sec.start_mech_by_authtype(self.auth, self.level)
+        return self.sec.update(b'')[1]
+
+    def dsa_guid(self, controller, lp):
+        """what the host says its name for replication is"""
+        import ldb
+        from samba import Ldb
+        from samba.auth import system_session
+        try:
+            db = Ldb('ldap://' + controller, session_info=system_session(), credentials=self.creds, lp=lp)
+            settings = str(db.search('', ldb.SCOPE_BASE, attrs=['dsServiceName'])[0]['dsServiceName'][0])
+            return str(uuid.UUID(bytes_le=bytes(db.search(settings, ldb.SCOPE_BASE, attrs=['objectGUID'])[0]['objectGUID'][0])))
+        except (ldb.LdbError, KeyError, IndexError, ValueError) as e:
+            raise Problem(UNREACHABLE, '%s does not give its replication name: %s' % (controller, type(e).__name__))
 
     def receive(self):
         """one packet; what a read brings beyond it is kept for the next"""
@@ -345,7 +399,7 @@ def serve(op, data):
     if op == FETCH:
         if data:
             raise Problem(BAD_REQUEST, 'a fetch request with data')
-        cert = Pipe(a_controller(), domain, lp).backupkey(RETRIEVE_KEY, b'')
+        cert = connect(domain, lp).backupkey(RETRIEVE_KEY, b'')
         return check_certificate(cert, domain)[1] + cert
     if op == WRAP:
         try:
@@ -361,7 +415,7 @@ def serve(op, data):
         return wrap(version, key, guid, sid, secret)
     if op == RESTORE:
         check_wrapped(data)
-        out = Pipe(a_controller(), domain, lp).backupkey(RESTORE_SECRET, data)
+        out = connect(domain, lp).backupkey(RESTORE_SECRET, data)
         if len(out) < 5 or not hmac.compare_digest(out[:4], bytes(4)):        # 2.2.3
             raise Problem(FAILED, 'not a restored secret')
         return out[4:]

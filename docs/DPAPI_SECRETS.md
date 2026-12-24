@@ -508,9 +508,8 @@ keep a copy of each domain user's DPAPI master key that only a domain controller
     around the calls keeps `cifs/<host>` and proves nothing: whoever only passes it on sees sealed data.
   - **winbind's name is only a hint** (`wbinfo --ping-dc`). An earlier version of this section took it for proved, because the Netlogon channel is authenticated. That was wrong: the channel shows that a
     controller is at the far end, but the name comes from an answer that nobody signed. For the same reason a join with sssd can use the helper as soon as something names a controller there.
-  - **A read-only controller is not excluded by this (O1, open, to settle before step 5).** It is a controller, so it may have the three-part name too, and winbind's hint may name one. A restore there only fails. A
-    **fetch** from one that somebody took over could bring that one's own key, and to limit what such a machine can do is why read-only controllers exist. Test 13 has to show what happens when winbind names
-    one, and what tells the two apart that the machine cannot claim itself (its own LDAP answer does not count). If nothing does: a setting by the administrator that names the controllers for the fetch.
+  - **A read-only controller has that name too (O1, settled 2026-12-24, 4.9.10 point 13).** So the calls are sealed for another name of the controller, `E3514235-4B06-11D1-AB04-00C04FC2DCD2/<DSA GUID>/<domain DNS name>`,
+    under which controllers replicate from it: every writable controller MUST have it and a read-only one must not ([MS-DRSR] 2.2.3.2). The ticket for `ldap/<host>/<domain>` stays as the first step, before anything is sent to the host.
   - To look at before step 5: a child domain, whose DNS name differs from the forest's.
   - **A changed preferred key is not adopted at first sight**: the new GUID must be returned by two fetches at least
     24 hours apart (each from a proved controller; winbind names one controller, so there is no
@@ -788,6 +787,19 @@ the service finished the work (test 11, the silence played in the helper's place
 - **The note of refusals goes as soon as the current record is open** at a logon. Else one refusal, months later, would have made a day of an old one.
 - **Test 7, a changed key:** the lab's controller made a new one when its preferred one was taken away. `wex-bkrp-key` waited its day (the note's time was set back for it), the next logon asked for the service, the record got a second copy,
   and after password changes elsewhere each of the two opened it, the one for the old key too. `test-recover.sh` has 75 checks now.
+
+**13. O1 and test 13: read-only controllers (2026-12-24).** One was joined to the lab domain (`bxdom.sh up ro`), and `test-ro.sh` makes winbind name it.
+
+- *Before:* the KDC had a ticket for `ldap/ro.../<domain>`, so the helper took it for a controller. Samba's read-only controller answered both requests with error 87. For a restore that would have counted as "refused", so a computer whose winbind talks to
+  one could have given up a record after a day.
+- *What tells the two apart:* the replication name. The specification has it only for controllers that others replicate from; the lab's read-only controller has none, and the KDC has no ticket for it. A computer cannot give it to itself: the validated
+  write takes three-part names only with `ldap` and `GC` ([MS-ADTS] 3.1.1.5.3.1.1.4). In the lab the read-only controller's own account was refused (19), while `TERMSRV/<its host name>` was accepted.
+- *How it is used:* the host says its DSA GUID over LDAP, which is only a hint. With another controller's GUID the KDC gives a ticket that the host cannot read; with its own, none. The seal is made for this ticket, so it proves the controller **and** that
+  it is writable, for `fetch` and for `restore`.
+- *Another one is looked for* when winbind's controller is no writable one, or no controller at all: Samba's locator, asked for a writable one. Its answer is a hint too and has to pass the same proof. Without any, the result is "unreachable".
+- *The limit:* the ticket is the word of the KDC that gave it. A read-only controller that keeps this computer's own key (or the user's) can be that KDC, and then could give out a ticket for any name. Nothing on this side shows that. But whoever
+  has the computer's key can already make tickets that this computer accepts from an administrator, so nothing is lost by it that was not lost before. (Reasoned, not tried.)
+- To see in the run against a Windows Server (S6): that it accepts the seal under this name for `protected_storage`. Samba does.
 
 ### 4.10 Step 2 in detail: the PAM module for local accounts
 

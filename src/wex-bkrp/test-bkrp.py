@@ -83,12 +83,26 @@ def protected():
     check('the helper is not dumpable', uid == 0 and owner == 0, 'as user 65534 its environ belongs to %d' % owner)
 
 
-def fake():
+def fake(what='a computer that is no controller', why='no ticket for ldap/', only=False):
+    """winbind names a wrong machine: it is not used, and a writable controller is found instead, if there is one"""
     cert = open(CERT, 'rb').read()
-    record = wrap(cert, 3, sid_bytes(sys.argv[4]), os.urandom(32))[1]
+    secret = os.urandom(32)
+    record = wrap(cert, 3, sid_bytes(sys.argv[4]), secret)[1]
     for name, op, data in (('fetch', 1, b''), ('restore', 3, record)):
         status, out, log = ask(op, data)
-        check('%s from a computer that is no controller: nothing is sent to it' % name, status == UNREACHABLE and not out and 'no ticket for ldap/' in log, log.split('\n')[-1])
+        if only:          # (the KDC is away too, so its own time may run out: without an answer, which counts as unreachable)
+            check('%s: %s alone is "unreachable", not "refused"' % (name, what), status in (UNREACHABLE, 'signal 14') and not out, log.split('\n')[-1] or status)
+        else:
+            check('%s: %s is not used' % (name, what), why in log, log.split('\n')[0])
+            check('%s: another one answers' % name, status == OK and (out[16:] == cert if op == 1 else out == secret))
+
+
+def readonly():
+    fake('a read-only controller', 'is not a writable controller')
+
+
+def readonly_alone():
+    fake('a read-only controller', 'is not a writable controller', True)
 
 
 def silent():
@@ -144,6 +158,7 @@ def offline():
     check('no answer from a controller', status == UNREACHABLE and not out, '%s; %.1f s' % (log, time.monotonic() - start))
 
 
-{'fetch': fetch, 'restore': restore, 'foreign': foreign, 'offline': offline, 'fake': fake, 'silent': silent}[MODE]()
+{'fetch': fetch, 'restore': restore, 'foreign': foreign, 'offline': offline, 'fake': fake, 'readonly': readonly, 'readonly-alone': readonly_alone,
+ 'silent': silent}[MODE]()
 print('%s: %s' % (MODE, 'FAIL, %d' % failures if failures else 'PASS'))
 sys.exit(1 if failures else 0)

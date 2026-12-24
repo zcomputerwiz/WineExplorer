@@ -28,7 +28,7 @@ as()   # PRINCIPAL KEYTAB MODE [SID]
 as 'PC$' '' fetch
 as bxuser1 $W/bxuser1.keytab restore "$U1"
 as bxuser1 $W/bxuser1.keytab foreign "$U2"
-# a computer of the domain that is no controller (4.9.7, 8 (b)): winbind is made to name it. And its account cannot get a controller's name (8, C1)
+# a computer of the domain that is no controller (4.9.7, 8 (b)): winbind is made to name it, and the helper finds the real one. And its account cannot get a controller's name (8, C1)
 cat > "$D/pc$W/wbinfo" <<'EOF'
 #!/bin/sh
 echo 'checking the NETLOGON for domain[BXLAB] dc connection to "pc.bxlab.test" succeeded'
