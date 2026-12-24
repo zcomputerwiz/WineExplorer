@@ -12215,7 +12215,9 @@ same handle, list, messages and key table.
   threads that are not in front; the layout for each window (Windows' setting). Wayland is not touched (BINT-91).
 - Cost: a change of the layout is one event per thread with a display, 0.2 ms for 50 of them; Shift causes none. The first key of another
   keyboard is there after 5 ms with the shell and 30 programs open, and later ones after 2, as without the change (three rounds each).
-- Test: `scripts/wexbuild-root/x11-layout-change.sh`.
+- Test: `scripts/wexbuild-root/x11-layout-change.sh`. By hand with an input method (ibus 1.5.32 with ibus-hangul over XIM, us,de, 64- and 32-bit): Alt+Shift while
+  composing gives the syllable and then the German layout; the next one is composed with e0010407; without the input method the German keys
+  and AltGr+Q are right, and so is the change back.
 
 ## winex11.drv, win32u: no earlier cursor position comes back (B322, BINT-62 (b), Wine branch `claude/x11-mouse-echo`, 2026-12-23)
 
