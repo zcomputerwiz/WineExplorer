@@ -127,7 +127,13 @@ check() {
     picture
     xdotool mousemove $((l + 150 - ox)) $((t + 180 - oy)) click 1; sleep 1; ask
     same "$tag: a click on it" "$(get click)" "$((l + 150)),$((t + 180))"
+    # the primary's pixels next to the second monitor, on the left or the right: nothing of a window that covers the second.
+    # Without composition the frame of a maximized window is seen there (BINT-82).
+    beside=; [ $l = 1280 ] && beside=40x500+1240+100; [ $r = 0 ] && beside=40x500+$((0 - ox))+100
+    strip() { import -window root -crop $beside +repage -depth 8 rgb:- | sha256sum; }
+    tell move $((l + 300)) $((t + 200)) 300 200; [ ! "$beside" ] || clean=$(strip)
     tell max; ask
+    [ ! "$beside" ] || [[ $tag != composition* ]] || same "$tag: maximized, nothing of it on the primary" "$(strip)" "$clean"
     same "$tag: maximized" "$(get zoomed)" 1
     # a maximized window's frame lies outside the work area, equally on each side
     same "$tag: over the second monitor's work area" "$(get window | awk -F, -v l=$l -v t=$t -v r=$r -v b=$b \
@@ -136,6 +142,7 @@ check() {
     tell normal; tell full; ask
     same "$tag: full screen" "$(get window)" "$l,$t,$r,$b"
     same "$tag: its last pixel" "$(pixel $((r - 1)) $((b - 1)))" '#FF00FF'
+    [ ! "$beside" ] || same "$tag: full screen, nothing of it on the primary" "$(strip)" "$clean"
     import -window root "$OUT/$tag-full.png"
     tell normal; tell move $((l + 60)) $((t + 60)) 300 200
 }

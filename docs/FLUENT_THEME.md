@@ -318,5 +318,5 @@ menus, status bars, tool bars, spin buttons, progress and track bars (3); the da
   yes only for a style with a taskbar part, so the shell does not take the style's push button for its Start button.
 - **Desktop colour**: the blue of the theme file. Windows 11 has black there, under its wallpaper.
 - **Not there**: the fading between two states (Windows: 100 to 225 ms); Wine's controls do not do that for any theme.
-- **Changing themes**: a theme file without `ColorizationColor` takes the frame colour of the theme before away, and the open
+- **Changing themes**: a theme file without `ColorizationColor` takes back the frame colour that the theme before it set, and the open
   Luna and Aero styles define every system colour, so nothing of Fluent is left after the way back.

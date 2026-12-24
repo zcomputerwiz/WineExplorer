@@ -48,7 +48,8 @@ for t in luna:Luna:Luna aero:AeroOpen:Aero fluent:Fluent:Fluent; do
 done
 sed 's/Themes.Aero.Aero.msstyles/Themes\\AeroOpen\\Aero.msstyles/' "$themes/AeroOpen.theme" >"$dir/AeroOpen.theme"
 cp "$themes/Classic.theme" "$themes/Luna.theme" "$dir/"
-cp "$themes/fluent-open/Fluent.theme" "$dir/Fluent.theme"
+# with the frame that scripts/build_iconpack.py gives the installed one
+(cat "$themes/fluent-open/Fluent.theme"; printf '\n[WineExplorer]\nFrameStyle=modern\n') >"$dir/Fluent.theme"
 (timeout 900 ./wine explorer.exe /desktop=Default,1280x800 /shell >"$OUT/shell.log" 2>&1 &)
 sleep 15
 gallery() { (THEME_PAGE=$1 timeout 60 ./wine "$OUT/gallery.exe" - >/dev/null 2>&1 &); sleep 4; }
@@ -60,6 +61,8 @@ look()      # NAME: a picture, the colours, fonts and sizes, the frame colour
     tr -d '\r' <"$OUT/$1.log" | grep '^colour\|^font\|^scroll' >"$OUT/$1.txt"
     timeout 30 ./wine reg query 'HKCU\Software\Microsoft\Windows\DWM' /v ColorizationColor 2>/dev/null | tr -d '\r' |
         grep -o '0x[0-9a-f]*$' | sed 's/^/frame /' >>"$OUT/$1.txt"
+    timeout 30 ./wine reg query 'HKCU\Software\WineExplorer\Shell' /v DwmFrameStyle 2>/dev/null | tr -d '\r' |
+        grep -o '0x[0-9a-f]*$' | sed 's/^/style of the frames /' >>"$OUT/$1.txt"
 }
 theme Classic; gallery; look classic
 theme Fluent; look fluent                       # the gallery was made with Classic
@@ -95,6 +98,10 @@ for a, b in (("classic", "classic-again"), ("luna", "luna-again"), ("aero", "aer
     d = differs(a, b)
     check(f"{a} and {b}: the same colours, fonts, sizes and frame colour", not d, "; ".join(d[:4]) if d else "")
 check("Fluent has no frame colour of Aero's", not any(l.startswith("frame") for l in text("fluent-after-aero")))
+for name, style in (("classic", 3), ("luna", 3), ("aero", 1), ("fluent", 0), ("fluent-after-aero", 0)):
+    check(f"{name}: the style of its frames", f"style of the frames 0x{style}" in text(name), style)
+for name in ("fluent", "fluent-after-aero"):
+    n = count(picture(name), (150, 48, 330, 64), (0xf3, 0xf3, 0xf3), 1); check(f"{name}: the caption is that of the modern frame", n > 2800, f"{n} of 2880 pixels")
 im = picture("fluent")
 n = count(im, (40, 40, 480, 220), (0x00, 0x5f, 0xb8)); check("check box and radio button are Fluent's after the change", n > 100, f"{n} pixels")
 n = count(im, (40, 40, 480, 220), (0x00, 0x78, 0xd4)); check("the default button has its border", n > 180, f"{n} pixels")

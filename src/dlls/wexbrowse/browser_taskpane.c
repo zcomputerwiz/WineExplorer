@@ -814,6 +814,7 @@ static LRESULT CALLBACK pane_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
         return 1;
     case WM_SIZE:
         update_scroll(hwnd);
+        InvalidateRect(hwnd, NULL, FALSE);  /* the groups are as wide as the pane, also when its scroll bar goes (BINT-80) */
         break;
     case WM_VSCROLL:
     {
