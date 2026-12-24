@@ -2909,29 +2909,34 @@ if section f1_svc_config; then set +e; ( section_enter
     kill "$AHOLD" 2>/dev/null; prefix_server_env "$ADM" -k 2>/dev/null || true
 true; ); section_leave $?; fi
 
+# a failed check after which the section goes on, so that one run shows them all; soft_end fails the section
+soft_fail() { echo "FAIL (the section goes on): $*" >&2; SOFT=$((SOFT + 1)); }
+soft_end() { [ "$SOFT" = 0 ] || fail "$SOFT checks of section $SEC_CUR"; }
+
 # ---- 8d2. the registry's rights and the owners of objects, as on Windows ------------------------------------------
 # scripts/key-rights-probe.c states them; the same program passes on Windows 11 as an ordinary user (2026-12-24). A
 # key and a link are made and renamed only with the rights Windows asks for, a link in a user's hive stays among that
 # user's hives, and nobody makes somebody else the owner of a key, file, pipe, section or process.
 if section key_rights; then set +e; ( section_enter
     echo "--- the registry's rights and the owners of objects (key_rights)"
+    SOFT=0
     svc_session_start
     for u in "$STD" "$ADM"; do for arch in 64 32; do for m in rename create links owners; do
         OUT="$(wine_as "$u" "$ROOT/probes/keyrights$arch.exe" $m 2>&1 | tr -d '\r')" || true
-        grep -q "^$m=PASS" <<<"$OUT" || { grep -v '^ok ' <<<"$OUT" >&2; fail "key_rights: $m as $u, $arch bit"; }
+        grep -q "^$m=PASS" <<<"$OUT" || { grep -v '^ok ' <<<"$OUT" >&2; soft_fail "key_rights: $m as $u, $arch bit"; continue; }
         ok "key_rights_${m}_$([ "$u" = "$STD" ] && echo standard || echo administrator)_$arch"
     done; done; done
     el_clean; touch "$EL/approve.all"
     for arch in 64 32; do
         run_as "$ADM" install -m 0755 "$ROOT/probes/keyrights$arch.exe" "$EL/keyrights$arch.exe"
         OUT="$(bprobe "$ADM" 64 runcmd "$(winpath "$EL/keyrights$arch.exe")" owners-admin 0)" || true
-        grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "key_rights: the owners an elevated administrator may set, $arch bit"; }
+        grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; soft_fail "key_rights: the owners an elevated administrator may set, $arch bit"; continue; }
         ok key_rights_owners_elevated_$arch
     done
     # an elevated program that follows a link in the user's hive does not leave it either
     OUT="$(bprobe "$ADM" 64 runcmd "$(winpath "$EL/keyrights64.exe")" links 0)" || true
-    grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "key_rights: links, elevated"; }
-    ok key_rights_links_elevated
+    if grep -q '^runcmd=PASS' <<<"$OUT"; then ok key_rights_links_elevated
+    else echo "$OUT" >&2; soft_fail "key_rights: links, elevated"; fi
 
     # a program of session 0, which holds the user's hive, follows a link in it among the user's own keys only
     s0_run reg.exe add 'HKLM\Software\WexLinkTarget' /v Stays /d yes /f >/dev/null
@@ -2940,9 +2945,8 @@ if section key_rights; then set +e; ( section_enter
     grep -q '^error=0' <<<"$OUT" && [ -n "$USID" ] || { echo "$OUT" >&2; fail "key_rights: the user's links could not be made"; }
     UKEY="HKU\\$USID\\Software\\WexKeyRightsLinks"
     s0_run reg.exe query "$UKEY\\own" /v Stays | grep -q mine || fail "key_rights: session 0 does not follow a link among the user's own keys"
-    ! s0_run reg.exe query "$UKEY\\machine" /v Stays | grep -q yes || fail "key_rights: session 0 follows a user's link to the machine's keys"
+    ! s0_run reg.exe query "$UKEY\\machine" /v Stays | grep -q yes || soft_fail "key_rights: session 0 follows a user's link to the machine's keys"
     s0_run reg.exe query 'HKLM\Software\WexLinkTarget' /v Stays | grep -q yes || fail "key_rights: no link target (the check above proves nothing)"
-    ok key_rights_session0_stays_in_the_users_hive
 
     SVCKEY='HKLM\System\CurrentControlSet\Services'
     # a service is deleted with its key, and what a registry link below the key leads to stays
@@ -2960,10 +2964,11 @@ if section key_rights; then set +e; ( section_enter
     s0_run reg.exe query "$SVCKEY\\WexLnkSvc\\Parameters\\Link" /v Stays | grep -q yes || fail "key_rights: the link does not lead to its target"
     s0_run sc.exe delete WexLnkSvc >/dev/null || fail "key_rights: the service could not be deleted"
     sleep 1
-    s0_run reg.exe query 'HKLM\Software\WexLinkTarget' /v Stays | grep -q yes || fail "key_rights: the deletion of a service followed a link"
-    s0_run reg.exe query 'HKLM\Software\WexLinkTarget\Below' >/dev/null || fail "key_rights: the deletion of a service followed a link to a subkey"
+    s0_run reg.exe query 'HKLM\Software\WexLinkTarget' /v Stays | grep -q yes || soft_fail "key_rights: the deletion of a service followed a link"
+    s0_run reg.exe query 'HKLM\Software\WexLinkTarget\Below' >/dev/null || soft_fail "key_rights: the deletion of a service followed a link to a subkey"
     ! s0_run reg.exe query "$SVCKEY\\WexLnkSvc" >/dev/null || fail "key_rights: the deleted service's key is still there"
-    ok key_rights_deleted_service_leaves_a_links_target
+    soft_end
+    ok key_rights_links_of_a_user_and_below_a_deleted_service
     hold_stop
 true; ); section_leave $?; fi
 
