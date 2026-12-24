@@ -124,6 +124,14 @@ experimental entry below names its feature.
   (the first key is still there afterwards). `dlls/rsaenh/tests/rsaenh.c` and `dlls/dssenh/tests/dssenh.c`
   `test_closed_key`: 5 failures each at 64 and 32 bits without the guard, the stored key pair overwritten; none with it.
 
+## rsaenh, dssenh, crypt32, server, ntdll: BXSRV-12 beside programs and servers from before an update (Wine branch `claude/bxsrv12-step5` 953a0990, 2026-12-24)
+
+- `rsaenh`, `dssenh`: the machine's key sets are in `HKLM\Software\Wine\Crypto\RSA2` and `DSS2` (stock: `RSA`, `DSS`), the users' where they
+  were. A program that runs since before the update takes a v2 key pair for none and could overwrite or delete it.
+- `server/registry.c` (`key_is_keyset_dir`, `init_registry`) and `ntdll` (`virt_scope`): the rules for the machine's key sets hold for both places.
+- `crypt32` (`v2_error`): an older server's "not known" is `ERROR_SERVICE_NOT_ACTIVE`, with one line in the log for each process.
+- `SERVER_PROTOCOL_VERSION` stays 1024 and `WEX_SESSION0_VERSION` 18, by the rule in `docs/DPAPI_SECRETS.md` 4.6.
+
 ## crypt32: Wine's old CryptProtectData format is no longer read (BXSRV-12 step 2, Wine branch `claude/bxsrv12-step2` ac07c80e, 2026-12-21)
 
 * `dlls/crypt32/protectdata.c`: the old decryption is removed (the key from the user name and a constant, the unkeyed
@@ -11541,7 +11549,7 @@ Wine branch `claude/bxsrv-17-user-keysets`; `server/registry.c`, `dlls/rsaenh/rs
 `dlls/ntdll/unix/wex_regkey.c` (round 3), no protocol change. Commits: b8761307, f5e1ab04 (review M1), a3665137 (N1),
 2f12073d (round 3: `CRYPT_NEWKEYSET`, listing), a47688c7 (round 3: no virtualization).
 
-- `key_is_keyset_dir`: `\Registry\Machine\Software[\Wow6432Node]\Wine\Crypto\RSA` and `DSS`, Windows' `MachineKeys\RSA`
+- `key_is_keyset_dir`: `\Registry\Machine\Software[\Wow6432Node]\Wine\Crypto\RSA` and `DSS` (since BXSRV-12 also `RSA2`, `DSS2`), Windows' `MachineKeys\RSA`
   and `DSS`. With the system role and enforced elevation `key_get_sd` gives them SYSTEM and Administrators full control,
   Everyone `KEY_READ | KEY_CREATE_SUB_KEY`, not inherited (it lists the sets' names, as Windows lists `MachineKeys`, and
   adds a set; each set's key keeps its own DACL), and two inherit-only entries for the keys below: CREATOR OWNER and

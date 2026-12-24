@@ -134,8 +134,8 @@ uses the impersonated user, by the one rule of 4.1:
 A user's server forwards a machine-scope request to session 0 (the routing of `SESSION0_CROSS_SERVER.md`). The
 request carries only the scope, the salt and the secret id, and gets back only the key; no caller identity is needed,
 since any user on the computer decrypts, as on Windows. With no session 0 configured, the prefix's own `machine` file
-is used; with session 0 configured and not answering, the call fails (C3). rsaenh's machine key sets (`HKLM\Software\Wine\Crypto\RSA`, session 0's
-registry) then open for SYSTEM and for every administrator alike, which is what the BXSRV-12 measurement lacked.
+is used; with session 0 configured and not answering, the call fails (C3). rsaenh's machine key sets (`HKLM\Software\Wine\Crypto\RSA2`, session 0's
+registry; 4.6 says why not `RSA`) then open for SYSTEM and for every administrator alike, which is what the BXSRV-12 measurement lacked.
 
 ### 4.4 crypt32
 
@@ -167,7 +167,7 @@ registry) then open for SYSTEM and for every administrator alike, which is what 
 ### 4.5 32-bit and 64-bit
 
 The key comes from the server, so both architectures of one prefix share it; no file is per architecture. Only
-`HKLM\...\Crypto\RSA` may land under `Wow6432Node` for 32-bit callers (registry redirection, untested; a separate
+`HKLM\...\Crypto\RSA2` may land under `Wow6432Node` for 32-bit callers (registry redirection, untested; a separate
 question for rsaenh, not this note).
 
 ### 4.6 The old format is not read; our own later formats are
@@ -183,6 +183,25 @@ The owner's decision (4.10.7): no existing Wine install is upgraded in place, da
   protectors that can be added or replaced without changing `S` (4.8.2). If a later version of ours replaces v2, it
   reads v2 blobs and answers `CRYPTPROTECT_VERIFY_PROTECTION` on them with `CRYPT_I_NEW_PROTECTION_REQUIRED`. Until
   then no blob gets that code.
+
+**While users are logged on during the update that brings v2.** The protocol number (1024) and the session link's (18) stay
+as they were. The change only adds at the end of both; a raised number would make the new session 0 refuse the users'
+servers, whose sessions then end about a minute later with all that is open in them, and no program could start in them
+until then. The rule: a number rises when something that exists changes its meaning. A pure addition keeps it, if the
+older side answers with an error and the caller takes that for "not now" (`scripts/lab/protocol-check.py` checks the first
+half in every batch).
+- **New programs in an old session** get `ERROR_SERVICE_NOT_ACTIVE` from `CryptProtectData` and `CryptUnprotectData`, and one
+  line in the log: the server does not know the request. Nothing is made, changed or written in the old format. A key set in
+  the new format counts as closed (`NTE_BAD_KEY_STATE`). This lasts until the user's **old server has ended**: a second
+  logon beside a session that is still open joins the old server. The other way round, a session 0 that has not been
+  restarted, the machine scope fails the same way until it is.
+- **Old programs that keep running** hold the old `crypt32` and `rsaenh`. What they protect in that time is in the old format
+  and is not readable later. That is why an update should ask for a log off.
+- **They cannot touch the machine's new key sets.** An old `rsaenh` cannot read a v2 key pair, takes its key set for empty,
+  and could store another key in it or delete it. So the machine's key sets have places of their own, `Crypto\RSA2` and
+  `Crypto\DSS2`, with the same rules as `RSA` and `DSS` (`key_is_keyset_dir`; none are virtualized). The old places are not
+  read: a machine key set from before does not exist for new programs (`NTE_BAD_KEYSET`), and they make a new one. A user's
+  key sets stay where they are: while the user's old server runs, nobody can make a v2 blob of that user.
 
 **What an import would need** (not part of BXSRV-12, no tool now). The old derivation lives in the import tool, not in
 crypt32. The tool runs once, started by the user or an administrator, on a prefix they name. It decrypts each old blob

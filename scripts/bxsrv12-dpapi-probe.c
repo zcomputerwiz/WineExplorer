@@ -298,7 +298,7 @@ static int grant(void)
     LONG err;
 
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorA("D:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KR;;;BU)", SDDL_REVISION_1, &sd, NULL)) return 1;
-    if (!(err = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\Wine\\Crypto\\RSA\\wex dpapi probe", 0, WRITE_DAC, &key)))
+    if (!(err = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\Wine\\Crypto\\RSA2\\wex dpapi probe", 0, WRITE_DAC, &key)))
     {
         err = RegSetKeySecurity(key, DACL_SECURITY_INFORMATION, sd);
         RegCloseKey(key);

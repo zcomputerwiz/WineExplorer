@@ -7623,7 +7623,7 @@ for p in "rsa WexMkPlant" "dss WexMkStd64\\WexMkPlant"; do
 done
 # and the ancestor case: the (empty) 32-bit DSS key sets' key itself replaced by a link to a real key, which keeps its
 # data when the link goes
-W32DSS='HKLM\Software\Wow6432Node\Wine\Crypto\DSS'
+W32DSS='HKLM\Software\Wow6432Node\Wine\Crypto\DSS2'
 s0_wine reg add 'HKLM\Software\WexMkTarget' /v keep /d target /f >/dev/null || fail "BXSRV-17 N1: cannot make the link's target"
 out="$(s0_wine "${MK}64.exe" dirlink dss WexMkTarget 32 | tr -d '\r')" || true
 [ "$out" = "$(printf 'dirlink dss WexMkTarget %s\n' delete=0 create=0 target=0)" ] || { echo "$out" >&2; fail "BXSRV-17 N1: SYSTEM cannot replace $W32DSS by a link"; }
