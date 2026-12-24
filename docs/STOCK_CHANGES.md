@@ -12505,6 +12505,6 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
 ## localspl: a port's target with the user's rights (BXSRV-40, 2026-12-24)
 
 - `dlls/localspl/cups.c`: an elevated program has the system group beside its user's groups. The file that a port names is opened with the user's group only
-  (`open_with_users_rights`: for the calling thread alone, signals blocked, not dumpable again after each change), and a port's command (`|command`, `LPR:`)
+  (`open_with_users_rights`: for the calling thread alone; `set_thread_group` blocks signals around each change and makes the process not dumpable again), and a port's command (`|command`, `LPR:`)
   starts without the system group (`drop_system_group` in the forked child). A process with one group only, as every program without elevation and session 0's, runs as before.
 - Test: section `c7_print` of `scripts/test_sysrun_server.sh`, `scripts/elevated_print_probe.c`.
