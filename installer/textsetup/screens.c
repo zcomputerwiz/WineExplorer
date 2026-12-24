@@ -1708,7 +1708,7 @@ SetupStage screen_format(SetupState *state)
      * and UEFI machines alike. An existing ESP with a file system (for example one Windows uses) is never
      * formatted. The BIOS boot partition stays raw: Vintner Boot writes its GRUB core image there. */
     if (state->wipe_bios_boot) wipe_signatures(state->bios_boot_part);
-    format_fat_partition(state->efi_part, state->format_esp, NULL);
+    format_fat_partition(state->efi_part, state->format_esp, "EFI");
     format_fat_partition(state->boot_storage_part, state->format_boot_storage, "BOOTSTORAGE");
 
     for (int p = 50; p <= 100; p += 10) {
@@ -2433,8 +2433,40 @@ static void screen_uefi_start_missing(const SetupState *state)
     }
 }
 
+/* MokManager asks for the key once: it deletes the request before it shows its menu. The way back, as walked through in a
+ * virtual machine. A partition that Setup made is called EFI, the other one BOOTSTORAGE (format_fat_partition's callers). */
+static void screen_mok_missed(void)
+{
+    ui_clear_screen();
+    ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
+    int base_y = (LINES > 25) ? (LINES - 25) / 3 + 3 : 4;
+    int margin_x = (COLS > 80) ? (COLS - 80) / 4 + 6 : 6;
+
+    attron(COLOR_PAIR(PAIR_NORMAL));
+    mvprintw(base_y + 0, margin_x, "If you missed the blue screen, the computer stops with the message");
+    mvprintw(base_y + 1, margin_x, "\"Verification failed: Security Violation\". Write this down:");
+    mvprintw(base_y + 3, margin_x + 2, "1. Press ENTER, and then any key within 10 seconds.");
+    mvprintw(base_y + 4, margin_x + 2, "2. Choose \"Enroll key from disk\".");
+    mvprintw(base_y + 5, margin_x + 2, "3. Choose the disk EFI, not BOOTSTORAGE. (Without such names, the right");
+    mvprintw(base_y + 6, margin_x + 5, "one is where step 4 finds the file. ESC goes back.)");
+    mvprintw(base_y + 7, margin_x + 2, "4. Choose EFI, then vintner, then machine-cert.cer.");
+    mvprintw(base_y + 8, margin_x + 2, "5. Choose Continue, Yes and Reboot. There is no password this time.");
+    mvprintw(base_y + 10, margin_x, "If the message comes again, no key was pressed in time: begin again.");
+    mvprintw(base_y + 12, margin_x, "Or turn Secure Boot off in your firmware settings; WineExplorer starts");
+    mvprintw(base_y + 13, margin_x, "without the key then. Nothing has been lost either way.");
+    mvprintw(base_y + 15, margin_x, "To return to the password, press ESC.");
+    attroff(COLOR_PAIR(PAIR_NORMAL));
+    ui_draw_status("ESC=Return");
+
+    while (1) {
+        int ch = ui_getch();
+        if (ch == 27 || ch == 10 || ch == 13 || ch == KEY_ENTER) return;
+    }
+}
+
 SetupStage screen_reboot(SetupState *state)
 {
+show_password:
     ui_clear_screen();
     ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
 
@@ -2471,19 +2503,21 @@ SetupStage screen_reboot(SetupState *state)
         mvprintw(base_y + 12, margin_x + 2, "4. Type the password above and press ENTER");
         mvprintw(base_y + 13, margin_x + 2, "5. Reboot");
 
-        mvprintw(base_y + 14, margin_x, "The blue screen asks only once. Do not turn the computer off there, and");
-        mvprintw(base_y + 15, margin_x, "do not choose \"Continue boot\". If you missed it, choose \"Enroll key");
-        mvprintw(base_y + 16, margin_x, "from disk\" and the file EFI/vintner/machine-cert.cer, or turn Secure");
-        mvprintw(base_y + 17, margin_x, "Boot off in your firmware settings. Nothing has been lost.");
-
-        mvprintw(base_y + 18, margin_x, "Remove any CD and press ENTER to restart your computer.");
+        mvprintw(base_y + 15, margin_x, "The blue screen asks only once: do not turn the computer off there, and");
+        mvprintw(base_y + 16, margin_x, "do not choose \"Continue boot\". If you miss it, turn Secure Boot off in");
+        mvprintw(base_y + 17, margin_x, "your firmware settings, or press F1 now for a way that leaves it on.");
+        mvprintw(base_y + 19, margin_x, "Remove any CD and press ENTER to restart your computer.");
         attroff(COLOR_PAIR(PAIR_NORMAL));
-        ui_draw_status("ENTER=Restart Computer");
+        ui_draw_status("ENTER=Restart Computer  F1=If you miss the blue screen");
 
         while (1) {
             int ch = ui_getch();
             if (ch == 10 || ch == 13 || ch == KEY_ENTER) {
                 break;
+            } else if (ch == KEY_F(1)) {
+                wex_secure_zero(spaced, sizeof(spaced));
+                screen_mok_missed();
+                goto show_password;
             }
         }
         wex_secure_zero(spaced, sizeof(spaced));

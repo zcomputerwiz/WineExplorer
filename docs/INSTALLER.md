@@ -297,8 +297,10 @@ key enrolled once as a Machine Owner Key through MokManager):
   keyboard; shows it spaced out clearly with the MokManager steps (**Enroll MOK**, **Continue**, **Yes**, password,
   **Reboot**), and waits for **ENTER** with no countdown. The page says that the blue screen asks only once: MokManager
   deletes the request before it shows its menu, so after "Continue boot", or when the computer is turned off there, the installed
-  system does not start with Secure Boot on. The way back: "Enroll key from disk" in MokManager (which appears again) and
-  `EFI/vintner/machine-cert.cer`, or Secure Boot off in the firmware settings. Nothing is lost either way.
+  system does not start with Secure Boot on. F1 shows the way back: at "Verification failed" ENTER, then any key
+  within 10 seconds, "Enroll key from disk", the disk EFI (Setup gives its EFI partition that label; BOOTSTORAGE is listed too and
+  does not have the file), `EFI/vintner/machine-cert.cer`, Continue, Yes, Reboot, without a password. Or Secure Boot off in the
+  firmware settings. Nothing is lost either way.
 - **Password handling**: Setup writes the password to a mode-`0600` temporary file on `/run` (tmpfs, bind-mounted into
   `/target/run`), passes its filename as the optional 7th argument to `install-vintner.sh` using `execv`, and unlinks
   the file on every exit path (including failure). `install-vintner.sh` never reads or logs the file's contents; it
