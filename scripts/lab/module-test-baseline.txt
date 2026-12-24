@@ -30,6 +30,14 @@ advapi32:registry                0    0   core
 advapi32:security                4    4   core
 advapi32:service                 0    0   core
 combase:roapi                    0    0
+comctl32:button               0    0
+comctl32:combo                0    0
+comctl32:edit                 0    0
+comctl32:imagelist            0    0
+comctl32:listview             0    0
+comctl32:tab                  0    0
+comctl32:toolbar              0    0
+comctl32:treeview             0    0
 comdlg32:filedlg                 0    0
 comdlg32:finddlg                 0    0
 comdlg32:fontdlg                 0    0
@@ -106,6 +114,7 @@ rpcrt4:rpc                       0    0   core serial
 rpcrt4:server                    0    0   core serial
 rsaenh:rsaenh                    0    0
 shcore:shcore                    0    0
+shell32:progman_dde           0    0
 shell32:shellpath                0    0   core
 twinapi.appcore:activities       0    0
 twinapi.appcore:capabilities     0    0
@@ -120,6 +129,7 @@ uxtheme:ncframe                  0    0   serial
 uxtheme:system                   0    0
 uxtheme:v4                       1    1
 user32:clipboard                 0    0   core serial inter
+user32:dde                    0    0
 user32:input                     0    0   core serial
 user32:msg                       184  184 core serial
 user32:win                       0    0   core serial
