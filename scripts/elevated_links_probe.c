@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright 2026 WineExplorer contributors
  *
- * BXSRV-37 (docs/KNOWN_BUGS.md), for the suite section c7_links; run elevated.
+ * BXSRV-37 and 38 (docs/KNOWN_BUGS.md), for the suite sections c7_links, run elevated, and s0_links, run in session 0.
  *   rename DIR COUNT OUT        opens DIR\f.txt and renames it to g.txt through the handle, and back, and m.txt to n.txt, COUNT times,
  *                               while another program exchanges DIR; writes renamed=N failed=N
  *   twice DIR rename|delete OUT through one handle of DIR\f.txt: renames it to g.txt, then renames it to h.txt or deletes it; writes
@@ -11,6 +11,9 @@
  *                               length=N file=STATUS after=ERROR (after: win.ini opened then, by the same server)
  *   gone FILE COUNT OUT         opens FILE COUNT times with delete on close, while another program makes and removes it all the time;
  *                               writes opened=N after=ERROR
+ *   hold PATH close|later READY GO OUT  opens PATH to remove it, with delete on close or by a request on the handle, tries to change it
+ *                               through the handle, makes the file READY and waits for GO before it closes; writes open=ERROR delete=ERROR
+ *                               changed=BITS (1 read, 2 written, 4 times, 8 attributes, 16 security)
  *   time COUNT OUT PATH...      opens each PATH COUNT times, whether it is there or not; writes "NANOSECONDS ERROR PATH"
  */
 #include <windows.h>
@@ -115,6 +118,39 @@ int wmain(int argc, WCHAR **argv)
         }
         if (!(out = _wfopen(argv[4], L"w"))) return 1;
         fprintf(out, "first=%lu second=%lu\n", first, second);
+        return fclose(out);
+    }
+    if (argc == 7 && !wcscmp(argv[1], L"hold"))
+    {
+        const BOOL on_close = !wcscmp(argv[3], L"close");
+        DWORD open_error = 0, delete_error = 0, bytes;
+        FILE_BASIC_INFO basic = {{{0}}};
+        FILE_DISPOSITION_INFO del = { TRUE };
+        FILETIME old = { 0, 0x01c00000 };
+        SECURITY_DESCRIPTOR sd;
+        int changed = 0;
+        char byte = 'x';
+
+        file = CreateFileW(argv[2], DELETE | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT | (on_close ? FILE_FLAG_DELETE_ON_CLOSE : 0), NULL);
+        if (file == INVALID_HANDLE_VALUE) open_error = GetLastError();
+        else
+        {
+            if (!on_close && !SetFileInformationByHandle(file, FileDispositionInfo, &del, sizeof(del))) delete_error = GetLastError();
+            if (ReadFile(file, &byte, 1, &bytes, NULL)) changed |= 1;
+            if (WriteFile(file, &byte, 1, &bytes, NULL)) changed |= 2;
+            if (SetFileTime(file, NULL, NULL, &old)) changed |= 4;
+            basic.FileAttributes = FILE_ATTRIBUTE_READONLY;
+            if (SetFileInformationByHandle(file, FileBasicInfo, &basic, sizeof(basic))) changed |= 8;
+            InitializeSecurityDescriptor(&sd, SECURITY_DESCRIPTOR_REVISION);
+            SetSecurityDescriptorDacl(&sd, TRUE, NULL, FALSE);
+            if (SetKernelObjectSecurity(file, DACL_SECURITY_INFORMATION, &sd)) changed |= 16;
+        }
+        if ((out = _wfopen(argv[4], L"w"))) fclose(out);
+        for (i = 0; i < 600 && GetFileAttributesW(argv[5]) == INVALID_FILE_ATTRIBUTES; i++) Sleep(50);
+        if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+        if (!(out = _wfopen(argv[6], L"w"))) return 1;
+        fprintf(out, "open=%lu delete=%lu changed=%d\n", open_error, delete_error, changed);
         return fclose(out);
     }
     if (argc == 5 && !wcscmp(argv[1], L"deep"))
