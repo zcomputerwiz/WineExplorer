@@ -33,10 +33,19 @@
 typedef HRESULT (WINAPI *OPEN)( LPCWSTR, LPCWSTR, LPCWSTR, HANDLE *, DWORD );
 typedef HRESULT (WINAPI *APPLY)( HANDLE, char *, HWND );
 
+static UINT dpi = 96;     /* THEME_DPI_AWARE in the environment: the system's DPI, else Windows' scaling of old programs */
+static HFONT font;
+
+static int scale( int n )
+{
+    return MulDiv( n, dpi, 96 );
+}
+
 static HWND child( HWND parent, const WCHAR *cls, const WCHAR *text, DWORD style, int x, int y, int w, int h )
 {
-    HWND hwnd = CreateWindowExW( 0, cls, text, WS_CHILD | WS_VISIBLE | style, x, y, w, h, parent, NULL, NULL, NULL );
-    SendMessageW( hwnd, WM_SETFONT, (WPARAM)GetStockObject( DEFAULT_GUI_FONT ), FALSE );
+    HWND hwnd = CreateWindowExW( 0, cls, text, WS_CHILD | WS_VISIBLE | style, scale( x ), scale( y ), scale( w ),
+                                 scale( h ), parent, NULL, NULL, NULL );
+    SendMessageW( hwnd, WM_SETFONT, (WPARAM)font, FALSE );
     return hwnd;
 }
 
@@ -83,6 +92,64 @@ static void fill( HWND hwnd, BOOL disabled )
     if (disabled) EnableWindow( child( hwnd, L"BUTTON", L"Disabled", BS_PUSHBUTTON, 10, 366, 90, 26 ), FALSE );
 }
 
+/* a second page: edits, combo boxes and command links in their states */
+static HWND combo( HWND hwnd, DWORD style, int x, int y )
+{
+    HWND h = child( hwnd, L"COMBOBOX", NULL, style | WS_VSCROLL, x, y, 130, (style & 3) == CBS_SIMPLE ? 60 : 200 );
+
+    SendMessageW( h, CB_ADDSTRING, 0, (LPARAM)L"First" );
+    SendMessageW( h, CB_ADDSTRING, 0, (LPARAM)L"Second" );
+    SendMessageW( h, CB_SETCURSEL, 0, 0 );
+    return h;
+}
+
+static HWND edge_edit( HWND hwnd, const WCHAR *text, DWORD style, int x, int y, int cx, int cy )
+{
+    HWND h = CreateWindowExW( WS_EX_CLIENTEDGE, L"EDIT", text, WS_CHILD | WS_VISIBLE | WS_TABSTOP | style,
+                              scale( x ), scale( y ), scale( cx ), scale( cy ), hwnd, NULL, NULL, NULL );
+
+    SendMessageW( h, WM_SETFONT, (WPARAM)font, FALSE );
+    return h;
+}
+
+static HWND fill_states( HWND hwnd )
+{
+    HWND focus, h;
+    int i;
+
+    child( hwnd, L"STATIC", L"Edits:", 0, 10, 2, 100, 14 );
+    edge_edit( hwnd, L"Normal", ES_AUTOHSCROLL, 10, 18, 130, 23 );
+    focus = edge_edit( hwnd, L"Focus", ES_AUTOHSCROLL, 150, 18, 130, 23 );
+    EnableWindow( edge_edit( hwnd, L"Disabled", ES_AUTOHSCROLL, 290, 18, 130, 23 ), FALSE );
+    edge_edit( hwnd, L"Read-only", ES_AUTOHSCROLL | ES_READONLY, 10, 48, 130, 23 );
+    edge_edit( hwnd, L"Lines\r\nand\r\nscroll bars", ES_MULTILINE | WS_VSCROLL | WS_HSCROLL, 150, 48, 270, 60 );
+    combo( hwnd, CBS_DROPDOWNLIST, 10, 120 );
+    combo( hwnd, CBS_DROPDOWN, 150, 120 );
+    combo( hwnd, CBS_SIMPLE, 290, 120 );
+    EnableWindow( combo( hwnd, CBS_DROPDOWNLIST, 10, 150 ), FALSE );
+    EnableWindow( combo( hwnd, CBS_DROPDOWN, 150, 150 ), FALSE );
+    combo( hwnd, CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS, 10, 180 );
+    child( hwnd, L"BUTTON", L"Command link", BS_COMMANDLINK, 10, 210, 200, 44 );
+    EnableWindow( child( hwnd, L"BUTTON", L"Disabled link", BS_COMMANDLINK, 220, 210, 200, 44 ), FALSE );
+    for (i = 0; i < 3; i++)
+    {
+        h = child( hwnd, L"BUTTON", L"Check", BS_AUTO3STATE, 10 + 70 * i, 262, 66, 20 );
+        SendMessageW( h, BM_SETCHECK, i, 0 );
+        h = child( hwnd, L"BUTTON", L"Check", BS_AUTO3STATE, 10 + 70 * i, 284, 66, 20 );
+        SendMessageW( h, BM_SETCHECK, i, 0 );
+        EnableWindow( h, FALSE );
+    }
+    for (i = 0; i < 2; i++)
+    {
+        h = child( hwnd, L"BUTTON", L"Radio", BS_RADIOBUTTON, 230 + 70 * i, 262, 66, 20 );
+        SendMessageW( h, BM_SETCHECK, i, 0 );
+        h = child( hwnd, L"BUTTON", L"Radio", BS_RADIOBUTTON, 230 + 70 * i, 284, 66, 20 );
+        SendMessageW( h, BM_SETCHECK, i, 0 );
+        EnableWindow( h, FALSE );
+    }
+    return focus;
+}
+
 int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show )
 {
     INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_WIN95_CLASSES | ICC_TAB_CLASSES | ICC_BAR_CLASSES };
@@ -97,7 +164,8 @@ int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show )
     DWORD deadline, switch_at;
     WCHAR value[16];
     MSG msg;
-    HWND a, b;
+    HWND a, b, focus = NULL;
+    BOOL states;
 
     /* arguments: style path (quoted or not), then an optional log path */
     while (*cmdline == ' ') cmdline++;
@@ -129,6 +197,16 @@ int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show )
         ctx.lpSource = path;
         if ((actctx = CreateActCtxW( &ctx )) != INVALID_HANDLE_VALUE) ActivateActCtx( actctx, &cookie );
     }
+    font = GetStockObject( DEFAULT_GUI_FONT );
+    if (GetEnvironmentVariableW( L"THEME_DPI_AWARE", value, ARRAYSIZE(value) ))
+    {
+        NONCLIENTMETRICSW metrics = { sizeof(metrics) };
+
+        SetProcessDPIAware();
+        dpi = GetDpiForSystem();
+        SystemParametersInfoW( SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0 );
+        font = CreateFontIndirectW( &metrics.lfMessageFont );
+    }
     InitCommonControlsEx( &icc );
     if (style[0] && wcscmp( style, L"-" ) && open && apply)
     {
@@ -147,15 +225,19 @@ int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show )
     wc.hCursor = LoadCursorW( NULL, (LPCWSTR)IDC_ARROW );
     wc.lpszClassName = L"ThemeGallery";
     RegisterClassW( &wc );
-    b = CreateWindowExW( 0, wc.lpszClassName, L"Inactive gallery", WS_OVERLAPPEDWINDOW, 520, 40, 440, 420,
+    b = CreateWindowExW( 0, wc.lpszClassName, L"Inactive gallery", WS_OVERLAPPEDWINDOW, scale( 520 ), scale( 40 ), scale( 440 ), scale( 420 ),
                          NULL, NULL, inst, NULL );
-    fill( b, TRUE );
+    /* THEME_PAGE=states in the environment: the other page in the second window, which is in front then */
+    states = GetEnvironmentVariableW( L"THEME_PAGE", value, ARRAYSIZE(value) ) && !wcscmp( value, L"states" );
+    if (states) focus = fill_states( b );
+    else fill( b, TRUE );
     ShowWindow( b, SW_SHOWNORMAL );
-    a = CreateWindowExW( 0, wc.lpszClassName, L"Theme gallery", WS_OVERLAPPEDWINDOW, 40, 40, 440, 420,
+    a = CreateWindowExW( 0, wc.lpszClassName, L"Theme gallery", WS_OVERLAPPEDWINDOW, scale( 40 ), scale( 40 ), scale( 440 ), scale( 420 ),
                          NULL, NULL, inst, NULL );
     fill( a, FALSE );
     ShowWindow( a, SW_SHOWNORMAL );
-    SetForegroundWindow( a );
+    SetForegroundWindow( states ? b : a );
+    if (focus) SetFocus( focus );
 
     /* THEME_SWITCH=n in the environment: after 6 s set DwmFrameStyle to n and apply the style again (a live
      * switch between the Windows 10/11 and the Aero frame) */
