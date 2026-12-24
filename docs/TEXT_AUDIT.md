@@ -3,7 +3,7 @@
 
 # Text audit: names, paths and passwords
 
-Baseline: `23648ae3`. Line numbers refer to that revision, including for
+Made on 2026-12-24 by an external agent, by reading. Baseline: `23648ae3`. Line numbers refer to that revision, including for
 repaired sites. The table counts distinct failure points, not calls to `A`
 functions. Kind **1** is an ANSI encoding boundary; **2** is a length,
 truncation or unchecked conversion failure; **3** is an argument or record
@@ -109,5 +109,4 @@ availability check. There is no runtime change in this work order.
 | `-Ada` | `ada` | `ada-2` |
 | 32 `A`s | 32 `a`s | 30 `a`s followed by `-2` |
 
-The examples, normalization, collision and length cases are executable in
-`scripts/test_oobe_account_name_proposal.py` without Wine.
+Nothing of this is built yet (B343).
