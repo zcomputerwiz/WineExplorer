@@ -9,7 +9,7 @@
 [ "$(id -u)" = 0 ] || { echo "refusing to run: it needs root for its loop devices"; exit 2; }
 for t in gcc mkfs.vfat losetup sfdisk pkg-config; do command -v $t >/dev/null || { echo "refusing to run: no $t"; exit 2; }; done
 W=$(cd "$(dirname "$0")/../.." && pwd); D=$(mktemp -d); cp "$W"/installer/textsetup/screens.c "$W"/installer/textsetup/*.h "$D/"
-{ printf '%s\n' '#include "textsetup.h"' '#include <fcntl.h>' '#include <unistd.h>' '#include <stdio.h>' '#include <stdlib.h>' '#include <string.h>' '#include <strings.h>' '#include <dirent.h>' '#include <sys/mount.h>' '#include <sys/stat.h>'
+{ printf '%s\n' '#include "textsetup.h"' '#include <fcntl.h>' '#include <unistd.h>' '#include <stdio.h>' '#include <stdlib.h>' '#include <string.h>' '#include <strings.h>' '#include <dirent.h>' '#include <sys/mount.h>' '#include <sys/stat.h>' '#include <errno.h>'
   sed -n '/^#define GUID_BIOS_BOOT/,/^#define GUID_LINUX/p;/^#define GPT_ATTR_NO_AUTO/p;/^static const struct {$/,/^#define NUM_SYSTEM_PARTS/p' $D/screens.c
   for f in disk_has_system_part file_on_partition disk_starts_through_vintner partition_holds_data esp_has_other_system; do sed -n "/^static bool $f/,/^}/p" $D/screens.c; done
   sed -n '/^static void open_disk/,/^}/p' $D/screens.c
@@ -46,6 +46,10 @@ int main(int c, char **v)
     DiskDevice disk = {0}; snprintf(disk.device, sizeof(disk.device), "%s", v[7]); open_disk(&disk);
     is("the disk is open and has a GPT", disk.cxt && disk.is_gpt, 1);
     is("a partition of the open disk can be looked into", esp_has_other_system(v[8]), 1);
+    bool blocked = false; is("a file that is there", file_on_partition(v[3], "vfat", "/vintner/state/manifest-b", &blocked), 1); is("nothing in the way", blocked, 0);
+    is("no file system at all", file_on_partition(v[1], "ext4", "/x", &blocked), 0); is("which is not being in the way", blocked, 0);
+    int hold = open(v[3], O_RDONLY | O_EXCL); is("a partition somebody holds", file_on_partition(v[3], "vfat", "/vintner/state/manifest-b", &blocked), 0); is("is said to be so", blocked, 1); close(hold);
+    DiskDevice none = {0}; snprintf(none.device, sizeof(none.device), "/dev/no-such-disk"); open_disk(&none); is("a disk that cannot be opened has no context", none.cxt == NULL && none.fd < 0, 1);
     return bad;
 }
 E

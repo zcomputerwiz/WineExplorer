@@ -126,8 +126,15 @@ static void find_live_medium_dev(char *out_dev, size_t out_len)
 static void open_disk(DiskDevice *disk)
 {
     disk->fd = open(disk->device, O_RDWR | O_CLOEXEC);
-    if (disk->fd < 0 || !(disk->cxt = fdisk_new_context())) return;
-    if (fdisk_assign_device_by_fd(disk->cxt, disk->fd, disk->device, 0) != 0) return;
+    if (disk->fd < 0) return;
+    if (!(disk->cxt = fdisk_new_context()) || fdisk_assign_device_by_fd(disk->cxt, disk->fd, disk->device, 0) != 0) {
+        /* write-protected, or unreadable: listed without partitions, and no context without a device (libfdisk ends the program over one) */
+        if (disk->cxt) fdisk_unref_context(disk->cxt);
+        disk->cxt = NULL;
+        close(disk->fd);
+        disk->fd = -1;
+        return;
+    }
     disk->sector_size = fdisk_get_sector_size(disk->cxt);
     disk->nsectors = fdisk_get_nsectors(disk->cxt);
     disk->size_mb = (disk->nsectors * disk->sector_size) / (1024ULL * 1024ULL);
@@ -694,27 +701,30 @@ static void screen_setup_message(const char *const *lines, int nlines)
 }
 
 /* Whether a partition has this file (a path from its root). Read only, ext4 without its journal; the partition is left as
- * it is. */
-static bool file_on_partition(const char *dev, const char *fstype, const char *file)
+ * it is. blocked: set when the partition could not be looked into although nothing says that it is empty or damaged. */
+static bool file_on_partition(const char *dev, const char *fstype, const char *file, bool *blocked)
 {
     char dir[] = "/run/wexsetup-XXXXXX", path[128];
     bool found = false;
 
-    if (!mkdtemp(dir)) return false;
+    if (!mkdtemp(dir)) {
+        if (blocked) *blocked = true;
+        return false;
+    }
     if (mount(dev, dir, fstype, MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, strcmp(fstype, "ext4") ? NULL : "noload") == 0) {
         snprintf(path, sizeof(path), "%s%s", dir, file);
         found = access(path, F_OK) == 0;
         umount(dir);
-    }
+    } else if (errno == EBUSY && blocked) *blocked = true;
     rmdir(dir);
     return found;
 }
 
 /* TRUE when the text phase has already installed on this partition and the graphical phase has not finished: the mark
  * that the CD's menu looks for as well. */
-static bool setup_unfinished_on(const char *dev)
+static bool setup_unfinished_on(const char *dev, bool *blocked)
 {
-    return file_on_partition(dev, "ext4", "/etc/wineexplorer/setup/stage");
+    return file_on_partition(dev, "ext4", "/etc/wineexplorer/setup/stage", blocked);
 }
 
 /* A disk that starts through Vintner Boot: its boot storage has the state's manifest, twice in case one is damaged. The
@@ -723,8 +733,8 @@ static bool disk_starts_through_vintner(const PartitionEntry *entries, int n)
 {
     for (int i = 0; i < n; ++i) {
         if (!entries[i].on_disk || entries[i].sys_kind != SYS_BOOT_STORAGE) continue;
-        if (file_on_partition(entries[i].device, "vfat", "/vintner/state/manifest-a") ||
-            file_on_partition(entries[i].device, "vfat", "/vintner/state/manifest-b"))
+        if (file_on_partition(entries[i].device, "vfat", "/vintner/state/manifest-a", NULL) ||
+            file_on_partition(entries[i].device, "vfat", "/vintner/state/manifest-b", NULL))
             return true;
     }
     return false;
@@ -1178,13 +1188,30 @@ SetupStage screen_partition(SetupState *state)
         /* B323: the computer has started from the CD or USB stick again instead of the disk. Going on would erase what
          * the round before has installed, without end. Without TargetDisk every disk counts: the first disk of this
          * start need not be the first of the one before. */
-        bool unfinished = false;
+        bool unfinished = false, blocked = false;
+        char blocked_dev[sizeof(entries[0][0].device)] = "";
         for (int d = 0; d < num_disks; ++d) {
             if (disk_named && d != target_d) continue;
             for (int i = 0; i < num_entries[d] && !unfinished; ++i) {
                 const PartitionEntry *pe = &entries[d][i];
-                unfinished = !pe->is_free_space && strcmp(pe->fstype, "ext4") == 0 && setup_unfinished_on(pe->device);
+                unfinished = !pe->is_free_space && strcmp(pe->fstype, "ext4") == 0 && setup_unfinished_on(pe->device, &blocked);
+                if (blocked && !blocked_dev[0]) snprintf(blocked_dev, sizeof(blocked_dev), "%s", pe->device);
             }
+        }
+        /* nobody is asked here before a disk is erased: what cannot be checked stops Setup */
+        if (!unfinished && (blocked || !disk->cxt)) {
+            char what[160];
+            snprintf(what, sizeof(what), blocked ? "Setup cannot look into the partition %s." : "Setup cannot open the disk %s for writing.",
+                     blocked ? blocked_dev : disk->device);
+            close_all_disks(disks, num_disks);
+            const char *const lines[] = {
+                what,
+                "No disk has been changed.",
+                "",
+                "Setup cannot continue. Press ENTER to quit.",
+            };
+            screen_setup_message(lines, sizeof(lines) / sizeof(lines[0]));
+            return STAGE_QUIT;
         }
         if (unfinished) {
             close_all_disks(disks, num_disks);
