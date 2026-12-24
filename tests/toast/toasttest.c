@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <windows.h>
 #include <initguid.h>
+#include <sddl.h>
 #include <shobjidl.h>
 #include <roapi.h>
 #include <winstring.h>
@@ -369,11 +370,55 @@ static int launch( const WCHAR *aumid, const WCHAR *arguments )
     return 0;
 }
 
+/* this program again, in a container and with the package's identity, as a Store application runs on Windows */
+static int start_contained(void)
+{
+    SECURITY_CAPABILITIES capabilities = { 0 };
+    STARTUPINFOEXW si = { { sizeof(si) } };
+    WCHAR path[MAX_PATH], command[] = L"toasttest.exe contained";
+    PROCESS_INFORMATION pi;
+    DWORD code = 1;
+    SIZE_T size = 0;
+    BOOL ret;
+
+    if (!ConvertStringSidToSidW( L"S-1-15-2-1-2-3-4-5-6-7", &capabilities.AppContainerSid )) return 1;
+    InitializeProcThreadAttributeList( NULL, 1, 0, &size );
+    if (!(si.lpAttributeList = malloc( size )) || !InitializeProcThreadAttributeList( si.lpAttributeList, 1, 0, &size ) ||
+        !UpdateProcThreadAttribute( si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &capabilities,
+                                    sizeof(capabilities), NULL, NULL ))
+        return 1;
+    GetModuleFileNameW( NULL, path, MAX_PATH );
+    ret = CreateProcessW( path, command, NULL, NULL, FALSE, EXTENDED_STARTUPINFO_PRESENT, NULL, NULL, &si.StartupInfo, &pi );
+    say( "in a container: started %d, error %lu", ret, ret ? 0 : GetLastError() );
+    if (!ret) return 1;
+    WaitForSingleObject( pi.hProcess, 60000 );
+    GetExitCodeProcess( pi.hProcess, &code );
+    return code;
+}
+
+/* one notification from a container, the output in its temporary folder */
+static int contained(void)
+{
+    WCHAR path[MAX_PATH + 32];
+    DWORD container = 0, len;
+    HANDLE token;
+
+    if (OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &token ))
+        GetTokenInformation( token, TokenIsAppContainer, &container, sizeof(container), &len );
+    if (!container) return start_contained();
+    GetTempPathW( MAX_PATH, path );
+    wcscat( path, L"toasttest-contained.txt" );
+    _wfreopen( path, L"w", stdout );
+    say( "in a container: %lu", container );
+    return app( L"-", L"From a container", L"its name is below", L"ms-appx:///logo.png", 0 );
+}
+
 int __cdecl wmain( int argc, WCHAR *argv[] )
 {
     char what[32];
 
     start = GetTickCount();
+    if (argc == 2 && !wcscmp( argv[1], L"contained" )) return contained();
     if (argc > 3 && !wcscmp( argv[1], L"-o" ))
     {
         _wfreopen( argv[2], L"w", stdout );

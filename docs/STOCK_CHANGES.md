@@ -12165,3 +12165,24 @@ without the host, as before.
   of the virtual screen; X windows are placed again even when their Win32 position is the same (virtual desktop only: else
   the window manager does it).
 - Test: `scripts/wexbuild-root/x11-two-monitors.sh`, `CASE=unplug-windows` of `wayland-placement-cases.sh`.
+
+## wpnapps: programs' notifications are shown by WineExplorer's shell (Wine branch `claude/badges`, over `claude/toast-notifier`, 2026-12-24)
+
+- `dlls/wpnapps/toast.c`, `content.c`, `shell.c` (new), `toast_notification.c`, `main.c`, `private.h`, `classes.idl`, `Makefile.in`:
+  `ToastNotification` objects with their events, `ToastNotifier.Show`, `Hide` and `Setting`. The module reads title, text and one
+  picture from the XML in the program's own process and sends them to the shell over
+  `\\.\pipe\WineExplorerToast-<user SID>-<session>`. Pictures: a package's own files and data (`ms-appx`, `ms-appdata`), for a desktop
+  program a file that it can read itself, never the web. Without the shell a notification is dropped, and `Setting` says that they
+  are turned off. Scheduled notifications, history, buttons and `Activated` are not done.
+- `dlls/wpnapps/badge.c` (new): `BadgeUpdateManager` and `BadgeNotification`. An update succeeds and is not shown (BXAML-91).
+- `include/wine/wex_toast.h` (new, in `include/Makefile.in`): the messages and their check, used by both ends.
+- `include/wine/wex_pipe.h`: `wex_pipe_server_is_shell`, the client's check that `explorer.exe` of the Windows directory or of
+  `system32` is at the other end. `wex_pipe_server_is` checks as before.
+- `dlls/windows.applicationmodel` (`appinfo.c`, `resources.c`, `private.h`, `.spec`): the private export `WexApplicationName`, the
+  name of an installed package's application from its manifest and `resources.pri`, for the shell. It reads files that the package
+  wrote, so it needs the limits of `pri.c` from `claude/pri-many-languages`.
+- `dlls/windows.storage` (`folder.c`, `.spec`): the private export `WexResolveApplicationUri`, the file of an `ms-appx` or `ms-appdata`
+  address of the calling application, for wpnapps.
+- WineExplorer: `src/dlls/wexshell/toastpipe.c`, `toastqueue.c`, `toasts.c`, `systray.c`; `src/include/wexcaller.h` (who a pipe's caller is,
+  shared with `appservicebroker`).
+- Tests: `dlls/wpnapps/tests/wpnapps.c`; WineExplorer `tests/toast` (`queuetest`, `messagetest`, `run-toasts.sh` with the shell on Xvfb).

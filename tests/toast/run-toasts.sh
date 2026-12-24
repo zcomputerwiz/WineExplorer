@@ -83,12 +83,17 @@ for f in sorted(os.listdir(".")):
 z.close()' "$run/toasttest.appx")
 w install wexappx install --development "Z:$run/toasttest.appx"; full=$(tr -d '\r' < "$run/install.log" | sed -n 's/^Installed //p')
 [ -n "$full" ] || fail "install"
-aumid=$(tr -d '\r' < "$run/install.log" | sed -n 's/^Application: //p')
+aumid=$(tr -d '\r' < "$run/install.log" | sed -n 's/^Application: \(.*!App\)$/\1/p')
 # started as from the Start menu, with the package's token; its output goes to a file
 p() { t launch-$1 launch "$aumid" "-o C:\\$1.txt app $2"; cp "$WINEPREFIX/drive_c/$1.txt" "$run/$1.log" 2>/dev/null; sed "s/^/  $1: /" "$run/$1.log"; }
 p packaged '- "From a package" "its name is below" ms-appx:///logo.png' & sleep 6; shot 4-packaged; wait $!
 has packaged 'Setting: 0, 0' && has packaged 'Dismissed: TimedOut' && pass "packaged" || fail "packaged"
 p claims "$id \"From a package\" \"that claims an id\"" & sleep 6; shot 5-claims; wait $!
+# the package's application without full trust, in a container
+t launch-contained launch "${aumid%!App}!Contained" contained & sleep 6; shot 6-contained; wait $!
+find "$WINEPREFIX/drive_c" -name toasttest-contained.txt -exec cp {} "$run/contained.log" \;
+[ -f "$run/contained.log" ] && sed 's/^/  contained: /' "$run/contained.log" &&
+  has contained 'in a container: 1' && has contained 'Setting: 0, 0' && has contained 'Dismissed: TimedOut' && pass "contained" || fail "contained"
 
 t flood raw flood $id; has flood '^PASS 15' && pass "flood" || fail "flood"
 sleep 2

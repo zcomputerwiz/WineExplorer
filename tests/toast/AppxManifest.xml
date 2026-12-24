@@ -13,6 +13,10 @@
     <Application Id="App" Executable="toasttest.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements DisplayName="Toast test application" Description="Toast test" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="logo.png" />
     </Application>
+    <!-- without full trust; the test puts itself into a container, Wine does not yet -->
+    <Application Id="Contained" Executable="toasttest.exe" EntryPoint="ToastTest.App">
+      <uap:VisualElements DisplayName="Contained application" Description="Toast test" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="logo.png" />
+    </Application>
   </Applications>
   <Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>
 </Package>

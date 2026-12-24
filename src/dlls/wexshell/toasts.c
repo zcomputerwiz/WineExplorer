@@ -49,7 +49,7 @@ static void toast_ended( struct toast *toast, enum toast_end why )
 /* the screen shows something else than the user's desktop: the lock screen, a consent prompt, the screen saver */
 static BOOL desktop_is_covered(void)
 {
-    WCHAR name[32] = L"";
+    WCHAR name[64] = L"", own[64] = L"";
     BOOL saver = FALSE;
     HDESK desktop;
     DWORD len;
@@ -58,7 +58,9 @@ static BOOL desktop_is_covered(void)
     if (!(desktop = OpenInputDesktop( 0, FALSE, DESKTOP_READOBJECTS ))) return TRUE;
     if (!GetUserObjectInformationW( desktop, UOI_NAME, name, sizeof(name), &len )) name[0] = 0;
     CloseDesktop( desktop );
-    return wcsicmp( name, L"Default" ) != 0;
+    /* the taskbar's own, whatever it is called */
+    if (!GetUserObjectInformationW( GetThreadDesktop( GetCurrentThreadId() ), UOI_NAME, own, sizeof(own), &len )) return TRUE;
+    return wcsicmp( name, own ) != 0;
 }
 
 /* the picture as an icon of the usual size, with its proportions; NULL without one */

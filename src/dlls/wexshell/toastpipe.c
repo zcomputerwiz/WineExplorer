@@ -32,6 +32,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(wextoast);
 #define WRITE_MS                3000    /* a program reads its answers */
 #define PENDING_MAX             8       /* requests of one connection the taskbar's thread has not answered yet */
 #define RETRY_MS                10000   /* the pipe's name is taken: look again */
+#define NAMES_MAX               32      /* names of packages' applications kept ... */
+#define NAMES_PER_PACKAGE       8       /* ... of one package */
 
 /* NotificationSetting */
 enum { SETTING_ENABLED, SETTING_DISABLED_FOR_APPLICATION, SETTING_DISABLED_FOR_USER };
@@ -61,7 +63,7 @@ struct toast_client
     LONG pending;               /* of them, not answered yet */
 };
 
-static CRITICAL_SECTION clients_cs;
+static CRITICAL_SECTION clients_cs, names_cs;
 static struct list clients = LIST_INIT( clients );
 static HANDLE client_slots;
 static struct toast_request *requests, **requests_end = &requests;      /* with clients_cs */
@@ -133,9 +135,9 @@ BOOL toast_request_same( const struct toast_request *hide, const struct toast_re
 
 /* ---- who a caller is ---- */
 
-/* The name of a package's application, from its manifest. The reader is windows.applicationmodel's, which answers the same
- * question for the application itself. */
-static void package_name( const WCHAR *full_name, const WCHAR *family, const WCHAR *app_id, WCHAR *name, UINT32 max )
+/* The name of a package's application, from its manifest and its resources. The reader is windows.applicationmodel's, which
+ * answers the same question for the application itself. FALSE without one. */
+static BOOL read_package_name( const WCHAR *full_name, const WCHAR *app_id, WCHAR *name, UINT32 max )
 {
     static HRESULT (WINAPI *names)( const WCHAR *, const WCHAR *, WCHAR *, UINT32 );
     WCHAR buffer[TOAST_NAME_MAX * 2 + 1];
@@ -145,6 +147,42 @@ static void package_name( const WCHAR *full_name, const WCHAR *family, const WCH
         names = (void *)GetProcAddress( module, "WexApplicationName" );
     if (names && SUCCEEDED(names( full_name, app_id, buffer, ARRAY_SIZE(buffer) )))
         toast_clean_text( name, max, buffer, wcslen( buffer ), FALSE );
+    return name[0] != 0;
+}
+
+/* The same, but the package wrote these files, and reading a bad one costs the shell time and memory: one is read at a time,
+ * and the answer is kept, also that there is none, which then counts for the whole package. The full name has the version in
+ * it, so an update is read anew. Without a name the package's family is shown. */
+static void package_name( const WCHAR *full_name, const WCHAR *family, const WCHAR *app_id, WCHAR *name, UINT32 max )
+{
+    static struct
+    {
+        WCHAR full_name[WEX_RECORD_FULL_NAME_MAX + 1];
+        WCHAR app_id[WEX_RECORD_APP_ID_MAX + 1];
+        WCHAR name[TOAST_NAME_MAX + 1];     /* empty: the package has none */
+    } known[NAMES_MAX];
+    static UINT next;
+    UINT i, count = 0;
+
+    name[0] = 0;
+    EnterCriticalSection( &names_cs );
+    for (i = 0; i < NAMES_MAX; i++)
+    {
+        if (wcscmp( known[i].full_name, full_name )) continue;
+        count++;
+        if (!known[i].name[0] || !wcscmp( known[i].app_id, app_id )) break;
+    }
+    if (i < NAMES_MAX) lstrcpynW( name, known[i].name, min( max, TOAST_NAME_MAX ) + 1 );
+    else if (count < NAMES_PER_PACKAGE)
+    {
+        TRACE( "reading the name of %s in %s\n", debugstr_w( app_id ), debugstr_w( full_name ) );
+        read_package_name( full_name, app_id, name, max );
+        wcscpy( known[next].full_name, full_name );
+        wcscpy( known[next].app_id, app_id );
+        lstrcpynW( known[next].name, name, ARRAY_SIZE(known[next].name) );
+        next = (next + 1) % NAMES_MAX;
+    }
+    LeaveCriticalSection( &names_cs );
     if (!name[0]) toast_clean_text( name, max, family, wcslen( family ), FALSE );
 }
 
@@ -195,7 +233,6 @@ static BOOL client_identify( struct toast_client *client )
         client->source.kind = TOAST_PACKAGE;
         wcscpy( client->source.key, caller.family );
         swprintf( client->app_model_id, ARRAY_SIZE(client->app_model_id), L"%s!%s", caller.family, caller.app_id );
-        package_name( caller.full_name, caller.family, caller.app_id, client->source.name, TOAST_NAME_MAX );
     }
     else
     {
@@ -214,9 +251,16 @@ static BOOL client_identify( struct toast_client *client )
             if (other->identified && other->packaged && !wcscmp( other->source.key, client->source.key )) count++;
     client->identified = count < CLIENTS_PER_PACKAGE;
     LeaveCriticalSection( &clients_cs );
-    TRACE( "pid %lu: %s, called %s: %s\n", client->pid, debugstr_w( client->source.key ), debugstr_w( client->source.name ),
-           client->identified ? "accepted" : "too many connections" );
-    return client->identified;
+    if (!client->identified)
+    {
+        WARN( "pid %lu: %s has %u connections already\n", client->pid, debugstr_w( client->source.key ), count );
+        return FALSE;
+    }
+    /* only now: this reads the package's files */
+    if (caller.packaged)
+        package_name( caller.full_name, caller.family, caller.app_id, client->source.name, TOAST_NAME_MAX );
+    TRACE( "pid %lu: %s, called %s\n", client->pid, debugstr_w( client->source.key ), debugstr_w( client->source.name ) );
+    return TRUE;
 }
 
 /* ---- whether it may ---- */
@@ -606,6 +650,7 @@ BOOL toast_pipe_start( HWND window, UINT message )
     if (!own_sid) return FALSE;
     if (!(client_slots = CreateSemaphoreW( NULL, CLIENTS_MAX, CLIENTS_MAX, NULL ))) return FALSE;
     InitializeCriticalSection( &clients_cs );
+    InitializeCriticalSection( &names_cs );
     shell_window = window;
     shell_message = message;
     /* So that a program in a container can check whom it talks to (wex_pipe_server_is). It opens two things on the shell to
