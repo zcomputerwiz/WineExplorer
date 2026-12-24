@@ -114,7 +114,7 @@ rpcrt4:rpc                       0    0   core serial
 rpcrt4:server                    0    0   core serial
 rsaenh:rsaenh                    0    0
 shcore:shcore                    0    0
-shell32:progman_dde           0    0
+shell32:progman_dde           0    0   serial
 shell32:shellpath                0    0   core
 twinapi.appcore:activities       0    0
 twinapi.appcore:capabilities     0    0
