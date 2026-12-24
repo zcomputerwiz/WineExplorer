@@ -14,13 +14,17 @@ sessions of the logged on users end. So the number may stay when everything that
  - server: the old protocol.def is the beginning of the new one, byte for byte, and the old list of requests the beginning
    of the new list. An older server answers a request that it does not know with STATUS_NOT_IMPLEMENTED.
  - link: without comments, every old define, structure and declaration is still there, unchanged and in its order, except
-   WEX_X_LAST_TYPE, which rises; a new WEX_X_ define is a call above the old last one and not above the new; a new
-   WEX_SESSION0_ define is a message that an older session 0 refuses, so it needs a new number. An older server answers an
-   unknown call with STATUS_NOT_SUPPORTED.
+   WEX_X_LAST_TYPE, which rises; the only new define that passes is a WEX_X_ call above the old last one and not above the
+   new. An older server answers an unknown call with STATUS_NOT_SUPPORTED. Every other new define (a flag, a state, a kind)
+   can be a new meaning in a message that exists, which an older side ignores or misreads: it needs a new number. A
+   harmless constant raises the number too, or goes into another header.
 The callers must take these answers for "not now"; no program can check that.
 
 The comparison is with the batch's BASE. Two branches that both append and have not shipped are safe only because the second
 one is compared with the first one merged; the place of a request or call is final once it has shipped.
+
+Not seen, neither here nor by a comparison of the files: a change of what crosses the link but is declared elsewhere, such as
+the description of a token.
 """
 import re
 import sys
@@ -107,10 +111,8 @@ def link_added_only(old, new):
             continue
         if name in names:
             return 'defined again: ' + unit[:100]
-        if name.startswith('WEX_SESSION0_'):
-            return 'a new message or flag of the link itself: ' + unit[:100]
-        if name.startswith('WEX_X_') and not (value.isdigit() and old_last < int(value) <= new_last):
-            return 'not a new call above the last one (%d): %s' % (old_last, unit[:100])
+        if not (name.startswith('WEX_X_') and value.isdigit() and old_last < int(value) <= new_last):
+            return 'a new define that is no call above the last one (%d): %s' % (old_last, unit[:100])
     return None
 
 

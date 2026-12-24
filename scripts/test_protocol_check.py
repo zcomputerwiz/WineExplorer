@@ -152,6 +152,14 @@ class ProtocolCheck(unittest.TestCase):
         self.assertFalse(self.link(self.change('#define WEX_X_HELLO', '#define WEX_SESSION0_NEW      1\n#define WEX_X_HELLO'))[0])
         self.assertFalse(self.link(self.change('LAST_TYPE       20', 'LAST_TYPE       19'))[0])
 
+    def test_link_new_meaning(self):
+        """a flag, a state or a kind for a message that exists, alone and beside a new call"""
+        for text in ('#define WEX_LAUNCH_NEW         0x0004\n', '#define WEX_USER_HIVE_NEW      7\n', '#define WEX_PCALL_NEW 9\n',
+                     '#define WEX_X_KIND_NEW         3\n', '#define WEX_X_FLAG_NEW         0x15\n', '#define SOMETHING\n'):
+            for before in (LINK, self.added()):
+                ok, out = self.link(self.change('#define WEX_X_HELLO', text + '#define WEX_X_HELLO', before))
+                self.assertFalse(ok, (text, out))
+
     def test_link_number(self):
         changed = self.change('    unsigned int magic;', '    unsigned short magic;')
         self.assertTrue(self.link(self.change('VERSION  18', 'VERSION  19', changed))[0])
