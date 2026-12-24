@@ -918,6 +918,17 @@ promotion. The clock is the host's: Kerberos allows five minutes.
 
 Every step has a script before the machine is started, and what it prints is names, numbers and yes or no. Never a real domain, never a key.
 
+**Results, Windows Server 2025 (10.0.26100) with its defaults, 2026-12-24.** M0 to M4 are done; M5 to M8 are not.
+
+- **M0:** LDAP signing on, signed SMB required. Our LDAP question and the SMB connection go through as they are.
+- **M1, M2: the proof holds.** The controller has the replication name, the KDC gives a ticket for it, and the server accepts the seal under it for `protected_storage`. No fallback is needed.
+- **A realm that was wrong** (found here; Samba does not mind). The third part of our service names is the domain's own name, and the Kerberos library takes the realm from what is behind its first dot: `TEST` for `bxwin.test`. The controller's referral puts it right, so the first
+  connection worked, but the ticket is kept under the wrong realm, and Windows refused every later connection made with it (bind refused, reason 9). With the mapping of the domain to its realm all of them work. The helper says it itself, for its own process, in front of the
+  computer's settings (`say_the_realm`), and names the reason of a refused bind.
+- **M3: the certificate is unlike Samba's.** The common name is UTF-16 with a zero at its end inside a PrintableString; the serial number is negative, which the library warns about and its next version refuses; it is signed with SHA-1 under the old identifier 1.3.14.3.2.29; it is
+  valid for one year, which nobody looks at here. So the helper takes the certificate apart itself and accepts exactly these forms beside the plain ones. The checks are the same: 2048 bits, one common name that is the whole domain name, a good self-signature, one GUID of 16 bytes.
+- **M4:** both formats are restored. Refusals come from the call itself: a changed secret 87, a changed access check 13, another account's record 12, an unknown key 0xC0000034 (a changed GUID; Samba gives 13). All of them count as "refused" (4.9.10, point 12).
+
 ### 4.10 Step 2 in detail: the PAM module for local accounts
 
 Step 2 builds 4.8 for local accounts: `pam_wexprotect.so` (`auth`, `open_session`, `chauthtok`), `password`

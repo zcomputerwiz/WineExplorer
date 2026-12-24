@@ -114,6 +114,45 @@ def silent():
     check('a controller that never answers', not out and status in (UNREACHABLE, 'signal 14') and took < 35, '%s after %.0f s' % (status, took))
 
 
+def tlv(tag, *parts):
+    body = b''.join(parts)
+    n = len(body)
+    return bytes([tag]) + (bytes([n]) if n < 128 else bytes([0x80 | (n.bit_length() + 7) // 8]) + n.to_bytes((n.bit_length() + 7) // 8, 'big')) + body
+
+
+def certificates():
+    """certificates made here, with a key of our own: as Samba and as a Windows controller write them, and what has to be refused"""
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding, rsa
+    domain = sys.argv[4].lower()
+    PKCS1 = bytes((0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1))
+    good, small = rsa.generate_private_key(65537, 2048), rsa.generate_private_key(65537, 1024)
+    guid, utf16 = os.urandom(16), (domain + '\0').encode('utf-16-le')
+
+    def make(name=domain.encode(), tag=0x13, serial=b'\x11' * 16, key=good, algorithm=PKCS1 + b'\x0b', digest=hashes.SHA256, unique=None, signer=None, names=1):
+        alg = tlv(0x30, tlv(6, algorithm), tlv(5))
+        dn = tlv(0x30, *[tlv(0x31, tlv(0x30, tlv(6, bytes((0x55, 4, 3))), tlv(tag, name)))] * names)
+        spki = key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+        ids = [tlv(t, b'\0' + guid) for t in (0x81, 0x82)] if unique is None else unique
+        tbs = tlv(0x30, tlv(0xa0, tlv(2, b'\2')), tlv(2, serial), alg, dn, tlv(0x30, tlv(0x17, b'260101000000Z'), tlv(0x17, b'270101000000Z')), dn, spki, *ids)
+        return tlv(0x30, tbs, alg, tlv(3, b'\0' + (signer or key).sign(tbs, padding.PKCS1v15(), digest())))
+
+    sid = sid_bytes('S-1-5-21-1-2-3-1000')
+    for name, cert in (('plain text, as Samba', make()), ('UTF-16 in a PrintableString, a negative serial number and SHA-1, as Windows', make(utf16, serial=b'\x91' * 16, algorithm=bytes((0x2b, 0x0e, 3, 2, 0x1d)), digest=hashes.SHA1)),
+                       ('plain text, signed with SHA-1 under its newer number', make(algorithm=PKCS1 + b'\x05', digest=hashes.SHA1)),
+                       ('UTF8String', make(tag=0x0c)), ('BMPString', make(domain.encode('utf-16-be'), 0x1e)), ('capitals', make(domain.upper().encode()))):
+        status, out, log = wrap(cert, 3, sid, b'x' * 32)
+        check('a certificate with its name as %s' % name, status == OK and out[12:28] == guid, log)
+    other = 'x' + domain
+    for name, cert in (('another domain', make(other.encode())), ('another domain in UTF-16', make((other + '\0').encode('utf-16-le'))), ('the domain and more behind a zero', make((domain + '\0x').encode())),
+                       ('the domain and more behind a zero in UTF-16', make((domain + '\0x').encode('utf-16-le'))), ('two names', make(names=2)), ('no name', make(names=0)),
+                       ('a key of 1024 bits', make(key=small)), ('another key\'s signature', make(signer=rsa.generate_private_key(65537, 2048))), ('an unknown signature', make(algorithm=PKCS1 + b'\x04')),
+                       ('no GUID', make(unique=[])), ('a short GUID', make(unique=[tlv(0x82, b'\0' + guid[:8])])), ('two GUIDs', make(unique=[tlv(0x82, b'\0' + guid)] * 2)),
+                       ('something behind it', make() + b'\0'), ('a length that is too long', make()[:-20])):
+        status, out, log = wrap(cert, 3, sid, b'x' * 32)
+        check('refused: a certificate with %s' % name, status == BAD_KEY and not out, log)
+
+
 def restore():
     cert = open(CERT, 'rb').read()
     sid = sid_bytes(sys.argv[4])
@@ -130,6 +169,7 @@ def restore():
             bad[at] ^= 1
             status, out, log = ask(3, bytes(bad))
             check('format %d with a changed byte in %s is refused' % (version, name), status == REFUSED and not out, log)
+        check('and again with the tickets that are there now, format %d' % version, all(ask(3, record)[:2] == (OK, secret) for _ in range(3)))
         a, b = wrap(cert, version, sid, secret)[1], wrap(cert, version, sid, secret)[1]
         check('format %d never looks the same twice' % version, a != b and a[28:] != b[28:])
     bad = bytearray(cert)
@@ -158,7 +198,7 @@ def offline():
     check('no answer from a controller', status == UNREACHABLE and not out, '%s; %.1f s' % (log, time.monotonic() - start))
 
 
-{'fetch': fetch, 'restore': restore, 'foreign': foreign, 'offline': offline, 'fake': fake, 'readonly': readonly, 'readonly-alone': readonly_alone,
+{'fetch': fetch, 'certificates': certificates, 'restore': restore, 'foreign': foreign, 'offline': offline, 'fake': fake, 'readonly': readonly, 'readonly-alone': readonly_alone,
  'silent': silent}[MODE]()
 print('%s: %s' % (MODE, 'FAIL, %d' % failures if failures else 'PASS'))
 sys.exit(1 if failures else 0)

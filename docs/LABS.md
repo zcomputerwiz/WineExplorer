@@ -71,8 +71,21 @@ Long-lived lab machines. Chain runs in `/var/tmp/vmtest-gpt` are covered by the 
 | wexgpo2 | WSL distribution | none: a build and test machine only (the spare runner of `wex-run.sh`: build tree `/root/WE-prefetch`, snapshots `/root/wex-snap`, logs `/var/tmp/wex-run`, about 9 GB) | | the session 0 split review lends it out run by run | the project's life | `docs/TOOLING.md`, "Two build machines" |
 | `base` (C2R) | wexgpo2 `/root/vmtest-c2r` | (base: batch 1169's composition-off ISO `b1169a.iso`, UEFI, through `prepare-unattended-iso.py` as `run-chain.sh --iso` does; that fixture kept as `iso/unattended.iso`, 3.3 GB) | 9.0 GB | Office Click-to-Run work (B215 on) | `c2r-o24` and later C2R lab disks are gone | base only (`chmod a-w`), never booted |
 | `c2r-o24` | wexgpo2 `/root/vmtest-c2r` | `base` (C2R) | | Office Click-to-Run work: Office 2024 LTSC x86 by ODT, Word opens and saves | the C2R track's life | `scripts/vmtest.py` with `VMTEST_DIR=/root/vmtest-c2r`; media and keys stay outside the repo |
+| `bxwin1` | wexgpo2 `/root/bxwin` | the owner's download of the Windows Server 2025 evaluation (`D:\WSL\ms-server-eval`, with its SHA-256) | | BXSRV-12: domain recovery against a real controller. Later Group Policy, joining and logon | 180 days from 2026-12-24 (the evaluation) | `scripts/lab/bxwin.sh`, below |
 | `SPP-Win10` | VirtualBox on the Windows host | | | **not ours: never touch** | | |
 
 The `spp-lab*` disks are standalone copies of similar installs (9.8 to 34 GB each). Rebuilt as overlays on one base
 they would take perhaps 60 to 90 GB less, but only when the SPP work needs them again; until then their owner decides
 whether they are kept at all.
+
+## A Windows Server as a lab controller
+
+`scripts/lab/bxwin.sh` (root, wexgpo2) makes one from the evaluation ISO without anybody at the screen: `install bxwin1` (30 minutes here, 4 GB of memory, 2 processors, a disk of 40 GB of which about 10 are used), then `promote bxwin1` (the only controller of the new
+domain `bxwin.test`, 15 minutes with the restart). Snapshots: `installed` before the promotion, for other domain tests, and `dc` after it (`back NAME TAG`, with the machine off). `user NAME USER` makes a throwaway account; `member up|join|sh` is a small Debian
+as a computer of the domain; `ps NAME FILE` runs a PowerShell file of ours over ssh.
+
+- **The network** is a namespace with a switch and nothing else. The machine never gets a way out.
+- **The licence:** the evaluation's page is accepted (the owner's word for software under test in the lab); no product key, no activation, no telemetry consent. 180 days from the installation.
+- **Passwords** are random, in `/root/bxwin/pw` for root only, and are never printed. The ISO with the answers, which holds one, is deleted after the installation.
+- **Nothing of Microsoft's** goes into a repository: only names, numbers and measurements in our own words.
+- At most two machines at once on wexgpo2, and the session that uses the other place is asked first.

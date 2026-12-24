@@ -81,53 +81,88 @@ def der(data, at, end):
     return tag, at, at + size
 
 
-def subject_unique_id(data):
-    """the 16 bytes of subjectUniqueID ([RFC5280] 4.1.2.8), which name the key; the cryptography module does not give them"""
-    tag, at, end = der(data, 0, len(data))
-    if tag != 0x30 or end != len(data):
-        raise ValueError('not a certificate')
-    tag, at, end = der(data, at, end)
-    if tag != 0x30:
-        raise ValueError('not a certificate')
-    found = None
+def parts_of(data, at, end):
+    """the elements between two places: (tag, start of the contents, end), and where each begins"""
+    out = []
     while at < end:
-        tag, start, at = der(data, at, end)
-        if tag in (0x82, 0xa2):
-            if found is not None:
-                raise ValueError('two of them')
-            if tag == 0xa2:       # (as a constructed element, some encoders wrap the bit string)
-                inner, start, stop = der(data, start, at)
-                if inner != 0x03 or stop != at:
-                    raise ValueError('no bit string')
-            found = data[start:at]
-    if found is None or len(found) != 17 or found[0]:
-        raise ValueError('no 16 bytes of subjectUniqueID')
-    return found[1:]
+        tag, start, stop = der(data, at, end)
+        out.append((tag, start, stop, at))
+        at = stop
+    return out
+
+
+def common_names(data, at, end):
+    """the common names of a Name. A Windows controller puts UTF-16 with its zero at the end into a PrintableString; Samba writes plain text"""
+    found = []
+    for _, s, e, _ in parts_of(data, at, end):                     # each RelativeDistinguishedName
+        for _, s2, e2, _ in parts_of(data, s, e):                  # each attribute: its type, its value
+            (_, a, b, _), (tag, c, d, _) = parts_of(data, s2, e2)
+            if data[a:b] == bytes((0x55, 4, 3)):
+                value = data[c:d]
+                text = value.decode('utf-16-be' if tag == 0x1e else 'utf-16-le' if len(value) > 1 and not len(value) % 2 and not value[1] else 'utf-8')
+                found.append(text[:-1] if text.endswith('\0') else text)
+    return found
+
+
+# Windows signs with SHA-1 and says so with the old number, 1.3.14.3.2.29. The signature only shows that the certificate is whole: who sent it is the
+# connection's part. The others are 1.2.840.113549.1.1.x
+PKCS1 = bytes((0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1))
+SIGNATURES = {bytes((0x2b, 0x0e, 3, 2, 0x1d)): 'SHA1', PKCS1 + b'\x05': 'SHA1', PKCS1 + b'\x0b': 'SHA256', PKCS1 + b'\x0c': 'SHA384', PKCS1 + b'\x0d': 'SHA512'}
 
 
 def check_certificate(data, domain):
     """the format checks of 3.2.4.1; returns the public key and the key's GUID (16 bytes, as they are in the certificate). They say nothing about who
-    sent it: that is the connection's part."""
-    from cryptography import x509
+    sent it: that is the connection's part. The certificate is taken apart here, because Windows gives it a negative serial number, which libraries refuse
+    or are going to."""
+    from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import padding, rsa
-    from cryptography.x509.oid import NameOID
     try:
         if not 0 < len(data) <= MAX_CERTIFICATE:
             raise ValueError('its size is %d' % len(data))
-        guid = subject_unique_id(data)
-        cert = x509.load_der_x509_certificate(data)
-        key = cert.public_key()
+        tag, at, end = der(data, 0, len(data))
+        if tag != 0x30 or end != len(data):
+            raise ValueError('not a certificate')
+        outer = parts_of(data, at, end)
+        if [p[0] for p in outer] != [0x30, 0x30, 0x03]:
+            raise ValueError('not a certificate')
+        (_, at, end, begin), algorithm, signature = outer
+        signed = data[begin:end]
+        fields = parts_of(data, at, end)
+        if fields and fields[0][0] == 0xa0:                 # the version
+            fields.pop(0)
+        if [f[0] for f in fields[:6]] != [0x02, 0x30, 0x30, 0x30, 0x30, 0x30]:
+            raise ValueError('not a certificate')
+        subject, public = fields[4], fields[5]
+        guid = None
+        for tag, start, stop, _ in fields[6:]:              # subjectUniqueID ([RFC5280] 4.1.2.8) names the key
+            if tag not in (0x82, 0xa2):
+                continue
+            if guid is not None:
+                raise ValueError('two of subjectUniqueID')
+            if tag == 0xa2:       # (as a constructed element, some encoders wrap the bit string)
+                inner = parts_of(data, start, stop)
+                if len(inner) != 1 or inner[0][0] != 0x03:
+                    raise ValueError('no bit string')
+                start, stop = inner[0][1:3]
+            guid = data[start:stop]
+        if guid is None or len(guid) != 17 or guid[0]:
+            raise ValueError('no 16 bytes of subjectUniqueID')
+        key = serialization.load_der_public_key(data[public[3]:public[2]])
         if not isinstance(key, rsa.RSAPublicKey) or key.key_size != 2048 or key.public_numbers().e < 3:
             raise ValueError('not an RSA key with 2048 bits')
-        names = [a.value for a in cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)]
+        names = common_names(data, subject[1], subject[2])
         if len(names) != 1 or names[0].rstrip('.').lower() != domain.rstrip('.').lower():
             raise ValueError('it is for another domain')
-        key.verify(cert.signature, cert.tbs_certificate_bytes, padding.PKCS1v15(), cert.signature_hash_algorithm)
+        oid = parts_of(data, algorithm[1], algorithm[2])[0]
+        digest = SIGNATURES.get(data[oid[1]:oid[2]])
+        if oid[0] != 6 or not digest or data[signature[1]]:
+            raise ValueError('an unknown signature')
+        key.verify(data[signature[1] + 1:signature[2]], signed, padding.PKCS1v15(), getattr(hashes, digest)())
     except Problem:
         raise
     except Exception as e:
         raise Problem(BAD_KEY, 'the domain\'s public key is not usable: %s' % (e or type(e).__name__))
-    return key, guid
+    return key, guid[1:]
 
 
 # ---- the wrapped secret (2.2.2) ----
@@ -321,6 +356,9 @@ class Pipe:
         self.call_id += 1
         self.send(self.d.DCERPC_PKT_BIND, body, token)
         kind, _, _, body, _, answer = self.parts(self.receive())
+        if kind == self.d.DCERPC_PKT_BIND_NAK:
+            reason, = struct.unpack_from('<H', body) if len(body) >= 2 else (0,)
+            raise Problem(UNREACHABLE, 'the controller refuses the connection, reason %d%s' % (reason, ' (the authentication)' if reason in (8, 9) else ''))
         if kind != self.d.DCERPC_PKT_BIND_ACK or not answer or self.bind_result(body):
             raise Problem(UNREACHABLE, 'the controller does not offer the interface')    # (says nothing about a record)
         done, token = self.sec.update(answer)
@@ -387,6 +425,16 @@ class Pipe:
         return out or b''
 
 
+def say_the_realm(domain):
+    """The third part of the service names is the domain's own name, and the Kerberos library takes a host's realm from what is behind the first dot: for
+    corp.example.com it would ask the realm EXAMPLE.COM. The controller's referral puts that right for the first connection, but the ticket is kept under the
+    wrong realm, and a Windows controller refuses the next connection that is made with it. So the realm is said here, in front of the computer's own settings,
+    for this process only and without a file on the disk."""
+    fd = os.memfd_create('krb5.conf')
+    os.write(fd, ('[domain_realm]\n .%s = %s\n %s = %s\n' % (domain, domain.upper(), domain, domain.upper())).encode('ascii'))
+    os.environ['KRB5_CONFIG'] = '/proc/self/fd/%d:%s' % (fd, '/etc/krb5.conf')
+
+
 # ---- requests ----
 
 def serve(op, data):
@@ -398,6 +446,8 @@ def serve(op, data):
         raise Problem(UNREACHABLE, 'this computer is in no domain')
     if op in (FETCH, RESTORE) and not os.environ.get('KRB5CCNAME'):       # (else the library takes a file in /tmp)
         raise Problem(UNREACHABLE, 'no tickets were given')
+    if op in (FETCH, RESTORE):
+        say_the_realm(domain)
     if op == FETCH:
         if data:
             raise Problem(BAD_REQUEST, 'a fetch request with data')
