@@ -12216,3 +12216,19 @@ without the host, as before.
 - The same place, and `wayland_surface.c` (`wayland_surface_get_rect_in_monitor`): the monitor is looked up in raw coordinates, as the
   rectangles are, whatever the thread's DPI awareness; the frame's width is taken in raw pixels.
 - Test: `CASE=max-monitor` of `scripts/wexbuild-root/wayland-placement-cases.sh`.
+
+## win32u, explorer: windows stay while a program has a display mode for itself (BINT-84, BINT-86, BINT-88, Wine branch `claude/temporary-display-mode`, 2026-12-24)
+
+- `dlls/win32u/sysparams.c`: a mode set with `CDS_FULLSCREEN` is noted as the value `TemporaryMode` (the process id) beside the source's `Current`, before the
+  driver changes the mode, and taken back when that fails. The keys are volatile and on `server/registry.c`'s list of those an ordinary user may write. Any other
+  change of that source, the registry's mode set with the flag, and a reset of all sources clear it; it does not count once the process is gone.
+- `move_windows_with_monitors` leaves the windows of such a monitor alone and remembers each with the monitor it was made for, by window and rectangle. When the
+  mode is back they need nothing; after an ordinary change they are moved from that monitor's place. A window that was moved, or made, in the meantime is
+  treated as any other. `set_monitor_work_area` sets the area without resizing the maximized windows there.
+- `apply_display_settings`: the restorer is told the program of a mode that is still set on another source, not 0.
+- `programs/explorer/desktop.c`: the restorer's thread runs with the native shell too.
+- `dlls/win32u/window.c` (`map_dpi_winpos`), `sysparams.c` (`map_rect_virt`): a top-level window's place goes from one DPI to another in the mode's coordinates, not by
+  way of the monitor's pixels. Only different where the mode is emulated.
+- `add_modes`: a saved mode that is "detached" is replaced when the monitor is attached, as after unplugging and plugging in.
+- `move_windows_with_monitors`: the window of a program that is not DPI-aware covers its monitor also when it is a pixel off by rounding.
+- Test: `scripts/wexbuild-root/temporary-mode.sh`.

@@ -449,6 +449,8 @@ if want bint; then
     x11case remade x11-remade-focus.sh "PASS x11 remade-focus"
     # and does not go below the desktop then; the mouse goes through the holes of windows (BINT-77)
     x11case order x11-remade-order.sh "PASS x11 remade-order"
+    # windows while a game has a display mode for itself (BINT-84)
+    x11case tempmode temporary-mode.sh "PASS temporary-mode x11 2"
     x11case smoothing x11-font-smoothing.sh "PASS x11 font smoothing"
     # a slow setup step's evidence is kept from a run that passed as well
     for f in "$H"/x11*/slow-*.txt; do
@@ -590,6 +592,13 @@ if want wexcomp; then
             tail -1 "$XO/thumbs.log"
             [ $rc = 0 ] && tail -1 "$XO/thumbs.log" | grep -qx "PASS wayland thumbnails" ||
                 { keep "$XO/thumbs.log" "$XO/thumbs"; fail "wayland-thumbnails.sh (status $rc)"; }
+            # windows while a game has a display mode for itself (BINT-84, BINT-86); a prefix of its own as well
+            TMPFX=${L:?}/$TAG-tmpfx; rm -rf "${TMPFX:?}"
+            SESSION=wayland COMP="$XC/build/labwc" W="$B" WINEPREFIX="$TMPFX" OUT="$XO/tempmode" timeout 1200 \
+                bash "$D/scripts/wexbuild-root/temporary-mode.sh" > "$XO/tempmode.log" 2>&1; rc=$?
+            tail -1 "$XO/tempmode.log"
+            [ $rc = 0 ] && tail -1 "$XO/tempmode.log" | grep -qx "PASS temporary-mode wayland 1" ||
+                { keep "$XO/tempmode.log" "$XO/tempmode"; fail "temporary-mode.sh, Wayland (status $rc)"; }
             # the cases' wineserver may still hold the prefix (1.8 GB a copy); vm-prune removes any copy left behind
             # -w: the server writes the registry into the prefix as it ends, which would race the rm
             WINEPREFIX="$PCPFX" "$B/server/wineserver" -k 2>/dev/null
