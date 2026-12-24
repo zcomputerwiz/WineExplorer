@@ -340,3 +340,29 @@ held. The desktop keeps its last bitmap and style until the current
 request finishes; switching paths or destroying the view drops the
 pending result. Both wexshell targets built. A stalled non-BMP WIC
 decode and healthy wallpaper transition latency were not measured.
+
+### Theme messages: compatibility decision pending
+
+The `theme` fixture sends the legacy `WM_COPYDATA` selector `0x57455448`
+with a `.theme` file behind the gate. The desktop view / tray timed
+out at 501 / 500 ms at both probe widths. The independent canary
+answered in 0 ms; the intercepted `fstatat` was in the Explorer main
+thread. No after measurement: the receiver is unchanged.
+
+The checked-in Display Properties pages no longer send that packet.
+`theme_page_proc` and `appearance_page.c` apply in the calling process
+via `theme_apply_file`; they use its return value to show an error.
+The tray still accepts the old packet and returns the result of applying
+the theme, not just of queuing it. It also synchronously reopens the
+active `.theme` in `theme_reload()` on `WM_THEMECHANGED`, including
+after a caller-side apply.
+
+Recommend retiring the old packet if compatibility with external
+senders is not required, and loading a plain theme snapshot off-thread
+for `WM_THEMECHANGED`. Keep application and error reporting in the
+caller. If the packet must stay, its synchronous success contract
+needs a replacement protocol: moving only the initial parse would
+still leave `.msstyles`, profile sections, icon packs, cursors and
+wallpaper reads on the tray thread; moving all of `theme_apply` into
+a worker would also move broadcasts and mutate live shared theme state.
+Returning success before that work completes would hide failures.
