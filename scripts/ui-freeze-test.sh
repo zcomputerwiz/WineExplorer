@@ -46,9 +46,14 @@ pause_until() {
     return 1
 }
 pids=()
+action_helper=
+helper_identity=
 finish() {
     rm -f -- "$WEX_FREEZE_GATE"
     local pid
+    if [[ -n $helper_identity && $(ps -p "$action_helper" -o lstart=) == "$helper_identity" ]]; then
+        kill "$action_helper" 2>/dev/null || true
+    fi
     for pid in "${pids[@]}"; do
         if [[ $(jobs -pr) =~ (^|[[:space:]])$pid($|[[:space:]]) ]]; then kill "$pid" 2>/dev/null || true; fi
     done
@@ -174,6 +179,14 @@ if [[ $scenario == *-action || $scenario == *-local ]]; then
     if ! grep -qs '^SAMPLED$' "$run/probe.log"; then
         cat "$run/probe.log"; echo "FAIL action sampler did not finish"; exit 1
     fi
+    if [[ $scenario == *-action && -s $WEX_FREEZE_LOG ]]; then
+        # The shell hits the gate first. On handoff its helper is the
+        # only other Explorer process that can hit it before release.
+        action_helper=$(awk -F / '/^[0-9]+\/[0-9]+ explorer.exe / {
+            if (!shell) shell=$1; else if ($1 != shell) { print $1; exit }
+        }' "$WEX_FREEZE_LOG")
+        if [[ -n $action_helper ]]; then helper_identity=$(ps -p "$action_helper" -o lstart= || :); fi
+    fi
     rm -f -- "$WEX_FREEZE_GATE"
     touch "$run/released"
 fi
@@ -200,6 +213,19 @@ rm -f -- "$WEX_FREEZE_GATE"
 cat "$run/probe.log"
 printf 'Server pid: %s\n' "$server"
 if [[ -s $WEX_FREEZE_LOG ]]; then cat "$WEX_FREEZE_LOG"; fi
+if [[ -n $action_helper ]]; then
+    helper_exited() {
+        local state
+        state=$(ps -p "$action_helper" -o state=) || return 0
+        [[ $state == Z ]]
+    }
+    if ! pause_until 100 helper_exited; then
+        echo "FAIL action helper $action_helper did not exit after release"
+        exit 1
+    fi
+    echo "Action helper $action_helper exited after release"
+    helper_identity=
+fi
 if [[ $scenario == delete-* ]]; then
     if ! pause_until 60 test -d "$XDG_DATA_HOME/Trash/files/FreezeDelete" || [[ -e "$linkdir/FreezeDelete" ]]; then
         echo "FAIL confirmed test folder did not move to the Recycle Bin"

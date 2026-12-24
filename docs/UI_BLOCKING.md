@@ -474,3 +474,8 @@ covered by this fixture.
   The full network matrix and the older X11 desktop click/Start skin
   runners were not rerun: their wrappers use shared paths, mount
   setup or name-based process cleanup outside this lab's rules.
+- The final action runs verified that the shortcut and delete helpers
+  exited at both widths before the test stopped their wineservers.
+  Earlier shortcut runs stopped the server as soon as the target
+  appeared and left four test helpers; those exact PIDs were stopped.
+  The runner now waits for helper exit while its server remains live.
