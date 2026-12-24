@@ -49,25 +49,84 @@ int keyring_prepare(void)
     return keyctl( KEYCTL_LINK, KEY_SPEC_USER_KEYRING, KEY_SPEC_SESSION_KEYRING, 0, 0 ) == -1 ? -1 : 0;
 }
 
-int keyring_add( const char *sid_name, const uint8_t id[16], const uint8_t secret[32] )
+/* the description of a secret's key (ID) or of the kept one (NULL) */
+static int describe( char desc[160], const char *sid_name, const uint8_t *id )
 {
-    char desc[160];
-    int len = snprintf( desc, sizeof(desc), KEYRING_PREFIX "%s:", sid_name ), i, err;
-    long key;
+    int len = snprintf( desc, 160, "%s%s%s", id ? KEYRING_PREFIX : KEYRING_PENDING, sid_name, id ? ":" : "" ), i;
 
-    if (len < 0 || len + 32 >= (int)sizeof(desc))
+    if (len < 0 || len + 32 >= 160)
     {
         errno = ENAMETOOLONG;
         return -1;
     }
-    for (i = 0; i < 16; i++) len += sprintf( desc + len, "%02x", id[i] );
-    if ((key = syscall( SYS_add_key, "user", desc, secret, 32, KEY_SPEC_USER_KEYRING )) == -1) return -1;
+    for (i = 0; id && i < 16; i++) len += sprintf( desc + len, "%02x", id[i] );
+    return 0;
+}
+
+static int add( const char *desc, const void *data, size_t size )
+{
+    long key;
+    int err;
+
+    if ((key = syscall( SYS_add_key, "user", desc, data, size, KEY_SPEC_USER_KEYRING )) == -1) return -1;
     if (keyctl( KEYCTL_SETPERM, key, POSSESSOR_ALL | USER_VIEW | USER_READ | USER_SEARCH, 0, 0 ) != -1) return 0;
     /* a key the server cannot read is worth nothing */
     err = errno;
     keyctl( KEYCTL_UNLINK, key, KEY_SPEC_USER_KEYRING, 0, 0 );
     errno = err;
     return -1;
+}
+
+/* exactly SIZE bytes; 0 on success */
+static int get( const char *desc, void *data, size_t size )
+{
+    uint8_t buf[128];
+    long key, got = -1;
+
+    if (size >= sizeof(buf)) return -1;
+    if ((key = keyctl( KEYCTL_SEARCH, KEY_SPEC_USER_KEYRING, (unsigned long)"user", (unsigned long)desc, 0 )) != -1)
+        got = keyctl( KEYCTL_READ, key, (unsigned long)buf, sizeof(buf), 0 );
+    if (got == (long)size) memcpy( data, buf, size );
+    explicit_bzero( buf, sizeof(buf) );
+    return got == (long)size ? 0 : -1;
+}
+
+int keyring_add( const char *sid_name, const uint8_t id[16], const uint8_t secret[32] )
+{
+    char desc[160];
+
+    return describe( desc, sid_name, id ) ? -1 : add( desc, secret, 32 );
+}
+
+int keyring_get( const char *sid_name, const uint8_t id[16], uint8_t secret[32] )
+{
+    char desc[160];
+
+    return describe( desc, sid_name, id ) ? -1 : get( desc, secret, 32 );
+}
+
+int keyring_keep_pending( const char *sid_name, const void *data, size_t size )
+{
+    char desc[160];
+
+    return describe( desc, sid_name, NULL ) ? -1 : add( desc, data, size );
+}
+
+int keyring_get_pending( const char *sid_name, void *data, size_t size )
+{
+    char desc[160];
+
+    return describe( desc, sid_name, NULL ) ? -1 : get( desc, data, size );
+}
+
+int keyring_drop_pending( const char *sid_name )
+{
+    char desc[160];
+    long key;
+
+    if (describe( desc, sid_name, NULL )) return -1;
+    if ((key = keyctl( KEYCTL_SEARCH, KEY_SPEC_USER_KEYRING, (unsigned long)"user", (unsigned long)desc, 0 )) == -1) return 0;
+    return keyctl( KEYCTL_UNLINK, key, KEY_SPEC_USER_KEYRING, 0, 0 ) == -1 && errno != ENOENT ? -1 : 0;
 }
 
 int keyring_remove_all(void)
@@ -94,7 +153,7 @@ int keyring_remove_all(void)
         long len = keyctl( KEYCTL_DESCRIBE, keys[i], (unsigned long)desc, sizeof(desc), 0 );
 
         if (len <= 0 || len > (long)sizeof(desc) || strncmp( desc, "user;", 5 ) || !(p = strrchr( desc, ';' )) ||
-            strncmp( p + 1, KEYRING_PREFIX, sizeof(KEYRING_PREFIX) - 1 ))
+            (strncmp( p + 1, KEYRING_PREFIX, sizeof(KEYRING_PREFIX) - 1 ) && strncmp( p + 1, KEYRING_PENDING, sizeof(KEYRING_PENDING) - 1 )))
             continue;
         /* unlinked, not revoked: that needs only the keyring's write permission, which the uid has (F3) */
         if (keyctl( KEYCTL_UNLINK, keys[i], KEY_SPEC_USER_KEYRING, 0, 0 ) != -1) removed++;

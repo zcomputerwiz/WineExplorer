@@ -155,6 +155,33 @@ static int child_remove_keys( void *arg )
     return keyring_remove_all() == -1 ? -1 : 0;
 }
 
+/* ---- a domain account's (4.9.10) ---- */
+
+static int child_get_key( void *arg, const uint8_t id[WEXPROT_ID_SIZE], uint8_t secret[WEXPROT_SECRET_SIZE] )
+{
+    const struct job *job = arg;
+
+    return keyring_get( job->account.sid_name, id, secret );
+}
+
+static void child_keep_kek( void *arg, const struct protect_kek *kek )
+{
+    const struct job *job = arg;
+
+    if (kek ? keyring_keep_pending( job->account.sid_name, kek, sizeof(*kek) ) : keyring_drop_pending( job->account.sid_name ))
+        syslog( LOG_AUTHPRIV | LOG_WARNING, "pam_wexprotect: the key of the new password cannot be kept or removed (error %d)", errno );
+}
+
+/* (the recovery service and its flag come with 4.9.10, 4) */
+static void child_recover( void *arg, enum protect_recover why )
+{
+    const struct job *job = arg;
+
+    if (why == PROTECT_NO_BACKUP)
+        syslog( LOG_AUTHPRIV | LOG_INFO, "pam_wexprotect: %s: no domain controller has a copy of this account's key yet, so its protected data is not "
+                "bound to the password", job->pw.pw_name );
+}
+
 static int become_user( const struct passwd *pw )
 {
     return !setresgid( pw->pw_gid, pw->pw_gid, pw->pw_gid ) && !setresuid( pw->pw_uid, pw->pw_uid, pw->pw_uid ) &&
@@ -169,6 +196,7 @@ static void __attribute__((noreturn)) run_child( const struct job *job, pid_t pa
         .digest = job->have_digest ? job->digest : NULL, .budget_ms = BUDGET_MS - job->used_ms,
         .automatic = job->automatic,
         .add_key = child_add_key, .remove_keys = child_remove_keys, .log = child_log, .arg = (void *)job,
+        .domain = job->account.domain, .get_key = child_get_key, .keep_kek = child_keep_kek, .recover = child_recover,
     };
     int home_fd, dir_fd;
 
@@ -254,8 +282,7 @@ static void run_job( pam_handle_t *pamh, const struct job *job )
     sigaction( SIGCHLD, &old, NULL );
 }
 
-/* the account the job is for. 0 when there is nothing to do for it: a system account, a domain account (until the
- * recovery of 4.9 is there), one that the accounts map does not know (yet) */
+/* the account the job is for. 0 when there is nothing to do for it: a system account, one that the accounts map does not know (yet) */
 static int prepare_job( const char *user, struct job *job, char *buf, size_t size )
 {
     struct passwd *found;
@@ -263,7 +290,8 @@ static int prepare_job( const char *user, struct job *job, char *buf, size_t siz
     char *shadow_buf;
 
     if (getpwnam_r( user, &job->pw, buf, size, &found ) || !found || job->pw.pw_uid < FIRST_UID) return 0;
-    if (account_lookup( job->pw.pw_name, job->pw.pw_uid, &job->account ) || job->account.domain) return 0;
+    if (account_lookup( job->pw.pw_name, job->pw.pw_uid, &job->account )) return 0;
+    if (job->account.domain) return 1;  /* its password is the domain's: no shadow entry says anything about it */
     if ((shadow_buf = malloc( 16384 )))
     {
         if (!getspnam_r( user, &sp, shadow_buf, 16384, &entry ) && entry)

@@ -122,11 +122,33 @@ static void log_msg( void *arg, const char *msg )
     if (strlen( last_log ) + strlen( msg ) + 2 < sizeof(last_log)) strcat( strcat( last_log, msg ), "\n" );
 }
 
+/* a domain account's: a secret of another session, the kept key, what the recovery service is wanted for */
+static struct { int yes; uint8_t id[16], secret[32]; } shared;
+static struct protect_kek kept;
+static int has_kek, wanted;
+
+static int get_key( void *arg, const uint8_t id[16], uint8_t secret[32] )
+{
+    (void)arg;
+    if (!shared.yes || memcmp( shared.id, id, 16 )) return -1;
+    memcpy( secret, shared.secret, 32 );
+    return 0;
+}
+
+static void keep_kek( void *arg, const struct protect_kek *kek )
+{
+    (void)arg;
+    if ((has_kek = kek != NULL)) kept = *kek;
+}
+
+static void recover( void *arg, enum protect_recover why ) { (void)arg; wanted = why; }
+
 static uint8_t digest[PROTECT_DIGEST_SIZE];
 static struct protect ctx =
 {
     .sid = sid, .sid_len = sizeof(sid), .name = name, .digest = digest, .opslimit = 1, .memlimit = 8,
     .add_key = add_key, .remove_keys = remove_keys, .log = log_msg,
+    .get_key = get_key, .keep_kek = keep_kek, .recover = recover,
 };
 
 /* the account's shadow entry is now this one */
@@ -134,7 +156,7 @@ static void shadow( const char *entry ) { ctx.digest = protect_shadow_digest( en
 
 static void logon( const char *password )
 {
-    key_count = bad_key = 0;
+    key_count = bad_key = wanted = 0;
     last_log[0] = 0;
     protect_logon( &ctx, dir_fd, password );
     ok( !bad_key, "a key without a record in the file was given out" );
@@ -143,7 +165,7 @@ static void logon( const char *password )
 
 static void change( const char *old, const char *new )
 {
-    key_count = 0;
+    key_count = wanted = 0;
     last_log[0] = 0;
     protect_change( &ctx, dir_fd, old, new );
     load();
@@ -178,6 +200,7 @@ static void fresh(void)
     ctx.digest = digest;
     ctx.budget_ms = 0;
     ctx.automatic = PROTECT_AUTOMATIC_UNKNOWN;
+    ctx.domain = shared.yes = has_kek = wanted = 0;
     ring->count = ring->removals = 0;
     load();
 }
@@ -1201,6 +1224,184 @@ static void test_automatic(void)
     ctx.automatic = PROTECT_AUTOMATIC_UNKNOWN;
 }
 
+#define BACKUP(rec, state) count( rec, WEXPROT_DOMAIN_BACKUP, state )
+#define PASSWORDS(rec, state) count( rec, WEXPROT_PASSWORD, state )
+#define NET(rec) count( rec, WEXPROT_FILE, WEXPROT_ACTIVE )
+
+static void make_copy( uint8_t copy[428], int nr ) { memset( copy, nr, 428 ); copy[0] = 3; copy[1] = copy[2] = copy[3] = 0; }
+
+/* the domain account of these tests: one record, opened with PASSWORD, and with BACKUP a copy that a controller gave back once */
+static void domain_account( const char *password, int backup, uint8_t id[16], uint8_t secret[32] )
+{
+    uint8_t copy[428];
+
+    fresh();
+    ctx.domain = 1;
+    ctx.digest = NULL;
+    logon( password );
+    memcpy( id, keys[0].id, 16 );
+    memcpy( secret, keys[0].secret, 32 );
+    if (!backup) return;
+    make_copy( copy, 1 );
+    ok( !protect_add_backup( &ctx, dir_fd, id, copy, sizeof(copy) ) && !protect_confirm_backup( &ctx, dir_fd, id, copy, sizeof(copy), secret ), "setup of the copy" );
+    logon( password );
+}
+
+/* 4.9.10: domain accounts, whose password can be changed on another computer */
+static void test_domain(void)
+{
+    uint8_t id[16], id2[16], secret[32], wrong[32] = { 7 }, copy[428], copy2[428], before[WEXPROT_MAX], after[WEXPROT_MAX];
+    ssize_t size, size2;
+    int i, fd;
+
+    /* the net stays, however often the password opens the record, until a controller gave the secret back (C1) */
+    domain_account( "alpha", 0, id, secret );
+    ok( file.count == 1 && NET( 0 ) == 1 && PASSWORDS( 0, WEXPROT_ACTIVE ) == 1 && wanted == PROTECT_NO_BACKUP, "a new domain account" );
+    for (i = 0; i < 3; i++) logon( "alpha" );
+    ok( NET( 0 ) == 1 && wanted == PROTECT_NO_BACKUP && key_count == 1, "the net went without a copy" );
+    make_copy( copy, 1 );
+    ok( !protect_add_backup( &ctx, dir_fd, id, copy, sizeof(copy) ), "add a copy" );
+    logon( "alpha" );
+    ok( BACKUP( 0, WEXPROT_PENDING ) == 1 && NET( 0 ) == 1 && wanted == PROTECT_NO_BACKUP, "a copy that nobody gave back yet counted" );
+    ok( protect_confirm_backup( &ctx, dir_fd, id, copy, sizeof(copy), wrong ), "another secret confirmed the copy" );
+    make_copy( copy2, 2 );
+    ok( protect_confirm_backup( &ctx, dir_fd, id, copy2, sizeof(copy2), secret ), "a copy that is not there was confirmed" );
+    ok( protect_add_backup( &ctx, dir_fd, id, copy, 20 ) && protect_add_backup( &ctx, dir_fd, id, copy, 5000 ) &&
+        protect_add_backup( &ctx, dir_fd, wrong, copy, sizeof(copy) ), "a copy of a wrong size, or for no record" );
+    load();
+    ok( BACKUP( 0, WEXPROT_PENDING ) == 1 && !BACKUP( 0, WEXPROT_ACTIVE ), "the copy after failed confirmations" );
+    ok( !protect_confirm_backup( &ctx, dir_fd, id, copy, sizeof(copy), secret ), "confirm" );
+    load();
+    ok( BACKUP( 0, WEXPROT_ACTIVE ) == 1 && NET( 0 ) == 1, "the net goes at a logon, not at once (D3)" );
+    logon( "alpha" );
+    ok( !NET( 0 ) && BACKUP( 0, WEXPROT_ACTIVE ) == 1 && !wanted && key_count == 1, "the net after a logon with an active copy" );
+    ok( !opens_without_password( id ), "the secret is still open without a password" );
+
+    /* changed elsewhere: nothing is lost and nothing is changed, the new password's key is kept */
+    fd = openat( dir_fd, name, O_RDONLY ); size = read( fd, before, sizeof(before) ); close( fd );
+    logon( "beta" );
+    fd = openat( dir_fd, name, O_RDONLY ); size2 = read( fd, after, sizeof(after) ); close( fd );
+    ok( !key_count && has_kek && wanted == PROTECT_CLOSED && size == size2 && !memcmp( before, after, size ), "a password that was changed elsewhere" );
+    /* and the old one again, before anything came back */
+    logon( "alpha" );
+    ok( key_count == 1 && !has_kek && !wanted, "the old password again" );
+
+    /* the controller gave the secret back */
+    logon( "beta" );
+    ok( protect_use_kek( &ctx, dir_fd, id, wrong, &kept ), "another secret was sealed" );
+    ok( !protect_use_kek( &ctx, dir_fd, id, secret, &kept ) && !protect_use_kek( &ctx, dir_fd, id, secret, &kept ), "use the kept key" );
+    load();
+    ok( PASSWORDS( 0, WEXPROT_ACTIVE ) == 1 && PASSWORDS( 0, WEXPROT_PENDING ) == 1, "the protectors after it" );
+    logon( "beta" );
+    ok( key_count == 1 && !memcmp( keys[0].secret, secret, 32 ) && !has_kek && !wanted, "the new password opens the old secret" );
+    ok( PASSWORDS( 0, WEXPROT_ACTIVE ) == 1 && !PASSWORDS( 0, WEXPROT_PENDING ), "the old protector goes then" );
+
+    /* another session still has the secret: no controller is needed (C2) */
+    shared.yes = 1; memcpy( shared.id, id, 16 ); memcpy( shared.secret, wrong, 32 );
+    logon( "gamma" );
+    ok( !key_count && wanted == PROTECT_CLOSED, "a wrong secret from the keyring was taken" );
+    memcpy( shared.secret, secret, 32 );
+    logon( "gamma" );
+    ok( key_count == 1 && PASSWORDS( 0, WEXPROT_ACTIVE ) == 1 && PASSWORDS( 0, WEXPROT_PENDING ) == 1 && !wanted, "the secret of another session" );
+    shared.yes = 0;
+    logon( "gamma" );
+    ok( key_count == 1 && !PASSWORDS( 0, WEXPROT_PENDING ), "its password at the next logon" );
+
+    /* a kept key of an earlier password goes when a later one gets its protector: the service must not make the earlier one active */
+    logon( "delta" );
+    ok( has_kek && !key_count, "setup of a kept key" );
+    shared.yes = 1;
+    logon( "epsilon" );
+    ok( !has_kek && key_count == 1, "the earlier password's key stayed" );
+    shared.yes = 0;
+    logon( "epsilon" );
+    ok( key_count == 1 && PASSWORDS( 0, WEXPROT_ACTIVE ) == 1 && !PASSWORDS( 0, WEXPROT_PENDING ), "the later password" );
+
+    /* the user's own change here, after one elsewhere: with the secret of a session, and without it */
+    shared.yes = 1;
+    change( "zeta", "eta" );
+    ok( !has_kek && PASSWORDS( 0, WEXPROT_ACTIVE ) == 1 && PASSWORDS( 0, WEXPROT_PENDING ) == 1, "a change with the secret of a session" );
+    shared.yes = 0;
+    logon( "eta" );
+    ok( key_count == 1 && !PASSWORDS( 0, WEXPROT_PENDING ), "its new password" );
+    logon( "theta" );
+    ok( has_kek && !key_count, "setup of the change without the secret" );
+    change( "theta", "iota" );
+    ok( has_kek && wanted == PROTECT_CLOSED && PASSWORDS( 0, WEXPROT_ACTIVE ) == 1, "a change while the record is closed" );
+    ok( !protect_use_kek( &ctx, dir_fd, id, secret, &kept ), "use the key of the change" );
+    logon( "iota" );
+    ok( key_count == 1 && !memcmp( keys[0].secret, secret, 32 ), "the kept key was not the new password's" );
+
+    /* no copy anywhere and no net: a new record at once, the old one stays for its password (C3) */
+    domain_account( "alpha", 0, id, secret );
+    for (i = file.records[0].count; i-- > 0;) if (file.records[0].protectors[i].type == WEXPROT_FILE) wexprot_remove_protector( &file.records[0], i );
+    save();
+    logon( "beta" );
+    ok( file.count == 2 && key_count == 1 && NET( 0 ) == 1 && wanted == PROTECT_NO_BACKUP && !memcmp( file.records[1].id, id, 16 ), "nothing to wait for" );
+    logon( "alpha" );
+    ok( file.count == 2 && has_key( id ), "the old password opens the old record" );
+
+    /* a logon with too little time concludes nothing */
+    domain_account( "alpha", 1, id, secret );
+    ctx.budget_ms = 1; ctx.opslimit = 4; ctx.memlimit = 65536;
+    logon( "beta" );
+    ok( file.count == 1 && has_kek && wanted == PROTECT_CLOSED, "a logon without time" );
+    ctx.budget_ms = 0; ctx.opslimit = 1; ctx.memlimit = 8;
+
+    /* the user's own change, from a record that Wine's server made: the net stays there too (C1) */
+    fresh();
+    server_first_use( id );
+    ctx.domain = 1; ctx.digest = NULL;
+    change( "alpha", "beta" );
+    ok( NET( 0 ) == 1 && PASSWORDS( 0, WEXPROT_ACTIVE ) == 1, "a change at a record that opens by file" );
+    logon( "beta" ); logon( "beta" );
+    ok( NET( 0 ) == 1 && key_count == 1, "the net after the change" );
+    ctx.domain = 0;
+    logon( "beta" );
+    ok( !NET( 0 ), "a local account keeps no net" );
+
+    /* an older record's net (made here by hand) goes only when the current record, whose link opens it, has a copy */
+    domain_account( "alpha", 0, id, secret );
+    for (i = file.records[0].count; i-- > 0;) if (file.records[0].protectors[i].type == WEXPROT_FILE) wexprot_remove_protector( &file.records[0], i );
+    save();
+    logon( "beta" );
+    memcpy( id2, file.records[0].id, 16 );
+    logon( "alpha" );
+    ok( file.count == 2, "setup of the older record: %u", file.count );
+    logon( "beta" );
+    ok( !wexprot_add_protector( &file.records[1], WEXPROT_FILE, WEXPROT_ACTIVE, secret, 32 ), "setup of its net" );
+    save();
+    logon( "beta" ); logon( "beta" );
+    ok( NET( 1 ) == 1 && NET( 0 ) == 1, "an older record's net went without a copy" );
+    for (i = 0; i < key_count; i++) if (!memcmp( keys[i].id, id2, 16 )) memcpy( wrong, keys[i].secret, 32 );
+    make_copy( copy, 3 );
+    ok( !protect_add_backup( &ctx, dir_fd, id2, copy, sizeof(copy) ) && !protect_confirm_backup( &ctx, dir_fd, id2, copy, sizeof(copy), wrong ), "its copy" );
+    logon( "beta" ); logon( "beta" );
+    ok( !NET( 0 ) && !NET( 1 ) && key_count == 2, "the nets with a copy: %d %d, %d keys", NET( 0 ), NET( 1 ), key_count );
+
+    /* never more than four copies, and never without the last active one */
+    domain_account( "alpha", 1, id, secret );
+    for (i = 2; i < 9; i++)
+    {
+        make_copy( copy, i );
+        ok( !protect_add_backup( &ctx, dir_fd, id, copy, sizeof(copy) ), "copy %d", i );
+        load();
+        ok( BACKUP( 0, WEXPROT_ACTIVE ) == 1 && BACKUP( 0, WEXPROT_ACTIVE ) + BACKUP( 0, WEXPROT_PENDING ) <= 4, "copies after number %d", i );
+    }
+    ok( !protect_confirm_backup( &ctx, dir_fd, id, copy, sizeof(copy), secret ), "confirm the newest" );
+    for (i = 9; i < 14; i++)
+    {
+        make_copy( copy, i );
+        protect_add_backup( &ctx, dir_fd, id, copy, sizeof(copy) );
+        protect_confirm_backup( &ctx, dir_fd, id, copy, sizeof(copy), secret );
+    }
+    load();
+    ok( BACKUP( 0, WEXPROT_ACTIVE ) == 4 && !BACKUP( 0, WEXPROT_PENDING ), "active copies at the end" );
+
+    /* a file that somebody changes all the time costs the change, not the file */
+    ok( !leftovers(), "leftovers" );
+}
+
 int main( int argc, char **argv )
 {
     char cmd[128];
@@ -1229,6 +1430,7 @@ int main( int argc, char **argv )
     test_keyring_after_a_reset();
     test_blank_by_an_administrator();
     test_time();
+    test_domain();
     fresh();
     wexprot_free( &file );
     snprintf( cmd, sizeof(cmd), "rm -rf %s", home );

@@ -32,13 +32,16 @@ test-lightdm: test-lightdm.c lightdm.c lightdm.h protect.h
 test-keyring: test-keyring.c $(CORE) $(HEADERS)
 	$(CC) $(CFLAGS) test-keyring.c $(CORE) -lsodium -o $@
 
+test-domain: test-domain.c keyring.c $(CORE) $(HEADERS)
+	$(CC) $(CFLAGS) test-domain.c keyring.c $(CORE) -lsodium -o $@
+
 check: $(TESTS)
 	./test-wexprot
 	./test-protect
 	./test-lightdm
 
 clean:
-	rm -f $(TESTS) test-keyring pam_wexprotect.so wex-protect-revoke
+	rm -f $(TESTS) test-keyring test-domain pam_wexprotect.so wex-protect-revoke
 
 # through PAM, as root on a lab machine only (pamtester; throwaway accounts, a private /etc/pam.d)
 check-pam:

@@ -701,11 +701,41 @@ tested alone.
 **6. Order:** (a) type 3 in `wexprot.c` and `protect.c` with the table of 2, tested with a helper program that needs no controller; (b) the kept KEK; (c) the service; (d) the emergency restore; (e) lab tests 1 to 6, 10
 and 11 with a domain user on the member, then 7 and 13.
 
-**Questions for the reviewer**
-- **R1:** a domain account that has logged on only with cached credentials so far stays on its `file` protector until a controller was reached once. Same protection as today, said in the admin guide. Good enough?
-- **R2:** when the `file` protector becomes a `password` one, somebody may have a copy of the file from before. That is so for local accounts too (4.8.7). Should the service make a **new** record at this moment for domain
-  accounts, so that data protected from then on was never open by file?
-- **R3:** the service runs as the user, so a program of the user can stop it or remove the flag. It then only costs the user their own recovery. Anything I miss?
+**7. The review of this plan (2026-12-24): GO, with these points.** Where they differ from 1 to 6, they count.
+
+- **C1, the last `file` protector.** For a domain account it goes only when the record has an `active` `domain-backup` protector, **wherever** it is removed. Besides the table's place that is the user's own password change
+  (`protect_change` adds a `password` protector to a record that opens by `file`) and the clean-up at a later logon (`tidy_current`). D3 stays (it goes only at a later logon that the password opened), and automatic
+  logon keeps its own rule. Of the four `domain-backup` protectors the last active one is never dropped.
+- **C2, the kept KEK.** One rule, in every branch: the current record's secret is at hand (from the keyring or restored) **and** there is a kept KEK, so the `password` protector is written. That needs no controller. After a
+  restore the older records are opened by their links too, as after a logon.
+- **C3, when the old secret never comes back.** Else the account could not protect anything new, for ever. A new record is made
+  - at once, when the current record has no active `domain-backup` protector (and the password does not open it, and there is no `file` protector);
+  - when a proved controller refused all its active ones, and still refuses them a day after the first refusal. "Unreachable" never counts.
+
+  The new record gets a `file` protector, like that of a new account. The old one moves to the history untouched, and the service goes on trying it there, seldom. The time of the first refusal is in a file of its own in the protector
+  folder, `<SID>.refused` (record id and time; it outlives the session), written and removed under the folder's lock.
+- **C4, the flag.** The service takes it when it starts: it renames `recover` to `recover.busy`. Only the timer looks at that name. (`PathExists=` is looked at again when a service ends, so a flag that stays would start it until systemd gives up.) A new flag during a run
+  starts one more run.
+- **C5, the tickets.** A unit of the user manager does not know the logon's `KRB5CCNAME`. The module's child writes it into the flag file, after it has dropped to the uid. To measure at the start of (c): does winbind get a ticket after a cached logon by itself once a
+  controller answers, and under the same name? And the join does not set `winbind refresh tickets`, so a long session's ticket ends; if that is so, the join sets it.
+- **R1:** an account that has not reached a controller yet stays on `file`: accepted, with a line in the admin guide, and logged once at each logon (info). **R2:** no new record when `file` becomes `password`: the same rule as for local
+  accounts. **R3:** the flag and its folder belong to the user alone: nothing that runs as root makes, reads or removes them.
+- **S1:** the cache has the key of the computer's own domain. An account from another (trusted) domain stays on `file`. **S2:** after a refusal the service waits an hour, then a day, not 15 minutes. **S3:** it removes a kept KEK only when its salt is the one it
+  used: a newer logon may have replaced it. **S4:** it holds a secret, so no core dump and not dumpable.
+
+**8. (a) and (b) as built (2026-12-24).** In `protect.c`, with `struct protect` told by the module that the account is a domain account:
+
+- `may_drop_file()` is the one place that decides C1. `tidy_current` and the history's clean-up ask it. An older record's `file` protector goes too when the *current* record has an active copy, since its link opens the older one.
+- A password that opens nothing is tried in this order: the current record's `file` protector; its secret in the keyring (another session's, checked against the `kcv`), which gives a new `password` protector at once, the old
+  ones `pending`; an active copy, or no time to try everything: the KEK is kept and nothing in the file changes; none of these: a new record with a `file` protector (C3, first case).
+- A kept KEK is removed as soon as a later password has a protector of its own (it opened the record, was sealed at this logon, or got the new record). Else the service would make the earlier password's protector the active one.
+- The user's own change (`protect_change`) takes the secret from the keyring too. While the record is closed it keeps the KEK of the **new** password.
+- For the service: `protect_add_backup` (pending), `protect_confirm_backup` (active, only with the record's secret), `protect_use_kek`. Each reads the file again and tries once more when another writer was faster. At most four copies; pending
+  ones go first.
+- The module does not read a domain account's shadow entry, and logs at info level that no controller has a copy yet (R1). The flag comes with (c).
+
+Tests: `test-protect` (`test_domain`; also with the address and undefined behaviour checks), and `test-pam.sh` through PAM with `test-domain`, which does the service's part without a controller. Broken on purpose, one rule at a time, nine of ten
+changes are noticed; the tenth ("never the last active copy") cannot happen while pending copies go first and four are allowed.
 
 ### 4.10 Step 2 in detail: the PAM module for local accounts
 

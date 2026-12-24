@@ -40,6 +40,20 @@
 /* is the account logged on automatically (4.11)? Unknown makes and removes no kept protector */
 enum protect_automatic { PROTECT_AUTOMATIC_UNKNOWN = 0, PROTECT_AUTOMATIC_NO, PROTECT_AUTOMATIC_YES };
 
+/* A key derived from the password of a logon that opened nothing (domain accounts, 4.9.10): with it a "password" protector can be made later, when
+ * the secret is back. It opens nothing by itself */
+struct protect_kek
+{
+    uint32_t opslimit;
+    uint32_t memlimit;     /* KiB */
+    uint8_t  salt[16];
+    uint8_t  key[32];
+};
+
+/* what a domain account's recovery service is wanted for */
+enum protect_recover { PROTECT_NO_BACKUP = 1,   /* the secret is open, but no controller could give it back yet */
+                       PROTECT_CLOSED };        /* the password was changed elsewhere: the secret has to come back */
+
 struct protect
 {
     const void    *sid;            /* the account's */
@@ -54,6 +68,14 @@ struct protect
     int          (*add_key)( void *arg, const uint8_t id[WEXPROT_ID_SIZE], const uint8_t secret[WEXPROT_SECRET_SIZE] );
     /* takes every secret given out so far, at this logon or another, back out of the keyring; 0 on success */
     int          (*remove_keys)( void *arg );
+    /* only for a domain account (4.9.10). Its password can be changed on another computer, which does not show here: no reset is ever concluded,
+     * and the last way in without a password stays until a controller has given the secret back once */
+    int            domain;
+    /* a secret that an earlier logon has put into the keyring; 0 when it is there */
+    int          (*get_key)( void *arg, const uint8_t id[WEXPROT_ID_SIZE], uint8_t secret[WEXPROT_SECRET_SIZE] );
+    /* keep this one in place of an earlier one; NULL: none is needed any more */
+    void         (*keep_kek)( void *arg, const struct protect_kek *kek );
+    void         (*recover)( void *arg, enum protect_recover why );
     void         (*log)( void *arg, const char *msg );  /* never key material */
     void          *arg;
 };
@@ -87,5 +109,20 @@ int protect_automatic_logon( const struct protect *ctx, int dir_fd );
  * password). When the current record does not open without one, or only by a kept protector, somebody took the password away without
  * giving it: that is a reset, and a new record is made that opens without a password */
 void protect_blank_logon( const struct protect *ctx, int dir_fd );
+
+/* ---- for a domain account's recovery service (4.9.10). ID: the record; all return 0 when the file holds the result ---- */
+
+/* The secret of the current record ID is back (or still in the keyring): the kept key becomes its "password" protector. The others stay, pending, until
+ * this one has opened at a logon */
+int protect_use_kek( const struct protect *ctx, int dir_fd, const uint8_t id[WEXPROT_ID_SIZE],
+                     const uint8_t secret[WEXPROT_SECRET_SIZE], const struct protect_kek *kek );
+
+/* A wrapped copy of the record's secret for the domain's controller (a Client-Side-Wrapped Secret of [MS-BKRP] 2.2.2, not looked into): pending, until
+ * the controller has given back what it was made of */
+int protect_add_backup( const struct protect *ctx, int dir_fd, const uint8_t id[WEXPROT_ID_SIZE], const void *wrapped, size_t len );
+
+/* The controller gave SECRET back for it: active when that is the record's */
+int protect_confirm_backup( const struct protect *ctx, int dir_fd, const uint8_t id[WEXPROT_ID_SIZE], const void *wrapped, size_t len,
+                            const uint8_t secret[WEXPROT_SECRET_SIZE] );
 
 #endif /* PROTECT_H */

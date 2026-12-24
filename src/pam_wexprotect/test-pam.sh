@@ -26,8 +26,8 @@ settings ""
 
 # the module, looking for its map and for lightdm here
 cp "$HERE"/*.c "$HERE"/*.h "$HERE"/Makefile "$W/" && cd "$W" || exit 2
-make -s pam_wexprotect.so test-keyring LAB="-DACCOUNTS_MAP='\"$W/accounts.map\"' -DLIGHTDM='\"$W/lightdm\"'" || exit 2
-chmod 755 test-keyring
+make -s pam_wexprotect.so test-keyring test-domain LAB="-DACCOUNTS_MAP='\"$W/accounts.map\"' -DLIGHTDM='\"$W/lightdm\"'" || exit 2
+chmod 755 test-keyring test-domain
 
 useradd -m -s /bin/sh "$U" || exit 2
 ID="$(id -u "$U")"; H="$(getent passwd "$U" | cut -d: -f6)"; SID="S-1-5-21-1-2-3-$ID"
@@ -216,11 +216,32 @@ for s in blank automatic; do
 done
 settings ""; rm -rf "$H/.local"; setpw "$A"
 
-# not in the map, and a domain account: nothing is made, the logon works
+# not in the map: nothing is made, the logon works
 rm -rf "$H/.local"; printf 'WEXACCOUNTS 1 1 1 2 3 9999\n' > accounts.map
 logon login "$A" && [ ! -e "$FILE" ] && pass unknown_account_is_left_alone || bad unknown_account_is_left_alone
 printf 'WEXACCOUNTS 2 1 1 2 3 9999 4 5 6 LAB\n%s %s 0123456789abcdef active domain 21 4 5 6 1105\n' "$U" "$ID" > accounts.map
-logon login "$A" && [ -z "$(ls -A "$H/.local/share/wineexplorer/protect" 2>/dev/null)" ] && pass domain_account_is_left_alone || bad domain_account_is_left_alone
+# a domain account (4.9.10), without a controller: its password is the local one here, and a password "changed elsewhere" is one that root sets
+LSID="$SID"; LFILE="$FILE"; SID=S-1-5-21-4-5-6-1105; FILE="$(dirname "$LFILE")/$SID"
+dom() { setpriv --reuid "$ID" --regid "$ID" --clear-groups "$W/test-domain" "$SID" "$(dirname "$FILE")" "$1" 2>&1; }
+kept() { local out; out="$(dom kept)"; [ "$out" = "kept=$2" ] && pass "$1" || bad "$1" "[$out]"; }
+logon login "$A" && pass domain_first_logon || bad domain_first_logon "$(tail -1 "$W/out")"
+want domain_first_logon_has_a_net $'records=1\nrecord=0 open=yes password file'
+drop; logon login "$A"; want domain_the_net_stays_without_a_copy $'records=1\nrecord=0 open=yes password file'
+dom secret && dom copy && pass domain_a_copy_is_confirmed || bad domain_a_copy_is_confirmed
+drop; logon login "$A"; want domain_the_net_goes_with_a_copy $'records=1\nrecord=0 open=yes password copy'
+# changed elsewhere while a session is there: its key is enough
+setpw "$B"; logon login "$B"; want domain_changed_with_a_session $'records=1\nrecord=0 open=yes password(pending) copy password'
+kept domain_no_key_is_kept_then no
+drop; logon login "$B"; want domain_and_the_next_logon $'records=1\nrecord=0 open=yes copy password'
+# and without one: closed, nothing changed, the new password's key kept until the secret is back
+drop; setpw "$C"; logon login "$C"; want domain_changed_elsewhere $'records=1\nrecord=0 open=no copy password'
+kept domain_the_key_is_kept yes
+dom finish && pass domain_the_secret_is_back || bad domain_the_secret_is_back
+kept domain_the_kept_key_is_used no
+logon login "$C"; want domain_the_new_password_opens_it $'records=1\nrecord=0 open=yes copy password'
+# the last logoff takes a kept key too
+drop; setpw "$A"; logon login "$A"; kept domain_kept_again yes; drop; kept domain_revoke_takes_the_kept_key no
+rm -f "$(dirname "$FILE")/secret"; SID="$LSID"; FILE="$LFILE"
 printf 'WEXACCOUNTS 1 1 1 2 3 9999\n%s %s 0123456789abcdef active 21 1 2 3 %s\n' "$U" "$ID" "$ID" > accounts.map
 # a home that is not there yet
 mv "$H" "$H.away"; logon login "$A" && [ ! -e "$H" ] && pass no_home_is_no_failure || bad no_home_is_no_failure; mv "$H.away" "$H"
