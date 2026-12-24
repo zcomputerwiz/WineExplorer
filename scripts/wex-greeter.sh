@@ -102,8 +102,8 @@ if [ -z "$SAFE" ]; then
             wait_server "$SERVER_WAIT"
         fi
     fi
-    # Reset XKB layout to /etc/default/keyboard (group 0, US for us,xx pairs) so logging off never leaves
-    # the previous user's active layout group on the logon screen.
+    # The layouts of /etc/default/keyboard, whatever the last session set. This does not choose the active one of two: a new
+    # X server begins with the first, and setxkbmap leaves the active one as it is.
     if [ -x /usr/local/sbin/wex-apply-regional ]; then
         /usr/local/sbin/wex-apply-regional --apply-x11 || echo "=== warning: could not reset keyboard layout for logon ==="
     fi

@@ -817,6 +817,7 @@ SaveUserLocale(
 
     {
         WCHAR szLocaleName[LOCALE_NAME_MAX_LENGTH];
+        DWORD dwSize = sizeof(szLocaleName);
         if (GetLocaleInfoW(pGlobalData->UserLCID,
                            LOCALE_SNAME | LOCALE_NOUSEROVERRIDE,
                            szLocaleName,
@@ -828,6 +829,14 @@ SaveUserLocale(
                            REG_SZ,
                            (PBYTE)szLocaleName,
                            (wcslen(szLocaleName) + 1) * sizeof(WCHAR));
+        }
+
+        /* kernelbase keeps a chosen LocaleName only beside the Unix locale it was chosen under; the default user's
+         * key has none yet */
+        if (!RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\International", L"WineUnixLocaleName",
+                          RRF_RT_REG_SZ, NULL, szLocaleName, &dwSize))
+        {
+            RegSetValueExW(hLocaleKey, L"WineUnixLocaleName", 0, REG_SZ, (PBYTE)szLocaleName, dwSize);
         }
     }
 

@@ -63,6 +63,7 @@ class TestRegionalTables(unittest.TestCase):
             "0000040e",  # Hungarian
             "00000418",  # Romanian (Legacy)
             "00010418",  # Romanian (Standard)
+            "00020418",  # Romanian (Programmers)
             "0000041a",  # Croatian
             "00000424",  # Slovenian
             "0000081a",  # Serbian (Latin)
@@ -136,6 +137,8 @@ class TestRegionalTables(unittest.TestCase):
         self.assertEqual(self.locales["00000439"]["posix_locale"], "hi_IN")
         # S2: default KLIDs for Romanian and Lithuanian match Standard / LST 1582.
         self.assertEqual(self.locales["00000418"]["default_klid"], "00010418")
+        self.assertEqual({k: self.keyboards[k]["xkb_variant"] for k in ("00000418", "00010418", "00020418")},
+                         {"00000418": "winkeys", "00010418": "std", "00020418": ""})
         self.assertEqual(self.locales["00000427"]["default_klid"], "00010427")
 
     def test_supported_check_with_synthetic_file(self):

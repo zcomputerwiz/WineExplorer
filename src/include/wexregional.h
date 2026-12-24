@@ -103,8 +103,10 @@ static const WEX_KEYBOARD_LAYOUT g_wex_keyboards[] = {
     { "00000405", L"Czech", "pc105", "cz", "", FALSE },
     { "0000041b", L"Slovak", "pc105", "sk", "", FALSE },
     { "0000040e", L"Hungarian", "pc105", "hu", "", FALSE },
-    { "00000418", L"Romanian (Legacy)", "pc105", "ro", "", FALSE },
-    { "00010418", L"Romanian (Standard)", "pc105", "ro", "", FALSE },
+    /* xkb's plain "ro" is the Programmers layout; the legacy one has Y and Z exchanged */
+    { "00000418", L"Romanian (Legacy)", "pc105", "ro", "winkeys", FALSE },
+    { "00010418", L"Romanian (Standard)", "pc105", "ro", "std", FALSE },
+    { "00020418", L"Romanian (Programmers)", "pc105", "ro", "", FALSE },
     { "0000041a", L"Croatian", "pc105", "hr", "", FALSE },
     { "00000424", L"Slovenian", "pc105", "si", "", FALSE },
     { "0000081a", L"Serbian (Latin)", "pc105", "rs", "latin", FALSE },
