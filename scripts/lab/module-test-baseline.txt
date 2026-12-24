@@ -127,7 +127,9 @@ userenv:userenv                  0    0   core
 virtdisk:virtdisk                0    0
 win32u:win32u                    0    0   core serial
 windows.applicationmodel:model   0    0
+windows.applicationmodel:resources 0  0
 windows.applicationmodel:valueset 0   0
+windows.globalization:globalization 0 0
 windows.graphics:codec           0    0
 windows.graphics:graphics        0    0
 windows.graphics:imaging         0    0
