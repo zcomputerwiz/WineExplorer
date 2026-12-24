@@ -49,3 +49,4 @@
 #define IDS_FORGOT_TITLE    211
 #define IDS_FORGOT_TEXT     212
 #define IDS_LOADING         213
+#define IDS_LANG_TIP        214

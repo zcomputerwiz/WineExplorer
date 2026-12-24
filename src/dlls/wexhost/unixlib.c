@@ -2125,6 +2125,86 @@ STUB( console_session, struct console_session_params )
 
 #endif
 
+static BOOL is_safe_xkb_token( const char *s, BOOL allow_empty )
+{
+    size_t i;
+    if (!s || !s[0]) return allow_empty;
+    if (s[0] == '-') return FALSE;
+    for (i = 0; s[i]; ++i)
+    {
+        char c = s[i];
+        BOOL ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                  (c >= '0' && c <= '9') || c == '_' || c == '-' ||
+                  c == ',' || c == ':';
+        if (!ok) return FALSE;
+    }
+    return TRUE;
+}
+
+/* Apply XKB layout immediately to the current X11 display via setxkbmap (no shell). */
+static NTSTATUS keyboard_set_now( void *args )
+{
+    struct keyboard_set_now_params *params = args;
+    const char *model;
+    char *argv[12];
+    int argc = 0, status = 0;
+    pid_t pid, r;
+
+    params->model[sizeof(params->model) - 1] = 0;
+    params->layout[sizeof(params->layout) - 1] = 0;
+    params->variant[sizeof(params->variant) - 1] = 0;
+    params->options[sizeof(params->options) - 1] = 0;
+
+    model = params->model[0] ? params->model : "pc105";
+    if (!is_safe_xkb_token( model, FALSE ) ||
+        !is_safe_xkb_token( params->layout, FALSE ) ||
+        !is_safe_xkb_token( params->variant, TRUE ) ||
+        !is_safe_xkb_token( params->options, TRUE ))
+    {
+        params->err = ERROR_INVALID_PARAMETER;
+        return STATUS_SUCCESS;
+    }
+
+    argv[argc++] = (char *)"setxkbmap";
+    argv[argc++] = (char *)"-model";
+    argv[argc++] = (char *)model;
+    argv[argc++] = (char *)"-layout";
+    argv[argc++] = params->layout;
+    argv[argc++] = (char *)"-variant";
+    argv[argc++] = params->variant;
+    /* Clear existing options first so toggling back from a non-Latin pair removes grp:alt_shift_toggle. */
+    argv[argc++] = (char *)"-option";
+    argv[argc++] = (char *)"";
+    if (params->options[0])
+    {
+        argv[argc++] = (char *)"-option";
+        argv[argc++] = params->options;
+    }
+    argv[argc] = NULL;
+
+    pid = fork();
+    if (pid < 0)
+    {
+        params->err = ERROR_GEN_FAILURE;
+        return STATUS_SUCCESS;
+    }
+    if (pid == 0)
+    {
+        execv( "/usr/bin/setxkbmap", argv );
+        if (errno == ENOENT) execv( "/bin/setxkbmap", argv );
+        _exit( errno == ENOENT ? 127 : 126 );
+    }
+    do {
+        r = waitpid( pid, &status, 0 );
+    } while (r < 0 && errno == EINTR);
+
+    if (r < 0) params->err = ERROR_GEN_FAILURE;
+    else if (WIFEXITED( status ) && WEXITSTATUS( status ) == 0) params->err = ERROR_SUCCESS;
+    else if (WIFEXITED( status ) && WEXITSTATUS( status ) == 127) params->err = ERROR_FILE_NOT_FOUND;
+    else params->err = ERROR_GEN_FAILURE;
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS host_watch_start( void *args )
 {
     struct init_params *params = args;

@@ -33,6 +33,7 @@
 #include <stdio.h>
 
 #include <windows.h>
+#include <commctrl.h>
 
 #include "wine/debug.h"
 #include "wexlogon.h"
@@ -49,12 +50,20 @@ extern HINSTANCE msgina_instance;
 #define CENTRED_HEIGHT 411
 #define BANNER_STRIPE  5      /* the banner's last rows: a stripe, light in the middle */
 #define PASSWORD_MAX   127
+#define TIMER_LANG_LAYOUT 1
+#define LANG_POLL_MS      250
 
 struct logon
 {
     WEX_LOGON_DIALOG *params;
     BOOL busy;
-    HFONT product_font, small_font;
+    HFONT product_font, small_font, lang_font;
+    HWND lang_hwnd, lang_tip;
+    HMODULE comctl32;
+    BOOL lang_shown, lang_timer;
+    WEX_KBD_GROUP last_kbd;
+    BOOL have_last_kbd;
+    WCHAR last_code[4];
 };
 
 static void hgradient( HDC hdc, int left, int top, int right, int bottom, COLORREF from, COLORREF to )
@@ -199,6 +208,112 @@ static void begin( HWND dlg, struct logon *data )
     else set_busy( dlg, data, TRUE );
 }
 
+static void reset_keyboard_layout( void )
+{
+    HDC hdc = GetDC( NULL );
+    int code = WEX_X11DRV_RESET_KBD_GROUP;
+
+    if (!hdc) return;
+    ExtEscape( hdc, WEX_X11DRV_ESCAPE, sizeof(code), (LPCSTR)&code, 0, NULL );
+    ReleaseDC( NULL, hdc );
+}
+
+static BOOL get_keyboard_group( WEX_KBD_GROUP *out )
+{
+    HDC hdc = GetDC( NULL );
+    int code = WEX_X11DRV_GET_KBD_GROUP;
+    BOOL ok;
+
+    if (!hdc) return FALSE;
+    ok = ExtEscape( hdc, WEX_X11DRV_ESCAPE, sizeof(code), (LPCSTR)&code, sizeof(*out), (LPSTR)out ) > 0;
+    ReleaseDC( NULL, hdc );
+    return ok;
+}
+
+static void format_lang_info( UINT lang, UINT group, WCHAR code[4], WCHAR tip[256] )
+{
+    LCID lcid = MAKELCID( LOWORD( lang ), SORT_DEFAULT );
+    WCHAR iso[16] = {0}, name[192] = {0}, hint[64] = {0};
+    int i, n = 0;
+
+    code[0] = 0;
+    if (lang && GetLocaleInfoW( lcid, LOCALE_SISO639LANGNAME, iso, ARRAY_SIZE(iso) ) > 0)
+    {
+        for (i = 0; iso[i] && n < 2; i++)
+        {
+            WCHAR ch = iso[i];
+            /* ISO 639-1 codes are two ASCII letters; ignore anything else so RTL names cannot appear */
+            if (ch >= 'a' && ch <= 'z') code[n++] = ch - 'a' + 'A';
+            else if (ch >= 'A' && ch <= 'Z') code[n++] = ch;
+        }
+    }
+    if (!n)
+    {
+        code[0] = group < 9 ? (WCHAR)('1' + group) : '?';
+        n = 1;
+    }
+    code[n] = 0;
+
+    if (!lang || GetLocaleInfoW( lcid, LOCALE_SLANGUAGE, name, ARRAY_SIZE(name) ) <= 0)
+        lstrcpynW( name, code, ARRAY_SIZE(name) );
+    LoadStringW( msgina_instance, IDS_LOGON_LANG_TIP, hint, ARRAY_SIZE(hint) );
+    if (hint[0])
+        swprintf( tip, 256, L"%s\n%s", name, hint );
+    else
+        lstrcpynW( tip, name, 256 );
+}
+
+static void update_lang_indicator( struct logon *data, const WEX_KBD_GROUP *kg )
+{
+    WCHAR code[4], tip[256];
+
+    if (!data || !data->lang_hwnd || !data->lang_shown) return;
+    if (data->have_last_kbd && kg->group == data->last_kbd.group && kg->lang == data->last_kbd.lang) return;
+    data->last_kbd = *kg;
+    data->have_last_kbd = TRUE;
+    format_lang_info( kg->lang, kg->group, code, tip );
+    if (lstrcmpW( data->last_code, code ))
+    {
+        lstrcpynW( data->last_code, code, ARRAY_SIZE(data->last_code) );
+        SetWindowTextW( data->lang_hwnd, code );
+    }
+    if (data->lang_tip)
+    {
+        TTTOOLINFOW ti = { sizeof(ti) };
+        ti.hwnd = GetParent( data->lang_hwnd );
+        ti.uId = (UINT_PTR)data->lang_hwnd;
+        ti.lpszText = tip;
+        SendMessageW( data->lang_tip, TTM_UPDATETIPTEXTW, 0, (LPARAM)&ti );
+    }
+}
+
+static void setup_lang_tooltip( HWND dlg, struct logon *data )
+{
+    typedef BOOL (WINAPI *init_cc_fn)( const INITCOMMONCONTROLSEX * );
+    INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_WIN95_CLASSES };
+    TTTOOLINFOW ti = { sizeof(ti) };
+    init_cc_fn init_cc;
+
+    if (!data->lang_hwnd) return;
+    if (!(data->comctl32 = LoadLibraryW( L"comctl32.dll" ))) return;
+    init_cc = (init_cc_fn)GetProcAddress( data->comctl32, "InitCommonControlsEx" );
+    if (init_cc) init_cc( &icc );
+    data->lang_tip = CreateWindowExW( WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL, WS_POPUP | TTS_NOPREFIX,
+                                      0, 0, 0, 0, dlg, NULL, msgina_instance, NULL );
+    if (!data->lang_tip)
+    {
+        FreeLibrary( data->comctl32 );
+        data->comctl32 = NULL;
+        return;
+    }
+    ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+    ti.hwnd = dlg;
+    ti.uId = (UINT_PTR)data->lang_hwnd;
+    ti.lpszText = (WCHAR *)L"";
+    SendMessageW( data->lang_tip, TTM_ADDTOOLW, 0, (LPARAM)&ti );
+    SendMessageW( data->lang_tip, TTM_SETMAXTIPWIDTH, 0, 300 );
+}
+
 static INT_PTR CALLBACK logon_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM lparam )
 {
     struct logon *data = (struct logon *)GetWindowLongPtrW( dlg, DWLP_USER );
@@ -206,18 +321,73 @@ static INT_PTR CALLBACK logon_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM lp
     switch (msg)
     {
     case WM_INITDIALOG:
+    {
+        WEX_KBD_GROUP kg;
+
         data = (struct logon *)lparam;
         SetWindowLongPtrW( dlg, DWLP_USER, (LONG_PTR)data );
+        reset_keyboard_layout();
         data->product_font = make_font( -30, FW_BOLD );
         data->small_font = make_font( -11, FW_NORMAL );
+        data->lang_hwnd = GetDlgItem( dlg, IDC_LOGON_LANG );
         SendDlgItemMessageW( dlg, IDC_LOGON_USER, EM_LIMITTEXT, WEX_LOGON_NAME_MAX - 1, 0 );
         SendDlgItemMessageW( dlg, IDC_LOGON_PASSWORD, EM_LIMITTEXT, PASSWORD_MAX, 0 );
         SetDlgItemTextW( dlg, IDC_LOGON_USER, data->params->user );
         set_expanded( dlg, FALSE );
+        if (data->lang_hwnd && get_keyboard_group( &kg ) && kg.count > 1)
+        {
+            HDC hdc;
+            int dpi = 96;
+
+            if ((hdc = GetDC( dlg )))
+            {
+                dpi = GetDeviceCaps( hdc, LOGPIXELSY );
+                ReleaseDC( dlg, hdc );
+            }
+            data->lang_font = make_font( -MulDiv( 8, dpi, 72 ), FW_BOLD );
+            if (data->lang_font)
+                SendMessageW( data->lang_hwnd, WM_SETFONT, (WPARAM)data->lang_font, FALSE );
+            data->lang_shown = TRUE;
+            setup_lang_tooltip( dlg, data );
+            update_lang_indicator( data, &kg );
+            ShowWindow( data->lang_hwnd, SW_SHOWNOACTIVATE );
+            if (SetTimer( dlg, TIMER_LANG_LAYOUT, LANG_POLL_MS, NULL ))
+                data->lang_timer = TRUE;
+        }
         place( dlg );
         /* the last user's name is filled in and the password has the focus, as on XP */
         focus( dlg, data->params->user[0] ? IDC_LOGON_PASSWORD : IDC_LOGON_USER );
         return FALSE;
+    }
+
+    case WM_CTLCOLORSTATIC:
+        if (data && data->lang_hwnd && (HWND)lparam == data->lang_hwnd)
+        {
+            SetTextColor( (HDC)wparam, GetSysColor( COLOR_HIGHLIGHTTEXT ) );
+            SetBkColor( (HDC)wparam, GetSysColor( COLOR_HIGHLIGHT ) );
+            return (LRESULT)GetSysColorBrush( COLOR_HIGHLIGHT );
+        }
+        break;
+
+    case WM_TIMER:
+        if (wparam == TIMER_LANG_LAYOUT && data && data->lang_shown)
+        {
+            WEX_KBD_GROUP kg;
+            if (!get_keyboard_group( &kg ) || kg.count <= 1)
+            {
+                ShowWindow( data->lang_hwnd, SW_HIDE );
+                data->lang_shown = FALSE;
+                data->have_last_kbd = FALSE;
+                if (data->lang_timer)
+                {
+                    KillTimer( dlg, TIMER_LANG_LAYOUT );
+                    data->lang_timer = FALSE;
+                }
+            }
+            else update_lang_indicator( data, &kg );
+            return TRUE;
+        }
+        break;
 
     case WM_DRAWITEM:
         if (wparam == IDC_LOGON_BANNER && data)
@@ -264,6 +434,21 @@ static INT_PTR CALLBACK logon_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM lp
     case WM_DESTROY:
         if (data)
         {
+            if (data->lang_timer)
+            {
+                KillTimer( dlg, TIMER_LANG_LAYOUT );
+                data->lang_timer = FALSE;
+            }
+            if (data->lang_tip)
+            {
+                TTTOOLINFOW ti = { sizeof(ti) };
+                ti.hwnd = dlg;
+                ti.uId = (UINT_PTR)data->lang_hwnd;
+                SendMessageW( data->lang_tip, TTM_DELTOOLW, 0, (LPARAM)&ti );
+                DestroyWindow( data->lang_tip );
+                data->lang_tip = NULL;
+            }
+            if (data->lang_font) DeleteObject( data->lang_font );
             DeleteObject( data->product_font );
             DeleteObject( data->small_font );
         }
@@ -275,8 +460,12 @@ static INT_PTR CALLBACK logon_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM lp
 INT_PTR __cdecl logon_show_dialog( HWND owner, WEX_LOGON_DIALOG *params )
 {
     struct logon data = { params };
+    INT_PTR ret;
 
     if (!params || params->size < sizeof(*params) || !params->logon) return -1;
     TRACE( "owner %p user %s\n", owner, debugstr_w( params->user ) );
-    return DialogBoxParamW( msgina_instance, MAKEINTRESOURCEW( IDD_LOGON ), owner, logon_proc, (LPARAM)&data );
+    ret = DialogBoxParamW( msgina_instance, MAKEINTRESOURCEW( IDD_LOGON ), owner, logon_proc, (LPARAM)&data );
+    /* free comctl32 only after the dialog, its tooltip, and all subclassed children are destroyed */
+    if (data.comctl32) FreeLibrary( data.comctl32 );
+    return ret;
 }

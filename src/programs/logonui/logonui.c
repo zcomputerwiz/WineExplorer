@@ -59,6 +59,8 @@
 WINE_DEFAULT_DEBUG_CHANNEL(logonui);
 
 #define WM_GREETER_EVENT (WM_APP + 1)   /* lparam: malloc'ed event text, freed by the receiver */
+#define TIMER_LANG_LAYOUT 1
+#define LANG_POLL_MS      250
 #define MAX_USERS 32
 
 /* layout, in pixels, as measured on XP's Welcome screen */
@@ -85,7 +87,11 @@ struct user
 };
 
 static HINSTANCE instance;
-static HWND main_window, password_edit, balloon, session_list;
+static HWND main_window, password_edit, balloon, session_list, lang_indicator, lang_tip;
+static BOOL lang_shown, lang_timer;
+static WEX_KBD_GROUP last_kbd;
+static BOOL have_last_kbd;
+static WCHAR last_lang_code[4];
 static struct user users[MAX_USERS];
 static unsigned int user_count;
 static int selected = -1, hot_user = -1;
@@ -456,6 +462,8 @@ static void layout( void )
         SetRect( &go_rect, ex + 171 + 6, ey, ex + 171 + 6 + 26, ey + 26 );
         SetRect( &help_rect, go_rect.right + 6, ey, go_rect.right + 6 + 26, ey + 26 );
         MoveWindow( password_edit, ex + 6, ey + 5, 159, 16, FALSE );
+        if (lang_indicator)
+            SetWindowPos( lang_indicator, NULL, help_rect.right + 6, ey + 2, 26, 22, SWP_NOZORDER | SWP_NOACTIVATE );
     }
     SetRect( &turnoff_rect, 24, middle_bottom( cy ) + 22, 24 + 26 + 8 + 190, middle_bottom( cy ) + 22 + 26 );
     /* the session list (WineExplorer's own; XP has none): below "To begin", or in the compact layout's empty top
@@ -655,6 +663,128 @@ static void show_balloon( void )
     SendMessageW( balloon, TTM_TRACKACTIVATE, TRUE, (LPARAM)&ti );
 }
 
+static void reset_keyboard_layout( void )
+{
+    HDC hdc = GetDC( NULL );
+    int code = WEX_X11DRV_RESET_KBD_GROUP;
+
+    if (!hdc) return;
+    ExtEscape( hdc, WEX_X11DRV_ESCAPE, sizeof(code), (LPCSTR)&code, 0, NULL );
+    ReleaseDC( NULL, hdc );
+}
+
+static BOOL get_keyboard_group( WEX_KBD_GROUP *out )
+{
+    HDC hdc = GetDC( NULL );
+    int code = WEX_X11DRV_GET_KBD_GROUP;
+    BOOL ok;
+
+    if (!hdc) return FALSE;
+    ok = ExtEscape( hdc, WEX_X11DRV_ESCAPE, sizeof(code), (LPCSTR)&code, sizeof(*out), (LPSTR)out ) > 0;
+    ReleaseDC( NULL, hdc );
+    return ok;
+}
+
+static void format_lang_info( UINT lang, UINT group, WCHAR code[4], WCHAR tip[256] )
+{
+    LCID lcid = MAKELCID( LOWORD( lang ), SORT_DEFAULT );
+    WCHAR iso[16] = {0}, name[192] = {0};
+    const WCHAR *hint = text( IDS_LANG_TIP );
+    int i, n = 0;
+
+    code[0] = 0;
+    if (lang && GetLocaleInfoW( lcid, LOCALE_SISO639LANGNAME, iso, ARRAY_SIZE(iso) ) > 0)
+    {
+        for (i = 0; iso[i] && n < 2; i++)
+        {
+            WCHAR ch = iso[i];
+            /* ISO 639-1 codes are two ASCII letters; ignore anything else so RTL names cannot appear */
+            if (ch >= 'a' && ch <= 'z') code[n++] = ch - 'a' + 'A';
+            else if (ch >= 'A' && ch <= 'Z') code[n++] = ch;
+        }
+    }
+    if (!n)
+    {
+        code[0] = group < 9 ? (WCHAR)('1' + group) : '?';
+        n = 1;
+    }
+    code[n] = 0;
+
+    if (!lang || GetLocaleInfoW( lcid, LOCALE_SLANGUAGE, name, ARRAY_SIZE(name) ) <= 0)
+        lstrcpynW( name, code, ARRAY_SIZE(name) );
+    if (hint[0])
+        swprintf( tip, 256, L"%s\n%s", name, hint );
+    else
+        lstrcpynW( tip, name, 256 );
+}
+
+static void stop_lang_timer( void )
+{
+    if (lang_timer)
+    {
+        KillTimer( main_window, TIMER_LANG_LAYOUT );
+        lang_timer = FALSE;
+    }
+}
+
+static void hide_lang_indicator( void )
+{
+    if (lang_shown && lang_indicator) ShowWindow( lang_indicator, SW_HIDE );
+    lang_shown = FALSE;
+    have_last_kbd = FALSE;
+    last_lang_code[0] = 0;
+}
+
+static void apply_kbd_group( const WEX_KBD_GROUP *kg )
+{
+    WCHAR code[4], tip[256];
+
+    if (!lang_indicator || kg->count <= 1)
+    {
+        hide_lang_indicator();
+        return;
+    }
+    if (!have_last_kbd || kg->group != last_kbd.group || kg->lang != last_kbd.lang)
+    {
+        last_kbd = *kg;
+        have_last_kbd = TRUE;
+        format_lang_info( kg->lang, kg->group, code, tip );
+        if (lstrcmpW( last_lang_code, code ))
+        {
+            lstrcpynW( last_lang_code, code, ARRAY_SIZE(last_lang_code) );
+            SetWindowTextW( lang_indicator, code );
+        }
+        if (lang_tip)
+        {
+            TTTOOLINFOW ti = { sizeof(ti) };
+            ti.hwnd = main_window;
+            ti.uId = (UINT_PTR)lang_indicator;
+            ti.lpszText = tip;
+            SendMessageW( lang_tip, TTM_UPDATETIPTEXTW, 0, (LPARAM)&ti );
+        }
+    }
+    if (!lang_shown)
+    {
+        ShowWindow( lang_indicator, SW_SHOWNOACTIVATE );
+        lang_shown = TRUE;
+    }
+}
+
+static void update_lang_state( void )
+{
+    WEX_KBD_GROUP kg;
+
+    if (!lang_indicator || state != ASKING || selected < 0 || !get_keyboard_group( &kg ))
+    {
+        stop_lang_timer();
+        hide_lang_indicator();
+        return;
+    }
+    apply_kbd_group( &kg );
+    if (!lang_timer && SetTimer( main_window, TIMER_LANG_LAYOUT, LANG_POLL_MS, NULL ))
+        lang_timer = TRUE;
+}
+
 static void set_state( enum state s )
 {
     state = s;
@@ -663,6 +793,7 @@ static void set_state( enum state s )
     else SetFocus( main_window );
     if (s != ASKING) hide_balloon();
     repaint();
+    update_lang_state();
 }
 
 /* The session list follows the account clicked: its own saved session, as LightDM's greeters do. Without this a
@@ -679,9 +810,11 @@ static void show_session( int i )
 static void begin_logon( int i )
 {
     DWORD sequence;
+    BOOL switching = selected != i;
 
     if (state != IDLE) WexGreeterCancel();
     hide_balloon();
+    if (switching) reset_keyboard_layout();
     selected = i;
     show_session( i );
     SetWindowTextW( password_edit, L"" );
@@ -697,9 +830,12 @@ static void begin_logon( int i )
 
 static void cancel_logon( void )
 {
+    BOOL was_selected = selected >= 0 || state != IDLE;
+
     if (state != IDLE) WexGreeterCancel();
     selected = -1;
     set_state( IDLE );
+    if (was_selected) reset_keyboard_layout();
 }
 
 static void send_password( void )
@@ -991,6 +1127,25 @@ static LRESULT CALLBACK main_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         ti.lpszText = (WCHAR *)L"";
         SendMessageW( balloon, TTM_ADDTOOLW, 0, (LPARAM)&ti );
         SendMessageW( balloon, TTM_SETMAXTIPWIDTH, 0, 300 );
+        lang_indicator = CreateWindowExW( WS_EX_NOINHERITLAYOUT, L"STATIC", L"",
+                                          WS_CHILD | SS_CENTER | SS_CENTERIMAGE | SS_NOTIFY | SS_NOPREFIX,
+                                          0, 0, 26, 22, hwnd, NULL, instance, NULL );
+        if (lang_indicator)
+        {
+            TTTOOLINFOW lti = { sizeof(lti) };
+            SendMessageW( lang_indicator, WM_SETFONT, (WPARAM)font_small_bold, FALSE );
+            lang_tip = CreateWindowExW( WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL, WS_POPUP | TTS_NOPREFIX,
+                                        0, 0, 0, 0, hwnd, NULL, instance, NULL );
+            if (lang_tip)
+            {
+                lti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+                lti.hwnd = hwnd;
+                lti.uId = (UINT_PTR)lang_indicator;
+                lti.lpszText = (WCHAR *)L"";
+                SendMessageW( lang_tip, TTM_ADDTOOLW, 0, (LPARAM)&lti );
+                SendMessageW( lang_tip, TTM_SETMAXTIPWIDTH, 0, 300 );
+            }
+        }
         return 0;
     }
     case WM_COMMAND:
@@ -1027,6 +1182,21 @@ static LRESULT CALLBACK main_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
     case WM_CTLCOLOREDIT:
         SetBkColor( (HDC)wparam, RGB(255, 255, 255) );
         return (LRESULT)GetStockObject( WHITE_BRUSH );
+    case WM_CTLCOLORSTATIC:
+        if (lang_indicator && (HWND)lparam == lang_indicator)
+        {
+            SetTextColor( (HDC)wparam, GetSysColor( COLOR_HIGHLIGHTTEXT ) );
+            SetBkColor( (HDC)wparam, GetSysColor( COLOR_HIGHLIGHT ) );
+            return (LRESULT)GetSysColorBrush( COLOR_HIGHLIGHT );
+        }
+        break;
+    case WM_TIMER:
+        if (wparam == TIMER_LANG_LAYOUT)
+        {
+            update_lang_state();
+            return 0;
+        }
+        break;
     case WM_MOUSEMOVE:
     {
         POINT pt = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
@@ -1069,6 +1239,7 @@ static LRESULT CALLBACK main_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         else if (wparam == VK_RETURN && selected < 0 && user_count) begin_logon( 0 );
         return 0;
     case WM_DESTROY:
+        stop_lang_timer();
         PostQuitMessage( 0 );
         return 0;
     }

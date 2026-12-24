@@ -2050,6 +2050,14 @@ class TestLocaleGen(TempDirTest):
         self.assertEqual(calls, ["locale-gen"])
         self.assertIn("\nde_DE.UTF-8 UTF-8\n", self.gen.read_text())
 
+    def test_reads_lc_categories_when_lang_is_english(self):
+        """Setup keeps LANG/LC_MESSAGES in en_US.UTF-8 and writes format categories in LC_*."""
+        self.default.write_text('LANG="en_US.UTF-8"\nLC_MESSAGES="en_US.UTF-8"\nLC_TIME="de_DE.UTF-8"\n',
+                                encoding="ascii")
+        _, calls = self.run_script(have=("C", "C.utf8", "POSIX", "en_US.utf8"))
+        self.assertEqual(calls, ["locale-gen"])
+        self.assertIn("\nde_DE.UTF-8 UTF-8\n", self.gen.read_text())
+
     def test_nothing_to_do(self):
         for args, have in ((("en_US.UTF-8",), ("C.utf8", "en_US.utf8")),                 # generated already
                            (("sr_RS.UTF-8@latin",), ("sr_RS.utf8@latin",)),               # with a modifier

@@ -41,6 +41,7 @@ STRINGTABLE
     IDS_FORGOT_TITLE "Did you forget your password?"
     IDS_FORGOT_TEXT "Please type your password again.\nBe sure to use the correct uppercase and lowercase letters."
     IDS_LOADING "Loading your personal settings..."
+    IDS_LANG_TIP "Left Alt+Shift switches layout"
 }
 
 LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
