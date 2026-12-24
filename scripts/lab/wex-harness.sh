@@ -250,10 +250,30 @@ fi
 # ---- Wine tests of the batch build against the baseline -------------------------------------------------------------
 BL=$D/scripts/lab/module-test-baseline.txt
 bl_rows() { grep -v '^[[:space:]]*#' "$BL" | awk 'NF >= 3'; }
+MODLIMIT=${WEX_HARNESS_MODTEST_LIMIT:-900}
+record_hang() # prefix: the threads of its processes with what they wait for, and backtraces of the test, explorer and the server.
+              # A rare hang (B355) leaves nothing else to look at: the time limit ends the test.
+{
+    local q t
+    date; cat /proc/loadavg
+    for q in $(grep -l -z -x -a -F "WINEPREFIX=$1" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3); do
+        echo "######## $q $(tr '\0' ' ' < "/proc/$q/cmdline" | cut -c1-160)"
+        for t in /proc/"$q"/task/*; do echo "  ${t##*/} $(cat "$t/comm") $(sed 's/.*) //; s/ .*//' "$t/stat") $(cat "$t/wchan")"; done
+    done
+    command -v gdb >/dev/null || { echo "no gdb: no backtraces"; return; }
+    for q in $(grep -l -z -x -a -F "WINEPREFIX=$1" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3); do
+        # (by the command line: the kernel cuts a name after 15 letters)
+        case "$(cat "/proc/$q/comm")" in timeout|xvfb-run|Xvfb|sh|bash|runuser|env) continue ;; esac
+        case "$(tr '\0' ' ' < "/proc/$q/cmdline")" in *_test.exe*|*explorer.exe*|*wineserver*) ;; *) continue ;; esac
+        echo "######## backtraces of $q $(cat "/proc/$q/comm")"
+        awk '$6 ~ /\.(dll|exe|drv|so|sys|cpl)/ && !s[$6]++ { sub(/-.*/, "", $1); print "  module " $1 " " $6 }' "/proc/$q/maps"
+        timeout 20 gdb -p "$q" -batch -ex 'set pagination off' -ex 'thread apply all bt 24' 2>/dev/null | grep -v -E '^\[New|^warning'
+    done
+}
 modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: no summary line; -2: no failures, but an
           # exit code, 124 when it hung after the summary), its exit code and the number of tests that ran into its .res
 {
-    local dt=$1 a=$2 sfx=${3:-} d=${1%%:*} t=${1#*:} e dir iv ru flags n c rc
+    local dt=$1 a=$2 sfx=${3:-} d=${1%%:*} t=${1#*:} e dir iv ru flags n c rc w
     e=$B/dlls/$d/tests/$a-windows/${d}_test.exe
     dir=/var/tmp/wt$TAG-$d-$t-$a$sfx
     rm -rf "$dir"; mkdir -p "$dir"
@@ -264,11 +284,15 @@ modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: 
     # the failure count differs from the baseline (no repeat loops; -all everywhere else)
     wd=-all; [ "$dt" != rpcrt4:server ] || wd=err+all,warn+rpc,warn+ncacn_np,+pid,+tid,+timestamp
     ru=; if [[ " $flags" == *" user "* ]]; then chown wextest: "$dir"; ru="runuser -u wextest -- env HOME=$dir"; fi
+    # a minute before the limit, what it hangs in is written down
+    ( trap 'kill $s 2>/dev/null' TERM; sleep $((MODLIMIT - 60)) & s=$!; wait $s && record_hang "$dir/pfx" > "$dir/hang.log" 2>&1 ) >/dev/null 2>&1 &
+    w=$!
     ( cd "$dir" && $ru env -u WAYLAND_DISPLAY -u XDG_RUNTIME_DIR $iv WINEPREFIX=$dir/pfx WINEDEBUG=$wd \
-        timeout 900 xvfb-run -a -s '-screen 0 1280x800x24' "$B/wine" "$e" "$t" > win.log 2> debug.log ); rc=$?
+        timeout $MODLIMIT xvfb-run -a -s '-screen 0 1280x800x24' "$B/wine" "$e" "$t" > win.log 2> debug.log ); rc=$?
+    kill $w 2>/dev/null; wait $w 2>/dev/null
     # apart while it runs, or a line of the debug channels can land inside the summary (rpcrt4:server in batch 1265: passed,
     # and read as "ended without a summary")
-    { echo "---- standard error"; cat "$dir/debug.log"; } >> "$dir/win.log"
+    { echo "---- standard error"; cat "$dir/debug.log"; [ ! -s "$dir/hang.log" ] || { echo "---- it hung"; cat "$dir/hang.log"; }; } >> "$dir/win.log"
     # a test that starts itself as a child has a result line for each; the test's own is the one with the most tests, whichever ends last
     n= c=; read -r c n < <(sed -n 's/.*[^0-9]\([0-9][0-9]*\) tests executed.*, \([0-9]*\) failures\{0,1\}).*/\1 \2/p' "$dir/win.log" | sort -n | tail -1)
     [ "$n" != 0 ] || [ "$rc" = 0 ] || n=-2
