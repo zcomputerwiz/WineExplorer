@@ -6366,12 +6366,9 @@ echo original > "$PM/keep.txt"; chown "root:$GRP" "$PM/keep.txt"; chmod 664 "$PM
 cat > "$PO/ids.sh" <<'EOF'
 awk '/^Gid:/ { print $2, $3, $4 }' /proc/$PPID/status > "$1/ids.txt"
 EOF
-# (the machine root's system32\spoolss.dll is the 32-bit one, a bug of its own: with it no 64-bit program prints. The section uses the right one)
-PS="$M/drive_c/windows/system32/spoolss.dll"; PK=
-case "$(od -An -tx2 -j $(($(od -An -tu4 -j60 -N4 "$PS") + 4)) -N2 "$PS" | tr -d ' ')" in
-    8664) ;;
-    *) echo "NOTE: c7_print: system32\\spoolss.dll is not a 64-bit file: $(readlink "$PS" || echo no link)"; PK="$ROOT/spoolss.keep"; cp -a "$PS" "$PK"; ln -sfn "$BUILD/dlls/spoolss/x86_64-windows/spoolss.dll" "$PS" ;;
-esac
+# system32\spoolss.dll has to be the 64-bit one: with the 32-bit one, which setup once put there, no 64-bit program prints (error 1722)
+PS="$M/drive_c/windows/system32/spoolss.dll"
+[ "$(od -An -tx2 -j $(($(od -An -tu4 -j60 -N4 "$PS") + 4)) -N2 "$PS" | tr -d ' ')" = 8664 ] || fail "c7_print: system32\\spoolss.dll is not a 64-bit file: $(ls -la "$PS")"
 el_up "$ADM"
 el_cmd c7_print "$ADM" "echo good> C:\\windows\\wexprint\\control.txt & $(winpath "$ROOT/probes/printprobe.exe") $PM/keep.txt $PM/new.txt $PO/out.txt \"|sh $PO/ids.sh $PO; cat > $PO/piped.txt\" > $(winpath "$PO/log.txt") & echo good> C:\\windows\\wexprint\\after.txt"
 el_down "$ADM"
@@ -6381,7 +6378,7 @@ BAD=; [ "$(cat "$PM/keep.txt")" = original ] && [ ! -e "$PM/new.txt" ] || BAD="a
 [ "$(cat "$PO/out.txt" 2>/dev/null)" = printed ] && [ "$(stat -c %u:%g "$PO/out.txt")" = "$ADM_UID:$ADM_GID" ] || BAD="$BAD; the user's own file was not printed to"
 [ "$(cat "$PO/piped.txt" 2>/dev/null)" = printed ] || BAD="$BAD; the command got no data"
 for f in control after; do [ "$(stat -c %U "$PM/$f.txt" 2>/dev/null)" = "$ADMINS_USER" ] || BAD="$BAD; control: not elevated ($f)"; done
-rm -rf "$PO" "$PM"; [ -z "$PK" ] || { cp -a --remove-destination "$PK" "$PS"; rm -f "$PK"; }
+rm -rf "$PO" "$PM"
 [ -z "$BAD" ] || fail "BXSRV-40: an elevated program prints: $BAD"
 ok bxsrv40_an_elevated_program_prints_with_the_users_rights
 true; ); section_leave $?; fi
