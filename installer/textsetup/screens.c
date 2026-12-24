@@ -121,6 +121,19 @@ static void find_live_medium_dev(char *out_dev, size_t out_len)
     fclose(f);
 }
 
+/* libfdisk opens a disk for writing with O_EXCL, and as long as it has it so the kernel mounts none of the disk's partitions (EBUSY). Setup looks into them while
+ * the list is up: whose disk it is, whether Setup has been here before. So the file is opened here, without that. */
+static void open_disk(DiskDevice *disk)
+{
+    disk->fd = open(disk->device, O_RDWR | O_CLOEXEC);
+    if (disk->fd < 0 || !(disk->cxt = fdisk_new_context())) return;
+    if (fdisk_assign_device_by_fd(disk->cxt, disk->fd, disk->device, 0) != 0) return;
+    disk->sector_size = fdisk_get_sector_size(disk->cxt);
+    disk->nsectors = fdisk_get_nsectors(disk->cxt);
+    disk->size_mb = (disk->nsectors * disk->sector_size) / (1024ULL * 1024ULL);
+    disk->is_gpt = fdisk_is_label(disk->cxt, GPT);
+}
+
 static int scan_disks(DiskDevice *disks, int max_disks)
 {
     char live_dev[64];
@@ -196,16 +209,7 @@ static int scan_disks(DiskDevice *disks, int max_disks)
             snprintf(disk->bus, sizeof(disk->bus), "scsi");
         }
 
-        /* Open libfdisk context */
-        disk->cxt = fdisk_new_context();
-        if (disk->cxt) {
-            if (fdisk_assign_device(disk->cxt, disk->device, 0) == 0) {
-                disk->sector_size = fdisk_get_sector_size(disk->cxt);
-                disk->nsectors = fdisk_get_nsectors(disk->cxt);
-                disk->size_mb = (disk->nsectors * disk->sector_size) / (1024ULL * 1024ULL);
-                disk->is_gpt = fdisk_is_label(disk->cxt, GPT);
-            }
-        }
+        open_disk(disk);
 
         count++;
     }
@@ -1089,6 +1093,8 @@ static void close_all_disks(DiskDevice *disks, int num_disks)
             fdisk_unref_context(disks[d].cxt);
             disks[d].cxt = NULL;
         }
+        if (disks[d].fd >= 0) close(disks[d].fd);
+        disks[d].fd = -1;
     }
     system("udevadm settle >/dev/null 2>&1 || sleep 1");
     /* every disk, not only sda (NVMe, virtio); the names come from libblkid */

@@ -2,15 +2,17 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
 # other-system-test.sh: which disks the text phase of Setup takes for one that another system starts from (B326). The functions are
-# taken out of installer/textsetup/screens.c and see small partitions of the test's own (loop devices); no disk is touched.
+# taken out of installer/textsetup/screens.c and see small partitions of the test's own (loop devices); no disk is touched. One of them lies on
+# a disk that is open for the list of partitions, as in Setup: with libfdisk's own way to open it no partition could be mounted.
 # Needs root, gcc, libfdisk-dev, libblkid-dev, dosfstools. Not covered: the screens, an installation beside a real Linux.
 # Last line: PASS or FAIL other-system-test.
 [ "$(id -u)" = 0 ] || { echo "refusing to run: it needs root for its loop devices"; exit 2; }
-for t in gcc mkfs.vfat losetup pkg-config; do command -v $t >/dev/null || { echo "refusing to run: no $t"; exit 2; }; done
+for t in gcc mkfs.vfat losetup sfdisk pkg-config; do command -v $t >/dev/null || { echo "refusing to run: no $t"; exit 2; }; done
 W=$(cd "$(dirname "$0")/../.." && pwd); D=$(mktemp -d); cp "$W"/installer/textsetup/screens.c "$W"/installer/textsetup/*.h "$D/"
 { printf '%s\n' '#include "textsetup.h"' '#include <fcntl.h>' '#include <unistd.h>' '#include <stdio.h>' '#include <stdlib.h>' '#include <string.h>' '#include <strings.h>' '#include <dirent.h>' '#include <sys/mount.h>' '#include <sys/stat.h>'
   sed -n '/^#define GUID_BIOS_BOOT/,/^#define GUID_LINUX/p;/^#define GPT_ATTR_NO_AUTO/p;/^static const struct {$/,/^#define NUM_SYSTEM_PARTS/p' $D/screens.c
   for f in disk_has_system_part file_on_partition disk_starts_through_vintner partition_holds_data esp_has_other_system; do sed -n "/^static bool $f/,/^}/p" $D/screens.c; done
+  sed -n '/^static void open_disk/,/^}/p' $D/screens.c
   sed -n '/^typedef struct {$/,/^} DiskFacts;/p;/^static DiskFacts read_disk_facts/,/^}/p;/^static bool uefi_system_left/,/^}/p;/^static unsigned missing_system_kinds/,/^}/p;/^typedef enum { OTHER_NONE/p;/^static OtherSystem other_system_on_disk/,/^}/p' $D/screens.c
 cat <<'E'
 static PartitionEntry part(SystemPartKind k, const char *dev, const char *fs, bool on_disk) { PartitionEntry p = {0}; p.sys_kind = k; p.size_mb = 100; p.on_disk = on_disk; snprintf(p.device, sizeof(p.device), "%s", dev); snprintf(p.fstype, sizeof(p.fstype), "%s", fs); return p; }
@@ -40,14 +42,20 @@ int main(int c, char **v)
     f.created = 1u << SYS_ESP; is("UEFI: made anew at the same place", uefi_system_left(&f, &esp_deb, 1), 0);
     f = read_disk_facts(&esp_ours, 1); is("UEFI: only BOOT and vintner", uefi_system_left(&f, &esp_ours, 1), 0);
     is("made anew: boot storage and EFI, not BIOS boot", missing_system_kinds(other, 2), (1 << SYS_BOOT_STORAGE) | (1 << SYS_ESP));
+    /* the list has the disk open while Setup looks into its partitions */
+    DiskDevice disk = {0}; snprintf(disk.device, sizeof(disk.device), "%s", v[7]); open_disk(&disk);
+    is("the disk is open and has a GPT", disk.cxt && disk.is_gpt, 1);
+    is("a partition of the open disk can be looked into", esp_has_other_system(v[8]), 1);
     return bad;
 }
 E
-} > $D/t.c; gcc -Wall -D_GNU_SOURCE $(pkg-config --cflags fdisk blkid) -I$D -o $D/t $D/t.c || { echo "FAIL other-system-test (build)"; exit 1; }
+} > $D/t.c; gcc -Wall -D_GNU_SOURCE $(pkg-config --cflags fdisk blkid) -I$D -o $D/t $D/t.c $(pkg-config --libs fdisk blkid) || { echo "FAIL other-system-test (build)"; exit 1; }
 head -c 1048576 /dev/zero > $D/empty; { head -c 512 /dev/zero; head -c 1048064 /dev/urandom; } > $D/used; mkdir $D/m
 fat() { local n=$1 L; shift; truncate -s 40M $D/$n; mkfs.vfat $D/$n > /dev/null; L=$(losetup -f --show $D/$n); mount $L $D/m; for p in "$@"; do mkdir -p $D/m/$(dirname $p); echo x > $D/m/$p; done; umount $D/m; echo $L; }
 A=$(fat va vintner/state/manifest-b); B=$(fat vb loader/entries/other.conf); C=$(fat vc EFI/BOOT/BOOTX64.EFI EFI/debian/grubx64.efi); E=$(fat vd EFI/BOOT/BOOTX64.EFI EFI/vintner/shimx64.efi)
-$D/t $D/used $D/empty $A $B $C $E; rc=$?; losetup -d $A $B $C $E
+truncate -s 48M $D/disk; printf 'label: gpt\nstart=2048, size=81920, type=U\n' | sfdisk -q $D/disk; K=$(losetup -fP --show $D/disk); udevadm settle 2>/dev/null; for i in 1 2 3 4 5; do [ -b ${K}p1 ] && break; sleep 0.5; done
+mkfs.vfat ${K}p1 > /dev/null; mount ${K}p1 $D/m; mkdir -p $D/m/EFI/debian; umount $D/m
+$D/t $D/used $D/empty $A $B $C $E $K ${K}p1; rc=$?; losetup -d $A $B $C $E $K
 ls -d /run/wexsetup-* 2>/dev/null && { echo "FAIL a mount point is left"; rc=1; }
 rm -rf "${D:?}"; [ $rc = 0 ] && { echo "PASS other-system-test"; exit 0; }
 echo "FAIL other-system-test"; exit 1

@@ -67,6 +67,7 @@ typedef struct {
     uint64_t nsectors;
     bool is_gpt;
     struct fdisk_context *cxt;
+    int fd;                /* the context's; ours to close */
 } DiskDevice;
 
 /* System partitions, recognised by their GPT partition type (docs/VINTNER_BOOT.md section 4.1). They hold boot
