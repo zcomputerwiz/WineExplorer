@@ -14,6 +14,7 @@
 #   desktop  a program on a desktop that is not shown (as those of session 0)
 #   nofocus  the window in front has no focus window: no message, the layout is right
 #   keys     a program that asks for keyboard messages only
+#   late     one that has not read its messages yet when the user changes the layout after the keyboard's map: the change stays
 #   started  a program started after the change has the new layout, without a message
 #   remap    the second layout is taken away while it is active
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end, as is $WINEPREFIX-other). BITS: "64 32".
@@ -22,7 +23,7 @@
 OUT=${OUT:-/root/layout-out}
 export WINEPREFIX=${WINEPREFIX:-/root/layout-pfx}
 OTHER=$WINEPREFIX-other
-ROWS=${ROWS:-german russian one set onfocus behind other desktop nofocus keys started remap}
+ROWS=${ROWS:-german russian one set onfocus behind other desktop nofocus keys late started remap}
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)
 TOOLS=${TOOLS:-$OUT/tools}
 for p in "$WINEPREFIX" "$OTHER"; do [ ! -e "$p" ] || { echo "refusing to run: $p exists (it is made new and removed)"; exit 2; }; done
@@ -146,6 +147,9 @@ for bits in ${BITS:-64 32}; do
         keys)
             start p keys; new p; change; new p; is "the change" "$GOT" "CHANGE 00 04070407; "
             typing; new p; is "the keys" "$GOT" "$DE" ;;
+        late)
+            start p late; layouts us,de; press 50; sleep 1; change; is "the user takes German" "$(group)" 1
+            go p; sleep 1; is "it reads its messages, and German stays" "$(group)" 1 ;;
         started)
             press 50; change; is "the layout of the X server" "$(group)" 1
             start p; new p; is "its layout" "$GOT" "READY 04070407 2: 04090409 04070407; "

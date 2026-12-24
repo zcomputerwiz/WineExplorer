@@ -10,6 +10,7 @@
  *   set=HEX     ActivateKeyboardLayout when a file LOG.go appears; SET old error layout
  *   onfocus=HEX the same when its window gets the focus for the first time
  *   keys        asks for keyboard messages only, as some games do
+ *   late        the same until a file LOG.go appears, then for all: it reads older messages late
  *   nofocus     the window is in front, but no window has the focus
  *   desktop     on a desktop of its own that is not the one shown (in front there, nobody sees it)
  *   ask         LAYOUT front: the layout of the thread in front whenever it is another, as an indicator asks for it
@@ -89,7 +90,7 @@ int main( int argc, char **argv )
     onfocus = word( argc, argv, "onfocus=" );
     x = word( argc, argv, "x=" );
     snprintf( go, sizeof(go), "%s.go", argv[2] );
-    if (word( argc, argv, "keys" )) first = WM_KEYFIRST, last = WM_KEYLAST;
+    if (word( argc, argv, "keys" ) || word( argc, argv, "late" )) first = WM_KEYFIRST, last = WM_KEYLAST;
     if (word( argc, argv, "desktop" ) && !SetThreadDesktop( CreateDesktopW( L"layout-switch", NULL, NULL, 0, GENERIC_ALL, NULL ) )) say( "no desktop %lu", GetLastError() );
     RegisterClassW( &cls );
     hwnd = CreateWindowW( L"layout switch", x ? L"layout switch 2" : L"layout switch", WS_OVERLAPPEDWINDOW | WS_VISIBLE, x ? atoi( x ) : 200, 200, 300, 200, 0, 0, cls.hInstance, NULL );
@@ -108,6 +109,11 @@ int main( int argc, char **argv )
     {
         while (PeekMessageW( &msg, 0, first, last, PM_REMOVE )) { TranslateMessage( &msg ); DispatchMessageW( &msg ); }
         MsgWaitForMultipleObjects( 0, NULL, FALSE, 50, first ? QS_KEY : QS_ALLINPUT );
+        if (last && word( argc, argv, "late" ) && GetFileAttributesA( go ) != INVALID_FILE_ATTRIBUTES)
+        {
+            first = last = 0;
+            say( "SET, all messages" );
+        }
         if (set && GetFileAttributesA( go ) != INVALID_FILE_ATTRIBUTES)
         {
             HKL old = ActivateKeyboardLayout( (HKL)(ULONG_PTR)strtoul( set, NULL, 16 ), 0 );

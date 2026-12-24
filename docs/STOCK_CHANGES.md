@@ -12199,7 +12199,8 @@ same handle, list, messages and key table.
   Windows gives nothing. A key goes up as the virtual key that went down.
 - `x11drv_update_keyboard_layout` gives the thread in front the layout that is active in the X server, when it changes (`XkbStateNotify`, group only)
   and when the thread comes to the front (`event.c`). The thread is told in the event's handler, as with `FocusIn`; a posted message would not
-  reach a program that asks for keys only. `WM_INPUTLANGCHANGE` goes to the focus window, no `WM_INPUTLANGCHANGEREQUEST`, as on Windows.
+  reach a program that asks for keys only. `WM_INPUTLANGCHANGE` goes to the focus window, no `WM_INPUTLANGCHANGEREQUEST`, as on Windows; a new
+  map of the keyboard posts one only when there is a single layout, since a program that reads it late would undo the user's next change.
 - `X11DRV_ActivateKeyboardLayout`: a program in front changes the group of the X server (`XkbLockGroup`), so native programs have the layout too;
   one behind changes its thread only. In front means here: in front among the windows of its desktop, and with the X focus. Another user's
   program or one of session 0 can be the first without the second. A window that is being activated gets the X focus after its messages; its
