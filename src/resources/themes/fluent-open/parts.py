@@ -47,12 +47,12 @@ def scaled(points, size):
 
 # ---- push button: a transparent pixel around it ----
 picture("BUTTON", 13, 11, [
-    box(1, 1, 11, 9, "#fdfdfd", "#d0d0d0", "#bababa", radius=0.2),   # normal
-    box(1, 1, 11, 9, "#e0eef9", "#0078d4", "#006bbe", radius=0.2),   # hot
-    box(1, 1, 11, 9, "#cce4f7", "#005499", radius=0.2),              # pressed
-    box(1, 1, 11, 9, "#f9f9f9", "#e9e9e9", radius=0.2),              # disabled
-    box(1, 1, 11, 9, "#fdfdfd", "#0078d4", "#006bbe", radius=0.2),   # default
-    box(1, 1, 11, 9, "#fdfdfd", "#0078d4", "#006bbe", radius=0.2),   # default, animated
+    box(1, 1, 11, 9, "#fdfdfd", "#d0d0d0", "#bababa", radius=3.5),   # normal
+    box(1, 1, 11, 9, "#e0eef9", "#0078d4", "#006bbe", radius=3.5),   # hot
+    box(1, 1, 11, 9, "#cce4f7", "#005499", radius=3.5),              # pressed
+    box(1, 1, 11, 9, "#f9f9f9", "#e9e9e9", radius=3.5),              # disabled
+    box(1, 1, 11, 9, "#fdfdfd", "#0078d4", "#006bbe", radius=3.5),   # default
+    box(1, 1, 11, 9, "#fdfdfd", "#0078d4", "#006bbe", radius=3.5),   # default, animated
 ])
 
 # ---- check box and radio button: normal, hot, pressed, disabled for each value ----
@@ -262,6 +262,13 @@ picture("MENUBARITEM", 11, 9, [NOTHING, veil(1, 9, 9, "rgba(0,0,0,0.04)", 1), ve
 picture("MENUITEM", 17, 11, [NOTHING, veil(3, 11, 11, "#f0f0f0", 3), NOTHING, veil(3, 11, 11, "#f0f0f0", 3)])
 picture("TASKSECONDARY", 1, 2, ['<rect width="1" height="1" fill="#dfdfdf"/><rect y="1" width="1" height="1" fill="#f0f0f0"/>'])
 picture("TASKLINE", 1, 2, ['<rect width="1" height="1" fill="#dfdfdf"/><rect y="1" width="1" height="1" fill="#ffffff"/>'])
+# the arrow that opens the details: normal, hot, pressed for closed and for open, then both disabled
+for size, width, height in ((19, 11, 5.5), (24, 13, 6.5), (29, 17, 8.5), (38, 22, 11), (48, 28, 14), (57, 33, 16.5)):
+    left, top = (size - width) / 2, (size - height) / 2
+    down = [(left + 0.7, top), (size / 2, top + height - 0.7), (left + width - 0.7, top)]
+    up = [(x, size - y) for x, y in down]
+    picture(f"TASKEXPANDO{size}", size, size, [line(p, c, size / 19) for p, c in ((down, "#666666"), (down, "#404040"), (down, "#202020"), (up, "#666666"),
+                                               (up, "#404040"), (up, "#202020"), (down, "#b0b0b0"), (up, "#b0b0b0"))])
 picture("MENUSEPARATOR", 13, 9, ['<rect x="6" y="4" width="1" height="1" fill="#d7d7d7"/>'])
 picture("MENUITEMKEY", 17, 11, [box(3, 0, 11, 11, "none", "#000000", radius=3)] * 2)
 # for the menus that programs draw themselves
