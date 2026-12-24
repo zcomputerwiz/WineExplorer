@@ -58,6 +58,7 @@
 #include <sodium.h>
 
 #include "account.h"
+#include "flag.h"
 #include "keyring.h"
 #include "lightdm.h"
 #include "protect.h"
@@ -129,6 +130,7 @@ struct job
     int            blank;         /* the account has no password: the shadow field is there and empty */
     enum protect_automatic automatic;
     unsigned int   used_ms;       /* of the deadline and the budget, before the child */
+    const char    *ccache;        /* the logon's Kerberos tickets, for a domain account's recovery service; or NULL */
 };
 
 /* ---- the child, which is the user ---- */
@@ -172,11 +174,12 @@ static void child_keep_kek( void *arg, const struct protect_kek *kek )
         syslog( LOG_AUTHPRIV | LOG_WARNING, "pam_wexprotect: the key of the new password cannot be kept or removed (error %d)", errno );
 }
 
-/* (the recovery service and its flag come with 4.9.10, 4) */
 static void child_recover( void *arg, enum protect_recover why )
 {
     const struct job *job = arg;
 
+    if (flag_set( job->account.sid_name, job->ccache ))
+        syslog( LOG_AUTHPRIV | LOG_INFO, "pam_wexprotect: %s: the recovery service cannot be asked for (error %d)", job->pw.pw_name, errno );
     if (why == PROTECT_NO_BACKUP)
         syslog( LOG_AUTHPRIV | LOG_INFO, "pam_wexprotect: %s: no domain controller has a copy of this account's key yet, so its protected data is not "
                 "bound to the password", job->pw.pw_name );
@@ -366,6 +369,7 @@ EXPORT int pam_sm_open_session( pam_handle_t *pamh, int flags, int argc, const c
     if ((user = get_item( pamh, PAM_USER )) && prepare_job( user, &job, buf, sizeof(buf) ))
     {
         job.password = password;
+        job.ccache = pam_getenv( pamh, "KRB5CCNAME" );
         asked = now_ms();
         if ((job.automatic = lightdm_ask( LIGHTDM, job.pw.pw_name, ASK_MS, &why )) == PROTECT_AUTOMATIC_UNKNOWN)
             pam_syslog( pamh, why == lightdm_missing ? LOG_DEBUG : LOG_WARNING, "lightdm's settings do not say whether %s is logged on automatically: %s. "

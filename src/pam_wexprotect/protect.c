@@ -65,6 +65,7 @@
 #define BACKUP_MAX      1024
 #define BACKUPS_MAX     4           /* for one record: keys of the domain over time */
 #define PENDING_MAX     3           /* earlier passwords of one record */
+#define REFUSED_FOR     (24 * 3600) /* s; so long a controller has to refuse before a record is given up */
 
 _Static_assert( sizeof(((struct protect_kek *)0)->key) == crypto_aead_xchacha20poly1305_ietf_KEYBYTES, "the key's size" );
 _Static_assert( SALT_SIZE == 16 && NONCE_SIZE == 24 && PASSWORD_PAYLOAD_SIZE == 114, "the file's layout" );
@@ -359,7 +360,7 @@ static int open_from_file( const struct wexprot_record *rec, uint8_t secret[WEXP
 int protect_open_folder( int home_fd, int create )
 {
     char path[] = PROTECT_FOLDER, *part, *save;
-    int fd = dup( home_fd ), next;
+    int fd = dup( home_fd ), next, err;
     struct stat st;
 
     for (part = strtok_r( path, "/", &save ); part && fd != -1; part = strtok_r( NULL, "/", &save ))
@@ -367,7 +368,9 @@ int protect_open_folder( int home_fd, int create )
         next = openat( fd, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC );
         if (next == -1 && errno == ENOENT && create && (!mkdirat( fd, part, 0700 ) || errno == EEXIST))
             next = openat( fd, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC );
+        err = errno;
         close( fd );
+        errno = err;
         fd = next;
     }
     if (fd != -1 && (fstat( fd, &st ) || st.st_uid != getuid() || (st.st_mode & (S_IWGRP | S_IWOTH))))
@@ -491,6 +494,65 @@ static int commit( struct work *w )
         w->size = out_size;
     }
     return ret;
+}
+
+/* ---- a controller's refusals ("ID FIRST LATEST") ---- */
+
+/* the note's own name instead of the file's; the functions above do the rest */
+static struct protect refusal_note( const struct protect *ctx, char name[96] )
+{
+    struct protect note = *ctx;
+
+    snprintf( name, 96, "%s.refused", ctx->name );
+    note.name = name;
+    return note;
+}
+
+static int read_refusal( const struct protect *ctx, int dir_fd, const uint8_t id[WEXPROT_ID_SIZE], long long *first, long long *latest )
+{
+    char name[96], text[128], hex[2 * WEXPROT_ID_SIZE + 1], found[2 * WEXPROT_ID_SIZE + 1];
+    struct protect note = refusal_note( ctx, name );
+    uint8_t *data;
+    size_t size;
+
+    if (read_file( &note, dir_fd, &data, &size ) <= 0) return 0;
+    snprintf( text, sizeof(text), "%.*s", (int)(size < sizeof(text) ? size : sizeof(text) - 1), (const char *)data );
+    wexprot_free_data( data, size );
+    sodium_bin2hex( hex, sizeof(hex), id, WEXPROT_ID_SIZE );
+    return sscanf( text, "%32s %lld %lld", found, first, latest ) == 3 && !strcmp( found, hex ) && *first > 0 && *latest >= *first;
+}
+
+static int refused_for_long( const struct protect *ctx, int dir_fd, const uint8_t id[WEXPROT_ID_SIZE] )
+{
+    long long first, latest;
+
+    return read_refusal( ctx, dir_fd, id, &first, &latest ) && latest - first >= REFUSED_FOR;
+}
+
+void protect_note_refusal( const struct protect *ctx, int dir_fd, const uint8_t id[WEXPROT_ID_SIZE], int64_t now )
+{
+    char name[96], text[128], hex[2 * WEXPROT_ID_SIZE + 1];
+    struct protect note = refusal_note( ctx, name );
+    long long first, latest;
+    int len;
+
+    while (flock( dir_fd, LOCK_EX )) if (errno != EINTR) return;
+    /* (another record's, a damaged one or one from the future starts anew) */
+    if (!read_refusal( ctx, dir_fd, id, &first, &latest ) || latest > now) first = now;
+    sodium_bin2hex( hex, sizeof(hex), id, WEXPROT_ID_SIZE );
+    len = snprintf( text, sizeof(text), "%s %lld %lld\n", hex, first, (long long)now );
+    if (write_file( &note, dir_fd, (const uint8_t *)text, len, 0 )) report( ctx, "the refusal cannot be noted (error %d)", errno );
+    flock( dir_fd, LOCK_UN );
+}
+
+void protect_forget_refusal( const struct protect *ctx, int dir_fd )
+{
+    char name[96];
+
+    refusal_note( ctx, name );
+    while (flock( dir_fd, LOCK_EX )) if (errno != EINTR) return;
+    unlinkat( dir_fd, name, 0 );
+    flock( dir_fd, LOCK_UN );
 }
 
 /* ---- the two entry points ---- */
@@ -932,7 +994,7 @@ static int logon_once( const struct protect *ctx, int dir_fd, const char *passwo
             sodium_memzero( &kek, sizeof(kek) );
         }
     }
-    else if (ctx->domain && (skipped || has_backup( rec )))
+    else if (ctx->domain && (skipped || (has_backup( rec ) && !refused_for_long( ctx, dir_fd, rec->id ))))
     {
         /* Changed on another computer. Nothing here shows a reset, and nothing is given up: the controller can give the secret back. The key for the new
          * password is made now, before the older records are tried, since the password is only here now (4.9.4, D2) */
@@ -942,15 +1004,16 @@ static int logon_once( const struct protect *ctx, int dir_fd, const char *passwo
     }
     else if (ctx->domain)
     {
-        /* there is no copy that a controller could give back, so waiting would only keep the account from protecting anything new (4.9.10, C3) */
+        /* there is no copy that a controller could give back, or it has refused for a day, so waiting would only keep the account from protecting anything new (4.9.10, C3) */
         if (!add_new_secret( &w, password, secret, 1 ))
         {
             w.opened[1].tried = 1;
             if (!commit( &w ))
             {
-                report( ctx, "the password does not open the current record, and there is no copy at a domain controller: a new record is made, "
+                report( ctx, "the password does not open the current record, and no domain controller gives its key back: a new record is made, "
                         "the older ones are kept" );
                 ctx->keep_kek( ctx->arg, NULL );
+                protect_forget_refusal( ctx, dir_fd );
                 ctx->add_key( ctx->arg, w.file.records[0].id, secret );
                 memcpy( w.opened[0].secret, secret, sizeof(secret) );
                 w.opened[0].yes = new_password = 1;
@@ -1199,6 +1262,25 @@ int protect_use_kek( const struct protect *ctx, int dir_fd, const uint8_t id[WEX
         if (!i) break;
     }
     return ret;
+}
+
+int protect_read( const struct protect *ctx, int dir_fd, struct wexprot *file )
+{
+    struct work w;
+
+    if (start( &w, ctx, dir_fd )) return -1;
+    *file = w.file;
+    memset( &w.file, 0, sizeof(w.file) );
+    if (w.opened) sodium_memzero( w.opened, file->count * sizeof(*w.opened) );
+    finish( &w );
+    return 0;
+}
+
+size_t protect_backup_data( const struct wexprot_protector *prot, const uint8_t **wrapped )
+{
+    if (!is_backup( prot )) return 0;
+    *wrapped = prot->payload + BACKUP_WRAPPED;
+    return prot->len - BACKUP_WRAPPED;
 }
 
 int protect_secret_back( const struct protect *ctx, int dir_fd, const uint8_t id[WEXPROT_ID_SIZE], const uint8_t secret[WEXPROT_SECRET_SIZE] )

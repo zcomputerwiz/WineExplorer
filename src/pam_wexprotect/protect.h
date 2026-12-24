@@ -127,6 +127,16 @@ int protect_secret_back( const struct protect *ctx, int dir_fd, const uint8_t id
  * the controller has given back what it was made of */
 int protect_add_backup( const struct protect *ctx, int dir_fd, const uint8_t id[WEXPROT_ID_SIZE], const void *wrapped, size_t len );
 
+/* the file as it is now, for a look; wexprot_free. A file that is not there has no records */
+int protect_read( const struct protect *ctx, int dir_fd, struct wexprot *file );
+/* the wrapped copy in a protector: its length, or 0 when it is none of a known form */
+size_t protect_backup_data( const struct wexprot_protector *prot, const uint8_t **wrapped );
+
+/* When a proved controller refuses to give a record's secret back: the first time and the latest, in a file of its own beside the other, <SID>.refused. After a day of it a
+ * logon makes a new record (4.9.10, C3) */
+void protect_note_refusal( const struct protect *ctx, int dir_fd, const uint8_t id[WEXPROT_ID_SIZE], int64_t now );
+void protect_forget_refusal( const struct protect *ctx, int dir_fd );
+
 /* The controller gave SECRET back for it: active when that is the record's */
 int protect_confirm_backup( const struct protect *ctx, int dir_fd, const uint8_t id[WEXPROT_ID_SIZE], const void *wrapped, size_t len,
                             const uint8_t secret[WEXPROT_SECRET_SIZE] );

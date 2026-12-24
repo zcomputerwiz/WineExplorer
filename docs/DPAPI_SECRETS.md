@@ -737,6 +737,36 @@ and 11 with a domain user on the member, then 7 and 13.
 Tests: `test-protect` (`test_domain`; also with the address and undefined behaviour checks), and `test-pam.sh` through PAM with `test-domain`, which does the service's part without a controller. Broken on purpose, one rule at a time, nine of ten
 changes are noticed; the tenth ("never the last active copy") cannot happen while pending copies go first and four are allowed.
 
+The review of (a) and (b) was GO, and these came out of it: the KEK of **this** logon's password is kept *before* the file is written and dropped only after it (also at the user's own change), so a lost write or the deadline
+leaves the right one for the service; a logon that lost the race twice asks for the service too; at most three earlier passwords stay `pending`; `protect_secret_back` puts a restored secret into the keyring and links an older
+record to the current one, else every session would ask the controller for it again.
+
+**9. C5, measured (2026-12-24, lab domain, Samba 4.25.4).** With a controller, pam_winbind makes `FILE:/tmp/krb5cc_UID` and names it in `KRB5CCNAME`; the logoff removes it. A logon with cached credentials took 18 s with the cable out
+(winbind's own waiting, before `open_session`), names the same file, and there is none.
+
+| `winbind refresh tickets` | After the controller is back |
+|---|---|
+| not set (the join until now) | no ticket for the rest of the session (looked at for 6.5 min); winbind tried once and had no credentials for it ("no memory creds") |
+| `yes` | the ticket is there 8 s after the cable (1 s in a later run: winbind tries at times of its own), under the same name |
+
+So `wex-domain-join.sh` sets it. What it costs: winbindd, which is root, then keeps the passwords of logged-on domain users in its (locked) memory for as long as they are logged on. Computers that joined before need the line too.
+
+**10. (c) as built.** `wex-protect-recover` (C, the user's; `bkrp.c` speaks to the helper, `flag.c` has the flag) and three units of the user manager: `.path` on the flag, `.service`, `.timer` every quarter of an hour.
+
+- **The flag** (`/run/user/UID/wexprotect`): `recover` has the account's SID; the service's first step renames it to `recover.busy`, which also has the refusals in a row and the time before which nothing is asked (S2). A new logon's flag takes its
+  place, so a logon always tries at once. The tickets' name is in a file of its own, `ccache`, because a password change in a session (`passwd`) sets the flag without knowing it.
+- **One run:** the current record's secret from the keyring, else from a controller (its active copies, the newest first); then the kept KEK, and only then the secret into the keyring (S3 of the review); then the copy for the domain's
+  preferred key (format 3, and 2 when that is refused); then older records that nothing opened, which get their link.
+- **"Refused"** is the controller's own error, a copy the helper cannot read, or another secret than the record's. Everything else, a malformed answer too, is "unreachable" and never counts for C3.
+- **C3, second case:** the service notes the first and the latest refusal in `<SID>.refused`. A logon whose password opens nothing makes a new record when the two are a day apart. A session that is open then waits for its next logon: only a
+  logon has shown that the password is right.
+- Not in it: the server's part of the flag (N6: a DPAPI call that finds no secret sets it), a start when the network comes up (the timer's quarter of an hour covers it), and the emergency restore at the logon (d).
+
+Tests: `test-recover.sh`, on the member of the lab domain with real winbind, controller and helper: 42 checks for tests 2 to 5 and 10 of 4.9.7, S2, both cases of C3 and the older record's link. The module stood after `pam_winbind` as an
+`optional` line in the `login` stack and got the password there (N2). Only the refusing controller is played, by a program in the helper's place, and the day of refusals is written into the note. A copy in format 3 was taken by Samba, so
+format 2 has not been used here. The test starts the service by hand. The units were tried apart from it, under the user manager of a throwaway user: three flags one after the other start it three times, the path unit goes on waiting, a
+`recover.busy` that is not due stays, and without a flag the condition ends it. Not tried: a real domain logon with logind and the units together (step 5), and `lightdm` or `sshd` in place of `login`.
+
 ### 4.10 Step 2 in detail: the PAM module for local accounts
 
 Step 2 builds 4.8 for local accounts: `pam_wexprotect.so` (`auth`, `open_session`, `chauthtok`), `password`

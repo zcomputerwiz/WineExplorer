@@ -205,6 +205,8 @@ write_smb_conf()   # WORKGROUP REALM NETBIOS-NAME
     idmap config $1 : range = 20000-99999
     winbind use default domain = no
     winbind offline logon = yes
+    # else a session that began without a controller never gets a Kerberos ticket (docs/DPAPI_SECRETS.md 4.9.10)
+    winbind refresh tickets = yes
     template shell = /bin/bash
     template homedir = /home/%D/%U
 EOF

@@ -1446,6 +1446,31 @@ static void test_domain(void)
     logon( "beta" ); logon( "beta" );
     ok( !NET( 0 ) && !NET( 1 ) && key_count == 2, "the nets with a copy: %d %d, %d keys", NET( 0 ), NET( 1 ), key_count );
 
+    /* a controller that refuses: only after a day of it a new record, and the older one stays (C3) */
+    domain_account( "alpha", 1, id, secret );
+    protect_note_refusal( &ctx, dir_fd, id, 1000000 );
+    logon( "beta" );
+    ok( file.count == 1 && has_kek, "a new record after one refusal" );
+    protect_note_refusal( &ctx, dir_fd, id, 1000000 + 3600 );
+    logon( "beta" );
+    ok( file.count == 1, "a new record after an hour of refusals" );
+    protect_note_refusal( &ctx, dir_fd, wrong, 1000000 + 90000 );
+    logon( "beta" );
+    ok( file.count == 1, "another record's refusals counted" );
+    protect_note_refusal( &ctx, dir_fd, id, 2000000 );
+    protect_note_refusal( &ctx, dir_fd, id, 1000 );
+    protect_note_refusal( &ctx, dir_fd, id, 2000 );
+    logon( "beta" );
+    ok( file.count == 1, "a clock that was set back made a day" );
+    protect_forget_refusal( &ctx, dir_fd );
+    protect_note_refusal( &ctx, dir_fd, id, 1000000 );
+    protect_note_refusal( &ctx, dir_fd, id, 1000000 + 86400 );
+    logon( "beta" );
+    ok( file.count == 2 && key_count == 1 && !has_kek && NET( 0 ) == 1 && wanted == PROTECT_NO_BACKUP && BACKUP( 1, WEXPROT_ACTIVE ) == 1, "after a day of refusals" );
+    ok( faccessat( dir_fd, "S-1-5-21-1-2-3-1000.refused", F_OK, 0 ), "the note stayed" );
+    logon( "alpha" );
+    ok( file.count == 2 && has_key( id ), "the older record's own password" );
+
     /* never more than four copies, and never without the last active one */
     domain_account( "alpha", 1, id, secret );
     for (i = 2; i < 9; i++)

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# WineExplorer: a unit of the USER manager (/usr/lib/systemd/user). For a domain account: lets a domain controller give the key of its protected data
+# back after a password change elsewhere, and makes the copy that it needs for that (docs/DPAPI_SECRETS.md 4.9.10). Started by the path unit when
+# pam_wexprotect asks for it, and by the timer while something is left
+[Unit]
+Description=Domain recovery of this account's protected data (WineExplorer)
+ConditionPathExists=|%t/wexprotect/recover
+ConditionPathExists=|%t/wexprotect/recover.busy
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/wineexplorer/wex-protect-recover
+TimeoutStartSec=5min
+LimitCORE=0
+NoNewPrivileges=yes
