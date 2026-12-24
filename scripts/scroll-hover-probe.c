@@ -158,6 +158,13 @@ static DWORD WINAPI dragger( void *arg )
     return 0;
 }
 
+static DWORD WINAPI clicker( void *arg )
+{
+    Sleep( 400 );
+    button( MOUSEEVENTF_LEFTUP );
+    return 0;
+}
+
 int WINAPI wWinMain( HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int show )
 {
     WNDCLASSW cls = { 0, proc, 0, 0, instance, NULL, NULL, (HBRUSH)(COLOR_WINDOW + 1), NULL, L"ScrollHoverProbe" };
@@ -222,6 +229,18 @@ int WINAPI wWinMain( HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int sho
     WaitForSingleObject( thread, 5000 );
     pump( 300 );
     check( "released beside the bar", first, SB_VERT, 2 );
+
+    /* released on the bar, and then away in one step */
+    pt = thumb_point( first, SB_VERT );
+    move( pt.x, pt.y );
+    thread = CreateThread( NULL, 0, clicker, NULL, 0, NULL );
+    button( MOUSEEVENTF_LEFTDOWN );
+    pump( 800 );
+    WaitForSingleObject( thread, 5000 );
+    check( "released on the bar", first, SB_VERT, 6 );
+    SetCursorPos( rect.left + 150, rect.top + 150 );
+    pump( 400 );
+    check( "away after the release", first, SB_VERT, 2 );
 
     EnableWindow( control, FALSE );
     pump( 200 );
