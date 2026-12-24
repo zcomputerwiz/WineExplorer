@@ -12261,3 +12261,9 @@ without the host, as before.
   tells the program why one cannot be opened. Media Foundation is started once in it and never stopped: `MFShutdown` waits for the callbacks of
   its workers, and the last reference to an engine may be given up in one of them.
 - Test: `dlls/windows.media.playback.mediaplayer/tests/mediaplayer.c` (`test_playing`), a second of silence.
+
+## mfmediaengine: a muted engine is silent (Wine branch `claude/media-player-engine`, 2026-12-24)
+
+- `dlls/mfmediaengine/main.c`: `IMFMediaEngine::SetMuted` only noted the wish and sent the event; the sound went on. `media_engine_apply_volume` now
+  gives the audio renderer 0 while the engine is muted, and `SetMuted` calls it. `GetVolume` keeps telling the volume that was set.
+- Checked by recording the output of a private sound server (440 Hz, full and half volume, muted, loud, paused).
