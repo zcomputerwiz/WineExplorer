@@ -9515,6 +9515,8 @@ PWD_DIR="$ROOT/pamwex"; rm -rf "$PWD_DIR"; cp -r "$SRC/src/pam_wexprotect" "$PWD
     make -s -C "$PWD_DIR" clean all test-keyring >"$ROOT/pamwex.log" 2>&1 || { tail -5 "$ROOT/pamwex.log" >&2; fail "s0_dpapi_logon: cannot build the module"; }
 mkdir -p "$PWD_DIR/pam.d"; for i in auth account session password; do echo "$i required pam_deny.so"; done > "$PWD_DIR/pam.d/other"
 printf 'auth [success=1 default=ignore] pam_unix.so\nauth requisite pam_deny.so\nauth optional %s/pam_wexprotect.so\nauth required pam_permit.so\naccount required pam_permit.so\nsession required pam_permit.so\nsession optional %s/pam_wexprotect.so\n' "$PWD_DIR" "$PWD_DIR" > "$PWD_DIR/pam.d/login"
+# the module binds nothing when the common password stack has no line of it (DPAPI_SECRETS 4.9.11, P1)
+printf 'password required pam_deny.so\npassword optional %s/pam_wexprotect.so\n' "$PWD_DIR" > "$PWD_DIR/pam.d/common-password"
 make -s -C "$PWD_DIR" check >"$ROOT/pamwex.log" 2>&1 || { grep FAIL "$ROOT/pamwex.log" >&2; fail "s0_dpapi_logon: the module's own tests"; }
 ok dpl_the_modules_own_tests
 STD_ID="$(id -u "$STD")"; STD_HOME="$(getent passwd "$STD" | cut -d: -f6)"; DPH="$STD_HOME/.local/share/wineexplorer/protect"
@@ -9538,6 +9540,9 @@ PA="$(pl_pw)"; PB="$(pl_pw)"; pl_set "$PA"
 # a program first, then the logon: the module reads the file that Wine's server made, and binds its secret to the password
 U0="$(dp_blob "$(dpl_user prot user)")"; [ -n "$U0" ] || plfail "s0_dpapi_logon: no blob before a logon"
 pl_logon "$PA"; pl_is dpl_the_module_opens_the_servers_file '^record=0 open=yes .*file.*password|^record=0 open=yes password.*file' "$(pl_file)"
+mv "$PWD_DIR/pam.d/common-password" "$PWD_DIR/pam.d/away"; pl_logon "$PA"
+pl_is dpl_nothing_is_bound_without_the_line_in_the_password_stack '^record=0 open=yes .*file.*password|^record=0 open=yes password.*file' "$(pl_file)"
+mv "$PWD_DIR/pam.d/away" "$PWD_DIR/pam.d/common-password"
 pl_logon "$PA"; pl_is dpl_the_second_logon_leaves_the_password_only '^record=0 open=yes password$' "$(pl_file)"
 pl_is dpl_an_older_blob_opens_with_the_key_from_the_logon '^unprot=0x0 match=1$' "$(dpl_user unprot "$U0")"
 U1="$(dp_blob "$(dpl_user prot user)")"; [ -n "$U1" ] || plfail "s0_dpapi_logon: no blob after a logon"
