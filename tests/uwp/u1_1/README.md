@@ -199,6 +199,7 @@ passes; the stress loops take 160 to 240 ms.
   empty and `GetLastChangeId` gives 0; `StorageLibraryLastChangeId.Unknown` is the largest 64-bit number. Wine watches no
   files: its first batch has one change, `ChangeTrackingLost`, with the id Unknown, until it is accepted or the tracker is
   reset; then it is empty with the id 0. A program that keeps a list of files reads them all again after such a change.
+  Known limit: such an empty batch does not mean that no file has changed, only that Wine has nothing more to say.
 
 Wine, 2026-11-13, candidate `u11-2` of `codex/uwp-runtime`: the same `view.exe` bits pass all 59 checks on x64 and
 x86 (`run-wine-lifecycle.sh` runs application `ViewStorage` after the application data runs). What is in Wine now:
