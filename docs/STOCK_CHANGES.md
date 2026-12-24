@@ -12186,3 +12186,18 @@ without the host, as before.
 - WineExplorer: `src/dlls/wexshell/toastpipe.c`, `toastqueue.c`, `toasts.c`, `systray.c`; `src/include/wexcaller.h` (who a pipe's caller is,
   shared with `appservicebroker`).
 - Tests: `dlls/wpnapps/tests/wpnapps.c`; WineExplorer `tests/toast` (`queuetest`, `messagetest`, `run-toasts.sh` with the shell on Xvfb).
+
+## windows.globalization, twinapi.appcore: what Windows' Clock asks for (2026-12-24)
+
+- `dlls/windows.globalization/main.c` (Wine branch `claude/week-start`): `GlobalizationPreferences` gives the first day of the week,
+  the calendar, the clock and the currency of the user's locale; `WeekStartsOn` was E_NOTIMPL, the others empty lists.
+- `dlls/windows.globalization/date_time_formatter.c` (`claude/datetime-patterns`): `DateTimeFormatter` works by patterns
+  (`{hour.integer}:{minute.integer(2)}`), an application's own or those of a template, which come from the locale's NLS patterns and have
+  left-to-right marks around their parts, as on Windows. Templates that Windows refuses are E_INVALIDARG; before, they gave a short date.
+  `FormatUsingTimeZone` knows the time zones of `calendar.c`; before, every zone but UTC was the local one.
+- `dlls/windows.globalization/calendar.c`, `private.h`: `time_zone_convert` for the formatter; names of time zones whatever their case.
+- `dlls/twinapi.appcore/secondary_tile.c` (new), `async_value.c`, `main.c`, `private.h`, `classes.idl`, `Makefile.in`;
+  `include/windows.ui.startscreen.idl`, `include/windows.ui.popups.idl` (`claude/secondary-tile`): the statics of
+  `Windows.UI.StartScreen.SecondaryTile`: no tile exists, the lists are empty; a program without a package gets ERROR_NOT_FOUND. Making a
+  tile is not implemented.
+- Tests: `dlls/windows.globalization/tests/globalization.c`, `dlls/twinapi.appcore/tests/activities.c`; the new checks pass on Windows 11 too.
