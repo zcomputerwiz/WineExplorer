@@ -12372,6 +12372,8 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   items the style draws paints its background each time, because the look is translucent. Version 5 of the library has none of this.
 - `dlls/comctl32_v6/taskdialog.c`: with a style that has `TDLG_PRIMARYPANEL`, the panels, the line above the footer, the font and colour of the
   instruction, and a little more room between the panels. Without one nothing changes.
+- The same file, with every theme: the text after the first line break of a command link is its note (`BCM_SETNOTE`), as Windows documents it.
+  Before, both were the button's text, in one size. Test: `comctl32` taskdialog, `test_command_link_note`.
 - Test: `scripts/wexbuild-root/x11-fluent-style.sh`.
 
 ## uxtheme: sections of an application, and dark mode (2026-12-24)
