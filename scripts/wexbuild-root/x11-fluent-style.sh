@@ -20,6 +20,7 @@ $CC -O2 -municode -o "$OUT/numbers.exe" "$SELF_DIR/../style-numbers-probe.c" -lu
 $CC -O2 -municode -mwindows -o "$OUT/gallery.exe" "$SELF_DIR/../theme-gallery-probe.c" -luxtheme -lcomctl32 -lgdi32 -luser32 -ladvapi32 || exit 2
 $CC -O2 -municode -mwindows -o "$OUT/scroll.exe" "$SELF_DIR/../scroll-hover-probe.c" -lgdi32 -luser32 -lcomctl32 || exit 2
 $CC -O2 -municode -mwindows -o "$OUT/layout.exe" "$SELF_DIR/../control-layout-probe.c" -luxtheme -lcomctl32 -lgdi32 -luser32 || exit 2
+$CC -O2 -municode -mwindows -o "$OUT/dark.exe" "$SELF_DIR/../dark-controls-probe.c" -luxtheme -lcomctl32 -lgdi32 -luser32 || exit 2
 $CC -O2 -municode -mwindows -o "$OUT/task.exe" "$SELF_DIR/../task-dialog-probe.c" -lcomctl32 -lgdi32 -luser32 || exit 2
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINE_X11_RETAIN_DESKTOP=1
 unset WAYLAND_DISPLAY DISPLAY
@@ -71,7 +72,8 @@ theme Classic; gallery; look classic
 theme Fluent; look fluent                       # the gallery was made with Classic
 ./wine taskkill /f /im gallery.exe >/dev/null 2>&1; gallery states; look fluent-states
 ./wine taskkill /f /im gallery.exe >/dev/null 2>&1; timeout 60 ./wine "$OUT/scroll.exe" "Z:$OUT/scroll.log" >/dev/null 2>&1
-tr -d '\r' <"$OUT/scroll.log" >"$OUT/scroll.txt"; layout fluent; timeout 60 ./wine "$OUT/task.exe" "Z:$OUT/task" >/dev/null 2>&1; gallery
+tr -d '\r' <"$OUT/scroll.log" >"$OUT/scroll.txt"; layout fluent; timeout 60 ./wine "$OUT/task.exe" "Z:$OUT/task" >/dev/null 2>&1
+timeout 60 ./wine "$OUT/dark.exe" "Z:$OUT/dark" >/dev/null 2>&1; gallery
 theme Classic; look classic-again
 theme Luna; look luna
 theme Fluent; theme Luna; look luna-again
@@ -140,6 +142,11 @@ check("tool tips: no frame of the window with Fluent, but with Luna", frames(num
       " ".join(frames(numbers)[:1] + frames(luna)[:1]))
 n = part(shot("luna", "tip"), (0xff, 0xff, 0xe1)); check("Luna's tool tip is the old one", n > 400, f"{n} yellow pixels")
 n = part(shot("luna", "menu"), (0xf9, 0xf9, 0xf9)); check("Luna's menu too", n < 1000, f"{n} pixels of Fluent's colour, some are in the shadow")
+im = Image.open(f"{out}/dark-tree.bmp").convert("RGB")
+for what, place, want in (("push button", (20, 15), (0x33,) * 3), ("list of a combo box", (20, 108), (0x33,) * 3), ("scroll bar of a text", (285, 230), (0x17,) * 3),
+                          ("scroll bar of a tree", (605, 130), (0x17,) * 3), ("scroll bar", (20, 288), (0x17,) * 3), ("background of a tree", (560, 60), (0x20,) * 3)):
+    check(f"dark look: {what}", im.getpixel(place) == want, "%02x%02x%02x" % im.getpixel(place))
+n = part(im, (0x60, 0xcd, 0xff)); check("dark look: marks and the selected item of the tree in light blue", n > 200, f"{n} pixels")
 def task(name): return Image.open(f"{out}/task-{name}.bmp").convert("RGB")
 im = task("full"); column = [im.getpixel((1, y)) for y in range(im.height)]
 check("task dialog: a white panel, a line, a gray one", column[0] == (255, 255, 255) and column[-1] == (0xf0, 0xf0, 0xf0) and column.count((0xdf, 0xdf, 0xdf)) == 2,
