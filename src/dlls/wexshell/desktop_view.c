@@ -537,7 +537,10 @@ static void show_desktop_listings(void)
             const struct desktop_entry *entry = &list->entries[j];
             if (add_desktop_item(entry->type, entry->name, entry->path,
                                  entry->icon ? CopyIcon(entry->icon) : NULL, col, row))
+            {
+                TRACE("Published Desktop item %s\n", debugstr_w(entry->path));
                 next_cell(&row, &col);
+            }
         }
     }
 

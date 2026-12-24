@@ -200,11 +200,22 @@ static BOOL wait_file(const WCHAR *path)
 
 static int make_menu_link(const WCHAR *kind, const WCHAR *target)
 {
-    WCHAR dir[MAX_PATH], link[MAX_PATH];
+    WCHAR dir[MAX_PATH], link[MAX_PATH], blocked[MAX_PATH];
     int csidl = !wcscmp(kind, L"programs") ? CSIDL_PROGRAMS : CSIDL_RECENT;
+    unsigned int i;
 
-    if (FAILED(SHGetFolderPathW(NULL, csidl | CSIDL_FLAG_CREATE, NULL, 0, dir)) ||
-        swprintf(link, ARRAYSIZE(link), L"%ls\\FreezeMenu.lnk", dir) < 0) return 2;
+    if (FAILED(SHGetFolderPathW(NULL, csidl | CSIDL_FLAG_CREATE, NULL, 0, dir))) return 2;
+    if (!wcscmp(kind, L"recent-quota"))
+    {
+        for (i = 0; i < 8; ++i)
+        {
+            if (swprintf(link, ARRAYSIZE(link), L"%ls\\FreezeRecent%u.lnk", dir, i) < 0 ||
+                swprintf(blocked, ARRAYSIZE(blocked), L"%ls\\Recent%u", target, i) < 0 ||
+                make_link(link, blocked)) return 2;
+        }
+        return 0;
+    }
+    if (swprintf(link, ARRAYSIZE(link), L"%ls\\FreezeMenu.lnk", dir) < 0) return 2;
     return make_link(link, target);
 }
 
@@ -222,6 +233,19 @@ static HWND open_start_panel(HWND tray)
         Sleep(100);
     }
     return NULL;
+}
+
+static HWND find_shell_popup(void)
+{
+    HWND popup = NULL;
+
+    while ((popup = FindWindowExW(NULL, popup, L"#32768", NULL)))
+    {
+        DWORD pid;
+        GetWindowThreadProcessId(popup, &pid);
+        if (pid == shell_pid && IsWindowVisible(popup)) break;
+    }
+    return popup;
 }
 
 static int make_art_programs(void)
@@ -264,13 +288,7 @@ static int check_fresh_menu(HWND panel, LPARAM point, BOOL programs, BOOL art, c
     if (!PostMessageW(panel, WM_LBUTTONDOWN, MK_LBUTTON, point)) return 2;
     for (i = 0; i < 50; i++)
     {
-        while ((popup = FindWindowExW(NULL, popup, L"#32768", NULL)))
-        {
-            DWORD pid;
-            GetWindowThreadProcessId(popup, &pid);
-            if (pid == shell_pid && IsWindowVisible(popup)) break;
-        }
-        if (popup) break;
+        if ((popup = find_shell_popup())) break;
         Sleep(100);
     }
     if (!popup)
@@ -345,6 +363,7 @@ int wmain(int argc, WCHAR **argv)
     HWND tray, panel, toolbar = NULL;
     BOOL close_test, visual, menu, toolbar_test, task_test, wallpaper_test;
     BOOL theme_test, open_test, delete_test, fresh_menu, programs_menu, art_menu;
+    BOOL recent_quota;
     WCHAR theme_path[MAX_PATH];
     LPARAM menu_point = 0;
     unsigned int i;
@@ -373,7 +392,8 @@ int wmain(int argc, WCHAR **argv)
     art_menu = !wcscmp(argv[1], L"programs-art");
     fresh_menu = art_menu || !wcscmp(argv[1], L"programs-fresh") || !wcscmp(argv[1], L"recent-fresh");
     programs_menu = art_menu || !wcscmp(argv[1], L"programs") || !wcscmp(argv[1], L"programs-fresh");
-    menu = programs_menu || fresh_menu || !wcscmp(argv[1], L"recent");
+    recent_quota = !wcscmp(argv[1], L"recent-quota");
+    menu = programs_menu || fresh_menu || recent_quota || !wcscmp(argv[1], L"recent");
     toolbar_test = !wcscmp(argv[1], L"toolbar");
     task_test = !wcscmp(argv[1], L"task");
     wallpaper_test = !wcscmp(argv[1], L"wallpaper");
@@ -435,7 +455,7 @@ int wmain(int argc, WCHAR **argv)
         }
         add(panel);
         menu_point = programs_menu ? MAKELPARAM(80, 383) : MAKELPARAM(270, 104);
-        if (fresh_menu) Sleep(500); /* let the unused Start-open prefetch finish */
+        if (fresh_menu || recent_quota) Sleep(500); /* let the unused Start-open prefetch finish */
     }
     if (visual)
     {
@@ -509,14 +529,18 @@ int wmain(int argc, WCHAR **argv)
     if (wallpaper_test) printf("armed test wallpaper %s\n", test_wallpaper_visible() ? "still visible" : "not visible");
     if (menu)
     {
-        HWND popup = NULL;
-        while ((popup = FindWindowExW(NULL, popup, L"#32768", NULL)))
-        {
-            DWORD pid;
-            GetWindowThreadProcessId(popup, &pid);
-            if (pid == shell_pid && IsWindowVisible(popup)) break;
-        }
+        HWND popup = find_shell_popup();
         printf("armed Start popup %s\n", popup ? "visible" : "not visible");
+        if (recent_quota)
+        {
+            if (!popup || !PostMessageW(popup, WM_KEYDOWN, VK_ESCAPE, 0)) return 2;
+            for (i = 0; i < 50 && find_shell_popup(); ++i) Sleep(20);
+            if (i == 50 || !SendMessageTimeoutW(desktop, WM_KEYDOWN, VK_F5, 0, SMTO_BLOCK, 1000, NULL))
+            {
+                puts("FAIL could not dismiss Recent and refresh Desktop");
+                return 2;
+            }
+        }
     }
     if (open_test || delete_test)
     {

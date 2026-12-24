@@ -14,6 +14,7 @@ struct path_job
     HANDLE done;
     HMODULE module;
     unsigned int slot;
+    BOOL icon;
     WCHAR *key;
     void *context;
     void (*run)(void *);
@@ -56,12 +57,12 @@ static DWORD WINAPI run_job(void *arg)
     FreeLibraryAndExitThread(module, 0);
 }
 
-struct path_job *path_job_start(const WCHAR *key, void *context, void (*run)(void *),
-                                void (*destroy)(void *))
+static struct path_job *start_job(const WCHAR *key, void *context, void (*run)(void *),
+                                  void (*destroy)(void *), BOOL icon)
 {
     struct path_job *job;
     HANDLE thread;
-    unsigned int i, slot = MAX_PATH_JOBS;
+    unsigned int i, icons = 0, slot = MAX_PATH_JOBS;
 
     if (!(job = calloc(1, sizeof(*job)))) return NULL;
     if (!(job->key = wcsdup(key)) || !(job->done = CreateEventW(NULL, TRUE, FALSE, NULL))) goto failed;
@@ -71,12 +72,18 @@ struct path_job *path_job_start(const WCHAR *key, void *context, void (*run)(voi
     job->context = context;
     job->run = run;
     job->destroy = destroy;
+    job->icon = icon;
     AcquireSRWLockExclusive(&slots_lock);
     for (i = 0; i < MAX_PATH_JOBS; ++i)
     {
-        if (slots[i] && CompareStringOrdinal(slots[i]->key, -1, key, -1, TRUE) == CSTR_EQUAL) break;
-        if (!slots[i] && slot == MAX_PATH_JOBS) slot = i;
+        if (slots[i])
+        {
+            if (CompareStringOrdinal(slots[i]->key, -1, key, -1, TRUE) == CSTR_EQUAL) break;
+            if (slots[i]->icon) ++icons;
+        }
+        else if (slot == MAX_PATH_JOBS) slot = i;
     }
+    if (icon && icons >= MAX_PATH_ICON_JOBS) slot = MAX_PATH_JOBS;
     if (i == MAX_PATH_JOBS && slot < MAX_PATH_JOBS) slots[job->slot = slot] = job;
     ReleaseSRWLockExclusive(&slots_lock);
     if (i != MAX_PATH_JOBS || slot == MAX_PATH_JOBS) goto failed;
@@ -94,6 +101,16 @@ failed:
     free(job->key);
     free(job);
     return NULL;
+}
+
+struct path_job *path_job_start(const WCHAR *key, void *context, void (*run)(void *), void (*destroy)(void *))
+{
+    return start_job(key, context, run, destroy, FALSE);
+}
+
+struct path_job *path_job_start_icon(const WCHAR *key, void *context, void (*run)(void *), void (*destroy)(void *))
+{
+    return start_job(key, context, run, destroy, TRUE);
 }
 
 BOOL path_job_wait(struct path_job *job, DWORD timeout)

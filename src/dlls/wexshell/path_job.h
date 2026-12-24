@@ -8,11 +8,15 @@
 
 struct path_job;
 
+#define MAX_PATH_ICON_JOBS 4
+
 /* The submitter owns context on failure. On success the job owns it, and
  * destroy may run on either thread (so no apartment-bound interfaces).
  * A job never owns a window. The caller may release it without waiting. */
 struct path_job *path_job_start(const WCHAR *key, void *context, void (*run)(void *),
                                 void (*destroy)(void *));
+struct path_job *path_job_start_icon(const WCHAR *key, void *context, void (*run)(void *),
+                                     void (*destroy)(void *));
 BOOL path_job_wait(struct path_job *job, DWORD timeout);
 /* Only the submitter may take the context, after a successful wait. */
 void path_job_take_context(struct path_job *job);

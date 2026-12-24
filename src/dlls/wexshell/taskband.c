@@ -194,7 +194,7 @@ static const struct process_art *get_process_art(DWORD pid, const WCHAR *path, D
         struct path_job *job;
         if (!(art = calloc(1, sizeof(*art)))) return NULL;
         lstrcpyW(art->path, path);
-        if (!(job = path_job_start(path, art, read_process_art, free_process_art)))
+        if (!(job = path_job_start_icon(path, art, read_process_art, free_process_art)))
         {
             free(art);
             return NULL;

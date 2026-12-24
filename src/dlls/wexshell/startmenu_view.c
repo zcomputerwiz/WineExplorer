@@ -470,7 +470,7 @@ static void fill_file_menu_icons(HMENU top, HMENU const *menus, UINT first, cons
                 if (!(result = calloc(1, sizeof(*result)))) break;
                 lstrcpyW(result->path, paths[i]);
                 result->size = 16;
-                icons[i].job = path_job_start(result->path, result, read_file_menu_icon, free_file_menu_icon);
+                icons[i].job = path_job_start_icon(result->path, result, read_file_menu_icon, free_file_menu_icon);
                 if (icons[i].job) icons[i].result = result;
                 else free(result);
             }
@@ -576,10 +576,11 @@ static BOOL pump_program_icons(void)
         struct file_menu_icon *result;
         if (!entry->used || entry->ready) continue;
         pending = TRUE;
-        if (entry->job || active >= 8 || !(result = calloc(1, sizeof(*result)))) continue;
+        if (active >= MAX_PATH_ICON_JOBS) break;
+        if (entry->job || !(result = calloc(1, sizeof(*result)))) continue;
         lstrcpyW(result->path, entry->path);
         result->size = entry->size;
-        entry->job = path_job_start(entry->path, result, read_file_menu_icon, free_file_menu_icon);
+        entry->job = path_job_start_icon(entry->path, result, read_file_menu_icon, free_file_menu_icon);
         if (entry->job)
         {
             entry->result = result;
@@ -1049,7 +1050,7 @@ static void CALLBACK update_program_icons(HWND hwnd, UINT msg, UINT_PTR id, DWOR
 
 static void queue_program_icons(void)
 {
-    if (g_startbutton_hwnd) SetTimer(g_startbutton_hwnd, IDT_PROGRAM_ICONS, 25, update_program_icons);
+    if (g_startbutton_hwnd) SetTimer(g_startbutton_hwnd, IDT_PROGRAM_ICONS, 10, update_program_icons);
 }
 
 static void set_program_menu_icons(ULONGLONG until)

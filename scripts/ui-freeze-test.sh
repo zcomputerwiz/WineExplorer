@@ -4,13 +4,13 @@
 set -euo pipefail
 
 source_dir=$(cd -- "$(dirname -- "$0")" && pwd)
-usage() { echo "Usage: $0 WOW64_BUILD OWNED_OUTPUT_PARENT desktop|shortcut|drive|folder|server|close|visual|programs|recent|programs-fresh|recent-fresh|programs-art|toolbar|task|wallpaper|theme|shortcut-action|shortcut-local|delete-action|delete-local [32|64]" >&2; exit 2; }
+usage() { echo "Usage: $0 WOW64_BUILD OWNED_OUTPUT_PARENT desktop|shortcut|drive|folder|server|close|visual|programs|recent|programs-fresh|recent-fresh|programs-art|recent-quota|toolbar|task|wallpaper|theme|shortcut-action|shortcut-local|delete-action|delete-local [32|64]" >&2; exit 2; }
 
 if [[ ${1:-} != --inside ]]; then
     [[ $# -ge 3 && $# -le 4 ]] || usage
     build=$(realpath -- "$1")
     output=$(realpath -- "$2")
-    case $3 in desktop|shortcut|drive|folder|server|close|visual|programs|recent|programs-fresh|recent-fresh|programs-art|toolbar|task|wallpaper|theme|shortcut-action|shortcut-local|delete-action|delete-local) ;; *) usage ;; esac
+    case $3 in desktop|shortcut|drive|folder|server|close|visual|programs|recent|programs-fresh|recent-fresh|programs-art|recent-quota|toolbar|task|wallpaper|theme|shortcut-action|shortcut-local|delete-action|delete-local) ;; *) usage ;; esac
     case ${4:-64} in 32|64) ;; *) usage ;; esac
     test -x "$build/wine" && test -x "$build/server/wineserver"
     run=$(mktemp -d -- "$output/freeze-$3.XXXXXX")
@@ -86,11 +86,12 @@ elif [[ $scenario == desktop || $scenario == close ]]; then
     export WEX_FREEZE_PATH
     WEX_FREEZE_PATH=$(realpath -- "$linkdir/FreezeMount")
 elif [[ $scenario != visual ]]; then
-    case "$scenario" in programs|recent|task|wallpaper|theme|*-action|*-local|*-fresh|programs-art) ;; *) ln -s -- "$WEX_FREEZE_PATH" "$linkdir/FreezeMount" ;; esac
+    case "$scenario" in programs|recent|recent-quota|task|wallpaper|theme|*-action|*-local|*-fresh|programs-art) ;; *) ln -s -- "$WEX_FREEZE_PATH" "$linkdir/FreezeMount" ;; esac
 fi
 if [[ $scenario == visual ]]; then
     python3 "$source_dir/ui-freeze-visual.py" fixture "$linkdir"
-elif [[ $scenario == programs || $scenario == recent ]]; then
+elif [[ $scenario == programs || $scenario == recent || $scenario == recent-quota ]]; then
+    if [[ $scenario == recent-quota ]]; then mkdir "$WEX_FREEZE_PATH"/Recent{0..7}; fi
     timeout 30 "$WINELOADER" "$run/probe.exe" menu-link "$scenario" "$(winpath "$WEX_FREEZE_PATH")" >"$run/link.log" 2>&1
 elif [[ $scenario == programs-art ]]; then
     timeout 60 "$WINELOADER" "$run/probe.exe" art-links >"$run/link.log" 2>&1
@@ -125,7 +126,7 @@ if [[ $scenario == visual ]]; then
 fi
 shell_debug=${WEX_FREEZE_SHELL_DEBUG:-err+all,warn+explorer}
 case "$scenario" in
-    *-action|*-local) shell_debug="$shell_debug,trace+explorer" ;;
+    *-action|*-local|recent-quota) shell_debug="$shell_debug,trace+explorer" ;;
     *-fresh) shell_debug="$shell_debug,trace+menu" ;;
     programs-art) shell_debug="$shell_debug,trace+startmenu" ;;
 esac
@@ -135,7 +136,7 @@ sleep 3
 if [[ $scenario == task ]]; then
     env -u LD_PRELOAD "$WINELOADER" "$WEX_FREEZE_PATH/FreezeTask.exe" task-app "$(winpath "$run/trigger")" >"$run/task.log" 2>&1 & pids+=("$!")
     pause_until 100 grep -qs '^APP_READY$' "$run/task.log" || { cat "$run/task.log"; exit 1; }
-elif [[ $scenario != close && $scenario != visual && $scenario != programs && $scenario != recent &&
+elif [[ $scenario != close && $scenario != visual && $scenario != programs && $scenario != recent && $scenario != recent-quota &&
         $scenario != toolbar && $scenario != wallpaper && $scenario != theme && $scenario != *-action &&
         $scenario != *-local && $scenario != *-fresh && $scenario != programs-art ]]; then
     "$WINELOADER" explorer.exe "$(winpath "$folder")" >"$run/folder.log" 2>&1 & pids+=("$!")
@@ -202,6 +203,16 @@ elif [[ $scenario != *-local ]] && ! pause_until 60 test -s "$WEX_FREEZE_LOG"; t
 fi
 # Leave the gate armed past the preflight budget and helper startup.
 if [[ $scenario == *-action ]]; then sleep 1; fi
+if [[ $scenario == recent-quota ]]; then
+    sleep .3
+    recent_jobs=0
+    if [[ -s $WEX_FREEZE_LOG ]]; then
+        recent_jobs=$(awk '$2 == "explorer.exe" && /\/Recent[0-7]$/ {print $1}' "$WEX_FREEZE_LOG" | sort -u | wc -l)
+    fi
+    if (( !recent_jobs )); then echo 'FAIL no stalled Recent icon jobs'; exit 2; fi
+    touch "$linkdir/ReviewLocalDesktop.txt"
+    started=$(date +%s%3N)
+fi
 touch "$run/sample"
 if [[ $scenario == *-action || $scenario == *-local ]]; then
     pause_until 200 probe_says SAMPLED || :
@@ -237,6 +248,20 @@ if ! grep -qs '^DONE$' "$run/probe.log"; then
             echo "NOTE sampler resumed after releasing the wineserver"
     fi
     exit 1
+fi
+if [[ $scenario == recent-quota ]]; then
+    pattern='Published Desktop item .*ReviewLocalDesktop'
+    if pause_until 20 grep -qs "$pattern" "$run/shell.log"; then
+        echo "Recent quota: $recent_jobs blocked workers, local icon published within $(($(date +%s%3N) - started)) ms"
+    else
+        echo "Recent quota: $recent_jobs blocked workers, no local icon within 2 s"
+        rm -f -- "$WEX_FREEZE_GATE"
+        pause_until 50 grep -qs "$pattern" "$run/shell.log" && echo 'Local icon published after release'
+        cat "$run/probe.log"
+        exit 1
+    fi
+    test "$recent_jobs" = 4
+    grep -qs '^armed Start popup visible$' "$run/probe.log"
 fi
 rm -f -- "$WEX_FREEZE_GATE"
 cat "$run/probe.log"
