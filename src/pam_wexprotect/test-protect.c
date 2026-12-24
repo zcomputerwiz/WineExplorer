@@ -200,7 +200,7 @@ static void fresh(void)
     ctx.digest = digest;
     ctx.budget_ms = 0;
     ctx.automatic = PROTECT_AUTOMATIC_UNKNOWN;
-    ctx.domain = shared.yes = has_kek = wanted = 0;
+    ctx.domain = shared.yes = has_kek = wanted = ctx.changes_unseen = 0;
     ring->count = ring->removals = 0;
     load();
 }
@@ -1505,6 +1505,58 @@ static void test_domain(void)
     ok( !leftovers(), "leftovers" );
 }
 
+/* 4.9.11, P1: the module's line is missing in the password stack, so the user's own change looks like a reset */
+static void test_changes_unseen(void)
+{
+    uint8_t id[16], secret[32];
+
+    fresh();
+    shadow( "$y$one" );
+    ctx.changes_unseen = 1;
+    logon( "alpha" ); logon( "alpha" ); logon( "alpha" );
+    ok( file.count == 1 && NET( 0 ) == 1 && PASSWORDS( 0, WEXPROT_ACTIVE ) == 1, "the net went although a change would not be seen" );
+    memcpy( id, keys[0].id, 16 ); memcpy( secret, keys[0].secret, 32 );
+    shadow( "$y$two" );
+    logon( "beta" );
+    ok( file.count == 1 && key_count == 1 && !memcmp( keys[0].secret, secret, 32 ), "an unseen change closed the older data" );
+    logon( "beta" );
+    ok( file.count == 1 && key_count == 1 && NET( 0 ) == 1, "the logon after it" );
+
+    /* the line is there again: bound as before, and a reset is one */
+    ctx.changes_unseen = 0;
+    logon( "beta" );
+    ok( !NET( 0 ), "the net stays when changes are seen again" );
+    /* and taken out later */
+    ctx.changes_unseen = 1;
+    logon( "beta" );
+    ok( NET( 0 ) == 1 && PASSWORDS( 0, WEXPROT_ACTIVE ) == 1, "no net for a line that was taken out later" );
+    shadow( "$y$three" );
+    logon( "gamma" );
+    ok( file.count == 1 && key_count == 1 && !memcmp( keys[0].secret, secret, 32 ), "a change after that closed the older data" );
+    ctx.changes_unseen = 0;
+    logon( "gamma" ); logon( "gamma" );
+    shadow( "$y$four" );
+    logon( "delta" );
+    ok( file.count == 2 && !has_key( id ), "a reset with the line there closes the older data" );
+
+    /* with automatic logon: the kept one is not given up on a sign that may be the user's own change */
+    fresh();
+    shadow( "$y$one" );
+    ctx.changes_unseen = 1;
+    ctx.automatic = PROTECT_AUTOMATIC_YES;
+    logon( "alpha" ); logon( "alpha" );
+    memcpy( id, keys[0].id, 16 );
+    ok( KEPT( 0 ) == 1, "setup of a kept one" );
+    shadow( "$y$two" );
+    ok( !protect_automatic_logon( &ctx, dir_fd ), "an automatic logon after an unseen change closed the data" );
+    logon( "beta" );
+    ok( file.count == 1 && has_key( id ), "a kept one was given up after an unseen change" );
+    ctx.changes_unseen = 0;
+    shadow( "$y$three" );
+    logon( "gamma" );
+    ok( file.count == 2 && !has_key( id ), "a reset with automatic logon and the line there" );
+}
+
 int main( int argc, char **argv )
 {
     char cmd[128];
@@ -1534,6 +1586,7 @@ int main( int argc, char **argv )
     test_blank_by_an_administrator();
     test_time();
     test_domain();
+    test_changes_unseen();
     fresh();
     wexprot_free( &file );
     snprintf( cmd, sizeof(cmd), "rm -rf %s", home );

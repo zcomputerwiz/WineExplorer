@@ -609,13 +609,9 @@ systemctl daemon-reload || true
 # pam-auth-update leaves them alone: logons work, and the data stays unbound (docs/DPAPI_SECRETS.md 4.9.11)
 DEBIAN_FRONTEND=noninteractive pam-auth-update --package || true
 for pam in common-auth common-session common-password; do
-    grep -q pam_wexprotect /etc/pam.d/$pam 2>/dev/null ||
-        logger -p authpriv.warning -t wineexplorer-session "/etc/pam.d/$pam was changed by hand and has no pam_wexprotect: protected data is not bound to the password (run pam-auth-update)" || true
+    grep -q '^[^#]*pam_wexprotect' /etc/pam.d/$pam 2>/dev/null ||
+        logger -p authpriv.warning -t wineexplorer-session "/etc/pam.d/$pam has no pam_wexprotect line: protected data is not bound to the password as long as one of the three common files has none (see pam-auth-update)" || true
 done
-# The greeter's lines for blank passwords, on a machine that has them (its setup made them): the module has a line there too
-if grep -q '^auth.*ingroup nopasswdlogin' /etc/pam.d/lightdm 2>/dev/null && [ -x /usr/local/libexec/wineexplorer/wex-blank-pam.sh ]; then
-    /usr/local/libexec/wineexplorer/wex-blank-pam.sh apply || true
-fi
 # A computer that joined its domain before these units were there: what the join does now
 if [ "$(/usr/local/bin/wex-domain-state.sh --kind 2>/dev/null)" = winbind ]; then
     systemctl enable wex-bkrp-key.timer || true

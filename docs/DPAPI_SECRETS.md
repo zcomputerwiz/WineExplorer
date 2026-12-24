@@ -876,7 +876,12 @@ taking away one's **own** password (4.8.5) belongs to step 5, before the merge: 
 again, and the package removed and installed again; in between the data is closed, nothing writes over the file, and all of it opens afterwards. The image test compares the whole order of the stacks. From the Orchestrator, for the merge: after an update
 from the last shipped image a logon works with a password, blank at the console, automatic, and after a wrong password first; an update that stops halfway leaves the old lines whole.
 
-**(a) as built (2026-12-24), without the greeter's lines of point 3.** `installer/stage-protect.sh` builds and places the files of point 1; `package-wine.sh` calls it, and `scripts/test_protect_package.sh` runs the same script, so the test sees what the package gets. It builds from
+**P1, the three lines belong together (review, 2026-12-24).** Without our line in `common-password` the user's own change goes past the module, and the next logon takes it for an administrator's reset: the older data would be closed although the user did everything
+right. So the parent looks into `/etc/pam.d/common-password` at every logon (`sees_changes`). Without an active line there: a local account's `file` protector stays; one that has gone is put back at the next logon that opens the record, because the line can also be
+taken out later; and a kept protector (automatic logon) is not given up on the sign of a changed shadow entry, neither at a password logon nor at an automatic one. A journal line says that the data is not bound. A record without any `file` protector whose
+password was changed unseen before the next logon is still taken for a reset: its old password opens it.
+
+**(a) as built (2026-12-24).** `installer/stage-protect.sh` builds and places the files of point 1; `package-wine.sh` calls it, and `scripts/test_protect_package.sh` runs the same script, so the test sees what the package gets. It builds from
 scratch in a folder of its own: a module left over from a test build looks for its files elsewhere. The join and the leave turn the domain's part on and off (`recovery_on`, `recovery_off`); the postinst does it for a computer that is joined already. The test makes the PAM files in
 a mount namespace, for a local machine and one with winbind, and checks the order, the removal, and that files changed by hand are left alone. Not tried yet: the packages themselves on an installed machine.
 
@@ -892,10 +897,11 @@ promotion. The clock is the host's: Kerberos allows five minutes.
 
 | | What | Expected | If not |
 |---|---|---|---|
+| M0 | The version, with its defaults: signed LDAP and SMB, which Kerberos encryption types | the helper's LDAP question for the GUID and the SMB connection go through | what the server asks for is set on our side, never turned off on the server |
 | M1 | The names in the controller's `servicePrincipalName`; a ticket for `E3514235-.../<DSA GUID>/<domain>` for a computer and for a user | there, [MS-DRSR] 2.2.3.2 | the proof needs another name |
-| M2 | The seal under that name for `protected_storage` over SMB: bind, and the first call | accepted: the name belongs to the account whose key opens the ticket | seal for `ldap/HOST/DOMAIN`, with the ticket of M1 only as a condition before it: weaker, back to the review |
+| M2 | The seal under that name for `protected_storage` over SMB: bind, and the first call | accepted: the name belongs to the account whose key opens the ticket | no pipe: the endpoints of [MS-BKRP] 2.1 first. The seal refused: **not** simply `ldap/HOST/DOMAIN` with the ticket of M1 as a condition, since a read-only controller can name a writable one's GUID. The two have to be tied together (review): one sealed connection under the replication name to an interface that has to take it (DRSUAPI or LDAP), that connection says its host name, and the calls are sealed for `ldap/<that name>/<domain>` |
 | M3 | `fetch`: the certificate and the checks of 4.9.3 (2048 bits, common name, self-signature, the GUID in `subjectUniqueID`) | passes; the key is made at the first request | the check that fails is looked at with the certificate's fields, which are public |
-| M4 | `wrap` in formats 3 and 2, `restore` of both; a changed byte; another account's record; the error numbers | both formats; the call's own status for the rest (4.9.10, point 12) | which format is made first |
+| M4 | `wrap` in formats 3 and 2, `restore` of both; a changed byte; another account's record; the error numbers | both formats; the call's own status for the rest (4.9.10, point 12); an answer in more than one fragment, if it comes | which format is made first |
 | M5 | A read-only controller: its names, its answers, whether its own account can register the name | no such name; refused | as M1 |
 | M6 | A child domain: the third part of the name, the child's own key | the child's DNS name, a key of its own | which domain's name the helper asks for |
 | M7 | `test-recover.sh`'s cases with this controller: changed elsewhere, cable out and in, a new key of the domain | as with Samba | |

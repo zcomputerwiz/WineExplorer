@@ -201,6 +201,10 @@ password. As on Windows, this means: **whoever can start the computer, or read i
 - The setting is read from lightdm itself. While one of its files has a bad line or cannot be read, the second key is neither made nor
   removed; the journal has a warning at each logon.
 
+**The three common PAM files belong together.** `pam_wexprotect` needs its line in `common-auth`, `common-session` and `common-password` (`pam-auth-update` writes them). When one has none, because it was changed by hand or the profile was switched off, protected
+data is **not bound to the password**: whoever can read the user's own files can open it. Nothing is lost by it, and the journal says so (`journalctl | grep pam_wexprotect`). An older system started from the boot menu, or the time in which the package is removed, does
+not have the module: data that is bound to the password stays closed there and opens again afterwards.
+
 ### 4.7 Domain Accounts and Protected Data
 
 On a computer joined to a domain, the key of an account's protected data opens with the domain password. When that password is changed on another computer, a domain controller gives the key back, as on Windows.

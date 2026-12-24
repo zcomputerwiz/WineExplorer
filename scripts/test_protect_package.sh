@@ -84,6 +84,13 @@ E
     done
     [ "$(cat /etc/pam.d/common-* | grep -c '^[a-z].*optional.*pam_wexprotect.so')" = "$(cat /etc/pam.d/common-* | grep -c '^[a-z].*pam_wexprotect')" ] && ok "never more than optional" || bad "never more than optional"
     up --package --remove wexprotect >/dev/null; ! grep -q '^[a-z].*pam_wexprotect' /etc/pam.d/common-* && ok "taken out again" || bad "taken out again"
+    # Only one file changed by hand (a line of somebody's own between Debian's). What matters is that the three do not end up with a line in some and none in others
+    # without anybody noticing: the module looks into common-password itself (src/pam_wexprotect, sees_changes), and the postinst names each file without a line
+    up --package --force >/dev/null; up --package --remove wexprotect >/dev/null; sed -i '0,/^password/s//password requisite pam_deny.so\n&/' /etc/pam.d/common-password
+    before=$(md5sum < /etc/pam.d/common-password); up --package >/dev/null
+    lines=$(grep -l '^[^#]*pam_wexprotect' /etc/pam.d/common-* | sed 's#.*/common-##' | tr '\n' ' ')
+    [ "$(md5sum < /etc/pam.d/common-password)" = "$before" ] && ok "a common-password changed by hand is left alone" || bad "a common-password changed by hand is left alone"
+    [ -z "$lines" ] && ok "and then none of the files gets the line: pam-auth-update refuses as a whole" || { ok "and the module has a line in: $lines"; echo "note: pam-auth-update goes file by file"; }
     # changed by hand: left alone, and that is no error
     up --package --force >/dev/null; up --package --remove wexprotect >/dev/null; sed -i '0,/^auth/s//# by hand\nauth/' /etc/pam.d/common-auth; sed -i 's/pam_permit.so/pam_permit.so debug/' /etc/pam.d/common-auth
     before=$(md5sum < /etc/pam.d/common-auth); up --package >/dev/null; [ "$(md5sum < /etc/pam.d/common-auth)" = "$before" ] && ok "a file changed by hand is left alone" || bad "a file changed by hand is left alone"

@@ -69,6 +69,9 @@ struct protect
     int          (*add_key)( void *arg, const uint8_t id[WEXPROT_ID_SIZE], const uint8_t secret[WEXPROT_SECRET_SIZE] );
     /* takes every secret given out so far, at this logon or another, back out of the keyring; 0 on success */
     int          (*remove_keys)( void *arg );
+    /* The user's own password change does not come past the module (its line is missing in the password stack, 4.9.11), so it looks like a reset. Then a "file"
+     * protector stays, or is put back, and a kept one is not given up on that sign: less bound, never lost */
+    int            changes_unseen;
     /* only for a domain account (4.9.10). Its password can be changed on another computer, which does not show here: no reset is ever concluded,
      * and the last way in without a password stays until a controller has given the secret back once */
     int            domain;

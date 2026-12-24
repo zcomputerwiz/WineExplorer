@@ -203,7 +203,8 @@ static int has_backup( const struct wexprot_record *rec )
  * record, which opens an older one by its link (4.9.10, C1). Asked wherever a "file" protector is removed */
 static int may_drop_file( const struct work *w, const struct wexprot_record *rec )
 {
-    return !w->ctx->domain || has_backup( rec ) || has_backup( &w->file.records[0] );
+    if (!w->ctx->domain) return !w->ctx->changes_unseen;
+    return has_backup( rec ) || has_backup( &w->file.records[0] );
 }
 
 /* has the shadow entry changed since this protector last opened? Unknown (no entry now or then) is no */
@@ -958,10 +959,13 @@ static int logon_once( const struct protect *ctx, int dir_fd, const char *passwo
         active = rec->protectors[index].state == WEXPROT_ACTIVE;
         /* something to tidy: the first logon with a changed password, which an older record may have had */
         changed = new_password = tidy_current( &w, index );
+        /* the module's line was taken out of the password stack later: a way in without the password again, before the next change */
+        if (ctx->changes_unseen && !ctx->domain && open_from_file( rec, payload ) &&
+            !wexprot_add_protector( rec, WEXPROT_FILE, WEXPROT_ACTIVE, secret, WEXPROT_SECRET_SIZE )) changed = 1;
         if (ctx->domain) ctx->keep_kek( ctx->arg, NULL );  /* one of an earlier password */
     }
     /* a kept protector is no net for a password set twice, as a new account's is: a reset closes the record (4.11, 5) */
-    else if ((!(has_kept( rec ) && password_was_reset( &w )) && !open_from_file( rec, secret )) ||
+    else if ((!(has_kept( rec ) && password_was_reset( &w ) && !ctx->changes_unseen) && !open_from_file( rec, secret )) ||
              (from_keyring = !open_from_keyring( &w, rec, secret )))
     {
         ctx->add_key( ctx->arg, rec->id, secret );
@@ -1208,7 +1212,7 @@ int protect_automatic_logon( const struct protect *ctx, int dir_fd )
 
     if (start( &w, ctx, dir_fd )) return 0;
     /* (without a digest, for a blank or a locked account, no stamp differs) */
-    if (w.file.count && password_was_reset( &w ))
+    if (w.file.count && !ctx->changes_unseen && password_was_reset( &w ))
     {
         take_keys_back( &w );
         if (remove_kept( &w, 0 ) && !commit( &w ))

@@ -75,6 +75,9 @@
 #ifndef LIGHTDM
 #define LIGHTDM      "/usr/sbin/lightdm"
 #endif
+#ifndef PASSWORD_STACK
+#define PASSWORD_STACK "/etc/pam.d/common-password"
+#endif
 #define FIRST_UID    1000   /* accounts of people; root and the system's have no keys of this kind */
 #define STASH        "wexprotect_password"
 
@@ -133,6 +136,7 @@ struct job
     int            blank;         /* the account has no password: the shadow field is there and empty */
     enum protect_automatic automatic;
     unsigned int   used_ms;       /* of the deadline and the budget, before the child */
+    int            changes_unseen;  /* the module has no line in the password stack */
     int            closed;        /* (in the child) a domain account's secret has to come back */
     const char    *ccache;        /* the logon's Kerberos tickets, for a domain account's recovery service; or NULL */
 };
@@ -231,7 +235,7 @@ static void __attribute__((noreturn)) run_child( struct job *job, pid_t parent )
     {
         .sid = job->account.sid, .sid_len = job->account.sid_len, .name = job->account.sid_name,
         .digest = job->have_digest ? job->digest : NULL, .budget_ms = BUDGET_MS - job->used_ms,
-        .automatic = job->automatic,
+        .automatic = job->automatic, .changes_unseen = job->changes_unseen,
         .add_key = child_add_key, .remove_keys = child_remove_keys, .log = child_log, .arg = job,
         .domain = job->account.domain, .get_key = child_get_key, .keep_kek = child_keep_kek, .recover = child_recover,
     };
@@ -324,6 +328,26 @@ static void run_job( pam_handle_t *pamh, struct job *job )
     sigaction( SIGCHLD, &old, NULL );
 }
 
+/* Is there a line of the module in the common password stack? Looked at on every logon: the file can be changed by hand or the profile switched off at any time, and
+ * then the user's own change would look like an administrator's reset (4.9.11, P1). A file that cannot be read counts as none */
+static int sees_changes(void)
+{
+    char line[1024], *p;
+    int found = 0;
+    FILE *f;
+
+    if (!(f = fopen( PASSWORD_STACK, "re" ))) return 0;
+    while (!found && fgets( line, sizeof(line), f ))
+    {
+        for (p = line; *p == ' ' || *p == '\t'; p++) ;
+        if (*p == '-') p++;
+        found = !strncmp( p, "password", 8 ) && (p[8] == ' ' || p[8] == '\t') && strstr( p, "pam_wexprotect.so" ) &&
+                (!strchr( p, '#' ) || strchr( p, '#' ) > strstr( p, "pam_wexprotect.so" ));
+    }
+    fclose( f );
+    return found;
+}
+
 /* the account the job is for. 0 when there is nothing to do for it: a system account, one that the accounts map does not know (yet) */
 static int prepare_job( const char *user, struct job *job, char *buf, size_t size )
 {
@@ -333,6 +357,12 @@ static int prepare_job( const char *user, struct job *job, char *buf, size_t siz
 
     if (getpwnam_r( user, &job->pw, buf, size, &found ) || !found || job->pw.pw_uid < FIRST_UID) return 0;
     if (account_lookup( job->pw.pw_name, job->pw.pw_uid, &job->account )) return 0;
+    if (!sees_changes())
+    {
+        job->changes_unseen = 1;
+        syslog( LOG_AUTHPRIV | LOG_WARNING, "pam_wexprotect: " PASSWORD_STACK " has no pam_wexprotect line, so a change of the own password would not be "
+                "seen: protected data of %s is not bound to the password", job->pw.pw_name );
+    }
     if (job->account.domain) return 1;  /* its password is the domain's: no shadow entry says anything about it */
     if ((shadow_buf = malloc( 16384 )))
     {

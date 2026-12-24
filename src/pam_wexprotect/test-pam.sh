@@ -216,6 +216,15 @@ for s in blank automatic; do
 done
 settings ""; rm -rf "$H/.local"; setpw "$A"
 
+# our line missing in the password stack (4.9.11, P1): the own change is not seen, and nothing is lost by it
+cp pam.d/common-password "$W/cp"; rm -rf "$H/.local"; setpw "$A"
+sed -i 's/^password optional .*pam_wexprotect.so/#&/' pam.d/common-password
+logon login "$A"; drop; logon login "$A"; want unseen_the_net_stays $'records=1\nrecord=0 open=yes password file'; drop
+printf '%s\n%s\n%s\n' "$A" "$C" "$C" > "$W/in"; ./chg "$U" "$ID" < "$W/in" > "$W/out" && pass unseen_own_change || bad unseen_own_change "$(tail -1 "$W/out")"
+logon login "$C"; keys | grep -q '^record=0 open=yes' && [ "$(keys | head -1)" = records=1 ] && pass unseen_nothing_is_lost || bad unseen_nothing_is_lost "$(keys | tr '\n' '|')"
+cat "$W/cp" > pam.d/common-password; drop; logon login "$C"; drop; logon login "$C"; want unseen_and_bound_again $'records=1\nrecord=0 open=yes password'; drop
+rm -rf "$H/.local"; setpw "$A"
+
 # not in the map: nothing is made, the logon works
 rm -rf "$H/.local"; printf 'WEXACCOUNTS 1 1 1 2 3 9999\n' > accounts.map
 logon login "$A" && [ ! -e "$FILE" ] && pass unknown_account_is_left_alone || bad unknown_account_is_left_alone
