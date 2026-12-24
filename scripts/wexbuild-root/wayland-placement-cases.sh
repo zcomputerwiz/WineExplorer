@@ -114,10 +114,15 @@ if [ ! -d "$WINEPREFIX/drive_c" ]; then
     MADE=$WINEPREFIX; [ ! -e "$WINEPREFIX" ] || MADE=$WINEPREFIX/drive_c
     trap 'kill $CPID 2>/dev/null; ./server/wineserver -k; timeout 30 ./server/wineserver -w; rm -rf "${MADE:?}"' EXIT
     WAYLAND_DISPLAY=wex-shell-0 lab_step boot ./wine wineboot -i
-    [ -z "$LOGPIXELS" ] || WAYLAND_DISPLAY=wex-shell-0 lab_step reg-dpi ./wine reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d $LOGPIXELS /f
     WAYLAND_DISPLAY=wex-shell-0 lab_step reg-wayland ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d wayland /f
     timeout 30 ./server/wineserver -w
     trap 'kill $CPID 2>/dev/null' EXIT
+fi
+if [ -n "$LOGPIXELS" ]; then
+    # in a prefix that was there, too (the harness has one for all cases); the scale holds from the next start of its server
+    timeout 60 ./server/wineserver -w
+    [ -z "$LOGPIXELS" ] || WAYLAND_DISPLAY=wex-shell-0 lab_step reg-dpi ./wine reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d $LOGPIXELS /f
+    timeout 30 ./server/wineserver -w
 fi
 rm -f "$WINEPREFIX/drive_c/scale.stop"
 # the pointer on output 1 or 2 (1280x800 at 100 % beside 1280x800 at 150 %: a layout of 2133x800)
