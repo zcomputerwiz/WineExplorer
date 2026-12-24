@@ -996,8 +996,9 @@ elif [ "$CASE" = fs-monitor ]; then
                 mode 1024x640
                 step notopmost "$front in front, $n: lower mode, the window follows" fit
                 mode 1280x800
-                step topmost "$front in front, $n: higher mode, the window does not cover it yet"
-                step notopmost "$front in front, $n: higher mode, the window follows" fit
+                # as on Windows 11 (scripts/mode-change-probe.c): a window that covers the only monitor gets its new size by itself
+                step notopmost "$front in front, $n: higher mode, the window covers it at once"
+                step notopmost "$front in front, $n: higher mode, the window follows by itself too" fit
             else
                 step topmost "$front in front, $n: the window moved to the other monitor" othermon
                 step notopmost "$front in front, $n: the window moved back" othermon
