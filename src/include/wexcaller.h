@@ -26,6 +26,7 @@
 #include "winternl.h"
 
 #include "wine/wex_appx_record.h"
+#include "wine/wex_pipe.h"
 
 /* the user of a token, to be freed with free() */
 static inline SID *wex_caller_token_sid( HANDLE token )
@@ -48,6 +49,7 @@ struct wex_caller
     DWORD session;
     BOOL  user_ok;      /* the user the server serves */
     BOOL  packaged;
+    BOOL  ordinary;     /* not in a container, not restricted, integrity medium or above */
     WCHAR full_name[WEX_RECORD_FULL_NAME_MAX + 1];
     WCHAR family[WEX_RECORD_FULL_NAME_MAX + 1];
     WCHAR app_id[WEX_RECORD_APP_ID_MAX + 1];
@@ -101,6 +103,7 @@ static inline BOOL wex_caller_read_identity( HANDLE token, PSID user, struct wex
     id->user_ok = EqualSid( sid, user );
     free( sid );
     if (!GetTokenInformation( token, TokenSessionId, &id->session, sizeof(id->session), &len )) return FALSE;
+    id->ordinary = wex_token_is_ordinary( token );
     return wex_caller_read_package( token, id );
 }
 
@@ -174,6 +177,7 @@ static inline BOOL wex_caller_identify( HANDLE pipe, PSID user, DWORD session, s
     }
     ok = wex_caller_read_identity( token, user, &process );
     CloseHandle( token );
+    if (!process.ordinary) caller->ordinary = FALSE;
     if (!ok || !process.user_ok || process.session != caller->session || process.packaged != caller->packaged ||
         (caller->packaged && (wcscmp( process.full_name, caller->full_name ) || wcscmp( process.app_id, caller->app_id ))))
     {
