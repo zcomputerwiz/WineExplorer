@@ -442,6 +442,8 @@ if want bint; then
     x11case remade x11-remade-focus.sh "PASS x11 remade-focus"
     # and does not go below the desktop then; the mouse goes through the holes of windows (BINT-77)
     x11case order x11-remade-order.sh "PASS x11 remade-order"
+    # a program that moves the mouse gets no earlier position back; games, and a native menu that moves it (B322)
+    x11case echo x11-mouse-echo.sh "PASS x11 mouse-echo"
     # a slow setup step's evidence is kept from a run that passed as well
     for f in "$H"/x11*/slow-*.txt; do
         [ -e "$f" ] && mkdir -p "$K" && cp "$f" "$K/$(basename "${f%/*}")-${f##*/}"
