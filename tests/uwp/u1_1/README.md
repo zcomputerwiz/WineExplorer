@@ -128,6 +128,14 @@ x64 and x86). If the junction cannot be made the two checks are left out and the
 Covered: a mount-point junction only. Symbolic links to a folder or a file are not tested (Wine reports a Linux
 symbolic link to a folder as a reparse point too, by its code; no run).
 
+### The types of a setting (measured on Windows)
+
+2026-12-24, in `ViewAppdata`: every type that `PropertyValue` can make is written in the first run and read in both, the
+single ones and arrays of them (37 checks). All of them come back with the same type and the same content. An array
+without items is refused with 800705b6 and leaves nothing behind, an array of objects with 8007065e, and null is S_OK and
+stores nothing. Wine before `claude/settings-types` refused `TimeSpan`, `Guid`, `Point`, `Size`, `Rect` and all arrays;
+Media Player ended at its first `Guid`.
+
 ### Settings of two processes (measured on Windows, passes on Wine from f89e9689: BXAML-63)
 
 2026-12-21, six applications (`run-settings.ps1`; on Wine a part of `run-wine-lifecycle.sh`). A writer's launcher
