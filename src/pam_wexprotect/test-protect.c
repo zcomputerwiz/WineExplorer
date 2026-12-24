@@ -1557,6 +1557,53 @@ static void test_changes_unseen(void)
     ok( file.count == 2 && !has_key( id ), "a reset with automatic logon and the line there" );
 }
 
+/* 4.8.5: a user takes the own password away; and it does not happen after all */
+static void test_own_password_removed(void)
+{
+    uint8_t id[16], old_id[16];
+
+    /* an older record beside the current one, linked to it */
+    fresh();
+    shadow( "$y$one" );
+    logon( "alpha" ); logon( "alpha" );
+    memcpy( old_id, keys[0].id, 16 );
+    shadow( "$y$two" );
+    logon( "beta" ); logon( "beta" );
+    shadow( "$y$three" ); logon( "alpha" ); logon( "alpha" );
+    memcpy( id, file.records[0].id, 16 );
+    ok( file.count == 3 && has_key( id ) && has_key( old_id ) && !NET( 0 ), "setup: %u records", file.count );
+
+    ok( protect_change( &ctx, dir_fd, "wrong", "" ) == PROTECT_NO, "a wrong password took itself away" );
+    load();
+    ok( !NET( 0 ) && !opens_without_password( id ), "after a wrong password" );
+    ok( protect_change( &ctx, dir_fd, "alpha", "" ) == PROTECT_DONE, "take the password away" );
+    load();
+    ok( opens_without_password( id ) && opens_without_password( old_id ), "the data does not open without a password" );
+
+    /* the empty password was not set: as before */
+    ok( protect_change_undone( &ctx, dir_fd, "wrong" ) == PROTECT_NO, "undone with a wrong password" );
+    load();
+    ok( opens_without_password( id ), "a wrong password changed something" );
+    ok( protect_change_undone( &ctx, dir_fd, "alpha" ) == PROTECT_DONE, "undo" );
+    load();
+    ok( !NET( 0 ) && PASSWORDS( 0, WEXPROT_ACTIVE ) == 1 && !PASSWORDS( 0, WEXPROT_PENDING ) && !opens_without_password( id ) && !opens_without_password( old_id ), "after the undo" );
+    logon( "alpha" );
+    ok( file.count == 3 && has_key( id ) && has_key( old_id ), "the password after the undo" );
+
+    /* and set: a blank logon changes nothing, the next password binds again */
+    protect_change( &ctx, dir_fd, "alpha", "" );
+    shadow( "" );
+    protect_blank_logon( &ctx, dir_fd );
+    load();
+    ok( file.count == 3 && opens_without_password( id ) && opens_without_password( old_id ), "a blank logon after the own change closed something" );
+    shadow( "$y$four" );
+    logon( "gamma" ); logon( "gamma" );
+    ok( file.count == 3 && has_key( id ) && has_key( old_id ) && !NET( 0 ), "the next password" );
+
+    fresh();
+    ok( protect_change( &ctx, dir_fd, "alpha", "" ) == PROTECT_NONE && protect_change_undone( &ctx, dir_fd, "alpha" ) == PROTECT_NONE && !file.count, "without a file" );
+}
+
 int main( int argc, char **argv )
 {
     char cmd[128];
@@ -1587,6 +1634,7 @@ int main( int argc, char **argv )
     test_time();
     test_domain();
     test_changes_unseen();
+    test_own_password_removed();
     fresh();
     wexprot_free( &file );
     snprintf( cmd, sizeof(cmd), "rm -rf %s", home );

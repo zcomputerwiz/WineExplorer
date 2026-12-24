@@ -11,7 +11,7 @@ CORE = protect.c wexprot.c
 HEADERS = account.h bkrp.h flag.h keyring.h lightdm.h protect.h recovery.h wexprot.h
 DOMAIN = bkrp.c flag.c recovery.c
 
-all: pam_wexprotect.so wex-protect-revoke wex-protect-recover
+all: pam_wexprotect.so wex-protect-revoke wex-protect-recover wex-protect-blank
 
 pam_wexprotect.so: pam_wexprotect.c account.c keyring.c lightdm.c $(DOMAIN) $(CORE) $(HEADERS)
 	$(CC) $(CFLAGS) $(LAB) -fPIC -shared -fvisibility=hidden -Wl,-z,relro,-z,now,-z,defs pam_wexprotect.c account.c keyring.c lightdm.c $(DOMAIN) $(CORE) \
@@ -23,6 +23,10 @@ wex-protect-revoke: wex-protect-revoke.c keyring.c keyring.h
 # as the user, from a unit of the user manager
 wex-protect-recover: wex-protect-recover.c keyring.c $(DOMAIN) $(CORE) $(HEADERS)
 	$(CC) $(CFLAGS) $(LAB) -Wl,-z,relro,-z,now wex-protect-recover.c keyring.c $(DOMAIN) $(CORE) -lsodium -o $@
+
+# as the user, for User Accounts
+wex-protect-blank: wex-protect-blank.c $(CORE) $(HEADERS)
+	$(CC) $(CFLAGS) $(LAB) -Wl,-z,relro,-z,now wex-protect-blank.c $(CORE) -lsodium -o $@
 
 test-wexprot: test-wexprot.c wexprot.c wexprot.h
 	$(CC) $(CFLAGS) test-wexprot.c wexprot.c -o $@
@@ -46,7 +50,7 @@ check: $(TESTS)
 	./test-lightdm
 
 clean:
-	rm -f $(TESTS) test-keyring test-domain pam_wexprotect.so wex-protect-revoke wex-protect-recover
+	rm -f $(TESTS) test-keyring test-domain pam_wexprotect.so wex-protect-revoke wex-protect-recover wex-protect-blank
 
 # through PAM, as root on a lab machine only (pamtester; throwaway accounts, a private /etc/pam.d)
 check-pam:

@@ -14,6 +14,7 @@ env -u LAB CFLAGS='-std=gnu11 -Wall -Wextra -O2 -D_FORTIFY_SOURCE=2 -fstack-prot
 install -D -m644 "$W/pam_wexprotect.so" "$STAGE/usr/lib/$(${CC:-gcc} -print-multiarch)/security/pam_wexprotect.so"
 install -D -m644 "$HERE/pam/wexprotect" "$STAGE/usr/share/pam-configs/wexprotect"
 install -D -m755 "$W/wex-protect-revoke" "$LIBEXEC/wex-protect-revoke"
+install -m755 "$W/wex-protect-blank" "$LIBEXEC/wex-protect-blank"
 install -D -m644 "$HERE/systemd/dropins/user-wexprotect.conf" "$STAGE/usr/lib/systemd/system/user@.service.d/50-wexprotect.conf"
 # only for computers in a domain: the join turns these on
 install -m755 "$W/wex-protect-recover" "$LIBEXEC/wex-protect-recover"

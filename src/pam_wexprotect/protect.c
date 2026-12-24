@@ -1089,19 +1089,23 @@ void protect_logon( const struct protect *ctx, int dir_fd, const char *password 
     if (logon_once( ctx, dir_fd, password ) && logon_once( ctx, dir_fd, password ) && ctx->domain) ctx->recover( ctx->arg, PROTECT_CLOSED );
 }
 
-void protect_change( const struct protect *ctx, int dir_fd, const char *old_password, const char *new_password )
+int protect_change( const struct protect *ctx, int dir_fd, const char *old_password, const char *new_password )
 {
     uint8_t secret[WEXPROT_SECRET_SIZE], payload[PASSWORD_PAYLOAD_SIZE];
     struct wexprot_record *rec;
-    int index = -1, skipped = 0, blank;
+    int index = -1, skipped = 0, blank, ret = -1;
     struct protect_kek kek;
     struct work w;
     uint32_t i, j;
 
-    if (!new_password) return;
+    if (!new_password) return -1;
     blank = !*new_password;
-    if (start( &w, ctx, dir_fd )) return;
-    if (!w.file.count) goto done;  /* the next logon makes it */
+    if (start( &w, ctx, dir_fd )) return -1;
+    if (!w.file.count)  /* the next logon makes it */
+    {
+        ret = PROTECT_NONE;
+        goto done;
+    }
     rec = &w.file.records[0];
 
     if (old_password && *old_password) index = open_with_password( &w, rec, old_password, secret, &skipped );
@@ -1110,11 +1114,13 @@ void protect_change( const struct protect *ctx, int dir_fd, const char *old_pass
     if (index < 0 && has_kept( rec ) && password_was_reset( &w ))
     {
         report( ctx, "the password was reset before this change: nothing is changed, the next logon makes a new record" );
+        ret = PROTECT_NO;
         goto done;
     }
     if (index < 0 && open_from_file( rec, secret ) && open_from_keyring( &w, rec, secret ))
     {
         report( ctx, "the old password does not open the current record: nothing is changed" );
+        ret = PROTECT_NO;
         /* a domain account's that waits for a controller: from now on for this password */
         if (ctx->domain && !blank)
         {
@@ -1164,12 +1170,47 @@ void protect_change( const struct protect *ctx, int dir_fd, const char *old_pass
                 if (is_kept( &w.file.records[j].protectors[i] )) w.file.records[j].protectors[i].state = WEXPROT_ACTIVE;
         i = 1;
     }
-    if (i && !commit( &w ) && ctx->domain) ctx->keep_kek( ctx->arg, NULL );
+    if (i && !commit( &w ))
+    {
+        ret = PROTECT_DONE;
+        if (ctx->domain) ctx->keep_kek( ctx->arg, NULL );
+    }
 
 done:
     sodium_memzero( secret, sizeof(secret) );
     sodium_memzero( payload, sizeof(payload) );
     finish( &w );
+    return ret;
+}
+
+int protect_change_undone( const struct protect *ctx, int dir_fd, const char *password )
+{
+    int index, skipped = 0, ret = -1;
+    struct wexprot_record *rec;
+    struct work w;
+    uint32_t i;
+
+    if (!password || !*password || start( &w, ctx, dir_fd )) return -1;
+    if (!w.file.count) ret = PROTECT_NONE;
+    else if ((index = open_with_password( &w, rec = &w.file.records[0], password, w.opened[0].secret, &skipped )) < 0) ret = PROTECT_NO;
+    else
+    {
+        /* the one that was pending for the empty password; other passwords are older */
+        rec->protectors[index].state = WEXPROT_ACTIVE;
+        w.opened[0].yes = 1;
+        for (i = rec->count; i-- > 0;) if ((int)i != index && is_password( &rec->protectors[i] ))
+        {
+            wexprot_remove_protector( rec, i );
+            if ((int)i < index) index--;
+        }
+        if (may_drop_file( &w, rec )) drop_file_protectors( rec, 1 );
+        /* the older ones got theirs for the empty password too: they go where a link to the current record opens the same */
+        for (i = 1; i < w.file.count; i++)
+            if (follow_link( &w, i ) && may_drop_file( &w, &w.file.records[i] )) drop_file_protectors( &w.file.records[i], 1 );
+        if (!commit( &w )) ret = PROTECT_DONE;
+    }
+    finish( &w );
+    return ret;
 }
 
 /* 1 when another logon was faster, as logon_once */

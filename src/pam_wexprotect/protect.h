@@ -101,8 +101,13 @@ int protect_open_folder( int home_fd, int create );
 /* A password logon that PAM accepted: opens the secrets, hands them to add_key, and keeps the file up to date */
 void protect_logon( const struct protect *ctx, int dir_fd, const char *password );
 
-/* The user's own password change, the old password known. An empty new password gives a "file" protector. */
-void protect_change( const struct protect *ctx, int dir_fd, const char *old_password, const char *new_password );
+/* The user's own password change, the old password known. An empty new password gives a "file" protector. PROTECT_NO: the old password opens nothing and nothing was
+ * changed; PROTECT_NONE: there is no record; -1: the file could not be read or written */
+enum protect_result { PROTECT_DONE = 0, PROTECT_NO, PROTECT_NONE };
+int protect_change( const struct protect *ctx, int dir_fd, const char *old_password, const char *new_password );
+
+/* The password was to be taken away (protect_change with an empty one), and then it was not: PASSWORD, which has to open the record, protects it alone again */
+int protect_change_undone( const struct protect *ctx, int dir_fd, const char *password );
 
 /* An automatic logon: there is no password, and nothing is made or given out. After an administrator's reset the kept
  * protectors go, so that the older secrets are closed (4.11, 6). 1 when the current record cannot be opened without the

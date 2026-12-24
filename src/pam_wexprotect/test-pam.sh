@@ -26,8 +26,8 @@ settings ""
 
 # the module, looking for its map and for lightdm here
 cp "$HERE"/*.c "$HERE"/*.h "$HERE"/Makefile "$W/" && cd "$W" || exit 2
-make -s pam_wexprotect.so test-keyring test-domain LAB="-DACCOUNTS_MAP='\"$W/accounts.map\"' -DLIGHTDM='\"$W/lightdm\"'" || exit 2
-chmod 755 test-keyring test-domain
+make -s pam_wexprotect.so wex-protect-blank test-keyring test-domain LAB="-DACCOUNTS_MAP='\"$W/accounts.map\"' -DLIGHTDM='\"$W/lightdm\"'" || exit 2
+chmod 755 test-keyring test-domain wex-protect-blank
 
 useradd -m -s /bin/sh "$U" || exit 2
 ID="$(id -u "$U")"; H="$(getent passwd "$U" | cut -d: -f6)"; SID="S-1-5-21-1-2-3-$ID"
@@ -215,6 +215,16 @@ for s in blank automatic; do
     setpw "$C"; logon login "$C"; logon login "$C"; want "blank_${s}_then_a_password" $'records=2\nrecord=0 open=yes file(kept) password\nrecord=1 open=no password'; drop
 done
 settings ""; rm -rf "$H/.local"; setpw "$A"
+
+# the own password taken away in User Accounts (4.8.5): the helper with the old password, then an empty field from somebody who is not PAM
+own() { printf '%s\n' "$1" | setpriv --reuid "$ID" --regid "$ID" --clear-groups "$W/wex-protect-blank" ${2:-} "$SID"; }
+rm -rf "$H/.local"; setpw "$A"; own "$A"; [ $? = 2 ] && pass own_nothing_there || bad own_nothing_there
+logon login "$A"; drop; logon login "$A"; drop; own "$B"; [ $? = 1 ] && pass own_wrong_password || bad own_wrong_password; want own_and_nothing_changed $'records=1\nrecord=0 open=no password'
+own "$A" && pass own_taken_away || bad own_taken_away; passwd -d "$U" >/dev/null; blank; want own_the_data_stays_open $'records=1\nrecord=0 open=no password(pending) file'
+setpw "$C"; logon login "$C"; want own_then_a_new_password $'records=1\nrecord=0 open=yes file password'; drop; logon login "$C"; want own_bound_again $'records=1\nrecord=0 open=yes password'; drop
+own "$C" && own "$C" --undo && pass own_undone || bad own_undone; want own_undone_as_before $'records=1\nrecord=0 open=no password'
+own "$C" "../$SID" 2>/dev/null; [ $? = 3 ] && pass own_no_other_arguments || bad own_no_other_arguments
+rm -rf "$H/.local"; setpw "$A"
 
 # our line missing in the password stack (4.9.11, P1): the own change is not seen, and nothing is lost by it
 cp pam.d/common-password "$W/cp"; rm -rf "$H/.local"; setpw "$A"
