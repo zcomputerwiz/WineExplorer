@@ -1049,7 +1049,20 @@ static LRESULT CALLBACK toolbar_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
     }
 
     case WM_NOTIFY:
-        return 0;
+    {
+        NMTBCUSTOMDRAW *draw = (NMTBCUSTOMDRAW *)lparam;
+        HTHEME theme;
+
+        /* the text of the Go button is on the taskbar, as the titles of the tool bars */
+        if (!tb->go || draw->nmcd.hdr.hwndFrom != tb->go || draw->nmcd.hdr.code != NM_CUSTOMDRAW) return 0;
+        if (draw->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+        if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT && (theme = theme_open(NULL, L"TaskBar::Toolbar")))
+        {
+            GetThemeColor(theme, 0, 0, TMT_TEXTCOLOR, &draw->clrText);
+            CloseThemeData(theme);
+        }
+        return CDRF_DODEFAULT;
+    }
 
     default:
         return DefWindowProcW(hwnd, msg, wparam, lparam);
