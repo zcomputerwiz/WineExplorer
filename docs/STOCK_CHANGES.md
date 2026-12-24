@@ -12501,3 +12501,10 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
   (split: the work is in `cow_break_symlink`) has the server open the link's folder once (`open_cow_folder`), and the look at the link, the new file, the rename and the removal go through
   that descriptor. Without the folder nothing is replaced. A program with only the user's rights works by name as before.
 - Test: section `s0_links` of `scripts/test_sysrun_server.sh`.
+
+## setupapi: spoolss.dll goes into the folder of its own kind (B356, Wine branch `claude/link-exceptions`, 2026-12-24)
+
+- `dlls/setupapi/fakedll.c` (`get_real_link_dest`, ours): a 32-bit setup links its DLLs into `syswow64`, except in the folders of `system32` that `ntdll` does not
+  redirect (`no_redirect`: `catroot`, `catroot2`, `driversstore`, `drivers\etc`, `logfiles`, `spool`), now compared as whole names. Before, `spoolss.dll` counted as part of
+  `spool`: the 32-bit one replaced the 64-bit one in `system32`, `localspl.dll` did not load, and every 64-bit program that prints got error 1722.
+- Test: `c2_system32_and_syswow64_link_to_dlls_of_their_own_kind`; on installed disks `scripts/lab/installed-disk-widths.sh`.

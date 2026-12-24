@@ -1284,6 +1284,10 @@ SPID="$(server_pid "$STD")"; [ -n "$SPID" ] || fail "no server of $STD"
 IDS="$(awk '/^Uid:/ { u = $2 "/" $3 "/" $4 } /^Gid:/ { print u, $2, $3, $4 }' "/proc/$SPID/status")"
 [ "$IDS" = "$STD_UID/$STD_UID/$ADMINS_UID $STD_GID $STD_GID $GRP_GID" ] || fail "server ids are not (user, user, saved $ADMINS_USER and $GRP): $IDS"
 ok c2_server_started_by_launcher_effective_gid_dropped
+# each folder has the DLLs of its own kind: a 32-bit spoolss.dll in system32 kept every 64-bit program from printing
+WRONG="$(find "$M/drive_c/windows/system32" -maxdepth 1 -type l -lname '*/i386-windows/*'; find "$M/drive_c/windows/syswow64" -maxdepth 1 -type l -lname '*/x86_64-windows/*')"
+[ -z "$WRONG" ] || { ls -la $WRONG >&2; fail "DLLs of the other kind in system32 or syswow64: $(tr '\n' ' ' <<<"$WRONG")"; }
+ok c2_system32_and_syswow64_link_to_dlls_of_their_own_kind
 [ -s "$M/.update-timestamp" ] || fail "no machine .update-timestamp"
 SVC="$(pgrep -u "$STD" -f services.exe | head -1 || true)"
 [ -n "$SVC" ] || fail "no services.exe"
