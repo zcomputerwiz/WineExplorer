@@ -29,7 +29,7 @@ claim that every path through the feature makes the call.
 | Tooltips: `wine/dlls/shell32/shlview.c:2373–2430`; `ebrowser.c:1935` | Folder UI STA | Hover: list-view text/image callbacks can use the same path as display, but this pass did not establish a separate filesystem infotip handler. The browser tree tooltip callback does not look up file metadata. | No separate stall established | Read only |
 | Status bar: `src/dlls/wexbrowse/browser_ui.c:950–982` | Folder UI STA | Wait for the selection/count timer: the counts are from the current view, not a filesystem size sum. The same callback runs `taskpane_update`, which can block as above. | One window via pane | Read only |
 | Address bar suggestions: `src/dlls/wexbrowse/explorer.c:167–296,377–385,746–777`; `browser_ui.c:871,1089` | Folder UI STA | Navigate or open a folder: `update_path_box` builds the dropdown by enumerating the Desktop namespace, binding ancestor folders and looking up item names/icons. Enter or Go uses `ILCreateFromPathW`. These are dropdown entries; the separate text-search suggestions are out of scope. | One window | Read only |
-| Folders tree: `src/dlls/wexbrowse/browser_ui.c:1043`; `wine/dlls/shell32/ebrowser.c:561,1876`; `shlfolder.c:475–500` | Folder UI STA | Show the pane or select a node: ExplorerBrowser hosts the namespace tree, whose selection navigates the view. Shell folder attributes can query path attributes and enumerate for `HASSUBFOLDER`. The exact tree expansion callback and its separate I/O still need tracing. | One window on navigation | Read only |
+| Folders tree: `src/dlls/wexbrowse/browser_ui.c:1043`; `wine/dlls/shell32/ebrowser.c:561,1876`; `wine/dlls/explorerframe/nstc.c:375,566,617,790`; `wine/dlls/shell32/shlfolder.c:475–500` | Folder UI STA | Expand a node: `TVN_ITEMEXPANDINGW` fills it via `IShellFolder_EnumObjects`; the child indicator asks for `SFGAO_HASSUBFOLDER`, which can query path attributes and enumerate. Selecting a node also navigates the main view. | One window | Read only |
 | Context menu / Send To: `src/dlls/wexbrowse/browser_ui.c:407,546`; `wine/dlls/shell32/shlview_cmenu.c:599–638` | Folder UI STA | Open the selection menu / Send To: build Send To entries by enumerating the folder, loading links and testing targets; probe removable drives with `GetDriveTypeW` and `GetFileAttributesW`. | One window | Read only |
 | Properties: `src/dlls/wexshell/desktop_view.c:1131,1204`; `wine/dlls/shell32/shlview_cmenu.c:990,1034,1110,1206` | Invoking UI thread | Open file/folder Properties: the General page queries path attributes, type/icon and disk allocation information. Desktop invokes the Properties verb inline; whether each kind of property page runs in-process needs measurement. | At least one window | Read only |
 | Drag and drop: `wine/dlls/shell32/shlview.c:3521–3573`; `shfldr_fs.c:1758–1854` | Folder target UI STA | Drop files onto a folder: the view forwards the call to that folder's `IDropTarget`; filesystem drop runs `SHFileOperationW` before returning the drop effect. The sender can also be waiting for the result. | One window, with drag source waiting | Read only |
@@ -42,3 +42,36 @@ Totals: 27 rows. Nine are desktop-wide only, fifteen are window-scoped
 (including Properties, whose desktop impact is unverified), one spans
 desktop and window depending on the caller, one is background-only, and
 one has no separate stall established. No runtime observations yet.
+
+## Reproduction
+
+On Linux with a WoW64 build and both MinGW compilers, run, for example:
+
+```sh
+bash scripts/ui-freeze-test.sh /path/to/build/wow64 /path/to/owned-output desktop 64
+```
+
+Each invocation creates a new prefix and home, and preserves its logs.
+Cases are `desktop` (F5), `shortcut` (open a selected Desktop link),
+`drive` (My Computer, switch to Details), `folder` (folder refresh), and
+`server` (open a test file on `T:` and inject delays only in wineserver).
+The stalled directory is shared by the Desktop symlink and the `T:`
+mapping. The test arms the gate only after collecting the window handles
+and sampling them against healthy storage. The separate probe sends
+`WM_NULL` with a 500 ms timeout. A test-owned canary window on a different
+thread provides a control. The drive details and folder refresh samples
+do not test startup or the full feature inventory.
+
+`stalls.log` records Unix PID/TID, comm, intercepted function and path.
+Compare its PID to the printed foreground wineserver PID. If the sampler
+itself fails to finish with that PID blocked, do not report the missing
+samples as 500 ms window timeouts: an RPC to the server need not return
+within the message timeout. A call match from an unrelated thread is
+also not proof that the tested UI command stalled. An empty log means
+the case did not exercise an intercepted call.
+
+The interposer is for a healthy test filesystem. It covers the exported
+glibc calls, not raw syscalls or libc-internal calls that bypass symbol
+interposition. It follows existing symlinks for matching (including
+directory FDs and Wine drive aliases), rather than modelling the precise
+kernel semantics of no-follow calls on a real mount.

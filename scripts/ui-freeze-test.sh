@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+set -euo pipefail
+
+source_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+usage() { echo "Usage: $0 WOW64_BUILD OWNED_OUTPUT_PARENT desktop|shortcut|drive|folder|server [32|64]" >&2; exit 2; }
+
+if [[ ${1:-} != --inside ]]; then
+    [[ $# -ge 3 && $# -le 4 ]] || usage
+    build=$(realpath -- "$1")
+    output=$(realpath -- "$2")
+    case $3 in desktop|shortcut|drive|folder|server) ;; *) usage ;; esac
+    case ${4:-64} in 32|64) ;; *) usage ;; esac
+    test -x "$build/wine" && test -x "$build/server/wineserver"
+    run=$(mktemp -d -- "$output/freeze-$3.XXXXXX")
+    printf 'Run directory: %s\n' "$run"
+    unset DISPLAY WAYLAND_DISPLAY
+    exec xvfb-run -a -e "$run/xvfb.log" -s '-screen 0 1280x800x24' \
+        bash "$source_dir/ui-freeze-test.sh" --inside "$build" "$run" "$3" "${4:-64}"
+fi
+
+shift
+build=$1 run=$2 scenario=$3 bits=$4
+cd "$build"
+export HOME="$run/home" XDG_DATA_HOME="$run/data" WINEPREFIX="$run/prefix"
+export WINESERVER="$build/server/wineserver" WINELOADER="$build/wine"
+export WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d'
+export WEX_FREEZE_PATH="$HOME/stalled" WEX_FREEZE_GATE="$run/gate" WEX_FREEZE_LOG="$run/stalls.log"
+unset WEX_FREEZE_EXE
+if [[ $scenario == server ]]; then export WEX_FREEZE_EXE=wineserver; fi
+mkdir -p "$WEX_FREEZE_PATH" "$HOME/Desktop" "$WINEPREFIX" "$XDG_DATA_HOME"
+hostcc=gcc
+case "$bits" in 32) pecc=i686-w64-mingw32-gcc ;; 64) pecc=x86_64-w64-mingw32-gcc ;; esac
+"$hostcc" -Wall -Wextra -Werror -fPIC -shared -o "$run/preload.so" "$source_dir/ui-freeze-preload.c" -ldl
+"$pecc" -Wall -Wextra -Werror -municode -o "$run/probe.exe" "$source_dir/ui-freeze-probe.c" -lole32 -luuid
+
+winpath() { printf 'Z:%s' "${1//\//\\}"; }
+pause_until() {
+    local attempts=$1
+    shift
+    while (( attempts-- > 0 )); do
+        if "$@"; then return 0; fi
+        sleep .1
+    done
+    return 1
+}
+pids=()
+finish() {
+    rm -f -- "$WEX_FREEZE_GATE"
+    local pid
+    for pid in "${pids[@]}"; do
+        if [[ $(jobs -pr) =~ (^|[[:space:]])$pid($|[[:space:]]) ]]; then kill "$pid" 2>/dev/null || true; fi
+    done
+    wait || true
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+export LD_PRELOAD="$run/preload.so"
+"$WINESERVER" -f -p >"$run/server.log" 2>&1 & server=$!; pids+=("$server")
+timeout 120 "$WINELOADER" wineboot -i >"$run/wineboot.log" 2>&1
+linkdir="$WINEPREFIX/drive_c/users/$(id -un)/Desktop"
+test -d "$linkdir"
+if [[ $scenario == folder ]]; then
+    mkdir "$WEX_FREEZE_PATH/FreezeFolder"
+    folder="$WEX_FREEZE_PATH/FreezeFolder"
+else
+    mkdir "$run/FreezeFolder"
+    folder="$run/FreezeFolder"
+fi
+touch "$folder/sample.txt"
+touch "$WEX_FREEZE_PATH/server-open.txt"
+ln -s -- "$WEX_FREEZE_PATH" "$linkdir/FreezeMount"
+ln -s -- "$WEX_FREEZE_PATH" "$WINEPREFIX/dosdevices/t:"
+timeout 30 "$WINELOADER" "$run/probe.exe" link "$(winpath "$linkdir/FreezeShortcut.lnk")" 'T:\' >"$run/link.log" 2>&1
+
+"$WINELOADER" explorer.exe /desktop=Default,1280x800 /shell >"$run/shell.log" 2>&1 & pids+=("$!")
+sleep 3
+"$WINELOADER" explorer.exe "$(winpath "$folder")" >"$run/folder.log" 2>&1 & pids+=("$!")
+"$WINELOADER" explorer.exe '::{20D04FE0-3AEA-1069-A2D8-08002B30309D}' >"$run/drives.log" 2>&1 & pids+=("$!")
+# The sampler is a separate process, not subject to the file interposer.
+env -u LD_PRELOAD "$WINELOADER" "$run/probe.exe" "$scenario" "$(winpath "$run/trigger")" \
+    "$(winpath "$run/sample")" >"$run/probe.log" 2>&1 & pids+=("$!")
+if ! pause_until 380 grep -qs '^READY$' "$run/probe.log"; then
+    cat "$run/probe.log"; echo "FAIL fixture never ready"; exit 1
+fi
+touch "$WEX_FREEZE_GATE" "$run/trigger"
+if [[ $scenario == server ]]; then
+    "$WINELOADER" "$run/probe.exe" open 'T:\server-open.txt' >"$run/open.log" 2>&1 & pids+=("$!")
+fi
+if ! pause_until 60 test -s "$WEX_FREEZE_LOG"; then
+    echo "NOTE no intercepted call for $scenario; sampling anyway"
+fi
+touch "$run/sample"
+if ! pause_until 200 grep -qs '^DONE$' "$run/probe.log"; then
+    echo "FAIL sampler did not finish within 20 s while gate held (server pid $server)"
+    cat "$run/probe.log"
+    if [[ -s $WEX_FREEZE_LOG ]]; then cat "$WEX_FREEZE_LOG"; fi
+    if [[ $scenario == server ]] && grep -q "^$server/" "$WEX_FREEZE_LOG"; then
+        rm -- "$WEX_FREEZE_GATE"
+        pause_until 100 grep -qs '^DONE$' "$run/probe.log" &&
+            echo "NOTE sampler resumed after releasing the wineserver"
+    fi
+    exit 1
+fi
+rm -- "$WEX_FREEZE_GATE"
+cat "$run/probe.log"
+printf 'Server pid: %s\n' "$server"
+if [[ -s $WEX_FREEZE_LOG ]]; then cat "$WEX_FREEZE_LOG"; fi
+if grep -q '^healthy .* no-reply' "$run/probe.log"; then echo "FAIL unresponsive control"; exit 1; fi
+if [[ ! -s $WEX_FREEZE_LOG ]]; then echo "INCONCLUSIVE no intercepted call"; exit 2; fi

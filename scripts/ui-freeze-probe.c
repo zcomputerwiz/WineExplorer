@@ -1,0 +1,195 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ */
+#define COBJMACROS
+#include <windows.h>
+#include <shlobj.h>
+#include <stdio.h>
+#include <wchar.h>
+
+enum { BROWSER_DETAILS = 218, BROWSER_REFRESH = 219 }; /* wexbrowse/browser.h */
+
+static struct window
+{
+    HWND hwnd;
+    WCHAR name[64], title[128];
+    DWORD pid;
+} windows[256];
+static unsigned int count;
+static DWORD shell_pid;
+static HWND folder, drives, desktop, canary;
+static HANDLE canary_ready;
+
+static void add(HWND hwnd)
+{
+    unsigned int i;
+    for (i = 0; i < count; ++i) if (windows[i].hwnd == hwnd) return;
+    if (!hwnd || count == ARRAYSIZE(windows)) return;
+    windows[count].hwnd = hwnd;
+    GetClassNameW(hwnd, windows[count].name, ARRAYSIZE(windows[count].name));
+    GetWindowTextW(hwnd, windows[count].title, ARRAYSIZE(windows[count].title));
+    GetWindowThreadProcessId(hwnd, &windows[count].pid);
+    ++count;
+}
+
+static BOOL CALLBACK collect(HWND hwnd, LPARAM unused)
+{
+    WCHAR name[64], title[128];
+    DWORD pid;
+    (void)unused;
+    GetWindowThreadProcessId(hwnd, &pid);
+    GetClassNameW(hwnd, name, ARRAYSIZE(name));
+    if (!wcscmp(name, L"CabinetWClass"))
+    {
+        GetWindowTextW(hwnd, title, ARRAYSIZE(title));
+        if (wcsstr(title, L"FreezeFolder")) folder = hwnd;
+        if (wcsstr(title, L"My Computer")) drives = hwnd;
+        add(hwnd);
+    }
+    else if (pid == shell_pid) add(hwnd);
+    return TRUE;
+}
+
+static BOOL CALLBACK find_desktop_view(HWND hwnd, LPARAM unused)
+{
+    WCHAR name[64];
+    DWORD pid;
+    (void)unused;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != shell_pid) return TRUE;
+    GetClassNameW(hwnd, name, ARRAYSIZE(name));
+    if (wcscmp(name, L"SHELLDLL_DefView")) return TRUE;
+    desktop = hwnd;
+    return FALSE;
+}
+
+static DWORD WINAPI run_canary(void *unused)
+{
+    MSG msg;
+    (void)unused;
+    canary = CreateWindowW(L"STATIC", L"Probe canary", WS_OVERLAPPED, 0, 0, 10, 10,
+                           NULL, NULL, GetModuleHandleW(NULL), NULL);
+    SetEvent(canary_ready);
+    if (!canary) return 1;
+    while (GetMessageW(&msg, NULL, 0, 0) > 0) DispatchMessageW(&msg);
+    return 0;
+}
+
+static void sample(const char *phase)
+{
+    unsigned int i;
+    for (i = 0; i < count; ++i)
+    {
+        DWORD_PTR reply;
+        DWORD error;
+        ULONGLONG start = GetTickCount64();
+        LRESULT ok;
+        SetLastError(0);
+        ok = SendMessageTimeoutW(windows[i].hwnd, WM_NULL, 0, 0, SMTO_BLOCK, 500, &reply);
+        error = GetLastError();
+        printf("%s %p %lu %ls [%ls] %s %llu ms error=%lu\n", phase,
+               windows[i].hwnd, windows[i].pid, windows[i].name, windows[i].title,
+               ok ? "reply" : "no-reply", GetTickCount64() - start, error);
+        fflush(stdout);
+    }
+}
+
+static int make_link(const WCHAR *path, const WCHAR *target)
+{
+    IShellLinkW *link;
+    IPersistFile *file;
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    if (FAILED(hr)) return 1;
+    hr = CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&link);
+    if (SUCCEEDED(hr))
+    {
+        if (SUCCEEDED(hr = IShellLinkW_SetPath(link, target)) &&
+            SUCCEEDED(hr = IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&file)))
+        {
+            hr = IPersistFile_Save(file, path, TRUE);
+            IPersistFile_Release(file);
+        }
+        IShellLinkW_Release(link);
+    }
+    CoUninitialize();
+    if (FAILED(hr)) fprintf(stderr, "Cannot create shortcut: %#lx\n", hr);
+    return FAILED(hr);
+}
+
+static BOOL wait_file(const WCHAR *path)
+{
+    unsigned int i;
+    for (i = 0; i < 300; ++i)
+    {
+        if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) return TRUE;
+        Sleep(100);
+    }
+    return FALSE;
+}
+
+int wmain(int argc, WCHAR **argv)
+{
+    HANDLE thread;
+    HWND tray;
+    unsigned int i;
+    const WCHAR *label;
+
+    if (argc == 4 && !wcscmp(argv[1], L"link")) return make_link(argv[2], argv[3]);
+    if (argc == 3 && !wcscmp(argv[1], L"open"))
+    {
+        HANDLE file = CreateFileW(argv[2], GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        if (file == INVALID_HANDLE_VALUE)
+        {
+            fprintf(stderr, "CreateFileW failed: %lu\n", GetLastError());
+            return 2;
+        }
+        CloseHandle(file);
+        return 0;
+    }
+    if (argc != 4) return 2;
+    canary_ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    thread = CreateThread(NULL, 0, run_canary, NULL, 0, NULL);
+    if (!thread || WaitForSingleObject(canary_ready, 5000) || !canary) return 2;
+    CloseHandle(thread);
+    CloseHandle(canary_ready);
+
+    for (i = 0; i < 120; ++i)
+    {
+        if ((tray = FindWindowW(L"Shell_TrayWnd", NULL)))
+        {
+            GetWindowThreadProcessId(tray, &shell_pid);
+            count = 0;
+            EnumWindows(collect, 0);
+            desktop = NULL;
+            EnumChildWindows(GetShellWindow(), find_desktop_view, 0);
+            if (desktop && folder && drives) break;
+        }
+        Sleep(250);
+    }
+    if (i == 120)
+    {
+        fprintf(stderr, "Missing fixture: tray %p desktop %p folder %p drives %p\n", tray, desktop, folder, drives);
+        return 2;
+    }
+    add(tray);
+    add(desktop);
+    add(canary);
+    if (!wcscmp(argv[1], L"shortcut"))
+    {
+        for (label = L"FreezeShortcut"; *label; ++label)
+            if (!SendMessageTimeoutW(desktop, WM_CHAR, *label, 0, SMTO_BLOCK, 500, NULL)) return 2;
+    }
+    sample("healthy");
+    puts("READY");
+    fflush(stdout);
+    if (!wait_file(argv[2])) return 2;
+    if (!wcscmp(argv[1], L"desktop")) PostMessageW(desktop, WM_KEYDOWN, VK_F5, 0);
+    else if (!wcscmp(argv[1], L"shortcut")) PostMessageW(desktop, WM_KEYDOWN, VK_RETURN, 0);
+    else if (!wcscmp(argv[1], L"drive")) PostMessageW(drives, WM_COMMAND, BROWSER_DETAILS, 0);
+    else if (!wcscmp(argv[1], L"folder")) PostMessageW(folder, WM_COMMAND, BROWSER_REFRESH, 0);
+    else if (wcscmp(argv[1], L"server")) return 2;
+    if (!wait_file(argv[3])) return 2;
+    sample("armed");
+    puts("DONE");
+    return 0;
+}
