@@ -1,6 +1,6 @@
 # Updates: a signed repository, installed like Windows does, shared on the local network
 
-Status: design, third version, 2026-12-23, after the second review: U1 may be built, U2 after another look at section 5. Nothing is built. The owner decided the direction the same day: signatures are necessary, the model is
+Status: design, third version, 2026-12-23, accepted. U1 is written (`installer/update`, `scripts/release/wex-repo.py`) and passes `scripts/lab/updates-u1.sh`; it is not in an image yet. The owner decided the direction the same day: signatures are necessary, the model is
 Microsoft's update service including the sharing between computers, first the signed repository, then the sharing.
 
 ## 1. What exists
@@ -81,6 +81,7 @@ Our source is **not** in `/etc/apt/sources.list.d`. A user's `apt upgrade` would
 - It shares the system's `Dir::State::status` and `extended_states`, so that "installed automatically" stays right, and waits for the lock (`DPkg::Lock::Timeout`), because of `unattended-upgrades`.
 - It asks nothing: `DEBIAN_FRONTEND=noninteractive`, no input, `--force-confdef` and `--force-confold`. `wineexplorer-session` has conffiles, and a question in the offline boot would hang it.
 - Its pins: our origin -1, and 500 for our names only.
+- It installs our packages and what they need, with `--no-remove`. Debian's other updates stay with `unattended-upgrades`.
 - **In the system's configuration our names are pinned to -1 for every origin.** Otherwise any source the user adds could offer a `wineexplorer` with a higher version. The pins in our own
   configuration say what we may deliver; this one says that only we may deliver it. U1 looks at what `apt install`, `apt -f install` and `apt autoremove` do with
   the installed ones then: neither remove them nor refuse unrelated work.
@@ -218,7 +219,7 @@ U1 to U5 before the first release, U6 and U7 after it. U4 before U5, since the s
 
 ## 11. Open, to be measured in U1 and U2
 
-- Does `apt-get` with our own configuration follow the phasing?
+- ~~Does `apt-get` with our own configuration follow the phasing?~~ Yes, with three conditions found in U1 (APT 3.0.4): `Dir::Etc::machine-id` must be set, because APT looks for the ID beside `Dir::Etc` and without one takes every phased update at once; only `upgrade` follows it, a package named to `install` comes at any percentage, so our program asks a simulated `upgrade` first and then installs what is due by name; in a chroot everybody is due, so a test needs a root of its own. At 5 %: 5 of 60 computers, always all three packages; at 0 %: none.
 - Does the generator for offline updates run after `systemctl soft-reboot`?
 - Do Vintner's tries and "did not start successfully" stay right over an offline update?
 - How are the files cut into blocks so that few change and the package does not grow: by size, or by module?

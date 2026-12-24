@@ -244,7 +244,8 @@ rm -f "$CHROOT_DIR/tmp/wineexplorer-archive-keyring_${V1}_all.deb"
 # Initialize repository with all 3 fingerprints.
 python3 "$WEX_REPO" init --repo "$MAIN_REPO" --fingerprints "$FPR_MAIN,$FPR_SIGN,$FPR_RESV" >/dev/null
 
-NOW_BASE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+# an hour ago: APT refuses an index whose date is more than 10 s ahead
+NOW_BASE=$(date -u -d "-1 hour" +%Y-%m-%dT%H:%M:%SZ)
 ts_plus() { date -u -d "$NOW_BASE + $1 seconds" +%Y-%m-%dT%H:%M:%SZ; }
 
 installed_ver() { inchroot dpkg-query -W -f='${Version}' "$1" 2>/dev/null || echo ""; }
@@ -256,11 +257,15 @@ all_at_ver() {
     return 0
 }
 
+W=/usr/lib/wineexplorer/update/wex-update-apt
+# what the computer has as its index: refusing a new one must leave exactly this
+lists_sum() { (cd "$CHROOT_DIR/var/lib/wineexplorer/update/lists" && find . -type f ! -name lock ! -path './partial/*' ! -path './auxfiles/*' -print0 | sort -z | xargs -0 sha256sum | sha256sum); }
+
 # --- Test 1: first install with wex-update-apt alone ---
 python3 "$WEX_REPO" add --repo "$MAIN_REPO" --suite testing --signer "$FPR_SIGN" --now "$(ts_plus 0)" \
     "$DEBS_OUT/wineexplorer_${V1}_amd64.deb" "$DEBS_OUT/wexcomp_${V1}_amd64.deb" "$DEBS_OUT/wineexplorer-session_${V1}_all.deb" >/dev/null
 if inchroot /usr/lib/wineexplorer/update/wex-update-apt check >/dev/null &&
-   inchroot /usr/lib/wineexplorer/update/wex-update-apt list | grep -q "$V1" &&
+   inchroot /usr/lib/wineexplorer/update/wex-update-apt list | grep "$V1" >/dev/null &&
    inchroot /usr/lib/wineexplorer/update/wex-update-apt download >/dev/null &&
    inchroot /usr/lib/wineexplorer/update/wex-update-apt verify >/dev/null &&
    inchroot /usr/lib/wineexplorer/update/wex-update-apt install >/dev/null &&
@@ -293,6 +298,18 @@ else
     fail "system_apt_upgrade_leaves_ours_alone" "version moved from $V2"
 fi
 
+# --- Test 3b: a Debian package that is behind is not ours to update ---
+make_pkg hello "0.1-1" hello amd64
+cp "$DEBS_OUT/hello_0.1-1_amd64.deb" "$CHROOT_DIR/tmp/"
+inchroot dpkg -i /tmp/hello_0.1-1_amd64.deb >/dev/null
+inchroot $W check >/dev/null
+offered=$(inchroot $W list)
+if grep -q "$V3" <<< "$offered" && ! grep -q '"hello"' <<< "$offered"; then
+    pass "debian_packages_not_offered"
+else
+    fail "debian_packages_not_offered" "$(tr -d '\n' <<< "$offered" | cut -c1-300)"
+fi
+
 # --- Test 4: changed .deb on the server ---
 BACKUP_DEB="$WORK/orig_v3.deb"
 POOL_V3="$MAIN_REPO/pool/main/w/wineexplorer/wineexplorer_${V3}_amd64.deb"
@@ -318,7 +335,14 @@ if ! inchroot /usr/lib/wineexplorer/update/wex-update-apt verify >/dev/null 2>&1
 else
     fail "changed_deb_in_archives_refused" "tampered cached deb was accepted"
 fi
-rm -f "$CHROOT_DIR/var/cache/wineexplorer/update/archives/"*.deb
+cp "$DEBS_OUT/wineexplorer_${V1}_amd64.deb" "$CHROOT_DIR/var/cache/wineexplorer/update/archives/"
+echo half > "$CHROOT_DIR/var/cache/wineexplorer/update/archives/partial/wexcomp_${V3}_amd64.deb"
+if inchroot $W download >/dev/null && inchroot $W verify >/dev/null &&
+   [ ! -e "$CHROOT_DIR/var/cache/wineexplorer/update/archives/wineexplorer_${V1}_amd64.deb" ]; then
+    pass "leftovers_do_not_block_the_next_download"
+else
+    fail "leftovers_do_not_block_the_next_download" "$(inchroot $W verify 2>&1 | tail -n 1)"
+fi
 
 # --- Test 6: changed Packages on the server (including by-hash copies) ---
 PKG_IDX="$MAIN_REPO/dists/testing/main/binary-amd64/Packages"
@@ -339,11 +363,15 @@ for entry in sorted(by_hash.iterdir()):
     if entry.is_file():
         entry.write_bytes(idx_bytes if len(entry.read_bytes()) != len(xz_bytes) else xz_bytes)
 PY
-if ! inchroot /usr/lib/wineexplorer/update/wex-update-apt check >/dev/null 2>&1 && all_at_ver "$V2"; then
+# a computer that has this InRelease already does not ask for the lists again: take them away first
+LISTS="$CHROOT_DIR/var/lib/wineexplorer/update/lists"
+cp -a "$LISTS" "$WORK/lists.keep"; rm -f "$LISTS"/*_dists_*
+if ! inchroot $W check >/dev/null 2>&1 && all_at_ver "$V2" && ! ls "$LISTS"/*_Packages* >/dev/null 2>&1; then
     pass "changed_packages_refused"
 else
     fail "changed_packages_refused" "tampered Packages was accepted"
 fi
+rm -rf "$LISTS"; cp -a "$WORK/lists.keep" "$LISTS"
 cp "$WORK/orig.Packages" "$PKG_IDX"
 cp "$WORK/orig.Packages.xz" "$PKG_XZ"
 rm -rf "$BYHASH_DIR"
@@ -353,8 +381,10 @@ rm -rf "$WORK/orig.by-hash"
 # --- Test 7: changed InRelease ---
 INREL="$MAIN_REPO/dists/testing/InRelease"
 cp "$INREL" "$WORK/orig.InRelease"
-printf '\n# tampered\n' >> "$INREL"
-if ! inchroot /usr/lib/wineexplorer/update/wex-update-apt check >/dev/null 2>&1 && all_at_ver "$V2"; then
+LISTS_BEFORE=$(lists_sum)
+sed -i 's/^Label: WineExplorer$/Label: WineExplorex/' "$INREL"
+cmp -s "$INREL" "$WORK/orig.InRelease" && fail "changed_inrelease_setup" "nothing was changed"
+if ! inchroot $W check >/dev/null 2>&1 && all_at_ver "$V2" && [ "$(lists_sum)" = "$LISTS_BEFORE" ]; then
     pass "changed_inrelease_refused"
 else
     fail "changed_inrelease_refused" "tampered InRelease was accepted"
@@ -362,12 +392,14 @@ fi
 cp "$WORK/orig.InRelease" "$INREL"
 
 # --- Test 8: unsigned index ---
+sed -n '/^Origin:/,/^-----BEGIN PGP SIGNATURE/p' "$WORK/orig.InRelease" | grep -v '^-----' > "$MAIN_REPO/dists/testing/Release"
 rm -f "$INREL"
-if ! inchroot /usr/lib/wineexplorer/update/wex-update-apt check >/dev/null 2>&1 && all_at_ver "$V2"; then
+if ! inchroot $W check >/dev/null 2>&1 && all_at_ver "$V2" && [ "$(lists_sum)" = "$LISTS_BEFORE" ]; then
     pass "unsigned_index_refused"
 else
     fail "unsigned_index_refused" "unsigned index was accepted"
 fi
+rm -f "$MAIN_REPO/dists/testing/Release"
 cp "$WORK/orig.InRelease" "$INREL"
 
 # --- Test 9: index signed by attacker key ---
@@ -416,7 +448,8 @@ sig = subprocess.check_output(
 )
 pathlib.Path(sys.argv[1]).write_bytes(sig)
 PY
-if ! inchroot /usr/lib/wineexplorer/update/wex-update-apt check >/dev/null 2>&1 && all_at_ver "$V2"; then
+inchroot $W check > "$WORK/older.log" 2>&1; echo "INFO older index: exit $?, $(tail -n 1 "$WORK/older.log" | cut -c1-160)"
+if all_at_ver "$V2" && [ "$(lists_sum)" = "$LISTS_BEFORE" ]; then
     pass "older_index_refused"
 else
     fail "older_index_refused" "older Date InRelease was accepted"
@@ -429,7 +462,7 @@ import datetime, email.utils, pathlib, subprocess, sys
 lines = pathlib.Path(sys.argv[1]).read_text().splitlines()
 start = next(i for i, ln in enumerate(lines) if ln.startswith("Origin:"))
 end = next(i for i, ln in enumerate(lines) if ln.startswith("-----BEGIN PGP SIGNATURE-----"))
-new_dt = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=30)
+new_dt = datetime.datetime.now(datetime.timezone.utc)
 old_vu = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1)
 out = []
 for ln in lines[start:end]:
@@ -459,16 +492,16 @@ cat > "$CHROOT_DIR/etc/apt/sources.list.d/foreign-test.list" <<EOF
 deb [trusted=yes] http://127.0.0.1:$PORT/foreign/ stable main
 EOF
 inchroot apt-get -qq update >/dev/null 2>&1 || true
-if ! inchroot /usr/lib/wineexplorer/update/wex-update-apt list 2>/dev/null | grep -q "99-1" &&
-   ! inchroot apt-get -s upgrade 2>/dev/null | grep -q "99-1" &&
-   ! inchroot apt-get -s install wineexplorer 2>/dev/null | grep -q "99-1" &&
+if ! inchroot /usr/lib/wineexplorer/update/wex-update-apt list 2>/dev/null | grep "99-1" >/dev/null &&
+   ! inchroot apt-get -s upgrade 2>/dev/null | grep "99-1" >/dev/null &&
+   ! inchroot apt-get -s install wineexplorer 2>/dev/null | grep "99-1" >/dev/null &&
    all_at_ver "$V2"; then
     pass "foreign_source_wineexplorer_99_refused"
 else
     fail "foreign_source_wineexplorer_99_refused" "foreign wineexplorer 99 was offered or taken"
 fi
-if inchroot apt-cache policy evil-provider 2>/dev/null | grep -q "99-1" &&
-   ! inchroot apt-get -s install evil-provider 2>/dev/null | grep -q "Remv wineexplorer" &&
+if inchroot apt-cache policy evil-provider 2>/dev/null | grep "99-1" >/dev/null &&
+   ! inchroot apt-get -s install evil-provider 2>/dev/null | grep "Remv wineexplorer" >/dev/null &&
    all_at_ver "$V2"; then
     pass "foreign_provider_does_not_replace_ours"
 else
@@ -533,30 +566,39 @@ else
     fail "key_rotation_to_main" "main key check failed"
 fi
 
-# --- Test 20: phasing with machine IDs on both sides of 5% ---
-# Find one machine-id that includes V5 at 5% and one that defers it.
-ORIG_MID=""
-[ -f "$CHROOT_DIR/etc/machine-id" ] && ORIG_MID=$(cat "$CHROOT_DIR/etc/machine-id")
-HIT_IN=""
-HIT_OUT=""
-for i in $(seq 1 200); do
-    mid=$(printf '%032x' "$i")
-    printf '%s\n' "$mid" > "$CHROOT_DIR/etc/machine-id"
-    out=$(inchroot /usr/lib/wineexplorer/update/wex-update-apt list 2>/dev/null || echo "[]")
-    if echo "$out" | grep -q "$V5"; then
-        [ -z "$HIT_IN" ] && HIT_IN="$mid"
-    else
-        [ -z "$HIT_OUT" ] && HIT_OUT="$mid"
-    fi
-    if [ -n "$HIT_IN" ] && [ -n "$HIT_OUT" ]; then
-        break
-    fi
+# --- Test 20: phasing. APT takes every phased update in a chroot, so this runs as a system of its own:
+# own PID 1, and the test root really is the root.
+as_system() {
+    unshare --mount --pid --fork bash -c 'mount --make-rprivate / && mount --bind "$1" "$1" && cd "$1" && mkdir -p .old &&
+        pivot_root . .old && exec chroot . /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
+        /bin/bash -c "mount -t proc proc /proc && umount -l /.old && exec bash /tmp/phasing.sh"' as_system "$CHROOT_REAL"
+}
+cat > "$CHROOT_DIR/tmp/phasing.sh" <<'EOF'
+# prints how many of 60 computers are offered all three packages, none, and only a part; then what our program says for
+# one that is due and one that is not
+id=$(cat /etc/machine-id 2>/dev/null); all=0; none=0; part=0; due=""; later=""
+for i in $(seq 1 60); do
+    printf 'computer %s' "$i" | md5sum | cut -c1-32 > /etc/machine-id; this=$(cat /etc/machine-id)
+    n=$(APT_CONFIG=/usr/lib/wineexplorer/update/apt.conf apt-get -s upgrade --with-new-pkgs 2>/dev/null | grep -cE '^Inst (wineexplorer|wexcomp|wineexplorer-session) ')
+    case $n in 3) all=$((all + 1)); due=$this;; 0) none=$((none + 1)); later=$this;; *) part=$((part + 1));; esac
 done
-[ -n "$ORIG_MID" ] && printf '%s\n' "$ORIG_MID" > "$CHROOT_DIR/etc/machine-id" || rm -f "$CHROOT_DIR/etc/machine-id"
-if [ -n "$HIT_IN" ] && [ -n "$HIT_OUT" ]; then
-    pass "phasing_5_percent_observed (in=$HIT_IN out=$HIT_OUT)"
+ours() { [ -n "$1" ] || { echo -; return; }; echo "$1" > /etc/machine-id; /usr/lib/wineexplorer/update/wex-update-apt list | grep -c '"package"'; }
+echo "$all $none $part $(ours "$due") $(ours "$later")"
+if [ -n "$id" ]; then echo "$id" > /etc/machine-id; else rm -f /etc/machine-id; fi
+EOF
+read -r all none part due later <<< "$(as_system)"
+if [ "${all:-0}" -ge 1 ] && [ "$all" -le 10 ] && [ "$none" -ge 50 ] && [ "$part" = 0 ] && [ "$due" = 3 ] && [ "$later" = 0 ]; then
+    pass "phasing_5_percent ($all of 60 due, always all three packages)"
 else
-    fail "phasing_5_percent_observed" "did not observe both sides of 5% (in=$HIT_IN out=$HIT_OUT)"
+    fail "phasing_5_percent" "due '$all', not '$none', part '$part', our program: due '$due', not due '$later'"
+fi
+python3 "$WEX_REPO" stop --repo "$MAIN_REPO" --suite testing --source wineexplorer --version "$V5" --signer "$FPR_MAIN" --now "$(ts_plus 70)" >/dev/null
+inchroot $W check >/dev/null
+read -r all none part due later <<< "$(as_system)"
+if [ "$all" = 0 ] && [ "$none" = 60 ] && [ "$part" = 0 ]; then
+    pass "stopped_release_goes_to_nobody"
+else
+    fail "stopped_release_goes_to_nobody" "due '$all', not '$none', part '$part'"
 fi
 
 # --- Test 21: resign refuses changes beyond Phased-Update-Percentage ---

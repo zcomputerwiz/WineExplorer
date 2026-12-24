@@ -497,7 +497,7 @@ def write_suite_indices(
         raise RepoError(f"signer fingerprint {norm_signer} is not in repository fingerprints")
     pkgs: dict[str, dict[str, str]] = state["suites"][suite]["packages"]
     stanzas = [render_stanza(pkgs[name]) for name in sorted(pkgs)]
-    packages_bytes = ("\n".join(s.rstrip("\n") for s in stanzas) + "\n").encode("utf-8") if stanzas else b""
+    packages_bytes = "\n".join(stanzas).encode("utf-8")  # each ends with a newline: this leaves the empty line between two
     packages_xz_bytes = lzma.compress(packages_bytes, format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64)
 
     dist_dir = repo / "dists" / suite
@@ -507,11 +507,6 @@ def write_suite_indices(
 
     pkg_sha = sha256_bytes(packages_bytes)
     xz_sha = sha256_bytes(packages_xz_bytes)
-
-    atomic_write_bytes(by_hash_dir / pkg_sha, packages_bytes)
-    atomic_write_bytes(by_hash_dir / xz_sha, packages_xz_bytes)
-    atomic_write_bytes(bin_dir / "Packages", packages_bytes)
-    atomic_write_bytes(bin_dir / "Packages.xz", packages_xz_bytes)
 
     valid_until = now + dt.timedelta(days=VALID_DAYS)
     fingerprints = ", ".join(state["fingerprints"])
@@ -531,7 +526,12 @@ def write_suite_indices(
         f" {xz_sha} {len(packages_xz_bytes):>16d} {COMPONENT}/binary-{ARCH}/Packages.xz",
     ]
     release_bytes = ("\n".join(rel_lines) + "\n").encode("utf-8")
+    # Sign first: when that fails, nothing on disk has changed. InRelease comes last, the lists it names are there by then.
     inrelease_bytes = sign_func(release_bytes, signer_fpr, gnupghome)
+    atomic_write_bytes(by_hash_dir / pkg_sha, packages_bytes)
+    atomic_write_bytes(by_hash_dir / xz_sha, packages_xz_bytes)
+    atomic_write_bytes(bin_dir / "Packages", packages_bytes)
+    atomic_write_bytes(bin_dir / "Packages.xz", packages_xz_bytes)
     atomic_write_bytes(dist_dir / "InRelease", inrelease_bytes)
 
     meta = {
@@ -716,8 +716,8 @@ def cmd_add(
     now: dt.datetime | None = None,
     sign_func: SignFunc = default_gpg_sign,
 ) -> dict:
-    if suite not in SUITES:
-        raise RepoError(f"invalid suite: {suite}")
+    if suite != "testing":
+        raise RepoError("packages are added to testing only; promote brings them to stable")
     if not deb_paths:
         raise RepoError("add requires at least one .deb file")
     if phasing is not None and not (0 <= phasing <= 100):
@@ -863,8 +863,8 @@ def cmd_promote(
         actual_size, actual_sha = sha256_file(pool_file)
         if actual_size != int(f["Size"]) or actual_sha != f["SHA256"]:
             raise RepoError(f"pool file hash mismatch for {name}: {pool_file}")
-        if phasing is not None:
-            f["Phased-Update-Percentage"] = str(phasing)
+        # Without a schedule nobody gets it: a missing percentage would mean everybody at once.
+        f["Phased-Update-Percentage"] = str(phasing if phasing is not None else 0)
 
     # Refuse leaving an older package of the same source behind in stable.
     leftover = [
@@ -1032,9 +1032,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--repo", type=Path, required=True)
     p_init.add_argument("--fingerprints", required=True, help="Comma-separated main,signing,reserve fingerprints.")
 
-    p_add = sub.add_parser("add", help="Add .deb packages into testing (or --suite).")
+    p_add = sub.add_parser("add", help="Add .deb packages into testing.")
     p_add.add_argument("--repo", type=Path, required=True)
-    p_add.add_argument("--suite", choices=SUITES, default="testing")
+    p_add.add_argument("--suite", choices=("testing",), default="testing")
     p_add.add_argument("--signer", required=True)
     p_add.add_argument("--gnupghome")
     p_add.add_argument("--phasing", type=int)

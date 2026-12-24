@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -I
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
 """Root-only APT wrapper for WineExplorer's own signed package repository.
@@ -73,6 +73,8 @@ SECURITY_OPTS = (
 # wineexplorer-session depends on exact versions of wineexplorer and wexcomp.
 CORE_INSTALL_PACKAGES = ("wineexplorer-session",)
 KEYRING_PACKAGE = "wineexplorer-archive-keyring"
+# What is updated by name; wineexplorer and wexcomp follow the session through its exact dependencies.
+UPDATE_PACKAGES = ("wineexplorer-session", KEYRING_PACKAGE, "vintner-core", "vintner-platform")
 ORIGIN_NAME = "WineExplorer"
 
 # Allowed Debian archive hosts and paths when importing Debian sources for deps.
@@ -144,6 +146,24 @@ def check_root_owned_path(path: Path, *, allow_missing: bool = False, expect_dir
         raise UpdateError(f"expected directory: {path}")
     if expect_dir is False and not stat.S_ISREG(st.st_mode):
         raise UpdateError(f"expected regular file: {path}")
+
+
+def check_partial_dir(path: Path) -> None:
+    """APT hands partial/ and auxfiles/ to its download user, so that one may own them, too. Nothing in them is used here."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return
+    owners = {0}
+    try:
+        import pwd
+        owners.add(pwd.getpwnam("_apt").pw_uid)
+    except (ImportError, KeyError):
+        pass
+    if not stat.S_ISDIR(st.st_mode):
+        raise UpdateError(f"expected directory: {path}")
+    if st.st_uid not in owners or st.st_mode & 0o022:
+        raise UpdateError(f"refusing directory with unexpected owner or mode: {path}")
 
 
 def read_root_file_bytes(path: Path) -> bytes:
@@ -239,7 +259,10 @@ def ensure_runtime_dirs() -> None:
         LOG_DIR,
     ):
         if d.exists() or d.is_symlink():
-            check_root_owned_path(d, expect_dir=True)
+            if d.name == "partial":
+                check_partial_dir(d)
+            else:
+                check_root_owned_path(d, expect_dir=True)
         else:
             d.mkdir(parents=True, mode=0o755)
             os.chown(d, 0, 0)
@@ -336,8 +359,12 @@ def find_debian_keyring() -> Path | None:
     return None
 
 
-def is_valid_debian_uri(uri: str) -> bool:
-    """Accept only official Debian archive URIs over http/https."""
+def is_valid_debian_uri(uri: str, *, any_host: bool = False) -> bool:
+    """Accept official Debian archive URIs over http/https.
+
+    any_host is for an entry that names Debian's keyring itself: then the
+    signature says that it is Debian, and the host may be any mirror.
+    """
     if any(ch.isspace() or ord(ch) < 32 or ch in "\"'`;" for ch in uri):
         return False
     parsed = urllib.parse.urlsplit(uri)
@@ -345,6 +372,8 @@ def is_valid_debian_uri(uri: str) -> bool:
         return False
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
         return False
+    if any_host:
+        return bool(parsed.hostname) and ".." not in parsed.path.split("/")
     if parsed.port is not None:
         return False
     host = (parsed.hostname or "").lower().rstrip(".")
@@ -402,18 +431,17 @@ def parse_system_debian_sources() -> list[dict[str, str]]:
         if "\n" in value or "BEGIN PGP" in value:
             return False
         try:
+            # One of the two names is a link to the other in trixie: compare where it leads. Which file is used does not
+            # depend on the entry, it is always debian_keyring.
             p = Path(value.strip())
-            if not p.is_absolute():
-                return False
-            check_root_owned_path(p, expect_dir=False)
-            return str(p.resolve()) in allowed_keyrings
-        except UpdateError:
+            return p.is_absolute() and str(p.resolve()) in allowed_keyrings
+        except OSError:
             return False
 
     def add_entry(uris: list[str], suites: list[str], comps: list[str], archs: list[str] | None, signed_by: str | None) -> None:
         if not check_signed_by(signed_by):
             return
-        safe_uris = [u for u in uris if is_valid_debian_uri(u)]
+        safe_uris = [u for u in uris if is_valid_debian_uri(u, any_host=bool(signed_by))]
         if not safe_uris:
             return
         safe_suites = [s for s in suites if SUITE_RE.fullmatch(s) and ".." not in s.split("/")]
@@ -638,9 +666,10 @@ def verify_inrelease_signature(inrelease_path: Path, keyring: Path, tmp_dir: Pat
     """Verify an inline-signed InRelease using gpgv or sqv and return signed payload."""
     check_root_owned_path(inrelease_path, expect_dir=False)
     check_root_owned_path(keyring, expect_dir=False)
-    out_path = tmp_dir / "Release.verified"
-    gpgv = shutil.which("gpgv")
-    sqv = shutil.which("sqv")
+    # a directory of its own for each call: sqv does not overwrite, and no result can be taken for another's
+    out_path = Path(tempfile.mkdtemp(dir=tmp_dir)) / "Release.verified"
+    gpgv = shutil.which("gpgv", path=clean_system_env()["PATH"])
+    sqv = shutil.which("sqv", path=clean_system_env()["PATH"])
     if sqv:
         cmd = [sqv, f"--keyring={keyring}", f"--output={out_path}", "--cleartext", str(inrelease_path)]
         tool_name = "sqv"
@@ -744,7 +773,7 @@ def verify_lists_and_collect_packages(
             if entry.name in ("partial", "lock"):
                 continue
             if entry.name == "auxfiles" and entry.is_dir() and not entry.is_symlink():
-                check_root_owned_path(entry, expect_dir=True)
+                check_partial_dir(entry)
                 continue
             if not entry.name.startswith(dist_prefix) or entry.name == inrelease_path.name:
                 continue
@@ -789,7 +818,7 @@ def verify_lists_and_collect_packages(
                     if idx.name in ("partial", "lock"):
                         continue
                     if idx.name == "auxfiles" and idx.is_dir() and not idx.is_symlink():
-                        check_root_owned_path(idx, expect_dir=True)
+                        check_partial_dir(idx)
                         continue
                     if not idx.name.startswith(deb_prefix) or idx.name == entry.name:
                         continue
@@ -836,9 +865,8 @@ def verify_archives_dir(archives_dir: Path, allowed_debs: dict[str, tuple[int, s
     checked = 0
     for entry in sorted(archives_dir.iterdir()):
         if entry.name == "partial":
-            check_root_owned_path(entry, expect_dir=True)
-            for part in entry.iterdir():
-                raise UpdateError(f"unexpected partial download in archives: {part.name}")
+            # what an interrupted download left is never installed from here; APT goes on with it or replaces it
+            check_partial_dir(entry)
             continue
         if entry.name == "lock":
             check_root_owned_path(entry, expect_dir=False)
@@ -857,6 +885,27 @@ def verify_archives_dir(archives_dir: Path, allowed_debs: dict[str, tuple[int, s
             )
         checked += 1
     return checked
+
+
+def drop_unusable_archives(archives_dir: Path, allowed_debs: dict[str, tuple[int, str, str, str]]) -> None:
+    """Before a download: remove what the verified index does not know with this content.
+
+    A package of the release before, or a damaged one, must not keep every later update away.
+    """
+    check_root_owned_path(archives_dir, expect_dir=True)
+    for entry in sorted(archives_dir.iterdir()):
+        if entry.name in ("partial", "lock"):
+            continue
+        if entry.is_dir() and not entry.is_symlink():
+            raise UpdateError(f"unexpected directory in archives: {entry.name}")
+        expected = allowed_debs.get(entry.name) or allowed_debs.get(urllib.parse.unquote(entry.name))
+        try:
+            if expected is not None and hash_root_file(entry) == expected[:2]:
+                continue
+        except UpdateError:
+            pass
+        print(f"dropped from the cache, not in the current index: {entry.name}")
+        entry.unlink()
 
 
 def load_last_release_date(cfg: SourceConfig) -> dt.datetime | None:
@@ -926,15 +975,40 @@ def installed_version(pkg: str) -> str | None:
     return ver
 
 
+def parse_simulation(text: str) -> list[tuple[str, str, str]]:
+    """Return (package, installed, candidate) of each Inst line of apt-get -s."""
+    found = []
+    for line in text.splitlines():
+        m = re.match(r"^Inst\s+(\S+)(?:\s+\[([^\]]+)\])?\s+\(([^\s\)]+)", line)
+        if m and SAFE_PKG_RE.fullmatch(m.group(1).split(":", 1)[0]) and SAFE_VER_RE.fullmatch(m.group(3)):
+            found.append((m.group(1).split(":", 1)[0], m.group(2) or "", m.group(3)))
+    return found
+
+
+def simulate(args: list[str]) -> list[tuple[str, str, str]]:
+    # -s fetches nothing; with --no-download it would fail as long as the packages are not there
+    res = run_apt(["-s", *args], capture=True)
+    if res.returncode != 0:
+        raise UpdateError("apt-get simulation failed:" + chr(10) + (res.stderr or res.stdout).strip())
+    return parse_simulation(res.stdout)
+
+
 def apt_action_args(allowed_debs: dict[str, tuple[int, str, str, str]]) -> list[str]:
-    """Return fixed apt-get action arguments for first install or upgrade."""
+    """Return the fixed apt-get action for a first install or an update, or [] when there is nothing to do.
+
+    Only our packages and what they need: Debian's own updates belong to unattended-upgrades. But APT follows
+    Phased-Update-Percentage only in "upgrade", not for a package named to "install". So "upgrade" is asked (simulated)
+    whether this computer is due, and what is due is then installed by name. Nothing may be removed for it.
+    """
     if installed_version("wineexplorer-session") is None:
         targets = list(CORE_INSTALL_PACKAGES)
         available_pkgs = {pkg for _, _, pkg, _ in allowed_debs.values()}
         if KEYRING_PACKAGE in available_pkgs and installed_version(KEYRING_PACKAGE) is None:
             targets.append(KEYRING_PACKAGE)
-        return ["install", *targets]
-    return ["upgrade", "--with-new-pkgs"]
+        return ["install", "--no-remove", *targets]
+    due = {pkg for pkg, _, _ in simulate(["upgrade", "--with-new-pkgs"])}
+    targets = [pkg for pkg in UPDATE_PACKAGES if pkg in due]
+    return ["install", "--no-remove", *targets] if targets else []
 
 
 def cmd_check(cfg: SourceConfig) -> int:
@@ -944,12 +1018,15 @@ def cmd_check(cfg: SourceConfig) -> int:
     for path in (staging, backup):
         if path.exists() or path.is_symlink():
             shutil.rmtree(path)
-    (staging / "partial").mkdir(parents=True, mode=0o755)
+    # Start from the lists of the last time: what has not changed is not fetched again (Debian's are 10 MB).
+    shutil.copytree(LISTS_DIR, staging, symlinks=True, ignore=shutil.ignore_patterns("partial", "lock", "auxfiles"))
+    (staging / "partial").mkdir(mode=0o755)
     os.chown(staging, 0, 0)
     os.chown(staging / "partial", 0, 0)
     try:
         res = run_apt(
-            ["-o", f"Dir::State::lists={staging}", "update"],
+            # --error-on=any: by default APT keeps the old lists and reports success when a source does not answer
+            ["-o", f"Dir::State::lists={staging}", "-o", "Acquire::PDiffs=false", "update", "--error-on=any"],
             use_proxy=True,
             capture=True,
         )
@@ -995,27 +1072,10 @@ def cmd_list(cfg: SourceConfig) -> int:
         sizes[(pkg, ver)] = size
 
     action = apt_action_args(allowed_debs)
-    res = run_apt(["-s", "--no-download", *action], use_proxy=False, capture=True)
-    if res.returncode != 0:
-        err = (res.stderr or res.stdout).strip()
-        raise UpdateError(f"apt-get simulation failed:\n{err}")
-
-    inst_re = re.compile(r"^Inst\s+(\S+)(?:\s+\[([^\]]+)\])?\s+\(([^\s\)]+)")
-    items = []
-    for line in res.stdout.splitlines():
-        m = inst_re.match(line)
-        if not m:
-            continue
-        pkg, inst, cand = m.group(1), m.group(2), m.group(3)
-        pkg_base = pkg.split(":", 1)[0]
-        if not SAFE_PKG_RE.fullmatch(pkg_base) or not SAFE_VER_RE.fullmatch(cand):
-            continue
-        items.append({
-            "package": pkg,
-            "installed": inst or "",
-            "candidate": cand,
-            "size": sizes.get((pkg_base, cand), 0),
-        })
+    items = [
+        {"package": pkg, "installed": inst, "candidate": cand, "size": sizes.get((pkg, cand), 0)}
+        for pkg, inst, cand in (simulate(action) if action else [])
+    ]
     print(json.dumps(items, indent=2))
     return 0
 
@@ -1028,9 +1088,11 @@ def cmd_download(cfg: SourceConfig) -> int:
         check_valid_until=True,
         check_monotonic_date=False,
     )
-    # Remove nothing silently if tampered: verify existing cache first.
-    verify_archives_dir(ARCHIVES_DIR, allowed_debs)
+    drop_unusable_archives(ARCHIVES_DIR, allowed_debs)
     action = apt_action_args(allowed_debs)
+    if not action:
+        print("OK download: nothing to do")
+        return 0
     res = run_apt(["-y", "-d", *action], use_proxy=True, capture=False)
     if res.returncode != 0:
         raise UpdateError(f"apt-get download failed with exit {res.returncode}")
@@ -1063,6 +1125,9 @@ def cmd_install(cfg: SourceConfig) -> int:
     )
     verify_archives_dir(ARCHIVES_DIR, allowed_debs)
     action = apt_action_args(allowed_debs)
+    if not action:
+        print("OK install: nothing to do")
+        return 0
     res = run_apt(
         [
             "-y",
@@ -1083,15 +1148,32 @@ def cmd_install(cfg: SourceConfig) -> int:
     return 0
 
 
+def take_lock() -> int:
+    """One run at a time: two would share the staging directory. Returns the descriptor, which stays open."""
+    import fcntl
+    fd = os.open(STATE_DIR / "run.lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as exc:
+        os.close(fd)
+        raise UpdateError("another run of wex-update-apt is in progress") from exc
+    return fd
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if len(args) != 1 or args[0] not in VALID_COMMANDS:
         print(f"usage: wex-update-apt {{{'|'.join(VALID_COMMANDS)}}}", file=sys.stderr)
         return 2
     cmd = args[0]
+    # nothing of the caller's environment (TMPDIR, for example) decides about anything here
+    os.environ.clear()
+    os.environ.update(clean_system_env())
+    os.umask(0o022)
     try:
         verify_tree_ownership()
         ensure_runtime_dirs()
+        take_lock()
         cfg = load_source_conf()
         if cmd == "check":
             return cmd_check(cfg)

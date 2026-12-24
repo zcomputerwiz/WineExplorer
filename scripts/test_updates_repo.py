@@ -226,6 +226,10 @@ class TestWexRepo(unittest.TestCase):
         pkg_bytes = (bin_dir / "Packages").read_bytes()
         xz_bytes = (bin_dir / "Packages.xz").read_bytes()
         self.assertEqual(lzma.decompress(xz_bytes), pkg_bytes)
+        self.assertEqual(
+            [s["Package"] for s in wex_repo.parse_deb822_stanzas(pkg_bytes.decode("utf-8"))],
+            ["wexcomp", "wineexplorer", "wineexplorer-session"],
+        )
         self.assertEqual((bin_dir / "by-hash" / "SHA256" / hashlib.sha256(pkg_bytes).hexdigest()).read_bytes(), pkg_bytes)
         self.assertEqual((bin_dir / "by-hash" / "SHA256" / hashlib.sha256(xz_bytes).hexdigest()).read_bytes(), xz_bytes)
 
@@ -302,6 +306,32 @@ class TestWexRepo(unittest.TestCase):
         with self.assertRaises(wex_repo.RepoError):
             wex_repo.cmd_add(self.repo, debs, signer_fpr=FPR_EVIL, now=self.t0, sign_func=fake_sign)
 
+    def test_nothing_changes_when_signing_fails(self):
+        v1, v2 = "11.19+wex20261223000001.111111111111-1", "11.19+wex20261223000002.222222222222-1"
+        wex_repo.cmd_add(self.repo, make_release_debs(self.debs, v1), signer_fpr=FPR_SIGN, now=self.t0, sign_func=fake_sign)
+        dist = self.repo / "dists" / "testing"
+        before = {p: p.read_bytes() for p in dist.rglob("*") if p.is_file()}
+
+        def broken(*_args):
+            raise wex_repo.RepoError("no key")
+
+        with self.assertRaises(wex_repo.RepoError):
+            wex_repo.cmd_add(self.repo, make_release_debs(self.debs, v2, payload_tag=b"v2"), signer_fpr=FPR_SIGN, now=self.t0, sign_func=broken)
+        self.assertEqual({p: p.read_bytes() for p in dist.rglob("*") if p.is_file()}, before)
+        self.assertEqual(wex_repo.load_state(self.repo)["suites"]["testing"]["packages"]["wexcomp"]["Version"], v1)
+
+    def test_promote_without_a_schedule_gives_it_to_nobody(self):
+        v1 = "11.19+wex20261223000001.111111111111-1"
+        debs = make_release_debs(self.debs, v1)
+        with self.assertRaises(wex_repo.RepoError):
+            wex_repo.cmd_add(self.repo, debs, suite="stable", signer_fpr=FPR_SIGN, now=self.t0, sign_func=fake_sign)
+        wex_repo.cmd_add(self.repo, debs, signer_fpr=FPR_SIGN, now=self.t0, sign_func=fake_sign)
+        wex_repo.cmd_promote(self.repo, "wineexplorer", v1, signer_fpr=FPR_SIGN, now=self.t0, sign_func=fake_sign)
+        text = (self.repo / "dists" / "stable" / "main" / "binary-amd64" / "Packages").read_text(encoding="utf-8")
+        self.assertEqual(text.count("Phased-Update-Percentage: 0"), 3)
+        with self.assertRaises(wex_repo.RepoError):
+            wex_repo.cmd_resign(self.repo, "stable", signer_fpr=FPR_SIGN, now=self.t0, sign_func=fake_sign)
+
     def test_promote_schedule_resign_tamper_and_stop(self):
         v1 = "11.19+wex20261223000001.111111111111-1"
         debs = make_release_debs(self.debs, v1)
@@ -337,10 +367,10 @@ class TestWexRepo(unittest.TestCase):
         # Tampering with Phased-Update-Percentage on disk causes resign to refuse.
         pkg_index = self.repo / "dists" / "stable" / "main" / "binary-amd64" / "Packages"
         orig_text = pkg_index.read_text(encoding="utf-8")
-        pkg_index.write_text(orig_text.replace("Phased-Update-Percentage: 25", "Phased-Update-Percentage: 100", 1), encoding="utf-8")
+        pkg_index.write_text(orig_text.replace("Phased-Update-Percentage: 25", "Phased-Update-Percentage: 100", 1), encoding="utf-8", newline="\n")
         with self.assertRaises(wex_repo.RepoError):
             wex_repo.cmd_resign(self.repo, "stable", signer_fpr=FPR_SIGN, now=self.t0 + dt.timedelta(days=2), sign_func=fake_sign)
-        pkg_index.write_text(orig_text, encoding="utf-8")
+        pkg_index.write_text(orig_text, encoding="utf-8", newline="\n")
 
         # Tampering with Packages.xz causes resign to refuse.
         xz_index = self.repo / "dists" / "stable" / "main" / "binary-amd64" / "Packages.xz"
@@ -398,6 +428,29 @@ class TestUpdateAptHelpers(unittest.TestCase):
         ):
             with self.subTest(bad=bad):
                 self.assertFalse(wex_update.is_valid_debian_uri(bad))
+        # an entry that names Debian's keyring may use any mirror, but no other scheme and no password
+        self.assertTrue(wex_update.is_valid_debian_uri("http://mirror.example:8080/pub/debian", any_host=True))
+        for bad in ("file:///debian", "http://u:p@mirror.example/debian", "http://mirror.example/debian/../evil"):
+            with self.subTest(bad=bad):
+                self.assertFalse(wex_update.is_valid_debian_uri(bad, any_host=True))
+
+    def test_only_ours_are_updated(self):
+        out = "\n".join([
+            "Inst libc6 [2.41-1] (2.41-2 Debian:13/stable [amd64])",
+            "Inst wineexplorer [11.19+a-1] (11.19+b-1 WineExplorer:stable [amd64]) []",
+            "Inst wineexplorer-session [11.19+a-1] (11.19+b-1 WineExplorer:stable [all])",
+            "Conf libc6 (2.41-2 Debian:13/stable [amd64])",
+        ])
+        self.assertEqual(wex_update.parse_simulation(out)[0], ("libc6", "2.41-1", "2.41-2"))
+        saved = wex_update.installed_version, wex_update.simulate
+        try:
+            wex_update.installed_version = lambda pkg: "11.19+a-1"
+            wex_update.simulate = lambda args: wex_update.parse_simulation(out)
+            self.assertEqual(wex_update.apt_action_args({}), ["install", "--no-remove", "wineexplorer-session"])
+            wex_update.simulate = lambda args: [("libc6", "2.41-1", "2.41-2")]
+            self.assertEqual(wex_update.apt_action_args({}), [])
+        finally:
+            wex_update.installed_version, wex_update.simulate = saved
 
     def test_parse_proxy_dump_filters_strictly(self):
         dump = "\n".join([
@@ -435,6 +488,7 @@ class TestUpdateAptHelpers(unittest.TestCase):
         for key in (
             "Dir::Etc::Parts",
             "Dir::Etc::main",
+            'Dir::Etc::machine-id "/etc/machine-id";',
             "Dir::Etc::SourceList",
             "Dir::Etc::SourceParts",
             "Dir::Etc::Preferences",
@@ -478,8 +532,8 @@ class TestUpdateAptHelpers(unittest.TestCase):
             UPDATE_DIR / "source.conf",
         ):
             text = path.read_text(encoding="utf-8")
-            self.assertNotIn("BEGIN PGP PRIVATE KEY BLOCK", text, str(path))
-            self.assertNotIn("BEGIN PGP PUBLIC KEY BLOCK", text, str(path))
+            self.assertNotIn("-----BEGIN PGP PRIVATE KEY BLOCK-----", text, str(path))
+            self.assertNotIn("-----BEGIN PGP PUBLIC KEY BLOCK-----", text, str(path))
 
     def test_shell_scripts_syntax(self):
         bash = shutil.which("bash")
