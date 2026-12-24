@@ -171,7 +171,7 @@ till 40 'drive reason | grep -q "service is not running"' && pass "the service s
 till 80 '[ "$(rows)" = 1 ] && ! drive reason >/dev/null' && pass "it starts again: the events are back" || bad "the service runs again: $(drive reason) $(rows) rows"
 BIDI_RLO=$(printf '\xe2\x80\xae')
 ESC=$(printf '\033')
-probe report WexCheck 4 201 "${ESC}[31mred${BIDI_RLO}clean ${ESC}[1234567890123456789012345678901mkeep" >/dev/null
+LC_ALL=C.UTF-8 probe report WexCheck 4 201 "${ESC}[31mred${BIDI_RLO}clean ${ESC}[1234567890123456789012345678901mkeep" >/dev/null
 wait_rows "an event with escape and bidi characters" 2
 drive command $NEWEST; sleep 0.5
 drive select 0; drive command $EVENT; dialog "Event Properties"
