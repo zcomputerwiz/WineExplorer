@@ -12397,4 +12397,5 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   nothing. Now the flags and the scheme's name are kept in `Control Panel\Accessibility\HighContrast`, as on Windows. The flags are read
   again each time, because another process may have switched them. Never used, the flags are 7e, as on Windows 11.
 - `dlls/win32u/menu.c`, `dlls/uxtheme/window.c`: menus and window frames in high contrast, only with the flag on and without a visual style.
+- `dlls/win32u/defwnd.c`, `has_wide_captions()`: true in high contrast too, as with the modern frames.
 - Test: `user32` sysparams, `test_SPI_SETHIGHCONTRAST`; `scripts/wexbuild-root/x11-high-contrast.sh`.

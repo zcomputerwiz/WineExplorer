@@ -366,7 +366,8 @@ schemes. `[VisualStyles] HighContrast=3` (black) or `4` (white) marks such a the
   theme (`theme_follow_high_contrast()`, `themeui.dll`). The theme before it is kept in `Themes\HighContrast\Pre-High Contrast Scheme`,
   for the way back.
 - **Frames** (`uxtheme`, `paint_high_contrast_nc`): caption and borders in the caption's colour, a line around them, square corners, buttons in
-  the colours of push buttons. **Menus** (`win32u`): the window's colour, a line around them, and boxes round check marks.
+  the colours of push buttons. Every window with a caption has the width of a sizing frame, dialogs too, except in programs for a Windows
+  before Vista. **Menus** (`win32u`): the window's colour, a line around them, and boxes round check marks.
 - **Differences from Windows 11:** no shadow round windows (Windows keeps it); the pressed look of a caption button and the glyphs of maximized
   windows are not measured; menu rows are as high as Windows Classic's, Windows keeps those of its style; the menu highlight and the second
   colours of the captions are the first ones' (Windows gives 800080 and 008000 there, which nothing in its own look shows). Programs

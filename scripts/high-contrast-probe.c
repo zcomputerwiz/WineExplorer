@@ -6,9 +6,11 @@
  *
  * Writes the state: SPI_GETHIGHCONTRAST, the values in the registry, the visual style and the system's colours. With "on" or "off" it
  * switches high contrast with SPI_SETHIGHCONTRAST, and lists the messages that a window of its own gets in the time after it. SCHEME is
- * the name given with it. It does not put anything back: run it with "off" after it.
+ * the name given with it. It does not put anything back: run it with "off" after it. The frame of a captioned window without a sizing
+ * frame depends on the program's subsystem version (6 and later: as wide as a sizing frame).
  * Usage: high-contrast-probe.exe LOG [on|off [SCHEME]]
  * Build: x86_64-w64-mingw32-gcc -O2 -municode -o high-contrast-probe.exe high-contrast-probe.c -luxtheme -ldwmapi -lgdi32 -luser32 -ladvapi32
+ *        -Wl,--major-subsystem-version,6,--minor-subsystem-version,0
  */
 
 #define _WIN32_WINNT 0x0a00
@@ -71,6 +73,17 @@ static void state( const char *when )
     }
     fprintf( out, "\n  border %d padded %d caption %d frame %d %d menu %d\n", GetSystemMetrics( SM_CXBORDER ), GetSystemMetrics( SM_CXPADDEDBORDER ),
              GetSystemMetrics( SM_CYCAPTION ), GetSystemMetrics( SM_CXSIZEFRAME ), GetSystemMetrics( SM_CXFIXEDFRAME ), GetSystemMetrics( SM_CYMENU ) );
+    for (i = 0; i < 2; i++)
+    {
+        HWND hwnd = CreateWindowW( L"Static", L"", i ? WS_CAPTION | WS_SYSMENU : WS_OVERLAPPEDWINDOW, 100, 100, 300, 200, 0, 0, 0, 0 );
+        POINT client = { 0, 0 };
+        RECT rect = { 0 };
+
+        ClientToScreen( hwnd, &client );
+        GetWindowRect( hwnd, &rect );
+        fprintf( out, "  %s: client area at %ld,%ld\n", i ? "dialog" : "window", client.x - rect.left, client.y - rect.top );
+        DestroyWindow( hwnd );
+    }
     fflush( out );
 }
 
