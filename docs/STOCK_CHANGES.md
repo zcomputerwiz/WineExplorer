@@ -12327,3 +12327,19 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
 - Limits: the rule goes by the product name, and only Office 2024 was checked. The override `riched20=builtin` for a
   program takes it back.
 - Test: `kernel32` loader, `test_office_dll_order`.
+
+## server, ntdll: session 0's programs are not led over a user's link (BXSRV-38, 2026-12-23)
+
+- `server/sysrun.c` (ours): in session 0's server (`session0_server`) each `sysrun_*` file call finds the folder of the path's entry itself
+  (`find_session0_place`), holds it open and works relative to it. A link on the way that is not ours ends the call with EACCES, and the server's log
+  names it once (`log_users_link`, at most 500 lines). Ours are the links of root, admins_user and session 0's account in a folder of one of them.
+- `walk_path` is the walk that `find_place` had, now shared. `is_owner_known` replaces `is_own_file_system`: for the system group still only the machine
+  root's file system and that of `/`; for session 0 also mounts without `nosuid`, tmpfs, `/sys` and the links at the top of `/proc`.
+- `sysrun_open_link` with `server/fd.c` (`open_fd`, `set_fd_disposition`): an open of an existing entry with no more than DELETE, SYNCHRONIZE and
+  FILE_READ_ATTRIBUTES gets a user's link itself (`O_PATH`), so that a service can remove it.
+- `server/fd.c` (`is_open_until_removed`): in session 0 a file that is removed by its name on close stays open until then, so that its inode number cannot
+  be another file's. `sysrun_remove_closed` finds the folder anew by the same rule. `root_name_ok`: session 0 has no use for the group.
+- `dlls/ntdll/unix/file.c`: in session 0 the server makes the new file of a copy-on-write break (`create_cow_file`), as for elevated programs. For both, `check_cow_break_symlink`
+  (split: the work is in `cow_break_symlink`) has the server open the link's folder once (`open_cow_folder`), and the look at the link, the new file, the rename and the removal go through
+  that descriptor. Without the folder nothing is replaced. A program with only the user's rights works by name as before.
+- Test: section `s0_links` of `scripts/test_sysrun_server.sh`.

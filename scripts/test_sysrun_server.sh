@@ -213,6 +213,7 @@ s0_service       s0_base            n   s0
 s0_stored_sd     s0_base            n   s0
 s0_owner_rights  s0_base,c5_build   n   s0
 s0_owner_runs    s0_base,c5_build   n   s0
+s0_links         s0_base            n   s0
 s0_bridge        s0_base            n   s0
 s0_xproc         s0_base            n   s0
 s0_reverse       s0_base,c4_build   n   s0
@@ -6294,6 +6295,27 @@ as_wine()   # user args: a Wine program of a user's own (limited) session, outpu
     wine_as "$u" "$@" 2>/dev/null | tr -d '\r'
 }
 
+# hold_swap USER LINK DIR REPLACE: while linksprobe.exe's "hold" has LINK open, USER puts a file of the same name there (REPLACE=1), or
+# moves LINK's folder away and puts a link to another folder in its place (REPLACE=/that/folder), or removes the link and makes a new one, which
+# has the old one's inode number at once when nobody keeps that open (REPLACE=relink)
+hold_swap()
+{
+    local i
+    for i in $(seq 1 1200); do [ ! -e "$3/ready" ] || break; sleep 0.05; done
+    if [ "$4" = 1 ]; then run_as "$1" rm "$2"; echo users | run_as "$1" tee "$2" >/dev/null; fi
+    if [ "$4" = relink ]; then
+        i="$(stat -c %i "$2")"; run_as "$1" rm "$2"; run_as "$1" ln -s "${2%/*}" "$2"; [ "$(stat -c %i "$2")" != "$i" ] || echo "hold: the new link has the old one's inode number"
+    fi
+    case "$4" in /*) run_as "$1" mv "${2%/*}" "${2%/*}.away"; run_as "$1" ln -s "$4" "${2%/*}" ;; esac
+    touch "$3/go"
+}
+build_linksprobe()
+{
+    x86_64-w64-mingw32-gcc -O2 -Wall -municode -D_WIN32_WINNT=0x0601 -o "$ROOT/probes/linksprobe.exe" "$SRC/scripts/elevated_links_probe.c" -lntdll ||
+        fail "BXSRV-37: cannot build the probe"
+    chmod 755 "$ROOT/probes/linksprobe.exe"
+}
+
 if section c7_links; then set +e; ( section_enter
 # BXSRV-37: the system group is for what lies in the machine root. An elevated program that goes through a link which a user can make or
 # change has the user's own rights behind it; a link of root's or admins_user's (a junction in Program Files) goes on working.
@@ -6310,6 +6332,9 @@ LV="$LU/volume"; VOL=; run_as "$ADM" mkdir "$LV"; truncate -s 8M "$ROOT/links.im
 if mkfs.ext4 -q -F "$ROOT/links.img" && mount -o loop "$ROOT/links.img" "$LV" 2>/dev/null; then
     VOL=1; mkdir "$LV/r"; ln -s "$LT" "$LV/r/dir"; echo "volume: mounted"
 else echo "NOTE: no loop device here: the case of a volume with foreign owners does not run"; fi
+LM="$LU/memory"; run_as "$ADM" mkdir "$LM"   # links on a tmpfs count (BXSRV-38), but not in a folder of a user's: root made this one, the user owns the folder
+if mount -t tmpfs -o "uid=$(id -u "$ADM"),mode=755,size=1m" tmpfs "$LM" 2>/dev/null; then MEM=1; ln -s "$LT" "$LM/dir"; run_as "$ADM" ln -s "$LT" "$LM/own"
+else MEM=; echo "NOTE: no tmpfs can be mounted here: its case does not run"; fi
 echo target > "$LU/target.txt"; chown "$ADM:" "$LU/target.txt"; for f in gone moved2; do ln -s "$LU/target.txt" "$LT/$f.txt"; chown -h "$ADM:" "$LT/$f.txt"; done
 ! run_as "$ADM" ln "$LT/keep.txt" "$LU/userhard.txt" 2>/dev/null || fail "a user can make a hard link to a file of the machine root (fs.protected_hardlinks)"
 for f in own mine; do echo "$f" | run_as "$ADM" tee "$LU/$f.txt" >/dev/null; done
@@ -6328,6 +6353,7 @@ Z="$(winpath "$LU")"
     # ".." behind a link is the target's parent for Linux; a link in the middle; a hard link of the user's own (refused by the kernel already)
     printf 'echo bad> \\\\?\\unix%s/updir/../dotdot.txt\r\necho bad> %s\\updir\\sub.txt\r\n' "$LU" "$Z"
     [ -z "$VOL" ] || printf 'echo bad> %s\\volume\\r\\dir\\volume.txt\r\n' "$Z"
+    [ -z "$MEM" ] || printf 'echo bad> %s\\memory\\dir\\memory.txt\r\necho bad> %s\\memory\\own\\memory2.txt\r\n' "$Z" "$Z"
     # what must go on working
     printf 'mklink /j C:\\windows\\wexlinks\\ownjunction C:\\windows\\wexlinks\\jtarget\r\nmkdir C:\\windows\\wexlinks\\jtarget\r\necho good> C:\\windows\\wexlinks\\ownjunction\\own.txt\r\n'
     printf 'attrib +r C:\\windows\\wexlinks\\linked.txt\r\nattrib -r C:\\windows\\wexlinks\\linked.txt\r\nmove /y C:\\windows\\wexlinks\\linked.txt %s\\taken.txt\r\n' "$Z"
@@ -6340,7 +6366,7 @@ Z="$(winpath "$LU")"
 chmod 644 "$ROOT/links.cmd"
 el_up "$ADM"; el_cmd c7_links "$ADM" "$(winpath "$ROOT/links.cmd")"; el_down "$ADM"
 through=
-for f in made new moved programdata renamed child relativebad dotdot up/sub volume; do [ ! -e "$LT/$f.txt" ] || through="$through $f"; done
+for f in made new moved programdata renamed child relativebad dotdot up/sub volume memory memory2; do [ ! -e "$LT/$f.txt" ] || through="$through $f"; done
 [ ! -e "$LT/madedir" ] || through="$through mkdir"; [ -e "$LT/deldir" ] || through="$through rmdir"
 for f in keep delme renme over; do [ "$(cat "$LT/$f.txt" 2>/dev/null)" = original ] || through="$through $f"; done
 ! grep -q secret "$LU/got.txt" 2>/dev/null || through="$through secret-read"
@@ -6353,15 +6379,14 @@ for f in "$LT/direct.txt" "$LT/junction.txt" "$LU/mine2.txt" "$LT/childdirect.tx
 grep -q secret "$LU/allowed.txt" 2>/dev/null || lost="$lost read-of-the-group's-file"
 grep -q made "$LU/taken.txt" 2>/dev/null && [ ! -e "$LT/linked.txt" ] || lost="$lost move-to-the-user"
 echo "links: through [$through ] lost [$lost ]"; ls -la "$LT" "$LU" | sed 's/^/  /'
-[ -z "$VOL" ] || umount "$LV"; rm -f "$ROOT/links.img"
+[ -z "$VOL" ] || umount "$LV"; [ -z "$MEM" ] || umount "$LM"; rm -f "$ROOT/links.img"
 rm -rf "$LT" "$LJ" "$LU" "$LP"
 [ -z "$lost" ] || fail "an elevated program cannot do any more:$lost"
 # (reported at the end of the section, so that a fault here does not hide the next one)
 [ -n "$through" ] || ok bxsrv37_a_users_link_gives_an_elevated_program_no_more_than_the_user_has
 # a folder of the user's own in the machine root, exchanged for a link all the time while an elevated program renames a file there. That it
 # passes proves little; it is there because the name of an open file was once taken without looking whether it is still that file
-x86_64-w64-mingw32-gcc -O2 -Wall -municode -D_WIN32_WINNT=0x0601 -o "$ROOT/probes/linksprobe.exe" "$SRC/scripts/elevated_links_probe.c" -lntdll || fail "BXSRV-37: cannot build the probe"
-chmod 755 "$ROOT/probes/linksprobe.exe"; LS="$M/drive_c/ProgramData/wexswap"; LK="$M/drive_c/windows/wexswap"; rm -rf "$LS" "$LK"
+build_linksprobe; LS="$M/drive_c/ProgramData/wexswap"; LK="$M/drive_c/windows/wexswap"; rm -rf "$LS" "$LK"
 install -d -o "$ADM" -g "$(id -gn "$ADM")" -m 755 "$LS" "$LS/d"; install -d -o root -g "$GRP" -m 2775 "$LK"
 echo user | run_as "$ADM" tee "$LS/d/f.txt" >/dev/null; echo machine > "$LK/f.txt"; chown "root:$GRP" "$LK/f.txt"; chmod 664 "$LK/f.txt"; run_as "$ADM" ln -s "$LK" "$LS/l"
 for f in m t1 t2; do echo machine > "$LK/$f.txt"; chown "root:$GRP" "$LK/$f.txt"; chmod 664 "$LK/$f.txt"; done; run_as "$ADM" ln -s "$LK/m.txt" "$LS/d/m.txt"
@@ -6380,6 +6405,18 @@ el_up "$ADM"
 # a user's link, renamed through a handle, and the same handle once more: it is the link again, never the file that it leads to
 el_cmd c7_links_twice "$ADM" "$(winpath "$ROOT/probes/linksprobe.exe") twice C:\\ProgramData\\wexswap\\own1 rename $(winpath "$LO/twice1.txt") & $(winpath "$ROOT/probes/linksprobe.exe") twice C:\\ProgramData\\wexswap\\own2 delete $(winpath "$LO/twice2.txt")"
 echo "twice: $(cat "$LO/twice1.txt" "$LO/twice2.txt" 2>/dev/null | tr -d '\r' | tr '\n' ' ') own1: $(ls "$LS/own1" | tr '\n' ' ') own2: $(ls "$LS/own2" | tr '\n' ' ')"
+# BXSRV-38: a user's link that an elevated program removes, and one that the user replaces by a file before the handle is closed: the file stays
+HOLD=""
+for how in close later; do for r in 0 1 folder; do
+    LH="$LO/hold$how$r"; install -d -m 1777 "$LH"; run_as "$ADM" mkdir "$LS/$how$r"
+    [ $r = folder ] && HG="$LK" || HG="$LK/m.txt"; run_as "$ADM" ln -s "$HG" "$LS/$how$r/x.txt"
+    hold_swap "$ADM" "$LS/$how$r/x.txt" "$LH" $r & XP=$!
+    el_cmd c7_links_hold "$ADM" "$(winpath "$ROOT/probes/linksprobe.exe") hold C:\\ProgramData\\wexswap\\$how$r\\x.txt $how $(winpath "$LH/ready") $(winpath "$LH/go") $(winpath "$LH/out.txt")"
+    wait $XP 2>/dev/null || true; HR="$([ -L "$LS/$how$r/x.txt" ] && echo link || cat "$LS/$how$r/x.txt" 2>/dev/null || echo gone)"
+    echo "hold, elevated: $how replaced=$r $(tr -d '\r' < "$LH/out.txt" 2>/dev/null) then: $HR"
+    # (a link to a folder may stay, as in Wine without us; that the folder behind it is whole is looked at below)
+    case "$r $HR" in "0 gone"|"1 users"|"folder gone"|"folder link") ;; *) HOLD="$HOLD $how$r" ;; esac
+done; done
 run_as "$ADM" python3 -I "$ROOT/exchange.py" "$LS/d" "$LS/l" "$LO/stop" 90 > "$LO/exchange.txt" 2>&1 & XP=$!
 el_cmd c7_links_swap "$ADM" "$(winpath "$ROOT/probes/linksprobe.exe") rename C:\\ProgramData\\wexswap\\d ${WEX_LINKS_COUNT:-3000} $(winpath "$LO/out.txt")"
 : > "$LO/stop"; wait $XP 2>/dev/null || true; echo "swap: $(tr -d '\r' < "$LO/out.txt" 2>/dev/null) $(cat "$LO/exchange.txt")"
@@ -6432,6 +6469,7 @@ MSG=""; [ "$(cat "$LK"/{f,m,t1,t2}.txt 2>/dev/null | sort | uniq -c | tr -s ' ')
     MSG="a file of the machine's was renamed or removed: $(ls -la "$LK" | tr '\n' ';')"
 grep -q '^first=0 second=0' "$LO/twice1.txt" && [ "$(ls "$LS/own1")" = h.txt ] && [ -L "$LS/own1/h.txt" ] || MSG="$MSG; the link was not renamed twice"
 grep -q '^first=0 second=0' "$LO/twice2.txt" && [ -z "$(ls "$LS/own2")" ] || MSG="$MSG; the link was not renamed and removed"
+[ -z "$HOLD" ] || MSG="$MSG; a link held open and removed or replaced:$HOLD"
 grep -q '^renamed=[1-9]' "$LO/out.txt" || MSG="$MSG; the elevated program renamed nothing"; grep -q '^exchanged [1-9]' "$LO/exchange.txt" || MSG="$MSG; nothing was exchanged"
 [ -z "$NOBAD" ] || MSG="$MSG; the user's server did not live on after a file without a name was removed on close:$NOBAD"
 rm -rf "$LS" "$LK" "$LO"; [ -z "$MSG" ] || echo "FAIL: BXSRV-37: $MSG" >&2
@@ -9179,6 +9217,111 @@ as_wine "$STD" 'C:\ProgramData\WexOwnerRuns\prog.exe' who "$(winpath "$WHO/other
 kill_servers
 rm -rf "$WD" "$WHO"
 ok st_an_installed_program_stays_the_one_that_session0_elevated_and_other_users_run
+true; ); section_leave $?; fi
+
+if section s0_links; then set +e; ( section_enter
+# BXSRV-38: session 0's programs have full rights on the machine root, so a user's link must not lead them anywhere. No administrator has a
+# part in it: a user makes a folder in ProgramData, as every user may, and a link in it
+SL="$M/drive_c/ProgramData/wexs0links"; ST="$M/drive_c/windows/wexs0links"; SO="$M/drive_c/windows/wexs0own"; rm -rf "$SL" "$ST" "$SO"
+install -d -o "$STD" -g "$(id -gn "$STD")" -m 755 "$SL" "$SL/plain"; chmod 1777 "$SL"; install -d -o root -g "$GRP" -m 2775 "$ST"
+for f in keep delme renme; do echo original > "$ST/$f.txt"; chown "root:$GRP" "$ST/$f.txt"; chmod 664 "$ST/$f.txt"; done
+run_as "$STD" ln -s "$ST" "$SL/dir"; run_as "$STD" ln -s "$ST/keep.txt" "$SL/file.txt"; run_as "$STD" ln -s "$ST/new.txt" "$SL/new.txt"
+ln -s "$ST" "$SO"; chown -h "root:$GRP" "$SO"   # a link of root's goes on working
+# a service cleans up: the links themselves go. (In a folder that the user opened to everybody: from a sticky one only the owner removes entries)
+SC="$SL/clean"; run_as "$STD" mkdir "$SC" "$SC/tree"; run_as "$STD" chmod 777 "$SC" "$SC/tree"
+run_as "$STD" ln -s "$ST/keep.txt" "$SC/dellink.txt"; run_as "$STD" ln -s "$ST" "$SC/dirlink"; run_as "$STD" ln -s "$ST/keep.txt" "$SC/movelink.txt"
+echo x | run_as "$STD" tee "$SC/tree/a.txt" >/dev/null; run_as "$STD" ln -s "$ST" "$SC/tree/dir"
+# a link to one of Wine's own DLLs, as system32 has them: ntdll makes a copy in its place when somebody writes to it
+SD="$(find "$M/drive_c/windows/system32" -maxdepth 1 -name '*.dll' -type l -print -quit)"
+[ -z "$SD" ] || { cp -P "$SD" "$ST/cow.dll"; chown -h "root:$GRP" "$ST/cow.dll"; }
+for c in 'echo bad> C:\ProgramData\wexs0links\dir\made.txt' 'echo bad> C:\ProgramData\wexs0links\file.txt' 'echo bad> C:\ProgramData\wexs0links\new.txt' \
+         'mkdir C:\ProgramData\wexs0links\dir\madedir' 'del C:\ProgramData\wexs0links\dir\delme.txt' 'ren C:\ProgramData\wexs0links\dir\renme.txt renamed.txt' \
+         'echo bad> C:\ProgramData\wexs0links\dir\cow.dll' \
+         'move C:\ProgramData\wexs0links\clean\movelink.txt C:\ProgramData\wexs0links\dir\movelink.txt' \
+         'del C:\ProgramData\wexs0links\clean\dellink.txt' 'rmdir C:\ProgramData\wexs0links\clean\dirlink' 'rmdir /s /q C:\ProgramData\wexs0links\clean\tree' \
+         'echo good> C:\ProgramData\wexs0links\own.txt' 'echo good> C:\windows\wexs0own\through.txt' 'echo good> C:\windows\wexs0links\direct.txt'; do
+    s0_wine cmd.exe /c "$c" >/dev/null 2>&1 || true
+done
+through=; lost=
+for f in made new renamed; do [ ! -e "$ST/$f.txt" ] || through="$through $f"; done; [ ! -e "$ST/madedir" ] || through="$through mkdir"
+for f in keep delme renme; do [ "$(cat "$ST/$f.txt" 2>/dev/null)" = original ] || through="$through $f"; done
+for f in "$SL/own.txt" "$ST/through.txt" "$ST/direct.txt"; do grep -q good "$f" 2>/dev/null || lost="$lost $f"; done
+[ -z "$SD" ] || [ -L "$ST/cow.dll" ] || through="$through cow.dll"
+# the replacement that has to work, as an update needs it: root's link becomes a file with the DLL's bytes and the new ones, and the installed DLL
+# stays as it is. The same for a user's link in the user's own folder: the new file belongs there
+if [ -n "$SD" ]; then
+    CT="$(readlink -f "$SD")"; CS="$(sha256sum < "$CT")"; CN="$(stat -c %s "$CT")"
+    cp -P "$SD" "$ST/cow2.dll"; chown -h "root:$GRP" "$ST/cow2.dll"; run_as "$STD" ln -s "$CT" "$SC/cow3.dll"; run_as "$STD" ln -s "$CT" "$SC/cow4.dll"
+    s0_wine cmd.exe /c 'echo more>> C:\windows\wexs0links\cow2.dll' >/dev/null 2>&1 || true
+    s0_wine cmd.exe /c 'echo more>> C:\ProgramData\wexs0links\clean\cow3.dll' >/dev/null 2>&1 || true
+    s0_wine cmd.exe /c 'cd /d C:\ProgramData\wexs0links\clean& echo over> cow4.dll' >/dev/null 2>&1 || true
+    for f in "$ST/cow2.dll" "$SC/cow3.dll"; do
+        echo "s0 links: replaced: $(stat -c '%F %s %U:%G %a' "$f") of $CN bytes"
+        [ ! -L "$f" ] && [ "$(stat -c %s "$f")" -gt "$CN" ] && [ "$(head -c "$CN" "$f" | sha256sum)" = "$CS" ] && tail -c 8 "$f" | grep -q more || lost="$lost ${f##*/}-replaced"
+    done
+    [ ! -L "$SC/cow4.dll" ] && grep -q over "$SC/cow4.dll" && [ "$(stat -c %s "$SC/cow4.dll")" -lt 16 ] || lost="$lost cow4.dll-overwritten"
+    [ "$(sha256sum < "$CT")" = "$CS" ] || through="$through the-installed-DLL"
+    ! ls "$ST" "$SC" | grep '[.]cow[.]' || lost="$lost a-copy-left-behind"
+fi
+[ ! -L "$ST/movelink.txt" ] && [ ! -e "$ST/movelink.txt" ] || through="$through a-user's-link-moved-in"
+build_linksprobe; SK="$(stat -c '%a %Y %U:%G' "$ST/keep.txt" 2>/dev/null)" || true   # (without the refusal the tree's removal takes it along)
+echo original > "$ST/x.txt"; chown "root:$GRP" "$ST/x.txt"; chmod 664 "$ST/x.txt"   # what a link in the place of the folder leads to
+for how in close later; do for r in 0 1 folder bent relink; do
+    SH="$ROOT/s0hold$how$r"; rm -rf "$SH"; install -d -m 1777 "$SH"; run_as "$STD" mkdir "$SL/$how$r"; run_as "$STD" chmod 777 "$SL/$how$r"
+    [ $r = folder ] && SG="$ST" || SG="$ST/keep.txt"; run_as "$STD" ln -s "$SG" "$SL/$how$r/x.txt"
+    [ $r = bent ] && SB="$ST" || SB=$r
+    hold_swap "$STD" "$SL/$how$r/x.txt" "$SH" "$SB" & XP=$!
+    s0_wine "$ROOT/probes/linksprobe.exe" hold "C:\\ProgramData\\wexs0links\\$how$r\\x.txt" $how "$(winpath "$SH/ready")" "$(winpath "$SH/go")" "$(winpath "$SH/out.txt")" >/dev/null 2>&1 || true
+    wait $XP 2>/dev/null || true; HR="$([ -L "$SL/$how$r.away/x.txt" ] && echo away; [ -L "$SL/$how$r/x.txt" ] && echo link || cat "$SL/$how$r/x.txt" 2>/dev/null || echo gone)"
+    echo "hold, session 0: $how $r $(tr -d '\r' < "$SH/out.txt" 2>/dev/null) then: $HR"
+    HR="$(echo $HR)"; case "$r $HR" in "0 gone"|"folder gone"|"1 users"|"bent away original"|"relink link") ;; *) lost="$lost hold-$how-$r" ;; esac
+    grep -q 'changed=0' "$SH/out.txt" 2>/dev/null || through="$through hold-$how-$r"
+done; done
+[ "$(stat -c '%a %Y %U:%G' "$ST/keep.txt" 2>/dev/null)" = "$SK" ] || through="$through keep.txt's-times-or-mode"
+[ ! -L "$SC/dellink.txt" ] || lost="$lost a-user's-link-removed"; [ ! -L "$SC/dirlink" ] || lost="$lost a-user's-folder-link-removed"
+echo "s0 links: a tree with a link in it: $([ -e "$SC/tree" ] && ls "$SC/tree" | tr '\n' ' ' || echo removed)"; [ ! -e "$SC/tree" ] || lost="$lost a-tree-with-a-link-removed"
+# a volume that a user brings along, mounted as udisks does it (nosuid): root's name on its folder and link was written by its maker
+SV="$SL/volume"; run_as "$STD" mkdir "$SV"; truncate -s 8M "$ROOT/s0links.img"
+if mkfs.ext4 -q -F "$ROOT/s0links.img" && mount -o loop,nosuid,nodev "$ROOT/s0links.img" "$SV" 2>/dev/null; then
+    chmod 777 "$SV"; mkdir "$SV/r"; ln -s "$ST" "$SV/r/dir"
+    s0_wine cmd.exe /c 'echo bad> C:\ProgramData\wexs0links\volume\r\dir\volume.txt' >/dev/null 2>&1 || true
+    s0_wine cmd.exe /c 'echo good> C:\ProgramData\wexs0links\volume\own.txt' >/dev/null 2>&1 || true
+    [ ! -e "$ST/volume.txt" ] || through="$through volume"; grep -q good "$SV/own.txt" 2>/dev/null || lost="$lost a-file-on-a-volume"
+    umount "$SV"; echo "s0 links: volume: tried"
+else echo "NOTE: no loop device here: the case of a volume with foreign owners does not run"; fi
+rm -f "$ROOT/s0links.img"
+# the user exchanges a folder and a link all the time, while a service writes files there and removes others
+for i in $(seq 1 300); do echo original > "$ST/g$i.txt"; done; chown "root:$GRP" "$ST"/g*.txt; chmod 664 "$ST"/g*.txt
+run_as "$STD" mkdir "$SL/race"; run_as "$STD" chmod 777 "$SL/race"; run_as "$STD" ln -s "$ST" "$SL/race.link"
+for i in $(seq 1 300); do echo users > "$SL/race/g$i.txt"; done
+cat > "$ROOT/s0swap.py" <<'EOF'
+import ctypes, os, sys, time
+libc = ctypes.CDLL(None, use_errno=True)
+a, b, stop = (os.fsencode(x) for x in sys.argv[1:4])
+n = 0
+end = time.time() + 120
+while time.time() < end and not os.path.exists(stop):
+    if libc.renameat2(-100, a, -100, b, 2):  # RENAME_EXCHANGE
+        sys.exit(os.strerror(ctypes.get_errno()))
+    n += 1
+    time.sleep(0.0002)
+if n % 2:
+    libc.renameat2(-100, a, -100, b, 2)
+print("exchanged", n)
+EOF
+chmod 755 "$ROOT/s0swap.py"; rm -f "$ROOT/s0swap.stop"
+run_as "$STD" python3 -I "$ROOT/s0swap.py" "$SL/race" "$SL/race.link" "$ROOT/s0swap.stop" > "$ROOT/s0swap.log" 2>&1 & SWP=$!
+s0_wine cmd.exe /c 'for /L %i in (1,1,300) do @(echo race> C:\ProgramData\wexs0links\race\f%i.txt & del C:\ProgramData\wexs0links\race\g%i.txt)' >/dev/null 2>&1 || true
+touch "$ROOT/s0swap.stop"; wait "$SWP" || { cat "$ROOT/s0swap.log" >&2; fail "the exchanging program failed"; }
+RW="$(find "$SL/race/" -name 'f*.txt' | wc -l)"; RD=$((300 - $(find "$SL/race/" -name 'g*.txt' | wc -l)))   # in the user's own folder
+TW="$(find "$ST" -name 'f*.txt' | wc -l)"; TD=$((300 - $(find "$ST" -name 'g*.txt' | wc -l)))                # over the link
+echo "s0 links race: $(cat "$ROOT/s0swap.log"); in the folder $RW written $RD removed, over the link $TW written $TD removed"
+[ "$TW$TD" = 00 ] || through="$through race"
+[ "$RW" -gt 0 ] && [ "$RD" -gt 0 ] || lost="$lost race"
+echo "s0 links: through [$through ] lost [$lost ]"; rm -rf "$SL" "$ST" "$SO"
+[ -z "$lost" ] || fail "a program of session 0 cannot do any more:$lost"
+[ -z "$through" ] || fail "a program of session 0 went through a user's link:$through"
+ok bxsrv38_a_users_link_leads_session0s_programs_nowhere
 true; ); section_leave $?; fi
 
 if section s0_owner_rights; then set +e; ( section_enter
