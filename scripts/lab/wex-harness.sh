@@ -453,6 +453,8 @@ if want bint; then
     x11case echo x11-mouse-echo.sh "PASS x11 mouse-echo"
     # AltGr in a program that ran before the keyboard's layout came (B340)
     x11case altgr altgr-layout.sh "PASS altgr-layout x11"
+    # windows while a game has a display mode for itself (BINT-84)
+    x11case tempmode temporary-mode.sh "PASS temporary-mode x11 2"
     x11case smoothing x11-font-smoothing.sh "PASS x11 font smoothing"
     # the frames, borders and shadows of windows with the DWM settings on, for a 64-bit and a 32-bit program
     x11case frame x11-dwm-frame.sh "PASS x11 dwm-frame"
@@ -604,6 +606,13 @@ if want wexcomp; then
             tail -1 "$XO/altgr.log"
             [ $rc = 0 ] && tail -1 "$XO/altgr.log" | grep -qx "PASS altgr-layout wayland" ||
                 { keep "$XO/altgr.log" "$XO/altgr"; fail "altgr-layout.sh, Wayland (status $rc)"; }
+            # windows while a game has a display mode for itself (BINT-84, BINT-86); a prefix of its own as well
+            TMPFX=${L:?}/$TAG-tmpfx; rm -rf "${TMPFX:?}"
+            SESSION=wayland COMP="$XC/build/labwc" W="$B" WINEPREFIX="$TMPFX" OUT="$XO/tempmode" timeout 1200 \
+                bash "$D/scripts/wexbuild-root/temporary-mode.sh" > "$XO/tempmode.log" 2>&1; rc=$?
+            tail -1 "$XO/tempmode.log"
+            [ $rc = 0 ] && tail -1 "$XO/tempmode.log" | grep -qx "PASS temporary-mode wayland 1" ||
+                { keep "$XO/tempmode.log" "$XO/tempmode"; fail "temporary-mode.sh, Wayland (status $rc)"; }
             # the cases' wineserver may still hold the prefix (1.8 GB a copy); vm-prune removes any copy left behind
             # -w: the server writes the registry into the prefix as it ends, which would race the rm
             WINEPREFIX="$PCPFX" "$B/server/wineserver" -k 2>/dev/null
