@@ -453,6 +453,9 @@ if want bint; then
     # and does not go below the desktop then; the mouse goes through the holes of windows (BINT-77)
     x11case order x11-remade-order.sh "PASS x11 remade-order"
     x11case smoothing x11-font-smoothing.sh "PASS x11 font smoothing"
+    # the frames, borders and shadows of windows with the DWM settings on, for a 64-bit and a 32-bit program
+    x11case frame x11-dwm-frame.sh "PASS x11 dwm-frame"
+    x11case frame32 x11-dwm-frame.sh "PASS x11 dwm-frame" PROBE_CC=i686-w64-mingw32-gcc
     # a slow setup step's evidence is kept from a run that passed as well
     for f in "$H"/x11*/slow-*.txt; do
         [ -e "$f" ] && mkdir -p "$K" && cp "$f" "$K/$(basename "${f%/*}")-${f##*/}"
