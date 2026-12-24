@@ -82,7 +82,7 @@ check("the name of the scheme", has("black", "High Contrast Black") and has("whi
 same = lambda a, b: [f"{x} / {y}" for x, y in zip(text(a), text(b)) if x != y and "contrast" not in (x + y).lower()]
 d = same("before", "after"); check("off again: the state is as before", not d, "; ".join(d[:4]))
 d = same("classic-before", "classic"); check("Windows Classic after it: the state is as before", not d, "; ".join(d[:4]))
-check("the sizes of Windows 11", has("black", "caption 23 frame 8"), text("black")[-2])
+for name in ("black", "white", "theme-white"): check(f"{name}: the sizes of Windows 11", has(name, "caption 23 frame 8"), text(name)[-2])
 im = picture("black"); w = picture("white")
 # the gallery's first window: 440 x 420 at 40, 40. The one that was open before "black" keeps its narrow frame (BINT-96), the one started in "white" has 8 and 30
 edge = lambda im, xs: [im.getpixel((x, 300)) for x in xs]

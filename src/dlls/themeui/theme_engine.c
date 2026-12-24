@@ -491,7 +491,7 @@ static void apply_high_contrast_flag(const WCHAR *path, const WCHAR *old)
 /* The sizes of Windows 11, which keeps them in high contrast; other themes without a visual style have those of Windows Classic. The
  * sizes until now, in pixels at the system's DPI, are kept for the next theme that is not one of high contrast, and so are the colours,
  * because a theme file does not have to name them all. */
-static void switch_high_contrast_look(BOOL on)
+static void switch_high_contrast_look(BOOL on, BOOL save)
 {
     NONCLIENTMETRICSW metrics = { sizeof(metrics) };
     int dpi = GetDpiForSystem(), indices[COLOR_MENUBAR + 1], i;
@@ -505,8 +505,11 @@ static void switch_high_contrast_look(BOOL on)
         int old[6] = { dpi, metrics.iBorderWidth, metrics.iCaptionHeight, metrics.iSmCaptionHeight, metrics.iScrollWidth, metrics.iScrollHeight };
 
         for (i = 0; i < (int)ARRAY_SIZE(colors); i++) colors[i] = GetSysColor(i);
-        RegSetKeyValueW(HKEY_CURRENT_USER, high_contrast_key, L"WineSizes", REG_BINARY, old, sizeof(old));
-        RegSetKeyValueW(HKEY_CURRENT_USER, high_contrast_key, L"WineColors", REG_BINARY, colors, sizeof(colors));
+        if (save)
+        {
+            RegSetKeyValueW(HKEY_CURRENT_USER, high_contrast_key, L"WineSizes", REG_BINARY, old, sizeof(old));
+            RegSetKeyValueW(HKEY_CURRENT_USER, high_contrast_key, L"WineColors", REG_BINARY, colors, sizeof(colors));
+        }
         metrics.iBorderWidth = MulDiv(5, dpi, 96);   /* with the padding, which programs see as a part of the frame here */
         metrics.iCaptionHeight = metrics.iSmCaptionHeight = MulDiv(22, dpi, 96);
         metrics.iScrollWidth = metrics.iScrollHeight = MulDiv(17, dpi, 96);
@@ -612,7 +615,7 @@ BOOL theme_apply(THEME_CONFIG *cfg)
 
     read_current_theme(old_theme);
     /* before a visual style keeps the sizes it finds for the way back to a theme without one */
-    if (theme_high_contrast(old_theme) && !theme_high_contrast(cfg->theme_path)) switch_high_contrast_look(FALSE);
+    if (theme_high_contrast(old_theme) && !theme_high_contrast(cfg->theme_path)) switch_high_contrast_look(FALSE, FALSE);
 
     /* Remember the theme first (Windows keeps the active theme in HKCU\\...\\Themes) */
     if (!RegCreateKeyExW(HKEY_CURRENT_USER, themes_key, 0, NULL, 0, KEY_SET_VALUE, NULL, &hkey, NULL))
@@ -665,7 +668,8 @@ BOOL theme_apply(THEME_CONFIG *cfg)
     /* 2. System colors from the theme (the visual style supplies its own; Classic needs these) */
     if (cfg->has_custom_colors && cfg->num_colors > 0 && !cfg->has_visual_styles)
     {
-        if (theme_high_contrast(cfg->theme_path) && !theme_high_contrast(old_theme)) switch_high_contrast_look(TRUE);
+        /* also from one high contrast theme to the other: ApplyTheme has put back the sizes from before the last visual style */
+        if (theme_high_contrast(cfg->theme_path)) switch_high_contrast_look(TRUE, !theme_high_contrast(old_theme));
         apply_classic_colors(cfg);
     }
 
