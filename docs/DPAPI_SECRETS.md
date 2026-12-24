@@ -508,6 +508,9 @@ keep a copy of each domain user's DPAPI master key that only a domain controller
     around the calls keeps `cifs/<host>` and proves nothing: whoever only passes it on sees sealed data.
   - **winbind's name is only a hint** (`wbinfo --ping-dc`). An earlier version of this section took it for proved, because the Netlogon channel is authenticated. That was wrong: the channel shows that a
     controller is at the far end, but the name comes from an answer that nobody signed. For the same reason a join with sssd can use the helper as soon as something names a controller there.
+  - **A read-only controller is not excluded by this (O1, open, to settle before step 5).** It is a controller, so it may have the three-part name too, and winbind's hint may name one. A restore there only fails. A
+    **fetch** from one that somebody took over could bring that one's own key, and to limit what such a machine can do is why read-only controllers exist. Test 13 has to show what happens when winbind names
+    one, and what tells the two apart that the machine cannot claim itself (its own LDAP answer does not count). If nothing does: a setting by the administrator that names the controllers for the fetch.
   - To look at before step 5: a child domain, whose DNS name differs from the forest's.
   - **A changed preferred key is not adopted at first sight**: the new GUID must be returned by two fetches at least
     24 hours apart (each from a proved controller; winbind names one controller, so there is no
@@ -659,6 +662,50 @@ random and never shown; tickets come from key tables of the lab's own controller
   Without `KRB5CCNAME` it does nothing, and it drops the variables from which Samba would take a password or another account.
 - There is no option to name a controller. The lab puts a program in `wbinfo`'s place for test 8 (b), which passes: a computer of the domain that is no controller gets nothing.
 - Before step 5: one run against a Windows Server controller (its certificate, the three-part name, the unsealing of its answers).
+
+#### 4.9.10 Step 4 in detail: the module and the user's recovery service (plan, 2026-12-24)
+
+Built so far: `wex-bkrp-key` (`src/wex-bkrp/wex-bkrp-key.py`, its unit and timer), which keeps the domain's key by 4.9.3 and 4.9.4: the first key at once, another one only when it is still
+offered a day after it was first seen. The helper's answer to `fetch` has the key's GUID in front of the certificate, so that the service does not take it apart. Not tried yet under
+systemd with the unit's restrictions.
+
+**1. The `domain-backup` protector** (type 3). Payload: u16 format of the record (2 or 3), u16 length of its length field's reserve (0), the Client-Side-Wrapped Secret as it is. Its key's GUID is in the
+record itself (bytes 12 to 28). States: `pending` until one restore returned the secret with the record's `kcv`, then `active`. At most four for one record of ours (keys of the domain over time);
+the server and the older module skip what they do not know, so nothing changes for them.
+
+**2. Which accounts.** `prepare_job` lets domain accounts through (today it ends there). For them:
+
+| At a logon with a password | Today, local account | Domain account |
+|---|---|---|
+| no file yet | new record, `password` protector | new record, `file` protector |
+| current record opens by `file` | becomes `password` | becomes `password` **only when an `active` `domain-backup` protector is there**, else stays `file` |
+| current record opens by the password | keys into the keyring | the same |
+| no `password` protector opens | a reset: a new record, the old one closed | **no new record.** The KEK for the new password is derived and kept (3), the flag for the service is set |
+
+A domain account's shadow entry says nothing, so the reset rules of 4.11 and `blank` do not apply to it.
+
+**3. The kept KEK** (`wex:protect-pending:<SID>` in the user keyring): KDF id, limits, salt, KEK. Derived right after the current record failed, before the history. It opens nothing. It goes with the user's
+last session, as the secrets do (`wex-protect-revoke` removes every `wex:protect-*`).
+
+**4. The recovery service**, `wex-protect-recover`: a small C program of the user, on `protect.c`, started by a unit of the user manager when the flag `/run/user/UID/wexprotect/recover` exists. One run does
+what is possible and ends; a timer tries again every 15 minutes while the flag is there. It works on the locked file as the module does (4.10.1) and never holds the lock during a request to the controller:
+read, unlock, ask, lock, read again, and change only when the record is still the same.
+   - *A record's secret is in the keyring and the preferred key has no `domain-backup` protector:* wrap it (format 3), store it as `pending`, restore it once; the same secret back makes it `active`. Refused: once more
+     in format 2. Then `file` becomes `password` at the next logon, not here: the service has no password.
+   - *No secret in the keyring, and an `active` `domain-backup` protector:* restore; when the `kcv` fits, into the keyring. With a kept KEK also a new `password` protector (the old one becomes `pending`, 4.8.3), and the KEK goes.
+   - *Nothing left to do:* the flag goes. Unreachable or refused: everything stays, the flag too.
+
+**5. The emergency restore at the logon** (4.9.4) is the same code, called by the module's child with what is left of the deadline. It comes last: without it everything works, only later, so the parts before it can be
+tested alone.
+
+**6. Order:** (a) type 3 in `wexprot.c` and `protect.c` with the table of 2, tested with a helper program that needs no controller; (b) the kept KEK; (c) the service; (d) the emergency restore; (e) lab tests 1 to 6, 10
+and 11 with a domain user on the member, then 7 and 13.
+
+**Questions for the reviewer**
+- **R1:** a domain account that has logged on only with cached credentials so far stays on its `file` protector until a controller was reached once. Same protection as today, said in the admin guide. Good enough?
+- **R2:** when the `file` protector becomes a `password` one, somebody may have a copy of the file from before. That is so for local accounts too (4.8.7). Should the service make a **new** record at this moment for domain
+  accounts, so that data protected from then on was never open by file?
+- **R3:** the service runs as the user, so a program of the user can stop it or remove the flag. It then only costs the user their own recovery. Anything I miss?
 
 ### 4.10 Step 2 in detail: the PAM module for local accounts
 

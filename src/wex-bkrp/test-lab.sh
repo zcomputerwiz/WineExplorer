@@ -7,7 +7,8 @@
 set -u
 S=$(cd "$(dirname "$0")" && pwd); D=${BXDOM:-/root/bxdom}; B="bash $D/bxdom.sh"; R=BXLAB.TEST; W=/root/bkrp; BAD=
 $B up || exit 1
-mkdir -p "$D/pc$W"; for f in wex-bkrp.py test-bkrp.py; do tr -d '\r' < "$S/$f" > "$D/pc$W/$f"; done
+SMBD=; trap '$B sh pc umount /usr/bin/wbinfo 2>/dev/null; [ -z "$SMBD" ] || $B sh dc kill -CONT $SMBD 2>/dev/null' EXIT   # also when it is interrupted
+mkdir -p "$D/pc$W"; chmod 711 "$D/pc/root" "$D/pc$W"; for f in wex-bkrp.py test-bkrp.py wex-bkrp-key.py test-key.py; do tr -d '\r' < "$S/$f" > "$D/pc$W/$f"; done
 $B sh pc sh -c 'grep -qs winbindd /proc/$(cat /run/samba/winbindd.pid 2>/dev/null || echo none)/cmdline || winbindd -D'
 for _ in $(seq 40); do $B sh pc wbinfo --ping-dc >/dev/null 2>&1 && break; sleep 0.5; done
 echo "winbind: $($B sh pc wbinfo --ping-dc 2>&1)"
@@ -53,6 +54,10 @@ echo "== a member's account"; $B sh pc env KRB5CCNAME=FILE:$W/cc sh -c "kinit -k
 # the controller's SMB server is stopped, so that a connection is taken by the kernel and never answered
 SMBD=$($B sh dc pgrep -x smbd | tr '\n' ' '); $B sh dc kill -STOP $SMBD
 as bxuser1 $W/bxuser1.keytab silent "$U1"
-$B sh dc kill -CONT $SMBD
+$B sh dc kill -CONT $SMBD; SMBD=
+echo "== the service that keeps the key"; $B sh pc python3 -I $W/test-key.py $W/wex-bkrp-key.py || BAD="$BAD key"
+$B sh pc sh -c "mkdir -p /usr/local/libexec/wineexplorer /var/lib/wineexplorer; install -m 755 $W/wex-bkrp.py /usr/local/libexec/wineexplorer/wex-bkrp; rm -rf /var/lib/wineexplorer/bkrp"
+for i in 1 2; do $B sh pc python3 -I $W/wex-bkrp-key.py 2>&1 | grep -v '^$'; done
+$B sh pc sh -c 'cd /var/lib/wineexplorer/bkrp/S-1-5-21-* && ls -l | tail -n +2 && [ "$(ls | wc -l)" = 2 ] && [ -s preferred ] && [ -z "$(ls /tmp | grep wex-bkrp)" ]' && echo "the key is kept, no ticket is left: PASS" || { echo "the key is kept: FAIL"; BAD="$BAD key-lab"; }
 echo "== offline, without a ticket"; $B sh pc env KRB5CCNAME=FILE:$W/none python3 -I $W/test-bkrp.py $W/wex-bkrp.py offline $W/key.der "$U1" || BAD="$BAD offline"
 [ -z "$BAD" ] && echo "test-lab: PASS" || { echo "test-lab: FAIL:$BAD"; exit 1; }

@@ -13,10 +13,13 @@ output, and nothing imports it. It reads ONE request and writes ONE answer:
     request:  "WXBK", version 1, operation, size of the data (32-bit little-endian numbers), data
     answer:   "WXBK", version 1, status, size of the data, data
 
-    1 fetch    no data                                            answer: the domain's public key, a DER certificate that passed check_certificate
+    1 fetch    no data                                            answer: the key's GUID (16 bytes) and the domain's public key, a DER certificate
+                                                                          that passed check_certificate
     2 wrap     format (2 or 3), size of the certificate, the certificate, size of the SID, the SID (binary), the secret
                                                                   answer: a Client-Side-Wrapped Secret (2.2.2); no network
     3 restore  a Client-Side-Wrapped Secret                       answer: the secret
+
+An end without a complete answer (its time ran out, it crashed, it was stopped) counts as "unreachable".
 
 Who asks is the owner of the Kerberos tickets in KRB5CCNAME: the computer's account for "fetch", the user for "restore" (the controller gives a
 secret only to the account that the record names). There is no password and no other authentication than Kerberos. winbind names a controller, but that
@@ -342,8 +345,7 @@ def serve(op, data):
         if data:
             raise Problem(BAD_REQUEST, 'a fetch request with data')
         cert = Pipe(a_controller(), domain, lp).backupkey(RETRIEVE_KEY, b'')
-        check_certificate(cert, domain)
-        return cert
+        return check_certificate(cert, domain)[1] + cert
     if op == WRAP:
         try:
             version, size = struct.unpack_from('<II', data)

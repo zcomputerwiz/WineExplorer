@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# WineExplorer: once a day, and soon after a boot (docs/DPAPI_SECRETS.md 4.9.3). Enabled by the domain join
+[Unit]
+Description=Look once a day for the domain's public DPAPI backup key (WineExplorer)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1d
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# WineExplorer: fetches and keeps the public DPAPI backup key of this computer's domain (docs/DPAPI_SECRETS.md 4.9.3), after joining, at boot and
+# once a day (wex-bkrp-key.timer). It speaks to the network as root, with the computer's keytab, so it gets nothing else (N4).
+[Unit]
+Description=Keep the domain's public DPAPI backup key (WineExplorer)
+Wants=network-online.target
+After=network-online.target winbind.service
+ConditionPathExists=/etc/krb5.keytab
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/wineexplorer/wex-bkrp-key
+TimeoutStartSec=5min
+StateDirectory=wineexplorer/bkrp
+StateDirectoryMode=0755
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitCORE=0

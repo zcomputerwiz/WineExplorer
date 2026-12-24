@@ -54,7 +54,8 @@ def wrap(cert, version, sid, secret):
 def fetch():
     protected()
     status, cert, log = ask(1, env_more={'PASSWD': 'nonsense', 'USER': 'administrator%nonsense', 'LOGNAME': 'nobody'})
-    check('fetch', status == OK and len(cert) > 256, log or '%d bytes' % len(cert))
+    guid, cert = cert[:16], cert[16:]
+    check('fetch', status == OK and len(cert) > 256 and guid in cert, log or 'the GUID and %d bytes' % len(cert))
     if status == OK:
         with open(CERT, 'wb') as f:
             f.write(cert)
@@ -66,18 +67,20 @@ def fetch():
 
 
 def protected():
-    """the helper while it waits for its request: no core dump, not dumpable"""
-    p = subprocess.Popen(['/usr/bin/python3', '-I', HELPER], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    """the helper while it waits for its request, as another user: no core dump, and not dumpable, so its process' files are root's"""
+    p = subprocess.Popen(['setpriv', '--reuid=65534', '--regid=65534', '--clear-groups', '/usr/bin/python3', '-I', HELPER],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     for _ in range(100):
         time.sleep(0.05)
         limit = [l.split()[4:6] for l in open('/proc/%d/limits' % p.pid) if l.startswith('Max core')][0]
         if limit == ['0', '0']:
             break
     owner = os.stat('/proc/%d/environ' % p.pid).st_uid
-    dumpable = subprocess.run(['grep', '-c', '^CoreDumping:.0', '/proc/%d/status' % p.pid], stdout=subprocess.PIPE).stdout.strip()
+    uid = os.stat('/proc/%d' % os.getpid()).st_uid
     p.stdin.close()
     p.wait(10)
-    check('no core dump of the helper', limit == ['0', '0'], 'limit %s, files of its process belong to %d, %s' % (limit, owner, dumpable.decode()))
+    check('no core dump of the helper', limit == ['0', '0'])
+    check('the helper is not dumpable', uid == 0 and owner == 0, 'as user 65534 its environ belongs to %d' % owner)
 
 
 def fake():
