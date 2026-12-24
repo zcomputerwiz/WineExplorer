@@ -148,6 +148,7 @@ c3_adm           -                  n   c3
 svc_table        -                  n   svc
 svc_table_elev   c4_build           n   svc
 f1_svc_config    c4_build           n   svc
+key_rights       c4_build           n   svc
 c4_build         -                  nl  c4
 c4_shipping      c4_build           nl  c4
 c4_control       c4_build           nl  c4
@@ -1030,6 +1031,8 @@ x86_64-w64-mingw32-gcc -O2 -Wall -I"$SRC/src/include" -o "$ROOT/probes/accchain6
 x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/netapi64.exe" "$SRC/scripts/netapi_accounts_probe.c" -lnetapi32
 x86_64-w64-mingw32-gcc -O2 -Wall -I"$SRC/src/include" -o "$ROOT/probes/accmock64.exe" "$SRC/scripts/accounts_mock_server.c" -ladvapi32
 i686-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/rolesprobe32.exe" "$SRC/scripts/sysrun_roles_probe.c" -ladvapi32
+x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/keyrights64.exe" "$SRC/scripts/key-rights-probe.c" -ladvapi32 -lntdll
+i686-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/keyrights32.exe" "$SRC/scripts/key-rights-probe.c" -ladvapi32 -lntdll
 x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/alpcpair64.exe" "$SRC/tests/uwp/alpc/alpc-pair.c" -ladvapi32   # ALPC impersonation, one role per process
 # the WinSta0 holder of el_up, which sections of every group use (built here, not in c4_build, so a section run alone has it)
 x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/sdprobe64.exe" "$SRC/scripts/secure_desktop_probe.c" -ladvapi32 2>/dev/null
@@ -2904,6 +2907,53 @@ if section f1_svc_config; then set +e; ( section_enter
     elsc 'delete WexF1Late' >/dev/null || true
     ok f1_a_session_that_started_first_forwards
     kill "$AHOLD" 2>/dev/null; prefix_server_env "$ADM" -k 2>/dev/null || true
+true; ); section_leave $?; fi
+
+# ---- 8d2. the registry's rights and the owners of objects, as on Windows ------------------------------------------
+# scripts/key-rights-probe.c states them; the same program passes on Windows 11 as an ordinary user (2026-12-24). A
+# key and a link are made and renamed only with the rights Windows asks for, a link in a user's hive stays among that
+# user's hives, and nobody makes somebody else the owner of a key, file, pipe, section or process.
+if section key_rights; then set +e; ( section_enter
+    echo "--- the registry's rights and the owners of objects (key_rights)"
+    svc_session_start
+    for u in "$STD" "$ADM"; do for arch in 64 32; do for m in rename create links owners; do
+        OUT="$(wine_as "$u" "$ROOT/probes/keyrights$arch.exe" $m 2>&1 | tr -d '\r')" || true
+        grep -q "^$m=PASS" <<<"$OUT" || { grep -v '^ok ' <<<"$OUT" >&2; fail "key_rights: $m as $u, $arch bit"; }
+        ok "key_rights_${m}_$([ "$u" = "$STD" ] && echo standard || echo administrator)_$arch"
+    done; done; done
+    el_clean; touch "$EL/approve.all"
+    for arch in 64 32; do
+        run_as "$ADM" install -m 0755 "$ROOT/probes/keyrights$arch.exe" "$EL/keyrights$arch.exe"
+        OUT="$(bprobe "$ADM" 64 runcmd "$(winpath "$EL/keyrights$arch.exe")" owners-admin 0)" || true
+        grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "key_rights: the owners an elevated administrator may set, $arch bit"; }
+        ok key_rights_owners_elevated_$arch
+    done
+    # an elevated program that follows a link in the user's hive does not leave it either
+    OUT="$(bprobe "$ADM" 64 runcmd "$(winpath "$EL/keyrights64.exe")" links 0)" || true
+    grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "key_rights: links, elevated"; }
+    ok key_rights_links_elevated
+
+    SVCKEY='HKLM\System\CurrentControlSet\Services'
+    # a service is deleted with its key, and what a registry link below the key leads to stays
+    s0_run reg.exe add 'HKLM\Software\WexLinkTarget' /v Stays /d yes /f >/dev/null
+    s0_run reg.exe add 'HKLM\Software\WexLinkTarget\Below' /f >/dev/null
+    lnk_register()
+    {
+        reg_append_file "$M/system.reg" 'System\\ControlSet001\\Services\\WexLnkSvc' '"ErrorControl"=dword:00000001' \
+            '"ImagePath"="C:\\windows\\system32\\notepad.exe"' '"ObjectName"="LocalSystem"' '"Start"=dword:00000003' '"Type"=dword:00000010'
+        reg_append_file "$M/system.reg" 'System\\ControlSet001\\Services\\WexLnkSvc\\Parameters\\Link' '#link' \
+            '"SymbolicLinkValue"=hex(6):5c,00,52,00,65,00,67,00,69,00,73,00,74,00,72,00,79,00,5c,00,4d,00,61,00,63,00,68,00,69,00,6e,00,65,00,5c,00,53,00,6f,00,66,00,74,00,77,00,61,00,72,00,65,00,5c,00,57,00,65,00,78,00,4c,00,69,00,6e,00,6b,00,54,00,61,00,72,00,67,00,65,00,74,00'
+    }
+    hive_edit lnk_register
+    s0_services_up
+    s0_run reg.exe query "$SVCKEY\\WexLnkSvc\\Parameters\\Link" /v Stays | grep -q yes || fail "key_rights: the link does not lead to its target"
+    s0_run sc.exe delete WexLnkSvc >/dev/null || fail "key_rights: the service could not be deleted"
+    sleep 1
+    s0_run reg.exe query 'HKLM\Software\WexLinkTarget' /v Stays | grep -q yes || fail "key_rights: the deletion of a service followed a link"
+    s0_run reg.exe query 'HKLM\Software\WexLinkTarget\Below' >/dev/null || fail "key_rights: the deletion of a service followed a link to a subkey"
+    ! s0_run reg.exe query "$SVCKEY\\WexLnkSvc" >/dev/null || fail "key_rights: the deleted service's key is still there"
+    ok key_rights_deleted_service_leaves_a_links_target
+    hold_stop
 true; ); section_leave $?; fi
 
 if section c4_unix; then set +e; ( section_enter

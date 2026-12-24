@@ -1,0 +1,431 @@
+/*
+ * Probe: which rights the registry asks for, and who may own an object. The same program runs on Windows (as an
+ * ordinary user) and in scripts/test_sysrun_server.sh; every expectation was measured on Windows 11 on 2026-12-24.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer Desktop Environment Project
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
+ *
+ * Usage: probe.exe <mode>
+ *   rename    the rights NtRenameKey asks for: on the parent, the key and its subkeys
+ *   create    owner and DACL of a new key that inherits nothing
+ *   links     the right to make a link, and where a link in a user's hive may lead
+ *   owners    an ordinary token cannot make somebody else the owner of a key, file, pipe, section or process
+ *   owners-admin   an elevated one can name Administrators, and anybody with SeRestorePrivilege
+ * All but the last use a volatile key of their own below HKCU\Software, a temporary file and this process, and remove
+ * what they made. Prints "ok ..." / "FAIL ..." lines and "<mode>=PASS" or "<mode>=FAIL".
+ */
+#include <windows.h>
+#include <winternl.h>
+#include <sddl.h>
+#include <stdio.h>
+#include <string.h>
+#include <wchar.h>
+
+#ifndef STATUS_ACCESS_DENIED
+#define STATUS_ACCESS_DENIED ((NTSTATUS)0xc0000022)
+#endif
+#define RENAME_RIGHTS (DELETE | KEY_QUERY_VALUE | KEY_ENUMERATE_SUB_KEYS | KEY_NOTIFY)
+
+static NTSTATUS (NTAPI *pNtRenameKey)( HANDLE, UNICODE_STRING * );
+static NTSTATUS (NTAPI *pNtDeleteKey)( HANDLE );
+static int failures;
+static WCHAR me[128], root_name[64];
+static HKEY root;
+
+static void check( int ok, const char *what, const char *detail, unsigned long got )
+{
+    printf( ok ? "ok %s %s (%lx)\n" : "FAIL %s %s (got %lx)\n", what, detail, got );
+    if (!ok) failures++;
+}
+
+static HKEY make_key( HKEY parent, const WCHAR *name )
+{
+    HKEY key = 0;
+    LSTATUS err = RegCreateKeyExW( parent, name, 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, NULL, &key, NULL );
+
+    if (err) check( 0, "make a key", "", err );
+    return key;
+}
+
+static HKEY open_key( HKEY parent, const WCHAR *name, REGSAM access, LSTATUS *err )
+{
+    HKEY key = 0;
+    LSTATUS ret = RegOpenKeyExW( parent, name, 0, access, &key );
+
+    if (err) *err = ret;
+    return ret ? 0 : key;
+}
+
+/* set the DACL of a key, by a handle with WRITE_DAC (the owner always gets one): this mask for me and nobody else */
+static void set_rights( HKEY parent, const WCHAR *name, DWORD mask )
+{
+    PSECURITY_DESCRIPTOR sd;
+    WCHAR sddl[256];
+    LSTATUS err = 1;
+    HKEY key;
+
+    swprintf( sddl, 256, L"D:P(A;;0x%lx;;;%ls)", mask, me );
+    if ((key = open_key( parent, name, WRITE_DAC, &err )))
+    {
+        if (ConvertStringSecurityDescriptorToSecurityDescriptorW( sddl, SDDL_REVISION_1, &sd, NULL ))
+        {
+            err = RegSetKeySecurity( key, DACL_SECURITY_INFORMATION, sd );
+            LocalFree( sd );
+        }
+        RegCloseKey( key );
+    }
+    if (err) check( 0, "set the DACL of a key", "", err );
+}
+
+static void wipe( HKEY key )
+{
+    WCHAR name[256];
+    DWORD size;
+    HKEY sub;
+
+    for (;;)
+    {
+        size = 256;
+        if (RegEnumKeyExW( key, 0, name, &size, NULL, NULL, NULL, NULL )) return;
+        if (RegOpenKeyExW( key, name, REG_OPTION_OPEN_LINK, WRITE_DAC, &sub )) return;
+        RegCloseKey( sub );
+        {
+            /* a link too: its own DACL */
+            PSECURITY_DESCRIPTOR sd;
+            WCHAR sddl[256];
+
+            swprintf( sddl, 256, L"D:P(A;;KA;;;%ls)", me );
+            RegOpenKeyExW( key, name, REG_OPTION_OPEN_LINK, WRITE_DAC, &sub );
+            if (ConvertStringSecurityDescriptorToSecurityDescriptorW( sddl, SDDL_REVISION_1, &sd, NULL ))
+            {
+                RegSetKeySecurity( sub, DACL_SECURITY_INFORMATION, sd );
+                LocalFree( sd );
+            }
+            RegCloseKey( sub );
+        }
+        if (RegOpenKeyExW( key, name, REG_OPTION_OPEN_LINK, KEY_ALL_ACCESS, &sub )) return;
+        wipe( sub );
+        if (pNtDeleteKey( sub )) { RegCloseKey( sub ); return; }
+        RegCloseKey( sub );
+    }
+}
+
+static NTSTATUS rename_key( HKEY key, const WCHAR *name )
+{
+    UNICODE_STRING str;
+
+    RtlInitUnicodeString( &str, name );
+    return pNtRenameKey( key, &str );
+}
+
+/* p\a\s: rename a to b with these rights in the DACLs of p, a and s; the handle was opened before with handle_access */
+static NTSTATUS try_rename( DWORD handle_access, DWORD parent_rights, DWORD key_rights, DWORD sub_rights )
+{
+    NTSTATUS status;
+    HKEY p = make_key( root, L"p" ), a = make_key( p, L"a" ), s = make_key( a, L"s" );
+
+    RegCloseKey( s );
+    set_rights( a, L"s", sub_rights );
+    RegCloseKey( a );
+    a = open_key( p, L"a", handle_access, NULL );
+    set_rights( p, L"a", key_rights );
+    set_rights( root, L"p", parent_rights );
+    status = rename_key( a, L"b" );
+    RegCloseKey( a );
+    RegCloseKey( p );
+    wipe( root );
+    return status;
+}
+
+static void test_rename(void)
+{
+    static const struct { const char *what; DWORD handle, parent, key, sub; NTSTATUS expect; } tests[] =
+    {
+        { "with all rights", KEY_ALL_ACCESS, KEY_ALL_ACCESS, KEY_ALL_ACCESS, KEY_ALL_ACCESS, 0 },
+        { "with a KEY_WRITE handle", KEY_WRITE, KEY_ALL_ACCESS, KEY_ALL_ACCESS, KEY_ALL_ACCESS, 0 },
+        { "with a KEY_SET_VALUE handle", KEY_SET_VALUE, KEY_ALL_ACCESS, KEY_ALL_ACCESS, KEY_ALL_ACCESS, STATUS_ACCESS_DENIED },
+        { "with a KEY_READ|DELETE handle", KEY_READ | DELETE, KEY_ALL_ACCESS, KEY_ALL_ACCESS, KEY_ALL_ACCESS, STATUS_ACCESS_DENIED },
+        { "parent gives KEY_CREATE_SUB_KEY alone", KEY_ALL_ACCESS, KEY_CREATE_SUB_KEY, KEY_ALL_ACCESS, KEY_ALL_ACCESS, 0 },
+        { "parent gives all but KEY_CREATE_SUB_KEY", KEY_ALL_ACCESS, KEY_ALL_ACCESS & ~KEY_CREATE_SUB_KEY, KEY_ALL_ACCESS, KEY_ALL_ACCESS, STATUS_ACCESS_DENIED },
+        { "parent gives KEY_READ", KEY_ALL_ACCESS, KEY_READ, KEY_ALL_ACCESS, KEY_ALL_ACCESS, STATUS_ACCESS_DENIED },
+        { "key gives just what is needed", KEY_WRITE, KEY_ALL_ACCESS, RENAME_RIGHTS, KEY_ALL_ACCESS, 0 },
+        { "key without DELETE", KEY_WRITE, KEY_ALL_ACCESS, KEY_READ | KEY_WRITE, KEY_ALL_ACCESS, STATUS_ACCESS_DENIED },
+        { "key without KEY_QUERY_VALUE", KEY_WRITE, KEY_ALL_ACCESS, RENAME_RIGHTS & ~KEY_QUERY_VALUE, KEY_ALL_ACCESS, STATUS_ACCESS_DENIED },
+        { "key without KEY_ENUMERATE_SUB_KEYS", KEY_WRITE, KEY_ALL_ACCESS, RENAME_RIGHTS & ~KEY_ENUMERATE_SUB_KEYS, KEY_ALL_ACCESS, STATUS_ACCESS_DENIED },
+        { "key without KEY_NOTIFY", KEY_WRITE, KEY_ALL_ACCESS, RENAME_RIGHTS & ~KEY_NOTIFY, KEY_ALL_ACCESS, STATUS_ACCESS_DENIED },
+        { "subkey gives just what is needed", KEY_WRITE, KEY_ALL_ACCESS, KEY_ALL_ACCESS, RENAME_RIGHTS, 0 },
+        { "subkey without DELETE", KEY_WRITE, KEY_ALL_ACCESS, KEY_ALL_ACCESS, KEY_READ | KEY_WRITE, STATUS_ACCESS_DENIED },
+    };
+    unsigned int i;
+
+    for (i = 0; i < sizeof(tests) / sizeof(tests[0]); i++)
+    {
+        NTSTATUS status = try_rename( tests[i].handle, tests[i].parent, tests[i].key, tests[i].sub );
+        check( status == tests[i].expect, "rename", tests[i].what, status );
+    }
+}
+
+/* the owner of a kernel object as a string, to be freed with LocalFree */
+static WCHAR *get_owner( HANDLE handle )
+{
+    BYTE buffer[1024];
+    WCHAR *str = NULL;
+    BOOL defaulted;
+    DWORD size;
+    PSID owner;
+
+    if (GetKernelObjectSecurity( handle, OWNER_SECURITY_INFORMATION, (PSECURITY_DESCRIPTOR)buffer, sizeof(buffer), &size ) &&
+        GetSecurityDescriptorOwner( (PSECURITY_DESCRIPTOR)buffer, &owner, &defaulted ) && owner)
+        ConvertSidToStringSidW( owner, &str );
+    return str;
+}
+
+static void test_create(void)
+{
+    HKEY p = make_key( root, L"p" ), n, again;
+    PSECURITY_DESCRIPTOR sd;
+    BYTE buffer[1024];
+    WCHAR sddl[256], *str, *owner;
+    DWORD size = sizeof(buffer);
+    LSTATUS err;
+    char detail[600];
+
+    /* a DACL of its own that passes nothing on, and that others may read by */
+    swprintf( sddl, 256, L"D:P(A;;KA;;;%ls)(A;;KR;;;WD)", me );
+    ConvertStringSecurityDescriptorToSecurityDescriptorW( sddl, SDDL_REVISION_1, &sd, NULL );
+    err = RegSetKeySecurity( p, DACL_SECURITY_INFORMATION, sd );
+    LocalFree( sd );
+    check( !err, "create", "the parent's DACL is set", err );
+
+    n = make_key( p, L"n" );
+    owner = get_owner( n );
+    sprintf( detail, "the creator owns it: %ls", owner ? owner : L"?" );
+    check( owner && !wcscmp( owner, me ), "create", detail, 0 );
+    LocalFree( owner );
+    err = RegGetKeySecurity( n, DACL_SECURITY_INFORMATION, (PSECURITY_DESCRIPTOR)buffer, &size );
+    str = NULL;
+    if (!err) ConvertSecurityDescriptorToStringSecurityDescriptorW( (PSECURITY_DESCRIPTOR)buffer, SDDL_REVISION_1,
+                                                                    DACL_SECURITY_INFORMATION, &str, NULL );
+    sprintf( detail, "the DACL gives SYSTEM and Administrators access, others none: %ls", str ? str : L"?" );
+    check( str && wcsstr( str, L"KA;;;SY)" ) && wcsstr( str, L"KA;;;BA)" ) && !wcsstr( str, L";WD)" ) &&
+           !wcsstr( str, L";BU)" ) && !wcsstr( str, L";AU)" ), "create", detail, err );
+    LocalFree( str );
+    again = open_key( p, L"n", KEY_ALL_ACCESS, &err );
+    check( again != 0, "create", "the creator has full access", err );
+    if (again) RegCloseKey( again );
+    RegCloseKey( n );
+    RegCloseKey( p );
+}
+
+static LSTATUS make_link( HKEY parent, const WCHAR *name, const WCHAR *target )
+{
+    HKEY key = 0;
+    LSTATUS err = RegCreateKeyExW( parent, name, 0, NULL, REG_OPTION_VOLATILE | REG_OPTION_CREATE_LINK, KEY_ALL_ACCESS,
+                                   NULL, &key, NULL );
+
+    if (!err) err = RegSetValueExW( key, L"SymbolicLinkValue", 0, REG_LINK, (const BYTE *)target,
+                                    wcslen( target ) * sizeof(WCHAR) );
+    if (key) RegCloseKey( key );
+    return err;
+}
+
+static void test_links(void)
+{
+    static const struct { const char *what; DWORD rights; int allowed; } tests[] =
+    {
+        { "parent gives all", KEY_ALL_ACCESS, 1 },
+        { "parent gives KEY_CREATE_LINK and KEY_CREATE_SUB_KEY", KEY_CREATE_LINK | KEY_CREATE_SUB_KEY, 1 },
+        { "parent gives all but KEY_CREATE_LINK", KEY_ALL_ACCESS & ~KEY_CREATE_LINK, 0 },
+        { "parent gives KEY_READ|KEY_WRITE", KEY_READ | KEY_WRITE, 0 },
+        { "parent gives all but KEY_CREATE_SUB_KEY", KEY_ALL_ACCESS & ~KEY_CREATE_SUB_KEY, 0 },
+    };
+    WCHAR path[300];
+    unsigned int i;
+    LSTATUS err;
+    HKEY key, t;
+
+    for (i = 0; i < sizeof(tests) / sizeof(tests[0]); i++)
+    {
+        RegCloseKey( make_key( root, L"p" ));
+        set_rights( root, L"p", tests[i].rights );
+        swprintf( path, 300, L"\\REGISTRY\\USER\\%ls\\%ls", me, root_name );
+        err = make_link( root, L"p\\l", path );
+        check( (err == 0) == tests[i].allowed, "make a link:", tests[i].what, err );
+        set_rights( root, L"p", KEY_ALL_ACCESS );
+        key = 0;
+        err = RegOpenKeyExW( root, L"p\\l", REG_OPTION_OPEN_LINK, KEY_READ, &key );
+        check( (err == 0) == tests[i].allowed, "the link is there:", tests[i].what, err );
+        if (key) RegCloseKey( key );
+        wipe( root );
+    }
+
+    t = make_key( root, L"target" );
+    RegCloseKey( t );
+    swprintf( path, 300, L"\\REGISTRY\\USER\\%ls\\%ls\\target", me, root_name );
+    make_link( root, L"own", path );
+    swprintf( path, 300, L"\\REGISTRY\\USER\\%ls_Classes", me );
+    make_link( root, L"classes", path );
+    make_link( root, L"machine", L"\\REGISTRY\\MACHINE\\SOFTWARE\\Microsoft" );
+    make_link( root, L"other", L"\\REGISTRY\\USER\\.DEFAULT\\Software" );
+    make_link( root, L"users", L"\\REGISTRY\\USER" );
+
+    key = open_key( root, L"own", KEY_READ, &err );
+    check( key != 0, "a link in the user's hive leads", "into the same hive", err );
+    if (key) RegCloseKey( key );
+    key = open_key( root, L"classes", KEY_READ, &err );
+    check( key != 0, "a link in the user's hive leads", "to the user's classes", err );
+    if (key) RegCloseKey( key );
+    key = open_key( HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft", KEY_READ, &err );
+    check( key != 0, "without a link it opens:", "the machine's key", err );
+    if (key) RegCloseKey( key );
+    key = open_key( root, L"machine", KEY_READ, &err );
+    check( !key && err == ERROR_ACCESS_DENIED, "a link in the user's hive does not lead", "to the machine's keys", err );
+    if (key) RegCloseKey( key );
+    key = open_key( root, L"machine\\Windows", KEY_READ, &err );
+    check( !key && err == ERROR_ACCESS_DENIED, "a link in the user's hive does not lead", "below the machine's keys", err );
+    if (key) RegCloseKey( key );
+    key = open_key( root, L"other", KEY_READ, &err );
+    check( !key && err == ERROR_ACCESS_DENIED, "a link in the user's hive does not lead", "to another user's hive", err );
+    if (key) RegCloseKey( key );
+    key = open_key( root, L"users", KEY_READ, &err );
+    check( !key && err == ERROR_ACCESS_DENIED, "a link in the user's hive does not lead", "to the key of all users", err );
+    if (key) RegCloseKey( key );
+}
+
+static BOOL set_owner( HANDLE handle, const WCHAR *who )
+{
+    PSECURITY_DESCRIPTOR sd;
+    WCHAR sddl[160];
+    DWORD err;
+    BOOL ret;
+
+    swprintf( sddl, 160, L"O:%ls", who );
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW( sddl, SDDL_REVISION_1, &sd, NULL )) return FALSE;
+    ret = SetKernelObjectSecurity( handle, OWNER_SECURITY_INFORMATION, sd );
+    err = GetLastError();
+    LocalFree( sd );
+    SetLastError( err );
+    return ret;
+}
+
+static BOOL enable_restore(void)
+{
+    TOKEN_PRIVILEGES tp = { 1 };
+    HANDLE token;
+    BOOL ret;
+
+    if (!OpenProcessToken( GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token )) return FALSE;
+    LookupPrivilegeValueW( NULL, L"SeRestorePrivilege", &tp.Privileges[0].Luid );
+    tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    ret = AdjustTokenPrivileges( token, FALSE, &tp, 0, NULL, NULL ) && !GetLastError();
+    CloseHandle( token );
+    return ret;
+}
+
+static void test_owners( BOOL admin )
+{
+    static const char *kinds[] = { "a key", "a file", "a pipe", "a section", "a process" };
+    HANDLE handles[5];
+    WCHAR dir[MAX_PATH], file[MAX_PATH], pipe[80];
+    char detail[100];
+    unsigned int i;
+    BOOL ret;
+
+    GetTempPathW( MAX_PATH, dir );
+    GetTempFileNameW( dir, L"own", 0, file );
+    swprintf( pipe, 80, L"\\\\.\\pipe\\WexKeyRights%lu", GetCurrentProcessId() );
+    handles[0] = make_key( root, L"o" );
+    handles[1] = CreateFileW( file, GENERIC_ALL | WRITE_OWNER | READ_CONTROL, 0, NULL, OPEN_EXISTING, FILE_FLAG_DELETE_ON_CLOSE, NULL );
+    handles[2] = CreateNamedPipeW( pipe, PIPE_ACCESS_DUPLEX | WRITE_OWNER | WRITE_DAC, 0, 1, 64, 64, 0, NULL );
+    handles[3] = CreateFileMappingW( INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 4096, L"WexKeyRights" );
+    handles[4] = OpenProcess( PROCESS_ALL_ACCESS, FALSE, GetCurrentProcessId() );
+    for (i = 0; i < 5; i++)
+    {
+        check( handles[i] && handles[i] != INVALID_HANDLE_VALUE, "owner of", kinds[i], GetLastError() );
+        sprintf( detail, "%s: one's own SID", kinds[i] );
+        ret = set_owner( handles[i], me );
+        check( ret, "set the owner of", detail, ret ? 0 : GetLastError() );
+        sprintf( detail, "%s: SYSTEM", kinds[i] );
+        ret = set_owner( handles[i], L"SY" );
+        check( !ret && GetLastError() == ERROR_INVALID_OWNER, "refused, the owner of", detail, ret ? 0 : GetLastError() );
+        sprintf( detail, "%s: Administrators", kinds[i] );
+        ret = set_owner( handles[i], L"BA" );
+        if (admin) check( ret, "set the owner of", detail, ret ? 0 : GetLastError() );
+        else check( !ret && GetLastError() == ERROR_INVALID_OWNER, "refused, the owner of", detail, ret ? 0 : GetLastError() );
+        if (admin)
+        {
+            WCHAR *owner = get_owner( handles[i] );
+
+            sprintf( detail, "%s is Administrators now", kinds[i] );
+            check( owner && !wcscmp( owner, L"S-1-5-32-544" ), "the owner of", detail, 0 );
+            LocalFree( owner );
+        }
+    }
+    if (admin)
+    {
+        check( enable_restore(), "enable", "SeRestorePrivilege", GetLastError() );
+        for (i = 0; i < 5; i++)
+        {
+            if (i == 1) continue;  /* a file's owner is a Unix account here: not this rule */
+            sprintf( detail, "%s: SYSTEM, with SeRestorePrivilege", kinds[i] );
+            ret = set_owner( handles[i], L"SY" );
+            check( ret, "set the owner of", detail, ret ? 0 : GetLastError() );
+        }
+    }
+    RegCloseKey( handles[0] );
+    for (i = 1; i < 5; i++) CloseHandle( handles[i] );
+}
+
+int main( int argc, char **argv )
+{
+    const char *mode = argc > 1 ? argv[1] : "";
+    HMODULE ntdll = GetModuleHandleA( "ntdll.dll" );
+    char buffer[256];
+    WCHAR *str;
+    DWORD size, disposition = 0;
+    HANDLE token;
+
+    pNtRenameKey = (void *)GetProcAddress( ntdll, "NtRenameKey" );
+    pNtDeleteKey = (void *)GetProcAddress( ntdll, "NtDeleteKey" );
+    if (!OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &token ) ||
+        !GetTokenInformation( token, TokenUser, buffer, sizeof(buffer), &size ) ||
+        !ConvertSidToStringSidW( ((TOKEN_USER *)buffer)->User.Sid, &str )) return 2;
+    wcscpy( me, str );
+    LocalFree( str );
+    CloseHandle( token );
+
+    swprintf( root_name, 64, L"Software\\WexKeyRights%lu", GetCurrentProcessId() );
+    if (RegCreateKeyExW( HKEY_CURRENT_USER, root_name, 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, NULL, &root, &disposition ) ||
+        disposition != REG_CREATED_NEW_KEY)
+    {
+        printf( "FAIL no key of its own\n" );
+        return 2;
+    }
+
+    if (!strcmp( mode, "rename" )) test_rename();
+    else if (!strcmp( mode, "create" )) test_create();
+    else if (!strcmp( mode, "links" )) test_links();
+    else if (!strcmp( mode, "owners" )) test_owners( FALSE );
+    else if (!strcmp( mode, "owners-admin" )) test_owners( TRUE );
+    else { printf( "usage: probe <rename|create|links|owners|owners-admin>\n" ); failures++; }
+
+    wipe( root );
+    check( !pNtDeleteKey( root ), "clean", "the probe's key is removed", 0 );
+    RegCloseKey( root );
+    printf( "%s=%s\n", mode, failures ? "FAIL" : "PASS" );
+    return failures != 0;
+}
