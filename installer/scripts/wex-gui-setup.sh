@@ -31,7 +31,7 @@ RES=$(wex_setup_resolution)
 echo "Detected display resolution: $RES"
 
 # Run setup.exe inside dedicated wine prefix as wexsetup.
-# Do not remove staged keyboard/locale files so an interrupted Setup resumes from the user's choice.
+# Do not remove staged keyboard/locale/location files so an interrupted Setup resumes from the user's choice.
 rm -f /etc/wineexplorer/setup/owner /etc/wineexplorer/setup/workgroup
 wex_setup_run "GUI-mode Setup" Setup /etc/wineexplorer/setup/stage-gui-done "$RES" setup.exe -newsetup
 
@@ -40,6 +40,7 @@ wex_setup_publish owner
 wex_setup_publish workgroup
 wex_setup_publish keyboard
 wex_setup_publish locale
+wex_setup_publish location
 if [ -x /usr/local/sbin/wex-apply-regional ]; then
     /usr/local/sbin/wex-apply-regional \
         --keyboard-file /etc/wineexplorer/keyboard \

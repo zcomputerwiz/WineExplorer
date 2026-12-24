@@ -634,7 +634,7 @@ Priority: optional
 Architecture: all
 Maintainer: WineExplorer Team <wineexplorer@local>
 Recommends: systemd-zram-generator
-Depends: wineexplorer, wexcomp, acl, logrotate, libcap2-bin, locales, lightdm, lightdm-gtk-greeter, accountsservice, xterm, xorg, xserver-xorg-video-all, xserver-xorg-input-all, x11-xserver-utils, x11-utils, xdotool, libfdisk1, libblkid1, ncurses-bin, desktop-base, python3, python3-dbus, python3-gi, vulkan-tools, winetricks, cabextract, zenity, pkexec, xvfb, xauth
+Depends: wineexplorer, wexcomp, acl, logrotate, libcap2-bin, locales, console-setup, kbd, lightdm, lightdm-gtk-greeter, accountsservice, xterm, xorg, xserver-xorg-video-all, xserver-xorg-input-all, x11-xserver-utils, x11-utils, xdotool, libfdisk1, libblkid1, ncurses-bin, desktop-base, python3, python3-dbus, python3-gi, vulkan-tools, winetricks, cabextract, zenity, pkexec, xvfb, xauth
 Replaces: wineexplorer (<< 11.19-wineexplorer2)
 Description: WineExplorer session scripts and desktop configuration
  Session scripts, Xorg configurations, LightDM greeter and systemd setup units

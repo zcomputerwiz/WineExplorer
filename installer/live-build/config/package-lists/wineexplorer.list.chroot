@@ -30,6 +30,9 @@ systemd-timesyncd
 libnss-myhostname
 # glibc's locales and locale-gen: Setup's locale is generated (wex-locale-gen); without it only C.UTF-8 exists
 locales
+# Text console keymap tools (setupcon, loadkeys): console-setup reads /etc/default/keyboard for VT consoles
+console-setup
+kbd
 unattended-upgrades
 sudo
 eject

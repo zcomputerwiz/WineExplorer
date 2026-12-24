@@ -126,6 +126,30 @@ wex_stop_compositor()
     wait "$compositor" 2>/dev/null || true
     compositor=
 }
+wex_start_compositor_env() {
+    # Export system keyboard layout from /etc/default/keyboard for wexcomp/wlroots (parsed safely, never sourced).
+    if [ -r /etc/default/keyboard ]; then
+        local k v
+        while IFS='=' read -r k v || [ -n "$k" ]; do
+            k=${k#"${k%%[![:space:]]*}"}; k=${k%"${k##*[![:space:]]}"}
+            case "$k" in
+                XKBMODEL|XKBLAYOUT|XKBVARIANT|XKBOPTIONS) ;;
+                *) continue ;;
+            esac
+            v=${v#"${v%%[![:space:]]*}"}; v=${v%"${v##*[![:space:]]}"}
+            v=${v#\"}; v=${v%\"}; v=${v#\'}; v=${v%\'}
+            [[ "$v" =~ ^[A-Za-z0-9_,:-]*$ ]] || continue
+            [[ "$v" != -* ]] || continue
+            case "$k" in
+                XKBMODEL)   [ -z "$v" ] || export XKB_DEFAULT_MODEL="$v" ;;
+                XKBLAYOUT)  [ -z "$v" ] || export XKB_DEFAULT_LAYOUT="$v" ;;
+                XKBVARIANT) export XKB_DEFAULT_VARIANT="$v" ;;
+                XKBOPTIONS) export XKB_DEFAULT_OPTIONS="$v" ;;
+            esac
+        done < /etc/default/keyboard
+    fi
+}
+wex_start_compositor_env
 fx_bin="${WEX_WEXCOMP_FX_BIN:-/usr/local/bin/wexcomp-fx}"
 case "${WEX_BLUR:-$wex_blur_default}" in 1|auto) want_fx=1 ;; *) want_fx=0 ;; esac
 if [ -z "${WEX_WEXCOMP_BIN:-}" ] && [ "$want_fx" = 1 ] && [ -x "$fx_bin" ] && wex_render_node; then

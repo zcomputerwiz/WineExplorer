@@ -103,7 +103,8 @@ static const WEX_KEYBOARD_LAYOUT g_wex_keyboards[] = {
     { "00000405", L"Czech", "pc105", "cz", "", FALSE },
     { "0000041b", L"Slovak", "pc105", "sk", "", FALSE },
     { "0000040e", L"Hungarian", "pc105", "hu", "", FALSE },
-    { "00000418", L"Romanian", "pc105", "ro", "", FALSE },
+    { "00000418", L"Romanian (Legacy)", "pc105", "ro", "", FALSE },
+    { "00010418", L"Romanian (Standard)", "pc105", "ro", "", FALSE },
     { "0000041a", L"Croatian", "pc105", "hr", "", FALSE },
     { "00000424", L"Slovenian", "pc105", "si", "", FALSE },
     { "0000081a", L"Serbian (Latin)", "pc105", "rs", "latin", FALSE },
@@ -117,7 +118,7 @@ static const WEX_KEYBOARD_LAYOUT g_wex_keyboards[] = {
     { "00000423", L"Belarusian", "pc105", "by", "", TRUE },
     { "00000425", L"Estonian", "pc105", "ee", "", FALSE },
     { "00000426", L"Latvian", "pc105", "lv", "", FALSE },
-    { "00000427", L"Lithuanian", "pc105", "lt", "", FALSE },
+    { "00010427", L"Lithuanian", "pc105", "lt", "", FALSE },
     { "0000040d", L"Hebrew", "pc105", "il", "", TRUE },
     { "00000401", L"Arabic (101)", "pc105", "ara", "", TRUE },
     { "00000429", L"Persian", "pc105", "ir", "", TRUE },
@@ -159,11 +160,11 @@ static const WEX_LOCALE_FORMAT g_wex_locales[] = {
     { 0x0405, "00000405", L"Czech (Czech Republic)", "cs_CZ.UTF-8", "00000405", 75 },
     { 0x041b, "0000041b", L"Slovak (Slovakia)", "sk_SK.UTF-8", "0000041b", 143 },
     { 0x040e, "0000040e", L"Hungarian (Hungary)", "hu_HU.UTF-8", "0000040e", 109 },
-    { 0x0418, "00000418", L"Romanian (Romania)", "ro_RO.UTF-8", "00000418", 200 },
+    { 0x0418, "00000418", L"Romanian (Romania)", "ro_RO.UTF-8", "00010418", 200 },
     { 0x041a, "0000041a", L"Croatian (Croatia)", "hr_HR.UTF-8", "0000041a", 108 },
     { 0x0424, "00000424", L"Slovenian (Slovenia)", "sl_SI.UTF-8", "00000424", 212 },
-    { 0x081a, "0000081a", L"Serbian (Latin)", "sr_RS.UTF-8@latin", "0000081a", 271 },
-    { 0x0c1a, "00000c1a", L"Serbian (Cyrillic)", "sr_RS.UTF-8", "00000c1a", 271 },
+    { 0x241a, "0000241a", L"Serbian (Latin, Serbia)", "sr_RS@latin", "0000081a", 271 },
+    { 0x281a, "0000281a", L"Serbian (Cyrillic, Serbia)", "sr_RS", "00000c1a", 271 },
     { 0x0402, "00000402", L"Bulgarian (Bulgaria)", "bg_BG.UTF-8", "00000402", 35 },
     { 0x0408, "00000408", L"Greek (Greece)", "el_GR.UTF-8", "00000408", 98 },
     { 0x041f, "0000041f", L"Turkish (Turkey)", "tr_TR.UTF-8", "0000041f", 235 },
@@ -172,11 +173,11 @@ static const WEX_LOCALE_FORMAT g_wex_locales[] = {
     { 0x0423, "00000423", L"Belarusian (Belarus)", "be_BY.UTF-8", "00000423", 29 },
     { 0x0425, "00000425", L"Estonian (Estonia)", "et_EE.UTF-8", "00000425", 70 },
     { 0x0426, "00000426", L"Latvian (Latvia)", "lv_LV.UTF-8", "00000426", 140 },
-    { 0x0427, "00000427", L"Lithuanian (Lithuania)", "lt_LT.UTF-8", "00000427", 141 },
+    { 0x0427, "00000427", L"Lithuanian (Lithuania)", "lt_LT.UTF-8", "00010427", 141 },
     { 0x040d, "0000040d", L"Hebrew (Israel)", "he_IL.UTF-8", "0000040d", 117 },
     { 0x0401, "00000401", L"Arabic (Saudi Arabia)", "ar_SA.UTF-8", "00000401", 205 },
-    { 0x0429, "00000429", L"Persian (Iran)", "fa_IR.UTF-8", "00000429", 116 },
-    { 0x0439, "00000439", L"Hindi (India)", "hi_IN.UTF-8", "00000439", 113 },
+    { 0x0429, "00000429", L"Persian (Iran)", "fa_IR", "00000429", 116 },
+    { 0x0439, "00000439", L"Hindi (India)", "hi_IN", "00000439", 113 },
     { 0x041e, "0000041e", L"Thai (Thailand)", "th_TH.UTF-8", "0000041e", 227 },
     { 0x0411, "00000411", L"Japanese (Japan)", "ja_JP.UTF-8", "00000411", 122 },
     { 0x0412, "00000412", L"Korean (Korea)", "ko_KR.UTF-8", "00000412", 134 },
@@ -265,17 +266,26 @@ static inline const WEX_KEYBOARD_LAYOUT *wex_find_keyboard_by_klid(const char *k
     return NULL;
 }
 
-/* Parse XP [RegionalSettings] InputLocale ("0407:00000407") or bare KLID ("00000407").
- * Accepts only strictly 4-hex:8-hex or 8-hex whose KLID is in g_wex_keyboards[]. */
+/* Parse XP [RegionalSettings] InputLocale ("0407:00000407" or comma-separated list
+ * "0407:00000407,0409:00000409") or bare KLID ("00000407"). Takes the first entry and
+ * accepts only strictly 4-hex:8-hex or 8-hex whose KLID is in g_wex_keyboards[]. */
 static inline const WEX_KEYBOARD_LAYOUT *wex_parse_input_locale(const char *spec, char *klid_out, size_t klid_sz)
 {
-    char clean[64];
-    const char *klid_part;
+    char clean[128], first[64];
+    const char *comma, *klid_part;
     size_t len, i;
     const WEX_KEYBOARD_LAYOUT *kb;
 
     if (klid_out && klid_sz > 0) klid_out[0] = '\0';
     if (!wex_trim_ascii(spec, clean, sizeof(clean))) return NULL;
+    comma = strchr(clean, ',');
+    if (comma) {
+        size_t flen = (size_t)(comma - clean);
+        if (flen >= sizeof(first)) return NULL;
+        memcpy(first, clean, flen);
+        first[flen] = '\0';
+        if (!wex_trim_ascii(first, clean, sizeof(clean))) return NULL;
+    }
     len = strlen(clean);
     if (len == 13 && clean[4] == ':') {
         for (i = 0; i < 4; ++i) {

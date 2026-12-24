@@ -11,15 +11,18 @@ against the real xkeyboard-config rules file.
 import importlib.util
 import os
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 HEADER = REPO_ROOT / "src" / "include" / "wexregional.h"
 APPLY_SCRIPT = REPO_ROOT / "scripts" / "wex-apply-regional.py"
 UNATTEND_EXAMPLE = REPO_ROOT / "installer" / "setupinfs" / "unattend.sif.example"
 EVDEV_LST = Path("/usr/share/X11/xkb/rules/evdev.lst")
+SUPPORTED_PATH = Path("/usr/share/i18n/SUPPORTED")
 
 _spec = importlib.util.spec_from_file_location("wex_apply_regional", APPLY_SCRIPT)
 mod = importlib.util.module_from_spec(_spec)
@@ -58,7 +61,8 @@ class TestRegionalTables(unittest.TestCase):
             "00000405",  # Czech
             "0000041b",  # Slovak
             "0000040e",  # Hungarian
-            "00000418",  # Romanian
+            "00000418",  # Romanian (Legacy)
+            "00010418",  # Romanian (Standard)
             "0000041a",  # Croatian
             "00000424",  # Slovenian
             "0000081a",  # Serbian (Latin)
@@ -72,7 +76,7 @@ class TestRegionalTables(unittest.TestCase):
             "00000423",  # Belarusian
             "00000425",  # Estonian
             "00000426",  # Latvian
-            "00000427",  # Lithuanian
+            "00010427",  # Lithuanian
             "0000040d",  # Hebrew
             "00000401",  # Arabic
             "00000429",  # Persian
@@ -111,7 +115,7 @@ class TestRegionalTables(unittest.TestCase):
             self.assertEqual(xkb["options"], "", klid)
 
     def test_locale_entries_valid_and_linked(self):
-        posix_re = re.compile(r"^[a-z]{2,3}_[A-Z]{2}\.UTF-8(@[a-z]+)?$")
+        posix_re = re.compile(r"^[a-z]{2,3}_[A-Z]{2}(\.UTF-8)?(@[a-z]+)?$")
         for lcid_hex, entry in self.locales.items():
             self.assertRegex(lcid_hex, r"^[0-9a-f]{8}$")
             self.assertEqual(int(lcid_hex, 16), entry["lcid"])
@@ -120,6 +124,34 @@ class TestRegionalTables(unittest.TestCase):
             self.assertGreater(entry["geo_id"], 0)
         self.assertIn("00000409", self.locales)
         self.assertIn("00000407", self.locales)
+        # C3: Serbian uses Serbia LCIDs (0x241a / 0x281a), not obsolete CS IDs.
+        self.assertIn("0000241a", self.locales)
+        self.assertIn("0000281a", self.locales)
+        self.assertNotIn("0000081a", self.locales)
+        self.assertNotIn("00000c1a", self.locales)
+        # C2: glibc SUPPORTED omits ".UTF-8" on these four entries.
+        self.assertEqual(self.locales["0000241a"]["posix_locale"], "sr_RS@latin")
+        self.assertEqual(self.locales["0000281a"]["posix_locale"], "sr_RS")
+        self.assertEqual(self.locales["00000429"]["posix_locale"], "fa_IR")
+        self.assertEqual(self.locales["00000439"]["posix_locale"], "hi_IN")
+        # S2: default KLIDs for Romanian and Lithuanian match Standard / LST 1582.
+        self.assertEqual(self.locales["00000418"]["default_klid"], "00010418")
+        self.assertEqual(self.locales["00000427"]["default_klid"], "00010427")
+
+    def test_supported_check_with_synthetic_file(self):
+        with tempfile.TemporaryDirectory() as td:
+            sup = Path(td) / "SUPPORTED"
+            lines = [f"{e['posix_locale']} UTF-8" for e in self.locales.values()]
+            sup.write_text("\n".join(sorted(set(lines))) + "\n", encoding="utf-8")
+            self.assertEqual(mod.check_supported(HEADER, sup), 0)
+
+            broken = "\n".join(l for l in lines if not l.startswith("sr_RS@latin ")) + "\n"
+            sup.write_text(broken, encoding="utf-8")
+            self.assertEqual(mod.check_supported(HEADER, sup), 1)
+
+    @unittest.skipUnless(SUPPORTED_PATH.is_file(), "/usr/share/i18n/SUPPORTED is not installed")
+    def test_supported_check_against_installed_system(self):
+        self.assertEqual(mod.check_supported(HEADER, SUPPORTED_PATH), 0)
 
     def test_evdev_check_with_synthetic_lst(self):
         with tempfile.TemporaryDirectory() as td:
@@ -245,6 +277,78 @@ class TestApplyRegional(unittest.TestCase):
         self.assertEqual(abnt, {"model": "pc105", "layout": "br", "variant": "", "options": ""})
         us_intl = mod.effective_xkb(keyboards["00020409"])
         self.assertEqual(us_intl, {"model": "pc105", "layout": "us", "variant": "intl", "options": ""})
+
+    def test_locale_spellings_and_fallback_when_missing(self):
+        self.assertIn("en_US.utf8", mod.locale_spellings("en_US.UTF-8"))
+        self.assertIn("sr_RS.utf8@latin", mod.locale_spellings("sr_RS@latin"))
+        self.assertIn("sr_RS@latin", mod.locale_spellings("sr_RS@latin"))
+        self.assertIn("fa_IR.utf8", mod.locale_spellings("fa_IR"))
+        self.assertTrue(mod.locale_is_available("sr_RS@latin", {"C", "en_US.utf8", "sr_RS.utf8@latin"}))
+        self.assertFalse(mod.locale_is_available("de_DE.UTF-8", {"C", "en_US.utf8"}))
+
+        with tempfile.TemporaryDirectory() as td:
+            loc_out = Path(td) / "default-locale"
+            fake_locale_a = subprocess.CompletedProcess(["locale", "-a"], 0, "C\nen_US.utf8\n", "")
+            with mock.patch.object(mod.subprocess, "run", return_value=fake_locale_a):
+                rc = mod.main([
+                    "--table", str(HEADER),
+                    "--lcid", "00000407",
+                    "--locale-out", str(loc_out),
+                ])
+            self.assertEqual(rc, 0)
+            text = loc_out.read_text(encoding="utf-8")
+            self.assertIn('LANG="en_US.UTF-8"', text)
+            self.assertNotIn("LC_TIME=", text)
+
+    def test_missing_setupcon_warns(self):
+        with tempfile.TemporaryDirectory() as td:
+            kb_out = Path(td) / "default-keyboard"
+            with mock.patch.object(mod.shutil, "which", return_value=None):
+                rc = mod.main([
+                    "--table", str(HEADER),
+                    "--klid", "00000407",
+                    "--keyboard-out", str(kb_out),
+                ])
+            self.assertEqual(rc, 0)
+            self.assertIn('XKBLAYOUT="de"', kb_out.read_text(encoding="utf-8"))
+
+    def test_symlink_target_validation(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            etc = base / "etc"
+            etc.mkdir()
+            target = etc / "real-locale"
+            target.write_text("old\n", encoding="utf-8")
+            link = etc / "locale"
+            outside = base / "outside"
+            outside.write_text("secret\n", encoding="utf-8")
+            try:
+                os.symlink(target, link)
+            except OSError:
+                self.skipTest("symlinks require privilege on this Windows host")
+            mod.atomic_write(link, "new\n", allowed_symlink_root=etc)
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(target.read_text(encoding="utf-8"), "new\n")
+
+            bad_link = etc / "bad-locale"
+            os.symlink(outside, bad_link)
+            with self.assertRaises(ValueError):
+                mod.atomic_write(bad_link, "bad\n", allowed_symlink_root=etc)
+            self.assertEqual(outside.read_text(encoding="utf-8"), "secret\n")
+
+    def test_packages_and_session_scripts_wired(self):
+        pkg_list = (REPO_ROOT / "installer" / "live-build" / "config" / "package-lists" / "wineexplorer.list.chroot").read_text(encoding="utf-8")
+        self.assertIn("\nconsole-setup\n", pkg_list)
+        self.assertIn("\nkbd\n", pkg_list)
+        pkg_sh = (REPO_ROOT / "installer" / "package-wine.sh").read_text(encoding="utf-8")
+        self.assertRegex(pkg_sh, r"Depends:[^\n]*\bconsole-setup\b[^\n]*\bkbd\b")
+        x11_sess = (REPO_ROOT / "scripts" / "wine-explorer-session.sh").read_text(encoding="utf-8")
+        self.assertEqual(x11_sess.count("LC_ALL=C awk -v rate="), 2)
+        wl_sess = (REPO_ROOT / "scripts" / "wine-explorer-wayland-session.sh").read_text(encoding="utf-8")
+        self.assertIn("XKB_DEFAULT_LAYOUT", wl_sess)
+        self.assertNotIn("source /etc/default/keyboard", wl_sess)
+        greeter = (REPO_ROOT / "scripts" / "wex-greeter.sh").read_text(encoding="utf-8")
+        self.assertEqual(greeter.count("wex-apply-regional --apply-x11"), 2)
 
     def test_unattend_example_keeps_oemskipregional(self):
         text = UNATTEND_EXAMPLE.read_text(encoding="utf-8")

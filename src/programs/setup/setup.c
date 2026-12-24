@@ -141,14 +141,14 @@ static bool ValidateComputerName(const char *name)
     return true;
 }
 
-static void StageRegionalFile(const char *name, const char *hex8)
+static void StageFileText(const char *name, const char *text)
 {
     char tmp_path[MAX_PATH], dst_path[MAX_PATH];
     char logmsg[256];
     FILE *f;
     int n1, n2;
 
-    if (!name || !hex8 || !wex_parse_hex_id(hex8, NULL, 0, NULL)) return;
+    if (!name || !text || !text[0]) return;
 
     CreateDirectoryA("Z:\\etc\\wineexplorer\\setup", NULL);
     CreateDirectoryA("/etc/wineexplorer/setup", NULL);
@@ -160,7 +160,7 @@ static void StageRegionalFile(const char *name, const char *hex8)
 
     f = fopen(tmp_path, "w");
     if (f) {
-        fprintf(f, "%s\n", hex8);
+        fprintf(f, "%s\n", text);
         fclose(f);
         if (MoveFileExA(tmp_path, dst_path, MOVEFILE_REPLACE_EXISTING))
             return;
@@ -172,7 +172,7 @@ static void StageRegionalFile(const char *name, const char *hex8)
     if (n1 >= 0 && (size_t)n1 < sizeof(tmp_path) && n2 >= 0 && (size_t)n2 < sizeof(dst_path)) {
         f = fopen(tmp_path, "w");
         if (f) {
-            fprintf(f, "%s\n", hex8);
+            fprintf(f, "%s\n", text);
             fclose(f);
             if (MoveFileExA(tmp_path, dst_path, MOVEFILE_REPLACE_EXISTING))
                 return;
@@ -184,23 +184,43 @@ static void StageRegionalFile(const char *name, const char *hex8)
     LogSetup(logmsg);
 }
 
-static BOOL ReadStagedHexId(const char *name, char *out, size_t out_sz)
+static void StageRegionalFile(const char *name, const char *hex8)
 {
+    if (!hex8 || !wex_parse_hex_id(hex8, NULL, 0, NULL)) return;
+    StageFileText(name, hex8);
+}
+
+static void StageLocationFile(GEOID geo_id)
+{
+    char buf[16];
+    if (geo_id <= 0) return;
+    snprintf(buf, sizeof(buf), "%lu", (unsigned long)geo_id);
+    StageFileText("location", buf);
+}
+
+static BOOL ReadStagedOrPublished(const char *name, char *out, size_t out_sz)
+{
+    static const char *const fmt_paths[] = {
+        "Z:\\etc\\wineexplorer\\setup\\%s",
+        "/etc/wineexplorer/setup/%s",
+        /* Fallback: if wex_setup_publish moved the file before the stage changed, resume from it. */
+        "Z:\\etc\\wineexplorer\\%s",
+        "/etc/wineexplorer/%s",
+    };
     char path[MAX_PATH];
     FILE *f = NULL;
-    size_t n;
+    size_t i, n;
     int len;
 
     if (!out || out_sz == 0) return FALSE;
     out[0] = '\0';
 
-    len = snprintf(path, sizeof(path), "Z:\\etc\\wineexplorer\\setup\\%s", name);
-    if (len >= 0 && (size_t)len < sizeof(path))
-        f = fopen(path, "r");
-    if (!f) {
-        len = snprintf(path, sizeof(path), "/etc/wineexplorer/setup/%s", name);
-        if (len >= 0 && (size_t)len < sizeof(path))
+    for (i = 0; i < ARRAY_SIZE(fmt_paths); ++i) {
+        len = snprintf(path, sizeof(path), fmt_paths[i], name);
+        if (len >= 0 && (size_t)len < sizeof(path)) {
             f = fopen(path, "r");
+            if (f) break;
+        }
     }
     if (!f) return FALSE;
 
@@ -241,10 +261,10 @@ static void SetContextLocale(const WEX_LOCALE_FORMAT *loc)
 
 static void LoadStagedRegional(void)
 {
-    char buf[32];
+    char buf[32], clean[32];
     char logmsg[256];
 
-    if (ReadStagedHexId("keyboard", buf, sizeof(buf))) {
+    if (ReadStagedOrPublished("keyboard", buf, sizeof(buf))) {
         const WEX_KEYBOARD_LAYOUT *kb = wex_find_keyboard_by_klid(buf);
         if (kb) {
             snprintf(g_ctx.klid, sizeof(g_ctx.klid), "%s", kb->klid);
@@ -255,7 +275,7 @@ static void LoadStagedRegional(void)
         }
     }
 
-    if (ReadStagedHexId("locale", buf, sizeof(buf))) {
+    if (ReadStagedOrPublished("locale", buf, sizeof(buf))) {
         const WEX_LOCALE_FORMAT *loc = wex_find_locale_by_hex(buf);
         if (loc) {
             SetContextLocale(loc);
@@ -264,6 +284,19 @@ static void LoadStagedRegional(void)
             LogSetup(logmsg);
         } else {
             LogSetup("Ignoring invalid staged regional format; keeping US English (00000409).");
+        }
+    }
+
+    /* Load location after locale so an explicit saved GEOID overrides the locale's default. */
+    if (ReadStagedOrPublished("location", buf, sizeof(buf)) && wex_trim_ascii(buf, clean, sizeof(clean))) {
+        char *end = NULL;
+        unsigned long gid = strtoul(clean, &end, 10);
+        if (clean[0] && end && *end == '\0' && gid > 0 && gid <= 99999) {
+            g_ctx.geo_id = (GEOID)gid;
+            snprintf(logmsg, sizeof(logmsg), "Resumed staged location GEOID: %lu", gid);
+            LogSetup(logmsg);
+        } else {
+            LogSetup("Ignoring invalid staged location GEOID.");
         }
     }
 }
@@ -446,6 +479,7 @@ static void WriteLocaleToKey(HKEY root, const WCHAR *subkey, DWORD lcid, GEOID g
         { LOCALE_SABBREVLANGNAME,  L"sLanguage" },
         { LOCALE_ICOUNTRY,         L"iCountry" },
     };
+    static const WCHAR unix_locale[] = L"en-US";
     HKEY hKey = NULL, hGeo = NULL;
     WCHAR lcid_str[16];
     WCHAR geo_path[128];
@@ -463,6 +497,11 @@ static void WriteLocaleToKey(HKEY root, const WCHAR *subkey, DWORD lcid, GEOID g
     for (i = 0; i < ARRAY_SIZE(fields); ++i)
         CopyLocaleInfoToReg(hKey, lcid, fields[i].lctype, fields[i].name);
 
+    /* kernelbase (init_locale) keeps a chosen LocaleName only beside the name of the Unix locale it was chosen under;
+     * without that it takes the Unix one and writes all of these values again. LANG and LC_MESSAGES stay en_US
+     * (wex-apply-regional). */
+    RegSetValueExW(hKey, L"WineUnixLocaleName", 0, REG_SZ, (const BYTE *)unix_locale, sizeof(unix_locale));
+
     RegFlushKey(hKey);
     RegCloseKey(hKey);
 
@@ -478,6 +517,11 @@ static void WriteLocaleToKey(HKEY root, const WCHAR *subkey, DWORD lcid, GEOID g
     }
 }
 
+/* Note (B341 S1): Wine's win32u/sysparams.c writes the active X11/Wayland layout to
+ * Keyboard Layout\Preload\1 at every process start and does not read Preload back.
+ * We still write Preload here so the template prefix records the XP layout order
+ * (with US first for non-Latin layouts); the actual active layout comes from XKB
+ * (/etc/default/keyboard). */
 static void WriteKeyboardPreloadToKey(HKEY root, const WCHAR *subkey, const WEX_KEYBOARD_LAYOUT *kb)
 {
     HKEY hKey = NULL;
@@ -570,6 +614,7 @@ static void SaveSettings(void)
     if (!kb) kb = &g_wex_keyboards[0];
     StageRegionalFile("keyboard", kb->klid);
     StageRegionalFile("locale", g_ctx.locale_hex);
+    StageLocationFile(g_ctx.geo_id);
 
     WriteLocaleToKey(HKEY_CURRENT_USER, L"Control Panel\\International", g_ctx.locale_lcid, g_ctx.geo_id);
     WriteLocaleToKey(HKEY_USERS, L".DEFAULT\\Control Panel\\International", g_ctx.locale_lcid, g_ctx.geo_id);
@@ -825,6 +870,7 @@ static INT_PTR CALLBACK LocaleDlgProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARA
                     }
                 }
                 StageRegionalFile("locale", g_ctx.locale_hex);
+                StageLocationFile(g_ctx.geo_id);
                 EndDialog(hwnd, IDOK);
                 return TRUE;
             }
@@ -970,6 +1016,7 @@ static INT_PTR CALLBACK RegionalPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
             if (pnmh->code == PSN_WIZNEXT) {
                 StageRegionalFile("keyboard", g_ctx.klid);
                 StageRegionalFile("locale", g_ctx.locale_hex);
+                StageLocationFile(g_ctx.geo_id);
             }
             break;
         }

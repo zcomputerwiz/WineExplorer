@@ -102,12 +102,20 @@ if [ -z "$SAFE" ]; then
             wait_server "$SERVER_WAIT"
         fi
     fi
+    # Reset XKB layout to /etc/default/keyboard (group 0, US for us,xx pairs) so logging off never leaves
+    # the previous user's active layout group on the logon screen.
+    if [ -x /usr/local/sbin/wex-apply-regional ]; then
+        /usr/local/sbin/wex-apply-regional --apply-x11 || echo "=== warning: could not reset keyboard layout for logon ==="
+    fi
     exec "$WINE" explorer.exe "/desktop=Logon,${RES:-1024x768}" logonui.exe
 fi
 
 echo "=== Safe Mode logon started: $(date) ==="
 if ! timeout 120 env -u DISPLAY "$WINE" cmd.exe /c exit 0 >/dev/null 2>&1; then
     gtk_greeter "Wine does not start in $WINEPREFIX"
+fi
+if [ -x /usr/local/sbin/wex-apply-regional ]; then
+    /usr/local/sbin/wex-apply-regional --apply-x11 || echo "=== warning: could not reset keyboard layout for Safe Mode logon ==="
 fi
 # Not exec, so that the GTK greeter can still take over if the logon screen fails. LightDM stops the greeter with
 # SIGTERM: pass it on to Wine and end, as the exec'd Wine does in a normal start.

@@ -815,6 +815,22 @@ SaveUserLocale(
                    (PBYTE)szBuffer,
                    (wcslen(szBuffer) + 1) * sizeof(WCHAR));
 
+    {
+        WCHAR szLocaleName[LOCALE_NAME_MAX_LENGTH];
+        if (GetLocaleInfoW(pGlobalData->UserLCID,
+                           LOCALE_SNAME | LOCALE_NOUSEROVERRIDE,
+                           szLocaleName,
+                           ARRAY_SIZE(szLocaleName)) > 0)
+        {
+            RegSetValueExW(hLocaleKey,
+                           L"LocaleName",
+                           0,
+                           REG_SZ,
+                           (PBYTE)szLocaleName,
+                           (wcslen(szLocaleName) + 1) * sizeof(WCHAR));
+        }
+    }
+
     /* Number */
     RegSetValueExW(hLocaleKey,
                    L"sDecimal",

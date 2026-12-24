@@ -4,9 +4,10 @@
 #
 # wex-locale-gen [LOCALE]: makes sure glibc has the system locale, as root.
 #
-# Setup sets LANG through systemd-localed (WexLocaleSet), which on Debian writes /etc/default/locale but generates
-# nothing. A locale that was never generated left every program in the C locale ("cannot change locale
-# (en_US.UTF-8)"). With no argument the locale is LANG from /etc/default/locale, or else /etc/locale.conf.
+# Setup writes /etc/default/locale through wex-apply-regional (keeping LANG and LC_MESSAGES in en_US.UTF-8 and
+# placing non-English format locales in LC_*). This helper ensures glibc has generated every locale named there.
+# A locale that was never generated leaves programs in the C locale ("cannot change locale (en_US.UTF-8)").
+# With no argument it reads LANG and LC_* from /etc/default/locale, or else /etc/locale.conf.
 #   - The package's postinst runs it for en_US.UTF-8, Setup's default, so the image is built with it.
 #   - wex-locale-gen.service runs it at each start before the logon screen and OOBE, for a locale typed in Setup.
 # A locale that is already there costs one `locale -a`. One that glibc does not list in SUPPORTED is reported and
@@ -52,7 +53,10 @@ for want in $wants; do
         normal=$normal.$(printf '%s' "$codeset" | tr -cd '[:alnum:]' | tr '[:upper:]' '[:lower:]')
     fi
     normal=$normal$modifier
-    if locale -a 2>/dev/null | grep -qxF -e "$want" -e "$normal"; then
+    # glibc SUPPORTED entries without ".UTF-8" (e.g. sr_RS, sr_RS@latin, fa_IR, hi_IN) appear in `locale -a`
+    # either as "<name>" or as "<base>.utf8<modifier>".
+    normal_utf8=$name.utf8$modifier
+    if locale -a 2>/dev/null | grep -qxF -e "$want" -e "$normal" -e "$normal_utf8"; then
         continue
     fi
 

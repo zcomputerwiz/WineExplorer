@@ -15,6 +15,7 @@ Modes:
                      [--no-tools]
   wex-apply-regional --apply-x11 [--keyboard-out PATH]
   wex-apply-regional --check-evdev [EVDEV_LST_PATH] [--table PATH]
+  wex-apply-regional --check-supported [SUPPORTED_PATH] [--table PATH]
   wex-apply-regional --dump-json [--table PATH]
 """
 
@@ -31,6 +32,7 @@ from pathlib import Path
 
 TOGGLE_OPTION = "grp:alt_shift_toggle"
 DEFAULT_EVDEV_LST = Path("/usr/share/X11/xkb/rules/evdev.lst")
+DEFAULT_SUPPORTED = Path("/usr/share/i18n/SUPPORTED")
 DEFAULT_KEYBOARD_OUT = Path("/etc/default/keyboard")
 DEFAULT_LOCALE_OUT = Path("/etc/default/locale")
 
@@ -161,16 +163,37 @@ def read_id_file(path: Path) -> str:
     return raw.decode("ascii", errors="strict").strip().lower()
 
 
-def atomic_write(path: Path, content: str, mode: int = 0o644) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+def resolve_write_target(path: Path, allowed_symlink_root: Path = Path("/etc")) -> Path:
+    """Resolve symlinks only when target stays inside allowed_symlink_root and is root-owned."""
+    if not path.is_symlink():
+        return path
+    resolved = Path(os.path.realpath(str(path)))
+    root_resolved = Path(os.path.realpath(str(allowed_symlink_root)))
+    try:
+        resolved.relative_to(root_resolved)
+    except ValueError as exc:
+        raise ValueError(f"Refusing to write through symlink {path} -> {resolved} (outside {root_resolved})") from exc
+    if resolved.exists():
+        st = os.lstat(str(resolved))
+        if stat.S_ISDIR(st.st_mode):
+            raise ValueError(f"Refusing to write to directory {resolved}")
+        if hasattr(os, "geteuid") and os.geteuid() == 0 and st.st_uid != 0:
+            raise ValueError(f"Refusing to write through symlink {path} -> {resolved} (not owned by root)")
+    return resolved
+
+
+def atomic_write(path: Path, content: str, mode: int = 0o644,
+                 allowed_symlink_root: Path = Path("/etc")) -> None:
+    target = resolve_write_target(path, allowed_symlink_root=allowed_symlink_root)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=str(target.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(content)
             f.flush()
             os.fsync(f.fileno())
         os.chmod(tmp_name, mode)
-        os.replace(tmp_name, str(path))
+        os.replace(tmp_name, str(target))
     except BaseException:
         try:
             os.unlink(tmp_name)
@@ -189,6 +212,64 @@ def format_keyboard_file(xkb: dict) -> str:
         f'XKBOPTIONS="{xkb["options"]}"\n'
         'BACKSPACE="guess"\n'
     )
+
+
+def locale_spellings(name: str) -> set:
+    """Return forms `locale -a` may print for a glibc locale name."""
+    out = {name}
+    if "@" in name:
+        base, mod_part = name.split("@", 1)
+        modifier = "@" + mod_part
+    else:
+        base, modifier = name, ""
+    if "." in base:
+        lang_terr, codeset = base.split(".", 1)
+        norm_cs = re.sub(r"[^A-Za-z0-9]", "", codeset).lower()
+        out.add(f"{lang_terr}.{norm_cs}{modifier}")
+    else:
+        # glibc SUPPORTED entries without ".UTF-8" (e.g. sr_RS, sr_RS@latin, fa_IR, hi_IN)
+        # appear in `locale -a` as "<name>.utf8" (or "<lang>.utf8@<mod>").
+        out.add(f"{base}.utf8{modifier}")
+    return out
+
+
+def locale_is_available(name: str, available: set = None) -> bool:
+    if available is None:
+        res = subprocess.run(["locale", "-a"], capture_output=True, text=True, check=False)
+        if res.returncode != 0:
+            return False
+        available = {line.strip() for line in res.stdout.splitlines() if line.strip()}
+    return bool(locale_spellings(name) & available)
+
+
+def parse_supported(path: Path) -> set:
+    supported = set()
+    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) >= 2 and parts[1].upper() == "UTF-8":
+            supported.add(parts[0])
+    return supported
+
+
+def check_supported(table_path: Path, supported_path: Path) -> int:
+    _, locales = load_tables(table_path)
+    supported = parse_supported(supported_path)
+    errors = []
+
+    for lcid_hex, entry in locales.items():
+        posix_locale = entry["posix_locale"]
+        if posix_locale not in supported:
+            errors.append(f"{lcid_hex} ({entry['name']}): '{posix_locale}' not in {supported_path} (UTF-8)")
+
+    if errors:
+        for err in errors:
+            print(f"ERROR: {err}", file=sys.stderr)
+        return 1
+    print(f"OK: verified {len(locales)} locales against {supported_path}")
+    return 0
 
 
 def format_locale_file(posix_locale: str) -> str:
@@ -326,6 +407,8 @@ def main(argv=None) -> int:
     parser.add_argument("--apply-x11", action="store_true", help="Apply keyboard-out to DISPLAY via setxkbmap")
     parser.add_argument("--check-evdev", nargs="?", const=str(DEFAULT_EVDEV_LST), default=None,
                         help="Validate all table entries against evdev.lst")
+    parser.add_argument("--check-supported", nargs="?", const=str(DEFAULT_SUPPORTED), default=None,
+                        help="Validate all locale entries against /usr/share/i18n/SUPPORTED")
     parser.add_argument("--dump-json", action="store_true", help="Print parsed tables as JSON")
     args = parser.parse_args(argv)
 
@@ -338,6 +421,9 @@ def main(argv=None) -> int:
 
     if args.check_evdev is not None:
         return check_evdev(table_path, Path(args.check_evdev))
+
+    if args.check_supported is not None:
+        return check_supported(table_path, Path(args.check_supported))
 
     if args.apply_x11:
         return apply_x11_from_file(args.keyboard_out)
@@ -361,11 +447,19 @@ def main(argv=None) -> int:
             rc = 1
         else:
             xkb = effective_xkb(keyboards[klid])
-            atomic_write(args.keyboard_out, format_keyboard_file(xkb))
-            if not args.no_tools:
-                setupcon = shutil.which("setupcon")
-                if setupcon:
-                    subprocess.run([setupcon, "--save-only"], check=False)
+            try:
+                atomic_write(args.keyboard_out, format_keyboard_file(xkb))
+            except (OSError, ValueError) as exc:
+                print(f"wex-apply-regional: cannot write {args.keyboard_out}: {exc}", file=sys.stderr)
+                rc = 1
+            else:
+                if not args.no_tools:
+                    setupcon = shutil.which("setupcon")
+                    if setupcon:
+                        subprocess.run([setupcon, "--save-only"], check=False)
+                    else:
+                        print("wex-apply-regional: setupcon not found (install console-setup); "
+                              "text console keymap not updated", file=sys.stderr)
 
     lcid = None
     if args.lcid is not None:
@@ -383,13 +477,22 @@ def main(argv=None) -> int:
             rc = 1
         else:
             posix_locale = locales[lcid]["posix_locale"]
-            atomic_write(args.locale_out, format_locale_file(posix_locale))
+            write_locale = posix_locale
             if not args.no_tools:
                 gen = Path("/usr/local/sbin/wex-locale-gen")
                 if gen.is_file() and os.access(str(gen), os.X_OK):
                     subprocess.run([str(gen), "en_US.UTF-8"], check=False)
                     if posix_locale != "en_US.UTF-8":
                         subprocess.run([str(gen), posix_locale], check=False)
+                if posix_locale != "en_US.UTF-8" and not locale_is_available(posix_locale):
+                    print(f"wex-apply-regional: locale '{posix_locale}' is not available in locale -a; "
+                          "keeping en_US.UTF-8", file=sys.stderr)
+                    write_locale = "en_US.UTF-8"
+            try:
+                atomic_write(args.locale_out, format_locale_file(write_locale))
+            except (OSError, ValueError) as exc:
+                print(f"wex-apply-regional: cannot write {args.locale_out}: {exc}", file=sys.stderr)
+                rc = 1
 
     return rc
 
