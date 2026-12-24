@@ -4,6 +4,7 @@
 """Tests for scripts/compare_package_relations.py."""
 
 import json
+import importlib.util
 import os
 from pathlib import Path
 import shutil
@@ -15,7 +16,7 @@ import unittest
 SCRIPT = Path(os.path.dirname(os.path.realpath(__file__))) / "compare_package_relations.py"
 
 
-def make_package(folder, name, version="1", arch="amd64", pre="", depends="", recommends="", nested=False):
+def make_package(folder, name, version="1", arch="amd64", pre="", depends="", recommends="", provides="", nested=False):
     if nested:
         destination = Path(folder) / "subdir"
     else:
@@ -37,6 +38,8 @@ def make_package(folder, name, version="1", arch="amd64", pre="", depends="", re
         lines.append("Depends: %s" % depends)
     if recommends:
         lines.append("Recommends: %s" % recommends)
+    if provides:
+        lines.append("Provides: %s" % provides)
     lines.extend(["Description: test package", " test"])
     (control_dir / "control").write_text("\n".join(lines) + "\n", encoding="utf-8")
     output = destination / ("%s_%s_%s.deb" % (name, version, arch))
@@ -122,6 +125,146 @@ class ComparePackageRelationsTest(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("already required", result.stdout)
             self.assertIn("other:amd64", result.stdout)
+
+    def test_unrestricted_requirements_and_weaker_alternatives(self):
+        cases = [
+            ("foo", "foo (>= 2)", 1),
+            ("foo (>= 1)", "foo (<= 5)", 1),
+            ("foo", "foo | bar", 0),
+            ("foo", "foo | bar", 0),
+            ("foo | bar", "foo", 1),
+        ]
+        for old_relation, new_relation, code in cases:
+            with self.subTest(old=old_relation, new=new_relation):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    old, new = root / "old", root / "new"
+                    old.mkdir(); new.mkdir()
+                    make_package(old, "app", depends=old_relation if old_relation != "1" else "")
+                    make_package(new, "app", depends=new_relation)
+                    result = self.run_compare(old, new)
+                    self.assertEqual(result.returncode, code, result.stdout)
+
+    def test_implies_table_and_brute_force(self):
+        spec = importlib.util.spec_from_file_location("relations", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        alt = lambda op="", version="": module.parse_alternative(
+            "foo" if not op else "foo (%s %s)" % (op, version))
+        table = [
+            ("", "", "", "", True),
+            ("=", "1", "=", "1", True),
+            ("=", "1", ">=", "1", True),
+            ("=", "1", ">=", "2", False),
+            (">=", "1", ">=", "1", True),
+            (">=", "2", ">=", "1", True),
+            (">=", "2", ">>", "1", True),
+            (">>", "1", ">=", "1", True),
+            (">>", "1", ">>", "2", False),
+            ("<=", "2", "<=", "3", True),
+            ("<=", "2", "<<", "3", True),
+            ("<<", "2", "<=", "3", True),
+            ("<<", "2", "<<", "3", True),
+        ]
+        versions = ["1~rc1", "1", "1-1", "1-2", "2", "2:1"]
+        for gop, gv, hop, hv, expected in table:
+            g = alt(gop, gv)
+            new = alt(hop, hv)
+            actual = module.alternative_implies(g, new)
+            self.assertEqual(actual, expected, (gop, gv, hop, hv))
+            brute = all(
+                not module.version_satisfies(g, version) or
+                module.version_satisfies(new, version)
+                for version in versions
+            )
+            self.assertEqual(actual, brute, ("brute", gop, gv, hop, hv, brute))
+
+    def test_provides_and_versioned_own_packages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old, new = root / "old", root / "new"
+            old.mkdir(); new.mkdir()
+            make_package(old, "app")
+            make_package(new, "app", depends="virtual")
+            make_package(new, "provider", provides="virtual")
+            result = self.run_compare(old, new)
+            self.assertEqual(result.returncode, 0, result.stdout)
+
+            shutil.rmtree(new)
+            new.mkdir()
+            shutil.rmtree(old)
+            old.mkdir()
+            make_package(old, "app", version="2")
+            make_package(new, "app", version="3", depends="virtual (>= 2)")
+            make_package(new, "provider", provides="virtual (= 2)")
+            result = self.run_compare(old, new)
+            self.assertEqual(result.returncode, 0, result.stdout)
+
+            shutil.rmtree(new)
+            new.mkdir()
+            make_package(new, "app", version="3", depends="own (>= 2)")
+            make_package(new, "own", version="1")
+            result = self.run_compare(old, new)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("new package version", result.stdout)
+
+    def test_recommend_and_field_strength(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old, new = root / "old", root / "new"
+            old.mkdir(); new.mkdir()
+            make_package(old, "app", recommends="foo")
+            make_package(new, "app", depends="foo")
+            result = self.run_compare(old, new)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            shutil.rmtree(old); shutil.rmtree(new)
+            old.mkdir(); new.mkdir()
+            make_package(old, "app", depends="foo")
+            make_package(new, "app", pre="foo")
+            result = self.run_compare(old, new)
+            self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_recommend_does_not_count_as_already_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old, new = root / "old", root / "new"
+            old.mkdir(); new.mkdir()
+            make_package(old, "app")
+            make_package(old, "other", recommends="missing")
+            make_package(new, "app", depends="missing")
+            result = self.run_compare(old, new)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertNotIn("already required", result.stdout)
+
+    def test_missing_dpkg_is_error_and_restricted_relation_is_unreadable(self):
+        dpkg_deb = shutil.which("dpkg-deb")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old, new = root / "old", root / "new"
+            old.mkdir(); new.mkdir()
+            make_package(old, "app")
+            make_package(new, "app")
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            if dpkg_deb:
+                os.symlink(dpkg_deb, bin_dir / "dpkg-deb")
+            python = shutil.which("python3")
+            if python:
+                os.symlink(python, bin_dir / "python3")
+            env = os.environ.copy()
+            env["PATH"] = str(bin_dir)
+            result = subprocess.run(
+                ["python3", str(SCRIPT), str(old), str(new)],
+                capture_output=True, text=True, env=env, check=False,
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("dpkg", result.stdout.lower())
+
+        spec = importlib.util.spec_from_file_location("relations", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with self.assertRaises(module.PackageError):
+            module.parse_field("foo [amd64]")
 
     def test_duplicate_versions_is_error_and_json(self):
         with tempfile.TemporaryDirectory() as tmp:
