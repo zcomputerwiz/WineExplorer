@@ -1,6 +1,6 @@
 # Updates: a signed repository, installed like Windows does, shared on the local network
 
-Status: design, second version, 2026-12-23, after the first review (direction accepted; sections 3, 5 and 8 changed on its points). Nothing is built. The owner decided the direction the same day: signatures are necessary, the model is
+Status: design, third version, 2026-12-23, after the second review: U1 may be built, U2 after another look at section 5. Nothing is built. The owner decided the direction the same day: signatures are necessary, the model is
 Microsoft's update service including the sharing between computers, first the signed repository, then the sharing.
 
 ## 1. What exists
@@ -61,12 +61,12 @@ upgrade to the next Debian release (a later design), serving anything over the i
 
 - **Plain files:** `dists/{stable,testing}/` and `pool/`, made with `reprepro`. Any web server or object store can hold them.
 - **Suites:** `testing` is what the lab's machines follow, `stable` what users get. A version moves from one to the other unchanged, bit by bit.
-- **`InRelease`:** SHA-256 only, `Acquire-By-Hash: yes`, `Valid-Until` 14 days ahead. A job on the release machine signs it anew every 3 days, and only if the hashes of the
-  lists are the ones of the last approved release. A computer that sees no newer index for two weeks says so (section 6) and does not take an old one.
+- **`InRelease`:** SHA-256 only, `Acquire-By-Hash: yes`, `Valid-Until` 14 days ahead. A job on the release machine signs it anew every 3 days. An approval covers the packages **and the schedule of their
+  phasing** (section 8): the job may change `Phased-Update-Percentage` along that schedule and compares everything else with the approved release; anything else that differs stops it. Setting it to 0 is always allowed. A computer that sees no newer index for two weeks says so (section 6) and does not take an old one.
 - **`InRelease` always comes from the origin over TLS.** While no key is stolen the signature is enough; if one is, its thief still has to get an index
   to the computers, and TLS to our own address is the second lock.
 - **One release, one source:** all packages of a release (`wineexplorer*`, `wexcomp`, `wineexplorer-session`; the same for `vintner-*` among themselves) have the same `Source` and
-  version, and depend on each other with `(= version)`. Phasing goes by source, version and machine, so without this a computer could get the new session with the old Wine.
+  version, and `wineexplorer-session` depends on all the others with `(= version)`. One direction is enough to move them together, and it makes no cycle, which dpkg would break at a place of its own choice. Phasing goes by source, version and machine, so without this a computer could get the new session with the old Wine.
 - **The repository tool refuses** a package of ours that provides, replaces or conflicts with a name that is not ours.
 
 ### Our own APT configuration
@@ -76,9 +76,14 @@ Our source is **not** in `/etc/apt/sources.list.d`. A user's `apt upgrade` would
 
 - `/usr/lib/wineexplorer/update/apt.conf` has its own source list, pins, lists and archives. Only our service uses it (section 5). It also reads Debian's sources, for
   dependencies. `APT::Get::AllowUnauthenticated`, `Acquire::AllowInsecureRepositories` and `Acquire::AllowDowngradeToInsecureRepositories` are false there, explicitly.
+- **It does not read the system's settings.** APT reads the file named by `APT_CONFIG` first and `/etc/apt/apt.conf.d` after it, so a file there could allow unauthenticated packages again or add a hook. Our file therefore points `Dir::Etc::Parts`, `Dir::Etc::main`,
+  `Dir::Etc::Preferences` and `Dir::Etc::PreferencesParts` to paths of ours, and the three settings above are given with `-o` as well, which comes last. Only the user's proxy is taken over, deliberately.
+- It shares the system's `Dir::State::status` and `extended_states`, so that "installed automatically" stays right, and waits for the lock (`DPkg::Lock::Timeout`), because of `unattended-upgrades`.
+- It asks nothing: `DEBIAN_FRONTEND=noninteractive`, no input, `--force-confdef` and `--force-confold`. `wineexplorer-session` has conffiles, and a question in the offline boot would hang it.
 - Its pins: our origin -1, and 500 for our names only.
 - **In the system's configuration our names are pinned to -1 for every origin.** Otherwise any source the user adds could offer a `wineexplorer` with a higher version. The pins in our own
-  configuration say what we may deliver; this one says that only we may deliver it.
+  configuration say what we may deliver; this one says that only we may deliver it. U1 looks at what `apt install`, `apt -f install` and `apt autoremove` do with
+  the installed ones then: neither remove them nor refuse unrelated work.
 - `Signed-By` in our source names our keyring, `/usr/share/keyrings/wineexplorer-archive-keyring.pgp`; it is valid nowhere else.
 
 ### Keys
@@ -102,7 +107,7 @@ Our source is **not** in `/etc/apt/sources.list.d`. A user's `apt upgrade` would
    Beside the package lies a list of the blocks with offset, length and SHA-256; the signed index holds the list's hash. The computer takes the blocks it already has from
    the old `.deb`, whatever version that is, fetches the others with HTTP ranges from the origin, and has the new package **bit by bit**. It is then given to APT as a file from the helper of section 7 and checked like
    any other. No script, no packing on the user's computer, no deltas to be made per old version. By the measurement above about 15 MB per update.
-   - Unchanged files need unchanged time stamps, because those are in the tar. `wine.inf` and `ntdll.so` get a new one in every release: `wineboot` and the session decide by it whether a prefix has to be updated.
+   - Time stamps are in the tar, so: unchanged content keeps its time, changed content always gets a new one, and `wine.inf` and `ntdll.so` get a new one in every release, because `wineboot` and the session decide by them whether a prefix has to be updated.
    - The packing (version of `xz`, its settings, the cuts) is fixed on the release machine. A change of it costs one full download, no more.
 3. **The old package stays on disk** (about 300 MB after the split), for the pieces and as the way back (section 8). With less than 10 GB free it goes, and the next update is a full one.
 
@@ -116,21 +121,28 @@ A running session cannot have Wine replaced under it: programs started afterward
 - **Debian's packages:** as today, by `unattended-upgrades`, while the computer runs. Our names are pinned away there (section 3).
 - **Ours:** downloaded while the computer runs, installed when nothing of ours does, in systemd's offline update (`system-update.target`).
 
-**Before the restart:** the packages are complete and checked, there is space for unpacking twice over, the battery is above 30 % or the computer is plugged in.
+**Before the restart:** the packages are complete and checked, there is space for unpacking twice over, the battery is above 30 % or the computer is plugged in. When there is a network, **the index is asked once more**: what is no longer
+offered (a percentage that went to 0) is dropped, so that a computer that has downloaded a bad version does not install it at its next restart. `Valid-Until` counts at the download and here, not again in the offline boot: a computer that was off for three weeks
+still installs what it had checked.
 
 **In the offline boot**, in this order, each step written to `/var/lib/wineexplorer/update/state` first:
 
 1. The mark is removed (systemd's rule), so that whatever happens the next start is an ordinary one.
 2. **Everything is checked again, as root, directly before dpkg:** the signature of `InRelease`, the hash of each list, the hash of every `.deb`, Debian's dependencies included. APT itself does not look at files that are already there
    (measured), and after a power cut a file can have its full size and wrong contents.
-3. The set to be installed is worked out again without a network. If it differs from what was downloaded, because `unattended-upgrades` has changed something since, nothing is installed and the computer starts normally.
+3. The set to be installed is worked out again without a network. A smaller set is fine, since `unattended-upgrades` may have installed one of the dependencies by now. If something is needed that was not downloaded and checked, nothing is installed and the computer starts normally.
 4. `dpkg` through APT with our configuration. The packages' own scripts **do not touch the machine's hives**: they leave a mark. `setup-machine-root.sh` needs session 0 for that, which hangs on `multi-user.target` and does not run
    here; root's own server cannot open the machine's keys (B81).
 5. Restart or turn off, as asked for.
 
-**At the next ordinary start**, before the logon screen, one unit (`wex-update-finish.service`, after `wex-session0.service`, before `lightdm.service`) does the machine's step once per update, not once per package, and removes the mark.
+**At the next ordinary start** two units run before the logon screen:
 
-**The logon screen starts only if all our packages are `install ok installed` and of the same release.** A power cut in the middle of unpacking leaves a package that `dpkg --configure -a` cannot finish; it has to be installed again
+- `wex-update-finish.service` does the machine's step once per update, not once per package, and removes the mark. It has `Wants=` and `After=` on `wex-session0.service`, not `Requires=`: the step restarts session 0 itself, and systemd would restart this unit in the
+  middle of its work. It also comes after `wex-session0-services.service`, which runs `wineboot --init` on the same hives.
+- `wex-update-check.service`, after it, succeeds only if the state below is good **and** the machine's step has succeeded. A failed step no longer shows in dpkg's state, as it did while the packages did it themselves. It is repeated once, then comes the recovery console.
+- `lightdm.service` has `Requires=` and `After=` on the check, through a drop-in; "before" alone would not hold it back when the check fails. Safe Mode starts `display-manager.service` too and is held in the same way.
+
+**The logon screen starts only if all our packages are `install ok installed` and of the same release.** On lab machines, where single packages are replaced on purpose, a file that root owns (`/etc/wineexplorer/update/mixed`) turns the comparison of the releases off. A power cut in the middle of unpacking leaves a package that `dpkg --configure -a` cannot finish; it has to be installed again
 from its file. So: if the state is not good, the installation is repeated from the kept files, in the offline boot; after the second failure the computer goes to the recovery console with a sentence about it, never to a
 desktop with a mix of old and new Wine.
 
@@ -175,7 +187,7 @@ For a company or a school one computer with `apt-cacher-ng` does the same job to
 - **Phasing:** `Phased-Update-Percentage` in the index: 5 % on the first day, 25 % on the second, all on the fourth. The computer decides by a number from its machine ID, nothing is reported to us. APT 3.0.4 knows the
   field; whether `apt-get` follows it with our configuration is part of U1.
 - **Stopping:** the percentage goes to 0. **Taking back** for everybody: the good contents are released again under a higher version number, because APT does not go back by itself.
-- **On one computer:** after two starts that did not reach the desktop following an update, the recovery console offers "Remove the last update". It is by hand in the first version. It installs the kept packages of the release before.
+- **On one computer:** after two starts that did not reach the desktop following an update, the recovery console offers "Remove the last update". It is by hand in the first version. What the last update changed is written down (ours, Vintner's, or both), and exactly that is taken back from the kept packages; Debian's dependencies stay.
   - Their index has expired by then. So their hashes are written to `/var/lib/wineexplorer/update/kept`, readable and writable by root only, when they are checked for the first time, and are compared with that.
   - The version that was removed is written down and **refused from then on**; otherwise the next night installs it again. A higher one is taken.
 - **What a release has changed stays changed** when its packages go: the machine's hives, the accounts map, the protected records, the prefixes of the users. So this is a rule for every release: **a new format may be written only if the stable release before can read it.** A new format thus needs two releases, one that
@@ -186,8 +198,8 @@ For a company or a school one computer with `apt-cacher-ng` does the same job to
 
 | Step | What | Done when |
 |---|---|---|
-| U1 | One source and exact dependencies for a release; repository tool with test keys; our own APT configuration, pins in both; `testing` in the lab | a lab machine downloads one batch after another with our configuration alone; `apt upgrade` leaves ours alone; a changed package, list, index, an old index, a wrong key and a foreign `wineexplorer` of a higher version are each refused; change to the reserve key and to the main key on a computer that knew only the first |
-| U2 | `wex-update.service`, the offline installation, the machine's step at the next start, going back | both firmwares; hives, descriptors and the elevation value are right afterwards; power cut at five moments, two of them while unpacking; a full disk; a package that fails; `unattended-upgrades` in between; a kernel update in the same restart; an old release on the data of the new one |
+| U1 | One source and exact dependencies for a release; repository tool with test keys; our own APT configuration, pins in both; `testing` in the lab | a lab machine downloads one batch after another with our configuration alone; `apt upgrade` leaves ours alone; a changed package, list, index, an old index, a wrong key and a foreign `wineexplorer` of a higher version are each refused; a file in `/etc/apt/apt.conf.d` that allows unauthenticated packages changes nothing for us; `apt install`, `-f install` and `autoremove` neither remove ours nor stumble over them; the job changes only the percentage; change to the reserve key and to the main key on a computer that knew only the first |
+| U2 | `wex-update.service`, the offline installation, the machine's step at the next start, going back | both firmwares; hives, descriptors and the elevation value are right afterwards; power cut at five moments, two of them while unpacking; a full disk; a package that fails; `unattended-upgrades` in between; a kernel update in the same restart; a failed machine step; a percentage that goes to 0 between download and restart; three weeks switched off; Safe Mode; an old release on the data of the new one |
 | U3 | Automatic Updates page, shield, Windows Update list | drives U1 and U2 in the lab, X11 and Wayland, standard user and administrator |
 | U4 | Split of the package | the update from an unsplit version leaves nothing behind |
 | U5 | The owner's keys, the server, the release machine, the first `stable` | an update on a computer outside the lab |
