@@ -638,6 +638,8 @@ DWORD WINAPI WexNetConnectWifi( const char *ssid, const char *passphrase, BOOL s
     DWORD ret;
 
     if (!unix_ready || !ssid) return ERROR_NOT_SUPPORTED;
+    if (strlen( ssid ) >= sizeof(params.ssid) ||
+        (passphrase && strlen( passphrase ) >= sizeof(params.passphrase ))) return ERROR_BUFFER_OVERFLOW;
     memset( &params, 0, sizeof(params) );
     lstrcpynA( params.ssid, ssid, sizeof(params.ssid) );
     if (passphrase) lstrcpynA( params.passphrase, passphrase, sizeof(params.passphrase) );

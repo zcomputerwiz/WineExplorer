@@ -106,7 +106,7 @@ wex_reg_section() {
             in_key {
                 print
             }
-        ' "$file"
+        ' < "$file"
     )
 }
 
