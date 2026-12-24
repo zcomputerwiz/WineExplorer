@@ -12,6 +12,9 @@
  *   during  windows made, moved and maximized while the game runs keep what they got; a maximized one fills the first mode's work area
  *   native  the game goes back by setting the first mode with the flag; an ordinary change afterwards moves the windows
  *   other   another program changes the same monitor's mode without the flag: windows follow; the game's end changes nothing then
+ *   hidden  a maximized window is hidden before the game and shown again while it runs: as before in the end; the same with an
+ *           ordinary change. On the second monitor if there is one: on the first, the taskbar sets a new work area each time, which
+ *           puts a wrong size right again
  *   split   two monitors: an ordinary change of the second one, and back, while the game has the first
  *   splitkill  the same, and the game is killed while the second one is changed
  *   unplug  the game has the second monitor, which goes away ("READY unplug" in the log, then "READY plug"); it comes back, and
@@ -380,6 +383,33 @@ int main( int argc, char **argv )
         SetWindowPos( mons[0].hwnd[NORMAL], 0, mons[0].rect[NORMAL].left, mons[0].rect[NORMAL].top, 0, 0,
                       SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );
         check_before( first, second, "back" );
+    }
+    if (has( argc, argv, "hidden" ))
+    {
+        int last = mon_count - 1;
+        HWND hwnd = mons[last].hwnd[MAXIMIZED];
+        ShowWindow( hwnd, SW_HIDE );
+        pump( 500 );
+        game = start( last, "800x600 back", "fullscreen" );
+        step( &game );
+        ShowWindow( hwnd, SW_SHOWNA );
+        pump( 1000 );
+        check_kept( last, "shown during the game" );
+        step( &game );
+        end( &game, FALSE );
+        for (i = 0; i < mon_count; i++) check_kept( i, "back" );
+
+        ShowWindow( hwnd, SW_HIDE );
+        pump( 500 );
+        other = start( last, "800x600 back", "plain" );
+        step( &other );
+        ShowWindow( hwnd, SW_SHOWNA );
+        pump( 1000 );
+        step( &other );
+        end( &other, FALSE );
+        SetWindowPos( mons[last].hwnd[NORMAL], 0, mons[last].rect[NORMAL].left, mons[last].rect[NORMAL].top, 0, 0,
+                      SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );
+        check_before( first, second, "ordinary change and back" );
     }
     if (has( argc, argv, "split" ))
     {

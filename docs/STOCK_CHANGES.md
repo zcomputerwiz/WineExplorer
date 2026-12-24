@@ -12232,3 +12232,6 @@ without the host, as before.
 - `add_modes`: a saved mode that is "detached" is replaced when the monitor is attached, as after unplugging and plugging in.
 - `move_windows_with_monitors`: the window of a program that is not DPI-aware covers its monitor also when it is a pixel off by rounding.
 - Test: `scripts/wexbuild-root/temporary-mode.sh`.
+- Follow-up on `claude/temporary-display-mode-r2`: `apply_display_settings` clears `TemporaryMode` only after the sources have their new mode, because the
+  desktop's process can hear of the driver's change earlier and would move the windows into the game's mode (from reading, not reproduced);
+  `move_windows_with_monitors` remembers hidden windows too, and `maximized_rect` takes no more than the system's frame for a window's (BINT-90).

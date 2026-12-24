@@ -99,7 +99,7 @@ else
     sleep 12
 fi
 sleep 5
-[ -n "$ROWS" ] || { ROWS="kill twice during native other"; [ $MONITORS = 1 ] || ROWS="$ROWS split splitkill unplug"; }
+[ -n "$ROWS" ] || { ROWS="kill twice during native other hidden"; [ $MONITORS = 1 ] || ROWS="$ROWS split splitkill unplug"; }
 [ -z "$AWARE" ] || export AWARE
 for b in ${BITS:-64 32}; do
     log=$OUT/rows-$b.txt
