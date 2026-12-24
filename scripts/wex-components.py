@@ -5081,6 +5081,18 @@ def checked_operation_directory():
     return OPERATION_STATE
 
 
+# "op_", the component's name, which may have a hyphen (uwp-frameworks), and a number of its own. Made and checked by this
+# alone: a record that the check refuses makes the whole journal unreadable, and every later installation fails.
+OPERATION_ID = re.compile(r'op_[a-z0-9_-]{1,120}')
+
+
+def new_operation_id(verb):
+    operation = f'op_{verb}_{uuid.uuid4().hex}'
+    if not OPERATION_ID.fullmatch(operation):
+        raise ValueError('Invalid operation ID')
+    return operation
+
+
 def read_operation_journal():
     journal = OPERATION_STATE / 'operations.json'
     if not journal.exists() and not journal.is_symlink():
@@ -5092,7 +5104,7 @@ def read_operation_journal():
     if not isinstance(records, dict):
         raise ValueError('Invalid operation journal')
     for key, record in records.items():
-        if (not isinstance(record, dict) or not re.fullmatch(r'op_[a-z0-9_]{1,120}', key)
+        if (not isinstance(record, dict) or not OPERATION_ID.fullmatch(key)
                 or record.get('verb') not in COMPONENTS
                 or record.get('status') not in ('RUNNING', 'UNKNOWN', 'SUCCESS', 'FAILED')):
             raise ValueError('Invalid operation journal record')
@@ -5117,7 +5129,7 @@ def reconcile_operation(operation, note):
         raise PermissionError('Operation reconciliation requires authenticated root administration')
     if MACHINE.is_symlink() or not MACHINE.is_dir() or MACHINE.stat().st_uid != 0:
         raise ValueError('Machine prefix must be a root-owned real directory')
-    if not re.fullmatch(r'op_[a-z0-9_]{1,120}', operation):
+    if not OPERATION_ID.fullmatch(operation):
         raise ValueError('Invalid operation ID')
     if not note or not 10 <= len(note.strip()) <= 512 or any(ord(c) < 32 for c in note):
         raise ValueError('Supply an inspection note of 10-512 printable characters (no secrets)')
@@ -5364,7 +5376,7 @@ def run_oobe_coordinator():
                         conn.sendall(b"ERR Another installation is active or requires administrator reconciliation\n")
                         continue
 
-                    op_id = f"op_{verb}_{uuid.uuid4().hex}"
+                    op_id = new_operation_id(verb)
                     op_state = {
                         'verb': verb,
                         'sha': accepted_sha,
