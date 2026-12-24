@@ -95,6 +95,9 @@ n = count(im, (330, 42, 472, 70), (0x20,) * 3); check("black: the caption's butt
 n = count(im, (60, 80, 470, 450), (0x20,) * 3); check("black: the window's background", n > 60000, f"{n} pixels")
 n = count(im, (300, 772, 1000, 799), (0x20,) * 3); check("black: the taskbar", n > 15000, f"{n} pixels")
 menu = Image.open(f"{out}/layout-menu.bmp").convert("RGB")
+bar = Image.open(f"{out}/layout-bar.bmp").convert("RGB"); area = (8, 31, 530, 49)   # the frame is painted before it and must not keep it out
+n = count(bar, area, (0x20,) * 3); check("menu bar: the window's colour", n > 8500, f"{n} of 9396 pixels")
+n = count(bar, area, (255,) * 3); check("menu bar: its items in white", 60 < n < 800, f"{n} pixels")
 n = count(menu, (0, 0) + menu.size, (0x20,) * 3); check("menu: the window's colour", n > 15000, f"{n} pixels")
 n = count(menu, (0, 0) + menu.size, (255,) * 3); check("menu: border, separator and boxes in white", n > 900, f"{n} pixels")
 n = count(menu, (0, 0) + menu.size, (0xa6,) * 3); check("menu: disabled items in the gray text's colour, without a shadow", n > 40, f"{n} pixels")
