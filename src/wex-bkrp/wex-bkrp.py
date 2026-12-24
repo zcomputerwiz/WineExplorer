@@ -94,10 +94,14 @@ def parts_of(data, at, end):
 def common_names(data, at, end):
     """the common names of a Name. A Windows controller puts UTF-16 with its zero at the end into a PrintableString; Samba writes plain text"""
     found = []
-    for _, s, e, _ in parts_of(data, at, end):                     # each RelativeDistinguishedName
-        for _, s2, e2, _ in parts_of(data, s, e):                  # each attribute: its type, its value
+    for relative, s, e, _ in parts_of(data, at, end):              # each RelativeDistinguishedName
+        for attribute, s2, e2, _ in parts_of(data, s, e):          # each attribute: its type, its value
             (_, a, b, _), (tag, c, d, _) = parts_of(data, s2, e2)
+            if relative != 0x31 or attribute != 0x30:
+                raise ValueError('not a name')
             if data[a:b] == bytes((0x55, 4, 3)):
+                if tag not in (0x0c, 0x13, 0x14, 0x16, 0x1e):      # the string types
+                    raise ValueError('its name is no text')
                 value = data[c:d]
                 text = value.decode('utf-16-be' if tag == 0x1e else 'utf-16-le' if len(value) > 1 and not len(value) % 2 and not value[1] else 'utf-8')
                 found.append(text[:-1] if text.endswith('\0') else text)

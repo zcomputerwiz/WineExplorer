@@ -4,19 +4,31 @@
 #
 # test-recover.sh BUILT: a domain account's protected data with a real controller, winbind, wex-bkrp and the recovery service (docs/DPAPI_SECRETS.md 4.9.7,
 # tests 2 to 5, 7, 10 and 11). Root, on a lab machine with the lab domain of scripts/lab/bxdom.sh, after src/wex-bkrp/test-lab.sh. BUILT: a folder with the
-# programs of "make all test-keyring test-domain". One throwaway user; its passwords are random, go through files of root and are never printed.
+# programs of "make all test-keyring test-domain". With BXWIN=1 against the Windows Server of scripts/lab/bxwin.sh instead (the machine a controller, the
+# member joined): the same but for the changed key of the domain, which that controller is not made to change. One throwaway user; its passwords are random, go through files of root and are never printed.
 # The user manager and logind are not there: the service is started by hand, and /run/user/UID made by hand.
 set -u
 [ "$(id -u)" = 0 ] && [ -x "${1:-}/wex-protect-recover" ] || { echo "usage, as root: $0 BUILT"; exit 2; }
-BUILT=$1; S=$(cd "$(dirname "$0")" && pwd); D=${BXDOM:-/root/bxdom}; P=$D/pc; T=/root/recover; U='BXLAB\bxuser1'; N=0; F=0
-b() { bash "$D/bxdom.sh" "$@"; }
-pc() { b sh pc "$@"; }
+BUILT=$1; S=$(cd "$(dirname "$0")" && pwd); T=/root/recover; N=0; F=0; WIN=${BXWIN:-}
+if [ -z "$WIN" ]; then
+    D=${BXDOM:-/root/bxdom}; FLAT=BXLAB
+    b() { bash "$D/bxdom.sh" "$@"; }
+    pc() { b sh pc "$@"; }
+    link() { b sh dc ip link set bx0 "$1"; }
+    elsewhere() { b sh dc python3 /root/setpw.py < "$D/pw/recover$1" || bad "set_password_$1"; }
+else
+    D=/root/bxwin; FLAT=BXWIN
+    b() { [ "$1" != up ] || { bash "$D/bxwin.sh" start bxwin1 && bash "$D/bxwin.sh" member up; }; }
+    pc() { bash "$D/bxwin.sh" member sh "$@"; }
+    link() { bash "$D/bxwin.sh" ns ip link set t-pc "$1"; }
+    elsewhere() { bash "$D/bxwin.sh" user bxwin1 bxuser1 "$D/pw/recover$1" 2>/dev/null | grep -q bxuser1 || bad "set_password_$1"; }
+fi
+P=$D/pc; U="$FLAT\\bxuser1"
 pass() { N=$((N+1)); echo "$1=PASS"; }
 bad() { N=$((N+1)); F=$((F+1)); echo "$1=FAIL ${2:-}"; }
 check() { local n=$1; shift; "$@" && pass "$n" || bad "$n"; }
 CONF=$P/etc/samba/smb.conf
 stop_winbind() { local p; for p in $(pgrep -x winbindd); do [ "$(readlink /proc/$p/root)" = "$P" ] && kill "$p"; done; sleep 2; }
-link() { b sh dc ip link set bx0 "$1"; }
 finish() { rm -f "$P$T/open"; link up; [ ! -s "$P$T/smb.conf" ] || { stop_winbind; cat "$P$T/smb.conf" > "$CONF"; rm -f "$P$T/smb.conf"; }; rm -f "$D"/pw/recover*; }
 
 b up || exit 1
@@ -27,7 +39,7 @@ for f in pam_wexprotect.so wex-protect-recover wex-protect-revoke test-keyring t
 tr -d '\r' < "$S/test-recover.py" > "$P$T/logon.py"
 tr -d '\r' < "$S/../wex-bkrp/wex-bkrp.py" > "$P$T/wex-bkrp"; install -m 755 "$P$T/wex-bkrp" "$P/usr/local/libexec/wineexplorer/wex-bkrp"
 for l in $(ldd "$BUILT/wex-protect-recover" | sed -n 's/.*=> \(.*libsodium[^ ]*\) .*/\1/p'); do [ -e "$P$l" ] || install -m 644 "$l" "$P$l"; done
-cat > "$D/dc/root/setpw.py" <<'E'
+[ -n "$WIN" ] || cat > "$D/dc/root/setpw.py" <<'E'
 import sys
 from samba.auth import system_session
 from samba.param import LoadParm
@@ -37,7 +49,6 @@ lp.load_default()
 SamDB(session_info=system_session(), lp=lp).setpassword('(sAMAccountName=bxuser1)', sys.stdin.readline().rstrip('\n'), force_change_at_next_login=False)
 E
 for n in 1 2 3 4 5; do (umask 077; printf 'Bx%d-%s\n' $n "$(head -c 15 /dev/urandom | base64 | tr -d '/+=')" > "$D/pw/recover$n"); done
-elsewhere() { b sh dc python3 /root/setpw.py < "$D/pw/recover$1" || bad "set_password_$1"; }
 
 # winbind as the join sets it up, with cached logons; the module where the packages put it
 cp "$CONF" "$P$T/smb.conf"; printf '    winbind offline logon = yes\n    winbind refresh tickets = yes\n' >> "$CONF"; stop_winbind; pc winbindd -D
@@ -48,7 +59,7 @@ elsewhere 1
 ENTRY=$(pc getent passwd "$U"); ID=$(cut -d: -f3 <<<"$ENTRY"); GID=$(cut -d: -f4 <<<"$ENTRY"); H=$(cut -d: -f6 <<<"$ENTRY"); SID=$(pc wbinfo -n "$U" | cut -d' ' -f1)
 [ -n "$ID" ] && [ "${SID#S-1-5-21-}" != "$SID" ] || { echo "no such user: $ENTRY"; exit 1; }
 SUB=$(sed 's/^S-1-5-21-//; s/-/ /g' <<<"$SID")
-printf 'WEXACCOUNTS 2 1 1 2 3 9999 %s BXLAB\n%s %s 0123456789abcdef active domain 21 %s\n' "${SUB% *}" "$U" "$ID" "$SUB" > "$P/etc/wineexplorer/accounts.map"
+printf 'WEXACCOUNTS 2 1 1 2 3 9999 %s %s\n%s %s 0123456789abcdef active domain 21 %s\n' "${SUB% *}" "$FLAT" "$U" "$ID" "$SUB" > "$P/etc/wineexplorer/accounts.map"
 rm -rf "$P$H" "$M/run/user/$ID"; mkdir -p "$P$H" "$M/run/user/$ID"; chown "$ID:$GID" "$P$H" "$M/run/user/$ID"; chmod 700 "$P$H" "$M/run/user/$ID"
 FOLDER=$H/.local/share/wineexplorer/protect; RUN=$M/run/user/$ID/wexprotect
 
@@ -66,6 +77,10 @@ kept() { local out; out=$(as $T/test-domain "$SID" "$FOLDER" kept 2>&1); [ "$out
 service() { local t; t=$(date +%s%N); as $T/wex-protect-recover; echo "  the service took $((($(date +%s%N) - t) / 1000000)) ms"; }
 flags() { ls "$RUN" 2>/dev/null | grep recover | tr '\n' ' '; }
 flag() { local out; out=$(flags); [ "$out" = "$2" ] && pass "$1" || bad "$1" "[$out]"; }
+
+# the domain's key is there: test-lab.sh has fetched it, on Windows it is fetched here
+if [ -n "$WIN" ]; then tr -d '\r' < "$S/../wex-bkrp/wex-bkrp-key.py" > "$P$T/key.py"; pc python3 -I $T/key.py 2>/dev/null; fi
+[ -L "$P/var/lib/wineexplorer/bkrp/${SID%-*}/preferred" ] && pass the_domains_key_is_there || bad the_domains_key_is_there
 
 logon first_logon 1; echo "  $LOGON"
 want first_logon_has_a_net $'records=1\nrecord=0 open=yes password file'
@@ -151,6 +166,7 @@ real_helper
 service; want refused_the_older_one_comes_back $'records=2\nrecord=0 open=yes password copy\nrecord=1 open=yes copy password link'; flag refused_nothing_left ''
 logoff; logon refused_next_logon 5; want refused_the_link_opens_it $'records=2\nrecord=0 open=yes password copy\nrecord=1 open=yes copy password link'; flag refused_nothing_to_ask_for ''; logoff
 
+if [ -n "$WIN" ]; then echo "recover (Windows Server): $N checks, $F failures"; [ $F = 0 ]; exit; fi
 # another key of the domain (4.9.7, 7): the controller makes one when its preferred one is gone, and still has the old one
 KEYS=/var/lib/wineexplorer/bkrp/${SID%-*}; OLD=$(pc readlink $KEYS/preferred); tr -d '\r' < "$S/../wex-bkrp/wex-bkrp-key.py" > "$P$T/key.py"
 b sh dc ldbdel -H /var/lib/samba/private/sam.ldb --relax "CN=BCKUPKEY_PREFERRED Secret,CN=System,DC=bxlab,DC=test" >/dev/null 2>&1 || bad key_the_domain_forgets_it

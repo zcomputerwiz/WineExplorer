@@ -13,7 +13,7 @@
 #   shot NAME FILE    its screen, a PNG
 #   ns COMMAND ...    in the network's namespace
 #   promote NAME      makes it the only controller of the new domain BXWIN (bxwin.test); its snapshots are the caller's
-#   user NAME USER    makes a throwaway account there, or gives it a new random password (pw/USER)
+#   user NAME USER [FILE]    makes a throwaway account there, or gives it a new password: random (pw/USER), or the one in FILE
 #   member up|join|down|sh COMMAND ...    a computer of the domain: the small Debian of bxdom.sh (its folder "base", copied to /root/bxwin/pc), 10.78.0.2
 set -u
 D=/root/bxwin; ISO=${BXWIN_ISO:-/mnt/d/WSL/ms-server-eval/server2025-eval-en.iso}; NS=bxwin
@@ -75,7 +75,7 @@ $r = Install-ADDSForest -DomainName bxwin.test -DomainNetbiosName BXWIN -SafeMod
 E
     } > "$F"; ps_secret "$N" "$F" ;;
 user)
-    N=$2; U=$3; printf 'Bx9-%s\n' "$(head -c 24 /dev/urandom | base64 | tr -d '/+=' | cut -c1-24)" > "$D/pw/$U"
+    N=$2; U=$3; if [ -n "${4:-}" ]; then cat "$4" > "$D/pw/$U"; else printf 'Bx9-%s\n' "$(head -c 24 /dev/urandom | base64 | tr -d '/+=' | cut -c1-24)" > "$D/pw/$U"; fi
     F=$(mktemp); { printf "\$u = '%s'; \$p = ConvertTo-SecureString '%s' -AsPlainText -Force\n" "$U" "$(cat "$D/pw/$U")"; cat <<'E'
 if (Get-ADUser -Filter "SamAccountName -eq '$u'") { Set-ADAccountPassword $u -Reset -NewPassword $p; "new password: $u" }
 else { New-ADUser $u -SamAccountName $u -UserPrincipalName "$u@bxwin.test" -AccountPassword $p -Enabled $true -PasswordNeverExpires $true; "made: $u" }
