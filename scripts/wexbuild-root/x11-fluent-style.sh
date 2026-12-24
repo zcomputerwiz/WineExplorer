@@ -158,7 +158,7 @@ for what, line, want in (("a program that did not ask has a light menu", dark("0
                          ("combo boxes too", dark("1", "0>0>1 CFD"), "combo 333333"), ("a program can stay light", dark("3", "0>0>0 Explorer"), "button fdfdfd")):
     check(f"dark mode: {what}", want in line, line.strip()[:120])
 def task(name): return Image.open(f"{out}/task-{name}.bmp").convert("RGB")
-im = task("full"); column = [im.getpixel((1, y)) for y in range(im.height)]
+im = task("full"); column = [im.getpixel((1, y)) for y in range(im.height - 10)]   # without the round corner
 check("task dialog: a white panel, a line, a gray one", column[0] == (255, 255, 255) and column[-1] == (0xf0, 0xf0, 0xf0) and column.count((0xdf, 0xdf, 0xdf)) == 2,
       f"{column.count((255, 255, 255))} white, {column.count((0xdf, 0xdf, 0xdf))} lines, {column.count((0xf0, 0xf0, 0xf0))} gray")
 n = part(task("simple"), (0x00, 0x33, 0x99)); check("task dialog: the instruction is blue", n > 100, f"{n} pixels")
