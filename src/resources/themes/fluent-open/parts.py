@@ -249,6 +249,48 @@ for size in (5, 6, 8, 10, 13):
 picture("TOOLSEPARATOR", 5, 1, ['<rect x="2" width="1" height="1" fill="rgba(0,0,0,0.16)"/>'])
 picture("TOOLSEPARATORVERT", 1, 5, ['<rect y="2" width="1" height="1" fill="rgba(0,0,0,0.16)"/>'])
 
+# ---- menu: the line below the bar; a veil on the item of the bar; the items of popup menus, three clear pixels at each side ----
+picture("MENUBAR", 1, 3, ['<rect width="1" height="2" fill="#ffffff"/><rect y="2" width="1" height="1" fill="#f2f2f2"/>'])
+
+
+def veil(x, width, height, colour, radius):
+    return f'<rect x="{x}" width="{width}" height="{height}" rx="{radius}" fill="{colour}"/>'
+
+
+NOTHING = '<rect width="1" height="1" fill="none"/>'
+picture("MENUBARITEM", 11, 9, [NOTHING, veil(1, 9, 9, "rgba(0,0,0,0.04)", 1), veil(1, 9, 9, "rgba(0,0,0,0.024)", 1), NOTHING, NOTHING, NOTHING])
+picture("MENUITEM", 17, 11, [NOTHING, veil(3, 11, 11, "#f0f0f0", 3), NOTHING, veil(3, 11, 11, "#f0f0f0", 3)])
+picture("MENUSEPARATOR", 13, 9, ['<rect x="6" y="4" width="1" height="1" fill="#d7d7d7"/>'])
+picture("MENUITEMKEY", 17, 11, [box(3, 0, 11, 11, "none", "#000000", radius=3)] * 2)
+# for the menus that programs draw themselves
+picture("MENUITEMOLD", 7, 7, [NOTHING, veil(0, 7, 7, "rgba(0,140,255,0.4)", 0), NOTHING, veil(0, 7, 7, "rgba(0,0,0,0.05)", 0)])
+MARKS = ("rgba(0,0,0,0.9)", "rgba(0,0,0,0.36)")
+for size in (16, 20, 24, 32, 40, 48):
+    tick = [line(scaled([(0.24, 0.53), (0.42, 0.7), (0.77, 0.34)], size), c, size / 15) for c in MARKS]
+    dot = [f'<circle cx="{size / 2}" cy="{size / 2}" r="{size * 0.125}" fill="{c}"/>' for c in MARKS]
+    picture(f"MENUCHECK{size}", size, size, tick + dot)
+    picture(f"MENUARROW{size}", size, size, [line(scaled([(0.36, 0.26), (0.6, 0.5), (0.36, 0.74)], size), c, size / 15) for c in MARKS])
+
+# ---- tooltip ----
+picture("TOOLTIP", 9, 9, [box(0, 0, 9, 9, "#f9f9f9", "#e5e5e5", radius=2)])
+
+# ---- the items of lists and trees that ask for the look of Explorer: hot, selected, without the focus, hot and selected ----
+SELECTED = "rgba(0,140,255,0.2)"
+
+
+def item(fill, edge):
+    inside = f'<rect x="1" y="1" width="5" height="5" fill="{fill}"/>'
+    return inside + (f'<rect x="0.5" y="0.5" width="6" height="6" rx="0.8" fill="none" stroke="{edge}"/>' if edge else "")
+
+
+ITEMS = [NOTHING, veil(0, 7, 7, "rgba(0,137,255,0.102)", 0.8), item(SELECTED, "#0078d4"), NOTHING,
+         item("rgba(0,0,0,0.149)", "rgba(0,0,0,0.42)"), item(SELECTED, "#000000")]
+picture("LISTITEM", 7, 7, ITEMS)
+picture("TREEITEM", 7, 7, ITEMS[:5] + [ITEMS[2]])
+for size in (16, 20, 24, 32, 40, 48):
+    picture(f"TREECHEVRON{size}", size, size, [line(scaled(p, size), c, size / 14) for p, c in
+                                              (([(0.4, 0.27), (0.63, 0.5), (0.4, 0.73)], "#858585"), ([(0.27, 0.4), (0.5, 0.63), (0.73, 0.4)], "#404040"))])
+
 
 def main():
     out = Path(sys.argv[1])
