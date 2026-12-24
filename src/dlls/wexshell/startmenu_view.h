@@ -58,6 +58,7 @@
 void startmenu_view_show(HWND tray_hwnd, const RECT *start_btn_rect);
 void startmenu_view_hide(void);
 void startmenu_clear_file_menus(void);
+void startmenu_reset_program_icons(void);
 void startmenu_run(UINT cmd, HWND tray);
 void startmenu_toggle(void);   /* Ctrl+Esc and the Windows key */
 void shell_key_pressed(void);  /* the keyboard hook saw a key that opens the Start menu */

@@ -2665,6 +2665,7 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         shellres_reset();
         shellres_sync_shell_icons();
         shellres_reload_shell_icons();
+        startmenu_reset_program_icons();
         desktop_view_refresh();
         toolbars_refresh();
         /* repaint everything once the change has settled (children paint late after a live switch) */

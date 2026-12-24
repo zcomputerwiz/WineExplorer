@@ -224,14 +224,27 @@ static HWND open_start_panel(HWND tray)
     return NULL;
 }
 
-static int check_fresh_menu(HWND panel, LPARAM point, BOOL programs, const WCHAR *trigger)
+static int make_art_programs(void)
+{
+    WCHAR dir[MAX_PATH], path[MAX_PATH];
+    unsigned int i;
+
+    if (FAILED(SHGetFolderPathW(NULL, CSIDL_PROGRAMS | CSIDL_FLAG_CREATE, NULL, 0, dir))) return 2;
+    for (i = 0; i < 150; i++)
+        if (swprintf(path, ARRAYSIZE(path), L"%ls\\ReviewArt%03u.lnk", dir, i) < 0 ||
+            make_link(path, L"C:\\windows\\notepad.exe")) return 2;
+    return 0;
+}
+
+static int check_fresh_menu(HWND panel, LPARAM point, BOOL programs, BOOL art, const WCHAR *trigger)
 {
     WCHAR path[MAX_PATH];
     const WCHAR *end = wcsrchr(trigger, L'\\');
     HWND popup = NULL;
     unsigned int i;
 
-    if (programs)
+    if (art) { /* Already installed before logon. */ }
+    else if (programs)
     {
         WCHAR dir[MAX_PATH];
         if (FAILED(SHGetFolderPathW(NULL, CSIDL_PROGRAMS | CSIDL_FLAG_CREATE, NULL, 0, dir)) ||
@@ -265,7 +278,7 @@ static int check_fresh_menu(HWND panel, LPARAM point, BOOL programs, const WCHAR
         puts("FAIL Start popup did not open");
         return 2;
     }
-    Sleep(200); /* let the popup paint and emit the Wine menu trace */
+    Sleep(art ? 1200 : 200); /* allow paints and late icon updates */
     puts("DONE");
     return 0;
 }
@@ -331,7 +344,7 @@ int wmain(int argc, WCHAR **argv)
     HANDLE thread;
     HWND tray, panel, toolbar = NULL;
     BOOL close_test, visual, menu, toolbar_test, task_test, wallpaper_test;
-    BOOL theme_test, open_test, delete_test, fresh_menu, programs_menu;
+    BOOL theme_test, open_test, delete_test, fresh_menu, programs_menu, art_menu;
     WCHAR theme_path[MAX_PATH];
     LPARAM menu_point = 0;
     unsigned int i;
@@ -339,6 +352,7 @@ int wmain(int argc, WCHAR **argv)
 
     if (argc == 4 && !wcscmp(argv[1], L"link")) return make_link(argv[2], argv[3]);
     if (argc == 4 && !wcscmp(argv[1], L"menu-link")) return make_menu_link(argv[2], argv[3]);
+    if (argc == 2 && !wcscmp(argv[1], L"art-links")) return make_art_programs();
     if (argc == 3 && !wcscmp(argv[1], L"task-app")) return show_task_app(argv[2]);
     if (argc == 3 && !wcscmp(argv[1], L"set-wallpaper")) return set_test_wallpaper(argv[2]);
     if (argc == 3 && !wcscmp(argv[1], L"open"))
@@ -356,8 +370,9 @@ int wmain(int argc, WCHAR **argv)
     if (_setmode(_fileno(stdout), _O_BINARY) < 0) return 2;
     close_test = !wcscmp(argv[1], L"close");
     visual = !wcscmp(argv[1], L"visual");
-    fresh_menu = !wcscmp(argv[1], L"programs-fresh") || !wcscmp(argv[1], L"recent-fresh");
-    programs_menu = !wcscmp(argv[1], L"programs") || !wcscmp(argv[1], L"programs-fresh");
+    art_menu = !wcscmp(argv[1], L"programs-art");
+    fresh_menu = art_menu || !wcscmp(argv[1], L"programs-fresh") || !wcscmp(argv[1], L"recent-fresh");
+    programs_menu = art_menu || !wcscmp(argv[1], L"programs") || !wcscmp(argv[1], L"programs-fresh");
     menu = programs_menu || fresh_menu || !wcscmp(argv[1], L"recent");
     toolbar_test = !wcscmp(argv[1], L"toolbar");
     task_test = !wcscmp(argv[1], L"task");
@@ -443,7 +458,7 @@ int wmain(int argc, WCHAR **argv)
     puts("READY");
     fflush(stdout);
     if (!wait_file(argv[2])) return 2;
-    if (fresh_menu) return check_fresh_menu(panel, menu_point, programs_menu, argv[2]);
+    if (fresh_menu) return check_fresh_menu(panel, menu_point, programs_menu, art_menu, argv[2]);
     if (!wcscmp(argv[1], L"desktop") || close_test || wallpaper_test) PostMessageW(desktop, WM_KEYDOWN, VK_F5, 0);
     else if (!wcscmp(argv[1], L"shortcut") || open_test) PostMessageW(desktop, WM_KEYDOWN, VK_RETURN, 0);
     else if (delete_test) PostMessageW(desktop, WM_KEYDOWN, VK_DELETE, 0);

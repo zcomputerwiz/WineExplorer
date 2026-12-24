@@ -4,13 +4,13 @@
 set -euo pipefail
 
 source_dir=$(cd -- "$(dirname -- "$0")" && pwd)
-usage() { echo "Usage: $0 WOW64_BUILD OWNED_OUTPUT_PARENT desktop|shortcut|drive|folder|server|close|visual|programs|recent|programs-fresh|recent-fresh|toolbar|task|wallpaper|theme|shortcut-action|shortcut-local|delete-action|delete-local [32|64]" >&2; exit 2; }
+usage() { echo "Usage: $0 WOW64_BUILD OWNED_OUTPUT_PARENT desktop|shortcut|drive|folder|server|close|visual|programs|recent|programs-fresh|recent-fresh|programs-art|toolbar|task|wallpaper|theme|shortcut-action|shortcut-local|delete-action|delete-local [32|64]" >&2; exit 2; }
 
 if [[ ${1:-} != --inside ]]; then
     [[ $# -ge 3 && $# -le 4 ]] || usage
     build=$(realpath -- "$1")
     output=$(realpath -- "$2")
-    case $3 in desktop|shortcut|drive|folder|server|close|visual|programs|recent|programs-fresh|recent-fresh|toolbar|task|wallpaper|theme|shortcut-action|shortcut-local|delete-action|delete-local) ;; *) usage ;; esac
+    case $3 in desktop|shortcut|drive|folder|server|close|visual|programs|recent|programs-fresh|recent-fresh|programs-art|toolbar|task|wallpaper|theme|shortcut-action|shortcut-local|delete-action|delete-local) ;; *) usage ;; esac
     case ${4:-64} in 32|64) ;; *) usage ;; esac
     test -x "$build/wine" && test -x "$build/server/wineserver"
     run=$(mktemp -d -- "$output/freeze-$3.XXXXXX")
@@ -86,12 +86,14 @@ elif [[ $scenario == desktop || $scenario == close ]]; then
     export WEX_FREEZE_PATH
     WEX_FREEZE_PATH=$(realpath -- "$linkdir/FreezeMount")
 elif [[ $scenario != visual ]]; then
-    case "$scenario" in programs|recent|task|wallpaper|theme|*-action|*-local|*-fresh) ;; *) ln -s -- "$WEX_FREEZE_PATH" "$linkdir/FreezeMount" ;; esac
+    case "$scenario" in programs|recent|task|wallpaper|theme|*-action|*-local|*-fresh|programs-art) ;; *) ln -s -- "$WEX_FREEZE_PATH" "$linkdir/FreezeMount" ;; esac
 fi
 if [[ $scenario == visual ]]; then
     python3 "$source_dir/ui-freeze-visual.py" fixture "$linkdir"
 elif [[ $scenario == programs || $scenario == recent ]]; then
     timeout 30 "$WINELOADER" "$run/probe.exe" menu-link "$scenario" "$(winpath "$WEX_FREEZE_PATH")" >"$run/link.log" 2>&1
+elif [[ $scenario == programs-art ]]; then
+    timeout 60 "$WINELOADER" "$run/probe.exe" art-links >"$run/link.log" 2>&1
 elif [[ $scenario == task ]]; then
     cp "$run/probe.exe" "$WEX_FREEZE_PATH/FreezeTask.exe"
 elif [[ $scenario == wallpaper ]]; then
@@ -125,6 +127,7 @@ shell_debug=${WEX_FREEZE_SHELL_DEBUG:-err+all,warn+explorer}
 case "$scenario" in
     *-action|*-local) shell_debug="$shell_debug,trace+explorer" ;;
     *-fresh) shell_debug="$shell_debug,trace+menu" ;;
+    programs-art) shell_debug="$shell_debug,trace+startmenu" ;;
 esac
 WINEDEBUG=$shell_debug \
     "$WINELOADER" explorer.exe /desktop=Default,1280x800 /shell >"$run/shell.log" 2>&1 & shell=$!; pids+=("$shell")
@@ -134,7 +137,7 @@ if [[ $scenario == task ]]; then
     pause_until 100 grep -qs '^APP_READY$' "$run/task.log" || { cat "$run/task.log"; exit 1; }
 elif [[ $scenario != close && $scenario != visual && $scenario != programs && $scenario != recent &&
         $scenario != toolbar && $scenario != wallpaper && $scenario != theme && $scenario != *-action &&
-        $scenario != *-local && $scenario != *-fresh ]]; then
+        $scenario != *-local && $scenario != *-fresh && $scenario != programs-art ]]; then
     "$WINELOADER" explorer.exe "$(winpath "$folder")" >"$run/folder.log" 2>&1 & pids+=("$!")
     "$WINELOADER" explorer.exe '::{20D04FE0-3AEA-1069-A2D8-08002B30309D}' >"$run/drives.log" 2>&1 & pids+=("$!")
 fi
@@ -146,12 +149,20 @@ pause_until 380 probe_says READY || :
 if ! grep -qs '^READY$' "$run/probe.log"; then
     cat "$run/probe.log"; echo "FAIL fixture never ready"; exit 1
 fi
-if [[ $scenario == *-fresh ]]; then
+if [[ $scenario == *-fresh || $scenario == programs-art ]]; then
     touch "$run/trigger"
     rc=0
     wait "$probe" || rc=$?
     cat "$run/probe.log"
     if (( rc )); then exit "$rc"; fi
+    if [[ $scenario == programs-art ]]; then
+        total=$(grep -c 'initial Programs icon .*ReviewArt' "$run/shell.log" || :)
+        generic=$(grep -c 'initial Programs icon .*ReviewArt.* generic$' "$run/shell.log" || :)
+        late=$(grep -c 'late Programs icon .*ReviewArt' "$run/shell.log" || :)
+        echo "Programs fixture: $generic generic of $total initial icons; $late updated while open"
+        [[ $total == 150 ]]
+        exit $?
+    fi
     name=ReviewNewDocument
     if [[ $scenario == programs-fresh ]]; then name=ReviewNewProgram; fi
     if ! grep -Eq ":trace:menu:.*$name" "$run/shell.log"; then

@@ -489,3 +489,26 @@ build and present on the first flyout after the fix, at both probe
 widths. The oracle is Wine's menu trace from the shell process. Earlier
 probe attempts failed to inspect cross-process menu handles; they are
 not counted. Both wexshell targets built.
+
+### Review follow-up: Programs icons (C2)
+
+The Programs snapshots now queue icon reads even if no flyout is open.
+The bounded cache keeps icons by path, last-write time and icon size;
+a theme change discards the cache. An open flyout retains its own icons
+and replaces placeholders through the existing bitmap callback without
+changing the menu layout.
+
+`programs-art` installed 150 local shortcuts before starting each
+disposable shell. On its first Programs opening, the fixture counted
+the initial bitmap assignments, then counted late replacements while
+the popup was still open. A trace-only build of `origin/master`
+(`fd1ad47b`) counted the same extraction fallback as generic.
+
+| Probe | Master generic initially | Cached generic initially | Late replacements |
+|---|---:|---:|---:|
+| x86_64 | 0/150 | 3/150 | 3 |
+| i386 | 0/150 | 0/150 | 0 |
+
+Both wexshell targets built. These runs used new prefixes on local
+storage, not an OS cache flush; the trace counts icon assignments,
+not pixels or popup opening latency.
