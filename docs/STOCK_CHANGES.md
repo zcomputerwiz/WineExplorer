@@ -12165,3 +12165,13 @@ without the host, as before.
   of the virtual screen; X windows are placed again even when their Win32 position is the same (virtual desktop only: else
   the window manager does it).
 - Test: `scripts/wexbuild-root/x11-two-monitors.sh`, `CASE=unplug-windows` of `wayland-placement-cases.sh`.
+
+## server: an internal hardware message wakes the next thread when it is taken (BINT-85, Wine branch `claude/shared-queue-wake`, 2026-12-23)
+
+- `server/queue.c`: `WM_WINE_SETCURSOR` and `WM_WINE_CLIPCURSOR` are removed when they are handed over. `process_driver_events` asks for
+  internal messages only, and no internal bit is left then, so the thread sends no further request. Another thread with the same
+  input that had been told to wait for it stayed asleep, with a click or key in the queue. `wake_next_hardware_thread` sets the bits
+  of the thread the first message left is for.
+- Messages before it that no thread of this input will get are dropped on the way, as `get_hardware_message` does; both use
+  `drop_hardware_message` now. Ordinary messages are not touched: their thread asks again and wakes the next one itself.
+- Test: `dlls/user32/tests/input.c`, `test_shared_queue_click`.
