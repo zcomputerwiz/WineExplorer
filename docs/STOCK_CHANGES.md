@@ -4681,7 +4681,7 @@ Wine commits (branch `ccr-work`): `edf575a2260`, `9ab7dee645e`, `bd22d5ee0d9`.
   `\pipe\svcctl` endpoint, `__wine_SvcctlStarted`) are created from it. Without the system role nothing changes.
 - `programs/services/rpc.c`, `services.c`, `services.h` (`load_service_security`, `check_client_access`,
   `svcctl_QueryServiceObjectSecurity`, `svcctl_SetServiceObjectSecurity`): the descriptor of a service is the
-  binary `Security` value of its registry key, else the native default; `SetServiceObjectSecurity` needs `WRITE_DAC`
+  binary value `Security` of the subkey `Security` of its registry key (B333; the key itself before 2026-12-24), else the native default; `SetServiceObjectSecurity` needs `WRITE_DAC`
   on the service handle, takes the DACL only (shortcut) and writes the value; `QueryServiceObjectSecurity` returns
   owner, group and DACL (it was `ERROR_CALL_NOT_IMPLEMENTED`). `dlls/sechost/service.c`
   (`QueryServiceObjectSecurity`, `SetServiceObjectSecurity`) call these over RPC; they were a semi-stub (an empty
@@ -4695,7 +4695,7 @@ elevation is enforced; otherwise stock behavior (the build files and the service
 - `configure.ac`, `include/Makefile.in`, `loader/wine.inf.in`: the project program `programs/wexelevate` (source in
   WineExplorer `src/programs/wexelevate`, header `include/wexelevate.h`) is built and installed; `wine.inf` registers the
   demand-start LocalSystem service `wexelevate` ("Application Information", `[WexElevateService]`, all four
-  `[DefaultInstall*.Services]` lists) with a `Security` value that lets Authenticated Users query and start it (a
+  `[DefaultInstall*.Services]` lists) with a `Security\Security` value that lets Authenticated Users query and start it (a
   binary self-relative descriptor, `O:SYG:SYD:(A;;0x2019d;;;AU)(A;;0x2a1fd;;;SY)(A;;0xf01ff;;;BA)`, the default
   descriptor plus `SERVICE_START` for users). Always.
 - `server/token.c` (`create_linked_token`): while elevation is enforced, a caller that is the system role's SYSTEM
@@ -12426,6 +12426,25 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
 - `add_modes`: a saved mode that is "detached" is replaced when the monitor is attached, as after unplugging and plugging in.
 - `move_windows_with_monitors`: the window of a program that is not DPI-aware covers its monitor also when it is a pixel off by rounding.
 - Test: `scripts/wexbuild-root/temporary-mode.sh`.
+
+## services: a service's descriptor in the subkey Security (B333, Wine branch `claude/service-security-subkey`, 2026-12-24)
+
+- `programs/services/services.c` (`open_service_security_key`, `security_key_trusted`, `valid_service_descriptor`,
+  `load_service_security`, `report_misplaced_security`), `rpc.c` (`svcctl_SetServiceObjectSecurity`), `services.h`,
+  `loader/wine.inf.in` (the `wexelevate` line), `programs/services/tests/service.c` (`test_security_key`).
+- Why: Windows keeps a service's descriptor in `Services\<name>\Security`, value `Security`. We used a value of the
+  service's own key, so a service registered the Windows way got the default descriptor.
+- The old place is not read, moved or deleted; services.exe logs once which services still have a value there. No
+  installation in use has one except the lab machines (the broker's, from wine.inf).
+- Who may write it: the subkey inherits the rights of the service's key, as on Windows (Administrators and SYSTEM). The
+  right to create a subkey is not the right to set the key's values, so while access checks are on the subkey counts
+  only if SYSTEM or Administrators own it (else the default, and `SetServiceObjectSecurity` fails with
+  `ERROR_INVALID_OWNER`). A registry link in its place is not followed. The owner check is ours; whether
+  Windows has one was not tested.
+- A stored descriptor must be `REG_BINARY`, self-relative, inside the value, with an owner, a group and a DACL; anything
+  else gives the default. Before, `IsValidSecurityDescriptor` alone decided: one without a DACL admitted everybody, and
+  offsets outside the value were followed. A DACL without entries is valid and admits nobody.
+- Test: suite section `svc_security` (administrator and standard user, 64 and 32 bit), the module test `services:service`.
 
 ## kernelbase: the status block of an asynchronous registry notification is not on the stack (B332, Wine branch `claude/regnotify-status-block`, 2026-12-24)
 
