@@ -75,10 +75,12 @@ for a in x86_64 i686; do
                 xdotool "$@"
             fi
             r=$(result "$log"); sleep 1
-            # the way: from the positions, where a step or two may fall between the last look and the way back to the middle; from raw input
+            # the way from the positions misses the steps between the last look and the way back to the middle, on Windows too: a few on a quiet
+            # machine, four in ten when others compete for the processor, with builds before and after 1268 alike. So it only has to be more than
+            # half, and never more than the mouse went (an echo counts twice). The way from raw input is exact
             set -- $(echo "$r" | sed -n 's/.*middle \([0-9]*\), way \([-0-9]*\),\([-0-9]*\), WM_INPUT \([0-9]*\) (empty \([0-9]*\)), way \([-0-9]*\),\([-0-9]*\)$/\1 \2 \3 \4 \5 \6 \7/p')
             raw=$way; [ $mode = warp ] && raw=0
-            if [ $# = 7 ] && [ $2 -le $way ] && [ $2 -ge $((way * 98 / 100)) ] && [ $3 = 0 ] && [ $5 = 0 ] && [ $6 = $raw ] && [ $7 = 0 ] &&
+            if [ $# = 7 ] && [ $2 -le $way ] && [ $2 -ge $((way / 2)) ] && [ $3 = 0 ] && [ $5 = 0 ] && [ $6 = $raw ] && [ $7 = 0 ] &&
                     { [ $way != 0 ] || [ $1 = 0 ]; }; then ok "$a, moved by $way: $r"
             else bad "$a, moved by $way: ${r:-no answer}"; fi
         done
