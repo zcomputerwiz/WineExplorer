@@ -1,0 +1,365 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 WineExplorer contributors
+#
+# This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the
+# Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed WITHOUT ANY WARRANTY; see
+# the GNU General Public License for more details.
+"""wex-bkrp: one request of the BackupKey Remote Protocol ([MS-BKRP], ClientWrap only) to a domain controller (docs/DPAPI_SECRETS.md 4.9).
+
+It uses Samba's Python bindings and so is GPL-3.0-or-later, a program of its own: others start it and speak to it over its standard input and
+output, and nothing imports it. It reads ONE request and writes ONE answer:
+
+    request:  "WXBK", version 1, operation, size of the data (32-bit little-endian numbers), data
+    answer:   "WXBK", version 1, status, size of the data, data
+
+    1 fetch    no data                                            answer: the domain's public key, a DER certificate that passed check_certificate
+    2 wrap     format (2 or 3), size of the certificate, the certificate, size of the SID, the SID (binary), the secret
+                                                                  answer: a Client-Side-Wrapped Secret (2.2.2); no network
+    3 restore  a Client-Side-Wrapped Secret                       answer: the secret
+
+Who asks is the owner of the Kerberos tickets in KRB5CCNAME: the computer's account for "fetch", the user for "restore" (the controller gives a
+secret only to the account that the record names). There is no password, no other authentication than Kerberos, and no controller but the one that
+winbind's authenticated channel names (or --controller, for the lab). Messages go to standard error and never contain data of a request."""
+import argparse
+import hashlib
+import hmac
+import os
+import re
+import struct
+import subprocess
+import sys
+import uuid
+
+MAGIC, VERSION = b'WXBK', 1
+FETCH, WRAP, RESTORE = 1, 2, 3
+# the answer's status
+OK, UNREACHABLE, REFUSED, BAD_REQUEST, BAD_KEY, FAILED = 0, 1, 2, 3, 4, 5
+MAX_DATA = 16 * 1024
+MAX_REPLY = 64 * 1024
+MAX_CERTIFICATE = 8 * 1024
+NONCE = 32
+
+INTERFACE = ('3dde7c30-165d-11d1-ab8f-00805f14db40', 1)            # [MS-BKRP] 1.9
+NDR = ('8a885d04-1ceb-11c9-9fe8-08002b104860', 2)
+RETRIEVE_KEY = uuid.UUID('018ff48a-eaba-40c6-8f6d-72370240e967')   # BACKUPKEY_RETRIEVE_BACKUP_KEY_GUID
+RESTORE_SECRET = uuid.UUID('47270c64-2fc7-499b-ac5b-0e37cdce899a')  # BACKUPKEY_RESTORE_GUID
+
+
+class Problem(Exception):
+    """a status for the answer and a sentence for the log"""
+
+    def __init__(self, status, text):
+        super().__init__(text)
+        self.status = status
+
+
+# ---- the certificate (2.2.1) ----
+
+def der(data, at, end):
+    """one DER element: tag, start of its contents, end"""
+    if at + 2 > end:
+        raise ValueError('cut')
+    tag, size, at = data[at], data[at + 1], at + 2
+    if size & 0x80:
+        n = size & 0x7f
+        if not 1 <= n <= 3 or at + n > end:
+            raise ValueError('length')
+        size, at = int.from_bytes(data[at:at + n], 'big'), at + n
+    if at + size > end:
+        raise ValueError('cut')
+    return tag, at, at + size
+
+
+def subject_unique_id(data):
+    """the 16 bytes of subjectUniqueID ([RFC5280] 4.1.2.8), which name the key; the cryptography module does not give them"""
+    tag, at, end = der(data, 0, len(data))
+    if tag != 0x30 or end != len(data):
+        raise ValueError('not a certificate')
+    tag, at, end = der(data, at, end)
+    if tag != 0x30:
+        raise ValueError('not a certificate')
+    found = None
+    while at < end:
+        tag, start, at = der(data, at, end)
+        if tag in (0x82, 0xa2):
+            if found is not None:
+                raise ValueError('two of them')
+            if tag == 0xa2:       # (as a constructed element, some encoders wrap the bit string)
+                inner, start, stop = der(data, start, at)
+                if inner != 0x03 or stop != at:
+                    raise ValueError('no bit string')
+            found = data[start:at]
+    if found is None or len(found) != 17 or found[0]:
+        raise ValueError('no 16 bytes of subjectUniqueID')
+    return found[1:]
+
+
+def check_certificate(data, domain):
+    """the format checks of 3.2.4.1; returns the public key and the key's GUID (16 bytes, as they are in the certificate). They say nothing about who
+    sent it: that is the connection's part."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives.asymmetric import padding, rsa
+    from cryptography.x509.oid import NameOID
+    try:
+        if not 0 < len(data) <= MAX_CERTIFICATE:
+            raise ValueError('its size is %d' % len(data))
+        guid = subject_unique_id(data)
+        cert = x509.load_der_x509_certificate(data)
+        key = cert.public_key()
+        if not isinstance(key, rsa.RSAPublicKey) or key.key_size != 2048 or key.public_numbers().e < 3:
+            raise ValueError('not an RSA key with 2048 bits')
+        names = [a.value for a in cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)]
+        if len(names) != 1 or names[0].rstrip('.').lower() != domain.rstrip('.').lower():
+            raise ValueError('it is for another domain')
+        key.verify(cert.signature, cert.tbs_certificate_bytes, padding.PKCS1v15(), cert.signature_hash_algorithm)
+    except Problem:
+        raise
+    except Exception as e:
+        raise Problem(BAD_KEY, 'the domain\'s public key is not usable: %s' % (e or type(e).__name__))
+    return key, guid
+
+
+# ---- the wrapped secret (2.2.2) ----
+
+def cipher(version, payload):
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    if version == 3:
+        return Cipher(algorithms.AES(payload[:32]), modes.CBC(payload[32:]))
+    try:
+        from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES
+    except ImportError:
+        TripleDES = algorithms.TripleDES
+    return Cipher(TripleDES(payload[:24]), modes.CBC(payload[24:]))
+
+
+def valid_sid(sid):
+    return 12 <= len(sid) <= 68 and sid[0] == 1 and len(sid) == 8 + 4 * sid[1]
+
+
+def wrap(version, key, guid, sid, secret):
+    from cryptography.hazmat.primitives.asymmetric import padding
+    if version not in (2, 3) or not valid_sid(sid) or not secret or len(secret) > key.key_size // 8 - (75 if version == 3 else 51):
+        raise Problem(BAD_REQUEST, 'a wrap request with values out of range')
+    digest, block, payload_size = (hashlib.sha512, 16, 48) if version == 3 else (hashlib.sha1, 8, 32)
+    check = struct.pack('<II', 1, NONCE) + os.urandom(NONCE) + sid
+    check += os.urandom(-(len(check) + digest().digest_size) % block)
+    check += digest(check).digest()
+    payload = os.urandom(payload_size)
+    enc = cipher(version, payload).encryptor()
+    check = enc.update(check) + enc.finalize()
+    head = struct.pack('<II', len(secret), payload_size) + (struct.pack('<II', 0x6610, 0x800e) if version == 3 else b'')
+    wrapped = key.encrypt(head + secret + payload, padding.PKCS1v15())[::-1]
+    return struct.pack('<III', version, len(wrapped), len(check)) + guid + wrapped + check
+
+
+def check_wrapped(data):
+    if len(data) < 28:
+        raise Problem(BAD_REQUEST, 'a record that is cut')
+    version, secret, check = struct.unpack_from('<III', data)
+    if version not in (2, 3) or secret != 256 or not check or len(data) != 28 + secret + check:
+        raise Problem(BAD_REQUEST, 'not a record of a known format')
+
+
+# ---- the controller ----
+
+def run(argv):
+    try:
+        return subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5, check=False,
+                              env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG': 'C'}).stdout.decode('ascii', 'replace')
+    except (OSError, subprocess.SubprocessError):
+        return ''
+
+
+def controller_of_the_channel():
+    """the controller at the other end of winbind's Netlogon channel, which is authenticated with the computer account's password: not a name from DNS,
+    which any host of the domain could answer for (4.9.4, D1)"""
+    m = re.search(r'to "([A-Za-z0-9.-]{1,255})" succeeded', run(['wbinfo', '--ping-dc']))
+    if not m or '.' not in m.group(1):
+        raise Problem(UNREACHABLE, 'winbind has no authenticated channel to a controller now')
+    return m.group(1)
+
+
+class Pipe:
+    """one connection to the interface: Kerberos only, every request and reply sealed. (The general connection of Samba's bindings crashes as soon as
+    it is to authenticate, 4.25.4; this is made of the parts below it.)"""
+
+    def __init__(self, controller, lp):
+        from samba import credentials, gensec, ntstatus, NTSTATUSError
+        from samba.dcerpc import dcerpc
+        from samba.samba3 import libsmb_samba_internal as libsmb
+        from samba.samba3 import param as s3param
+        self.d, self.errors = dcerpc, NTSTATUSError
+        self.auth, self.level = dcerpc.DCERPC_AUTH_TYPE_KRB5, dcerpc.DCERPC_AUTH_LEVEL_PRIVACY
+        self.call_id = 0
+        self.lp = lp
+        self.creds = credentials.Credentials()
+        self.creds.guess(lp)
+        self.creds.set_kerberos_state(credentials.MUST_USE_KERBEROS)
+        self.s3 = s3param.get_context()             # (the SMB client takes only this kind)
+        self.s3.load(lp.configfile)
+        try:
+            self.smb = libsmb.Conn(controller, 'IPC$', self.s3, self.creds)
+            self.pipe = self.smb.create('protected_storage', DesiredAccess=0x12019f, ShareAccess=3, CreateDisposition=1)
+            self.sec = gensec.Security.start_client({'lp_ctx': lp, 'target_hostname': controller})
+            self.sec.set_credentials(self.creds)
+            self.sec.set_target_service('cifs')
+            for f in (gensec.FEATURE_SIGN, gensec.FEATURE_SEAL, gensec.FEATURE_DCE_STYLE):
+                self.sec.want_feature(f)
+            self.sec.start_mech_by_authtype(self.auth, self.level)
+            self.bind(gensec)
+        except NTSTATUSError as e:
+            raise Problem(UNREACHABLE, 'no connection to %s with these tickets: %s' % (controller, e.args[1]))
+
+    def receive(self):
+        data = b''
+        while len(data) < 16 or len(data) < struct.unpack_from('<H', data, 8)[0]:
+            part = self.smb.read(self.pipe, 0, 4280)
+            if not part or len(data) > MAX_REPLY:
+                raise Problem(FAILED, 'the controller ended the connection')
+            data += part
+        return data
+
+    def send(self, kind, body, token, pad=0):
+        tail = struct.pack('<BBBBI', self.auth, self.level, pad, 0, 1) + token
+        head = struct.pack('<BBBBIHHI', 5, 0, kind, self.d.DCERPC_PFC_FLAG_FIRST | self.d.DCERPC_PFC_FLAG_LAST, 0x10,
+                           16 + len(body) + len(tail), len(token), self.call_id)
+        self.smb.write(self.pipe, head + body + tail, 0, 8)          # (8: one message)
+
+    @staticmethod
+    def parts(data):
+        """packet type, flags, call number, body with its padding, the padding's length, token"""
+        size, auth, call = struct.unpack_from('<HHI', data, 8)
+        if size > len(data) or size < 16 + (auth + 8 if auth else 0):
+            raise Problem(FAILED, 'a malformed packet from the controller')
+        if not auth:
+            return data[2], data[3], call, data[16:size], 0, b''
+        end = size - auth
+        return data[2], data[3], call, data[16:end - 8], data[end - 6], data[end:size]
+
+    def bind(self, gensec):
+        def syntax(pair):
+            return uuid.UUID(pair[0]).bytes_le + struct.pack('<I', pair[1])
+        body = struct.pack('<HHIB3xHBB', 4280, 4280, 0, 1, 0, 1, 0) + syntax(INTERFACE) + syntax(NDR)
+        done, token = self.sec.update(b'')
+        self.call_id += 1
+        self.send(self.d.DCERPC_PKT_BIND, body, token)
+        kind, _, _, body, _, answer = self.parts(self.receive())
+        if kind != self.d.DCERPC_PKT_BIND_ACK or not answer:
+            raise Problem(REFUSED, 'the controller refuses the interface')
+        done, token = self.sec.update(answer)
+        if token:
+            self.send(self.d.DCERPC_PKT_AUTH3, bytes(4), token)
+        if not done or not self.sec.have_feature(gensec.FEATURE_SEAL) or not self.sec.have_feature(gensec.FEATURE_SIGN):
+            raise Problem(FAILED, 'the connection is not sealed')
+
+    def request(self, op, stub):
+        pad = -len(stub) % 16
+        sig = self.sec.sig_size(len(stub) + pad)
+        wrapped = self.sec.wrap(stub + bytes(pad))
+        if len(wrapped) != sig + len(stub) + pad:
+            raise Problem(FAILED, 'a sealed request of unexpected size')
+        self.call_id += 1
+        self.send(self.d.DCERPC_PKT_REQUEST, struct.pack('<IHH', len(stub), 0, op) + wrapped[sig:], wrapped[:sig], pad)
+        out = b''
+        while True:
+            kind, flags, call, body, pad, token = self.parts(self.receive())
+            if kind == self.d.DCERPC_PKT_FAULT:
+                raise Problem(REFUSED, 'the controller answers with fault %#x' % (struct.unpack_from('<I', body, 8)[0] if len(body) >= 12 else 0))
+            if kind != self.d.DCERPC_PKT_RESPONSE or call != self.call_id or not token or len(body) < 8 + pad:
+                raise Problem(FAILED, 'not a sealed answer to this request')
+            plain = self.sec.unwrap(token + body[8:])
+            if pad > len(plain):
+                raise Problem(FAILED, 'a malformed answer')
+            out += plain[:len(plain) - pad]
+            if len(out) > MAX_REPLY:
+                raise Problem(FAILED, 'an answer that is too long')
+            if flags & self.d.DCERPC_PFC_FLAG_LAST:
+                return out
+
+    def backupkey(self, action, data):
+        """BackuprKey (3.1.4.1), operation 0"""
+        try:
+            reply = self.request(0, action.bytes_le + struct.pack('<I', len(data)) + data + bytes(-len(data) % 4) + struct.pack('<II', len(data), 0))
+        except self.errors as e:
+            raise Problem(UNREACHABLE, 'the connection failed: %s' % e.args[1])
+        try:
+            out, at = None, 4
+            if struct.unpack_from('<I', reply)[0]:
+                count, = struct.unpack_from('<I', reply, 4)
+                out, at = reply[8:8 + count], 8 + count + (-count % 4)
+                if len(out) != count:
+                    raise ValueError
+            size, status = struct.unpack_from('<II', reply, at)
+            if size != len(out or b''):
+                raise ValueError
+        except (struct.error, ValueError):
+            raise Problem(FAILED, 'a malformed answer')
+        if status:
+            raise Problem(REFUSED, 'the controller answers with error %d' % status)
+        return out or b''
+
+
+# ---- requests ----
+
+def serve(op, data, controller):
+    from samba import param
+    lp = param.LoadParm()
+    lp.load_default()
+    domain = lp.get('realm') or ''
+    if op == FETCH:
+        if data:
+            raise Problem(BAD_REQUEST, 'a fetch request with data')
+        cert = Pipe(controller or controller_of_the_channel(), lp).backupkey(RETRIEVE_KEY, b'')
+        check_certificate(cert, domain)
+        return cert
+    if op == WRAP:
+        try:
+            version, size = struct.unpack_from('<II', data)
+            cert, at = data[8:8 + size], 8 + size
+            sid_size, = struct.unpack_from('<I', data, at)
+            sid, secret = data[at + 4:at + 4 + sid_size], data[at + 4 + sid_size:]
+        except struct.error:
+            raise Problem(BAD_REQUEST, 'a wrap request that is cut')
+        if len(cert) != size or len(sid) != sid_size:
+            raise Problem(BAD_REQUEST, 'a wrap request that is cut')
+        key, guid = check_certificate(cert, domain)
+        return wrap(version, key, guid, sid, secret)
+    if op == RESTORE:
+        check_wrapped(data)
+        out = Pipe(controller or controller_of_the_channel(), lp).backupkey(RESTORE_SECRET, data)
+        if len(out) < 5 or not hmac.compare_digest(out[:4], bytes(4)):        # 2.2.3
+            raise Problem(FAILED, 'not a restored secret')
+        return out[4:]
+    raise Problem(BAD_REQUEST, 'an unknown request')
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument('--controller', help='for the lab: this one, instead of the one that winbind names')
+    args = p.parse_args()
+    stdin, stdout = sys.stdin.buffer, sys.stdout.buffer
+    status, out = FAILED, b''
+    try:
+        head = stdin.read(16)
+        if len(head) != 16 or head[:4] != MAGIC:
+            raise Problem(BAD_REQUEST, 'not a request')
+        version, op, size = struct.unpack_from('<III', head, 4)
+        if version != VERSION or size > MAX_DATA:
+            raise Problem(BAD_REQUEST, 'a request of another version or too long')
+        data = stdin.read(size)
+        if len(data) != size:
+            raise Problem(BAD_REQUEST, 'a request that is cut')
+        status, out = OK, serve(op, data, args.controller)
+    except Problem as e:
+        status, out = e.status, b''
+        print('wex-bkrp: %s' % e, file=sys.stderr)
+    except Exception as e:           # (the type only: a message of a library could contain data)
+        print('wex-bkrp: an internal error, %s' % type(e).__name__, file=sys.stderr)
+    stdout.write(MAGIC + struct.pack('<III', VERSION, status, len(out)) + out)
+    stdout.flush()
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

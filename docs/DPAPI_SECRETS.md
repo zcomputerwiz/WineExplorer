@@ -645,7 +645,20 @@ random and never shown; tickets come from key tables of the lab's own controller
 - **`BACKUPKEY_RETRIEVE_BACKUP_KEY_GUID` works** with the computer account's ticket: 732 bytes, an X.509 v3 certificate, RSA 2,048 bits, the same one twice. Only a ticket for
   `cifs/<controller>` is needed. Without a ticket the SMB connection already fails.
 - **The subject's CN is the domain's DNS name in capitals** (`CN=BXLAB.TEST`): 4.9.3's check compares without regard to case.
-- Still to measure: `subjectUniqueID`; `BACKUPKEY_RESTORE_GUID` with versions 2 and 3 for a throwaway user's own test record; how winbind names the controller of its secure channel (4.9.4).
+- **`BACKUPKEY_RESTORE_GUID` works with both formats** for a user's own record, with the user's ticket. So we write **format 3** (AES-256, SHA-512). The specification lets a client use 3 when it is told to; format 2
+  stays in the helper for a controller that refuses 3 (the first restore of a record, 4.9.2, shows it).
+- What the controller refuses: a record with another account's SID with error 12 (`ERROR_INVALID_ACCESS`), an unknown key GUID or a changed access check with 13, a changed secret with 87. The specification names
+  other numbers for some of these, so the caller must not go by the number: refused is refused, and the record stays.
+- **`subjectUniqueID`** has the 16 bytes that name the key. The cryptography module does not give the field; the helper reads it from the DER itself. The certificate is signed by its own key.
+- **The controller of the secure channel:** `wbinfo --ping-dc` answers `checking the NETLOGON for domain[BXLAB] dc connection to "dc.bxlab.test" succeeded`: the name for 4.9.4 (I1). To test with a fake one: lab test 8 (b).
+- Without a ticket the helper answers "unreachable" after 0.2 s.
+
+**The helper** is `src/wex-bkrp/wex-bkrp.py` (GPL-3.0-or-later), its tests `test-bkrp.py` and `test-lab.sh` beside it. What differs from 4.9.4 and 4.9.6:
+- The pipe protocol, version 1 (its text is at the top of the program): `wrap` gets the **certificate**, not its GUID, so the helper reads no file; the caller reads the cached one, and the helper checks it again before it wraps. `wrap` also gets the
+  SID and the format.
+- An answer has one of six states: done, unreachable (try again later), refused by the controller, bad request, unusable key, failed. Only the message on standard error says more, and never data of a request.
+- The CN is compared with the realm of the computer's own `smb.conf`.
+- `--controller` is for the lab. Whoever starts the helper in the product never passes it; the reviewer may want it out.
 
 ### 4.10 Step 2 in detail: the PAM module for local accounts
 
