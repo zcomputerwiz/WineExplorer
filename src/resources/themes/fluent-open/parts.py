@@ -303,12 +303,12 @@ for size in (16, 20, 24, 32, 40, 48):
 
 # ---- the dark look: programs ask for it with SetWindowTheme, L"DarkMode_Explorer" or L"DarkMode_CFD" for boxes with a border ----
 picture("DARKBUTTON", 13, 11, [
-    box(1, 1, 11, 9, "#333333", "#9b9b9b", "#8b8b8b", radius=0.2),
-    box(1, 1, 11, 9, "#454545", "#9b9b9b", "#8b8b8b", radius=0.2),
-    box(1, 1, 11, 9, "#666666", "#9b9b9b", radius=0.2),
-    box(1, 1, 11, 9, "#333333", "#404040", radius=0.2),
-    box(1, 1, 11, 9, "#333333", "#ffffff", "#e5e5e5", radius=0.2),
-    box(1, 1, 11, 9, "#333333", "#ffffff", "#e5e5e5", radius=0.2),
+    box(1, 1, 11, 9, "#333333", "#9b9b9b", "#8b8b8b", radius=3.5),
+    box(1, 1, 11, 9, "#454545", "#9b9b9b", "#8b8b8b", radius=3.5),
+    box(1, 1, 11, 9, "#666666", "#9b9b9b", radius=3.5),
+    box(1, 1, 11, 9, "#333333", "#404040", radius=3.5),
+    box(1, 1, 11, 9, "#333333", "#ffffff", "#e5e5e5", radius=3.5),
+    box(1, 1, 11, 9, "#333333", "#ffffff", "#e5e5e5", radius=3.5),
 ])
 DARK_OFF = [("#242424", "#aaaaaa"), ("#313131", "#aaaaaa"), ("#373737", "#4a4a4a"), ("#282828", "#4a4a4a")]
 DARK_RADIO_OFF = [("#242424", "#aaaaaa"), ("#313131", "#aaaaaa"), ("#323232", "#454545"), ("#373737", "#4a4a4a")]
@@ -352,6 +352,19 @@ for size in (16, 20, 24, 32, 40, 48):
     for name, colours in (("", ("#d9d9d9", "#ffffff")), ("HOT", ("#ffffff", "#d9d9d9"))):
         picture(f"DARKTREECHEVRON{name}{size}", size, size, [line(scaled(p, size), c, size / 14) for p, c in
                 zip(([(0.4, 0.27), (0.63, 0.5), (0.4, 0.73)], [(0.27, 0.4), (0.5, 0.63), (0.73, 0.4)]), colours)])
+picture("DARKHEADERITEM", 5, 3, [f'<rect width="5" height="3" fill="{f}"/><rect x="4" width="1" height="3" fill="{e}"/>'
+                                for f, e in (("#191919", "#636363"), ("#434343", "#434343"), ("#838383", "#838383"))])
+# popup menus
+picture("DARKMENUITEM", 17, 11, [NOTHING, veil(3, 11, 11, "#353535", 3), NOTHING, veil(3, 11, 11, "#353535", 3)])
+picture("DARKMENUITEMOLD", 7, 7, [NOTHING, veil(0, 7, 7, "#414141", 0), NOTHING, veil(0, 7, 7, "#414141", 0)])
+picture("DARKMENUITEMKEY", 17, 11, [box(3, 0, 11, 11, "none", "#ffffff", radius=3)] * 2)
+picture("DARKMENUSEPARATOR", 13, 9, ['<rect x="6" y="4" width="1" height="1" fill="#3e3e3e"/>'])
+DARK_MARKS = ("#ffffff", "rgba(255,255,255,0.365)")
+for size in (16, 20, 24, 32, 40, 48):
+    tick = [line(scaled([(0.24, 0.53), (0.42, 0.7), (0.77, 0.34)], size), c, size / 15) for c in DARK_MARKS]
+    dot = [f'<circle cx="{size / 2}" cy="{size / 2}" r="{size * 0.125}" fill="{c}"/>' for c in DARK_MARKS]
+    picture(f"DARKMENUCHECK{size}", size, size, tick + dot)
+    picture(f"DARKMENUARROW{size}", size, size, [line(scaled([(0.36, 0.26), (0.6, 0.5), (0.36, 0.74)], size), c, size / 15) for c in DARK_MARKS])
 picture("DARKTOOLTIP", 5, 5, [box(0, 0, 5, 5, "#2b2b2b", "#767676", radius=0)])
 
 
