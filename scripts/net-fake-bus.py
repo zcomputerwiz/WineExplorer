@@ -248,6 +248,8 @@ class Connection(dbus.service.Object):
         updated = {str(s): dict(kv) for s, kv in new_settings.items()}
         if old_psk is not None and 'psk' not in updated.get('802-11-wireless-security', {}):
             updated.setdefault('802-11-wireless-security', {})['psk'] = old_psk
+        if int(updated.get('802-11-wireless-security', {}).get('psk-flags', 0)) == 2:
+            updated['802-11-wireless-security'].pop('psk', None)   # not saved: only this drops the key it had (1.52.1)
         extra = {}
         ssid = wifi_ssid_of(updated)
         if ssid is not None and flag_file('.deny_restore'):
