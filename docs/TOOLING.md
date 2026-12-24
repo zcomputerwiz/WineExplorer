@@ -871,6 +871,11 @@ stages wayland, classic, rundialog, popups, shellrestart, uwpxaml and waylandres
 (`WEX_HARNESS_M1_STAGES`). Run it full every few batches as well (`WEX_HARNESS_MODE1=full`). When composition becomes
 the default the two modes change places.
 
+**Wine tests that skip themselves.** The harness also writes down how many tests ran (`/var/tmp/wex-batch/module-counts.txt`)
+and fails a test that ran fewer than three quarters of the last batch's: a test in a folder it cannot write skips its
+comctl32 version 6 half, say, and has no failures then. When fewer are meant: `WEX_HARNESS_FEWER_OK="MODULE:TEST ..."`. In a
+run by hand compare the number of tests as well, not only the failures.
+
 **Wine tests and their baseline.** `scripts/lab/module-test-baseline.txt` has one row per test: the failures it is
 known to have on wexbuild at each architecture, and flags (`core`: every batch; `serial`: never beside another test;
 `user`: as wextest; `inter`: interactive). `auto` runs the core rows and the rows of modules the batch changes, and
