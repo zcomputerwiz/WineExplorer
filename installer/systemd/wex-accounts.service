@@ -3,6 +3,8 @@
 [Unit]
 Description=Synchronize WineExplorer account authority
 ConditionPathExists=/etc/wineexplorer/accounts.map
+# an account that is made changes the files several times; with the default limit (5 starts in 10 s) systemd gives up the path unit for good (B357)
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
