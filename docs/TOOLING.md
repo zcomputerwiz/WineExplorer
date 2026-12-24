@@ -27,6 +27,7 @@ The `scripts/wexbuild-root` files are a read-only 2026-11-05 mirror, not proof o
 | Run old DWM visual or clock fixtures | Lab copies of `p4-visual.sh` or `p6-test.sh` below | Global process kills and fixed prefixes; exclusive distro use. |
 | Use ChromiumLab VM B | `launch-16g-b.py`, `wait-ssh-b.sh`, `g-b.sh` | Separate overlay and SSH port 2236; coordinate VM ownership. |
 | Sync a selected source delta | `scripts/sync-files.py`, `sync-archive.py`, `sync-overlay.py` | Archive streams to stdout; deletion is a separate destructive step. |
+| Compare package relationships | `scripts/compare_package_relations.py OLD NEW [--json]` | Searches `.deb` files recursively and exits 0/1/2 for no outside new requirement/new external requirement/call or package error. |
 | Add project license headers | `python3 scripts/add-license.py --dry-run` | Without `--dry-run` modifies eligible source files. |
 
 ## Tests that provision a system role
