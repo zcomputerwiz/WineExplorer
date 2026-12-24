@@ -6,6 +6,23 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## winhttp: compressed answers (B330, Wine branch `claude/winhttp-gzip`, batch 1268, 2026-12-23)
+
+* `dlls/winhttp/request.c`, `gzip_fill_buffer`: new output is written behind the bytes that are not read yet. It went on top of them when a program read more than the buffer had left, for example 10000 bytes at a time from the
+  buffer of 8192: the data came out damaged, without an error.
+* The same function: when the compressed data ends inside a chunked answer, the rest of that answer is read too, up to 64 KB; if it does not end there, the connection is closed and the request reads nothing more. The last chunk stayed
+  on a kept connection, and the next request read it as its answer (`ERROR_WINHTTP_INVALID_SERVER_RESPONSE`). Windows waits for that end as well (measured on Windows 11).
+* Both faults are stock Wine's. Always on. Test: `winhttp:winhttp` `test_gzip_large_and_keepalive`.
+
+## wpnapps, windows.ui, twinapi.appcore: what the Store, Clock and other applications ask for at their start (batch 1268, 2026-12-23)
+
+* `dlls/wpnapps/toast_notification.c` (branch `claude/toast-notifier`): `CreateToastNotifier()` of the calling application, with the empty schedule; `ERROR_NOT_FOUND` without a package identity. Notifications are not shown: the notifier says
+  that they are turned off, and `Show` and `Hide` succeed. The Windows Clock ended at its start without it.
+* `dlls/windows.ui/compositioneffect.c`, new, and `include/windows.ui.composition.idl` (branch `claude/effect-parameter`): `CompositionEffectSourceParameter`, the name of an effect's source.
+* `dlls/twinapi.appcore/core_application.c` (branch `claude/core-properties`): `CoreApplication.Properties`, one property set for the process, empty at first. Nobody is told when it changes yet: `MapChanged` of wintypes' `PropertySet`
+  is not implemented. The Microsoft Store ended at its start without it.
+* The behaviour was measured on Windows 11; always on. Tests: `wpnapps:wpnapps`, `windows.ui:compositioneffect`, `twinapi.appcore:twinapi`.
+
 ## shell32, comdlg32, loader: Folder Options, Recycle Bin Properties, and SHGetSetSettings (Wine branch `claude/folder-options`, batch 1266, 2026-12-23)
 
 * `include/shlobj.h`: added missing XP/Vista `SSF_*` masks (`SSF_SERVERADMINUI`, `SSF_SORTCOLUMNS`, `SSF_FILTER`,
@@ -12309,4 +12326,3 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
 - Limits: the rule goes by the product name, and only Office 2024 was checked. The override `riched20=builtin` for a
   program takes it back.
 - Test: `kernel32` loader, `test_office_dll_order`.
-
