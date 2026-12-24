@@ -12181,7 +12181,10 @@ without the host, as before.
 - `dlls/winex11.drv/x11drv_main.c`, `x11drv_init_thread_data`: the keyboard map of the thread's connection is loaded at once. Xlib selects
   the server's layout events (`XkbNewKeyboardNotify`, `XkbMapNotify`) only when it loads the map, which was at the first key press. The
   server tells the layout of a keyboard with that key press, so the change was missed and AltGr stayed Alt. Cost for each thread with a
-  display: 3 requests, about 57 us and 7.5 KB, where opening the connection takes about 400 us and 50 KB.
+  display: 3 requests, about 57 us and 7.5 KB, where opening the connection takes about 400 us and 50 KB. Every such thread reads the
+  layout again when it changes: the first key of another keyboard is there after 5 ms instead of 2 with the shell and 30 programs open.
+- `dlls/winex11.drv/keyboard.c`, `X11DRV_KeyboardMappingNotify`: `WM_INPUTLANGCHANGEREQUEST` is posted only when the thread has a window with
+  the focus or an active one. Without one it was a message for the thread itself, which not every message loop takes.
 - Test: `scripts/wexbuild-root/altgr-layout.sh`.
 
 ## winex11.drv, win32u: no earlier cursor position comes back (B322, BINT-62 (b), Wine branch `claude/x11-mouse-echo`, 2026-12-23)

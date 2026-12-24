@@ -5,8 +5,9 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * altgr-probe.exe SECONDS LOG: a window with a text field, whose messages go through IsDialogMessage as a dialog's do.
+ * altgr-probe.exe SECONDS LOG [late]: a window with a text field, whose messages go through IsDialogMessage as a dialog's do.
  * Each change of the text is a line "TEXT" with its characters in hexadecimal; the last one is "RESULT" with the same.
+ * late: the program uses a DC of the screen only ("LOADED"), and makes its window when the file LOG.go is there.
  * Build: x86_64-w64-mingw32-gcc -mwindows -o altgr-probe.exe altgr-probe.c
  */
 #include <windows.h>
@@ -37,11 +38,22 @@ int main( int argc, char **argv )
 {
     WNDCLASSW cls = { .lpfnWndProc = proc, .hInstance = GetModuleHandleW( NULL ), .lpszClassName = L"altgr probe",
                       .hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1) };
+    char go[MAX_PATH];
     DWORD end;
     HWND hwnd;
     MSG msg;
 
     if (argc < 3 || !(out = fopen( argv[2], "w" ))) return 2;
+    if (argc > 3)
+    {
+        HDC hdc = GetDC( 0 );
+        GetPixel( hdc, 0, 0 );
+        ReleaseDC( 0, hdc );
+        fprintf( out, "LOADED\n" );
+        fflush( out );
+        snprintf( go, sizeof(go), "%s.go", argv[2] );
+        while (GetFileAttributesA( go ) == INVALID_FILE_ATTRIBUTES) Sleep( 100 );
+    }
     end = GetTickCount() + atoi( argv[1] ) * 1000;
     RegisterClassW( &cls );
     hwnd = CreateWindowExW( WS_EX_CONTROLPARENT, cls.lpszClassName, L"altgr probe", WS_OVERLAPPEDWINDOW, 100, 100, 400, 200,
