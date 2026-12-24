@@ -322,6 +322,35 @@ static BOOL set_owner( HANDLE handle, const WCHAR *who )
     return ret;
 }
 
+/* an owner that the token may not give is refused when it is the present one, too: my event, as ANONYMOUS LOGON */
+static void test_unchanged_owner(void)
+{
+    BOOL anonymous, same, own;
+    DWORD err_same, err_own;
+    HANDLE event;
+    WCHAR name[64], *owner;
+
+    swprintf( name, 64, L"WexKeyRightsEvent%lu", GetCurrentProcessId() );
+    event = CreateEventW( NULL, TRUE, FALSE, name );
+    anonymous = ImpersonateAnonymousToken( GetCurrentThread() );
+    check( anonymous, "impersonate", "ANONYMOUS LOGON", GetLastError() );
+    if (anonymous)
+    {
+        same = set_owner( event, me );
+        err_same = GetLastError();
+        own = set_owner( event, L"AN" );
+        err_own = GetLastError();
+        RevertToSelf();
+        check( !same && err_same == ERROR_INVALID_OWNER, "refused, the owner of", "an event: the present one, not the token's own",
+               same ? 0 : err_same );
+        check( own, "set the owner of", "an event: the token's own SID", own ? 0 : err_own );
+        owner = get_owner( event );
+        check( owner && !wcscmp( owner, L"S-1-5-7" ), "the owner of", "the event is ANONYMOUS LOGON now", 0 );
+        LocalFree( owner );
+    }
+    CloseHandle( event );
+}
+
 static BOOL enable_restore(void)
 {
     TOKEN_PRIVILEGES tp = { 1 };
@@ -388,6 +417,7 @@ static void test_owners( BOOL admin )
     }
     RegCloseKey( handles[0] );
     for (i = 1; i < 5; i++) CloseHandle( handles[i] );
+    if (!admin) test_unchanged_owner();
 }
 
 int main( int argc, char **argv )
