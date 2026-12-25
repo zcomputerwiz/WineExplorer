@@ -12783,3 +12783,18 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   which Windows does for videos, is not there: it stands still.
 - Tests: `dlls/mf/tests/mf.c` (four `todo_wine` less), `mediaplayer.c`. The pitch is not in a test.
 - Tests: the present ones of `windows.media` and the player. None has a video yet; measured with probes on Windows 11.
+
+## Weak references for the objects of WinRT classes (Wine branch `claude/weak-refs`, 2026-12-25)
+
+C++/WinRT and C# ask an object for `IWeakReferenceSource` when they add an event handler, and some programs crash when it has none. On Windows 11 every object
+measured has one (60 classes looked at by activation, 27 more objects from static methods); class factories have none.
+
+- `include/wine/weakref.h` (new, in `include/Makefile.in`): the helper that Wine's modules carried one by one. `coremessaging`, `d3d11`, `graphicscapture`, `twinapi.appcore`,
+  `windows.graphics`, `windows.media`, `windows.media.playback.mediaplayer` and `windows.ui.input.inking` use it in place of their copies. The copies in `geolocation`,
+  `windows.devices.enumeration`, `windows.ui` and `windows.ui.core.textinput` stay: they came with Wine.
+- New weak references in `capabilityaccessmanagerclient`, `twinapi.appcore`, `windows.applicationmodel`, `windows.devices.bluetooth`, `windows.devices.enumeration`,
+  `windows.globalization`, `windows.media.mediacontrol`, `windows.media.speech`, `windows.perception.stub`, `windows.storage`, `windows.storage.applicationdata`, `windows.ui`,
+  `windows.ui.core.textinput`, `windows.web.http` and `wintypes`. Left out: `windows.gaming.input`, whose destructor guards itself with the old count.
+- Not measured on Windows, treated alike: `HolographicSpace`, `CompositionCapabilities`, the views and their title bars, the speech recognition session and its result, the access lists.
+- Rule for all of them: nothing may take or release a reference to an object in its destructor (comment in the header).
+- Tests: each module's own.
