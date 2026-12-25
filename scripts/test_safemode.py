@@ -131,7 +131,8 @@ class TestSyntax(unittest.TestCase):
         # installer/tests/run-chain.sh runs stages and firmwares side by side; build-test-iso.sh skips an unchanged
         # Wine; both tests that connect a disk take the NBD device under one lock (nbd-connect.sh)
         tests = VM_TEST.parent
-        for script in ("run-chain.sh", "build-test-iso.sh", "nbd-connect.sh", "install-unattended.sh"):
+        for script in ("run-chain.sh", "build-test-iso.sh", "nbd-connect.sh", "install-unattended.sh", "update-install.sh",
+                       "update-in-use.sh"):
             with self.subTest(script=script):
                 result = subprocess.run(["bash", "-n", str(tests / script)], capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, f"{script}: {result.stderr}")
@@ -152,6 +153,13 @@ class TestSyntax(unittest.TestCase):
         self.assertIn("STAGES=(defaults startrec shellkeys wayland classic accounts rundialog popups shellrestart journal uwpxaml "
                       "waylandrestart)", chain)
         self.assertIn('bash "$SRC/installer/tests/safe-mode.sh"', chain)   # the copy, not the checkout
+        # the stage "update" also updates a machine in use, and a failure there fails the stage
+        self.assertIn('bash "$SRC/installer/tests/update-in-use.sh"', chain)
+        self.assertIn('$(phases_of update) && [ "$in_use" = 0 ]', chain)
+        # unsaved work in every session is checked whether or not the update asks for a restart
+        in_use = (tests / "update-in-use.sh").read_text(encoding="utf-8")
+        self.assertLess(in_use.index('unsaved_text_$n'), in_use.index('is_asked_to_restart'))
+        self.assertTrue((tests.parent.parent / "scripts" / "update-witness.c").is_file())
         # and the runner itself runs from the copy (an edit of the checkout's copy broke a run once)
         self.assertLess(chain.index("tar -C \"$CHECKOUT\""),
                         chain.index('WEX_CHAIN_COPY=$SRC exec bash "$SRC/installer/tests/run-chain.sh"'))
