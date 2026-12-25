@@ -84,6 +84,7 @@ kernel32:sync                    1    1   core
 kernel32:thread                  0    0   core
 kernel32:version                 0    0   core
 kernelbase:process               0    0   core
+localspl:localmon                0    0
 msctf:inputprocessor             0    0
 msi:action                       0    0
 msi:automation                   0    0
