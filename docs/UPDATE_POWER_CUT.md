@@ -1,0 +1,62 @@
+# A power cut during an update (B361)
+
+An update runs `wex-setup-machine.sh --update` (`scripts/setup-machine-root.sh`) from the packages' `postinst`. Until batch 1270 it
+wrote several files in place. A machine whose power went in the middle had an empty `sysrun.conf`, `wex-sysrun` and `wex-accounts`:
+session 0 did not start, no logon got a desktop, and setup stopped at the empty configuration, so running it again repaired nothing.
+
+**The rule:** a file of the system is made beside the old one, with its owner, mode and capabilities, is written to the disk (fsync), takes
+the old one's name (rename), and the folder is written to the disk. After a cut there is the old file or the new one, whole.
+`wex_put_file` and `wex_put_ready` in `scripts/lib/wex-common.sh` do this; `scripts/test_wex_common.sh` fails when setup writes in
+place again. Where others can write to the folder (the machine root: the system group), the new file is made in a folder that only
+root can write (`WEX_PUT_STAGE`: the backup folder beside the machine root). It arrives as root's, readable only; the permission pass gives
+it its owner. With a machine root on a file system of its own this last case is a copy, not a rename.
+
+## What the update writes
+
+| What | Written by | Before B361 | Now |
+|---|---|---|---|
+| `/etc/wineexplorer/sysrun.conf` | setup | in place (`install`: removed, then made anew) | whole |
+| `/etc/wineexplorer/accountsd.conf` | setup | in place (`>`) | whole |
+| `/etc/wineexplorer/accounts.map`, `.accounts.initialized` | `wex-accounts` | whole, with fsync | unchanged |
+| `wex-is-admin`, `wex-sysrun`, `wex-accounts`, `wex-accountsd` in `/usr/local/libexec/wineexplorer` | setup | in place; `wex-sysrun` got its capability afterwards | whole, the capability before the rename |
+| `wex-accounts-blank-reconcile`, `wex-blank-pam.sh`, units in `/lib/systemd/system` | dpkg; setup only from a source checkout | dpkg whole; setup in place | whole |
+| drop-ins for another machine root or group (`wex-gpupdate.path.d`, `wex-domain-join.socket.d`) | setup, never on an ordinary installation | in place | whole |
+| `/etc/pam.d/lightdm`, `lightdm-autologin` (Safe Mode and domain lines) | the package's `postinst` | lines removed with `sed -i`, then added one by one with `>>`: a cut left a logon without them, which lets everybody log on in Safe Mode | whole, and only when something changes |
+| `/etc/pam.d/lightdm` (empty passwords) | `wex-blank-pam.sh` | in place (`cat >`) | whole |
+| Debian's PAM profile without `nullok` | `wex-blank-pam.sh` | renamed, no fsync | whole |
+| `/etc/pam.d/common-*` | `pam-auth-update` | Debian's own way | written to the disk afterwards |
+| `/var/lib/AccountsService/users/administrator` | `postinst`, once | in place | whole |
+| `system.reg`, `user.reg`, `userdef.reg` of the machine root | session 0's server | whole, with fsync | unchanged |
+| the same, by setup itself (elevation value, an old migration) | setup, only when no session 0 runs (first installation) | in place | unchanged: not part of an update |
+| `/etc/skel/.wine/user.reg` (template of new accounts) | setup, `personalize-prefix.sh` | in place | whole |
+| `/etc/skel/.wine/.update-timestamp` | setup | in place | whole |
+| links: `dosdevices/z:` of the machine root and the template | setup | removed, then made | replaced by a rename |
+| themes and "Windows Components" in the machine root | setup | copied over in place at every update | whole, and only what differs |
+| backup of owners and ACLs (for `rollback`) | setup, once | renamed, no fsync | whole |
+| `system32`, `syswow64` and the rest of the machine root's Windows | Wine (`wineboot -u`, `regsvr32`) | Wine's own way, in place | on the disk (`sync -f`) before setup writes its own files. The next setup makes them again: most are links; an empty program file, which Wine would keep as somebody's own, is removed first |
+| accounts and groups | `useradd`, `usermod`, `gpasswd` | their own way, whole | on the disk before setup ends |
+| the packages' own files | dpkg | whole for each file | unchanged |
+
+## A `sysrun.conf` that is cut off
+
+Setup reads two choices from the old file: the administrators' group and the built-in Administrator. Before it asks the shared reader
+(`wex-is-admin`), it looks whether the file is what a cut leaves (`wex_sysrun_conf_decide`; a file that ends with a line before
+`admin_group=` is valid for the reader, which then answers `sudo`): empty, zero bytes, or the exact beginning of what setup writes, key after key, with the
+end missing (`wex_sysrun_conf_cut_off`), in a plain file of root that nobody else can write. Then the file is made anew, with the two choices
+from what is left of it, else from `accountsd.conf`, else the defaults (`sudo`, `administrator`), and setup and the journal
+(`wex-setup-machine`) say so. **Everything else is refused as before:** a whole file with a wrong line, a file that somebody else owns or can
+write, a link.
+
+## A session 0 that does not run
+
+Without its files session 0 is down when setup begins, and the machine registry can only be changed through it. Setup puts the files back, starts
+session 0, and then runs once more, through it (`WEX_SETUP_AGAIN` keeps it at one). The installation of a new machine is not concerned.
+
+## What does not happen by itself
+
+Nothing finishes an interrupted update when the machine starts again: the packages stay half configured until `dpkg --configure -a`
+(or the next update).
+
+A cut while dpkg unpacks the packages is not covered. Each file is whole then, but Wine's server, its libraries and the scripts can come from two
+versions, and `dpkg --configure -a` does not repair a package that is half unpacked: it has to be installed again. That belongs to the
+design of updates.

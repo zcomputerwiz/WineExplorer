@@ -6,11 +6,11 @@
 set -euo pipefail
 
 # the shared library (scripts/lib/wex-common.sh): installed, else next to this script in the repository
-# (an installed copy older than this script lacks wex_machine_links: the repository's is taken then)
+# (an installed copy older than this script lacks wex_sysrun_conf_decide: the repository's is taken then)
 for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/lib/wex-common.sh"; do
-    [ -r "$wex_lib" ] && . "$wex_lib" && declare -F wex_machine_links >/dev/null && break
+    [ -r "$wex_lib" ] && . "$wex_lib" && declare -F wex_sysrun_conf_decide >/dev/null && break
 done
-declare -F wex_machine_links >/dev/null || { echo "Error: no wex-common.sh with wex_machine_links (WEX_LIB_DIR)" >&2; exit 1; }
+declare -F wex_sysrun_conf_decide >/dev/null || { echo "Error: no wex-common.sh with wex_sysrun_conf_decide (WEX_LIB_DIR)" >&2; exit 1; }
 
 MACHINE_ROOT="${WEX_MACHINE_ROOT:-/var/lib/wineexplorer/machine}"
 SKEL_PFX="${WEX_SKEL_PFX:-/etc/skel/.wine}"
@@ -199,13 +199,14 @@ if [ -d "$MACHINE_ROOT" ] && [ ! -f "$STAT_BACKUP" ]; then
         die "machine root contains file names with newline or backslash; cannot capture exact metadata"
     fi
     find "$MACHINE_ROOT" -exec stat -c "%a %u %g %n" {} + > "$STAT_BACKUP.tmp"
-    mv -- "$STAT_BACKUP.tmp" "$STAT_BACKUP"
+    wex_put_ready "$STAT_BACKUP.tmp" "$STAT_BACKUP"
     if command -v getfacl >/dev/null 2>&1; then
         echo "Capturing exact POSIX ACLs before permission changes..."
         getfacl -R -p "$MACHINE_ROOT" > "$ACL_BACKUP.tmp"
-        mv -- "$ACL_BACKUP.tmp" "$ACL_BACKUP"
+        wex_put_ready "$ACL_BACKUP.tmp" "$ACL_BACKUP"
     fi
 fi
+wex_put_clean "$BACKUP_DIR"
 trap 'echo "Setup failed; run \"$0 rollback\" to restore the captured metadata." >&2' ERR
 
 echo "=== WineExplorer S2 Machine Root Setup ==="
@@ -217,8 +218,7 @@ ensure_machine_prefix_links()
 {
     mkdir -p "$MACHINE_ROOT/dosdevices" "$MACHINE_ROOT/drive_c/users/root"
     ln -sfn ../drive_c "$MACHINE_ROOT/dosdevices/c:"
-    rm -f "$MACHINE_ROOT/dosdevices/z:"
-    ln -s / "$MACHINE_ROOT/dosdevices/z:"
+    ln -sfn / "$MACHINE_ROOT/dosdevices/z:"   # (replaces the link by a rename: there is always one)
     chown "root:$MACHINE_GROUP" "$MACHINE_ROOT"
 }
 
@@ -288,6 +288,10 @@ WINESERVER_BIN="${WEX_WINESERVER_BIN:-/usr/local/bin/wineserver}"
 # as component installs do (MachineWine in wex-components). Its changes are then in session 0's own tree, which saves
 # them. Sessions that are logged in need a new logon after a Wine upgrade anyway.
 S0_CLIENT=0
+# B361: a machine whose session 0 does not run (its files were lost in a power cut) gets them back below, but its registry cannot be
+# changed until then: setup runs once more at its end, through session 0
+MACHINE_EXISTED=0
+[ ! -d "$MACHINE_ROOT/drive_c/windows/system32" ] || MACHINE_EXISTED=1
 S0_WINE_ACCOUNT="${WEX_SESSION0_USER:-wexsys}"
 # BXSRV-28: updates before 2026-12-22 gave session 0's private files to root. Beside the hives and the two trees, a file or
 # folder of root's that only its owner may use is session 0's: root keeps nothing private there, and the permission pass
@@ -395,6 +399,11 @@ else
     echo "Updating existing machine root at $MACHINE_ROOT..."
     ensure_machine_prefix_links
     if [ "${WEX_SKIP_WINEBOOT:-0}" != "1" ]; then
+        # an empty program file, left by a power cut while Wine wrote it: Wine would take it for somebody's own and keep it (B361)
+        for dir in system32 syswow64; do
+            [ ! -d "$MACHINE_ROOT/drive_c/windows/$dir" ] || find "$MACHINE_ROOT/drive_c/windows/$dir" -xdev -type f -size 0 \
+                -regextype posix-extended -iregex '.*\.(dll|exe|drv|sys|ocx|cpl|acm|ax|com|tlb|ds|vxd)' -printf '  removed, an empty program file: %P\n' -delete
+        done
         machine_wine WINELINKFAKEDLLS=1 "WINEDLLOVERRIDES=mscoree,mshtml=;winemenubuilder.exe=d" WINEDEBUG=-all \
             wineboot.exe -u
         machine_wine_wait
@@ -413,20 +422,33 @@ if [ "${WEX_SKIP_WINEBOOT:-0}" != "1" ]; then
     machine_wine_wait
 fi
 
+# A file of the machine root, whole (B361), when it is not there yet or differs. The system group can write to the folders there: the
+# new file is made in setup's own folder beside the machine root. It is root's, and nobody else can write it: a folder on the way can be
+# a link to somewhere else. In the machine root the permission pass below gives it its owner and mode.
+put_machine_file()   # SOURCE DEST
+{
+    # (only a plain file is compared: anything else that lies there is replaced, not opened)
+    if [ -f "$2" ] && [ ! -L "$2" ] && cmp -s -- "$1" "$2"; then return 0; fi
+    WEX_PUT_STAGE="$BACKUP_DIR" wex_put_file "$1" "$2" 0644 root:root ||
+        echo "Warning: not written: $2" >&2
+}
+
 # Install themes into machine root
 THEME_DATA_DIR="${WEX_THEME_DATA_DIR:-/usr/local/share/wineexplorer/themes}"
 if [ -d "$THEME_DATA_DIR" ]; then
     mkdir -p "$MACHINE_ROOT/drive_c/windows/Resources/Themes"
     for theme_file in "$THEME_DATA_DIR/"*.theme; do
         [ -f "$theme_file" ] || continue
-        cp -f "$theme_file" "$MACHINE_ROOT/drive_c/windows/Resources/Themes/" 2>/dev/null || true
+        put_machine_file "$theme_file" "$MACHINE_ROOT/drive_c/windows/Resources/Themes/${theme_file##*/}"
     done
     for theme_dir in "$THEME_DATA_DIR/"*/; do
         [ -d "$theme_dir" ] || continue
         tname="$(basename "$theme_dir")"
         tdest="$MACHINE_ROOT/drive_c/windows/Resources/Themes/$tname"
-        # -T: an existing destination is the target itself, else --update copies into $tname/$tname
-        cp -rfT "$theme_dir" "$tdest" 2>/dev/null || true
+        while IFS= read -r -d '' theme_file; do
+            mkdir -p "$tdest/$(dirname -- "$theme_file")"
+            put_machine_file "$theme_dir$theme_file" "$tdest/$theme_file"
+        done < <(cd "$theme_dir" && find . -type f -printf '%P\0')
         # remove the copy nested by earlier --update runs
         [ -e "$theme_dir$tname" ] || rm -rf "$tdest/$tname"
     done
@@ -484,7 +506,7 @@ PFREG
     rm -f "$PREFETCH_REG"
 fi
 if [ -f /usr/share/applications/wex-components.desktop ]; then
-    install -m644 /usr/share/applications/wex-components.desktop \
+    put_machine_file /usr/share/applications/wex-components.desktop \
         "$MACHINE_ROOT/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/Administrative Tools/Windows Components.desktop"
 fi
 
@@ -882,15 +904,18 @@ if [ "${WEX_SYSRUN_ENABLE:-1}" != "0" ]; then
         echo "Installing wex-sysrun to $SYSRUN_DIR (root:$MACHINE_GROUP, mode 2755), configuration $SYSRUN_CONF..."
         command -v setcap >/dev/null 2>&1 || die "setcap (package libcap2-bin) is needed to install wex-sysrun"
         install -d -m 0755 -o root -g root -- "$SYSRUN_DIR" "$(dirname -- "$SYSRUN_CONF")"
+        wex_put_clean "$SYSRUN_DIR" "$(dirname -- "$SYSRUN_CONF")"
+        # what Wine wrote to the machine root above goes to the disk first: the files below say that it is there
+        sync -f -- "$MACHINE_ROOT"
         # Install the unprivileged policy reader before preserving any old configuration.
         IS_ADMIN_SOURCE="$(dirname -- "$(readlink -f -- "$0")")/../tools/wex-is-admin/wex-is-admin.c"
         IS_ADMIN_PKG="$(dirname -- "$(readlink -f -- "$0")")/wex-is-admin.bin"
         if [ -f "$IS_ADMIN_PKG" ]; then
-            install -m 0755 -o root -g root -- "$IS_ADMIN_PKG" "$SYSRUN_DIR/wex-is-admin"
+            wex_put_file "$IS_ADMIN_PKG" "$SYSRUN_DIR/wex-is-admin" 0755 root:root || die "wex-is-admin was not installed"
         elif [ -f "$IS_ADMIN_SOURCE" ] && command -v cc >/dev/null 2>&1; then
             cc -O2 -Wall -Wextra -fPIE -pie -D_FORTIFY_SOURCE=2 -fstack-protector-strong -Wl,-z,relro,-z,now \
                 -o "$SYSRUN_TMP/wex-is-admin" "$IS_ADMIN_SOURCE"
-            install -m 0755 -o root -g root -- "$SYSRUN_TMP/wex-is-admin" "$SYSRUN_DIR/wex-is-admin"
+            wex_put_file "$SYSRUN_TMP/wex-is-admin" "$SYSRUN_DIR/wex-is-admin" 0755 root:root || die "wex-is-admin was not installed"
         fi
         # Preserve the existing protected administrator-group and built-in Administrator choices on update.
         # WEX_BUILTIN_ADMINISTRATOR=NAME names the account that wex-accounts maps with the reserved RID 500.
@@ -900,27 +925,54 @@ if [ "${WEX_SYSRUN_ENABLE:-1}" != "0" ]; then
         BUILTIN_ADMIN="${WEX_BUILTIN_ADMINISTRATOR-administrator}"
         if [ -e "$SYSRUN_CONF" ] || [ -L "$SYSRUN_CONF" ]; then
             [ -x "$SYSRUN_DIR/wex-is-admin" ] || die "cannot preserve sysrun config without wex-is-admin"
-            existing_admin_group=$("$SYSRUN_DIR/wex-is-admin" --print-group "$SYSRUN_CONF") ||
-                die "invalid or unprotected sysrun config"
-            [ -n "${WEX_ADMIN_GROUP:-}" ] || ADMIN_GROUP="$existing_admin_group"
-            # The shared reader has validated every line and refused all duplicate keys. Session 0 is not taken from
-            # the old file: it is on for every install (an old file without its lines gets them now, decision 2).
-            while IFS= read -r config_line; do
-                case "$config_line" in
-                    builtin_administrator=*) [ -n "${WEX_BUILTIN_ADMINISTRATOR:-}" ] || BUILTIN_ADMIN="${config_line#builtin_administrator=}" ;;
-                esac
-            done < "$SYSRUN_CONF"
+            conf_state=$(wex_sysrun_conf_decide "$SYSRUN_DIR/wex-is-admin" "$SYSRUN_CONF") || die "invalid or unprotected sysrun config"
+            if [ "$conf_state" != rebuild ]; then
+                [ -n "${WEX_ADMIN_GROUP:-}" ] || ADMIN_GROUP="${conf_state#keep }"
+                # The shared reader has validated every line and refused all duplicate keys. Session 0 is not taken from
+                # the old file: it is on for every install (an old file without its lines gets them now, decision 2).
+                while IFS= read -r config_line; do
+                    case "$config_line" in
+                        builtin_administrator=*) [ -n "${WEX_BUILTIN_ADMINISTRATOR:-}" ] || BUILTIN_ADMIN="${config_line#builtin_administrator=}" ;;
+                    esac
+                done < "$SYSRUN_CONF"
+            else
+                # B361: an earlier setup was cut off (power) while it wrote the file in place. It is made anew, with the two choices
+                # that it held from what is left of it, else from the accounts helper's copy, else the defaults. A file that is
+                # whole, or that others own or can write, is refused as before.
+                rebuilt_from="the defaults"
+                for config_file in "$(dirname -- "$SYSRUN_CONF")/accountsd.conf" "$SYSRUN_CONF"; do
+                    [ -f "$config_file" ] && [ ! -L "$config_file" ] && [ "$(stat -c %u -- "$config_file")" = 0 ] &&
+                        [ $(( 0$(stat -c %a -- "$config_file") & 022 )) -eq 0 ] || continue
+                    # (read gives no line without its end: the last one, cut in the middle, does not count)
+                    while IFS= read -r config_line; do
+                        case "$config_line" in
+                            admin_group=*)
+                                config_line="${config_line#admin_group=}"
+                                if [[ "$config_line" =~ ^[A-Za-z_][A-Za-z0-9_.-]*$ ]] && getent group "$config_line" >/dev/null; then
+                                    [ -n "${WEX_ADMIN_GROUP:-}" ] || ADMIN_GROUP="$config_line"
+                                    rebuilt_from="$config_file"
+                                fi ;;
+                            builtin_administrator=*)
+                                [ -n "${WEX_BUILTIN_ADMINISTRATOR:-}" ] || BUILTIN_ADMIN="${config_line#builtin_administrator=}" ;;
+                        esac
+                    done < "$config_file"
+                done
+                echo "$SYSRUN_CONF was cut off while an earlier setup wrote it (power failure?): it is rebuilt; administrators' group $ADMIN_GROUP, from $rebuilt_from"
+                logger -p authpriv.warning -t wex-setup-machine \
+                    "$SYSRUN_CONF was cut off and has been rebuilt; administrators' group $ADMIN_GROUP, from $rebuilt_from" 2>/dev/null || true
+            fi
         fi
         # First setup has no old configuration to read: use the defaults or explicit root choices above.
         # A coarse check here; wex-accounts and the server apply the exact account-name grammar.
         case "$BUILTIN_ADMIN" in *[!A-Za-z0-9_.\$-]*|-*) die "invalid built-in Administrator account name: $BUILTIN_ADMIN" ;; esac
-        install -m 2755 -o root -g "$MACHINE_GROUP" -- "$SYSRUN_TMP/wex-sysrun" "$SYSRUN_DIR/wex-sysrun"
-        # after owner and mode: a chown takes the capability away
-        setcap cap_setuid=ep "$SYSRUN_DIR/wex-sysrun" || die "cannot give wex-sysrun its capability"
+        # (the capability after owner and mode: a chown takes it away)
+        wex_put_file "$SYSRUN_TMP/wex-sysrun" "$SYSRUN_DIR/wex-sysrun" 2755 "root:$MACHINE_GROUP" cap_setuid=ep ||
+            die "wex-sysrun was not installed with its rights and its capability"
         if [ "$SESSION0_ENABLE" = "1" ] && ! getent passwd wexsys >/dev/null 2>&1; then
             echo "Creating system account wexsys..."
             useradd --system --gid "$MACHINE_GROUP" --no-create-home --home-dir "$MACHINE_ROOT" --shell /usr/sbin/nologin wexsys
         fi
+        # (a new key goes before session0_user, and into wex_sysrun_conf_cut_off as an optional one)
         cat > "$SYSRUN_TMP/sysrun.conf" <<EOF
 # Written by setup-machine-root.sh. Read by wex-sysrun; it refuses a file that is not root-owned or that
 # group or others can write.
@@ -939,7 +991,7 @@ session0_socket=/run/wineexplorer-session0/session0
 session0_user=wexsys
 EOF
         fi
-        install -m 0644 -o root -g root -- "$SYSRUN_TMP/sysrun.conf" "$SYSRUN_CONF"
+        wex_put_file "$SYSRUN_TMP/sysrun.conf" "$SYSRUN_CONF" 0644 root:root || die "$SYSRUN_CONF was not written"
     fi
     rm -rf -- "$SYSRUN_TMP"
 fi
@@ -1101,8 +1153,8 @@ fi
 echo "Configuring template prefix in $SKEL_PFX..."
 mkdir -p "$SKEL_PFX/dosdevices" "$SKEL_PFX/drive_c/users"
 ln -sfn ../drive_c "$SKEL_PFX/dosdevices/c:"
-rm -f "$SKEL_PFX/dosdevices/z:"
-ln -s / "$SKEL_PFX/dosdevices/z:"
+ln -sfn / "$SKEL_PFX/dosdevices/z:"
+wex_put_clean "$SKEL_PFX"
 
 # Link the machine folders and the shared hives (S3 shared HKLM/HKU.DEFAULT) into the template prefix
 # (wex_machine_links): every folder, a hive only once the machine root has it
@@ -1112,13 +1164,26 @@ while IFS= read -r rel; do
     ln -sfn "$MACHINE_ROOT/$rel" "$SKEL_PFX/$rel"
 done <<< "$MACHINE_LINKS"
 if [ ! -f "$SKEL_PFX/user.reg" ] && [ -f "$MACHINE_ROOT/user.reg" ]; then
-    cp "$MACHINE_ROOT/user.reg" "$SKEL_PFX/user.reg"
-    sed -i -e 's/\\\\users\\\\root\\\\/\\\\users\\\\wexsetup\\\\/g' \
-           -e 's/\\\\users\\\\root"/\\\\users\\\\wexsetup"/g' "$SKEL_PFX/user.reg"
+    SKEL_NEW="$(mktemp)"
+    sed -e 's/\\\\users\\\\root\\\\/\\\\users\\\\wexsetup\\\\/g' \
+        -e 's/\\\\users\\\\root"/\\\\users\\\\wexsetup"/g' "$MACHINE_ROOT/user.reg" > "$SKEL_NEW"
+    wex_put_file "$SKEL_NEW" "$SKEL_PFX/user.reg" 0644 root:root || die "$SKEL_PFX/user.reg was not written"
+    rm -f -- "$SKEL_NEW"
 fi
 if [ -f "$MACHINE_ROOT/.update-timestamp" ]; then
-    cp -a "$MACHINE_ROOT/.update-timestamp" "$SKEL_PFX/.update-timestamp"
+    # (its time counts, so a copy with the time)
+    cp -a "$MACHINE_ROOT/.update-timestamp" "$SKEL_PFX/.wex-new.timestamp" &&
+        wex_put_ready "$SKEL_PFX/.wex-new.timestamp" "$SKEL_PFX/.update-timestamp" || die "$SKEL_PFX/.update-timestamp was not written"
 fi
+# (B361) more text at the end of the template hive, whole
+skel_hive_append()   # < TEXT
+{
+    local new
+    new="$(mktemp)"
+    cat -- "$SKEL_PFX/user.reg" - > "$new"
+    wex_put_file "$new" "$SKEL_PFX/user.reg" 0644 root:root || die "$SKEL_PFX/user.reg was not written"
+    rm -f -- "$new"
+}
 # the test switch WEX_DWM_COMPOSITION (above): a section of its own at the end of the hive, which Wine merges into the
 # key when it loads the hive (later values win); written once
 if [ "$DWM_COMPOSITION" = 1 ] && [ "$ACTION" = apply ]; then
@@ -1127,7 +1192,7 @@ if [ "$DWM_COMPOSITION" = 1 ] && [ "$ACTION" = apply ]; then
     elif ! grep -qF ';wex-dwm-composition-test' "$SKEL_PFX/user.reg"; then
         printf '\n[%s] 1700000000\n#time=1d9a0000000000\n;wex-dwm-composition-test\n%s\n%s\n%s\n' \
             'Software\\WineExplorer\\Shell' '"Composition"=dword:00000001' '"DwmAlpha"=dword:00000001' \
-            '"DwmService"=dword:00000001' >> "$SKEL_PFX/user.reg"
+            '"DwmService"=dword:00000001' | skel_hive_append
         echo "Template prefix: desktop composition on (WEX_DWM_COMPOSITION=1, a test setting)"
     fi
 fi
@@ -1138,7 +1203,7 @@ fi
 if [ "$ACTION" = apply ] && [ -f "$SKEL_PFX/user.reg" ] && ! grep -qF ';wex-default-drag-full-windows' "$SKEL_PFX/user.reg" &&
    ! grep -qF '"DragFullWindows"="1"' "$SKEL_PFX/user.reg"; then
     printf '\n[%s] 1700000000\n#time=1d9a0000000000\n;wex-default-drag-full-windows\n%s\n' \
-        'Control Panel\\Desktop' '"DragFullWindows"="1"' >> "$SKEL_PFX/user.reg"
+        'Control Panel\\Desktop' '"DragFullWindows"="1"' | skel_hive_append
     echo "Template prefix: show window contents while dragging (DragFullWindows=1, as XP)"
 fi
 
@@ -1164,6 +1229,10 @@ chmod 644 "$SKEL_PFX/user.reg" "$SKEL_PFX/.update-timestamp" 2>/dev/null || true
 # E1-S4: root-only identity authority, beside sysrun.conf. The machine root
 # itself is group-writable and therefore cannot protect an authority file.
 # This does not enable E1-S, advertise capabilities or change ordinary logon.
+put_unit()   # UNIT: a unit of the source checkout, whole (B361)
+{
+    wex_put_file "$1" "/lib/systemd/system/${1##*/}" 0644 root:root || die "the unit ${1##*/} was not installed"
+}
 if [ "${WEX_SYSRUN_ENABLE:-1}" != "0" ]; then
     ACCOUNTS_SOURCE="$(dirname -- "$(readlink -f -- "$0")")/../tools/wex-accounts/wex-accounts.c"
     ACCOUNTS_PKG="$(dirname -- "$(readlink -f -- "$0")")/wex-accounts.bin"
@@ -1178,7 +1247,7 @@ if [ "${WEX_SYSRUN_ENABLE:-1}" != "0" ]; then
     else
         die "E1-S4 requires a prebuilt wex-accounts binary or its source and cc"
     fi
-    install -m 0755 -o root -g root -- "$ACCOUNTS_TMP/wex-accounts" "$SYSRUN_DIR/wex-accounts"
+    wex_put_file "$ACCOUNTS_TMP/wex-accounts" "$SYSRUN_DIR/wex-accounts" 0755 root:root || die "wex-accounts was not installed"
     ACCOUNTS_ARGS=(--directory "$(dirname -- "$SYSRUN_CONF")" sync --initialize)
     # Bind the fixed old local_user_sid only on an explicit provisioning choice.
     # Existing multi-user legacy prefixes need separate migration/review.
@@ -1193,7 +1262,7 @@ if [ "${WEX_SYSRUN_ENABLE:-1}" != "0" ]; then
     if [ "$ACCOUNTS_AUTOSYNC" = 1 ] && [ "$SYSRUN_DIR" = /usr/local/libexec/wineexplorer ] && [ "$SYSRUN_CONF" = /etc/wineexplorer/sysrun.conf ] && [ -d /run/systemd/system ]; then
         ACCOUNTS_UNITS="$(dirname -- "$(readlink -f -- "$0")")/../installer/systemd"
         if [ -f "$ACCOUNTS_UNITS/wex-accounts.path" ]; then
-            install -m 0644 -o root -g root "$ACCOUNTS_UNITS/wex-accounts.service" "$ACCOUNTS_UNITS/wex-accounts.path" "$ACCOUNTS_UNITS/wex-accounts.timer" /lib/systemd/system/
+            for f in wex-accounts.service wex-accounts.path wex-accounts.timer; do put_unit "$ACCOUNTS_UNITS/$f"; done
         fi
         systemctl daemon-reload
         systemctl enable --now wex-accounts.path wex-accounts.timer
@@ -1204,9 +1273,9 @@ if [ "${WEX_SYSRUN_ENABLE:-1}" != "0" ]; then
         SESSION0_UNITS="$(dirname -- "$(readlink -f -- "$0")")/../installer/systemd"
         if [ -f "$SESSION0_UNITS/wex-session0.service" ]; then
             install -d -m 0755 /lib/systemd/system
-            install -m 0644 -o root -g root "$SESSION0_UNITS/wex-session0.service" /lib/systemd/system/
+            put_unit "$SESSION0_UNITS/wex-session0.service"
             [ ! -f "$SESSION0_UNITS/wex-session0-services.service" ] ||
-                install -m 0644 -o root -g root "$SESSION0_UNITS/wex-session0-services.service" /lib/systemd/system/
+                put_unit "$SESSION0_UNITS/wex-session0-services.service"
         fi
         if [ -f /lib/systemd/system/wex-session0.service ] && [ -d /run/systemd/system ]; then
             systemctl daemon-reload
@@ -1217,12 +1286,14 @@ if [ "${WEX_SYSRUN_ENABLE:-1}" != "0" ]; then
                 echo "WARNING: session 0's services did not start (wex-session0-services.service)" >&2
             # domain Group Policy (docs/GROUP_POLICY.md): the refresh does nothing on a machine that is not joined
             [ ! -f /lib/systemd/system/wex-gpupdate.timer ] || systemctl enable --now wex-gpupdate.timer || true
+            DROPIN_TMP="$(mktemp)"
             # gpupdate's requests (gpsvc writes them in session 0's root; the unit names the default root)
             if [ -f /lib/systemd/system/wex-gpupdate.path ]; then
                 if [ "$MACHINE_ROOT" != /var/lib/wineexplorer/machine ]; then
                     install -d -m 0755 /etc/systemd/system/wex-gpupdate.path.d
                     printf '[Path]\nPathChanged=\nPathChanged=%s/drive_c/windows/system32/GroupPolicy/Refresh\n' \
-                        "$MACHINE_ROOT" > /etc/systemd/system/wex-gpupdate.path.d/machine-root.conf
+                        "$MACHINE_ROOT" > "$DROPIN_TMP"
+                    wex_put_file "$DROPIN_TMP" /etc/systemd/system/wex-gpupdate.path.d/machine-root.conf 0644 root:root
                     systemctl daemon-reload
                 fi
                 systemctl enable --now wex-gpupdate.path || true
@@ -1231,7 +1302,8 @@ if [ "${WEX_SYSRUN_ENABLE:-1}" != "0" ]; then
             if [ -f /lib/systemd/system/wex-domain-join.socket ]; then
                 if [ "$MACHINE_GROUP" != wexsys ]; then
                     install -d -m 0755 /etc/systemd/system/wex-domain-join.socket.d
-                    printf '[Socket]\nSocketGroup=%s\n' "$MACHINE_GROUP" > /etc/systemd/system/wex-domain-join.socket.d/group.conf
+                    printf '[Socket]\nSocketGroup=%s\n' "$MACHINE_GROUP" > "$DROPIN_TMP"
+                    wex_put_file "$DROPIN_TMP" /etc/systemd/system/wex-domain-join.socket.d/group.conf 0644 root:root
                     systemctl daemon-reload
                 fi
                 systemctl enable --now wex-domain-join.socket || true
@@ -1258,7 +1330,7 @@ if [ "${WEX_SYSRUN_ENABLE:-1}" != "0" ]; then
                 fi
             fi
             if [ "$ACCOUNTSD_OK" = 1 ]; then
-                install -m 0755 -o root -g root -- "$ACCOUNTSD_TMP/wex-accountsd" "$SYSRUN_DIR/wex-accountsd"
+                wex_put_file "$ACCOUNTSD_TMP/wex-accountsd" "$SYSRUN_DIR/wex-accountsd" 0755 root:root || die "wex-accountsd was not installed"
                 id wexaccounts >/dev/null 2>&1 ||
                     useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --user-group wexaccounts
                 usermod -G '' wexaccounts
@@ -1274,8 +1346,8 @@ if [ "${WEX_SYSRUN_ENABLE:-1}" != "0" ]; then
                     echo "builtin_administrator=$ACCOUNTSD_BUILTIN"
                     echo 'sync_unit=wex-accounts-sync.service'
                     echo 'helper_user=wexaccounts'
-                } > "$(dirname -- "$SYSRUN_CONF")/accountsd.conf"
-                chmod 0644 "$(dirname -- "$SYSRUN_CONF")/accountsd.conf"
+                } > "$ACCOUNTSD_TMP/accountsd.conf"
+                wex_put_file "$ACCOUNTSD_TMP/accountsd.conf" "$(dirname -- "$SYSRUN_CONF")/accountsd.conf" 0644 root:root || die "accountsd.conf was not written"
                 systemctl enable --now wex-accountsd.socket ||
                     echo "WARNING: the accounts helper's socket did not start (wex-accountsd.socket)" >&2
                 # blank passwords at the logon screen only (docs/BLANK_PASSWORDS.md): the root-run reconcile of the group
@@ -1284,10 +1356,10 @@ if [ "${WEX_SYSRUN_ENABLE:-1}" != "0" ]; then
                 # are installed from it; on an installed system the package has put them there already.
                 BLANK_SRC="$(dirname -- "$(readlink -f -- "$0")")/../installer"
                 for f in wex-accounts-blank-reconcile wex-blank-pam.sh; do
-                    [ ! -f "$BLANK_SRC/blank/$f" ] || install -m 0755 -o root -g root -- "$BLANK_SRC/blank/$f" "$SYSRUN_DIR/$f"
+                    [ ! -f "$BLANK_SRC/blank/$f" ] || wex_put_file "$BLANK_SRC/blank/$f" "$SYSRUN_DIR/$f" 0755 root:root || die "$f was not installed"
                 done
                 for f in wex-accounts-blank.service wex-accounts-blank.path; do
-                    [ ! -f "$BLANK_SRC/systemd/$f" ] || install -m 0644 -o root -g root -- "$BLANK_SRC/systemd/$f" /lib/systemd/system/
+                    [ ! -f "$BLANK_SRC/systemd/$f" ] || put_unit "$BLANK_SRC/systemd/$f"
                 done
                 if [ -x "$SYSRUN_DIR/wex-accounts-blank-reconcile" ] && [ -f /lib/systemd/system/wex-accounts-blank.service ]; then
                     systemctl daemon-reload
@@ -1299,9 +1371,19 @@ if [ "${WEX_SYSRUN_ENABLE:-1}" != "0" ]; then
             else
                 echo "NOTE: no accounts helper binary: Local Users and Groups stays unavailable" >&2
             fi
-            rm -rf -- "$ACCOUNTSD_TMP"
+            rm -rf -- "$ACCOUNTSD_TMP" "$DROPIN_TMP"
         fi
     fi
+fi
+
+# what others wrote for this setup (useradd, pam-auth-update, systemctl enable, Wine) reaches the disk before setup says it is done
+sync -f -- /etc
+sync -f -- "$MACHINE_ROOT"
+
+if [ "$MACHINE_EXISTED" = 1 ] && [ "$S0_CLIENT" = 0 ] && [ "$SESSION0_ENABLE" = 1 ] && [ "${WEX_SKIP_WINEBOOT:-0}" != 1 ] &&
+   [ "${WEX_SETUP_AGAIN:-0}" != 1 ] && [ -d /run/systemd/system ] && systemctl is-active --quiet wex-session0.service 2>/dev/null; then
+    echo "Session 0 did not run when this setup began, and runs now: setup runs once more, so that the machine registry is changed through it"
+    WEX_SETUP_AGAIN=1 exec bash "$0" --update
 fi
 
 echo "=== S3 Machine Root Setup Completed Successfully ==="

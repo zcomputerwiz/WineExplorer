@@ -325,6 +325,99 @@ EOF
     fi
 fi
 
+# ==============================================================================
+# B361: files are put in place whole; a sysrun.conf that was cut off is told from one that is wrong
+# ==============================================================================
+D="$TMPDIR/put"; mkdir "$D"; me="$(id -un):$(id -gn)"
+printf 'old' > "$D/file"; printf 'new text\n' > "$TMPDIR/source"
+if wex_put_file "$TMPDIR/source" "$D/file" 0640 "$me" && [ "$(cat "$D/file")" = "new text" ] && [ "$(stat -c '%a %U:%G' "$D/file")" = "640 $me" ]; then
+    pass "wex_put_file: contents, owner and mode"
+else fail "wex_put_file: $(stat -c '%a %U:%G' "$D/file")"; fi
+printf 'target' > "$TMPDIR/target"; ln -sfn "$TMPDIR/target" "$D/link"
+if wex_put_file "$TMPDIR/source" "$D/link" 0644 "$me" && [ ! -L "$D/link" ] && [ "$(cat "$TMPDIR/target")" = target ]; then
+    pass "wex_put_file: a link is replaced, not followed"
+else fail "wex_put_file: a link in the file's place was followed"; fi
+# what fails leaves the old file and no rest
+if wex_put_file "$TMPDIR/no such source" "$D/file" 0644 "$me" 2>/dev/null || wex_put_file "$TMPDIR/source" "$D/file" 0644 "no-such-account:no-such-group" 2>/dev/null; then
+    fail "wex_put_file: a failure was reported as success"
+elif [ "$(cat "$D/file")" = "new text" ] && [ "$(stat -c %a "$D/file")" = 640 ] && ! ls -A "$D" | grep -q '^\.wex-new'; then
+    pass "wex_put_file: a failure leaves the old file and no rest"
+else fail "wex_put_file: a failure changed the file or left a rest: $(ls -A "$D")"; fi
+mkdir "$TMPDIR/stage"
+if WEX_PUT_STAGE="$TMPDIR/stage" wex_put_file "$TMPDIR/source" "$D/staged" 0644 "$me" && [ -f "$D/staged" ] && [ -z "$(ls -A "$TMPDIR/stage")" ]; then
+    pass "wex_put_file: made in another folder"
+else fail "wex_put_file: WEX_PUT_STAGE"; fi
+: > "$D/.wex-new.abc"; : > "$D/keep"; wex_put_clean "$D"
+if [ ! -e "$D/.wex-new.abc" ] && [ -e "$D/keep" ]; then pass "wex_put_clean"; else fail "wex_put_clean: $(ls -A "$D")"; fi
+
+C="$TMPDIR/cut.conf"; WHOLE="$TMPDIR/whole.conf"
+# the lines that setup writes, taken from setup itself and run with these values
+SYSRUN_WRITES=$(sed -n '/cat > "$SYSRUN_TMP\/sysrun\.conf" <<EOF/,/^        fi$/p' "$HERE/setup-machine-root.sh")
+( SYSRUN_TMP="$TMPDIR"; MACHINE_GROUP=wexsys WINE_BIN=/usr/local/bin/wine WINESERVER_BIN=/usr/local/bin/wineserver MACHINE_ROOT=/var/lib/wineexplorer/machine
+  ADMIN_GROUP=sudo ADMINS_USER=wexadmins BUILTIN_ADMIN=administrator SESSION0_ENABLE=1; eval "$SYSRUN_WRITES" )
+mv "$TMPDIR/sysrun.conf" "$WHOLE"; chmod 644 "$WHOLE"
+if [ "$(grep -c '^[a-z0-9_]*=' "$WHOLE")" -ge 10 ] && [ "$(tail -1 "$WHOLE")" = "session0_user=wexsys" ]; then pass "setup's own sysrun.conf ends with session0_user"
+else fail "setup's own sysrun.conf is not as expected: $(cat "$WHOLE")"; fi
+size=$(stat -c %s "$WHOLE"); wrong=
+for n in $(seq 0 $((size - 1))); do   # cut anywhere
+    head -c "$n" "$WHOLE" > "$C"; chmod 644 "$C"; wex_sysrun_conf_cut_off "$C" || wrong="$wrong $n"
+done
+if [ -z "$wrong" ]; then pass "a sysrun.conf cut off at any of its $size bytes is known as one"; else fail "not known as cut off at:$wrong"; fi
+grep -vE '^(admins_user|builtin_administrator)=' "$WHOLE" | head -c 330 > "$C"
+if wex_sysrun_conf_cut_off "$C"; then pass "cut off, without the lines that not every version writes"; else fail "a cut-off file of an older version is refused"; fi
+{ head -c 200 "$WHOLE"; head -c 300 /dev/zero; } > "$C"
+if wex_sysrun_conf_cut_off "$C"; then pass "cut off, the rest zero bytes"; else fail "zero bytes at the end are refused"; fi
+refused() {   # refused NAME: $C is no accident
+    if wex_sysrun_conf_cut_off "$C"; then fail "taken for cut off: $1"; else pass "refused: $1"; fi
+}
+cp "$WHOLE" "$C"; refused "a whole file"
+sed 's/^admin_group=sudo$/admin_group=/' "$WHOLE" > "$C"; refused "a whole file with an empty value"
+{ cat "$WHOLE"; echo "extra=1"; } > "$C"; refused "a line after the end"
+printf 'group=wexsys\nadmin_group=everyone\n' > "$C"; refused "lines left out in the middle"
+printf 'admin_group=everyone\n' > "$C"; refused "another first line"
+printf 'group=wexsys\nloader=/tmp/x\nevil=1\n' > "$C"; refused "a line that setup does not write"
+printf 'group=wexsys\ngroup=wexsys\n' > "$C"; refused "a line twice"
+printf 'something else' > "$C"; refused "another text"
+: > "$C"; chmod 664 "$C"; refused "empty, but the group can write it"
+chmod 646 "$C"; refused "empty, but everybody can write it"
+rm -f "$C"; : > "$TMPDIR/empty"; ln -s "$TMPDIR/empty" "$C"; refused "a link to an empty file"
+rm -f "$C"; refused "no file"
+if [ "$(id -u)" = 0 ]; then : > "$C"; chown nobody "$C"; chmod 644 "$C"; refused "empty, but another account's"; fi
+# the whole decision, with the real reader: root only (the reader wants root's sysrun.conf in root's folder). WEX_TEST_READER names a built
+# one; else it is built, which needs the Wine sources beside this repository's
+READER_SRC="$HERE/../tools/wex-is-admin/wex-is-admin.c"
+if [ "$(id -u)" = 0 ] && { [ -n "${WEX_TEST_READER:-}" ] || { [ -f "$HERE/../wine/server/accounts.c" ] && command -v cc >/dev/null 2>&1; }; }; then
+    R=$(mktemp -d /var/lib/wex-common-test.XXXXXX); chmod 755 "$R"
+    if { [ -n "${WEX_TEST_READER:-}" ] && install -m 755 "$WEX_TEST_READER" "$R/reader"; } || cc -O2 -o "$R/reader" "$READER_SRC" 2>"$TMPDIR/cc.log"; then
+        # (the reader wants groups that exist: two that every Debian has)
+        sed -e 's/^admin_group=.*/admin_group=daemon/' -e 's/^group=.*/group=bin/' "$WHOLE" > "$R/whole"; size=$(stat -c %s "$R/whole"); wrong=
+        for n in $(seq 0 $((size - 1))); do
+            head -c "$n" "$R/whole" > "$R/sysrun.conf"; chmod 644 "$R/sysrun.conf"
+            [ "$(wex_sysrun_conf_decide "$R/reader" "$R/sysrun.conf")" = rebuild ] || wrong="$wrong $n"
+        done
+        # (at the end of a line before admin_group= the reader itself is content, and answers "sudo")
+        grep -B99 '^machine_root=' "$R/whole" > "$R/sysrun.conf"; chmod 644 "$R/sysrun.conf"; valid=$("$R/reader" --print-group "$R/sysrun.conf") || valid=refused
+        expected=sudo; getent group sudo >/dev/null || expected=refused
+        if [ -z "$wrong" ] && [ "$valid" = "$expected" ]; then pass "a file cut off anywhere is rebuilt, also where the reader takes the rest for whole"
+        else fail "not rebuilt when cut at:$wrong (the reader on a file without the group's line: $valid)"; fi
+        cp "$R/whole" "$R/sysrun.conf"; chmod 644 "$R/sysrun.conf"
+        if [ "$(wex_sysrun_conf_decide "$R/reader" "$R/sysrun.conf")" = "keep daemon" ]; then pass "a whole file keeps its group"; else fail "a whole file is not kept"; fi
+        echo "group=again" >> "$R/sysrun.conf"
+        if wex_sysrun_conf_decide "$R/reader" "$R/sysrun.conf" >/dev/null; then fail "a wrong whole file is taken"; else pass "a wrong whole file is refused"; fi
+        cp "$R/whole" "$R/sysrun.conf"; chmod 666 "$R/sysrun.conf"
+        if wex_sysrun_conf_decide "$R/reader" "$R/sysrun.conf" >/dev/null; then fail "a file that others can write is taken"; else pass "a file that others can write is refused"; fi
+    else fail "the reader does not build: $(tail -2 "$TMPDIR/cc.log")"; fi
+    rm -rf -- "$R"
+else echo "skipped: the decision with the real reader (needs root, and WEX_TEST_READER or cc and the Wine sources)"; fi
+# nothing that a power cut could leave half written: setup and the package's script have no other way to write
+if bad=$(grep -nE '^\s*(\[.*\|\| *)?install -m|^\s*mv -- |> */etc/|> *"?\$SYSRUN_(CONF|DIR)' "$HERE/setup-machine-root.sh"); then
+    fail "setup-machine-root.sh writes in place: $bad"
+else pass "setup-machine-root.sh writes no file of the system in place"; fi
+if [ ! -f "$HERE/../installer/package-wine.sh" ]; then echo "skipped: no package-wine.sh beside these scripts"
+elif bad=$(sed -n '/STAGE_SESSION\/DEBIAN\/postinst/,/^EOF$/p' "$HERE/../installer/package-wine.sh" | grep -nE '>>? */etc/pam|sed -i.*pam'); then
+    fail "the package's script writes PAM files in place: $bad"
+else pass "the package's script writes no PAM file in place"; fi
+
 # Summary
 echo ""
 echo "=== Test Summary: $passed passed, $failed failed ==="

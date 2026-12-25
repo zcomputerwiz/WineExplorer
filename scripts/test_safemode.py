@@ -2500,7 +2500,8 @@ class TestPackage(TempDirTest):
         block = script[start:end]
         for path in ("/etc/", "/run/", "/var/lib/", "/boot/"):
             block = block.replace(path, f"{self.tmp}{path}")
-        return block
+        # the shared library as it is here, not the one of an installed package
+        return block.replace("/usr/local/lib/wineexplorer/wex-common.sh", str(SCRIPTS / "lib" / "wex-common.sh"))
 
     def run_block(self, fakes):
         """Run the postinst's Safe Mode part with stand-ins (name: shell body) first on PATH; LOG collects calls."""
