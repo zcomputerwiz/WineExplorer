@@ -598,6 +598,27 @@ static void broker_starts(void)
     free( request );
 }
 
+/* Any program can hold the event of a broker without a screen: that must not keep the shell from starting one in time. */
+static void held_event(void)
+{
+    HANDLE event = CreateEventW( NULL, TRUE, FALSE, WEX_SHELL_START_NO_SCREEN_EVENT );
+    DWORD start, elapsed;
+    BOOL found;
+    HRESULT hr;
+    int i;
+
+    for (i = 0; i < 2; i++)
+    {
+        count_processes( L"appservicebroker.exe", TRUE );
+        Sleep( 2500 );
+        start = GetTickCount();
+        hr = wex_shell_start_ask( WEX_SHELL_START_BROKER, NULL, NULL, 10000, NULL, &found );
+        elapsed = GetTickCount() - start;
+        check( found && hr == S_OK && elapsed < (i ? 1000 : 3000) && broker_answers( 20000 ), "somebody holds the event, request %d: %#lx after %lu ms", i + 1, hr, elapsed );
+    }
+    CloseHandle( event );
+}
+
 static void ordinary_client( const WCHAR *family )
 {
     WCHAR id[256];
@@ -636,6 +657,7 @@ static int run_shell( const WCHAR *family )
     if (pipe == INVALID_HANDLE_VALUE) return 1;
     CloseHandle( pipe );
     broker_starts();
+    held_event();
     ordinary_client( family );
     malformed_requests();
     silent_connections();

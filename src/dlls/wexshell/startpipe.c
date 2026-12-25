@@ -51,7 +51,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(wexstart);
 #define REQUEST_MS              3000    /* a program that connects says what it wants, and reads its answer */
 #define BROKER_PAUSE_MS         2000    /* starts of the broker, as the session starter has it */
 #define RETRY_MS                10000   /* the pipe's name is taken: look again */
-#define NO_SCREEN_MS            5000    /* a broker without a screen ends */
+#define NO_SCREEN_MS            1500    /* a broker without a screen ends */
 
 struct start_client
 {
@@ -68,27 +68,29 @@ static HANDLE client_slots;
 static SID *own_sid;
 static DWORD own_session;
 
-/* A broker of the session starter, which has no screen, ends (wine/wex_shell_start.h). The event goes with it. */
-static BOOL end_broker_without_screen(void)
+/* A broker of the session starter, which has no screen, ends (wine/wex_shell_start.h). The event goes with it. Any program can hold
+ * an event of that name, and a broker may hang: the wait is much shorter than the client's, and there is none any more once it was in
+ * vain, until the event has been gone. In broker_start_cs. */
+static void end_broker_without_screen(void)
 {
+    static BOOL in_vain;
     DWORD start = GetTickCount();
-    BOOL ended = FALSE;
     HANDLE event;
 
     while ((event = OpenEventW( EVENT_MODIFY_STATE, FALSE, WEX_SHELL_START_NO_SCREEN_EVENT )))
     {
         SetEvent( event );
         CloseHandle( event );
-        ended = TRUE;
-        if (GetTickCount() - start > NO_SCREEN_MS)
+        if (in_vain) return;
+        if (GetTickCount() - start >= NO_SCREEN_MS)
         {
-            WARN( "an app-service broker without a screen does not end\n" );
-            break;
+            WARN( "an app-service broker without a screen does not end, or another program has its event\n" );
+            in_vain = TRUE;
+            return;
         }
         Sleep( 20 );
     }
-    if (ended) TRACE( "the app-service broker without a screen has ended after %lu ms\n", GetTickCount() - start );
-    return ended;
+    in_vain = FALSE;
 }
 
 static HRESULT start_broker(void)

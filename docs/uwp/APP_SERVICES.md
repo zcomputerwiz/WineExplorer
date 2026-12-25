@@ -525,10 +525,12 @@ first, over a pipe of its own (`wine/wex_shell_start.h`, `src/dlls/wexshell/star
   else of the elevated program's gets to it. The activation manager of `twinapi.appcore` asks so when its process is elevated; without a shell it
   answers `E_APPLICATION_ACTIVATION_EXEC_FAILURE` and starts nothing.
 * Order of the client end without a broker: the shell; only when there is no pipe of the shell's the session starter; without that, an ordinary
-  program itself. When the shell is there and answers with an error the open ends with AppUnavailable.
+  program itself. When the shell is there and answers with an error the open ends with AppUnavailable. The shell has 10 s; when there is no broker's
+  pipe 2.5 s after its answer it is asked once more (the last broker may just have been ending).
 * A broker without a screen does not stay. The starter gives it `WEX_NO_SCREEN=1` as a fixed string. It makes an event, then asks the shell for a broker
-  and ends when there is a shell; the shell makes its pipe, then sets that event when it is there and waits until the broker is gone. Whichever comes
-  first, one of the two sees the other. Clients of a broker that ends register again, as after any loss of the broker.
+  and ends when there is a shell; the shell makes its pipe, then sets that event when it is there and waits until the broker is gone, 1.5 s at most (any
+  program can hold the event); once that was in vain it does not wait again until the event has been gone. Whichever comes first, one of the two sees
+  the other. Clients of a broker that ends register again, as after any loss of the broker.
 * Limits: 16 connections, 6 of a process, 4 activations of a process at once, 64 KB, 3 s for the request; an elevated client waits 30 s for its answer.
   Nothing of it runs on the taskbar's thread.
 
