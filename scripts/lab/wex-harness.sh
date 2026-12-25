@@ -68,6 +68,10 @@ fail() { FAILED+=("$*"); echo "FAIL $*"; }
 note() { NOTES+=("$*"); echo "NOTE $*"; }
 want() { [[ " $STEPS " == *" $1 "* ]]; }
 keep() { mkdir -p "$K"; cp -a "$@" "$K/" 2>/dev/null; }
+# A desktop test in a network namespace of its own: all WSL distributions share one, and with it the abstract sockets of
+# their X servers, so a program started in another one could open its window on the test's screen (batch 1271,
+# x11-two-monitors.sh). With nothing but the loopback device.
+alone() { unshare -n bash -c 'ip link set lo up || exit 97; exec "$@"' alone "$@"; }
 keepas() { mkdir -p "$K"; cp -a "$1" "$K/$2" 2>/dev/null; }   # one file under a name of its own
 
 : > "$H/step"
@@ -450,7 +454,7 @@ if want bint; then
     tail -1 "$H/bint-regress.log" | grep -q '^PASS' || { keep "$H/bint-regress.log"; fail "BINT-7: the old mapping is not caught"; }
     echo "== BINT-57 shell-kill, X11 $(date +%T)"
     SKPFX=/root/$TAG-x11sk-pfx; [ ! -d "$SKPFX" ] || WINEPREFIX=$SKPFX "$B/server/wineserver" -k 2>/dev/null; rm -rf "${SKPFX:?}"
-    W=$B OUT="$H/x11sk" WINEPREFIX=$SKPFX timeout 900 bash "$R/scripts/wexbuild-root/x11-shell-kill.sh" > "$H/x11-shell-kill.log" 2>&1; rc=$?
+    W=$B OUT="$H/x11sk" WINEPREFIX=$SKPFX alone timeout 900 bash "$R/scripts/wexbuild-root/x11-shell-kill.sh" > "$H/x11-shell-kill.log" 2>&1; rc=$?
     grep -a '^NOTE ' "$H/x11-shell-kill.log"
     tail -2 "$H/x11-shell-kill.log"
     # the last line says so, or it did not run
@@ -458,7 +462,7 @@ if want bint; then
         { keep "$H/x11-shell-kill.log" "$H/x11sk"; fail "BINT-57 shell-kill, X11 (status $rc)"; }
     echo "== BINT-37 full-screen taskbar after a mode change, X11 $(date +%T)"
     TBPFX=/root/$TAG-x11tb-pfx; [ ! -d "$TBPFX" ] || WINEPREFIX=$TBPFX "$B/server/wineserver" -k 2>/dev/null; rm -rf "${TBPFX:?}"
-    W=$B OUT="$H/x11tb" WINEPREFIX=$TBPFX ROW=mode ROUNDS=5 timeout 900 bash "$R/scripts/wexbuild-root/x11-fullscreen-taskbar.sh" > "$H/x11-taskbar-mode.log" 2>&1; rc=$?
+    W=$B OUT="$H/x11tb" WINEPREFIX=$TBPFX ROW=mode ROUNDS=5 alone timeout 900 bash "$R/scripts/wexbuild-root/x11-fullscreen-taskbar.sh" > "$H/x11-taskbar-mode.log" 2>&1; rc=$?
     grep -a '^NOTE ' "$H/x11-taskbar-mode.log"
     tail -1 "$H/x11-taskbar-mode.log"
     # all five rounds: a VOID round leaves fewer
@@ -470,7 +474,7 @@ if want bint; then
         local n=$1 s=$2 last=$3 pfx=/root/$TAG-x11$1-pfx rc; shift 3
         echo "== $s ($n) $(date +%T)"
         [ ! -d "$pfx" ] || WINEPREFIX=$pfx "$B/server/wineserver" -k 2>/dev/null; rm -rf "${pfx:?}"
-        env W="$B" OUT="$H/x11$n" WINEPREFIX="$pfx" "$@" timeout 2400 bash "$R/scripts/wexbuild-root/$s" > "$H/x11-$n.log" 2>&1; rc=$?
+        alone env W="$B" OUT="$H/x11$n" WINEPREFIX="$pfx" "$@" timeout 2400 bash "$R/scripts/wexbuild-root/$s" > "$H/x11-$n.log" 2>&1; rc=$?
         tail -1 "$H/x11-$n.log"
         [ $rc = 0 ] && tail -1 "$H/x11-$n.log" | grep -qxF "$last" || { keep "$H/x11-$n.log" "$H/x11$n"; fail "$s $n (status $rc)"; }
     }
@@ -537,7 +541,7 @@ if want x11fx; then
             [ ! -d /root/x11fx-pfx ] || WINEPREFIX=/root/x11fx-pfx "$B/server/wineserver" -k 2>/dev/null
             rm -rf /root/x11fx-pfx "/var/tmp/x11fx-ref-$TAG"
             W=$B OUT=/var/tmp/x11fx-out-$TAG COMPARE=$GOLD MAXDIFF=0 SAVE=/var/tmp/x11fx-ref-$TAG \
-                bash "$R/scripts/wexbuild-root/x11-effects-compare.sh" > "$H/x11fx.log" 2>&1; rc=$?
+                alone bash "$R/scripts/wexbuild-root/x11-effects-compare.sh" > "$H/x11fx.log" 2>&1; rc=$?
             tail -6 "$H/x11fx.log"
             # the script saves the picture only after it took it, so a saved ref.png means the run reached the end:
             # a status other than 0 is then a pixel difference, never a crash part-way
