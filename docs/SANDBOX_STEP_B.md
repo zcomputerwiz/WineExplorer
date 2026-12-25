@@ -138,8 +138,10 @@ So no path with a stored descriptor is checked twice with different answers. Two
     from the mode, but with the Everyone entry left out below the user's profile (and in other folders closed to others, such as a
     0700 home outside the prefix drive and the installation), never inside the prefix where programs share files.
   - Everybody who reads such a descriptor would see the change, so it needs its own measurement against the probe.
-- **Write-restricted tokens** have restricting SIDs and so take this path. Until `WRITE_RESTRICTED` is honoured (B370, X0's part),
-  such a program could not read its own files. B370 must ship before or with this.
+- **Write-restricted tokens** count as confined (`is_restricted`, also with the flag and no SIDs), so they take this path. Until
+  `WRITE_RESTRICTED` is honoured (B370, X0's part), such a program could not read its own files. B370 must ship before or with
+  this. With B370, `token_access_check` checks the restricting SIDs only for writing; `DELETE` counts as writing.
+  `FILE_DELETE_CHILD` is in no generic mapping, so such a program may still delete in a folder whatever its user may, as on Windows.
 
 ## Sockets
 
