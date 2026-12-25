@@ -19,7 +19,7 @@
 
 /* mouse-resize-probe SECONDS [limit]: a window of 400x300 at 400,250 with a blue client area. Prints a line
  * "window L T R B client L T R B" whenever its place or size has changed, and "enter" and "exit" for WM_ENTERSIZEMOVE and
- * WM_EXITSIZEMOVE. limit: WM_GETMINMAXINFO allows 300x200 to 500x400.
+ * WM_EXITSIZEMOVE, "active 1" and "active 0" for WM_ACTIVATE, "key" for WM_CHAR. limit: WM_GETMINMAXINFO allows 300x200 to 500x400.
  * Build: x86_64-w64-mingw32-gcc -municode -o mouse-resize-probe.exe mouse-resize-probe.c -lgdi32 -luser32 */
 
 #include <windows.h>
@@ -44,6 +44,8 @@ static LRESULT CALLBACK proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam 
         return 0;
     case WM_ENTERSIZEMOVE: printf( "enter\n" ); break;
     case WM_EXITSIZEMOVE: printf( "exit\n" ); break;
+    case WM_ACTIVATE: printf( "active %d\n", LOWORD(wparam) != WA_INACTIVE ); break;
+    case WM_CHAR: printf( "key\n" ); break;
     }
     return DefWindowProcW( hwnd, msg, wparam, lparam );
 }
@@ -68,7 +70,7 @@ int wmain( int argc, WCHAR **argv )
     {
         RECT rect, client;
 
-        while (PeekMessageW( &msg, 0, 0, 0, PM_REMOVE )) DispatchMessageW( &msg );
+        while (PeekMessageW( &msg, 0, 0, 0, PM_REMOVE )) { TranslateMessage( &msg ); DispatchMessageW( &msg ); }
         GetWindowRect( hwnd, &rect );
         GetClientRect( hwnd, &client );
         MapWindowPoints( hwnd, 0, (POINT *)&client, 2 );
