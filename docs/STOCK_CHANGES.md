@@ -12639,7 +12639,9 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
 - `copy_move_wildcard`, which copies and moves a folder's content: stops at a listed name with `*` or `?`, says so and returns
   `ERROR_INVALID_NAME`. It passed the name on as a pattern, which found the same file, without end.
 - `programs/winefile/winefile.c`, `name_usable`: the same check before Move, Copy and Delete.
-- Our own modules have the same check in `src/include/wexfilenames.h`. Test: `scripts/ui-literal-name-test.sh`.
+- Our own modules have the same check in `src/include/wexfilenames.h`: Explorer's Copy/Move To and, on
+  `copilot/desktop-io-1272`, `desktop_delete_path` in `wexshell/command.c` for both local and helper-process deletion.
+  Test: `scripts/ui-literal-name-test.sh`; see [the desktop I/O integration review](UI_BLOCKING.md#batch-1272-integration).
 
 ## Menus, tool tips and list items drawn by the visual style (2026-12-24)
 

@@ -38,6 +38,7 @@
 #include "wlan_status.h"
 #include "net_props.h"
 #include "nettray.h"
+#include "path_job.h"
 
 #include "module.h"
 #include "wexres.h"
@@ -46,8 +47,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 
 #define WM_NETTRAY_NOTIFY  (WM_APP + 200)
 #define WM_NETTRAY_CHANGED (WM_APP + 201)
-#define WM_NETTRAY_STATE   (WM_APP + 202)
 #define IDT_NETTRAY_TIMER  101
+#define IDT_NETTRAY_RESULT 102
 #define NETTRAY_CLASS_NAME L"Connections Tray"
 
 #define IDM_NET_DISABLE          2001
@@ -66,29 +67,27 @@ static ULONGLONG g_last_packets_sent = 0;
 static ULONGLONG g_last_packets_recv = 0;
 static BOOL g_activity_baseline;
 static WCHAR g_activity_device[128];
-static HANDLE g_refresh, g_stop, g_worker;
-static SRWLOCK g_snapshot_lock = SRWLOCK_INIT;
-static NET_STATUS_INFO g_snapshot;
+static struct path_job *g_snapshot_job;
+static BOOL g_refresh_pending;
 
-static DWORD WINAPI net_snapshot_thread(void *unused)
+struct net_snapshot
 {
-    HANDLE events[2] = {g_stop, g_refresh};
     NET_STATUS_INFO status;
+    BOOL full;
+    BOOL ready;
+};
 
-    while (WaitForMultipleObjects(2, events, FALSE, INFINITE) == WAIT_OBJECT_0 + 1)
-    {
-        net_backend_get_status(&status);
-        AcquireSRWLockExclusive(&g_snapshot_lock);
-        g_snapshot = status;
-        ReleaseSRWLockExclusive(&g_snapshot_lock);
-        PostMessageW(g_hwnd_nettray, WM_NETTRAY_STATE, 0, 0);
-    }
-    return 0;
-}
+static struct net_snapshot *g_snapshot;
 
-static void refresh_tray(void)
+static void read_snapshot(void *arg)
 {
-    if (g_refresh) SetEvent(g_refresh);
+    struct net_snapshot *snapshot = arg;
+    if (snapshot->full) snapshot->ready = net_backend_get_status(&snapshot->status);
+    else
+    {
+        net_backend_get_traffic(&snapshot->status);
+        snapshot->ready = TRUE;
+    }
 }
 
 static const WCHAR *get_signal_strength_str(int bars)
@@ -210,6 +209,54 @@ static void update_tray_icon_and_tooltip(HWND hwnd)
     }
 }
 
+static void update_snapshot(HWND hwnd, BOOL traffic)
+{
+    static ULONGLONG since;
+    BOOL fresh = FALSE;
+    DWORD budget = 0;
+
+    if (!g_snapshot_job && (g_refresh_pending || traffic))
+    {
+        struct net_snapshot *snapshot = calloc(1, sizeof(*snapshot));
+        if (snapshot)
+        {
+            snapshot->full = g_refresh_pending;
+            snapshot->status = g_status;
+            /* Even /proc may enter Wine's DOS drive identity scan. */
+            g_snapshot_job = path_job_start(L"<network tray snapshot>", snapshot, read_snapshot, free);
+            if (g_snapshot_job)
+            {
+                g_snapshot = snapshot;
+                g_refresh_pending = FALSE;
+                fresh = TRUE;
+                if (!snapshot->full) budget = 50;
+            }
+            else free(snapshot);
+        }
+    }
+    if (path_job_wait(g_snapshot_job, budget))
+    {
+        BOOL show = !g_refresh_pending && g_snapshot->ready;
+        if (show) g_status = g_snapshot->status;
+        path_job_release(g_snapshot_job);
+        g_snapshot_job = NULL;
+        g_snapshot = NULL;
+        if (show) update_tray_icon_and_tooltip(hwnd);
+    }
+    if (g_snapshot_job || g_refresh_pending) SetTimer(hwnd, IDT_NETTRAY_RESULT, path_job_poll_delay(&since, fresh), NULL);
+    else
+    {
+        since = 0;
+        KillTimer(hwnd, IDT_NETTRAY_RESULT);
+    }
+}
+
+static void refresh_tray(HWND hwnd)
+{
+    g_refresh_pending = TRUE;
+    update_snapshot(hwnd, FALSE);
+}
+
 static LRESULT CALLBACK NetTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     switch (msg)
@@ -217,15 +264,9 @@ static LRESULT CALLBACK NetTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
     case WM_CREATE:
     {
         net_backend_init();
-        g_hwnd_nettray = hwnd;
-        g_stop = CreateEventW(NULL, TRUE, FALSE, NULL);
-        g_refresh = CreateEventW(NULL, FALSE, FALSE, NULL);
-        if (!g_stop || !g_refresh) goto create_failed;
-        g_worker = CreateThread(NULL, 0, net_snapshot_thread, NULL, 0, NULL);
-        if (!g_worker) goto create_failed;
-        /* Subscribe first. A change during the snapshot leaves the auto-reset
-         * refresh event signaled for another pass through the worker. */
-        if (WexHostSubscribe(hwnd, WM_NETTRAY_CHANGED, WEX_HOST_CHANGE_NETWORK)) goto create_failed;
+        if (WexHostSubscribe(hwnd, WM_NETTRAY_CHANGED, WEX_HOST_CHANGE_NETWORK)) return -1;
+        memset(&g_status, 0, sizeof(g_status));
+        g_activity_baseline = FALSE;
 
         memset(&g_nid, 0, sizeof(g_nid));
         g_nid.cbSize = sizeof(g_nid);
@@ -234,35 +275,17 @@ static LRESULT CALLBACK NetTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
         g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         g_nid.uCallbackMessage = WM_NETTRAY_NOTIFY;
 
-        refresh_tray();
+        refresh_tray(hwnd);
         return 0;
-create_failed:
-        if (g_stop) SetEvent(g_stop);
-        if (g_worker) { WaitForSingleObject(g_worker, INFINITE); CloseHandle(g_worker); }
-        if (g_stop) CloseHandle(g_stop);
-        if (g_refresh) CloseHandle(g_refresh);
-        g_worker = g_stop = g_refresh = NULL;
-        g_hwnd_nettray = NULL;
-        return -1;
     }
 
     case WM_NETTRAY_CHANGED:
-        refresh_tray();
-        return 0;
-
-    case WM_NETTRAY_STATE:
-        AcquireSRWLockShared(&g_snapshot_lock);
-        g_status = g_snapshot;
-        ReleaseSRWLockShared(&g_snapshot_lock);
-        update_tray_icon_and_tooltip(hwnd);
+        refresh_tray(hwnd);
         return 0;
 
     case WM_TIMER:
-        if (wparam == IDT_NETTRAY_TIMER)
-        {
-            net_backend_get_traffic(&g_status);
-            update_tray_icon_and_tooltip(hwnd);
-        }
+        if (wparam == IDT_NETTRAY_TIMER) update_snapshot(hwnd, TRUE);
+        else if (wparam == IDT_NETTRAY_RESULT) update_snapshot(hwnd, FALSE);
         return 0;
 
     case WM_NETTRAY_NOTIFY:
@@ -357,12 +380,11 @@ create_failed:
 
     case WM_DESTROY:
         WexHostUnsubscribe(hwnd);
-        SetEvent(g_stop);
-        WaitForSingleObject(g_worker, INFINITE);
-        CloseHandle(g_worker);
-        CloseHandle(g_stop);
-        CloseHandle(g_refresh);
-        g_worker = g_stop = g_refresh = NULL;
+        path_job_release(g_snapshot_job);
+        g_snapshot_job = NULL;
+        g_snapshot = NULL;
+        g_refresh_pending = FALSE;
+        KillTimer(hwnd, IDT_NETTRAY_RESULT);
         KillTimer(hwnd, IDT_NETTRAY_TIMER);
         if (g_tray_visible)
         {
@@ -416,7 +438,7 @@ void nettray_update(void)
 {
     if (g_hwnd_nettray)
     {
-        refresh_tray();
+        refresh_tray(g_hwnd_nettray);
         update_tray_icon_and_tooltip(g_hwnd_nettray);
     }
 }

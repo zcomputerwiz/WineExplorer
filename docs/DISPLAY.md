@@ -13,8 +13,8 @@ Large Fonts. The repository also has a Royale theme description, but the VM does
 descriptions in the repository are not treated as installed styles.
 
 Applying Appearance writes an ordinary per-user `WineExplorer Custom.theme`, preserving the current theme's other
-sections and the live wallpaper. Applying Themes sends the selected file to `Shell_TrayWnd` with `WM_COPYDATA`,
-identifier `0x57455448`, and a bounded, terminated UTF-16 path. The shell validates the file and runs `theme_apply`.
+sections and the live wallpaper. Applying Themes applies the selected file in the calling process
+(`theme_apply_file`) and tells the shell with `WM_THEMECHANGED`; the shell takes no file name from other programs.
 Only dirty pages apply; changing resolution does not accidentally reapply a theme or wallpaper.
 
 ## Samples
