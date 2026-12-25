@@ -676,7 +676,7 @@ Section: x11
 Priority: optional
 Architecture: all
 Maintainer: WineExplorer Team <wineexplorer@local>
-Recommends: systemd-zram-generator, console-setup, kbd
+Recommends: systemd-zram-generator, console-setup, kbd, pipewire, pipewire-pulse, pipewire-alsa, wireplumber, rtkit, alsa-utils, alsa-ucm-conf, cups, cups-client, avahi-daemon, libnss-mdns, ipp-usb
 Depends: wineexplorer, wexcomp, acl, logrotate, libcap2-bin, libpam0g, libpam-runtime, libsodium23, locales, lightdm, lightdm-gtk-greeter, accountsservice, xterm, xorg, xserver-xorg-video-all, xserver-xorg-input-all, x11-xserver-utils, x11-utils, xdotool, libfdisk1, libblkid1, ncurses-bin, desktop-base, python3, python3-dbus, python3-gi, vulkan-tools, winetricks, cabextract, zenity, pkexec, xvfb, xauth
 Replaces: wineexplorer (<< 11.19-wineexplorer2)
 Description: WineExplorer session scripts and desktop configuration
