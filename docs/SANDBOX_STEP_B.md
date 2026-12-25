@@ -27,6 +27,8 @@ order as `file_get_sd` and `dir_get_sd`:
 
 Names are never authority: there is no list of folders and no `RESOLVE_BENEATH`.
 
+The file check is one part; it is not called a boundary before the other parts are in.
+
 ### Handles (`check_object_access`)
 
 A file object has no descriptor until somebody asks for one, and no descriptor grants everything. That covered:
@@ -149,7 +151,8 @@ Measured on Windows 11 (26300) with own probes:
 - A renderer-like process gets a socket after `RevertToSelf` if it made one before. Such a process has:
   - a primary token restricted to the null SID, with a deny-only user, at Low;
   - a first thread with a token restricted to the user.
-- If it made none before, `socket()` fails with 10106 (`WSAEPROVIDERFAILEDINIT`).
+- If it made none before, `socket()` fails with 10106 (`WSAEPROVIDERFAILEDINIT`). Windows 10 22H2 gives 5 there (the probe
+  `tests/sandbox`, kind b); Wine gives Windows 11's 10106 at both widths.
 - A thread impersonating a null-SID token likewise gets a socket once the provider was loaded.
 
 Windows refuses no socket in the network driver. A renderer has none only because it cannot load the Winsock provider
