@@ -150,9 +150,84 @@ static HWND fill_states( HWND hwnd )
     return focus;
 }
 
+static HWND tool_bar( HWND hwnd, DWORD style, int y )
+{
+    static const WCHAR *names[] = { L"Open", L"Checked", L"Disabled", L"Drop", L"Split" };
+    TBBUTTON buttons[7] = {{ 0 }};
+    HWND h = child( hwnd, TOOLBARCLASSNAMEW, NULL, style | CCS_NOPARENTALIGN | CCS_NORESIZE | CCS_NODIVIDER | TBSTYLE_LIST, 10, y, 410, 28 );
+    int i;
+
+    SendMessageW( h, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0 );
+    SendMessageW( h, TB_SETEXTENDEDSTYLE, 0, TBSTYLE_EX_DRAWDDARROWS );
+    for (i = 0; i < 5; i++)
+    {
+        TBBUTTON b = { I_IMAGENONE, 100 + i, i == 2 ? 0 : TBSTATE_ENABLED, BTNS_AUTOSIZE | BTNS_SHOWTEXT };
+
+        if (i == 1) { b.fsStyle |= BTNS_CHECK; b.fsState |= TBSTATE_CHECKED; }
+        if (i == 3) b.fsStyle |= BTNS_WHOLEDROPDOWN;
+        if (i == 4) b.fsStyle |= BTNS_DROPDOWN;
+        b.iString = (INT_PTR)names[i];
+        buttons[i + (i > 1) + (i > 2)] = b;
+    }
+    buttons[2].fsStyle = buttons[4].fsStyle = BTNS_SEP;
+    SendMessageW( h, TB_ADDBUTTONSW, ARRAYSIZE(buttons), (LPARAM)buttons );
+    return h;
+}
+
+static void fill_bars( HWND hwnd )
+{
+    static const int parts[] = { 120, 250, -1 };
+    TVINSERTSTRUCTW item = { TVI_ROOT, TVI_LAST };
+    HWND h, edit;
+    int i;
+
+    tool_bar( hwnd, TBSTYLE_FLAT, 6 );
+    for (i = 0; i < 3; i++)     /* normal, error, paused */
+    {
+        h = child( hwnd, PROGRESS_CLASSW, NULL, 0, 10, 42 + 18 * i, 200, 14 );
+        SendMessageW( h, PBM_SETPOS, 60, 0 );
+        SendMessageW( h, PBM_SETSTATE, 1 + i, 0 );
+    }
+    h = child( hwnd, PROGRESS_CLASSW, NULL, PBS_VERTICAL, 390, 42, 18, 110 );
+    SendMessageW( h, PBM_SETPOS, 60, 0 );
+    h = child( hwnd, TRACKBAR_CLASSW, NULL, TBS_AUTOTICKS | TBS_TOP, 220, 42, 120, 34 );
+    SendMessageW( h, TBM_SETPOS, TRUE, 30 );
+    h = child( hwnd, TRACKBAR_CLASSW, NULL, TBS_AUTOTICKS | TBS_BOTH, 220, 78, 120, 44 );
+    SendMessageW( h, TBM_SETPOS, TRUE, 30 );
+    h = child( hwnd, TRACKBAR_CLASSW, NULL, TBS_AUTOTICKS | TBS_VERT, 350, 42, 34, 110 );
+    SendMessageW( h, TBM_SETPOS, TRUE, 30 );
+    for (i = 0; i < 2; i++)     /* the second pair disabled */
+    {
+        edit = child( hwnd, L"EDIT", L"5", WS_BORDER, 10 + 100 * i, 100, 80, 22 );
+        h = child( hwnd, UPDOWN_CLASSW, NULL, UDS_ALIGNRIGHT | UDS_ARROWKEYS, 0, 0, 0, 0 );
+        SendMessageW( h, UDM_SETBUDDY, (WPARAM)edit, 0 );
+        SendMessageW( h, UDM_SETRANGE32, 0, 10 );
+        if (i) { EnableWindow( edit, FALSE ); EnableWindow( h, FALSE ); }
+    }
+    child( hwnd, UPDOWN_CLASSW, NULL, UDS_HORZ, 10, 130, 40, 18 );
+    h = child( hwnd, WC_TREEVIEWW, NULL, TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | TVS_SHOWSELALWAYS | WS_BORDER, 10, 160, 200, 180 );
+    item.item.mask = TVIF_TEXT | TVIF_STATE;
+    item.item.stateMask = TVIS_EXPANDED;
+    for (i = 0; i < 2; i++)
+    {
+        item.hParent = TVI_ROOT;
+        item.item.state = i ? 0 : TVIS_EXPANDED;
+        item.item.pszText = (WCHAR *)(i ? L"Closed" : L"Open");
+        item.hParent = (HTREEITEM)SendMessageW( h, TVM_INSERTITEMW, 0, (LPARAM)&item );
+        item.item.pszText = (WCHAR *)L"Child";
+        item.item.state = 0;
+        SendMessageW( h, TVM_INSERTITEMW, 0, (LPARAM)&item );
+    }
+    SendMessageW( h, TVM_SELECTITEM, TVGN_CARET, SendMessageW( h, TVM_GETNEXTITEM, TVGN_ROOT, 0 ));
+    h = child( hwnd, STATUSCLASSNAMEW, NULL, SBARS_SIZEGRIP, 0, 0, 0, 0 );
+    SendMessageW( h, SB_SETPARTS, 3, (LPARAM)parts );
+    SendMessageW( h, SB_SETTEXTW, 0, (LPARAM)L"Status bar" );
+    SendMessageW( h, SB_SETTEXTW, 1, (LPARAM)L"Second pane" );
+}
+
 int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show )
 {
-    INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_WIN95_CLASSES | ICC_TAB_CLASSES | ICC_BAR_CLASSES };
+    INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_WIN95_CLASSES };
     HMODULE ux = LoadLibraryW( L"uxtheme.dll" );
     OPEN open = (OPEN)GetProcAddress( ux, MAKEINTRESOURCEA(2) );
     APPLY apply = (APPLY)GetProcAddress( ux, MAKEINTRESOURCEA(4) );
@@ -165,7 +240,7 @@ int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show )
     WCHAR value[16];
     MSG msg;
     HWND a, b, focus = NULL;
-    BOOL states;
+    BOOL states, bars;
 
     /* arguments: style path (quoted or not), then an optional log path */
     while (*cmdline == ' ') cmdline++;
@@ -227,16 +302,18 @@ int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show )
     RegisterClassW( &wc );
     b = CreateWindowExW( 0, wc.lpszClassName, L"Inactive gallery", WS_OVERLAPPEDWINDOW, scale( 520 ), scale( 40 ), scale( 440 ), scale( 420 ),
                          NULL, NULL, inst, NULL );
-    /* THEME_PAGE=states in the environment: the other page in the second window, which is in front then */
+    /* THEME_PAGE=states or bars in the environment: another page in the second window, which is in front then */
     states = GetEnvironmentVariableW( L"THEME_PAGE", value, ARRAYSIZE(value) ) && !wcscmp( value, L"states" );
+    bars = !states && GetEnvironmentVariableW( L"THEME_PAGE", value, ARRAYSIZE(value) ) && !wcscmp( value, L"bars" );
     if (states) focus = fill_states( b );
+    else if (bars) fill_bars( b );
     else fill( b, TRUE );
     ShowWindow( b, SW_SHOWNORMAL );
     a = CreateWindowExW( 0, wc.lpszClassName, L"Theme gallery", WS_OVERLAPPEDWINDOW, scale( 40 ), scale( 40 ), scale( 440 ), scale( 420 ),
                          NULL, NULL, inst, NULL );
     fill( a, FALSE );
     ShowWindow( a, SW_SHOWNORMAL );
-    SetForegroundWindow( states ? b : a );
+    SetForegroundWindow( states || bars ? b : a );
     if (focus) SetFocus( focus );
 
     /* THEME_SWITCH=n in the environment: after 6 s set DwmFrameStyle to n and apply the style again (a live

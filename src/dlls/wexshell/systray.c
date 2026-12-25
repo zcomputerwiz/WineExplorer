@@ -642,6 +642,7 @@ static void abn_update( DWORD code, HWND hwnd )
 static HWND fullscreen_hwnd;
 static DWORD fullscreen_tid;
 #define WM_TRAY_FSCHECK (WM_APP + 33)
+#define WM_TRAY_HIGHCONTRAST (WM_APP + 35)   /* a program switched high contrast */
 #define WM_TRAY_RELOWER (WM_APP + 34)   /* the taskbar was shown again while lowered: below the full-screen window once more */
 #define WM_TRAY_FSDUMP_CODE 0xD0D0   /* WM_TRAY_FSCHECK with this code writes the ring instead */
 static void lower_tray(void);
@@ -2556,6 +2557,10 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         else do_show_systray();
         break;
 
+    case WM_TRAY_HIGHCONTRAST:
+        theme_follow_high_contrast();
+        break;
+
     case WM_TRAY_FSCHECK:
         if (wparam == WM_TRAY_FSDUMP_CODE) { dump_fs_ring(); return 0; }   /* the table driver asks for the ring, only when a row failed */
         update_fullscreen_app( wparam, (HWND)lparam );
@@ -2770,6 +2775,8 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         SetTimer( hwnd, IDT_THEMEREDRAW, 300, NULL );
         /* fall through */
     case WM_SETTINGCHANGE:
+        /* not inside the program's SystemParametersInfo call: the theme takes a while */
+        if (msg == WM_SETTINGCHANGE && wparam == SPI_SETHIGHCONTRAST) PostMessageW( hwnd, WM_TRAY_HIGHCONTRAST, 0, 0 );
         update_taskbar_layout();
         autohide_tick();
         refresh_inactive_icons();
@@ -3027,6 +3034,7 @@ void initialize_systray( BOOL arg_using_root, BOOL arg_enable_shell, BOOL arg_sh
     {
         /* the full-screen rule is evaluated on SHELLHOOK messages (tray_shell_hook), not on WinEvents (BINT-37) */
         PostMessageW( tray_window, WM_TRAY_FSCHECK, 0, 0 );
+        PostMessageW( tray_window, WM_TRAY_HIGHCONTRAST, 0, 0 );   /* a program may have switched it while there was no taskbar */
     }
 
     /* waylanddpi: start at the DPI of the taskbar's monitor; WM_DPICHANGED follows changes */

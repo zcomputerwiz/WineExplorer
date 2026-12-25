@@ -1,0 +1,80 @@
+; High contrast, black - WineExplorer Desktop Environment
+; The system colours as measured on Windows 11 (docs/FLUENT_THEME.md). There is no visual style: everything is drawn from them.
+[Theme]
+DisplayName=High Contrast Black
+
+[CLSID\{20D04FE0-3AEA-1069-A2D8-08002B30309D}\DefaultIcon]
+DefaultValue=%WinDir%\explorer.exe,0
+
+[CLSID\{450D8FBA-AD25-11D0-98A8-0800361B1103}\DefaultIcon]
+DefaultValue=%WinDir%\system32\shell32.dll,235
+
+[CLSID\{208D2C60-3AEA-1069-A2D7-08002B30309D}\DefaultIcon]
+DefaultValue=%WinDir%\system32\shell32.dll,17
+
+[CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\DefaultIcon]
+full=%WinDir%\system32\shell32.dll,32
+empty=%WinDir%\system32\shell32.dll,31
+
+[Control Panel\Colors]
+ActiveTitle=245 197 42
+Background=32 32 32
+Hilight=142 227 240
+HilightText=38 59 80
+TitleText=0 0 0
+Window=32 32 32
+WindowText=255 255 255
+Scrollbar=0 0 0
+InactiveTitle=166 166 166
+Menu=0 0 0
+WindowFrame=255 255 255
+MenuText=255 255 255
+ActiveBorder=255 255 0
+InactiveBorder=0 128 0
+AppWorkspace=0 0 0
+ButtonFace=32 32 32
+ButtonShadow=128 128 128
+GrayText=166 166 166
+ButtonText=255 255 255
+InactiveTitleText=0 0 0
+ButtonHilight=192 192 192
+ButtonDkShadow=255 255 255
+ButtonLight=255 255 255
+InfoText=255 255 255
+InfoWindow=0 0 0
+HotTrackingColor=117 233 252
+GradientActiveTitle=245 197 42
+GradientInactiveTitle=166 166 166
+MenuHilight=142 227 240
+MenuBar=0 0 0
+
+[Control Panel\Desktop]
+Wallpaper=
+TileWallpaper=0
+WallpaperStyle=2
+Pattern=
+ScreenSaveActive=0
+StartMenuStyle=0
+
+[VisualStyles]
+Path=
+ColorStyle=
+Size=
+HighContrast=3
+[Control Panel\Cursors]
+Arrow=
+Help=
+AppStarting=
+Wait=
+Crosshair=
+IBeam=
+NWPen=
+No=
+SizeNS=
+SizeWE=
+SizeNWSE=
+SizeNESW=
+SizeAll=
+UpArrow=
+Hand=
+DefaultValue=Windows Default

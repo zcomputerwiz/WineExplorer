@@ -12375,8 +12375,8 @@ same handle, list, messages and key table.
   standard bar loses the look also when the mouse goes on to another part of the frame, for which there is no `WM_NCMOUSELEAVE`.
 - `dlls/uxtheme/scrollbar.c`: with a style whose arrows have 20 pictures the parts that the mouse is not over have the state `HOVER` while
   it is over the bar or holds it. Styles with 16 (Luna, Aero) are drawn as before.
-- The same file: the track of a scroll bar control is the style's, unless the parent answers `WM_CTLCOLORSCROLLBAR` with a brush of its own.
-  Before, the brush of `DefWindowProc` replaced it, a dither pattern. Not measured on Windows; `comctl32:misc` covers only a parent with a
+- The same file: the track of a scroll bar control is the style's, unless the parent answers `WM_CTLCOLORSCROLLBAR` with a brush of its own, as on Windows 11 (measured 2026-12-24).
+  Before, the brush of `DefWindowProc` replaced it, a dither pattern. `comctl32:misc` covers only a parent with a
   brush of its own, which counts as before.
 - `dlls/comctl32_v6/combo.c` (`CBPaintText`): the background mode of the device context is put back.
 - Test: `scripts/scroll-hover-probe.c`, run by `x11-fluent-style.sh`.
@@ -12452,6 +12452,61 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
 - Limits: the rule goes by the product name, and only Office 2024 was checked. The override `riched20=builtin` for a
   program takes it back.
 - Test: `kernel32` loader, `test_office_dll_order`.
+
+## Menus, tool tips and list items drawn by the visual style (2026-12-24)
+
+Only a style that has the parts changes anything (`MENU_POPUPITEM`, `TTP_STANDARD`, `LVP_LISTITEM`, `TVP_TREEITEM`, `TDLG_PRIMARYPANEL`). Of the open styles
+that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/control-layout-probe.c`, 24 pictures each).
+
+- `include/winuser.h` (`NCFRAME_MENU`, `NCFRAME_MENU_DRAWN`), `dlls/uxtheme/window.c` (`draw_menu_part`): the callback that draws window
+  frames also draws the parts of menus, so that no new callback is needed. Without a device context it only says whether the style has them.
+- `dlls/win32u/menu.c`: a popup menu without a brush of its own and the menu bar ask for the parts; the layout of a themed popup menu;
+  whether the keyboard or the mouse chose the item.
+- `include/vsstyle.h`, `dlls/uxtheme/stylemap.c`: the menu parts 26 and 27 (`POPUPITEMKBFOCUS`, `POPUPITEMFOCUSABLE`).
+- `dlls/comctl32/tooltips.c`: background, colours and margins from the style, no `WS_BORDER` then.
+- `dlls/comctl32/listview.c`, `treeview.c`: the look of the items from the style, for lists also of the item under the mouse. A list whose
+  items the style draws paints its background each time, because the look is translucent. Version 5 of the library has none of this.
+- `dlls/comctl32_v6/taskdialog.c`: with a style that has `TDLG_PRIMARYPANEL`, the panels, the line above the footer, the font and colour of the
+  instruction, and a little more room between the panels. Without one nothing changes.
+- The same file, with every theme: the text after the first line break of a command link is its note (`BCM_SETNOTE`), as Windows documents it.
+  Before, both were the button's text, in one size. Test: `comctl32` taskdialog, `test_command_link_note`.
+- Test: `scripts/wexbuild-root/x11-fluent-style.sh`.
+
+## uxtheme: sections of an application, and dark mode (2026-12-24)
+
+- `dlls/uxtheme/msstyles.c`: a section `App::Class.Part` inherits from `Class.Part` of the same style. Before, it had only the properties written
+  in it, and all others came from the globals. Luna's `App::Class` sections gain parts by this; Aero's pictures are the same, and so are the
+  classes without an application (`scripts/style-numbers-probe.c`).
+- `dlls/uxtheme/scrollbar.c`, `system.c` (`UXTHEME_OpenScrollBarTheme`): the scroll bars of a window follow the names given to `SetWindowTheme`.
+  A class list replaces their class, as for controls; one that the style does not have gives the classic bars (measured on Windows 11).
+- `dlls/uxtheme/system.c` (`UXTHEME_SetWindowProperty`): `SetWindowTheme` with an empty string works, with every style. There is no atom with
+  an empty name, so the call failed, and `SetWindowTheme( hwnd, L"", L"" )`, the usual way to turn the style off, did nothing.
+- `dlls/comctl32/listview.c` (`LISTVIEW_TrackLeave`): a list that marks the item under the mouse asks for `WM_MOUSELEAVE` only when nobody has,
+  and keeps the program's own `WM_MOUSEHOVER`. Tests: `comctl32` listview, `test_hover_with_marked_items`; `uxtheme` system,
+  `test_SetWindowTheme_names`.
+- With Fluent active, `user32` msg fails at one step (msg.c, 42: `SW_SHOWMAXIMIZED` of a minimized window), as without a style: the focus comes
+  before `WM_WINDOWPOSCHANGED`, `WM_MOVE` and `WM_SIZE`. Only the frame change that Wine sends in between without a style is missing there.
+  `dlls/uxtheme/scrollbar.c` (`draw_corner`): the corner between them has the colour `FillColorHint` of the style's scroll bar class, if there is one.
+  For that `dlls/win32u/defwnd.c` fills the corner before it draws the bars, no longer after.
+- `dlls/uxtheme/system.c`, `uxtheme.spec`: `SetPreferredAppMode`, `AllowDarkModeForWindow`, `IsDarkModeAllowedForWindow` were stubs,
+  `IsDarkModeAllowedForApp` (139) is new. The rules are measured on Windows 11 (`scripts/dark-mode-probe.c`). Without such a call, or with a style
+  without `DarkMode` sections, nothing changes.
+- `dlls/comctl32/treeview.c`: a tree with a theme fills its background with its own colour (`TVM_SETBKCOLOR`), not always with the window colour.
+- `dlls/comctl32_v6/taskdialog.c`: the arrow of the details comes from the style if it has `TDLG_EXPANDOBUTTON`.
+- Test: `scripts/wexbuild-root/x11-fluent-style.sh`.
+
+## High contrast (2026-12-24)
+
+- `dlls/win32u/sysparams.c`, `dlls/user32/sysparams.c`, `dlls/wow64win/user.c`: `SPI_GETHIGHCONTRAST` said "off" with flags 0, `SPI_SETHIGHCONTRAST` did
+  nothing. Now the flags and the scheme's name are kept in `Control Panel\Accessibility\HighContrast`, as on Windows. The flags are read
+  again each time, because another process may have switched them. Never used, the flags are 7e, as on Windows 11. Setting them always
+  acts as with `SPIF_UPDATEINIFILE`, and with `SPIF_SENDCHANGE` when high contrast is or was on: Windows 11 keeps them for good and
+  switches the theme without these flags too.
+- `dlls/win32u/menu.c`, `is_high_contrast()`: keeps the answer until a `WM_SETTINGCHANGE`, `WM_SYSCOLORCHANGE` or `WM_THEMECHANGED` arrives
+  (`dlls/win32u/message.c`), because a captioned window asks with every hit test (90 microseconds against 11).
+- `dlls/win32u/menu.c`, `dlls/uxtheme/window.c`: menus and window frames in high contrast, only with the flag on and without a visual style.
+- `dlls/win32u/defwnd.c`, `has_wide_captions()`: true in high contrast too, as with the modern frames.
+- Test: `user32` sysparams, `test_SPI_SETHIGHCONTRAST`; `scripts/wexbuild-root/x11-high-contrast.sh`.
 
 ## jsproxy, winhttp: what comes from the network is not trusted (B346, B347, batch 1269, 2026-12-24)
 
