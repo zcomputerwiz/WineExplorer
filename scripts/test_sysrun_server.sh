@@ -7366,7 +7366,7 @@ for w in 64 32; do
         # closed)
         REG='C:\windows\system32\reg.exe'; [ $w = 64 ] || REG='C:\windows\syswow64\reg.exe'
         if [ $w = 32 ]; then
-            for q in "HKLM\\Software\\Wow6432Node\\Wine\\Crypto\\${t^^}" "HKLM\\Software\\Wine\\Crypto\\${t^^} /reg:32" \
+            for q in "HKLM\\Software\\Wow6432Node\\Wine\\Crypto\\${t^^}2" "HKLM\\Software\\Wine\\Crypto\\${t^^}2 /reg:32" \
                      'HKLM\Software\Wine /reg:32' 'HKLM\Software\Wow6432Node\Wine' 'HKLM\Software\Microsoft\Windows\CurrentVersion /reg:32'; do
                 rc=0; as_wine "$STD" 'C:\windows\system32\reg.exe' query $q >/dev/null 2>&1 || rc=$?
                 echo "BXSRV-17 record: $STD, 64-bit reg.exe query $q: $rc"
@@ -7400,7 +7400,7 @@ for w in 64 32; do
         # KEY_QUERY_VALUE but lets it write (SYSTEM's open fails, and its create opens the user's key: the disposition
         # tells); SYSTEM gets NTE_EXISTS and stores nothing there
         for n in WexMkSquat$w WexMkTrap$w; do
-            as_wine "$STD" "$REG" add "HKLM\\Software\\Wine\\Crypto\\${t^^}\\$n" /f >/dev/null 2>&1 ||
+            as_wine "$STD" "$REG" add "HKLM\\Software\\Wine\\Crypto\\${t^^}2\\$n" /f >/dev/null 2>&1 ||
                 fail "BXSRV-17: a user cannot add $n ($t)"
         done
         out="$(wine_as "$STD" "$MK$w.exe" share $t WexMkTrap$w S-1-5-18 deny 2>/dev/null | tr -d '\r')" || true
@@ -7411,9 +7411,9 @@ for w in 64 32; do
         for n in WexMkSquat$w WexMkTrap$w; do
             out="$(s0_wine "$MK$w.exe" create $t $n | tr -d '\r')" || true
             [ "$out" = "create $t $n acquire=8009000f" ] || { echo "$out" >&2; fail "BXSRV-17: SYSTEM's NEWKEYSET takes a user's key $n ($t)"; }
-            out="$(as_wine "$STD" "$REG" query "HKLM\\Software\\Wine\\Crypto\\${t^^}\\$n" 2>&1 | tr -d '\r')" || true
-            grep -q "${t^^}\\\\$n" <<<"$out" && ! grep -q KeyPair <<<"$out" || { echo "$out" >&2; fail "BXSRV-17: SYSTEM stored keys in a user's $n ($t)"; }
-            as_wine "$STD" "$REG" delete "HKLM\\Software\\Wine\\Crypto\\${t^^}\\$n" /f >/dev/null 2>&1 ||
+            out="$(as_wine "$STD" "$REG" query "HKLM\\Software\\Wine\\Crypto\\${t^^}2\\$n" 2>&1 | tr -d '\r')" || true
+            grep -q "${t^^}2\\\\$n" <<<"$out" && ! grep -q KeyPair <<<"$out" || { echo "$out" >&2; fail "BXSRV-17: SYSTEM stored keys in a user's $n ($t)"; }
+            as_wine "$STD" "$REG" delete "HKLM\\Software\\Wine\\Crypto\\${t^^}2\\$n" /f >/dev/null 2>&1 ||
                 fail "BXSRV-17: the user cannot delete $n ($t)"
         done
         # M1: no registry link there for a user (it would send SYSTEM's later writes and deletes for that name anywhere
@@ -7444,12 +7444,13 @@ for t in rsa dss; do
     s0_wine "${MK}64.exe" delete $t WexMkSame64 >/dev/null || true
 done
 for k in 'HKLM\Software\Wine\Crypto' 'HKLM\Software\Wow6432Node\Wine\Crypto'; do
-    s0_wine reg query "$k\\RSA" >/dev/null && s0_wine reg query "$k\\DSS" >/dev/null || fail "BXSRV-17: no $k\\RSA or DSS in session 0"
+    for d in RSA2 DSS2 RSA DSS; do s0_wine reg query "$k\\$d" >/dev/null || fail "BXSRV-17: no $k\\$d in session 0"; done
     ! as_wine "$STD" 'C:\windows\system32\reg.exe' query "$k" >/dev/null 2>&1 || fail "BXSRV-11: a user reads $k"
     # BXSRV-17: the sets' keys take new sets and list the names, as MachineKeys on Windows (each set's values stay its
     # own: above); nothing else in Crypto takes a user's key
-    as_wine "$STD" 'C:\windows\system32\reg.exe' query "$k\\RSA" >/dev/null 2>&1 &&
-        as_wine "$STD" 'C:\windows\system32\reg.exe' query "$k\\DSS" >/dev/null 2>&1 || fail "BXSRV-17: a user cannot list $k\\RSA or DSS"
+    for d in RSA2 DSS2 RSA DSS; do
+        as_wine "$STD" 'C:\windows\system32\reg.exe' query "$k\\$d" >/dev/null 2>&1 || fail "BXSRV-17: a user cannot list $k\\$d"
+    done
     ! as_wine "$STD" 'C:\windows\system32\reg.exe' add "$k\\WexMkUser" /f >/dev/null 2>&1 || fail "BXSRV-11: a user writes $k"
 done
 as_wine "$STD" 'C:\windows\system32\reg.exe' query 'HKLM\Software\Wine' >/dev/null 2>&1 || fail "BXSRV-11: a user cannot read HKLM\\Software\\Wine"
@@ -7464,7 +7465,7 @@ echo "BXSRV-14: keys of SYSTEM's HKCU that $STD reads in user.reg: $(runuser -u 
 # BXSRV-17: a user's set is saved with its own descriptor (the user and SYSTEM), which a later session 0 loads: checked at
 # the end of the section, after a restart of session 0, with the 64-bit sets kept until then
 for i in $(seq 1 45); do grep -q 'Crypto.*WexMkStd32' "$M/system.reg" && break; sleep 1; done
-for w in 64 32; do for t in RSA DSS; do
+for w in 64 32; do for t in RSA2 DSS2; do
     sd="$(grep -A4 "^\[Software.*Crypto.*$t.*WexMkStd$w\]" "$M/system.reg" | grep -m1 '^#sd=')" ||
         fail "BXSRV-17: WexMkStd$w ($t) is saved without its descriptor"
     echo "BXSRV-17: WexMkStd$w ($t) saved with $sd"
@@ -7474,7 +7475,7 @@ for w in 64 32; do for t in rsa dss; do for n in WexMkSys$w WexMkElev$w WexMkStd
     [ $n = WexMkStd64 ] || [ $n$t = WexMkStd32rsa ] || s0_wine "$MK$w.exe" delete $t $n >/dev/null || true
 done; done; done
 for k in 'HKLM\Software\Wine\Crypto' 'HKLM\Software\Wow6432Node\Wine\Crypto'; do
-    ! s0_wine reg query "$k" /s | grep WexMk | grep -v 'WexMkStd64\|RSA\\WexMkStd32' || fail "BXSRV-11: a key set is left"
+    ! s0_wine reg query "$k" /s | grep WexMk | grep -v 'WexMkStd64\|RSA2\\WexMkStd32' || fail "BXSRV-11: a key set is left"
 done
 s0_wine "${HK}64.exe" dacl .DEFAULT '.DEFAULT\Software\WexHkDef' S-1-5-18 'S-1-5-18\Software' 'S-1-5-18\Software\WexHkSys' \
     WexHkOther 'WexHkOther\Sub' |
@@ -7629,8 +7630,8 @@ out="$(s0_wine "${MK}64.exe" dirlink dss WexMkTarget 32 | tr -d '\r')" || true
 [ "$out" = "$(printf 'dirlink dss WexMkTarget %s\n' delete=0 create=0 target=0)" ] || { echo "$out" >&2; fail "BXSRV-17 N1: SYSTEM cannot replace $W32DSS by a link"; }
 [ "$(hk_s0 "$W32DSS" keep)" = target ] || fail "BXSRV-17 N1: $W32DSS does not lead to the link's target"
 s0_stop
-grep -A4 '^\[Software.*Crypto.*RSA.*WexMkPlant\]' "$M/system.reg" | grep -q '^#link' &&
-    grep -A4 '^\[Software.*Wow6432Node.*Crypto.*DSS\]' "$M/system.reg" | grep -q '^#link' ||
+grep -A4 '^\[Software.*Crypto.*RSA2.*WexMkPlant\]' "$M/system.reg" | grep -q '^#link' &&
+    grep -A4 '^\[Software.*Wow6432Node.*Crypto.*DSS2\]' "$M/system.reg" | grep -q '^#link' ||
     fail "BXSRV-17 N1: the planted links were not saved: the check would test nothing"
 s0_start
 for p in "rsa WexMkPlant" "dss WexMkStd64\\WexMkPlant"; do
