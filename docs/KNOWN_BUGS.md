@@ -6,21 +6,23 @@ who reported it, where it shows, what is known, the state.
 
 ### Status updates for `copilot/known-causes` (not shipped)
 
-| Row | Candidate or remaining work |
+These results supersede the historical status column below where they differ.
+
+| Row | Verified change and remaining work |
 |---|---|
-| B347 | Propagate the header read error; added an orderly-EOF case to `winhttp:winhttp`. Windows has not been rechecked for that case. |
-| B131 | Route all four shortcut folders by install context; honor `MSIINSTALLPERUSER=1` only with `ALLUSERS=2`. Added package-open cases for both scopes. Command-line routing and the real installer still need verification. |
-| B220 | Use 64-bit import bookkeeping and don't treat an access error as a missing key. A denied rename can still occur on first migration when the key is absent. No evidence yet that the Authenticode symptom itself is repaired. |
-| B320 | Read the permanent setting when the volatile key is unavailable. `scripts/b320-font-quality-probe.c` measures explicit font qualities with smoothing on and off; Windows measurements and a Wine regression for the unavailable key are pending. |
-| B144 | `scripts/b144-window-placement-probe.c` records maximize, minimize and restore transitions. Pending Windows measurement; no policy changed. |
-| B18 | Reject `MSIINSTALLCONTEXT_ALL` with 87 as measured; added a source enumeration test. This does not address the Office uninstall path. |
-| B98 | Match the measured version 3 refusal of `--1`; preserve version 6 behavior. Other spellings and versions were not inferred from that measurement. |
-| B219 | The separate legacy `.job` store is real but is not an explanation for the reported modern COM/`schtasks` mismatch: both use `ITaskFolder`. No storage change. |
-| B349 | Search Companion traversal, content reads and result payloads no longer truncate deep paths; a new fixture checks file contents and the full path of the result. Long root selection, shell actions and Start menu instant search remain outside this change. |
-| B309 | While a failure waits, every journal event checkpoints before the oldest unresolved failure, even when a younger failure finishes first. Added a queued-frame regression. Replayed events can still be duplicated across a disconnect. |
+| B347 | Reject an orderly EOF before the terminating blank line. The loopback assertion in `winhttp:winhttp` failed before and passed after on both widths. In the isolated full suite, `notification` timed out and `winhttp` hit Internet-dependent failures both times. Windows has not been rechecked for the orderly-EOF case. |
+| B131 | Route all four shortcut folders by the normalized `ALLUSERS` property; honor `MSIINSTALLPERUSER=1` only with `ALLUSERS=2` when opening the package. `msi:package` went from seven folder failures to zero on each width, and all MSI subtests passed after. Early broker routing is unchanged; command-line-only scope changes and the real installer still need testing. |
+| B220 | Use the shared 64-bit import bookkeeping view. Migrate only if the key is missing and the caller can create a subkey of its parent. The 32-bit `crypt32:store` test went from two wrong-view failures to zero; 64-bit passed both times. The full suite still has the same `cert` and `chain` failures. First migration under a limited user and the original Authenticode symptom are unverified. |
+| B320 | Read the permanent setting when the volatile key is unavailable. With `scripts/b320-font-fallback.gdb`, default quality rendered colored pixels before and monochrome after, in both widths. Windows 10 with smoothing off uses monochrome for default and non-antialiased, gray for antialiased, and subpixel for both ClearType qualities. Wine already matched the explicit qualities; `gdi32:font` now checks them with smoothing off and the type set to ClearType. The full GDI suite still has the same three `dc` gamma-ramp failures. |
+| B144 | Maximizing from normal sets `WPF_RESTORETOMAXIMIZED`, including when queried cross-process. `user32:win` passes on both widths with the `SW_SHOWNORMAL` flag assertion still a Wine todo. Clearing the flag for every maximized window added four `user32:msg` failures per width and was dropped. The final full suite has the same remaining `monitor`, `msg` and `sysparams` failures as the baseline. Run `scripts/b144-window-placement-probe.c` with `--shownormal` on Windows to compare window styles and the two transition histories. |
+| B18 | Reject `MSIINSTALLCONTEXT_ALL` with 87 as measured. `msi:source` got 1605 before and passes on each width after. This does not address the Office uninstall path. |
+| B98 | Match the measured version 3 refusal of `--1`; preserve version 6 behavior. `msxml3:domdoc` went from one failure to zero on each width. The full suite still has the same `httpreq` and `xmlview` failures. Other spellings and versions were not inferred from that measurement. |
+| B219 | The modern COM interface and `schtasks.exe` use the same Task Scheduler service. The `schtasks` suite passed 58 checks on each width: it finds a task registered via COM in a nested folder and can change it or delete it. `/query` returned 0 but logged “Unsupported command” and listed nothing. No storage change; the Office symptom and the requested listing check remain open. |
+| B349 | Search Companion traversal, content reads and result payloads no longer truncate deep paths. `search-stop-test` had two long-path failures before and none after on either width. Long root selection, shell actions and Start menu instant search remain outside this change. |
+| B309 | While a failure waits, the bridge checkpoints before the oldest unresolved failure, even when a younger one finishes first. `test_cursor` aborted on the baseline and passed after; `test_restart` passed all 118 checks both times. Live reconnect was not tested, and replay can still duplicate events. |
 | B348 | Still open. The backend drops both object paths returned by NetworkManager and the dialog closes on method acceptance. Activation tracking, retry, cleanup and the private-bus test are not implemented. |
 
-Build and before/after runs are pending the designated WSL fixture.
+Before/after runs used fresh prefixes in an isolated WoW64 build; B309 is a native Linux test.
 
 Numbering (2026-12-04). Rows are added on many branches at once, so a free-looking number on master may already be
 used elsewhere (B198 clashed). Two kinds of id:
