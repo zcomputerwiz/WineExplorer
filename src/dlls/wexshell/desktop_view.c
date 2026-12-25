@@ -1352,12 +1352,46 @@ static BOOL desktop_path_answers(const WCHAR *path, BOOL check_link)
     return answered;
 }
 
+struct desktop_launch
+{
+    WCHAR path[MAX_PATH];
+    WCHAR app[MAX_PATH], command[4 * MAX_PATH + 64];
+    HANDLE process;
+};
+
 static struct
 {
     HANDLE process;
+    struct path_job *job;
+    struct desktop_launch *launch;
     WCHAR path[MAX_PATH];
     BOOL deleting;
-} desktop_actions[8];
+} desktop_actions[MAX_DESKTOP_ACTION_JOBS];
+
+static void free_desktop_launch(void *arg)
+{
+    struct desktop_launch *launch = arg;
+
+    if (launch->process) CloseHandle(launch->process);
+    free(launch);
+}
+
+static void start_desktop_helper(void *arg)
+{
+    struct desktop_launch *launch = arg;
+    STARTUPINFOW startup = {sizeof(startup)};
+    PROCESS_INFORMATION process;
+
+    /* CreateProcess can itself wait for the drive lookup held by the preflight. */
+    if (!CreateProcessW(launch->app, launch->command, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process))
+    {
+        WARN("Cannot start the desktop action helper: %lu\n", GetLastError());
+        return;
+    }
+    CloseHandle(process.hThread);
+    TRACE("Started Desktop action helper pid %lu for %s\n", process.dwProcessId, debugstr_w(launch->path));
+    launch->process = process.hProcess;
+}
 
 /* Destination allows two characters for every input character, plus quotes. */
 static WCHAR *quote_action_argument(WCHAR *out, const WCHAR *arg)
@@ -1386,6 +1420,23 @@ static void reap_desktop_actions(BOOL closing)
 
     for (i = 0; i < ARRAY_SIZE(desktop_actions); ++i)
     {
+        if (desktop_actions[i].job)
+        {
+            struct desktop_launch *launch = desktop_actions[i].launch;
+            if (!closing && !path_job_wait(desktop_actions[i].job, 0))
+            {
+                active = TRUE;
+                continue;
+            }
+            if (!closing)
+            {
+                desktop_actions[i].process = launch->process;
+                launch->process = NULL;
+            }
+            path_job_release(desktop_actions[i].job);
+            desktop_actions[i].job = NULL;
+            desktop_actions[i].launch = NULL;
+        }
         if (!desktop_actions[i].process) continue;
         if (closing || WaitForSingleObject(desktop_actions[i].process, 0) != WAIT_TIMEOUT)
         {
@@ -1405,22 +1456,21 @@ static BOOL desktop_action_pending(const WCHAR *path)
 
     reap_desktop_actions(FALSE);
     for (i = 0; i < ARRAY_SIZE(desktop_actions); ++i)
-        if (desktop_actions[i].process && !wcsicmp(desktop_actions[i].path, path)) return TRUE;
+        if ((desktop_actions[i].process || desktop_actions[i].job) &&
+            !wcsicmp(desktop_actions[i].path, path)) return TRUE;
     return FALSE;
 }
 
 static void hand_off_action(const WCHAR *path, const WCHAR *args, BOOL deleting)
 {
-    WCHAR app[MAX_PATH], cmd[4 * MAX_PATH + 64];
-    STARTUPINFOW startup = {sizeof(startup)};
-    PROCESS_INFORMATION process;
+    struct desktop_launch *launch;
     UINT len, i, slot = ARRAY_SIZE(desktop_actions);
     WCHAR *end;
 
     reap_desktop_actions(FALSE);
     for (i = 0; i < ARRAY_SIZE(desktop_actions); ++i)
     {
-        if (!desktop_actions[i].process) slot = i;
+        if (!desktop_actions[i].process && !desktop_actions[i].job) slot = i;
         else if (!wcsicmp(desktop_actions[i].path, path)) return;
     }
     if (slot == ARRAY_SIZE(desktop_actions))
@@ -1428,28 +1478,31 @@ static void hand_off_action(const WCHAR *path, const WCHAR *args, BOOL deleting)
         WARN("Too many pending desktop actions for %s\n", debugstr_w(path));
         return;
     }
-    len = GetSystemDirectoryW(app, ARRAY_SIZE(app));
-    if (!len || len + ARRAY_SIZE(L"\\explorer.exe") > ARRAY_SIZE(app))
+    if (!(launch = calloc(1, sizeof(*launch)))) return;
+    len = GetSystemDirectoryW(launch->app, ARRAY_SIZE(launch->app));
+    if (!len || len + ARRAY_SIZE(L"\\explorer.exe") > ARRAY_SIZE(launch->app))
     {
         WARN("Cannot find the desktop action helper\n");
+        free(launch);
         return;
     }
-    lstrcpyW(app + len, L"\\explorer.exe");
-    lstrcpyW(cmd, deleting ? L"explorer.exe /wex-desktop-delete " : L"explorer.exe /wex-desktop-open ");
-    end = quote_action_argument(cmd + lstrlenW(cmd), path);
+    lstrcpyW(launch->path, path);
+    lstrcpyW(launch->app + len, L"\\explorer.exe");
+    lstrcpyW(launch->command, deleting ? L"explorer.exe /wex-desktop-delete " : L"explorer.exe /wex-desktop-open ");
+    end = quote_action_argument(launch->command + lstrlenW(launch->command), path);
     if (!deleting)
     {
         *end++ = ' ';
         quote_action_argument(end, args);
     }
-    if (!CreateProcessW(app, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process))
+    if (!(desktop_actions[slot].job = path_job_start_kind(PATH_JOB_ACTION, path, launch,
+                                                        start_desktop_helper, free_desktop_launch)))
     {
-        WARN("Cannot start the desktop action helper: %lu\n", GetLastError());
+        WARN("Cannot queue the desktop action helper for %s\n", debugstr_w(path));
+        free(launch);
         return;
     }
-    CloseHandle(process.hThread);
-    TRACE("Started Desktop action helper pid %lu for %s\n", process.dwProcessId, debugstr_w(path));
-    desktop_actions[slot].process = process.hProcess;
+    desktop_actions[slot].launch = launch;
     lstrcpyW(desktop_actions[slot].path, path);
     desktop_actions[slot].deleting = deleting;
     SetTimer(g_desktop_view.hwnd, IDT_DESKTOP_ACTIONS, 200, NULL);

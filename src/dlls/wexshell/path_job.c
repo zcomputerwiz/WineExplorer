@@ -6,7 +6,8 @@
 #include "path_job.h"
 #include <objbase.h>
 
-#define MAX_PATH_JOBS (MAX_PROGRAM_ICON_JOBS + MAX_RECENT_ICON_JOBS + MAX_TASK_ICON_JOBS + 4)
+#define MAX_ORDINARY_JOBS (MAX_PROGRAM_ICON_JOBS + MAX_RECENT_ICON_JOBS + MAX_TASK_ICON_JOBS + 4)
+#define MAX_PATH_JOBS (MAX_ORDINARY_JOBS + MAX_DESKTOP_ACTION_JOBS)
 
 struct path_job
 {
@@ -61,10 +62,12 @@ static struct path_job *start_job(const WCHAR *key, void *context, void (*run)(v
                                   void (*destroy)(void *), enum path_job_kind kind)
 {
     static const unsigned int limits[PATH_JOB_KINDS] =
-        { MAX_PATH_JOBS, MAX_PROGRAM_ICON_JOBS, MAX_RECENT_ICON_JOBS, MAX_TASK_ICON_JOBS };
+        { MAX_ORDINARY_JOBS, MAX_PROGRAM_ICON_JOBS, MAX_RECENT_ICON_JOBS, MAX_TASK_ICON_JOBS, MAX_DESKTOP_ACTION_JOBS };
     struct path_job *job;
     HANDLE thread;
     unsigned int i, same = 0, slot = MAX_PATH_JOBS;
+    unsigned int first = kind == PATH_JOB_ACTION ? MAX_ORDINARY_JOBS : 0;
+    unsigned int limit = kind == PATH_JOB_ACTION ? MAX_PATH_JOBS : MAX_ORDINARY_JOBS;
 
     if (!(job = calloc(1, sizeof(*job)))) return NULL;
     if (!(job->key = wcsdup(key)) || !(job->done = CreateEventW(NULL, TRUE, FALSE, NULL))) goto failed;
@@ -76,7 +79,7 @@ static struct path_job *start_job(const WCHAR *key, void *context, void (*run)(v
     job->destroy = destroy;
     job->kind = kind;
     AcquireSRWLockExclusive(&slots_lock);
-    for (i = 0; i < MAX_PATH_JOBS; ++i)
+    for (i = first; i < limit; ++i)
     {
         if (slots[i])
         {
@@ -86,9 +89,9 @@ static struct path_job *start_job(const WCHAR *key, void *context, void (*run)(v
         else if (slot == MAX_PATH_JOBS) slot = i;
     }
     if (same >= limits[kind]) slot = MAX_PATH_JOBS;
-    if (i == MAX_PATH_JOBS && slot < MAX_PATH_JOBS) slots[job->slot = slot] = job;
+    if (i == limit && slot < limit) slots[job->slot = slot] = job;
     ReleaseSRWLockExclusive(&slots_lock);
-    if (i != MAX_PATH_JOBS || slot == MAX_PATH_JOBS) goto failed;
+    if (i != limit || slot == MAX_PATH_JOBS) goto failed;
     if (!(thread = CreateThread(NULL, 0, run_job, job, 0, NULL)))
     {
         release_slot(job);
@@ -110,7 +113,7 @@ struct path_job *path_job_start(const WCHAR *key, void *context, void (*run)(voi
     return start_job(key, context, run, destroy, PATH_JOB_OTHER);
 }
 
-struct path_job *path_job_start_icon(enum path_job_kind kind, const WCHAR *key, void *context, void (*run)(void *), void (*destroy)(void *))
+struct path_job *path_job_start_kind(enum path_job_kind kind, const WCHAR *key, void *context, void (*run)(void *), void (*destroy)(void *))
 {
     return start_job(key, context, run, destroy, kind);
 }

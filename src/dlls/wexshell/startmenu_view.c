@@ -474,7 +474,7 @@ static void fill_file_menu_icons(HMENU top, HMENU const *menus, UINT first, cons
                 if (!(result = calloc(1, sizeof(*result)))) break;
                 lstrcpyW(result->path, paths[i]);
                 result->size = 16;
-                icons[i].job = path_job_start_icon(PATH_JOB_RECENT_ICON, result->path, result, read_file_menu_icon, free_file_menu_icon);
+                icons[i].job = path_job_start_kind(PATH_JOB_RECENT_ICON, result->path, result, read_file_menu_icon, free_file_menu_icon);
                 if (icons[i].job) icons[i].result = result;
                 else free(result);
             }
@@ -592,7 +592,7 @@ static void start_icon_workers(void)
         }
         if (icon_workers[i] || !icon_queue_pending() || !(context = malloc(1))) continue;
         swprintf(name, ARRAY_SIZE(name), L"<program icons %u>", i);
-        if (!(icon_workers[i] = path_job_start_icon(PATH_JOB_PROGRAM_ICON, name, context, read_icon_queue, free))) free(context);
+        if (!(icon_workers[i] = path_job_start_kind(PATH_JOB_PROGRAM_ICON, name, context, read_icon_queue, free))) free(context);
     }
 }
 

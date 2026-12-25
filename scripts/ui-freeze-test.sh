@@ -373,4 +373,12 @@ if [[ $scenario == delete-* ]]; then
     fi
 fi
 if grep -q '^healthy .* no-reply' "$run/probe.log"; then echo "FAIL unresponsive control"; exit 1; fi
+if [[ $scenario == shortcut ]]; then
+    for window in SHELLDLL_DefView Shell_TrayWnd; do
+        if ! grep -q "^armed .* $window .* reply " "$run/probe.log"; then
+            echo "FAIL $window did not reply while the shortcut drive was held"
+            exit 1
+        fi
+    done
+fi
 if [[ $scenario != *-local && ! -s $WEX_FREEZE_LOG ]]; then echo "INCONCLUSIVE no intercepted call"; exit 2; fi
