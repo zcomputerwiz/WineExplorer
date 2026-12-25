@@ -303,8 +303,8 @@ static void finds_long_path(void)
     DWORD written;
     HANDLE handle;
 
-    wmemset(name, L'd', ARRAY_SIZE(name) - 1);
-    name[ARRAY_SIZE(name) - 1] = 0;
+    for (i = 0; i + 1 < ARRAY_SIZE(name); ++i) name[i] = L'd';
+    name[i] = 0;
     for (i = 0; i < ARRAY_SIZE(dirs); ++i)
     {
         if (i) swprintf(dirs[i], ARRAY_SIZE(dirs[i]), L"%ls\\%ls", dirs[i - 1], name);
