@@ -20,8 +20,9 @@ for DISK in "$@"; do
     [ -n "$N" ] && qemu-nbd -r -c "$N" "$DISK" || { echo "cannot open it"; N=; RC=2; continue; }
     for i in $(seq 1 50); do [ -n "$(lsblk -nro NAME "$N" | sed 1d)" ] && break; sleep 0.1; done
     FOUND=
-    for p in $(lsblk -nro NAME,FSTYPE "$N" | awk '$2 == "ext4" || $2 == "btrfs" || $2 == "xfs" { print "/dev/" $1 }'); do
-        o=ro; [ "$(blkid -o value -s TYPE "$p")" != ext4 ] || o=ro,noload
+    # the type from the disk itself (blkid -p): lsblk's comes from udev, which may not have looked yet (batch 1272)
+    for p in $(lsblk -nro NAME "$N" | sed '1d; s#^#/dev/#'); do
+        o=ro; case "$(blkid -p -o value -s TYPE "$p")" in ext4) o=ro,noload ;; btrfs|xfs) ;; *) continue ;; esac
         mount -o $o "$p" "$M" || continue
         if [ -d "$M/var/lib/wineexplorer/machine/drive_c/windows/system32" ]; then
             FOUND=1
