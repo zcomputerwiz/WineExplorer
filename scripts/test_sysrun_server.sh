@@ -148,6 +148,8 @@ c3_adm           -                  n   c3
 svc_table        -                  n   svc
 svc_table_elev   c4_build           n   svc
 f1_svc_config    c4_build           n   svc
+key_rights       c4_build           n   svc
+svc_security     c4_build           n   svc
 c4_build         -                  nl  c4
 c4_shipping      c4_build           nl  c4
 c4_control       c4_build           nl  c4
@@ -1033,6 +1035,8 @@ x86_64-w64-mingw32-gcc -O2 -Wall -I"$SRC/src/include" -o "$ROOT/probes/accchain6
 x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/netapi64.exe" "$SRC/scripts/netapi_accounts_probe.c" -lnetapi32
 x86_64-w64-mingw32-gcc -O2 -Wall -I"$SRC/src/include" -o "$ROOT/probes/accmock64.exe" "$SRC/scripts/accounts_mock_server.c" -ladvapi32
 i686-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/rolesprobe32.exe" "$SRC/scripts/sysrun_roles_probe.c" -ladvapi32
+x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/keyrights64.exe" "$SRC/scripts/key-rights-probe.c" -ladvapi32 -lntdll
+i686-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/keyrights32.exe" "$SRC/scripts/key-rights-probe.c" -ladvapi32 -lntdll
 x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/alpcpair64.exe" "$SRC/tests/uwp/alpc/alpc-pair.c" -ladvapi32   # ALPC impersonation, one role per process
 # the WinSta0 holder of el_up, which sections of every group use (built here, not in c4_build, so a section run alone has it)
 x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/sdprobe64.exe" "$SRC/scripts/secure_desktop_probe.c" -ladvapi32 2>/dev/null
@@ -2379,7 +2383,7 @@ for u in $C3_USERS; do
         grep -q '^restricted-child=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "a restricted SYSTEM child acted as the system role"; }
         ok c3_restricted_system_child_is_not_the_system_role
 
-        # -- Services\<name>\Security: the descriptor of a service, read from the registry, written with WRITE_DAC
+        # -- Services\<name>\Security (B333: the subkey): a service's descriptor, read from the registry, written with WRITE_DAC
         # F1: the one descriptor is session 0's, set there as the caller. A standard user's system role counts as
         # the user in session 0 (B132) and session 0 now impersonates that token (B147), so it lacks WRITE_DAC (5),
         # as on Windows; session 0's own system role sets it instead (this block runs for the standard user only).
@@ -2467,8 +2471,8 @@ for u in $C3_USERS; do
         # wine.inf gives the broker service a descriptor of its own (WexElevate) and the failure actions check gives
         # WexSvcFa one: the services that have a saved descriptor are matched by key name, so another descriptor does
         # not change this check
-        [ "$(awk '/^\[/ { in_ls = ($0 ~ /Services.*WexSvcLs\]/) } in_ls && /^"Security"=hex/ { n++ } END { print n + 0 }' "$M/system.reg")" = 1 ] &&
-            [ "$(awk '/^\[/ { in_s = (tolower($0) ~ /services.*(wexelevate|wexsvcls|wexsvcfa)\]/) } in_s && /^"Security"=hex/ { n++ } END { print n + 0 }' "$M/system.reg")" = 3 ] || fail "the service descriptor was not saved in the machine hive"
+        [ "$(awk '/^\[/ { in_ls = ($0 ~ /Services.*WexSvcLs\\\\Security\]/) } in_ls && /^"Security"=hex/ { n++ } END { print n + 0 }' "$M/system.reg")" = 1 ] &&
+            [ "$(awk '/^\[/ { in_s = (tolower($0) ~ /services.*(wexelevate|wexsvcls|wexsvcfa)\\\\security\]/) } in_s && /^"Security"=hex/ { n++ } END { print n + 0 }' "$M/system.reg")" = 3 ] || fail "the service descriptor was not saved in the machine hive"
         ok c3_service_descriptor_saved_in_the_machine_hive
         rm -f "$SVCDIR"/*.txt
         probe "$u" 64 hold >/dev/null 2>&1 & HOLD=$!
@@ -2861,7 +2865,7 @@ if section f1_svc_config; then set +e; ( section_enter
     run_as "$ADM" install -m 0755 "$ROOT/probes/rolesprobe64.exe" "$EL/rolesprobe.exe"
     OUT="$(bprobe "$ADM" 64 runcmd "$(winpath "$EL/rolesprobe.exe")" "svc-sd-set WexSvcNs" 0)" || true
     grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "F1: the elevated administrator could not set WexSvcNs's descriptor"; }
-    s0_run reg.exe query "$SVCKEY\\WexSvcNs" /v Security | grep -q 'Security' ||
+    s0_run reg.exe query "$SVCKEY\\WexSvcNs\\Security" /v Security | grep -q 'Security' ||
         fail "F1: session 0's key has no descriptor for WexSvcNs"
     expect_rpass f1_descriptor_set_through_session0_governs_the_session_instance "$STD" 64 svc-start WexSvcNs allowed
 
@@ -2911,6 +2915,222 @@ if section f1_svc_config; then set +e; ( section_enter
     elsc 'delete WexF1Late' >/dev/null || true
     ok f1_a_session_that_started_first_forwards
     kill "$AHOLD" 2>/dev/null; prefix_server_env "$ADM" -k 2>/dev/null || true
+true; ); section_leave $?; fi
+
+# a failed check after which the section goes on, so that one run shows them all; soft_end fails the section
+soft_fail() { echo "FAIL (the section goes on): $*" >&2; SOFT=$((SOFT + 1)); }
+soft_end() { [ "$SOFT" = 0 ] || fail "$SOFT checks of section $SEC_CUR"; }
+
+# ---- 8d2. the registry's rights and the owners of objects, as on Windows ------------------------------------------
+# scripts/key-rights-probe.c states them; the same program passes on Windows 11 as an ordinary user (2026-12-24). A
+# key and a link are made and renamed only with the rights Windows asks for, a link in a user's hive stays among that
+# user's hives, and nobody makes somebody else the owner of a key, file, pipe, section or process.
+if section key_rights; then set +e; ( section_enter
+    echo "--- the registry's rights and the owners of objects (key_rights)"
+    SOFT=0
+    svc_session_start
+    for u in "$STD" "$ADM"; do for arch in 64 32; do for m in rename create links owners; do
+        OUT="$(wine_as "$u" "$ROOT/probes/keyrights$arch.exe" $m 2>&1 | tr -d '\r')" || true
+        grep -q "^$m=PASS" <<<"$OUT" || { grep -v '^ok ' <<<"$OUT" >&2; soft_fail "key_rights: $m as $u, $arch bit"; continue; }
+        ok "key_rights_${m}_$([ "$u" = "$STD" ] && echo standard || echo administrator)_$arch"
+    done; done; done
+    # a thread that impersonates: session 0 checks its own programs' threads by the thread's token. A program of a
+    # user's session has one channel to it, described with the process's token (B335): shown here, not judged, and
+    # the line goes when it is mended.
+    for arch in 64 32; do
+        OUT="$(s0_run "$ROOT/probes/keyrights$arch.exe" impersonate 2>&1 | tr -d '\r')" || true
+        if grep -q '^impersonate=PASS' <<<"$OUT"; then ok key_rights_impersonate_session0_$arch
+        else echo "$OUT" >&2; soft_fail "key_rights: impersonate in session 0, $arch bit"; fi
+        OUT="$(wine_as "$STD" "$ROOT/probes/keyrights$arch.exe" impersonate 2>&1 | tr -d '\r')" || true
+        if grep -q '^impersonate=PASS' <<<"$OUT"; then echo "B335 is mended in a user's session, $arch bit: judge it here"
+        elif [ "$(grep -c '^FAIL' <<<"$OUT")" = 1 ] && grep -q '^FAIL refused, open the key while impersonating (got 0)' <<<"$OUT"; then
+            echo "known difference (B335): a user's session, $arch bit: the key is opened with the process's token"
+        else echo "$OUT" >&2; soft_fail "key_rights: impersonate as $STD, $arch bit, fails otherwise than B335"; fi
+    done
+    el_clean; touch "$EL/approve.all"
+    for arch in 64 32; do
+        run_as "$ADM" install -m 0755 "$ROOT/probes/keyrights$arch.exe" "$EL/keyrights$arch.exe"
+        rm -f "$EL/out.keyrights"
+        OUT="$(bprobe "$ADM" 64 runcmd "$(winpath "$EL/keyrights$arch.exe")" "owners-admin $(winpath "$EL/out.keyrights")" 0)" || true
+        grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; grep -v '^ok ' "$EL/out.keyrights" >&2; soft_fail "key_rights: the owners an elevated administrator may set, $arch bit"; continue; }
+        ok key_rights_owners_elevated_$arch
+    done
+    # an elevated program that follows a link in the user's hive does not leave it either
+    OUT="$(bprobe "$ADM" 64 runcmd "$(winpath "$EL/keyrights64.exe")" links 0)" || true
+    if grep -q '^runcmd=PASS' <<<"$OUT"; then ok key_rights_links_elevated
+    else echo "$OUT" >&2; soft_fail "key_rights: links, elevated"; fi
+
+    # a program of session 0, which holds the user's hive, follows a link in it among the user's own keys only
+    s0_run reg.exe add 'HKLM\Software\WexLinkTarget' /v Stays /d yes /f >/dev/null
+    OUT="$(wine_as "$STD" "$ROOT/probes/keyrights64.exe" leave-links 2>&1 | tr -d '\r')" || true
+    USID="$(sed -n 's/^sid=//p' <<<"$OUT")"
+    grep -q '^error=0' <<<"$OUT" && [ -n "$USID" ] || { echo "$OUT" >&2; fail "key_rights: the user's links could not be made"; }
+    UKEY="HKU\\$USID\\Software\\WexKeyRightsLinks"
+    s0_run reg.exe query "$UKEY\\own" /v Stays | grep -q mine || fail "key_rights: session 0 does not follow a link among the user's own keys"
+    ! s0_run reg.exe query "$UKEY\\machine" /v Stays | grep -q yes || soft_fail "key_rights: session 0 follows a user's link to the machine's keys"
+    s0_run reg.exe query 'HKLM\Software\WexLinkTarget' /v Stays | grep -q yes || fail "key_rights: no link target (the check above proves nothing)"
+
+    SVCKEY='HKLM\System\CurrentControlSet\Services'
+    # a service is deleted with its key, and what a registry link below the key leads to stays
+    s0_run reg.exe add 'HKLM\Software\WexLinkTarget' /v Stays /d yes /f >/dev/null
+    s0_run reg.exe add 'HKLM\Software\WexLinkTarget\Below' /f >/dev/null
+    lnk_register()
+    {
+        reg_append_file "$M/system.reg" 'System\\ControlSet001\\Services\\WexLnkSvc' '"ErrorControl"=dword:00000001' \
+            '"ImagePath"="C:\\windows\\system32\\notepad.exe"' '"ObjectName"="LocalSystem"' '"Start"=dword:00000003' '"Type"=dword:00000010'
+        reg_append_file "$M/system.reg" 'System\\ControlSet001\\Services\\WexLnkSvc\\Parameters\\Link' '#link' \
+            '"SymbolicLinkValue"=hex(6):5c,00,52,00,65,00,67,00,69,00,73,00,74,00,72,00,79,00,5c,00,4d,00,61,00,63,00,68,00,69,00,6e,00,65,00,5c,00,53,00,6f,00,66,00,74,00,77,00,61,00,72,00,65,00,5c,00,57,00,65,00,78,00,4c,00,69,00,6e,00,6b,00,54,00,61,00,72,00,67,00,65,00,74,00'
+    }
+    hive_edit lnk_register
+    s0_services_up
+    s0_run reg.exe query "$SVCKEY\\WexLnkSvc\\Parameters\\Link" /v Stays | grep -q yes || fail "key_rights: the link does not lead to its target"
+    s0_run sc.exe delete WexLnkSvc >/dev/null || fail "key_rights: the service could not be deleted"
+    sleep 1
+    s0_run reg.exe query 'HKLM\Software\WexLinkTarget' /v Stays | grep -q yes || soft_fail "key_rights: the deletion of a service followed a link"
+    s0_run reg.exe query 'HKLM\Software\WexLinkTarget\Below' >/dev/null || soft_fail "key_rights: the deletion of a service followed a link to a subkey"
+    ! s0_run reg.exe query "$SVCKEY\\WexLnkSvc" >/dev/null || soft_fail "key_rights: the deleted service's key is still there"
+    soft_end
+    ok key_rights_links_of_a_user_and_below_a_deleted_service
+    hold_stop
+true; ); section_leave $?; fi
+
+# ---- 8e. B333: a service's descriptor is where Windows keeps it ------------------------------------------------
+# Value "Security" of the subkey Services\<name>\Security. Services registered that way let an ordinary user start them
+# (Authenticated Users: SERVICE_START); every other one keeps the native default, which does not: the value on the
+# service's own key (its place before B333), a descriptor cut short, without a DACL, with an empty DACL pointer (both
+# would admit everybody) or pointing outside the value, a subkey that somebody other than SYSTEM or Administrators owns,
+# and a link in the subkey's place. The elevated administrator may start all of them, and setting a descriptor writes the
+# subkey only. WexSd1Ses and WexSd1SesOwn are the session's own services: its service manager reads through session 0.
+if section svc_security; then set +e; ( section_enter
+    echo "--- where a service's security descriptor is kept (svc_security)"
+    SD_GOOD='"Security"=hex:01,00,04,80,5c,00,00,00,68,00,00,00,00,00,00,00,14,00,00,00,02,00,48,00,03,00,00,00,00,00,14,00,9d,01,02,00,01,01,00,00,00,00,00,05,0b,00,00,00,00,00,14,00,fd,a1,02,00,01,01,00,00,00,00,00,05,12,00,00,00,00,00,18,00,ff,01,0f,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00,01,01,00,00,00,00,00,05,12,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00'
+    sd_service()   # name [session]: a demand start service of session 0, or one that every session runs
+    {
+        local session=(); [ "${2:-}" != session ] || session=('"WexSessionService"=dword:00000001')
+        reg_append_file "$M/system.reg" 'System\\ControlSet001\\Services\\'"$1" "${SD_KEY[@]}" '"ErrorControl"=dword:00000001' \
+            '"ImagePath"="C:\\windows\\system32\\notepad.exe"' '"ObjectName"="LocalSystem"' \
+            '"Start"=dword:00000003' '"Type"=dword:00000010' "${session[@]}" "${SD_ON_KEY[@]}"
+    }
+    sd_subkey()   # name line...: its subkey Security
+    {
+        local name="$1"; shift
+        reg_append_file "$M/system.reg" 'System\\ControlSet001\\Services\\'"$name"'\\Security' "$@"
+    }
+    sd_reg_params() { reg_append_file "$M/system.reg" 'System\\ControlSet001\\Services\\'"$1"'\\Parameters' '#sd=040000001000000010000000000000004c000000010200000000000520000000200200000102000000000005200000002002000002004c0003000000000018001f00030001020000000000052000000021020000000014003f000f00010100000000000512000000000018003f000f0001020000000000052000000020020000' '"x"="y"'; }
+    sd_register()
+    {
+        local SD_ON_KEY=() SD_KEY=()
+        sd_service WexSd1Late   # its descriptor comes while session 0 runs
+        # what an installer may have given users: new subkeys of the service's key, links there, writing to Parameters
+        SD_KEY=('#sd=040000001000000010000000000000004c000000010200000000000520000000200200000102000000000005200000002002000002004c0003000000000018001d00020001020000000000052000000021020000000014003f000f00010100000000000512000000000018003f000f0001020000000000052000000020020000'); sd_service WexSd1Mk; sd_service WexSd1MkOwn
+        sd_service WexSd1Ren2; sd_reg_params WexSd1Ren2
+        SD_KEY=('#sd=040000001000000010000000000000004c000000010200000000000520000000200200000102000000000005200000002002000002004c0003000000000018003d00020001020000000000052000000021020000000014003f000f00010100000000000512000000000018003f000f0001020000000000052000000020020000'); sd_service WexSd1MkLnk
+        SD_KEY=(); sd_service WexSd1Ren; sd_reg_params WexSd1Ren
+        sd_service WexSd1Win; sd_subkey WexSd1Win "$SD_GOOD"
+        SD_ON_KEY=("$SD_GOOD"); sd_service WexSd1Old; SD_ON_KEY=()
+        sd_service WexSd1Cut; sd_subkey WexSd1Cut '"Security"=hex:01,00,04,80,5c,00,00,00,68,00,00,00,00,00,00,00,14,00,00,00,02,00,48,00,03,00,00,00,00,00,14,00,9d,01,02,00,01,01,00,00,00,00,00,05,0b,00,00,00,00,00,14,00,fd,a1,02,00,01,01,00,00'
+        sd_service WexSd1NoDacl; sd_subkey WexSd1NoDacl '"Security"=hex:01,00,00,80,14,00,00,00,20,00,00,00,00,00,00,00,00,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00'
+        sd_service WexSd1NullDacl; sd_subkey WexSd1NullDacl '"Security"=hex:01,00,04,80,14,00,00,00,20,00,00,00,00,00,00,00,00,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00'
+        sd_service WexSd1Far; sd_subkey WexSd1Far '"Security"=hex:01,00,04,80,5c,00,00,00,68,00,00,00,00,00,00,00,f0,ff,ff,7f,02,00,48,00,03,00,00,00,00,00,14,00,9d,01,02,00,01,01,00,00,00,00,00,05,0b,00,00,00,00,00,14,00,fd,a1,02,00,01,01,00,00,00,00,00,05,12,00,00,00,00,00,18,00,ff,01,0f,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00,01,01,00,00,00,00,00,05,12,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00'
+        sd_service WexSd1Own; sd_subkey WexSd1Own '#sd=040000001000000010000000000000004c000000010200000000000520000000210200000102000000000005200000002102000002004c0003000000000018003f000f0001020000000000052000000021020000000014003f000f00010100000000000512000000000018003f000f0001020000000000052000000020020000' "$SD_GOOD"
+        sd_service WexSd1Lnk; sd_subkey WexSd1Lnk '#link' '"SymbolicLinkValue"=hex(6):5c,00,52,00,65,00,67,00,69,00,73,00,74,00,72,00,79,00,5c,00,4d,00,61,00,63,00,68,00,69,00,6e,00,65,00,5c,00,53,00,79,00,73,00,74,00,65,00,6d,00,5c,00,43,00,6f,00,6e,00,74,00,72,00,6f,00,6c,00,53,00,65,00,74,00,30,00,30,00,31,00,5c,00,53,00,65,00,72,00,76,00,69,00,63,00,65,00,73,00,5c,00,57,00,65,00,78,00,53,00,64,00,31,00,57,00,69,00,6e,00,5c,00,53,00,65,00,63,00,75,00,72,00,69,00,74,00,79,00'
+        sd_service WexSd1Ses session; sd_subkey WexSd1Ses "$SD_GOOD"
+        sd_service WexSd1SesOwn session; sd_subkey WexSd1SesOwn '#sd=040000001000000010000000000000004c000000010200000000000520000000210200000102000000000005200000002102000002004c0003000000000018003f000f0001020000000000052000000021020000000014003f000f00010100000000000512000000000018003f000f0001020000000000052000000020020000' "$SD_GOOD"
+    }
+    hive_edit sd_register
+    s0_services_up
+    svc_session_start
+    el_clean; touch "$EL/approve.all"
+    run_as "$ADM" install -m 0755 "$ROOT/probes/rolesprobe64.exe" "$EL/rolesprobe.exe"
+    elprobe() { bprobe "$ADM" 64 runcmd "$(winpath "$EL/rolesprobe.exe")" "$1" 0; }
+
+    for arch in 64 32; do
+        expect_rpass svc_security_windows_layout_lets_users_start_$arch "$STD" $arch svc-start WexSd1Win allowed
+        expect_rpass svc_security_session_service_reads_it_through_session0_$arch "$STD" $arch svc-start WexSd1Ses allowed
+        for s in Old Cut NoDacl NullDacl Far Own Lnk SesOwn; do
+            expect_rpass "svc_security_${s}_gives_the_default_$arch" "$STD" $arch svc-start WexSd1$s denied
+        done
+    done
+    for s in Win Old Cut NoDacl NullDacl Far Own Lnk; do
+        OUT="$(elprobe "svc-start WexSd1$s allowed")" || true
+        grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "the elevated administrator may not start WexSd1$s"; }
+    done
+    ok svc_security_administrator_may_start_them_all
+    # the default lets nobody but administrators change the service
+    for s in NoDacl NullDacl; do
+        RC=0; wine_as "$STD" "C:\\windows\\system32\\sc.exe" delete WexSd1$s >/dev/null 2>&1 || RC=$?
+        [ "$RC" = 5 ] || fail "the standard user's delete of WexSd1$s returned $RC, not 5"
+    done
+    ok svc_security_no_dacl_is_not_everybody
+
+    # the standard user tries to make a descriptor; whatever the registry lets them do, the service manager keeps the
+    # default, at once and after a restart of session 0 (a service manager that reads a descriptor only when it starts
+    # passes the first check without having looked). WexSd1Ren: the user may write to Parameters, not to the service's
+    # key: Parameters cannot be renamed.
+    SOFT=0
+    sd_denied()   # service what
+    {
+        OUT="$(rprobe "$STD" 64 svc-start "$1" denied)" || true
+        if grep -q '^svc-start=PASS' <<<"$OUT"; then ok "svc_security_$2_gives_$1_the_default"
+        else echo "$OUT" >&2; soft_fail "svc_security: $1, $2: the user may start the service"; fi
+    }
+    sd_take()   # service how line-expected
+    {
+        OUT="$(wine_as "$STD" "$ROOT/probes/keyrights64.exe" take "$1" "$2" 2>&1 | tr -d '\r')" || true
+        echo "$1, $2: $(tr '\n' ' ' <<<"$OUT")"
+        grep -qx "$3" <<<"$OUT" || soft_fail "svc_security: $1, $2: no line $3"
+        sd_denied "$1" "a_users_$2"
+        OUT="$(elprobe "svc-start $1 allowed")" || true
+        grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; soft_fail "the elevated administrator may not start $1 any more"; }
+    }
+    sd_take WexSd1Mk create value=0
+    sd_take WexSd1MkOwn owner owner=1307
+    sd_take WexSd1Ren rename rename=c0000022
+    sd_take WexSd1Ren2 rename rename=00000000
+    sd_take WexSd1MkLnk link link=0
+    hive_flush
+    # session 0's service manager starts here with its errors kept (it inherits this stderr)
+    SDERR="$ROOT/s0-svc-security.err"; : > "$SDERR"; chmod 666 "$SDERR"
+    ! s0_services_live || fail "svc_security: session 0's service manager runs before its errors are kept"
+    (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all,err+service WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' \
+        cmd.exe /c exit </dev/null >/dev/null 2>>"$SDERR") || true
+    s0_services_up
+    prefix_server_env "$STD" -k 2>/dev/null || true; prefix_server_env "$STD" -w 2>/dev/null || true
+    for s in Mk MkOwn Ren Ren2 MkLnk; do sd_denied WexSd1$s a_restart; done
+    # the descriptor is read at each opening, and the user cannot fill the log that way
+    for i in 1 2 3; do sd_denied WexSd1Mk "opening_again_$i"; done
+    N="$(grep -a -c '"WexSd1Mk": security descriptor not used' "$SDERR" || true)"
+    [ "$N" = 1 ] || { tail -20 "$SDERR" >&2; soft_fail "svc_security: session 0's service manager says $N times, not once, that WexSd1Mk's descriptor is not used"; }
+    soft_end
+    ok svc_security_a_user_cannot_give_a_service_a_descriptor
+
+    # written while session 0 runs, by a program of session 0 (an update's wine.inf, an installer): it applies at once
+    expect_rpass svc_security_before_a_late_descriptor "$STD" 64 svc-start WexSd1Late denied
+    s0_run reg.exe add 'HKLM\System\CurrentControlSet\Services\WexSd1Late\Security' /v Security /t REG_BINARY \
+        /d "$(sed 's/.*hex://; s/,//g' <<<"$SD_GOOD")" /f >/dev/null || fail "svc_security: the late descriptor could not be written"
+    expect_rpass svc_security_a_late_descriptor_applies_without_a_restart "$STD" 64 svc-start WexSd1Late allowed
+
+    # set by the elevated administrator: the subkey gets it, the key does not, and the user may start the service
+    OUT="$(elprobe 'svc-sd-set WexSd1Cut')" || true
+    grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "the elevated administrator could not set WexSd1Cut's descriptor"; }
+    expect_rpass svc_security_set_descriptor_applies "$STD" 64 svc-start WexSd1Cut allowed
+    # a subkey that is not ours is not written to
+    OUT="$(elprobe 'svc-sd-set WexSd1Own')" || true
+    ! grep -q '^runcmd=PASS' <<<"$OUT" || fail "a descriptor was written into a subkey that a user owns"
+    ok svc_security_a_users_subkey_is_not_written
+    hive_flush
+    sd_values() { K="$1]" awk '/^\[/ { k = ENVIRON["K"]; on = (substr($1, length($1) - length(k) + 1) == k) } on && /^"Security"=hex/ { n++ } END { print n + 0 }' "$M/system.reg"; }
+    [ "$(sd_values '\\Services\\WexSd1Cut')" = 0 ] && [ "$(sd_values '\\Services\\WexSd1Cut\\Security')" = 1 ] ||
+        { grep -a -A8 'WexSd1Cut' "$M/system.reg" >&2; fail "WexSd1Cut's descriptor is not in the subkey only"; }
+    ok svc_security_saved_in_the_subkey_only
+    s0_services_up
+    prefix_server_env "$STD" -k 2>/dev/null || true; prefix_server_env "$STD" -w 2>/dev/null || true
+    expect_rpass svc_security_set_descriptor_persists "$STD" 64 svc-start WexSd1Cut allowed
+    s0_run sc.exe delete WexSd1Cut >/dev/null || true
+    hive_flush
+    [ "$(grep -a -c 'WexSd1Cut' "$M/system.reg")" = 0 ] || { grep -a 'WexSd1Cut' "$M/system.reg" >&2; fail "the deleted service left its key behind"; }
+    ok svc_security_deleted_with_the_service
+    hold_stop
 true; ); section_leave $?; fi
 
 if section c4_unix; then set +e; ( section_enter

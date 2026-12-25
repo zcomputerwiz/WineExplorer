@@ -686,7 +686,7 @@ probes below pass; the decision is the user's (item 7).
 - **Registry grants (item 4).** `ServiceCurrent` and `ActiveComputerName` are Users-writable only while the system role
   is not active (`!sysrun_active`). Without a launcher services.exe and `wineboot --init` run limited and still need
   them.
-- **Service security (item 5).** `Services\<name>\Security` (binary, self-relative) is read at load; the check in
+- **Service security (item 5).** `Services\<name>\Security` (binary, self-relative; since B333 the value `Security` of that subkey) is read at load; the check in
   `OpenService` uses it, else the native default. `SetServiceObjectSecurity` needs `WRITE_DAC` on the handle, takes the
   DACL only (shortcut), writes the value (saved with the machine hive). `QueryServiceObjectSecurity` returns owner,
   group and DACL. sechost's two calls were a semi-stub and `return TRUE`; they now call the RPC functions. This is

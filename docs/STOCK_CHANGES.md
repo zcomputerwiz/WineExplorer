@@ -114,6 +114,38 @@ experimental entry below names its feature.
   so the Windows side is the probe: its executables give the host's rows under Wine at both widths (README). Other
   protocol sequences are not measured, so the test checks ncalrpc only.
 
+## server, services: the registry's rights and the owners of objects as on Windows (BXSRV-41, BXSRV-42, Wine branch `claude/bxsrv-41`, 2026-12-24)
+
+* `server/registry.c` `rename_key` (`check_rename`, `check_rename_tree`): the parent must give KEY_CREATE_SUB_KEY, the key
+  and every key below it DELETE, KEY_QUERY_VALUE, KEY_ENUMERATE_SUB_KEYS and KEY_NOTIFY. While elevation is enforced.
+* `server/registry.c` `key_inherit_sd` (`key_set_creator_sd`): a key below a parent whose own DACL passes nothing on gets
+  its creator as owner and full access for the creator, Administrators and SYSTEM. It had no descriptor of its own.
+* `server/handle.c` `set_security_object`, `server/token.c` `sd_check_owner`: the caller's token must be able to give the
+  owner (its user, a group with SE_GROUP_OWNER, or SeRestorePrivilege enabled), else STATUS_INVALID_OWNER, also if that
+  is the owner already. For every kind of object, while elevation is enforced; creation had this check. The proxies of
+  session 0's objects refuse every descriptor as before, but a foreign owner now with this status.
+  For a registry client of session 0 it is enough that the token holds SeRestorePrivilege and could enable it
+  (`token_may_give_any_owner`): session 0 has the token as it was when the client opened its channel. This opens nothing
+  that was closed: the program can enable the privilege and start a child, whose own channel then has it enabled. Which
+  privileges the token holds is the word of the user's server; session 0 checks the token's user only, so the system
+  role of a user's session counts with SYSTEM's privileges (B133). Below High the privilege does not count.
+  Known differences, for keys only:
+  - a program that holds the privilege and has not enabled it may name any owner (Windows: error 1307);
+  - so may one that has removed the privilege, or lowered its integrity, after it first used the registry;
+  - so may a thread that impersonates a token without the privilege, in a program of a user's session (B335).
+  The first two are part of B336: session 0 has the token as it was at the program's first use of the registry.
+* `server/registry.c` `check_create_subkey`: a link needs KEY_CREATE_LINK on the parent, with KEY_CREATE_SUB_KEY.
+* `server/registry.c` `link_target_allowed`: a link in a user's hive leads into that user's hives only (`<SID>` and
+  `<SID>_Classes`); anything else gives STATUS_ACCESS_DENIED to everybody, elevated or not. Always: it says where a name
+  leads and is no access check. Links in the machine's keys may lead anywhere.
+* `programs/services/services.c` `delete_key_tree`: a service's key is deleted without following links in it.
+  `RegDeleteTreeW` follows them on Windows too and is unchanged.
+* Measured on Windows 11 without elevation, with `scripts/key-rights-probe.c`. Windows gives error 183 where a link lacks
+  KEY_CREATE_LINK, we give 5; the probe accepts any refusal.
+* Test: suite section `key_rights` (that probe as a standard user and as an administrator's limited program, 64 and 32
+  bit; elevated; a link in a user's hive followed by a program of session 0; a service deleted with a link in its key;
+  an impersonating thread, judged in session 0 and shown for a user's session).
+
 ## server: an ACL's own size and its ACEs' sizes are checked (BXSRV-7, Wine branches `claude/acl-valid-standalone` 34b71e7a and `claude/b297-acl-size` 04f98858, 2026-12-16)
 
 * `server/token.c` `acl_is_valid`: an ACL whose own size is below its header or above the data sent is refused, its ACEs
@@ -4649,7 +4681,7 @@ Wine commits (branch `ccr-work`): `edf575a2260`, `9ab7dee645e`, `bd22d5ee0d9`.
   `\pipe\svcctl` endpoint, `__wine_SvcctlStarted`) are created from it. Without the system role nothing changes.
 - `programs/services/rpc.c`, `services.c`, `services.h` (`load_service_security`, `check_client_access`,
   `svcctl_QueryServiceObjectSecurity`, `svcctl_SetServiceObjectSecurity`): the descriptor of a service is the
-  binary `Security` value of its registry key, else the native default; `SetServiceObjectSecurity` needs `WRITE_DAC`
+  binary value `Security` of the subkey `Security` of its registry key (B333; the key itself before 2026-12-24), else the native default; `SetServiceObjectSecurity` needs `WRITE_DAC`
   on the service handle, takes the DACL only (shortcut) and writes the value; `QueryServiceObjectSecurity` returns
   owner, group and DACL (it was `ERROR_CALL_NOT_IMPLEMENTED`). `dlls/sechost/service.c`
   (`QueryServiceObjectSecurity`, `SetServiceObjectSecurity`) call these over RPC; they were a semi-stub (an empty
@@ -4663,7 +4695,7 @@ elevation is enforced; otherwise stock behavior (the build files and the service
 - `configure.ac`, `include/Makefile.in`, `loader/wine.inf.in`: the project program `programs/wexelevate` (source in
   WineExplorer `src/programs/wexelevate`, header `include/wexelevate.h`) is built and installed; `wine.inf` registers the
   demand-start LocalSystem service `wexelevate` ("Application Information", `[WexElevateService]`, all four
-  `[DefaultInstall*.Services]` lists) with a `Security` value that lets Authenticated Users query and start it (a
+  `[DefaultInstall*.Services]` lists) with a `Security\Security` value that lets Authenticated Users query and start it (a
   binary self-relative descriptor, `O:SYG:SYD:(A;;0x2019d;;;AU)(A;;0x2a1fd;;;SY)(A;;0xf01ff;;;BA)`, the default
   descriptor plus `SERVICE_START` for users). Always.
 - `server/token.c` (`create_linked_token`): while elevation is enforced, a caller that is the system role's SYSTEM
@@ -12560,6 +12592,37 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - Follow-up on `claude/temporary-display-mode-r2`: `apply_display_settings` clears `TemporaryMode` only after the sources have their new mode, because the
   desktop's process can hear of the driver's change earlier and would move the windows into the game's mode (from reading, not reproduced);
   `move_windows_with_monitors` remembers hidden windows too, and `maximized_rect` takes no more than the system's frame for a window's (BINT-90).
+## services: a service's descriptor in the subkey Security (B333, Wine branch `claude/service-security-subkey`, 2026-12-24)
+
+- `programs/services/services.c` (`open_service_security_key`, `security_key_trusted`, `valid_service_descriptor`,
+  `load_service_security`, `service_reload_security`, `report_misplaced_security`), `rpc.c`
+  (`svcctl_SetServiceObjectSecurity`, `svcctl_OpenServiceW`), `services.h`,
+  `loader/wine.inf.in` (the `wexelevate` line), `programs/services/tests/service.c` (`test_security_key`).
+- Why: Windows keeps a service's descriptor in `Services\<name>\Security`, value `Security`. We used a value of the
+  service's own key, so a service registered the Windows way got the default descriptor.
+- The old place is not read, moved or deleted; services.exe logs once which services still have a value there. No
+  installation in use has one except the lab machines (the broker's, from wine.inf).
+- Who may write it: the subkey inherits the rights of the service's key, as on Windows (Administrators and SYSTEM). The
+  right to create a subkey is not the right to set the key's values, so while access checks are on the subkey counts
+  only if SYSTEM or Administrators own it and its DACL lets nobody else set values, create subkeys, delete it or change
+  its descriptor (else the default, and `SetServiceObjectSecurity` fails with `ERROR_INVALID_OWNER`). A registry link in
+  its place is not followed. This check is ours; whether Windows has one was not tested. It relies on BXSRV-41.
+- The descriptor is read again whenever a service is opened (`service_reload_security`): a package update restarts
+  session 0 before it writes the registry, so services.exe has not seen a new descriptor when it starts.
+- That a descriptor is not used is logged once for each service (`report_service_security`), not at each opening.
+- A stored descriptor must be `REG_BINARY`, self-relative, inside the value, with an owner, a group and a DACL; anything
+  else gives the default. Before, `IsValidSecurityDescriptor` alone decided: one without a DACL admitted everybody, and
+  offsets outside the value were followed. A DACL without entries is valid and admits nobody.
+- Test: suite section `svc_security` (administrator and standard user, 64 and 32 bit), the module test `services:service`.
+
+## kernelbase: the status block of an asynchronous registry notification is not on the stack (B332, Wine branch `claude/regnotify-status-block`, 2026-12-24)
+
+- `dlls/kernelbase/registry.c` (`RegNotifyChangeKeyValue`): an asynchronous notification gets one static status block; a
+  synchronous one keeps the block on the stack.
+- Why: B332. A layer that implements `NtNotifyChangeKey` itself (App-V, under Click-to-Run Office) writes the block after
+  the function has returned, and overwrote a return address. Windows 11 uses one block in kernelbase's data as well.
+- Test: advapi32 `registry`; Word and Excel 2024 with the race forced.
+
 ## server, ntdll: session 0's programs are not led over a user's link (BXSRV-38, 2026-12-23)
 
 - `server/sysrun.c` (ours): in session 0's server (`session0_server`) each `sysrun_*` file call finds the folder of the path's entry itself
