@@ -28,6 +28,7 @@
 #include <winnls.h>
 #include <winuser.h>
 #include <winreg.h>
+#include <sddl.h>
 #include <winternl.h>
 
 #include "wexhost_unix.h"
@@ -572,6 +573,41 @@ DWORD WINAPI WexPasswordChange( HWND owner, const char *old_password, const char
     SecureZeroMemory( params.old_password, sizeof(params.old_password) );
     SecureZeroMemory( params.new_password, sizeof(params.new_password) );
     if (message && size) lstrcpynA( message, params.message, size );
+    return params.err;
+}
+
+/* the SID of the account whose Unix user this process runs as: in a program that another administrator elevated the token names that one */
+static BOOL own_account_sid( char *buffer, DWORD size )
+{
+    BYTE sid[SECURITY_MAX_SID_SIZE];
+    WCHAR name[128], domain[256];
+    DWORD sid_size = sizeof(sid), domain_size = ARRAY_SIZE(domain);
+    WEX_ACCOUNT account;
+    SID_NAME_USE use;
+    char *string;
+    BOOL ret;
+
+    if (WexAccountGet( NULL, &account ) || !MultiByteToWideChar( CP_UTF8, 0, account.name, -1, name, ARRAY_SIZE(name) )) return FALSE;
+    if (!LookupAccountNameW( NULL, name, sid, &sid_size, domain, &domain_size, &use ) || use != SidTypeUser) return FALSE;
+    if (!ConvertSidToStringSidA( sid, &string )) return FALSE;
+    if ((ret = strlen( string ) < size)) strcpy( buffer, string );
+    LocalFree( string );
+    return ret;
+}
+
+DWORD WINAPI WexPasswordProtectBlank( HWND owner, const char *old_password, BOOL undo )
+{
+    struct password_protect_blank_params params;
+
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    if (!old_password || !old_password[0] || strlen( old_password ) >= sizeof(params.password)) return ERROR_INVALID_PARAMETER;
+    memset( &params, 0, sizeof(params) );
+    if (!own_account_sid( params.sid, sizeof(params.sid) )) return ERROR_NO_SUCH_USER;
+    strcpy( params.password, old_password );
+    params.undo = !!undo;
+    params.err = ERROR_GEN_FAILURE;
+    run_pumped( owner, unix_password_protect_blank, &params );
+    SecureZeroMemory( params.password, sizeof(params.password) );
     return params.err;
 }
 

@@ -416,6 +416,13 @@ struct password_change_params
     DWORD err;
 };
 extern NTSTATUS password_change(void *args);
+struct password_protect_blank_params
+{
+    char sid[80], password[WEX_PASSWORD_UTF8_MAX];
+    BOOL undo;
+    DWORD err;
+};
+extern NTSTATUS password_protect_blank(void *args);
 
 #define WEXHOST_CALL( func, params ) WINE_UNIX_CALL( unix_ ## func, params )
 
