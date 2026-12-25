@@ -114,6 +114,35 @@ experimental entry below names its feature.
   so the Windows side is the probe: its executables give the host's rows under Wine at both widths (README). Other
   protocol sequences are not measured, so the test checks ncalrpc only.
 
+## server: volatile keys over a restart of session 0 (B360, Wine branch `claude/b360-volatile-keys`, 2026-12-24)
+
+* `server/registry.c`: a session 0 that is told to stop (`flush_registry`) writes the volatile keys of the machine, of
+  `.Default` and of each user's hive it holds to `session0.volatile` next to its socket (`save_volatile_keys`), and the
+  next one takes them back (`load_volatile_keys`, `load_volatile_user_keys`). /run is empty after a start of the
+  computer, and the file also names the boot. Only session 0 does this.
+* The file is session 0's own with mode 600, written under another name and renamed. It is removed before it is used, so
+  a file that brings session 0 down does so once. Each part has its length; a cut file is not used at all, and of
+  one with a wrong length in it the parts before that are. A temporary file of a session 0 that was killed while it
+  wrote goes at the next start.
+* The text of a hive's keys is made in memory; that stops as soon as it is over the limit (`value_exceeds`).
+* A user's keys go back only to the server process that had them (uid, pid and start time), when it hands its hive over
+  again. Until then they stay in memory, and a session 0 that is stopped before that writes them again.
+  When that process has ended they go within 10 s, as at a logoff, and their memory is overwritten
+  (`check_volatile_hives`). The reader's line buffers are not: the last lines read may stay in freed memory.
+* A key is made only where none is, below a key that is there and is no link; no link is followed
+  (`create_kept_volatile_key`). Class, descriptor, link and time stay; a key without a descriptor of its own has none
+  afterwards either. A key of which something cannot be read goes with all below it (`load_keys`).
+* `dlls/ntdll/unix/env.c` (`open_volatile_environment`): a new process only opens `HKCU\Volatile Environment`. It used to
+  make it when it was missing, before wineboot did, so the key was an ordinary one, saved in user.reg and dropped at the
+  next load. Stock Wine has this. wineboot's volatile key is a volatile one now, as on Windows.
+* What is left out on purpose stands in KNOWN_BUGS, B360, and above the lists in the code.
+* `save_subkeys`: writing one key is a function of its own now (`save_key`); what it writes is unchanged.
+* `save_subkeys`, `has_saved_subkey`: an ordinary key without values whose subkeys are all volatile was not saved, so it
+  was gone after a restart, and its volatile keys had no place to come back to. Stock Wine has this; every server saves it now.
+* Credentials saved for the logon session only (`CRED_PERSIST_SESSION`) are volatile keys, encrypted as the saved ones:
+  they are in the file for the seconds of a restart, on a file system in memory.
+* Test: suite section `vol_keys` with `scripts/volatile-keys-probe.c` (its make and check pass on Windows 11).
+
 ## server, services: the registry's rights and the owners of objects as on Windows (BXSRV-41, BXSRV-42, Wine branch `claude/bxsrv-41`, 2026-12-24)
 
 * `server/registry.c` `rename_key` (`check_rename`, `check_rename_tree`): the parent must give KEY_CREATE_SUB_KEY, the key
