@@ -12719,3 +12719,14 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - As before: where a part of a window is drawn again, the pixels at the edge of that part can differ slightly from a drawing in one go
   (`StretchBlt` scales each part for itself). Windows that are not enlarged have no such surface.
 - Test: `scripts/wexbuild-root/x11-scaled-window.sh`.
+
+## win32u: a window's placement on a monitor that is not the primary one (B385, Wine branch `claude/placement-monitors`, 2026-12-25)
+
+- `dlls/win32u/window.c` (`placement_workarea_to_screen`, `placement_screen_to_workarea`, new `get_workarea_offset`): work area coordinates are
+  screen coordinates less what bars take from the left and top of the monitor (`rcWork - rcMonitor`). Wine took off `rcWork`, so also the monitor's
+  own place, and `SetWindowPlacement` with an answer of `GetWindowPlacement` looked for the monitor with a place that was another one's. The monitor
+  is still that of the normal rectangle, as given. Measured on Windows 11 (`docs/WINDOWS_MONITOR_DPI.md`, fourth series).
+- `dlls/quartz/window.c` (`BaseControlWindowImpl_GetRestorePosition`): goes back to screen coordinates by the same rule.
+- As before: tool windows and child windows have screen or parent coordinates; one monitor at (0,0) gives the same answers.
+- `dlls/user32/tests/win.c` (`test_window_placement_monitors`): normal, maximized and minimized windows and tool windows on each monitor.
+- Test: `scripts/wexbuild-root/x11-two-monitors.sh` (`PARTS=place`), `scripts/placement-monitors-probe.c`, `scripts/check-placement-monitors.py`.
