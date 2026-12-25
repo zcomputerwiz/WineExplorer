@@ -239,7 +239,112 @@ static HWND find_shell_popup(void)
     return popup;
 }
 
-static int make_art_programs(void)
+struct find_dialog
+{
+    const WCHAR *title;
+    DWORD pid;
+    HWND hwnd;
+};
+
+static BOOL CALLBACK find_dialog(HWND hwnd, LPARAM arg)
+{
+    struct find_dialog *dialog = (void *)arg;
+    WCHAR cls[16], title[64];
+    DWORD pid;
+
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != dialog->pid || !IsWindowVisible(hwnd)) return TRUE;
+    GetClassNameW(hwnd, cls, ARRAYSIZE(cls));
+    GetWindowTextW(hwnd, title, ARRAYSIZE(title));
+    if (wcscmp(cls, L"#32770") || wcscmp(title, dialog->title)) return TRUE;
+    dialog->hwnd = hwnd;
+    return FALSE;
+}
+
+static HWND wait_dialog(const WCHAR *title, DWORD pid)
+{
+    struct find_dialog dialog = {title, pid, NULL};
+    unsigned int i;
+
+    for (i = 0; i < 80 && !dialog.hwnd; i++)
+    {
+        EnumWindows(find_dialog, (LPARAM)&dialog);
+        if (!dialog.hwnd) Sleep(50);
+    }
+    return dialog.hwnd;
+}
+
+static int check_delete_helper(const WCHAR *path)
+{
+    WCHAR app[MAX_PATH], command[2 * MAX_PATH];
+    STARTUPINFOW startup = {0};
+    PROCESS_INFORMATION process;
+    DWORD len, status = 0;
+    HWND warning;
+    BOOL ok;
+
+    len = GetSystemDirectoryW(app, ARRAYSIZE(app));
+    if (!len || len + ARRAYSIZE(L"\\explorer.exe") > ARRAYSIZE(app)) return 2;
+    lstrcpyW(app + len, L"\\explorer.exe");
+    if (swprintf(command, ARRAYSIZE(command), L"explorer.exe /wex-desktop-delete \"%ls\"", path) < 0) return 2;
+    startup.cb = sizeof(startup);
+    if (!CreateProcessW(app, command, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process)) return 2;
+    CloseHandle(process.hThread);
+    warning = wait_dialog(L"File name", process.dwProcessId);
+    ok = warning && PostMessageW(warning, WM_COMMAND, IDOK, 0) &&
+         WaitForSingleObject(process.hProcess, 5000) == WAIT_OBJECT_0 &&
+         GetExitCodeProcess(process.hProcess, &status) && status == 1;
+    CloseHandle(process.hProcess);
+    puts(ok ? "PASS helper displayed File name and rejected the deletion" : "FAIL helper did not reject with File name");
+    return !ok;
+}
+
+static int check_modal_close(HWND tray, BOOL deleting)
+{
+    HWND modal = NULL;
+    RECT rc;
+    unsigned int i;
+
+    if (deleting)
+    {
+        if (!GetClientRect(desktop, &rc)) return 2;
+        /* Marquee from empty space across both fixture folders. */
+        if (!PostMessageW(desktop, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(rc.right - 2, rc.bottom - 50)) ||
+            !PostMessageW(desktop, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(0, 0)) ||
+            !PostMessageW(desktop, WM_LBUTTONUP, 0, MAKELPARAM(0, 0)) ||
+            !PostMessageW(desktop, WM_KEYDOWN, VK_DELETE, 0)) return 2;
+        modal = wait_dialog(L"Confirm Folder Delete", shell_pid);
+    }
+    else
+    {
+        /* The first item occupies the upper-left cell of this fresh desktop. */
+        if (!PostMessageW(desktop, WM_RBUTTONUP, 0, MAKELPARAM(40, 20))) return 2;
+        for (i = 0; i < 80 && !(modal = find_shell_popup()); i++) Sleep(50);
+    }
+    if (!modal)
+    {
+        puts("FAIL no shell modal window before WM_CLOSE");
+        return 2;
+    }
+    if (!SendMessageTimeoutW(desktop, WM_CLOSE, 0, 0, SMTO_BLOCK, 2000, NULL) || IsWindow(desktop))
+    {
+        puts("FAIL WM_CLOSE did not destroy the desktop view");
+        return 2;
+    }
+    /* Let a surviving modal loop unwind; do not confirm a second operation. */
+    if (IsWindow(modal)) PostMessageW(modal, deleting ? WM_COMMAND : WM_KEYDOWN, deleting ? IDYES : VK_ESCAPE, 0);
+    Sleep(500);
+    if ((deleting && wait_dialog(L"Confirm Folder Delete", shell_pid)) ||
+        !SendMessageTimeoutW(tray, WM_NULL, 0, 0, SMTO_BLOCK, 500, NULL))
+    {
+        puts("FAIL a second delete prompt appeared or the tray stopped responding");
+        return 2;
+    }
+    puts("DONE");
+    return 0;
+}
+
+static int make_art_programs(unsigned int count)
 {
     WCHAR dir[MAX_PATH], path[MAX_PATH], target[MAX_PATH];
     unsigned int i;
@@ -247,7 +352,7 @@ static int make_art_programs(void)
     /* FREEZE_ART_TARGET: another program, for example one that is not there */
     if (!GetEnvironmentVariableW(L"FREEZE_ART_TARGET", target, ARRAYSIZE(target))) lstrcpyW(target, L"C:\\windows\\notepad.exe");
     if (FAILED(SHGetFolderPathW(NULL, CSIDL_PROGRAMS | CSIDL_FLAG_CREATE, NULL, 0, dir))) return 2;
-    for (i = 0; i < 150; i++)
+    for (i = 0; i < count; i++)
         if (swprintf(path, ARRAYSIZE(path), L"%ls\\ReviewArt%03u.lnk", dir, i) < 0 ||
             make_link(path, target)) return 2;
     return 0;
@@ -377,9 +482,17 @@ int wmain(int argc, WCHAR **argv)
 
     if (argc == 4 && !wcscmp(argv[1], L"link")) return make_link(argv[2], argv[3]);
     if (argc == 4 && !wcscmp(argv[1], L"menu-link")) return make_menu_link(argv[2], argv[3]);
-    if (argc == 2 && !wcscmp(argv[1], L"art-links")) return make_art_programs();
+    if (argc == 2 && !wcscmp(argv[1], L"art-links")) return make_art_programs(150);
+    if (argc == 2 && !wcscmp(argv[1], L"theme-links")) return make_art_programs(8);
+    if (argc == 3 && !wcscmp(argv[1], L"apply-theme"))
+    {
+        HMODULE module = LoadLibraryW(L"themeui.dll");
+        BOOL (__cdecl *apply)(const WCHAR *) = module ? (void *)GetProcAddress(module, "theme_apply_file") : NULL;
+        return !apply || !apply(argv[2]);
+    }
     if (argc == 3 && !wcscmp(argv[1], L"task-app")) return show_task_app(argv[2]);
     if (argc == 3 && !wcscmp(argv[1], L"set-wallpaper")) return set_test_wallpaper(argv[2]);
+    if (argc == 3 && !wcscmp(argv[1], L"delete-helper")) return check_delete_helper(argv[2]);
     if (argc == 3 && !wcscmp(argv[1], L"open"))
     {
         HANDLE file = CreateFileW(argv[2], GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
@@ -422,6 +535,7 @@ int wmain(int argc, WCHAR **argv)
             if (!desktop) EnumChildWindows(GetShellWindow(), find_desktop_view, 0);
             if (desktop && (close_test || visual || menu || toolbar_test || task_test || wallpaper_test ||
                             open_test || delete_test ||
+                            !wcscmp(argv[1], L"close-menu") || !wcscmp(argv[1], L"close-delete") ||
                             (folder && drives))) break;
         }
         Sleep(250);
@@ -430,6 +544,24 @@ int wmain(int argc, WCHAR **argv)
     {
         fprintf(stderr, "Missing fixture: tray %p desktop %p folder %p drives %p\n", tray, desktop, folder, drives);
         return 2;
+    }
+    if (!wcscmp(argv[1], L"close-menu") || !wcscmp(argv[1], L"close-delete"))
+    {
+        puts("READY");
+        fflush(stdout);
+        if (!wait_file(argv[2])) return 2;
+        return check_modal_close(tray, !wcscmp(argv[1], L"close-delete"));
+    }
+    if (!wcscmp(argv[1], L"healthy"))
+    {
+        puts("READY");
+        fflush(stdout);
+        if (!wait_file(argv[2]) || !open_start_panel(tray)) return 2;
+        puts("START_VISIBLE");
+        fflush(stdout);
+        if (!wait_file(argv[3])) return 2;
+        puts("DONE");
+        return 0;
     }
     add(tray);
     add(desktop);

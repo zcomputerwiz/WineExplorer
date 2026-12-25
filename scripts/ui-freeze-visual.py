@@ -88,6 +88,8 @@ if __name__ == "__main__":
         cool(path)
     elif sys.argv[1] == "watch":
         sys.exit(watch(path))
+    elif sys.argv[1] == "shot":
+        ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).save(path)
     elif sys.argv[1] == "stamp":
         pending = path.with_suffix(".pending")
         pending.write_text(str(time.monotonic_ns()))
