@@ -577,3 +577,30 @@ either width, so it did not establish behavior under a drive-space
 stall. The server-only control returned failure at both widths:
 the sampler completed only after the gate on the foreground wineserver
 was released. That known limit is outside the client-worker fix.
+
+### Batch 1275 integration (the milestone's shell)
+
+The milestone was written before the jobs. What it does on the desktop, in the tray and in the Start menu now follows the same rules:
+
+- **The files can come after the first drawing**, so one function (`place_items` in `desktop_view.c`) puts the icons in their places
+  for every showing. An icon with a stored place goes there whenever its folder has been read. While a folder has not answered, the
+  cells of its files stay free (`get_reserved_places`) and their stored places are not taken for those of deleted files
+  (`tidy_stored_places`). Test: `scripts/wexbuild-root/x11-desktop-late.sh`, with a Desktop that cannot be read and one that hangs.
+- **Arrange Icons By** size, date and type uses what the listing's job has read with the folder. The command asks for a new listing
+  and waits 250 ms for it at the most. The picture of 48 pixels ("Use large icons") is taken in the job too.
+- **A change from outside** (`watch_desktop`) is noticed by a thread that opens the folders itself, and starts a listing without a wait.
+- **Paste and Paste Shortcut** run on a thread of their own; the window's thread only takes the paths from the clipboard.
+- **The user's name and picture** in the Start menu come from a job (AccountsService and a file). The opening waits 50 ms for them the
+  first time and shows the logon name until they are there.
+- **The network icons**: the worker reads the traffic as well as the connections, and the window waits two seconds for it at its end.
+  The list of wireless networks opens in a process of its own from the tray.
+
+Wine lists folders under one lock for the whole process, so while a listing hangs any listing on the shell's thread waits as well. That
+is so in a first logon, when `shellfolders.c` makes the folder shortcuts "My Pictures" and the like: a Desktop that hangs then holds up
+the taskbar. Kernel32 has such a lock too, for all .ini files: while a job reads the `desktop.ini` of a folder that a shortcut on the
+desktop points to and that does not answer, the shell's start waits for it (seen 2026-12-25 with `ui-freeze-preload.c`; not repaired).
+
+Still on the shell's thread: New Folder and New Text Document on the desktop; the pictures of the pinned and frequent programs in the
+Start panel, now also those of the registered browser and mail program; the list of wireless networks when the Start menu opens it;
+connecting to the system bus once when the tray's window is made; the power schemes and the volume icon (`src/dlls/stobject`), which ask
+logind, the processor's profile and the sound server on their timers and when something changes.
