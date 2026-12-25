@@ -858,6 +858,40 @@ static void test_blank_by_an_administrator(void)
     logon( "alpha" );
     ok( in_ring( first ), "the old password back" );
 
+    /* the old password back at once: the record that opened without one is no way into the older one, not for a single logon */
+    fresh();
+    shadow( "$y$one" );
+    logon( "alpha" ); logon( "alpha" );
+    memcpy( first, file.records[0].id, 16 );
+    shadow( "" );
+    protect_blank_logon( &ctx, dir_fd );
+    load();
+    memcpy( second, file.records[0].id, 16 );
+    ok( opens_without_password( second ), "setup: no record that opens without a password" );
+    shadow( "$y$two" );
+    logon( "alpha" );
+    ok( in_ring( first ) && in_ring( second ) && count( 1, WEXPROT_LINK, 0 ) == 1, "the old password back at once" );
+    ok( !opens_without_password( second ) && count( 0, WEXPROT_PASSWORD, 0 ) == 1, "the linked record opens without the password" );
+    shadow( "$y$three" );
+    logon( "beta" );
+    ok( !in_ring( first ) && !in_ring( second ) && file.count == 3, "a reset after it closes both" );
+    shadow( "$y$four" );
+    logon( "alpha" );
+    ok( in_ring( first ) && in_ring( second ), "and that password opens both" );
+
+    /* another password proves nothing: the net stays for one logon, and the older record closed */
+    fresh();
+    shadow( "$y$one" );
+    logon( "alpha" ); logon( "alpha" );
+    memcpy( first, file.records[0].id, 16 );
+    shadow( "" );
+    protect_blank_logon( &ctx, dir_fd );
+    shadow( "$y$two" );
+    logon( "beta" );
+    ok( !in_ring( first ) && count( 0, WEXPROT_FILE, 0 ) == 1 && count( 0, WEXPROT_PASSWORD, 0 ) == 1, "a new password after a blank one" );
+    logon( "beta" );
+    ok( !in_ring( first ) && !count( 0, WEXPROT_FILE, 0 ), "the net at the second logon" );
+
     /* the user's own change to a blank one is no reset */
     fresh();
     shadow( "$y$one" );

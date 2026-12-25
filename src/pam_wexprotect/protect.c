@@ -92,6 +92,7 @@ struct work
     struct opened        *opened;     /* one per record of the file, in its order */
     int                   derived;    /* how many */
     int                   raced;      /* someone else had changed the file before it was written */
+    int                   password_proven;  /* it has opened an older record's protector, which another logon had sealed */
 };
 
 static void __attribute__((format(printf, 2, 3))) report( const struct protect *ctx, const char *format, ... )
@@ -888,7 +889,7 @@ static int open_history( struct work *w, const char *password, int with_password
             index = open_with_password( w, &w->file.records[i], password, w->opened[i].secret, &skipped );
             w->opened[i].tried = 1;
             tried++;
-            if (index >= 0) w->opened[i].yes = progress = 1;
+            if (index >= 0) w->opened[i].yes = w->password_proven = progress = 1;
         }
     } while (progress);
 
@@ -942,7 +943,7 @@ static int logon_once( const struct protect *ctx, int dir_fd, const char *passwo
 {
     uint8_t secret[WEXPROT_SECRET_SIZE], payload[PASSWORD_PAYLOAD_SIZE];
     struct wexprot_record *rec;
-    int index, skipped = 0, changed = 0, new_password = 0, active = 0, again = 0, from_keyring = 0, kept = 0;
+    int index, skipped = 0, changed = 0, new_password = 0, active = 0, again = 0, from_keyring = 0, kept = 0, sealed = 0;
     struct protect_kek kek;
     struct work w;
     uint32_t i;
@@ -1001,7 +1002,7 @@ static int logon_once( const struct protect *ctx, int dir_fd, const char *passwo
                     else wexprot_remove_protector( rec, i );
                 }
                 limit_pending( rec );
-                if (!wexprot_add_protector( rec, WEXPROT_PASSWORD, WEXPROT_ACTIVE, payload, sizeof(payload) )) changed = 1;
+                if (!wexprot_add_protector( rec, WEXPROT_PASSWORD, WEXPROT_ACTIVE, payload, sizeof(payload) )) changed = sealed = 1;
             }
             sodium_memzero( &kek, sizeof(kek) );
         }
@@ -1073,6 +1074,12 @@ static int logon_once( const struct protect *ctx, int dir_fd, const char *passwo
 
     /* without an open current record its password is tried on the older ones all the same, as Windows opens what it can */
     changed |= open_history( &w, password, new_password || !w.opened[0].yes, index >= 0, active );
+    /* The current record was open without a password (an administrator had taken it away), and an earlier password is back: the older record that
+     * it opens is linked to the current one, so it would open without the password too as long as the file protector stays. That one waits for the
+     * next logon in case the password arrives in another form then (D3). This password has just opened what another logon had sealed with it: the
+     * form is the same, and the file protector goes in the write that makes the link */
+    if (sealed && w.password_proven && ctx->automatic != PROTECT_AUTOMATIC_YES && may_drop_file( &w, &w.file.records[0] ))
+        changed |= drop_file_protectors( &w.file.records[0], ctx->automatic == PROTECT_AUTOMATIC_NO );
     /* before the write, which is what the deadline would stop */
     if (kept) ctx->recover( ctx->arg, PROTECT_KEPT );
     if (ctx->domain && !w.opened[0].yes) ctx->recover( ctx->arg, PROTECT_CLOSED );
