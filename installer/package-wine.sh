@@ -421,6 +421,7 @@ install -D -m644 "$SCRIPT_DIR/polkit/49-wexaccounts.rules" "$STAGE_SESSION/etc/p
 cp "$SCRIPT_DIR/systemd/wex-accounts-blank.service" "$SCRIPT_DIR/systemd/wex-accounts-blank.path" "$STAGE_SESSION/lib/systemd/system/"
 install -D -m755 "$SCRIPT_DIR/blank/wex-accounts-blank-reconcile" "$STAGE_SESSION/usr/local/libexec/wineexplorer/wex-accounts-blank-reconcile"
 install -D -m755 "$SCRIPT_DIR/blank/wex-blank-pam.sh" "$STAGE_SESSION/usr/local/libexec/wineexplorer/wex-blank-pam.sh"
+install -D -m755 "$SCRIPT_DIR/blank/wex-pam-update.sh" "$STAGE_SESSION/usr/local/libexec/wineexplorer/wex-pam-update.sh"
 # system tier session 0 (docs/SYSTEM_TIER_WORK_ORDERS.md); enabled by setup-machine-root.sh with WEX_SESSION0=1 (the
 # default for new installs, below)
 cp "$SCRIPT_DIR/systemd/wex-session0.service" "$SCRIPT_DIR/systemd/wex-session0-services.service" "$STAGE_SESSION/lib/systemd/system/"
@@ -620,7 +621,7 @@ fi
 systemctl daemon-reload || true
 # The module that binds an account's protected data to its password, in the common PAM files. When an administrator has changed those by hand
 # pam-auth-update leaves them alone: logons work, and the data stays unbound (docs/DPAPI_SECRETS.md 4.9.11)
-DEBIAN_FRONTEND=noninteractive pam-auth-update --package || true
+/usr/local/libexec/wineexplorer/wex-pam-update.sh package || true
 for pam in common-auth common-session common-password; do
     grep -q '^[^#]*pam_wexprotect' /etc/pam.d/$pam 2>/dev/null ||
         logger -p authpriv.warning -t wineexplorer-session "/etc/pam.d/$pam has no pam_wexprotect line: protected data is not bound to the password as long as one of the three common files has none (see pam-auth-update)" || true
@@ -653,7 +654,7 @@ cat > "$STAGE_SESSION/DEBIAN/prerm" <<'EOF'
 #!/bin/sh
 set -e
 if [ "$1" = remove ]; then
-    DEBIAN_FRONTEND=noninteractive pam-auth-update --package --remove wexprotect || true
+    /usr/local/libexec/wineexplorer/wex-pam-update.sh remove || true
     systemctl --global disable wex-protect-recover.path wex-protect-recover.timer || true
     systemctl disable --now wex-bkrp-key.timer || true
 fi

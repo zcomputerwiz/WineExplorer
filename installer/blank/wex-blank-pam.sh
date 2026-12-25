@@ -40,6 +40,7 @@ PROFILE=$ROOT/usr/share/pam-configs/unix
 # nullok would be a second profile and put the nullok line back)
 DISTRIB=$ROOT/usr/share/wineexplorer/pam-config-unix.distrib
 PAMD=$ROOT/etc/pam.d
+UPDATE=$(dirname -- "$0")/wex-pam-update.sh
 SERVICES=${WEX_BLANK_PAM_SERVICES:-lightdm}
 LINE1='auth [success=ignore default=3] pam_succeed_if.so quiet user ingroup nopasswdlogin'
 LINE2='auth [success=ok default=2] pam_unix.so nullok'
@@ -103,9 +104,9 @@ apply)
     put "$PROFILE.new" "$PROFILE" || die "the profile was not written"
     if [ -z "$ROOT" ]; then
         # without --force: a common-* file that was edited by hand is not overwritten; then this stops and says so
-        out=$(DEBIAN_FRONTEND=noninteractive pam-auth-update --package 2>&1) ||
+        # (it also makes good a run that a power cut stopped, and writes the files to the disk)
+        out=$(sh "$UPDATE" package 2>&1) ||
             die "pam-auth-update refused ($out): resolve the local changes of /etc/pam.d/common-* and run this again"
-        sync -- "$PAMD"/common-* "$PAMD"
     fi
     for s in $SERVICES; do add_group_line "$s" || exit 1; done
     if remaining_nullok; then die "nullok is still in $PAMD"; fi
@@ -117,7 +118,7 @@ undo)
     elif diverted; then
         rm -f -- "$PROFILE"
         dpkg-divert --quiet --remove --rename "$PROFILE" || die "dpkg-divert --remove failed"
-        out=$(DEBIAN_FRONTEND=noninteractive pam-auth-update --package 2>&1) || die "pam-auth-update refused ($out)"
+        out=$(sh "$UPDATE" package 2>&1) || die "pam-auth-update refused ($out)"
     fi
     ;;
 status)

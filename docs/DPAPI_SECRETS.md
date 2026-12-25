@@ -855,14 +855,14 @@ What is new here is packaging, the PAM lines of an image, and tests on an instal
 | File | Where | On |
 |---|---|---|
 | `pam_wexprotect.so` | `/usr/lib/x86_64-linux-gnu/security/` | through the profile of point 2 |
-| the profile `wexprotect` | `/usr/share/pam-configs/` | `pam-auth-update --package` in the postinst |
+| the profile `wexprotect` | `/usr/share/pam-configs/` | `wex-pam-update.sh package` in the postinst (`pam-auth-update --package`, safe against a power cut: `UPDATE_POWER_CUT.md`) |
 | `wex-protect-revoke` | `/usr/local/libexec/wineexplorer/` | drop-in `/usr/lib/systemd/system/user@.service.d/50-wexprotect.conf`: `ExecStopPost=-+... %i` |
 | `wex-protect-recover` | the same | `.service`, `.path`, `.timer` in `/usr/lib/systemd/user/`; **the join** turns `.path` and `.timer` on (`systemctl --global enable`), the leave turns them off: without a domain there is no timer in anybody's session |
 | `wex-bkrp` with its GPL-3.0 text, `wex-bkrp-key` | the same | `wex-bkrp-key.timer` and one start by the join; off by the leave (the cached keys stay, 4.9.5) |
 
 - New dependencies: `libpam0g`, `libsodium23`. The join's own list gets `python3-samba` and `python3-cryptography`; the join only warns when they are missing (accounts then stay on `file`).
 - The build machine needs `libpam0g-dev` and `libsodium-dev`. The module is built without `LAB` and without `PROTECT_TEST_HOOKS`; the image test looks for the hooks' names in it.
-- Removing the package takes the profile out of the stacks first (`prerm`: `pam-auth-update --package --remove wexprotect`). A line whose module is gone does no harm: a logon still works and a wrong password is still refused (tried with `pamtester`).
+- Removing the package takes the profile out of the stacks first (`prerm`: `wex-pam-update.sh remove`). A line whose module is gone does no harm: a logon still works and a wrong password is still refused (tried with `pamtester`).
 
 **2. The profile.** `Default: yes`, `Priority: -10`, type `Additional` for auth, session (`Session-Interactive-Only: yes`) and password, each line `optional pam_wexprotect.so`. Tried in a copy of a plain Debian 13:
 

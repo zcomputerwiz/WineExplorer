@@ -1355,7 +1355,7 @@ if [ "${WEX_SYSRUN_ENABLE:-1}" != "0" ]; then
                 # change that drops nullok, so that only the greeter takes an empty password. From a source checkout the files
                 # are installed from it; on an installed system the package has put them there already.
                 BLANK_SRC="$(dirname -- "$(readlink -f -- "$0")")/../installer"
-                for f in wex-accounts-blank-reconcile wex-blank-pam.sh; do
+                for f in wex-accounts-blank-reconcile wex-blank-pam.sh wex-pam-update.sh; do
                     [ ! -f "$BLANK_SRC/blank/$f" ] || wex_put_file "$BLANK_SRC/blank/$f" "$SYSRUN_DIR/$f" 0755 root:root || die "$f was not installed"
                 done
                 for f in wex-accounts-blank.service wex-accounts-blank.path; do

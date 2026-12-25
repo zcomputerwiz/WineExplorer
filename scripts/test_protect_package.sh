@@ -42,8 +42,8 @@ check "the module reads the machine's accounts map" sh -c "strings '$M' | grep -
 [ "$(nm -D --defined-only "$M" | grep -c ' pam_sm_\(authenticate\|setcred\|open_session\|close_session\|chauthtok\)$')" = 5 ] && ok "all five of them" || bad "all five of them"
 ldd "$M" "$L"/wex-protect-* | grep -q 'not found' && bad "their libraries" || ok "their libraries"
 check "the greeter's module line" grep -qx "LINE3='-auth optional pam_wexprotect.so'" "$R/installer/blank/wex-blank-pam.sh"
-check "postinst puts the profile in" grep -q '^DEBIAN_FRONTEND=noninteractive pam-auth-update --package ||' "$R/installer/package-wine.sh"
-check "prerm takes it out" grep -q 'pam-auth-update --package --remove wexprotect' "$R/installer/package-wine.sh"
+check "postinst puts the profile in" grep -q '^/usr/local/libexec/wineexplorer/wex-pam-update.sh package ||' "$R/installer/package-wine.sh"
+check "prerm takes it out" grep -q '^    /usr/local/libexec/wineexplorer/wex-pam-update.sh remove ||' "$R/installer/package-wine.sh"
 for p in libpam0g libpam-runtime libsodium23; do check "the package depends on $p" sh -c "grep '^Depends: wineexplorer,' '$R/installer/package-wine.sh' | grep -q ' $p,'"; done
 
 if [ "$(id -u)" = 0 ] && command -v pam-auth-update >/dev/null; then
@@ -95,5 +95,45 @@ E
     # changed by hand: left alone, and that is no error
     up --package --force >/dev/null; up --package --remove wexprotect >/dev/null; sed -i '0,/^auth/s//# by hand\nauth/' /etc/pam.d/common-auth; sed -i 's/pam_permit.so/pam_permit.so debug/' /etc/pam.d/common-auth
     before=$(md5sum < /etc/pam.d/common-auth); up --package >/dev/null; [ "$(md5sum < /etc/pam.d/common-auth)" = "$before" ] && ok "a file changed by hand is left alone" || bad "a file changed by hand is left alone"
+    # A power cut in the middle (docs/UPDATE_POWER_CUT.md), here a kill at every rename: the next run of wex-pam-update.sh makes it good
+    U=$R/installer/blank/wex-pam-update.sh; mkdir "$T/perl"
+    cat > "$T/perl/WexCut.pm" <<'E'
+package WexCut;
+use strict; use warnings;
+sub cut {
+    my ($when, $to) = @_; my ($dir, $name) = $to =~ m{^(.*)/([^/]+)$} or return;
+    $name = "record-$name" if $dir eq '/var/lib/pam';
+    return unless "$when-$name" eq $ENV{WEX_CUT};
+    open(my $f, '>', $ENV{WEX_CUT_SEEN}); close $f; kill 'KILL', $$;
+}
+BEGIN { no warnings 'once'; *CORE::GLOBAL::rename = sub ($$) { my ($from, $to) = @_; cut('before', $to); my $r = CORE::rename($from, $to); my $e = $!; cut('after', $to) if $r; $! = $e; return $r; }; }
+1;
+E
+    ours() { for t in auth account password session session-noninteractive; do printf '%s%s ' "$(grep -c '^[^#]*pam_wexprotect' /etc/pam.d/common-$t)" "$(grep -c pam_wexprotect /var/lib/pam/$t)"; done; }
+    rest() { ls -A /etc/pam.d /var/lib/pam | grep -E 'pam-new|\.new$|\.wex-first' | tr '\n' ' '; }
+    clean() { rm -f /var/lib/pam/*.new /var/lib/pam/.wex-first-* /etc/pam.d/*.pam-new; up --package --force >/dev/null; up --package --remove wexprotect >/dev/null; }
+    sums() { md5sum /etc/pam.d/common-[a-z]* /var/lib/pam/* | grep -v pam-old; }
+    cut_at() { rm -f "$T/cut"; WEX_CUT_SEEN=$T/cut WEX_CUT=$1 PERL5OPT="-I$T/perl -MWexCut" sh "$U" "$2" >/dev/null 2>&1; CUT_STATUS=$?; [ -e "$T/cut" ] || bad "a cut $1, $2" "(it was not cut)"; }
+    good='11 00 11 11 00 '
+    clean; sh "$U" package >/dev/null 2>&1; [ "$(ours)$(rest)" = "$good" ] && ok "wex-pam-update.sh puts the profile in" || bad "wex-pam-update.sh puts the profile in" "$(ours)$(rest)"
+    for t in auth account password session session-noninteractive; do for p in before-common after-common before-record after-record; do
+        clean; cut_at $p-$t package; mid=$(ours)
+        # (after the last of the three files there is nothing left that has to be done)
+        [ $CUT_STATUS != 0 ] || [ "$(grep -l '^[^#]*pam_wexprotect' /etc/pam.d/common-* | grep -cv pam-old)" = 3 ] || bad "a cut $p-$t ($mid) is an error" "(status 0)"
+        sh "$U" package >/dev/null 2>&1; r=$?; [ $r = 0 ] && [ "$(ours)$(rest)" = "$good" ] && ok "a cut $p-$t ($mid) is made good" || bad "a cut $p-$t ($mid) is made good" "(status $r, $(ours)$(rest))"
+    done; done
+    before=$(sums); sh "$U" package >/dev/null 2>&1; [ "$(sums)" = "$before" ] && ok "one more run changes nothing" || bad "one more run changes nothing"
+    # taking it out is cut as well: the package's removal runs its script again
+    for p in after-common-auth after-record-auth after-common-password; do
+        clean; sh "$U" package >/dev/null 2>&1; [ "$(ours)" = "$good" ] || bad "the profile is in before it is taken out" "$(ours)"; cut_at $p remove; sh "$U" remove >/dev/null 2>&1
+        [ "$(ours)$(rest)" = '00 00 00 00 00 ' ] && ok "a cut $p while it is taken out is made good" || bad "a cut $p while it is taken out is made good" "$(ours)$(rest)"
+    done
+    # an administrator's own decisions stay: the profile switched off, a line changed by hand (also when the cut came before it)
+    clean; sh "$U" package >/dev/null 2>&1; up --disable wexprotect >/dev/null; sh "$U" package >/dev/null 2>&1; [ "$(ours)" = '00 00 00 00 00 ' ] && ok "a profile that was switched off stays off" || bad "a profile that was switched off stays off" "$(ours)"
+    clean; cut_at after-common-auth package; sed -i '0,/^password/s//password requisite pam_deny.so\n&/' /etc/pam.d/common-password
+    before=$(md5sum < /etc/pam.d/common-password); sh "$U" package >/dev/null 2>&1; [ "$(md5sum < /etc/pam.d/common-password)" = "$before" ] && ok "a line added by hand after a cut is left alone" || bad "a line added by hand after a cut is left alone"
+    # left alone at the first time, put right by the administrator, and then switched off: no mark from before brings it back
+    clean; sed -i '0,/^password/s//password requisite pam_deny.so\n&/' /etc/pam.d/common-password; sh "$U" package >/dev/null 2>&1; r=$?; [ "$r $(rest)" = "0 " ] && ok "a refusal is no error, and leaves no mark" || bad "a refusal is no error, and leaves no mark" "($r $(rest))"
+    up --package --force >/dev/null; up --disable wexprotect >/dev/null; sh "$U" package >/dev/null 2>&1; [ "$(ours)" = '00 00 00 00 00 ' ] && ok "and the profile stays off then too" || bad "and the profile stays off then too" "$(ours)"
 else echo "note: not root on Debian: the PAM order is not checked"; fi
 echo "protect_package: $N checks, $F failures"; [ $F = 0 ] && echo "protect_package=PASS" || { echo "protect_package=FAIL"; exit 1; }

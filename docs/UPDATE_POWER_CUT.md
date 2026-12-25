@@ -24,7 +24,7 @@ it its owner. With a machine root on a file system of its own this last case is 
 | `/etc/pam.d/lightdm`, `lightdm-autologin` (Safe Mode and domain lines) | the package's `postinst` | lines removed with `sed -i`, then added one by one with `>>`: a cut left a logon without them, which lets everybody log on in Safe Mode | whole, and only when something changes |
 | `/etc/pam.d/lightdm` (empty passwords) | `wex-blank-pam.sh` | in place (`cat >`) | whole |
 | Debian's PAM profile without `nullok` | `wex-blank-pam.sh` | renamed, no fsync | whole |
-| `/etc/pam.d/common-*` | `pam-auth-update` | Debian's own way | written to the disk afterwards |
+| `/etc/pam.d/common-*` | `pam-auth-update`, called by `wex-pam-update.sh` | Debian's own way | written to the disk afterwards; what a cut leaves is made good by the next run (below) |
 | `/var/lib/AccountsService/users/administrator` | `postinst`, once | in place | whole |
 | `system.reg`, `user.reg`, `userdef.reg` of the machine root | session 0's server | whole, with fsync | unchanged |
 | the same, by setup itself (elevation value, an old migration) | setup, only when no session 0 runs (first installation) | in place | unchanged: not part of an update |
@@ -36,6 +36,19 @@ it its owner. With a machine root on a file system of its own this last case is 
 | `system32`, `syswow64` and the rest of the machine root's Windows | Wine (`wineboot -u`, `regsvr32`) | Wine's own way, in place | on the disk (`sync -f`) before setup writes its own files. The next setup makes them again: most are links; an empty program file, which Wine would keep as somebody's own, is removed first |
 | accounts and groups | `useradd`, `usermod`, `gpasswd` | their own way, whole | on the disk before setup ends |
 | the packages' own files | dpkg | whole for each file | unchanged |
+
+## `pam-auth-update` that is cut off
+
+`pam-auth-update` replaces five files one after the other, and after each one its own record of it in `/var/lib/pam`. Two gaps outlast a restart
+(found with BXSRV-12, whose profile is new; both keep every logon working, and nothing reports them):
+
+1. **The file is new, its record is old.** The next run takes the difference for an administrator's change and leaves all five files alone, for
+   good. In the measured case `common-auth` had the line of `pam_wexprotect` and the other files did not, so protected data stayed unbound.
+2. **The list of offered profiles (`seen`) is written before the first file.** After a cut there the new profile counts as offered and not wanted.
+
+`wex-pam-update.sh` stands before it in the package's scripts and in `wex-blank-pam.sh`. It finishes the second rename when the record is still there
+under its first name, and it keeps a mark on the disk while our profile is put in the first time, so that the next run asks for it by name. It
+never uses `--force`: a file that an administrator changed is left alone as before. `scripts/test_protect_package.sh` stops the program at each of its renames.
 
 ## A `sysrun.conf` that is cut off
 
