@@ -6,6 +6,12 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## Notepad: Lucida Console at 10 points (Wine branch `copilot/small-faults`, `233679e6`)
+
+* `programs/notepad/main.c`: use the XP–7 default instead of System, scaling the point size at the same DPI as a
+  saved preference. The per-user font settings still take precedence. On WineExplorer the installed substitution
+  maps Lucida Console to DejaVu Sans Mono.
+
 ## windows.web.http, winhttp: the web client of applications, and proxies (Wine branch `claude/web-http`, batch 1269, 2026-12-24)
 
 * `dlls/windows.web.http`, new: `Windows.Web.Http` (client, messages, contents, headers and their value classes), its filter `HttpBaseProtocolFilter` with cookies and the check of server certificates, all over winhttp. The first pieces of it leave
