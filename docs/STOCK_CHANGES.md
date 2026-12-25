@@ -12730,3 +12730,16 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - As before: tool windows and child windows have screen or parent coordinates; one monitor at (0,0) gives the same answers.
 - `dlls/user32/tests/win.c` (`test_window_placement_monitors`): normal, maximized and minimized windows and tool windows on each monitor.
 - Test: `scripts/wexbuild-root/x11-two-monitors.sh` (`PARTS=place`), `scripts/placement-monitors-probe.c`, `scripts/check-placement-monitors.py`.
+
+## winewayland.drv: a popup without an owner stays a toplevel, a new subsurface gets its picture (BINT-114, Wine branch `claude/wayland-frameless-window`, 2026-12-25)
+
+- `dlls/winewayland.drv/window.c`, `is_window_managed`: with the shell compositor every popup is managed, not only an owned one (BINT-18).
+  Without an owner, win32u's hint for the owner is the window behind the popup's upper left corner. As soon as the popup was not active any
+  more, it became a subsurface of that window, with a new surface without a picture, and went when that window was hidden.
+- `WAYLAND_WindowPosChanged`: a subsurface without contents whose window was drawn before is exposed once. A toplevel gets this with its
+  first configure event; a subsurface has none (`UpdateLayeredWindow` before the window is shown, or a surface made anew). This part is for
+  every compositor.
+- Not changed: under a compositor without the shell's protocol such a popup is a subsurface as before, because only a subsurface can be placed
+  there; it is seen now, but goes with the window behind it.
+- Focus: showing such a window with `SW_SHOWNA` leaves the active window alone (checked by the test).
+- Test: `scripts/wexbuild-root/wayland-frameless-windows.sh`.
