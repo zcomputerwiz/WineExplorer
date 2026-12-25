@@ -50,6 +50,7 @@ BEGIN
     IDS_SND_SCHEME_EMPTY   "Please enter a name for the sound scheme."
     IDS_SND_SCHEME_BUILTIN "That name is reserved for a built-in sound scheme."
     IDS_SND_SAVE_FAIL      "The sound scheme could not be saved."
+    IDS_SND_APPLY_FAIL     "Some sound settings could not be saved."
     IDS_EVENT_ASTERISK     "Asterisk"
     IDS_EVENT_CLOSE        "Close Program"
     IDS_EVENT_HAND         "Critical Stop"

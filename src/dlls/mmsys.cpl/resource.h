@@ -29,6 +29,7 @@
 #define IDS_SND_SCHEME_EMPTY     13
 #define IDS_SND_SCHEME_BUILTIN   14
 #define IDS_SND_SAVE_FAIL        15
+#define IDS_SND_APPLY_FAIL       16
 
 #define IDS_EVENT_ASTERISK       30
 #define IDS_EVENT_CLOSE          31

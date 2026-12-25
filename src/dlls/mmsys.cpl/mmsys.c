@@ -403,9 +403,10 @@ static void read_scheme_sounds(const WCHAR *scheme)
     }
 }
 
-static void apply_sounds(void)
+static BOOL apply_sounds(void)
 {
     WCHAR subkey[384], path[MAX_PATH];
+    BOOL ret = TRUE;
     int i;
 
     for (i = 0; i < g_event_count; i++)
@@ -413,15 +414,19 @@ static void apply_sounds(void)
         /* going away from the default sounds for the first time: keep them, or "Windows Default" had nothing to give */
         swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s\\" ORIGINAL_KEY, APPEVENTS_APPS_KEY, g_events[i].key);
         if (!wcsicmp(g_saved_scheme, L".Default") && !read_reg_default_sz(HKEY_CURRENT_USER, subkey, path, ARRAY_SIZE(path)))
-            write_reg_default_sz(HKEY_CURRENT_USER, subkey, g_events[i].saved);
+            if (!write_reg_default_sz(HKEY_CURRENT_USER, subkey, g_events[i].saved)) ret = FALSE;
 
         if (!wcscmp(g_events[i].current, g_events[i].saved)) continue;
         if (!g_events[i].current[0] || !get_sound_path(g_events[i].current, path)) path[0] = 0;
         swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s\\.Current", APPEVENTS_APPS_KEY, g_events[i].key);
         if (write_reg_default_sz(HKEY_CURRENT_USER, subkey, path)) lstrcpyW(g_events[i].saved, g_events[i].current);
+        else ret = FALSE;
     }
-    write_reg_default_sz(HKEY_CURRENT_USER, APPEVENTS_SCHEMES_KEY, g_active_scheme);
-    lstrcpyW(g_saved_scheme, g_active_scheme);
+    if (write_reg_default_sz(HKEY_CURRENT_USER, APPEVENTS_SCHEMES_KEY, g_active_scheme))
+        lstrcpyW(g_saved_scheme, g_active_scheme);
+    else
+        ret = FALSE;
+    return ret;
 }
 
 static int find_scheme_index(const WCHAR *key)
@@ -809,7 +814,12 @@ static INT_PTR CALLBACK SoundsPageProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
         }
         else if (pnm && pnm->code == PSN_APPLY && g_snd_dirty)
         {
-            apply_sounds();
+            if (!apply_sounds())
+            {
+                scheme_message(hwnd, IDS_SND_APPLY_FAIL);
+                SetWindowLongPtrW(hwnd, DWLP_MSGRESULT, PSNRET_INVALID_NOCHANGEPAGE);
+                return TRUE;
+            }
             g_snd_dirty = FALSE;
             return TRUE;
         }
