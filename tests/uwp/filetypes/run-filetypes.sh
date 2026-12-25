@@ -10,6 +10,11 @@
 #
 # RUN_DIR must not exist. The application is the activation test's (../activation/acttest.c). Prints PASS/FAIL lines;
 # overall=0 when everything passed.
+# A screen of its own, never the one of the shell that starts this: all WSL distributions see each other's X servers, and a
+# window of this test in the middle of another test's screen makes that one fail.
+if [ -z "${WEX_OWN_DISPLAY:-}" ]; then
+  exec env -u WAYLAND_DISPLAY WEX_OWN_DISPLAY=1 xvfb-run -a -s '-screen 0 1280x800x24' bash "$0" "$@"
+fi
 set -uo pipefail
 here=$(dirname "$(readlink -f "$0")")
 build=$(readlink -f "$1")
