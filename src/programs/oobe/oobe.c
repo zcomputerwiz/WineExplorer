@@ -948,7 +948,7 @@ static void PopulateComponentsList(HWND hwnd)
     {
         RECT client;
         if (GetClientRect(hList, &client))
-            ListView_SetColumnWidth(hList, 0, client.right);
+            SendMessageA(hList, LVM_SETCOLUMNWIDTH, 0, MAKELPARAM(client.right, 0));
     }
     if (g_ctx.component_count > 0) {
         LVITEMA lvi;
