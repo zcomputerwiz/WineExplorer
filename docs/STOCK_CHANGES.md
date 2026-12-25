@@ -12922,3 +12922,11 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
 - As before: windows with a picture of their own alpha (`UpdateLayeredWindow`), windows without a composed frame, and windows that are not
   enlarged, which have no such surface at all.
 - Test: `scripts/wexbuild-root/x11-scaled-window.sh`.
+
+## server: a sandboxed process can map the user shared data (B368, Wine branch `claude/b368-usd-open`, 2026-12-25)
+
+- `server/mapping.c`: `create_user_data_mapping` keeps a pointer to its section, only when the clients get a sealed, read-only file for it (B244). `open_mapping` gives a
+  handle to that section without a look at its descriptor when exactly `SECTION_MAP_READ` is asked for by its full name. Every other access, every other section and the
+  unsealed fallback take the normal way.
+- Why: B368. A process maps this page with its own token while it starts, and a browser's sandbox gives its processes a token that no descriptor grants anything.
+- Test: `ntdll:om` (`test_sandbox_token`; `om sandbox` runs only that), section `c4_sandbox` of `scripts/test_sysrun_server.sh`.
