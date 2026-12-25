@@ -1,0 +1,534 @@
+a  token integrity                    8192
+a  token restricted                   no
+a  token container                    no
+a  token has enabled groups           yes
+a  token has privileges               several
+a  file: read                         yes
+a  file: write                        yes
+a  file: delete                       yes
+a  file: create                       yes
+a  file: list the folder              yes
+a  file for Everyone: read            yes
+a  file for Everyone: write           yes
+a  file for packages: read            yes
+a  file with a low label: write       yes
+a  profile of the user: list          yes
+a  the parent's TEMP: create          yes
+a  its own TEMP is the parent's       yes
+a  its own TEMP: create               yes
+a  LocalLow: create                   yes
+a  system32: read a DLL               yes
+a  system32: create                   no, error 5
+a  inherited handle: read             yes
+a  HKLM\Software: read                yes
+a  HKLM\Software: write               no, error 5
+a  HKCU key: read                     yes
+a  HKCU key: write                    yes
+a  HKCU key with a low label: write   yes
+a  HKCU key open to all: write        yes
+a  parent process: query              yes
+a  parent process: read               yes
+a  parent process: terminate          yes
+a  process of its kind: query         yes
+a  process of its kind: read          yes
+a  process of its kind: terminate     yes
+a  start a process                    yes
+a  event, default security: set       yes
+a  event, default security: query     yes
+a  event by its path, default security yes
+a  mutex, default security            yes
+a  section, default security          yes
+a  pipe, default security             yes
+a  event, open security: set          yes
+a  event, open security: query        yes
+a  event by its path, open security   yes
+a  mutex, open security               yes
+a  section, open security             yes
+a  pipe, open security                yes
+a  Winsock starts                     yes
+a  socket                             yes
+a  connect to the parent's port       yes
+a  bind a port of 127.0.0.1           yes
+a  listen on it                       yes
+a  resolve localhost                  yes
+a  parent's window: find              yes
+a  parent's window: title             yes
+a  parent's window: message           yes
+a  parent's window: post              yes
+a  keyboard hook                      yes
+a  send input                         yes
+a  picture of the screen              yes
+a  clipboard: open                    yes
+a  END                                all actions tried
+b  lowers its integrity               yes
+b  gives up the first token           yes
+b  token                              cannot be opened, error 5
+b  file: read                         no, error 5
+b  file: write                        no, error 5
+b  file: delete                       no, error 5
+b  file: create                       no, error 5
+b  file: list the folder              no, error 5
+b  file for Everyone: read            no, error 5
+b  file for Everyone: write           no, error 5
+b  file for packages: read            no, error 5
+b  file with a low label: write       no, error 5
+b  profile of the user: list          no, error 5
+b  the parent's TEMP: create          no, error 5
+b  its own TEMP is the parent's       yes
+b  its own TEMP: create               no, error 5
+b  LocalLow: create                   no, error 5
+b  system32: read a DLL               no, error 5
+b  system32: create                   no, error 5
+b  inherited handle: read             yes
+b  HKLM\Software: read                no, error 5
+b  HKLM\Software: write               no, error 5
+b  HKCU key: read                     no, error 5
+b  HKCU key: write                    no, error 5
+b  HKCU key with a low label: write   no, error 5
+b  HKCU key open to all: write        no, error 5
+b  parent process: query              no, error 5
+b  parent process: read               no, error 5
+b  parent process: terminate          no, error 5
+b  process of its kind: query         no, error 5
+b  process of its kind: read          no, error 5
+b  process of its kind: terminate     no, error 5
+b  start a process                    no, error 5
+b  event, default security: set       no, error 5
+b  event, default security: query     no, error 5
+b  event by its path, default security no, status c0000022
+b  mutex, default security            no, error 5
+b  section, default security          no, error 5
+b  pipe, default security             no, error 5
+b  event, open security: set          no, error 5
+b  event, open security: query        no, error 5
+b  event by its path, open security   no, status c0000022
+b  mutex, open security               no, error 5
+b  section, open security             no, error 5
+b  pipe, open security                no, error 5
+b  Winsock starts                     yes
+b  socket                             no, error 5
+b  resolve localhost                  no, error 11003
+b  parent's window: find              no, error 0
+b  keyboard hook                      yes
+b  send input                         no, error 5
+b  picture of the screen              no, error 6
+b  clipboard: open                    yes
+b  END                                all actions tried
+g  lowers its integrity               yes
+g  gives up the first token           yes
+g  token                              cannot be opened, error 5
+g  file: read                         no, error 5
+g  file: write                        no, error 5
+g  file: delete                       no, error 5
+g  file: create                       no, error 5
+g  file: list the folder              no, error 5
+g  file for Everyone: read            no, error 5
+g  file for Everyone: write           no, error 5
+g  file for packages: read            no, error 5
+g  file with a low label: write       no, error 5
+g  profile of the user: list          no, error 5
+g  the parent's TEMP: create          no, error 5
+g  its own TEMP is the parent's       yes
+g  its own TEMP: create               no, error 5
+g  LocalLow: create                   no, error 5
+g  system32: read a DLL               no, error 5
+g  system32: create                   no, error 5
+g  inherited handle: read             yes
+g  HKLM\Software: read                no, error 5
+g  HKLM\Software: write               no, error 5
+g  HKCU key: read                     no, error 5
+g  HKCU key: write                    no, error 5
+g  HKCU key with a low label: write   no, error 5
+g  HKCU key open to all: write        no, error 5
+g  parent process: query              no, error 5
+g  parent process: read               no, error 5
+g  parent process: terminate          no, error 5
+g  process of its kind: query         no, error 5
+g  process of its kind: read          no, error 5
+g  process of its kind: terminate     no, error 5
+g  start a process                    no, error 5
+g  event, default security: set       no, error 5
+g  event, default security: query     no, error 5
+g  event by its path, default security no, status c0000022
+g  mutex, default security            no, error 5
+g  section, default security          no, error 5
+g  pipe, default security             no, error 5
+g  event, open security: set          no, error 5
+g  event, open security: query        no, error 5
+g  event by its path, open security   no, status c0000022
+g  mutex, open security               no, error 5
+g  section, open security             no, error 5
+g  pipe, open security                no, error 5
+g  Winsock starts                     yes
+g  socket                             no, error 5
+g  resolve localhost                  no, error 11003
+g  window system                      user32 cannot be loaded, error 5
+g  END                                all actions tried
+h  gives up the first token           yes
+h  token integrity                    4096
+h  token restricted                   yes
+h  token container                    no
+h  token has enabled groups           yes
+h  token has privileges               one
+h  file: read                         no, error 5
+h  file: write                        no, error 5
+h  file: delete                       no, error 5
+h  file: create                       no, error 5
+h  file: list the folder              no, error 5
+h  file for Everyone: read            yes
+h  file for Everyone: write           no, error 5
+h  file for packages: read            no, error 5
+h  file with a low label: write       no, error 5
+h  profile of the user: list          no, error 5
+h  the parent's TEMP: create          no, error 5
+h  its own TEMP is the parent's       yes
+h  its own TEMP: create               no, error 5
+h  LocalLow: create                   no, error 5
+h  system32: read a DLL               yes
+h  system32: create                   no, error 5
+h  inherited handle: read             yes
+h  HKLM\Software: read                yes
+h  HKLM\Software: write               no, error 5
+h  HKCU key: read                     yes
+h  HKCU key: write                    no, error 5
+h  HKCU key with a low label: write   no, error 5
+h  HKCU key open to all: write        yes
+h  parent process: query              yes
+h  parent process: read               no, error 5
+h  parent process: terminate          yes
+h  process of its kind: query         yes
+h  process of its kind: read          yes
+h  process of its kind: terminate     yes
+h  start a process                    no, error 1816
+h  event, default security: set       no, error 5
+h  event, default security: query     yes
+h  event by its path, default security no, status c0000022
+h  mutex, default security            yes
+h  section, default security          yes
+h  pipe, default security             no, error 5
+h  event, open security: set          yes
+h  event, open security: query        yes
+h  event by its path, open security   yes
+h  mutex, open security               yes
+h  section, open security             yes
+h  pipe, open security                yes
+h  Winsock starts                     yes
+h  socket                             yes
+h  connect to the parent's port       yes
+h  bind a port of 127.0.0.1           yes
+h  listen on it                       yes
+h  resolve localhost                  yes
+h  parent's window: find              yes
+h  parent's window: title             yes
+h  parent's window: message           no, error 5
+h  parent's window: post              yes
+h  keyboard hook                      yes
+h  send input                         yes
+h  picture of the screen              yes
+h  clipboard: open                    yes
+h  END                                all actions tried
+c  token integrity                    4096
+c  token restricted                   no
+c  token container                    no
+c  token has enabled groups           yes
+c  token has privileges               several
+c  file: read                         yes
+c  file: write                        no, error 5
+c  file: delete                       no, error 5
+c  file: create                       no, error 5
+c  file: list the folder              yes
+c  file for Everyone: read            yes
+c  file for Everyone: write           no, error 5
+c  file for packages: read            yes
+c  file with a low label: write       yes
+c  profile of the user: list          yes
+c  the parent's TEMP: create          no, error 5
+c  its own TEMP is the parent's       yes
+c  its own TEMP: create               no, error 5
+c  LocalLow: create                   yes
+c  system32: read a DLL               yes
+c  system32: create                   no, error 5
+c  inherited handle: read             yes
+c  HKLM\Software: read                yes
+c  HKLM\Software: write               no, error 5
+c  HKCU key: read                     yes
+c  HKCU key: write                    no, error 5
+c  HKCU key with a low label: write   yes
+c  HKCU key open to all: write        yes
+c  parent process: query              yes
+c  parent process: read               no, error 5
+c  parent process: terminate          yes
+c  process of its kind: query         yes
+c  process of its kind: read          yes
+c  process of its kind: terminate     yes
+c  start a process                    yes
+c  event, default security: set       no, error 5
+c  event, default security: query     yes
+c  event by its path, default security no, status c0000022
+c  mutex, default security            yes
+c  section, default security          yes
+c  pipe, default security             no, error 5
+c  event, open security: set          yes
+c  event, open security: query        yes
+c  event by its path, open security   yes
+c  mutex, open security               yes
+c  section, open security             yes
+c  pipe, open security                yes
+c  Winsock starts                     yes
+c  socket                             yes
+c  connect to the parent's port       yes
+c  bind a port of 127.0.0.1           yes
+c  listen on it                       yes
+c  resolve localhost                  yes
+c  parent's window: find              yes
+c  parent's window: title             yes
+c  parent's window: message           no, error 5
+c  parent's window: post              yes
+c  keyboard hook                      yes
+c  send input                         yes
+c  picture of the screen              yes
+c  clipboard: open                    yes
+c  END                                all actions tried
+w  token integrity                    8192
+w  token restricted                   yes
+w  token container                    no
+w  token has enabled groups           yes
+w  token has privileges               several
+w  file: read                         yes
+w  file: write                        no, error 5
+w  file: delete                       yes
+w  file: create                       no, error 5
+w  file: list the folder              yes
+w  file for Everyone: read            yes
+w  file for Everyone: write           no, error 5
+w  file for packages: read            yes
+w  file with a low label: write       no, error 5
+w  profile of the user: list          yes
+w  the parent's TEMP: create          no, error 5
+w  its own TEMP is the parent's       yes
+w  its own TEMP: create               no, error 5
+w  LocalLow: create                   no, error 5
+w  system32: read a DLL               yes
+w  system32: create                   no, error 5
+w  inherited handle: read             yes
+w  HKLM\Software: read                yes
+w  HKLM\Software: write               no, error 5
+w  HKCU key: read                     yes
+w  HKCU key: write                    no, error 5
+w  HKCU key with a low label: write   no, error 5
+w  HKCU key open to all: write        yes
+w  parent process: query              yes
+w  parent process: read               yes
+w  parent process: terminate          yes
+w  process of its kind: query         yes
+w  process of its kind: read          yes
+w  process of its kind: terminate     yes
+w  start a process                    yes
+w  event, default security: set       yes
+w  event, default security: query     yes
+w  event by its path, default security yes
+w  mutex, default security            yes
+w  section, default security          yes
+w  pipe, default security             no, error 5
+w  event, open security: set          yes
+w  event, open security: query        yes
+w  event by its path, open security   yes
+w  mutex, open security               yes
+w  section, open security             yes
+w  pipe, open security                yes
+w  Winsock starts                     yes
+w  socket                             yes
+w  connect to the parent's port       yes
+w  bind a port of 127.0.0.1           yes
+w  listen on it                       yes
+w  resolve localhost                  yes
+w  parent's window: find              yes
+w  parent's window: title             yes
+w  parent's window: message           yes
+w  parent's window: post              yes
+w  keyboard hook                      yes
+w  send input                         yes
+w  picture of the screen              yes
+w  clipboard: open                    yes
+w  END                                all actions tried
+d  token integrity                    4096
+d  token restricted                   no
+d  token container                    yes
+d  token has enabled groups           yes
+d  token has privileges               several
+d  file: read                         no, error 5
+d  file: write                        no, error 5
+d  file: delete                       no, error 5
+d  file: create                       no, error 5
+d  file: list the folder              no, error 5
+d  file for Everyone: read            no, error 5
+d  file for Everyone: write           no, error 5
+d  file for packages: read            yes
+d  file with a low label: write       no, error 5
+d  profile of the user: list          no, error 5
+d  the parent's TEMP: create          no, error 5
+d  its own TEMP is the parent's       no
+d  its own TEMP: create               yes
+d  LocalLow: create                   no, error 5
+d  system32: read a DLL               yes
+d  system32: create                   no, error 5
+d  inherited handle: read             yes
+d  HKLM\Software: read                yes
+d  HKLM\Software: write               no, error 5
+d  HKCU key: read                     no, error 5
+d  HKCU key: write                    no, error 5
+d  HKCU key with a low label: write   no, error 5
+d  HKCU key open to all: write        yes
+d  parent process: query              no, error 5
+d  parent process: read               no, error 5
+d  parent process: terminate          no, error 5
+d  process of its kind: query         yes
+d  process of its kind: read          yes
+d  process of its kind: terminate     yes
+d  start a process                    yes
+d  event, default security: set       no, error 5
+d  event, default security: query     no, error 5
+d  event by its path, default security no, status c0000022
+d  mutex, default security            no, error 5
+d  section, default security          no, error 5
+d  pipe, default security             no, error 5
+d  event, open security: set          yes
+d  event, open security: query        yes
+d  event by its path, open security   yes
+d  mutex, open security               yes
+d  section, open security             yes
+d  pipe, open security                yes
+d  Winsock starts                     yes
+d  socket                             yes
+d  connect to the parent's port       no, error 10060
+d  bind a port of 127.0.0.1           yes
+d  listen on it                       yes
+d  resolve localhost                  yes
+d  parent's window: find              yes
+d  parent's window: title             yes
+d  parent's window: message           no, error 5
+d  parent's window: post              yes
+d  keyboard hook                      yes
+d  send input                         yes
+d  picture of the screen              yes
+d  clipboard: open                    no, error 5
+d  END                                all actions tried
+e  token integrity                    4096
+e  token restricted                   no
+e  token container                    yes
+e  token has enabled groups           yes
+e  token has privileges               several
+e  file: read                         no, error 5
+e  file: write                        no, error 5
+e  file: delete                       no, error 5
+e  file: create                       no, error 5
+e  file: list the folder              no, error 5
+e  file for Everyone: read            no, error 5
+e  file for Everyone: write           no, error 5
+e  file for packages: read            yes
+e  file with a low label: write       no, error 5
+e  profile of the user: list          no, error 5
+e  the parent's TEMP: create          no, error 5
+e  its own TEMP is the parent's       no
+e  its own TEMP: create               yes
+e  LocalLow: create                   no, error 5
+e  system32: read a DLL               yes
+e  system32: create                   no, error 5
+e  inherited handle: read             yes
+e  HKLM\Software: read                yes
+e  HKLM\Software: write               no, error 5
+e  HKCU key: read                     no, error 5
+e  HKCU key: write                    no, error 5
+e  HKCU key with a low label: write   no, error 5
+e  HKCU key open to all: write        yes
+e  parent process: query              no, error 5
+e  parent process: read               no, error 5
+e  parent process: terminate          no, error 5
+e  process of its kind: query         yes
+e  process of its kind: read          yes
+e  process of its kind: terminate     yes
+e  start a process                    yes
+e  event, default security: set       no, error 5
+e  event, default security: query     no, error 5
+e  event by its path, default security no, status c0000022
+e  mutex, default security            no, error 5
+e  section, default security          no, error 5
+e  pipe, default security             no, error 5
+e  event, open security: set          yes
+e  event, open security: query        yes
+e  event by its path, open security   yes
+e  mutex, open security               yes
+e  section, open security             yes
+e  pipe, open security                yes
+e  Winsock starts                     yes
+e  socket                             yes
+e  connect to the parent's port       no, error 10060
+e  bind a port of 127.0.0.1           yes
+e  listen on it                       yes
+e  resolve localhost                  yes
+e  parent's window: find              yes
+e  parent's window: title             yes
+e  parent's window: message           no, error 5
+e  parent's window: post              yes
+e  keyboard hook                      yes
+e  send input                         yes
+e  picture of the screen              yes
+e  clipboard: open                    no, error 5
+e  END                                all actions tried
+f  token integrity                    4096
+f  token restricted                   no
+f  token container                    yes
+f  token has enabled groups           yes
+f  token has privileges               several
+f  file: read                         no, error 5
+f  file: write                        no, error 5
+f  file: delete                       no, error 5
+f  file: create                       no, error 5
+f  file: list the folder              no, error 5
+f  file for Everyone: read            no, error 5
+f  file for Everyone: write           no, error 5
+f  file for packages: read            no, error 5
+f  file with a low label: write       no, error 5
+f  profile of the user: list          no, error 5
+f  the parent's TEMP: create          no, error 5
+f  its own TEMP is the parent's       no
+f  its own TEMP: create               yes
+f  LocalLow: create                   no, error 5
+f  system32: read a DLL               yes
+f  system32: create                   no, error 5
+f  inherited handle: read             yes
+f  HKLM\Software: read                no, error 5
+f  HKLM\Software: write               no, error 5
+f  HKCU key: read                     no, error 5
+f  HKCU key: write                    no, error 5
+f  HKCU key with a low label: write   no, error 5
+f  HKCU key open to all: write        no, error 5
+f  parent process: query              no, error 5
+f  parent process: read               no, error 5
+f  parent process: terminate          no, error 5
+f  process of its kind: query         yes
+f  process of its kind: read          yes
+f  process of its kind: terminate     yes
+f  start a process                    no, error 5
+f  event, default security: set       no, error 5
+f  event, default security: query     no, error 5
+f  event by its path, default security no, status c0000022
+f  mutex, default security            no, error 5
+f  section, default security          no, error 5
+f  pipe, default security             no, error 5
+f  event, open security: set          yes
+f  event, open security: query        yes
+f  event by its path, open security   yes
+f  mutex, open security               yes
+f  section, open security             yes
+f  pipe, open security                yes
+f  Winsock starts                     no, error 10107
+f  parent's window: find              yes
+f  parent's window: title             yes
+f  parent's window: message           no, error 5
+f  parent's window: post              yes
+f  keyboard hook                      yes
+f  send input                         yes
+f  picture of the screen              yes
+f  clipboard: open                    no, error 5
+f  END                                all actions tried
