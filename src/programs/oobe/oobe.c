@@ -916,7 +916,7 @@ static void PopulateComponentsList(HWND hwnd)
     SendMessageA(hList, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT);
     memset(&lvc, 0, sizeof(lvc));
     lvc.mask = LVCF_TEXT | LVCF_WIDTH;
-    lvc.cx = 280;
+    lvc.cx = 0;
     lvc.pszText = (LPSTR)"Component";
     SendMessageA(hList, LVM_INSERTCOLUMNA, 0, (LPARAM)&lvc);
 
@@ -943,6 +943,12 @@ static void PopulateComponentsList(HWND hwnd)
         lvi.lParam = i;
         SendMessageA(hList, LVM_INSERTITEMA, 0, (LPARAM)&lvi);
         SetListCheckState(hList, i, g_ctx.components[i].checked ? TRUE : FALSE);
+    }
+    /* Measure after inserting the rows, when any vertical scroll bar is present. */
+    {
+        RECT client;
+        if (GetClientRect(hList, &client))
+            ListView_SetColumnWidth(hList, 0, client.right);
     }
     if (g_ctx.component_count > 0) {
         LVITEMA lvi;
