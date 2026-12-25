@@ -504,8 +504,8 @@ not pixels or popup opening latency.
 
 ### Review follow-up: the icon queue (C2, C3), and asking less often
 
-- Each kind of icon has a limit of its own (`path_job_start_icon`: Programs four, My Recent Documents three, task buttons two) and
-  four of the 13 shell job slots cannot be used by icons. Listings, wallpaper and preflights share those slots and can still contend.
+- Each kind of icon has a limit of its own (Programs four, My Recent Documents three, task buttons two) and
+  four of the 13 ordinary shell job slots cannot be used by icons. Listings, wallpaper and preflights share those slots and can still contend.
   `recent-quota`: with
   eight dead links in My Recent Documents three workers hang and a new file is on the desktop after 117 to 215 ms.
 - The icons of Programs are read by up to four workers from one queue. A thread for each icon was slow on a busy machine: with four
@@ -543,5 +543,37 @@ not pixels or popup opening latency.
   A blocked worker retains only its own in-flight item, so repeated
   resets cannot accumulate obsolete queues. Queue and cancellation
   state are synchronized between workers and the UI.
-- The old gate results are not validation of the merged tree. The
-  batch 1272 WoW64 build and runtime checks remain to be run.
+- The original `shortcut` fixture (a link to a held DOS drive alias)
+  still timed out on the desktop and tray, even when the script exited
+  zero. `CreateProcessW` on the desktop thread can wait for the lookup
+  held by the preflight. Helper startup has its own eight job slots
+  and no longer runs on the desktop thread. The fixture now requires
+  replies from both windows; both replied with both probe widths.
+- Reassembled batch 1272 against Wine `bee4eb07` and rebuilt WoW64.
+  Tests ran in `wexcopilot` with a fresh prefix and Xvfb under
+  `unshare -n`. Widths below refer to the probes, not to a change
+  in the architecture of the running desktop.
+
+| Check | x86_64 | i386 |
+|---|---|---|
+| F5 while Desktop listing was held: Desktop / tray reply | 5 / 1 ms | 1 / 1 ms |
+| `WM_CLOSE` then shell exit during a held Desktop listing | 6 / 25 ms | 13 / 57 ms |
+| `WM_CLOSE` with an icon menu or a delete prompt open | Both passed; second folder remained | Both passed; second folder remained |
+| B359 matrix and direct `/wex-desktop-delete` | 49 checks passed; helper warned and kept both files | 49 checks passed; helper warned and kept both files |
+| Switch to High Contrast Black while one Programs link was held | 8/8 healthy link icons loaded | 8/8 healthy link icons loaded |
+| Icon-pack reset stress | 2,202 icons, zero missing | 1,613 icons, zero missing |
+| Healthy F5, no missing or changed icon cells | 193 ms | 108 ms |
+
+On unmodified batch 1272 the held-listing close test failed at both
+widths. The icon-pack stress run failed to complete at both widths
+(x86_64 reported a page fault). The healthy F5 controls took 969 and
+493 ms, with no missing or changed cells. The separate healthy shell,
+folder and Start screenshots showed the same layout once painted;
+the first x86_64 baseline folder capture was before its task pane
+filled. The captures are not a pixel identity or startup timing claim.
+
+The My Computer Details fixture never intercepted its drive path at
+either width, so it did not establish behavior under a drive-space
+stall. The server-only control returned failure at both widths:
+the sampler completed only after the gate on the foreground wineserver
+was released. That known limit is outside the client-worker fix.
