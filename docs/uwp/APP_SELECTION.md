@@ -56,18 +56,28 @@ fault while four of its six pages ended it. One row a page: does it open, what i
 | Calculator 11.2607.0.0 | Standard (7 + 8 = 15) | yes | nothing found; the same picture as with XamlShim 0.3.32 | |
 | | Menu | yes | nothing found | |
 | | Date calculation | yes | nothing found; the calendar pickers were not opened | |
-| | Scientific, Programmer, Graphing, converters, Settings | not clicked in this round | | |
+| | Scientific, Programmer, Currency, Volume, Length | yes | nothing found; the same pictures as with XamlShim 0.3.32. Currency has no rates (no network in the lab) | |
+| | Settings | yes | nothing found; it shows the version number, which it did not with 0.3.32 | shim: triggers of the application |
+| | Graphing, the other converters | not clicked in this round | | |
 | Clock 11.2610.8.0 | Focus sessions | yes | "Get started" was not clicked | |
-| | Timer | yes | nothing found; no timer was started | shim: lists of framework objects, Uno.UI change 22 (the ring) |
+| | Timer | yes | **a timer does not start**: Clock asks for a scheduled notification first, which is not there | design claude/scheduled-toasts; shim: lists of framework objects, Uno.UI change 22 (the ring) |
 | | Alarm | yes | nothing found; no alarm was made or rang | Wine claude/week-start, claude/datetime-patterns |
 | | Stopwatch | yes | nothing found; it was not started | |
-| | World clock | yes | **the entries of the cities are empty** | Wine claude/secondary-tile, shim: relative pictures; the entries are being looked at |
+| | World clock | yes | nothing found; "Add new location" opens, no city was added | Wine claude/secondary-tile, shim: relative pictures |
 | | Settings | yes | nothing found; its links and switches were not used | |
 | | Sign in | not clicked | signing in is not tested | |
+| Media Player 11.2610.16.0 | Home | yes | elements that should fade in or out appear and disappear at once, on every page | BXAML-100 |
+| | Music, Video | yes | with empty libraries; **a short blue line beside the heading**, the mark of a tab that the application hides | two implementations of WinUI 2's classes, after 0.3.34 |
+| | Play queue | yes | nothing found; empty, nothing was added | |
+| | Playlists | yes | nothing found; no playlist was made | |
+| | Settings | yes | nothing found; "App theme" and "Accent color" open with their choices, none was changed, "Add folder" was not used | Wine claude/uri-identity |
+| | Menu | yes | nothing found; the search was not used | |
+| | Playing | **no** | nothing plays yet, no file was opened; casting is not there (Windows.Media.Casting.CastingDevicePicker) | to do |
 | Notepad, Terminal, Microsoft Store | | to do | | Terminal ends at its start (BXAML-94); the Store shows its frame only |
 
-Lab runs of 2026-12-24 on wexgpo3: Wine of batch 1267 with the branches that wait for review, XamlShim wex/navigation 0eb303d4, English (US). Not a
-shipped image: there Timer and Alarm still end Clock until those branches and a shim after 0.3.33 are in it.
+Lab runs of 2026-12-24 on wexgpo3: Wine of batch 1267 with the branches that wait for review, XamlShim wex/navigation 0eb303d4 (Media Player and the
+later rows 55c86c0b), English (US). Not a shipped image: there Timer and Alarm still end Clock, and Media Player does not start, until those
+branches and a shim after 0.3.33 are in it.
 
 ## Results
 
