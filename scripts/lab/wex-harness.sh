@@ -73,6 +73,8 @@ keep() { mkdir -p "$K"; cp -a "$@" "$K/" 2>/dev/null; }
 # x11-two-monitors.sh), and a test whose display number another one uses as well gets no window at all (batch 1272, the
 # first module tests: xvfb-run -a looks only at the files of its own distribution). With nothing but the loopback device.
 alone() { unshare -n bash -c 'ip link set lo up || exit 97; exec "$@"' alone "$@"; }
+# for a test that needs the network: an X display number that no distribution uses
+free_display() { local n=$((400 + BASHPID % 500)); while grep -q "X11-unix/X$n\$" /proc/net/unix || [ -e /tmp/.X$n-lock ]; do n=$((n + 1)); done; echo $n; }
 keepas() { mkdir -p "$K"; cp -a "$1" "$K/$2" 2>/dev/null; }   # one file under a name of its own
 
 : > "$H/step"
@@ -278,7 +280,7 @@ record_hang() # prefix: the threads of its processes with what they wait for, an
 modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: no summary line; -2: no failures, but an
           # exit code, 124 when it hung after the summary), its exit code and the number of tests that ran into its .res
 {
-    local dt=$1 a=$2 sfx=${3:-} d=${1%%:*} t=${1#*:} e dir iv ru flags n c rc w seal
+    local dt=$1 a=$2 sfx=${3:-} d=${1%%:*} t=${1#*:} e dir iv ru flags n c rc w seal disp
     e=$B/dlls/$d/tests/$a-windows/${d}_test.exe
     dir=/var/tmp/wt$TAG-$d-$t-$a$sfx
     rm -rf "$dir"; mkdir -p "$dir"
@@ -292,9 +294,11 @@ modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: 
     # a minute before the limit, what it hangs in is written down
     ( trap 'kill $s 2>/dev/null' TERM; sleep $((MODLIMIT - 60)) & s=$!; wait $s && record_hang "$dir/pfx" > "$dir/hang.log" 2>&1 ) >/dev/null 2>&1 &
     w=$!
-    seal=alone; case "$dt" in msxml3:httpreq|windows.web.http:http) seal= ;; esac   # they ask servers on the network
+    seal=alone disp=-a
+    case "$dt" in   # these ask servers on the network
+    msxml3:httpreq|windows.web.http:http|crypt32:cert|crypt32:chain) seal= disp="-n $(free_display)" ;; esac
     ( cd "$dir" && $seal $ru env -u WAYLAND_DISPLAY -u XDG_RUNTIME_DIR $iv WINEPREFIX=$dir/pfx WINEDEBUG=$wd \
-        timeout $MODLIMIT xvfb-run -a -s '-screen 0 1280x800x24' "$B/wine" "$e" "$t" > win.log 2> debug.log ); rc=$?
+        timeout $MODLIMIT xvfb-run $disp -s '-screen 0 1280x800x24' "$B/wine" "$e" "$t" > win.log 2> debug.log ); rc=$?
     kill $w 2>/dev/null; wait $w 2>/dev/null
     # apart while it runs, or a line of the debug channels can land inside the summary (rpcrt4:server in batch 1265: passed,
     # and read as "ended without a summary")

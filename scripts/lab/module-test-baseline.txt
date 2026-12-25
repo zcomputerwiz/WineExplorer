@@ -25,6 +25,8 @@
 #
 # winhttp has only its url row: winhttp:winhttp and winhttp:notification ask test.winehq.org and other servers, so their
 # counts depend on the network (22 failures and a time-out in the lab, with and without our changes); run them by hand.
+# crypt32:cert and crypt32:chain fetch certificates and lists from servers too, and are run with the network; without it
+# cert has 2 failures (4113, 4114: CRYPT_E_REVOCATION_OFFLINE) and chain ends early after 3 (from 4549 on).
 #
 # rpcrt4:rpc and rpcrt4:server are serial: both listen on the fixed TCP port 4114 (rpc.c endpoint, server.c PORT),
 # which their x86_64 and i386 runs share on the host, so run side by side one of them fails (rpcrt4:server in
@@ -46,6 +48,21 @@ comdlg32:finddlg                 0    0
 comdlg32:fontdlg                 0    0
 comdlg32:itemdlg                 0    0
 comdlg32:printdlg                0    0
+crypt32:base64                   0    0
+crypt32:cert                     0    0
+crypt32:chain                    0    0
+crypt32:crl                      0    0
+crypt32:ctl                      0    0
+crypt32:encode                   0    0
+crypt32:main                     0    0
+crypt32:message                  0    0
+crypt32:msg                      0    0
+crypt32:object                   0    0
+crypt32:oid                      0    0
+crypt32:protectdata              0    0
+crypt32:sip                      0    0
+crypt32:store                    0    0
+crypt32:str                      0    0
 coremessaging:coremessaging      0    0
 d2d1:d2d1                        0    0
 d3d10core:d3d10core              0    0   serial
