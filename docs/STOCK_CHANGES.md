@@ -12267,3 +12267,22 @@ without the host, as before.
 - `dlls/mfmediaengine/main.c`: `IMFMediaEngine::SetMuted` only noted the wish and sent the event; the sound went on. `media_engine_apply_volume` now
   gives the audio renderer 0 while the engine is muted, and `SetMuted` calls it. `GetVolume` keeps telling the volume that was set.
 - Checked by recording the output of a private sound server (440 Hz, full and half volume, muted, loud, paused).
+
+## winegstreamer: the media source waits for its reader before the parser is taken apart (Wine branch `claude/media-source`, 2026-12-24)
+
+- `dlls/winegstreamer/media_source.c` (`media_source_Shutdown`, `stream_get_buffer`): the thread that waits for the parser's next buffer does so outside of
+  the critical section. `Shutdown` woke it and freed the streams at once, together with the condition it was waiting for. The streams are
+  switched off first now, and `Shutdown` waits until the reader has left.
+- `dlls/winegstreamer/wg_parser.c` (`wg_parser_stream_disable`): also wakes who waits for a buffer of the stream.
+- Before, a source that was closed while it played could hang, crash or damage the heap. Provoked with `mfmediaengine`'s test on two processors that
+  four idle loops occupied, too: 3 of 8 runs before, none of 20 after.
+
+## mfmediaengine: a topology that cannot be set is an error (Wine branch `claude/media-source`, 2026-12-24)
+
+- `dlls/mfmediaengine/main.c` (`media_engine_session_events_Invoke`): `MESessionTopologySet` with a failure raises `MF_MEDIA_ENGINE_EVENT_ERROR` with the
+  session's reason. Without an audio device, for example, an application waited for ever; now it is told `MF_E_NO_AUDIO_PLAYBACK_DEVICE` (0xc00d4e84).
+
+## mfplat: MFCreateMFByteStreamOnStreamEx (Wine branch `claude/media-source`, 2026-12-24)
+
+- `dlls/mfplat/main.c`: a byte stream over a Windows Runtime stream, by `shcore`'s `CreateStreamOverRandomAccessStream` (delayed import). It was a stub.
+  Used by `MediaSource.CreateFromStream` and `MediaPlayer.SetStreamSource`.
