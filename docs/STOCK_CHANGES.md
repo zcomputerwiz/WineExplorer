@@ -12628,6 +12628,15 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   window did not follow the mouse at all (wexcomp `interactive.c`, `xdg.c`, `view_impl.set_resizing`).
 - Test: `scripts/wexbuild-root/wayland-mouse-resize.sh`.
 
+## winewayland: the place that the compositor gave a window is not asked for again (BINT-109) (2026-12-25)
+
+- `dlls/winewayland.drv/wayland_zones.c` (`item_position()`, `wayland_zone_place()`), `waylanddrv.h`, `wayland_surface.c`, `window.c`: while the user drags
+  a window, the driver keeps the place the compositor reported last, and the one the window has until its thread has taken it, and asks for neither.
+  It asked for each step in turn, late, and between monitors of different scales converted with the wrong scale, so the drag ran against itself.
+  When the program refuses or changes the move, the compositor is asked for the place where the window is.
+- The shell's part is ours: `src/dlls/wexshell/linux_windows.c` (`scale_window_inner()`).
+- Test: `scripts/wexbuild-root/wayland-drag-monitors.sh`.
+
 ## services: a service's descriptor in the subkey Security (B333, Wine branch `claude/service-security-subkey`, 2026-12-24)
 
 - `programs/services/services.c` (`open_service_security_key`, `security_key_trusted`, `valid_service_descriptor`,

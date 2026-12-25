@@ -1170,7 +1170,9 @@ static BOOL scale_window_inner( HWND hwnd, LPARAM lparam )
         struct linux_window *lw = host_window( hwnd );
         BOOL previous = internal_begin( lw, TRUE );
 
-        SetWindowPos( hwnd, NULL, rect.left, rect.top, width, height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER );
+        /* The top left is left out and not repeated: the user may be dragging the window across the monitors, and it
+         * would go back to where it was when its rectangle was read (BINT-109). */
+        SetWindowPos( hwnd, NULL, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER );
         internal_end( lw, previous );
     }
     return TRUE;

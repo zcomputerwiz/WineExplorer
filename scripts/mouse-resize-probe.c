@@ -17,16 +17,21 @@
  * along with this program; if not, see <https://www.gnu.org/licenses/>.
  */
 
-/* mouse-resize-probe SECONDS [limit]: a window of 400x300 at 400,250 with a blue client area. Prints a line
+/* mouse-resize-probe SECONDS [limit | plain | slow | refuse | snap | hop | aware | bare]: a window of 400x300 at 400,250 with a blue client area. Prints a line
  * "window L T R B client L T R B" whenever its place or size has changed, and "enter" and "exit" for WM_ENTERSIZEMOVE and
- * WM_EXITSIZEMOVE. limit: WM_GETMINMAXINFO allows 300x200 to 500x400.
+ * WM_EXITSIZEMOVE. limit: WM_GETMINMAXINFO allows 300x200 to 500x400. slow: it takes 40 ms for each new place.
+ * After its first three seconds, refuse: it stays where it is; snap: its left edge goes to the next multiple of 50; hop: a
+ * second after it has come to a new place it moves by 90,70, and back again after half a second. aware: the program knows
+ * the DPI of each monitor and answers WM_DPICHANGED (a line "dpi N") with the place it is given.
+ * bare: a window without a frame, dragged by its upper edge; nothing changes its size when a monitor gets another scale.
  * Build: x86_64-w64-mingw32-gcc -municode -o mouse-resize-probe.exe mouse-resize-probe.c -lgdi32 -luser32 */
 
 #include <windows.h>
 #include <stdio.h>
 #include <wchar.h>
 
-static BOOL limit;
+static BOOL limit, slow, refuse, snap, hop, bare;
+static DWORD start;
 
 static LRESULT CALLBACK proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
 {
@@ -42,6 +47,30 @@ static LRESULT CALLBACK proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam 
             info->ptMaxTrackSize.y = 400;
         }
         return 0;
+    case WM_WINDOWPOSCHANGING:
+    {
+        WINDOWPOS *pos = (WINDOWPOS *)lparam;
+        if (pos->flags & SWP_NOMOVE) break;
+        if (slow) Sleep( 40 );
+        if (GetTickCount() - start < 3000) break;
+        if (refuse) pos->flags |= SWP_NOMOVE;
+        if (snap) pos->x = (pos->x + 25) / 50 * 50;
+        break;
+    }
+    case WM_NCHITTEST:
+    {
+        POINT pt = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
+        if (!bare) break;
+        ScreenToClient( hwnd, &pt );
+        return pt.y < 30 ? HTCAPTION : HTCLIENT;
+    }
+    case WM_DPICHANGED:
+    {
+        const RECT *r = (const RECT *)lparam;
+        printf( "dpi %u\n", LOWORD(wparam) );
+        SetWindowPos( hwnd, 0, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE );
+        return 0;
+    }
     case WM_ENTERSIZEMOVE: printf( "enter\n" ); break;
     case WM_EXITSIZEMOVE: printf( "exit\n" ); break;
     }
@@ -53,16 +82,26 @@ int wmain( int argc, WCHAR **argv )
     WNDCLASSW wc = { .style = CS_HREDRAW | CS_VREDRAW, .lpfnWndProc = proc, .lpszClassName = L"mouse-resize-probe" };
     RECT last = {0}, last_client = {0};
     DWORD end = GetTickCount() + (argc > 1 ? _wtoi( argv[1] ) : 60) * 1000;
+    DWORD moved = 0;
+    POINT rest = { 400, 250 };
     HWND hwnd;
     MSG msg;
 
     setvbuf( stdout, NULL, _IONBF, 0 );
     limit = argc > 2 && !wcscmp( argv[2], L"limit" );
+    slow = argc > 2 && !wcscmp( argv[2], L"slow" );
+    refuse = argc > 2 && !wcscmp( argv[2], L"refuse" );
+    snap = argc > 2 && !wcscmp( argv[2], L"snap" );
+    hop = argc > 2 && !wcscmp( argv[2], L"hop" );
+    bare = argc > 2 && !wcscmp( argv[2], L"bare" );
+    if (argc > 2 && !wcscmp( argv[2], L"aware" )) SetProcessDpiAwarenessContext( DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 );
+    else if (argc > 2 && !limit) SetProcessDpiAwarenessContext( DPI_AWARENESS_CONTEXT_SYSTEM_AWARE );   /* so Wine does not enlarge it */
+    start = GetTickCount();
     wc.hInstance = GetModuleHandleW( NULL );
     wc.hCursor = LoadCursorW( NULL, (const WCHAR *)IDC_ARROW );
     wc.hbrBackground = CreateSolidBrush( RGB( 0, 0, 255 ));
     RegisterClassW( &wc );
-    hwnd = CreateWindowW( wc.lpszClassName, L"Resize", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 400, 250, 400, 300, 0, 0, wc.hInstance, 0 );
+    hwnd = CreateWindowW( wc.lpszClassName, L"Resize", (bare ? WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX : WS_OVERLAPPEDWINDOW) | WS_VISIBLE, 400, 250, 400, 300, 0, 0, wc.hInstance, 0 );
     SetForegroundWindow( hwnd );
     while ((int)(end - GetTickCount()) > 0 && IsWindow( hwnd ))
     {
@@ -78,6 +117,18 @@ int wmain( int argc, WCHAR **argv )
                     client.left, client.top, client.right, client.bottom );
             last = rect;
             last_client = client;
+            moved = GetTickCount();
+        }
+        if (hop && (rect.left != rest.x || rect.top != rest.y) && GetTickCount() - moved > 1000)
+        {
+            rest.x = rect.left;
+            rest.y = rect.top;
+            printf( "hop\n" );
+            SetWindowPos( hwnd, 0, rect.left + 90, rect.top + 70, 0, 0, SWP_NOSIZE | SWP_NOZORDER );
+            for (moved = GetTickCount(); GetTickCount() - moved < 500; Sleep( 10 ))
+                while (PeekMessageW( &msg, 0, 0, 0, PM_REMOVE )) DispatchMessageW( &msg );
+            SetWindowPos( hwnd, 0, rect.left, rect.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER );
+            printf( "back\n" );
         }
         Sleep( 10 );
     }
