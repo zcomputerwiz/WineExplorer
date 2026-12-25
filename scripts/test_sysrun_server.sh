@@ -197,6 +197,7 @@ c7_installers    c5_build           n   c7
 c7_msi           c5_build           n   c7
 c7_owner         c5_build           n   c7
 c7_links         c5_build           n   c7
+c7_wam           c5_build           n   c7
 c7_s4            c5_build           n   c7
 c7_s2            c5_build           n   c7
 c7_s3            c5_build           n   c7
@@ -6293,6 +6294,97 @@ as_wine()   # user args: a Wine program of a user's own (limited) session, outpu
     local u="$1"; shift
     wine_as "$u" "$@" 2>/dev/null | tr -d '\r'
 }
+
+if section c7_wam; then set +e; ( section_enter
+# The token broker and elevated programs: Wine's web_core tests against the local test authority, as in c4_wam, by an
+# elevated program with the user's broker running, by one without a broker (none may stay behind: the broker does not
+# run elevated), and by a limited program after that. The homes of the program and of the broker are printed: a broker
+# in the machine root's home would show here.
+rm -f "$ROOT/wam-port"
+python3 -I "$SRC/tests/wam/test_authority.py" "$ROOT/wam-port" 2> "$ROOT/wam-authority.log" &
+WAM_AUTH=$!
+for _ in $(seq 50); do [ -s "$ROOT/wam-port" ] && break; sleep 0.1; done
+[ -s "$ROOT/wam-port" ] || { kill "$WAM_AUTH" 2>/dev/null || true; fail "wam: the test authority did not start"; }
+install -m 755 "$BUILD/dlls/windows.security.authentication.web.core/tests/x86_64-windows/windows.security.authentication.web.core_test.exe" "$ROOT/probes/web_core_x86_64.exe"
+WAM_DEBUG=-all,err+tokenbroker,warn+webcore,warn+tokenbroker WAM_URL="http://127.0.0.1:$(cat "$ROOT/wam-port")/" WAM_HOMES="$ROOT/wam-homes"
+wam7_fail() { kill "$WAM_AUTH" "$WAM_WATCH" 2>/dev/null || true; fail "$@"; }
+wam7_env() { runuser -u "$ADM" -- env -i HOME="/home/$ADM" USER="$ADM" LOGNAME="$ADM" PATH=/usr/bin:/bin LANG=C DISPLAY=":$DNUM" WINEDEBUG=$WAM_DEBUG \
+    WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' WEBCORE_TEST_AUTHORITY="$WAM_URL" timeout "$@"; }
+wam7_brokers() { local q; for q in $(pgrep -u "$ADM" -f 'tokenbroker[.]exe'); do grep -q '^Name:.*timeout' "/proc/$q/status" 2>/dev/null || echo "$q"; done; }
+wam7_none()   # no broker, no accounts
+{
+    pkill -9 -u "$ADM" -f 'tokenbroker[.]exe' 2>/dev/null || true
+    for _ in $(seq 50); do [ -n "$(wam7_brokers)" ] || break; sleep 0.1; done
+    rm -rf "/home/$ADM/.local/share/wineexplorer/tokenbroker"; : > "$WAM_HOMES"
+}
+wam7_watch()   # the homes of both programs, while they run
+{
+    local q; set +e
+    while sleep 0.2; do
+        for q in $(pgrep -u "$ADM" -f 'tokenbroker[.]exe|web_core_x86_64[.]exe'); do
+            case "$(tr '\0' ' ' < "/proc/$q/cmdline" 2>/dev/null)" in *tokenbroker.exe*) echo -n "broker: ";; *web_core_x86_64.exe*) echo -n "program: ";; *) continue;; esac
+            { tr '\0' '\n' < "/proc/$q/environ" | grep -E '^(HOME|WINEPREFIX)=' | sort | tr '\n' ' '; } 2>/dev/null || true; echo
+        done >> "$WAM_HOMES" 2>/dev/null || true
+    done
+}
+wam7_result()   # case log: the summary; true when the tests ran without a failure
+{
+    echo "$1: $(grep -a 'tests executed' "$2" | tail -1 | tr -d '\r')"; sort -u "$WAM_HOMES" | sed 's/^/    /'
+    ! grep -aq 'Test failed' "$2" && grep -aq 'tests executed' "$2" && return 0
+    grep -a ':webcore:' "$2" | tail -5 >&2
+    grep -aE 'Test failed|warn:|err:' "$2" | sort | uniq -c | sort -rn | head -20 >&2; return 1
+}
+wam7_elevated()   # name log [file]: the tests by an elevated program; with file, tokenbroker.exe instead and its exit code there
+{
+    printf '@echo off\r\nset WINEDEBUG=%s\r\nset WEBCORE_TEST_AUTHORITY=%s\r\n%s web_core > %s 2>&1\r\nexit 0\r\n' "$WAM_DEBUG" "$WAM_URL" \
+        "$(winpath "$ROOT/probes/web_core_x86_64.exe")" "$(winpath "$2")" > "$ROOT/wam7.cmd"
+    # and the broker itself, started by an elevated program, ends with 1
+    [ -z "${3:-}" ] || printf 'tokenbroker.exe\r\n>%s echo broker=%%errorlevel%%\r\nexit 0\r\n' "$(winpath "$3")" > "$ROOT/wam7.cmd"
+    chmod 644 "$ROOT/wam7.cmd"; el_cmd "$1" "$ADM" "$(winpath "$ROOT/wam7.cmd")"
+}
+el_up "$ADM"; : > "$WAM_HOMES"; wam7_watch & WAM_WATCH=$!
+wam7_none; wam7_env 280 "$BUILD/wine" tokenbroker.exe > "$ROOT/wam7-broker.log" 2>&1 & sleep 4
+wam7_env 200 "$BUILD/wine" "$ROOT/probes/web_core_x86_64.exe" web_core > "$ROOT/wam7-1.log" 2>&1 || true
+wam7_result "limited broker, limited program" "$ROOT/wam7-1.log" || wam7_fail "wam: a limited program with the user's broker"
+
+wam7_none; wam7_env 280 "$BUILD/wine" tokenbroker.exe > "$ROOT/wam7-broker.log" 2>&1 & sleep 4
+wam7_elevated c7_wam_elevated "/home/$ADM/wexel/wam7-2.log"
+wam7_result "limited broker, elevated program" "/home/$ADM/wexel/wam7-2.log" || { cat "$ROOT/wam7-broker.log" >&2; wam7_fail "wam: an elevated program with the user's broker"; }
+ok c7_wam_an_elevated_program_is_served_by_the_users_broker
+
+wam7_none
+wam7_elevated c7_wam_first "/home/$ADM/wexel/wam7-3.log"
+echo "no broker, elevated program: $(grep -a 'tests executed' "/home/$ADM/wexel/wam7-3.log" | tail -1 | tr -d '\r')"; sort -u "$WAM_HOMES" | sed 's/^/    /'
+[ -z "$(wam7_brokers)" ] || wam7_fail "wam: a broker that an elevated program started runs"
+rm -f "/home/$ADM/wexel/wam7-broker.txt"
+wam7_elevated c7_wam_broker - "/home/$ADM/wexel/wam7-broker.txt"
+[ "$(tr -d '\r' < "/home/$ADM/wexel/wam7-broker.txt")" = broker=1 ] || { cat "/home/$ADM/wexel/wam7-broker.txt" >&2; wam7_fail "wam: the broker runs elevated"; }
+ok c7_wam_no_broker_runs_elevated
+
+: > "$WAM_HOMES"
+wam7_env 200 "$BUILD/wine" "$ROOT/probes/web_core_x86_64.exe" web_core > "$ROOT/wam7-4.log" 2>&1 || true
+wam7_result "after that, limited program" "$ROOT/wam7-4.log" || wam7_fail "wam: a limited program after an elevated one"
+ok c7_wam_a_limited_program_has_a_broker_after_an_elevated_one
+
+# with the user's shell: it starts the broker for the elevated program, as the user's ordinary program and with the user's prefix
+wam7_none; el_down "$ADM"   # its holder has the desktop: the shell comes first
+wine_as "$ADM" reg add 'HKCU\Software\Wine\Explorer\Desktops\Default' /v EnableShell /t REG_DWORD /d 1 /f >/dev/null 2>&1 ||
+    wam7_fail "wam: the EnableShell key"
+WAM_DEBUG="$WAM_DEBUG,+wexstart,trace+webcore"
+wam7_env 280 "$BUILD/wine" explorer.exe /desktop=Default,1280x800 /shell > "$ROOT/wam7-shell.log" 2>&1 & sleep 15
+pgrep -u "$ADM" -f 'C:.windows.system32.explorer.exe /desktop=Default' > /dev/null || { tail -20 "$ROOT/wam7-shell.log" >&2; wam7_fail "wam: no shell"; }
+el_up "$ADM"
+wam7_elevated c7_wam_shell "/home/$ADM/wexel/wam7-5.log"
+wam7_result "no broker, the user's shell, elevated program" "/home/$ADM/wexel/wam7-5.log" ||
+    { tail -20 "$ROOT/wam7-shell.log" >&2; wam7_fail "wam: an elevated program for which the shell starts the broker"; }
+grep -q '^broker: ' "$WAM_HOMES" || wam7_fail "wam: no broker was seen"
+! grep '^broker: ' "$WAM_HOMES" | grep -q "WINEPREFIX=$M" || wam7_fail "wam: the broker has the machine root's prefix"
+ok c7_wam_the_users_shell_starts_the_broker_for_an_elevated_program
+pkill -9 -u "$ADM" -f 'C:.windows.system32.explorer.exe /desktop=Default' 2>/dev/null || true
+wine_as "$ADM" reg delete 'HKCU\Software\Wine\Explorer\Desktops\Default' /f >/dev/null 2>&1 || true
+wam7_none; kill "$WAM_AUTH" "$WAM_WATCH" 2>/dev/null || true
+el_down "$ADM"
+true; ); section_leave $?; fi
 
 if section c7_links; then set +e; ( section_enter
 # BXSRV-37: the system group is for what lies in the machine root. An elevated program that goes through a link which a user can make or
