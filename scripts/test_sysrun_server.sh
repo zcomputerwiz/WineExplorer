@@ -2530,9 +2530,9 @@ bp()   # name user arch mode args...: the probe must print "<mode>=PASS"
 # a user32 program keeps WinSta0 in existence, as the shell does in a session; the broker makes the secure desktop in it
 el_up()
 {
-    # The server and service children inherit bootstrap stderr. Preserve it in
-    # S6 runs; otherwise their gated denial-site diagnostics disappear.
-    local log=/dev/null
+    # The server, the services and what they start (the consent windows) inherit this stderr. It is kept: Xlib and
+    # wineserver write there why they end a program (B278), and S6 runs their gated denial-site diagnostics.
+    local log="$ROOT/el-wine.log"
     [ "${WEX_E1S6_LAB:-0}" != 1 ] || log="$ROOT/e1s6-wine.log"
     [ -z "${WEX_EL_LOG:-}" ] || log="$WEX_EL_LOG"   # diagnostics: keep server/service stderr of a normal run
     local ready="$ROOT/el_hold.$1" i sd_pid t0=$SECONDS
@@ -5250,7 +5250,7 @@ input_secure() { [[ "$(input_now)" == *"err 5"* ]]; }
 wait_input_default() { local i; for i in $(seq 1 30); do [ "$(input_now)" = Default ] && return 0; sleep 1; done; return 1; }
 consent_alive() { local p; for p in $(pgrep -f "$1"); do grep -q '^State:.*Z' "/proc/$p/status" 2>/dev/null || return 0; done; return 1; }   # a live (not zombie) process
 # B278: capture on failure. The test broker appends its consent decisions (request id, image, consent pid, exit code)
-# to $EL/broker.log; the service's own stderr is not kept.
+# to $EL/broker.log. A program that Xlib ends (exit code 1, no answer, no exit record) says why in el-wine.log (el_up).
 el_consent_ps() { local p; for p in $(pgrep -f 'system32.consent[_]test'); do echo "consent_test unix pid $p: $(grep '^State:' "/proc/$p/status" 2>/dev/null) $(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -o '/testid [0-9a-f]*')"; done; }
 el_evidence()
 {
@@ -5263,6 +5263,8 @@ el_evidence()
         done
         echo "--- B278 evidence: the broker's consent log"; cat "$EL/broker.log" 2>&1 || true
         echo "--- B278 evidence: consent processes now"; el_consent_ps || true
+        echo "--- B278 evidence: the end of the error output of the server, the services and the consent windows"
+        tail -n 40 "$ROOT/el-wine.log" 2>&1 || true
         echo "--- B278 evidence: kernel messages"; dmesg 2>/dev/null | tail -n 20 | grep -i -E 'segfault|killed|oom|trap' || true
     } >&2
     return 0
@@ -5384,12 +5386,14 @@ bprobe "$ADM" 64 concurrent "$(winpath /home/$ADM/wexel/a.exe)" "$(winpath /home
 for _ in $(seq 1 90); do [ "$(ls "$EL"/consent.*.shown 2>/dev/null | wc -l)" = 2 ] && break; sleep 1; done
 [ "$(ls "$EL"/consent.*.shown 2>/dev/null | wc -l)" = 2 ] || { cat "$ROOT/conc.log" >&2; el_evidence; fail "two consent windows expected"; }
 sleep 0.5
-# B278: which window got which answer, and the consent processes then (the broker's log names each request's pid)
+# B278: which window got which answer, and the consent processes before and then (the broker's log names each request's
+# pid): one that is missing before the answers did not end because of them
+{ echo "before the answers, $(date +%T.%N):"; el_consent_ps; } > "$ROOT/conc.ps"
 for f in "$EL"/consent.*.shown; do
     if grep -qF 'wexel\a.exe' "$f"; then touch "${f%.shown}.approve"; echo "c5_concurrent: approved ${f##*/}"
     else touch "${f%.shown}.cancel"; echo "c5_concurrent: cancelled ${f##*/}"; fi
 done
-el_consent_ps > "$ROOT/conc.ps"
+{ echo "after them, $(date +%T.%N):"; el_consent_ps; } >> "$ROOT/conc.ps"
 wait "$CSP" || { cat "$ROOT/conc.log" >&2; cat "$ROOT/conc.ps" >&2; el_evidence; fail "concurrent consent"; }
 grep -q '^concurrent=PASS' "$ROOT/conc.log" || { cat "$ROOT/conc.log" >&2; cat "$ROOT/conc.ps" >&2; el_evidence; fail "concurrent consent: no PASS"; }
 ok c5_approving_one_request_does_not_approve_the_other
