@@ -305,6 +305,13 @@ DWORD WINAPI WexAccountSetPicture( HWND owner, const char *name, const char *uni
  * killed or stopped answering after both new passwords were sent, message says what to try. Clear the passwords afterwards. */
 #define WEX_PASSWORD_UTF8_MAX 512
 DWORD WINAPI WexPasswordChange( HWND owner, const char *old_password, const char *new_password, char *message, DWORD size );
+/* The user's own password is about to be removed (an empty one set, which PAM does not see): what CryptProtectData protects with it
+ * opens without a password from now on (docs/DPAPI_SECRETS.md 4.8.5). It changes no password. ERROR_SUCCESS: go on, also when nothing
+ * is protected. ERROR_INVALID_PASSWORD: old_password does not open the data. Any other: it did not work, also not at a second try. After
+ * an error nothing has changed, and the data stays closed when the password is removed all the same.
+ * undo: the password was certainly not removed after all; never on a guess, or the data closes at the next logon without one.
+ * It can take some seconds; the owner's messages are handled meanwhile. */
+DWORD WINAPI WexPasswordProtectBlank( HWND owner, const char *old_password, BOOL undo );
 
 /* The LightDM greeter protocol (logonui.exe).  WexGreeterRead returns one event as text; see dlls/wexhost/greeter.c. */
 DWORD WINAPI WexGreeterConnect( void );

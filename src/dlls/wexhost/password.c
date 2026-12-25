@@ -37,12 +37,15 @@
 #include "config.h"
 #define PASSWD_PROGRAM "/usr/bin/passwd"
 #define PASSWD_WAIT_MS 120000   /* for one answer: a domain controller, a module that seals secrets */
+#define BLANK_PROGRAM "/usr/local/libexec/wineexplorer/wex-protect-blank"
+#define BLANK_WAIT_MS 15000     /* it gives itself 6 s */
 #endif
 
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -214,6 +217,91 @@ static enum password_result exchange_password( const char *old_password, const c
     return old_sent ? PASSWORD_WRONG : PASSWORD_NO_SERVICE;
 }
 
+/* ---- the own password is removed: the protected data has to open without it (docs/DPAPI_SECRETS.md 4.8.5) ---- */
+
+enum blank_result
+{
+    BLANK_DONE,      /* these four are the exit codes of wex-protect-blank */
+    BLANK_NO,        /* the password does not open the data; nothing was changed */
+    BLANK_NOTHING,   /* nothing is protected yet */
+    BLANK_FAILED,
+    BLANK_KILLED     /* it did not end by itself: what it has done is not known */
+};
+
+static enum blank_result run_protect_blank( const char *sid, const char *password, int undo )
+{
+    static const char *const environment[] = { "LC_ALL=C", "PATH=/usr/bin:/bin", NULL };
+    int input[2], alive[2], status = 0, ended = 0;
+    struct pollfd pfd;
+    pid_t pid;
+
+    if (pipe2( input, O_CLOEXEC )) return BLANK_FAILED;
+    if (pipe2( alive, O_CLOEXEC ))
+    {
+        close( input[0] );
+        close( input[1] );
+        return BLANK_FAILED;
+    }
+    if (!(pid = fork()))
+    {
+        /* its output is the pipe that closes when it ends; it has nothing to say there */
+        dup2( input[0], 0 );
+        dup2( alive[1], 1 );
+        dup2( alive[1], 2 );
+        signal( SIGPIPE, SIG_DFL );
+        if (undo) execle( BLANK_PROGRAM, "wex-protect-blank", "--undo", sid, (char *)NULL, (char *const *)environment );
+        else execle( BLANK_PROGRAM, "wex-protect-blank", sid, (char *)NULL, (char *const *)environment );
+        _exit( 127 );
+    }
+    close( input[0] );
+    close( alive[1] );
+    if (pid > 0)
+    {
+        answer( input[1], password );
+        pfd.fd = alive[0];
+        pfd.events = POLLIN;
+        while (!ended)
+        {
+            char text[256];
+            int ready = poll( &pfd, 1, BLANK_WAIT_MS );
+            ssize_t n;
+
+            if (ready < 0 && errno == EINTR) continue;
+            if (ready <= 0) break;
+            n = read( alive[0], text, sizeof(text) );
+            if (n < 0 && errno == EINTR) continue;
+            ended = n <= 0;
+        }
+        if (!ended) kill( pid, SIGKILL );
+        while (waitpid( pid, &status, 0 ) < 0 && errno == EINTR) ;
+    }
+    close( input[1] );
+    close( alive[0] );
+    if (pid <= 0) return BLANK_FAILED;
+    if (!ended || !WIFEXITED(status)) return BLANK_KILLED;
+    return WEXITSTATUS(status) < BLANK_FAILED ? WEXITSTATUS(status) : BLANK_FAILED;
+}
+
+static enum blank_result protect_blank( const char *sid, const char *password, int undo )
+{
+    enum blank_result result;
+    const struct passwd *pw;
+    char path[1024];
+
+    if (strpbrk( password, "\r\n" )) return BLANK_FAILED;
+    if (access( BLANK_PROGRAM, X_OK ))
+    {
+        /* a computer without the module has bound nothing to a password, unless there is a file from before */
+        if (!(pw = getpwuid( getuid() )) || snprintf( path, sizeof(path), "%s/.local/share/wineexplorer/protect/%s", pw->pw_dir, sid ) >= (int)sizeof(path))
+            return BLANK_FAILED;
+        return access( path, F_OK ) && errno == ENOENT ? BLANK_NOTHING : BLANK_FAILED;
+    }
+    if ((result = run_protect_blank( sid, password, undo )) >= BLANK_FAILED) result = run_protect_blank( sid, password, undo );
+    /* After an error the caller may count on it that nothing has changed. The password is still there, so this is no guess. */
+    if (result == BLANK_KILLED && !undo) run_protect_blank( sid, password, 1 );
+    return result == BLANK_KILLED ? BLANK_FAILED : result;
+}
+
 #ifndef WEX_PASSWORD_TEST
 
 #include <ntstatus.h>
@@ -248,6 +336,25 @@ NTSTATUS password_change( void *args )
         params->err = ERROR_GEN_FAILURE;
         break;
     default:                 params->err = ERROR_NOT_SUPPORTED; break;
+    }
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS password_protect_blank( void *args )
+{
+    struct password_protect_blank_params *params = args;
+    enum blank_result result;
+
+    params->sid[sizeof(params->sid) - 1] = 0;
+    params->password[sizeof(params->password) - 1] = 0;
+    result = protect_blank( params->sid, params->password, params->undo );
+    explicit_bzero( params->password, sizeof(params->password) );
+    TRACE( "undo %d, result %u\n", params->undo, result );
+    switch (result)
+    {
+    case BLANK_DONE: case BLANK_NOTHING: params->err = ERROR_SUCCESS; break;
+    case BLANK_NO:                       params->err = ERROR_INVALID_PASSWORD; break;
+    default:                             params->err = ERROR_GEN_FAILURE; break;
     }
     return STATUS_SUCCESS;
 }

@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
 # test_password_exchange.sh: how wexhost changes the user's own password (src/dlls/wexhost/password.c), without Wine.
-#   1. with scripts/fake-passwd.sh in passwd's place: every way the exchange can end
+#   1. with scripts/fake-passwd.sh in passwd's place: every way the exchange can end; the same for wex-protect-blank, which is
+#      run before the own password is removed
 #   2. as root, with the machine's own passwd and PAM: an account in a copy of /etc that only this script sees (a mount
 #      namespace), so the machine is not changed. Skipped with a note where that is not possible.
 # Last line: password_exchange=PASS or =FAIL.
@@ -33,7 +34,7 @@ OUT=$(mktemp -d) || exit 2
 trap 'rm -rf "$OUT"' EXIT
 FAIL=0
 cp "$SRC/scripts/fake-passwd.sh" "$OUT/passwd" && chmod 755 "$OUT/passwd"
-cc -O1 -g -Wall -Wextra -fsanitize=address,undefined -DPASSWD_WAIT_MS=3000 -DPASSWD_PROGRAM="\"$OUT/passwd\"" \
+cc -O1 -g -Wall -Wextra -fsanitize=address,undefined -DPASSWD_WAIT_MS=3000 -DPASSWD_PROGRAM="\"$OUT/passwd\"" -DBLANK_WAIT_MS=1000 -DBLANK_PROGRAM="\"$OUT/blank\"" \
     -o "$OUT/exchange" "$SRC/scripts/password-exchange-test.c" || { echo "password_exchange=FAIL (build)"; exit 1; }
 
 check() {   # check NAME MODE INPUT RESULT PASSWORD-AFTER [LOG]
@@ -57,10 +58,41 @@ check "a passwd that does not answer"     hang   'old-secret\nnew-secret\n' 'no 
 check "a passwd killed after both new passwords"  kill-after 'old-secret\nnew-secret\n' uncertain old-secret kill-after
 check "a passwd hanging after both new passwords" hang-after 'old-secret\nnew-secret\n' uncertain old-secret hang-after
 
+# wex-protect-blank's stand-in logs its arguments and its input, and does what the first line of the file "todo" says: a number is the exit
+# code, "hang" never ends, "crash" is killed. Each run takes one line.
+cat > "$OUT/blank" <<'E'
+#!/bin/bash
+D=$(dirname "$0"); read -r todo < "$D/todo"; sed -i 1d "$D/todo"; IFS= read -r pw; echo "$* [$pw]" >> "$D/log"
+case $todo in hang) exec sleep 30 ;; crash) kill -KILL $$ ;; *) exit "$todo" ;; esac
+E
+chmod 755 "$OUT/blank"
+blank() {   # blank NAME blank|undo "TODO..." RESULT "RUNS, each: arguments"
+    local got want r
+    printf '%s\n' $3 > "$OUT/todo"; rm -f "$OUT/log"; want=
+    got=$(printf 'old-secret\n' | "$OUT/exchange" "$2" S-1-5-21-1-2-3-1001 2>"$OUT/errors")
+    for r in $5; do [ $r = undo ] && want+="--undo S-1-5-21-1-2-3-1001 [old-secret]"$'\n' || want+="S-1-5-21-1-2-3-1001 [old-secret]"$'\n'; done
+    if [ "$got" = "$4" ] && [ "$(cat "$OUT/log")" = "${want%$'\n'}" ] && [ ! -s "$OUT/errors" ]; then echo "ok $1"
+    else echo "FAIL $1: '$got', runs: $(cat "$OUT/log")"; cat "$OUT/errors"; FAIL=1; fi
+}
+blank "the data opens without a password"         blank 0 done do
+blank "the password does not open the data"       blank 1 no do
+blank "nothing is protected yet"                  blank 2 nothing do
+blank "one failure, then it works"                blank "3 0" done "do do"
+blank "two failures: nothing has changed"         blank "3 3" failed "do do"
+blank "it cannot be started"                      blank "127 127" failed "do do"
+blank "it hangs once"                             blank "hang 0" done "do do"
+blank "it hangs twice: the change is taken back"  blank "hang hang 0" failed "do do undo"
+blank "it is killed twice"                        blank "crash crash 0" failed "do do undo"
+blank "the undo"                                  undo  0 done undo
+blank "an undo that hangs is not undone again"    undo  "hang hang" failed "undo undo"
+rm "$OUT/blank"
+got=$(printf 'old-secret\n' | "$OUT/exchange" blank S-1-5-21-1-2-3-1001); [ "$got" = nothing ] && echo "ok a computer without the module" ||
+    { echo "FAIL a computer without the module: $got"; FAIL=1; }
+
 have_tools() { local t; for t in passwd useradd chpasswd chage runuser unshare; do command -v $t >/dev/null || return 1; done; }
 if [ "$(id -u)" != 0 ] || ! have_tools; then
     echo "note: the part with the real passwd needs root and Debian's account tools: skipped"
-elif cc -O1 -Wall -Wextra -DPASSWD_WAIT_MS=60000 -DPASSWD_PROGRAM='"/usr/bin/passwd"' -o "$OUT/exchange-real" "$SRC/scripts/password-exchange-test.c"; then
+elif cc -O1 -Wall -Wextra -DPASSWD_WAIT_MS=60000 -DPASSWD_PROGRAM='"/usr/bin/passwd"' -DBLANK_WAIT_MS=1000 -DBLANK_PROGRAM='"/nonexistent"' -o "$OUT/exchange-real" "$SRC/scripts/password-exchange-test.c"; then
     mkdir "$OUT/real"; mv "$OUT/exchange-real" "$OUT/real/"; chmod 755 "$OUT"
     unshare --mount --propagation private bash "$SRC/scripts/test_password_exchange.sh" real "$OUT/real" > "$OUT/real.log" 2>&1
     cat "$OUT/real.log"

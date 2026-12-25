@@ -474,6 +474,13 @@ reset. The passwords are never an argument, in the environment or in a file, and
 way, so a domain user can change the domain password. With no new password the call only checks the old one: it leaves `passwd` at the prompt for the new
 one. User Accounts asks for that before it removes the own password.
 
+**Removing the own password** is not seen by PAM: the accounts helper sets an empty one, and at the next logon that would look like an
+administrator's reset, which closes the data that `CryptProtectData` protects. So the dialog calls `WexPasswordProtectBlank` with the old password right
+before it: `wex-protect-blank` then runs as the user and makes the data open without a password (`DPAPI_SECRETS.md` 4.8.5). The order: everything that waits for the
+user first; the check of the old password; this call; the empty password at once. If the empty password is then certainly not set, the same call takes it back (`undo`); when that is
+not certain, it is left. When the call fails, the dialog says that saved passwords and keys will stay closed, and the user decides. The password goes to the program
+through a pipe, as with `passwd`. Test: `scripts/test_password_exchange.sh`.
+
 **A blank password** cannot be changed this way: Debian's `common-password` has no `nullok`, so `passwd` refuses an empty old password. A
 limited user without a password is told that an administrator gives the first one. Two ways to open this, neither taken here: the helper could
 accept `WEXA_SET_PASSWORD` from an account for itself while it is in `nopasswdlogin` (a new permission for the verdict "user"), or `nullok`

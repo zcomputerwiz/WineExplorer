@@ -106,6 +106,7 @@
 @ stdcall WexAccountGet(str ptr)
 @ stdcall WexAccountSetPicture(long str str)
 @ stdcall WexPasswordChange(long str str ptr long)
+@ stdcall WexPasswordProtectBlank(long str long)
 # Network Connections (netshell.dll, wzcdlg.dll)
 @ stdcall WexNetList(ptr long ptr)
 @ stdcall WexNetGetDetails(str ptr)
