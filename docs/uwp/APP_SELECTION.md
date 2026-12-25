@@ -72,7 +72,7 @@ fault while four of its six pages ended it. One row a page: does it open, what i
 | | Playlists | yes | nothing found; no playlist was made | |
 | | Settings | yes | nothing found; "App theme" and "Accent color" open with their choices, none was changed, "Add folder" was not used | Wine claude/uri-identity |
 | | Menu | yes | nothing found; the search was not used | |
-| | Playing | yes | "Open file(s)" with MP3, FLAC, M4A, WMA, MP4: sound, title, artist, album and cover, the bar, the times, pause; a file that cannot be played gets the application's message. **A video has sound but no picture**; the background was not compared with Windows; casting is not there | BXAML-102, 108, 112, 119, 120 |
+| | Playing | yes | "Open file(s)" with MP3, FLAC, M4A, WMA, MP4: sound, title, artist, album and cover, the bar, the times, pause; a file that cannot be played gets the application's message. a video of 4 s in 640x360 with its picture. Long and large videos, seeking in one and full screen were not tried; the looks were not compared with Windows; casting is not there | BXAML-102, 105, 108, 112, 119, 120 |
 | Notepad, Terminal, Microsoft Store | | to do | | Terminal ends at its start (BXAML-94); the Store shows its frame only |
 
 Lab runs of 2026-12-24 on wexgpo3: Wine of batch 1267 with the branches that wait for review, XamlShim wex/navigation 0eb303d4 (Media Player and the
