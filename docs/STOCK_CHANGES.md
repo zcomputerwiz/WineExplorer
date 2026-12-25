@@ -12688,3 +12688,12 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   redirect (`no_redirect`: `catroot`, `catroot2`, `driversstore`, `drivers\etc`, `logfiles`, `spool`), now compared as whole names. Before, `spoolss.dll` counted as part of
   `spool`: the 32-bit one replaced the 64-bit one in `system32`, `localspl.dll` did not load, and every 64-bit program that prints got error 1722.
 - Test: `c2_system32_and_syswow64_link_to_dlls_of_their_own_kind`; on installed disks `scripts/lab/installed-disk-widths.sh`.
+
+## ntdll: folder listings do not wait for each other (B383, Wine branch `claude/dir-mutex`, 2026-12-25)
+
+- `dlls/ntdll/unix/file.c` (`NtQueryDirectoryFile`, `pin_directory`, `get_dir_cache_entry`), `server.c` (`server_get_unix_fd_locked`, `server_call_with_cleanup`): on Linux the one lock for all directory queries is
+  gone. A query holds a descriptor of its own and a counted scan; the lock is the folder object's. Names and attributes are read relative to the descriptor, so the process does not change its working directory.
+- Extended attributes need `getxattrat()` for that (Linux 6.13). On older kernels, Debian 13's included, the thread gets a working directory of its own with `unshare( CLONE_FS )`; where that is
+  refused (some containers) the way goes through `/proc/self/fd`, which costs about half of a listing's processor time again.
+- A query returns what it has after about 50 ms: signals stay blocked during it, and a slow share would hold up `SuspendThread` for the whole buffer.
+- Other systems than Linux keep the old way with the lock.
