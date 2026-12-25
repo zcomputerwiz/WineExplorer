@@ -12910,3 +12910,15 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
 - Known: the advances are whole logical units, so in a mapping mode where one unit is several pixels a string with such a character is placed on that coarser grid. The
   right-to-left marks are unchanged (row B334).
 - Test: `test_invisible_chars` in `dlls/gdi32/tests/font.c`; the numbers are from Windows 11.
+
+## win32u: a window that Wine enlarges keeps the alpha channel of its frame (BINT-107, Wine branch `claude/scaled-window-alpha`, 2026-12-25)
+
+- `dlls/win32u/dce.c` (`scaled_surface_flush`, new `stretch_with_alpha`): the surface of a program that knows nothing of the DPI is scaled with
+  `STRETCH_HALFTONE`, which leaves the alpha at 0. For a window with a composed frame (the property `__wine_dwm_alpha`) all four channels are now
+  scaled the same way. Where pixels are mixed, one that GDI has drawn (a colour with the alpha 0) counts as opaque. Places are counted from the
+  corner of the surface, and one pixel more around what is new is drawn again, so a picture drawn in pieces has no seams. Only where the
+  driver's bitmap has the usual order of colours (`is_plain_argb`); on another X visual it is `StretchBlt`, as before.
+- `dlls/win32u/window.c` (`dwm_alpha_used`), `include/wine/dcomp_underlay.h`: the property is only asked for in a process that has set it.
+- As before: windows with a picture of their own alpha (`UpdateLayeredWindow`), windows without a composed frame, and windows that are not
+  enlarged, which have no such surface at all.
+- Test: `scripts/wexbuild-root/x11-scaled-window.sh`.
