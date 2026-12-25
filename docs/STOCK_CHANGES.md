@@ -12592,6 +12592,13 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - Follow-up on `claude/temporary-display-mode-r2`: `apply_display_settings` clears `TemporaryMode` only after the sources have their new mode, because the
   desktop's process can hear of the driver's change earlier and would move the windows into the game's mode (from reading, not reproduced);
   `move_windows_with_monitors` remembers hidden windows too, and `maximized_rect` takes no more than the system's frame for a window's (BINT-90).
+## winewayland: the last size of a resize with the mouse (BINT-100) (2026-12-24)
+
+- `dlls/winewayland.drv/window.c` (`wayland_configure_window()`): a size is also taken from the configure that ends a resize with the mouse.
+  It has no `resizing` state any more, but it is the last size the user gave. The compositor never sent that state, so a Windows program's
+  window did not follow the mouse at all (wexcomp `interactive.c`, `xdg.c`, `view_impl.set_resizing`).
+- Test: `scripts/wexbuild-root/wayland-mouse-resize.sh`.
+
 ## services: a service's descriptor in the subkey Security (B333, Wine branch `claude/service-security-subkey`, 2026-12-24)
 
 - `programs/services/services.c` (`open_service_security_key`, `security_key_trusted`, `valid_service_descriptor`,

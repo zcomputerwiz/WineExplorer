@@ -665,6 +665,13 @@ if want wexcomp; then
             tail -1 "$XO/tempmode.log"
             [ $rc = 0 ] && tail -1 "$XO/tempmode.log" | grep -qx "PASS temporary-mode wayland 1" ||
                 { keep "$XO/tempmode.log" "$XO/tempmode"; fail "temporary-mode.sh, Wayland (status $rc)"; }
+            # a window resized with the mouse, by each side and corner (BINT-100); a prefix of its own as well
+            MRPFX=${L:?}/$TAG-mrpfx; rm -rf "${MRPFX:?}"
+            COMP="$XC/build/labwc" W="$B" WINEPREFIX="$MRPFX" OUT="$XO/mouseresize" timeout 1200 \
+                bash "$D/scripts/wexbuild-root/wayland-mouse-resize.sh" > "$XO/mouseresize.log" 2>&1; rc=$?
+            tail -1 "$XO/mouseresize.log"
+            [ $rc = 0 ] && tail -1 "$XO/mouseresize.log" | grep -qx "PASS wayland mouse-resize" ||
+                { keep "$XO/mouseresize.log" "$XO/mouseresize"; fail "wayland-mouse-resize.sh (status $rc)"; }
             # the cases' wineserver may still hold the prefix (1.8 GB a copy); vm-prune removes any copy left behind
             # -w: the server writes the registry into the prefix as it ends, which would race the rm
             WINEPREFIX="$PCPFX" "$B/server/wineserver" -k 2>/dev/null
