@@ -1,0 +1,184 @@
+<!--
+SPDX-License-Identifier: GPL-2.0-or-later
+Copyright 2026 WineExplorer contributors
+-->
+# Sandbox step b: the server's file check for restricted tokens (B369)
+
+Work order `work-orders/sandbox-step-b.md`. Study: `docs/SANDBOX_CONTAINMENT_RESEARCH.md`, part 2 and part 7 step b. Wine branch
+`claude/sandbox-files`, WineExplorer branch `claude/sandbox-files-we`.
+
+## What changes
+
+The server decides what a **confined** token may do to a file or directory, before it creates, truncates, renames, links or hands
+out anything. A token is confined when it has restricting SIDs or its user is deny-only (`token_is_confined`), whether or not it
+also belongs to a container (Edge's renderers are both). The token is the effective one: the thread's, else the process's
+(`current_is_confined`). A UAC-filtered token (deny-only groups, not the user) is not confined.
+
+Every other program takes the same path as before:
+- one predicate in `open_fd`, `set_fd_name`, the rename request and `check_object_access`;
+- no new system call, lookup or request (the one exception is in Sockets below);
+- a client-side fallback that only runs when `fgetxattr` fails with `EBADF`.
+
+The decision is `token_access_check`'s, unchanged, called through `check_object_access`. The descriptor is chosen in the same
+order as `file_get_sd` and `dir_get_sd`:
+1. the managed profile's (E1, files);
+2. else a stored descriptor (session 0);
+3. else `mode_to_sd` from the inode's mode and owner.
+
+Names are never authority: there is no list of folders and no `RESOLVE_BENEATH`.
+
+### Handles (`check_object_access`)
+
+A file object has no descriptor until somebody asks for one, and no descriptor grants everything. That covered:
+- the first handle;
+- `MAXIMUM_ALLOWED`;
+- `NtDuplicateObject` with more rights than the source (for example `DELETE`, after which a disposition deletes the file).
+
+For a confined token, a file or folder on disk is now judged against `get_sd()`, as registry keys are while elevation is
+enforced. If there is no descriptor, the token gets nothing.
+
+A handle that `open_fd` gave a confined token gets what `open_fd` granted (below). That is:
+- what the descriptor grants;
+- what the folder adds;
+- on an entry this very request made, all that was asked for, as on Windows.
+
+Without that last rule the GPU process could not write what it creates in a 0700 folder.
+
+### Open and create (`open_fd`)
+
+1. Pin what the name leads to with `O_PATH` (`sysrun_open`). Links are followed, as by the open itself. There is no `O_CREAT` and
+   no truncation. Measured on the WSL2 6.18 kernel:
+   - a FIFO gets no reader (a writer afterwards still gets `ENXIO`);
+   - a lease holder gets no break;
+   - a device's driver is not reached (`ioctl` on the descriptor fails with `EBADF`).
+2. **The object exists.** The check covers:
+   - the rights asked for;
+   - `FILE_WRITE_DATA` for overwrite;
+   - `FILE_WRITE_DATA` and `DELETE` for supersede;
+   - `DELETE` for delete-on-close and `NtDeleteFile`.
+
+   As on Windows, the folder that holds the name also grants rights to its entries:
+   - `DELETE` when it grants `FILE_DELETE_CHILD`;
+   - `FILE_READ_ATTRIBUTES` when it grants `FILE_LIST_DIRECTORY`.
+
+   `MAXIMUM_ALLOWED` becomes the granted mask. The open then uses a disposition that never creates: `OPEN_IF` becomes `OPEN`,
+   and `OVERWRITE_IF`/`SUPERSEDE` become `OVERWRITE`. The descriptor must be the pinned inode (device and inode compared), else
+   the lookup starts again, at most four times. Truncation stays where it was: after the sharing check, on that descriptor.
+3. **A handle with neither data nor attribute-writing rights** (for example `FILE_READ_ATTRIBUTES` only) gets an `O_PATH`
+   descriptor, not a readable one, because `get_handle_fd` hands a descriptor out whatever the handle's rights are. ntdll reads
+   the extended attributes of such a descriptor through its `/proc/self/fd` name.
+4. **The object is missing and the disposition creates.** The folder is pinned (`O_PATH | O_DIRECTORY`) and must grant
+   `FILE_ADD_FILE` (or `FILE_ADD_SUBDIRECTORY`). The entry is made with `openat(O_CREAT | O_EXCL | O_NOFOLLOW)` or `mkdirat`
+   below that very folder. If somebody else made it meanwhile, the lookup starts again with the original disposition.
+   `FILE_CREATE` reports the collision. In session 0 the entry is made by name, as its own rules require, and is then compared
+   with the pinned folder's entry.
+5. Without a checked folder nothing is created: the open without `O_CREAT` fails as the pin did, and an entry that appeared
+   meanwhile is refused.
+6. A refusal is `STATUS_ACCESS_DENIED`, before any change. Errors of the lookup and of sharing are left to the open, as before.
+7. A confined token gets none of the second chances after a failed Unix open:
+   - replacing a link to an unwritable file;
+   - `sysrun_open_link()`;
+   - the owner rights (B300, `open_for_owner()`).
+
+   Session 0's rules (`sysrun_*`, managed profiles, BXSRV-34) still run after this check, so the result can only get narrower.
+
+### Rename and hard link (`set_fd_name`, request `set_fd_name_info`)
+
+- **A rename needs `DELETE` on the handle**, as on Windows. For everybody else the request still takes the handle with access 0:
+  that is B372, a later change of its own.
+- **A hard link needs nothing of its source handle.** Measured on Windows 11: `FileLinkInformation` succeeds through a handle
+  opened with access 0.
+- **The new name's folder** must grant `FILE_ADD_FILE`, or `FILE_ADD_SUBDIRECTORY` for a folder.
+- **An entry that would be replaced** must grant `DELETE`, or its folder `FILE_DELETE_CHILD`. The other rules of `set_fd_name`
+  apply unchanged: no replacing of directories, read-only or open files, or the hive in use.
+- **Pinning.** Both folders are pinned. Directly before `renameat`/`linkat` (which do not follow the leaf), the source leaf and
+  the destination leaf are compared again (device and inode, or absent).
+- **No surprise replacing.** A new name that is expected absent is never replaced: `RENAME_NOREPLACE`, with a plain `renameat` on
+  file systems without it.
+- **Session 0.** The change itself is made by name, through `set_fd_name`'s own path.
+- **The remaining window.** Linux has no rename or unlink by inode. Between the last comparison and the system call, another writer
+  to one of these folders could swap the leaf. The server handles requests one at a time, so only a writer outside it can do that.
+  Before step c that may be the restricted child itself, through a direct Linux call. After step c it needs an independent way to
+  change the folder. Refusing every rename because of this window would be wrong.
+
+### Stored descriptors: one answer
+
+The check and the handle both use the same descriptor, in the same order (managed profile, stored, mode). Two pieces make the
+second and third entries visible through the `O_PATH` pin:
+- `stored_sd_get` reads the attribute by the descriptor's `/proc` name (`path_fd_name`), as it already did for B300's descriptors;
+- `e1s_profile.c` now does the same for its attributes.
+
+So no path with a stored descriptor is checked twice with different answers. Two more facts back this up:
+- **B300** (`open_for_owner`) is never reached by a confined token.
+- **No service has restricting SIDs today.** `services.exe` keeps `SERVICE_SID_TYPE_RESTRICTED` without write restriction until
+  B370, and `svchost` makes no restricted tokens. Once B370 gives such services restricting SIDs, they take this path with the
+  same descriptors that `file_get_sd` returns.
+
+### What is not checked anew
+
+- **Handles that are already open keep their rights**, as on Windows. A page's first thread opens its DLLs with a stronger token,
+  and the storage service works on handles it was given. Duplicating a handle without asking for more rights is not checked
+  either, which is how the broker passes handles.
+- **Disposition (`FileDispositionInformation`) and delete on close** need `DELETE` on the handle, which the open now checks.
+  `unlink_closed_fd` already compares the inode.
+
+## Not in step b
+
+- **Attributes by name** (`NtQueryAttributesFile`) stay with the client's `stat`: native code can call `stat` anyway.
+- **The client's own I/O**: the case-insensitive lookup's directory listing, native libraries, NLS, fonts, DNS (`getaddrinfo`). That
+  is step c. Step b's part for c is that every refusal already happens in the server before any change, so c only has to take away
+  the client's direct path. It needs nothing else prepared here.
+- **What a container's or a Low token alone may do.** That needs the container-side check for all objects and a default label. That
+  is step d1.
+- **Everyone-readable files.** `mode_to_sd` gives Everyone read on a file of mode 0644. The GPU process, which has Everyone among its
+  restricting SIDs, can therefore read the user's ordinary files under umask 022. Under umask 077 the result is as on Windows.
+  - Windows refuses this because a user's own files name only the user, SYSTEM and Administrators. The made descriptor is what is
+    wrong, not the check.
+  - The fix belongs to the later labels step. It would take a descriptor for the profile's files that has no Everyone entry: made
+    from the mode, but with the Everyone entry left out below the user's profile (and in other folders closed to others, such as a
+    0700 home outside the prefix drive and the installation), never inside the prefix where programs share files.
+  - Everybody who reads such a descriptor would see the change, so it needs its own measurement against the probe.
+- **Write-restricted tokens** have restricting SIDs and so take this path. Until `WRITE_RESTRICTED` is honoured (B370, X0's part),
+  such a program could not read its own files. B370 must ship before or with this.
+
+## Sockets
+
+Measured on Windows 11 (26300) with own probes:
+- A renderer-like process gets a socket after `RevertToSelf` if it made one before. Such a process has:
+  - a primary token restricted to the null SID, with a deny-only user, at Low;
+  - a first thread with a token restricted to the user.
+- If it made none before, `socket()` fails with 10106 (`WSAEPROVIDERFAILEDINIT`).
+- A thread impersonating a null-SID token likewise gets a socket once the provider was loaded.
+
+Windows refuses no socket in the network driver. A renderer has none only because it cannot load the Winsock provider
+(`mswsock.dll`) under its token.
+
+Wine does the same in ws2_32:
+- At a process's first `socket()`/`WSASocket()` (not at `WSAStartup`), it opens `system32\mswsock.dll` for reading and execution
+  under the effective token.
+- Success is kept for the process. A failure is not kept, so a later socket under a stronger token works.
+- Only access denied counts as failure. Any other result (a prefix without the file) counts as loaded, so ordinary programs and
+  services, impersonating or not, keep their sockets.
+- For ordinary programs this one open is the only difference in system calls.
+
+**This does not close the network.** Until the container step, a hijacked process restricted to the null SID that talks to the
+server directly gets a socket, here as on Windows. What closes the network is an AppContainer without the network capability:
+step d.
+
+## Tests
+
+- **`advapi32:security` `test_restricted_token_files`.** Under a null-SID token (deny-only user, no privileges), each of these is
+  refused with error 5 and changes nothing:
+  - read and `MAXIMUM_ALLOWED`;
+  - another spelling of a name;
+  - overwrite and truncate;
+  - create (new or open-always), delete on close, delete;
+  - move, hard link, folder;
+  - a duplicate with `DELETE`, from an own handle and from an inherited one;
+  - `MAXIMUM_ALLOWED` on a file that grants only reading gives only reading.
+
+  A handle opened before still reads, but cannot rename into a folder the token may not add to. Under a token restricted to the
+  user, all of it works. Windows 11 passes all checks at 64 and 32 bits.
+- **`ws2_32:sock` `test_restricted_token_socket`.** In a process that has made sockets, the null-SID and Everyone tokens get one.
+  In a child that has made none, the null-SID token gets 10106 twice, then a socket after one under its own token.
+- **The probe `tests/sandbox`** (WineExplorer `claude/sandbox-probe`), before and after, against Windows 10's column.

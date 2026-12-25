@@ -12688,3 +12688,21 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   redirect (`no_redirect`: `catroot`, `catroot2`, `driversstore`, `drivers\etc`, `logfiles`, `spool`), now compared as whole names. Before, `spoolss.dll` counted as part of
   `spool`: the 32-bit one replaced the 64-bit one in `system32`, `localspl.dll` did not load, and every 64-bit program that prints got error 1722.
 - Test: `c2_system32_and_syswow64_link_to_dlls_of_their_own_kind`; on installed disks `scripts/lab/installed-disk-widths.sh`.
+
+## server, ws2_32, ntdll: files for tokens with restricting SIDs or a deny-only user (B369, Wine branch `claude/sandbox-files`, 2026-12-25)
+
+- `server/token.c` (`token_is_confined`, `current_is_confined`): a token with restricting SIDs or a deny-only user, the thread's or else the process's.
+  `check_object_access` judges a file or folder (`object_is_disk_file`) against `get_sd()` for such a token; before, a file object without a descriptor granted
+  everything, also to a duplicate with more rights and to `MAXIMUM_ALLOWED`.
+- `server/fd.c` (`open_fd`, `confined_*`): for such a token, what the name leads to is pinned with `O_PATH` and checked before any change; `DELETE` and
+  `FILE_READ_ATTRIBUTES` also through the folder (`FILE_DELETE_CHILD`, `FILE_LIST_DIRECTORY`); a new entry is made below the checked folder with `O_EXCL`; the
+  descriptor must be the checked inode; no second chances (link replacing, `sysrun_open_link`, `open_for_owner`); a handle that may neither read nor write gets an
+  `O_PATH` descriptor. `server/file.c` (`create_file`) gives the first handle what `open_fd` granted (`fd_confined_access`).
+- `server/fd.c` (`confined_set_fd_name`, `set_fd_name_info`): a rename needs `DELETE` on the handle; the new folder must let the token add and a replaced entry
+  must let it delete; both folders are pinned and both leaves compared again; `RENAME_NOREPLACE` where nothing is replaced.
+- `server/e1s_profile.c` (`fd_getxattr`): attributes also through an `O_PATH` descriptor (its `/proc` name).
+- `dlls/ws2_32/socket.c` (`load_provider`): the first socket of a process opens `system32\mswsock.dll` under the effective token, as Windows loads its provider;
+  only access denied fails it (`WSAEPROVIDERFAILEDINIT`), success is kept.
+- `dlls/ntdll/unix/file.c` (`xattr_fget`): an `O_PATH` descriptor's attributes through its `/proc` name, only after `EBADF`.
+- Everybody else: the same path and system calls as before, apart from the one open of the provider. Design and limits: `docs/SANDBOX_STEP_B.md`.
+- Tests: advapi32:security `test_restricted_token_files`, `test_restricted_token_dup`; ws2_32:sock `test_restricted_token_socket`.
