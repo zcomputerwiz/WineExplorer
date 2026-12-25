@@ -892,6 +892,24 @@ static void test_blank_by_an_administrator(void)
     logon( "beta" );
     ok( !in_ring( first ) && !count( 0, WEXPROT_FILE, 0 ), "the net at the second logon" );
 
+    /* where the file protector has another reason to be there it stays, although the old password has proved itself: the module's line is missing
+     * in the password stack (0), or the account is logged on automatically (1) */
+    for (i = 0; i < 2; i++)
+    {
+        fresh();
+        shadow( "$y$one" );
+        logon( "alpha" ); logon( "alpha" );
+        memcpy( first, file.records[0].id, 16 );
+        shadow( "" );
+        protect_blank_logon( &ctx, dir_fd );
+        if (i) ctx.automatic = PROTECT_AUTOMATIC_YES;
+        else ctx.changes_unseen = 1;
+        shadow( "$y$two" );
+        logon( "alpha" );
+        ok( in_ring( first ) && count( 1, WEXPROT_LINK, 0 ) == 1 && count( 0, WEXPROT_PASSWORD, 0 ) == 1, "%d: the old password back", i );
+        ok( count( 0, WEXPROT_FILE, 0 ) + count( 0, WEXPROT_FILE, WEXPROT_KEPT ) == 1, "%d: the file protector went", i );
+    }
+
     /* the user's own change to a blank one is no reset */
     fresh();
     shadow( "$y$one" );
