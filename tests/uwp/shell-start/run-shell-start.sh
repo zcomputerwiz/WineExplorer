@@ -3,7 +3,7 @@
 # Copyright 2026 WineExplorer contributors
 #
 # What the shell starts for other programs of its user (starttest.c, wexshell's startpipe.c): the app-service broker for
-# everybody, applications for elevated programs. x64 and x86, on Xvfb, in a new prefix. No VM.
+# everybody, the token broker for programs outside containers, applications for elevated programs. x64 and x86, on Xvfb, in a new prefix. No VM.
 #
 #   W=WINE_BUILD S=WINE_SOURCE run-shell-start.sh RUN_DIR
 #
@@ -48,7 +48,7 @@ w reg1 reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d x11 /f
 w reg2 reg add 'HKCU\Software\Wine\Explorer\Desktops\Default' /v EnableShell /t REG_DWORD /d 1 /f
 w reg3 reg add 'HKCU\Software\WineExplorer\Shell' /v UwpCompatibility /t REG_DWORD /d 1 /f
 "$WINESERVER" -w
-for e in wexappx appservicebroker; do cp "$W/programs/$e/x86_64-windows/$e.exe" "$WINEPREFIX/drive_c/windows/system32/"; done
+for e in wexappx appservicebroker tokenbroker; do cp "$W/programs/$e/x86_64-windows/$e.exe" "$WINEPREFIX/drive_c/windows/system32/"; done
 declare -A family
 for a in x64 x86; do
   w install-$a wexappx install --development "Z:$run/starttest-$a.appx"

@@ -520,6 +520,11 @@ first, over a pipe of its own (`wine/wex_shell_start.h`, `src/dlls/wexshell/star
   server (`wex_pipe_server_is_shell`) before it says anything.
 * `START_BROKER`, no parameter, for every program of the user and session, a container's and an elevated one too: one start at a time, at most one in
   two seconds; within these two seconds the answer is success without a new start.
+* `START_TOKEN_BROKER`, no parameter, the same for `tokenbroker.exe`: for programs of the user and session that are neither in a container nor
+  restricted (the token broker serves no others), elevated or not. Its client, `windows.security.authentication.web.core`, asks in the same order;
+  the token broker does not run elevated, so without a shell an elevated program starts none and is answered as without a broker. When the shell is there but cannot (busy, no
+  answer, an older one that does not know the request), an ordinary program starts the broker itself. A sandboxed program never starts it, and it
+  ends at once with a sandbox's token.
 * `ACTIVATE` (an application user model id and arguments) for an elevated program that is neither in a container nor restricted, nobody else. The
   shell finds the package itself and activates it as its own, so the application is an ordinary program with the user's home, as on Windows. Nothing
   else of the elevated program's gets to it. The activation manager of `twinapi.appcore` asks so when its process is elevated; without a shell it

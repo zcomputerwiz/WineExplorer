@@ -2314,6 +2314,9 @@ Wine branch `claude/wam-provider`, `8448c9bb` (docs/WAM_BROKER_PLAN.md, "Status"
 Wine branch `claude/wam-broker` (docs/WAM_BROKER_PLAN.md). Off by default: nothing changes without
 `HKCU\Software\Wine\WebAuthentication` `Broker` (REG_DWORD 1).
 
+* `broker.c` (2026-12-25): an elevated program does not start the broker where elevation is enforced (`may_start_broker`);
+  the broker does not run elevated. It uses one that runs. `include/wine/wex_pipe.h`: `wex_pipe_opener_token`, the token of who
+  opened a pipe (the existing `FSCTL_WINE_PIPE_GET_CLIENT_TOKEN`); `tests/web_core.c`: `test_broker_closed`.
 * `include/wine/tokenbroker.h` (new): the broker's pipe protocol (one request and one reply message per exchange,
   versioned, with a request id; the fields as counted UTF-16).
 * `dlls/windows.security.authentication.web.core/broker.c` (new), `manager.c`, `private.h`, `Makefile.in`: with the
@@ -12939,5 +12942,7 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
 - `dlls/twinapi.appcore/activation_manager.c`: an elevated process asks the user's shell to activate the application, which is an ordinary program then; without a
   shell `E_APPLICATION_ACTIVATION_EXEC_FAILURE`. Before, the application was started with a copy of the elevated token.
 - `dlls/windows.applicationmodel/appservice_link.c`: without a broker the shell is asked first, then the session starter, then an ordinary program starts it itself.
+- `windows.security.authentication.web.core/broker.c`: asks the shell for the token broker first (`WEX_SHELL_START_TOKEN_BROKER`), elevated programs too;
+  only without a shell, or when that cannot, does an ordinary program start it itself; an elevated or sandboxed one never.
 - WineExplorer: `src/dlls/wexshell/startpipe.c`, `src/programs/appservicebroker/main.c`, `src/wex-appservice-start`; `docs/uwp/APP_SERVICES.md`, section 3.
 - Test: WineExplorer `tests/uwp/shell-start`.

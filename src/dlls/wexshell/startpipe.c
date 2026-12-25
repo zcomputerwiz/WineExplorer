@@ -1,6 +1,7 @@
 /*
  * WineExplorer Desktop Environment - startpipe.c
- * What the shell starts for other programs of its user: the app-service broker, and applications for elevated programs
+ * What the shell starts for other programs of its user: the app-service broker, the token broker, and applications for
+ * elevated programs
  *
  * Copyright 2026 WineExplorer contributors
  *
@@ -24,7 +25,9 @@
 /* The protocol and its reasons are in wine/wex_shell_start.h.
  *
  * Who may ask is decided per request, after the caller is known (wex_caller_identify, the user and session of the shell):
- *   - the broker: every program, a container's and an elevated one too. No parameter comes with it.
+ *   - the app-service broker: every program, a container's and an elevated one too. No parameter comes with it.
+ *   - the token broker: every program, elevated or not, that is neither in a container nor restricted: it serves no others.
+ *     No parameter either.
  *   - an application: an elevated program that is neither in a container nor restricted, nobody else. An ordinary program
  *     activates by itself; the arguments go from the higher to the lower one, never the other way.
  * Nothing here runs on the taskbar's thread, and nothing waits for it: each connection has a thread, carries one request
@@ -93,10 +96,16 @@ static void end_broker_without_screen(void)
     in_vain = FALSE;
 }
 
-static HRESULT start_broker(void)
+/* the brokers the shell starts: a fixed list, never a name from a program. In broker_start_cs. */
+static struct broker
 {
-    static HANDLE broker;
-    static DWORD started;
+    const WCHAR *image;     /* in system32 */
+    HANDLE process;
+    DWORD started;          /* when, or 0 */
+} app_service_broker = { L"appservicebroker.exe" }, token_broker = { L"tokenbroker.exe" };
+
+static HRESULT start_broker( struct broker *broker )
+{
     PROCESS_INFORMATION pi;
     STARTUPINFOW si = { sizeof(si) };
     WCHAR dir[MAX_PATH], path[MAX_PATH];
@@ -104,30 +113,30 @@ static HRESULT start_broker(void)
     UINT len;
 
     if (!(len = GetSystemDirectoryW( dir, ARRAY_SIZE(dir) )) || len + 24 > ARRAY_SIZE(path)) return E_FAIL;
-    swprintf( path, ARRAY_SIZE(path), L"%s\\appservicebroker.exe", dir );
+    swprintf( path, ARRAY_SIZE(path), L"%s\\%s", dir, broker->image );
 
     EnterCriticalSection( &broker_start_cs );
-    end_broker_without_screen();
-    if (broker && WaitForSingleObject( broker, 0 ) != WAIT_TIMEOUT)
+    if (broker == &app_service_broker) end_broker_without_screen();
+    if (broker->process && WaitForSingleObject( broker->process, 0 ) != WAIT_TIMEOUT)
     {
-        CloseHandle( broker );
-        broker = NULL;
+        CloseHandle( broker->process );
+        broker->process = NULL;
     }
     /* One that was started a moment ago counts as running, also when it has ended already: another broker serves the pipe. */
-    if (!broker && (!started || GetTickCount() - started >= BROKER_PAUSE_MS))
+    if (!broker->process && (!broker->started || GetTickCount() - broker->started >= BROKER_PAUSE_MS))
     {
         /* the shell's environment, no arguments, no handles */
         if (CreateProcessW( path, NULL, NULL, NULL, FALSE, CREATE_NO_WINDOW | DETACHED_PROCESS, NULL, dir, &si, &pi ))
         {
-            TRACE( "the app-service broker is pid %lu\n", pi.dwProcessId );
+            TRACE( "%s is pid %lu\n", debugstr_w( broker->image ), pi.dwProcessId );
             CloseHandle( pi.hThread );
-            broker = pi.hProcess;
-            if (!(started = GetTickCount())) started = 1;
+            broker->process = pi.hProcess;
+            if (!(broker->started = GetTickCount())) broker->started = 1;
         }
         else
         {
             hr = HRESULT_FROM_WIN32( GetLastError() );
-            WARN( "cannot start the app-service broker: %#lx\n", hr );
+            WARN( "cannot start %s: %#lx\n", debugstr_w( broker->image ), hr );
         }
     }
     LeaveCriticalSection( &broker_start_cs );
@@ -214,7 +223,15 @@ static BOOL handle_request( struct start_client *client, const struct wex_caller
     switch (request->kind)
     {
     case WEX_SHELL_START_BROKER:
-        answer->hr = len ? E_INVALIDARG : start_broker();
+        answer->hr = len ? E_INVALIDARG : start_broker( &app_service_broker );
+        return TRUE;
+    case WEX_SHELL_START_TOKEN_BROKER:
+        if (caller->ordinary) answer->hr = len ? E_INVALIDARG : start_broker( &token_broker );
+        else
+        {
+            WARN( "pid %lu is in a container or restricted: no token broker for it\n", client->pid );
+            answer->hr = E_ACCESSDENIED;
+        }
         return TRUE;
     case WEX_SHELL_START_APPLICATION:
         if (!caller->elevated || !caller->ordinary)

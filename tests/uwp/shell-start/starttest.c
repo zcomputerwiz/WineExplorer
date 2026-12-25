@@ -366,7 +366,7 @@ static void malformed_requests(void)
 /* connections that say nothing: six of a process, and they are sent away after 3 s */
 static void silent_connections(void)
 {
-    DWORD start = GetTickCount(), done, err, alive = 0, elapsed;
+    DWORD start, done, err, alive = 0, elapsed;
     HANDLE pipes[7], event = CreateEventW( NULL, TRUE, FALSE, NULL );
     struct wex_shell_start_answer answer;
     struct wex_shell_start_request *request;
@@ -374,6 +374,8 @@ static void silent_connections(void)
     BYTE byte;
     int i;
 
+    Sleep( 1000 );      /* the shell may still count the last connection of the test before */
+    start = GetTickCount();
     for (i = 0; i < ARRAY_SIZE(pipes); i++) pipes[i] = connect_shell();
     err = wex_pipe_io( pipes[6], FALSE, &byte, 1, &done, event, 1000 );
     check( pipes[6] == INVALID_HANDLE_VALUE || (err && err != ERROR_TIMEOUT), "the seventh connection of a process is closed, error %lu", err );
@@ -439,6 +441,8 @@ static void activation_fails( const WCHAR *family, HRESULT expect, const char *w
 
 /* ---- roles ---- */
 
+static void token_broker_starts( const char *who );
+
 static int run_elevated( const WCHAR *family )
 {
     static const WCHAR *const bad[] = { L"NoExclamationMark", L"!App", L"Family_1234567890abc!", L"..\\..\\x!App", L"Family_123!App;x",
@@ -454,6 +458,7 @@ static int run_elevated( const WCHAR *family )
     check( own_flag( TokenElevation ), "this role is elevated" );
     hr = wex_shell_start_ask( WEX_SHELL_START_BROKER, NULL, NULL, 10000, NULL, &found );
     check( found && hr == S_OK, "elevated: the broker is started, the server is the shell: found %d, %#lx", found, hr );
+    token_broker_starts( "elevated" );
     activation_works( family, L"app one \"two  three\" four", "elevated: an application is ordinary" );
     if ((text = malloc( 20001 * sizeof(WCHAR) )))
     {
@@ -526,7 +531,7 @@ static int run_elevated_switch( const WCHAR *family )
     return failures;
 }
 
-/* in a container: bits 1 the token, 2 the broker, 4 no application */
+/* in a container: bits 1 the token, 2 the broker, 4 no application, 8 no token broker */
 static int run_contained( const WCHAR *family )
 {
     WCHAR id[256];
@@ -537,6 +542,7 @@ static int run_contained( const WCHAR *family )
     if (wex_shell_start_ask( WEX_SHELL_START_BROKER, NULL, NULL, 10000, NULL, &found ) != S_OK || !found) bad |= 2;
     swprintf( id, ARRAY_SIZE(id), L"%ls!App", family );
     if (ask_application( id, wcslen( id ), wcslen( id ) ) != E_ACCESSDENIED) bad |= 4;
+    if (wex_shell_start_ask( WEX_SHELL_START_TOKEN_BROKER, NULL, NULL, 10000, NULL, &found ) != E_ACCESSDENIED || !found) bad |= 8;
     return bad;
 }
 
@@ -564,6 +570,56 @@ static void contained_role( const WCHAR *family )
     }
     else say( "INFO no program in a container, error %lu\n", GetLastError() );
     check( !code, "a program in a container gets the broker and no application (%ld)", code );
+}
+
+/* is the program one, and only one, and ordinary? */
+static BOOL one_ordinary( const WCHAR *image )
+{
+    PROCESSENTRY32W entry = { sizeof(entry) };
+    HANDLE snapshot = CreateToolhelp32Snapshot( TH32CS_SNAPPROCESS, 0 ), process, token;
+    unsigned int count = 0, ordinary = 0;
+    BOOL more;
+
+    for (more = Process32FirstW( snapshot, &entry ); more; more = Process32NextW( snapshot, &entry ))
+    {
+        if (wcsicmp( entry.szExeFile, image )) continue;
+        count++;
+        if (!(process = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID ))) continue;
+        if (OpenProcessToken( process, TOKEN_QUERY, &token ))
+        {
+            if (!token_flag( token, TokenElevation )) ordinary++;
+            CloseHandle( token );
+        }
+        CloseHandle( process );
+    }
+    CloseHandle( snapshot );
+    if (count != 1 || ordinary != 1) say( "INFO %u of %ls, %u ordinary\n", count, image, ordinary );
+    return count == 1 && ordinary == 1;
+}
+
+/* the token broker, for whoever runs this: the shell starts one, with its own token */
+static void token_broker_starts( const char *who )
+{
+    struct wex_shell_start_request *request;
+    struct wex_shell_start_answer answer;
+    DWORD size, err;
+    BOOL found;
+    HRESULT hr;
+    int i;
+
+    count_processes( L"tokenbroker.exe", TRUE );
+    Sleep( 2500 );
+    for (i = 0; i < 4; i++)
+    {
+        hr = wex_shell_start_ask( WEX_SHELL_START_TOKEN_BROKER, NULL, NULL, 10000, NULL, &found );
+        if (hr != S_OK) break;
+        Sleep( 800 );
+    }
+    check( found && hr == S_OK && one_ordinary( L"tokenbroker.exe" ), "%s: the shell starts one token broker, not elevated: found %d, %#lx", who, found, hr );
+    request = make_request( WEX_SHELL_START_TOKEN_BROKER, L"x", 1, 0, &size );
+    err = send_raw( request, size, &answer );
+    check( !err && answer.hr == E_INVALIDARG, "%s: the token broker with a parameter: error %lu, %#lx", who, err, answer.hr );
+    free( request );
 }
 
 static void broker_starts(void)
@@ -657,6 +713,7 @@ static int run_shell( const WCHAR *family )
     if (pipe == INVALID_HANDLE_VALUE) return 1;
     CloseHandle( pipe );
     broker_starts();
+    token_broker_starts( "ordinary" );
     held_event();
     ordinary_client( family );
     malformed_requests();
