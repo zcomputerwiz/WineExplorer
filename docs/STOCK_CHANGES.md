@@ -12960,3 +12960,10 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
   only without a shell, or when that cannot, does an ordinary program start it itself; an elevated or sandboxed one never.
 - WineExplorer: `src/dlls/wexshell/startpipe.c`, `src/programs/appservicebroker/main.c`, `src/wex-appservice-start`; `docs/uwp/APP_SERVICES.md`, section 3.
 - Test: WineExplorer `tests/uwp/shell-start`.
+
+## ntdll: a terminated thread gives its locks back (B381, Wine branch `claude/terminated-thread-locks`, 2026-12-25)
+
+- `dlls/ntdll/unix/server.c` (`server_enter_uninterrupted_section`, `server_leave_uninterrupted_section`), `unix_private.h` (`struct thread_data`): a thread notes which sections it is in. `thread.c`
+  (`abort_thread`) unlocks them. Before, a thread that `TerminateThread` ended in a server call inside such a section kept `fd_cache_mutex` or `virtual_mutex` locked, and the program froze.
+- Not covered: locks that are taken with `mutex_lock` alone, without a section; there the signal that ends the thread is not blocked.
+- Test: `test_terminate_handle_threads` in `dlls/kernel32/tests/thread.c`.
