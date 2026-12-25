@@ -72,6 +72,19 @@ static BOOL identify_caller( HANDLE pipe, struct client *client )
     return TRUE;
 }
 
+/* Is the program behind the pipe elevated? By the token bound to the pipe; one that does not answer counts as elevated. */
+static BOOL client_is_elevated( HANDLE pipe )
+{
+    TOKEN_ELEVATION elevation = { 1 };
+    HANDLE token;
+    DWORD len;
+
+    if (!(token = wex_caller_bound_token( pipe ))) return TRUE;
+    if (!GetTokenInformation( token, TokenElevation, &elevation, sizeof(elevation), &len )) elevation.TokenIsElevated = 1;
+    CloseHandle( token );
+    return elevation.TokenIsElevated != 0;
+}
+
 static BOOL valid_header( const struct appservice_header *hdr, DWORD size )
 {
     return size >= sizeof(*hdr) && hdr->magic == APPSERVICE_MAGIC && hdr->version == APPSERVICE_VERSION &&
@@ -123,6 +136,7 @@ static DWORD WINAPI client_thread( void *arg )
                 WARN( "a caller of another user or session was refused\n" );
                 break;
             }
+            client->elevated = client_is_elevated( pipe );
             /* G2: its sender group; a family over its identified pipes is refused here */
             if (!relay_client_identified( client )) break;
             identified = TRUE;
