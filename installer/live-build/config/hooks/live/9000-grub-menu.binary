@@ -16,7 +16,7 @@ fi
 
 if [ -d boot/grub ]; then
     cat > boot/grub/grub.cfg << 'EOF'
-set default=0
+set default=wex-install
 set timeout=10
 
 set menu_color_normal=cyan/blue
@@ -36,9 +36,11 @@ insmod regexp
 # other entries look for /live/vmlinuz on the disk
 set wexcd=$root
 if search --no-floppy --file --set=wexdisk /etc/wineexplorer/setup/stage; then
-    set default=0
+    set default=wex-continue
     set timeout=5
-    menuentry "Continue Setup from the hard disk" --hotkey=c {
+fi
+menuentry "Continue Setup from the hard disk" --hotkey=c --id=wex-continue {
+    if search --no-floppy --file --set=wexdisk /etc/wineexplorer/setup/stage; then
         # the disk with the unfinished Setup, not another one that has our loader too
         regexp --set=1:wexhd '^(hd[0-9]+)' "$wexdisk"
         if [ "${grub_platform}" = "efi" ]; then
@@ -62,10 +64,14 @@ if search --no-floppy --file --set=wexdisk /etc/wineexplorer/setup/stage; then
         else
             set root=$wexcd
         fi
-    }
-fi
+    else
+        echo "Setup did not find an unfinished installation on the hard disk."
+        echo "Press Enter to return to the menu."
+        read
+    fi
+}
 
-menuentry "Install Debian with WineExplorer" --hotkey=i {
+menuentry "Install Debian with WineExplorer" --hotkey=i --id=wex-install {
     linux /live/vmlinuz boot=live components wexsetup=textmode systemd.unit=multi-user.target quiet loglevel=3 systemd.show_status=false plymouth.enable=0
     initrd /live/initrd.img
 }
