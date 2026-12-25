@@ -1554,9 +1554,10 @@ static void delete_selected_items(HWND hwnd)
         const DESKTOP_ITEM *item = g_desktop_view.items[i];
         if (item->selected && item->type != DESKTOP_ITEM_NAMESPACE && item->target_path[0]) lstrcpyW(paths[count++], item->target_path);
     }
-    for (i = 0; i < count; i++) delete_file(hwnd, paths[i]);
+    /* A modal delete prompt can dispatch WM_CLOSE before it returns. */
+    for (i = 0; i < count && g_desktop_view.hwnd == hwnd; i++) delete_file(hwnd, paths[i]);
     free(paths);
-    desktop_view_refresh();
+    if (g_desktop_view.hwnd == hwnd) desktop_view_refresh();
 }
 
 static void show_item_context_menu(HWND hwnd, DESKTOP_ITEM *item, POINT pt)
@@ -1596,6 +1597,7 @@ static void show_item_context_menu(HWND hwnd, DESKTOP_ITEM *item, POINT pt)
                          pt.x, pt.y, 0, hwnd, NULL);
     g_desktop_view.menu_open = FALSE;
     DestroyMenu(hMenu);
+    if (g_desktop_view.hwnd != hwnd) return;
     item = &copy;
 
     switch (cmd)
@@ -1622,7 +1624,7 @@ static void show_item_context_menu(HWND hwnd, DESKTOP_ITEM *item, POINT pt)
     case IDM_ITEM_DELETE:
         /* the icon the menu was opened for, whatever is selected by now */
         if (item->type != DESKTOP_ITEM_NAMESPACE && item->target_path[0]) delete_file(hwnd, item->target_path);
-        desktop_view_refresh();
+        if (g_desktop_view.hwnd == hwnd) desktop_view_refresh();
         break;
     case IDM_ITEM_PROPERTIES:
         if (is_my_computer)
@@ -1932,6 +1934,8 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         recycle_reload = FALSE;
         if (recycle_bin_notify) SHChangeNotifyDeregister(recycle_bin_notify);
         recycle_bin_notify = 0;
+        free_all_items();
+        g_desktop_view.hwnd = NULL;
         return 0;
 
     case WM_WEX_POLICY:
@@ -2272,17 +2276,7 @@ HWND desktop_view_create(HWND parent_desktop, int width, int height)
 
 void desktop_view_destroy(void)
 {
-    if (g_desktop_view.hbm_wallpaper)
-    {
-        DeleteObject(g_desktop_view.hbm_wallpaper);
-        g_desktop_view.hbm_wallpaper = NULL;
-    }
-    free_all_items();
-    if (g_desktop_view.hwnd)
-    {
-        DestroyWindow(g_desktop_view.hwnd);
-        g_desktop_view.hwnd = NULL;
-    }
+    if (g_desktop_view.hwnd) DestroyWindow(g_desktop_view.hwnd);
 }
 
 HWND desktop_view_get_hwnd(void)
