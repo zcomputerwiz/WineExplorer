@@ -418,6 +418,12 @@ struct password_change_params
     DWORD err;
 };
 extern NTSTATUS password_change(void *args);
+struct password_protected_accounts_params
+{
+    char sids[1024];   /* one on a line */
+    DWORD err;
+};
+extern NTSTATUS password_protected_accounts(void *args);
 struct password_protect_blank_params
 {
     char sid[80], password[WEX_PASSWORD_UTF8_MAX];

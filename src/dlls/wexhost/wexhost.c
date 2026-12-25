@@ -576,23 +576,39 @@ DWORD WINAPI WexPasswordChange( HWND owner, const char *old_password, const char
     return params.err;
 }
 
-/* the SID of the account whose Unix user this process runs as: in a program that another administrator elevated the token names that one */
-static BOOL own_account_sid( char *buffer, DWORD size )
+/* The SID of the account whose Unix user this process runs as, as its protected data has it; empty when nothing is protected. In a program
+ * that another administrator elevated the token names that one, and LookupAccountName knows no account but the token's. So the SID comes
+ * from the account's own folder, and counts only when it has the account's name: LookupAccountSid asks the accounts map. */
+static DWORD own_protected_sid( char *buffer, DWORD size )
 {
-    BYTE sid[SECURITY_MAX_SID_SIZE];
-    WCHAR name[128], domain[256];
-    DWORD sid_size = sizeof(sid), domain_size = ARRAY_SIZE(domain);
+    struct password_protected_accounts_params params;
+    WCHAR name[128], found[128], domain[256];
+    DWORD found_size, domain_size;
+    char *line, *next;
     WEX_ACCOUNT account;
     SID_NAME_USE use;
-    char *string;
-    BOOL ret;
+    BOOL match;
+    PSID sid;
 
-    if (WexAccountGet( NULL, &account ) || !MultiByteToWideChar( CP_UTF8, 0, account.name, -1, name, ARRAY_SIZE(name) )) return FALSE;
-    if (!LookupAccountNameW( NULL, name, sid, &sid_size, domain, &domain_size, &use ) || use != SidTypeUser) return FALSE;
-    if (!ConvertSidToStringSidA( sid, &string )) return FALSE;
-    if ((ret = strlen( string ) < size)) strcpy( buffer, string );
-    LocalFree( string );
-    return ret;
+    buffer[0] = 0;
+    memset( &params, 0, sizeof(params) );
+    params.err = ERROR_GEN_FAILURE;
+    WEXHOST_CALL( password_protected_accounts, &params );
+    if (params.err || !params.sids[0]) return params.err;
+    if (WexAccountGet( NULL, &account ) || !MultiByteToWideChar( CP_UTF8, 0, account.name, -1, name, ARRAY_SIZE(name) )) return ERROR_NO_SUCH_USER;
+    for (line = params.sids; (next = strchr( line, '\n' )); line = next + 1)
+    {
+        *next = 0;
+        if (strlen( line ) >= size || !ConvertStringSidToSidA( line, &sid )) continue;
+        found_size = ARRAY_SIZE(found);
+        domain_size = ARRAY_SIZE(domain);
+        match = LookupAccountSidW( NULL, sid, found, &found_size, domain, &domain_size, &use ) && use == SidTypeUser && !wcscmp( found, name );
+        LocalFree( sid );
+        if (!match) continue;
+        strcpy( buffer, line );
+        return ERROR_SUCCESS;
+    }
+    return ERROR_NO_SUCH_USER;
 }
 
 DWORD WINAPI WexPasswordProtectBlank( HWND owner, const char *old_password, BOOL undo )
@@ -602,7 +618,7 @@ DWORD WINAPI WexPasswordProtectBlank( HWND owner, const char *old_password, BOOL
     if (!unix_ready) return ERROR_NOT_SUPPORTED;
     if (!old_password || !old_password[0] || strlen( old_password ) >= sizeof(params.password)) return ERROR_INVALID_PARAMETER;
     memset( &params, 0, sizeof(params) );
-    if (!own_account_sid( params.sid, sizeof(params.sid) )) return ERROR_NO_SUCH_USER;
+    if ((params.err = own_protected_sid( params.sid, sizeof(params.sid) )) || !params.sid[0]) return params.err;
     strcpy( params.password, old_password );
     params.undo = !!undo;
     params.err = ERROR_GEN_FAILURE;

@@ -481,7 +481,10 @@ user first; the check of the old password; this call; the empty password at once
 anything (access denied, or no blank passwords on this computer), the same call takes it back (`undo`). After any other error it is left, because the password may be
 gone already: the helper empties it first and joins `nopasswdlogin` later, so `WexAccountGet` can still say that there is one. Left as it is, the data is bound to the
 password again by itself, at the next logons with it. When the call fails, the dialog says that saved passwords and keys will stay closed, and the user decides. The password goes to the program
-through a pipe, as with `passwd`. Test: `scripts/test_password_exchange.sh`.
+through a pipe, as with `passwd`. Whose data it is does not come from the program's token, which names another administrator when that one elevated it: the call takes
+the SID from the account's own folder (`~/.local/share/wineexplorer/protect`) and uses it only when `LookupAccountSid` gives the account's name for it; when the accounts map cannot be
+read, it fails. No file there: nothing is protected. Tests: `scripts/test_password_exchange.sh`, `src/pam_wexprotect/test-pam.sh` with `WEXPT_WINE` (also with another account's token),
+`scripts/user-accounts-check.sh` for the dialog.
 
 **A blank password** cannot be changed this way: Debian's `common-password` has no `nullok`, so `passwd` refuses an empty old password. A
 limited user without a password is told that an administrator gives the first one. Two ways to open this, neither taken here: the helper could

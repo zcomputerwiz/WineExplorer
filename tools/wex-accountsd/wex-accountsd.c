@@ -1117,7 +1117,9 @@ static int wait_membership( const char *name, int want )
  * empties the shadow field. Invariant: a user is in nopasswdlogin if and only if the shadow field is empty. A blank is
  * finished when the reconcile has put the user in the group (until then the greeter refuses it: fail safe); a hash is
  * finished when the reconcile has taken the user out (the account is passwordless at the greeter until then, as it was).
- * An account that is locked has "!" in the field, so it is not blank and not a member. */
+ * An account that is locked has "!" in the field, so it is not blank and not a member.
+ * Once AccountsService has changed the password, every failure is BUSY: a DENIED, which systemd or polkit may give for the
+ * reconcile, means to the caller that nothing was touched (User Accounts takes its preparation back then, docs/DPAPI_SECRETS.md 4.8.5). */
 static int apply_password( const struct user_info *u, const char *hash, int will_be_locked )
 {
     int status;
@@ -1129,14 +1131,22 @@ static int apply_password( const struct user_info *u, const char *hash, int will
         if (will_be_locked) return WEXA_OK;
         /* from here the account is blank whatever the status says: the old password is gone (a BUSY below means the greeter
          * does not take it yet, not that nothing changed) */
-        if ((status = start_blank_reconcile()) != WEXA_OK) { logf_( "user '%s' is blank, but the reconcile could not be started", u->name ); return status; }
+        if ((status = start_blank_reconcile()) != WEXA_OK)
+        {
+            logf_( "user '%s' is blank, but the reconcile could not be started (%d)", u->name, status );
+            return WEXA_BUSY;
+        }
         if (wait_membership( u->name, 1 )) return WEXA_OK;
         logf_( "user '%s' is blank (the old password is gone), but is not in %s yet", u->name, BLANK_GROUP );
         return WEXA_BUSY;
     }
     if ((status = call_user_method( u, "SetPassword", "ss", hash, "" )) != WEXA_OK) return status;
     if (!in_blank_group( u->name )) return WEXA_OK;
-    if ((status = start_blank_reconcile()) != WEXA_OK) return status;
+    if ((status = start_blank_reconcile()) != WEXA_OK)
+    {
+        logf_( "user '%s' has a password, but the reconcile could not be started (%d)", u->name, status );
+        return WEXA_BUSY;
+    }
     if (wait_membership( u->name, 0 )) return WEXA_OK;
     logf_( "user '%s' has a password but is still in %s", u->name, BLANK_GROUP );
     return WEXA_BUSY;

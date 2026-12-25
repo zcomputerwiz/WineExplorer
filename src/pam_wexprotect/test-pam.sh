@@ -16,7 +16,7 @@ chmod 755 "$W"
 pw() { head -c 18 /dev/urandom | base64; }
 pass() { N=$((N+1)); echo "$1=PASS"; }
 bad() { N=$((N+1)); F=$((F+1)); echo "$1=FAIL ${2:-}"; }
-clean() { pkill -9 -u "$U" 2>/dev/null; userdel -r "$U" >/dev/null 2>&1; rm -rf "$W"; }
+clean() { [ -z "${ETC:-}" ] || umount -l /etc; pkill -9 -u "$U" 2>/dev/null; userdel -r "$U" >/dev/null 2>&1; rm -rf "$W"; }
 trap clean EXIT
 clean 2>/dev/null; mkdir -p "$W"; chmod 755 "$W"
 
@@ -257,8 +257,28 @@ if [ -n "${WEXPT_WINE:-}" ]; then
     # what the order prevents: an undo although the empty password is there
     is wine_prepared_once_more "$A" 0; passwd -d "$U" >/dev/null; is wine_a_wrong_undo "$A" 0 undo; blank
     want wine_a_wrong_undo_does_harm $'records=2\nrecord=0 open=no file\nrecord=1 open=no password'   # the older data is closed, as after an administrator's reset
-    as "$WEXPT_WINE/server/wineserver" -k; pkill -u "$U" dbus-daemon; pkill -u "$U" python3; umount $L; drop
-    cat "$W/map" > accounts.map; SID="$LSID"; FILE="$LFILE"; rm -rf "$H/.local" "$H/pfx"; setpw "$A"
+    # the account's real SID and an accounts map for the server, in a copy of /etc (no password is changed while it is there): the program has
+    # the token of another account, as one that another administrator elevated, and its own token names a third one (a plain prefix' user)
+    server_off() { as "$WEXPT_WINE/server/wineserver" -k; as "$WEXPT_WINE/server/wineserver" -w; }
+    server_off; cat "$W/map" > accounts.map; SID="$LSID"; FILE="$LFILE"; rm -rf "$H/.local"; setpw "$A"
+    logon login "$A"; drop; logon login "$A"; drop; bound=$'records=1\nrecord=0 open=no password'; open=$'records=1\nrecord=0 open=no password(pending) file'
+    kept=$'records=1\nrecord=0 open=no password file(kept)'; want wine_bound_for_its_real_sid "$bound"
+    cp -a /etc "$W/etc" && rm -rf "$W/etc/wineexplorer" && mkdir -m 755 "$W/etc/wineexplorer" && mount --bind "$W/etc" /etc && ETC=1 || exit 2
+    printf 'admin_group=sudo\ngroup=users\n' > /etc/wineexplorer/sysrun.conf
+    printf 'WEXACCOUNTS 1 1 99999 1 2 3\n%s %s 0123456789abcdef0123456789abcdef active 21 1 2 3 %s\nwexpt2 59999 0123456789abcdef0123456789abcde0 active 21 1 2 3 59999\n' "$U" "$ID" "$ID" > /etc/wineexplorer/accounts.map
+    chgrp users /etc/wineexplorer/accounts.map; chmod 644 /etc/wineexplorer/*; OTHER=S-1-5-21-1-2-3-59999
+    is wine_plain_token "$A" 0; want wine_plain_token_prepared "$open"; is wine_plain_token_undo "$A" 0 undo; want wine_plain_token_taken_back "$kept"
+    logon login "$A"; drop; want wine_plain_token_bound_again "$bound"
+    is wine_other_token "$A" 0 "as $OTHER"; want wine_other_token_prepared "$open"; is wine_other_token_undo "$A" 0 "as $OTHER undo"; want wine_other_token_taken_back "$kept"
+    logon login "$A"; drop; want wine_other_token_bound_again "$bound"
+    is wine_other_token_wrong_password "$B" 86 "as $OTHER"
+    # the server cannot read the map: nobody says whose the data is, so the call fails, and never says "nothing is protected"
+    server_off; chmod 600 /etc/wineexplorer/accounts.map
+    is wine_no_map "$A" 1317; is wine_no_map_other_token "$A" 1317 "as $OTHER"; want wine_no_map_and_nothing_changed "$bound"
+    server_off; chmod 644 /etc/wineexplorer/accounts.map; rm -rf "$W/kept"; mv "$H/.local" "$W/kept"
+    is wine_other_token_nothing_protected "$A" 0 "as $OTHER"; mv "$W/kept" "$H/.local"
+    server_off; umount /etc; ETC=
+    pkill -u "$U" dbus-daemon; pkill -u "$U" python3; umount $L; drop; rm -rf "$H/.local" "$H/pfx"; setpw "$A"
 fi
 
 # our line missing in the password stack (4.9.11, P1): the own change is not seen, and nothing is lost by it
