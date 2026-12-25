@@ -153,3 +153,88 @@ wex_prefix_needs_update() {
 
     return 1
 }
+
+# B361: files of the system are never written in place. A power cut in the middle of an update left sysrun.conf and two programs
+# empty, and the machine had no logon any more. The new file is made beside the old one, with its owner and mode, reaches the
+# disk, takes the old one's name, and the folder reaches the disk: after a cut there is the old file or the new one, whole.
+
+# wex_put_ready NEW DEST: NEW, a finished file on the same file system, takes the place of DEST (a link there is replaced, not followed).
+wex_put_ready() {
+    sync -- "$1" && mv -fT -- "$1" "$2" && sync -- "$(dirname -- "$2")"
+}
+
+# wex_put_file SOURCE DEST MODE OWNER:GROUP [CAPABILITIES]: a copy of SOURCE in the place of DEST. WEX_PUT_STAGE names the
+# folder where the new file is made (default: DEST's own). It must be on the same file system, and only root may write to it:
+# it is needed when others can write to DEST's folder, who could put a link under the name of the unfinished file. (On two file
+# systems mv copies, and the file is not put in place whole.)
+wex_put_file() {
+    local new
+    new=$(mktemp "${WEX_PUT_STAGE:-$(dirname -- "$2")}/.wex-new.XXXXXXXXXX") || return 1
+    if cat -- "$1" > "$new" && chown -- "$4" "$new" && chmod -- "$3" "$new" && { [ -z "${5:-}" ] || setcap "$5" "$new"; } &&
+       wex_put_ready "$new" "$2"; then
+        return 0
+    fi
+    rm -f -- "$new"
+    return 1
+}
+
+# wex_put_clean FOLDER...: what a cut left of unfinished files
+wex_put_clean() {
+    local dir
+    for dir in "$@"; do rm -f -- "$dir"/.wex-new.*; done
+}
+
+# wex_sysrun_conf_cut_off FILE: 0 when FILE is a sysrun.conf that setup began to write and did not finish: empty, or the exact
+# beginning of what setup-machine-root.sh writes, key after key, with the end missing. Only a plain file of the caller (root)
+# that nobody else can write counts. Everything else is no accident of a power cut, and setup has to refuse it as before.
+# The list of keys below is the order in which setup writes them. The file is whole once session0_user is there: a new key goes before it,
+# as an optional one. Behind it, or not optional, it would make every older file look cut off (scripts/test_wex_common.sh takes the
+# lines from setup itself).
+wex_sysrun_conf_cut_off() {
+    local info text ended newline='
+'
+    [ -f "$1" ] && [ ! -L "$1" ] && info=$(stat -c '%u %s %a' -- "$1") || return 1
+    [ "${info%% *}" = "$(id -u)" ] && [ $(( 0${info##* } & 022 )) -eq 0 ] || return 1
+    info=${info#* }
+    [ "${info%% *}" -le 4096 ] || return 1
+    # (blocks that never reached the disk read as zero bytes)
+    text=$(tr -d '\000' < "$1"; printf x)
+    text=${text%x}
+    [ -n "$text" ] || return 0
+    case "$text" in *"$newline") ended=1 ;; *) ended=0 ;; esac
+    printf '%s' "$text" | LC_ALL=C awk -v ended="$ended" '
+        BEGIN {
+            last = split("group loader ntdll wineserver machine_root admin_group admins_user builtin_administrator session0_socket session0_user", key, " ")
+            optional[7] = optional[8] = 1
+        }
+        # the place of the next key that name can be, 0 for none: only optional ones are left out
+        function next_key(name, part,    j) {
+            for (j = at + 1; j <= last; j++) {
+                if (part ? index(key[j] "=", name) == 1 || index(name, key[j] "=") == 1 : key[j] == name) return j
+                if (!optional[j]) return 0
+            }
+            return 0
+        }
+        { line[NR] = $0 }
+        END {
+            whole = ended ? NR : NR - 1
+            for (i = 1; i <= whole; i++) {
+                if (!at && line[i] ~ /^#/) continue
+                eq = index(line[i], "=")
+                if (eq < 2 || eq == length(line[i]) || !(j = next_key(substr(line[i], 1, eq - 1), 0))) exit 1
+                at = j
+            }
+            if (!ended && !(!at && line[NR] ~ /^#/) && !next_key(line[NR], 1)) exit 1
+            exit at == last
+        }'
+}
+
+# wex_sysrun_conf_decide READER FILE: what setup does with the old sysrun.conf. "rebuild": it was cut off, also at the end of a line, where
+# the rest is a valid file for READER (wex-is-admin), which then answers "sudo" for a line that is gone. "keep GROUP": it is whole.
+# Status 1: refused.
+wex_sysrun_conf_decide() {
+    local group
+    if wex_sysrun_conf_cut_off "$2"; then echo rebuild; return 0; fi
+    group=$("$1" --print-group "$2") || return 1   # (it says why)
+    printf 'keep %s\n' "$group"
+}

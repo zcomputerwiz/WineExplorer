@@ -557,20 +557,26 @@ for f in /var/lib/AccountsService/users/*; do
 done
 # Two pam_exec lines, added once, consult the boot mode: no automatic logon in Safe Mode, and administrators only
 # in Safe Mode with Command Prompt. The account phase knows the user name even for a typed-in logon.
-for pam in /etc/pam.d/lightdm /etc/pam.d/lightdm-autologin; do
-    if [ -f "$pam" ]; then sed -i -e '/wex-safemode-pam-check\.sh/d' -e '/wex-domain-admit-pam\.sh/d' "$pam"; fi
-done
 # A third line admits a domain account (DOMAIN\user) at its logon: wex-accounts gives it its record and groups, or
 # the logon fails (docs/DOMAIN_LOGON.md); a local account passes. It comes after common-account, so pam_winbind has
 # accepted the account first.
-if [ -f /etc/pam.d/lightdm ]; then
-    echo "account requisite pam_exec.so quiet stdout /usr/local/sbin/wex-safemode-pam-check.sh" >> /etc/pam.d/lightdm
-    echo "account requisite pam_exec.so quiet /usr/local/sbin/wex-domain-admit-pam.sh" >> /etc/pam.d/lightdm
-fi
-if [ -f /etc/pam.d/lightdm-autologin ]; then
-    echo "account requisite pam_exec.so quiet /usr/local/sbin/wex-safemode-pam-check.sh autologin" >> /etc/pam.d/lightdm-autologin
-    echo "account requisite pam_exec.so quiet /usr/local/sbin/wex-domain-admit-pam.sh" >> /etc/pam.d/lightdm-autologin
-fi
+# Each file takes the old one's place whole (B361): an update that is cut off leaves the old lines or the new ones, never
+# a stack without them, which would let everybody log on in Safe Mode.
+. /usr/local/lib/wineexplorer/wex-common.sh
+account_lines()   # SERVICE LINE LINE
+{
+    [ -f "/etc/pam.d/$1" ] || return 0
+    wex_put_clean /etc/pam.d
+    new=$(mktemp)
+    { sed -e '/wex-safemode-pam-check\.sh/d' -e '/wex-domain-admit-pam\.sh/d' "/etc/pam.d/$1"; printf '%s\n' "$2" "$3"; } > "$new"
+    cmp -s "$new" "/etc/pam.d/$1" ||
+        wex_put_file "$new" "/etc/pam.d/$1" "$(stat -c %a "/etc/pam.d/$1")" "$(stat -c %u:%g "/etc/pam.d/$1")" || { rm -f "$new"; return 1; }
+    rm -f "$new"
+}
+account_lines lightdm "account requisite pam_exec.so quiet stdout /usr/local/sbin/wex-safemode-pam-check.sh" \
+    "account requisite pam_exec.so quiet /usr/local/sbin/wex-domain-admit-pam.sh"
+account_lines lightdm-autologin "account requisite pam_exec.so quiet /usr/local/sbin/wex-safemode-pam-check.sh autologin" \
+    "account requisite pam_exec.so quiet /usr/local/sbin/wex-domain-admit-pam.sh"
 # The start-up check: a start counts once the logon screen is up (Vintner Boot's boot-complete.target waits for it).
 systemctl enable wex-startup-check.service || true
 # Every boot records its mode in /run/wineexplorer/bootmode, where Wine reads it (SafeBoot\Option, SM_CLEANBOOT).
@@ -603,8 +609,10 @@ if ! getent passwd administrator >/dev/null 2>&1; then
 fi
 if getent passwd administrator >/dev/null 2>&1 && [ ! -e /var/lib/AccountsService/users/administrator ]; then
     mkdir -p /var/lib/AccountsService/users
-    printf '[User]\nSession=wine-explorer\nXSession=wine-explorer\nSystemAccount=false\n' \
-        > /var/lib/AccountsService/users/administrator
+    new=$(mktemp)
+    printf '[User]\nSession=wine-explorer\nXSession=wine-explorer\nSystemAccount=false\n' > "$new"
+    wex_put_file "$new" /var/lib/AccountsService/users/administrator 0644 "$(id -u):$(id -g)"
+    rm -f "$new"
 fi
 
 systemctl daemon-reload || true
