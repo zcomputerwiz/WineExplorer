@@ -46,9 +46,16 @@ it its owner. With a machine root on a file system of its own this last case is 
    good. In the measured case `common-auth` had the line of `pam_wexprotect` and the other files did not, so protected data stayed unbound.
 2. **The list of offered profiles (`seen`) is written before the first file.** After a cut there the new profile counts as offered and not wanted.
 
-`wex-pam-update.sh` stands before it in the package's scripts and in `wex-blank-pam.sh`. It finishes the second rename when the record is still there
-under its first name, and it keeps a mark on the disk while our profile is put in the first time, so that the next run asks for it by name. It
-never uses `--force`: a file that an administrator changed is left alone as before. `scripts/test_protect_package.sh` stops the program at each of its renames.
+`wex-pam-update.sh` stands before it in the package's scripts and in `wex-blank-pam.sh`.
+
+- **Gap 1.** The new record is still there under its first name. When it has its content (the program was killed), the second rename is finished. After
+  a power cut it is mostly empty: ext4 writes the data of a file at once when the file is renamed over another one, and the record is not renamed yet.
+  Then the common file of before the run is put back from a copy in `/var/lib/pam`, which was on the disk before the run began, and the run starts
+  again. A common file that was changed after the cut is left alone.
+- **Gap 2.** A mark is on the disk while our profile is put in the first time. A run that finds it asks for the profile by name.
+
+It never uses `--force`: files that an administrator changed are left alone as before. `scripts/test_protect_package.sh` stops the program at each of its renames, also
+with the record emptied. A test that writes the whole disk before the cut does not show the empty record.
 
 ## A `sysrun.conf` that is cut off
 

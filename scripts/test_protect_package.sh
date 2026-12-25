@@ -43,7 +43,7 @@ check "the module reads the machine's accounts map" sh -c "strings '$M' | grep -
 ldd "$M" "$L"/wex-protect-* | grep -q 'not found' && bad "their libraries" || ok "their libraries"
 check "the greeter's module line" grep -qx "LINE3='-auth optional pam_wexprotect.so'" "$R/installer/blank/wex-blank-pam.sh"
 check "postinst puts the profile in" grep -q '^/usr/local/libexec/wineexplorer/wex-pam-update.sh package ||' "$R/installer/package-wine.sh"
-check "prerm takes it out" grep -q '^    /usr/local/libexec/wineexplorer/wex-pam-update.sh remove ||' "$R/installer/package-wine.sh"
+check "prerm takes it out" grep -q '^    /usr/local/libexec/wineexplorer/wex-pam-update.sh remove wexprotect ||' "$R/installer/package-wine.sh"
 for p in libpam0g libpam-runtime libsodium23; do check "the package depends on $p" sh -c "grep '^Depends: wineexplorer,' '$R/installer/package-wine.sh' | grep -q ' $p,'"; done
 
 if [ "$(id -u)" = 0 ] && command -v pam-auth-update >/dev/null; then
@@ -110,10 +110,10 @@ BEGIN { no warnings 'once'; *CORE::GLOBAL::rename = sub ($$) { my ($from, $to) =
 1;
 E
     ours() { for t in auth account password session session-noninteractive; do printf '%s%s ' "$(grep -c '^[^#]*pam_wexprotect' /etc/pam.d/common-$t)" "$(grep -c pam_wexprotect /var/lib/pam/$t)"; done; }
-    rest() { ls -A /etc/pam.d /var/lib/pam | grep -E 'pam-new|\.new$|\.wex-first' | tr '\n' ' '; }
-    clean() { rm -f /var/lib/pam/*.new /var/lib/pam/.wex-first-* /etc/pam.d/*.pam-new; up --package --force >/dev/null; up --package --remove wexprotect >/dev/null; }
+    rest() { ls -A /etc/pam.d /var/lib/pam | grep -E 'pam-new|\.new$|\.wex-' | tr '\n' ' '; }
+    clean() { rm -f /var/lib/pam/*.new /var/lib/pam/.wex-* /etc/pam.d/*.pam-new; up --package --force >/dev/null; up --package --remove wexprotect >/dev/null; }
     sums() { md5sum /etc/pam.d/common-[a-z]* /var/lib/pam/* | grep -v pam-old; }
-    cut_at() { rm -f "$T/cut"; WEX_CUT_SEEN=$T/cut WEX_CUT=$1 PERL5OPT="-I$T/perl -MWexCut" sh "$U" "$2" >/dev/null 2>&1; CUT_STATUS=$?; [ -e "$T/cut" ] || bad "a cut $1, $2" "(it was not cut)"; }
+    cut_at() { rm -f "$T/cut"; WEX_CUT_SEEN=$T/cut WEX_CUT=$1 PERL5OPT="-I$T/perl -MWexCut" sh "$U" $2 >/dev/null 2>&1; CUT_STATUS=$?; [ -e "$T/cut" ] || bad "a cut $1, $2" "(it was not cut)"; }
     good='11 00 11 11 00 '
     clean; sh "$U" package >/dev/null 2>&1; [ "$(ours)$(rest)" = "$good" ] && ok "wex-pam-update.sh puts the profile in" || bad "wex-pam-update.sh puts the profile in" "$(ours)$(rest)"
     for t in auth account password session session-noninteractive; do for p in before-common after-common before-record after-record; do
@@ -122,18 +122,45 @@ E
         [ $CUT_STATUS != 0 ] || [ "$(grep -l '^[^#]*pam_wexprotect' /etc/pam.d/common-* | grep -cv pam-old)" = 3 ] || bad "a cut $p-$t ($mid) is an error" "(status 0)"
         sh "$U" package >/dev/null 2>&1; r=$?; [ $r = 0 ] && [ "$(ours)$(rest)" = "$good" ] && ok "a cut $p-$t ($mid) is made good" || bad "a cut $p-$t ($mid) is made good" "(status $r, $(ours)$(rest))"
     done; done
+    # After a power cut the new record is empty (ext4 writes its data later than that of the file, which was renamed): the file of before comes back first
+    for t in auth account password session session-noninteractive; do
+        clean; old=$(md5sum < /etc/pam.d/common-$t); cut_at before-record-$t package; : > /var/lib/pam/$t.new; mid=$(ours)
+        sed "s/^out=.*/exit 77/" "$U" > "$T/only-repair.sh"; cp -a /etc/pam.d "$T/keep-pam.d"; cp -a /var/lib/pam "$T/keep-pam"
+        sh "$T/only-repair.sh" package >/dev/null 2>&1; [ $? = 77 ] && [ "$(md5sum < /etc/pam.d/common-$t)" = "$old" ] && [ ! -e /var/lib/pam/$t.new ] && ok "common-$t with an empty record ($mid) is as before" || bad "common-$t with an empty record ($mid) is as before"
+        cp -a "$T/keep-pam.d/." /etc/pam.d/; cp -a "$T/keep-pam/." /var/lib/pam/; rm -rf "$T/keep-pam.d" "$T/keep-pam"
+        sh "$U" package >/dev/null 2>&1; r=$?; [ $r = 0 ] && [ "$(ours)$(rest)" = "$good" ] && ok "and the next run ends well" || bad "and the next run ends well" "(status $r, $(ours)$(rest))"
+    done
+    # a cut of somebody else's pam-auth-update (another package): there is no copy, but a full record is enough
+    clean; WEX_CUT_SEEN=$T/cut WEX_CUT=after-common-password PERL5OPT="-I$T/perl -MWexCut" up --package --enable wexprotect >/dev/null; mid=$(ours)
+    sh "$U" package > "$T/said" 2>&1; r=$?; [ "$r $(ours)$(rest)" = "0 $good" ] && grep -q 'finished an interrupted change of common-password' "$T/said" && ok "another program's cut ($mid) is made good" || bad "another program's cut ($mid) is made good" "($r $(ours)$(rest))"
+    # the same, and an administrator changed the file before the next run: it stays theirs
+    clean; cut_at before-record-password package; : > /var/lib/pam/password.new; touch -d '-1 minute' /var/lib/pam/password.new
+    sed -i '0,/^password/s//password requisite pam_deny.so\n&/' /etc/pam.d/common-password; before=$(md5sum < /etc/pam.d/common-password); sh "$U" package > "$T/said" 2>&1; r=$?
+    [ "$r $(rest)" = "0 " ] && [ "$(md5sum < /etc/pam.d/common-password)" = "$before" ] && grep -q 'changed since' "$T/said" && ok "a file that was changed after the cut is not taken back" || bad "a file that was changed after the cut is not taken back" "($r $(rest))"
+    clean; before=$(sums); cut_at before-record-auth package; : > /var/lib/pam/auth.new; rm -f /var/lib/pam/.wex-before-auth; sh "$U" package > "$T/said" 2>&1; grep -q 'no copy from before' "$T/said" && ok "without a copy it says so" || bad "without a copy it says so"
+    clean; sh "$U" package >/dev/null 2>&1
     before=$(sums); sh "$U" package >/dev/null 2>&1; [ "$(sums)" = "$before" ] && ok "one more run changes nothing" || bad "one more run changes nothing"
     # taking it out is cut as well: the package's removal runs its script again
     for p in after-common-auth after-record-auth after-common-password; do
-        clean; sh "$U" package >/dev/null 2>&1; [ "$(ours)" = "$good" ] || bad "the profile is in before it is taken out" "$(ours)"; cut_at $p remove; sh "$U" remove >/dev/null 2>&1
+        clean; sh "$U" package >/dev/null 2>&1; [ "$(ours)" = "$good" ] || bad "the profile is in before it is taken out" "$(ours)"; cut_at $p "remove wexprotect"; sh "$U" remove wexprotect >/dev/null 2>&1
         [ "$(ours)$(rest)" = '00 00 00 00 00 ' ] && ok "a cut $p while it is taken out is made good" || bad "a cut $p while it is taken out is made good" "$(ours)$(rest)"
     done
+    # other profiles by name, as the join and the leave do; ours stays what it is
+    has() { grep -l "^[^#]*$1" /etc/pam.d/common-* | grep -v pam-old | sed 's#.*/common-##' | tr '\n' ' '; }
+    clean; up --package --remove winbind mkhomedir >/dev/null; sh "$U" enable winbind mkhomedir >/dev/null 2>&1; r=$?; [ $r = 0 ] && [ "$(has pam_winbind)" = "account auth password session session-noninteractive " ] && [ "$(has pam_mkhomedir)" = "session " ] && [ "$(ours)$(rest)" = "$good" ] && ok "enable puts other profiles in" || bad "enable puts other profiles in" "($r $(has pam_winbind)/ $(ours)$(rest))"
+    clean; sh "$U" package >/dev/null 2>&1; up --package --remove winbind mkhomedir >/dev/null
+    WEX_CUT_SEEN=$T/cut WEX_CUT=before-record-auth PERL5OPT="-I$T/perl -MWexCut" sh "$U" enable winbind mkhomedir >/dev/null 2>&1; : > /var/lib/pam/auth.new; sh "$U" enable winbind mkhomedir >/dev/null 2>&1; r=$?
+    [ $r = 0 ] && [ "$(has pam_winbind)" = "account auth password session session-noninteractive " ] && [ "$(ours)$(rest)" = "$good" ] && ok "a cut join can be repeated" || bad "a cut join can be repeated" "($r $(has pam_winbind)/ $(ours)$(rest))"
+    sh "$U" remove winbind mkhomedir >/dev/null 2>&1; [ -z "$(has pam_winbind)$(has pam_mkhomedir)" ] && [ "$(ours)$(rest)" = "$good" ] && ok "remove takes them out, and only them" || bad "remove takes them out, and only them" "($(has pam_winbind)/ $(ours)$(rest))"
+    sh "$U" enable --force >/dev/null 2>&1; [ $? = 2 ] && ok "an option is not a name" || bad "an option is not a name"
     # an administrator's own decisions stay: the profile switched off, a line changed by hand (also when the cut came before it)
     clean; sh "$U" package >/dev/null 2>&1; up --disable wexprotect >/dev/null; sh "$U" package >/dev/null 2>&1; [ "$(ours)" = '00 00 00 00 00 ' ] && ok "a profile that was switched off stays off" || bad "a profile that was switched off stays off" "$(ours)"
     clean; cut_at after-common-auth package; sed -i '0,/^password/s//password requisite pam_deny.so\n&/' /etc/pam.d/common-password
     before=$(md5sum < /etc/pam.d/common-password); sh "$U" package >/dev/null 2>&1; [ "$(md5sum < /etc/pam.d/common-password)" = "$before" ] && ok "a line added by hand after a cut is left alone" || bad "a line added by hand after a cut is left alone"
     # left alone at the first time, put right by the administrator, and then switched off: no mark from before brings it back
     clean; sed -i '0,/^password/s//password requisite pam_deny.so\n&/' /etc/pam.d/common-password; sh "$U" package >/dev/null 2>&1; r=$?; [ "$r $(rest)" = "0 " ] && ok "a refusal is no error, and leaves no mark" || bad "a refusal is no error, and leaves no mark" "($r $(rest))"
+    # the same after a cut that left our profile offered and not put in: no error at every later update, and no mark
+    clean; cut_at before-common-auth package; sed -i '0,/^password/s//password requisite pam_deny.so\n&/' /etc/pam.d/common-password; sh "$U" package >/dev/null 2>&1; r=$?; [ "$r $(rest)" = "0 " ] && ok "a refusal after a cut is no error either, and leaves no mark" || bad "a refusal after a cut is no error either, and leaves no mark" "($r $(rest))"
     up --package --force >/dev/null; up --disable wexprotect >/dev/null; sh "$U" package >/dev/null 2>&1; [ "$(ours)" = '00 00 00 00 00 ' ] && ok "and the profile stays off then too" || bad "and the profile stays off then too" "$(ours)"
 else echo "note: not root on Debian: the PAM order is not checked"; fi
 echo "protect_package: $N checks, $F failures"; [ $F = 0 ] && echo "protect_package=PASS" || { echo "protect_package=FAIL"; exit 1; }

@@ -654,7 +654,7 @@ cat > "$STAGE_SESSION/DEBIAN/prerm" <<'EOF'
 #!/bin/sh
 set -e
 if [ "$1" = remove ]; then
-    /usr/local/libexec/wineexplorer/wex-pam-update.sh remove || true
+    /usr/local/libexec/wineexplorer/wex-pam-update.sh remove wexprotect || true
     systemctl --global disable wex-protect-recover.path wex-protect-recover.timer || true
     systemctl disable --now wex-bkrp-key.timer || true
 fi

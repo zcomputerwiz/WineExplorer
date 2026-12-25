@@ -106,7 +106,7 @@ apply)
         # without --force: a common-* file that was edited by hand is not overwritten; then this stops and says so
         # (it also makes good a run that a power cut stopped, and writes the files to the disk)
         out=$(sh "$UPDATE" package 2>&1) ||
-            die "pam-auth-update refused ($out): resolve the local changes of /etc/pam.d/common-* and run this again"
+            die "/etc/pam.d/common-* were not brought up to date ($out): run this again"
     fi
     for s in $SERVICES; do add_group_line "$s" || exit 1; done
     if remaining_nullok; then die "nullok is still in $PAMD"; fi
@@ -118,7 +118,7 @@ undo)
     elif diverted; then
         rm -f -- "$PROFILE"
         dpkg-divert --quiet --remove --rename "$PROFILE" || die "dpkg-divert --remove failed"
-        out=$(sh "$UPDATE" package 2>&1) || die "pam-auth-update refused ($out)"
+        out=$(sh "$UPDATE" package 2>&1) || die "/etc/pam.d/common-* were not brought up to date ($out)"
     fi
     ;;
 status)

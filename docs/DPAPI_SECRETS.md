@@ -862,7 +862,7 @@ What is new here is packaging, the PAM lines of an image, and tests on an instal
 
 - New dependencies: `libpam0g`, `libsodium23`. The join's own list gets `python3-samba` and `python3-cryptography`; the join only warns when they are missing (accounts then stay on `file`).
 - The build machine needs `libpam0g-dev` and `libsodium-dev`. The module is built without `LAB` and without `PROTECT_TEST_HOOKS`; the image test looks for the hooks' names in it.
-- Removing the package takes the profile out of the stacks first (`prerm`: `wex-pam-update.sh remove`). A line whose module is gone does no harm: a logon still works and a wrong password is still refused (tried with `pamtester`).
+- Removing the package takes the profile out of the stacks first (`prerm`: `wex-pam-update.sh remove wexprotect`). A line whose module is gone does no harm: a logon still works and a wrong password is still refused (tried with `pamtester`).
 
 **2. The profile.** `Default: yes`, `Priority: -10`, type `Additional` for auth, session (`Session-Interactive-Only: yes`) and password, each line `optional pam_wexprotect.so`. Tried in a copy of a plain Debian 13:
 
