@@ -19,7 +19,7 @@ window, `::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\::{21EC2020-3AEA-1069-A2DD-080
 | Accessibility Options (`access.cpl`) | missing | port ReactOS `access`; what Wine does not implement (StickyKeys, FilterKeys, ToggleKeys, MouseKeys, SoundSentry, SerialKeys) grayed |
 | Add Hardware (`hdwwiz.cpl`) | - | left out: Linux finds hardware itself |
 | Add or Remove Programs (`appwiz.cpl`) | Wine's ("Add/Remove Programs") | XP name; XP look later (left band: Change or Remove / Add New / Windows Components / Program Access and Defaults) |
-| Administrative Tools | missing | folder of the tools that exist (Data Sources (ODBC)); later |
+| Administrative Tools | missing here; a folder of the Start menu's Programs (Event Viewer, Wine Configuration) | folder of the tools that exist (Data Sources (ODBC)); later |
 | Automatic Updates (`wuaucpl.cpl`) | - | left out: the distribution updates the system |
 | Date and Time (`timedate.cpl`) | ours | done |
 | Display (`desk.cpl`) | ours | done |
@@ -28,10 +28,10 @@ window, `::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\::{21EC2020-3AEA-1069-A2DD-080
 | Game Controllers (`joy.cpl`) | Wine's | keep |
 | Internet Options (`inetcpl.cpl`) | Wine's ("Internet Settings") | XP name |
 | Keyboard, Mouse (`main.cpl`) | ours | done |
-| Network Connections (`ncpa.cpl`) | ours | done |
+| Network Connections (`ncpa.cpl`) | ours | done (shell folder `{7007ACC7-3202-11D1-AAD2-00805FC1270E}` in `netshell.dll`, opened by `ncpa.cpl` in Explorer with Network Tasks pane; lists NetworkManager Ethernet, Wi-Fi, VPN, and user-made bridges; Status/Details, Enable/Disable, Rename, Repair with DHCP renew and `systemd-resolved` cache flush, per-connection tray icon and limited-connectivity notification, TCP/IPv4 and IPv6 properties with validation and `Update2`/`Reapply`; Create a New Connection, Configure, Install, Uninstall, WINS, Options, Firewall, and ICS are grayed with reasons) |
 | Network Setup Wizard | - | left out: NetworkManager |
 | Phone and Modem Options (`telephon.cpl`) | - | left out: no TAPI devices |
-| Power Options (`powercfg.cpl`) | ours | done |
+| Power Options (`powercfg.cpl`) | ours | done; Alarms and UPS pages missing ("Power schemes" below) |
 | Printers and Faxes | Wine's Printers folder | check it lists the CUPS printers |
 | Regional and Language Options (`intl.cpl`) | ReactOS port | formats and location use Wine user locale overrides; non-Unicode system locale, code-page installation, and input-method controls are disabled; Languages details remain future work |
 | Scanners and Cameras | - | left out for now (SANE later) |
@@ -41,8 +41,8 @@ window, `::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\::{21EC2020-3AEA-1069-A2DD-080
 | Speech (`sapi.cpl`) | - | later, if Wine's SAPI speaks |
 | System (`sysdm.cpl`) | ours | done |
 | Taskbar and Start Menu | in Explorer | Control Panel item opening the taskbar properties |
-| User Accounts (`nusrmgr.cpl`) | missing | XP's task pages: name and picture work, passwords through the Linux account (polkit) or grayed |
-| Wireless Network Setup Wizard | - | left out: Network Connections handles wireless |
+| User Accounts (`nusrmgr.cpl`) | ours | XP's task pages, section "User Accounts" below; no password hints, no Passport |
+| Wireless Network Setup Wizard | - | left out: Network Connections handles wireless (saved client profiles are reused without re-asking for the key unless a join fails, in which case the key fields are shown with empty keeping the saved key) |
 
 ## Validation (2026-10-09)
 
@@ -62,6 +62,68 @@ through the root service `org.wineexplorer.TimeSync1` (`scripts/wex-timesync1.py
 controls gray and says the time service is missing. Tests: `scripts/test_timesync1.py`; end to end with a fake
 PolicyKit1 and timedate1 on the system bus (2026-11-22, dev build): check box, server list, drop-in and service restart
 all took effect, and the tab showed the new state.
+
+## Sound (2026-12-23)
+
+Everything that sets or shows a volume goes through `wexhost`'s `WexAudio*` functions (`src/dlls/wexhost/audio.c`), a client
+of the pulse protocol: `sndvol32`, the speaker in the notification area (`stobject`), and for `mmsys.cpl` the default
+playback and recording device. Why libpulse:
+
+- PipeWire (`pipewire-pulse`) and PulseAudio both speak it, and `winepulse.drv` needs the library anyway, so there is no
+  new dependency; the PipeWire library would leave PulseAudio out, and there is no D-Bus interface;
+- Windows' own interface, `IAudioEndpointVolume` (`mmdevapi`), which the tray used until now, has no balance, no change
+  notification and no other programs' streams in Wine, and does nothing for 32-bit programs.
+
+The library is loaded at run time. A subscription (`WexHostSubscribe` with `WEX_HOST_CHANGE_AUDIO`) replaces the look
+twice a second. A computer without a sound device has no speaker icon, and Volume Control says so and ends, as on XP; the
+server's stand-in device (`auto_null`, "Dummy Output") does not count as one.
+
+## Power schemes (2026-12-23)
+
+`powercfg.cpl` keeps the schemes where XP does, `HKCU\Control Panel\PowerCfg` (the layout is in
+`src/include/wexpowercfg.h`; hibernation times, which XP has in the machine's hive, are values of ours next to them).
+`stobject`, which lives as long as the shell, applies the active one (`powerpolicy.c`):
+
+| Setting | Done by |
+|---|---|
+| Turn off monitor | the X server (DPMS); `WexMonitorTimeoutSet` |
+| System standby, hibernation | every half minute the shell compares the X server's idle time (`WexIdleGet`: input of all programs) and asks logind; only when that needs no password and this session is the one on the screen, and not while a program plays sound or holds a logind inhibitor for `sleep` or `idle` |
+| Processor | power-profiles-daemon: Always On `performance`, Max Battery on batteries `power-saver`, else `balanced` |
+| Prompt for password on resume | a logind delay inhibitor; at `PrepareForSleep` LightDM's `Lock`, then the inhibitor goes |
+| Hard disks, power button, lid | not ours: gray, with the reason in the page |
+
+A full-screen program that plays sound keeps the monitor on, and so do Linux programs through the X server. Windows
+programs in a window ask with `SetThreadExecutionState`, which Wine does not carry out yet; the shell already looks at
+`NtPowerInformation(SystemExecutionState)`, so a change there is enough. In a Wayland session monitor, standby and hibernation
+are gray: `wexcomp` has the protocols (`ext-idle-notify-v1`, `wlr-output-power-management-v1`), `wexhost` no client yet.
+
+Test of both: `scripts/audio-power-check.sh` (a PulseAudio of its own, Xorg with the dummy driver, and
+`scripts/power-fake-bus.py` for logind, UPower, power-profiles-daemon and LightDM).
+
+## User Accounts, Change Password, Windows Security (2026-12-23)
+
+`src/dlls/nusrmgr.cpl` is one window with a page at a time, tasks as links, as on XP. XP's is a web page with script; here the pages are
+made of ordinary controls in a dialog, so Tab, Enter and Esc work and there is no template per page.
+
+| Task | How |
+|---|---|
+| the list | the logon screen's (`WexUsersList`) without the accounts it hides (`SpecialAccounts\UserList`, the built-in Administrator: `wex_account_hidden` in `wexlogon.h`, which logonui uses too), so both show the same people |
+| create, name, type, another user's password, delete and keep the files | netapi32, as Computer Management: the accounts service of session 0 decides (`LOCAL_USERS_DESIGN.md`). Needs an elevated administrator: the first such task opens the window again through the elevation prompt, at that task |
+| the picture | AccountsService `SetIconFile` (`WexAccountSetPicture`): the own one without a question, another user's after polkit's password dialog. Twelve pictures drawn from shell32's icons, or any file. The Welcome screen and the Start menu show it |
+| delete with the files | `netapi32`'s private `WexNetUserDel(..., TRUE)` through the accounts service and `wex-accountsd` (same rules as keeping files, `LOCAL_USERS_DESIGN.md`). Because removing a home folder with its Wine prefix can take minutes, the helper runs `DeleteUser(id, true)` asynchronously and waits about 8 s; if it is still running it returns `WEXA_DELETE_PENDING` (`ERROR_IO_PENDING`) and User Accounts says the deletion is in progress and refreshes the list. Kept files stay in the account's home folder (XP copies the desktop and My Documents to the administrator's desktop) |
+| the own password | the old password is asked, `passwd` changes it (`WexPasswordChange`; the reasons are in `LOCAL_USERS_DESIGN.md`, "The own password") |
+| no password | an administrator's; the own one is asked for first. A blank password works at the logon screen only (`BLANK_PASSWORDS.md`); a computer that refuses it asks for a password when an account is created |
+| Change the way users log on or off | Winlogon's `LogonType` and `AllowMultipleTSSessions`: the logon screen, Ctrl+Alt+Delete and the Log Off dialog read them |
+
+A new account's logon name is made from the name typed, as Setup does it, and can be changed before the account is made; later only the
+name shown changes, and the window says so.
+
+**Change Password** (`src/dlls/msgina/security.c`) is one dialog for User Accounts and Windows Security. **Windows Security** comes with
+Ctrl+Alt+Delete (a hotkey of the shell; for Linux programs a grab, `shellkeys.c`) when the classic logon is on, else the Task Manager, as on
+XP. Nothing depends on the keys: Windows+L, the Start menu, the taskbar's menu and User Accounts do the same.
+
+Tests: `scripts/user-accounts-check.sh` (`W=BUILD`, root, no VM: every task through the dialogs, with stand-ins for AccountsService, the
+accounts service and `passwd`) and `scripts/test_password_exchange.sh` (no Wine: the exchange with `passwd`, also with the machine's own).
 
 ## Root services on the system bus (2026-11-23)
 

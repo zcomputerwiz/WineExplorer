@@ -39,6 +39,7 @@
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <commctrl.h>
+#include <commoncontrols.h>
 
 #include "wine/debug.h"
 #include "resource.h"
@@ -50,7 +51,9 @@
 #include "path_job.h"
 #include "shellfolders.h"
 #include "shellres.h"
+#include "toolbars.h"
 #include "wexwlan.h"
+#include "wexres.h"
 
 #include "module.h"
 
@@ -58,9 +61,11 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 
 #define DESKTOP_VIEW_CLASS L"SHELLDLL_DefView"
 #define WM_RECYCLE_BIN_CHANGED (WM_APP + 61)
+#define WM_DESKTOP_CHANGED     (WM_APP + 62)   /* the files, the special icons or their size: read them again */
 #define IDT_DESKTOP_FOLDERS 1
 #define IDT_DESKTOP_WALLPAPER 2
 #define IDT_DESKTOP_ACTIONS 3
+#define IDT_DESKTOP_CHANGED 4
 #ifndef WM_DPICHANGED
 #define WM_DPICHANGED 0x02E0
 #endif
@@ -87,8 +92,227 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 static DESKTOP_VIEW g_desktop_view;
 
 static void request_wallpaper(const WCHAR *path, int style);
+static void refresh_items(DWORD budget);
 static WCHAR type_prefix[MAX_PATH];
 static DWORD type_tick;
+
+static const WCHAR desktop_advanced_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced";
+static const WCHAR desktop_bag_key[] = L"Software\\Microsoft\\Windows\\Shell\\Bags\\1\\Desktop";
+static const WCHAR desktop_pos_key[] = L"Software\\WineExplorer\\Desktop\\ItemPositions";
+
+enum { ARRANGE_NAME = 0, ARRANGE_SIZE, ARRANGE_TYPE, ARRANGE_MODIFIED };
+
+typedef struct _SORT_ENTRY
+{
+    DESKTOP_ITEM *item;
+    int rank;
+    int orig;
+} SORT_ENTRY;
+
+static int g_sort_mode;
+
+static int namespace_rank(int csidl)
+{
+    switch (csidl)
+    {
+    case CSIDL_PERSONAL:  return 0;
+    case CSIDL_DRIVES:    return 1;
+    case CSIDL_NETWORK:   return 2;
+    case CSIDL_BITBUCKET: return 3;
+    case CSIDL_INTERNET:  return 4;
+    default:              return 5;
+    }
+}
+
+static int compare_sort_entries(const void *pa, const void *pb)
+{
+    const SORT_ENTRY *a = pa;
+    const SORT_ENTRY *b = pb;
+    int cmp = 0;
+
+    if (a->rank != b->rank) return a->rank - b->rank;
+    if (a->rank >= 10)
+    {
+        switch (g_sort_mode)
+        {
+        case ARRANGE_SIZE:
+            if (a->item->size != b->item->size) return a->item->size < b->item->size ? -1 : 1;
+            break;
+        case ARRANGE_TYPE:
+            cmp = lstrcmpiW(a->item->type_name, b->item->type_name);
+            break;
+        case ARRANGE_MODIFIED:
+            cmp = CompareFileTime(&a->item->modified, &b->item->modified);
+            break;
+        case ARRANGE_NAME:
+        default:
+            break;
+        }
+    }
+    if (!cmp) cmp = StrCmpLogicalW(a->item->display_name, b->item->display_name);
+    if (!cmp) cmp = a->orig - b->orig;
+    return cmp;
+}
+
+static void desktop_load_settings(void)
+{
+    DWORD val, size;
+
+    size = sizeof(val);
+    if (RegGetValueW(HKEY_CURRENT_USER, desktop_advanced_key, L"HideIcons",
+                     RRF_RT_REG_DWORD, NULL, &val, &size) == ERROR_SUCCESS)
+        g_desktop_view.show_desktop_icons = (val == 0);
+
+    size = sizeof(val);
+    if (RegGetValueW(HKEY_CURRENT_USER, desktop_bag_key, L"FFlags",
+                     RRF_RT_REG_DWORD, NULL, &val, &size) == ERROR_SUCCESS)
+    {
+        g_desktop_view.auto_arrange = (val & FWF_AUTOARRANGE) != 0;
+        g_desktop_view.align_to_grid = (val & FWF_SNAPTOGRID) != 0;
+    }
+}
+
+static void desktop_save_settings(void)
+{
+    DWORD hide = g_desktop_view.show_desktop_icons ? 0 : 1;
+    DWORD fflags = 0, size = sizeof(fflags);
+    HKEY key;
+
+    RegSetKeyValueW(HKEY_CURRENT_USER, desktop_advanced_key, L"HideIcons",
+                    REG_DWORD, &hide, sizeof(hide));
+
+    /* Preserve any other FFlags bits written by shell32. */
+    RegGetValueW(HKEY_CURRENT_USER, desktop_bag_key, L"FFlags",
+                 RRF_RT_REG_DWORD, NULL, &fflags, &size);
+    fflags &= ~(FWF_AUTOARRANGE | FWF_SNAPTOGRID);
+    if (g_desktop_view.auto_arrange) fflags |= FWF_AUTOARRANGE;
+    if (g_desktop_view.align_to_grid) fflags |= FWF_SNAPTOGRID;
+
+    if (!RegCreateKeyExW(HKEY_CURRENT_USER, desktop_bag_key, 0, NULL, 0, KEY_WRITE, NULL, &key, NULL))
+    {
+        RegSetValueExW(key, L"FFlags", 0, REG_DWORD, (BYTE *)&fflags, sizeof(fflags));
+        RegCloseKey(key);
+    }
+}
+
+static void item_pos_value_name(const DESKTOP_ITEM *item, WCHAR *out, int len)
+{
+    lstrcpynW(out, item->target_path, len);
+    if (item->type != DESKTOP_ITEM_NAMESPACE) CharLowerW(out);
+}
+
+static const WCHAR grid_value[] = L"Grid";   /* the cell the places are counted in; no item has such a name */
+
+static BOOL load_point(const WCHAR *name, POINT *pt)
+{
+    WCHAR data[64];
+    DWORD size = sizeof(data);
+    int x, y;
+
+    if (RegGetValueW(HKEY_CURRENT_USER, desktop_pos_key, name,
+                     RRF_RT_REG_SZ, NULL, data, &size) != ERROR_SUCCESS)
+        return FALSE;
+    if (swscanf(data, L"%d,%d", &x, &y) != 2) return FALSE;
+    pt->x = x;
+    pt->y = y;
+    return TRUE;
+}
+
+static void store_point(HKEY key, const WCHAR *name, int x, int y)
+{
+    WCHAR data[64];
+
+    swprintf(data, ARRAY_SIZE(data), L"%d,%d", x, y);
+    RegSetValueExW(key, name, 0, REG_SZ, (BYTE *)data, (lstrlenW(data) + 1) * sizeof(WCHAR));
+}
+
+/* the grid the stored places are counted in: another one when the scale or the size of the icons has changed since */
+static void get_stored_grid(POINT *grid)
+{
+    if (load_point(grid_value, grid) && grid->x > 0 && grid->y > 0) return;
+    grid->x = g_desktop_view.grid_cx;
+    grid->y = g_desktop_view.grid_cy;
+}
+
+static void get_place_monitor(POINT pos, MONITORINFO *info);
+
+/* a stored place in the measure of today's grid, and the corner of the monitor it is counted from */
+static BOOL load_place(const WCHAR *name, const POINT *grid, POINT *pt, POINT *base)
+{
+    MONITORINFO info;
+
+    if (!load_point(name, pt)) return FALSE;
+    base->x = base->y = 0;
+    if (g_desktop_view.host_monitors)
+    {
+        get_place_monitor(*pt, &info);
+        base->x = info.rcMonitor.left;
+        base->y = info.rcMonitor.top;
+    }
+    if (grid->x != g_desktop_view.grid_cx) pt->x = base->x + MulDiv(pt->x - base->x, g_desktop_view.grid_cx, grid->x);
+    if (grid->y != g_desktop_view.grid_cy) pt->y = base->y + MulDiv(pt->y - base->y, g_desktop_view.grid_cy, grid->y);
+    return TRUE;
+}
+
+static BOOL listings_known(void);
+
+/* The stored places that are not written now. Files that are gone lose theirs, or the key would grow for ever, but only when all
+ * files have been listed: a folder that has not answered yet still has its files. A special folder can be shown again. What
+ * stays is counted in the new grid, as the others. */
+static void tidy_stored_places(HKEY key, const POINT *grid)
+{
+    BOOL known = listings_known(), scaled = grid->x != g_desktop_view.grid_cx || grid->y != g_desktop_view.grid_cy;
+    WCHAR name[MAX_PATH];
+    LSTATUS err;
+    DWORD len, i = 0;
+    int j;
+
+    for (;;)
+    {
+        len = ARRAY_SIZE(name);
+        err = RegEnumValueW(key, i, name, &len, NULL, NULL, NULL, NULL);
+        if (err && err != ERROR_MORE_DATA) break;
+        if (!err && wcscmp(name, grid_value))
+        {
+            BOOL gone;
+            POINT pt, base;
+
+            for (j = 0; j < g_desktop_view.item_count; j++)
+                if (!wcsicmp(name, g_desktop_view.items[j]->target_path)) break;
+            gone = j == g_desktop_view.item_count;
+            if (gone && name[0] != '{' && known)
+            {
+                if (!RegDeleteValueW(key, name)) continue;
+            }
+            else if (scaled && (gone || g_desktop_view.items[j]->displaced) && load_place(name, grid, &pt, &base))
+                store_point(key, name, pt.x, pt.y);
+        }
+        i++;
+    }
+}
+
+static void save_positions(void)
+{
+    POINT grid;
+    HKEY key;
+    int i;
+
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, desktop_pos_key, 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &key, NULL))
+        return;
+    get_stored_grid(&grid);
+    tidy_stored_places(key, &grid);
+    store_point(key, grid_value, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
+    for (i = 0; i < g_desktop_view.item_count; i++)
+    {
+        const DESKTOP_ITEM *item = g_desktop_view.items[i];
+        WCHAR name[MAX_PATH];
+
+        if (!item->target_path[0] || item->displaced) continue;
+        item_pos_value_name(item, name, ARRAY_SIZE(name));
+        store_point(key, name, item->pos.x, item->pos.y);
+    }
+    RegCloseKey(key);
+}
 
 /* The part of the screen that the view covers: the primary monitor, or all of them on a desktop with the monitors of the
  * host. Items and mouse points are kept in screen coordinates; only the client area starts at the view's origin. */
@@ -119,15 +343,20 @@ static void invalidate_screen_rect(const RECT *rect)
     InvalidateRect(g_desktop_view.hwnd, &rc, FALSE);
 }
 
-/* the monitor of an item, by the middle of its cell */
-static void get_item_monitor(const DESKTOP_ITEM *item, MONITORINFO *info)
+/* the monitor of a place, by the middle of its cell */
+static void get_place_monitor(POINT pos, MONITORINFO *info)
 {
-    POINT pt = { item->pos.x + g_desktop_view.grid_cx / 2, item->pos.y + g_desktop_view.grid_cy / 2 };
+    POINT pt = { pos.x + g_desktop_view.grid_cx / 2, pos.y + g_desktop_view.grid_cy / 2 };
 
     info->cbSize = sizeof(*info);
     if (GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), info)) return;
     SetRect(&info->rcMonitor, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
     info->rcWork = info->rcMonitor;
+}
+
+static void get_item_monitor(const DESKTOP_ITEM *item, MONITORINFO *info)
+{
+    get_place_monitor(item->pos, info);
 }
 
 static void update_item_bounds(DESKTOP_ITEM *item, int grid_cx, int grid_cy)
@@ -136,6 +365,49 @@ static void update_item_bounds(DESKTOP_ITEM *item, int grid_cx, int grid_cy)
     item->bounds.top = item->pos.y;
     item->bounds.right = item->pos.x + grid_cx;
     item->bounds.bottom = item->pos.y + grid_cy;
+}
+
+/* the size of the icons before scaling: 32, or 48 with "Use large icons" (Display Properties) */
+static int shell_icon_size(void)
+{
+    WCHAR value[16];
+    DWORD size = sizeof(value);
+    int ret;
+
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Desktop\\WindowMetrics", L"Shell Icon Size",
+                     RRF_RT_REG_SZ, NULL, value, &size)) return 32;
+    ret = _wtoi(value);
+    return ret >= 16 && ret <= 256 ? ret : 32;
+}
+
+static void measure_grid(void)
+{
+    UINT dpi = g_desktop_view.dpi ? g_desktop_view.dpi : USER_DEFAULT_SCREEN_DPI;
+    int size = shell_icon_size();
+
+    g_desktop_view.icon_size = MulDiv(size, dpi, USER_DEFAULT_SCREEN_DPI);
+    /* XP measured: icon spacing 75 plus padding; larger icons need larger cells */
+    g_desktop_view.grid_cx = g_desktop_view.grid_cy = MulDiv(81 + max(0, size - 32), dpi, USER_DEFAULT_SCREEN_DPI);
+}
+
+/* the scale or the size of the icons has changed: the icons keep their cells */
+static void rescale_grid(void)
+{
+    int i, old_cx = max(1, g_desktop_view.grid_cx), old_cy = max(1, g_desktop_view.grid_cy);
+
+    measure_grid();
+    for (i = 0; !g_desktop_view.auto_arrange && i < g_desktop_view.item_count; i++)
+    {
+        DESKTOP_ITEM *item = g_desktop_view.items[i];
+        item->pos.x = item->base.x + (g_desktop_view.align_to_grid ? item->grid_x * g_desktop_view.grid_cx
+                                      : MulDiv(item->pos.x - item->base.x, g_desktop_view.grid_cx, old_cx));
+        item->pos.y = item->base.y + (g_desktop_view.align_to_grid ? item->grid_y * g_desktop_view.grid_cy
+                                      : MulDiv(item->pos.y - item->base.y, g_desktop_view.grid_cy, old_cy));
+        update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
+    }
+    /* the places are in the new measure, so a refresh keeps them */
+    g_desktop_view.placed_cx = g_desktop_view.grid_cx;
+    g_desktop_view.placed_cy = g_desktop_view.grid_cy;
 }
 
 static DESKTOP_ITEM *add_desktop_item(DESKTOP_ITEM_TYPE type, const WCHAR *display_name,
@@ -208,10 +480,28 @@ static void next_cell(int *row, int *col)
     }
 }
 
+/* the picture of 48 pixels, in place of the large icon drawn larger */
+static void use_extra_large_icon(SHFILEINFOW *info)
+{
+    IImageList *list;
+    HICON icon = NULL;
+
+    if (FAILED(SHGetImageList(SHIL_EXTRALARGE, &IID_IImageList, (void **)&list))) return;
+    if (SUCCEEDED(IImageList_GetIcon(list, info->iIcon, ILD_NORMAL, &icon)) && icon)
+    {
+        DestroyIcon(info->hIcon);
+        info->hIcon = icon;
+    }
+    IImageList_Release(list);
+}
+
 struct desktop_entry
 {
     DESKTOP_ITEM_TYPE type;
     WCHAR name[MAX_PATH], path[MAX_PATH];
+    WCHAR type_name[80];
+    ULONGLONG size;
+    FILETIME modified;
     HICON icon;
 };
 
@@ -220,6 +510,7 @@ struct desktop_listing
     WCHAR path[MAX_PATH];
     struct desktop_entry *entries;
     size_t count;
+    int icon_size;
     BOOL show_hidden, show_super_hidden, complete;
 };
 
@@ -295,10 +586,15 @@ static void read_desktop_directory(void *arg)
 
         ZeroMemory(&sfi, sizeof(sfi));
         SHGetFileInfoW(full_path, fd.dwFileAttributes, &sfi, sizeof(sfi),
-                       SHGFI_ICON | SHGFI_LARGEICON | SHGFI_DISPLAYNAME);
+                       SHGFI_ICON | SHGFI_LARGEICON | SHGFI_DISPLAYNAME | SHGFI_TYPENAME);
+        if (sfi.hIcon && list->icon_size > GetSystemMetrics(SM_CXICON))
+            use_extra_large_icon(&sfi);
 
         lstrcpynW(entry->path, full_path, MAX_PATH);
         lstrcpynW(entry->name, sfi.szDisplayName[0] ? sfi.szDisplayName : fd.cFileName, MAX_PATH);
+        lstrcpynW(entry->type_name, sfi.szTypeName, ARRAY_SIZE(entry->type_name));
+        entry->size = entry->type == DESKTOP_ITEM_FOLDER ? 0 : ((ULONGLONG)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
+        entry->modified = fd.ftLastWriteTime;
         entry->icon = sfi.hIcon;
     } while (FindNextFileW(hFind, &fd));
 
@@ -315,6 +611,7 @@ static void start_listing(struct desktop_folder *folder)
     if (folder->job || !folder->reload || !folder->path[0]) return;
     if (!(list = calloc(1, sizeof(*list)))) return;
     lstrcpynW(list->path, folder->path, MAX_PATH);
+    list->icon_size = g_desktop_view.icon_size;
     SHGetSetSettings(&ss, SSF_SHOWALLOBJECTS | SSF_SHOWSUPERHIDDEN, FALSE);
     list->show_hidden = ss.fShowAllObjects != 0;
     list->show_super_hidden = list->show_hidden && ss.fShowSuperHidden && !shell_restricted(L"DontShowSuperHidden");
@@ -349,11 +646,23 @@ static BOOL collect_listing(struct desktop_folder *folder, DWORD timeout)
     return FALSE;
 }
 
+/* the files of both folders have been read at least once */
+static BOOL listings_known(void)
+{
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(desktop_folders); ++i)
+        if (desktop_folders[i].path[0] && !desktop_folders[i].visible) return FALSE;
+    return TRUE;
+}
+
 static int g_rb_full = -1;
 static ULONG recycle_bin_notify;
 static struct path_job *recycle_job;
 static int *recycle_result;
 static BOOL recycle_reload;
+static ULONG desktop_notify;
+static BOOL refresh_pending;
 
 /* The Recycle Bin icon shows whether it holds anything */
 static void query_recycle_bin(void *arg)
@@ -408,6 +717,8 @@ static void desktop_load_click_settings(void)
     g_desktop_view.underline_mode = (val == 2) ? 2 : 0;
 }
 
+static void keep_items_visible(void);
+
 static BOOL same_item(const DESKTOP_ITEM *a, const DESKTOP_ITEM *b)
 {
     return a->csidl == b->csidl && (a->csidl != -1 || !wcsicmp(a->target_path, b->target_path));
@@ -435,34 +746,17 @@ static BOOL position_is_visible(const DESKTOP_ITEM *item)
 
     get_item_work(item, &work);
     if (item->pos.y + g_desktop_view.icon_size + g_desktop_view.grid_cy / 4 > work.bottom) return FALSE;
-    if (!g_desktop_view.host_monitors) return item->pos.x < GetSystemMetrics(SM_CXSCREEN);
+    if (!g_desktop_view.host_monitors)
+        return middle.x >= 0 && middle.y >= 0 && item->pos.x < GetSystemMetrics(SM_CXSCREEN);
     get_item_monitor(item, &info);
     return PtInRect(&info.rcMonitor, middle);
 }
 
-/* After a refresh the icons are where the user has put them, and still selected; new ones take the first free places. */
-static void restore_positions(DESKTOP_ITEM **old, int old_count)
+/* Place items without saved positions into the first free cells. */
+static void place_remaining_items(BOOL *placed)
 {
     int i, j, row = 0, col = 0;
-    BOOL *placed = calloc(g_desktop_view.item_count + 1, sizeof(*placed));
 
-    if (!placed) return;
-    for (i = 0; i < g_desktop_view.item_count; i++)
-    {
-        DESKTOP_ITEM *item = g_desktop_view.items[i];
-
-        for (j = 0; j < old_count && !same_item(item, old[j]); j++) {}
-        if (j == old_count) continue;
-        item->selected = old[j]->selected;
-        item->focused = old[j]->focused;
-        if (!position_is_visible(old[j])) continue;
-        item->pos = old[j]->pos;
-        item->base = old[j]->base;
-        item->grid_x = old[j]->grid_x;
-        item->grid_y = old[j]->grid_y;
-        update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
-        placed[i] = TRUE;
-    }
     for (i = 0; i < g_desktop_view.item_count; i++)
     {
         DESKTOP_ITEM *item = g_desktop_view.items[i];
@@ -485,6 +779,165 @@ static void restore_positions(DESKTOP_ITEM **old, int old_count)
         update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
         placed[i] = TRUE;
     }
+}
+
+typedef struct _POS_ORDER
+{
+    DESKTOP_ITEM *item;
+    BOOL has_pos;
+    int col;
+    int row;
+    int orig;
+} POS_ORDER;
+
+static int compare_pos_order(const void *pa, const void *pb)
+{
+    const POS_ORDER *a = pa;
+    const POS_ORDER *b = pb;
+
+    if (a->has_pos != b->has_pos) return a->has_pos ? -1 : 1;
+    if (a->has_pos)
+    {
+        if (a->col != b->col) return a->col - b->col;
+        if (a->row != b->row) return a->row - b->row;
+    }
+    return a->orig - b->orig;
+}
+
+struct item_place
+{
+    const DESKTOP_ITEM *old;   /* the same item before this refresh */
+    int order;                 /* the place among the items before, new ones after them */
+    BOOL stored;
+    POINT place, base;         /* the stored one */
+};
+
+static void keep_place(DESKTOP_ITEM *item, const DESKTOP_ITEM *old)
+{
+    item->pos = old->pos;
+    item->base = old->base;
+    item->grid_x = old->grid_x;
+    item->grid_y = old->grid_y;
+    update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
+}
+
+/* FALSE when the place cannot be seen. The monitor can come back, so it stays stored until the user moves the icon. */
+static BOOL use_stored_place(DESKTOP_ITEM *item, const struct item_place *place)
+{
+    POINT pos = item->pos, base = item->base;
+
+    item->pos = place->place;
+    item->base = place->base;
+    if (position_is_visible(item))
+    {
+        item->grid_x = (item->pos.x - item->base.x) / max(1, g_desktop_view.grid_cx);
+        item->grid_y = (item->pos.y - item->base.y) / max(1, g_desktop_view.grid_cy);
+        update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
+        return TRUE;
+    }
+    item->pos = pos;
+    item->base = base;
+    item->displaced = TRUE;
+    return FALSE;
+}
+
+/* With Auto Arrange: in the order of before, new icons at the end. While icons with a stored place come in, the stored order counts. */
+static void place_in_order(const struct item_place *places, BOOL by_place)
+{
+    POS_ORDER *order = calloc(g_desktop_view.item_count, sizeof(*order));
+    int i;
+
+    if (order)
+    {
+        for (i = 0; i < g_desktop_view.item_count; i++)
+        {
+            order[i].item = g_desktop_view.items[i];
+            order[i].orig = places[i].order;
+            if (!by_place || !places[i].stored) continue;
+            order[i].has_pos = TRUE;
+            order[i].col = places[i].place.x / max(1, g_desktop_view.grid_cx);
+            order[i].row = places[i].place.y / max(1, g_desktop_view.grid_cy);
+        }
+        qsort(order, g_desktop_view.item_count, sizeof(*order), compare_pos_order);
+        for (i = 0; i < g_desktop_view.item_count; i++) g_desktop_view.items[i] = order[i].item;
+        free(order);
+    }
+    desktop_view_auto_arrange();
+}
+
+/* Icons are where the user has put them, and still selected: those shown before stay where they are, others go to their stored
+ * place, whenever their folder has been read, and new ones to the first free cells. An icon that was given a free cell while the
+ * files were not known yet makes room for the one whose stored place that is. */
+static void place_items(DESKTOP_ITEM **old, int old_count)
+{
+    BOOL same_grid = g_desktop_view.placed_cx == g_desktop_view.grid_cx && g_desktop_view.placed_cy == g_desktop_view.grid_cy;
+    int i, j, count = g_desktop_view.item_count;
+    struct item_place *places;
+    BOOL *placed, new_stored = FALSE;
+    POINT grid;
+
+    if (count <= 0) return;
+    places = calloc(count, sizeof(*places));
+    placed = calloc(count, sizeof(*placed));
+    if (!places || !placed) goto done;
+
+    get_stored_grid(&grid);
+    for (i = 0; i < count; i++)
+    {
+        DESKTOP_ITEM *item = g_desktop_view.items[i];
+        WCHAR name[MAX_PATH];
+
+        for (j = 0; j < old_count && !same_item(item, old[j]); j++) {}
+        places[i].order = j < old_count ? j : old_count + i;
+        if (j < old_count)
+        {
+            item->selected = old[j]->selected;
+            item->focused = old[j]->focused;
+            if (same_grid) places[i].old = old[j];
+        }
+        item_pos_value_name(item, name, ARRAY_SIZE(name));
+        places[i].stored = name[0] && load_place(name, &grid, &places[i].place, &places[i].base);
+        if (places[i].stored && !places[i].old) new_stored = TRUE;
+    }
+
+    if (g_desktop_view.auto_arrange)
+    {
+        place_in_order(places, new_stored);
+        goto done;
+    }
+
+    for (i = 0; i < count; i++)
+    {
+        DESKTOP_ITEM *item = g_desktop_view.items[i];
+        const DESKTOP_ITEM *before = places[i].old;
+
+        if (!before) placed[i] = places[i].stored && use_stored_place(item, &places[i]);
+        else if (!position_is_visible(before)) item->displaced = TRUE;
+        else
+        {
+            item->displaced = before->displaced;
+            if (!places[i].stored || item->displaced) continue;
+            keep_place(item, before);
+            placed[i] = TRUE;
+        }
+    }
+    /* those that were given their cell */
+    for (i = 0; i < count; i++)
+    {
+        const DESKTOP_ITEM *before = places[i].old;
+        RECT common;
+
+        if (placed[i] || !before || !position_is_visible(before)) continue;
+        for (j = 0; j < count; j++)
+            if (placed[j] && IntersectRect(&common, &before->bounds, &g_desktop_view.items[j]->bounds)) break;
+        if (j < count) continue;
+        keep_place(g_desktop_view.items[i], before);
+        placed[i] = TRUE;
+    }
+    place_remaining_items(placed);
+
+done:
+    free(places);
     free(placed);
 }
 
@@ -535,17 +988,18 @@ static void show_desktop_listings(void)
         for (j = 0; j < list->count; ++j)
         {
             const struct desktop_entry *entry = &list->entries[j];
-            if (add_desktop_item(entry->type, entry->name, entry->path,
-                                 entry->icon ? CopyIcon(entry->icon) : NULL, col, row))
-            {
-                TRACE("Published Desktop item %s\n", debugstr_w(entry->path));
-                next_cell(&row, &col);
-            }
+            DESKTOP_ITEM *item = add_desktop_item(entry->type, entry->name, entry->path,
+                                                  entry->icon ? CopyIcon(entry->icon) : NULL, col, row);
+            if (!item) continue;
+            item->size = entry->size;
+            item->modified = entry->modified;
+            lstrcpyW(item->type_name, entry->type_name);
+            TRACE("Published Desktop item %s\n", debugstr_w(entry->path));
+            next_cell(&row, &col);
         }
     }
 
-    if (old_count && !g_desktop_view.auto_arrange && g_desktop_view.placed_cx == g_desktop_view.grid_cx && g_desktop_view.placed_cy == g_desktop_view.grid_cy)
-        restore_positions(old_items, old_count);
+    place_items(old_items, old_count);
     g_desktop_view.placed_cx = g_desktop_view.grid_cx;
     g_desktop_view.placed_cy = g_desktop_view.grid_cy;
     for (i = 0; i < old_count; i++)
@@ -601,15 +1055,21 @@ static void clear_desktop_folder(struct desktop_folder *folder)
     memset(folder, 0, sizeof(*folder));
 }
 
-static void refresh_desktop(DWORD listing_budget)
+/* budget: how long this may wait for the files (milliseconds); what comes later is shown when it is there */
+static void refresh_items(DWORD budget)
 {
     static const int csidls[] = {CSIDL_DESKTOPDIRECTORY, CSIDL_COMMON_DESKTOPDIRECTORY};
-    THEME_CONFIG config;
     unsigned int i;
 
-    /* A plain Wine desktop does not have a shell view. */
-    if (!g_desktop_view.hwnd || !g_desktop_view.grid_cy) return;
     desktop_load_click_settings();
+    desktop_load_settings();
+    if (g_desktop_view.icon_size != MulDiv(shell_icon_size(), g_desktop_view.dpi ? g_desktop_view.dpi : USER_DEFAULT_SCREEN_DPI,
+                                           USER_DEFAULT_SCREEN_DPI))
+    {
+        rescale_grid();
+        keep_items_visible();
+        save_positions();
+    }
     for (i = 0; i < ARRAY_SIZE(desktop_folders); ++i)
     {
         struct desktop_folder *folder = &desktop_folders[i];
@@ -628,7 +1088,16 @@ static void refresh_desktop(DWORD listing_budget)
      * on the UI thread while a desktop listing might hold that lock. */
     recycle_reload = TRUE;
     start_recycle_query();
-    check_desktop_listings(listing_budget, TRUE);
+    check_desktop_listings(budget, TRUE);
+}
+
+static void refresh_desktop(DWORD listing_budget)
+{
+    THEME_CONFIG config;
+
+    /* A plain Wine desktop does not have a shell view. */
+    if (!g_desktop_view.hwnd || !g_desktop_view.grid_cy) return;
+    refresh_items(listing_budget);
     theme_refresh_wallpaper();
     theme_get_current(&config);
     request_wallpaper(config.wallpaper_path, config.wallpaper_style);
@@ -639,19 +1108,86 @@ void desktop_view_refresh(void)
     refresh_desktop(50);
 }
 
+/* What the desktop shows can be changed by any program: the files by all of them, the special icons by Display
+ * Properties, whose SHChangeNotify does not leave its own process in Wine. The thread ends with the window. To open
+ * a folder for its notifications can take for ever on a drive that does not answer, so that is done here as well. */
+static DWORD CALLBACK watch_desktop(void *arg)
+{
+    static const WCHAR *const paths[] =
+    {
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons",
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CLSID",
+    };
+    static const int folders[] = { CSIDL_DESKTOPDIRECTORY, CSIDL_COMMON_DESKTOPDIRECTORY };
+    HANDLE handles[ARRAY_SIZE(paths) + ARRAY_SIZE(folders)];
+    HKEY keys[ARRAY_SIZE(handles)];   /* NULL: the handle is a folder's */
+    HWND hwnd = arg;
+    DWORD i, count = 0;
+
+    for (i = 0; i < ARRAY_SIZE(paths); i++)
+    {
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, paths[i], 0, NULL, 0, KEY_NOTIFY, NULL, &keys[count], NULL)) continue;
+        handles[count] = CreateEventW(NULL, FALSE, FALSE, NULL);
+        if (handles[count] && !RegNotifyChangeKeyValue(keys[count], TRUE, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET,
+                                                       handles[count], TRUE)) count++;
+        else
+        {
+            if (handles[count]) CloseHandle(handles[count]);
+            RegCloseKey(keys[count]);
+        }
+    }
+    for (i = 0; i < ARRAY_SIZE(folders); i++)
+    {
+        WCHAR path[MAX_PATH];
+
+        if (SHGetFolderPathW(NULL, folders[i], NULL, SHGFP_TYPE_CURRENT, path) != S_OK) continue;
+        keys[count] = NULL;
+        handles[count] = FindFirstChangeNotificationW(path, FALSE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME);
+        if (handles[count] != INVALID_HANDLE_VALUE) count++;
+    }
+    while (count)
+    {
+        BOOL again;
+
+        i = WaitForMultipleObjects(count, handles, FALSE, INFINITE);
+        if (i >= count || !IsWindow(hwnd)) break;
+        Sleep(300);   /* a burst of changes is taken once */
+        if (keys[i]) again = !RegNotifyChangeKeyValue(keys[i], TRUE, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, handles[i], TRUE);
+        else again = FindNextChangeNotification(handles[i]);
+        PostMessageW(hwnd, WM_DESKTOP_CHANGED, 0, 0);
+        if (again) continue;
+        /* gone (the folder was deleted): the others go on */
+        if (keys[i]) { CloseHandle(handles[i]); RegCloseKey(keys[i]); }
+        else FindCloseChangeNotification(handles[i]);
+        count--;
+        handles[i] = handles[count];
+        keys[i] = keys[count];
+    }
+    while (count--)
+    {
+        if (keys[count]) { CloseHandle(handles[count]); RegCloseKey(keys[count]); }
+        else FindCloseChangeNotification(handles[count]);
+    }
+    return 0;
+}
+
 void desktop_view_auto_arrange(void)
 {
+    RECT work;
     int i, row = 0, col = 0;
     int max_rows = rows_per_column();
 
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     for (i = 0; i < g_desktop_view.item_count; i++)
     {
         DESKTOP_ITEM *item = g_desktop_view.items[i];
         item->grid_x = col;
         item->grid_y = row;
-        item->base.x = item->base.y = 0;
-        item->pos.x = col * g_desktop_view.grid_cx;
-        item->pos.y = row * g_desktop_view.grid_cy;
+        item->base.x = work.left;
+        item->base.y = work.top;
+        item->displaced = FALSE;
+        item->pos.x = work.left + col * g_desktop_view.grid_cx;
+        item->pos.y = work.top + row * g_desktop_view.grid_cy;
         update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
 
         row++;
@@ -664,6 +1200,59 @@ void desktop_view_auto_arrange(void)
 
     if (g_desktop_view.hwnd)
         InvalidateRect(g_desktop_view.hwnd, NULL, TRUE);
+}
+
+/* With Auto Arrange an icon that is dropped somewhere gets the number of that cell, and the others move up */
+static void insert_dropped_item(int index)
+{
+    DESKTOP_ITEM **items = g_desktop_view.items, *item = items[index];
+    int rows = rows_per_column(), row, col, target;
+    RECT work;
+
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    col = max(0, (item->pos.x + g_desktop_view.grid_cx / 2 - work.left) / g_desktop_view.grid_cx);
+    row = max(0, min(rows - 1, (item->pos.y + g_desktop_view.grid_cy / 2 - work.top) / g_desktop_view.grid_cy));
+    target = min(col * rows + row, g_desktop_view.item_count - 1);
+    if (target < index) memmove(items + target + 1, items + target, (index - target) * sizeof(*items));
+    else memmove(items + index, items + index + 1, (target - index) * sizeof(*items));
+    items[target] = item;
+    g_desktop_view.hover_index = -1;
+    desktop_view_auto_arrange();
+}
+
+static void arrange_items(int mode)
+{
+    SORT_ENTRY *entries;
+    int i, n;
+
+    /* sizes, dates and types come with the files, read by the listing's thread: as of now when the drive answers */
+    refresh_items(250);
+    if ((n = g_desktop_view.item_count) <= 0) return;
+    entries = calloc(n, sizeof(*entries));
+    if (!entries) return;
+
+    for (i = 0; i < n; i++)
+    {
+        DESKTOP_ITEM *item = g_desktop_view.items[i];
+
+        entries[i].item = item;
+        entries[i].orig = i;
+        if (item->type == DESKTOP_ITEM_NAMESPACE)
+            entries[i].rank = namespace_rank(item->csidl);
+        else if (item->type == DESKTOP_ITEM_FOLDER)
+            entries[i].rank = 10;
+        else
+            entries[i].rank = 20;
+    }
+
+    g_sort_mode = mode;
+    qsort(entries, n, sizeof(*entries), compare_sort_entries);
+    for (i = 0; i < n; i++)
+        g_desktop_view.items[i] = entries[i].item;
+    free(entries);
+
+    desktop_view_auto_arrange();
+    save_positions();
 }
 
 void desktop_view_align_to_grid(void)
@@ -715,6 +1304,7 @@ static void move_item_to_free_cell(DESKTOP_ITEM *item)
 {
     int i, cell, rows = rows_per_column();
 
+    item->displaced = TRUE;
     item->base.x = item->base.y = 0;
     for (cell = 0; cell <= g_desktop_view.item_count; cell++)
     {
@@ -790,6 +1380,7 @@ void desktop_view_on_display_change(int width, int height)
                 if (!position_is_visible(item)) move_item_to_free_cell(item);
                 continue;
             }
+            if (item->pos.x > max_x || item->pos.y > max_y) item->displaced = TRUE;
             if (item->pos.x > max_x) item->pos.x = max_x;
             if (item->pos.y > max_y) item->pos.y = max_y;
             update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
@@ -799,8 +1390,8 @@ void desktop_view_on_display_change(int width, int height)
     }
 }
 
-/* Decode any picture format (JPEG, PNG, GIF ...) with the imaging component */
-static HBITMAP load_picture(const WCHAR *path)
+/* Decode any picture format (JPEG, PNG, GIF ...) with the imaging component. For a job: it reads the file. */
+HBITMAP desktop_view_load_picture(const WCHAR *path)
 {
     static const GUID clsid_factory = { 0xcacaf262, 0x9370, 0x4615, { 0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a } };
     static const GUID iid_factory = { 0xec5ec8a9, 0xc395, 0x4314, { 0x9c, 0x77, 0x54, 0xd7, 0xa9, 0x35, 0xff, 0x70 } };
@@ -867,7 +1458,7 @@ static void load_wallpaper(void *arg)
     if (!PathFileExistsW(result->path)) return;
     result->bitmap = LoadImageW(NULL, result->path, IMAGE_BITMAP, 0, 0,
                                 LR_LOADFROMFILE | LR_CREATEDIBSECTION);
-    if (!result->bitmap) result->bitmap = load_picture(result->path);
+    if (!result->bitmap) result->bitmap = desktop_view_load_picture(result->path);
     if (result->bitmap && !GetObjectW(result->bitmap, sizeof(result->dimensions), &result->dimensions))
     {
         DeleteObject(result->bitmap);
@@ -1547,11 +2138,309 @@ static void execute_item(DESKTOP_ITEM *item)
                   NULL, SW_SHOWNORMAL);
 }
 
+static BOOL clipboard_can_paste(void)
+{
+    static UINT cf_shellidlist;
+
+    if (!cf_shellidlist)
+        cf_shellidlist = RegisterClipboardFormatW(CFSTR_SHELLIDLISTW);
+    return IsClipboardFormatAvailable(CF_HDROP) ||
+           (cf_shellidlist && IsClipboardFormatAvailable(cf_shellidlist));
+}
+
+static WCHAR *clipboard_get_paths(HWND hwnd, int *out_count)
+{
+    static UINT cf_shellidlist;
+    WCHAR *buf = NULL;
+    size_t cap = 0, len = 0;
+    int count = 0;
+
+    *out_count = 0;
+    if (!cf_shellidlist)
+        cf_shellidlist = RegisterClipboardFormatW(CFSTR_SHELLIDLISTW);
+    if (!OpenClipboard(hwnd)) return NULL;
+
+    if (IsClipboardFormatAvailable(CF_HDROP))
+    {
+        HDROP hdrop = (HDROP)GetClipboardData(CF_HDROP);
+        if (hdrop)
+        {
+            UINT i, n = DragQueryFileW(hdrop, 0xffffffff, NULL, 0);
+            for (i = 0; i < n; i++)
+            {
+                UINT plen = DragQueryFileW(hdrop, i, NULL, 0);
+                if (!plen) continue;
+                if (len + plen + 2 > cap)
+                {
+                    size_t ncap = max(cap * 2, len + plen + 256);
+                    WCHAR *nbuf = realloc(buf, ncap * sizeof(WCHAR));
+                    if (!nbuf) break;
+                    buf = nbuf;
+                    cap = ncap;
+                }
+                if (DragQueryFileW(hdrop, i, buf + len, plen + 1))
+                {
+                    len += plen + 1;
+                    count++;
+                }
+            }
+        }
+    }
+    else if (cf_shellidlist && IsClipboardFormatAvailable(cf_shellidlist))
+    {
+        HGLOBAL hmem = (HGLOBAL)GetClipboardData(cf_shellidlist);
+        if (hmem)
+        {
+            SIZE_T size = GlobalSize(hmem);
+            const CIDA *cida = (const CIDA *)GlobalLock(hmem);
+            if (cida && size >= sizeof(CIDA) &&
+                cida->cidl <= (size - sizeof(CIDA)) / sizeof(UINT))
+            {
+                LPCITEMIDLIST parent = (LPCITEMIDLIST)((const BYTE *)cida + cida->aoffset[0]);
+                UINT i;
+                for (i = 0; cida->aoffset[0] < size && i < cida->cidl; i++)
+                {
+                    LPITEMIDLIST abs;
+                    WCHAR path[MAX_PATH];
+                    size_t plen;
+
+                    if (cida->aoffset[i + 1] >= size) continue;
+                    abs = ILCombine(parent, (LPCITEMIDLIST)((const BYTE *)cida + cida->aoffset[i + 1]));
+                    if (!abs) continue;
+                    if (SHGetPathFromIDListW(abs, path) && path[0])
+                    {
+                        plen = lstrlenW(path);
+                        if (len + plen + 2 > cap)
+                        {
+                            size_t ncap = max(cap * 2, len + plen + 256);
+                            WCHAR *nbuf = realloc(buf, ncap * sizeof(WCHAR));
+                            if (!nbuf) { ILFree(abs); break; }
+                            buf = nbuf;
+                            cap = ncap;
+                        }
+                        memcpy(buf + len, path, (plen + 1) * sizeof(WCHAR));
+                        len += plen + 1;
+                        count++;
+                    }
+                    ILFree(abs);
+                }
+            }
+            if (cida) GlobalUnlock(hmem);
+        }
+    }
+    CloseClipboard();
+
+    if (buf && count > 0)
+    {
+        buf[len] = 0;
+        *out_count = count;
+        return buf;
+    }
+    free(buf);
+    return NULL;
+}
+
+static DWORD clipboard_drop_effect(HWND hwnd)
+{
+    static UINT cf_effect;
+    DWORD effect = DROPEFFECT_COPY;
+    HGLOBAL hmem;
+    const DWORD *ptr;
+
+    if (!cf_effect)
+        cf_effect = RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECTW);
+    if (!cf_effect || !OpenClipboard(hwnd)) return effect;
+    hmem = (HGLOBAL)GetClipboardData(cf_effect);
+    if (hmem && GlobalSize(hmem) >= sizeof(DWORD) && (ptr = GlobalLock(hmem)))
+    {
+        effect = *ptr;
+        GlobalUnlock(hmem);
+    }
+    CloseClipboard();
+    return effect;
+}
+
+static BOOL all_in_folder(const WCHAR *paths, const WCHAR *folder)
+{
+    const WCHAR *p;
+
+    for (p = paths; *p; p += lstrlenW(p) + 1)
+    {
+        WCHAR parent[MAX_PATH];
+        lstrcpynW(parent, p, ARRAY_SIZE(parent));
+        PathRemoveFileSpecW(parent);
+        if (wcsicmp(parent, folder) != 0) return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL create_desktop_shortcut(const WCHAR *desktop_dir, const WCHAR *src)
+{
+    WCHAR fmt[64], fmt_n[64], base[MAX_PATH], name[MAX_PATH], lnk_path[MAX_PATH];
+    WCHAR work_dir[MAX_PATH];
+    SHFILEINFOW sfi;
+    IShellLinkW *link = NULL;
+    IPersistFile *file = NULL;
+    BOOL ret = FALSE;
+    DWORD attrs;
+    int idx = 1;
+
+    if (!LoadStringW(WexResModule(), IDS_SHORTCUT_TO, fmt, ARRAY_SIZE(fmt)))
+        lstrcpyW(fmt, L"Shortcut to %s");
+    if (!LoadStringW(WexResModule(), IDS_SHORTCUT_TO_N, fmt_n, ARRAY_SIZE(fmt_n)))
+        lstrcpyW(fmt_n, L"Shortcut (%d) to %s");
+
+    ZeroMemory(&sfi, sizeof(sfi));
+    if (SHGetFileInfoW(src, 0, &sfi, sizeof(sfi), SHGFI_DISPLAYNAME) && sfi.szDisplayName[0])
+        lstrcpynW(base, sfi.szDisplayName, ARRAY_SIZE(base));
+    else
+        lstrcpynW(base, PathFindFileNameW(src), ARRAY_SIZE(base));
+
+    {
+        WCHAR *ext = PathFindExtensionW(base);
+        if (ext && !wcsicmp(ext, L".lnk")) *ext = 0;
+    }
+
+    swprintf(name, ARRAY_SIZE(name), fmt, base);
+    swprintf(lnk_path, ARRAY_SIZE(lnk_path), L"%s\\%s.lnk", desktop_dir, name);
+    while (GetFileAttributesW(lnk_path) != INVALID_FILE_ATTRIBUTES)
+    {
+        idx++;
+        swprintf(name, ARRAY_SIZE(name), fmt_n, idx, base);
+        swprintf(lnk_path, ARRAY_SIZE(lnk_path), L"%s\\%s.lnk", desktop_dir, name);
+    }
+
+    if (FAILED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER,
+                                &IID_IShellLinkW, (void **)&link)))
+        return FALSE;
+    IShellLinkW_SetPath(link, src);
+    attrs = GetFileAttributesW(src);
+    if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY))
+    {
+        lstrcpynW(work_dir, src, ARRAY_SIZE(work_dir));
+        PathRemoveFileSpecW(work_dir);
+        IShellLinkW_SetWorkingDirectory(link, work_dir);
+    }
+    if (SUCCEEDED(IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&file)))
+    {
+        ret = SUCCEEDED(IPersistFile_Save(file, lnk_path, TRUE));
+        if (ret) SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW, lnk_path, NULL);
+        IPersistFile_Release(file);
+    }
+    IShellLinkW_Release(link);
+    return ret;
+}
+
+struct paste
+{
+    HWND hwnd;
+    WCHAR *paths;
+    WCHAR folder[MAX_PATH + 1];   /* and the second null of a list */
+    BOOL shortcut;
+    BOOL move;
+    BOOL in_place;
+    DWORD clipboard;              /* its state when the files were taken from it */
+};
+
+static void show_paste_error(HWND hwnd)
+{
+    WCHAR text[256], title[64];
+
+    LoadStringW(WexResModule(), IDS_PASTE_FAILED, text, ARRAY_SIZE(text));
+    LoadStringW(WexResModule(), IDS_PASTE_TITLE, title, ARRAY_SIZE(title));
+    MessageBoxW(hwnd, text, title, MB_OK | MB_ICONERROR);
+}
+
+/* On its own thread: many files, or files on another drive, take time, and the desktop and the taskbar go on meanwhile */
+static DWORD CALLBACK paste_files(void *arg)
+{
+    struct paste *paste = arg;
+    HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    SHFILEOPSTRUCTW op;
+    int ret;
+
+    if (paste->shortcut)
+    {
+        const WCHAR *p;
+        BOOL ok = TRUE;
+
+        for (p = paste->paths; *p; p += lstrlenW(p) + 1)
+            if (!create_desktop_shortcut(paste->folder, p)) ok = FALSE;
+        PostMessageW(paste->hwnd, WM_DESKTOP_CHANGED, 0, 0);
+        if (!ok) show_paste_error(paste->hwnd);
+        goto done;
+    }
+
+    memset(&op, 0, sizeof(op));
+    op.hwnd = paste->hwnd;
+    op.wFunc = paste->move ? FO_MOVE : FO_COPY;
+    op.pFrom = paste->paths;
+    op.pTo = paste->folder;
+    /* a copy beside its original becomes "Copy of ..."; elsewhere the user is asked before a file is replaced */
+    op.fFlags = FOF_ALLOWUNDO | (paste->in_place ? FOF_RENAMEONCOLLISION : 0);
+    ret = SHFileOperationW(&op);
+    /* what was cut is moved once; it stays on the clipboard when the user cancels, as does what another program has
+     * put there by now */
+    if (!ret && !op.fAnyOperationsAborted && paste->move && GetClipboardSequenceNumber() == paste->clipboard &&
+        OpenClipboard(NULL))
+    {
+        EmptyClipboard();
+        CloseClipboard();
+    }
+    /* SHFileOperation shows its questions, but no errors */
+    if (ret && !op.fAnyOperationsAborted) show_paste_error(paste->hwnd);
+    PostMessageW(paste->hwnd, WM_DESKTOP_CHANGED, 0, 0);
+done:
+    free(paste->paths);
+    free(paste);
+    if (SUCCEEDED(init)) CoUninitialize();
+    return 0;
+}
+
+static void paste_from_clipboard(HWND hwnd, BOOL shortcut)
+{
+    struct paste *paste;
+    HANDLE thread;
+    DWORD effect;
+    int count = 0;
+
+    if (!(paste = calloc(1, sizeof(*paste)))) return;
+    if (FAILED(SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY | CSIDL_FLAG_DONT_VERIFY, NULL, 0, paste->folder)) ||
+        !(paste->paths = clipboard_get_paths(hwnd, &count)))
+    {
+        /* what is there has no files behind it, such as a part of Control Panel */
+        MessageBeep(MB_OK);
+        free(paste);
+        return;
+    }
+
+    effect = shortcut ? DROPEFFECT_LINK : clipboard_drop_effect(hwnd);
+    paste->hwnd = hwnd;
+    paste->shortcut = shortcut;
+    paste->move = (effect & DROPEFFECT_MOVE) && !(effect & DROPEFFECT_COPY);
+    paste->in_place = all_in_folder(paste->paths, paste->folder);
+    paste->clipboard = GetClipboardSequenceNumber();
+    /* Moving items onto the folder they are already in is a no-op. */
+    if (paste->move && paste->in_place)
+    {
+        free(paste->paths);
+        free(paste);
+    }
+    else if ((thread = CreateThread(NULL, 0, paste_files, paste, 0, NULL))) CloseHandle(thread);
+    else
+    {
+        free(paste->paths);
+        free(paste);
+        show_paste_error(hwnd);
+    }
+}
+
 static void show_desktop_context_menu(HWND hwnd, POINT pt)
 {
     HMENU hMenu = CreatePopupMenu();
     HMENU hSubArrange = CreatePopupMenu();
     HMENU hSubNew = CreatePopupMenu();
+    UINT paste_flags = clipboard_can_paste() ? MF_STRING : (MF_STRING | MF_GRAYED);
 
     AppendMenuW(hSubArrange, MF_STRING, IDM_ARRANGE_NAME, L"by &Name");
     AppendMenuW(hSubArrange, MF_STRING, IDM_ARRANGE_SIZE, L"by &Size");
@@ -1575,8 +2464,8 @@ static void show_desktop_context_menu(HWND hwnd, POINT pt)
     AppendMenuW(hMenu, MF_STRING, IDM_LINE_UP, L"&Line Up Icons");
     AppendMenuW(hMenu, MF_STRING, IDM_REFRESH, L"&Refresh");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hMenu, MF_STRING, IDM_PASTE, L"&Paste");
-    AppendMenuW(hMenu, MF_STRING, IDM_PASTE_SHORTCUT, L"Paste &Shortcut");
+    AppendMenuW(hMenu, paste_flags, IDM_PASTE, L"&Paste");
+    AppendMenuW(hMenu, paste_flags, IDM_PASTE_SHORTCUT, L"Paste &Shortcut");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hSubNew, L"&New");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
@@ -1760,6 +2649,16 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             DefWindowProcW(hwnd, msg, wparam, lparam);
             InvalidateRect(hwnd, NULL, TRUE);
         }
+        else if (wparam == SPI_SETICONMETRICS)
+        {
+            /* "Shell Icon Size" goes with it, and may be written only after this message */
+            DefWindowProcW(hwnd, msg, wparam, lparam);
+            PostMessageW(hwnd, WM_DESKTOP_CHANGED, 0, 0);
+        }
+        return 0;
+
+    case WM_DESKTOP_CHANGED:
+        if (!refresh_pending) refresh_pending = SetTimer(hwnd, IDT_DESKTOP_CHANGED, 300, NULL) != 0;
         return 0;
 
     case WM_DISPLAYCHANGE:
@@ -1775,27 +2674,11 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         UINT dpi = HIWORD(wparam);
         int screen_w = GetSystemMetrics(SM_CXSCREEN);
         int screen_h = GetSystemMetrics(SM_CYSCREEN);
-        int i;
 
         if (dpi)
         {
-            int icon_size = GetSystemMetricsForDpi(SM_CXICON, dpi), old_cx = max(1, g_desktop_view.grid_cx), old_cy = max(1, g_desktop_view.grid_cy);
             g_desktop_view.dpi = dpi;
-            g_desktop_view.icon_size = icon_size > 0 ? icon_size : MulDiv(32, dpi, USER_DEFAULT_SCREEN_DPI);
-            g_desktop_view.grid_cx = MulDiv(81, dpi, USER_DEFAULT_SCREEN_DPI);
-            g_desktop_view.grid_cy = MulDiv(81, dpi, USER_DEFAULT_SCREEN_DPI);
-            for (i = 0; !g_desktop_view.auto_arrange && i < g_desktop_view.item_count; i++)
-            {
-                DESKTOP_ITEM *item = g_desktop_view.items[i];
-                item->pos.x = item->base.x + (g_desktop_view.align_to_grid ? item->grid_x * g_desktop_view.grid_cx
-                                              : MulDiv(item->pos.x - item->base.x, g_desktop_view.grid_cx, old_cx));
-                item->pos.y = item->base.y + (g_desktop_view.align_to_grid ? item->grid_y * g_desktop_view.grid_cy
-                                              : MulDiv(item->pos.y - item->base.y, g_desktop_view.grid_cy, old_cy));
-                update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
-            }
-            /* the places are in the new measure, so a refresh keeps them */
-            g_desktop_view.placed_cx = g_desktop_view.grid_cx;
-            g_desktop_view.placed_cy = g_desktop_view.grid_cy;
+            rescale_grid();
         }
         /* Desktop surface fills the screen from (0,0): take the screen size only, never the suggested position. */
         desktop_view_on_display_change(screen_w, screen_h);
@@ -1954,6 +2837,16 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
     }
 
     case WM_TIMER:
+        if (wparam == IDT_DESKTOP_CHANGED)
+        {
+            /* not under the user's hand: a drag would end; the timer comes again */
+            if (g_desktop_view.drag_active || g_desktop_view.marquee_active || g_desktop_view.menu_open) return 0;
+            KillTimer(hwnd, IDT_DESKTOP_CHANGED);
+            refresh_pending = FALSE;
+            refresh_items(0);
+            toolbars_refresh();   /* the Desktop toolbar shows the same */
+            return 0;
+        }
         if (wparam == IDT_DESKTOP_ACTIONS)
         {
             reap_desktop_actions(FALSE);
@@ -1987,6 +2880,10 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         recycle_reload = FALSE;
         if (recycle_bin_notify) SHChangeNotifyDeregister(recycle_bin_notify);
         recycle_bin_notify = 0;
+        if (desktop_notify) SHChangeNotifyDeregister(desktop_notify);
+        desktop_notify = 0;
+        KillTimer(hwnd, IDT_DESKTOP_CHANGED);
+        refresh_pending = FALSE;
         free_all_items();
         g_desktop_view.hwnd = NULL;
         return 0;
@@ -2014,19 +2911,27 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
 
             clicked_idx = g_desktop_view.dragged_index;
             g_desktop_view.drag_active = FALSE;
-            if (g_desktop_view.single_click && !(wparam & (MK_CONTROL | MK_SHIFT)) &&
-                clicked_idx >= 0 && clicked_idx < g_desktop_view.item_count &&
-                !g_desktop_view.drag_moved)
+            if (clicked_idx >= 0 && clicked_idx < g_desktop_view.item_count)
             {
-                /* a click, not a drag: the icon stays where it was */
-                clicked = g_desktop_view.items[clicked_idx];
-                clicked->pos.x = g_desktop_view.drag_start.x - g_desktop_view.drag_offset.x;
-                clicked->pos.y = g_desktop_view.drag_start.y - g_desktop_view.drag_offset.y;
-                update_item_bounds(clicked, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
-                InvalidateRect(hwnd, NULL, FALSE);
+                DESKTOP_ITEM *item = g_desktop_view.items[clicked_idx];
+
+                if (g_desktop_view.drag_moved)
+                {
+                    item->displaced = FALSE;
+                    if (g_desktop_view.auto_arrange) insert_dropped_item(clicked_idx);
+                    else if (g_desktop_view.align_to_grid) desktop_view_align_to_grid();
+                    save_positions();
+                }
+                else
+                {
+                    /* a click, not a drag: the icon stays where it was */
+                    item->pos.x = g_desktop_view.drag_start.x - g_desktop_view.drag_offset.x;
+                    item->pos.y = g_desktop_view.drag_start.y - g_desktop_view.drag_offset.y;
+                    update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
+                    InvalidateRect(hwnd, NULL, FALSE);
+                    if (g_desktop_view.single_click && !(wparam & (MK_CONTROL | MK_SHIFT))) clicked = item;
+                }
             }
-            if (g_desktop_view.align_to_grid)
-                desktop_view_align_to_grid();
             if (clicked)
             {
                 DESKTOP_ITEM copy = *clicked;
@@ -2095,20 +3000,50 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         case IDM_REFRESH:
             desktop_view_refresh();
             break;
+        case IDM_ARRANGE_NAME:
+            arrange_items(ARRANGE_NAME);
+            break;
+        case IDM_ARRANGE_SIZE:
+            arrange_items(ARRANGE_SIZE);
+            break;
+        case IDM_ARRANGE_TYPE:
+            arrange_items(ARRANGE_TYPE);
+            break;
+        case IDM_ARRANGE_MODIFIED:
+            arrange_items(ARRANGE_MODIFIED);
+            break;
         case IDM_ARRANGE_AUTO:
             g_desktop_view.auto_arrange = !g_desktop_view.auto_arrange;
-            if (g_desktop_view.auto_arrange) desktop_view_auto_arrange();
+            desktop_save_settings();
+            if (g_desktop_view.auto_arrange)
+            {
+                desktop_view_auto_arrange();
+                save_positions();
+            }
             break;
         case IDM_ALIGN_TO_GRID:
             g_desktop_view.align_to_grid = !g_desktop_view.align_to_grid;
-            if (g_desktop_view.align_to_grid) desktop_view_align_to_grid();
+            desktop_save_settings();
+            if (g_desktop_view.align_to_grid)
+            {
+                desktop_view_align_to_grid();
+                save_positions();
+            }
             break;
         case IDM_SHOW_ICONS:
             g_desktop_view.show_desktop_icons = !g_desktop_view.show_desktop_icons;
+            desktop_save_settings();
             InvalidateRect(hwnd, NULL, TRUE);
             break;
         case IDM_LINE_UP:
             desktop_view_align_to_grid();
+            save_positions();
+            break;
+        case IDM_PASTE:
+            if (clipboard_can_paste()) paste_from_clipboard(hwnd, FALSE);
+            break;
+        case IDM_PASTE_SHORTCUT:
+            if (clipboard_can_paste()) paste_from_clipboard(hwnd, TRUE);
             break;
         case IDM_NEW_FOLDER:
         {
@@ -2149,8 +3084,15 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             break;
         }
         case IDM_NEW_SHORTCUT:
-            ShellExecuteW(NULL, L"open", L"rundll32.exe", L"appwiz.cpl,NewLinkHere_RunDLL", NULL, SW_SHOWNORMAL);
+        {
+            WCHAR desktop_dir[MAX_PATH], param[MAX_PATH + 40];
+            if (SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, 0, desktop_dir) == S_OK)
+            {
+                swprintf(param, ARRAY_SIZE(param), L"appwiz.cpl,NewLinkHere %s", desktop_dir);
+                ShellExecuteW(NULL, L"open", L"rundll32.exe", param, NULL, SW_SHOWNORMAL);
+            }
             break;
+        }
         case IDM_PROPERTIES:
             ShellExecuteW(NULL, L"open", L"control.exe", L"desk.cpl", NULL, SW_SHOWNORMAL);
             break;
@@ -2161,7 +3103,9 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
     {
         int i;
         /* icons that are not shown are not opened or deleted either */
-        if (!icons_shown() && wparam != VK_F3 && wparam != VK_F5) return DefWindowProcW(hwnd, msg, wparam, lparam);
+        if (!icons_shown() && wparam != VK_F3 && wparam != VK_F5 &&
+            !(wparam == 'V' && (GetKeyState(VK_CONTROL) & 0x8000)))
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
         switch (wparam)
         {
         case VK_F3:
@@ -2194,6 +3138,14 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
                 for (i = 0; i < g_desktop_view.item_count; i++)
                     g_desktop_view.items[i]->selected = TRUE;
                 InvalidateRect(hwnd, NULL, FALSE);
+                return 0;
+            }
+            break;
+
+        case 'V':
+            if (GetKeyState(VK_CONTROL) & 0x8000)
+            {
+                if (clipboard_can_paste()) paste_from_clipboard(hwnd, FALSE);
                 return 0;
             }
             break;
@@ -2246,6 +3198,22 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
     }
 }
 
+/* Programs that read the printers in the registry or win.ini, without a call into winspool, need them listed there. The first call of
+ * winspool that wants printers does it otherwise, so nothing waits for CUPS here, and a machine without it is done at once. */
+static DWORD CALLBACK list_printers(void *arg)
+{
+    BOOL (CDECL *sync_printers)(void);
+    HMODULE winspool;
+    int i;
+
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    if (!(winspool = LoadLibraryW(L"winspool.drv"))) return 0;
+    if ((sync_printers = (void *)GetProcAddress(winspool, "__wine_cups_sync_printers")))
+        for (i = 0; !sync_printers() && i < 2; i++) Sleep(31000);   /* winspool asks again after 30 s at the earliest */
+    FreeLibrary(winspool);
+    return 0;
+}
+
 HWND desktop_view_create(HWND parent_desktop, int width, int height)
 {
     USEROBJECTFLAGS uof;
@@ -2260,9 +3228,7 @@ HWND desktop_view_create(HWND parent_desktop, int width, int height)
     g_desktop_view.origin.x = view.left;
     g_desktop_view.origin.y = view.top;
     g_desktop_view.parent_desktop = parent_desktop;
-    g_desktop_view.grid_cx = 81;   /* XP measured: icon spacing 75 plus padding */
-    g_desktop_view.grid_cy = 81;
-    g_desktop_view.icon_size = 32;
+    measure_grid();
     g_desktop_view.align_to_grid = TRUE;
     g_desktop_view.show_desktop_icons = TRUE;
 
@@ -2283,17 +3249,14 @@ HWND desktop_view_create(HWND parent_desktop, int width, int height)
     /* waylanddpi: start at the DPI of the view's monitor; WM_DPICHANGED follows changes */
     if (g_desktop_view.hwnd && wex_dpi_switch())
     {
-        UINT dpi = GetDpiForWindow(g_desktop_view.hwnd);
-        int icon_size = GetSystemMetricsForDpi(SM_CXICON, dpi);
-
-        g_desktop_view.dpi = dpi;
-        g_desktop_view.icon_size = icon_size > 0 ? icon_size : MulDiv(32, dpi, USER_DEFAULT_SCREEN_DPI);
-        g_desktop_view.grid_cx = g_desktop_view.grid_cy = MulDiv(81, dpi, USER_DEFAULT_SCREEN_DPI);
+        g_desktop_view.dpi = GetDpiForWindow(g_desktop_view.hwnd);
+        measure_grid();
     }
 
     if (g_desktop_view.hwnd)
     {
-        LPITEMIDLIST bitbucket;
+        LPITEMIDLIST bitbucket, desktop;
+        HANDLE watcher;
 
         if (SUCCEEDED(SHGetSpecialFolderLocation(NULL, CSIDL_BITBUCKET, &bitbucket)))
         {
@@ -2304,6 +3267,15 @@ HWND desktop_view_create(HWND parent_desktop, int width, int height)
             ILFree(bitbucket);
         }
         if (!recycle_bin_notify) WARN("Could not watch Recycle Bin changes\n");
+        /* what this process reports itself; watch_desktop sees what the others do */
+        if (SUCCEEDED(SHGetSpecialFolderLocation(NULL, CSIDL_DESKTOP, &desktop)))
+        {
+            SHChangeNotifyEntry entry = { desktop, FALSE };
+            desktop_notify = SHChangeNotifyRegister(g_desktop_view.hwnd, SHCNRF_ShellLevel | SHCNRF_InterruptLevel,
+                                                    SHCNE_UPDATEDIR | SHCNE_ASSOCCHANGED, WM_DESKTOP_CHANGED, 1, &entry);
+            ILFree(desktop);
+        }
+        if ((watcher = CreateThread(NULL, 0, watch_desktop, g_desktop_view.hwnd, 0, NULL))) CloseHandle(watcher);
         SetPropW(g_desktop_view.hwnd, WEX_WAYLAND_ROLE_PROP, (HANDLE)WEX_WAYLAND_DESKTOP);
         shell_restrictions_watch(g_desktop_view.hwnd, WM_WEX_POLICY);
         SetWindowPos(g_desktop_view.hwnd, HWND_BOTTOM, 0, 0, 0, 0,
@@ -2324,6 +3296,13 @@ HWND desktop_view_create(HWND parent_desktop, int width, int height)
     /* A cold icon cache may take longer than a refresh. Give the first
      * paint a longer but bounded chance to contain all the local icons. */
     refresh_desktop(1000);
+    if (g_desktop_view.hwnd)
+    {
+        static LONG listed;
+        HANDLE thread;
+
+        if (!InterlockedExchange(&listed, 1) && (thread = CreateThread(NULL, 0, list_printers, NULL, 0, NULL))) CloseHandle(thread);
+    }
     return g_desktop_view.hwnd;
 }
 

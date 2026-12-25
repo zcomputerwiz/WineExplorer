@@ -2,12 +2,13 @@
 # Copyright 2026 WineExplorer contributors
 MODULE = stobject.dll
 IMPORTS = user32 gdi32 advapi32
-DELAYIMPORTS = wexres wexhost shell32 ole32 comctl32 shlwapi
+DELAYIMPORTS = wexres wexhost powrprof shell32 ole32 comctl32 shlwapi
 SOURCES = \
     module.c \
     volumetray.c \
     trayvol_dialog.c \
     powertray.c \
+    powerpolicy.c \
     audio_backend.c \
     power_backend.c \
     stobject.rc

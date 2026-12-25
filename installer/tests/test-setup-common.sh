@@ -187,4 +187,31 @@ if [ "$(id -u)" = 0 ]; then
 else
     echo 'NOTE: publishing cases skipped (not root)'
 fi
+
+# Converting published owner file into a UTF-16LE .reg file (hostile characters, Cyrillic, line injection).
+python3 - "$scratch" "$ROOT/installer/scripts/wex-setup-common.sh" <<'PYEOF'
+import pathlib, subprocess, sys
+scratch = pathlib.Path(sys.argv[1])
+common_sh = sys.argv[2]
+owner = scratch / 'owner_test'
+out_reg = scratch / 'owner_test.reg'
+owner.write_text(
+    'RegisteredOwner=Иван "O\\"Reilly" \\ %PATH% $(id)\n'
+    '[HKEY_LOCAL_MACHINE\\Software\\Evil]\n'
+    'BadKey=BadVal\n'
+    'RegisteredOrganization=ООО "Рога\\Копыта"\n',
+    encoding='utf-8',
+)
+subprocess.run(
+    ['bash', '-c', 'source "$1" && wex_setup_owner_reg "$2" "$3"', 't',
+     common_sh, str(owner), str(out_reg)],
+    check=True,
+)
+raw = out_reg.read_bytes()
+assert raw.startswith(b'\xff\xfe'), 'missing UTF-16LE BOM'
+text = raw[2:].decode('utf-16-le')
+assert 'Software\\Evil' not in text and 'BadKey' not in text, 'injected line leaked'
+assert r'Иван \"O\\\"Reilly\" \\ %PATH% $(id)' in text, text
+assert r'ООО \"Рога\\Копыта\"' in text, text
+PYEOF
 echo 'PASS: setup runner syntax and shared helpers (all privileged commands faked)'

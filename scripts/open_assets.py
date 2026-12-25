@@ -57,6 +57,7 @@ TABLE = {
     "dlls/ncpa.cpl/netfol.ico": ("copy", "dll/shellext/netshell/res/netshell.ico"),
     "dlls/netshell/foldwiz.ico": ("copy", "dll/shellext/netshell/res/netsetup.ico"),
     "dlls/netshell/netfol.ico": ("copy", "dll/shellext/netshell/res/netshell.ico"),
+    "dlls/nusrmgr.cpl/nusrmgr.ico": ("copy", "wine:dlls/shell32/resources/users.ico"),
     "dlls/powercfg.cpl/batt.ico": ("copy", "dll/cpl/powercfg/resources/batteryfull.ico"),
     "dlls/powercfg.cpl/hibernate.ico": ("copy", "dll/cpl/powercfg/resources/hibernate.ico"),
     "dlls/powercfg.cpl/plug.ico": ("copy", "dll/cpl/powercfg/resources/ac.ico"),
@@ -112,6 +113,8 @@ TABLE = {
     "programs/regedit/computer.ico": ("copy", "dll/win32/shell32/res/icons/16.ico"),
     "programs/taskmgr/windowsm.ico": ("copy", "base/applications/taskmgr/res/windowsm.ico"),
     "dlls/comctl32/idi_dragarrow.ico": ("draw", "dragarrow"),
+    # Event Viewer's launcher has the picture of the console that shows it (ReactOS art, programs/mmc/mmc.rc)
+    "programs/eventvwr/eventvwr.ico": ("copy", "wine:programs/mmc/mmc.ico"),
     "programs/sndvol32/asound.ico": ("copy", "base/applications/sndvol32/resources/sndvol32.ico"),
     "programs/sndvol32/lspeak.ico": ("copy", "base/applications/sndvol32/resources/speaker_left.ico"),
     "programs/sndvol32/rspeak.ico": ("copy", "base/applications/sndvol32/resources/speaker_right.ico"),

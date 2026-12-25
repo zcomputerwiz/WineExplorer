@@ -55,6 +55,10 @@ typedef struct _DESKTOP_ITEM
     int   grid_x;               /* the cell on its monitor */
     int   grid_y;
     POINT base;                 /* the origin of its monitor, in screen coordinates as pos and bounds */
+    BOOL  displaced;            /* its own place cannot be seen (the monitor is gone) and stays stored */
+    ULONGLONG size;             /* what the icons are sorted by, read with the folder */
+    FILETIME modified;
+    WCHAR type_name[80];
 } DESKTOP_ITEM;
 
 typedef struct _DESKTOP_VIEW
@@ -113,6 +117,8 @@ void desktop_view_destroy(void);
 void desktop_view_refresh(void);
 void desktop_view_auto_arrange(void);
 void desktop_view_align_to_grid(void);
+/* Any picture format; NULL when it cannot be read. It reads the file: for a job (path_job.h), not for a window's thread. */
+HBITMAP desktop_view_load_picture(const WCHAR *path);
 void desktop_view_paint(HDC hdc, const RECT *clip_rect);
 void desktop_view_on_display_change(int width, int height);
 HWND desktop_view_get_hwnd(void);

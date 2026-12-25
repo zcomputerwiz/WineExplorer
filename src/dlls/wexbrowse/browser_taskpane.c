@@ -81,7 +81,7 @@ typedef struct
     BOOL tracking;
     int scroll;          /* pixels the groups are scrolled up, when they do not fit */
     const void *scroll_pidl;   /* the folder the scroll position is for */
-    WCHAR signature[512];
+    WCHAR signature[768];
 } TASKPANE;
 
 static TASKPANE g_pane;
@@ -260,8 +260,8 @@ static void rebuild(explorer_info *info)
 {
     HWND list = current_list(info);
     int selected = list ? (int)SendMessageW(list, LVM_GETSELECTEDCOUNT, 0, 0) : 0;
-    WCHAR name[MAX_PATH], type[80], date[80], size[80], folder_name[MAX_PATH] = {0}, signature[512];
-    BOOL computer = is_my_computer(info), has_path;
+    WCHAR name[MAX_PATH], type[80], date[80], size[80], status[80], device[160], folder_name[MAX_PATH] = {0}, signature[768];
+    BOOL computer = is_my_computer(info), network = is_network_connections(info->pidl), has_path;
     WCHAR path[MAX_PATH], media_path[MAX_PATH];
     enum media media;
     SHFILEINFOW sfi = {0};
@@ -272,15 +272,21 @@ static void rebuild(explorer_info *info)
     if (info->pidl && SHGetFileInfoW((const WCHAR *)info->pidl, 0, &sfi, sizeof(sfi), SHGFI_PIDL | SHGFI_DISPLAYNAME | SHGFI_TYPENAME))
         lstrcpynW(folder_name, sfi.szDisplayName, MAX_PATH);
 
-    name[0] = type[0] = date[0] = size[0] = 0;
+    name[0] = type[0] = date[0] = size[0] = status[0] = device[0] = 0;
     if (selected == 1 && list)
     {
+        if (network)
+        {
+            selected_column(list, L"Status", status, ARRAY_SIZE(status));
+            selected_column(list, L"Device Name", device, ARRAY_SIZE(device));
+        }
         selected_column(list, L"Name", name, ARRAY_SIZE(name));
         selected_column(list, L"Type", type, ARRAY_SIZE(type));
         selected_column(list, L"Date Modified", date, ARRAY_SIZE(date));
         selected_column(list, L"Size", size, ARRAY_SIZE(size));
     }
-    swprintf(signature, ARRAY_SIZE(signature), L"%p|%d|%d|%s|%s|%s|%s", info->pidl, selected, computer, name, type, date, size);
+    swprintf(signature, ARRAY_SIZE(signature), L"%p|%d|%d|%d|%.160ls|%.80ls|%.60ls|%.60ls|%.80ls|%.80ls",
+             info->pidl, selected, computer, network, name, type, date, size, status, device);
     if (!wcscmp(signature, g_pane.signature)) return;
     lstrcpynW(g_pane.signature, signature, ARRAY_SIZE(g_pane.signature));
     if (g_pane.scroll_pidl != info->pidl) g_pane.scroll = 0;   /* another folder starts at the top */
@@ -335,6 +341,24 @@ static void rebuild(explorer_info *info)
         add_line(L"View system information", 1000, -1, 0);
         add_line(L"Add or remove programs", 1001, -1, 0);
         add_line(L"Change a setting", 1002, -1, 0);
+    }
+    else if (network)
+    {
+        add_group(L"Network Tasks", TRUE);
+        /* no wizards: NetworkManager's own tools make connections, the firewall is the distribution's */
+        add_line(L"Create a new connection", 0, -1, 0)->disabled = TRUE;
+        add_line(L"Set up a home or small office network", 0, -1, 0)->disabled = TRUE;
+        add_line(L"Change Windows Firewall settings", 0, -1, 0)->disabled = TRUE;
+        if (selected == 1)
+        {
+            if (browser_selection_verb(info, L"disable")) add_line(L"Disable this network device", IDM_NET_DISABLE, -1, 0);
+            else if (browser_selection_verb(info, L"enable")) add_line(L"Enable this network device", IDM_NET_ENABLE, -1, 0);
+            if (browser_selection_verb(info, L"wireless")) add_line(L"View available wireless networks", IDM_NET_WIRELESS, -1, 0);
+            if (browser_selection_verb(info, L"repair")) add_line(L"Repair this connection", IDM_NET_REPAIR, -1, 0);
+            add_line(L"Rename this connection", IDM_FILE_RENAME, -1, 242);
+            if (browser_selection_verb(info, L"status")) add_line(L"View status of this connection", IDM_NET_STATUS, -1, 0);
+            add_line(L"Change settings of this connection", IDM_FILE_PROPERTIES, -1, 0);
+        }
     }
     else if (has_path || selected)
     {
@@ -438,6 +462,8 @@ static void rebuild(explorer_info *info)
         }
         l = add_line(name, 0, -1, 0); l->detail_head = TRUE; l->plain = TRUE;
         if (type[0]) { l = add_line(type, 0, -1, 0); l->plain = TRUE; }
+        if (status[0]) { l = add_line(status, 0, -1, 0); l->plain = TRUE; }
+        if (device[0]) { l = add_line(device, 0, -1, 0); l->plain = TRUE; }
         if (preview)
         {
             swprintf(text, ARRAY_SIZE(text), L"Dimensions: %u x %u", cx, cy);

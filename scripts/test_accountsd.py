@@ -27,6 +27,7 @@ failures = 0
 WEXA_MAGIC = 0x41584557
 (LIST, GET, ADMINS, CREATE, DELETE, RENAME, FULLNAME, LOCKED, TYPE, PASSWORD, SYNC) = range(1, 12)
 (OK, DENIED, NOT_FOUND, EXISTS, BAD_ARG, LOGGED_IN, BUSY, UNAVAILABLE, LAST_ADMIN, BAD_REQUEST) = range(10)
+DELETE_PENDING = 12
 NONE, USER, ELEVATED = 0, 1, 2
 HASH = '$6$saltsalt$' + 'A' * 86
 HASH2 = '$6$rounds=5000$pepper$' + 'B' * 86
@@ -218,15 +219,36 @@ def tests_operations(rig):
     check(c.req(frame(CREATE, s('gina') + s('G,G') + u(0) + s(HASH)))[0] == BAD_ARG, 'create: a full name with a comma')
     check(c.req(frame(CREATE, s('gina') + s('G') + u(2) + s(HASH)))[0] == BAD_ARG, 'create: an unknown type')
 
-    # delete
+    # delete (with and without the optional remove-files flag)
     check(c.req(frame(DELETE, s('dave')))[0] == LOGGED_IN, 'delete: a logged-in user')
+    check(c.req(frame(DELETE, s('dave') + u(1)))[0] == LOGGED_IN, 'delete: a logged-in user (remove files)')
     check(c.req(frame(DELETE, s('alice'), caller=50001))[0] == DENIED, "delete: the caller's own account")
+    check(c.req(frame(DELETE, s('alice') + u(1), caller=50001))[0] == DENIED, "delete: the caller's own account (remove files)")
     check(c.req(frame(DELETE, s('builtin')))[0] == DENIED, 'delete: the built-in administrator')
     check(c.req(frame(DELETE, s('svc')))[0] == DENIED, 'delete: a system account')
     check(c.req(frame(DELETE, s('alice')))[0] == LAST_ADMIN, 'delete: the last administrator (bob is locked)')
+    check(c.req(frame(DELETE, s('alice') + u(1)))[0] == LAST_ADMIN, 'delete: the last administrator (remove files)')
     check(c.req(frame(DELETE, s('nobody-here')))[0] == NOT_FOUND, 'delete: an unknown user')
-    check(c.req(frame(DELETE, s('eve')))[0] == OK, 'delete: a user')
-    check(any(x['op'] == 'DeleteUser' and x['remove'] is False for x in rig.calls()), 'delete: files are never removed')
+    check(c.req(frame(DELETE, s('eve') + u(2)))[0] == BAD_REQUEST, 'delete: a bad remove-files flag')
+    check(c.req(frame(DELETE, s('eve') + b'xy'))[0] == BAD_REQUEST, 'delete: trailing bytes after name')
+    check(c.req(frame(DELETE, s('eve') + u(1) + u(1)))[0] == BAD_REQUEST, 'delete: two flags')
+    syncs_before = sum(1 for x in rig.calls() if x['op'] == 'StartUnit' and x['unit'] == 'wex-accounts-sync.service')
+    check(c.req(frame(DELETE, s('eve')))[0] == OK, 'delete: a user (absent flag keeps files)')
+    del_calls = [x for x in rig.calls() if x['op'] == 'DeleteUser']
+    check(del_calls and del_calls[-1]['remove'] is False, 'delete: absent flag passes remove=False')
+    check(sum(1 for x in rig.calls() if x['op'] == 'StartUnit' and x['unit'] == 'wex-accounts-sync.service') == syncs_before + 1,
+          'delete: asks for the account map sync (keep files)')
+    check(c.req(frame(CREATE, s('eva') + s('Eva E') + u(0) + s(HASH)))[0] == OK, 'create: eva for explicit u(0) delete')
+    check(c.req(frame(DELETE, s('eva') + u(0)))[0] == OK, 'delete: a user with remove_files=0')
+    del_calls = [x for x in rig.calls() if x['op'] == 'DeleteUser']
+    check(del_calls and del_calls[-1]['remove'] is False, 'delete: remove_files=0 passes remove=False')
+    check(c.req(frame(CREATE, s('eli') + s('Eli E') + u(0) + s(HASH)))[0] == OK, 'create: eli for remove_files=1 delete')
+    syncs_before = sum(1 for x in rig.calls() if x['op'] == 'StartUnit' and x['unit'] == 'wex-accounts-sync.service')
+    check(c.req(frame(DELETE, s('eli') + u(1)))[0] == OK, 'delete: a user with remove_files=1')
+    del_calls = [x for x in rig.calls() if x['op'] == 'DeleteUser']
+    check(del_calls and del_calls[-1]['remove'] is True, 'delete: remove_files=1 passes remove=True')
+    check(sum(1 for x in rig.calls() if x['op'] == 'StartUnit' and x['unit'] == 'wex-accounts-sync.service') == syncs_before + 1,
+          'delete: asks for the account map sync (remove files)')
 
     # rename, full name, lock, type, password
     check(c.req(frame(RENAME, s('carol') + s('root')))[0] == BAD_ARG, 'rename: to a reserved name')
@@ -246,7 +268,10 @@ def tests_operations(rig):
     check(c.req(frame(LOCKED, s('carol2') + u(2)))[0] == BAD_REQUEST, 'lock: a bad flag')
     check(c.req(frame(TYPE, s('carol2') + u(1)))[0] == OK, 'type: promote')
     check(c.req(frame(TYPE, s('carol2') + u(0)))[0] == OK, 'type: demote')
-    check(c.req(frame(TYPE, s('alice') + u(0), caller=50001))[0] == DENIED, 'type: the caller cannot demote itself')
+    check(c.req(frame(TYPE, s('alice') + u(0), caller=50001))[0] == OK, 'type: the caller can demote itself when another admin is active')
+    check(c.req(frame(TYPE, s('alice') + u(1), caller=50001))[0] == OK, 'type: promote alice back')
+    check(c.req(frame(LOCKED, s('bob') + u(1)))[0] == OK, 'lock: bob again')
+    check(c.req(frame(TYPE, s('alice') + u(0), caller=50001))[0] == LAST_ADMIN, 'type: the caller cannot demote itself when it is the last active admin')
     check(c.req(frame(TYPE, s('builtin') + u(0)))[0] == DENIED, 'type: the built-in administrator')
     check(c.req(frame(PASSWORD, s('carol2') + s(HASH2)))[0] == OK, 'password: a hash')
     check(c.req(frame(PASSWORD, s('carol2') + s('hunter2')))[0] == BAD_ARG, 'password: a plain password is refused')
@@ -426,6 +451,15 @@ def tests_findings(binary, tmp):
         got = sorted(parse_name_page(r[1])[2]) if r and r[0] == OK else None
         check(got == ['alice', 'bob', 'primary1'], 'nit: administrators from the group and passwd files, primary group included (%s)' % got)
         c.close()
+        # delete: a non-system user whose uid is outside login.defs UID_MIN..UID_MAX is refused (with and without files)
+        ld = os.path.join(d, 'login.defs')
+        with open(ld, 'w') as f:
+            f.write('UID_MIN 1000\nUID_MAX 50002\n')
+        rig.start_helper(extra=['--login-defs', ld])
+        c = rig.connect()
+        check(c.req(frame(DELETE, s('carol')))[0] == DENIED, 'delete: an id outside the login range is refused')
+        check(c.req(frame(DELETE, s('carol') + u(1)))[0] == DENIED, 'delete: an id outside the login range is refused (remove files)')
+        c.close()
     finally:
         rig.close()
 
@@ -581,6 +615,158 @@ def tests_blank(binary, tmp):
         rig.close()
 
 
+def tests_async_delete(binary, tmp):
+    """C1/C2: DeleteUser with remove_files=1 blocks AccountsService (time.sleep in fake bus).
+    While pending: reads come from the snapshot (without the deleted account), every mutating op
+    and SYNC returns BUSY without touching the bus, late errors are logged and sync runs afterwards,
+    and SIGTERM ends the helper cleanly by default signal disposition."""
+    d = os.path.join(tmp, 'async_del')
+    os.makedirs(d)
+    os.chmod(d, 0o755)
+    rig = Rig(binary, d)
+    try:
+        rig.start_helper(admins='alice,bob,adm2')
+        c = rig.connect()
+        check(c.req(frame(CREATE, s('adm2') + s('Admin Two') + u(1) + s(HASH)))[0] == OK,
+              'C1: created second active admin adm2')
+        open(rig.log + '.slowdel', 'w').close()
+
+        # 1. delayed success (fake blocks for 12 s; helper returns DELETE_PENDING after ~8 s)
+        syncs_before = sum(1 for x in rig.calls() if x['op'] == 'StartUnit' and x['unit'] == 'wex-accounts-sync.service')
+        t0 = time.time()
+        r = c.req(frame(DELETE, s('adm2') + u(1)))
+        took = time.time() - t0
+        check(r is not None and r[0] == DELETE_PENDING and 6.5 <= took <= 10.5,
+              'C1: delete with files returns DELETE_PENDING after ~8 s (%.1f s, status %s)' % (took, r and r[0]))
+
+        # 2. LIST served immediately from snapshot, without adm2
+        t1 = time.time()
+        r_list = c.req(frame(LIST, verdict=USER))
+        list_took = time.time() - t1
+        names = [x['name'] for x in parse_records(r_list[1])] if r_list and r_list[0] == OK else []
+        check(r_list is not None and r_list[0] == OK and list_took < 1.5 and 'adm2' not in names and 'alice' in names,
+              'C1: LIST served promptly from snapshot without adm2 (%.2f s, %s)' % (list_took, names))
+
+        # 3. GET of deleted account is NOT_FOUND, GET of another account is right, both immediately
+        t1 = time.time()
+        r_get_del = c.req(frame(GET, s('adm2'), verdict=USER))
+        get_del_took = time.time() - t1
+        check(r_get_del is not None and r_get_del[0] == NOT_FOUND and get_del_took < 1.5,
+              'C1: GET of deleted account returns NOT_FOUND promptly (%.2f s)' % get_del_took)
+        t1 = time.time()
+        r_get_alice = c.req(frame(GET, s('alice'), verdict=USER))
+        get_alice_took = time.time() - t1
+        alice_rec = parse_record(r_get_alice[1], 0)[0] if r_get_alice and r_get_alice[0] == OK else None
+        check(alice_rec is not None and alice_rec['name'] == 'alice' and alice_rec['uid'] == 50001 and get_alice_took < 1.5,
+              'C1: GET of alice served promptly from snapshot (%.2f s)' % get_alice_took)
+
+        # 4. every mutating op and SYNC returns BUSY promptly and never reaches the bus
+        calls_during_start = len(rig.calls())
+        for label, req_frame in (
+            ('CREATE', frame(CREATE, s('ghost') + s('Ghost') + u(0) + s(HASH))),
+            ('DELETE adm2 remove=1', frame(DELETE, s('adm2') + u(1))),
+            ('DELETE adm2 remove=0', frame(DELETE, s('adm2'))),
+            ('DELETE carol', frame(DELETE, s('carol'))),
+            ('RENAME', frame(RENAME, s('carol') + s('carolx'))),
+            ('FULLNAME', frame(FULLNAME, s('carol') + s('Nope'))),
+            ('LOCKED', frame(LOCKED, s('carol') + u(1))),
+            ('TYPE alice->standard', frame(TYPE, s('alice') + u(0), caller=50001)),
+            ('PASSWORD', frame(PASSWORD, s('carol') + s(HASH2))),
+            ('SYNC', frame(SYNC)),
+        ):
+            t1 = time.time()
+            rr = c.req(req_frame)
+            dt = time.time() - t1
+            check(rr is not None and rr[0] == BUSY and dt < 1.5,
+                  'C1: %s returns BUSY promptly while delete is pending (%.2f s, status %s)' % (label, dt, rr and rr[0]))
+
+        # 5. wait for the 12 s blocking delete to finish, verify nothing queued ran on the bus and sync ran once
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            if any(x['op'] == 'DeleteUserDone' and x['ok'] is True for x in rig.calls()):
+                break
+            time.sleep(0.25)
+        time.sleep(1.5)
+        c.close()   # the helper has closed it already: idle for more than 5 s
+        c = rig.connect()
+        all_calls = rig.calls()
+        after_calls = all_calls[calls_during_start:]
+        check(not any(x.get('user') == 'ghost' or x.get('value') == 'Nope' or x.get('value') == 'carolx' for x in after_calls),
+              'C1: refused changes never reached AccountsService during or after the deletion')
+        check(c.req(frame(GET, s('adm2'), verdict=USER))[0] == NOT_FOUND,
+              'C1: adm2 is gone after late success')
+        syncs_after = sum(1 for x in all_calls if x['op'] == 'StartUnit' and x['unit'] == 'wex-accounts-sync.service')
+        check(syncs_after == syncs_before + 1,
+              'C1: sync_after_change ran after late success (%d -> %d)' % (syncs_before, syncs_after))
+        # now adm2 is gone, so alice is the last active admin and cannot demote herself; ordinary changes work again
+        check(c.req(frame(TYPE, s('alice') + u(0), caller=50001))[0] == LAST_ADMIN,
+              'C1: alice demotion refused as LAST_ADMIN once adm2 deletion finished')
+        check(c.req(frame(FULLNAME, s('carol') + s('Carol After')))[0] == OK,
+              'C1: normal changes work again after deletion finished')
+
+        # 6. delayed error is logged to the journal and sync_after_change still runs
+        check(c.req(frame(CREATE, s('slow2') + s('Slow Two') + u(0) + s(HASH)))[0] == OK,
+              'C1: created slow2 for delayed failing delete')
+        open(rig.log + '.faildel', 'w').close()
+        syncs_before = sum(1 for x in rig.calls() if x['op'] == 'StartUnit' and x['unit'] == 'wex-accounts-sync.service')
+        done_before = sum(1 for x in rig.calls() if x['op'] == 'DeleteUserDone')
+        r = c.req(frame(DELETE, s('slow2') + u(1)))
+        check(r is not None and r[0] == DELETE_PENDING,
+              'C1: slow2 delete returns DELETE_PENDING (status %s)' % (r and r[0]))
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            if sum(1 for x in rig.calls() if x['op'] == 'DeleteUserDone') > done_before:
+                break
+            time.sleep(0.25)
+        time.sleep(1.5)
+        c.close()
+        c = rig.connect()
+        c.req(frame(GET, s('alice'), verdict=USER))
+        syncs_after = sum(1 for x in rig.calls() if x['op'] == 'StartUnit' and x['unit'] == 'wex-accounts-sync.service')
+        check(syncs_after == syncs_before + 1,
+              'C1: sync_after_change ran after late error (%d -> %d)' % (syncs_before, syncs_after))
+        c.close()
+        rig.stop_helper()
+        with open(rig.helper_log, errors='replace') as f:
+            log_text = f.read()
+        check("deferred delete of user 'slow2'" in log_text and 'failed' in log_text,
+              'C1: late delete error is written to the helper log')
+
+        # 7. find_user timeout never becomes NOT_FOUND
+        os.unlink(rig.log + '.faildel')
+        os.unlink(rig.log + '.slowdel')
+        rig.start_helper()
+        c = rig.connect()
+        open(rig.log + '.slowfind', 'w').close()
+        r_to = c.req(frame(GET, s('carol'), verdict=USER))
+        os.unlink(rig.log + '.slowfind')
+        check(r_to is not None and r_to[0] in (BUSY, UNAVAILABLE),
+              'C1: FindUserByName timeout does not become NOT_FOUND (status %s)' % (r_to and r_to[0]))
+        c.close()
+        time.sleep(3)
+
+        # 8. C2: default SIGTERM ends the helper immediately while a deletion is running
+        open(rig.log + '.slowdel', 'w').close()
+        rig.start_helper()
+        c = rig.connect()
+        check(c.req(frame(CREATE, s('slow3') + s('Slow Three') + u(0) + s(HASH)))[0] == OK,
+              'C2: created slow3 for SIGTERM-while-pending')
+        r = c.req(frame(DELETE, s('slow3') + u(1)))
+        check(r is not None and r[0] == DELETE_PENDING,
+              'C2: slow3 delete returns DELETE_PENDING before SIGTERM')
+        c.close()
+        rig.helper.terminate()
+        rc = rig.helper.wait(timeout=5)
+        rig.helper = None
+        if os.path.exists(rig.sock):
+            os.unlink(rig.sock)
+        check(rc == -signal.SIGTERM,
+              'C2: helper exits immediately by default SIGTERM (rc=%d)' % rc)
+        os.unlink(rig.log + '.slowdel')
+    finally:
+        rig.close()
+
+
 def main():
     binary = sys.argv[1] if len(sys.argv) > 1 else None
     tmp = tempfile.mkdtemp(prefix='accountsd-')
@@ -602,6 +788,7 @@ def main():
         tests_peer(rig, binary)
         tests_findings(binary, tmp)
         tests_blank(binary, tmp)
+        tests_async_delete(binary, tmp)
     finally:
         rig.close()
     print('%d failure(s)' % failures if failures else 'accountsd=PASS')

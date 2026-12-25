@@ -504,6 +504,7 @@ if want bint; then
     x11case dlgtext ../dlgtext-check.sh "PASS dlgtext-check"
     # which keyboard layout is active while a password is typed, and back to the first for the next user (B344)
     x11case logonlay ../logon-layout-check.sh "PASS logon-layout-check"
+    x11case accounts ../user-accounts-check.sh "PASS user-accounts-check"
     x11case deskclick x11-desktop-click.sh "PASS x11 desktop click"
     # the window in front keeps the keyboard when Wine makes its X window again (BINT-76)
     x11case remade x11-remade-focus.sh "PASS x11 remade-focus"

@@ -93,6 +93,8 @@ DWORD WINAPI WexBatteryGet( WEX_BATTERY *info );
  * the window. Posted notifications are hints: always re-read the full state. */
 #define WEX_HOST_CHANGE_NETWORK 0x01
 #define WEX_HOST_CHANGE_POWER   0x02
+#define WEX_HOST_CHANGE_AUDIO   0x04   /* a sound device or a program's stream: read WexAudioList again */
+#define WEX_HOST_CHANGE_SLEEP   0x08   /* the computer goes to sleep or woke up: WexSleepDelay says which */
 DWORD WINAPI WexHostSubscribe( HWND window, UINT message, DWORD changes );
 void WINAPI WexHostUnsubscribe( HWND window );
 
@@ -167,13 +169,110 @@ typedef struct
     BOOL  connected;
     BOOL  sae_only;           /* WPA3-only network */
     char  security[24];       /* "WPA2-PSK", "WPA3", ... empty when open */
+    BOOL  saved;              /* a saved profile exists in NetworkManager */
 } WEX_WIFI_AP;
 
 DWORD WINAPI WexNetGetStatus( WEX_NET_STATUS *status );
 DWORD WINAPI WexNetScanWifi( WEX_WIFI_AP *aps, DWORD max, DWORD *count );
-DWORD WINAPI WexNetConnectWifi( const char *ssid, const char *passphrase, BOOL sae );
 DWORD WINAPI WexNetDisconnect( void );
 DWORD WINAPI WexNetEnable( void );
+
+/* Network Connections (netshell.dll): the computer's adapters, and the profiles of NetworkManager that are connections of
+ * their own (VPN, and a bridge, bond or VLAN a person made). A connection is named by its key. */
+#define WEX_NET_VPN      3
+#define WEX_NET_BRIDGE   4
+
+#define WEX_NET_STATE_DISABLED      0
+#define WEX_NET_STATE_UNPLUGGED     1
+#define WEX_NET_STATE_DISCONNECTED  2   /* Wi-Fi without a network, Ethernet without an address, a VPN not connected */
+#define WEX_NET_STATE_CONNECTING    3
+#define WEX_NET_STATE_ACQUIRING     4   /* waits for an address */
+#define WEX_NET_STATE_CONNECTED     5
+#define WEX_NET_STATE_DISCONNECTING 6
+
+typedef struct
+{
+    char  key[64];            /* an adapter's interface name, a profile's UUID */
+    DWORD type;               /* WEX_NET_* */
+    DWORD state;              /* WEX_NET_STATE_* */
+    BOOL  managed;            /* NetworkManager looks after it: it can be enabled, disabled and repaired */
+    BOOL  has_profile;        /* it has settings to read and change (WexNetGetIp, WexNetSetIp) */
+    BOOL  limited;            /* limited or no connectivity */
+    char  ifname[32];         /* empty: none known */
+    char  name[128];          /* VPN and bridge: the profile's name in NetworkManager; adapters have none there */
+    char  driver[32];
+    char  hwaddr[24];
+    char  ssid[64];           /* Wi-Fi: network joined */
+    DWORD signal;             /* Wi-Fi: 0..100 */
+    DWORD speed_mbps;         /* 0 if unknown */
+} WEX_NET_CONNECTION;
+
+/* The lists below are separated by spaces, an address with its prefix length ("192.168.1.5/24"). */
+typedef struct
+{
+    DWORD duration;           /* seconds since the connection got its address, 0 if unknown */
+    BOOL  dhcp;
+    char  addresses[256];
+    char  gateway[16];
+    char  dns[256];
+    char  wins[128];
+    char  addresses6[512];
+    char  dhcp_server[16];
+    DWORD lease_obtained;     /* seconds since 1970, 0 if unknown */
+    DWORD lease_expires;
+} WEX_NET_DETAILS;
+
+#define WEX_NET_IP_AUTO     0
+#define WEX_NET_IP_MANUAL   1
+#define WEX_NET_IP_DISABLED 2
+#define WEX_NET_IP_OTHER    3   /* shared, link-local: shown, not changed */
+
+typedef struct
+{
+    DWORD method;             /* WEX_NET_IP_* */
+    DWORD method6;
+    char  addresses[512];
+    char  gateways[256];      /* "192.168.1.1/0": the metric follows the slash, 0 is automatic; the first is the usual one */
+    char  dns[256];           /* empty: the servers of DHCP */
+    char  search[256];        /* DNS suffixes to append */
+    char  addresses6[512];
+    char  gateway6[48];
+    char  dns6[256];
+} WEX_NET_IP;
+
+#define WEX_NET_SET_IP4 0x01
+#define WEX_NET_SET_IP6 0x02
+
+#define WEX_NET_ACTION_DISABLE 0   /* a VPN: disconnect */
+#define WEX_NET_ACTION_ENABLE  1   /* a VPN: connect */
+#define WEX_NET_ACTION_RENEW   2   /* connect again, which asks for a new address */
+#define WEX_NET_ACTION_LEAVE   3   /* Wi-Fi: leave the network, the adapter stays on */
+
+/* why a connection could not be made (ERROR_CONNECTION_ABORTED, ERROR_TIMEOUT) */
+#define WEX_NET_FAIL_OTHER     0
+#define WEX_NET_FAIL_KEY       1   /* the key or password is wrong or missing */
+#define WEX_NET_FAIL_ADDRESS   2   /* no address was given */
+#define WEX_NET_FAIL_TIMEOUT   3   /* the network did not answer in time */
+#define WEX_NET_FAIL_NOT_FOUND      4   /* the wireless network is out of range */
+#define WEX_NET_FAIL_CABLE          5   /* no cable */
+#define WEX_NET_FAIL_REASON_MASK    0x00ff
+#define WEX_NET_FAIL_RESTORE_FAILED 0x0100   /* flag: the previous Wi-Fi key is not back after a failed join */
+
+DWORD WINAPI WexNetList( WEX_NET_CONNECTION *list, DWORD max, DWORD *count );
+DWORD WINAPI WexNetGetDetails( const char *key, WEX_NET_DETAILS *details );
+DWORD WINAPI WexNetGetIp( const char *key, WEX_NET_IP *ip );
+/* These wait for polkit's password dialog and for the result, with the owner window disabled. message (may be NULL) gets
+ * NetworkManager's own words for a refusal. */
+DWORD WINAPI WexNetSetIp( HWND owner, const char *key, const WEX_NET_IP *ip, DWORD which, char *message, DWORD message_size );
+DWORD WINAPI WexNetAction( HWND owner, const char *key, DWORD action, DWORD *reason, char *message, DWORD message_size );
+/* the name of a profile (WEX_NET_VPN, WEX_NET_BRIDGE) */
+DWORD WINAPI WexNetRename( HWND owner, const char *key, const char *name, char *message, DWORD message_size );
+/* Joins a wireless network and waits until it is connected. A saved profile for the SSID is activated (and updated when a
+ * key is given); otherwise a new one is made, and a failed new one is not remembered. */
+DWORD WINAPI WexNetJoinWifi( HWND owner, const char *ssid, const char *passphrase, BOOL sae, DWORD *reason,
+                             char *message, DWORD message_size );
+/* Empties the DNS cache of systemd-resolved; ERROR_NOT_SUPPORTED when it does not run, so that there is no cache. */
+DWORD WINAPI WexDnsFlush( void );
 
 /* the logged-in user: AccountsService */
 typedef struct { char name[64]; char real_name[128]; char icon_file[260]; } WEX_USER;
@@ -182,6 +281,30 @@ DWORD WINAPI WexUserGet( WEX_USER *info );
 /* The accounts for the logon screen, one per line: "name\treal name\ticon file\tlogged on (0/1)\tsession", the
  * session being the one LightDM saved for the account (may be empty). */
 DWORD WINAPI WexUsersList( char *buffer, DWORD size, DWORD *needed );
+
+/* One account as User Accounts (nusrmgr.cpl) shows it. name NULL: the caller's own. Creating and changing accounts goes
+ * through netapi32 (docs/LOCAL_USERS_DESIGN.md); these are the parts it has no call for. */
+typedef struct
+{
+    char   name[64], real_name[128], icon_file[260];   /* as in WEX_USER */
+    DWORD  uid;
+    BOOL   admin;        /* a computer administrator */
+    BOOL   blank;        /* no password: it logs on at the logon screen only (docs/BLANK_PASSWORDS.md) */
+    BOOL   logged_on;
+    UINT64 logon_time;   /* the caller's own account: when this login session began, in microseconds since 1970 (UTC);
+                          * 0 when logind does not say */
+} WEX_ACCOUNT;
+
+DWORD WINAPI WexAccountGet( const char *name, WEX_ACCOUNT *info );
+/* The account's picture, a file by its Unix path (at most 1 MB, readable by the caller); it is copied. The own picture
+ * (name NULL) needs no rights, another user's asks polkit for an administrator. */
+DWORD WINAPI WexAccountSetPicture( HWND owner, const char *name, const char *unix_path );
+/* Changes the caller's own password with the old one, through passwd(1), so that PAM's modules see both. new_password
+ * NULL only checks old_password. ERROR_INVALID_PASSWORD: old_password is wrong; ERROR_PASSWORD_RESTRICTION: the new
+ * one is refused, message (may be NULL) says why; ERROR_NOT_SUPPORTED: no passwd here; ERROR_GEN_FAILURE: passwd was
+ * killed or stopped answering after both new passwords were sent, message says what to try. Clear the passwords afterwards. */
+#define WEX_PASSWORD_UTF8_MAX 512
+DWORD WINAPI WexPasswordChange( HWND owner, const char *old_password, const char *new_password, char *message, DWORD size );
 
 /* The LightDM greeter protocol (logonui.exe).  WexGreeterRead returns one event as text; see dlls/wexhost/greeter.c. */
 DWORD WINAPI WexGreeterConnect( void );
@@ -587,6 +710,67 @@ DWORD WINAPI WexOobeReviewQuery( const char *op_id, char *status, DWORD status_s
                                  ULONG64 *total, char *fingerprint, DWORD fingerprint_size,
                                  char *err_buf, DWORD err_size );
 DWORD WINAPI WexOobeReviewCancel( const char *op_id, char *err_buf, DWORD err_size );
+
+/* Sound: the session's sound server (PipeWire or PulseAudio) through libpulse. ERROR_NOT_SUPPORTED: no library or no
+ * server. A call takes a few milliseconds; a server that hangs is given up after three seconds. */
+#define WEX_AUDIO_PLAYBACK  0   /* playback devices */
+#define WEX_AUDIO_RECORDING 1   /* recording devices */
+#define WEX_AUDIO_STREAM    2   /* what the programs play (their own streams) */
+
+#define WEX_AUDIO_LINE_OTHER      0
+#define WEX_AUDIO_LINE_MICROPHONE 1
+#define WEX_AUDIO_LINE_LINEIN     2
+
+typedef struct
+{
+    DWORD index;              /* names it in the calls below, as long as it exists */
+    DWORD volume;             /* 0..100, of the louder channel */
+    INT   balance;            /* -100 (left only) .. 100 (right only) */
+    DWORD left, right;        /* 0..100, what volume and balance make */
+    BOOL  can_balance;        /* FALSE: mono */
+    BOOL  mute;
+    BOOL  is_default;         /* devices: programs use this one unless they choose another */
+    BOOL  playing;            /* streams: not paused */
+    DWORD line;               /* recording devices: WEX_AUDIO_LINE_* */
+    char  name[256];          /* the server's name of the device, the same after a restart */
+    char  description[256];   /* for the user, UTF-8; streams: the program */
+} WEX_AUDIO_ITEM;
+
+#define WEX_AUDIO_DEFAULT      0xffffffff   /* index: the default device; WEX_AUDIO_STREAM: all of them */
+#define WEX_AUDIO_KEEP_BALANCE 0x7fffffff
+
+/* Up to max items; *count gets how many there are (ERROR_MORE_DATA when that is more than max). A computer without
+ * sound devices has none. */
+DWORD WINAPI WexAudioList( DWORD kind, WEX_AUDIO_ITEM *items, DWORD max, DWORD *count );
+/* ERROR_NOT_FOUND: there is no such device or stream (any more), or no stream at all for WEX_AUDIO_DEFAULT. */
+DWORD WINAPI WexAudioSetVolume( DWORD kind, DWORD index, DWORD volume, INT balance );
+DWORD WINAPI WexAudioSetMute( DWORD kind, DWORD index, BOOL mute );
+/* Default playback or recording device, kept by the sound server for the next session. */
+DWORD WINAPI WexAudioSetDefault( DWORD kind, DWORD index );
+
+/* Power schemes: since when nobody used mouse or keyboard, in milliseconds and over all programs, and whether
+ * WexMonitorTimeoutSet works here. X11 only (ERROR_NOT_SUPPORTED in a Wayland session). */
+DWORD WINAPI WexIdleGet( DWORD *idle, BOOL *monitor_off );
+/* The monitor turns off after this many seconds without input (at most 65535); 0: never. Lasts for the session. */
+DWORD WINAPI WexMonitorTimeoutSet( DWORD seconds );
+
+typedef struct
+{
+    BOOL session_active;      /* this login session is the one on the screen */
+    BOOL sleep_blocked;       /* a program asked that the computer does not go to sleep by itself (logind inhibitor) */
+    BOOL has_lid;
+    char power_key[32];       /* logind's settings: "poweroff", "suspend", "hibernate", "ignore", ... */
+    char lid_switch[32];
+    char profile[32];         /* the processor's power profile, empty without power-profiles-daemon */
+} WEX_POWER_INFO;
+
+/* logind, UPower and power-profiles-daemon. ERROR_NOT_SUPPORTED: no logind. */
+DWORD WINAPI WexPowerInfoGet( WEX_POWER_INFO *info );
+/* "power-saver", "balanced" or "performance" (a processor without that one gets "balanced") */
+DWORD WINAPI WexPowerProfileSet( const char *profile );
+/* hold: the computer waits with going to sleep (logind gives five seconds) until this is called with FALSE, so that the
+ * session can be locked first. *pending (may be NULL): TRUE from WEX_HOST_CHANGE_SLEEP before the sleep to the one after. */
+DWORD WINAPI WexSleepDelay( BOOL hold, BOOL *pending );
 
 #ifdef __cplusplus
 }

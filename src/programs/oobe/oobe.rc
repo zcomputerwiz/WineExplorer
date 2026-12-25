@@ -54,7 +54,7 @@ FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT "Checking your Internet connectivity", IDC_STATIC, 15, 7, 287, 14
     LTEXT "Please wait while Setup checks if your computer is connected to the Internet.", IDC_STATIC, 15, 28, 287, 18
-    LTEXT "Network connection is active and configured.", IDC_NET_STATUS, 15, 60, 287, 20
+    LTEXT "Checking network connection status...", IDC_NET_STATUS, 15, 60, 287, 20
 END
 
 IDD_OOBE_COMPONENTS DIALOGEX 0, 0, 317, 143

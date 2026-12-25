@@ -4,7 +4,7 @@
  * Copyright 2026 WineExplorer Desktop Environment Project
  *
  * Implements Linux sysfs /sys/class/power_supply parsing and Win32
- * GetSystemPowerStatus fallback for authentic battery metering and power schemes.
+ * GetSystemPowerStatus fallback for authentic battery metering.
  *
  * This library is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -33,7 +33,6 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 
-static UINT g_active_scheme = POWER_SCHEME_DESK;
 static POWER_STATUS_INFO g_cached_status = {0};
 static BOOL g_fallback = TRUE;
 
@@ -152,23 +151,6 @@ static BOOL query_linux_sysfs(POWER_STATUS_INFO *info)
     return TRUE;
 }
 
-void power_backend_init(void)
-{
-    /* Read active power scheme from registry */
-    HKEY hKey;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\PowerCfg", 0, KEY_READ, &hKey) == ERROR_SUCCESS)
-    {
-        WCHAR str[16];
-        DWORD str_size = sizeof(str);
-        if (RegQueryValueExW(hKey, L"CurrentPowerPolicy", NULL, NULL, (LPBYTE)str, &str_size) == ERROR_SUCCESS)
-        {
-            g_active_scheme = _wtoi(str);
-        }
-        RegCloseKey(hKey);
-    }
-
-}
-
 BOOL power_backend_get_status(POWER_STATUS_INFO *info)
 {
     if (!info) return FALSE;
@@ -202,7 +184,6 @@ BOOL power_backend_get_status(POWER_STATUS_INFO *info)
         }
     }
 
-    g_cached_status.active_scheme = g_active_scheme;
     *info = g_cached_status;
     return TRUE;
 }
@@ -210,29 +191,4 @@ BOOL power_backend_get_status(POWER_STATUS_INFO *info)
 BOOL power_backend_uses_fallback(void)
 {
     return g_fallback;
-}
-
-void power_backend_set_scheme(UINT scheme_id)
-{
-    HKEY hKey;
-
-    if (scheme_id > POWER_SCHEME_MAXBATTERY)
-        scheme_id = POWER_SCHEME_DESK;
-
-    g_active_scheme = scheme_id;
-    g_cached_status.active_scheme = scheme_id;
-
-    /* Persist scheme to registry */
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Control Panel\\PowerCfg", 0, NULL, 0, KEY_WRITE, NULL, &hKey, NULL) == ERROR_SUCCESS)
-    {
-        WCHAR str[16];
-        wsprintfW(str, L"%u", scheme_id);
-        RegSetValueExW(hKey, L"CurrentPowerPolicy", 0, REG_SZ, (const BYTE *)str, (lstrlenW(str) + 1) * sizeof(WCHAR));
-        RegCloseKey(hKey);
-    }
-}
-
-UINT power_backend_get_scheme(void)
-{
-    return g_active_scheme;
 }

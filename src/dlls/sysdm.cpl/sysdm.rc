@@ -38,6 +38,17 @@ BEGIN
     IDS_STARTREC_SMALL_DUMP  "Small memory dump (64 KB)"
     IDS_STARTREC_KERNEL_DUMP "Kernel memory dump"
     IDS_STARTREC_FULL_DUMP   "Complete memory dump"
+    IDS_FX_MENU_ANIM         "Fade or slide menus into view"
+    IDS_FX_TOOLTIP_ANIM      "Fade or slide ToolTips into view"
+    IDS_FX_DROP_SHADOW       "Show shadows under menus"
+    IDS_FX_CURSOR_SHADOW     "Show shadows under mouse pointer"
+    IDS_FX_DRAG_FULL         "Show window contents while dragging"
+    IDS_FX_COMBO_ANIM        "Slide open combo boxes"
+    IDS_FX_FONT_SMOOTH       "Smooth edges of screen fonts"
+    IDS_FX_LISTBOX_SMOOTH    "Smooth-scroll list boxes"
+    IDS_FX_WEBVIEW           "Use common tasks in folders"
+    IDS_FX_VISUAL_STYLES     "Use visual styles on windows and buttons"
+    IDS_FX_NO_STYLE          "No visual style could be switched on. Choose one on the Appearance page of Display Properties."
 END
 
 /* General Page */
@@ -255,7 +266,8 @@ BEGIN
 
     GROUPBOX        "Hardware Profiles", -1, 6, 78, 244, 60
     LTEXT           "Hardware profiles provide a way for you to set up and store different hardware configurations.", -1, 14, 90, 160, 36
-    PUSHBUTTON      "&Hardware Profiles", IDC_HW_PROFILES_BTN, 178, 96, 66, 14
+    /* Disabled: Linux/udev detects hardware dynamically; there are no switchable hardware profiles */
+    PUSHBUTTON      "&Hardware Profiles", IDC_HW_PROFILES_BTN, 178, 96, 66, 14, WS_DISABLED
 END
 
 /* Advanced Page */
@@ -272,7 +284,8 @@ BEGIN
 
     GROUPBOX        "User Profiles", -1, 6, 68, 244, 46
     LTEXT           "Desktop settings related to your logon.", -1, 14, 80, 160, 24
-    PUSHBUTTON      "S&ettings...", IDC_ADV_PROFILE_BTN, 178, 86, 66, 14
+    /* Disabled: user profile management is not implemented for host Linux accounts */
+    PUSHBUTTON      "S&ettings...", IDC_ADV_PROFILE_BTN, 178, 86, 66, 14, WS_DISABLED
 
     GROUPBOX        "Startup and Recovery", -1, 6, 118, 244, 46
     LTEXT           "System startup, system failure, and debugging information.", -1, 14, 130, 160, 24

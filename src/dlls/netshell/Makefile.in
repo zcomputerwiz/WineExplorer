@@ -11,6 +11,9 @@ SOURCES = \
 	service.c \
 	net_backend.c \
 	net_props.c \
+	net_repair.c \
+	net_tcpip.c \
+	netfolder.c \
 	nettray.c \
 	path_job.c \
 	wlan_status.c \
