@@ -340,7 +340,12 @@ class TestPackageVersions(unittest.TestCase):
         for now, shipped in ((session[0], SESSION_DEPENDS), (", ".join(wine), WINE_DEPENDS)):
             def names(value):
                 return {name.strip() for name in value.split(",") if name.strip() not in ("", "$WINE_DEPS")}
-            self.assertEqual(names(now) - names(shipped), set(), "new dependencies: an update without a network would fail")
+            self.assertEqual(names(now) - names(shipped) - THERE_ALREADY, set(), "new dependencies: an update without a network would fail")
+
+
+# BXSRV-12's logon module names three packages that every machine with the shipped ones has: libpam0g and libpam-runtime are part of any Debian, and
+# wineexplorer has always needed libsodium23 by way of libavformat61 and libzmq5 (looked up on installed 1263 and 1269)
+THERE_ALREADY = {"libpam0g", "libpam-runtime", "libsodium23"}
 
 
 if __name__ == "__main__":
