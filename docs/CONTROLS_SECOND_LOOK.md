@@ -206,6 +206,9 @@ Setup sources are excluded from edits by the work order. Their current source be
   neither. Confirm the intended policy before implementing this host-device selection.
 - The disabled DST checkbox is accompanied by an implementation comment but no visible
   explanation in the Time Zone page. The host's zone rules are always used.
+- Internet Time has a live status page and a Change Settings dialog for synchronization,
+  server selection, and Update now. Its controls are gated by host time-service support;
+  verify the dialog's status and disabled states visually.
 - The Network Connections Configure, Install, and Uninstall buttons are disabled with
   their rationale only in source comments, not user-facing page text.
 
@@ -221,6 +224,8 @@ integration. Ask the visual/runtime reviewer to check:
 - Sound and Audio pages: speaker setup; playback/recording/MIDI device selectors; the
   distinction between disabled host-managed controls and active controls.
 - Time Zone's disabled DST checkbox and Network Connection's disabled buttons.
+- Internet Time status and Change Settings behavior with time synchronization unavailable,
+  disabled, and enabled; Event Viewer properties on live logs versus saved log files.
 - Windows XP menu placement, clipping, disabled styling, and taskbar arrange/undo behavior.
 - Printer/My Network Places and Recycle Bin Properties, which dispatch into uninitialized
   Wine submodules and need runtime confirmation.
@@ -246,6 +251,9 @@ previously clean modules remains incomplete; no build or VM test has been run.
 - **Time Zone**: automatic DST is informational and disabled while host zone rules apply.
   The current page has no visible explanation for the disabled checkbox; see
   `timezone.c:324-326`, `timedate.rc:60`.
+- **Internet Time**: the status page reflects host timedate/time-sync service state;
+  Change Settings gates synchronization, server, and Update now controls on service
+  capability and current state. See `internettime.c:42-76, 96-113, 145-218`.
 - **Search Companion**: file search and its command handlers are present. Network computer
   search is unavailable, and tape backup search is disabled; these are visual candidates
   because the tape-backup control has no adjacent user-facing explanation. Evidence:
