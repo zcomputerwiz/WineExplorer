@@ -12821,5 +12821,7 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
 | put on top of the others (another start meanwhile) | the place from before it was put on top |
 
 - Chosen, not measured: a window closed in full screen or on top leaves the place from before; a first start is not larger than the work area.
+- `twinapi.appcore/application_view.c`, same branch: a view that leaves full screen while it is minimized comes back at its place also with a bar at the left or top of the
+  monitor. Tested with one monitor and a work area of (50,30)-(1280,900); the place with two monitors was not tested.
 - `windows.applicationmodel/resources.c`, same branch (BXAML-129): a name with a slash in the manifest is looked up under `Resources/` when the root does not have it.
 - Test: `twinapi.appcore/tests/titlebar.c`.
