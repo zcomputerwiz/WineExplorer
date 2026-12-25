@@ -297,44 +297,7 @@ def wireless_48():
     return im
 
 
-def network_strip():
-    """Eight 16-pixel image-list cells with a hard teal key, in resource order."""
-    im = Image.new("RGB", (128, 16), WZC_KEY)
-    for i in range(8):
-        tile = Image.new("RGB", (16, 16), WZC_KEY)
-        d = ImageDraw.Draw(tile)
-        if i < 2:
-            d.rounded_rectangle((2, 2, 13, 13), 2, fill=WHITE, outline=INK)
-            d.line((3, 12, 12, 12, 12, 4), fill=STEEL)
-            if i == 1:
-                d.polygon([(4, 7), (6, 9), (10, 5), (11, 6), (6, 11), (3, 8)], fill=DEEP_TEAL)
-        else:
-            state = (i - 2) % 3
-            if state == 1:
-                d.ellipse((0, 0, 15, 15), outline=SIGNAL)
-                d.arc((0, 0, 15, 15), 166, 290, fill=SIGNAL_LIGHT)
-            if i < 5:
-                d.line((4, 5, 6, 3, 9, 3, 11, 5), fill=SIGNAL_LIGHT)
-                d.line((6, 6, 7, 5, 8, 5, 9, 6), fill=SIGNAL)
-                d.line((7, 7, 7, 9), fill=INK)
-                d.rounded_rectangle((3, 9, 12, 12), 1, fill=TEAL, outline=INK)
-                d.line((4, 10, 8, 10), fill=SKY)
-                d.point((10, 11), fill=WHITE)
-            else:
-                d.line((6, 8, 9, 8), fill=SIGNAL_LIGHT)
-                for x, y in ((3, 7), (8, 4)):
-                    d.rectangle((x, y, x + 4, y + 3), fill=SKY, outline=INK)
-                    d.line((x + 1, y + 4, x + 3, y + 4), fill=STEEL)
-            if state == 2:
-                cross = [(10 + p, 10 + q) for p in range(5) for q in (p, 4 - p)]
-                d.point([(x + dx, y + dy) for x, y in cross
-                         for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1))], fill=WHITE)
-                d.point(cross, fill="#d42e40")
-        im.paste(tile, (16 * i, 0))
-    return im
-
-
-BITMAPS = {"product_picture": product_picture, "search_owl": search_owl, "network_strip": network_strip}
+BITMAPS = {"product_picture": product_picture, "search_owl": search_owl}
 # Pillow uses the first frame as the maximum size when encoding an ICO.
 ICONS = {
     "firewire": (firewire_32, firewire_16),

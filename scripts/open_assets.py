@@ -97,7 +97,6 @@ TABLE = {
     "programs/explorer/net_sig4.ico": ("draw", 4),
     "programs/explorer/net_sig5.ico": ("draw", 5),
     "programs/explorer/net_wireless.ico": ("draw", "wireless"),
-    "programs/explorer/wzcui.bmp": ("draw", "network_strip"),
     "programs/explorer/rover.bmp": ("draw", "search_owl"),
     "programs/explorer/start.ico": ("wanted", ("Start button logo, 16/24/32/48 px; until then Wine's logo", "wine:dlls/user32/resources/oic_winlogo.ico", None)),
     # stock Wine ships these few as Windows' own files: ReactOS's instead (a stock-Wine change, see STOCK_CHANGES.md)

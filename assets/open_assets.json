@@ -373,11 +373,6 @@
   "source": "reactos/dll/shellext/stobject/resources/3.ico"
  },
  {
-  "path": "src/dlls/wexres/wzcui.bmp",
-  "kind": "draw",
-  "source": "drawn by scripts/open_pictures.py"
- },
- {
   "path": "src/programs/logonui/bottomstrip.bmp",
   "kind": "copy",
   "source": "reactos/base/system/logonui/res/126.bmp"

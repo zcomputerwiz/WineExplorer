@@ -121,7 +121,6 @@
 #define IDI_NET_SIG4             1011
 #define IDI_NET_SIG5             1012
 #define IDI_NET_WIRELESS         1013
-#define IDB_WZC_LISTICONS        1014
 
 /* Dialogs */
 #define IDD_WZCQCFG              103
