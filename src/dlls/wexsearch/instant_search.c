@@ -595,7 +595,7 @@ static LRESULT CALLBACK flyout_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
         BOOL folder = (found->attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
         int i, same = 0;
 
-        if (wparam == g.job_id)
+        if (wparam == g.job_id && wcslen(found->path) < MAX_PATH)
         {
             for (i = 0; i < g.count; i++) if (g.results[i].kind == (folder ? KIND_FOLDER : KIND_FILE)) same++;
             if (same < MAX_PER_GROUP * 2)

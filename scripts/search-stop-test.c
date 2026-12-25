@@ -87,12 +87,20 @@ static SEARCH_JOB *inside_job;
 static UINT inside_msg;
 static int inside_after;
 static BOOL inside_stopped;
+static const WCHAR *expected_result_path;
+static BOOL found_expected_path;
 
 /* the window of the test: counts the search messages that reach it */
 static LRESULT CALLBACK test_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     if (msg < WM_SEARCH_RESULT || msg > WM_SEARCH_DONE) return DefWindowProcW(hwnd, msg, wparam, lparam);
-    if (wparam == pump_id && msg == WM_SEARCH_RESULT) pump_results++;
+    if (wparam == pump_id && msg == WM_SEARCH_RESULT)
+    {
+        SEARCH_RESULT *result = (SEARCH_RESULT *)lparam;
+
+        pump_results++;
+        if (expected_result_path && !wcscmp(result->path, expected_result_path)) found_expected_path = TRUE;
+    }
     if (wparam == pump_id && msg == WM_SEARCH_DONE) pump_done = TRUE;
     if (inside_stopped) inside_after++;
     if (inside_job && msg == inside_msg)
@@ -287,6 +295,45 @@ static void stop_inside(UINT msg, const char *what)
     check(!allocs, "nothing leaks");
 }
 
+static void finds_long_path(void)
+{
+    WCHAR dirs[4][1024], file[1024], name[81];
+    static const char content[] = "long path contents";
+    unsigned int i;
+    DWORD written;
+    HANDLE handle;
+
+    wmemset(name, L'd', ARRAY_SIZE(name) - 1);
+    name[ARRAY_SIZE(name) - 1] = 0;
+    for (i = 0; i < ARRAY_SIZE(dirs); ++i)
+    {
+        if (i) swprintf(dirs[i], ARRAY_SIZE(dirs[i]), L"%ls\\%ls", dirs[i - 1], name);
+        else swprintf(dirs[i], ARRAY_SIZE(dirs[i]), L"\\\\?\\%ls\\%ls", base, name);
+        if (!CreateDirectoryW(dirs[i], NULL)) break;
+    }
+    check(i == ARRAY_SIZE(dirs), "created the deep test directory");
+    if (i == ARRAY_SIZE(dirs))
+    {
+        swprintf(file, ARRAY_SIZE(file), L"%ls\\b349.txt", dirs[i - 1]);
+        check(wcslen(file) > MAX_PATH, "fixture path exceeds MAX_PATH");
+        handle = CreateFileW(file, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        check(handle != INVALID_HANDLE_VALUE, "created a file below the long path");
+        if (handle != INVALID_HANDLE_VALUE)
+        {
+            check(WriteFile(handle, content, sizeof(content) - 1, &written, NULL) &&
+                  written == sizeof(content) - 1, "wrote the long-path fixture");
+            CloseHandle(handle);
+            expected_result_path = file;
+            found_expected_path = FALSE;
+            finds(L"b349.txt", L"long path contents", 1, "file contents beyond MAX_PATH");
+            check(found_expected_path, "search returns the whole long path");
+            expected_result_path = NULL;
+            DeleteFileW(file);
+        }
+    }
+    while (i) RemoveDirectoryW(dirs[--i]);
+}
+
 int main(void)
 {
     WCHAR tmp[MAX_PATH], path[MAX_PATH];
@@ -320,6 +367,7 @@ int main(void)
     finds(L"*.txt", L"", 3, "the .txt files");
     finds(L"", L"needle", 3, "the files with the phrase");
     finds(L"*.txt", L"needle", 2, "the .txt files with the phrase");
+    finds_long_path();
 
     {
         static const WCHAR *made[] = { L"a.txt", L"b.txt", L"c.log", L"sub\\d.txt", L"sub\\e.dat" };
