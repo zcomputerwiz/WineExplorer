@@ -19,6 +19,9 @@
 #   kernel32:sync 1                              "Test succeeded inside todo block" (sync.c:340)
 #   gdi32:dc 3                                   the Xvfb display (no gamma ramp)
 #   uxtheme:v4 1                                 the size of an atlas part's strip (v4.c:313: 16x8 expected, 16x16), the same in batch 1264
+#   shell32:shlfileop 2                          run as root (shlfileop.c:1032), and a file type without an icon (291)
+#   shell32:shlfolder 10                         SHOpenFolderAndSelectItems (6000 to 6039) gets REGDB_E_KEYMISSING while the server that made the prefix still
+#                                                runs, as here; 0 in every later session
 #
 # winhttp has only its url row: winhttp:winhttp and winhttp:notification ask test.winehq.org and other servers, so their
 # counts depend on the network (22 failures and a time-out in the lab, with and without our changes); run them by hand.
@@ -71,6 +74,8 @@ gdi32:pen                        0    0
 graphicscapture:capture          0    0
 graphicscapture:graphicscapture  0    0
 ieframe:intshcut                 0    0
+iertutil:iertutil                0    0
+jsproxy:jsproxy                  0    0
 kernel32:change                  0    0   core
 kernel32:file                    0    0   core user
 kernel32:loader                  0    0
@@ -114,9 +119,20 @@ rpcrt4:cstub                     0    0   core
 rpcrt4:rpc                       0    0   core serial
 rpcrt4:server                    0    0   core serial
 rsaenh:rsaenh                    0    0
+setupapi:devinst                 0    0
+setupapi:dialog                  0    0
+setupapi:diskspace               0    0
+setupapi:install                 0    0
+setupapi:misc                    0    0
+setupapi:parser                  0    0
+setupapi:query                   0    0
+setupapi:setupcab                0    0
+setupapi:stringtable             0    0
 shcore:shcore                    0    0
 shell32:progman_dde           0    0   serial
 shell32:shellpath                0    0   core
+shell32:shlfileop                2    2
+shell32:shlfolder                10    10
 twinapi.appcore:activities       0    0
 twinapi.appcore:capabilities     0    0
 twinapi.appcore:datatransfer     0    0
@@ -148,13 +164,16 @@ windows.media.playback.mediaplayer:mediaplayer 0 0
 windows.media:media              0    0
 windows.media:mediaprops         0    0
 windows.storage.applicationdata:data 0 0
+windows.storage:library          0    0
 windows.storage:storage          0    0
+windows.ui.core.textinput:textinput 0    0
 windows.ui.input.inking:inking   0    0
 windows.ui.xaml:xaml             0    0
 windows.ui:accountssettings      0    0
 windows.ui:compositioneffect     0    0
 windows.ui:compositor            0    0
 windows.ui:corewindow            0    0
+windows.ui:gesturerecognizer     0    0
 windows.ui:uisettings            0    0
 windows.web.http:http            0    0
 winhttp:url                      0    0

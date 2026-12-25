@@ -49,6 +49,7 @@
 #include "linux_windows.h"
 #include "shellfolders.h"
 #include "shellres.h"
+#include "wexfilenames.h"
 #include "wexwlan.h"
 
 #include "module.h"
@@ -1108,7 +1109,7 @@ static void delete_file(HWND hwnd, const WCHAR *path)
     op.pFrom = buf;
     op.fFlags = FOF_ALLOWUNDO;
 
-    SHFileOperationW(&op);
+    if (file_names_usable(hwnd, buf)) SHFileOperationW(&op);
 }
 
 static void delete_selected_items(HWND hwnd)

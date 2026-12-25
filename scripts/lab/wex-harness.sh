@@ -68,6 +68,10 @@ fail() { FAILED+=("$*"); echo "FAIL $*"; }
 note() { NOTES+=("$*"); echo "NOTE $*"; }
 want() { [[ " $STEPS " == *" $1 "* ]]; }
 keep() { mkdir -p "$K"; cp -a "$@" "$K/" 2>/dev/null; }
+# A desktop test in a network namespace of its own: all WSL distributions share one, and with it the abstract sockets of
+# their X servers, so a program started in another one could open its window on the test's screen (batch 1271,
+# x11-two-monitors.sh). With nothing but the loopback device.
+alone() { unshare -n bash -c 'ip link set lo up || exit 97; exec "$@"' alone "$@"; }
 keepas() { mkdir -p "$K"; cp -a "$1" "$K/$2" 2>/dev/null; }   # one file under a name of its own
 
 : > "$H/step"
@@ -192,17 +196,17 @@ if want static; then
     # then run with new clients, or a user's server with another session 0, unnoticed (batches 1262 to 1264, 2026-12-22)
     if [ $KNOWN = 1 ]; then
         wold=$("${SGIT[@]}" rev-parse "$BASE:wine") wnew=$("${SGIT[@]}" rev-parse "$REV:wine")
-        proto()   # the file that holds the protocol, the header and the name of its number
-        {
-            local old new
-            "${G[@]}" --git-dir="$SHARED/modules/wine" diff --quiet "$wold" "$wnew" -- "$1" && return
-            old=$("${G[@]}" --git-dir="$SHARED/modules/wine" show "$wold:$2" 2>/dev/null | sed -n "s/^#define $3 *\([0-9]*\).*/\1/p")
-            new=$("${G[@]}" --git-dir="$SHARED/modules/wine" show "$wnew:$2" 2>/dev/null | sed -n "s/^#define $3 *\([0-9]*\).*/\1/p")
-            echo "$1 changed: $3 $old, now $new"
-            [ "${new:-0}" -gt "${old:-0}" ] || fail "$1 changed and $3 did not rise ($old, $new)"
-        }
-        proto server/protocol.def include/wine/server_protocol.h SERVER_PROTOCOL_VERSION
-        proto include/wine/wex_session0.h include/wine/wex_session0.h WEX_SESSION0_VERSION
+        # (a number may stay when the change only adds at the end: protocol-check.py says when, and which way it passed)
+        P=$H/protocol; rm -rf "$P"; mkdir -p "$P"
+        "${SGIT[@]}" show "$REV:scripts/lab/protocol-check.py" > "$P/check.py" || fail "no scripts/lab/protocol-check.py at $REV"
+        for f in server/protocol.def include/wine/server_protocol.h include/wine/wex_session0.h; do
+            "${G[@]}" --git-dir="$SHARED/modules/wine" show "$wold:$f" > "$P/old-${f##*/}" || fail "no $f in the Wine of $BASE"
+            "${G[@]}" --git-dir="$SHARED/modules/wine" show "$wnew:$f" > "$P/new-${f##*/}" || fail "no $f in the Wine of $REV"
+        done
+        ( cd "$P" && python3 check.py server old-protocol.def new-protocol.def old-server_protocol.h new-server_protocol.h ) ||
+            fail "server/protocol.def changed and SERVER_PROTOCOL_VERSION did not rise (scripts/lab/protocol-check.py)"
+        ( cd "$P" && python3 check.py link old-wex_session0.h new-wex_session0.h ) ||
+            fail "include/wine/wex_session0.h changed and WEX_SESSION0_VERSION did not rise (scripts/lab/protocol-check.py)"
     fi
     # the vendors' licence texts as reviewed: a component whose text has gone or changed cannot be installed any more, and no
     # other check installs uwp-frameworks or vcrun2022 (BXAML-88). Reads only; no answer from the network is no failure.
@@ -216,7 +220,7 @@ if want static; then
     # test_oobe_review_layout fails on master (its probe string is gone from oobe.c); the test_g4_*, test_graphics_*,
     # test_gate_e_* and test_webview2_* files belong to the graphics lab.
     STATIC_ROOT="test_safemode test_font_tables test_runtime_repairs test_component_uwp_frameworks test_oobe_bridge test_oobe_review test_harness_watchdog test_harness_wait_capture"
-    STATIC_USER="test_assembly_registration test_component_machine_wine test_component_powershell test_component_terms test_component_uwp_xaml test_oobe_capture_audit test_timesync1 test_wexcommon test_wexrootsvc test_kbcheck test_conflict_markers test_package_versions test_secureboot"
+    STATIC_USER="test_assembly_registration test_component_machine_wine test_component_powershell test_component_terms test_component_uwp_xaml test_oobe_capture_audit test_timesync1 test_wexcommon test_wexrootsvc test_kbcheck test_protocol_check test_conflict_markers test_package_versions test_secureboot"
     # shell tests, as root (bash FILE): setup's permission pass and rollback, with accounts and folders of its own in /tmp
     STATIC_SH="test_b3_machine_root"
     # from a copy with git's file modes (the D: worktree shows every file executable), where wextest can read it. The
@@ -450,7 +454,7 @@ if want bint; then
     tail -1 "$H/bint-regress.log" | grep -q '^PASS' || { keep "$H/bint-regress.log"; fail "BINT-7: the old mapping is not caught"; }
     echo "== BINT-57 shell-kill, X11 $(date +%T)"
     SKPFX=/root/$TAG-x11sk-pfx; [ ! -d "$SKPFX" ] || WINEPREFIX=$SKPFX "$B/server/wineserver" -k 2>/dev/null; rm -rf "${SKPFX:?}"
-    W=$B OUT="$H/x11sk" WINEPREFIX=$SKPFX timeout 900 bash "$R/scripts/wexbuild-root/x11-shell-kill.sh" > "$H/x11-shell-kill.log" 2>&1; rc=$?
+    W=$B OUT="$H/x11sk" WINEPREFIX=$SKPFX alone timeout 900 bash "$R/scripts/wexbuild-root/x11-shell-kill.sh" > "$H/x11-shell-kill.log" 2>&1; rc=$?
     grep -a '^NOTE ' "$H/x11-shell-kill.log"
     tail -2 "$H/x11-shell-kill.log"
     # the last line says so, or it did not run
@@ -458,7 +462,7 @@ if want bint; then
         { keep "$H/x11-shell-kill.log" "$H/x11sk"; fail "BINT-57 shell-kill, X11 (status $rc)"; }
     echo "== BINT-37 full-screen taskbar after a mode change, X11 $(date +%T)"
     TBPFX=/root/$TAG-x11tb-pfx; [ ! -d "$TBPFX" ] || WINEPREFIX=$TBPFX "$B/server/wineserver" -k 2>/dev/null; rm -rf "${TBPFX:?}"
-    W=$B OUT="$H/x11tb" WINEPREFIX=$TBPFX ROW=mode ROUNDS=5 timeout 900 bash "$R/scripts/wexbuild-root/x11-fullscreen-taskbar.sh" > "$H/x11-taskbar-mode.log" 2>&1; rc=$?
+    W=$B OUT="$H/x11tb" WINEPREFIX=$TBPFX ROW=mode ROUNDS=5 alone timeout 900 bash "$R/scripts/wexbuild-root/x11-fullscreen-taskbar.sh" > "$H/x11-taskbar-mode.log" 2>&1; rc=$?
     grep -a '^NOTE ' "$H/x11-taskbar-mode.log"
     tail -1 "$H/x11-taskbar-mode.log"
     # all five rounds: a VOID round leaves fewer
@@ -470,7 +474,7 @@ if want bint; then
         local n=$1 s=$2 last=$3 pfx=/root/$TAG-x11$1-pfx rc; shift 3
         echo "== $s ($n) $(date +%T)"
         [ ! -d "$pfx" ] || WINEPREFIX=$pfx "$B/server/wineserver" -k 2>/dev/null; rm -rf "${pfx:?}"
-        env W="$B" OUT="$H/x11$n" WINEPREFIX="$pfx" "$@" timeout 2400 bash "$R/scripts/wexbuild-root/$s" > "$H/x11-$n.log" 2>&1; rc=$?
+        alone env W="$B" OUT="$H/x11$n" WINEPREFIX="$pfx" "$@" timeout 2400 bash "$R/scripts/wexbuild-root/$s" > "$H/x11-$n.log" 2>&1; rc=$?
         tail -1 "$H/x11-$n.log"
         [ $rc = 0 ] && tail -1 "$H/x11-$n.log" | grep -qxF "$last" || { keep "$H/x11-$n.log" "$H/x11$n"; fail "$s $n (status $rc)"; }
     }
@@ -537,7 +541,7 @@ if want x11fx; then
             [ ! -d /root/x11fx-pfx ] || WINEPREFIX=/root/x11fx-pfx "$B/server/wineserver" -k 2>/dev/null
             rm -rf /root/x11fx-pfx "/var/tmp/x11fx-ref-$TAG"
             W=$B OUT=/var/tmp/x11fx-out-$TAG COMPARE=$GOLD MAXDIFF=0 SAVE=/var/tmp/x11fx-ref-$TAG \
-                bash "$R/scripts/wexbuild-root/x11-effects-compare.sh" > "$H/x11fx.log" 2>&1; rc=$?
+                alone bash "$R/scripts/wexbuild-root/x11-effects-compare.sh" > "$H/x11fx.log" 2>&1; rc=$?
             tail -6 "$H/x11fx.log"
             # the script saves the picture only after it took it, so a saved ref.png means the run reached the end:
             # a status other than 0 is then a pixel difference, never a crash part-way
@@ -665,6 +669,13 @@ if want wexcomp; then
             tail -1 "$XO/tempmode.log"
             [ $rc = 0 ] && tail -1 "$XO/tempmode.log" | grep -qx "PASS temporary-mode wayland 1" ||
                 { keep "$XO/tempmode.log" "$XO/tempmode"; fail "temporary-mode.sh, Wayland (status $rc)"; }
+            # a window resized with the mouse, by each side and corner (BINT-100); a prefix of its own as well
+            MRPFX=${L:?}/$TAG-mrpfx; rm -rf "${MRPFX:?}"
+            COMP="$XC/build/labwc" W="$B" WINEPREFIX="$MRPFX" OUT="$XO/mouseresize" timeout 1200 \
+                bash "$D/scripts/wexbuild-root/wayland-mouse-resize.sh" > "$XO/mouseresize.log" 2>&1; rc=$?
+            tail -1 "$XO/mouseresize.log"
+            [ $rc = 0 ] && tail -1 "$XO/mouseresize.log" | grep -qx "PASS wayland mouse-resize" ||
+                { keep "$XO/mouseresize.log" "$XO/mouseresize"; fail "wayland-mouse-resize.sh (status $rc)"; }
             # the cases' wineserver may still hold the prefix (1.8 GB a copy); vm-prune removes any copy left behind
             # -w: the server writes the registry into the prefix as it ends, which would race the rm
             WINEPREFIX="$PCPFX" "$B/server/wineserver" -k 2>/dev/null

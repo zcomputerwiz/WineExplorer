@@ -559,16 +559,21 @@ for f in /var/lib/AccountsService/users/*; do
 done
 # Two pam_exec lines, added once, consult the boot mode: no automatic logon in Safe Mode, and administrators only
 # in Safe Mode with Command Prompt. The account phase knows the user name even for a typed-in logon.
-# Each file is made whole beside the old one and then takes its place: an update that stops leaves one or the other.
 # A third line admits a domain account (DOMAIN\user) at its logon: wex-accounts gives it its record and groups, or
 # the logon fails (docs/DOMAIN_LOGON.md); a local account passes. It comes after common-account, so pam_winbind has
 # accepted the account first.
+# Each file takes the old one's place whole (B361): an update that is cut off leaves the old lines or the new ones, never
+# a stack without them, which would let everybody log on in Safe Mode.
+. /usr/local/lib/wineexplorer/wex-common.sh
 account_lines()   # SERVICE LINE LINE
 {
     [ -f "/etc/pam.d/$1" ] || return 0
-    cp -p "/etc/pam.d/$1" "/etc/pam.d/.$1.wex-new"
-    { sed -e '/wex-safemode-pam-check\.sh/d' -e '/wex-domain-admit-pam\.sh/d' "/etc/pam.d/$1"; printf '%s\n' "$2" "$3"; } > "/etc/pam.d/.$1.wex-new"
-    if cmp -s "/etc/pam.d/.$1.wex-new" "/etc/pam.d/$1"; then rm -f "/etc/pam.d/.$1.wex-new"; else sync "/etc/pam.d/.$1.wex-new"; mv -f "/etc/pam.d/.$1.wex-new" "/etc/pam.d/$1"; fi
+    wex_put_clean /etc/pam.d
+    new=$(mktemp)
+    { sed -e '/wex-safemode-pam-check\.sh/d' -e '/wex-domain-admit-pam\.sh/d' "/etc/pam.d/$1"; printf '%s\n' "$2" "$3"; } > "$new"
+    cmp -s "$new" "/etc/pam.d/$1" ||
+        wex_put_file "$new" "/etc/pam.d/$1" "$(stat -c %a "/etc/pam.d/$1")" "$(stat -c %u:%g "/etc/pam.d/$1")" || { rm -f "$new"; return 1; }
+    rm -f "$new"
 }
 account_lines lightdm "account requisite pam_exec.so quiet stdout /usr/local/sbin/wex-safemode-pam-check.sh" \
     "account requisite pam_exec.so quiet /usr/local/sbin/wex-domain-admit-pam.sh"
@@ -606,8 +611,10 @@ if ! getent passwd administrator >/dev/null 2>&1; then
 fi
 if getent passwd administrator >/dev/null 2>&1 && [ ! -e /var/lib/AccountsService/users/administrator ]; then
     mkdir -p /var/lib/AccountsService/users
-    printf '[User]\nSession=wine-explorer\nXSession=wine-explorer\nSystemAccount=false\n' \
-        > /var/lib/AccountsService/users/administrator
+    new=$(mktemp)
+    printf '[User]\nSession=wine-explorer\nXSession=wine-explorer\nSystemAccount=false\n' > "$new"
+    wex_put_file "$new" /var/lib/AccountsService/users/administrator 0644 "$(id -u):$(id -g)"
+    rm -f "$new"
 fi
 
 systemctl daemon-reload || true
@@ -656,6 +663,8 @@ chmod 755 "$STAGE_SESSION/DEBIAN/prerm"
 
 # Replaces: matches only the package from before the split, 11.19-wineexplorer1; 11.19+wex...-1 sorts above 11.19-wineexplorer2
 # (said here: a package's control file must not hold comments)
+# Depends: only what the shipped versions depend on, or an update without a network leaves the package unpacked (batch 1269). Something new goes
+# into Recommends and into the image's package list, and the scripts have to manage without it (scripts/test_package_versions.py).
 cat > "$STAGE_SESSION/DEBIAN/control" <<EOF
 Package: wineexplorer-session
 Version: $SESSION_VERSION
@@ -663,8 +672,8 @@ Section: x11
 Priority: optional
 Architecture: all
 Maintainer: WineExplorer Team <wineexplorer@local>
-Recommends: systemd-zram-generator
-Depends: wineexplorer, wexcomp, acl, logrotate, libcap2-bin, libpam0g, libpam-runtime, libsodium23, locales, console-setup, kbd, lightdm, lightdm-gtk-greeter, accountsservice, xterm, xorg, xserver-xorg-video-all, xserver-xorg-input-all, x11-xserver-utils, x11-utils, xdotool, libfdisk1, libblkid1, ncurses-bin, desktop-base, python3, python3-dbus, python3-gi, vulkan-tools, winetricks, cabextract, zenity, pkexec, xvfb, xauth
+Recommends: systemd-zram-generator, console-setup, kbd
+Depends: wineexplorer, wexcomp, acl, logrotate, libcap2-bin, libpam0g, libpam-runtime, libsodium23, locales, lightdm, lightdm-gtk-greeter, accountsservice, xterm, xorg, xserver-xorg-video-all, xserver-xorg-input-all, x11-xserver-utils, x11-utils, xdotool, libfdisk1, libblkid1, ncurses-bin, desktop-base, python3, python3-dbus, python3-gi, vulkan-tools, winetricks, cabextract, zenity, pkexec, xvfb, xauth
 Replaces: wineexplorer (<< 11.19-wineexplorer2)
 Description: WineExplorer session scripts and desktop configuration
  Session scripts, Xorg configurations, LightDM greeter and systemd setup units

@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+"""Did a changed protocol get a new number, or does it need none? (wex-harness.sh, step static)
+
+    protocol-check.py server OLD_DEF NEW_DEF OLD_HEADER NEW_HEADER    server/protocol.def, include/wine/server_protocol.h
+    protocol-check.py link OLD_HEADER NEW_HEADER                      include/wine/wex_session0.h
+
+Prints which way it passed, or what is wrong; exit 0 when it passes, 1 when not, 2 when the files make no sense.
+
+Two branches that each raised the same number merge without a conflict, and an old server would then run with new clients
+unnoticed (batches 1262 to 1264), so a changed file needs a higher number. A raised number has a price: after an update the
+sessions of the logged on users end. So the number may stay when everything that existed is as it was and the rest is new:
+ - server: the old protocol.def is the beginning of the new one, byte for byte, and the old list of requests the beginning
+   of the new list. An older server answers a request that it does not know with STATUS_NOT_IMPLEMENTED.
+ - link: without comments, every old define, structure and declaration is still there, unchanged and in its order, except
+   WEX_X_LAST_TYPE, which rises; the only new define that passes is a WEX_X_ call above the old last one and not above the
+   new. An older server answers an unknown call with STATUS_NOT_SUPPORTED. Every other new define (a flag, a state, a kind)
+   can be a new meaning in a message that exists, which an older side ignores or misreads: it needs a new number. A
+   harmless constant raises the number too, or goes into another header.
+The callers must take these answers for "not now"; no program can check that.
+
+The comparison is with the batch's BASE. Two branches that both append and have not shipped are safe only because the second
+one is compared with the first one merged; the place of a request or call is final once it has shipped.
+
+Not seen, neither here nor by a comparison of the files: a change of what crosses the link but is declared elsewhere, such as
+the description of a token.
+"""
+import re
+import sys
+
+
+def number(text, name):
+    m = re.search(r'^#define\s+%s\s+(\d+)\b' % name, text, re.M)
+    if not m:
+        print('no %s in the header' % name)
+        sys.exit(2)
+    return int(m.group(1))
+
+
+def requests(header):
+    m = re.search(r'^enum request\n\{(.*?)\n\};', header, re.M | re.S)
+    if not m:
+        print('no list of requests in the header')
+        sys.exit(2)
+    names = re.findall(r'\w+', m.group(1))
+    return names[:-1] if names and names[-1] == 'REQ_NB_REQUESTS' else names
+
+
+def units(text):
+    """the header without comments: its preprocessor lines and its declarations, a structure being one of them"""
+    text = re.sub(r'/\*.*?\*/', ' ', text, flags=re.S)
+    text = re.sub(r'//[^\n]*', ' ', text).replace('\\\n', ' ')
+    out, part = [], ''
+    for line in text.split('\n'):
+        line = ' '.join(line.split())
+        if not line:
+            continue
+        if line.startswith('#') and not part:
+            out.append(line)
+            continue
+        part = (part + ' ' + line).strip()
+        if part.count('{') == part.count('}') and part.endswith((';', '}', ')')):
+            out.append(part)
+            part = ''
+    if part:
+        out.append(part)
+    return out
+
+
+def define(unit):
+    m = re.match(r'#define (\w+)(?: (.*))?$', unit)
+    return (m.group(1), m.group(2) or '') if m else (None, None)
+
+
+def server_added_only(old_def, new_def, old_header, new_header):
+    """what is wrong with keeping the number, or None"""
+    if not new_def.startswith(old_def):
+        return 'something that existed was changed, moved or removed, or a request was added before the end'
+    old, new = requests(old_header), requests(new_header)
+    if new[:len(old)] != old:
+        return 'the numbers of existing requests changed (the generated list)'
+    return None
+
+
+def link_added_only(old, new):
+    old, new = units(old), units(new)
+    last = 'WEX_X_LAST_TYPE'
+    values = [next((define(u)[1] for u in units_ if define(u)[0] == last), None) for units_ in (old, new)]
+    if not all(v and v.isdigit() for v in values):
+        return 'no number for ' + last
+    old_last, new_last = map(int, values)
+    if new_last < old_last:
+        return '%s fell from %d to %d' % (last, old_last, new_last)
+    old = [u for u in old if define(u)[0] != last]
+    new = [u for u in new if define(u)[0] != last]
+    names = {define(u)[0] for u in old} - {None}
+    added, i = [], 0
+    for unit in new:
+        if i < len(old) and unit == old[i]:
+            i += 1
+        else:
+            added.append(unit)
+    if i < len(old):
+        return 'changed, moved or removed: ' + old[i][:100]
+    for unit in added:
+        name, value = define(unit)
+        if name is None:
+            if unit.startswith('#'):
+                return 'a new condition or directive: ' + unit[:100]
+            continue
+        if name in names:
+            return 'defined again: ' + unit[:100]
+        if not (name.startswith('WEX_X_') and value.isdigit() and old_last < int(value) <= new_last):
+            return 'a new define that is no call above the last one (%d): %s' % (old_last, unit[:100])
+    return None
+
+
+def main(args):
+    if len(args) == 5 and args[0] == 'server':
+        what, name = 'server/protocol.def', 'SERVER_PROTOCOL_VERSION'
+        texts = [open(f, encoding='utf-8', newline='').read() for f in args[1:]]
+        same, old, new = texts[0] == texts[1], number(texts[2], name), number(texts[3], name)
+        wrong = lambda: server_added_only(*texts)
+    elif len(args) == 3 and args[0] == 'link':
+        what, name = 'include/wine/wex_session0.h', 'WEX_SESSION0_VERSION'
+        texts = [open(f, encoding='utf-8', newline='').read() for f in args[1:]]
+        same, old, new = texts[0] == texts[1], number(texts[0], name), number(texts[1], name)
+        wrong = lambda: link_added_only(*texts)
+    else:
+        print(__doc__)
+        return 2
+    if new < old:
+        print('%s: %s fell from %d to %d' % (what, name, old, new))
+        return 1
+    if same:
+        print('%s: unchanged, %s %d' % (what, name, new))
+        return 0
+    if new > old:
+        print('%s changed: %s rose from %d to %d' % (what, name, old, new))
+        return 0
+    why = wrong()
+    if why:
+        print('%s changed and %s is still %d: %s' % (what, name, new, why))
+        return 1
+    print('%s: additions only, %s stays %d (servers from before answer "not known")' % (what, name, new))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

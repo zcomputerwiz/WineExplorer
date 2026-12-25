@@ -5,6 +5,16 @@ PASS append_lines
 PASS append_text
 PASS apply_new_query_options
 PASS basic_properties_size
+PASS change_reader
+PASS change_reader_accept
+PASS change_reader_gives_the_same_until_accepted
+PASS change_reader_is_empty_after_accept
+PASS change_reader_is_empty_after_reset
+PASS change_reader_without_its_tracker
+PASS change_tracker_disable
+PASS change_tracker_enable
+PASS change_tracker_of_a_library
+PASS change_tracker_reset
 PASS clear_publisher_cache_folder
 PASS clear_undeclared_publisher_cache_folder_is_path_not_found
 PASS clone_starts_at_the_beginning

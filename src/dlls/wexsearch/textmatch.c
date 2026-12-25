@@ -2,7 +2,10 @@
 /* Copyright 2026 WineExplorer contributors */
 /* Streaming multi-encoding phrase matcher for file content search (B349).
  * Supports UTF-8 (with and without BOM), an ANSI code page (single-byte or multi-byte), UTF-16LE (with and without
- * BOM), and UTF-16BE (with BOM). Uses only kernel32 functions so it can be tested standalone. */
+ * BOM), and UTF-16BE (with BOM). Uses only kernel32 functions so it can be tested standalone.
+ * Known limits: in a double-byte code page a case-sensitive phrase can match from the second byte of a character.
+ * A character that the code page can write in two ways is found only in the way Windows writes it.
+ * A long phrase of one repeated letter is slow in a file full of that letter. */
 
 #include "textmatch.h"
 
@@ -480,6 +483,21 @@ static BOOL build_patterns(TEXTMATCH *tm)
                 if (!any) tm->ansi_enabled = FALSE;
             }
         }
+    }
+
+    /* an unpaired surrogate has no UTF-8 or ANSI form (it would become U+FFFD or '?' and find that): UTF-16 only */
+    for (i = 0; i < tm->needle_len; i++)
+    {
+        if (is_high_surr(tm->needle[i]) && i + 1 < tm->needle_len && is_low_surr(tm->needle[i + 1])) i++;
+        else if (is_high_surr(tm->needle[i]) || is_low_surr(tm->needle[i])) break;
+    }
+    if (i < tm->needle_len)
+    {
+        free(tm->utf8_pat);
+        tm->utf8_pat = NULL;
+        tm->utf8_pat_len = 0;
+        memset(tm->utf8_first, 0, sizeof(tm->utf8_first));
+        tm->ansi_enabled = FALSE;
     }
 
     return TRUE;

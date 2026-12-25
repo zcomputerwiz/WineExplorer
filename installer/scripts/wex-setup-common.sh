@@ -30,7 +30,8 @@ wex_setup_start_xorg() {
     if ! pidof Xorg >/dev/null 2>&1; then
         # Keep :0, vt7 and the original server options. Only the readiness event goes to the pipe;
         # Xorg's normal output still goes to the service log. EOF also reports an early server exit.
-        exec {ready_fd}< <(exec Xorg :0 vt7 -nolisten tcp -noreset -keeptty -verbose 3 -displayfd 3 3>&1 1>&2)
+        # The screen does not go blank (-s 0 -dpms): a long installation would look like a crash (B358).
+        exec {ready_fd}< <(exec Xorg :0 vt7 -nolisten tcp -noreset -keeptty -s 0 -dpms -verbose 3 -displayfd 3 3>&1 1>&2)
         X_PID=$!
         if IFS= read -r -t 15 -u "$ready_fd" display_number && [ "$display_number" = 0 ]; then
             exec {ready_fd}<&-

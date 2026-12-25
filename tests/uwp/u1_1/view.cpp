@@ -48,6 +48,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <clocale>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -413,6 +414,175 @@ static void pkgapi_checks()
     check("packages_of_garbage_family_is_invalid", GetPackagesByPackageFamily(L"garbage", &packages, nullptr, &buffer_len, nullptr) == ERROR_INVALID_PARAMETER);
 }
 
+/* every type of a setting, as text, so that what is read can be compared with what was written */
+static std::string text_of(double v) { char b[64]; std::snprintf(b, sizeof(b), "%.17g", v); return b; }
+static std::string text_of(float v) { return text_of((double)v); }
+static std::string text_of(bool v) { return v ? "true" : "false"; }
+static std::string text_of(char16_t v) { return std::to_string((unsigned)v); }
+static std::string text_of(hstring const &v) { return "'" + to_string(v) + "'"; }
+static std::string text_of(guid const &v) { return to_string(to_hstring(v)); }
+static std::string text_of(Windows::Foundation::DateTime const &v) { return std::to_string(v.time_since_epoch().count()); }
+static std::string text_of(Windows::Foundation::TimeSpan const &v) { return std::to_string(v.count()); }
+static std::string text_of(Windows::Foundation::Point const &v) { return text_of(v.X) + "," + text_of(v.Y); }
+static std::string text_of(Windows::Foundation::Size const &v) { return text_of(v.Width) + "," + text_of(v.Height); }
+static std::string text_of(Windows::Foundation::Rect const &v) { return text_of(v.X) + "," + text_of(v.Y) + "," + text_of(v.Width) + "," + text_of(v.Height); }
+template <typename T> static std::string text_of(T v) { return std::to_string(v); }
+template <typename T> static std::string text_of_array(com_array<T> const &v)
+{
+    std::string r = "[" + std::to_string(v.size()) + "]";
+    for (auto const &x : v) r += " " + text_of(x);
+    return r;
+}
+
+static std::string describe_value(Windows::Foundation::IInspectable const &object)
+{
+    using Windows::Foundation::PropertyType;
+    auto v = object.try_as<Windows::Foundation::IPropertyValue>();
+    if (!v) return object ? "no property value" : "null";
+    std::string type = std::to_string((int)v.Type()) + ":";
+    try
+    {
+        switch (v.Type())
+        {
+        case PropertyType::UInt8: return type + text_of(v.GetUInt8());
+        case PropertyType::Int16: return type + text_of(v.GetInt16());
+        case PropertyType::UInt16: return type + text_of(v.GetUInt16());
+        case PropertyType::Int32: return type + text_of(v.GetInt32());
+        case PropertyType::UInt32: return type + text_of(v.GetUInt32());
+        case PropertyType::Int64: return type + text_of(v.GetInt64());
+        case PropertyType::UInt64: return type + text_of(v.GetUInt64());
+        case PropertyType::Single: return type + text_of(v.GetSingle());
+        case PropertyType::Double: return type + text_of(v.GetDouble());
+        case PropertyType::Char16: return type + text_of(v.GetChar16());
+        case PropertyType::Boolean: return type + text_of(v.GetBoolean());
+        case PropertyType::String: return type + text_of(v.GetString());
+        case PropertyType::DateTime: return type + text_of(v.GetDateTime());
+        case PropertyType::TimeSpan: return type + text_of(v.GetTimeSpan());
+        case PropertyType::Guid: return type + text_of(v.GetGuid());
+        case PropertyType::Point: return type + text_of(v.GetPoint());
+        case PropertyType::Size: return type + text_of(v.GetSize());
+        case PropertyType::Rect: return type + text_of(v.GetRect());
+        case PropertyType::UInt8Array: { com_array<uint8_t> a; v.GetUInt8Array(a); return type + text_of_array(a); }
+        case PropertyType::Int16Array: { com_array<int16_t> a; v.GetInt16Array(a); return type + text_of_array(a); }
+        case PropertyType::UInt16Array: { com_array<uint16_t> a; v.GetUInt16Array(a); return type + text_of_array(a); }
+        case PropertyType::Int32Array: { com_array<int32_t> a; v.GetInt32Array(a); return type + text_of_array(a); }
+        case PropertyType::UInt32Array: { com_array<uint32_t> a; v.GetUInt32Array(a); return type + text_of_array(a); }
+        case PropertyType::Int64Array: { com_array<int64_t> a; v.GetInt64Array(a); return type + text_of_array(a); }
+        case PropertyType::UInt64Array: { com_array<uint64_t> a; v.GetUInt64Array(a); return type + text_of_array(a); }
+        case PropertyType::SingleArray: { com_array<float> a; v.GetSingleArray(a); return type + text_of_array(a); }
+        case PropertyType::DoubleArray: { com_array<double> a; v.GetDoubleArray(a); return type + text_of_array(a); }
+        case PropertyType::Char16Array: { com_array<char16_t> a; v.GetChar16Array(a); return type + text_of_array(a); }
+        case PropertyType::BooleanArray: { com_array<bool> a; v.GetBooleanArray(a); return type + text_of_array(a); }
+        case PropertyType::StringArray: { com_array<hstring> a; v.GetStringArray(a); return type + text_of_array(a); }
+        case PropertyType::DateTimeArray: { com_array<Windows::Foundation::DateTime> a; v.GetDateTimeArray(a); return type + text_of_array(a); }
+        case PropertyType::TimeSpanArray: { com_array<Windows::Foundation::TimeSpan> a; v.GetTimeSpanArray(a); return type + text_of_array(a); }
+        case PropertyType::GuidArray: { com_array<guid> a; v.GetGuidArray(a); return type + text_of_array(a); }
+        case PropertyType::PointArray: { com_array<Windows::Foundation::Point> a; v.GetPointArray(a); return type + text_of_array(a); }
+        case PropertyType::SizeArray: { com_array<Windows::Foundation::Size> a; v.GetSizeArray(a); return type + text_of_array(a); }
+        case PropertyType::RectArray: { com_array<Windows::Foundation::Rect> a; v.GetRectArray(a); return type + text_of_array(a); }
+        default: return type + "?";
+        }
+    }
+    catch (hresult_error const &e) { char b[32]; std::snprintf(b, sizeof(b), "error %08x", (unsigned)e.code()); return type + b; }
+}
+
+static std::vector<std::pair<hstring, Windows::Foundation::IInspectable>> typed_values()
+{
+    using V = Windows::Foundation::PropertyValue;
+    using namespace Windows::Foundation;
+    guid const g1{ 0x12345678, 0x9abc, 0xdef0, { 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef } }, g2{};
+    DateTime const d1{ TimeSpan{ 133500000000000001 } }, d2{ TimeSpan{ 0 } };
+    std::vector<std::pair<hstring, IInspectable>> r;
+    r.emplace_back(L"UInt8", V::CreateUInt8(200)); r.emplace_back(L"Int16", V::CreateInt16(-32768)); r.emplace_back(L"UInt16", V::CreateUInt16(65535));
+    r.emplace_back(L"Int32", V::CreateInt32(-2147483647 - 1)); r.emplace_back(L"UInt32", V::CreateUInt32(4294967295u));
+    r.emplace_back(L"Int64", V::CreateInt64(-9223372036854775807ll - 1)); r.emplace_back(L"UInt64", V::CreateUInt64(18446744073709551615ull));
+    r.emplace_back(L"Single", V::CreateSingle(0.1f)); r.emplace_back(L"Double", V::CreateDouble(0.1)); r.emplace_back(L"Char16", V::CreateChar16(u'\x20ac'));
+    r.emplace_back(L"Boolean", V::CreateBoolean(false)); r.emplace_back(L"String", V::CreateString(L"a:b\r\n\x20ac 3:x")); r.emplace_back(L"StringEmpty", V::CreateString(L""));
+    r.emplace_back(L"DateTime", V::CreateDateTime(d1)); r.emplace_back(L"TimeSpan", V::CreateTimeSpan(TimeSpan{ -36000000001 })); r.emplace_back(L"Guid", V::CreateGuid(g1));
+    r.emplace_back(L"Point", V::CreatePoint(Point{ 0.1f, -2.0f })); r.emplace_back(L"Size", V::CreateSize(Size{ 3.5f, 1e10f })); r.emplace_back(L"Rect", V::CreateRect(Rect{ -1.0f, 0.3f, 640.0f, 480.0f }));
+    r.emplace_back(L"UInt8Array", V::CreateUInt8Array({ 0, 1, 127, 255 })); r.emplace_back(L"Int16Array", V::CreateInt16Array({ -1, 2 })); r.emplace_back(L"UInt16Array", V::CreateUInt16Array({ 1, 65535 }));
+    r.emplace_back(L"Int32Array", V::CreateInt32Array({ -1, 2, 3 })); r.emplace_back(L"UInt32Array", V::CreateUInt32Array({ 1, 4294967295u })); r.emplace_back(L"Int64Array", V::CreateInt64Array({ -1, 1ll << 40 }));
+    r.emplace_back(L"UInt64Array", V::CreateUInt64Array({ 1, 1ull << 63 })); r.emplace_back(L"SingleArray", V::CreateSingleArray({ 0.1f, -2.0f })); r.emplace_back(L"DoubleArray", V::CreateDoubleArray({ 0.1, -2.0 }));
+    r.emplace_back(L"Char16Array", V::CreateChar16Array({ u'a', u'\x20ac' })); r.emplace_back(L"BooleanArray", V::CreateBooleanArray({ true, false, true }));
+    r.emplace_back(L"StringArray", V::CreateStringArray({ L"one", L"", L"3:x\x20ac" })); r.emplace_back(L"DateTimeArray", V::CreateDateTimeArray({ d1, d2 }));
+    r.emplace_back(L"TimeSpanArray", V::CreateTimeSpanArray({ TimeSpan{ 1 }, TimeSpan{ -1 } })); r.emplace_back(L"GuidArray", V::CreateGuidArray({ g1, g2 }));
+    r.emplace_back(L"PointArray", V::CreatePointArray({ Point{ 1, 2 }, Point{ 3, 4 } })); r.emplace_back(L"SizeArray", V::CreateSizeArray({ Size{ 1, 2 } })); r.emplace_back(L"RectArray", V::CreateRectArray({ Rect{ 1, 2, 3, 4 } }));
+    return r;
+}
+
+/* written in the first run, read in every run */
+static void check_typed_values(Windows::Storage::ApplicationDataContainer const &settings, bool write)
+{
+    auto values = settings.CreateContainer(L"Types", Windows::Storage::ApplicationDataCreateDisposition::Always).Values();
+    /* A program that has set a locale with a decimal comma writes, one without it reads. The locale of ucrtbase, which the
+     * system's modules use; this program has a C runtime of its own. */
+    using setlocale_type = char *(__cdecl *)(int, char const *);
+    auto set = reinterpret_cast<setlocale_type>(GetProcAddress(LoadLibraryExW(L"ucrtbase.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32), "setlocale"));
+    if (write) check("a_locale_with_a_decimal_comma_is_set", set && set(LC_ALL, "de-DE"));
+    for (auto const &[name, value] : typed_values())
+    {
+        std::string wanted = describe_value(value), got;
+        try
+        {
+            if (write) values.Insert(name, value);
+            got = describe_value(values.TryLookup(name));
+        }
+        catch (hresult_error const &e) { char b[32]; std::snprintf(b, sizeof(b), "error %08x", (unsigned)e.code()); got = b; }
+        if (got != wanted) info("setting %s: wrote %s, read %s", to_string(name).c_str(), wanted.c_str(), got.c_str());
+        check(("settings_type_" + to_string(name)).c_str(), got == wanted);
+    }
+    /* an array without items is refused, and nothing is left of it */
+    for (auto const &[name, value] : { std::pair{ L"UInt8ArrayEmpty", Windows::Foundation::PropertyValue::CreateUInt8Array({}) },
+                                       std::pair{ L"StringArrayEmpty", Windows::Foundation::PropertyValue::CreateStringArray({}) } })
+    {
+        HRESULT hr = S_OK;
+        try { values.Insert(name, value); } catch (hresult_error const &e) { hr = e.code(); }
+        if (hr != HRESULT_FROM_WIN32(ERROR_INCORRECT_SIZE)) info("setting %s: %08x", to_string(name).c_str(), (unsigned)hr);
+        check(("settings_refuse_" + to_string(name)).c_str(), hr == HRESULT_FROM_WIN32(ERROR_INCORRECT_SIZE) && !values.HasKey(name));
+    }
+    if (!write) return;
+    set(LC_ALL, "C");
+    {
+        using V = Windows::Foundation::PropertyValue;
+        /* the largest that is taken, the first that is refused, and its error */
+        auto limit = [&](char const *what, unsigned most, HRESULT error, auto make) {
+            auto attempt = [&](unsigned n) { try { values.Insert(L"Limit", make(n)); return S_OK; } catch (hresult_error const &e) { return (HRESULT)e.code(); } };
+            HRESULT below = attempt(most), above = attempt(most + 1);
+            if (below != S_OK || above != error) info("limit %s: %u gives %08x, %u gives %08x", what, most, (unsigned)below, most + 1, (unsigned)above);
+            check((std::string("settings_limit_") + what).c_str(), below == S_OK && above == error);
+        };
+        HRESULT const value_size = HRESULT_FROM_WIN32(ERROR_STATE_SETTING_VALUE_SIZE_LIMIT_EXCEEDED);
+        HRESULT const composite_size = HRESULT_FROM_WIN32(ERROR_STATE_COMPOSITE_SETTING_VALUE_SIZE_LIMIT_EXCEEDED);
+        limit("string", 4095, value_size, [](unsigned n) { return V::CreateString(hstring(std::wstring(n, L'x'))); });
+        limit("bytes", 8192, value_size, [](unsigned n) { return V::CreateUInt8Array(std::vector<uint8_t>(n, 1)); });
+        limit("int64_array", 1024, value_size, [](unsigned n) { return V::CreateInt64Array(std::vector<int64_t>(n, 1)); });
+        limit("string_array", 315, value_size, [](unsigned n) { return V::CreateStringArray(std::vector<hstring>(n, L"0123456789")); });
+        limit("composite_string", 4095, value_size, [](unsigned n) { Windows::Storage::ApplicationDataCompositeValue c; c.Insert(L"a", V::CreateString(hstring(std::wstring(n, L'x')))); return c.as<Windows::Foundation::IInspectable>(); });
+        limit("composite_strings", 32, composite_size, [](unsigned n) { Windows::Storage::ApplicationDataCompositeValue c; for (unsigned i = 0; i < n; i++) c.Insert(to_hstring(i), V::CreateString(hstring(std::wstring(1000, L'x')))); return c.as<Windows::Foundation::IInspectable>(); });
+        for (unsigned length : { 5u, 6u, 7u, 8u, 9u, 10u })
+        {
+            /* where the program may be off by a few bytes: names of several lengths */
+            unsigned const each = (12 + (length + 1) * 2 + 4 + 7) & ~7u, most = (65536 - 8) / each;
+            limit(("composite_integers_" + std::to_string(length)).c_str(), most, composite_size, [length](unsigned n) { Windows::Storage::ApplicationDataCompositeValue c; for (unsigned i = 0; i < n; i++) { std::wstring name = std::to_wstring(10000 + i); name.resize(length, L'k'); c.Insert(hstring(name), V::CreateInt32(1)); } return c.as<Windows::Foundation::IInspectable>(); });
+        }
+        values.Insert(L"Limit", V::CreateString(L"small"));
+        try { values.Insert(L"Limit", V::CreateString(hstring(std::wstring(5000, L'x')))); } catch (hresult_error const &) {}
+        check("settings_a_refused_value_leaves_the_old_one", unbox_value_or<hstring>(values.TryLookup(L"Limit"), L"") == L"small");
+        values.Remove(L"Limit");
+        HRESULT name_errors[2] = { S_OK, S_OK };
+        for (unsigned n = 0; n < 2; n++)
+        {
+            hstring key(std::wstring(254 + n, L'k'));
+            try { values.Insert(key, V::CreateInt32(1)); values.Remove(key); } catch (hresult_error const &e) { name_errors[n] = e.code(); }
+        }
+        check("settings_limit_name", name_errors[0] == S_OK && name_errors[1] == HRESULT_FROM_WIN32(ERROR_STATE_SETTING_NAME_SIZE_LIMIT_EXCEEDED));
+    }
+    try { values.Insert(L"Objects", Windows::Foundation::PropertyValue::CreateInspectableArray({ box_value(1) })); info("an array of objects can be stored"); }
+    catch (hresult_error const &e) { info("an array of objects: %08x", (unsigned)e.code()); }
+    try { values.Insert(L"Nothing", nullptr); info("null can be stored, has key %d", values.HasKey(L"Nothing")); }
+    catch (hresult_error const &e) { info("null: %08x", (unsigned)e.code()); }
+}
+
 /* appdata mode: Windows.Storage.ApplicationData of this package (unattended; run twice in one installation: the second
  * run sees what the first one stored). The checks are from what Windows 11 did (tests/uwp/u1_1/README.md). */
 static std::wstring env_value(wchar_t const *name)
@@ -583,6 +753,7 @@ static void run_appdata()
           unbox_value_or<hstring>(composite.Lookup(L"b"), L"") == L"two");
     check("settings_missing_key_is_not_found", !values.HasKey(L"nothing") && values.TryLookup(L"nothing") == nullptr);
     check("settings_persist_between_runs", runs == 0 || values.HasKey(L"int"));
+    check_typed_values(settings, runs == 0);
     check("roaming_settings_are_separate", !data.RoamingSettings().Values().HasKey(L"int"));
     check("local_cache_folder_is_separate", exists_path(cache_path) && !exists_path(cache_path + L"\\hello.txt"));
     check("data_changed_can_be_signalled", [&] { try { data.SignalDataChanged(); return true; } catch (hresult_error const &) { return false; } }());
@@ -1189,6 +1360,50 @@ template <typename F> static int32_t hresult_of(F call)
 {
     try { call(); return 0; }
     catch (hresult_error const &e) { return e.code(); }
+}
+
+/* The change tracker of the music library (capability musicLibrary): only this package's own tracking, which is switched off
+ * again. What a first read gives is information: a system that was not watching has to say that changes were lost. */
+static void check_change_tracker()
+{
+    using namespace Windows::Storage;
+    try
+    {
+        auto library = StorageLibrary::GetLibraryAsync(KnownLibraryId::Music).get();
+        auto tracker = library.ChangeTracker();
+        check("change_tracker_of_a_library", tracker != nullptr);
+        if (!tracker) return;
+        check("change_tracker_enable", hresult_of([&] { tracker.Enable(); }) == 0);
+        auto reader = tracker.GetChangeReader();
+        check("change_reader", reader != nullptr);
+        auto changes = reader.ReadBatchAsync().get();
+        info("change tracker: %u changes at the first read", changes.Size());
+        for (auto const &change : changes)
+        {
+            info("change: type %d, path %s", (int)change.ChangeType(), change.Path().empty() ? "empty" : "set");
+            break;
+        }
+        auto again = reader.ReadBatchAsync().get();
+        check("change_reader_gives_the_same_until_accepted", again.Size() == changes.Size());
+        info("change tracker: last change id %llu", (unsigned long long)reader.GetLastChangeId());
+        check("change_reader_accept", hresult_of([&] { reader.AcceptChangesAsync().get(); }) == 0);
+        check("change_reader_is_empty_after_accept", tracker.GetChangeReader().ReadBatchAsync().get().Size() == 0);
+        check("change_tracker_reset", hresult_of([&] { tracker.Reset(); }) == 0);
+        check("change_reader_is_empty_after_reset", tracker.GetChangeReader().ReadBatchAsync().get().Size() == 0);
+        info("change tracker: last change id after a reset %llu", (unsigned long long)tracker.GetChangeReader().GetLastChangeId());
+        tracker = nullptr;
+        library = nullptr;
+        /* the reader outlives its tracker */
+        check("change_reader_without_its_tracker", reader.ReadBatchAsync().get().Size() == 0);
+        reader = nullptr;
+        tracker = StorageLibrary::GetLibraryAsync(KnownLibraryId::Music).get().ChangeTracker();
+        check("change_tracker_disable", hresult_of([&] { tracker.Disable(); }) == 0);
+    }
+    catch (hresult_error const &e)
+    {
+        info("change tracker: exception 0x%08X", (unsigned)e.code());
+        check("change_tracker_throws_no_exception", false);
+    }
 }
 
 static void run_storage()
@@ -1995,6 +2210,7 @@ static void run_storage()
         info("pickers: exception 0x%08X '%s'", (unsigned)e.code(), to_string(e.message()).c_str());
         check("pickers_throw_no_exception", false);
     }
+    check_change_tracker();
     data.ClearAsync(ApplicationDataLocality::Local).get();
     put("READY");
     put("Uninitialize");

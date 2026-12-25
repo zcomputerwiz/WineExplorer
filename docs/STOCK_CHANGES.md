@@ -202,6 +202,67 @@ experimental entry below names its feature.
   so the Windows side is the probe: its executables give the host's rows under Wine at both widths (README). Other
   protocol sequences are not measured, so the test checks ncalrpc only.
 
+## server: volatile keys over a restart of session 0 (B360, Wine branch `claude/b360-volatile-keys`, 2026-12-24)
+
+* `server/registry.c`: a session 0 that is told to stop (`flush_registry`) writes the volatile keys of the machine, of
+  `.Default` and of each user's hive it holds to `session0.volatile` next to its socket (`save_volatile_keys`), and the
+  next one takes them back (`load_volatile_keys`, `load_volatile_user_keys`). /run is empty after a start of the
+  computer, and the file also names the boot. Only session 0 does this.
+* The file is session 0's own with mode 600, written under another name and renamed. It is removed before it is used, so
+  a file that brings session 0 down does so once. Each part has its length; a cut file is not used at all, and of
+  one with a wrong length in it the parts before that are. A temporary file of a session 0 that was killed while it
+  wrote goes at the next start.
+* The text of a hive's keys is made in memory; that stops as soon as it is over the limit (`value_exceeds`).
+* A user's keys go back only to the server process that had them (uid, pid and start time), when it hands its hive over
+  again. Until then they stay in memory, and a session 0 that is stopped before that writes them again.
+  When that process has ended they go within 10 s, as at a logoff, and their memory is overwritten
+  (`check_volatile_hives`). The reader's line buffers are not: the last lines read may stay in freed memory.
+* A key is made only where none is, below a key that is there and is no link; no link is followed
+  (`create_kept_volatile_key`). Class, descriptor, link and time stay; a key without a descriptor of its own has none
+  afterwards either. A key of which something cannot be read goes with all below it (`load_keys`).
+* `dlls/ntdll/unix/env.c` (`open_volatile_environment`): a new process only opens `HKCU\Volatile Environment`. It used to
+  make it when it was missing, before wineboot did, so the key was an ordinary one, saved in user.reg and dropped at the
+  next load. Stock Wine has this. wineboot's volatile key is a volatile one now, as on Windows.
+* What is left out on purpose stands in KNOWN_BUGS, B360, and above the lists in the code.
+* `save_subkeys`: writing one key is a function of its own now (`save_key`); what it writes is unchanged.
+* `save_subkeys`, `has_saved_subkey`: an ordinary key without values whose subkeys are all volatile was not saved, so it
+  was gone after a restart, and its volatile keys had no place to come back to. Stock Wine has this; every server saves it now.
+* Credentials saved for the logon session only (`CRED_PERSIST_SESSION`) are volatile keys, encrypted as the saved ones:
+  they are in the file for the seconds of a restart, on a file system in memory.
+* Test: suite section `vol_keys` with `scripts/volatile-keys-probe.c` (its make and check pass on Windows 11).
+
+## server, services: the registry's rights and the owners of objects as on Windows (BXSRV-41, BXSRV-42, Wine branch `claude/bxsrv-41`, 2026-12-24)
+
+* `server/registry.c` `rename_key` (`check_rename`, `check_rename_tree`): the parent must give KEY_CREATE_SUB_KEY, the key
+  and every key below it DELETE, KEY_QUERY_VALUE, KEY_ENUMERATE_SUB_KEYS and KEY_NOTIFY. While elevation is enforced.
+* `server/registry.c` `key_inherit_sd` (`key_set_creator_sd`): a key below a parent whose own DACL passes nothing on gets
+  its creator as owner and full access for the creator, Administrators and SYSTEM. It had no descriptor of its own.
+* `server/handle.c` `set_security_object`, `server/token.c` `sd_check_owner`: the caller's token must be able to give the
+  owner (its user, a group with SE_GROUP_OWNER, or SeRestorePrivilege enabled), else STATUS_INVALID_OWNER, also if that
+  is the owner already. For every kind of object, while elevation is enforced; creation had this check. The proxies of
+  session 0's objects refuse every descriptor as before, but a foreign owner now with this status.
+  For a registry client of session 0 it is enough that the token holds SeRestorePrivilege and could enable it
+  (`token_may_give_any_owner`): session 0 has the token as it was when the client opened its channel. This opens nothing
+  that was closed: the program can enable the privilege and start a child, whose own channel then has it enabled. Which
+  privileges the token holds is the word of the user's server; session 0 checks the token's user only, so the system
+  role of a user's session counts with SYSTEM's privileges (B133). Below High the privilege does not count.
+  Known differences, for keys only:
+  - a program that holds the privilege and has not enabled it may name any owner (Windows: error 1307);
+  - so may one that has removed the privilege, or lowered its integrity, after it first used the registry;
+  - so may a thread that impersonates a token without the privilege, in a program of a user's session (B335).
+  The first two are part of B336: session 0 has the token as it was at the program's first use of the registry.
+* `server/registry.c` `check_create_subkey`: a link needs KEY_CREATE_LINK on the parent, with KEY_CREATE_SUB_KEY.
+* `server/registry.c` `link_target_allowed`: a link in a user's hive leads into that user's hives only (`<SID>` and
+  `<SID>_Classes`); anything else gives STATUS_ACCESS_DENIED to everybody, elevated or not. Always: it says where a name
+  leads and is no access check. Links in the machine's keys may lead anywhere.
+* `programs/services/services.c` `delete_key_tree`: a service's key is deleted without following links in it.
+  `RegDeleteTreeW` follows them on Windows too and is unchanged.
+* Measured on Windows 11 without elevation, with `scripts/key-rights-probe.c`. Windows gives error 183 where a link lacks
+  KEY_CREATE_LINK, we give 5; the probe accepts any refusal.
+* Test: suite section `key_rights` (that probe as a standard user and as an administrator's limited program, 64 and 32
+  bit; elevated; a link in a user's hive followed by a program of session 0; a service deleted with a link in its key;
+  an impersonating thread, judged in session 0 and shown for a user's session).
+
 ## server: an ACL's own size and its ACEs' sizes are checked (BXSRV-7, Wine branches `claude/acl-valid-standalone` 34b71e7a and `claude/b297-acl-size` 04f98858, 2026-12-16)
 
 * `server/token.c` `acl_is_valid`: an ACL whose own size is below its header or above the data sent is refused, its ACEs
@@ -4737,7 +4798,7 @@ Wine commits (branch `ccr-work`): `edf575a2260`, `9ab7dee645e`, `bd22d5ee0d9`.
   `\pipe\svcctl` endpoint, `__wine_SvcctlStarted`) are created from it. Without the system role nothing changes.
 - `programs/services/rpc.c`, `services.c`, `services.h` (`load_service_security`, `check_client_access`,
   `svcctl_QueryServiceObjectSecurity`, `svcctl_SetServiceObjectSecurity`): the descriptor of a service is the
-  binary `Security` value of its registry key, else the native default; `SetServiceObjectSecurity` needs `WRITE_DAC`
+  binary value `Security` of the subkey `Security` of its registry key (B333; the key itself before 2026-12-24), else the native default; `SetServiceObjectSecurity` needs `WRITE_DAC`
   on the service handle, takes the DACL only (shortcut) and writes the value; `QueryServiceObjectSecurity` returns
   owner, group and DACL (it was `ERROR_CALL_NOT_IMPLEMENTED`). `dlls/sechost/service.c`
   (`QueryServiceObjectSecurity`, `SetServiceObjectSecurity`) call these over RPC; they were a semi-stub (an empty
@@ -4751,7 +4812,7 @@ elevation is enforced; otherwise stock behavior (the build files and the service
 - `configure.ac`, `include/Makefile.in`, `loader/wine.inf.in`: the project program `programs/wexelevate` (source in
   WineExplorer `src/programs/wexelevate`, header `include/wexelevate.h`) is built and installed; `wine.inf` registers the
   demand-start LocalSystem service `wexelevate` ("Application Information", `[WexElevateService]`, all four
-  `[DefaultInstall*.Services]` lists) with a `Security` value that lets Authenticated Users query and start it (a
+  `[DefaultInstall*.Services]` lists) with a `Security\Security` value that lets Authenticated Users query and start it (a
   binary self-relative descriptor, `O:SYG:SYD:(A;;0x2019d;;;AU)(A;;0x2a1fd;;;SY)(A;;0xf01ff;;;BA)`, the default
   descriptor plus `SERVICE_START` for users). Always.
 - `server/token.c` (`create_linked_token`): while elevation is enforced, a caller that is the system role's SYSTEM
@@ -12463,8 +12524,8 @@ same handle, list, messages and key table.
   standard bar loses the look also when the mouse goes on to another part of the frame, for which there is no `WM_NCMOUSELEAVE`.
 - `dlls/uxtheme/scrollbar.c`: with a style whose arrows have 20 pictures the parts that the mouse is not over have the state `HOVER` while
   it is over the bar or holds it. Styles with 16 (Luna, Aero) are drawn as before.
-- The same file: the track of a scroll bar control is the style's, unless the parent answers `WM_CTLCOLORSCROLLBAR` with a brush of its own.
-  Before, the brush of `DefWindowProc` replaced it, a dither pattern. Not measured on Windows; `comctl32:misc` covers only a parent with a
+- The same file: the track of a scroll bar control is the style's, unless the parent answers `WM_CTLCOLORSCROLLBAR` with a brush of its own, as on Windows 11 (measured 2026-12-24).
+  Before, the brush of `DefWindowProc` replaced it, a dither pattern. `comctl32:misc` covers only a parent with a
   brush of its own, which counts as before.
 - `dlls/comctl32_v6/combo.c` (`CBPaintText`): the background mode of the device context is put back.
 - Test: `scripts/scroll-hover-probe.c`, run by `x11-fluent-style.sh`.
@@ -12541,6 +12602,80 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
   program takes it back.
 - Test: `kernel32` loader, `test_office_dll_order`.
 
+## shell32: a listed file name is never a pattern (B359, 2026-12-24)
+
+- `dlls/shell32/shlfileop.c`, `file_operation_on_items`: `SHFileOperationW` for names out of a listing, a selection or the clipboard. With `*` or
+  `?` in one of them it does nothing, says so (unless `FOF_NOERRORUI`) and returns `ERROR_INVALID_NAME`. `SHFileOperationW` itself is unchanged.
+- Callers: delete and drop in `shfldr_fs.c`, Send To and Paste in `shlview_cmenu.c`, `undo.c`. New strings: `IDS_NAME_NOT_USABLE`, its title, and
+  `IDS_NAME_STOPPED_AT`.
+- `copy_move_wildcard`, which copies and moves a folder's content: stops at a listed name with `*` or `?`, says so and returns
+  `ERROR_INVALID_NAME`. It passed the name on as a pattern, which found the same file, without end.
+- `programs/winefile/winefile.c`, `name_usable`: the same check before Move, Copy and Delete.
+- Our own modules have the same check in `src/include/wexfilenames.h`. Test: `scripts/ui-literal-name-test.sh`.
+
+## Menus, tool tips and list items drawn by the visual style (2026-12-24)
+
+Only a style that has the parts changes anything (`MENU_POPUPITEM`, `TTP_STANDARD`, `LVP_LISTITEM`, `TVP_TREEITEM`, `TDLG_PRIMARYPANEL`). Of the open styles
+that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/control-layout-probe.c`, 24 pictures each).
+
+- `include/winuser.h` (`NCFRAME_MENU`, `NCFRAME_MENU_DRAWN`), `dlls/uxtheme/window.c` (`draw_menu_part`): the callback that draws window
+  frames also draws the parts of menus, so that no new callback is needed. Without a device context it only says whether the style has them.
+- `dlls/win32u/menu.c`: a popup menu without a brush of its own and the menu bar ask for the parts; the layout of a themed popup menu;
+  whether the keyboard or the mouse chose the item.
+- `include/vsstyle.h`, `dlls/uxtheme/stylemap.c`: the menu parts 26 and 27 (`POPUPITEMKBFOCUS`, `POPUPITEMFOCUSABLE`).
+- `dlls/comctl32/tooltips.c`: background, colours and margins from the style, no `WS_BORDER` then.
+- `dlls/comctl32/listview.c`, `treeview.c`: the look of the items from the style, for lists also of the item under the mouse. A list whose
+  items the style draws paints its background each time, because the look is translucent. Version 5 of the library has none of this.
+- `dlls/comctl32_v6/taskdialog.c`: with a style that has `TDLG_PRIMARYPANEL`, the panels, the line above the footer, the font and colour of the
+  instruction, and a little more room between the panels. Without one nothing changes.
+- The same file, with every theme: the text after the first line break of a command link is its note (`BCM_SETNOTE`), as Windows documents it.
+  Before, both were the button's text, in one size. Test: `comctl32` taskdialog, `test_command_link_note`.
+- Test: `scripts/wexbuild-root/x11-fluent-style.sh`.
+
+## uxtheme: sections of an application, and dark mode (2026-12-24)
+
+- `dlls/uxtheme/msstyles.c`: a section `App::Class.Part` inherits from `Class.Part` of the same style. Before, it had only the properties written
+  in it, and all others came from the globals. Luna's `App::Class` sections gain parts by this; Aero's pictures are the same, and so are the
+  classes without an application (`scripts/style-numbers-probe.c`).
+- `dlls/uxtheme/scrollbar.c`, `system.c` (`UXTHEME_OpenScrollBarTheme`): the scroll bars of a window follow the names given to `SetWindowTheme`.
+  A class list replaces their class, as for controls; one that the style does not have gives the classic bars (measured on Windows 11).
+- `dlls/uxtheme/system.c` (`UXTHEME_SetWindowProperty`): `SetWindowTheme` with an empty string works, with every style. There is no atom with
+  an empty name, so the call failed, and `SetWindowTheme( hwnd, L"", L"" )`, the usual way to turn the style off, did nothing.
+- `dlls/comctl32/listview.c` (`LISTVIEW_TrackLeave`): a list that marks the item under the mouse asks for `WM_MOUSELEAVE` only when nobody has,
+  and keeps the program's own `WM_MOUSEHOVER`. Tests: `comctl32` listview, `test_hover_with_marked_items`; `uxtheme` system,
+  `test_SetWindowTheme_names`.
+- With Fluent active, `user32` msg fails at one step (msg.c, 42: `SW_SHOWMAXIMIZED` of a minimized window), as without a style: the focus comes
+  before `WM_WINDOWPOSCHANGED`, `WM_MOVE` and `WM_SIZE`. Only the frame change that Wine sends in between without a style is missing there.
+  `dlls/uxtheme/scrollbar.c` (`draw_corner`): the corner between them has the colour `FillColorHint` of the style's scroll bar class, if there is one.
+  For that `dlls/win32u/defwnd.c` fills the corner before it draws the bars, no longer after.
+- `dlls/uxtheme/system.c`, `uxtheme.spec`: `SetPreferredAppMode`, `AllowDarkModeForWindow`, `IsDarkModeAllowedForWindow` were stubs,
+  `IsDarkModeAllowedForApp` (139) is new. The rules are measured on Windows 11 (`scripts/dark-mode-probe.c`). Without such a call, or with a style
+  without `DarkMode` sections, nothing changes.
+- `dlls/comctl32/treeview.c`: a tree with a theme fills its background with its own colour (`TVM_SETBKCOLOR`), not always with the window colour.
+- `dlls/comctl32_v6/taskdialog.c`: the arrow of the details comes from the style if it has `TDLG_EXPANDOBUTTON`.
+- Test: `scripts/wexbuild-root/x11-fluent-style.sh`.
+
+## High contrast (2026-12-24)
+
+- `dlls/win32u/sysparams.c`, `dlls/user32/sysparams.c`, `dlls/wow64win/user.c`: `SPI_GETHIGHCONTRAST` said "off" with flags 0, `SPI_SETHIGHCONTRAST` did
+  nothing. Now the flags and the scheme's name are kept in `Control Panel\Accessibility\HighContrast`, as on Windows. The flags are read
+  again each time, because another process may have switched them. Never used, the flags are 7e, as on Windows 11. Setting them always
+  acts as with `SPIF_UPDATEINIFILE`, and with `SPIF_SENDCHANGE` when high contrast is or was on: Windows 11 keeps them for good and
+  switches the theme without these flags too.
+- `dlls/win32u/menu.c`, `is_high_contrast()`: keeps the answer until a `WM_SETTINGCHANGE`, `WM_SYSCOLORCHANGE` or `WM_THEMECHANGED` arrives
+  (`dlls/win32u/message.c`), because a captioned window asks with every hit test (90 microseconds against 11).
+- `dlls/win32u/menu.c`, `dlls/uxtheme/window.c`: menus and window frames in high contrast, only with the flag on and without a visual style.
+- `dlls/win32u/defwnd.c`, `has_wide_captions()`: true in high contrast too, as with the modern frames.
+- Test: `user32` sysparams, `test_SPI_SETHIGHCONTRAST`; `scripts/wexbuild-root/x11-high-contrast.sh`.
+
+## jsproxy, winhttp: what comes from the network is not trusted (B346, B347, batch 1269, 2026-12-24)
+
+- `dlls/jsproxy/main.c`, `restrict_engine`: the JScript engine that runs a proxy script gets `INTERFACESAFE_FOR_UNTRUSTED_DATA` and
+  `INTERFACE_USES_SECURITY_MANAGER` through `IObjectSafety`. The site has no security manager, so `new ActiveXObject` is refused. If the engine
+  cannot be restricted, the script is not run. A result that is not a string is no result; it was read as a string before.
+- `dlls/winhttp/request.c`, `read_more_data`: returns when the receive failed, before the length (-1 then) is added to the read buffer's size.
+- Tests: `dlls/jsproxy/tests/jsproxy.c` (`test_script_limits`), `dlls/winhttp/tests/winhttp.c` (`test_reset_in_headers`).
+
 ## winex11.drv: private ExtEscape codes to reset and query the XKB keyboard group (B344, Wine branch `claude/logon-layout-wine`, 2026-12-24)
 
 - `dlls/winex11.drv/x11drv.h`, `keyboard.c` (`X11DRV_ResetKeyboardGroup`, `X11DRV_GetKeyboardGroup`), `init.c`
@@ -12574,6 +12709,44 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
 - Follow-up on `claude/temporary-display-mode-r2`: `apply_display_settings` clears `TemporaryMode` only after the sources have their new mode, because the
   desktop's process can hear of the driver's change earlier and would move the windows into the game's mode (from reading, not reproduced);
   `move_windows_with_monitors` remembers hidden windows too, and `maximized_rect` takes no more than the system's frame for a window's (BINT-90).
+## winewayland: the last size of a resize with the mouse (BINT-100) (2026-12-24)
+
+- `dlls/winewayland.drv/window.c` (`wayland_configure_window()`): a size is also taken from the configure that ends a resize with the mouse.
+  It has no `resizing` state any more, but it is the last size the user gave. The compositor never sent that state, so a Windows program's
+  window did not follow the mouse at all (wexcomp `interactive.c`, `xdg.c`, `view_impl.set_resizing`).
+- Test: `scripts/wexbuild-root/wayland-mouse-resize.sh`.
+
+## services: a service's descriptor in the subkey Security (B333, Wine branch `claude/service-security-subkey`, 2026-12-24)
+
+- `programs/services/services.c` (`open_service_security_key`, `security_key_trusted`, `valid_service_descriptor`,
+  `load_service_security`, `service_reload_security`, `report_misplaced_security`), `rpc.c`
+  (`svcctl_SetServiceObjectSecurity`, `svcctl_OpenServiceW`), `services.h`,
+  `loader/wine.inf.in` (the `wexelevate` line), `programs/services/tests/service.c` (`test_security_key`).
+- Why: Windows keeps a service's descriptor in `Services\<name>\Security`, value `Security`. We used a value of the
+  service's own key, so a service registered the Windows way got the default descriptor.
+- The old place is not read, moved or deleted; services.exe logs once which services still have a value there. No
+  installation in use has one except the lab machines (the broker's, from wine.inf).
+- Who may write it: the subkey inherits the rights of the service's key, as on Windows (Administrators and SYSTEM). The
+  right to create a subkey is not the right to set the key's values, so while access checks are on the subkey counts
+  only if SYSTEM or Administrators own it and its DACL lets nobody else set values, create subkeys, delete it or change
+  its descriptor (else the default, and `SetServiceObjectSecurity` fails with `ERROR_INVALID_OWNER`). A registry link in
+  its place is not followed. This check is ours; whether Windows has one was not tested. It relies on BXSRV-41.
+- The descriptor is read again whenever a service is opened (`service_reload_security`): a package update restarts
+  session 0 before it writes the registry, so services.exe has not seen a new descriptor when it starts.
+- That a descriptor is not used is logged once for each service (`report_service_security`), not at each opening.
+- A stored descriptor must be `REG_BINARY`, self-relative, inside the value, with an owner, a group and a DACL; anything
+  else gives the default. Before, `IsValidSecurityDescriptor` alone decided: one without a DACL admitted everybody, and
+  offsets outside the value were followed. A DACL without entries is valid and admits nobody.
+- Test: suite section `svc_security` (administrator and standard user, 64 and 32 bit), the module test `services:service`.
+
+## kernelbase: the status block of an asynchronous registry notification is not on the stack (B332, Wine branch `claude/regnotify-status-block`, 2026-12-24)
+
+- `dlls/kernelbase/registry.c` (`RegNotifyChangeKeyValue`): an asynchronous notification gets one static status block; a
+  synchronous one keeps the block on the stack.
+- Why: B332. A layer that implements `NtNotifyChangeKey` itself (App-V, under Click-to-Run Office) writes the block after
+  the function has returned, and overwrote a return address. Windows 11 uses one block in kernelbase's data as well.
+- Test: advapi32 `registry`; Word and Excel 2024 with the race forced.
+
 ## server, ntdll: session 0's programs are not led over a user's link (BXSRV-38, 2026-12-23)
 
 - `server/sysrun.c` (ours): in session 0's server (`session0_server`) each `sysrun_*` file call finds the folder of the path's entry itself
@@ -12589,6 +12762,13 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
   (split: the work is in `cow_break_symlink`) has the server open the link's folder once (`open_cow_folder`), and the look at the link, the new file, the rename and the removal go through
   that descriptor. Without the folder nothing is replaced. A program with only the user's rights works by name as before.
 - Test: section `s0_links` of `scripts/test_sysrun_server.sh`.
+
+## localspl: a port's target with the user's rights (BXSRV-40, 2026-12-24)
+
+- `dlls/localspl/cups.c`: an elevated program has the system group beside its user's groups. The file that a port names is opened with the user's group only
+  (`open_with_users_rights`: for the calling thread alone; `set_thread_group` blocks signals around each change and makes the process not dumpable again), and a port's command (`|command`, `LPR:`)
+  starts without the system group (`drop_system_group` in the forked child). A process with one group only, as every program without elevation and session 0's, runs as before.
+- Test: section `c7_print` of `scripts/test_sysrun_server.sh`, `scripts/elevated_print_probe.c`.
 
 ## setupapi: spoolss.dll goes into the folder of its own kind (B356, Wine branch `claude/link-exceptions`, 2026-12-24)
 

@@ -10,12 +10,50 @@
 #                   serial port meanwhile to $OUT/$PHASE-stuck-state-serial.txt.
 #   diag_collect    with the stopped overlay mounted: copies the guest's own copy to $OUT/$PHASE-stuck-state.txt
 #                   and says where it is.
+#   diag_busy_install   (part of diag_install) with the overlay mounted at $MNT: installs wex-test-busy-server.service, which
+#                   records a wineserver that uses half a processor or more for a minute (wex-busy-server.py).
+#   diag_busy_collect   (part of diag_collect; also for a test that passed) with the stopped overlay mounted: copies those
+#                   records to $OUT/busy-server-*.txt, with the names of requests and functions, and says so.
 # Needs: V (vmtest.py), TEST, OUT, PHASE, MNT, HERE, STATE.
 
 DIAG_GUEST_DIR=usr/local/libexec/wex-tests
 
+diag_busy_install() {
+    local unit=$MNT/usr/lib/systemd/system
+    install -D -m 755 "$HERE/wex-busy-server.py" "$MNT/$DIAG_GUEST_DIR/wex-busy-server.py" || return 1
+    cat > "$unit/wex-test-busy-server.service" <<'EOF'
+# installer/tests/test-diag.sh, test images only
+[Unit]
+Description=Test image: record what a wineserver does that keeps a processor busy
+
+[Service]
+ExecStart=/usr/bin/python3 -u /usr/local/libexec/wex-tests/wex-busy-server.py watch
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    mkdir -p "$MNT/etc/systemd/system/multi-user.target.wants" || return 1
+    ln -sf /usr/lib/systemd/system/wex-test-busy-server.service \
+        "$MNT/etc/systemd/system/multi-user.target.wants/wex-test-busy-server.service"
+}
+
+diag_busy_collect() {   # the stopped overlay is mounted at $MNT; a record is reported once, whatever the test's result
+    local f to protocol=$HERE/../../wine/include/wine/server_protocol.h
+    for f in "$MNT"/var/log/wex-test/busy-server-*.txt; do
+        [ -f "$f" ] || continue
+        to=$OUT/${f##*/}
+        [ ! -e "$to" ] || continue
+        python3 "$HERE/wex-busy-server.py" resolve "$f" "$MNT" "$protocol" > "$to" 2>/dev/null && [ -s "$to" ] || cp "$f" "$to"
+        echo "  NOTE: a wineserver kept a processor busy ($(sed -n '3p' "$f")); what it did: $to"
+    done
+    return 0
+}
+
 diag_install() {
     local unit=$MNT/usr/lib/systemd/system src dir
+    diag_busy_install || return 1
     install -D -m 755 "$HERE/wex-stuck-dump.py" "$MNT/$DIAG_GUEST_DIR/wex-stuck-dump.py" || return 1
     printf '%s\n' '# installer/tests/test-diag.sh' 'kernel.sysrq = 1' > "$MNT/etc/sysctl.d/90-wex-test-sysrq.conf" || return 1
     cat > "$unit/wex-test-stuck-dump.service" <<'EOF'
@@ -93,6 +131,7 @@ diag_collect() {   # the stopped overlay is mounted at $MNT
         rm -f "$OUT/$PHASE-stuck-state.txt"
         echo "  no state dump on the guest's disk (the dump service did not run or did not finish)"
     fi
+    diag_busy_collect
     # session 0's own logs (wineboot, services.exe, one file per service), which are not in the journal (B108)
     for f in "$MNT"/var/log/wineexplorer/session0.log "$MNT"/var/log/wineexplorer/services/*.log; do
         [ -s "$f" ] || continue

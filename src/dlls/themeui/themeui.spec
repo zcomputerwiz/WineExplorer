@@ -7,6 +7,7 @@
 @ cdecl theme_load_file(wstr ptr)
 @ cdecl theme_apply(ptr)
 @ cdecl theme_apply_file(wstr)
+@ cdecl theme_follow_high_contrast()
 @ cdecl theme_get_current(ptr)
 @ cdecl theme_set_start_menu_style(long)
 @ cdecl theme_refresh_wallpaper()
