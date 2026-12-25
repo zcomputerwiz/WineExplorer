@@ -12298,4 +12298,6 @@ without the host, as before.
 - `dlls/windows.media/tracks.c` (new), `playbackitem.c`, `mediasource.c`, `include/windows.media.core.idl`: `AudioTrack` and `VideoTrack` with their encoding properties, the
   track lists of a `MediaPlaybackItem` and their events.
 - `engine.c`, Wine branch `claude/media-seek`: after a seek the player tells the target until the media engine has arrived there (2 s at most), as Windows does.
+- `engine.c`, Wine branch `claude/media-video-end`: the player takes the pictures of a video itself when nobody else does (every 20 ms), because the media engine goes on with them only then; without that a video that is not shown never ended. No position after the duration.
+- `dlls/mf/scheme_handler.c`, same branch: an address is opened in the queue for long functions. The callback waits for the byte stream handler, whose work item goes to the I/O queue: with four openings at the same time all threads there waited, and none was ever opened.
 - Tests: the present ones of `windows.media` and the player. None has a video yet; measured with probes on Windows 11.
