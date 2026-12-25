@@ -3,18 +3,21 @@
 # Copyright 2026 WineExplorer contributors
 # network-connections-check.sh: tests Network Connections (wexhost NetworkManager D-Bus calls,
 # DNS flush, Wi-Fi join failure/success, hidden generated bridges, permission denial, no-NM
-# fallback, and passphrase redaction) on a private D-Bus with scripts/net-fake-bus.py.
+# fallback, and passphrase redaction) on a private D-Bus with scripts/net-fake-bus.py; then the dialogs, each in a process of its own,
+# with the command line that the tray and the folder use (netcon_open in net_backend.c).
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). Last line: PASS or FAIL.
+SELF_DIR=$(cd "$(dirname "$0")" && pwd)
+. "$SELF_DIR/wexbuild-root/lib-lab-tools.sh"
+[ -z "$W" ] || own_x11_dir "$@"
 set -u
 [ -n "${W:-}" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/tmp/net-check-out}
 export WINEPREFIX=${WINEPREFIX:-/tmp/net-check-pfx}
 [ ! -e "$WINEPREFIX" ] || { echo "refusing to run: $WINEPREFIX exists (it is made new and removed)"; exit 2; }
-SELF_DIR=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$OUT"
 rm -f "$OUT/bus.log" "$OUT/bus.log.deny" "$OUT/bus.log.bad" "$OUT/bus.log.no_reapply" "$OUT/bus.log.timeout_wifi" "$OUT/bus.log.deny_restore" "$OUT/bus.log.deny_restore_armed" "$OUT/probe.exe"
 
-for tool in dbus-daemon python3 x86_64-w64-mingw32-gcc; do
+for tool in dbus-daemon python3 x86_64-w64-mingw32-gcc Xvfb xwininfo; do
     command -v "$tool" >/dev/null 2>&1 || { echo "missing tool: $tool"; exit 2; }
 done
 
@@ -23,12 +26,14 @@ x86_64-w64-mingw32-gcc -Wall -Werror -I "$SELF_DIR/../src/include" \
     -o "$OUT/probe.exe" || { echo "FAIL compile probe"; exit 1; }
 
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d"
-unset DBUS_SESSION_BUS_ADDRESS
+unset DBUS_SESSION_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY XDG_RUNTIME_DIR
 
 cd "$W" || exit 2
 BPID=""
 FPID=""
+XPID=""
 cleanup() {
+    [ -n "$XPID" ] && kill "$XPID" 2>/dev/null || true
     [ -n "$FPID" ] && kill "$FPID" 2>/dev/null || true
     [ -n "$BPID" ] && kill "$BPID" 2>/dev/null || true
     ./server/wineserver -k >/dev/null 2>&1 || true
@@ -200,6 +205,31 @@ start_bus || { echo "FAIL start_bus (offline)"; exit 1; }
 ./wine "$OUT/probe.exe" offline >"$OUT/offline.txt" 2>"$OUT/offline.log"
 cat "$OUT/offline.txt"
 grep -q "^COMPLETE: 0 failures" "$OUT/offline.txt" && pass "offline probe" || bad "offline probe"
+stop_bus
+
+# 4. The dialogs. rundll32 adds a W to the name itself; with a name that has one already nothing opened (2026-12-25)
+entry=$(sed -n 's/.*L"\(netshell\.dll,[A-Za-z_]*\) %ls %ls".*/\1/p' "$SELF_DIR/../src/dlls/netshell/net_backend.c")
+[ -n "$entry" ] && pass "the shell starts them with rundll32 $entry" || bad "no command line in net_backend.c"
+start_bus || { echo "FAIL start_bus (dialogs)"; exit 1; }
+start_fake || { echo "FAIL start_fake (dialogs)"; exit 1; }
+rm -f "$OUT/display"
+Xvfb -displayfd 3 -screen 0 1024x768x24 3>"$OUT/display" >"$OUT/xvfb.log" 2>&1 & XPID=$!
+for _ in $(seq 80); do [ -s "$OUT/display" ] && break; sleep 0.25; done
+export DISPLAY=:$(cat "$OUT/display")
+./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d x11 /f >/dev/null 2>&1
+dialog() {   # dialog VERB KEY TITLE
+    local i
+    timeout 60 ./wine rundll32.exe "$entry" "$1" $2 >/dev/null 2>&1 &
+    for i in $(seq 120); do
+        xwininfo -root -tree 2>/dev/null | grep -qF "\"$3\"" && { pass "$1 opens \"$3\""; ./server/wineserver -k; return; }
+        sleep 0.25
+    done
+    bad "$1 does not open \"$3\""; ./server/wineserver -k
+}
+dialog status wlan0 "Wireless Network Connection Status"
+dialog properties wlan0 "Wireless Network Connection Properties"
+dialog repair wlan0 "Repair Wireless Network Connection"
+dialog wireless "" "Connect to Wireless Network"
 stop_bus
 
 [ "$FAIL" = 0 ] && { echo "PASS network-connections-check"; exit 0; }

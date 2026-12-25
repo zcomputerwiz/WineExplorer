@@ -229,7 +229,7 @@ HRESULT WINAPI InvokeDunFile(LPCWSTR pszDunPath)
     return E_NOTIMPL;
 }
 
-/* rundll32 netshell.dll,NetConnections_RunDLLW status|properties|repair|enable|disable KEY (netcon_open): one dialog of a
+/* rundll32 netshell.dll,NetConnections_RunDLL status|properties|repair|enable|disable KEY (netcon_open): one dialog of a
  * kind and connection at a time, a second start brings the first to the front */
 void WINAPI NetConnections_RunDLLW(HWND hwnd, HINSTANCE inst, WCHAR *command, int show)
 {

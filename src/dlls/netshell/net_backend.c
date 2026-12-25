@@ -574,7 +574,8 @@ void netcon_open(HWND owner, const WCHAR *what, const WCHAR *key)
 {
     WCHAR param[160];
 
-    swprintf(param, ARRAY_SIZE(param), L"netshell.dll,NetConnections_RunDLLW %ls %ls", what, key);
+    /* without the W: rundll32 adds it, and hands an ANSI command line to a function that it finds by its full name */
+    swprintf(param, ARRAY_SIZE(param), L"netshell.dll,NetConnections_RunDLL %ls %ls", what, key);
     ShellExecuteW(owner, L"open", L"rundll32.exe", param, NULL, SW_SHOWNORMAL);
 }
 
