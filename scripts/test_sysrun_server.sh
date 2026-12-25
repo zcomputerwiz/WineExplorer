@@ -10212,6 +10212,21 @@ pl_is dpl_the_old_password_back_opens_the_older_blobs '^unprot=0x0 match=1$' "$(
 pl_is dpl_and_not_the_resets '^unprot=0x8009000b$' "$(dpl_user unprot "$U2")"
 pl_logoff; pl_logon "$PA"
 pl_is dpl_and_again_at_the_logon_after_it '^unprot=0x0 match=1$' "$(dpl_user unprot "$U1")"
+
+# the own password taken away in User Accounts (4.8.5): the helper with the old password first, then the data opens without one
+sed 's/pam_unix.so$/pam_unix.so nullok/' "$PWD_DIR/pam.d/login" > "$PWD_DIR/pam.d/lightdm"
+pl_blank() { passwd -d "$STD" >/dev/null && unshare -m sh -c 'mount --bind "$0/pam.d" /etc/pam.d && exec pamtester lightdm "$1" authenticate open_session' "$PWD_DIR" "$STD" >"$ROOT/pl.out" 2>&1 </dev/null || { tail -2 "$ROOT/pl.out" >&2; plfail "s0_dpapi_logon: the logon without a password failed"; }; }
+pl_own() { printf '%s\n' "$PA" | setpriv --reuid "$STD_ID" --regid "$(id -g "$STD")" --clear-groups "$PWD_DIR/wex-protect-blank" ${1:-} "$STD_SID" || plfail "s0_dpapi_logon: wex-protect-blank ${1:-}"; }
+pl_logoff; pl_is dpl_closed_before_the_password_goes '^unprot=0x8009000b$' "$(dpl_user unprot "$U1")"
+pl_own; pl_blank; pl_logoff
+pl_is dpl_prepared_the_data_opens_without_a_password '^unprot=0x0 match=1$' "$(dpl_user unprot "$U1")"
+pl_set "$PA"; pl_logon "$PA"; pl_logoff; pl_logon "$PA"; pl_logoff
+pl_is dpl_a_password_again_closes_it '^unprot=0x8009000b$' "$(dpl_user unprot "$U1")"
+# why the dialog never takes it back on a guess: with the password gone, the undo closes the data until the old password is there again
+pl_own; passwd -d "$STD" >/dev/null; pl_own --undo; pl_blank; pl_logoff
+pl_is dpl_an_undo_too_late_closes_the_data '^unprot=0x8009000b$' "$(dpl_user unprot "$U1")"
+pl_set "$PA"; pl_logon "$PA"
+pl_is dpl_and_the_old_password_opens_it '^unprot=0x0 match=1$' "$(dpl_user unprot "$U1")"
 dpl_user userkeyset del >/dev/null; dpl_user dsskeyset del >/dev/null
 
 # session 0 with the user's token while the user's server answers nothing, answers again, and is gone
