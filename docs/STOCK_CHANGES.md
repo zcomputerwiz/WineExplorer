@@ -12516,3 +12516,9 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
   redirect (`no_redirect`: `catroot`, `catroot2`, `driversstore`, `drivers\etc`, `logfiles`, `spool`), now compared as whole names. Before, `spoolss.dll` counted as part of
   `spool`: the 32-bit one replaced the 64-bit one in `system32`, `localspl.dll` did not load, and every 64-bit program that prints got error 1722.
 - Test: `c2_system32_and_syswow64_link_to_dlls_of_their_own_kind`; on installed disks `scripts/lab/installed-disk-widths.sh`.
+
+## ntdll: the environment of a program started from Linux arrives whole (B365, Wine branch `claude/env-buffer`, 2026-12-25)
+
+- `dlls/ntdll/unix/env.c` (`get_initial_environment`): the buffer has room for the prefix `WINE_HOST_` and the terminator of each variable (11 characters, 6 before).
+  With a short environment and several `XDG_*` variables the last one was cut and ran into the next, and the prefix could be written past the end.
+- Test: `tests/environment/run-environment.sh`.
