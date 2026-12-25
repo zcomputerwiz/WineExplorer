@@ -638,13 +638,14 @@ BOOL is_network_connections(const ITEMIDLIST *pidl)
            !memcmp((const BYTE *)last + 4, &clsid, sizeof(clsid));
 }
 
+/* NULL when there is not even a desktop folder */
 static IShellFolder *get_starting_shell_folder(WCHAR *path)
 {
     IShellFolder* desktop,*folder;
     LPITEMIDLIST root_pidl;
     HRESULT hres;
 
-    SHGetDesktopFolder(&desktop);
+    if (FAILED(SHGetDesktopFolder(&desktop))) return NULL;
 
     if (!path)
         return desktop;
@@ -740,6 +741,14 @@ static void make_explorer_window(parameters_struct *params)
         }
     }
 
+    if (!(folder = get_starting_shell_folder(path)))
+    {
+        ERR( "Could not open the desktop folder\n" );
+        if (sw) IShellWindows_Release(sw);
+        free(path);
+        return;
+    }
+
     LoadStringW(WexResModule(),IDS_EXPLORER_TITLE,explorer_title, ARRAY_SIZE( explorer_title ));
     LoadStringW(WexResModule(),IDS_PATHBOX_LABEL,pathbox_label, ARRAY_SIZE( pathbox_label ));
 
@@ -754,7 +763,8 @@ static void make_explorer_window(parameters_struct *params)
     if(!info)
     {
         ERR( "Could not allocate an explorer_info struct\n" );
-        IShellWindows_Release(sw);
+        IShellFolder_Release(folder);
+        if (sw) IShellWindows_Release(sw);
         free(path);
         return;
     }
@@ -764,7 +774,8 @@ static void make_explorer_window(parameters_struct *params)
     {
         ERR( "Could not obtain an instance of IExplorerBrowser\n" );
         free(info);
-        IShellWindows_Release(sw);
+        IShellFolder_Release(folder);
+        if (sw) IShellWindows_Release(sw);
         free(path);
         return;
     }
@@ -797,7 +808,6 @@ static void make_explorer_window(parameters_struct *params)
         info->search_started = TRUE;
         info->search = search_ui_create(info->main_window, NULL, TRUE);
     }
-    folder = get_starting_shell_folder(path);
     IExplorerBrowser_BrowseToObject(info->browser, (IUnknown *)folder, SBSP_ABSOLUTE);
     IShellFolder_Release(folder);
     free(path);
