@@ -60,7 +60,8 @@ void netcon_set_option(const WCHAR *key, const WCHAR *option, BOOL on);
 void netcon_changed(void);
 
 /* Opens a dialog of a connection in a process of its own: the caller is the shell, which stays usable, or a folder window,
- * whose process ends when it is closed. what: "status", "properties", "repair", "enable" or "disable". */
+ * whose process ends when it is closed. what: "status", "properties", "repair", "enable" or "disable", or "wireless" with an empty
+ * key, the wireless networks in range. */
 void netcon_open(HWND owner, const WCHAR *what, const WCHAR *key);
 
 /* the dialogs themselves, modal to parent */

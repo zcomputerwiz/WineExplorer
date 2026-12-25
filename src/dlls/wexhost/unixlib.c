@@ -3678,7 +3678,7 @@ static NTSTATUS net_join_wifi( void *args )
                     if (!restore_err) restore_err = update_profile( saved, &restore, restore_msg, sizeof(restore_msg) );
                     if (restore_err)
                     {
-                        WARN( "could not restore previous Wi-Fi key: %lu\n", restore_err );
+                        WARN( "could not restore previous Wi-Fi key: %u\n", (unsigned int)restore_err );
                         params->reason |= WEX_NET_FAIL_RESTORE_FAILED;
                     }
                     /* the profile has no key now, and no keyring to ask: there is no saved one to try again */

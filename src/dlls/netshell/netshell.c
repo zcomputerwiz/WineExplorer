@@ -37,6 +37,7 @@
 #include "resource.h"
 #include "wexnet.h"
 #include "module.h"
+#include "wexwlan.h"
 #include "netcon.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(netshell);
@@ -265,5 +266,6 @@ void WINAPI NetConnections_RunDLLW(HWND hwnd, HINSTANCE inst, WCHAR *command, in
     if (!wcscmp(what, L"status")) netcon_status_dialog(stub, key);
     else if (!wcscmp(what, L"properties")) netcon_properties_dialog(stub, key);
     else if (!wcscmp(what, L"repair")) netcon_repair_dialog(stub, key);
+    else if (!wcscmp(what, L"wireless")) wlan_dialog_show(stub);
     DestroyWindow(stub);
 }

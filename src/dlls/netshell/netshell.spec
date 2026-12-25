@@ -19,5 +19,5 @@
 @ cdecl net_backend_disconnect(ptr ptr long)
 @ cdecl net_props_show(ptr)
 @ cdecl wlan_status_show(ptr)
-# the dialogs of one connection, in a process of their own: status|properties|repair|enable|disable KEY
+# the dialogs of one connection, in a process of their own: status|properties|repair|enable|disable KEY, or wireless
 @ stdcall NetConnections_RunDLLW(ptr ptr wstr long)

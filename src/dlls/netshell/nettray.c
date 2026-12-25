@@ -34,7 +34,6 @@
 #include "wine/debug.h"
 #include "resource.h"
 #include "wexnet.h"
-#include "wexwlan.h"
 #include "nettray.h"
 
 #include "module.h"
@@ -64,7 +63,8 @@ struct tray_icon
     int picture;
     HICON icon;
     WCHAR tip[128];
-    struct net_counters last;
+    struct net_counters now, last;
+    BOOL known;                 /* now could be read */
     BOOL counted;
     ULONGLONG limited_since;    /* 0: it is not limited */
     BOOL told;                  /* the balloon was shown */
@@ -72,27 +72,111 @@ struct tray_icon
 
 static HWND g_hwnd_nettray = NULL;
 static struct tray_icon g_icons[NETCON_MAX];
-static HANDLE g_refresh, g_stop, g_worker;
-static SRWLOCK g_snapshot_lock = SRWLOCK_INIT;
-static NETCON g_snapshot[NETCON_MAX];
-static int g_snapshot_count;
 
-static DWORD WINAPI net_snapshot_thread(void *unused)
+struct net_reading
 {
-    static NETCON list[NETCON_MAX];
-    HANDLE events[2] = {g_stop, g_refresh};
-    int count;
+    NETCON con;
+    struct net_counters counters;
+    BOOL counted;
+};
 
-    while (WaitForMultipleObjects(2, events, FALSE, INFINITE) == WAIT_OBJECT_0 + 1)
+/* The worker asks NetworkManager and reads the traffic: also /proc can wait, since Wine looks through its drives for the path. It
+ * owns all it uses and keeps the module loaded, so the window can go without it when something does not answer. */
+struct net_worker
+{
+    LONG refs;
+    HANDLE stop, refresh, traffic;
+    HWND window;
+    HMODULE module;
+    SRWLOCK lock;
+    struct net_reading readings[NETCON_MAX];   /* with the lock */
+    int count;
+};
+
+static struct net_worker *g_worker;
+static HANDLE g_worker_thread;
+
+static void release_worker(struct net_worker *worker)
+{
+    if (!worker || InterlockedDecrement(&worker->refs)) return;
+    if (worker->stop) CloseHandle(worker->stop);
+    if (worker->refresh) CloseHandle(worker->refresh);
+    if (worker->traffic) CloseHandle(worker->traffic);
+    free(worker);
+}
+
+static DWORD WINAPI net_worker_thread(void *arg)
+{
+    struct net_worker *worker = arg;
+    HMODULE module = worker->module;
+    HANDLE events[] = { worker->stop, worker->refresh, worker->traffic };
+    NETCON *list = calloc(NETCON_MAX, sizeof(*list));
+    struct net_reading *readings = calloc(NETCON_MAX, sizeof(*readings));
+    int count = 0, i;
+    DWORD event;
+
+    while (list && readings)
     {
-        count = netcon_list(list, ARRAY_SIZE(list));
-        AcquireSRWLockExclusive(&g_snapshot_lock);
-        memcpy(g_snapshot, list, sizeof(list));
-        g_snapshot_count = count;
-        ReleaseSRWLockExclusive(&g_snapshot_lock);
-        PostMessageW(g_hwnd_nettray, WM_NETTRAY_STATE, 0, 0);
+        event = WaitForMultipleObjects(ARRAY_SIZE(events), events, FALSE, INFINITE);
+        if (event != WAIT_OBJECT_0 + 1 && event != WAIT_OBJECT_0 + 2) break;
+        if (event == WAIT_OBJECT_0 + 1)
+        {
+            ResetEvent(worker->traffic);   /* read below as well */
+            count = netcon_list(list, NETCON_MAX);
+        }
+        for (i = 0; i < count; i++)
+        {
+            readings[i].con = list[i];
+            readings[i].counted = netcon_counters(&list[i], &readings[i].counters);
+        }
+        AcquireSRWLockExclusive(&worker->lock);
+        memcpy(worker->readings, readings, count * sizeof(*readings));
+        worker->count = count;
+        ReleaseSRWLockExclusive(&worker->lock);
+        /* the window can be gone by now, and its handle another window's */
+        if (WaitForSingleObject(worker->stop, 0) == WAIT_OBJECT_0) break;
+        PostMessageW(worker->window, WM_NETTRAY_STATE, 0, 0);
     }
-    return 0;
+    free(list);
+    free(readings);
+    release_worker(worker);
+    FreeLibraryAndExitThread(module, 0);
+}
+
+static BOOL start_worker(HWND hwnd)
+{
+    struct net_worker *worker = calloc(1, sizeof(*worker));
+
+    if (!worker) return FALSE;
+    worker->refs = 1;
+    worker->window = hwnd;
+    InitializeSRWLock(&worker->lock);
+    if ((worker->stop = CreateEventW(NULL, TRUE, FALSE, NULL)) && (worker->refresh = CreateEventW(NULL, FALSE, FALSE, NULL)) &&
+        (worker->traffic = CreateEventW(NULL, FALSE, FALSE, NULL)) &&
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (const WCHAR *)net_worker_thread, &worker->module))
+    {
+        InterlockedIncrement(&worker->refs);
+        if ((g_worker_thread = CreateThread(NULL, 0, net_worker_thread, worker, 0, NULL)))
+        {
+            g_worker = worker;
+            return TRUE;
+        }
+        InterlockedDecrement(&worker->refs);
+        FreeLibrary(worker->module);
+    }
+    release_worker(worker);
+    return FALSE;
+}
+
+static void stop_worker(void)
+{
+    if (!g_worker) return;
+    SetEvent(g_worker->stop);
+    if (WaitForSingleObject(g_worker_thread, 2000)) WARN("the worker waits for an answer and is left behind\n");
+    CloseHandle(g_worker_thread);
+    g_worker_thread = NULL;
+    release_worker(g_worker);
+    g_worker = NULL;
 }
 
 static const WCHAR *get_signal_strength_str(int bars)
@@ -141,13 +225,12 @@ static void hide_icon(struct tray_icon *icon)
 /* the lights of the two computers: packets sent and received since the last look */
 static int activity_picture(struct tray_icon *icon)
 {
-    struct net_counters now;
     BOOL sent, received;
 
-    if (!netcon_counters(&icon->con, &now)) return IDI_NET_BLANK;
-    sent = icon->counted && now.packets_sent > icon->last.packets_sent;
-    received = icon->counted && now.packets_received > icon->last.packets_received;
-    icon->last = now;
+    if (!icon->known) return IDI_NET_BLANK;
+    sent = icon->counted && icon->now.packets_sent > icon->last.packets_sent;
+    received = icon->counted && icon->now.packets_received > icon->last.packets_received;
+    icon->last = icon->now;
     icon->counted = TRUE;
     return sent && received ? IDI_NET_XMITRECV : sent ? IDI_NET_XMIT : received ? IDI_NET_RECV : IDI_NET_BLANK;
 }
@@ -222,7 +305,7 @@ static void update_icons(HWND hwnd)
         update_icon(&g_icons[i]);
         if (g_icons[i].shown && (g_icons[i].con.state == WEX_NET_STATE_CONNECTED || (g_icons[i].limited_since && !g_icons[i].told))) follow = TRUE;
     }
-    /* This timer reads traffic only; it never calls NetworkManager. */
+    /* This timer has the worker read traffic only; NetworkManager is not asked. */
     if (follow) SetTimer(hwnd, IDT_NETTRAY_TIMER, 2000, NULL);
     else KillTimer(hwnd, IDT_NETTRAY_TIMER);
 }
@@ -233,28 +316,32 @@ static void take_snapshot(void)
     unsigned int i;
     int j;
 
-    AcquireSRWLockShared(&g_snapshot_lock);
+    AcquireSRWLockShared(&g_worker->lock);
     for (i = 0; i < ARRAY_SIZE(g_icons); i++)
     {
         if (!g_icons[i].con.key[0]) continue;
-        for (j = 0; j < g_snapshot_count; j++) if (!wcscmp(g_snapshot[j].key, g_icons[i].con.key)) break;
-        if (j < g_snapshot_count) continue;
+        for (j = 0; j < g_worker->count; j++) if (!wcscmp(g_worker->readings[j].con.key, g_icons[i].con.key)) break;
+        if (j < g_worker->count) continue;
         hide_icon(&g_icons[i]);
         memset(&g_icons[i], 0, sizeof(g_icons[i]));
     }
-    for (j = 0; j < g_snapshot_count; j++)
+    for (j = 0; j < g_worker->count; j++)
     {
-        struct tray_icon *free_place = NULL;
+        const struct net_reading *reading = &g_worker->readings[j];
+        struct tray_icon *place = NULL;
 
         for (i = 0; i < ARRAY_SIZE(g_icons); i++)
         {
-            if (!wcscmp(g_snapshot[j].key, g_icons[i].con.key)) break;
-            if (!free_place && !g_icons[i].con.key[0]) free_place = &g_icons[i];
+            if (!wcscmp(reading->con.key, g_icons[i].con.key)) break;
+            if (!place && !g_icons[i].con.key[0]) place = &g_icons[i];
         }
-        if (i < ARRAY_SIZE(g_icons)) g_icons[i].con = g_snapshot[j];
-        else if (free_place) free_place->con = g_snapshot[j];
+        if (i < ARRAY_SIZE(g_icons)) place = &g_icons[i];
+        if (!place) continue;
+        place->con = reading->con;
+        place->now = reading->counters;
+        place->known = reading->counted;
     }
-    ReleaseSRWLockShared(&g_snapshot_lock);
+    ReleaseSRWLockShared(&g_worker->lock);
 }
 
 static struct tray_icon *find_icon(UINT id)
@@ -298,7 +385,7 @@ static void show_menu(HWND hwnd, const NETCON *shown)
     case IDM_NET_STATUS:           netcon_open(NULL, L"status", con.key); break;
     case IDM_NET_REPAIR:           netcon_open(NULL, L"repair", con.key); break;
     case IDM_NET_PROPERTIES:       netcon_open(NULL, L"properties", con.key); break;
-    case IDM_NET_VIEW_WIRELESS:    wlan_dialog_show(hwnd); break;
+    case IDM_NET_VIEW_WIRELESS:    netcon_open(NULL, L"wireless", L""); break;
     case IDM_NET_OPEN_CONNECTIONS: ShellExecuteW(NULL, L"open", L"control.exe", L"ncpa.cpl", NULL, SW_SHOWNORMAL); break;
     }
 }
@@ -313,38 +400,31 @@ static LRESULT CALLBACK NetTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
     {
         net_backend_init();
         g_hwnd_nettray = hwnd;
-        g_stop = CreateEventW(NULL, TRUE, FALSE, NULL);
-        g_refresh = CreateEventW(NULL, FALSE, FALSE, NULL);
-        if (!g_stop || !g_refresh) goto create_failed;
-        g_worker = CreateThread(NULL, 0, net_snapshot_thread, NULL, 0, NULL);
-        if (!g_worker) goto create_failed;
-        /* Subscribe first. A change during the snapshot leaves the auto-reset
-         * refresh event signaled for another pass through the worker. */
-        if (WexHostSubscribe(hwnd, WM_NETCON_CHANGED, WEX_HOST_CHANGE_NETWORK)) goto create_failed;
-        SetEvent(g_refresh);
+        /* Subscribe after the worker is there. A change during its reading leaves the auto-reset
+         * refresh event signaled for another pass. */
+        if (!start_worker(hwnd) || WexHostSubscribe(hwnd, WM_NETCON_CHANGED, WEX_HOST_CHANGE_NETWORK))
+        {
+            stop_worker();
+            g_hwnd_nettray = NULL;
+            return -1;
+        }
+        SetEvent(g_worker->refresh);
         return 0;
-create_failed:
-        if (g_stop) SetEvent(g_stop);
-        if (g_worker) { WaitForSingleObject(g_worker, INFINITE); CloseHandle(g_worker); }
-        if (g_stop) CloseHandle(g_stop);
-        if (g_refresh) CloseHandle(g_refresh);
-        g_worker = g_stop = g_refresh = NULL;
-        g_hwnd_nettray = NULL;
-        return -1;
     }
 
     /* NetworkManager told of a change, or a dialog changed a name or an option (netcon_changed) */
     case WM_NETCON_CHANGED:
-        SetEvent(g_refresh);
+        if (g_worker) SetEvent(g_worker->refresh);
         return 0;
 
     case WM_NETTRAY_STATE:
+        if (!g_worker) return 0;
         take_snapshot();
         update_icons(hwnd);
         return 0;
 
     case WM_TIMER:
-        if (wparam == IDT_NETTRAY_TIMER) update_icons(hwnd);
+        if (wparam == IDT_NETTRAY_TIMER && g_worker) SetEvent(g_worker->traffic);   /* it posts WM_NETTRAY_STATE */
         return 0;
 
     case WM_NETTRAY_NOTIFY:
@@ -360,7 +440,7 @@ create_failed:
 
         case WM_LBUTTONUP:
             /* Single click: wireless opens available networks list */
-            if (icon->con.type == WEX_NET_WIFI) wlan_dialog_show(hwnd);
+            if (icon->con.type == WEX_NET_WIFI) netcon_open(NULL, L"wireless", L"");
             break;
 
         case WM_LBUTTONDBLCLK:
@@ -377,11 +457,7 @@ create_failed:
 
     case WM_DESTROY:
         WexHostUnsubscribe(hwnd);
-        if (g_stop) SetEvent(g_stop);
-        if (g_worker) { WaitForSingleObject(g_worker, INFINITE); CloseHandle(g_worker); }
-        if (g_stop) CloseHandle(g_stop);
-        if (g_refresh) CloseHandle(g_refresh);
-        g_worker = g_stop = g_refresh = NULL;
+        stop_worker();
         KillTimer(hwnd, IDT_NETTRAY_TIMER);
         for (i = 0; i < ARRAY_SIZE(g_icons); i++) hide_icon(&g_icons[i]);
         memset(g_icons, 0, sizeof(g_icons));
