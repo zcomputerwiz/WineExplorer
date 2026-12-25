@@ -48,9 +48,11 @@ for log in sys.argv[1:]:
                     block.append(k)
                 differs = [k.strip() for k in block if k.startswith("  differs")]
                 check(f"{l}: a second window with it", differs, [])
+        elif m := re.match(r"without the bars, (monitor \d+): work (\S+), at the start (\S+)", l): check(f"the bars are gone, {m[1]}", m[2], m[3])
         elif m := re.match(r"set (.*): normal (\S+), show (\d+)", l):
             given = rect(m[2]); o = offset(given); p = re.match(r"  is: show \d+ flags \w+ normal (\S+) .*, window (\S+)", lines[i + 1])
             if o and m[3] == "1": check(l, rect(p[2]), move(given, o, 1))
-    print(f"{'FAIL' if fails else 'PASS'} {log.split('/')[-1]}: {total} checks, {len(monitors)} monitors, {lines[0]}")
+    print(f"{'FAIL' if fails else 'PASS'} {log.split('/')[-1]}: {total} checks, {len(monitors)} monitors, {lines[0]}" +
+          (", room by the program" if any("no room" in l for l in lines) else ""))
     for f in fails[:12]: print("   ", f)
 sys.exit(bad)

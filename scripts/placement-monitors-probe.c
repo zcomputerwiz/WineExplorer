@@ -167,12 +167,13 @@ int wmain( int argc, WCHAR **argv )
     HWND bars[8];
     const WCHAR *p;
     int i, j, nbars = 0;
-    RECT before[8];
+    RECT before[8], start[8];
     BOOL own[8] = {0};
 
     if (argc < 2 || !(out = _wfopen( argv[1], L"w" ))) return 1;
     SetProcessDpiAwarenessContext( DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 );
     EnumDisplayMonitors( 0, NULL, add_monitor, 0 );
+    memcpy( start, works, sizeof(start) );
     for (p = argc > 2 ? argv[2] : L"-"; *p && nbars < 8; p++)
     {
         if (*p == '-' || ((*p | 32) == 's' && count < 2)) continue;
@@ -197,6 +198,7 @@ int wmain( int argc, WCHAR **argv )
     EnumDisplayMonitors( 0, NULL, add_monitor, 0 );
     fprintf( out, "bars %ls\n", argc > 2 ? argv[2] : L"-" );
     for (i = 0; i < count; i++) fprintf( out, "monitor %d: %s work %s\n", i, rect_text( monitors[i] ), rect_text( works[i] ));
+    for (i = 0; i < count; i++) if (own[i]) fprintf( out, "the shell gave the bar on monitor %d no room, this program did\n", i );
     for (i = 0; i < count; i++)
     {
         for (j = 0; j < 4; j++) test( i, j, 0, 200, 150 );
@@ -222,7 +224,10 @@ int wmain( int argc, WCHAR **argv )
         DestroyWindow( bars[i] );
     }
     for (i = 0; i < count; i++) if (own[i]) SystemParametersInfoW( SPI_SETWORKAREA, 0, &before[i], SPIF_SENDCHANGE );
-    pump( 500 );
+    pump( 1000 );
+    count = 0;
+    EnumDisplayMonitors( 0, NULL, add_monitor, 0 );
+    for (i = 0; i < count; i++) fprintf( out, "without the bars, monitor %d: work %s, at the start %s\n", i, rect_text( works[i] ), rect_text( start[i] ));
     fprintf( out, "done\n" );
     fclose( out );
     return 0;
