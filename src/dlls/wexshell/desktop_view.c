@@ -752,10 +752,42 @@ static BOOL position_is_visible(const DESKTOP_ITEM *item)
     return PtInRect(&info.rcMonitor, middle);
 }
 
-/* Place items without saved positions into the first free cells. */
-static void place_remaining_items(BOOL *placed)
+/* The stored places of files that are not listed yet, because their folder has not answered: nobody else may get them meanwhile. */
+static RECT *get_reserved_places(const POINT *grid, int *count)
 {
-    int i, j, row = 0, col = 0;
+    RECT *places = NULL, *new_places;
+    WCHAR name[MAX_PATH];
+    LSTATUS err;
+    DWORD len, i;
+    HKEY key;
+    int j;
+
+    *count = 0;
+    if (listings_known() || RegOpenKeyExW(HKEY_CURRENT_USER, desktop_pos_key, 0, KEY_READ, &key)) return NULL;
+    for (i = 0;; i++)
+    {
+        POINT pt, base;
+
+        len = ARRAY_SIZE(name);
+        err = RegEnumValueW(key, i, name, &len, NULL, NULL, NULL, NULL);
+        if (err == ERROR_MORE_DATA) continue;
+        if (err) break;
+        if (name[0] == '{' || !wcscmp(name, grid_value)) continue;
+        for (j = 0; j < g_desktop_view.item_count; j++)
+            if (!wcsicmp(name, g_desktop_view.items[j]->target_path)) break;
+        if (j < g_desktop_view.item_count || !load_place(name, grid, &pt, &base)) continue;
+        if (!(new_places = realloc(places, (*count + 1) * sizeof(*places)))) break;
+        places = new_places;
+        SetRect(&places[(*count)++], pt.x, pt.y, pt.x + g_desktop_view.grid_cx, pt.y + g_desktop_view.grid_cy);
+    }
+    RegCloseKey(key);
+    return places;
+}
+
+/* Place items without saved positions into the first free cells. */
+static void place_remaining_items(BOOL *placed, const RECT *reserved, int reserved_count)
+{
+    int i, j, k, row = 0, col = 0;
 
     for (i = 0; i < g_desktop_view.item_count; i++)
     {
@@ -770,7 +802,8 @@ static void place_remaining_items(BOOL *placed)
                     (col + 1) * g_desktop_view.grid_cx, (row + 1) * g_desktop_view.grid_cy);
             for (j = 0; j < g_desktop_view.item_count; j++)
                 if (placed[j] && IntersectRect(&overlap, &cell, &g_desktop_view.items[j]->bounds)) break;
-            if (j == g_desktop_view.item_count) break;
+            for (k = 0; k < reserved_count; k++) if (IntersectRect(&overlap, &cell, &reserved[k])) break;
+            if (j == g_desktop_view.item_count && k == reserved_count) break;
         }
         item->grid_x = col;
         item->grid_y = row;
@@ -865,15 +898,27 @@ static void place_in_order(const struct item_place *places, BOOL by_place)
     desktop_view_auto_arrange();
 }
 
+/* is one of the placed icons there? shown: only those that were shown before */
+static BOOL place_is_taken(const RECT *bounds, const struct item_place *places, const BOOL *placed, BOOL shown)
+{
+    RECT common;
+    int i;
+
+    for (i = 0; i < g_desktop_view.item_count; i++)
+        if (placed[i] && (!shown || places[i].old) && IntersectRect(&common, bounds, &g_desktop_view.items[i]->bounds)) return TRUE;
+    return FALSE;
+}
+
 /* Icons are where the user has put them, and still selected: those shown before stay where they are, others go to their stored
- * place, whenever their folder has been read, and new ones to the first free cells. An icon that was given a free cell while the
- * files were not known yet makes room for the one whose stored place that is. */
+ * place, whenever their folder has been read, and new ones to the first free cells. An icon that was only given its cell makes room
+ * for one whose stored place that is. */
 static void place_items(DESKTOP_ITEM **old, int old_count)
 {
     BOOL same_grid = g_desktop_view.placed_cx == g_desktop_view.grid_cx && g_desktop_view.placed_cy == g_desktop_view.grid_cy;
-    int i, j, count = g_desktop_view.item_count;
+    int i, j, count = g_desktop_view.item_count, reserved_count;
     struct item_place *places;
     BOOL *placed, new_stored = FALSE;
+    RECT *reserved;
     POINT grid;
 
     if (count <= 0) return;
@@ -906,35 +951,38 @@ static void place_items(DESKTOP_ITEM **old, int old_count)
         goto done;
     }
 
-    for (i = 0; i < count; i++)
-    {
-        DESKTOP_ITEM *item = g_desktop_view.items[i];
-        const DESKTOP_ITEM *before = places[i].old;
-
-        if (!before) placed[i] = places[i].stored && use_stored_place(item, &places[i]);
-        else if (!position_is_visible(before)) item->displaced = TRUE;
-        else
-        {
-            item->displaced = before->displaced;
-            if (!places[i].stored || item->displaced) continue;
-            keep_place(item, before);
-            placed[i] = TRUE;
-        }
-    }
-    /* those that were given their cell */
+    /* the icons that were shown at their own place */
     for (i = 0; i < count; i++)
     {
         const DESKTOP_ITEM *before = places[i].old;
-        RECT common;
 
-        if (placed[i] || !before || !position_is_visible(before)) continue;
-        for (j = 0; j < count; j++)
-            if (placed[j] && IntersectRect(&common, &before->bounds, &g_desktop_view.items[j]->bounds)) break;
-        if (j < count) continue;
+        if (!before) continue;
+        g_desktop_view.items[i]->displaced = before->displaced || !position_is_visible(before);
+        if (!places[i].stored || g_desktop_view.items[i]->displaced) continue;
         keep_place(g_desktop_view.items[i], before);
         placed[i] = TRUE;
     }
-    place_remaining_items(placed);
+    /* those that come with a stored place */
+    for (i = 0; i < count; i++)
+    {
+        if (places[i].old || !places[i].stored) continue;
+        SetRect(&g_desktop_view.items[i]->bounds, places[i].place.x, places[i].place.y,
+                places[i].place.x + g_desktop_view.grid_cx, places[i].place.y + g_desktop_view.grid_cy);
+        if (!place_is_taken(&g_desktop_view.items[i]->bounds, places, placed, TRUE))
+            placed[i] = use_stored_place(g_desktop_view.items[i], &places[i]);
+    }
+    /* those that were given a cell, or are elsewhere for now */
+    for (i = 0; i < count; i++)
+    {
+        const DESKTOP_ITEM *before = places[i].old;
+
+        if (placed[i] || !before || !position_is_visible(before) || place_is_taken(&before->bounds, places, placed, FALSE)) continue;
+        keep_place(g_desktop_view.items[i], before);
+        placed[i] = TRUE;
+    }
+    reserved = get_reserved_places(&grid, &reserved_count);
+    place_remaining_items(placed, reserved, reserved_count);
+    free(reserved);
 
 done:
     free(places);

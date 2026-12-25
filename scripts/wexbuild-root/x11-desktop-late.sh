@@ -1,0 +1,109 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+# x11-desktop-late.sh: the places of the desktop's icons when a folder of the desktop is read late (docs/UI_BLOCKING.md), without a VM.
+# 1. The user's Desktop cannot be read when the shell starts, as on a share that is not there:
+#    - the special icons and the files of the Public Desktop are shown, and none of them gets the cell of a file that is not listed
+#    - an icon is dragged meanwhile, which stores all places: those of the files not listed stay stored
+#    - when the folder is back (F5), its files come to their stored places, and nobody else has moved
+# 2. It hangs when the shell starts (scripts/ui-freeze-preload.c holds it at one entry; the Public Desktop waits too, Wine lists folders
+#    under one lock): the taskbar is there, and when the folder answers all icons come to their places by themselves.
+# 3. With large icons (Display Properties, 48 pixels) the cells grow and the order of the icons stays.
+# W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL.
+[ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
+OUT=${OUT:-/root/x11late-out}
+export WINEPREFIX=${WINEPREFIX:-/root/x11late-pfx}
+SELF_DIR=$(cd "$(dirname "$0")" && pwd)
+[ ! -e "$WINEPREFIX" ] || { echo "refusing to run: $WINEPREFIX exists (it is made new and removed)"; exit 2; }
+. "$SELF_DIR/lib-lab-tools.sh"
+own_x11_dir "$@"
+need_tools Xvfb xdotool xwininfo import gcc
+mkdir -p "$OUT"; rm -rf "$OUT/display" "$OUT"/*.png "$OUT/gate" "$OUT/stalls.log" "$OUT/shell.log"
+gcc -Wall -fPIC -shared -o "$OUT/preload.so" "$SELF_DIR/../ui-freeze-preload.c" -ldl >"$OUT/build.log" 2>&1 || tool_failed ui-freeze-preload "$OUT/build.log"
+export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINE_X11_RETAIN_DESKTOP=1
+unset WAYLAND_DISPLAY DISPLAY XDG_RUNTIME_DIR
+cd "$W" || exit 2
+Xvfb -displayfd 3 -screen 0 1280x800x24 3>"$OUT/display" >"$OUT/xvfb.log" 2>&1 &
+XPID=$!
+finish() { rm -f "$OUT/gate"; ./server/wineserver -k; kill $XPID; rm -rf "${WINEPREFIX:?}"; }
+trap finish EXIT
+till() { local i; for i in $(seq "$1"); do eval "$2" && return 0; sleep 0.25; done; return 1; }
+till 80 '[ -s "$OUT/display" ]' || { echo "FAIL no X server"; exit 1; }
+export DISPLAY=:$(cat "$OUT/display")
+RC=0; SHOTS=0
+ok() { echo "PASS $*"; }
+bad() { RC=1; echo "FAIL $*"; import -window root "$OUT/fail-$((++SHOTS)).png"; }
+
+lab_step boot ./wine wineboot -i; timeout 60 ./server/wineserver -w
+lab_step reg-x11 ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d x11 /f
+lab_step reg-desktop ./wine reg add 'HKCU\Software\Wine\Explorer\Desktops\Default' /v EnableShell /t REG_DWORD /d 1 /f
+ME=$(id -un)
+D=$WINEPREFIX/drive_c/users/$ME/Desktop; P=$WINEPREFIX/drive_c/users/Public/Desktop
+mkdir -p "$P"
+KEY='HKCU\Software\WineExplorer\Desktop\ItemPositions'
+place() { lab_step "place-$1" ./wine reg add "$KEY" /v "$1" /t REG_SZ /d "$2" /f; }
+A="c:\\users\\$ME\\desktop\\late-a.txt"; B="c:\\users\\$ME\\desktop\\late-b.txt"
+timeout 30 ./server/wineserver -w
+
+# the cell at column, row: is there an icon? (the background has one colour)
+drawn() { [ "$(import -window root -crop "81x81+$((81 * $1))+$((81 * $2))" +repage -format %k info:-)" -gt 1 ]; }
+cell() { import -window root -crop "81x81+$((81 * $1))+$((81 * $2))" +repage -depth 8 rgb:- | sha256sum | cut -c1-16; }
+stored() { ./wine reg query "$KEY" /v "$1" 2>/dev/null | tr -d '\r' | awk '/REG_SZ/ { print $NF }'; }
+away() { xdotool mousemove 900 500; sleep 0.3; }
+start_shell() {
+    (LD_PRELOAD="$OUT/preload.so" WEX_FREEZE_PATH=$(realpath -m "$D/zz-hold") WEX_FREEZE_GATE="$OUT/gate" WEX_FREEZE_LOG="$OUT/stalls.log" \
+        timeout 900 ./wine explorer.exe /desktop=Default,1280x800 /shell >>"$OUT/shell.log" 2>&1 &)
+    till 240 'xwininfo -root -tree 2>/dev/null | grep -q "\"explorer.exe\".* 1280x[2-9][0-9]+"' || { bad "no taskbar"; echo "FAIL x11 desktop-late"; exit 1; }
+    sleep 4; away
+}
+stop_shell() { ./server/wineserver -k; timeout 30 ./server/wineserver -w; sleep 1; }
+
+# the first start makes the folders of a first logon ("My Pictures" and the like), which reads folders on the shell's own thread
+start_shell; stop_shell
+echo a >"$D/late-a.txt"; echo b >"$D/late-b.txt"; echo p >"$P/public.txt"
+# late-a belongs to the first cell after the five special folders, where a new icon would go; late-b far away
+place Grid 81,81; place "$A" 0,405; place "$B" 486,324
+timeout 30 ./server/wineserver -w
+
+mv "$D" "$D.away"; : >"$D"   # a file in the folder's place: an error, not an empty folder
+start_shell
+import -window root "$OUT/unread.png"
+drawn 0 0 && drawn 0 4 && ! drawn 6 4 && ok "the special icons are there, the user's files not" || bad "wrong icons while the folder cannot be read"
+! drawn 0 5 && drawn 0 6 && ok "the public file leaves the cell of the file that is not there" || bad "the public file is in another one's cell"
+public=$(cell 0 6)
+
+# My Documents to column 9, row 2: every place is stored
+xdotool mousemove 40 25 mousedown 1; sleep 0.2; xdotool mousemove 400 100; sleep 0.1; xdotool mousemove 769 187; sleep 0.2; xdotool mouseup 1; sleep 0.5; away
+import -window root "$OUT/dragged.png"
+drawn 9 2 && ! drawn 0 0 && ok "an icon can be dragged meanwhile" || bad "the drag did nothing"
+[ "$(stored "$A") $(stored "$B")" = "0,405 486,324" ] && ok "the places of the files not listed stay stored" ||
+    bad "stored now: '$(stored "$A")' and '$(stored "$B")'"
+
+rm "$D"; mv "$D.away" "$D"
+away; xdotool click 1; sleep 0.3; xdotool key F5
+till 40 'drawn 6 4'; sleep 1; import -window root "$OUT/there.png"
+drawn 0 5 && drawn 6 4 && ok "the files come to their stored places" || bad "the files are not at their stored places"
+[ "$(cell 0 6)" = "$public" ] && drawn 9 2 && ! drawn 0 0 && ok "and nobody else has moved" || bad "another icon has moved"
+
+all() { local c; for c in "0 5" "6 4" "0 6" "9 2"; do cell $c; done; }
+before=$(all)
+stop_shell
+mkdir "$D/zz-hold"; touch "$OUT/gate"
+start_shell
+import -window root "$OUT/held.png"
+grep -q zz-hold "$OUT/stalls.log" 2>/dev/null && drawn 9 2 && ! drawn 6 4 && ok "the taskbar and the special icons are there while the folder hangs" ||
+    bad "wrong icons while the folder hangs"
+rm "$OUT/gate"
+till 40 'drawn 6 4'; sleep 1; import -window root "$OUT/again.png"
+[ "$(all)" = "$before" ] && ok "when it answers all icons come to their places" || bad "something is elsewhere"
+drawn 0 0 && ok "the folder without a place takes the first free cell" || bad "the folder without a place is not in the first free cell"
+
+# large icons: 97 pixels a cell; the shell looks at its registry when it refreshes
+lab_step large ./wine reg add 'HKCU\Control Panel\Desktop\WindowMetrics' /v "Shell Icon Size" /t REG_SZ /d 48 /f
+xdotool mousemove 900 500 click 1; sleep 0.3; xdotool key F5; sleep 3; import -window root "$OUT/large.png"
+big() { [ "$(import -window root -crop "97x97+$((97 * $1))+$((97 * $2))" +repage -format %k info:-)" -gt 1 ]; }
+big 0 5 && big 6 4 && big 0 6 && big 9 2 && ! big 5 4 && ok "with large icons the cells grow and the order stays" || bad "large icons are in the wrong cells"
+[ "$(stored Grid) $(stored "$B")" = "97,97 582,388" ] && ok "their places are stored in the new measure" || bad "stored: $(stored Grid), $(stored "$B")"
+
+[ $RC = 0 ] && { echo "PASS x11 desktop-late"; exit 0; }
+echo "FAIL x11 desktop-late"; exit 1

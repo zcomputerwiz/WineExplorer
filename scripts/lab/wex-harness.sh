@@ -506,6 +506,8 @@ if want bint; then
     x11case logonlay ../logon-layout-check.sh "PASS logon-layout-check"
     x11case accounts ../user-accounts-check.sh "PASS user-accounts-check"
     x11case deskclick x11-desktop-click.sh "PASS x11 desktop click"
+    # the icons' places when a folder of the desktop answers after the shell has started
+    x11case late x11-desktop-late.sh "PASS x11 desktop-late"
     # the window in front keeps the keyboard when Wine makes its X window again (BINT-76)
     x11case remade x11-remade-focus.sh "PASS x11 remade-focus"
     # and does not go below the desktop then; the mouse goes through the holes of windows (BINT-77)
