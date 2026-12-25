@@ -6,6 +6,17 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## Known-cause repair candidates (Wine branch `copilot/known-causes`)
+
+These changes have not been built or tested in the designated WoW64 tree.
+
+* B347, `dlls/winhttp/request.c`, `tests/winhttp.c`: return the header read error rather than reporting truncated headers as a successful reply. The test includes an orderly EOF before the blank line.
+* B131, `dlls/msi/package.c`, `tests/package.c`: use the four common shortcut folders for machine installs, recalculate them after install properties are parsed, and honor `MSIINSTALLPERUSER=1` with `ALLUSERS=2` in both routing and package initialization.
+* B220, `dlls/crypt32/rootstore.c`: use the same 64-bit registry view for host import bookkeeping as for machine roots. Only attempt migration when the bookkeeping key is missing, not when opening it fails for another reason.
+* B320, `dlls/win32u/sysparams.c`: parameter reads fall back to the permanent registry key when there is no volatile override key. Explicit font-quality policy is unchanged.
+* B18, `dlls/msi/source.c`, `tests/source.c`: reject `MSIINSTALLCONTEXT_ALL` in source enumeration rather than returning an unknown product.
+* B98, `dlls/msxml3/xpath.c`, `tests/domdoc.c`: reject consecutive unary minus tokens without intervening space in the version 3 DOM; retain the measured version 6 behavior.
+
 ## windows.web.http, winhttp: the web client of applications, and proxies (Wine branch `claude/web-http`, batch 1269, 2026-12-24)
 
 * `dlls/windows.web.http`, new: `Windows.Web.Http` (client, messages, contents, headers and their value classes), its filter `HttpBaseProtocolFilter` with cookies and the check of server certificates, all over winhttp. The first pieces of it leave

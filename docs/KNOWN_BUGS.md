@@ -4,6 +4,24 @@ Bugs that no feature session introduced. The system tier session owns this list 
 sessions report here, the system tier session fixes or routes them and tells the reporter when one lands. Each entry:
 who reported it, where it shows, what is known, the state.
 
+### Status updates for `copilot/known-causes` (not shipped)
+
+| Row | Candidate or remaining work |
+|---|---|
+| B347 | Propagate the header read error; added an orderly-EOF case to `winhttp:winhttp`. Windows has not been rechecked for that case. |
+| B131 | Route all four shortcut folders by install context; honor `MSIINSTALLPERUSER=1` only with `ALLUSERS=2`. Added package-open cases for both scopes. Command-line routing and the real installer still need verification. |
+| B220 | Use 64-bit import bookkeeping and don't treat an access error as a missing key. A denied rename can still occur on first migration when the key is absent. No evidence yet that the Authenticode symptom itself is repaired. |
+| B320 | Read the permanent setting when the volatile key is unavailable. `scripts/b320-font-quality-probe.c` measures explicit font qualities with smoothing on and off; Windows measurements and a Wine regression for the unavailable key are pending. |
+| B144 | `scripts/b144-window-placement-probe.c` records maximize, minimize and restore transitions. Pending Windows measurement; no policy changed. |
+| B18 | Reject `MSIINSTALLCONTEXT_ALL` with 87 as measured; added a source enumeration test. This does not address the Office uninstall path. |
+| B98 | Match the measured version 3 refusal of `--1`; preserve version 6 behavior. Other spellings and versions were not inferred from that measurement. |
+| B219 | The separate legacy `.job` store is real but is not an explanation for the reported modern COM/`schtasks` mismatch: both use `ITaskFolder`. No storage change. |
+| B349 | Search Companion traversal, content reads and result payloads no longer truncate deep paths; a new fixture checks file contents and the full path of the result. Long root selection, shell actions and Start menu instant search remain outside this change. |
+| B309 | While a failure waits, every journal event checkpoints before the oldest unresolved failure, even when a younger failure finishes first. Added a queued-frame regression. Replayed events can still be duplicated across a disconnect. |
+| B348 | Still open. The backend drops both object paths returned by NetworkManager and the dialog closes on method acceptance. Activation tracking, retry, cleanup and the private-bus test are not implemented. |
+
+Build and before/after runs are pending the designated WSL fixture.
+
 Numbering (2026-12-04). Rows are added on many branches at once, so a free-looking number on master may already be
 used elsewhere (B198 clashed). Two kinds of id:
 
