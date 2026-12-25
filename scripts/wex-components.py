@@ -4724,7 +4724,7 @@ def install(verb, accepted_digest):
     validate_recipe_files(verb)
     _, current = license_text(verb)
     if current != accepted_digest:
-        raise ValueError('Vendor terms changed; review and accept the current text')
+        raise RefusedForGood('Vendor terms changed; review and accept the current text')
     if MACHINE.is_symlink() or MACHINE.stat().st_uid != 0:
         raise ValueError('Machine prefix must be a root-owned real directory')
     # Neither arbitrary prefixes, DLL overrides, executables, display sockets nor
@@ -5368,9 +5368,10 @@ def run_oobe_coordinator():
                 with operations_lock:
                     existing_op = None
                     other_running = False
+                    unknown_outcome = False
                     for op_id, op_info in active_operations.items():
                         if op_info['status'] == 'UNKNOWN':
-                            other_running = True
+                            unknown_outcome = True
                         if op_info['status'] == 'RUNNING':
                             if op_info['verb'] == verb:
                                 existing_op = (op_id, op_info)
@@ -5384,8 +5385,11 @@ def run_oobe_coordinator():
                         else:
                             conn.sendall(b"ERR Another operation running with different terms\n")
                             continue
+                    if unknown_outcome:
+                        conn.sendall(b"ERR NORETRY An earlier installation ended without a known result and requires administrator reconciliation\n")
+                        continue
                     if other_running:
-                        conn.sendall(b"ERR Another installation is active or requires administrator reconciliation\n")
+                        conn.sendall(b"ERR Another installation is active\n")
                         continue
 
                     op_id = new_operation_id(verb)

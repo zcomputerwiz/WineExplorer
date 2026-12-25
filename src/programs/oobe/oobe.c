@@ -1057,6 +1057,8 @@ static DWORD WINAPI InstallWorkerThread(LPVOID lpParam)
                     /* the user interface takes the check marks of what needs it away together with its own */
                     const char *without = OobeSelectedDependent(&g_ctx, i) >= 0 ? "it and the components that need it" : "this component";
 
+                    /* the terms may have changed: selecting it again asks for them again */
+                    if (!state->prompt_retry) comp->accepted = false;
                     snprintf(state->prompt_msg, sizeof(state->prompt_msg), state->prompt_retry
                              ? "Failed to install %s:\n%s\n\nClick Retry to try again, or Cancel to continue without %s."
                              : "Failed to install %s:\n%s\n\nSetup continues without %s.",
