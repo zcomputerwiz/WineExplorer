@@ -15,6 +15,7 @@
  *   brokertest elevated FAMILY OUTDIR   started by main with its full token: it may open, the Host it starts may not host or launch
  *   brokertest starthost FAMILY OUTDIR  an ordinary Host for the elevated role, where that is started by hand (a machine with
  *                                       elevation enforced: nothing else shows how the broker treats an elevated client)
+ *   brokertest impersonate OUTDIR       the same machine: an ordinary program that impersonates its linked token
  *
  * The host's answers: "name?" gives "<service name as the caller wrote it>|<caller family>", "quit" ends the host,
  * "slow" makes that connection's later messages over 16 bytes slow (an ACK per chunk 50 ms late, the answer "got N"),
@@ -1920,6 +1921,12 @@ int wmain( int argc, WCHAR *argv[] )
         wcscpy( outdir, argv[3] );
         CoInitializeEx( NULL, COINIT_MULTITHREADED );
         return start_ordinary_host( argv[2] ) ? 0 : 1;
+    }
+    if (argc >= 3 && !wcscmp( argv[1], L"impersonate" ))
+    {
+        wcscpy( outdir, argv[2] );
+        impersonated_elevated();
+        return failures ? 1 : 0;
     }
     if (argc >= 3 && !wcscmp( argv[1], L"host" ))
     {
