@@ -12688,3 +12688,14 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   redirect (`no_redirect`: `catroot`, `catroot2`, `driversstore`, `drivers\etc`, `logfiles`, `spool`), now compared as whole names. Before, `spoolss.dll` counted as part of
   `spool`: the 32-bit one replaced the 64-bit one in `system32`, `localspl.dll` did not load, and every 64-bit program that prints got error 1722.
 - Test: `c2_system32_and_syswow64_link_to_dlls_of_their_own_kind`; on installed disks `scripts/lab/installed-disk-widths.sh`.
+
+## gdi32: characters that only steer text have no room and no ink (B334, Wine branch `claude/b334-invisible-characters`, 2026-12-25)
+
+- `dlls/gdi32/text.c` (`is_invisible_char`, `get_text_extent_invisible`): for text that is not shaped, not printed and not given as glyph indices, `ExtTextOutW` and
+  `GetTextExtentExPointW` give U+200B to 200F, 202A to 202E, 2060 to 2064, 206A to 206F and FEFF no room and no ink, whether or not the font has a glyph for them. Each keeps its
+  entry in the positions, at the place of the character before it; a caller's `dx` is kept. Text without them goes the way it went, after one look at the string.
+- Recorded EMF files take their advances from the same function, so these characters have no room there either. `GetCharWidth32W` and the glyph functions still give the font's
+  own glyph, as on Windows.
+- Known: the advances are whole logical units, so in a mapping mode where one unit is several pixels a string with such a character is placed on that coarser grid. The
+  right-to-left marks are unchanged (row B334).
+- Test: `test_invisible_chars` in `dlls/gdi32/tests/font.c`; the numbers are from Windows 11.
