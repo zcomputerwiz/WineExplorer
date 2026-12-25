@@ -559,10 +559,20 @@ static void read_icon_queue(void *arg)
 
     while ((item = take_icon_item()))
     {
-        if (!item->dropped) read_file_menu_icon(&item->file);
+        if (!InterlockedCompareExchange(&item->dropped, 0, 0)) read_file_menu_icon(&item->file);
         InterlockedExchange(&item->done, TRUE);
         release_icon_item(item);
     }
+}
+
+static BOOL icon_queue_pending(void)
+{
+    BOOL pending;
+
+    AcquireSRWLockShared(&icon_queue_lock);
+    pending = !!icon_queue;
+    ReleaseSRWLockShared(&icon_queue_lock);
+    return pending;
 }
 
 /* a worker that ends while something is put into the queue is replaced at the next look */
@@ -580,18 +590,24 @@ static void start_icon_workers(void)
             path_job_release(icon_workers[i]);
             icon_workers[i] = NULL;
         }
-        if (icon_workers[i] || !icon_queue || !(context = malloc(1))) continue;
+        if (icon_workers[i] || !icon_queue_pending() || !(context = malloc(1))) continue;
         swprintf(name, ARRAY_SIZE(name), L"<program icons %u>", i);
         if (!(icon_workers[i] = path_job_start_icon(PATH_JOB_PROGRAM_ICON, name, context, read_icon_queue, free))) free(context);
     }
 }
 
-static void stop_icon_workers(void)
+static void discard_icon_queue(void)
 {
     struct icon_item *item;
-    unsigned int i;
 
     while ((item = take_icon_item())) release_icon_item(item);
+}
+
+static void stop_icon_workers(void)
+{
+    unsigned int i;
+
+    discard_icon_queue();
     for (i = 0; i < ARRAY_SIZE(icon_workers); ++i)
     {
         path_job_release(icon_workers[i]);
@@ -960,6 +976,8 @@ void startmenu_reset_program_icons(void)
     unsigned int i;
 
     for (i = 0; i < ARRAY_SIZE(program_icons); ++i) clear_program_icon(&program_icons[i]);
+    /* Workers held on dead paths cannot drain obsolete jobs on a theme change. */
+    discard_icon_queue();
     publish_program_icons(TRUE);
     for (i = 0; i < g_program_count; ++i)
         if (g_program_bitmaps[i])
