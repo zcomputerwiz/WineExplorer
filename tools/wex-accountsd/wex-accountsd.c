@@ -1128,8 +1128,13 @@ static int apply_password( const struct user_info *u, const char *hash, int will
         if ((status = call_user_method( u, "SetPasswordMode", "i", 2 )) != WEXA_OK) return status;
         if (will_be_locked) return WEXA_OK;
         /* from here the account is blank whatever the status says: the old password is gone (a BUSY below means the greeter
-         * does not take it yet, not that nothing changed) */
-        if ((status = start_blank_reconcile()) != WEXA_OK) { logf_( "user '%s' is blank, but the reconcile could not be started", u->name ); return status; }
+         * does not take it yet, not that nothing changed). DENIED would say that nothing was touched, and User Accounts would
+         * take back what it has prepared for the blank password */
+        if ((status = start_blank_reconcile()) != WEXA_OK)
+        {
+            logf_( "user '%s' is blank, but the reconcile could not be started", u->name );
+            return status == WEXA_DENIED ? WEXA_BUSY : status;
+        }
         if (wait_membership( u->name, 1 )) return WEXA_OK;
         logf_( "user '%s' is blank (the old password is gone), but is not in %s yet", u->name, BLANK_GROUP );
         return WEXA_BUSY;
