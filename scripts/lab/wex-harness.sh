@@ -68,9 +68,10 @@ fail() { FAILED+=("$*"); echo "FAIL $*"; }
 note() { NOTES+=("$*"); echo "NOTE $*"; }
 want() { [[ " $STEPS " == *" $1 "* ]]; }
 keep() { mkdir -p "$K"; cp -a "$@" "$K/" 2>/dev/null; }
-# A desktop test in a network namespace of its own: all WSL distributions share one, and with it the abstract sockets of
-# their X servers, so a program started in another one could open its window on the test's screen (batch 1271,
-# x11-two-monitors.sh). With nothing but the loopback device.
+# A test in a network namespace of its own: all WSL distributions share one, and with it the abstract sockets of their X
+# servers, so a program started in another one could open its window on the test's screen (batch 1271,
+# x11-two-monitors.sh), and a test whose display number another one uses as well gets no window at all (batch 1272, the
+# first module tests: xvfb-run -a looks only at the files of its own distribution). With nothing but the loopback device.
 alone() { unshare -n bash -c 'ip link set lo up || exit 97; exec "$@"' alone "$@"; }
 keepas() { mkdir -p "$K"; cp -a "$1" "$K/$2" 2>/dev/null; }   # one file under a name of its own
 
@@ -277,7 +278,7 @@ record_hang() # prefix: the threads of its processes with what they wait for, an
 modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: no summary line; -2: no failures, but an
           # exit code, 124 when it hung after the summary), its exit code and the number of tests that ran into its .res
 {
-    local dt=$1 a=$2 sfx=${3:-} d=${1%%:*} t=${1#*:} e dir iv ru flags n c rc w
+    local dt=$1 a=$2 sfx=${3:-} d=${1%%:*} t=${1#*:} e dir iv ru flags n c rc w seal
     e=$B/dlls/$d/tests/$a-windows/${d}_test.exe
     dir=/var/tmp/wt$TAG-$d-$t-$a$sfx
     rm -rf "$dir"; mkdir -p "$dir"
@@ -291,7 +292,8 @@ modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: 
     # a minute before the limit, what it hangs in is written down
     ( trap 'kill $s 2>/dev/null' TERM; sleep $((MODLIMIT - 60)) & s=$!; wait $s && record_hang "$dir/pfx" > "$dir/hang.log" 2>&1 ) >/dev/null 2>&1 &
     w=$!
-    ( cd "$dir" && $ru env -u WAYLAND_DISPLAY -u XDG_RUNTIME_DIR $iv WINEPREFIX=$dir/pfx WINEDEBUG=$wd \
+    seal=alone; case "$dt" in msxml3:httpreq|windows.web.http:http) seal= ;; esac   # they ask servers on the network
+    ( cd "$dir" && $seal $ru env -u WAYLAND_DISPLAY -u XDG_RUNTIME_DIR $iv WINEPREFIX=$dir/pfx WINEDEBUG=$wd \
         timeout $MODLIMIT xvfb-run -a -s '-screen 0 1280x800x24' "$B/wine" "$e" "$t" > win.log 2> debug.log ); rc=$?
     kill $w 2>/dev/null; wait $w 2>/dev/null
     # apart while it runs, or a line of the debug channels can land inside the summary (rpcrt4:server in batch 1265: passed,
@@ -407,13 +409,13 @@ if want appsvc; then
       bash "$R/tests/uwp/appservice/broker/build-brokertest.sh" "$D/wine" "$X/bout" > "$X/broker-build.log" 2>&1; ok "brokertest build" $?
       # the broker's warnings are kept with every run (BXAML-65: a failed check without them could not be explained);
       # they go to the test's log and so into summary.txt
-      WINEDEBUG=warn+appsvcbroker xvfb-run -a bash "$R/tests/uwp/appservice/broker/run-broker.sh" $B "$X/bout" "$X/broker-run" > "$X/broker.log" 2>&1; ok brokertest $?
+      WINEDEBUG=warn+appsvcbroker alone xvfb-run -a bash "$R/tests/uwp/appservice/broker/run-broker.sh" $B "$X/bout" "$X/broker-run" > "$X/broker.log" 2>&1; ok brokertest $?
       grep -a -E 'FAIL|overall=' "$X/broker-run/summary.txt" 2>/dev/null | head -12 | cut -c1-200
       bash "$R/tests/uwp/appservice/client/build-clienttest.sh" "$D/wine" $B "$X/cout" > "$X/client-build.log" 2>&1; ok "clienttest build" $?
-      xvfb-run -a bash "$R/tests/uwp/appservice/client/run-client.sh" $B "$X/cout" "$X/client-run" > "$X/client.log" 2>&1; ok clienttest $?
+      alone xvfb-run -a bash "$R/tests/uwp/appservice/client/run-client.sh" $B "$X/cout" "$X/client-run" > "$X/client.log" 2>&1; ok clienttest $?
       grep -a -E 'FAIL|overall=' "$X/client-run/summary.txt" 2>/dev/null | head -12 | cut -c1-200
       for m in single default; do
-        xvfb-run -a bash "$R/tests/uwp/appservice/run-wine.sh" $B /root/appsvc-fixture "$X/fx-$m" $m > "$X/fx-$m.log" 2>&1; rc=$?
+        alone xvfb-run -a bash "$R/tests/uwp/appservice/run-wine.sh" $B /root/appsvc-fixture "$X/fx-$m" $m > "$X/fx-$m.log" 2>&1; rc=$?
         echo "fixture $m last=[$(tail -1 "$X/fx-$m.log")] PASS=$(grep -c '^PASS' "$X/fx-$m.log") FAIL=$(grep -c 'FAIL ' "$X/fx-$m.log")"
         grep -a 'FAIL ' "$X/fx-$m.log" | head -6 | cut -c1-200
         ok "fixture $m" $rc
@@ -422,12 +424,12 @@ if want appsvc; then
       for f in register-wine.py run-wine-packaged.sh test-wexappx.sh AppxManifest.xml context-negatives.c expected.txt observations.txt; do cp "$R/tests/uwp/u1_0/$f" "$FX/"; done
       x86_64-w64-mingw32-gcc -O2 -Wall -municode -o "$FX/x64/context-negatives.exe" "$FX/context-negatives.c" -lntdll; ok "context-negatives x64 build" $?
       i686-w64-mingw32-gcc -O2 -Wall -municode -o "$FX/x86/context-negatives.exe" "$FX/context-negatives.c" -lntdll; ok "context-negatives x86 build" $?
-      flock -o -s /mnt/wsl/wex-timing.lock env -u WAYLAND_DISPLAY xvfb-run -a bash "$FX/run-wine-packaged.sh" $B "$FX" "$X/pk-res" > "$X/pk.log" 2>&1; ok packaged $?
+      alone flock -o -s /mnt/wsl/wex-timing.lock env -u WAYLAND_DISPLAY xvfb-run -a bash "$FX/run-wine-packaged.sh" $B "$FX" "$X/pk-res" > "$X/pk.log" 2>&1; ok packaged $?
       grep -a -E 'PASS expected|PASS context|FAIL|overall=' "$X/pk.log" | head -12 | cut -c1-200
       cp $B/programs/wexappx/x86_64-windows/wexappx.exe "$FX/wexappx.exe"
-      flock -o -s /mnt/wsl/wex-timing.lock env -u WAYLAND_DISPLAY xvfb-run -a bash "$FX/test-wexappx.sh" $B "$FX" "$X/wx-res" > "$X/wx.log" 2>&1; ok wexappx $?
+      alone flock -o -s /mnt/wsl/wex-timing.lock env -u WAYLAND_DISPLAY xvfb-run -a bash "$FX/test-wexappx.sh" $B "$FX" "$X/wx-res" > "$X/wx.log" 2>&1; ok wexappx $?
       grep -a 'FAIL' "$X/wx.log" | head -6 | cut -c1-200
-      ( cd "$R" && env -u WAYLAND_DISPLAY xvfb-run -a bash tests/uwp/appservice/xaml/run-wine.sh $B /root/xbgfx /mnt/d/WSL/wex-iso/component-cache/uwp-xaml "$X/xaml-run" > "$X/xaml.log" 2>&1 ); ok xaml $?
+      ( cd "$R" && alone env -u WAYLAND_DISPLAY xvfb-run -a bash tests/uwp/appservice/xaml/run-wine.sh $B /root/xbgfx /mnt/d/WSL/wex-iso/component-cache/uwp-xaml "$X/xaml-run" > "$X/xaml.log" 2>&1 ); ok xaml $?
       grep -a -E '^(PASS|FAIL)|overall=' "$X/xaml.log" | head -12 | cut -c1-200
       # the U1.1 fixture (lifecycle, package API, application data, storage, resources). view.exe is built on the
       # Windows host: /root/u11-fx is the unpacked tar of tests/uwp/u1_1/make-fixture.ps1. Status 2: the checks did

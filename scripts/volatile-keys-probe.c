@@ -116,6 +116,9 @@ static void make( HKEY *held )
         check( !err, "point the link", err );
         RegCloseKey( key );
     }
+    /* the ordinary key is looked for after a session 0 that was killed, which saves nothing any more */
+    err = RegFlushKey( top );
+    check( !err, "save the ordinary key", err );
     RegCloseKey( top );
 }
 
