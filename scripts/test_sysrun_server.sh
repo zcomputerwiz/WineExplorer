@@ -6831,7 +6831,9 @@ s0q() { as_wine "$1" reg query 'HKLM\Software\WexTier' /v "$2" | awk -v n="$2" '
 R32='C:\windows\syswow64\reg.exe'
 v32() { as_wine "$STD" "$R32" "$@"; }
 val() { awk -v n="$1" '$1 == n { print $NF }'; }
-s0_wine() { (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all \
+# (S0_LIMIT: a program that serves a section needs more than its own time. The 120 s ended BXSRV-23's pipe server, which
+# was told to serve 240 s, in the middle of a slow run: B366)
+s0_wine() { (cd / && timeout "${S0_LIMIT:-120}" "${S0X[@]}" WINEDEBUG=-all \
     WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' "$@" </dev/null 2>/dev/null); }
 POL="$ROOT/policy"; mkdir -p "$POL"; chmod 755 "$POL"
 LGP="$M/drive_c/windows/system32/GroupPolicy"
@@ -9474,7 +9476,7 @@ done
 B164P="$ROOT/probes/b164probe64.exe"
 b164_serve()   # name sddl duplex|outbound: session 0's pipe lrpc\NAME, in the background
 {
-    s0_wine "$B164P" serve "$1" "$2" "$3" 240 > "$ROOT/b164-$1.out" 2>&1 &
+    S0_LIMIT=260 s0_wine "$B164P" serve "$1" "$2" "$3" 240 > "$ROOT/b164-$1.out" 2>&1 &
     for i in $(seq 1 30); do grep -q '^serving=' "$ROOT/b164-$1.out" 2>/dev/null && return 0; sleep 1; done
     cat "$ROOT/b164-$1.out" >&2; fail "B164: session 0's pipe $1 is not served"
 }
@@ -9509,7 +9511,7 @@ B164B=32 b164 b164_32bit_client open WexB164A c0000000 12019f
 # Effective only (asked, or no quality of service, whose default it is): the server sees no disabled privilege; an
 # explicit quality of service without it keeps them (Windows 11: 1 of a standard user's 5 privileges, or all 5).
 # Not checked: delegation (Windows gives 3 locally, Wine caps at 2)
-s0_wine "$B164P" impserve WexB104I 'D:(A;;0x12019f;;;WD)' 240 > "$ROOT/b164-WexB104I.out" 2>&1 &
+S0_LIMIT=260 s0_wine "$B164P" impserve WexB104I 'D:(A;;0x12019f;;;WD)' 240 > "$ROOT/b164-WexB104I.out" 2>&1 &
 for i in $(seq 1 30); do grep -q '^serving=' "$ROOT/b164-WexB104I.out" 2>/dev/null && break; sleep 1; done
 grep -q '^serving=' "$ROOT/b164-WexB104I.out" || { cat "$ROOT/b164-WexB104I.out" >&2; fail "B104: session 0's pipe is not served"; }
 b164 b104_no_quality_of_service_is_impersonation_effective_only implevel WexB104I none 2e
@@ -9521,7 +9523,7 @@ B164B=32 b164 b104_32bit_identification_stays_identification implevel WexB104I i
 # Round 6: the session's client end reports session 0's server process id (it was 0); session 0's DisconnectNamedPipe
 # reaches it as a disconnect (233, the id query fails too, as a local disconnect), its close as a close (109, the id
 # stays), as on Windows
-s0_wine "$B164P" endserve WexR6End 'D:(A;;0x12019f;;;WD)' 240 > "$ROOT/b164-WexR6End.out" 2>&1 &
+S0_LIMIT=260 s0_wine "$B164P" endserve WexR6End 'D:(A;;0x12019f;;;WD)' 240 > "$ROOT/b164-WexR6End.out" 2>&1 &
 for i in $(seq 1 30); do grep -q '^serving=' "$ROOT/b164-WexR6End.out" 2>/dev/null && break; sleep 1; done
 grep -q '^serving=' "$ROOT/b164-WexR6End.out" || { cat "$ROOT/b164-WexR6End.out" >&2; fail "round 6: session 0's pipe is not served"; }
 b164 bridge_client_gets_the_server_process_id_and_disconnect endclient WexR6End disconnect
@@ -9546,17 +9548,44 @@ bx23_closed_first()   # check-name server-output: the RPC server closed before t
 }
 bx23_serve()   # name byte|message|ovbyte [prefix of the files it waits for: PREFIX-TAG.go, PREFIX-TAG.cont]
 {
-    s0_wine "$BX23P" serve "$1" "$2" 'D:(A;;0x12019f;;;WD)' 240 ${3:+"$3"} > "$ROOT/bx23-$1.out" 2>&1 &
+    S0_LIMIT=620 s0_wine "$BX23P" serve "$1" "$2" 'D:(A;;0x12019f;;;WD)' 600 ${3:+"$3"} > "$ROOT/bx23-$1.out" 2>&1 &
     for i in $(seq 1 30); do grep -q '^serving=' "$ROOT/bx23-$1.out" 2>/dev/null && return 0; sleep 1; done
     cat "$ROOT/bx23-$1.out" >&2; fail "BXSRV-23: session 0's pipe $1 ($2) is not served"
 }
+# B366: what is there while a server's line is late, before the section takes it down: both servers and the probes, with
+# their threads; the servers' stream sockets and those at their other ends, with who holds them (a connection whose
+# other end nobody holds has ended); session 0's last messages. It reads only, and never fails the check
+bx23_state()   # pipe-name tag WHEN
+{
+    local pids p
+    pids="$(server_pid "$S0U") $(server_pid "$STD")"
+    {
+        echo "$3 at $(date '+%T.%N'): pipe $1, tag $2 (session 0's server and the user's: $pids)"
+        tr -d '\r' < "$ROOT/bx23-$1.out" | tail -n 16
+        ps -o pid,ppid,user,etime,time,stat,wchan:20,args -p "$(tr -s ' ' ',' <<<"$pids" | sed 's/^,//; s/,$//')"
+        ps -eo pid,ppid,user,etime,stat,wchan:20,args | grep '[b]xsrv23probe'
+        p="$(pgrep -u "$S0U" -f "bxsrv23probe64\.exe serve $1 " | head -1)"
+        if [ -n "$p" ]; then ps -Lo pid,lwp,stat,wchan:20,time -p "$p"; else echo "THE SERVING PROBE OF $1 IS GONE: no line can come"; fi
+        command -v ss > /dev/null || echo "no ss here: the sockets are not known"
+        ss -xpn state all 2>/dev/null | awk -v pids="$pids" '
+            BEGIN { n = split( pids, pid, " " ) }
+            $1 == "u_str" && NF >= 8 { line[$6] = $0; for (i = 1; i <= n; i++) if (index( $0, "pid=" pid[i] "," )) { want[$6]; want[$8] } }
+            END { for (i in want) if (i in line) print line[i] }' | tr -s ' ' | sort -k 6 -n
+        tail -n 12 "$ROOT/session0.log"
+    } 2>&1 | cut -c1-260 | sed 's/^/CAPTURE   /' >&2 || true
+}
 bx23_wait_line()   # pipe-name tag -> prints the matching "server tag=TAG ..." line
 {
-    local file="$ROOT/bx23-$1.out" tag="$2" i
+    local file="$ROOT/bx23-$1.out" tag="$2" i t0=$SECONDS late=""
     for i in $(seq 1 180); do
-        grep -m1 "^server tag=$tag " "$file" 2>/dev/null | tr -d '\r' && return 0
+        if grep -q "^server tag=$tag " "$file" 2>/dev/null; then
+            [ -z "$late" ] || echo "CAPTURE   the line of $tag came after all, after $((SECONDS - t0)) s" >&2
+            grep -m1 "^server tag=$tag " "$file" | tr -d '\r'; return 0
+        fi
+        [ $i != 40 ] || { late=1; bx23_state "$1" "$tag" "late"; }
         sleep 0.2
     done
+    bx23_state "$1" "$tag" "given up"
     return 1
 }
 bx23_ms()   # line -> ms value
@@ -9789,8 +9818,9 @@ wait "$BX23RFU" 2>/dev/null || true
 ok bxsrv23_rpc_fwd_unread_does_not_hold_stop
 
 # C5 smoke: one client leaves its answer unread (holding one listener thread in FlushFileBuffers); another client
-# still completes normally, and when the unread client exits the pending flush ends with ERROR_BROKEN_PIPE (109).
-wine_as "$STD" "$BX23P" unread WexBx23Byte unr1 15 > "$ROOT/bx23-unread.out" 2>/dev/null &
+# still completes normally, and when the unread client is killed the pending flush ends with ERROR_BROKEN_PIPE (109).
+# The client would hold the pipe for 60 s, longer than the wait for the line: only the kill can end it in time.
+wine_as "$STD" "$BX23P" unread WexBx23Byte unr1 60 > "$ROOT/bx23-unread.out" 2>/dev/null &
 BX23UNR=$!
 for i in $(seq 1 50); do grep -q '^ok unread:' "$ROOT/bx23-unread.out" 2>/dev/null && break; sleep 0.1; done
 grep -q '^ok unread:' "$ROOT/bx23-unread.out" 2>/dev/null || { cat "$ROOT/bx23-unread.out" >&2; fail "bxsrv23_unread_client_allows_other_clients (unread did not connect)"; }
@@ -9798,10 +9828,14 @@ bx23_run bxsrv23_unread_client_allows_other_clients flush WexBx23Byte oth1
 line="$(bx23_wait_line WexBx23Byte oth1)" || { cat "$ROOT/bx23-WexBx23Byte.out" >&2; fail "bxsrv23_unread_client_allows_other_clients (no other line)"; }
 ms="$(bx23_ms "$line")"
 grep -q 'ok=1 err=0' <<<"$line" && [ -n "$ms" ] && [ "$ms" -ge 400 ] || { echo "$line" >&2; fail "bxsrv23_unread_client_allows_other_clients ($line)"; }
-kill "$BX23UNR" 2>/dev/null || true
+# (the client's own process: $BX23UNR is only the shell of wine_as, and the client outlives that one's end)
+BX23UNRP="$(pgrep -u "$STD" -f '^[^ ]*bxsrv23probe64\.exe unread WexBx23Byte unr1 ' || true)"
+[ "$(wc -w <<<"$BX23UNRP")" = 1 ] || { ps -o pid,args -u "$STD" >&2; fail "bxsrv23_unread_client_allows_other_clients (the unread client's process: '$BX23UNRP')"; }
+kill -KILL "$BX23UNRP"
 wait "$BX23UNR" 2>/dev/null || true
 line="$(bx23_wait_line WexBx23Byte unr1)" || { cat "$ROOT/bx23-WexBx23Byte.out" >&2; fail "bxsrv23_unread_client_allows_other_clients (no unread server line)"; }
-grep -q 'ok=0 err=109' <<<"$line" || { echo "$line" >&2; fail "bxsrv23_unread_client_allows_other_clients (unread: $line)"; }
+ms="$(bx23_ms "$line")"
+grep -q 'ok=0 err=109' <<<"$line" && [ -n "$ms" ] && [ "$ms" -lt 45000 ] || { echo "$line" >&2; fail "bxsrv23_unread_client_allows_other_clients (unread: $line)"; }
 ok bxsrv23_unread_client_allows_other_clients
 
 pkill -u "$S0U" -f bxsrv23probe64.exe 2>/dev/null || true
@@ -10130,7 +10164,7 @@ rv_expect b284_t3_lone_holder_is_reached '^open=0 ' "$(rv_s0 call-pipe 'lrpc\Wex
 # T4 (R3), the administrator's server (this fixture gives an administrator's programs the full token: the elevated
 # case) and the way back: inside the call, the server's thread holds the bridged SYSTEM client's token and opens a
 # session 0 pipe. It arrives as the server's own user, or is refused; never as SYSTEM. Both servers
-s0_wine "$RV/b284probe64.exe" serve-pipe 'lrpc\WexB284Back' 200 'D:(A;;GA;;;WD)(A;;GA;;;SY)' \
+S0_LIMIT=220 s0_wine "$RV/b284probe64.exe" serve-pipe 'lrpc\WexB284Back' 200 'D:(A;;GA;;;WD)(A;;GA;;;SY)' \
     > "$ROOT/b284-back.out" 2>/dev/null &
 for i in $(seq 1 40); do grep -q '^serving=' "$ROOT/b284-back.out" 2>/dev/null && break; sleep 0.5; done
 grep -q '^serving=' "$ROOT/b284-back.out" || { cat "$ROOT/b284-back.out" >&2; fail "s0_reverse: session 0 does not serve lrpc\\WexB284Back"; }
@@ -10247,7 +10281,7 @@ RVCPB="$(s0_wine reg query "$RVPOL" /v ConsentPromptBehaviorAdmin | tr -d '\r' |
 kill_servers
 el_up "$ADM"
 el_clean; touch "$EL/approve.all"
-s0_wine "$RV/b284probe64.exe" serve-pipe 'lrpc\WexB284Back' 120 'D:(A;;GA;;;WD)(A;;GA;;;SY)' \
+S0_LIMIT=140 s0_wine "$RV/b284probe64.exe" serve-pipe 'lrpc\WexB284Back' 120 'D:(A;;GA;;;WD)(A;;GA;;;SY)' \
     > "$ROOT/b284-back2.out" 2>/dev/null &
 for i in $(seq 1 40); do grep -q '^serving=' "$ROOT/b284-back2.out" 2>/dev/null && break; sleep 0.5; done
 grep -q '^serving=' "$ROOT/b284-back2.out" || { cat "$ROOT/b284-back2.out" >&2; fail "s0_reverse: session 0 does not serve lrpc\\WexB284Back again"; }
@@ -11512,7 +11546,7 @@ ok st_program_fails_after_the_wait_when_session0_stays_down
 x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/bxsrv23probe64.exe" "$SRC/scripts/bxsrv23-flush-probe.c" -ladvapi32 ||
     fail "s0_reconnect: cannot build the BXSRV-23 probe"
 BX23RST="$ROOT/probes/bxsrv23probe64.exe"
-s0_wine "$BX23RST" serve WexBx23Rst byte 'D:(A;;0x12019f;;;WD)' 240 > "$ROOT/bx23-rst.out" 2>&1 &
+S0_LIMIT=260 s0_wine "$BX23RST" serve WexBx23Rst byte 'D:(A;;0x12019f;;;WD)' 240 > "$ROOT/bx23-rst.out" 2>&1 &
 for i in $(seq 1 60); do grep -q '^serving=WexBx23Rst' "$ROOT/bx23-rst.out" 2>/dev/null && break; sleep 0.5; done
 grep -q '^serving=WexBx23Rst' "$ROOT/bx23-rst.out" 2>/dev/null || { cat "$ROOT/bx23-rst.out" >&2; fail "bxsrv23_session0_restart_ends_pending_flush (not serving)"; }
 wine_as "$STD" "$BX23RST" rst-flush WexBx23Rst rst1 > "$ROOT/bx23-rst-client.out" 2>&1 &
