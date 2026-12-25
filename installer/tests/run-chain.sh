@@ -109,6 +109,9 @@ if [ "${WEX_CHAIN_COPY:-}" != "$SRC" ]; then
     rm -rf "$SRC" && mkdir -p "$SRC"
     tar -C "$CHECKOUT" --exclude='*.vdi' --exclude='*.iso' --exclude=installer/live-build/config/packages.chroot \
         --exclude=installer/test-evidence --exclude=__pycache__ -cf - scripts installer | tar -C "$SRC" -xf - || exit 1
+    # the names of wineserver's requests, for the record of a busy one (wex-busy-server.py)
+    [ ! -f "$CHECKOUT/wine/include/wine/server_protocol.h" ] ||
+        install -D -m 644 "$CHECKOUT/wine/include/wine/server_protocol.h" "$SRC/wine/include/wine/server_protocol.h" || exit 1
     [ -f "$SRC/installer/tests/safe-mode.sh" ] || { echo "no copy of the tests"; exit 1; }
     ARGS=(-j "$LANES" --fws "$FWS")
     [ -n "$ISO" ] && ARGS+=(--iso "$ISO")
