@@ -500,7 +500,25 @@ static void test_edge_cases(void)
         textmatch_destroy(tm);
     }
 
-    printf("PASS edge cases (empty, BOM-only, truncated, invalid bytes, CP1252 fallback, odd offset, BE without BOM)\n");
+    /* A phrase with an unpaired surrogate: no UTF-8 or ANSI form, so U+FFFD or '?' in the file is not it */
+    {
+        static const WCHAR lone[] = { 'a', 0xD800, 'b', 0 };
+        static const BYTE fffd_u8[] = { 'a', 0xEF, 0xBF, 0xBD, 'b' };
+        static const BYTE q_ansi[] = { 'a', '?', 'b' };
+        static const BYTE lone_u16[] = { 'a', 0, 0x00, 0xD8, 'b', 0 };
+        int cs;
+
+        for (cs = 0; cs < 2; cs++)
+        {
+            tm = textmatch_create(lone, cs, 1252);
+            check(tm && !run_streamed(tm, fffd_u8, sizeof(fffd_u8), 2), "unpaired surrogate does not find U+FFFD");
+            check(tm && !run_streamed(tm, q_ansi, sizeof(q_ansi), 2), "unpaired surrogate does not find '?'");
+            check(tm && run_streamed(tm, lone_u16, sizeof(lone_u16), 3), "unpaired surrogate found in UTF-16LE");
+            textmatch_destroy(tm);
+        }
+    }
+
+    printf("PASS edge cases (empty, BOM-only, truncated, invalid bytes, CP1252 fallback, odd offset, BE without BOM, unpaired surrogate)\n");
 }
 
 static void test_random_bytes(void)
