@@ -12697,7 +12697,6 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   redirect (`no_redirect`: `catroot`, `catroot2`, `driversstore`, `drivers\etc`, `logfiles`, `spool`), now compared as whole names. Before, `spoolss.dll` counted as part of
   `spool`: the 32-bit one replaced the 64-bit one in `system32`, `localspl.dll` did not load, and every 64-bit program that prints got error 1722.
 - Test: `c2_system32_and_syswow64_link_to_dlls_of_their_own_kind`; on installed disks `scripts/lab/installed-disk-widths.sh`.
-
 ## The file types of a package in its catalog record (Wine branch `claude/file-types`, 2026-12-24)
 
 - `include/wine/wex_appx_record.h`: `x-filetype <application> <association> <.ext>` lines, checked for the writer and the readers (the server among them):
@@ -12714,3 +12713,9 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - `dlls/windows.storage/provider.c` (new), `folder.c`, `storage_private.idl`: `IStorageItemPropertiesWithProvider` of files and folders. Its `StorageProvider` is
   one object for all: id "computer", name "This PC", as Windows says of local files. `IsPropertySupportedForPartialFileAsync` ends with "not found", as there.
 - Test: `dlls/windows.storage/tests/fileprops.c` (`test_provider`).
+
+## ntdll: the environment of a program started from Linux arrives whole (B365, Wine branch `claude/env-buffer`, 2026-12-25)
+
+- `dlls/ntdll/unix/env.c` (`get_initial_environment`): the buffer has room for the prefix `WINE_HOST_` and the terminator of each variable (11 characters, 6 before).
+  With a short environment and several `XDG_*` variables the last one was cut and ran into the next, and the prefix could be written past the end.
+- Test: `tests/environment/run-environment.sh`.
