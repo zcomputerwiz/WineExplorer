@@ -46,7 +46,8 @@ it its owner. With a machine root on a file system of its own this last case is 
    good. In the measured case `common-auth` had the line of `pam_wexprotect` and the other files did not, so protected data stayed unbound.
 2. **The list of offered profiles (`seen`) is written before the first file.** After a cut there the new profile counts as offered and not wanted.
 
-`wex-pam-update.sh` stands before it in the package's scripts and in `wex-blank-pam.sh`.
+`wex-pam-update.sh` stands before it in the package's scripts, in `wex-blank-pam.sh`, and in the domain join and leave (there gap 1 would keep
+winbind out, also when the join is repeated).
 
 - **Gap 1.** The new record is still there under its first name. When it has its content (the program was killed), the second rename is finished. After
   a power cut it is mostly empty: ext4 writes the data of a file at once when the file is renamed over another one, and the record is not renamed yet.

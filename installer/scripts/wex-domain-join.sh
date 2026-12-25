@@ -32,6 +32,9 @@ ETC=${WEX_JOIN_ETC:-/etc}
 HERE=$(dirname -- "$(readlink -f -- "$0")")
 STATE_TOOL=${WEX_DOMAIN_STATE:-/usr/local/bin/wex-domain-state.sh}
 [ -e "$STATE_TOOL" ] || STATE_TOOL=$HERE/wex-domain-state.sh
+# pam-auth-update such that a power cut in the middle does not keep winbind out for good (docs/UPDATE_POWER_CUT.md)
+PAM_UPDATE=${WEX_PAM_UPDATE:-/usr/local/libexec/wineexplorer/wex-pam-update.sh}
+[ -e "$PAM_UPDATE" ] || PAM_UPDATE=$HERE/../blank/wex-pam-update.sh
 PACKAGES="samba winbind libnss-winbind libpam-winbind krb5-user python3-samba python3-cryptography"
 RENAME_PACKAGES="ldap-utils libsasl2-modules-gssapi-mit"
 
@@ -349,7 +352,7 @@ cmd_join()
     mkhome=mkhomedir; ! mkhomedir_on || mkhome=
     mkdir -p "$(dirname -- "$ADDED")" && printf 'winbind%s\n' "${mkhome:+ $mkhome}" > "$ADDED" ||
         note "warning: $ADDED was not written: a leave will keep mkhomedir"
-    DEBIAN_FRONTEND=noninteractive pam-auth-update --enable winbind mkhomedir >/dev/null 2>&1 || note "warning: pam-auth-update did not enable winbind and mkhomedir"
+    sh "$PAM_UPDATE" enable winbind mkhomedir >/dev/null 2>&1 || note "warning: pam-auth-update did not enable winbind and mkhomedir"
     install -d -m 0755 "/home/$workgroup"
     write_winbind_conf || note "warning: $WINBIND_CONF was not written: a core dump of winbind could hold passwords"
     systemctl enable --now winbind >/dev/null 2>&1 || note "warning: winbind did not start"
@@ -429,7 +432,7 @@ cmd_leave()
     profiles=winbind
     [ ! -s "$ADDED" ] || profiles=$(tr -cd 'a-z \n' < "$ADDED")
     # shellcheck disable=SC2086 # the profile names are words
-    DEBIAN_FRONTEND=noninteractive pam-auth-update --remove $profiles >/dev/null 2>&1 || note "warning: pam-auth-update did not remove $profiles"
+    sh "$PAM_UPDATE" remove $profiles >/dev/null 2>&1 || note "warning: pam-auth-update did not remove $profiles"
     rm -f "$ADDED"
     recovery_off
     systemctl disable --now winbind >/dev/null 2>&1
