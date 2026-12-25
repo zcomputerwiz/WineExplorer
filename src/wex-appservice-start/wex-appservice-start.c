@@ -90,6 +90,13 @@ static void system_dir( const char *prefix, char *dir, size_t size )
  * and the broker is the identity boundary for AppContainer callers: no LD_*, WINEDLL*, WINELOADER, WINESERVER or
  * WINEDEBUG. NULL when out of memory. */
 #define BROKER_PATH "PATH=/usr/local/bin:/usr/bin:/bin"
+/* There is no display in this list, on purpose: nothing tells the bus reliably which screen the session has. So under X11 what
+ * this broker starts has no window; under Wayland XDG_RUNTIME_DIR is enough to find the session's socket. The user's shell
+ * starts the broker with its own environment (wine/wex_shell_start.h); this is for a session without that shell. The variable
+ * tells the broker: it leaves the work to the shell's when there is a shell, now or later, and says once that windows will not be
+ * seen when it starts something that may want one. A fixed string, not one of the names below: any program of the user can set the
+ * activation environment. */
+#define BROKER_NO_SCREEN "WEX_NO_SCREEN=1"
 #define LOCALE_MAX  64      /* a locale name ("sr_RS.UTF-8@latin") is short */
 
 /* LANG and LC_* only as locale names: for a program that is not set-id, glibc takes a value with a '/' as the path
@@ -108,7 +115,7 @@ static char **broker_environment( const char *prefix )
     char **env, **e;
 
     for (e = environ; *e; e++) count++;
-    if (!(env = calloc( count + 3, sizeof(*env) ))) return NULL;
+    if (!(env = calloc( count + 4, sizeof(*env) ))) return NULL;
     n = 0;
     for (e = environ; *e; e++)
     {
@@ -125,6 +132,7 @@ static char **broker_environment( const char *prefix )
             if (strlen( names[i] ) == len && !strncmp( *e, names[i], len )) { env[n++] = *e; break; }
     }
     env[n++] = (char *)BROKER_PATH;
+    env[n++] = (char *)BROKER_NO_SCREEN;
     env[n] = NULL;
     return env;
 }

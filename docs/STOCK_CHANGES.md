@@ -12930,3 +12930,12 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
   unsealed fallback take the normal way.
 - Why: B368. A process maps this page with its own token while it starts, and a browser's sandbox gives its processes a token that no descriptor grants anything.
 - Test: `ntdll:om` (`test_sandbox_token`; `om sandbox` runs only that), section `c4_sandbox` of `scripts/test_sysrun_server.sh`.
+
+## twinapi.appcore, windows.applicationmodel: the shell starts packaged applications for elevated programs, and the app-service broker (2026-12-25)
+
+- `include/wine/wex_shell_start.h` (new, in `include/Makefile.in`): the request and the answer, and the client's side of the shell's pipe.
+- `dlls/twinapi.appcore/activation_manager.c`: an elevated process asks the user's shell to activate the application, which is an ordinary program then; without a
+  shell `E_APPLICATION_ACTIVATION_EXEC_FAILURE`. Before, the application was started with a copy of the elevated token.
+- `dlls/windows.applicationmodel/appservice_link.c`: without a broker the shell is asked first, then the session starter, then an ordinary program starts it itself.
+- WineExplorer: `src/dlls/wexshell/startpipe.c`, `src/programs/appservicebroker/main.c`, `src/wex-appservice-start`; `docs/uwp/APP_SERVICES.md`, section 3.
+- Test: WineExplorer `tests/uwp/shell-start`.
