@@ -12,7 +12,8 @@ experimental entry below names its feature.
   count for writing only: the rights of the type's own generic write mapping that neither its read nor its execute mapping has, and always `DELETE`, `WRITE_DAC` and
   `WRITE_OWNER`. For `AccessCheck` it is the caller's mapping. Without the flag nothing changes.
 * The flag never loosens: a token that is restricted already refuses it (`ERROR_INVALID_PARAMETER`), and filtering without it restricts fully. With the flag and no
-  restricting SIDs a program reads as its user and writes nowhere. For everything that asks whether a token is narrowed, such a token is.
+  restricting SIDs a program reads as its user and writes nowhere. As on Windows, that flag alone confines nobody who does not want it: the program may filter its
+  own token again with any SIDs, its user's among them, and then writes again. For everything that asks whether a token is narrowed, such a token is.
 * Measured on Windows 10 (19045) and 11 (26300), 64 and 32 bit, each right alone, with `AccessCheck` and by opening objects. `DELETE` does count as writing; a file can still be
   deleted by whoever may delete children in its folder.
 * Stricter than Windows, as before for every restricted token: an owner whose own SID is among the restricting ones, or who has the flag without any SIDs, gets no owner's rights.
