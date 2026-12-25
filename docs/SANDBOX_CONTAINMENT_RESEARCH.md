@@ -86,12 +86,23 @@ limits, an alternate desktop, and on newer versions an LPAC. Its GPU and network
 | Windows sockets (`socket`, `connect`, `bind`) | **server** | `server/sock.c:1933`, `:2738`, `:3119` |
 | Child process start (`fork`, `fork`, `execv`) | client of the parent | `ntdll/unix/process.c:754`–`:785` |
 
-Not line-checked here (named from general knowledge of Wine, to be confirmed by the probe of part 7): the X11
-connection (winex11, Xlib, pathname `/tmp/.X11-unix/X0` or abstract `@/tmp/.X11-unix/X0`), the Wayland socket
-(`$XDG_RUNTIME_DIR/wayland-0`), PulseAudio/PipeWire (`$XDG_RUNTIME_DIR/pulse/native`), ALSA (`/dev/snd`), GPU
-(`/dev/dri/renderD*` by Mesa, shader cache under `~/.cache`), the session bus and `wexhost` (pathname socket under
-`$XDG_RUNTIME_DIR/bus`), time zone (`/etc/localtime`, `/usr/share/zoneinfo` by libc), DNS (`getaddrinfo` in the
-client's ws2_32 Unix library, `/etc/resolv.conf`, nss modules, possibly systemd-resolved's socket).
+| X11 connection (`XOpenDisplay(NULL)`, per process and per thread) | client (winex11) | `dlls/winex11.drv/x11drv_main.c:653`, `:756` |
+| Wayland connection (`wl_display_connect`, `$WAYLAND_DISPLAY`, default `wayland-0`) | client (winewayland) | `dlls/winewayland.drv/wayland.c:343`, `:355`, `:356` |
+| PulseAudio/PipeWire (`pa_context_connect`) | client (winepulse) | `dlls/winepulse.drv/pulse.c:444`, `:843` |
+| ALSA (`snd_pcm_open`, `snd_ctl_open`) | client (winealsa) | `dlls/winealsa.drv/alsa.c:240`, `:507`, `:591` |
+| GPU: EGL display; VA-API opens `/dev/dri/card*` or `renderD*` | client (win32u, wined3d) | `dlls/win32u/opengl.c:1884`; `dlls/wined3d/va.c:158`, `:162` |
+| Time zone (`/usr/share/zoneinfo`, `realpath("/etc/localtime")`, `stat`) | client | `ntdll/unix/system.c:326`, `:3111`, `:3151` |
+| DNS (`getaddrinfo`, so libc's `/etc/resolv.conf`, `/etc/nsswitch.conf`, nss modules, a UDP socket made by libc) | **client** (ws2_32 and dnsapi Unix libraries) | `dlls/ws2_32/unixlib.c:753`; `dlls/dnsapi/libresolv.c:342` |
+| Session bus (`dbus_bus_get_private(DBUS_BUS_SESSION)`) | client, only where `wexhost.dll` is loaded | WineExplorer `src/dlls/wexhost/unixlib.c:894`, `src/dlls/wexhost/tray.c:537`; callers `dlls/shell32/shlexec.c:484`, `dlls/windows.applicationmodel/appservice_link.c:197` |
+| System bus (`DBUS_BUS_SYSTEM`) | `mountmgr.sys`, `winebth.sys` (services, not the confined process) | `dlls/mountmgr.sys/dbus.c:557`, `dlls/winebth.sys/dbus.c:1263` |
+| Anonymous sections: `memfd_create`, else a `tmpmap-*` file in the **server** directory or the prefix | **server** | `server/mapping.c:403`, `:330`–`:341`, `:410`–`:424`; global sections `:373` |
+
+`/dev/shm`: no `shm_open` and no `/dev/shm` path in `dlls/ntdll/unix` or `server` (grep for `shm_open|/dev/shm`
+finds nothing), so Wine's own shared memory goes through server-made memfds or temp files that the client receives as
+descriptors. Libraries can still use it (PulseAudio's client uses shared memory for audio; Mesa may) — not checked in
+their source; the `strace` run in the "Uncertain" list decides. Whether Xlib tries the abstract `@/tmp/.X11-unix/X0`
+before the pathname socket is libxtrans behaviour, not our code; both are closed by refusing `socket(AF_UNIX)`.
+Shader caches (`~/.cache/mesa_shader_cache`) are written by Mesa, not by Wine: not line-checked.
 
 ### What each kind needs
 
@@ -142,10 +153,13 @@ Kernel facts:
   ([seccomp(2)](https://man7.org/linux/man-pages/man2/seccomp.2.html)); available on 6.12. Needs `no_new_privs` or
   `CAP_SYS_ADMIN`. Survives `execve`, inherited by children.
 - Landlock: `landlock_restrict_self` restricts **only the calling thread**; threads created later inherit it
-  ([Landlock docs](https://docs.kernel.org/userspace-api/landlock.html)). A flag to restrict all threads at once
-  (`LANDLOCK_RESTRICT_SELF_TSYNC`) was proposed after 6.12; I could not confirm in which release it landed — **not
-  on 6.12** in any case. ABI history: 1 = 5.13 files, 2 = 5.19 `REFER`, 3 = 6.2 `TRUNCATE`, 4 = 6.7 TCP bind/connect,
-  5 = 6.10 `IOCTL_DEV`, 6 = 6.12 signal and abstract-socket scopes, 7 = 6.15 audit logging flags.
+  ([Landlock docs](https://docs.kernel.org/userspace-api/landlock.html)). `LANDLOCK_RESTRICT_SELF_TSYNC` (all
+  threads at once) is **ABI 8 = Linux 7.0**; `LANDLOCK_ACCESS_FS_RESOLVE_UNIX` (connect to pathname Unix sockets)
+  is ABI 9 = 7.1; UDP rights ABI 10 = 7.2; `LANDLOCK_RESTRICT_SELF_NO_NEW_PRIVS` ABI 11. ABI history:
+  1 = 5.13 files, 2 = 5.19 `REFER`, 3 = 6.2 `TRUNCATE`, 4 = 6.7 TCP bind/connect, 5 = 6.10 `IOCTL_DEV`,
+  6 = 6.12 signal and abstract-socket scopes, 7 = 6.15 audit logging flags. ABI meanings from the kernel docs'
+  "Previous limitations" section; ABI-to-release mapping from the [rust-landlock `ABI` enum](https://docs.rs/landlock/latest/landlock/enum.ABI.html),
+  which links each to its kernel commit. **Debian 13's 6.12 has ABI 6**: none of TSYNC, pathname sockets or UDP.
 - **The answer for 6.12:** confine in the creating process **after `fork`, before `execv`** (`process.c:754`–`:785`):
   after `fork` only one thread exists, so no thread is missed, and both filters survive `execv`. No program code of
   the child has run yet, so the child cannot skip it.
@@ -174,7 +188,7 @@ renderers with the lockdown primary token.
 | User + mount namespaces | hide paths, including pathname sockets (X11, bus, server directory) | nothing by itself | ~ms at start | Our server directory and the prefix must be bound in; unprivileged user namespaces are allowed on Debian 13 (not on Ubuntu 24.04 without an AppArmor profile) |
 | PID namespace | hides other processes in `/proc` | — | small | **Breaks** today: the client tells the server its own `getpid()`; inside a PID namespace that number is wrong. The server would have to take the pid from `SO_PEERCRED` (translated by the kernel) |
 | Network namespace | client-made sockets | server-made sockets (all Winsock) | ~ms | Little use, see Landlock TCP |
-| IPC namespace | SysV IPC, POSIX message queues | `/dev/shm` files (a mount question) | small | Wine uses memfd and server sections (not line-checked); harmless |
+| IPC namespace | SysV IPC, POSIX message queues | `/dev/shm` files (a mount question) | small | Wine uses server-made memfds (`server/mapping.c:403`); harmless |
 | Second uid via privileged helper | everything by Unix rights | — | helper at start | Needs root help; the server (unprivileged) could no longer `ptrace` or write `/proc/<pid>/mem` of the child; our `sysrun` group machinery would grow. Owner decision |
 | AppArmor | paths, sockets, signals, by profile | per-process dynamic policy needs root to load | none | Only as a packaged, fixed profile; not the tool here |
 | cgroups v2 | job limits: memory, CPU, pids, `cgroup.kill` (5.14) | UI limits | small | Via systemd's delegated user subtree; UI limits stay in win32u/server |
@@ -183,7 +197,8 @@ renderers with the lockdown primary token.
 | Yama `ptrace_scope` | ptrace of non-descendants | — | — | 0 on Debian; do not rely on it |
 
 Note on Landlock and pathname sockets: `connect` to a pathname Unix socket is not a Landlock file right on 6.12
-(a `LANDLOCK_ACCESS_FS` right for it is under discussion upstream, not merged as far as I could check). Therefore
+(`LANDLOCK_ACCESS_FS_RESOLVE_UNIX` arrives with ABI 9, Linux 7.1; from then on Landlock alone could close X11,
+the bus and Pulse while still allowing a chosen socket, e.g. a filtered bus proxy). Therefore on 6.12
 pathname sockets (X11's `/tmp/.X11-unix/X0`, the session bus, Pulse, Wayland) are closed in step 1 by **seccomp**:
 `socket()` with family `AF_UNIX`, `AF_INET`, `AF_INET6`, `AF_NETLINK` is refused (the family is an integer argument,
 which seccomp can see); `socketpair` stays allowed. Descriptors that exist before the confinement (the inherited
@@ -202,7 +217,8 @@ server socket) keep working, which is the point.
 | `ptrace`, signals, `/proc/<pid>/mem` of other user processes | open (Yama 0) | step 1: Landlock (scopes, ABI 1 ptrace rule, ABI 6 signals) | Measured in GATES. Outside processes can still ptrace the confined one; harmless (they are stronger) |
 | `/proc/self/fd`, `/proc/<pid>` reading | readable | Landlock: allow `/proc/self` only via the read rule on `/proc`; other `/proc/<pid>` of outside domains are refused by the ptrace rule for `mem`, but `cmdline`, `status` stay readable | Information only; a PID namespace would hide it but breaks the pid protocol (part 4) |
 | TCP/UDP to localhost and outside | open, sockets made by the server | step 2: server checks the token's capabilities in `sock.c` before `socket()` (`sock.c:1933`) and `connect` (`:2738`); seccomp blocks client-side sockets | Windows: AppContainer without `internetClient` gets no network; loopback blocked |
-| Shared memory `/dev/shm`, memfd | open | Landlock: no write to `/dev/shm` | Wine's own sections go through the server (to confirm) |
+| Shared memory `/dev/shm`, memfd | open | Landlock: no write to `/dev/shm` | Wine's own sections are server-made memfds or `tmpmap-*` files in the server directory (`server/mapping.c:403`, `:410`–`:424`), received as descriptors, so denying the server directory to the client does not break them; libpulse/Mesa use of `/dev/shm` unverified |
+| DNS in the client | open | step 1: refusing `socket(AF_INET*)` in the client also stops `getaddrinfo` (`ws2_32/unixlib.c:753`) | Right for renderers (Chromium resolves in its network service); a network-service profile (step 5) must allow it or resolve in the server |
 | `/dev/dri` | open | Landlock: renderer gets no read/write; GPU process allowed, `IOCTL_DEV` (ABI 5) cannot be narrowed further | GPU drivers are a known escape surface; Chromium accepts it for the GPU process too |
 | Clipboard, global atoms, hooks | server objects | job UI limits and UIPI in server/win32u (exist partly; not checked here) | On X11 the clipboard is also an X selection: same as the X11 row |
 
@@ -286,11 +302,13 @@ Landlock+seccomp is small.
 
 ## Uncertain, and the experiment that decides
 
-1. Whether `LANDLOCK_RESTRICT_SELF_TSYNC` (or similar) is merged, and from which kernel: read the Landlock docs
-   of the newest release. Does not change the 6.12 plan.
+1. Settled: `LANDLOCK_RESTRICT_SELF_TSYNC` is ABI 8, Linux 7.0 (part 3). Does not change the 6.12 plan; on 7.0+
+   it would allow confining a process that already has threads (e.g. after `LowerToken`), but the fork point stays
+   simpler and needs no version check.
 2. Whether another process can see Landlock membership on 6.12 (`/proc/<pid>/status`): one test in the GATES VM.
-3. Which client-side opens I did not line-check (X11, Wayland, Pulse, Mesa shader cache, DNS, `/dev/shm`): the
-   probe with Landlock in *log* mode is not available on 6.12 (audit is ABI 7, 6.15); instead run a renderer under
-   `strace -f -e trace=%file,%network` once and list.
+3. Wine's own opens are line-checked (part 2). Open: what the *libraries* do beneath them (Xlib/xtrans, libpulse
+   shared memory, Mesa shader cache and `/dev/dri` choice, nss modules for DNS). Landlock's log mode is not on 6.12
+   (audit is ABI 7, 6.15); instead run a renderer and a windowed program under
+   `strace -f -e trace=%file,%network,memfd_create` once and list.
 4. Whether Chromium's renderer under Wine starts at all with step 1 (fonts, shared memory): the first run of step 1.
 5. Upstream Wine/CrossOver prior work: a mailing-list search.
