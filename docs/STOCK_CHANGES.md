@@ -12467,3 +12467,15 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
 - Follow-up on `claude/temporary-display-mode-r2`: `apply_display_settings` clears `TemporaryMode` only after the sources have their new mode, because the
   desktop's process can hear of the driver's change earlier and would move the windows into the game's mode (from reading, not reproduced);
   `move_windows_with_monitors` remembers hidden windows too, and `maximized_rect` takes no more than the system's frame for a window's (BINT-90).
+
+## winex11.drv: the clip window is used only while it is the one the desktop's manager made (B278, Wine branch `claude/clip-window-owner`, 2026-12-25)
+
+- `dlls/winex11.drv/window.c` (`X11DRV_CreateWindow`, `init_clip_window`), `x11drv.h`, `x11drv_main.c`: the X window that confines the cursor belongs to the
+  process that manages the desktop. That process marks it (X property `_WEX_CLIP_WINDOW`, the same value in the window property `__wine_x11_clip_window_mark` of
+  the desktop window). `init_clip_window` returns the window only when it has the mark, at each use, for the id a thread has stored too.
+- `mouse.c`: `ungrab_clipping_window` clears the state of the grab also when the window has gone; `X11DRV_SetCursor` asks `init_clip_window`.
+- `x11drv_main.c` (`ignore_error`): `BadWindow` for the thread's own clip window is ignored, for a manager that ends right after the look at the mark.
+- Why: the server keeps the desktop window, and with it the id, when the manager ends, and the X server gives the ids of a client that has gone to the next one. A
+  program that let the cursor go ended with `BadWindow` (`X_UnmapWindow`), or unmapped, moved and resized a window of its own or of another program.
+- Without a manager the cursor is not confined. The server and its protocol are unchanged, and so is the way a new manager takes a desktop over (B120, B121).
+- Test: `scripts/wexbuild-root/x11-clip-gone.sh`.

@@ -472,6 +472,8 @@ if want bint; then
     x11case remade x11-remade-focus.sh "PASS x11 remade-focus"
     # and does not go below the desktop then; the mouse goes through the holes of windows (BINT-77)
     x11case order x11-remade-order.sh "PASS x11 remade-order"
+    # programs that let the cursor go when the desktop's manager, and with it the window that confines the cursor, has gone (B278)
+    x11case clipgone x11-clip-gone.sh "PASS x11 clip-gone"
     # a program that moves the mouse gets no earlier position back; games, and a native menu that moves it (B322)
     x11case echo x11-mouse-echo.sh "PASS x11 mouse-echo"
     # AltGr in a program that ran before the keyboard's layout came (B340)
