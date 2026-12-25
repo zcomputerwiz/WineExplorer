@@ -9714,7 +9714,7 @@ bx23_cont
 touch "$ROOT/bx23-sync-cm1.cont"
 wait "$BX23CM" 2>/dev/null || true
 grep -q '^cancel-mid=PASS' "$ROOT/bx23-cm1-cli.out" || { tr -d '\r' < "$ROOT/bx23-cm1-cli.out" >&2; cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_cancel_mid_write_keeps_framing (client)"; }
-line="$(bx23_wait_line WexBx23Ov cm1 | tail -1)"
+line="$(bx23_wait_line WexBx23Ov cm1)" || { cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_cancel_mid_write_keeps_framing (no server line)"; }
 # Wait for the final "ok=" summary line (ready=1 and cancelled_done=1 precede it).
 for i in $(seq 1 100); do line="$(grep '^server tag=cm1 case=cancel-mid ok=' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null | tr -d '\r' | head -1)"; [ -n "$line" ] && break; sleep 0.1; done
 grep -q 'ok=1 pending=1 pend_err=997 cancelled=1 cancel_err=995 tail_ok=1 tail_err=0 flush_ok=1 flush_err=0' <<<"$line" ||
@@ -9819,8 +9819,9 @@ ok bxsrv23_rpc_fwd_unread_does_not_hold_stop
 
 # C5 smoke: one client leaves its answer unread (holding one listener thread in FlushFileBuffers); another client
 # still completes normally, and when the unread client is killed the pending flush ends with ERROR_BROKEN_PIPE (109).
-# The client would hold the pipe for 60 s, longer than the wait for the line: only the kill can end it in time.
-wine_as "$STD" "$BX23P" unread WexBx23Byte unr1 60 > "$ROOT/bx23-unread.out" 2>/dev/null &
+# The client would hold the pipe for 200 s, and the flush must end before 150 s: only the kill can end it in that time,
+# also when the other client before it was slow (the time runs from this client's request).
+wine_as "$STD" "$BX23P" unread WexBx23Byte unr1 200 > "$ROOT/bx23-unread.out" 2>/dev/null &
 BX23UNR=$!
 for i in $(seq 1 50); do grep -q '^ok unread:' "$ROOT/bx23-unread.out" 2>/dev/null && break; sleep 0.1; done
 grep -q '^ok unread:' "$ROOT/bx23-unread.out" 2>/dev/null || { cat "$ROOT/bx23-unread.out" >&2; fail "bxsrv23_unread_client_allows_other_clients (unread did not connect)"; }
@@ -9835,7 +9836,7 @@ kill -KILL "$BX23UNRP"
 wait "$BX23UNR" 2>/dev/null || true
 line="$(bx23_wait_line WexBx23Byte unr1)" || { cat "$ROOT/bx23-WexBx23Byte.out" >&2; fail "bxsrv23_unread_client_allows_other_clients (no unread server line)"; }
 ms="$(bx23_ms "$line")"
-grep -q 'ok=0 err=109' <<<"$line" && [ -n "$ms" ] && [ "$ms" -lt 45000 ] || { echo "$line" >&2; fail "bxsrv23_unread_client_allows_other_clients (unread: $line)"; }
+grep -q 'ok=0 err=109' <<<"$line" && [ -n "$ms" ] && [ "$ms" -lt 150000 ] || { echo "$line" >&2; fail "bxsrv23_unread_client_allows_other_clients (unread: $line)"; }
 ok bxsrv23_unread_client_allows_other_clients
 
 pkill -u "$S0U" -f bxsrv23probe64.exe 2>/dev/null || true
