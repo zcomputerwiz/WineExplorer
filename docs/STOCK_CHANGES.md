@@ -12690,3 +12690,14 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   redirect (`no_redirect`: `catroot`, `catroot2`, `driversstore`, `drivers\etc`, `logfiles`, `spool`), now compared as whole names. Before, `spoolss.dll` counted as part of
   `spool`: the 32-bit one replaced the 64-bit one in `system32`, `localspl.dll` did not load, and every 64-bit program that prints got error 1722.
 - Test: `c2_system32_and_syswow64_link_to_dlls_of_their_own_kind`; on installed disks `scripts/lab/installed-disk-widths.sh`.
+
+## The file types of a package in its catalog record (Wine branch `claude/file-types`, 2026-12-24)
+
+- `include/wine/wex_appx_record.h`: `x-filetype <application> <association> <.ext>` lines, checked for the writer and the readers (the server among them):
+  form of the extension, a declared application, each type once per application, at most 512. The kind starts with `x-`, so that an older reader passes over
+  it. The types no application is offered for are a list of their own for whoever writes or uses the types; it does not make a record corrupt.
+- Why: the first part of opening files with a packaged application (BXAML-109, `docs/uwp/DESIGN_FILE_ACTIVATION.md`). `wexappx` writes the lines; nothing reads them
+  for a purpose yet, and nothing is registered with the Explorer (that comes last, with its menu, so that no entry is offered that does nothing).
+- Limits: `SupportsAnyFileType` is not supported, `wexappx` says so; a type that is forbidden or cannot stand in the record is left out with a word, the package
+  is installed.
+- Test: `tests/uwp/filetypes/run-filetypes.sh`.
