@@ -6,6 +6,20 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## server: a described token keeps its user for denial only (BXSRV-45, Wine branch `claude/token-description-flags`, 2026-12-25)
+
+* `server/token.c`: `token_describe()` ends with a word of `WEX_TOKEN_DESC_*` flags when one is set, so far only for a user that counts for denial only (B201);
+  `token_create_described()` takes it over and refuses a flag that it does not know. Nothing changes for a token without the flag. A server from before this refuses a
+  description with the word by its length. No protocol number changes.
+* `token_user_service_account()`, new: whose token it is, by the SID alone. `described_token_bound()`, `link_policy()` (`server/session0.c`) and
+  `token_map_service_user()` ask it, so that a restricted SYSTEM of a session is still bound to its account. `token_service_account()` stays the question
+  whether a token may act as such an account, and says no for denial only.
+* `token_caller_class()` says "user" for every token whose user is for denial only. Until now such a program of a session's system role was its session's
+  agent for session 0's services, and one with Administrators enabled an elevated administrator.
+* Tests: section `s0_deny_only` of `scripts/test_sysrun_server.sh` with `scripts/token-deny-probe.c`, and the caller's class in `s0_hardening`. Run on wexgpo2, 2026-12-25: all eight checks of `s0_deny_only` fail without
+  the change and pass with it. Mixed: a new server of a session with an old session 0 gets every open of such a program refused (errors 233, 6 and 87); an old one with a new
+  session 0 is as before.
+
 ## windows.web.http, winhttp: the web client of applications, and proxies (Wine branch `claude/web-http`, batch 1269, 2026-12-24)
 
 * `dlls/windows.web.http`, new: `Windows.Web.Http` (client, messages, contents, headers and their value classes), its filter `HttpBaseProtocolFilter` with cookies and the check of server certificates, all over winhttp. The first pieces of it leave
