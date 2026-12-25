@@ -37,6 +37,7 @@
 
 #include "wine/debug.h"
 #include "wine/wex_pipe.h"
+#include "wine/wex_shell_start.h"
 #include "wexcaller.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(appsvcbroker);
@@ -173,6 +174,29 @@ static DWORD WINAPI timer_thread( void *arg )
     return 0;
 }
 
+/* the shell is there now: it starts a broker that has its screen (wine/wex_shell_start.h) */
+static DWORD WINAPI no_screen_thread( void *arg )
+{
+    WaitForSingleObject( arg, INFINITE );
+    TRACE( "this broker has no screen and the shell has come: it ends\n" );
+    ExitProcess( 0 );
+}
+
+/* A broker of the session starter. FALSE when the shell has started another one, or has one. */
+static BOOL serve_without_screen(void)
+{
+    HANDLE event, thread;
+    BOOL found;
+    HRESULT hr;
+
+    if (!(event = CreateEventW( NULL, TRUE, FALSE, WEX_SHELL_START_NO_SCREEN_EVENT ))) return TRUE;
+    if (!(thread = CreateThread( NULL, 0, no_screen_thread, event, 0, NULL ))) return TRUE;
+    CloseHandle( thread );
+    hr = wex_shell_start_ask( WEX_SHELL_START_BROKER, NULL, NULL, 10000, NULL, &found );
+    TRACE( "shell %d, %#lx\n", found, hr );
+    return !found || FAILED(hr);
+}
+
 int __cdecl wmain( int argc, WCHAR *argv[] )
 {
     WCHAR name[256], sddl[384], *sid_string;
@@ -199,6 +223,7 @@ int __cdecl wmain( int argc, WCHAR *argv[] )
     own_sid = wex_caller_token_sid( token );
     CloseHandle( token );
     if (!own_sid || !ConvertSidToStringSidW( own_sid, &sid_string )) return 1;
+    if (GetEnvironmentVariableW( L"WEX_NO_SCREEN", NULL, 0 ) && !serve_without_screen()) return 0;
     swprintf( name, ARRAY_SIZE(name), L"%s%s-%lu", APPSERVICE_PIPE_PREFIX, sid_string, own_session );
     /* The user and AppContainers: read, write data and attributes, never FILE_CREATE_PIPE_INSTANCE (0x12018b). The
      * Wine server lets the creator add instances to such a pipe and refuses every other process, so this descriptor

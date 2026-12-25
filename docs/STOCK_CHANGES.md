@@ -12467,3 +12467,12 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
 - Follow-up on `claude/temporary-display-mode-r2`: `apply_display_settings` clears `TemporaryMode` only after the sources have their new mode, because the
   desktop's process can hear of the driver's change earlier and would move the windows into the game's mode (from reading, not reproduced);
   `move_windows_with_monitors` remembers hidden windows too, and `maximized_rect` takes no more than the system's frame for a window's (BINT-90).
+
+## twinapi.appcore, windows.applicationmodel: the shell starts packaged applications for elevated programs, and the app-service broker (2026-12-25)
+
+- `include/wine/wex_shell_start.h` (new, in `include/Makefile.in`): the request and the answer, and the client's side of the shell's pipe.
+- `dlls/twinapi.appcore/activation_manager.c`: an elevated process asks the user's shell to activate the application, which is an ordinary program then; without a
+  shell `E_APPLICATION_ACTIVATION_EXEC_FAILURE`. Before, the application was started with a copy of the elevated token.
+- `dlls/windows.applicationmodel/appservice_link.c`: without a broker the shell is asked first, then the session starter, then an ordinary program starts it itself.
+- WineExplorer: `src/dlls/wexshell/startpipe.c`, `src/programs/appservicebroker/main.c`, `src/wex-appservice-start`; `docs/uwp/APP_SERVICES.md`, section 3.
+- Test: WineExplorer `tests/uwp/shell-start`.
