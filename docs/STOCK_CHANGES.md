@@ -12798,3 +12798,9 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
 - Not measured on Windows, treated alike: `HolographicSpace`, `CompositionCapabilities`, the views and their title bars, the speech recognition session and its result, the access lists.
 - Rule for all of them: nothing may take or release a reference to an object in its destructor (comment in the header).
 - Tests: each module's own.
+
+## twinapi.appcore: the SuspendingOperation has an identity of its own (BXAML-128, Wine branch `claude/suspending-operation`, 2026-12-25)
+
+- `lifecycle.c`: `SuspendingEventArgs` and `SuspendingOperation` were one COM object. .NET ended the application with an `InvalidCastException`. The rule for all WinRT
+  objects: what is another runtime class has another `IUnknown`. The other getters of these modules that hand out a part of their object were looked at: they have.
+- Test: `tests/titlebar.c`, a view that is minimized.
