@@ -12776,3 +12776,15 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   redirect (`no_redirect`: `catroot`, `catroot2`, `driversstore`, `drivers\etc`, `logfiles`, `spool`), now compared as whole names. Before, `spoolss.dll` counted as part of
   `spool`: the 32-bit one replaced the 64-bit one in `system32`, `localspl.dll` did not load, and every 64-bit program that prints got error 1722.
 - Test: `c2_system32_and_syswow64_link_to_dlls_of_their_own_kind`; on installed disks `scripts/lab/installed-disk-widths.sh`.
+
+## winex11.drv: the clip window is used only while it is the one the desktop's manager made (B278, Wine branch `claude/clip-window-owner`, 2026-12-25)
+
+- `dlls/winex11.drv/window.c` (`X11DRV_CreateWindow`, `init_clip_window`), `x11drv.h`, `x11drv_main.c`: the X window that confines the cursor belongs to the
+  process that manages the desktop. That process marks it (X property `_WEX_CLIP_WINDOW`, the same value in the window property `__wine_x11_clip_window_mark` of
+  the desktop window). `init_clip_window` returns the window only when it has the mark, at each use, for the id a thread has stored too.
+- `mouse.c`: `ungrab_clipping_window` clears the state of the grab also when the window has gone, and `grab_clipping_window` leads there then; `X11DRV_SetCursor` asks `init_clip_window`.
+- `x11drv_main.c` (`ignore_error`): `BadWindow` for the thread's own clip window is ignored, for a manager that ends right after the look at the mark.
+- Why: the server keeps the desktop window, and with it the id, when the manager ends, and the X server gives the ids of a client that has gone to the next one. A
+  program that let the cursor go ended with `BadWindow` (`X_UnmapWindow`), or unmapped, moved and resized a window of its own or of another program.
+- Without a manager the cursor is not confined. The server and its protocol are unchanged, and so is the way a new manager takes a desktop over (B120, B121).
+- Test: `scripts/wexbuild-root/x11-clip-gone.sh`.
