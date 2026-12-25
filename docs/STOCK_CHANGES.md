@@ -6148,6 +6148,8 @@ user's Root holds the machine Root's certificates). An earlier version of this c
 2026-12-25 (UWP, Wine branch `claude/file-content-properties`): what a file says about itself (BXAML-112).
 - `dlls/windows.storage/fileprops.c` (new; `folder.c`, `thumbnail.c`, `async.c`, `private.h`, `Makefile.in`): `StorageFile.Properties` with the music, video, image and document properties and `RetrievePropertiesAsync` for about 50 names; before, `Properties` was `E_NOTIMPL`. The picture in a sound file is its thumbnail. `SavePropertiesAsync` is not implemented; another `System.` name than the known ones gives an empty value and a FIXME. Sound and video files are read on a thread of the pool.
 - `dlls/mfsrcsnk`, `dlls/winegstreamer`, `dlls/winedmo`, `include/wine/mfprops.h` (new): both media sources give an `IPropertyStore` for `MF_PROPERTY_HANDLER_SERVICE`, as Windows' do. `winedmo` has two exports more (`winedmo_demuxer_file_tag`, `winedmo_free`), the GStreamer parser ten tags more.
+- `dlls/wintypes/main.c`: a property value that holds an array answers `IReferenceArray<T>` (all 19 types; arrays of objects have no values yet, as before). .NET reads boxed arrays only through it.
+- `dlls/shcore/rastream.c`: an `IStream` over a WinRT stream does not ask the stream for more at its end and gives `S_FALSE`, as on Windows; .NET's stream over memory answers `E_INVALIDARG` there.
 - `include/propkey.h`: the numbers of seven `PKEY_Audio_*` keys corrected (`8b80` is `8b70` on Windows 11), `PKEY_IsFolder` added.
 - Test `dlls/windows.storage/tests/fileprops.c`: makes its own text, WAV and MP3 files; passes on Windows 11 and Wine, x64 and x86. Known difference, not tested: a file with ID3v1 tags only has no title on Windows and has one here.
 
