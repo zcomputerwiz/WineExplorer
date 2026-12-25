@@ -3701,6 +3701,11 @@ if [ "${WEX_E1S6_LAB:-0}" = 1 ]; then
     [ ! -e "/home/$STD/.wine/drive_c/users/.e1s" ] || fail "r8_provision_refuses_bad_input: something was created"
     ok r8_provision_refuses_bad_input
 
+    # The lab's agent reads the accounts map itself, as the user (e1s18_resolve_account_s4 in wexelevate/standard.c; only the lab
+    # build has it). The map is for root and session 0 alone, and since BXSRV-37 the system group, which the agent holds, counts in
+    # the machine root only. So the user may read it here; the next synchronization writes a new file without this right.
+    setfacl -m "u:$STD:r" /etc/wineexplorer/accounts.map || fail "r8_e2e: the agent cannot be given the accounts map"
+
     # the password worker and its supervisor, next to the verifier (removed again at the end of this case)
     install -o root -g root -m 0644 "$SRC/tools/e1s7/supervisor.py" "$LIBEXEC/"
     install -o root -g root -m 0600 /dev/null "$LIBEXEC/pam-audit.log"
