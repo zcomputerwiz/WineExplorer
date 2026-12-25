@@ -2944,11 +2944,24 @@ EOF
     ok vol_keys_not_after_another_boot
     VK_AT="a crash"
     vk_make; pkill -9 -u "$S0U" -x wineserver; s0_stop
+    install -o "$S0U" -m 600 /dev/null "$VF.tmp"   # as one that was killed while it wrote
     [ ! -e "$VF" ] || fail "vol_keys: a session 0 that was killed leaves a file"
     vk_start
     vk "$STD" 64 gone user; vk s0 64 gone machine
     ! tail -n +"$((LOG0 + 1))" "$ROOT/session0.log" | grep -a 'volatile keys' || fail "vol_keys: an error without a file"
+    [ ! -e "$VF.tmp" ] || fail "vol_keys: the temporary file of a killed session 0 stays"
     ok vol_keys_a_crash_leaves_none
+
+    # more than session 0 keeps for a user: this user's keys are lost, all others stay
+    VK_AT="too many keys"
+    vk_make; vk "$STD" 64 fill user 'Software\WexVol\WexVolFill'
+    LOG0="$(wc -l < "$ROOT/session0.log")"
+    s0_stop
+    tail -n +"$((LOG0 + 1))" "$ROOT/session0.log" | grep -a "$USID has more than 16777216 bytes of volatile keys" || fail "vol_keys: too many keys are not reported"
+    [ "$(stat -c %s "$VF")" -lt 16777216 ] && ! grep -aq "^$USID " "$VF" || fail "vol_keys: too many keys are in the file"
+    vk_start
+    vk "$STD" 64 gone user; vk s0 64 check machine
+    ok vol_keys_too_many_for_one_user
     [ "$(server_pid "$STD")" = "$VKPID" ] || fail "vol_keys: the session did not go on"
     vk "$STD" 64 remove user; vk "$ADM" 64 remove user; vk s0 64 remove machine
     touch "$VKD/end"

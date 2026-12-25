@@ -28,6 +28,7 @@
  *   remove  Software\WexVol goes
  *   wait    until FILE exists, so that the session goes on
  *   mark    make the volatile key KEY of the hive; marked: is it there
+ *   fill    the same, with 8 values of 1 MB in it, and as many in a key below it: more than session 0 keeps for a user
  * make, check and remove pass on Windows, one after the other in one logon session. */
 
 #include <windows.h>
@@ -258,6 +259,29 @@ static void mark( const WCHAR *name )
     if (!err) RegCloseKey( key );
 }
 
+static void fill( const WCHAR *name )
+{
+    static BYTE data[1024 * 1024];
+    HKEY key, below = 0;
+    WCHAR value[8];
+    LSTATUS err;
+    int i;
+
+    memset( data, 0xa5, sizeof(data) );
+    err = RegCreateKeyExW( root, name, 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, NULL, &key, NULL );
+    if (!err) err = RegCreateKeyExW( key, L"below", 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, NULL, &below, NULL );
+    check( !err, "make the keys", err );
+    if (err) return;
+    for (i = 0; i < 16 && !err; i++)
+    {
+        swprintf( value, 8, L"%d", i );
+        err = RegSetValueExW( i < 8 ? key : below, value, 0, REG_BINARY, data, sizeof(data) );
+    }
+    check( !err, "16 values of 1 MB", err );
+    RegCloseKey( below );
+    RegCloseKey( key );
+}
+
 static void marked( const WCHAR *name )
 {
     HKEY key;
@@ -288,7 +312,7 @@ int wmain( int argc, WCHAR **argv )
 {
     if (argc < 3 || (wcscmp( argv[2], L"user" ) && wcscmp( argv[2], L"machine" ) && wcscmp( argv[2], L"users" )))
     {
-        printf( "usage: volatile-keys-probe make|check|gone|hold|remove|wait|mark|marked user|machine|users [FILE|KEY]\n" );
+        printf( "usage: volatile-keys-probe make|check|gone|hold|remove|wait|mark|marked|fill user|machine|users [FILE|KEY]\n" );
         return 2;
     }
     if (!wcscmp( argv[2], L"users" )) root = HKEY_USERS;
@@ -319,6 +343,7 @@ int wmain( int argc, WCHAR **argv )
     else if (!wcscmp( argv[1], L"wait" ) && argc > 3) check( wait_for( argv[3] ), "told to go on", 0 );
     else if (!wcscmp( argv[1], L"mark" ) && argc > 3) mark( argv[3] );
     else if (!wcscmp( argv[1], L"marked" ) && argc > 3) marked( argv[3] );
+    else if (!wcscmp( argv[1], L"fill" ) && argc > 3) fill( argv[3] );
     else return 2;
     printf( "%ls=%s\n", argv[1], failures ? "FAIL" : "PASS" );
     return failures != 0;

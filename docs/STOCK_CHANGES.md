@@ -121,11 +121,14 @@ experimental entry below names its feature.
   next one takes them back (`load_volatile_keys`, `load_volatile_user_keys`). /run is empty after a start of the
   computer, and the file also names the boot. Only session 0 does this.
 * The file is session 0's own with mode 600, written under another name and renamed. It is removed before it is used, so
-  a file that brings session 0 down does so once. Each part has its length; a cut file is not used at all.
+  a file that brings session 0 down does so once. Each part has its length; a cut file is not used at all, and of
+  one with a wrong length in it the parts before that are. A temporary file of a session 0 that was killed while it
+  wrote goes at the next start.
+* The text of a hive's keys is made in memory; that stops as soon as it is over the limit (`value_exceeds`).
 * A user's keys go back only to the server process that had them (uid, pid and start time), when it hands its hive over
   again. Until then they stay in memory, and a session 0 that is stopped before that writes them again.
   When that process has ended they go within 10 s, as at a logoff, and their memory is overwritten
-  (`check_volatile_hives`).
+  (`check_volatile_hives`). The reader's line buffers are not: the last lines read may stay in freed memory.
 * A key is made only where none is, below a key that is there and is no link; no link is followed
   (`create_kept_volatile_key`). Class, descriptor, link and time stay; a key without a descriptor of its own has none
   afterwards either. A key of which something cannot be read goes with all below it (`load_keys`).
