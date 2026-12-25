@@ -679,6 +679,19 @@ static void apply_password( void )
     SecureZeroMemory( password, sizeof(password) );
 }
 
+/* "Busy" has two meanings when a password is removed: it is gone and the logon screen does not know yet, or another change is going on
+ * and nothing was done. The accounts service does not say which. */
+static void finish_no_password( DWORD err )
+{
+    if (err == ERROR_BUSY)
+    {
+        SetCursor( LoadCursorW( NULL, (const WCHAR *)IDC_ARROW ) );
+        message( MB_ICONINFORMATION, IDS_MSG_NOPW_BUSY );
+        err = ERROR_CANCELLED;   /* it is said */
+    }
+    finish( err, PAGE_ACCOUNT );
+}
+
 static void set_busy( BOOL busy )
 {
     ua.busy = busy;
@@ -733,7 +746,7 @@ static void remove_own_password( void )
     if (prepared && (err == ERROR_ACCESS_DENIED || err == NERR_PasswordTooShort) && WexPasswordProtectBlank( ua.dlg, utf8, TRUE ))
         WARN( "the protected data still opens without a password\n" );
     set_busy( FALSE );
-    finish( err, PAGE_ACCOUNT );
+    finish_no_password( err );
 done:
     SecureZeroMemory( utf8, sizeof(utf8) );
 }
@@ -830,7 +843,7 @@ static void apply_page( void )
         else
         {
             wait_cursor();
-            finish( account_set_password( current(), L"" ), PAGE_ACCOUNT );
+            finish_no_password( account_set_password( current(), L"" ) );
         }
         break;
     case PAGE_PICTURE: apply_picture(); break;

@@ -145,6 +145,7 @@
 #define IDS_MSG_NO_ACCOUNTS     139
 #define IDS_MSG_DEL_PENDING     140
 #define IDS_MSG_DATA_CLOSES     141
+#define IDS_MSG_NOPW_BUSY       142
 
 #define IDS_ERR_EXISTS          150
 #define IDS_ERR_BAD_NAME        151

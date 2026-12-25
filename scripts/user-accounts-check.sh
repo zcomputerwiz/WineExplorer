@@ -172,7 +172,7 @@ rm -f "$OUT/service.log.pwfail"; touch "$OUT/service.log.pwlost"
 drive "the accounts service does not answer" "$UA" text:1042=new-secret click:1 box:"does not answer" has:1042
 calls "not taken back on a guess" passwd "protect user right" "password root lost"
 rm -f "$OUT/service.log.pwlost"; touch "$OUT/service.log.pwbusy"
-drive "it is removed, but the account does not look so yet" "$UA" text:1042=new-secret click:1 box:"could not be made" has:1042
+drive "it is removed, but the account does not look so yet" "$UA" text:1042=new-secret click:1 box:"may already be removed" has:1042
 calls "not taken back, or the data would close" passwd "protect user right" "password root blank"
 rm -f "$OUT/service.log.pwbusy"; touch "$OUT/service.log.pwlate"
 drive "it is removed, but the answer is an error" "$UA" text:1042=new-secret click:1 box:"does not answer"

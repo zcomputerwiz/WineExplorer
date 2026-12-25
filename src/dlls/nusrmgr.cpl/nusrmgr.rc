@@ -162,6 +162,7 @@ STRINGTABLE
     IDS_MSG_OLD_WRONG "The password is incorrect. Letters in passwords must be typed using the correct case."
     IDS_MSG_OLD_UNCHECKED "Your current password could not be checked, so it was not removed."
     IDS_MSG_DATA_CLOSES "Your saved passwords and keys cannot be kept. They stay closed after your password is removed, until you set the old one again. Remove it all the same?"
+    IDS_MSG_NOPW_BUSY "This computer is still busy with its accounts, so the password may already be removed. Close this window and open User Accounts again in a moment to see whether the account still has one."
     IDS_MSG_NOT_A_PICTURE "%s cannot be read as a picture."
     IDS_MSG_FAILED "The change could not be made.\n\n%s"
     IDS_MSG_NO_ACCOUNTS "The accounts of this computer cannot be shown.\n\n%s"
