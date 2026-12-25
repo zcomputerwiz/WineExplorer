@@ -809,6 +809,8 @@ void browser_create_bars(explorer_info *info, const WCHAR *address_label)
     info->toolbar = CreateWindowExW(0, TOOLBARCLASSNAMEW, NULL,
                                     WS_CHILD | WS_VISIBLE | TBSTYLE_FLAT | TBSTYLE_LIST | TBSTYLE_TOOLTIPS | TBSTYLE_TRANSPARENT |
                                     CCS_NORESIZE | CCS_NODIVIDER, 0, 0, 0, 0, info->rebar, NULL, wexbrowse_module(), NULL);
+    /* The rebar paints the Address caption. Match the Standard Buttons text. */
+    SendMessageW(info->rebar, WM_SETFONT, SendMessageW(info->toolbar, WM_GETFONT, 0, 0), FALSE);
     SendMessageW(info->toolbar, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
     SendMessageW(info->toolbar, TB_SETEXTENDEDSTYLE, 0, TBSTYLE_EX_MIXEDBUTTONS | TBSTYLE_EX_DRAWDDARROWS);
     info->tb_normal = load_strip(214, IDB_BROWSER_TB);
