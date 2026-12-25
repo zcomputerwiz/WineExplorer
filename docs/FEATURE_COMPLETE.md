@@ -50,6 +50,8 @@ RAID roots.
 1. **Fluent and Aero: decided by the owner on 2026-12-23:** "Fluent should be polished. Aero should be functional, but isn't strictly required."
 2. **Wayland: decided by the owner on 2026-12-22.** The milestone may be reached with X11 as the supported session and Wayland as a preview.
    Setup and the session list must then say "preview", and faults that only Wayland has don't hold the milestone.
+   Until BINT-103 is fixed, say with it: in the Wayland session the administrator's consent prompt is not kept apart from Linux programs
+   (they can cover it, take its keyboard input or press its buttons), and the screen behind it is not dimmed.
 3. **Store apps: decided by the owner on 2026-12-23:** yes, and "we should test a selection of packages from the Windows 10 vm and Windows 11 host to
    ensure they 'just work' out of the box". "The Store working should be a goal, so if that hasn't been done yet we can focus on it" (14 and 15).
 4. **Real hardware: decided by the owner on 2026-12-23:** "Yes, we'll do that last. I'll get a PC ready at that point." So the last
