@@ -1905,9 +1905,17 @@ static void paint_window( struct window *w, XserverRegion parent_clip )
         pXFixesIntersectRegion( dpy, glass, glass, shape );
         pXFixesTranslateRegion( dpy, shape, w->x, w->y );
         pXFixesTranslateRegion( dpy, glass, w->x, w->y );
-        /* the opaque part (shape minus glass) keeps its colors: the back buffer has no alpha */
+        /* The opaque part (shape minus glass) keeps its colors: the back buffer has no alpha. When the window as a whole is
+         * translucent, its opacity's share of what is below is taken away first, then the window's share is added; the
+         * picture's own alpha means nothing here (GDI leaves it 0), as in paint_thumbnails (BINT-108). */
         set_paint_clip( shape, parent_clip, glass );
-        composite_window( w, PictOpSrc );
+        if (w->alpha)
+        {
+            XRenderColor share = { 0, 0, 0, w->opacity >> 16 };
+            pXRenderFillRectangle( dpy, PictOpOver, back_picture, &share, w->x - border, w->y - border,
+                                   w->attr.width + 2 * border, w->attr.height + 2 * border );
+        }
+        composite_window( w, w->alpha ? PictOpAdd : PictOpSrc );
         /* the glass part blends with what is below, so the desktop shows through */
         set_paint_clip( glass, parent_clip, 0 );
         if (w->backdrop & WEX_BACKDROP_MICA) paint_mica( w );

@@ -4,7 +4,7 @@
 # x11-scaled-window.sh: windows of programs that know nothing of the DPI, which Wine enlarges, in the X11 session with all
 # DWM settings on, without a VM (BINT-107). A title with the modern frame covers what is behind it; a window with a glass
 # title, a region, a picture with alpha or a colour key looks as at 96 DPI; pieces drawn one after the other show no seams.
-# In the pictures only: a window half transparent as a whole (BINT-108). 64 and 32 bits, at 120 and 144 DPI and at 96,
+# A window half transparent as a whole shows what is behind it (BINT-108). 64 and 32 bits, at 120 and 144 DPI and at 96,
 # where nothing is enlarged.
 # W: the Wine build under test. DPIS. OUT: a folder that does not exist yet; the pictures, the time of a frame (*.txt)
 # and the prefix go there, and nothing is removed. The last line is PASS or FAIL. About three minutes.
@@ -75,6 +75,8 @@ check("a picture with alpha: half red", (260, 240), (128, 64, 0), 3)
 check("a picture with alpha: nothing", (360, 240), back)
 check("a colour key: the black half", (460, 240), (0, 0, 0))
 check("a colour key: the other half", (560, 240), back)
+check("half transparent as a whole: its client area", (700, 270), (128, 192, 128), 8)
+check("half transparent as a whole: its title", (658, 186), (122, 186, 122), 8)   # its shadow is behind it too
 # where the glass title ends: white over the green in some part, never added to it
 edge = [raw[(y * 1280 + 600 * dpi // 96) * 3:][:3] for y in range(40 * dpi // 96, 60 * dpi // 96)]
 worst = max(p[1] - (128 + p[0] * 127 // 255) for p in edge); good = worst <= 6 and max(p[0] for p in edge) == 255; rc |= not good
