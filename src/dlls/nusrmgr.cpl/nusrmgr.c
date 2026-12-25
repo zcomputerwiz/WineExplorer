@@ -379,8 +379,8 @@ static void build_password( void )
     else add_heading( account->blank ? IDS_PW_HEAD_CREATE : IDS_PW_HEAD );
     if (ua.page == PAGE_PASSWORD && !account->blank)
     {
-        add_text( LEFT, y, WIDTH, 3, NULL, IDS_PW_RESET_WARN );
-        y += 32;
+        add_text( LEFT, y, WIDTH, 4, NULL, IDS_PW_RESET_WARN );
+        y += 40;
     }
     add_text( LEFT, y, WIDTH, 1, NULL, IDS_PW_ASK );
     add_edit( IDC_EDIT_PASSWORD, ES_PASSWORD, PASSWORD_MAX, y + 11 );
@@ -556,7 +556,7 @@ static void show_page( enum page page )
             add_text( LEFT, TOP + 56, WIDTH, 1, NULL, IDS_NOPW_ASK );
             add_edit( IDC_EDIT_OLD, ES_PASSWORD, PASSWORD_MAX, TOP + 67 );
         }
-        else add_text( LEFT, TOP + 56, WIDTH, 3, NULL, IDS_PW_RESET_WARN );
+        else add_text( LEFT, TOP + 56, WIDTH, 4, NULL, IDS_PW_RESET_WARN );
         add_buttons( IDS_NOPW_BUTTON );
         break;
     case PAGE_PASSWORD: case PAGE_NEW_PASSWORD: build_password(); break;

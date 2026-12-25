@@ -111,14 +111,14 @@ accounts 2 doradoe
 drive "another user's password" "$UA" shows:"Dora Doe" none:1015 click:1014 has:1043 text:1043=Secret-1 text:1044=Secret-2 click:1 box:"do not match" \
     text:1043=Secret-1 text:1044=Secret-1 click:1 has:1015 shows:"Password protected"
 logged "it is a reset, with a hash" "password doradoe hash"
-drive "changing it warns" "$UA" click:1014 shows:"may not be reachable afterwards" click:2 has:1013
+drive "changing it warns" "$UA" click:1014 shows:"can then no longer be opened" click:2 has:1013
 drive "the name" "$UA" click:1013 has:1040 shows:"stays the same" text:1040="Dora D" click:1 has:1014 shows:"Dora D"
 logged "the full name, not the logon name" "fullname doradoe (Dora D)"
 drive "the type" "$UA" click:1017 has:1050 click:1050 checked:1050 click:1 has:1018 shows:"Computer administrator"
 logged "she is an administrator" "type doradoe 1"
 drive "the picture" "$UA" click:1016 has:1030 disabled:1 key:1030=36 enabled:1 click:1 has:1013
 bus_logged "AccountsService has it, as a PNG" '"op": "SetIconFile", "user": "doradoe"' '"png": true'
-drive "removing the password warns" "$UA" click:1015 shows:"at the logon screen only" shows:"may not be reachable afterwards" none:1042 click:1 has:1014 none:1015
+drive "removing the password warns" "$UA" click:1015 shows:"at the logon screen only" shows:"can then no longer be opened" none:1042 click:1 has:1014 none:1015
 logged "it is blank" "password doradoe blank"
 import -window root "$OUT/account.png"
 drive "deleting, the files stay" "$UA" click:1018 has:1057 has:1058 click:1057 shows:"stay on this computer" click:1 has:1012 close gone
