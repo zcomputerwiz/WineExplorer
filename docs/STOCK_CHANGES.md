@@ -12297,4 +12297,5 @@ without the host, as before.
 - `include/wine/wex_media_frames.h` (new, in `include/Makefile.in`): a private interface of the player that copies the newest picture, for the XAML framework, which draws by itself.
 - `dlls/windows.media/tracks.c` (new), `playbackitem.c`, `mediasource.c`, `include/windows.media.core.idl`: `AudioTrack` and `VideoTrack` with their encoding properties, the
   track lists of a `MediaPlaybackItem` and their events.
+- `engine.c`, Wine branch `claude/media-seek`: after a seek the player tells the target until the media engine has arrived there (2 s at most), as Windows does.
 - Tests: the present ones of `windows.media` and the player. None has a video yet; measured with probes on Windows 11.
