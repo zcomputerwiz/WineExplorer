@@ -12478,6 +12478,6 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
   shell `E_APPLICATION_ACTIVATION_EXEC_FAILURE`. Before, the application was started with a copy of the elevated token.
 - `dlls/windows.applicationmodel/appservice_link.c`: without a broker the shell is asked first, then the session starter, then an ordinary program starts it itself.
 - `windows.security.authentication.web.core/broker.c`: asks the shell for the token broker first (`WEX_SHELL_START_TOKEN_BROKER`), elevated programs too;
-  only without a shell does an ordinary program start it itself.
+  only without a shell, or when that cannot, does an ordinary program start it itself; an elevated or sandboxed one never.
 - WineExplorer: `src/dlls/wexshell/startpipe.c`, `src/programs/appservicebroker/main.c`, `src/wex-appservice-start`; `docs/uwp/APP_SERVICES.md`, section 3.
 - Test: WineExplorer `tests/uwp/shell-start`.

@@ -403,6 +403,12 @@ int __cdecl wmain( int argc, WCHAR *argv[] )
     }
     if (!OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &token )) return 1;
     own_sid = token_user_sid( token );
+    if (!wex_token_is_ordinary( token ))
+    {
+        ERR( "the token broker does not run with a sandbox's token\n" );
+        CloseHandle( token );
+        return 1;
+    }
     if (__wine_elevation_enforced() && token_is_elevated( token ))
     {
         ERR( "the token broker does not run elevated\n" );
