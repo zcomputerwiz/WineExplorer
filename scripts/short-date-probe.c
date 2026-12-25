@@ -21,7 +21,7 @@ int main(void)
         L"smn", L"smn-FI", L"sq", L"sq-AL", L"sq-MK", L"sq-XK", L"sv-FI",
         L"tg", L"tg-Cyrl", L"tg-Cyrl-TJ", L"tr", L"tr-CY", L"tr-TR"
     };
-    const SYSTEMTIME date = {2026, 1, 0, 2};
+    const SYSTEMTIME date = {.wYear = 2026, .wMonth = 1, .wDay = 2};
     WCHAR pattern[128], formatted[128];
     DWORD i;
 
