@@ -571,6 +571,23 @@ DWORD WINAPI WexLocaleSet( const char *locale, const char *layout )
     return params.err;
 }
 
+DWORD WINAPI WexKeyboardSetNow( const char *model, const char *layout, const char *variant, const char *options )
+{
+    struct keyboard_set_now_params params = {0};
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    if (!layout || !layout[0]) return ERROR_INVALID_PARAMETER;
+    if (model && strlen( model ) >= sizeof(params.model)) return ERROR_INVALID_PARAMETER;
+    if (strlen( layout ) >= sizeof(params.layout)) return ERROR_INVALID_PARAMETER;
+    if (variant && strlen( variant ) >= sizeof(params.variant)) return ERROR_INVALID_PARAMETER;
+    if (options && strlen( options ) >= sizeof(params.options)) return ERROR_INVALID_PARAMETER;
+    if (model) strcpy( params.model, model );
+    strcpy( params.layout, layout );
+    if (variant) strcpy( params.variant, variant );
+    if (options) strcpy( params.options, options );
+    WEXHOST_CALL( keyboard_set_now, &params );
+    return params.err;
+}
+
 DWORD WINAPI WexRootPasswordSet( const char *password )
 {
     struct root_pass_set_params params = {0};
@@ -638,6 +655,8 @@ DWORD WINAPI WexNetConnectWifi( const char *ssid, const char *passphrase, BOOL s
     DWORD ret;
 
     if (!unix_ready || !ssid) return ERROR_NOT_SUPPORTED;
+    if (strlen( ssid ) >= sizeof(params.ssid) ||
+        (passphrase && strlen( passphrase ) >= sizeof(params.passphrase ))) return ERROR_BUFFER_OVERFLOW;
     memset( &params, 0, sizeof(params) );
     lstrcpynA( params.ssid, ssid, sizeof(params.ssid) );
     if (passphrase) lstrcpynA( params.passphrase, passphrase, sizeof(params.passphrase) );

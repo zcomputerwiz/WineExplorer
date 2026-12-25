@@ -68,7 +68,8 @@ for on in 0 1; do
         lab_step reg-$v ./wine reg add 'HKCU\Software\WineExplorer\Shell' /v $v /t REG_DWORD /d $on /f
     done
     timeout 30 ./server/wineserver -k; timeout 30 ./server/wineserver -w; sleep 1
-    (timeout 400 ./wine explorer.exe /desktop=Default,1280x800 /shell >>"$OUT/shell.log" 2>&1 &); sleep 15
+    # one round takes about 410 s; when this limit ends the shell, no window gets the mouse any more
+    (timeout 1200 ./wine explorer.exe /desktop=Default,1280x800 /shell >>"$OUT/shell.log" 2>&1 &); sleep 15
     for a in x86_64 i686; do
         what="$a, settings $on"; log=$OUT/order-$a-$on.txt
         xdotool mousemove 600 350

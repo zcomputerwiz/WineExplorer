@@ -147,7 +147,7 @@ unset -f sleep
 
 # Fake Xorg sends a displayfd event (or EOF); only an owned sleep process is launched and killed.
 printf '%s\n' '#!/bin/bash' \
-    '[ "$*" = ":0 vt7 -nolisten tcp -noreset -keeptty -verbose 3 -displayfd 3" ] || exit 2' \
+    '[ "$*" = ":0 vt7 -nolisten tcp -noreset -keeptty -s 0 -dpms -verbose 3 -displayfd 3" ] || exit 2' \
     '[ "$XORG_EVENT" != eof ] || exit 1' \
     'printf "%s\n" "$XORG_EVENT" >&3' 'exec sleep 60' > "$scratch/bin/Xorg"
 chmod +x "$scratch/bin/Xorg"

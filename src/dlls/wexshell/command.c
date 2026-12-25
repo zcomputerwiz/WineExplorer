@@ -25,6 +25,7 @@
 #include <shlwapi.h>
 #include "wexshell.h"
 #include "wexbrowse.h"
+#include "wexfilenames.h"
 #include "wextheme.h"
 #include "wexpower.h"
 #include "wexnet.h"
@@ -231,7 +232,7 @@ BOOL desktop_delete_path(HWND owner, const WCHAR *path)
     op.wFunc = FO_DELETE;
     op.pFrom = from;
     op.fFlags = FOF_ALLOWUNDO;
-    return !SHFileOperationW(&op) && !op.fAnyOperationsAborted;
+    return file_names_usable(owner, from) && !SHFileOperationW(&op) && !op.fAnyOperationsAborted;
 }
 
 static void run_desktop_action(BOOL deleting)

@@ -1,0 +1,33 @@
+/*
+ * Fluent Open Theme Resource Script
+ *
+ * Copyright 2026 WineExplorer contributors
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+
+#define REACTOS_VERSION_DLL
+#define REACTOS_STR_FILE_DESCRIPTION	"Fluent Open Visual Style\0"
+#define REACTOS_STR_INTERNAL_NAME	"FluentOpen\0"
+#define REACTOS_STR_ORIGINAL_FILENAME	"Fluent.msstyles\0"
+#include <reactos/version.rc>
+
+#include <windows.h>
+
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+
+1 COLORNAMES					{L"NormalColor\0Fluent\0\0"}
+COMBO COMBODATA					{0x0002,0x0002, 0x0000, 0x0002, 0x0001, 0x0003,}
+1 PACKTHEM_VERSION				{0x03,}
+1 FILERESNAMES					{L"NORMALFLUENT_INI\0NORMALFLUENT_INI\0NORMALFLUENT_INI\0NORMALFLUENT_INI\0\0"}
+1 SIZENAMES						{L"NormalSize\0Default\0\0"}
+1 MINDEPTH						{0x000F,0x000F,0x0000,}
+
+NORMALFLUENT_INI TEXTFILE			"textfiles/NormalFluent_utf16.INI"
+THEMES_INI TEXTFILE				{L"\r\n"}
+
+/* the pictures, made by parts.py */
+#include "parts.rc"
+
+#ifdef LANGUAGE_EN_US
+#include "lang/en-US.rc"
+#endif

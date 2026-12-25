@@ -26,6 +26,9 @@
 #            as flaky only when the rerun matches, the batch run had a summary, the batch does not change the
 #            module, and the test was not flaky in the last two batches (/var/tmp/wex-batch/flaky-history.txt).
 #            A changed module with tests but no baseline row fails the batch until it has one.
+#            A test that ran fewer than three quarters of the tests it ran in the last batch fails too: a part that
+#            skips itself has no failures (/var/tmp/wex-batch/module-counts.txt; WEX_HARNESS_FEWER_OK="MODULE:TEST ..."
+#            when fewer are meant).
 #   appsvc   the app-service fixtures (broker, client, packaged, wexappx, XAML) and the U1.1 fixture from /root/u11-fx
 #   bint     the Wayland frame rounding sweep (BINT-7); the shell and programs killed in the X11 session (BINT-57; the
 #            Wayland session's case runs in the wexcomp step, which builds the compositor)
@@ -65,6 +68,11 @@ fail() { FAILED+=("$*"); echo "FAIL $*"; }
 note() { NOTES+=("$*"); echo "NOTE $*"; }
 want() { [[ " $STEPS " == *" $1 "* ]]; }
 keep() { mkdir -p "$K"; cp -a "$@" "$K/" 2>/dev/null; }
+# A test in a network namespace of its own: all WSL distributions share one, and with it the abstract sockets of their X
+# servers, so a program started in another one could open its window on the test's screen (batch 1271,
+# x11-two-monitors.sh), and a test whose display number another one uses as well gets no window at all (batch 1272, the
+# first module tests: xvfb-run -a looks only at the files of its own distribution). With nothing but the loopback device.
+alone() { unshare -n bash -c 'ip link set lo up || exit 97; exec "$@"' alone "$@"; }
 keepas() { mkdir -p "$K"; cp -a "$1" "$K/$2" 2>/dev/null; }   # one file under a name of its own
 
 : > "$H/step"
@@ -189,17 +197,17 @@ if want static; then
     # then run with new clients, or a user's server with another session 0, unnoticed (batches 1262 to 1264, 2026-12-22)
     if [ $KNOWN = 1 ]; then
         wold=$("${SGIT[@]}" rev-parse "$BASE:wine") wnew=$("${SGIT[@]}" rev-parse "$REV:wine")
-        proto()   # the file that holds the protocol, the header and the name of its number
-        {
-            local old new
-            "${G[@]}" --git-dir="$SHARED/modules/wine" diff --quiet "$wold" "$wnew" -- "$1" && return
-            old=$("${G[@]}" --git-dir="$SHARED/modules/wine" show "$wold:$2" 2>/dev/null | sed -n "s/^#define $3 *\([0-9]*\).*/\1/p")
-            new=$("${G[@]}" --git-dir="$SHARED/modules/wine" show "$wnew:$2" 2>/dev/null | sed -n "s/^#define $3 *\([0-9]*\).*/\1/p")
-            echo "$1 changed: $3 $old, now $new"
-            [ "${new:-0}" -gt "${old:-0}" ] || fail "$1 changed and $3 did not rise ($old, $new)"
-        }
-        proto server/protocol.def include/wine/server_protocol.h SERVER_PROTOCOL_VERSION
-        proto include/wine/wex_session0.h include/wine/wex_session0.h WEX_SESSION0_VERSION
+        # (a number may stay when the change only adds at the end: protocol-check.py says when, and which way it passed)
+        P=$H/protocol; rm -rf "$P"; mkdir -p "$P"
+        "${SGIT[@]}" show "$REV:scripts/lab/protocol-check.py" > "$P/check.py" || fail "no scripts/lab/protocol-check.py at $REV"
+        for f in server/protocol.def include/wine/server_protocol.h include/wine/wex_session0.h; do
+            "${G[@]}" --git-dir="$SHARED/modules/wine" show "$wold:$f" > "$P/old-${f##*/}" || fail "no $f in the Wine of $BASE"
+            "${G[@]}" --git-dir="$SHARED/modules/wine" show "$wnew:$f" > "$P/new-${f##*/}" || fail "no $f in the Wine of $REV"
+        done
+        ( cd "$P" && python3 check.py server old-protocol.def new-protocol.def old-server_protocol.h new-server_protocol.h ) ||
+            fail "server/protocol.def changed and SERVER_PROTOCOL_VERSION did not rise (scripts/lab/protocol-check.py)"
+        ( cd "$P" && python3 check.py link old-wex_session0.h new-wex_session0.h ) ||
+            fail "include/wine/wex_session0.h changed and WEX_SESSION0_VERSION did not rise (scripts/lab/protocol-check.py)"
     fi
     # the vendors' licence texts as reviewed: a component whose text has gone or changed cannot be installed any more, and no
     # other check installs uwp-frameworks or vcrun2022 (BXAML-88). Reads only; no answer from the network is no failure.
@@ -213,7 +221,7 @@ if want static; then
     # test_oobe_review_layout fails on master (its probe string is gone from oobe.c); the test_g4_*, test_graphics_*,
     # test_gate_e_* and test_webview2_* files belong to the graphics lab.
     STATIC_ROOT="test_safemode test_font_tables test_runtime_repairs test_component_uwp_frameworks test_oobe_bridge test_oobe_review test_harness_watchdog test_harness_wait_capture"
-    STATIC_USER="test_assembly_registration test_component_machine_wine test_component_powershell test_component_terms test_component_uwp_xaml test_oobe_capture_audit test_timesync1 test_wexcommon test_wexrootsvc test_kbcheck test_conflict_markers test_package_versions test_secureboot"
+    STATIC_USER="test_assembly_registration test_component_machine_wine test_component_powershell test_component_terms test_component_uwp_xaml test_oobe_capture_audit test_timesync1 test_wexcommon test_wexrootsvc test_kbcheck test_protocol_check test_conflict_markers test_package_versions test_secureboot"
     # shell tests, as root (bash FILE): setup's permission pass and rollback, with accounts and folders of its own in /tmp
     STATIC_SH="test_b3_machine_root"
     # from a copy with git's file modes (the D: worktree shows every file executable), where wextest can read it. The
@@ -247,9 +255,30 @@ fi
 # ---- Wine tests of the batch build against the baseline -------------------------------------------------------------
 BL=$D/scripts/lab/module-test-baseline.txt
 bl_rows() { grep -v '^[[:space:]]*#' "$BL" | awk 'NF >= 3'; }
-modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: no summary line) into its .res
+MODLIMIT=${WEX_HARNESS_MODTEST_LIMIT:-900}
+record_hang() # prefix: the threads of its processes with what they wait for, and backtraces of the test, explorer and the server.
+              # A rare hang (B355) leaves nothing else to look at: the time limit ends the test.
 {
-    local dt=$1 a=$2 sfx=${3:-} d=${1%%:*} t=${1#*:} e dir iv ru flags n rc
+    local q t
+    date; cat /proc/loadavg
+    for q in $(grep -l -z -x -a -F "WINEPREFIX=$1" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3); do
+        echo "######## $q $(tr '\0' ' ' < "/proc/$q/cmdline" | cut -c1-160)"
+        for t in /proc/"$q"/task/*; do echo "  ${t##*/} $(cat "$t/comm") $(sed 's/.*) //; s/ .*//' "$t/stat") $(cat "$t/wchan")"; done
+    done
+    command -v gdb >/dev/null || { echo "no gdb: no backtraces"; return; }
+    for q in $(grep -l -z -x -a -F "WINEPREFIX=$1" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3); do
+        # (by the command line: the kernel cuts a name after 15 letters)
+        case "$(cat "/proc/$q/comm")" in timeout|xvfb-run|Xvfb|sh|bash|runuser|env) continue ;; esac
+        case "$(tr '\0' ' ' < "/proc/$q/cmdline")" in *_test.exe*|*explorer.exe*|*wineserver*) ;; *) continue ;; esac
+        echo "######## backtraces of $q $(cat "/proc/$q/comm")"
+        awk '$6 ~ /\.(dll|exe|drv|so|sys|cpl)/ && !s[$6]++ { sub(/-.*/, "", $1); print "  module " $1 " " $6 }' "/proc/$q/maps"
+        timeout 20 gdb -p "$q" -batch -ex 'set pagination off' -ex 'thread apply all bt 24' 2>/dev/null | grep -v -E '^\[New|^warning'
+    done
+}
+modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: no summary line; -2: no failures, but an
+          # exit code, 124 when it hung after the summary), its exit code and the number of tests that ran into its .res
+{
+    local dt=$1 a=$2 sfx=${3:-} d=${1%%:*} t=${1#*:} e dir iv ru flags n c rc w seal
     e=$B/dlls/$d/tests/$a-windows/${d}_test.exe
     dir=/var/tmp/wt$TAG-$d-$t-$a$sfx
     rm -rf "$dir"; mkdir -p "$dir"
@@ -260,21 +289,36 @@ modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: 
     # the failure count differs from the baseline (no repeat loops; -all everywhere else)
     wd=-all; [ "$dt" != rpcrt4:server ] || wd=err+all,warn+rpc,warn+ncacn_np,+pid,+tid,+timestamp
     ru=; if [[ " $flags" == *" user "* ]]; then chown wextest: "$dir"; ru="runuser -u wextest -- env HOME=$dir"; fi
-    ( cd "$dir" && $ru env -u WAYLAND_DISPLAY -u XDG_RUNTIME_DIR $iv WINEPREFIX=$dir/pfx WINEDEBUG=$wd \
-        timeout 900 xvfb-run -a -s '-screen 0 1280x800x24' "$B/wine" "$e" "$t" > win.log 2> debug.log ); rc=$?
+    # a minute before the limit, what it hangs in is written down
+    ( trap 'kill $s 2>/dev/null' TERM; sleep $((MODLIMIT - 60)) & s=$!; wait $s && record_hang "$dir/pfx" > "$dir/hang.log" 2>&1 ) >/dev/null 2>&1 &
+    w=$!
+    seal=alone; case "$dt" in msxml3:httpreq|windows.web.http:http) seal= ;; esac   # they ask servers on the network
+    ( cd "$dir" && $seal $ru env -u WAYLAND_DISPLAY -u XDG_RUNTIME_DIR $iv WINEPREFIX=$dir/pfx WINEDEBUG=$wd \
+        timeout $MODLIMIT xvfb-run -a -s '-screen 0 1280x800x24' "$B/wine" "$e" "$t" > win.log 2> debug.log ); rc=$?
+    kill $w 2>/dev/null; wait $w 2>/dev/null
     # apart while it runs, or a line of the debug channels can land inside the summary (rpcrt4:server in batch 1265: passed,
     # and read as "ended without a summary")
-    { echo "---- standard error"; cat "$dir/debug.log"; } >> "$dir/win.log"
-    n=$(grep -a 'tests executed' "$dir/win.log" | tail -1 | sed -n 's/.*, \([0-9]*\) failures\{0,1\}).*/\1/p')
-    echo "${n:--1} $rc" > "$H/mod/$d-$t-$a$sfx.res"
+    { echo "---- standard error"; cat "$dir/debug.log"; [ ! -s "$dir/hang.log" ] || { echo "---- it hung"; cat "$dir/hang.log"; }; } >> "$dir/win.log"
+    # a test that starts itself as a child has a result line for each; the test's own is the one with the most tests, whichever ends last
+    n= c=; read -r c n < <(sed -n 's/.*[^0-9]\([0-9][0-9]*\) tests executed.*, \([0-9]*\) failures\{0,1\}).*/\1 \2/p' "$dir/win.log" | sort -n | tail -1)
+    [ "$n" != 0 ] || [ "$rc" = 0 ] || n=-2
+    echo "${n:--1} $rc ${c:-0}" > "$H/mod/$d-$t-$a$sfx.res"
     find "$dir" -mindepth 1 -maxdepth 1 ! -name win.log -exec rm -rf {} +
+}
+# How many tests ran, per batch: "TAG MODULE:TEST ARCH COUNT" per line. A count that is refused is not written, or the
+# next batch would take it for the usual one.
+COUNTS=$L/module-counts.txt
+fewer_tests() # module:test, arch, count: true, and says it, when that is under three quarters of the last other batch's
+{
+    awk -v k="$1 $2" -v t="$TAG" -v n="$3" '$1 != t && $2 " " $3 == k { p = $4; b = $1 }
+        END { if (p < 20 || n * 4 >= p * 3) exit 1; print n " tests ran, " p " in " b }' "$COUNTS"
 }
 if want modules; then
     echo modules > "$H/step"
     echo "== Wine tests on the batch build, both architectures, Xvfb $(date +%T)"
     rm -rf "$H/mod"; mkdir -p "$H/mod"
     # flaky differences of earlier batches: "TAG MODULE:TEST ARCH COUNT BASELINE" per line (vm-prune.sh leaves the file)
-    HIST=$L/flaky-history.txt; touch "$HIST"
+    HIST=$L/flaky-history.txt; touch "$HIST" "$COUNTS"
     # and "TAG -" for every run, so "the last two batches" counts batches, not only the ones with a flaky test
     PRIOR_FLAKY=$(awk -v t="$TAG" '$1 != t && !s[$1]++ { print $1 }' "$HIST" | tail -2 | tr '\n' ' ')
     grep -q "^$TAG -\$" "$HIST" || echo "$TAG -" >> "$HIST"
@@ -313,11 +357,11 @@ if want modules; then
         read -r _ w64 w32 _ < <(bl_rows | awk -v k="$dt" '$1 == k')
         for a in x86_64 i386; do
             w=$w64; [ $a = x86_64 ] || w=$w32
-            read -r n rc < "$H/mod/$d-$t-$a.res" 2>/dev/null || n=missing
+            c=0 run=; read -r n rc c < "$H/mod/$d-$t-$a.res" 2>/dev/null || n=missing
             if [ "$n" = noexe ]; then fail "$dt $a: no test program in the build"; continue; fi
             if [ "$n" != "$w" ]; then
                 modtest "$dt" $a .rerun
-                read -r n2 rc2 < "$H/mod/$d-$t-$a.rerun.res"
+                read -r n2 rc2 c < "$H/mod/$d-$t-$a.rerun.res"; run=.rerun
                 keepas "/var/tmp/wt$TAG-$d-$t-$a/win.log" "$d-$t-$a.first.log"
                 keepas "/var/tmp/wt$TAG-$d-$t-$a.rerun/win.log" "$d-$t-$a.rerun.log"
                 if [ "$dt" = rpcrt4:server ]; then   # the trace log is big: compressed, and its size said once
@@ -327,6 +371,7 @@ if want modules; then
                 why=
                 if [ "$n2" != "$w" ]; then why="$n2 failures alone too"
                 elif [ "$n" = -1 ]; then why="the batch run ended without a summary (a crash or a timeout)"
+                elif [ "$n" = -2 ]; then why="the batch run had no failures but ended with exit code $rc"
                 elif changed_mod "$d"; then why="the batch changes $d"
                 elif awk -v k="$dt $a" -v p="$PRIOR_FLAKY" 'BEGIN { split(p, t, " ") } { for (i in t) if ($1 == t[i] && $2 " " $3 == k) f = 1 } END { exit !f }' "$HIST" 2>/dev/null; then
                     why="it was flaky in one of the last two batches as well"
@@ -341,6 +386,12 @@ if want modules; then
                 fi
                 [ "$dt" != rpcrt4:server ] || gzip -9f "$K/$d-$t-$a.first.log" "$K/$d-$t-$a.rerun.log" 2>/dev/null
             elif [ "$w" != 0 ]; then known="$known $dt/$a=$w"
+            fi
+            if [[ " ${WEX_HARNESS_FEWER_OK:-} " != *" $dt "* ]] && less=$(fewer_tests "$dt" $a "${c:-0}"); then
+                keepas "/var/tmp/wt$TAG-$d-$t-$a$run/win.log" "$d-$t-$a.fewer.log"
+                fail "$dt $a: $less; a part of the test skips itself? $K/$d-$t-$a.fewer.log"
+                grep -a 'Tests skipped' "$K/$d-$t-$a.fewer.log" | sort | uniq -c | sort -rn | head -5 | cut -c1-200
+            else echo "$TAG $dt $a ${c:-0}" >> "$COUNTS"
             fi
         done
     done
@@ -358,13 +409,13 @@ if want appsvc; then
       bash "$R/tests/uwp/appservice/broker/build-brokertest.sh" "$D/wine" "$X/bout" > "$X/broker-build.log" 2>&1; ok "brokertest build" $?
       # the broker's warnings are kept with every run (BXAML-65: a failed check without them could not be explained);
       # they go to the test's log and so into summary.txt
-      WINEDEBUG=warn+appsvcbroker xvfb-run -a bash "$R/tests/uwp/appservice/broker/run-broker.sh" $B "$X/bout" "$X/broker-run" > "$X/broker.log" 2>&1; ok brokertest $?
+      WINEDEBUG=warn+appsvcbroker alone xvfb-run -a bash "$R/tests/uwp/appservice/broker/run-broker.sh" $B "$X/bout" "$X/broker-run" > "$X/broker.log" 2>&1; ok brokertest $?
       grep -a -E 'FAIL|overall=' "$X/broker-run/summary.txt" 2>/dev/null | head -12 | cut -c1-200
       bash "$R/tests/uwp/appservice/client/build-clienttest.sh" "$D/wine" $B "$X/cout" > "$X/client-build.log" 2>&1; ok "clienttest build" $?
-      xvfb-run -a bash "$R/tests/uwp/appservice/client/run-client.sh" $B "$X/cout" "$X/client-run" > "$X/client.log" 2>&1; ok clienttest $?
+      alone xvfb-run -a bash "$R/tests/uwp/appservice/client/run-client.sh" $B "$X/cout" "$X/client-run" > "$X/client.log" 2>&1; ok clienttest $?
       grep -a -E 'FAIL|overall=' "$X/client-run/summary.txt" 2>/dev/null | head -12 | cut -c1-200
       for m in single default; do
-        xvfb-run -a bash "$R/tests/uwp/appservice/run-wine.sh" $B /root/appsvc-fixture "$X/fx-$m" $m > "$X/fx-$m.log" 2>&1; rc=$?
+        alone xvfb-run -a bash "$R/tests/uwp/appservice/run-wine.sh" $B /root/appsvc-fixture "$X/fx-$m" $m > "$X/fx-$m.log" 2>&1; rc=$?
         echo "fixture $m last=[$(tail -1 "$X/fx-$m.log")] PASS=$(grep -c '^PASS' "$X/fx-$m.log") FAIL=$(grep -c 'FAIL ' "$X/fx-$m.log")"
         grep -a 'FAIL ' "$X/fx-$m.log" | head -6 | cut -c1-200
         ok "fixture $m" $rc
@@ -373,12 +424,12 @@ if want appsvc; then
       for f in register-wine.py run-wine-packaged.sh test-wexappx.sh AppxManifest.xml context-negatives.c expected.txt observations.txt; do cp "$R/tests/uwp/u1_0/$f" "$FX/"; done
       x86_64-w64-mingw32-gcc -O2 -Wall -municode -o "$FX/x64/context-negatives.exe" "$FX/context-negatives.c" -lntdll; ok "context-negatives x64 build" $?
       i686-w64-mingw32-gcc -O2 -Wall -municode -o "$FX/x86/context-negatives.exe" "$FX/context-negatives.c" -lntdll; ok "context-negatives x86 build" $?
-      flock -o -s /mnt/wsl/wex-timing.lock env -u WAYLAND_DISPLAY xvfb-run -a bash "$FX/run-wine-packaged.sh" $B "$FX" "$X/pk-res" > "$X/pk.log" 2>&1; ok packaged $?
+      alone flock -o -s /mnt/wsl/wex-timing.lock env -u WAYLAND_DISPLAY xvfb-run -a bash "$FX/run-wine-packaged.sh" $B "$FX" "$X/pk-res" > "$X/pk.log" 2>&1; ok packaged $?
       grep -a -E 'PASS expected|PASS context|FAIL|overall=' "$X/pk.log" | head -12 | cut -c1-200
       cp $B/programs/wexappx/x86_64-windows/wexappx.exe "$FX/wexappx.exe"
-      flock -o -s /mnt/wsl/wex-timing.lock env -u WAYLAND_DISPLAY xvfb-run -a bash "$FX/test-wexappx.sh" $B "$FX" "$X/wx-res" > "$X/wx.log" 2>&1; ok wexappx $?
+      alone flock -o -s /mnt/wsl/wex-timing.lock env -u WAYLAND_DISPLAY xvfb-run -a bash "$FX/test-wexappx.sh" $B "$FX" "$X/wx-res" > "$X/wx.log" 2>&1; ok wexappx $?
       grep -a 'FAIL' "$X/wx.log" | head -6 | cut -c1-200
-      ( cd "$R" && env -u WAYLAND_DISPLAY xvfb-run -a bash tests/uwp/appservice/xaml/run-wine.sh $B /root/xbgfx /mnt/d/WSL/wex-iso/component-cache/uwp-xaml "$X/xaml-run" > "$X/xaml.log" 2>&1 ); ok xaml $?
+      ( cd "$R" && alone env -u WAYLAND_DISPLAY xvfb-run -a bash tests/uwp/appservice/xaml/run-wine.sh $B /root/xbgfx /mnt/d/WSL/wex-iso/component-cache/uwp-xaml "$X/xaml-run" > "$X/xaml.log" 2>&1 ); ok xaml $?
       grep -a -E '^(PASS|FAIL)|overall=' "$X/xaml.log" | head -12 | cut -c1-200
       # the U1.1 fixture (lifecycle, package API, application data, storage, resources). view.exe is built on the
       # Windows host: /root/u11-fx is the unpacked tar of tests/uwp/u1_1/make-fixture.ps1. Status 2: the checks did
@@ -405,7 +456,7 @@ if want bint; then
     tail -1 "$H/bint-regress.log" | grep -q '^PASS' || { keep "$H/bint-regress.log"; fail "BINT-7: the old mapping is not caught"; }
     echo "== BINT-57 shell-kill, X11 $(date +%T)"
     SKPFX=/root/$TAG-x11sk-pfx; [ ! -d "$SKPFX" ] || WINEPREFIX=$SKPFX "$B/server/wineserver" -k 2>/dev/null; rm -rf "${SKPFX:?}"
-    W=$B OUT="$H/x11sk" WINEPREFIX=$SKPFX timeout 900 bash "$R/scripts/wexbuild-root/x11-shell-kill.sh" > "$H/x11-shell-kill.log" 2>&1; rc=$?
+    W=$B OUT="$H/x11sk" WINEPREFIX=$SKPFX alone timeout 900 bash "$R/scripts/wexbuild-root/x11-shell-kill.sh" > "$H/x11-shell-kill.log" 2>&1; rc=$?
     grep -a '^NOTE ' "$H/x11-shell-kill.log"
     tail -2 "$H/x11-shell-kill.log"
     # the last line says so, or it did not run
@@ -413,7 +464,7 @@ if want bint; then
         { keep "$H/x11-shell-kill.log" "$H/x11sk"; fail "BINT-57 shell-kill, X11 (status $rc)"; }
     echo "== BINT-37 full-screen taskbar after a mode change, X11 $(date +%T)"
     TBPFX=/root/$TAG-x11tb-pfx; [ ! -d "$TBPFX" ] || WINEPREFIX=$TBPFX "$B/server/wineserver" -k 2>/dev/null; rm -rf "${TBPFX:?}"
-    W=$B OUT="$H/x11tb" WINEPREFIX=$TBPFX ROW=mode ROUNDS=5 timeout 900 bash "$R/scripts/wexbuild-root/x11-fullscreen-taskbar.sh" > "$H/x11-taskbar-mode.log" 2>&1; rc=$?
+    W=$B OUT="$H/x11tb" WINEPREFIX=$TBPFX ROW=mode ROUNDS=5 alone timeout 900 bash "$R/scripts/wexbuild-root/x11-fullscreen-taskbar.sh" > "$H/x11-taskbar-mode.log" 2>&1; rc=$?
     grep -a '^NOTE ' "$H/x11-taskbar-mode.log"
     tail -1 "$H/x11-taskbar-mode.log"
     # all five rounds: a VOID round leaves fewer
@@ -425,7 +476,7 @@ if want bint; then
         local n=$1 s=$2 last=$3 pfx=/root/$TAG-x11$1-pfx rc; shift 3
         echo "== $s ($n) $(date +%T)"
         [ ! -d "$pfx" ] || WINEPREFIX=$pfx "$B/server/wineserver" -k 2>/dev/null; rm -rf "${pfx:?}"
-        env W="$B" OUT="$H/x11$n" WINEPREFIX="$pfx" "$@" timeout 2400 bash "$R/scripts/wexbuild-root/$s" > "$H/x11-$n.log" 2>&1; rc=$?
+        alone env W="$B" OUT="$H/x11$n" WINEPREFIX="$pfx" "$@" timeout 2400 bash "$R/scripts/wexbuild-root/$s" > "$H/x11-$n.log" 2>&1; rc=$?
         tail -1 "$H/x11-$n.log"
         [ $rc = 0 ] && tail -1 "$H/x11-$n.log" | grep -qxF "$last" || { keep "$H/x11-$n.log" "$H/x11$n"; fail "$s $n (status $rc)"; }
     }
@@ -439,11 +490,16 @@ if want bint; then
     x11case menuglass x11-menu-glass.sh "PASS x11 menu-glass"
     x11case thumbs x11-thumbnails.sh "PASS x11 thumbnails"
     x11case shape x11-fullscreen-shape.sh "PASS x11 fullscreen shape"
+    # the Fluent visual style, and changes of theme with programs open (BINT-94, 95)
+    x11case fluent x11-fluent-style.sh "PASS x11 fluent-style"
+    x11case fluent32 x11-fluent-style.sh "PASS x11 fluent-style" BITS=32
     # batch 1266: two monitors (Xorg with the dummy driver, BINT-65), Folder Options, the desktop's icons with single click
     x11case two x11-two-monitors.sh "PASS x11 two monitors"
     x11case folderopt ../folder-options-check.sh "PASS folder-options-check"
     # what is typed as a password in Setup and OOBE is what the logon screen sends (B325)
     x11case dlgtext ../dlgtext-check.sh "PASS dlgtext-check"
+    # which keyboard layout is active while a password is typed, and back to the first for the next user (B344)
+    x11case logonlay ../logon-layout-check.sh "PASS logon-layout-check"
     x11case deskclick x11-desktop-click.sh "PASS x11 desktop click"
     # the window in front keeps the keyboard when Wine makes its X window again (BINT-76)
     x11case remade x11-remade-focus.sh "PASS x11 remade-focus"
@@ -451,6 +507,12 @@ if want bint; then
     x11case order x11-remade-order.sh "PASS x11 remade-order"
     # a program that moves the mouse gets no earlier position back; games, and a native menu that moves it (B322)
     x11case echo x11-mouse-echo.sh "PASS x11 mouse-echo"
+    # AltGr in a program that ran before the keyboard's layout came (B340)
+    x11case altgr altgr-layout.sh "PASS altgr-layout x11"
+    # windows while a game has a display mode for itself (BINT-84)
+    x11case tempmode temporary-mode.sh "PASS temporary-mode x11 2"
+    # two layouts and Alt+Shift: which keys, characters and messages programs get, and who may change the layout (B345)
+    x11case layout x11-layout-change.sh "PASS x11-layout-change"
     x11case smoothing x11-font-smoothing.sh "PASS x11 font smoothing"
     # the frames, borders and shadows of windows with the DWM settings on, for a 64-bit and a 32-bit program
     x11case frame x11-dwm-frame.sh "PASS x11 dwm-frame"
@@ -481,7 +543,7 @@ if want x11fx; then
             [ ! -d /root/x11fx-pfx ] || WINEPREFIX=/root/x11fx-pfx "$B/server/wineserver" -k 2>/dev/null
             rm -rf /root/x11fx-pfx "/var/tmp/x11fx-ref-$TAG"
             W=$B OUT=/var/tmp/x11fx-out-$TAG COMPARE=$GOLD MAXDIFF=0 SAVE=/var/tmp/x11fx-ref-$TAG \
-                bash "$R/scripts/wexbuild-root/x11-effects-compare.sh" > "$H/x11fx.log" 2>&1; rc=$?
+                alone bash "$R/scripts/wexbuild-root/x11-effects-compare.sh" > "$H/x11fx.log" 2>&1; rc=$?
             tail -6 "$H/x11fx.log"
             # the script saves the picture only after it took it, so a saved ref.png means the run reached the end:
             # a status other than 0 is then a pixel difference, never a crash part-way
@@ -595,6 +657,27 @@ if want wexcomp; then
             tail -1 "$XO/thumbs.log"
             [ $rc = 0 ] && tail -1 "$XO/thumbs.log" | grep -qx "PASS wayland thumbnails" ||
                 { keep "$XO/thumbs.log" "$XO/thumbs"; fail "wayland-thumbnails.sh (status $rc)"; }
+            # AltGr in a program that ran before the keyboard's layout came, and two layouts (B340); a prefix of its own as well
+            AGPFX=${L:?}/$TAG-agpfx; rm -rf "${AGPFX:?}"
+            SESSION=wayland COMP="$XC/build/labwc" W="$B" WINEPREFIX="$AGPFX" OUT="$XO/altgr" timeout 1200 \
+                bash "$D/scripts/wexbuild-root/altgr-layout.sh" > "$XO/altgr.log" 2>&1; rc=$?
+            tail -1 "$XO/altgr.log"
+            [ $rc = 0 ] && tail -1 "$XO/altgr.log" | grep -qx "PASS altgr-layout wayland" ||
+                { keep "$XO/altgr.log" "$XO/altgr"; fail "altgr-layout.sh, Wayland (status $rc)"; }
+            # windows while a game has a display mode for itself (BINT-84, BINT-86); a prefix of its own as well
+            TMPFX=${L:?}/$TAG-tmpfx; rm -rf "${TMPFX:?}"
+            SESSION=wayland COMP="$XC/build/labwc" W="$B" WINEPREFIX="$TMPFX" OUT="$XO/tempmode" timeout 1200 \
+                bash "$D/scripts/wexbuild-root/temporary-mode.sh" > "$XO/tempmode.log" 2>&1; rc=$?
+            tail -1 "$XO/tempmode.log"
+            [ $rc = 0 ] && tail -1 "$XO/tempmode.log" | grep -qx "PASS temporary-mode wayland 1" ||
+                { keep "$XO/tempmode.log" "$XO/tempmode"; fail "temporary-mode.sh, Wayland (status $rc)"; }
+            # a window resized with the mouse, by each side and corner (BINT-100); a prefix of its own as well
+            MRPFX=${L:?}/$TAG-mrpfx; rm -rf "${MRPFX:?}"
+            COMP="$XC/build/labwc" W="$B" WINEPREFIX="$MRPFX" OUT="$XO/mouseresize" timeout 1200 \
+                bash "$D/scripts/wexbuild-root/wayland-mouse-resize.sh" > "$XO/mouseresize.log" 2>&1; rc=$?
+            tail -1 "$XO/mouseresize.log"
+            [ $rc = 0 ] && tail -1 "$XO/mouseresize.log" | grep -qx "PASS wayland mouse-resize" ||
+                { keep "$XO/mouseresize.log" "$XO/mouseresize"; fail "wayland-mouse-resize.sh (status $rc)"; }
             # the cases' wineserver may still hold the prefix (1.8 GB a copy); vm-prune removes any copy left behind
             # -w: the server writes the registry into the prefix as it ends, which would race the rm
             WINEPREFIX="$PCPFX" "$B/server/wineserver" -k 2>/dev/null

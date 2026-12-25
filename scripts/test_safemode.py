@@ -127,11 +127,36 @@ class TestSyntax(unittest.TestCase):
         self.assertIn("the serial console gave no prompt for", desktop)
         self.assertIn("no answer from the window probe over the serial console: the desktop found by OCR", desktop)
 
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("addr2line"), "Linux with binutils only")
+    def test_busy_server_record(self):
+        # wex-busy-server.py traces a process without strace, names the kind of a request, and finds functions by file offset
+        tool = VM_TEST.parent / "wex-busy-server.py"
+        loop = "import os\nr, w = os.pipe()\nd = (155).to_bytes(4, 'little') + bytes(84)\nwhile True:\n    os.write(w, d); os.read(r, 88)\n"
+        busy = subprocess.Popen([sys.executable, "-c", loop])
+        try:
+            time.sleep(0.5)
+            traced = subprocess.run([sys.executable, str(tool), "trace", str(busy.pid)], capture_output=True, text=True, timeout=60)
+            if "not permitted" in traced.stdout:
+                self.skipTest("this account may not trace a process")
+            self.assertRegex(traced.stdout, r"\n +\d+  request 155\n")
+            self.assertIsNone(busy.poll(), "the traced process has ended")
+            self.assertIn("TracerPid:\t0", Path(f"/proc/{busy.pid}/status").read_text())
+        finally:
+            busy.kill()
+            busy.wait()
+        with tempfile.TemporaryDirectory() as tmp:
+            record, protocol = Path(tmp, "record.txt"), Path(tmp, "server_protocol.h")
+            protocol.write_text("enum request\n{\n    REQ_new_process,\n    REQ_get_token,\n    REQ_NB_REQUESTS\n};\n")
+            record.write_text("    12  request 1\n    12  request 9\n    at /nowhere/x.dll +0x10\n")
+            named = subprocess.run([sys.executable, str(tool), "resolve", str(record), tmp, str(protocol)], capture_output=True, text=True)
+            self.assertEqual(named.stdout, "    12  get_token\n    12  request 9\n    at /nowhere/x.dll +0x10\n", named.stderr)
+
     def test_chain_harness(self):
         # installer/tests/run-chain.sh runs stages and firmwares side by side; build-test-iso.sh skips an unchanged
         # Wine; both tests that connect a disk take the NBD device under one lock (nbd-connect.sh)
         tests = VM_TEST.parent
-        for script in ("run-chain.sh", "build-test-iso.sh", "nbd-connect.sh", "install-unattended.sh"):
+        for script in ("run-chain.sh", "build-test-iso.sh", "nbd-connect.sh", "install-unattended.sh", "update-install.sh",
+                       "update-in-use.sh"):
             with self.subTest(script=script):
                 result = subprocess.run(["bash", "-n", str(tests / script)], capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, f"{script}: {result.stderr}")
@@ -152,6 +177,19 @@ class TestSyntax(unittest.TestCase):
         self.assertIn("STAGES=(defaults startrec shellkeys wayland classic accounts rundialog popups shellrestart journal uwpxaml "
                       "waylandrestart)", chain)
         self.assertIn('bash "$SRC/installer/tests/safe-mode.sh"', chain)   # the copy, not the checkout
+        # the stage "update" also updates a machine in use, and a failure there fails the stage
+        self.assertIn('bash "$SRC/installer/tests/update-in-use.sh"', chain)
+        self.assertIn('$(phases_of update) && [ "$in_use" = 0 ]', chain)
+        # unsaved work in every session is checked whether or not the update asks for a restart
+        in_use = (tests / "update-in-use.sh").read_text(encoding="utf-8")
+        self.assertLess(in_use.index('unsaved_text_$n'), in_use.index('is_asked_to_restart'))
+        self.assertTrue((tests.parent.parent / "scripts" / "update-witness.c").is_file())
+        # a busy wineserver is recorded in every stage, and the record is collected whatever the result
+        diag = (tests / "test-diag.sh").read_text(encoding="utf-8")
+        self.assertIn("diag_busy_install || return 1", diag[diag.index("diag_install() {"):])
+        for script in ("safe-mode.sh", "session0.sh", "elevation.sh", "update-in-use.sh"):
+            self.assertIn("diag_busy_collect", (tests / script).read_text(encoding="utf-8"), script)
+        self.assertLess(in_use.index("diag_busy_install"), in_use.index("diag_busy_collect"))
         # and the runner itself runs from the copy (an edit of the checkout's copy broke a run once)
         self.assertLess(chain.index("tar -C \"$CHECKOUT\""),
                         chain.index('WEX_CHAIN_COPY=$SRC exec bash "$SRC/installer/tests/run-chain.sh"'))
@@ -2050,6 +2088,14 @@ class TestLocaleGen(TempDirTest):
         self.assertEqual(calls, ["locale-gen"])
         self.assertIn("\nde_DE.UTF-8 UTF-8\n", self.gen.read_text())
 
+    def test_reads_lc_categories_when_lang_is_english(self):
+        """Setup keeps LANG/LC_MESSAGES in en_US.UTF-8 and writes format categories in LC_*."""
+        self.default.write_text('LANG="en_US.UTF-8"\nLC_MESSAGES="en_US.UTF-8"\nLC_TIME="de_DE.UTF-8"\n',
+                                encoding="ascii")
+        _, calls = self.run_script(have=("C", "C.utf8", "POSIX", "en_US.utf8"))
+        self.assertEqual(calls, ["locale-gen"])
+        self.assertIn("\nde_DE.UTF-8 UTF-8\n", self.gen.read_text())
+
     def test_nothing_to_do(self):
         for args, have in ((("en_US.UTF-8",), ("C.utf8", "en_US.utf8")),                 # generated already
                            (("sr_RS.UTF-8@latin",), ("sr_RS.utf8@latin",)),               # with a modifier
@@ -2492,7 +2538,8 @@ class TestPackage(TempDirTest):
         block = script[start:end]
         for path in ("/etc/", "/run/", "/var/lib/", "/boot/"):
             block = block.replace(path, f"{self.tmp}{path}")
-        return block
+        # the shared library as it is here, not the one of an installed package
+        return block.replace("/usr/local/lib/wineexplorer/wex-common.sh", str(SCRIPTS / "lib" / "wex-common.sh"))
 
     def run_block(self, fakes):
         """Run the postinst's Safe Mode part with stand-ins (name: shell body) first on PATH; LOG collects calls."""

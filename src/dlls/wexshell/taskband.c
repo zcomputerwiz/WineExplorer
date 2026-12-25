@@ -653,6 +653,13 @@ static HBRUSH get_dither_brush(void)
     return hDitherBrush;
 }
 
+static BOOL is_high_contrast(void)
+{
+    HIGHCONTRASTW info = { sizeof(info) };
+
+    return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(info), &info, 0) && (info.dwFlags & HCF_HIGHCONTRASTON);
+}
+
 static void draw_task_button(HDC hdc, TASK_ITEM *item, HFONT font_normal, HFONT font_bold)
 {
     RECT rc = item->rect;
@@ -691,6 +698,13 @@ static void draw_task_button(HDC hdc, TASK_ITEM *item, HFONT font_normal, HFONT 
             FillRect(hdc, &rc, flash_brush);
             DeleteObject(flash_brush);
             theme_draw_classic_bevel(hdc, &rc, EDGE_RAISED, BF_RECT | BF_ADJUST);
+        }
+        else if (active && is_high_contrast())
+        {
+            /* as on Windows 11: in the colours of selected things, which the checkerboard would hide */
+            DrawEdge(hdc, &rc, EDGE_SUNKEN, BF_RECT | BF_ADJUST);
+            FillRect(hdc, &rc, GetSysColorBrush(COLOR_HIGHLIGHT));
+            text_color = GetSysColor(COLOR_HIGHLIGHTTEXT);
         }
         else if (active)
         {

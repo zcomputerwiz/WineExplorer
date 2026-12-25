@@ -11,6 +11,10 @@
 Description=WineExplorer system tier (session 0)
 Documentation=https://github.com/zcomputerwiz/WineExplorer/blob/master/docs/SYSTEM_TIER_DESIGN.md
 Before=display-manager.service
+# an account that was made while this system was not running (another Linux on the computer, a chroot) is in the accounts map before anybody
+# can log on (B363). A sync that fails or hangs does not hold this up: the watcher and the timer try again
+Wants=wex-accounts.service
+After=wex-accounts.service
 
 [Service]
 # the server tells systemd when it can serve (sd_notify READY=1): its socket listens, the machine registry is loaded and

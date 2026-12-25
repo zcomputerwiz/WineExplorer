@@ -27,6 +27,18 @@
 
 #define WEX_LOGON_NAME_MAX 256
 
+/* Private winex11.drv ExtEscape codes and output struct (must match dlls/winex11.drv/x11drv.h). */
+#define WEX_X11DRV_ESCAPE          6789
+#define WEX_X11DRV_RESET_KBD_GROUP 4
+#define WEX_X11DRV_GET_KBD_GROUP   5
+
+typedef struct WEX_KBD_GROUP
+{
+    UINT count;   /* number of XKB layouts installed */
+    UINT group;   /* active XKB group (0-based) */
+    UINT lang;    /* LANGID of the active group's layout, or 0 if unknown */
+} WEX_KBD_GROUP;
+
 /* As on XP, msgina.dll owns the dialog and the caller does the logon (here logonui.exe, which speaks LightDM's greeter
  * protocol). OK calls logon(); a result of 0 means the logon has started and the dialog waits, disabled, for
  * WM_WEX_LOGON_RESULT. Another result fails the logon at once (ERROR_LOGON_FAILURE: XP's "Logon Message").

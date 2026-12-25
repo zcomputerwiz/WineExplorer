@@ -21,16 +21,22 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <wctype.h>
 #include <windows.h>
 #include <shlwapi.h>
 
 #include "search_engine.h"
+#include "textmatch.h"
 
 #define TEXT_CHUNK (1024 * 1024)
+
+/* Threads of searches, stopped ones included.  A stopped search whose thread hangs in a call to a share that does not
+ * answer keeps that thread until the call returns; it posts nothing more and frees itself then.  So that searches
+ * started again and again on a dead share do not pile up threads without end, search_start starts no more than
+ * MAX_THREADS: beyond that it fails (returns NULL, as when no thread can be made) until hung calls return. */
+#define MAX_THREADS 64
+static LONG thread_count;
 
 struct search_job
 {
@@ -38,14 +44,15 @@ struct search_job
     HWND notify;
     UINT id;
     volatile LONG stop;
-    HANDLE thread;
+    HWND relay;            /* the thread posts here; see relay_proc */
+    LONG refs;             /* the caller's, the thread's and one per message on its way: the last frees the job */
+    HMODULE module;        /* keeps the DLL loaded while the thread runs */
     LONG count;
     DWORD last_folder_tick;
     WCHAR windir[MAX_PATH];
-    /* the phrase as the file may store it */
-    char text_a[512];
-    WCHAR text_w[256];
-    int len_a, len_w;
+    /* compiled phrase matcher and reusable chunk buffer */
+    TEXTMATCH *tm;
+    BYTE *read_buf;
 };
 
 void search_criteria_init(SEARCH_CRITERIA *c)
@@ -137,65 +144,36 @@ static BOOL size_matches(const SEARCH_CRITERIA *c, ULONGLONG size, BOOL folder)
 
 /* ---- "A word or phrase in the file" ---- */
 
-static BOOL bytes_equal(const char *a, const char *b, int len, BOOL case_sensitive)
-{
-    int i;
-    if (case_sensitive) return !memcmp(a, b, len);
-    for (i = 0; i < len; i++)
-        if (a[i] != b[i] && tolower((unsigned char)a[i]) != tolower((unsigned char)b[i])) return FALSE;
-    return TRUE;
-}
-
-static BOOL wide_equal(const WCHAR *a, const BYTE *b, int len, BOOL case_sensitive)
-{
-    int i;
-    for (i = 0; i < len; i++)
-    {
-        WCHAR ch = b[2 * i] | (b[2 * i + 1] << 8);
-        if (ch != a[i] && (case_sensitive || towlower(ch) != towlower(a[i]))) return FALSE;
-    }
-    return TRUE;
-}
-
-static BOOL buffer_contains(struct search_job *job, const BYTE *buf, DWORD len)
-{
-    BOOL cs = job->c.case_sensitive;
-    DWORD i;
-
-    if (job->len_a)
-        for (i = 0; i + job->len_a <= len; i++)
-            if (bytes_equal((const char *)buf + i, job->text_a, job->len_a, cs)) return TRUE;
-    if (job->len_w)
-        for (i = 0; i + 2 * job->len_w <= len; i++)
-            if (wide_equal(job->text_w, buf + i, job->len_w, cs)) return TRUE;
-    return FALSE;
-}
-
 static BOOL file_contains(struct search_job *job, const WCHAR *path)
 {
-    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-                              OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
-    DWORD keep = max(job->len_a, 2 * job->len_w), got;
-    BYTE *buf;
+    HANDLE file;
+    DWORD got;
     BOOL found = FALSE;
-    DWORD have = 0;
 
+    if (!job->tm || !job->read_buf) return FALSE;
+    file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                       OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     if (file == INVALID_HANDLE_VALUE) return FALSE;
-    if (!(buf = malloc(TEXT_CHUNK + keep))) { CloseHandle(file); return FALSE; }
-    /* read in chunks; the end of a chunk is kept so that a phrase across two chunks is still found */
-    while (!found && !job->stop && ReadFile(file, buf + have, TEXT_CHUNK, &got, NULL) && got)
-    {
-        DWORD len = have + got;
-        found = buffer_contains(job, buf, len);
-        have = min(keep, len);
-        memmove(buf, buf + len - have, have);
-    }
-    free(buf);
+    textmatch_reset(job->tm);
+    /* read in chunks; textmatch keeps the tail across chunk borders so multi-byte letters and phrases are intact */
+    while (!found && !job->stop && ReadFile(file, job->read_buf, TEXT_CHUNK, &got, NULL) && got)
+        found = textmatch_feed(job->tm, job->read_buf, got);
+    if (!found && !job->stop) found = textmatch_finish(job->tm);
     CloseHandle(file);
     return found;
 }
 
 /* ---- the walk ---- */
+
+/* posts to the relay window, which holds a reference of the job until it has handled the message */
+static BOOL post(struct search_job *job, UINT msg, LPARAM lparam)
+{
+    if (job->stop) return FALSE;
+    InterlockedIncrement(&job->refs);
+    if (PostMessageW(job->relay, msg, (WPARAM)job, lparam)) return TRUE;
+    InterlockedDecrement(&job->refs);   /* never the last: the thread holds one */
+    return FALSE;
+}
 
 static void post_folder(struct search_job *job, const WCHAR *folder)
 {
@@ -204,7 +182,7 @@ static void post_folder(struct search_job *job, const WCHAR *folder)
 
     if (now - job->last_folder_tick < 150) return;
     job->last_folder_tick = now;
-    if ((copy = _wcsdup(folder))) PostMessageW(job->notify, WM_SEARCH_FOLDER, job->id, (LPARAM)copy);
+    if ((copy = _wcsdup(folder)) && !post(job, WM_SEARCH_FOLDER, (LPARAM)copy)) free(copy);
 }
 
 static void found(struct search_job *job, const WCHAR *path, const WIN32_FIND_DATAW *fd)
@@ -216,8 +194,8 @@ static void found(struct search_job *job, const WCHAR *path, const WIN32_FIND_DA
     r->attributes = fd->dwFileAttributes;
     r->size = ((ULONGLONG)fd->nFileSizeHigh << 32) | fd->nFileSizeLow;
     r->modified = fd->ftLastWriteTime;
-    InterlockedIncrement(&job->count);
-    PostMessageW(job->notify, WM_SEARCH_RESULT, job->id, (LPARAM)r);
+    if (post(job, WM_SEARCH_RESULT, (LPARAM)r)) InterlockedIncrement(&job->count);
+    else free(r);
 }
 
 static BOOL skip_folder(struct search_job *job, const WCHAR *path, DWORD attributes)
@@ -256,13 +234,60 @@ static void walk(struct search_job *job, const WCHAR *folder, int depth)
     FindClose(find);
 }
 
+static void job_release(struct search_job *job)
+{
+    if (InterlockedDecrement(&job->refs)) return;
+    textmatch_destroy(job->tm);
+    free(job->read_buf);
+    free(job);
+}
+
+/* The thread posts to a message-only window of the thread that started the search, not to the window itself.  It runs
+ * on the same thread as search_stop, so it passes a message on to the window only while the job is not stopped, and
+ * frees the payload otherwise.  So nothing of a stopped job reaches a window, also not one that took a reused handle,
+ * and no payload is lost when the window goes: search_stop need not look into the queue, which would also run the
+ * messages other threads send to the window. */
+static LRESULT CALLBACK relay_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    struct search_job *job = (struct search_job *)wparam;
+
+    if (msg < WM_SEARCH_RESULT || msg > WM_SEARCH_DONE) return DefWindowProcW(hwnd, msg, wparam, lparam);
+    if (!job->stop && IsWindow(job->notify)) SendMessageW(job->notify, msg, job->id, lparam);
+    else if (msg != WM_SEARCH_DONE) free((void *)lparam);
+    job_release(job);
+    return 0;
+}
+
+/* one relay window per thread; it lives as long as the thread and keeps the DLL loaded for it */
+static HWND relay_window(void)
+{
+    static const WCHAR class[] = L"WexSearchRelay";
+    WNDCLASSW wc = {0};
+    HMODULE module;
+    HWND hwnd = NULL;
+
+    while ((hwnd = FindWindowExW(HWND_MESSAGE, hwnd, class, NULL)))
+        if (GetWindowThreadProcessId(hwnd, NULL) == GetCurrentThreadId()) return hwnd;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (const WCHAR *)relay_proc, &module)) return NULL;
+    wc.lpfnWndProc = relay_proc;
+    wc.hInstance = module;
+    wc.lpszClassName = class;
+    RegisterClassW(&wc);
+    if (!(hwnd = CreateWindowExW(0, class, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, module, NULL))) FreeLibrary(module);
+    return hwnd;
+}
+
 static DWORD WINAPI search_thread(void *arg)
 {
     struct search_job *job = arg;
+    HMODULE module = job->module;
     int i;
 
     for (i = 0; i < job->c.root_count && !job->stop; i++) walk(job, job->c.roots[i], 0);
-    PostMessageW(job->notify, WM_SEARCH_DONE, job->id, job->count);
+    post(job, WM_SEARCH_DONE, job->count);
+    job_release(job);
+    InterlockedDecrement(&thread_count);
+    FreeLibraryAndExitThread(module, 0);
     return 0;
 }
 
@@ -277,26 +302,43 @@ SEARCH_JOB *search_start(const SEARCH_CRITERIA *c, HWND notify, UINT id)
     GetWindowsDirectoryW(job->windir, MAX_PATH);
     if (c->text[0])
     {
-        lstrcpynW(job->text_w, c->text, ARRAY_SIZE(job->text_w));
-        job->len_w = lstrlenW(job->text_w);
-        job->len_a = WideCharToMultiByte(CP_ACP, 0, c->text, -1, job->text_a, sizeof(job->text_a), NULL, NULL);
-        if (job->len_a) job->len_a--;
-        /* UTF-8 is what Linux files use for text; it is the ANSI form for ASCII phrases */
-        if (!job->len_a) job->len_a = WideCharToMultiByte(CP_UTF8, 0, c->text, -1, job->text_a, sizeof(job->text_a), NULL, NULL) - 1;
+        job->c.text[ARRAY_SIZE(job->c.text) - 1] = 0;
+        job->tm = textmatch_create(job->c.text, job->c.case_sensitive, CP_ACP);
+        job->read_buf = malloc(TEXT_CHUNK);
+        if (!job->tm || !job->read_buf)
+        {
+            textmatch_destroy(job->tm);
+            free(job->read_buf);
+            free(job);
+            return NULL;
+        }
     }
-    if (!(job->thread = CreateThread(NULL, 0, search_thread, job, 0, NULL)))
+    job->refs = 2;
+    job->relay = relay_window();
+    if (InterlockedIncrement(&thread_count) <= MAX_THREADS && job->relay &&
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (const WCHAR *)search_thread, &job->module))
     {
-        free(job);
-        return NULL;
+        HANDLE thread = CreateThread(NULL, 0, search_thread, job, 0, NULL);
+
+        if (thread)
+        {
+            CloseHandle(thread);
+            return job;
+        }
+        FreeLibrary(job->module);
     }
-    return job;
+    InterlockedDecrement(&thread_count);
+    textmatch_destroy(job->tm);
+    free(job->read_buf);
+    free(job);
+    return NULL;
 }
 
+/* relay_proc runs on this thread, so after this nothing of the job reaches the window; its queued messages free their
+ * payload when the relay handles them */
 void search_stop(SEARCH_JOB *job)
 {
     if (!job) return;
-    InterlockedExchange(&job->stop, 1);
-    WaitForSingleObject(job->thread, INFINITE);
-    CloseHandle(job->thread);
-    free(job);
+    job->stop = 1;
+    job_release(job);
 }

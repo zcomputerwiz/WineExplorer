@@ -66,8 +66,12 @@ strip_profile_names() {
             { buf[++nbuf] = $0; body = body "\n" $0 }
             END { flush() }
         ' "$path" > "$tmp"
-        cat "$tmp" > "$path"
-        rm -f "$tmp"
+        # whole (B361): the new hive takes the old one's place, with its owner and mode
+        chown --reference="$path" "$tmp"
+        chmod --reference="$path" "$tmp"
+        sync -- "$tmp"
+        mv -fT -- "$tmp" "$path"
+        sync -- "$prefix"
     done
 }
 

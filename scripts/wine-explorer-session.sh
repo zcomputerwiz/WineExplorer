@@ -75,7 +75,7 @@ wex_restore_layout() {
     [ -n "$saved" ] && [ "$saved" = "$active" ] || { echo "The saved arrangement is for other monitors, not used"; return 0; }
     while read -r out x y rate primary rotation mode; do
         [[ "$x $y $rate" =~ ^-?[0-9]+\ -?[0-9]+\ [0-9]+$ ]] || return 0
-        args+=(--output "$out" --mode "$mode" --rate "$(awk -v rate="$rate" 'BEGIN {printf "%.3f", rate/1000}')" --pos "${x}x${y}" --rotate "$rotation")
+        args+=(--output "$out" --mode "$mode" --rate "$(LC_ALL=C awk -v rate="$rate" 'BEGIN {printf "%.3f", rate/1000}')" --pos "${x}x${y}" --rotate "$rotation")
         [ "$primary" != 1 ] || args+=(--primary)
     done < "$DISPLAY_LAYOUT"
     xrandr "${args[@]}" || true
@@ -91,7 +91,7 @@ if [ "$ACTIVE_OUTPUTS" -le 1 ] && [ "$WEXMODE" = normal ] && [ "$WEXOPTION" != v
     if [[ "$SAVED_WIDTH $SAVED_HEIGHT $SAVED_RATE" =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]]; then
         OUTPUT=$(xrandr --current | awk '/ connected primary [0-9]+x[0-9]+/ {print $1; exit}')
         [ -n "$OUTPUT" ] || OUTPUT=$(xrandr --current | awk '/ connected [0-9]+x[0-9]+/ {print $1; exit}')
-        RATE=$(awk -v rate="$SAVED_RATE" 'BEGIN {printf "%.3f", rate/1000}')
+        RATE=$(LC_ALL=C awk -v rate="$SAVED_RATE" 'BEGIN {printf "%.3f", rate/1000}')
         SAVED_MODE="${SAVED_MODE:-${SAVED_WIDTH}x${SAVED_HEIGHT}}"
         [ -z "$OUTPUT" ] || xrandr --output "$OUTPUT" --mode "$SAVED_MODE" --rate "$RATE" || true
     fi

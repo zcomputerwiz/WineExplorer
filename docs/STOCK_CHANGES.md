@@ -6,6 +6,19 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## windows.web.http, winhttp: the web client of applications, and proxies (Wine branch `claude/web-http`, batch 1269, 2026-12-24)
+
+* `dlls/windows.web.http`, new: `Windows.Web.Http` (client, messages, contents, headers and their value classes), its filter `HttpBaseProtocolFilter` with cookies and the check of server certificates, all over winhttp. The first pieces of it leave
+  `dlls/twinapi.appcore` (`http_client.c`, `http_filter.c`). `include/windows.web.http.idl`, `windows.security.cryptography.certificates.idl` and `windows.networking.sockets.idl` have the declarations.
+* `dlls/winhttp/session.c`: `WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY` and the user's proxy settings: a fixed proxy with its list of exceptions, a script, detection; the next proxy of a script's answer when one does not answer. A script sees of a secure
+  address only its scheme, host and port, may be 1 MB large and must be there after 10 seconds. This machine's own addresses never go to a proxy.
+* `dlls/winhttp/request.c`, `net.c`, `socket.c`: when a proxy refuses the tunnel for a secure request, the program gets its answer (status and headers, no body), nothing of the request leaves unprotected, and the proxy's cookies and redirects do not count
+  for the origin. The proxy's credentials go to the proxy only. An answer that ends early is an error in winhttp and complete for `Windows.Web.Http`.
+* `include/wine/winhttp_priv.h`, new: two private options for `windows.web.http`: a check before the request leaves, and whether a proxy refused.
+* `dlls/iertutil`: `CombineUri`; `dlls/windows.storage/streams.c`: `GetInputStreamAt` and `GetOutputStreamAt`.
+* The behaviour was measured on Windows 11. Gaps: NTLM and Negotiate at a proxy that must open a tunnel; a script that never ends holds up the other requests of its program; HTTP/2. Always on. Tests: `windows.web.http:http`,
+  `winhttp:winhttp` (`test_proxy_routing`, `test_chunked_eof`), `iertutil:iertutil`, `windows.storage:storage`.
+
 ## winhttp: compressed answers (B330, Wine branch `claude/winhttp-gzip`, batch 1268, 2026-12-23)
 
 * `dlls/winhttp/request.c`, `gzip_fill_buffer`: new output is written behind the bytes that are not read yet. It went on top of them when a program read more than the buffer had left, for example 10000 bytes at a time from the
@@ -100,6 +113,67 @@ experimental entry below names its feature.
   no failures of these checks at 64 and 32 bits. On the Windows host the file skips its server part when unelevated (firewall),
   so the Windows side is the probe: its executables give the host's rows under Wine at both widths (README). Other
   protocol sequences are not measured, so the test checks ncalrpc only.
+
+## server: volatile keys over a restart of session 0 (B360, Wine branch `claude/b360-volatile-keys`, 2026-12-24)
+
+* `server/registry.c`: a session 0 that is told to stop (`flush_registry`) writes the volatile keys of the machine, of
+  `.Default` and of each user's hive it holds to `session0.volatile` next to its socket (`save_volatile_keys`), and the
+  next one takes them back (`load_volatile_keys`, `load_volatile_user_keys`). /run is empty after a start of the
+  computer, and the file also names the boot. Only session 0 does this.
+* The file is session 0's own with mode 600, written under another name and renamed. It is removed before it is used, so
+  a file that brings session 0 down does so once. Each part has its length; a cut file is not used at all, and of
+  one with a wrong length in it the parts before that are. A temporary file of a session 0 that was killed while it
+  wrote goes at the next start.
+* The text of a hive's keys is made in memory; that stops as soon as it is over the limit (`value_exceeds`).
+* A user's keys go back only to the server process that had them (uid, pid and start time), when it hands its hive over
+  again. Until then they stay in memory, and a session 0 that is stopped before that writes them again.
+  When that process has ended they go within 10 s, as at a logoff, and their memory is overwritten
+  (`check_volatile_hives`). The reader's line buffers are not: the last lines read may stay in freed memory.
+* A key is made only where none is, below a key that is there and is no link; no link is followed
+  (`create_kept_volatile_key`). Class, descriptor, link and time stay; a key without a descriptor of its own has none
+  afterwards either. A key of which something cannot be read goes with all below it (`load_keys`).
+* `dlls/ntdll/unix/env.c` (`open_volatile_environment`): a new process only opens `HKCU\Volatile Environment`. It used to
+  make it when it was missing, before wineboot did, so the key was an ordinary one, saved in user.reg and dropped at the
+  next load. Stock Wine has this. wineboot's volatile key is a volatile one now, as on Windows.
+* What is left out on purpose stands in KNOWN_BUGS, B360, and above the lists in the code.
+* `save_subkeys`: writing one key is a function of its own now (`save_key`); what it writes is unchanged.
+* `save_subkeys`, `has_saved_subkey`: an ordinary key without values whose subkeys are all volatile was not saved, so it
+  was gone after a restart, and its volatile keys had no place to come back to. Stock Wine has this; every server saves it now.
+* Credentials saved for the logon session only (`CRED_PERSIST_SESSION`) are volatile keys, encrypted as the saved ones:
+  they are in the file for the seconds of a restart, on a file system in memory.
+* Test: suite section `vol_keys` with `scripts/volatile-keys-probe.c` (its make and check pass on Windows 11).
+
+## server, services: the registry's rights and the owners of objects as on Windows (BXSRV-41, BXSRV-42, Wine branch `claude/bxsrv-41`, 2026-12-24)
+
+* `server/registry.c` `rename_key` (`check_rename`, `check_rename_tree`): the parent must give KEY_CREATE_SUB_KEY, the key
+  and every key below it DELETE, KEY_QUERY_VALUE, KEY_ENUMERATE_SUB_KEYS and KEY_NOTIFY. While elevation is enforced.
+* `server/registry.c` `key_inherit_sd` (`key_set_creator_sd`): a key below a parent whose own DACL passes nothing on gets
+  its creator as owner and full access for the creator, Administrators and SYSTEM. It had no descriptor of its own.
+* `server/handle.c` `set_security_object`, `server/token.c` `sd_check_owner`: the caller's token must be able to give the
+  owner (its user, a group with SE_GROUP_OWNER, or SeRestorePrivilege enabled), else STATUS_INVALID_OWNER, also if that
+  is the owner already. For every kind of object, while elevation is enforced; creation had this check. The proxies of
+  session 0's objects refuse every descriptor as before, but a foreign owner now with this status.
+  For a registry client of session 0 it is enough that the token holds SeRestorePrivilege and could enable it
+  (`token_may_give_any_owner`): session 0 has the token as it was when the client opened its channel. This opens nothing
+  that was closed: the program can enable the privilege and start a child, whose own channel then has it enabled. Which
+  privileges the token holds is the word of the user's server; session 0 checks the token's user only, so the system
+  role of a user's session counts with SYSTEM's privileges (B133). Below High the privilege does not count.
+  Known differences, for keys only:
+  - a program that holds the privilege and has not enabled it may name any owner (Windows: error 1307);
+  - so may one that has removed the privilege, or lowered its integrity, after it first used the registry;
+  - so may a thread that impersonates a token without the privilege, in a program of a user's session (B335).
+  The first two are part of B336: session 0 has the token as it was at the program's first use of the registry.
+* `server/registry.c` `check_create_subkey`: a link needs KEY_CREATE_LINK on the parent, with KEY_CREATE_SUB_KEY.
+* `server/registry.c` `link_target_allowed`: a link in a user's hive leads into that user's hives only (`<SID>` and
+  `<SID>_Classes`); anything else gives STATUS_ACCESS_DENIED to everybody, elevated or not. Always: it says where a name
+  leads and is no access check. Links in the machine's keys may lead anywhere.
+* `programs/services/services.c` `delete_key_tree`: a service's key is deleted without following links in it.
+  `RegDeleteTreeW` follows them on Windows too and is unchanged.
+* Measured on Windows 11 without elevation, with `scripts/key-rights-probe.c`. Windows gives error 183 where a link lacks
+  KEY_CREATE_LINK, we give 5; the probe accepts any refusal.
+* Test: suite section `key_rights` (that probe as a standard user and as an administrator's limited program, 64 and 32
+  bit; elevated; a link in a user's hive followed by a program of session 0; a service deleted with a link in its key;
+  an impersonating thread, judged in session 0 and shown for a user's session).
 
 ## server: an ACL's own size and its ACEs' sizes are checked (BXSRV-7, Wine branches `claude/acl-valid-standalone` 34b71e7a and `claude/b297-acl-size` 04f98858, 2026-12-16)
 
@@ -4636,7 +4710,7 @@ Wine commits (branch `ccr-work`): `edf575a2260`, `9ab7dee645e`, `bd22d5ee0d9`.
   `\pipe\svcctl` endpoint, `__wine_SvcctlStarted`) are created from it. Without the system role nothing changes.
 - `programs/services/rpc.c`, `services.c`, `services.h` (`load_service_security`, `check_client_access`,
   `svcctl_QueryServiceObjectSecurity`, `svcctl_SetServiceObjectSecurity`): the descriptor of a service is the
-  binary `Security` value of its registry key, else the native default; `SetServiceObjectSecurity` needs `WRITE_DAC`
+  binary value `Security` of the subkey `Security` of its registry key (B333; the key itself before 2026-12-24), else the native default; `SetServiceObjectSecurity` needs `WRITE_DAC`
   on the service handle, takes the DACL only (shortcut) and writes the value; `QueryServiceObjectSecurity` returns
   owner, group and DACL (it was `ERROR_CALL_NOT_IMPLEMENTED`). `dlls/sechost/service.c`
   (`QueryServiceObjectSecurity`, `SetServiceObjectSecurity`) call these over RPC; they were a semi-stub (an empty
@@ -4650,7 +4724,7 @@ elevation is enforced; otherwise stock behavior (the build files and the service
 - `configure.ac`, `include/Makefile.in`, `loader/wine.inf.in`: the project program `programs/wexelevate` (source in
   WineExplorer `src/programs/wexelevate`, header `include/wexelevate.h`) is built and installed; `wine.inf` registers the
   demand-start LocalSystem service `wexelevate` ("Application Information", `[WexElevateService]`, all four
-  `[DefaultInstall*.Services]` lists) with a `Security` value that lets Authenticated Users query and start it (a
+  `[DefaultInstall*.Services]` lists) with a `Security\Security` value that lets Authenticated Users query and start it (a
   binary self-relative descriptor, `O:SYG:SYD:(A;;0x2019d;;;AU)(A;;0x2a1fd;;;SY)(A;;0xf01ff;;;BA)`, the default
   descriptor plus `SERVICE_START` for users). Always.
 - `server/token.c` (`create_linked_token`): while elevation is enforced, a caller that is the system role's SYSTEM
@@ -4803,7 +4877,7 @@ Project modules: `dlls/wexhost` (`elevate.c`, export `WexElevateRun`, imports `a
 | `server/winstation.c` (`remove_desktop_user`), `include/ntuser.h` | new Wine desktop flag `DF_WINE_SHELL_DESKTOP`: a desktop with it is not timed out when only its owner is left (stock wineserver unlinks the desktop's name and posts `WM_CLOSE` then; with a shell that happened whenever the shell was alone and one of its threads ended, and new programs could no longer open the desktop). Explorer sets it in shell mode | only on desktops that have the flag |
 | `dlls/shell32/folders.c` (`IExtractIconW::GetIconLocation`) | a shortcut without an icon of its own shows the icon of its target, as on Windows and ReactOS (stock Wine showed the blank file icon, e.g. for the Start menu shortcuts in search results); shortcut targets use the default fallback to prevent recursive icon lookup through cycles | always (bug fix) |
 | `dlls/comctl32/propsheet.c` (`PROPSHEET_SetWizButtons`) | when the focused wizard button ends up disabled or hidden (Next swapped for Finish), the focus moves to the default button; before, nothing had the focus on a wizard's last page and Enter did nothing | always (bug fix) |
-| `dlls/comctl32/imagelist.c` (`add_dib_bits`) | an image without alpha clears the item's alpha flag; before, replacing a 32-bit image with one without alpha (`ImageList_ReplaceIcon`) kept the flag and the new image drew fully transparent | always (bug fix) |
+| `dlls/comctl32/imagelist.c` (`add_dib_bits`) | an image without alpha clears the item's alpha flag; before, replacing a 32-bit image with one without alpha (`ImageList_ReplaceIcon`) kept the flag and the new image drew fully transparent. `ImageList_Create` takes a negative initial count as 0, as Windows does, and `ImageList_SetImageCount` refuses one, as version 6 does on Windows (`ImageListImpl_Initialize`, BINT-99); before, such a list had no flags and the next picture was written through a NULL pointer. Test: `comctl32:imagelist` | always (bug fix) |
 | `dlls/shell32/shellord.c` (`SHFindFiles`) | opens the Search Results folder (`explorer.exe ::{E17D4FC0-...}`, whose window shows the Search Companion) like Windows and ReactOS, honoring `REST_NOFIND`; was a stub returning FALSE. The folder to look in and saved searches are not passed yet | always |
 | `dlls/user32/user32.rc` (`SYSMENU`) | the window menu ends with Close, as on Windows: Wine's "About Wine" item and its separator are removed (the `SC_ABOUTWINE` handler stays, unused) | always |
 | `dlls/shell32` (`shlview_cmenu.c`, `new_menu.c`, `shlfileop.c`, `shlview.c`, `shell32.rc`) | Windows XP folder background menu (View, Arrange Icons By, Refresh, Paste, Paste Shortcut, New, Properties); New lists Folder and the ShellNew file types and starts renaming the new item; `FOF_RENAMEONCOLLISION` names copies "Copy of X"; Create Shortcut / Paste Shortcut implemented; items added by path notifications are read again for sizes and dates; notifications for items outside the folder (they are recursive) are ignored and a move in or out shows as an add or a removal; the background menu takes the "pastelink" verb | always |
@@ -5744,6 +5818,10 @@ statics (before, the class was not registered, and only C++/WinRT's fallback of 
 found it); `dlls/windows.storage/storage_private.idl` loses that interface. Not done: `LoadPriFiles`, resources in
 other PRI files (resource packs, framework packages), `CreateMatchingContext`, `MapChanged` events of the qualifiers,
 `GetValueAsStreamAsync`, embedded data.
+2026-12-24 (BXAML-92): `pri.c` reads the second, 32-bit part of a large map's tables, and the candidates' qualifiers point into
+the file's index table instead of a copy that was too short for many languages. A file is refused when a set names a qualifier it
+does not have, or when its strings, which entries can share, come to more than 256 MB in all; overlapping item groups end the
+assignment. New `tests/resources.c` (writes its own file; Windows 11 reads it with the same results).
 
 2026-11-14 (U1.1c, suspend and resume, measured on Windows 11, `tests/uwp/u1_1` application `ViewSuspend`):
 `dlls/twinapi.appcore`: new `lifecycle.c` (Suspending with a deadline and a deferral, Resuming, EnteredBackground,
@@ -8357,7 +8435,7 @@ Wine `claude/bugfix-round6` (5d883674, b481c183, 76d38ca3; server protocol 1009)
 and `get_token_info` replies `keep_group`), `dlls/ntdll/unix/process.c` (`NtCreateUserProcess`, `spawn_process`,
 `fork_and_exec`, `unix_child_drops_group`, `__wine_unix_spawnvp`), `dlls/ntdll/unix/sysrun.c` and `unix_private.h`
 (`sysrun_must_drop_group` removed). WineExplorer: the c2 rows `c2_sandbox_child_loses_system_group_64/_32` and
-`c2_unix_child_follows_token_64/_32` (`scripts/sysrun_server_probe.c` modes `sandbox-children`, `child-files`,
+`c2_unix_child_never_has_the_system_group_64/_32` (`scripts/sysrun_server_probe.c` modes `sandbox-children`, `child-files`,
 `native-children`).
 
 - **Fault** (Codex review): a process with the system group that started a child with a token derived from its own
@@ -8376,11 +8454,9 @@ and `get_token_info` replies `keep_group`), `dlls/ntdll/unix/process.c` (`NtCrea
   - `new_process` returns the answer; ntdll drops the Unix group in the child before the exec otherwise (also for a
     child that inherits the token of a process that lowered its own), and `sysrun_process_created` clears the raised
     access by the same answer whenever the system role is active, with or without enforced elevation.
-  - A Unix program runs without a token but with its starter's Unix group: it keeps the group only when the token it
-    would run with keeps it, the designated parent's or the starter's own (`get_token_info` answers
-    `token_keeps_system_group`), in `NtCreateUserProcess` and `__wine_unix_spawnvp` (Codex: both passed the group on
-    after the starter lowered its own token, and to the child of a narrowed designated parent). An explicit token,
-    or no answer, drops it; a group that cannot be dropped fails the start like a failed exec.
+  - A Unix program runs without a token and never gets its starter's system group, in `NtCreateUserProcess` and
+    `__wine_unix_spawnvp` (`unix_child_drops_group`; until 2026-12-24 it kept the group when the token that it would run
+    with kept it). A group that cannot be dropped fails the start like a failed exec.
 - **Left:** a running process that lowers its own token, or whose token is replaced (`ProcessAccessToken`), keeps
   its Unix group and raised access; its children, Windows or Unix programs, do not (round 7 below). LUA_TOKEN
   alignment: done in round 7 (the section "LUA_TOKEN keeps the elevation type").
@@ -12193,6 +12269,49 @@ without the host, as before.
   `drop_hardware_message` now. Ordinary messages are not touched: their thread asks again and wakes the next one itself.
 - Test: `dlls/user32/tests/input.c`, `test_shared_queue_click`.
 
+## winex11.drv: a thread hears of a new keyboard layout before its first key (B340, Wine branch `claude/altgr-running-program`, 2026-12-24)
+
+- `dlls/winex11.drv/x11drv_main.c`, `x11drv_init_thread_data`: the keyboard map of the thread's connection is loaded at once. Xlib selects
+  the server's layout events (`XkbNewKeyboardNotify`, `XkbMapNotify`) only when it loads the map, which was at the first key press. The
+  server tells the layout of a keyboard with that key press, so the change was missed and AltGr stayed Alt. Cost for each thread with a
+  display: 3 requests, about 57 us and 7.5 KB, where opening the connection takes about 400 us and 50 KB. Every such thread reads the
+  layout again when it changes: the first key of another keyboard is there after 5 ms instead of 2 with the shell and 30 programs open.
+- `dlls/winex11.drv/keyboard.c`, `X11DRV_KeyboardMappingNotify`: `WM_INPUTLANGCHANGEREQUEST` is posted only when the thread has a window with
+  the focus or an active one. Without one it was a message for the thread itself, which not every message loop takes.
+- Test: `scripts/wexbuild-root/altgr-layout.sh`.
+
+## winex11.drv, win32u, user32: programs know which of several keyboard layouts is active (B345, BINT-92, Wine branch `claude/x11-active-layout`, 2026-12-24)
+
+As measured on Windows 11 with `scripts/keyboard-layout-probe.c`. With a single layout in the X server's keyboard map nothing changes: the
+same handle, list, messages and key table.
+
+- `dlls/winex11.drv/keyboard.c`: every group of the map has its table of virtual keys (`group_keyc2vkey`) and, if there are several layouts,
+  its HKL (`init_group_hkls`: 04070407, or 0xf000 with the layout id; a variant that Windows does not have, such as `de(nodeadkeys)`, stands for
+  the plain layout unless that is there too). A layout without Latin letters has virtual keys by place. `ToUnicodeEx`, `VkKeyScanEx` and
+  `MapVirtualKeyEx` answer for the layout they are given; for one the X server does not have they answer as before, for the active one, where
+  Windows gives nothing. A key goes up as the virtual key that went down.
+- `x11drv_update_keyboard_layout` gives the thread in front the layout that is active in the X server, when it changes (`XkbStateNotify`, group only)
+  and when the thread comes to the front (`event.c`). The thread is told in the event's handler, as with `FocusIn`; a posted message would not
+  reach a program that asks for keys only. `WM_INPUTLANGCHANGE` goes to the focus window, no `WM_INPUTLANGCHANGEREQUEST`, as on Windows; a new
+  map of the keyboard posts one only when there is a single layout, since a program that reads it late would undo the user's next change.
+- `X11DRV_ActivateKeyboardLayout`: a program in front changes the group of the X server (`XkbLockGroup`), so native programs have the layout too;
+  one behind changes its thread only. In front means here: in front among the windows of its desktop, and with the X focus. Another user's
+  program or one of session 0 can be the first without the second. A window that is being activated gets the X focus after its messages; its
+  layout is kept (`wanted_layout`) and set then.
+- `include/wine/gdi_driver.h`, `dlls/win32u/driver.c`: new driver function `pGetKeyboardLayout`, the active layout or 0 (version 111). It does not load
+  the driver: explorer asks before it has a desktop window, and loading the driver starts another explorer.
+- `dlls/win32u/input.c`: a thread starts with the active layout; `GetKeyboardLayout` of the thread in front gives it to others (indicators); layouts of the
+  driver's list may have another language than the user (and an IME on top of one, `LLLLe001`, which `xim.c` activates while composing); `HKL_NEXT` and
+  `HKL_PREV` go through that list.
+- `dlls/user32/input.c`, `LoadKeyboardLayoutW`: a layout that the session has is returned with its own handle; others as before.
+- Left out: `KLF_SETFORPROCESS` sets the thread's layout, the others of the process get it when they come to the front; `GetKeyboardLayout` for other
+  threads that are not in front; the layout for each window (Windows' setting). Wayland is not touched (BINT-91).
+- Cost: a change of the layout is one event per thread with a display, 0.2 ms for 50 of them; Shift causes none. The first key of another
+  keyboard is there after 5 ms with the shell and 30 programs open, and later ones after 2, as without the change (three rounds each).
+- Test: `scripts/wexbuild-root/x11-layout-change.sh`. By hand with an input method (ibus 1.5.32 with ibus-hangul over XIM, us,de, 64- and 32-bit): Alt+Shift while
+  composing gives the syllable and then the German layout; the next one is composed with e0010407; without the input method the German keys
+  and AltGr+Q are right, and so is the change back.
+
 ## winex11.drv, win32u: no earlier cursor position comes back (B322, BINT-62 (b), Wine branch `claude/x11-mouse-echo`, 2026-12-23)
 
 - `dlls/winex11.drv/mouse.c`, `X11DRV_EnterNotify`: in a virtual desktop an enter event is a mouse move only at the end of a grab
@@ -12205,6 +12324,44 @@ without the host, as before.
 - Tests: `dlls/user32/tests/input.c` (`test_SetCursorPos`, a loop with `ClipCursor`; `test_shared_queue_click`, keys too),
   `scripts/wexbuild-root/x11-mouse-echo.sh`.
 
+## wpnapps: programs' notifications are shown by WineExplorer's shell (Wine branch `claude/badges`, over `claude/toast-notifier`, 2026-12-24)
+
+- `dlls/wpnapps/toast.c`, `content.c`, `shell.c` (new), `toast_notification.c`, `main.c`, `private.h`, `classes.idl`, `Makefile.in`:
+  `ToastNotification` objects with their events, `ToastNotifier.Show`, `Hide` and `Setting`. The module reads title, text and one
+  picture from the XML in the program's own process and sends them to the shell over
+  `\\.\pipe\WineExplorerToast-<user SID>-<session>`. Pictures: a package's own files and data (`ms-appx`, `ms-appdata`), for a desktop
+  program a file that it can read itself, never the web. Without the shell a notification is dropped, and `Setting` says that they
+  are turned off. Scheduled notifications, history, buttons and `Activated` are not done.
+- `dlls/wpnapps/badge.c` (new): `BadgeUpdateManager` and `BadgeNotification`. An update succeeds and is not shown (BXAML-91).
+- `dlls/wpnapps/tile.c` (new, Wine branch `claude/tile-updater`): `TileUpdateManager`, `TileUpdater` and `TileNotification`. The Start menu has no live
+  tiles: an update succeeds and is not shown, and `Setting` says that they are turned off. `AddToSchedule`, periodic updates and the templates
+  are not implemented. A program without a package gets ERROR_NOT_FOUND, as on Windows 11. Clock asks for it when a timer starts.
+- `include/wine/wex_toast.h` (new, in `include/Makefile.in`): the messages and their check, used by both ends.
+- `include/wine/wex_pipe.h`: `wex_pipe_server_is_shell`, the client's check that `explorer.exe` of the Windows directory or of
+  `system32` is at the other end. `wex_pipe_server_is` checks as before.
+- `dlls/windows.applicationmodel` (`appinfo.c`, `resources.c`, `private.h`, `.spec`): the private export `WexApplicationName`, the
+  name of an installed package's application from its manifest and `resources.pri`, for the shell. It reads files that the package
+  wrote, so it needs the limits of `pri.c` from `claude/pri-many-languages`.
+- `dlls/windows.storage` (`folder.c`, `.spec`): the private export `WexResolveApplicationUri`, the file of an `ms-appx` or `ms-appdata`
+  address of the calling application, for wpnapps.
+- WineExplorer: `src/dlls/wexshell/toastpipe.c`, `toastqueue.c`, `toasts.c`, `systray.c`; `src/include/wexcaller.h` (who a pipe's caller is,
+  shared with `appservicebroker`).
+- Tests: `dlls/wpnapps/tests/wpnapps.c`; WineExplorer `tests/toast` (`queuetest`, `messagetest`, `run-toasts.sh` with the shell on Xvfb).
+
+## windows.globalization, twinapi.appcore: what Windows' Clock asks for (2026-12-24)
+
+- `dlls/windows.globalization/main.c` (Wine branch `claude/week-start`): `GlobalizationPreferences` gives the first day of the week,
+  the calendar, the clock and the currency of the user's locale; `WeekStartsOn` was E_NOTIMPL, the others empty lists.
+- `dlls/windows.globalization/date_time_formatter.c` (`claude/datetime-patterns`): `DateTimeFormatter` works by patterns
+  (`{hour.integer}:{minute.integer(2)}`), an application's own or those of a template, which come from the locale's NLS patterns and have
+  left-to-right marks around their parts, as on Windows. Templates that Windows refuses are E_INVALIDARG; before, they gave a short date.
+  `FormatUsingTimeZone` knows the time zones of `calendar.c`; before, every zone but UTC was the local one.
+- `dlls/windows.globalization/calendar.c`, `private.h`: `time_zone_convert` for the formatter; names of time zones whatever their case.
+- `dlls/twinapi.appcore/secondary_tile.c` (new), `async_value.c`, `main.c`, `private.h`, `classes.idl`, `Makefile.in`;
+  `include/windows.ui.startscreen.idl`, `include/windows.ui.popups.idl` (`claude/secondary-tile`): the statics of
+  `Windows.UI.StartScreen.SecondaryTile`: no tile exists, the lists are empty; a program without a package gets ERROR_NOT_FOUND. Making a
+  tile is not implemented.
+- Tests: `dlls/windows.globalization/tests/globalization.c`, `dlls/twinapi.appcore/tests/activities.c`; the new checks pass on Windows 11 too.
 ### Text is measured the way it is drawn (2026-12-23, B319)
 
 - `dlls/win32u/font.c`, `freetype.c`, `ntgdi_private.h`: character widths and text extents, and `GetGlyphOutline` with
@@ -12255,6 +12412,35 @@ without the host, as before.
 - The same place, and `wayland_surface.c` (`wayland_surface_get_rect_in_monitor`): the monitor is looked up in raw coordinates, as the
   rectangles are, whatever the thread's DPI awareness; the frame's width is taken in raw pixels.
 - Test: `CASE=max-monitor` of `scripts/wexbuild-root/wayland-placement-cases.sh`.
+
+## The Fluent visual style: newer edit and combo box parts, live system colours (2026-12-24)
+
+- `dlls/comctl32_v6/edit.c` (`EDIT_WM_NCPaint`): with a style that has the parts `EP_EDITBORDER_*` the border of an edit is
+  one of them, in the states normal, focused and disabled. The hot state is not drawn.
+- `dlls/comctl32_v6/combo.c`: with a style that has `CP_BORDER`, `CP_READONLY` and `CP_DROPDOWNBUTTONRIGHT` a combo box is
+  one frame with a state of its own; a drop-down list that is not owner-drawn is one button, and its text has no highlight
+  behind it. The older styles (Luna, Aero) do not have these parts and are drawn as before.
+- `dlls/win32u/sysparams.c` (`reload_sys_colors`), `message.c`: a process reads the system colours again when
+  `WM_SYSCOLORCHANGE` arrives from another process. Before, it kept what it had read first, until it was started again.
+- `dlls/win32u/sysparams.c` (`set_rgb_entry`), `brush.c`, `pen.c`: the brushes and pens of the system colours change their
+  colour in place, as on Windows, where the handle of `GetSysColorBrush` stays good. Before, they were deleted, in the one
+  process that set the colours.
+- `dlls/comctl32/commctrl.c` (`COMCTL32_ThemeChanged`): the controls' own copy of the system colours is read again.
+- Test: `scripts/wexbuild-root/x11-fluent-style.sh`.
+
+## Scroll bars under the mouse (2026-12-24, BINT-97, BINT-98)
+
+- `dlls/win32u/scroll.c` (`hover_info`, `get_hover_hit_test`), `defwnd.c`: the bar and the part that the mouse is over are kept, and a bar
+  that is painted for another reason than the mouse (a new position, `WM_NCPAINT`) has that look. Before, it was painted as if the mouse
+  were elsewhere, or, while a bar was held, every bar of every window as if the mouse were on that part of it. `update_scroll_hover`: a
+  standard bar loses the look also when the mouse goes on to another part of the frame, for which there is no `WM_NCMOUSELEAVE`.
+- `dlls/uxtheme/scrollbar.c`: with a style whose arrows have 20 pictures the parts that the mouse is not over have the state `HOVER` while
+  it is over the bar or holds it. Styles with 16 (Luna, Aero) are drawn as before.
+- The same file: the track of a scroll bar control is the style's, unless the parent answers `WM_CTLCOLORSCROLLBAR` with a brush of its own, as on Windows 11 (measured 2026-12-24).
+  Before, the brush of `DefWindowProc` replaced it, a dither pattern. `comctl32:misc` covers only a parent with a
+  brush of its own, which counts as before.
+- `dlls/comctl32_v6/combo.c` (`CBPaintText`): the background mode of the device context is put back.
+- Test: `scripts/scroll-hover-probe.c`, run by `x11-fluent-style.sh`.
 
 ## win32u/uxtheme/dwmapi/winex11: Windows 10/11 frames for every window (package C) (2026-12-23)
 
@@ -12327,3 +12513,178 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
 - Limits: the rule goes by the product name, and only Office 2024 was checked. The override `riched20=builtin` for a
   program takes it back.
 - Test: `kernel32` loader, `test_office_dll_order`.
+
+## shell32: a listed file name is never a pattern (B359, 2026-12-24)
+
+- `dlls/shell32/shlfileop.c`, `file_operation_on_items`: `SHFileOperationW` for names out of a listing, a selection or the clipboard. With `*` or
+  `?` in one of them it does nothing, says so (unless `FOF_NOERRORUI`) and returns `ERROR_INVALID_NAME`. `SHFileOperationW` itself is unchanged.
+- Callers: delete and drop in `shfldr_fs.c`, Send To and Paste in `shlview_cmenu.c`, `undo.c`. New strings: `IDS_NAME_NOT_USABLE`, its title, and
+  `IDS_NAME_STOPPED_AT`.
+- `copy_move_wildcard`, which copies and moves a folder's content: stops at a listed name with `*` or `?`, says so and returns
+  `ERROR_INVALID_NAME`. It passed the name on as a pattern, which found the same file, without end.
+- `programs/winefile/winefile.c`, `name_usable`: the same check before Move, Copy and Delete.
+- Our own modules have the same check in `src/include/wexfilenames.h`. Test: `scripts/ui-literal-name-test.sh`.
+
+## Menus, tool tips and list items drawn by the visual style (2026-12-24)
+
+Only a style that has the parts changes anything (`MENU_POPUPITEM`, `TTP_STANDARD`, `LVP_LISTITEM`, `TVP_TREEITEM`, `TDLG_PRIMARYPANEL`). Of the open styles
+that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/control-layout-probe.c`, 24 pictures each).
+
+- `include/winuser.h` (`NCFRAME_MENU`, `NCFRAME_MENU_DRAWN`), `dlls/uxtheme/window.c` (`draw_menu_part`): the callback that draws window
+  frames also draws the parts of menus, so that no new callback is needed. Without a device context it only says whether the style has them.
+- `dlls/win32u/menu.c`: a popup menu without a brush of its own and the menu bar ask for the parts; the layout of a themed popup menu;
+  whether the keyboard or the mouse chose the item.
+- `include/vsstyle.h`, `dlls/uxtheme/stylemap.c`: the menu parts 26 and 27 (`POPUPITEMKBFOCUS`, `POPUPITEMFOCUSABLE`).
+- `dlls/comctl32/tooltips.c`: background, colours and margins from the style, no `WS_BORDER` then.
+- `dlls/comctl32/listview.c`, `treeview.c`: the look of the items from the style, for lists also of the item under the mouse. A list whose
+  items the style draws paints its background each time, because the look is translucent. Version 5 of the library has none of this.
+- `dlls/comctl32_v6/taskdialog.c`: with a style that has `TDLG_PRIMARYPANEL`, the panels, the line above the footer, the font and colour of the
+  instruction, and a little more room between the panels. Without one nothing changes.
+- The same file, with every theme: the text after the first line break of a command link is its note (`BCM_SETNOTE`), as Windows documents it.
+  Before, both were the button's text, in one size. Test: `comctl32` taskdialog, `test_command_link_note`.
+- Test: `scripts/wexbuild-root/x11-fluent-style.sh`.
+
+## uxtheme: sections of an application, and dark mode (2026-12-24)
+
+- `dlls/uxtheme/msstyles.c`: a section `App::Class.Part` inherits from `Class.Part` of the same style. Before, it had only the properties written
+  in it, and all others came from the globals. Luna's `App::Class` sections gain parts by this; Aero's pictures are the same, and so are the
+  classes without an application (`scripts/style-numbers-probe.c`).
+- `dlls/uxtheme/scrollbar.c`, `system.c` (`UXTHEME_OpenScrollBarTheme`): the scroll bars of a window follow the names given to `SetWindowTheme`.
+  A class list replaces their class, as for controls; one that the style does not have gives the classic bars (measured on Windows 11).
+- `dlls/uxtheme/system.c` (`UXTHEME_SetWindowProperty`): `SetWindowTheme` with an empty string works, with every style. There is no atom with
+  an empty name, so the call failed, and `SetWindowTheme( hwnd, L"", L"" )`, the usual way to turn the style off, did nothing.
+- `dlls/comctl32/listview.c` (`LISTVIEW_TrackLeave`): a list that marks the item under the mouse asks for `WM_MOUSELEAVE` only when nobody has,
+  and keeps the program's own `WM_MOUSEHOVER`. Tests: `comctl32` listview, `test_hover_with_marked_items`; `uxtheme` system,
+  `test_SetWindowTheme_names`.
+- With Fluent active, `user32` msg fails at one step (msg.c, 42: `SW_SHOWMAXIMIZED` of a minimized window), as without a style: the focus comes
+  before `WM_WINDOWPOSCHANGED`, `WM_MOVE` and `WM_SIZE`. Only the frame change that Wine sends in between without a style is missing there.
+  `dlls/uxtheme/scrollbar.c` (`draw_corner`): the corner between them has the colour `FillColorHint` of the style's scroll bar class, if there is one.
+  For that `dlls/win32u/defwnd.c` fills the corner before it draws the bars, no longer after.
+- `dlls/uxtheme/system.c`, `uxtheme.spec`: `SetPreferredAppMode`, `AllowDarkModeForWindow`, `IsDarkModeAllowedForWindow` were stubs,
+  `IsDarkModeAllowedForApp` (139) is new. The rules are measured on Windows 11 (`scripts/dark-mode-probe.c`). Without such a call, or with a style
+  without `DarkMode` sections, nothing changes.
+- `dlls/comctl32/treeview.c`: a tree with a theme fills its background with its own colour (`TVM_SETBKCOLOR`), not always with the window colour.
+- `dlls/comctl32_v6/taskdialog.c`: the arrow of the details comes from the style if it has `TDLG_EXPANDOBUTTON`.
+- Test: `scripts/wexbuild-root/x11-fluent-style.sh`.
+
+## High contrast (2026-12-24)
+
+- `dlls/win32u/sysparams.c`, `dlls/user32/sysparams.c`, `dlls/wow64win/user.c`: `SPI_GETHIGHCONTRAST` said "off" with flags 0, `SPI_SETHIGHCONTRAST` did
+  nothing. Now the flags and the scheme's name are kept in `Control Panel\Accessibility\HighContrast`, as on Windows. The flags are read
+  again each time, because another process may have switched them. Never used, the flags are 7e, as on Windows 11. Setting them always
+  acts as with `SPIF_UPDATEINIFILE`, and with `SPIF_SENDCHANGE` when high contrast is or was on: Windows 11 keeps them for good and
+  switches the theme without these flags too.
+- `dlls/win32u/menu.c`, `is_high_contrast()`: keeps the answer until a `WM_SETTINGCHANGE`, `WM_SYSCOLORCHANGE` or `WM_THEMECHANGED` arrives
+  (`dlls/win32u/message.c`), because a captioned window asks with every hit test (90 microseconds against 11).
+- `dlls/win32u/menu.c`, `dlls/uxtheme/window.c`: menus and window frames in high contrast, only with the flag on and without a visual style.
+- `dlls/win32u/defwnd.c`, `has_wide_captions()`: true in high contrast too, as with the modern frames.
+- Test: `user32` sysparams, `test_SPI_SETHIGHCONTRAST`; `scripts/wexbuild-root/x11-high-contrast.sh`.
+
+## jsproxy, winhttp: what comes from the network is not trusted (B346, B347, batch 1269, 2026-12-24)
+
+- `dlls/jsproxy/main.c`, `restrict_engine`: the JScript engine that runs a proxy script gets `INTERFACESAFE_FOR_UNTRUSTED_DATA` and
+  `INTERFACE_USES_SECURITY_MANAGER` through `IObjectSafety`. The site has no security manager, so `new ActiveXObject` is refused. If the engine
+  cannot be restricted, the script is not run. A result that is not a string is no result; it was read as a string before.
+- `dlls/winhttp/request.c`, `read_more_data`: returns when the receive failed, before the length (-1 then) is added to the read buffer's size.
+- Tests: `dlls/jsproxy/tests/jsproxy.c` (`test_script_limits`), `dlls/winhttp/tests/winhttp.c` (`test_reset_in_headers`).
+
+## winex11.drv: private ExtEscape codes to reset and query the XKB keyboard group (B344, Wine branch `claude/logon-layout-wine`, 2026-12-24)
+
+- `dlls/winex11.drv/x11drv.h`, `keyboard.c` (`X11DRV_ResetKeyboardGroup`, `X11DRV_GetKeyboardGroup`), `init.c`
+  (`X11DRV_ExtEscape`): added `X11DRV_RESET_KBD_GROUP` (value `4`) and `X11DRV_GET_KBD_GROUP` (value `5`), plus fixed-size
+  `struct x11drv_escape_kbd_group { UINT count; UINT group; UINT lang; }`, under `X11DRV_ESCAPE` (`6789`).
+  `RESET` takes no caller data beyond the code, locks XKB group 0 with `XkbLockGroup( gdi_display, XkbUseCoreKbd, 0 )`
+  under `XLockDisplay`/`XUnlockDisplay`, and flushes on success. `GET` validates `out_data` and `out_count >= sizeof(...)`
+  (writes nothing and returns `FALSE` otherwise), reads active group and `num_groups` via `XkbGetState`/`XkbGetControls`
+  under `XLockDisplay`/`XUnlockDisplay`, then reads `xkb_layouts` under `kbd_mutex` (never nested) for `count`
+  (`xkb_group >= 0`, capped by `num_groups`) and `lang` of the active group (`0` if unknown). Other drivers ignore both
+  escapes and return `0`.
+- Why: B344. The logon screens (`logonui.exe`, `msgina.dll`) show the active XKB layout and reset back to the first layout
+  without changing `GetKeyboardLayout`, `GetKeyboardLayoutList`, `ActivateKeyboardLayout`, or event handling (B345).
+- Test: `scripts/logon-layout-check.sh` (`msgina` classic dialog under Xvfb).
+
+## win32u, explorer: windows stay while a program has a display mode for itself (BINT-84, BINT-86, BINT-88, Wine branch `claude/temporary-display-mode`, 2026-12-24)
+
+- `dlls/win32u/sysparams.c`: a mode set with `CDS_FULLSCREEN` is noted as the value `TemporaryMode` (the process id) beside the source's `Current`, before the
+  driver changes the mode, and taken back when that fails. The keys are volatile and on `server/registry.c`'s list of those an ordinary user may write. Any other
+  change of that source, the registry's mode set with the flag, and a reset of all sources clear it; it does not count once the process is gone.
+- `move_windows_with_monitors` leaves the windows of such a monitor alone and remembers each with the monitor it was made for, by window and rectangle. When the
+  mode is back they need nothing; after an ordinary change they are moved from that monitor's place. A window that was moved, or made, in the meantime is
+  treated as any other. `set_monitor_work_area` sets the area without resizing the maximized windows there.
+- `apply_display_settings`: the restorer is told the program of a mode that is still set on another source, not 0.
+- `programs/explorer/desktop.c`: the restorer's thread runs with the native shell too.
+- `dlls/win32u/window.c` (`map_dpi_winpos`), `sysparams.c` (`map_rect_virt`): a top-level window's place goes from one DPI to another in the mode's coordinates, not by
+  way of the monitor's pixels. Only different where the mode is emulated.
+- `add_modes`: a saved mode that is "detached" is replaced when the monitor is attached, as after unplugging and plugging in.
+- `move_windows_with_monitors`: the window of a program that is not DPI-aware covers its monitor also when it is a pixel off by rounding.
+- Test: `scripts/wexbuild-root/temporary-mode.sh`.
+- Follow-up on `claude/temporary-display-mode-r2`: `apply_display_settings` clears `TemporaryMode` only after the sources have their new mode, because the
+  desktop's process can hear of the driver's change earlier and would move the windows into the game's mode (from reading, not reproduced);
+  `move_windows_with_monitors` remembers hidden windows too, and `maximized_rect` takes no more than the system's frame for a window's (BINT-90).
+## winewayland: the last size of a resize with the mouse (BINT-100) (2026-12-24)
+
+- `dlls/winewayland.drv/window.c` (`wayland_configure_window()`): a size is also taken from the configure that ends a resize with the mouse.
+  It has no `resizing` state any more, but it is the last size the user gave. The compositor never sent that state, so a Windows program's
+  window did not follow the mouse at all (wexcomp `interactive.c`, `xdg.c`, `view_impl.set_resizing`).
+- Test: `scripts/wexbuild-root/wayland-mouse-resize.sh`.
+
+## services: a service's descriptor in the subkey Security (B333, Wine branch `claude/service-security-subkey`, 2026-12-24)
+
+- `programs/services/services.c` (`open_service_security_key`, `security_key_trusted`, `valid_service_descriptor`,
+  `load_service_security`, `service_reload_security`, `report_misplaced_security`), `rpc.c`
+  (`svcctl_SetServiceObjectSecurity`, `svcctl_OpenServiceW`), `services.h`,
+  `loader/wine.inf.in` (the `wexelevate` line), `programs/services/tests/service.c` (`test_security_key`).
+- Why: Windows keeps a service's descriptor in `Services\<name>\Security`, value `Security`. We used a value of the
+  service's own key, so a service registered the Windows way got the default descriptor.
+- The old place is not read, moved or deleted; services.exe logs once which services still have a value there. No
+  installation in use has one except the lab machines (the broker's, from wine.inf).
+- Who may write it: the subkey inherits the rights of the service's key, as on Windows (Administrators and SYSTEM). The
+  right to create a subkey is not the right to set the key's values, so while access checks are on the subkey counts
+  only if SYSTEM or Administrators own it and its DACL lets nobody else set values, create subkeys, delete it or change
+  its descriptor (else the default, and `SetServiceObjectSecurity` fails with `ERROR_INVALID_OWNER`). A registry link in
+  its place is not followed. This check is ours; whether Windows has one was not tested. It relies on BXSRV-41.
+- The descriptor is read again whenever a service is opened (`service_reload_security`): a package update restarts
+  session 0 before it writes the registry, so services.exe has not seen a new descriptor when it starts.
+- That a descriptor is not used is logged once for each service (`report_service_security`), not at each opening.
+- A stored descriptor must be `REG_BINARY`, self-relative, inside the value, with an owner, a group and a DACL; anything
+  else gives the default. Before, `IsValidSecurityDescriptor` alone decided: one without a DACL admitted everybody, and
+  offsets outside the value were followed. A DACL without entries is valid and admits nobody.
+- Test: suite section `svc_security` (administrator and standard user, 64 and 32 bit), the module test `services:service`.
+
+## kernelbase: the status block of an asynchronous registry notification is not on the stack (B332, Wine branch `claude/regnotify-status-block`, 2026-12-24)
+
+- `dlls/kernelbase/registry.c` (`RegNotifyChangeKeyValue`): an asynchronous notification gets one static status block; a
+  synchronous one keeps the block on the stack.
+- Why: B332. A layer that implements `NtNotifyChangeKey` itself (App-V, under Click-to-Run Office) writes the block after
+  the function has returned, and overwrote a return address. Windows 11 uses one block in kernelbase's data as well.
+- Test: advapi32 `registry`; Word and Excel 2024 with the race forced.
+
+## server, ntdll: session 0's programs are not led over a user's link (BXSRV-38, 2026-12-23)
+
+- `server/sysrun.c` (ours): in session 0's server (`session0_server`) each `sysrun_*` file call finds the folder of the path's entry itself
+  (`find_session0_place`), holds it open and works relative to it. A link on the way that is not ours ends the call with EACCES, and the server's log
+  names it once (`log_users_link`, at most 500 lines). Ours are the links of root, admins_user and session 0's account in a folder of one of them.
+- `walk_path` is the walk that `find_place` had, now shared. `is_owner_known` replaces `is_own_file_system`: for the system group still only the machine
+  root's file system and that of `/`; for session 0 also mounts without `nosuid`, tmpfs, `/sys` and the links at the top of `/proc`.
+- `sysrun_open_link` with `server/fd.c` (`open_fd`, `set_fd_disposition`): an open of an existing entry with no more than DELETE, SYNCHRONIZE and
+  FILE_READ_ATTRIBUTES gets a user's link itself (`O_PATH`), so that a service can remove it.
+- `server/fd.c` (`is_open_until_removed`): in session 0 a file that is removed by its name on close stays open until then, so that its inode number cannot
+  be another file's. `sysrun_remove_closed` finds the folder anew by the same rule. `root_name_ok`: session 0 has no use for the group.
+- `dlls/ntdll/unix/file.c`: in session 0 the server makes the new file of a copy-on-write break (`create_cow_file`), as for elevated programs. For both, `check_cow_break_symlink`
+  (split: the work is in `cow_break_symlink`) has the server open the link's folder once (`open_cow_folder`), and the look at the link, the new file, the rename and the removal go through
+  that descriptor. Without the folder nothing is replaced. A program with only the user's rights works by name as before.
+- Test: section `s0_links` of `scripts/test_sysrun_server.sh`.
+
+## localspl: a port's target with the user's rights (BXSRV-40, 2026-12-24)
+
+- `dlls/localspl/cups.c`: an elevated program has the system group beside its user's groups. The file that a port names is opened with the user's group only
+  (`open_with_users_rights`: for the calling thread alone; `set_thread_group` blocks signals around each change and makes the process not dumpable again), and a port's command (`|command`, `LPR:`)
+  starts without the system group (`drop_system_group` in the forked child). A process with one group only, as every program without elevation and session 0's, runs as before.
+- Test: section `c7_print` of `scripts/test_sysrun_server.sh`, `scripts/elevated_print_probe.c`.
+
+## setupapi: spoolss.dll goes into the folder of its own kind (B356, Wine branch `claude/link-exceptions`, 2026-12-24)
+
+- `dlls/setupapi/fakedll.c` (`get_real_link_dest`, ours): a 32-bit setup links its DLLs into `syswow64`, except in the folders of `system32` that `ntdll` does not
+  redirect (`no_redirect`: `catroot`, `catroot2`, `driversstore`, `drivers\etc`, `logfiles`, `spool`), now compared as whole names. Before, `spoolss.dll` counted as part of
+  `spool`: the 32-bit one replaced the 64-bit one in `system32`, `localspl.dll` did not load, and every 64-bit program that prints got error 1722.
+- Test: `c2_system32_and_syswow64_link_to_dlls_of_their_own_kind`; on installed disks `scripts/lab/installed-disk-widths.sh`.

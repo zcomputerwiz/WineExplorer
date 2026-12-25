@@ -48,7 +48,7 @@ static BOOL tb_locked(void);
 static int gripper_w(void)
 {
     if (tb_locked()) return 1;         /* a locked taskbar has no grippers: the bands start right after each other */
-    return IsThemeActive() ? 9 : 12;   /* the classic gripper is a 3 pixel raised bar with room around it */
+    return theme_is_visual_styles_active() ? 9 : 12;   /* the classic gripper is a 3 pixel raised bar with room around it */
 }
 #define GRIPPER_W       gripper_w()
 #define BUTTON_W        23    /* 16 pixel icon with 3 pixels either side, like a Luna toolbar button */
@@ -485,7 +485,7 @@ static int preferred_width(TOOLBAR *tb)
     font = CreateFontIndirectW(&ncm.lfMessageFont);
     old = SelectObject(hdc, font);
     for (i = 0, width = GRIPPER_W + title_width(tb); i < tb->count; i++) width += item_width(hdc, &tb->items[i], tb->show_text);
-    if (!IsThemeActive()) width += 2;
+    if (!theme_is_visual_styles_active()) width += 2;
     SelectObject(hdc, old);
     DeleteObject(font);
     ReleaseDC(NULL, hdc);
@@ -1023,6 +1023,7 @@ static LRESULT CALLBACK toolbar_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
                                         0, 0, 100, 200, hwnd, (HMENU)IDC_ADDRESS, explorer_hInstance, NULL);
             SendMessageW(tb->combo, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), FALSE);
             tb->go = shellres_go_button(hwnd, IDC_GO);
+            SetWindowTheme(tb->go, L"TaskBar", NULL);   /* its text is on the taskbar */
             load_address_history(tb);
         }
         else if (tb->kind == TOOLBAR_SEARCH)
@@ -1090,12 +1091,18 @@ static LRESULT CALLBACK toolbar_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
         /* Windows Classic: the top edge of an unlocked taskbar belongs to the taskbar, which changes its height from there */
         POINT pt = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
         ScreenToClient(hwnd, &pt);
-        if (pt.y < 3 && !tb_locked() && !IsThemeActive()) return HTTRANSPARENT;
+        if (pt.y < 3 && !tb_locked() && !theme_is_visual_styles_active()) return HTTRANSPARENT;
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     }
 
     case WM_ERASEBKGND:
+        /* WM_PAINT does it; but the Go button is transparent and asks for what is behind it */
+        if (WindowFromDC((HDC)wparam) != hwnd) paint_toolbar(tb, (HDC)wparam);
         return 1;
+
+    case WM_PRINTCLIENT:
+        paint_toolbar(tb, (HDC)wparam);
+        return 0;
 
     case WM_MOUSEMOVE:
     {
@@ -1202,7 +1209,20 @@ static LRESULT CALLBACK toolbar_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
     }
 
     case WM_NOTIFY:
-        return 0;
+    {
+        NMTBCUSTOMDRAW *draw = (NMTBCUSTOMDRAW *)lparam;
+        HTHEME theme;
+
+        /* the text of the Go button is on the taskbar, as the titles of the tool bars */
+        if (!tb->go || draw->nmcd.hdr.hwndFrom != tb->go || draw->nmcd.hdr.code != NM_CUSTOMDRAW) return 0;
+        if (draw->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+        if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT && (theme = theme_open(NULL, L"TaskBar::Toolbar")))
+        {
+            GetThemeColor(theme, 0, 0, TMT_TEXTCOLOR, &draw->clrText);
+            CloseThemeData(theme);
+        }
+        return CDRF_DODEFAULT;
+    }
 
     default:
         return DefWindowProcW(hwnd, msg, wparam, lparam);
@@ -1569,7 +1589,7 @@ static int band_width(TOOLBAR *tb)
 void toolbars_layout(HWND tray, int x, int tray_left, int top, int height, int *task_x, int *task_w)
 {
     int i, total = 0, avail, widths[TOOLBAR_COUNT + 1] = { 0 }, min_task = 120, cursor;
-    int gap = IsThemeActive() ? 2 : 0;
+    int gap = theme_is_visual_styles_active() ? 2 : 0;
 
     load_bands();
     g_task_top = top;

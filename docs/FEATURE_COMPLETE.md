@@ -25,7 +25,7 @@ Marks: **C** checked in the code on 2026-12-22, **D** from our documents, which 
 | 9 | **Secure Boot:** Setup explains it at once, then supports it | The boot loader can do it, Setup cannot (C) | M |
 | 10 | **Updates:** versions that grow, an update that keeps settings and files, and a way to get it without a terminal | Versions and the update test are done today (C); no update channel yet | M |
 | 11 | **Fluent is polished** (`VISUAL_AUDIT_2026-12-22.md`, packages A to D). Aero is functional: it can be chosen and used without faults, but need not look finished | Luna and Classic are whole; Fluent has no visual style (C) | L |
-| 12 | **High contrast** and the keyboard aids (Sticky Keys and the like) | Off, always (D) | M |
+| 12 | **High contrast** and the keyboard aids (Sticky Keys and the like) | High contrast: two themes and the flag for programs (`FLUENT_THEME.md`), no switch in the control panel. The keyboard aids: off, always (D) | M |
 | 13 | **One browser and one mail or office program installed by the user, that keep working** | Edge as a component works; installed by a user it fails (B108, D) | M |
 
 ## Goals from the owner's answers of 2026-12-23

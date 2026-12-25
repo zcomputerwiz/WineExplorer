@@ -87,7 +87,7 @@ the broker (items 1 and 2), the probes and the harness section (items 3 and 4), 
 #### What was built
 
 - **`src/programs/wexelevate/main.c`** (Wine `programs/wexelevate`, `wexelevate.exe`): the LocalSystem service (B1).
-  `loader/wine.inf.in` registers it (demand start, "Application Information", own process) with a `Security` value that
+  `loader/wine.inf.in` registers it (demand start, "Application Information", own process) with a `Security\Security` value (B333) that
   lets Authenticated Users query and start it. It creates `\\.\pipe\wexelevate` with `FILE_FLAG_FIRST_PIPE_INSTANCE`
   (if another program holds the name the service stops with an error), message mode, remote clients rejected,
   descriptor SYSTEM and Administrators full, Authenticated Users read and write. One connection is one request, served

@@ -491,6 +491,8 @@ struct compose_thumb { UINT64 dest_window; UINT64 src; UINT32 flags; UINT32 opac
 /* Setup (setup.exe, oobe.exe): locale1 locale and keyboard layout; root's password; a new account through
  * AccountsService (account_type 1: administrator), with its password when one is given; session and automatic logon. */
 DWORD WINAPI WexLocaleSet( const char *locale, const char *layout );
+/* Apply an XKB layout immediately to the current X11 session via setxkbmap (no shell). */
+DWORD WINAPI WexKeyboardSetNow( const char *model, const char *layout, const char *variant, const char *options );
 DWORD WINAPI WexRootPasswordSet( const char *password );
 DWORD WINAPI WexUserCreate( const char *name, const char *real_name, int account_type, const char *password );
 DWORD WINAPI WexUserSetSession( const char *name, const char *session, BOOL autologin );

@@ -532,7 +532,7 @@ elif [ "$CASE" = maximized-early ]; then
         set -- $st
         if [ "$2" = none ] || [ "$1" = none ]; then RC=1; echo "FAIL no host window for the maximized native (state: $st)"
         elif [ "$2" -le 0 ] && [ "$3" -le 0 ] && [ "$4" -ge 1270 ] && [ "$5" -ge 700 ]; then echo "PASS maximized from the start fills the work area: $2 $3 $4 $5"
-        else RC=1; echo "FAIL maximized from the start is $2 $3 $4 $5 (the work area is about 0 0 1280 770)"; fi
+        else RC=1; echo "FAIL maximized from the start is $2 $3 $4 $5 (the work area is what the taskbar leaves of 0 0 1280 800)"; fi
         rm -f "$R/mx"; sleep ${FSLEAVE:-$FSETTLE}
         st=$(ctl "$t" state); echo "  $name left maximized: $st"
         set -- $st
@@ -680,9 +680,10 @@ elif [ "$CASE" = unplug-windows ]; then
     n=$(ctl monitors | grep -c .); [ "$n" = 1 ] && echo "PASS one monitor is left" || { RC=1; echo "FAIL $n monitors after the unplug"; }
     echo "PASS-info after: $(ctl "$t" state)"
     if [ $STATE = max ]; then
-        set -- $(rect);
-        [ $((($1 + $3) - 1280)) = 0 ] && [ $(($4 + $2)) = 770 ] && echo "PASS max: it fills the work area above the taskbar: $*" ||
-            { RC=1; echo "FAIL max: $* does not fill the work area 0 0 1280 770"; }
+        set -- $(rect) $(ctl tray-rect)   # the taskbar has 30 pixels with a style that draws it, 28 with one that does not
+        [ "$8" = 800 ] && { [ "$6" = 770 ] || [ "$6" = 772 ]; } && [ $((($1 + $3) - 1280)) = 0 ] && [ $(($4 + $2)) = $6 ] &&
+            echo "PASS max: it fills the work area above the taskbar: $*" ||
+            { RC=1; echo "FAIL max: $1 $2 $3 $4 does not fill the work area above the taskbar $5 $6 $7 $8"; }
     fi
     inside "$STATE: the window is on the monitor that is left"
     WAYLAND_DISPLAY=wex-shell-0 grim "$OUT/$STATE-unplugged.png" 2>/dev/null
@@ -739,7 +740,7 @@ elif [ "$CASE" = unplug ]; then
     FSETTLE=${FSETTLE:-3}
     t=$(title foot)
     expect() { local got; got=$(ctl tray-z); case "$got" in "tray $1 $2 "*) echo "PASS $3: $got";; *) RC=1; echo "FAIL $3: $got (expected tray $1 $2)";; esac; }
-    tray_parent() {   # where the compositor has the taskbar's view (the 1280x30 one at the bottom): shell_tree, workspace or ?
+    tray_parent() {   # where the compositor has the taskbar's view (the one at the bottom): shell_tree, workspace or ?
         kill -USR1 $CPID 2>/dev/null; sleep 1
         awk '/SCENEDUMP begin/{d=""} {d=d $0 "\n"} END{printf "%s", d}' "$OUT/comp.log" | awk '
             { match($0, /^ */); ind=RLENGTH; line[ind]=$0 }
@@ -1117,7 +1118,7 @@ elif [ "$CASE" = fstaskbar ]; then
     marks=$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log"); kill -USR1 $CPID 2>/dev/null; sleep 1
     if [ "$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log")" -gt "$marks" ]; then
         order=$(awk '/SCENEDUMP begin/{d=""} {d=d $0 "\n"} END{printf "%s", d}' "$OUT/comp.log" | awk '
-            /tree view \(/ {v++} /buffer surface en=1 at 0,770 size 1280x30/ {tray=v} /buffer surface en=1 at 0,0 size 1280x800/ && v>0 {full=v}
+            /tree view \(/ {v++} /buffer surface en=1 at 0,(770 size 1280x30|772 size 1280x28)/ {tray=v} /buffer surface en=1 at 0,0 size 1280x800/ && v>0 {full=v}
             END {print tray, full}')
         set -- $order
         if [ -n "$1" ] && [ -n "$2" ] && [ "$2" -gt "$1" ]; then echo "PASS the compositor stacks the re-raised window above the taskbar (view $2 above view $1)"
