@@ -148,6 +148,7 @@ c3_adm           -                  n   c3
 svc_table        -                  n   svc
 svc_table_elev   c4_build           n   svc
 f1_svc_config    c4_build           n   svc
+vol_keys         -                  nl  reg
 c4_build         -                  nl  c4
 c4_shipping      c4_build           nl  c4
 c4_control       c4_build           nl  c4
@@ -938,6 +939,7 @@ section_restore()   # NAME of the failed section: puts back the shared state; 1 
         E1S6_PID=""; E1S6_CHILD_ID=""; E1S6_POLICY_ID=""
         e1s6_reload 2>/dev/null
     fi
+    rm -f "${S0RUN:-$ROOT/run}/session0.volatile"   # the restored state is not the one these keys belong to
     snap_restore
     sec_fix_links
     sec_left="$sec_left$(snap_diffs)"
@@ -2794,6 +2796,123 @@ if section svc_table_elev; then set +e; ( section_enter
         ok "svc_table_elevated_administrator_$svcname"
     done
     hold_stop
+true; ); section_leave $?; fi
+
+# ---- volatile keys over a restart of session 0 (B360) --------------------------------------------------------------
+# A session goes on while session 0 is started again, and its volatile keys and the machine's with it, as on Windows, where
+# they live until the computer is started again. Session 0 keeps them in a file next to its socket from the moment it is
+# told to stop until its next start. scripts/volatile-keys-probe.c makes and checks them.
+if section vol_keys; then set +e; ( section_enter
+    echo "--- volatile keys over a restart of session 0 (vol_keys)"
+    x86_64-w64-mingw32-gcc -municode -O2 -Wall -o "$ROOT/probes/volkeys64.exe" "$SRC/scripts/volatile-keys-probe.c" -ladvapi32
+    i686-w64-mingw32-gcc -municode -O2 -Wall -o "$ROOT/probes/volkeys32.exe" "$SRC/scripts/volatile-keys-probe.c" -ladvapi32
+    chmod 0755 "$ROOT"/probes/volkeys*.exe
+    VF="$S0RUN/session0.volatile"
+    vk_run()   # USER|s0 ARCH MODE HIVE [ARG]: the probe's output in OUT
+    {
+        if [ "$1" = s0 ]; then OUT="$(s0_run "$ROOT/probes/volkeys$2.exe" "${@:3}")" || true
+        else OUT="$(wine_as "$1" "$ROOT/probes/volkeys$2.exe" "${@:3}" 2>/dev/null | tr -d '\r')" || true; fi
+    }
+    vk() { vk_run "$@"; grep -q "^$3=PASS" <<<"$OUT" || { echo "$OUT" >&2; fail "vol_keys: $*${VK_AT:+ ($VK_AT)}"; }; }
+    vk_not()   # as marked: the key is not there (and the probe did run)
+    { vk_run "$1" "$2" marked "$3" "$4"; grep -q '^there=2$' <<<"$OUT" || { echo "$OUT" >&2; fail "vol_keys: $4 should not be there${VK_AT:+ ($VK_AT)}"; }; }
+    vk_vars() { wine_as "$STD" cmd.exe /c set 2>/dev/null | tr -d '\r' |
+        grep -E '^(APPDATA|LOCALAPPDATA|USERPROFILE|USERNAME|HOMEPATH|LOGONSERVER|TEMP)=' | sort; }
+    vk_waits() { local i; for i in $(seq 1 100); do ! grep -q '^waiting' "$1" || return 0; sleep 0.1; done; cat "$1" >&2; fail "vol_keys: the probe does not wait"; }
+    vk_make() { vk "$STD" 64 remove user; vk s0 64 remove machine; vk "$STD" 64 make user; vk s0 64 make machine; }
+    vk_start() { s0_start; [ ! -e "$VF" ] || fail "vol_keys: the file stays after the start${VK_AT:+ ($VK_AT)}"; s0_services_up; }
+
+    s0_services_up
+    kill_servers
+    VKD="$ROOT/vk"; rm -rf "$VKD"; install -d -m 1777 "$VKD"
+    wine_as "$STD" "$ROOT/probes/volkeys64.exe" wait user "$(winpath "$VKD/end")" >"$VKD/keep.log" 2>/dev/null &
+    vk_waits "$VKD/keep.log"
+    VKPID="$(server_pid "$STD")"
+    USID="$(sed -n 's/^sid=//p' "$VKD/keep.log" | tr -d '\r')"; [ -n "$USID" ] || fail "vol_keys: no SID"
+    VARS="$(vk_vars)"; echo "$VARS"
+    [ "$(wc -l <<<"$VARS")" = 7 ] && ! grep -q % <<<"$VARS" || fail "vol_keys: the variables are not complete before the restart"
+    wine_as "$STD" "$ROOT/probes/volkeys32.exe" hold user "$(winpath "$VKD/go")" >"$VKD/hold.log" 2>/dev/null & VKHOLD=$!
+    vk_waits "$VKD/hold.log"
+    wine_as "$ADM" "$ROOT/probes/volkeys64.exe" hold user "$(winpath "$VKD/never")" >"$VKD/adm.log" 2>/dev/null &
+    vk_waits "$VKD/adm.log"
+    vk s0 64 make machine
+    vk "$STD" 64 mark user 'Software\Wine\Temporary System Parameters\WexVolMark'
+    vk s0 64 mark users '.Default\Software\WexVolMark'
+    # what is left out: the policy trees with their marker, the font cache, what session 0 makes anew
+    vk s0 64 mark users "$USID\\Software\\Policies\\WexVolMark"
+    vk "$STD" 64 mark user 'Software\Wine\Fonts\Cache\WexVolMark'
+    for k in 'System\CurrentControlSet\Control\ServiceCurrent' 'Hardware' 'System\MountedDevices' 'System\CurrentControlSet\Hardware Profiles\Current'; do vk s0 64 mark machine "$k\\WexVolMark"; done
+
+    [ ! -e "$VF" ] || fail "vol_keys: a file while session 0 runs"
+    VK_AT="after the restart"
+    s0_stop
+    [ "$(stat -c '%a %U %h' "$VF")" = "600 $S0U 1" ] || fail "vol_keys: the file is not session 0's alone: $(ls -l "$VF")"
+    [ ! -e "$VF.tmp" ] || fail "vol_keys: a temporary file stays"
+    pkill -9 -u "$ADM" -x wineserver || true   # this session ends while session 0 is away: a new one gets nothing
+    vk_start
+    vk "$STD" 64 check user; vk "$STD" 32 check user
+    ok vol_keys_a_sessions_keys_go_on
+    vk s0 64 check machine
+    ok vol_keys_the_machines_keys_go_on
+    [ "$(vk_vars)" = "$VARS" ] || { diff <(echo "$VARS") <(vk_vars) >&2; fail "vol_keys: the variables of a new program are others"; }
+    ok vol_keys_a_new_programs_variables
+    touch "$VKD/go"; wait "$VKHOLD" || true
+    grep -q '^hold=PASS' "$VKD/hold.log" || { cat "$VKD/hold.log" >&2; fail "vol_keys: the handles from before the restart"; }
+    ok vol_keys_handles_from_before
+    vk "$STD" 64 marked user 'Software\Wine\Temporary System Parameters\WexVolMark'
+    vk s0 64 marked users '.Default\Software\WexVolMark'
+    vk_not s0 64 users "$USID\\Software\\Policies\\WexVolMark"
+    vk_not "$STD" 64 user 'Software\Wine\Fonts\Cache\WexVolMark'
+    for k in 'System\CurrentControlSet\Control\ServiceCurrent' 'Hardware' 'System\MountedDevices' 'System\CurrentControlSet\Hardware Profiles\Current'; do vk_not s0 64 machine "$k\\WexVolMark"; done
+    ok vol_keys_left_out_on_purpose
+    vk "$ADM" 64 gone user
+    ok vol_keys_a_session_that_ended_gets_none
+
+    # told to stop twice before the session's server is there again
+    VK_AT="two restarts"
+    [ "$(server_pid "$STD")" = "$VKPID" ] || fail "vol_keys: the session's server is another one"
+    kill -STOP "$VKPID"
+    s0_stop; s0_start; sleep 1; s0_stop
+    grep -aq "^$USID " "$VF" || { kill -CONT "$VKPID"; fail "vol_keys: the keys of a session that is not back yet are not kept again"; }
+    s0_start; kill -CONT "$VKPID"; s0_services_up
+    vk "$STD" 64 check user; vk s0 64 check machine
+    ok vol_keys_two_restarts
+
+    # one value cannot be read: its key goes with all below it, the others stay
+    VK_AT="a damaged value"
+    s0_stop
+    sed -i 's/^"number"=dword:/"number"=dwerd:/' "$VF"
+    vk_start
+    for k in values 'values\below'; do vk_not "$STD" 64 user "Software\\WexVol\\$k"; vk_not s0 64 machine "Software\\WexVol\\$k"; done
+    vk "$STD" 64 marked user 'Software\WexVol\secured'; vk s0 64 marked machine 'Software\WexVol\secured'
+    ok vol_keys_never_half_a_key
+
+    VK_AT="a cut file"
+    vk_make; s0_stop; truncate -s -10 "$VF"
+    LOG0="$(wc -l < "$ROOT/session0.log")"
+    vk_start
+    vk "$STD" 64 gone user; vk s0 64 gone machine
+    tail -n +"$((LOG0 + 1))" "$ROOT/session0.log" | grep -aq 'volatile keys are lost' || fail "vol_keys: a cut file is not reported"
+    ok vol_keys_a_cut_file
+
+    LOG0="$(wc -l < "$ROOT/session0.log")"
+    VK_AT="another boot"
+    vk_make; s0_stop
+    sed -i '1s/ [0-9a-f-]*$/ 00000000-0000-0000-0000-000000000000/' "$VF"
+    vk_start
+    vk "$STD" 64 gone user; vk s0 64 gone machine
+    ok vol_keys_not_after_another_boot
+    VK_AT="a crash"
+    vk_make; pkill -9 -u "$S0U" -x wineserver; s0_stop
+    [ ! -e "$VF" ] || fail "vol_keys: a session 0 that was killed leaves a file"
+    vk_start
+    vk "$STD" 64 gone user; vk s0 64 gone machine
+    ! tail -n +"$((LOG0 + 1))" "$ROOT/session0.log" | grep -a 'volatile keys' || fail "vol_keys: an error without a file"
+    ok vol_keys_a_crash_leaves_none
+    [ "$(server_pid "$STD")" = "$VKPID" ] || fail "vol_keys: the session did not go on"
+    vk "$STD" 64 remove user; vk "$ADM" 64 remove user; vk s0 64 remove machine
+    touch "$VKD/end"
+    kill_servers
 true; ); section_leave $?; fi
 
 # ---- 8d. F1: service and driver configuration through session 0's service manager, as the caller ----------------
