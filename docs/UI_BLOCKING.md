@@ -8,6 +8,9 @@ WineExplorer; `wine/` paths refer to the pinned Wine tree. `wexsearch` is
 out of scope. Severity is the effect if the listed call stalls, not a
 claim that every path through the feature makes the call.
 
+The measurements below predate the batch 1272 integration. That merge
+targets Wine `bee4eb07`; see [the integration review](#batch-1272-integration).
+
 | Area and source | Thread | User action and blocking chain | Severity | Evidence |
 |---|---|---|---|---|
 | Desktop icons: `src/dlls/wexshell/desktop_view.c:200,371,1666,1803` | Shell UI | Log on, F5, or refresh after a change: `desktop_view_refresh` gets both physical desktop paths, `populate_directory_items` enumerates (`FindFirstFileW` / `FindNextFileW`) and calls `SHGetFileInfoW` with icon and display-name flags for each item. It does not use `SHGFI_USEFILEATTRIBUTES`. | Whole desktop | Observed on F5 |
@@ -130,7 +133,8 @@ The job owns its input, result, event and module reference. Refresh
 coalesces requests per path; the UI waits at most 50 ms total for
 listings and polls pending completions thereafter. The view drops stale
 results and releases its job references without joining on destruction.
-There is a global cap of eight jobs and one active job per key. A blocked
+At this stage there was a cap of eight jobs and one active job per key.
+A blocked
 directory enumeration can still delay that directory's entire snapshot,
 including healthy siblings not yet returned by Wine, and the trash
 content can wait behind Wine's directory lock.
@@ -501,7 +505,8 @@ not pixels or popup opening latency.
 ### Review follow-up: the icon queue (C2, C3), and asking less often
 
 - Each kind of icon has a limit of its own (`path_job_start_icon`: Programs four, My Recent Documents three, task buttons two) and
-  four of the 13 job slots stay for listings, wallpaper and the checks before an action, which always find one. `recent-quota`: with
+  four of the 13 shell job slots cannot be used by icons. Listings, wallpaper and preflights share those slots and can still contend.
+  `recent-quota`: with
   eight dead links in My Recent Documents three workers hang and a new file is on the desktop after 117 to 215 ms.
 - The icons of Programs are read by up to four workers from one queue. A thread for each icon was slow on a busy machine: with four
   busy loops on the two processors of the test, 8 to 22 of 150 icons came while the menu was open, now 79 to 98. On a machine with
@@ -517,3 +522,26 @@ not pixels or popup opening latency.
   icon until the shell or the theme starts anew. Four shortcuts in Programs that point to a dead share hold all four workers, and
   icons that are not kept yet stay general until the share answers; the menu itself opens and works.
 - Not done: several items deleted at once on a dead share still wait 250 ms each.
+
+### Batch 1272 integration
+
+- B359: both the desktop thread after a successful preflight and the
+  separate delete helper call `desktop_delete_path`. Its double-NUL
+  source list is checked before `SHFileOperationW`; the check only
+  reads the name and can show a warning. The browser's Copy/Move To
+  guard and Wine's selection, clipboard and recursive folder checks
+  are unchanged. Existing non-shortcut opening and Properties paths
+  are not made asynchronous by this merge.
+- Jobs own their inputs and results. The UI may drop its reference
+  without joining; the worker's reference and module pin remain until
+  it finishes. Results are read or transferred only after completion
+  is signaled. Direct `WM_CLOSE` now frees the desktop item snapshot
+  and clears the view handle, too. A modal menu or delete prompt cannot
+  resume a selection after the view closes. Launched actions still
+  outlive the view; its process handles are closed on destruction.
+- Programs theme resets discard superseded items still in the queue.
+  A blocked worker retains only its own in-flight item, so repeated
+  resets cannot accumulate obsolete queues. Queue and cancellation
+  state are synchronized between workers and the UI.
+- The old gate results are not validation of the merged tree. The
+  batch 1272 WoW64 build and runtime checks remain to be run.
