@@ -12688,3 +12688,10 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   redirect (`no_redirect`: `catroot`, `catroot2`, `driversstore`, `drivers\etc`, `logfiles`, `spool`), now compared as whole names. Before, `spoolss.dll` counted as part of
   `spool`: the 32-bit one replaced the 64-bit one in `system32`, `localspl.dll` did not load, and every 64-bit program that prints got error 1722.
 - Test: `c2_system32_and_syswow64_link_to_dlls_of_their_own_kind`; on installed disks `scripts/lab/installed-disk-widths.sh`.
+
+## ntdll: a terminated thread gives its locks back (B381, Wine branch `claude/terminated-thread-locks`, 2026-12-25)
+
+- `dlls/ntdll/unix/server.c` (`server_enter_uninterrupted_section`, `server_leave_uninterrupted_section`), `unix_private.h` (`struct thread_data`): a thread notes which sections it is in. `thread.c`
+  (`abort_thread`) unlocks them. Before, a thread that `TerminateThread` ended in a server call inside such a section kept `fd_cache_mutex` or `virtual_mutex` locked, and the program froze.
+- Not covered: locks that are taken with `mutex_lock` alone, without a section; there the signal that ends the thread is not blocked.
+- Test: `test_terminate_handle_threads` in `dlls/kernel32/tests/thread.c`.
