@@ -34,6 +34,7 @@
 #include "wexdlgtext.h"
 #include "resource.h"
 #include "oobe_catalog.h"
+#include "oobe_username.h"
 #include "oobe_worker.h"
 
 static OobeContext g_ctx;
@@ -53,18 +54,6 @@ static void LogOobe(const char *msg)
                 st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, msg);
         fclose(f);
     }
-}
-
-static void SanitizeUsername(const char *in, char *out, size_t out_len)
-{
-    size_t i, j = 0;
-    for (i = 0; in[i] && j + 1 < out_len; ++i) {
-        char c = (char)tolower((unsigned char)in[i]);
-        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
-            out[j++] = c;
-        }
-    }
-    out[j] = '\0';
 }
 
 static void CheckUnattended(void)
@@ -1328,7 +1317,17 @@ static INT_PTR CALLBACK OobeUsersProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARA
                         return TRUE;
                     }
                     if (clean[0]) {
-                        int idx = g_ctx.user_count++;
+                        int idx, other;
+
+                        for (other = 0; other < g_ctx.user_count && strcmp(g_ctx.users[other].name, clean); ++other) ;
+                        if (other < g_ctx.user_count) {
+                            MessageBoxA(hwnd, "Two of these names give the same account name. Type a different name for each person.",
+                                        "OOBE", MB_OK | MB_ICONEXCLAMATION);
+                            SetFocus(GetDlgItem(hwnd, ids[i]));
+                            SetWindowLongPtrA(hwnd, DWLP_MSGRESULT, -1);
+                            return TRUE;
+                        }
+                        idx = g_ctx.user_count++;
                         /* nothing of an account that was there before, above all not its password */
                         SecureZeroMemory(&g_ctx.users[idx], sizeof(g_ctx.users[idx]));
                         snprintf(g_ctx.users[idx].name, sizeof(g_ctx.users[idx].name), "%s", clean);
@@ -1360,9 +1359,10 @@ static INT_PTR CALLBACK OobePasswordProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
             LPNMHDR pnmh = (LPNMHDR)lParam;
             if (pnmh->code == PSN_SETACTIVE) {
                 if (g_ctx.user_count > 0) {
-                    char label[128];
-                    snprintf(label, sizeof(label), "Setting password for user: %s", g_ctx.users[0].name);
-                    SetDlgItemTextA(hwnd, IDC_PASS_USER_LABEL, label);
+                    char label[192];
+                    snprintf(label, sizeof(label), "Setting password for user: %s",
+                             g_ctx.users[0].real_name[0] ? g_ctx.users[0].real_name : g_ctx.users[0].name);
+                    wex_set_dlg_text(hwnd, IDC_PASS_USER_LABEL, label);
                 }
                 SendMessageA(GetParent(hwnd), PSM_SETWIZBUTTONS, 0, (LPARAM)(PSWIZB_BACK | PSWIZB_NEXT));
                 return TRUE;

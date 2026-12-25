@@ -1046,7 +1046,7 @@ class NativeSeamTests(unittest.TestCase):
             env['WINEARCH'] = 'win64'
             run_res = subprocess.run([wine, str(binary)], capture_output=True, text=True, env=env, timeout=90)
             self.assertEqual(run_res.returncode, 0, f'Native test run failed:\n{run_res.stdout}\n{run_res.stderr}')
-            self.assertIn('ALL 10 NATIVE TESTS PASSED (176 assertions verified)', run_res.stdout)
+            self.assertIn('ALL 11 NATIVE TESTS PASSED (191 assertions verified)', run_res.stdout)
 
 
 class UwpFrameworksRefreshTests(unittest.TestCase):

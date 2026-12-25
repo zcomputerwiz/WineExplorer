@@ -11,6 +11,7 @@
 #include <assert.h>
 
 #include "../src/programs/oobe/oobe_catalog.h"
+#include "../src/programs/oobe/oobe_username.h"
 
 static LONG released_blocks;
 static void tracked_free(void *block)
@@ -533,6 +534,29 @@ static int test_catalog_needs(void)
     return 1;
 }
 
+/* Test 11: the account's name for a typed one (UTF-8) */
+static int test_username(void)
+{
+    static const struct { const char *typed, *account; } names[] = {
+        {"Bob Smith", "bobsmith"}, {"anna-lena_2", "anna-lena_2"},
+        {"J\xc3\xb6rg M\xc3\xbcller", "jorgmuller"}, {"\xc3\x89lodie", "elodie"}, {"Jo\xcc\x88rg", "jorg"},   /* the last one with a combining mark */
+        {"Stra\xc3\x9f" "e", "strasse"}, {"\xc3\x98yvind \xc3\x86r\xc3\xb8", "oyvindaero"}, {"\xc5\x81ukasz", "lukasz"},
+        {"Nguy\xe1\xbb\x85n", "nguyen"}, {"\xc3\x9e\xc3\xb3r", "thor"},
+        {"\xd0\xae\xd1\x80\xd0\xb8\xd0\xb9", ""}, {"\xff\xfe", ""}, {"", ""}, {"a/b:c", "abc"},
+    };
+    char out[64], small[5];
+    size_t i;
+
+    for (i = 0; i < ARRAYSIZE(names); i++) {
+        SanitizeUsername(names[i].typed, out, sizeof(out));
+        if (strcmp(out, names[i].account)) fprintf(stderr, "name %u gives %s, not %s\n", (unsigned)i, out, names[i].account);
+        TEST_ASSERT(!strcmp(out, names[i].account), "Account name");
+    }
+    SanitizeUsername("abc\xc3\x9f", small, sizeof(small));
+    TEST_ASSERT(!strcmp(small, "abc"), "Nothing is written past the end");
+    return 1;
+}
+
 int main(int argc, char **argv)
 {
     (void)argc;
@@ -549,7 +573,8 @@ int main(int argc, char **argv)
     if (!test_review_only_controller_seam()) return 1;
     if (!test_review_terms_completion_controller()) return 1;
     if (!test_catalog_needs()) return 1;
+    if (!test_username()) return 1;
 
-    printf("ALL %d NATIVE TESTS PASSED (%d assertions verified)\n", 10, g_tests_passed);
+    printf("ALL %d NATIVE TESTS PASSED (%d assertions verified)\n", 11, g_tests_passed);
     return 0;
 }
