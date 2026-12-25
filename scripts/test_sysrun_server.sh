@@ -238,6 +238,7 @@ s0_logs          s0_base            n   s0
 s0_scmloop       s0_base            n   s0
 s0_eventlog      s0_base,c5_build   n   s0
 s0_hardening     s0_base,c5_build   n   s0
+s0_deny_only     s0_base            n   s0
 s0_accounts      s0_base,c5_build   n   s0
 s0_journal       s0_base            n   s0
 s0_x0            s0_base            l   lab
@@ -9089,7 +9090,83 @@ echo "hardening: $ADM elevated: $H_EL"
 [ "$(v user <<<"$H_EL")" = "$ADM_SID" ] && [ "$(v ba <<<"$H_EL")" = enabled ] && [ "$(v integrity <<<"$H_EL")" = 3000 ] &&
     [ "$(v class <<<"$H_EL")" = 2 ] || fail "hardening: the elevated administrator lost what it has: $H_EL"
 ok st_hardening_the_elevated_administrator_keeps_administrators
+# BXSRV-45: a program with its own user for denial only is a user for session 0's services (class 1), whatever its groups
+# are: one of the session's system role is not the session's agent (4), an administrator's is not an elevated one (2)
+for b in 64 32; do
+    if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
+    $CC -municode -O2 -Wall -o "$ROOT/probes/denyprobe$b.exe" "$SRC/scripts/token-deny-probe.c" -ladvapi32 ||
+        fail "hardening: cannot build the deny-only probe ($b)"
+done
+standin_on denyprobe
+H_DNS="$(sys_probe "$STD" 64 exec "$(winpath "$ROOT/probes/evh64.exe")" caller)" || true
+standin_off
+rm -f "$EL_TV"
+el_up "$ADM"
+el_cmd hardening_restricted_elevated_admin_caller "$ADM" "$(winpath "$ROOT/probes/denyprobe64.exe") exec $(winpath "$ROOT/probes/evh64.exe") caller > $(winpath "$EL_TV")"
+el_down "$ADM"
+H_DNA="$(tr -d '\r' < "$EL_TV" 2>/dev/null)"
+echo "hardening: the user for denial only: the system role: $H_DNS, the elevated administrator: $H_DNA"
+[ "$(v caller <<<"$H_DNS")" = 0 ] && [ "$(v class <<<"$H_DNS")" = 1 ] ||
+    fail "hardening: a restricted program of the system role is more than a user for session 0's services: $H_DNS"
+[ "$(v caller <<<"$H_DNA")" = 0 ] && [ "$(v class <<<"$H_DNA")" = 1 ] ||
+    fail "hardening: an elevated administrator's restricted program is more than a user for session 0's services: $H_DNA"
+ok st_hardening_a_user_for_denial_only_is_only_a_user
 s0_wine reg delete "$EVKEY" /v WexTestOps /f >/dev/null || fail "hardening: cannot remove WexTestOps"
+kill_servers
+true; ); section_leave $?; fi
+if section s0_deny_only; then set +e; ( section_enter
+# A token whose own user is for denial only (CreateRestrictedToken, B201) stays one in session 0: the description of a
+# token says so. The restricted program opens what everybody may, never what only its user may: session 0's keys (its own
+# channel), a pipe over the bridge and an event over the session link. The same for the session's system role, which is the
+# account in session 0 (B132) and keeps the restriction there; it must not be refused as somebody else's token either. The
+# keys are as on Windows 11 (2026-12-25, both widths).
+for b in 64 32; do
+    if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
+    $CC -municode -O2 -Wall -o "$ROOT/probes/denyprobe$b.exe" "$SRC/scripts/token-deny-probe.c" -ladvapi32 ||
+        fail "s0_deny_only: cannot build the probe ($b)"
+done
+DNP="$ROOT/probes/denyprobe64.exe"
+dn_std() { wine_as "$STD" "$DNP" "$@" 2>/dev/null | tr -d '\r'; }
+dn_sys() { sys_probe "$STD" 64 "$@"; }
+kill_servers; el_up "$STD"
+DN_SID="$(as_wine "$STD" "$ROOT/probes/tierprobe64.exe" whoami | sed -n 's/^user=//p')"
+[ -n "$DN_SID" ] || fail "s0_deny_only: no SID for $STD"
+for b in 64 32; do
+    OUT="$(wine_as "$STD" "$ROOT/probes/denyprobe$b.exe" keys HKCU 2>/dev/null | tr -d '\r')" || true
+    grep -q '^keys=PASS' <<<"$OUT" && [ "$(grep -c '^ok the restricted program' <<<"$OUT")" = 8 ] ||
+        { echo "$OUT" >&2; fail "s0_deny_only: a restricted program and the user's keys, $b bit"; }
+    ok s0_deny_only_keys_of_the_user_$b
+done
+standin_on denyprobe
+for b in 64 32; do
+    # (by a program that it starts: the one started here became SYSTEM only after its image was checked, and session 0 has
+    # the token that it had before, B336)
+    OUT="$(sys_probe "$STD" $b child keys HKLM)" || true
+    grep -q '^keys=PASS' <<<"$OUT" && [ "$(grep -c '^ok the restricted program' <<<"$OUT")" = 8 ] ||
+        { standin_off; echo "$OUT" >&2; fail "s0_deny_only: a restricted program of the session's system role and the machine's keys, $b bit"; }
+    ok s0_deny_only_keys_of_the_system_role_$b
+done
+# session 0's objects: "User" is for the user only, "All" for everybody
+for k in pipe event; do
+    for w in User All; do
+        [ $w = User ] && DNSD="D:(A;;GA;;;SY)(A;;0x12019f;;;$DN_SID)" || DNSD='D:(A;;GA;;;SY)(A;;0x12019f;;;WD)'
+        [ $k = pipe ] || DNSD="${DNSD//0x12019f/0x1f0003}"
+        s0_wine "$DNP" serve-$k WexDeny$w "$DNSD" 100 > "$ROOT/dn-$k-$w.out" 2>&1 &
+        for i in $(seq 1 60); do grep -q '^serving' "$ROOT/dn-$k-$w.out" 2>/dev/null && break; sleep 0.5; done
+        grep -q '^serving' "$ROOT/dn-$k-$w.out" || { standin_off; cat "$ROOT/dn-$k-$w.out" >&2; fail "s0_deny_only: session 0 does not serve the $k $w"; }
+    done
+done
+for k in pipe event; do
+    for who in std sys; do
+        R="$(for w in User All; do "dn_$who" open-$k WexDeny$w; "dn_$who" run open-$k WexDeny$w; done | tr '\n' ' ')"
+        [ "$R" = "$k=0 denyonly=0 $k=5 denyonly=1 $k=0 denyonly=0 $k=0 denyonly=1 " ] ||
+            { standin_off; tail -5 "$ROOT/session0.log" >&2; fail "s0_deny_only: session 0's $k for $who (the user's, the same restricted, everybody's, the same restricted): $R"; }
+        ok "s0_deny_only_${k}_of_session0_$([ $who = std ] && echo for_the_user || echo for_the_system_role)"
+    done
+done
+standin_off
+pkill -u "$S0U" -f denyprobe64.exe 2>/dev/null || true
+el_down "$STD"
 kill_servers
 true; ); section_leave $?; fi
 if section s0_journal; then set +e; ( section_enter
