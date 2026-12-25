@@ -8,5 +8,7 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
+# session 0 and the logon screen wait for it at start-up
+TimeoutStartSec=20
 ExecStart=/usr/local/libexec/wineexplorer/wex-accounts sync
 ExecStartPost=-/usr/bin/systemctl start --no-block wex-register-profiles.service
