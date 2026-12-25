@@ -134,6 +134,13 @@ struct fulltrust   /* a windows.fullTrustProcess extension of an application: on
     WCHAR group[WEX_RECORD_PARAMETER_GROUP_MAX + 1];   /* "GroupId=Parameters", empty for the launch without a group */
 };
 
+struct file_type   /* one type of a windows.fileTypeAssociation extension of an application */
+{
+    unsigned int app;               /* index in apps */
+    WCHAR name[WEX_RECORD_FILE_TYPE_NAME_MAX + 1];
+    WCHAR ext[WEX_RECORD_EXTENSION_MAX + 1];
+};
+
 struct dependency   /* a PackageDependency of the manifest */
 {
     WCHAR name[PACKAGE_NAME_MAX_LENGTH + 1];
@@ -158,6 +165,8 @@ struct manifest
     unsigned int service_count;
     struct fulltrust *fulltrust;   /* WEX_RECORD_FULLTRUST_MAX, allocated when the manifest has any */
     unsigned int fulltrust_count;
+    struct file_type *types;       /* WEX_RECORD_FILE_TYPES_MAX, allocated when the manifest has any */
+    unsigned int type_count;
     BOOL         run_full_trust;   /* the restricted capability runFullTrust is declared */
 };
 
@@ -528,6 +537,38 @@ static int add_app_service( struct manifest *manifest, int app, const WCHAR *nam
     return 0;
 }
 
+/* a file type of an application: uap:FileTypeAssociation Name, uap:SupportedFileTypes, uap:FileType. One that no
+ * application may take, or that cannot stand in the record, is left out with a word; the package is installed all the same
+ * (an application that opens twenty types is none the worse without .bat). */
+static int add_file_type( struct manifest *manifest, int app, const WCHAR *name, const WCHAR *ext )
+{
+    struct wex_record_field ext_field = record_field( ext ), name_field = record_field( name );
+    struct file_type *type;
+    unsigned int i;
+
+    if (app < 0) return fail( L"a file type outside an application in the manifest" );
+    if (!wex_record_valid_file_type_name( &name_field ) || !wex_record_valid_extension( &ext_field ))
+    {
+        wprintf( L"File type %s of application %s left out: %s\n", ext, manifest->apps[app].id,
+                 wex_record_forbidden_extension( &ext_field ) ? L"no application may take it" : L"not supported" );
+        return 0;
+    }
+    for (i = 0; i < manifest->type_count; i++)   /* two associations may name the same type: the first has it */
+        if (manifest->types[i].app == app && !wcsicmp( manifest->types[i].ext, ext )) return 0;
+    if (!manifest->types && !(manifest->types = calloc( WEX_RECORD_FILE_TYPES_MAX, sizeof(*manifest->types) )))
+        return fail( L"out of memory" );
+    if (manifest->type_count >= WEX_RECORD_FILE_TYPES_MAX)
+    {
+        wprintf( L"File type %s of application %s left out: too many\n", ext, manifest->apps[app].id );
+        return 0;
+    }
+    type = &manifest->types[manifest->type_count++];
+    type->app = app;
+    wcscpy( type->name, name );
+    wcscpy( type->ext, ext );
+    return 0;
+}
+
 /* one line of a full-trust process extension: the launch without a group (group empty) or one parameter group */
 static int add_fulltrust( struct manifest *manifest, int app, const WCHAR *path, const WCHAR *group_id,
                           const WCHAR *parameters )
@@ -566,13 +607,15 @@ static int add_fulltrust( struct manifest *manifest, int app, const WCHAR *path,
 static int parse_manifest( const BYTE *data, DWORD size, struct manifest *manifest )
 {
     WCHAR ext_entry[257] = L"", ext_exe[WEX_RECORD_REL_PATH_MAX + 1] = L"", group_id[WEX_RECORD_PARAMETER_GROUP_MAX + 1],
-          parameters[WEX_RECORD_PARAMETER_GROUP_MAX + 1], service_name[WEX_RECORD_SERVICE_NAME_MAX + 1];
+          parameters[WEX_RECORD_PARAMETER_GROUP_MAX + 1], service_name[WEX_RECORD_SERVICE_NAME_MAX + 1],
+          type_name[WEX_RECORD_FILE_TYPE_NAME_MAX + 2] = L"", file_type[WEX_RECORD_EXTENSION_MAX + 2] = L"";
     int current_app = -1;   /* the Application element being read */
     IXmlReader *reader = NULL;
     IStream *stream = NULL;
     XmlNodeType type;
     WCHAR server_path[WEX_RECORD_REL_PATH_MAX + 1] = L"", category[128], value[256];
-    BOOL in_server = FALSE, in_path = FALSE, have_identity = FALSE, in_framework = FALSE, in_display = FALSE;
+    BOOL in_server = FALSE, in_path = FALSE, have_identity = FALSE, in_framework = FALSE, in_display = FALSE,
+         in_file_type = FALSE;
     unsigned int first_class = 0, i;
     const WCHAR *name, *text;
     HGLOBAL global;
@@ -714,6 +757,18 @@ static int parse_manifest( const BYTE *data, DWORD size, struct manifest *manife
                 }
                 if (add_app_service( manifest, current_app, service_name, ext_entry )) goto done;
             }
+            else if (!wcscmp( name, L"FileTypeAssociation" ) && !wcscmp( category, L"windows.fileTypeAssociation" ))
+            {
+                if (!get_attribute( reader, L"Name", type_name, ARRAY_SIZE(type_name) )) type_name[0] = 0;
+            }
+            else if (!wcscmp( name, L"FileType" ) && !wcscmp( category, L"windows.fileTypeAssociation" ))
+            {
+                in_file_type = !empty;
+                file_type[0] = 0;
+            }
+            else if (!wcscmp( name, L"SupportsAnyFileType" ) && !wcscmp( category, L"windows.fileTypeAssociation" ))
+                wprintf( L"Application %s opens any file type: not supported yet, only the types it names are taken.\n",
+                         current_app >= 0 ? manifest->apps[current_app].id : L"(none)" );
             else if (!wcscmp( name, L"ParameterGroup" ) && !wcscmp( category, L"windows.fullTrustProcess" ))
             {
                 if (!get_attribute( reader, L"GroupId", group_id, ARRAY_SIZE(group_id) ) || !group_id[0])
@@ -775,6 +830,13 @@ static int parse_manifest( const BYTE *data, DWORD size, struct manifest *manife
             if (SUCCEEDED(IXmlReader_GetValue( reader, &text, &len )) && len < ARRAY_SIZE(manifest->display))
                 wcscpy( manifest->display, text );
         }
+        else if (type == XmlNodeType_Text && in_file_type)
+        {
+            UINT len;
+
+            /* too long for the record: kept cut, which add_file_type leaves out by its length */
+            if (SUCCEEDED(IXmlReader_GetValue( reader, &text, &len ))) lstrcpynW( file_type, text, ARRAY_SIZE(file_type) );
+        }
         else if (type == XmlNodeType_Text && in_path)
         {
             UINT len;
@@ -792,6 +854,11 @@ static int parse_manifest( const BYTE *data, DWORD size, struct manifest *manife
             if (!wcscmp( name, L"Path" )) in_path = FALSE;
             else if (!wcscmp( name, L"Framework" )) in_framework = FALSE;
             else if (!wcscmp( name, L"DisplayName" )) in_display = FALSE;
+            else if (in_file_type && !wcscmp( name, L"FileType" ))
+            {
+                in_file_type = FALSE;
+                if (add_file_type( manifest, current_app, type_name, file_type )) goto done;
+            }
             else if (!wcscmp( name, L"Extension" )) category[0] = 0;
             else if (!wcscmp( name, L"Application" )) current_app = -1;
             else if (in_server && !wcscmp( name, L"InProcessServer" ))
@@ -1788,6 +1855,13 @@ static int install( const WCHAR *package, BOOL development, BOOL machine )
                                 line->group )) goto too_long;
         }
         else if (!append_record( record, L"fulltrust\t%s\t%s\n", manifest.apps[line->app].id, entry->name ))
+            goto too_long;
+    }
+    for (i = 0; i < manifest.type_count; i++)
+    {
+        const struct file_type *type = &manifest.types[i];
+
+        if (!append_record( record, L"x-filetype\t%s\t%s\t%s\n", manifest.apps[type->app].id, type->name, type->ext ))
             goto too_long;
     }
     for (i = 0; record[i]; i++)

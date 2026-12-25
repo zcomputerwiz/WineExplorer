@@ -12467,3 +12467,14 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
 - Follow-up on `claude/temporary-display-mode-r2`: `apply_display_settings` clears `TemporaryMode` only after the sources have their new mode, because the
   desktop's process can hear of the driver's change earlier and would move the windows into the game's mode (from reading, not reproduced);
   `move_windows_with_monitors` remembers hidden windows too, and `maximized_rect` takes no more than the system's frame for a window's (BINT-90).
+
+## The file types of a package in its catalog record (Wine branch `claude/file-types`, 2026-12-24)
+
+- `include/wine/wex_appx_record.h`: `x-filetype <application> <association> <.ext>` lines, checked for the writer and the readers (the server among them):
+  form of the extension, the types no application may take, a declared application, each type once per application, at most 512. The kind starts with `x-`, so
+  that an older reader passes over it.
+- Why: the first part of opening files with a packaged application (BXAML-109, `docs/uwp/DESIGN_FILE_ACTIVATION.md`). `wexappx` writes the lines; nothing reads them
+  for a purpose yet, and nothing is registered with the Explorer (that comes last, with its menu, so that no entry is offered that does nothing).
+- Limits: `SupportsAnyFileType` is not supported, `wexappx` says so; a type that is forbidden or cannot stand in the record is left out with a word, the package
+  is installed.
+- Test: `tests/uwp/filetypes/run-filetypes.sh`.
