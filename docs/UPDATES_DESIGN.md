@@ -201,6 +201,26 @@ For a company or a school one computer with `apt-cacher-ng` does the same job to
   reads it and one that writes it. U2 tests going back, with a session of the old release on data the new one has written; from then on that test belongs to the check of every release.
 - **We learn of trouble** from people only: there is no telemetry.
 
+### Agreed with Vintner Boot, 2026-12-25
+
+Proposals of both sides, not decisions of the owner. Vintner's part is written there; "exists" is said where it does.
+
+- **Sources:** all `vintner-*` packages have one source name (`vintner-boot`) and one version (exists). APT puts a computer into a group of the phasing by source, version and machine, so for the four days of a release a computer can have the
+  new WineExplorer with the old Vintner Boot or the other way round. **Both orders have to work**, and both belong to the check of a release. Between the two sources there is no versioned dependency except a lowest version that the
+  last stable release already has. U2 tests a package that is held back by one.
+- **Status:** `vintner status --json` (exists, format 1; fields are only added, so look whether one is there). To come: whether the installed package's recovery and loader are in place, waiting, on trial or given up, and that a restart is needed,
+  with the reason as a word of a fixed list.
+- **The update boot costs no try:** a small unit of Vintner's in `system-update.target` gives the try back and does not mark the generation GOOD. `wex-update` is ordered after it. Before that unit exists such a boot does cost a try.
+- **Scripts in the update boot:** `vintner-core` only enables units there. Its recovery and loader update themselves at the shutdown after the first healthy ordinary start. An interrupted dpkg run gets `dpkg --configure -a` first, then the same files again.
+  Not tested in a real `system-update.target`; Vintner Boot adds that test, with a power cut.
+- **Generations:** an update of Vintner alone makes a new generation too, because an initramfs differs each time it is made; with a kernel in the same run there are two, and the later one, which has everything, is tried first. So generations are
+  not counted by us. One per run is planned on their side; we do not set `SOURCE_DATE_EPOCH`.
+- **Going back:** the older packages may be installed again. The manifest is the limit: Vintner refuses one with a field that it does not know. So the rule of section 8 holds for it from the first release on: a new field is written one stable
+  release after the one that can read it.
+- **"Remove the last update" happens in an update boot of the installed system.** The recovery console writes the order and restarts into the newest generation that is or was GOOD; for that Vintner Boot needs a way to start a given generation once as
+  an update boot. Whether recovery may do it itself when that boot fails as well is open: a new initramfs would run `vintner publish` inside recovery, which nobody has tested.
+- **Version:** the time of the commit, so it rises; for older contents under a higher number `VINTNER_VERSION` replaces it.
+
 ## 9. Order of work
 
 | Step | What | Done when |
