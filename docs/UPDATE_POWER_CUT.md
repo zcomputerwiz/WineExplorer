@@ -52,11 +52,35 @@ write, a link.
 Without its files session 0 is down when setup begins, and the machine registry can only be changed through it. Setup puts the files back, starts
 session 0, and then runs once more, through it (`WEX_SETUP_AGAIN` keeps it at one). The installation of a new machine is not concerned.
 
+## Measured (2026-12-24, virtual machines with UEFI)
+
+An installed 1269 was updated to 1270 without this change, and another to 1270 with it. On a fresh copy of that machine each round runs the update's
+step once more, with the same version, and cuts the power at one moment; only the rounds "the first update" cut the update from 1269 itself. Then the
+machine starts again, somebody logs on, `dpkg --configure -a` finishes the update, and somebody logs on again. The machine resets itself without writing anything to the disk (sysrq b); in three rounds the QEMU process was killed instead.
+
+| Moment | 1270 as shipped | With this change |
+|---|---|---|
+| before `sysrun.conf` is written, and 0.02 s after it begins | 2 rounds, logon works | 2 rounds, logon works |
+| 0.1 s to 2 s after setup begins to write `sysrun.conf`, `wex-sysrun`, `wex-accounts`, `wex-accountsd`, `accountsd.conf` | 6 rounds, **no desktop in any**: up to six empty files, session 0 does not start | 7 rounds, logon works |
+| before and in the first moments of `wex-is-admin`, `wex-sysrun`, `wex-accounts` | - | 4 rounds, logon works |
+| at setup's last line | 1 round, **no desktop** | 1 round, logon works |
+| while the Safe Mode lines of the logon stacks are replaced | 2 rounds, logon works (the gap is there but only milliseconds long) | 2 rounds, logon works |
+| while the greeter's lines for empty passwords are written | 2 rounds, logon works | 3 rounds, logon works |
+| `wineboot -u`, the font import, the restart of session 0 | - | 5 rounds, logon works |
+| the permission pass, and between the two packages' scripts | - | 6 rounds, logon works |
+| the QEMU process killed 6, 10 and 14 s into setup | - | 3 rounds, logon works |
+| the packages installed over the same version, 4 s to 30 s | - | 5 rounds, logon works |
+| the first update, from 1269, 5 s to 34 s | - | 5 rounds, logon works |
+
+An ordinary update runs setup once for each package, as before. The machine that broke in earnest was repaired by one run of setup; without its second pass
+a value that only the new setup writes was missing from the machine registry.
+
 ## What does not happen by itself
 
 Nothing finishes an interrupted update when the machine starts again: the packages stay half configured until `dpkg --configure -a`
 (or the next update).
 
 A cut while dpkg unpacks the packages is not covered. Each file is whole then, but Wine's server, its libraries and the scripts can come from two
-versions, and `dpkg --configure -a` does not repair a package that is half unpacked: it has to be installed again. That belongs to the
-design of updates.
+versions, and `dpkg --configure -a` does not repair a package that is half unpacked: it has to be installed again. In the six rounds cut there a
+logon worked, but `dpkg --audit` asked for `wineexplorer` to be installed again, while `dpkg --configure -a` ended without an error, so nobody
+notices. That belongs to the design of updates.
