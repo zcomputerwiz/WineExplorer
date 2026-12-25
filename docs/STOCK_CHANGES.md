@@ -12311,5 +12311,6 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
 - New weak references in `capabilityaccessmanagerclient`, `twinapi.appcore`, `windows.applicationmodel`, `windows.devices.bluetooth`, `windows.devices.enumeration`,
   `windows.globalization`, `windows.media.mediacontrol`, `windows.media.speech`, `windows.perception.stub`, `windows.storage`, `windows.storage.applicationdata`, `windows.ui`,
   `windows.ui.core.textinput`, `windows.web.http` and `wintypes`. Left out: `windows.gaming.input`, whose destructor guards itself with the old count.
+- Not measured on Windows, treated alike: `HolographicSpace`, `CompositionCapabilities`, the views and their title bars, the speech recognition session and its result, the access lists.
 - Rule for all of them: nothing may take or release a reference to an object in its destructor (comment in the header).
 - Tests: each module's own.
