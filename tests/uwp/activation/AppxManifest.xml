@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later; Copyright 2026 WineExplorer contributors -->
+<!-- the activation test's package (run-activation.sh): App says which token it got -->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         IgnorableNamespaces="uap">
+  <Identity Name="WineExplorer.ActivationTest" Publisher="CN=WineExplorer Activation Test" Version="1.0.0.0" ProcessorArchitecture="@ARCH@" />
+  <Properties><DisplayName>Activation test</DisplayName><PublisherDisplayName>WineExplorer</PublisherDisplayName><Logo>logo.png</Logo></Properties>
+  <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" /></Dependencies>
+  <Resources><Resource Language="en-us" /></Resources>
+  <Applications>
+    <Application Id="App" Executable="acttest.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="App" Description="App" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="logo.png" />
+    </Application>
+  </Applications>
+</Package>

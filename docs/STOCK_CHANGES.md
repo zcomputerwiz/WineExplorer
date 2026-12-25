@@ -12467,3 +12467,13 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
 - Follow-up on `claude/temporary-display-mode-r2`: `apply_display_settings` clears `TemporaryMode` only after the sources have their new mode, because the
   desktop's process can hear of the driver's change earlier and would move the windows into the game's mode (from reading, not reproduced);
   `move_windows_with_monitors` remembers hidden windows too, and `maximized_rect` takes no more than the system's frame for a window's (BINT-90).
+
+## twinapi.appcore: an elevated program activates an ordinary one (Wine branch `claude/activation-ordinary-token`, 2026-12-24)
+
+- `dlls/twinapi.appcore/activation_manager.c`: `ordinary_token`. Before the package is put on the duplicate of the caller's token, an elevated one
+  (type Full and `TokenIsElevated`) is replaced by its copy filtered with `LUA_TOKEN`, at medium integrity. When that fails nothing is started. Tokens
+  without an ordinary half (LocalSystem, no user account control) stay as they are.
+- Why: Windows does (measured on Windows 10 22H2, view application and full-trust program: medium integrity, not elevated); here the program got the
+  caller's elevation. All starts of packaged programs go through this function: `ActivateApplication`, the app-service broker's two.
+- A difference that stays: `TokenElevationType` of such a program says Full, on Windows Limited.
+- Test: `tests/uwp/activation/run-activation.sh` (x64 and x86).
