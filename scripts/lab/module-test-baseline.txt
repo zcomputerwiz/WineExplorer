@@ -116,6 +116,15 @@ rpcrt4:cstub                     0    0   core
 rpcrt4:rpc                       0    0   core serial
 rpcrt4:server                    0    0   core serial
 rsaenh:rsaenh                    0    0
+setupapi:devinst                 0    0
+setupapi:dialog                  0    0
+setupapi:diskspace               0    0
+setupapi:install                 0    0
+setupapi:misc                    0    0
+setupapi:parser                  0    0
+setupapi:query                   0    0
+setupapi:setupcab                0    0
+setupapi:stringtable             0    0
 shcore:shcore                    0    0
 shell32:progman_dde           0    0   serial
 shell32:shellpath                0    0   core
