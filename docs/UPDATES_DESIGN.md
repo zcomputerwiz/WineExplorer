@@ -217,8 +217,12 @@ Proposals of both sides, not decisions of the owner. Vintner's part is written t
   not counted by us. One per run is planned on their side; we do not set `SOURCE_DATE_EPOCH`.
 - **Going back:** the older packages may be installed again. The manifest is the limit: Vintner refuses one with a field that it does not know. So the rule of section 8 holds for it from the first release on: a new field is written one stable
   release after the one that can read it.
-- **"Remove the last update" happens in an update boot of the installed system.** The recovery console writes the order and restarts into the newest generation that is or was GOOD; for that Vintner Boot needs a way to start a given generation once as
-  an update boot. Whether recovery may do it itself when that boot fails as well is open: a new initramfs would run `vintner publish` inside recovery, which nobody has tested.
+- **"Remove the last update" happens in an update boot of the installed system.** The recovery console mounts the root for writing, writes the order and the `/system-update` link, and **last** sets `vintner next-boot generation N` (exists, for one
+  boot), so that the request never exists without the order. N is `newest_good` of `vintner status --json`; `next-boot previous-good` is something else, a GOOD one older than the newest generation. The try is given back only to a boot that was
+  counted, so a FAILED generation does not look good again afterwards. The program in a recovery image can be older than the installed one, for years in the backup image: Vintner makes `next-boot` and `status` read a manifest with
+  fields they do not know, as `bless --recovery` does already, before the first release.
+- **Recovery itself takes the packages back only if that boot fails as well, and only when three things are given;** until then it refuses: `vintner publish` does nothing inside recovery (to come: exit 0 and a message when the command line has
+  `vintner.recovery=`); no kernel, headers or DKMS package is in that step and nothing changes `/lib/modules`, so the images on boot storage still match the root; the installed system publishes once after its next good start (Vintner's service).
 - **Version:** the time of the commit, so it rises; for older contents under a higher number `VINTNER_VERSION` replaces it.
 
 ## 9. Order of work
