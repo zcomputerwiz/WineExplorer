@@ -12473,7 +12473,7 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
 - `dlls/winex11.drv/window.c` (`X11DRV_CreateWindow`, `init_clip_window`), `x11drv.h`, `x11drv_main.c`: the X window that confines the cursor belongs to the
   process that manages the desktop. That process marks it (X property `_WEX_CLIP_WINDOW`, the same value in the window property `__wine_x11_clip_window_mark` of
   the desktop window). `init_clip_window` returns the window only when it has the mark, at each use, for the id a thread has stored too.
-- `mouse.c`: `ungrab_clipping_window` clears the state of the grab also when the window has gone; `X11DRV_SetCursor` asks `init_clip_window`.
+- `mouse.c`: `ungrab_clipping_window` clears the state of the grab also when the window has gone, and `grab_clipping_window` leads there then; `X11DRV_SetCursor` asks `init_clip_window`.
 - `x11drv_main.c` (`ignore_error`): `BadWindow` for the thread's own clip window is ignored, for a manager that ends right after the look at the mark.
 - Why: the server keeps the desktop window, and with it the id, when the manager ends, and the X server gives the ids of a client that has gone to the next one. A
   program that let the cursor go ended with `BadWindow` (`X_UnmapWindow`), or unmapped, moved and resized a window of its own or of another program.
