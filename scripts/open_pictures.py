@@ -2,7 +2,7 @@
 # Copyright 2026 WineExplorer contributors
 """Original illustrations for the open picture generator."""
 
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 INK = "#28364b"
 WHITE = "#f5faf8"
@@ -18,14 +18,13 @@ WINE = "#9e3f62"
 IR = "#c74d57"
 MAGENTA = (255, 0, 255)
 WZC_KEY = (0, 128, 128)
-DIALOG = (236, 233, 216)
 
 
 def product_picture():
-    """An opaque, textless monitor and glass for the General page's static control."""
+    """A textless monitor and glass with premultiplied alpha for GdiAlphaBlend."""
     size = (118, 113)
     scale = 3
-    im = Image.new("RGB", (size[0] * scale, size[1] * scale), DIALOG)
+    im = Image.new("RGBA", (size[0] * scale, size[1] * scale))
     d = ImageDraw.Draw(im)
 
     def px(coords):
@@ -40,7 +39,10 @@ def product_picture():
     def line(points, color, width=1):
         d.line([px(p) for p in points], fill=color, width=width * scale, joint="curve")
 
-    d.ellipse(px((14, 93, 107, 104)), fill="#d9d7c8")
+    shadow = Image.new("RGBA", im.size)
+    mask = Image.new("L", im.size)
+    ImageDraw.Draw(mask).ellipse(px((14, 93, 107, 104)), fill=36)
+    shadow.putalpha(mask.filter(ImageFilter.GaussianBlur(scale)))
     polygon([(49, 75), (72, 75), (73, 89), (83, 94), (83, 98), (36, 98),
              (36, 94), (47, 89)], INK)
     polygon([(51, 80), (69, 80), (70, 91), (78, 94), (41, 94), (50, 91)], STEEL)
@@ -81,7 +83,9 @@ def product_picture():
     line([(49, 44), (53, 45), (61, 43)], "#c06b81")
     line([(46, 35), (47, 41), (49, 45)], WHITE, 2)
     line([(44, 32), (66, 32)], WHITE)
-    return im.resize(size, Image.Resampling.LANCZOS)
+    im = Image.alpha_composite(shadow, im).resize(size, Image.Resampling.LANCZOS)
+    # BMP's RGBA writer stores the channels verbatim; keep the premultiplied values.
+    return Image.merge("RGBA", im.convert("RGBa").split())
 
 
 def search_owl():

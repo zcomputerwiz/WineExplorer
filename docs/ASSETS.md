@@ -72,7 +72,7 @@ with Wine's logo still use interim art. Any replacements must be compatible with
 | `src/dlls/devmgr/icons/21.ico` | Device Manager: IEEE 1394 controller board with a six-pin socket, 16/32 px | drawn |
 | `src/dlls/devmgr/icons/22.ico` | Device Manager: infrared transceiver with a red sensor and signal arcs, 16/32 px | drawn |
 | `src/dlls/devmgr/icons/25.ico` | Device Manager: smart card with gold contacts in a reader, 16/32 px | drawn |
-| `src/dlls/sysdm.cpl/windows.bmp` | System Properties > General: a monitor displaying a wine glass, 118 x 113 | drawn |
+| `src/dlls/sysdm.cpl/windows.bmp` | System Properties > General: a monitor displaying a wine glass, 118 x 113, 32-bit BMP with premultiplied alpha | drawn |
 | `src/dlls/wexres/net_wireless.ico` | wireless network adapter with an antenna and blue radio waves, 16/32/48 px | drawn |
 | `src/dlls/wexsearch/rover.bmp` | Search Companion fallback: an owl with a magnifying glass, 56 x 68 | drawn |
 | `src/dlls/wexres/start.ico` | Start button logo, 16/24/32/48 px | Wine's logo |
@@ -82,11 +82,11 @@ with Wine's logo still use interim art. Any replacements must be compatible with
 | `src/dlls/wexres/wzcui.bmp` | wireless network list strip, 8 images of 16 x 16: checkbox off, checkbox on, access point, access point preferred (blue ring), access point unavailable (red X), ad hoc, ad hoc preferred, ad hoc unavailable | drawn |
 | `src/dlls/main.cpl/mouse.bmp` | Mouse Properties > Buttons picture, 83 x 80 on cyan; the code frames the left and right button at fixed offsets (8 px in, 16 px tall) | ReactOS mouse icon, scaled |
 
-The ICO frames are 32-bit with alpha, drawn separately at each size. The BMPs are 24-bit: System Properties renders
-its picture opaque, so the artwork is smoothed onto the dialog colour (236, 233, 216). Search Companion already
-keys out magenta (255, 0, 255). The wireless list strip keeps its original teal key (0, 128, 128); it is packaged
-in `wexres`, but the current wireless dialog uses separate signal-strength icons instead. Both keyed BMPs have
-hard edges that never blend with the key colour.
+The ICO frames are 32-bit with alpha, drawn separately at each size. System Properties blends its 32-bit bitmap
+over the current page background, including the soft shadow under the stand. The two keyed BMPs are 24-bit:
+Search Companion keys out magenta (255, 0, 255). The wireless list strip keeps its original teal key (0, 128, 128);
+it is packaged in `wexres`, but the current wireless dialog uses separate signal-strength icons instead. Both
+keyed BMPs have hard edges that never blend with the key colour.
 
 Not pictures, but also modeled on XP and written by hand: the `.theme` files in `src/resources/themes` (colours and
 icon indexes), dialog layouts and UI wording in the `.rc` files, and colour values and metrics in the drawing code.
