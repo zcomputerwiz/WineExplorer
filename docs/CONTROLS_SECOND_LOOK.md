@@ -242,8 +242,14 @@ previously clean modules remains incomplete; no build or VM test has been run.
   until a choice is made. See `nusrmgr.c:332-498, 960-1040`.
 - **Event Viewer (`compmgmt/events.c`)**: event navigation, byte/word data views, copy,
   log properties, retention, clear, and column reorder commands have handlers. Properties
-  for a saved log file are disabled because those settings belong to live logs. See
-  `events.c:915-1047, 1255-1275, 1437-1571, 1646-1701, 1868-1895`.
+  for a saved log file are disabled because those settings belong to live logs. Live-log
+  property Apply validates ranges and keeps the sheet open on validation or registry
+  failures. See `events.c:915-1047, 1255-1275, 1437-1571, 1646-1701, 1868-1895`.
+- **Computer Management (`compmgmt`)**: service Start/Stop/Pause/Resume, startup type,
+  failure recovery, and user/group management have command handlers and report operation
+  errors. A remote-computer target returns `ERROR_NOT_SUPPORTED` rather than connecting;
+  this remains a feature gap. Evidence: `services.c:470-530, 660-740`,
+  `users.c:600-674`, `compmgmt.c:734-744`.
 - **Network Connections**: the notification checkbox is persisted; component selection
   gates Properties on a selected/enabled component, and the TCP property pages handle
   Apply. Host firewall/sharing features are hidden in the resource templates. Evidence:
