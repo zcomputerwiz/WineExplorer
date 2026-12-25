@@ -618,11 +618,11 @@ class StagePeerAndShutdownProtocolTests(CoordinatorReviewTests):
             f"s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n"
             "s.settimeout(3.0)\n"
             f"s.connect({str(self.sock_path)!r})\n"
-            "s.sendall(b'REVIEW_INFO synfont\\n')\n"
             "try:\n"
+            "    s.sendall(b'REVIEW_INFO synfont\\n')\n"
             "    data = s.recv(4096)\n"
-            "except ConnectionResetError:\n"
-            "    data = b''  # server closed with the request unread: rejected\n"
+            "except (BrokenPipeError, ConnectionResetError):\n"
+            "    data = b''  # server closed before the request or with it unread: rejected\n"
             "print('EOF' if not data else 'DATA')\n"
         )
         result = subprocess.run([sys.executable, '-I', '-c', code],
