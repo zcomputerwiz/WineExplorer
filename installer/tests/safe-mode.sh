@@ -2512,6 +2512,8 @@ run_notepad() { run_command 'notepad %USERPROFILE%\runtest.txt' '^runtest[.]txt 
 # WordPad's title is Wine's ("runtest.txt - Wine Wordpad"), so the file's name is what counts; each has its own
 run_wordpad_quoted() { run_command "\"$RUNDIALOG_WORDPAD\" %USERPROFILE%\\runtest.txt" '^runtest[.]txt - ' wordpad-quoted "runtest.txt -"; }
 run_wordpad_spaces() { run_command "$RUNDIALOG_WORDPAD %USERPROFILE%\\runtest2.txt" '^runtest2[.]txt - ' wordpad-spaces "runtest2.txt -"; }
+run_wordpad_alias() { run_command wordpad 'Wine Wordpad' wordpad-alias "Wine Wordpad"; }
+run_write_alias() { run_command write 'Wine Wordpad' write-alias "Wine Wordpad"; }
 # the whole line is still one name first: a document whose path has spaces opens
 run_spaces() { run_command '%USERPROFILE%\Run Test\read me.txt' '^read me[.]txt - ' spaces "read me.txt -"; }
 run_folder() {   # a folder whose name has spaces, with no "DDE failure.": the folder class's DDE conversation is not
@@ -2548,6 +2550,8 @@ phase_rundialog() {   # Run (Win+R) runs what XP's runs: see the header. Each va
     subresult environment run_notepad;        close_window alt-f4 '^runtest[.]txt - Notepad$'
     subresult wordpad-quoted run_wordpad_quoted; close_window alt-f4 '^runtest[.]txt - '
     subresult wordpad-spaces run_wordpad_spaces; close_window alt-f4 '^runtest2[.]txt - '
+    subresult wordpad-alias run_wordpad_alias; close_window alt-f4 'Wine Wordpad'
+    subresult write-alias run_write_alias; close_window alt-f4 'Wine Wordpad'
     subresult spaces run_spaces;              close_window alt-f4 '^read me[.]txt - '
     subresult folder run_folder;              close_window alt-f4 'Common Files'
     close_window esc '^Run$'   # left open by a failed variant

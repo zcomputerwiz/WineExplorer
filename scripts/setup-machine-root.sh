@@ -493,17 +493,23 @@ if [ ! -e "$MACHINE_ROOT/drive_c/windows/Prefetch" ] || [ -L "$MACHINE_ROOT/driv
     ln -sfn "$PREFETCH_DIR" "$MACHINE_ROOT/drive_c/windows/Prefetch"
 fi
 if [ "${WEX_SKIP_WINEBOOT:-0}" != "1" ]; then
-    PREFETCH_REG="$(mktemp)"
-    cat > "$PREFETCH_REG" <<'PFREG'
+    MACHINE_DEFAULTS_REG="$(mktemp)"
+    cat > "$MACHINE_DEFAULTS_REG" <<'MACHINEREG'
 Windows Registry Editor Version 5.00
 
 [HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters]
 "EnablePrefetcher"=dword:00000003
-PFREG
-    chmod 644 "$PREFETCH_REG"   # session 0's account reads it (it holds nothing secret)
-    machine_wine regedit.exe /S "$PREFETCH_REG"
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\App Paths\wordpad.exe]
+@="C:\\Program Files\\Windows NT\\Accessories\\wordpad.exe"
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\App Paths\write.exe]
+@="C:\\Program Files\\Windows NT\\Accessories\\wordpad.exe"
+MACHINEREG
+    chmod 644 "$MACHINE_DEFAULTS_REG"   # session 0's account reads it (it holds nothing secret)
+    machine_wine regedit.exe /S "$MACHINE_DEFAULTS_REG"
     machine_wine_wait
-    rm -f "$PREFETCH_REG"
+    rm -f "$MACHINE_DEFAULTS_REG"
 fi
 if [ -f /usr/share/applications/wex-components.desktop ]; then
     put_machine_file /usr/share/applications/wex-components.desktop \
