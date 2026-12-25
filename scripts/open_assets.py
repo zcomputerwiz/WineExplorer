@@ -7,11 +7,12 @@ Every icon and bitmap in this table comes from ReactOS (references/reactos, GPL;
 from Wine, or is drawn here.  The genuine XP files are never committed: a developer with a local copy puts them over
 these (see docs/ASSETS.md).  Entries marked "wanted" still need art of their own; docs/ASSETS.md lists them.
 
-  open_assets.py build    write files at their owned/stock locations and assets/open_assets.json
-  open_assets.py list     print the table
+  open_assets.py build [path ...]  write all files or only the named repo-relative paths, and update the manifest
+  open_assets.py list              print the table
 """
 import json, os, sys
 from PIL import Image, ImageDraw
+from open_pictures import BITMAPS, ICONS
 from source_layout import project_path
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -62,13 +63,12 @@ TABLE = {
     "dlls/powercfg.cpl/plug.ico": ("copy", "dll/cpl/powercfg/resources/ac.ico"),
     "dlls/powercfg.cpl/pwrmng.ico": ("copy", "dll/cpl/powercfg/resources/acdc.ico"),
     "dlls/sysdm.cpl/sysdm.ico": ("copy", "dll/cpl/sysdm/resources/applet.ico"),
-    "dlls/sysdm.cpl/windows.bmp": ("wanted", ("the product logo on System Properties > General", (118, 113), (255, 1, 255))),
+    "dlls/sysdm.cpl/windows.bmp": ("draw", "product_picture"),
     "dlls/timedate.cpl/timedate.ico": ("copy", "dll/cpl/timedate/resources/applet.ico"),
     "dlls/timedate.cpl/world.bmp": ("copy", "dll/cpl/timedate/resources/world.bmp"),
-    # ReactOS's 21, 22, 25 and 41 are one file, identical to Windows XP's blank icon: ours are drawn or wanted
-    "dlls/devmgr/icons/21.ico": ("wanted", ("Device Manager class icon: IEEE 1394 Bus host controllers, 16/32 px", None, None)),
-    "dlls/devmgr/icons/22.ico": ("wanted", ("Device Manager class icon: Infrared devices and Modems, 16/32 px", None, None)),
-    "dlls/devmgr/icons/25.ico": ("wanted", ("Device Manager class icon: Smart card readers, 16/32 px", None, None)),
+    "dlls/devmgr/icons/21.ico": ("draw", "firewire"),
+    "dlls/devmgr/icons/22.ico": ("draw", "infrared"),
+    "dlls/devmgr/icons/25.ico": ("draw", "card_reader"),
     "dlls/devmgr/icons/41.ico": ("draw", "blank"),
     "programs/explorer/startflag.bmp": ("wanted", ("Start button logo as a 25 x 20 bitmap on black (the Start "
                                                    "button draws it); until then Wine's logo",
@@ -96,13 +96,9 @@ TABLE = {
     "programs/explorer/net_sig3.ico": ("draw", 3),
     "programs/explorer/net_sig4.ico": ("draw", 4),
     "programs/explorer/net_sig5.ico": ("draw", 5),
-    "programs/explorer/net_wireless.ico": ("wanted", ("wireless network adapter (antenna), 16/32/48 px", None, None)),
-    "programs/explorer/wzcui.bmp": ("wanted", ("wireless network list strip, 8 x 16 px: checkbox off, checkbox on, "
-                                               "access point, access point preferred (blue ring), access point "
-                                               "unavailable (red X), ad hoc, ad hoc preferred, ad hoc unavailable",
-                                               (128, 16), (0, 128, 128))),
-    "programs/explorer/rover.bmp": ("wanted", ("Search Companion still character (shown when no animated character is "
-                                               "installed), 56 x 68, magenta background", (56, 68), (255, 0, 255))),
+    "programs/explorer/net_wireless.ico": ("draw", "wireless"),
+    "programs/explorer/wzcui.bmp": ("draw", "network_strip"),
+    "programs/explorer/rover.bmp": ("draw", "search_owl"),
     "programs/explorer/start.ico": ("wanted", ("Start button logo, 16/24/32/48 px; until then Wine's logo", "wine:dlls/user32/resources/oic_winlogo.ico", None)),
     # stock Wine ships these few as Windows' own files: ReactOS's instead (a stock-Wine change, see STOCK_CHANGES.md)
     "programs/regedit/bin.ico": ("copy", "base/applications/regedit/res/bin.ico"),
@@ -307,10 +303,22 @@ def placeholder(desc, size, bg, out):
         im.save(out)
 
 
-def build():
+def build(paths=()):
+    manifest_path = os.path.join(ROOT, "assets", "open_assets.json")
+    targets = [(project_path(target), kind, src) for target, (kind, src) in sorted(TABLE.items())]
+    selected = {path.replace("\\", "/") for path in paths}
+    if selected:
+        unknown = selected.difference(relative for relative, _, _ in targets)
+        if unknown:
+            sys.exit("Unknown open picture paths: " + ", ".join(sorted(unknown)))
+        with open(manifest_path, encoding="utf-8") as f:
+            previous = {entry["path"]: entry for entry in json.load(f)}
+
     manifest = []
-    for target, (kind, src) in sorted(TABLE.items()):
-        relative = project_path(target)
+    for relative, kind, src in targets:
+        if selected and relative not in selected:
+            manifest.append(previous[relative])
+            continue
         out = os.path.join(ROOT, relative)
         entry = {"path": relative, "kind": kind}
         if kind == "copy":
@@ -321,12 +329,18 @@ def build():
             icon2bmp(src[0], src[1], src[2], out)
             entry["source"] = "reactos/" + src[0]
         elif kind == "draw":
+            entry["source"] = "drawn by scripts/open_assets.py"
             if isinstance(src, int): signal_icon(src, out)
             elif src == "dragarrow": drag_arrow(out)
             elif src == "blank": save_ico([Image.new("RGBA", (s, s), (0, 0, 0, 0)) for s in (32, 16)], out)
             elif isinstance(src, tuple): welcome(src, out)
+            elif src in BITMAPS:
+                BITMAPS[src]().save(out)
+                entry["source"] = "drawn by scripts/open_pictures.py"
+            elif src in ICONS:
+                save_ico([draw() for draw in ICONS[src]], out)
+                entry["source"] = "drawn by scripts/open_pictures.py"
             else: glyph(src, out)
-            entry["source"] = "drawn by scripts/open_assets.py"
         else:
             desc, size, bg = src
             if isinstance(size, str) and bg:   # an interim stand-in from Wine, as a bitmap: size, or (size, color)
@@ -342,14 +356,14 @@ def build():
             entry["wanted"] = desc
         manifest.append(entry)
     manifest.extend(RUNTIME)
-    with open(os.path.join(ROOT, "assets", "open_assets.json"), "w") as f:
+    with open(manifest_path, "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=1)
         f.write("\n")
-    print("wrote %d files; %d still wanted" % (len(manifest), sum(1 for e in manifest if "wanted" in e)))
+    print("wrote %d pictures; %d still wanted" % (len(selected) or len(targets), sum(1 for e in manifest if "wanted" in e)))
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["build"]: build()
+    if sys.argv[1:2] == ["build"]: build(sys.argv[2:])
     elif sys.argv[1:] == ["list"]:
-        for t, (k, s) in sorted(TABLE.items()): print("%-40s %-9s %s" % (t, k, s if isinstance(s, str) else s[0]))
+        for t, (k, s) in sorted(TABLE.items()): print("%-40s %-9s %s" % (t, k, s[0] if isinstance(s, tuple) else s))
     else: print(__doc__)
