@@ -42,6 +42,7 @@
 #endif
 
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -228,12 +229,37 @@ enum blank_result
     BLANK_KILLED     /* it did not end by itself: what it has done is not known */
 };
 
+/* The accounts that something is protected for in this Unix user's folder, one SID on a line. It holds only the account's own file, whoever's
+ * token the program has: what another account protects in this session lies in the prefix (4.1). 0 when that cannot be said. */
+static int protected_accounts( char *buffer, size_t size )
+{
+    const struct passwd *pw = getpwuid( getuid() );
+    const struct dirent *entry;
+    char path[1024];
+    size_t used = 0, len;
+    DIR *dir;
+
+    buffer[0] = 0;
+    if (!pw || snprintf( path, sizeof(path), "%s/.local/share/wineexplorer/protect", pw->pw_dir ) >= (int)sizeof(path)) return 0;
+    if (!(dir = opendir( path ))) return errno == ENOENT;
+    while (errno = 0, (entry = readdir( dir )))
+    {
+        len = strlen( entry->d_name );
+        if (strncmp( entry->d_name, "S-1-5-21-", 9 ) || strspn( entry->d_name + 9, "0123456789-" ) != len - 9) continue;
+        if (used + len + 2 > size) { errno = ENOSPC; break; }
+        used += sprintf( buffer + used, "%s\n", entry->d_name );
+    }
+    len = errno;
+    closedir( dir );
+    return !len;
+}
+
 static enum blank_result run_protect_blank( const char *sid, const char *password, int undo )
 {
     static const char *const environment[] = { "LC_ALL=C", "PATH=/usr/bin:/bin", NULL };
     int input[2], alive[2], status = 0, ended = 0;
+    pid_t pid, reaped = -1;
     struct pollfd pfd;
-    pid_t pid;
 
     if (pipe2( input, O_CLOEXEC )) return BLANK_FAILED;
     if (pipe2( alive, O_CLOEXEC ))
@@ -273,12 +299,13 @@ static enum blank_result run_protect_blank( const char *sid, const char *passwor
             ended = n <= 0;
         }
         if (!ended) kill( pid, SIGKILL );
-        while (waitpid( pid, &status, 0 ) < 0 && errno == EINTR) ;
+        while ((reaped = waitpid( pid, &status, 0 )) < 0 && errno == EINTR) ;
     }
     close( input[1] );
     close( alive[0] );
     if (pid <= 0) return BLANK_FAILED;
-    if (!ended || !WIFEXITED(status)) return BLANK_KILLED;
+    /* no exit code (a process that ignores SIGCHLD gets none) is not "done" */
+    if (!ended || reaped != pid || !WIFEXITED(status)) return BLANK_KILLED;
     return WEXITSTATUS(status) < BLANK_FAILED ? WEXITSTATUS(status) : BLANK_FAILED;
 }
 
@@ -287,6 +314,7 @@ static enum blank_result protect_blank( const char *sid, const char *password, i
     enum blank_result result;
     const struct passwd *pw;
     char path[1024];
+    int killed;
 
     if (strpbrk( password, "\r\n" )) return BLANK_FAILED;
     if (access( BLANK_PROGRAM, X_OK ))
@@ -296,10 +324,17 @@ static enum blank_result protect_blank( const char *sid, const char *password, i
             return BLANK_FAILED;
         return access( path, F_OK ) && errno == ENOENT ? BLANK_NOTHING : BLANK_FAILED;
     }
-    if ((result = run_protect_blank( sid, password, undo )) >= BLANK_FAILED) result = run_protect_blank( sid, password, undo );
+    result = run_protect_blank( sid, password, undo );
+    killed = result == BLANK_KILLED;
+    if (result >= BLANK_FAILED)
+    {
+        result = run_protect_blank( sid, password, undo );
+        killed |= result == BLANK_KILLED;
+    }
+    if (result < BLANK_FAILED) return result;
     /* After an error the caller may count on it that nothing has changed. The password is still there, so this is no guess. */
-    if (result == BLANK_KILLED && !undo) run_protect_blank( sid, password, 1 );
-    return result == BLANK_KILLED ? BLANK_FAILED : result;
+    if (killed && !undo) run_protect_blank( sid, password, 1 );
+    return BLANK_FAILED;
 }
 
 #ifndef WEX_PASSWORD_TEST
@@ -337,6 +372,14 @@ NTSTATUS password_change( void *args )
         break;
     default:                 params->err = ERROR_NOT_SUPPORTED; break;
     }
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS password_protected_accounts( void *args )
+{
+    struct password_protected_accounts_params *params = args;
+
+    params->err = protected_accounts( params->sids, sizeof(params->sids) ) ? ERROR_SUCCESS : ERROR_GEN_FAILURE;
     return STATUS_SUCCESS;
 }
 

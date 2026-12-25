@@ -576,6 +576,19 @@ def tests_blank(binary, tmp):
         check(r is not None and r[0] == BUSY, 'password: a hash for a member that stays a member fails (status %s)' % (r and r[0]))
         os.unlink(rig.log + '.noreconcile')
         check(c.req(frame(PASSWORD, s('carol') + s(HASH)))[0] == OK and members() == [], 'password: and succeeds once the reconcile works')
+        # systemd (polkit) refuses to start the reconcile when the password is changed already: never "denied", which says that nothing was touched
+        open(rig.log + '.denystart', 'w').close()
+        n_before = len(rig.calls())
+        r = c.req(frame(PASSWORD, s('carol') + s('')))
+        check(any(x['op'] == 'SetPasswordMode' and x['user'] == 'carol' for x in rig.calls()[n_before:]) and r is not None and r[0] == BUSY,
+              'password: a refused reconcile after the password was removed is busy, not denied (status %s)' % (r and r[0]))
+        os.unlink(rig.log + '.denystart')
+        check(c.req(frame(PASSWORD, s('carol') + s('')))[0] == OK and members() == ['carol'], 'password: removed, and the user is a member')
+        open(rig.log + '.denystart', 'w').close()
+        r = c.req(frame(PASSWORD, s('carol') + s(HASH)))
+        check(r is not None and r[0] == BUSY, 'password: the same after a hash was set (status %s)' % (r and r[0]))
+        os.unlink(rig.log + '.denystart')
+        check(c.req(frame(PASSWORD, s('carol') + s(HASH)))[0] == OK and members() == [], 'password: and it succeeds without the refusal')
         c.close()
         # fail closed: while a pam_unix line of the common stack has nullok (or the stack cannot be read) a blank is refused, a hash is not
         n_before = len(rig.calls())

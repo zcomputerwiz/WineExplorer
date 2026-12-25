@@ -11,7 +11,7 @@
 #   Ctrl+Alt+Delete: Windows Security with the classic logon, Task Manager with the Welcome screen, also from the keyboard.
 # Stand-ins, in a mount namespace of the script's own (needs root): accountsd-fake-bus.py for AccountsService and logind on a
 # private bus, user-accounts-probe.exe for the accounts service of session 0, fake-passwd.sh bound over /usr/bin/passwd, a script
-# in place of wex-protect-blank, a copy of /etc/group. The machine is not changed.
+# in place of wex-protect-blank, a copy of /etc/group, and of /etc/passwd with another home for root. The machine is not changed.
 # Not covered: the elevation prompt and polkit's (an installed machine), "Browse for more pictures", the logon screen.
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). Last line: PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
@@ -37,13 +37,16 @@ cat >"$OUT/protect" <<E
 #!/bin/bash
 undo=; [ "\$1" != --undo ] || { undo=" undo"; shift; }
 IFS= read -r pw; [ "\$pw" = "\$(cat "$OUT/pw/password")" ] && pw=right || pw=wrong
-case \$1 in S-1-5-21-*) sid=user ;; *) sid="\$1" ;; esac
+case \$1 in S-1-5-21-0-0-0-1000) sid=user ;; *) sid="\$1" ;; esac
 echo "protect\$undo \$sid \$pw" >>"$OUT/service.log"
 exit "\$(cat "$OUT/pw/protect")"
 E
 chmod 755 "$OUT/protect"; echo 0 >"$OUT/pw/protect"
 cp /etc/group "$OUT/group"
-mount --bind "$OUT/passwd" /usr/bin/passwd && mount --bind "$OUT/group" /etc/group || { echo "FAIL no private passwd and group"; exit 1; }
+# root's home for getpwuid, with a file of protected data in it (the call looks there for whom something is protected)
+awk -F: -v OFS=: -v home="$OUT/home" '$1 == "root" { $6 = home } { print }' /etc/passwd >"$OUT/passwd-db"
+rm -rf "$OUT/home"; mkdir -p "$OUT/home/.local/share/wineexplorer/protect" && : >"$OUT/home/.local/share/wineexplorer/protect/S-1-5-21-0-0-0-1000"
+mount --bind "$OUT/passwd" /usr/bin/passwd && mount --bind "$OUT/group" /etc/group && mount --bind "$OUT/passwd-db" /etc/passwd || { echo "FAIL no private passwd and group"; exit 1; }
 [ -d /usr/local/libexec ] && LIBEXEC=/usr/local/libexec || LIBEXEC=/usr/local
 mount -t tmpfs tmpfs $LIBEXEC && mkdir -p /usr/local/libexec/wineexplorer &&
     cp "$OUT/protect" /usr/local/libexec/wineexplorer/wex-protect-blank || { echo "FAIL no private wex-protect-blank"; exit 1; }

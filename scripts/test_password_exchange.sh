@@ -69,7 +69,7 @@ chmod 755 "$OUT/blank"
 blank() {   # blank NAME blank|undo "TODO..." RESULT "RUNS, each: arguments"
     local got want r
     printf '%s\n' $3 > "$OUT/todo"; rm -f "$OUT/log"; want=
-    got=$(printf 'old-secret\n' | "$OUT/exchange" "$2" S-1-5-21-1-2-3-1001 2>"$OUT/errors")
+    got=$(printf 'old-secret\n' | $BLANK_ENV "$OUT/exchange" "$2" S-1-5-21-1-2-3-1001 2>"$OUT/errors")
     for r in $5; do [ $r = undo ] && want+="--undo S-1-5-21-1-2-3-1001 [old-secret]"$'\n' || want+="S-1-5-21-1-2-3-1001 [old-secret]"$'\n'; done
     if [ "$got" = "$4" ] && [ "$(cat "$OUT/log")" = "${want%$'\n'}" ] && [ ! -s "$OUT/errors" ]; then echo "ok $1"
     else echo "FAIL $1: '$got', runs: $(cat "$OUT/log")"; cat "$OUT/errors"; FAIL=1; fi
@@ -83,8 +83,14 @@ blank "it cannot be started"                      blank "127 127" failed "do do"
 blank "it hangs once"                             blank "hang 0" done "do do"
 blank "it hangs twice: the change is taken back"  blank "hang hang 0" failed "do do undo"
 blank "it is killed twice"                        blank "crash crash 0" failed "do do undo"
+blank "it is killed, then it fails"               blank "crash 3 0" failed "do do undo"
+blank "it fails, then it is killed"               blank "3 crash 0" failed "do do undo"
+blank "it is killed, then the password is wrong"  blank "crash 1" no "do do"
 blank "the undo"                                  undo  0 done undo
 blank "an undo that hangs is not undone again"    undo  "hang hang" failed "undo undo"
+BLANK_ENV="env --ignore-signal=CHLD"
+blank "no exit code to be had is not done"        blank "0 0 0" failed "do do undo"
+BLANK_ENV=
 rm "$OUT/blank"
 got=$(printf 'old-secret\n' | "$OUT/exchange" blank S-1-5-21-1-2-3-1001); [ "$got" = nothing ] && echo "ok a computer without the module" ||
     { echo "FAIL a computer without the module: $got"; FAIL=1; }

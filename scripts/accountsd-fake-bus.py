@@ -295,6 +295,8 @@ class Systemd(dbus.service.Object):
     @dbus.service.method('org.freedesktop.systemd1.Manager', in_signature='ss', out_signature='o')
     def StartUnit(self, name, mode):
         log(op='StartUnit', unit=str(name), mode=str(mode))
+        if str(name) == 'wex-accounts-blank.service' and os.path.exists(logfile + '.denystart'):
+            raise dbus.exceptions.DBusException('injected refusal', name='org.freedesktop.DBus.Error.AccessDenied')
         if str(name) == 'wex-accounts-blank.service' and os.environ.get('FAKE_GROUPFILE') and \
                 not os.path.exists(logfile + '.noreconcile'):
             reconcile(os.environ['FAKE_GROUPFILE'])
