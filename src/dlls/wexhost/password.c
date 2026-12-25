@@ -232,8 +232,8 @@ static enum blank_result run_protect_blank( const char *sid, const char *passwor
 {
     static const char *const environment[] = { "LC_ALL=C", "PATH=/usr/bin:/bin", NULL };
     int input[2], alive[2], status = 0, ended = 0;
+    pid_t pid, reaped = -1;
     struct pollfd pfd;
-    pid_t pid;
 
     if (pipe2( input, O_CLOEXEC )) return BLANK_FAILED;
     if (pipe2( alive, O_CLOEXEC ))
@@ -273,12 +273,13 @@ static enum blank_result run_protect_blank( const char *sid, const char *passwor
             ended = n <= 0;
         }
         if (!ended) kill( pid, SIGKILL );
-        while (waitpid( pid, &status, 0 ) < 0 && errno == EINTR) ;
+        while ((reaped = waitpid( pid, &status, 0 )) < 0 && errno == EINTR) ;
     }
     close( input[1] );
     close( alive[0] );
     if (pid <= 0) return BLANK_FAILED;
-    if (!ended || !WIFEXITED(status)) return BLANK_KILLED;
+    /* no exit code (a process that ignores SIGCHLD gets none) is not "done" */
+    if (!ended || reaped != pid || !WIFEXITED(status)) return BLANK_KILLED;
     return WEXITSTATUS(status) < BLANK_FAILED ? WEXITSTATUS(status) : BLANK_FAILED;
 }
 
