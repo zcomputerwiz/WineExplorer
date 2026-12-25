@@ -14,6 +14,9 @@
  *    user must be the broker's own: impersonation gives the token the client opened the pipe with (B147), and the
  *    client's process is opened once at connect and held for the connection (B255).
  *  - Callers with a restricted token, below medium integrity or in an AppContainer are refused with an error.
+ *  - Elevated callers are served too. The broker itself never runs elevated: its sign-in window shows web pages, and
+ *    the user's limited programs could not check it. (Without enforced elevation there is no difference: all of an
+ *    administrator's programs have the same rights, and the desktop's own token says elevated.)
  *  - Never in session 0: tokens are the user's, never the machine's.
  *  - Nothing secret is logged, also not at trace level.
  */
@@ -23,11 +26,14 @@
 #include <sddl.h>
 
 #include "wine/debug.h"
+#include "wine/pipe.h"
 #include "wine/wex_pipe.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(tokenbroker);
 
 #define TOKENBROKER_IDLE_MS (10 * 60 * 1000)
+
+BOOL CDECL __wine_elevation_enforced(void);  /* ntdll */
 
 static SID *own_sid;
 static LONG active_clients;
@@ -35,6 +41,8 @@ static LONG active_clients;
 /* What a caller's token allows: CALLER_OK, CALLER_OTHER_USER (the connection is dropped), or a refusal that every
  * request of the connection is answered with (a restricted token, an integrity level below medium, an AppContainer:
  * sandboxed code that must not get the user's tokens). */
+C_ASSERT( WEX_PIPE_FSCTL_OPENER_TOKEN == FSCTL_WINE_PIPE_GET_CLIENT_TOKEN );
+
 enum caller_check
 {
     CALLER_OK,
@@ -72,9 +80,8 @@ static enum caller_check check_token( HANDLE token )
 /* The pipe's client process, opened once when the connection is taken and held for it (B255): a held handle keeps
  * the process object, so its PID cannot be given to another process while the connection lasts, and a process created
  * after the connection was seen (a PID reused between the client's exit and this open) is refused. Only a
- * connection-bound query closes the rest of that window (B256). The query right, not only the limited one: with
- * elevation enforced WineExplorer's server gives a process's token only to a handle with PROCESS_QUERY_INFORMATION
- * (server/token.c, open_token). */
+ * connection-bound query closes the rest of that window (B256). The limited query right is enough to read a process's
+ * token (server/token.c, open_token), and the only one the broker gets on an elevated process. */
 static HANDLE open_client( HANDLE pipe, const FILETIME *connected )
 {
     FILETIME created, exited, kernel, user;
@@ -82,7 +89,7 @@ static HANDLE open_client( HANDLE pipe, const FILETIME *connected )
     HANDLE process;
 
     if (!GetNamedPipeClientProcessId( pipe, &pid ) || !pid ||
-        !(process = OpenProcess( PROCESS_QUERY_INFORMATION | SYNCHRONIZE, FALSE, pid )))
+        !(process = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid )))
         return NULL;
     if (!GetProcessTimes( process, &created, &exited, &kernel, &user ) || CompareFileTime( &created, connected ) > 0)
     {
@@ -93,23 +100,54 @@ static HANDLE open_client( HANDLE pipe, const FILETIME *connected )
     return process;
 }
 
+/* the integrity level of a token, 0 when it cannot be read */
+static DWORD token_integrity( HANDLE token )
+{
+    char buffer[sizeof(TOKEN_MANDATORY_LABEL) + SECURITY_MAX_SID_SIZE];
+    TOKEN_MANDATORY_LABEL *label = (TOKEN_MANDATORY_LABEL *)buffer;
+    DWORD len;
+
+    if (!GetTokenInformation( token, TokenIntegrityLevel, buffer, sizeof(buffer), &len ) ||
+        !*GetSidSubAuthorityCount( label->Label.Sid ))
+        return 0;
+    return *GetSidSubAuthority( label->Label.Sid, *GetSidSubAuthorityCount( label->Label.Sid ) - 1 );
+}
+
 /* The caller at the other end of the pipe. Its process's primary token is checked, and the token impersonation gives:
  * since B147 the client's own token, recorded when it opened the pipe (its thread's, possibly impersonating someone
- * else), bound to the connection. Both must pass. */
+ * else), bound to the connection. Both must pass. The primary token of an elevated process is closed to the broker, as
+ * to all of the user's limited processes. Any process can close its own, too: so the Wine server is asked for the token
+ * the pipe was opened with, which the client can neither close nor change by who writes into the pipe later. It takes the
+ * primary token's place, and both must be elevated ones. */
 static enum caller_check check_caller( HANDLE pipe, HANDLE process )
 {
     enum caller_check ret;
+    BOOL closed = FALSE;
     HANDLE token;
 
-    if (!process || !OpenProcessToken( process, TOKEN_QUERY, &token )) return CALLER_OTHER_USER;
-    ret = check_token( token );
-    CloseHandle( token );
-    if (ret != CALLER_OK) return ret;
+    if (!process) return CALLER_OTHER_USER;
+    if (OpenProcessToken( process, TOKEN_QUERY, &token ))
+    {
+        ret = check_token( token );
+        CloseHandle( token );
+        if (ret != CALLER_OK) return ret;
+    }
+    else if (GetLastError() == ERROR_ACCESS_DENIED)
+    {
+        closed = TRUE;
+        if (!(token = wex_pipe_opener_token( pipe ))) return CALLER_OTHER_USER;
+        ret = check_token( token );
+        if (ret == CALLER_OK && token_integrity( token ) < SECURITY_MANDATORY_HIGH_RID) ret = CALLER_OTHER_USER;
+        CloseHandle( token );
+        if (ret != CALLER_OK) return ret;
+    }
+    else return CALLER_OTHER_USER;
 
     if (!ImpersonateNamedPipeClient( pipe )) return CALLER_OTHER_USER;
     if (OpenThreadToken( GetCurrentThread(), TOKEN_QUERY, TRUE, &token ))
     {
         ret = check_token( token );
+        if (ret == CALLER_OK && closed && token_integrity( token ) < SECURITY_MANDATORY_HIGH_RID) ret = CALLER_OTHER_USER;
         CloseHandle( token );
     }
     else ret = CALLER_OTHER_USER;
@@ -340,6 +378,15 @@ done:
     return 0;
 }
 
+static BOOL token_is_elevated( HANDLE token )
+{
+    TOKEN_ELEVATION elevation = { 1 };
+    DWORD len;
+
+    /* a token that cannot be asked counts as elevated: then this broker does not serve */
+    return !GetTokenInformation( token, TokenElevation, &elevation, sizeof(elevation), &len ) || elevation.TokenIsElevated;
+}
+
 int __cdecl wmain( int argc, WCHAR *argv[] )
 {
     WCHAR name[256], sddl[256], *sid_string;
@@ -356,6 +403,12 @@ int __cdecl wmain( int argc, WCHAR *argv[] )
     }
     if (!OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &token )) return 1;
     own_sid = token_user_sid( token );
+    if (__wine_elevation_enforced() && token_is_elevated( token ))
+    {
+        ERR( "the token broker does not run elevated\n" );
+        CloseHandle( token );
+        return 1;
+    }
     CloseHandle( token );
     if (!own_sid || !ConvertSidToStringSidW( own_sid, &sid_string )) return 1;
     swprintf( name, ARRAY_SIZE(name), L"%s%s", TOKENBROKER_PIPE_PREFIX, sid_string );
