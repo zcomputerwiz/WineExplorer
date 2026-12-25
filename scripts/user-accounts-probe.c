@@ -8,7 +8,8 @@
  * user-accounts-probe.exe drive TITLE STEP ...
  *   steps in the dialog with that title; prints the step that fails, status 1. A step waits up to 20 s for its control:
  *     has:ID  none:ID  enabled:ID  disabled:ID  checked:ID  click:ID  text:ID=TEXT  shows:TEXT (in any control)
- *     key:ID=VIRTUAL-KEY  box:TEXT (a message box with TEXT, answered with OK)  close  gone
+ *     key:ID=VIRTUAL-KEY  box:TEXT (a message box with TEXT, answered with OK)  yes:TEXT  no:TEXT (one with a question)
+ *     close  gone
  * user-accounts-probe.exe attention
  *   what the shell does for Ctrl+Alt+Delete: msgina's security_attention
  *
@@ -162,9 +163,19 @@ static WORD serve_request( WORD op, struct reader *r, BYTE *out, DWORD *out_len 
         break;
     case WEXA_SET_PASSWORD:
         get_text( r, text );
+        /* LOG.pwfail: nothing is changed; LOG.pwlate: it is, but the answer is an error */
+        swprintf( marker, ARRAYSIZE(marker), L"%ls.pwfail", log_file );
+        if (GetFileAttributesW( marker ) != INVALID_FILE_ATTRIBUTES)
+        {
+            append( log_file, "password %s refused\n", name );
+            return WEXA_UNAVAILABLE;
+        }
         append( log_file, "password %s %s\n", name, !text[0] ? "blank" : !strncmp( text, "$6$", 3 ) ? "hash" : "NOT A HASH" );
         append( commands_file, "{\"op\": \"set\", \"name\": \"%s\", \"blank\": %s}\n", name, text[0] ? "false" : "true" );
-        break;
+        swprintf( marker, ARRAYSIZE(marker), L"%ls.pwlate", log_file );
+        if (GetFileAttributesW( marker ) == INVALID_FILE_ATTRIBUTES) break;
+        wait_for_bus();
+        return WEXA_UNAVAILABLE;
     default:
         return WEXA_BAD_REQUEST;
     }
@@ -283,7 +294,8 @@ static BOOL shows( HWND dlg, const WCHAR *text )
 /* one try of a step; TRUE when it is done */
 static BOOL try_step( const WCHAR *title, const WCHAR *verb, int id, const WCHAR *value )
 {
-    HWND dlg = find_dialog( title, !wcscmp( verb, L"box" ) ), control = dlg ? GetDlgItem( dlg, id ) : NULL;
+    UINT answer = !wcscmp( verb, L"box" ) ? IDOK : !wcscmp( verb, L"yes" ) ? IDYES : !wcscmp( verb, L"no" ) ? IDNO : 0;
+    HWND dlg = find_dialog( title, answer != 0 ), control = dlg ? GetDlgItem( dlg, id ) : NULL;
     BOOL ready = control && IsWindowEnabled( control ) && IsWindowEnabled( dlg );
     WCHAR text[600] = L"";
 
@@ -296,10 +308,10 @@ static BOOL try_step( const WCHAR *title, const WCHAR *verb, int id, const WCHAR
     if (!wcscmp( verb, L"checked" )) return control && SendMessageW( control, BM_GETCHECK, 0, 0 ) == BST_CHECKED;
     if (!wcscmp( verb, L"shows" )) return shows( dlg, value );
     if (!wcscmp( verb, L"close" )) return PostMessageW( dlg, WM_CLOSE, 0, 0 );
-    if (!wcscmp( verb, L"box" ))
+    if (answer)
     {
-        if (!shows( dlg, value )) return FALSE;
-        PostMessageW( dlg, WM_COMMAND, IDOK, 0 );
+        if (!shows( dlg, value ) || (answer != IDOK && !GetDlgItem( dlg, answer ))) return FALSE;
+        PostMessageW( dlg, WM_COMMAND, answer, 0 );
         while (IsWindow( dlg )) Sleep( 20 );
         return TRUE;
     }
@@ -330,7 +342,8 @@ static int drive( int argc, WCHAR **argv )
     {
         WCHAR *step = _wcsdup( argv[i] ), *value = wcschr( step, ':' );
         DWORD end = GetTickCount() + 20000;
-        BOOL by_text = !wcsncmp( step, L"shows:", 6 ) || !wcsncmp( step, L"box:", 4 ), done;
+        BOOL by_text = !wcsncmp( step, L"shows:", 6 ) || !wcsncmp( step, L"box:", 4 ) || !wcsncmp( step, L"yes:", 4 ) ||
+                       !wcsncmp( step, L"no:", 3 ), done;
         int id = 0;
 
         if (value) *value++ = 0;

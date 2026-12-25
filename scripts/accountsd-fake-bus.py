@@ -199,6 +199,7 @@ class Accounts(dbus.service.Object):
 
     @dbus.service.method('org.freedesktop.Accounts', in_signature='x', out_signature='o')
     def FindUserById(self, uid):
+        injected('FindUserById')
         for n, u in users.items():
             if u['uid'] == int(uid):
                 return dbus.ObjectPath(path_of(n))

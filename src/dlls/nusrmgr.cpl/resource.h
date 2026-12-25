@@ -92,7 +92,6 @@
 #define IDS_NOPW_NOTE           72
 #define IDS_NOPW_ASK            73
 #define IDS_NOPW_BUTTON         74
-#define IDS_NOPW_OWN_WARN       75
 
 #define IDS_PIC_HEAD            80
 #define IDS_PIC_HEAD_OWN        81
@@ -145,6 +144,7 @@
 #define IDS_MSG_FAILED          138
 #define IDS_MSG_NO_ACCOUNTS     139
 #define IDS_MSG_DEL_PENDING     140
+#define IDS_MSG_DATA_CLOSES     141
 
 #define IDS_ERR_EXISTS          150
 #define IDS_ERR_BAD_NAME        151

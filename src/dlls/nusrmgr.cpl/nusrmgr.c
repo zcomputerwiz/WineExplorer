@@ -79,6 +79,7 @@ static struct
     BOOL logon_typed;                 /* the new account's logon name no longer follows its full name */
     WCHAR new_full[FULL_NAME_MAX + 1], new_logon[LOGON_NAME_MAX + 1], browsed[MAX_PATH];
     BOOL new_admin;
+    BOOL busy;                        /* the own password is being removed: the wait cursor over all of the window */
 } ua;
 
 const WCHAR *get_string( UINT id )
@@ -552,9 +553,8 @@ static void show_page( enum page page )
         add_text( LEFT, TOP + 24, WIDTH, 3, NULL, IDS_NOPW_NOTE );
         if (current()->own)
         {
-            add_text( LEFT, TOP + 56, WIDTH, 3, NULL, IDS_NOPW_OWN_WARN );
-            add_text( LEFT, TOP + 88, WIDTH, 1, NULL, IDS_NOPW_ASK );
-            add_edit( IDC_EDIT_OLD, ES_PASSWORD, PASSWORD_MAX, TOP + 99 );
+            add_text( LEFT, TOP + 56, WIDTH, 1, NULL, IDS_NOPW_ASK );
+            add_edit( IDC_EDIT_OLD, ES_PASSWORD, PASSWORD_MAX, TOP + 67 );
         }
         else add_text( LEFT, TOP + 56, WIDTH, 3, NULL, IDS_PW_RESET_WARN );
         add_buttons( IDS_NOPW_BUTTON );
@@ -679,25 +679,61 @@ static void apply_password( void )
     SecureZeroMemory( password, sizeof(password) );
 }
 
-/* the own password is only removed by somebody who knows it: passwd checks it and is left before it changes anything */
-static BOOL check_own_password( void )
+static void set_busy( BOOL busy )
+{
+    ua.busy = busy;
+    SetCursor( LoadCursorW( NULL, (const WCHAR *)(busy ? IDC_WAIT : IDC_ARROW) ) );
+}
+
+/* The own password is only removed by somebody who knows it, and what CryptProtectData keeps with it has to open without one
+ * afterwards. The accounts service sets the empty password, which PAM does not see, so the data is prepared before (docs/
+ * LOCAL_USERS_DESIGN.md, "Removing the own password"). Nothing may wait for the user between that and the change. */
+static void remove_own_password( void )
 {
     WCHAR password[PASSWORD_MAX + 1];
     char utf8[WEX_PASSWORD_UTF8_MAX];
+    WEX_ACCOUNT account;
+    BOOL prepared;
     DWORD err;
 
     memset( utf8, 0, sizeof(utf8) );
     GetDlgItemTextW( ua.dlg, IDC_EDIT_OLD, password, ARRAY_SIZE(password) );
     SetDlgItemTextW( ua.dlg, IDC_EDIT_OLD, L"" );
-    if (password[0] && WideCharToMultiByte( CP_UTF8, 0, password, -1, utf8, sizeof(utf8), NULL, NULL ))
+    set_busy( TRUE );
+    /* passwd checks it and is left before it changes anything */
+    if (password[0] && WideCharToMultiByte( CP_UTF8, WC_ERR_INVALID_CHARS, password, -1, utf8, sizeof(utf8), NULL, NULL ))
         err = WexPasswordChange( ua.dlg, utf8, NULL, NULL, 0 );
     else
         err = ERROR_INVALID_PASSWORD;
     SecureZeroMemory( password, sizeof(password) );
+    if (err)
+    {
+        set_busy( FALSE );
+        message( MB_ICONEXCLAMATION, err == ERROR_INVALID_PASSWORD ? IDS_MSG_OLD_WRONG : IDS_MSG_OLD_UNCHECKED );
+        SetFocus( GetDlgItem( ua.dlg, IDC_EDIT_OLD ) );
+        goto done;
+    }
+    /* it has tried twice already */
+    prepared = !WexPasswordProtectBlank( ua.dlg, utf8, FALSE );
+    if (!prepared)
+    {
+        set_busy( FALSE );
+        if (MessageBoxW( ua.dlg, get_string( IDS_MSG_DATA_CLOSES ), get_string( IDS_CPL_NAME ),
+                         MB_YESNO | MB_DEFBUTTON2 | MB_ICONEXCLAMATION ) != IDYES)
+        {
+            SetFocus( GetDlgItem( ua.dlg, IDC_EDIT_OLD ) );
+            goto done;
+        }
+        set_busy( TRUE );
+    }
+    err = account_set_password( current(), L"" );
+    /* Taken back only when the password is there for certain: with an empty one after all the data would close at the next logon. */
+    if (err && prepared && !WexAccountGet( NULL, &account ) && !account.blank && WexPasswordProtectBlank( ua.dlg, utf8, TRUE ))
+        WARN( "the protected data still opens without a password\n" );
+    set_busy( FALSE );
+    finish( err, PAGE_ACCOUNT );
+done:
     SecureZeroMemory( utf8, sizeof(utf8) );
-    if (err) message( MB_ICONEXCLAMATION, err == ERROR_INVALID_PASSWORD ? IDS_MSG_OLD_WRONG : IDS_MSG_OLD_UNCHECKED );
-    SetFocus( GetDlgItem( ua.dlg, IDC_EDIT_OLD ) );
-    return !err;
 }
 
 static void browse_picture( void )
@@ -788,9 +824,12 @@ static void apply_page( void )
     case PAGE_NAME: apply_name(); break;
     case PAGE_PASSWORD: case PAGE_NEW_PASSWORD: apply_password(); break;
     case PAGE_NO_PASSWORD:
-        if (current()->own && !check_own_password()) break;
-        wait_cursor();
-        finish( account_set_password( current(), L"" ), PAGE_ACCOUNT );
+        if (current()->own) remove_own_password();
+        else
+        {
+            wait_cursor();
+            finish( account_set_password( current(), L"" ), PAGE_ACCOUNT );
+        }
         break;
     case PAGE_PICTURE: apply_picture(); break;
     case PAGE_TYPE:
@@ -1053,6 +1092,12 @@ static INT_PTR CALLBACK frame_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM lp
     {
         HWND link = is_link( (HWND)wparam ) && IsWindowEnabled( (HWND)wparam ) ? (HWND)wparam : NULL, old = ua.hot;
 
+        if (ua.busy)
+        {
+            SetCursor( LoadCursorW( NULL, (const WCHAR *)IDC_WAIT ) );
+            SetWindowLongPtrW( dlg, DWLP_MSGRESULT, TRUE );
+            return TRUE;
+        }
         if (link != old)
         {
             ua.hot = link;

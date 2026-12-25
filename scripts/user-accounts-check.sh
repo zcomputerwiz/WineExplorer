@@ -6,10 +6,12 @@
 #   the files; the only administrator, the own account and a user who is logged on; a computer without blank passwords; the
 #   Welcome screen's switch. As a limited user: the own password and picture only.
 #   Change Password: a wrong old password, and passwd(1) getting both passwords.
+#   Removing the own password: the order of the calls (passwd, wex-protect-blank, the accounts service) and what is asked, when
+#   each of them fails, and after "No".
 #   Ctrl+Alt+Delete: Windows Security with the classic logon, Task Manager with the Welcome screen, also from the keyboard.
 # Stand-ins, in a mount namespace of the script's own (needs root): accountsd-fake-bus.py for AccountsService and logind on a
-# private bus, user-accounts-probe.exe for the accounts service of session 0, fake-passwd.sh bound over /usr/bin/passwd, a copy
-# of /etc/group. The machine is not changed.
+# private bus, user-accounts-probe.exe for the accounts service of session 0, fake-passwd.sh bound over /usr/bin/passwd, a script
+# in place of wex-protect-blank, a copy of /etc/group. The machine is not changed.
 # Not covered: the elevation prompt and polkit's (an installed machine), "Browse for more pictures", the logon screen.
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). Last line: PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
@@ -29,9 +31,24 @@ x86_64-w64-mingw32-gcc -municode -O2 -Wall -I"$SELF_DIR/../src/include" -o "$OUT
     -luser32 >"$OUT/build.log" 2>&1 || tool_failed user-accounts-probe.exe "$OUT/build.log"
 
 printf 'old-secret' >"$OUT/pw/password"; echo normal >"$OUT/pw/mode"
-printf '#!/bin/bash\nFAKE_PASSWD_DIR=%q exec bash %q\n' "$OUT/pw" "$SELF_DIR/fake-passwd.sh" >"$OUT/passwd"; chmod 755 "$OUT/passwd"
+printf '#!/bin/bash\necho passwd >>%q\nFAKE_PASSWD_DIR=%q exec bash %q\n' "$OUT/service.log" "$OUT/pw" "$SELF_DIR/fake-passwd.sh" >"$OUT/passwd"; chmod 755 "$OUT/passwd"
+# wex-protect-blank: a line in the same log as the accounts service, and the exit code that pw/protect has. "lost": it works, and
+# AccountsService does not answer from then on.
+cat >"$OUT/protect" <<E
+#!/bin/bash
+undo=; [ "\$1" != --undo ] || { undo=" undo"; shift; }
+IFS= read -r pw; [ "\$pw" = "\$(cat "$OUT/pw/password")" ] && pw=right || pw=wrong
+case \$1 in S-1-5-21-*) sid=user ;; *) sid="\$1" ;; esac
+echo "protect\$undo \$sid \$pw" >>"$OUT/service.log"
+code=\$(cat "$OUT/pw/protect"); [ "\$code" != lost ] || { echo FindUserById >"$OUT/fake.log.fail"; code=0; }
+exit "\$code"
+E
+chmod 755 "$OUT/protect"; echo 0 >"$OUT/pw/protect"
 cp /etc/group "$OUT/group"
 mount --bind "$OUT/passwd" /usr/bin/passwd && mount --bind "$OUT/group" /etc/group || { echo "FAIL no private passwd and group"; exit 1; }
+[ -d /usr/local/libexec ] && LIBEXEC=/usr/local/libexec || LIBEXEC=/usr/local
+mount -t tmpfs tmpfs $LIBEXEC && mkdir -p /usr/local/libexec/wineexplorer &&
+    cp "$OUT/protect" /usr/local/libexec/wineexplorer/wex-protect-blank || { echo "FAIL no private wex-protect-blank"; exit 1; }
 
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINE_X11_RETAIN_DESKTOP=1 TZ=UTC
 export LC_ALL=C.UTF-8
@@ -133,8 +150,40 @@ drive "Change Password with a wrong old password" "Change Password" has:1542 tex
 [ "$(cat "$OUT/pw/password")" = old-secret ] && pass "nothing was changed" || bad "the password was changed"
 drive "Change Password" "Change Password" text:1542=old-secret text:1543=new-secret text:1544=new-secret click:1 box:"has been changed" gone
 [ "$(cat "$OUT/pw/password")" = new-secret ] && grep -qx exchange "$OUT/pw/log" && pass "passwd got the old and the new password" || bad "passwd: $(cat "$OUT/pw/log")"
-drive "removing the own password asks for it" "$UA" click:1015 shows:"saved passwords and encrypted data" has:1042 text:1042=guess click:1 box:"incorrect" text:1042=new-secret click:1 has:1014 none:1015 close gone
-logged "only then it is removed" "password root blank"
+
+SEEN=$(wc -l <"$OUT/service.log")
+calls() {   # calls WHAT LINE...: what was called since the last look, in this order
+    local what=$1 got; shift
+    got=$(tail -n +$((SEEN + 1)) "$OUT/service.log"); SEEN=$(wc -l <"$OUT/service.log")
+    [ "$got" = "$(printf '%s\n' "$@")" ] && pass "$what" || bad "$what: $(echo "$got" | tr '\n' ',')"
+}
+has_password_again() { echo '{"op": "set", "name": "root", "blank": false}' >"$OUT/commands"; till 40 '[ ! -e "$OUT/commands" ]' || bad "the bus stand-in takes no commands"; }
+ASK="cannot be kept"
+drive "removing the own password asks for it" "$UA" click:1015 has:1042 none:1014 text:1042=guess click:1 box:"incorrect" has:1042
+calls "a wrong one: nothing else is called" passwd
+echo 3 >"$OUT/pw/protect"
+drive "the saved passwords cannot be kept: No" "$UA" text:1042=new-secret click:1 no:"$ASK" has:1042 enabled:1
+calls "nothing is called after No" passwd "protect user right" "protect user right"
+echo 1 >"$OUT/pw/protect"
+drive "the old password does not open them: No" "$UA" text:1042=new-secret click:1 no:"$ASK" has:1042 enabled:1
+calls "nor then, and it is asked once" passwd "protect user right"
+echo 0 >"$OUT/pw/protect"; touch "$OUT/service.log.pwfail"
+drive "the accounts service does not remove it" "$UA" text:1042=new-secret click:1 box:"does not answer" has:1042
+calls "the account has it still: taken back" passwd "protect user right" "password root refused" "protect undo user right"
+echo lost >"$OUT/pw/protect"
+drive "and whether it has cannot be told" "$UA" text:1042=new-secret click:1 box:"does not answer" has:1042
+calls "not taken back on a guess" passwd "protect user right" "password root refused"
+rm -f "$OUT/service.log.pwfail" "$OUT/fake.log.fail"; echo 0 >"$OUT/pw/protect"; touch "$OUT/service.log.pwlate"
+drive "it is removed, but the answer is an error" "$UA" text:1042=new-secret click:1 box:"does not answer"
+calls "not taken back either" passwd "protect user right" "password root blank"
+rm -f "$OUT/service.log.pwlate"; has_password_again
+drive "close" "$UA" close gone
+echo 3 >"$OUT/pw/protect"; accounts 5 root
+drive "the saved passwords cannot be kept: Yes" "$UA" has:1042 text:1042=new-secret click:1 yes:"$ASK" has:1014 none:1015 close gone
+calls "the password goes, they stay as they are" passwd "protect user right" "protect user right" "password root blank"
+echo 0 >"$OUT/pw/protect"; has_password_again; accounts 5 root
+drive "removing the own password" "$UA" has:1042 text:1042=new-secret click:1 has:1014 none:1015 close gone
+calls "checked, prepared, removed" passwd "protect user right" "password root blank"
 [ "$(cat "$OUT/pw/password")" = new-secret ] && pass "checking it changed nothing" || bad "the check changed the password"
 
 accounts 0

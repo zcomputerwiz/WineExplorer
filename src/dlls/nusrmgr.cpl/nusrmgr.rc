@@ -105,7 +105,6 @@ STRINGTABLE
     IDS_NOPW_HEAD "Are you sure you want to remove %s's password?"
     IDS_NOPW_HEAD_OWN "Are you sure you want to remove your password?"
     IDS_NOPW_NOTE "If you remove the password, other people can log on to the account at this computer and change its settings. Without a password the account works at the logon screen only."
-    IDS_NOPW_OWN_WARN "If you remove your password, saved passwords and encrypted data protected with it may be lost and cannot be recovered."
     IDS_NOPW_ASK "To confirm, type your current password:"
     IDS_NOPW_BUTTON "Remove Password"
 
@@ -162,6 +161,7 @@ STRINGTABLE
     IDS_MSG_PW_EMPTY "Type a password."
     IDS_MSG_OLD_WRONG "The password is incorrect. Letters in passwords must be typed using the correct case."
     IDS_MSG_OLD_UNCHECKED "Your current password could not be checked, so it was not removed."
+    IDS_MSG_DATA_CLOSES "Your saved passwords and keys cannot be kept. They stay closed after your password is removed, until you set the old one again. Remove it all the same?"
     IDS_MSG_NOT_A_PICTURE "%s cannot be read as a picture."
     IDS_MSG_FAILED "The change could not be made.\n\n%s"
     IDS_MSG_NO_ACCOUNTS "The accounts of this computer cannot be shown.\n\n%s"
