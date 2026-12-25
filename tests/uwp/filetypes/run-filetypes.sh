@@ -100,7 +100,7 @@ starts good; check $? "the server reads the record: the application starts"
 cp "$record" "$run/record.good"
 append() { { cat "$run/record.good"; printf '%s\n' "$1" | iconv -f UTF-8 -t UTF-16LE; } > "$record"; }
 n=0
-for line in $'App\tfirst\t.exe' $'App\tfirst\t.two.dots' $'App\tfirst\tdotless' $'App\tfirst' $'Nobody\tfirst\t.x' $'App\tfirst\t.WEXTEST' $'App\tbad name\t.x'; do
+for line in $'App\tfirst\t.two.dots' $'App\tfirst\tdotless' $'App\tfirst' $'Nobody\tfirst\t.x' $'App\tfirst\t.WEXTEST' $'App\tbad name\t.x'; do
   n=$((n + 1))
   "$WINESERVER" -k 2>/dev/null; "$WINESERVER" -w 2>/dev/null
   append $'x-filetype\t'"$line"
@@ -112,6 +112,9 @@ starts later; check $? "a line of a later version is passed over"
 "$WINESERVER" -k 2>/dev/null; "$WINESERVER" -w 2>/dev/null
 append $'x-filetype\tApp\tfirst\t.more'
 starts more; check $? "a good line that is added this way is read: the bad ones are refused for what they say"
+"$WINESERVER" -k 2>/dev/null; "$WINESERVER" -w 2>/dev/null
+append $'x-filetype\tApp\tfirst\t.exe'
+starts forbidden; check $? "a type that is forbidden today does not make the record corrupt (it is only never offered)"
 cp "$run/record.good" "$record"
 w "$run/uninstall.log" wexappx uninstall "$full"; check $? "uninstall"
 "$WINESERVER" -k 2>/dev/null

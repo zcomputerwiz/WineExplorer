@@ -547,7 +547,8 @@ static int add_file_type( struct manifest *manifest, int app, const WCHAR *name,
     unsigned int i;
 
     if (app < 0) return fail( L"a file type outside an application in the manifest" );
-    if (!wex_record_valid_file_type_name( &name_field ) || !wex_record_valid_extension( &ext_field ))
+    if (!wex_record_valid_file_type_name( &name_field ) || !wex_record_valid_extension( &ext_field ) ||
+        wex_record_forbidden_extension( &ext_field ))
     {
         wprintf( L"File type %s of application %s left out: %s\n", ext, manifest->apps[app].id,
                  wex_record_forbidden_extension( &ext_field ) ? L"no application may take it" : L"not supported" );
