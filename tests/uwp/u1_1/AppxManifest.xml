@@ -59,4 +59,5 @@
       <PublisherCacheFolders><Folder Name="pcache" /></PublisherCacheFolders>
     </Extension>
   </Extensions>
+  <Capabilities><uap:Capability Name="musicLibrary" /></Capabilities>
 </Package>
