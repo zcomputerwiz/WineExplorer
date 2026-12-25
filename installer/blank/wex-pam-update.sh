@@ -35,7 +35,11 @@ say() { echo "wex-pam-update: $*" >&2; }
 usage() { echo "usage: wex-pam-update.sh package | enable NAME... | remove NAME..." >&2; exit 2; }
 offered() { grep -qxF -- "$OURS" "$SAVED/seen" 2>/dev/null; }
 in_place() { for t in auth password session; do grep -q "^[^#]*pam_$OURS" "$CONF/common-$t" 2>/dev/null || return 1; done; }
-stopped() { say "pam-auth-update was stopped in the middle; the next run finishes it"; exit 1; }
+unfinished() { for t in $TYPES; do [ ! -e "$CONF/common-$t.pam-new" ] && [ ! -e "$SAVED/$t.new" ] || return 0; done; return 1; }
+no_copies() { for t in $TYPES; do rm -f -- "$BEFORE-$t"; done; }
+# a run that did not end well. When it left nothing unfinished, file and record belong together: the copies go, so that they are never older than a record
+ended() { unfinished || no_copies; exit "$1"; }
+stopped() { say "pam-auth-update was stopped in the middle; the next run finishes it"; ended 1; }
 
 to_disk() {
     for t in $TYPES; do
@@ -46,7 +50,7 @@ to_disk() {
 }
 
 # what a run that is over needs no longer
-done_with() { for t in $TYPES; do rm -f -- "$BEFORE-$t"; done; rm -f -- "$MARK"; sync -- "$SAVED"; }
+done_with() { no_copies; rm -f -- "$MARK"; sync -- "$SAVED"; }
 
 mode=${1:-}; [ $# = 0 ] || shift
 case $mode in package) [ $# = 0 ] || usage ;; enable | remove) [ $# != 0 ] || usage ;; *) usage ;; esac
@@ -56,8 +60,9 @@ for n in "$@"; do
     [ "$mode $n" != "remove $OURS" ] || ours_goes=1
 done
 
-# one at a time: a second run (setup beside a join) would take the first one's unfinished files for a cut
-exec 9> /run/wex-pam-update.lock && flock -w 300 9 || { say "another run does not end"; exit 1; }
+# one at a time: a second run (setup beside a join) would take the first one's unfinished files for a cut. A run takes seconds; the
+# join's unit is ended after 300 s, so it must not wait that long here
+exec 9> /run/wex-pam-update.lock && flock -w 60 9 || { say "another run does not end"; exit 1; }
 
 # what an earlier run left
 for t in $TYPES; do
@@ -93,9 +98,9 @@ sync -- "$SAVED" || exit 1
 [ ! -e "$MARK" ] || set -- "$@" --enable "$OURS"
 out=$(DEBIAN_FRONTEND=noninteractive pam-auth-update --package "$@" 2>&1); status=$?
 [ -z "$out" ] || printf '%s\n' "$out" >&2
-[ $status = 0 ] || exit $status
+[ $status = 0 ] || ended $status
 case $out in *"Local modifications to /etc/pam.d"*) done_with; exit 0 ;; esac    # (it wrote nothing)
-for t in $TYPES; do [ ! -e "$CONF/common-$t.pam-new" ] && [ ! -e "$SAVED/$t.new" ] || stopped; done
+! unfinished || stopped
 # offered, but not in all three files: stopped between two of them
 [ ! -e "$MARK" ] || in_place || ! offered || stopped
 to_disk || exit 1

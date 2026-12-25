@@ -145,6 +145,11 @@ E
         clean; sh "$U" package >/dev/null 2>&1; [ "$(ours)" = "$good" ] || bad "the profile is in before it is taken out" "$(ours)"; cut_at $p "remove wexprotect"; sh "$U" remove wexprotect >/dev/null 2>&1
         [ "$(ours)$(rest)" = '00 00 00 00 00 ' ] && ok "a cut $p while it is taken out is made good" || bad "a cut $p while it is taken out is made good" "$(ours)$(rest)"
     done
+    # an error of pam-auth-update's own (here Perl does not start it): nothing is unfinished, so no copy stays; the mark does. The same between two files
+    copies() { ls -A /var/lib/pam | grep -c '^\.wex-before'; }
+    clean; PERL5OPT=-MNo::Such::Module sh "$U" package >/dev/null 2>&1; r=$?; [ $r != 0 ] && [ "$(copies)" = 0 ] && [ -e /var/lib/pam/.wex-first-wexprotect ] && ok "an error leaves the mark and no copies" || bad "an error leaves the mark and no copies" "($r $(rest))"
+    clean; cut_at after-record-auth package; [ "$(copies)" = 0 ] && [ -e /var/lib/pam/.wex-first-wexprotect ] && ok "so does a stop between two files" || bad "so does a stop between two files" "$(rest)"
+    clean; cut_at after-common-auth package; [ "$(copies)" = 5 ] && ok "a stop inside one keeps the copies" || bad "a stop inside one keeps the copies" "$(rest)"
     # other profiles by name, as the join and the leave do; ours stays what it is
     has() { grep -l "^[^#]*$1" /etc/pam.d/common-* | grep -v pam-old | sed 's#.*/common-##' | tr '\n' ' '; }
     clean; up --package --remove winbind mkhomedir >/dev/null; sh "$U" enable winbind mkhomedir >/dev/null 2>&1; r=$?; [ $r = 0 ] && [ "$(has pam_winbind)" = "account auth password session session-noninteractive " ] && [ "$(has pam_mkhomedir)" = "session " ] && [ "$(ours)$(rest)" = "$good" ] && ok "enable puts other profiles in" || bad "enable puts other profiles in" "($r $(has pam_winbind)/ $(ours)$(rest))"
