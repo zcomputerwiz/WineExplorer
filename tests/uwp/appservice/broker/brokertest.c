@@ -12,6 +12,7 @@
  *   brokertest share OUTDIR FAMILY  activated as FAMILY!Other: one of two senders of the family (it starts the
  *                                   other, "share OUTDIR FAMILY 1"), G2's share
  *   brokertest pipes OUTDIR         activated as FAMILY!Other: starts 8 "pipechild OUTDIR N", each 8 pipes (G2)
+ *   brokertest elevated FAMILY OUTDIR   started by main with its full token: it may open, the Host it starts may not host or launch
  *
  * The host's answers: "name?" gives "<service name as the caller wrote it>|<caller family>", "quit" ends the host,
  * "slow" makes that connection's later messages over 16 bytes slow (an ACK per chunk 50 ms late, the answer "got N"),
@@ -378,6 +379,8 @@ struct assembly
     UINT32  req;
 };
 
+static UINT32 launch_status( struct endpoint *ep, UINT32 req, const WCHAR *app, const WCHAR *group, UINT32 total );
+
 static int run_host(void)
 {
     static WCHAR names[CONN_MAX][APPSERVICE_NAME_MAX + 1], families[CONN_MAX][128];
@@ -398,8 +401,13 @@ static int run_host(void)
     /* the package's image, for the token swap case of the main test */
     if (GetModuleFileNameA( NULL, line, sizeof(line) ) < sizeof(line)) write_file( L"host-image.txt", line );
     sprintf( line, "hosted 0x%08x\n", (unsigned)m.hdr.status );
+    if (m.hdr.status)
+    {
+        sprintf( line, "hosted 0x%08x launch 0x%08x\n", (unsigned)m.hdr.status, launch_status( &ep, 2, L"", L"", 0 ) );
+        write_file( L"host-ready.txt", line );
+        return 4;
+    }
     write_file( L"host-ready.txt", line );
-    if (m.hdr.status) return 4;
     while (!quit)
     {
         for (i = count = 0; i < CONN_MAX; i++) count += open[i];
@@ -1490,6 +1498,119 @@ static BOOL activate( const WCHAR *family, const WCHAR *app, const WCHAR *args )
     return SUCCEEDED(hr);
 }
 
+/* ---- an elevated program ----
+ * An elevated program may open a service of the ordinary user's broker, not host or launch. main starts the role "elevated FAMILY OUTDIR" with the
+ * full token that belongs to its own (TokenLinkedToken). */
+
+static BOOL is_elevated(void)
+{
+    TOKEN_ELEVATION elevation = { 0 };
+    HANDLE token;
+    DWORD len;
+
+    if (!OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &token )) return FALSE;
+    if (!GetTokenInformation( token, TokenElevation, &elevation, sizeof(elevation), &len )) elevation.TokenIsElevated = 0;
+    CloseHandle( token );
+    return elevation.TokenIsElevated != 0;
+}
+
+/* the role's exit code, or -1 when it could not be started */
+static int start_elevated( const WCHAR *family )
+{
+    WCHAR path[MAX_PATH], cmdline[3 * MAX_PATH];
+    STARTUPINFOW si = { sizeof(si) };
+    TOKEN_LINKED_TOKEN linked = { 0 };
+    PROCESS_INFORMATION pi;
+    DWORD code = (DWORD)-1, len;
+    HANDLE token;
+
+    if (!OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &token )) return -1;
+    if (!GetTokenInformation( token, TokenLinkedToken, &linked, sizeof(linked), &len ))
+        printf( "INFO no linked token, error %lu\n", GetLastError() );
+    CloseHandle( token );
+    if (!linked.LinkedToken) return -1;
+    GetModuleFileNameW( NULL, path, MAX_PATH );
+    swprintf( cmdline, ARRAY_SIZE(cmdline), L"\"%ls\" elevated %ls \"%ls\"", path, family, outdir );
+    if (CreateProcessAsUserW( linked.LinkedToken, path, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi ))
+    {
+        if (WaitForSingleObject( pi.hProcess, 120000 ) || !GetExitCodeProcess( pi.hProcess, &code )) code = (DWORD)-1;
+        CloseHandle( pi.hThread );
+        CloseHandle( pi.hProcess );
+    }
+    else printf( "INFO cannot start the elevated role, error %lu\n", GetLastError() );
+    CloseHandle( linked.LinkedToken );
+    return (int)code;
+}
+
+/* the package's Host with this process's own elevated token (ActivateApplication may start an ordinary one): the package
+ * is put on a duplicate of the token, which Host's image, known from its first run, settles */
+static BOOL start_elevated_host( const WCHAR *family, const WCHAR *args )
+{
+    LONG (WINAPI *set_token)( HANDLE, TOKEN_INFORMATION_CLASS, void *, ULONG ) =
+        (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), "NtSetInformationToken" );
+    WCHAR aumid[256], image[MAX_PATH], cmdline[3 * MAX_PATH];
+    HANDLE self = NULL, token = NULL;
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    char *text = read_file( L"host-image.txt", 1000 );
+    BOOL ok;
+
+    if (!text) return FALSE;
+    MultiByteToWideChar( CP_ACP, 0, text, -1, image, MAX_PATH );
+    free( text );
+    swprintf( aumid, ARRAY_SIZE(aumid), L"%ls!Host", family );
+    swprintf( cmdline, ARRAY_SIZE(cmdline), L"\"%ls\" %ls", image, args );
+    ok = OpenProcessToken( GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, &self ) &&
+         DuplicateTokenEx( self, MAXIMUM_ALLOWED, NULL, SecurityImpersonation, TokenPrimary, &token ) &&
+         !set_token( token, (TOKEN_INFORMATION_CLASS)1000 /* TokenWinePackage */, aumid, wcslen( aumid ) * sizeof(WCHAR) ) &&
+         CreateProcessAsUserW( token, image, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi );
+    if (ok)
+    {
+        CloseHandle( pi.hThread );
+        CloseHandle( pi.hProcess );
+    }
+    if (token) CloseHandle( token );
+    if (self) CloseHandle( self );
+    return ok;
+}
+
+static int run_elevated( const WCHAR *family )
+{
+    UINT32 status = 0, conn = 0;
+    struct endpoint ep;
+    WCHAR args[MAX_PATH + 16];
+    char line[200];
+    BOOL answered;
+
+    CoInitializeEx( NULL, COINIT_MULTITHREADED );
+    if (!is_elevated()) return 10;
+    if (!ep_connect( &ep, 10000 )) return 11;
+    answered = open_service( &ep, L"WineExplorer.Missing_0000000000000", L"x", &status, &conn, 5000 );
+    sprintf( line, "open %d %u\n", answered, status );
+    write_file( L"elevated.txt", line );
+    ep_close( &ep );
+    swprintf( args, ARRAY_SIZE(args), L"host \"%ls\"", outdir );
+    return start_elevated_host( family, args ) ? 0 : 12;
+}
+
+static void elevated_clients( const WCHAR *family )
+{
+    WCHAR path[MAX_PATH];
+    char *text;
+    int code;
+
+    swprintf( path, ARRAY_SIZE(path), L"%ls\\host-ready.txt", outdir );
+    DeleteFileW( path );
+    code = start_elevated( family );
+    check( !code, "the elevated role ran (%d)", code );
+    text = read_file( L"elevated.txt", 1000 );
+    check( text && !strcmp( text, "open 1 1\n" ), "an elevated program may ask for a service: %s", text ? text : "(nothing)" );
+    free( text );
+    text = read_file( L"host-ready.txt", 10000 );
+    check( text && !strcmp( text, "hosted 0x80070005 launch 0x80070005\n" ), "an elevated application may not host or launch: %s", text ? text : "(nothing)" );
+    free( text );
+}
+
 static int run_main( const WCHAR *family )
 {
     struct endpoint ep, bad;
@@ -1692,6 +1813,8 @@ static int run_main( const WCHAR *family )
            GetTickCount() - start );
     open_flood( family );
 
+    elevated_clients( family );
+
     /* a second broker does not take the pipe */
     {
         HANDLE second = start_broker();
@@ -1715,6 +1838,11 @@ int wmain( int argc, WCHAR *argv[] )
     {
         wcscpy( outdir, argv[3] );
         return run_main( argv[2] );
+    }
+    if (argc >= 4 && !wcscmp( argv[1], L"elevated" ))
+    {
+        wcscpy( outdir, argv[3] );
+        return run_elevated( argv[2] );
     }
     if (argc >= 3 && !wcscmp( argv[1], L"host" ))
     {

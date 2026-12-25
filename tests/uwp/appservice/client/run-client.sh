@@ -134,6 +134,18 @@ z.close()' "$run/clienttest-$arch.appx")
   # the broker stays up for the session, and Host may still be leaving: end both before the package's files go
   "$WINESERVER" -k 2>/dev/null; "$WINESERVER" -w 2>/dev/null
   [ -n "$starter" ] && starter_round "$arch" "$stage/clienttest.exe"
+  # a false broker (the test itself under the broker's name; Wine would take its own program of that name) sends a
+  # connection that nobody asked for
+  dir=system32; [ "$arch" = x86 ] && dir=syswow64
+  fake="$WINEPREFIX/drive_c/windows/$dir/appservicebroker.exe"
+  "$WINESERVER" -k 2>/dev/null; "$WINESERVER" -w 2>/dev/null
+  cp "$fake" "$run/broker-$arch.saved" 2>/dev/null; rm -f "$WINEPREFIX/drive_c/false-broker.txt"
+  cp "$tests/$arch/clienttest.exe" "$fake"
+  (unset DBUS_SESSION_BUS_ADDRESS; export WINEDLLOVERRIDES="$WINEDLLOVERRIDES;appservicebroker.exe=n"; w "$run/$arch-unasked.log" "$tests/$arch/clienttest.exe" unasked 'C:'); rc=$?
+  tr -d '\r' < "$run/$arch-unasked.log" | sed "s/^/$arch unasked: /" | tee -a "$run/summary.txt" | grep -E ': (FAIL|ALL PASS|FAILURES)'
+  check $rc "$arch a connection nobody asked for"
+  "$WINESERVER" -k 2>/dev/null; "$WINESERVER" -w 2>/dev/null
+  if [ -f "$run/broker-$arch.saved" ]; then cp "$run/broker-$arch.saved" "$fake"; else rm -f "$fake"; fi
   w "$run/$arch-uninstall.log" wexappx uninstall "$full"; check $? "$arch uninstall"
 done
 "$WINESERVER" -k 2>/dev/null

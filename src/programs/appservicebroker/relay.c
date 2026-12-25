@@ -784,6 +784,13 @@ static void handle_host( struct client *client, const struct appservice_header *
     WCHAR host_app[WEX_RECORD_APP_ID_MAX + 1];
     struct pending_open *open, *next;
 
+    /* the broker is an ordinary program and speaks for ordinary ones: an elevated program is no provider (Windows has none) */
+    if (client->elevated)
+    {
+        WARN( "pid %lu is elevated: its HOST refused\n", client->pid );
+        relay_send( client, APPSERVICE_HOSTED, 0, hdr->request_id, E_ACCESSDENIED, 0, 0, NULL, 0 );
+        return;
+    }
     /* only the application that hosts its package's in-process services; being packaged is not enough */
     if (!client->packaged || !catalog_host_app( client->full_name, host_app ) || wcsicmp( host_app, client->app_id ))
     {
