@@ -381,10 +381,8 @@ portion of mixed requests and `MAXIMUM_ALLOWED`. Use rights defined for the obje
 security changes); don't treat shared rights such as `SYNCHRONIZE` as writes merely because they appear in a
 generic-write mask. Cover registry (`server/registry.c:1120`) and other objects (`server/handle.c:280`) through
 this same evaluator. Probe the exact rights and re-filtering rules; a duplicate must not lose the flag or
-downgrade a full restriction. Version the session 0 description (`wex_token_desc`, `token_describe` and
-`token_create_described`, `token.c:3645`, `:3684`, `:4124`; `server/session0.c:1624`, `:2908`). Carry and validate
-the flag and preserve the deny-only user too: the current description sends the user SID and restricting list,
-but neither flag. Keep the existing binding to the peer's user/session.
+downgrade a full restriction. This is row B370 and is being written on its own branch; how other servers learn the
+flag is part of that work.
 
 1. At `server/file.c:create_file` (`:216`, request at `:1025`, reopen at `:953`) and `server/fd.c:open_fd`
    (`:2119`), branch early on the **effective** token (thread token if present, else primary, as in
