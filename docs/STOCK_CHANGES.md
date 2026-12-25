@@ -12289,3 +12289,12 @@ without the host, as before.
 
 - `dlls/mfplat/main.c`: a byte stream over a Windows Runtime stream, by `shcore`'s `CreateStreamOverRandomAccessStream` (delayed import). It was a stub.
   Used by `MediaSource.CreateFromStream` and `MediaPlayer.SetStreamSource`.
+
+## windows.media, windows.media.playback.mediaplayer: videos and tracks (BXAML-102, BXAML-105, Wine branch `claude/media-video`, 2026-12-25)
+
+- `dlls/windows.media.playback.mediaplayer/engine.c`, `main.c`, `session.c`: the media engine opens the pictures, too (once more for the sound alone when they cannot be
+  decoded); `NaturalVideoWidth`, `NaturalVideoHeight` and `NaturalVideoSizeChanged` of the session, in the order of Windows.
+- `include/wine/wex_media_frames.h` (new, in `include/Makefile.in`): a private interface of the player that copies the newest picture, for the XAML framework, which draws by itself.
+- `dlls/windows.media/tracks.c` (new), `playbackitem.c`, `mediasource.c`, `include/windows.media.core.idl`: `AudioTrack` and `VideoTrack` with their encoding properties, the
+  track lists of a `MediaPlaybackItem` and their events.
+- Tests: the present ones of `windows.media` and the player. None has a video yet; measured with probes on Windows 11.
