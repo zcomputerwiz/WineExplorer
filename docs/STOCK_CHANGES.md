@@ -12708,3 +12708,9 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - Limits: `SupportsAnyFileType` is not supported, `wexappx` says so; a type that is forbidden or cannot stand in the record is left out with a word, the package
   is installed.
 - Test: `tests/uwp/filetypes/run-filetypes.sh`.
+
+## windows.storage: where a file is kept (BXAML-119, Wine branch `claude/storage-provider`, 2026-12-25)
+
+- `dlls/windows.storage/provider.c` (new), `folder.c`, `storage_private.idl`: `IStorageItemPropertiesWithProvider` of files and folders. Its `StorageProvider` is
+  one object for all: id "computer", name "This PC", as Windows says of local files. `IsPropertySupportedForPartialFileAsync` ends with "not found", as there.
+- Test: `dlls/windows.storage/tests/fileprops.c` (`test_provider`).
