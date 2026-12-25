@@ -44,23 +44,24 @@ Sources: [Mandatory Integrity Control](https://learn.microsoft.com/en-us/windows
 [Restricted tokens](https://learn.microsoft.com/en-us/windows/win32/secauthz/restricted-tokens),
 [AppContainer isolation](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation),
 [AppContainer for legacy apps](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-for-legacy-applications-),
-[`PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY` (LPAC)](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute),
+[Launch an AppContainer or LPAC (including the package-policy attribute)](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer),
 [Job objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects),
 [`JOBOBJECT_BASIC_UI_RESTRICTIONS`](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_basic_ui_restrictions),
-[Chromium sandbox design](https://chromium.googlesource.com/chromium/src/+/main/docs/design/sandbox.md).
+[Chromium sandbox design](https://github.com/chromium/chromium/blob/main/docs/design/sandbox.md).
 
 | Kind | Read files / registry | Write | Network | Other processes (open, memory, signal = terminate) | UI |
 | --- | --- | --- | --- | --- | --- |
-| Restricted token, restricting SID = NULL (Chromium "lockdown") | Two access checks, the second only with the restricting SIDs: almost nothing opens. Inherited or duplicated handles keep working | Nothing | No (opening the AFD device fails); Chromium renderers have none | None | Depends on desktop and job |
-| Low integrity | Everything the user can read (the default label is `NO_WRITE_UP` only) | Only objects labelled Low (`LocalLow`, `Temp\Low`, Low registry keys) | Yes | Cannot open higher processes for write or read memory (processes carry `NO_READ_UP`/`NO_WRITE_UP`) | UIPI: no messages, hooks, `SendInput` to higher windows |
-| Untrusted integrity | As Low, but many system objects deny; in practice little | Almost nothing | Yes unless also restricted | As Low | As Low |
-| AppContainer | Only objects whose DACL names the package SID, `ALL APPLICATION PACKAGES` or a granted capability; system files and most of HKLM carry `ALL APPLICATION PACKAGES` | Its own package folders and keys | Only with capabilities (`internetClient`, `privateNetworkClientServer`); loopback blocked unless exempted | None outside its container; own named-object namespace | Low integrity UIPI |
-| LPAC (AppContainer without `ALL APPLICATION PACKAGES`) | Only objects naming the package, a capability or `ALL RESTRICTED APPLICATION PACKAGES`; much of system32 and HKLM is closed | As AppContainer | As AppContainer | As AppContainer | As AppContainer |
+| Restricted token, restricting SID = NULL (Chromium "lockdown") | Both the ordinary SID check and the restricting SID check must grant access; nearly all ordinary protected objects fail | Same two checks | Chromium's locked-down renderer does not get direct networking; exact socket result to measure | Opening a new process handle follows its access list; query, memory access and termination are separate rights | Depends on integrity, desktop and job |
+| Low integrity | The ordinary access list still applies. Default `NO_WRITE_UP` does not deny reads; an explicit `NO_READ_UP` label can | Unlabeled objects count as Medium on Windows; writes to higher objects are denied by default | Not a general network restriction | Higher targets with `NO_WRITE_UP` deny write-like rights; read and query depend on object policy and requested rights | [UIPI](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput) restricts interaction with higher windows |
+| Untrusted integrity | Same rules as Low, with a lower threshold for explicit `NO_READ_UP` | A Low label is now higher too | Not a general network restriction | Same rule, lower integrity | Same rule, lower integrity |
+| AppContainer | Both the user/group and the container side must grant access: package SID, capability, or `ALL APPLICATION PACKAGES` on the container side | Only where both sides and integrity allow; package data/registry virtualization | Capability-specific (e.g. `internetClient`, `privateNetworkClientServer`); see [loopback rules](https://learn.microsoft.com/en-us/windows/uwp/communication/interprocess-communication) | Container isolation; test individual process and named-object rights rather than assuming nothing is visible | Window isolation in addition to Low integrity |
+| LPAC (AppContainer without `ALL APPLICATION PACKAGES` grants) | Ordinary package-wide grants no longer suffice; rights need a package, capability or applicable restricted-package grant | Same dual test, with narrower grants | Capability-specific | As AppContainer, with narrower grants | As AppContainer |
 | Job limits | — | — | — | Process count, memory, CPU, kill-on-close, no breakaway | UI limits: clipboard, global atoms, handles of outside windows, desktop switch, `SystemParametersInfo` |
 | Alternate desktop | — | — | — | — | Own window station / desktop: no hooks or messages to the user's desktop |
 
-Chromium combines them: renderers get the NULL-restricted token, Untrusted (or Low) integrity, a job with UI
-limits, an alternate desktop, and on newer versions an LPAC. Its GPU and network processes get weaker sets.
+Chromium combines these controls; renderer, GPU and network policy are not interchangeable (source in §3).
+This table describes documented rules, not an inventory of actual file ACLs or a prediction of every error code.
+The Windows probe in step a supplies those answers.
 
 ## 2. What our process needs to live
 
@@ -74,35 +75,34 @@ limits, an alternate desktop, and on newer versions an LPAC. Its GPU and network
 | New connection to the master socket (`socket`, `connect`) | client, first process only | `server.c:1445`, `:1495`, `:1503` |
 | Inherited server socket (`WINESERVERSOCKET`) | client, child processes | `server.c:1690`, `:1693`, `:1706` |
 | Per-thread request/reply pipes (`pipe`, sent to the server) | client | `server.c:1599` |
-| NT file opens (`NtCreateFile` → `open_unix_file` → request `create_file`) | **server**, Unix name chosen by the client | `ntdll/unix/file.c:4512`, `:4293`; `server/file.c:216`, `:327`; `server/fd.c:2119`, `:2005` |
-| NT name → Unix name, case-insensitive lookup, `opendir` | client | `ntdll/unix/file.c:3516`, `:2369` |
+| NT file opens (`NtCreateFile` → `open_unix_file` → request `create_file`) | **server**, Unix name chosen by the client | `dlls/ntdll/unix/file.c:4512`, `:4293`; `server/file.c:1025`, `:216`, `:327`; `server/fd.c:2119`, `:2005` |
+| NT name → Unix name, case-insensitive lookup, `opendir` | client | `dlls/ntdll/unix/file.c:3516`, `:2369` |
+| Rename/hard link (`FileRenameInformation[Ex]`, `FileLinkInformation[Ex]`) | client resolves destination, **server** mutates it | `dlls/ntdll/unix/file.c:5250–5330`; `server/fd.c:3647` (`set_fd_name_info`), `:3185–3306` (`set_fd_name`) |
+| Delete and delete-on-close | **server** queues disposition or unlinks on close | `dlls/ntdll/unix/file.c:5220`, `:5239`; `server/fd.c:3636` (`set_fd_disp_info`), `:3112–3183`, `:1058–1071`; open-time flag at `:2130`, `:2330` |
 | Descriptor of a handle handed to the client | server → client (`SCM_RIGHTS`) | `server/fd.c:3496`, `:3509`; `server/request.c:584` |
 | Built-in `.so` DLLs | client, `open` + `dlopen` | `ntdll/unix/loader.c:932`, `:1067`, `:1099` |
 | NLS tables (`locale.nls`, `l_intl.nls`, code pages) | client | `ntdll/unix/env.c:119`, `:133`, `:2396` |
 | Fonts, fontconfig (`/etc/fonts`, caches) | client (win32u) | `dlls/win32u/freetype.c:905`, `:1263`, `:1613` |
 | `/proc/self/pagemap` | client | `ntdll/unix/virtual.c:421`, `:6646` |
-| A cache directory with lock and temp files (`O_CREAT`) | client | `ntdll/unix/virtual.c:2941`, `:3365`–`:3426` |
+| Prefix-wide PE image cache: lookup, lock, temporary write, publication and pruning | client | `dlls/ntdll/unix/virtual.c:3344`, `:3365–3426`, `:3502–3507`, `:2941` |
 | `/dev/urandom`, `/var/lib/dbus/machine-id`, `/sys/class/power_supply` | client | `ntdll/unix/system.c:1726`, `:2263`, `:4468` |
 | Windows sockets (`socket`, `connect`, `bind`) | **server** | `server/sock.c:1933`, `:2738`, `:3119` |
-| Child process start (`fork`, `fork`, `execv`) | client of the parent | `ntdll/unix/process.c:754`–`:785` |
-
+| Windows child process start (double `fork`, loader exec) | actual spawning client | `dlls/ntdll/unix/process.c:467–524`, `:1150`; `:726–785` is the separate Unix-program path |
 | X11 connection (`XOpenDisplay(NULL)`, per process and per thread) | client (winex11) | `dlls/winex11.drv/x11drv_main.c:653`, `:756` |
 | Wayland connection (`wl_display_connect`, `$WAYLAND_DISPLAY`, default `wayland-0`) | client (winewayland) | `dlls/winewayland.drv/wayland.c:343`, `:355`, `:356` |
 | PulseAudio/PipeWire (`pa_context_connect`) | client (winepulse) | `dlls/winepulse.drv/pulse.c:444`, `:843` |
 | ALSA (`snd_pcm_open`, `snd_ctl_open`) | client (winealsa) | `dlls/winealsa.drv/alsa.c:240`, `:507`, `:591` |
 | GPU: EGL display; VA-API opens `/dev/dri/card*` or `renderD*` | client (win32u, wined3d) | `dlls/win32u/opengl.c:1884`; `dlls/wined3d/va.c:158`, `:162` |
 | Time zone (`/usr/share/zoneinfo`, `realpath("/etc/localtime")`, `stat`) | client | `ntdll/unix/system.c:326`, `:3111`, `:3151` |
-| DNS (`getaddrinfo`, so libc's `/etc/resolv.conf`, `/etc/nsswitch.conf`, nss modules, a UDP socket made by libc) | **client** (ws2_32 and dnsapi Unix libraries) | `dlls/ws2_32/unixlib.c:753`; `dlls/dnsapi/libresolv.c:342` |
+| DNS (`getaddrinfo`; resolver files, modules and sockets depend on host NSS configuration) | **client** (ws2_32 and dnsapi Unix libraries) | `dlls/ws2_32/unixlib.c:753`; `dlls/dnsapi/libresolv.c:342` |
 | Session bus (`dbus_bus_get_private(DBUS_BUS_SESSION)`) | client, only where `wexhost.dll` is loaded | WineExplorer `src/dlls/wexhost/unixlib.c:894`, `src/dlls/wexhost/tray.c:537`; callers `dlls/shell32/shlexec.c:484`, `dlls/windows.applicationmodel/appservice_link.c:197` |
 | System bus (`DBUS_BUS_SYSTEM`) | `mountmgr.sys`, `winebth.sys` (services, not the confined process) | `dlls/mountmgr.sys/dbus.c:557`, `dlls/winebth.sys/dbus.c:1263` |
 | Anonymous sections: `memfd_create`, else a `tmpmap-*` file in the **server** directory or the prefix | **server** | `server/mapping.c:403`, `:330`–`:341`, `:410`–`:424`; global sections `:373` |
 
 `/dev/shm`: no `shm_open` and no `/dev/shm` path in `dlls/ntdll/unix` or `server` (grep for `shm_open|/dev/shm`
 finds nothing), so Wine's own shared memory goes through server-made memfds or temp files that the client receives as
-descriptors. Libraries can still use it (PulseAudio's client uses shared memory for audio; Mesa may) — not checked in
-their source; the `strace` run in the "Uncertain" list decides. Whether Xlib tries the abstract `@/tmp/.X11-unix/X0`
-before the pathname socket is libxtrans behaviour, not our code; both are closed by refusing `socket(AF_UNIX)`.
-Shader caches (`~/.cache/mesa_shader_cache`) are written by Mesa, not by Wine: not line-checked.
+descriptors. **Unverified library details:** libpulse or Mesa use of `/dev/shm`, Xlib's choice of pathname versus
+abstract socket, Mesa shader-cache paths and the host resolver's exact I/O. Trace them on the installed system (§8).
 
 ### What each kind needs
 
@@ -110,7 +110,8 @@ Shader caches (`~/.cache/mesa_shader_cache`) are written by Mesa, not by Wine: n
 | --- | --- | --- | --- | --- |
 | Inherited server socket and pipes | yes | yes | yes | yes |
 | Read: Wine install, `/usr`, `/lib*`, NLS, fonts | yes | yes | yes | yes |
-| Read: prefix `windows\`, `system32` | yes (via server) | yes | yes | yes |
+| PE file contents in prefix / machine root | via server or already-granted handles | via server | via server | via server |
+| Directory listing for case folding | system dirs and its own install directory as needed | own install directory | own install directory | package/system dirs |
 | Write anywhere | no | shader cache (redirect to a private folder) | its cache folder (via server) | its package folders |
 | New Unix sockets | no | no (X11 only if it presents itself) | DNS (client) — sockets themselves are made by the server | Wayland or X11, D-Bus via a filter |
 | `/dev/dri` | no | yes (rw + ioctl) | no | yes if it draws with the GPU |
@@ -118,34 +119,58 @@ Shader caches (`~/.cache/mesa_shader_cache`) are written by Mesa, not by Wine: n
 
 ### Could the server be the broker?
 
-Mostly it already is. Every NT file open goes to the server, which opens the file and later hands the descriptor
-over (`fd.c:3496` → `request.c:584`); sections, sockets and pipes are made there too. What is missing:
+Mostly. `create_file` turns a supplied descriptor into a Unix mode (`server/file.c:216`, `:520`), and `open_fd`
+does the Unix open before `alloc_handle` (`file.c:1055–1060`). File descriptors are passed to clients
+(`server/fd.c:3496–3509`, `server/request.c:584`). **There are existing exceptions to "only Unix mode bits":**
+the managed profile path checks parent and inode (`fd.c:2163`, `:2259`), sysrun has its own machine-root rules,
+and `file_owner_rights` is a narrow owner-rights path (`file.c:907–925`). `file_get_sd` distinguishes registered
+profile descriptors, stored descriptors returned for queries, and the mode-derived descriptor used for ordinary
+checks (`file.c:469–506`). None is a general pre-operation check for the requesting restricted file token.
 
-1. **It does not check the token for files.** `create_file` (`server/file.c:216`) computes a Unix mode from a
-   supplied descriptor (`sd_to_mode`, `file.c:520`) and calls `open_fd`; the open succeeds or fails by the Unix mode
-   of the server's uid. The security descriptor of an existing file is *made from the mode* (`mode_to_sd`,
-   `file.c:391`, used by `file_get_sd`, `file.c:469`) or read from the stored descriptor (session 0 only). The only
-   place where a token is checked against a file's descriptor is `file_owner_rights` (`file.c:907`–`:925`), and
-   only for `READ_CONTROL`/`WRITE_DAC`.
-2. **It trusts the client's Unix name.** The client resolves NT to Unix (`ntdll/unix/file.c:3516`) and sends the
-   Unix path (`file.c:4293`). A confined client can name `/home/user/.ssh/id_rsa` directly.
-3. **Made descriptors carry no label.** `mode_to_sd` makes no integrity label and no ACE for `ALL APPLICATION
-   PACKAGES`, so a correct check would let Low read everything and write nothing (right, as on Windows) and let an
-   AppContainer open nothing, not even system32 (wrong): the made descriptor of the Wine install and of
-   `windows\system32` must add `ALL APPLICATION PACKAGES` read/execute, as Windows' setup does.
-
-For a confined token the server would have to: (a) refuse client Unix names outside a set of root directories
-(`openat2` with `RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS`, Linux 5.6+, [openat2(2)](https://man7.org/linux/man-pages/man2/openat2.2.html));
-(b) run `check_object_access` against the file's (made or stored) descriptor with the thread's token, including
-the restricting-SID pass and the label, before `open_fd`; (c) open with no more Unix access than granted. Direct
-client opens (DLL `.so`, NLS, fonts) stay in the client and are read-only system files: Landlock allows them.
+- **Labels (C1):** `mode_to_sd` sets `sacl_len = 0` (`file.c:391–414`); `token_access_check` looks for an
+  applicable label in the SACL (`server/token.c:2003–2043`). Simply invoking it would not stop a Low token from
+  writing an unlabeled file that its discretionary rights let it write. In step d, explicitly treat a missing
+  effective file label as Medium with `NO_WRITE_UP`, including directory changes and delete rights.
+- **AppContainer (C2):** `token_sid_present` still matches the user and enabled groups and additionally matches
+  the package SID, `ALL APPLICATION PACKAGES` and capabilities (`token.c:1929–1962`). The second DACL pass is for
+  restricting SIDs, not container membership (`:2117`, `:2174–2239`). User-only grants can therefore still grant
+  access. First implement the container-side access check across **all** affected object classes; intersect its
+  grants with the user/group result and honor LPAC's opt-out. Only then add narrowly scoped package read/execute
+  entries to appropriate system descriptors. That is separate work, not a file ACL tweak.
+- **Names are not authority (C3, C6):** use the descriptor of the actual object (and pinned parent directories
+  for namespace changes), not the spelling sent by the client. The installed split prefix links out to the
+  machine tree (WineExplorer `scripts/migrate-prefix-split.sh:96`) and shipped fonts can be links out of that tree
+  (`scripts/setup-machine-root.sh:482`). A prefix-wide [`RESOLVE_BENEATH`](https://man7.org/linux/man-pages/man2/openat2.2.html)
+  gate breaks legitimate lookup. A NULL-restricted token already fails the second ACL check on ordinary made
+  descriptors; no folder list is needed for that decision. Check all mutation paths in step b, not just open.
 
 ## 3. When to confine
 
-Chromium on Windows creates the target suspended with the *lockdown* token as primary and an *initial* token as
-the main thread's impersonation token; `LowerToken()` (a `RevertToSelf`) drops it after warm-up
-([sandbox design](https://chromium.googlesource.com/chromium/src/+/main/docs/design/sandbox.md)). So the final
-token **is known at `CreateProcess`**: the primary token. Integrity level and AppContainer too.
+**Chromium on Windows (C8/C9).** In [`sandbox/policy/win/sandbox_win.cc`](https://github.com/chromium/chromium/blob/6766db36552b83a374f19a9cf57c6ff7db0399c3/sandbox/policy/win/sandbox_win.cc),
+`AddDefaultConfigForSandboxedProcess` sets Low at creation, delayed Untrusted, and `USER_RESTRICTED_SAME_ACCESS`
+then `USER_LOCKDOWN`. [`PolicyBase::MakeTokens`](https://github.com/chromium/chromium/blob/main/sandbox/win/src/sandbox_policy_base.cc)
+makes the lockdown primary; [`CreateRestrictedToken`](https://github.com/chromium/chromium/blob/main/sandbox/win/src/restricted_token_utils.cc)
+puts the NULL SID in its restricting list. [`CreateSandboxProcess`](https://github.com/chromium/chromium/blob/main/sandbox/win/src/broker_services.cc)
+starts suspended with that primary and sets the stronger initial thread token.
+[`TargetServicesBase::LowerToken`](https://github.com/chromium/chromium/blob/main/sandbox/win/src/target_services.cc)
+lowers process integrity **then** calls `RevertToSelf`. The primary's restricting SID is known at creation; the
+final integrity is not. Rights already granted to handles opened with the stronger thread token survive lowering
+unless the program closes them, as on Windows. The file check must use the effective token at the time of access.
+
+The checked upstream revision does **not** show both GPU and network running as LPACs:
+
+- [`NetworkInitializeConfig`](https://github.com/chromium/chromium/blob/6766db36552b83a374f19a9cf57c6ff7db0399c3/content/browser/service_host/utility_sandbox_delegate_win.cc)
+  calls its policy LPAC in a comment and selects unrestricted token levels. But `SetupAppContainerProfile`'s
+  `kNetwork` branch grants Internet/private-network capabilities and does not enable LPAC; the
+  [`AppContainerBase` constructor](https://github.com/chromium/chromium/blob/6766db36552b83a374f19a9cf57c6ff7db0399c3/sandbox/win/src/app_container_base.cc)
+  starts the opt-out flag at false. That path is AppContainer, not proven LPAC by the comment.
+- The GPU delegate's [`InitializeConfig`](https://github.com/chromium/chromium/blob/6766db36552b83a374f19a9cf57c6ff7db0399c3/content/browser/gpu/gpu_process_host.cc)
+  selects `USER_LIMITED`; `IsAppContainerEnabledForSandbox` does not select `kGpu`. The renderer's
+  `AddAppContainerPolicy` is a separate feature-gated lowbox path, not evidence that all renderers are LPAC.
+
+Those are upstream source facts, not measured Edge/WebView2/Electron policies. Inspect the actual product tokens
+on Windows for those. Step c is **NULL-restricted primary only**, not all Low/Untrusted or all AppContainer/LPAC:
+an AppContainer profile can legitimately need DNS or graphics device access.
 
 Kernel facts:
 
