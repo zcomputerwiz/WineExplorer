@@ -277,6 +277,8 @@ exit 0
 EOF
 chmod 755 "$STAGE_WINE/DEBIAN/postinst"
 
+# Recommends: the decoders for what Media Foundation, quartz and the media player play through winegstreamer; without them a file does not open.
+# Not Depends: an update without a network would leave the package unpacked (see the session package below). The image has them in its list.
 cat > "$STAGE_WINE/DEBIAN/control" <<EOF
 Package: wineexplorer
 Version: $WINE_VERSION
@@ -285,6 +287,7 @@ Priority: optional
 Architecture: amd64
 Maintainer: WineExplorer Team <wineexplorer@local>
 Depends: $WINE_DEPS
+Recommends: gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-libav, gstreamer1.0-plugins-ugly
 Description: Wine customized and configured with Windows XP / Server 2003 shell
  This package provides Wine customized as a full desktop environment
  matching the Windows XP and Windows Server 2003 shell experience.
