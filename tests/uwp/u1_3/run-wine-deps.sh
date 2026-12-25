@@ -13,6 +13,11 @@
 #
 # U1_0_DIR holds x64/ x86/ with launcher.exe; U1_3_DIR holds FrameworkManifest.xml, AppManifest.xml, expected.txt and
 # x64/ x86/ with u1fw.dll and depapp.exe. RESULTS_DIR must not exist.
+# A screen of its own, never the one of the shell that starts this: all WSL distributions see each other's X servers, and a
+# window of this test in the middle of another test's screen makes that one fail.
+if [ -z "${WEX_OWN_DISPLAY:-}" ]; then
+  exec env -u WAYLAND_DISPLAY WEX_OWN_DISPLAY=1 xvfb-run -a -s '-screen 0 1280x800x24' bash "$0" "$@"
+fi
 set -euo pipefail
 build=$(readlink -f "$1")
 u10=$(readlink -f "$2")

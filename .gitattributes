@@ -13,6 +13,11 @@
 *.jpg binary
 *.jpeg binary
 *.gif binary
+*.wav binary
+*.flac binary
+*.mp3 binary
+*.m4a binary
+*.mp4 binary
 *.zip binary
 *.tar binary
 *.gz binary

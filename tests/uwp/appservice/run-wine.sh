@@ -19,6 +19,11 @@
 # exist. single (the default): package.ps1 -NoClientService, compared with expected-single-declarer.txt; default:
 # expected-default.txt, every line (the full-trust companion's of phase 5 included). Prints PASS/FAIL lines; overall=0
 # when everything passed.
+# A screen of its own, never the one of the shell that starts this: all WSL distributions see each other's X servers, and a
+# window of this test in the middle of another test's screen makes that one fail.
+if [ -z "${WEX_OWN_DISPLAY:-}" ]; then
+  exec env -u WAYLAND_DISPLAY WEX_OWN_DISPLAY=1 xvfb-run -a -s '-screen 0 1280x800x24' bash "$0" "$@"
+fi
 set -uo pipefail
 build=$(readlink -f "$1")
 fixture=$(readlink -f "$2")

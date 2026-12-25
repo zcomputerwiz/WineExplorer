@@ -6294,6 +6294,15 @@ user's Root holds the machine Root's certificates). An earlier version of this c
 
 2026-11-22 (UWP, Wine branch `claude/uwp-machine-apps`, B70): `dlls/wintrust/crypt.c` (`CryptSIPVerifyIndirectData`, was a stub that failed for every subject; new `WINTRUST_VerifyCabDigest`) and `dlls/wintrust/softpub.c` (`SOFTPUB_VerifyImageHash`): the Authenticode digest of a cabinet is computed and compared. The algorithm was found by trying the signed cabinets of the host against their signatures: the hash of the file from its start up to the signature (the file must end there), without the four reserved bytes at 4, `cbCFHeader` (36) and the header reserve area (40, `cbCFHeader` bytes, which holds the offset and size of the signature). `softpub.c` no longer lets a cabinet pass unverified: the SIP of the subject is asked whatever the type of the data in the signature is. Catalogs still pass unverified (their content is a CTL). Fixtures: `tests/uwp/signature/fixtures-cab`, `tamper-cab.py`, `expected-cab-windows.txt` (signtool and `sigtest.exe` on Windows 11), `lab-helpers/cab-run.sh` (Wine x64 and x86 give the Windows answers; the one difference is that Wine does not name the signer of a bad digest, as for packages). Wine's wintrust tests (crypt, softpub, asn, register) pass.
 
+2026-12-24 (UWP, Wine branch `claude/uwp-gate-live`): the server's own check of the compatibility gate (the entry below) is removed again: `uwp_compatibility_enabled` in `server/registry.c` and `server/security.h` and its use in `server/token.c`. On an installed machine session 0 holds the user's live hive and the user's server a copy from its start, so an application did not start until the next logon after the user had switched `UwpCompatibility` on (BXAML-113). The value is the user's own to set, a switch and no boundary; `twinapi.appcore` (`activate_application`, the only code that asks for a package context) reads the live one before it asks.
+
+2026-12-25 (UWP, Wine branch `claude/file-content-properties`): what a file says about itself (BXAML-112).
+- `dlls/windows.storage/fileprops.c` (new; `folder.c`, `thumbnail.c`, `async.c`, `private.h`, `Makefile.in`): `StorageFile.Properties` with the music, video, image and document properties and `RetrievePropertiesAsync` for about 50 names; before, `Properties` was `E_NOTIMPL`. The picture in a sound file is its thumbnail. `SavePropertiesAsync` is not implemented; another `System.` name than the known ones gives an empty value and a FIXME. Sound and video files are read on a thread of the pool.
+- `dlls/mfsrcsnk`, `dlls/winegstreamer`, `dlls/winedmo`, `include/wine/mfprops.h` (new): both media sources give an `IPropertyStore` for `MF_PROPERTY_HANDLER_SERVICE`, as Windows' do. `winedmo` has two exports more (`winedmo_demuxer_file_tag`, `winedmo_free`), the GStreamer parser ten tags more.
+- `dlls/wintypes/main.c`: a property value that holds an array answers `IReferenceArray<T>` (all 19 types; arrays of objects have no values yet, as before). .NET reads boxed arrays only through it.
+- `dlls/shcore/rastream.c`: an `IStream` over a WinRT stream does not ask the stream for more at its end and gives `S_FALSE`, as on Windows; .NET's stream over memory answers `E_INVALIDARG` there.
+- `include/propkey.h`: the numbers of seven `PKEY_Audio_*` keys corrected (`8b80` is `8b70` on Windows 11), `PKEY_IsFolder` added.
+- Test `dlls/windows.storage/tests/fileprops.c`: makes its own text, WAV and MP3 files; passes on Windows 11 and Wine, x64 and x86. Known difference, not tested: a file with ID3v1 tags only has no title on Windows and has one here.
 2026-11-22 (UWP, Wine branch `claude/uwp-machine-apps`): the compatibility gate is decided by the server too. `server/registry.c` (`uwp_compatibility_enabled`, new; reads `HKCU\Software\WineExplorer\Shell\UwpCompatibility` of the token user: exactly the DWORD 1 turns it on), `server/security.h` (declaration) and `server/token.c` (`set_token_package` answers `STATUS_NOT_SUPPORTED` while the gate is off). Until now only `twinapi.appcore` read the value, so a process that called `NtSetInformationToken(TokenWinePackage)` itself got a package context with the gate off. `tests/uwp/u1_0/context-negatives.c` has four checks more (wrong value, wrong type and absent value are refused by the server, and the refusals leave no context); the U1.0 fixture passes on x64 and x86 (18 context negatives). The value is read in the server that handles the request: right for a process of the user's own session; a token of another user asked through session 0 reads that user's hive as session 0 holds it.
 
 2026-11-22 (UWP, Wine branch `claude/uwp-machine-apps`): `Windows.ApplicationModel.AppService.AppServiceConnection` in `dlls/windows.applicationmodel` (`appservice.c`, new; `main.c`, `private.h`, `classes.idl`, `Makefile.in`) and `include/windows.applicationmodel.appservice.idl` (new, with `include/Makefile.in`): the class the Microsoft Store constructs at start. The properties, events and `Close` work; no provider is hosted, so `OpenAsync` answers `AppServiceUnavailable` and `SendMessageAsync` a response with the status `Failure` (both operations are complete when made). A test in `tests/model.c` (x64 and x86). `docs/uwp/STORE_APP.md` says what a real service needs.
@@ -12788,3 +12797,105 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   program that let the cursor go ended with `BadWindow` (`X_UnmapWindow`), or unmapped, moved and resized a window of its own or of another program.
 - Without a manager the cursor is not confined. The server and its protocol are unchanged, and so is the way a new manager takes a desktop over (B120, B121).
 - Test: `scripts/wexbuild-root/x11-clip-gone.sh`.
+
+## The file types of a package in its catalog record (Wine branch `claude/file-types`, 2026-12-24)
+
+- `include/wine/wex_appx_record.h`: `x-filetype <application> <association> <.ext>` lines, checked for the writer and the readers (the server among them):
+  form of the extension, a declared application, each type once per application, at most 512. The kind starts with `x-`, so that an older reader passes over
+  it. The types no application is offered for are a list of their own for whoever writes or uses the types; it does not make a record corrupt.
+- Why: the first part of opening files with a packaged application (BXAML-109, `docs/uwp/DESIGN_FILE_ACTIVATION.md`). `wexappx` writes the lines; nothing reads them
+  for a purpose yet, and nothing is registered with the Explorer (that comes last, with its menu, so that no entry is offered that does nothing).
+- Limits: `SupportsAnyFileType` is not supported, `wexappx` says so; a type that is forbidden or cannot stand in the record is left out with a word, the package
+  is installed.
+- Test: `tests/uwp/filetypes/run-filetypes.sh`.
+
+## windows.storage: where a file is kept (BXAML-119, Wine branch `claude/storage-provider`, 2026-12-25)
+
+- `dlls/windows.storage/provider.c` (new), `folder.c`, `storage_private.idl`: `IStorageItemPropertiesWithProvider` of files and folders. Its `StorageProvider` is
+  one object for all: id "computer", name "This PC", as Windows says of local files. `IsPropertySupportedForPartialFileAsync` ends with "not found", as there.
+- Test: `dlls/windows.storage/tests/fileprops.c` (`test_provider`).
+
+## ntdll: the environment of a program started from Linux arrives whole (B365, Wine branch `claude/env-buffer`, 2026-12-25)
+
+- `dlls/ntdll/unix/env.c` (`get_initial_environment`): the buffer has room for the prefix `WINE_HOST_` and the terminator of each variable (11 characters, 6 before).
+  With a short environment and several `XDG_*` variables the last one was cut and ran into the next, and the prefix could be written past the end.
+- Test: `tests/environment/run-environment.sh`.
+
+## mfplat: the reason when a source object could not be created (Wine branch `claude/media-player-engine`, 2026-12-24)
+
+- `dlls/mfplat/main.c` (`resolver_end_create_object`): `EndCreateObjectFromURL` and `EndCreateObjectFromByteStream` failed with E_POINTER when the
+  creation had failed, because the asynchronous result has no object then, and the queued result with the reason stayed in the list. Two failures
+  at the same time on one resolver can swap their reasons.
+- Used by `windows.media.playback.mediaplayer` (`engine.c`, ours in all but the frame), which plays a source with Media Foundation's media engine and
+  tells the program why one cannot be opened. Media Foundation is started once in it and never stopped: `MFShutdown` waits for the callbacks of
+  its workers, and the last reference to an engine may be given up in one of them.
+- Test: `dlls/windows.media.playback.mediaplayer/tests/mediaplayer.c` (`test_playing`), a second of silence.
+
+## mfmediaengine: a muted engine is silent (Wine branch `claude/media-player-engine`, 2026-12-24)
+
+- `dlls/mfmediaengine/main.c`: `IMFMediaEngine::SetMuted` only noted the wish and sent the event; the sound went on. `media_engine_apply_volume` now
+  gives the audio renderer 0 while the engine is muted, and `SetMuted` calls it. `GetVolume` keeps telling the volume that was set.
+- Checked by recording the output of a private sound server (440 Hz, full and half volume, muted, loud, paused).
+
+## winegstreamer: the media source waits for its reader before the parser is taken apart (Wine branch `claude/media-source`, 2026-12-24)
+
+- `dlls/winegstreamer/media_source.c` (`media_source_Shutdown`, `stream_get_buffer`): the thread that waits for the parser's next buffer does so outside of
+  the critical section. `Shutdown` woke it and freed the streams at once, together with the condition it was waiting for. The streams are
+  switched off first now, and `Shutdown` waits until the reader has left.
+- `dlls/winegstreamer/wg_parser.c` (`wg_parser_stream_disable`): also wakes who waits for a buffer of the stream.
+- Before, a source that was closed while it played could hang, crash or damage the heap. Provoked with `mfmediaengine`'s test on two processors that
+  four idle loops occupied, too: 3 of 8 runs before, none of 20 after.
+- The parser's other two users do not have this fault (Session 0 reviewer, by reading): `quartz_parser.c` joins its threads before the disconnect, and
+  `wm_reader.c` holds its lock while it waits.
+
+## mfmediaengine: a topology that cannot be set is an error (Wine branch `claude/media-source`, 2026-12-24)
+
+- `dlls/mfmediaengine/main.c` (`media_engine_session_events_Invoke`): `MESessionTopologySet` with a failure raises `MF_MEDIA_ENGINE_EVENT_ERROR` with the
+  session's reason. Without an audio device, for example, an application waited for ever; now it is told `MF_E_NO_AUDIO_PLAYBACK_DEVICE` (0xc00d4e84).
+  The code is the session's; what Windows says was not measured. Nothing is told after `Shutdown`, and a `MESessionStarted` with a failure is no "playing".
+
+## mfplat: MFCreateMFByteStreamOnStreamEx (Wine branch `claude/media-source`, 2026-12-24)
+
+- `dlls/mfplat/main.c`: a byte stream over a Windows Runtime stream, by `shcore`'s `CreateStreamOverRandomAccessStream` (delayed import). It was a stub.
+  Used by `MediaSource.CreateFromStream` and `MediaPlayer.SetStreamSource`.
+
+## windows.media, windows.media.playback.mediaplayer: videos and tracks (BXAML-102, BXAML-105, Wine branch `claude/media-video`, 2026-12-25)
+
+- `dlls/windows.media.playback.mediaplayer/engine.c`, `main.c`, `session.c`: the media engine opens the pictures, too (once more for the sound alone when they cannot be
+  decoded); `NaturalVideoWidth`, `NaturalVideoHeight` and `NaturalVideoSizeChanged` of the session, in the order of Windows.
+- `include/wine/wex_media_frames.h` (new, in `include/Makefile.in`): a private interface of the player that copies the newest picture, for the XAML framework, which draws by itself.
+- `dlls/windows.media/tracks.c` (new), `playbackitem.c`, `mediasource.c`, `include/windows.media.core.idl`: `AudioTrack` and `VideoTrack` with their encoding properties, the
+  track lists of a `MediaPlaybackItem` and their events.
+- `engine.c`, Wine branch `claude/media-seek`: after a seek the player tells the target until the media engine has arrived there (2 s at most), as Windows does.
+- `engine.c`, Wine branch `claude/media-video-end`: the player takes the pictures of a video itself when nobody else does (every 20 ms), because the media engine goes on with them only then; without that a video that is not shown never ended. No position after the duration.
+- `dlls/mf/scheme_handler.c`, same branch: an address is opened in the queue for long functions. The callback waits for the byte stream handler, whose work item goes to the I/O queue: with four openings at the same time all threads there waited, and none was ever opened.
+- `dlls/mf/session.c`, Wine branch `claude/media-session-end`: a presentation ends in whatever order its sources and sinks end, also when a command came in between or when it was sought back shortly before the end. Before, the end could get lost for good. Test in `dlls/mf/tests/mf.c`.
+- `dlls/mfmediaengine/video_frame_sink.c`, same branch: a marker that comes while paused is kept for the next start.
+
+## mf, mfmediaengine, windows.media.playback.mediaplayer: other playback rates (BXAML-102, Wine branch `claude/playback-rate`, 2026-12-25)
+
+- `dlls/mf/stretch.c` (new), `sar.c`, `mf_private.h`, `Makefile.in`: the audio renderer plays at 0.125 to 8 times the speed and keeps the pitch, as Windows does (measured with a tone
+  of 440 Hz), and stands still at 0. It has `IMFRateSupport`; Wine's own tests of it ran on Windows only before. Its clock runs at the rate of what is heard. Float and 16 bit PCM only.
+- `sar.c`: a cancelled wait does not take the critical section, so its reference is given back before a shutdown is over.
+- `sar.c`: the renderer's callback runs in the multithreaded queue, not in the standard one, which has one thread, and half a second of samples waits in the renderer (100 ms before).
+  A busy standard queue made gaps in the sound. On Windows a second of it is not heard (measured).
+- `dlls/mfmediaengine/main.c`: the rate of the playback is passed on to the session. Before, it was only stored.
+- `dlls/windows.media.playback.mediaplayer`: `PlaybackRate` and `IsSupportedPlaybackRateRange()`; with a source the rate stays over `Play()`, `Pause()` and the end. Playing backwards,
+  which Windows does for videos, is not there: it stands still.
+- Tests: `dlls/mf/tests/mf.c` (four `todo_wine` less), `mediaplayer.c`. The pitch is not in a test.
+- Tests: the present ones of `windows.media` and the player. None has a video yet; measured with probes on Windows 11.
+
+## Weak references for the objects of WinRT classes (Wine branch `claude/weak-refs`, 2026-12-25)
+
+C++/WinRT and C# ask an object for `IWeakReferenceSource` when they add an event handler, and some programs crash when it has none. On Windows 11 every object
+measured has one (60 classes looked at by activation, 27 more objects from static methods); class factories have none.
+
+- `include/wine/weakref.h` (new, in `include/Makefile.in`): the helper that Wine's modules carried one by one. `coremessaging`, `d3d11`, `graphicscapture`, `twinapi.appcore`,
+  `windows.graphics`, `windows.media`, `windows.media.playback.mediaplayer` and `windows.ui.input.inking` use it in place of their copies. The copies in `geolocation`,
+  `windows.devices.enumeration`, `windows.ui` and `windows.ui.core.textinput` stay: they came with Wine.
+- New weak references in `capabilityaccessmanagerclient`, `twinapi.appcore`, `windows.applicationmodel`, `windows.devices.bluetooth`, `windows.devices.enumeration`,
+  `windows.globalization`, `windows.media.mediacontrol`, `windows.media.speech`, `windows.perception.stub`, `windows.storage`, `windows.storage.applicationdata`, `windows.ui`,
+  `windows.ui.core.textinput`, `windows.web.http` and `wintypes`. Left out: `windows.gaming.input`, whose destructor guards itself with the old count.
+- Not measured on Windows, treated alike: `HolographicSpace`, `CompositionCapabilities`, the views and their title bars, the speech recognition session and its result, the access lists.
+- Rule for all of them: nothing may take or release a reference to an object in its destructor (comment in the header).
+- Tests: each module's own.
