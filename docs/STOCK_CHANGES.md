@@ -12565,6 +12565,13 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   that descriptor. Without the folder nothing is replaced. A program with only the user's rights works by name as before.
 - Test: section `s0_links` of `scripts/test_sysrun_server.sh`.
 
+## localspl: a port's target with the user's rights (BXSRV-40, 2026-12-24)
+
+- `dlls/localspl/cups.c`: an elevated program has the system group beside its user's groups. The file that a port names is opened with the user's group only
+  (`open_with_users_rights`: for the calling thread alone; `set_thread_group` blocks signals around each change and makes the process not dumpable again), and a port's command (`|command`, `LPR:`)
+  starts without the system group (`drop_system_group` in the forked child). A process with one group only, as every program without elevation and session 0's, runs as before.
+- Test: section `c7_print` of `scripts/test_sysrun_server.sh`, `scripts/elevated_print_probe.c`.
+
 ## setupapi: spoolss.dll goes into the folder of its own kind (B356, Wine branch `claude/link-exceptions`, 2026-12-24)
 
 - `dlls/setupapi/fakedll.c` (`get_real_link_dest`, ours): a 32-bit setup links its DLLs into `syswow64`, except in the folders of `system32` that `ntdll` does not

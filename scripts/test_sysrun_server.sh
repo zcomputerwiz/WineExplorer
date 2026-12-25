@@ -197,6 +197,7 @@ c7_installers    c5_build           n   c7
 c7_msi           c5_build           n   c7
 c7_owner         c5_build           n   c7
 c7_unix          c5_build           n   c7
+c7_print         c5_build           n   c7
 c7_links         c5_build           n   c7
 c7_s4            c5_build           n   c7
 c7_s2            c5_build           n   c7
@@ -6357,6 +6358,33 @@ for f in ids.browser direct.exe.direct; do [ "$(cat "$UX/$f" 2>/dev/null)" = "$A
 rm -rf "$UX" "$UM"
 [ -z "$BAD" ] || fail "BXSRV-39: a Unix program started by an elevated one: $BAD"
 ok bxsrv39_a_unix_program_that_an_elevated_one_starts_has_the_users_groups_only
+true; ); section_leave $?; fi
+
+if section c7_print; then set +e; ( section_enter
+# BXSRV-40: an elevated program that prints opens the port's target, or starts its command, with the user's rights: the user can choose it
+# (HKCU\Software\Wine\Printing\Spooler). The probe names the port itself, so no printer is needed
+x86_64-w64-mingw32-gcc -O2 -Wall -municode -o "$ROOT/probes/printprobe.exe" "$SRC/scripts/elevated_print_probe.c" -lwinspool || fail "c7_print: cannot build the probe"
+chmod 0755 "$ROOT/probes/printprobe.exe"
+PO="$ROOT/print"; PM="$M/drive_c/windows/wexprint"; rm -rf "$PO" "$PM"; install -d -o "$ADM" -g "$ADM_GID" -m 755 "$PO"; install -d -o root -g "$GRP" -m 2775 "$PM"
+echo original > "$PM/keep.txt"; chown "root:$GRP" "$PM/keep.txt"; chmod 664 "$PM/keep.txt"
+cat > "$PO/ids.sh" <<'EOF'
+awk '/^Gid:/ { print $2, $3, $4 }' /proc/$PPID/status > "$1/ids.txt"
+EOF
+# system32\spoolss.dll has to be the 64-bit one: with the 32-bit one, which setup once put there, no 64-bit program prints (error 1722)
+PS="$M/drive_c/windows/system32/spoolss.dll"
+[ "$(od -An -tx2 -j $(($(od -An -tu4 -j60 -N4 "$PS") + 4)) -N2 "$PS" | tr -d ' ')" = 8664 ] || fail "c7_print: system32\\spoolss.dll is not a 64-bit file: $(ls -la "$PS")"
+el_up "$ADM"
+el_cmd c7_print "$ADM" "echo good> C:\\windows\\wexprint\\control.txt & $(winpath "$ROOT/probes/printprobe.exe") $PM/keep.txt $PM/new.txt $PO/out.txt \"|sh $PO/ids.sh $PO; cat > $PO/piped.txt\" > $(winpath "$PO/log.txt") & echo good> C:\\windows\\wexprint\\after.txt"
+el_down "$ADM"
+tr -d '\r' < "$PO/log.txt" | sed 's/^/c7_print: /'; echo "c7_print: the command's shell has the groups [$(cat "$PO/ids.txt" 2>&1)], the user's is $ADM_GID, the system group $GRP_GID"
+BAD=; [ "$(cat "$PM/keep.txt")" = original ] && [ ! -e "$PM/new.txt" ] || BAD="a port's file in the machine root was written"
+[ "$(cat "$PO/ids.txt" 2>/dev/null)" = "$ADM_GID $ADM_GID $ADM_GID" ] || BAD="$BAD; a port's command has other groups than the user's"
+[ "$(cat "$PO/out.txt" 2>/dev/null)" = printed ] && [ "$(stat -c %u:%g "$PO/out.txt")" = "$ADM_UID:$ADM_GID" ] || BAD="$BAD; the user's own file was not printed to"
+[ "$(cat "$PO/piped.txt" 2>/dev/null)" = printed ] || BAD="$BAD; the command got no data"
+for f in control after; do [ "$(stat -c %U "$PM/$f.txt" 2>/dev/null)" = "$ADMINS_USER" ] || BAD="$BAD; control: not elevated ($f)"; done
+rm -rf "$PO" "$PM"
+[ -z "$BAD" ] || fail "BXSRV-40: an elevated program prints: $BAD"
+ok bxsrv40_an_elevated_program_prints_with_the_users_rights
 true; ); section_leave $?; fi
 
 if section c7_links; then set +e; ( section_enter
