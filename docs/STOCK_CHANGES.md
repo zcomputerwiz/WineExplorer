@@ -12688,3 +12688,11 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   redirect (`no_redirect`: `catroot`, `catroot2`, `driversstore`, `drivers\etc`, `logfiles`, `spool`), now compared as whole names. Before, `spoolss.dll` counted as part of
   `spool`: the 32-bit one replaced the 64-bit one in `system32`, `localspl.dll` did not load, and every 64-bit program that prints got error 1722.
 - Test: `c2_system32_and_syswow64_link_to_dlls_of_their_own_kind`; on installed disks `scripts/lab/installed-disk-widths.sh`.
+
+## server: a sandboxed process can map the user shared data (B368, Wine branch `claude/b368-usd-open`, 2026-12-25)
+
+- `server/mapping.c`: `create_user_data_mapping` keeps a pointer to its section, only when the clients get a sealed, read-only file for it (B244). `open_mapping` gives a
+  handle to that section without a look at its descriptor when exactly `SECTION_MAP_READ` is asked for by its full name. Every other access, every other section and the
+  unsealed fallback take the normal way.
+- Why: B368. A process maps this page with its own token while it starts, and a browser's sandbox gives its processes a token that no descriptor grants anything.
+- Test: `ntdll:om` (`test_sandbox_token`; `om sandbox` runs only that), section `c4_sandbox` of `scripts/test_sysrun_server.sh`.

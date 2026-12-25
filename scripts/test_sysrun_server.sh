@@ -173,6 +173,7 @@ c4_writer        c4_build           n   c4
 c4_msi_doc       c4_build           n   c4
 c4_appx_doc      c4_build           n   c4
 c4_wam           c4_build           n   c4
+c4_sandbox       c4_build           n   c4
 c4_dwm           c4_build           n   c4
 c4_dwm_popup     c4_build           n   c4
 c4_dwm_menu      c4_build           n   c4
@@ -5189,6 +5190,29 @@ for arch in x86_64 i386; do
 done
 kill "$WAM_AUTH" 2>/dev/null || true; wait "$WAM_AUTH" 2>/dev/null || true
 pkill -u "$ADM" -f tokenbroker.exe 2>/dev/null || true
+true; ); section_leave $?; fi
+
+if section c4_sandbox; then set +e; ( section_enter
+# B368: a browser's sandbox starts its children with a token that no descriptor grants anything; each of them maps the
+# user shared data with it while it starts. Only ntdll:om's test of such tokens, as both users: it starts the children
+# as a browser does and checks that such a token gets the page for reading and nothing more
+for arch in x86_64 i386; do
+    install -m 755 "$BUILD/dlls/ntdll/tests/$arch-windows/ntdll_test.exe" "$ROOT/probes/ntdll_$arch.exe" ||
+        fail "sandbox $arch: no ntdll test program"
+    for u in "$STD" "$ADM"; do
+        rc=0
+        timeout 120 runuser -u "$u" -- env -i HOME="/home/$u" USER="$u" LOGNAME="$u" PATH=/usr/bin:/bin LANG=C \
+            DISPLAY=":$DNUM" WINEDEBUG=-all,err+virtual WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' \
+            "$BUILD/wine" "$ROOT/probes/ntdll_$arch.exe" om sandbox > "$ROOT/sandbox-$arch-$u.log" 2>&1 || rc=$?
+        if [ "$rc" != 0 ] || grep -q 'Test failed' "$ROOT/sandbox-$arch-$u.log" ||
+           ! grep -q 'tests executed' "$ROOT/sandbox-$arch-$u.log"; then
+            grep -E 'Test failed|USD section|tests executed|unhandled' "$ROOT/sandbox-$arch-$u.log" | head -20 >&2
+            fail "sandbox $arch: ntdll:om's sandbox tokens as $u (exit $rc)"
+        fi
+        grep 'tests executed' "$ROOT/sandbox-$arch-$u.log"
+        ok "c4_sandboxed_children_start_${arch}_as_$u"
+    done
+done
 true; ); section_leave $?; fi
 
 # -- the desktop window manager with elevation enforced (Integration's recipe, 2026-11-23): dwmapi's own tests as the
