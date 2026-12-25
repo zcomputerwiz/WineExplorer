@@ -12399,5 +12399,6 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
 
 - `dlls/win32u/window.c`, `get_maximized_shape`: the visible part of a maximized top-level window that reaches onto another monitor by its frame
   is cut at its own monitor's edge, through the shape of its window surface, as Windows does without composition. The window's rectangle, its region
-  and hit testing are unchanged. With one monitor, with a window region, and for a frame that the compositor draws (`__wine_dwm_frame`) nothing changes.
+  and hit testing are unchanged. A window region is cut as well: uxtheme gives every window with a themed caption one, of the whole window. With one
+  monitor, and for a frame that the compositor draws (`__wine_dwm_frame`), nothing changes.
 - Test: `scripts/wexbuild-root/x11-two-monitors.sh`, rows "maximized, nothing of it on the primary".
