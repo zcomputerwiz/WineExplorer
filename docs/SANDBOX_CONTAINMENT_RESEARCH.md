@@ -55,7 +55,9 @@ Sources: [Mandatory Integrity Control](https://learn.microsoft.com/en-us/windows
 
 Chromium combines these controls; renderer, GPU and network policy are not interchangeable (source in §3).
 This table describes documented rules, not an inventory of actual file ACLs or a prediction of every error code.
-The Windows probe in step a supplies those answers.
+The Windows probe in step a supplies those answers. With [`WRITE_RESTRICTED`](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-createrestrictedtoken),
+only write rights require the restricting-SID check. The ordinary SID check, including deny-only handling,
+still applies to every right.
 
 ## 2. What our process needs to live
 
@@ -131,11 +133,15 @@ checks (`file.c:469–506`). None is a general pre-operation check for the reque
   access. First implement the container-side access check across **all** affected object classes; intersect its
   grants with the user/group result and honor LPAC's opt-out. Only then add narrowly scoped package read/execute
   entries to appropriate system descriptors. That is separate work, not a file ACL tweak.
+- **Write-restricted tokens:** `include/winnt.h:4592` defines `WRITE_RESTRICTED`, but `server/token.c:2891–2927`
+  ignores it, `filter_token` records only the restriction state/list (`:3004–3085`), and the second DACL pass
+  currently applies to all requested rights (`:2174–2239`). Fix the common evaluator before adding file checks:
+  otherwise callers that should keep ordinary read access can lose it on files as they already can on objects.
 - **Names are not authority (C3, C6):** use the descriptor of the actual object (and pinned parent directories
   for namespace changes), not the spelling sent by the client. The installed split prefix links out to the
   machine tree (WineExplorer `scripts/migrate-prefix-split.sh:96`) and shipped fonts can be links out of that tree
   (`scripts/setup-machine-root.sh:482`). A prefix-wide [`RESOLVE_BENEATH`](https://man7.org/linux/man-pages/man2/openat2.2.html)
-  gate breaks legitimate lookup. A NULL-restricted token already fails the second ACL check on ordinary made
+  gate breaks legitimate lookup. A fully NULL-restricted token fails the second ACL check on ordinary made
   descriptors; no folder list is needed for that decision. Check all mutation paths in step b, not just open.
 
 ## 3. When to confine
@@ -164,9 +170,30 @@ The checked upstream revision does **not** show both GPU and network running as 
   selects `USER_LIMITED`; `IsAppContainerEnabledForSandbox` (`sandbox_win.cc:808`) does not select `kGpu`. The renderer's
   `AddAppContainerPolicy` is a separate feature-gated lowbox path, not evidence that all renderers are LPAC.
 
-Those are upstream source facts, not measured Edge/WebView2/Electron policies. Inspect the actual product tokens
-on Windows for those. Step c is **NULL-restricted primary only**, not all Low/Untrusted or all AppContainer/LPAC:
-an AppContainer profile can legitimately need DNS or graphics device access.
+### Measured WebView2 159 child tokens
+
+Source: `sandbox-measured-tokens.md`, Office session, **2026-12-25 12:43**. Running **in our Wine**, sandbox on,
+plain prefix; this is not the Windows comparison in step a.
+
+| Child | Restricting SIDs | User | Integrity while running |
+| --- | --- | --- | --- |
+| Renderer | NULL SID only | deny-only | Untrusted (S-1-16-0) |
+| Storage service | NULL SID only | deny-only | Untrusted |
+| GPU process | Users, Everyone, RESTRICTED, the logon session, one random SID (S-1-0-a-b-c-d) | enabled | Low (S-1-16-4096) |
+| Network service | none (the browser's full token) | enabled | as the browser |
+
+Restricting SIDs and the deny-only user are set when the token is made (`server/token.c:882`, `:3032–3085`).
+The running measurement does not show initial integrity, who lowers it, `WRITE_RESTRICTED` or AppContainer/LPAC.
+Edge and Electron may differ. Step b covers the GPU as well as the renderer and storage service. For the GPU,
+`mode_to_sd` grants Everyone `FILE_GENERIC_READ | FILE_GENERIC_EXECUTE` when `S_IROTH` is set (`server/file.c:459–463`):
+the restricting side can read installation/system files with that grant, but not files made readable only to
+the user. As on Windows, a user-only grant does not pass a full second check; do not assume the same ACLs.
+Step c selects headless children with **full NULL restriction on the primary** that b covers: the renderer
+and storage service are candidates, not the GPU or network service. The storage service must receive authorized
+file handles from the browser, not a wider path policy. AppContainer/LPAC alone is not a trigger; DNS and
+graphics access can be legitimate.
+
+### Linux launch point
 
 Kernel facts:
 
@@ -327,19 +354,31 @@ Linux-specific calls. Neither b nor c alone is containment; reserve that label f
 | Step | Deliverable | Rough implementation size / developer time (guesses, not measured) |
 | --- | --- | --- |
 | **a. Probe and reference** | Same 32- and 64-bit Windows test program; record Windows 10/11 answers and the Wine baseline. Windows measurement is separate work in progress | 200–400 lines, 3–5 days |
-| **b. Server first** | File authorization for restricted callers and no new Winsock sockets for NULL-restricted callers | 500–900 lines, 2–4 weeks |
+| **b. Server first** | `WRITE_RESTRICTED` parity, restricted file authorization and no new Winsock sockets for NULL-restricted callers | 600–1,100 lines, 2–5 weeks |
 | **c. Linux restrictions** | Headless NULL-restricted launches only; Landlock, seccomp and early admission | 500–900 lines, 2–3 weeks |
 | **d1. Low and AppContainer** | File integrity defaults and the separate container-side check across object classes, including LPAC; only then provision system and package grants (§2) | 800–1,500+ lines, 4–6+ weeks |
 | **d2. Store apps** | BXAML-96 after BAPPS-3: activation, package files, Wayland, and filtered IPC; capability-specific device/network integration | 600–1,200+ lines, 3–6+ weeks |
 | **d3. Jobs** | Add kernel resource groups for memory/CPU/process limits to `server/process.c:create_job` (`:2639`); prototype delegated cgroup v2 and `cgroup.kill`, not Windows UI rules | 250–500 lines, 1–2 weeks |
 
 **a. Measurement.** Use disposable file/directory, pipe, process and network fixtures. Record requested rights,
-success/failure and exact NTSTATUS or Winsock error. Include both ordinary and deny-only user tokens, restricting
-SIDs (including NULL), Low/Untrusted labels, AppContainer/LPAC with and without explicit grants, plus an already
+success/failure and exact NTSTATUS or Winsock error. Include ordinary and deny-only user tokens, restricting
+SIDs (including NULL) with and without `WRITE_RESTRICTED`, Low/Untrusted labels, AppContainer/LPAC with and without explicit grants, plus an already
 granted handle and a stronger first thread. Measure mixed-case and linked names. Linux-only kernel rows are
 **N/A** on Windows. Compare supported Windows builds and both bitnesses; XP cannot supply the newer reference rows.
 
 **b. Files and sockets in the server.**
+
+Before b ships, store `WRITE_RESTRICTED` when filtering and carry it through token creation, duplication and
+impersonation (`server/token.c:715`, `:841–945`, `:2891`, `:3004`). In `token_access_check` (`:1969`, `:2117–2239`),
+map generic rights and apply the restricting pass only to write rights for these tokens, including the write
+portion of mixed requests and `MAXIMUM_ALLOWED`. Use rights defined for the object type (including delete and
+security changes); don't treat shared rights such as `SYNCHRONIZE` as writes merely because they appear in a
+generic-write mask. Cover registry (`server/registry.c:1120`) and other objects (`server/handle.c:280`) through
+this same evaluator. Probe the exact rights and re-filtering rules; a duplicate must not lose the flag or
+downgrade a full restriction. Version the session 0 description (`wex_token_desc`, `token_describe` and
+`token_create_described`, `token.c:3645`, `:3684`, `:4124`; `server/session0.c:1624`, `:2908`). Carry and validate
+the flag and preserve the deny-only user too: the current description sends the user SID and restricting list,
+but neither flag. Keep the existing binding to the peer's user/session.
 
 1. At `server/file.c:create_file` (`:216`, request at `:1025`, reopen at `:953`) and `server/fd.c:open_fd`
    (`:2119`), branch early on the **effective** token (thread token if present, else primary, as in
@@ -347,32 +386,41 @@ granted handle and a stronger first thread. Measure mixed-case and linked names.
    is not an entry criterion; defer implicit labels and AppContainer profiles to d1, including combined
    container cases. The unrestricted path adds only a cheap predicate: no new lookups, IPC, descriptor
    construction or policy denials. Retain existing privilege and managed-profile checks.
-2. For an existing object, resolve and pin it without `O_CREAT`, truncation, or device side effects. Derive
-   its effective descriptor from that object (ordinary files: `fstat` and `mode_to_sd`, §2). Use the file generic
-   mapping and the same access evaluator as `check_object_access` (`server/token.c:2426`, `:2524`): map the
-   requested and disposition-required rights, apply deny-only matching and the restricting-SID pass, and keep
-   the granted mask, including for `MAXIMUM_ALLOWED`. Return `STATUS_ACCESS_DENIED` for policy refusal, without
-   a handle or mutation. Keep other lookup/sharing errors unless the Windows probe says otherwise. Reopen the
-   **same** object for no more Unix access than authorized; don't authorize one inode and act on a fresh
-   lookup of the name. Check the parent before `mkdir`/`O_CREAT`; for overwrite or supersede check the existing
-   object's write/delete rights as required, sharing, and any parent entry replacement before the first
-   side effect (`fd.c:2171–2225`, `:2340`). A proposed new    descriptor is not authority to create in its parent.
+2. **Existing object:** pin without `O_CREAT`, truncation or device side effects. Derive its effective descriptor
+   from the pin (`fstat` and `mode_to_sd` for ordinary files), use the file access mapping and shared evaluator
+   (`server/token.c:2426`, `:2524`), and keep the granted mask, including for `MAXIMUM_ALLOWED`. Check requested,
+   disposition and sharing rights; then reopen the **same inode** for no more Unix access than authorized.
+   Reuse the pinned `/proc/self/fd` pattern only where supported (`server/fd.c:2016–2047`); don't reopen by name.
+   Truncate only through that checked fd, after successful reopen (`:2315`, `:2340`). A supersede that replaces
+   an entry also needs parent/replacement authorization. **New object:** check the pinned parent for the
+   required creation rights, then create relative to it with `O_CREAT | O_EXCL` (or `mkdirat` for directories).
+   If another writer wins, restart at lookup with the original disposition; `FILE_CREATE` still reports a
+   name collision. Current `FILE_OPEN_IF`/`FILE_OVERWRITE_IF`/`FILE_SUPERSEDE` can use bare `O_CREAT`
+   (`:2205–2212`). A proposed new descriptor is not authority to create in its parent. Return
+   `STATUS_ACCESS_DENIED` for denied access before any mutation; preserve unrelated lookup/sharing errors.
 3. In `set_fd_name_info`/`set_fd_name` (`server/fd.c:3647`, `:3189`), enforce source-handle rights **in the server**
    and authorize the destination parent and any replaced entry before link, rename or unlink. The existing
    handler gets the source with access `0` (`:3670`); it cannot substitute for the new checks. In
    `set_fd_disp_info` (`:3636`), keep its existing `DELETE` requirement, then enforce the needed entry/parent
    checks before queuing or committing deletion. Cover direct delete-on-close too (`:2130`, `:2330`,
    `unlink_closed_fd` at `:1058`). Preserve the Windows distinction between already-granted handle rights and
-   authority over a **new** name. Pin parent dirfds and bind authorization and mutation to the same identity;
-   a pinned parent alone does not pin its leaf. Do not ship a check-then-rename/unlink race: if the targeted
-   Linux path cannot enforce that, fail with `STATUS_ACCESS_DENIED` for the unsafe restricted operation pending
-   a race-safe implementation. Probe parent-vs-object delete compatibility before relaxing this.
+   authority over a **new** name. Pin source/destination parent dirfds and authorize the relevant entries.
+   Compare each expected leaf's device/inode without following links, immediately before the dirfd-relative
+   [`renameat`](https://man7.org/linux/man-pages/man2/rename.2.html) or [`unlinkat`](https://man7.org/linux/man-pages/man2/unlink.2.html);
+   neither follows the leaf. If it changed, don't act on the stale authorization. Apply the same check to
+   name-based hard links and their replacement targets; don't silently replace a new destination that was
+   expected absent. Save the authorized parent/entry at delete-on-close and recheck at removal. The current
+   `unlink_closed_fd` (`:1058–1071`) does a path-based, link-following `stat` in its ordinary branch.
+   Linux has no rename/unlink by inode; a small check-to-use window remains. That wineserver dispatches
+   requests serially (`fd.c:540–588`, `request.c:275–290`), so its other requests cannot swap the leaf between
+   check and syscall. An independent directory writer still can: before c (or in degraded mode) this may
+   be the child itself; after full c it must already have an independent way to change the directory.
 4. Cover by-name metadata: for restricted clients route `NtQueryFullAttributesFile` (`dlls/ntdll/unix/file.c:4755`)
    through the checked path with an explicit attribute-read check, not access `0` or a client `stat` result.
    The local case-insensitive lookup (`:2369`, `:3516`)
    still supplies names, not authorization. Its directory permissions are part of c. Audit fd grants and
    alternative reopen paths, so a restricted NT handle does not carry extra Unix access.
-5. Deny new sockets for the effective NULL-restricted token at `IOCTL_AFD_WINE_CREATE` (`server/sock.c:2529`),
+5. Deny new sockets for the effective fully NULL-restricted token at `IOCTL_AFD_WINE_CREATE` (`server/sock.c:2529`),
    before `init_socket` (`:1904`, `:1933`). Return `STATUS_ACCESS_DENIED` at the NT interface; verify the Winsock
    result against a (`dlls/ws2_32/socket.c:4174–4188` maps status to last error and returns `INVALID_SOCKET`);
    match the measured result, expected `WSAEACCES`, rather than assume the mapping. Existing authorized handles
@@ -380,10 +428,13 @@ granted handle and a stronger first thread. Measure mixed-case and linked names.
 
 **b acceptance.** First record the old Wine outcomes. For fixtures that lack a restricting-SID grant, the
 checked NT paths must change from allowed to denied, without created files, shortened contents or changed
-directory entries. Check all create/overwrite, rename/link replacement, deletion and metadata rows, including
-an allowed source handle with a denied destination and legitimate linked paths. Socket creation changes too.
-Confirm allowed fixtures still work, including the startup thread's granted rights, ordinary files, and
-ordinary socket use in 32- and 64-bit applications. Direct Linux access is still outside b.
+directory entries. Check allowed and denied create/overwrite, rename/link replacement, delete and metadata,
+including linked paths and an allowed source handle with a denied destination. For `WRITE_RESTRICTED`, compare
+read-only, write-only, mixed and maximum-access grants on files, registry keys and other objects, also after
+duplication and across session 0. Try the GPU with a browser installed under the user's profile and with a
+strict umask: contrast Everyone-readable and owner-only file modes. Test storage-service IO on a browser-granted
+handle and refusal by name after lowering. Verify socket denial and the unchanged startup-thread, ordinary
+file and ordinary socket paths in both bitnesses. Direct Linux access is still outside b.
 
 **c. Pre-exec Linux floor.** Implement §3's launch sequence in `dlls/ntdll/unix/process.c:467–524` and
 `:1019–1151`, with preparation in `loader.c:447–517`/`sysrun.c:203` or a shared helper; extend `new_process`
@@ -438,8 +489,9 @@ for the first profile. A short denylist is tractable for c but not a substitute 
 
 ## Uncertain, and the experiment that decides
 
-1. **File semantics:** compare Windows rights and status for parent/object delete and replacement. Prototype
-   identity-safe mutation on the release filesystem, then stress it with concurrently changed fixture entries.
+1. **File semantics:** compare Windows rights and status for parent/object delete, replacement and
+   `WRITE_RESTRICTED`. Validate pinned reopen and leaf checks with concurrent fixture changes; do not treat
+   the leaf check as atomic with rename or removal.
 2. **Launch and profile:** check what admission can actually observe on 6.12; validate the sender binding and
    injected failures in a guest. Trace library I/O on headless and windowed launches, with warm/cold PE and
    font caches, to settle the unverified library details in §2. Test the actual renderer after b and c.
