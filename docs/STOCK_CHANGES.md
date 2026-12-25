@@ -12475,3 +12475,9 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
 - Follow-up on `claude/temporary-display-mode-r2`: `apply_display_settings` clears `TemporaryMode` only after the sources have their new mode, because the
   desktop's process can hear of the driver's change earlier and would move the windows into the game's mode (from reading, not reproduced);
   `move_windows_with_monitors` remembers hidden windows too, and `maximized_rect` takes no more than the system's frame for a window's (BINT-90).
+
+## windows.storage: where a file is kept (BXAML-119, Wine branch `claude/storage-provider`, 2026-12-25)
+
+- `dlls/windows.storage/provider.c` (new), `folder.c`, `storage_private.idl`: `IStorageItemPropertiesWithProvider` of files and folders. Its `StorageProvider` is
+  one object for all: id "computer", name "This PC", as Windows says of local files. `IsPropertySupportedForPartialFileAsync` ends with "not found", as there.
+- Test: `dlls/windows.storage/tests/fileprops.c` (`test_provider`).
