@@ -5,8 +5,9 @@
 # back in the Wayland session (BINT-109), without a VM. Headless wexcomp, explorer /shell, mouse-resize-probe.c, a virtual
 # pointer (wex-vpointer.c). After every drag the window is where the pointer has let it go, for the program and in a
 # picture, and it has asked the compositor for no place of its own. Then the same with a program that is slow to take each
-# new place, one that moves itself away and back, one that knows the DPI, one that snaps and one that refuses to be moved: for
-# these two the program and the screen must agree. At the end the second monitor gets another scale.
+# new place, with two that know nothing of the DPI (Wine enlarges them with LOGPIXELS=120 or 144), one that moves itself
+# away and back, one that knows the DPI of each monitor, one that snaps and one that refuses to be moved: for these two the
+# program and the screen must agree. At the end the second monitor gets another scale.
 # COMP and W: the compositor and the wow64 build under test. WLR_RENDERER as for wayland-mouse-resize.sh. PROBE_CC.
 # LOGPIXELS. TRIPS: round trips of each program (4). OUT: a folder that does not exist yet; the prefix goes there too, and
 # nothing is removed. The last line is PASS or FAIL. About eight minutes.
@@ -82,7 +83,7 @@ drag() { local m=$1 x=$2 y=$3 gx gy i a wl wt r=$(requests); n=$((n + 1)); place
     r=$(($(requests) - r))
     case $tag in snap|refuse) [ $L -ge 1280 ] && m=2 || m=1; echo "NOTE $tag, drag $n: $r requests, at $L,$T" ;; *)
         near $L $wl && near $T $wt && ok "$tag, drag $n to monitor $m: at $L,$T" || bad "$tag, drag $n to monitor $m: at $L,$T, let go at $wl,$wt"
-        case $tag in plain|slow) [ $r = 0 ] && ok "$tag, drag $n: it asked for no place" || bad "$tag, drag $n: it asked for a place $r times" ;;
+        case $tag in plain|slow|old|old-slow) [ $r = 0 ] && ok "$tag, drag $n: it asked for no place" || bad "$tag, drag $n: it asked for a place $r times" ;;
             *) echo "NOTE $tag, drag $n: $r requests" ;; esac ;;
     esac; agree $m "drag $n"; }
 run() { local i; tag=$1; LOG=$OUT/$tag.txt; n=0; (WAYLAND_DEBUG=client timeout 400 ./wine "$OUT/mouse-resize-probe.exe" 380 $2 >"$LOG" 2>"$OUT/$tag.wl" &)
@@ -90,7 +91,7 @@ run() { local i; tag=$1; LOG=$OUT/$tag.txt; n=0; (WAYLAND_DEBUG=client timeout 4
     for i in $(seq ${3:-${TRIPS:-4}}); do drag 2 $((1380 + i * 20)) $((60 + i * 10)); drag 1 $((100 + i * 30)) $((80 + i * 12)); done
     [ "$4" ] || end_probe; }
 end_probe() { ./wine taskkill /f /im mouse-resize-probe.exe >/dev/null 2>&1; sleep 1; }
-run plain plain; run slow slow; run hop hop 2; run aware aware 2; run snap snap 2; run refuse refuse 1
+run plain plain; run slow slow; run old "plain unaware" 2; run old-slow "slow unaware" 2; run hop hop 2; run aware aware 2; run snap snap 2; run refuse refuse 1
 # the window lies where the compositor has put it, and its monitor gets another scale
 # (the shell resizes a framed window for it; a window without a frame keeps its size and must be placed all the same)
 for k in plain bare; do run scale-$k $k 1 stay || continue; drag 2 1400 70

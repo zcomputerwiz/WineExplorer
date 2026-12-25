@@ -12634,6 +12634,8 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   a window, the driver keeps the place the compositor reported last, and the one the window has until its thread has taken it, and asks for neither.
   It asked for each step in turn, late, and between monitors of different scales converted with the wrong scale, so the drag ran against itself.
   When the program refuses or changes the move, the compositor is asked for the place where the window is.
+- `item_position()` sets the place in raw pixels (the reading thread has the process's DPI awareness, and a program that knows nothing of the DPI has
+  units of its own); a place that is off by the rounding to these units (`zone_follow_unit`) counts as the given one.
 - The shell's part is ours: `src/dlls/wexshell/linux_windows.c` (`scale_window_inner()`).
 - Test: `scripts/wexbuild-root/wayland-drag-monitors.sh`.
 
