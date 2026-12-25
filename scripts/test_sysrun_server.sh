@@ -2819,6 +2819,23 @@ if section vol_keys; then set +e; ( section_enter
     vk_vars() { wine_as "$STD" cmd.exe /c set 2>/dev/null | tr -d '\r' |
         grep -E '^(APPDATA|LOCALAPPDATA|USERPROFILE|USERNAME|HOMEPATH|LOGONSERVER|TEMP)=' | sort; }
     vk_waits() { local i; for i in $(seq 1 100); do ! grep -q '^waiting' "$1" || return 0; sleep 0.1; done; cat "$1" >&2; fail "vol_keys: the probe does not wait"; }
+    vk_mem()   # TEXT: is it (ASCII) in the memory of session 0's server; 2 when it is not
+    {
+        python3 - "$(pgrep -u "$S0U" -x wineserver)" "$1" <<'EOF'
+import sys
+found = False
+with open("/proc/%s/maps" % sys.argv[1]) as maps, open("/proc/%s/mem" % sys.argv[1], "rb") as mem:
+    for line in maps:
+        area, rights = line.split()[:2]
+        if not rights.startswith("rw"): continue
+        start, end = (int(x, 16) for x in area.split("-"))
+        try:
+            mem.seek(start)
+            found = found or sys.argv[2].encode() in mem.read(end - start)
+        except (OSError, ValueError, OverflowError): pass
+sys.exit(0 if found else 2)
+EOF
+    }
     vk_make() { vk "$STD" 64 remove user; vk s0 64 remove machine; vk "$STD" 64 make user; vk s0 64 make machine; }
     vk_start() { s0_start; [ ! -e "$VF" ] || fail "vol_keys: the file stays after the start${VK_AT:+ ($VK_AT)}"; s0_services_up; }
 
@@ -2843,11 +2860,16 @@ if section vol_keys; then set +e; ( section_enter
     vk "$STD" 64 mark user 'Software\Wine\Fonts\Cache\WexVolMark'
     for k in 'System\CurrentControlSet\Control\ServiceCurrent' 'Hardware' 'System\MountedDevices' 'System\CurrentControlSet\Hardware Profiles\Current'; do vk s0 64 mark machine "$k\\WexVolMark"; done
 
+    for k in Mark Link; do vk s0 64 mark machine "Software\\Wine\\Crypto\\RSA\\WexVol$k"; done
+
     [ ! -e "$VF" ] || fail "vol_keys: a file while session 0 runs"
     VK_AT="after the restart"
     s0_stop
     [ "$(stat -c '%a %U %h' "$VF")" = "600 $S0U 1" ] || fail "vol_keys: the file is not session 0's alone: $(ls -l "$VF")"
     [ ! -e "$VF.tmp" ] || fail "vol_keys: a temporary file stays"
+    grep -aq '^\[.*RSA.*WexVolLink\] ' "$VF" || fail "vol_keys: the key to become a link is not in the file"
+    sed -i '/^\[.*RSA.*WexVolLink\] /{n;s/^#time=/#link=/}' "$VF"   # each part's length is in the file: it stays
+    grep -aq '^#link=' "$VF" || fail "vol_keys: the key did not become a link"
     pkill -9 -u "$ADM" -x wineserver || true   # this session ends while session 0 is away: a new one gets nothing
     vk_start
     vk "$STD" 64 check user; vk "$STD" 32 check user
@@ -2874,9 +2896,27 @@ if section vol_keys; then set +e; ( section_enter
     kill -STOP "$VKPID"
     s0_stop; s0_start; sleep 1; s0_stop
     grep -aq "^$USID " "$VF" || { kill -CONT "$VKPID"; fail "vol_keys: the keys of a session that is not back yet are not kept again"; }
+    # the machine's key sets hold no link (BXSRV-17): one in the file did not come back, an ordinary key did
+    grep -aq '^\[.*RSA.*WexVolMark\] ' "$VF" && ! grep -aq WexVolLink "$VF" || { kill -CONT "$VKPID"; fail "vol_keys: a link among the machine's key sets"; }
     s0_start; kill -CONT "$VKPID"; s0_services_up
     vk "$STD" 64 check user; vk s0 64 check machine
     ok vol_keys_two_restarts
+
+    # a session that ends before it is there again: its keys do not stay in session 0's memory
+    VK_AT="a session that does not come back"
+    vk "$ADM" 64 remove user
+    wine_as "$ADM" "$ROOT/probes/volkeys64.exe" hold user "$(winpath "$VKD/never")" >"$VKD/adm2.log" 2>/dev/null &
+    vk_waits "$VKD/adm2.log"
+    vk "$ADM" 64 mark user 'Software\WexVol\WexVolWaits'
+    VKADM="$(server_pid "$ADM")"; kill -STOP "$VKADM"
+    s0_stop; s0_start; sleep 12   # longer than session 0 waits between two looks
+    vk_mem WexVolWaits || { kill -CONT "$VKADM"; fail "vol_keys: the keys of a session that still runs do not wait"; }
+    kill -9 "$VKADM"
+    for i in $(seq 1 20); do r=0; vk_mem WexVolWaits || r=$?; [ $r = 0 ] || break; sleep 1; done
+    [ $r = 2 ] || fail "vol_keys: the keys of a session that ended stay in session 0"
+    s0_services_up
+    vk "$STD" 64 check user
+    ok vol_keys_a_session_that_does_not_come_back
 
     # one value cannot be read: its key goes with all below it, the others stay
     VK_AT="a damaged value"
