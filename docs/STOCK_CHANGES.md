@@ -20,6 +20,13 @@ experimental entry below names its feature.
 * `kernel32:locale` checks the default without a user override. `scripts/short-date-probe.c` lists the other
   locales whose generated default is also `d.M.yyyy`, to compare on Windows before changing any of them.
 
+## Explorer: register ShellWindows in the first session (Wine branch `copilot/small-faults`, `9dd72336`)
+
+* `programs/wineboot/wineboot.c`, `programs/explorer/desktop.c`: the prefix setup window can start Explorer before
+  `actxprxy` has installed the `IServiceProvider` proxy. Registration then fails with `E_NOINTERFACE`, and shell32
+  cannot activate ShellWindows. Wineboot now asks that desktop to retry after proxy installation. Explorer
+  revokes a partially registered class before retrying and leaves successful registrations alone.
+
 ## windows.web.http, winhttp: the web client of applications, and proxies (Wine branch `claude/web-http`, batch 1269, 2026-12-24)
 
 * `dlls/windows.web.http`, new: `Windows.Web.Http` (client, messages, contents, headers and their value classes), its filter `HttpBaseProtocolFilter` with cookies and the check of server certificates, all over winhttp. The first pieces of it leave
