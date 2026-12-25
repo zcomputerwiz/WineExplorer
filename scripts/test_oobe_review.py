@@ -255,6 +255,11 @@ class CatalogAndTermsProtocolTests(CoordinatorReviewTests):
         # The real disabled component advertises review availability too.
         self.assertTrue(rows['corefonts'].endswith(f'\tR:{corefonts_total}:0'))
         self.assertTrue(rows['vcrun2022'].endswith('\t0'))
+        # the last column only where a component needs others; the bridge and OOBE read into 4096 bytes
+        self.assertTrue(rows['edge'].endswith('\t0\tN:webview2'), rows['edge'])
+        self.assertTrue(rows['copilot'].endswith('\t0\tN:webview2'), rows['copilot'])
+        self.assertEqual(rows['webview2'].count('\t'), 9)
+        self.assertLess(len(reply.encode()), 4095)
         self.assertEqual(opener.log, [])
 
     def test_review_info_reports_totals_and_cache_state(self):

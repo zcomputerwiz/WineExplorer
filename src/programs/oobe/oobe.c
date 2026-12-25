@@ -371,6 +371,17 @@ static INT_PTR CALLBACK OobeTermsProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARA
 
             snprintf(title, sizeof(title), "%s - Vendor License Agreement", comp->title);
             SetWindowTextA(hwnd, title);
+            {
+                /* opened for a component that is selected already and needs this one */
+                int dependent = OobeSelectedDependent(&g_ctx, (int)(comp - g_ctx.components));
+                char intro[384];
+
+                if (dependent >= 0 && !comp->checked) {
+                    snprintf(intro, sizeof(intro), "%s needs %s, which is installed with it. Please review its license terms, too:",
+                             g_ctx.components[dependent].title, comp->title);
+                    SetDlgItemTextA(hwnd, IDC_TERMS_INTRO, intro);
+                }
+            }
             SetDlgItemTextA(hwnd, IDC_TERMS_TEXT, "Retrieving official vendor license terms over the network... Please wait.");
             EnableWindow(GetDlgItem(hwnd, IDC_TERMS_AGREE), FALSE);
             EnableWindow(GetDlgItem(hwnd, IDOK), FALSE);
@@ -841,7 +852,7 @@ static void SetListCheckState(HWND hList, int idx, BOOL checked)
 
 static void UpdateComponentDetails(HWND hwnd, int idx)
 {
-    char sbuf[64];
+    char sbuf[256];
     char desc_buf[512];
     OobeComponentItem *comp;
     if (idx < 0 || idx >= g_ctx.component_count) return;
@@ -856,8 +867,61 @@ static void UpdateComponentDetails(HWND hwnd, int idx)
         snprintf(desc_buf, sizeof(desc_buf), "%s", comp->description);
     }
     SetDlgItemTextA(hwnd, IDC_COMP_DESC, desc_buf);
-    snprintf(sbuf, sizeof(sbuf), "Size: %s", comp->size);
+    OobeSizeText(&g_ctx, idx, sbuf, sizeof(sbuf));
     SetDlgItemTextA(hwnd, IDC_COMP_SIZE, sbuf);
+}
+
+static void ReviewComponentTerms(HWND hwnd, int idx);
+
+/* The component at idx is not selected any more, and with it nothing that needs it. */
+static void DeselectComponent(HWND hwnd, int idx)
+{
+    char names[256] = "", status[512];
+    int dependent;
+
+    g_ctx.components[idx].checked = false;
+    while ((dependent = OobeSelectedDependent(&g_ctx, idx)) >= 0) {
+        size_t len = strlen(names);
+
+        DeselectComponent(hwnd, dependent);
+        SetListCheckState(GetDlgItem(hwnd, IDC_COMP_LIST), dependent, FALSE);
+        snprintf(names + len, sizeof(names) - len, "%s%s", len ? ", " : "", g_ctx.components[dependent].title);
+    }
+    if (!names[0]) return;
+    snprintf(status, sizeof(status), "Without it, these are not selected either: %s", names);
+    SetDlgItemTextA(hwnd, IDC_COMP_STATUS, status);
+}
+
+/* The component at idx, whose terms are accepted, is selected, and with it what it needs, after the user accepted those terms as
+ * well. Without them it is not selected either. */
+static void SelectComponent(HWND hwnd, int idx)
+{
+    HWND hList = GetDlgItem(hwnd, IDC_COMP_LIST);
+    OobeComponentItem *comp = &g_ctx.components[idx];
+    int need;
+
+    comp->checked = true;
+    while (!comp->installed && (need = OobeOpenNeed(&g_ctx, idx)) >= 0) {
+        OobeComponentItem *other = &g_ctx.components[need];
+        char status[384];
+
+        if (!other->disabled) {
+            if (!other->accepted) ReviewComponentTerms(hwnd, need);
+            else {
+                other->checked = true;
+                SetListCheckState(hList, need, TRUE);
+            }
+        }
+        if (!other->checked) {
+            DeselectComponent(hwnd, idx);
+            SetListCheckState(hList, idx, FALSE);
+            snprintf(status, sizeof(status), "%s is not selected: it needs %s.", comp->title, other->title);
+            SetDlgItemTextA(hwnd, IDC_COMP_STATUS, status);
+            return;
+        }
+        snprintf(status, sizeof(status), "%s needs %s, so both are selected.", comp->title, other->title);
+        SetDlgItemTextA(hwnd, IDC_COMP_STATUS, status);
+    }
 }
 
 static void ReviewComponentTerms(HWND hwnd, int idx)
@@ -876,8 +940,9 @@ static void ReviewComponentTerms(HWND hwnd, int idx)
             if (res == IDOK && comp->accepted) {
                 comp->checked = true;
                 SetListCheckState(hList, idx, TRUE);
+                if (comp->checked) SelectComponent(hwnd, idx);
             } else {
-                comp->checked = false;
+                if (!comp->installed) DeselectComponent(hwnd, idx);
                 SetListCheckState(hList, idx, FALSE);
             }
         }
@@ -896,9 +961,11 @@ static void ReviewComponentTerms(HWND hwnd, int idx)
     res = DialogBoxParamA(g_hInstance, MAKEINTRESOURCEA(IDD_OOBE_TERMS), hwnd, OobeTermsProc, (LPARAM)comp);
     if (res == IDOK && comp->accepted) {
         comp->checked = true;
+        /* a change of the check mark selects what it needs from within; the check mark may have been there before */
         SetListCheckState(hList, idx, TRUE);
+        if (comp->checked) SelectComponent(hwnd, idx);
     } else {
-        comp->checked = false;
+        if (!comp->installed) DeselectComponent(hwnd, idx);
         SetListCheckState(hList, idx, FALSE);
     }
     SetFocus(hList);
@@ -995,9 +1062,17 @@ static DWORD WINAPI InstallWorkerThread(LPVOID lpParam)
                 g_ctx.installed_count++;
             } else {
                 g_ctx.failed_count++;
-                snprintf(state->prompt_msg, sizeof(state->prompt_msg),
-                         "Failed to install %s:\n%s\n\nClick Retry to try again, or Cancel to continue without this component.",
-                         comp->title, err_buf[0] ? err_buf : "Installation error");
+                err_buf[strcspn(err_buf, "\r\n")] = 0;
+                {
+                    const char *text = OobeInstallError(err_buf, &state->prompt_retry);
+                    /* the user interface takes the check marks of what needs it away together with its own */
+                    const char *without = OobeSelectedDependent(&g_ctx, i) >= 0 ? "it and the components that need it" : "this component";
+
+                    snprintf(state->prompt_msg, sizeof(state->prompt_msg), state->prompt_retry
+                             ? "Failed to install %s:\n%s\n\nClick Retry to try again, or Cancel to continue without %s."
+                             : "Failed to install %s:\n%s\n\nSetup continues without %s.",
+                             comp->title, text, without);
+                }
                 ResetEvent(state->hPromptEvent);
                 state->prompt_result = IDCANCEL;
                 if (state->hwnd) {
@@ -1047,7 +1122,8 @@ static INT_PTR CALLBACK OobeComponentsProc(HWND hwnd, UINT uMsg, WPARAM wParam, 
         case WM_OOBE_INSTALL_PROMPT: {
             if (!g_install_state || g_install_state->generation != (LONG)lParam) return TRUE;
             if (g_install_state) {
-                int res = MessageBoxA(hwnd, g_install_state->prompt_msg, "Installation Failure", MB_RETRYCANCEL | MB_ICONEXCLAMATION);
+                int res = MessageBoxA(hwnd, g_install_state->prompt_msg, "Installation Failure",
+                                      (g_install_state->prompt_retry ? MB_RETRYCANCEL : MB_OK) | MB_ICONEXCLAMATION);
                 g_install_state->prompt_result = res;
                 if (res != IDRETRY) {
                     SetListCheckState(GetDlgItem(hwnd, IDC_COMP_LIST), (int)wParam, FALSE);
@@ -1112,6 +1188,7 @@ static INT_PTR CALLBACK OobeComponentsProc(HWND hwnd, UINT uMsg, WPARAM wParam, 
                     if ((pnmv->uNewState & 0x3000) != (pnmv->uOldState & 0x3000)) {
                         BOOL checked = ((pnmv->uNewState & 0x2000) != 0);
                         int idx = pnmv->iItem;
+                        if (!g_install_state) SetDlgItemTextA(hwnd, IDC_COMP_STATUS, "");
                         if (idx >= 0 && idx < g_ctx.component_count) {
                             if (checked) {
                                 if (g_ctx.components[idx].disabled) {
@@ -1127,13 +1204,13 @@ static INT_PTR CALLBACK OobeComponentsProc(HWND hwnd, UINT uMsg, WPARAM wParam, 
                                 } else if (!g_ctx.components[idx].accepted && !g_ctx.components[idx].installed) {
                                     ReviewComponentTerms(hwnd, idx);
                                 } else {
-                                    g_ctx.components[idx].checked = true;
+                                    SelectComponent(hwnd, idx);
                                 }
                             } else {
                                 if (g_ctx.components[idx].installed) {
                                     SetListCheckState(GetDlgItem(hwnd, IDC_COMP_LIST), idx, TRUE);
                                 } else {
-                                    g_ctx.components[idx].checked = false;
+                                    DeselectComponent(hwnd, idx);
                                 }
                             }
                         }

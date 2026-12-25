@@ -1874,6 +1874,15 @@ REVIEW_SHUTDOWN_JOIN_SECONDS = 30
 REVIEW_OPERATION_RETENTION = 16
 
 
+class RefusedForGood(ValueError):
+    """An install refused for a reason that the same request meets again: OOBE offers no Retry for it."""
+
+
+def oobe_error(err):
+    """An install's error as OOBE gets it: NORETRY before the text of one that a retry cannot change."""
+    return ('NORETRY ' if isinstance(err, RefusedForGood) else '') + str(err)
+
+
 class ReviewRequired(ValueError):
     """The package has not been downloaded for review (no network was used)."""
 
@@ -4725,7 +4734,7 @@ def install(verb, accepted_digest):
             return
         for need in meta.get('requires', ()):
             if not is_installed(need, machine=MACHINE):
-                raise ValueError(f'{meta["title"]} needs {COMPONENTS_METADATA[need]["title"]}: install it first')
+                raise RefusedForGood(f'{meta["title"]} needs {COMPONENTS_METADATA[need]["title"]}: install it first')
         # Do not kill somebody else's maintenance client or wait for a desktop.
         wine.require_idle()
         cache = CACHE
@@ -5286,7 +5295,8 @@ def run_oobe_coordinator():
                     reb = '1' if meta['reboot'] else '0'
                     dis = '1' if meta.get('disabled') else '0'
                     dis_reason = meta.get('disabled_reason', '')
-                    # Format: verb \t title \t publisher \t description \t size \t reboot \t installed \t disabled \t disabled_reason
+                    # Format: verb \t title \t publisher \t description \t size \t reboot \t installed \t disabled \t disabled_reason \t review
+                    # and, only for a component that needs others, \t N:<verb>[,<verb>...]
                     # Review availability is separate from install eligibility:
                     # 'R:<total bytes>:<cached 0|1>' offers Download-for-review only.
                     rev = '0'
@@ -5294,6 +5304,8 @@ def run_oobe_coordinator():
                         state, total = review_state(v)
                         rev = f"R:{total}:{1 if state == 'cached' else 0}"
                     row = f"{v}\t{meta['title']}\t{meta['publisher']}\t{meta['description']}\t{meta['size']}\t{reb}\t{inst}\t{dis}\t{dis_reason}\t{rev}"
+                    if meta.get('requires'):
+                        row += '\tN:' + ','.join(meta['requires'])
                     lines.append(row)
                 conn.sendall(('\n'.join(lines) + '\n').encode('utf-8'))
 
@@ -5330,7 +5342,7 @@ def run_oobe_coordinator():
             elif (cmd == 'START_INSTALL' or cmd == 'INSTALL') and len(parts) == 3:
                 # Revalidate stage immediately before dispatching privileged install
                 if not active_oobe_stage(stage_file):
-                    conn.sendall(b"ERR Setup OOBE stage expired; installation rejected\n")
+                    conn.sendall(b"ERR NORETRY Setup OOBE stage expired; installation rejected\n")
                     try:
                         conn.shutdown(socket.SHUT_WR)
                     except OSError:
@@ -5341,12 +5353,12 @@ def run_oobe_coordinator():
                     validate_verb(verb)
                     meta = COMPONENTS_METADATA.get(verb, {})
                     if meta.get('disabled'):
-                        raise ValueError(f'{verb} is disabled: {meta.get("disabled_reason")}')
+                        raise RefusedForGood(f'{verb} is disabled: {meta.get("disabled_reason")}')
                     _, current_sha = license_text(verb)
                     if current_sha != accepted_sha:
-                        raise ValueError('Vendor terms changed; review and accept the current text')
+                        raise RefusedForGood('Vendor terms changed; review and accept the current text')
                 except Exception as err:
-                    conn.sendall(f"ERR {err}\n".encode('utf-8'))
+                    conn.sendall(f"ERR {oobe_error(err)}\n".encode('utf-8'))
                     continue
 
                 if is_installed(verb, accepted_sha):
@@ -5399,7 +5411,7 @@ def run_oobe_coordinator():
                             with operations_lock:
                                 if current_op_id in active_operations:
                                     active_operations[current_op_id]['status'] = 'FAILED'
-                                    active_operations[current_op_id]['error'] = str(ex)
+                                    active_operations[current_op_id]['error'] = oobe_error(ex)
                                     save_operations()
 
                     op_thread = threading.Thread(target=run_op, args=(op_id, verb, accepted_sha), daemon=False)
