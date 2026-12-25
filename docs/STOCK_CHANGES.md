@@ -12731,7 +12731,7 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - `dlls/user32/tests/win.c` (`test_window_placement_monitors`): normal, maximized and minimized windows and tool windows on each monitor.
 - Test: `scripts/wexbuild-root/x11-two-monitors.sh` (`PARTS=place`), `scripts/placement-monitors-probe.c`, `scripts/check-placement-monitors.py`.
 
-## winewayland.drv: a popup without an owner stays a toplevel, a new subsurface gets its picture (BINT-114, Wine branch `claude/wayland-frameless-window`, 2026-12-25)
+## winewayland.drv: a popup without an owner stays a toplevel, a new subsurface gets its picture (BINT-114, Wine branch `claude/wayland-frameless-window-r2`, 2026-12-25)
 
 - `dlls/winewayland.drv/window.c`, `is_window_managed`: with the shell compositor every popup is managed, not only an owned one (BINT-18).
   Without an owner, win32u's hint for the owner is the window behind the popup's upper left corner. As soon as the popup was not active any
