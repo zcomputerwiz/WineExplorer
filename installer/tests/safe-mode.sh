@@ -390,6 +390,7 @@ snapshot() {   # snapshot FILE: the configuration record, and FILE.ntbtlog with 
     else
         echo 0
     fi > "$1.lastgood"
+    diag_busy_collect   # after every phase, also one that passed
     detach
     return $rc
 }

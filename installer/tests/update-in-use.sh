@@ -22,7 +22,8 @@
 #   - the automatic logon reaches the desktop again.
 # The Welcome screen and the logons are required in either case: a user who has not restarted yet must be able to log on.
 # One line per check, "ok NAME" or "not ok NAME: detail"; exit 0 when all are ok. Screenshots of failures and the logs
-# are kept in TARGET_VM/in-use/. The accounts' passwords are random, made here, and never printed.
+# are kept in TARGET_VM/in-use/, and so is a record of any wineserver that kept a processor busy for a minute (a NOTE names
+# it, wex-busy-server.py; a slow machine can make one without any fault). The accounts' passwords are random, made here, and never printed.
 # Requires root, QEMU/KVM, qemu-nbd, the x86_64 MinGW compiler, Tesseract.
 set -uo pipefail
 usage() { sed -n '7,27p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
@@ -41,6 +42,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 export VMTEST_DIR=${VMTEST_DIR:-/var/tmp/vmtest-gpt}
 V=(python3 "$HERE/../../scripts/vmtest.py")
 . "$HERE/nbd-connect.sh"
+. "$HERE/test-diag.sh"
 DIR=$VMTEST_DIR/$TARGET; DISK=$DIR/disk.qcow2; MNT=$DIR/root; OUT=$DIR/in-use; NBD=; BAD=0
 START=(); [ "$FW" != uefi ] || START=(--efi)
 [ -f "$VMTEST_DIR/$SOURCE/disk.qcow2" ] || { echo "no $VMTEST_DIR/$SOURCE/disk.qcow2"; exit 2; }
@@ -123,6 +125,7 @@ journal) journalctl -b --no-pager -o short | tail -400 ;;
 esac
 E
 chmod 700 "$MNT/root/wex-in-use.sh"
+diag_busy_install || die "the recorder of busy servers was not installed"
 sync; detach
 
 "${V[@]}" start "$TARGET" "${START[@]}" >/dev/null || die "QEMU did not start"
@@ -181,5 +184,12 @@ guest automatic >/dev/null
 desktop "automatic_logon" "$AUTO"
 [ "$BAD" = 0 ] || guest journal 90 > "$OUT/journal.txt"
 rm -f "$OUT"/pw-*
+# what a server did that kept a processor busy during all this (it is on the disk; the machine is not needed any more)
+"${V[@]}" stop "$TARGET" >/dev/null 2>&1; sleep 3
+if nbd_connect ro "$DISK"; then
+    udevadm settle; sleep 1
+    mount -o ro,noload "${NBD}p${root##*p}" "$MNT" && diag_busy_collect
+    detach
+fi
 [ "$BAD" = 0 ] && echo "=== $(date +%T) PASS: $TARGET updated in use" || echo "=== $(date +%T) FAIL: $TARGET ($OUT)"
 exit "$BAD"

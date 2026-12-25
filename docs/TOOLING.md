@@ -257,6 +257,14 @@ See [WEXDEV.md](WEXDEV.md) for exact commands, overrides, dependencies and accep
   seconds into a boot and verifies both files hold the whole dump (passed 2026-12-10 on `int-ra-bios`: the
   accounts-daemon ping reports "Connection timed out"). Other test scripts (`session0.sh`, `elevation.sh`) can
   source `test-diag.sh` the same way.
+* Busy wineservers (`installer/tests/wex-busy-server.py`, installed by `diag_install` and by `update-in-use.sh` as
+  `wex-test-busy-server.service`, test images only): a wineserver, session 0's or a user's, that uses half a processor for 60 seconds is
+  recorded while it does: its requests by type and by process, its messages on the links between servers, what wakes it, the stacks of
+  the server and of its busiest clients, its sockets and the last minutes of the journal, in the guest's
+  `/var/log/wex-test/busy-server-*.txt`. The stage's evidence directory gets the file with the names of requests and functions, and
+  the log a line `NOTE: a wineserver kept a processor busy`, also when the test passed. It is no failure: a slow machine makes such a
+  record during an update. `wex-busy-server.py now PID` (root) records any wineserver at once, also in the lab, and
+  `wex-busy-server.py resolve FILE ROOT wine/include/wine/server_protocol.h` puts the names in.
 * `scripts/vmtest.py` provides `start`, `stop`, `shutdown`, `shot`, `key`, `type`, `click`, `doubleclick`, `drag`, `clicktext`, `wait` and `sh` subcommands. It controls real VMs and disks; inspect its current source for exact arguments, disk locations, shutdown semantics and dependencies before use. `scripts/open_assets.py`, setup scripts, remaining `test_*`, `check-*`, `sysrun_*`, `wayland-pointer-move.c`, `reg-acl-probe.c` and other tools have not yet been individually verified in this catalog.
 
 ### wexbuild `/root`: snapshot reference
