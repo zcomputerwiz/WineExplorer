@@ -12276,11 +12276,14 @@ without the host, as before.
 - `dlls/winegstreamer/wg_parser.c` (`wg_parser_stream_disable`): also wakes who waits for a buffer of the stream.
 - Before, a source that was closed while it played could hang, crash or damage the heap. Provoked with `mfmediaengine`'s test on two processors that
   four idle loops occupied, too: 3 of 8 runs before, none of 20 after.
+- The parser's other two users do not have this fault (Session 0 reviewer, by reading): `quartz_parser.c` joins its threads before the disconnect, and
+  `wm_reader.c` holds its lock while it waits.
 
 ## mfmediaengine: a topology that cannot be set is an error (Wine branch `claude/media-source`, 2026-12-24)
 
 - `dlls/mfmediaengine/main.c` (`media_engine_session_events_Invoke`): `MESessionTopologySet` with a failure raises `MF_MEDIA_ENGINE_EVENT_ERROR` with the
   session's reason. Without an audio device, for example, an application waited for ever; now it is told `MF_E_NO_AUDIO_PLAYBACK_DEVICE` (0xc00d4e84).
+  The code is the session's; what Windows says was not measured. Nothing is told after `Shutdown`, and a `MESessionStarted` with a failure is no "playing".
 
 ## mfplat: MFCreateMFByteStreamOnStreamEx (Wine branch `claude/media-source`, 2026-12-24)
 
