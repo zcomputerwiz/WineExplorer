@@ -192,17 +192,17 @@ if want static; then
     # then run with new clients, or a user's server with another session 0, unnoticed (batches 1262 to 1264, 2026-12-22)
     if [ $KNOWN = 1 ]; then
         wold=$("${SGIT[@]}" rev-parse "$BASE:wine") wnew=$("${SGIT[@]}" rev-parse "$REV:wine")
-        proto()   # the file that holds the protocol, the header and the name of its number
-        {
-            local old new
-            "${G[@]}" --git-dir="$SHARED/modules/wine" diff --quiet "$wold" "$wnew" -- "$1" && return
-            old=$("${G[@]}" --git-dir="$SHARED/modules/wine" show "$wold:$2" 2>/dev/null | sed -n "s/^#define $3 *\([0-9]*\).*/\1/p")
-            new=$("${G[@]}" --git-dir="$SHARED/modules/wine" show "$wnew:$2" 2>/dev/null | sed -n "s/^#define $3 *\([0-9]*\).*/\1/p")
-            echo "$1 changed: $3 $old, now $new"
-            [ "${new:-0}" -gt "${old:-0}" ] || fail "$1 changed and $3 did not rise ($old, $new)"
-        }
-        proto server/protocol.def include/wine/server_protocol.h SERVER_PROTOCOL_VERSION
-        proto include/wine/wex_session0.h include/wine/wex_session0.h WEX_SESSION0_VERSION
+        # (a number may stay when the change only adds at the end: protocol-check.py says when, and which way it passed)
+        P=$H/protocol; rm -rf "$P"; mkdir -p "$P"
+        "${SGIT[@]}" show "$REV:scripts/lab/protocol-check.py" > "$P/check.py" || fail "no scripts/lab/protocol-check.py at $REV"
+        for f in server/protocol.def include/wine/server_protocol.h include/wine/wex_session0.h; do
+            "${G[@]}" --git-dir="$SHARED/modules/wine" show "$wold:$f" > "$P/old-${f##*/}" || fail "no $f in the Wine of $BASE"
+            "${G[@]}" --git-dir="$SHARED/modules/wine" show "$wnew:$f" > "$P/new-${f##*/}" || fail "no $f in the Wine of $REV"
+        done
+        ( cd "$P" && python3 check.py server old-protocol.def new-protocol.def old-server_protocol.h new-server_protocol.h ) ||
+            fail "server/protocol.def changed and SERVER_PROTOCOL_VERSION did not rise (scripts/lab/protocol-check.py)"
+        ( cd "$P" && python3 check.py link old-wex_session0.h new-wex_session0.h ) ||
+            fail "include/wine/wex_session0.h changed and WEX_SESSION0_VERSION did not rise (scripts/lab/protocol-check.py)"
     fi
     # the vendors' licence texts as reviewed: a component whose text has gone or changed cannot be installed any more, and no
     # other check installs uwp-frameworks or vcrun2022 (BXAML-88). Reads only; no answer from the network is no failure.
@@ -216,7 +216,7 @@ if want static; then
     # test_oobe_review_layout fails on master (its probe string is gone from oobe.c); the test_g4_*, test_graphics_*,
     # test_gate_e_* and test_webview2_* files belong to the graphics lab.
     STATIC_ROOT="test_safemode test_font_tables test_runtime_repairs test_component_uwp_frameworks test_oobe_bridge test_oobe_review test_harness_watchdog test_harness_wait_capture"
-    STATIC_USER="test_assembly_registration test_component_machine_wine test_component_powershell test_component_terms test_component_uwp_xaml test_oobe_capture_audit test_timesync1 test_wexcommon test_wexrootsvc test_kbcheck test_conflict_markers test_package_versions test_secureboot"
+    STATIC_USER="test_assembly_registration test_component_machine_wine test_component_powershell test_component_terms test_component_uwp_xaml test_oobe_capture_audit test_timesync1 test_wexcommon test_wexrootsvc test_kbcheck test_protocol_check test_conflict_markers test_package_versions test_secureboot"
     # shell tests, as root (bash FILE): setup's permission pass and rollback, with accounts and folders of its own in /tmp
     STATIC_SH="test_b3_machine_root"
     # from a copy with git's file modes (the D: worktree shows every file executable), where wextest can read it. The
