@@ -12308,6 +12308,8 @@ without the host, as before.
 - `dlls/mf/stretch.c` (new), `sar.c`, `mf_private.h`, `Makefile.in`: the audio renderer plays at 0.125 to 8 times the speed and keeps the pitch, as Windows does (measured with a tone
   of 440 Hz), and stands still at 0. It has `IMFRateSupport`; Wine's own tests of it ran on Windows only before. Its clock runs at the rate of what is heard. Float and 16 bit PCM only.
 - `sar.c`: a cancelled wait does not take the critical section, so its reference is given back before a shutdown is over.
+- `sar.c`: the renderer's callback runs in the multithreaded queue, not in the standard one, which has one thread, and half a second of samples waits in the renderer (100 ms before).
+  A busy standard queue made gaps in the sound. On Windows a second of it is not heard (measured).
 - `dlls/mfmediaengine/main.c`: the rate of the playback is passed on to the session. Before, it was only stored.
 - `dlls/windows.media.playback.mediaplayer`: `PlaybackRate` and `IsSupportedPlaybackRateRange()`; with a source the rate stays over `Play()`, `Pause()` and the end. Playing backwards,
   which Windows does for videos, is not there: it stands still.
