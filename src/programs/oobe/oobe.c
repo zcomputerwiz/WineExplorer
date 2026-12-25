@@ -56,6 +56,32 @@ static void LogOobe(const char *msg)
     }
 }
 
+/* The file has a line that starts with "name:", as in /etc/passwd. */
+static bool FileHasEntry(const char *path, const char *name)
+{
+    size_t len = strlen(name);
+    char line[1024];
+    bool found = false, start = true;
+    FILE *f = fopen(path, "r");
+
+    while (f && !found && fgets(line, sizeof(line), f)) {
+        found = start && !strncmp(line, name, len) && line[len] == ':';
+        start = strchr(line, '\n') != NULL;
+    }
+    if (f) fclose(f);
+    return found;
+}
+
+/* The account's name is one of those already on the page, or of the system's: useradd wants a group of that name, too. */
+static bool AccountNameTaken(const char *name)
+{
+    int i;
+
+    for (i = 0; i < g_ctx.user_count; ++i)
+        if (!strcmp(g_ctx.users[i].name, name)) return true;
+    return FileHasEntry("Z:\\etc\\passwd", name) || FileHasEntry("Z:\\etc\\group", name);
+}
+
 static void CheckUnattended(void)
 {
     int i;
@@ -86,7 +112,7 @@ static void CheckUnattended(void)
      * all of them are dropped, no password of the file stays behind, and somebody has to type them. */
     for (i = 1; i <= 5; ++i) {
         WCHAR key[32], admin_key[32], pass_key[32];
-        char raw[128], clean[64];
+        char raw[128], clean[OOBE_ACCOUNT_CHARS + 1];
         UserAccount *user = &g_ctx.users[g_ctx.user_count];
         int found;
 
@@ -95,7 +121,7 @@ static void CheckUnattended(void)
         swprintf(pass_key, 32, L"User%dPassword", i);
         if (!(found = wex_get_answer(wpath, L"WexOobe", key, ARRAYSIZE(raw) - 1, raw, sizeof(raw)))) continue;
         if (found > 0) {
-            SanitizeUsername(raw, clean, sizeof(clean));
+            MakeAccountName(raw, AccountNameTaken, clean);
             if (!clean[0]) continue;
             snprintf(user->name, sizeof(user->name), "%s", clean);
             snprintf(user->real_name, sizeof(user->real_name), "%s", raw);
@@ -116,10 +142,10 @@ static void CheckUnattended(void)
     /* Fallback to UserData FullName if no WexOobe users */
     if (g_ctx.unattended && g_ctx.user_count == 0) {
         char raw[128];
-        char clean[64];
+        char clean[OOBE_ACCOUNT_CHARS + 1];
 
         if (wex_get_answer(wpath, L"UserData", L"FullName", ARRAYSIZE(raw) - 1, raw, sizeof(raw)) > 0) {
-            SanitizeUsername(raw, clean, sizeof(clean));
+            MakeAccountName(raw, AccountNameTaken, clean);
             if (clean[0]) {
                 g_ctx.user_count = 1;
                 snprintf(g_ctx.users[0].name, sizeof(g_ctx.users[0].name), "%s", clean);
@@ -1302,9 +1328,10 @@ static INT_PTR CALLBACK OobeUsersProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARA
                     char raw[128];
                     char clean[64];
                     BOOL fits = wex_get_dlg_text(hwnd, ids[i], raw, sizeof(raw));
+                    bool letter = OobeNameHasLetter(raw);
                     SanitizeUsername(raw, clean, sizeof(clean));
-                    if (!fits || (raw[0] && !clean[0])) {
-                        MessageBoxA(hwnd, fits ? "A user name needs at least one letter from A to Z or one digit."
+                    if (!fits || (raw[0] && !letter)) {
+                        MessageBoxA(hwnd, fits ? "A user name needs at least one letter or digit."
                                                : "This user name is too long. Type a shorter name.", "OOBE", MB_OK | MB_ICONEXCLAMATION);
                         SetFocus(GetDlgItem(hwnd, ids[i]));
                         SetWindowLongPtrA(hwnd, DWLP_MSGRESULT, -1);
@@ -1318,21 +1345,23 @@ static INT_PTR CALLBACK OobeUsersProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARA
                         SetWindowLongPtrA(hwnd, DWLP_MSGRESULT, -1);
                         return TRUE;
                     }
-                    if (clean[0]) {
+                    if (letter) {
+                        char account[OOBE_ACCOUNT_CHARS + 1];
                         int idx, other;
 
-                        for (other = 0; other < g_ctx.user_count && strcmp(g_ctx.users[other].name, clean); ++other) ;
+                        for (other = 0; other < g_ctx.user_count && !OobeSameName(g_ctx.users[other].real_name, raw); ++other) ;
                         if (other < g_ctx.user_count) {
-                            MessageBoxA(hwnd, "Two of these names give the same account name. Type a different name for each person.",
+                            MessageBoxA(hwnd, "This name is in the list twice. Type a different name for each person.",
                                         "OOBE", MB_OK | MB_ICONEXCLAMATION);
                             SetFocus(GetDlgItem(hwnd, ids[i]));
                             SetWindowLongPtrA(hwnd, DWLP_MSGRESULT, -1);
                             return TRUE;
                         }
+                        MakeAccountName(raw, AccountNameTaken, account);
                         idx = g_ctx.user_count++;
                         /* nothing of an account that was there before, above all not its password */
                         SecureZeroMemory(&g_ctx.users[idx], sizeof(g_ctx.users[idx]));
-                        snprintf(g_ctx.users[idx].name, sizeof(g_ctx.users[idx].name), "%s", clean);
+                        snprintf(g_ctx.users[idx].name, sizeof(g_ctx.users[idx].name), "%s", account);
                         snprintf(g_ctx.users[idx].real_name, sizeof(g_ctx.users[idx].real_name), "%s", raw);
                         g_ctx.users[idx].is_admin = (idx == 0);
                     }
@@ -1403,9 +1432,9 @@ static INT_PTR CALLBACK OobeFinishProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
         case WM_NOTIFY: {
             LPNMHDR pnmh = (LPNMHDR)lParam;
             if (pnmh->code == PSN_SETACTIVE) {
-                char summary[512];
-                WCHAR summaryW[512];
-                int offset = 0;
+                char summary[1536];
+                WCHAR summaryW[1536];
+                int offset = 0, i;
                 offset += snprintf(summary + offset, sizeof(summary) - offset,
                     "Optional components summary:\r\n  • Installed: %d\r\n  • Skipped / Not selected: %d\r\n",
                     g_ctx.installed_count, g_ctx.skipped_count);
@@ -1417,6 +1446,10 @@ static INT_PTR CALLBACK OobeFinishProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
                     offset += snprintf(summary + offset, sizeof(summary) - offset,
                         "  • Failed: %d\r\n", g_ctx.failed_count);
                 }
+                /* the classic logon window and the profile's folder have this name */
+                for (i = 0; i < g_ctx.user_count; ++i)
+                    offset += snprintf(summary + offset, sizeof(summary) - offset, "%s%s (%s)", i ? ", " : "Account names: ",
+                                       g_ctx.users[i].name, g_ctx.users[i].real_name);
                 MultiByteToWideChar(CP_UTF8, 0, summary, -1, summaryW, sizeof(summaryW) / sizeof(summaryW[0]));
                 SetDlgItemTextW(hwnd, IDC_FINISH_SUMMARY, summaryW);
                 SendMessageA(GetParent(hwnd), PSM_SETWIZBUTTONS, 0, (LPARAM)PSWIZB_FINISH);

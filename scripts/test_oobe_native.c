@@ -557,6 +557,40 @@ static int test_username(void)
     return 1;
 }
 
+/* Test 12: the account for a typed name, with "user", "user2", "games", "anna" and one long name taken */
+static bool test_taken(const char *name)
+{
+    static const char *const names[] = {"user", "user2", "games", "anna", "abcdefghijklmnopqrstuvwxyzabcdef"};
+    size_t i;
+
+    for (i = 0; i < ARRAYSIZE(names); i++) if (!strcmp(names[i], name)) return true;
+    return false;
+}
+
+static int test_account_name(void)
+{
+    static const struct { const char *typed, *account; } names[] = {
+        {"J\xc3\xb6rg M\xc3\xbcller", "jorgmuller"},
+        {"\xd0\xae\xd1\x80\xd0\xb8\xd0\xb9", "user3"},          /* Cyrillic */
+        {"\xce\x9d\xce\xaf\xce\xba\xce\xbf\xcf\x82", "user3"},    /* Greek */
+        {"\xe7\x8e\x8b\xe8\x8a\xb3", "user3"},                 /* Chinese */
+        {"\xe0\xa4\xb0\xe0\xa4\xbe\xe0\xa4\xae", "user3"},     /* Hindi */
+        {"Games", "games2"}, {"Anna", "anna2"}, {"User", "user3"}, {"-x", "x"}, {"_a", "_a"},
+        {"123", "user123"}, {"2", "user22"}, {"___", ""}, {" ", ""}, {"-", ""}, {"", ""}, {"\xff", ""},
+        {"Abcdefghijklmnopqrstuvwxyzabcdefghi", "abcdefghijklmnopqrstuvwxyzabcde2"},
+    };
+    char out[OOBE_ACCOUNT_CHARS + 1];
+    size_t i;
+
+    for (i = 0; i < ARRAYSIZE(names); i++) {
+        MakeAccountName(names[i].typed, test_taken, out);
+        if (strcmp(out, names[i].account)) fprintf(stderr, "name %u gives %s, not %s\n", (unsigned)i, out, names[i].account);
+        TEST_ASSERT(!strcmp(out, names[i].account), "Account for a typed name");
+    }
+    TEST_ASSERT(OobeSameName("J\xc3\xb6rg", "J\xc3\x96RG") && !OobeSameName("J\xc3\xb6rg", "Jorg"), "Same name in other sizes of letters");
+    return 1;
+}
+
 int main(int argc, char **argv)
 {
     (void)argc;
@@ -574,7 +608,8 @@ int main(int argc, char **argv)
     if (!test_review_terms_completion_controller()) return 1;
     if (!test_catalog_needs()) return 1;
     if (!test_username()) return 1;
+    if (!test_account_name()) return 1;
 
-    printf("ALL %d NATIVE TESTS PASSED (%d assertions verified)\n", 11, g_tests_passed);
+    printf("ALL %d NATIVE TESTS PASSED (%d assertions verified)\n", 12, g_tests_passed);
     return 0;
 }
