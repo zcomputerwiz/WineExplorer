@@ -8,6 +8,7 @@
 
 #include <windows.h>
 #include <stdio.h>
+#include <string.h>
 
 #define WIDTH 320
 #define HEIGHT 48
@@ -41,7 +42,7 @@ static BOOL measure(HDC dc, DWORD *pixels, BYTE quality)
     return ok && black;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     static const BYTE qualities[] = {DEFAULT_QUALITY, NONANTIALIASED_QUALITY, ANTIALIASED_QUALITY,
                                      CLEARTYPE_QUALITY, CLEARTYPE_NATURAL_QUALITY};
@@ -49,6 +50,7 @@ int main(void)
     HBITMAP bmp, old_bmp;
     HDC dc = CreateCompatibleDC(NULL);
     BOOL saved, enabled, ok = TRUE;
+    BOOL current_only = argc == 2 && !strcmp(argv[1], "--current");
     DWORD type, *pixels;
     unsigned int i;
 
@@ -60,12 +62,13 @@ int main(void)
     old_bmp = SelectObject(dc, bmp);
     SetTextColor(dc, RGB(0, 0, 0));
     SetBkMode(dc, TRANSPARENT);
-    for (i = 0; i < 2; ++i)
+    for (i = 0; i < (current_only ? 1 : 2); ++i)
     {
         unsigned int j;
 
-        if (!SystemParametersInfoW(SPI_SETFONTSMOOTHING, i, NULL, 0) ||
-            !SystemParametersInfoW(SPI_GETFONTSMOOTHING, 0, &enabled, 0) || enabled != (BOOL)i)
+        enabled = saved;
+        if (!current_only && (!SystemParametersInfoW(SPI_SETFONTSMOOTHING, i, NULL, 0) ||
+            !SystemParametersInfoW(SPI_GETFONTSMOOTHING, 0, &enabled, 0) || enabled != (BOOL)i))
         {
             ok = FALSE;
             break;
@@ -74,7 +77,7 @@ int main(void)
         for (j = 0; j < sizeof(qualities) / sizeof(qualities[0]); ++j)
             if (!measure(dc, pixels, qualities[j])) ok = FALSE;
     }
-    if (!SystemParametersInfoW(SPI_SETFONTSMOOTHING, saved, NULL, 0)) ok = FALSE;
+    if (!current_only && !SystemParametersInfoW(SPI_SETFONTSMOOTHING, saved, NULL, 0)) ok = FALSE;
     SelectObject(dc, old_bmp);
     DeleteObject(bmp);
     DeleteDC(dc);
