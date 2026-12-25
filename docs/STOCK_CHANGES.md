@@ -12719,3 +12719,67 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - `dlls/ntdll/unix/env.c` (`get_initial_environment`): the buffer has room for the prefix `WINE_HOST_` and the terminator of each variable (11 characters, 6 before).
   With a short environment and several `XDG_*` variables the last one was cut and ran into the next, and the prefix could be written past the end.
 - Test: `tests/environment/run-environment.sh`.
+
+## mfplat: the reason when a source object could not be created (Wine branch `claude/media-player-engine`, 2026-12-24)
+
+- `dlls/mfplat/main.c` (`resolver_end_create_object`): `EndCreateObjectFromURL` and `EndCreateObjectFromByteStream` failed with E_POINTER when the
+  creation had failed, because the asynchronous result has no object then, and the queued result with the reason stayed in the list. Two failures
+  at the same time on one resolver can swap their reasons.
+- Used by `windows.media.playback.mediaplayer` (`engine.c`, ours in all but the frame), which plays a source with Media Foundation's media engine and
+  tells the program why one cannot be opened. Media Foundation is started once in it and never stopped: `MFShutdown` waits for the callbacks of
+  its workers, and the last reference to an engine may be given up in one of them.
+- Test: `dlls/windows.media.playback.mediaplayer/tests/mediaplayer.c` (`test_playing`), a second of silence.
+
+## mfmediaengine: a muted engine is silent (Wine branch `claude/media-player-engine`, 2026-12-24)
+
+- `dlls/mfmediaengine/main.c`: `IMFMediaEngine::SetMuted` only noted the wish and sent the event; the sound went on. `media_engine_apply_volume` now
+  gives the audio renderer 0 while the engine is muted, and `SetMuted` calls it. `GetVolume` keeps telling the volume that was set.
+- Checked by recording the output of a private sound server (440 Hz, full and half volume, muted, loud, paused).
+
+## winegstreamer: the media source waits for its reader before the parser is taken apart (Wine branch `claude/media-source`, 2026-12-24)
+
+- `dlls/winegstreamer/media_source.c` (`media_source_Shutdown`, `stream_get_buffer`): the thread that waits for the parser's next buffer does so outside of
+  the critical section. `Shutdown` woke it and freed the streams at once, together with the condition it was waiting for. The streams are
+  switched off first now, and `Shutdown` waits until the reader has left.
+- `dlls/winegstreamer/wg_parser.c` (`wg_parser_stream_disable`): also wakes who waits for a buffer of the stream.
+- Before, a source that was closed while it played could hang, crash or damage the heap. Provoked with `mfmediaengine`'s test on two processors that
+  four idle loops occupied, too: 3 of 8 runs before, none of 20 after.
+- The parser's other two users do not have this fault (Session 0 reviewer, by reading): `quartz_parser.c` joins its threads before the disconnect, and
+  `wm_reader.c` holds its lock while it waits.
+
+## mfmediaengine: a topology that cannot be set is an error (Wine branch `claude/media-source`, 2026-12-24)
+
+- `dlls/mfmediaengine/main.c` (`media_engine_session_events_Invoke`): `MESessionTopologySet` with a failure raises `MF_MEDIA_ENGINE_EVENT_ERROR` with the
+  session's reason. Without an audio device, for example, an application waited for ever; now it is told `MF_E_NO_AUDIO_PLAYBACK_DEVICE` (0xc00d4e84).
+  The code is the session's; what Windows says was not measured. Nothing is told after `Shutdown`, and a `MESessionStarted` with a failure is no "playing".
+
+## mfplat: MFCreateMFByteStreamOnStreamEx (Wine branch `claude/media-source`, 2026-12-24)
+
+- `dlls/mfplat/main.c`: a byte stream over a Windows Runtime stream, by `shcore`'s `CreateStreamOverRandomAccessStream` (delayed import). It was a stub.
+  Used by `MediaSource.CreateFromStream` and `MediaPlayer.SetStreamSource`.
+
+## windows.media, windows.media.playback.mediaplayer: videos and tracks (BXAML-102, BXAML-105, Wine branch `claude/media-video`, 2026-12-25)
+
+- `dlls/windows.media.playback.mediaplayer/engine.c`, `main.c`, `session.c`: the media engine opens the pictures, too (once more for the sound alone when they cannot be
+  decoded); `NaturalVideoWidth`, `NaturalVideoHeight` and `NaturalVideoSizeChanged` of the session, in the order of Windows.
+- `include/wine/wex_media_frames.h` (new, in `include/Makefile.in`): a private interface of the player that copies the newest picture, for the XAML framework, which draws by itself.
+- `dlls/windows.media/tracks.c` (new), `playbackitem.c`, `mediasource.c`, `include/windows.media.core.idl`: `AudioTrack` and `VideoTrack` with their encoding properties, the
+  track lists of a `MediaPlaybackItem` and their events.
+- `engine.c`, Wine branch `claude/media-seek`: after a seek the player tells the target until the media engine has arrived there (2 s at most), as Windows does.
+- `engine.c`, Wine branch `claude/media-video-end`: the player takes the pictures of a video itself when nobody else does (every 20 ms), because the media engine goes on with them only then; without that a video that is not shown never ended. No position after the duration.
+- `dlls/mf/scheme_handler.c`, same branch: an address is opened in the queue for long functions. The callback waits for the byte stream handler, whose work item goes to the I/O queue: with four openings at the same time all threads there waited, and none was ever opened.
+- `dlls/mf/session.c`, Wine branch `claude/media-session-end`: a presentation ends in whatever order its sources and sinks end, also when a command came in between or when it was sought back shortly before the end. Before, the end could get lost for good. Test in `dlls/mf/tests/mf.c`.
+- `dlls/mfmediaengine/video_frame_sink.c`, same branch: a marker that comes while paused is kept for the next start.
+
+## mf, mfmediaengine, windows.media.playback.mediaplayer: other playback rates (BXAML-102, Wine branch `claude/playback-rate`, 2026-12-25)
+
+- `dlls/mf/stretch.c` (new), `sar.c`, `mf_private.h`, `Makefile.in`: the audio renderer plays at 0.125 to 8 times the speed and keeps the pitch, as Windows does (measured with a tone
+  of 440 Hz), and stands still at 0. It has `IMFRateSupport`; Wine's own tests of it ran on Windows only before. Its clock runs at the rate of what is heard. Float and 16 bit PCM only.
+- `sar.c`: a cancelled wait does not take the critical section, so its reference is given back before a shutdown is over.
+- `sar.c`: the renderer's callback runs in the multithreaded queue, not in the standard one, which has one thread, and half a second of samples waits in the renderer (100 ms before).
+  A busy standard queue made gaps in the sound. On Windows a second of it is not heard (measured).
+- `dlls/mfmediaengine/main.c`: the rate of the playback is passed on to the session. Before, it was only stored.
+- `dlls/windows.media.playback.mediaplayer`: `PlaybackRate` and `IsSupportedPlaybackRateRange()`; with a source the rate stays over `Play()`, `Pause()` and the end. Playing backwards,
+  which Windows does for videos, is not there: it stands still.
+- Tests: `dlls/mf/tests/mf.c` (four `todo_wine` less), `mediaplayer.c`. The pitch is not in a test.
+- Tests: the present ones of `windows.media` and the player. None has a video yet; measured with probes on Windows 11.
