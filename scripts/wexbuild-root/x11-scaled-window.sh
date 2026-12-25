@@ -4,7 +4,7 @@
 # x11-scaled-window.sh: windows of programs that know nothing of the DPI, which Wine enlarges, in the X11 session with all
 # DWM settings on, without a VM (BINT-107). A title with the modern frame covers what is behind it; a window with a glass
 # title, a region, a picture with alpha or a colour key looks as at 96 DPI; pieces drawn one after the other show no seams.
-# A window half transparent as a whole shows what is behind it (BINT-108). 64 and 32 bits, at 120 and 144 DPI and at 96,
+# A window half transparent as a whole shows what is behind it (BINT-108). A window is painted up to its edge (BINT-111). 64 and 32 bits, at 120 and 144 DPI and at 96,
 # where nothing is enlarged.
 # W: the Wine build under test. DPIS. OUT: a folder that does not exist yet; the pictures, the time of a frame (*.txt)
 # and the prefix go there, and nothing is removed. The last line is PASS or FAIL. About three minutes.
@@ -82,6 +82,14 @@ edge = [raw[(y * 1280 + 600 * dpi // 96) * 3:][:3] for y in range(40 * dpi // 96
 worst = max(p[1] - (128 + p[0] * 127 // 255) for p in edge); good = worst <= 6 and max(p[0] for p in edge) == 255; rc |= not good
 print("PASS" if good else "FAIL", f"{tag}: the edge of a glass title is not brighter than what it is made of ({worst})")
 check("pieces: the title", (150, 332), title)
+# from edge to edge, each pixel of the screen that is the window's, and the ones round it
+left, top, right, bottom = [(v * dpi + 48) // 96 for v in (441, 341, 441 + 101, 341 + 81)]
+def pixels(x0, y0, x1, y1): return {tuple(raw[(y * 1280 + x) * 3:(y * 1280 + x) * 3 + 3]) for y in range(y0, y1) for x in range(x0, x1)}
+for name, box, want in (("the last column", (right - 1, top, right, bottom), (0, 0, 255)), ("the last row", (left, bottom - 1, right, bottom), (0, 0, 255)),
+                        ("the rest", (left, top, right - 1, bottom - 1), (0, 0, 255)),
+                        ("right of it", (right, top, right + 1, bottom), back), ("below it", (left, bottom, right, bottom + 1), back)):
+    got = pixels(*box); good = got == {want}; rc |= not good
+    print("PASS" if good else "FAIL", f"{tag}: a window to its edge, {right - left} x {bottom - top}: {name}: {sorted(got)[:3]}")
 row = {at(x, 390) for x in range(35, 320)}
 good = row == {(128, 128, 128)}; rc |= not good
 print("PASS" if good else "FAIL", f"{tag}: pieces drawn one after the other: {sorted(row)[:4]}")

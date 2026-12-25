@@ -1,8 +1,8 @@
 /*
  * Windows of a program that knows nothing of the DPI, for x11-scaled-window.sh: Wine enlarges them itself. All are above
  * a green one: a plain window, one with a glass title of its own, one with a region, one with a picture that has alpha of
- * its own (UpdateLayeredWindow), one with a colour key, one that is half transparent as a whole, and a plain one that
- * draws small pieces of itself. "aware": the same windows by a program that knows the DPI, so none is enlarged.
+ * its own (UpdateLayeredWindow), one with a colour key, one that is half transparent as a whole, a plain one that
+ * draws small pieces of itself, and a blue one that is a pixel larger on the screen at 120 DPI than its size alone gives. "aware": the same windows by a program that knows the DPI, so none is enlarged.
  * Writes the milliseconds a full frame of the first window takes to its surface and on, then "ready", and stays SECONDS.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -81,6 +81,7 @@ int wmain( int argc, WCHAR **argv )
     SetLayeredWindowAttributes( half, 0, 128, LWA_ALPHA );
     ShowWindow( half, SW_SHOWNA );
     pieces = window( L"scaled-pieces", L"Pieces", RGB( 255, 255, 255 ), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 20, 320, 380, 140 );
+    window( L"scaled-edge", L"", RGB( 0, 0, 255 ), WS_POPUP | WS_VISIBLE, 0, 441, 341, 101, 81 );
     pump( 1000 );
 
     hdc = GetDC( key );   /* a black half in the colour key's window */

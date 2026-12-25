@@ -12700,3 +12700,22 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - As before: windows with a picture of their own alpha (`UpdateLayeredWindow`), windows without a composed frame, and windows that are not
   enlarged, which have no such surface at all.
 - Test: `scripts/wexbuild-root/x11-scaled-window.sh`.
+
+## user32: the frames of high contrast for programs that do not load uxtheme (BINT-110, Wine branch `claude/scaled-window-edge`, 2026-12-25)
+
+- `dlls/user32/user_main.c` (`User32DrawNonClientFrame`, new `load_high_contrast_frames`): `uxtheme` draws the frames of high contrast, but
+  `load_uxtheme` keeps it only for an active theme or composed frames. When a frame is to be drawn in high contrast and no hook is there, it is
+  loaded, once per process. A program that was started before high contrast gets it with its next frame. It stays loaded afterwards; without a
+  theme and without high contrast it draws nothing, as in a program that loads it itself.
+- Test: `scripts/wexbuild-root/x11-high-contrast.sh`, `scripts/plain-frame-probe.c`.
+
+## win32u: a window that Wine enlarges is painted up to its edge (BINT-111, Wine branch `claude/scaled-window-edge`, 2026-12-25)
+
+- `dlls/win32u/dce.c` (`struct scaled_surface`, `scaled_surface_set_clip`, new `window_surface_set_content_size` and `extend_window_edge`): the driver's
+  window is as large as its scaled edges are apart, which can be a pixel more than the scaled size. The part of the clip region that reaches the
+  window's right or lower edge goes a pixel further. Before the picture is scaled, the column and the row after the edge get the edge's colours;
+  they were white, and smooth scaling mixed them in. `create_window_surface` gives the driver's bitmap that pixel too.
+- `dlls/win32u/window.c` (`struct surface_region`): the size of the window's visible part goes to the surface with its clip region.
+- As before: where a part of a window is drawn again, the pixels at the edge of that part can differ slightly from a drawing in one go
+  (`StretchBlt` scales each part for itself). Windows that are not enlarged have no such surface.
+- Test: `scripts/wexbuild-root/x11-scaled-window.sh`.
