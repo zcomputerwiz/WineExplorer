@@ -7,36 +7,30 @@ as measured in `PROTECTED_PROCESSES_GATES.md`. Rows `BAPPS-3` and `BXAML-96` in 
 
 ## For the reader who does not know the kernel (one page)
 
-**Today.** When a Windows program asks to be confined (a Chromium renderer, a Store application), our wineserver
-gives it the token it asks for and checks that token for *Windows objects*: events, pipes, registry keys, other
-processes. **Files and the network are not protected.** The confined program's Linux process runs with all the rights
-of the user. Worse than a direct system call: when it asks Wine to open a file, the wineserver opens the Unix path that
-the program's own ntdll names (`dlls/ntdll/unix/file.c:4293` sends the Unix name, `server/file.c:216` opens it) and
-checks only the Unix mode bits, never the token. A renderer that Windows would allow to open nothing can read
-`~/.ssh`, write the user's documents, open network sockets (the wineserver makes them for it, `server/sock.c:1933`),
-connect to the X server and read the screen, use the session bus, or connect to the wineserver anew.
+**Today.** A browser renderer can ask Wine to take away its Windows permissions. Wine checks those permissions
+on some things it manages, such as pipes and registry keys, but not generally on ordinary file opens or new
+network connections (§2). An ordinary Windows file call still lets the Wine server write on the renderer's
+behalf; the renderer can also ask Linux directly. Starting successfully is not the same as being contained.
 
-**The first step** (small, no new rights, only taking away): when a process is created with a token that Windows
-would treat as locked down, the creating process, between `fork` and `exec` (where only one thread exists), switches
-on two kernel features that cannot be switched off again and are inherited by everything the child starts:
-a **seccomp filter** (a list of forbidden system calls: no new sockets, no 32-bit Linux system calls, no `ptrace`,
-nothing exotic) and **Landlock** (no writing anywhere, reading only system and Wine files, no signals or abstract
-sockets outside). That closes the X server, the session bus, PulseAudio, a fresh wineserver connection and direct
-file access by system call. It does **not** yet close files that the program asks the *wineserver* to open: that is
-the second step, where the wineserver checks the token against the file's security descriptor, as Windows does.
+**What to do first.** Measure what Windows actually allows. Then make the Wine server check the restricted
+program's permissions before opening, creating, changing or deleting files for it, and refuse new network
+connections for the most restricted programs. This addresses ordinary Windows calls first, without changing
+how ordinary programs open files. Next, for that narrow group, ask Linux itself to limit which files the
+program can reach and which operating-system requests it can make. **Do not call it contained until both are
+in place and verified.** The shared Wine server and explicitly handed-in handles remain trusted.
 
-**Cost.** At start: well under a millisecond (a few system calls). Per system call: a short filter run, tens of
-nanoseconds. Size: step 1 about 300 lines and a week including the test program; step 2 about 500 lines and two to
-three weeks.
+**Cost.** These are planning estimates, not measurements. The first checks apply only to restricted callers;
+the Linux restrictions add work at launch and on requests made directly to Linux. Expect compatibility work
+around startup, fonts and caches. Later, Store apps need their own permission rules and a way to use the
+desktop without getting unrestricted access to it. An administrator can opt out explicitly; Wine records it.
 
-**What you have to decide.**
-1. Whether a program that stops working under the confinement is a bug of ours (fix it) or of the program (turn the
-   confinement off for it). An off switch exists from day one (part 7).
-2. Whether Store applications get containment before the first release (BXAML-96 says yes; it needs the session-bus
-   route of BAPPS-3 first).
-3. Whether we ever want a privileged helper (a second Unix uid per sandbox). I advise against for now (part 7).
-4. Which Windows machine gives the expected answers for the probe program: the XP VM has no AppContainer and no
-   integrity levels, so the reference must be a Windows 10 or 11 machine.
+**Three decisions**
+1. Is real containment wanted now, alongside Store applications, or after the feature-complete milestone?
+   Advice: start the Windows comparison and Wine-server checks (a and b) now, follow with Linux enforcement
+   (c), and do the broader permissions and desktop work (d) with Store applications.
+2. For the shared X11 display, may we say plainly that a program with windows cannot be shut in there?
+3. Should each sandbox run as a second Unix user? Advice: no; it adds a privileged helper and complicates
+   ordinary Wine process management.
 
 ## 1. What Windows promises
 
@@ -54,7 +48,7 @@ Sources: [Mandatory Integrity Control](https://learn.microsoft.com/en-us/windows
 | Restricted token, restricting SID = NULL (Chromium "lockdown") | Both the ordinary SID check and the restricting SID check must grant access; nearly all ordinary protected objects fail | Same two checks | Chromium's locked-down renderer does not get direct networking; exact socket result to measure | Opening a new process handle follows its access list; query, memory access and termination are separate rights | Depends on integrity, desktop and job |
 | Low integrity | The ordinary access list still applies. Default `NO_WRITE_UP` does not deny reads; an explicit `NO_READ_UP` label can | Unlabeled objects count as Medium on Windows; writes to higher objects are denied by default | Not a general network restriction | Higher targets with `NO_WRITE_UP` deny write-like rights; read and query depend on object policy and requested rights | [UIPI](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput) restricts interaction with higher windows |
 | Untrusted integrity | Same rules as Low, with a lower threshold for explicit `NO_READ_UP` | A Low label is now higher too | Not a general network restriction | Same rule, lower integrity | Same rule, lower integrity |
-| AppContainer | Both the user/group and the container side must grant access: package SID, capability, or `ALL APPLICATION PACKAGES` on the container side | Only where both sides and integrity allow; package data/registry virtualization | Capability-specific (e.g. `internetClient`, `privateNetworkClientServer`); see [loopback rules](https://learn.microsoft.com/en-us/windows/uwp/communication/interprocess-communication) | Container isolation; test individual process and named-object rights rather than assuming nothing is visible | Window isolation in addition to Low integrity |
+| AppContainer | Both the user/group and the container side must grant access: package SID, capability, or `ALL APPLICATION PACKAGES` on the container side | Only where both sides and integrity allow; package data/registry virtualization | [Capability-specific](https://learn.microsoft.com/en-us/windows/apps/develop/networking/networking-basics); test loopback separately from Internet/LAN | Container isolation; test individual process and named-object rights rather than assuming nothing is visible | Window isolation in addition to Low integrity |
 | LPAC (AppContainer without `ALL APPLICATION PACKAGES` grants) | Ordinary package-wide grants no longer suffice; rights need a package, capability or applicable restricted-package grant | Same dual test, with narrower grants | Capability-specific | As AppContainer, with narrower grants | As AppContainer |
 | Job limits | — | — | — | Process count, memory, CPU, kill-on-close, no breakaway | UI limits: clipboard, global atoms, handles of outside windows, desktop switch, `SystemParametersInfo` |
 | Alternate desktop | — | — | — | — | Own window station / desktop: no hooks or messages to the user's desktop |
@@ -76,9 +70,9 @@ The Windows probe in step a supplies those answers.
 | Inherited server socket (`WINESERVERSOCKET`) | client, child processes | `server.c:1690`, `:1693`, `:1706` |
 | Per-thread request/reply pipes (`pipe`, sent to the server) | client | `server.c:1599` |
 | NT file opens (`NtCreateFile` → `open_unix_file` → request `create_file`) | **server**, Unix name chosen by the client | `dlls/ntdll/unix/file.c:4512`, `:4293`; `server/file.c:1025`, `:216`, `:327`; `server/fd.c:2119`, `:2005` |
-| NT name → Unix name, case-insensitive lookup, `opendir` | client | `dlls/ntdll/unix/file.c:3516`, `:2369` |
-| Rename/hard link (`FileRenameInformation[Ex]`, `FileLinkInformation[Ex]`) | client resolves destination, **server** mutates it | `dlls/ntdll/unix/file.c:5250–5330`; `server/fd.c:3647` (`set_fd_name_info`), `:3185–3306` (`set_fd_name`) |
-| Delete and delete-on-close | **server** queues disposition or unlinks on close | `dlls/ntdll/unix/file.c:5220`, `:5239`; `server/fd.c:3636` (`set_fd_disp_info`), `:3112–3183`, `:1058–1071`; open-time flag at `:2130`, `:2330` |
+| NT name → Unix name, case-insensitive lookup, `opendir`; query attributes by name | client (`NtQueryFullAttributesFile` uses `get_file_info`) | `dlls/ntdll/unix/file.c:3516`, `:2369`, `:4755–4790` |
+| Rename/hard link (`FileRenameInformation[Ex]`, `FileLinkInformation[Ex]`) | client resolves destination, **server** mutates it | `dlls/ntdll/unix/file.c:5250–5330`; `server/fd.c:3647` (`set_fd_name_info`), `:3189–3306` (`set_fd_name`) |
+| Delete and delete-on-close | **server** queues disposition or unlinks on close; `NtDeleteFile` opens with `DELETE` and delete-on-close | `dlls/ntdll/unix/file.c:4731–4748`, `:5220`, `:5239`; `server/fd.c:3636` (`set_fd_disp_info`), `:3112–3183`, `:1058–1071`; open-time flag at `:2130`, `:2330` |
 | Descriptor of a handle handed to the client | server → client (`SCM_RIGHTS`) | `server/fd.c:3496`, `:3509`; `server/request.c:584` |
 | Built-in `.so` DLLs | client, `open` + `dlopen` | `ntdll/unix/loader.c:932`, `:1067`, `:1099` |
 | NLS tables (`locale.nls`, `l_intl.nls`, code pages) | client | `ntdll/unix/env.c:119`, `:133`, `:2396` |
@@ -146,26 +140,28 @@ checks (`file.c:469–506`). None is a general pre-operation check for the reque
 
 ## 3. When to confine
 
-**Chromium on Windows (C8/C9).** In [`sandbox/policy/win/sandbox_win.cc`](https://github.com/chromium/chromium/blob/6766db36552b83a374f19a9cf57c6ff7db0399c3/sandbox/policy/win/sandbox_win.cc),
+**Chromium on Windows (C8/C9).** In [`sandbox/policy/win/sandbox_win.cc:218`](https://github.com/chromium/chromium/blob/6766db36552b83a374f19a9cf57c6ff7db0399c3/sandbox/policy/win/sandbox_win.cc#L218),
 `AddDefaultConfigForSandboxedProcess` sets Low at creation, delayed Untrusted, and `USER_RESTRICTED_SAME_ACCESS`
-then `USER_LOCKDOWN`. [`PolicyBase::MakeTokens`](https://github.com/chromium/chromium/blob/main/sandbox/win/src/sandbox_policy_base.cc)
-makes the lockdown primary; [`CreateRestrictedToken`](https://github.com/chromium/chromium/blob/main/sandbox/win/src/restricted_token_utils.cc)
-puts the NULL SID in its restricting list. [`CreateSandboxProcess`](https://github.com/chromium/chromium/blob/main/sandbox/win/src/broker_services.cc)
+then `USER_LOCKDOWN`. [`PolicyBase::MakeTokens`](https://github.com/chromium/chromium/blob/6766db36552b83a374f19a9cf57c6ff7db0399c3/sandbox/win/src/sandbox_policy_base.cc#L561)
+makes the lockdown primary; [`CreateRestrictedToken`](https://github.com/chromium/chromium/blob/6766db36552b83a374f19a9cf57c6ff7db0399c3/sandbox/win/src/restricted_token_utils.cc#L126)
+puts the NULL SID in its restricting list. [`CreateSandboxProcess`](https://github.com/chromium/chromium/blob/6766db36552b83a374f19a9cf57c6ff7db0399c3/sandbox/win/src/broker_services.cc#L264)
 starts suspended with that primary and sets the stronger initial thread token.
-[`TargetServicesBase::LowerToken`](https://github.com/chromium/chromium/blob/main/sandbox/win/src/target_services.cc)
+[`TargetServicesBase::LowerToken`](https://github.com/chromium/chromium/blob/6766db36552b83a374f19a9cf57c6ff7db0399c3/sandbox/win/src/target_services.cc#L127)
 lowers process integrity **then** calls `RevertToSelf`. The primary's restricting SID is known at creation; the
 final integrity is not. Rights already granted to handles opened with the stronger thread token survive lowering
 unless the program closes them, as on Windows. The file check must use the effective token at the time of access.
 
 The checked upstream revision does **not** show both GPU and network running as LPACs:
 
-- [`NetworkInitializeConfig`](https://github.com/chromium/chromium/blob/6766db36552b83a374f19a9cf57c6ff7db0399c3/content/browser/service_host/utility_sandbox_delegate_win.cc)
-  calls its policy LPAC in a comment and selects unrestricted token levels. But `SetupAppContainerProfile`'s
-  `kNetwork` branch grants Internet/private-network capabilities and does not enable LPAC; the
-  [`AppContainerBase` constructor](https://github.com/chromium/chromium/blob/6766db36552b83a374f19a9cf57c6ff7db0399c3/sandbox/win/src/app_container_base.cc)
-  starts the opt-out flag at false. That path is AppContainer, not proven LPAC by the comment.
-- The GPU delegate's [`InitializeConfig`](https://github.com/chromium/chromium/blob/6766db36552b83a374f19a9cf57c6ff7db0399c3/content/browser/gpu/gpu_process_host.cc)
-  selects `USER_LIMITED`; `IsAppContainerEnabledForSandbox` does not select `kGpu`. The renderer's
+- [`NetworkInitializeConfig`](https://github.com/chromium/chromium/blob/6766db36552b83a374f19a9cf57c6ff7db0399c3/content/browser/service_host/utility_sandbox_delegate_win.cc#L78)
+  calls its policy LPAC in a comment and selects unrestricted token levels. But the
+  [`kNetwork` branch of `SetupAppContainerProfile`](https://github.com/chromium/chromium/blob/6766db36552b83a374f19a9cf57c6ff7db0399c3/sandbox/policy/win/sandbox_win.cc#L426)
+  grants Internet/private-network capabilities and does not enable LPAC; the
+  [`AppContainerBase` constructor](https://github.com/chromium/chromium/blob/6766db36552b83a374f19a9cf57c6ff7db0399c3/sandbox/win/src/app_container_base.cc#L256)
+  defaults to regular AppContainer. [`StartupInformationHelper`](https://github.com/chromium/chromium/blob/6766db36552b83a374f19a9cf57c6ff7db0399c3/sandbox/win/src/startup_information_helper.cc#L188)
+  uses that flag for the package opt-out.
+- The GPU delegate's [`InitializeConfig`](https://github.com/chromium/chromium/blob/6766db36552b83a374f19a9cf57c6ff7db0399c3/content/browser/gpu/gpu_process_host.cc#L414)
+  selects `USER_LIMITED`; `IsAppContainerEnabledForSandbox` (`sandbox_win.cc:808`) does not select `kGpu`. The renderer's
   `AddAppContainerPolicy` is a separate feature-gated lowbox path, not evidence that all renderers are LPAC.
 
 Those are upstream source facts, not measured Edge/WebView2/Electron policies. Inspect the actual product tokens
@@ -185,155 +181,268 @@ Kernel facts:
   6 = 6.12 signal and abstract-socket scopes, 7 = 6.15 audit logging flags. ABI meanings from the kernel docs'
   "Previous limitations" section; ABI-to-release mapping from the [rust-landlock `ABI` enum](https://docs.rs/landlock/latest/landlock/enum.ABI.html),
   which links each to its kernel commit. **Debian 13's 6.12 has ABI 6**: none of TSYNC, pathname sockets or UDP.
-- **The answer for 6.12:** confine in the creating process **after `fork`, before `execv`** (`process.c:754`–`:785`):
-  after `fork` only one thread exists, so no thread is missed, and both filters survive `execv`. No program code of
-  the child has run yet, so the child cannot skip it.
+- **The answer for 6.12 (C4):** install in the single-threaded grandchild in `spawn_process`
+  (`dlls/ntdll/unix/process.c:467`, `:486–488`), before the loader runs. `:754–785` is `fork_and_exec` for native
+  Unix programs. At the existing `sysrun_prepare_child` site (`:515`), drop the system group first, then set
+  `no_new_privs`, apply Landlock, and install seccomp last. Prepare the ruleset, filter, loader paths, arguments,
+  environment, and fd allowlist in the spawner before forking. The existing `build_argv`/`putenv` at `:507–523`,
+  `sysrun_prepare_child`'s `putenv` (`sysrun.c:203–217`), and loader `asprintf`/`strdup` (`loader.c:447–517`)
+  are **not** an allocation-free path today. For a multithreaded spawner the child must do only safe
+  [post-fork operations](https://man7.org/linux/man-pages/man2/fork.2.html) and the prepared syscalls, then
+  `execve` or `_exit`. If any requested layer fails, terminate the child and report launch failure; never fall back
+  to running without it.
 
-Who decides: the **server** knows the new process's token (`token.c:152` integrity, `:155` AppContainer, restricting
-SIDs). It should return a "confinement level" in the reply to the creation request, and the parent's ntdll applies
-it. A malicious *parent* could skip it, but a parent can already do anything the child could. To catch a buggy or
-foreign parent, the server can verify at the child's `init_process_done`: `/proc/<pid>/status` shows `NoNewPrivs: 1`
-and `Seccomp: 2` (filter mode); if not, refuse the process. Landlock membership of another process is not visible
-on 6.12 as far as I know (experiment: restrict a child, read its `/proc/<pid>/status` and `fdinfo`; if nothing shows,
-the server relies on seccomp's visibility plus a filter that is only installed together with Landlock).
+**Decision and admission (C5).** In `server/process.c:new_process` (`:1587`, reply near `:1981–1990`) decide from the
+child's actual primary token and the actual spawner's confinement state. Bind the decision to that launch and its
+server socket. The ntdll making the request (`dlls/ntdll/unix/process.c:1019`, `:1069`, `:1150`) consumes the reply.
+On 6.12 enable per-message kernel `SCM_CREDENTIALS` and `SCM_PIDFD` on the server end and require matching live
+sender identity on first-thread bootstrap transfers. Reuse the strict receive pattern for protected dialogs
+(`server/process.c:144–169`; `server/request.c:377–439`, `:460–474`); ordinary clients do not get this production
+check today (`request.c:484–524` is test-guarded). Bind the pinned process to the startup pipe ends as well.
+`init_first_thread` (`server/thread.c:1948`) must admit that process before sending replies/devices or serving
+other requests; never use its claimed Unix PID (`:1969`) as authority. On a socketpair `SO_PEERCRED` identifies the
+maker, not the eventual sender ([unix(7)](https://man7.org/linux/man-pages/man7/unix.7.html)).
 
-A thread token lowered later (`RevertToSelf` in a process that was not created confined) cannot be followed by the
-kernel: such a process gets only the server-side checks of step 2. That matches Chromium, which always creates
-renderers with the lockdown primary token.
+Read [`/proc/<pid>/status`](https://man7.org/linux/man-pages/man5/proc_pid_status.5.html) for the pinned live
+sender: require `NoNewPrivs: 1` and `Seccomp: 2` when a profile is expected. `Seccomp: 2` means **some** filter,
+possibly Flatpak's or a systemd unit's; neither field proves our filter or Landlock. On 6.12 there is no verified
+Landlock membership check here. This catches launcher mistakes; the trust boundary is the trusted spawner's
+fail-closed setup plus the server's own authorization, not a claim that a willing stronger parent is contained.
+
+### Other launch routes and combinations
+
+- **Elevated parent:** `new_process` already replies with `keep_group` (`server/process.c:1986`).
+  `token_keeps_system_group` excludes narrowing tokens (`server/token.c:1616–1644`); `sysrun_prepare_child`
+  drops effective and saved group (`dlls/ntdll/unix/sysrun.c:203–217`). Preserve that order and verify the group
+  is gone before either sandbox runs.
+- **Launcher / session 0:** when a launch is handed to the session launcher, the first requester does not spawn
+  (`server/process.c:1806–1814`; `dlls/ntdll/unix/process.c:1082–1085`). The launcher submits its own `new_process`
+  with `WEX_LAUNCH_SESSION_CHILD` (`process.c:1019–1041`; validated by `server/session0_xlaunch.c:165`); its reply
+  reaches the real spawner. Test this separately from an ordinary launch and from direct service bootstrap:
+  `wex-s0-run` itself execs (`src/wex-s0-run/wex-s0-run.c:294`, `:352`) and its launch-capability route is not a
+  `new_process` reply (`dlls/ntdll/unix/server.c:1646–1719`).
+- **Protected processes:** use one preparation/apply helper at this same pre-exec point for both designs;
+  B238 has server protection metadata (`server/process.c:1873`), not proof of this kernel policy. Coordinate
+  with WO-5's separate `wex-s0-run` entry point ([inventory](PROTECTED_PROCESSES_INVENTORY.md#L46)). Where both
+  profiles apply, intersect allowed rights or stack only the additional restrictions; neither can grant back
+  what the other denies. Test the combined profile.
+- **Descendants:** a real Unix child inherits its parent's restrictions whatever Windows token it gets.
+  Record the inherited profile from the actual spawner, not a nominated Windows parent. Don't stack the same
+  policy again in an already confined child (Landlock allows [16 layers](https://docs.kernel.org/userspace-api/landlock.html#ruleset-layers)).
+  A launch delegated to another spawner must carry the required restriction or be refused; inheritance alone
+  cannot cover that case.
 
 ## 4. The mechanisms
 
 | Mechanism | Covers | Does not cover | Cost | With Wine |
 | --- | --- | --- | --- | --- |
-| Landlock fs (ABI 1–3, 5) | open for read/write/exec, readdir, create/remove/rename/link, truncate, device ioctl | `stat`, `chmod`, `chown`, xattrs, `utimes`; connect to **pathname** Unix sockets; descriptors already open or received | µs per rule at start; small per path walk | Fits: received descriptors from the server keep working; DLLs and NLS are read-only reads |
+| Landlock fs (ABI 1–3, 5) | open for read/write/exec, readdir, create/remove/rename/link, truncate, device ioctl | `stat`, `chmod`, `chown`, xattrs, `utimes`; pathname Unix sockets on 6.12; descriptors already open or received | ruleset build at start; checks at path walks/open, not ordinary reads/writes | Wine DLLs and NLS need direct reads; the server must still limit the fds it gives out |
 | Landlock TCP (ABI 4) | TCP `bind`/`connect` by port | UDP, other families; sockets made by the server | small | Little use: Winsock sockets are the server's (`sock.c:1933`) |
 | Landlock scopes (ABI 6) | signals to and abstract Unix sockets outside the domain; also `ptrace`/`/proc/<pid>/mem` of outside processes (since ABI 1) | pathname sockets | none | Measured in GATES (signals, `ptrace`, `process_vm_readv`, `/proc/<pid>/mem` refused) |
-| seccomp-bpf | any system call by number and integer arguments, per architecture: also Windows code doing `syscall` or `int 0x80` itself | pointer arguments (paths, socket addresses) | tens of ns per call | Our WoW64 has no 32-bit Unix code: **every i386 and x32 system call can be refused** (GATES measured the entry). Wine uses `socketpair`, `pipe`, `sendmsg`, `recvmsg`, `futex`, `mmap`; must stay allowed. A denylist is robust against new glibc; an allowlist hurts (Chromium's experience, part 6) |
-| Syscall user dispatch ([docs](https://docs.kernel.org/admin-guide/syscall-user-dispatch.html), 5.11) | sends system calls from outside a code range to a signal handler | not a security boundary: the process can turn it off | per trapped call: a signal | For emulation, not containment |
+| seccomp-bpf | calls by number and scalar arguments; also direct syscalls from Windows code, including alternate syscall ABIs | pointer arguments, per-operation policy on `io_uring` submissions | filter setup at start; evaluated on syscall entry; measure on release kernel | WoW64 uses native 64-bit Unix code; reject i386/x32 **Linux entries**, not 32-bit Windows applications (GATES) |
+| Syscall user dispatch ([docs](https://docs.kernel.org/admin-guide/syscall-user-dispatch.html), 5.11) | redirects syscalls to a signal handler based on code range and process-controlled selector | not a security boundary | per trapped call: a signal | For emulation, not containment |
 | User + mount namespaces | hide paths, including pathname sockets (X11, bus, server directory) | nothing by itself | ~ms at start | Our server directory and the prefix must be bound in; unprivileged user namespaces are allowed on Debian 13 (not on Ubuntu 24.04 without an AppArmor profile) |
-| PID namespace | hides other processes in `/proc` | — | small | **Breaks** today: the client tells the server its own `getpid()`; inside a PID namespace that number is wrong. The server would have to take the pid from `SO_PEERCRED` (translated by the kernel) |
-| Network namespace | client-made sockets | server-made sockets (all Winsock) | ~ms | Little use, see Landlock TCP |
-| IPC namespace | SysV IPC, POSIX message queues | `/dev/shm` files (a mount question) | small | Wine uses server-made memfds (`server/mapping.c:403`); harmless |
+| PID namespace ([man page](https://man7.org/linux/man-pages/man7/pid_namespaces.7.html)) | hides outside processes when paired with the right `/proc` mount | shared fds, server objects | namespace and `/proc` setup at start | Would break the self-reported PID/TID (`dlls/ntdll/unix/server.c:1781`; `server/thread.c:1969–1970`). Use receiver-namespace per-message credentials and a pidfd, **not** pair-maker `SO_PEERCRED`; review thread IDs too |
+| [Network namespace](https://man7.org/linux/man-pages/man7/network_namespaces.7.html) | separate interfaces, IP stack and abstract Unix-socket namespace | pathname sockets, already-passed fds, server-made Winsock sockets | setup at launch | Does not replace the server's socket policy |
+| [IPC namespace](https://man7.org/linux/man-pages/man7/ipc_namespaces.7.html) | SysV IPC, POSIX message queues | `/dev/shm` files (a mount question), passed fds | setup at launch | Preserve Wine's server-made memfds (`server/mapping.c:403`) |
 | Second uid via privileged helper | everything by Unix rights | — | helper at start | Needs root help; the server (unprivileged) could no longer `ptrace` or write `/proc/<pid>/mem` of the child; our `sysrun` group machinery would grow. Owner decision |
 | AppArmor | paths, sockets, signals, by profile | per-process dynamic policy needs root to load | none | Only as a packaged, fixed profile; not the tool here |
-| cgroups v2 | job limits: memory, CPU, pids, `cgroup.kill` (5.14) | UI limits | small | Via systemd's delegated user subtree; UI limits stay in win32u/server |
-| `no_new_privs` | setuid gains | — | none | Required for unprivileged seccomp and Landlock |
-| `PR_SET_DUMPABLE 0` | `ptrace` and `/proc/<pid>/{mem,fd,environ}` by same-uid processes (owned by root) | — | none | GATES finding: open `/proc/self/mem` first, then become non-dumpable |
-| Yama `ptrace_scope` | ptrace of non-descendants | — | — | 0 on Debian; do not rely on it |
+| [cgroups v2](https://docs.kernel.org/admin-guide/cgroup-v2.html) | job limits: memory, CPU, pids, `cgroup.kill` (5.14) | UI limits | setup/attach per job; per-controller accounting | Via systemd's delegated user subtree; UI limits stay in win32u/server |
+| [`no_new_privs`](https://man7.org/linux/man-pages/man2/PR_SET_NO_NEW_PRIVS.2const.html) | privilege gains across `execve` | privileges already held | one call at launch | Required for unprivileged seccomp and Landlock on 6.12 |
+| [`PR_SET_DUMPABLE 0`](https://man7.org/linux/man-pages/man2/PR_SET_DUMPABLE.2const.html) | Same-UID attach and ptrace-gated `/proc/<pid>/{mem,fd,environ}` | already-open fds, privileged readers, ordinary signals | one call; subsequent ptrace permission check | GATES finding: open `/proc/self/mem` first, then become non-dumpable; validate server access |
+| [Yama `ptrace_scope`](https://docs.kernel.org/admin-guide/LSM/Yama.html) | can restrict ptrace beyond usual permissions | not signal or filesystem policy | ptrace permission check | 0 on measured Debian; do not rely on it |
 
-Note on Landlock and pathname sockets: `connect` to a pathname Unix socket is not a Landlock file right on 6.12
-(`LANDLOCK_ACCESS_FS_RESOLVE_UNIX` arrives with ABI 9, Linux 7.1; from then on Landlock alone could close X11,
-the bus and Pulse while still allowing a chosen socket, e.g. a filtered bus proxy). Therefore on 6.12
-pathname sockets (X11's `/tmp/.X11-unix/X0`, the session bus, Pulse, Wayland) are closed in step 1 by **seccomp**:
-`socket()` with family `AF_UNIX`, `AF_INET`, `AF_INET6`, `AF_NETLINK` is refused (the family is an integer argument,
-which seccomp can see); `socketpair` stays allowed. Descriptors that exist before the confinement (the inherited
-server socket) keep working, which is the point.
+### Proposed first filter (C7; step c, x86-64 host only)
+
+This is a denylist for a headless NULL-restricted child, **not** a complete syscall audit or a profile for GPU,
+network or Store processes. References: [seccomp(2)](https://man7.org/linux/man-pages/man2/seccomp.2.html),
+[clone(2)](https://man7.org/linux/man-pages/man2/clone.2.html),
+[io_uring(7)](https://man7.org/linux/man-pages/man7/io_uring.7.html), [Landlock 6.12](https://docs.kernel.org/6.12/userspace-api/landlock.html).
+“No direct call found” means a source search in ntdll Unix, win32u and drivers, not a claim about libc or plugins.
+
+| Linux call / condition | Answer | Reason | Wine caller today |
+| --- | --- | --- | --- |
+| Non-native audit arch (including i386); x32 syscall numbers on x86-64 | Kill process | No alternate Linux syscall ABI in this profile | No legitimate caller on this WoW64 setup; GATES documents both entries |
+| `socket` (all families); reject `socketpair` except connected Unix stream/seqpacket (with ordinary fd flags) | `EPERM` otherwise | No new external endpoints; 6.12 Landlock does not mediate pathname sockets; no datagram pairs | `ntdll/unix/server.c:1495` fresh connection; `ntdll/unix/virtual.c:3085`, `:3171` PE-cache broker; `socketpair` needed by `process.c:999`, `server.c:1661` |
+| `io_uring_setup`, `io_uring_enter`, `io_uring_register` | `EPERM` | Ring operations, including socket work, are not individually checked by syscall seccomp; do not inherit rings either | No direct call found |
+| `clone3` | `ENOSYS` | Flags are behind a pointer; let libc fall back to legacy `clone` | No direct call; `pthread_create` in `ntdll/unix/thread.c:1365`, and `fork` in `process.c:486–488` |
+| `clone` with namespace flags; `unshare`, `setns` | `EPERM` | No new namespace privileges or joins; allow ordinary thread/process creation | No direct namespace call found; thread/fork callers as above |
+| `userfaultfd`; `bpf` | `EPERM` | Reduce kernel surface; do not allow `/dev/userfaultfd` either | `kernel_writewatch_init` calls `userfaultfd` and falls back (`ntdll/unix/virtual.c:407–412`, `:547`); no direct `bpf` found |
+| `ptrace`, `process_vm_readv`, `process_vm_writev`, `pidfd_getfd` | `EPERM` | No cross-process inspection, injection or fd import from the client | No client call found; leave wineserver's own operations outside the filter |
+| File metadata setters (`chmod`/`chown` variants, xattr setters/removers, `utime` family); SysV IPC | `EPERM` unless a reviewed rule is needed | Landlock does not constrain these host changes / IPC on 6.12 | `fsetxattr` in `ntdll/unix/file.c:408`, `fchmod` at `:1453`; check affected NT operations. No direct SysV IPC call found in the searched paths |
+| `pipe`, permitted `socketpair`, `sendmsg`/`recvmsg` on approved fds, normal memory/sync calls | Allow | Inherited connection, thread startup, shared memory and synchronization still need them | `ntdll/unix/server.c:1001`, `:1035`, `:1322`; `process.c:999`; audit received fds, don't infer safety from the syscall alone |
+
+On 7.1+ Landlock's pathname-socket rule can select a specific endpoint (e.g. a filtered bus proxy). On 6.12
+don't inherit or later hand out unreviewed X11, bus, audio, terminal, device or network fds. Block direct arbitrary
+connections; a deliberately passed broker channel is a separate capability, not a general socket exception.
 
 ## 5. The holes beside files
 
 | Hole | Today | Closed by | Note |
 | --- | --- | --- | --- |
-| X11 connection (screen read, `XSendEvent`, `XTest`) | open to every process | step 1: seccomp `socket(AF_UNIX)` refused, Landlock abstract scope for `@/tmp/.X11-unix` | A renderer needs no X11. A confined program *with* windows (Store app) cannot be protected on X11 at all: X has no per-client isolation (SECURITY extension is not used by toolkits). **Left on purpose on X11**; say so to the user |
-| Wayland compositor | open | step 4: the compositor gives a confined client a socket created with `wp_security_context_v1` ([protocol](https://wayland.app/protocols/security-context-v1)), and refuses screen capture, virtual input and layer-shell for it | Needs the compositor to honour it (ours can); the client gets the descriptor before confinement |
-| Session bus, `wexhost` | open (BAPPS-3) | step 1 for renderers (no `socket`); step 4 for Store apps: a filtering proxy (`xdg-dbus-proxy`, as Flatpak) or the starter reached through the wineserver | BAPPS-3's "another route" |
-| Shell's pipes, named pipes | Windows objects in the server, token-checked | already server-side | The pipe's DACL must deny Low/AppContainer where Windows would; check on the shell's pipes (not done here) |
-| wineserver protocol | a confined client can send any request | server-side token checks (exist for objects); step 2 adds files | The largest residual surface: a bug in any request handler is an escape. Equivalent to Windows' kernel attack surface, not worse in kind |
-| New wineserver connection | open (master socket under `/tmp/.wine-<uid>`) | step 1: seccomp `socket`; Landlock denies the directory | Otherwise a confined process could start fresh with the user's full token |
-| `ptrace`, signals, `/proc/<pid>/mem` of other user processes | open (Yama 0) | step 1: Landlock (scopes, ABI 1 ptrace rule, ABI 6 signals) | Measured in GATES. Outside processes can still ptrace the confined one; harmless (they are stronger) |
-| `/proc/self/fd`, `/proc/<pid>` reading | readable | Landlock: allow `/proc/self` only via the read rule on `/proc`; other `/proc/<pid>` of outside domains are refused by the ptrace rule for `mem`, but `cmdline`, `status` stay readable | Information only; a PID namespace would hide it but breaks the pid protocol (part 4) |
-| TCP/UDP to localhost and outside | open, sockets made by the server | step 2: server checks the token's capabilities in `sock.c` before `socket()` (`sock.c:1933`) and `connect` (`:2738`); seccomp blocks client-side sockets | Windows: AppContainer without `internetClient` gets no network; loopback blocked |
+| X11 connection (screen and input access) | ordinary clients can connect to the shared display | c denies new sockets for headless clients; don't hand them a display fd | **No containment claim for a windowed app on the shared X11 display.** See [Flatpak's permissions guidance](https://docs.flatpak.org/en/latest/sandbox-permissions.html) |
+| Wayland compositor | ordinary connection (§2) | d: require a tagged socket via [`security-context-v1`](https://wayland.app/protocols/security-context-v1); policy denies capture, virtual input and privileged shell roles | A label alone does not enforce policy; verify our compositor's registry globals and denied requests |
+| Session bus, `wexhost` | open (BAPPS-3) | c denies new sockets; d uses a filtering proxy (`xdg-dbus-proxy`) or a narrow starter reached through the server | Don't pass the unrestricted bus |
+| Shell's pipes, named pipes | Windows objects in the server | existing checks where applied; d adds the container-side check | Audit shell pipe ACLs and passed fds; no parity claim yet |
+| wineserver protocol | required connection | leave the bound channel; b adds file and socket decisions; c checks bootstrap | The server remains trusted. Audit other fd producers and privileged request handlers before claiming coverage |
+| New wineserver connection | ordinary connection (§2) | c denies socket creation; don't inherit unbound launch channels | Keep only the already-bound server channel |
+| `ptrace`, signals, `/proc/<pid>/{mem,fd}` of other user processes | same-UID access subject to DAC, dumpability and Yama | c: Landlock's ptrace domain rule and ABI 6 signal scope, with seccomp in depth | See GATES. The trusted outside server must still be able to manage the child |
+| Other `/proc` information | some process metadata visible | c: no blanket `/proc` read rule; grant only specific self-files if needed | `stat` and similar metadata can still reveal information. A PID namespace is separate work (§4) |
+| TCP/UDP to localhost and outside | open, sockets made by the server (§2) | b: deny new Winsock sockets to the NULL-restricted token; c denies client sockets; d adds per-capability policy | A deliberately authorized fd is different from a new connection |
 | Shared memory `/dev/shm`, memfd | open | Landlock: no write to `/dev/shm` | Wine's own sections are server-made memfds or `tmpmap-*` files in the server directory (`server/mapping.c:403`, `:410`–`:424`), received as descriptors, so denying the server directory to the client does not break them; libpulse/Mesa use of `/dev/shm` unverified |
-| DNS in the client | open | step 1: refusing `socket(AF_INET*)` in the client also stops `getaddrinfo` (`ws2_32/unixlib.c:753`) | Right for renderers (Chromium resolves in its network service); a network-service profile (step 5) must allow it or resolve in the server |
+| DNS in the client | open | c denies new sockets; network-backed lookups fail (`dlls/ws2_32/unixlib.c:753`) | Local resolution without a socket can still work; later network profile must preserve authorized resolution |
 | `/dev/dri` | open | Landlock: renderer gets no read/write; GPU process allowed, `IOCTL_DEV` (ABI 5) cannot be narrowed further | GPU drivers are a known escape surface; Chromium accepts it for the GPU process too |
-| Clipboard, global atoms, hooks | server objects | job UI limits and UIPI in server/win32u (exist partly; not checked here) | On X11 the clipboard is also an X selection: same as the X11 row |
+| Clipboard, global atoms, hooks | current Wine parity unverified | check job UI limits and UIPI separately from Linux resource groups | On X11 the clipboard is also an X selection: same as the X11 row |
 
 ## 6. What others did
 
-- **Chromium on Linux** ([design](https://chromium.googlesource.com/chromium/src/+/main/docs/linux/sandboxing.md)):
-  layer 1 is a namespace sandbox (user, PID, network namespace, chroot to an empty directory) started from a
-  *zygote* that is forked before any untrusted input; layer 2 is seccomp-bpf (allowlist per process type, in
-  `sandbox/policy/linux/`). Files are reached through a **broker process** that checks a path allowlist and passes
-  descriptors (`sandbox/linux/syscall_broker/`); seccomp traps `open` in the renderer into a `SIGSYS` handler that asks
-  the broker. Learned: allowlists break with every glibc and driver update (a constant maintenance cost); the GPU
-  process needs wide rights; the zygote exists because forking a warm, clean process is the only safe point to set
-  per-process filters before threads appear.
-- **Firefox** ([wiki](https://wiki.mozilla.org/Security/Sandbox)): content processes with seccomp (from 2015), a
-  file broker in the parent (`security/sandbox/linux/broker/`), user/PID/network namespaces when available; levels
-  raised step by step over years, each level breaking add-ons, fonts, printing, accessibility. Learned: ship
-  levels, keep a pref to lower them (`security.sandbox.content.level`), raise them when telemetry is clean.
+- **Chromium on Linux** ([design](https://github.com/chromium/chromium/blob/main/sandbox/linux/README.md)):
+  namespace isolation and seccomp are separate layers. It uses a [zygote](https://github.com/chromium/chromium/blob/main/docs/linux/zygote.md)
+  to fork children and has a [syscall broker](https://github.com/chromium/chromium/tree/main/sandbox/linux/syscall_broker)
+  for restricted filesystem operations. Its README explicitly calls out the testing cost of syscall allowlists,
+  including calls made by dependencies. Use Wine's existing broker rather than duplicating it.
+- **Firefox** ([wiki](https://wiki.mozilla.org/Security/Sandbox), [platform notes](https://wiki.mozilla.org/Security/Sandbox/Specifics)):
+  [`SetContentProcessSandbox`](https://github.com/mozilla/gecko-dev/blob/master/security/sandbox/linux/Sandbox.cpp)
+  installs seccomp and uses a broker fd; [`SandboxLaunch.cpp`](https://github.com/mozilla/gecko-dev/blob/master/security/sandbox/linux/launch/SandboxLaunch.cpp)
+  chooses namespaces by process type, availability and level. The wiki's levels describe staged rollout, not a
+  current version guarantee. The launcher records concrete compatibility limits (VirtualGL uses SysV shared
+  memory; Intel media driver constrains IPC isolation). We can stage policies without silently dropping a layer.
 - **Flatpak / bubblewrap** ([bubblewrap](https://github.com/containers/bubblewrap)): user and mount namespaces,
   `--bind` only what the manifest asks, a seccomp denylist, `xdg-dbus-proxy` for the bus, portals for files the user
-  picks. Learned: X11 access makes the sandbox leaky (Flatpak says so); the bus proxy and portals are the work, not the
-  namespaces. A setuid bubblewrap was needed where user namespaces are off.
-- **Steam pressure-vessel**: a bubblewrap container for runtime libraries, not for security; Proton (Wine) runs
-  inside it unchanged. Shows Wine works under bubblewrap with the server directory and prefix bound in.
-- **Wine / CrossOver**: I found no merged containment work in upstream Wine; WineHQ discussions treat Wine as
-  "not a sandbox" ([WineHQ FAQ](https://gitlab.winehq.org/wine/wine/-/wikis/FAQ)). Chromium under Wine runs with
-  `--no-sandbox` in many guides. CodeWeavers have not published a sandbox design that I could find. Not certain;
-  a search of wine-devel for "landlock" and "seccomp" is the experiment.
+  picks. X11 access weakens the boundary; proxies and portals are part of the policy, not replaced by namespaces.
+  Bubblewrap's README notes that the old setuid fallback was removed.
+- **Steam pressure-vessel**: Valve's [runtime documentation](https://github.com/ValveSoftware/steam-runtime)
+  describes a namespace container for library compatibility used by Proton. This is evidence for running a Wine
+  stack in a container, not for confining one token inside a shared Wine server. Exact bind mounts unverified.
+- **Wine / CrossOver**: unverified prior work. The [WineHQ FAQ](https://gitlab.winehq.org/wine/wine/-/wikis/FAQ)
+  is a lead, not evidence that nobody has attempted this. Search wine-devel, the Wine tracker and public
+  CodeWeavers materials for token-keyed OS containment before making a novelty claim.
 
 ## 7. The plan
 
-Each step is useful alone. The probe program (`tests/sandbox_probe`, a Windows program built for i386 and
-x86_64) starts children with each kind of token and lets each try a fixed list — read `C:\windows\system32\kernel32.dll`,
-read and write `%USERPROFILE%\Documents\x`, write `LocalLow`, read `Z:\home\<user>\.ssh` via NT and via a raw
-`openat` system call, connect to `/tmp/.X11-unix/X0`, to the session bus, a TCP connect to 127.0.0.1 and to an
-outside address, `OpenProcess` of the parent, `kill` of a user process, `ptrace`, a fresh wineserver connection,
-`int 0x80` — and prints yes/no per row. On Windows 10/11 the same binary gives the expected column; rows that
-cannot exist there (raw Linux calls) are expected "no". Each step adds rows that must turn from yes to no; all other
-rows must stay as they were, and the existing regression set (including a 32-bit program) must pass.
+**Order: a → b → c → d.** Do b before c: a Linux-only restriction still leaves the ordinary Windows file API
+able to ask the unrestricted server to write on the child's behalf. An attack written for Windows need not use
+Linux-specific calls. Neither b nor c alone is containment; reserve that label for a verified combined profile.
 
-**Off switch, from step 1:** a registry value `HKLM\Software\Wine\Sandbox\Enable` (0 = off) and per-program
-`HKCU\Software\Wine\AppDefaults\<exe>\Sandbox` (0 = off), read by the server; plus `WINE_NO_SANDBOX=1` for a
-developer. Chromium's own `--no-sandbox` keeps working as on Windows (it then asks for no restricted token).
+| Step | Deliverable | Rough implementation size / developer time (guesses, not measured) |
+| --- | --- | --- |
+| **a. Probe and reference** | Same 32- and 64-bit Windows test program; record Windows 10/11 answers and the Wine baseline. Windows measurement is separate work in progress | 200–400 lines, 3–5 days |
+| **b. Server first** | File authorization for restricted callers and no new Winsock sockets for NULL-restricted callers | 500–900 lines, 2–4 weeks |
+| **c. Linux restrictions** | Headless NULL-restricted launches only; Landlock, seccomp and early admission | 500–900 lines, 2–3 weeks |
+| **d1. Low and AppContainer** | File integrity defaults and the separate container-side check across object classes, including LPAC; only then provision system and package grants (§2) | 800–1,500+ lines, 4–6+ weeks |
+| **d2. Store apps** | BXAML-96 after BAPPS-3: activation, package files, Wayland, and filtered IPC; capability-specific device/network integration | 600–1,200+ lines, 3–6+ weeks |
+| **d3. Jobs** | Add kernel resource groups for memory/CPU/process limits to `server/process.c:create_job` (`:2639`); prototype delegated cgroup v2 and `cgroup.kill`, not Windows UI rules | 250–500 lines, 1–2 weeks |
 
-| Step | What it protects | May break | Files | Size |
-| --- | --- | --- | --- | --- |
-| **1. Kernel floor for locked-down children.** Server marks a new process "confined" when its primary token is NULL-restricted, Untrusted, or LPAC; the parent's ntdll after `fork` sets `no_new_privs`, a seccomp **denylist** (TSYNC not needed: one thread) and a Landlock domain: read+exec on `/usr`, `/lib*`, `/etc`, the Wine install, fonts and caches; read on the prefix's `windows\`; write nowhere except a private temp folder; scopes signal and abstract socket | Raw-syscall file access, X11, bus, Pulse, new server connection, ptrace/signals/`/proc/mem` of the user's processes, i386/x32 Linux calls | Renderers that open files by NT names still get them (step 2); a renderer that wants fontconfig's cache write; the client's own cache dir (`virtual.c:3390`) must point to the private folder | `server/process.c`, `server/token.c` (decide), `dlls/ntdll/unix/process.c:754` (apply), new `dlls/ntdll/unix/sandbox.c`, probe | ~300 lines, 5–7 days |
-| **2. Server as file and socket broker for confined tokens.** In `create_file`: refuse Unix names outside the prefix and the Wine install (`openat2 RESOLVE_BENEATH`); `check_object_access` with the token against the made or stored descriptor; `mode_to_sd` adds `ALL APPLICATION PACKAGES` read/execute and the Low/Medium label for system folders; in `sock.c` refuse socket creation for tokens without network capability | NT file access by token, as on Windows; network for renderers and capability-less containers | Programs relying on the made descriptors; Low processes writing outside `LocalLow` (correct, but visible) | `server/file.c`, `server/fd.c`, `server/sock.c`, `server/token.c` | ~500 lines, 2–3 weeks |
-| **3. Jobs as cgroups.** A job with limits gets a cgroup under the user's delegated systemd subtree; `cgroup.kill` for kill-on-close | Memory and process-count limits enforced by the kernel | Systems without delegation (fallback: server-side counting, as today) | `server/process.c` (job) | ~250 lines, 1 week |
-| **4. Store applications in their container** (BXAML-96, after BAPPS-3's route). Landlock rules from the manifest (package folders write, capabilities to folders), Wayland `security-context-v1` socket, bus through a filtering proxy or the server | Store app's reach to user files, screen, bus | Store apps one by one; on X11 the screen stays open (say so) | `server/token.c`, the activation code, compositor, `wexhost` | ~600 lines, 3–4 weeks; **owner decision** on order and X11 |
-| 5. GPU and network service processes | Their profiles (dri, DNS) | Drivers | as step 1 | ~150 lines each |
+**a. Measurement.** Use disposable file/directory, pipe, process and network fixtures. Record requested rights,
+success/failure and exact NTSTATUS or Winsock error. Include both ordinary and deny-only user tokens, restricting
+SIDs (including NULL), Low/Untrusted labels, AppContainer/LPAC with and without explicit grants, plus an already
+granted handle and a stronger first thread. Measure mixed-case and linked names. Linux-only kernel rows are
+**N/A** on Windows. Compare supported Windows builds and both bitnesses; XP cannot supply the newer reference rows.
 
-**Owner decisions:** step 1's list of what counts as "locked down" (I propose: NULL-restricted, Untrusted, LPAC; not
-plain Low, which on Windows may still read everything); step 4's timing; a privileged helper (second uid): advise
-**no**, because the unprivileged server would lose `ptrace` and `/proc/<pid>/mem` access to its own clients and the gain over
-Landlock+seccomp is small.
+**b. Files and sockets in the server.**
 
-**Do NOT:**
-- an **allowlist** seccomp filter: Wine's, glibc's and Mesa's system calls change with every update (Chromium's cost);
-  a denylist of dangerous calls plus Landlock gives most of the gain;
-- a **PID namespace** before the server takes pids from `SO_PEERCRED`: it breaks process identity;
-- confine **in the child after start** (in `server_init_process` or later): threads may already exist (Landlock is
-  per thread on 6.12) and program code could race;
-- trap `open` into a `SIGSYS` broker as Chromium does: we already have the server as broker; a second one doubles
-  the surface;
-- AppArmor profiles generated at run time: need root;
-- claim containment for windowed programs on X11.
+1. At `server/file.c:create_file` (`:216`, request at `:1025`, reopen at `:953`) and `server/fd.c:open_fd`
+   (`:2119`), branch early on the **effective** token (thread token if present, else primary, as in
+   `server/token.c:2434`). Enable the new file path for restricting SIDs or a deny-only user. Low by itself
+   is not an entry criterion; defer implicit labels and AppContainer profiles to d1, including combined
+   container cases. The unrestricted path adds only a cheap predicate: no new lookups, IPC, descriptor
+   construction or policy denials. Retain existing privilege and managed-profile checks.
+2. For an existing object, resolve and pin it without `O_CREAT`, truncation, or device side effects. Derive
+   its effective descriptor from that object (ordinary files: `fstat` and `mode_to_sd`, §2). Use the file generic
+   mapping and the same access evaluator as `check_object_access` (`server/token.c:2426`, `:2524`): map the
+   requested and disposition-required rights, apply deny-only matching and the restricting-SID pass, and keep
+   the granted mask, including for `MAXIMUM_ALLOWED`. Return `STATUS_ACCESS_DENIED` for policy refusal, without
+   a handle or mutation. Keep other lookup/sharing errors unless the Windows probe says otherwise. Reopen the
+   **same** object for no more Unix access than authorized; don't authorize one inode and act on a fresh
+   lookup of the name. Check the parent before `mkdir`/`O_CREAT`; for overwrite or supersede check the existing
+   object's write/delete rights as required, sharing, and any parent entry replacement before the first
+   side effect (`fd.c:2171–2225`, `:2340`). A proposed new    descriptor is not authority to create in its parent.
+3. In `set_fd_name_info`/`set_fd_name` (`server/fd.c:3647`, `:3189`), enforce source-handle rights **in the server**
+   and authorize the destination parent and any replaced entry before link, rename or unlink. The existing
+   handler gets the source with access `0` (`:3670`); it cannot substitute for the new checks. In
+   `set_fd_disp_info` (`:3636`), keep its existing `DELETE` requirement, then enforce the needed entry/parent
+   checks before queuing or committing deletion. Cover direct delete-on-close too (`:2130`, `:2330`,
+   `unlink_closed_fd` at `:1058`). Preserve the Windows distinction between already-granted handle rights and
+   authority over a **new** name. Pin parent dirfds and bind authorization and mutation to the same identity;
+   a pinned parent alone does not pin its leaf. Do not ship a check-then-rename/unlink race: if the targeted
+   Linux path cannot enforce that, fail with `STATUS_ACCESS_DENIED` for the unsafe restricted operation pending
+   a race-safe implementation. Probe parent-vs-object delete compatibility before relaxing this.
+4. Cover by-name metadata: for restricted clients route `NtQueryFullAttributesFile` (`dlls/ntdll/unix/file.c:4755`)
+   through the checked path with an explicit attribute-read check, not access `0` or a client `stat` result.
+   The local case-insensitive lookup (`:2369`, `:3516`)
+   still supplies names, not authorization. Its directory permissions are part of c. Audit fd grants and
+   alternative reopen paths, so a restricted NT handle does not carry extra Unix access.
+5. Deny new sockets for the effective NULL-restricted token at `IOCTL_AFD_WINE_CREATE` (`server/sock.c:2529`),
+   before `init_socket` (`:1904`, `:1933`). Return `STATUS_ACCESS_DENIED` at the NT interface; verify the Winsock
+   result against a (`dlls/ws2_32/socket.c:4174–4188` maps status to last error and returns `INVALID_SOCKET`);
+   match the measured result, expected `WSAEACCES`, rather than assume the mapping. Existing authorized handles
+   keep their rights; do not claim general AppContainer network filtering here.
+
+**b acceptance.** First record the old Wine outcomes. For fixtures that lack a restricting-SID grant, the
+checked NT paths must change from allowed to denied, without created files, shortened contents or changed
+directory entries. Check all create/overwrite, rename/link replacement, deletion and metadata rows, including
+an allowed source handle with a denied destination and legitimate linked paths. Socket creation changes too.
+Confirm allowed fixtures still work, including the startup thread's granted rights, ordinary files, and
+ordinary socket use in 32- and 64-bit applications. Direct Linux access is still outside b.
+
+**c. Pre-exec Linux floor.** Implement §3's launch sequence in `dlls/ntdll/unix/process.c:467–524` and
+`:1019–1151`, with preparation in `loader.c:447–517`/`sysrun.c:203` or a shared helper; extend `new_process`
+reply and `init_first_thread` gating (`server/process.c:1587`, `:1986`; `server/request.c:377–474`;
+`server/thread.c:1948`). Use the §4 filter, and Landlock with the ABI 6 scopes. Grant directory listing for
+case-insensitive resolution in the executable's own directory as well as required system/prefix directories
+(`dlls/ntdll/unix/file.c:2369`); listing is not file-content access. Grant direct file reads only for the
+necessary native libraries and data in §2. Do not grant broad prefix writes or shared writable caches.
+On the PE path (`dlls/ntdll/unix/virtual.c:3344`, `:3382–3426`, `:3502`), never allow writes to the shared cache
+that other processes map. Start with read-only use plus normal uncached mapping on miss if viable
+(`:3648–3653`); a per-child private cache costs disk and cold rebuild time, but avoids sharing writable images.
+
+Use a close-on-exec startup-status channel prepared in the parent: on a failed step report its reason, then
+`_exit`; do not return a runnable process. Proposed NT results: `STATUS_NOT_SUPPORTED` for missing required
+kernel support, `STATUS_ACCESS_DENIED` for setup or admission policy failure, preserving existing fork/loader
+errors for unrelated failures (`dlls/ntdll/unix/process.c:1159–1170`). Direct Linux calls get the errno or kill
+result in §4, not an NTSTATUS. Do not apply the profile or its startup overhead to ordinary launches.
+
+**c acceptance.** Run on release Debian in a QEMU guest or on installed hardware; the project's WSL kernel
+lacks Landlock ABI 6 ([GATES](PROTECTED_PROCESSES_GATES.md#L104)). Before c, direct Linux access to disposable
+outside fixtures is still possible; after c it must be denied, including file IO, new endpoints, and process
+access/signal attempts against fixture processes. Check the syscall table, an allowed inherited handle,
+32-bit Windows thread creation, image loading/fonts, case folding, cache hits and misses, and new threads/children.
+Test elevated, session-launcher and dual protected/sandbox profiles; inject each startup failure and verify no
+child code ran. Test an ordinary launch and a session without mitigation; verify the unchanged file/socket path.
+Compare cold/warm launch and open latency rather than assuming a number.
+
+**Opt-outs.** Propose a server-read administrator switch (`HKLM\Software\Wine\Sandbox\Enable = 0`) and a trusted
+per-program exception; outside session 0 only, allow a developer `WINE_NO_SANDBOX=1` set by the trusted host
+launcher, not the child's Windows environment. Do not let an already-confined child use any switch to escape
+inheritance. If the kernel is missing the required features, fail by default; only an explicit compatibility
+policy can allow launch without c. Log every eligible launch without either layer, whether disabled by policy
+or permitted on an unsupported kernel, and report which layer is missing. No silent unconfined retry.
+
+**Do not** add a general root/path allowlist for Windows file authorization, rely on post-start self-restriction,
+add PID namespaces on the current identity protocol, or introduce a second file broker or privileged UID helper
+for the first profile. A short denylist is tractable for c but not a substitute for reviewing every resource route.
 
 ## 8. What stays impossible or not worth it
 
-- **Windowed confined programs on X11** cannot be isolated from the screen and input of other clients. Only Wayland
-  can.
-- **The wineserver is a shared kernel**: a memory bug in any request handler is an escape to the user's full
-  rights, as a Windows kernel bug is on Windows, but our server is far less hardened. Step 2 narrows what is
-  reachable; it does not change this.
-- **A lowered thread token** (`RevertToSelf` style lowering in a process not created confined, or impersonation)
-  cannot be followed by the kernel; only server checks apply.
-- **Exact LPAC semantics on files** depend on descriptors that Windows' setup writes to every system file; we make
-  descriptors from Unix modes, so our answer will be close, not identical, row by row.
-- **Per-handle rights** on descriptors already handed out: a Unix descriptor opened for read/write stays so; the
-  server must open with no more access than granted (step 2), there is no later narrowing.
+- **Windowed apps on the shared X11 display** do not get a containment claim. Wayland isolation requires a
+  compositor policy in addition to a tagged connection.
+- **The shared wineserver remains trusted.** The new checks narrow its authorized operations, not the consequence
+  of a defect in the server. Audit unexpected fd grants and other broker routes before promising a boundary.
+- **Changing Windows credentials after launch is not a Linux confinement transition.** Impersonation and
+  reverting change the server's effective token. Replacing the primary with `ProcessAccessToken` even while
+  the first Windows thread is suspended (`dlls/ntdll/unix/process.c:2022–2035`; `server/process.c:2467–2495`)
+  happens after pre-exec setup. That gives server checks only, not new Linux restrictions. An already confined
+  process does not gain back any Linux rights through a token replacement.
+- **Exact LPAC file parity** requires matching Windows' object policy, not just synthesizing Unix-mode-derived
+  descriptors. **Unix fd rights cannot be narrowed retroactively**; grant the minimum at each new handoff.
 
 ## Uncertain, and the experiment that decides
 
-1. Settled: `LANDLOCK_RESTRICT_SELF_TSYNC` is ABI 8, Linux 7.0 (part 3). Does not change the 6.12 plan; on 7.0+
-   it would allow confining a process that already has threads (e.g. after `LowerToken`), but the fork point stays
-   simpler and needs no version check.
-2. Whether another process can see Landlock membership on 6.12 (`/proc/<pid>/status`): one test in the GATES VM.
-3. Wine's own opens are line-checked (part 2). Open: what the *libraries* do beneath them (Xlib/xtrans, libpulse
-   shared memory, Mesa shader cache and `/dev/dri` choice, nss modules for DNS). Landlock's log mode is not on 6.12
-   (audit is ABI 7, 6.15); instead run a renderer and a windowed program under
-   `strace -f -e trace=%file,%network,memfd_create` once and list.
-4. Whether Chromium's renderer under Wine starts at all with step 1 (fonts, shared memory): the first run of step 1.
-5. Upstream Wine/CrossOver prior work: a mailing-list search.
+1. **File semantics:** compare Windows rights and status for parent/object delete and replacement. Prototype
+   identity-safe mutation on the release filesystem, then stress it with concurrently changed fixture entries.
+2. **Launch and profile:** check what admission can actually observe on 6.12; validate the sender binding and
+   injected failures in a guest. Trace library I/O on headless and windowed launches, with warm/cold PE and
+   font caches, to settle the unverified library details in §2. Test the actual renderer after b and c.
+3. **Windows products:** verify actual token attributes, grants and error codes on the target Windows products;
+   Chromium source alone does not establish an Edge, WebView2 or Electron policy. Prior Wine/CrossOver work
+   and pressure-vessel's exact mount policy remain unverified (§6).
