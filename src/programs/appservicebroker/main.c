@@ -18,7 +18,8 @@
  *    wex_pipe_server_is once per connection, before they send anything.
  *  - A caller is the client's token the Wine server recorded when the pipe was opened, read by impersonation, cross-
  *    checked against the client process's token (identify_caller): user and session must be the broker's, package
- *    and application the same in both. Its package and application never come from a message.
+ *    and application the same in both. Its package and application never come from a message. An elevated caller is
+ *    taken by the recorded token alone and as a program without a package: it may open services, no more.
  *  - The relay's limits on connections and waiting opens are per process, added up over all of a process's pipes
  *    (struct process), and at most BROKER_MAX_CLIENTS pipes are served at once (a client over that waits for a pipe
  *    instance, ERROR_PIPE_BUSY): C2. So that one process cannot hold those slots with pipes that never speak, a pipe
@@ -51,7 +52,7 @@ static BOOL identify_caller( HANDLE pipe, struct client *client )
     struct wex_caller caller;
     const char *why;
 
-    if (!wex_caller_identify( pipe, own_sid, own_session, &caller, &why ))
+    if (!wex_caller_identify( pipe, own_sid, own_session, TRUE, &caller, &why ))
     {
         WARN( "pid %#lx, session %lu (own %lu): %s: refused\n", caller.pid, caller.session, own_session, why );
         return FALSE;
@@ -62,6 +63,7 @@ static BOOL identify_caller( HANDLE pipe, struct client *client )
         WARN( "pid %#lx: not the process that connected (%#lx): refused\n", caller.pid, client->pid );
         return FALSE;
     }
+    client->elevated = caller.elevated;
     client->packaged = caller.packaged;
     if (caller.packaged)
     {
@@ -70,19 +72,6 @@ static BOOL identify_caller( HANDLE pipe, struct client *client )
         wcscpy( client->app_id, caller.app_id );
     }
     return TRUE;
-}
-
-/* Is the program behind the pipe elevated? By the token bound to the pipe; one that does not answer counts as elevated. */
-static BOOL client_is_elevated( HANDLE pipe )
-{
-    TOKEN_ELEVATION elevation = { 1 };
-    HANDLE token;
-    DWORD len;
-
-    if (!(token = wex_caller_bound_token( pipe ))) return TRUE;
-    if (!GetTokenInformation( token, TokenElevation, &elevation, sizeof(elevation), &len )) elevation.TokenIsElevated = 1;
-    CloseHandle( token );
-    return elevation.TokenIsElevated != 0;
 }
 
 static BOOL valid_header( const struct appservice_header *hdr, DWORD size )
@@ -136,7 +125,6 @@ static DWORD WINAPI client_thread( void *arg )
                 WARN( "a caller of another user or session was refused\n" );
                 break;
             }
-            client->elevated = client_is_elevated( pipe );
             /* G2: its sender group; a family over its identified pipes is refused here */
             if (!relay_client_identified( client )) break;
             identified = TRUE;
