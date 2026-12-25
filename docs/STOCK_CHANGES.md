@@ -12804,3 +12804,22 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
 - `lifecycle.c`: `SuspendingEventArgs` and `SuspendingOperation` were one COM object. .NET ended the application with an `InvalidCastException`. The rule for all WinRT
   objects: what is another runtime class has another `IUnknown`. The other getters of these modules that hand out a part of their object were looked at: they have.
 - Test: `tests/titlebar.c`, a view that is minimized.
+
+## windows.ui: the place of an application's window is kept (BXAML-87, Wine branch `claude/window-size`, 2026-12-25)
+
+- `window.c`: for the first window of a packaged application, in `HKCU\Software\WineExplorer\ApplicationFrame\Positions`, one binary value by application id, written at the close.
+- Measured on Windows 10 19045 with the Calculator and the Clock, screen 1024x768, work area 728 high:
+
+| Closed | Next start |
+| --- | --- |
+| anywhere on the screen | same place and size |
+| maximized | maximized; restored to the size before |
+| minimized | restored, at its place |
+| killed | as it was closed the last time |
+| partly off the work area | moved onto it, same size |
+| wider or higher than the work area | maximized; restored to the size of a first start |
+| put on top of the others (another start meanwhile) | the place from before it was put on top |
+
+- Chosen, not measured: a window closed in full screen or on top leaves the place from before; a first start is not larger than the work area.
+- `windows.applicationmodel/resources.c`, same branch (BXAML-129): a name with a slash in the manifest is looked up under `Resources/` when the root does not have it.
+- Test: `twinapi.appcore/tests/titlebar.c`.
