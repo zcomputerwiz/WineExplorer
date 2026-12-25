@@ -12300,4 +12300,6 @@ without the host, as before.
 - `engine.c`, Wine branch `claude/media-seek`: after a seek the player tells the target until the media engine has arrived there (2 s at most), as Windows does.
 - `engine.c`, Wine branch `claude/media-video-end`: the player takes the pictures of a video itself when nobody else does (every 20 ms), because the media engine goes on with them only then; without that a video that is not shown never ended. No position after the duration.
 - `dlls/mf/scheme_handler.c`, same branch: an address is opened in the queue for long functions. The callback waits for the byte stream handler, whose work item goes to the I/O queue: with four openings at the same time all threads there waited, and none was ever opened.
+- `dlls/mf/session.c`, Wine branch `claude/media-session-end`: a presentation ends in whatever order its sources and sinks end, also when a command came in between or when it was sought back shortly before the end. Before, the end could get lost for good. Test in `dlls/mf/tests/mf.c`.
+- `dlls/mfmediaengine/video_frame_sink.c`, same branch: a marker that comes while paused is kept for the next start.
 - Tests: the present ones of `windows.media` and the player. None has a video yet; measured with probes on Windows 11.
