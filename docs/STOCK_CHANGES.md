@@ -12,6 +12,14 @@ experimental entry below names its feature.
   saved preference. The per-user font settings still take precedence. On WineExplorer the installed substitution
   maps Lucida Console to DejaVu Sans Mono.
 
+## NLS: padded short dates in German (Germany) (Wine branch `copilot/small-faults`, `9c46280a`)
+
+* `dlls/kernelbase/locale.c`: the default for `de-DE` is `dd.MM.yyyy` rather than the CLDR `yMd` pattern
+  (`d.M.yyyy`) from `tools/make_unicode` and `nls/locale.nls`. This also covers the Gregorian calendar query.
+  Generated tables and existing per-user date overrides are unchanged.
+* `kernel32:locale` checks the default without a user override. `scripts/short-date-probe.c` lists the other
+  locales whose generated default is also `d.M.yyyy`, to compare on Windows before changing any of them.
+
 ## windows.web.http, winhttp: the web client of applications, and proxies (Wine branch `claude/web-http`, batch 1269, 2026-12-24)
 
 * `dlls/windows.web.http`, new: `Windows.Web.Http` (client, messages, contents, headers and their value classes), its filter `HttpBaseProtocolFilter` with cookies and the check of server certificates, all over winhttp. The first pieces of it leave
