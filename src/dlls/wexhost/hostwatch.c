@@ -39,7 +39,7 @@ DWORD WINAPI WexHostSubscribe( HWND window, UINT message, DWORD changes )
     DWORD err = ERROR_SUCCESS;
 
     if (!window || message < WM_APP || !changes ||
-        (changes & ~(WEX_HOST_CHANGE_NETWORK | WEX_HOST_CHANGE_POWER))) return ERROR_INVALID_PARAMETER;
+        (changes & ~(WEX_HOST_CHANGE_NETWORK | WEX_HOST_CHANGE_POWER | WEX_HOST_CHANGE_UPDATE))) return ERROR_INVALID_PARAMETER;
     AcquireSRWLockExclusive( &lifetime );
     AcquireSRWLockExclusive( &listeners_lock );
     for (i = 0; i < ARRAY_SIZE(listeners); i++)

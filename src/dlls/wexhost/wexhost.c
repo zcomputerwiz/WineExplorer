@@ -1774,3 +1774,69 @@ DWORD WINAPI WexOobeReviewCancel( const char *op_id, char *err_buf, DWORD err_si
     if (err_buf && err_size) lstrcpynA( err_buf, params.err_buf, err_size );
     return params.err;
 }
+
+DWORD WINAPI WexUpdateStatus( WEX_UPDATE_STATUS *status )
+{
+    struct update_status_params *params;
+    DWORD err;
+
+    if (!status) return ERROR_INVALID_PARAMETER;
+    memset( status, 0, sizeof(*status) );
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    if (!(params = calloc( 1, sizeof(*params) ))) return ERROR_NOT_ENOUGH_MEMORY;
+    WEXHOST_CALL( update_status, params );
+    err = params->err;
+    if (!err) *status = params->status;
+    free( params );
+    return err;
+}
+
+DWORD WINAPI WexUpdateSetSettings( HWND owner, DWORD mode, DWORD day, DWORD hour, char *message, DWORD message_size )
+{
+    struct update_settings_params params = {0};
+
+    if (message && message_size) message[0] = 0;
+    if (mode > WEX_UPDATE_MODE_AUTO || day > 7 || hour > 23) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    params.mode = mode;
+    params.day = day;
+    params.hour = hour;
+    run_pumped( owner, unix_update_set_settings, &params );
+    if (message && message_size) lstrcpynA( message, params.message, message_size );
+    return params.err;
+}
+
+DWORD WINAPI WexUpdateCheck( void )
+{
+    struct update_action_params params = {0};
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( update_check, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexUpdateDownload( void )
+{
+    struct update_action_params params = {0};
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( update_download, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexUpdateInstallAtRestart( DWORD power_mode )
+{
+    struct update_action_params params = {0};
+    if (power_mode != WEX_UPDATE_INSTALL_RESTART && power_mode != WEX_UPDATE_INSTALL_OFF)
+        return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    params.value = power_mode;
+    WEXHOST_CALL( update_install, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexUpdateCancel( void )
+{
+    struct update_action_params params = {0};
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( update_cancel, &params );
+    return params.err;
+}

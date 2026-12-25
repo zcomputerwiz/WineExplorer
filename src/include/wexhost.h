@@ -93,6 +93,7 @@ DWORD WINAPI WexBatteryGet( WEX_BATTERY *info );
  * the window. Posted notifications are hints: always re-read the full state. */
 #define WEX_HOST_CHANGE_NETWORK 0x01
 #define WEX_HOST_CHANGE_POWER   0x02
+#define WEX_HOST_CHANGE_UPDATE  0x04
 DWORD WINAPI WexHostSubscribe( HWND window, UINT message, DWORD changes );
 void WINAPI WexHostUnsubscribe( HWND window );
 
@@ -141,6 +142,70 @@ DWORD WINAPI WexTimeSyncNow( HWND owner );
 
 /* the app-service broker's session starter (docs/uwp/APP_SERVICES.md); windows.applicationmodel finds it by name */
 DWORD WINAPI WexAppServiceStartBroker( void );
+
+/* Updates (wuaucpl.cpl, sysdm.cpl, wupdmgr.exe, stobject): org.wineexplorer.Update1 (docs/UPDATES_WINDOWS.md). */
+#define WEX_UPDATE_MODE_OFF      0
+#define WEX_UPDATE_MODE_NOTIFY   1
+#define WEX_UPDATE_MODE_DOWNLOAD 2
+#define WEX_UPDATE_MODE_AUTO     3
+
+#define WEX_UPDATE_INSTALL_RESTART 0
+#define WEX_UPDATE_INSTALL_OFF     1
+
+#define WEX_UPDATE_MAX_ITEMS   32
+#define WEX_UPDATE_MAX_HISTORY 32
+
+typedef struct
+{
+    char   name[96];
+    char   current_version[48];
+    char   new_version[48];
+    UINT64 size_bytes;
+    char   summary[256];
+    char   state[16];          /* "due", "later", "held-back" */
+} WEX_UPDATE_ITEM;
+
+typedef struct
+{
+    INT64 timestamp;           /* Unix UTC seconds */
+    char  name[96];
+    char  version[48];
+    char  action[24];          /* "install", "rollback", "check" */
+    char  result[24];          /* "ok", "failed", "cancelled" */
+} WEX_UPDATE_HISTORY_ITEM;
+
+typedef struct
+{
+    DWORD  mode;               /* WEX_UPDATE_MODE_* */
+    DWORD  day;                /* 0 every day, 1..7 Sunday..Saturday */
+    DWORD  hour;               /* 0..23 */
+    BOOL   can_configure;
+    INT64  last_check;         /* Unix UTC seconds, 0 if never */
+    char   state[24];          /* "idle", "checking", "no_updates", "available", "downloading", "ready", "waiting_restart", "error" */
+    BOOL   has_updates;
+    BOOL   index_stale;
+    BOOL   restart_required;
+    BOOL   ready_to_install;
+    char   install_mode[16];   /* "", "restart", "off" */
+    BOOL   can_cancel;
+    DWORD  progress_percent;   /* 0..100 */
+    UINT64 downloaded_bytes;
+    UINT64 total_bytes;
+    char   current_item[96];
+    char   error_code[32];
+    char   error_detail[256];
+    DWORD  update_count;
+    WEX_UPDATE_ITEM updates[WEX_UPDATE_MAX_ITEMS];
+    DWORD  history_count;
+    WEX_UPDATE_HISTORY_ITEM history[WEX_UPDATE_MAX_HISTORY];
+} WEX_UPDATE_STATUS;
+
+DWORD WINAPI WexUpdateStatus( WEX_UPDATE_STATUS *status );
+DWORD WINAPI WexUpdateSetSettings( HWND owner, DWORD mode, DWORD day, DWORD hour, char *message, DWORD message_size );
+DWORD WINAPI WexUpdateCheck( void );
+DWORD WINAPI WexUpdateDownload( void );
+DWORD WINAPI WexUpdateInstallAtRestart( DWORD power_mode );
+DWORD WINAPI WexUpdateCancel( void );
 
 /* network: NetworkManager */
 #define WEX_NET_ETHERNET 1
