@@ -32,16 +32,14 @@ x86_64-w64-mingw32-gcc -municode -O2 -Wall -I"$SELF_DIR/../src/include" -o "$OUT
 
 printf 'old-secret' >"$OUT/pw/password"; echo normal >"$OUT/pw/mode"
 printf '#!/bin/bash\necho passwd >>%q\nFAKE_PASSWD_DIR=%q exec bash %q\n' "$OUT/service.log" "$OUT/pw" "$SELF_DIR/fake-passwd.sh" >"$OUT/passwd"; chmod 755 "$OUT/passwd"
-# wex-protect-blank: a line in the same log as the accounts service, and the exit code that pw/protect has. "lost": it works, and
-# AccountsService does not answer from then on.
+# wex-protect-blank: a line in the same log as the accounts service, and the exit code that pw/protect has.
 cat >"$OUT/protect" <<E
 #!/bin/bash
 undo=; [ "\$1" != --undo ] || { undo=" undo"; shift; }
 IFS= read -r pw; [ "\$pw" = "\$(cat "$OUT/pw/password")" ] && pw=right || pw=wrong
 case \$1 in S-1-5-21-*) sid=user ;; *) sid="\$1" ;; esac
 echo "protect\$undo \$sid \$pw" >>"$OUT/service.log"
-code=\$(cat "$OUT/pw/protect"); [ "\$code" != lost ] || { echo FindUserById >"$OUT/fake.log.fail"; code=0; }
-exit "\$code"
+exit "\$(cat "$OUT/pw/protect")"
 E
 chmod 755 "$OUT/protect"; echo 0 >"$OUT/pw/protect"
 cp /etc/group "$OUT/group"
@@ -168,12 +166,15 @@ echo 1 >"$OUT/pw/protect"
 drive "the old password does not open them: No" "$UA" text:1042=new-secret click:1 no:"$ASK" has:1042 enabled:1
 calls "nor then, and it is asked once" passwd "protect user right"
 echo 0 >"$OUT/pw/protect"; touch "$OUT/service.log.pwfail"
-drive "the accounts service does not remove it" "$UA" text:1042=new-secret click:1 box:"does not answer" has:1042
+drive "the accounts service refuses to remove it" "$UA" text:1042=new-secret click:1 box:"shorter than" has:1042
 calls "the account has it still: taken back" passwd "protect user right" "password root refused" "protect undo user right"
-echo lost >"$OUT/pw/protect"
-drive "and whether it has cannot be told" "$UA" text:1042=new-secret click:1 box:"does not answer" has:1042
-calls "not taken back on a guess" passwd "protect user right" "password root refused"
-rm -f "$OUT/service.log.pwfail" "$OUT/fake.log.fail"; echo 0 >"$OUT/pw/protect"; touch "$OUT/service.log.pwlate"
+rm -f "$OUT/service.log.pwfail"; touch "$OUT/service.log.pwlost"
+drive "the accounts service does not answer" "$UA" text:1042=new-secret click:1 box:"does not answer" has:1042
+calls "not taken back on a guess" passwd "protect user right" "password root lost"
+rm -f "$OUT/service.log.pwlost"; touch "$OUT/service.log.pwbusy"
+drive "it is removed, but the account does not look so yet" "$UA" text:1042=new-secret click:1 box:"could not be made" has:1042
+calls "not taken back, or the data would close" passwd "protect user right" "password root blank"
+rm -f "$OUT/service.log.pwbusy"; touch "$OUT/service.log.pwlate"
 drive "it is removed, but the answer is an error" "$UA" text:1042=new-secret click:1 box:"does not answer"
 calls "not taken back either" passwd "protect user right" "password root blank"
 rm -f "$OUT/service.log.pwlate"; has_password_again

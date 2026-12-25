@@ -163,14 +163,23 @@ static WORD serve_request( WORD op, struct reader *r, BYTE *out, DWORD *out_len 
         break;
     case WEXA_SET_PASSWORD:
         get_text( r, text );
-        /* LOG.pwfail: nothing is changed; LOG.pwlate: it is, but the answer is an error */
+        /* LOG.pwfail: refused, nothing is changed; LOG.pwlost: nothing is changed, and no answer; LOG.pwlate: it is changed, but the
+         * answer is an error; LOG.pwbusy: the same, and the account is not in the group of those without a password yet */
         swprintf( marker, ARRAYSIZE(marker), L"%ls.pwfail", log_file );
         if (GetFileAttributesW( marker ) != INVALID_FILE_ATTRIBUTES)
         {
             append( log_file, "password %s refused\n", name );
+            return WEXA_BLANK_REFUSED;
+        }
+        swprintf( marker, ARRAYSIZE(marker), L"%ls.pwlost", log_file );
+        if (GetFileAttributesW( marker ) != INVALID_FILE_ATTRIBUTES)
+        {
+            append( log_file, "password %s lost\n", name );
             return WEXA_UNAVAILABLE;
         }
         append( log_file, "password %s %s\n", name, !text[0] ? "blank" : !strncmp( text, "$6$", 3 ) ? "hash" : "NOT A HASH" );
+        swprintf( marker, ARRAYSIZE(marker), L"%ls.pwbusy", log_file );
+        if (GetFileAttributesW( marker ) != INVALID_FILE_ATTRIBUTES) return WEXA_BUSY;
         append( commands_file, "{\"op\": \"set\", \"name\": \"%s\", \"blank\": %s}\n", name, text[0] ? "false" : "true" );
         swprintf( marker, ARRAYSIZE(marker), L"%ls.pwlate", log_file );
         if (GetFileAttributesW( marker ) == INVALID_FILE_ATTRIBUTES) break;

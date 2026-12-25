@@ -692,7 +692,6 @@ static void remove_own_password( void )
 {
     WCHAR password[PASSWORD_MAX + 1];
     char utf8[WEX_PASSWORD_UTF8_MAX];
-    WEX_ACCOUNT account;
     BOOL prepared;
     DWORD err;
 
@@ -727,8 +726,11 @@ static void remove_own_password( void )
         set_busy( TRUE );
     }
     err = account_set_password( current(), L"" );
-    /* Taken back only when the password is there for certain: with an empty one after all the data would close at the next logon. */
-    if (err && prepared && !WexAccountGet( NULL, &account ) && !account.blank && WexPasswordProtectBlank( ua.dlg, utf8, TRUE ))
+    /* Taken back only when the password is there for certain: with an empty one after all the data would close at the next logon. The
+     * accounts helper refuses with these two before it touches anything. Any other error can come when the password is gone already,
+     * and WexAccountGet does not tell: it looks at the group nopasswdlogin, which follows later. Left as it is, the data is bound to
+     * the password again by itself, at the next logons with it. */
+    if (prepared && (err == ERROR_ACCESS_DENIED || err == NERR_PasswordTooShort) && WexPasswordProtectBlank( ua.dlg, utf8, TRUE ))
         WARN( "the protected data still opens without a password\n" );
     set_busy( FALSE );
     finish( err, PAGE_ACCOUNT );

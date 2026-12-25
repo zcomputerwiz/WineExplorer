@@ -477,8 +477,10 @@ one. User Accounts asks for that before it removes the own password.
 **Removing the own password** is not seen by PAM: the accounts helper sets an empty one, and at the next logon that would look like an
 administrator's reset, which closes the data that `CryptProtectData` protects. So the dialog calls `WexPasswordProtectBlank` with the old password right
 before it: `wex-protect-blank` then runs as the user and makes the data open without a password (`DPAPI_SECRETS.md` 4.8.5). The order: everything that waits for the
-user first; the check of the old password; this call; the empty password at once. If the empty password is then certainly not set, the same call takes it back (`undo`); when that is
-not certain, it is left. When the call fails, the dialog says that saved passwords and keys will stay closed, and the user decides. The password goes to the program
+user first; the check of the old password; this call; the empty password at once. If the accounts helper then refuses before it touches
+anything (access denied, or no blank passwords on this computer), the same call takes it back (`undo`). After any other error it is left, because the password may be
+gone already: the helper empties it first and joins `nopasswdlogin` later, so `WexAccountGet` can still say that there is one. Left as it is, the data is bound to the
+password again by itself, at the next logons with it. When the call fails, the dialog says that saved passwords and keys will stay closed, and the user decides. The password goes to the program
 through a pipe, as with `passwd`. Test: `scripts/test_password_exchange.sh`.
 
 **A blank password** cannot be changed this way: Debian's `common-password` has no `nullok`, so `passwd` refuses an empty old password. A
