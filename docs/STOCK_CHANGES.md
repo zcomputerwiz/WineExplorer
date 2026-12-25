@@ -6,6 +6,16 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## server: a restricted program and tokens without restrictions (Wine branch `claude/restricted-token-use`, 2026-12-25)
+
+* `server/token.c`: `token_less_restricted()`, used in three places. A program whose own token has restricting SIDs (or `WRITE_RESTRICTED`) gets a token without any only
+  as Windows gives it: `SetThreadToken` and `ImpersonateLoggedOnUser` give its thread identification of it, so do pipe and ALPC clients, and `CreateProcessAsUser`
+  with it fails with `ERROR_PRIVILEGE_NOT_HELD` (while an elevation helper is configured, as before). A fully restricted program gets identification of a
+  write-restricted token, too.
+* The caller's privileges come first, as before: with `SeImpersonatePrivilege` enabled (services, elevated programs) the level stays, with `SeAssignPrimaryTokenPrivilege` any
+  token starts a program. `SeTcbPrivilege`, the stand-in for the latter, no longer counts for a restricted caller and an unrestricted token.
+* Measured on Windows 10 (19045, limited and elevated) and Windows 11 (26300), 64 and 32 bit. Test: `dlls/advapi32/tests/security.c`, `test_restricted_token_use`.
+
 ## server: tokens made with WRITE_RESTRICTED (B370, Wine branch `claude/b370-write-restricted`, 2026-12-25)
 
 * `server/token.c`: a token keeps `WRITE_RESTRICTED` (`CreateRestrictedToken`, `NtFilterToken`), and so do its copies. `token_access_check()` then lets the restricting SIDs
