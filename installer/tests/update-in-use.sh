@@ -17,7 +17,8 @@
 #     three Notepad has text that is not saved (scripts/update-witness.c); the update runs;
 #   - more than a minute after it each session has the same server, and the same Notepad still has its text;
 #   - session 0 is active and its server settles down (it does not use a processor all the time);
-#   - the user who stayed logged on can start a program, or the update has asked for a restart (/run/reboot-required);
+#   - the user who stayed logged on can start a program, which has the user's USERPROFILE and TEMP, or the update has asked
+#     for a restart (/run/reboot-required);
 #   - the Welcome screen comes, a new user logs on with a password, another one without a password;
 #   - the automatic logon reaches the desktop again.
 # The Welcome screen and the logons are required in either case: a user who has not restarted yet must be able to log on.
@@ -26,7 +27,7 @@
 # it, wex-busy-server.py; a slow machine can make one without any fault). The accounts' passwords are random, made here, and never printed.
 # Requires root, QEMU/KVM, qemu-nbd, the x86_64 MinGW compiler, Tesseract.
 set -uo pipefail
-usage() { sed -n '7,27p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '7,28p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 DEBS=
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -115,7 +116,9 @@ load)       # the processor time of session 0's server over 20 s
     echo "load $(( (b - a) * 100 / $(getconf CLK_TCK) / 20 )) pid $p exe $(readlink "/proc/$p/exe")" ;;
 active) systemctl is-active wex-session0.service ;;
 asked) if [ -e /run/reboot-required ]; then echo restart-asked; else echo restart-not-asked; fi ;;
-program) o=$(su - "$2" -c 'cd /tmp; DISPLAY=:0 timeout 60 wine cmd /c echo still-alive; echo "status $?"' 2>&1 | tr -d '\r'); grep -x still-alive <<< "$o" || echo "no-answer: $(tail -4 <<< "$o" | tr '\n' ' ')" ;;
+program)    # a program started from outside the session: it runs, and says which folders its environment names
+    o=$(su - "$2" -c 'cd /tmp; DISPLAY=:0 timeout 60 wine cmd /c "echo still-alive& echo profile=%USERPROFILE%& echo temp=%TEMP%"; echo "status $?"' 2>&1 | tr -d '\r')
+    if grep -qx still-alive <<< "$o"; then grep -E '^(still-alive$|profile=|temp=)' <<< "$o"; else echo "no-answer: $(tail -4 <<< "$o" | tr '\n' ' ')"; fi ;;
 greeter)    # the desktop goes, the Welcome screen comes
     [ -e /root/wex-in-use.auto ] || sed -n 's/^autologin-user=//p' /etc/lightdm/lightdm.conf | tail -1 > /root/wex-in-use.auto
     sed -i 's/^autologin-user=.*/autologin-user=/' /etc/lightdm/lightdm.conf; systemctl restart lightdm; echo restarted ;;
@@ -159,7 +162,12 @@ if [[ "$(guest active)" == *active* && "$(guest active)" != *inactive* ]]; then 
 load=$(guest load 60 | tr -d '\n'); pct=$(sed -n 's/.*load \([0-9]*\) .*/\1/p' <<< "$load")
 if [ -n "$pct" ] && [ "$pct" -lt 50 ]; then ok "session_0s_server_settles_down"; else notok "session_0s_server_settles_down" "$load (percent of a processor)"; fi
 said=$(guest "program $AUTO" 90)
-if grep -qx still-alive <<< "$said"; then ok "the_logged_on_user_starts_a_program"
+if grep -qx still-alive <<< "$said"; then
+    ok "the_logged_on_user_starts_a_program"
+    # its session's volatile keys are still there (B360): without them USERPROFILE is missing and TEMP keeps its %
+    if grep -qE '^profile=[A-Za-z]:' <<< "$said" && grep -qE '^temp=[A-Za-z]:' <<< "$said" && ! grep -qE '^(profile|temp)=.*%' <<< "$said"; then
+        ok "the_program_has_the_users_folders"
+    else notok "the_program_has_the_users_folders" "$(tr '\n' ' ' <<< "$said")"; fi
 elif [ "$asked" != "${asked#*restart-asked}" ]; then ok "the_logged_on_user_is_asked_to_restart"
 else notok "the_logged_on_user_starts_a_program" "$said, and no restart was asked for"; fi
 
