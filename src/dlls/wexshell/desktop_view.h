@@ -119,5 +119,6 @@ HWND desktop_view_get_hwnd(void);
 BOOL desktop_view_safe_mode(void);
 void desktop_view_hold_icons(BOOL hold);
 BOOL desktop_delete_path(HWND owner, const WCHAR *path);
+HICON wex_icon_from_argb(const DWORD *pixels, UINT w, UINT h);
 
 #endif /* __WINE_EXPLORER_DESKTOP_VIEW_H */

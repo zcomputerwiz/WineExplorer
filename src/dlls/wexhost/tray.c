@@ -16,6 +16,8 @@
 #include <poll.h>
 #include <errno.h>
 #include <stdint.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/eventfd.h>
 #include <ntstatus.h>
 #define WIN32_NO_STATUS
@@ -343,17 +345,43 @@ static void pixmap(DBusMessageIter *value, WEX_TRAY_ITEM *data)
 
 /* GdkPixbuf is only an image decoder here; loading it does not initialize GTK,
  * open a display, or create a second tray. SVG decoding follows its installed
- * loader modules just as the desktop application launcher does. */
-static BOOL decode_icon(const char *path, WEX_TRAY_ITEM *data)
+ * loader modules just as the desktop application launcher does.
+ * Reject non-regular files (FIFOs, devices, sockets, directories) and huge files (>16 MiB). */
+#define WEX_ICON_MAX_BYTES (16 * 1024 * 1024)
+
+static BOOL decode_icon_file(const char *path, int target_size, DWORD *pixels_out,
+                             UINT max_dim, UINT *out_w, UINT *out_h)
 {
+    static pthread_mutex_t load_lock = PTHREAD_MUTEX_INITIALIZER;
     static BOOL tried;
     static void *(*load)(const char *, int, int, int, void **);
     static int (*width)(void *), (*height)(void *), (*stride)(void *), (*channels)(void *);
     static unsigned char *(*pixels)(void *);
     static void (*unref)(void *), (*error_free)(void *);
+    struct stat st;
+    int fd;
     void *image, *error = NULL;
     unsigned int x, y, w, h, row, n;
     unsigned char *bytes;
+
+    if (!path || !*path || !pixels_out || !out_w || !out_h || !max_dim) return FALSE;
+    if (max_dim > 64) max_dim = 64;
+    if (target_size < 8) target_size = 8;
+    if ((UINT)target_size > max_dim) target_size = (int)max_dim;
+
+    /* Check regular file (allowing theme symlinks to regular files) and bounded size without blocking on FIFOs. */
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > WEX_ICON_MAX_BYTES)
+        return FALSE;
+    fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return FALSE;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > WEX_ICON_MAX_BYTES)
+    {
+        close(fd);
+        return FALSE;
+    }
+    close(fd);
+
+    pthread_mutex_lock(&load_lock);
     if (!tried)
     {
         void *lib = dlopen("libgdk_pixbuf-2.0.so.0", RTLD_NOW);
@@ -367,26 +395,36 @@ static BOOL decode_icon(const char *path, WEX_TRAY_ITEM *data)
             error_free = dlsym(lib, "g_error_free");
         }
     }
+    pthread_mutex_unlock(&load_lock);
+
     if (!load || !width || !height || !stride || !channels || !pixels || !unref || !error_free) return FALSE;
-    image = load(path, 24, 24, TRUE, &error);
-    if (error) error_free(error);
+    image = load(path, target_size, target_size, TRUE, &error);
+    if (error) { struct { uint32_t d; int c; char *m; } *ge = error; TRACE("decode_icon_file(%s): %s\n", path, ge->m ? ge->m : "?"); error_free(error); }
     if (!image) return FALSE;
     w = width(image); h = height(image); row = stride(image); n = channels(image); bytes = pixels(image);
-    if (!w || !h || w > 64 || h > 64 || (n != 3 && n != 4)) { unref(image); return FALSE; }
-    data->width = w; data->height = h;
+    if (!w || !h || w > max_dim || h > max_dim || (n != 3 && n != 4)) { unref(image); return FALSE; }
+    *out_w = w; *out_h = h;
     for (y = 0; y < h; y++) for (x = 0; x < w; x++)
     {
         const unsigned char *p = bytes + y * row + x * n;
-        data->pixels[y * w + x] = ((DWORD)(n == 4 ? p[3] : 255) << 24) | (p[0] << 16) | (p[1] << 8) | p[2];
+        pixels_out[y * w + x] = ((DWORD)(n == 4 ? p[3] : 255) << 24) | (p[0] << 16) | (p[1] << 8) | p[2];
     }
     unref(image);
     return TRUE;
 }
-static BOOL search_icon(const char *root, const char *name, WEX_TRAY_ITEM *data)
+
+static BOOL search_icon_buf(const char *root, const char *name, int target_size,
+                            DWORD *pixels_out, UINT max_dim, UINT *out_w, UINT *out_h)
 {
-    static const char *patterns[] = {"%s/%s", "%s/24x24/*/%s", "%s/16x16/*/%s", "%s/*/24x24/*/%s",
-        "%s/*/16x16/*/%s", "%s/*/*/%s", "%s/*/*/*/%s"};
-    static const char *suffixes[] = {"", ".png", ".svg", ".xpm"};
+    static const char *const patterns[] = {
+        "%s/%s",
+        "%s/24x24/*/%s", "%s/16x16/*/%s", "%s/32x32/*/%s", "%s/48x48/*/%s",
+        "%s/scalable/*/%s",
+        "%s/*/24x24/*/%s", "%s/*/16x16/*/%s", "%s/*/32x32/*/%s", "%s/*/48x48/*/%s",
+        "%s/*/scalable/*/%s",
+        "%s/*/*/%s", "%s/*/*/*/%s"
+    };
+    static const char *const suffixes[] = {"", ".png", ".svg", ".xpm"};
     unsigned int a, b;
     size_t j;
     for (a = 0; a < ARRAY_SIZE(patterns); a++) for (b = 0; b < ARRAY_SIZE(suffixes); b++)
@@ -396,39 +434,62 @@ static BOOL search_icon(const char *root, const char *name, WEX_TRAY_ITEM *data)
         snprintf(file, sizeof(file), "%s%s", name, suffixes[b]);
         snprintf(pattern, sizeof(pattern), patterns[a], root, file);
         if (!glob(pattern, 0, NULL, &matches)) for (j = 0; j < matches.gl_pathc; j++)
-            if (decode_icon(matches.gl_pathv[j], data)) { globfree(&matches); return TRUE; }
+            if (decode_icon_file(matches.gl_pathv[j], target_size, pixels_out, max_dim, out_w, out_h))
+            { globfree(&matches); return TRUE; }
         globfree(&matches);
     }
     return FALSE;
 }
-static void named_icon(const char *name, const char *custom, WEX_TRAY_ITEM *data)
+
+BOOL wex_load_named_icon(const char *name, const char *custom, int target_size,
+                         DWORD *pixels_out, UINT max_dim, UINT *out_w, UINT *out_h)
 {
     const char *home = getenv("HOME"), *xdg = getenv("XDG_DATA_HOME"), *dirs = getenv("XDG_DATA_DIRS");
     char root[4096], *paths, *part, *save;
-    if (!*name || strpbrk(name, "*?[]")) return;
-    if (*name == '/') { decode_icon(name, data); return; }
-    if (strchr(name, '/')) return;
+    BOOL found = FALSE;
+
+    if (!name || !*name || strlen(name) >= 256 || strpbrk(name, "*?[]")) return FALSE;
+    if (*name == '/')
+    {
+        if (strstr(name, "/../")) return FALSE;
+        return decode_icon_file(name, target_size, pixels_out, max_dim, out_w, out_h);
+    }
+    if (strchr(name, '/')) return FALSE;
     /* Treat the theme path as empty if it is unsafe. */
-    if (*custom && (*custom != '/' || strpbrk(custom, "*?[]") || strstr(custom, "/../") || (strlen(custom) >= 3 && !strcmp(custom + strlen(custom) - 3, "/..")))) custom = "";
-    if (*custom && search_icon(custom, name, data)) return;
+    if (custom && *custom && (*custom != '/' || strpbrk(custom, "*?[]") || strstr(custom, "/../") ||
+                              (strlen(custom) >= 3 && !strcmp(custom + strlen(custom) - 3, "/.."))))
+        custom = "";
+    if (custom && *custom && search_icon_buf(custom, name, target_size, pixels_out, max_dim, out_w, out_h))
+        return TRUE;
     if (home)
     {
         snprintf(root, sizeof(root), "%s/.icons", home);
-        if (search_icon(root, name, data)) return;
+        if (search_icon_buf(root, name, target_size, pixels_out, max_dim, out_w, out_h)) return TRUE;
         if (xdg && *xdg) snprintf(root, sizeof(root), "%s/icons", xdg);
         else snprintf(root, sizeof(root), "%s/.local/share/icons", home);
-        if (search_icon(root, name, data)) return;
+        if (search_icon_buf(root, name, target_size, pixels_out, max_dim, out_w, out_h)) return TRUE;
     }
-    if (!(paths = strdup(dirs && *dirs ? dirs : "/usr/local/share:/usr/share"))) return;
+    if (!(paths = strdup(dirs && *dirs ? dirs : "/usr/local/share:/usr/share"))) return FALSE;
     for (part = strtok_r(paths, ":", &save); part; part = strtok_r(NULL, ":", &save))
     {
         if (*part != '/') continue;
         snprintf(root, sizeof(root), "%s/icons", part);
-        if (search_icon(root, name, data)) break;
+        if (search_icon_buf(root, name, target_size, pixels_out, max_dim, out_w, out_h)) { found = TRUE; break; }
         snprintf(root, sizeof(root), "%s/pixmaps", part);
-        if (search_icon(root, name, data)) break;
+        if (search_icon_buf(root, name, target_size, pixels_out, max_dim, out_w, out_h)) { found = TRUE; break; }
     }
     free(paths);
+    return found;
+}
+
+static void named_icon(const char *name, const char *custom, WEX_TRAY_ITEM *data)
+{
+    UINT w = 0, h = 0;
+    if (wex_load_named_icon(name, custom, 24, data->pixels, 64, &w, &h))
+    {
+        data->width = w;
+        data->height = h;
+    }
 }
 static void refresh(struct item *item)
 {
@@ -809,4 +870,9 @@ STUB(tray_wake, struct init_params)
 STUB(tray_next, struct tray_params)
 STUB(tray_action, struct tray_action_params)
 STUB(tray_menu, struct tray_menu_params)
+BOOL wex_load_named_icon(const char *name, const char *custom, int target_size,
+                         DWORD *pixels_out, UINT max_dim, UINT *out_w, UINT *out_h)
+{
+    return FALSE;
+}
 #endif

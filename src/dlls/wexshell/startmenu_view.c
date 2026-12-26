@@ -191,7 +191,7 @@ static HICON load_app_icon(const WCHAR *exe_name, int fallback_shell_idx, int si
     return load_shell_icon(fallback_shell_idx, size);
 }
 
-#define MAX_MENU_BITMAPS 512
+#define MAX_MENU_BITMAPS 1024
 static struct
 {
     HBITMAP bitmap;
@@ -733,17 +733,265 @@ static void publish_program_icons(BOOL reset)
     if (redraw) EnumThreadWindows(GetCurrentThreadId(), repaint_program_popup, 0);
 }
 
+static int program_icon_size(void);
+static void queue_program_icons(void);
+
 /* Re-enumerate on every opening so installed and removed desktop entries are reflected.
  * Keep desktop IDs separate from Windows paths: launching through ShellExecute would
- * inherit the desktop prefix and cannot interpret freedesktop Exec field codes. */
+ * inherit the desktop prefix and cannot interpret freedesktop Exec field codes.
+ * Category submenus follow the freedesktop main categories (flat when fewer than 10 apps).
+ * Icons are fetched in the background via WexAppsGetIcon (tray.c's shared finder). */
+
+#define LINUX_CAT_OTHER 11
+#define LINUX_SUBMENU_THRESHOLD 10
+
+static const WCHAR *const linux_category_names[12] =
+{
+    L"Accessories",
+    L"Development",
+    L"Education",
+    L"Games",
+    L"Graphics",
+    L"Internet",
+    L"Office",
+    L"Science",
+    L"Sound && Video",
+    L"System Tools",
+    L"Settings",
+    L"Other"
+};
+
+static int classify_linux_category(const char *cats)
+{
+    const char *p = cats;
+    if (!cats || !*cats) return LINUX_CAT_OTHER;
+    while (*p)
+    {
+        const char *semi = strchr(p, ';');
+        size_t len = semi ? (size_t)(semi - p) : strlen(p);
+        if (len == 11 && !memcmp(p, "Development", 11)) return 1;
+        if (len == 9  && !memcmp(p, "Education", 9)) return 2;
+        if (len == 4  && !memcmp(p, "Game", 4)) return 3;
+        if (len == 8  && !memcmp(p, "Graphics", 8)) return 4;
+        if (len == 7  && !memcmp(p, "Network", 7)) return 5;
+        if (len == 6  && !memcmp(p, "Office", 6)) return 6;
+        if (len == 7  && !memcmp(p, "Science", 7)) return 7;
+        if ((len == 10 && !memcmp(p, "AudioVideo", 10)) ||
+            (len == 5  && !memcmp(p, "Audio", 5)) ||
+            (len == 5  && !memcmp(p, "Video", 5))) return 8;
+        if (len == 6  && !memcmp(p, "System", 6)) return 9;
+        if (len == 8  && !memcmp(p, "Settings", 8)) return 10;
+        if (len == 7  && !memcmp(p, "Utility", 7)) return 0;
+        if (!semi) break;
+        p = semi + 1;
+    }
+    return LINUX_CAT_OTHER;
+}
+
+struct linux_app_entry
+{
+    WCHAR id[WEX_APP_ID_MAX];
+    WCHAR label[512];
+    char icon_name[512];
+    int category;
+};
+
+static int compare_linux_entries(const void *a, const void *b)
+{
+    const struct linux_app_entry *ea = a, *eb = b;
+    if (ea->category != eb->category) return ea->category - eb->category;
+    return CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE, ea->label, -1, eb->label, -1) - CSTR_EQUAL;
+}
+
+struct linux_icon_cache_entry
+{
+    char icon_name[512];
+    int size;
+    HICON icon;
+    ULONGLONG used;
+    BOOL ready, failed;
+};
+
+struct linux_icon_work
+{
+    LONG refs, done;
+    struct linux_icon_work *next;
+    char icon_name[512];
+    int size;
+    HICON icon;
+};
+
+static SRWLOCK linux_icon_lock = SRWLOCK_INIT;
+static struct linux_icon_work *linux_icon_queue, **linux_icon_tail = &linux_icon_queue;
+static struct path_job *linux_icon_workers[2];
+static struct linux_icon_cache_entry linux_icon_cache[MAX_LINUX_PROGRAMS];
+static ULONGLONG linux_icon_serial;
+static struct linux_icon_work *g_linux_pending[MAX_LINUX_PROGRAMS];
+static HBITMAP g_linux_bitmaps[MAX_LINUX_PROGRAMS];
+static BOOL g_linux_icon_shown[MAX_LINUX_PROGRAMS];
+static char g_linux_icon_names[MAX_LINUX_PROGRAMS][512];
+static int g_linux_icon_size;
+
+static void release_linux_work(struct linux_icon_work *w)
+{
+    if (!w || InterlockedDecrement(&w->refs)) return;
+    if (w->icon) DestroyIcon(w->icon);
+    free(w);
+}
+
+static struct linux_icon_work *take_linux_work(void)
+{
+    struct linux_icon_work *w;
+    AcquireSRWLockExclusive(&linux_icon_lock);
+    if ((w = linux_icon_queue) && !(linux_icon_queue = w->next)) linux_icon_tail = &linux_icon_queue;
+    ReleaseSRWLockExclusive(&linux_icon_lock);
+    return w;
+}
+
+static void read_linux_icon_queue(void *arg)
+{
+    struct linux_icon_work *w;
+    DWORD pixels[WEX_TRAY_PIXELS];
+    while ((w = take_linux_work()))
+    {
+        UINT pw = 0, ph = 0;
+        if (w->icon_name[0] &&
+            !WexAppsGetIcon(w->icon_name, w->size, pixels, &pw, &ph))
+            w->icon = wex_icon_from_argb(pixels, pw, ph);
+        InterlockedExchange(&w->done, TRUE);
+        release_linux_work(w);
+    }
+}
+
+static void start_linux_icon_workers(void)
+{
+    unsigned int i;
+    BOOL pending;
+    AcquireSRWLockShared(&linux_icon_lock);
+    pending = !!linux_icon_queue;
+    ReleaseSRWLockShared(&linux_icon_lock);
+    if (!pending) return;
+    for (i = 0; i < ARRAY_SIZE(linux_icon_workers); ++i)
+    {
+        WCHAR name[32];
+        void *ctx;
+        if (path_job_wait(linux_icon_workers[i], 0))
+        {
+            path_job_release(linux_icon_workers[i]);
+            linux_icon_workers[i] = NULL;
+        }
+        if (linux_icon_workers[i] || !(ctx = malloc(1))) continue;
+        swprintf(name, ARRAY_SIZE(name), L"<linux icons %u>", i);
+        if (!(linux_icon_workers[i] = path_job_start_kind(PATH_JOB_PROGRAM_ICON, name, ctx, read_linux_icon_queue, free)))
+            free(ctx);
+    }
+}
+
+static struct linux_icon_cache_entry *find_linux_icon_cache(const char *icon_name, int size, BOOL create)
+{
+    struct linux_icon_cache_entry *oldest = NULL;
+    unsigned int i;
+    for (i = 0; i < ARRAY_SIZE(linux_icon_cache); ++i)
+    {
+        struct linux_icon_cache_entry *e = &linux_icon_cache[i];
+        if (e->used && e->size == size && !strcmp(e->icon_name, icon_name))
+        {
+            e->used = ++linux_icon_serial;
+            return e;
+        }
+        if (!oldest || e->used < oldest->used) oldest = e;
+    }
+    if (!create || !oldest) return NULL;
+    if (oldest->icon) DestroyIcon(oldest->icon);
+    memset(oldest, 0, sizeof(*oldest));
+    lstrcpynA(oldest->icon_name, icon_name, sizeof(oldest->icon_name));
+    oldest->size = size;
+    oldest->used = ++linux_icon_serial;
+    return oldest;
+}
+
+static BOOL pump_linux_icons(void)
+{
+    unsigned int i, j;
+    BOOL pending = FALSE, redraw = FALSE;
+    for (i = 0; i < g_linux_count; ++i)
+    {
+        struct linux_icon_work *w = g_linux_pending[i];
+        struct linux_icon_cache_entry *ce;
+        HICON copy = NULL;
+
+        if (!w) continue;
+        if (!InterlockedCompareExchange(&w->done, 0, 0))
+        {
+            pending = TRUE;
+            continue;
+        }
+        ce = find_linux_icon_cache(w->icon_name, w->size, TRUE);
+        if (ce)
+        {
+            if (ce->icon) DestroyIcon(ce->icon);
+            ce->icon = w->icon;
+            w->icon = NULL;
+            ce->ready = !!ce->icon;
+            ce->failed = !ce->icon;
+            if (ce->icon) copy = CopyIcon(ce->icon);
+        }
+        release_linux_work(w);
+        g_linux_pending[i] = NULL;
+        if (copy && g_linux_bitmaps[i] && !g_linux_icon_shown[i])
+        {
+            for (j = 0; j < g_menu_bitmap_count; ++j)
+            {
+                if (g_menu_bitmaps[j].bitmap != g_linux_bitmaps[i]) continue;
+                if (g_menu_bitmaps[j].icon) DestroyIcon(g_menu_bitmaps[j].icon);
+                g_menu_bitmaps[j].icon = copy;
+                g_linux_icon_shown[i] = TRUE;
+                redraw = TRUE;
+                break;
+            }
+            if (j == g_menu_bitmap_count) DestroyIcon(copy);
+        }
+        else if (copy) DestroyIcon(copy);
+    }
+    if (pending) start_linux_icon_workers();
+    if (redraw) EnumThreadWindows(GetCurrentThreadId(), repaint_program_popup, 0);
+    return pending;
+}
+
+static void clear_linux_pending(void)
+{
+    struct linux_icon_work *w;
+    unsigned int i;
+    while ((w = take_linux_work())) release_linux_work(w);
+    for (i = 0; i < MAX_LINUX_PROGRAMS; ++i)
+    {
+        if (g_linux_pending[i])
+        {
+            release_linux_work(g_linux_pending[i]);
+            g_linux_pending[i] = NULL;
+        }
+        g_linux_bitmaps[i] = NULL;
+        g_linux_icon_shown[i] = FALSE;
+        g_linux_icon_names[i][0] = 0;
+    }
+}
+
 static void populate_linux_programs(HMENU programs)
 {
     char *buffer = NULL, *line, *next, *fields[5];
+    struct linux_app_entry *entries;
     DWORD needed = 0, err;
-    unsigned int attempt, field;
-    HMENU menu;
+    unsigned int attempt, field, count = 0, i;
+    int icon_size = program_icon_size();
+    HMENU root_menu, cat_menus[ARRAY_SIZE(linux_category_names)] = {0};
+    BOOL use_submenus, queued_any = FALSE;
 
+    clear_linux_pending();
     g_linux_count = 0;
+    g_linux_icon_size = icon_size;
+    if (icon_size < 16) icon_size = 16;
+    if (icon_size > 64) icon_size = 64;
+
     err = WexAppsList(NULL, 0, &needed);
     for (attempt = 0; err == ERROR_MORE_DATA && attempt < 3; attempt++)
     {
@@ -753,14 +1001,14 @@ static void populate_linux_programs(HMENU programs)
         err = WexAppsList(buffer, needed, &needed);
     }
     if (err) { free(buffer); return; }
-    menu = create_picture_menu();
-    if (!menu) { free(buffer); return; }
-    for (line = buffer; *line && g_linux_count < MAX_LINUX_PROGRAMS; line = next)
+
+    entries = calloc(MAX_LINUX_PROGRAMS, sizeof(*entries));
+    if (!entries) { free(buffer); return; }
+
+    for (line = buffer; *line && count < MAX_LINUX_PROGRAMS; line = next)
     {
-        WCHAR name[512], label[1024], existing[1024];
-        MENUITEMINFOW item = {sizeof(item)};
-        unsigned int i, j;
-        int position;
+        WCHAR name[256];
+        unsigned int k, j;
 
         next = strchr(line, '\n');
         if (!next) break;
@@ -774,29 +1022,98 @@ static void populate_linux_programs(HMENU programs)
         }
         if (field != ARRAY_SIZE(fields) || !*fields[0] || !*fields[1]) continue;
         if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, fields[0], -1,
-                                 g_linux_ids[g_linux_count], WEX_APP_ID_MAX) ||
-            !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, fields[1], -1, name, ARRAY_SIZE(name))) continue;
+                                 entries[count].id, WEX_APP_ID_MAX) ||
+            !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, fields[1], -1,
+                                 name, ARRAY_SIZE(name))) continue;
         /* Application names are literal text, not menu accelerators. */
-        for (i = j = 0; name[i]; i++)
+        for (k = j = 0; name[k] && j + 2 < ARRAY_SIZE(entries[count].label); k++)
         {
-            if (name[i] == '&') label[j++] = '&';
-            label[j++] = name[i];
+            if (name[k] == '&') entries[count].label[j++] = '&';
+            entries[count].label[j++] = name[k];
         }
-        label[j] = 0;
-        for (position = 0; position < GetMenuItemCount(menu); position++)
-        {
-            GetMenuStringW(menu, position, existing, ARRAY_SIZE(existing), MF_BYPOSITION);
-            if (CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE, label, -1, existing, -1) == CSTR_LESS_THAN) break;
-        }
-        item.fMask = MIIM_STRING | MIIM_ID;
-        item.dwTypeData = label;
-        item.wID = LINUX_PROGRAM_FIRST + g_linux_count;
-        if (InsertMenuItemW(menu, position, TRUE, &item)) g_linux_count++;
+        entries[count].label[j] = 0;
+        entries[count].category = classify_linux_category(fields[3]);
+        lstrcpynA(entries[count].icon_name, fields[4], sizeof(entries[count].icon_name));
+        count++;
     }
     free(buffer);
-    if (g_linux_count)
-        append_menu_item_icon(programs, MF_POPUP, (UINT_PTR)menu, L"Linux Applications", get_shell32_icon_bitmap(20, 16));
-    else DestroyMenu(menu);
+    if (!count) { free(entries); return; }
+
+    use_submenus = count >= LINUX_SUBMENU_THRESHOLD;
+    if (use_submenus)
+        qsort(entries, count, sizeof(*entries), compare_linux_entries);
+    else
+    {
+        for (i = 0; i < count; ++i) entries[i].category = 0;
+        qsort(entries, count, sizeof(*entries), compare_linux_entries);
+    }
+
+    root_menu = create_picture_menu();
+    if (!root_menu) { free(entries); return; }
+
+    for (i = 0; i < count; ++i)
+    {
+        HMENU target = root_menu;
+        struct linux_icon_cache_entry *ce = NULL;
+        HBITMAP bitmap;
+
+        lstrcpyW(g_linux_ids[i], entries[i].id);
+        lstrcpynA(g_linux_icon_names[i], entries[i].icon_name, sizeof(g_linux_icon_names[i]));
+
+        if (use_submenus)
+        {
+            int cat = entries[i].category;
+            if (!cat_menus[cat])
+            {
+                cat_menus[cat] = create_picture_menu();
+                if (!cat_menus[cat]) continue;
+                append_menu_item_icon(root_menu, MF_POPUP, (UINT_PTR)cat_menus[cat],
+                                      linux_category_names[cat], get_shell32_icon_bitmap(20, icon_size));
+            }
+            target = cat_menus[cat];
+        }
+
+        if (entries[i].icon_name[0])
+            ce = find_linux_icon_cache(entries[i].icon_name, icon_size, FALSE);
+
+        if (ce && ce->ready && ce->icon)
+        {
+            bitmap = icon_to_menu_bitmap(CopyIcon(ce->icon), icon_size);
+            g_linux_icon_shown[i] = TRUE;
+        }
+        else
+        {
+            bitmap = get_shell32_icon_bitmap(0, icon_size);
+            if (entries[i].icon_name[0] && (!ce || (!ce->ready && !ce->failed)))
+            {
+                struct linux_icon_work *w = calloc(1, sizeof(*w));
+                if (w)
+                {
+                    w->refs = 2;
+                    w->size = icon_size;
+                    lstrcpynA(w->icon_name, entries[i].icon_name, sizeof(w->icon_name));
+                    AcquireSRWLockExclusive(&linux_icon_lock);
+                    *linux_icon_tail = w;
+                    linux_icon_tail = &w->next;
+                    ReleaseSRWLockExclusive(&linux_icon_lock);
+                    g_linux_pending[i] = w;
+                    queued_any = TRUE;
+                }
+            }
+        }
+        g_linux_bitmaps[i] = bitmap;
+        append_menu_item_icon(target, MF_STRING, LINUX_PROGRAM_FIRST + i, entries[i].label, bitmap);
+    }
+
+    g_linux_count = count;
+    free(entries);
+    append_menu_item_icon(programs, MF_POPUP, (UINT_PTR)root_menu, L"Linux Applications",
+                          get_shell32_icon_bitmap(20, icon_size));
+    if (queued_any)
+    {
+        start_linux_icon_workers();
+        queue_program_icons();
+    }
 }
 
 static BOOL launch_linux_program(UINT cmd, HWND owner)
@@ -993,6 +1310,7 @@ void startmenu_clear_file_menus(void)
     if (g_startbutton_hwnd) KillTimer(g_startbutton_hwnd, IDT_PROGRAM_ICONS);
     for (i = 0; i < ARRAY_SIZE(program_icons); ++i) clear_program_icon(&program_icons[i]);
     stop_icon_workers();
+    clear_linux_pending();
     clear_file_menu_slot(&programs_slots[0]);
     clear_file_menu_slot(&programs_slots[1]);
     clear_file_menu_slot(&recent_slot);
@@ -1154,6 +1472,7 @@ static void CALLBACK update_program_icons(HWND hwnd, UINT msg, UINT_PTR id, DWOR
     previous_size = size;
     pending |= pump_program_icons();
     publish_program_icons(FALSE);
+    pending |= pump_linux_icons();
     if (pending)
     {
         UINT delay = path_job_poll_delay(&program_icons_since, FALSE);

@@ -101,57 +101,24 @@ failed:
     if (gio) dlclose( gio );
 }
 
-/* a PNG for an icon name from the hicolor theme or pixmaps (no SVG renderer here) */
-static BOOL find_icon( const char *icon, char *path, size_t size )
+static void append_field( char **out, char *end, const char *text, size_t max_bytes, char separator )
 {
-    static const char *const sizes[] = { "48x48", "32x32", "64x64", "128x128", "256x256", "24x24", "16x16" };
-    const char *home = getenv( "HOME" ), *bases[2];
-    char name[256];
-    unsigned int i, j;
-    size_t len;
-
-    if (!icon || !*icon) return FALSE;
-    if (!strncmp( icon, ". GThemedIcon ", 14 ))   /* several names: the first one */
-    {
-        snprintf( name, sizeof(name), "%s", icon + 14 );
-        name[strcspn( name, " " )] = 0;
-    }
-    else snprintf( name, sizeof(name), "%s", icon );
-    if (name[0] == '/')
-    {
-        len = strlen( name );
-        if (len < 4 || strcmp( name + len - 4, ".png" ) || access( name, R_OK )) return FALSE;
-        snprintf( path, size, "%s", name );
-        return TRUE;
-    }
-    bases[0] = home ? home : "";
-    bases[1] = "";
-    for (j = 0; j < 2; j++)
-        for (i = 0; i < ARRAYSIZE(sizes); i++)
-        {
-            snprintf( path, size, "%s%s/icons/hicolor/%s/apps/%s.png", bases[j],
-                      j ? "/usr/share" : "/.local/share", sizes[i], name );
-            if (!access( path, R_OK )) return TRUE;
-        }
-    snprintf( path, size, "/usr/share/pixmaps/%s.png", name );
-    return !access( path, R_OK );
-}
-
-static void append_field( char **out, char *end, const char *text, char separator )
-{
-    while (text && *text && *out < end - 1)
+    size_t written = 0;
+    while (text && *text && written < max_bytes && *out < end - 1)
     {
         *(*out)++ = (*text == '\t' || *text == '\n' || *text == '\r') ? ' ' : *text;
         text++;
+        written++;
     }
     if (*out < end) *(*out)++ = separator;
 }
 
-/* One line per program: id, name, comment, categories, icon file (UTF-8, tab separated) */
+/* One line per program: id, name, comment, categories, icon name/path (UTF-8, tab separated).
+ * Icon lookup and decoding happen off the menu-opening path via apps_icon() (shared tray.c finder). */
 NTSTATUS apps_list( void *args )
 {
     struct apps_list_params *params = args;
-    char *buffer = (char *)(ULONG_PTR)params->buffer, *out, *end, line[8192], icon_path[1024];
+    char *buffer = (char *)(ULONG_PTR)params->buffer, *out, *end, line[4096];
     GList *apps, *entry;
     size_t needed = 1;
 
@@ -172,12 +139,12 @@ NTSTATUS apps_list( void *args )
             end = line + sizeof(line);
             icon = p_g_app_info_get_icon( app );
             if (icon) icon_name = p_g_icon_to_string( icon );
-            /* Reserve the remaining separators even for unusually large metadata. */
-            append_field( &out, end - 4, id, '\t' );
-            append_field( &out, end - 3, p_g_app_info_get_display_name( app ), '\t' );
-            append_field( &out, end - 2, p_g_app_info_get_description( app ), '\t' );
-            append_field( &out, end - 1, p_g_desktop_app_info_get_categories( app ), '\t' );
-            append_field( &out, end, find_icon( icon_name, icon_path, sizeof(icon_path) ) ? icon_path : "", '\n' );
+            /* Reserve the remaining separators and bound untrusted .desktop field lengths. */
+            append_field( &out, end - 4, id, WEX_APP_ID_MAX - 1, '\t' );
+            append_field( &out, end - 3, p_g_app_info_get_display_name( app ), 256, '\t' );
+            append_field( &out, end - 2, p_g_app_info_get_description( app ), 512, '\t' );
+            append_field( &out, end - 1, p_g_desktop_app_info_get_categories( app ), 512, '\t' );
+            append_field( &out, end, icon_name ? icon_name : "", 511, '\n' );
             if (buffer && needed - 1 + (out - line) < params->size) memcpy( buffer + needed - 1, line, out - line );
             needed += out - line;
             if (icon_name) p_g_free( icon_name );
@@ -191,6 +158,47 @@ NTSTATUS apps_list( void *args )
     else
     {
         buffer[needed - 1] = 0;
+        params->err = ERROR_SUCCESS;
+    }
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS apps_icon( void *args )
+{
+    struct apps_icon_params *params = args;
+    DWORD *pixels = (DWORD *)(ULONG_PTR)params->pixels;
+    char copy[512], *p, *save = NULL;
+    UINT w = 0, h = 0;
+    int size = params->size, tries = 0;
+
+    params->w = 0;
+    params->h = 0;
+    params->err = ERROR_FILE_NOT_FOUND;
+    if (!pixels) { params->err = ERROR_INVALID_PARAMETER; return STATUS_SUCCESS; }
+    if (size < 8) size = 8;
+    if (size > 64) size = 64;
+    memcpy( copy, params->icon, sizeof(copy) );
+    copy[sizeof(copy) - 1] = 0;
+
+    if (!strncmp( copy, ". GThemedIcon ", 14 ))
+    {
+        for (p = strtok_r( copy + 14, " ", &save ); p && tries < 8; p = strtok_r( NULL, " ", &save ), tries++)
+        {
+            if (wex_load_named_icon( p, "", size, pixels, 64, &w, &h ))
+            {
+                params->w = w;
+                params->h = h;
+                params->err = ERROR_SUCCESS;
+                return STATUS_SUCCESS;
+            }
+        }
+        return STATUS_SUCCESS;
+    }
+
+    if (wex_load_named_icon( copy, "", size, pixels, 64, &w, &h ))
+    {
+        params->w = w;
+        params->h = h;
         params->err = ERROR_SUCCESS;
     }
     return STATUS_SUCCESS;

@@ -1717,31 +1717,36 @@ static void CALLBACK native_tray_event(const WEX_TRAY_ITEM *item, void *context)
     if (!PostMessageW(context, WM_NATIVE_TRAY, 0, (LPARAM)copy)) free(copy);
 }
 
-static HICON native_tray_image(const WEX_TRAY_ITEM *item)
+HICON wex_icon_from_argb(const DWORD *pixels, UINT w, UINT h)
 {
     BITMAPINFO info = {{sizeof(BITMAPINFOHEADER)}};
     ICONINFO ii = {TRUE};
     DWORD *bits;
     HICON image;
     unsigned int i;
-    if (!item->width || !item->height || item->width > 64 || item->height > 64) return CopyIcon(LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION));
-    info.bmiHeader.biWidth = item->width;
-    info.bmiHeader.biHeight = -(int)item->height;
+    if (!pixels || !w || !h || w > 64 || h > 64) return CopyIcon(LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION));
+    info.bmiHeader.biWidth = w;
+    info.bmiHeader.biHeight = -(int)h;
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
     ii.hbmColor = CreateDIBSection(NULL, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
-    ii.hbmMask = CreateBitmap(item->width, item->height, 1, 1, NULL);
+    ii.hbmMask = CreateBitmap(w, h, 1, 1, NULL);
     if (!ii.hbmColor || !ii.hbmMask)
     { DeleteObject(ii.hbmColor); DeleteObject(ii.hbmMask); return NULL; }
-    for (i = 0; i < item->width * item->height; i++)
+    for (i = 0; i < w * h; i++)
     {
-        DWORD p = item->pixels[i], a = p >> 24;
+        DWORD p = pixels[i], a = p >> 24;
         bits[i] = (a << 24) | (((p >> 16 & 255) * a / 255) << 16) |
                   (((p >> 8 & 255) * a / 255) << 8) | ((p & 255) * a / 255);
     }
     image = CreateIconIndirect(&ii);
     DeleteObject(ii.hbmColor); DeleteObject(ii.hbmMask);
     return image;
+}
+
+static HICON native_tray_image(const WEX_TRAY_ITEM *item)
+{
+    return wex_icon_from_argb(item->pixels, item->width, item->height);
 }
 
 static void native_tray_update(const WEX_TRAY_ITEM *item)
