@@ -20,6 +20,22 @@ experimental entry below names its feature.
   the change and pass with it. Mixed: a new server of a session with an old session 0 gets every open of such a program refused (errors 233, 6 and 87); an old one with a new
   session 0 is as before.
 
+## server: a restricted program and tokens without restrictions (Wine branch `claude/restricted-token-use`, 2026-12-25)
+
+* `server/token.c`: `token_less_restricted()`, used in three places. A program whose own token has restricting SIDs (or `WRITE_RESTRICTED`) gets a token without any only
+  as Windows gives it: `SetThreadToken` and `ImpersonateLoggedOnUser` give its thread identification of it, so do pipe and ALPC clients, and `CreateProcessAsUser`
+  with it fails with `ERROR_PRIVILEGE_NOT_HELD` (while an elevation helper is configured, as before). A fully restricted program gets identification of a
+  write-restricted token, too.
+* The caller's privileges come first, as before: with `SeImpersonatePrivilege` enabled (services, elevated programs) the level stays, with `SeAssignPrimaryTokenPrivilege` any
+  token starts a program. `SeTcbPrivilege`, the stand-in for the latter, no longer counts for a restricted caller and an unrestricted token.
+* `server/process.c`, `grant_process_admin_token` (Wine's own `ProcessWineGrantAdminToken`): while elevation is enforced the caller needs, besides `SeTcbPrivilege`, a token that
+  nothing narrows (`token_keeps_system_group()`: the system role, or an elevated administrator's whole token). A restricted copy of an administrator's token may enable
+  the privilege, and got a whole administrator token.
+* **This is no wall around what a restricted program may write.** As on Windows, it may use a restricted copy that it makes itself, with any restricting SIDs, of a token it can open.
+  A write-restricted program can always open its user's tokens, since reading is enough, so such a token is never a boundary. A fully restricted program cannot,
+  as long as none of its restricting SIDs is in the DACL of the user's tokens and processes; with the user's own SID or the logon SID among them it may be able to.
+* Measured on Windows 10 (19045, limited and elevated) and Windows 11 (26300), 64 and 32 bit. Test: `dlls/advapi32/tests/security.c`, `test_restricted_token_use`.
+
 ## server: tokens made with WRITE_RESTRICTED (B370, Wine branch `claude/b370-write-restricted`, 2026-12-25)
 
 * `server/token.c`: a token keeps `WRITE_RESTRICTED` (`CreateRestrictedToken`, `NtFilterToken`), and so do its copies. `token_access_check()` then lets the restricting SIDs
