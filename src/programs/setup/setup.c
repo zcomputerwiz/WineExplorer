@@ -1405,7 +1405,6 @@ static void RunAutomaticSetupSteps(HWND hwnd)
 {
     DWORD hw_needed = 0;
     char hw_log[128];
-    FILE *fstage;
 
     /* Installing Devices (XP shows "Installing Windows" through GUI-mode setup) */
     g_ctx.install_step = 3;
@@ -1448,13 +1447,7 @@ static void RunAutomaticSetupSteps(HWND hwnd)
     LogSetup("Stage: Finalizing Installation");
     PumpEvents(2000);
 
-    /* Transition stage to OOBE */
-    fstage = fopen("Z:\\etc\\wineexplorer\\setup\\stage", "w");
-    if (!fstage) fstage = fopen("/etc/wineexplorer/setup/stage", "w");
-    if (fstage) {
-        fprintf(fstage, "oobe\n");
-        fclose(fstage);
-    }
+    /* The next stage is written by the runner (wex-gui-setup.sh): the machine's files are not made yet. */
     LogSetup("GUI Setup complete. Ready for OOBE.");
 }
 

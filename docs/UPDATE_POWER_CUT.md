@@ -40,8 +40,25 @@ it its owner. With a machine root on a file system of its own this last case is 
 
 Outside an update the same rule holds for `system.reg` and the saved control sets (`wex-lastgood`), `/etc/locale.gen`, `ntbtlog.txt`, the lists of
 Group Policy, `smb.conf`, `krb5.conf` and `nsswitch.conf` at a domain join, a user's `~/.dmrc`, `/etc/default/keyboard` and `/etc/default/locale`,
-the receipts, caches and journal of `wex-components`, and the stage of an installation (`/etc/wineexplorer/setup/stage`). An installation whose stage
-file is empty all the same begins OOBE again when the template prefix is linked to the machine root, else GUI-mode Setup (`wex_setup_stage`).
+the receipts, caches and journal of `wex-components`, and the stage of an installation (`/etc/wineexplorer/setup/stage`).
+
+## An installation that is cut off
+
+The file `/etc/wineexplorer/setup/stage` names what the next start begins again. The text mode writes the first stage, the two runners the others;
+`setup.exe` and `oobe.exe` write none (until batch 1275 `setup.exe` wrote `oobe` before the machine root was made, and `oobe.exe` removed the file before
+the runner had cleaned up).
+
+| Stage | Who | A start after a cut in it |
+|---|---|---|
+| `gui` | `wex-gui-setup.sh` | `setup.exe` asks its questions again |
+| `machine` | `wex-gui-setup.sh` | no questions; settings published, template prefix and machine root made again from where they are |
+| `oobe` | `wex-oobe.sh` | `oobe.exe` begins again, unless it was done (`stage-oobe-done`): then `cleanup` |
+| `cleanup` | `wex-oobe.sh` | the installation's account, files and rights go; the stage file last, then the logon screen comes |
+
+`setup-machine-root.sh` moves the template's `windows` folder into the machine root last, after the registry: without the folder everything before it is
+done again, with it everything before it is there. `oobe` without the file `stage-oobe` is from an older `setup.exe` and means `machine`; any other content
+means `machine` when the template belongs to the machine root already, else `gui` (`wex_setup_stage`). Not covered: a cut while `oobe.exe` makes the
+accounts. An answer file's user whose account is there already gets a second one with a number.
 
 **Copies on purpose.** `wex-lastgood` and `wex-pam-update.sh` are the way back after an update that was cut off, whose files can come from two
 versions, so they need no other file of ours; `wex-blank-pam.sh` is installed where the library is not; `personalize-prefix.sh` is also used as a

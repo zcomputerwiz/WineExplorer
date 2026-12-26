@@ -191,7 +191,9 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
     - Root Password: SHA-512 crypt hash passed to AccountsService User0.
   - Polkit authorization is guarded by `/etc/polkit-1/rules.d/49-wexsetup.rules` requiring presence of `/etc/wineexplorer/setup/stage`.
 - **User Template Prefix**: Builds clean `/etc/skel/.wine` template prefix via `wineboot -u`, ensuring instant first logon for created users.
-- **Transition**: Writes `oobe` to `/etc/wineexplorer/setup/stage` and reboots into Stage 3.
+- **Stages**: only the runner writes `/etc/wineexplorer/setup/stage`, whole (`wex_setup_set_stage`): `machine` when `setup.exe` has its answers, and
+  `oobe` when the template prefix and the machine root are complete; then it reboots into Stage 3. A start after a power cut in `machine` asks
+  nothing again and makes the machine's files again (`UPDATE_POWER_CUT.md`, "An installation that is cut off").
 
 ---
 
@@ -211,7 +213,7 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
 - **Display Manager & Autologin**:
   - If exactly one user was created and that user has no password: `WexUserSetSession` asks AccountsService to enable automatic login. In Debian 13 this writes LightDM's main configuration (the legacy `[SeatDefaults]` section).
   - If multiple users or passwords exist: displays the Wine `logonui.exe` Welcome screen, running as the unprivileged `lightdm` account with its own prefix, `/var/lib/lightdm/.wine` (until 2026-11-08 `.wine-logon`, which the greeter moves on its next start). GTK greeter remains installed for recovery.
-- **Cleanup**:
+- **Cleanup** (the stage `cleanup`, from the moment `oobe.exe` is done; the stage file goes last):
   - Terminates running Wine instances and user processes.
   - Deletes temporary user `wexsetup` (`userdel -r -f wexsetup`).
   - Removes `/etc/wineexplorer/setup` staging directory.

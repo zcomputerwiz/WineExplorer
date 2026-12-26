@@ -1,14 +1,15 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
-# Runner for Stage 2 GUI-mode Setup
+# Runner for Stage 2 GUI-mode Setup: the stages "gui" and "machine" (wex-setup-common.sh)
 set -e
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/wex-setup-common.sh"
 
-[ "$(wex_setup_stage)" = "gui" ] || exit 0
+STAGE=$(wex_setup_stage)
+case "$STAGE" in gui|machine) ;; *) exit 0 ;; esac
 
-echo "=== Starting WineExplorer GUI-mode Setup ==="
+echo "=== Starting WineExplorer GUI-mode Setup (stage $STAGE) ==="
 
 # Dismiss plymouth immediately so boot doesn't hang
 plymouth --quit 2>/dev/null || true
@@ -21,23 +22,27 @@ wex_setup_prepare_user
 chown wexsetup:adm /var/log/wineexplorer-setup.log
 chmod 660 /var/log/wineexplorer-setup.log
 
-wex_setup_start_xorg
+# ("machine" shows nothing and can do without the screen)
+wex_setup_start_xorg || [ "$STAGE" = machine ]
 
-# Query active X resolution dynamically
-RES=$(wex_setup_resolution)
-echo "Detected display resolution: $RES"
+if [ "$STAGE" = gui ]; then
+    # Query active X resolution dynamically
+    RES=$(wex_setup_resolution)
+    echo "Detected display resolution: $RES"
 
-# Run setup.exe inside dedicated wine prefix as wexsetup.
-# Do not remove staged keyboard/locale/location files so an interrupted Setup resumes from the user's choice.
-rm -f /etc/wineexplorer/setup/owner /etc/wineexplorer/setup/workgroup
-wex_setup_run "GUI-mode Setup" Setup /etc/wineexplorer/setup/stage-gui-done "$RES" setup.exe -newsetup
+    # Run setup.exe inside dedicated wine prefix as wexsetup.
+    # Do not remove staged keyboard/locale/location files so an interrupted Setup resumes from the user's choice.
+    rm -f /etc/wineexplorer/setup/owner /etc/wineexplorer/setup/workgroup /etc/wineexplorer/setup/stage-oobe
+    wex_setup_run "GUI-mode Setup" Setup /etc/wineexplorer/setup/stage-gui-done "$RES" setup.exe -newsetup
 
-# setup.exe stages these settings; publish them with root ownership for their consumers.
-wex_setup_publish owner
-wex_setup_publish workgroup
-wex_setup_publish keyboard
-wex_setup_publish locale
-wex_setup_publish location
+    # The answers are given (setup.exe's files, the computer's name, the Administrator's password): from here on a start after a power
+    # cut asks nothing again and goes on below. They reach the disk first.
+    sync
+    wex_setup_set_stage machine
+fi
+
+# setup.exe stages these settings; publish them with root ownership for their consumers. (One that is no good is said and left out.)
+for name in owner workgroup keyboard locale location; do wex_setup_publish "$name" || true; done
 if [ -x /usr/local/sbin/wex-apply-regional ]; then
     /usr/local/sbin/wex-apply-regional \
         --keyboard-file /etc/wineexplorer/keyboard \
@@ -46,7 +51,11 @@ fi
 
 # Template prefix for new users (AccountsService copies /etc/skel into each new home): their first logon then
 # does not build a prefix.  The runner's own profile folder is dropped; Wine creates each user's on first use.
+# (After a power cut below the template can be the machine root's already: it has all this then, and no registry of its own.)
 OWNER_REG=""
+if wex_setup_template_done; then
+    echo "The template prefix belongs to the machine root already: it is left as it is"
+else
 if [ -f /etc/wineexplorer/owner ]; then
     OWNER_TMP=$(mktemp /tmp/wex-owner.XXXXXX.reg)
     if wex_setup_owner_reg /etc/wineexplorer/owner "$OWNER_TMP" 2>/dev/null; then
@@ -66,6 +75,7 @@ OWNER_REG="$OWNER_REG" WINEDLLOVERRIDES="$(wex_wine_overrides addons)" su -s /bi
     /usr/local/bin/wineserver -w
 ' || echo "Template prefix generation failed"
 [ -z "$OWNER_REG" ] || rm -f -- "$OWNER_REG"
+fi
 rm -rf /etc/skel/.wine/drive_c/users/wexsetup /var/lib/wexsetup/.wine
 # the hives still name the runner's profile here: wex-setup-machine.sh copies them into the machine root (session 0's
 # own HKCU keeps that profile, B221) and then strips the template (setup-machine-root.sh)
@@ -104,10 +114,9 @@ wex_setup_stop_xorg
 
 echo "=== GUI-mode Setup stage finished ==="
 
-# Ensure stage transitioned to oobe
-wex_setup_set_stage oobe
-touch /etc/wineexplorer/setup/stage-oobe
+# The machine's files are complete, and on the disk before the stage says so
 sync
+wex_setup_set_stage oobe
 
 # Reboot into Stage 3 OOBE
 sleep 1

@@ -27,15 +27,18 @@ trap cleanup EXIT
 # The stage: what the file says; and with any other content the one that can begin again, written down for the other runner.
 mkdir -p "$scratch/stage/setup" "$scratch/skel"
 stage_is() {   # WANTED MESSAGE: the answer, and the file afterwards
-    [ "$(WEX_SETUP_ETC="$scratch/stage" WEX_SKEL_PFX="$scratch/skel" wex_setup_stage 2>/dev/null)" = "$1" ] || fail "stage: $2"
+    [ "$(WEX_SETUP_ETC="$scratch/stage" WEX_SKEL_PFX="$scratch/skel" WEX_MACHINE_ROOT="$scratch/machine" wex_setup_stage 2>/dev/null)" = "$1" ] || fail "stage: $2"
     [ -z "$1" ] || [ "$(cat "$scratch/stage/setup/stage")" = "$1" ] || fail "stage: $2 (the file)"
 }
 stage_is "" "no file"
 [ ! -e "$scratch/stage/setup/stage" ] || fail "stage: a file was made for a finished installation"
 for template in own linked; do
     [ "$template" = own ] || ln -s /machine/system.reg "$scratch/skel/system.reg"
-    for stage in gui oobe; do printf '%s\n' "$stage" > "$scratch/stage/setup/stage"; stage_is "$stage" "$stage, the template $template"; done
-    if [ "$template" = own ]; then wanted=gui; else wanted=oobe; fi
+    for stage in gui machine cleanup; do printf '%s\n' "$stage" > "$scratch/stage/setup/stage"; stage_is "$stage" "$stage, the template $template"; done
+    # "oobe" is the runner's with the file beside it, else it is from a setup.exe that wrote it too early
+    printf 'oobe\n' > "$scratch/stage/setup/stage"; stage_is machine "oobe from an old setup.exe, the template $template"
+    WEX_SETUP_ETC="$scratch/stage" wex_setup_set_stage oobe; stage_is oobe "the runner's oobe, the template $template"; rm "$scratch/stage/setup/stage-oobe"
+    if [ "$template" = own ]; then wanted=gui; else wanted=machine; fi
     for content in '' 'oo' '\0\0\0\0' 'something else\n'; do
         printf "$content" > "$scratch/stage/setup/stage"
         stage_is "$wanted" "content '$content', the template $template"
@@ -44,6 +47,8 @@ for template in own linked; do
         [ "$template" = linked ] || rm "$scratch/skel/system.reg"
     done
 done
+rm "$scratch/skel/system.reg"; mkdir -p "$scratch/machine/drive_c/windows/system32"; : > "$scratch/stage/setup/stage"
+stage_is machine "no content, the template's windows folder is in the machine root, and the links are not made yet"
 
 # Resolution selection, including both tool failures.
 xdpyinfo() { printf '%s\n' '  dimensions:    1920x1080 pixels (508x285 millimeters)'; }
@@ -211,6 +216,9 @@ if [ "$(id -u)" = 0 ]; then
     if wex_setup_publish workgroup 2>/dev/null; then fail "a staged hard link was published"; fi
     [ ! -e "$WEX_SETUP_ETC/workgroup" ] && [ "$(stat -c %a "$scratch/secret")" = 600 ] || fail "a hard link's target changed"
     wex_setup_publish workgroup || fail "nothing staged must leave the published file alone"
+    # a power cut after the first of its two renames: the setting is on its way, and gets there the next time
+    printf '00000407\n' > "$WEX_SETUP_ETC/.keyboard.publish"
+    wex_setup_publish keyboard && [ "$(cat "$WEX_SETUP_ETC/keyboard")" = 00000407 ] && [ ! -e "$WEX_SETUP_ETC/.keyboard.publish" ] || fail "a setting that was on its way is lost"
     unset WEX_SETUP_ETC
     echo 'PASS: staged settings published only as regular files'
 else

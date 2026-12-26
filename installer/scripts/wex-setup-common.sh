@@ -6,27 +6,49 @@
 for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../../scripts/lib/wex-common.sh"; do [ -r "$wex_lib" ] && break; done
 . "$wex_lib"
 
-# wex_setup_set_stage gui|oobe: the stage that the next start begins, whole after a power cut. The folder is wexsetup's, so the new
-# file is made in root's one above it.
+# The stages of an installation after the text mode (/etc/wineexplorer/setup/stage). The logon screen waits until the file is gone; a start
+# after a power cut begins the stage in it again. Only the runners write it (the text mode writes the first one), never setup.exe or oobe.exe:
+#   gui      wex-gui-setup.sh: setup.exe asks its questions
+#   machine  wex-gui-setup.sh: setup.exe is done; its settings are published, the template prefix and the machine root are made. No question
+#            comes again, and everything in it can be done twice
+#   oobe     wex-oobe.sh: oobe.exe, which makes the accounts
+#   cleanup  wex-oobe.sh: oobe.exe is done; what the installation needed goes, this file last
+# "oobe" is written after the file stage-oobe beside it. Without that one it is from a setup.exe before batch 1276, which wrote "oobe" itself,
+# before the machine root was made, and means "machine".
+
+# wex_setup_set_stage STAGE: the stage that the next start begins, whole after a power cut. The folder is wexsetup's, so the new files
+# are made in root's one above it.
 wex_setup_set_stage() {
     local etc=${WEX_SETUP_ETC:-/etc/wineexplorer}
+    [ "$1" != oobe ] || WEX_PUT_STAGE="$etc" wex_put_output "$etc/setup/stage-oobe" 0644 echo done || return 1
     WEX_PUT_STAGE="$etc" wex_put_output "$etc/setup/stage" 0644 echo "$1"
 }
 
-# Prints the stage of the installation, gui or oobe; nothing when there is no stage file (it is finished). Before the file was written whole
-# (above) a power cut could leave it empty: both runners then ended at once, the logon screen waits for the file to go, and nothing
-# started any more. So any other content begins a stage again. It is OOBE when the template prefix has the machine root's registry already,
-# which the end of GUI-mode Setup gives it: OOBE can begin again at any time, and GUI-mode Setup cannot work in such a template. Else it is
-# GUI-mode Setup. The answer is written down, so that both runners, which start side by side, get the same one.
+# Is the template prefix the machine root's already? Its windows folder has moved there, or its registry is a link to the one there. setup.exe
+# and the template's wineboot need a prefix of their own and cannot run in it any more.
+wex_setup_template_done() {
+    [ -L "${WEX_SKEL_PFX:-/etc/skel/.wine}/system.reg" ] || [ -d "$(wex_machine_root)/drive_c/windows/system32" ]
+}
+
+# Prints the stage; nothing when there is no stage file (the installation is finished). An older version could leave the file empty
+# (a power cut while it was written in place): both runners then ended at once and nothing started any more. So any other content begins a
+# stage again: "machine" when the template is the machine root's already, else "gui". The answer is written down, so that both runners,
+# which start side by side, get the same one.
 wex_setup_stage() {
     local file=${WEX_SETUP_ETC:-/etc/wineexplorer}/setup/stage stage
     [ -f "$file" ] || return 0
     stage=$(tr -d ' \r\n\000' < "$file")
     case "$stage" in
-        gui|oobe) ;;
+        gui|machine|cleanup) ;;
+        oobe)
+            if [ ! -e "${file%/*}/stage-oobe" ]; then
+                stage=machine
+                echo "Setup's questions are answered, but the machine's files are not known to be complete: making them again." >&2
+                wex_setup_set_stage "$stage" || true
+            fi ;;
         *)
             stage=gui
-            [ ! -L "${WEX_SKEL_PFX:-/etc/skel/.wine}/system.reg" ] || stage=oobe
+            ! wex_setup_template_done || stage=machine
             echo "The stage of the installation is not known (a power failure?): beginning $stage again." >&2
             wex_setup_set_stage "$stage" || true ;;
     esac
@@ -124,20 +146,22 @@ wex_setup_resolution() {
 # /etc/wineexplorer/NAME, 0644. wexsetup controls the staging directory, so the file is first renamed into the
 # root-only directory (a rename never follows a link) and accepted only as a small regular file with one name: a
 # link there could otherwise make root copy any file it can read into a world-readable one. Nothing staged: the
-# published file is left as it is.
+# published file is left as it is, unless a power cut left one that was on its way (the renamed one).
 wex_setup_publish() {
     local etc=${WEX_SETUP_ETC:-/etc/wineexplorer} name=$1
     local staged=$etc/setup/$1 temp=$etc/.$1.publish
-    [ -e "$staged" ] || [ -L "$staged" ] || return 0
-    rm -f -- "$temp"
-    mv -T -- "$staged" "$temp" || return 1
+    if [ -e "$staged" ] || [ -L "$staged" ]; then
+        rm -f -- "$temp"
+        mv -T -- "$staged" "$temp" || return 1
+    fi
+    [ -e "$temp" ] || [ -L "$temp" ] || return 0
     if [ -L "$temp" ] || [ ! -f "$temp" ] || [ "$(stat -c %h -- "$temp")" != 1 ] ||
        [ "$(stat -c %s -- "$temp")" -gt 4096 ]; then
         rm -f -- "$temp"
         echo "Setup left an invalid $name; not published." >&2
         return 1
     fi
-    chown root:root -- "$temp" && chmod 0644 -- "$temp" && mv -T -- "$temp" "$etc/$name"
+    chown root:root -- "$temp" && chmod 0644 -- "$temp" && wex_put_ready "$temp" "$etc/$name"
 }
 
 # Build a UTF-16LE Windows Registry Editor Version 5.00 file for HKLM\Software\Microsoft\Windows NT\CurrentVersion

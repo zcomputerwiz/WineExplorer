@@ -398,10 +398,18 @@ machine_wine_wait()
 if [ ! -d "$MACHINE_ROOT/drive_c/windows/system32" ]; then
     if [ -d "$SKEL_PFX/drive_c/windows" ] && [ ! -L "$SKEL_PFX/drive_c/windows" ]; then
         echo "Promoting existing prefix $SKEL_PFX into machine root $MACHINE_ROOT..."
+        # The windows folder goes last: as long as it is not there this whole part is done again (a power cut, OS-138), and once it is
+        # there the rest is too, the registry above all. What an earlier try has moved already is kept.
         ensure_machine_prefix_links
-        mv "$SKEL_PFX/drive_c/windows" "$MACHINE_ROOT/drive_c/"
-        mv "$SKEL_PFX/drive_c/Program Files" "$MACHINE_ROOT/drive_c/"
-        mv "$SKEL_PFX/drive_c/Program Files (x86)" "$MACHINE_ROOT/drive_c/"
+        for dir in "Program Files" "Program Files (x86)"; do
+            [ -d "$SKEL_PFX/drive_c/$dir" ] && [ ! -L "$SKEL_PFX/drive_c/$dir" ] || continue
+            if [ -e "$MACHINE_ROOT/drive_c/$dir" ]; then
+                cp -a "$SKEL_PFX/drive_c/$dir"/. "$MACHINE_ROOT/drive_c/$dir/"
+                rm -rf "${SKEL_PFX:?}/drive_c/$dir"
+            else
+                mv -T "$SKEL_PFX/drive_c/$dir" "$MACHINE_ROOT/drive_c/$dir"
+            fi
+        done
         ensure_common_shell_dirs
         if [ -d "$SKEL_PFX/drive_c/ProgramData" ] && [ ! -L "$SKEL_PFX/drive_c/ProgramData" ]; then
             cp -a "$SKEL_PFX/drive_c/ProgramData"/. "$MACHINE_ROOT/drive_c/ProgramData/"
@@ -418,6 +426,16 @@ if [ ! -d "$MACHINE_ROOT/drive_c/windows/system32" ]; then
         [ ! -f "$SKEL_PFX/userdef.reg" ] || cp "$SKEL_PFX/userdef.reg" "$MACHINE_ROOT/"
         [ ! -f "$SKEL_PFX/user.reg" ] || cp "$SKEL_PFX/user.reg" "$MACHINE_ROOT/"
         [ ! -f "$SKEL_PFX/.update-timestamp" ] || cp "$SKEL_PFX/.update-timestamp" "$MACHINE_ROOT/"
+        windows="$SKEL_PFX/drive_c/windows"
+        if [ "$(stat -c %d -- "$windows")" != "$(stat -c %d -- "$MACHINE_ROOT/drive_c")" ]; then
+            # (between two file systems mv copies: under another name first)
+            rm -rf "$MACHINE_ROOT/drive_c/.wex-windows"
+            cp -a "$windows" "$MACHINE_ROOT/drive_c/.wex-windows"
+            windows="$MACHINE_ROOT/drive_c/.wex-windows"
+        fi
+        sync -f -- "$MACHINE_ROOT"
+        mv -T "$windows" "$MACHINE_ROOT/drive_c/windows"
+        rm -rf "${SKEL_PFX:?}/drive_c/windows"
     else
         echo "Bootstrapping machine root at $MACHINE_ROOT..."
         # never wipe an existing machine root: it holds the programs installed for all users
