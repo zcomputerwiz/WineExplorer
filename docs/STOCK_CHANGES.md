@@ -12829,7 +12829,8 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 
 - `protocols/wex-window-v1.xml`: version 24, `wex_foreign_window_v1.fullscreen_output(x, y)`: the logical place of the output that the client named in
   `xdg_toplevel.set_fullscreen`, sent just before the `state_request` it belongs to. Sent only to a manager bound at 24; an older shell or
-  compositor works as before (full screen on the window's own monitor). Wine's driver does not use it, and its copy of the XML is unchanged.
+  compositor works as before (full screen on the window's own monitor). Wine's driver does not use it: its copy of the XML stays at 23 on purpose, it needs no
+  update as long as the driver does not need the event. wexcomp's and `src/dlls/wexhost`'s copies are equal.
 - wexcomp: `wex_foreign_request_fullscreen` in `src/protocols/wex-window.c`, called by `src/xdg.c`. `src/protocols/wex-scene.c` (`frame_rescaled`): a
   layout whose frame has gone to another scale meanwhile, and draws for that, ends at once. It waited out its 2 s, for Wine sends
   the layout for the new scale only when it has the answer to the one before.
