@@ -12815,3 +12815,21 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - Note: `docs/UI_BLOCKING.md` referenced by the work order does not exist in this repository.
 - Test: `dlls/shell32/tests/shlview.c` (`test_folder_properties`), 64- and 32-bit. Unreadable-folder skip was not
   tested as root (root bypasses chmod 000) and a dead network share was not simulated.
+
+## advapi32: classic Event Log API as client of session 0's EventLog service (step L2, 2026-12-26)
+
+- `dlls/advapi32/eventlog.c`: implemented `OpenEventLogW/A`, `RegisterEventSourceW/A`, `ReportEventW/A`,
+  `ReadEventLogW/A`, `GetNumberOfEventLogRecords`, `GetOldestEventLogRecord`, `CloseEventLog`,
+  `DeregisterEventSource`, `ClearEventLogW/A`, `BackupEventLogW/A`, and `GetEventLogInformation`
+  (including `WEX_EVTLOG_INFORMATION_LEVEL`) over `\\.\pipe\WexSession0\eventlog` using `include/wine/wex_eventlog.h`
+  and the shared pipe helpers in `include/wine/wex_pipe.h` (`wex_pipe_connect`, `wex_pipe_io`).
+  Keeps the old stub behaviour (success without effect / 0 records / EOF) when the service pipe is not present.
+  `RegisterEventSourceW` connects lazily and `ReportEventW` returns `TRUE` (tracing to the `eventlog` channel)
+  when the service is temporarily unreachable. Enforces `WEX_EVTLOG_MAX_*` limits on strings, SIDs, data and reads.
+  Client writes `WXEVLOG1` backup files from `WEX_EVTLOG_STREAM` with CRC32 trailers and handles `ERROR_RETRY`
+  on `ClearEventLogW` (up to 8 retries, then mode 2). `ReadEventLogA` buffers unread UTF-16 records so retries
+  after `ERROR_INSUFFICIENT_BUFFER` do not lose sequential position. `OpenBackupEventLogW` validates the
+  `WXEVLOG1` version-1 header and rejects corrupt files with `ERROR_EVENTLOG_FILE_CORRUPT`.
+- Service-side (`dlls/wevtsvc/wevtsvc.c`) was not changed; gaps found during live testing are noted in the report.
+- Test: `dlls/advapi32/tests/eventlog.c` (`test_wex_eventlog_client`), 64- and 32-bit against live `wevtsvc`.
+  `NotifyChangeEventLog` and full `OpenBackupEventLog` record reading were not implemented in this step.
