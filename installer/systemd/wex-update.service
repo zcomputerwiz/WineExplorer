@@ -4,14 +4,12 @@
 # Activated by D-Bus; exits automatically after 60 s idle with no active job.
 # Installed disabled in U2; enabled only in the reviewed release batch.
 #
-# Hardening notes (what cannot be enabled because APT/wex-update-apt runs as a child):
-# - DynamicUser= / User=: needs root to write /var/lib/wineexplorer/update, /var/cache/wineexplorer/update,
-#   and the /system-update symlink, and to verify root-only ownership of APT config and keyrings.
-# - ProtectSystem=strict: cannot be used because wex-updated creates/removes the /system-update symlink
-#   at / (which may not exist beforehand). ProtectSystem=full protects /usr, /boot, and /etc read-only.
+# Hardening notes:
+# - User=: needs root to manage /var/lib/wineexplorer/update, /var/cache/wineexplorer/update,
+#   and the /system-update symlink, and to check root-only ownership of APT config and keyrings.
+# - ProtectSystem=strict: cannot be used because wex-updated creates/removes the /system-update
+#   symlink at / (which may not exist beforehand). ProtectSystem=full protects /usr, /boot, /etc.
 # - PrivateNetwork=: cannot be set because wex-update-apt check/download fetches over HTTPS.
-# - RestrictAddressFamilies=: APT needs AF_UNIX, AF_INET, AF_INET6, AF_NETLINK (DNS/TLS/D-Bus).
-# - NoNewPrivileges=: cannot be set if APT drops privileges to _apt via setuid/setgid.
 [Unit]
 Description=WineExplorer update service
 After=dbus.socket network.target
@@ -28,9 +26,13 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
 ProtectControlGroups=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 SystemCallArchitectures=native
-ReadWritePaths=/var/lib/wineexplorer/update /var/cache/wineexplorer/update /var/log/wineexplorer/update
+StateDirectory=wineexplorer/update
+CacheDirectory=wineexplorer/update
+LogsDirectory=wineexplorer/update
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_KILL CAP_SETGID CAP_SETUID CAP_SYS_CHROOT

@@ -1,24 +1,27 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
-# Scheduled background check/download driven by wex-update-auto.timer.
-# Exits immediately when mode is off (0), battery < 30% on battery, or NetworkManager reports metered.
+# Scheduled background tick driven by wex-update-auto.timer.
+# Calls ScheduledTick on the running org.wineexplorer.Update1 service (C10) so a single
+# process owns state, settings, history, and staging.
 [Unit]
 Description=WineExplorer scheduled update check
-After=network-online.target dbus.socket
+After=dbus.socket network-online.target
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/libexec/wineexplorer/wex-updated --scheduled
-Nice=15
-IOSchedulingClass=idle
+ExecStart=/usr/bin/busctl call org.wineexplorer.Update1 /org/wineexplorer/Update1 org.wineexplorer.Update1 ScheduledTick
+ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
+PrivateNetwork=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
 ProtectControlGroups=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes

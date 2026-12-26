@@ -9,8 +9,8 @@
     <description>Change Automatic Updates settings</description>
     <message>Authentication is required to change how WineExplorer checks for, downloads, and prepares updates.</message>
     <defaults>
-      <allow_any>auth_admin_keep</allow_any>
-      <allow_inactive>auth_admin_keep</allow_inactive>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
       <allow_active>auth_admin_keep</allow_active>
     </defaults>
   </action>

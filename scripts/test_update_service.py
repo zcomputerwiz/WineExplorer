@@ -90,6 +90,10 @@ class FakeServices:
                     return dbus.Boolean(svc.session_active)
                 if prop == "Remote":
                     return dbus.Boolean(svc.session_remote)
+                if prop == "Class":
+                    return dbus.String("user")
+                if prop == "User":
+                    return dbus.Struct((dbus.UInt32(os.geteuid()), dbus.ObjectPath("/org/freedesktop/login1/user/_0")), signature="uo")
                 raise dbus.exceptions.DBusException("no prop")
 
         class PolkitAuth(dbus.service.Object):
@@ -111,11 +115,16 @@ class FakeServices:
                     dbus.Dictionary(out_details, signature="ss"),
                 )
 
-        class UPowerDev(dbus.service.Object):
+        class UPowerRoot(dbus.service.Object):
             @dbus.service.method(dbus.PROPERTIES_IFACE, in_signature="ss", out_signature="v")
             def Get(self, iface, prop):
                 if prop == "OnBattery":
                     return dbus.Boolean(svc.on_battery)
+                raise dbus.exceptions.DBusException("no prop")
+
+        class UPowerDev(dbus.service.Object):
+            @dbus.service.method(dbus.PROPERTIES_IFACE, in_signature="ss", out_signature="v")
+            def Get(self, iface, prop):
                 if prop == "Percentage":
                     return dbus.Double(svc.battery_pct)
                 raise dbus.exceptions.DBusException("no prop")
@@ -131,6 +140,7 @@ class FakeServices:
             LoginMgr(self.bus, "/org/freedesktop/login1"),
             LoginSess(self.bus, "/org/freedesktop/login1/session/c1"),
             PolkitAuth(self.bus, "/org/freedesktop/PolicyKit1/Authority"),
+            UPowerRoot(self.bus, "/org/freedesktop/UPower"),
             UPowerDev(self.bus, "/org/freedesktop/UPower/devices/DisplayDevice"),
             NetMgr(self.bus, "/org/freedesktop/NetworkManager"),
         ]
@@ -182,6 +192,8 @@ elif cmd == "download":
     print("OK download: verified 1 package(s)")
 elif cmd == "verify":
     print("OK verify: testing 2026-12-25T12:00:00+00:00, 1 cached package(s)")
+elif cmd == "stage":
+    print("OK stage: 1 package(s), bytes=1024, installed=4096")
 else:
     sys.exit(2)
 """
@@ -479,6 +491,7 @@ def run_bus_tests(test_bin: Path):
             assert os.readlink(str(sysupd_link)) == str(foreign_target), "foreign symlink was modified!"
             os.unlink(str(sysupd_link))
             iface.InstallAtRestart("off")
+            time.sleep(0.3)
             st = dict(iface.Status())
             assert st["state"] == "waiting_restart" and st["install_mode"] == "off" and st["restart_required"] == True
             assert os.readlink(str(sysupd_link)) == str(stage_target)
@@ -489,6 +502,7 @@ def run_bus_tests(test_bin: Path):
 
             # 9. SIGKILL recovery + 14-day stale check
             iface.InstallAtRestart("restart")
+            time.sleep(0.3)
             svc_proc.kill()
             svc_proc.wait()
             future_now = str(int(time.time()) + 15 * 86400)
