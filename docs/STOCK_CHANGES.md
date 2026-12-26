@@ -12788,3 +12788,15 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   program that let the cursor go ended with `BadWindow` (`X_UnmapWindow`), or unmapped, moved and resized a window of its own or of another program.
 - Without a manager the cursor is not confined. The server and its protocol are unchanged, and so is the way a new manager takes a desktop over (B120, B121).
 - Test: `scripts/wexbuild-root/x11-clip-gone.sh`.
+
+## user32: LockWorkStation honours DisableLockWorkstation and delegates to wexhost/shell (2026-12-26)
+
+- `dlls/user32/user_main.c` (`LockWorkStation`): no longer returns `ERROR_CALL_NOT_IMPLEMENTED`.
+  Checks `DisableLockWorkstation` (REG_DWORD != 0) under `HKLM` and `HKCU`
+  `Software\Microsoft\Windows\CurrentVersion\Policies\System` and fails with `ERROR_ACCESS_DENIED` when set.
+  Otherwise loads `wexhost.dll` from system32 (`WexPowerCan`/`WexPowerDo`), fails with `ERROR_NOT_SUPPORTED`
+  when locking is unavailable, posts `WM_HOTKEY` `0x1ff` (`IDHK_LOCK`) to `Shell_TrayWnd` when present so the
+  lock completes even if the caller exits right away, and otherwise runs `WexPowerDo(NULL, WEX_POWER_LOCK)` on
+  a detached thread so the call returns at once without adding a second D-Bus client to user32.
+- Test: `dlls/user32/tests/winstation.c` (`test_lock_workstation`), 64- and 32-bit.
+  Not tested against a live LightDM session (none in WSL).
