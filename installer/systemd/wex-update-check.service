@@ -12,6 +12,6 @@ OnFailure=rescue.target
 [Service]
 Type=oneshot
 ExecStart=/usr/lib/wineexplorer/update/wex-update-offline check
-TimeoutStartSec=60
+TimeoutStartSec=300
 StandardOutput=journal
 StandardError=journal

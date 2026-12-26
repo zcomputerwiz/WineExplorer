@@ -90,7 +90,7 @@ def main() -> int:
         assert mod.cmd_install(p, dry_run=True, expected_uid=uid) == 0
         assert not p.sysupd_link.exists()
         st2 = mod.load_state(p, expected_uid=uid)
-        assert st2["step"] == "installed" and st2["attempts"] == 1 and not st2["restart_required"]
+        assert st2["step"] == "installed" and st2["install_attempts"] == 0 and not st2["restart_required"]
         hist = mod.read_trusted_json(p.history_file, expected_uid=uid)
         assert isinstance(hist, list) and hist[0]["action"] == "install" and hist[0]["result"] == "ok"
         print("PASS offline_install_state_and_history")
@@ -113,7 +113,7 @@ def main() -> int:
             ("wineexplorer-session", "install ok installed", "11.19+wex2-1"),
         ])
         assert mod.cmd_check(p, dry_run=True, expected_uid=uid) == 1
-        assert mod.load_state(p, expected_uid=uid)["attempts"] == 1
+        assert mod.load_state(p, expected_uid=uid)["step"] == "retry_offline"
         p.mixed_flag.write_text("1\n", encoding="utf-8")
         assert mod.cmd_check(p, dry_run=True, expected_uid=uid) == 0
         print("PASS check_mixed_flag")
@@ -125,9 +125,12 @@ def main() -> int:
         ])
         assert mod.cmd_check(p, dry_run=True, expected_uid=uid) == 1
         st = mod.load_state(p, expected_uid=uid)
-        assert st["step"] == "retry_offline" and st["attempts"] == 1
+        assert st["step"] == "retry_offline" and st["install_attempts"] == 0
+        # Only cmd_install increments install_attempts (C1).
+        st["install_attempts"] = 2
+        mod.atomic_write_json(p.state_file, st)
         assert mod.cmd_check(p, dry_run=True, expected_uid=uid) == 1
-        assert mod.load_state(p, expected_uid=uid)["attempts"] == 2
+        assert mod.load_state(p, expected_uid=uid)["install_attempts"] == 2
         print("PASS check_interrupted_dpkg_retries_and_stops")
 
         # 7. Rollback order: kept SHA-256 verification, rejects tampering and kernel/dkms, records refused.
