@@ -3,7 +3,7 @@
 # Copyright 2026 WineExplorer contributors
 # test_password_exchange.sh: how wexhost changes the user's own password (src/dlls/wexhost/password.c), without Wine.
 #   1. with scripts/fake-passwd.sh in passwd's place: every way the exchange can end; the same for wex-protect-blank, which is
-#      run before the own password is removed
+#      run before the own password is removed, and for the helper that polkit's agent (unixlib.c) gives a password to
 #   2. as root, with the machine's own passwd and PAM: an account in a copy of /etc that only this script sees (a mount
 #      namespace), so the machine is not changed. Skipped with a note where that is not possible.
 # Last line: password_exchange=PASS or =FAIL.
@@ -35,6 +35,7 @@ trap 'rm -rf "$OUT"' EXIT
 FAIL=0
 cp "$SRC/scripts/fake-passwd.sh" "$OUT/passwd" && chmod 755 "$OUT/passwd"
 cc -O1 -g -Wall -Wextra -fsanitize=address,undefined -DPASSWD_WAIT_MS=3000 -DPASSWD_PROGRAM="\"$OUT/passwd\"" -DBLANK_WAIT_MS=1000 -DBLANK_PROGRAM="\"$OUT/blank\"" \
+    -DPOLKIT_WAIT_MS=2000 -DPOLKIT_PROGRAMS="\"/nonexistent\", \"$OUT/polkit\"" \
     -o "$OUT/exchange" "$SRC/scripts/password-exchange-test.c" || { echo "password_exchange=FAIL (build)"; exit 1; }
 
 check() {   # check NAME MODE INPUT RESULT PASSWORD-AFTER [LOG]
@@ -95,10 +96,32 @@ rm "$OUT/blank"
 got=$(printf 'old-secret\n' | "$OUT/exchange" blank S-1-5-21-1-2-3-1001); [ "$got" = nothing ] && echo "ok a computer without the module" ||
     { echo "FAIL a computer without the module: $got"; FAIL=1; }
 
+# polkit's helper: right, wrong and slow passwords, one that hangs, and one that says nothing and ends
+cat > "$OUT/polkit" <<'E'
+#!/bin/bash
+IFS= read -r cookie; [ "$1/$cookie" = user/cookie1 ] || { echo FAILURE; exit 1; }
+printf 'PAM_TEXT_INFO hello\nPAM_PROMPT_ECHO_OFF Password: \n'; IFS= read -r pw
+case $pw in right) echo SUCCESS ;; slow) sleep 1; echo SUCCESS ;; hang) exec sleep 30 ;; end) exit 1 ;;
+wrong) echo "PAM_PROMPT_ECHO_OFF Password: "; read -r pw; echo FAILURE ;; *) echo FAILURE ;; esac
+E
+chmod 755 "$OUT/polkit"
+polkit() {   # polkit NAME PASSWORD COOKIE RESULT
+    local got start=$SECONDS
+    got=$(printf "$2\n" | "$OUT/exchange" polkit user "$3" 2>"$OUT/errors")
+    if [ "$got" = "$4" ] && [ ! -s "$OUT/errors" ] && [ $((SECONDS - start)) -lt 10 ]; then echo "ok $1"
+    else echo "FAIL $1: '$got' after $((SECONDS - start)) s"; cat "$OUT/errors"; FAIL=1; fi
+}
+polkit "polkit: the right password"               right cookie1 authorized
+polkit "polkit: a slow answer while signals come" slow cookie1 authorized
+polkit "polkit: a wrong password"                 wrong cookie1 "not authorized"
+polkit "polkit: another request"                  right cookie2 "not authorized"
+polkit "polkit: a helper that ends"               end cookie1 "not authorized"
+polkit "polkit: a helper that hangs"              hang cookie1 "not authorized"
+
 have_tools() { local t; for t in passwd useradd chpasswd chage runuser unshare; do command -v $t >/dev/null || return 1; done; }
 if [ "$(id -u)" != 0 ] || ! have_tools; then
     echo "note: the part with the real passwd needs root and Debian's account tools: skipped"
-elif cc -O1 -Wall -Wextra -DPASSWD_WAIT_MS=60000 -DPASSWD_PROGRAM='"/usr/bin/passwd"' -DBLANK_WAIT_MS=1000 -DBLANK_PROGRAM='"/nonexistent"' -o "$OUT/exchange-real" "$SRC/scripts/password-exchange-test.c"; then
+elif cc -O1 -Wall -Wextra -DPASSWD_WAIT_MS=60000 -DPASSWD_PROGRAM='"/usr/bin/passwd"' -DBLANK_WAIT_MS=1000 -DBLANK_PROGRAM='"/nonexistent"' -DPOLKIT_WAIT_MS=1000 -DPOLKIT_PROGRAMS='"/nonexistent"' -o "$OUT/exchange-real" "$SRC/scripts/password-exchange-test.c"; then
     mkdir "$OUT/real"; mv "$OUT/exchange-real" "$OUT/real/"; chmod 755 "$OUT"
     unshare --mount --propagation private bash "$SRC/scripts/test_password_exchange.sh" real "$OUT/real" > "$OUT/real.log" 2>&1
     cat "$OUT/real.log"

@@ -65,6 +65,7 @@
 
 #include "wine/debug.h"
 #include "wexhost_unix.h"
+#include "child.h"
 #include "wexutf8.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL( wexhost );
@@ -4251,68 +4252,6 @@ static NTSTATUS agent_next_event( void *args )
     return STATUS_SUCCESS;
 }
 
-static const char *helper_path( void )
-{
-    static const char *const paths[] = { "/usr/lib/polkit-1/polkit-agent-helper-1",
-                                         "/usr/libexec/polkit-1/polkit-agent-helper-1",
-                                         "/usr/lib/policykit-1/polkit-agent-helper-1" };
-    unsigned int i;
-    for (i = 0; i < ARRAYSIZE(paths); i++) if (!access( paths[i], X_OK )) return paths[i];
-    return NULL;
-}
-
-/* polkit-agent-helper-1 speaks a line protocol: we send the cookie, it asks PAM prompts
- * ("PAM_PROMPT_ECHO_OFF text"), we answer with the password, it ends with SUCCESS or FAILURE and, on
- * success, tells polkitd itself. Returns TRUE if authorized. */
-static BOOL run_helper( const char *user, const char *cookie, const char *password )
-{
-    const char *helper = helper_path();
-    int to_child[2], from_child[2];
-    pid_t pid;
-    char line[512];
-    size_t len = 0;
-    BOOL ok = FALSE, answered = FALSE, done = FALSE;
-
-    if (!helper || pipe( to_child ) || pipe( from_child )) return FALSE;
-    if ((pid = fork()) < 0) return FALSE;
-    if (!pid)
-    {
-        dup2( to_child[0], 0 );
-        dup2( from_child[1], 1 );
-        close( to_child[0] ); close( to_child[1] ); close( from_child[0] ); close( from_child[1] );
-        execl( helper, helper, user, (char *)NULL );
-        _exit( 127 );
-    }
-    close( to_child[0] );
-    close( from_child[1] );
-
-    dprintf( to_child[1], "%s\n", cookie );
-    while (!done)
-    {
-        struct pollfd pfd = { from_child[0], POLLIN, 0 };
-        char c;
-        ssize_t n;
-
-        if (poll( &pfd, 1, 60000 ) <= 0) break;
-        if ((n = read( from_child[0], &c, 1 )) <= 0) break;
-        if (c != '\n') { if (len < sizeof(line) - 1) line[len++] = c; continue; }
-        line[len] = 0; len = 0;
-
-        if (!strncmp( line, "PAM_PROMPT_ECHO_OFF", 19 ) || !strncmp( line, "PAM_PROMPT_ECHO_ON", 18 ))
-        {
-            if (answered) break;                                  /* asked again: wrong password, let it fail */
-            dprintf( to_child[1], "%s\n", password );
-            answered = TRUE;
-        }
-        else if (!strcmp( line, "SUCCESS" )) { ok = TRUE; done = TRUE; }
-        else if (!strcmp( line, "FAILURE" )) done = TRUE;
-    }
-    close( to_child[1] );
-    close( from_child[0] );
-    waitpid( pid, NULL, 0 );
-    return ok;
-}
-
 static void finish_pending( int i, const char *error_name )
 {
     DBusMessage *r;
@@ -4344,7 +4283,7 @@ static NTSTATUS agent_respond( void *args )
         finish_pending( i, "org.freedesktop.PolicyKit1.Error.Cancelled" );
         params->err = ERROR_CANCELLED;
     }
-    else if (run_helper( params->user, params->cookie, params->password ))
+    else if (polkit_authorize( params->user, params->cookie, params->password ))
     {
         finish_pending( i, NULL );
         params->err = ERROR_SUCCESS;
@@ -4582,9 +4521,9 @@ static NTSTATUS keyboard_set_now( void *args )
 {
     struct keyboard_set_now_params *params = args;
     const char *model;
-    char *argv[12];
-    int argc = 0, status = 0;
-    pid_t pid, r;
+    const char *path = access( "/usr/bin/setxkbmap", X_OK ) ? "/bin/setxkbmap" : "/usr/bin/setxkbmap", *argv[12];
+    int argc = 0, status;
+    struct child child;
 
     params->model[sizeof(params->model) - 1] = 0;
     params->layout[sizeof(params->layout) - 1] = 0;
@@ -4601,42 +4540,26 @@ static NTSTATUS keyboard_set_now( void *args )
         return STATUS_SUCCESS;
     }
 
-    argv[argc++] = (char *)"setxkbmap";
-    argv[argc++] = (char *)"-model";
-    argv[argc++] = (char *)model;
-    argv[argc++] = (char *)"-layout";
+    argv[argc++] = "setxkbmap";
+    argv[argc++] = "-model";
+    argv[argc++] = model;
+    argv[argc++] = "-layout";
     argv[argc++] = params->layout;
-    argv[argc++] = (char *)"-variant";
+    argv[argc++] = "-variant";
     argv[argc++] = params->variant;
     /* Clear existing options first so toggling back from a non-Latin pair removes grp:alt_shift_toggle. */
-    argv[argc++] = (char *)"-option";
-    argv[argc++] = (char *)"";
+    argv[argc++] = "-option";
+    argv[argc++] = "";
     if (params->options[0])
     {
-        argv[argc++] = (char *)"-option";
+        argv[argc++] = "-option";
         argv[argc++] = params->options;
     }
     argv[argc] = NULL;
 
-    pid = fork();
-    if (pid < 0)
-    {
-        params->err = ERROR_GEN_FAILURE;
-        return STATUS_SUCCESS;
-    }
-    if (pid == 0)
-    {
-        execv( "/usr/bin/setxkbmap", argv );
-        if (errno == ENOENT) execv( "/bin/setxkbmap", argv );
-        _exit( errno == ENOENT ? 127 : 126 );
-    }
-    do {
-        r = waitpid( pid, &status, 0 );
-    } while (r < 0 && errno == EINTR);
-
-    if (r < 0) params->err = ERROR_GEN_FAILURE;
-    else if (WIFEXITED( status ) && WEXITSTATUS( status ) == 0) params->err = ERROR_SUCCESS;
-    else if (WIFEXITED( status ) && WEXITSTATUS( status ) == 127) params->err = ERROR_FILE_NOT_FOUND;
+    if (access( path, X_OK )) params->err = ERROR_FILE_NOT_FOUND;
+    else if (child_start( &child, path, argv, NULL, 0 ) && child_finish( &child, 30000, &status ) &&
+             WIFEXITED( status ) && !WEXITSTATUS( status )) params->err = ERROR_SUCCESS;
     else params->err = ERROR_GEN_FAILURE;
     return STATUS_SUCCESS;
 }

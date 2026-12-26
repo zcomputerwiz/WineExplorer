@@ -408,6 +408,9 @@ struct power_profile_set_params { char profile[32]; DWORD err; };
 struct sleep_delay_params { BOOL hold, pending; DWORD err; };
 extern NTSTATUS idle_get(void *args);
 extern NTSTATUS monitor_timeout_set(void *args);
+/* polkit's authentication agent (unixlib.c): the helper that checks a password (password.c) */
+extern int polkit_authorize( const char *user, const char *cookie, const char *password );
+
 /* User Accounts and Change Password */
 struct account_get_params { char name[64]; WEX_ACCOUNT info; DWORD err; };   /* an empty name: the caller's account */
 C_ASSERT( FIELD_OFFSET(WEX_ACCOUNT, logon_time) == 472 );

@@ -145,6 +145,7 @@ src/dlls/wexhost/x11wm.c                normalsuite,lab,x11fx
 scripts/dwm-effects-probe.c             x11fx
 scripts/wexbuild-root/x11-effects-compare.*  x11fx
 src/dlls/wexhost/password.c             sh:scripts/test_password_exchange.sh,image
+src/dlls/wexhost/child.*                sh:scripts/test_password_exchange.sh,image
 src/dlls/wexhost/*                      normalsuite,lab,py:scripts/test_oobe_bridge.py,py:scripts/test_oobe_review.py
 src/programs/wexelevate/*               normalsuite,lab
 src/programs/consent/*                  normalsuite,lab

@@ -8,6 +8,7 @@ UNIX_LIBS   = $(PTHREAD_LIBS) $(WAYLAND_CLIENT_LIBS) -lm
 SOURCES = \
 	apps.c \
 	audio.c \
+	child.c \
 	clock.c \
 	compose.c \
 	display.c \
