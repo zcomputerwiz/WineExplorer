@@ -599,8 +599,8 @@ A folder that is not there counts as "not read" for the places of its files (`fi
 until the folder is back. So does the user's own folder when there is nothing at all in it, as in the place of a share that is not
 mounted; not the Public Desktop, a local folder, which is empty whenever its last shortcut is gone.
 
-Two locks in Wine made the shell's thread wait although only a job was held; both are mended with this batch, and the test above has a
-case for each (no taskbar before):
+Two locks in Wine made the shell's thread wait although only a job was held; both are mended with this batch (no taskbar before). The test
+above has a case for the first; the second is in `kernel32:profile`, since the shell itself no longer goes that way:
 
 - ntdll listed all folders of a process under one lock (B383). In a first logon `shellfolders.c` makes the folder shortcuts "My
   Pictures" and the like on the shell's thread, so a Desktop that hung held up the taskbar.
@@ -608,9 +608,27 @@ case for each (no taskbar before):
   points to, and that does not answer, held up the shell's start. Still so: an .ini file that opens but then does not give its contents,
   and one that is **written** on a share that does not answer, stop every other .ini access of the process.
 
-What is left there (B389): the job that lists a desktop folder also asks for the picture of each file, and for a shortcut that looks at its
-target. While one shortcut's target does not answer, the taskbar, the special icons and the other desktop folder's files are there, but
-none of the files next to the shortcut. The names would have to come first, with general pictures, and the pictures from a second job.
+**The pictures of the desktop's files** come apart from their names (B389, `desktop_pictures.c`), because a shortcut's picture is in its
+target. The listing gives names, types and places; until a file's own picture has been read it has that of its kind (folder, shortcut or
+extension). `x11-desktop-late.sh` has the cases.
+
+- Up to four readers (`MAX_DESKTOP_ICON_JOBS`) take the pictures from a queue. A thread for each file was several times slower in the Start
+  menu, and a hanging thread cannot be given up on without leaving it behind, so their number is the limit. Files and the shortcuts
+  themselves come first, then shortcuts to the system drive. Of the shortcuts that lead to one place (a server, a drive, or the first two
+  folders of `C:` and `Z:`) one is read at a time, so a share that is gone holds one reader however many shortcuts lead to it. Four such
+  places hold all readers: shortcuts to anywhere but the system drive then keep the general picture until one of them answers.
+- A refresh keeps the picture of a file with the same name, size and time until the new one is there, and does not ask again for one that
+  is still waited for. A picture that comes redraws its own cell; the items stay, so a drag, a selection or a menu goes on.
+- shell32 opens the file with the picture under the one lock of its picture cache (`SHELL32_SicCS`). A job that asks for a shortcut's
+  picture therefore touches the target first (`desktop_picture_wait_for_target`, also in the toolbars and the Start menu); otherwise a
+  dead **program** would hold up every picture in the shell, those of its window's thread too.
+- The start with 300 files (200 texts, 60 shortcuts, 40 folders; 2560x1600, WSL `wexgpo3`, 2026-12-25, load 1.4 to 2.3): the names after
+  2.4 s and the last picture after 3.5 s (median of 6); before, everything at once after 5.6 s. The finished desktop is the same, pixel for
+  pixel. With two dead shortcuts among four files the desktop is drawn 0.4 s later than when all answer.
+
+Not part of this: a symbolic link on the desktop to a folder that does not answer holds up the listing itself, which asks for its
+attributes. A folder window asks for its pictures on its own thread (`wine/dlls/shell32/shlview.c`), so it does not reply while a
+shortcut in it leads to a dead target. A toolbar's folder is still listed together with its pictures.
 
 `watch_desktop` opens the user's Desktop, the Public Desktop and the registry's notifications on one thread, one after the other. While
 the user's Desktop hangs, changes in the Public Desktop and of the settings are therefore not noticed; F5 shows them. A thread for each

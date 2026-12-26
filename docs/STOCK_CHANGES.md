@@ -12984,4 +12984,10 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
 - `dlls/kernel32/profile.c` (`PROFILE_OpenHandle`, `PROFILE_LockForReading`, `PROFILE_SetCurrent`, split from `PROFILE_Open`): the one lock for all .ini files of a process is taken
   when the file is open, not before. To open a file on a share that does not answer can take minutes, and every other .ini access waited for it.
 - Unchanged: a file is opened under the lock to be written, so that two threads that make the same file do not lose each other's entries; the contents are read under the lock. Limits: row B388.
-- Test: `dlls/kernel32/tests/profile.c`; `scripts/wexbuild-root/x11-desktop-late.sh` (a shortcut to a folder that does not answer).
+- Test: `dlls/kernel32/tests/profile.c`.
+
+## shell32: a shortcut's arrow is blended over an icon with an alpha channel (B390, Wine branch `claude/shortcut-arrow-alpha`, 2026-12-25)
+
+- `dlls/shell32/iconcache.c` (`SIC_OverlayShortcutImage`, new `blend_shortcut_image`, `get_icon_pixels`): when the icon or the arrow has an alpha channel, the picture is made pixel by pixel. The raster
+  operations with the arrow's mask cleared the alpha channel, and only the arrow was seen. Icons without one go the way they went.
+- Test: `scripts/wexbuild-root/x11-desktop-late.sh` ("four shortcuts have four pictures").
