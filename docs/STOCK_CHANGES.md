@@ -12887,3 +12887,15 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - Test: `dlls/windows.storage/tests/storage.c` (`test_Pickers`), 64- and 32-bit (`1891 tests, 0 failures`).
   Visual Thumbnail/List rendering and reopening in the remembered folder across a second dialog were not checked
   separately beyond verifying persistence and running both pickers with `PickerViewMode_Thumbnail`.
+
+## windows.graphics: DisplayInformation events on view window changes (2026-12-26)
+
+- `dlls/windows.graphics/display.c`: stored handler lists for `OrientationChanged`, `DpiChanged`,
+  `StereoEnabledChanged`, and `ColorProfileChanged` with `add_*`/`remove_*` (ref-counted, token-tracked).
+  Subclasses the view's `CoreWindow` HWND (`display_info_wndproc`) and tracks `last_dpi`, `last_orientation`, and
+  `last_monitor`; on `WM_DPICHANGED`, `WM_DISPLAYCHANGE`, `WM_MOVE`, `WM_WINDOWPOSCHANGED`, or `WM_SETTINGCHANGE`,
+  checks for changes and invokes snapshotted `AddRef`'d handlers directly on the view window's thread. Restores the
+  original window proc on `WM_NCDESTROY`.
+- Test: `dlls/windows.graphics/tests/graphics.c` (`test_DisplayInformationEvents`), 64- and 32-bit
+  (`27 tests, 0 failures`). Physical monitor switch / rotation and `StereoEnabledChanged` / `ColorProfileChanged`
+  triggers were not tested (no multi-monitor or color profile source in Xvfb).
