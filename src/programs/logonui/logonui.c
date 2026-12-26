@@ -50,6 +50,7 @@
 #include <commctrl.h>
 
 #include "wexhost.h"
+#include "wexjoin.h"
 #include "wexdlgtext.h"
 #include "wexlogon.h"
 #include "wexpower.h"
@@ -268,12 +269,9 @@ static BOOL resolve_domain_account( const WCHAR *typed, const WCHAR *slash, char
                                     WCHAR *remembered, int remembered_len )
 {
     WCHAR flat[16], user[WEX_LOGON_NAME_MAX], full[WEX_LOGON_NAME_MAX];
-    DWORD size = sizeof(flat);
     const WCHAR *p;
 
-    if (RegGetValueW( HKEY_LOCAL_MACHINE, L"Software\\WineExplorer\\Domain", L"FlatName",
-                      RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, NULL, flat, &size ) || !flat[0])
-        return FALSE;
+    if (!wex_joined_domain( flat, ARRAY_SIZE(flat), NULL, 0 )) return FALSE;
     if (slash - typed != lstrlenW( flat ) || wcsnicmp( typed, flat, slash - typed )) return FALSE;
     lstrcpynW( user, slash + 1, ARRAY_SIZE(user) );
     if (!user[0] || lstrlenW( user ) > 20) return FALSE;

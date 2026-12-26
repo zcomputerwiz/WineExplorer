@@ -13511,8 +13511,17 @@ for b in 1; do
     NDOUT="$(printf 'p w\n' | (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all \
         WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' netdom join /domain:d.example /userd:admin '/passwordd:*' 2>/dev/null) | tr -d '\r')"
     grep -qxF 'password=p w' "$JREQ" && grep -q 'Type the password' <<<"$NDOUT" || { echo "$NDOUT" >&2; cat "$JREQ" >&2; fail 'netdom join: the password asked for'; }
+    # ... in UTF-8, as a Linux program or a file writes it
+    : > "$JREQ"
+    printf 'p\303\244\342\202\254w\r\n' | (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all \
+        WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' netdom join /domain:d.example /userd:admin '/passwordd:*' >/dev/null 2>&1) || true
+    grep -qxF "$(printf 'password=p\303\244\342\202\254w')" "$JREQ" || { cat "$JREQ" >&2; fail 'netdom join: a password in UTF-8 from standard input'; }
     # refused before the engine
     n=$(reqs)
+    nd join /domain:d.example /userd:a "/passwordd:$(printf '%0300d' 0)"; [ "$NDRC" = 87 ] && grep -q 'password is too long' <<<"$NDOUT" || { echo "$NDOUT" >&2; fail 'netdom join: a password that does not fit is cut'; }
+    for name in ABCDEFGHIJKLMNOP my_pc 123; do   # 1210 modulo 256
+        nd renamecomputer /newname:$name /userd:a /passwordd:x /force; [ "$NDRC" = 186 ] || { echo "$NDOUT (rc $NDRC)" >&2; fail "netdom renamecomputer to $name"; }
+    done
     nd join; [ "$NDRC" = 87 ] && grep -q '/Domain option is required' <<<"$NDOUT" || { echo "$NDOUT" >&2; fail 'netdom join without a domain'; }
     nd join /domain:d.example /passwordd:x; [ "$NDRC" = 87 ] && grep -q '/UserD option is required' <<<"$NDOUT" || { echo "$NDOUT" >&2; fail 'netdom join without a user'; }
     nd join OTHERPC /domain:d.example /userd:a /passwordd:x; [ "$NDRC" = 50 ] && grep -q 'another computer is not supported' <<<"${NDOUT,,}" || { echo "$NDOUT" >&2; fail 'netdom join of another computer'; }
@@ -13546,12 +13555,13 @@ done
 # nltest.exe: the questions of Windows' NLTEST on the same API; the domain is the one in the join state
 s0_wine reg add 'HKLM\Software\WineExplorer\Domain' /v FlatName /d WEXLAB /f >/dev/null || fail "nltest: writing the join state"
 s0_wine reg add 'HKLM\Software\WineExplorer\Domain' /v Name /d ad.wexlab.example /f >/dev/null || fail "nltest: writing the join state"
+NTEXE=nltest
 nt()   # ARGS...: nltest as session 0's account; standard output and error in $NTOUT, the status in $NTRC
 {
     NTRC=0
     # (s0_wine drops standard error, which is where nltest's failures go: the same call with it kept)
     (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all \
-        WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' nltest "$@" </dev/null >/tmp/nltest.out 2>&1) || NTRC=$?
+        WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' "$NTEXE" "$@" </dev/null >/tmp/nltest.out 2>&1) || NTRC=$?
     NTOUT="$(tr -d '\r' </tmp/nltest.out)"
 }
 {
@@ -13571,6 +13581,9 @@ nt()   # ARGS...: nltest as session 0's account; standard output and error in $N
     : > "$JREQ"
     nt /sc_reset:WEXLAB; [ "$NTRC" = 0 ] && grep -qx 'op=reset' "$JREQ" || { echo "$NTOUT" >&2; fail 'nltest /sc_reset'; }
     nt /query; [ "$NTRC" = 0 ] && grep -qx 'Connection Status = 0 0x0 NERR_Success' <<<"$NTOUT" || { echo "$NTOUT" >&2; fail 'nltest /query'; }
+    # the 32-bit one finds the domain, too: the join state is in the 64-bit view of the registry
+    NTEXE='C:\windows\syswow64\nltest.exe' nt /sc_query:WEXLAB
+    [ "$NTRC" = 0 ] && grep -qx 'Trusted DC Connection Status Status = 0 0x0 NERR_Success' <<<"$NTOUT" || { echo "$NTOUT (rc $NTRC)" >&2; fail 'the 32-bit nltest does not find the domain'; }
     nt /server:OTHERPC /query; [ "$NTRC" = 1 ] && grep -q 'ERROR_NOT_SUPPORTED' <<<"$NTOUT" || { echo "$NTOUT" >&2; fail 'nltest /server of another computer'; }
     nt /whowill:x y; [ "$NTRC" = 1 ] || fail 'nltest: an option that is not supported'
     nt; [ "$NTRC" = 1 ] && grep -q 'Usage: nltest' <<<"$NTOUT" || fail 'nltest without options'
