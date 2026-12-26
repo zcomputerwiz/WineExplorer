@@ -96,7 +96,8 @@ Without that last rule the GPU process could not write what it creates in a 0700
 `FSCTL_SET_REPARSE_POINT` and `FSCTL_DELETE_REPARSE_POINT` carry no access bits in their codes, but Wine's server renames the
 file to `name?` and back. For a confined token they need `FILE_WRITE_DATA` or `FILE_WRITE_ATTRIBUTES` on the handle, before any
 change (Windows 11 refuses both with error 5 to a handle that may only read; measured with the request test, both widths). Their
-renames never replace an entry that is there (`RENAME_NOREPLACE`). For everybody else this can follow with B372, once Windows
+renames never replace an entry that is there (`RENAME_NOREPLACE`), and the name must still lead to the handle's file: if another
+program has put a new file under it, the rename is refused. For everybody else this can follow with B372, once Windows
 has been measured for which right it wants.
 
 ### Rename and hard link (`set_fd_name`, request `set_fd_name_info`)
@@ -157,14 +158,16 @@ the WoW64 ntdll and the apiset DLL. A child restricted to the null SID, as a ren
 - **Another process that holds the starting process ends it.** A program of the same user may open the starting process, for
   example with `PROCESS_VM_WRITE`, and change the name the loader opens next. As soon as any process other than the new one
   itself gets a handle to it with more than query, synchronize and `READ_CONTROL` rights, the creator's token is dropped. Such
-  handles come from `OpenProcess`, the process enumeration (`NtGetNextProcess`) or a duplicate; a global duplicate counts as
-  given to another process. From then on, the new process's opens are checked under its own token. **The creator's handles do not
+  handles come from `OpenProcess`, the process enumeration (`NtGetNextProcess`), a duplicate or inheritance (a process started
+  with inheritance while the other one's loader runs); a global duplicate counts as given to another process. From then on, the new process's opens are checked under its own token. **The creator's handles do not
   end it**, neither the one from `CreateProcess` nor further ones it opens or duplicates for itself: it holds a full handle
   anyway and could read those files itself. A debugger, launcher or broker that starts a program and opens it again (Visual
   Studio, Steam, Chromium's broker) keeps the rule; a handle it gives to another process ends it.
   `test_restricted_token_startup` starts such children (plainly, suspended with the creator's further handles, and with
   `DEBUG_PROCESS`); they start on Windows 11 and in Wine. In Wine the debug events and a suspension take effect at
   `init_process_done`, after the loader's opens, so the creator usually gets its further handles only after them.
+- Handles to the starting process's **threads** (`THREAD_SET_CONTEXT`, an APC) are not part of the rule: they act only once the
+  thread runs program code, after `init_process_done`, when the rule has ended anyway.
 
 ## Not in step b
 

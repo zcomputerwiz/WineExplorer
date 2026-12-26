@@ -227,8 +227,9 @@ do the second. The owner (2026-12-26): stored descriptors are "intended where ne
 `file_sd_for_check( token, ... )`:
 - a token that is not confined gets the descriptor made from the mode, exactly as today. A stored descriptor never refuses or
   grants anything to an ordinary program; the decision of 2026-12-12 stands for them;
-- a confined token (restricting SIDs, a deny-only user, below Medium, a container) gets the valid stored descriptor, else what
-  the entry would inherit from the nearest folder with a valid one (below), else the one made from the mode.
+- a confined token (restricting SIDs, a deny-only user, below Medium, a container) gets the valid stored descriptor; for an
+  entry with no attribute at all, what it would inherit from the nearest folder with a valid one (below); else, and always
+  for an attribute that is there but not valid, the one made from the mode.
 
 What is missing, broken, copied, forged, from another user or under another key counts as not there: the mode's descriptor,
 Medium, no extra grants. It can never make an ordinary program's check fail, because ordinary programs never read it.
@@ -241,16 +242,29 @@ user's files take the user key. Anything else falls back.
 - A key that is lost or made anew makes every stored descriptor of that user count as missing: all grants are gone,
   sandboxed programs are judged by the mode, nothing fails for ordinary programs. A key file that is not a plain file of
   the user with mode 0600 and 32 bytes is not used, and nothing is stored or trusted; the server says so once in its log.
-- The server refuses the key's inode to every confined token, whatever the mode says. Wine's `Z:` drive reaches every path, so
-  the location alone does not hide it.
+- The server refuses the key's inode to every confined token, whatever the mode says, also `DELETE` through its folder and
+  being replaced by a rename or a link onto its name (a token restricted to the user could otherwise put a key of its own
+  there). Wine's `Z:` drive reaches every path, so the location alone does not hide it.
+- The key belongs to one prefix. A file outside the prefix (a USB disk, a share) stored from one prefix is unknown to
+  another prefix of the same user: there it counts as missing.
 - **Native code of the same user can read the key** and forge or copy attributes. Until the kernel part of the containment
   (step c: Landlock, seccomp), this protects against programs that go through the server, not against native code in a
   sandbox. Ordinary programs of the same user gain nothing by forging, since a stored descriptor gives them nothing.
 
-**Format.** The header stays as built: binding (device, inode, owner, group, permission bits) and HMAC-SHA256. The version
-becomes 2: the descriptor may carry a SACL with mandatory-label ACEs only (other SACL parts are not stored). A server of the
-previous version ignores a version-2 attribute and uses the mode, so going back never reads a half-understood label. There is no
-in-place upgrade of real installations yet (no real users), so no conversion: version-1 attributes (session 0) stay valid.
+**Format.** The header keeps its layout: binding (file system, inode, owner, group, permission bits) and HMAC-SHA256.
+- **The file system is named by `f_fsid` of `fstatfs()`, not `st_dev`.** `st_dev` is not stable: disks change order, and
+  btrfs and device-mapper give numbers at mount. For read-back that cost nothing; here every grant would be gone after such a
+  start, and Edge would break. Before it is built, check on ext4 and btrfs that `f_fsid` survives a remount and a restart;
+  if it does not on one, that file system uses `st_dev` and the result says so.
+- Version 2 means: the device field holds `f_fsid`, and the descriptor may carry a SACL with mandatory-label ACEs only (other
+  SACL parts are not stored).
+- A server of the previous version ignores a version-2 attribute and uses the mode, so going back never reads a
+  half-understood label, and nothing fails: before step 3 the attribute only served the read-back. The reviewer asked to
+  write version 1 as long as there is no label, so that the release before can still read it; that would keep `st_dev` for
+  those files and lose the point above. Proposed: version 2 always; the release before shows the mode's descriptor in the
+  read-back of such files.
+- Version-1 attributes (session 0) stay valid where they are, and are rewritten as version 2 at their next store. There is
+  no in-place upgrade of real installations yet (no real users).
 
 **Labels.** `SetSecurity` with `LABEL_SECURITY_INFORMATION` stores the label as part of the SACL, under Windows' rules measured
 for B369 (`lowprobe`, Windows 11): only at or below the caller's own level (`ERROR_INVALID_LABEL` above it), with `WRITE_OWNER`.
@@ -259,25 +273,45 @@ with no label counts as Medium with no write up: reading as the DACL says, but n
 change, adding to a folder, or hard link (measured: Windows refuses all of these, and `MAXIMUM_ALLOWED` gives the reading
 rights only).
 
+Accepted: a `chmod` from Linux breaks the binding, so a label with "no read up" is lost with it and the file is open to Low
+programs for reading as the mode allows.
+
+**Order with d1.** An ACE for a package SID or a capability decides nothing until the container side of the check exists
+(step d1): a container token is today judged by its user and groups only. Step 3 comes first and stores and checks such ACEs
+for restricted and Low tokens; d1 then adds the package and capability SIDs to the same check.
+
 **Inheritance at creation** follows step 2's rule, now also in users' servers: one `getxattr` probe of the parent at each create
 (usually `ENODATA`), and the full read and a store only when the parent has a valid attribute. The label's OI/CI/NP inheritance
 goes with the DACL's (measured on Windows: a Medium program's file in a Low folder reads back an inherited Low label; a folder
-made there gets Low with OI CI). As on Windows the result is kept on the entry, so a file moved into `LocalLow` stays what it was.
-The cost for ordinary programs, the parent probe, is to be measured: 10000 creates before and after, with the numbers in the
-results.
+made there gets Low with OI CI).
+- **In a user's server the mode is made as today**, not from the inherited ACEs as step 2 does in session 0: only the
+  attribute is stored, bound to that mode. Otherwise a folder whose DACL names SYSTEM, Administrators and a package but not the
+  user would give an ordinary program's new file a mode that locks the user out. What changes for ordinary programs is the
+  read-back only; a test sets a DACL as an ordinary program, reads it back and compares, and opens the file again.
+- **Moves.** As on Windows the result is kept on the entry. When the server renames an entry without an attribute into a
+  folder with a valid one, it first stores what the entry had (the mode's descriptor, Medium), so a document the user moves
+  into `LocalLow` does not become writable for Low programs through the folder. A `mv` from Linux cannot be seen: such a
+  file has no attribute and is judged by the folder; that is a known limit.
+- The cost for ordinary programs, the parent probe, is to be measured: 10000 creates before and after, with the numbers in
+  the results.
 
-**Files that got no descriptor of their own** (made by Linux programs, saved by an editor's rename, after a `chmod`): only in a
-confined token's check, an entry without a valid descriptor below a folder with a valid one is judged by what it would inherit
-from the nearest such folder. The walk goes up from the server's opened folder (`..` of an `O_PATH` descriptor), only through
+**Files that got no descriptor of their own** (made by Linux programs, saved by an editor's rename): only in a confined
+token's check, an entry with **no attribute** below a folder with a valid one is judged by what it would inherit from the
+nearest such folder. An attribute that is there but not valid (after `attrib +r` or a `chmod`, a copy, a forgery) gives the
+mode's descriptor and nothing more: otherwise a file a folder's grant was taken away from (protected, the user only) would
+become writable for the sandbox again once its binding broke. The same for a file with `st_nlink > 1`: it lives in more than
+one folder, and none of them decides. The walk goes up from the server's opened folder (`..` of an `O_PATH` descriptor), only through
 folders of the same owner that nobody else may write, and stops at the mount point. It is never done for ordinary programs.
 
 **Known folders.** wineboot gives `AppData\LocalLow`, `Local\Temp\Low`, `Local\Microsoft\Windows\INetCache\Low` and each package's
 `AC` and `AC\Temp` the descriptor measured on Windows (their DACL and the Low OI CI label) when they have no valid one, at every
 logon, so profiles made before get them too. `CreateAppContainerProfile` does the same for a new package. Each path is
-opened component by component without following links (`O_NOFOLLOW | O_DIRECTORY` from the profile folder), and only a
-real folder owned by the user inside the profile is labelled: a `LocalLow` that is a link to somewhere else must never
-make that place writable for Low programs. A test makes `LocalLow` a link to another folder and checks that the target
-gets no label.
+opened component by component without following links or reparse points (`openat` with `O_NOFOLLOW | O_DIRECTORY` from the
+profile folder; an entry with `user.WINEREPARSE` or a `?` name is refused), each component must be owned by the user, and the
+descriptor is set on that open descriptor (`fsetxattr`), never again by name. wineboot runs unconfined, and `AC\Temp` lies
+inside `AC`, which the package may write: it could replace `Temp` by a link or a junction to Documents, and at the next logon
+Documents would get the label. Tests: `LocalLow` as a link to another folder, and `AC\Temp` as a junction to Documents;
+neither target gets a label or an ACE.
 
 **Reading back changes for ordinary programs.** From step 3 on, an ordinary program reads back the DACL that was set on
 a user's file, where today it gets the one made from the mode. That is a visible change (Windows' behaviour). The module
@@ -297,11 +331,23 @@ host). Those descriptors are session 0's, under the machine key, which a user's 
 network service and its LPAC processes are refused their own program folder. A user's server therefore takes a machine
 file's descriptor without the MAC when the user cannot have written it:
 - Linux lets a process set a `user.` attribute only with write permission on the inode (or as its owner, or with
-  `CAP_FOWNER`). So if the inode belongs to the machine account (wexsys), the user's server runs as another Unix user that is
-  not root, the mode gives group and others no write bit, and there is no POSIX ACL (`system.posix_acl_access` absent),
-  then only wexsys or root can have set the attribute.
-- The binding is checked as always: a copy is a new inode owned by whoever copied it, and a `chmod` by session 0 breaks
-  the binding.
+  `CAP_FOWNER`). The machine root has a default ACL (`setup-machine-root.sh`: `g:<system group>:rwx`, mode 2775), so files
+  below it get an access ACL whose group bits are the mask. The test therefore reads the ACL: the inode belongs to the machine
+  account (wexsys); the user's server runs as another Unix user that is not root and not in the system group; the entries
+  are owner, owning group, named groups and mask, where any entry that may write is the owner's or names the system group;
+  no named user; others without write. Members of the system group are elevated programs and session 0, so an ordinary
+  user's program cannot have written the attribute. **To be measured first:** `getfacl` and `stat` of `Edge\Application`
+  and one DLL on an installed 1274, and the rule checked against them.
+- The binding does not help against a forgery: without the MAC the forger chooses what it says. A user who owns or may
+  write a file today can write an attribute that names wexsys and a later mode; once something gives the file to the machine
+  account or takes the write away, it is believed. So everything that does that removes `user.WINESD` (or session 0 writes
+  it anew):
+  - `setup-machine-root.sh`'s permission pass (chown to wexsys, chmod, the ACL), and removing a group's write bit (below);
+  - session 0's `SetSecurity` that changes the owner or takes write away (it rewrites the attribute);
+  - `scripts/wex-components.py`, where it installs or repairs files in the machine root and sets owner or mode (to be
+    checked when built; the other shipped scripts with `chown` work on user prefixes or the greeter, not the machine root);
+  - an installer's files: session 0 creates them itself, so they carry its own attribute or none.
+- A copy is a new inode owned by whoever copied it, which fails the ownership test.
 - The folder needs no such condition for the file's own descriptor: replacing the file makes an inode of the user, which
   fails the ownership test, and a hard link of it (where `fs.protected_hardlinks` allows one at all) carries that inode's
   own, correct descriptor. For inheritance, a folder's descriptor is trusted by the same test. An entry the user made in a

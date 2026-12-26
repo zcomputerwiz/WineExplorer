@@ -12714,6 +12714,8 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   `ACCESS_SYSTEM_SECURITY` on a new entry needs `SeSecurityPrivilege` (`token_system_security_enabled`, now exported). `confined_create_file`/`_dir`:
   `sysrun_note_fd( fd, 0 )`.
 - `server/process.c` (`startup_creator`, `startup_rule_end`): handles given to the creator of a starting process do not end its loader's rule.
+- `server/handle.c` (`narrow_inherited_handles`): an inherited handle to a starting process ends its loader's rule. `server/fd.c` (`reparse_rename`): a confined
+  rename needs the name to lead to the handle's file; sets only errno (`set_reparse_point` now reports a failed rename). `is_dir_empty`: errno saved before `close()`.
 - Everybody else: the same path and system calls as before, apart from the one open of the provider. Design and limits: `docs/SANDBOX_STEP_B.md`.
 - Tests: advapi32:security `test_restricted_token_files`, `test_restricted_token_dup`, `test_restricted_token_requests`,
   `test_restricted_token_startup`; ws2_32:sock
