@@ -33,6 +33,7 @@ struct update_item
     const char *next;
     uint64_t size;
     const char *summary;
+    const char *notes;
     const char *state;
 };
 
@@ -72,6 +73,7 @@ struct svc_state
 };
 
 static FILE *g_log = NULL;
+static int g_hang = 0;
 
 static void log_op(const char *fmt, ...)
 {
@@ -99,6 +101,12 @@ static void init_state(struct svc_state *st, const char *scenario)
     st->history[1] = (struct hist_item){ now - 86400 * 10, "Vintner Boot", "0.9.4", "install", "ok" };
     st->history_count = 2;
 
+    if (!strcmp(scenario, "hang"))
+    {
+        g_hang = 1;
+        strcpy(st->state, "idle");
+        return;
+    }
     if (!strcmp(scenario, "available"))
     {
         strcpy(st->state, "available");
@@ -106,15 +114,21 @@ static void init_state(struct svc_state *st, const char *scenario)
         st->total_bytes = 17ULL * 1024 * 1024;
         st->updates[0] = (struct update_item){
             "WineExplorer desktop", "1272.0", "1273.0", 15ULL * 1024 * 1024,
-            "Faster folder refresh, updated Fluent style, and Automatic Updates window.", "due"
+            "Faster folder refresh and updated Automatic Updates window.",
+            "Details:\r\n- Keeps the taskbar responsive while storage stalls.\r\n- Adds Automatic Updates in Control Panel and System Properties.",
+            "due"
         };
         st->updates[1] = (struct update_item){
             "Vintner Boot", "0.9.4", "0.9.5", 2ULL * 1024 * 1024,
-            "Improved offline update recovery reporting.", "due"
+            "Improved offline update recovery reporting.",
+            "Reports failed offline updates clearly in the recovery console.",
+            "due"
         };
         st->updates[2] = (struct update_item){
             "WineExplorer data", "1272.0", "1273.0", 120ULL * 1024 * 1024,
-            "Staged rollout begins tomorrow.", "later"
+            "Staged rollout begins tomorrow.",
+            "Includes updated locale and timezone tables.",
+            "later"
         };
         st->update_count = 3;
     }
@@ -129,11 +143,15 @@ static void init_state(struct svc_state *st, const char *scenario)
         strcpy(st->current_item, "WineExplorer desktop 1273.0");
         st->updates[0] = (struct update_item){
             "WineExplorer desktop", "1272.0", "1273.0", 15ULL * 1024 * 1024,
-            "Faster folder refresh and Automatic Updates window.", "due"
+            "Faster folder refresh and Automatic Updates window.",
+            "Downloading package data (plain text notes).",
+            "downloading"
         };
         st->updates[1] = (struct update_item){
             "Vintner Boot", "0.9.4", "0.9.5", 2ULL * 1024 * 1024,
-            "Improved offline update recovery reporting.", "due"
+            "Improved offline update recovery reporting.",
+            "Waiting in download queue.",
+            "due"
         };
         st->update_count = 2;
     }
@@ -147,7 +165,9 @@ static void init_state(struct svc_state *st, const char *scenario)
         st->total_bytes = 15ULL * 1024 * 1024;
         st->updates[0] = (struct update_item){
             "WineExplorer desktop", "1272.0", "1273.0", 15ULL * 1024 * 1024,
-            "Ready to install at your next restart or shut down.", "due"
+            "Ready to install at your next restart or shut down.",
+            "All files verified against the signed index.",
+            "ready"
         };
         st->update_count = 1;
     }
@@ -164,7 +184,9 @@ static void init_state(struct svc_state *st, const char *scenario)
         st->total_bytes = 15ULL * 1024 * 1024;
         st->updates[0] = (struct update_item){
             "WineExplorer desktop", "1272.0", "1273.0", 15ULL * 1024 * 1024,
-            "Scheduled for installation at next restart.", "due"
+            "Scheduled for installation at next restart.",
+            "Click Cancel to undo staging.",
+            "ready"
         };
         st->update_count = 1;
     }
@@ -175,6 +197,13 @@ static void init_state(struct svc_state *st, const char *scenario)
         strcpy(st->error_detail, "need 30 MB free");
         st->index_stale = TRUE;
         st->last_check = now - 86400 * 15;
+        st->updates[0] = (struct update_item){
+            "WineExplorer desktop", "1272.0", "1273.0", 15ULL * 1024 * 1024,
+            "Update could not be prepared.",
+            "Not enough free space on disk.",
+            "failed"
+        };
+        st->update_count = 1;
     }
     else if (!strcmp(scenario, "no_rights"))
     {
@@ -184,7 +213,9 @@ static void init_state(struct svc_state *st, const char *scenario)
         st->has_updates = TRUE;
         st->updates[0] = (struct update_item){
             "WineExplorer desktop", "1272.0", "1273.0", 15ULL * 1024 * 1024,
-            "Updates available (standard user view).", "due"
+            "Updates available (standard user view).",
+            "Administrator permission is required to change Automatic Updates settings.",
+            "due"
         };
         st->update_count = 1;
     }
@@ -260,8 +291,8 @@ static void append_status(DBusMessage *reply, const struct svc_state *st)
     key = "updates";
     dbus_message_iter_open_container(&dict, DBUS_TYPE_DICT_ENTRY, NULL, &entry);
     dbus_message_iter_append_basic(&entry, DBUS_TYPE_STRING, &key);
-    dbus_message_iter_open_container(&entry, DBUS_TYPE_VARIANT, "a(ssstss)", &var);
-    dbus_message_iter_open_container(&var, DBUS_TYPE_ARRAY, "(ssstss)", &arr);
+    dbus_message_iter_open_container(&entry, DBUS_TYPE_VARIANT, "a(ssstsss)", &var);
+    dbus_message_iter_open_container(&var, DBUS_TYPE_ARRAY, "(ssstsss)", &arr);
     for (i = 0; i < st->update_count; i++)
     {
         const struct update_item *u = &st->updates[i];
@@ -271,6 +302,7 @@ static void append_status(DBusMessage *reply, const struct svc_state *st)
         dbus_message_iter_append_basic(&item, DBUS_TYPE_STRING, &u->next);
         dbus_message_iter_append_basic(&item, DBUS_TYPE_UINT64, &u->size);
         dbus_message_iter_append_basic(&item, DBUS_TYPE_STRING, &u->summary);
+        dbus_message_iter_append_basic(&item, DBUS_TYPE_STRING, &u->notes);
         dbus_message_iter_append_basic(&item, DBUS_TYPE_STRING, &u->state);
         dbus_message_iter_close_container(&arr, &item);
     }
@@ -311,6 +343,11 @@ static void handle_call(DBusConnection *conn, DBusMessage *msg, struct svc_state
     if (!member || !iface || !path) return;
     if (strcmp(path, OBJ_PATH) || strcmp(iface, IFACE)) return;
 
+    if (g_hang)
+    {
+        log_op("HANG %s", member);
+        return;   /* never reply: simulates a 60s+ wedged service */
+    }
     if (!strcmp(member, "Status"))
     {
         log_op("Status");
@@ -418,7 +455,8 @@ static void handle_call(DBusConnection *conn, DBusMessage *msg, struct svc_state
         }
         else
         {
-            log_op("SetSettings %u %u %u", mode, day, hour);
+            int changed = (st->mode != mode || st->day != day || st->hour != hour);
+            log_op("SetSettings %u %u %u changed=%d", mode, day, hour, changed);
             st->mode = mode;
             st->day = day;
             st->hour = hour;
@@ -426,7 +464,7 @@ static void handle_call(DBusConnection *conn, DBusMessage *msg, struct svc_state
             dbus_connection_send(conn, reply, NULL);
             dbus_message_unref(reply);
             dbus_connection_flush(conn);
-            emit_changed(conn);
+            if (changed) emit_changed(conn);
             return;
         }
     }

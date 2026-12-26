@@ -52,6 +52,7 @@ int main(int argc, char **argv)
     png_init_io(png, fp);
     png_set_IHDR(png, info, wa.width, wa.height, 8, PNG_COLOR_TYPE_RGB,
                  PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
+    png_set_filter(png, 0, PNG_FILTER_NONE);
     png_write_info(png, info);
 
     row = malloc((size_t)wa.width * 3);

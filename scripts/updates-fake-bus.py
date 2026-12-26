@@ -58,11 +58,17 @@ def make_state(scenario):
         st["total_bytes"] = 15 * 1024 * 1024 + 2 * 1024 * 1024
         st["updates"] = [
             ("WineExplorer desktop", "1272.0", "1273.0", 15 * 1024 * 1024,
-             "Faster folder refresh, updated Fluent style, and Automatic Updates window.", "due"),
+             "Faster folder refresh and updated Automatic Updates window.",
+             "Details:\n- Keeps the taskbar responsive while storage stalls.\n- Adds Automatic Updates in Control Panel and System Properties.",
+             "due"),
             ("Vintner Boot", "0.9.4", "0.9.5", 2 * 1024 * 1024,
-             "Improved offline update recovery reporting.", "due"),
+             "Improved offline update recovery reporting.",
+             "Reports failed offline updates clearly in the recovery console.",
+             "due"),
             ("WineExplorer data", "1272.0", "1273.0", 120 * 1024 * 1024,
-             "Staged rollout begins tomorrow.", "later"),
+             "Staged rollout begins tomorrow.",
+             "Includes updated locale and timezone tables.",
+             "later"),
         ]
     elif scenario == "downloading":
         st["state"] = "downloading"
@@ -74,9 +80,11 @@ def make_state(scenario):
         st["current_item"] = "WineExplorer desktop 1273.0"
         st["updates"] = [
             ("WineExplorer desktop", "1272.0", "1273.0", 15 * 1024 * 1024,
-             "Faster folder refresh and Automatic Updates window.", "due"),
+             "Faster folder refresh and Automatic Updates window.",
+             "Downloading package data (plain text notes).", "downloading"),
             ("Vintner Boot", "0.9.4", "0.9.5", 2 * 1024 * 1024,
-             "Improved offline update recovery reporting.", "due"),
+             "Improved offline update recovery reporting.",
+             "Waiting in download queue.", "due"),
         ]
     elif scenario == "ready":
         st["state"] = "ready"
@@ -87,7 +95,8 @@ def make_state(scenario):
         st["total_bytes"] = 15 * 1024 * 1024
         st["updates"] = [
             ("WineExplorer desktop", "1272.0", "1273.0", 15 * 1024 * 1024,
-             "Ready to install at your next restart or shut down.", "due"),
+             "Ready to install at your next restart or shut down.",
+             "All files verified against the signed index.", "ready"),
         ]
     elif scenario == "waiting_restart":
         st["state"] = "waiting_restart"
@@ -101,13 +110,19 @@ def make_state(scenario):
         st["total_bytes"] = 15 * 1024 * 1024
         st["updates"] = [
             ("WineExplorer desktop", "1272.0", "1273.0", 15 * 1024 * 1024,
-             "Scheduled for installation at next restart.", "due"),
+             "Scheduled for installation at next restart.",
+             "Click Cancel to undo staging.", "ready"),
         ]
     elif scenario == "error":
         st["state"] = "error"
         st["error_code"] = "disk_full"
         st["error_detail"] = "need 30 MB free"
         st["index_stale"] = True
+        st["updates"] = [
+            ("WineExplorer desktop", "1272.0", "1273.0", 15 * 1024 * 1024,
+             "Update could not be prepared.",
+             "Not enough free space on disk.", "failed"),
+        ]
     elif scenario == "stale":
         st["state"] = "no_updates"
         st["index_stale"] = True
@@ -119,7 +134,8 @@ def make_state(scenario):
         st["has_updates"] = True
         st["updates"] = [
             ("WineExplorer desktop", "1272.0", "1273.0", 15 * 1024 * 1024,
-             "Updates available (standard user view).", "due"),
+             "Updates available (standard user view).",
+             "Administrator permission is required to change Automatic Updates settings.", "due"),
         ]
     return st
 
@@ -138,10 +154,10 @@ class UpdateService(dbus.service.Object):
     def Status(self):
         updates = dbus.Array(
             [dbus.Struct((dbus.String(n), dbus.String(c), dbus.String(v),
-                          dbus.UInt64(sz), dbus.String(s), dbus.String(st)),
-                         signature="ssstss")
-             for (n, c, v, sz, s, st) in self.st["updates"]],
-            signature="(ssstss)",
+                          dbus.UInt64(sz), dbus.String(s), dbus.String(nt), dbus.String(st)),
+                         signature="ssstsss")
+             for (n, c, v, sz, s, nt, st) in self.st["updates"]],
+            signature="(ssstsss)",
         )
         history = dbus.Array(
             [dbus.Struct((dbus.Int64(ts), dbus.String(n), dbus.String(v),
@@ -218,10 +234,12 @@ class UpdateService(dbus.service.Object):
             raise dbus.exceptions.DBusException("not authorized", name=IFACE + ".Error.NotAuthorized")
         if int(mode) > 3 or int(day) > 7 or int(hour) > 23:
             raise dbus.exceptions.DBusException("invalid settings", name=IFACE + ".Error.InvalidArgs")
+        changed = (self.st["mode"] != int(mode) or self.st["day"] != int(day) or self.st["hour"] != int(hour))
         self.st["mode"] = int(mode)
         self.st["day"] = int(day)
         self.st["hour"] = int(hour)
-        self.Changed()
+        if changed:
+            self.Changed()
 
 
 def main():
