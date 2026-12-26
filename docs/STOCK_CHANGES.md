@@ -13322,7 +13322,9 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
 Jobs that several of our programs did each in their own way, with one owner now. Stock files are not touched.
 
 - `include/wine/wex_pipe.h`: `WEX_PIPE_CLIENT_ACCESS`, what a pipe's descriptor grants its clients (never GW, which holds the right to
-  make instances), and `WEX_PIPE_CLIENT_ACCESS_GENERIC` for a pipe whose clients ask for GENERIC_WRITE, `wexmsiserver`'s;
+  make instances), and `WEX_PIPE_CLIENT_ACCESS_GENERIC` for a pipe whose clients ask for GENERIC_WRITE, which has FILE_WRITE_EA
+  besides. The two are not the same rights: EventLog, the accounts service and wexelevate grant the first (`0x12018b`),
+  `wexmsiserver` and rpcrt4's endpoints the second (`0x12019b`);
   `wex_revert_to_self`, which ends the process when an impersonation cannot be ended, for
   `wexmsiserver`, the token broker, `wexcaller.h` and wexelevate's lab broker.
 - `include/wine/wex_pipe.h`: `wex_pipe_user_sddl`, the descriptor of a pipe that a program of the user's serves for the user's others

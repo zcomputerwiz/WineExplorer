@@ -381,7 +381,7 @@ Look here before writing one of these jobs again; each had two to eight copies t
 | Job | Function, file |
 |---|---|
 | Shut down, restart, log off | `power_mgmt_execute_action`, msgina (`src/include/wexpower.h`): asks the programs, says why not, asks the user about one that does not answer ("End Program") |
-| A pipe's descriptor, ending an impersonation, who opened it | `WEX_PIPE_CLIENT_ACCESS`, `wex_pipe_user_sddl`, `wex_revert_to_self`, `wex_pipe_opener_token`, Wine's `include/wine/wex_pipe.h` |
+| A pipe's descriptor, ending an impersonation, who opened it | `WEX_PIPE_CLIENT_ACCESS` (`0x12018b`; `_GENERIC`, `0x12019b`, for clients that ask for GENERIC_WRITE), `wex_pipe_user_sddl`, `wex_revert_to_self`, `wex_pipe_opener_token`, Wine's `include/wine/wex_pipe.h` |
 | Who calls a broker of the user's | `wex_caller_identify`, `src/include/wexcaller.h` |
 | An event from a program of session 0 | `wex_evtlog_write`, Wine's `include/wine/wex_evtlog_write.h` |
 | A Linux program that gets input or can hang | `child_start`, `child_read`, `child_finish` (0: how it ended is not known, never "it worked"), `src/dlls/wexhost/child.h` (Unix side of wexhost) |
