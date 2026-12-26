@@ -1217,6 +1217,8 @@ static DWORD CALLBACK watch_desktop(void *arg)
         handles[count] = FindFirstChangeNotificationW(path, FALSE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME);
         if (handles[count] != INVALID_HANDLE_VALUE) count++;
     }
+    /* what has changed since the first listing was read, and before this could see it */
+    if (count) PostMessageW(hwnd, WM_DESKTOP_CHANGED, 0, 0);
     while (count)
     {
         BOOL again;
