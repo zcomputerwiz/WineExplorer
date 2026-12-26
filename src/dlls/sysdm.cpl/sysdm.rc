@@ -47,22 +47,22 @@ CAPTION "General"
 FONT 8, "MS Shell Dlg"
 BEGIN
     CONTROL         IDB_WINLOGO, IDC_GEN_LOGO_STATIC, "Static", SS_BITMAP | SS_CENTERIMAGE, 10, 10, 110, 95
-    LTEXT           "System:", -1, 128, 12, 120, 9
+    LTEXT           "System:", -1, 124, 12, 120, 9
     /* general.c fills every line from the system; a text here would show where the system has none */
-    LTEXT           "", IDC_GEN_OS_LABEL, 134, 23, 120, 9
-    LTEXT           "", IDC_GEN_SYSTEM2_LABEL, 134, 34, 120, 9
-    LTEXT           "", IDC_GEN_SYSTEM3_LABEL, 134, 45, 120, 9
-    LTEXT           "", IDC_GEN_SYSTEM4_LABEL, 134, 56, 120, 9
+    LTEXT           "", IDC_GEN_OS_LABEL, 130, 23, 124, 9
+    LTEXT           "", IDC_GEN_SYSTEM2_LABEL, 130, 34, 124, 9
+    LTEXT           "", IDC_GEN_SYSTEM3_LABEL, 130, 45, 124, 9
+    LTEXT           "", IDC_GEN_SYSTEM4_LABEL, 130, 56, 124, 9
 
-    LTEXT           "Registered to:", -1, 128, 72, 120, 9
-    LTEXT           "", IDC_GEN_REG_USER, 134, 83, 120, 9
-    LTEXT           "", IDC_GEN_REG_ORG, 134, 94, 120, 9
-    LTEXT           "", IDC_GEN_REG_PID, 134, 105, 120, 9
+    LTEXT           "Registered to:", -1, 124, 72, 120, 9
+    LTEXT           "", IDC_GEN_REG_USER, 130, 83, 124, 9
+    LTEXT           "", IDC_GEN_REG_ORG, 130, 94, 124, 9
+    LTEXT           "", IDC_GEN_REG_PID, 130, 105, 124, 9
 
-    LTEXT           "Computer:", -1, 128, 122, 120, 9
-    LTEXT           "", IDC_GEN_CPU_LABEL, 134, 133, 120, 18
-    LTEXT           "", IDC_GEN_SPEED_LABEL, 134, 154, 120, 9
-    LTEXT           "", IDC_GEN_RAM_LABEL, 134, 165, 120, 9
+    LTEXT           "Computer:", -1, 124, 122, 120, 9
+    LTEXT           "", IDC_GEN_CPU_LABEL, 130, 133, 124, 18
+    LTEXT           "", IDC_GEN_SPEED_LABEL, 130, 154, 124, 9
+    LTEXT           "", IDC_GEN_RAM_LABEL, 130, 165, 124, 9
 END
 
 /* Computer Name Page */

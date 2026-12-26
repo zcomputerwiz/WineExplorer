@@ -17,6 +17,7 @@ SOURCES = \
 	hardware.c \
 	hostwatch.c \
 	shellkeys.c \
+	release.c \
 	tray.c \
 	tray_x11.c \
 	unixlib.c \

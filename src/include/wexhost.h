@@ -96,6 +96,13 @@ DWORD WINAPI WexBatteryGet( WEX_BATTERY *info );
 DWORD WINAPI WexHostSubscribe( HWND window, UINT message, DWORD changes );
 void WINAPI WexHostUnsubscribe( HWND window );
 
+/* Which WineExplorer is installed: /usr/lib/wineexplorer/release, written by installer/package-wine.sh. Printable ASCII.
+ * stage, build (digits) and package may be empty. text is what to show: "WineExplorer 1.0 Preview (Build 1276)".
+ * Without our package, or with a file that is none, an error and all fields empty. */
+typedef struct { char name[32]; char version[32]; char stage[32]; char build[16]; char package[96]; char text[160]; } WEX_RELEASE;
+
+DWORD WINAPI WexReleaseGet( WEX_RELEASE *info );
+
 /* computer name: hostname1 */
 typedef struct { char static_name[64]; char pretty_name[128]; char transient_name[64]; } WEX_HOSTNAME;
 

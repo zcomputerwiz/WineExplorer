@@ -4,12 +4,14 @@
  * Copyright 2026 WineExplorer contributors
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * system-properties-probe.exe NAME
+ * system-properties-probe.exe NAME [MILLISECONDS]   the page; it stays open that long, for a picture
+ * system-properties-probe.exe --release              what WexReleaseGet says: "ERROR|TEXT"
  *
  * Opens "control.exe sysdm.cpl" (of the probe's own width), reads the lines of the page and closes it. Each line has to be
- * what the registry, RtlGetVersion and GlobalMemoryStatusEx say, or empty; every other text of the page is a known
- * caption. A line has to fit into its place. Prints one line for each check with PASS or FAIL.
+ * what the registry, RtlGetVersion and GlobalMemoryStatusEx say, and WineExplorer's own version what the environment
+ * variable WANT_RELEASE says, or empty; every other text of the page is a known caption. A line has to fit into its place. Prints one line for each check with PASS or FAIL.
  */
+#define _WIN32_WINNT 0x0A00
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
@@ -45,19 +47,32 @@ static void line( int id, const char *what, const WCHAR *want )
 {
     WCHAR text[256] = L"";
     HWND label = GetDlgItem( page, id );
+    DPI_AWARENESS_CONTEXT context;
+    LOGFONTW lf = {0};
     RECT rect;
     SIZE size = {0};
+    HFONT font;
     HDC hdc;
 
     if (!label) { printf( "FAIL %s %s: no such line\n", name, what ); fails++; return; }
     SendMessageW( label, WM_GETTEXT, ARRAYSIZE(text), (LPARAM)text );
     check( what, text, want );
     if (id == PROCESSOR) return;   /* two rows */
+    /* the page's font, made here: a font of another process cannot be selected */
+    context = SetThreadDpiAwarenessContext( GetWindowDpiAwarenessContext( label ) );
     GetClientRect( label, &rect );
-    hdc = GetDC( label );
-    SelectObject( hdc, (HFONT)SendMessageW( label, WM_GETFONT, 0, 0 ) );
+    lf.lfHeight = -MulDiv( 8, GetDpiForWindow( label ), 72 );
+    lf.lfWeight = FW_NORMAL;
+    lf.lfCharSet = DEFAULT_CHARSET;
+    lstrcpyW( lf.lfFaceName, L"MS Shell Dlg" );
+    font = CreateFontIndirectW( &lf );
+    hdc = CreateCompatibleDC( 0 );
+    SelectObject( hdc, font );
     GetTextExtentPoint32W( hdc, text, wcslen( text ), &size );
-    ReleaseDC( label, hdc );
+    DeleteDC( hdc );
+    DeleteObject( font );
+    SetThreadDpiAwarenessContext( context );
+    if (id == SYSTEM3 || id == SYSTEM4) printf( "     %ld pixels wide in a place of %ld at %u DPI\n", size.cx, rect.right, GetDpiForWindow( label ) );
     if (size.cx > rect.right)
     {
         printf( "FAIL %s %s: %ld pixels wide in a place of %ld\n", name, what, size.cx, rect.right );
@@ -87,13 +102,26 @@ static BOOL CALLBACK other_text( HWND hwnd, LPARAM lparam )
     return TRUE;
 }
 
+static int show_release(void)
+{
+    struct { char name[32], version[32], stage[32], build[16], package[96], text[160]; } info;   /* WEX_RELEASE, wexhost.h */
+    HMODULE wexhost = LoadLibraryW( L"wexhost.dll" );
+    DWORD (WINAPI *get)( void * ) = wexhost ? (void *)GetProcAddress( wexhost, "WexReleaseGet" ) : NULL;
+    DWORD err;
+
+    if (!get) { printf( "no WexReleaseGet\n" ); return 1; }
+    err = get( &info );
+    printf( "%lu|%s\n", err, info.text );
+    return 0;
+}
+
 int main( int argc, char **argv )
 {
     HMODULE ntdll = GetModuleHandleW( L"ntdll.dll" );
     LONG (WINAPI *get_version)( RTL_OSVERSIONINFOEXW * ) = (void *)GetProcAddress( ntdll, "RtlGetVersion" );
     const char *(CDECL *wine_version)(void) = (void *)GetProcAddress( ntdll, "wine_get_version" );
     static const int system_lines[] = { SYSTEM1, SYSTEM2, SYSTEM3, SYSTEM4 };
-    WCHAR command[] = L"control.exe sysdm.cpl", text[256], want[4][256] = {{0}};
+    WCHAR command[] = L"control.exe sysdm.cpl", text[256], want[5][256] = {{0}};
     RTL_OSVERSIONINFOEXW info = { sizeof(info) };
     MEMORYSTATUSEX memory = { sizeof(memory) };
     STARTUPINFOW si = { sizeof(si) };
@@ -103,6 +131,7 @@ int main( int argc, char **argv )
 
     setvbuf( stdout, NULL, _IONBF, 0 );
     name = argc > 1 ? argv[1] : "page";
+    if (!strcmp( name, "--release" )) return show_release();
     if (!CreateProcessW( NULL, command, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi )) { printf( "FAIL %s control.exe does not start\n", name ); return 1; }
     for (i = 0; i < 300 && !page; i++)
     {
@@ -117,6 +146,8 @@ int main( int argc, char **argv )
     get_version( &info );
     swprintf( want[count++], 256, L"Version %lu.%lu (Build %lu)", info.dwMajorVersion, info.dwMinorVersion, info.dwBuildNumber );
     if (info.szCSDVersion[0]) wcscpy( want[count++], info.szCSDVersion );
+    if (GetEnvironmentVariableW( L"WANT_RELEASE", text, ARRAYSIZE(text) )) wcscpy( want[count++], text );
+    /* four lines: Wine's version gives way */
     if (wine_version) swprintf( want[count++], 256, L"Wine %hs", wine_version() );
     for (i = 0; i < 4; i++)
     {

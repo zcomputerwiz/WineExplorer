@@ -65,6 +65,8 @@ struct power_can_params { DWORD action; DWORD result; DWORD err; };
 struct power_do_params { DWORD action; DWORD err; };
 struct battery_get_params { WEX_BATTERY info; DWORD err; };
 struct hostname_get_params { WEX_HOSTNAME info; DWORD err; };
+struct release_get_params { WEX_RELEASE info; DWORD err; };
+extern NTSTATUS release_get( void *args );
 /* B216: which of the linked sessions (their servers' pids and accounts' uids) is seat0's active logind session (its
  * index, or ~0) */
 #define WEX_CONSOLE_MAX_SESSIONS 256

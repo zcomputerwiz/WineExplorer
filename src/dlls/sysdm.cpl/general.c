@@ -29,6 +29,7 @@
 
 #include "sysdm.h"
 #include "winternl.h"
+#include "wexhost.h"
 
 static BOOL query_hardware_cpuid_brand(WCHAR *out_str, size_t max_chars)
 {
@@ -59,14 +60,15 @@ static BOOL query_hardware_cpuid_brand(WCHAR *out_str, size_t max_chars)
     return FALSE;
 }
 
-/* The lines under "System": the product, its version, its service pack as a line of its own as on Windows XP, and the
- * Wine this shell runs on.  Without a service pack the lines move up. */
+/* The lines under "System", as many as there is room for: the product, its version, its service pack as a line of its own as
+ * on Windows XP, this WineExplorer, and the Wine it runs on, which gives way to a service pack.  What there is not takes no line. */
 static void set_system_lines(HWND hwnd, const WCHAR *product)
 {
     static const int ids[] = { IDC_GEN_OS_LABEL, IDC_GEN_SYSTEM2_LABEL, IDC_GEN_SYSTEM3_LABEL, IDC_GEN_SYSTEM4_LABEL };
     const char *(CDECL *pwine_get_version)(void) = (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version");
     RTL_OSVERSIONINFOEXW info = { sizeof(info) };
-    WCHAR line[128];
+    WEX_RELEASE release;
+    WCHAR line[160];
     int count = 0;
 
     if (product[0]) SetDlgItemTextW(hwnd, ids[count++], product);
@@ -76,7 +78,12 @@ static void set_system_lines(HWND hwnd, const WCHAR *product)
         SetDlgItemTextW(hwnd, ids[count++], line);
         if (info.szCSDVersion[0]) SetDlgItemTextW(hwnd, ids[count++], info.szCSDVersion);
     }
-    if (pwine_get_version)
+    if (!WexReleaseGet(&release))
+    {
+        swprintf(line, ARRAY_SIZE(line), L"%hs", release.text);
+        SetDlgItemTextW(hwnd, ids[count++], line);
+    }
+    if (pwine_get_version && count < ARRAY_SIZE(ids))
     {
         swprintf(line, ARRAY_SIZE(line), L"Wine %hs", pwine_get_version());
         SetDlgItemTextW(hwnd, ids[count], line);
