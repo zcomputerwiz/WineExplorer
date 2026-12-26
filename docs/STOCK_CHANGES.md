@@ -12793,7 +12793,11 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 
 - `dlls/win32u/sysparams.c` (`lock_display_devices`, `is_display_registry_denied`): when the stored display devices cannot be read and one of their two keys
   (`System\CurrentControlSet\Enum`, `HARDWARE\DEVICEMAP\VIDEO`) is refused with access denied, the process gets the virtual monitor of services, 1024x768, for
-  itself only. It looks again at each call, so nothing stays when only a thread impersonates such a token.
+  itself only. It looks again at each call, so nothing stays when only a thread impersonates such a token; the keys that are held open are closed for that.
+- The same when the devices are missing or incomplete and the sources cannot be stored (no `KEY_SET_VALUE` on the `VIDEO` key), or when no source could be made. The assertions of
+  `add_source`, `add_monitor`, `add_modes` and `default_update_display_devices` are returns now.
+- `update_display_cache_from_registry` sends the monitors only when all was read. The work area of the virtual monitor cannot be set.
+- `sysparams_init`: the system's DPI is 96, not 0, when `HKCU\Software\Wine` cannot be opened.
 - Why: a program with a browser sandbox's token has no entry for its graphics card, nor may it make one, and ended with an assertion in `add_source`.
 - Every other program takes the same way as before; the look at the keys is made only when the devices would be made anew.
 - Test: `test_registry_denied` in user32 `monitor`.
