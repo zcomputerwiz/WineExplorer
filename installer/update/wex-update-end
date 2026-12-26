@@ -1,0 +1,16 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+#
+# How an update boot ends when wex-update-offline did not say so itself: it crashed, was killed by the time limit, or could not
+# remove /system-update (ExecStopPost= of wex-update-install.service). A shell script, so that it works when Python does not.
+#
+# With the link still there a restart would come back into the update boot, for ever: then the failure screen, and nothing by
+# itself. Without it the next start is an ordinary one, whose check looks at the packages.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+[ -e /run/wineexplorer-update-end ] && exit 0       # the restart is ordered, or the update is another program's
+if [ -L /system-update ] || [ -e /system-update ]; then
+    [ "$(readlink /system-update)" = /var/lib/wineexplorer/update/staged ] || exit 0
+    exec systemctl --no-block start wex-update-failed.service
+fi
+exec systemctl --no-block reboot

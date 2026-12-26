@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
-"""Unit tests for wex-update-offline (offline install, finish, check, rollback)."""
+"""wex-update-offline: how it judges the packages, what it counts, and when it does nothing.
+
+The real dpkg-query reads throwaway databases; dpkg itself, the APT helper and systemctl are stand-ins, so nothing is installed
+and nothing restarts. The same with real packages and real starts: scripts/lab/updates-u2.py.
+"""
 
 from __future__ import annotations
 
@@ -11,187 +15,429 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 import tempfile
+import unittest
 
 REPO = Path(__file__).resolve().parents[1]
-OFFLINE_PATH = REPO / "installer" / "update" / "wex-update-offline"
+V1, V2 = "11.19+wex1-1", "11.19+wex2-1"
+CORE = ("wineexplorer", "wexcomp", "wineexplorer-session")
 
 
-def load_mod():
-    loader = importlib.machinery.SourceFileLoader("wex_update_offline", str(OFFLINE_PATH))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    mod = importlib.util.module_from_spec(spec)
-    import sys
-    sys.modules[loader.name] = mod
-    loader.exec_module(mod)
-    return mod
+def load(path: Path = REPO / "installer/update/wex-update-offline"):
+    loader = importlib.machinery.SourceFileLoader("wex_update_offline", str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
 
 
-def make_paths(mod, base: Path):
-    state_dir = base / "var/lib/wineexplorer/update"
-    archives = base / "var/cache/wineexplorer/update/archives"
-    state_dir.mkdir(parents=True, exist_ok=True)
-    archives.mkdir(parents=True, exist_ok=True)
-    (base / "etc/wineexplorer/update").mkdir(parents=True, exist_ok=True)
-    (base / "var/lib/dpkg").mkdir(parents=True, exist_ok=True)
-    (base / "run").mkdir(parents=True, exist_ok=True)
-    return mod.Paths(
-        root=base,
-        state_dir=state_dir,
-        cache_archives=archives,
-        apt_helper=base / "wex-update-apt",
-        setup_machine=base / "wex-setup-machine.sh",
-        sysupd_link=base / "system-update",
-        stage_target=state_dir / "staged",
-        offline_flag=base / "run/wineexplorer-update-offline",
-        mixed_flag=base / "etc/wineexplorer/update/mixed",
-        dpkg_status=base / "var/lib/dpkg/status",
-        dpkg_lock=base / "var/lib/dpkg/lock-frontend",
-    )
+@unittest.skipUnless(shutil.which("dpkg-query"), "needs dpkg-query")
+class OfflineTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.mod = load()
+        tmp = tempfile.TemporaryDirectory(prefix="wex-offline-")
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.state = self.tmp / "update"
+        self.dpkg = self.tmp / "dpkg"
+        for directory in (self.state, self.dpkg / "updates", self.dpkg / "info", self.tmp / "run", self.tmp / "etc"):
+            directory.mkdir(parents=True)
+        self.paths = self.mod.Paths(
+            state_dir=self.state, cache_archives=self.tmp / "cache", apt_helper=self.tmp / "helper", setup_machine=self.tmp / "setup",
+            sysupd_link=self.tmp / "system-update", stage_target=self.state / "staged", offline_flag=self.tmp / "run/offline",
+            end_mark=self.tmp / "run/end", session0_run=self.tmp / "run/session0", mixed_flag=self.tmp / "etc/mixed", dpkg_admin=self.dpkg)
+        self.power: list[str] = []
+        self.commands: list[list[str]] = []
+        self.on_dpkg = lambda command: 0        # what "dpkg" does
+        self.on_helper = lambda word: 0         # what wex-update-apt does
+        real_run = self.mod.run
 
+        def run(command, **kwargs):
+            if command[0] == "systemctl":
+                self.power.append(command[-1])
+                return subprocess.CompletedProcess(command, 0, "", "")
+            if command[0] == "dpkg" and "--compare-versions" not in command:
+                self.assertTrue(self.paths.offline_flag.exists(), "dpkg without the flag for the packages' scripts")
+                self.commands.append(command)
+                return subprocess.CompletedProcess(command, self.on_dpkg(command), "", "")
+            if command[0] == str(self.paths.apt_helper):
+                self.commands.append(command)
+                return subprocess.CompletedProcess(command, self.on_helper(command[1]), "", "")
+            return real_run(command, **kwargs)
 
-def write_status(path: Path, entries: list[tuple[str, str, str]]) -> None:
-    blocks = [f"Package: {p}\nStatus: {s}\nVersion: {v}\n" for p, s, v in entries]
-    path.write_text("\n".join(blocks), encoding="utf-8")
+        self.mod.run = run
+        self.mod.announce = lambda message: None
+        self.mod.log = lambda message: None
+        self.mod.DPKG_LOCK_WAIT_S = 0
 
+    # ---- the world
 
-def main() -> int:
-    mod = load_mod()
-    uid = os.geteuid()
+    def packages(self, version: str = V1, status: str = "install ok installed", **others: str) -> None:
+        """All three at VERSION; others: package=STATUS[|VERSION], with _ for -."""
+        entries = {name: (status, version) for name in CORE}
+        for name, text in others.items():
+            state, _, ver = text.partition("|")
+            entries[name.replace("_", "-")] = (state, ver or version)
+        (self.dpkg / "status").write_text("\n".join(self.stanza(n, *e) for n, e in entries.items()))
 
-    with tempfile.TemporaryDirectory(prefix="wex-offline-test-") as td:
-        base = Path(td)
+    @staticmethod
+    def stanza(name: str, status: str, version: str) -> str:
+        return (f"Package: {name}\nStatus: {status}\nMaintainer: x <x@x.invalid>\nArchitecture: amd64\nVersion: {version}\n"
+                + ("Triggers-Awaited: man-db\n" if "awaited" in status else "")
+                + ("Triggers-Pending: x\n" if "pending" in status else "")
+                + ("Config-Version: 0\n" if "half-configured" in status or "unpacked" in status else "")
+                + ("Conffiles:\n /etc/x 0123456789abcdef0123456789abcdef\n" if "config-files" in status else "") + "Description: x\n")
 
-        # 1. Foreign /system-update is left untouched.
-        p = make_paths(mod, base / "t1")
-        foreign = base / "t1/other-updater"
-        foreign.mkdir()
-        os.symlink(str(foreign), str(p.sysupd_link))
-        assert mod.cmd_install(p, dry_run=True, expected_uid=uid) == 0
-        assert os.readlink(str(p.sysupd_link)) == str(foreign)
-        print("PASS foreign_system_update_untouched")
+    def staged(self, version: str = V2, stage_id: str = "a" * 32) -> None:
+        self.write_set("staged", version, {"id": stage_id})
 
-        # 2. Our /system-update is removed first, corrupt state installs nothing.
-        p = make_paths(mod, base / "t2")
-        p.stage_target.mkdir()
-        os.symlink(str(p.stage_target), str(p.sysupd_link))
-        p.state_file.write_text("{bad", encoding="utf-8")
-        assert mod.cmd_install(p, dry_run=True, expected_uid=uid) == 0
-        assert not p.sysupd_link.exists() and not p.sysupd_link.is_symlink()
-        print("PASS corrupt_state_removes_link_and_skips")
+    def previous(self, version: str = V1, for_stage: str = "a" * 32, names=CORE) -> None:
+        self.write_set("previous", version, {"id": "b" * 32, "for": for_stage}, names)
 
-        # 3. Normal offline install dry-run writes attempts and history.
-        p = make_paths(mod, base / "t3")
-        p.stage_target.mkdir()
-        os.symlink(str(p.stage_target), str(p.sysupd_link))
-        st = mod.default_state()
-        st.update({"restart_required": True, "install_mode": "off", "ready_to_install": True})
-        mod.atomic_write_json(p.state_file, st)
-        assert mod.cmd_install(p, dry_run=True, expected_uid=uid) == 0
-        assert not p.sysupd_link.exists()
-        st2 = mod.load_state(p, expected_uid=uid)
-        assert st2["step"] == "installed" and st2["install_attempts"] == 0 and not st2["restart_required"]
-        hist = mod.read_trusted_json(p.history_file, expected_uid=uid)
-        assert isinstance(hist, list) and hist[0]["action"] == "install" and hist[0]["result"] == "ok"
-        print("PASS offline_install_state_and_history")
+    def write_set(self, directory: str, version: str, extra: dict, names=CORE) -> None:
+        (self.state / directory / "archives").mkdir(parents=True, exist_ok=True)
+        files = {}
+        for name in names:
+            data = f"{name} {version}".encode()
+            (self.state / directory / "archives" / f"{name}.deb").write_bytes(data)
+            files[f"{name}.deb"] = {"package": name, "version": version, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        self.write(f"{directory}/manifest.json", {**extra, "targets": dict.fromkeys(names, version), "files": files})
 
-        # 4. Check: healthy packages with NO state file never locks out.
-        p = make_paths(mod, base / "t4")
-        write_status(p.dpkg_status, [
-            ("wineexplorer", "install ok installed", "11.19+wex1-1"),
-            ("wexcomp", "install ok installed", "11.19+wex1-1"),
-            ("wineexplorer-session", "install ok installed", "11.19+wex1-1"),
-        ])
-        assert mod.cmd_check(p, dry_run=True, expected_uid=uid) == 0
-        print("PASS check_healthy_no_state")
+    def write(self, name: str, data: object) -> None:
+        (self.state / name).write_text(json.dumps(data))
+        (self.state / name).chmod(0o600)
 
-        # 5. Check: mismatched versions fail without /mixed, pass with /mixed.
-        p = make_paths(mod, base / "t5")
-        write_status(p.dpkg_status, [
-            ("wineexplorer", "install ok installed", "11.19+wex1-1"),
-            ("wexcomp", "install ok installed", "11.19+wex2-1"),
-            ("wineexplorer-session", "install ok installed", "11.19+wex2-1"),
-        ])
-        assert mod.cmd_check(p, dry_run=True, expected_uid=uid) == 1
-        assert mod.load_state(p, expected_uid=uid)["step"] == "retry_offline"
-        p.mixed_flag.write_text("1\n", encoding="utf-8")
-        assert mod.cmd_check(p, dry_run=True, expected_uid=uid) == 0
-        print("PASS check_mixed_flag")
+    def read(self, name: str) -> dict:
+        return json.loads((self.state / name).read_text())
 
-        # 6. Check: interrupted dpkg and machine_failed retry once, fail at MAX_ATTEMPTS.
-        p = make_paths(mod, base / "t6")
-        write_status(p.dpkg_status, [
-            ("wineexplorer", "install ok unpacked", "11.19+wex2-1"),
-        ])
-        assert mod.cmd_check(p, dry_run=True, expected_uid=uid) == 1
-        st = mod.load_state(p, expected_uid=uid)
-        assert st["step"] == "retry_offline" and st["install_attempts"] == 0
-        # Only cmd_install increments install_attempts (C1).
-        st["install_attempts"] = 2
-        mod.atomic_write_json(p.state_file, st)
-        assert mod.cmd_check(p, dry_run=True, expected_uid=uid) == 1
-        assert mod.load_state(p, expected_uid=uid)["install_attempts"] == 2
-        print("PASS check_interrupted_dpkg_retries_and_stops")
+    def link(self) -> None:
+        self.paths.sysupd_link.symlink_to(self.paths.stage_target)
 
-        # 7. Rollback order: kept SHA-256 verification, rejects tampering and kernel/dkms, records refused.
-        p = make_paths(mod, base / "t7")
-        deb_bytes = b"fake-deb-payload"
-        deb_name = "wineexplorer_11.19+wex1-1_amd64.deb"
-        (p.cache_archives / deb_name).write_bytes(deb_bytes)
-        kept = {
-            deb_name: {
-                "size": len(deb_bytes),
-                "sha256": hashlib.sha256(deb_bytes).hexdigest(),
-                "package": "wineexplorer",
-                "version": "11.19+wex1-1",
-            }
-        }
-        mod.atomic_write_json(p.kept_file, kept)
+    def update_waits(self) -> None:
+        self.packages(V1)
+        self.staged()
+        self.write("state", {"restart_required": True, "install_mode": "restart"})
+        self.link()
 
-        # Reject kernel/dkms in rollback order.
-        bad_order = base / "t7/bad-order.json"
-        mod.atomic_write_json(bad_order, {
-            "packages": [{"package": "linux-image-amd64", "version": "6.12", "filename": deb_name}],
-        })
-        assert mod.cmd_rollback_order(p, bad_order, expected_uid=uid) == 1
+    def record(self, **values) -> None:
+        self.write("offline-record", {**self.mod.default_record(), **values})
 
-        # Reject tampered kept file.
-        good_order = base / "t7/good-order.json"
-        mod.atomic_write_json(good_order, {
-            "packages": [{"package": "wineexplorer", "version": "11.19+wex1-1", "filename": deb_name}],
-            "refuse": [{"package": "wineexplorer", "version": "11.19+wex2-1"}],
-        })
-        (p.cache_archives / deb_name).write_bytes(b"TAMPERED-PAYLOAD")
-        assert mod.cmd_rollback_order(p, good_order, expected_uid=uid) == 1
+    def judged(self):
+        return self.mod.judge(self.paths)
 
-        # Restore genuine kept file -> rollback succeeds & writes refused version.
-        (p.cache_archives / deb_name).write_bytes(deb_bytes)
-        assert mod.cmd_rollback_order(p, good_order, expected_uid=uid) == 0
-        assert os.readlink(str(p.sysupd_link)) == str(p.stage_target)
-        assert mod.cmd_install(p, dry_run=True, expected_uid=uid) == 0
-        refused = mod.read_trusted_json(p.refused_file, expected_uid=uid)
-        assert refused == {"wineexplorer": ["11.19+wex2-1"]}, refused
-        hist = mod.read_trusted_json(p.history_file, expected_uid=uid)
-        assert hist[0]["action"] == "rollback" and hist[0]["result"] == "ok"
-        print("PASS rollback_kept_hash_kernel_guard_and_refused")
+    # ---- how the packages are judged (C2)
 
-        # 8. Vintner missing -> check_vintner_restart_needed returns False.
-        assert mod.check_vintner_restart_needed("nonexistent-vintner-tool-xyz") is False
-        print("PASS vintner_missing_safe")
+    def test_the_wanted_word_and_triggers_are_no_fault(self) -> None:
+        for status in ("hold ok installed", "install ok triggers-awaited", "install ok triggers-pending", "deinstall ok installed"):
+            self.packages(wineexplorer=status)
+            self.assertTrue(self.judged().all_ok, status)
 
-        # 9. Verify unit files exist and no lightdm drop-in is auto-enabled in installer/package-wine.sh.
-        for rel in (
-            "installer/systemd/wex-update-install.service",
-            "installer/systemd/wex-update-finish.service",
-            "installer/systemd/wex-update-check.service",
-            "installer/systemd/dropins/lightdm-wex-update-check.conf",
-        ):
-            assert (REPO / rel).is_file(), f"missing {rel}"
-        print("PASS offline_units_present")
+    def test_removed_with_its_settings_left_is_not_there(self) -> None:
+        self.packages(wexcomp="deinstall ok config-files|0.9-1")
+        now = self.judged()
+        self.assertTrue(now.all_ok, now.text)
+        self.assertNotIn("wexcomp", now.core_versions)
 
-    print("PASS test_update_offline")
-    return 0
+    def test_what_is_broken(self) -> None:
+        for status in ("install ok unpacked", "install ok half-configured", "install ok half-installed", "install reinstreq half-installed",
+                       "install reinstreq installed"):
+            self.packages(wineexplorer=status)
+            self.assertFalse(self.judged().core_ok, status)
+        self.packages(wexcomp=f"install ok installed|{V2}")
+        self.assertFalse(self.judged().core_ok, "two versions")
+        self.paths.mixed_flag.touch()
+        self.assertTrue(self.judged().core_ok, "a lab machine may have two")
+
+    def test_dpkgs_journal_counts(self) -> None:
+        """After a power cut the news is in updates/, and status still says that all is well."""
+        self.packages()
+        (self.dpkg / "updates/0000").write_text(self.stanza("wineexplorer", "install reinstreq half-installed", V1))
+        self.assertEqual(self.judged().broken, ["wineexplorer"])
+
+    def test_others_decide_nothing(self) -> None:
+        self.packages(other_program="install reinstreq half-installed")
+        self.assertTrue(self.judged().all_ok)
+        self.packages(vintner_core="install ok half-configured|1.0")
+        self.assertTrue(self.judged().core_ok)          # ours, but the desktop runs without it
+        self.assertFalse(self.judged().all_ok)
+
+    def test_no_answer_is_no_verdict(self) -> None:
+        (self.dpkg / "status").unlink(missing_ok=True)      # dpkg-query alone would say that nothing is installed
+        self.assertIsNone(self.judged())
+        self.assertEqual(self.mod.cmd_check_packages(self.paths), 0)    # nothing was being installed
+        self.record(doing="install")
+        self.assertEqual(self.mod.cmd_check_packages(self.paths), 1)    # but now something was
+        self.assertEqual(self.power, [])
+
+    # ---- the update boot
+
+    def test_two_attempts_and_no_more(self) -> None:
+        """C1: "nothing to do" with 0 is no success as long as a package of ours is broken, and only a healthy start resets."""
+        self.update_waits()
+        self.on_helper = lambda word: self.packages(V2, vintner_core="install ok half-configured|1.0") or 0
+        self.mod.cmd_install(self.paths)
+        self.assertEqual([c[1] for c in self.commands if c[0] != "dpkg"], ["verify-staged", "install-staged"] * 2)
+        self.assertEqual(self.read("offline-record")["install_attempts"], 2)
+        self.assertEqual(self.power, ["reboot"])
+        self.assertEqual(self.read("history")[0]["result"], "failed")
+
+    def test_somebody_elses_failure_is_not_ours(self) -> None:
+        self.update_waits()
+        self.on_helper = lambda word: 0 if word == "verify-staged" else self.packages(V2) or 100
+        self.assertEqual(self.mod.cmd_install(self.paths), 0)
+        self.assertEqual(self.read("history")[0]["result"], "ok")
+        self.assertEqual(self.read("offline-record")["install_attempts"], 1)    # given back by a healthy start
+
+    def test_the_link_stays(self) -> None:
+        """C7: nothing is installed, and nothing restarts: it would come straight back."""
+        self.update_waits()
+        self.mod.remove_link = lambda paths: False
+        self.assertEqual(self.mod.cmd_install(self.paths), 1)
+        self.assertEqual((self.power, self.commands), ([], []))
+        self.assertFalse(self.paths.end_mark.exists())
+
+    def test_the_unit_restarts_nothing_by_itself(self) -> None:
+        unit = [line for line in (REPO / "installer/systemd/wex-update-install.service").read_text().splitlines() if not line.startswith("#")]
+        self.assertFalse([line for line in unit if line.startswith(("FailureAction=", "JobTimeoutAction="))])
+        self.assertIn("ExecStopPost=/usr/lib/wineexplorer/update/wex-update-end", unit)
+
+    def test_another_programs_update(self) -> None:
+        self.paths.sysupd_link.symlink_to(self.tmp / "etc")
+        self.assertEqual(self.mod.cmd_install(self.paths), 0)
+        self.assertTrue(self.paths.sysupd_link.is_symlink())
+        self.assertEqual(self.power, [])
+        self.assertTrue(self.paths.end_mark.exists())       # so that wex-update-end leaves it alone too
+
+    def test_no_attempt_without_a_record(self) -> None:
+        self.update_waits()
+        (self.state / "offline-record").mkdir()
+        self.mod.cmd_install(self.paths)
+        self.assertEqual(self.commands, [])
+        self.assertEqual(self.power, ["reboot"])            # the link is gone: an ordinary start, with the old version
+
+    def test_a_damaged_record_or_state_installs_nothing(self) -> None:
+        for name in ("offline-record", "state", "staged/manifest.json"):
+            self.update_waits()
+            (self.state / name).write_text("{damaged")
+            self.mod.cmd_install(self.paths)
+            self.assertEqual(self.commands, [], name)
+            self.assertFalse(self.paths.sysupd_link.is_symlink())
+            (self.state / name).unlink()
+
+    def test_install_and_turn_off(self) -> None:
+        self.update_waits()
+        self.write("state", {"restart_required": True, "install_mode": "off"})
+        self.on_helper = lambda word: 1
+        self.mod.cmd_install(self.paths)
+        self.assertEqual(self.power, ["poweroff"])          # also when it failed
+        self.assertFalse(self.paths.machine_needed_file.exists())       # nothing was changed
+
+    # ---- going back
+
+    def failing_update(self) -> None:
+        self.update_waits()
+        self.on_helper = lambda word: 0 if word == "verify-staged" else self.packages(V2, wineexplorer_session="install ok half-configured") or 1
+
+    def test_back_in_the_same_boot(self) -> None:
+        self.failing_update()
+        self.previous()
+
+        def dpkg(command):
+            self.assertIn(V2, self.read("refused")["wineexplorer"], "refused only after dpkg")
+            self.assertTrue(self.paths.order_file.exists(), "the order is gone before it is done")
+            self.assertTrue(self.paths.machine_needed_file.exists())
+            self.assertEqual(self.read("offline-record")["order_attempts"], 1)
+            self.packages(V1)
+            return 0
+
+        self.on_dpkg = dpkg
+        self.mod.cmd_install(self.paths)
+        self.assertEqual(self.power, ["reboot"])
+        self.assertFalse(self.paths.order_file.exists())
+        self.assertEqual([(h["action"], h["result"]) for h in self.read("history")], [("rollback", "ok"), ("install", "failed")])
+        self.assertEqual(self.read("state")["error_code"], "taken_back")
+
+    def test_no_automatic_way_back(self) -> None:
+        """Not without the exact set, not twice, and not once session 0 may have written with the new version."""
+        for name, prepare in (
+                ("none kept", lambda: None),
+                ("of another update", lambda: self.previous(for_stage="c" * 32)),
+                ("one missing", lambda: self.previous(names=CORE[:2])),
+                ("damaged", lambda: (self.previous(), (self.state / "previous/archives/wexcomp.deb").write_text("x" * 20))),
+                ("tried", lambda: (self.previous(), self.record(stage_id="a" * 32, way_back_for="a" * 32))),
+                ("started", lambda: (self.previous(), self.record(stage_id="a" * 32, started="a" * 32)))):
+            self.commands.clear()
+            self.power.clear()
+            self.failing_update()
+            prepare()
+            self.mod.cmd_install(self.paths)
+            self.assertFalse([c for c in self.commands if c[0] == "dpkg"], name)
+            self.assertEqual(self.power, ["reboot"], name)
+            shutil.rmtree(self.state)
+            self.state.mkdir()
+
+    def test_the_start_after_that_shows_the_screen(self) -> None:
+        self.failing_update()
+        self.mod.cmd_install(self.paths)
+        self.power.clear()
+        self.paths.end_mark.unlink()
+        self.assertEqual(self.mod.cmd_check_packages(self.paths), 1)
+        self.assertEqual(self.power, [])
+        info = self.mod.failure_info(self.paths)
+        self.assertEqual((info["what"], info["can_go_back"], info["back_reason"]),
+                         ("packages", False, "The version before was not kept on this computer."))
+
+    def test_an_order_from_outside_is_checked(self) -> None:
+        self.packages(V2)
+        self.previous()
+        good = {"package": "wexcomp", "version": V1, "filename": "wexcomp.deb"}
+        for name, change in (("kernel", {"package": "linux-image-amd64"}), ("dkms", {"package": "evdi-dkms"}), ("path", {"filename": "../wexcomp.deb"}),
+                             ("other package", {"package": "wineexplorer"}), ("other version", {"version": V2}), ("unknown", {"filename": "x.deb"})):
+            self.write("order", {"packages": [{**good, **change}]})
+            self.assertEqual(self.mod.cmd_rollback_order(self.paths, self.state / "order"), 1, name)
+            self.assertFalse(self.paths.order_file.exists() or self.paths.sysupd_link.is_symlink(), name)
+        self.write("order", {"packages": [good]})
+        self.assertEqual(self.mod.cmd_rollback_order(self.paths, self.state / "order"), 0)
+        self.assertTrue(self.paths.sysupd_link.is_symlink())
+
+    def test_a_cut_while_going_back_goes_on_going_back(self) -> None:
+        self.staged()
+        self.previous()
+        self.packages(V2, wineexplorer=f"install reinstreq half-installed|{V1}")
+        order = {"id": "d" * 32, "packages": [{"package": n, "version": V1, "filename": f"{n}.deb"} for n in CORE]}
+        self.write("rollback-order", order)
+        self.record(order_id="d" * 32, order_attempts=1, doing="rollback")
+        self.assertEqual(self.mod.cmd_check_packages(self.paths), 1)
+        self.assertEqual(self.power, ["reboot"])
+        self.on_dpkg = lambda command: self.packages(V1) or 0
+        self.commands.clear()
+        self.assertEqual(self.mod.cmd_install(self.paths), 0)
+        self.assertEqual([c[0] for c in self.commands], ["dpkg"])       # never the helper, which would install V2
+        # a second failure ends it
+        self.power.clear()
+        self.packages(V2, wineexplorer="install ok half-configured")
+        self.write("rollback-order", order)
+        self.record(order_id="d" * 32, order_attempts=2, doing="rollback")
+        self.on_dpkg = lambda command: 1
+        self.assertEqual(self.mod.cmd_check_packages(self.paths), 1)
+        self.assertEqual(self.power, [])
+        self.assertTrue(self.paths.order_failed_file.exists() and not self.paths.order_file.exists())
+        self.assertEqual(self.mod.failure_info(self.paths)["what"], "rollback")
+
+    # ---- the ordinary start
+
+    def test_a_healthy_computer_starts_whatever_else_is_wrong(self) -> None:
+        self.packages(V1)
+        self.assertEqual((self.mod.cmd_check_packages(self.paths), self.mod.cmd_check(self.paths)), (0, 0))
+        for name in ("state", "offline-record", "history"):
+            (self.state / name).mkdir(exist_ok=True) if not (self.state / name).exists() else None
+        self.assertEqual((self.mod.cmd_check_packages(self.paths), self.mod.cmd_check(self.paths)), (0, 0))
+        self.assertEqual((self.power, self.commands), ([], []))
+
+    def test_no_restart_without_a_record(self) -> None:
+        self.packages(V1, wineexplorer="install ok half-configured")
+        self.staged()
+        (self.state / "offline-record").mkdir()
+        self.assertEqual(self.mod.cmd_check_packages(self.paths), 1)
+        self.assertEqual(self.power, [])
+        self.assertFalse(self.paths.sysupd_link.is_symlink())
+        info = self.mod.failure_info(self.paths)
+        self.assertEqual((info["what"], info["can_go_back"]), ("record", False))
+
+    def test_restarts_are_counted_even_when_the_update_boot_never_comes(self) -> None:
+        """The units of the update boot may be switched off: then its counters never move."""
+        self.packages(V1, wineexplorer="install ok half-configured")
+        self.staged()
+        for _ in range(10):
+            self.paths.sysupd_link.unlink(missing_ok=True)
+            self.mod.cmd_check_packages(self.paths)
+        self.assertEqual(self.power, ["reboot"] * self.mod.MAX_RESTARTS)
+
+    def test_session_0_that_is_started_again_is_not_held_back(self) -> None:
+        """A package's script restarts it in the middle of an installation."""
+        self.packages(V1, wineexplorer="install ok half-configured")
+        self.paths.session0_run.mkdir()
+        self.mod.is_dpkg_lock_held = lambda path: True
+        self.assertEqual(self.mod.cmd_check_packages(self.paths), 0)
+        self.assertEqual((self.power, self.commands), ([], []))
+        # a soft reboot keeps /run, and nobody installs then: the packages are looked at
+        self.mod.is_dpkg_lock_held = lambda path: False
+        self.on_dpkg = lambda command: 1
+        self.assertEqual(self.mod.cmd_check_packages(self.paths), 1)
+
+    def test_the_lock_is_seen_and_not_taken(self) -> None:
+        self.assertFalse(self.mod.is_dpkg_lock_held(self.paths.dpkg_lock))
+        holder = subprocess.Popen([sys.executable, "-c", "import fcntl,sys\nf=open(sys.argv[1],'w')\nfcntl.lockf(f,fcntl.LOCK_EX)\n"
+                                   "print('held',flush=True)\nsys.stdin.read()", str(self.paths.dpkg_lock)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        holder.stdout.readline()
+        try:
+            self.assertTrue(self.mod.is_dpkg_lock_held(self.paths.dpkg_lock))
+        finally:
+            holder.communicate()
+        self.assertFalse(self.mod.is_dpkg_lock_held(self.paths.dpkg_lock))
+
+    def test_the_machines_step(self) -> None:
+        self.packages(V2)
+        self.paths.setup_machine.write_text(f"#!/bin/sh\necho x >> {self.tmp}/count\n[ $(wc -l < {self.tmp}/count) -ge 2 ]\n")
+        self.paths.setup_machine.chmod(0o755)
+        self.paths.machine_needed_file.touch()
+        self.assertEqual(self.mod.cmd_finish(self.paths), 1)
+        self.assertEqual(self.read("offline-record")["finish_attempts"], 1)
+        self.assertEqual(self.mod.cmd_check(self.paths), 0)
+        self.assertEqual(self.read("offline-record")["finish_attempts"], 0)
+        self.assertEqual((self.tmp / "count").read_text(), "x\nx\n")
+        # and always failing: twice in one start, not more
+        self.paths.setup_machine.write_text(f"#!/bin/sh\necho x >> {self.tmp}/count\nexit 1\n")
+        self.paths.machine_needed_file.touch()
+        self.assertEqual((self.mod.cmd_finish(self.paths), self.mod.cmd_check(self.paths)), (1, 1))
+        self.assertEqual((self.tmp / "count").read_text(), "x\n" * 4)
+
+    def test_the_machines_step_on_a_full_disk(self) -> None:
+        """It restarts nothing, so it need not be counted; people get in when it succeeds."""
+        self.packages(V2)
+        self.paths.setup_machine.write_text("#!/bin/sh\nexit 0\n")
+        self.paths.setup_machine.chmod(0o755)
+        self.paths.machine_needed_file.touch()
+        (self.state / "offline-record").mkdir()
+        self.assertEqual((self.mod.cmd_finish(self.paths), self.mod.cmd_check(self.paths)), (0, 0))
+
+    # ---- the screen's choices
+
+    def test_try_again_is_one_attempt(self) -> None:
+        self.failing_update()
+        self.mod.cmd_install(self.paths)
+        self.power.clear()
+        self.commands.clear()
+        self.assertEqual(self.mod.cmd_try_again(self.paths), 0)
+        self.assertEqual(self.power, ["reboot"])
+        self.mod.cmd_install(self.paths)
+        self.assertEqual([c[1] for c in self.commands if c[0] != "dpkg"], ["verify-staged", "install-staged"])
+
+    def test_going_back_by_hand(self) -> None:
+        """Also after session 0 has run, with the word about the settings."""
+        self.packages(V2)
+        self.staged()
+        self.previous()
+        self.record(stage_id="a" * 32, touched="a" * 32, started="a" * 32)
+        self.paths.machine_needed_file.touch()
+        info = self.mod.failure_info(self.paths)
+        self.assertEqual((info["what"], info["can_go_back"], info["back_version"], info["settings_at_risk"]), ("machine", True, V1, True))
+        self.assertEqual(self.mod.cmd_go_back(self.paths), 0)
+        self.assertEqual((self.power, self.read("rollback-order")["by"]), (["reboot"], "user"))
+        self.on_dpkg = lambda command: self.packages(V1) or 0
+        self.mod.cmd_install(self.paths)
+        self.assertEqual(self.read("refused")["wexcomp"], [V2])
+        self.assertEqual(self.mod.failure_info(self.paths)["back_reason"], "This is already the version before the last update.")
+
+    def test_the_link_is_stuck(self) -> None:
+        self.update_waits()
+        info = self.mod.failure_info(self.paths)
+        self.assertEqual((info["what"], info["can_start"], info["can_go_back"]), ("link", True, False))
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    unittest.main()

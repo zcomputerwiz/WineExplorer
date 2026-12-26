@@ -1,18 +1,30 @@
 #!/usr/bin/python3 -I
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
-"""Offline update installer, post-update machine setup, health check, and rollback helper.
+"""What happens to our packages while nothing of ours runs (docs/UPDATES_DESIGN.md section 5).
 
-Subcommands:
-  install        - runs in system-update.target (wex-update-install.service)
-  finish         - runs before LightDM after session 0 (wex-update-finish.service)
-  check          - verifies package consistency before LightDM (wex-update-check.service)
-  rollback-order - records a "Remove the last update" order from recovery
+  install         in system-update.target (wex-update-install.service): install the staged set, or go back
+  check-packages  at an ordinary start, before session 0 (wex-update-packages.service): are our packages whole?
+  finish          after session 0 (wex-update-finish.service): the machine's step of an update
+  check           before the logon screen (wex-update-check.service): is the machine's step done?
+  rollback-order  FILE: an order to go back, written from recovery
+  failure-info    what the failure screen (wex-advanced-options --update-failed) shows, as JSON
+  try-again, go-back   its choices; both restart the computer
+
+Rules that every change here has to keep:
+- No restart and no attempt without a record that was written first (the "offline-record" file). That is what makes a loop
+  impossible: every automatic restart uses up a number that only a healthy start gives back.
+- Only this program writes the record. The "state" file belongs to wex-updated and is for showing; nothing here counts in it.
+- Session 0 never starts on a mixture of old and new packages. Until it has started with the new ones, going back is safe and
+  happens by itself; afterwards only a person may choose it.
+- A computer whose packages are fine is never held back, whatever else fails here.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
+import errno
 import fcntl
 import hashlib
 import json
@@ -20,27 +32,40 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 
-OUR_CORE_PACKAGES = ("wineexplorer", "wexcomp", "wineexplorer-session")
-OUR_OPTIONAL_PACKAGES = ("wineexplorer-archive-keyring", "vintner-core", "vintner-platform")
-OUR_CHECK_PACKAGES = OUR_CORE_PACKAGES + OUR_OPTIONAL_PACKAGES
-FORBIDDEN_ROLLBACK_RE = re.compile(r"^(linux-image|linux-headers|dkms)")
+# Without these three no desktop; all three always have one version.
+CORE_PACKAGES = ("wineexplorer", "wexcomp", "wineexplorer-session")
+# Ours too, but the desktop works without them, so they never hold the logon screen back.
+OTHER_PACKAGES = ("wineexplorer-archive-keyring", "vintner-core", "vintner-platform")
+OUR_PACKAGES = CORE_PACKAGES + OTHER_PACKAGES
+# The keyring is left out: an older one may not know the key that signs the index now, and then no update ever comes again.
+BACK_PACKAGES = CORE_PACKAGES + ("vintner-core", "vintner-platform")
+FORBIDDEN_ROLLBACK_RE = re.compile(r"^(linux-image|linux-headers|dkms)|-dkms$")
 SAFE_PKG_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]*$")
 SAFE_VER_RE = re.compile(r"^[A-Za-z0-9.+:~-]+$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-MAX_ATTEMPTS = 2
+ID_RE = re.compile(r"^[0-9a-f]{32,64}$")
+
+MAX_ATTEMPTS = 2          # of each kind: installing, going back, the machine's step
+MAX_RESTARTS = 4          # that the check orders between two healthy starts, whatever the counters above say
 MAX_JSON_BYTES = 2 * 1024 * 1024
-DPKG_LOCK_WAIT_S = 60
+DPKG_LOCK_WAIT_S = 600    # somebody else's dpkg (unattended-upgrades) is never cut off
+CONFIGURE_LIMIT_S = 1800
+STEP_LIMIT_S = 900        # the machine's step
+
+DPKG_ADMIN_DIR = Path("/var/lib/dpkg")
+ENVIRONMENT = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "DEBIAN_FRONTEND": "noninteractive"}
 
 
 @dataclass(frozen=True)
 class Paths:
-    root: Path = Path("/")
     state_dir: Path = Path("/var/lib/wineexplorer/update")
     cache_archives: Path = Path("/var/cache/wineexplorer/update/archives")
     apt_helper: Path = Path("/usr/lib/wineexplorer/update/wex-update-apt")
@@ -48,13 +73,20 @@ class Paths:
     sysupd_link: Path = Path("/system-update")
     stage_target: Path = Path("/var/lib/wineexplorer/update/staged")
     offline_flag: Path = Path("/run/wineexplorer-update-offline")
+    # made once the end of the update boot is ordered: wex-update-end and the failure screen look at it
+    end_mark: Path = Path("/run/wineexplorer-update-end")
+    # session 0's folder (RuntimeDirectory= of wex-session0.service), which stays when it stops
+    session0_run: Path = Path("/run/wineexplorer-session0")
     mixed_flag: Path = Path("/etc/wineexplorer/update/mixed")
-    dpkg_status: Path = Path("/var/lib/dpkg/status")
-    dpkg_lock: Path = Path("/var/lib/dpkg/lock-frontend")
+    dpkg_admin: Path = DPKG_ADMIN_DIR
 
     @property
     def state_file(self) -> Path:
         return self.state_dir / "state"
+
+    @property
+    def record_file(self) -> Path:
+        return self.state_dir / "offline-record"
 
     @property
     def previous_dir(self) -> Path:
@@ -73,21 +105,31 @@ class Paths:
         return self.state_dir / "refused"
 
     @property
-    def rollback_order_file(self) -> Path:
+    def order_file(self) -> Path:
         return self.state_dir / "rollback-order"
 
     @property
-    def rollback_failed_file(self) -> Path:
+    def order_failed_file(self) -> Path:
         return self.state_dir / "rollback-order.failed"
 
     @property
     def machine_needed_file(self) -> Path:
         return self.state_dir / "machine-setup-needed"
 
+    @property
+    def dpkg_lock(self) -> Path:
+        return self.dpkg_admin / "lock-frontend"
+
+
+def log(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
+
+
+# ---------------------------------------------------------------- files
 
 def fsync_dir(directory: Path) -> bool:
     try:
-        dfd = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
+        dfd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             os.fsync(dfd)
         finally:
@@ -98,165 +140,245 @@ def fsync_dir(directory: Path) -> bool:
 
 
 def atomic_write_bytes(path: Path, payload: bytes, mode: int = 0o600) -> bool:
+    """Replace the file whole and wait until it is on the disk; False when that failed (full or read-only disk)."""
     tmp_path = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=str(path.parent))
         tmp_path = Path(tmp_name)
-        os.fchmod(fd, mode)
-        view = memoryview(payload)
-        while view:
-            view = view[os.write(fd, view):]
-        os.fsync(fd)
-        os.close(fd)
+        try:
+            os.fchmod(fd, mode)
+            view = memoryview(payload)
+            while view:
+                view = view[os.write(fd, view):]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
         os.replace(tmp_path, path)
         tmp_path = None
         return fsync_dir(path.parent)
     except OSError:
         if tmp_path is not None:
-            tmp_path.unlink(missing_ok=True)
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
         return False
 
 
 def atomic_write_json(path: Path, data: object, mode: int = 0o600) -> bool:
-    """Atomically write JSON with fsync + rename + dir fsync; returns False on read-only/full disk."""
-    payload = (json.dumps(data, indent=2, sort_keys=True) + "\n").encode("utf-8")
-    return atomic_write_bytes(path, payload, mode=mode)
+    return atomic_write_bytes(path, (json.dumps(data, indent=2, sort_keys=True) + "\n").encode("utf-8"), mode=mode)
 
 
 def read_trusted_json(path: Path, expected_uid: int | None = 0) -> object | None:
-    """Read a regular non-symlink JSON file; returns None if missing, unsafe, or corrupt."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    """Read a regular JSON file that only root can write; None if it is missing, unsafe or damaged."""
     try:
-        fd = os.open(path, flags)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         return None
     try:
         st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
+        if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o022 or st.st_size > MAX_JSON_BYTES:
             return None
         if expected_uid is not None and st.st_uid != expected_uid:
             return None
-        if st.st_mode & 0o022:
-            return None
-        if st.st_size > MAX_JSON_BYTES:
-            return None
         chunks = []
         while True:
-            b = os.read(fd, 65536)
-            if not b:
+            chunk = os.read(fd, 65536)
+            if not chunk:
                 break
-            chunks.append(b)
-        raw = b"".join(chunks)
+            chunks.append(chunk)
     except OSError:
         return None
     finally:
         os.close(fd)
     try:
-        return json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+        return json.loads(b"".join(chunks).decode("utf-8"))
+    except (ValueError, RecursionError):
         return None
 
 
+def lexists(path: Path) -> bool:
+    try:
+        os.lstat(path)
+        return True
+    except OSError as exc:
+        return exc.errno not in (errno.ENOENT, errno.ENOTDIR)
+
+
+def sha256_file(path: Path) -> tuple[int, str]:
+    digest = hashlib.sha256()
+    size = 0
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        while True:
+            chunk = os.read(fd, 1024 * 1024)
+            if not chunk:
+                break
+            size += len(chunk)
+            digest.update(chunk)
+    finally:
+        os.close(fd)
+    return size, digest.hexdigest()
+
+
+# ---------------------------------------------------------------- the service's state (for showing), the history
+
 def default_state() -> dict:
     return {
-        "last_check": 0,
-        "last_release_ts": 0,
-        "state": "idle",
-        "has_updates": False,
-        "restart_required": False,
-        "ready_to_install": False,
-        "install_mode": "",
-        "progress_percent": 0,
-        "downloaded_bytes": 0,
-        "total_bytes": 0,
-        "installed_size": 0,
-        "current_item": "",
-        "error_code": "",
-        "error_detail": "",
-        "step": "",
-        "install_attempts": 0,
-        "finish_attempts": 0,
-        "updates": [],
+        "last_check": 0, "last_release_ts": 0, "state": "idle", "has_updates": False, "restart_required": False,
+        "ready_to_install": False, "install_mode": "", "progress_percent": 0, "downloaded_bytes": 0, "total_bytes": 0,
+        "installed_size": 0, "current_item": "", "error_code": "", "error_detail": "", "step": "", "updates": [],
     }
 
 
 def load_state(paths: Paths, expected_uid: int | None = 0) -> dict:
-    obj = read_trusted_json(paths.state_file, expected_uid=expected_uid)
-    if not isinstance(obj, dict):
-        return default_state()
     st = default_state()
-    st.update(obj)
-    for k in ("install_attempts", "finish_attempts"):
-        v = st.get(k, 0)
-        if not isinstance(v, int) or v < 0 or v > 10:
-            st[k] = 0
+    obj = read_trusted_json(paths.state_file, expected_uid=expected_uid)
+    if isinstance(obj, dict):
+        st.update(obj)
+        for old in ("install_attempts", "finish_attempts", "machine_failed"):   # counted here once; see load_record
+            st.pop(old, None)
     if st.get("install_mode") not in ("", "restart", "off"):
         st["install_mode"] = ""
     return st
 
 
-def append_history(paths: Paths, name: str, version: str, action: str, result: str, expected_uid: int | None = 0) -> None:
-    obj = read_trusted_json(paths.history_file, expected_uid=expected_uid)
+def show(paths: Paths, **changes: object) -> None:
+    """Change the service's state file. A failure loses a sentence in a window and nothing else."""
+    st = load_state(paths, expected_uid=os.geteuid())
+    st.update(changes)
+    if not atomic_write_json(paths.state_file, st):
+        log("WARNING: the update state could not be written")
+
+
+def show_failure(paths: Paths, code: str, detail: str) -> None:
+    show(paths, step="failed", state="error", error_code=code, error_detail=detail[:200], restart_required=False,
+         ready_to_install=False, install_mode="", progress_percent=0)
+
+
+def append_history(paths: Paths, name: str, version: str, action: str, result: str) -> None:
+    obj = read_trusted_json(paths.history_file, expected_uid=os.geteuid())
     hist = obj if isinstance(obj, list) else []
-    entry = {
-        "ts": int(time.time()),
-        "name": str(name)[:127],
-        "ver": str(version)[:95],
-        "action": str(action)[:23],
-        "result": str(result)[:23],
+    entry = {"ts": int(time.time()), "name": str(name)[:127], "ver": str(version)[:95],
+             "action": str(action)[:23], "result": str(result)[:23]}
+    atomic_write_json(paths.history_file, [entry, *hist[:199]])
+
+
+# ---------------------------------------------------------------- the record: what decides about another attempt
+
+def default_record() -> dict:
+    return {
+        "stage_id": "",          # the staged set that install_attempts, touched and started speak of
+        "install_attempts": 0,
+        "touched": "",           # stage_id once dpkg was let loose on it
+        "started": "",           # stage_id once session 0 was allowed to start with it: from then on no automatic way back
+        "way_back_for": "",      # stage_id for which the automatic way back has been begun: once per update
+        "order_id": "",
+        "order_attempts": 0,
+        "finish_attempts": 0,
+        "restarts": 0,
+        "doing": "",             # "install" or "rollback" while it is not finished
+        "failed": "",            # what the last failure was: "install" or "rollback"
     }
-    hist = [entry, *hist[:199]]
-    atomic_write_json(paths.history_file, hist, mode=0o600)
+
+
+def load_record(paths: Paths) -> tuple[dict, bool]:
+    """The record, and whether it can be trusted. No file is a fresh record; a damaged one allows nothing automatic."""
+    rec = default_record()
+    if not lexists(paths.record_file):
+        return rec, True
+    obj = read_trusted_json(paths.record_file, expected_uid=os.geteuid())
+    if not isinstance(obj, dict):
+        return rec, False
+    for key, default in rec.items():
+        value = obj.get(key, default)
+        if type(value) is not type(default) or (isinstance(value, int) and not 0 <= value <= 1000):
+            return default_record(), False
+        rec[key] = value
+    return rec, True
+
+
+def save_record(paths: Paths, rec: dict) -> bool:
+    if atomic_write_json(paths.record_file, rec):
+        return True
+    log("ERROR: the record of the update's attempts cannot be written; nothing automatic happens without it")
+    return False
+
+
+# ---------------------------------------------------------------- running things
+
+def run(command: list[str], *, limit: float | None = None, env: dict[str, str] | None = None,
+        capture: bool = False) -> subprocess.CompletedProcess:
+    """Run a program without input. 127 when it cannot be started, 124 when it (and what it started) had to be ended."""
+    try:
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, env=env or ENVIRONMENT, text=True, start_new_session=True,
+                                   stdout=subprocess.PIPE if capture else None, stderr=subprocess.PIPE if capture else None)
+    except OSError as exc:
+        log(f"cannot run {command[0]}: {exc}")
+        return subprocess.CompletedProcess(command, 127, "", "")
+    try:
+        out, err = process.communicate(timeout=limit)
+        return subprocess.CompletedProcess(command, process.returncode, out or "", err or "")
+    except subprocess.TimeoutExpired:
+        log(f"{command[0]} took longer than {limit:.0f} s and is ended")
+        for sig, grace in ((signal.SIGTERM, 20), (signal.SIGKILL, 20)):
+            try:
+                os.killpg(process.pid, sig)
+            except OSError:
+                pass
+            try:
+                process.communicate(timeout=grace)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        return subprocess.CompletedProcess(command, 124, "", "")
 
 
 def announce(message: str) -> None:
-    """Display progress on /dev/console and via Plymouth if present."""
+    """On the console and through Plymouth, if it is there."""
     try:
-        with open("/dev/console", "w", encoding="utf-8") as con:
-            con.write(message + "\n")
-            con.flush()
+        with open("/dev/console", "w", encoding="utf-8") as console:
+            console.write(message + "\n")
     except OSError:
         pass
     print(message, flush=True)
-    plymouth = shutil.which("plymouth")
+    plymouth = shutil.which("plymouth", path=ENVIRONMENT["PATH"])
     if plymouth:
-        subprocess.run([plymouth, "display-message", f"--text={message}"], check=False)
+        run([plymouth, "display-message", f"--text={message}"], limit=5)
 
 
-def is_our_sysupd(paths: Paths) -> tuple[bool, bool]:
-    """Return (exists, is_ours)."""
+def do_power(paths: Paths, mode: str) -> bool:
+    """Order the restart, or the end with "off", and leave the mark that says so."""
+    action = "poweroff" if mode == "off" else "reboot"
+    if run(["systemctl", "--no-block", action], limit=60).returncode != 0:
+        log(f"ERROR: systemctl {action} failed")
+        return False
+    leave_end_mark(paths, action)
+    return True
+
+
+def leave_end_mark(paths: Paths, word: str) -> None:
     try:
-        st = os.lstat(paths.sysupd_link)
-    except FileNotFoundError:
-        return False, False
-    if not stat.S_ISLNK(st.st_mode):
-        return True, False
-    try:
-        target = os.readlink(paths.sysupd_link)
-    except OSError:
-        return True, False
-    return True, target == str(paths.stage_target)
+        paths.end_mark.write_text(word + "\n", encoding="ascii")
+    except OSError as exc:
+        log(f"WARNING: {paths.end_mark}: {exc}")
 
 
 def is_dpkg_lock_held(lock_path: Path) -> bool:
-    """Return True if another process currently holds an exclusive flock/fcntl lock on dpkg's lock file."""
-    if not lock_path.exists():
+    """Whether another process works with dpkg (its lock is a POSIX record lock); this never takes the lock."""
+    try:
+        fd = os.open(lock_path, os.O_RDWR | os.O_NOFOLLOW)
+    except FileNotFoundError:
         return False
+    except OSError as exc:
+        return exc.errno not in (errno.EROFS, errno.EACCES)     # nobody writes packages on a read-only disk
     try:
-        fd = os.open(lock_path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0))
-    except OSError:
-        return True
-    try:
-        # dpkg uses POSIX fcntl byte-range locks; check with F_GETLK (non-blocking, never steals lock).
-        lock_probe = fcntl.fcntl(fd, fcntl.F_GETLK, b"\x00" * 32)
-        import struct
-        l_type = struct.unpack_from("h", lock_probe, 0)[0]
-        if l_type != fcntl.F_UNLCK:
+        probe = struct.pack("hhqqi4x", fcntl.F_WRLCK, os.SEEK_SET, 0, 0, 0)
+        if struct.unpack_from("h", fcntl.fcntl(fd, fcntl.F_GETLK, probe), 0)[0] != fcntl.F_UNLCK:
             return True
-        # Also test flock (used by some wrappers/tests).
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
             fcntl.flock(fd, fcntl.LOCK_UN)
         except BlockingIOError:
             return True
@@ -267,103 +389,220 @@ def is_dpkg_lock_held(lock_path: Path) -> bool:
         os.close(fd)
 
 
-def _parse_dpkg_blocks(text: str, pkgs: dict[str, tuple[str, str]]) -> None:
-    for block in text.split("\n\n"):
-        name = status = ver = ""
-        for line in block.splitlines():
-            if line.startswith("Package: "):
-                name = line[9:].strip()
-            elif line.startswith("Status: "):
-                status = line[8:].strip()
-            elif line.startswith("Version: "):
-                ver = line[9:].strip()
-        if not name:
-            continue
-        pkgs[name] = (status, ver)
+def wait_for_dpkg(paths: Paths) -> bool:
+    """Wait until nobody else works with dpkg; False when that took too long."""
+    deadline = time.monotonic() + DPKG_LOCK_WAIT_S
+    said = False
+    while is_dpkg_lock_held(paths.dpkg_lock):
+        if time.monotonic() >= deadline:
+            return False
+        if not said:
+            announce("Waiting for another installation to finish. Do not turn off your computer.")
+            said = True
+        time.sleep(1)
+    return True
 
 
-def parse_dpkg_status(status_path: Path) -> tuple[dict[str, tuple[str, str]], list[str]]:
-    """Parse /var/lib/dpkg/status plus any uncommitted /var/lib/dpkg/updates/* journal entries.
+# ---------------------------------------------------------------- our packages
 
-    Returns ({pkg: (status, version)}, [broken_OUR_pkg_names]).
+@dataclass(frozen=True)
+class Package:
+    error: str
+    state: str
+    version: str
+
+    @property
+    def there(self) -> bool:
+        """Not there: never installed, or removed with its settings left behind."""
+        return self.state not in ("not-installed", "config-files")
+
+    @property
+    def broken(self) -> bool:
+        # The wanted word ("hold") says nothing about the state, and a trigger of ours that waits for somebody else's
+        # package is done with everything that counts.
+        if self.error != "ok":
+            return True
+        return self.there and self.state not in ("installed", "triggers-awaited", "triggers-pending")
+
+
+@dataclass(frozen=True)
+class Judgement:
+    packages: dict[str, Package]
+    mixed_allowed: bool = False
+
+    @property
+    def broken(self) -> list[str]:
+        return [name for name in OUR_PACKAGES if name in self.packages and self.packages[name].broken]
+
+    @property
+    def core_versions(self) -> dict[str, str]:
+        return {name: self.packages[name].version for name in CORE_PACKAGES
+                if name in self.packages and self.packages[name].there}
+
+    @property
+    def mixture(self) -> bool:
+        return len(set(self.core_versions.values())) > 1 and not self.mixed_allowed
+
+    @property
+    def core_ok(self) -> bool:
+        return not self.mixture and not any(name in CORE_PACKAGES for name in self.broken)
+
+    @property
+    def all_ok(self) -> bool:
+        return not self.mixture and not self.broken
+
+    def version(self, name: str) -> str:
+        """The version of a package that is there and whole, else ""."""
+        package = self.packages.get(name)
+        return package.version if package and package.there and not package.broken else ""
+
+    @property
+    def text(self) -> str:
+        parts = [f"{name} is {self.packages[name].error} {self.packages[name].state}" for name in self.broken]
+        if self.mixture:
+            parts.append("different versions: " + ", ".join(f"{k} {v}" for k, v in self.core_versions.items()))
+        return "; ".join(parts) or "whole"
+
+
+def judge(paths: Paths) -> Judgement | None:
+    """Ask dpkg about our packages, and only ours. It reads its journal too, so an interrupted run shows.
+
+    None when dpkg-query itself does not work, which says nothing about the packages.
     """
-    pkgs: dict[str, tuple[str, str]] = {}
-    if status_path.is_file():
-        try:
-            _parse_dpkg_blocks(status_path.read_text(encoding="utf-8", errors="replace"), pkgs)
-        except OSError:
-            pass
-    # Merge uncommitted dpkg write-ahead journal entries (e.g. after a mid-unpack power cut).
-    updates_dir = status_path.parent / "updates"
-    if updates_dir.is_dir():
-        try:
-            journal_files = sorted(
-                (p for p in updates_dir.iterdir() if p.is_file() and p.name.isdigit()),
-                key=lambda p: int(p.name),
-            )
-            for jf in journal_files:
-                try:
-                    _parse_dpkg_blocks(jf.read_text(encoding="utf-8", errors="replace"), pkgs)
-                except OSError:
-                    continue
-        except OSError:
-            pass
-    # C2: Only WineExplorer's own packages decide health; foreign packages/triggers never lock users out.
-    broken_ours: list[str] = []
-    for name in OUR_CHECK_PACKAGES:
-        info = pkgs.get(name)
-        if info is None:
-            continue
-        status, _ = info
-        if status.startswith("install ") and status != "install ok installed":
-            broken_ours.append(name)
-        elif "reinstreq" in status.split():
-            broken_ours.append(name)
-    return pkgs, broken_ours
+    command = ["dpkg-query"]
+    if paths.dpkg_admin != DPKG_ADMIN_DIR:
+        command.append(f"--admindir={paths.dpkg_admin}")
+    command += ["-W", "-f=${Package}\\t${db:Status-Eflag}\\t${db:Status-Status}\\t${Version}\\n", *OUR_PACKAGES]
+    # without its file dpkg-query says that nothing is installed
+    res = run(command, limit=120, capture=True) if (paths.dpkg_admin / "status").is_file() else None
+    if res is None or res.returncode not in (0, 1):     # 1: one of the names is not known, which is no fault
+        log(f"the installed packages cannot be read: {res.stderr.strip() if res else 'no status file'}")
+        return None
+    packages: dict[str, Package] = {}
+    for line in res.stdout.splitlines():
+        fields = line.split("\t")
+        if len(fields) == 4:
+            packages[fields[0]] = Package(*fields[1:])
+    return Judgement(packages, paths.mixed_flag.is_file())
 
 
-def our_packages_consistent(paths: Paths) -> tuple[bool, str]:
-    """Check whether our installed packages are all 'install ok installed' and same release."""
-    pkgs, broken_ours = parse_dpkg_status(paths.dpkg_status)
-    if broken_ours:
-        return False, f"interrupted dpkg packages (ours): {', '.join(broken_ours[:8])}"
-    installed_ours = {}
-    for name in OUR_CORE_PACKAGES:
-        info = pkgs.get(name)
-        if info is None:
-            continue
-        status, ver = info
-        if status != "install ok installed":
-            return False, f"{name} is not installed cleanly ({status})"
-        installed_ours[name] = ver
-    if len(set(installed_ours.values())) > 1 and not paths.mixed_flag.is_file():
-        return False, f"mismatched versions across WineExplorer packages: {installed_ours}"
-    return True, "ok"
+def version_reached(have: str, want: str) -> bool:
+    return bool(have) and (have == want or run(["dpkg", "--compare-versions", have, "ge", want], limit=30).returncode == 0)
 
 
-def sha256_file(path: Path) -> tuple[int, str]:
-    h = hashlib.sha256()
-    size = 0
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+@contextmanager
+def packages_leave_the_machine_alone(paths: Paths):
+    """While dpkg runs without session 0, the packages' scripts must not do the machine's step: they look at this flag."""
+    paths.offline_flag.parent.mkdir(parents=True, exist_ok=True)
+    paths.offline_flag.write_text("1\n", encoding="ascii")
     try:
-        while True:
-            chunk = os.read(fd, 1024 * 1024)
-            if not chunk:
-                break
-            size += len(chunk)
-            h.update(chunk)
+        yield
     finally:
-        os.close(fd)
-    return size, h.hexdigest()
+        paths.offline_flag.unlink(missing_ok=True)
 
 
-def verify_kept_debs(paths: Paths, order: dict, expected_uid: int | None = 0) -> tuple[bool, list[Path], str]:
-    """Validate rollback target .debs against previous/manifest.json or root-only kept hash registry."""
-    prev_manifest = read_trusted_json(paths.previous_dir / "manifest.json", expected_uid=expected_uid)
-    prev_kept = prev_manifest.get("files") if isinstance(prev_manifest, dict) else None
-    kept = read_trusted_json(paths.kept_file, expected_uid=expected_uid)
-    if not isinstance(kept, dict) and not isinstance(prev_kept, dict):
-        return False, [], "missing or invalid kept hash registry"
+def request_machine_step(paths: Paths) -> bool:
+    """Written before dpkg runs: a mark that a package's script makes can be lost in a power cut."""
+    return atomic_write_bytes(paths.machine_needed_file, b"1\n")
+
+
+def configure_pending(paths: Paths, now: Judgement) -> None:
+    """Finish what an interrupted dpkg left. Its exit code is no answer: somebody else's package may be the one that fails."""
+    if not now.core_ok and not request_machine_step(paths):
+        log("ERROR: the mark for the machine's step cannot be written, so dpkg is not run")
+        return
+    try:
+        with packages_leave_the_machine_alone(paths):
+            res = run(["dpkg", "--force-confdef", "--force-confold", "--configure", "-a"], limit=CONFIGURE_LIMIT_S)
+    except OSError as exc:
+        log(f"ERROR: {exc}; dpkg is not run")
+        return
+    print(f"dpkg --configure -a ended with {res.returncode}", flush=True)
+
+
+# ---------------------------------------------------------------- sets of packages: staged and previous
+
+def load_set(directory: Path) -> dict | None:
+    """A manifest that wex-update-apt wrote: {"id", "targets": {package: version}, "files": {...}}."""
+    obj = read_trusted_json(directory / "manifest.json", expected_uid=os.geteuid())
+    if not isinstance(obj, dict) or not isinstance(obj.get("files"), dict) or not ID_RE.fullmatch(str(obj.get("id", ""))):
+        return None
+    targets = obj.get("targets")
+    if not isinstance(targets, dict) or not all(
+            isinstance(v, str) and SAFE_PKG_RE.fullmatch(k) and SAFE_VER_RE.fullmatch(v) for k, v in targets.items()):
+        return None
+    return obj
+
+
+def has_set(now: Judgement, targets: dict[str, str]) -> bool:
+    return now.all_ok and all(version_reached(now.version(name), want) for name, want in targets.items())
+
+
+def core_is(now: Judgement, targets: dict[str, str]) -> bool:
+    """Whether one of the desktop's packages has the version of this set, that is, whether session 0 would run it."""
+    return any(name in CORE_PACKAGES and now.packages.get(name) and now.packages[name].version == want
+               for name, want in targets.items())
+
+
+# ---------------------------------------------------------------- going back
+
+def make_order(paths: Paths, now: Judgement, by: str) -> tuple[dict | None, str]:
+    """An order that takes back exactly what the last update changed, or why there is none."""
+    not_kept = "The version before was not kept on this computer."
+    previous = load_set(paths.previous_dir)
+    if previous is None:
+        return None, not_kept
+    entries: dict[str, tuple[str, str]] = {}
+    for filename, info in previous["files"].items():
+        if isinstance(info, dict) and info.get("package") in BACK_PACKAGES:
+            entries[info["package"]] = (str(info.get("version", "")), filename)
+    if not all(name in entries for name in CORE_PACKAGES if name in now.packages and now.packages[name].there):
+        return None, not_kept
+    if len({entries[name][0] for name in CORE_PACKAGES if name in entries}) != 1 and not paths.mixed_flag.is_file():
+        return None, not_kept
+    staged = load_set(paths.stage_target)
+    staged_versions = staged["targets"] if staged else {}
+    packages, refuse = [], []
+    for name, (version, filename) in entries.items():
+        present = now.packages.get(name)
+        if present is None or not present.there or now.version(name) == version:
+            continue        # not on this computer any more, or already what it was
+        packages.append({"package": name, "version": version, "filename": filename})
+        for left in {present.version, staged_versions.get(name, "")} - {version, ""}:
+            refuse.append({"package": name, "version": left})
+    if not packages:
+        return None, "This is already the version before the last update."
+    order = {"id": os.urandom(16).hex(), "by": by, "packages": packages, "refuse": refuse}
+    ok, _, reason = verify_kept_debs(paths, order)
+    if not ok:
+        log(f"no way back: {reason}")
+        return None, "The kept files of the version before are damaged."
+    return order, ""
+
+
+def automatic_order(paths: Paths, rec: dict, now: Judgement) -> tuple[dict | None, str]:
+    """Going back by itself: once per update, and only while session 0 has never run with the new version."""
+    stage_id = rec["stage_id"]
+    if not stage_id or rec["touched"] != stage_id:
+        return None, "not the last update's doing"
+    # Three witnesses, because the first one cannot be written on a full disk: the machine's step only happens after session 0
+    if rec["started"] == stage_id or rec["finish_attempts"] or not lexists(paths.machine_needed_file):
+        return None, "session 0 has already run with the new version"
+    if rec["way_back_for"] == stage_id:
+        return None, "going back has been tried for this update"
+    previous = load_set(paths.previous_dir)
+    if previous is None or previous.get("for") != stage_id:
+        return None, "the version before this update was not kept"
+    return make_order(paths, now, "automatic")
+
+
+def verify_kept_debs(paths: Paths, order: dict) -> tuple[bool, list[Path], str]:
+    """Check an order's files against the hashes written when they were first verified (their index has expired by now)."""
+    manifest = read_trusted_json(paths.previous_dir / "manifest.json", expected_uid=os.geteuid())
+    previous = manifest.get("files") if isinstance(manifest, dict) else None
+    previous = previous if isinstance(previous, dict) else {}
+    kept = read_trusted_json(paths.kept_file, expected_uid=os.geteuid())
+    kept = kept if isinstance(kept, dict) else {}
     packages = order.get("packages")
     if not isinstance(packages, list) or not packages:
         return False, [], "empty rollback order"
@@ -371,420 +610,570 @@ def verify_kept_debs(paths: Paths, order: dict, expected_uid: int | None = 0) ->
     for item in packages:
         if not isinstance(item, dict):
             return False, [], "malformed rollback item"
-        pkg = str(item.get("package", ""))
-        ver = str(item.get("version", ""))
-        fname = str(item.get("filename", ""))
+        pkg, ver, fname = (str(item.get(key, "")) for key in ("package", "version", "filename"))
         if not SAFE_PKG_RE.fullmatch(pkg) or not SAFE_VER_RE.fullmatch(ver):
             return False, [], f"unsafe package/version in rollback order: {pkg} {ver}"
-        if FORBIDDEN_ROLLBACK_RE.match(pkg):
+        if FORBIDDEN_ROLLBACK_RE.search(pkg):
             return False, [], f"refusing kernel/headers/DKMS package in rollback: {pkg}"
-        if "/" in fname or ".." in fname or not fname.endswith(".deb"):
+        if "/" in fname or fname.startswith(".") or not fname.endswith(".deb"):
             return False, [], f"unsafe filename in rollback order: {fname}"
-        # Prefer C5/C6 immutable previous/archives directory, then legacy cache_archives + kept.
-        deb_path = None
-        expected = None
-        if isinstance(prev_kept, dict) and fname in prev_kept and (paths.previous_dir / "archives" / fname).exists():
-            expected = prev_kept[fname]
-            deb_path = paths.previous_dir / "archives" / fname
-        elif isinstance(kept, dict) and fname in kept:
-            expected = kept[fname]
-            deb_path = paths.cache_archives / fname
-        if not isinstance(expected, dict) or deb_path is None:
+        if fname in previous:
+            expected, deb_path = previous[fname], paths.previous_dir / "archives" / fname
+        elif fname in kept:
+            expected, deb_path = kept[fname], paths.cache_archives / fname
+        else:
             return False, [], f"missing kept hash for {fname}"
-        exp_size = expected.get("size")
-        exp_sha = str(expected.get("sha256", "")).lower()
+        if not isinstance(expected, dict) or expected.get("package") != pkg or expected.get("version") != ver:
+            return False, [], f"{fname} is not {pkg} {ver}"
+        exp_size, exp_sha = expected.get("size"), str(expected.get("sha256", "")).lower()
         if not isinstance(exp_size, int) or not HEX64_RE.fullmatch(exp_sha):
             return False, [], f"invalid kept hash entry for {fname}"
         try:
-            act_size, act_sha = sha256_file(deb_path)
+            actual = sha256_file(deb_path)
         except OSError as exc:
             return False, [], f"cannot read kept package {fname}: {exc}"
-        if act_size != exp_size or act_sha != exp_sha:
+        if actual != (exp_size, exp_sha):
             return False, [], f"hash mismatch for kept package {fname}"
         debs.append(deb_path)
     return True, debs, "ok"
 
 
-def record_refused_versions(paths: Paths, items: list[dict], expected_uid: int | None = 0) -> None:
-    """Persist refused (package -> [version, ...]) so the next night does not reinstall a rolled-back version."""
-    existing = read_trusted_json(paths.refused_file, expected_uid=expected_uid)
-    refused: dict[str, list[str]] = existing if isinstance(existing, dict) else {}
-    for item in items:
-        pkg = str(item.get("package", ""))
-        ver = str(item.get("version", ""))
-        if SAFE_PKG_RE.fullmatch(pkg) and SAFE_VER_RE.fullmatch(ver):
-            cur = list(refused.get(pkg, []))
-            if ver not in cur:
-                cur.append(ver)
-            refused[pkg] = cur
-    atomic_write_json(paths.refused_file, refused, mode=0o600)
+def record_refused_versions(paths: Paths, items: object) -> bool:
+    """Exactly these versions are not installed again; a higher one is."""
+    existing = read_trusted_json(paths.refused_file, expected_uid=os.geteuid())
+    refused = {k: [v for v in vs if isinstance(v, str)] for k, vs in existing.items()
+               if isinstance(vs, list)} if isinstance(existing, dict) else {}
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        pkg, ver = str(item.get("package", "")), str(item.get("version", ""))
+        if SAFE_PKG_RE.fullmatch(pkg) and SAFE_VER_RE.fullmatch(ver) and ver not in refused.setdefault(pkg, []):
+            refused[pkg].append(ver)
+    return atomic_write_json(paths.refused_file, refused)
 
 
-def check_vintner_restart_needed(vintner_bin: str = "vintner") -> bool:
-    """Ask Vintner Boot whether a restart is needed for 'image' (other reasons never prompt the user)."""
-    exe = shutil.which(vintner_bin)
-    if not exe:
-        return False
-    res = subprocess.run([exe, "status", "--json"], capture_output=True, text=True, check=False)
-    if res.returncode != 0:
-        return False
+def order_id(order: dict) -> str:
+    given = str(order.get("id", ""))
+    return given if ID_RE.fullmatch(given) else hashlib.sha256(json.dumps(order, sort_keys=True).encode()).hexdigest()
+
+
+def order_name(order: dict) -> str:
+    return "WineExplorer (taken back automatically)" if order.get("by") == "automatic" else "WineExplorer (taken back)"
+
+
+def order_version(order: dict) -> str:
+    """The version that is left, for the history and the sentence about it."""
+    refused = [i.get("version", "") for i in order.get("refuse", []) if isinstance(i, dict) and i.get("package") in CORE_PACKAGES]
+    return str(refused[0]) if refused else ""
+
+
+def order_done(now: Judgement, order: dict) -> bool:
+    return now.core_ok and all(isinstance(i, dict) and now.version(str(i.get("package"))) == i.get("version")
+                               for i in order["packages"])
+
+
+def close_order(paths: Paths, rec: dict, order: dict) -> None:
+    """The computer has the version before. Only now the order goes."""
+    append_history(paths, order_name(order), order_version(order), "rollback", "ok")
+    show(paths, step="rolled_back", state="error", error_code="taken_back", error_detail=order_version(order), has_updates=False,
+         updates=[], ready_to_install=False, restart_required=False, install_mode="", progress_percent=0)
+    rec.update(doing="", failed="")
+    save_record(paths, rec)
     try:
-        data = json.loads(res.stdout)
-    except json.JSONDecodeError:
+        paths.order_file.unlink(missing_ok=True)
+        fsync_dir(paths.state_dir)
+        # the set that was refused: nothing may install it again, and it is half a gigabyte
+        shutil.rmtree(paths.stage_target, ignore_errors=True)
+    except OSError as exc:
+        log(f"WARNING: {exc}")
+
+
+def drop_order(paths: Paths, rec: dict, reason: str) -> None:
+    """It is given up: moved aside, so that no later update boot takes it up."""
+    log(f"ERROR: going back failed: {reason}")
+    append_history(paths, "WineExplorer (going back)", "", "rollback", "failed")
+    show_failure(paths, "internal", "Going back to the version before failed.")
+    try:
+        os.replace(paths.order_file, paths.order_failed_file)
+        fsync_dir(paths.state_dir)
+    except OSError as exc:
+        log(f"WARNING: the order cannot be moved aside: {exc}")
+    rec.update(doing="", failed="rollback")
+    save_record(paths, rec)
+
+
+def read_order(paths: Paths) -> dict | None:
+    order = read_trusted_json(paths.order_file, expected_uid=os.geteuid())
+    if isinstance(order, dict) and isinstance(order.get("packages"), list) and order["packages"]:
+        return order
+    return None
+
+
+def run_order(paths: Paths, rec: dict) -> bool:
+    """In the update boot: go back. The order stays until it is done, so a power cut goes on with it and never forward."""
+    order = read_order(paths)
+    if order is None:
+        drop_order(paths, rec, "the order cannot be read")
         return False
-    restart = data.get("restart")
-    if not isinstance(restart, dict):
+    if rec["order_id"] != order_id(order):
+        rec.update(order_id=order_id(order), order_attempts=0)
+    announce("Going back to the version before. Do not turn off your computer.")
+    reason = "it did not succeed in two attempts"
+    while rec["order_attempts"] < MAX_ATTEMPTS:
+        rec.update(order_attempts=rec["order_attempts"] + 1, doing="rollback")
+        if order.get("by") == "automatic":
+            rec["way_back_for"] = rec["stage_id"]
+        if not save_record(paths, rec):
+            return False
+        ok, debs, why = verify_kept_debs(paths, order)
+        if not ok:
+            reason = why
+            break
+        # Before dpkg: whatever happens from here on, the version that is being left is not installed again
+        if not record_refused_versions(paths, order.get("refuse")) or not request_machine_step(paths):
+            log("ERROR: cannot write what has to be known before going back")
+            return False
+        show(paths, step="rolling_back")
+        if wait_for_dpkg(paths):
+            with packages_leave_the_machine_alone(paths):
+                res = run(["dpkg", "--force-downgrade", "--force-confdef", "--force-confold", "-i", *map(str, debs)])
+            print(f"dpkg -i ended with {res.returncode}", flush=True)
+        now = judge(paths)
+        if now is not None and order_done(now, order):
+            close_order(paths, rec, order)
+            return True
+        log(f"going back, attempt {rec['order_attempts']}: {now.text if now else 'unknown'}")
+    drop_order(paths, rec, reason)
+    return False
+
+
+# ---------------------------------------------------------------- installing
+
+def enough_space(paths: Paths, staged: dict) -> bool:
+    unpacked, size = (value if isinstance(value, int) and value > 0 else 0
+                      for value in (staged.get("installed_size"), staged.get("total_bytes")))
+    need = unpacked + size if unpacked else size * 4
+    for place in (paths.state_dir, Path("/usr")):
+        vfs = os.statvfs(place)
+        if vfs.f_bavail * vfs.f_frsize < need:
+            return False
+    return True
+
+
+def run_install(paths: Paths, rec: dict, staged: dict) -> bool:
+    """In the update boot: install the staged set, twice at most, and go back at once if it stays broken.
+
+    Both attempts happen here, before any ordinary start, so that session 0 never sees what did not succeed.
+    """
+    targets = staged["targets"]
+    version = targets.get("wineexplorer-session") or next(iter(targets.values()), "")
+    if rec["stage_id"] != staged["id"]:
+        rec.update(stage_id=staged["id"], install_attempts=0, restarts=0, finish_attempts=0)
+    before = judge(paths)
+    if before is None:
+        show_failure(paths, "internal", "The installed packages cannot be read.")
         return False
-    reasons = restart.get("reasons")
-    return bool(restart.get("needed")) and isinstance(reasons, list) and "image" in reasons
+    mark_was_there = lexists(paths.machine_needed_file)
+    code, detail = "internal", "The update could not be installed."
+    while rec["install_attempts"] < MAX_ATTEMPTS:
+        rec.update(install_attempts=rec["install_attempts"] + 1, doing="install")
+        if not save_record(paths, rec):
+            show_failure(paths, "disk_full", "The attempt could not be recorded.")
+            return False
+        announce("Installing updates, 1 of 3. Do not turn off your computer.")
+        show(paths, step="verifying")
+        if run([str(paths.apt_helper), "verify-staged"]).returncode != 0:
+            code, detail = "bad_signature", "The prepared files are not what was signed."
+            break
+        if before.all_ok and not enough_space(paths, staged):
+            code, detail = "disk_full", ""
+            break
+        rec["touched"] = staged["id"]
+        if not request_machine_step(paths) or not save_record(paths, rec):
+            code, detail = "disk_full", ""
+            break
+        announce("Installing updates, 2 of 3. Do not turn off your computer.")
+        show(paths, step="installing")
+        wait_for_dpkg(paths)
+        with packages_leave_the_machine_alone(paths):
+            res = run([str(paths.apt_helper), "install-staged"])
+        now = judge(paths)
+        # Its word is not enough either way: 0 is also "nothing to do", and a failure can be somebody else's package.
+        if now is not None and has_set(now, targets):
+            announce("Installing updates, 3 of 3. Do not turn off your computer.")
+            note_installed(paths, rec, version)
+            return True
+        log(f"installing, attempt {rec['install_attempts']}: exit {res.returncode}, {now.text if now else 'unknown'}")
+    append_history(paths, "System update", version, "install", "failed")
+    now = judge(paths)
+    if now is None or not now.all_ok:
+        rec["failed"] = "install"
+        order, why = automatic_order(paths, rec, now) if now else (None, "the packages cannot be read")
+        if order is not None and atomic_write_json(paths.order_file, order):
+            return run_order(paths, rec)
+        log(f"no automatic way back: {why or 'the order cannot be written'}")
+        show_failure(paths, code, detail)
+        save_record(paths, rec)     # "doing" stays: the next start's check has to look at it
+        return False
+    if now.packages == before.packages:
+        rec["touched"] = ""
+        if not mark_was_there:      # nothing was changed, so the machine has nothing to do either
+            paths.machine_needed_file.unlink(missing_ok=True)
+    rec["doing"] = ""
+    save_record(paths, rec)
+    show_failure(paths, code, detail)
+    return False
 
 
-def do_power(install_mode: str) -> None:
-    action = "poweroff" if install_mode == "off" else "reboot"
-    subprocess.run(["systemctl", "--no-block", action], check=False)
+def note_installed(paths: Paths, rec: dict, version: str) -> None:
+    append_history(paths, "System update", version, "install", "ok")
+    show(paths, step="installed", state="no_updates", has_updates=False, ready_to_install=False, restart_required=False,
+         install_mode="", updates=[], error_code="", error_detail="", progress_percent=0)
+    rec.update(doing="", failed="")
+    save_record(paths, rec)
 
 
-def cmd_install(paths: Paths, *, dry_run: bool = False, expected_uid: int | None = 0) -> int:
-    exists, ours = is_our_sysupd(paths)
-    if not exists:
-        return 0
-    if not ours:
-        print("Foreign /system-update detected; leaving untouched.", flush=True)
-        return 0
+def link_target(paths: Paths) -> str | None:
+    """None: no /system-update. Otherwise where it leads ("" when it is no link)."""
+    if not lexists(paths.sysupd_link):
+        return None
+    try:
+        return os.readlink(paths.sysupd_link)
+    except OSError:
+        return ""
 
-    # Step 1 (C3, S5): remove /system-update FIRST and fsync its parent directory.
-    # If removal fails, NEVER do an ordinary reboot (would loop into system-update.target forever).
+
+def remove_link(paths: Paths) -> bool:
     try:
         paths.sysupd_link.unlink(missing_ok=True)
-        if paths.sysupd_link.exists() or paths.sysupd_link.is_symlink():
-            print("ERROR: /system-update still exists after unlink; refusing to reboot.", file=sys.stderr)
-            return 1
-        fsync_dir(paths.sysupd_link.parent)
     except OSError as exc:
-        print(f"ERROR: cannot remove /system-update ({exc}); refusing to reboot.", file=sys.stderr)
+        log(f"ERROR: /system-update cannot be removed: {exc}")
+        return False
+    if lexists(paths.sysupd_link):
+        log("ERROR: /system-update is still there")
+        return False
+    fsync_dir(paths.sysupd_link.parent)
+    return True
+
+
+def cmd_install(paths: Paths) -> int:
+    """The update boot. How it ends is decided by the mark in /run and by wex-update-end (ExecStopPost=), not by the exit code."""
+    paths.end_mark.unlink(missing_ok=True)      # a soft reboot keeps /run
+    target = link_target(paths)
+    if target is not None and target != str(paths.stage_target):
+        print("/system-update belongs to another program and is left alone.", flush=True)
+        leave_end_mark(paths, "foreign")
+        return 0
+    # First of all, so that whatever happens the next start is an ordinary one. If it stays, a restart would come straight back
+    # here: nothing is installed and nothing restarts; wex-update-end shows the failure screen.
+    if target is not None and not remove_link(paths):
         return 1
-
-    st = load_state(paths, expected_uid=expected_uid)
-    install_mode = st.get("install_mode", "restart") or "restart"
-
+    mode = "restart"
+    done = False
     try:
-        # Part 4 (S6): rollback order is moved aside BEFORE running dpkg so a failed rollback never repeats.
-        if paths.rollback_order_file.exists() or paths.rollback_order_file.is_symlink():
-            order = read_trusted_json(paths.rollback_order_file, expected_uid=expected_uid)
-            try:
-                os.replace(paths.rollback_order_file, paths.rollback_failed_file)
-                fsync_dir(paths.state_dir)
-            except OSError:
-                paths.rollback_order_file.unlink(missing_ok=True)
-            if not isinstance(order, dict):
-                st["step"] = "failed"
-                st["error_code"] = "internal"
-                st["error_detail"] = "Invalid rollback order."
-                st["restart_required"] = False
-                atomic_write_json(paths.state_file, st)
-                return 1
-            ok, debs, reason = verify_kept_debs(paths, order, expected_uid=expected_uid)
-            if not ok:
-                st["step"] = "failed"
-                st["error_code"] = "hash_mismatch"
-                st["error_detail"] = reason
-                st["restart_required"] = False
-                atomic_write_json(paths.state_file, st)
-                append_history(paths, "Rollback", "", "rollback", "failed", expected_uid=expected_uid)
-                return 1
-            announce("Removing the last update. Do not turn off your computer.")
-            st["step"] = "rolling_back"
-            st["install_attempts"] = int(st.get("install_attempts", 0)) + 1
-            if not atomic_write_json(paths.state_file, st):
-                return 1
-            if not dry_run:
-                res = subprocess.run(
-                    ["dpkg", "-i", "--force-downgrade", "--force-confdef", "--force-confold", *[str(d) for d in debs]],
-                    env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "DEBIAN_FRONTEND": "noninteractive", "LANG": "C.UTF-8"},
-                    check=False,
-                )
-                if res.returncode != 0:
-                    st["step"] = "failed"
-                    st["restart_required"] = False
-                    atomic_write_json(paths.state_file, st)
-                    append_history(paths, "Rollback", "", "rollback", "failed", expected_uid=expected_uid)
-                    return 1
-            refused_items = order.get("refuse", [])
-            if isinstance(refused_items, list):
-                record_refused_versions(paths, refused_items, expected_uid=expected_uid)
-            paths.rollback_failed_file.unlink(missing_ok=True)
-            st["step"] = "rolled_back"
-            st["restart_required"] = False
-            st["ready_to_install"] = False
-            st["install_mode"] = ""
-            st["state"] = "idle"
-            atomic_write_json(paths.state_file, st)
-            append_history(paths, "Rollback", "", "rollback", "ok", expected_uid=expected_uid)
-            return 0
-
-        if not st.get("restart_required"):
-            return 0
-
-        # C1: install_attempts is incremented ONLY here, before the attempt.
-        install_attempts = int(st.get("install_attempts", 0)) + 1
-        if install_attempts > MAX_ATTEMPTS:
-            st["step"] = "failed"
-            st["state"] = "error"
-            st["restart_required"] = False
-            st["install_mode"] = ""
-            atomic_write_json(paths.state_file, st)
-            return 1
-
-        # Step 2: verify signature, index hashes, and every .deb from staged/ (C6) or cache.
-        use_staged = (paths.stage_target / "lists").is_dir() and (paths.stage_target / "archives").is_dir()
-        announce("Installing updates, 1 of 3. Do not turn off your computer.")
-        st["step"] = "verifying"
-        st["install_attempts"] = install_attempts
-        if not atomic_write_json(paths.state_file, st):
-            return 1
-        if not dry_run:
-            v_cmd = [str(paths.apt_helper), "verify-staged" if use_staged else "verify"]
-            v = subprocess.run(v_cmd, check=False)
-            if v.returncode != 0:
-                st["step"] = "failed"
-                st["state"] = "error"
-                st["error_code"] = "bad_signature"
-                st["restart_required"] = False
-                st["ready_to_install"] = False
-                st["install_mode"] = ""
-                atomic_write_json(paths.state_file, st)
-                append_history(paths, "System update", "", "install", "failed", expected_uid=expected_uid)
-                return 1
-
-        # Space check (C12: Installed-Size + copy size, falling back to 4x total_bytes).
-        installed_bytes = int(st.get("installed_size", 0) or 0)
-        total_bytes = int(st.get("total_bytes", 0) or 0)
-        need_bytes = (installed_bytes + total_bytes) if installed_bytes > 0 else (total_bytes * 4)
-        if need_bytes > 0 and not dry_run:
-            vfs = os.statvfs(paths.state_dir)
-            if vfs.f_bavail * vfs.f_frsize < need_bytes:
-                st["step"] = "failed"
-                st["state"] = "error"
-                st["error_code"] = "disk_full"
-                st["restart_required"] = False
-                st["install_mode"] = ""
-                atomic_write_json(paths.state_file, st)
-                append_history(paths, "System update", "", "install", "failed", expected_uid=expected_uid)
-                return 1
-
-        # S4: write and fsync the machine-step mark BEFORE running APT/dpkg.
-        if not atomic_write_bytes(paths.machine_needed_file, b"1\n", mode=0o600):
-            return 1
-
-        announce("Installing updates, 2 of 3. Do not turn off your computer.")
-        st["step"] = "installing"
-        if not atomic_write_json(paths.state_file, st):
-            return 1
-
-        paths.offline_flag.parent.mkdir(parents=True, exist_ok=True)
-        paths.offline_flag.write_text("1\n", encoding="utf-8")
-        try:
-            if not dry_run:
-                i_cmd = [str(paths.apt_helper), "install-staged" if use_staged else "install"]
-                res = subprocess.run(i_cmd, check=False)
-                if res.returncode != 0:
-                    st["step"] = "failed"
-                    st["state"] = "error"
-                    st["error_code"] = "internal"
-                    st["restart_required"] = False
-                    st["install_mode"] = ""
-                    atomic_write_json(paths.state_file, st)
-                    append_history(paths, "System update", "", "install", "failed", expected_uid=expected_uid)
-                    return 1
-        finally:
-            paths.offline_flag.unlink(missing_ok=True)
-
-        # C5/C6: keep successful staged snapshot as previous/ for rollback (do not overwrite with empty).
-        if use_staged and not dry_run:
-            try:
-                old_prev = paths.state_dir / "previous.old"
-                if old_prev.exists():
-                    shutil.rmtree(old_prev)
-                if (paths.stage_target / "previous-archives").is_dir():
-                    new_prev = paths.state_dir / "previous.new"
-                    if new_prev.exists():
-                        shutil.rmtree(new_prev)
-                    new_prev.mkdir(parents=True, mode=0o700)
-                    os.replace(paths.stage_target / "previous-archives", new_prev / "archives")
-                    if (paths.stage_target / "previous-manifest.json").is_file():
-                        os.replace(paths.stage_target / "previous-manifest.json", new_prev / "manifest.json")
-                    if paths.previous_dir.exists():
-                        os.replace(paths.previous_dir, old_prev)
-                    os.replace(new_prev, paths.previous_dir)
-                    if old_prev.exists():
-                        shutil.rmtree(old_prev)
-                    fsync_dir(paths.state_dir)
-            except OSError:
-                pass
-
-        announce("Installing updates, 3 of 3. Do not turn off your computer.")
-        st["step"] = "installed"
-        st["state"] = "no_updates"
-        st["has_updates"] = False
-        st["ready_to_install"] = False
-        st["restart_required"] = False
-        st["install_mode"] = ""
-        st["updates"] = []
-        st["install_attempts"] = 0
-        atomic_write_json(paths.state_file, st)
-        append_history(paths, "System update", "", "install", "ok", expected_uid=expected_uid)
-        return 0
+        st = load_state(paths, expected_uid=os.geteuid())
+        rec, trusted = load_record(paths)
+        staged = load_set(paths.stage_target)
+        if st["install_mode"] == "off":
+            mode = "off"
+        if not trusted:
+            show_failure(paths, "internal", "The record of earlier attempts is damaged.")
+        elif lexists(paths.order_file):
+            mode = "restart"
+            done = run_order(paths, rec)
+        elif staged is not None and (st["restart_required"] is True or rec["doing"] == "install"):
+            done = run_install(paths, rec, staged)
+        else:
+            print("Nothing is prepared.", flush=True)
+            show(paths, restart_required=False, install_mode="")
+            done = True
+    except Exception as exc:        # the computer has to start again whatever went wrong
+        log(f"ERROR: {type(exc).__name__}: {exc}")
     finally:
-        if not dry_run:
-            do_power(install_mode)
+        do_power(paths, mode)
+    return 0 if done else 1
 
 
-def cmd_finish(paths: Paths, *, dry_run: bool = False, expected_uid: int | None = 0) -> int:
-    if not paths.machine_needed_file.exists():
-        return 0
-    st = load_state(paths, expected_uid=expected_uid)
-    # C1 & C4: finish_attempts is incremented ONLY here, BEFORE running setup-machine-root.sh.
-    finish_attempts = int(st.get("finish_attempts", 0)) + 1
-    st["finish_attempts"] = finish_attempts
-    st["step"] = "finishing"
-    if not atomic_write_json(paths.state_file, st):
-        return 1
-    if dry_run:
-        return 0
-    if not paths.setup_machine.is_file():
-        paths.machine_needed_file.unlink(missing_ok=True)
-        fsync_dir(paths.state_dir)
-        st["finish_attempts"] = 0
-        atomic_write_json(paths.state_file, st)
-        return 0
-    res = subprocess.run([str(paths.setup_machine), "--update"], check=False)
-    if res.returncode == 0:
-        paths.machine_needed_file.unlink(missing_ok=True)
-        fsync_dir(paths.state_dir)
-        st["step"] = "finished"
-        st["finish_attempts"] = 0
-        st.pop("machine_failed", None)
-        atomic_write_json(paths.state_file, st)
-        return 0
-    st["machine_failed"] = True
-    atomic_write_json(paths.state_file, st)
-    return 1
+# ---------------------------------------------------------------- the ordinary start
+
+def restart_into_update(paths: Paths, rec: dict, doing: str) -> bool:
+    """One more update boot, ordered by the check. False: it stays here, and the caller has to say what happens instead."""
+    if rec["restarts"] >= MAX_RESTARTS:
+        log(f"ERROR: {rec['restarts']} restarts did not help")
+        return False
+    rec.update(restarts=rec["restarts"] + 1, doing=doing)
+    if not save_record(paths, rec):
+        return False
+    show(paths, install_mode="restart")     # "install and turn off" was for the boot that did not come to its end
+    return make_link(paths) and do_power(paths, "restart")
 
 
-def cmd_check(paths: Paths, *, dry_run: bool = False, expected_uid: int | None = 0) -> int:
-    """Verify OUR packages and machine-setup completion before LightDM starts.
-
-    Never locks out a healthy computer, never restarts while someone else holds dpkg's lock,
-    and never restarts without persisting state first (C1, C2, C3, C4).
-    """
-    st = load_state(paths, expected_uid=expected_uid)
-    ok, reason = our_packages_consistent(paths)
-    machine_pending = paths.machine_needed_file.exists() or bool(st.get("machine_failed"))
-
-    if ok and not machine_pending:
-        if st.get("install_attempts", 0) or st.get("finish_attempts", 0) or st.get("step") == "installed":
-            st["install_attempts"] = 0
-            st["finish_attempts"] = 0
-            st["step"] = ""
-            atomic_write_json(paths.state_file, st)
-        return 0
-
-    # C2: If dpkg lock is held by another process (e.g. unattended-upgrades), wait; never reboot under it.
-    if not ok and not dry_run:
-        if is_dpkg_lock_held(paths.dpkg_lock):
-            deadline = time.monotonic() + DPKG_LOCK_WAIT_S
-            while is_dpkg_lock_held(paths.dpkg_lock) and time.monotonic() < deadline:
-                time.sleep(2)
-            if is_dpkg_lock_held(paths.dpkg_lock):
-                print("WARNING: dpkg lock still held by another process; refusing to restart.", file=sys.stderr)
-                return 0
-        # Lock is free: attempt dpkg --configure -a once before considering offline retry.
-        res = subprocess.run(["dpkg", "--configure", "-a"], check=False)
-        if res.returncode == 0:
-            ok, reason = our_packages_consistent(paths)
-            if ok and not machine_pending:
-                return 0
-
-    # C4: If packages are fine but machine-setup-needed is still present, retry up to MAX_ATTEMPTS
-    # (never skip silently, and never drop to recovery after only a single failed attempt).
-    if ok and machine_pending:
-        if not dry_run and paths.machine_needed_file.exists():
-            while int(st.get("finish_attempts", 0)) < MAX_ATTEMPTS:
-                if cmd_finish(paths, dry_run=False, expected_uid=expected_uid) == 0:
-                    return 0
-                st = load_state(paths, expected_uid=expected_uid)
-        finish_attempts = int(st.get("finish_attempts", 0))
-        if finish_attempts < MAX_ATTEMPTS:
-            print(f"ERROR: machine setup did not finish (attempt {finish_attempts}/{MAX_ATTEMPTS})", file=sys.stderr)
-            return 1
-        print(f"ERROR: machine setup failed after {finish_attempts} attempts", file=sys.stderr)
-        return 1
-
-    # C1 & C3: Our packages are broken/mismatched. Do NOT bump install_attempts here (cmd_install does).
-    install_attempts = int(st.get("install_attempts", 0))
-    if install_attempts < MAX_ATTEMPTS:
-        st["step"] = "retry_offline"
-        st["restart_required"] = True
-        st["install_mode"] = "restart"
-        if not atomic_write_json(paths.state_file, st):
-            # C3: without a persisted state/counter, NEVER reboot (would loop forever).
-            print("ERROR: cannot write update state; refusing to reboot loop.", file=sys.stderr)
-            return 1
-        if not dry_run:
-            try:
-                paths.stage_target.mkdir(parents=True, exist_ok=True)
-                if not paths.sysupd_link.exists() and not paths.sysupd_link.is_symlink():
-                    os.symlink(str(paths.stage_target), str(paths.sysupd_link))
-                    fsync_dir(paths.sysupd_link.parent)
-            except OSError as exc:
-                print(f"ERROR: cannot stage retry symlink ({exc}); refusing to reboot.", file=sys.stderr)
-                return 1
-            do_power("restart")
-        return 1
-
-    print(f"ERROR: update check failed after {install_attempts} install attempts: {reason}", file=sys.stderr)
-    return 1
+def make_link(paths: Paths) -> bool:
+    target = link_target(paths)
+    if target is not None and target != str(paths.stage_target):
+        log("ERROR: another program's update is waiting (/system-update)")
+        return False
+    try:
+        paths.stage_target.mkdir(parents=True, exist_ok=True)
+        if target is None:
+            os.symlink(str(paths.stage_target), str(paths.sysupd_link))
+        return fsync_dir(paths.sysupd_link.parent)
+    except OSError as exc:
+        log(f"ERROR: the update boot cannot be prepared: {exc}")
+        return False
 
 
-def cmd_rollback_order(paths: Paths, order_json_path: Path, *, expected_uid: int | None = 0) -> int:
-    """Validate and atomically write a rollback order and set /system-update if free."""
-    order = read_trusted_json(order_json_path, expected_uid=expected_uid)
-    if not isinstance(order, dict):
-        print("ERROR: invalid rollback order input", file=sys.stderr)
-        return 1
-    ok, _, reason = verify_kept_debs(paths, order, expected_uid=expected_uid)
-    if not ok:
-        print(f"ERROR: {reason}", file=sys.stderr)
-        return 1
-    exists, ours = is_our_sysupd(paths)
-    if exists and not ours:
-        print("ERROR: foreign /system-update exists", file=sys.stderr)
-        return 1
-    if not atomic_write_json(paths.rollback_order_file, order, mode=0o600):
-        print("ERROR: failed to write rollback order", file=sys.stderr)
-        return 1
-    paths.stage_target.mkdir(parents=True, exist_ok=True)
-    if not exists:
-        os.symlink(str(paths.stage_target), str(paths.sysupd_link))
-        fsync_dir(paths.sysupd_link.parent)
+def packages_fine(paths: Paths, rec: dict, now: Judgement) -> int:
+    """Session 0 may start. Whatever cannot be written here does not hold anybody back."""
+    before = dict(rec)
+    staged = load_set(paths.stage_target)
+    if staged and rec["touched"] == staged["id"] and core_is(now, staged["targets"]):
+        rec["started"] = staged["id"]
+    if rec["doing"] == "install" and staged and has_set(now, staged["targets"]):
+        # the power went after dpkg had finished, or the configuration was all that was missing
+        note_installed(paths, rec, staged["targets"].get("wineexplorer-session", ""))
+    elif rec["doing"]:
+        rec["doing"] = ""
+        if now.all_ok and not (staged and core_is(now, staged["targets"])):
+            show_failure(paths, "internal", "The installation was interrupted. Nothing was changed.")
+        else:
+            show_failure(paths, "internal", "A part of the update is missing. " + ("" if now.all_ok else now.text))
+    elif load_state(paths, expected_uid=os.geteuid())["restart_required"] and link_target(paths) is None:
+        show(paths, restart_required=False, install_mode="", state="ready" if staged else "idle")
+    if rec != before:
+        save_record(paths, rec)
     return 0
+
+
+def cmd_check_packages(paths: Paths) -> int:
+    """Before session 0. 0: it may start. Otherwise a restart is ordered (the mark in /run) or the failure screen comes."""
+    if lexists(paths.session0_run) and is_dpkg_lock_held(paths.dpkg_lock):
+        # A package's script restarts session 0 while dpkg runs, on a system that started before this unit was there. The packages
+        # are in between then, and that is as it should be. (The folder alone is no proof: a soft reboot keeps /run.)
+        return 0
+    paths.end_mark.unlink(missing_ok=True)
+    rec, trusted = load_record(paths)
+    ordered = lexists(paths.order_file)
+    now = judge(paths)
+    if now is None:
+        if rec["doing"] or ordered or not trusted:
+            log("ERROR: an update was interrupted and the packages cannot be read")
+            return 1
+        log("WARNING: the packages cannot be read; nothing was being installed, so the start goes on")
+        return 0
+    if now.all_ok and not ordered:
+        return packages_fine(paths, rec, now)
+
+    if not now.all_ok:
+        log(f"our packages are not whole: {now.text}")
+        if not wait_for_dpkg(paths):
+            log("another installation is still running")
+            return 0 if now.core_ok else 1
+        now = judge(paths) or now
+        if not now.all_ok:
+            announce("Finishing an interrupted installation. Do not turn off your computer.")
+            configure_pending(paths, now)
+            now = judge(paths) or now
+
+    if ordered:
+        order = read_order(paths)
+        if order is not None and order_done(now, order):
+            close_order(paths, rec, order)
+        else:
+            tried = rec["order_attempts"] if order and rec["order_id"] == order_id(order) else 0
+            if order is not None and trusted and tried < MAX_ATTEMPTS and restart_into_update(paths, rec, "rollback"):
+                return 1
+            if order is not None and not trusted:
+                return 0 if now.core_ok else 1
+            drop_order(paths, rec, "it cannot be continued")
+            return packages_fine(paths, rec, now) if now.core_ok else 1
+    if now.all_ok:
+        return packages_fine(paths, rec, now)
+
+    staged = load_set(paths.stage_target)
+    if trusted and staged is not None and rec["failed"] != "rollback":
+        tried = rec["install_attempts"] if rec["stage_id"] == staged["id"] else 0
+        if tried < MAX_ATTEMPTS:
+            if restart_into_update(paths, rec, "install"):
+                return 1
+        else:
+            order, why = automatic_order(paths, rec, now)
+            if order is None:
+                log(f"no automatic way back: {why}")
+            elif atomic_write_json(paths.order_file, order) and restart_into_update(paths, rec, "rollback"):
+                return 1
+    if now.core_ok:
+        log("WARNING: the desktop's own packages are whole, so the start goes on")
+        return packages_fine(paths, rec, now)
+    log(f"ERROR: WineExplorer's packages are not whole and nothing automatic is left: {now.text}")
+    return 1
+
+
+def cmd_finish(paths: Paths) -> int:
+    """The machine's step, with session 0. It restarts nothing, so it is also done when its attempt cannot be recorded."""
+    if not lexists(paths.machine_needed_file):
+        return 0
+    rec, trusted = load_record(paths)
+    if trusted:
+        rec["finish_attempts"] = min(rec["finish_attempts"] + 1, 1000)
+        save_record(paths, rec)
+    if paths.setup_machine.is_file():
+        env = {**ENVIRONMENT, "PATH": "/usr/local/sbin:/usr/local/bin:" + ENVIRONMENT["PATH"]}
+        res = run([str(paths.setup_machine), "--update"], limit=STEP_LIMIT_S, env=env)
+        if res.returncode != 0:
+            log(f"ERROR: the machine's step failed with {res.returncode}")
+            return 1
+    try:
+        paths.machine_needed_file.unlink(missing_ok=True)
+    except OSError as exc:
+        log(f"ERROR: {exc}")
+        return 1
+    fsync_dir(paths.state_dir)
+    return 0
+
+
+def cmd_check(paths: Paths) -> int:
+    """Before the logon screen: the machine's step has to be done. A healthy start gives all attempts back, and only that."""
+    for _ in range(MAX_ATTEMPTS):
+        if not lexists(paths.machine_needed_file):
+            break
+        rec, trusted = load_record(paths)
+        if trusted and rec["finish_attempts"] >= MAX_ATTEMPTS:
+            break
+        cmd_finish(paths)
+    if lexists(paths.machine_needed_file):
+        log("ERROR: the machine's step of the update is not done")
+        return 1
+    now = judge(paths)
+    if now is not None and now.all_ok:
+        rec, trusted = load_record(paths)
+        fresh = {**rec, "install_attempts": 0, "finish_attempts": 0, "order_attempts": 0, "restarts": 0, "order_id": "", "failed": ""}
+        if not trusted or fresh != rec:
+            save_record(paths, fresh)
+    return 0
+
+
+# ---------------------------------------------------------------- recovery and the failure screen
+
+def cmd_rollback_order(paths: Paths, order_json_path: Path) -> int:
+    """Check an order written outside, keep it, and prepare the update boot."""
+    order = read_trusted_json(order_json_path, expected_uid=os.geteuid())
+    if not isinstance(order, dict):
+        log("ERROR: invalid rollback order input")
+        return 1
+    ok, _, reason = verify_kept_debs(paths, order)
+    if not ok:
+        log(f"ERROR: {reason}")
+        return 1
+    target = link_target(paths)
+    if target is not None and target != str(paths.stage_target):
+        log("ERROR: foreign /system-update exists")
+        return 1
+    order["id"] = os.urandom(16).hex()      # a new wish has its own attempts
+    if not atomic_write_json(paths.order_file, order):
+        log("ERROR: failed to write rollback order")
+        return 1
+    return 0 if make_link(paths) else 1
+
+
+def failure_info(paths: Paths) -> dict:
+    """What the failure screen has to know. "what" is one of link, record, rollback, packages, machine, unknown."""
+    rec, trusted = load_record(paths)
+    now = judge(paths)
+    stuck = link_target(paths) == str(paths.stage_target)
+    writable = save_record(paths, rec) if trusted else save_record(paths, default_record())
+    if stuck:
+        what = "link"
+    elif not writable:
+        what = "record"
+    elif now is None or not now.core_ok:
+        what = "rollback" if rec["failed"] == "rollback" else "packages"
+    else:
+        what = "machine" if lexists(paths.machine_needed_file) else "unknown"
+    order, why = (None, "") if now is None else make_order(paths, now, "user")
+    if now is None:
+        why = "The installed packages cannot be read."
+    if stuck:
+        order, why = None, "The computer cannot be restarted into it at the moment."
+    elif not writable:
+        order, why = None, "The disk cannot be written."
+    elif rec["failed"] == "rollback":
+        order, why = None, "It has been tried and did not succeed."
+    core = sorted(set(now.core_versions.values())) if now else []
+    return {
+        "what": what,
+        "installed": ", ".join(core),
+        "can_go_back": order is not None,
+        "back_reason": why,
+        "back_version": next((i["version"] for i in order["packages"]), "") if order else "",
+        # Session 0 has run with this version: what it wrote may be more than the version before understands
+        "settings_at_risk": bool(rec["started"]) and rec["started"] == rec["stage_id"],
+        # The packages are whole and only the link is stuck: the desktop can start as it is
+        "can_start": what == "link" and now is not None and now.core_ok and not lexists(paths.order_file)
+                     and not lexists(paths.machine_needed_file),
+    }
+
+
+def cmd_failure_info(paths: Paths) -> int:
+    print(json.dumps(failure_info(paths)))
+    return 0
+
+
+def cmd_go_back(paths: Paths) -> int:
+    """Chosen by a person: no condition but complete files, and new attempts."""
+    now = judge(paths)
+    order, why = make_order(paths, now, "user") if now else (None, "The installed packages cannot be read.")
+    if order is None:
+        log(why)
+        return 1
+    rec, _ = load_record(paths)
+    rec.update(restarts=0, order_id=order["id"], order_attempts=0, failed="")
+    if not save_record(paths, rec) or not atomic_write_json(paths.order_file, order):
+        return 1
+    return 0 if restart_into_update(paths, rec, "rollback") else 1
+
+
+def cmd_try_again(paths: Paths) -> int:
+    """Chosen by a person: one more attempt at what failed last."""
+    rec, _ = load_record(paths)
+    if link_target(paths) == str(paths.stage_target):
+        if not remove_link(paths):
+            return 1
+        return 0 if make_link(paths) and do_power(paths, "restart") else 1
+    now = judge(paths)
+    broken = now is None or not now.core_ok
+    rec.update(restarts=0, finish_attempts=MAX_ATTEMPTS - 1)
+    if broken and rec["failed"] == "rollback" and lexists(paths.order_failed_file):
+        order = read_trusted_json(paths.order_failed_file, expected_uid=os.geteuid())
+        if isinstance(order, dict):
+            rec.update(order_id=order_id(order), order_attempts=MAX_ATTEMPTS - 1, failed="")
+            if not save_record(paths, rec) or not atomic_write_json(paths.order_file, order):
+                return 1
+            return 0 if restart_into_update(paths, rec, "rollback") else 1
+    staged = load_set(paths.stage_target)
+    if broken and staged is not None:
+        rec.update(stage_id=staged["id"], install_attempts=MAX_ATTEMPTS - 1, failed="")
+        return 0 if restart_into_update(paths, rec, "install") else 1
+    if not save_record(paths, rec):
+        return 1
+    return 0 if do_power(paths, "restart") else 1
+
+
+COMMANDS = {
+    "install": cmd_install, "check-packages": cmd_check_packages, "finish": cmd_finish, "check": cmd_check,
+    "failure-info": cmd_failure_info, "go-back": cmd_go_back, "try-again": cmd_try_again,
+}
 
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    if not args or args[0] not in ("install", "finish", "check", "rollback-order"):
-        print("usage: wex-update-offline {install|finish|check|rollback-order FILE}", file=sys.stderr)
-        return 2
     paths = Paths()
-    cmd = args[0]
-    if cmd == "install":
-        return cmd_install(paths)
-    if cmd == "finish":
-        return cmd_finish(paths)
-    if cmd == "check":
-        return cmd_check(paths)
-    if cmd == "rollback-order" and len(args) == 2:
+    os.umask(0o022)
+    if len(args) == 1 and args[0] in COMMANDS:
+        return COMMANDS[args[0]](paths)
+    if len(args) == 2 and args[0] == "rollback-order":
         return cmd_rollback_order(paths, Path(args[1]))
+    print(f"usage: wex-update-offline {{{'|'.join(COMMANDS)}|rollback-order FILE}}", file=sys.stderr)
     return 2
 
 

@@ -5,14 +5,16 @@
 # Installed disabled in U2; enabled only in the reviewed release batch.
 [Unit]
 Description=Finish WineExplorer update machine setup
+Requires=wex-update-packages.service
 Wants=wex-session0.service
-After=wex-session0.service wex-session0-services.service
+After=wex-update-packages.service wex-session0.service wex-session0-services.service
 Before=wex-update-check.service display-manager.service lightdm.service
 ConditionPathExists=/var/lib/wineexplorer/update/machine-setup-needed
 
 [Service]
 Type=oneshot
 ExecStart=/usr/lib/wineexplorer/update/wex-update-offline finish
-TimeoutStartSec=300
+# the step itself is ended after 15 minutes
+TimeoutStartSec=20min
 StandardOutput=journal
 StandardError=journal

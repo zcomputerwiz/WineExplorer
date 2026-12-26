@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+# Are WineExplorer's packages whole? Asked before session 0 starts, because session 0 would open the machine's registry with a
+# half replaced Wine (docs/UPDATES_DESIGN.md section 5). Session 0 and its services require this unit through
+# dropins/session0-wex-update-packages.conf; "before" alone would not hold them back when it fails.
+# When it fails it has either ordered a restart into the update boot, or the failure screen comes.
+# Installed disabled in U2; enabled only in the reviewed release batch.
+[Unit]
+Description=Check WineExplorer's packages
+Before=wex-session0.service wex-session0-services.service wex-update-finish.service
+Before=display-manager.service lightdm.service
+OnFailure=wex-update-failed.service
+
+[Service]
+Type=oneshot
+# Once per start. The machine's step and package scripts restart session 0, and must not bring this unit up again, in the middle
+# of an installation for example.
+RemainAfterExit=yes
+ExecStart=/usr/lib/wineexplorer/update/wex-update-offline check-packages
+# another program's dpkg (up to 10 minutes) and "dpkg --configure -a" (up to 30) have limits of their own
+TimeoutStartSec=45min
+StandardOutput=journal
+StandardError=journal

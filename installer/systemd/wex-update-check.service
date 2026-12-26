@@ -1,17 +1,19 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
-# Verifies WineExplorer packages are consistent before LightDM starts (docs/UPDATES_DESIGN.md section 5).
-# Fails to recovery only after repeated unrecoverable failure; never locks out a healthy computer.
+# Before the logon screen: is the machine's step of an update done? The packages were checked before session 0
+# (wex-update-packages.service). LightDM requires this unit (dropins/lightdm-wex-update-check.conf).
 # Installed disabled in U2; enabled only in the reviewed release batch.
 [Unit]
 Description=Check WineExplorer update state
-After=wex-update-finish.service
+Requires=wex-update-packages.service
+After=wex-update-packages.service wex-update-finish.service
 Before=display-manager.service lightdm.service
-OnFailure=rescue.target
+OnFailure=wex-update-failed.service
 
 [Service]
 Type=oneshot
 ExecStart=/usr/lib/wineexplorer/update/wex-update-offline check
-TimeoutStartSec=300
+# it may repeat the machine's step, which has a limit of 15 minutes
+TimeoutStartSec=20min
 StandardOutput=journal
 StandardError=journal

@@ -2,6 +2,10 @@
 # Copyright 2026 WineExplorer contributors
 # Offline update installation in system-update.target (docs/UPDATES_DESIGN.md section 5).
 # Installed disabled in U2; enabled only in the reviewed release batch.
+#
+# No FailureAction= and no JobTimeoutAction=: both restart whatever happened, and as long as /system-update is there a restart
+# comes straight back here. The program orders its own restart. When it ends without having done so (a crash, the time limit),
+# wex-update-end restarts the computer if the link is gone and shows the failure screen if it is not.
 [Unit]
 Description=Install WineExplorer updates
 DefaultDependencies=no
@@ -10,13 +14,12 @@ After=sysinit.target system-update-pre.target vintner-update-boot.service
 Before=system-update.target shutdown.target
 Conflicts=shutdown.target
 ConditionPathIsSymbolicLink=/system-update
-FailureAction=reboot
-JobTimeoutSec=7200
-JobTimeoutAction=reboot
 
 [Service]
 Type=oneshot
 ExecStart=/usr/lib/wineexplorer/update/wex-update-offline install
+ExecStopPost=/usr/lib/wineexplorer/update/wex-update-end
+TimeoutStartSec=2h
 StandardOutput=journal+console
 StandardError=journal+console
 
