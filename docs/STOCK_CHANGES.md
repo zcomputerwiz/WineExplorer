@@ -12784,4 +12784,7 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   changes, not when the work area does, and the rectangle that comes from the compositor's own maximized size counts as covering
   (`maximized_config_rect`): so a taskbar that hides or a new scale brings no restore and maximize.
 - `WAYLAND_SysCommand`: a maximized window is not moved or sized by the compositor, as in winex11; win32u refuses it then.
+- `wayland_configure_window`: an answer that differs in "maximized" from what was asked for last belongs to an earlier request and is left out; the
+  answer to the last one follows. It took the size or WS_MAXIMIZE from a program that had changed its mind before it read its messages.
+  Only with wexcomp, which answers every request.
 - Test: `scripts/wexbuild-root/wayland-start-maximized.sh`, `scripts/start-maximized-probe.c`.

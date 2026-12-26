@@ -12,7 +12,9 @@
  * "moved": a maximized window moved to this monitor and back (BINT-118); for the lines "look N" the script takes a picture;
  * "place": a maximized window given a place on this monitor stays where it is and is restored to that place.
  * "own size": a maximized window that its program limits (WM_GETMINMAXINFO), makes smaller, or moves to a larger monitor with its
- * size stays maximized and is seen at that size, and fills the work area again when the program says so (BINT-119).
+ * size stays maximized and is seen at that size, and fills the work area again when the program says so (BINT-119). "late": the
+ * program changes its mind before it has heard the compositor's answer to the change before; the last one counts. "held": and it
+ * hears that answer before the one to its last change, as the script stops the compositor in between.
  * After each step a line "PASS" or "FAIL" with the window's place and the one expected.
  *
  * Usage: start-maximized-probe.exe [milliseconds after each step, default 700]
@@ -105,6 +107,14 @@ static void check_own_size( HWND hwnd, const char *what, int x, int y, int width
             rect.right - rect.left, rect.bottom - rect.top, IsZoomed( hwnd ) ? "" : " NOT maximized", x, y, width, height );
     printf( "look %s\n", what );
     pump(); pump(); pump(); pump();
+}
+
+/* The answer to the last change has come, the one to the next change waits until the compositor goes on. */
+static void hold_compositor(void)
+{
+    Sleep( 200 );
+    printf( "busy\n" );   /* the script stops the compositor for two seconds */
+    Sleep( 700 );
 }
 
 static HWND make_window(void)
@@ -285,6 +295,52 @@ int wmain( int argc, WCHAR **argv )
         check_own_size( hwnd, "small", 300, 200, 500, 300 );
         SetWindowPos( hwnd, 0, max.left, max.top, max.right - max.left, max.bottom - max.top, SWP_NOZORDER | SWP_NOACTIVATE );
         check_own_size( hwnd, "full", max.left, max.top, max.right - max.left, max.bottom - max.top );
+        SetWindowPos( hwnd, 0, 300, 200, 500, 300, SWP_NOZORDER | SWP_NOACTIVATE );
+        Sleep( 100 );
+        SetWindowPos( hwnd, 0, max.left, max.top, max.right - max.left, max.bottom - max.top, SWP_NOZORDER | SWP_NOACTIVATE );
+        check_own_size( hwnd, "late-full", max.left, max.top, max.right - max.left, max.bottom - max.top );
+        ShowWindow( hwnd, SW_RESTORE );
+        pump();
+        ShowWindow( hwnd, SW_MAXIMIZE );
+        Sleep( 100 );
+        SetWindowPos( hwnd, 0, 300, 200, 500, 300, SWP_NOZORDER | SWP_NOACTIVATE );
+        check_own_size( hwnd, "late-small", 300, 200, 500, 300 );
+        ShowWindow( hwnd, SW_RESTORE );
+        Sleep( 100 );
+        ShowWindow( hwnd, SW_MAXIMIZE );
+        check_maximized( hwnd, "late, restored and maximized", &monitors[0] );
+        ShowWindow( hwnd, SW_RESTORE );
+        Sleep( 100 );
+        ShowWindow( hwnd, SW_MAXIMIZE );
+        Sleep( 100 );
+        ShowWindow( hwnd, SW_RESTORE );
+        check_normal( hwnd, "late, restored at last", &normal );
+        ShowWindow( hwnd, SW_MAXIMIZE );
+        hold_compositor();
+        SetWindowPos( hwnd, 0, 300, 200, 500, 300, SWP_NOZORDER | SWP_NOACTIVATE );
+        pump(); pump(); pump();
+        check_own_size( hwnd, "held-small", 300, 200, 500, 300 );
+        SetWindowPos( hwnd, 0, max.left, max.top, max.right - max.left, max.bottom - max.top, SWP_NOZORDER | SWP_NOACTIVATE );
+        pump();
+        SetWindowPos( hwnd, 0, 300, 200, 500, 300, SWP_NOZORDER | SWP_NOACTIVATE );
+        hold_compositor();
+        SetWindowPos( hwnd, 0, max.left, max.top, max.right - max.left, max.bottom - max.top, SWP_NOZORDER | SWP_NOACTIVATE );
+        pump(); pump(); pump();
+        check_own_size( hwnd, "held-full", max.left, max.top, max.right - max.left, max.bottom - max.top );
+        ShowWindow( hwnd, SW_RESTORE );
+        hold_compositor();
+        ShowWindow( hwnd, SW_MAXIMIZE );
+        pump(); pump(); pump();
+        check_maximized( hwnd, "held, maximized again", &monitors[0] );
+        ShowWindow( hwnd, SW_RESTORE );
+        pump();
+        ShowWindow( hwnd, SW_MAXIMIZE );
+        hold_compositor();
+        ShowWindow( hwnd, SW_RESTORE );
+        pump(); pump(); pump();
+        check_normal( hwnd, "held, restored again", &normal );
+        ShowWindow( hwnd, SW_MAXIMIZE );
+        pump();
         SetWindowPos( hwnd, 0, 300, 200, 500, 300, SWP_NOZORDER | SWP_NOACTIVATE );
         pump();
         ShowWindow( hwnd, SW_RESTORE );

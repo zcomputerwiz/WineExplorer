@@ -5,7 +5,7 @@
 # restored to their place in the Wayland session (BINT-115), without a VM: headless wexcomp with two outputs, explorer /shell,
 # start-maximized-probe.c, which does the checks.
 # COMP and W: the compositor and the wow64 build under test. PROBE_CC: i686-w64-mingw32-gcc for a 32-bit program. OUT: a
-# folder that does not exist yet; the prefix goes there and is removed at the end. The last line is PASS or FAIL. About two minutes.
+# folder that does not exist yet; the prefix goes there and is removed at the end. The last line is PASS or FAIL. About three minutes.
 [ -n "$W" ] && [ -x "$COMP" ] || { echo "refusing to run: W and COMP name the builds under test"; exit 2; }
 OUT=${OUT:-/root/wlstartmax-out}
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -34,12 +34,13 @@ cd "$W" || exit 2
 lab_step boot ./wine wineboot -i; timeout 30 ./server/wineserver -w
 lab_step reg-wayland ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d wayland /f
 timeout 30 ./server/wineserver -w
-(timeout 300 ./wine explorer.exe /shell >"$OUT/shell.log" 2>&1 &); sleep 12
-(till 480 'grep -q "^busy" "$OUT/probe.txt"' && kill -STOP $CPID && sleep 2; kill -CONT $CPID) 2>/dev/null &
+(timeout 400 ./wine explorer.exe /shell >"$OUT/shell.log" 2>&1 &); sleep 12
+# the compositor is stopped for two seconds at each line "busy"
+(for n in 1 2 3 4 5; do till 800 '[ "$(grep -c "^busy" "$OUT/probe.txt")" -ge '$n' ]' && kill -STOP $CPID && sleep 2; kill -CONT $CPID; done) 2>/dev/null &
 # what is on the screen: the maximized window's red on the monitor it was moved to, and only there
 red() { [ "$(convert "$OUT/look$1.png" -crop 1x1+$2+$3 -depth 8 txt:- | grep -io '#[0-9a-f]\{6\}' | head -1)" = '#C80000' ]; }
-(for n in 1 0 small full limit larger; do till 720 'grep -q "^look '$n'" "$OUT/probe.txt"' && sleep 1.5 && grim "$OUT/look$n.png"; done) 2>/dev/null &
-timeout 220 ./wine "$OUT/probe.exe" >"$OUT/probe.txt" 2>"$OUT/probe.err"; RC=$?
+(for n in 1 0 small full late-full late-small held-small held-full limit larger; do till 800 'grep -q "^look '$n'" "$OUT/probe.txt"' && sleep 1.5 && grim "$OUT/look$n.png"; done) 2>/dev/null &
+timeout 330 ./wine "$OUT/probe.exe" >"$OUT/probe.txt" 2>"$OUT/probe.err"; RC=$?
 tr -d '\r' <"$OUT/probe.txt" >"$OUT/checks.txt"
 grep '^PASS\|^FAIL' "$OUT/checks.txt"
 red 1 1300 50 && red 1 2290 750 && ! red 1 640 400 && echo "PASS the moved window is seen on the second monitor" ||
@@ -47,8 +48,10 @@ red 1 1300 50 && red 1 2290 750 && ! red 1 640 400 && echo "PASS the moved windo
 red 0 20 50 && red 0 1260 750 && ! red 0 1800 400 && echo "PASS moved back it is seen on the first" || { RC=1; echo "FAIL moved back it is not seen on the first"; }
 # own_size NAME, a point in the window and one that it does not cover
 own_size() { red $1 $2 $3 && ! red $1 $4 $5 && echo "PASS own size, $1: it is seen like that" || { RC=1; echo "FAIL own size, $1: it is not seen like that"; }; }
-own_size small 400 400 900 600; own_size full 1260 750 1800 400; own_size limit 650 450 900 600; own_size larger 1000 700 1200 700
+own_size small 400 400 900 600; own_size full 1260 750 1800 400; own_size late-full 1260 750 1800 400; own_size late-small 400 400 900 600
+own_size held-small 400 400 900 600; own_size held-full 1260 750 1800 400
+own_size limit 650 450 900 600; own_size larger 1000 700 1200 700
 [ "$(tail -1 "$OUT/checks.txt")" = end ] || { RC=1; echo "FAIL the program did not come to its end"; }
-[ "$(grep -c '^PASS' "$OUT/checks.txt")" = 72 ] || { RC=1; echo "FAIL not all 72 checks passed"; }
+[ "$(grep -c '^PASS' "$OUT/checks.txt")" = 80 ] || { RC=1; echo "FAIL not all 80 checks passed"; }
 [ $RC = 0 ] && echo "PASS wayland start-maximized" || echo "FAIL wayland start-maximized"
 exit $RC
