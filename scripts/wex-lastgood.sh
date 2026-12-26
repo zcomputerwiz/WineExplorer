@@ -31,10 +31,10 @@ saved=$state/controlset.reg
 failed=$state/failed-controlset.reg
 lock=$machine/.reg.lock
 
-# Wine's user servers save system.reg in place, not atomically, every 30 seconds, under an exclusive flock on the
-# machine root's .reg.lock (the system tier's session 0, once on, saves by renaming instead). The copy is taken under
-# a shared lock and the restore under an exclusive one, so neither a half-written file is copied nor a restore lost.
-# No lock file: no server has used the machine root yet.
+# Before R4c (2026-11-23) Wine's user servers saved system.reg in place, under an exclusive flock on the machine root's
+# .reg.lock; since then only session 0 writes it, into a new file that it renames, and takes no lock. Where the lock file
+# is left the copy is taken under a shared lock and the restore under an exclusive one, which the readers of
+# wex-common.sh (wex_reg_section) wait for.
 lock_registry() {   # lock_registry -s|-x
     [ -e "$lock" ] || return 0
     exec 9<"$lock" || return 0

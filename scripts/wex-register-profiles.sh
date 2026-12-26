@@ -54,14 +54,10 @@ registered()
 {
     local name=$1 sid=$2 want="%SystemDrive%\\\\users\\\\$1"
     grep -qxF "$sid $name" "$STATE" 2>/dev/null && return 0
-    WEX_SID=$sid WEX_PATH="$want" awk '
-        BEGIN { head = tolower("[Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\ProfileList\\\\" ENVIRON["WEX_SID"] "]")
-                want = tolower("\"ProfileImagePath\"=str(2):\"" ENVIRON["WEX_PATH"] "\"") }
-        { l = tolower($0) }
-        index(l, head) == 1 { inside = 1; next }
-        substr(l, 1, 1) == "[" { inside = 0 }
-        inside && l == want { found = 1 }
-        END { exit found ? 0 : 1 }' "$MACHINE_ROOT/system.reg" 2>/dev/null
+    wex_reg_section "$MACHINE_ROOT/system.reg" "$PROFILE_KEY\\$sid" 2>/dev/null | WEX_PATH="$want" awk '
+        BEGIN { want = tolower("\"ProfileImagePath\"=str(2):\"" ENVIRON["WEX_PATH"] "\"") }
+        tolower($0) == want { found = 1 }
+        END { exit found ? 0 : 1 }'
 }
 
 s0_reg()

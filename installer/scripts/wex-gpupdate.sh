@@ -64,20 +64,7 @@ ONLY_SID=
 LOCK_WAIT=270
 # A DWORD of session 0's registry (the policies of Windows that steer this script: the file system.reg, as root reads
 # it): KEY below HKLM with single backslashes, VALUE; the number on stdout, nothing when it is not there
-hive_dword()
-{
-    awk -v key="$1" -v name="$2" '
-        BEGIN {
-            n = split(tolower(key), parts, "\\"); want = parts[1]
-            for (i = 2; i <= n; i++) want = want "\\\\" parts[i]
-            want = "[" want "]"; nm = "\"" tolower(name) "\"=dword:"
-        }
-        { l = tolower($0) }
-        index(l, want) == 1 { inside = 1; next }
-        substr(l, 1, 1) == "[" { inside = 0 }
-        inside && index(l, nm) == 1 { v = substr(l, length(nm) + 1); sub(/[^0-9a-f].*/, "", v); print v; exit }' \
-        "$MACHINE_ROOT/system.reg" 2>/dev/null | { read -r hex && [ -n "$hex" ] && echo $((16#$hex)); }
-}
+hive_dword() { wex_reg_dword "$MACHINE_ROOT/system.reg" "$1" "$2" 2>/dev/null; }
 sync_foreground_policy() { [ "$(hive_dword 'Software\Policies\Microsoft\Windows NT\CurrentVersion\Winlogon' SyncForegroundPolicy)" = 1 ]; }
 if [ "${1:-}" = --logon ]; then
     LOGON_NAME=${2:-}

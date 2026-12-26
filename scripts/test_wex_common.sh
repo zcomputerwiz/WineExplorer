@@ -168,7 +168,7 @@ EOF
 
 # 2a. Case-insensitive key match
 out=$(wex_reg_section "$REG" 'software\vendor\app')
-if echo "$out" | grep -Fq '"Version"="1.0.0"' && echo "$out" | grep -Fq '"InstallDir"="C:\\Program Files\\App"'; then
+if grep -Fq '"Version"="1.0.0"' <<<"$out" && grep -Fq '"InstallDir"="C:\\Program Files\\App"' <<<"$out"; then
     pass "wex_reg_section: case-insensitive key match"
 else
     fail "wex_reg_section: case-insensitive key did not match expected values: $out"
@@ -176,28 +176,28 @@ fi
 
 # Case-insensitive with uppercase and doubled backslashes
 out_upper=$(wex_reg_section "$REG" 'SOFTWARE\\VENDOR\\APP')
-if echo "$out_upper" | grep -q '"Version"="1.0.0"'; then
+if grep -q '"Version"="1.0.0"' <<<"$out_upper"; then
     pass "wex_reg_section: uppercase and doubled backslashes match"
 else
     fail "wex_reg_section: uppercase query failed: $out_upper"
 fi
 
 # Multi-line value preserved
-if echo "$out" | grep -q '05,06'; then
+if grep -q '05,06' <<<"$out"; then
     pass "wex_reg_section: continuation lines preserved"
 else
     fail "wex_reg_section: multi-line continuation missing: $out"
 fi
 
 # 2b. Stops at the next key
-if echo "$out" | grep -q 'ShouldStopBeforeThis'; then
+if grep -q 'ShouldStopBeforeThis' <<<"$out"; then
     fail "wex_reg_section: did not stop at next key; output contains following section"
 else
     pass "wex_reg_section: stops at next key"
 fi
 
 # 2c. Subkey with same prefix is not matched
-if echo "$out" | grep -q 'MustNotMatch'; then
+if grep -q 'MustNotMatch' <<<"$out"; then
     fail "wex_reg_section: subkey with same prefix was matched"
 else
     pass "wex_reg_section: subkey with same prefix not matched in section values"
@@ -213,7 +213,7 @@ fi
 
 # Querying exact root key
 out_root=$(wex_reg_section "$REG" 'Software')
-if echo "$out_root" | grep -q '"RootVal"="1"' && ! echo "$out_root" | grep -q '"Version"='; then
+if grep -q '"RootVal"="1"' <<<"$out_root" && ! grep -q '"Version"=' <<<"$out_root"; then
     pass "wex_reg_section: exact root key matched without subkeys"
 else
     fail "wex_reg_section: exact root key output unexpected: $out_root"
@@ -222,11 +222,39 @@ fi
 # 2d. .reg.lock shared locking
 touch "$TMPDIR/.reg.lock"
 out_locked=$(wex_reg_section "$REG" 'Software')
-if echo "$out_locked" | grep -q '"RootVal"="1"'; then
+if grep -q '"RootVal"="1"' <<<"$out_locked"; then
     pass "wex_reg_section: read succeeds with .reg.lock present"
 else
     fail "wex_reg_section: read failed with .reg.lock: $out_locked"
 fi
+
+
+# 2e. wex_reg_dword: names in any case, the exact name only, the number in decimal, nothing for what is not a DWORD or not there
+printf '%s\n' 'WINE REGISTRY Version 2' '' '[Software\\Policies\\X] 1' '"AB"=dword:00000005' '"a"="text"' '"A"=dword:0000005a' '"big"=dword:ffffffff' '' \
+    '[Software\\Policies\\X\\Y] 1' '"other"=dword:00000007' > "$TMPDIR/dword.reg"
+res="$(wex_reg_dword "$TMPDIR/dword.reg" 'software\policies\x' ab) $(wex_reg_dword "$TMPDIR/dword.reg" 'Software\Policies\X' BIG)"
+if [ "$res" = "5 4294967295" ]; then pass "wex_reg_dword: the number"; else fail "wex_reg_dword: got '$res'"; fi
+if [ "$(wex_reg_dword "$TMPDIR/dword.reg" 'Software\Policies\X' a)" = 90 ]; then pass "wex_reg_dword: the DWORD, not a text of that name"; else fail "wex_reg_dword: a text"; fi
+if ! res=$(wex_reg_dword "$TMPDIR/dword.reg" 'Software\Policies\X' other) && [ -z "$res" ] &&
+   ! res=$(wex_reg_dword "$TMPDIR/dword.reg" 'Software\Policies' ab) && [ -z "$res" ] && ! res=$(wex_reg_dword "$TMPDIR/none.reg" X ab) && [ -z "$res" ]; then
+    pass "wex_reg_dword: nothing from another key or no file"
+else fail "wex_reg_dword: got '$res' from another key"; fi
+# a key that is there twice, as text appended to a hive makes it: both parts count, the later value wins, as Wine loads it
+printf '%s\n' '[X] 1' '"a"=dword:00000001' '' '[Y] 1' '"a"=dword:00000009' '' '[x] 2' '"b"=dword:00000002' '"A"=dword:00000003' > "$TMPDIR/twice.reg"
+if [ "$(wex_reg_dword "$TMPDIR/twice.reg" X a) $(wex_reg_dword "$TMPDIR/twice.reg" X b)" = "3 2" ]; then pass "wex_reg_dword: a key twice in the file"
+else fail "wex_reg_dword: a key twice in the file: $(wex_reg_section "$TMPDIR/twice.reg" X)"; fi
+# a hive that wex-lastgood is putting back (the exclusive lock) is read afterwards
+mkdir "$TMPDIR/locked"; printf '[X] 1\n"v"=dword:00000001\n' > "$TMPDIR/locked/system.reg"; : > "$TMPDIR/locked/.reg.lock"
+if command -v flock >/dev/null 2>&1; then
+    flock -x "$TMPDIR/locked/.reg.lock" sh -c 'sleep 1.5; printf "[X] 1\n\"v\"=dword:00000002\n" > "$1"' sh "$TMPDIR/locked/system.reg" &
+    sleep 0.5
+    if [ "$(wex_reg_dword "$TMPDIR/locked/system.reg" X v)" = 2 ]; then pass "wex_reg_dword: waits for the lock"; else fail "wex_reg_dword: does not wait for the lock"; fi
+    wait
+fi
+# one reader: no other shipped script takes a key of a hive apart (wex-lastgood moves the whole control set, under its own lock)
+if bad=$(grep -nE 'index\(l, (want|head)\)|awk .*system\.reg' "$HERE"/wex-*.sh "$HERE/../installer/scripts/"wex-*.sh 2>/dev/null); then
+    fail "a hive is read without wex_reg_section: $bad"
+else pass "the hives are read by wex_reg_section"; fi
 
 
 # ==============================================================================

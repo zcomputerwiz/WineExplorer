@@ -72,8 +72,11 @@ wex_sysrun_value() {
 
 # Prints the value lines of one key of a Wine .reg hive, from the line after
 # [KEY] (case-insensitive match on the bracketed name, ignoring the timestamp after ])
-# up to the next line that starts with [.
-# Takes the hive's .reg.lock with flock -s if present (shared lock, short timeout).
+# up to the next line that starts with [. A key can be there more than once: text appended to a hive, which Wine merges when it loads the
+# file (the later value wins) and writes as one key at its next save.
+# Takes the hive's .reg.lock with flock -s if present (shared lock, short timeout). That is for wex-lastgood, which holds it while it puts
+# the control set back, and for a server from before R4c (2026-11-23), which wrote the file in place under it; since then session 0 alone
+# writes a machine hive, into a new file that it renames, so a reader sees the old hive or the new one.
 wex_reg_section() {
     local file="${1:-}"
     local key="${2:-}"
@@ -100,7 +103,7 @@ wex_reg_section() {
                 gsub(/\/+/, "/", target)
             }
             /^\[/ {
-                if (in_key) exit
+                in_key = 0
                 line = $0
                 sub(/^\[/, "", line)
                 sub(/\].*/, "", line)
@@ -117,6 +120,18 @@ wex_reg_section() {
             }
         ' < "$file"
     )
+}
+
+# wex_reg_dword FILE KEY VALUE: prints the number of a DWORD of a key (wex_reg_section), decimal; nothing, and status 1, when it is not
+# there. VALUE is matched in any case, as in the registry. (awk reads to the end: a pipe that is closed early is a failure for pipefail.)
+wex_reg_dword() {
+    local hex
+    hex=$(wex_reg_section "$1" "$2" | WEX_REG_NAME="$3" awk '
+        BEGIN { name = "\"" tolower(ENVIRON["WEX_REG_NAME"]) "\"=dword:" }
+        { line = tolower($0) }
+        index(line, name) == 1 { hex = substr(line, length(name) + 1); sub(/[^0-9a-f].*/, "", hex) }
+        END { print hex }') || hex=
+    [ -n "$hex" ] && printf '%d\n' "0x$hex"
 }
 
 # Set 640x480 resolution for Safe Mode or VGA mode via xrandr.
