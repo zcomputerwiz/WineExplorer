@@ -116,6 +116,8 @@ for name, height in (("classic", 18), ("fluent", 22), ("classic-again", 18), ("l
     check(f"{name}: a caption of {height} pixels", len(sizes) == 1 and f" caption {height} " in sizes[0], "; ".join(sizes))
 n = count(picture("fluent"), (150, 48, 330, 62), (0xf3, 0xf3, 0xf3), 1); check("the caption is that of the modern frame", n > 2500, f"{n} of 2520 pixels")
 im = picture("fluent")
+# the frame of a window that is there grows with the theme (BINT-96), and its client area moves over the old edge
+n = count(im, (60, 440, 460, 459), (0xf0, 0xf0, 0xf0), 1); check("a window that was there is painted down to its lower edge", n == 7600, f"{n} of 7600 pixels")
 n = count(im, (40, 40, 480, 220), (0x00, 0x5f, 0xb8)); check("check box and radio button are Fluent's after the change", n > 100, f"{n} pixels")
 n = count(im, (40, 40, 480, 220), (0x00, 0x78, 0xd4)); check("the default button has its border", n > 180, f"{n} pixels")
 n = count(im, (40, 40, 960, 460), (0xd4, 0xd0, 0xc8), 0); check("nothing of the windows has Classic's button face", n == 0, f"{n} pixels")

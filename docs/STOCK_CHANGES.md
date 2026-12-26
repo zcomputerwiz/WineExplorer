@@ -12854,4 +12854,7 @@ As measured on Windows 11 with `scripts/metrics-change-probe.c`, ten kinds of wi
   downwards. A maximized one gets the place that maximizing it again gives if the border is another one (measured). Others keep the window's size. Minimized
   ones are left alone. All at once, because a window that is painted before its own message comes would be laid out with the old outer size.
 - Unlike Windows: a window that makes its frame client area does not grow, since its frame has not changed; the normal place of a minimized one does not follow the border; a window whose parent belongs to another thread is not laid out.
-- Tests: `scripts/wexbuild-root/x11-metrics-change.sh`, `hosted-theme-change.sh`.
+- Whether anything has changed is asked at 96 DPI, for the sum and for the menus' font alike: a program with windows of two scales would find a change at every message.
+- `dlls/uxtheme/window.c` (`nc_paint_revealed`): the region of a themed frame follows the window's size only while the frame is painted. The client area of a window whose
+  borders have grown lies partly outside the region before; that part is not copied, and is now marked for painting when the new region is set.
+- Tests: `scripts/wexbuild-root/x11-metrics-change.sh`, `hosted-theme-change.sh`, `x11-fluent-style.sh` (the lower edge of a window that was there).
