@@ -30,6 +30,15 @@ wex_setup_template_done() {
     [ -L "${WEX_SKEL_PFX:-/etc/skel/.wine}/system.reg" ] || [ -d "$(wex_machine_root)/drive_c/windows/system32" ]
 }
 
+# The stage "gui" begins with a template prefix of its own making: setup.exe's first start makes it, and a power cut in that leaves empty
+# program files, which Wine keeps and which would go into the machine root. Nothing else puts anything there (not the package, not the
+# image, not the text mode). Only that path goes, itself when it is a link, and nothing of another file system.
+wex_setup_new_template() {
+    local template=${WEX_SKEL_PFX:-/etc/skel/.wine}
+    if wex_setup_template_done || [ -L "$(dirname -- "$template")" ]; then return 0; fi
+    rm -rf --one-file-system -- "$template"
+}
+
 # Prints the stage; nothing when there is no stage file (the installation is finished). An older version could leave the file empty
 # (a power cut while it was written in place): both runners then ended at once and nothing started any more. So any other content begins a
 # stage again: "machine" when the template is the machine root's already, else "gui". The answer is written down, so that both runners,

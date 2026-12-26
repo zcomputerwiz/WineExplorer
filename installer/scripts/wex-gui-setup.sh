@@ -18,6 +18,7 @@ plymouth --quit 2>/dev/null || true
 mkdir -p /etc/wineexplorer/setup /var/lib/wexsetup /var/log
 touch /var/log/wineexplorer-setup.log
 
+[ "$STAGE" != gui ] || wex_setup_new_template
 wex_setup_prepare_user
 chown wexsetup:adm /var/log/wineexplorer-setup.log
 chmod 660 /var/log/wineexplorer-setup.log
@@ -65,6 +66,7 @@ if [ -f /etc/wineexplorer/owner ]; then
         rm -f -- "$OWNER_TMP"
     fi
 fi
+wex_drop_empty_programs /etc/skel/.wine/drive_c   # (of a wineboot below that a power cut stopped)
 # (Mono and Gecko come from the package's files, and the machine root takes them from here: wex_wine_overrides)
 OWNER_REG="$OWNER_REG" WINEDLLOVERRIDES="$(wex_wine_overrides addons)" su -s /bin/bash wexsetup -c '
     export WINEPREFIX=/etc/skel/.wine WINELINKFAKEDLLS=1 WINEDLLOVERRIDES WINEDEBUG=-all

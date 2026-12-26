@@ -56,16 +56,21 @@ esac
 EOF
 stub fake/wine <<'EOF'
 W=/etc/wineexplorer/setup P=$WINEPREFIX
+prefix() {   # as Wine makes one: a program file that is there is kept, also an empty one
+    mkdir -p "$P/drive_c/windows/system32"
+    [ -e "$P/drive_c/windows/system32/kernel32.dll" ] || echo dll > "$P/drive_c/windows/system32/kernel32.dll"
+    [ -e "$P/system.reg" ] || echo "WINE REGISTRY Version 2 system" > "$P/system.reg"
+}
 case "$*" in
     "wineboot -u")
         [ ! -L "$P/system.reg" ] || echo "BAD wineboot in the machine root's template" >> "$S/log"
-        mkdir -p "$P/drive_c/windows/system32" "$P/drive_c/Program Files/Common Files" "$P/drive_c/Program Files (x86)" "$P/drive_c/ProgramData" "$P/drive_c/users/Public"
-        echo dll > "$P/drive_c/windows/system32/kernel32.dll"; echo x > "$P/drive_c/Program Files/Common Files/x"
+        prefix; mkdir -p "$P/drive_c/Program Files/Common Files" "$P/drive_c/Program Files (x86)" "$P/drive_c/ProgramData" "$P/drive_c/users/Public"
+        echo x > "$P/drive_c/Program Files/Common Files/x"
         for h in system userdef user; do echo "WINE REGISTRY Version 2 $h" > "$P/$h.reg"; done ;;
     *setup.exe*)
         echo "setup.exe" >> "$S/log"
         [ ! -L "$P/system.reg" ] || { echo "BAD setup.exe in the machine root's template" >> "$S/log"; exit 1; }
-        printf 'RegisteredOwner=Test\n' > "$W/owner"; printf 'WORK\n' > "$W/workgroup"; printf '00000407\n' > "$W/keyboard"
+        prefix; printf 'RegisteredOwner=Test\n' > "$W/owner"; printf 'WORK\n' > "$W/workgroup"; printf '00000407\n' > "$W/keyboard"
         [ "$SETUP_WRITES_STAGE" != 1 ] || { echo oobe > "$W/stage"; }
         /bin/sleep 0.1; touch "$W/stage-gui-done" ;;
     *oobe.exe*)
@@ -143,7 +148,7 @@ wrong() {   # what is not as it has to be at the end
     [ ! -e "$E/wineexplorer/setup/stage" ] && [ -z "$(ls -A "$E/wineexplorer/setup" 2>/dev/null)" ] || echo "left in setup/: $(ls -A "$E/wineexplorer/setup")"
     ! grep -q '^wexsetup:' "$E/passwd" 2>/dev/null || echo "the account wexsetup is left"
     [ "$(cat "$T/state/accounts")" = alice ] || echo "accounts: $(tr '\n' ' ' < "$T/state/accounts")"
-    [ -e "$M/complete" ] && [ -e "$M/drive_c/windows/system32/kernel32.dll" ] && [ -e "$M/system.reg" ] || echo "the machine root is not complete"
+    [ -e "$M/complete" ] && [ -s "$M/drive_c/windows/system32/kernel32.dll" ] && [ -e "$M/system.reg" ] || echo "the machine root is not complete"
     [ -L "$E/skel/.wine/system.reg" ] && [ -L "$E/skel/.wine/drive_c/windows" ] || echo "the template is not linked"
     [ -z "$(find "$E/skel/.wine" ! -user root -print -quit)" ] || echo "the template belongs to somebody else"
     grep -q 'Unattended-Upgrade "0"' "$E/apt/apt.conf.d/20auto-upgrades" 2>/dev/null || echo "the choice about updates is lost"
@@ -196,6 +201,9 @@ disk $'oobe\n'; answers setup/; template own; old "oobe from an old setup.exe, n
 disk $'oobe\n'; answers ""; template linked; old "oobe from an old setup.exe, the machine root begun" 0
 disk $'oobe\n'; answers ""; template linked; touch "$E/wineexplorer/setup/stage-oobe" "$M/complete"; old "the old stage oobe" 0
 disk ""; old "an empty stage, nothing made yet"
+# setup.exe's first start was cut while Wine made the template, and the template's wineboot was
+disk $'gui\n'; mkdir -p "$E/skel/.wine/drive_c/windows/system32"; : > "$E/skel/.wine/drive_c/windows/system32/kernel32.dll"; old "an empty kernel32.dll in the template, in gui" 1
+disk $'machine\n'; answers setup/; template own; : > "$E/skel/.wine/drive_c/windows/system32/kernel32.dll"; old "an empty kernel32.dll in the template, in machine" 0
 disk ""; answers ""; template linked; old "an empty stage, the machine root begun" 0
 
 # ---- the machine root from the template: the real script -------------------------------------------------------------------------

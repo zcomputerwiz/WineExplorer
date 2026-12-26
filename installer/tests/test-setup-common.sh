@@ -50,6 +50,17 @@ done
 rm "$scratch/skel/system.reg"; mkdir -p "$scratch/machine/drive_c/windows/system32"; : > "$scratch/stage/setup/stage"
 stage_is machine "no content, the template's windows folder is in the machine root, and the links are not made yet"
 
+# The template that "gui" begins with is new: only that path goes, never through a link and never the machine root's own.
+new_template() { WEX_SKEL_PFX="$scratch/new/.wine" WEX_MACHINE_ROOT="$scratch/new-machine" wex_setup_new_template; }
+mkdir -p "$scratch/new/.wine/drive_c" "$scratch/kept/drive_c"; touch "$scratch/new/.bashrc" "$scratch/kept/file"
+new_template; [ ! -e "$scratch/new/.wine" ] && [ -e "$scratch/new/.bashrc" ] || fail "the template is not made new"
+ln -s "$scratch/kept" "$scratch/new/.wine"; new_template
+[ ! -L "$scratch/new/.wine" ] && [ -e "$scratch/kept/file" ] || fail "the template's removal followed a link"
+mkdir "$scratch/new/.wine"; ln -s /machine/system.reg "$scratch/new/.wine/system.reg"; new_template
+[ -L "$scratch/new/.wine/system.reg" ] || fail "the machine root's template was removed"
+mv "$scratch/new" "$scratch/real"; rm "$scratch/real/.wine/system.reg"; ln -s "$scratch/real" "$scratch/new"; new_template
+[ -d "$scratch/real/.wine" ] || fail "the template's removal followed a link to its folder"
+
 # Resolution selection, including both tool failures.
 xdpyinfo() { printf '%s\n' '  dimensions:    1920x1080 pixels (508x285 millimeters)'; }
 xdotool() { fail "xdotool must be a fallback"; }

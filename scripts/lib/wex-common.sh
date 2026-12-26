@@ -192,6 +192,16 @@ wex_machine_links() {
         "drive_c/users/Public" "system.reg" "userdef.reg"
 }
 
+# wex_drop_empty_programs DRIVE_C: empty program files, which a power cut left while Wine wrote them, go: Wine would take one for somebody's
+# own and keep it (B361).
+wex_drop_empty_programs() {
+    local dir
+    for dir in system32 syswow64; do
+        [ ! -d "$1/windows/$dir" ] || find "$1/windows/$dir" -xdev -type f -size 0 -regextype posix-extended \
+            -iregex '.*\.(dll|exe|drv|sys|ocx|cpl|acm|ax|com|tlb|ds|vxd)' -printf '  removed, an empty program file: %P\n' -delete
+    done
+}
+
 # Returns 0 if prefix needs wineboot -u update, 1 otherwise.
 # Checks WEX_NTDLL (or default /usr/local/lib/wine/x86_64-unix/ntdll.so) and
 # MACHINE_ROOT/.update-timestamp against PREFIX/.update-timestamp.

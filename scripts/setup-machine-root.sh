@@ -6,11 +6,11 @@
 set -euo pipefail
 
 # the shared library (scripts/lib/wex-common.sh): installed, else next to this script in the repository
-# (an installed copy older than this script lacks wex_machine_root_named: the repository's is taken then)
+# (an installed copy older than this script lacks wex_drop_empty_programs: the repository's is taken then)
 for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/lib/wex-common.sh"; do
-    [ -r "$wex_lib" ] && . "$wex_lib" && declare -F wex_machine_root_named >/dev/null && break
+    [ -r "$wex_lib" ] && . "$wex_lib" && declare -F wex_drop_empty_programs >/dev/null && break
 done
-declare -F wex_machine_root_named >/dev/null || { echo "Error: no wex-common.sh with wex_machine_root_named (WEX_LIB_DIR)" >&2; exit 1; }
+declare -F wex_drop_empty_programs >/dev/null || { echo "Error: no wex-common.sh with wex_drop_empty_programs (WEX_LIB_DIR)" >&2; exit 1; }
 
 # (WEX_MACHINE_ROOT, else the one of the last setup, which the package's update has to keep, else the default)
 MACHINE_ROOT="$(wex_machine_root)"
@@ -520,11 +520,7 @@ else
     echo "Updating existing machine root at $MACHINE_ROOT..."
     ensure_machine_prefix_links
     if [ "${WEX_SKIP_WINEBOOT:-0}" != "1" ]; then
-        # an empty program file, left by a power cut while Wine wrote it: Wine would take it for somebody's own and keep it (B361)
-        for dir in system32 syswow64; do
-            [ ! -d "$MACHINE_ROOT/drive_c/windows/$dir" ] || find "$MACHINE_ROOT/drive_c/windows/$dir" -xdev -type f -size 0 \
-                -regextype posix-extended -iregex '.*\.(dll|exe|drv|sys|ocx|cpl|acm|ax|com|tlb|ds|vxd)' -printf '  removed, an empty program file: %P\n' -delete
-        done
+        wex_drop_empty_programs "$MACHINE_ROOT/drive_c"
         machine_wine WINELINKFAKEDLLS=1 "WINEDLLOVERRIDES=$(wex_wine_overrides quiet)" WINEDEBUG=-all \
             wineboot.exe -u
         machine_wine_wait
