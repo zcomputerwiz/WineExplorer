@@ -289,6 +289,7 @@ wex_setup_run() {
         WINE_PID=$!
         while [ ! -f "$DONE_FILE" ]; do
             if ! kill -0 "$WINE_PID" 2>/dev/null; then
+                [ ! -f "$DONE_FILE" ] || break   # (written, and ended, between the two looks)
                 echo "$LABEL exited without completion; preserving setup for retry." >&2
                 exit 1
             fi

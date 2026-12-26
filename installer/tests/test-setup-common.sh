@@ -174,6 +174,10 @@ for desktop in Setup OOBE; do
     grep -Fxq "$label exited without completion; preserving setup for retry." "$scratch/error" || fail "$desktop diagnostic"
 done
 [ "$(cat "$scratch/wineserver.log")" = "$(printf '%s\n' -k -k)" ] || fail "wineserver completion cleanup"
+# A program that writes the file and ends after the look for the file and before the look for the program is done, not closed.
+kill() { touch "$DONE_FILE"; return 1; }
+wex_setup_run OOBE OOBE "$scratch/done" 1600x900 oobe.exe 2> "$scratch/error" || fail "a program that was done counts as closed: $(cat "$scratch/error")"
+unset -f kill
 unset -f su /usr/local/bin/wine wineserver sleep
 
 # Reusing a server must check readiness too; an unavailable server must not be killed.
