@@ -7,7 +7,7 @@ ours. No code yet: the shell changes in batch 1275.
 
 In short:
 
-- The taskbar and the Start menu keep Windows XP's arrangement and every function. They take their colours, shapes, sizes and text from Windows 11.
+- The taskbar and the Start menu keep Windows XP's arrangement and every function. They take their colours, shapes, sizes and text from Windows 11. Where Windows 11's way would be much more work, Windows 10's is taken.
 - The style draws all surfaces. The shell gets its sizes from the style instead of from constants.
 - Luna, Royale, Aero, Classic and high contrast stay as they are, to the pixel.
 - Five steps. The first two (sizes; the light look) and the third (the Start menu) ship together, the rest one by one.
@@ -105,6 +105,23 @@ The menu has round corners and a dark, see-through line around it. The text of t
 | Start menu | Two columns, user above, "All Programs", "Log Off" and "Turn Off Computer" below, pinning, dragging, the classic menu as a choice | Surfaces, lines, text, hover, round corners, 12 pixels above the bar |
 | Not taken over | | Centred buttons, the search box in the bar, widgets, the page of tiles |
 
+### Where Windows 10 is followed instead of Windows 11
+
+By the owner's decision (2026-12-26) Fluent may be a mixture of the two where Windows 11's way is much more work. One rule keeps it from looking like one: surfaces, colours, plates, marks and round corners are Windows 11's
+**everywhere**, also in parts whose arrangement is Windows 10's; two looks never meet in one window.
+
+| Part | Taken | Why not Windows 11's |
+|---|---|---|
+| Place of the buttons | At the left | They would move with every program that starts; our toolbars and several rows have no place in a centred bar. A later step at most |
+| Buttons of programs | With text, one for each window, grouped when full | It is what we have; the same buttons as in section 1, "with labels" |
+| Notification area | One icon each for network, volume and battery, each with its own window and menu | The three in one button with quick settings needs a new window that repeats what ours do |
+| Clock | Time above date in the bar; a click does what it does now | Windows 11's calendar is one window with the notifications, which would have to be built first |
+| Start menu | Our panel: a list of programs at the left, user and power in it, no search box above | A page of pinned pictures with groups is a new window with its own dragging, keyboard and storage; our panel has all that already |
+| Menus of a program's button | Our menus, in Fluent's look | Jump lists need the lists of recent files of every program first |
+
+Where a size of these parts has to come from Windows 10 (the notification area's spacing, a second row, the width of the Start menu's list) it stays open until Windows 10 is measured. That concerns step 2 at the notification area and
+step 3 at the list; step 1 does not need it.
+
 ## 3. Who draws what
 
 Today `theme_is_visual_styles_active()` asks whether the style has a taskbar background. With one, the shell draws with the style; without, as Classic. As soon
@@ -176,7 +193,7 @@ What can go wrong:
 ## 6. Decided, and open
 
 - Decided (2026-12-26): the bar is 48 pixels tall, and light unless the user chooses dark, as Windows 11 does it. The Start button shows the picture alone; one property of the style's `Start::Button` says so. The buttons stay
-  at the left; centred ones are not built.
+  at the left. Windows 10's way may be taken where Windows 11's is much more work (section 2).
 - **Open: the picture itself.** Today's stand-in (`src/dlls/wexres/start.ico`, `startflag.bmp`: Wine's glass, OS-4) does not do alone. It was looked at on both colours of the bar: at 24 pixels it is about ten wide, its pale parts
   nearly vanish on the light bar, and it has 16, 32, 48 and 256 pixels, the small ones in old pixel art, none at 24 or 36. Needed: a picture of our own as SVG, about as wide as tall, that fills 24 pixels, reads on EEEEEE and on 1C1C1C (in two versions
   if one does not do), and is drawn from the SVG at 16, 24, 32, 36 and 48. No likeness to the Windows logo. The owner chooses from drafts. The other two places with the stand-in (`docs/ASSETS.md`) can take it as well.
