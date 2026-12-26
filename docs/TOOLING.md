@@ -384,7 +384,7 @@ Look here before writing one of these jobs again; each had two to eight copies t
 | A pipe's descriptor, ending an impersonation, who opened it | `WEX_PIPE_CLIENT_ACCESS`, `wex_pipe_user_sddl`, `wex_revert_to_self`, `wex_pipe_opener_token`, Wine's `include/wine/wex_pipe.h` |
 | Who calls a broker of the user's | `wex_caller_identify`, `src/include/wexcaller.h` |
 | An event from a program of session 0 | `wex_evtlog_write`, Wine's `include/wine/wex_evtlog_write.h` |
-| A Linux program that gets input or can hang | `child_start`, `child_read`, `child_finish`, `src/dlls/wexhost/child.h` (Unix side of wexhost) |
+| A Linux program that gets input or can hang | `child_start`, `child_read`, `child_finish` (0: how it ended is not known, never "it worked"), `src/dlls/wexhost/child.h` (Unix side of wexhost) |
 | A typed password in UTF-8, its length and buffer | `wex_password_utf8`, `wex_get_dlg_text`, `WEX_PASSWORD_CHARS` (`src/include/wexdlgtext.h`), `WEX_PASSWORD_UTF8_MAX` (`wexhost.h`) |
 | The picture of an account | `wexres_account_picture`, `wexres_unix_account_picture`, `src/include/wexres.h` |
 | A logon name from a full name | `wex_make_account_name`, `src/include/wexusername.h` |

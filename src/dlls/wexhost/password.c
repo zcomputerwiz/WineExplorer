@@ -66,7 +66,7 @@ enum password_result
     PASSWORD_WRONG,      /* the old password is not the user's */
     PASSWORD_REFUSED,    /* the new one is not taken; message says why, when PAM said it */
     PASSWORD_NO_SERVICE, /* no passwd on this system, or it did not answer */
-    PASSWORD_UNCERTAIN   /* passwd was killed or stopped answering after both new passwords were sent */
+    PASSWORD_UNCERTAIN   /* passwd was killed, stopped answering, or how it ended is not known, after both new passwords were sent */
 };
 
 enum prompt { PROMPT_NONE, PROMPT_OLD, PROMPT_NEW };
@@ -103,7 +103,7 @@ static void note_line( const char *line, char *message, size_t size )
 static enum password_result exchange_password( const char *old_password, const char *new_password, char *message, size_t size )
 {
     static const char *const argv[] = { "passwd", NULL };
-    int old_sent = 0, new_sent = 0, accepted = 0, hung = 0, done = 0, status;
+    int old_sent = 0, new_sent = 0, accepted = 0, hung = 0, done = 0, known, status;
     struct child child;
     char text[1024];
     size_t len = 0;
@@ -161,10 +161,11 @@ static enum password_result exchange_password( const char *old_password, const c
     }
 
     /* without its input passwd gives up and changes nothing more */
-    child_finish( &child, hung ? 0 : PASSWD_WAIT_MS, &status );
+    known = child_finish( &child, hung ? 0 : PASSWD_WAIT_MS, &status );
 
     if (WIFEXITED(status) && WEXITSTATUS(status) == 127) return PASSWORD_NO_SERVICE;
-    if (accepted && new_password && new_sent == 2 && !done && (hung || WIFSIGNALED(status)))
+    /* an exit that is not known (a passwd that closed its output and goes on as root cannot be killed) is not "changed" */
+    if (accepted && new_password && new_sent == 2 && !done && (hung || !known || WIFSIGNALED(status)))
         return PASSWORD_UNCERTAIN;
     if (hung) return PASSWORD_NO_SERVICE;
     if (accepted)

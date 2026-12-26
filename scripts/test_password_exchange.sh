@@ -41,7 +41,7 @@ cc -O1 -g -Wall -Wextra -fsanitize=address,undefined -DPASSWD_WAIT_MS=3000 -DPAS
 check() {   # check NAME MODE INPUT RESULT PASSWORD-AFTER [LOG]
     local got after
     printf 'old-secret' > "$OUT/password"; echo "$2" > "$OUT/mode"; rm -f "$OUT/log"
-    got=$(printf "$3" | "$OUT/exchange" 2>"$OUT/errors"); after=$(cat "$OUT/password")
+    got=$(printf "$3" | $CHECK_ENV "$OUT/exchange" 2>"$OUT/errors"); after=$(cat "$OUT/password")
     if [ "$got" = "$4" ] && [ "$after" = "$5" ] && { [ -z "$6" ] || grep -qxF "$6" "$OUT/log"; } && [ ! -s "$OUT/errors" ]; then echo "ok $1"
     else echo "FAIL $1: '$got', the password is now '$after', log '$(cat "$OUT/log" 2>/dev/null)'"; cat "$OUT/errors"; FAIL=1; fi
 }
@@ -58,6 +58,14 @@ check "a passwd that ends in the middle"  crash  'old-secret\nnew-secret\n' refu
 check "a passwd that does not answer"     hang   'old-secret\nnew-secret\n' 'no service' old-secret
 check "a passwd killed after both new passwords"  kill-after 'old-secret\nnew-secret\n' uncertain old-secret kill-after
 check "a passwd hanging after both new passwords" hang-after 'old-secret\nnew-secret\n' uncertain old-secret hang-after
+check "a passwd that closes its output and goes on" close-after 'old-secret\nnew-secret\n' uncertain old-secret close-after
+# a process that ignores SIGCHLD gets no exit code, as from a passwd that runs as root and cannot be killed
+CHECK_ENV="env --ignore-signal=CHLD"
+check "no exit code to be had is not a change"    close-after 'old-secret\nnew-secret\n' uncertain old-secret close-after
+check "no exit code after a change"               normal 'old-secret\nnew-secret\n' uncertain new-secret exchange
+check "no exit code after a wrong old password"   normal 'guess\nnew-secret\n' wrong old-secret wrong-old
+check "no exit code after a refused password"     short  'old-secret\nab\n' 'refused: You must choose a longer password.' old-secret
+CHECK_ENV=
 
 # wex-protect-blank's stand-in logs its arguments and its input, and does what the first line of the file "todo" says: a number is the exit
 # code, "hang" never ends, "crash" is killed. Each run takes one line.
