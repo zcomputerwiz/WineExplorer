@@ -6,11 +6,11 @@
 set -euo pipefail
 
 # the shared library (scripts/lib/wex-common.sh): installed, else next to this script in the repository
-# (an installed copy older than this script lacks wex_wine_overrides: the repository's is taken then)
+# (an installed copy older than this script lacks wex_machine_root_named: the repository's is taken then)
 for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/lib/wex-common.sh"; do
-    [ -r "$wex_lib" ] && . "$wex_lib" && declare -F wex_wine_overrides >/dev/null && break
+    [ -r "$wex_lib" ] && . "$wex_lib" && declare -F wex_machine_root_named >/dev/null && break
 done
-declare -F wex_wine_overrides >/dev/null || { echo "Error: no wex-common.sh with wex_wine_overrides (WEX_LIB_DIR)" >&2; exit 1; }
+declare -F wex_machine_root_named >/dev/null || { echo "Error: no wex-common.sh with wex_machine_root_named (WEX_LIB_DIR)" >&2; exit 1; }
 
 # (WEX_MACHINE_ROOT, else the one of the last setup, which the package's update has to keep, else the default)
 MACHINE_ROOT="$(wex_machine_root)"
@@ -87,6 +87,41 @@ case "$MACHINE_ROOT" in
     /|/bin|/boot|/dev|/etc|/home|/lib|/lib32|/lib64|/opt|/proc|/root|/run|/sbin|/srv|/sys|/tmp|/usr|/var|/var/lib)
         die "dangerous machine root path: $MACHINE_ROOT" ;;
 esac
+
+# Another machine root than the default one, before anything is changed. This is the machine's own setup only with the usual paths: a
+# test's machine root is not the one of this machine's session 0.
+UNIT_DROPINS=/etc/systemd/system
+own_machine()
+{
+    [ "$SESSION0_ENABLE" = 1 ] && [ "${WEX_SYSRUN_ENABLE:-1}" != 0 ] && [ -d /run/systemd/system ] &&
+        [ "${WEX_SYSRUN_DIR:-/usr/local/libexec/wineexplorer}" = /usr/local/libexec/wineexplorer ] &&
+        [ "${WEX_SYSRUN_CONF:-/etc/wineexplorer/sysrun.conf}" = /etc/wineexplorer/sysrun.conf ]
+}
+# the machine root that session 0's unit has: that of setup's drop-in (machine_root_dropins, which wrote it), else the unit's own
+unit_machine_root()
+{
+    local value
+    value="$(sed -n 's/^Environment="WINEPREFIX=\(.*\)"$/\1/p' "$UNIT_DROPINS/wex-session0.service.d/machine-root.conf" 2>/dev/null | sed -e 's/\\\(.\)/\1/g' -e 's/%%/%/g')"
+    printf '%s\n' "${value:-/var/lib/wineexplorer/machine}"
+}
+if own_machine; then
+    # Nobody names a root (no sysrun.conf, or one that was cut off, has the key twice or can be written by others), and session 0 has
+    # another one than the default: going on would leave the machine's files where they are and begin a new, empty machine.
+    if ! wex_machine_root_named >/dev/null && [ "$(unit_machine_root)" != "$MACHINE_ROOT" ]; then
+        die "/etc/wineexplorer/sysrun.conf does not say where the machine root is (it is missing, cut off or not protected). Session 0 has \
+$(unit_machine_root), the default is $MACHINE_ROOT. Nothing was changed; run setup again with the right one, for example \
+WEX_MACHINE_ROOT=$(unit_machine_root)"
+    fi
+    # A server that runs serves the old root's registry, and its clients are the sessions that are logged on.
+    case "$(systemctl is-active wex-session0.service 2>/dev/null || true)" in
+        active|activating|reloading|deactivating)
+            served="$(systemctl show -p MainPID --value wex-session0.service 2>/dev/null || true)"
+            served="$( { tr '\0' '\n' < "/proc/$served/environ" | sed -n 's/^WINEPREFIX=//p' | head -n 1; } 2>/dev/null || true)"
+            served="${served:-$(unit_machine_root)}"
+            [ "$served" = "$MACHINE_ROOT" ] || die "session 0 runs on the machine root $served, and this setup is for $MACHINE_ROOT. Nothing was \
+changed; stop session 0 first (systemctl stop wex-session0.service) and run setup again" ;;
+    esac
+fi
 
 # Metadata backups live outside the machine root: members of the machine group can write there,
 # and rollback runs as root and trusts the backup.
@@ -325,7 +360,6 @@ WEX_S0_RUN="${WEX_S0_RUN:-/usr/local/sbin/wex-s0-run}"
 
 # The units that name the default machine root (a unit cannot ask wex_machine_root): session 0's server, and the path unit that waits for
 # gpupdate's requests, which gpsvc writes in session 0's root. For another root each gets a drop-in; for the default one there is none.
-UNIT_DROPINS=/etc/systemd/system
 machine_root_dropin()   # UNIT TEXT
 {
     local file="$UNIT_DROPINS/$1.d/machine-root.conf"
@@ -350,12 +384,7 @@ Environment=\"WINEPREFIX=$quoted\""
 PathChanged=
 PathChanged=$root/drive_c/windows/system32/GroupPolicy/Refresh"
 }
-# only for the machine's own setup: a test's machine root is not the one of this machine's session 0
-if [ "$SESSION0_ENABLE" = 1 ] && [ "${WEX_SYSRUN_ENABLE:-1}" != 0 ] && [ -d /run/systemd/system ] &&
-   [ "${WEX_SYSRUN_DIR:-/usr/local/libexec/wineexplorer}" = /usr/local/libexec/wineexplorer ] &&
-   [ "${WEX_SYSRUN_CONF:-/etc/wineexplorer/sysrun.conf}" = /etc/wineexplorer/sysrun.conf ]; then
-    machine_root_dropins   # before session 0 restarts below
-fi
+if own_machine; then machine_root_dropins; fi   # (before session 0 restarts below)
 
 if [ -d "$MACHINE_ROOT/drive_c/windows/system32" ] && [ -d /run/systemd/system ] &&
    systemctl is-active --quiet wex-session0.service 2>/dev/null; then

@@ -15,32 +15,31 @@
 #    not writable by group/others (stat -c), refusing a repeated key and a line without its end (a file that was cut off).
 # 3. /var/lib/wineexplorer/machine.
 wex_machine_root() {
+    wex_machine_root_named || printf '%s\n' /var/lib/wineexplorer/machine
+}
+
+# The same without 3.: nothing and status 1 when nobody names one, or sysrun.conf cannot be relied on. For a caller that changes things
+# by the answer.
+wex_machine_root_named() {
     if [ -n "${WEX_MACHINE_ROOT:-}" ]; then
         printf '%s\n' "$WEX_MACHINE_ROOT"
         return 0
     fi
 
     local conf="${WEX_SYSRUN_CONF:-/etc/wineexplorer/sysrun.conf}"
-    local default_root="/var/lib/wineexplorer/machine"
 
     if [ -f "$conf" ] && [ ! -L "$conf" ]; then
         local st_info uid mode
-        st_info=$(stat -c '%u %a' "$conf" 2>/dev/null) || { printf '%s\n' "$default_root"; return 0; }
+        st_info=$(stat -c '%u %a' "$conf" 2>/dev/null) || return 1
         uid=${st_info% *}
         mode=${st_info#* }
 
         # Root-owned check: in production (/etc/wineexplorer/sysrun.conf), uid must be 0.
         # When WEX_SYSRUN_CONF is set, allow non-root owner for testing unless stat returns 0.
-        if [ "$uid" -ne 0 ] && [ -z "${WEX_SYSRUN_CONF:-}" ]; then
-            printf '%s\n' "$default_root"
-            return 0
-        fi
+        if [ "$uid" -ne 0 ] && [ -z "${WEX_SYSRUN_CONF:-}" ]; then return 1; fi
 
         # Not writable by group or others: mode & 022 must be 0
-        if [ "$(( 0$mode & 022 ))" -ne 0 ]; then
-            printf '%s\n' "$default_root"
-            return 0
-        fi
+        if [ "$(( 0$mode & 022 ))" -ne 0 ]; then return 1; fi
 
         # Exactly one machine_root= line, refusing repeated keys (read gives no line without its end)
         local line count=0 val=
@@ -58,8 +57,7 @@ wex_machine_root() {
         fi
     fi
 
-    printf '%s\n' "$default_root"
-    return 0
+    return 1
 }
 
 # wex_sysrun_value KEY [FILE [READER]]: prints KEY's value in sysrun.conf (or FILE), read by the reader that the server's rules are in

@@ -96,6 +96,10 @@ from what is left of it, else from `accountsd.conf`, else the defaults (`sudo`, 
 write, a link. The scripts that ask for the machine root (`wex_machine_root`) take no line without its end either, and other values only from
 the shared reader (`wex_sysrun_value`).
 
+When the machine root is not the default one, a `sysrun.conf` that does not name it any more (missing, cut off before its line, a key twice, or
+writable by others) stops setup before it changes anything: session 0's drop-in still has the root, and setup names both
+(`WEX_MACHINE_ROOT` says which). Setup also stops when session 0 runs on another root than the one it is for.
+
 ## A session 0 that does not run
 
 Without its files session 0 is down when setup begins, and the machine registry can only be changed through it. Setup puts the files back, starts
