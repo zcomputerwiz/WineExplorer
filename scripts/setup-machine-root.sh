@@ -322,6 +322,41 @@ GIVEBACK
 }
 give_back_session0_files || die "session 0's private files could not be given back to $S0_WINE_ACCOUNT"
 WEX_S0_RUN="${WEX_S0_RUN:-/usr/local/sbin/wex-s0-run}"
+
+# The units that name the default machine root (a unit cannot ask wex_machine_root): session 0's server, and the path unit that waits for
+# gpupdate's requests, which gpsvc writes in session 0's root. For another root each gets a drop-in; for the default one there is none.
+UNIT_DROPINS=/etc/systemd/system
+machine_root_dropin()   # UNIT TEXT
+{
+    local file="$UNIT_DROPINS/$1.d/machine-root.conf"
+    if [ "$MACHINE_ROOT" = /var/lib/wineexplorer/machine ]; then
+        [ -e "$file" ] || return 0
+        rm -f -- "$file"
+    else
+        [ ! -f "$file" ] || [ "$(cat -- "$file")" != "$2" ] || return 0
+        install -d -m 0755 -- "${file%/*}"
+        wex_put_output "$file" 0644 printf '%s\n' "$2" || die "$file was not written"
+    fi
+    systemctl daemon-reload
+}
+machine_root_dropins()
+{
+    # what is special in a unit: "%" everywhere, the backslash and the quote in a quoted value
+    local root="${MACHINE_ROOT//%/%%}" quoted
+    quoted="${root//\\/\\\\}"; quoted="${quoted//\"/\\\"}"
+    machine_root_dropin wex-session0.service "[Service]
+Environment=\"WINEPREFIX=$quoted\""
+    [ ! -f /lib/systemd/system/wex-gpupdate.path ] || machine_root_dropin wex-gpupdate.path "[Path]
+PathChanged=
+PathChanged=$root/drive_c/windows/system32/GroupPolicy/Refresh"
+}
+# only for the machine's own setup: a test's machine root is not the one of this machine's session 0
+if [ "$SESSION0_ENABLE" = 1 ] && [ "${WEX_SYSRUN_ENABLE:-1}" != 0 ] && [ -d /run/systemd/system ] &&
+   [ "${WEX_SYSRUN_DIR:-/usr/local/libexec/wineexplorer}" = /usr/local/libexec/wineexplorer ] &&
+   [ "${WEX_SYSRUN_CONF:-/etc/wineexplorer/sysrun.conf}" = /etc/wineexplorer/sysrun.conf ]; then
+    machine_root_dropins   # before session 0 restarts below
+fi
+
 if [ -d "$MACHINE_ROOT/drive_c/windows/system32" ] && [ -d /run/systemd/system ] &&
    systemctl is-active --quiet wex-session0.service 2>/dev/null; then
     id "$S0_WINE_ACCOUNT" >/dev/null 2>&1 || die "session 0 runs, but its account $S0_WINE_ACCOUNT does not exist"
@@ -1300,17 +1335,8 @@ if [ "${WEX_SYSRUN_ENABLE:-1}" != "0" ]; then
             # domain Group Policy (docs/GROUP_POLICY.md): the refresh does nothing on a machine that is not joined
             [ ! -f /lib/systemd/system/wex-gpupdate.timer ] || systemctl enable --now wex-gpupdate.timer || true
             DROPIN_TMP="$(mktemp)"
-            # gpupdate's requests (gpsvc writes them in session 0's root; the unit names the default root)
-            if [ -f /lib/systemd/system/wex-gpupdate.path ]; then
-                if [ "$MACHINE_ROOT" != /var/lib/wineexplorer/machine ]; then
-                    install -d -m 0755 /etc/systemd/system/wex-gpupdate.path.d
-                    printf '[Path]\nPathChanged=\nPathChanged=%s/drive_c/windows/system32/GroupPolicy/Refresh\n' \
-                        "$MACHINE_ROOT" > "$DROPIN_TMP"
-                    wex_put_file "$DROPIN_TMP" /etc/systemd/system/wex-gpupdate.path.d/machine-root.conf 0644 root:root
-                    systemctl daemon-reload
-                fi
-                systemctl enable --now wex-gpupdate.path || true
-            fi
+            # gpupdate's requests (for another machine root: machine_root_dropins)
+            [ ! -f /lib/systemd/system/wex-gpupdate.path ] || systemctl enable --now wex-gpupdate.path || true
             # the domain join engine's socket (docs/DOMAIN_JOIN.md): the system group may connect (the unit names wexsys)
             if [ -f /lib/systemd/system/wex-domain-join.socket ]; then
                 if [ "$MACHINE_GROUP" != wexsys ]; then

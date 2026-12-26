@@ -21,7 +21,7 @@ it its owner. With a machine root on a file system of its own this last case is 
 | `/etc/wineexplorer/accounts.map`, `.accounts.initialized` | `wex-accounts` | whole, with fsync | unchanged |
 | `wex-is-admin`, `wex-sysrun`, `wex-accounts`, `wex-accountsd` in `/usr/local/libexec/wineexplorer` | setup | in place; `wex-sysrun` got its capability afterwards | whole, the capability before the rename |
 | `wex-accounts-blank-reconcile`, `wex-blank-pam.sh`, units in `/lib/systemd/system` | dpkg; setup only from a source checkout | dpkg whole; setup in place | whole |
-| drop-ins for another machine root or group (`wex-gpupdate.path.d`, `wex-domain-join.socket.d`) | setup, never on an ordinary installation | in place | whole |
+| drop-ins for another machine root or group (`wex-session0.service.d`, `wex-gpupdate.path.d`, `wex-domain-join.socket.d`) | setup, never on an ordinary installation | in place | whole |
 | `/etc/pam.d/lightdm`, `lightdm-autologin` (Safe Mode and domain lines) | the package's `postinst` | lines removed with `sed -i`, then added one by one with `>>`: a cut left a logon without them, which lets everybody log on in Safe Mode | whole, and only when something changes |
 | `/etc/pam.d/lightdm` (empty passwords) | `wex-blank-pam.sh` | in place (`cat >`) | whole |
 | Debian's PAM profile without `nullok` | `wex-blank-pam.sh` | renamed, no fsync | whole |

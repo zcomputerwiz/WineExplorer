@@ -520,6 +520,37 @@ else pass "sysrun.conf is read by the shared reader"; fi
 if bad=$(grep -nE ':-/var/lib/wineexplorer/machine|hook WEX_MACHINE_ROOT /' "$HERE"/*.sh "$HERE/../installer/scripts/"*.sh 2>/dev/null | grep -v '/wex-lastgood\.sh:\|/test_'); then
     fail "a machine root that sysrun.conf does not change: $bad"
 else pass "every script takes the machine root from sysrun.conf"; fi
+# the packages' scripts set up the machine root that sysrun.conf names, and setup tells the units about it
+PACKAGE="$HERE/../installer/package-wine.sh"
+if [ -f "$PACKAGE" ]; then
+    P="$TMPDIR/package"; mkdir -p "$P/other/drive_c/windows/system32" "$P/lib"
+    printf 'group=wexsys\nmachine_root=%s/other\n' "$P" > "$P/sysrun.conf"; printf 'group=wexsys\nmachine_root=%s/none\n' "$P" > "$P/none.conf"; chmod 644 "$P/"*.conf
+    printf '#!/bin/sh\necho "setup $*"\n' > "$P/setup"; chmod 755 "$P/setup"
+    script() {   # FIRST LINE: a script of the package from there to its end, with the paths of this test
+        sed -n "$1,/^EOF\$/p" "$PACKAGE" | sed -e '/^cat > /d' -e '/^EOF$/d' -e '/^if .*fc-cache/,/^fi$/d' -e "s|/usr/local/lib/wineexplorer|$P/lib|g" -e "s|/usr/local/bin/wex-setup-machine.sh|$P/setup|g"
+    }
+    script '/STAGE_WINE\/DEBIAN\/postinst" <</' > "$P/wine.postinst"
+    { echo '. "$LIB"'; script '/^systemctl start wexksmtuned/' | sed 1d; } > "$P/session.postinst"
+    for package in wine session; do
+        cp "$LIB" "$P/lib/"
+        res="$(LIB="$LIB" WEX_MACHINE_ROOT= WEX_SYSRUN_CONF="$P/sysrun.conf" sh "$P/$package.postinst" configure)|$(LIB="$LIB" WEX_MACHINE_ROOT= WEX_SYSRUN_CONF="$P/none.conf" sh "$P/$package.postinst" configure)"
+        if [ "$res" = "setup --update|" ]; then pass "the $package package's script: the machine root of sysrun.conf"; else fail "the $package package's script: '$res'"; fi
+    done
+    rm "$P/lib/wex-common.sh"
+    if WEX_SYSRUN_CONF="$P/none.conf" sh "$P/wine.postinst" configure > "$P/out" 2>&1; then pass "the wine package's script without the session package"
+    else fail "the wine package's script without the session package: $(cat "$P/out")"; fi
+
+    sed -n '/^UNIT_DROPINS=/,/^# only for the machine.s own setup/p' "$HERE/setup-machine-root.sh" > "$P/dropins.sh"
+    dropins() {   # MACHINE_ROOT: what is written, and whether systemd is told
+        ( MACHINE_ROOT=$1; die() { echo "Error: $*"; exit 1; }; systemctl() { echo "$*"; }
+          . "$P/dropins.sh"; UNIT_DROPINS="$P/units"; machine_root_dropins; cat "$P/units/wex-session0.service.d/machine-root.conf" 2>/dev/null || true ) | tr '\n' '|'
+    }
+    res="$(dropins /var/lib/wineexplorer/machine) $(dropins '/srv/a%b "c\d') $(dropins '/srv/a%b "c\d') $(dropins /var/lib/wineexplorer/machine)"
+    text='[Service]|Environment="WINEPREFIX=/srv/a%%b \"c\\d"|'
+    if [ "$res" = " daemon-reload|$text $text daemon-reload|" ] && [ ! -e "$P/units/wex-session0.service.d/machine-root.conf" ]; then
+        pass "session 0's unit: a drop-in for another machine root, none for the default one"
+    else fail "session 0's unit: $res"; fi
+fi
 # nothing that a power cut could leave half written: setup and the package's script have no other way to write
 if bad=$(grep -nE '^\s*(\[.*\|\| *)?install -m|^\s*mv -- |> */etc/|> *"?\$SYSRUN_(CONF|DIR)' "$HERE/setup-machine-root.sh"); then
     fail "setup-machine-root.sh writes in place: $bad"
