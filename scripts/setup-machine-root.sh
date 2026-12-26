@@ -1259,6 +1259,8 @@ wex_put_clean "$SKEL_PFX"
 
 # Link the machine folders and the shared hives (S3 shared HKLM/HKU.DEFAULT) into the template prefix
 # (wex_machine_links): every folder, a hive only once the machine root has it
+# (a windows folder of the template's own is what a power cut left of its move into the machine root on another file system)
+[ -L "$SKEL_PFX/drive_c/windows" ] || rm -rf "${SKEL_PFX:?}/drive_c/windows"
 MACHINE_LINKS="$(wex_machine_links)"   # a failure stops the setup here (set -e), not silently in the loop
 while IFS= read -r rel; do
     case "$rel" in *.reg) [ -f "$MACHINE_ROOT/$rel" ] || continue ;; esac

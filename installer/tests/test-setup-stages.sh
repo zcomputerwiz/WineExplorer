@@ -203,7 +203,7 @@ export WEX_SKIP_WINEBOOT=1 WEX_SYSRUN_ENABLE=0 WEX_SESSION0=0 WEX_ELEVATION=0 WE
 bash "$TREE/scripts/setup-machine-root.sh" && touch "$STAGES_STATE/logon"
 EOF
 promoted() {
-    local C="$M/drive_c" P="$E/skel/.wine"
+    local C="$M/drive_c" P="$PLACE"
     [ -e "$T/state/logon" ] || { echo "setup fails: $(tail -n 2 "$T/state/out" | tr '\n' ' ')"; return; }
     [ "$(cat "$C/windows/system32/kernel32.dll" "$C/Program Files/Common Files/x" "$C/Program Files (x86)/y" "$C/ProgramData/z" "$C/users/Public/p" 2>/dev/null | tr '\n' ' ')" = "dll x y z p " ] ||
         echo "files are missing"
@@ -215,24 +215,28 @@ promoted() {
     [ -L "$P/system.reg" ] || echo "the template's system.reg is no link"
 }
 whole_template() {
-    disk machine; local P="$E/skel/.wine"
+    disk machine; local P="$PLACE"
     mkdir -p "$P/drive_c/windows/system32" "$P/drive_c/Program Files/Common Files" "$P/drive_c/Program Files (x86)" "$P/drive_c/ProgramData" "$P/drive_c/users/Public"
     echo dll > "$P/drive_c/windows/system32/kernel32.dll"; echo x > "$P/drive_c/Program Files/Common Files/x"; echo y > "$P/drive_c/Program Files (x86)/y"
     echo z > "$P/drive_c/ProgramData/z"; echo p > "$P/drive_c/users/Public/p"
     for h in system userdef user; do echo "WINE REGISTRY Version 2 $h" > "$P/$h.reg"; done
 }
+# (the test's /etc and /var are two file systems, where the windows folder is copied; in the usual one it is renamed)
+for place in "two file systems" "one file system"; do
+if [ "$place" = "one file system" ]; then PLACE="$T/disk/var.u/lib/skel/.wine"; export WEX_SKEL_PFX=/var/lib/skel/.wine; else PLACE="$E/skel/.wine"; fi
 cuts=0 bad=0 linked=0; list=
 for ((step = 1; step < 400; step += STRIDE)); do
     whole_template; CUT=$step; start "$T/machine.sh"
     # (until the template is linked, and three steps on: the many files after that are made whole, each by itself)
     [ -e "$T/state/cut" ] && [ "$linked" -lt 3 ] || break
-    [ ! -L "$E/skel/.wine/system.reg" ] || linked=$((linked + 1))
+    [ ! -L "$PLACE/system.reg" ] || linked=$((linked + 1))
     cuts=$((cuts + 1)); at=$(cat "$T/state/cut"); : > "$T/state/out"; CUT=0; start "$T/machine.sh"
     line=$(promoted | tr '\n' ';'); [ -z "$line" ] || { bad=$((bad + 1)); list="$list  cut at step $at: $line"$'\n'; }
 done
-if [ $((cuts * STRIDE)) -lt 20 ]; then fail "setup-machine-root.sh: only $cuts cuts: $(tail -5 "$T/state/out")"
-elif [ "$bad" = 0 ]; then pass "setup-machine-root.sh: the machine root is the template's after each of $cuts cuts"
-else fail "setup-machine-root.sh: $bad of $cuts cuts end badly, for example:"$'\n'"$(head -8 <<<"$list" | cut -c1-300)"; fi
+if [ $((cuts * STRIDE)) -lt 20 ]; then fail "setup-machine-root.sh, $place: only $cuts cuts: $(tail -5 "$T/state/out")"
+elif [ "$bad" = 0 ]; then pass "setup-machine-root.sh, $place: the machine root is the template's after each of $cuts cuts"
+else fail "setup-machine-root.sh, $place: $bad of $cuts cuts end badly, for example:"$'\n'"$(head -8 <<<"$list" | cut -c1-300)"; fi
+done
 
 echo
 echo "=== Test Summary: $passed passed, $failed failed ==="
