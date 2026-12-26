@@ -209,6 +209,7 @@ STRINGTABLE
     IDS_ERR_LAST_ADMIN "The last administrator account cannot be removed or changed to a standard account."
     IDS_ERR_LOGGED_IN "The user is logged on. Log the user off and try again."
     IDS_ERR_UNREACHABLE "The accounts service of this computer does not answer."
+    IDS_ERR_UNCERTAIN "The accounts service did not finish in time. The change may have been made: look at the list before you try again."
 }
 
 STRINGTABLE

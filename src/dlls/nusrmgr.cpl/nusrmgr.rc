@@ -177,4 +177,5 @@ STRINGTABLE
     IDS_ERR_DENIED "Only a computer administrator can do this."
     IDS_ERR_UNREACHABLE "The accounts service of this computer does not answer."
     IDS_ERR_BUSY "Another account is being deleted. Try again when that is done."
+    IDS_ERR_UNCERTAIN "The accounts service did not finish in time. The change may have been made: look at the list before you try again."
 }

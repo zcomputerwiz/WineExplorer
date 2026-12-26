@@ -75,6 +75,7 @@ const WCHAR *usr_error_text( DWORD err )
     case NERR_LastAdmin: id = IDS_ERR_LAST_ADMIN; break;
     case ERROR_SHARING_VIOLATION: id = IDS_ERR_LOGGED_IN; break;
     case RPC_S_SERVER_UNAVAILABLE: id = IDS_ERR_UNREACHABLE; break;
+    case RPC_S_CALL_FAILED: id = IDS_ERR_UNCERTAIN; break;
     }
     if (id) return cm_string( id );
     system[0] = 0;
@@ -83,7 +84,8 @@ const WCHAR *usr_error_text( DWORD err )
     return system;
 }
 
-/* the end of every change: nothing for success, the elevation offer for a refusal, a message otherwise */
+/* the end of every change: nothing for success, the elevation offer for a refusal, a message otherwise. TRUE when the list has to be
+ * read again: also when nobody knows whether the change was made */
 static BOOL finish( HWND owner, DWORD err )
 {
     WCHAR text[900];
@@ -95,7 +97,7 @@ static BOOL finish( HWND owner, DWORD err )
         swprintf( text, ARRAY_SIZE(text), cm_string( IDS_USR_ERROR ), usr_error_text( err ) );
         MessageBoxW( owner, text, cm_string( IDS_APPNAME ), MB_OK | MB_ICONERROR );
     }
-    return FALSE;
+    return err == RPC_S_CALL_FAILED;
 }
 
 /* ----------------------------------------------------------------------------------------------- the list */
@@ -300,7 +302,7 @@ static INT_PTR CALLBACK new_user_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM
             }
             if (err)
             {
-                finish( dlg, err );
+                if (finish( dlg, err )) d->created = TRUE;   /* perhaps: the list says so */
                 break;
             }
             d->created = TRUE;

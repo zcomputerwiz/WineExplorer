@@ -143,6 +143,7 @@ image() {
             $cc -O2 -o "/var/tmp/wex-probes/display-probe$a.exe" "$REPO/installer/tests/display-probe.c" -luser32 -lgdi32 ||
             return 1
     done
+    x86_64-w64-mingw32-gcc -O2 -municode -o /var/tmp/wex-probes/tierprobe64.exe "$REPO/scripts/system-tier-probe.c" -ladvapi32 -lntdll || return 1
     xaml_payloads "$REPO/scripts/wex-components.py" || return 1
     if [ -n "$xzip" ]; then part "image: uwpxaml payloads from the cache:$(for z in $xzip; do printf ' %s' "$(basename "$z")"; done) (pins:${xnames:- ?})"
     else part "image: uwpxaml payloads: no cached zip in $xcache, the guests download${xnames:- them}"; fi

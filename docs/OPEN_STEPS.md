@@ -153,7 +153,6 @@ The list of applications to try, with the result of each, is `uwp/APP_SELECTION.
 | OS-141 | A program opened from the results of Search does not start in its own folder | Folder windows and the desktop give the folder (B391, B400) | `wexsearch` gives it with its menu and double click, as the folder window does | S | sometimes, with old programs | after | B391 |
 | OS-143 | The start of an approved program by its file, not its path | The program is held and checked until right before the start | `wexelevate`, at the start | M | nobody sees it | after | |
 | OS-144 | When a shutdown is cancelled, programs that had already agreed to it are not told that it does not come | The question itself, with a way out after 20 seconds | `power_mgmt_execute_action` sends `WM_ENDSESSION` with FALSE to those that said yes | S | seldom: a program that closed its documents on the question | after | |
-| OS-145 | An installation for all users that needs session 0's services in the few seconds in which an update starts them again fails and is undone | The service manager waits up to 15 s for them in the same case | The same short wait in `dlls/msi/syshost.c` before the action fails | S | seldom | after | |
 | OS-96 | Setup onto a RAID volume; XP's question about the resolution at the first start | One disk | `VINTNER_BOOT.md` D4, `INSTALLER_WORK_ORDER.md` | M; S | seldom | after | |
 
 ## 6. Services and what programs ask of the system

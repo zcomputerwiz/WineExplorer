@@ -148,6 +148,7 @@
 #define IDS_ERR_LAST_ADMIN      53
 #define IDS_ERR_LOGGED_IN       54
 #define IDS_ERR_UNREACHABLE     55
+#define IDS_ERR_UNCERTAIN       56
 
 #define IDI_COMPMGMT            1
 

@@ -6,6 +6,16 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## netapi32, msi: limits for a service that does not answer (Wine branch `claude/shared-checks-wine`, 2026-12-26)
+
+* `include/wine/wex_pipe.h`: `wex_pipe_transact_deadline()`, one deadline for the write and the read, and whether the request was written.
+* `dlls/netapi32/wexaccounts.c` uses it, and `wex_pipe_connect()`: 60 s for a call to the accounts service. It waited without a limit. RPC's two codes say how far the call got:
+  1722 (`RPC_S_SERVER_UNAVAILABLE`) when nobody was there, 1726 (`RPC_S_CALL_FAILED`) when the request was sent and no whole answer came, so that the change may have been made. A failed
+  read was 1722 before. User Accounts and Local Users and Groups have a text for 1726 and read the list again.
+* `dlls/msi/syshost.c`: the start of a SYSTEM host has limits: 15 s for session 0's services to come (OS-145: an update starts them again; before, the action failed at once), 60 s for the
+  service's answer, 60 s for the host. What runs in the host has none. The reason of a failure, and how long a start took, are in the install's log.
+* Tests: rows in `s0_accounts_chain` and `c7_msi` with a frozen service.
+
 ## server, ntdll, wineboot: one reader of the boot mode (Wine branch `claude/shared-checks-wine`, 2026-12-26)
 
 * `include/wine/wex_bootmode.h`, new: `wex_boot_mode_read()`, the one reader of `/run/wineexplorer/bootmode`, with the checks that the server and the launcher had (root's own file,

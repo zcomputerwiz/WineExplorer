@@ -6584,6 +6584,21 @@ for f in "$EL/out.SysDll32" "$EL/out.SysDll64" "$EL/out.msi.act"; do
 done
 ok c7_msi_stopped_service_fails_the_install_instead_of_bypassing_it
 msi_s0 sc start wexmsiserver >/dev/null || true
+for i in $(seq 1 40); do msi_s0 sc query wexmsiserver | tr -d '\r' | grep RUNNING >/dev/null && break; sleep 0.25; done
+# a service that hangs (frozen): the install does not wait for ever, and fails. The service goes on afterwards, finds nobody there, and no action
+# runs after all
+t0=$SECONDS
+( sleep 5; pkill -STOP -u "$S0U" -f 'wexmsiserver\.exe' ) & FRZ=$!
+sleep 6
+msi_case c7_msi_hanging_service machinerestart approve 1603
+took=$((SECONDS - t0)); wait "$FRZ" || true
+pkill -CONT -u "$S0U" -f 'wexmsiserver\.exe' || fail "the frozen wexmsiserver is gone"
+sleep 5
+for f in "$EL/out.SysDll32" "$EL/out.SysDll64" "$EL/out.msi.act"; do
+    [ ! -e "$f" ] || { cat "$f" >&2; fail "with a hanging service, an action ran"; }
+done
+[ "$took" -ge 60 ] && [ "$took" -le 240 ] || fail "the install with a hanging service ended after $took s"
+ok c7_msi_a_hanging_service_fails_the_install_after_a_minute
 # a client that connects and says nothing is dropped after the service's deadline
 out="$(wine_as "$ADM" "$ROOT/probes/msisys_probe64.exe" silent 2>&1 | tr -d '\r' || true)"
 ms="$(sed -n 's/^silent=dropped:\([0-9]*\)$/\1/p' <<<"$out")"
@@ -12992,6 +13007,21 @@ stop_helper
 start_helper
 [ "$(as_na "$STD" info alice | st)" = 0 ] || chain_fail "netapi: no recovery after the helper came back"
 ok st_netapi_unreachable_service_is_1722_not_a_local_list
+# a service that hangs (frozen here: its pipe is there, it reads nothing and answers nothing): the caller gets 1726 after a minute, "the call broke
+# off and may have been carried out", and waits no longer. A service that is stopped is 1722, after a few seconds
+pkill -STOP -u "$S0U" -f 'wexaccounts\.exe' || chain_fail "netapi: the accounts service does not run in session 0"
+t0=$SECONDS; OUT="$(as_na "$STD" list)"; took=$((SECONDS - t0))
+pkill -CONT -u "$S0U" -f 'wexaccounts\.exe'
+[ "$(st <<<"$OUT")" = 1726 ] && [ "$took" -ge 55 ] && [ "$took" -le 100 ] || { echo "$OUT" >&2; chain_fail "netapi: a hanging accounts service (after $took s)"; }
+[ "$(as_na "$STD" info alice | st)" = 0 ] || chain_fail "netapi: no recovery after the service went on"
+s0_wine sc stop wexaccounts >/dev/null || true
+for i in $(seq 1 40); do s0_wine sc query wexaccounts 2>/dev/null | tr -d '\r' | grep STOPPED >/dev/null && break; sleep 0.25; done
+t0=$SECONDS; OUT="$(as_na "$STD" list)"; took=$((SECONDS - t0))
+s0_wine sc start wexaccounts >/dev/null || true
+[ "$(st <<<"$OUT")" = 1722 ] && [ "$took" -le 30 ] || { echo "$OUT" >&2; chain_fail "netapi: a stopped accounts service (after $took s)"; }
+for i in $(seq 1 40); do [ "$(as_na "$STD" info alice | st)" = 0 ] && break; sleep 0.5; done
+[ "$(as_na "$STD" info alice | st)" = 0 ] || chain_fail "netapi: no recovery after the service was started again"
+ok st_netapi_a_hanging_service_is_1726_after_a_minute
 # a blank password (docs/BLANK_PASSWORDS.md; B117): refused for a standard user like any change. For an elevated administrator the client
 # sends the empty string, never crypt(""): the helper makes the blank form (SetPasswordMode NONE, no SetPassword) and the reconcile
 # makes the user a member of the logon screen's group. A blank account that is to be disabled is made disabled in the one operation.
