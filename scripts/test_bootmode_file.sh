@@ -46,10 +46,11 @@ for c in "${cases[@]}"; do
 done
 
 if [ -n "$B" ]; then
+    MADE=; [ -d /run/wineexplorer ] || { mkdir /run/wineexplorer && MADE=1; }   # (only the place to mount on)
     # shellcheck disable=SC2016
     unshare --mount --propagation private bash -c '
         B=$1; W=$2; shift 2
-        mkdir -p /run/wineexplorer "$W/etc" && mount -t tmpfs -o mode=755 tmpfs /run/wineexplorer && cp -a /etc/. "$W/etc" && rm -rf "$W/etc/wineexplorer" &&
+        mkdir -p "$W/etc" && mount -t tmpfs -o mode=755 tmpfs /run/wineexplorer && cp -a /etc/. "$W/etc" && rm -rf "$W/etc/wineexplorer" &&
             mount --bind "$W/etc" /etc || exit 1
         export WINEPREFIX=$W/pfx WINEDEBUG=-all; unset DISPLAY WAYLAND_DISPLAY
         for c in "$@"; do
@@ -61,6 +62,7 @@ if [ -n "$B" ]; then
             timeout 60 "$B/server/wineserver" -k; timeout 60 "$B/server/wineserver" -w
             echo "$name|$want|$got"
         done' x "$B" "$W" "${cases[@]}" > "$W/out" || { echo "FAIL the namespace"; F=1; }
+    [ -z "$MADE" ] || rmdir /run/wineexplorer
     while IFS='|' read -r name want got; do
         case $want in 1) w=0x1 ;; 2) w=0x2 ;; 3) w='0x1 cmd' ;; *) w=none ;; esac
         check "SafeBoot\\Option: $name" "$got" "$w"

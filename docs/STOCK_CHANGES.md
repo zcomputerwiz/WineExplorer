@@ -6,6 +6,18 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## server, ntdll, wineboot: one reader of the boot mode (Wine branch `claude/shared-checks-wine`, 2026-12-26)
+
+* `include/wine/wex_bootmode.h`, new: `wex_boot_mode_read()`, the one reader of `/run/wineexplorer/bootmode`, with the checks that the server and the launcher had (root's own file,
+  which nobody else may write, in such a folder, and no link). `server/sysrun.c` and `tools/wex-sysrun` use it. The mode counts as fixed once the file names one;
+  "menu" and a missing file are a normal start for now, since the boot menu may write its choice later.
+* `get_elevation_policy` has a second field in its reply, `boot_mode`, in what was padding: size and protocol number stay. `dlls/ntdll/reg.c`: `__wine_boot_mode()`, a private export. When
+  the server cannot be asked it says normal.
+* `programs/wineboot/wineboot.c` and `src/programs/wexelevate/main.c` ask that function. Both read the file by themselves before, without those checks. The broker approves an
+  administrator's programs without a prompt in Safe Mode.
+* Tests: `scripts/test_bootmode_file.sh`, new: 14 kinds of file, for the reader and for `SafeBoot\Option`. Run on wexgpo2, 2026-12-26, with `test_safemode.py`, `test_wex_sysrun.sh` and
+  six sections of the suite about elevation. A real Safe Mode start (`installer/tests/safe-mode.sh`) is still to be run with it.
+
 ## server: what an AppContainer token opens (BXSRV-47, Wine branch `claude/lowbox-sids`, 2026-12-26)
 
 * `server/token.c`: `create_lowbox_token` takes only a package SID (S-1-15-2-...) as the package and only capability SIDs (S-1-15-3-...) as capabilities, and answers
