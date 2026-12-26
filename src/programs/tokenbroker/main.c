@@ -36,8 +36,6 @@ WINE_DEFAULT_DEBUG_CHANNEL(tokenbroker);
 
 #define TOKENBROKER_IDLE_MS (10 * 60 * 1000)
 
-BOOL CDECL __wine_elevation_enforced(void);  /* ntdll */
-
 static SID *own_sid;
 static DWORD own_session;
 static LONG active_clients;
