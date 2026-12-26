@@ -7,8 +7,10 @@
 # In each state the picture shows the program at its place and size, without its shadow or header bar where it must not have them;
 # afterwards it is back at its place with its size; no layout runs into a time limit. The one with its own frame is then sized by two
 # of its corners and moved by its header bar with a virtual pointer (wex-vpointer.c).
-# COMP and W: the compositor and the wow64 build under test. WLR_RENDERER: pixman (default). KIND: own or windows for one of the
-# two. OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL. About four minutes.
+# Then the group of the program with its own frame ends while its frame is maximized or full screen, by a test hook of the compositor,
+# and is made again: the program must still know its state (it is told a change only, and there is none).
+# COMP and W: the compositor and the wow64 build under test. WLR_RENDERER: pixman (default). KIND: own, windows, again-max or again-fs
+# for one of them. OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL. About six minutes.
 [ -n "$W" ] && [ -x "$COMP" ] || { echo "refusing to run: W and COMP name the builds under test"; exit 2; }
 OUT=${OUT:-/root/wlown-out}
 export WINEPREFIX=${WINEPREFIX:-/root/wlown-pfx}
@@ -30,7 +32,8 @@ R=$(mktemp -d /tmp/wex-own-XXXXXX); chmod 700 "$R"
 export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=${WLR_RENDERER:-pixman} WLR_HEADLESS_OUTPUTS=1 WEX_SHELL_SOCKET=wex-shell-0
 export WLR_RENDERER_ALLOW_SOFTWARE=1
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d"
-unset DISPLAY WAYLAND_DISPLAY
+unset DISPLAY WAYLAND_DISPLAY WEX_TEST_DROP_GROUP
+case $KIND in again-*) export WEX_TEST_DROP_GROUP=1 ;; esac
 mkdir -p "$R/cfg"
 echo '<?xml version="1.0"?><labwc_config><core><decoration>server</decoration></core></labwc_config>' >"$R/cfg/rc.xml"
 "$COMP" -C "$R/cfg" >"$OUT/comp.log" 2>&1 &
@@ -72,11 +75,23 @@ state() { local got
 # drag X Y DX DY: with the button, in three steps
 drag() { "$VP" 1280 800 move $1 $2 sleep 150 down sleep 200 move $(($1 + $3 / 3)) $(($2 + $4 / 3)) sleep 100 \
     move $(($1 + $3 * 2 / 3)) $(($2 + $4 * 2 / 3)) sleep 100 move $(($1 + $3)) $(($2 + $4)) sleep 150 up sleep 300 move 640 790 >>"$OUT/pointer.log" 2>&1; }
+# knows STATE: what the compositor told the program last ends like this ("maximized", "full screen" or a number for neither)
+knows() { local last; last=$(grep '^configure' "$OUT/$kind.txt" | tail -1 | tr -d '\r')
+    [[ $last =~ $1$ ]] && ok "$kind: $2, told: $last" || bad "$kind: $2, told: $last"; }
+start_client() {
+    (cd "$R" && env $1 RESNAP_FSFILE="$R/fs" RESNAP_MAXFILE="$R/max" WAYLAND_DISPLAY=wayland-0 timeout 300 "$TOOLS/resnap-client" "$R/never" 420 300 \
+        >"$OUT/$kind.txt" 2>&1 &)
+    till 20 '[ "$(shot $kind-start)" != "0,0,0,0 0,0,0,0" ]'; sleep 2; start=$(shot $kind-start); echo "$kind: starts at $start"; }
+again() { kind=$1; local start; start_client RESNAP_CSD=1
+    if [ $kind = again-max ]; then touch "$R/max"; state "maximized" "0,40,1280,772 0,0,1280,40"; knows maximized "maximized, hosted again"
+    else touch "$R/fs"; state "full screen" "0,0,1280,800 0,0,0,0"; knows "full screen" "full screen, hosted again"; fi
+    # that it came back shows in what the program is told and in "back": alone it is told its own size without a state
+    grep -q 'test hook: dropping the hosted group' "$OUT/comp.log" || bad "$kind: the group did not end, nothing was tested"
+    rm -f "$R/max" "$R/fs"; state "back" "$start"; knows '[0-9]' "back"
+    pkill -f "$TOOLS/resnap-client"; sleep 2; }
 run() { kind=$1; local i start full max limits
     limits=$(grep -c 'timed out\|safety cap' "$OUT/comp.log")
-    (cd "$R" && env $2 RESNAP_FSFILE="$R/fs" RESNAP_MAXFILE="$R/max" WAYLAND_DISPLAY=wayland-0 timeout 300 "$TOOLS/resnap-client" "$R/never" 420 300 \
-        >"$OUT/$kind.txt" 2>&1 &)
-    till 20 '[ "$(shot $kind-start)" != "0,0,0,0 0,0,0,0" ]'; sleep 2; start=$(shot $kind-start); echo "$kind: starts at $start"
+    start_client $2
     # the area is 420x300, with its header bar in the first 40 rows
     python3 - $kind $start <<'PY' && ok "$kind: starts with its size" || bad "$kind: starts at $start"
 import sys
@@ -105,7 +120,13 @@ PY
     [ $kind = windows ] || { grep -q ' maximized$' "$OUT/$kind.txt" && grep -q ' full screen$' "$OUT/$kind.txt"; } &&
         ok "$kind: the program knows its state" || bad "$kind: the program was not told that it is maximized or full screen"
     pkill -f "$TOOLS/resnap-client"; sleep 2; }
-[ "$KIND" = windows ] || run own RESNAP_CSD=1
-[ "$KIND" = own ] || run windows RESNAP_TITLE=Windows
+case $KIND in
+again-*) again $KIND ;;
+*)  [ "$KIND" = windows ] || run own RESNAP_CSD=1
+    [ "$KIND" = own ] || run windows RESNAP_TITLE=Windows
+    # another compositor each: the hook ends one group
+    [ -n "$KIND" ] || for k in again-max again-fs; do
+        KIND=$k OUT=$OUT/$k WINEPREFIX=$WINEPREFIX-$k TOOLS=$OUT/$k/tools bash "$0" "$@" | grep -v '^PASS wayland'; [ ${PIPESTATUS[0]} = 0 ] || RC=1; done ;;
+esac
 [ $RC = 0 ] && echo "PASS wayland own-frame" || echo "FAIL wayland own-frame"
 exit $RC
