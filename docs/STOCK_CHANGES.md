@@ -6,6 +6,17 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## server: what an AppContainer token opens (BXSRV-47, Wine branch `claude/lowbox-sids`, 2026-12-26)
+
+* `server/token.c`: `create_lowbox_token` takes only a package SID (S-1-15-2-...) as the package and only capability SIDs (S-1-15-3-...) as capabilities, and answers
+  STATUS_INVALID_PARAMETER for any other, as Windows 11 does. `token_sid_present()` looks at the kind too, for tokens that another server describes.
+* `token_user_sid_present()`, new: the user and the groups without the container's SIDs. `token_access_check()` asks it for the entries that allow and for the owner, so that
+  a package, a capability or "all packages" lets nobody in alone. The container's SIDs still count for entries that deny, and in `sd_to_mode()` (`server/file.c`), where the
+  answer lets nobody in.
+* Not done: the second half of Windows' rule, that an entry for the user alone does not let the container in.
+* Tests: `test_lowbox_sids` and `test_lowbox_access` in `dlls/advapi32/tests/security.c`; section `s0_container` of `scripts/test_sysrun_server.sh` with
+  `scripts/token-deny-probe.c`: a standard user's program names the package that an administrator's key, pipe and event let in. Without the change the pipe opens.
+
 ## server, netapi32: one description of the accounts helper's frames, one reader of accounts.map (Wine branch `claude/accounts-one-header`, 2026-12-26)
 
 * `include/wine/wex_accounts_wire.h`, new: the constants and the two structures that `tools/wex-accountsd`, the server, the service `wexaccounts` and
