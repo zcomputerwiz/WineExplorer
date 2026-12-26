@@ -184,8 +184,7 @@ static void close_eb(IExplorerBrowser *eb, HWND hwnd)
     if (hwnd) DestroyWindow(hwnd);
 }
 
-/* Sample raw icon bitmap RGB pixel counts (used for .lnk icons because stock Wine's
- * SIC_OverlayShortcutImage clears alpha outside the 16x16 arrow on 32-bpp sources). */
+/* Sample raw icon bitmap RGB pixel counts, whatever their alpha is: for "not there yet", which a picture that is not drawn must not pass. */
 static void sample_slot_raw_colors(HIMAGELIST himl, int idx, int *red_px, int *green_px, int *blue_px)
 {
     HICON h;
@@ -439,7 +438,7 @@ int wmain(int argc, wchar_t **argv)
         HIMAGELIST himl;
         if (!open_eb(argv[2], FVM_ICON, &eb, &hwnd, &list)) return 2;
         rc |= check_item_color(list, LVSIL_NORMAL, L"healthy_exe", 'g', 4000);
-        rc |= check_item_color_mode(list, LVSIL_NORMAL, L"healthy_lnk", 'g', 4000, TRUE);
+        rc |= check_item_color_mode(list, LVSIL_NORMAL, L"healthy_lnk", 'g', 4000, FALSE);
         himl = (HIMAGELIST)SendMessageW(list, LVM_GETIMAGELIST, LVSIL_NORMAL, 0);
         if (find_item_by_prefix(list, L"dead", &dimg) >= 0)
         {
@@ -471,7 +470,7 @@ int wmain(int argc, wchar_t **argv)
         find_item_by_prefix(list, L"d4", &img);
         pump_ms(1200);
         DeleteFileW(argv[3]); /* release only gate 2 (V:\hang) */
-        rc |= check_item_color_mode(list, LVSIL_NORMAL, L"d2", 'r', 5000, TRUE);
+        rc |= check_item_color_mode(list, LVSIL_NORMAL, L"d2", 'r', 5000, FALSE);
         himl = (HIMAGELIST)SendMessageW(list, LVM_GETIMAGELIST, LVSIL_NORMAL, 0);
         if (find_item_by_prefix(list, L"d1", &img) >= 0)
         {
@@ -563,28 +562,9 @@ int wmain(int argc, wchar_t **argv)
     else if (!wcscmp(mode, L"thumbnails") && argc >= 3)
     {
         IExplorerBrowser *eb = NULL; HWND hwnd = NULL, list = NULL;
-        HIMAGELIST himl;
-        int init_lnk_img = -1, cur_lnk_img = -1, r0 = 0, g0 = 0, b0 = 0, r1 = 0, g1 = 0, b1 = 0;
-        ULONGLONG end;
         if (!open_eb(argv[2], FVM_THUMBNAIL, &eb, &hwnd, &list)) return 2;
-        himl = (HIMAGELIST)SendMessageW(list, LVM_GETIMAGELIST, LVSIL_NORMAL, 0);
-        if (find_item_by_prefix(list, L"healthy_lnk", &init_lnk_img) >= 0)
-            sample_slot_raw_colors(himl, init_lnk_img, &r0, &g0, &b0);
         rc |= check_item_color(list, LVSIL_NORMAL, L"healthy_exe", 'g', 4000);
-        /* Note: DrawIconEx in make_thumbnail writes 0-alpha source pixels if SIC_OverlayShortcutImage
-         * cleared alpha on 32-bpp sources; check healthy_exe (non-shortcut) is green and check
-         * healthy_lnk thumbnail in case DrawIconEx preserved RGB (informational). */
-        end = GetTickCount64() + 1000;
-        do
-        {
-            if (find_item_by_prefix(list, L"healthy_lnk", &cur_lnk_img) >= 0)
-            {
-                sample_slot_raw_colors(himl, cur_lnk_img, &r1, &g1, &b1);
-                if (g1 >= 20) break;
-            }
-            pump_ms(50);
-        } while (GetTickCount64() < end);
-        printf("INFO_THUMB_LNK img=%d->%d g=%d->%d\n", init_lnk_img, cur_lnk_img, g0, g1);
+        rc |= check_item_color(list, LVSIL_NORMAL, L"healthy_lnk", 'g', 4000);
         close_eb(eb, hwnd);
     }
     /* Case: idle-exit DIR1 DIR2 (C4) */
