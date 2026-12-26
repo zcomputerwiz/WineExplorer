@@ -357,10 +357,10 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
         if (lw->saved_style & WS_MAXIMIZE)
         {
             /* it was maximized: back to the work area as it is now, not as it was (a taskbar that moved, another monitor),
-             * with the frame border a maximized window overhangs it by */
+             * with the frame border a maximized window overhangs it by, if it has a frame */
             GetMonitorInfoW( MonitorFromWindow( lw->host, MONITOR_DEFAULTTONEAREST ), &info );
             rect = info.rcWork;
-            InflateRect( &rect, GetSystemMetrics( SM_CXSIZEFRAME ), GetSystemMetrics( SM_CYSIZEFRAME ) );
+            if (!(lw->flags & WEX_WM_NO_BORDER)) InflateRect( &rect, GetSystemMetrics( SM_CXSIZEFRAME ), GetSystemMetrics( SM_CYSIZEFRAME ) );
         }
         /* the z-order is as it was: full screen changed no topmost state (a native that was above stays above) */
         SetWindowPos( lw->host, NULL, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
@@ -1691,6 +1691,19 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         if (lw)
         {
             MINMAXINFO *info = (MINMAXINFO *)lp;
+            MONITORINFO monitor = { sizeof(monitor) };
+
+            /* A program that draws its own frame has a host without a caption, and those are maximized over the whole
+             * monitor. This one leaves the taskbar free, as its program expects (BINT-123). Screen coordinates here, as
+             * win32u takes them. */
+            if ((lw->flags & WEX_WM_NO_BORDER) && !lw->fullscreen &&
+                GetMonitorInfoW( MonitorFromWindow( hwnd, MONITOR_DEFAULTTONEAREST ), &monitor ))
+            {
+                info->ptMaxPosition.x = monitor.rcWork.left;
+                info->ptMaxPosition.y = monitor.rcWork.top;
+                info->ptMaxSize.x = monitor.rcWork.right - monitor.rcWork.left;
+                info->ptMaxSize.y = monitor.rcWork.bottom - monitor.rcWork.top;
+            }
             limit_size( hwnd, lw->min_size, &info->ptMinTrackSize );
             limit_size( hwnd, lw->max_size, &info->ptMaxTrackSize );
             TRACE( "host %p minmax: max size %ldx%ld track %ldx%ld (hints %ux%u, style %#lx)\n", hwnd, info->ptMaxSize.x, info->ptMaxSize.y,
