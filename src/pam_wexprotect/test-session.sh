@@ -24,12 +24,12 @@ clean()
 trap clean EXIT
 chmod 755 "$W"
 cp "$HERE"/*.c "$HERE"/*.h "$HERE"/Makefile "$W/" && cd "$W" || exit 2
-make -s pam_wexprotect.so wex-protect-revoke test-keyring LAB="-DACCOUNTS_MAP='\"$W/accounts.map\"'" || exit 2
+make -s WINE_INCLUDE="$HERE/../../wine/include" pam_wexprotect.so wex-protect-revoke test-keyring LAB="-DACCOUNTS_MAP='\"$W/accounts.map\"'" || exit 2
 chmod 755 test-keyring wex-protect-revoke
 
 useradd -m -s /bin/bash "$U" || exit 2
 ID="$(id -u "$U")"; H="$(getent passwd "$U" | cut -d: -f6)"; SID="S-1-5-21-1-2-3-$ID"
-printf 'WEXACCOUNTS 1 1 1 2 3 9999\n%s %s 0123456789abcdef active 21 1 2 3 %s\n' "$U" "$ID" "$ID" > accounts.map; chmod 640 accounts.map
+printf 'WEXACCOUNTS 1 1 99999 1 2 3\n%s %s 0123456789abcdef0123456789abcdef active 21 1 2 3 %s\n' "$U" "$ID" "$ID" > accounts.map; chmod 640 accounts.map
 FILE="$H/.local/share/wineexplorer/protect/$SID"
 PASSWORD="$(head -c 18 /dev/urandom | base64)"; printf '%s:%s\n' "$U" "$PASSWORD" | chpasswd
 printf '#!/bin/sh\ncat "%s/pw"\n' "$W" > askpass; chmod 700 askpass; (umask 077; printf '%s\n' "$PASSWORD" > pw)
@@ -38,6 +38,8 @@ printf '#!/bin/sh\ncat "%s/pw"\n' "$W" > askpass; chmod 700 askpass; (umask 077;
 cp -a /etc/pam.d pam.d
 sed -i "/pam_deny.so/a auth optional $W/pam_wexprotect.so" pam.d/common-auth
 echo "session optional $W/pam_wexprotect.so" >> pam.d/common-session
+# (without a line there the module keeps its net, 4.9.11, and a reset then closes nothing)
+echo "password optional $W/pam_wexprotect.so" >> pam.d/common-password
 mount --bind "$W/pam.d" /etc/pam.d || exit 2
 
 ssh-keygen -q -t ed25519 -N '' -f hostkey; ssh-keygen -q -t ed25519 -N '' -f userkey

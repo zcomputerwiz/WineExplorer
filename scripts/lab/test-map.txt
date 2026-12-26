@@ -113,6 +113,9 @@ wine:include/wine/server_protocol.h     normalsuite,t1suite,lab
 wine:include/wine/wex_session0.h        normalsuite,t1suite,lab
 wine:include/wine/wex_eventlog.h        normalsuite
 wine:include/wine/wex_accounts.h        normalsuite
+wine:include/wine/wex_accounts_wire.h   py:scripts/test_accountsd.py,normalsuite
+wine:include/wine/wex_accounts_map.h    sh:scripts/test_accounts_map.sh,sh:scripts/test_protect_package.sh,normalsuite
+wine:include/wine/wex_accounts_status.h sh:scripts/test_accounts_map.sh,sh:scripts/test_protect_package.sh,normalsuite
 wine:include/wine/internal_lock.h       normalsuite
 wine:include/wine/wex_msisys.h          normalsuite
 wine:dlls/msi/*                         normalsuite,image

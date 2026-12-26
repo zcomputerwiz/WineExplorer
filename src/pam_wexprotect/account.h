@@ -26,6 +26,8 @@
 #include <stdint.h>
 #include <sys/types.h>
 
+#include "wine/wex_accounts_status.h"
+
 struct account
 {
     uint8_t sid[28];        /* S-1-5-21-a-b-c-rid */
@@ -34,7 +36,10 @@ struct account
     int     domain;         /* a domain account of version 2 of the map */
 };
 
-/* 0 when the map has exactly one active record of this name and uid */
-int account_lookup( const char *name, uid_t uid, struct account *account );
+/* WEX_ACCOUNT_OK: the map has an active record of this name and uid; WEX_ACCOUNT_UNKNOWN: it has none, or there is no map at all (a
+ * machine before setup). Anything else: the map is refused, as the server refuses it, and nothing is known about any account */
+enum wex_account_status account_lookup( const char *name, uid_t uid, struct account *account );
+/* in words, for the log */
+const char *account_refusal( enum wex_account_status status );
 
 #endif /* ACCOUNT_H */

@@ -18,6 +18,8 @@
  *        bwo10svc.exe set NAME LEVEL                ChangeServiceConfig2 SERVICE_CONFIG_LAUNCH_PROTECTED, and as a
  *                                                   control SERVICE_CONFIG_DELAYED_AUTO_START_INFO (0)
  *        bwo10svc.exe svc                           the service itself
+ *        bwo10svc.exe medium MODE ARGS...           the same program in MODE with a copy of its token at Medium integrity
+ * A mode may be followed by "--out FILE", for a program that has no console (an elevated one).
  * Own test program (MinGW, 64- and 32-bit), lab only: the shipped server refuses every protection level. */
 #include <windows.h>
 #include <winternl.h>
@@ -310,8 +312,47 @@ static int do_set( const char *name, DWORD level )
     return 0;
 }
 
+/* an elevated administrator's token whose integrity was lowered still has Administrators enabled */
+static int do_medium( int argc, char **argv )
+{
+    SID_IDENTIFIER_AUTHORITY authority = SECURITY_MANDATORY_LABEL_AUTHORITY;
+    STARTUPINFOA si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    TOKEN_MANDATORY_LABEL label = { { NULL, SE_GROUP_INTEGRITY } };
+    HANDLE token, copy;
+    char path[MAX_PATH], cmd[2048];
+    DWORD code = 1;
+    int i;
+
+    AllocateAndInitializeSid( &authority, 1, SECURITY_MANDATORY_MEDIUM_RID, 0, 0, 0, 0, 0, 0, 0, &label.Label.Sid );
+    if (!OpenProcessToken( GetCurrentProcess(), TOKEN_ALL_ACCESS, &token ) ||
+        !DuplicateTokenEx( token, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenPrimary, &copy ) ||
+        !SetTokenInformation( copy, TokenIntegrityLevel, &label, sizeof(label) + GetLengthSid( label.Label.Sid ) ))
+    {
+        printf( "ROW medium token | error %lu\n", GetLastError() );
+        return 1;
+    }
+    GetModuleFileNameA( NULL, path, MAX_PATH );
+    snprintf( cmd, sizeof(cmd), "\"%s\"", path );
+    for (i = 2; i < argc; i++) snprintf( cmd + strlen(cmd), sizeof(cmd) - strlen(cmd), " \"%s\"", argv[i] );
+    if (!CreateProcessAsUserA( copy, path, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi ))
+    {
+        printf( "ROW medium start | error %lu\n", GetLastError() );
+        return 1;
+    }
+    WaitForSingleObject( pi.hProcess, 60000 );
+    GetExitCodeProcess( pi.hProcess, &code );
+    return code;
+}
+
 int main( int argc, char **argv )
 {
+    if (argc >= 3 && !strcmp( argv[1], "medium" )) return do_medium( argc, argv );
+    if (argc >= 4 && !strcmp( argv[argc - 2], "--out" ))
+    {
+        if (!freopen( argv[argc - 1], "w", stdout )) return 1;
+        argc -= 2;
+    }
     setvbuf( stdout, NULL, _IONBF, 0 );
     if (argc >= 2 && !strcmp( argv[1], "svc" ))
     {

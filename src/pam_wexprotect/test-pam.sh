@@ -16,7 +16,8 @@ chmod 755 "$W"
 pw() { head -c 18 /dev/urandom | base64; }
 pass() { N=$((N+1)); echo "$1=PASS"; }
 bad() { N=$((N+1)); F=$((F+1)); echo "$1=FAIL ${2:-}"; }
-clean() { [ -z "${ETC:-}" ] || umount -l /etc; pkill -9 -u "$U" 2>/dev/null; userdel -r "$U" >/dev/null 2>&1; rm -rf "$W"; }
+second_name_off() { [ -z "${LOCAL:-}" ] || { userdel "$U" 2>/dev/null; U="$LOCAL"; LOCAL=; }; }   # (without -r: the home is the first one's)
+clean() { [ -z "${ETC:-}" ] || umount -l /etc; second_name_off; pkill -9 -u "$U" 2>/dev/null; userdel -r "$U" >/dev/null 2>&1; rm -rf "$W"; }
 trap clean EXIT
 clean 2>/dev/null; mkdir -p "$W"; chmod 755 "$W"
 
@@ -27,12 +28,12 @@ settings ""
 
 # the module, looking for its map and for lightdm here
 cp "$HERE"/*.c "$HERE"/*.h "$HERE"/Makefile "$W/" && cd "$W" || exit 2
-make -s pam_wexprotect.so wex-protect-blank test-keyring test-domain LAB="-DACCOUNTS_MAP='\"$W/accounts.map\"' -DLIGHTDM='\"$W/lightdm\"'" || exit 2
+make -s WINE_INCLUDE="$HERE/../../wine/include" pam_wexprotect.so wex-protect-blank test-keyring test-domain LAB="-DACCOUNTS_MAP='\"$W/accounts.map\"' -DLIGHTDM='\"$W/lightdm\"'" || exit 2
 chmod 755 test-keyring test-domain wex-protect-blank
 
 useradd -m -s /bin/sh "$U" || exit 2
 ID="$(id -u "$U")"; H="$(getent passwd "$U" | cut -d: -f6)"; SID="S-1-5-21-1-2-3-$ID"
-printf 'WEXACCOUNTS 1 1 1 2 3 9999\n%s %s 0123456789abcdef active 21 1 2 3 %s\n' "$U" "$ID" "$ID" > accounts.map
+printf 'WEXACCOUNTS 1 1 99999 1 2 3\n%s %s 0123456789abcdef0123456789abcdef active 21 1 2 3 %s\n' "$U" "$ID" "$ID" > accounts.map
 chmod 640 accounts.map
 FILE="$H/.local/share/wineexplorer/protect/$SID"
 
@@ -232,7 +233,7 @@ rm -rf "$H/.local"; setpw "$A"
 # the same through wexhost, by a Wine program of the account (what then opens real data: the suite's s0_dpapi_logon): the helper at its real place, a stand-in for AccountsService (the account's name)
 if [ -n "${WEXPT_WINE:-}" ]; then
     LSID="$SID"; LFILE="$FILE"; cp accounts.map "$W/map"; SID=S-1-5-21-0-0-0-1000; FILE="$(dirname "$LFILE")/$SID"   # what Wine calls the user of a plain prefix
-    printf 'WEXACCOUNTS 1 0 0 0 1000 9999\n%s %s 0123456789abcdef active 21 0 0 0 1000\n' "$U" "$ID" > accounts.map
+    printf 'WEXACCOUNTS 1 1 99999 1 2 3\n%s %s 0123456789abcdef0123456789abcdef active 21 0 0 0 1000\n' "$U" "$ID" > accounts.map
     [ -d /usr/local/libexec ] && L=/usr/local/libexec || L=/usr/local
     mount -t tmpfs -o mode=755 tmpfs $L && mkdir -p /usr/local/libexec/wineexplorer && cp "$W/wex-protect-blank" /usr/local/libexec/wineexplorer/ && mkdir -m 777 "$W/wine" || exit 2
     x86_64-w64-mingw32-gcc -O2 -Wall -o "$W/wine/call.exe" "$HERE/test-blank-call.c" && chmod 755 "$W/wine/call.exe" || exit 2
@@ -291,9 +292,18 @@ cat "$W/cp" > pam.d/common-password; drop; logon login "$C"; drop; logon login "
 rm -rf "$H/.local"; setpw "$A"
 
 # not in the map: nothing is made, the logon works
-rm -rf "$H/.local"; printf 'WEXACCOUNTS 1 1 1 2 3 9999\n' > accounts.map
+rm -rf "$H/.local"; printf 'WEXACCOUNTS 1 1 99999 1 2 3\n' > accounts.map
 logon login "$A" && [ ! -e "$FILE" ] && pass unknown_account_is_left_alone || bad unknown_account_is_left_alone
-printf 'WEXACCOUNTS 2 1 1 2 3 9999 4 5 6 LAB\n%s %s 0123456789abcdef active domain 21 4 5 6 1105\n' "$U" "$ID" > accounts.map
+# a map that the server refuses (here: a line behind the account's own that is none) is none for the module either
+printf 'WEXACCOUNTS 1 1 99999 1 2 3\n%s %s 0123456789abcdef0123456789abcdef active 21 1 2 3 %s\nnobody\n' "$U" "$ID" "$ID" > accounts.map
+said() { journalctl -q --no-pager -o cat --since "@$SINCE" 2>/dev/null | grep -c "pam_wexprotect: the accounts map is refused .* of $U "; }
+SINCE=$(date +%s); logon login "$A" && [ ! -e "$FILE" ] && pass damaged_map_is_no_map || bad damaged_map_is_no_map
+sleep 1; [ "$(said)" -ge 1 ] && pass damaged_map_is_in_the_log || bad damaged_map_is_in_the_log
+printf 'WEXACCOUNTS 1 1 99999 1 2 3\n' > accounts.map; sleep 1; SINCE=$(date +%s); logon login "$A"; mv accounts.map "$W/away"; logon login "$A"; mv "$W/away" accounts.map
+sleep 1; [ "$(said)" = 0 ] && pass unknown_account_and_no_map_are_not || bad unknown_account_and_no_map_are_not
+# a domain account is called DOMAIN\user in the map and by Winbind: here a second name of the same uid
+LOCAL="$U"; U="LAB\\$LOCAL"; useradd --badname -o -u "$ID" -g "$(id -g "$LOCAL")" -M -d "$H" -s /bin/sh "$U" || bad domain_second_name; setpw "$A"
+printf 'WEXACCOUNTS 2 1 99999 1 2 3 4 5 6 LAB\n%s %s 0123456789abcdef0123456789abcdef active domain 21 4 5 6 1105\n' "$U" "$ID" > accounts.map
 # a domain account (4.9.10), without a controller: its password is the local one here, and a password "changed elsewhere" is one that root sets
 LSID="$SID"; LFILE="$FILE"; SID=S-1-5-21-4-5-6-1105; FILE="$(dirname "$LFILE")/$SID"
 dom() { setpriv --reuid "$ID" --regid "$ID" --clear-groups "$W/test-domain" "$SID" "$(dirname "$FILE")" "$1" 2>&1; }
@@ -316,7 +326,8 @@ logon login "$C"; want domain_the_new_password_opens_it $'records=1\nrecord=0 op
 # the last logoff takes a kept key too
 drop; setpw "$A"; logon login "$A"; kept domain_kept_again yes; drop; kept domain_revoke_takes_the_kept_key no
 rm -f "$(dirname "$FILE")/secret"; SID="$LSID"; FILE="$LFILE"
-printf 'WEXACCOUNTS 1 1 1 2 3 9999\n%s %s 0123456789abcdef active 21 1 2 3 %s\n' "$U" "$ID" "$ID" > accounts.map
+second_name_off; setpw "$A"
+printf 'WEXACCOUNTS 1 1 99999 1 2 3\n%s %s 0123456789abcdef0123456789abcdef active 21 1 2 3 %s\n' "$U" "$ID" "$ID" > accounts.map
 # a home that is not there yet
 mv "$H" "$H.away"; logon login "$A" && [ ! -e "$H" ] && pass no_home_is_no_failure || bad no_home_is_no_failure; mv "$H.away" "$H"
 

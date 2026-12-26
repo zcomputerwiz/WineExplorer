@@ -353,10 +353,18 @@ static int prepare_job( const char *user, struct job *job, char *buf, size_t siz
 {
     struct passwd *found;
     struct spwd sp, *entry = NULL;
+    enum wex_account_status status;
     char *shadow_buf;
 
     if (getpwnam_r( user, &job->pw, buf, size, &found ) || !found || job->pw.pw_uid < FIRST_UID) return 0;
-    if (account_lookup( job->pw.pw_name, job->pw.pw_uid, &job->account )) return 0;
+    if ((status = account_lookup( job->pw.pw_name, job->pw.pw_uid, &job->account )))
+    {
+        /* the module is optional: it cannot hold up a logon or a change of the password, but it says what they leave behind */
+        if (status != WEX_ACCOUNT_UNKNOWN)
+            syslog( LOG_AUTHPRIV | LOG_WARNING, "pam_wexprotect: the accounts map is refused (%d: %s): protected data of %s stays closed at a logon, "
+                    "and a new password does not open it", status, account_refusal( status ), job->pw.pw_name );
+        return 0;
+    }
     if (job->account.domain) return 1;  /* its password is the domain's: no shadow entry says anything about it */
     if (!sees_changes())
     {

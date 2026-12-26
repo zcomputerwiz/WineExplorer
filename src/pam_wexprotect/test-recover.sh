@@ -59,7 +59,7 @@ elsewhere 1
 ENTRY=$(pc getent passwd "$U"); ID=$(cut -d: -f3 <<<"$ENTRY"); GID=$(cut -d: -f4 <<<"$ENTRY"); H=$(cut -d: -f6 <<<"$ENTRY"); SID=$(pc wbinfo -n "$U" | cut -d' ' -f1)
 [ -n "$ID" ] && [ "${SID#S-1-5-21-}" != "$SID" ] || { echo "no such user: $ENTRY"; exit 1; }
 SUB=$(sed 's/^S-1-5-21-//; s/-/ /g' <<<"$SID")
-printf 'WEXACCOUNTS 2 1 1 2 3 9999 %s %s\n%s %s 0123456789abcdef active domain 21 %s\n' "${SUB% *}" "$FLAT" "$U" "$ID" "$SUB" > "$P/etc/wineexplorer/accounts.map"
+printf 'WEXACCOUNTS 2 1 99999 1 2 3 %s %s\n%s %s 0123456789abcdef0123456789abcdef active domain 21 %s\n' "${SUB% *}" "$FLAT" "$U" "$ID" "$SUB" > "$P/etc/wineexplorer/accounts.map"
 rm -rf "$P$H" "$M/run/user/$ID"; mkdir -p "$P$H" "$M/run/user/$ID"; chown "$ID:$GID" "$P$H" "$M/run/user/$ID"; chmod 700 "$P$H" "$M/run/user/$ID"
 FOLDER=$H/.local/share/wineexplorer/protect; RUN=$M/run/user/$ID/wexprotect
 

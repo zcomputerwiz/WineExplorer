@@ -40,58 +40,12 @@
 
 #include <stdint.h>
 
-#define WEXA_MAGIC       0x41584557u    /* "WEXA" */
-#define WEXA_VERSION     1
-#define WEXA_MAX_FRAME   65536
-#define WEXA_MAX_STR     255
-#define WEXA_SOCKET      "/run/wineexplorer/accounts.sock"
-#define WEXA_CONFIG      "/etc/wineexplorer/accountsd.conf"
-
-enum wexa_op
-{
-    WEXA_LIST_USERS = 1, WEXA_GET_USER, WEXA_ADMIN_MEMBERS, WEXA_CREATE_USER, WEXA_DELETE_USER, WEXA_RENAME_USER,
-    WEXA_SET_FULLNAME, WEXA_SET_LOCKED, WEXA_SET_TYPE, WEXA_SET_PASSWORD, WEXA_START_SYNC, WEXA_OP_LAST
-};
-
-/* what the server says about the caller: it allows a class of operation, never more */
-enum wexa_verdict
-{
-    WEXA_VERDICT_NONE = 0,       /* no caller: everything refused */
-    WEXA_VERDICT_USER = 1,       /* an authenticated caller: the reads */
-    WEXA_VERDICT_ELEVATED = 2    /* a real user's elevated administrator token: the changes and the sync */
-};
-
-enum wexa_status
-{
-    WEXA_OK = 0, WEXA_DENIED, WEXA_NOT_FOUND, WEXA_EXISTS, WEXA_BAD_ARGUMENT, WEXA_LOGGED_IN, WEXA_BUSY,
-    WEXA_UNAVAILABLE, WEXA_LAST_ADMIN, WEXA_BAD_REQUEST,
-    /* made by the Windows-side service, never by the helper: the change was made, and the account map had not shown it
-     * after the wait (about 10 s). The client treats it as success with a warning. */
-    WEXA_SYNC_PENDING,
-    WEXA_BLANK_REFUSED,   /* a blank password is refused on this machine: PAM still accepts empty passwords outside the greeter */
-    /* DeleteUser with remove_files=1 was sent and had not answered after about 8 s; it continues on the bus */
-    WEXA_DELETE_PENDING
-};
-
-struct wexa_request
-{
-    uint32_t magic;          /* WEXA_MAGIC */
-    uint16_t version;        /* WEXA_VERSION */
-    uint16_t op;             /* enum wexa_op */
-    uint32_t request_id;     /* echoed in the reply */
-    uint32_t flags;          /* 0 */
-    uint32_t verdict;        /* enum wexa_verdict */
-    uint32_t caller_uid;     /* the caller's unix uid, from the link: the account that must not remove itself */
-    uint32_t body_len;
-};
-
-struct wexa_reply
-{
-    uint32_t magic;
-    uint16_t version;
-    uint16_t status;         /* enum wexa_status */
-    uint32_t request_id;
-    uint32_t body_len;
-};
+/* the constants and the two structures: in the Wine tree, since its server and netapi32 speak this too. This file is in
+ * src/include, or, in an assembled Wine tree, beside the folder wine/ */
+#if __has_include("wine/wex_accounts_wire.h")
+#include "wine/wex_accounts_wire.h"
+#else
+#include "../../wine/include/wine/wex_accounts_wire.h"
+#endif
 
 #endif

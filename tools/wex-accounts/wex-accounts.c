@@ -294,7 +294,7 @@ static int save_map( int dir, const struct account_map *map, gid_t group, int fr
     }
     if ((fd = openat( dir, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600 )) == -1) return 0;
     /* fchmod constrains inherited default ACL masks; no group may write. */
-    if (fchown( fd, 0, group ) || fchmod( fd, 0640 ) || !no_access_acl( fd )) goto done;
+    if (fchown( fd, 0, group ) || fchmod( fd, 0640 ) || !wex_sysrun_conf_no_acl( fd )) goto done;
     if (!(f = fdopen( fd, "w" ))) goto done;
     if (map->version == 2)
         fprintf( f, "WEXACCOUNTS 2 %llu %llu %u %u %u %u %u %u %s\n",
@@ -335,7 +335,7 @@ static int checked_lock( int dir )
     int fd = openat( dir, ".accounts.lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600 );
     if (fd == -1)
     { protection_error( ".accounts.lock", strerror(errno), -1, (gid_t)-1 ); return -1; }
-    if (fstat( fd, &st ) || !S_ISREG( st.st_mode ) || st.st_uid || (st.st_mode & 0077) || st.st_nlink != 1 || !no_access_acl( fd ))
+    if (fstat( fd, &st ) || !S_ISREG( st.st_mode ) || st.st_uid || (st.st_mode & 0077) || st.st_nlink != 1 || !wex_sysrun_conf_no_acl( fd ))
     {
         protection_error( ".accounts.lock", "unsafe lock metadata or ACL", fd, (gid_t)-1 );
         close( fd ); return -1;
@@ -362,7 +362,7 @@ static int mark_initialized( int dir )
     int fd = openat( dir, ".accounts.initialized", O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600 );
     int ok;
     if (fd == -1) return 0;
-    ok = !fstat( fd, &st ) && S_ISREG( st.st_mode ) && !st.st_uid && !(st.st_mode & 0077) && st.st_nlink == 1 && no_access_acl( fd ) &&
+    ok = !fstat( fd, &st ) && S_ISREG( st.st_mode ) && !st.st_uid && !(st.st_mode & 0077) && st.st_nlink == 1 && wex_sysrun_conf_no_acl( fd ) &&
          !fsync( fd ) && !fsync( dir );
     close( fd );
     return ok;
@@ -518,7 +518,7 @@ static int record_domain_groups( int dir, const struct account_map *map, gid_t g
     }
     if ((fd = openat( dir, ".domain-groups.new", O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600 )) == -1)
         goto done;
-    if (fchown( fd, 0, group ) || fchmod( fd, 0640 ) || !no_access_acl( fd ) || !(f = fdopen( fd, "w" ))) goto done;
+    if (fchown( fd, 0, group ) || fchmod( fd, 0640 ) || !wex_sysrun_conf_no_acl( fd ) || !(f = fdopen( fd, "w" ))) goto done;
     fd = -1;
     fprintf( f, "WEXGROUPS 1\n%s%s", keep, r->key );
     for (j = 0; j < count; j++) fprintf( f, " %u", rids[j] );
