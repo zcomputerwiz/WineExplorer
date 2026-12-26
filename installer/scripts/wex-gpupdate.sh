@@ -71,15 +71,12 @@ if [ "${1:-}" = --logon ]; then
     LOGON_MAP=${WEX_ACCOUNTS_MAP:-/etc/wineexplorer/accounts.map}
     case $LOGON_NAME in ""|-*|*[!A-Za-z0-9._\\\ \$@-]*) echo "wex-gpupdate: --logon: not a user name"; exit 0 ;; esac
     [ -r "$LOGON_MAP" ] || exit 0
-    # its record, as the loop over the map further down reads them: the one of that name; else, by the plain name, a domain account's
-    # (never a local account's for a domain user of the same plain name: it is somebody else). The name goes in through the environment:
-    # awk -v would turn the backslash of LAB\alice into an escape
+    # its record, as the loop over the map further down reads them, by exactly that name, in any case. The caller has PAM's name: a domain
+    # account is DOMAIN\user there, as in the map, and a name without a domain is a local account's. Another record with the same plain name
+    # is somebody else's. The name goes in through the environment: awk -v would turn the backslash of LAB\alice into an escape
     LOGON_REC=$(wex_accounts_records "$LOGON_MAP" | WEX_WANT="$LOGON_NAME" awk '
-        function plain(s) { sub(/^.*\\/, "", s); return s }
         BEGIN { want = tolower(ENVIRON["WEX_WANT"]) }
-        tolower($1) == want { found = $0; exit }
-        index($1, "\\") && other == "" && plain(tolower($1)) == plain(want) { other = $0 }
-        END { if (found != "") print found; else if (other != "") print other }')
+        tolower($1) == want { print; exit }')
     [ -n "$LOGON_REC" ] || { echo "wex-gpupdate: --logon $LOGON_NAME: no active record in the accounts map"; exit 0; }
     read -r _ logon_kind ONLY_SID <<<"$LOGON_REC"
     LOGON_GPO=$MACHINE_ROOT/drive_c/windows/system32
