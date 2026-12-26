@@ -623,5 +623,7 @@ one, else the mode's) and get only the label: no DACL of them was measured.
   (`stored_sd_inherited`) and the reading of the attribute (`read_stored_sd`) were single already.
 - Tests unchanged at both widths: advapi32:security the 4 old failures and the lab-only 4412, ntdll:file 8, kernel32:file 7.
 
-**Still owed.** advapi32, shell32 and msi as an ordinary user (not root) on an installed
-system; `scripts/test_b3_machine_root.sh` with the removal row.
+`scripts/test_b3_machine_root.sh`: 24 rows pass, `b3_stored_descriptor_removed` among them.
+
+**Still owed.** advapi32, shell32 and msi as an ordinary user (not root) on an installed system; the create cost (the
+bench waits for the timing lock).
