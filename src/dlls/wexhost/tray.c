@@ -479,14 +479,17 @@ static BOOL svg_looks_like(const unsigned char *buf, size_t len)
             i = (size_t)(end - buf) + 3;
             continue;
         }
-        if (match_ci(buf, len, i, "<svg") || match_ci(buf, len, i, "<?xml")) return TRUE;
+        if (match_ci(buf, len, i, "<svg") || match_ci(buf, len, i, "<?xml") ||
+            match_ci(buf, len, i, "<!doctype svg")) return TRUE;
         return FALSE;
     }
     return FALSE;
 }
 
-/* Reject XML entities/DTD, XInclude, foreignObject, CSS @import, non-fragment url(...),
- * and non-fragment href/xlink:href/src attribute values while allowing xmlns namespace URIs. */
+/* C1: reject XML entities, DOCTYPE with an internal subset ('[' before '>'),
+ * XInclude, foreignObject, CSS @import, non-fragment url(...), and non-fragment
+ * href/xlink:href/src attribute values. Plain "<!DOCTYPE svg PUBLIC ...>" lines
+ * without '[' and xmlns namespace URIs are allowed. */
 static BOOL svg_has_forbidden_ref(const unsigned char *buf, size_t len)
 {
     size_t i;
@@ -496,10 +499,19 @@ static BOOL svg_has_forbidden_ref(const unsigned char *buf, size_t len)
         if (c == '<')
         {
             if (match_ci(buf, len, i, "<!entity") ||
-                match_ci(buf, len, i, "<!doctype") ||
                 match_ci(buf, len, i, "<xi:include") ||
                 match_ci(buf, len, i, "<foreignobject"))
                 return TRUE;
+            if (match_ci(buf, len, i, "<!doctype"))
+            {
+                size_t j = i + 9;
+                while (j < len && buf[j] != '>')
+                {
+                    if (buf[j] == '[') return TRUE;
+                    j++;
+                }
+                if (j >= len) return TRUE;
+            }
         }
         else if (c == '@' && match_ci(buf, len, i, "@import"))
         {
@@ -583,8 +595,8 @@ static BOOL decode_svg_mem(const unsigned char *buf, size_t len, int target_size
 
     if (p_rsvg_get_intrinsic_size(handle, &sw, &sh))
     {
-        if (!isfinite(sw) || !isfinite(sh) || sw <= 0.0 || sh <= 0.0 ||
-            sw > (double)WEX_ICON_MAX_SOURCE_DIM || sh > (double)WEX_ICON_MAX_SOURCE_DIM)
+        /* C1: SVG is always rendered into a surface of at most 64x64, so any finite positive size is safe. */
+        if (!isfinite(sw) || !isfinite(sh) || sw <= 0.0 || sh <= 0.0)
         {
             p_rsvg_g_object_unref(handle);
             return FALSE;
@@ -623,6 +635,13 @@ static BOOL decode_svg_mem(const unsigned char *buf, size_t len, int target_size
     p_cairo_surface_flush(surface);
     data = p_cairo_image_surface_get_data(surface);
     stride = p_cairo_image_surface_get_stride(surface);
+    if (!data || stride <= 0)
+    {
+        p_cairo_destroy(cr);
+        p_cairo_surface_destroy(surface);
+        p_rsvg_g_object_unref(handle);
+        return FALSE;
+    }
     for (y = 0; y < dh; y++)
     {
         const uint32_t *row = (const uint32_t *)(data + (size_t)y * (size_t)stride);
@@ -650,36 +669,94 @@ static BOOL decode_svg_mem(const unsigned char *buf, size_t len, int target_size
     return TRUE;
 }
 
-static BOOL check_raster_header_dims(const unsigned char *buf, size_t len)
+/* C2: allow only PNG and XPM for theme icons, plus GIF, BMP and JPEG for an
+ * explicit absolute path given by a program. Check magic bytes AND header
+ * dimensions strictly before gdk-pixbuf ever creates a loader (so TIFF, ICNS,
+ * ANI, TGA, etc. are never handed to any loader module). */
+static BOOL check_raster_format_and_dims(const unsigned char *buf, size_t len, BOOL allow_extra)
 {
     /* PNG: 8-byte signature + length(4) + "IHDR"(4) + width(4 BE) + height(4 BE) */
     if (len >= 24 && !memcmp(buf, "\x89PNG\r\n\x1a\n", 8) && !memcmp(buf + 12, "IHDR", 4))
     {
         uint32_t w = ((uint32_t)buf[16] << 24) | ((uint32_t)buf[17] << 16) | ((uint32_t)buf[18] << 8) | buf[19];
         uint32_t h = ((uint32_t)buf[20] << 24) | ((uint32_t)buf[21] << 16) | ((uint32_t)buf[22] << 8) | buf[23];
-        if (!w || !h || w > WEX_ICON_MAX_SOURCE_DIM || h > WEX_ICON_MAX_SOURCE_DIM) return FALSE;
+        return w > 0 && h > 0 && w <= WEX_ICON_MAX_SOURCE_DIM && h <= WEX_ICON_MAX_SOURCE_DIM;
     }
+    /* XPM: leading XPM header comment (after optional whitespace), check "<w> <h> <colors> <cpp>" */
+    {
+        size_t i = 0;
+        while (i < len && isspace(buf[i])) i++;
+        if (i + 9 <= len && !memcmp(buf + i, "/* XPM */", 9))
+        {
+            const unsigned char *q = memchr(buf + i + 9, '"', len - (i + 9));
+            int w = 0, h = 0, colors = 0, cpp = 0;
+            if (!q) return FALSE;
+            q++;
+            {
+                char hdr[128];
+                size_t avail = len - (size_t)(q - buf);
+                if (avail >= sizeof(hdr)) avail = sizeof(hdr) - 1;
+                memcpy(hdr, q, avail);
+                hdr[avail] = 0;
+                if (sscanf(hdr, "%d %d %d %d", &w, &h, &colors, &cpp) != 4) return FALSE;
+            }
+            return w > 0 && h > 0 && w <= WEX_ICON_MAX_SOURCE_DIM && h <= WEX_ICON_MAX_SOURCE_DIM &&
+                   colors > 0 && colors <= 65536 && cpp > 0 && cpp <= 8;
+        }
+    }
+    if (!allow_extra) return FALSE;
+
     /* GIF: "GIF87a" / "GIF89a" + width(2 LE) + height(2 LE) */
-    else if (len >= 10 && (!memcmp(buf, "GIF87a", 6) || !memcmp(buf, "GIF89a", 6)))
+    if (len >= 10 && (!memcmp(buf, "GIF87a", 6) || !memcmp(buf, "GIF89a", 6)))
     {
         uint32_t w = (uint32_t)buf[6] | ((uint32_t)buf[7] << 8);
         uint32_t h = (uint32_t)buf[8] | ((uint32_t)buf[9] << 8);
-        if (!w || !h || w > WEX_ICON_MAX_SOURCE_DIM || h > WEX_ICON_MAX_SOURCE_DIM) return FALSE;
+        return w > 0 && h > 0 && w <= WEX_ICON_MAX_SOURCE_DIM && h <= WEX_ICON_MAX_SOURCE_DIM;
     }
-    /* BMP: "BM" + ... + DIB header size(4) + width(4 LE) + height(4 LE) for BITMAPINFOHEADER+ */
-    else if (len >= 26 && buf[0] == 'B' && buf[1] == 'M')
+    /* BMP: "BM" + ... + DIB header size(4) + width(4 LE) + height(4 LE) */
+    if (len >= 26 && buf[0] == 'B' && buf[1] == 'M')
     {
         uint32_t dib = (uint32_t)buf[14] | ((uint32_t)buf[15] << 8) | ((uint32_t)buf[16] << 16) | ((uint32_t)buf[17] << 24);
         if (dib >= 40)
         {
             int32_t w = (int32_t)((uint32_t)buf[18] | ((uint32_t)buf[19] << 8) | ((uint32_t)buf[20] << 16) | ((uint32_t)buf[21] << 24));
             int32_t h = (int32_t)((uint32_t)buf[22] | ((uint32_t)buf[23] << 8) | ((uint32_t)buf[24] << 16) | ((uint32_t)buf[25] << 24));
-            if (w <= 0 || h == 0 || w > WEX_ICON_MAX_SOURCE_DIM ||
-                (h == INT32_MIN) || (h < 0 ? -h : h) > WEX_ICON_MAX_SOURCE_DIM)
-                return FALSE;
+            return w > 0 && h != 0 && w <= WEX_ICON_MAX_SOURCE_DIM &&
+                   h != INT32_MIN && (h < 0 ? -h : h) <= WEX_ICON_MAX_SOURCE_DIM;
         }
+        return FALSE;
     }
-    return TRUE;
+    /* JPEG: SOI (FF D8), scan markers until SOFn for height/width. */
+    if (len >= 4 && buf[0] == 0xff && buf[1] == 0xd8)
+    {
+        size_t pos = 2;
+        while (pos + 2 <= len)
+        {
+            unsigned char m;
+            uint32_t seg_len;
+            if (buf[pos] != 0xff) return FALSE;
+            while (pos < len && buf[pos] == 0xff) pos++;
+            if (pos >= len) return FALSE;
+            m = buf[pos++];
+            if (m == 0xd9 || m == 0xda) return FALSE; /* EOI or SOS before SOF */
+            if ((m >= 0xd0 && m <= 0xd7) || m == 0x01 || m == 0x00) continue;
+            if (pos + 2 > len) return FALSE;
+            seg_len = ((uint32_t)buf[pos] << 8) | buf[pos + 1];
+            if (seg_len < 2 || pos + seg_len > len) return FALSE;
+            if ((m >= 0xc0 && m <= 0xc3) || (m >= 0xc5 && m <= 0xc7) ||
+                (m >= 0xc9 && m <= 0xcb) || (m >= 0xcd && m <= 0xcf))
+            {
+                uint32_t h, w;
+                if (seg_len < 7) return FALSE;
+                h = ((uint32_t)buf[pos + 3] << 8) | buf[pos + 4];
+                w = ((uint32_t)buf[pos + 5] << 8) | buf[pos + 6];
+                return w > 0 && h > 0 && w <= WEX_ICON_MAX_SOURCE_DIM && h <= WEX_ICON_MAX_SOURCE_DIM;
+            }
+            pos += seg_len;
+        }
+        return FALSE;
+    }
+    return FALSE;
 }
 
 struct icon_loader_ctx
@@ -725,7 +802,7 @@ static void on_icon_size_prepared(void *loader, int width, int height, void *use
 }
 
 static BOOL decode_raster_mem(const unsigned char *buf, size_t len, int target_size,
-                              DWORD *pixels_out, UINT max_dim, UINT *out_w, UINT *out_h)
+                              DWORD *pixels_out, UINT max_dim, UINT *out_w, UINT *out_h, BOOL allow_extra)
 {
     struct icon_loader_ctx ctx = { target_size, max_dim, FALSE, FALSE };
     void *loader, *image, *error = NULL;
@@ -734,7 +811,7 @@ static BOOL decode_raster_mem(const unsigned char *buf, size_t len, int target_s
     unsigned char *bytes;
     BOOL ok = TRUE;
 
-    if (!check_raster_header_dims(buf, len)) return FALSE;
+    if (!check_raster_format_and_dims(buf, len, allow_extra)) return FALSE;
     pthread_once(&pixbuf_once, load_pixbuf_once);
     if (!p_gdk_pixbuf_loader_new || !p_gdk_pixbuf_loader_write || !p_gdk_pixbuf_loader_close ||
         !p_gdk_pixbuf_loader_set_size || !p_gdk_pixbuf_loader_get_pixbuf ||
@@ -795,7 +872,7 @@ static BOOL decode_raster_mem(const unsigned char *buf, size_t len, int target_s
 }
 
 static BOOL decode_icon_file(const char *path, int target_size, DWORD *pixels_out,
-                             UINT max_dim, UINT *out_w, UINT *out_h)
+                             UINT max_dim, UINT *out_w, UINT *out_h, BOOL allow_extra)
 {
     struct stat st, st2;
     char fdpath[64];
@@ -851,7 +928,7 @@ static BOOL decode_icon_file(const char *path, int target_size, DWORD *pixels_ou
     if (svg_looks_like(buf, total))
         ok = decode_svg_mem(buf, total, target_size, pixels_out, max_dim, out_w, out_h);
     else
-        ok = decode_raster_mem(buf, total, target_size, pixels_out, max_dim, out_w, out_h);
+        ok = decode_raster_mem(buf, total, target_size, pixels_out, max_dim, out_w, out_h, allow_extra);
 
 done:
     if (fd >= 0) close(fd);
@@ -926,8 +1003,16 @@ static void miss_cache_add(const char *name, const char *custom)
     pthread_mutex_unlock(&miss_lock);
 }
 
-/* S4: search size directories in the order matching target_size.
- * For tray (24px), 24x24 and 16x16 keep the exact original priority order. */
+void wex_icon_clear_misses(void)
+{
+    pthread_mutex_lock(&miss_lock);
+    memset(miss_cache, 0, sizeof(miss_cache));
+    pthread_mutex_unlock(&miss_lock);
+}
+
+/* S4, S2: search size directories in the order matching target_size.
+ * For tray (24px), 24x24 and 16x16 keep the exact original priority order.
+ * For 32 and 48: exact size, scalable, next larger, then smaller. */
 static BOOL search_icon_buf(const char *root, const char *name, int target_size,
                             DWORD *pixels_out, UINT max_dim, UINT *out_w, UINT *out_h)
 {
@@ -948,14 +1033,14 @@ static BOOL search_icon_buf(const char *root, const char *name, int target_size,
     };
     static const char *const patterns_32[] = {
         "%s/%s",
-        "%s/32x32/*/%s", "%s/24x24/*/%s", "%s/48x48/*/%s", "%s/16x16/*/%s", "%s/scalable/*/%s",
-        "%s/*/32x32/*/%s", "%s/*/24x24/*/%s", "%s/*/48x48/*/%s", "%s/*/16x16/*/%s", "%s/*/scalable/*/%s",
+        "%s/32x32/*/%s", "%s/scalable/*/%s", "%s/48x48/*/%s", "%s/64x64/*/%s", "%s/24x24/*/%s", "%s/16x16/*/%s",
+        "%s/*/32x32/*/%s", "%s/*/scalable/*/%s", "%s/*/48x48/*/%s", "%s/*/64x64/*/%s", "%s/*/24x24/*/%s", "%s/*/16x16/*/%s",
         "%s/*/*/%s", "%s/*/*/*/%s"
     };
     static const char *const patterns_48[] = {
         "%s/%s",
-        "%s/48x48/*/%s", "%s/64x64/*/%s", "%s/32x32/*/%s", "%s/24x24/*/%s", "%s/16x16/*/%s", "%s/scalable/*/%s",
-        "%s/*/48x48/*/%s", "%s/*/64x64/*/%s", "%s/*/32x32/*/%s", "%s/*/24x24/*/%s", "%s/*/16x16/*/%s", "%s/*/scalable/*/%s",
+        "%s/48x48/*/%s", "%s/scalable/*/%s", "%s/64x64/*/%s", "%s/32x32/*/%s", "%s/24x24/*/%s", "%s/16x16/*/%s",
+        "%s/*/48x48/*/%s", "%s/*/scalable/*/%s", "%s/*/64x64/*/%s", "%s/*/32x32/*/%s", "%s/*/24x24/*/%s", "%s/*/16x16/*/%s",
         "%s/*/*/%s", "%s/*/*/*/%s"
     };
     static const char *const suffixes[] = {"", ".png", ".svg", ".xpm"};
@@ -975,7 +1060,7 @@ static BOOL search_icon_buf(const char *root, const char *name, int target_size,
         snprintf(file, sizeof(file), "%s%s", name, suffixes[b]);
         snprintf(pattern, sizeof(pattern), patterns[a], root, file);
         if (!glob(pattern, 0, NULL, &matches)) for (j = 0; j < matches.gl_pathc; j++)
-            if (decode_icon_file(matches.gl_pathv[j], target_size, pixels_out, max_dim, out_w, out_h))
+            if (decode_icon_file(matches.gl_pathv[j], target_size, pixels_out, max_dim, out_w, out_h, FALSE))
             {
                 globfree(&matches);
                 return TRUE;
@@ -985,6 +1070,9 @@ static BOOL search_icon_buf(const char *root, const char *name, int target_size,
     return FALSE;
 }
 
+/* C3: wex_load_named_icon can block indefinitely on a dead filesystem mount.
+ * NEVER call it from the taskbar or menu thread, and NEVER while holding a lock
+ * that such a thread takes. Output pixels are straight-alpha ARGB32. */
 BOOL wex_load_named_icon(const char *name, const char *custom, int target_size,
                          DWORD *pixels_out, UINT max_dim, UINT *out_w, UINT *out_h)
 {
@@ -998,7 +1086,7 @@ BOOL wex_load_named_icon(const char *name, const char *custom, int target_size,
     if (*name == '/')
     {
         if (strlen(name) >= 1024) return FALSE;
-        return decode_icon_file(name, target_size, pixels_out, max_dim, out_w, out_h);
+        return decode_icon_file(name, target_size, pixels_out, max_dim, out_w, out_h, TRUE);
     }
     if (strlen(name) >= 256 || strchr(name, '/')) return FALSE;
 
@@ -1429,4 +1517,5 @@ BOOL wex_load_named_icon(const char *name, const char *custom, int target_size,
     if (out_h) *out_h = 0;
     return FALSE;
 }
+void wex_icon_clear_misses(void) {}
 #endif

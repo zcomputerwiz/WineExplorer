@@ -317,8 +317,13 @@ extern NTSTATUS tray_wake(void *args);
 extern NTSTATUS tray_action(void *args);
 extern NTSTATUS tray_menu(void *args);
 #ifdef WINE_UNIX_LIB
+/* Shared safe icon loader (tray.c). WARNING: may block indefinitely on a dead
+ * filesystem mount; never call from the taskbar or menu thread, and never while
+ * holding a lock that such a thread takes. Returns straight-alpha ARGB32 pixels. */
 extern BOOL wex_load_named_icon(const char *name, const char *custom, int target_size,
                                 DWORD *pixels_out, UINT max_dim, UINT *out_w, UINT *out_h);
+/* Forget all negatively cached icon names (call when icon folders change). */
+extern void wex_icon_clear_misses(void);
 #endif
 
 struct lease_take_params { UINT64 file; UINT64 lease; DWORD err; };
