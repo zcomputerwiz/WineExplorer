@@ -13,7 +13,9 @@ Conflicts=getty@tty1.service shutdown.target
 Before=getty@tty1.service shutdown.target
 # a unit also fails when it has ordered a restart: then there is nothing to ask
 ConditionPathExists=!/run/wineexplorer-update-end
-# whatever happens to the screen, there is a way to log on
+# When the screen ends there is an ordinary logon on tty1, whether that was chosen or the screen could not be shown. (After
+# "Switch off" and the choices that restart, the shutdown under way refuses it.)
+OnSuccess=getty@tty1.service
 OnFailure=getty@tty1.service
 
 [Service]

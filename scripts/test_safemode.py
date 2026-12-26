@@ -986,13 +986,15 @@ class TestMenu(TempDirTest):
         self.assertEqual(self.update_failed(self.UPDATE_INFO, [down, enter, enter, enter])[0], [[offline, "try-again"]])
         self.assertEqual(self.update_failed(self.UPDATE_INFO, [curses.KEY_UP, enter])[0], [["systemctl", "--no-block", "poweroff"]])
         calls = self.update_failed(self.UPDATE_INFO, [down, down, enter])[0]
-        self.assertEqual(calls[-1], ["systemctl", "--no-block", "start", "getty@tty1.service"])
+        self.assertIn("systemd-user-sessions.service", [c[-1] for c in calls])
+        unit = (REPO_ROOT / "installer/systemd/wex-update-failed.service").read_text(encoding="utf-8")
+        self.assertIn("\nOnSuccess=getty@tty1.service\n", unit)
         self.assertFalse([c for c in calls if "sulogin" in " ".join(c) or "rescue" in " ".join(c) or "emergency" in " ".join(c)])
 
     def test_update_failed_without_a_version_before(self):
         info = dict(self.UPDATE_INFO, can_go_back=False, back_version="", back_reason="It was not kept.")
         calls, screens = self.update_failed(info, [curses.KEY_DOWN, 10])
-        self.assertEqual(calls[-1][-1], "getty@tty1.service")       # Down skips the gray line and its reason
+        self.assertIn("systemd-user-sessions.service", [c[-1] for c in calls])      # Down skips the gray line and its reason
         items = screens[0][1]
         self.assertEqual([(i.label.strip(), i.selectable) for i in items], [
             ("Try again", True), ("Go back to the version before", False), ("It was not kept.", False),

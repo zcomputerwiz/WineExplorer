@@ -901,16 +901,15 @@ def update_failure_info(run=subprocess.run):
 
 
 def start_console(run=subprocess.run):
-    """An ordinary logon on tty1; sudo works from there. In the update boot nothing else of a normal start runs, so what a logon
-    and the network need is started first (what is not installed is no loss). The logon ends this screen: it wants tty1."""
-    for unit in ("systemd-user-sessions.service", "systemd-logind.service", "NetworkManager.service", "networking.service",
-                 "ssh.service", "getty@tty1.service"):
-        run(["systemctl", "--no-block", "start", unit], check=False)
+    """An ordinary logon on tty1, which the unit starts when this screen has ended; sudo works from there. In the update boot
+    nothing else of a normal start runs, so what a logon and the network need is started (what is not installed is no loss)."""
+    for unit in ("systemd-user-sessions.service", "systemd-logind.service", "NetworkManager.service", "networking.service", "ssh.service"):
+        run(["systemctl", "--no-block", "--quiet", "start", unit], check=False, stderr=subprocess.DEVNULL)
 
 
 def update_failed(run=subprocess.run, wrapper=curses.wrapper):
     """wex-update-failed.service. Never a root shell, and never a choice made by itself. If the screen cannot be shown,
-    the unit fails and an ordinary logon comes instead (its OnFailure=)."""
+    an ordinary logon comes all the same (OnSuccess= and OnFailure= of the unit)."""
     quit_plymouth()
     message = ""
     while True:

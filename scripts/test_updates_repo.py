@@ -625,6 +625,7 @@ class TestUpdateAptHelpers(unittest.TestCase):
             "Dir::Etc::Parts",
             "Dir::Etc::main",
             'Dir::Etc::machine-id "/etc/machine-id";',
+            'Dir::Bin::ischroot "/bin/false";',      # or the phasing is ignored in the service's sandbox
             "Dir::Etc::SourceList",
             "Dir::Etc::SourceParts",
             "Dir::Etc::Preferences",

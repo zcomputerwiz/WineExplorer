@@ -205,7 +205,9 @@ def main() -> int:
                 '<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" '
                 '"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">\n'
                 f"<busconfig><type>system</type><listen>{address}</listen><auth>EXTERNAL</auth><policy context=\"default\">"
-                '<allow user="*"/><allow own="*"/><allow send_destination="*"/><allow send_type="signal"/><allow receive_sender="*"/></policy></busconfig>')
+                '<allow user="*"/><allow own="*"/><allow send_destination="*"/><allow send_type="signal"/><allow receive_sender="*"/></policy>'
+                # a mistake in it ends the daemon here; on a computer the file would be left out and nobody could call the service
+                f"<include>{REPO / 'installer/dbus/org.wineexplorer.Update1.conf'}</include></busconfig>")
             daemon = subprocess.Popen(["dbus-daemon", f"--config-file={tmp / 'bus.conf'}", "--nofork", "--nopidfile"],
                                       stdout=subprocess.DEVNULL)
             for _ in range(100):
