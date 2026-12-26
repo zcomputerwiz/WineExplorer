@@ -17,7 +17,7 @@ echo "$*" >> "$WEX_FAKE_LOG"
 EOF
 chmod +x "$T/s0run"
 export WEX_S0_RUN="$T/s0run" WEX_FAKE_LOG="$T/log" WEX_MACHINE_ROOT="$T/machine" WEX_REGISTER_TEST=1
-mkdir -p "$T/machine"
+mkdir -p "$T/machine/drive_c/users"
 run() { : > "$T/log"; rm -f "$T/state"; WEX_REGISTERED_STATE="$T/state" bash "$script" "$@"; }
 count() { grep -c -- "$1" "$T/log"; }
 
@@ -38,6 +38,9 @@ grep -q 'ProfileList\\S-1-5-21-11-22-33-1029 /v ProfileImagePath /t REG_EXPAND_S
 grep -q 'S-1-5-21-11-22-33-500 /v ProfileImagePath .*users\\administrator' "$T/log" || fail "v1: administrator's entry"
 grep -q 'daemon\|-1001\|-1002\|-1028' "$T/log" && fail "v1: a system account, nobody or a tombstone was registered"
 [ "$(count '/v Flags')" = 2 ] && [ "$(count '/v State')" = 2 ] || fail "v1: Flags and State"
+[ -d "$T/machine/drive_c/users/bob/AppData/Local/Temp" ] && [ -d "$T/machine/drive_c/users/administrator/AppData/Local/Temp" ] ||
+    fail "v1: the temporary folders (B304; scripts/test_register_profiles_temp.sh, as root, has the rest)"
+[ "$(ls "$T/machine/drive_c/users" | wc -l)" = 2 ] || fail "v1: folders of others"
 echo "PASS: v1 map, all accounts"
 
 # one name
