@@ -1380,6 +1380,56 @@ class TestMenu(TempDirTest):
             self.assertIn("TTYPath=/dev/tty1", unit, name)
         self.assertIn("wex-plymouth-quit.service", PACKAGE.read_text(encoding="utf-8"))
 
+    def test_setup_screen_layout(self):
+        """An installation that stopped: a title and paragraphs, no list and no line about arrow keys."""
+        self.menu.SETUP_FAILURE = str(self.tmp / "setup-failure")
+        Path(self.menu.SETUP_FAILURE).write_bytes(b"cp: error writing '/var/x': No space\x1b[2J left on device\n/var/log/wineexplorer-setup.log\n")
+        text = self.drawn("text_and_list", self.menu.SETUP_TITLE, self.menu.setup_failed_text(), (), None)
+        self.assertEqual([line for _, (_, line, _) in sorted(text.items())], [
+            "WineExplorer Setup", "Setup could not complete the installation.", "cp: error writing '/var/x': No space[2J left on device",
+            "The log file is /var/log/wineexplorer-setup.log.",
+            "Press ENTER to restart the computer. Setup then goes on with the step that",
+            "failed. If this message comes again, the disk may be full or damaged."])
+        self.assertEqual(sorted(text), [1, 3, 5, 7, 9, 10])
+        Path(self.menu.SETUP_FAILURE).write_text("x" * 5000 + "\n", encoding="ascii")      # still fits, and the last lines are there
+        text = self.drawn("text_and_list", self.menu.SETUP_TITLE, self.menu.setup_failed_text(), (), None)
+        self.assertLess(max(text), 24)
+        self.assertTrue(text[max(text)][1].endswith("full or damaged."))
+        os.remove(self.menu.SETUP_FAILURE)      # nothing written down: the screen comes all the same
+        self.assertEqual(self.menu.setup_failed_text(), (self.menu.SETUP_FAILED_TEXT, self.menu.SETUP_RESTART_TEXT))
+
+    def test_setup_screen_restarts_on_enter_only(self):
+        self.menu.SETUP_FAILURE = str(self.tmp / "none")
+        self.menu.quit_plymouth = lambda: None
+        keys = [ord("x"), curses.KEY_DOWN, 27]
+        FakeScreen.text_and_list = lambda *args: None
+        self.addCleanup(lambda: delattr(FakeScreen, "text_and_list"))
+        with self.assertRaises(AssertionError):     # it asks for one more key
+            self.menu.run_setup_screen(FakeStdscr(keys), ())
+        calls = []
+        wrapper = lambda function, *args: function(FakeStdscr(keys + [10]), *args)
+        self.assertEqual(self.menu.setup_screen(run=lambda cmd, **_: calls.append(cmd), wrapper=wrapper), 0)
+        self.assertEqual(calls, [["systemctl", "reboot"]])
+        # a console that curses cannot draw on: the same text, and a restart only when somebody can press ENTER
+        def broken(*args):
+            raise curses.error("setupterm: could not find terminal")
+        for typed, status, restarts in (("\n", 0, 1), ("", 1, 0)):
+            calls.clear()
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()), \
+                 unittest.mock.patch("sys.stdin", io.StringIO(typed)):
+                self.assertEqual(self.menu.setup_screen(run=lambda cmd, **_: calls.append(cmd), wrapper=broken), status)
+            self.assertIn("Setup could not complete the installation.", out.getvalue())
+            self.assertEqual(len(calls), restarts)
+
+    def test_setup_screen_unit(self):
+        name = "wex-setup-screen@.service"
+        unit = (SYSTEMD / name).read_text(encoding="utf-8").splitlines()
+        for line in ("ExecStart=/usr/local/sbin/wex-advanced-options --setup-screen %i", "TTYPath=/dev/tty1", "Conflicts=getty@tty1.service",
+                     "Wants=wex-plymouth-quit.service"):
+            self.assertIn(line, unit)
+        self.assertNotIn("[Install]", unit)
+        self.assertIn(name, PACKAGE.read_text(encoding="utf-8"))
+
     def test_main_dispatches_the_failure_modes(self):
         seen = []
         self.menu.failure_check = lambda: seen.append("check") or 0
@@ -2629,7 +2679,7 @@ class TestPackage(TempDirTest):
     def test_setup_copies_roots_password_to_administrator(self):
         setup = (REPO_ROOT / "installer" / "scripts" / "wex-gui-setup.sh").read_text(encoding="utf-8")
         copy = setup.index("chpasswd -e")
-        self.assertLess(setup.index("wex-setup-machine.sh || echo"), copy)
+        self.assertLess(setup.index("/usr/local/bin/wex-setup-machine.sh >"), copy)
         self.assertIn("''|'*'|'!'*) echo \"No Administrator password", setup)
 
     def test_vintner_variant(self):

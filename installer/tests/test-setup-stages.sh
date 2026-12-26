@@ -44,10 +44,14 @@ echo 'exit 1' | stub bin/pidof
 echo 'exec /bin/sleep 0.03' | stub bin/sleep
 echo 'touch "$S/reboot"; exec /bin/sleep 1000' | stub bin/reboot
 stub bin/Xorg <<'EOF'
+[ "$BREAK" != Xorg ] || exit 1
 touch "$S/xorg"; echo 0 >&3; trap 'rm -f "$S/xorg"; exit 0' TERM; while :; do /bin/sleep 0.02; done
 EOF
 stub bin/systemctl <<'EOF'
 case "$*" in
+    "--no-block start wex-setup-screen@"*)
+        echo "screen ${3##*@}" >> "$S/log"
+        [ "${3##*@}" != failed.service ] || { cp /run/wex-setup-failure "$S/failure"; [ ! -e "$S/xorg" ] || echo "BAD the text screen comes while Xorg runs" >> "$S/log"; } ;;
     "restart display-manager.service")
         [ ! -e /etc/wineexplorer/setup/stage ] || echo "BAD the logon screen starts with the stage file there" >> "$S/log"
         [ ! -e "$S/xorg" ] || echo "BAD the logon screen starts while the installation's Xorg runs" >> "$S/log"
@@ -63,18 +67,19 @@ prefix() {   # as Wine makes one: a program file that is there is kept, also an 
 }
 case "$*" in
     "wineboot -u")
+        [ "$BREAK" != wineboot ] || { echo "wine: could not load ntdll.so"; exit 1; }
         [ ! -L "$P/system.reg" ] || echo "BAD wineboot in the machine root's template" >> "$S/log"
         prefix; mkdir -p "$P/drive_c/Program Files/Common Files" "$P/drive_c/Program Files (x86)" "$P/drive_c/ProgramData" "$P/drive_c/users/Public"
         echo x > "$P/drive_c/Program Files/Common Files/x"
         for h in system userdef user; do echo "WINE REGISTRY Version 2 $h" > "$P/$h.reg"; done ;;
     *setup.exe*)
-        echo "setup.exe" >> "$S/log"
+        echo "setup.exe" >> "$S/log"; [ "$BREAK" != setup.exe ] || exit 0
         [ ! -L "$P/system.reg" ] || { echo "BAD setup.exe in the machine root's template" >> "$S/log"; exit 1; }
         prefix; printf 'RegisteredOwner=Test\n' > "$W/owner"; printf 'WORK\n' > "$W/workgroup"; printf '00000407\n' > "$W/keyboard"
         [ "$SETUP_WRITES_STAGE" != 1 ] || { echo oobe > "$W/stage"; }
         /bin/sleep 0.1; touch "$W/stage-gui-done" ;;
     *oobe.exe*)
-        echo "oobe.exe" >> "$S/log"
+        echo "oobe.exe" >> "$S/log"; [ "$BREAK" != oobe.exe ] || exit 0
         [ -L "$P/system.reg" ] && [ -e "$P/system.reg" ] || echo "BAD oobe.exe with a template that is not the machine root's" >> "$S/log"
         echo off > "$W/automatic-updates"
         name=alice; ! grep -qx alice "$S/accounts" 2>/dev/null || name=alice2
@@ -91,6 +96,7 @@ stub fake/wex-setup-machine.sh <<'EOF'
 R=/var/lib/wineexplorer/machine P=/etc/skel/.wine
 stage() { [ "$(cat /etc/wineexplorer/setup/stage)" != oobe ] || echo "BAD the stage is oobe while the machine root is made" >> "$S/log"; }
 stage; mkdir -p "$R/drive_c"
+[ "$BREAK" != machine ] || { echo "cp: error writing '$R/x': No space left on device" >&2; exit 1; }
 if [ ! -d "$R/drive_c/windows/system32" ]; then
     [ -d "$P/drive_c/windows/system32" ] || { echo "BAD no template to make the machine root from" >> "$S/log"; exit 1; }
     cp "$P/system.reg" "$P/user.reg" "$R/"; mv -T "$P/drive_c/windows" "$R/drive_c/windows"
@@ -116,7 +122,7 @@ bash "$TREE/installer/scripts/wex-gui-setup.sh"; echo "gui runner: $?"
 [ -e /etc/wineexplorer/setup/stage ] || exit 0
 bash "$TREE/installer/scripts/wex-oobe.sh"; echo "oobe runner: $?"
 EOF
-export T TREE CUT
+export T TREE CUT BREAK= WEX_DEBUG_SERIAL="$T/state/serial"
 start() {   # a start of the machine with $CUT, until it is cut, restarts or has nothing more to do
     rm -f "$T/state/cut" "$T/state/reboot" "$T/state/xorg"; echo 0 > "$T/state/count"; chmod 666 "$T/state/count"
     unshare -pmf --mount-proc --kill-child --propagation private bash "$T/start.sh" "$@" >> "$T/state/out" 2>&1 < /dev/null &
@@ -129,7 +135,7 @@ start() {   # a start of the machine with $CUT, until it is cut, restarts or has
     { kill -KILL "$pid"; wait "$pid"; } 2>/dev/null
 }
 disk() {   # STAGE: a disk after the text mode, in that stage
-    rm -rf "$T/disk" "$T/state/"*; : > "$T/state/log"; : > "$T/state/accounts"; : > "$T/state/out"; : > "$T/state/steps"; chmod 666 "$T/state/"*
+    rm -rf "$T/disk" "$T/state/"*; : > "$T/state/log"; : > "$T/state/accounts"; : > "$T/state/out"; : > "$T/state/steps"; : > "$T/state/serial"; chmod 666 "$T/state/"*
     mkdir -p "$T/disk/"{etc,var,usr_local,home}.{u,w} "$T/disk/etc.u/wineexplorer/setup" "$T/disk/etc.u/skel/.wine" "$T/disk/usr_local.u/"{bin,lib,libexec} "$T/disk/var.u/lib/wineexplorer"
     # (nothing of an installation, or of another test, that this machine has shows through: opaque folders)
     python3 -I -c 'import os, sys
@@ -205,6 +211,25 @@ disk ""; old "an empty stage, nothing made yet"
 disk $'gui\n'; mkdir -p "$E/skel/.wine/drive_c/windows/system32"; : > "$E/skel/.wine/drive_c/windows/system32/kernel32.dll"; old "an empty kernel32.dll in the template, in gui" 1
 disk $'machine\n'; answers setup/; template own; : > "$E/skel/.wine/drive_c/windows/system32/kernel32.dll"; old "an empty kernel32.dll in the template, in machine" 0
 disk ""; answers ""; template linked; old "an empty stage, the machine root begun" 0
+
+# ---- a step that fails ----------------------------------------------------------------------------------------------------------
+# the stage stays, no restart by itself, no logon screen, and the reason is on the screen, in the journal and on the serial port; once the cause
+# is gone the next start finishes the installation
+for case in "setup.exe|gui|GUI-mode Setup ended before it was done." "Xorg|gui|Setup Xorg did not signal readiness on display :0." \
+            "wineboot|machine|Template prefix generation failed (status 1)." "machine|machine|cp: error writing '/var/lib/wineexplorer/machine/x': No space left on device" \
+            "oobe.exe|oobe|OOBE ended before it was done."; do
+    IFS='|' read -r what stage reason <<< "$case"; CUT=0
+    disk gui; if [ "$stage" = oobe ]; then start; fi
+    BREAK=$what; start; BREAK=
+    line=
+    [ "$(cat "$E/wineexplorer/setup/stage" 2>/dev/null)" = "$stage" ] || line="$line the stage is '$(cat "$E/wineexplorer/setup/stage" 2>/dev/null)';"
+    [ ! -e "$T/state/reboot" ] || line="$line it restarts by itself;"
+    [ ! -e "$T/state/logon" ] || line="$line the logon screen comes;"
+    [ "$(head -n 1 "$T/state/failure" 2>/dev/null)" = "$reason" ] || line="$line the screen says '$(cat "$T/state/failure" 2>/dev/null)';"
+    grep -qF "Setup could not complete the installation: $reason" "$T/state/out" && grep -qF "$reason" "$T/state/serial" || line="$line not in the journal or on the serial port;"
+    finish; line="$line$(wrong | tr '\n' ';')"
+    if [ -z "$line" ]; then pass "$what fails in the stage $stage: said, and the next start goes on"; else fail "$what fails in the stage $stage:$line"; fi
+done
 
 # ---- the machine root from the template: the real script -------------------------------------------------------------------------
 cat > "$T/machine.sh" <<'EOF'

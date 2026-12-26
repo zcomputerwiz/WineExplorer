@@ -64,6 +64,36 @@ wex_setup_stage() {
     printf '%s\n' "$stage"
 }
 
+# When a runner cannot go on. It says what went wrong in the journal, in its log ($WEX_SETUP_LOG) and in WEX_SETUP_LAST, which is in memory: the
+# disk can be full. The last line there is shown. The stage stays as it is, so the next start begins with the step that failed; there is no
+# restart by itself, which with a full disk would go on for ever.
+WEX_SETUP_LAST=${WEX_SETUP_LAST:-/run/wex-setup-last}
+wex_setup_say() {
+    echo "$*" >&2
+    { printf '%s\n' "$*" | tee -a -- "$WEX_SETUP_LOG" >> "$WEX_SETUP_LAST"; } 2>/dev/null || true
+}
+
+# The output of a step, for the journal, the log and WEX_SETUP_LAST: STEP > >(wex_setup_tee) 2>&1. (Not a pipe: what the step leaves
+# running would keep that open, and the runner would wait for it.)
+wex_setup_tee() { tee -a -- "$WEX_SETUP_LOG" "$WEX_SETUP_LAST" 2>/dev/null; }
+
+# wex_setup_failed STATUS COMMAND, from the runner's EXIT trap: unless it is done, or the computer goes down, Setup's text screen says that the
+# installation stopped, and why; ENTER restarts (wex-setup-screen@.service). An unattended installation has it in the journal and on
+# the serial port at once.
+wex_setup_failed() {
+    set +e
+    if [ "$1" = 0 ] || [ -n "${WEX_SETUP_STOPPED:-}" ] || [ "$(systemctl is-system-running 2>/dev/null)" = stopping ]; then return 0; fi
+    local line port=${WEX_DEBUG_SERIAL:-/dev/ttyS0}
+    sleep 0.5   # (wex_setup_tee has the last lines)
+    line=$(tr -d '\000-\010\013-\037' < "$WEX_SETUP_LAST" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 1)
+    [ -n "$line" ] || line="\"$2\" ended with status $1."
+    wex_setup_stop_xorg
+    echo "Setup could not complete the installation: $line (log: $WEX_SETUP_LOG)" >&2
+    [ ! -e "$port" ] || timeout 2 sh -c 'printf "\r\n%s\r\n" "$1" > "$2"' sh "Setup could not complete the installation: $line" "$port" 2>/dev/null
+    printf '%s\n' "$line" "$WEX_SETUP_LOG" > /run/wex-setup-failure
+    systemctl --no-block start wex-setup-screen@failed.service
+}
+
 wex_setup_prepare_user() {
     if ! id wexsetup >/dev/null 2>&1; then
         useradd -r -m -d /var/lib/wexsetup -s /usr/sbin/nologin -G audio,video,render,users,adm wexsetup
@@ -98,7 +128,7 @@ wex_setup_start_xorg() {
             exec {ready_fd}<&-
         else
             exec {ready_fd}<&-
-            echo "Setup Xorg did not signal readiness on display :0." >&2
+            wex_setup_say "Setup Xorg did not signal readiness on display :0."
             kill "$X_PID" 2>/dev/null || true
             wait "$X_PID" 2>/dev/null || true
             X_PID=""
@@ -115,7 +145,7 @@ wex_setup_start_xorg() {
         fi
         sleep 0.5
     done
-    echo "Setup cannot connect to Xorg on display :0." >&2
+    wex_setup_say "Setup cannot connect to Xorg on display :0."
     if [ -n "$X_PID" ]; then
         kill "$X_PID" 2>/dev/null || true
         wait "$X_PID" 2>/dev/null || true
@@ -245,5 +275,6 @@ wex_setup_run() {
         sleep 1
         wineserver -k 2>/dev/null || true
         wait "$WINE_PID" 2>/dev/null || true
-    ' -- wexsetup bash "$resolution" "$desktop" "$done_file" "$label" "$(wex_wine_overrides addons)" "$@"
+    ' -- wexsetup bash "$resolution" "$desktop" "$done_file" "$label" "$(wex_wine_overrides addons)" "$@" ||
+        { wex_setup_say "$label ended before it was done."; return 1; }
 }

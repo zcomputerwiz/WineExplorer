@@ -14,6 +14,7 @@ source "$ROOT/installer/scripts/wex-setup-common.sh"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 scratch=$(mktemp -d)
+WEX_SETUP_LAST="$scratch/last" WEX_SETUP_LOG="$scratch/log"
 X_PID=""
 cleanup() {
     if [ -n "$X_PID" ]; then

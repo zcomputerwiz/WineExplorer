@@ -16,6 +16,8 @@ echo "=== Starting WineExplorer Out-of-Box Experience (OOBE; stage $STAGE) ==="
 
 COORDINATOR_PID=""
 X_PID=""
+WEX_SETUP_LOG=/var/log/wineexplorer-oobe.log
+rm -f "$WEX_SETUP_LAST"
 
 cleanup() {
     echo "Cleaning up OOBE session..."
@@ -27,9 +29,9 @@ cleanup() {
     rm -rf /run/wex-oobe
     wex_setup_stop_xorg
 }
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM HUP
+trap 'status=$? command=$BASH_COMMAND; cleanup; wex_setup_failed "$status" "$command"' EXIT
+trap 'WEX_SETUP_STOPPED=1; exit 130' INT
+trap 'WEX_SETUP_STOPPED=1; exit 143' TERM HUP
 
 # Dismiss plymouth immediately so boot doesn't hang
 plymouth --quit 2>/dev/null || true

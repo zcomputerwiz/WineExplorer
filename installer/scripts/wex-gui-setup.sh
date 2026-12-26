@@ -9,6 +9,11 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/wex-setup-common.sh"
 STAGE=$(wex_setup_stage)
 case "$STAGE" in gui|machine) ;; *) exit 0 ;; esac
 
+WEX_SETUP_LOG=/var/log/wineexplorer-setup.log X_PID=""
+rm -f "$WEX_SETUP_LAST"
+trap 'wex_setup_failed $? "$BASH_COMMAND"' EXIT
+trap 'WEX_SETUP_STOPPED=1; exit 143' TERM HUP INT
+
 echo "=== Starting WineExplorer GUI-mode Setup (stage $STAGE) ==="
 
 # Dismiss plymouth immediately so boot doesn't hang
@@ -24,7 +29,7 @@ chown wexsetup:adm /var/log/wineexplorer-setup.log
 chmod 660 /var/log/wineexplorer-setup.log
 
 # ("machine" shows nothing and can do without the screen)
-wex_setup_start_xorg || [ "$STAGE" = machine ]
+wex_setup_start_xorg || { [ "$STAGE" = machine ]; rm -f "$WEX_SETUP_LAST"; }
 
 if [ "$STAGE" = gui ]; then
     # Query active X resolution dynamically
@@ -68,15 +73,21 @@ if [ -f /etc/wineexplorer/owner ]; then
 fi
 wex_drop_empty_programs /etc/skel/.wine/drive_c   # (of a wineboot below that a power cut stopped)
 # (Mono and Gecko come from the package's files, and the machine root takes them from here: wex_wine_overrides)
+status=0
 OWNER_REG="$OWNER_REG" WINEDLLOVERRIDES="$(wex_wine_overrides addons)" su -s /bin/bash wexsetup -c '
     export WINEPREFIX=/etc/skel/.wine WINELINKFAKEDLLS=1 WINEDLLOVERRIDES WINEDEBUG=-all
-    /usr/local/bin/wine wineboot -u
+    /usr/local/bin/wine wineboot -u; status=$?
     if [ -n "$OWNER_REG" ] && [ -f "$OWNER_REG" ]; then
         /usr/local/bin/wine regedit.exe /S "$OWNER_REG" || echo "Owner registry import failed"
     fi
     /usr/local/bin/wineserver -w
-' || echo "Template prefix generation failed"
+    exit $status
+' > >(wex_setup_tee) 2>&1 || status=$?
 [ -z "$OWNER_REG" ] || rm -f -- "$OWNER_REG"
+if [ "$status" != 0 ] || [ ! -s /etc/skel/.wine/system.reg ] || [ ! -s /etc/skel/.wine/drive_c/windows/system32/kernel32.dll ]; then
+    wex_setup_say "Template prefix generation failed (status $status)."
+    exit 1
+fi
 fi
 rm -rf /etc/skel/.wine/drive_c/users/wexsetup /var/lib/wexsetup/.wine
 # the hives still name the runner's profile here: wex-setup-machine.sh copies them into the machine root (session 0's
@@ -94,7 +105,11 @@ if [ -x /usr/local/bin/wex-setup-machine.sh ]; then
     if [ -f /usr/local/share/wineexplorer/elevation.enable ]; then WEX_SETUP_ENV+=(WEX_ELEVATION=1); else WEX_SETUP_ENV+=(WEX_ELEVATION=0); fi
     # a test image (WEX_DWM_COMPOSITION=1 at packaging): new accounts get desktop composition on
     [ ! -f /usr/local/share/wineexplorer/dwm-composition.enable ] || WEX_SETUP_ENV+=(WEX_DWM_COMPOSITION=1)
-    env "${WEX_SETUP_ENV[@]}" /usr/local/bin/wex-setup-machine.sh || echo "Machine root setup failed"
+    # When it fails the stage stays "machine": without the machine's files OOBE makes accounts that cannot log on.
+    rm -f "$WEX_SETUP_LAST"; status=0
+    env "${WEX_SETUP_ENV[@]}" /usr/local/bin/wex-setup-machine.sh > >(wex_setup_tee) 2>&1 || status=$?
+    if [ "$status" != 0 ]; then echo "Machine root setup failed (status $status)" >&2; exit 1; fi
+    rm -f "$WEX_SETUP_LAST"
 fi
 
 # The built-in Administrator account (docs/SAFE_MODE_WORKORDER.md C4; the package creates it locked) gets the
