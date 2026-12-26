@@ -27,6 +27,7 @@ Measured on 2026-12-26 with `Add-AppxPackage` and packages of our own (one progr
 - The rules are those of the table, for this user's packages and for those of every user, each among themselves. `--any-version` and `--end-programs` are the two options; `PackageManager` passes them on
   (`dlls/appxdeploymentclient`), and the errors come back as on Windows: the exit code of `wexappx` is Windows' error.
 - The new package is complete and recorded before the old one goes, so an installation that is cut off leaves the old one, or both; the next one takes the older away.
+- A user's installations and removals run one after the other. What one that was cut off has left, the next installation removes.
 - The data of an application belongs to the family, not to the version, and is not touched.
 - The installer window says "Update" and which version is installed. When the application runs it asks the user to close it and ends nothing. For a version that is already there, or an older one, it offers nothing.
 - `StagePackageAsync` puts the package beside the installed version (`--beside`). On Windows a staged package is not yet the user's; Wine has no such state (`stage.c`).
@@ -35,5 +36,6 @@ Measured on 2026-12-26 with `Add-AppxPackage` and packages of our own (one progr
 ## Not done
 
 - A package of this user and one of every user do not take each other's place.
+- For every user there is no such lock, and files without a record have to be removed by hand (BXAML-140).
 - An application of a package for every user that runs in another user's session is not seen (BXAML-137): the package is replaced under it.
 - What the installer window of Windows does with an application that runs was not measured.

@@ -81,9 +81,19 @@ is "$(cat "$data/$family/LocalState/kept.txt" 2>&1)" kept "the data is still the
 add f1 0 "Frame 1 x64;Menu 2 x64;" "framework 1"
 add f2 0 "Frame 1 x64;Frame 2 x64;Menu 2 x64;" "framework 2 beside it"
 full=$(ls "$store" | grep Menu_2); w "$run/uninstall.log" wexappx uninstall "$full"; check $? "removal"
-mkdir "$store/$full"; echo old > "$store/$full/old.txt"
+mkdir "$store/$full" "$store/.staging-1-2"; echo old > "$store/$full/old.txt"; echo old > "$store/.staging-1-2/old.txt"
 add v2 0 "Frame 1 x64;Frame 2 x64;Menu 2 x64;" "files that a removal left behind"
-[ ! -e "$store/$full/old.txt" ]; check $? "are gone"
+[ ! -e "$store/$full/old.txt" ] && [ ! -e "$store/.staging-1-2" ]; check $? "are gone, and those of an installation that was cut off"
+# a removal and, before it is over, the installation of the same version: its files must not go with the old ones
+for pause in 0 0.05 0.1 0.2 0.4; do
+  start_it
+  w "$run/uninstall.log" wexappx uninstall "$full" & removal=$!
+  sleep $pause; w "$run/add.log" wexappx install --development --end-programs "Z:$run/v2.appx"; code=$?; wait $removal
+  # which of the two comes first is open; installed means that the files are there
+  state=$(installed); files=$(find "$store/$full" -type f 2>/dev/null | wc -l)
+  case "$state" in *"Menu 2 x64;"*) [ "$files" -gt 2 ];; *) [ "$files" = 0 ];; esac; check $? "removal and installation $pause s apart: installation $code, $files files, $state"
+  case "$state" in *Menu*) ;; *) w "$run/add.log" wexappx install --development "Z:$run/v2.appx";; esac
+done
 
 # the calls of programs, with signed packages (the ones of the measurement on Windows): a program cannot install others
 if [ -n "${S:-}" ] && [ -n "${SIGNED:-}" ]; then

@@ -12994,4 +12994,5 @@ What Windows does: `uwp/PACKAGE_UPDATES.md`. Test: `tests/uwp/appmenu/test-updat
 ## server: a closed desktop is not the input desktop any more (BXAML-139, Wine branch `claude/input-desktop-retired`, 2026-12-26)
 
 `server/winstation.c` (`create_desktop`): the server closes a desktop without users after a second and takes its name away; while handles keep it, it stayed the input desktop, and the next desktop of
-that name got no input. A new desktop now takes the place of an input desktop without a name, never a secure one. Follows from the rule that input is accepted for the input desktop only.
+that name got no input. A new desktop now takes the place of an input desktop without a name. Neither may be a secure one: the secure desktop gets and gives the input by a switch only.
+Follows from the rule that input is accepted for the input desktop only. Test: `tests/environment/input-after-last-program.sh`.

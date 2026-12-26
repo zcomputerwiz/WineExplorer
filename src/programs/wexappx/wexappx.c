@@ -1894,7 +1894,11 @@ static int close_programs( const WCHAR *full_name, BOOL end )
     DWORD pids[8192], size, i;
     HANDLE process;
 
-    if (!K32EnumProcesses( pids, sizeof(pids), &size )) size = 0;
+    if (!K32EnumProcesses( pids, sizeof(pids), &size ))
+    {
+        fail( L"it is not known whether %s is running (error %lu)", full_name, GetLastError() );
+        return ERROR_PACKAGES_IN_USE;
+    }
     for (i = 0; i < size / sizeof(*pids); i++)
     {
         if (!(process = open_package_process( pids[i], full_name ))) continue;
@@ -1952,6 +1956,32 @@ static void print_installed( const WCHAR *full_name, const struct manifest *mani
 }
 
 static int uninstall( const WCHAR *full_name, BOOL machine );
+
+/* One installation or removal of this user after the other, until this program ends: an installation would take the files of
+ * another one, or of a removal that is not over, for what an earlier removal left behind. */
+static void lock_installations(void)
+{
+    HANDLE mutex = CreateMutexW( NULL, FALSE, L"Local\\WexAppxInstall" );
+
+    if (mutex) WaitForSingleObject( mutex, INFINITE );
+}
+
+/* what installations that were cut off have written; with the lock held there is no other one */
+static void remove_staging( const WCHAR *store )
+{
+    WCHAR path[MAX_PATH];
+    WIN32_FIND_DATAW data;
+    HANDLE find;
+
+    if (swprintf( path, ARRAY_SIZE(path), L"%s.staging-*", store ) < 0) return;
+    if ((find = FindFirstFileW( path, &data )) == INVALID_HANDLE_VALUE) return;
+    do
+    {
+        if (!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+        if (swprintf( path, ARRAY_SIZE(path), L"%s%s", store, data.cFileName ) >= 0) remove_tree( path );
+    } while (FindNextFileW( find, &data ));
+    FindClose( find );
+}
 
 enum install_flags
 {
@@ -2022,7 +2052,11 @@ static int install( const WCHAR *package, unsigned int flags )
     if (machine && (!machine_dir_ready( store ) || !machine_dir_ready( catalog )))
         return fail( L"%s or %s is missing: the machine root's setup makes them (wex-setup-machine.sh --update)", store,
                      catalog );
-    if (!machine) CreateDirectoryW( catalog, NULL );
+    if (!machine)
+    {
+        CreateDirectoryW( catalog, NULL );
+        remove_staging( store );
+    }
     /* a package for every user can use only what every user has: its dependencies are in the machine catalog too */
     for (i = 0; machine && i < manifest.dep_count; i++)
     {
@@ -2068,7 +2102,7 @@ static int install( const WCHAR *package, unsigned int flags )
     }
     if (GetFileAttributesW( target ) != INVALID_FILE_ATTRIBUTES)
     {
-        /* what a removal left behind (for this user only one installation runs at a time, wmain) */
+        /* what a removal left behind (lock_installations) */
         if (!machine) remove_tree( target );
         if (GetFileAttributesW( target ) != INVALID_FILE_ATTRIBUTES)
             return fail( L"files of an earlier installation are in %s", target );
@@ -2473,7 +2507,6 @@ int __cdecl wmain( int argc, WCHAR **argv )
         };
         unsigned int flags = 0, option;
         BOOL machine;
-        HANDLE mutex;
         int i;
 
         /* options, then the package: a package path is never an option */
@@ -2497,8 +2530,7 @@ int __cdecl wmain( int argc, WCHAR **argv )
             return code;
         }
         if (FAILED(CoInitializeEx( NULL, COINIT_MULTITHREADED ))) return fail( L"COM is not available" );
-        /* one after the other: two would take each other's files for what a removal left behind */
-        if (!machine && (mutex = CreateMutexW( NULL, FALSE, L"Local\\WexAppxInstall" ))) WaitForSingleObject( mutex, INFINITE );
+        if (!machine) lock_installations();
         ret = install( argv[argc - 1], flags );
         CoUninitialize();
         if (!ret && !machine && refresh_menu()) fputws( L"wexappx: the Start menu could not be brought up to date\n", stderr );
@@ -2516,6 +2548,7 @@ int __cdecl wmain( int argc, WCHAR **argv )
             if (err) return fail( L"the removal for all users could not be started (error %lu)", err );
             return code;
         }
+        if (!machine) lock_installations();
         ret = uninstall( argv[argc - 1], machine );
         if (!ret && !machine && refresh_menu()) fputws( L"wexappx: the Start menu could not be brought up to date\n", stderr );
         return ret;
