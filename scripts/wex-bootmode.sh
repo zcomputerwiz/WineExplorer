@@ -55,7 +55,10 @@ fi
 # menu writes its own choice.
 if [ "${1:-}" = --record ]; then
     if [ "$mode" = menu ] || [ -e "$state" ] || [ -L "$state" ]; then exit 0; fi
-    mkdir -p "${state%/*}" && printf '%s\n' "$mode" > "$state.tmp" && chmod 644 "$state.tmp" && mv -f "$state.tmp" "$state"
+    # (not with the shared library: the boot-mode generator, the PAM check and the greeter need this script; and /run is
+    # gone after a power cut, so nothing has to reach the disk)
+    mkdir -p "${state%/*}" && rm -f "$state.tmp" && printf '%s\n' "$mode" > "$state.tmp" && chmod 644 "$state.tmp" &&
+        mv -fT "$state.tmp" "$state"
     exit
 fi
 echo "$mode"

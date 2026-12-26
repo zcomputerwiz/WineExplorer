@@ -27,8 +27,15 @@ import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
+
+# this program's own folder comes first, then the installed modules: from a tree it takes the tree's, not an older package's
+for _dir in ("/usr/local/lib/wineexplorer/python", os.path.dirname(os.path.realpath(__file__))):
+    if _dir in sys.path:
+        sys.path.remove(_dir)
+    sys.path.insert(0, _dir)
+
+import wexcommon
 
 TOGGLE_OPTION = "grp:alt_shift_toggle"
 DEFAULT_EVDEV_LST = Path("/usr/share/X11/xkb/rules/evdev.lst")
@@ -184,22 +191,9 @@ def resolve_write_target(path: Path, allowed_symlink_root: Path = Path("/etc")) 
 
 def atomic_write(path: Path, content: str, mode: int = 0o644,
                  allowed_symlink_root: Path = Path("/etc")) -> None:
-    target = resolve_write_target(path, allowed_symlink_root=allowed_symlink_root)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=str(target.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            f.write(content)
-            f.flush()
-            os.fsync(f.fileno())
-        os.chmod(tmp_name, mode)
-        os.replace(tmp_name, str(target))
-    except BaseException:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+    """The shared writer; a file of /etc may also be a link to another one there (Debian's /etc/default/locale is), which
+    is then written."""
+    wexcommon.atomic_write(resolve_write_target(path, allowed_symlink_root=allowed_symlink_root), content, mode)
 
 
 def format_keyboard_file(xkb: dict) -> str:

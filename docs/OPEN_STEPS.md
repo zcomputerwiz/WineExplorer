@@ -146,6 +146,9 @@ The list of applications to try, with the result of each, is `uwp/APP_SELECTION.
 | OS-93 | Tahoma, XACT and PhysX are in the list of components but switched off | The entries | Terms and tests (`OOBE_COMPONENTS_PACKAGE_STATUS.md`) | M each | some games | on need | |
 | OS-94 | Updates of a few MB instead of the whole package | | Stage U6 of the update design | L | every PC, each update | after | `claude/updates-u1` |
 | OS-95 | PCs in one house do not give each other the updates | | Stage U7 of the update design | L | houses and offices with several PCs | after | `claude/updates-u1` |
+| OS-137 | A new Wine Mono does not come with an update: the step that renews the machine's Wine leaves it out | Programs that need .NET run with the Mono of the installation | Decide whether that step (`setup-machine-root.sh`, `wex_wine_overrides`) may install add-ons, and try it with an update that changes Mono's version | S | nobody until Mono's version changes | milestone, proposed (10) | |
+| OS-138 | A power cut while Setup makes the machine's files can leave an installation that does not go on by itself | Setup's stages are written whole and an empty one is begun again | A stage of its own for that step, and one for the clearing up after the first start (`installer/lib/wex-setup-common.sh`) | M | who has a power cut in those minutes of an installation | milestone, proposed | |
+| OS-139 | The machine's files cannot lie in another folder in every part of the system (Windows Components, the server's list of files) | The default folder; the setup scripts and the units know another one | `wex-components.py` and `server/registry.c` ask the same setting; until then another folder is for tests | S | nobody | after | |
 | OS-96 | Setup onto a RAID volume; XP's question about the resolution at the first start | One disk | `VINTNER_BOOT.md` D4, `INSTALLER_WORK_ORDER.md` | M; S | seldom | after | |
 
 ## 6. Services and what programs ask of the system

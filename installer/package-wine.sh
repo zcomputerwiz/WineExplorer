@@ -270,7 +270,13 @@ set -e
 if [ "$1" = "configure" ] && command -v fc-cache >/dev/null 2>&1; then
     fc-cache -f /usr/local/share/fonts
 fi
-if [ "$1" = "configure" ] && [ -d /var/lib/wineexplorer/machine/drive_c/windows/system32 ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
+# the machine root of the last setup; the library is the session package's, which is not there yet at the first installation
+machine_root=/var/lib/wineexplorer/machine
+if [ -r /usr/local/lib/wineexplorer/wex-common.sh ]; then
+    . /usr/local/lib/wineexplorer/wex-common.sh
+    if command -v wex_machine_root >/dev/null 2>&1; then machine_root=$(wex_machine_root); fi
+fi
+if [ "$1" = "configure" ] && [ -d "$machine_root/drive_c/windows/system32" ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
     /usr/local/bin/wex-setup-machine.sh --update
 fi
 exit 0
@@ -646,7 +652,8 @@ systemctl enable wex-journal-bridge.socket || true
 systemctl start wex-journal-bridge.socket || true
 systemctl enable wexksmtuned.service || true
 systemctl start wexksmtuned.service || true
-if [ "$1" = "configure" ] && [ -d /var/lib/wineexplorer/machine/drive_c/windows/system32 ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
+# (the machine root of the last setup)
+if [ "$1" = "configure" ] && [ -d "$(wex_machine_root)/drive_c/windows/system32" ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
     /usr/local/bin/wex-setup-machine.sh --update
 fi
 exit 0

@@ -6,10 +6,7 @@ set -e
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/wex-setup-common.sh"
 
-STAGE_FILE="/etc/wineexplorer/setup/stage"
-[ -f "$STAGE_FILE" ] || exit 0
-STAGE=$(cat "$STAGE_FILE" 2>/dev/null | tr -d ' \r\n')
-[ "$STAGE" = "gui" ] || exit 0
+[ "$(wex_setup_stage)" = "gui" ] || exit 0
 
 echo "=== Starting WineExplorer GUI-mode Setup ==="
 
@@ -59,8 +56,9 @@ if [ -f /etc/wineexplorer/owner ]; then
         rm -f -- "$OWNER_TMP"
     fi
 fi
-OWNER_REG="$OWNER_REG" su -s /bin/bash wexsetup -c '
-    export WINEPREFIX=/etc/skel/.wine WINELINKFAKEDLLS=1 WINEDLLOVERRIDES="winemenubuilder.exe=d" WINEDEBUG=-all
+# (Mono and Gecko come from the package's files, and the machine root takes them from here: wex_wine_overrides)
+OWNER_REG="$OWNER_REG" WINEDLLOVERRIDES="$(wex_wine_overrides addons)" su -s /bin/bash wexsetup -c '
+    export WINEPREFIX=/etc/skel/.wine WINELINKFAKEDLLS=1 WINEDLLOVERRIDES WINEDEBUG=-all
     /usr/local/bin/wine wineboot -u
     if [ -n "$OWNER_REG" ] && [ -f "$OWNER_REG" ]; then
         /usr/local/bin/wine regedit.exe /S "$OWNER_REG" || echo "Owner registry import failed"
@@ -107,7 +105,7 @@ wex_setup_stop_xorg
 echo "=== GUI-mode Setup stage finished ==="
 
 # Ensure stage transitioned to oobe
-echo "oobe" > /etc/wineexplorer/setup/stage
+wex_setup_set_stage oobe
 touch /etc/wineexplorer/setup/stage-oobe
 sync
 

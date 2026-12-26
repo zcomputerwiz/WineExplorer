@@ -49,7 +49,7 @@ ExecStartPre=-/usr/bin/timeout 60 /usr/local/sbin/wex-session0-switch
 # that nobody would see here.
 ExecStart=/usr/local/sbin/wex-s0-run WINEDEBUG=${WINEDEBUG} "WINEDLLOVERRIDES=appwiz.cpl,mshtml=;winemenubuilder.exe=d" wineboot.exe --init
 # the host's domain join, for Windows programs (docs/GROUP_POLICY.md, step 2); a failure does not fail the unit
-# (a Unix script that calls wine several times: --unix gives its tree the capability)
+# (a Unix script that calls wine several times: --unix gives its tree the capability; the overrides are those of wex_wine_overrides quiet)
 ExecStartPost=-/usr/local/sbin/wex-s0-run --unix WINEDEBUG=-all "WINEDLLOVERRIDES=mscoree,mshtml=;winemenubuilder.exe=d" /usr/local/bin/wex-domain-state.sh
 TimeoutStartSec=180
 # wineboot returns; services.exe and its services stay while the unit is active (RemainAfterExit). When the
