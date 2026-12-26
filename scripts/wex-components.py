@@ -2927,16 +2927,70 @@ def component_receipt(verb, machine):
     return data if isinstance(data, dict) and data.get('verb') == verb else None
 
 
-def is_installed(verb, accepted_digest=None, machine=None):
-    machine = machine or MACHINE
-    if verb in EDGEUPDATE_APPS:
-        # What counts is what is there now: the updater moves these programs past the version of the receipt, and a
-        # program may have brought its own. The receipt only says which terms were accepted.
+def native_dll_version(data, machine):
+    """The file version of a native DLL for MACHINE (0x14c, 0x8664), from its version resource. Wine's own DLLs, which
+    have version numbers too, are refused."""
+    if not pe_machine_is(data, machine) or data[0x40:0x60].startswith((b'Wine builtin DLL', b'Wine placeholder DLL')):
+        raise ValueError('Not a native DLL for this architecture')
+    info = pe_resource(data, 16, 1, 0x409)      # RT_VERSION
+    if info[6:38] != 'VS_VERSION_INFO\0'.encode('utf-16-le') or _pe_unpack(info, 40, '<I')[0] != 0xfeef04bd:
+        raise ValueError('Malformed version resource')
+    high, low = _pe_unpack(info, 48, '<II')
+    return high >> 16, high & 0xffff, low >> 16, low & 0xffff
+
+
+def newer_runtime(machine):
+    """The versions of the Visual C++ runtime in the machine root as text, when another program's installer put a newer
+    one there than the pinned one (docs/KNOWN_BUGS.md B397); else None. Within an architecture every DLL must have the
+    same version, at least the pinned one; the two may differ, as on Windows, because each has its own installer. The
+    registration (VisualStudio\\14.0\\VC\\Runtimes) says nothing: Wine's own registry has one of a newer version."""
+    windows = machine / 'drive_c/windows'
+    pin = release_key(COMPONENTS_METADATA['vcrun2022']['release'])
+    found = {'syswow64': set(), 'system32': set()}
+    try:
+        root = machine_open_for_reading(machine, ('drive_c', 'windows'))
         try:
-            verify_webview2_artifacts(machine, verb)
-        except (ValueError, OSError):
-            return False
-        return accepted_digest is None or (component_receipt(verb, machine) or {}).get('terms_sha256') == accepted_digest
+            for path, digest in runtime_artifact_paths(machine):
+                directory = path.parent.name
+                data = machine_read_regular(root, [directory, path.name], REVIEW_MAX_PACKAGE_BYTES)
+                found[directory].add(pin if hashlib.sha256(data).hexdigest() == digest else
+                                     native_dll_version(data, 0x14c if directory == 'syswow64' else 0x8664))
+        finally:
+            os.close(root)
+    except (ValueError, OSError):
+        return None
+    versions = [min(versions) for versions in found.values() if len(versions) == 1]
+    if len(versions) != 2 or min(versions) < pin or max(versions) == pin:
+        return None
+    return ', '.join(arch + ' ' + '.'.join(map(str, version)) for arch, version in zip(('x86', 'x64'), versions))
+
+
+def present_version(verb, machine):
+    """The version of VERB that is in the machine root now, when that alone makes it installed; else None. Microsoft's
+    updater moves WebView2, Edge and Copilot past the version of the receipt, a program may have brought its own, and
+    so may one bring a newer Visual C++ runtime."""
+    if verb == 'vcrun2022':
+        return newer_runtime(machine)
+    if verb not in EDGEUPDATE_APPS:
+        return None
+    try:
+        return verify_webview2_artifacts(machine, verb)
+    except (ValueError, OSError):
+        return None
+
+
+def is_installed(verb, accepted_digest=None, machine=None):
+    """VERB is there: as this program installed it, or in a version that counts by itself (present_version). For that
+    one the receipt only says which terms were accepted."""
+    machine = machine or MACHINE
+    if verb not in EDGEUPDATE_APPS and receipt_is_current(verb, accepted_digest, machine):
+        return True
+    return present_version(verb, machine) is not None and (
+        accepted_digest is None or (component_receipt(verb, machine) or {}).get('terms_sha256') == accepted_digest)
+
+
+def receipt_is_current(verb, accepted_digest, machine):
+    """VERB's receipt is one of this program's present package, and what it installed is unchanged."""
     receipts_dir = machine.parent / 'component-receipts'
     json_file = receipts_dir / (verb + '.json')
     if json_file.is_file():
@@ -4738,18 +4792,16 @@ def publish_component_receipt(verb, digest, data):
         os.close(directory)
 
 
-def note_present_component(verb, digest):
-    """VERB (an EDGEUPDATE_APPS one) is there already, in the pinned version or a newer one: a success without running
-    its installer. The receipt keeps the version this program installed ("release", null when it did not install
-    it) and notes the one found and the terms just accepted."""
-    found = verify_webview2_artifacts(MACHINE, verb)
-    meta = COMPONENTS_METADATA[verb]
+def note_present_component(verb, digest, found):
+    """VERB is there already in the version FOUND (present_version), the pinned one or a newer one: a success without
+    running its installer. The receipt keeps the version this program installed ("release", null when it did not
+    install it) and notes the one found and the terms just accepted."""
+    title = COMPONENTS_METADATA[verb]['title']
     data = component_receipt(verb, MACHINE) or {'verb': verb, 'release': None}
-    data.update(title=meta['title'], sha256=digest, terms_sha256=digest, found_release=found,
+    data.update(title=title, sha256=digest, terms_sha256=digest, found_release=found,
                 found_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
     publish_component_receipt(verb, digest, data)
-    newer = ', newer' if release_key(found) > release_key(meta['release']) else ''
-    print(f'{meta["title"]} is already installed{newer} ({found})')
+    print(f'{title} is already installed ({found}); the package here has {COMPONENTS_METADATA[verb]["release"]}')
 
 
 def install(verb, accepted_digest):
@@ -4785,9 +4837,9 @@ def install(verb, accepted_digest):
         for need in meta.get('requires', ()):
             if not is_installed(need, machine=MACHINE):
                 raise ValueError(f'{meta["title"]} needs {COMPONENTS_METADATA[need]["title"]}: install it first')
-        if verb in EDGEUPDATE_APPS and is_installed(verb, machine=MACHINE):
-            # Its installer refuses to put an older version over a newer one (exit 13).
-            return note_present_component(verb, current)
+        if (found := present_version(verb, MACHINE)) is not None:
+            # Its installer refuses to put an older version over a newer one (WebView2's with exit 13).
+            return note_present_component(verb, current, found)
         # Do not kill somebody else's maintenance client or wait for a desktop.
         wine.require_idle()
         cache = CACHE
@@ -4874,8 +4926,8 @@ def install(verb, accepted_digest):
                 elif verb == 'd3dcompiler_47':
                     repair_d3dcompiler_artifacts(MACHINE, cache)
         if result.returncode:
-            if verb in EDGEUPDATE_APPS and is_installed(verb, machine=MACHINE):
-                return note_present_component(verb, current)    # the updater was faster than the installer
+            if (found := present_version(verb, MACHINE)) is not None:
+                return note_present_component(verb, current, found)     # the updater was faster than the installer
             raise ValueError(f'{verb} failed (exit {result.returncode}); installation may be partial; see console output')
         found = None
         if verb == 'vcrun2022':
