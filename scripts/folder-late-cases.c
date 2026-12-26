@@ -381,11 +381,12 @@ static int watch_items(HWND list, const struct watched *items, int count, const 
     return !i;
 }
 
-/* Ping thread helper for S2 / dead-drive checks */
-struct ping_arg { HWND hwnd; volatile LONG stop; int timeouts; DWORD max_dt; };
+/* Ping thread helper for rel-lnk */
+struct ping_arg { HWND hwnd; volatile LONG stop; int pings, timeouts; DWORD max_dt; };
 static DWORD WINAPI ping_worker(void *p)
 {
     struct ping_arg *a = p;
+    ULONGLONG start = GetTickCount64();
     while (!a->stop)
     {
         DWORD_PTR res = 0;
@@ -393,7 +394,12 @@ static DWORD WINAPI ping_worker(void *p)
         LRESULT ok = SendMessageTimeoutW(a->hwnd, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, &res);
         DWORD dt = (DWORD)(GetTickCount64() - t0);
         if (dt > a->max_dt) a->max_dt = dt;
-        if (!ok || dt > 100) a->timeouts++;
+        a->pings++;
+        if (!ok || dt > 100)
+        {
+            a->timeouts++;
+            printf("PING_TIMEOUT t=%llu dt=%lu\n", GetTickCount64() - start, dt);
+        }
         Sleep(40);
     }
     return 0;
@@ -636,9 +642,10 @@ int wmain(int argc, wchar_t **argv)
         th = CreateThread(NULL, 0, ping_worker, &pa, 0, NULL);
         pump_ms(2000);
         InterlockedExchange(&pa.stop, 1);
-        WaitForSingleObject(th, 2000);
+        /* go on answering: the last question may be under way */
+        while (WaitForSingleObject(th, 0) == WAIT_TIMEOUT) pump_ms(20);
         CloseHandle(th);
-        printf("REL_LNK timeouts=%d max_dt=%lu\n", pa.timeouts, pa.max_dt);
+        printf("REL_LNK pings=%d timeouts=%d max_dt=%lu\n", pa.pings, pa.timeouts, pa.max_dt);
         if (pa.timeouts) { printf("FAIL rel-lnk UI timed out\n"); rc = 1; }
         else printf("OK rel-lnk UI stayed responsive\n");
         list = find_descendant(hwnd, L"SysListView32");
