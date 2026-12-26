@@ -85,6 +85,9 @@ struct linux_window
     DWORD  initial_states;
     SIZE   min_size, max_size;
     BOOL   fullscreen;
+    HMONITOR asked_monitor;   /* the monitor the program named in the full-screen request being applied, or NULL */
+    UINT_PTR saved_scale;     /* the scale saved_rect was made for (WEX_WAYLAND_PLACEMENT_SCALE_PROP), 0 when it had none */
+    BOOL   full_on_asked;     /* it is full screen on a monitor it named: a maximized window goes back to its own */
     BOOL   born_fullscreen;   /* the native was full screen before it had a host (BINT-26): it has no windowed rectangle yet */
     BOOL   born_maximized;    /* the same for a native that was maximized before it had a host */
     BOOL   first_state;       /* no state has been applied yet: a minimize now is the hand-over of one asked for before the first map (BINT-34) */
@@ -322,8 +325,18 @@ extern void tray_shell_hook( WPARAM code, HWND hwnd );   /* systray.c */
 static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
 {
     MONITORINFO info = { sizeof(info) };
+    HMONITOR monitor = lw->asked_monitor;
 
-    TRACE( "host %p full screen %d (now %d, zoomed %d)\n", lw->host, fullscreen, lw->fullscreen, IsZoomed( lw->host ) );
+    lw->asked_monitor = NULL;
+    TRACE( "host %p full screen %d (now %d, zoomed %d) monitor %p\n", lw->host, fullscreen, lw->fullscreen, IsZoomed( lw->host ), monitor );
+    if (fullscreen && lw->fullscreen && monitor && monitor != MonitorFromWindow( lw->host, MONITOR_DEFAULTTONEAREST ) &&
+        GetMonitorInfoW( monitor, &info ))
+    {
+        /* full screen already, and the program wants it on another monitor */
+        lw->full_on_asked = TRUE;
+        SetWindowPos( lw->host, NULL, info.rcMonitor.left, info.rcMonitor.top, info.rcMonitor.right - info.rcMonitor.left,
+                      info.rcMonitor.bottom - info.rcMonitor.top, SWP_NOZORDER | SWP_NOACTIVATE );
+    }
     if (fullscreen == lw->fullscreen) return;
     if (fullscreen)
     {
@@ -333,6 +346,7 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
         if (IsIconic( lw->host )) ShowWindow( lw->host, SW_RESTORE );
         GetWindowRect( lw->host, &lw->saved_rect );
         lw->saved_style = GetWindowLongW( lw->host, GWL_STYLE );
+        lw->saved_scale = (UINT_PTR)GetPropW( lw->host, WEX_WAYLAND_PLACEMENT_SCALE_PROP );
         if (lw->born_fullscreen)
         {
             /* the host was made at the native's full-screen size: leaving has no windowed rectangle to go back to, so the
@@ -341,7 +355,8 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
             lw->born_fullscreen = FALSE;
             default_window_rect( lw->host, &lw->saved_rect );
         }
-        GetMonitorInfoW( MonitorFromWindow( lw->host, MONITOR_DEFAULTTONEAREST ), &info );
+        if (!(lw->full_on_asked = monitor && GetMonitorInfoW( monitor, &info )))
+            GetMonitorInfoW( MonitorFromWindow( lw->host, MONITOR_DEFAULTTONEAREST ), &info );
         lw->fullscreen = TRUE; SetPropW( lw->host, WEX_FULLSCREEN_HOST_PROP, (HANDLE)1 );   /* wexhost leaves SC_RESTORE and SC_MAXIMIZE to the shell */
         SetWindowLongW( lw->host, GWL_STYLE, (lw->saved_style & ~(WS_CAPTION | WS_THICKFRAME)) | WS_POPUP );
         /* Windows keeps a full screen window above the taskbar by taking the taskbar's topmost status away (systray.c,
@@ -356,12 +371,17 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
         RECT rect = lw->saved_rect;
 
         lw->fullscreen = FALSE; RemovePropW( lw->host, WEX_FULLSCREEN_HOST_PROP );
+        /* a scale that came while it was full screen (another monitor's, BINT-125) was taken note of and changed nothing
+         * (scale_window_inner); the rectangle it goes back to is still the one for the scale from before. With per-monitor DPI
+         * WM_DPICHANGED has converted it. */
+        if (lw->saved_scale && !wex_dpi_switch()) SetPropW( lw->host, WEX_WAYLAND_PLACEMENT_SCALE_PROP, (HANDLE)lw->saved_scale );
         SetWindowLongW( lw->host, GWL_STYLE, lw->saved_style );
         if (lw->saved_style & WS_MAXIMIZE)
         {
             /* it was maximized: back to the work area as it is now, not as it was (a taskbar that moved, another monitor),
              * with the frame border a maximized window overhangs it by, if it has a frame */
-            GetMonitorInfoW( MonitorFromWindow( lw->host, MONITOR_DEFAULTTONEAREST ), &info );
+            GetMonitorInfoW( lw->full_on_asked ? MonitorFromRect( &lw->saved_rect, MONITOR_DEFAULTTONEAREST )
+                                               : MonitorFromWindow( lw->host, MONITOR_DEFAULTTONEAREST ), &info );
             rect = info.rcWork;
             if (!(lw->flags & WEX_WM_NO_BORDER)) InflateRect( &rect, GetSystemMetrics( SM_CXSIZEFRAME ), GetSystemMetrics( SM_CYSIZEFRAME ) );
         }
@@ -1054,6 +1074,11 @@ static void handle_event( const WEX_WM_EVENT *event )
         update_icon( lw );
         break;
     case WEX_WM_STATE:
+        if (event->flags & WEX_WM_OUTPUT)
+        {
+            POINT pt = { event->rect.left, event->rect.top };
+            lw->asked_monitor = MonitorFromPoint( pt, MONITOR_DEFAULTTONULL );
+        }
         for (state = WEX_WM_STATE_FULLSCREEN; state <= WEX_WM_STATE_ABOVE; state <<= 1)
         {
             if (!(event->states & state)) continue;

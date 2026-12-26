@@ -12824,3 +12824,14 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - `dlls/winewayland.drv/window.c` (`wayland_win_data_get_config`): a maximized window without a caption that covers its monitor counts as full screen. Not for a host
   (`WEX_WAYLAND_HOST_PROP`) which the shell has not marked as full screen (`WEX_WAYLAND_FULLSCREEN_HOST_PROP`, new in `include/wexwayland.h`): it is maximized (BINT-128).
 - Test: `scripts/wexbuild-root/wayland-own-frame.sh`.
+
+## wexcomp and wexhost: full screen on the monitor that a Linux program names (BINT-125, branches `claude/fullscreen-other-monitor`, 2026-12-26)
+
+- `protocols/wex-window-v1.xml`: version 24, `wex_foreign_window_v1.fullscreen_output(x, y)`: the logical place of the output that the client named in
+  `xdg_toplevel.set_fullscreen`, sent just before the `state_request` it belongs to. Sent only to a manager bound at 24; an older shell or
+  compositor works as before (full screen on the window's own monitor). Wine's driver does not use it, and its copy of the XML is unchanged.
+- wexcomp: `wex_foreign_request_fullscreen` in `src/protocols/wex-window.c`, called by `src/xdg.c`. `src/protocols/wex-scene.c` (`frame_rescaled`): a
+  layout whose frame has gone to another scale meanwhile, and draws for that, ends at once. It waited out its 2 s, for Wine sends
+  the layout for the new scale only when it has the answer to the one before.
+- Not stock Wine: `wexhost` passes it on as `WEX_WM_OUTPUT` with the monitor's place, `wexshell` (`linux_windows.c`, `set_fullscreen`) goes there.
+- Test: `scripts/wexbuild-root/wayland-placement-cases.sh CASE=fullscreen-output`, with `scripts/wayland-resnap-client.c`.

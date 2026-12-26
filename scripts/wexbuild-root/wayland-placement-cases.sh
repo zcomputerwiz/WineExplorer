@@ -16,6 +16,8 @@
 #     OUTPUTS=1: the display mode changes and the window follows; OUTPUTS=2: the window moves to the other monitor and back.
 #   CASE=fs-output: the shell's desktop covers the first output, and a full-screen window (scripts/fs-output.c) the monitor it was
 #     made on, then the one it moves to, wherever the pointer is; the desktop also when the shell starts with the pointer on the second.
+#   CASE=fullscreen-output (OUTPUTS=2, NATIVE=resnap): the hosted Linux window asks for full screen on a certain output, then on the
+#     other one, and gives it up, from the restored and from the maximized window (BINT-125).
 #   CASE=unplug-windows STATE=normal|max|full (OUTPUTS=2, needs WEX_LAB_OUTPUT_HOTPLUG=1): a window on HEADLESS-2 whose output goes:
 #             it is on the one that is left, at the same place there (or fills it), and stays there when the output returns (BINT-65).
 #   CASE=max-monitor (OUTPUTS=2; OUT2POS and OUT2SCALE): the plain window maximized on HEADLESS-2 fills it, in Win32 and on the
@@ -1012,6 +1014,32 @@ elif [ "$CASE" = fs-monitor ]; then
         done
         touch $TW/quit; sleep 2
     done
+elif [ "$CASE" = fullscreen-output ]; then
+    [ "${NATIVE:-foot}" = resnap ] || { echo "FAIL NATIVE=resnap is needed"; RC=1; }
+    t=$(title foot); m1=$(ctl monitors | sed -n 1p | cut -d' ' -f1-4); m2=$(ctl monitors | sed -n 2p | cut -d' ' -f1-4)
+    ask() { echo "$1" >"$R/fs.new"; mv "$R/fs.new" "$R/fs"; sleep ${FSETTLE:-4}; }
+    place() { ctl "$t" state | cut -d' ' -f2-5; }
+    on() {   # on OUTPUT "text" NAME: Win32's rectangle is that monitor, and the picture shows the window over all of it and nowhere else
+        local m=$m1 got; [ $1 = 1 ] || m=$m2; got=$(place)
+        if [ "$got" = "$m" ]; then echo "PASS $2: on monitor $1 ($got)"; else RC=1; echo "FAIL $2: at $got, monitor $1 is $m"; fi
+        # up to three mixed rows and columns at the edge: a client that draws at 100% on an output at 150%
+        got="$(bbox $3 338855 HEADLESS-$1); $(bbox $3-other 338855 HEADLESS-$((3 - $1)))"
+        if [[ "$got" =~ ^[0-3]\ [0-3]\ 127[6-9]\ 79[6-9]\;\ none$ ]]; then echo "PASS $2: the picture fills output $1"
+        else RC=1; echo "FAIL $2: the window is at $got on output $1 and the other one"; fi; }
+    for from in restored maximized; do
+        [ $from = restored ] || { ctl "$t" $MAXCMD >/dev/null; sleep ${FSETTLE:-4}; }
+        before=$(ctl "$t" state)
+        ask 2; on 2 "full screen on output 2, from $from" fo-$from-2
+        ask 1; on 1 "then on output 1, from $from" fo-$from-1
+        ask 2; on 2 "on output 2 again, from $from" fo-$from-3
+        rm -f "$R/fs"; sleep ${FSETTLE:-4}; now=$(ctl "$t" state)
+        if [ "$now" = "$before" ]; then echo "PASS given up, from $from: as before ($now)"; else RC=1; echo "FAIL given up, from $from: $now, before $before"; fi
+        touch "$R/fs"; sleep ${FSETTLE:-4}; on 1 "full screen without an output, from $from" fo-$from-none
+        rm -f "$R/fs"; sleep ${FSETTLE:-4}; now=$(ctl "$t" state)
+        if [ "$now" = "$before" ]; then echo "PASS given up again, from $from: as before"; else RC=1; echo "FAIL given up again, from $from: $now, before $before"; fi
+    done
+    n=$(grep -c "layout transaction timed out" "$OUT/comp.log")
+    if [ $n = 0 ]; then echo "PASS no layout transaction timed out"; else RC=1; echo "FAIL $n layout transactions timed out"; fi
 elif [ "$CASE" = fs-output ]; then
     # the colour of a place without icons, on both outputs
     colours() { local o; for o in 1 2; do WAYLAND_DISPLAY=wex-shell-0 grim -o HEADLESS-$o "$OUT/$1-$o.png"

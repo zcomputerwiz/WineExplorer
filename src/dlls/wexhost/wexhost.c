@@ -842,6 +842,14 @@ static void map_event( const WEX_WM_EVENT *original, HWND host, WEX_WM_EVENT *ma
 
     *mapped = *original;
     if (!wm_logical) return;
+    if (original->type == WEX_WM_STATE)
+    {
+        /* its rectangle is no window's: the place of the monitor the program named (BINT-125), an output's logical origin */
+        if (!(original->flags & WEX_WM_OUTPUT)) return;
+        if (WEXHOST_CALL( wm_output_origins, &origins ) || origins.err) mapped->flags &= ~WEX_WM_OUTPUT;
+        else SetRect( &mapped->rect, origins.physical_x, origins.physical_y, origins.physical_x, origins.physical_y );
+        return;
+    }
     /* B263: from the origin of the output the window is on (the one its top-left is on, picked once for the whole
      * rectangle), in the driver's own outputs. Everything below, the frame-local reconciliation included, then runs on
      * output-local coordinates; the output's Win32 origin is added at the end. Without the driver's outputs the

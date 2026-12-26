@@ -263,6 +263,7 @@ DWORD WINAPI WexDisplaySaveLayout(void);
 #define WEX_WM_MOVE       0x08   /* CONFIGURE */
 #define WEX_WM_SIZE       0x10   /* CONFIGURE */
 #define WEX_WM_KEY_UP     0x20   /* KEY */
+#define WEX_WM_OUTPUT     0x40   /* STATE, full screen: on the monitor at rect.left, rect.top (BINT-125) */
 
 #define WEX_WM_STATE_FULLSCREEN  0x01
 #define WEX_WM_STATE_MAXIMIZED   0x02

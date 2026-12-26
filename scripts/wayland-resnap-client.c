@@ -32,7 +32,7 @@
  *
  * RESNAP_CSD=1: the client draws its own frame, as GTK programs do: 338855 with a transparent margin of 14 px (12 above), which is
  * not part of its window (set_window_geometry) and is gone while it is maximized or full screen; the first 40 rows are 224466
- * (its header bar), not in full screen. The button moves it by the header bar and sizes it by its corners (20 pixels, inside). RESNAP_FSFILE may hold a number then: full screen on that output (1: the leftmost), BINT-123.
+ * (its header bar), not in full screen. The button moves it by the header bar and sizes it by its corners (20 pixels, inside). RESNAP_FSFILE may hold a number: full screen on that output (1: the first by its name), and on another one when it changes, BINT-123, BINT-125.
  *
  * RESNAP_STATES=1: the printed configure ends with "maximized" or "full screen", as with RESNAP_CSD. RESNAP_HOLDFILE: while the
  * file exists no configure is answered; the last one is when it is gone (a client that is busy for a while).
@@ -68,7 +68,7 @@ static int csd;                /* RESNAP_CSD */
 static int states_printed;     /* RESNAP_STATES */
 static const char *holdfile;   /* RESNAP_HOLDFILE */
 static uint32_t held;          /* the serial of the configure to answer when the file is gone */
-static struct { struct wl_output *output; int x; } outputs[4];
+static struct { struct wl_output *output; char name[32]; } outputs[4];
 static int output_count;
 static int cfg_fullscreen;     /* the last configure had the fullscreen state */
 static int cfg_maximized;      /* and the maximized one */
@@ -193,22 +193,39 @@ static const struct wl_pointer_listener pointer_listener = { pointer_enter, poin
 static void output_geometry(void *data, struct wl_output *output, int32_t x, int32_t y, int32_t w, int32_t h, int32_t sub,
                             const char *make, const char *model, int32_t transform)
 {
-    int i;
-    for (i = 0; i < output_count; i++) if (outputs[i].output == output) outputs[i].x = x;
 }
 static void output_mode(void *data, struct wl_output *output, uint32_t flags, int32_t w, int32_t h, int32_t refresh) {}
-static const struct wl_output_listener output_listener = { output_geometry, output_mode };
+static void output_done(void *data, struct wl_output *output) {}
+static void output_scale(void *data, struct wl_output *output, int32_t scale) {}
+static void output_name(void *data, struct wl_output *output, const char *name)
+{
+    int i;
+    for (i = 0; i < output_count; i++)
+        if (outputs[i].output == output) snprintf(outputs[i].name, sizeof(outputs[i].name), "%s", name);
+}
+static void output_description(void *data, struct wl_output *output, const char *description) {}
+static const struct wl_output_listener output_listener = { output_geometry, output_mode, output_done, output_scale, output_name, output_description };
 
 /* the output that RESNAP_FSFILE names, NULL without a number */
-static struct wl_output *wanted_output(void)
+/* RESNAP_FSFILE: 0 when it is not there, 1 without a number, 1 + the number of the output */
+static int wanted_fullscreen(void)
 {
     char text[8] = "";
-    int fd = open(fsfile, O_RDONLY), i, first = 0;
+    int fd = open(fsfile, O_RDONLY);
 
-    if (fd >= 0) { if (read(fd, text, sizeof(text) - 1) < 0) text[0] = 0; close(fd); }
-    if (!atoi(text) || !output_count) return NULL;
-    for (i = 1; i < output_count; i++) if (outputs[i].x < outputs[first].x) first = i;
-    if (atoi(text) == 1) return outputs[first].output;
+    if (fd < 0) return 0;
+    if (read(fd, text, sizeof(text) - 1) < 0) text[0] = 0;
+    close(fd);
+    return 1 + atoi(text);
+}
+
+static struct wl_output *wanted_output(int want)
+{
+    int i, first = 0;
+
+    if (want < 2 || !output_count) return NULL;
+    for (i = 1; i < output_count; i++) if (strcmp(outputs[i].name, outputs[first].name) < 0) first = i;
+    if (want == 2) return outputs[first].output;
     for (i = 0; i < output_count; i++) if (i != first) return outputs[i].output;
     return NULL;
 }
@@ -217,9 +234,9 @@ static void global(void *data, struct wl_registry *reg, uint32_t name, const cha
 {
     if (!strcmp(iface, "wl_compositor")) compositor = wl_registry_bind(reg, name, &wl_compositor_interface, 4);
     else if (!strcmp(iface, "wl_shm")) shm = wl_registry_bind(reg, name, &wl_shm_interface, 1);
-    else if (csd && !strcmp(iface, "wl_output") && output_count < 4)
+    else if (!strcmp(iface, "wl_output") && output_count < 4)
     {
-        outputs[output_count].output = wl_registry_bind(reg, name, &wl_output_interface, 1);
+        outputs[output_count].output = wl_registry_bind(reg, name, &wl_output_interface, 4);   /* 4: its name; wlroots says 0,0 for the place of every output */
         wl_output_add_listener(outputs[output_count++].output, &output_listener, NULL);
     }
     else if (csd && !strcmp(iface, "wl_seat"))
@@ -333,11 +350,11 @@ int main(int argc, char **argv)
         }
         if (fsfile)
         {
-            int want = !access(fsfile, F_OK);
+            int want = wanted_fullscreen();
             if (want != fs_asked)
             {
                 fs_asked = want;
-                if (want) xdg_toplevel_set_fullscreen(top, wanted_output()); else xdg_toplevel_unset_fullscreen(top);
+                if (want) xdg_toplevel_set_fullscreen(top, wanted_output(want)); else xdg_toplevel_unset_fullscreen(top);
             }
         }
     }
