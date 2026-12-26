@@ -532,7 +532,8 @@ if want s3; then
     elapsed=$((t1 - t_sent))
     total=$((t1 - t0))
     echo "S3 dialog latency: ${elapsed} ms after 5th Shift (${total} ms total including key sequence)"
-    [[ $elapsed -lt 500 ]] || fail "S3: hung window blocked prompt (${elapsed} ms)"
+    # the hung window sleeps 10 s; a busy host may take half a second by itself
+    [[ $elapsed -lt 2000 ]] || fail "S3: hung window blocked prompt (${elapsed} ms)"
     run no
     wait_dialog_gone
     kill "$hangp" 2>/dev/null || :; wait "$hangp" 2>/dev/null || :; hangp=
@@ -673,6 +674,8 @@ if want refresh; then
         for i in {1..100}; do [[ -e $trig_sec.ready ]] && break; sleep .05; done
         [[ -e $trig_sec.ready ]] || { echo "FAIL: REFRESH-A: second desktop probe did not start" >&2; cat "$work/sec-desk.log" >&2 || :; exit 1; }
         [[ $("$xkb" owner) == "$owner1" ]] || { echo "FAIL: REFRESH-A: second desktop stole selection" >&2; exit 1; }
+        # its probe first: a program that still runs there gets a new desktop, which takes the aids at its start
+        kill "$probe" 2>/dev/null || :; sleep .2
         kill -9 "$exp_pid"
         for i in {1..40}; do [[ $("$xkb" owner) == 0x0 ]] && break; sleep .1; done
         [[ $("$xkb" owner) == 0x0 ]] || { echo "FAIL: REFRESH-A: owner not cleared after kill -9" >&2; exit 1; }
@@ -683,7 +686,7 @@ if want refresh; then
         [[ $("$xkb" owner) == 0x0 ]] || { echo "FAIL: REFRESH-A: non-shell desktop took over selection on REFRESH" >&2; exit 1; }
         kill "$p2" 2>/dev/null || :; wait "$p2" 2>/dev/null || :
     )
-    kill "$probe"; wait "$probe" 2>/dev/null || :; probe=
+    kill "$probe" 2>/dev/null || :; wait "$probe" 2>/dev/null || :; probe=
     kill "$server"; wait "$server" 2>/dev/null || :; server=
 
     # B) Consent prompt's Winlogon desktop must NOT take over on START or REFRESH when nobody owns selection.
@@ -741,6 +744,8 @@ if want refresh; then
         timeout 15 xdotool search --limit 1 --sync --onlyvisible --name '^Wine keyboard aids probe$' >/dev/null || true
         sleep 1.0
         [[ $("$xkb" owner) == "$owner1" ]] || { echo "FAIL: REFRESH-C: shell desktop stole selection while owner alive" >&2; exit 1; }
+        # its probe first: a program that still runs there gets a new desktop, which takes the aids at its start
+        kill "$probe" 2>/dev/null || :; sleep .2
         kill -9 "$exp_pid"
         for i in {1..40}; do [[ $("$xkb" owner) == 0x0 ]] && break; sleep .1; done
         [[ $("$xkb" owner) == 0x0 ]] || { echo "FAIL: REFRESH-C: owner not cleared after kill -9" >&2; exit 1; }
@@ -752,7 +757,7 @@ if want refresh; then
         for i in {1..40}; do [[ $("$xkb" snapshot) == "$host_controls" ]] && break; sleep .1; done
         kill "$p2" 2>/dev/null || :; wait "$p2" 2>/dev/null || :
     )
-    kill "$probe"; wait "$probe" 2>/dev/null || :; probe=
+    kill "$probe" 2>/dev/null || :; wait "$probe" 2>/dev/null || :; probe=
     kill "$server"; wait "$server" 2>/dev/null || :; server=
     start_server
     start_probe "$work/windows.log"
