@@ -22,6 +22,7 @@
 
 #include "textsetup.h"
 #include "copydirs.h"
+#include "liveuser.h"
 #include "secureboot.h"
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -2203,9 +2204,7 @@ SetupStage screen_init(SetupState *state)
     }
 
     /* 3. Purge live artifacts from target */
-    system("rm -f /target/etc/sudoers.d/live /target/etc/sudoers.d/wineuser /target/etc/sudoers.d/wexsetup");
-    system("rm -rf /target/etc/live /target/setup /target/home/wineuser /target/var/lib/AccountsService/users/wineuser");
-    system("rm -f /target/usr/lib/systemd/system/wex-textsetup.service /target/etc/systemd/system/multi-user.target.wants/wex-textsetup.service");
+    remove_live_files("/target");
 
     /* Remove the live desktop's automatic logon before installed setup. */
     /* live-config also edits the main file, which takes precedence over conf.d. */
@@ -2257,8 +2256,7 @@ SetupStage screen_init(SetupState *state)
     system("mount --bind /run /target/run 2>/dev/null || true");
 
     /* Purge live packages and live user in chroot */
-    system("chroot /target /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /usr/sbin/userdel -r -f wineuser 2>/dev/null || true");
-    system("chroot /target /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /usr/sbin/groupdel wineuser 2>/dev/null || true");
+    remove_live_account("/target");
     system("chroot /target /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -c 'dpkg --purge live-boot live-config live-config-systemd live-tools live-boot-doc live-config-doc live-boot-initramfs-tools 2>/dev/null || true'");
 
     /* The install tests (scripts/vmtest.py) mark their QEMU machines with an fw_cfg entry; only then does the

@@ -159,6 +159,8 @@ scripts/test_safemode.py                py:scripts/test_safemode.py
 installer/tests/popup-check.py          py:installer/tests/test_popup_check.py
 installer/tests/test_popup_check.py     py:installer/tests/test_popup_check.py
 installer/tests/test-setup-stages.sh    sh:installer/tests/test-setup-stages.sh
+installer/tests/test-live-account.sh    sh:installer/tests/test-live-account.sh
+installer/textsetup/liveuser.*          sh:installer/tests/test-live-account.sh,image
 installer/tests/*                       py:scripts/test_safemode.py,py:installer/tests/test_copydirs.py,sh:installer/tests/test-setup-common.sh
 scripts/wex-greeter.sh                  py:scripts/test_safemode.py,chain
 scripts/lib/wex-common.sh               py:scripts/test_safemode.py,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,sh:scripts/test_gpupdate_users.sh,sh:scripts/test_domain_join.sh,sh:installer/tests/test-register-profiles.sh,normalsuite,chain

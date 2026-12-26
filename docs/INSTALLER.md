@@ -145,7 +145,7 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
 - **Filesystem Formatting**:
   - "Format the partition using the ext4 file system (Quick)"
   - "Format the partition using the ext4 file system"
-  - "Leave the current file system intact" (enabled only when the selected partition is already formatted as ext4; preserves existing files).
+  - "Leave the current file system intact" (enabled only when the selected partition is already formatted as ext4; preserves existing files, home folders above all: clearing away the live system's account `wineuser` leaves a folder of that name alone, `installer/textsetup/liveuser.c`).
   - Nothing is written to disk until the user confirms the format screen.
 - **Copy Engine**:
   - Driven by `/run/live/medium/setup/layout.inf` (generated at build time by `installer/tools/mklayout.py`).
