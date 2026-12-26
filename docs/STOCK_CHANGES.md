@@ -6,6 +6,18 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## server, netapi32: one description of the accounts helper's frames, one reader of accounts.map (Wine branch `claude/accounts-one-header`, 2026-12-26)
+
+* `include/wine/wex_accounts_wire.h`, new: the constants and the two structures that `tools/wex-accountsd`, the server, the service `wexaccounts` and
+  netapi32 exchange. The server (`wex_accounts.h`) and `dlls/netapi32/wexaccounts.c` had a copy each. `src/include/wexaccounts_proto.h` keeps the description
+  of the operations and includes it. No value changed.
+* `include/wine/wex_accounts_map.h` and `wex_accounts_status.h`, new: `read_protected()` and `parse_map()` of `server/accounts.c`, moved as they were. The check for
+  access ACLs is the one of `wex_sysrun_conf.h`, which was the same. `src/pam_wexprotect/account.c` includes them. Its own reader left out a line that it could
+  not read, and used the rest of a map that the server refuses whole. Such a map now gives no account there either: the logon goes on, and the
+  account's protected data stays closed.
+* Tests, on wexgpo2, 2026-12-26: `src/pam_wexprotect/test-account.c` (new, part of `make check`), `test-pam.sh` and `test-session.sh` (their maps were not
+  valid for the server), `scripts/test_accountsd.py`, `scripts/test_accounts_map.sh`, and the sections `s0_accounts*`, `s0_dpapi` and `s0_dpapi_logon`.
+
 ## server: a described token keeps its user for denial only (BXSRV-45, Wine branch `claude/token-description-flags`, 2026-12-25)
 
 * `server/token.c`: `token_describe()` ends with a word of `WEX_TOKEN_DESC_*` flags when one is set, so far only for a user that counts for denial only (B201);
