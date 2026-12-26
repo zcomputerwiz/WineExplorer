@@ -7,13 +7,15 @@
 Description=Check WineExplorer update state
 Requires=wex-update-packages.service
 After=wex-update-packages.service wex-update-finish.service
+# Safe Mode leaves wex-update-finish.service out; this unit does the machine's step alone then, and that needs session 0
+After=wex-session0.service wex-session0-services.service
 Before=display-manager.service lightdm.service
 OnFailure=wex-update-failed.service
 
 [Service]
 Type=oneshot
 ExecStart=/usr/lib/wineexplorer/update/wex-update-offline check
-# it may repeat the machine's step, which has a limit of 15 minutes
+# it runs the machine's step once at most, which has a limit of 15 minutes
 TimeoutStartSec=20min
 StandardOutput=journal
 StandardError=journal

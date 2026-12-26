@@ -1069,10 +1069,13 @@ def cmd_finish(paths: Paths) -> int:
 
 
 def cmd_check(paths: Paths) -> int:
-    """Before the logon screen: the machine's step has to be done. A healthy start gives all attempts back, and only that."""
-    for _ in range(MAX_ATTEMPTS):
-        if not lexists(paths.machine_needed_file):
-            break
+    """Before the logon screen: the machine's step has to be done. A healthy start gives all attempts back, and only that.
+
+    The step runs once here, never twice: wex-update-finish.service has done it before in the same start, so this is the second
+    attempt, also when they cannot be counted. In Safe Mode, which leaves that unit out, it is the first, and the next start has
+    another. So the unit's time is one run's (docs/UPDATES_DESIGN.md section 5).
+    """
+    if lexists(paths.machine_needed_file):
         rec, trusted = load_record(paths)
         if not trusted or rec["finish_attempts"] < MAX_ATTEMPTS:
             cmd_finish(paths)

@@ -435,6 +435,23 @@ class OfflineTest(unittest.TestCase):
         self.assertEqual((self.mod.cmd_finish(self.paths), self.mod.cmd_check(self.paths)), (1, 1))
         self.assertEqual((self.tmp / "count").read_text(), "x\n" * 4)
 
+    def test_the_check_runs_the_step_once(self) -> None:
+        """Also when the attempts cannot be counted: its unit has 20 minutes, and the step 15."""
+        self.packages(V2)
+        self.paths.setup_machine.write_text(f"#!/bin/sh\necho x >> {self.tmp}/count\nexit 1\n")
+        self.paths.setup_machine.chmod(0o755)
+        self.paths.machine_needed_file.touch()
+        (self.state / "offline-record").mkdir()
+        self.assertEqual(self.mod.cmd_check(self.paths), 1)
+        self.assertEqual((self.tmp / "count").read_text(), "x\n")
+
+    def test_the_units_have_time_for_what_they_run(self) -> None:
+        for name in ("finish", "check"):
+            unit = (REPO / f"installer/systemd/wex-update-{name}.service").read_text()
+            minutes = int(next(line for line in unit.splitlines() if line.startswith("TimeoutStartSec=")).split("=")[1].removesuffix("min"))
+            self.assertGreater(minutes * 60, self.mod.STEP_LIMIT_S + 60, name)
+            self.assertIn("wex-session0-services.service", " ".join(line for line in unit.splitlines() if line.startswith("After=")), name)
+
     def test_the_machines_step_on_a_full_disk(self) -> None:
         """It restarts nothing, so it need not be counted; people get in when it succeeds."""
         self.packages(V2)
