@@ -16,21 +16,18 @@
  },
  {
   "path": "src/dlls/devmgr/icons/21.ico",
-  "kind": "wanted",
-  "source": "placeholder",
-  "wanted": "Device Manager class icon: IEEE 1394 Bus host controllers, 16/32 px"
+  "kind": "draw",
+  "source": "drawn by scripts/open_pictures.py"
  },
  {
   "path": "src/dlls/devmgr/icons/22.ico",
-  "kind": "wanted",
-  "source": "placeholder",
-  "wanted": "Device Manager class icon: Infrared devices and Modems, 16/32 px"
+  "kind": "draw",
+  "source": "drawn by scripts/open_pictures.py"
  },
  {
   "path": "src/dlls/devmgr/icons/25.ico",
-  "kind": "wanted",
-  "source": "placeholder",
-  "wanted": "Device Manager class icon: Smart card readers, 16/32 px"
+  "kind": "draw",
+  "source": "drawn by scripts/open_pictures.py"
  },
  {
   "path": "src/dlls/devmgr/icons/41.ico",
@@ -214,9 +211,8 @@
  },
  {
   "path": "src/dlls/sysdm.cpl/windows.bmp",
-  "kind": "wanted",
-  "source": "placeholder",
-  "wanted": "the product logo on System Properties > General"
+  "kind": "draw",
+  "source": "drawn by scripts/open_pictures.py"
  },
  {
   "path": "src/dlls/timedate.cpl/timedate.ico",
@@ -330,9 +326,8 @@
  },
  {
   "path": "src/dlls/wexres/net_wireless.ico",
-  "kind": "wanted",
-  "source": "placeholder",
-  "wanted": "wireless network adapter (antenna), 16/32/48 px"
+  "kind": "draw",
+  "source": "drawn by scripts/open_pictures.py"
  },
  {
   "path": "src/dlls/wexres/net_xmit.ico",
@@ -357,9 +352,8 @@
  },
  {
   "path": "src/dlls/wexsearch/rover.bmp",
-  "kind": "wanted",
-  "source": "placeholder",
-  "wanted": "Search Companion still character (shown when no animated character is installed), 56 x 68, magenta background"
+  "kind": "draw",
+  "source": "drawn by scripts/open_pictures.py"
  },
  {
   "path": "src/dlls/wexres/start.ico",
@@ -377,12 +371,6 @@
   "path": "src/dlls/wexres/volume.ico",
   "kind": "copy",
   "source": "reactos/dll/shellext/stobject/resources/3.ico"
- },
- {
-  "path": "src/dlls/wexres/wzcui.bmp",
-  "kind": "wanted",
-  "source": "placeholder",
-  "wanted": "wireless network list strip, 8 x 16 px: checkbox off, checkbox on, access point, access point preferred (blue ring), access point unavailable (red X), ad hoc, ad hoc preferred, ad hoc unavailable"
  },
  {
   "path": "src/programs/logonui/bottomstrip.bmp",

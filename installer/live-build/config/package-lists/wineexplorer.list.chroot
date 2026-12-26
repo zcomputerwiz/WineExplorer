@@ -30,6 +30,11 @@ systemd-timesyncd
 libnss-myhostname
 # glibc's locales and locale-gen: Setup's locale is generated (wex-locale-gen); without it only C.UTF-8 exists
 locales
+# Decoders for winegstreamer (MP3, AAC, H.264 and so on): only recommended by the wineexplorer package
+gstreamer1.0-plugins-base
+gstreamer1.0-plugins-good
+gstreamer1.0-libav
+gstreamer1.0-plugins-ugly
 # Text console keymap tools (setupcon, loadkeys): console-setup reads /etc/default/keyboard for VT consoles
 console-setup
 kbd

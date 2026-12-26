@@ -196,8 +196,6 @@ IDI_NET_SIG4        ICON "net_sig4.ico"
 IDI_NET_SIG5        ICON "net_sig5.ico"
 /* @makedep: net_wireless.ico */
 IDI_NET_WIRELESS    ICON "net_wireless.ico"
-/* @makedep: wzcui.bmp */
-IDB_WZC_LISTICONS   BITMAP "wzcui.bmp"
 /* @makedep: net_lan.ico */
 IDI_NET_LAN         ICON "net_lan.ico"
 /* @makedep: net_adapter.ico */

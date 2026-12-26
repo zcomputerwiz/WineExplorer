@@ -14,6 +14,7 @@ SOURCES = \
 	appmenu.c \
 	desktop.c \
 	desktop_view.c \
+	path_job.c \
 	dwm_bridge.c \
 	command.c \
 	explorer.rc \
@@ -29,6 +30,7 @@ SOURCES = \
 	notifyprops.c \
 	startprops.c \
 	systray.c \
+	startpipe.c \
 	toastpipe.c \
 	toastqueue.c \
 	toasts.c \

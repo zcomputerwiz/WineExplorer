@@ -122,12 +122,14 @@ wex_render_node()
     done
     return 1
 }
+# wex_start_compositor PROGRAM SECONDS: until its socket is there. On a slow or busy computer the drivers alone took 5 seconds, and with 10 in
+# all the session gave up on a wexcomp that was nearly there (B387); one that ends is noticed at once.
 wex_start_compositor()
 {
     "$1" -C "$compositor_config" > "$state/compositor.log" 2>&1 &
     compositor=$!
     local i
-    for ((i=0;i<100;i++)); do
+    for ((i=0;i<$2*10;i++)); do
         test ! -S "$XDG_RUNTIME_DIR/$shell_socket" || return 0
         kill -0 "$compositor" 2>/dev/null || return 1
         sleep .1
@@ -155,15 +157,15 @@ fx_bin="${WEX_WEXCOMP_FX_BIN:-/usr/local/bin/wexcomp-fx}"
 case "${WEX_BLUR:-$wex_blur_default}" in 1|auto) want_fx=1 ;; *) want_fx=0 ;; esac
 if [ -z "${WEX_WEXCOMP_BIN:-}" ] && [ "$want_fx" = 1 ] && [ -x "$fx_bin" ] && wex_render_node; then
     echo "Render node found: starting wexcomp-fx (SceneFX)"
-    wex_start_compositor "$fx_bin" || {
+    wex_start_compositor "$fx_bin" 20 || {
         echo "wexcomp-fx did not start; starting wexcomp"
         cat "$state/compositor.log"
         wex_stop_compositor
         rm -f "$XDG_RUNTIME_DIR/$shell_socket"
-        wex_start_compositor "$compositor_bin" || compositor_failed
+        wex_start_compositor "$compositor_bin" 60 || compositor_failed
     }
 else
-    wex_start_compositor "$compositor_bin" || compositor_failed
+    wex_start_compositor "$compositor_bin" 60 || compositor_failed
 fi
 export WAYLAND_DISPLAY=$shell_socket
 export WINELOADER="$WINE" WINESERVER="$server_bin"

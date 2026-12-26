@@ -26,7 +26,9 @@ build=$2 run=$3 bad=0
 export HOME="$run/home" XDG_DATA_HOME="$run/data" WINEPREFIX="$run/prefix" WINESERVER="$build/server/wineserver"
 export WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d'
 mkdir -p "$HOME" "$XDG_DATA_HOME" "$WINEPREFIX"
-trap '"$WINESERVER" -k; "$WINESERVER" -w' EXIT
+"$WINESERVER" -f -p >"$run/server.log" 2>&1 &
+server=$!
+trap 'kill "$server" 2>/dev/null || :; wait "$server" || :' EXIT
 timeout 200 "$build/wine" wineboot -i >"$run/wineboot.log" 2>&1
 
 names() { find "$1" -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null | LC_ALL=C sort | paste -sd, -; }

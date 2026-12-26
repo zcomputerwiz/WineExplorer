@@ -29,7 +29,6 @@
 #include "preview.h"
 
 #define MAX_THEMES 96
-#define WEX_APPLY_THEME 0x57455448
 static WCHAR themes[MAX_THEMES][MAX_PATH];
 static int count;
 static WCHAR selected[MAX_PATH];

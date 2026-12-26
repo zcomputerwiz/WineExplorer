@@ -18,7 +18,8 @@
  *    wex_pipe_server_is once per connection, before they send anything.
  *  - A caller is the client's token the Wine server recorded when the pipe was opened, read by impersonation, cross-
  *    checked against the client process's token (identify_caller): user and session must be the broker's, package
- *    and application the same in both. Its package and application never come from a message.
+ *    and application the same in both. Its package and application never come from a message. An elevated caller is
+ *    taken by the recorded token alone and as a program without a package: it may open services, no more.
  *  - The relay's limits on connections and waiting opens are per process, added up over all of a process's pipes
  *    (struct process), and at most BROKER_MAX_CLIENTS pipes are served at once (a client over that waits for a pipe
  *    instance, ERROR_PIPE_BUSY): C2. So that one process cannot hold those slots with pipes that never speak, a pipe
@@ -36,6 +37,7 @@
 
 #include "wine/debug.h"
 #include "wine/wex_pipe.h"
+#include "wine/wex_shell_start.h"
 #include "wexcaller.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(appsvcbroker);
@@ -51,7 +53,7 @@ static BOOL identify_caller( HANDLE pipe, struct client *client )
     struct wex_caller caller;
     const char *why;
 
-    if (!wex_caller_identify( pipe, own_sid, own_session, &caller, &why ))
+    if (!wex_caller_identify( pipe, own_sid, own_session, TRUE, &caller, &why ))
     {
         WARN( "pid %#lx, session %lu (own %lu): %s: refused\n", caller.pid, caller.session, own_session, why );
         return FALSE;
@@ -62,6 +64,7 @@ static BOOL identify_caller( HANDLE pipe, struct client *client )
         WARN( "pid %#lx: not the process that connected (%#lx): refused\n", caller.pid, client->pid );
         return FALSE;
     }
+    client->elevated = caller.elevated;
     client->packaged = caller.packaged;
     if (caller.packaged)
     {
@@ -171,6 +174,29 @@ static DWORD WINAPI timer_thread( void *arg )
     return 0;
 }
 
+/* the shell is there now: it starts a broker that has its screen (wine/wex_shell_start.h) */
+static DWORD WINAPI no_screen_thread( void *arg )
+{
+    WaitForSingleObject( arg, INFINITE );
+    TRACE( "this broker has no screen and the shell has come: it ends\n" );
+    ExitProcess( 0 );
+}
+
+/* A broker of the session starter. FALSE when the shell has started another one, or has one. */
+static BOOL serve_without_screen(void)
+{
+    HANDLE event, thread;
+    BOOL found;
+    HRESULT hr;
+
+    if (!(event = CreateEventW( NULL, TRUE, FALSE, WEX_SHELL_START_NO_SCREEN_EVENT ))) return TRUE;
+    if (!(thread = CreateThread( NULL, 0, no_screen_thread, event, 0, NULL ))) return TRUE;
+    CloseHandle( thread );
+    hr = wex_shell_start_ask( WEX_SHELL_START_BROKER, NULL, NULL, 10000, NULL, &found );
+    TRACE( "shell %d, %#lx\n", found, hr );
+    return !found || FAILED(hr);
+}
+
 int __cdecl wmain( int argc, WCHAR *argv[] )
 {
     WCHAR name[256], sddl[384], *sid_string;
@@ -197,6 +223,7 @@ int __cdecl wmain( int argc, WCHAR *argv[] )
     own_sid = wex_caller_token_sid( token );
     CloseHandle( token );
     if (!own_sid || !ConvertSidToStringSidW( own_sid, &sid_string )) return 1;
+    if (GetEnvironmentVariableW( L"WEX_NO_SCREEN", NULL, 0 ) && !serve_without_screen()) return 0;
     swprintf( name, ARRAY_SIZE(name), L"%s%s-%lu", APPSERVICE_PIPE_PREFIX, sid_string, own_session );
     /* The user and AppContainers: read, write data and attributes, never FILE_CREATE_PIPE_INSTANCE (0x12018b). The
      * Wine server lets the creator add instances to such a pipe and refuses every other process, so this descriptor
