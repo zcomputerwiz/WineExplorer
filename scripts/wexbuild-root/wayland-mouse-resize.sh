@@ -4,7 +4,8 @@
 # wayland-mouse-resize.sh: a Windows program's window is resized with the mouse in the Wayland session (BINT-100), without a VM.
 # Headless wexcomp, explorer /shell, mouse-resize-probe.c; a virtual pointer (wex-vpointer.c) drags each side and each corner
 # outwards and back. After every drag the window has the size and the place it must have, for the program and in a picture.
-# Then the same with a program that limits its size, dragged too far, and a drag of the title, which only moves the window.
+# Then the same with a program that limits its size, dragged too far, and a drag of the title, which only moves the window. One that
+# makes itself narrower just after the drag keeps its left edge, and a drag by the right edge right after one by the left does too.
 # COMP and W: the compositor and the wow64 build under test. WLR_RENDERER: pixman (default), or gles2 with a SceneFX build
 # (without a GPU also modprobe vgem and WEX_BLUR_TEST_VGEM=1). PROBE_CC=i686-w64-mingw32-gcc for a 32-bit program. OUT,
 # WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL. About two minutes.
@@ -41,7 +42,7 @@ trap finish EXIT
 till() { local i; for i in $(seq "$1"); do eval "$2" && return 0; sleep 0.5; done; return 1; }
 till 40 '[ -S "$R/wex-shell-0" ]' || { echo "FAIL no compositor"; head "$OUT/comp.log"; exit 1; }
 export WAYLAND_DISPLAY=wex-shell-0 WEX_WAYLAND_NATIVE_WINDOWS=1
-wlr-randr --output HEADLESS-1 --custom-mode 1280x800 >/dev/null 2>&1
+wlr-randr --output HEADLESS-1 --custom-mode 1280x800@60Hz >/dev/null 2>&1
 cd "$W" || exit 2
 lab_step boot ./wine wineboot -i; timeout 30 ./server/wineserver -w
 lab_step reg-wayland ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d wayland /f
@@ -77,7 +78,7 @@ drag() { local name=$1 x=$2 y=$3 dx=$4 dy=$5 want="$6 $7 $8 $9" enter exits got 
     [ "$name" = title ] || { [ $(($(grep -c '^enter' "$LOG") - enter)) = 1 ] && [ $(($(grep -c '^exit' "$LOG") - exits)) = 1 ]; } ||
         bad "$tag: $name: not one WM_ENTERSIZEMOVE and one WM_EXITSIZEMOVE"
 }
-run() { tag=$1; LOG=$OUT/$tag.txt; (timeout 240 ./wine "$OUT/mouse-resize-probe.exe" 200 $2 >"$LOG" 2>/dev/null &)
+run() { tag=$1; LOG=$OUT/$tag.txt; (timeout 240 ./wine "$OUT/mouse-resize-probe.exe" 200 $2 >"$LOG" 2>"$OUT/$1.proto" &)
     till 60 'grep -q "^window" "$LOG"' || { bad "$tag: no window"; return 1; }; sleep 2; place; }
 if run free; then
     # hx, vy: which edge the drag takes (-1 left or top, 1 right or bottom, 0 neither); way: 1 outwards, -1 back again
@@ -99,6 +100,32 @@ if run limited limit; then
     place; drag "bottom-right, larger than allowed" $((R_ - 2)) $((B - 2)) 300 240 $L $T $((L + 500)) $((T + 400))
     place; drag "top-left, smaller than allowed" $((L + 1)) $((T + 1)) 330 270 $((R_ - 300)) $((B - 200)) $R_ $B
     place; drag "top-left, larger than allowed" $((L + 1)) $((T + 1)) -330 -270 $((R_ - 500)) $((B - 400)) $R_ $B
+fi
+./wine taskkill /f /im mouse-resize-probe.exe >/dev/null 2>&1; sleep 1
+if run narrower narrower; then
+    place; drag "left, and then narrower by itself" $((L + 1)) $(((T + B) / 2)) -42 0 $((L - 42)) $T $((R_ - 10)) $B
+fi
+./wine taskkill /f /im mouse-resize-probe.exe >/dev/null 2>&1; sleep 1
+export WAYLAND_DEBUG=client
+if run twice late; then
+    place; l=$L t=$T r=$R_ b=$B y=$(((T + B) / 2)); m1= m2=
+    for i in 1 2 3 4 5 6 7; do m1="$m1 move $((l + 1 - 42 * i / 7)) $y sleep 15"; m2="$m2 move $((r - 2 + 42 * i / 7)) $y sleep 15"; done
+    pointer move $((l + 1)) $y sleep 150 down sleep 150 $m1 up sleep 40 move $((r - 2)) $y sleep 40 down sleep 110 $m2 up sleep 300 move 640 790; sleep 2; place
+    [ "$L $T $R_ $B" = "$((l - 42)) $t $((r + 42)) $b" ] && ok "$tag: left and right at once after it ($L $T $R_ $B)" ||
+        bad "$tag: left and right at once after it: at $L $T $R_ $B, expected $((l - 42)) $t $((r + 42)) $b"
+    # the places the compositor tells after the second drag has begun: the left edge stays
+    moved=$(awk -v l=$((l - 42)) '/-> xdg_toplevel#[0-9]*\.resize\(/ { n++ } n == 2 && /xx_zone_item_v1#[0-9]*\.position\(/ { t++; x = $0; sub( /.*position\(/, "", x ); sub( /,.*/, "", x ); if (x != l) print x } END { if (!t) print "nowhere: no place told" }' "$OUT/twice.proto" | sort -u | tr '\n' ' ')
+    [ -z "$moved" ] && ok "$tag: the left edge stays in the second drag" || bad "$tag: the left edge went to $moved in the second drag"
+fi
+unset WAYLAND_DEBUG
+# a program behind the mouse sends the places of earlier steps back: they must not move it
+./wine taskkill /f /im mouse-resize-probe.exe >/dev/null 2>&1; sleep 1
+if run slow slow; then
+    place; l=$L t=$T r=$R_ b=$B y=$(((T + B) / 2)); m1=
+    for i in 1 2 3 4 5 6 7; do m1="$m1 move $((l + 1 - 42 * i / 7)) $y sleep 15"; done
+    pointer move $((l + 1)) $y sleep 150 down sleep 150 $m1 up sleep 300 move 640 790; sleep 2; place
+    [ "$L $T $R_ $B" = "$((l - 42)) $t $r $b" ] && ok "$tag: left, behind the mouse ($L $T $R_ $B)" ||
+        bad "$tag: left, behind the mouse: at $L $T $R_ $B, expected $((l - 42)) $t $r $b"
 fi
 [ $RC = 0 ] && echo "PASS wayland mouse-resize" || echo "FAIL wayland mouse-resize"
 exit $RC

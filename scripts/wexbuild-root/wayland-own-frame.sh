@@ -11,7 +11,7 @@
 # and is made again: the program must still know its state (it is told a change only, and there is none); or it is made again after
 # the frame was restored: it must stay restored.
 # COMP and W: the compositor and the wow64 build under test. WLR_RENDERER: pixman (default). KIND: own, windows, again-max, again-fs,
-# again-restored or scaled for one of them. scaled: the program with its own frame, on a second monitor at 150 %, sized by its left edges. OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL. About ten minutes.
+# again-restored, hiding or scaled for one of them. hiding: the taskbar hides itself; it comes over the maximized program, not over full screen (BINT-128). scaled: the program with its own frame, on a second monitor at 150 %, sized by its left edges. OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL. About ten minutes.
 [ -n "$W" ] && [ -x "$COMP" ] || { echo "refusing to run: W and COMP name the builds under test"; exit 2; }
 OUT=${OUT:-/root/wlown-out}
 export WINEPREFIX=${WINEPREFIX:-/root/wlown-pfx}
@@ -48,6 +48,7 @@ wlr-randr --output HEADLESS-1 --custom-mode 1280x800@60Hz >/dev/null 2>&1
 [ "$KIND" != scaled ] || wlr-randr --output HEADLESS-1 --pos 0,0 --output HEADLESS-2 --custom-mode 1920x1200@60Hz --scale 1.5 --pos 1280,0 >/dev/null 2>&1
 cd "$W" || exit 2
 lab_step boot ./wine wineboot -i; timeout 30 ./server/wineserver -w
+[ "$KIND" != hiding ] || lab_step reg-hiding ./wine reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Taskbar' /v AutoHide /t REG_DWORD /d 1 /f
 lab_step reg-wayland ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d wayland /f
 timeout 30 ./server/wineserver -w
 RC=0
@@ -121,6 +122,20 @@ scaled() { kind=scaled; local l=1710 t=236 r=2130 b=536 y k n gy dy; vw=2560   #
     rm -f "$R/fs"; near "maximized again" "$max"; sleep 2.5; knows maximized "maximized again"
     rm -f "$R/max"; near "restored" "$l,$((t + 40)),$r,$b $l,$t,$r,$((t + 40))"; sleep 2.5; knows '[0-9]' "restored"
     pkill -f "$TOOLS/resnap-client"; sleep 2; }
+# the last two rows are the taskbar's while it is hidden
+# BINT-129: over a Linux program the shell does not see the pointer leave the taskbar, and it stays
+known() { local got; sleep 1; got=$(shot "$kind-$1"); [ "$got" = "$2" ] && ok "$kind: $1 ($got)" || { [ "$got" = "$3" ] && echo "KNOWN $kind: $1: at $got (BINT-129)" || bad "$kind: $1: at $got, expected $2"; }; }
+hiding() { kind=hiding; local max="0,40,1280,798 0,0,1280,40" over="0,40,1280,772 0,0,1280,40" full="0,0,1280,800 0,0,0,0"
+    to() { "$VP" 1280 800 move 600 $((800 - $1)) sleep 50 move 640 $((800 - $1)) >>"$OUT/pointer.log" 2>&1; sleep 1; }
+    to 400; start_client RESNAP_CSD=1
+    touch "$R/max"; state "maximized" "$max"; knows maximized "maximized, the taskbar hides itself"
+    to 1; state "the taskbar comes over it" "$over"; to 400; known "and goes" "$max" "$over"
+    touch "$R/fs"; state "full screen from maximized" "$full"; knows "full screen" "full screen from maximized"
+    to 1; state "no taskbar over full screen" "$full"; to 400
+    rm -f "$R/fs"; sleep 5; known "maximized again" "$max" "$over"; knows maximized "maximized again"
+    to 1; state "the taskbar comes again" "$over"; to 400
+    rm -f "$R/max"; state "restored" "$start"
+    pkill -f "$TOOLS/resnap-client"; sleep 2; }
 run() { kind=$1; local i start full max limits
     limits=$(grep -c 'timed out\|safety cap' "$OUT/comp.log")
     start_client $2
@@ -160,10 +175,11 @@ PY
 case $KIND in
 again-*) again $KIND ;;
 scaled) scaled ;;
+hiding) hiding ;;
 *)  [ "$KIND" = windows ] || run own RESNAP_CSD=1
     [ "$KIND" = own ] || run windows RESNAP_TITLE=Windows
     # another compositor each: the hook ends one group
-    [ -n "$KIND" ] || for k in again-max again-fs again-restored scaled; do
+    [ -n "$KIND" ] || for k in again-max again-fs again-restored hiding scaled; do
         KIND=$k OUT=$OUT/$k WINEPREFIX=$WINEPREFIX-$k TOOLS=$OUT/$k/tools bash "$0" "$@" | grep -v '^PASS wayland'; [ ${PIPESTATUS[0]} = 0 ] || RC=1; done ;;
 esac
 [ $RC = 0 ] && echo "PASS wayland own-frame" || echo "FAIL wayland own-frame"

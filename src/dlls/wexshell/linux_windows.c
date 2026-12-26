@@ -316,6 +316,9 @@ static void default_window_rect( HWND host, RECT *rect )
     rect->bottom = rect->top + (monitor.rcWork.bottom - monitor.rcWork.top) * 3 / 4 - step;
 }
 
+static struct linux_window *host_window( HWND hwnd );
+extern void tray_shell_hook( WPARAM code, HWND hwnd );   /* systray.c */
+
 static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
 {
     MONITORINFO info = { sizeof(info) };
@@ -366,6 +369,8 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
         SetWindowPos( lw->host, NULL, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
                       SWP_FRAMECHANGED | SWP_NOZORDER );
     }
+    /* maximized over the whole monitor it covers the same before and after, and win32u tells nobody (HSHELL_FULLSCREENENTER) */
+    if (lw->saved_style & WS_MAXIMIZE) tray_shell_hook( fullscreen ? 53 : 54, lw->host );
 }
 
 BOOL wex_window_covers_monitor( HWND hwnd, BOOL exact, HMONITOR *ret )
@@ -376,6 +381,8 @@ BOOL wex_window_covers_monitor( HWND hwnd, BOOL exact, HMONITOR *ret )
 
     if (ret) *ret = monitor;
     if (GetWindowLongW( hwnd, GWL_STYLE ) & WS_CAPTION) return FALSE;
+    /* a Linux program that draws its own frame, maximized while the taskbar hides itself: not full screen (BINT-128) */
+    if (IsZoomed( hwnd ) && host_window( hwnd ) && !GetPropW( hwnd, WEX_FULLSCREEN_HOST_PROP )) return FALSE;
     if (!GetWindowRect( hwnd, &rect ) || !GetMonitorInfoW( monitor, &info )) return FALSE;
     if (exact) return EqualRect( &rect, &info.rcMonitor );
     return rect.left <= info.rcMonitor.left && rect.top <= info.rcMonitor.top &&
