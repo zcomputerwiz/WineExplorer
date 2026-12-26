@@ -313,21 +313,25 @@ static void update_icons(HWND hwnd)
 /* the connections as the worker read them: each keeps its place */
 static void take_snapshot(void)
 {
+    static struct net_reading readings[NETCON_MAX];   /* a copy: Shell_NotifyIcon must not run under the worker's lock */
     unsigned int i;
-    int j;
+    int j, count;
 
     AcquireSRWLockShared(&g_worker->lock);
+    count = g_worker->count;
+    memcpy(readings, g_worker->readings, count * sizeof(*readings));
+    ReleaseSRWLockShared(&g_worker->lock);
     for (i = 0; i < ARRAY_SIZE(g_icons); i++)
     {
         if (!g_icons[i].con.key[0]) continue;
-        for (j = 0; j < g_worker->count; j++) if (!wcscmp(g_worker->readings[j].con.key, g_icons[i].con.key)) break;
-        if (j < g_worker->count) continue;
+        for (j = 0; j < count; j++) if (!wcscmp(readings[j].con.key, g_icons[i].con.key)) break;
+        if (j < count) continue;
         hide_icon(&g_icons[i]);
         memset(&g_icons[i], 0, sizeof(g_icons[i]));
     }
-    for (j = 0; j < g_worker->count; j++)
+    for (j = 0; j < count; j++)
     {
-        const struct net_reading *reading = &g_worker->readings[j];
+        const struct net_reading *reading = &readings[j];
         struct tray_icon *place = NULL;
 
         for (i = 0; i < ARRAY_SIZE(g_icons); i++)
@@ -341,7 +345,6 @@ static void take_snapshot(void)
         place->now = reading->counters;
         place->known = reading->counted;
     }
-    ReleaseSRWLockShared(&g_worker->lock);
 }
 
 static struct tray_icon *find_icon(UINT id)
