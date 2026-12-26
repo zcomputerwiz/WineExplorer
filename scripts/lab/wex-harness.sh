@@ -210,6 +210,13 @@ if want static; then
             fail "server/protocol.def changed and SERVER_PROTOCOL_VERSION did not rise (scripts/lab/protocol-check.py)"
         ( cd "$P" && python3 check.py link old-wex_session0.h new-wex_session0.h ) ||
             fail "include/wine/wex_session0.h changed and WEX_SESSION0_VERSION did not rise (scripts/lab/protocol-check.py)"
+        # the compositor's protocol is one file in three places (scripts/check-wex-protocol-xml.sh wants them checked out)
+        wcomp=$("${SGIT[@]}" rev-parse "$REV:wexcomp")
+        "${G[@]}" --git-dir="$SHARED/modules/wexcomp" show "$wcomp:protocols/wex-window-v1.xml" | tr -d '\r' > "$P/xml-wexcomp"
+        "${SGIT[@]}" show "$REV:src/dlls/wexhost/wex-window-v1.xml" | tr -d '\r' > "$P/xml-wexhost"
+        "${G[@]}" --git-dir="$SHARED/modules/wine" show "$wnew:dlls/winewayland.drv/wex-window-v1.xml" | tr -d '\r' > "$P/xml-winewayland"
+        [ -s "$P/xml-wexcomp" ] || fail "no protocols/wex-window-v1.xml in the wexcomp of $REV"
+        for f in wexhost winewayland; do cmp -s "$P/xml-wexcomp" "$P/xml-$f" || fail "wex-window-v1.xml of $f differs from wexcomp's"; done
     fi
     # the vendors' licence texts as reviewed: a component whose text has gone or changed cannot be installed any more, and no
     # other check installs uwp-frameworks or vcrun2022 (BXAML-88). Reads only; no answer from the network is no failure.
