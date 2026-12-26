@@ -13339,7 +13339,7 @@ Jobs that several of our programs did each in their own way, with one owner now.
 
 ## win32u: bitmaps in menus that the visual style draws, and the DPI of such menus (B402, branch `claude/b402-themed-menu`, 2026-12-26)
 
-Measured on Windows 11 at 96 DPI with `scripts/menu-bitmap-probe.c` (64 menus of its own; the same numbers in each run).
+Measured on Windows 11 at 96 DPI with `scripts/menu-bitmap-probe.c` (80 menus of its own; the same numbers in each run).
 
 - `dlls/win32u/menu.c`, `menu_dpi`: the distances follow the system's DPI, as the menu's font and metrics do. `get_thread_dpi` is 0 in a program that is aware of each
   monitor's DPI, and so was every distance: no room for check marks and arrows, rows without space, in all menus of such a program.
@@ -13351,4 +13351,22 @@ Measured on Windows 11 at 96 DPI with `scripts/menu-bitmap-probe.c` (64 menus of
 - Without the style: with `MNS_CHECKORBMP` the text starts behind a bitmap that is wider than a check mark; it stood on it. In system menus it moves a few pixels to the right for that.
 - `dlls/wow64win/user.c` (`NtUserThunkedMenuItemInfo`): `HBMMENU_CALLBACK` is -1 for a 32-bit program too. It arrived as another number, and the program was never asked to draw.
 - Test: `test_themed_popup_menus` in user32 `menu` (64 and 32 bit, with and without DPI awareness), `scripts/wexbuild-root/x11-themed-menus.sh`.
+- The longest text belongs to an item without a bitmap: with the style there is room for it. Without the style there is not, on Windows either: the text starts behind the bitmaps of
+  the others, that is not counted in the width, and its end is cut off or reaches into the short cuts. Kept, in the test and the probe.
 - Not done: bitmaps with an alpha channel are copied, not blended.
+
+## user32: which image of an icon is taken, and how it is scaled (B402, branch `claude/b402-themed-menu`, 2026-12-26)
+
+At 120 and 144 DPI the pictures of programs were coarse: their icons have images of 16, 32 and 48 pixels, and 24 were made of the one of 16 by doubling some pixels.
+Measured on Windows 11 with `scripts/icon-pick-probe.c`, which makes its icons itself (19 kinds, 13 sizes); the same choice here now in each case, and the same pixels for images of 32 bits.
+
+- `dlls/user32/cursoricon.c`, `CURSORICON_FindBestIcon`: size and depth count together. An image costs its distance in pixels, width and height each, twice that if it has to be made larger,
+  and twice each bit of colour it lacks; the cheapest is taken, for the same cost the better depth, then the first. Before, the nearest size won with any depth, and of 16 and 32
+  the first one for 24. So 24 comes from 32, 40 from 48, and an image of the right size with few colours loses against a good one that is not much larger.
+- `scale_icon_bits` (new): an icon of 32 bits is scaled linearly, each channel for itself (`LoadImage`, `CreateIconFromResourceEx`, `PrivateExtractIcons`, and `CopyImage` for every depth).
+  Images of fewer bits lose or double pixels, as on Windows; ours also mixed the bits of neighbours. Cursors are as before. `DrawIconEx` drops pixels here and on Windows: load the size
+  that is drawn.
+- `CURSORICON_GetFileEntry`: a size of 0 in an .ico file is 256, as it was for resources.
+- `programs/regedit/treeview.c`, `listview.c`: image lists of 32 bits. They had 16 colours, and a scaled picture has more.
+- Tests: `test_icon_image_choice`, `test_icon_scaling` in user32 `cursoricon`.
+- Not the same as Windows: which columns are left out when an image of fewer than 32 bits is scaled, and in `DrawIconEx` (gdi's choice, by one column).

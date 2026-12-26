@@ -107,6 +107,8 @@ See [WEXDEV.md](WEXDEV.md) for exact commands, overrides, dependencies and accep
   Wine's own style, Classic, Luna, Aero, Fluent and high contrast at 96 and 144 DPI, looked at by columns of pixels: pictures, texts and arrows have places of their own (B402). Then
   `scripts/menu-bitmap-probe.c` in 64 and 32 bit against the numbers of Windows 11. The probe also runs on Windows (`OUT.txt 60`: only while nobody has touched the computer
   for 60 seconds). Last line `PASS x11 themed menus`.
+* `scripts/icon-pick-probe.c` (`OUT.txt`; seconds, no window, here and on Windows): which image of an icon `LoadImage`, `PrivateExtractIcons` and `LookupIconIdFromDirectoryEx` take
+  for a size that it does not have, and how it is scaled (B402). The numbers of Windows 11 are in user32's `cursoricon` test.
 * `scripts/wexbuild-root/x11-exefile.sh` (`W=BUILD`, up to a quarter of an hour beside builds; `scripts/exefile-probe.c`): program files and their class (B391). Programs start once, directly
   from who asked, in the right directory and with their exact arguments: ShellExecuteEx in seven ways from and to 64 and 32 bit, the context menu, `start`, cmd, a shortcut, the Run
   dialog, double clicks; types, pictures; an older prefix gets the class. Last line `PASS x11 exefile`.

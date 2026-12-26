@@ -230,63 +230,28 @@ static void get_display_user_name(WCHAR *buf, DWORD count)
 
 /* --- Helpers for Loading Shell and System Icons --- */
 
+/* an icon of a file in the size it will be drawn in, at any DPI (ExtractIconExW only knows the system's two sizes) */
+static HICON extract_icon(const WCHAR *file, int index, int size)
+{
+    HICON icon = NULL;
+
+    if (PrivateExtractIconsW(file, index, size, size, &icon, NULL, 1, 0) != 1) return NULL;
+    return icon;
+}
+
 static HICON load_shell_icon(int index, int size)
 {
-    HICON hLarge = NULL;
-    HICON hSmall = NULL;
-    UINT count;
+    HICON icon = index < 0 ? shellres_icon(-index, size) : NULL;
 
-    if (index < 0)
-    {
-        HICON icon = shellres_icon(-index, size);
-        if (icon) return icon;
-    }
-    count = ExtractIconExW(L"shell32.dll", index, &hLarge, &hSmall, 1);
-    if (count > 0)
-    {
-        if (size >= 32 && hLarge)
-        {
-            if (hSmall) DestroyIcon(hSmall);
-            return hLarge;
-        }
-        else if (hSmall)
-        {
-            if (hLarge) DestroyIcon(hLarge);
-            return hSmall;
-        }
-        else if (hLarge)
-        {
-            return hLarge;
-        }
-    }
-    return NULL;
+    return icon ? icon : extract_icon(L"shell32.dll", index, size);
 }
 
 static HICON load_app_icon(const WCHAR *exe_name, int fallback_shell_idx, int size)
 {
-    HICON hLarge = shellres_app_icon(exe_name, size), hSmall = NULL;
-    UINT count;
+    HICON icon = shellres_app_icon(exe_name, size);
 
-    if (hLarge) return hLarge;
-    count = ExtractIconExW(exe_name, 0, &hLarge, &hSmall, 1);
-    if (count > 0)
-    {
-        if (size >= 32 && hLarge)
-        {
-            if (hSmall) DestroyIcon(hSmall);
-            return hLarge;
-        }
-        else if (hSmall)
-        {
-            if (hLarge) DestroyIcon(hLarge);
-            return hSmall;
-        }
-        else if (hLarge)
-        {
-            return hLarge;
-        }
-    }
-    return load_shell_icon(fallback_shell_idx, size);
+    if (!icon) icon = extract_icon(exe_name, 0, size);
+    return icon ? icon : load_shell_icon(fallback_shell_idx, size);
 }
 
 #define MAX_MENU_BITMAPS 512
@@ -474,7 +439,7 @@ static HICON get_file_icon(const WCHAR *file_path, int size, BOOL *generic)
         }
         else
         {
-            if (target[0]) ExtractIconExW(target, 0, NULL, &hIcon, 1);
+            if (target[0]) hIcon = extract_icon(target, 0, size);
             if (!hIcon)
             {
                 *generic = TRUE;
@@ -897,7 +862,7 @@ static void populate_linux_programs(HMENU programs)
     }
     free(buffer);
     if (g_linux_count)
-        append_menu_item_icon(programs, MF_POPUP, (UINT_PTR)menu, L"Linux Applications", get_shell32_icon_bitmap(20, 16));
+        append_menu_item_icon(programs, MF_POPUP, (UINT_PTR)menu, L"Linux Applications", get_shell32_icon_bitmap(20, g_program_icon_size));
     else DestroyMenu(menu);
 }
 
@@ -2331,7 +2296,7 @@ static void panel_layout(void)
             PANEL_ITEM *it;
             SetRect(&r, c.left, y, c.right, y + row);
             it = panel_add(ZONE_PROG, &r, 4000 + i);
-            it->title = g_dyn[i].title; it->exe = g_dyn[i].path; it->icon_idx = -2; it->bold = TRUE;
+            it->title = g_dyn[i].title; it->exe = g_dyn[i].path; it->icon_idx = -3; it->bold = TRUE;
         }
         if (g_start.show_internet || g_start.show_email || np)
         {
@@ -2346,7 +2311,7 @@ static void panel_layout(void)
             PANEL_ITEM *it;
             SetRect(&r, c.left, y, c.right, y + row);
             it = panel_add(ZONE_PROG, &r, 4000 + g_dyn_n + i);
-            it->title = g_dyn[g_dyn_n + i].title; it->exe = g_dyn[g_dyn_n + i].path; it->icon_idx = -2; it->bold = TRUE;
+            it->title = g_dyn[g_dyn_n + i].title; it->exe = g_dyn[g_dyn_n + i].path; it->icon_idx = -3; it->bold = TRUE;
         }
         g_dyn_n += nm;
     }
@@ -2457,7 +2422,7 @@ static void panel_draw_icon(HDC hdc, const PANEL_ITEM *item, int x, int y, int s
             icon = info.hIcon;
     }
     if (!icon) return;
-    DrawIconEx(hdc, x, y, icon, size, size, 0, NULL, DI_NORMAL);
+    shellres_draw_icon(hdc, x, y, icon, size);
     DestroyIcon(icon);
 }
 
