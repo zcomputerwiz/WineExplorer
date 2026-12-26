@@ -42,6 +42,18 @@ experimental entry below names its feature.
 * Tests: section `s0_ask_server` of `scripts/test_sysrun_server.sh`, with `scripts/bwo10-service-probe.c` (new: `medium` and `--out`). Run on wexgpo2,
   2026-12-26: it passes, its first check fails without the change to netapi32 and its last one without the change to services.exe. For msi:
   a case at the end of `c7_msi`, session 0 without its services.
+## kernelbase: CheckTokenMembership is an access check (Wine branch `claude/token-membership`, 2026-12-26)
+
+* `dlls/kernelbase/security.c`: `CheckTokenMembership()` asks the server for an access check (`NtAccessCheck`) with one entry for the SID. Stock Wine compared the token's
+  enabled groups, so a program that asked whether it runs as SYSTEM, or as a certain user, got "no".
+* Measured on Windows 11 with tokens of the probe's own, 32 and 64 bit: the user counts, unless it is for denial only; a restricted token needs the SID in both lists; a
+  write-restricted one does not; at the anonymous level the call fails (1346), for a primary token too (1309).
+* An AppContainer's token is a member of nothing, as on Windows.
+* With NULL the process's token is asked only when the thread has none (ERROR_NO_TOKEN). Stock Wine did so after any failure, for example when the client's token was at the
+  anonymous level or its descriptor kept the service out: a service that asked about its client then got the answer for itself. The thread's token is opened as the
+  thread, as on Windows.
+* Tests: `test_CheckTokenMembership` in `dlls/advapi32/tests/security.c`, which passes on Windows. In Wine six of its checks fail without the change and none with it, in both
+  widths. Eight sections of the suite about tokens, services and installers pass with it (wexgpo2, 2026-12-26).
 
 ## server: a described token keeps its user for denial only (BXSRV-45, Wine branch `claude/token-description-flags`, 2026-12-25)
 
