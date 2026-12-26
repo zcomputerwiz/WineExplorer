@@ -56,18 +56,73 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
 
 /* ---- the actions ---- */
 
+struct answer
+{
+    BOOL done, abandoned;
+    LRESULT result;
+};
+
+static void CALLBACK answer_proc(HWND hwnd, UINT msg, ULONG_PTR data, LRESULT result)
+{
+    struct answer *answer = (struct answer *)data;
+
+    if (answer->abandoned) { free(answer); return; }
+    answer->result = result || !IsWindow(hwnd);   /* a window that is destroyed meanwhile answers 0 */
+    answer->done = TRUE;
+}
+
+/* The window's answer; TRUE from one that is gone or hung (it handles no messages for 5 s), which does not block a shutdown, as
+ * on Windows. One that shows its user a question ("Do you want to save the changes?") does handle them, and is waited for. */
+static LRESULT ask_window(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    struct answer *answer = calloc(1, sizeof(*answer));
+    DWORD prodded = GetTickCount();
+    LRESULT result;
+    MSG m;
+
+    if (!answer) return FALSE;
+    if (!SendMessageCallbackW(hwnd, msg, wparam, lparam, answer_proc, (ULONG_PTR)answer)) answer->done = answer->result = TRUE;
+    while (!answer->done)
+    {
+        while (!answer->done && PeekMessageW(&m, NULL, 0, 0, PM_REMOVE))
+        {
+            if (m.message == WM_QUIT)   /* we end ourselves: nothing is shut down */
+            {
+                PostQuitMessage(m.wParam);
+                answer->abandoned = TRUE;
+                return FALSE;
+            }
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+        if (answer->done) break;
+        if (!IsWindow(hwnd) || IsHungAppWindow(hwnd))
+        {
+            answer->abandoned = TRUE;   /* its answer frees it, should one come */
+            return TRUE;
+        }
+        /* IsHungAppWindow wants something that lies in the queue unread; a program that asks its user reads it */
+        if (GetTickCount() - prodded >= 1000)
+        {
+            PostMessageW(hwnd, WM_NULL, 0, 0);
+            prodded = GetTickCount();
+        }
+        MsgWaitForMultipleObjects(0, NULL, FALSE, 250, QS_ALLINPUT);
+    }
+    result = answer->result;
+    free(answer);
+    return result;
+}
+
 static BOOL CALLBACK enum_end_session_proc(HWND hwnd, LPARAM lparam)
 {
     struct { UINT msg; WPARAM wparam; LPARAM lparam; BOOL veto; } *ctx = (void *)lparam;
     DWORD pid;
-    DWORD_PTR result = 1;
 
     GetWindowThreadProcessId(hwnd, &pid);
     if (pid == GetCurrentProcessId() || GetWindow(hwnd, GW_OWNER)) return TRUE;
 
-    /* a window that does not answer in 5 s is hung and does not block shutdown, as on Windows */
-    if (SendMessageTimeoutW(hwnd, ctx->msg, ctx->wparam, ctx->lparam, SMTO_ABORTIFHUNG, 5000, &result) &&
-        ctx->msg == WM_QUERYENDSESSION && !result)
+    if (!ask_window(hwnd, ctx->msg, ctx->wparam, ctx->lparam) && ctx->msg == WM_QUERYENDSESSION)
     {
         ctx->veto = TRUE;
         return FALSE;
@@ -79,8 +134,12 @@ static BOOL CALLBACK enum_end_session_proc(HWND hwnd, LPARAM lparam)
 static BOOL end_session_with_consent(LPARAM flags)
 {
     struct { UINT msg; WPARAM wparam; LPARAM lparam; BOOL veto; } ctx = { WM_QUERYENDSESSION, 0, flags, FALSE };
+    static BOOL asking;
 
+    if (asking) return FALSE;   /* our own windows go on while a program asks its user: one question at a time */
+    asking = TRUE;
     EnumWindows(enum_end_session_proc, (LPARAM)&ctx);
+    asking = FALSE;
     if (ctx.veto) return FALSE;
 
     ctx.msg = WM_ENDSESSION; ctx.wparam = TRUE;
@@ -104,7 +163,8 @@ static BOOL power_can(DWORD action)
     return !WexPowerCan(action, &can) && can != WEX_POWER_NO;
 }
 
-void power_mgmt_execute_action(int action)
+/* TRUE when the action has begun; when it has not, the user has been told why (or cancelled it) */
+BOOL power_mgmt_execute_action(int action)
 {
     HWND owner = GetDesktopWindow();
     DWORD err;
@@ -121,18 +181,17 @@ void power_mgmt_execute_action(int action)
         if (!power_can(wex))
         {
             report_power_error(owner, ERROR_NOT_SUPPORTED);
-            return;
+            return FALSE;
         }
         if (!end_session_with_consent(0))
         {
             MessageBoxW(owner, L"A program is preventing Windows from shutting down.", L"Turn Off Computer",
                         MB_OK | MB_ICONWARNING);
-            return;
+            return FALSE;
         }
         theme_play_sound(L"Shutdown");
         /* login1 (through polkit) powers off the machine and ends the whole session, Wine included */
         err = WexPowerDo(owner, wex);
-        report_power_error(owner, err);
         break;
     }
 
@@ -141,7 +200,7 @@ void power_mgmt_execute_action(int action)
         {
             MessageBoxW(owner, L"A program is preventing Windows from logging off.", L"Log Off Windows",
                         MB_OK | MB_ICONWARNING);
-            return;
+            return FALSE;
         }
         theme_play_sound(L"Logoff");
         /* login1 ends the login session: the display manager shows its greeter again */
@@ -151,22 +210,25 @@ void power_mgmt_execute_action(int action)
             ExitWindowsEx(EWX_LOGOFF | EWX_FORCEIFHUNG, 0);
             ExitProcess(0);
         }
-        break;
+        return TRUE;
 
     case POWER_ACTION_SWITCHUSER:
-        report_power_error(owner, WexPowerDo(owner, WEX_POWER_SWITCHUSER));
+        err = WexPowerDo(owner, WEX_POWER_SWITCHUSER);
         break;
 
     case POWER_ACTION_LOCK:
-        if (!power_can(WEX_POWER_LOCK)) report_power_error(owner, ERROR_NOT_SUPPORTED);
-        else report_power_error(owner, WexPowerDo(owner, WEX_POWER_LOCK));
+        err = power_can(WEX_POWER_LOCK) ? WexPowerDo(owner, WEX_POWER_LOCK) : ERROR_NOT_SUPPORTED;
         break;
 
     case POWER_ACTION_STANDBY:
-        if (!power_can(WEX_POWER_SUSPEND)) report_power_error(owner, ERROR_NOT_SUPPORTED);
-        else report_power_error(owner, WexPowerDo(owner, WEX_POWER_SUSPEND));
+        err = power_can(WEX_POWER_SUSPEND) ? WexPowerDo(owner, WEX_POWER_SUSPEND) : ERROR_NOT_SUPPORTED;
         break;
+
+    default:
+        return FALSE;
     }
+    report_power_error(owner, err);
+    return !err;
 }
 
 /* ---- the screen fades to gray behind the dialog ---- */

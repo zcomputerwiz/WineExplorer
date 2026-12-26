@@ -36,7 +36,9 @@
 /* Power Management API */
 typedef void (__cdecl *WEX_POWER_SHOW_DIALOG)(HWND parent);
 void power_mgmt_show_shutdown_dialog(HWND parent);
-void power_mgmt_execute_action(int action);
+/* Every shut down, restart and log off goes through this: it asks the programs first (WM_QUERYENDSESSION) and tells the user
+ * when one refuses. TRUE when the action has begun. */
+BOOL power_mgmt_execute_action(int action);
 void power_mgmt_show_logoff_dialog(HWND parent);
 
 #endif /* __WINE_EXPLORER_POWER_MGMT_H */

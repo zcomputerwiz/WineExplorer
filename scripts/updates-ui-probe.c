@@ -13,6 +13,9 @@
  *   trayquit             - post WM_QUIT to Shell_TrayWnd thread and wait for exit (ms)
  *   click TITLE ID       - click button ID inside window TITLE
  *   setcombo TITLE ID I  - select item I in ComboBox ID
+ *   hold HOW             - a program with a window "Unsaved text" that is asked before a restart: HOW refuse says no at once,
+ *                          slow asks its user for 8 seconds first and then says no, ready says yes, hung never answers;
+ *                          prints what it was told
  */
 
 #include <stdio.h>
@@ -394,6 +397,53 @@ static int do_trayquit(void)
     return 1;
 }
 
+static WCHAR hold_how;
+
+static LRESULT CALLBACK hold_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    if (msg == WM_QUERYENDSESSION)
+    {
+        DWORD start = GetTickCount();
+        MSG m;
+
+        printf("hold.asked\n");
+        fflush(stdout);
+        if (hold_how == L'h') Sleep(INFINITE);
+        while (hold_how == L's' && GetTickCount() - start < 8000)
+        {
+            /* as a program does that shows "Do you want to save the changes?" */
+            MsgWaitForMultipleObjects(0, NULL, FALSE, 100, QS_ALLINPUT);
+            while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+        }
+        printf("hold.answer=%d\n", hold_how == L'r');
+        fflush(stdout);
+        return hold_how == L'r';
+    }
+    if (msg == WM_ENDSESSION)
+    {
+        printf("hold.end=%d\n", (int)wparam);
+        fflush(stdout);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+static int do_hold(const WCHAR *how)
+{
+    WNDCLASSW wc = { 0 };
+    MSG m;
+
+    hold_how = !wcscmp(how, L"ready") ? L'r' : !wcscmp(how, L"slow") ? L's' : !wcscmp(how, L"hung") ? L'h' : L'n';
+    wc.lpfnWndProc = hold_proc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"WexUnsavedText";
+    RegisterClassW(&wc);
+    CreateWindowW(wc.lpszClassName, L"Unsaved text", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 600, 500, 300, 150, NULL, NULL,
+                  wc.hInstance, NULL);
+    while (GetMessageW(&m, NULL, 0, 0) > 0) DispatchMessageW(&m);
+    return 0;
+}
+
 int wmain(int argc, WCHAR **argv)
 {
     if (argc < 2) return 2;
@@ -409,6 +459,8 @@ int wmain(int argc, WCHAR **argv)
         return do_bmclick(argv[2], _wtoi(argv[3]));
     if (!wcscmp(argv[1], L"countwin") && argc >= 3)
         return do_countwin(argv[2]);
+    if (!wcscmp(argv[1], L"hold") && argc >= 3)
+        return do_hold(argv[2]);
     if (!wcscmp(argv[1], L"sentences"))
         return do_sentences();
     if (!wcscmp(argv[1], L"traycheck"))
