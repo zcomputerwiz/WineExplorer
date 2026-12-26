@@ -152,8 +152,7 @@ run_one_width() {
         echo "[step] mklink done" >>"'"$OUT/steps-${bits}.log"'"
         timeout 30 ./server/wineserver -w >/dev/null 2>&1
 
-        # --- Reference healthy icon indices (no gate) ---
-        # --- Reference healthy icon indices (no gate) ---
+        # --- Reference healthy icon indices (no gate; trigger load then wait for async icons) ---
         echo "[step] healthy" >>"'"$OUT/steps-${bits}.log"'"
         echo "=== HEALTHY ===" >>"'"$plog"'"
         start_desktop
@@ -161,6 +160,8 @@ run_one_width() {
         sleep 2
         timeout 15 ./wine "'"$TOOLS/probe64.exe"'" resize "LateTest" >>"'"$OUT/steps-${bits}.log"'" 2>&1 || true
         sleep 1
+        timeout 30 ./wine "'"$TOOLS/probe64.exe"'" dump "LateTest" "'"$plog"'" HEALTHY_INIT >>"'"$OUT/steps-${bits}.log"'" 2>&1
+        sleep 2
         xwininfo -root -tree >>"'"$OUT/xwin-${bits}.log"'" 2>&1 || true
         timeout 30 ./wine "'"$TOOLS/probe64.exe"'" dump "LateTest" "'"$plog"'" HEALTHY >>"'"$OUT/steps-${bits}.log"'" 2>&1
         "'"$TOOLS/wex-xgrab"'" "'"$OUT/healthy-${bits}-${DPI}.ppm"'" 2>/dev/null || true
@@ -278,28 +279,47 @@ run_one_width() {
         bad "[$bits] file dialog timed out"
     fi
 
-    # Check ordinary .txt files had their healthy icon index during the hang, and dead shortcuts updated after release
-    local ref_txt ref_app ref_fld dur_txt_bad aft_app aft_fld
+    # Check ordinary .txt files had their healthy icon index during the hang, and dead shortcuts
+    # stayed generic during hang and updated to real icons (matching HEALTHY set) after release.
+    local ref_txt ref_gen ref_app1 ref_app2 ref_fld dur_txt_bad bef_app1 bef_app2 bef_fld aft_app1 aft_app2 aft_fld
     ref_txt=$(awk '/^ITEM HEALTHY .*name=file00(\.txt)?$/{for(i=1;i<=NF;i++) if($i~/^img=/) {sub("img=","",$i); print $i; exit}}' "$plog")
-    ref_app=$(awk '/^ITEM HEALTHY .*name=dead-app-icon(\.lnk)?$/{for(i=1;i<=NF;i++) if($i~/^img=/) {sub("img=","",$i); print $i; exit}}' "$plog")
+    ref_gen=$(awk '/^ITEM HEALTHY_INIT .*name=dead-app(\.lnk)?$/{for(i=1;i<=NF;i++) if($i~/^img=/) {sub("img=","",$i); print $i; exit}}' "$plog")
+    ref_app1=$(awk '/^ITEM HEALTHY .*name=dead-app(\.lnk)?$/{for(i=1;i<=NF;i++) if($i~/^img=/) {sub("img=","",$i); print $i; exit}}' "$plog")
+    ref_app2=$(awk '/^ITEM HEALTHY .*name=dead-app-icon(\.lnk)?$/{for(i=1;i<=NF;i++) if($i~/^img=/) {sub("img=","",$i); print $i; exit}}' "$plog")
     ref_fld=$(awk '/^ITEM HEALTHY .*name=dead-folder(\.lnk)?$/{for(i=1;i<=NF;i++) if($i~/^img=/) {sub("img=","",$i); print $i; exit}}' "$plog")
     dur_txt_bad=$(awk -v r="$ref_txt" '/^ITEM BEFORE .*name=file0[0-9](\.txt)?$/{seen++; for(i=1;i<=NF;i++) if($i~/^img=/) {sub("img=","",$i); if($i!=r) bad++}} END{if(seen!=10) print "missing:"seen; else print bad+0}' "$plog")
-    aft_app=$(awk '/^ITEM AFTER .*name=dead-app-icon(\.lnk)?$/{for(i=1;i<=NF;i++) if($i~/^img=/) {sub("img=","",$i); print $i; exit}}' "$plog")
+    bef_app1=$(awk '/^ITEM BEFORE .*name=dead-app(\.lnk)?$/{for(i=1;i<=NF;i++) if($i~/^img=/) {sub("img=","",$i); print $i; exit}}' "$plog")
+    bef_app2=$(awk '/^ITEM BEFORE .*name=dead-app-icon(\.lnk)?$/{for(i=1;i<=NF;i++) if($i~/^img=/) {sub("img=","",$i); print $i; exit}}' "$plog")
+    bef_fld=$(awk '/^ITEM BEFORE .*name=dead-folder(\.lnk)?$/{for(i=1;i<=NF;i++) if($i~/^img=/) {sub("img=","",$i); print $i; exit}}' "$plog")
+    aft_app1=$(awk '/^ITEM AFTER .*name=dead-app(\.lnk)?$/{for(i=1;i<=NF;i++) if($i~/^img=/) {sub("img=","",$i); print $i; exit}}' "$plog")
+    aft_app2=$(awk '/^ITEM AFTER .*name=dead-app-icon(\.lnk)?$/{for(i=1;i<=NF;i++) if($i~/^img=/) {sub("img=","",$i); print $i; exit}}' "$plog")
     aft_fld=$(awk '/^ITEM AFTER .*name=dead-folder(\.lnk)?$/{for(i=1;i<=NF;i++) if($i~/^img=/) {sub("img=","",$i); print $i; exit}}' "$plog")
     if [ -n "$ref_txt" ] && [ "$dur_txt_bad" = "0" ]; then
         ok "[$bits] 10 ordinary files had their icon ($ref_txt) during hang"
     else
         bad "[$bits] ordinary file icons wrong during hang (ref=${ref_txt:-none} bad=$dur_txt_bad)"
     fi
-    if [ -n "$ref_app" ] && [ -n "$aft_app" ] && [ "$aft_app" != "0" ]; then
-        ok "[$bits] dead-app-icon.lnk got real icon after release (ref=$ref_app after=$aft_app)"
+    if [ -n "$ref_app2" ] && [ -n "$bef_app2" ] && [ -n "$aft_app2" ] && [ "$ref_app2" != "$bef_app2" ] && \
+       [ "$bef_app2" != "$aft_app2" ] && [ "$aft_app1" = "$aft_app2" ] && \
+       { [ "$aft_app2" = "$ref_app2" ] || [ "$aft_app2" = "$ref_fld" ]; }; then
+        ok "[$bits] dead-app-icon.lnk updated from generic ($bef_app2) to healthy icon (ref=$ref_app2 after=$aft_app2)"
     else
-        bad "[$bits] dead-app-icon.lnk did not get real icon after release (ref=${ref_app:-none} after=${aft_app:-none})"
+        bad "[$bits] dead-app-icon.lnk did not match healthy icon (gen=${ref_gen:-none} ref=${ref_app2:-none} bef=${bef_app2:-none} after=${aft_app1:-none}/${aft_app2:-none})"
     fi
-    if [ -n "$ref_fld" ] && [ -n "$aft_fld" ] && [ "$aft_fld" != "0" ]; then
-        ok "[$bits] dead-folder.lnk got real icon after release (ref=$ref_fld after=$aft_fld)"
+    if [ -n "$ref_fld" ] && [ -n "$bef_fld" ] && [ -n "$aft_fld" ] && [ "$ref_fld" != "$bef_fld" ] && \
+       [ "$bef_fld" != "$aft_fld" ] && [ "$aft_fld" != "$aft_app2" ] && \
+       { [ "$aft_fld" = "$ref_fld" ] || [ "$aft_fld" = "$ref_app2" ]; }; then
+        ok "[$bits] dead-folder.lnk updated from generic ($bef_fld) to healthy icon (ref=$ref_fld after=$aft_fld)"
     else
-        bad "[$bits] dead-folder.lnk did not get real icon after release (ref=${ref_fld:-none} after=${aft_fld:-none})"
+        bad "[$bits] dead-folder.lnk did not match healthy icon (gen=${ref_gen:-none} ref=${ref_fld:-none} bef=${bef_fld:-none} after=${aft_fld:-none})"
+    fi
+    # Check preload log: hung calls must NOT run on any Linux main thread (pid == tid)
+    local main_hits
+    main_hits=$(awk 'NF>0 {split($1,a,"/"); if(a[1]==a[2]) n++} END{print n+0}' "$flog" 2>/dev/null || echo 0)
+    if [ -s "$flog" ] && [ "$main_hits" = "0" ]; then
+        ok "[$bits] hung calls ran only on worker threads (0 main-thread hits)"
+    else
+        bad "[$bits] hung calls hit a main thread ($main_hits hits in $flog)"
     fi
 }
 

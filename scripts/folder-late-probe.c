@@ -211,6 +211,23 @@ static int cmd_ping(int argc, wchar_t **argv)
                  top, view, list, pid, tid, now_ms() - t0);
     }
 
+    /* Separate window startup from hang responsiveness: wait for the window to answer
+     * once (up to 1.5s while the gate stays armed) before measuring steady-state WM_NULL. */
+    {
+        ULONGLONG settle_end = now_ms() + 1500;
+        DWORD dt = 0;
+        while (now_ms() < settle_end)
+        {
+            if (ping_window(top, 100, &dt))
+            {
+                Sleep(250);
+                if (ping_window(top, 100, &dt)) break;
+            }
+            Sleep(50);
+        }
+        log_line(fp, "SETTLED after_ms=%llu dt=%lu", now_ms() - t0, dt);
+    }
+
     deadline = now_ms() + duration_ms;
     while (now_ms() < deadline)
     {
@@ -356,6 +373,22 @@ static DWORD WINAPI ping_thread(void *arg)
         return 1;
     }
 
+    /* Wait for window startup to settle before arming steady-state WM_NULL check */
+    {
+        ULONGLONG settle_end = now_ms() + 1500;
+        DWORD dt = 0;
+        while (!ctx->stop && now_ms() < settle_end)
+        {
+            if (ping_window(top, 100, &dt))
+            {
+                Sleep(250);
+                if (ping_window(top, 100, &dt)) break;
+            }
+            Sleep(50);
+        }
+        log_line(ctx->fp, "SETTLED_INPROC after_ms=%llu dt=%lu", now_ms() - ctx->start_ms, dt);
+    }
+
     while (!ctx->stop && now_ms() < deadline)
     {
         DWORD dt = 0;
@@ -472,6 +505,8 @@ static int cmd_ebrowser(int argc, wchar_t **argv)
     if (nav_dir && wcscmp(nav_dir, L"-") != 0)
         SHParseDisplayName(nav_dir, NULL, &pidl2, 0, NULL);
 
+    if (nav_at_ms > 0) SetTimer(hwnd, 1, 100, NULL);
+
     while (GetMessageW(&msg, NULL, 0, 0) > 0)
     {
         TranslateMessage(&msg);
@@ -527,7 +562,7 @@ static int cmd_bench(int argc, wchar_t **argv)
     MSG msg;
     FILE *fp = _wfopen(logpath, L"a");
     ULONGLONG t0 = now_ms(), t_browse = 0, t_paint = 0, t_last_change = 0;
-    int count = 0, last_generic = -1, i;
+    int count = 0, i;
     int *prev_img = NULL;
     HIMAGELIST himl = NULL;
 
@@ -566,36 +601,76 @@ static int cmd_bench(int argc, wchar_t **argv)
     log_line(fp, "BENCH_START view=%d count=%d himl=%p browse_ms=%llu first_paint_ms=%llu",
              view_mode, count, himl, t_browse, t_paint);
 
-    /* Sample item icons for wait_ms while pumping messages */
-    while (now_ms() - t0 < (ULONGLONG)wait_ms)
+    /* Sample like a real folder window:
+     * 1) Record first paint (already done via UpdateWindow above).
+     * 2) Touch visible items only; wait until the first non-default icon arrives (first_own_ms).
+     * 3) Ask for the remaining items ONCE (no repeated 2000-item poll every 20 ms).
+     * 4) Track only pending .exe items until all 200 custom icons resolve (last_picture_ms). */
     {
-        int generic = 0, changed = 0, valid = 0;
-        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+        int *pending = NULL, n_pending = 0, vis_count, k;
+        ULONGLONG t_first_own = 0, t_last_pic = 0;
+        int init_count = himl ? ImageList_GetImageCount(himl) : 0;
+
+        vis_count = list ? (int)SendMessageW(list, LVM_GETCOUNTPERPAGE, 0, 0) : 0;
+        if (vis_count <= 0 || vis_count > count) vis_count = count < 60 ? count : 60;
+        if (count > 0)
         {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-        if (list)
-        {
+            pending = calloc(count, sizeof(int));
+            /* Touch all 2000 items ONCE, just like scrolling through the folder once. */
             for (i = 0; i < count; i++)
             {
-                LVITEMW it = { .mask = LVIF_IMAGE, .iItem = i, .iSubItem = 0 };
+                wchar_t text[64] = {0};
+                LVITEMW it = { .mask = LVIF_IMAGE | LVIF_TEXT, .iItem = i, .iSubItem = 0,
+                               .pszText = text, .cchTextMax = 64 };
                 if (SendMessageW(list, LVM_GETITEMW, 0, (LPARAM)&it))
                 {
-                    if (it.iImage != prev_img[i]) { prev_img[i] = it.iImage; changed++; }
-                    if (it.iImage == 0) generic++;
-                    else if (it.iImage > 0) valid++;
+                    prev_img[i] = it.iImage;
+                    if (!wcsncmp(text, L"app_", 4))
+                        pending[n_pending++] = i;
                 }
             }
-            if (changed) t_last_change = now_ms() - t0;
-            if (generic != last_generic)
-            {
-                log_line(fp, "BENCH_SAMPLE t=%llu valid=%d generic=%d changed=%d",
-                         now_ms() - t0, valid, generic, changed);
-                last_generic = generic;
-            }
         }
-        Sleep(20);
+        log_line(fp, "BENCH_QUEUED t=%llu vis=%d exe_pending=%d init_himl=%d after_himl=%d",
+                 now_ms() - t0, vis_count, n_pending, init_count, himl ? ImageList_GetImageCount(himl) : 0);
+        if (himl && ImageList_GetImageCount(himl) >= init_count + 200)
+        {
+            /* Synchronous build already extracted all 200 icons during the first pass. */
+            t_last_pic = now_ms() - t0;
+            t_first_own = t_last_pic;
+            n_pending = 0;
+        }
+
+        while (now_ms() - t0 < (ULONGLONG)wait_ms && n_pending > 0)
+        {
+            int cur_himl;
+            while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+            {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            cur_himl = himl ? ImageList_GetImageCount(himl) : 0;
+            if (!t_first_own && cur_himl >= init_count + 1)
+                t_first_own = now_ms() - t0;
+
+            /* Poll only the remaining pending .exe items (at most 200, shrinking toward 0). */
+            for (k = n_pending - 1; k >= 0; k--)
+            {
+                int idx = pending[k];
+                LVITEMW it = { .mask = LVIF_IMAGE, .iItem = idx, .iSubItem = 0 };
+                if (SendMessageW(list, LVM_GETITEMW, 0, (LPARAM)&it) && it.iImage != prev_img[idx])
+                {
+                    prev_img[idx] = it.iImage;
+                    pending[k] = pending[--n_pending];
+                    t_last_pic = now_ms() - t0;
+                    if (!t_first_own) t_first_own = t_last_pic;
+                }
+            }
+            Sleep(20);
+        }
+        free(pending);
+        t_last_change = t_last_pic;
+        log_line(fp, "BENCH_RESULT first_paint_ms=%llu first_own_ms=%llu last_change_ms=%llu remaining=%d himl_count=%d",
+                 t_paint, t_first_own, t_last_change, n_pending, himl ? ImageList_GetImageCount(himl) : -1);
     }
     log_line(fp, "BENCH_END count=%d last_change_ms=%llu himl_count=%d",
              count, t_last_change, himl ? ImageList_GetImageCount(himl) : -1);
