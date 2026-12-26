@@ -721,20 +721,20 @@ static void place_start_button(void)
 static void position_taskbar(void)
 {
     TASKBAR_SETTINGS *s = taskbar_settings_get();
-    int screen_w = GetSystemMetrics( SM_CXSCREEN ), screen_h = GetSystemMetrics( SM_CYSCREEN );
+    int screen_h = GetSystemMetrics( SM_CYSCREEN );
     int total = tray_top + tray_height;
     int y = (s->autohide && taskbar_hidden) ? screen_h - 2 : screen_h - total;
     /* like Windows XP: the taskbar only takes its place out of the work area when it stays on top and does not hide */
-    RECT work = { 0, 0, screen_w, (s->autohide || !s->always_on_top) ? screen_h : screen_h - total }, current;
+    BOOL reserves = !s->autohide && s->always_on_top;
+    RECT shown = { 0, screen_h - total, tray_width, screen_h };
 
-    appbar_publish_reservation(tray_window, ABE_BOTTOM, (s->autohide || !s->always_on_top) ? 0 : total);
+    appbar_publish_reservation(tray_window, ABE_BOTTOM, reserves ? total : 0);
     SetWindowPos( tray_window, (s->always_on_top || s->autohide) ? HWND_TOPMOST : HWND_NOTOPMOST, 0, y,
                   tray_width, total, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOCOPYBITS | (fullscreen_app ? SWP_NOZORDER : 0) );
     if (fullscreen_app) lower_tray();   /* showing it again puts it at the top of the non-topmost band, above the window */
     /* Off-screen auto-hide pixels cannot be reused when the tray is revealed. */
     RedrawWindow( tray_window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW );
-    if (SystemParametersInfoW( SPI_GETWORKAREA, 0, &current, 0 ) && !EqualRect( &current, &work ))
-        SystemParametersInfoW( SPI_SETWORKAREA, TRUE, &work, SPIF_SENDCHANGE );   /* TRUE: maximized windows follow */
+    appbar_taskbar_placed( &shown, reserves );
 }
 
 static void autohide_tick(void)
