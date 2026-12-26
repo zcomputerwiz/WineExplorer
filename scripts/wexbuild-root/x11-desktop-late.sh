@@ -11,6 +11,11 @@
 # 2. It hangs when the shell starts (scripts/ui-freeze-preload.c holds it at one entry; the Public Desktop waits too, Wine lists folders
 #    under one lock): the taskbar is there, and when the folder answers all icons come to their places by themselves.
 # 3. With large icons (Display Properties, 48 pixels) the cells grow and the order of the icons stays.
+# 4. A shortcut on the desktop points to a folder that does not answer when the shell starts: the taskbar, the special icons and the
+#    public file are there. (Its desktop.ini is read by a thread; Wine's lock for .ini files must not be held meanwhile, B388.) The user's
+#    own files come when it answers, not before (B389).
+# 5. A first logon while the Desktop hangs: the taskbar is there. (The shell makes "My Pictures" and the like then, on its own thread;
+#    Wine must not list all folders under one lock, B383.)
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11late-out}
@@ -19,9 +24,11 @@ SELF_DIR=$(cd "$(dirname "$0")" && pwd)
 [ ! -e "$WINEPREFIX" ] || { echo "refusing to run: $WINEPREFIX exists (it is made new and removed)"; exit 2; }
 . "$SELF_DIR/lib-lab-tools.sh"
 own_x11_dir "$@"
-need_tools Xvfb xdotool xwininfo import gcc
+need_tools Xvfb xdotool xwininfo import gcc x86_64-w64-mingw32-gcc
 mkdir -p "$OUT"; rm -rf "$OUT/display" "$OUT"/*.png "$OUT/gate" "$OUT/stalls.log" "$OUT/shell.log"
 gcc -Wall -fPIC -shared -o "$OUT/preload.so" "$SELF_DIR/../ui-freeze-preload.c" -ldl >"$OUT/build.log" 2>&1 || tool_failed ui-freeze-preload "$OUT/build.log"
+x86_64-w64-mingw32-gcc -municode -o "$OUT/probe.exe" "$SELF_DIR/../ui-freeze-probe.c" -lole32 -luuid -lgdi32 >"$OUT/build.log" 2>&1 ||
+    tool_failed ui-freeze-probe "$OUT/build.log"
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINE_X11_RETAIN_DESKTOP=1
 unset WAYLAND_DISPLAY DISPLAY XDG_RUNTIME_DIR
 cd "$W" || exit 2
@@ -36,9 +43,12 @@ RC=0; SHOTS=0
 ok() { echo "PASS $*"; }
 bad() { RC=1; echo "FAIL $*"; import -window root "$OUT/fail-$((++SHOTS)).png"; }
 
-lab_step boot ./wine wineboot -i; timeout 60 ./server/wineserver -w
-lab_step reg-x11 ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d x11 /f
-lab_step reg-desktop ./wine reg add 'HKCU\Software\Wine\Explorer\Desktops\Default' /v EnableShell /t REG_DWORD /d 1 /f
+new_prefix() {
+    lab_step boot ./wine wineboot -i; timeout 60 ./server/wineserver -w
+    lab_step reg-x11 ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d x11 /f
+    lab_step reg-desktop ./wine reg add 'HKCU\Software\Wine\Explorer\Desktops\Default' /v EnableShell /t REG_DWORD /d 1 /f
+}
+new_prefix
 ME=$(id -un)
 D=$WINEPREFIX/drive_c/users/$ME/Desktop; P=$WINEPREFIX/drive_c/users/Public/Desktop
 mkdir -p "$P"
@@ -52,16 +62,18 @@ drawn() { [ "$(import -window root -crop "81x81+$((81 * $1))+$((81 * $2))" +repa
 cell() { import -window root -crop "81x81+$((81 * $1))+$((81 * $2))" +repage -depth 8 rgb:- | sha256sum | cut -c1-16; }
 stored() { ./wine reg query "$KEY" /v "$1" 2>/dev/null | tr -d '\r' | awk '/REG_SZ/ { print $NF }'; }
 away() { xdotool mousemove 900 500; sleep 0.3; }
+# start_shell [HELD]: with what hangs while the gate is there
 start_shell() {
-    (LD_PRELOAD="$OUT/preload.so" WEX_FREEZE_PATH=$(realpath -m "$D/zz-hold") WEX_FREEZE_GATE="$OUT/gate" WEX_FREEZE_LOG="$OUT/stalls.log" \
+    (LD_PRELOAD="$OUT/preload.so" WEX_FREEZE_PATH=$(realpath -m "${1:-$D/zz-hold}") WEX_FREEZE_GATE="$OUT/gate" WEX_FREEZE_LOG="$OUT/stalls.log" \
         timeout 900 ./wine explorer.exe /desktop=Default,1280x800 /shell >>"$OUT/shell.log" 2>&1 &)
-    till 240 'xwininfo -root -tree 2>/dev/null | grep -q "\"explorer.exe\".* 1280x[2-9][0-9]+"' || { bad "no taskbar"; echo "FAIL x11 desktop-late"; exit 1; }
+    till 240 'xwininfo -root -tree 2>/dev/null | grep -q "\"explorer.exe\".* 1280x[2-9][0-9]+"' || { bad "no taskbar"; return 1; }
     sleep 4; away
 }
 stop_shell() { ./server/wineserver -k; timeout 30 ./server/wineserver -w; sleep 1; }
 
 # the first start makes the folders of a first logon ("My Pictures" and the like), which reads folders on the shell's own thread
-start_shell; stop_shell
+start_shell || { echo "FAIL x11 desktop-late"; exit 1; }
+stop_shell
 echo a >"$D/late-a.txt"; echo b >"$D/late-b.txt"; echo p >"$P/public.txt"
 # late-a belongs to the first cell after the five special folders, where a new icon would go; late-b far away
 place Grid 81,81; place "$A" 0,405; place "$B" 486,324
@@ -131,6 +143,35 @@ xdotool mousemove 900 500 click 1; sleep 0.3; xdotool key F5; sleep 3; import -w
 big() { [ "$(import -window root -crop "97x97+$((97 * $1))+$((97 * $2))" +repage -format %k info:-)" -gt 1 ]; }
 big 0 5 && big 6 4 && big 0 6 && big 9 2 && ! big 5 4 && ok "with large icons the cells grow and the order stays" || bad "large icons are in the wrong cells"
 [ "$(stored Grid) $(stored "$B")" = "97,97 582,388" ] && ok "their places are stored in the new measure" || bad "stored: $(stored Grid), $(stored "$B")"
+
+# a shortcut to a folder that does not answer
+stop_shell
+mkdir -p "$OUT/stalled/target"; link="$D/dead.lnk"
+lab_step link ./wine "$OUT/probe.exe" link "Z:${link//\//\\}" "Z:${OUT//\//\\}\\stalled\\target"
+place "c:\\users\\$ME\\desktop\\dead.lnk" 679,291; timeout 30 ./server/wineserver -w
+: >"$OUT/stalls.log"; touch "$OUT/gate"
+if start_shell "$OUT/stalled"; then
+    import -window root "$OUT/link-held.png"
+    grep -q '/stalled/' "$OUT/stalls.log" && big 0 1 && big 0 4 && big 0 6 && big 9 2 &&
+        ok "the taskbar, the special icons and the public file are there while a shortcut's folder does not answer" ||
+        bad "wrong icons while a shortcut's folder does not answer (held: $(head -3 "$OUT/stalls.log" | tr '\n' ';'))"
+    rm "$OUT/gate"
+    till 40 'big 7 3'; sleep 1; import -window root "$OUT/link-there.png"
+    big 0 5 && big 6 4 && big 7 3 && ok "and the user's files when it answers" || bad "the user's files do not come when a shortcut's folder answers"
+fi
+rm -f "$OUT/gate"; stop_shell
+
+# a first logon with a Desktop that hangs
+rm -rf "${WINEPREFIX:?}"; new_prefix
+mkdir -p "$D/zz-hold"; timeout 30 ./server/wineserver -w
+: >"$OUT/stalls.log"; touch "$OUT/gate"
+if start_shell; then
+    import -window root "$OUT/first-held.png"
+    grep -q zz-hold "$OUT/stalls.log" && drawn 0 0 && drawn 0 4 && ! drawn 0 5 && ok "a first logon has the taskbar and the special icons while the Desktop hangs" ||
+        bad "wrong icons in a first logon while the Desktop hangs"
+    rm "$OUT/gate"
+    till 40 'drawn 0 5' && ok "and its folder when it answers" || bad "the folder does not come after a first logon"
+fi
 
 [ $RC = 0 ] && { echo "PASS x11 desktop-late"; exit 0; }
 echo "FAIL x11 desktop-late"; exit 1
