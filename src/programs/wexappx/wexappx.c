@@ -150,6 +150,12 @@ struct file_type   /* one type of a windows.fileTypeAssociation extension of an 
     WCHAR ext[WEX_RECORD_EXTENSION_MAX + 1];
 };
 
+struct protocol   /* the scheme of a windows.protocol extension of an application */
+{
+    unsigned int app;               /* index in apps */
+    WCHAR name[WEX_RECORD_PROTOCOL_MAX + 1];
+};
+
 struct dependency   /* a PackageDependency of the manifest */
 {
     WCHAR name[PACKAGE_NAME_MAX_LENGTH + 1];
@@ -184,6 +190,8 @@ struct manifest
     unsigned int fulltrust_count;
     struct file_type *types;       /* WEX_RECORD_FILE_TYPES_MAX, allocated when the manifest has any */
     unsigned int type_count;
+    struct protocol *protocols;    /* WEX_RECORD_PROTOCOLS_MAX, allocated when the manifest has any */
+    unsigned int protocol_count;
     BOOL         run_full_trust;   /* the restricted capability runFullTrust is declared */
 };
 
@@ -600,6 +608,35 @@ static int add_file_type( struct manifest *manifest, int app, const WCHAR *name,
     return 0;
 }
 
+/* a protocol of an application: uap:Protocol Name. As with the file types, one that cannot be taken is left out with a word. */
+static int add_protocol( struct manifest *manifest, int app, const WCHAR *name )
+{
+    struct wex_record_field field = record_field( name );
+    struct protocol *protocol;
+    unsigned int i;
+
+    if (app < 0) return fail( L"a protocol outside an application in the manifest" );
+    if (!wex_record_valid_protocol( &field ) || wex_record_forbidden_protocol( &field ))
+    {
+        tell( L"Protocol %s of application %s left out: %s\n", name[0] ? name : L"(none)", manifest->apps[app].id,
+              wex_record_forbidden_protocol( &field ) ? L"no application may take it" : L"not supported" );
+        return 0;
+    }
+    for (i = 0; i < manifest->protocol_count; i++)
+        if (manifest->protocols[i].app == app && !wcscmp( manifest->protocols[i].name, name )) return 0;
+    if (!manifest->protocols && !(manifest->protocols = calloc( WEX_RECORD_PROTOCOLS_MAX, sizeof(*manifest->protocols) )))
+        return fail( L"out of memory" );
+    if (manifest->protocol_count >= WEX_RECORD_PROTOCOLS_MAX)
+    {
+        tell( L"Protocol %s of application %s left out: too many\n", name, manifest->apps[app].id );
+        return 0;
+    }
+    protocol = &manifest->protocols[manifest->protocol_count++];
+    protocol->app = app;
+    wcscpy( protocol->name, name );
+    return 0;
+}
+
 /* one line of a full-trust process extension: the launch without a group (group empty) or one parameter group */
 static int add_fulltrust( struct manifest *manifest, int app, const WCHAR *path, const WCHAR *group_id,
                           const WCHAR *parameters )
@@ -815,6 +852,12 @@ static int parse_manifest( const BYTE *data, DWORD size, struct manifest *manife
             else if (!wcscmp( name, L"SupportsAnyFileType" ) && !wcscmp( category, L"windows.fileTypeAssociation" ))
                 tell( L"Application %s opens any file type: not supported yet, only the types it names are taken.\n",
                       current_app >= 0 ? manifest->apps[current_app].id : L"(none)" );
+            else if (!wcscmp( name, L"Protocol" ) && !wcscmp( category, L"windows.protocol" ))
+            {
+                /* a name that does not fit (schemas since 2019 have longer ones) is left out like any other */
+                if (!get_attribute( reader, L"Name", value, ARRAY_SIZE(value) )) value[0] = 0;
+                if (add_protocol( manifest, current_app, value )) goto done;
+            }
             else if (!wcscmp( name, L"ParameterGroup" ) && !wcscmp( category, L"windows.fullTrustProcess" ))
             {
                 if (!get_attribute( reader, L"GroupId", group_id, ARRAY_SIZE(group_id) ) || !group_id[0])
@@ -2187,6 +2230,12 @@ static int install( const WCHAR *package, unsigned int flags )
         if (!append_record( record, L"x-filetype\t%s\t%s\t%s\n", manifest.apps[type->app].id, type->name, type->ext ))
             goto too_long;
     }
+    for (i = 0; i < manifest.protocol_count; i++)
+    {
+        const struct protocol *protocol = &manifest.protocols[i];
+
+        if (!append_record( record, L"x-protocol\t%s\t%s\n", manifest.apps[protocol->app].id, protocol->name )) goto too_long;
+    }
     for (i = 0; record[i]; i++)
     {
         if (record[i] != '\t' && record[i] != '\n' && (record[i] < 0x20 || record[i] > 0x7e))
@@ -2423,6 +2472,7 @@ done:
     free( manifest.services );
     free( manifest.fulltrust );
     free( manifest.types );
+    free( manifest.protocols );
     return ret;
 }
 

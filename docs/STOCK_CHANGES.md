@@ -12830,6 +12830,16 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   is installed.
 - Test: `tests/uwp/filetypes/run-filetypes.sh`.
 
+## The protocols of a package in its catalog record (Wine branch `claude/protocol-catalog`, 2026-12-26)
+
+- `include/wine/wex_appx_record.h`: `x-protocol <application> <protocol>` lines, the schemes of the links an application opens (`ms-clock`), checked like the
+  file types above: the form (a small letter, then small letters, digits, `-.+`; 2 to 39 characters), a declared application, each once per application, at
+  most 256. An older reader passes over them. The protocols no application is offered for (`file`, `shell`, `exefile` and others) are again a list for whoever
+  writes or uses them and do not make a record corrupt.
+- Why: the first part of opening links with a packaged application (BXAML-142, `docs/uwp/DESIGN_PROTOCOL_ACTIVATION.md`). Nothing reads the lines for a purpose yet.
+- Limits: a longer or differently formed name, which manifest schemas since 2019 allow, is left out with a word; the package is installed.
+- Test: `tests/uwp/filetypes/run-filetypes.sh`.
+
 ## windows.storage: where a file is kept (BXAML-119, Wine branch `claude/storage-provider`, 2026-12-25)
 
 - `dlls/windows.storage/provider.c` (new), `folder.c`, `storage_private.idl`: `IStorageItemPropertiesWithProvider` of files and folders. Its `StorageProvider` is

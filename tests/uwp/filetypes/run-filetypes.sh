@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
 #
-# The file types of a package in its catalog record (docs/uwp/DESIGN_FILE_ACTIVATION.md, part 1), on a WoW64 Wine build:
-# wexappx writes an "x-filetype" line for each type an application may take, leaves the others out with a word and
+# The file types and protocols of a package in its catalog record (docs/uwp/DESIGN_FILE_ACTIVATION.md and
+# DESIGN_PROTOCOL_ACTIVATION.md, part 1), on a WoW64 Wine build: wexappx writes an "x-filetype" line for each type and an
+# "x-protocol" line for each protocol an application may take, leaves the others out with a word and
 # installs the package all the same; a record with a bad line is corrupt for the server, which then starts nothing.
 #
 #   run-filetypes.sh WINE_BUILD_DIR RUN_DIR
@@ -41,6 +42,12 @@ w "$run/reg.log" reg add 'HKCU\Software\WineExplorer\Shell' /v UwpCompatibility 
 long=$(printf 'x%.0s' $(seq 1 70))
 types=".wextest .WexOther .bat .Exe .two.dots .no|bar .$long dotless .größe .WEXTEST .c++ .7z"
 filetypes=$(for t in $types; do printf '<uap:FileType>%s</uap:FileType>' "$t"; done)
+long_protocol=$(printf 'x%.0s' $(seq 1 40))
+long_name=$(printf 'x%.0s' $(seq 1 300))
+protocols=""
+for p in wex-one wex.two+3 file exefile Upper 9digit x "with space" "$long_protocol" "$long_name" wex-one; do
+  protocols="$protocols<uap:Extension Category=\"windows.protocol\"><uap:Protocol Name=\"$p\"><uap:DisplayName>A link</uap:DisplayName></uap:Protocol></uap:Extension>"
+done
 cat > "$run/pkg/AppxManifest.xml" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" IgnorableNamespaces="uap">
@@ -58,6 +65,7 @@ cat > "$run/pkg/AppxManifest.xml" <<EOF
         <uap:Extension Category="windows.fileTypeAssociation">
           <uap:FileTypeAssociation Name="any"><uap:SupportedFileTypes><uap:FileType ContentType="text/x-wex">.second</uap:FileType><uap:SupportsAnyFileType /></uap:SupportedFileTypes></uap:FileTypeAssociation>
         </uap:Extension>
+        $protocols
       </Extensions>
     </Application>
     <Application Id="Other" Executable="acttest.exe" EntryPoint="Windows.FullTrustApplication">
@@ -66,6 +74,7 @@ cat > "$run/pkg/AppxManifest.xml" <<EOF
         <uap:Extension Category="windows.fileTypeAssociation">
           <uap:FileTypeAssociation Name="first"><uap:SupportedFileTypes><uap:FileType>.wextest</uap:FileType></uap:SupportedFileTypes></uap:FileTypeAssociation>
         </uap:Extension>
+        <uap:Extension Category="windows.protocol"><uap:Protocol Name="wex-one" /></uap:Extension>
       </Extensions>
     </Application>
   </Applications>
@@ -89,7 +98,14 @@ printf 'x-filetype\t%s\n' $'App\tfirst\t.wextest' $'App\tfirst\t.WexOther' $'App
   $'Other\tfirst\t.wextest' > "$run/expected.txt"
 cmp -s "$run/types.txt" "$run/expected.txt"; check $? "the record has the types the applications may take, each once"
 diff "$run/expected.txt" "$run/types.txt" | sed 's/^/  /'
-left=$(tr -d '\r' < "$run/install.log" | grep -ac 'left out')
+iconv -f UTF-16LE -t UTF-8 "$record" | grep '^x-protocol' > "$run/protocols.txt"
+printf 'x-protocol\t%s\n' $'App\twex-one' $'App\twex.two+3' $'Other\twex-one' > "$run/expected-protocols.txt"
+cmp -s "$run/protocols.txt" "$run/expected-protocols.txt"; check $? "the record has the protocols the applications may take, each once"
+diff "$run/expected-protocols.txt" "$run/protocols.txt" | sed 's/^/  /'
+left=$(tr -d '\r' < "$run/install.log" | grep -a '^Protocol' | grep -ac 'left out')
+[ "$left" = 8 ]; check $? "the other protocols are named as left out ($left of 8)"
+[ "$(tr -d '\r' < "$run/install.log" | grep -acE '^Protocol (file|exefile) .*no application may take it')" = 2 ]; check $? "protocols of the system are named as forbidden"
+left=$(tr -d '\r' < "$run/install.log" | grep -a '^File type' | grep -ac 'left out')
 [ "$left" = 7 ]; check $? "the others are named as left out ($left of 7)"
 [ "$(tr -d '\r' < "$run/install.log" | grep -a 'left out: no application may take it' | grep -aicE '\.(bat|exe) ')" = 2 ]; check $? "programs are named as forbidden"
 tr -d '\r' < "$run/install.log" | grep -ac 'App opens any file type: not supported yet' | grep -qx 1; check $? "an application for any type says so, once"
@@ -105,21 +121,23 @@ starts good; check $? "the server reads the record: the application starts"
 cp "$record" "$run/record.good"
 append() { { cat "$run/record.good"; printf '%s\n' "$1" | iconv -f UTF-8 -t UTF-16LE; } > "$record"; }
 n=0
-for line in $'App\tfirst\t.two.dots' $'App\tfirst\tdotless' $'App\tfirst' $'Nobody\tfirst\t.x' $'App\tfirst\t.WEXTEST' $'App\tbad name\t.x'; do
+for line in $'x-filetype\tApp\tfirst\t.two.dots' $'x-filetype\tApp\tfirst\tdotless' $'x-filetype\tApp\tfirst' $'x-filetype\tNobody\tfirst\t.x' \
+  $'x-filetype\tApp\tfirst\t.WEXTEST' $'x-filetype\tApp\tbad name\t.x' $'x-protocol\tApp\tUpper' $'x-protocol\tApp\tx' $'x-protocol\tApp' \
+  $'x-protocol\tApp\twex-one' $'x-protocol\tNobody\twex-new' $'x-protocol\tApp\twex-new\tmore' $'x-protocol\tApp\twex:new'; do
   n=$((n + 1))
   "$WINESERVER" -k 2>/dev/null; "$WINESERVER" -w 2>/dev/null
-  append $'x-filetype\t'"$line"
+  append "$line"
   if starts "bad$n"; then check 1 "a bad line makes the record corrupt: $(printf '%s' "$line" | tr '\t' ' ')"; else check 0 "a bad line makes the record corrupt: $(printf '%s' "$line" | tr '\t' ' ')"; fi
 done
 "$WINESERVER" -k 2>/dev/null; "$WINESERVER" -w 2>/dev/null
 append $'x-later\tanything'
 starts later; check $? "a line of a later version is passed over"
 "$WINESERVER" -k 2>/dev/null; "$WINESERVER" -w 2>/dev/null
-append $'x-filetype\tApp\tfirst\t.more'
-starts more; check $? "a good line that is added this way is read: the bad ones are refused for what they say"
+append $'x-filetype\tApp\tfirst\t.more\nx-protocol\tApp\twex-more'
+starts more; check $? "good lines that are added this way are read: the bad ones are refused for what they say"
 "$WINESERVER" -k 2>/dev/null; "$WINESERVER" -w 2>/dev/null
-append $'x-filetype\tApp\tfirst\t.exe'
-starts forbidden; check $? "a type that is forbidden today does not make the record corrupt (it is only never offered)"
+append $'x-filetype\tApp\tfirst\t.exe\nx-protocol\tApp\tfile'
+starts forbidden; check $? "a type or a protocol that is forbidden today does not make the record corrupt (it is only never offered)"
 cp "$run/record.good" "$record"
 w "$run/uninstall.log" wexappx uninstall "$full"; check $? "uninstall"
 "$WINESERVER" -k 2>/dev/null
