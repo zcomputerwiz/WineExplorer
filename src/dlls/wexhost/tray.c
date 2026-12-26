@@ -1131,13 +1131,19 @@ static void named_icon(const char *name, const char *custom, WEX_TRAY_ITEM *data
         data->height = h;
     }
 }
+static struct item *find_item(DWORD token);
+
+/* S3: load named icons with mutex released so a dead icon mount never freezes
+ * tray_action/tray_menu on the taskbar thread; re-lookup item by token afterwards. */
 static void refresh(struct item *item)
 {
     DBusMessage *msg, *reply;
     DBusMessageIter it, array, entry, value, tooltip;
     const char *iface = ITEM_IFACE;
-    WEX_TRAY_ITEM attention = {0};
+    WEX_TRAY_ITEM attention = {0}, loaded_icon = {0};
     char name[256] = "", attention_name[256] = "", theme_path[1024] = "";
+    DWORD token = item->token;
+    BOOL need_icon, need_att, has_att_flag;
     memset(&item->data, 0, sizeof(item->data));
     item->data.token = item->token; item->data.event = WEX_TRAY_CHANGED;
     /* libappindicator/libayatana can omit both ItemIsMenu and Activate.
@@ -1189,16 +1195,40 @@ static void refresh(struct item *item)
             p_dbus_message_iter_next(&array);
         }
     }
-    if (!item->data.width) named_icon(name, theme_path, &item->data);
+    p_dbus_message_unref(reply);
     if (item->menu[0] && !p_dbus_validate_path(item->menu, NULL)) item->menu[0] = 0;
-    if ((item->data.flags & WEX_TRAY_ATTENTION) && !attention.width) named_icon(attention_name, theme_path, &attention);
-    if ((item->data.flags & WEX_TRAY_ATTENTION) && attention.width)
+    has_att_flag = (item->data.flags & WEX_TRAY_ATTENTION) != 0;
+    need_icon = !item->data.width && name[0];
+    need_att = has_att_flag && !attention.width && attention_name[0];
+    if (has_att_flag && attention.width)
     {
         item->data.width = attention.width; item->data.height = attention.height;
         memcpy(item->data.pixels, attention.pixels, sizeof(attention.pixels));
     }
-    p_dbus_message_unref(reply);
     item->dirty = FALSE;
+
+    if (need_icon || need_att)
+    {
+        pthread_mutex_unlock(&mutex);
+        if (need_icon) named_icon(name, theme_path, &loaded_icon);
+        if (need_att) named_icon(attention_name, theme_path, &attention);
+        pthread_mutex_lock(&mutex);
+        if (stopping) return;
+        if (!(item = find_item(token))) return;
+        if (!item->data.width && loaded_icon.width)
+        {
+            item->data.width = loaded_icon.width;
+            item->data.height = loaded_icon.height;
+            memcpy(item->data.pixels, loaded_icon.pixels, sizeof(loaded_icon.pixels));
+        }
+        if ((item->data.flags & WEX_TRAY_ATTENTION) && attention.width)
+        {
+            item->data.width = attention.width;
+            item->data.height = attention.height;
+            memcpy(item->data.pixels, attention.pixels, sizeof(attention.pixels));
+        }
+        item->data.event = WEX_TRAY_CHANGED;
+    }
 }
 static struct item *find_item(DWORD token)
 {
@@ -1316,14 +1346,21 @@ NTSTATUS tray_next(void *args)
         { handle_message(msg); p_dbus_message_unref(msg); }
         for (i = 0; i < ITEM_MAX; i++) if (items[i].token)
         {
-            if (items[i].dirty && !items[i].removed) refresh(&items[i]);
-            if (items[i].removed)
+            DWORD tok = items[i].token;
+            struct item *cur = &items[i];
+            if (cur->dirty && !cur->removed)
             {
-                params->item.token = items[i].token; params->item.event = WEX_TRAY_REMOVED;
-                memset(&items[i], 0, sizeof(items[i])); break;
+                refresh(cur);
+                if (stopping) { params->err = ERROR_CANCELLED; goto done; }
+                if (!(cur = find_item(tok))) continue;
             }
-            if (items[i].data.event)
-            { params->item = items[i].data; items[i].data.event = 0; break; }
+            if (cur->removed)
+            {
+                params->item.token = cur->token; params->item.event = WEX_TRAY_REMOVED;
+                memset(cur, 0, sizeof(*cur)); break;
+            }
+            if (cur->data.event)
+            { params->item = cur->data; cur->data.event = 0; break; }
         }
         if (!params->item.event) tray_x11_next(&params->item);
         p_dbus_connection_flush(bus);
