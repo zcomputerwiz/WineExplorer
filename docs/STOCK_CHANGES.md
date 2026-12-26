@@ -14,12 +14,12 @@ experimental entry below names its feature.
   process itself, for the life of the process, and an installer ran its SYSTEM actions as the installing user. Now the first fail with 1722 and the
   action fails. In session 0 itself and in a plain prefix nothing changes.
 * `programs/services/rpc.c`: `caller_is_administrator()`, which guards `SERVICE_CONFIG_LAUNCH_PROTECTED` only, asks for the caller's class
-  (`wex_caller_class_of_token()`): an elevated administrator, or SYSTEM of session 0 itself. Until now Administrators enabled in the token was enough, also
+  (`wex_caller_class_of_token()`): an elevated administrator, or SYSTEM of session 0 itself (not its LocalService and NetworkService). Until now Administrators enabled in the token was enough, also
   at Medium integrity. A session's system role does not count: a standard user's session has one too. While elevation is not enforced everybody
   may, as before.
 * Tests: section `s0_ask_server` of `scripts/test_sysrun_server.sh`, with `scripts/bwo10-service-probe.c` (new: `medium` and `--out`). Run on wexgpo2,
-  2026-12-26: it passes, its first check fails without the change to netapi32 and its last one without the change to services.exe. The change to msi has
-  no test of its own: `c7_msi` covers the way with session 0's services running.
+  2026-12-26: it passes, its first check fails without the change to netapi32 and its last one without the change to services.exe. For msi:
+  a case at the end of `c7_msi`, session 0 without its services.
 
 ## server: a described token keeps its user for denial only (BXSRV-45, Wine branch `claude/token-description-flags`, 2026-12-25)
 

@@ -6754,7 +6754,21 @@ done
 ok c7_msi_a_program_of_the_user_cannot_swap_an_elevated_installs_actions
 ! ls "$M/drive_c/windows/Installer"/*.tmp >/dev/null 2>&1 || { ls -la "$M/drive_c/windows/Installer" >&2; fail "BXSRV-24: the install left its programs in the Installer folder"; }
 ok c7_msi_an_install_removes_its_programs
+# session 0 runs and none of its services does, as while it starts: its pipes are "not found", which is not "no session 0".
+# The install fails, and no action runs as the user
+msi_s0 sc stop wexmsiserver >/dev/null || true
+for i in $(seq 1 40); do msi_s0 sc query wexmsiserver | tr -d '\r' | grep -q STOPPED && break; sleep 0.25; done
+pkill -KILL -u "$S0U" -f 'services\.exe' || true
+for i in $(seq 1 40); do s0_services_live || break; sleep 0.25; done
+! s0_services_live || fail "session 0's service manager does not end"
+msi_case c7_msi_session0_without_services machinerestart approve 1603
+! s0_services_live || fail "session 0's service manager came back during the install, so this proves nothing"
+for f in "$EL/out.SysDll32" "$EL/out.SysDll64" "$EL/out.msi.act"; do
+    [ ! -e "$f" ] || [ "$(el_fact "$f" user)" = S-1-5-18 ] || { cat "$f" >&2; fail "while session 0 had no services, an action ran as the user"; }
+done
+ok c7_msi_session0_without_its_services_fails_the_install
 el_down "$ADM"
+kill_servers; s0_stop; s0_start   # its other services were without their manager
 cp -p "$ROOT/b303-user.reg" "/home/$ADM/.wine/user.reg"
 el_up "$ADM"
 el_down "$ADM"
@@ -12667,6 +12681,17 @@ ask_fail() { echo "$OUT" >&2; ask_done; el_down "$ADM"; fail "s0_ask_server: $1"
 s0_wine "$ASKP" install WexAskProt 0 | tr -d '\r' | grep -q '^ROW launch-protected 0 | ok' || fail "s0_ask_server: SYSTEM of session 0 cannot set the protection"
 s0_wine "$ASKP" grant WexAskProt | tr -d '\r' | grep -q '^ROW grant | ok' || fail "s0_ask_server: the test service's descriptor"
 ok s0_ask_server_protection_set_by_system
+# another account of session 0's services is no administrator, although the server counts it with SYSTEM as session 0's own
+rm -f /tmp/wexask.ns.txt
+s0_wine sc create WexAskNs binPath= "$(winpath "$ASKP") set WexAskProt 0 --out Z:\\tmp\\wexask.ns.txt" obj= "NT AUTHORITY\\NetworkService" >/dev/null ||
+    { ask_done; fail "s0_ask_server: cannot create the test service WexAskNs"; }
+s0_wine sc start WexAskNs >/dev/null || true   # not a real service: it writes its result and exits
+for i in $(seq 1 100); do grep -q '^ROW set delayed-autostart' /tmp/wexask.ns.txt 2>/dev/null && break; sleep 0.2; done
+s0_wine sc delete WexAskNs >/dev/null || true
+OUT="$(tr -d '\r' < /tmp/wexask.ns.txt 2>/dev/null || true)"; rm -f /tmp/wexask.ns.txt
+grep -q '^ROW set launch-protected 0 | error 5' <<<"$OUT" && grep -q '^ROW set delayed-autostart 0 | ok' <<<"$OUT" ||
+    { echo "$OUT" >&2; ask_done; fail "s0_ask_server: a NetworkService service of session 0 and the protection"; }
+ok s0_ask_server_protection_refused_to_networkservice
 OUT="$(as_wine "$STD" "$ASKP" set WexAskProt 0)"
 grep -q '^ROW set launch-protected 0 | error 5' <<<"$OUT" && grep -q '^ROW set delayed-autostart 0 | ok' <<<"$OUT" || ask_fail "a standard user and the protection"
 ok s0_ask_server_protection_refused_to_a_user
