@@ -8,6 +8,7 @@
 @ stdcall WexAgentStop()
 @ stdcall WexPowerCan(long ptr)
 @ stdcall WexPowerDo(long long)
+@ stdcall WexExecStateApply(long long)
 @ stdcall WexBatteryGet(ptr)
 @ stdcall WexHostSubscribe(long long long)
 @ stdcall WexHostUnsubscribe(long)

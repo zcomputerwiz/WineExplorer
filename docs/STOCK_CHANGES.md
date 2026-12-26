@@ -20,6 +20,26 @@ experimental entry below names its feature.
   the change and pass with it. Mixed: a new server of a session with an old session 0 gets every open of such a program refused (errors 233, 6 and 87); an old one with a new
   session 0 is as before.
 
+## ntdll, kernel32, twinapi.appcore, server: thread execution state and power requests (branch `copilot/power-requests`, 2026-12-26)
+
+* `include/winnt.h`: added `ES_AWAYMODE_REQUIRED` (`0x00000040`).
+* `server/protocol.def`, `include/wine/server_protocol.h`, `server/request_handlers.h`, `server/request_trace.h`: added
+  `set_thread_execution_state`, `get_session_execution_state` (with `open_event` returning an auto-reset event handle),
+  `create_power_request`, and `set_power_request` at the end of `protocol.def`; `SERVER_PROTOCOL_VERSION` stays **1024**.
+* `server/thread.h`, `server/thread.c`: stored `exec_state` per thread (initialized to `ES_CONTINUOUS`, cleared on
+  `kill_thread`); added handle-scoped `power_request` objects (removed on destroy including process termination) and
+  per-session `session_exec_seq` holding `display_seq`, `system_seq`, `last_held`, and a lazily created auto-reset
+  `event` signaled only when held state changes or a one-shot request arrives (collapsing repeated calls).
+* `dlls/ntdll/unix/system.c`: wired `NtSetThreadExecutionState` and `NtPowerInformation(SystemExecutionState)` to the
+  server; `SystemExecutionState` keeps `ES_USER_PRESENT` set for .NET callers (S2).
+* `dlls/kernel32/powermgnt.c`: `SetThreadExecutionState` returns `0` on failure; implemented `PowerCreateRequest`,
+  `PowerSetRequest`, and `PowerClearRequest` using `SERVER_START_REQ` directly (no private `ntdll` exports).
+* `dlls/twinapi.appcore/display_request.c`: backed `DisplayRequest` by a process-wide `PowerRequest` handle (falling back
+  to `SetThreadExecutionState` if unavailable) so active requests survive exit of the requesting thread.
+* Why: keeps the monitor and system awake during media playback or long copies, releases holds automatically when a
+  thread exits or a process is killed, and avoids polling. Always on. Tests: `kernel32:power`,
+  `twinapi.appcore:capabilities`.
+
 ## windows.web.http, winhttp: the web client of applications, and proxies (Wine branch `claude/web-http`, batch 1269, 2026-12-24)
 
 * `dlls/windows.web.http`, new: `Windows.Web.Http` (client, messages, contents, headers and their value classes), its filter `HttpBaseProtocolFilter` with cookies and the check of server certificates, all over winhttp. The first pieces of it leave

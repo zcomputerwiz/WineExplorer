@@ -80,7 +80,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(wexhost);
     FUNC(XKeysymToKeycode) FUNC(XGetWMNormalHints) FUNC(XGetTransientForHint) FUNC(XGetWMProtocols) \
     FUNC(XGetWMHints) FUNC(XGetTextProperty) FUNC(Xutf8TextPropertyToTextList) FUNC(XFreeStringList) \
     FUNC(XLookupKeysym) FUNC(XGrabPointer) FUNC(XUngrabPointer) FUNC(XCreateFontCursor) FUNC(XFreeCursor) \
-    FUNC(XCheckTypedEvent) FUNC(XGrabKeyboard) FUNC(XUngrabKeyboard)
+    FUNC(XCheckTypedEvent) FUNC(XGrabKeyboard) FUNC(XUngrabKeyboard) \
+    FUNC(XResetScreenSaver)
 /* libXext, optional: without it no client gets _NET_WM_SYNC_REQUEST */
 #define XSYNC_FUNCS \
     FUNC(XSyncQueryExtension) FUNC(XSyncInitialize) FUNC(XSyncQueryCounter) FUNC(XSyncCreateAlarm) \
@@ -144,6 +145,12 @@ struct client
 
 static pthread_once_t load_once = PTHREAD_ONCE_INIT;
 static BOOL loaded;
+static pthread_once_t xss_once = PTHREAD_ONCE_INIT;
+static BOOL xss_loaded;
+static int (*pXScreenSaverQueryExtension)( Display *, int *, int * );
+static void (*pXScreenSaverSuspend)( Display *, Bool );
+static Display *exec_display;   /* owned exclusively by the shell's exec_state thread (P3) */
+static BOOL exec_held;
 static pthread_mutex_t x_mutex = PTHREAD_MUTEX_INITIALIZER;
 static Display *display;
 static Window root, desktop_window, check_window;
@@ -1438,6 +1445,82 @@ NTSTATUS x11_wm_get_icon( void *args )
     return STATUS_SUCCESS;
 }
 
+static void load_xss_once(void)
+{
+    void *xss = dlopen( "libXss.so.1", RTLD_NOW );
+    if (!xss) return;
+    pXScreenSaverQueryExtension = dlsym( xss, "XScreenSaverQueryExtension" );
+    pXScreenSaverSuspend = dlsym( xss, "XScreenSaverSuspend" );
+    xss_loaded = pXScreenSaverQueryExtension && pXScreenSaverSuspend;
+}
+
+static BOOL is_wayland_session(void)
+{
+    const char *wl = getenv( "WAYLAND_DISPLAY" );
+    const char *type = getenv( "XDG_SESSION_TYPE" );
+    return (wl && wl[0]) || (type && !strcmp( type, "wayland" ));
+}
+
+/* P3, P4: suspend X11 screensaver & DPMS via XScreenSaverSuspend (libXss, optional) on a dedicated
+ * Display connection owned solely by the caller's exec_state thread. Changes no X11 settings and ends
+ * automatically if the process is killed. Does nothing in a Wayland session (never starts Xwayland). */
+void x11_exec_state_apply( BOOL hold_display, BOOL reset_display )
+{
+    int ev = 0, err = 0;
+
+    if (is_wayland_session()) return;
+    pthread_once( &load_once, load_library );
+    if (!loaded) return;
+    pthread_once( &xss_once, load_xss_once );
+
+    if (hold_display && !exec_held)
+    {
+        if (xss_loaded && !exec_display)
+            exec_display = pXOpenDisplay( NULL );
+        if (exec_display && pXScreenSaverQueryExtension( exec_display, &ev, &err ))
+        {
+            pXScreenSaverSuspend( exec_display, True );
+            pXFlush( exec_display );
+            exec_held = TRUE;
+        }
+        else if (exec_display)
+        {
+            pXCloseDisplay( exec_display );
+            exec_display = NULL;
+        }
+    }
+    else if (!hold_display && exec_held)
+    {
+        if (exec_display)
+        {
+            pXScreenSaverSuspend( exec_display, False );
+            pXFlush( exec_display );
+            pXCloseDisplay( exec_display );
+            exec_display = NULL;
+        }
+        exec_held = FALSE;
+    }
+
+    if (reset_display)
+    {
+        if (exec_display)
+        {
+            pXResetScreenSaver( exec_display );
+            pXFlush( exec_display );
+        }
+        else
+        {
+            Display *tmp = pXOpenDisplay( NULL );
+            if (tmp)
+            {
+                pXResetScreenSaver( tmp );
+                pXFlush( tmp );
+                pXCloseDisplay( tmp );
+            }
+        }
+    }
+}
+
 NTSTATUS x11_wm_stop( void *args )
 {
     struct wm_stop_params *params = args;
@@ -1494,6 +1577,7 @@ STUB( composition_backdrop, struct composition_backdrop_params )
 STUB( composition_thumbs, struct composition_thumbs_params )
 STUB( composition_peek, struct composition_peek_params )
 STUB( x11_clock, struct wm_clock_params )
+void x11_exec_state_apply( BOOL hold_display, BOOL reset_display ) {}
 NTSTATUS composition_get( void *args )
 {
     struct composition_params *params = args;

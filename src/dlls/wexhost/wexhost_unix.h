@@ -63,6 +63,9 @@ struct agent_stop_params { DWORD err; };
 
 struct power_can_params { DWORD action; DWORD result; DWORD err; };
 struct power_do_params { DWORD action; DWORD err; };
+struct exec_state_apply_params { DWORD state; BOOL reset_display; DWORD err; };
+extern NTSTATUS exec_state_apply(void *args);
+extern void x11_exec_state_apply(BOOL hold_display, BOOL reset_display);
 struct battery_get_params { WEX_BATTERY info; DWORD err; };
 struct hostname_get_params { WEX_HOSTNAME info; DWORD err; };
 /* B216: which of the linked sessions (their servers' pids and accounts' uids) is seat0's active logind session (its

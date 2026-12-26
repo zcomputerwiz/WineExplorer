@@ -20,13 +20,17 @@
 
 #include <assert.h>
 
+#include <ntstatus.h>
+#define WIN32_NO_STATUS
 #include <windows.h>
+#include <winternl.h>
 #include <ntuser.h>
 #include <commctrl.h>
 #include <shellapi.h>
 
 #include <wine/debug.h>
 #include <wine/list.h>
+#include <wine/server.h>
 
 #include "explorer_private.h"
 #include "shellres.h"
@@ -612,6 +616,91 @@ static POINT get_icon_pos( struct icon *icon )
 #define IDT_AUTOHIDE 9998
 #define IDT_THEMEREDRAW 9997
 #define IDT_ICON_AGING 9996
+
+/* Event-driven execution state watcher (no polling, no D-Bus or X11 calls on the taskbar thread). */
+static HANDLE exec_stop_event;
+static HANDLE exec_thread;
+
+static NTSTATUS exec_state_query( BOOL open_event, ULONG *state, ULONG *display_seq, HANDLE *event )
+{
+    NTSTATUS status;
+
+    SERVER_START_REQ( get_session_execution_state )
+    {
+        req->open_event = open_event ? 1 : 0;
+        if (!(status = wine_server_call( req )))
+        {
+            *state = reply->state;
+            *display_seq = reply->display_seq;
+            if (event && open_event) *event = wine_server_ptr_handle( reply->event );
+        }
+    }
+    SERVER_END_REQ;
+    return status;
+}
+
+static DWORD WINAPI exec_state_worker( void *arg )
+{
+    HANDLE exec_event = NULL;
+    HANDLE handles[2];
+    ULONG state = 0, dseq = 0, last_state = 0, last_dseq = 0;
+
+    if (exec_state_query( TRUE, &state, &dseq, &exec_event ) || !exec_event)
+    {
+        WARN( "session execution state event unavailable\n" );
+        return 0;
+    }
+    last_dseq = dseq;
+    if (state)
+    {
+        last_state = state;
+        WexExecStateApply( state, FALSE );
+    }
+
+    handles[0] = exec_stop_event;
+    handles[1] = exec_event;
+    for (;;)
+    {
+        DWORD wait = WaitForMultipleObjects( 2, handles, FALSE, INFINITE );
+        BOOL reset_display = FALSE;
+
+        if (wait != WAIT_OBJECT_0 + 1) break;
+        if (exec_state_query( FALSE, &state, &dseq, NULL )) continue;
+        if (dseq != last_dseq)
+        {
+            last_dseq = dseq;
+            reset_display = TRUE;
+        }
+        if (state != last_state || reset_display)
+        {
+            last_state = state;
+            WexExecStateApply( state, reset_display );
+        }
+    }
+    if (last_state) WexExecStateApply( 0, FALSE );
+    CloseHandle( exec_event );
+    return 0;
+}
+
+static void exec_state_start(void)
+{
+    if (exec_thread) return;
+    if (!exec_stop_event && !(exec_stop_event = CreateEventW( NULL, TRUE, FALSE, NULL ))) return;
+    ResetEvent( exec_stop_event );
+    exec_thread = CreateThread( NULL, 0, exec_state_worker, NULL, 0, NULL );
+}
+
+static void exec_state_stop(void)
+{
+    /* Never wait on D-Bus or X11 from the taskbar thread (P2). Kernel closes fds/sockets on exit. */
+    if (exec_stop_event) SetEvent( exec_stop_event );
+    if (exec_thread)
+    {
+        CloseHandle( exec_thread );
+        exec_thread = NULL;
+    }
+}
+
 static BOOL taskbar_hidden;
 static BOOL tray_polling;
 /* the foreground window is a full-screen window on the taskbar's monitor: the taskbar is not topmost, below it (as Windows
@@ -2518,6 +2607,7 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
     case WM_DESTROY:
         KillTimer(hwnd, IDT_AUTOHIDE);
         KillTimer(hwnd, IDT_ICON_AGING);
+        exec_state_stop();
         tray_polling = FALSE;
         startmenu_clear_file_menus();
         WexTrayStop();
@@ -3041,6 +3131,7 @@ void initialize_systray( BOOL arg_using_root, BOOL arg_enable_shell, BOOL arg_sh
         unsigned int i;
         for (i = 0; i < ARRAY_SIZE(hotkeys); i++) RegisterHotKey( tray_window, hotkeys[i].id, hotkeys[i].mod, hotkeys[i].key );
         do_show_systray();
+        exec_state_start();
     }
     else do_hide_systray();
     if (enable_taskbar && !no_tray_items)

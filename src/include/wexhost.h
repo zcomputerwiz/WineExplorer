@@ -74,6 +74,7 @@ DWORD WINAPI WexTimedateListTimezones( char *buffer, DWORD size, DWORD *needed )
 
 DWORD WINAPI WexPowerCan( DWORD action, DWORD *result );
 DWORD WINAPI WexPowerDo( HWND owner, DWORD action );
+DWORD WINAPI WexExecStateApply( DWORD state, BOOL reset_display );
 
 /* battery and AC: UPower (the aggregated "display device") */
 typedef struct
