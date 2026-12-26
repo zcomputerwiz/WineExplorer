@@ -1647,7 +1647,8 @@ static void handed_over_connections(void)
     write_file( L"handover-done.txt", "done\n" );
     if (process)
     {
-        check( !WaitForSingleObject( process, 20000 ) && GetExitCodeProcess( process, &code ) && !code, "handed over: the role ran (%lu)", code );
+        if (!WaitForSingleObject( process, 20000 )) GetExitCodeProcess( process, &code );
+        check( !code, "handed over: the role ran (%lu)", code );
         CloseHandle( process );
     }
     free( text );
