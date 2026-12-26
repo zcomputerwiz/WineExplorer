@@ -10,7 +10,7 @@ In short:
 - The taskbar and the Start menu keep Windows XP's arrangement and every function. They take their colours, shapes, sizes and text from Windows 11. Where Windows 11's way would be much more work, Windows 10's is taken.
 - The style draws all surfaces. The shell gets its sizes from the style instead of from constants.
 - Luna, Royale, Aero, Classic and high contrast stay as they are, to the pixel.
-- Five steps. The first two (sizes; the light look) and the third (the Start menu) ship together, the rest one by one.
+- Five steps, one batch each: the sizes alone, which must change nothing; the light bar; the light Start menu (with the bar if both are ready); dark; the rest.
 - The owner's decisions are in section 6. A new picture for the Start button is needed.
 
 ## 1. What Windows 11 shows
@@ -99,7 +99,7 @@ The menu has round corners and a dark, see-through line around it. The text of t
 | Programs | One button for each window with its title, similar ones grouped when there is no room, all menus, the list of a group, the previews | Plate, mark, flashing, picture of 24 pixels, text neither bold nor shifted |
 | Width of a button | All alike, narrower when there is no room, as now | 180 instead of 160 |
 | A title that is too long | Ends in dots, as now | nothing |
-| Several rows, other edges, auto-hide, always on top, lock | All | Row height |
+| Several rows, auto-hide, always on top, lock | All | Row height; no handles and no 4 extra pixels above an unlocked bar, which Windows 11 does not have. Toolbars can still be dragged at their left end |
 | Notification area | "Hide inactive icons", its arrow, balloons, the clock's three lines in a tall bar | Icons 32 apart, plates, clock with time above date |
 | Show desktop | In Quick Launch | Also the narrow strip at the right edge (step 5, can be left out) |
 | Start menu | Two columns, user above, "All Programs", "Log Off" and "Turn Off Computer" below, pinning, dragging, the classic menu as a choice | Surfaces, lines, text, hover, round corners, 12 pixels above the bar |
@@ -124,23 +124,40 @@ step 3 at the list; step 1 does not need it.
 
 ## 3. Who draws what
 
-Today `theme_is_visual_styles_active()` asks whether the style has a taskbar background. With one, the shell draws with the style; without, as Classic. As soon
-as Fluent has that part, all of the shell asks the style, **the Start menu too**. That is why both go out together.
+Today `theme_is_visual_styles_active()` asks whether the style has a taskbar background. With one, the shell draws with the style; without, as Classic. When Fluent
+gets that part, three things follow, and all belong to step 2:
+
+- `Start::Button` has to come with it. The shell opens that class itself, and a style without it gives an ordinary push button.
+- The Start menu falls back by itself: without `StartPanel` it is drawn as Classic. Only `theme_reload()` decides by the taskbar whether the panel or the single column is the default; it will ask for the `StartPanel` part instead.
+- The "Cancel" button of the Turn Off dialog (`msgina/power_mgmt.c`) becomes Fluent's. That is wanted, and the test has a row for it.
 
 | Drawn by the style (`src/resources/themes/fluent-open`: `parts.py`, `NormalFluent.INI`) | Drawn by the shell (`src/dlls/wexshell`) |
 |---|---|
-| `TaskBar`: background for the four edges with its line; the handle when unlocked | Pictures, text, the order of the buttons |
+| `TaskBar`: background with its line, for the bottom edge, the only one our bar knows today | Pictures, text, the order of the buttons |
 | `Start::Button`: normal, hot, pressed; the open menu shows as pressed | Start's picture; the word, where the style asks for it |
 | `TaskBand::Toolbar` button: normal, hot, pressed, active, active and hot. `TaskBand`: flash button and its entry in a group's list, group count | The course of the flashing: today two looks in turn, then a fade between them |
-| The mark: a new part each for active, running and flashing. Styles without these parts get no mark | Where the mark goes: in the middle under the picture |
+| The mark: its sizes, and the grey and the red. Styles without them get no mark | The mark itself, in the middle under the picture. For the active program in the accent colour, as on Windows, so the style has no blue picture of it |
 | `TrayNotify`: background (the bar's own), clock text; hover plate for icons | Icons, arrow, layout |
 | `StartPanel`: user, programs, "All Programs", places, log off; separators; arrow | Rows, pictures, round corners of the window |
 | `Toolbar`, `Rebar` for the toolbars in the bar, with the bar's own names, so that Explorer's toolbars do not change | |
+| **Every colour of text**: buttons, clock, toolbars, Start menu | Only fallbacks for a style that names none |
+
+The last row belongs to step 2 and 3, not to step 4: today `taskband.c`, `tray_clock.c`, `toolbars.c` and `startmenu_view.c` use the system's button text or a fixed white in places, and dark would have to touch all of them again.
 
 **The sizes.** Today they are constants: rows of 30 and 28, pictures of 16, text 4 pixels beside them, buttons of 160, a menu of 380 pixels. With the screen at 150 % the bar is as tall as
 at 100 %: only the notification area can be scaled, and only with the experimental switch for scales on Wayland. The sizes go into one table in `themeui`, filled in this order: high contrast and Classic; the numbers in the style; Luna's
-numbers. The style carries them as ordinary properties of its `TaskBar` class. Everything that lays out the bar or the menu reads that table, scaled for Fluent. For
-Classic and Luna it is **not** scaled at first: what Windows XP does at 120 and 144 DPI has to be measured in the Windows XP machine before that changes.
+numbers. The style carries them as ordinary properties of its `TaskBar` class. The table is filled at the start and at `WM_THEMECHANGED`, not at every question. Everything that lays out the bar or the menu reads it.
+
+**One way of scaling.** One function, in place of `tray_scale()` and its own idea of the scale, takes the DPI of the bar's window. The table says whether a style is scaled:
+
+- Fluent is. Classic and Luna are **not** at first: what Windows XP does at 120 and 144 DPI has to be measured before that changes. The experimental switch scales everything, as now.
+- Each size is scaled once, from its number at 96 DPI. Positions are sums of scaled sizes, never scaled sums, so that nothing overlaps or gapes by a pixel at 125 %.
+- Windows of programs that do not know the scale need nothing here; win32u converts their places.
+
+**Pictures of programs** are 24, 30, 36 or 48 pixels. The shell takes the size itself or the next larger one from the program's icon resource, and what the window gives otherwise. It enlarges only when there is nothing larger.
+
+**The Start menu's height** has no limit today. At 150 % the smallest content is 660 pixels tall; with the bar (72) and the gap (18) that is 750 of 768. The limit is the work area less the gap. What gives way: first the programs used
+recently, one after the other, then the list scrolls. User, "All Programs", "Log Off" and "Turn Off Computer" always stay.
 
 | | Classic | Luna, Royale, Aero | Fluent |
 |---|---|---|---|
@@ -158,7 +175,9 @@ The row for Luna repeats what the code does today; step 1 has to prove it with p
 
 - **Light and dark.** On Windows the bar and the Start menu follow `SystemUsesLightTheme`, programs follow `AppsUseLightTheme`, both under
   `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, and a change is announced with `WM_SETTINGCHANGE` and "ImmersiveColorSet". The shell reads the first one, listens for the
-  message, and paints anew. The dark parts are in the same style file under a prefix, as its dark controls are already (`DarkMode_Explorer::`); a style without them stays light. The style's own menus, lists of a group and
+  message, and paints anew. The dark parts are in the same style file under another name before the class, as its dark controls are already. The bar's classes have such a name, so it is replaced, not doubled: `TaskBand::Toolbar` becomes
+  `DarkMode_TaskBand::Toolbar`. `theme_open()` is the one place that does this, with the light class to fall back on, so a style without dark parts stays light; the Start button's own `OpenThemeData` and the toolbars' `SetWindowTheme` go through
+  it too. `parts.py` has one function for each shape and a table with both columns of colours. The style's own menus, lists of a group and
   tool tips that the shell opens follow the same value. There is no box for the setting yet: Display Properties gets one with step 4.
 - **High contrast** is untouched. It has no style, so the shell takes the way it takes now. The table's first line keeps its sizes.
 - **Without composition** (the X11 session, or composition switched off) everything above looks the same: plain colours, no part is see-through. The menu's round corners are cut with a window region there, without
@@ -172,22 +191,24 @@ The sizes are estimates of changed lines, without pictures and tests.
 
 | Step | What | Where, how much | How it is tested |
 |---|---|---|---|
-| 1 | One table of sizes, read everywhere, able to scale. **Nothing looks different yet**, at any scale. Beside it, as a commit of its own: the new picture for Start (section 6) | `themeui` 120, `taskband.c`, `toolbars.c`, `systray.c`, `startmenu_view.c` 350 | Pictures of bar and menu before and after, equal to the pixel at 100 and 150 %: Luna, Royale, Aero, Classic, high contrast; one and three rows; locked and unlocked |
-| 2 | The bar in light Fluent: surfaces, marks, flashing, clock, Start button | Style 250, shell 300 | New test: each state is brought about, and colours and places are compared with section 1, at 100 and 150 %. Luna and Classic again as in step 1 |
-| 3 | The Start menu in light Fluent, 12 pixels above the bar, round corners | Style 150, shell 200 | The same for the menu; keyboard, dragging, pinning, "All Programs" as before |
+| 1 | One table of sizes, read everywhere, able to scale. **Nothing looks different yet**, at any scale | `themeui` 120, `taskband.c`, `toolbars.c`, `systray.c`, `startmenu_view.c` 350 | Pictures of bar and menu before and after, equal to the pixel at 100 and 150 %: Luna, Royale, Aero, Classic, high contrast; one and three rows; locked and unlocked. At 125 % the rounding is compared with today's, not with an ideal |
+| 2 | The bar in light Fluent: surfaces, colours of text, marks, flashing, clock, Start button with its new picture (section 6); "Cancel" in the Turn Off dialog | Style 250, shell 350 | New test: each state is brought about, and colours and places are compared with section 1, at 100, 125 and 150 %. The table of section 1 is the test's data, both columns from the start. Luna and Classic again as in step 1. A program that does not know the scale |
+| 3 | The Start menu in light Fluent, 12 pixels above the bar, round corners, its largest height | Style 150, shell 250 | The same for the menu; keyboard, dragging, pinning, "All Programs" as before; 1024x768 at 150 % with a full list |
 | 4 | Dark, the box in Display Properties, the messages; dark menus and tips of the shell | Style 150 (the same shapes in other colours), shell 200, Display Properties 80 | Tests of 2 and 3 with the dark column; changing while programs, menu and previews are open |
-| 5 | The rest, each on its own: a fade for the flashing and the hover, smaller pictures when held down, the strip for "Show desktop", previews and the small pictures in "Taskbar and Start Menu Properties" in Fluent, see-through surfaces, Luna and Classic at other scales as on Windows XP | 50 to 250 each | Each its own |
+| 5 | The rest, each on its own: the bar at the other three edges, a fade for the flashing and the hover, smaller pictures when held down, the strip for "Show desktop", previews and the small pictures in "Taskbar and Start Menu Properties" in Fluent, see-through surfaces, Luna and Classic at other scales as on Windows XP | 50 to 250 each | Each its own |
 
-- Steps 1 to 3 go into one batch (see section 3), each as its own commit. Step 4 can be a batch of its own, step 5 is optional.
+- Step 1 ships alone: it touches every layout and must change nothing, so a difference in Luna or Classic has one cause. Steps 2 and 3 go together only if both are ready. Step 5 is optional.
 - No change to stock Wine is expected. If the previews or tips need one, it goes to `STOCK_CHANGES.md`.
-- Not before 1275 is out: it changes `systray.c`, `taskband.c` and `toolbars.c`.
+- Step 1 starts from 1276, which changes `appbar.c` and `startmenu_view.c`. Several changes for 1277 touch `systray.c` or the menu as well; which of them are in is settled at the start.
+- The new picture for Start is a commit of its own. It shows in Luna and Classic too, so it stays out of step 1's comparison.
 
 What can go wrong:
 
 - **Programs that dock to an edge, and maximized windows:** the bar gets 18 pixels taller when the theme changes. The work area changes with it, while programs run. The tests for maximized windows, docked bars and full-screen programs
-  (`x11-work-area.sh`, `x11-two-monitors.sh`, the placement cases) have to pass once with a bar of 48.
+  (`x11-work-area.sh`, `x11-two-monitors.sh`, the placement cases) have to pass once with a bar of 48. New: borders and work area change at the same time
+  while a maximized program answers slowly.
 - **Tests with fixed numbers:** some look for the bar at 28 or 30 pixels. They only run with Classic or Luna today; a search for such numbers is part of step 1.
-- **Icons of 24 pixels:** programs send 16 and 32. The shell asks for the 32 one and makes it smaller; old programs with only a 16 one keep it at 16, in the middle.
+- **Icons:** a window gives 16 and 32 at 100 %. 32 made smaller does for 24 and 30, not for 36 and 48; hence the program's icon resource. Tested with a program that has only a 16 one, and with one that does not know the scale.
 - **Narrow screens:** at 1024 pixels there is room for four buttons of 180 beside Start, Quick Launch and clock. They get narrower and group as they do now.
 
 ## 6. Decided, and open
