@@ -12803,3 +12803,16 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   for a place there (`wayland_zone_choose_output`), as it asks for the output of a full-screen window.
 - Needs wexcomp's part (`claude/maximized-moves`): a place request for a maximized window maximizes it on the output of that place.
 - Tests: `scripts/wexbuild-root/wayland-start-maximized.sh`; `dlls/user32/tests/win.c` (`test_window_placement_monitors`).
+
+## winewayland.drv: a maximized window with a size of its own (BINT-119, Wine branch `claude/wayland-own-maximized-size`, 2026-12-25)
+
+- `dlls/winewayland.drv/window.c` (`misses_work_area`, `WAYLAND_WindowPosChanged`, `wayland_win_data_get_config`): a maximized window that does not
+  cover its monitor's work area, because of its WM_GETMINMAXINFO or because the program sized it, is not maximized for the compositor, which
+  would stretch or not show it. The rule is win32u's (`update_maximized_pos`), in the window's own pixels. It is looked at when the window
+  changes, not when the work area does, and the rectangle that comes from the compositor's own maximized size counts as covering
+  (`maximized_config_rect`): so a taskbar that hides or a new scale brings no restore and maximize.
+- `WAYLAND_SysCommand`: a maximized window is not moved or sized by the compositor, as in winex11; win32u refuses it then.
+- `wayland_configure_window`: an answer that differs in "maximized" from what was asked for last belongs to an earlier request and is left out; the
+  answer to the last one follows. It took the size or WS_MAXIMIZE from a program that had changed its mind before it read its messages.
+  Only with wexcomp, which answers every request.
+- Test: `scripts/wexbuild-root/wayland-start-maximized.sh`, `scripts/start-maximized-probe.c`.
