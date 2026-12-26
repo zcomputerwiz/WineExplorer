@@ -316,6 +316,10 @@ extern NTSTATUS tray_stop(void *args);
 extern NTSTATUS tray_wake(void *args);
 extern NTSTATUS tray_action(void *args);
 extern NTSTATUS tray_menu(void *args);
+#ifdef WINE_UNIX_LIB
+extern BOOL wex_load_named_icon(const char *name, const char *custom, int target_size,
+                                DWORD *pixels_out, UINT max_dim, UINT *out_w, UINT *out_h);
+#endif
 
 struct lease_take_params { UINT64 file; UINT64 lease; DWORD err; };
 struct lease_monitor_params { UINT64 lease; DWORD broken; DWORD err; };
