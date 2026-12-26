@@ -605,19 +605,44 @@ static BOOL session_can( DWORD action )
 
 static DWORD session_do( DWORD action )
 {
+    static pthread_mutex_t lock_mutex = PTHREAD_MUTEX_INITIALIZER;
+    static BOOL lock_in_flight;
+    static ULONGLONG last_lock_ms;
     const char *seat = getenv( "XDG_SEAT_PATH" );
-    DBusConnection *bus = get_system_bus();
+    DBusConnection *bus;
     DBusMessage *msg;
     DWORD err;
 
-    if (!bus) return ERROR_NOT_SUPPORTED;
+    if (action == WEX_POWER_LOCK)
+    {
+        struct timespec ts;
+        ULONGLONG now_ms;
+
+        clock_gettime( CLOCK_MONOTONIC, &ts );
+        now_ms = (ULONGLONG)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+        pthread_mutex_lock( &lock_mutex );
+        if (lock_in_flight || (last_lock_ms && now_ms - last_lock_ms < 2000))
+        {
+            pthread_mutex_unlock( &lock_mutex );
+            return ERROR_SUCCESS;
+        }
+        lock_in_flight = TRUE;
+        pthread_mutex_unlock( &lock_mutex );
+    }
+
+    bus = get_system_bus();
+    if (!bus)
+    {
+        err = ERROR_NOT_SUPPORTED;
+        goto done;
+    }
     if (action == WEX_POWER_LOGOFF)
     {
         char session[64];
         const char *id = session;
 
         if (!find_session_id( bus, session, sizeof(session) ))
-        { p_dbus_connection_unref( bus ); return ERROR_NOT_SUPPORTED; }
+        { p_dbus_connection_unref( bus ); err = ERROR_NOT_SUPPORTED; goto done; }
         msg = p_dbus_message_new_method_call( LOGIN_DEST, LOGIN_PATH, LOGIN_IFACE, "TerminateSession" );
         if (msg) p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &id, DBUS_TYPE_INVALID );
     }
@@ -625,12 +650,24 @@ static DWORD session_do( DWORD action )
         msg = p_dbus_message_new_method_call( LIGHTDM_DEST, seat, LIGHTDM_IFACE,
                                                action == WEX_POWER_LOCK ? "Lock" : "SwitchToGreeter" );
     else if (action == WEX_POWER_LOCK)
-    { p_dbus_connection_unref( bus ); return ERROR_NOT_SUPPORTED; }
+    { p_dbus_connection_unref( bus ); err = ERROR_NOT_SUPPORTED; goto done; }
     else msg = p_dbus_message_new_method_call( GDM_DEST, "/org/gnome/DisplayManager/LocalDisplayFactory",
                                                "org.gnome.DisplayManager.LocalDisplayFactory", "CreateTransientDisplay" );
     p_dbus_connection_unref( bus );
     err = call_system( msg, NULL );
     if (msg) p_dbus_message_unref( msg );
+
+done:
+    if (action == WEX_POWER_LOCK)
+    {
+        struct timespec ts;
+
+        clock_gettime( CLOCK_MONOTONIC, &ts );
+        pthread_mutex_lock( &lock_mutex );
+        lock_in_flight = FALSE;
+        if (!err) last_lock_ms = (ULONGLONG)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+        pthread_mutex_unlock( &lock_mutex );
+    }
     return err;
 }
 

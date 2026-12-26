@@ -6,6 +6,21 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## user32, wexshell, wexhost: LockWorkStation (Wine branch `copilot/open-steps-3`, 2026-12-26)
+
+* `dlls/user32/user_main.c`: implemented `LockWorkStation()`. Returns `FALSE` with `ERROR_ACCESS_DENIED` in session 0
+  (`ProcessIdToSessionId`) or when the process window station is not visible (`NtUserGetProcessWindowStation` +
+  `NtUserGetObjectInformation(UOI_FLAGS)`). Checks `GetShellWindow()` and its `WineExplorer.CanLock` property (returns
+  `FALSE` with `ERROR_NOT_SUPPORTED` if absent), then asynchronously posts the registered message
+  `WineExplorer.LockWorkStation` with zero `wParam`/`lParam`.
+* `src/dlls/wexshell/desktop.c`: sets `WineExplorer.CanLock` on the shell window when `shell_mode` is active, registers
+  `WineExplorer.LockWorkStation`, and calls `power_mgmt_execute_action(POWER_ACTION_LOCK)` (same path as Windows+L and
+  the Windows Security dialog) only when `wp == 0 && lp == 0`, with a 2000 ms cooldown.
+* `src/dlls/wexhost/unixlib.c`: `session_do(WEX_POWER_LOCK)` serializes lock calls with a mutex, in-flight flag, and
+  2000 ms `CLOCK_MONOTONIC` cooldown so concurrent calls trigger `Seat.Lock` once.
+* Test: `scripts/lock-workstation-probe.c` (64-bit, 32-bit, non-interactive station, 50-call burst, and 64/32-bit
+  `rundll32 user32.dll,LockWorkStation` against a private-bus stand-in display manager). Always on.
+
 ## shell32: drive General Properties page (Wine branch `copilot/open-steps-3`, 2026-12-26)
 
 * `dlls/shell32/shfldr_mycomp.c`, `shlview_cmenu.c`, `shellord.c`, `shell32.rc`, `shresdef.h`, `shell32_main.h`: added

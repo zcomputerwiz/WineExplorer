@@ -873,11 +873,25 @@ static DWORD WINAPI display_settings_restorer_thread( void *param )
 }
 
 static WNDPROC desktop_orig_wndproc;
+static UINT lock_workstation_msg;
 
 /* window procedure for the desktop window */
 static LRESULT WINAPI desktop_wnd_proc( HWND hwnd, UINT message, WPARAM wp, LPARAM lp )
 {
+    static ULONGLONG last_lock_tick;
+
     TRACE( "got msg %04x wp %Ix lp %Ix\n", message, wp, lp );
+
+    if (lock_workstation_msg && message == lock_workstation_msg)
+    {
+        ULONGLONG now = GetTickCount64();
+        if (shell_mode && wp == 0 && lp == 0 && (!last_lock_tick || now - last_lock_tick >= 2000))
+        {
+            last_lock_tick = now;
+            power_mgmt_execute_action( POWER_ACTION_LOCK );
+        }
+        return 0;
+    }
 
     switch(message)
     {
@@ -1316,6 +1330,8 @@ static void set_shell_window( HWND hwnd )
         /* what Windows does for the shell window: Ctrl+Esc, and the Windows key pressed and released alone */
         RegisterHotKey( hwnd, IDHK_TASKLIST, MOD_CONTROL, VK_ESCAPE );
         shell_hwnd = hwnd;
+        lock_workstation_msg = RegisterWindowMessageW( L"WineExplorer.LockWorkStation" );
+        SetPropW( hwnd, L"WineExplorer.CanLock", (HANDLE)1 );
         SetWindowsHookExW( WH_KEYBOARD_LL, winkey_hook, explorer_hInstance, 0 );
     }
 }
