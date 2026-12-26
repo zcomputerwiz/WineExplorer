@@ -71,16 +71,120 @@ static void CALLBACK answer_proc(HWND hwnd, UINT msg, ULONG_PTR data, LRESULT re
     answer->done = TRUE;
 }
 
-/* The window's answer; TRUE from one that is gone or hung (it handles no messages for 5 s), which does not block a shutdown, as
- * on Windows. One that shows its user a question ("Do you want to save the changes?") does handle them, and is waited for. */
-static LRESULT ask_window(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+/* ---- "End Program": a program that goes on and does not answer ---- */
+
+#define END_PROGRAM_AFTER 20000   /* ms until the user is asked about a program that does not answer WM_QUERYENDSESSION */
+#define END_SESSION_WAIT  5000    /* ms that a window gets for WM_ENDSESSION */
+
+static INT_PTR CALLBACK end_program_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    if (msg == WM_INITDIALOG) return FALSE;   /* shown by place_end_program, which decides about the focus */
+    if (msg != WM_COMMAND || (LOWORD(wparam) != IDOK && LOWORD(wparam) != IDCANCEL)) return FALSE;
+    SetWindowLongPtrW(hwnd, DWLP_USER, LOWORD(wparam));   /* read by ask_window */
+    return TRUE;
+}
+
+/* the box, about the window asked (its title is the box's) */
+static HWND create_end_program(HWND asked)
+{
+    HWND box = CreateDialogParamW(msgina_instance, MAKEINTRESOURCEW(IDD_END_PROGRAM), NULL, end_program_proc, 0);
+    WCHAR title[160], name[128];
+
+    if (!box) return NULL;
+    /* InternalGetWindowText sends the program no message */
+    if (InternalGetWindowText(asked, name, ARRAY_SIZE(name)))
+    {
+        GetWindowTextW(box, title, ARRAY_SIZE(title) - ARRAY_SIZE(name) - 4);
+        lstrcatW(title, L" - ");
+        lstrcatW(title, name);
+        SetWindowTextW(box, title);
+    }
+    return box;
+}
+
+/* "End Now": all its windows go with it, so nothing more is asked about it */
+static void end_program_of(HWND hwnd)
+{
+    HANDLE process;
+    DWORD pid = 0;
+
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (!(process = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid))) return;   /* not ours to end: the shutdown does */
+    if (TerminateProcess(process, 1)) WaitForSingleObject(process, 5000);
+    CloseHandle(process);
+}
+
+struct question
+{
+    HWND asked;
+    DWORD pid;
+    RECT rc;        /* the box's place */
+    BOOL any, covered;
+};
+
+/* the asked program's own questions: its message boxes and other dialogs, and what it shows over a window that it has disabled */
+static BOOL CALLBACK enum_question_proc(HWND hwnd, LPARAM lparam)
+{
+    struct question *question = (struct question *)lparam;
+    HWND owner = GetWindow(hwnd, GW_OWNER);
+    WCHAR class[16];
+    RECT rc;
+    DWORD pid;
+
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != question->pid || hwnd == question->asked || !IsWindowVisible(hwnd) || !IsWindowEnabled(hwnd)) return TRUE;
+    if (!(owner && !IsWindowEnabled(owner)) &&
+        (!GetClassNameW(hwnd, class, ARRAY_SIZE(class)) || lstrcmpW(class, L"#32770"))) return TRUE;
+    question->any = TRUE;
+    if (GetWindowRect(hwnd, &rc) && IntersectRect(&rc, &rc, &question->rc)) question->covered = TRUE;
+    return TRUE;
+}
+
+/* Show the box where it covers no question of the program itself: where it is, else in the middle or a corner of the screen;
+ * hidden while there is no such place. It takes the focus only when it appears and the program asks nothing. */
+static void place_end_program(HWND box, HWND asked)
+{
+    struct question question = { asked };
+    BOOL shown = IsWindowVisible(box);
+    int i, width, height;
+    RECT rc, work;
+
+    GetWindowThreadProcessId(asked, &question.pid);
+    GetWindowRect(box, &rc);
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    width = rc.right - rc.left;
+    height = rc.bottom - rc.top;
+    for (i = shown ? 0 : 1; i < 6; i++)
+    {
+        int x = i == 0 ? rc.left : i == 1 ? (work.left + work.right - width) / 2 : i & 1 ? work.left : work.right - width;
+        int y = i == 0 ? rc.top : i == 1 ? (work.top + work.bottom - height) / 2 : i < 4 ? work.bottom - height : work.top;
+
+        SetRect(&question.rc, x, y, x + width, y + height);
+        question.any = question.covered = FALSE;
+        EnumWindows(enum_question_proc, (LPARAM)&question);
+        if (question.covered) continue;
+        if (shown && !i) return;
+        SetWindowPos(box, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        if (!shown && !question.any) SetForegroundWindow(box);
+        return;
+    }
+    if (shown) ShowWindow(box, SW_HIDE);
+}
+
+enum reply { REPLY_NO, REPLY_YES, REPLY_CANCELLED };   /* cancelled: by the user, in "End Program" */
+
+/* The window's reply; yes from one that is gone or hung (it handles no messages for 5 s), which does not block a shutdown, as
+ * on Windows. One that shows its user a question ("Do you want to save the changes?") does handle them, and is waited for;
+ * after 20 s the user can end the program or cancel. Nothing is asked about WM_ENDSESSION: 5 s, then the session goes on ending. */
+static enum reply ask_window(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     struct answer *answer = calloc(1, sizeof(*answer));
-    DWORD prodded = GetTickCount();
-    LRESULT result;
+    DWORD start = GetTickCount(), prodded = start;
+    enum reply reply = REPLY_NO;
+    HWND box = NULL;
     MSG m;
 
-    if (!answer) return FALSE;
+    if (!answer) return REPLY_NO;
     if (!SendMessageCallbackW(hwnd, msg, wparam, lparam, answer_proc, (ULONG_PTR)answer)) answer->done = answer->result = TRUE;
     while (!answer->done)
     {
@@ -89,17 +193,31 @@ static LRESULT ask_window(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
             if (m.message == WM_QUIT)   /* we end ourselves: nothing is shut down */
             {
                 PostQuitMessage(m.wParam);
-                answer->abandoned = TRUE;
-                return FALSE;
+                goto abandon;
             }
+            if (box && IsDialogMessageW(box, &m)) continue;
             TranslateMessage(&m);
             DispatchMessageW(&m);
         }
         if (answer->done) break;
-        if (!IsWindow(hwnd) || IsHungAppWindow(hwnd))
+        if (!IsWindow(hwnd) || IsHungAppWindow(hwnd) ||
+            (msg == WM_ENDSESSION && GetTickCount() - start >= END_SESSION_WAIT))
         {
-            answer->abandoned = TRUE;   /* its answer frees it, should one come */
-            return TRUE;
+            reply = REPLY_YES;
+            goto abandon;
+        }
+        if (msg == WM_QUERYENDSESSION && GetTickCount() - start >= END_PROGRAM_AFTER)
+        {
+            LONG_PTR clicked;
+
+            if (!box && !(box = create_end_program(hwnd))) goto abandon;   /* nobody can be asked: nothing is shut down */
+            if ((clicked = GetWindowLongPtrW(box, DWLP_USER)))
+            {
+                reply = clicked == IDOK ? REPLY_YES : REPLY_CANCELLED;
+                if (clicked == IDOK) end_program_of(hwnd);
+                goto abandon;
+            }
+            place_end_program(box, hwnd);
         }
         /* IsHungAppWindow wants something that lies in the queue unread; a program that asks its user reads it */
         if (GetTickCount() - prodded >= 1000)
@@ -109,45 +227,57 @@ static LRESULT ask_window(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
         }
         MsgWaitForMultipleObjects(0, NULL, FALSE, 250, QS_ALLINPUT);
     }
-    result = answer->result;
+    if (box) DestroyWindow(box);
+    reply = answer->result ? REPLY_YES : REPLY_NO;
     free(answer);
-    return result;
+    return reply;
+
+abandon:
+    if (box) DestroyWindow(box);
+    answer->abandoned = TRUE;   /* its answer frees it, should one come */
+    return reply;
 }
+
+struct end_session
+{
+    UINT msg;
+    WPARAM wparam;
+    LPARAM lparam;
+    enum reply reply;
+};
 
 static BOOL CALLBACK enum_end_session_proc(HWND hwnd, LPARAM lparam)
 {
-    struct { UINT msg; WPARAM wparam; LPARAM lparam; BOOL veto; } *ctx = (void *)lparam;
+    struct end_session *ctx = (struct end_session *)lparam;
     DWORD pid;
 
     GetWindowThreadProcessId(hwnd, &pid);
     if (pid == GetCurrentProcessId() || GetWindow(hwnd, GW_OWNER)) return TRUE;
 
-    if (!ask_window(hwnd, ctx->msg, ctx->wparam, ctx->lparam) && ctx->msg == WM_QUERYENDSESSION)
-    {
-        ctx->veto = TRUE;
-        return FALSE;
-    }
-    return TRUE;
+    ctx->reply = ask_window(hwnd, ctx->msg, ctx->wparam, ctx->lparam);
+    return ctx->msg == WM_ENDSESSION || ctx->reply == REPLY_YES;
 }
 
 /* Ask every top-level window whether the session may end; on yes tell them it is ending. */
-static BOOL end_session_with_consent(LPARAM flags)
+static enum reply end_session_with_consent(LPARAM flags)
 {
-    struct { UINT msg; WPARAM wparam; LPARAM lparam; BOOL veto; } ctx = { WM_QUERYENDSESSION, 0, flags, FALSE };
+    struct end_session ctx = { WM_QUERYENDSESSION, 0, flags, REPLY_YES };
     static BOOL asking;
 
-    if (asking) return FALSE;   /* our own windows go on while a program asks its user: one question at a time */
+    if (asking) return REPLY_NO;   /* our own windows go on while a program asks its user: one question at a time */
     asking = TRUE;
     EnumWindows(enum_end_session_proc, (LPARAM)&ctx);
-    asking = FALSE;
-    if (ctx.veto) return FALSE;
+    if (ctx.reply == REPLY_YES)
+    {
+        struct end_session end = { WM_ENDSESSION, TRUE, flags };
 
-    ctx.msg = WM_ENDSESSION; ctx.wparam = TRUE;
-    EnumWindows(enum_end_session_proc, (LPARAM)&ctx);
+        EnumWindows(enum_end_session_proc, (LPARAM)&end);
+    }
+    asking = FALSE;
     /* Group Policy "Clear the history of recent documents at logoff" (also at shutdown, as on Windows): the list
      * is emptied when the session ends */
-    if (wex_shell_restricted(L"ClearRecentDocsOnExit")) SHAddToRecentDocs(SHARD_PIDL, NULL);
-    return TRUE;
+    if (ctx.reply == REPLY_YES && wex_shell_restricted(L"ClearRecentDocsOnExit")) SHAddToRecentDocs(SHARD_PIDL, NULL);
+    return ctx.reply;
 }
 
 static void report_power_error(HWND owner, DWORD err)
@@ -167,6 +297,7 @@ static BOOL power_can(DWORD action)
 BOOL power_mgmt_execute_action(int action)
 {
     HWND owner = GetDesktopWindow();
+    enum reply reply;
     DWORD err;
 
     TRACE("Executing power action: %d\n", action);
@@ -183,10 +314,11 @@ BOOL power_mgmt_execute_action(int action)
             report_power_error(owner, ERROR_NOT_SUPPORTED);
             return FALSE;
         }
-        if (!end_session_with_consent(0))
+        if ((reply = end_session_with_consent(0)) != REPLY_YES)
         {
-            MessageBoxW(owner, L"A program is preventing Windows from shutting down.", L"Turn Off Computer",
-                        MB_OK | MB_ICONWARNING);
+            if (reply == REPLY_NO)
+                MessageBoxW(owner, L"A program is preventing Windows from shutting down.", L"Turn Off Computer",
+                            MB_OK | MB_ICONWARNING);
             return FALSE;
         }
         theme_play_sound(L"Shutdown");
@@ -196,10 +328,11 @@ BOOL power_mgmt_execute_action(int action)
     }
 
     case POWER_ACTION_LOGOFF:
-        if (!end_session_with_consent(ENDSESSION_LOGOFF))
+        if ((reply = end_session_with_consent(ENDSESSION_LOGOFF)) != REPLY_YES)
         {
-            MessageBoxW(owner, L"A program is preventing Windows from logging off.", L"Log Off Windows",
-                        MB_OK | MB_ICONWARNING);
+            if (reply == REPLY_NO)
+                MessageBoxW(owner, L"A program is preventing Windows from logging off.", L"Log Off Windows",
+                            MB_OK | MB_ICONWARNING);
             return FALSE;
         }
         theme_play_sound(L"Logoff");

@@ -5,7 +5,9 @@
 #   updates-fake-bus.c stands in for the update service and for logind, which only writes down that it was asked to restart.
 #   A program that refuses keeps the computer on, and Windows Update says that the updates stay staged; so does one that asks
 #   its user for longer than the five seconds after which a program counts as hung; one that agrees is told that the session ends.
-#   A program that really is hung stops nothing. 64- and 32-bit wupdmgr.exe.
+#   A program that really is hung stops nothing. About one that goes on and does not answer the user is asked after 20 seconds
+#   ("End Program"): Cancel keeps the computer on and the question can be asked again, End Now goes on; the box covers no question
+#   of the program's own; WM_ENDSESSION is waited for 5 seconds. 64- and 32-bit wupdmgr.exe.
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). Last line: PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -56,9 +58,9 @@ case_start() {   # case_start BITS HOW: the program that is asked, and Windows U
     local arch=x86_64; [ "$1" = 64 ] || arch=i386
     : >"$OUT/fake.log"
     echo "state ready" >&4
-    (timeout 120 ./wine "Z:$OUT/probe.exe" hold "$2" 2>/dev/null >"$OUT/hold.txt" &)
+    (timeout 300 ./wine "Z:$OUT/probe.exe" hold "$2" 2>/dev/null >"$OUT/hold.txt" &)
     probe inspect "Unsaved text" 15000 >/dev/null || bad "$1 $2: the program does not start"
-    (timeout 120 ./wine "programs/wupdmgr/$arch-windows/wupdmgr.exe" >/dev/null 2>&1 &)
+    (timeout 300 ./wine "programs/wupdmgr/$arch-windows/wupdmgr.exe" >/dev/null 2>&1 &)
     probe inspect "Windows Update" 15000 >/dev/null || bad "$1 $2: no Windows Update"
     till 40 'probe inspect "Windows Update" 100 | grep -q "Ready to install"' || bad "$1 $2: no update is ready"
     probe click "Windows Update" 2014
@@ -87,6 +89,51 @@ for bits in 64 32; do
 done
 case_start 64 hung
 till 80 asked_logind && pass "64 hung: the computer restarts" || bad "64 hung: a hung program stops the restart"
+case_end
+
+BOX="End Program - Unsaved text"
+box_there() { probe inspect "$BOX" 100 | grep -q "win.found=1"; }
+restart_now() {   # "Restart now" again in the open Windows Update, whose message about the staged updates is closed first
+    echo "state ready" >&4
+    probe click "Windows Update" 2; probe click "Windows Update" 1
+    till 40 'probe inspect "Windows Update" 100 | grep -q "ctrl\[2014\].*enabled=1"' || bad "$1: Install does not come back"
+    probe click "Windows Update" 2014
+    probe inspect "Install Updates" 10000 >/dev/null || bad "$1: no second question about the restart"
+    probe click "Install Updates" 2102
+}
+for bits in 64 32; do
+    case_start $bits deaf
+    sleep 12
+    box_there && bad "$bits deaf: the user is asked at once" || pass "$bits deaf: the program is waited for"
+    till 60 box_there && pass "$bits deaf: the user is asked about the program" || bad "$bits deaf: nobody is asked"
+    [ $bits = 32 ] || import -window root "$OUT/end-program.png"
+    probe click "$BOX" 2
+    till 40 'probe inspect "Windows Update" 100 | grep -q "Updates remain staged"' &&
+        pass "$bits deaf, Cancel: the updates stay staged" || bad "$bits deaf, Cancel: no word about the updates"
+    probe inspect "Turn Off Computer" 100 | grep -q "win.found=1" && bad "$bits deaf, Cancel: told again what the user chose"
+    asked_logind && bad "$bits deaf, Cancel: the computer restarts anyway"
+    restart_now "$bits deaf"
+    till 120 box_there && pass "$bits deaf: the next try asks again" || bad "$bits deaf: the next try does not ask"
+    probe click "$BOX" 1
+    till 60 asked_logind && pass "$bits deaf, End Now: the computer restarts" || bad "$bits deaf, End Now: no restart"
+    probe countwin "Unsaved text" | grep -q "win.count=0" && pass "$bits deaf, End Now: the program is ended" || bad "$bits deaf, End Now: the program is still there"
+    case_end
+done
+case_start 64 question
+probe inspect "Save changes" 15000 >/dev/null || bad "64 question: the program does not ask"
+till 120 box_there || bad "64 question: nobody is asked about the program"
+sleep 1
+probe apart "Save changes" "$BOX" >"$OUT/apart.txt"
+grep -q "apart=1" "$OUT/apart.txt" && pass "64 question: the box does not cover the program's question" || bad "64 question: $(cat "$OUT/apart.txt")"
+import -window root "$OUT/end-program-question.png"
+probe click "Save changes" 2
+probe inspect "Turn Off Computer" 10000 | grep -q "preventing Windows from shutting down" &&
+    pass "64 question: the program's own answer counts" || bad "64 question: the program's answer is lost"
+box_there && bad "64 question: the box stays after the answer"
+asked_logind && bad "64 question: the computer restarts anyway"
+case_end
+case_start 64 enddeaf
+till 60 asked_logind && pass "64 enddeaf: the computer restarts" || bad "64 enddeaf: a program that does not return from WM_ENDSESSION stops the restart"
 case_end
 
 [ $FAIL = 0 ] && echo "PASS updates-restart-check" || { echo "FAIL updates-restart-check"; exit 1; }
