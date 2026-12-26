@@ -17,19 +17,19 @@
  * along with this program; if not, see <https://www.gnu.org/licenses/>.
  */
 
-/* mouse-resize-probe SECONDS [limit|narrower|slow|late]: a window of 400x300 at 400,250 with a blue client area. Prints a line
+/* mouse-resize-probe SECONDS [limit|narrower|slow|late|behind]: a window of 400x300 at 400,250 with a blue client area. Prints a line
  * "window L T R B client L T R B" whenever its place or size has changed, and "enter" and "exit" for WM_ENTERSIZEMOVE and
  * WM_EXITSIZEMOVE, "active 1" and "active 0" for WM_ACTIVATE, "key" for WM_CHAR. limit: WM_GETMINMAXINFO allows 300x200 to 500x400.
  * narrower: 50 ms after a resize it takes 10 pixels off its width and keeps its place, as a program with a size of its own does.
  * slow: it takes 40 ms after each new size, so that it is a step behind the mouse; late: from its second resize on it takes 40 ms
- * before each, so that its picture has the size of a step before.
+ * before each, so that its picture has the size of a step before. behind: both, from the first one on.
  * Build: x86_64-w64-mingw32-gcc -municode -o mouse-resize-probe.exe mouse-resize-probe.c -lgdi32 -luser32 */
 
 #include <windows.h>
 #include <stdio.h>
 #include <wchar.h>
 
-static BOOL limit, narrower, slow, late;
+static BOOL limit, narrower, slow, late, behind;
 static unsigned int resizes;
 
 static LRESULT CALLBACK proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
@@ -46,8 +46,8 @@ static LRESULT CALLBACK proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam 
             info->ptMaxTrackSize.y = 400;
         }
         return 0;
-    case WM_WINDOWPOSCHANGING: if (late && resizes > 1) Sleep( 40 ); break;
-    case WM_SIZE: if (slow) Sleep( 40 ); break;
+    case WM_WINDOWPOSCHANGING: if (behind || (late && resizes > 1)) Sleep( 40 ); break;
+    case WM_SIZE: if (slow || behind) Sleep( 40 ); break;
     case WM_ENTERSIZEMOVE: printf( "enter\n" ); resizes++; break;
     case WM_EXITSIZEMOVE: printf( "exit\n" ); if (narrower) SetTimer( hwnd, 1, 50, NULL ); break;
     case WM_TIMER:
@@ -77,6 +77,7 @@ int wmain( int argc, WCHAR **argv )
     narrower = argc > 2 && !wcscmp( argv[2], L"narrower" );
     slow = argc > 2 && !wcscmp( argv[2], L"slow" );
     late = argc > 2 && !wcscmp( argv[2], L"late" );
+    behind = argc > 2 && !wcscmp( argv[2], L"behind" );
     wc.hInstance = GetModuleHandleW( NULL );
     wc.hCursor = LoadCursorW( NULL, (const WCHAR *)IDC_ARROW );
     wc.hbrBackground = CreateSolidBrush( RGB( 0, 0, 255 ));
