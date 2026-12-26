@@ -38,6 +38,7 @@
 #include "wexwayland.h"
 #include "linux_windows.h"
 #include "toasts.h"
+#include "appmenu.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(systray);
 
@@ -3067,4 +3068,5 @@ void initialize_systray( BOOL arg_using_root, BOOL arg_enable_shell, BOOL arg_sh
     /* As the XP taskbar does once it exists: programs with a notification icon add it again (a shell that started
      * after them, or again after it ended and was restarted) */
     if (enable_taskbar) PostMessageW( HWND_BROADCAST, RegisterWindowMessageW( L"TaskbarCreated" ), 0, 0 );
+    if (enable_taskbar) app_menu_start();
 }

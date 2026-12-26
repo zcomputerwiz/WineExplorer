@@ -26,6 +26,7 @@
  *   wexappx install [--development] PACKAGE
  *   wexappx uninstall PACKAGE_FULL_NAME
  *   wexappx list
+ *   wexappx menu
  *
  * The package files go to %LOCALAPPDATA%\WineExplorer\WindowsApps\PackageFullName and the package is
  * published by a record in the catalog of the prefix (appx-catalog\PackageFullName.wexappx), which the
@@ -42,6 +43,9 @@
  * administrator, as provisioning a package does on Windows ("requires elevation", before the file is read): a limited
  * administrator's command is run again through the elevation broker, whose consent window describes the package, and
  * the elevated copy installs only the file the broker froze.
+ *
+ * "menu" makes the Start menu of the user agree with the packages that are installed (menu.c). An installation or a
+ * removal for this user does it too; for a package of every user, and whenever something was missed, the shell runs it.
  */
 
 #define COBJMACROS
@@ -61,6 +65,7 @@
 #include <zlib.h>
 
 #include "wine/wex_appx_record.h"   /* the record grammar, shared with the Wine server and the app-service broker */
+#include "menu.h"
 
 /*
  * The package family functions are looked up at run time and their flags are defined here: a Wine without them
@@ -141,6 +146,13 @@ struct dependency   /* a PackageDependency of the manifest */
     WCHAR publisher[PACKAGE_PUBLISHER_MAX_LENGTH + 1];
 };
 
+struct visual   /* the VisualElements of an application, for the Start menu; not in the record */
+{
+    WCHAR logo[WEX_RECORD_REL_PATH_MAX + 1];
+    WCHAR color[32];
+    BOOL  hidden;                   /* AppListEntry="none" */
+};
+
 struct manifest
 {
     struct dependency *deps;       /* MAX_DEPENDENCIES, allocated when the manifest has any */
@@ -154,6 +166,7 @@ struct manifest
     WCHAR        arch[32];
     struct item *apps, *classes;
     unsigned int app_count, class_count;
+    struct visual *visuals;        /* WEX_RECORD_APPS_MAX, one for each of apps */
     struct app_service *services;  /* WEX_RECORD_SERVICES_MAX, allocated when the manifest has any */
     unsigned int service_count;
     struct fulltrust *fulltrust;   /* WEX_RECORD_FULLTRUST_MAX, allocated when the manifest has any */
@@ -165,11 +178,13 @@ static const BYTE *archive;
 static DWORD archive_size;
 static struct entry *entries;
 static unsigned int entry_count;
+static BOOL quiet;                 /* packages that are installed are read, and nobody waits for an answer */
 
 static int fail( const WCHAR *format, ... )
 {
     va_list args;
 
+    if (quiet) return 1;
     fputws( L"wexappx: ", stderr );
     va_start( args, format );
     vfwprintf( stderr, format, args );
@@ -672,7 +687,22 @@ static int parse_manifest( const BYTE *data, DWORD size, struct manifest *manife
                     fail( L"the manifest declares more than %u applications", WEX_RECORD_APPS_MAX );
                     goto done;
                 }
+                if (!manifest->visuals && !(manifest->visuals = calloc( WEX_RECORD_APPS_MAX, sizeof(*manifest->visuals) )))
+                {
+                    fail( L"out of memory" );
+                    goto done;
+                }
                 current_app = empty ? -1 : manifest->app_count - 1;
+            }
+            else if (!wcscmp( name, L"VisualElements" ) && current_app >= 0)
+            {
+                struct visual *visual = &manifest->visuals[current_app];
+
+                /* Windows 8.1's manifests have a small logo of another size */
+                if (!get_attribute( reader, L"Square44x44Logo", visual->logo, ARRAY_SIZE(visual->logo) ))
+                    get_attribute( reader, L"Square30x30Logo", visual->logo, ARRAY_SIZE(visual->logo) );
+                get_attribute( reader, L"BackgroundColor", visual->color, ARRAY_SIZE(visual->color) );
+                visual->hidden = get_attribute( reader, L"AppListEntry", value, ARRAY_SIZE(value) ) && !wcscmp( value, L"none" );
             }
             else if (!wcscmp( name, L"Extension" ))
             {
@@ -1924,6 +1954,156 @@ static int list( BOOL machine )
     return 0;
 }
 
+/* ---- the Start menu ---- */
+
+static BYTE *read_small_file( const WCHAR *path, DWORD max, DWORD *size )
+{
+    HANDLE file = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL );
+    BYTE *data = NULL;
+    DWORD read = 0;
+
+    if (file == INVALID_HANDLE_VALUE) return NULL;
+    *size = GetFileSize( file, NULL );
+    if (*size && *size <= max && (data = malloc( *size )) && (!ReadFile( file, data, *size, &read, NULL ) || read != *size))
+    {
+        free( data );
+        data = NULL;
+    }
+    CloseHandle( file );
+    return data;
+}
+
+struct menu_apps
+{
+    struct menu_app *apps;
+    unsigned int count, size;
+};
+
+static struct menu_app *add_menu_app( struct menu_apps *list )
+{
+    if (list->count == list->size)
+    {
+        unsigned int size = max( 16, list->size * 2 );
+        struct menu_app *apps = realloc( list->apps, size * sizeof(*apps) );
+
+        if (!apps) return NULL;
+        list->apps = apps;
+        list->size = size;
+    }
+    memset( &list->apps[list->count], 0, sizeof(*list->apps) );
+    return &list->apps[list->count++];
+}
+
+/* the applications of an installed package; of two versions of a package only those of the newer one */
+static BOOL add_package( struct menu_apps *list, const WCHAR *full_name, const WCHAR *store )
+{
+    WCHAR family[PACKAGE_FAMILY_NAME_MAX_LENGTH + 2], version[24], path[MAX_PATH], root[MAX_PATH];
+    const WCHAR *first = wcschr( full_name, '_' ), *last = wcsrchr( full_name, '_' ), *end = wcschr( first + 1, '_' );
+    struct manifest manifest;
+    struct menu_app *app;
+    unsigned int i, j;
+    BOOL ret = FALSE;
+    size_t len;
+    BYTE *data;
+    DWORD size;
+
+    if (end - first > ARRAY_SIZE(version)) return TRUE;
+    lstrcpynW( version, first + 1, end - first );
+    swprintf( family, ARRAY_SIZE(family), L"%.*s%s!", (int)(first - full_name), full_name, last );
+    if (swprintf( root, ARRAY_SIZE(root), L"%s%s", store, full_name ) < 0) return TRUE;
+
+    for (i = j = 0, len = wcslen( family ); i < list->count; i++)
+    {
+        if (!wcsnicmp( list->apps[i].id, family, len ))
+        {
+            if (version_number( list->apps[i].version ) >= version_number( version )) return TRUE;
+            continue;       /* the older one goes */
+        }
+        if (i != j) list->apps[j] = list->apps[i];
+        j++;
+    }
+    list->count = j;
+
+    memset( &manifest, 0, sizeof(manifest) );
+    if (swprintf( path, ARRAY_SIZE(path), L"%s\\AppxManifest.xml", root ) < 0 ||
+        !(data = read_small_file( path, MAX_MANIFEST_SIZE, &size )) || parse_manifest( data, size, &manifest ))
+    {
+        if (!(app = add_menu_app( list ))) goto done;
+        wcscpy( app->id, family );
+        wcscpy( app->version, version );
+        app->unreadable = TRUE;
+        ret = TRUE;
+        goto done;
+    }
+    for (i = 0; i < manifest.app_count; i++)
+    {
+        if (!(app = add_menu_app( list ))) goto done;
+        swprintf( app->id, ARRAY_SIZE(app->id), L"%s%s", family, manifest.apps[i].id );
+        wcscpy( app->full_name, full_name );
+        wcscpy( app->app_id, manifest.apps[i].id );
+        wcscpy( app->version, version );
+        wcscpy( app->root, root );
+        wcscpy( app->executable, manifest.apps[i].path );
+        wcscpy( app->logo, manifest.visuals[i].logo );
+        wcscpy( app->color, manifest.visuals[i].color );
+        app->hidden = manifest.visuals[i].hidden;
+    }
+    ret = TRUE;
+
+done:
+    free( manifest.deps );
+    free( manifest.apps );
+    free( manifest.classes );
+    free( manifest.visuals );
+    free( manifest.services );
+    free( manifest.fulltrust );
+    free( manifest.types );
+    return ret;
+}
+
+static BOOL add_catalog( struct menu_apps *list, BOOL machine )
+{
+    WCHAR catalog[MAX_PATH], store[MAX_PATH], pattern[MAX_PATH];
+    WIN32_FIND_DATAW data;
+    BOOL ret = TRUE;
+    HANDLE find;
+
+    if (!get_catalog_dir( catalog, ARRAY_SIZE(catalog), machine ) || !get_store_dir( store, ARRAY_SIZE(store), machine )) return FALSE;
+    if (swprintf( pattern, ARRAY_SIZE(pattern), L"%s*.wexappx", catalog ) < 0) return FALSE;
+    if ((find = FindFirstFileW( pattern, &data )) == INVALID_HANDLE_VALUE)
+        return GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND;
+    do
+    {
+        size_t len = wcslen( data.cFileName );
+
+        if (len <= 8 || (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+        data.cFileName[len - 8] = 0;
+        if (valid_full_name( data.cFileName )) ret = add_package( list, data.cFileName, store );
+    } while (ret && FindNextFileW( find, &data ));
+    if (ret) ret = GetLastError() == ERROR_NO_MORE_FILES;
+    FindClose( find );
+    return ret;
+}
+
+/* The Start menu is the user's: an elevated copy (an installation for every user, the setup) leaves it alone, and the
+ * shell of each user sees to it. With a catalog that cannot be read nothing is changed. */
+static int refresh_menu(void)
+{
+    struct menu_apps list = { 0 };
+    BOOL enabled = uwp_compatibility_enabled(), was_quiet = quiet;
+    HRESULT init;
+    int ret = 1;
+
+    if (elevation_enforced() && token_is_elevated()) return 0;
+    init = CoInitializeEx( NULL, COINIT_MULTITHREADED );
+    quiet = TRUE;
+    if (!enabled || (add_catalog( &list, FALSE ) && add_catalog( &list, TRUE ))) ret = update_menu( list.apps, list.count, enabled );
+    quiet = was_quiet;
+    free( list.apps );
+    if (SUCCEEDED(init)) CoUninitialize();
+    return ret;
+}
+
 static int usage(void)
 {
     fputws( L"Usage:\n"
@@ -1934,6 +2114,7 @@ static int usage(void)
             L"  wexappx uninstall [--all-users] PACKAGE_FULL_NAME\n"
             L"                                            remove an installed package\n"
             L"  wexappx list [--all-users]                list the installed packages\n"
+            L"  wexappx menu                              make this user's Start menu agree with the installed packages\n"
             L"\n"
             L"The signature of the package is checked: a package that is not signed, whose publisher this system does not\n"
             L"trust, or whose signature is not valid is refused. --development installs it anyway (and says what the\n"
@@ -1955,6 +2136,8 @@ int __cdecl wmain( int argc, WCHAR **argv )
         CoUninitialize();
         return ret;
     }
+    /* also without the compatibility, whose end takes the entries away */
+    if (!wcscmp( argv[1], L"menu" ) && argc == 2) return refresh_menu();
     if (!uwp_compatibility_enabled())
         return fail( L"UWP compatibility is not enabled (HKCU\\Software\\WineExplorer\\Shell, UwpCompatibility = 1)" );
 
@@ -1985,6 +2168,7 @@ int __cdecl wmain( int argc, WCHAR **argv )
         if (FAILED(CoInitializeEx( NULL, COINIT_MULTITHREADED ))) return fail( L"COM is not available" );
         ret = install( argv[argc - 1], development, machine );
         CoUninitialize();
+        if (!ret && !machine && refresh_menu()) fputws( L"wexappx: the Start menu could not be brought up to date\n", stderr );
         return ret;
     }
     if (!wcscmp( argv[1], L"uninstall" ) && (argc == 3 || (argc == 4 && !wcscmp( argv[2], L"--all-users" ))))
@@ -1999,7 +2183,9 @@ int __cdecl wmain( int argc, WCHAR **argv )
             if (err) return fail( L"the removal for all users could not be started (error %lu)", err );
             return code;
         }
-        return uninstall( argv[argc - 1], machine );
+        ret = uninstall( argv[argc - 1], machine );
+        if (!ret && !machine && refresh_menu()) fputws( L"wexappx: the Start menu could not be brought up to date\n", stderr );
+        return ret;
     }
     if (!wcscmp( argv[1], L"list" ) && (argc == 2 || (argc == 3 && !wcscmp( argv[2], L"--all-users" ))))
         return list( argc == 3 );

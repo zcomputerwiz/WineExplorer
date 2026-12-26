@@ -12788,3 +12788,10 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   program that let the cursor go ended with `BadWindow` (`X_UnmapWindow`), or unmapped, moved and resized a window of its own or of another program.
 - Without a manager the cursor is not confined. The server and its protocol are unchanged, and so is the way a new manager takes a desktop over (B120, B121).
 - Test: `scripts/wexbuild-root/x11-clip-gone.sh`.
+
+## Packaged applications by name (Wine `claude/apps-folder`)
+
+`dlls/shell32/shlexec.c`: `ShellExecuteEx` starts `shell:AppsFolder\ID`, a packaged application by its application user model id, through `IApplicationActivationManager`; an elevated caller's application is
+started by the shell, as with any activation. `explorer.exe shell:AppsFolder\ID` works by it, which is what the entries of the Start menu are (`uwp/START_MENU.md`). An application that does not exist, or any
+without UWP compatibility, is `ERROR_FILE_NOT_FOUND` with `SE_ERR_FNF`, as Windows 11 26100 answers for an unknown one; no process handle is given back. The folder itself has no listing, and
+`SHParseDisplayName` does not know it. Test: `dlls/shell32/tests/shlexec.c` (`test_apps_folder`).

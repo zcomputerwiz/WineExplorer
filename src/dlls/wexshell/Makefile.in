@@ -11,6 +11,7 @@ SOURCES = \
 	module.c \
 	alttab.c \
 	appbar.c \
+	appmenu.c \
 	desktop.c \
 	desktop_view.c \
 	dwm_bridge.c \
