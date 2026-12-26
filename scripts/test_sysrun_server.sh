@@ -6981,6 +6981,24 @@ wam7_env 200 "$BUILD/wine" "$ROOT/probes/web_core_x86_64.exe" web_core > "$ROOT/
 wam7_result "after that, limited program" "$ROOT/wam7-4.log" || wam7_fail "wam: a limited program after an elevated one"
 ok c7_wam_a_limited_program_has_a_broker_after_an_elevated_one
 
+# who calls a broker is asked at each message (docs/SHARED_CHECKS.md, W5): a connection that goes from an ordinary program to an elevated one or
+# back is ended, and an elevated program's own is served, although the broker cannot read its process's token
+HAND="/home/$ADM/wexel/handover"
+bash "$SRC/tests/uwp/appservice/broker/build-brokertest.sh" "$SRC/wine" "$ROOT/brokertest" > "$ROOT/brokertest.log" 2>&1 || { cat "$ROOT/brokertest.log" >&2; wam7_fail "handed over: brokertest does not build"; }
+wam7_env 200 "$BUILD/wine" appservicebroker.exe > "$ROOT/wam7-appsvc.log" 2>&1 & sleep 3
+for a in x64 x86; do
+    rm -rf "$HAND"; run_as "$ADM" mkdir -p "$HAND"; install -m 755 "$ROOT/brokertest/$a/brokertest.exe" "$ROOT/probes/brokertest-$a.exe"
+    wam7_env 150 "$BUILD/wine" "$ROOT/probes/brokertest-$a.exe" lend "$(winpath "$HAND")" > "$ROOT/lend-$a.log" 2>&1 & LEND=$!
+    for _ in $(seq 200); do [ ! -s "$HAND/lend.txt" ] || break; sleep 0.1; done
+    [ -s "$HAND/lend.txt" ] || { cat "$ROOT/lend-$a.log" "$ROOT/wam7-appsvc.log" >&2; wam7_fail "handed over, $a: no connections to lend"; }
+    printf '@echo off\r\n%s %s "%s" > %s 2>&1\r\nexit 0\r\n' "$(winpath "$ROOT/probes/brokertest-$a.exe")" "$(tr -d '\r\n' < "$HAND/lend.txt")" "$(winpath "$HAND")" "$(winpath "$HAND/role.log")" > "$ROOT/lend.cmd"
+    chmod 644 "$ROOT/lend.cmd"; el_cmd "c7_wam_handed_over_$a" "$ADM" "$(winpath "$ROOT/lend.cmd")"
+    wait "$LEND" || { cat "$ROOT/lend-$a.log" "$HAND/role.log" "$ROOT/wam7-appsvc.log" >&2 || true; wam7_fail "handed over, $a"; }
+    ok "c7_wam_a_handed_over_connection_ends_with_elevation_on_$a"
+done
+pkill -9 -u "$ADM" -f 'appservicebroker[.]exe' 2>/dev/null || true
+rm -rf "$HAND"
+
 # with the user's shell: it starts the broker for the elevated program, as the user's ordinary program and with the user's prefix
 wam7_none; el_down "$ADM"   # its holder has the desktop: the shell comes first
 wine_as "$ADM" reg add 'HKCU\Software\Wine\Explorer\Desktops\Default' /v EnableShell /t REG_DWORD /d 1 /f >/dev/null 2>&1 ||

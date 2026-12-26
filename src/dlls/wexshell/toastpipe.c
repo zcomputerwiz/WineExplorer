@@ -53,7 +53,8 @@ struct toast_client
     ULONG pid;
     BOOL identified;
     BOOL packaged;
-    BOOL ordinary;              /* neither in a container nor restricted, medium integrity */
+    enum wex_token_kind kind;   /* what narrows it */
+    BOOL ordinary;              /* nothing: neither in a container nor restricted, medium integrity */
     struct toast_source source;
     WCHAR app_model_id[WEX_RECORD_FULL_NAME_MAX + 1 + WEX_RECORD_APP_ID_MAX + 1];   /* a package's */
     HANDLE wake;                /* an answer waits, or a request was answered */
@@ -220,12 +221,13 @@ static BOOL client_identify( struct toast_client *client )
     }
     if (client->identified)
     {
-        /* the opener's identity stays; who writes now may be sandboxed */
-        if (caller.packaged == client->packaged && caller.ordinary == client->ordinary) return TRUE;
+        /* the opener's identity stays; who writes now may be narrowed */
+        if (caller.packaged == client->packaged && caller.kind == client->kind) return TRUE;
         WARN( "pid %lu: not the caller that it was: refused\n", client->pid );
         return FALSE;
     }
     client->packaged = caller.packaged;
+    client->kind = caller.kind;
     client->ordinary = caller.ordinary;
     if (caller.packaged)
     {
