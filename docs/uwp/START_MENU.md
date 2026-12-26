@@ -39,6 +39,8 @@ the files. What the application had not saved is lost, as on Windows. Test: `tes
 - `shell:AppsFolder` cannot be listed or opened as a folder.
 - The forms of the logo for high contrast, and pictures told apart by folders (`scale-200\Logo.png`) or only in `resources.pri`, are not used.
 - Tiles, their updates and badges on the entries.
+- The removal of a package for every user probably does not reach the running application of another user who is logged on (BXAML-137).
+- A package that the user has and every user has as well, in the same version: the removal of one ends the programs of the other too.
 - The name of an icon file has the version in it: a copy of a shortcut on the desktop loses its picture with the next version of the package.
 
 Test: `tests/uwp/appmenu/test-appmenu.sh` (packages of its own; no display needed). Seen with real applications on 2026-12-26: Calculator and Media Player, in the menu with their icons; Calculator was started by its entry.
