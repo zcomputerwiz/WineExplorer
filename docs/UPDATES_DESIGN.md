@@ -129,47 +129,60 @@ A running session cannot have Wine replaced under it: programs started afterward
 - **Ours:** downloaded while the computer runs, installed when nothing of ours does, in systemd's offline update (`system-update.target`).
 
 **Before the restart:** the packages are complete and checked, there is space for unpacking twice over, the battery is above 30 % or the computer is plugged in. When there is a network, **the index is asked once more**: what is no longer
-offered (a percentage that went to 0) is dropped, so that a computer that has downloaded a bad version does not install it at its next restart. Without a network, `InstallAtRestart` goes on with what it already downloaded and verified. `Valid-Until` counts at the download and here, not again in the offline boot: a computer that was off for three weeks
+offered (a percentage that went to 0) is dropped, so that a computer that has downloaded a bad version does not install it at its next restart. Without a network, or when what answers is not our server, `InstallAtRestart` goes on with what it already downloaded and verified: refusing would gain nothing, because whoever can send a wrong answer can also send none. **It answers when everything is prepared**, not before: the window restarts the computer as soon as it has the answer. `Valid-Until` counts at the download and here, not again in the offline boot: a computer that was off for three weeks
 still installs what it had checked.
 
 **In the offline boot**, in this order, each step written to `/var/lib/wineexplorer/update/state` first:
 
-1. The mark is removed (systemd's rule), so that whatever happens the next start is an ordinary one.
+1. The mark is removed (systemd's rule), so that whatever happens the next start is an ordinary one. **If it cannot be removed, nothing is installed and nothing restarts**, because every restart would come back here: the failure screen comes. So the unit has no `FailureAction=` and no `JobTimeoutAction=`; the program orders the restart, and after
+   a crash or the time limit `wex-update-end` (`ExecStopPost=`, a shell script) restarts only when the mark is gone.
 2. **Everything is checked again, as root, directly before dpkg:** the signature of `InRelease`, the hash of each list, the hash of every `.deb`, Debian's dependencies included. APT itself does not look at files that are already there
    (measured), and after a power cut a file can have its full size and wrong contents.
 3. The set to be installed is worked out again without a network. A smaller set is fine, since `unattended-upgrades` may have installed one of the dependencies by now. If something is needed that was not downloaded and checked, nothing is installed and the computer starts normally.
+   Other people's packages do not decide: when ours were left broken, APT's repair (`-f install`) is simulated first and refused if it touches anything outside the verified set; when APT refuses because of a foreign package, `dpkg -i` installs the verified files of ours, after a try with `--no-act`. Then the rest of the set follows, a newer
+   keyring for example. It counts as installed only when dpkg says that everything promised is there and whole.
 4. `dpkg` through APT with our configuration. The packages' own scripts **do not touch the machine's hives**: they leave a mark. `setup-machine-root.sh` needs session 0 for that, which hangs on `multi-user.target` and does not run
    here; root's own server cannot open the machine's keys (B81).
-5. Restart or turn off, as asked for.
+5. **At most two attempts, both in this boot.** If ours stay broken after the second, the version before is installed again there and then (section 8).
+6. Restart or turn off, as asked for.
 
-**At the next ordinary start** two units run before the logon screen:
+**At the next ordinary start** three units run before the logon screen:
 
+- `wex-update-packages.service`, **before session 0**: are our packages whole and of one release? Session 0 and its services require it, through a drop-in. Asking only before the logon screen was too late: after a power cut session 0 opened the machine's registry with a half replaced Wine (seen in the lab, versions V1/V2/V1). It runs once per start
+  (`RemainAfterExit=`), because the machine's step and package scripts restart session 0.
 - `wex-update-finish.service` does the machine's step once per update, not once per package, and removes the mark. It has `Wants=` and `After=` on `wex-session0.service`, not `Requires=`: the step restarts session 0 itself, and systemd would restart this unit in the
   middle of its work. It also comes after `wex-session0-services.service`, which runs `wineboot --init` on the same hives.
-- `wex-update-check.service`, after it, succeeds only if the state below is good **and** the machine's step has succeeded. A failed step no longer shows in dpkg's state, as it did while the packages did it themselves. It is repeated once, then comes the recovery console.
-- `lightdm.service` has `Requires=` and `After=` on the check, through a drop-in; "before" alone would not hold it back when the check fails. Safe Mode starts `display-manager.service` too and is held in the same way.
+- `wex-update-check.service`, after it, succeeds only if the machine's step is done. A failed step no longer shows in dpkg's state, as it did while the packages did it themselves. It is repeated once.
+- `lightdm.service` has `Requires=` and `After=` on the last, through a drop-in; "before" alone would not hold it back when the check fails. Safe Mode starts `display-manager.service` too and is held in the same way.
 
-#### `wex-update-check.service` fail-safe decision table
+**How our packages are judged.** dpkg's error flag and state word, asked with `dpkg-query`, which reads an interrupted run's journal too. `ok` with `installed` or `triggers-*` is good, `config-files` and `not-installed` are "not there", everything else is broken. The wanted word (`hold`) says nothing. Only ours are asked. The desktop's three (`wineexplorer`, `wexcomp`,
+`wineexplorer-session`) decide about the start; the keyring and Vintner's packages are repaired like them but never hold anybody back.
 
-The check must never lock anyone out of a computer whose packages are fine:
+**What is counted, and where.** `offline-record` belongs to `wex-update-offline` alone; the service writes its `state` file from memory and could bring an old number back. There are numbers for installing, going back, the machine's step, and one for the restarts that a check has ordered, whatever the others say. Each is written, with `fsync`, before the attempt.
+**No record, no attempt and no restart.** Only a healthy start sets them back.
 
-| Condition | Action | Logon screen |
+#### What the checks do
+
+They must never lock anyone out of a computer whose packages are fine:
+
+| Condition | Action | Then |
 |---|---|---|
-| No state file or corrupt state file | Check dpkg status (including uncommitted `/var/lib/dpkg/updates/*` journal) only; ignore state | Starts if packages are fine |
-| Full or read-only disk | Log warning; do not fail if our packages are `install ok installed` and matching release. If our packages are broken, **no restart is made without a written counter** (never loops). | Starts if healthy; recovery if broken and counter cannot be saved |
-| Root-owned `/etc/wineexplorer/update/mixed` exists | Skip release-version equality check (lab machines) | Starts if `install ok installed` |
-| `dpkg` lock held by `unattended-upgrades` | Wait up to 60 s; never restart while another process holds dpkg's lock | Starts if packages are fine |
-| Interrupted `dpkg` of ours (`half-installed`, `unpacked`, `half-configured`, `reinstreq`) | Run `dpkg --configure -a`; if still broken and `install_attempts < 2`, re-stage offline install from `staged/` and reboot; else fail to recovery. Foreign broken packages and triggers are ignored. | Never mixed Wine |
-| Version mismatch of ours (no `/etc/wineexplorer/update/mixed`) | If `install_attempts < 2`, re-stage offline install and reboot; else fail to recovery | Never mixed Wine |
-| Machine step not finished (mark `machine-setup-needed` still there) | Retry `finish` once in `wex-update-check.service` (`finish_attempts < 2`); if still pending or `finish_attempts >= 2`, fail unit (`OnFailure=rescue.target`) | Retries once, then recovery console |
-| Healthy packages, matching release | Reset `install_attempts`, `finish_attempts`, and `step`, exit 0 | Starts |
-| `vintner status --json` missing or non-`image` restart reason | Do not prompt for restart | Starts |
+| Packages whole, one release | Nothing | Starts |
+| No `state` file, a damaged one, a full or read-only disk | A warning at most; the machine's step is also done when its attempt cannot be recorded, since it restarts nothing | Starts |
+| `dpkg-query` does not work | If nothing was being installed: a warning. If something was: the failure screen | Starts / screen |
+| Root-owned `/etc/wineexplorer/update/mixed` | The versions are not compared (lab machines) | Starts |
+| Somebody else's package broken, or a trigger of ours waiting for it | Ignored | Starts |
+| Only the keyring or a package of Vintner's broken | Repaired as below; at the end a warning | Starts |
+| Ours broken and another program works with dpkg | Waits up to 10 minutes; never restarts while it runs | As below, or the screen |
+| Ours broken or of two releases | `dpkg --configure -a` (its exit code is no answer), then the staged set again in an update boot while attempts are left, then the version before if session 0 has not run with the new one | Never on a mixture: session 0 does not start either |
+| Going back was cut off | It goes on, never forward to the version that was given up | Starts with the version before |
+| The number cannot be written or read | No restart, no attempt | Screen, with "Go back" gray |
+| Machine's step not done | Once more in the same start | Starts / screen |
+| Session 0 is started again later in the same start | Not held back: a package's script does it in the middle of an installation | Starts |
 
-**Note on `OnFailure=rescue.target` with a locked root account:** On Debian systems installed without a root password (root account locked), `rescue.target` runs `sulogin`, which displays *"Cannot open access to console, the root account is locked. See sulogin(8) man page for more details. Press Enter to continue."* Pressing Enter simply reloads/retries `sulogin` or returns to the same prompt — **a user with no root password and no network has no way out from `rescue.target` today.** Proposed future fix (not built in U2): replace `OnFailure=rescue.target` on `wex-update-check.service` with a small dedicated recovery screen (Plymouth or virtual-console menu) that states what failed in plain language and offers **"Go back to the version before"** (invoking `wex-update-offline rollback-order` against the retained `previous/` snapshot) plus **"Try starting again"**.
-
-**The logon screen starts only if all our packages are `install ok installed` and of the same release.** On lab machines, where single packages are replaced on purpose, a file that root owns (`/etc/wineexplorer/update/mixed`) turns the comparison of the releases off. A power cut in the middle of unpacking leaves a package that `dpkg --configure -a` cannot finish; it has to be installed again
-from its file. So: if the state is not good, the installation is repeated from the kept files, in the offline boot; after the second failure the computer goes to the recovery console with a sentence about it, never to a
-desktop with a mix of old and new Wine.
+**The failure screen** (`wex-update-failed.service`, `wex-advanced-options --update-failed`) replaces `rescue.target`, where a person with our Setup only learns that root's account is locked. It is a service on tty1, so the network and ssh stay up. It says what happened and offers: *Try again* (one attempt more, not two), *Go back to the version before* (gray with
+the reason when there is none; asked once more, with what it costs; written into the history), *Start without WineExplorer* (an ordinary logon on tty1, `sudo` works from there) and *Switch off*. When only the mark cannot be removed and the packages are whole, it also offers to start WineExplorer without the update, or that computer could never be used. No root shell,
+no choice taken by a countdown. While our packages may be half replaced it imports nothing of ours; if it cannot be shown at all, an ordinary logon comes.
 
 **What a session may ask for.** A small service of ours, `wex-update.service`, on the system bus: `Status`, `Check`, `Download`, `InstallAtRestart(restart | off)`, `Cancel`. No names, no paths, no addresses in any call. It runs `apt-get` as a child with the
 fixed configuration. The four modes (section 6) are for administrators, the rest for who is logged on at the computer. PackageKit was looked at and left: it offers every session calls with names, paths and flags, and in April 2026 one of them made any local
@@ -215,8 +228,16 @@ For a company or a school one computer with `apt-cacher-ng` does the same job to
 - **Phasing:** `Phased-Update-Percentage` in the index: 5 % on the first day, 25 % on the second, all on the fourth. The computer decides by a number from its machine ID, nothing is reported to us. APT 3.0.4 knows the
   field; whether `apt-get` follows it with our configuration is part of U1.
 - **Stopping:** the percentage goes to 0. **Taking back** for everybody: the good contents are released again under a higher version number, because APT does not go back by itself.
-- **On one computer:** after two starts that did not reach the desktop following an update, the recovery console offers "Remove the last update". It is by hand in the first version. What the last update changed is written down (ours, Vintner's, or both), and exactly that is taken back from the kept packages; Debian's dependencies stay.
-  - Their index has expired by then. So their hashes are written to `/var/lib/wineexplorer/update/kept`, readable and writable by root only, when they are checked for the first time, and are compared with that.
+- **On one computer:** after two starts that did not reach the desktop following an update, the recovery console offers "Remove the last update". What the last update changed is written down (ours, Vintner's, or both), and exactly that is taken back from the kept packages; Debian's dependencies stay, and so does our keyring: an older one may not know the key that
+  signs the index now, and that computer would never get an update again.
+  - **By itself, until session 0 has run with the new version.** Up to there nothing has written with it, so going back is safe without any condition on data. It happens in the same update boot, after the second failed attempt, or after a power cut at the early check. Once per update, recorded before it starts; the set complete and its hashes right; no kernel, headers
+    or DKMS. A script that always fails therefore costs one update boot and ends at the logon screen of the version before.
+  - **After session 0 has run with the new version: never by itself.** That would need a copy of the machine's data from before, which is for later.
+  - **After a logon screen was shown: only by hand**, with the sentence that settings made since then may be lost or not understood.
+  - The shield says once to each user that the update was taken back (`error_code` `taken_back`), and Windows Update shows it until the next good check.
+  - `previous/` holds exactly what was installed when the new set was staged, taken from the last staged set, which stays for this. Their index has expired by the time they are needed. So their hashes are in its manifest, readable and writable by root only, from when they were checked for the first time, and are compared with that.
+  - **The first update after an installation from the ISO has no version before**, because those files were never in our cache. Proposal, not built: Setup copies the `.deb` files of our packages (three, the keyring, Vintner's; about 520 MB, 300 after the split of U4) from the medium's pool to `/var/lib/wineexplorer/update/keep/archives` and writes
+    `keep/manifest.json` with name, version, size and SHA-256 for each, both root's. `wex-update-apt stage` already takes them from there into the first `previous/` and removes the folder. With less than 10 GB free Setup leaves it out.
   - The version that was removed is written down and **refused from then on**; otherwise the next night installs it again. A higher one is taken.
 - **What a release has changed stays changed** when its packages go: the machine's hives, the accounts map, the protected records, the prefixes of the users. So this is a rule for every release: **a new format may be written only if the stable release before can read it.** A new format thus needs two releases, one that
   reads it and one that writes it. U2 tests going back, with a session of the old release on data the new one has written; from then on that test belongs to the check of every release.
@@ -270,19 +291,19 @@ U1 to U5 before the first release, U6 and U7 after it. U4 before U5, since the s
 
 ## 11. Open, to be measured in U1 and U2
 
-- ~~Does `apt-get` with our own configuration follow the phasing?~~ Yes, with three conditions found in U1 (APT 3.0.4): `Dir::Etc::machine-id` must be set, because APT looks for the ID beside `Dir::Etc` and without one takes every phased update at once; only `upgrade` follows it, a package named to `install` comes at any percentage, so our program asks a simulated `upgrade` first and then installs what is due by name; in a chroot everybody is due, so a test needs a root of its own. At 5 %: 5 of 60 computers, always all three packages; at 0 %: none.
+- ~~Does `apt-get` with our own configuration follow the phasing?~~ Yes, with three conditions found in U1 (APT 3.0.4): `Dir::Etc::machine-id` must be set, because APT looks for the ID beside `Dir::Etc` and without one takes every phased update at once; only `upgrade` follows it, a package named to `install` comes at any percentage, so our program asks a simulated `upgrade` first and then installs what is due by name; in a chroot everybody is due. U2 found that APT takes the sandbox of `wex-update.service` for a chroot, because `ischroot` compares the mount name space with that of process 1: every computer took every release at once, a stopped one too. Our configuration therefore answers for `ischroot`. At 5 %: 5 of 60 computers, always all three packages; at 0 %: none.
 - Does the generator for offline updates run after `systemctl soft-reboot`?
 - Do Vintner's tries and "did not start successfully" stay right over an offline update?
 - How are the files cut into blocks so that few change and the package does not grow: by size, or by module?
 
-### Stage U2 implementation & test table (`copilot/updates-service`)
+### Stage U2: what is written and tested (`copilot/updates-service`)
 
-| Part | Files | Tested? | Notes |
+| Part | Files | Tested | Notes |
 |---|---|---|---|
-| `wex-update.service` (`org.wineexplorer.Update1`) | `tools/wex-updated/wex-updated.c`, `installer/dbus/org.wineexplorer.Update1.*`, `installer/polkit/org.wineexplorer.update1.policy`, `installer/systemd/wex-update*.service`, `wex-update-auto.timer` | **Yes** (`scripts/test_update_service.py`: 12/12 PASS; `scripts/test_update_service_r2.py`: 6/6 PASS; shipped binary verified free of lab flags) | Built in C with `sd-bus`/`sd-event`; disabled by default (see `docs/UPDATES_U2_STATUS.md` on D-Bus activation) |
-| Offline install, finish, check, rollback | `installer/update/wex-update-offline`, `installer/systemd/wex-update-{install,finish,check}.service`, `installer/systemd/dropins/lightdm-wex-update-check.conf` | **Yes** (`scripts/test_update_offline.py`: 9/9 PASS; `scripts/test_update_offline_r2.py`: 7/7 PASS; plus 21/21 real booted cases) | Units installed disabled; `lightdm` drop-in not enabled by default; merges `/var/lib/dpkg/updates/*` journal; retries `finish` once in `check` |
-| APT helper updates (10s lock wait on `check`, `staged/`, `previous/`, `-f install` recovery, `kept`, `refused`) | `installer/update/wex-update-apt` | **Yes** (`scripts/test_updates_repo.py`: 24/24 OK; plus real booted cases) | Higher versions after a refused version still install; `install-staged` isolates `pkgcache.bin` and repairs interrupted unpacks via `-f install --no-remove` |
-| Package `postinst` offline-boot mark | `installer/package-wine.sh` | **Reviewed** (ordinary `apt install` unchanged) | Leaves `/var/lib/wineexplorer/update/machine-setup-needed` when `/run/wineexplorer-update-offline` exists; `wex-update-offline` also writes and fsyncs it before APT runs |
-| Real booted trixie lab (`systemd-nspawn --boot`) | `scripts/lab/updates-u2.sh` | **Yes (21/21 PASS)** | Fresh rootfs clone per case, all 5 kill points confirmed `cut_seen=1`, zero mixed logon screens, zero reboot loops (table in `docs/UPDATES_U2_STATUS.md`) |
-| Windows checks & real `wex-updated` on private bus | `scripts/updates-window-check.sh`, `wupdmgr.exe`, `wuaucpl.cpl` | **Yes (32/32 PASS)** | Re-run with final sources (64-bit, 32-bit start, tray, unload, dirty edit, sender match rule) |
-| Real installed machine (BIOS & UEFI, Vintner tries, kernel update, Safe Mode, `soft-reboot`, old-on-new data, locked-root `rescue.target`) | — | **Not tested** | Requires full installed VM with both firmwares and Vintner Boot |
+| The service `org.wineexplorer.Update1` | `tools/wex-updated/wex-updated.c`, `installer/dbus/org.wineexplorer.Update1.*`, `installer/polkit/org.wineexplorer.update1.policy`, `installer/systemd/wex-update.service`, `wex-update-auto.*` | `scripts/test_update_service.py`, `_r2.py`, `_r3.py`; in the lab for cases 10 and 30 | Off by default (`docs/UPDATES_U2_STATUS.md` on D-Bus activation) |
+| Offline installation, checks, going back | `installer/update/wex-update-offline`, `wex-update-end`, `installer/systemd/wex-update-{install,packages,finish,check}.service`, `installer/systemd/dropins/{lightdm-wex-update-check,session0-wex-update-packages}.conf` | `scripts/test_update_offline.py` and the lab | Not enabled |
+| The failure screen | `scripts/wex-advanced-options.py --update-failed`, `installer/systemd/wex-update-failed.service` | `scripts/test_safemode.py` and the lab, each choice through the console | Started only by the units above |
+| APT's part | `installer/update/wex-update-apt` | `scripts/test_updates_repo.py` and the lab | |
+| Real starts | `scripts/lab/updates-u2.py` | Table in `docs/UPDATES_U2_STATUS.md` | Session 0's real units with a stand-in program |
+| The windows | `scripts/updates-window-check.sh`, `scripts/updates-idle-check.sh` | See the status document | |
+| A real installed machine with both firmwares, Vintner's tries, a kernel in the same restart, Safe Mode, `soft-reboot`, the old release on new data | | **Not tested** | Needs an installed VM |

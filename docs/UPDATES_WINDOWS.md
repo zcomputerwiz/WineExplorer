@@ -23,7 +23,7 @@ No method accepts a package name, a file path, a URL, an APT flag, or a command 
 | `Status` | *(none)* | `a{sv}` | Any local user, any session | Returns the full current snapshot (keys below). Must return quickly without waiting on APT or the network. |
 | `Check` | *(none)* | *(none)* | Active local session | Starts an asynchronous check for updates. Waits up to 10 seconds for APT's lock; if still held, sets `error_code = "apt_locked"`. Progress and completion arrive via `Changed`. |
 | `Download` | *(none)* | *(none)* | Active local session | Starts downloading the currently available due updates. Returns immediately once accepted. Progress and completion arrive via `Changed`. |
-| `InstallAtRestart` | `s action` | *(none)* | Active local session | Stages the ready update for the offline boot and returns without rebooting. `action` must be `"restart"` or `"off"`; any other value raises `InvalidArgs`. The window then calls `WexPowerDo` (`WEX_POWER_REBOOT` / `WEX_POWER_SHUTDOWN`) so programs can save or refuse. If the restart is refused or cancelled, the update remains staged for the next restart and the window tells the user. |
+| `InstallAtRestart` | `s action` | *(none)* | Active local session | Asks the index once more, prepares the ready update for the offline boot, and answers **when that is done** (up to 405 s), without rebooting. `Failed` when the update is no longer offered or cannot be prepared (`error_code` says why), `Cancelled` when `Cancel` came meanwhile; `Status` answers all the time. `action` must be `"restart"` or `"off"`; any other value raises `InvalidArgs`. The window then calls `WexPowerDo` (`WEX_POWER_REBOOT` / `WEX_POWER_SHUTDOWN`) so programs can save or refuse. If the restart is refused or cancelled, the update remains staged for the next restart and the window tells the user. |
 | `Cancel` | *(none)* | *(none)* | Active local session | Cancels an in-progress check or download, or takes back a pending `InstallAtRestart` staging. Safe to call when idle (no-op). |
 | `SetSettings` | `u mode, u day, u hour, b interactive` | *(none)* | Active local session; administrator via polkit (`org.wineexplorer.update1.configure`) | Changes the Automatic Updates policy. Arguments are validated before polkit is asked (`InvalidArgs`). Calling with unchanged `(mode, day, hour)` is a no-op and emits no `Changed` signal. |
 
@@ -107,11 +107,14 @@ Clients map every `error_code` via `src/include/wexupdate_text.h` to a plain sen
 | `not_authorized` | Administrator rights are required for this action. |
 | `cancelled` | The last operation was cancelled. |
 | `service_busy` | Another update operation is already in progress; wait for it to finish. |
+| `update_changed` | The update is no longer offered, or another version is; check for updates again. |
+| `taken_back` | The last update was removed and the version before is installed again; `error_detail` is the version that was removed. The shield says it once to each user (`LastTakenBack` beside `LastBalloonDay`). |
 | `internal` | An unexpected error occurred in the update service; try again later. |
 
 ## 6. Timeout and UI blocking policy
 
-- `Status`, `Check`, `Download`, `InstallAtRestart`, and `Cancel` use a **3000 ms** D-Bus timeout in `wexhost`.
+- `Status`, `Check`, `Download`, and `Cancel` use a **3000 ms** D-Bus timeout in `wexhost`.
+- `InstallAtRestart` uses **480000 ms**: its answer comes when everything is prepared, and the window restarts the computer then.
 - `SetSettings` uses a **120000 ms** timeout (polkit prompt) and runs via `run_pumped` on a helper thread so the owner window remains painted while inert.
 - All UI callers (`wuaucpl.cpl`, `sysdm.cpl`, `wupdmgr.exe`, `stobject/updatetray.c`) invoke `WexUpdateStatus` and action calls on a background worker thread and post results back to the window. No window thread waits synchronously on D-Bus.
 
@@ -145,7 +148,7 @@ Today, `wex-update.service` does not exist yet:
 
 ## 10. Resolved service contract decisions (stage U2)
 
-1. **`InstallAtRestart`**: only stages the update and returns. The window then asks for restart or shut down the normal way (`WexPowerDo` with `WEX_POWER_REBOOT` / `WEX_POWER_SHUTDOWN`) so programs can save or refuse. If the restart is refused or cancelled, the update stays staged for the next restart and the window tells the user. `Cancel` takes the staging back.
+1. **`InstallAtRestart`**: only stages the update, and answers when it is staged. The window then asks for restart or shut down the normal way (`WexPowerDo` with `WEX_POWER_REBOOT` / `WEX_POWER_SHUTDOWN`) so programs can save or refuse. If the restart is refused or cancelled, the update stays staged for the next restart and the window tells the user. `Cancel` takes the staging back.
 2. **`can_configure`**: `true` when polkit answers `yes`, or `challenge` for a member of the administrators group; `false` for everyone else.
 3. **`history`**: persisted outside what a rollback takes back, at most 200 entries; each failed or rolled-back update is an entry of its own. Windows show the newest 32.
 4. **`summary` and `notes`**: `summary` is one line of at most 200 characters; `notes` is a separate plain-text field of at most 8 KB. Never HTML. Windows display both as plain text.

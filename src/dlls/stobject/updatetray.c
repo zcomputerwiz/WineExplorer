@@ -30,6 +30,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 #define UPDATETRAY_ICON_ID    1004
 #define UPDATETRAY_REG_KEY    L"Software\\WineExplorer\\WindowsUpdate"
 #define UPDATETRAY_REG_DAY    L"LastBalloonDay"
+#define UPDATETRAY_REG_BACK   L"LastTakenBack"      /* the version whose removal this user was told about */
 
 #define IDM_UPD_OPEN     2401
 #define IDM_UPD_SETTINGS 2402
@@ -109,6 +110,25 @@ static void mark_balloon_shown_today(void)
         RegSetValueExW(key, UPDATETRAY_REG_DAY, 0, REG_DWORD, (const BYTE *)&val, sizeof(val));
         RegCloseKey(key);
     }
+}
+
+/* An update that was taken back is said once to each user, whatever else was said today. */
+static BOOL taken_back_is_news(const char *version)
+{
+    char known[96] = "";
+    DWORD size = sizeof(known);
+
+    if (RegGetValueA(HKEY_CURRENT_USER, "Software\\WineExplorer\\WindowsUpdate", "LastTakenBack", RRF_RT_REG_SZ, NULL, known, &size))
+        return TRUE;
+    return strcmp(known, version) != 0;
+}
+
+static void mark_taken_back_said(const char *version)
+{
+    WCHAR text[96];
+
+    wex_update_utf8_to_wide(version, text, ARRAY_SIZE(text));
+    RegSetKeyValueW(HKEY_CURRENT_USER, UPDATETRAY_REG_KEY, UPDATETRAY_REG_BACK, REG_SZ, text, (lstrlenW(text) + 1) * sizeof(WCHAR));
 }
 
 static DWORD WINAPI ut_fetch_thread(void *arg)
@@ -205,6 +225,7 @@ static void ut_apply_status(HWND hwnd, struct updatetray_ctx *ctx, const struct 
     DWORD balloon_flags = NIIF_INFO;
     BOOL want_balloon = FALSE;
     BOOL show_balloon = FALSE;
+    BOOL taken_back = FALSE;
     BOOL ok;
     const WEX_UPDATE_STATUS *st;
 
@@ -239,6 +260,15 @@ static void ut_apply_status(HWND hwnd, struct updatetray_ctx *ctx, const struct 
         lstrcpynW(balloon_title, L"Updates are ready to install", ARRAY_SIZE(balloon_title));
         lstrcpynW(balloon_text, L"Click here to review and schedule installation.", ARRAY_SIZE(balloon_text));
         want_balloon = TRUE;
+    }
+    else if (!strcmp(st->state, "error") && !strcmp(st->error_code, "taken_back"))
+    {
+        icon_id = IDI_UPDATE_WARN;
+        lstrcpynW(tip, L"The last update was removed", ARRAY_SIZE(tip));
+        lstrcpynW(balloon_title, L"The last update was removed", ARRAY_SIZE(balloon_title));
+        lstrcpynW(balloon_text, WEX_UPDATE_TAKEN_BACK_TEXT, ARRAY_SIZE(balloon_text));
+        balloon_flags = NIIF_WARNING;
+        taken_back = taken_back_is_news(st->error_detail);
     }
     else if (!strcmp(st->state, "downloading"))
     {
@@ -294,7 +324,7 @@ static void ut_apply_status(HWND hwnd, struct updatetray_ctx *ctx, const struct 
     ctx->nid.uCallbackMessage = WM_UPDATETRAY_NOTIFY;
     lstrcpynW(ctx->nid.szTip, tip, ARRAY_SIZE(ctx->nid.szTip));
 
-    show_balloon = want_balloon && balloon_allowed_today();
+    show_balloon = taken_back || (want_balloon && balloon_allowed_today());
     if (show_balloon)
     {
         ctx->nid.uFlags |= NIF_INFO;
@@ -316,7 +346,8 @@ static void ut_apply_status(HWND hwnd, struct updatetray_ctx *ctx, const struct 
         {
             ctx->icon_added = TRUE;
             KillTimer(hwnd, IDT_UPDATETRAY_RETRY);
-            if (show_balloon) mark_balloon_shown_today();
+            if (taken_back) mark_taken_back_said(st->error_detail);
+            else if (show_balloon) mark_balloon_shown_today();
         }
         else
         {
@@ -329,7 +360,8 @@ static void ut_apply_status(HWND hwnd, struct updatetray_ctx *ctx, const struct 
         if (ok)
         {
             KillTimer(hwnd, IDT_UPDATETRAY_RETRY);
-            if (show_balloon) mark_balloon_shown_today();
+            if (taken_back) mark_taken_back_said(st->error_detail);
+            else if (show_balloon) mark_balloon_shown_today();
         }
         else
         {

@@ -23,6 +23,9 @@
 #define WEX_UPDATE_STALE_TEXT \
     L"No new update information has been received for more than 14 days."
 
+#define WEX_UPDATE_TAKEN_BACK_TEXT \
+    L"The last update was removed, and this computer has the version before it again. A newer update will be installed when there is one."
+
 static inline const WCHAR *wex_update_day_name(DWORD day)
 {
     static const WCHAR *const days[8] = {
@@ -138,6 +141,10 @@ static inline void wex_update_error_sentence(const char *code, const char *detai
         msg = L"Administrator permission is required to perform this action. Ask an administrator or enter administrator credentials when prompted.";
     else if (!strcmp(code, "cancelled"))
         msg = L"The last update operation was cancelled.";
+    else if (!strcmp(code, "update_changed"))
+        msg = L"This update is no longer offered. Check for updates to see what is available now.";
+    else if (!strcmp(code, "taken_back"))
+        msg = WEX_UPDATE_TAKEN_BACK_TEXT;
     else if (!strcmp(code, "service_busy"))
         msg = L"Another update operation is already in progress. Wait for it to finish and try again.";
     else
