@@ -236,7 +236,8 @@ Medium, no extra grants. It can never make an ordinary program's check fail, bec
 **Where the key lies.** `wexsd.key` in the user's prefix, next to `system.reg` (outside `drive_c`, so not among the files that
 programs see as theirs): 32 random bytes, 0600, made once by the user's server at the first store (`O_CREAT | O_EXCL`, so two
 servers of one prefix cannot race). Session 0 keeps its machine key as now. A key is chosen by the file's owner: the machine
-account's files take the machine key (session 0), the server's own user's files take the user key. Anything else falls back.
+account's files take the machine key in session 0 and trust by ownership in a user's server (below), the server's own
+user's files take the user key. Anything else falls back.
 - The server refuses the key's inode to every confined token, whatever the mode says. Wine's `Z:` drive reaches every path, so
   the location alone does not hide it.
 - **Native code of the same user can read the key** and forge or copy attributes. Until the kernel part of the containment
@@ -277,6 +278,30 @@ nothing to convert. A user's server starts to store at the first creation with a
 **Backup and copying a profile.** `cp -a`, `rsync -X` and a restore make new inodes, so the binding no longer matches and every
 descriptor falls back to the mode, as in session 0 today. A profile copied to another machine takes its key along but not its
 inodes, with the same result. Sandboxed programs then lose the grants they had set and must set them again.
+
+**Machine files in a user's server: trust by ownership, no key.** Edge's installer grants its sandboxes the program
+folders (`Edge\Application`, `EdgeWebView\Application`, `EdgeCore`: ALL APPLICATION PACKAGES and two capabilities, read and
+execute, inherited; about 30 DLLs a further capability; measured by the Office session on an installed 1274 and on the
+host). Those descriptors are session 0's, under the machine key, which a user's server cannot verify. Without them, Edge's
+network service and its LPAC processes are refused their own program folder. A user's server therefore takes a machine
+file's descriptor without the MAC when the user cannot have written it:
+- Linux lets a process set a `user.` attribute only with write permission on the inode (or as its owner, or with
+  `CAP_FOWNER`). So if the inode belongs to the machine account (wexsys), the user's server runs as another Unix user that is
+  not root, the mode gives group and others no write bit, and there is no POSIX ACL (`system.posix_acl_access` absent),
+  then only wexsys or root can have set the attribute.
+- The binding is checked as always: a copy is a new inode owned by whoever copied it, and a `chmod` by session 0 breaks
+  the binding.
+- The folder needs no such condition for the file's own descriptor: replacing the file makes an inode of the user, which
+  fails the ownership test, and a hard link of it (where `fs.protected_hardlinks` allows one at all) carries that inode's
+  own, correct descriptor. For inheritance, a folder's descriptor is trusted by the same test. An entry the user made in a
+  machine folder it may write (ProgramData) is judged by what it would inherit from it, as on Windows.
+- Not covered: machine files that the user may write (group-writable ProgramData stores). They fall back to the mode. If
+  a sandbox needs one, the user's server can ask session 0 to verify the attribute (one request per file, cached by
+  inode and binding). That waits for a case.
+- The same limit as the machine key: any session-0 service runs as wexsys and could set the attribute itself.
+
+User data has the same need: on the host, Edge grants `Default\Network` a capability, modify (0x1301bf), not inherited.
+That is a user file, verified with the user key.
 
 **Session 0 and a user's file.** Session 0 holds no user key. It never verifies or writes a user's attribute: queries get the
 mode's descriptor, and a mode change by session 0 makes the user's attribute invalid by its binding.

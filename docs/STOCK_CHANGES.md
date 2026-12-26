@@ -12713,6 +12713,8 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   reparse point only with `FILE_WRITE_DATA` or `FILE_WRITE_ATTRIBUTES` on the handle, and those renames never replace an entry. `confined_open_prepare`:
   `ACCESS_SYSTEM_SECURITY` on a new entry needs `SeSecurityPrivilege` (`token_system_security_enabled`, now exported). `confined_create_file`/`_dir`:
   `sysrun_note_fd( fd, 0 )`.
+- `server/process.c` (`startup_creator`, `startup_rule_end`): handles given to the creator of a starting process do not end its loader's rule.
 - Everybody else: the same path and system calls as before, apart from the one open of the provider. Design and limits: `docs/SANDBOX_STEP_B.md`.
-- Tests: advapi32:security `test_restricted_token_files`, `test_restricted_token_dup`, `test_restricted_token_requests`; ws2_32:sock
+- Tests: advapi32:security `test_restricted_token_files`, `test_restricted_token_dup`, `test_restricted_token_requests`,
+  `test_restricted_token_startup`; ws2_32:sock
   `test_restricted_token_socket`.

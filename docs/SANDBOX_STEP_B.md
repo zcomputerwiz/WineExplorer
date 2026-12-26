@@ -158,8 +158,13 @@ the WoW64 ntdll and the apiset DLL. A child restricted to the null SID, as a ren
   example with `PROCESS_VM_WRITE`, and change the name the loader opens next. As soon as any process other than the new one
   itself gets a handle to it with more than query, synchronize and `READ_CONTROL` rights, the creator's token is dropped. Such
   handles come from `OpenProcess`, the process enumeration (`NtGetNextProcess`) or a duplicate; a global duplicate counts as
-  given to another process. From then on, the new process's opens are checked under its own token. The creator's own handles
-  from `CreateProcess` do not end it: the creator could read those files anyway.
+  given to another process. From then on, the new process's opens are checked under its own token. **The creator's handles do not
+  end it**, neither the one from `CreateProcess` nor further ones it opens or duplicates for itself: it holds a full handle
+  anyway and could read those files itself. A debugger, launcher or broker that starts a program and opens it again (Visual
+  Studio, Steam, Chromium's broker) keeps the rule; a handle it gives to another process ends it.
+  `test_restricted_token_startup` starts such children (plainly, suspended with the creator's further handles, and with
+  `DEBUG_PROCESS`); they start on Windows 11 and in Wine. In Wine the debug events and a suspension take effect at
+  `init_process_done`, after the loader's opens, so the creator usually gets its further handles only after them.
 
 ## Not in step b
 
