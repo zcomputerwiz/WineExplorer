@@ -101,13 +101,13 @@ modal()
     sleep .15
 }
 run page 0
-modal 'Sticky Keys Settings' IDC_STICKY_BUTTON sticky-settings
-modal 'Filter Keys Settings' IDC_FILTER_BUTTON filter-settings
-modal 'Toggle Keys Settings' IDC_TOGGLE_BUTTON toggle-settings
+modal 'Settings for StickyKeys' IDC_STICKY_BUTTON sticky-settings
+modal 'Settings for FilterKeys' IDC_FILTER_BUTTON filter-settings
+modal 'Settings for ToggleKeys' IDC_TOGGLE_BUTTON toggle-settings
 run page 2
-modal 'High Contrast Settings' IDC_CONTRAST_BUTTON contrast-settings
+modal 'Settings for High Contrast' IDC_CONTRAST_BUTTON contrast-settings
 run page 3
-modal 'Mouse Keys Settings' IDC_MOUSE_BUTTON mouse-settings
+modal 'Settings for MouseKeys' IDC_MOUSE_BUTTON mouse-settings
 
 click IDC_MOUSE_BOX
 run page 1

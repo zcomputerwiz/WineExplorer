@@ -10,4 +10,7 @@
 LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 IDI_CPLACCESS ICON "applet.ico"
 
+/* @makedep: access.manifest */
+124 RT_MANIFEST access.manifest
+
 #include "lang/en-US.rc"

@@ -135,12 +135,20 @@ SystemApplet(HWND hwnd, UINT uMsg, LPARAM wParam, LPARAM lParam)
     PROPSHEETHEADERW psh;
     UINT nPage = 0;
     const INITCOMMONCONTROLSEX controls = {sizeof(controls), ICC_WIN95_CLASSES};
+    ACTCTXW context_desc = {
+        .cbSize = sizeof(ACTCTXW),
+        .hModule = hApplet,
+        .lpResourceName = MAKEINTRESOURCEW(124),
+        .dwFlags = ACTCTX_FLAG_HMODULE_VALID | ACTCTX_FLAG_RESOURCE_NAME_VALID,
+    };
+    ULONG_PTR cookie = 0;
+    HANDLE context;
+    BOOL activated;
     INT ret;
 
     if (uMsg == CPL_STARTWPARMSW && lParam != 0)
         nPage = (*(const WCHAR *)lParam) - '1'; /* Convert from one-based to zero-based. */
 
-    InitCommonControlsEx(&controls);
     pGlobalData = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(GLOBAL_DATA));
     if (pGlobalData == NULL)
         return 0;
@@ -150,6 +158,11 @@ SystemApplet(HWND hwnd, UINT uMsg, LPARAM wParam, LPARAM lParam)
         HeapFree(GetProcessHeap(), 0, pGlobalData);
         return 0;
     }
+
+    /* the themed controls */
+    context = CreateActCtxW(&context_desc);
+    activated = context != INVALID_HANDLE_VALUE && ActivateActCtx(context, &cookie);
+    InitCommonControlsEx(&controls);
 
     ZeroMemory(&psh, sizeof(PROPSHEETHEADERW));
     psh.dwSize = sizeof(PROPSHEETHEADERW);
@@ -174,6 +187,8 @@ SystemApplet(HWND hwnd, UINT uMsg, LPARAM wParam, LPARAM lParam)
 
     ret = PropertySheetW(&psh);
 
+    if (activated) DeactivateActCtx(0, cookie);
+    if (context != INVALID_HANDLE_VALUE) ReleaseActCtx(context);
     HeapFree(GetProcessHeap(), 0, pGlobalData);
 
     return (LONG)(ret != -1);

@@ -15,7 +15,7 @@ BEGIN
     AUTOCHECKBOX "&Use StickyKeys", IDC_STICKY_BOX, 12, 43, 126, 14
     PUSHBUTTON "&Settings", IDC_STICKY_BUTTON, 144, 43, 90, 14
     GROUPBOX "FilterKeys", -1, 6, 65, 234, 58
-    LTEXT "Use FilterKeys if you want Wine to ignore brief or repeated keystrokes, or slow the repeat rate.",
+    LTEXT "Use FilterKeys if you want Windows to ignore brief or repeated keystrokes, or slow the repeat rate.",
           -1, 12, 75, 222, 23
     AUTOCHECKBOX "Use &FilterKeys", IDC_FILTER_BOX, 12, 103, 126, 14
     PUSHBUTTON "S&ettings", IDC_FILTER_BUTTON, 144, 103, 90, 14
@@ -26,7 +26,7 @@ BEGIN
     PUSHBUTTON "Setti&ngs", IDC_TOGGLE_BUTTON, 144, 165, 90, 14
     AUTOCHECKBOX "Sho&w extra keyboard help in programs", IDC_KEYBOARD_EXTRA,
                  6, 189, 234, 14
-    LTEXT "Keyboard aids take effect in an X11 session.", -1, 6, 207, 234, 11
+    LTEXT "These settings do not work in a Wayland session yet.", -1, 6, 207, 234, 11
 END
 
 IDD_PROPPAGESOUND DIALOGEX 0, 0, 246, 220
@@ -35,7 +35,7 @@ CAPTION "Sound"
 FONT 8, "MS Shell Dlg", 0, 0, 0x0
 BEGIN
     GROUPBOX "SoundSentry", -1, 6, 11, 234, 98
-    LTEXT "Visual warnings for system sounds are not supported in Wine.",
+    LTEXT "Visual warnings for system sounds are not available yet.",
           -1, 12, 20, 222, 29
     AUTOCHECKBOX "Use &SoundSentry", IDC_SENTRY_BOX, 12, 49, 90, 14, WS_DISABLED
     LTEXT "Use the following warning:", IDC_SENTRY_TEXT, 12, 72, 222, 11, WS_DISABLED
@@ -53,7 +53,7 @@ CAPTION "Display"
 FONT 8, "MS Shell Dlg", 0, 0, 0x0
 BEGIN
     GROUPBOX "High Contrast", -1, 6, 11, 234, 62
-    LTEXT "Use this option if you want Wine to use colors and fonts designed for easy reading.",
+    LTEXT "Use this option if you want Windows to use colors and fonts designed for easy reading.",
           -1, 12, 20, 222, 29
     AUTOCHECKBOX "&Use High Contrast", IDC_CONTRAST_BOX, 12, 49, 126, 14
     PUSHBUTTON "&Settings", IDC_CONTRAST_BUTTON, 144, 49, 90, 14
@@ -83,7 +83,7 @@ BEGIN
           -1, 12, 20, 222, 29
     AUTOCHECKBOX "Use &MouseKeys", IDC_MOUSE_BOX, 12, 49, 126, 14
     PUSHBUTTON "&Settings", IDC_MOUSE_BUTTON, 144, 49, 90, 14
-    LTEXT "Mouse Keys takes effect in an X11 session.", -1, 6, 80, 234, 22
+    LTEXT "MouseKeys does not work in a Wayland session yet.", -1, 6, 80, 234, 22
 END
 
 IDD_PROPPAGEGENERAL DIALOGEX 0, 0, 246, 220
@@ -99,10 +99,10 @@ BEGIN
     GROUPBOX "Notification", -1, 6, 63, 234, 47
     CONTROL "&Ask before turning on a keyboard aid with its shortcut", IDC_NOTIFICATION_MESSAGE, "Button", BS_AUTO3STATE | WS_TABSTOP,
                  12, 72, 222, 14
-    CONTROL "Play &sounds for Sticky Keys and Filter Keys shortcuts", IDC_NOTIFICATION_SOUND, "Button", BS_AUTO3STATE | WS_TABSTOP,
+    CONTROL "Play &sounds for StickyKeys and FilterKeys shortcuts", IDC_NOTIFICATION_SOUND, "Button", BS_AUTO3STATE | WS_TABSTOP,
                  12, 90, 222, 14
     GROUPBOX "SerialKey Devices", -1, 6, 115, 234, 47
-    LTEXT "SerialKey devices are not supported in Wine.",
+    LTEXT "SerialKey devices are not available.",
           -1, 12, 124, 222, 20
     AUTOCHECKBOX "Support &SerialKey devices", IDC_SERIAL_BOX, 12, 142, 126, 14, WS_DISABLED
     PUSHBUTTON "S&ettings", IDC_SERIAL_BUTTON, 144, 142, 90, 14, WS_DISABLED
@@ -113,16 +113,16 @@ BEGIN
                  12, 196, 222, 14, WS_DISABLED
 END
 
-IDD_STICKYKEYSOPTIONS DIALOGEX 0, 0, 246, 220
+IDD_STICKYKEYSOPTIONS DIALOGEX 0, 0, 246, 227
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Sticky Keys Settings"
+CAPTION "Settings for StickyKeys"
 FONT 8, "MS Shell Dlg"
 BEGIN
     GROUPBOX "Keys", -1, 6, 11, 234, 62
-    LTEXT "Press Shift five times to switch Sticky Keys on or off.",
+    LTEXT "Press Shift five times to switch StickyKeys on or off.",
           -1, 12, 20, 222, 29
     AUTOCHECKBOX "Use the &shortcut", IDC_STICKY_ACTIVATE_CHECK, 12, 39, 222, 14
-    AUTOCHECKBOX "As&k before turning on Sticky Keys", IDC_STICKY_CONFIRM, 12, 53, 222, 14
+    AUTOCHECKBOX "As&k before turning on StickyKeys", IDC_STICKY_CONFIRM, 12, 53, 222, 14
     GROUPBOX "Options", -1, 6, 83, 234, 44
     AUTOCHECKBOX "&Press modifier key twice to lock", IDC_STICKY_LOCK_CHECK,
                  12, 94, 222, 14
@@ -131,22 +131,22 @@ BEGIN
     GROUPBOX "Notifications", -1, 6, 133, 234, 44
     AUTOCHECKBOX "&Make sounds when the modifier key is pressed", IDC_STICKY_SOUND_CHECK,
                  12, 148, 222, 14
-    AUTOCHECKBOX "&Show Sticky Keys status (not supported)", IDC_STICKY_STATUS_CHECK,
+    AUTOCHECKBOX "&Show StickyKeys status (not supported)", IDC_STICKY_STATUS_CHECK,
                  12, 160, 222, 14, WS_DISABLED
     DEFPUSHBUTTON "OK", IDOK, 135, 207, 50, 14
     PUSHBUTTON "Cancel", IDCANCEL, 189, 207, 50, 14
 END
 
-IDD_FILTERKEYSOPTIONS DIALOGEX 0, 0, 246, 220
+IDD_FILTERKEYSOPTIONS DIALOGEX 0, 0, 246, 227
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Filter Keys Settings"
+CAPTION "Settings for FilterKeys"
 FONT 8, "MS Shell Dlg"
 BEGIN
     GROUPBOX "Keyboard shortcut", -1, 6, 11, 234, 62
-    LTEXT "The shortcut for FilterKeys is:\nHold down Shift for eight seconds in X11.",
+    LTEXT "The shortcut for FilterKeys is:\nHold down Shift for eight seconds.",
           -1, 12, 20, 222, 29
     AUTOCHECKBOX "&Use shortcut", IDC_FILTER_ACTIVATE_CHECK, 12, 39, 126, 14
-    AUTOCHECKBOX "As&k before turning on Filter Keys", IDC_FILTER_CONFIRM, 12, 53, 222, 14
+    AUTOCHECKBOX "As&k before turning on FilterKeys", IDC_FILTER_CONFIRM, 12, 53, 222, 14
     GROUPBOX "Filter options", -1, 6, 79, 234, 79
     AUTORADIOBUTTON "Ign&ore repeated keystrokes", IDC_FILTER_BOUNCE_RADIO,
                     12, 91, 120, 11, WS_GROUP | WS_TABSTOP
@@ -158,32 +158,32 @@ BEGIN
     GROUPBOX "Notifications", -1, 6, 161, 234, 41
     AUTOCHECKBOX "&Beep when keys pressed or accepted", IDC_FILTER_SOUND_CHECK,
                  12, 169, 222, 10
-    AUTOCHECKBOX "S&how Filter Keys status (not supported)", IDC_FILTER_STATUS_CHECK,
+    AUTOCHECKBOX "S&how FilterKeys status (not supported)", IDC_FILTER_STATUS_CHECK,
                  12, 188, 222, 10, WS_DISABLED
     DEFPUSHBUTTON "OK", IDOK, 135, 207, 50, 14
     PUSHBUTTON "Cancel", IDCANCEL, 189, 207, 50, 14
 END
 
-IDD_TOGGLEKEYSOPTIONS DIALOGEX 0, 0, 246, 220
+IDD_TOGGLEKEYSOPTIONS DIALOGEX 0, 0, 246, 227
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Toggle Keys Settings"
+CAPTION "Settings for ToggleKeys"
 FONT 8, "MS Shell Dlg"
 BEGIN
     GROUPBOX "Keyboard shortcut", -1, 6, 11, 234, 62
-    LTEXT "Toggle Keys plays the X server bell for lock keys. The Num Lock shortcut is not supported.",
+    LTEXT "You hear a tone when you press Caps Lock, Num Lock or Scroll Lock. A shortcut for ToggleKeys is not available yet.",
           -1, 12, 20, 222, 29
     AUTOCHECKBOX "Use &shortcut", IDC_TOGGLE_ACTIVATE_CHECK, 12, 49, 222, 14, WS_DISABLED
     DEFPUSHBUTTON "OK", IDOK, 135, 207, 50, 14
     PUSHBUTTON "Cancel", IDCANCEL, 189, 207, 50, 14
 END
 
-IDD_CONTRASTOPTIONS DIALOGEX 0, 0, 246, 220
+IDD_CONTRASTOPTIONS DIALOGEX 0, 0, 246, 227
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "High Contrast Settings"
+CAPTION "Settings for High Contrast"
 FONT 8, "MS Shell Dlg"
 BEGIN
     GROUPBOX "Keyboard shortcut", -1, 6, 11, 234, 62
-    LTEXT "The High Contrast keyboard shortcut is not supported in this session.",
+    LTEXT "A shortcut for High Contrast is not available yet.",
           -1, 12, 20, 222, 29
     AUTOCHECKBOX "&Use shortcut", IDC_CONTRAST_ACTIVATE_CHECK, 12, 49, 222, 14, WS_DISABLED
     GROUPBOX "High Contrast Color Scheme", -1, 6, 83, 234, 44
@@ -194,13 +194,13 @@ BEGIN
     PUSHBUTTON "Cancel", IDCANCEL, 189, 207, 50, 14
 END
 
-IDD_MOUSEKEYSOPTIONS DIALOGEX 0, 0, 246, 220
+IDD_MOUSEKEYSOPTIONS DIALOGEX 0, 0, 246, 227
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Mouse Keys Settings"
+CAPTION "Settings for MouseKeys"
 FONT 8, "MS Shell Dlg"
 BEGIN
     GROUPBOX "Keyboard shortcut", -1, 6, 11, 234, 62
-    LTEXT "Some X11 keyboard maps use Shift + Num Lock to switch Mouse Keys.",
+    LTEXT "The shortcut for MouseKeys is:\nPress Shift and Num Lock (not with every keyboard layout).",
           -1, 12, 20, 222, 29
     AUTOCHECKBOX "&Use shortcut", IDC_MOUSEKEYS_ACTIVATE_CHECK,
                  12, 49, 222, 14
@@ -217,17 +217,17 @@ BEGIN
     LTEXT "Fast", -1, 204, 123, 18, 11
     AUTOCHECKBOX "&Hold down Ctrl to speed up and Shift to slow down", IDC_MOUSEKEYS_SPEED_CHECK,
                  12, 142, 222, 14, WS_DISABLED
-    LTEXT "Num Lock mapping (fixed by X11):", -1, 6, 175, 138, 11
+    LTEXT "Use MouseKeys when NumLock is:", -1, 6, 175, 138, 11
     AUTORADIOBUTTON "O&n", IDC_MOUSEKEYS_ON_RADIO, 162, 175, 30, 11, WS_DISABLED
     AUTORADIOBUTTON "Of&f", IDC_MOUSEKEYS_OFF_RADIO, 198, 175, 30, 11, WS_DISABLED
-    AUTOCHECKBOX "&Show Mouse Keys status (not supported)", IDC_MOUSEKEYS_STATUS_CHECK,
+    AUTOCHECKBOX "&Show MouseKeys status (not supported)", IDC_MOUSEKEYS_STATUS_CHECK,
                  6, 190, 222, 14, WS_DISABLED
-    LTEXT "X11 does not support speed modifiers here.", -1, 12, 155, 222, 11
+    LTEXT "This is not available yet.", -1, 12, 155, 222, 11
     DEFPUSHBUTTON "OK", IDOK, 135, 207, 50, 14
     PUSHBUTTON "Cancel", IDCANCEL, 189, 207, 50, 14
 END
 
-IDD_BOUNCEKEYSOPTIONS DIALOGEX 0, 0, 246, 220
+IDD_BOUNCEKEYSOPTIONS DIALOGEX 0, 0, 246, 227
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Advanced FilterKeys Settings"
 FONT 8, "MS Shell Dlg"
@@ -240,7 +240,7 @@ BEGIN
     PUSHBUTTON "Cancel", IDCANCEL, 189, 207, 50, 14
 END
 
-IDD_REPEATKEYSOPTIONS DIALOGEX 0, 0, 246, 220
+IDD_REPEATKEYSOPTIONS DIALOGEX 0, 0, 246, 227
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Advanced FilterKeys Settings"
 FONT 8, "MS Shell Dlg"
@@ -266,7 +266,7 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_APPLY_ERROR "Wine could not save the accessibility settings."
+    IDS_APPLY_ERROR "The accessibility settings could not be saved."
     IDS_CPLSYSTEMNAME "Accessibility Options"
     IDS_CPLSYSTEMDESCRIPTION "Customizes accessibility features for your computer."
     IDS_SENTRY_NONE "[None]"
