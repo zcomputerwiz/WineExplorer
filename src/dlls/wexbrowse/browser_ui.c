@@ -1248,10 +1248,19 @@ void browser_command(explorer_info *info, UINT id)
         else if (id >= FILE_ITEM_FIRST && id <= FILE_BG_LAST)
         {
             IContextMenu *menu = id >= FILE_BG_FIRST ? file_bg_menu : file_item_menu;
-            CMINVOKECOMMANDINFO ici = { sizeof(ici), 0, menu_owner(info), NULL, NULL, NULL, SW_SHOWNORMAL };
+            CMINVOKECOMMANDINFOEX ici = { sizeof(CMINVOKECOMMANDINFO), 0, menu_owner(info), NULL, NULL, NULL, SW_SHOWNORMAL };
+            WCHAR directory[MAX_PATH];
 
             ici.lpVerb = MAKEINTRESOURCEA(id - (id >= FILE_BG_FIRST ? FILE_BG_FIRST : FILE_ITEM_FIRST));
-            if (menu) IContextMenu_InvokeCommand(menu, &ici);
+            if (menu == file_item_menu && view_folder_path(info, directory))
+            {
+                /* a program that is opened starts in this folder, as from the view's own menu */
+                ici.cbSize = sizeof(ici);
+                ici.fMask = CMIC_MASK_UNICODE;
+                ici.lpVerbW = (const WCHAR *)ici.lpVerb;
+                ici.lpDirectoryW = directory;
+            }
+            if (menu) IContextMenu_InvokeCommand(menu, (CMINVOKECOMMANDINFO *)&ici);
         }
         break;
     }
