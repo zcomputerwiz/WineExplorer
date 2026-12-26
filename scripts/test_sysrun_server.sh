@@ -6524,6 +6524,16 @@ out="$(wine_as "$ADM" "$ROOT/probes/msisys_probe64.exe" silent 2>&1 | tr -d '\r'
 ms="$(sed -n 's/^silent=dropped:\([0-9]*\)$/\1/p' <<<"$out")"
 [ -n "$ms" ] && [ "$ms" -ge 3000 ] && [ "$ms" -le 20000 ] || { echo "$out" >&2; fail "a silent client was not dropped after the deadline"; }
 ok c7_msi_silent_client_is_dropped_after_the_deadline
+# another service of session 0, not of SYSTEM or an administrator, cannot make an instance of the pipe and take its clients
+rm -f /tmp/msisquat.txt
+msi_s0 sc create WexMsiSquat binPath= "$(winpath "$ROOT/probes/msisys_probe64.exe") squat Z:\\tmp\\msisquat.txt" \
+    obj= "NT AUTHORITY\\LocalService" >/dev/null || fail "cannot create the test service WexMsiSquat"
+msi_s0 sc start WexMsiSquat >/dev/null || true   # not a real service: it writes its result and exits
+for i in $(seq 1 100); do grep -q '^squat=' /tmp/msisquat.txt 2>/dev/null && break; sleep 0.2; done
+msi_s0 sc delete WexMsiSquat >/dev/null || true
+out="$(tr -d '\r' < /tmp/msisquat.txt 2>/dev/null || true)"; rm -f /tmp/msisquat.txt
+[ "$out" = squat=5 ] || fail "a LocalService service made an instance of the pipe of wexmsiserver: [$out]"
+ok c7_msi_another_service_makes_no_instance_of_the_pipe
 msi_case c7_msi_per_machine_cancel_is_user_exit machine cancel 1602
 ok c7_msi_per_machine_cancel_returns_error_install_userexit
 # a per-user install does not elevate and asks nothing. It does not complete either while elevation is enforced: opening the

@@ -119,11 +119,7 @@ static inline HANDLE wex_caller_bound_token( HANDLE pipe )
 
     if (!ImpersonateNamedPipeClient( pipe )) return NULL;
     if (!OpenThreadToken( GetCurrentThread(), TOKEN_QUERY, TRUE, &token )) token = NULL;
-    if (!RevertToSelf())
-    {
-        /* never go on as the client */
-        ExitProcess( 1 );
-    }
+    wex_revert_to_self();
     return token;
 }
 

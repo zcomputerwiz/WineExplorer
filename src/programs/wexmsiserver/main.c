@@ -48,6 +48,7 @@
 #include "wine/wex_caller.h"
 #include "wine/wex_eventlog.h"
 #include "wine/wex_msisys.h"
+#include "wine/wex_pipe.h"
 
 #define SERVICE_NAME    L"wexmsiserver"
 #define EVENT_SOURCE    WEX_MSISYS_EVENT_SOURCE
@@ -156,7 +157,7 @@ static void identify( HANDLE pipe, struct caller *caller )
         swprintf( caller->session, ARRAY_SIZE(caller->session), L"%lu", session );
     if (!ImpersonateNamedPipeClient( pipe )) return;
     ok = OpenThreadToken( GetCurrentThread(), TOKEN_QUERY, TRUE, &token );
-    RevertToSelf();
+    wex_revert_to_self();
     if (!ok) return;
     if (GetTokenInformation( token, TokenUser, user, sizeof(user_buffer), &size ) &&
             GetLengthSid( user->User.Sid ) <= sizeof(caller->sid))
@@ -457,8 +458,8 @@ static DWORD WINAPI listener_thread( void *param )
 {
     SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, FALSE };
     /* any authenticated caller may connect and ask: who gets a host is the gate's, and every refusal is logged (a
-     * refusal by this descriptor at the open would leave no trace) */
-    static const WCHAR sddl[] = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)";
+     * refusal by this descriptor at the open would leave no trace). Nobody else makes instances of the pipe */
+    static const WCHAR sddl[] = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;" WEX_PIPE_CLIENT_ACCESS_GENERIC L";;;AU)";
     /* synchronous instances: the host reads and writes its connection synchronously; a stop cancels the wait for a
      * client (CancelSynchronousIo from the control handler) */
     DWORD flags = PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE;

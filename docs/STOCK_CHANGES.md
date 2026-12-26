@@ -13228,3 +13228,12 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
   administrative defaults. The applet does not change logon-screen settings.
 - Test: `scripts/wexbuild-root/access-cpl.sh` opens the pages and settings dialogs in an isolated X11 fixture,
   captures them, and checks Apply and Cancel.
+
+## Shared helpers (Wine and WineExplorer `claude/shared-helpers`)
+
+Jobs that several of our programs did each in their own way, with one owner now. Stock files are not touched.
+
+- `include/wine/wex_pipe.h`: `WEX_PIPE_CLIENT_ACCESS`, what a pipe's descriptor grants its clients (never GW, which holds the right to
+  make instances), and `WEX_PIPE_CLIENT_ACCESS_GENERIC` for a pipe whose clients ask for GENERIC_WRITE, `wexmsiserver`'s;
+  `wex_revert_to_self`, which ends the process when an impersonation cannot be ended, for
+  `wexmsiserver`, the token broker, `wexcaller.h` and wexelevate's lab broker.
