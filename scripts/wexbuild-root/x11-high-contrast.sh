@@ -20,6 +20,8 @@ mkdir -p "$OUT"; rm -f "${OUT:?}/display" "${OUT:?}"/*.png "${OUT:?}"/*.txt "${O
 $CC -O2 -municode -o "$OUT/contrast.exe" "$SELF_DIR/../high-contrast-probe.c" -luxtheme -ldwmapi -lgdi32 -luser32 -ladvapi32 \
     -Wl,--major-subsystem-version,6,--minor-subsystem-version,0 || exit 2
 $CC -O2 -municode -mwindows -o "$OUT/gallery.exe" "$SELF_DIR/../theme-gallery-probe.c" -luxtheme -lcomctl32 -lgdi32 -luser32 -ladvapi32 || exit 2
+$CC -O2 -municode -mwindows -o "$OUT/plain.exe" "$SELF_DIR/../plain-frame-probe.c" -lgdi32 -luser32 \
+    -Wl,--major-subsystem-version,6,--minor-subsystem-version,0 || exit 2
 $CC -O2 -municode -mwindows -o "$OUT/layout.exe" "$SELF_DIR/../control-layout-probe.c" -luxtheme -lcomctl32 -lgdi32 -luser32 || exit 2
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINE_X11_RETAIN_DESKTOP=1
 unset WAYLAND_DISPLAY DISPLAY
@@ -46,7 +48,8 @@ python3 "$SELF_DIR/../build_msstyles.py" "$themes/fluent-open" "$dir/Fluent/Flue
 cp "$themes/Classic.theme" "$themes/HighContrastBlack.theme" "$themes/HighContrastWhite.theme" "$dir/"
 (cat "$themes/fluent-open/Fluent.theme"; printf '\n[WineExplorer]\nFrameStyle=modern\n') >"$dir/Fluent.theme"
 (timeout 900 ./wine explorer.exe /desktop=Default,1280x800 /shell >"$OUT/shell.log" 2>&1 &)
-sleep 15
+sleep 5; timeout 90 ./wine "$OUT/contrast.exe" "Z:$OUT/wait.log" wait >/dev/null 2>&1 || { echo "FAIL no taskbar"; exit 1; }
+sleep 5
 theme() { (timeout 60 ./wine explorer.exe "/theme:C:\\windows\\Resources\\Themes\\$1.theme" >/dev/null 2>&1 &); sleep 8; }
 contrast() { local name=$1; shift; timeout 60 ./wine "$OUT/contrast.exe" "Z:$OUT/$name.log" "$@" >/dev/null 2>&1; sleep 4; }
 look()      # NAME: a picture, and the state in a file of its own
@@ -71,6 +74,13 @@ contrast switch-silent-off off "High Contrast Black" silent; look silent-off
 # a theme file with one of the other names stays
 sed 's/^HighContrast=3/HighContrast=1/' "$dir/HighContrastBlack.theme" >"$dir/HighContrastOne.theme"
 theme HighContrastOne; look theme-one; theme Classic
+# without composed frames and without a theme nobody loads uxtheme for a program that does not itself (BINT-110):
+# one that was there before high contrast, and one started in it
+./wine reg add 'HKCU\Software\WineExplorer\Shell' /v DwmFrameEffects /t REG_DWORD /d 0 /f >/dev/null 2>&1
+theme Classic; (timeout 90 ./wine "$OUT/plain.exe" 40 40 60 >/dev/null 2>&1 &); sleep 3; look plain-classic
+theme HighContrastBlack; (timeout 90 ./wine "$OUT/plain.exe" 400 40 60 >/dev/null 2>&1 &); sleep 3; look plain-black
+./wine taskkill /f /im plain.exe >/dev/null 2>&1; theme Classic
+./wine reg add 'HKCU\Software\WineExplorer\Shell' /v DwmFrameEffects /t REG_DWORD /d 1 /f >/dev/null 2>&1
 # switched while there is no shell: it follows when it starts
 ./wine taskkill /f /im explorer.exe >/dev/null 2>&1; sleep 3
 # in the registry: a program with a window would start the shell again
@@ -119,6 +129,11 @@ n = count(w, (150, 42, 330, 68), (0x36, 0x58, 0x79)); check("white: the active w
 n = count(im, (330, 42, 472, 70), (0x20,) * 3); check("black: the caption's buttons have the button face", n > 2500, f"{n} pixels")
 n = count(im, (60, 80, 470, 450), (0x20,) * 3); check("black: the window's background", n > 60000, f"{n} pixels")
 n = count(im, (300, 772, 1000, 799), (0x20,) * 3); check("black: the taskbar", n > 15000, f"{n} pixels")
+p = picture("plain-black"); amber = (0xf5, 0xc5, 0x2a)
+# the first is not the active window by then: gray, and it keeps its narrow frame (BINT-96)
+for what, x, colour, face in (("there before", 40, (0xa6,) * 3, (112,) * 3), ("started in it", 400, amber, (0x20,) * 3)):
+    got = [p.getpixel((x + i, 200)) for i in (1, 2)]; check(f"a program without uxtheme, {what}: the frame has the caption's colour", got == [colour] * 2, got)
+    n = count(p, (x + 160, 41, x + 292, 68), face); check(f"a program without uxtheme, {what}: large buttons in the button face", n > 2000, f"{n} pixels")
 menu = Image.open(f"{out}/layout-menu.bmp").convert("RGB")
 bar = Image.open(f"{out}/layout-bar.bmp").convert("RGB"); area = (8, 31, 530, 49)   # the frame is painted before it and must not keep it out
 n = count(bar, area, (0x20,) * 3); check("menu bar: the window's colour", n > 8500, f"{n} of 9396 pixels")

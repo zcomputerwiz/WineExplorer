@@ -52,9 +52,10 @@ sleep 2
 stop_mine
 kill $CPID 2>/dev/null; wait $CPID 2>/dev/null
 rm -rf $R
-python3 - <<'EOF'
+python3 - "$OUT/shadow.png" <<'EOF'
+import sys
 from PIL import Image
-im = Image.open("/root/wlshadow-out/shadow.png").convert("RGB")
+im = Image.open(sys.argv[1]).convert("RGB")
 w, h = im.size
 x0, y0, x1, y1 = 400, 300, 600, 420
 print("screen", w, h, "window pixel", im.getpixel((500, 360)))

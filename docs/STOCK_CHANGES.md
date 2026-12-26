@@ -12991,3 +12991,55 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
 - `dlls/shell32/iconcache.c` (`SIC_OverlayShortcutImage`, new `blend_shortcut_image`, `get_icon_pixels`): when the icon or the arrow has an alpha channel, the picture is made pixel by pixel. The raster
   operations with the arrow's mask cleared the alpha channel, and only the arrow was seen. Icons without one go the way they went.
 - Test: `scripts/wexbuild-root/x11-desktop-late.sh` ("four shortcuts have four pictures").
+
+## user32: the frames of high contrast for programs that do not load uxtheme (BINT-110, Wine branch `claude/scaled-window-edge`, 2026-12-25)
+
+- `dlls/user32/user_main.c` (`User32DrawNonClientFrame`, new `load_high_contrast_frames`): `uxtheme` draws the frames of high contrast, but
+  `load_uxtheme` keeps it only for an active theme or composed frames. When a frame is to be drawn in high contrast and no hook is there, it is
+  loaded, once per process. A program that was started before high contrast gets it with its next frame. It stays loaded afterwards; without a
+  theme and without high contrast it draws nothing, as in a program that loads it itself.
+- Test: `scripts/wexbuild-root/x11-high-contrast.sh`, `scripts/plain-frame-probe.c`.
+
+## win32u: a window that Wine enlarges is painted up to its edge (BINT-111, Wine branch `claude/scaled-window-edge`, 2026-12-25)
+
+- `dlls/win32u/dce.c` (`struct scaled_surface`, `scaled_surface_set_clip`, new `window_surface_set_content_size` and `extend_window_edge`): the driver's
+  window is as large as its scaled edges are apart, which can be a pixel more than the scaled size. The part of the clip region that reaches the
+  window's right or lower edge goes a pixel further. Before the picture is scaled, the column and the row after the edge get the edge's colours;
+  they were white, and smooth scaling mixed them in. `create_window_surface` gives the driver's bitmap that pixel too.
+- `dlls/win32u/window.c` (`struct surface_region`): the size of the window's visible part goes to the surface with its clip region.
+- As before: where a part of a window is drawn again, the pixels at the edge of that part can differ slightly from a drawing in one go
+  (`StretchBlt` scales each part for itself). Windows that are not enlarged have no such surface.
+- Test: `scripts/wexbuild-root/x11-scaled-window.sh`.
+
+## win32u: a window's placement on a monitor that is not the primary one (B385, Wine branch `claude/placement-monitors`, 2026-12-25)
+
+- `dlls/win32u/window.c` (`placement_workarea_to_screen`, `placement_screen_to_workarea`, new `get_workarea_offset`): work area coordinates are
+  screen coordinates less what bars take from the left and top of the monitor (`rcWork - rcMonitor`). Wine took off `rcWork`, so also the monitor's
+  own place, and `SetWindowPlacement` with an answer of `GetWindowPlacement` looked for the monitor with a place that was another one's. The monitor
+  is still that of the normal rectangle, as given. Measured on Windows 11 (`docs/WINDOWS_MONITOR_DPI.md`, fourth series).
+- `dlls/quartz/window.c` (`BaseControlWindowImpl_GetRestorePosition`): goes back to screen coordinates by the same rule.
+- As before: tool windows and child windows have screen or parent coordinates; one monitor at (0,0) gives the same answers.
+- `dlls/user32/tests/win.c` (`test_window_placement_monitors`): normal, maximized and minimized windows and tool windows on each monitor.
+- Test: `scripts/wexbuild-root/x11-two-monitors.sh` (`PARTS=place`), `scripts/placement-monitors-probe.c`, `scripts/check-placement-monitors.py`.
+
+## winewayland.drv: a popup without an owner stays a toplevel, a new subsurface gets its picture (BINT-114, Wine branch `claude/wayland-frameless-window-r2`, 2026-12-25)
+
+- `dlls/winewayland.drv/window.c`, `is_window_managed`: with the shell compositor every popup is managed, not only an owned one (BINT-18).
+  Without an owner, win32u's hint for the owner is the window behind the popup's upper left corner. As soon as the popup was not active any
+  more, it became a subsurface of that window, with a new surface without a picture, and went when that window was hidden.
+- `WAYLAND_WindowPosChanged`: a subsurface without contents whose window was drawn before is exposed once. A toplevel gets this with its
+  first configure event; a subsurface has none (`UpdateLayeredWindow` before the window is shown, or a surface made anew). This part is for
+  every compositor.
+- Not changed: under a compositor without the shell's protocol such a popup is a subsurface as before, because only a subsurface can be placed
+  there; it is seen now, but goes with the window behind it.
+- Focus: showing such a window with `SW_SHOWNA` leaves the active window alone (checked by the test).
+- Test: `scripts/wexbuild-root/wayland-frameless-windows.sh`.
+
+## win32u: a minimized window comes back maximized on its own monitor (BINT-116, Wine branch `claude/wayland-start-maximized`, 2026-12-25)
+
+- `dlls/win32u/window.c`, `window_min_maximize`: a minimized window that is to be maximized when it is restored asks for its maximized size
+  before `WS_MINIMIZE` is taken off. Its monitor is then the one of its normal rectangle. Afterwards it was looked for with the icon's place, which
+  is on no monitor, and the primary one was taken. The program gets `WM_GETMINMAXINFO` while it still counts as minimized, as it does already
+  with `SW_MAXIMIZE`.
+- `dlls/user32/tests/win.c` (`test_window_placement_monitors`): such a window on each monitor.
+- Test: `scripts/wexbuild-root/x11-two-monitors.sh` (`PARTS=place`), `scripts/check-placement-monitors.py`.
