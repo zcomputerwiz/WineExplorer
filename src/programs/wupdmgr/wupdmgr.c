@@ -771,13 +771,14 @@ static INT_PTR CALLBACK wupdmgr_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
             else if (res && res->err == ERROR_SUCCESS &&
                      (res->op == WU_OP_INSTALL_RESTART || res->op == WU_OP_INSTALL_OFF))
             {
-                DWORD action = (res->op == WU_OP_INSTALL_OFF) ? WEX_POWER_SHUTDOWN : WEX_POWER_REBOOT;
-                DWORD perr = WexPowerDo(hwnd, action);
+                /* A restart in both cases: the update is installed in a start of its own, and that one turns the computer off at its
+                 * end when that was chosen. Turned off here, it would install at the next power-on and go off then. */
+                DWORD perr = WexPowerDo(hwnd, WEX_POWER_REBOOT);
                 if (perr != ERROR_SUCCESS)
                 {
                     MessageBoxW(hwnd,
                                 (res->op == WU_OP_INSTALL_OFF)
-                                    ? L"The shut down did not start or was cancelled. Updates remain staged and will be installed the next time you shut down or restart. Click Cancel in Windows Update to undo staging."
+                                    ? L"The computer did not start to shut down, or it was cancelled. Updates remain staged and will be installed the next time you restart; the computer turns off afterwards. Click Cancel in Windows Update to undo staging."
                                     : L"The restart did not start or was cancelled. Updates remain staged and will be installed the next time you restart. Click Cancel in Windows Update to undo staging.",
                                 L"Windows Update", MB_OK | MB_ICONINFORMATION);
                 }
