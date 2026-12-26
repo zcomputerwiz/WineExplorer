@@ -13,6 +13,8 @@
  *                                   other, "share OUTDIR FAMILY 1"), G2's share
  *   brokertest pipes OUTDIR         activated as FAMILY!Other: starts 8 "pipechild OUTDIR N", each 8 pipes (G2)
  *   brokertest elevated FAMILY OUTDIR   started by main with its full token: it may open, the Host it starts may not host or launch
+ *   brokertest handover PID PIPE PIPE OUTDIR  started by main with its full token: writes into two connections that main opened, and lends
+ *                                       main one of its own
  *   brokertest starthost FAMILY OUTDIR  an ordinary Host for the elevated role, where that is started by hand (a machine with
  *                                       elevation enforced: nothing else shows how the broker treats an elevated client)
  *   brokertest impersonate OUTDIR       the same machine: an ordinary program that impersonates its linked token
@@ -157,6 +159,22 @@ static BOOL ep_connect( struct endpoint *ep, DWORD timeout )
         if (GetTickCount() - start > timeout) return FALSE;
         Sleep( 100 );
     }
+}
+
+/* an endpoint for a connection that is there, or for a new one where who writes counts, not who opened: wex_pipe_connect's quality of service
+ * keeps the identity of the open */
+static BOOL ep_dynamic( struct endpoint *ep, HANDLE pipe )
+{
+    DWORD mode = PIPE_READMODE_MESSAGE;
+    WCHAR name[256];
+
+    memset( ep, 0, sizeof(*ep) );
+    if (!(ep->stash = malloc( STASH_MAX * sizeof(*ep->stash) )) || !(ep->event = CreateEventW( NULL, TRUE, FALSE, NULL ))) return FALSE;
+    if ((ep->pipe = pipe)) return TRUE;
+    if (!pipe_name( name, ARRAY_SIZE(name) )) return FALSE;
+    WaitNamedPipeW( name, deadline( 5000 ) );
+    ep->pipe = CreateFileW( name, GENERIC_READ | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES, 0, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL );
+    return ep->pipe != INVALID_HANDLE_VALUE && SetNamedPipeHandleState( ep->pipe, &mode, NULL, NULL );
 }
 
 static void ep_close( struct endpoint *ep )
@@ -1517,32 +1535,122 @@ static BOOL is_elevated(void)
     return elevation.TokenIsElevated != 0;
 }
 
-/* the role's exit code, or -1 when it could not be started */
-static int start_elevated( const WCHAR *family )
+/* this program with the full token and ARGS, or NULL */
+static HANDLE spawn_elevated( const WCHAR *args )
 {
     WCHAR path[MAX_PATH], cmdline[3 * MAX_PATH];
     STARTUPINFOW si = { sizeof(si) };
     TOKEN_LINKED_TOKEN linked = { 0 };
     PROCESS_INFORMATION pi;
-    DWORD code = (DWORD)-1, len;
-    HANDLE token;
+    HANDLE token, process = NULL;
+    DWORD len;
 
-    if (!OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &token )) return -1;
+    if (!OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &token )) return NULL;
     if (!GetTokenInformation( token, TokenLinkedToken, &linked, sizeof(linked), &len ))
         printf( "INFO no linked token, error %lu\n", GetLastError() );
     CloseHandle( token );
-    if (!linked.LinkedToken) return -1;
+    if (!linked.LinkedToken) return NULL;
     GetModuleFileNameW( NULL, path, MAX_PATH );
-    swprintf( cmdline, ARRAY_SIZE(cmdline), L"\"%ls\" elevated %ls \"%ls\"", path, family, outdir );
+    swprintf( cmdline, ARRAY_SIZE(cmdline), L"\"%ls\" %ls", path, args );
     if (CreateProcessAsUserW( linked.LinkedToken, path, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi ))
     {
-        if (WaitForSingleObject( pi.hProcess, 120000 ) || !GetExitCodeProcess( pi.hProcess, &code )) code = (DWORD)-1;
         CloseHandle( pi.hThread );
-        CloseHandle( pi.hProcess );
+        process = pi.hProcess;
     }
     else printf( "INFO cannot start the elevated role, error %lu\n", GetLastError() );
     CloseHandle( linked.LinkedToken );
+    return process;
+}
+
+/* the role's exit code, or -1 when it could not be started */
+static int start_elevated( const WCHAR *family )
+{
+    DWORD code = (DWORD)-1;
+    WCHAR args[2 * MAX_PATH];
+    HANDLE process;
+
+    swprintf( args, ARRAY_SIZE(args), L"elevated %ls \"%ls\"", family, outdir );
+    if (!(process = spawn_elevated( args ))) return -1;
+    if (WaitForSingleObject( process, 120000 ) || !GetExitCodeProcess( process, &code )) code = (DWORD)-1;
+    CloseHandle( process );
     return (int)code;
+}
+
+/* ---- a connection that goes from one program to another ----
+ * The broker asks who writes at each message: where one of the two is elevated and the other is not, it ends the connection. */
+
+static BOOL good_request( struct endpoint *ep )
+{
+    UINT32 status, conn;
+
+    return open_service( ep, L"WineExplorer.Missing_0000000000000", L"x", &status, &conn, 5000 );
+}
+
+/* a message, after which the broker ends the connection instead of answering */
+static BOOL write_ends_it( struct endpoint *ep )
+{
+    static BYTE buffer[APPSERVICE_PIPE_MESSAGE];
+    DWORD size, err;
+
+    if (!send_raw( ep, APPSERVICE_HOST, 0, next_req++, 0, 0, 0, NULL, 0 )) return FALSE;
+    err = wex_pipe_io( ep->pipe, FALSE, buffer, sizeof(buffer), &size, ep->event, deadline( 5000 ) );
+    return err && err != ERROR_TIMEOUT && err != ERROR_MORE_DATA;
+}
+
+static int run_handover( WCHAR *argv[] )
+{
+    HANDLE parent = OpenProcess( PROCESS_DUP_HANDLE | SYNCHRONIZE, FALSE, wcstoul( argv[2], NULL, 0 ) ), pipe, lent = NULL;
+    struct endpoint fresh, used, own;
+    BOOL ended[2], served[2];
+    char line[200];
+
+    if (!parent || !is_elevated()) return 10;
+    if (!DuplicateHandle( parent, ULongToHandle( wcstoul( argv[3], NULL, 0 ) ), GetCurrentProcess(), &pipe, 0, FALSE, DUPLICATE_SAME_ACCESS ) ||
+        !ep_dynamic( &fresh, pipe )) return 11;
+    if (!DuplicateHandle( parent, ULongToHandle( wcstoul( argv[4], NULL, 0 ) ), GetCurrentProcess(), &pipe, 0, FALSE, DUPLICATE_SAME_ACCESS ) ||
+        !ep_dynamic( &used, pipe )) return 12;
+    ended[0] = write_ends_it( &fresh );
+    ended[1] = write_ends_it( &used );
+    /* its own connection: both of its requests are answered */
+    if (!ep_dynamic( &own, NULL )) return 13;
+    served[0] = good_request( &own );
+    served[1] = good_request( &own );
+    if (!DuplicateHandle( GetCurrentProcess(), own.pipe, parent, &lent, 0, FALSE, DUPLICATE_SAME_ACCESS )) return 14;
+    snprintf( line, sizeof(line), "ended %d %d served %d %d lent %lu\n", ended[0], ended[1], served[0], served[1], HandleToULong( lent ) );
+    write_file( L"handover.txt", line );
+    free( read_file( L"handover-done.txt", 60000 ) );
+    return 0;
+}
+
+static void handed_over_connections(void)
+{
+    struct endpoint fresh, used, lent;
+    int ended[2] = { 0 }, served[2] = { 0 };
+    DWORD code = ~0u, handle = 0;
+    WCHAR args[2 * MAX_PATH];
+    HANDLE process = NULL;
+    char *text = NULL;
+
+    if (ep_dynamic( &used, NULL ) && good_request( &used ) && good_request( &used ) && ep_dynamic( &fresh, NULL ))
+    {
+        swprintf( args, ARRAY_SIZE(args), L"handover %lu %lu %lu \"%ls\"", GetCurrentProcessId(), HandleToULong( fresh.pipe ),
+                  HandleToULong( used.pipe ), outdir );
+        if ((process = spawn_elevated( args ))) text = read_file( L"handover.txt", deadline( 30000 ) );
+    }
+    check( text && sscanf( text, "ended %d %d served %d %d lent %lu", &ended[0], &ended[1], &served[0], &served[1], &handle ) == 5,
+           "handed over: the elevated program got the connections: %s", text ? text : "(nothing)" );
+    check( ended[0], "handed over: an elevated program writes into an ordinary one's connection: it ends" );
+    check( ended[1], "handed over: the same into one that has been served: it ends" );
+    check( served[0] && served[1], "handed over: an elevated program's own connection is served, twice" );
+    check( handle && ep_dynamic( &lent, ULongToHandle( handle ) ) && write_ends_it( &lent ),
+           "handed over: an ordinary program writes into an elevated one's connection, which has been served: it ends" );
+    write_file( L"handover-done.txt", "done\n" );
+    if (process)
+    {
+        check( !WaitForSingleObject( process, 20000 ) && GetExitCodeProcess( process, &code ) && !code, "handed over: the role ran (%lu)", code );
+        CloseHandle( process );
+    }
+    free( text );
 }
 
 /* the package's Host with this process's own elevated token (ActivateApplication may start an ordinary one): the package
@@ -1886,6 +1994,7 @@ static int run_main( const WCHAR *family )
     open_flood( family );
 
     elevated_clients( family );
+    handed_over_connections();
 
     /* a second broker does not take the pipe */
     {
@@ -1915,6 +2024,11 @@ int wmain( int argc, WCHAR *argv[] )
     {
         wcscpy( outdir, argv[3] );
         return run_elevated( argv[2] );
+    }
+    if (argc >= 6 && !wcscmp( argv[1], L"handover" ))
+    {
+        wcscpy( outdir, argv[5] );
+        return run_handover( argv );
     }
     if (argc >= 4 && !wcscmp( argv[1], L"starthost" ))
     {

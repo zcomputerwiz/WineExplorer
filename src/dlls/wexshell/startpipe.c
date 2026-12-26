@@ -60,6 +60,7 @@ struct start_client
 {
     struct list entry;          /* in clients */
     HANDLE pipe;
+    HANDLE process;             /* held as long as the connection */
     HANDLE event;
     ULONG pid;
     BOOL activates;
@@ -253,8 +254,8 @@ static BOOL handle_request( struct start_client *client, const struct wex_caller
 static void client_serve( struct start_client *client )
 {
     struct wex_shell_start_answer answer;
+    enum wex_caller_refusal refusal;
     struct wex_caller caller;
-    const char *why;
     BYTE *buffer;
     DWORD size;
 
@@ -262,10 +263,8 @@ static void client_serve( struct start_client *client )
     /* the opener is known once the server has seen it write; a message over the buffer (ERROR_MORE_DATA) ends it, too */
     if (!wex_pipe_io( client->pipe, FALSE, buffer, WEX_SHELL_START_MESSAGE, &size, client->event, REQUEST_MS ))
     {
-        if (!wex_caller_identify( client->pipe, own_sid, own_session, TRUE, &caller, &why ))
-            WARN( "pid %lu: refused: %s\n", client->pid, why );
-        else if (caller.pid != client->pid)
-            WARN( "pid %#lx: not the process that connected (%#lx): refused\n", caller.pid, client->pid );
+        if ((refusal = wex_caller_identify( client->pipe, client->process, own_sid, own_session, TRUE, &caller )))
+            WARN( "pid %lu: refused: %s\n", client->pid, wex_caller_refusal_text( refusal ) );
         else if (!handle_request( client, &caller, (const struct wex_shell_start_request *)buffer, size, &answer ))
             WARN( "pid %lu sent a malformed message\n", client->pid );
         /* then the program closes its end; until then, not for ever, the answer has to stay in the pipe */
@@ -281,7 +280,6 @@ static BOOL client_attach( struct start_client *client )
     struct start_client *other;
     UINT count = 0;
 
-    if (!GetNamedPipeClientProcessId( client->pipe, &client->pid ) || !client->pid) return FALSE;
     EnterCriticalSection( &clients_cs );
     LIST_FOR_EACH_ENTRY( other, &clients, struct start_client, entry ) if (other->pid == client->pid) count++;
     if (count < CLIENTS_PER_PROCESS) list_add_tail( &clients, &client->entry );
@@ -292,12 +290,15 @@ static BOOL client_attach( struct start_client *client )
 
 static DWORD WINAPI client_thread( void *arg )
 {
-    struct start_client client = { .pipe = arg };
+    struct wex_caller_pipe *connection = arg;
+    struct start_client client = { .pipe = connection->pipe };
 
     SetThreadDescription( GetCurrentThread(), L"wex_start_client" );
+    client.process = wex_caller_open_process( connection, &client.pid );
+    free( connection );
     if ((client.event = CreateEventW( NULL, TRUE, FALSE, NULL )))
     {
-        if (client_attach( &client ))
+        if (client.process && client_attach( &client ))
         {
             client_serve( &client );
             EnterCriticalSection( &clients_cs );
@@ -306,6 +307,7 @@ static DWORD WINAPI client_thread( void *arg )
         }
         CloseHandle( client.event );
     }
+    if (client.process) CloseHandle( client.process );
     DisconnectNamedPipe( client.pipe );
     CloseHandle( client.pipe );
     ReleaseSemaphore( client_slots, 1, NULL );
@@ -318,6 +320,7 @@ static DWORD WINAPI listen_thread( void *arg )
 {
     WCHAR name[256], sddl[384], *sid;
     HANDLE pipe = INVALID_HANDLE_VALUE, connected, thread;
+    struct wex_caller_pipe *connection;
     OVERLAPPED ov = { 0 };
     BOOL told = FALSE, first = TRUE, ok;
     DWORD done;
@@ -359,9 +362,11 @@ static DWORD WINAPI listen_thread( void *arg )
             continue;
         }
         connected = pipe;
+        connection = wex_caller_connected( connected );
         pipe = wex_pipe_create( name, sddl, FALSE, WEX_SHELL_START_MESSAGE );
-        if (!(thread = CreateThread( NULL, 0, client_thread, connected, 0, NULL )))
+        if (!connection || !(thread = CreateThread( NULL, 0, client_thread, connection, 0, NULL )))
         {
+            free( connection );
             DisconnectNamedPipe( connected );
             CloseHandle( connected );
             ReleaseSemaphore( client_slots, 1, NULL );

@@ -643,6 +643,8 @@ static int serve( const WCHAR *name, const WCHAR *sddl, HANDLE parent )
             {
                 client->pipe = pipe;
                 client->id = next_id++;
+                /* the process only, for its windows: every program of the session is served, a container's too (wex_caller_identify,
+                 * wexcaller.h, is for servers that give something by who asks) */
                 if (!GetNamedPipeClientProcessId( pipe, &client->pid )) client->pid = 0;
                 EnterCriticalSection( &state_cs );
                 added = add_client( client );

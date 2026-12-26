@@ -16,10 +16,10 @@
  *    creator add instances to a pipe nobody else may create instances of, so a second broker's create fails and it
  *    exits; FILE_FLAG_FIRST_PIPE_INSTANCE adds Windows' own refusal (B252). Clients check the server with
  *    wex_pipe_server_is once per connection, before they send anything.
- *  - A caller is the client's token the Wine server recorded when the pipe was opened, read by impersonation, cross-
- *    checked against the client process's token (identify_caller): user and session must be the broker's, package
- *    and application the same in both. Its package and application never come from a message. An elevated caller is
- *    taken by the recorded token alone and as a program without a package: it may open services, no more.
+ *  - A caller is the client's token the Wine server recorded when the pipe was opened, cross-checked at each message
+ *    against the token of who wrote it and the client process's own (identify_caller, wexcaller.h): user and session must
+ *    be the broker's, package and application the same in all. They never come from a message. An elevated caller is
+ *    a program without a package: it may open services, no more.
  *  - The relay's limits on connections and waiting opens are per process, added up over all of a process's pipes
  *    (struct process), and at most BROKER_MAX_CLIENTS pipes are served at once (a client over that waits for a pipe
  *    instance, ERROR_PIPE_BUSY): C2. So that one process cannot hold those slots with pipes that never speak, a pipe
@@ -47,21 +47,24 @@ static DWORD own_session;
 static LONG active_clients;
 static HANDLE client_slots;     /* semaphore: BROKER_MAX_CLIENTS pipe instances and client threads (C2) */
 
-/* Who opened the pipe (§2): wex_caller_identify, for the broker's own user and session. FALSE refuses the caller. */
-static BOOL identify_caller( HANDLE pipe, struct client *client )
+/* Who opened the pipe (§2): wex_caller_identify, for the broker's own user and session. IDENTIFIED: it was before, this is
+ * a later message. FALSE refuses the caller. */
+static BOOL identify_caller( HANDLE pipe, HANDLE process, struct client *client, BOOL identified )
 {
+    enum wex_caller_refusal refusal;
     struct wex_caller caller;
-    const char *why;
 
-    if (!wex_caller_identify( pipe, own_sid, own_session, TRUE, &caller, &why ))
+    if ((refusal = wex_caller_identify( pipe, process, own_sid, own_session, TRUE, &caller )))
     {
-        WARN( "pid %#lx, session %lu (own %lu): %s: refused\n", caller.pid, caller.session, own_session, why );
+        WARN( "pid %#lx, session %lu (own %lu): %s: refused\n", caller.pid, caller.session, own_session,
+              wex_caller_refusal_text( refusal ) );
         return FALSE;
     }
-    /* the process the client was counted against at connect (D1) */
-    if (caller.pid != client->pid)
+    if (identified)
     {
-        WARN( "pid %#lx: not the process that connected (%#lx): refused\n", caller.pid, client->pid );
+        /* the opener's identity stays; what an elevated or closed token takes from it could change */
+        if (caller.elevated == client->elevated && caller.packaged == client->packaged) return TRUE;
+        WARN( "pid %#lx: not the caller that it was: refused\n", caller.pid );
         return FALSE;
     }
     client->elevated = caller.elevated;
@@ -83,8 +86,9 @@ static BOOL valid_header( const struct appservice_header *hdr, DWORD size )
 
 static DWORD WINAPI client_thread( void *arg )
 {
+    struct wex_caller_pipe *connection = arg;
     struct client *client;
-    HANDLE pipe = arg, event;
+    HANDLE pipe = connection->pipe, process = NULL, event;
     BOOL identified = FALSE;
     BYTE *buffer;
     DWORD size;
@@ -106,8 +110,7 @@ static DWORD WINAPI client_thread( void *arg )
     /* D1: the pipe counts against its client process (the id the server recorded at connect) before it may send
      * anything, so one process's silent pipes hold at most BROKER_PIPES_PER_PROCESS of the BROKER_MAX_CLIENTS slots;
      * a process over that gets its pipe closed at once */
-    if (!GetNamedPipeClientProcessId( pipe, &client->pid ) || !client->pid || !relay_client_attach( client ))
-        goto gone;
+    if (!(process = wex_caller_open_process( connection, &client->pid )) || !relay_client_attach( client )) goto gone;
 
     /* a message larger than APPSERVICE_PIPE_MESSAGE (ERROR_MORE_DATA) ends the client; so does its stop event, set
      * when the relay ends it (a queue over its cap, R3), and a first message that does not come within
@@ -118,14 +121,10 @@ static DWORD WINAPI client_thread( void *arg )
     {
         const struct appservice_header *hdr = (const struct appservice_header *)buffer;
 
-        /* the opener is known once the server has seen it write */
+        /* who writes is known once the message was read, and may be another one each time */
+        if (!identify_caller( pipe, process, client, identified )) break;
         if (!identified)
         {
-            if (!identify_caller( pipe, client ))
-            {
-                WARN( "a caller of another user or session was refused\n" );
-                break;
-            }
             /* G2: its sender group; a family over its identified pipes is refused here */
             if (!relay_client_identified( client )) break;
             identified = TRUE;
@@ -156,7 +155,9 @@ done:
         free( client );
     }
     if (event) CloseHandle( event );
+    if (process) CloseHandle( process );
     free( buffer );
+    free( connection );
     DisconnectNamedPipe( pipe );
     CloseHandle( pipe );
     InterlockedDecrement( &active_clients );
@@ -201,6 +202,7 @@ int __cdecl wmain( int argc, WCHAR *argv[] )
 {
     WCHAR name[256], sddl[384], *sid_string;
     OVERLAPPED ov = {0};
+    struct wex_caller_pipe *connection;
     HANDLE token, pipe, thread;
     DWORD wait;
     BOOL first = TRUE;
@@ -275,8 +277,9 @@ int __cdecl wmain( int argc, WCHAR *argv[] )
             }
         }
         InterlockedIncrement( &active_clients );
-        if (!(thread = CreateThread( NULL, 0, client_thread, pipe, 0, NULL )))
+        if (!(connection = wex_caller_connected( pipe )) || !(thread = CreateThread( NULL, 0, client_thread, connection, 0, NULL )))
         {
+            free( connection );
             InterlockedDecrement( &active_clients );
             DisconnectNamedPipe( pipe );
             CloseHandle( pipe );

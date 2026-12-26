@@ -507,7 +507,8 @@ done:
 
 /* Who is the caller: the process that opened the pipe, as the server recorded it (the request carries no
  * identity), with the token of that process. The user the pipe reports for the client thread must be the user of
- * the process. A caller that is a standard user or elevated already is not served here. */
+ * the process. A caller that is a standard user or elevated already is not served here. (Not wex_caller_identify, wexcaller.h: the
+ * server binds the caller to the frozen request, NtQueryWexPipeCallerBinding, which is more than that gives.) */
 static DWORD identify_caller( struct request *req )
 {
     BYTE pipe_user[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE], proc_user[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];

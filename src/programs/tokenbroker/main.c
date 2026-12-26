@@ -21,6 +21,8 @@
  *  - Nothing secret is logged, also not at trace level.
  */
 
+#include "ntstatus.h"
+#define WIN32_NO_STATUS
 #include "broker.h"
 
 #include <sddl.h>
@@ -28,6 +30,7 @@
 #include "wine/debug.h"
 #include "wine/pipe.h"
 #include "wine/wex_pipe.h"
+#include "wexcaller.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(tokenbroker);
 
@@ -36,137 +39,37 @@ WINE_DEFAULT_DEBUG_CHANNEL(tokenbroker);
 BOOL CDECL __wine_elevation_enforced(void);  /* ntdll */
 
 static SID *own_sid;
+static DWORD own_session;
 static LONG active_clients;
 
-/* What a caller's token allows: CALLER_OK, CALLER_OTHER_USER (the connection is dropped), or a refusal that every
- * request of the connection is answered with (a restricted token, an integrity level below medium, an AppContainer:
- * sandboxed code that must not get the user's tokens). */
 C_ASSERT( WEX_PIPE_FSCTL_OPENER_TOKEN == FSCTL_WINE_PIPE_GET_CLIENT_TOKEN );
 
-enum caller_check
+/* Who wrote the request that was just read (wexcaller.h). FALSE drops the connection. With TRUE, a KIND that is not an ordinary one is
+ * sandboxed code, which must not get the user's tokens: its request is answered with a refusal. */
+static BOOL check_caller( HANDLE pipe, HANDLE process, enum wex_token_kind *kind )
 {
-    CALLER_OK,
-    CALLER_OTHER_USER,
-    CALLER_RESTRICTED,
-    CALLER_LOW_INTEGRITY,
-    CALLER_APPCONTAINER,
-};
+    enum wex_caller_refusal refusal;
+    struct wex_caller caller;
 
-static enum caller_check check_token( HANDLE token )
-{
-    char buffer[sizeof(TOKEN_MANDATORY_LABEL) + SECURITY_MAX_SID_SIZE];
-    TOKEN_MANDATORY_LABEL *label = (TOKEN_MANDATORY_LABEL *)buffer;
-    DWORD len, app_container = 0, rid;
-    BOOL same;
-    SID *sid;
-
-    if (!(sid = token_user_sid( token ))) return CALLER_OTHER_USER;
-    same = EqualSid( sid, own_sid );
-    free( sid );
-    if (!same) return CALLER_OTHER_USER;
-    if (IsTokenRestricted( token )) return CALLER_RESTRICTED;
-    /* an integrity level that cannot be read counts as low: the check fails closed */
-    if (!GetTokenInformation( token, TokenIntegrityLevel, buffer, sizeof(buffer), &len ) ||
-        !*GetSidSubAuthorityCount( label->Label.Sid ))
-        return CALLER_LOW_INTEGRITY;
-    rid = *GetSidSubAuthority( label->Label.Sid, *GetSidSubAuthorityCount( label->Label.Sid ) - 1 );
-    if (rid < SECURITY_MANDATORY_MEDIUM_RID) return CALLER_LOW_INTEGRITY;
-    if (GetTokenInformation( token, TokenIsAppContainer, &app_container, sizeof(app_container), &len ) &&
-        app_container)
-        return CALLER_APPCONTAINER;
-    return CALLER_OK;
+    refusal = wex_caller_identify( pipe, process, own_sid, own_session, TRUE, &caller );
+    *kind = caller.kind;
+    if (*kind == WEX_KIND_CONTAINER || *kind == WEX_KIND_RESTRICTED || *kind == WEX_KIND_LOW)
+    {
+        WARN( "pid %#lx: a sandboxed client is refused (%u)\n", caller.pid, *kind );
+        return refusal != WEX_REFUSED_OTHER;
+    }
+    if (refusal) WARN( "pid %#lx, session %lu: %s: refused\n", caller.pid, caller.session, wex_caller_refusal_text( refusal ) );
+    return !refusal;
 }
 
-/* The pipe's client process, opened once when the connection is taken and held for it (B255): a held handle keeps
- * the process object, so its PID cannot be given to another process while the connection lasts, and a process created
- * after the connection was seen (a PID reused between the client's exit and this open) is refused. Only a
- * connection-bound query closes the rest of that window (B256). The limited query right is enough to read a process's
- * token (server/token.c, open_token), and the only one the broker gets on an elevated process. */
-static HANDLE open_client( HANDLE pipe, const FILETIME *connected )
+/* the answer to a request of sandboxed code */
+static void refuse( const struct request *req, enum wex_token_kind kind, struct reply *reply )
 {
-    FILETIME created, exited, kernel, user;
-    ULONG pid = 0;
-    HANDLE process;
+    const WCHAR *message = L"Wine's token broker does not serve programs below medium integrity.";
 
-    if (!GetNamedPipeClientProcessId( pipe, &pid ) || !pid ||
-        !(process = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid )))
-        return NULL;
-    if (!GetProcessTimes( process, &created, &exited, &kernel, &user ) || CompareFileTime( &created, connected ) > 0)
-    {
-        WARN( "the pipe's client process %lu was created after the connection: refused\n", pid );
-        CloseHandle( process );
-        return NULL;
-    }
-    return process;
-}
-
-/* the integrity level of a token, 0 when it cannot be read */
-static DWORD token_integrity( HANDLE token )
-{
-    char buffer[sizeof(TOKEN_MANDATORY_LABEL) + SECURITY_MAX_SID_SIZE];
-    TOKEN_MANDATORY_LABEL *label = (TOKEN_MANDATORY_LABEL *)buffer;
-    DWORD len;
-
-    if (!GetTokenInformation( token, TokenIntegrityLevel, buffer, sizeof(buffer), &len ) ||
-        !*GetSidSubAuthorityCount( label->Label.Sid ))
-        return 0;
-    return *GetSidSubAuthority( label->Label.Sid, *GetSidSubAuthorityCount( label->Label.Sid ) - 1 );
-}
-
-/* The caller at the other end of the pipe. Its process's primary token is checked, and the token impersonation gives:
- * since B147 the client's own token, recorded when it opened the pipe (its thread's, possibly impersonating someone
- * else), bound to the connection. Both must pass. The primary token of an elevated process is closed to the broker, as
- * to all of the user's limited processes. Any process can close its own, too: so the Wine server is asked for the token
- * the pipe was opened with, which the client can neither close nor change by who writes into the pipe later. It takes the
- * primary token's place, and both must be elevated ones. */
-static enum caller_check check_caller( HANDLE pipe, HANDLE process )
-{
-    enum caller_check ret;
-    BOOL closed = FALSE;
-    HANDLE token;
-
-    if (!process) return CALLER_OTHER_USER;
-    if (OpenProcessToken( process, TOKEN_QUERY, &token ))
-    {
-        ret = check_token( token );
-        CloseHandle( token );
-        if (ret != CALLER_OK) return ret;
-    }
-    else if (GetLastError() == ERROR_ACCESS_DENIED)
-    {
-        closed = TRUE;
-        if (!(token = wex_pipe_opener_token( pipe ))) return CALLER_OTHER_USER;
-        ret = check_token( token );
-        if (ret == CALLER_OK && token_integrity( token ) < SECURITY_MANDATORY_HIGH_RID) ret = CALLER_OTHER_USER;
-        CloseHandle( token );
-        if (ret != CALLER_OK) return ret;
-    }
-    else return CALLER_OTHER_USER;
-
-    if (!ImpersonateNamedPipeClient( pipe )) return CALLER_OTHER_USER;
-    if (OpenThreadToken( GetCurrentThread(), TOKEN_QUERY, TRUE, &token ))
-    {
-        ret = check_token( token );
-        if (ret == CALLER_OK && closed && token_integrity( token ) < SECURITY_MANDATORY_HIGH_RID) ret = CALLER_OTHER_USER;
-        CloseHandle( token );
-    }
-    else ret = CALLER_OTHER_USER;
-    wex_revert_to_self();
-    return ret;
-}
-
-/* the answer to every request of a caller that is refused */
-static void refuse( const struct request *req, enum caller_check check, struct reply *reply )
-{
-    static const WCHAR *messages[] =
-    {
-        NULL, NULL,
-        L"Wine's token broker does not serve programs with a restricted token.",
-        L"Wine's token broker does not serve programs below medium integrity.",
-        L"Wine's token broker does not serve AppContainer programs.",
-    };
-
-    reply_failure( reply, req->kind, E_ACCESSDENIED, messages[check] );
+    if (kind == WEX_KIND_CONTAINER) message = L"Wine's token broker does not serve AppContainer programs.";
+    if (kind == WEX_KIND_RESTRICTED) message = L"Wine's token broker does not serve programs with a restricted token.";
+    reply_failure( reply, req->kind, E_ACCESSDENIED, message );
 }
 
 /* the request's fields as NUL-terminated strings, its properties as pairs */
@@ -298,29 +201,22 @@ static WCHAR *client_program( HANDLE process )
     return strdupW( path );
 }
 
-struct client
-{
-    HANDLE   pipe;
-    FILETIME connected;  /* when the connection was seen, before the client thread started */
-};
-
 static DWORD WINAPI client_thread( void *arg )
 {
-    struct client *client = arg;
+    struct wex_caller_pipe *client = arg;
     HANDLE pipe = client->pipe, process;
     struct request req;
     struct reply reply;
     char *buffer, *out;
     DWORD size, done, out_size;
     HANDLE event;
-    enum caller_check check = CALLER_OK;
-    BOOL checked = FALSE, ok;
-    ULONG pid = 0;
+    enum wex_token_kind kind;
+    BOOL ok;
+    ULONG pid;
 
     /* a pipe's client process is fixed for the connection: opened now, before anything is read, and held (B255) */
-    process = open_client( pipe, &client->connected );
+    process = wex_caller_open_process( client, &pid );
     free( client );
-    pid = process ? GetProcessId( process ) : 0;
     buffer = malloc( TOKENBROKER_MAX_MESSAGE );
     out = malloc( TOKENBROKER_MAX_MESSAGE );
     event = CreateEventW( NULL, TRUE, FALSE, NULL );
@@ -328,17 +224,8 @@ static DWORD WINAPI client_thread( void *arg )
     /* a client may stay connected between requests: the read waits as long as it does */
     while (!wex_pipe_io( pipe, FALSE, buffer, TOKENBROKER_MAX_MESSAGE, &size, event, INFINITE ))
     {
-        /* the client can be impersonated once something was read from it */
-        if (!checked)
-        {
-            checked = TRUE;
-            if ((check = check_caller( pipe, process )) == CALLER_OTHER_USER)
-            {
-                WARN( "a client of another user was refused\n" );
-                break;
-            }
-            if (check != CALLER_OK) WARN( "a sandboxed client is refused (%u)\n", check );
-        }
+        /* the client can be impersonated once something was read from it, and may be another one at each request */
+        if (!check_caller( pipe, process, &kind )) break;
         if (!parse_request( buffer, size, &req ))
         {
             WARN( "a malformed request was refused\n" );
@@ -350,7 +237,7 @@ static DWORD WINAPI client_thread( void *arg )
                req.kind, req.prompt, req.window );
         if (req.kind == TOKENBROKER_REQUEST_TOKEN) req.program_path = client_program( process );
         memset( &reply, 0, sizeof(reply) );
-        if (check != CALLER_OK && req.kind != TOKENBROKER_HELLO) refuse( &req, check, &reply );
+        if (kind != WEX_KIND_ORDINARY && req.kind != TOKENBROKER_HELLO) refuse( &req, kind, &reply );
         else answer( &req, &reply );
         ok = build_reply( (struct tokenbroker_request *)buffer, &reply, out, &out_size );
         if (!ok)
@@ -392,11 +279,11 @@ int __cdecl wmain( int argc, WCHAR *argv[] )
     WCHAR name[256], sddl[256], *sid_string;
     OVERLAPPED ov = {0};
     HANDLE token, pipe, thread;
-    struct client *client;
-    DWORD session = 0, wait;
+    struct wex_caller_pipe *client;
+    DWORD wait;
     BOOL first = TRUE;
 
-    if (ProcessIdToSessionId( GetCurrentProcessId(), &session ) && !session)
+    if (!ProcessIdToSessionId( GetCurrentProcessId(), &own_session ) || !own_session)
     {
         ERR( "the token broker does not run in session 0\n" );
         return 1;
@@ -461,14 +348,12 @@ int __cdecl wmain( int argc, WCHAR *argv[] )
                 continue;
             }
         }
-        if (!(client = malloc( sizeof(*client) )))
+        if (!(client = wex_caller_connected( pipe )))
         {
             DisconnectNamedPipe( pipe );
             CloseHandle( pipe );
             continue;
         }
-        client->pipe = pipe;
-        GetSystemTimeAsFileTime( &client->connected );
         InterlockedIncrement( &active_clients );
         if (!(thread = CreateThread( NULL, 0, client_thread, client, 0, NULL )))
         {

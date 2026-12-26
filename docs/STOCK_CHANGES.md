@@ -6,6 +6,14 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## wex_pipe.h: what narrows a token (Wine branch `claude/shared-checks-wine`, 2026-12-26)
+
+* `include/wine/wex_pipe.h`: `wex_token_kind()` says container, restricted, below medium or not readable; `wex_token_is_ordinary()` is its BOOL form and answers as before.
+  `wex_token_integrity()`.
+* WineExplorer: `wex_caller_identify()` (`src/include/wexcaller.h`) is the one check of who calls a broker of the user's, for the token broker too, at each request
+  (docs/SHARED_CHECKS.md, W5). The token broker's own check is gone.
+* Tests: `windows.security.authentication.web.core` (`test_broker_second_writer`), brokertest ("handed over").
+
 ## server: one reader of the protector file (Wine branch `claude/shared-checks-wine`, 2026-12-26)
 
 * `include/wine/wex_protect_file.h`, new: the format's numbers and its reader, a walk without copies. `server/wex_protect.c` and `src/pam_wexprotect/wexprot.c` had a reader each. Each side

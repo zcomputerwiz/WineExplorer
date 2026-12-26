@@ -24,15 +24,22 @@ broker. `check_caller()` in `src/programs/tokenbroker/main.c` is the token broke
 
 1. **The identity is the opener's token** (`wex_pipe_opener_token()`), always. It is the only one of the three that the client can neither close nor change, and no process id
    that is used again touches it.
-2. The impersonated token (who wrote last) and the client process's own token are cross-checks, and both have to agree with it: user, session, package, and elevation. The
-   process's token may be missing for one reason only, "access denied", and only when the opener's and the impersonated token are both elevated.
-3. **Elevated** means what the token broker means by it: `TokenIsElevated` and High integrity, in both tokens.
+2. (As built.) The impersonated token (who wrote last) and the client process's own token are cross-checks, and both have to agree with it: user, session, package, and elevation. The
+   process's token may be missing for one reason only, "access denied", and only when the opener's and the impersonated token are both of High integrity and nothing narrows them.
+3. **What High means here** is what the token broker means by it: the integrity, in both tokens. Draft 2 asked for `TokenIsElevated` as well. That was wrong: where elevation is
+   off, programs are of High integrity and `TokenIsElevated` says no, and the token broker's test has such a program with a closed token served. `TokenIsElevated` has to agree
+   among the three tokens, and a server's "elevated" is that one, as before. A caller whose process token is missing has no package.
 4. A pipe that one program opened and another one writes into, where one is elevated and the other not, is **refused**, in both directions. Nothing of ours hands such a pipe over.
 5. It is called **for each request**, not once for the connection, since the impersonated token changes with each write. The process handle comes from the first call and
-   is kept as long as the connection: `wex_caller_open_process()`, the token broker's `open_client()`, which refuses a process younger than the connection.
-6. It says why it refuses with a code: another user or session, restricted, below medium, container, not readable. The code for the middle three comes from a variant of
-   `wex_token_is_ordinary()` in `wex_pipe.h`, which stays as its BOOL form. The token broker answers with a message for these three and drops the connection for the others, as today.
+   is kept as long as the connection (a held process keeps its token after its end, so a program that ends right after its request is still known): `wex_caller_open_process()`, the token broker's `open_client()`, which refuses a process younger than the connection.
+6. It says why it refuses with a code: another user or session, tokens that do not agree, not readable. What narrows a caller (container, restricted, below medium) is no refusal
+   by itself, since three of the four servers have clients in containers: it stands in the caller's `kind`, also when he is refused. It comes from `wex_token_kind()` in
+   `wex_pipe.h`; `wex_token_is_ordinary()` stays as its BOOL form. The token broker answers with a message for these three and drops the connection for the others, as today.
 7. The token broker uses all this and loses `check_token()`, `open_client()`, `token_integrity()` and `check_caller()`.
+
+**What the second token cannot see.** A client that opens with a quality of service and without dynamic tracking is seen as it was at the open, on Windows too, and
+`wex_pipe_connect()` opens so. Whoever writes into such a pipe later passes for the opener. The check of 4 and 5 therefore finds a pipe that was handed over by mistake or by a
+program that does not hide it; a program that wants to lend its own identity can, as it could by passing the message on. Nobody gets more than the opener has.
 
 What changes for programs: nothing for an ordinary or an elevated one. A caller whose token cannot be read is refused by the token broker too. The header stays in `src/include`:
 every user of it is a program or DLL of ours, and assembled trees have it in `wine/include`.
@@ -43,7 +50,8 @@ frozen request through the server (`NtQueryWexPipeCallerBinding`), which is more
 a line that names this function and says why it does not use it.
 
 **Tests.** brokertest, the start pipe's and the token broker's tests have to pass as they are. New: the handed-over pipe in both directions, refused; and a second write by another
-program on a connection whose first request was good, refused at that request.
+program on a connection whose first request was good, refused at that request (brokertest, "handed over"). The token broker: a restricted thread's request on a connection that has
+been served is refused, and the program's next one is served (web_core, `test_broker_second_writer`).
 
 ## W6: the WEXPROT file
 

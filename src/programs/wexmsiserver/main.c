@@ -95,7 +95,8 @@ struct caller
     WCHAR  session[16];
 };
 
-/* who asks, for the events: the account and the session, whatever the verdict */
+/* who asks, for the events: the account and the session, whatever the verdict. (The verdict is the caller's class, which only the server can
+ * tell in session 0; wex_caller_identify, wexcaller.h, is for servers that run as the user.) */
 static void identify( HANDLE pipe, struct caller *caller )
 {
     BYTE user_buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
