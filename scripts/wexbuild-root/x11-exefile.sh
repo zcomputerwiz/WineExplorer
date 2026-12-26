@@ -69,10 +69,14 @@ for from in 64 32; do for to in 64 32; do
     probe $from launch plain "$t" >>"$OUT/launch.log"
     started "$from to $to bit, without arguments" "$u" probe$from.exe 'C:\tools' "\"$t\""
     # "%1" %* without arguments leaves the blank, as on Windows
-    for verb in open runas; do
-        probe $from launch "menu:$verb" "$t" >>"$OUT/launch.log"
-        started "$from to $to bit, \"$verb\" in the context menu" "$u" probe$from.exe 'C:\my dir' "\"$t\" "
-    done
+    probe $from launch menu:open "$t" >>"$OUT/launch.log"
+    started "$from to $to bit, \"open\" in the context menu, no directory given" "$u" probe$from.exe 'C:\tools' "\"$t\" "
+    probe $from launch menu:open "$t" "" 'C:\windows' >>"$OUT/launch.log"
+    started "$from to $to bit, \"open\" in the context menu, with a directory" "$u" probe$from.exe 'C:\windows' "\"$t\" "
+    # Not the directory given but the caller's own: shell32 hands that to the elevation broker as well, which starts the program there
+    # (wexelevate, req->cwd). Windows starts it in system32. The broker itself is not in this test.
+    probe $from launch menu:runas "$t" "" 'C:\windows' >>"$OUT/launch.log"
+    started "$from to $to bit, \"runas\" in the context menu, with a directory" "$u" probe$from.exe 'C:\tools' "\"$t\" "
 done; done
 
 t='C:\my dir\target 64.exe'; u="$C/my dir/target 64.exe"
@@ -108,7 +112,7 @@ echo "NOTE the pictures of system32: $(probe 64 time 'C:\windows\system32')"
 echo "-- the desktop"
 probe 64 link "C:\\users\\$(id -un)\\Desktop\\target b.lnk" 'C:\users\'"$(id -un)"'\Desktop\target a.exe' 'from the shortcut'
 timeout 60 ./server/wineserver -w
-# the shell's own current directory is C:\tools: the desktop names none for what it starts
+# the shell's own current directory is C:\tools, so that a program that starts there shows it
 (cd "$C/tools" && timeout 900 "$W/wine" explorer.exe /desktop=Default,1280x800 /shell >"$OUT/shell.log" 2>&1 &)
 till 240 '[ "$(import -window root -crop 60x24+0+775 +repage -format %k info:-)" -gt 3 ]' || bad "no taskbar"
 sleep 5; xdotool mousemove 900 600; sleep 0.5; import -window root "$OUT/desktop.png"
@@ -121,12 +125,12 @@ n=$(coloured desktop 81x81+0+486)
 [ "$n" -gt 500 ] && ok "so has the shortcut to it, with the arrow ($n pixels)" || bad "$n pixels of the shortcut on the desktop have the program's colour"
 DW='C:\users\'"$(id -un)"'\Desktop'; t="$DW\\target a.exe"; u="$D/target a.exe"
 xdotool mousemove 40 425 click --repeat 2 --delay 100 1
-started "a double click" "$u" explorer.exe 'C:\tools' "\"$t\""
+started "a double click" "$u" explorer.exe "$DW" "\"$t\""
 xdotool mousemove 40 506 click --repeat 2 --delay 100 1
 started "a double click on the shortcut" "$u" explorer.exe 'C:\tools' "\"$t\" from the shortcut"
 xdotool mousemove 900 600 click 1; sleep 0.3; xdotool mousemove 40 425 click 3; sleep 1; import -window root "$OUT/menu.png"
 xdotool key Down Return
-started "Open in its menu" "$u" explorer.exe 'C:\tools' "\"$t\""
+started "Open in its menu" "$u" explorer.exe "$DW" "\"$t\""
 xdotool mousemove 900 600 click 1; sleep 0.3; xdotool key super+r; sleep 2
 xdotool type --delay 20 '"C:\my dir\target 64.exe" one "two words"'; import -window root "$OUT/run.png"; xdotool key Return
 started "the Run dialog" "$C/my dir/target 64.exe" explorer.exe 'C:\my dir' '"C:\my dir\target 64.exe" one "two words"'
@@ -143,6 +147,10 @@ xdotool mousemove 242 150 click --repeat 2 --delay 100 1
 started "a double click in the window" "$u" explorer.exe 'C:\folder' "\"$t\""
 xdotool mousemove 242 150 click 3; sleep 1; import -window root "$OUT/folder-menu.png"; xdotool key Down Return
 started "Open in the window's menu" "$u" explorer.exe 'C:\folder' "\"$t\" "
+xdotool mousemove 242 150 click 3; sleep 1; xdotool key Down Down Return
+started "Run as in the window's menu: the shell's own directory" "$u" explorer.exe 'C:\tools' "\"$t\" "
+xdotool mousemove 242 150 click 1; sleep 0.3; xdotool key alt+f; sleep 1; import -window root "$OUT/file-menu.png"; xdotool key Return
+started "Open in the window's File menu" "$u" explorer.exe 'C:\folder' "\"$t\" "
 xdotool mousemove 242 150 click 3; sleep 1; xdotool key Up Return
 till 40 'xdotool search --onlyvisible --name "Properties$" >/dev/null 2>&1' && ok "its Properties open" || bad "no Properties"
 sleep 1; import -window root "$OUT/properties.png"; xdotool key Escape; sleep 0.5

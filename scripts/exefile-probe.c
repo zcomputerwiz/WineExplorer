@@ -4,7 +4,7 @@
  * A copy whose name begins with "target" only writes one line to <its own path>.log: who started it, in which directory, with which
  * command line. Under any other name:
  *   launch HOW FILE [PARAMETERS [DIRECTORY]]   starts FILE. HOW: plain, open, runas, .exe or exefile (as the class), .exe:runas,
- *                                              idlist (as a double click in a folder window), menu:VERB (the item's context menu)
+ *                                              idlist (as a double click in a folder window), menu:VERB (the item's context menu; no parameters)
  *   info FILE...         type, and whether the picture is the general one of a document
  *   menu FILE            the verbs of the context menu, the default one with a star
  *   assoc                what AssocQueryString and FindExecutable say
@@ -69,9 +69,9 @@ static HRESULT item_menu(const WCHAR *path, IContextMenu **menu)
 }
 
 /* prints the menu, or invokes the item of the verb */
-static int use_menu(const WCHAR *path, const WCHAR *invoke)
+static int use_menu(const WCHAR *path, const WCHAR *invoke, const WCHAR *dir)
 {
-    CMINVOKECOMMANDINFO info = { sizeof(info) };
+    CMINVOKECOMMANDINFOEX info = { sizeof(info), CMIC_MASK_UNICODE };
     WCHAR verb[64];
     IContextMenu *menu;
     HMENU popup = CreatePopupMenu();
@@ -89,8 +89,10 @@ static int use_menu(const WCHAR *path, const WCHAR *invoke)
         else if (!lstrcmpiW(verb, invoke))
         {
             info.lpVerb = MAKEINTRESOURCEA(id - 1);
+            info.lpVerbW = MAKEINTRESOURCEW(id - 1);
+            info.lpDirectoryW = dir;
             info.nShow = SW_SHOWNORMAL;
-            ret = FAILED(IContextMenu_InvokeCommand(menu, &info));
+            ret = FAILED(IContextMenu_InvokeCommand(menu, (CMINVOKECOMMANDINFO *)&info));
             Sleep(3000);   /* the program is to find its parent */
             break;
         }
@@ -106,7 +108,7 @@ static int launch(const WCHAR *how, const WCHAR *file, const WCHAR *params, cons
     SHELLEXECUTEINFOW sei = { sizeof(sei) };
     WCHAR class[32];
 
-    if (!wcsncmp(how, L"menu:", 5)) return use_menu(file, how + 5);
+    if (!wcsncmp(how, L"menu:", 5)) return use_menu(file, how + 5, dir);
     sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
     sei.lpFile = file;
     sei.lpParameters = params;
@@ -224,7 +226,7 @@ int wmain(int argc, WCHAR **argv)
     if (argc > 3 && !wcscmp(argv[1], L"launch"))
         return launch(argv[2], argv[3], argc > 4 ? argv[4] : NULL, argc > 5 ? argv[5] : NULL);
     if (argc > 2 && !wcscmp(argv[1], L"info")) { for (i = 2; i < argc; i++) info(argv[i]); return 0; }
-    if (argc > 2 && !wcscmp(argv[1], L"menu")) return use_menu(argv[2], NULL);
+    if (argc > 2 && !wcscmp(argv[1], L"menu")) return use_menu(argv[2], NULL, NULL);
     if (argc > 1 && !wcscmp(argv[1], L"assoc")) return assoc();
     if (argc > 4 && !wcscmp(argv[1], L"link")) return make_link(argv[2], argv[3], argv[4]);
     if (argc > 2 && !wcscmp(argv[1], L"time")) return time_pictures(argv[2]);

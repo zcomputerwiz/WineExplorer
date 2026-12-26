@@ -13303,8 +13303,14 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
 - What it does not change: how programs start. `SHELL_FindExecutable` takes `exe pif bat cmd com` by the extension before it looks at the registry, whatever the class says (on Windows
   a wrong class, also in `HKCU`, keeps programs from starting). With the class named, `"%1" %*` becomes the command line of the program itself: there is no second process and no loop.
 - `ShellExecuteEx` now looks at `exefile\shellex\ContextMenuHandlers`, as it does for every type with a class, and asks a handler that is registered there under its CLSID. We register none.
-- `dlls/shell32/shlview_cmenu.c` (`execute_verb`): a verb of the context menu runs in the item's folder, as a double click does. "Open" of a program is new there and would have
-  started it in the shell's own directory.
+- `dlls/shell32/shlview_cmenu.c` (`ItemMenu_InvokeCommand`, `execute_verb`): a verb runs in the directory that the call names (`lpDirectory`, or `lpDirectoryW` of the EX structure with
+  `CMIC_MASK_UNICODE`), else in the caller's own, as measured on Windows 11. `nShow` of the call counts too; 0 is taken for "not set" and shows the program, because callers that clear
+  the structure and never set it were common while it was ignored (shell32's own folder view was one). So SW_HIDE cannot be asked for here.
+- `dlls/shell32/shlview.c` (`ShellView_DoContextMenu`, new `get_folder_path`): the folder view gives its folder and `SW_SHOWNORMAL` with the call. "Open" of a program is new in that menu and
+  would have started it in the shell's own directory. Enter and a double click take the folder from the same place; before, they asked for attributes with a mask that was not set. The File
+  menu of our folder window (`src/dlls/wexbrowse/browser_ui.c`) gives it too.
+- Not for `runas`: the directory of the call is left out, and shell32 gives the caller's own to the elevation broker (`execute_with_broker`), which starts the program there. Windows
+  starts it in system32.
 - Not taken over from Windows: `Content Type`, `PersistentHandler`, `EditFlags` (our File Types page looks at one bit, which is not set there), `IsolatedCommand`, `runasuser`; the classes
   of `.com`, `.scr`, `.pif` and `.dll`. `AssocQueryString(ASSOCSTR_EXECUTABLE)` still fails for `.exe`; Windows returns `%1`.
-- Test: `dlls/shell32/tests/shlexec.c` (`test_exe_class`; two failures of `test_exes` with the class `.exe` are gone, and one of `shlfileop.c`), `scripts/wexbuild-root/x11-exefile.sh`.
+- Test: `dlls/shell32/tests/shlexec.c` (`test_exe_class`, `test_context_menu_directory`; two failures of `test_exes` with the class `.exe` are gone, and one of `shlfileop.c`), `scripts/wexbuild-root/x11-exefile.sh`.
