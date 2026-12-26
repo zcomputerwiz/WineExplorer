@@ -2,7 +2,7 @@
 <!-- Copyright 2026 WineExplorer contributors -->
 # Shared checks: the second round (W5, W6, W9, W15)
 
-Draft 1, 2026-12-26, for the Session 0 reviewer. LOCAL ONLY. Read on batch 1275 (Wine e57106ee); nothing here is measured or built yet.
+Draft 2, 2026-12-26, with the Session 0 reviewer's answers to draft 1. LOCAL ONLY, for batch 1277. Read on batch 1275 (Wine e57106ee); nothing here is built yet.
 
 The first round (W1, W7, W8, W10) is in the pair for 1276. Batch 1275 already has two things that this round needed: `wex_pipe_user_sddl()` for the descriptor
 of a user's broker, and `wex_revert_to_self()`, which ends the process when an impersonation cannot be ended. All callers named below use them. `wexmsiserver`'s
@@ -20,21 +20,30 @@ broker. `check_caller()` in `src/programs/tokenbroker/main.c` is the token broke
 | A process id that was used again | both tokens must agree | holds the process, and refuses one that is younger than the connection |
 | The session | compared | not compared |
 
-**Proposal.** `wex_caller_identify()` stays the one function, with every row's stricter side:
+**Agreed.** `wex_caller_identify()` stays the one function. There is one way through it:
 
-1. For an elevated client it takes `wex_pipe_opener_token()` in place of the process token, and wants both that one and the impersonated one elevated, ordinary, and of
-   the same user and session.
-2. It gets the process handle once (`wex_caller_open_process()`, the token broker's `open_client()`, moved), with the time of the connection. The caller keeps the handle
-   as long as the connection.
-3. It says why it refuses as a code, not only as a text: another user or session, restricted, below medium, container, not readable. The token broker answers each request
-   with a message for three of them, and drops the connection for the others, as today.
-4. The token broker uses it and loses `check_token()`, `open_client()`, `token_integrity()` and `check_caller()`.
+1. **The identity is the opener's token** (`wex_pipe_opener_token()`), always. It is the only one of the three that the client can neither close nor change, and no process id
+   that is used again touches it.
+2. The impersonated token (who wrote last) and the client process's own token are cross-checks, and both have to agree with it: user, session, package, and elevation. The
+   process's token may be missing for one reason only, "access denied", and only when the opener's and the impersonated token are both elevated.
+3. **Elevated** means what the token broker means by it: `TokenIsElevated` and High integrity, in both tokens.
+4. A pipe that one program opened and another one writes into, where one is elevated and the other not, is **refused**, in both directions. Nothing of ours hands such a pipe over.
+5. It is called **for each request**, not once for the connection, since the impersonated token changes with each write. The process handle comes from the first call and
+   is kept as long as the connection: `wex_caller_open_process()`, the token broker's `open_client()`, which refuses a process younger than the connection.
+6. It says why it refuses with a code: another user or session, restricted, below medium, container, not readable. The code for the middle three comes from a variant of
+   `wex_token_is_ordinary()` in `wex_pipe.h`, which stays as its BOOL form. The token broker answers with a message for these three and drops the connection for the others, as today.
+7. The token broker uses all this and loses `check_token()`, `open_client()`, `token_integrity()` and `check_caller()`.
 
 What changes for programs: nothing for an ordinary or an elevated one. A caller whose token cannot be read is refused by the token broker too. The header stays in `src/include`:
 every user of it is a program or DLL of ours, and assembled trees have it in `wine/include`.
 
-**Tests.** brokertest, the start pipe's and the token broker's tests have to pass as they are. New: a client that opens the pipe unelevated and hands it to an elevated program
-that writes into it; it must count as what opened it.
+**What stays outside, and why.** Three more places ask who is calling in their own words. `wexelevate` (`main.c`, `identify_caller` and `admit_caller`; `broker0.c`) binds the caller to a
+frozen request through the server (`NtQueryWexPipeCallerBinding`), which is more than this function gives. `wexmsiserver` is a service of session 0 and asks for the caller's class
+(`wex_caller_class_of_pipe()`), which only the server can tell there. `dwm.c` serves every program of the session, containers too, and needs only the user and the session. Each gets
+a line that names this function and says why it does not use it.
+
+**Tests.** brokertest, the start pipe's and the token broker's tests have to pass as they are. New: the handed-over pipe in both directions, refused; and a second write by another
+program on a connection whose first request was good, refused at that request.
 
 ## W6: the WEXPROT file
 
@@ -44,7 +53,8 @@ opens can be closed to the server.
 
 **Proposal.** `include/wine/wex_protect_file.h`, plain C, under the rule of `wex_accounts_map.h` (GPL, never for a DLL of Wine): the constants, and one reader that walks the file
 and calls a function for each record and each protector, without allocating. The server's function takes the first "file" protector **whose check value is right**; the
-module's fills its structures as now. HMAC stays with each side (its own code there, libsodium here), since the check value is computed in that function. The two writers
+module's fills its structures as now. When two records have the same id, the first counts, for both. The check value is computed for the record that is wanted, not
+for every one. HMAC stays with each side (its own code there, libsodium here), since the check value is computed in that function. The two writers
 stay apart: the server writes one kind of file only, a new one with one record. Rules for the folder and for the temporary file are left for later.
 
 **Tests.** `make check` of the module; `s0_dpapi` and `s0_dpapi_logon`; new: a file with a wrong "file" protector before the right one, opened by both; and every
@@ -60,8 +70,10 @@ that the file is no link. The broker, which then approves every elevation of an 
 
 1. `include/wine/wex_bootmode.h`, native: one function that gives normal, safe, safenet or safecmd, with the server's checks. The server and the launcher use it. The
    launcher goes on leaving safecmd out; that is its own decision and stays in its code.
-2. The broker and wineboot ask their server: a second field, `boot_mode`, at the end of the reply of `get_elevation_policy`. It fits into the padding of the reply, so its size
+2. The numbers of the modes are in a part of that header that PE code can use too (as `WEX_CALLER_CONSTANTS_ONLY` in `wex_caller.h`).
+3. The broker and wineboot ask their server: a second field, `boot_mode`, at the end of the reply of `get_elevation_policy`. It fits into the padding of the reply, so its size
    and the protocol number stay. A server from before an update answers 0, normal, and that is true: nobody updates in Safe Mode.
+   A request that fails counts as a normal start, so the prompt stays.
 
 **Tests.** `test_safemode.py`, `c7_policy0`; new in the suite: the file owned by a user, or a link, does not take the prompt away.
 
@@ -70,19 +82,24 @@ that the file is no link. The broker, which then approves every elevation of an 
 **Today.** `dlls/netapi32/wexaccounts.c` and `dlls/msi/syshost.c` read a service's answer without a limit. When the service hangs, so does the program. msi also still
 asks for GENERIC_WRITE, which netapi32 no longer does; wexmsiserver's descriptor grants that without the right to make instances.
 
-**Proposal.** Use `wex_pipe_connect()` and `wex_pipe_transact()` in netapi32, with 60 s for the answer: the helper has 15 s and the wait for the accounts map about 10. After
-that the caller gets 1722, as for a service that is not there. In msi only the start gets a limit (connection, answer to the request, READY: 60 s each); the frames
-after it have none, because a custom action may take as long as it likes, and a host that dies ends the pipe. OS-145 (15 s for session 0's services to come back) goes in
-here too, before the failure is logged. The servers stay as they are.
+**Agreed.** Limits, with errors that say how far the call got:
 
-**Tests.** A stand-in for the service that accepts and says nothing: netapi32 answers 1722 after its time; msi's action fails and the install is undone.
+1. netapi32 uses `wex_pipe_connect()` and a transaction with **one** deadline of 60 s for the write and the read together (`wex_pipe_transact()` has the limit for each; it gets a
+   variant with a deadline). The helper has 15 s and the wait for the accounts map about 10.
+2. `wex_pipe_connect()` waits only while the pipe is busy, and returns at once when it is not there. So the round of about three seconds that netapi32 has today stays around it, for
+   a service that is just starting.
+3. **1722** (`RPC_S_SERVER_UNAVAILABLE`) until the request is written: nobody was there. **1726** (`RPC_S_CALL_FAILED`) after that: the change may have been carried out. That goes for the
+   deadline and for a read that fails, which answers 1722 today. Whoever compares with 1722 is looked at (nusrmgr, oobe, our scripts): after 1726 they read the list again
+   and do not repeat the change.
+4. In msi only the start gets a limit: 60 s for the answer to the request and 60 s for READY. The frames after it have none, because a custom action may take as long as it likes, and a
+   host that dies ends the pipe. A host that becomes ready after the client has given up finds the pipe closed, ends, and runs nothing. How long the start took is logged.
+5. OS-145 goes in here too: 15 s for session 0's services to come back before the failure is logged.
+
+The servers stay as they are.
+
+**Tests.** A stand-in for the service that accepts and says nothing: netapi32 answers 1726 after its time, and 1722 when nobody is there. msi's action fails and the install is undone; a
+host that comes too late runs nothing.
 
 ## Order
 
 W9 and W15 first, since they are small and touch no secret. Then W6. W5 last and alone: it is the one where a mistake lets somebody in.
-
-## Questions for the reviewer
-
-1. W5: is it right that the opener's token replaces the process token only for elevated clients? One could ask for it always; then the process token would be the cross-check.
-2. W9: is the field in `get_elevation_policy` acceptable, or do you prefer a request of its own?
-3. W15: 1722 after 60 s for a change that the service may still carry out: is that acceptable for NetUserAdd, or should it be an error of its own ("not known")?
