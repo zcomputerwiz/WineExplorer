@@ -8,8 +8,8 @@
  * This file: the process, the pipe and the protocol (wine/tokenbroker.h, step 1 of the plan). The providers, the
  * cache and the sign-in (steps 2 to 4) are in provider.c, cache.c, oauth.c, signin.c and webview.c.
  *
- *  - The pipe is TOKENBROKER_PIPE_PREFIX and the user's SID; its descriptor admits that user only and withholds
- *    FILE_CREATE_PIPE_INSTANCE (only the broker, as the creator, adds instances), the first instance is created with
+ *  - The pipe is TOKENBROKER_PIPE_PREFIX and the user's SID; its descriptor (wex_pipe_user_sddl) admits that user only
+ *    and lets nobody but the broker, as the creator, add instances, the first instance is created with
  *    FILE_FLAG_FIRST_PIPE_INSTANCE (a second broker of the user ends at once, saying so), and every client's token
  *    user must be the broker's own: impersonation gives the token the client opened the pipe with (B147), and the
  *    client's process is opened once at connect and held for the connection (B255).
@@ -151,7 +151,7 @@ static enum caller_check check_caller( HANDLE pipe, HANDLE process )
         CloseHandle( token );
     }
     else ret = CALLER_OTHER_USER;
-    RevertToSelf();
+    wex_revert_to_self();
     return ret;
 }
 
@@ -418,10 +418,9 @@ int __cdecl wmain( int argc, WCHAR *argv[] )
     CloseHandle( token );
     if (!own_sid || !ConvertSidToStringSidW( own_sid, &sid_string )) return 1;
     swprintf( name, ARRAY_SIZE(name), L"%s%s", TOKENBROKER_PIPE_PREFIX, sid_string );
-    /* the user only, and without FILE_CREATE_PIPE_INSTANCE (B255): read, write and attributes, so another process of
-     * the user (a Low one included) cannot add instances and take the broker's callers; this process made the pipe and
-     * adds its own instances without the right (server/named_pipe.c, create_named_pipe) */
-    swprintf( sddl, ARRAY_SIZE(sddl), L"D:P(A;;0x12018b;;;%s)", sid_string );
+    /* the user only, and no other process of the user (a Low one included) can add instances and take the broker's
+     * callers (B255) */
+    if (!wex_pipe_user_sddl( sid_string, FALSE, sddl, ARRAY_SIZE(sddl) )) return 1;
     LocalFree( sid_string );
     if (!(ov.hEvent = CreateEventW( NULL, TRUE, FALSE, NULL ))) return 1;
     cache_load();

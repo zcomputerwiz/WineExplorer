@@ -13237,3 +13237,6 @@ Jobs that several of our programs did each in their own way, with one owner now.
   make instances), and `WEX_PIPE_CLIENT_ACCESS_GENERIC` for a pipe whose clients ask for GENERIC_WRITE, `wexmsiserver`'s;
   `wex_revert_to_self`, which ends the process when an impersonation cannot be ended, for
   `wexmsiserver`, the token broker, `wexcaller.h` and wexelevate's lab broker.
+- `include/wine/wex_pipe.h`: `wex_pipe_user_sddl`, the descriptor of a pipe that a program of the user's serves for the user's others
+  (the app-service broker's, the shell's two listeners' and, new, the token broker's). Test: `windows.security.authentication.web.core:web_core`
+  (`test_broker_pipe_rights`, with the test authority of the suite's section c4_wam).
