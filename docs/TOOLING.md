@@ -204,6 +204,8 @@ See [WEXDEV.md](WEXDEV.md) for exact commands, overrides, dependencies and accep
       start. `run.sh` remounts it; do the same for a compositor started by hand.
     - Keep `tests/wex/output` in the copy: `check-handles.py` writes there.
     - `run.sh` ends with `run-closed-protocols.sh` (nobody gets the session lock and the layer shell, BINT-54).
+    - `run-late-place.sh` (alone, a few seconds, pixman): a client that sends the place of an earlier step of a drag back
+      (BINT-123). A client that moves a virtual pointer has to send real times: with time 0 the steps of a drag are dropped.
     - The SceneFX build (`-Dscenefx=enabled`) runs the same suites with `modprobe vgem` and
       `WLR_RENDERER_ALLOW_SOFTWARE=1 WEX_BLUR_TEST_VGEM=1`. There, `run-effects.sh` fails its one check for the pixman
       renderer ("Surface Effects (Pixman)"); that is expected.
