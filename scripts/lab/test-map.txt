@@ -194,6 +194,7 @@ scripts/user-accounts-*                 none
 # Windows Update's "Restart now": scripts/updates-restart-check.sh needs a build (the harness runs it in bint)
 scripts/updates-*                       none
 scripts/account-picture-*               none
+scripts/tray-icon-*                     none
 # events written by programs of session 0: scripts/evtlog-write-check.sh needs a build (the harness runs it in bint)
 wine:include/wine/wex_evtlog_write.h    normalsuite
 scripts/evtlog-write-*                  none

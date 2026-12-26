@@ -105,6 +105,7 @@ See [WEXDEV.md](WEXDEV.md) for exact commands, overrides, dependencies and accep
 * `scripts/wexbuild-root/x11-desktop-late.sh` (`W=BUILD`, about three minutes): the places of the desktop's icons when the user's Desktop folder cannot be read, or hangs (`ui-freeze-preload.c` holds it), while the shell starts, and is there later; goes away while the shell runs, with nothing or an empty folder in its place; an icon dragged meanwhile; large icons; the pictures of the files beside shortcuts to a folder and a program that do not answer (B389), with a drag, F5 and a menu meanwhile; the taskbar in a first logon while the Desktop hangs (B383). Needs `x86_64-w64-mingw32-gcc`. Last line `PASS x11 desktop-late`; the harness runs it in `bint` (`late`).
 * `scripts/user-accounts-check.sh` (`W=BUILD`, root; no VM): User Accounts, Change Password, Windows Security and Ctrl+Alt+Delete through their dialogs, with `user-accounts-probe.c` as the driver and as the accounts service, `accountsd-fake-bus.py` as AccountsService and logind, and `fake-passwd.sh` bound over `/usr/bin/passwd` and a script in place of `wex-protect-blank` in a mount namespace. Last line `PASS user-accounts-check`; the harness runs it in `bint` (`accounts`). `scripts/test_password_exchange.sh` (no build, seconds): the exchange of `src/dlls/wexhost/password.c` (passwd, wex-protect-blank, polkit's helper; all through `child.c`, wexhost's one way to run a program and talk to it) with that stand-in and, as root, with the machine's own `passwd` and PAM on a private copy of `/etc`.
 * `scripts/updates-window-check.sh` (`W=BUILD OUT=DIR`, root; no VM; `OUT` is made new): Windows Update (`wupdmgr.exe`), Automatic Updates (`wuaucpl.cpl` and the page of `sysdm.cpl`) and the shield in the notification area, in 64 and 32 bit, against a stand-in for `org.wineexplorer.Update1` (`updates-fake-bus.c`, or `.py` without libdbus) on a private bus (`docs/UPDATES_WINDOWS.md`). Needs `Xvfb`, libpng and both MinGW compilers; without a free `/tmp/.X11-unix` (WSL) give it a mount namespace of its own.
+* `scripts/tray-icon-check.sh` (`W=BUILD`, under a minute): the icons that the shell keeps in the notification area (`src/include/wextray.h`) with a taskbar that refuses the first add, loses an icon or starts again. Last line `PASS tray-icon-check`; the harness runs it in `bint` (`trayicon`).
 * `scripts/evtlog-write-check.sh` (`W=BUILD`, `WINE_INCLUDE` when the checkout has no `wine`; under a minute): `wex_evtlog_write` (Wine's `include/wine/wex_evtlog_write.h`, for the programs of session 0 that write events themselves) against a stand-in for the EventLog service that is busy, refuses, hangs or is missing. Last line `PASS evtlog-write-check`; the harness runs it in `bint` (`evtwrite`).
 * `scripts/account-picture-check.sh` (`W=BUILD`, under a minute): an account's picture as wexres (`picture.c`) gives it to User Accounts, the Welcome screen and the Start menu: the middle square, and nothing at once for a small file that says it is 40000 x 40000 pixels, a long, broken or relative one. `COMPARE=1` shows what GDI+ alone needs for the former. Last line `PASS account-picture-check`; the harness runs it in `bint` (`accpicture`).
 * `scripts/updates-restart-check.sh` (`W=BUILD`, root; no VM; about three minutes): "Restart now" of Windows Update asks the programs first: one that refuses at once, one that asks its user for longer than five seconds, one that agrees and one that is hung; `updates-fake-bus.c` is the update service and logind. Last line `PASS updates-restart-check`; the harness runs it in `bint` (`updrestart`).
@@ -369,6 +370,25 @@ Antigravity: user-reported operational guidance is `agy_run`, `mode: edit` for w
   console: the guest downloads the file from a one-shot server on 127.0.0.1 of the host (10.0.2.2 in QEMU's user
   network) and checks its SHA-256. 15 MB take about 2 s; the console copy took close to an hour. The guest needs python3.
 * On the Windows host, execute only our own test executables. A compile, window-DC sample or screenshot alone does not establish presented-pixel correctness; validate visible screen pixels and fresh-prefix guest behavior when required.
+
+## Shared helpers of the source (2026-12-26)
+
+Look here before writing one of these jobs again; each had two to eight copies that did not agree.
+
+| Job | Function, file |
+|---|---|
+| Shut down, restart, log off | `power_mgmt_execute_action`, msgina (`src/include/wexpower.h`): asks the programs, says why not |
+| A pipe's descriptor, ending an impersonation, who opened it | `WEX_PIPE_CLIENT_ACCESS`, `wex_pipe_user_sddl`, `wex_revert_to_self`, `wex_pipe_opener_token`, Wine's `include/wine/wex_pipe.h` |
+| Who calls a broker of the user's | `wex_caller_identify`, `src/include/wexcaller.h` |
+| An event from a program of session 0 | `wex_evtlog_write`, Wine's `include/wine/wex_evtlog_write.h` |
+| A Linux program that gets input or can hang | `child_start`, `child_read`, `child_finish`, `src/dlls/wexhost/child.h` (Unix side of wexhost) |
+| A typed password in UTF-8, its length and buffer | `wex_password_utf8`, `wex_get_dlg_text`, `WEX_PASSWORD_CHARS` (`src/include/wexdlgtext.h`), `WEX_PASSWORD_UTF8_MAX` (`wexhost.h`) |
+| The picture of an account | `wexres_account_picture`, `wexres_unix_account_picture`, `src/include/wexres.h` |
+| A logon name from a full name | `wex_make_account_name`, `src/include/wexusername.h` |
+| A valid name for a computer | `wex_valid_computer_name`, `src/include/wexhostname.h` |
+| The joined domain; is a named computer this one | `wex_joined_domain`, `wex_is_this_computer`, `src/include/wexjoin.h` |
+| Safe Mode, for what is shown or saved | `wex_safe_mode`, `src/include/wexsafemode.h` |
+| An icon in the notification area | `wex_tray_show` and the others of `src/include/wextray.h` |
 
 ## Added 2026-11-10: R8 lab chain
 
