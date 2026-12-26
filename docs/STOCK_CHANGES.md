@@ -12813,8 +12813,15 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   page sets the stop flag, clears `hwnd` under `cs`, and releases the UI ref without waiting on the thread so a
   dead network folder cannot freeze closing the dialog.
 - Note: `docs/UI_BLOCKING.md` referenced by the work order does not exist in this repository.
-- Test: `dlls/shell32/tests/shlview.c` (`test_folder_properties`), 64- and 32-bit. Unreadable-folder skip was not
-  tested as root (root bypasses chmod 000) and a dead network share was not simulated.
+- Test: `dlls/shell32/tests/shlview.c` (`test_folder_properties`), 64- and 32-bit.
+- Verified in Round 2 (64- and 32-bit):
+  - Unreadable `000` subfolder owned by root tested as a throwaway ordinary user (`wexpropuser`, removed on
+    cleanup): confirmed `Permission denied`, skipped unreadable subfolder (`1,234 bytes`, `1 File, 1 Folder`,
+    excluded `99,999`-byte `secret.bin`), stayed responsive and closed cleanly.
+  - Hanging subfolder blocked via `LD_PRELOAD` (`open`/`open64`/`openat`/`openat64`/`opendir`/`readdir`/
+    `readdir64`/`getdents64`, confirmed `FREEZE hang_sub` fired on the worker thread): dialog opened in ~152 ms,
+    stayed responsive (`SendMessageTimeoutW(WM_NULL, SMTO_ABORTIFHUNG, 500)` succeeded), closed on `WM_CLOSE`
+    (~1,172 ms), and process exited cleanly (`rc=0`, ~1,261-1,266 ms).
 
 ## advapi32: classic Event Log API as client of session 0's EventLog service (step L2, 2026-12-26)
 
