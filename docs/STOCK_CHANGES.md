@@ -6,6 +6,21 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## netapi32, msi, services: what only the server knows is asked there (Wine branch `claude/ask-the-server`, 2026-12-26)
+
+* `include/wine/wex_session0_use.h`, new: `wex_uses_session0()`, one request (`get_session0_use`, F1). `programs/services/forward.c` uses it instead
+  of its own copy of the request; `dlls/netapi32/wexaccounts.c` and `dlls/msi/syshost.c` use it instead of looking for the pipe `WexSession0\svcctl`.
+  "Not found" is also the answer while session 0's service manager has not started yet (B128). NetUser* and NetLocalGroup* then used the list of the
+  process itself, for the life of the process, and an installer ran its SYSTEM actions as the installing user. Now the first fail with 1722 and the
+  action fails. In session 0 itself and in a plain prefix nothing changes.
+* `programs/services/rpc.c`: `caller_is_administrator()`, which guards `SERVICE_CONFIG_LAUNCH_PROTECTED` only, asks for the caller's class
+  (`wex_caller_class_of_token()`): an elevated administrator, or SYSTEM of session 0 itself. Until now Administrators enabled in the token was enough, also
+  at Medium integrity. A session's system role does not count: a standard user's session has one too. While elevation is not enforced everybody
+  may, as before.
+* Tests: section `s0_ask_server` of `scripts/test_sysrun_server.sh`, with `scripts/bwo10-service-probe.c` (new: `medium` and `--out`). Run on wexgpo2,
+  2026-12-26: it passes, its first check fails without the change to netapi32 and its last one without the change to services.exe. The change to msi has
+  no test of its own: `c7_msi` covers the way with session 0's services running.
+
 ## server: a described token keeps its user for denial only (BXSRV-45, Wine branch `claude/token-description-flags`, 2026-12-25)
 
 * `server/token.c`: `token_describe()` ends with a word of `WEX_TOKEN_DESC_*` flags when one is set, so far only for a user that counts for denial only (B201);
