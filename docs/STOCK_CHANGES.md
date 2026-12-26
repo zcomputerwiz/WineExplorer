@@ -12969,3 +12969,11 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
   (`abort_thread`) unlocks them. Before, a thread that `TerminateThread` ended in a server call inside such a section kept `fd_cache_mutex` or `virtual_mutex` locked, and the program froze.
 - Not covered: locks that are taken with `mutex_lock` alone, without a section; there the signal that ends the thread is not blocked.
 - Test: `test_terminate_handle_threads` in `dlls/kernel32/tests/thread.c`.
+## ntdll: folder listings do not wait for each other (B383, Wine branch `claude/dir-mutex`, 2026-12-25)
+
+- `dlls/ntdll/unix/file.c` (`NtQueryDirectoryFile`, `pin_directory`, `get_dir_cache_entry`), `server.c` (`server_get_unix_fd_locked`, `server_call_with_cleanup`): on Linux the one lock for all directory queries is
+  gone. A query holds a descriptor of its own and a counted scan; the lock is the folder object's. Names and attributes are read relative to the descriptor, so the process does not change its working directory.
+- Extended attributes need `getxattrat()` for that (Linux 6.13). On older kernels, Debian 13's included, the thread gets a working directory of its own with `unshare( CLONE_FS )`; where that is
+  refused (some containers) the way goes through `/proc/self/fd`, which costs about half of a listing's processor time again.
+- A query returns what it has after about 50 ms: signals stay blocked during it, and a slow share would hold up `SuspendThread` for the whole buffer.
+- Other systems than Linux keep the old way with the lock.
