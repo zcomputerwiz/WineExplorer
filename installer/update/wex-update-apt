@@ -736,11 +736,13 @@ def verify_lists_and_collect_packages(
     check_monotonic_date: bool,
     debian: bool = True,
     now: dt.datetime | None = None,
+    check_signature=verify_inrelease_signature,
 ) -> tuple[dt.datetime, dict[str, tuple[int, str, str, str]]]:
     """Verify WineExplorer's InRelease, index hashes, and optional Debian indices.
 
     Returns (release_date_utc, allowed_debs) where allowed_debs maps
     APT's archive name -> (size, sha256, package, version). debian=False looks at our own lists only.
+    now, check_signature: only for the staged set in the update boot with a clock that is wrong (staged_checks).
     """
     if now is None:
         now = dt.datetime.now(dt.timezone.utc)
@@ -749,7 +751,7 @@ def verify_lists_and_collect_packages(
     with tempfile.TemporaryDirectory(prefix="wex-verify-") as tmp_str:
         tmp_dir = Path(tmp_str)
         os.chmod(tmp_dir, 0o700)
-        payload = verify_inrelease_signature(inrelease_path, WEX_KEYRING, tmp_dir)
+        payload = check_signature(inrelease_path, WEX_KEYRING, tmp_dir)
         stanzas = parse_deb822_stanzas(payload)
         if len(stanzas) != 1:
             raise UpdateError("verified InRelease must contain exactly one stanza")
@@ -833,7 +835,7 @@ def verify_lists_and_collect_packages(
                 if not entry.name.endswith("_InRelease") or entry.name == inrelease_path.name:
                     continue
                 deb_prefix = entry.name[:-len("_InRelease")] + "_"
-                deb_payload = verify_inrelease_signature(entry, debian_keyring, tmp_dir)
+                deb_payload = check_signature(entry, debian_keyring, tmp_dir)
                 deb_stanzas = parse_deb822_stanzas(deb_payload)
                 if len(deb_stanzas) != 1 or "SHA256" not in deb_stanzas[0]:
                     raise UpdateError(f"invalid verified Debian InRelease: {entry.name}")
@@ -1349,10 +1351,44 @@ def replace_tree(new: Path, target: Path) -> None:
     remove_tree(old)
 
 
+def staged_checks() -> dict:
+    """How the staged set is checked in the update boot: as always, unless the clock is before the time when the set was made.
+
+    Nothing sets the clock there. With an empty clock battery it is 1970: the index is from the future, sqv says "Not live until"
+    of the key and has no option for the time, and such a computer never installed an update. Such a clock is wrong for certain, and
+    only then the dates are judged as at that time, and each InRelease has to be, bit by bit, the one whose signature was found good
+    then (signed.json, which only root can write, like the set itself). The hashes of the lists and packages are checked as always.
+    """
+    try:
+        made = dt.datetime.fromisoformat(str(load_manifest(STAGED_DIR).get("staged_at", "")))
+        if made.tzinfo is None or dt.datetime.now(dt.timezone.utc) >= made:
+            return {}
+        signed = json.loads(read_root_file_bytes(STAGED_DIR / "signed.json").decode("utf-8"))
+    except (UpdateError, ValueError):
+        return {}
+
+    def as_recorded(inrelease_path: Path, keyring: Path, tmp_dir: Path) -> str:
+        entry = signed.get(inrelease_path.name) if isinstance(signed, dict) else None
+        if not isinstance(entry, dict) or not isinstance(entry.get("payload"), str) or entry.get("sha256") != hash_root_file(inrelease_path)[1]:
+            raise UpdateError(f"InRelease signature rejected: {inrelease_path.name} is not the file that was checked at {made.isoformat()}")
+        return entry["payload"]
+
+    print(f"WARNING: the clock is wrong, it is before {made.isoformat()}; the set is checked as at that time", file=sys.stderr)
+    return {"now": made, "check_signature": as_recorded}
+
+
 def cmd_stage(cfg: SourceConfig) -> int:
     """Make the set for the update boot: a copy that no later check or download changes, with exactly what the plan needs."""
     write_sources_files(cfg)
-    rel_date, allowed_debs = verify_lists_and_collect_packages(LISTS_DIR, cfg, check_valid_until=False, check_monotonic_date=False)
+    signed: dict[str, dict[str, str]] = {}
+
+    def check_and_record(inrelease_path: Path, keyring: Path, tmp_dir: Path) -> str:
+        payload = verify_inrelease_signature(inrelease_path, keyring, tmp_dir)
+        signed[inrelease_path.name] = {"sha256": hash_root_file(inrelease_path)[1], "payload": payload}
+        return payload
+
+    rel_date, allowed_debs = verify_lists_and_collect_packages(LISTS_DIR, cfg, check_valid_until=False, check_monotonic_date=False,
+                                                               check_signature=check_and_record)
     verify_archives_dir(ARCHIVES_DIR, allowed_debs)
     plan = make_plan(allowed_debs, stopped_versions(cfg))
     if not plan.action:
@@ -1386,10 +1422,12 @@ def cmd_stage(cfg: SourceConfig) -> int:
         "id": stage_id,
         "targets": targets,     # what has to be there afterwards; the rest of the files is what these need
         "release_date": rel_date.isoformat(),
+        "staged_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "total_bytes": total_bytes,
         "installed_size": total_inst,
         "files": files_meta,
     })
+    atomic_write_text(tmp_stage / "signed.json", json.dumps(signed) + "\n", mode=0o600)
     complete = build_previous(tmp_previous, stage_id)
     os.sync()       # the restart may be seconds away, and a file that is cut short is no way back
     if complete:
@@ -1405,7 +1443,7 @@ def cmd_stage(cfg: SourceConfig) -> int:
     return 0
 
 
-def cmd_verify(cfg: SourceConfig, *, lists_dir: Path = LISTS_DIR, archives_dir: Path = ARCHIVES_DIR) -> int:
+def cmd_verify(cfg: SourceConfig, *, lists_dir: Path = LISTS_DIR, archives_dir: Path = ARCHIVES_DIR, checks: dict | None = None) -> int:
     # Offline check: verify signature, index hashes, and cached .deb hashes.
     # Valid-Until is intentionally not enforced here (design section 5).
     rel_date, allowed_debs = verify_lists_and_collect_packages(
@@ -1413,6 +1451,7 @@ def cmd_verify(cfg: SourceConfig, *, lists_dir: Path = LISTS_DIR, archives_dir: 
         cfg,
         check_valid_until=False,
         check_monotonic_date=False,
+        **(checks or {}),
     )
     count = verify_archives_dir(archives_dir, allowed_debs)
     print(f"OK verify: {cfg.suite} {rel_date.isoformat()}, {count} cached package(s)")
@@ -1510,7 +1549,7 @@ def cmd_install_staged(cfg: SourceConfig) -> int:
     """
     lists_dir, archives_dir = STAGED_DIR / "lists", STAGED_DIR / "archives"
     write_sources_files(cfg)
-    _, allowed_debs = verify_lists_and_collect_packages(lists_dir, cfg, check_valid_until=False, check_monotonic_date=False)
+    _, allowed_debs = verify_lists_and_collect_packages(lists_dir, cfg, check_valid_until=False, check_monotonic_date=False, **staged_checks())
     verify_archives_dir(archives_dir, allowed_debs)
     manifest = load_manifest(STAGED_DIR)
     names = {(info["package"], info["version"]): name for name, info in manifest.get("files", {}).items()
@@ -1612,7 +1651,7 @@ def main(argv: list[str] | None = None) -> int:
         if cmd == "stage":
             return cmd_stage(cfg)
         if cmd == "verify-staged":
-            return cmd_verify(cfg, lists_dir=STAGED_DIR / "lists", archives_dir=STAGED_DIR / "archives")
+            return cmd_verify(cfg, lists_dir=STAGED_DIR / "lists", archives_dir=STAGED_DIR / "archives", checks=staged_checks())
         if cmd == "install-staged":
             return cmd_install_staged(cfg)
         return 2
