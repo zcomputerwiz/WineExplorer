@@ -1577,8 +1577,11 @@ static BOOL start_elevated_host( const WCHAR *family, const WCHAR *args )
     return ok;
 }
 
+static UINT32 ask_link( struct endpoint *ep, UINT32 req, const WCHAR *id, const WCHAR *link, UINT64 *pid );
+
 static int run_elevated( const WCHAR *family )
 {
+    UINT32 activation;
     UINT32 status = 0, conn = 0;
     struct endpoint ep;
     WCHAR args[MAX_PATH + 16];
@@ -1595,8 +1598,11 @@ static int run_elevated( const WCHAR *family )
     /* a service that is there; whom the provider sees */
     probe = open_service( &ep, family, L"com.wineexplorer.probe", &probe_status, &conn, 10000 );
     if (probe && !probe_status) request( &ep, conn, (const BYTE *)"name?", 5, &rstatus, &answer, &len );
-    snprintf( line, sizeof(line), "open %d %u probe %d %u name %s\n", answered, status, probe, probe_status,
-              answer ? (char *)answer : "(none)" );
+    /* the broker is an ordinary program: it starts nothing for an elevated one */
+    swprintf( args, ARRAY_SIZE(args), L"%ls!Other", family );
+    activation = ask_link( &ep, 30, args, L"wexlink:elevated", NULL );
+    snprintf( line, sizeof(line), "open %d %u probe %d %u activate 0x%08x name %s\n", answered, status, probe, probe_status,
+              (unsigned)activation, answer ? (char *)answer : "(none)" );
     free( answer );
     write_file( L"elevated.txt", line );
     ep_close( &ep );
@@ -1675,12 +1681,199 @@ static void elevated_clients( const WCHAR *family )
     code = start_elevated( family );
     check( !code, "the elevated role ran (%d)", code );
     text = read_file( L"elevated.txt", 1000 );
-    check( text && !strcmp( text, "open 1 1 probe 1 0 name com.wineexplorer.probe|\n" ),
-           "an elevated program may open a service, the provider sees no family: %s", text ? text : "(nothing)" );
+    check( text && !strcmp( text, "open 1 1 probe 1 0 activate 0x80070005 name com.wineexplorer.probe|\n" ),
+           "an elevated program may open a service, the provider sees no family; it may not activate: %s", text ? text : "(nothing)" );
     free( text );
     text = read_file( L"host-ready.txt", 10000 );
     check( text && !strcmp( text, "hosted 0x80070005 launch 0x80070005\n" ), "an elevated application may not host or launch: %s", text ? text : "(nothing)" );
     free( text );
+}
+
+/* ---- activations: a link for a view application (ACTIVATE, LISTEN, ACTIVATION) ---- */
+
+#ifndef E_APPLICATION_NOT_REGISTERED
+#define E_APPLICATION_NOT_REGISTERED            ((HRESULT)0x80270254)
+#endif
+#ifndef E_APPLICATION_ACTIVATION_EXEC_FAILURE
+#define E_APPLICATION_ACTIVATION_EXEC_FAILURE   ((HRESULT)0x8027025B)
+#endif
+
+static UINT32 activation_answer( struct endpoint *ep, UINT32 req, UINT64 *pid )
+{
+    struct msg m;
+
+    while (wait_for( ep, APPSERVICE_ACTIVATED, ~0u, &m, 40000 ))
+    {
+        if (m.hdr.request_id != req) continue;
+        if (pid) *pid = m.hdr.total;
+        return m.hdr.status;
+    }
+    return 0xffffffff;
+}
+
+/* the whole request in one message; add: to the lengths it announces for the link */
+static UINT32 ask_activation( struct endpoint *ep, UINT32 req, UINT32 kind, const WCHAR *id, UINT32 id_len, const WCHAR *link,
+                              UINT32 link_len, int add, UINT64 *pid )
+{
+    static BYTE buffer[4096];
+    struct appservice_activation *request = (struct appservice_activation *)buffer;
+    UINT32 size = sizeof(*request) + (id_len + link_len) * sizeof(WCHAR);
+
+    memset( request, 0, sizeof(*request) );
+    request->kind = kind;
+    request->id_len = id_len;
+    request->text_len = link_len + add;
+    memcpy( request + 1, id, id_len * sizeof(WCHAR) );
+    memcpy( (WCHAR *)(request + 1) + id_len, link, link_len * sizeof(WCHAR) );
+    if (!send_raw( ep, APPSERVICE_ACTIVATE, 0, req, 0, APPSERVICE_FLAG_FIRST | APPSERVICE_FLAG_LAST, size, buffer, size )) return 0xfffffffe;
+    return activation_answer( ep, req, pid );
+}
+
+static UINT32 ask_link( struct endpoint *ep, UINT32 req, const WCHAR *id, const WCHAR *link, UINT64 *pid )
+{
+    return ask_activation( ep, req, APPSERVICE_ACTIVATION_PROTOCOL, id, wcslen( id ), link, wcslen( link ), 0, pid );
+}
+
+/* the packaged application that listens: takes the first link, ends in the middle of the second */
+static int run_listener(void)
+{
+    const struct appservice_activation *got;
+    struct endpoint ep;
+    struct msg m;
+    char line[400];
+    const WCHAR *text;
+
+    if (!ep_connect( &ep, 10000 )) return 2;
+    send_raw( &ep, APPSERVICE_LISTEN, 0, 1, 0, 0, 0, NULL, 0 );
+    sprintf( line, "listens 0x%08x flags %u\n", wait_for( &ep, APPSERVICE_LISTENING, ~0u, &m, 10000 ) ? (unsigned)m.hdr.status : 0xffffffffu,
+             (unsigned)m.hdr.flags );
+    write_file( L"listener-ready.txt", line );
+    if (!wait_for( &ep, APPSERVICE_ACTIVATION, ~0u, &m, 30000 )) return 3;
+    got = (const struct appservice_activation *)m.payload;
+    text = (const WCHAR *)(got + 1);
+    sprintf( line, "kind %u caller %u link %.*ls flags %u\n", (unsigned)got->kind, (unsigned)got->id_len, (int)got->text_len, text + got->id_len,
+             (unsigned)m.hdr.flags );
+    write_file( L"listener-got.txt", line );
+    send_raw( &ep, APPSERVICE_ACTIVATION_DONE, 0, m.hdr.request_id + 1000, 0, 0, 0, NULL, 0 );   /* one that is not its own */
+    send_raw( &ep, APPSERVICE_ACTIVATION_DONE, 0, m.hdr.request_id, 0, 0, 0, NULL, 0 );
+    if (!wait_for( &ep, APPSERVICE_ACTIVATION, ~0u, &m, 30000 )) return 4;
+    ExitProcess( 0 );
+}
+
+/* a caller of low integrity: 0 when it is refused */
+static int run_lowlink( const WCHAR *id )
+{
+    struct endpoint ep;
+    UINT32 status;
+
+    if (!ep_connect( &ep, 10000 )) return 2;
+    status = ask_link( &ep, 1, id, L"wexlink:low", NULL );
+    ep_close( &ep );
+    return status == (UINT32)E_ACCESSDENIED ? 0 : status ? 3 : 4;
+}
+
+static DWORD low_caller( const WCHAR *id )
+{
+    SID_IDENTIFIER_AUTHORITY authority = SECURITY_MANDATORY_LABEL_AUTHORITY;
+    WCHAR image[MAX_PATH], cmd[2 * MAX_PATH];
+    STARTUPINFOW si = { sizeof(si) };
+    TOKEN_MANDATORY_LABEL label;
+    PROCESS_INFORMATION pi;
+    HANDLE own, token;
+    DWORD code = ~0u;
+    PSID sid;
+
+    if (!OpenProcessToken( GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, &own ) ||
+        !DuplicateTokenEx( own, MAXIMUM_ALLOWED, NULL, SecurityImpersonation, TokenPrimary, &token ) ||
+        !AllocateAndInitializeSid( &authority, 1, SECURITY_MANDATORY_LOW_RID, 0, 0, 0, 0, 0, 0, 0, &sid ))
+        return ~0u;
+    label.Label.Sid = sid;
+    label.Label.Attributes = SE_GROUP_INTEGRITY;
+    if (!SetTokenInformation( token, TokenIntegrityLevel, &label, sizeof(label) + GetLengthSid( sid ) )) return ~1u;
+    GetModuleFileNameW( NULL, image, MAX_PATH );
+    swprintf( cmd, ARRAY_SIZE(cmd), L"\"%ls\" lowlink %ls", image, id );
+    if (!CreateProcessAsUserW( token, image, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi )) return ~2u;
+    if (WaitForSingleObject( pi.hProcess, 60000 ) == WAIT_OBJECT_0) GetExitCodeProcess( pi.hProcess, &code );
+    CloseHandle( pi.hThread );
+    CloseHandle( pi.hProcess );
+    CloseHandle( token );
+    CloseHandle( own );
+    return code;
+}
+
+static void activations( const WCHAR *family )
+{
+    WCHAR other[200], args[MAX_PATH + 16], nul_id[] = L"a!b\0c";
+    BYTE part[sizeof(struct appservice_activation)] = { 0 };
+    struct appservice_activation *head = (struct appservice_activation *)part;
+    static WCHAR long_link[40000];
+    struct endpoint ep;
+    UINT32 status, id_len;
+    UINT64 pid = 0;
+    struct msg m;
+    char *text;
+    DWORD low;
+
+    swprintf( other, ARRAY_SIZE(other), L"%ls!Other", family );
+    id_len = wcslen( other );
+    if (!ep_connect( &ep, 10000 )) { check( FALSE, "activations: the pipe is there" ); return; }
+    status = send_raw( &ep, APPSERVICE_LISTEN, 0, 1, 0, 0, 0, NULL, 0 ) && wait_for( &ep, APPSERVICE_LISTENING, ~0u, &m, 5000 ) ? m.hdr.status : ~0u;
+    check( status == (UINT32)E_ACCESSDENIED, "LISTEN from a desktop program: E_ACCESSDENIED (0x%08x)", (unsigned)status );
+    status = ask_link( &ep, 2, other, L"no link", NULL );
+    check( status == (UINT32)E_INVALIDARG, "ACTIVATE without a scheme: E_INVALIDARG (0x%08x)", (unsigned)status );
+    status = ask_link( &ep, 3, other, L"-x:y", NULL );
+    check( status == (UINT32)E_INVALIDARG, "ACTIVATE with what looks like an option: E_INVALIDARG (0x%08x)", (unsigned)status );
+    status = ask_link( &ep, 4, other, L"wexlink:a\nb", NULL );
+    check( status == (UINT32)E_INVALIDARG, "ACTIVATE with a control character: E_INVALIDARG (0x%08x)", (unsigned)status );
+    status = ask_activation( &ep, 5, 3, other, id_len, L"wexlink:x", 9, 0, NULL );
+    check( status == (UINT32)E_INVALIDARG, "ACTIVATE of another kind: E_INVALIDARG (0x%08x)", (unsigned)status );
+    status = ask_activation( &ep, 6, APPSERVICE_ACTIVATION_PROTOCOL, nul_id, 5, L"wexlink:x", 9, 0, NULL );
+    check( status == (UINT32)E_INVALIDARG, "ACTIVATE with a NUL in the application's id: E_INVALIDARG (0x%08x)", (unsigned)status );
+    status = ask_activation( &ep, 7, APPSERVICE_ACTIVATION_PROTOCOL, other, id_len, L"wexlink:x", 9, 1000, NULL );
+    check( status == (UINT32)E_INVALIDARG, "ACTIVATE that announces more than it has: E_INVALIDARG (0x%08x)", (unsigned)status );
+    status = ask_activation( &ep, 8, APPSERVICE_ACTIVATION_PROTOCOL, other, id_len, L"wexlink:x", 9, -1, NULL );
+    check( status == (UINT32)E_INVALIDARG, "ACTIVATE that announces less than it has: E_INVALIDARG (0x%08x)", (unsigned)status );
+    status = 0xffffffff;
+    if (send_raw( &ep, APPSERVICE_ACTIVATE, 0, 9, 0, APPSERVICE_FLAG_FIRST, APPSERVICE_ACTIVATION_MAX + 2, long_link, 60000 ) &&
+        send_raw( &ep, APPSERVICE_ACTIVATE, 0, 9, 0, APPSERVICE_FLAG_LAST, 0, long_link, 6000 ))
+        status = activation_answer( &ep, 9, NULL );
+    check( status == (UINT32)E_INVALIDARG, "ACTIVATE that is too long: E_INVALIDARG (0x%08x)", (unsigned)status );
+    status = ask_link( &ep, 10, L"WineExplorer.Missing_0000000000000!App", L"wexlink:x", NULL );
+    check( status == (UINT32)E_APPLICATION_NOT_REGISTERED, "ACTIVATE of an unknown application: not registered (0x%08x)", (unsigned)status );
+    status = ask_link( &ep, 11, other, L"wexlink:x", NULL );
+    check( status == (UINT32)E_APPLICATION_NOT_REGISTERED, "ACTIVATE of a full-trust program: not registered (0x%08x)", (unsigned)status );
+
+    /* one at a time: a second one while the first is on its way */
+    head->kind = APPSERVICE_ACTIVATION_PROTOCOL;
+    head->id_len = 3;
+    head->text_len = 9;
+    status = 0xffffffff;
+    if (send_raw( &ep, APPSERVICE_ACTIVATE, 0, 12, 0, APPSERVICE_FLAG_FIRST, sizeof(part) + 24, part, sizeof(part) ))
+        status = ask_link( &ep, 13, other, L"wexlink:x", NULL );
+    check( status == (UINT32)HRESULT_FROM_WIN32( ERROR_BUSY ), "a second ACTIVATE of the process: ERROR_BUSY (0x%08x)", (unsigned)status );
+    status = 0xffffffff;
+    if (send_raw( &ep, APPSERVICE_ACTIVATE, 0, 12, 0, APPSERVICE_FLAG_LAST, 0, L"a!bwexlink:x", 24 )) status = activation_answer( &ep, 12, NULL );
+    check( status == (UINT32)E_APPLICATION_NOT_REGISTERED, "the first one goes on (0x%08x)", (unsigned)status );
+
+    low = low_caller( other );
+    check( !low, "ACTIVATE from a program of low integrity: E_ACCESSDENIED (%lu)", low );
+
+    /* an application that runs and listens */
+    swprintf( args, ARRAY_SIZE(args), L"listener \"%ls\"", outdir );
+    check( activate( family, L"Other", args ), "the listener is activated" );
+    text = read_file( L"listener-ready.txt", 20000 );
+    check( text && !strcmp( text, "listens 0x00000000 flags 0\n" ), "it may listen, not started for an activation: %s", text ? text : "(nothing)" );
+    free( text );
+    status = ask_link( &ep, 14, other, L"wexlink:the%20link?a=\"b\"", &pid );
+    check( !status && pid, "ACTIVATE of an application that listens (0x%08x, pid %u)", (unsigned)status, (unsigned)pid );
+    text = read_file( L"listener-got.txt", 5000 );
+    check( text && !strcmp( text, "kind 4 caller 0 link wexlink:the%20link?a=\"b\" flags 3\n" ), "it gets the link: %s", text ? text : "(nothing)" );
+    free( text );
+    status = ask_link( &ep, 15, other, L"wexlink:second", NULL );
+    check( status == (UINT32)E_APPLICATION_ACTIVATION_EXEC_FAILURE, "it ends before it answers: the caller is told (0x%08x)", (unsigned)status );
+    check( send_raw( &ep, APPSERVICE_HELLO, 0, 16, 0, 0, 0, NULL, 0 ) && wait_for( &ep, APPSERVICE_HELLO, ~0u, &m, 5000 ),
+           "none of it ended the connection" );
+    ep_close( &ep );
 }
 
 static int run_main( const WCHAR *family )
@@ -1884,6 +2077,7 @@ static int run_main( const WCHAR *family )
     check( GetTickCount() - start < 15000, "a started host that ends without hosting fails the open at once (%lu ms)",
            GetTickCount() - start );
     open_flood( family );
+    activations( family );
 
     elevated_clients( family );
 
@@ -1948,6 +2142,12 @@ int wmain( int argc, WCHAR *argv[] )
         wcscpy( outdir, argv[2] );
         return run_share( argv[3], argc >= 5 ? _wtoi( argv[4] ) : 0 );
     }
+    if (argc >= 3 && !wcscmp( argv[1], L"listener" ))
+    {
+        wcscpy( outdir, argv[2] );
+        return run_listener();
+    }
+    if (argc >= 3 && !wcscmp( argv[1], L"lowlink" )) return run_lowlink( argv[2] );
     if (argc >= 3 && !wcscmp( argv[1], L"pipes" ))
     {
         wcscpy( outdir, argv[2] );
