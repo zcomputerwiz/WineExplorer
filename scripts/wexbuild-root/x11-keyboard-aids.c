@@ -6,10 +6,38 @@
 #include <stdio.h>
 #include <string.h>
 
+static void log_mod_state(const char *tag, WPARAM wp)
+{
+    printf("%s %#x shift=%d ctrl=%d alt=%d win=%d\n", tag, (unsigned)wp,
+           !!(GetAsyncKeyState(VK_LSHIFT) & 0x8000),
+           !!(GetAsyncKeyState(VK_LCONTROL) & 0x8000),
+           !!(GetAsyncKeyState(VK_LMENU) & 0x8000),
+           !!(GetAsyncKeyState(VK_LWIN) & 0x8000));
+}
+
 static LRESULT CALLBACK probe_proc(HWND window, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg)
     {
+    case WM_KEYDOWN:
+        log_mod_state("down", wp);
+        break;
+    case WM_KEYUP:
+        log_mod_state("up", wp);
+        break;
+    case WM_SYSKEYDOWN:
+        log_mod_state("sysdown", wp);
+        break;
+    case WM_SYSKEYUP:
+        log_mod_state("sysup", wp);
+        break;
+    case WM_LBUTTONDOWN:
+        printf("lbuttondown mk=%#x ctrl=%d\n", (unsigned)wp,
+               !!(GetKeyState(VK_CONTROL) & 0x8000));
+        break;
+    case WM_LBUTTONUP:
+        printf("lbuttonup mk=%#x\n", (unsigned)wp);
+        break;
     case WM_CHAR:
         printf("char %u\n", (unsigned)wp);
         return 0;
@@ -23,7 +51,23 @@ static LRESULT CALLBACK probe_proc(HWND window, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcW(window, msg, wp, lp);
 }
 
-static BOOL show_probe(void)
+static LRESULT CALLBACK hang_proc(HWND window, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (msg == WM_USER + 10)
+    {
+        puts("hanging");
+        Sleep(10000);
+        return 0;
+    }
+    if (msg == WM_DESTROY)
+    {
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(window, msg, wp, lp);
+}
+
+static BOOL show_window(const WCHAR *class_name, const WCHAR *title, WNDPROC proc, int x, int y, BOOL hang)
 {
     HINSTANCE instance = GetModuleHandleW(NULL);
     WNDCLASSW wc = {0};
@@ -32,19 +76,56 @@ static BOOL show_probe(void)
     int ret;
 
     wc.hInstance = instance;
-    wc.lpfnWndProc = probe_proc;
-    wc.lpszClassName = L"KeyboardAidsProbe";
+    wc.lpfnWndProc = proc;
+    wc.lpszClassName = class_name;
     wc.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
     if (!RegisterClassW(&wc)) return FALSE;
-    window = CreateWindowW(wc.lpszClassName, L"Wine keyboard aids probe", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-                           330, 40, 320, 180, NULL, NULL, instance, NULL);
+    window = CreateWindowW(wc.lpszClassName, title, WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                           x, y, 320, 180, NULL, NULL, instance, NULL);
     if (!window) return FALSE;
+    if (hang) PostMessageW(window, WM_USER + 10, 0, 0);
     while ((ret = GetMessageW(&msg, NULL, 0, 0)) > 0)
     {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
     return ret == 0;
+}
+
+static BOOL show_second_desktop(void)
+{
+    HANDLE hDesktop = CreateDesktopW(L"SecondAidsDesktop", NULL, NULL, 0, GENERIC_ALL, NULL);
+    if (!hDesktop) return FALSE;
+    if (!SetThreadDesktop(hDesktop))
+    {
+        CloseDesktop(hDesktop);
+        return FALSE;
+    }
+    return show_window(L"KeyboardAidsProbe2", L"Wine keyboard aids second", probe_proc, 100, 100, FALSE);
+}
+
+static BOOL close_dialog_button(int button)
+{
+    HWND dialog = FindWindowW(L"#32770", L"Accessibility Options");
+    return dialog && PostMessageW(dialog, WM_COMMAND, button, 0);
+}
+
+static BOOL dialog_text(void)
+{
+    HWND dialog = FindWindowW(L"#32770", L"Accessibility Options");
+    HWND child;
+    WCHAR buf[256];
+    if (!dialog) return FALSE;
+    for (child = GetWindow(dialog, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
+    {
+        WCHAR cls[64];
+        GetClassNameW(child, cls, ARRAYSIZE(cls));
+        if (!lstrcmpiW(cls, L"Static") && GetWindowTextW(child, buf, ARRAYSIZE(buf)) > 0)
+        {
+            printf("%ls\n", buf);
+        }
+    }
+    return TRUE;
 }
 
 int main(int argc, char **argv)
@@ -61,12 +142,35 @@ int main(int argc, char **argv)
     if (argc < 2 || argc > 3) return 2;
     op = argv[1];
     flags = argc == 3 && !strcmp(argv[2], "persist") ? SPIF_UPDATEINIFILE | SPIF_SENDCHANGE : 0;
-    if (!strcmp(op, "listen")) ok = show_probe();
-    else if (!strcmp(op, "close-desktop")) ok = PostMessageW(GetDesktopWindow(), WM_CLOSE, 0, 0);
+    if (!strcmp(op, "listen"))
+        ok = show_window(L"KeyboardAidsProbe", L"Wine keyboard aids probe", probe_proc, 330, 40, FALSE);
+    else if (!strcmp(op, "listen-alt"))
+        ok = show_window(L"KeyboardAidsProbeAlt", L"Wine keyboard aids alt", probe_proc, 360, 260, FALSE);
+    else if (!strcmp(op, "listen-second"))
+        ok = show_second_desktop();
+    else if (!strcmp(op, "hang"))
+        ok = show_window(L"KeyboardAidsHang", L"Wine keyboard aids hang", hang_proc, 40, 260, TRUE);
+    else if (!strcmp(op, "close-desktop"))
+        ok = PostMessageW(GetDesktopWindow(), WM_CLOSE, 0, 0);
     else if (!strcmp(op, "no"))
+        ok = close_dialog_button(IDNO);
+    else if (!strcmp(op, "yes"))
+        ok = close_dialog_button(IDYES);
+    else if (!strcmp(op, "dialog-text"))
+        ok = dialog_text();
+    else if (!strcmp(op, "menu-open"))
     {
-        HWND dialog = FindWindowW(L"#32770", L"Accessibility Options");
-        ok = dialog && PostMessageW(dialog, WM_COMMAND, IDNO, 0);
+        HWND menu = FindWindowW(L"#32768", NULL);
+        ok = menu && IsWindowVisible(menu);
+    }
+    else if (!strcmp(op, "mods"))
+    {
+        printf("shift=%d ctrl=%d alt=%d win=%d\n",
+               !!(GetAsyncKeyState(VK_LSHIFT) & 0x8000),
+               !!(GetAsyncKeyState(VK_LCONTROL) & 0x8000),
+               !!(GetAsyncKeyState(VK_LMENU) & 0x8000),
+               !!(GetAsyncKeyState(VK_LWIN) & 0x8000));
+        ok = TRUE;
     }
     else if (!strcmp(op, "state"))
     {
@@ -85,6 +189,24 @@ int main(int argc, char **argv)
         else sticky.dwFlags |= SKF_HOTKEYACTIVE;
         if (!strcmp(op, "confirm")) sticky.dwFlags |= SKF_CONFIRMHOTKEY;
         ok = SystemParametersInfoW(SPI_SETSTICKYKEYS, 0, &sticky, flags);
+    }
+    else if (!strcmp(op, "filter-confirm"))
+    {
+        filter.dwFlags = FKF_AVAILABLE | FKF_HOTKEYACTIVE | FKF_CONFIRMHOTKEY | FKF_HOTKEYSOUND;
+        filter.iWaitMSec = 1000;
+        filter.iDelayMSec = 1000;
+        filter.iRepeatMSec = 500;
+        ok = SystemParametersInfoW(SPI_SETFILTERKEYS, 0, &filter, flags);
+    }
+    else if (!strcmp(op, "both-confirm"))
+    {
+        sticky.dwFlags = SKF_AVAILABLE | SKF_TRISTATE | SKF_TWOKEYSOFF | SKF_HOTKEYACTIVE | SKF_CONFIRMHOTKEY;
+        filter.dwFlags = FKF_AVAILABLE | FKF_HOTKEYACTIVE | FKF_CONFIRMHOTKEY | FKF_HOTKEYSOUND;
+        filter.iWaitMSec = 1000;
+        filter.iDelayMSec = 1000;
+        filter.iRepeatMSec = 500;
+        ok = SystemParametersInfoW(SPI_SETSTICKYKEYS, 0, &sticky, flags) &&
+             SystemParametersInfoW(SPI_SETFILTERKEYS, 0, &filter, flags);
     }
     else if (!strcmp(op, "bounce") || !strcmp(op, "slow"))
     {

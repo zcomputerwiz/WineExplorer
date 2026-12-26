@@ -143,7 +143,7 @@ CAPTION "Settings for FilterKeys"
 FONT 8, "MS Shell Dlg"
 BEGIN
     GROUPBOX "Keyboard shortcut", -1, 6, 11, 234, 62
-    LTEXT "The shortcut for FilterKeys is:\nHold down Shift for eight seconds.",
+    LTEXT "The shortcut for FilterKeys is:\nHold down the right Shift key for eight seconds.",
           -1, 12, 20, 222, 29
     AUTOCHECKBOX "&Use shortcut", IDC_FILTER_ACTIVATE_CHECK, 12, 39, 126, 14
     AUTOCHECKBOX "As&k before turning on FilterKeys", IDC_FILTER_CONFIRM, 12, 53, 222, 14

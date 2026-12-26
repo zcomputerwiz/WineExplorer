@@ -12703,14 +12703,33 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 
 - `win32u/sysparams.c`, `include/ntuser.h`: successful keyboard-aid SPI setters post an internal refresh to the desktop
   even without `SPIF_SENDCHANGE`; the ordinary broadcast is unchanged. Explorer starts/stops it and shows confirmation
-  for server-side AccessX shortcuts. On refusal of the shortcut it switches the aid back off.
-- `winex11.drv/keyboard.c`, `window.c`, `x11drv_main.c`, `mouse.c`, `x11drv.h`: the desktop thread snapshots and applies
-  XKB controls, compares updates, and restores the managed controls on orderly exit. Server refusal is logged and does
-  not undo the stored SPI settings. Wine key events honor latched/locked XKB modifiers. XKB indicator feedback handles
-  lock keys; XI2 supplies a bell for Scroll Lock on maps without a Scroll indicator action.
-- XKB uses its own keypad actions and shared AccessX shift gestures; it does not implement the Windows Num Lock choice,
-  pointer speed modifiers, indicators in the taskbar, or the Toggle Keys Num Lock shortcut. Wayland only stores settings.
-- Test: `scripts/wexbuild-root/x11-keyboard-aids.sh` (isolated Wine and native `xev`, XKB bells, normal desktop exit and restart).
+  for server-side AccessX shortcuts, queueing further aids that turn on while a prompt is already open. On refusal of
+  the shortcut it switches the aid back off. Because XKB enables the aid as soon as its shortcut fires, the aid is
+  already on while the confirmation dialog is shown (Windows asks before turning it on; the X server gives no other way).
+- `winex11.drv/keyboard.c`, `window.c`, `x11drv_main.c`, `mouse.c`, `event.c`, `clipboard.c`, `x11drv.h`: one Explorer
+  desktop per X server owns the `_WINE_KEYBOARD_AIDS` selection (acquired under `XGrabServer` and verified afterwards)
+  and saves the server's previous controls in the `_WINE_KEYBOARD_AIDS_SAVED` root property (type `XA_CARDINAL`, format
+  32, fixed length with version and range checks before use). A desktop that finds an existing owner stays passive, even
+  if that owner later exits; a desktop that finds the property without an owner follows a killed desktop and restores
+  the original state on orderly exit, deleting the property and releasing the selection. Server refusal is logged and
+  does not undo the stored SPI settings. `accessx_controls_notify()` and `confirm_keyboard_aid()` update settings without
+  `SPIF_SENDCHANGE` and broadcast `WM_SETTINGCHANGE` asynchronously with `SendNotifyMessage`.
+- Filter Keys shortcut: `XkbAX_SlowWarnFBMask` is not set (no four-second warning beep for either Shift), and
+  `accessx_controls_notify()` rejects `XkbSlowKeysMask` changes whose `event->keycode` is not `XK_Shift_R`, refreshing
+  the controls back without changing the setting or prompting.
+- Sticky Keys: while Sticky Keys are on, a modifier that XKB keeps latched or locked after its physical release stays
+  down for Windows programs until the next non-modifier key goes down and up, a mouse click ends, the modifier is
+  pressed again and unlatched/unlocked, focus is lost, the window is destroyed, Sticky Keys turn off, XKB drops the
+  latch/lock, or the thread detaches. `KeymapNotify` does not release a modifier that XKB still reports as active.
+  A cross-client latch fallback handles modifiers latched in another X client. XKB indicator feedback handles lock
+  keys; XI2 supplies a bell for Scroll Lock on maps without a Scroll indicator action.
+- Differences from Windows: the aid is active while its shortcut confirmation is open; XKB uses its own keypad actions
+  and shared AccessX Shift gestures; Num Lock selection for Mouse Keys, Ctrl/Shift pointer-speed modifiers, taskbar
+  indicators, and the Toggle Keys Num Lock shortcut are not implemented; passive desktops on the same X server do not
+  take over after the owner exits. Wayland only stores settings.
+- Test: `scripts/wexbuild-root/x11-keyboard-aids.sh` (isolated Wine and native `xev`, XKB bells, single-owner second
+  desktop, killed-desktop recovery, left/right Shift 8 s, held-back Alt/Win/Ctrl/Shift chords, Ctrl+click, hung-window
+  non-blocking prompt, queued confirmations, German AltGr+Q, normal desktop exit and restart).
 
 ## Accessibility Options Control Panel (WineExplorer `copilot/accessibility`)
 
