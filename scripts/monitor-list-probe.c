@@ -154,6 +154,9 @@ int main( int argc, char **argv )
     check( status == STATUS_INVALID_PARAMETER, "a list shorter than one monitor", status );
     free( mem );
 
+    status = send_list( &m, 0, 0, NULL );
+    check( status == STATUS_INVALID_PARAMETER, "an empty list", status );
+
     m = good_monitor(); m.dpi = 0;
     status = send_list( &m, sizeof(m), 0, NULL );
     check( status == STATUS_INVALID_PARAMETER, "an active monitor without a DPI", status );

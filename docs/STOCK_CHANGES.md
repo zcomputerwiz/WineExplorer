@@ -9,7 +9,7 @@ experimental entry below names its feature.
 ## server: a list of monitors that is wrong (Wine branch `claude/monitor-list-check`, 2026-12-25)
 
 * `server/window.c`, `server/user.h`: a movement of the mouse over an active monitor without a size, or a window without a DPI, no longer divides by zero, which ended the server. A display source can be attached without a mode for a moment.
-* `server/winstation.c`, `set_winstation_monitors`: a list with a broken length, more than 1024 monitors, or an active monitor without a DPI or a scale is refused, and the old one stays. Test: `scripts/lab/monitor-list-check.sh`.
+* `server/winstation.c`, `set_winstation_monitors`: an empty list, a list with a broken length, more than 1024 monitors, or an active monitor without a DPI or a scale is refused, and the old one stays. Test: `scripts/lab/monitor-list-check.sh`.
 
 ## windows.web.http, winhttp: the web client of applications, and proxies (Wine branch `claude/web-http`, batch 1269, 2026-12-24)
 
