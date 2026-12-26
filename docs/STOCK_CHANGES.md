@@ -94,6 +94,11 @@ Built in the WoW64 tree. Before/after results and the remaining fixture limitati
 * B18, `dlls/msi/source.c`, `tests/source.c`: reject `MSIINSTALLCONTEXT_ALL` in source enumeration rather than returning an unknown product.
 * B98, `dlls/msxml3/xpath.c`, `tests/domdoc.c`: reject consecutive unary minus tokens without intervening space in the version 3 DOM; retain the measured version 6 behavior.
 
+## server: a list of monitors that is wrong (Wine branch `claude/monitor-list-check`, 2026-12-25)
+
+* `server/window.c`, `server/user.h`: a movement of the mouse over an active monitor without a size, or a window without a DPI, no longer divides by zero, which ended the server. A display source can be attached without a mode for a moment.
+* `server/winstation.c`, `set_winstation_monitors`: an empty list, a list with a broken length, more than 1024 monitors, or an active monitor without a DPI or a scale is refused, and the old one stays. Test: `scripts/lab/monitor-list-check.sh`.
+
 ## windows.web.http, winhttp: the web client of applications, and proxies (Wine branch `claude/web-http`, batch 1269, 2026-12-24)
 
 * `dlls/windows.web.http`, new: `Windows.Web.Http` (client, messages, contents, headers and their value classes), its filter `HttpBaseProtocolFilter` with cookies and the check of server certificates, all over winhttp. The first pieces of it leave
