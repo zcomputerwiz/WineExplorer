@@ -20,6 +20,24 @@ experimental entry below names its feature.
   the change and pass with it. Mixed: a new server of a session with an old session 0 gets every open of such a program refused (errors 233, 6 and 87); an old one with a new
   session 0 is as before.
 
+## advapi32, server: LookupAccountNameW and LsaLookupNames from accounts.map (branch `copilot/account-names`, 2026-12-26)
+
+* `server/protocol.def`, `include/wine/server_protocol.h`, `server/request_handlers.h`, `server/request_trace.h`: added
+  `lookup_account_name` at the end of `protocol.def`; `SERVER_PROTOCOL_VERSION` stays **1024**.
+* `server/accounts.h`, `server/accounts.c`, `server/token.c`: added `accounts_sid_of_name` using the exact same protected
+  `name_cache` as `accounts_name_of_sid` (active records only, no tombstones, no uid or key, case-insensitive, no winbind
+  calls and no waits). Cached `domain_name` and `domain_sid` from the map header so a bare name (`want_domain == -1`)
+  only matches local records or active accounts of the domain this computer is a member of (never another domain).
+  Added `DECL_HANDLER(lookup_account_name)`.
+* `dlls/advapi32/security.c`: called `SERVER_START_REQ( lookup_account_name )` directly (no private `ntdll` export);
+  factored `copy_sid_and_domain`; handled `.\name`, `COMPUTER\name`, `name`, local group `None` (RID 513), and
+  `DOMAIN\user`. Fixed an explicit wrong domain falling through to `GetUserNameW` (now returns `ERROR_NONE_MAPPED` with
+  `*handled = FALSE` so `LsaLookupNames2` reports `SidTypeUnknown`).
+* `dlls/advapi32/lsa.c`: implemented `LsaLookupNames` on top of `LsaLookupNames2`.
+* Why: resolves other local accounts, `.\` / `COMPUTER\` forms, and local group `None` by name without exposing more than
+  `LookupAccountSidW` already exposes, and without picking the wrong domain for a bare name. Always on. Tests:
+  `advapi32:security`, `advapi32:lsa`, and an `accounts.c` two-domain unit test.
+
 ## windows.web.http, winhttp: the web client of applications, and proxies (Wine branch `claude/web-http`, batch 1269, 2026-12-24)
 
 * `dlls/windows.web.http`, new: `Windows.Web.Http` (client, messages, contents, headers and their value classes), its filter `HttpBaseProtocolFilter` with cookies and the check of server certificates, all over winhttp. The first pieces of it leave
