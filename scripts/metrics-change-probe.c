@@ -6,6 +6,8 @@
  *
  * metrics-change-probe.exe watch OUT.txt SECONDS   a window with a menu and a child with scroll bars. Writes its numbers each
  *                                                  time they change, until the time is over or the file OUT.txt.end is there
+ * metrics-change-probe.exe watch OUT.txt SECONDS mixed   the same in a program that knows the scale, with one more window with a
+ *                                                  menu, made in the context that does not; its numbers come last
  * metrics-change-probe.exe once OUT.txt            the numbers of a program that starts now
  * metrics-change-probe.exe set CAPTION SCROLL FONT FLAGS [BORDER]   SPI_SETNONCLIENTMETRICS with these sizes and this height of the
  *                                                  fonts; FLAGS as for SystemParametersInfo (3: saved and announced);
@@ -21,10 +23,11 @@
  * After the third bar the normal place of the maximized one, and a window that got its title bar by SetWindowLong alone, with the
  * number of WM_NCCALCSIZE it has seen.
  */
+#define _WIN32_WINNT 0x0a00
 #include <windows.h>
 #include <stdio.h>
 
-static HWND main_window, child, others[12], restyled;
+static HWND main_window, child, others[12], restyled, unaware;
 static const char *names[] = { "scrolled", "mdi", "maximized", "fixed", "tool", "popup", "hidden", "minimized", "silent", "ownframe",
                                "leftscroll", "mirrored" };
 static int restyled_calcs;
@@ -112,6 +115,12 @@ static void numbers( char *text )
     sprintf( text + strlen( text ), " | normal %ld,%ld %ldx%ld restyled %ldx%ld (%ldx%ld) %d", max.rcNormalPosition.left, max.rcNormalPosition.top,
              max.rcNormalPosition.right - max.rcNormalPosition.left, max.rcNormalPosition.bottom - max.rcNormalPosition.top,
              rect.right - rect.left, rect.bottom - rect.top, client.right, client.bottom, restyled_calcs );
+    if (!unaware) return;
+    GetWindowRect( unaware, &rect );
+    GetClientRect( unaware, &client );
+    GetMenuItemRect( unaware, GetMenu( unaware ), 0, &item );
+    sprintf( text + strlen( text ), " unaware %ld,%ld %ldx%ld (%ldx%ld) item %ldx%ld", rect.left, rect.top, rect.right - rect.left,
+             rect.bottom - rect.top, client.right, client.bottom, item.right - item.left, item.bottom - item.top );
 }
 
 int main( int argc, char **argv )
@@ -137,11 +146,22 @@ int main( int argc, char **argv )
     }
     if (argc < 3 || !(out = fopen( argv[2], "w" ))) return 2;
     watch = !strcmp( argv[1], "watch" );
+    if (argc > 4 && !strcmp( argv[4], "mixed" )) SetProcessDpiAwarenessContext( DPI_AWARENESS_CONTEXT_SYSTEM_AWARE );
+    else argc = 4;
     snprintf( end, sizeof(end), "%s.end", argv[2] );
     AppendMenuA( menu, MF_STRING, 1, "A longer word" );
     main_window = CreateWindowA( "static", "metrics", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 100, 100, 400, 300, 0, menu, 0, NULL );
     child = CreateWindowA( "edit", "text", WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE, 10, 10, 200, 100, main_window, 0, 0, NULL );
     create_others();
+    if (argc > 4)
+    {
+        DPI_AWARENESS_CONTEXT context = SetThreadDpiAwarenessContext( DPI_AWARENESS_CONTEXT_UNAWARE );
+        HMENU other = CreateMenu();
+
+        AppendMenuA( other, MF_STRING, 1, "A longer word" );
+        unaware = CreateWindowA( "static", "unaware", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 400, 60, 300, 200, 0, other, 0, NULL );
+        SetThreadDpiAwarenessContext( context );
+    }
     do
     {
         while (PeekMessageW( &msg, 0, 0, 0, PM_REMOVE )) DispatchMessageW( &msg );

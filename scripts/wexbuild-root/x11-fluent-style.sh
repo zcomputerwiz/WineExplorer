@@ -3,7 +3,8 @@
 # Copyright 2026 WineExplorer contributors
 # x11-fluent-style.sh: the Fluent visual style in the X11 session, without a VM: its colours, font and controls after a live
 # change of theme, the shell's bar as without a style, and Classic, Luna and Aero as they were after the way back.
-# W: the Wine build under test. BITS=32: the programs are 32-bit ones. OUT, WINEPREFIX (made new, removed at the end).
+# W: the Wine build under test. BITS=32: the programs are 32-bit ones. DPI=144: at that scale, to compare two
+# builds: the numbers that are expected here are those of 96. OUT, WINEPREFIX (made new, removed at the end).
 # The pictures *.png are for looking at. The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11fluent-out}
@@ -39,6 +40,7 @@ lab_step reg-desktop ./wine reg add 'HKCU\Software\Wine\Explorer\Desktops\Defaul
 for v in Composition DwmService DwmAlpha DwmMaterials DwmFrameEffects; do
     lab_step reg-$v ./wine reg add 'HKCU\Software\WineExplorer\Shell' /v $v /t REG_DWORD /d 1 /f
 done
+[ -z "$DPI" ] || lab_step reg-dpi ./wine reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d "$DPI" /f
 timeout 30 ./server/wineserver -w
 dir=$WINEPREFIX/drive_c/windows/Resources/Themes
 [ -d "$dir" ] || dir=$WINEPREFIX/drive_c/windows/resources/themes

@@ -7,7 +7,7 @@
 # Windows 11, a window with a title bar keeps its client area and grows around it: by the border on all sides, by the title bar and
 # menu downwards. A maximized one follows the border alone, one with scroll bars alone and a minimized one keep their size; a window that keeps the messages from DefWindowProc ("silent") is laid out too. Unlike on Windows, one that
 # makes its frame client area does not grow. The menu bar's text is measured too. WM_SETTINGCHANGE without another size lays out
-# nothing: a window that got its title bar by SetWindowLong alone stays as it is. No VM.
+# nothing: a window that got its title bar by SetWindowLong alone stays as it is; at 150 % too, in a program with windows of two scales. No VM.
 # W: the Wine build under test. BITS: "64 32", the width of the program. OUT, WINEPREFIX (made new, removed at the end).
 # The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
@@ -102,4 +102,30 @@ timeout 30 ./wine "$OUT/metrics-x86_64.exe" set 34 24 19 3; sleep 1.5; compare "
 timeout 30 ./wine "$OUT/metrics-x86_64.exe" set 18 16 11 3; sleep 1.5; compare "and back"
 for t in Luna Fluent HighContrastBlack Luna AeroOpen Classic; do theme $t; compare "theme $t"; done
 for a in $ARCHS; do : >"$OUT/watch-$a.log.end"; done
+# at 150 %, a program that knows the scale with one window that does not: who asks for the sizes makes no difference
+timeout 60 ./wine reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d 144 /f >/dev/null 2>&1
+timeout 30 ./server/wineserver -k; timeout 30 ./server/wineserver -w; sleep 1
+(timeout 300 ./wine explorer.exe /desktop=Default,1280x800 /shell >"$OUT/shell-144.log" 2>&1 &)
+sleep 12
+for a in $ARCHS; do rm -f "$OUT/mixed-$a.log"; (timeout 100 ./wine "$OUT/metrics-$a.exe" watch "Z:$OUT/mixed-$a.log" 90 mixed >/dev/null 2>&1 &); done
+for a in $ARCHS; do till 100 "[ -s '$OUT/mixed-$a.log' ]" || { echo "FAIL $a: the program did not start at 150 %"; exit 1; }; done
+sleep 2
+mixed() { # WHAT: WM_SETTINGCHANGE without another size leaves the program as it is
+    local a
+    for a in $ARCHS; do cp "$OUT/mixed-$a.log" "$OUT/before-$a.log"; done
+    timeout 30 ./wine "$OUT/metrics-x86_64.exe" touch; sleep 1.5
+    for a in $ARCHS; do
+        if cmp -s "$OUT/mixed-$a.log" "$OUT/before-$a.log"; then echo "PASS $a, 150 %, windows of two scales, $1: no window is laid out"
+        else RC=1; echo "FAIL $a, 150 %, windows of two scales, $1"; { tail -n 1 "$OUT/before-$a.log"; tail -n 1 "$OUT/mixed-$a.log"; } | sed 's/^.* \(item [0-9x]*\) |.* | normal/    \1 normal/'; fi
+    done
+}
+mixed "WM_SETTINGCHANGE without another size"
+for a in $ARCHS; do LAST[$a]=$(tail -n 1 "$OUT/mixed-$a.log" | grep -o 'item [0-9x]*' | paste -sd' '); done
+timeout 30 ./wine "$OUT/metrics-x86_64.exe" set 34 24 19 3; sleep 1.5
+for a in $ARCHS; do
+    now=$(tail -n 1 "$OUT/mixed-$a.log" | grep -o 'item [0-9x]*' | paste -sd' ')
+    if [ "${now% item*}" != "${LAST[$a]% item*}" ] && [ "${now#* item}" != "${LAST[$a]#* item}" ]; then echo "PASS $a, 150 %, windows of two scales, another font: both menus follow ($now)"
+    else RC=1; echo "FAIL $a, 150 %, windows of two scales, another font: $now, before ${LAST[$a]}"; fi
+done
+mixed "and again WM_SETTINGCHANGE"
 [ $RC = 0 ] && echo "PASS x11 metrics-change" || { echo "FAIL x11 metrics-change (logs in $OUT)"; exit 1; }
