@@ -529,7 +529,7 @@ int main(int argc, char **argv)
     if (fcntl(ctx.control,F_SETFD,FD_CLOEXEC) || fcntl(ctx.dialog,F_SETFD,FD_CLOEXEC) ||
         fcntl(ctx.audit,F_SETFD,FD_CLOEXEC) || (!bootstrap && fcntl(ctx.peer_pin,F_SETFD,FD_CLOEXEC))) return 1;
     if (fstat(ctx.audit,&st) || !S_ISREG(st.st_mode) || st.st_uid || (st.st_mode&0777)!=0600 ||
-        st.st_nlink!=1 || !no_access_acl(ctx.audit) || !(fcntl(ctx.audit,F_GETFL)&O_APPEND)) return 1;
+        st.st_nlink!=1 || !wex_sysrun_conf_no_acl(ctx.audit) || !(fcntl(ctx.audit,F_GETFL)&O_APPEND)) return 1;
     {
         struct ucred peer; socklen_t len=sizeof(peer); int type;
         if (getsockopt(ctx.control,SOL_SOCKET,SO_PEERCRED,&peer,&len) || len!=sizeof(peer) ||

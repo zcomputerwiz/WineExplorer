@@ -38,6 +38,8 @@ printf '#!/bin/sh\ncat "%s/pw"\n' "$W" > askpass; chmod 700 askpass; (umask 077;
 cp -a /etc/pam.d pam.d
 sed -i "/pam_deny.so/a auth optional $W/pam_wexprotect.so" pam.d/common-auth
 echo "session optional $W/pam_wexprotect.so" >> pam.d/common-session
+# (without a line there the module keeps its net, 4.9.11, and a reset then closes nothing)
+echo "password optional $W/pam_wexprotect.so" >> pam.d/common-password
 mount --bind "$W/pam.d" /etc/pam.d || exit 2
 
 ssh-keygen -q -t ed25519 -N '' -f hostkey; ssh-keygen -q -t ed25519 -N '' -f userkey
