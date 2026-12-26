@@ -12824,3 +12824,30 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - `dlls/winewayland.drv/window.c` (`wayland_win_data_get_config`): a maximized window without a caption that covers its monitor counts as full screen. Not for a host
   (`WEX_WAYLAND_HOST_PROP`) which the shell has not marked as full screen (`WEX_WAYLAND_FULLSCREEN_HOST_PROP`, new in `include/wexwayland.h`): it is maximized (BINT-128).
 - Test: `scripts/wexbuild-root/wayland-own-frame.sh`.
+
+## winewayland.drv, winex11.drv: the mouse with a button held, keys by place, layouts as on Windows (BINT-78, 79, 91, 93, Wine branch `claude/input-and-theme`, 2026-12-26)
+
+- `dlls/winewayland.drv/wayland_pointer.c`, `waylanddrv.h`: for windows that wexcomp manages a position is not clamped to the window while a button is held
+  (`buttons_held`), so a program learns that the mouse has left the window (BINT-79). Motion is sent with `SEND_HWMSG_KEEP_ZORDER`, as in winex11's virtual
+  desktop: Wine does the stacking (BINT-78, never seen).
+- `dlls/winex11.drv/keyboard.c`: letters have virtual keys by place for a single layout without Latin letters too, and Ctrl with a letter key gives the control
+  character then; X takes that from a Latin layout if there is one (BINT-93).
+- `dlls/winewayland.drv/wayland_keyboard.c`, `waylanddrv_main.c`: `get_layout_hkl` has the language of the layout in both halves if it is not the user's;
+  `pGetKeyboardLayout` and `pGetKeyboardLayoutList`, so win32u accepts these handles. The event thread activates the layout itself: it sends the keys, and
+  its layout gives them their virtual keys. `KLLF_ALTGR` only if the right Alt key is `ISO_Level3_Shift` or `Mode_switch` in the layout, and the right
+  Ctrl key is sent with it only then. Alt alone has the characters without it (BINT-91).
+- Left out: a program that activates another of the keyboard's layouts changes its own thread only, not the compositor's; dead keys (BINT-136).
+- Tests: `scripts/wexbuild-root/wayland-placement-cases.sh CASE=held`, `x11-layout-change.sh` (row `cyrillic`), `wayland-layout-change.sh`.
+
+## win32u: open programs follow a change of the window metrics (BINT-96, Wine branch `claude/input-and-theme`, 2026-12-26)
+
+As measured on Windows 11 with `scripts/metrics-change-probe.c`, ten kinds of windows, 64 and 32 bit.
+
+- `dlls/win32u/sysparams.c` (`reload_nonclient_metrics`), `message.c`: with `WM_SETTINGCHANGE` or `WM_THEMECHANGED` from another process the sizes and fonts of
+  frames, menus, scroll bars and icon titles are read again.
+- `dlls/win32u/defwnd.c` (`update_frame_sizes`), `ntuser_private.h`: if the sizes are others than those the thread's windows were laid out for, all its
+  windows and their children are laid out before the message goes on. `WM_NCCALCSIZE` gives the new client area; a window with a caption or a sizing border
+  keeps its size and the window grows or shrinks by the difference, in one `SetWindowPos`. Others, and maximized ones, keep the window's size. Minimized ones
+  are left alone. All at once, because a window that is painted before its own message comes would be laid out with the old outer size.
+- Unlike Windows: a window that makes its frame client area does not grow, since its frame has not changed; a window whose parent belongs to another thread is not laid out.
+- Test: `scripts/wexbuild-root/x11-metrics-change.sh`.
