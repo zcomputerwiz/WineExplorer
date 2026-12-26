@@ -19,8 +19,12 @@
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
+# the shared library (scripts/lib/wex-common.sh): installed, else next to this script in the repository
+for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/lib/wex-common.sh"; do [ -r "$wex_lib" ] && break; done
+. "$wex_lib" || exit 1
+
 MAP=${WEX_ACCOUNTS_MAP:-/etc/wineexplorer/accounts.map}
-MACHINE_ROOT=${WEX_MACHINE_ROOT:-/var/lib/wineexplorer/machine}
+MACHINE_ROOT=$(wex_machine_root)
 WINE=${WINE:-/usr/local/bin/wine}
 WEX_S0_RUN=${WEX_S0_RUN:-/usr/local/sbin/wex-s0-run}
 # what this boot registered already: session 0 saves its registry (system.reg) some time after a change, so the file

@@ -75,7 +75,8 @@ Setup reads two choices from the old file: the administrators' group and the bui
 end missing (`wex_sysrun_conf_cut_off`), in a plain file of root that nobody else can write. Then the file is made anew, with the two choices
 from what is left of it, else from `accountsd.conf`, else the defaults (`sudo`, `administrator`), and setup and the journal
 (`wex-setup-machine`) say so. **Everything else is refused as before:** a whole file with a wrong line, a file that somebody else owns or can
-write, a link.
+write, a link. The scripts that ask for the machine root (`wex_machine_root`) take no line without its end either, and other values only from
+the shared reader (`wex_sysrun_value`).
 
 ## A session 0 that does not run
 

@@ -84,6 +84,15 @@ else
     fail "wex_machine_root: duplicate key expected '/var/lib/wineexplorer/machine', got '$res'"
 fi
 
+# 1c2. A value that was cut off (no end of the line) is not taken; one that is followed by others is
+printf 'group=wexsys\nmachine_root=/custom/mach' > "$TMPDIR/cut_root.conf"; chmod 644 "$TMPDIR/cut_root.conf"
+res=$(WEX_MACHINE_ROOT="" WEX_SYSRUN_CONF="$TMPDIR/cut_root.conf" wex_machine_root)
+if [ "$res" = "/var/lib/wineexplorer/machine" ]; then
+    pass "wex_machine_root: a value that was cut off is not taken"
+else
+    fail "wex_machine_root: a value that was cut off gave '$res'"
+fi
+
 # 1d. Unsafe mode ignored -> default
 CONF_UNSAFE="$TMPDIR/unsafe.conf"
 cat > "$CONF_UNSAFE" <<'EOF'
@@ -404,11 +413,49 @@ if [ "$(id -u)" = 0 ] && { [ -n "${WEX_TEST_READER:-}" ] || { [ -f "$HERE/../win
         if [ "$(wex_sysrun_conf_decide "$R/reader" "$R/sysrun.conf")" = "keep daemon" ]; then pass "a whole file keeps its group"; else fail "a whole file is not kept"; fi
         echo "group=again" >> "$R/sysrun.conf"
         if wex_sysrun_conf_decide "$R/reader" "$R/sysrun.conf" >/dev/null; then fail "a wrong whole file is taken"; else pass "a wrong whole file is refused"; fi
+        # wex_sysrun_value: the same reader
+        cp "$R/whole" "$R/sysrun.conf"; chmod 644 "$R/sysrun.conf"
+        if [ "$(wex_sysrun_value admin_group "$R/sysrun.conf" "$R/reader")" = daemon ]; then pass "wex_sysrun_value: a value"; else fail "wex_sysrun_value: a value"; fi
+        rc=0; wex_sysrun_value no_such_key "$R/sysrun.conf" "$R/reader" >/dev/null || rc=$?
+        rc2=0; wex_sysrun_value group "$R/none/sysrun.conf" "$R/reader" >/dev/null || rc2=$?
+        if [ "$rc $rc2" = "3 3" ]; then pass "wex_sysrun_value: status 3 without the key or the file"; else fail "wex_sysrun_value: status $rc, $rc2"; fi
+        echo "admin_group=bin" >> "$R/sysrun.conf"; rc=0; out=$(wex_sysrun_value admin_group "$R/sysrun.conf" "$R/reader") || rc=$?
+        if [ "$rc" = 1 ] && [ -z "$out" ]; then pass "wex_sysrun_value: a key twice is refused"; else fail "wex_sysrun_value: a key twice gave '$out', status $rc"; fi
+        # root's step after session 0's start (wex-session0-switch.sh), with a process of nobody as session 0: a machine root of its own in
+        # the file, and a file that the reader refuses, on which it does nothing
+        runuser -u nobody -- sleep 60 & sleep 0.5; s0=$(pgrep -n -u nobody -x sleep); start=$(sed 's/.*) //' "/proc/$s0/stat" | cut -d' ' -f20)
+        mkdir "$R/root"; printf '1 %s %s\n' "$s0" "$start" > "$R/root/session0.elevation"; chown nobody "$R/root/session0.elevation"
+        sed -e "s|^machine_root=.*|machine_root=$R/root|" -e 's/^session0_user=.*/session0_user=nobody/' "$R/whole" > "$R/sysrun.conf"
+        switch_step() {
+            WEX_SWITCH_APPLIED="$R/applied" WEX_SYSRUN_CONF="$R/sysrun.conf" WEX_IS_ADMIN_HELPER="$R/reader" WEX_SESSION0_PID="$s0" WEX_SWITCH_NO_LOGIND=1 \
+                bash "$HERE/wex-session0-switch.sh" 2>&1
+        }
+        out=$(switch_step)
+        if [ -z "$out" ] && [ "$(cat "$R/applied" 2>/dev/null)" = 1 ]; then pass "wex-session0-switch: the machine root of sysrun.conf"
+        else fail "wex-session0-switch: the machine root of sysrun.conf: '$out', applied '$(cat "$R/applied" 2>/dev/null)'"; fi
+        echo "session0_user=nobody" >> "$R/sysrun.conf"; out=$(switch_step)
+        if [ ! -e "$R/applied" ] && grep -q 'the file is refused; nothing to do' <<<"$out"; then pass "wex-session0-switch: a file with a key twice: nothing is done"
+        else fail "wex-session0-switch: a file with a key twice: '$out'"; fi
+        kill "$s0" 2>/dev/null; wait 2>/dev/null
+        # setup without WEX_MACHINE_ROOT (the package's update) takes the root that the file names (a rollback, which finds no backup and
+        # changes nothing)
+        cp "$R/whole" "$R/sysrun.conf"; sed -i "s|^machine_root=.*|machine_root=$R/root|" "$R/sysrun.conf"; mkdir -m 755 "$R/backup"
+        mkdir -m 700 "$R/backup/$(printf '%s' "$R/root" | sha256sum | cut -c1-16)"
+        out=$(WEX_SYSRUN_CONF="$R/sysrun.conf" WEX_BACKUP_DIR="$R/backup" bash "$HERE/setup-machine-root.sh" rollback 2>&1) || true
+        if grep -qF "machine root: $R/root ===" <<<"$out"; then pass "setup-machine-root: the machine root of sysrun.conf"
+        else fail "setup-machine-root: the machine root of sysrun.conf: $out"; fi
         cp "$R/whole" "$R/sysrun.conf"; chmod 666 "$R/sysrun.conf"
         if wex_sysrun_conf_decide "$R/reader" "$R/sysrun.conf" >/dev/null; then fail "a file that others can write is taken"; else pass "a file that others can write is refused"; fi
     else fail "the reader does not build: $(tail -2 "$TMPDIR/cc.log")"; fi
     rm -rf -- "$R"
 else echo "skipped: the decision with the real reader (needs root, and WEX_TEST_READER or cc and the Wine sources)"; fi
+# one reader: no shipped script takes sysrun.conf apart by itself (setup's two loops over the old file come after the reader's answer)
+if bad=$(grep -nE "(sed|awk|grep|cut) .*(sysrun\.conf|\\\$SYSRUN_CONF|\\\$CONF)\\b" "$HERE"/wex-*.sh "$HERE/setup-machine-root.sh" | grep -v ':[0-9]*: *#'); then
+    fail "sysrun.conf is read without the shared reader: $bad"
+else pass "sysrun.conf is read by the shared reader"; fi
+if bad=$(grep -nE ':-/var/lib/wineexplorer/machine|hook WEX_MACHINE_ROOT /' "$HERE"/*.sh "$HERE/../installer/scripts/"*.sh 2>/dev/null | grep -v '/wex-lastgood\.sh:\|/test_'); then
+    fail "a machine root that sysrun.conf does not change: $bad"
+else pass "every script takes the machine root from sysrun.conf"; fi
 # nothing that a power cut could leave half written: setup and the package's script have no other way to write
 if bad=$(grep -nE '^\s*(\[.*\|\| *)?install -m|^\s*mv -- |> */etc/|> *"?\$SYSRUN_(CONF|DIR)' "$HERE/setup-machine-root.sh"); then
     fail "setup-machine-root.sh writes in place: $bad"

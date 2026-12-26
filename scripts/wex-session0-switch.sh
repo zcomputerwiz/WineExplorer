@@ -24,7 +24,7 @@
 #
 # Usage: wex-session0-switch.sh   (root only; ends with 0 also when it ends nothing, so the unit goes on; the unit
 #   caps it with timeout(1))
-# Test hooks: WEX_MACHINE_ROOT, WEX_SWITCH_APPLIED, WEX_SYSRUN_CONF, WEX_SESSION0_PID, WEX_SWITCH_NO_LOGIND=1,
+# Test hooks: WEX_MACHINE_ROOT, WEX_SWITCH_APPLIED, WEX_SYSRUN_CONF, WEX_IS_ADMIN_HELPER, WEX_SESSION0_PID, WEX_SWITCH_NO_LOGIND=1,
 #   WEX_LOGINCTL (a fake loginctl) with WEX_SWITCH_SESSION (the session every server is taken to be in).
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
@@ -61,10 +61,13 @@ hook() {   # NAME DEFAULT KIND: the hook's value when it is safe, else DEFAULT (
     say "ignoring $1=$value (not root's own, or writable by others)"
     echo "$2"
 }
-# the machine root itself is root's and the system group's (2775): its owner and its directories are checked
-MACHINE_ROOT=$(hook WEX_MACHINE_ROOT /var/lib/wineexplorer/machine dir)
-APPLIED=$(hook WEX_SWITCH_APPLIED /run/wineexplorer/session0-elevation parent)
 CONF=$(hook WEX_SYSRUN_CONF /etc/wineexplorer/sysrun.conf file)
+READER=$(hook WEX_IS_ADMIN_HELPER /usr/local/libexec/wineexplorer/wex-is-admin file)
+# the machine root itself is root's and the system group's (2775): its owner and its directories are checked
+# (a file that is not root's is refused by the reader below, before anything is done with it)
+CONF_ROOT=$(unset WEX_MACHINE_ROOT; WEX_SYSRUN_CONF=$CONF; wex_machine_root)
+MACHINE_ROOT=$(hook WEX_MACHINE_ROOT "$CONF_ROOT" dir)
+APPLIED=$(hook WEX_SWITCH_APPLIED /run/wineexplorer/session0-elevation parent)
 LOGINCTL=$(hook WEX_LOGINCTL loginctl file)
 # the session hook only with a fake loginctl that passed; the pid hook is checked against session 0's account and
 # its record below; WEX_SWITCH_NO_LOGIND only ends less (servers instead of their sessions)
@@ -75,9 +78,8 @@ RECORD=$MACHINE_ROOT/session0.elevation
 # nothing to act on: the applied value becomes unknown
 untrusted() { say "$*; nothing to do"; rm -f "$APPLIED"; exit 0; }
 
-conf() { sed -n "s/^$1=//p" "$CONF" 2>/dev/null | tail -n 1; }
-S0_USER=$(conf session0_user)
-SYS_GROUP=$(conf group)
+S0_USER=$(wex_sysrun_value session0_user "$CONF" "$READER") || untrusted "no session 0 account in $CONF, or the file is refused"
+SYS_GROUP=$(wex_sysrun_value group "$CONF" "$READER") || untrusted "no system group in $CONF, or the file is refused"
 S0_UID=$(id -u "$S0_USER" 2>/dev/null) || untrusted "no session 0 account in $CONF"
 SYS_GID=$(getent group "$SYS_GROUP" 2>/dev/null | cut -d: -f3)
 [ -n "$SYS_GID" ] || untrusted "no system group in $CONF"

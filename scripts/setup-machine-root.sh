@@ -6,13 +6,14 @@
 set -euo pipefail
 
 # the shared library (scripts/lib/wex-common.sh): installed, else next to this script in the repository
-# (an installed copy older than this script lacks wex_put_output: the repository's is taken then)
+# (an installed copy older than this script lacks wex_sysrun_value: the repository's is taken then)
 for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/lib/wex-common.sh"; do
-    [ -r "$wex_lib" ] && . "$wex_lib" && declare -F wex_put_output >/dev/null && break
+    [ -r "$wex_lib" ] && . "$wex_lib" && declare -F wex_sysrun_value >/dev/null && break
 done
-declare -F wex_put_output >/dev/null || { echo "Error: no wex-common.sh with wex_put_output (WEX_LIB_DIR)" >&2; exit 1; }
+declare -F wex_sysrun_value >/dev/null || { echo "Error: no wex-common.sh with wex_sysrun_value (WEX_LIB_DIR)" >&2; exit 1; }
 
-MACHINE_ROOT="${WEX_MACHINE_ROOT:-/var/lib/wineexplorer/machine}"
+# (WEX_MACHINE_ROOT, else the one of the last setup, which the package's update has to keep, else the default)
+MACHINE_ROOT="$(wex_machine_root)"
 SKEL_PFX="${WEX_SKEL_PFX:-/etc/skel/.wine}"
 
 ACTION="${1:-apply}"
@@ -1346,8 +1347,8 @@ if [ "${WEX_SYSRUN_ENABLE:-1}" != "0" ]; then
                 usermod -G '' wexaccounts
                 getent group wexsession0 >/dev/null || groupadd --system wexsession0
                 gpasswd -M "$S0_ACCOUNT" wexsession0 >/dev/null
-                ACCOUNTSD_ADMIN_GROUP="$(sed -n 's/^admin_group=//p' "$SYSRUN_CONF" | head -n 1)"
-                ACCOUNTSD_BUILTIN="$(sed -n 's/^builtin_administrator=//p' "$SYSRUN_CONF" | head -n 1)"
+                ACCOUNTSD_ADMIN_GROUP="$(wex_sysrun_value admin_group "$SYSRUN_CONF" "$SYSRUN_DIR/wex-is-admin")" || [ $? = 3 ] || die "invalid or unprotected sysrun config"
+                ACCOUNTSD_BUILTIN="$(wex_sysrun_value builtin_administrator "$SYSRUN_CONF" "$SYSRUN_DIR/wex-is-admin")" || [ $? = 3 ] || die "invalid or unprotected sysrun config"
                 {
                     echo '# written by wex-setup-machine.sh: what the accounts helper needs from sysrun.conf, which it cannot read'
                     echo "session0_user=$S0_ACCOUNT"

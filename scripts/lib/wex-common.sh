@@ -12,7 +12,7 @@
 # 1. $WEX_MACHINE_ROOT if set.
 # 2. The value of exactly one machine_root= line in /etc/wineexplorer/sysrun.conf
 #    (or $WEX_SYSRUN_CONF if set) if the file is a regular, root-owned file
-#    not writable by group/others (stat -c), refusing a repeated key.
+#    not writable by group/others (stat -c), refusing a repeated key and a line without its end (a file that was cut off).
 # 3. /var/lib/wineexplorer/machine.
 wex_machine_root() {
     if [ -n "${WEX_MACHINE_ROOT:-}" ]; then
@@ -42,12 +42,13 @@ wex_machine_root() {
             return 0
         fi
 
-        # Exactly one machine_root= line, refusing repeated keys
-        local count
-        count=$(grep -c '^machine_root=' "$conf" 2>/dev/null) || count=0
+        # Exactly one machine_root= line, refusing repeated keys (read gives no line without its end)
+        local line count=0 val=
+        while IFS= read -r line; do
+            case "$line" in machine_root=*) count=$((count + 1)); val=${line#machine_root=} ;; esac
+        done < "$conf" 2>/dev/null
         if [ "$count" -eq 1 ]; then
-            local val
-            val=$(sed -n 's/^machine_root=//p' "$conf" 2>/dev/null | tr -d '\r')
+            val=$(printf '%s' "$val" | tr -d '\r')
             case "$val" in
                 /*)
                     printf '%s\n' "$val"
@@ -59,6 +60,14 @@ wex_machine_root() {
 
     printf '%s\n' "$default_root"
     return 0
+}
+
+# wex_sysrun_value KEY [FILE [READER]]: prints KEY's value in sysrun.conf (or FILE), read by the reader that the server's rules are in
+# (wex-is-admin; tools/wex-is-admin), so that no script takes a file for good that the server refuses: one with a key twice, or that
+# others can write. Status 3: no such file or key; anything else but 0: refused, and nothing may be made of it. (The machine root alone
+# has wex_machine_root, which the users' scripts call too, and which has a default.)
+wex_sysrun_value() {
+    "${3:-/usr/local/libexec/wineexplorer/wex-is-admin}" --print-value "$1" "${2:-/etc/wineexplorer/sysrun.conf}"
 }
 
 # Prints the value lines of one key of a Wine .reg hive, from the line after
