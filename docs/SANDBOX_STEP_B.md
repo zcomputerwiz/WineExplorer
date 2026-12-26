@@ -124,6 +124,21 @@ So no path with a stored descriptor is checked twice with different answers. Two
 - **Disposition (`FileDispositionInformation`) and delete on close** need `DELETE` on the handle, which the open now checks.
   `unlink_closed_fd` already compares the inode.
 
+### Starting a process
+
+On Windows the kernel maps a new process's image and `ntdll.dll` for its creator, before any of the program's code runs. Wine's
+loader does that in the new process itself, under its own token, before `init_process_done`: the image (`load_main_exe`), ntdll,
+the WoW64 ntdll and the apiset DLL. A child restricted to the null SID, as a renderer is, could therefore not start at all.
+
+- `new_process` keeps the creator's token (the thread's, else the process's) until the process has started.
+- Until then, the process's own opens for reading or running only (`FILE_GENERIC_READ`, `FILE_GENERIC_EXECUTE`, `FILE_OPEN`) are
+  judged as that token's. A creator that is not confined is not checked, as for its own opens; a confined creator adds nothing,
+  and the new process's token decides.
+- No program code runs in that window: the first thread is still in Wine's loader, and a thread another process creates there
+  acts for the creator anyway. Whatever file the name leads to by then, the creator may read it.
+- Once the first thread runs, the program loads its other DLLs under its own token, or, like a browser's page, under the stronger
+  token its creator gave the first thread.
+
 ## Not in step b
 
 - **Attributes by name** (`NtQueryAttributesFile`) stay with the client's `stat`: native code can call `stat` anyway.
@@ -184,6 +199,18 @@ step d.
 
   A handle opened before still reads, but cannot rename into a folder the token may not add to. Under a token restricted to the
   user, all of it works. Windows 11 passes all checks at 64 and 32 bits.
+- **`advapi32:security` `test_restricted_token_dup`.** A child whose primary token is restricted to the null SID (deny-only user),
+  started suspended with a first-thread token restricted to the user and its groups, starts, reads an inherited handle, and is
+  refused a duplicate with more rights (error 5), as on Windows 11 at 64 and 32 bits. Under an impersonation token restricted to
+  the user, `MAXIMUM_ALLOWED` on a file that grants the user only reading gives reading and not writing.
 - **`ws2_32:sock` `test_restricted_token_socket`.** In a process that has made sockets, the null-SID and Everyone tokens get one.
   In a child that has made none, the null-SID token gets 10106 twice, then a socket after one under its own token.
-- **The probe `tests/sandbox`** (WineExplorer `claude/sandbox-probe`), before and after, against Windows 10's column.
+- **The probe `tests/sandbox`** (WineExplorer `claude/sandbox-probe`), before and after, against Windows 10's column, at 64 and
+  32 bits, together with B368 and B370:
+  - the renderer's kinds (b, g), the GPU process's (h) and the write-restricted one (w) are refused every file action that
+    Windows 10 refuses them, except the GPU process reading Everyone-readable files (above), and nothing that Windows allows;
+  - the ordinary program's (a) answers are all unchanged.
+- **Module tests** `ntdll:file`, `ntdll:directory`, `kernel32:file`, `advapi32:security`, `ws2_32:sock` at 64 and 32 bits:
+  no failure that was not there before.
+- **System calls of an ordinary program's open** (strace of the client between two marker lookups, and of the server): the same
+  calls before and after.
