@@ -60,6 +60,24 @@ also built and installed by the local-only tools: `vm.sh resources xp` / `vm.sh 
 when present and falls back to the open pictures otherwise; resource packs also feed shell32 (Explorer points the
 `Shell Icons` key at the theme's `xpres_shell32.dll`).
 
+## Our mark
+The Start button, the Welcome screen and the Turn off / Log Off dialogs show a mark of our own (OS-4). The owner chose the wine glass on 2026-12-26. The sailing boat is to follow it when the user interface gets its last polish; until then
+nothing uses it. Its known weak point is the hull at 16 pixels on the Welcome screen's blue.
+
+| Mark | File | Used |
+|---|---|---|
+| Glass | `assets/art/mark-glass.svg` | yes |
+| Boat | `assets/art/mark-boat.svg` | not yet |
+
+Every size is drawn from the one SVG. To change the mark, change `MARK` in `scripts/open_assets.py` and run
+
+```
+python3 scripts/open_assets.py mark     # needs Pillow and rsvg-convert, not ReactOS or Wine
+```
+
+It writes `src/dlls/wexres/start.ico` (16 to 256 pixels), `src/dlls/wexres/startflag.bmp` (Luna's Start button, 32 bits with alpha), `src/dlls/msgina/res_power/flag.bmp` and `src/programs/logonui/logo.bmp`. The names of files and
+resources say "start" or "logo", never which mark it is; styles must do the same. The classic logon dialog still shows stock Wine's `IDI_WINLOGO`.
+
 ## Art still wanted
 These have a neutral placeholder (or an interim Wine logo) until someone draws them. The licence must be compatible
 with GPL-2.0-or-later (original work, public domain, CC0, MIT/BSD, or GPL). Tango (public domain) has a few close
@@ -73,10 +91,6 @@ matches, for example `network-wireless`.
 | `src/dlls/sysdm.cpl/windows.bmp` | the product logo on System Properties > General, 118 x 113 | placeholder |
 | `src/dlls/wexres/net_wireless.ico` | wireless network adapter (antenna), 16/32/48 px | placeholder |
 | `src/dlls/wexsearch/rover.bmp` | Search Companion still character (shown when no animated character is installed), 56 x 68, magenta background | placeholder |
-| `src/dlls/wexres/start.ico` | Start button logo, 16/24/32/48 px | Wine's logo |
-| `src/dlls/wexres/startflag.bmp` | the same logo as a 25 x 20 bitmap on black (the Start button draws it) | Wine's logo |
-| `src/dlls/msgina/res_power/flag.bmp` | the same logo, 48 x 40, on the title band blue (0,52,166) of Turn off computer / Log Off Windows | Wine's logo |
-| `src/programs/logonui/logo.bmp` | the Welcome screen logo, 137 x 86, on the panel blue (90,126,220), left of "To begin, click your user name" | Wine's logo |
 | `src/dlls/wexres/wzcui.bmp` | wireless network list strip, 8 images of 16 x 16: checkbox off, checkbox on, access point, access point preferred (blue ring), access point unavailable (red X), ad hoc, ad hoc preferred, ad hoc unavailable | placeholder |
 | `src/dlls/main.cpl/mouse.bmp` | Mouse Properties > Buttons picture, 83 x 80 on cyan; the code frames the left and right button at fixed offsets (8 px in, 16 px tall) | ReactOS mouse icon, scaled |
 

@@ -8,9 +8,10 @@ from Wine, or is drawn here.  The genuine XP files are never committed: a develo
 these (see docs/ASSETS.md).  Entries marked "wanted" still need art of their own; docs/ASSETS.md lists them.
 
   open_assets.py build    write files at their owned/stock locations and assets/open_assets.json
+  open_assets.py mark     only the pictures of our mark (MARK below) and their rows; needs neither ReactOS nor Wine
   open_assets.py list     print the table
 """
-import json, os, sys
+import io, json, os, subprocess, sys
 from PIL import Image, ImageDraw
 from source_layout import project_path
 
@@ -18,10 +19,17 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 ROS = os.path.join(ROOT, "references", "reactos")
 WINE = os.path.join(ROOT, "wine")
 
+# Our mark: the Start button, the Welcome screen, the Turn Off and Log Off dialogs.  Every size comes from this one SVG
+# (assets/art/mark-<name>.svg), so another mark is this line and "open_assets.py mark" (rsvg-convert draws them).
+# The owner chose the glass on 2026-12-26; "boat" is to follow it when the user interface gets its last polish.
+MARK = "glass"
+MARK_SVG = "assets/art/mark-%s.svg" % MARK
+
 # target (under wine/) -> (kind, source, note); kinds:
 #   copy        copy the file (source under references/reactos, or wine:<path> for Wine's own files)
 #   icon2bmp    render the icon's largest frame centered on a bitmap: source, size, background
 #   draw        drawn by a function below
+#   mark        our mark: None for an icon, or bitmap size, background (None: transparent), mark size, position
 #   wanted      no equivalent yet: a neutral placeholder until someone draws one
 R = "dll/cpl/main/resources/"
 TABLE = {
@@ -70,9 +78,7 @@ TABLE = {
     "dlls/devmgr/icons/22.ico": ("wanted", ("Device Manager class icon: Infrared devices and Modems, 16/32 px", None, None)),
     "dlls/devmgr/icons/25.ico": ("wanted", ("Device Manager class icon: Smart card readers, 16/32 px", None, None)),
     "dlls/devmgr/icons/41.ico": ("draw", "blank"),
-    "programs/explorer/startflag.bmp": ("wanted", ("Start button logo as a 25 x 20 bitmap on black (the Start "
-                                                   "button draws it); until then Wine's logo",
-                                                   "wine:dlls/user32/resources/oic_winlogo.ico", (25, 20))),
+    "programs/explorer/startflag.bmp": ("mark", ((25, 20), None, 20, (2, 0))),   # what Luna's Start button draws
     "programs/explorer/batt.ico": ("copy", "dll/shellext/stobject/resources/battery/5.ico"),
     "programs/explorer/battplug.ico": ("copy", "dll/shellext/stobject/resources/battery/charging4.ico"),
     "programs/explorer/explorer.ico": ("copy", "dll/win32/shell32/res/icons/46.ico"),
@@ -103,7 +109,7 @@ TABLE = {
                                                (128, 16), (0, 128, 128))),
     "programs/explorer/rover.bmp": ("wanted", ("Search Companion still character (shown when no animated character is "
                                                "installed), 56 x 68, magenta background", (56, 68), (255, 0, 255))),
-    "programs/explorer/start.ico": ("wanted", ("Start button logo, 16/24/32/48 px; until then Wine's logo", "wine:dlls/user32/resources/oic_winlogo.ico", None)),
+    "programs/explorer/start.ico": ("mark", None),
     # stock Wine ships these few as Windows' own files: ReactOS's instead (a stock-Wine change, see STOCK_CHANGES.md)
     "programs/regedit/bin.ico": ("copy", "base/applications/regedit/res/bin.ico"),
     "programs/regedit/string.ico": ("copy", "base/applications/regedit/res/string.ico"),
@@ -123,9 +129,8 @@ TABLE = {
     "programs/logonui/bottomstrip.bmp": ("copy", "base/system/logonui/res/126.bmp"),
     "programs/logonui/divider.bmp": ("copy", "base/system/logonui/res/unknown.bmp"),
     "programs/logonui/user.bmp": ("copy", "base/system/logonui/res/unknown2.bmp"),
-    "programs/logonui/logo.bmp": ("wanted", ("Welcome screen logo, 137 x 86 on the panel blue (90,126,220); until then "
-                                             "Wine's logo", "wine:dlls/user32/resources/oic_winlogo.ico",
-                                             ((137, 86), (90, 126, 220)))),
+    # its right edge is that of "To begin, click your user name", which ends 25 pixels before the bitmap does
+    "programs/logonui/logo.bmp": ("mark", ((137, 86), (90, 126, 220), 80, (32, 3))),
     "programs/logonui/go.bmp": ("draw", ("button", "go", False)),
     "programs/logonui/go_hot.bmp": ("draw", ("button", "go", True)),
     "programs/logonui/help.bmp": ("draw", ("button", "help", False)),
@@ -137,10 +142,7 @@ TABLE = {
     "programs/logonui/frame_hot.bmp": ("draw", ("frame", True)),
     "programs/logonui/editframe.bmp": ("draw", ("editframe",)),
     "programs/explorer/res_power/dlg_bg.bmp": ("draw", ("powerbg",)),
-    "programs/explorer/res_power/flag.bmp": ("wanted", ("Turn off / Log Off dialog logo, 48 x 40 on the title band "
-                                                        "blue (0,52,166); until then Wine's logo",
-                                                        "wine:dlls/user32/resources/oic_winlogo.ico",
-                                                        ((48, 40), (0, 52, 166)))),
+    "programs/explorer/res_power/flag.bmp": ("mark", ((48, 40), (0, 52, 166), 36, (6, 2))),
 }
 
 
@@ -155,6 +157,14 @@ RUNTIME = [
                 "font is OFL; notice installed as OFL-noto-sans-math.txt beside it",
      "note": "the Windows-key notation ⊞ (U+229E SQUARED PLUS) at U+F23F, scaled into Seagull's icon box by "
              "scripts/seagull_key_notation.py; not drawn or traced from any Windows art"},
+]
+
+
+# Art of our own that nothing uses yet
+ART = [
+    {"path": "assets/art/mark-boat.svg", "kind": "art", "source": "drawn for this project, from nothing",
+     "license": "GPL-2.0-or-later, Copyright 2026 WineExplorer contributors",
+     "note": "the mark that is to follow the present one (MARK in scripts/open_assets.py)"},
 ]
 
 
@@ -205,6 +215,30 @@ def drag_arrow(out):
     im = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
     ImageDraw.Draw(im).polygon([(6, 12), (16, 12), (16, 6), (26, 16), (16, 26), (16, 20), (6, 20)], fill=(0, 0, 0, 255))
     save_ico([im], out)
+
+
+MARK_SIZES = (256, 96, 72, 64, 60, 48, 40, 36, 32, 30, 24, 20, 16)
+
+
+def mark(spec, out):
+    """Our mark from its SVG: an icon with every size the shell asks for from 100 to 200 %, or a bitmap."""
+    def draw(size):
+        svg = os.path.join(ROOT, MARK_SVG)
+        png = subprocess.run(["rsvg-convert", "-w", str(size), "-h", str(size), svg], check=True, capture_output=True).stdout
+        return Image.open(io.BytesIO(png)).convert("RGBA")
+
+    if spec is None:
+        save_ico([draw(s) for s in MARK_SIZES], out)
+        return
+    size, bg, pixels, place = spec
+    picture = draw(pixels)
+    if bg is None:   # 32 bits with alpha
+        im = Image.new("RGBA", size, (0, 0, 0, 0))
+        im.paste(picture, place)
+    else:
+        im = Image.new("RGB", size, bg)
+        im.paste(picture, place, picture)
+    im.save(out)
 
 
 def glyph(kind, out):
@@ -307,6 +341,27 @@ def placeholder(desc, size, bg, out):
         im.save(out)
 
 
+def write_manifest(manifest):
+    with open(os.path.join(ROOT, "assets", "open_assets.json"), "w") as f:
+        json.dump(manifest, f, indent=1)
+        f.write("\n")
+
+
+def build_mark():
+    """The mark's pictures alone; the other rows of assets/open_assets.json stay as they are."""
+    with open(os.path.join(ROOT, "assets", "open_assets.json")) as f: manifest = json.load(f)
+    rows = {entry["path"]: entry for entry in manifest}
+    for target, (kind, src) in sorted(TABLE.items()):
+        if kind != "mark": continue
+        relative = project_path(target)
+        mark(src, os.path.join(ROOT, relative))
+        rows[relative].clear()
+        rows[relative].update(path=relative, kind=kind, source=MARK_SVG)
+        print(relative)
+    manifest.extend(entry for entry in ART if entry["path"] not in rows)
+    write_manifest(manifest)
+
+
 def build():
     manifest = []
     for target, (kind, src) in sorted(TABLE.items()):
@@ -327,6 +382,9 @@ def build():
             elif isinstance(src, tuple): welcome(src, out)
             else: glyph(src, out)
             entry["source"] = "drawn by scripts/open_assets.py"
+        elif kind == "mark":
+            mark(src, out)
+            entry["source"] = MARK_SVG
         else:
             desc, size, bg = src
             if isinstance(size, str) and bg:   # an interim stand-in from Wine, as a bitmap: size, or (size, color)
@@ -342,14 +400,14 @@ def build():
             entry["wanted"] = desc
         manifest.append(entry)
     manifest.extend(RUNTIME)
-    with open(os.path.join(ROOT, "assets", "open_assets.json"), "w") as f:
-        json.dump(manifest, f, indent=1)
-        f.write("\n")
+    manifest.extend(ART)
+    write_manifest(manifest)
     print("wrote %d files; %d still wanted" % (len(manifest), sum(1 for e in manifest if "wanted" in e)))
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["build"]: build()
+    elif sys.argv[1:] == ["mark"]: build_mark()
     elif sys.argv[1:] == ["list"]:
-        for t, (k, s) in sorted(TABLE.items()): print("%-40s %-9s %s" % (t, k, s if isinstance(s, str) else s[0]))
+        for t, (k, s) in sorted(TABLE.items()): print("%-40s %-9s %s" % (t, k, MARK_SVG if k == "mark" else s if isinstance(s, str) else s[0] if isinstance(s, tuple) else "level %d" % s))
     else: print(__doc__)

@@ -351,9 +351,8 @@
  },
  {
   "path": "src/dlls/msgina/res_power/flag.bmp",
-  "kind": "wanted",
-  "source": "wine/dlls/user32/resources/oic_winlogo.ico (interim)",
-  "wanted": "Turn off / Log Off dialog logo, 48 x 40 on the title band blue (0,52,166); until then Wine's logo"
+  "kind": "mark",
+  "source": "assets/art/mark-glass.svg"
  },
  {
   "path": "src/dlls/wexsearch/rover.bmp",
@@ -363,15 +362,13 @@
  },
  {
   "path": "src/dlls/wexres/start.ico",
-  "kind": "wanted",
-  "source": "wine/dlls/user32/resources/oic_winlogo.ico (interim)",
-  "wanted": "Start button logo, 16/24/32/48 px; until then Wine's logo"
+  "kind": "mark",
+  "source": "assets/art/mark-glass.svg"
  },
  {
   "path": "src/dlls/wexres/startflag.bmp",
-  "kind": "wanted",
-  "source": "wine/dlls/user32/resources/oic_winlogo.ico (interim)",
-  "wanted": "Start button logo as a 25 x 20 bitmap on black (the Start button draws it); until then Wine's logo"
+  "kind": "mark",
+  "source": "assets/art/mark-glass.svg"
  },
  {
   "path": "src/dlls/wexres/volume.ico",
@@ -431,9 +428,8 @@
  },
  {
   "path": "src/programs/logonui/logo.bmp",
-  "kind": "wanted",
-  "source": "wine/dlls/user32/resources/oic_winlogo.ico (interim)",
-  "wanted": "Welcome screen logo, 137 x 86 on the panel blue (90,126,220); until then Wine's logo"
+  "kind": "mark",
+  "source": "assets/art/mark-glass.svg"
  },
  {
   "path": "src/programs/logonui/shine.bmp",
@@ -526,5 +522,12 @@
   "source": "Noto Sans Math 3.000, glyph uni229E (notofonts/notofonts.github.io 55773c3e, fonts/NotoSansMath/unhinted/ttf/NotoSansMath-Regular.ttf)",
   "license": "SIL OFL 1.1, Copyright 2022 The Noto Project Authors (https://github.com/notofonts/math); the derived font is OFL; notice installed as OFL-noto-sans-math.txt beside it",
   "note": "the Windows-key notation \u229e (U+229E SQUARED PLUS) at U+F23F, scaled into Seagull's icon box by scripts/seagull_key_notation.py; not drawn or traced from any Windows art"
+ },
+ {
+  "path": "assets/art/mark-boat.svg",
+  "kind": "art",
+  "source": "drawn for this project, from nothing",
+  "license": "GPL-2.0-or-later, Copyright 2026 WineExplorer contributors",
+  "note": "the mark that is to follow the present one (MARK in scripts/open_assets.py)"
  }
 ]
