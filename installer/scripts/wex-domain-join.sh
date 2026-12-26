@@ -180,8 +180,8 @@ refresh_state()
     rm -f "$out"
 }
 
-# one file's first version is kept once, and put back by "leave"
-keep_first() { [ -e "$1" ] && [ ! -e "$1.wex-pre-join" ] && copy_whole "$1" "$1.wex-pre-join"; return 0; }
+# one file's first version is kept once, and put back by "leave". 1 when it cannot be kept (a full disk): the file must not be written then
+keep_first() { [ ! -e "$1" ] || [ -e "$1.wex-pre-join" ] || copy_whole "$1" "$1.wex-pre-join"; }
 restore_first() { [ -e "$1.wex-pre-join" ] && wex_put_ready "$1.wex-pre-join" "$1"; return 0; }
 copy_whole()   # FILE COPY: with the owner, the mode and the times, whole after a power cut too
 {
@@ -331,7 +331,8 @@ cmd_join()
     principal_of "$user" "$realm" "$udom" "$workgroup"
 
     mkdir -p "$ETC/samba"
-    keep_first "$ETC/samba/smb.conf"; keep_first "$ETC/krb5.conf"; keep_first "$ETC/nsswitch.conf"
+    keep_first "$ETC/samba/smb.conf" && keep_first "$ETC/krb5.conf" && keep_first "$ETC/nsswitch.conf" ||
+        { undo_files; die "the first versions of smb.conf, krb5.conf and nsswitch.conf cannot be kept (is the disk full?): nothing was changed"; }
     write_smb_conf "$workgroup" "$realm" "$netbios" || die "cannot write smb.conf"
     write_krb5_conf "$realm" || die "cannot write krb5.conf"
     if ! get_ticket "$PRINCIPAL"; then

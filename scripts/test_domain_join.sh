@@ -234,6 +234,25 @@ grep -q 'missing: kinit' <<<"$out" || { echo "$out"; fail 'the missing tool is n
 mv "$FX/bin/kinit.off" "$FX/bin/kinit"
 echo 'OK: wex-domain-join.sh refusals (names, user, password, kinds of join, DNS, host name, missing tools)'
 
+# ---- a file's first version that cannot be kept (a full disk): the join stops before it writes any of them
+cat > "$FX/bin/cp" <<EOF
+#!/bin/sh
+for a in "\$@"; do case "\$a" in *"\$(cat "$FX/cp.fail" 2>/dev/null || echo /no such file/)"*.wex-pre-join.*) echo "cp: No space left on device" >&2; exit 1 ;; esac; done
+exec /bin/cp "\$@"
+EOF
+chmod 755 "$FX/bin/cp"
+for f in samba/smb.conf krb5.conf nsswitch.conf; do
+    reset_etc; echo "$f" > "$FX/cp.fail"
+    out=$(join ad.wexlab.example --user Administrator --password-stdin) && fail "a first version of $f that cannot be kept was no error"
+    grep -q 'cannot be kept' <<<"$out" || { echo "$out"; fail "a first version of $f that cannot be kept: the message"; }
+    [ "$(cat "$FX/etc/samba/smb.conf")" = "${ORIG_SMB%$'\n'}" ] && [ "$(cat "$FX/etc/krb5.conf")" = "${ORIG_KRB%$'\n'}" ] && [ "$(cat "$FX/etc/nsswitch.conf")" = "${ORIG_NSS%$'\n'}" ] ||
+        fail "a first version of $f that cannot be kept: the files were changed"
+    [ -z "$(find "$FX/etc" -name '*.wex-pre-join*')" ] || { find "$FX/etc"; fail "a first version of $f that cannot be kept: copies are left"; }
+    ! grep -q '^kinit\|^net ads join' "$FX/calls.log" || fail "a first version of $f that cannot be kept: the join went on"
+done
+rm -f "$FX/bin/cp" "$FX/cp.fail"; reset_etc
+echo 'OK: wex-domain-join.sh a first version that cannot be kept stops the join before anything is written'
+
 # ---- a join that fails before the machine account exists puts the files back
 for stage in kinit join; do
     reset_etc; echo 1 > "$FX/$stage.rc"
