@@ -66,6 +66,10 @@
 #define STALE_SECONDS      (14LL * 86400LL)
 #define CHECK_TIMEOUT_S    120
 #define DL_STALL_TIMEOUT_S 300
+/* InstallAtRestart answers when all three are through; wexhost waits longer than their sum (call_timeout in unixlib.c) */
+#define RECHECK_TIMEOUT_S  45
+#define RELIST_TIMEOUT_S   60
+#define STAGE_TIMEOUT_S    300
 #define CANCEL_GRACE_S     3
 #define CHECK_COOLDOWN_MS  (60 * 1000LL)
 #define BUS_CALL_TIMEOUT_US (2 * 1000000ULL)
@@ -146,8 +150,6 @@ struct svc_state
     char error_code[32];
     char error_detail[256];
     char step[32];
-    uint32_t install_attempts;
-    uint32_t finish_attempts;
     struct update_item updates[MAX_UPDATES];
     uint32_t update_count;
 };
@@ -159,6 +161,8 @@ enum job_kind
     JOB_LIST_AFTER_CHECK,
     JOB_DOWNLOAD,
     JOB_VERIFY_AFTER_DL,
+    JOB_RECHECK_FOR_INSTALL,    /* InstallAtRestart: the index once more, then what it offers, then the set for the update boot */
+    JOB_RELIST_FOR_INSTALL,
     JOB_STAGE_FOR_INSTALL
 };
 
@@ -171,6 +175,7 @@ static uint32_t g_hist_count = 0;
 
 static enum job_kind g_job = JOB_NONE;
 static int g_scheduled_mode = 0;
+static sd_bus_message *g_install_msg = NULL;    /* the InstallAtRestart call that waits for its answer */
 static pid_t g_child_pid = -1;
 static int g_child_fd = -1;
 static int g_child_err_fd = -1;
@@ -570,8 +575,8 @@ static int save_state(void)
     fputs("  \"error_code\": ", f); json_write_str(f, g_st.error_code); fputs(",\n", f);
     fputs("  \"error_detail\": ", f); json_write_str(f, g_st.error_detail); fputs(",\n", f);
     fputs("  \"step\": ", f); json_write_str(f, g_st.step); fputs(",\n", f);
-    fprintf(f, "  \"install_attempts\": %u,\n", g_st.install_attempts);
-    fprintf(f, "  \"finish_attempts\": %u,\n", g_st.finish_attempts);
+    /* How often an installation was tried is not in here: this file is written from memory, and a number that comes back by
+     * that could restart the computer once more. wex-update-offline keeps it in a file of its own (offline-record). */
     fputs("  \"updates\": [\n", f);
     for (uint32_t i = 0; i < g_st.update_count; i++)
     {
@@ -669,18 +674,6 @@ static void load_state(void)
             else if (!strcmp(key, "error_code")) { if (!jread_str(&c, tmp.error_code, sizeof(tmp.error_code))) { bad = 1; break; } }
             else if (!strcmp(key, "error_detail")) { if (!jread_str(&c, tmp.error_detail, sizeof(tmp.error_detail))) { bad = 1; break; } }
             else if (!strcmp(key, "step")) { if (!jread_str(&c, tmp.step, sizeof(tmp.step))) { bad = 1; break; } }
-            else if (!strcmp(key, "install_attempts"))
-            {
-                uint64_t v = 0;
-                if (!jread_uint64(&c, &v) || v > 10) { bad = 1; break; }
-                tmp.install_attempts = (uint32_t)v;
-            }
-            else if (!strcmp(key, "finish_attempts"))
-            {
-                uint64_t v = 0;
-                if (!jread_uint64(&c, &v) || v > 10) { bad = 1; break; }
-                tmp.finish_attempts = (uint32_t)v;
-            }
             else if (!strcmp(key, "updates"))
             {
                 if (!jmatch(&c, '[')) { bad = 1; break; }
@@ -882,6 +875,14 @@ static int create_our_sysupd(void)
     if (foreign_sysupd_present()) return -2;
     if (our_sysupd_present()) return 0;
     if (symlink(g_stage_target, g_sysupd_link) != 0) return -1;
+    safe_copy(dir, sizeof(dir), g_sysupd_link);
+    {
+        char *slash = strrchr(dir, '/');
+        int fd;
+        if (slash) slash[slash == dir ? 1 : 0] = 0;
+        fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (fd >= 0) { fsync(fd); close(fd); }
+    }
     return 0;
 }
 
@@ -1093,30 +1094,28 @@ static int check_session_for_pid(pid_t pid, uid_t expected_uid, int verify_uid)
                                         "Remote", &err, 'b', &remote);
         sd_bus_error_free(&err);
         if (r < 0 || remote) return 0;
-        /* C9: Only "user" class sessions (never greeter/lock-screen/manager). */
+        /* Only sessions of class "user" (never a greeter, a lock screen or a manager). What cannot be read is no yes. */
         r = sd_bus_get_property_string(g_bus, LOGIN_DEST, copy, "org.freedesktop.login1.Session",
                                        "Class", &err, &cls);
         sd_bus_error_free(&err);
-        if (r >= 0 && cls)
-        {
-            int is_user = !strcmp(cls, "user");
-            free(cls);
-            if (!is_user) return 0;
-        }
+        if (r < 0 || !cls) return 0;
+        r = strcmp(cls, "user");
+        free(cls);
+        if (r) return 0;
         /* C9: Compare session's User UID with caller UID to defend against PID reuse. */
         if (verify_uid)
         {
+            uint32_t suid = (uint32_t)-1;
+            const char *upath = NULL;
+            int ok;
+
             r = sd_bus_get_property(g_bus, LOGIN_DEST, copy, "org.freedesktop.login1.Session",
                                     "User", &err, &reply, "(uo)");
             sd_bus_error_free(&err);
-            if (r >= 0 && reply)
-            {
-                uint32_t suid = (uint32_t)-1;
-                const char *upath = NULL;
-                int ok = (sd_bus_message_read(reply, "(uo)", &suid, &upath) >= 0 && (uid_t)suid == expected_uid);
-                sd_bus_message_unref(reply);
-                if (!ok) return 0;
-            }
+            if (r < 0 || !reply) return 0;
+            ok = (sd_bus_message_read(reply, "(uo)", &suid, &upath) >= 0 && (uid_t)suid == expected_uid);
+            sd_bus_message_unref(reply);
+            if (!ok) return 0;
         }
         return 1;
     }
@@ -1479,6 +1478,56 @@ static int parse_list_json(const char *text)
 
 static int start_child(enum job_kind kind, const char *arg);
 
+/* The answer of InstallAtRestart. The window restarts the computer when it has it, so it comes when everything is on the disk. */
+static void answer_install(const char *error, const char *text)
+{
+    sd_bus_message *msg = g_install_msg;
+
+    if (!msg) return;
+    g_install_msg = NULL;
+    if (error)
+    {
+        sd_bus_error err = SD_BUS_ERROR_NULL;
+        sd_bus_error_set_const(&err, error, text);
+        sd_bus_reply_method_error(msg, &err);
+        sd_bus_error_free(&err);
+    }
+    else sd_bus_reply_method_return(msg, "");
+    sd_bus_message_unref(msg);
+}
+
+static void mark_items(const char *state)
+{
+    for (uint32_t i = 0; i < g_st.update_count; i++)
+        safe_copy(g_st.updates[i].state, sizeof(g_st.updates[i].state), state);
+}
+
+/* The state is written before the link: a link without it only costs a restart, the other way round nothing is installed. */
+static int schedule_install(void)
+{
+    g_st.restart_required = 1;
+    g_st.error_code[0] = 0;
+    g_st.error_detail[0] = 0;
+    safe_copy(g_st.state, sizeof(g_st.state), "waiting_restart");
+    safe_copy(g_st.step, sizeof(g_st.step), "staged");
+    if (save_state() == 0 && create_our_sysupd() == 0) return 1;
+    remove_our_sysupd();
+    return 0;
+}
+
+static void install_failed(const char *output)
+{
+    g_st.restart_required = 0;
+    g_st.ready_to_install = 0;
+    g_st.install_mode[0] = 0;
+    g_st.step[0] = 0;
+    classify_error(output, g_st.error_code, sizeof(g_st.error_code), g_st.error_detail, sizeof(g_st.error_detail));
+    if (output && strstr(output, "nothing to install any more"))
+        safe_copy(g_st.error_code, sizeof(g_st.error_code), "update_changed");
+    safe_copy(g_st.state, sizeof(g_st.state), "error");
+    mark_items("failed");
+}
+
 static void parse_progress_line(const char *line)
 {
     unsigned pct = 0;
@@ -1622,12 +1671,52 @@ static int on_child_exit(sd_event_source *s, const siginfo_t *si, void *userdata
         g_st.progress_percent = 0;
         g_st.downloaded_bytes = 0;
         g_st.current_item[0] = 0;
+        if (g_install_msg) g_st.install_mode[0] = 0;
         save_state();
         emit_changed(1);
+        answer_install(IFACE ".Error.Cancelled", "The installation was cancelled.");
         return 0;
     }
 
-    if (timed_out)
+    /* InstallAtRestart: only a good new index can take the update away. Without a network, or when what answers is not our
+     * server, it goes on with what was checked at the download. Refusing would gain nothing, because whoever can send a wrong
+     * answer can also send none. */
+    if (finished == JOB_RECHECK_FOR_INSTALL || finished == JOB_RELIST_FOR_INSTALL)
+    {
+        int listed = 0;
+        if (ok && !timed_out && finished == JOB_RECHECK_FOR_INSTALL)
+        {
+            g_last_good_check_ms = now_mono_ms();
+            g_st.last_check = g_st.last_release_ts = now_unix();
+            if (start_child(JOB_RELIST_FOR_INSTALL, "list") == 0) return 0;
+        }
+        else if (ok && !timed_out) listed = parse_list_json(out_copy);
+        if (listed && (!g_st.ready_to_install || !g_st.has_updates))
+        {
+            /* parse_list_json has already said what there is now: nothing, or another version that has to be downloaded */
+            g_st.install_mode[0] = 0;
+            safe_copy(g_st.error_code, sizeof(g_st.error_code), "update_changed");
+            save_state();
+            emit_changed(1);
+            answer_install(IFACE ".Error.Failed", "This update is no longer offered. Check for updates again.");
+            return 0;
+        }
+        safe_copy(g_st.state, sizeof(g_st.state), "ready");
+        mark_items("ready");
+        if (start_child(JOB_STAGE_FOR_INSTALL, "stage") == 0) return 0;
+        install_failed(NULL);
+        save_state();
+        emit_changed(1);
+        answer_install(IFACE ".Error.Failed", "The update could not be prepared.");
+        return 0;
+    }
+
+    if (timed_out && finished == JOB_STAGE_FOR_INSTALL)
+    {
+        ok = 0;
+        safe_copy(err_copy, sizeof(err_copy), "ERROR: The operation exceeded its time limit.");
+    }
+    else if (timed_out)
     {
         g_scheduled_mode = 0;
         safe_copy(g_st.error_code, sizeof(g_st.error_code), "internal");
@@ -1775,22 +1864,17 @@ static int on_child_exit(sd_event_source *s, const siginfo_t *si, void *userdata
     else if (finished == JOB_STAGE_FOR_INSTALL)
     {
         g_scheduled_mode = 0;
-        if (ok && create_our_sysupd() == 0)
+        if (ok && schedule_install())
         {
-            g_st.restart_required = 1;
-            g_st.install_attempts = 0;
-            safe_copy(g_st.state, sizeof(g_st.state), "waiting_restart");
-            safe_copy(g_st.step, sizeof(g_st.step), "staged");
-            g_st.error_code[0] = 0;
-            g_st.error_detail[0] = 0;
+            emit_changed(1);
+            answer_install(NULL, NULL);
+            return 0;
         }
-        else
-        {
-            remove_our_sysupd();
-            g_st.restart_required = 0;
-            g_st.install_mode[0] = 0;
-            safe_copy(g_st.state, sizeof(g_st.state), "ready");
-        }
+        install_failed(ok ? "ERROR: the update boot could not be prepared" : err_copy[0] ? err_copy : out_copy);
+        save_state();
+        emit_changed(1);
+        answer_install(IFACE ".Error.Failed", "The update could not be prepared.");
+        return 0;
     }
 
     save_state();
@@ -1802,7 +1886,8 @@ static int start_child(enum job_kind kind, const char *arg)
 {
     int pfd[2], efd[2];
     pid_t pid;
-    int timeout_s = (kind == JOB_DOWNLOAD) ? g_dl_timeout_s : g_check_timeout_s;
+    int timeout_s = (kind == JOB_DOWNLOAD) ? g_dl_timeout_s : (kind == JOB_RECHECK_FOR_INSTALL) ? RECHECK_TIMEOUT_S :
+                    (kind == JOB_RELIST_FOR_INSTALL) ? RELIST_TIMEOUT_S : (kind == JOB_STAGE_FOR_INSTALL) ? STAGE_TIMEOUT_S : g_check_timeout_s;
 
     if (pipe2(pfd, O_CLOEXEC) != 0) return -1;
     if (pipe2(efd, O_CLOEXEC) != 0) { close(pfd[0]); close(pfd[1]); return -1; }
@@ -1982,16 +2067,18 @@ static int method_install_at_restart(sd_bus_message *msg, void *userdata, sd_bus
     if (foreign_sysupd_present())
         return sd_bus_error_set_const(ret_error, IFACE ".Error.Failed", "Another offline update is already scheduled.");
 
+    /* The index is asked once more (docs/UPDATES_DESIGN.md section 5): a version that was stopped since the download is not
+     * installed. Then the set for the update boot is made and the link set. The answer comes after all that: the window restarts
+     * the computer when it has it, and what is not on the disk by then is not installed (on_child_exit, answer_install). */
+    if (start_child(JOB_RECHECK_FOR_INSTALL, "check") != 0)
+        return sd_bus_error_set_const(ret_error, IFACE ".Error.Failed", "Could not prepare the update.");
     safe_copy(g_st.install_mode, sizeof(g_st.install_mode), action);
-    g_st.install_attempts = 0;
     g_st.error_code[0] = 0;
     g_st.error_detail[0] = 0;
-    /* C6: Create immutable staged/ snapshot via wex-update-apt stage before linking /system-update. */
-    if (start_child(JOB_STAGE_FOR_INSTALL, "stage") != 0)
-        return sd_bus_error_set_const(ret_error, IFACE ".Error.Failed", "Could not stage offline update.");
+    g_install_msg = sd_bus_message_ref(msg);
     save_state();
     emit_changed(1);
-    return sd_bus_reply_method_return(msg, "");
+    return 1;
 }
 
 static int method_cancel(sd_bus_message *msg, void *userdata, sd_bus_error *ret_error)
@@ -2100,7 +2187,7 @@ static const sd_bus_vtable update_vtable[] = {
     SD_BUS_METHOD("InstallAtRestart", "s", "", method_install_at_restart, SD_BUS_VTABLE_UNPRIVILEGED),
     SD_BUS_METHOD("Cancel", "", "", method_cancel, SD_BUS_VTABLE_UNPRIVILEGED),
     SD_BUS_METHOD("SetSettings", "uuub", "", method_set_settings, SD_BUS_VTABLE_UNPRIVILEGED),
-    SD_BUS_METHOD("ScheduledTick", "", "", method_scheduled_tick, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("ScheduledTick", "", "", method_scheduled_tick, 0),   /* the timer's, root only; the bus policy says so too */
     SD_BUS_SIGNAL("Changed", "", 0),
     SD_BUS_VTABLE_END
 };
@@ -2223,6 +2310,7 @@ int main(int argc, char **argv)
     r = sd_event_loop(g_event);
 
     if (g_child_pid > 0) kill(-g_child_pid, SIGTERM);
+    answer_install(IFACE ".Error.Failed", "The update service is ending.");
     cleanup_child();
     sd_bus_slot_unref(g_slot);
     sd_bus_unref(g_bus);

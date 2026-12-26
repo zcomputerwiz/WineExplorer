@@ -62,6 +62,7 @@ class FakeServices:
         self.on_battery = False
         self.battery_pct = 100.0
         self.metered = 4  # NM_METERED_GUESS_NO
+        self.missing = ""  # a property of the session that logind does not give
         self._objs = []
         self._names = []
         self._register()
@@ -86,6 +87,8 @@ class FakeServices:
         class LoginSess(dbus.service.Object):
             @dbus.service.method(dbus.PROPERTIES_IFACE, in_signature="ss", out_signature="v")
             def Get(self, iface, prop):
+                if prop == svc.missing:
+                    raise dbus.exceptions.DBusException("no prop")
                 if prop == "Active":
                     return dbus.Boolean(svc.session_active)
                 if prop == "Remote":

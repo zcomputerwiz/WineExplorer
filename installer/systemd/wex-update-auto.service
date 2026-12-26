@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
 # Scheduled background tick driven by wex-update-auto.timer.
-# Calls ScheduledTick on the running org.wineexplorer.Update1 service (C10) so a single
+# Calls ScheduledTick of org.wineexplorer.Update1 (root only, in the bus policy and in the service) so that a single
 # process owns state, settings, history, and staging.
 [Unit]
 Description=WineExplorer scheduled update check

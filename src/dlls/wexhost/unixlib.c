@@ -256,7 +256,13 @@ static int call_timeout( DBusMessage *msg )
     BOOL read = member && (!strncmp( member, "Get", 3 ) || !strncmp( member, "List", 4 ) || !strncmp( member, "Can", 3 ));
 
     if (destination && !strcmp( destination, "org.wineexplorer.Update1" ))
-        return (member && !strcmp( member, "SetSettings" )) ? 120000 : 3000;
+    {
+        if (member && !strcmp( member, "SetSettings" )) return 120000;
+        /* It answers when the update boot is prepared: the index asked again, half a gigabyte hashed and copied, 405 s at most
+         * (RECHECK, RELIST and STAGE_TIMEOUT_S in wex-updated.c). The window calls on a thread of its own. */
+        if (member && !strcmp( member, "InstallAtRestart" )) return 480000;
+        return 3000;
+    }
     if (ours) return read ? 150000 : DBUS_TIMEOUT_INFINITE;
     if (read || (destination && !strcmp( destination, "org.freedesktop.NetworkManager" ))) return 5000;
     return 120000;
