@@ -62,6 +62,8 @@ SOURCES_OWN_DIR = STATE_DIR / "sources-own.d"  # only ours: see cmd_check
 LAST_RELEASE_FILE = STATE_DIR / "last-release.json"
 KEPT_FILE = STATE_DIR / "kept"
 REFUSED_FILE = STATE_DIR / "refused"
+STAGED_DIR = STATE_DIR / "staged"
+PREVIOUS_DIR = STATE_DIR / "previous"
 
 CACHE_DIR = Path("/var/cache/wineexplorer/update")
 ARCHIVES_DIR = CACHE_DIR / "archives"
@@ -100,7 +102,7 @@ PROXY_VAL_RE = re.compile(
 )
 # Allow slightly ahead Release Date timestamps for small clock skew only.
 MAX_FUTURE_SKEW_SEC = 600
-VALID_COMMANDS = ("check", "list", "download", "verify", "install")
+VALID_COMMANDS = ("check", "list", "download", "verify", "install", "stage", "verify-staged", "install-staged")
 
 
 class UpdateError(RuntimeError):
@@ -899,6 +901,41 @@ def verify_archives_dir(archives_dir: Path, allowed_debs: dict[str, tuple[int, s
     return checked
 
 
+def preserve_installed_deb(entry: Path) -> None:
+    """Before dropping a cached .deb of an installed package of ours, retain it in PREVIOUS_DIR for rollback (C5)."""
+    name = entry.name
+    if not name.endswith(".deb"):
+        return
+    parts = name[:-4].split("_")
+    if len(parts) < 2:
+        return
+    pkg, ver = parts[0], parts[1].replace("%3a", ":")
+    if pkg not in (*UPDATE_PACKAGES, "wineexplorer", "wexcomp"):
+        return
+    if installed_version(pkg) != ver:
+        return
+    try:
+        size, sha = hash_root_file(entry)
+        prev_arch = PREVIOUS_DIR / "archives"
+        prev_arch.mkdir(parents=True, mode=0o700, exist_ok=True)
+        dst = prev_arch / name
+        if not dst.exists():
+            link_or_copy(entry, dst)
+        mpath = PREVIOUS_DIR / "manifest.json"
+        manifest: dict = {"files": {}}
+        if mpath.is_file():
+            try:
+                loaded = json.loads(read_root_file_bytes(mpath).decode("utf-8"))
+                if isinstance(loaded, dict) and isinstance(loaded.get("files"), dict):
+                    manifest = loaded
+            except (UpdateError, UnicodeDecodeError, json.JSONDecodeError):
+                pass
+        manifest["files"][name] = {"size": size, "sha256": sha, "package": pkg, "version": ver}
+        atomic_write_text(mpath, json.dumps(manifest, indent=2, sort_keys=True) + "\n", mode=0o600)
+    except (UpdateError, OSError):
+        pass
+
+
 def drop_unusable_archives(archives_dir: Path, allowed_debs: dict[str, tuple[int, str, str, str]]) -> None:
     """Before a download: remove what the verified index does not know with this content.
 
@@ -916,6 +953,7 @@ def drop_unusable_archives(archives_dir: Path, allowed_debs: dict[str, tuple[int
                 continue
         except UpdateError:
             pass
+        preserve_installed_deb(entry)
         print(f"dropped from the cache, not in the current index: {entry.name}")
         entry.unlink()
 
@@ -1156,6 +1194,40 @@ def cmd_check(cfg: SourceConfig) -> int:
     return 0
 
 
+def link_or_copy(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
+
+
+def snapshot_installed_sizes(lists_dir: Path, cfg: SourceConfig) -> dict[tuple[str, str], int]:
+    """Read Installed-Size (KiB -> bytes) from verified Packages indices for C12 space check."""
+    out: dict[tuple[str, str], int] = {}
+    for entry in sorted(lists_dir.iterdir()):
+        if not entry.is_file() or "Packages" not in entry.name:
+            continue
+        fd = os.open(entry, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd, "rb") as raw:
+            opened = lzma.open(raw) if entry.suffix == ".xz" else gzip.open(raw) if entry.suffix == ".gz" else raw
+            fields: dict[str, str] = {}
+            with io.TextIOWrapper(opened, encoding="utf-8", errors="replace") as text:
+                for line in text:
+                    if not line.strip():
+                        if {"Package", "Version", "Installed-Size"} <= fields.keys():
+                            if fields["Installed-Size"].isdigit():
+                                out[(fields["Package"], fields["Version"])] = int(fields["Installed-Size"]) * 1024
+                        fields = {}
+                    elif line[0] not in " \t":
+                        k, sep, v = line.partition(":")
+                        if sep and k in ("Package", "Version", "Installed-Size"):
+                            fields[k] = v.strip()
+            if {"Package", "Version", "Installed-Size"} <= fields.keys() and fields["Installed-Size"].isdigit():
+                out[(fields["Package"], fields["Version"])] = int(fields["Installed-Size"]) * 1024
+    return out
+
+
 def cmd_list(cfg: SourceConfig) -> int:
     write_sources_files(cfg)
     _, allowed_debs = verify_lists_and_collect_packages(
@@ -1167,10 +1239,17 @@ def cmd_list(cfg: SourceConfig) -> int:
     sizes: dict[tuple[str, str], int] = {}
     for size, _, pkg, ver in allowed_debs.values():
         sizes[(pkg, ver)] = size
+    inst_sizes = snapshot_installed_sizes(LISTS_DIR, cfg)
 
     plan = make_plan(allowed_debs)
     items = [
-        {"package": pkg, "installed": inst, "candidate": cand, "size": sizes.get((pkg, cand), 0)}
+        {
+            "package": pkg,
+            "installed": inst,
+            "candidate": cand,
+            "size": sizes.get((pkg, cand), 0),
+            "installed_size": inst_sizes.get((pkg, cand), 0),
+        }
         for pkg, inst, cand in (simulate(list(plan.action)) if plan.action else [])
     ]
     print(json.dumps({"state": plan.state, "reason": plan.reason, "packages": items}, indent=2))
@@ -1198,30 +1277,113 @@ def cmd_download(cfg: SourceConfig) -> int:
     return 0
 
 
-def cmd_verify(cfg: SourceConfig) -> int:
-    # Offline check: verify signature, index hashes, and cached .deb hashes.
-    # Valid-Until is intentionally not enforced here (design section 5).
+def cmd_stage(cfg: SourceConfig) -> int:
+    """Create immutable snapshot under STAGED_DIR (C6) and retain current release debs for rollback (C5)."""
+    write_sources_files(cfg)
     rel_date, allowed_debs = verify_lists_and_collect_packages(
         LISTS_DIR,
         cfg,
         check_valid_until=False,
         check_monotonic_date=False,
     )
-    count = verify_archives_dir(ARCHIVES_DIR, allowed_debs)
-    print(f"OK verify: {cfg.suite} {rel_date.isoformat()}, {count} cached package(s)")
+    verify_archives_dir(ARCHIVES_DIR, allowed_debs)
+    inst_sizes = snapshot_installed_sizes(LISTS_DIR, cfg)
+
+    tmp_stage = STATE_DIR / "staged.new"
+    old_stage = STATE_DIR / "staged.old"
+    remove_tree(tmp_stage)
+    remove_tree(old_stage)
+    (tmp_stage / "archives" / "partial").mkdir(parents=True, mode=0o755)
+    shutil.copytree(LISTS_DIR, tmp_stage / "lists", symlinks=True, ignore=shutil.ignore_patterns("partial", "lock", "auxfiles"))
+    (tmp_stage / "lists" / "partial").mkdir(mode=0o755)
+
+    files_meta: dict[str, dict[str, object]] = {}
+    total_bytes = 0
+    total_inst = 0
+    for entry in sorted(ARCHIVES_DIR.iterdir()):
+        if entry.suffix != ".deb":
+            continue
+        expected = allowed_debs.get(entry.name)
+        if expected is None:
+            continue
+        exp_size, exp_sha, pkg, ver = expected
+        link_or_copy(entry, tmp_stage / "archives" / entry.name)
+        files_meta[entry.name] = {"size": exp_size, "sha256": exp_sha, "package": pkg, "version": ver}
+        total_bytes += exp_size
+        total_inst += inst_sizes.get((pkg, ver), 0)
+
+    # C5: retain any existing previous/ archives or installed packages still in cache for rollback.
+    prev_arch = tmp_stage / "previous-archives"
+    prev_meta: dict[str, dict[str, object]] = {}
+    if (PREVIOUS_DIR / "manifest.json").is_file() and (PREVIOUS_DIR / "archives").is_dir():
+        try:
+            old_m = json.loads(read_root_file_bytes(PREVIOUS_DIR / "manifest.json").decode("utf-8"))
+            if isinstance(old_m, dict) and isinstance(old_m.get("files"), dict):
+                for fname, info in old_m["files"].items():
+                    src = PREVIOUS_DIR / "archives" / fname
+                    if src.is_file() and isinstance(info, dict):
+                        link_or_copy(src, prev_arch / fname)
+                        prev_meta[fname] = info
+        except (UpdateError, UnicodeDecodeError, json.JSONDecodeError):
+            pass
+    if prev_meta:
+        atomic_write_text(tmp_stage / "previous-manifest.json", json.dumps({"files": prev_meta}, indent=2, sort_keys=True) + "\n", mode=0o600)
+
+    manifest = {
+        "release_date": rel_date.isoformat(),
+        "total_bytes": total_bytes,
+        "installed_size": total_inst,
+        "files": files_meta,
+    }
+    atomic_write_text(tmp_stage / "manifest.json", json.dumps(manifest, indent=2, sort_keys=True) + "\n", mode=0o600)
+    if STAGED_DIR.exists():
+        os.rename(STAGED_DIR, old_stage)
+    os.rename(tmp_stage, STAGED_DIR)
+    remove_tree(old_stage)
+    print(f"OK stage: {len(files_meta)} package(s), bytes={total_bytes}, installed={total_inst}")
     return 0
 
 
-def cmd_install(cfg: SourceConfig) -> int:
-    write_sources_files(cfg)
-    _, allowed_debs = verify_lists_and_collect_packages(
-        LISTS_DIR,
+def cmd_verify(cfg: SourceConfig, *, lists_dir: Path = LISTS_DIR, archives_dir: Path = ARCHIVES_DIR) -> int:
+    # Offline check: verify signature, index hashes, and cached .deb hashes.
+    # Valid-Until is intentionally not enforced here (design section 5).
+    rel_date, allowed_debs = verify_lists_and_collect_packages(
+        lists_dir,
         cfg,
         check_valid_until=False,
         check_monotonic_date=False,
     )
-    verify_archives_dir(ARCHIVES_DIR, allowed_debs)
-    plan = make_plan(allowed_debs)
+    count = verify_archives_dir(archives_dir, allowed_debs)
+    print(f"OK verify: {cfg.suite} {rel_date.isoformat()}, {count} cached package(s)")
+    return 0
+
+
+def cmd_install(cfg: SourceConfig, *, lists_dir: Path = LISTS_DIR, archives_dir: Path = ARCHIVES_DIR) -> int:
+    write_sources_files(cfg)
+    _, allowed_debs = verify_lists_and_collect_packages(
+        lists_dir,
+        cfg,
+        check_valid_until=False,
+        check_monotonic_date=False,
+    )
+    verify_archives_dir(archives_dir, allowed_debs)
+    extra_opts = [
+        "-o", f"Dir::State::lists={lists_dir}",
+        "-o", f"Dir::Cache::archives={archives_dir}",
+    ]
+    if lists_dir == LISTS_DIR:
+        plan = make_plan(allowed_debs)
+    else:
+        # Simulate using the staged lists/archives directly (C6).
+        if installed_version("wineexplorer-session") is None:
+            plan = Plan("due", ("install", "--no-remove", *CORE_INSTALL_PACKAGES))
+        else:
+            res_s = run_apt(["-s", *extra_opts, "upgrade", "--with-new-pkgs"], capture=True)
+            refused = load_refused_versions()
+            due_rows = [(pkg, cand) for pkg, _, cand in parse_simulation(res_s.stdout)] if res_s.returncode == 0 else []
+            due = {pkg for pkg, cand in due_rows if cand not in refused.get(pkg, set())}
+            targets = [pkg for pkg in UPDATE_PACKAGES if pkg in due]
+            plan = Plan("due", ("install", "--no-remove", *targets)) if targets else Plan("none")
     if not plan.action:
         return say_nothing_to_do("install", plan)
     res = run_apt(
@@ -1231,6 +1393,7 @@ def cmd_install(cfg: SourceConfig) -> int:
             "-o", "Acquire::Retries=0",
             "-o", "DPkg::Options::=--force-confdef",
             "-o", "DPkg::Options::=--force-confold",
+            *extra_opts,
             *plan.action,
         ],
         use_proxy=False,
@@ -1240,7 +1403,8 @@ def cmd_install(cfg: SourceConfig) -> int:
         raise UpdateError(f"apt-get install failed with exit {res.returncode}")
     # Drop superseded .debs only after a successful install so a tampered file
     # placed in archives/ before verify/install is always caught.
-    run_apt(["-y", "autoclean"], use_proxy=False, capture=True)
+    if archives_dir == ARCHIVES_DIR:
+        run_apt(["-y", "autoclean"], use_proxy=False, capture=True)
     return 0
 
 
@@ -1287,6 +1451,12 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_verify(cfg)
         if cmd == "install":
             return cmd_install(cfg)
+        if cmd == "stage":
+            return cmd_stage(cfg)
+        if cmd == "verify-staged":
+            return cmd_verify(cfg, lists_dir=STAGED_DIR / "lists", archives_dir=STAGED_DIR / "archives")
+        if cmd == "install-staged":
+            return cmd_install(cfg, lists_dir=STAGED_DIR / "lists", archives_dir=STAGED_DIR / "archives")
         return 2
     except UpdateError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
