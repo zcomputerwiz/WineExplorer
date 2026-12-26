@@ -8171,8 +8171,10 @@ broker). Reviewed by Codex in three rounds; rounds 1 and 2 found the gaps the la
   right hash it succeeds and the cache holds the checked copy. A refused first copy of a read-only source leaves no
   file in the Installer directory.
 - The broker's side (`src/programs/wexelevate/main.c`): msiexec and wexappx are recognised once per request
-  (`classify_installer`, `req->installer`) by name, trailing dots and spaces dropped, or by the SHA-256 of the machine's
-  system32 or syswow64 one; the consent window is told which it is (`/msi`, `/appx`). A reference that exists but cannot be hashed fails the request. `doc_of`, the `/y` `/z` refusal and
+  (`classify_installer`, `req->installer`) by the SHA-256 of the machine's system32 or syswow64 one, whatever the file is
+  called; the consent window is told which it is (`/msi`, `/appx`). A copy is not run itself: the machine's own file with
+  the same bytes is frozen and started in its place. Any other program is an ordinary one, described as itself. A reference
+  that exists but cannot be hashed fails the request. `doc_of`, the `/y` `/z` refusal and
   the environment all use it. The standard-user launch (lab only, `WEXELEVATE_E1S18`) sets the same variables
   (`standard.c`, through `env_with_doc`); measured as a compile check only (both ABIs, lab and shipping defines).
 - Not covered: registered patches still open from their `LocalPackage` path (HKLM, administrators only), unchecked as

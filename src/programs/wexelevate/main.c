@@ -822,21 +822,42 @@ static BOOL wexappx_installs( const struct request *req )
     return next_arg( &p, arg, MAX_PATH ) && !wcscmp( arg, L"install" );
 }
 
-/* Is the image one of the programs that install a package (req->installer)? By name (trailing dots and spaces dropped, as
- * the file system drops them), or by content: the frozen image has the bytes of the machine's system32 or syswow64 msiexec.exe
- * or wexappx.exe under another name (B63). This is decided here only: the consent window is told (approve_consent).
+/* The request runs the machine's own file at path, which has the bytes of the image the caller named: frozen in its place. */
+static DWORD use_machine_image( struct request *req, const WCHAR *path )
+{
+    BYTE hash[32];
+    WCHAR *image;
+    DWORD err;
+
+    if (!_wcsicmp( req->image, path )) return ERROR_SUCCESS;
+    if (!(image = _wcsdup( path ))) return ERROR_NOT_ENOUGH_MEMORY;
+    memcpy( hash, req->hash, sizeof(hash) );
+    pLeaseRelease( req->lease, NULL );
+    req->lease = 0;
+    CloseHandle( req->lease_event );
+    req->lease_event = NULL;
+    CloseHandle( req->image_file );
+    free( req->image );
+    req->image = image;
+    if ((err = freeze_image( req ))) return err;
+    return memcmp( hash, req->hash, sizeof(hash) ) ? ERROR_FILE_CORRUPT : ERROR_SUCCESS;
+}
+
+/* Is the image one of the programs that install a package (req->installer)? Only the bytes say so: those of the machine's
+ * system32 or syswow64 msiexec.exe or wexappx.exe, under whatever name (B63). A program that only has the name is an ordinary
+ * program. A copy is replaced by the machine's own file, so that what runs lies where only an administrator writes, with its
+ * DLLs. This is decided here only: the consent window is told (approve_consent).
  * A reference that exists but cannot be hashed fails the request: the broker cannot tell. Once, after freeze_image.
- * ponytail: an exact copy only; another build of msiexec under another name is an ordinary program to the broker. */
+ * ponytail: an exact copy only; another build of msiexec is an ordinary program to the broker. */
 static DWORD classify_installer( struct request *req )
 {
-    static const struct { enum installer installer; const WCHAR *path, *name; } known[] =
+    static const struct { enum installer installer; const WCHAR *path; } known[] =
     {
-        { INSTALLER_MSIEXEC, L"\\system32\\msiexec.exe", L"msiexec.exe" },
-        { INSTALLER_MSIEXEC, L"\\syswow64\\msiexec.exe", L"msiexec.exe" },
-        { INSTALLER_WEXAPPX, L"\\system32\\wexappx.exe", L"wexappx.exe" },
-        { INSTALLER_WEXAPPX, L"\\syswow64\\wexappx.exe", L"wexappx.exe" },
+        { INSTALLER_MSIEXEC, L"\\system32\\msiexec.exe" },
+        { INSTALLER_MSIEXEC, L"\\syswow64\\msiexec.exe" },
+        { INSTALLER_WEXAPPX, L"\\system32\\wexappx.exe" },
+        { INSTALLER_WEXAPPX, L"\\syswow64\\wexappx.exe" },
     };
-    const WCHAR *b = req->image, *q;
     WCHAR path[MAX_PATH];
     BYTE hash[32];
     HANDLE file;
@@ -844,17 +865,8 @@ static DWORD classify_installer( struct request *req )
     UINT len, i;
 
     req->installer = INSTALLER_NONE;
-    for (q = req->image; *q; q++) if (*q == '\\' || *q == '/') b = q + 1;
-    len = lstrlenW( b );
-    while (len && (b[len - 1] == '.' || b[len - 1] == ' ')) len--;
-    for (i = 0; i < ARRAYSIZE(known); i++)
-    {
-        if (len != lstrlenW( known[i].name ) || _wcsnicmp( b, known[i].name, len )) continue;
-        req->installer = known[i].installer;
-        return ERROR_SUCCESS;
-    }
     if (!(len = GetWindowsDirectoryW( path, MAX_PATH )) || len >= MAX_PATH - 32) return ERROR_PATH_NOT_FOUND;
-    for (i = 0; i < ARRAYSIZE(known) && !req->installer; i++)
+    for (i = 0; i < ARRAYSIZE(known); i++)
     {
         lstrcpyW( path + len, known[i].path );
         file = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL );
@@ -867,7 +879,9 @@ static DWORD classify_installer( struct request *req )
         err = hash_file( file, hash );
         CloseHandle( file );
         if (err) return err;
-        if (!memcmp( hash, req->hash, sizeof(hash) )) req->installer = known[i].installer;
+        if (memcmp( hash, req->hash, sizeof(hash) )) continue;
+        req->installer = known[i].installer;
+        return use_machine_image( req, path );
     }
     return ERROR_SUCCESS;
 }
