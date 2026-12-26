@@ -176,6 +176,22 @@ Seen on the way and open: `Windows.UI.Xaml.Media.XamlLight`, `Windows.Applicatio
 `Windows.UI.Notifications.BadgeUpdateManager` and `Windows.ApplicationModel.PackageCatalog` do not exist (none ends it so far); boxed `Thickness`; setters of some of the application's own classes
 answer "not implemented"; Win2D's `CanvasAnimatedControl` and a panel of a control library are not found by the page reader.
 
+## Phase 8: the companion program, and what the ring is (2026-12-26)
+
+Offline runs in the lab's closed network, nobody signed in, Store 22611.1401.8.0 x64, XamlShim 0.3.34, with the time of each of our own calls. The window, its frame and a loading ring are there since phase 7.
+
+* **The companion program starts now.** The Store asks `ApiInformation` for `Windows.ApplicationModel.FullTrustAppContract` before it uses `FullTrustProcessLauncher`; Wine said no (BXAML-141). With the right answer the
+  desktop extension is started, opens the package's app service, the Store is activated for it, sends two messages and gets both answers within milliseconds. It is the first time that the two real programs use our app services.
+* **The ring is not endless.** 60 seconds after the page was made a timer of the Store's own switches the ring off and the area stays empty. That is a limit for the ring, not the end of the wait: no content is set. Runs of
+  less than about 90 seconds do not show it.
+* **What it waits for is not known.** Its last calls to us before the silence: it asks for the network connection, the region and the languages and stores a setting; none of our calls fails there. No name is looked up and
+  no request is made through `Windows.Web.Http` or `winhttp`.
+* **Not the missing account provider alone.** With Wine's diagnostic provider (a provider exists, nobody is signed in, never a token) the Store reads the provider's identity and asks for nothing more; the page stays empty as well.
+* **Windows, for comparison** (the class lookups recorded on 2026-12-15, a PC with a signed-in account and a network): after the provider come requests for tokens, `AdvertisingManager`, a file, and then the first web request. None
+  of these is reached on Wine.
+
+Next: the same record on a Windows 10 that is offline and has nobody signed in, where the Store shows placeholders after 5 seconds and "Check your connection" after 10 to 35. The first class it asks for and Wine never sees is the lead.
+
 ## Where missing pieces come from
 
 (An inventory of what the Store takes from the system was removed: it was counted from strings of the package's binaries, which the owner's

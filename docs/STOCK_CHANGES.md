@@ -12975,3 +12975,8 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
 - `lifecycle.c`: `SuspendingEventArgs` and `SuspendingOperation` were one COM object. .NET ended the application with an `InvalidCastException`. The rule for all WinRT
   objects: what is another runtime class has another `IUnknown`. The other getters of these modules that hand out a part of their object were looked at: they have.
 - Test: `tests/titlebar.c`, a view that is minimized.
+
+## wintypes: the full-trust application contract is present (BXAML-141, Wine branch `claude/fulltrust-contract`, 2026-12-26)
+
+`dlls/wintypes/main.c`: `Windows.ApplicationModel.FullTrustAppContract` is in the list of `ApiInformation.IsApiContractPresent`, with version 1, the one of the methods `FullTrustProcessLauncher` has here.
+Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
