@@ -6,6 +6,11 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## server: a list of monitors that is wrong (Wine branch `claude/monitor-list-check`, 2026-12-25)
+
+* `server/window.c`, `server/user.h`: a movement of the mouse over an active monitor without a size, or a window without a DPI, no longer divides by zero, which ended the server. A display source can be attached without a mode for a moment.
+* `server/winstation.c`, `set_winstation_monitors`: a list with a broken length, more than 1024 monitors, or an active monitor without a DPI or a scale is refused, and the old one stays. Test: `scripts/lab/monitor-list-check.sh`.
+
 ## windows.web.http, winhttp: the web client of applications, and proxies (Wine branch `claude/web-http`, batch 1269, 2026-12-24)
 
 * `dlls/windows.web.http`, new: `Windows.Web.Http` (client, messages, contents, headers and their value classes), its filter `HttpBaseProtocolFilter` with cookies and the check of server certificates, all over winhttp. The first pieces of it leave
