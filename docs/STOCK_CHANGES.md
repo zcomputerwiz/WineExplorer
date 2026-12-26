@@ -12788,3 +12788,8 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   program that let the cursor go ended with `BadWindow` (`X_UnmapWindow`), or unmapped, moved and resized a window of its own or of another program.
 - Without a manager the cursor is not confined. The server and its protocol are unchanged, and so is the way a new manager takes a desktop over (B120, B121).
 - Test: `scripts/wexbuild-root/x11-clip-gone.sh`.
+
+## xmllite: character references above U+FFFF (Wine `claude/xmllite-references`)
+
+`dlls/xmllite/reader.c` (`reader_parse_reference`): the number was kept in 16 bits. It is a surrogate pair now; a number above 0x10FFFF, a surrogate and U+FFFE/U+FFFF are `WC_E_XMLCHARACTER`, as measured
+on Windows 11 26100 in attribute values and in text (BXAML-136). Test: `dlls/xmllite/tests/reader.c` (`attributes_tests`, `test_read_charref`).
