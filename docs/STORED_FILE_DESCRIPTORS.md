@@ -238,6 +238,9 @@ programs see as theirs): 32 random bytes, 0600, made once by the user's server a
 servers of one prefix cannot race). Session 0 keeps its machine key as now. A key is chosen by the file's owner: the machine
 account's files take the machine key in session 0 and trust by ownership in a user's server (below), the server's own
 user's files take the user key. Anything else falls back.
+- A key that is lost or made anew makes every stored descriptor of that user count as missing: all grants are gone,
+  sandboxed programs are judged by the mode, nothing fails for ordinary programs. A key file that is not a plain file of
+  the user with mode 0600 and 32 bytes is not used, and nothing is stored or trusted; the server says so once in its log.
 - The server refuses the key's inode to every confined token, whatever the mode says. Wine's `Z:` drive reaches every path, so
   the location alone does not hide it.
 - **Native code of the same user can read the key** and forge or copy attributes. Until the kernel part of the containment
@@ -270,7 +273,15 @@ folders of the same owner that nobody else may write, and stops at the mount poi
 
 **Known folders.** wineboot gives `AppData\LocalLow`, `Local\Temp\Low`, `Local\Microsoft\Windows\INetCache\Low` and each package's
 `AC` and `AC\Temp` the descriptor measured on Windows (their DACL and the Low OI CI label) when they have no valid one, at every
-logon, so profiles made before get them too. `CreateAppContainerProfile` does the same for a new package.
+logon, so profiles made before get them too. `CreateAppContainerProfile` does the same for a new package. Each path is
+opened component by component without following links (`O_NOFOLLOW | O_DIRECTORY` from the profile folder), and only a
+real folder owned by the user inside the profile is labelled: a `LocalLow` that is a link to somewhere else must never
+make that place writable for Low programs. A test makes `LocalLow` a link to another folder and checks that the target
+gets no label.
+
+**Reading back changes for ordinary programs.** From step 3 on, an ordinary program reads back the DACL that was set on
+a user's file, where today it gets the one made from the mode. That is a visible change (Windows' behaviour). The module
+tests that read descriptors (advapi32:security, shell32, msi) are run as an ordinary user, not only as root.
 
 **At an update from today's version.** User files carry no attribute today (stores happen only in session 0), so there is
 nothing to convert. A user's server starts to store at the first creation with a descriptor or `SetSecurity` after the update.
@@ -299,6 +310,15 @@ file's descriptor without the MAC when the user cannot have written it:
   a sandbox needs one, the user's server can ask session 0 to verify the attribute (one request per file, cached by
   inode and binding). That waits for a case.
 - The same limit as the machine key: any session-0 service runs as wexsys and could set the attribute itself.
+- **Accepted hole: a machine file that was group-writable for a time.** While it was, a user of the group could plant an
+  attribute whose binding already names the later mode (0644); a `chmod` from outside session 0 (dpkg, a setup script)
+  then makes it valid. Session 0's own `SetSecurity` rewrites or removes the attribute, so only such outside changes
+  remain, and what can be won is reading for the user's own sandboxes. To close it where it is cheap,
+  `setup-machine-root` removes `user.WINESD` where it takes a group's write bit away.
+
+**More rights in the descriptor than in the mode.** A folder or file whose stored DACL gives a confined token more than
+the Unix mode gives the user is still limited by the mode: the descriptor check passes, the Unix open fails, and the
+program sees `STATUS_ACCESS_DENIED` (error 5), as for any open the mode refuses.
 
 User data has the same need: on the host, Edge grants `Default\Network` a capability, modify (0x1301bf), not inherited.
 That is a user file, verified with the user key.
@@ -317,6 +337,9 @@ sandbox a folder with an ACE is refused there. Both are named in B369's row as k
 - Enforcement from the stored DACL (the child-create 5 above): no. Enforcement stays by mode.
 - Per-user keys: later, as step 3. Until then user-owned files fall back to `mode_to_sd`.
 - Caching verified results: not in step 1; one `fgetxattr` and MAC check per query.
+- 2026-12-25, on checking stored descriptors for sandboxed programs: "it isn't enforced at the moment but it is intended
+  where needed - this sounds like a good reason to do it?" That became step 3: checked for confined tokens only.
+  Enforcement for ordinary programs stays "no".
 
 ## Results, steps 1 and 2 (2026-12-12)
 
