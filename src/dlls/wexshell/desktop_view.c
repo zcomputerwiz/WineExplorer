@@ -2655,6 +2655,12 @@ static void show_item_context_menu(HWND hwnd, DESKTOP_ITEM *item, POINT pt)
     }
 }
 
+/* The icons are not made anew under the user's hand: a drag would end. Who asks sets a timer and looks again. */
+static BOOL user_is_busy(void)
+{
+    return g_desktop_view.drag_active || g_desktop_view.marquee_active || g_desktop_view.menu_open;
+}
+
 static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     switch (msg)
@@ -2906,15 +2912,15 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         if (lock) SHChangeNotification_Unlock(lock);
         recycle_reload = TRUE;
         start_recycle_query();
-        check_desktop_listings(0, FALSE);
+        if (user_is_busy()) SetTimer(hwnd, IDT_DESKTOP_FOLDERS, 50, NULL);
+        else check_desktop_listings(0, FALSE);
         return 0;
     }
 
     case WM_TIMER:
         if (wparam == IDT_DESKTOP_CHANGED)
         {
-            /* not under the user's hand: a drag would end; the timer comes again */
-            if (g_desktop_view.drag_active || g_desktop_view.marquee_active || g_desktop_view.menu_open) return 0;
+            if (user_is_busy()) return 0;
             KillTimer(hwnd, IDT_DESKTOP_CHANGED);
             refresh_pending = FALSE;
             refresh_items(0);
@@ -2933,8 +2939,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         }
         if (wparam == IDT_DESKTOP_FOLDERS)
         {
-            if (!g_desktop_view.drag_active && !g_desktop_view.marquee_active && !g_desktop_view.menu_open)
-                check_desktop_listings(0, FALSE);
+            if (!user_is_busy()) check_desktop_listings(0, FALSE);
             return 0;
         }
         return DefWindowProcW(hwnd, msg, wparam, lparam);
