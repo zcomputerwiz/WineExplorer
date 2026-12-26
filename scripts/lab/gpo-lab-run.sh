@@ -29,6 +29,7 @@ cp -a "$D/tools/wex-sysrun" "$D/tools/wex-accounts" "$C/tools/"   # machine.sh w
 mkdir -p "$C/wine/server" "$C/wine/include/wine"                  # (wex-accounts includes the server's account code)
 cp -a "$D/wine/server/accounts.c" "$D/wine/server/accounts.h" "$D/wine/server/sysrun.h" "$C/wine/server/"
 # (and both include the launcher's configuration and peer headers)
-cp -a "$D/wine/include/wine/wex_sysrun_conf.h" "$D/wine/include/wine/wex_sysrun_peer.h" "$C/wine/include/wine/"
+cp -a "$D/wine/include/wine/wex_sysrun_conf.h" "$D/wine/include/wine/wex_sysrun_peer.h" \
+      "$D/wine/include/wine/wex_accounts_map.h" "$D/wine/include/wine/wex_accounts_status.h" "$C/wine/include/wine/"
 find "$C" -type f \( -name '*.sh' -o -name '*.py' \) -exec sed -i 's/\r$//' {} +
 exec bash "$C/installer/tests/ad/gpo-lab.sh" "$@"

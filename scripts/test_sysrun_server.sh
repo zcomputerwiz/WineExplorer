@@ -10202,12 +10202,12 @@ $(command -v x86_64-w64-mingw32-gcc) -O2 -Wall -o "$ROOT/probes/dpapi64.exe" "$S
     fail "s0_dpapi_logon: cannot build the probe"
 DPD="$M/drive_c/ProgramData/wexdpapi"; mkdir -p "$DPD" && cp "$ROOT/probes/dpapi64.exe" "$DPD/" && chmod 755 "$DPD" "$DPD/dpapi64.exe" || fail "s0_dpapi_logon: the probe's place"
 PWD_DIR="$ROOT/pamwex"; rm -rf "$PWD_DIR"; cp -r "$SRC/src/pam_wexprotect" "$PWD_DIR" && chmod 755 "$PWD_DIR" &&
-    make -s -C "$PWD_DIR" clean all test-keyring >"$ROOT/pamwex.log" 2>&1 || { tail -5 "$ROOT/pamwex.log" >&2; fail "s0_dpapi_logon: cannot build the module"; }
+    make -s -C "$PWD_DIR" WINE_INCLUDE="$SRC/wine/include" clean all test-keyring >"$ROOT/pamwex.log" 2>&1 || { tail -5 "$ROOT/pamwex.log" >&2; fail "s0_dpapi_logon: cannot build the module"; }
 mkdir -p "$PWD_DIR/pam.d"; for i in auth account session password; do echo "$i required pam_deny.so"; done > "$PWD_DIR/pam.d/other"
 printf 'auth [success=1 default=ignore] pam_unix.so\nauth requisite pam_deny.so\nauth optional %s/pam_wexprotect.so\nauth required pam_permit.so\naccount required pam_permit.so\nsession required pam_permit.so\nsession optional %s/pam_wexprotect.so\n' "$PWD_DIR" "$PWD_DIR" > "$PWD_DIR/pam.d/login"
 # the module binds nothing when the common password stack has no line of it (DPAPI_SECRETS 4.9.11, P1)
 printf 'password required pam_deny.so\npassword optional %s/pam_wexprotect.so\n' "$PWD_DIR" > "$PWD_DIR/pam.d/common-password"
-make -s -C "$PWD_DIR" check >"$ROOT/pamwex.log" 2>&1 || { grep FAIL "$ROOT/pamwex.log" >&2; fail "s0_dpapi_logon: the module's own tests"; }
+make -s -C "$PWD_DIR" WINE_INCLUDE="$SRC/wine/include" check >"$ROOT/pamwex.log" 2>&1 || { grep FAIL "$ROOT/pamwex.log" >&2; fail "s0_dpapi_logon: the module's own tests"; }
 ok dpl_the_modules_own_tests
 STD_ID="$(id -u "$STD")"; STD_HOME="$(getent passwd "$STD" | cut -d: -f6)"; DPH="$STD_HOME/.local/share/wineexplorer/protect"
 STD_SID="S-1-5-21-$(awk -v n="$STD" '$1 == n && $4 == "active" { print $(NF-3) "-" $(NF-2) "-" $(NF-1) "-" $NF }' /etc/wineexplorer/accounts.map)"

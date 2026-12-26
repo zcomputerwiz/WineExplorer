@@ -19,95 +19,72 @@
  * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
 
-#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
+#include "wine/wex_accounts_map.h"   /* the server's own reader: a map that it refuses is none here either */
 #include "account.h"
 
 #ifndef ACCOUNTS_MAP
 #define ACCOUNTS_MAP "/etc/wineexplorer/accounts.map"
 #endif
-#define MAP_MAX      (1024 * 1024)
-#define FIELDS_MAX   10
 
-/* a decimal number without sign or leading zero */
-static int number( const char *str, uint32_t *val )
+static struct account_map *read_map(void)
 {
-    char *end;
-    unsigned long long n;
+    static const char path[] = ACCOUNTS_MAP;
+    const char *name = strrchr( path, '/' ) + 1;
+    struct account_map *map = NULL;
+    char dir_name[sizeof(path)], *buf;
+    size_t len;
+    int dir;
 
-    if (*str < '0' || *str > '9' || (*str == '0' && str[1])) return 0;
-    errno = 0;
-    n = strtoull( str, &end, 10 );
-    if (errno || *end || n > 0xffffffffull) return 0;
-    *val = n;
-    return 1;
-}
-
-/* the server's rules in short (accounts.c read_protected): root's own file, that nobody else writes */
-static char *read_map(void)
-{
-    struct stat st;
-    char *buf = NULL;
-    ssize_t got;
-    int fd = open( ACCOUNTS_MAP, O_RDONLY | O_NOFOLLOW | O_CLOEXEC );
-
-    if (fd == -1) return NULL;
-    if (!fstat( fd, &st ) && S_ISREG( st.st_mode ) && !st.st_uid && !(st.st_mode & (S_IWGRP | S_IWOTH)) &&
-        st.st_size > 0 && st.st_size <= MAP_MAX && (buf = malloc( st.st_size + 1 )))
+    memcpy( dir_name, path, name - path );
+    dir_name[name - path] = 0;
+    if ((dir = open( dir_name, O_RDONLY | O_DIRECTORY | O_CLOEXEC )) == -1) return NULL;
+    if (!read_protected( dir, name, (gid_t)-1, &buf, &len ))
     {
-        got = pread( fd, buf, st.st_size, 0 );
-        if (got == st.st_size && !memchr( buf, 0, got )) buf[got] = 0;
-        else
+        if ((map = malloc( sizeof(*map) )) && parse_map( buf, map ))
         {
-            free( buf );
-            buf = NULL;
+            free( map );
+            map = NULL;
         }
+        free( buf );
     }
-    close( fd );
-    return buf;
+    close( dir );
+    return map;
 }
 
 int account_lookup( const char *name, uid_t uid, struct account *account )
 {
-    char *map, *line, *next, *field[FIELDS_MAX + 1], *p;
-    unsigned int version = 0, count, want, found = 0, i, j;
-    uint32_t sub[5], val;
+    const struct account_record *record;
+    struct account_map *map;
+    uint32_t sub[5];
+    unsigned int i, j;
 
     if (!(map = read_map())) return -1;
-    if (!strncmp( map, "WEXACCOUNTS 1 ", 14 )) version = 1;
-    else if (!strncmp( map, "WEXACCOUNTS 2 ", 14 )) version = 2;
-    want = version == 1 ? 9 : 10;
-
-    /* the header, then one record a line: name uid incarnation active|tombstone [local|domain] 21 a b c rid */
-    for (line = version ? strchr( map, '\n' ) : NULL; line; line = next)
+    /* (at most one active record has the uid, and at most one the name) */
+    for (i = 0; i < map->count; i++)
+        if (map->records[i].active && map->records[i].uid == uid && !strcmp( map->records[i].name, name )) break;
+    if (i == map->count)
     {
-        if ((next = strchr( ++line, '\n' ))) *next = 0;
-        for (count = 0, p = line; p && count <= FIELDS_MAX; count++)
-        {
-            field[count] = p;
-            if ((p = strchr( p, ' ' ))) *p++ = 0;
-        }
-        if (count != want || strcmp( field[0], name ) || !number( field[1], &val ) || val != uid ||
-            strcmp( field[3], "active" ))
-            continue;
-        for (i = 0; i < 5 && number( field[want - 5 + i], &sub[i] ); i++) ;
-        if (i < 5 || sub[0] != 21) continue;
-        found++;
-        account->domain = version == 2 && strcmp( field[4], "local" );
-        account->sid[0] = 1;
-        account->sid[1] = 5;
-        memset( account->sid + 2, 0, 5 );
-        account->sid[7] = 5;
-        for (i = 0; i < 5; i++) for (j = 0; j < 4; j++) account->sid[8 + 4 * i + j] = sub[i] >> (8 * j);
-        account->sid_len = sizeof(account->sid);
-        snprintf( account->sid_name, sizeof(account->sid_name), "S-1-5-%u-%u-%u-%u-%u", sub[0], sub[1], sub[2], sub[3], sub[4] );
+        free( map );
+        return -1;
     }
+    record = &map->records[i];
+    sub[0] = 21;
+    memcpy( sub + 1, record->sid, sizeof(record->sid) );
+    sub[4] = record->rid;
+    account->domain = record->domain;
     free( map );
-    return found == 1 ? 0 : -1;
+    account->sid[0] = 1;
+    account->sid[1] = 5;
+    memset( account->sid + 2, 0, 5 );
+    account->sid[7] = 5;
+    for (i = 0; i < 5; i++) for (j = 0; j < 4; j++) account->sid[8 + 4 * i + j] = sub[i] >> (8 * j);
+    account->sid_len = sizeof(account->sid);
+    snprintf( account->sid_name, sizeof(account->sid_name), "S-1-5-%u-%u-%u-%u-%u", sub[0], sub[1], sub[2], sub[3], sub[4] );
+    return 0;
 }
