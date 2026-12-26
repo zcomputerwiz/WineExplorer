@@ -17,7 +17,7 @@ separate gates. A Winetricks verb is useful prior art, not a licensing grant.
 
 | Component | Status | Actual remaining problem |
 | --- | --- | --- |
-| vcrun2022 | Enabled candidate only | Exact 14.44.35211.0 x86/x64 extraction/artifacts are implemented; full rebuilt-image OOBE/later-launch and desktop acceptance still required. A newer runtime that another program installed counts as installed too (`docs/KNOWN_BUGS.md` B397): the versions in the DLLs decide, the same one for all DLLs of an architecture; Wine's own DLLs, an older and a mixed set do not count |
+| vcrun2022 | Enabled candidate only | Exact 14.44.35211.0 x86/x64 extraction/artifacts are implemented; full rebuilt-image OOBE/later-launch and desktop acceptance still required. A newer runtime that another program installed counts as installed too (`docs/KNOWN_BUGS.md` B397): the versions in the DLLs decide, the same one for all DLLs of an architecture; Wine's own DLLs, an older and a mixed set do not count. When only one architecture is newer, the install leaves that one alone and puts the pinned DLLs into the other; the receipt names it (`kept`) |
 | corefonts | Enabled | All 11 package payloads and 30 TrueType fonts verified against pinned SHA-256 evidence. Offline staging into winetricks cache and execution under /usr/bin/unshare --net prevents network access. Pre-existing font symlinks in drive_c/windows/Fonts are purged prior to winetricks font copy to prevent open-font symlink overwrite in /usr/share/fonts. Setup machine root guard protects fonts against symlink replacement. Font registration verified in HKLM\Software\Microsoft\Windows NT\CurrentVersion\Fonts. |
 | tahoma | Disabled pending rights/terms verification | Verified historical CAB contains the two fonts, but Core Fonts EULA does not automatically cover this separate IE language pack; exact applicable terms/use rights remain unresolved |
 | d3dcompiler_47 | Enabled | First-party Microsoft Windows 8.1 Standalone SDK cabinet distribution integrated. License RTF extracted statically from sdksetup.exe Burn manifest (u1, 64,354 bytes -> 18,295-byte plain text, SHA-256 5b575dc8...); offline staging and unshared net execution extracts 32-bit (syswow64) and 64-bit (system32) d3dcompiler_47.dll PEs with exact SHA-256 verification. Machine root DLL overrides protected to retain Wine builtin default globally while enabling native compiler fallback. Verified in live OOBE UI dual-acceptance flow. |
@@ -119,7 +119,8 @@ Windows ships it; Wine has none, so without it the popup fails in the WebView2 l
   Measured on an installed 1274: 158.0.4370.33 was installed, and 4 minutes later the updater had replaced it with
   159.0.4402.78. Before B396 the install also set `HKLM\SOFTWARE\Policies\Microsoft\EdgeUpdate` `UpdateDefault=0`
   and two more values, to hold the version. The updater's log says "Machine is not Enterprise Managed", and it does
-  not read them there; they are no longer set.
+  not read them there; they are no longer set. A machine that got its components before that still has the values, and
+  as a member of a domain its updater would read them and bring no security updates: do not carry such an image over.
 - **Installed means:** the registered version (`pv`) is the pinned one or a newer one, and its files are there. An
   older one does not count. Installing again then runs nothing and is a success; the receipt keeps the version
   installed here (`release`) and notes the one found (`found_release`). What the updater downloads is checked by the

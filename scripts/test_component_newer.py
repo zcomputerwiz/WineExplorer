@@ -69,7 +69,7 @@ class Wine:
     def stop(self, check=True):
         pass
 
-    def stage(self, path):
+    def stage(self, path, *_):
         return path
 
     def run(self, argv, **_):
@@ -218,6 +218,158 @@ class NewerVersionTests(unittest.TestCase):
         self.assertTrue(c.is_installed('vcrun2022', TERMS))
         self.assertFalse(c.is_installed('vcrun2022', NEW_TERMS))
         self.assertEqual((self.machine / 'drive_c/windows/system32/msvcp140.dll').read_bytes(), before)
+
+    def test_one_newer_architecture_is_left_alone_and_the_other_gets_ours(self):
+        self.root_only()
+        pinned = self.pin_runtime()
+        newer, wine = (14, 50, 35710, 0), (14, 51, 36247, 0)
+        folder = self.machine / 'drive_c/windows'
+        patch.object(c, 'machine_group_gid', lambda: self.machine.stat().st_gid).start()
+        images = {'x86': ('syswow64', 0x14c), 'x64': ('system32', 0x8664)}
+        payloads = [{'architecture': arch, 'name': arch + '.exe', 'sha256': hashlib.sha256(arch.encode()).hexdigest()}
+                    for arch in images]
+        patch.dict(c.COMPONENTS_METADATA['vcrun2022'], payloads=payloads).start()
+        (self.cache / 'vcrun2022').mkdir(parents=True)
+        self.cache.chmod(0o700)
+        for arch in images:
+            (self.cache / 'vcrun2022' / (arch + '.exe')).write_bytes(arch.encode())
+
+        def extract(command, stdout, **_):
+            member = command[command.index('-F') + 1]
+            if '.dll_' in member:
+                stdout.write(dll(pinned, 0x14c if member.endswith('_x86') else 0x8664))
+            return subprocess.CompletedProcess(command, 0)
+
+        recipes = []
+
+        def recipe(path=None, kept=()):
+            recipes.append(sorted(kept))
+            return ('recipe without ' + ' '.join(sorted(kept))).encode()
+
+        for kept, other in (('x64', 'x86'), ('x86', 'x64')):
+            with self.subTest(kept=kept):
+                self.runtime(newer, newer)
+                for name in c.RUNTIME_ARTIFACTS[other]:     # Wine's own, whose version is higher than any of them
+                    (folder / images[other][0] / (name + '.dll')).write_bytes(dll(wine, images[other][1], native=False))
+                self.assertFalse(c.is_installed('vcrun2022'))
+                self.assertEqual(c.newer_runtimes(self.machine), {kept: '14.50.35710.0'})
+                (self.root / 'component-receipts/vcrun2022.json').unlink(missing_ok=True)
+                self.wine = Wine(lambda: 0)
+                recipes.clear()
+                with self.installing(), patch.object(c, 'approved_runtime_recipe', recipe), \
+                        patch.object(c, 'cache_runtime_payloads'), patch.object(c.subprocess, 'run', extract):
+                    c.install('vcrun2022', TERMS)
+                    self.assertEqual(recipes[-1], [kept])
+                    self.assertTrue(c.receipt_is_current('vcrun2022', TERMS, self.machine))
+                for arch, (directory, machine) in images.items():
+                    for name in c.RUNTIME_ARTIFACTS[arch]:
+                        self.assertEqual((folder / directory / (name + '.dll')).read_bytes(),
+                                         dll(newer if arch == kept else pinned, machine), (arch, name))
+                self.assertEqual(self.receipt('vcrun2022')['kept'], {kept: '14.50.35710.0'})
+                self.assertTrue(c.is_installed('vcrun2022', TERMS))
+
+    def test_the_recipe_leaves_out_what_would_replace_a_newer_architecture(self):
+        def function(name):
+            lines = [name + '()', '{']
+            for arch, folder, bits, member in (('x86', 'SYSTEM32', '32', 'a10'), ('x64', 'SYSTEM64', '64', 'a11')):
+                old = {'x86': 'dd1a8be03398367745a87a5e35bebdab00fdad080cf42af0c3f20802d08c25d4',
+                       'x64': '1821577409c35b2b9505ac833e246376cc68a8262972100444010b57226f0940'}[arch]
+                lines += ['    w_download https://aka.ms/vs/17/release/vc_redist.' + arch + '.exe ' +
+                          (old if name == 'load_vcrun2022' else 'other'),
+                          '    w_try_cabextract --directory="${W_' + folder + '_DLLS}" "${W_TMP}/win' + bits + '/' + member +
+                          '" -F \'msvcp140.dll\'',
+                          '    w_try_ms_installer "${WINE}" vc_redist.' + arch + '.exe ${W_OPT_UNATTENDED:+/q}']
+            return '\n'.join(lines + ['}', ''])
+
+        script = self.root / 'winetricks'
+        script.write_text('#!/bin/sh\n' + function('load_vcrun2019') + function('load_vcrun2022') + 'main\n')
+        with patch.object(c, 'validate_winetricks_integrity'):
+            whole = c.approved_runtime_recipe(script).decode()
+            self.assertEqual(whole.count('w_try_ms_installer'), 4)
+            for kept, gone, there in (('x64', 'vc_redist.x64.exe $', 'vc_redist.x86.exe $'),
+                                      ('x86', 'vc_redist.x86.exe $', 'vc_redist.x64.exe $')):
+                text = c.approved_runtime_recipe(script, kept={kept: '1.2.3.4'}).decode()
+                before, after = text.split('load_vcrun2022')
+                self.assertEqual(before, whole.split('load_vcrun2022')[0])      # another recipe is not touched
+                self.assertNotIn(gone, after)
+                self.assertIn(there, after)
+                self.assertEqual(after.count("-F 'msvcp140.dll'"), 1)
+                self.assertEqual(after.count('    :\n'), 2)
+                self.assertTrue(after.endswith('}\nmain\n'))
+            script.write_text(script.read_text().replace('w_try_ms_installer', 'w_try'))
+            with self.assertRaisesRegex(ValueError, 'recipe changed'):
+                c.approved_runtime_recipe(script, kept=['x64'])
+
+    @contextmanager
+    def clock(self, looks=None):
+        """Time that passes only while the program sleeps; LOOKS, the registry's version after the first look."""
+        now, slept = [0.0], []
+
+        def sleep(seconds):
+            now[0] += seconds
+            slept.append(seconds)
+            if looks:
+                self.registered['webview2'] = looks
+                self.write_hive()
+
+        with patch.object(c.time, 'sleep', sleep), patch.object(c.time, 'monotonic', lambda: now[0]):
+            yield slept
+
+    def half_updated(self):
+        """The updater has replaced the files; the registry on the disk still names the pinned version."""
+        self.put('webview2', PIN)
+        self.put('webview2', NEWER)
+        self.registered['webview2'] = PIN
+        self.write_hive()
+
+    def test_edge_waits_for_the_registry_of_an_updated_webview2(self):
+        self.root_only()
+
+        def msi():
+            self.put('edge', PIN)
+            return 0
+        self.half_updated()
+        self.wine = Wine(msi)
+        with self.clock(NEWER) as slept, self.installing():
+            c.install('edge', TERMS)
+        self.assertEqual(slept, [2])
+        self.assertTrue(c.is_installed('edge', TERMS))
+
+    def test_the_wait_ends_and_only_a_registered_version_waits(self):
+        self.root_only()
+        self.half_updated()
+        with self.clock() as slept, self.installing(), self.assertRaisesRegex(ValueError, 'install it first'):
+            c.install('edge', TERMS)
+        self.assertEqual(sum(slept), c.HIVE_SAVE_TIMEOUT)
+        for version in (None, OLDER):
+            self.registered.clear()
+            if version:
+                self.registered['webview2'] = version
+            self.write_hive()
+            with self.clock() as slept, self.installing(), self.assertRaisesRegex(ValueError, 'install it first'):
+                c.install('edge', TERMS)
+            self.assertEqual(slept, [])
+        self.half_updated()
+        with self.clock() as slept:                 # everybody else gets the answer at once
+            self.assertFalse(c.is_installed('webview2'))
+        self.assertEqual(slept, [])
+
+    def test_an_update_right_after_the_install_is_no_failure(self):
+        self.root_only()
+        for status in (0, 13):
+            with self.subTest(status=status):
+                self.registered.clear()
+                self.write_hive()
+                (self.root / 'component-receipts/webview2.json').unlink(missing_ok=True)
+
+                def installer():
+                    self.half_updated()
+                    return status
+                self.wine = Wine(installer)
+                with self.clock(NEWER) as slept, self.installing():
+                    c.install('webview2', TERMS)
+                self.assertEqual(slept, [2])
+                self.assertEqual(self.receipt('webview2')['found_release'], NEWER)
 
     def test_versions_compare_as_numbers(self):
         self.assertLess(c.release_key(PIN), c.release_key(NEWER))
