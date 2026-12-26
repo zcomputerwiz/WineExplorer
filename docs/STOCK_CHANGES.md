@@ -12863,3 +12863,12 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   or `0xFFFFFFFF` when none is active.
 - Test: `dlls/kernel32/tests/process.c` (`test_session_info`), 64- and 32-bit (`3430 tests, 0 failures`).
   Not tested from session 0 against a live logind seat0 session (plain prefix in WSL).
+
+## winepulse.drv: WoW64 thunks for endpoint volume functions (2026-12-26)
+
+- `dlls/winepulse.drv/pulse.c`: added `pulse_wow64_get_endpoint_volume` and `pulse_wow64_set_endpoint_volume`
+  and wired them into `__wine_unix_call_wow64_funcs[]` (replacing the last two `pulse_not_implemented` slots).
+  The preceding six `pulse_not_implemented` slots are MIDI/aux functions unimplemented on 64-bit as well.
+- Built `dlls/winepulse.drv/winepulse.so` cleanly (`C_ASSERT` on table size passed).
+- Not tested at runtime: `pulseaudio`, `pactl`, and `pipewire` are not installed in the `wexcopilot` WSL
+  distribution, so a 32-bit volume/mute test against a PulseAudio null sink could not be run here.
