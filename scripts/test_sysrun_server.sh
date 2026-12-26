@@ -239,6 +239,7 @@ s0_scmloop       s0_base            n   s0
 s0_eventlog      s0_base,c5_build   n   s0
 s0_hardening     s0_base,c5_build   n   s0
 s0_deny_only     s0_base            n   s0
+s0_container     s0_base            n   s0
 s0_accounts      s0_base,c5_build   n   s0
 s0_journal       s0_base            n   s0
 s0_x0            s0_base            l   lab
@@ -9260,6 +9261,68 @@ for k in pipe event; do
 done
 standin_off
 pkill -u "$S0U" -f denyprobe64.exe 2>/dev/null || true
+el_down "$STD"
+kill_servers
+true; ); section_leave $?; fi
+if section s0_container; then set +e; ( section_enter
+# An AppContainer's token opens what lets its user in AND its package (or a capability, or all packages). Any program may make
+# such a token of its own that names any package (NtCreateLowBoxToken), so an entry for a package must not open one user's
+# objects to another user. Session 0's objects: a machine key, a pipe and an event, each with entries for the administrator
+# and for a package, a capability and all packages (another user's own hive has no name in a session). The standard user's program
+# is refused as it is and with a token that names the package. The same objects with an entry for the standard user as well
+# are open to both: what refuses is the missing entry of the user.
+for b in 64 32; do
+    if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
+    $CC -municode -O2 -Wall -o "$ROOT/probes/denyprobe$b.exe" "$SRC/scripts/token-deny-probe.c" -ladvapi32 ||
+        fail "s0_container: cannot build the probe ($b)"
+done
+CTP="$ROOT/probes/denyprobe64.exe"; CT_PKG=S-1-15-2-1-2-3-4-5-6-7
+kill_servers; el_up "$STD"
+CT_STD="$(as_wine "$STD" "$ROOT/probes/tierprobe64.exe" whoami | sed -n 's/^user=//p')"
+CT_ADM="$(as_wine "$ADM" "$ROOT/probes/tierprobe64.exe" whoami | sed -n 's/^user=//p')"
+[ -n "$CT_STD" ] && [ -n "$CT_ADM" ] && [ "$CT_STD" != "$CT_ADM" ] || fail "s0_container: the users' SIDs: '$CT_STD', '$CT_ADM'"
+ct_sddl()   # RIGHTS SID...: these users, the package, its capability and all packages; writing from Low is allowed
+{
+    local r="$1" x d="D:P(A;;GA;;;SY)"; shift
+    for x in "$@" "$CT_PKG" S-1-15-3-1 AC; do d="$d(A;;$r;;;$x)"; done
+    echo "${d}S:(ML;;NW;;;LW)"
+}
+ct_name() { case "$1" in key) echo "HKLM\\Software\\WexContainer$2" ;; *) echo "WexContainer$2" ;; esac; }
+for k in key pipe event; do
+    case $k in pipe) CTR=0x12019f ;; event) CTR=0x1f0003 ;; *) CTR=KA ;; esac
+    for w in Other Both; do
+        [ $w = Other ] && CTD="$(ct_sddl $CTR "$CT_ADM")" || CTD="$(ct_sddl $CTR "$CT_ADM" "$CT_STD")"
+        s0_wine "$CTP" serve-$k "$(ct_name $k $w)" "$CTD" 60 > "$ROOT/ct-$k-$w.out" 2>&1 &
+        for i in $(seq 1 60); do grep -q '^serving' "$ROOT/ct-$k-$w.out" 2>/dev/null && break; sleep 0.5; done
+        grep -q '^serving' "$ROOT/ct-$k-$w.out" || { cat "$ROOT/ct-$k-$w.out" >&2; fail "s0_container: the $k $w is not there"; }
+    done
+    for b in 64 32; do
+        R="$(for w in Other Both; do for p in "" "package $CT_PKG"; do
+                as_wine "$STD" "$ROOT/probes/denyprobe$b.exe" $p open-$k "$(ct_name $k $w)"; done; done |
+             sed 's/ denyonly=0$//; s/^[a-z]*=//' | tr '\n' ' ')"
+        [ "$R" = "5 5 0 0 " ] ||
+            fail "s0_container: another user's $k with an entry for a package, $b bit (as it is, naming the package; then with an entry for the user): $R"
+        ok "s0_container_${k}_of_another_user_$b"
+    done
+    pkill -f 'denyprobe64.exe serve-' 2>/dev/null || true
+done
+# an owner may read the descriptor and change the DACL without an entry: a package that owns something gives nobody these
+# rights, whoever names it; for the user as the owner they are there, so the missing entry is not what refuses
+for k in key pipe; do
+    [ $k = pipe ] && CTR=0x12019f || CTR=KA
+    for w in Package User; do
+        [ $w = Package ] && CTO=$CT_PKG || CTO=$CT_STD
+        s0_wine "$CTP" serve-$k "$(ct_name $k "Of$w")" "O:${CTO}D:P(A;;GA;;;SY)(A;;$CTR;;;$CT_ADM)S:(ML;;NW;;;LW)" 60 > "$ROOT/ct-$k-$w.out" 2>&1 &
+        for i in $(seq 1 60); do grep -q '^serving' "$ROOT/ct-$k-$w.out" 2>/dev/null && break; sleep 0.5; done
+        grep -q '^serving' "$ROOT/ct-$k-$w.out" || { cat "$ROOT/ct-$k-$w.out" >&2; fail "s0_container: the $k of the ${w,,} is not there"; }
+    done
+    R="$({ as_wine "$STD" "$CTP" own-$k "$(ct_name $k OfPackage)"; as_wine "$STD" "$CTP" package $CT_PKG own-$k "$(ct_name $k OfPackage)"
+           as_wine "$STD" "$CTP" own-$k "$(ct_name $k OfUser)"; } | sed 's/ denyonly=0$//; s/^[a-z]*=//' | tr '\n' ' ')"
+    [ "$R" = "5 5 0 " ] || fail "s0_container: an owner's rights on a $k that a package owns (as it is, naming the package; then the user's own): $R"
+    ok "s0_container_${k}_that_a_package_owns"
+    pkill -f 'denyprobe64.exe serve-' 2>/dev/null || true
+done
+pkill -f denyprobe64.exe 2>/dev/null || true
 el_down "$STD"
 kill_servers
 true; ); section_leave $?; fi
