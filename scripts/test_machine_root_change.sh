@@ -86,6 +86,11 @@ if grep -qF "machine root: $OTHER ===" <<<"$OUT"; then pass "session 0 runs on t
 echo inactive > "$T/active"; mkdir -m 700 "/var/lib/wineexplorer/backup/$(printf '%s' /srv/new | sha256sum | cut -c1-16)"; setup WEX_MACHINE_ROOT=/srv/new rollback
 if grep -qF "machine root: /srv/new ===" <<<"$OUT"; then pass "session 0 is stopped: another root can be set up"; else fail "session 0 is stopped: $OUT"; fi
 
+# ---- a path that sysrun.conf cannot hold ------------------------------------------------------------------------------------------------
+for path in $'/srv/a\nb' $'/srv/a\tb' $'/srv/\303\244' $'/srv/a\177'; do
+    setup WEX_MACHINE_ROOT="$path" --update; refused "the machine root $(printf '%q' "$path")" "plain ASCII"
+done
+
 echo
 echo "=== Test Summary: $passed passed, $failed failed ==="
 [ "$failed" = 0 ]

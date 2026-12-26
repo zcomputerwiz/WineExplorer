@@ -81,6 +81,10 @@ case "$MACHINE_ROOT" in
     /*) ;;
     *) die "machine root must be an absolute path: $MACHINE_ROOT" ;;
 esac
+# sysrun.conf holds the path as a line of plain ASCII, and its readers refuse the whole file for any other character (wex_sysrun_conf.h):
+# with a line end or a letter like \303\244 in it nobody could log on any more.
+[ -z "$(printf '%s' "$MACHINE_ROOT" | LC_ALL=C tr -d '\040-\176' | od -An -tx1)" ] ||
+    die "the machine root's path may have the characters of plain ASCII only, and no control characters: $(printf '%q' "$MACHINE_ROOT")"
 [ "$(realpath -m -- "$MACHINE_ROOT")" = "$MACHINE_ROOT" ] ||
     die "machine root is not a canonical path: $MACHINE_ROOT"
 case "$MACHINE_ROOT" in
