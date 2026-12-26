@@ -6,6 +6,24 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## shell32: folder size, size on disk, and contains count in Properties (Wine branch `copilot/open-steps-3`, 2026-12-26)
+
+* `dlls/shell32/shlview_cmenu.c`, `shell32.rc`, `shresdef.h`, `shell32_main.h`: replaced the `(unknown)` placeholder on
+  `IDD_FOLDER_PROPERTIES` with Windows XP's Size, Size on disk, and Contains fields counted on a background thread via
+  iterative DFS using `NtOpenFile(FILE_OPEN_REPARSE_POINT)` + `NtQueryDirectoryFile(FileDirectoryInformation)`.
+* Skips directories with `FILE_ATTRIBUTE_REPARSE_POINT` (symlinks, junctions, mount points) and tracks visited
+  `(dwVolumeSerialNumber, nFileIndex)` pairs in a hash set so loops cannot hang the counter; access-denied or dead
+  subdirectories are skipped and the rest counted. Uses `EndOfFile` and `AllocationSize` so sparse files over 4 GB
+  report their logical and allocated sizes accurately.
+* Posts coalesced progress updates every 100 ms while counting; closing the page cancels immediately and releases the
+  dialog's reference without blocking on the worker thread.
+* Multi-selection sums all selected files and folders (`include_root_items = TRUE`), disables rename, and shows
+  tri-state attribute checkboxes.
+* Added shared `SHELL32_FormatNumber` (user locale separators/grouping, `LeadingZero = 1`, `NumDigits = 0`) and
+  `SHELL32_FormatSize` (using `StrFormatByteSizeW` and `SHELL32_FormatNumber`). Single-file properties now also query
+  `FileStandardInformation.AllocationSize`.
+* Test: `scripts/folder-size-probe.c` (64-bit and 32-bit). Always on.
+
 ## server: a described token keeps its user for denial only (BXSRV-45, Wine branch `claude/token-description-flags`, 2026-12-25)
 
 * `server/token.c`: `token_describe()` ends with a word of `WEX_TOKEN_DESC_*` flags when one is set, so far only for a user that counts for denial only (B201);
