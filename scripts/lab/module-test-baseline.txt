@@ -203,3 +203,49 @@ windowscodecs:info               0    0
 windowscodecs:pngformat          0    0
 wintypes:marshal                 0    0
 wintypes:wintypes                0    0
+#
+# Batch 1275: modules that had no row (the same counts with 1274 on wexbuild2 and with 1274 and 1275 on wexgpo3). mfplat needs gstreamer1.0-plugins-ugly.
+#   quartz:filtergraph 5, quartz:mpegvideo 7, winmm:wave 2, winmm:mci 272        the same in 1274; the lab has no sound card
+# Without a row, since no count holds:
+#   mfmediaengine:mfmediaengine 0 or 51, windows.media.speech:speech 0 or 3       with or without a sound device at that moment
+#   mf:mf, mf:transform, mfsrcsnk:mfsrcsnk, quartz:mpegsplit                      end with exit code 5 and no summary (mf's in 1272 too)
+capabilityaccessmanagerclient:capability 0    0
+mf:topology                      0    0
+mfplat:mfplat                    0    0
+netapi32:access                  0    0
+netapi32:apibuf                  0    0
+netapi32:ds                      0    0
+netapi32:wksta                   0    0
+quartz:acmwrapper                0    0
+quartz:avidec                    0    0
+quartz:avisplit                  0    0
+quartz:colorconv                 0    0
+quartz:dsoundrender              0    0
+quartz:filesource                0    0
+quartz:filtergraph               5    5
+quartz:filtermapper              0    0
+quartz:memallocator              0    0
+quartz:mpegaudio                 0    0
+quartz:mpeglayer3                0    0
+quartz:mpegvideo                 7    7
+quartz:passthrough               0    0
+quartz:systemclock               0    0
+quartz:videorenderer             0    0
+quartz:vmr7                      0    0
+quartz:vmr9                      0    0
+quartz:waveparser                0    0
+windows.devices.bluetooth:bluetooth 0    0
+windows.devices.enumeration:devices 0    0
+windows.media.mediacontrol:mediacontrol 0    0
+windows.perception.stub:perception 0    0
+windows.security.authentication.web.core:web_core 0    0
+winmm:capture                    0    0
+winmm:joystick                   0    0
+winmm:mci                        272  272
+winmm:mcicda                     0    0
+winmm:midi                       0    0
+winmm:mixer                      0    0
+winmm:mmio                       0    0
+winmm:timer                      0    0
+winmm:wave                       2    2
+winspool.drv:info                0    0
