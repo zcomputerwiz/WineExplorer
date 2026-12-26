@@ -30,9 +30,14 @@
  *   open-pipe NAME      open it for reading and writing: "pipe=ERROR"
  *   serve-event NAME SDDL SECONDS    make the event Global\NAME; prints "serving"
  *   open-event NAME     open it for EVENT_MODIFY_STATE: "event=ERROR"
+ *   serve-key PATH SDDL SECONDS      make the volatile key PATH (HKLM\... or HKU\...); prints "serving", removes it at the end
+ *   open-key PATH       open it for reading: "key=ERROR"
+ *   package SID MODE ARGS...         MODE while the thread has an AppContainer token of its own user that names the package SID
+ *                       and the capability S-1-15-3-1 (NtCreateLowBoxToken: any program may name any package)
  * The keys mode is the same on Windows, for an ordinary user with HKCU.
  */
 #include <windows.h>
+#include <winternl.h>
 #include <sddl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -296,11 +301,90 @@ static int mode_open( BOOL pipe, const WCHAR *name )
     return 0;
 }
 
+/* the root of PATH, and PATH behind it */
+static HKEY key_root( const WCHAR **path )
+{
+    HKEY root = !wcsncmp( *path, L"HKU\\", 4 ) ? HKEY_USERS : HKEY_LOCAL_MACHINE;
+
+    *path = wcschr( *path, '\\' ) + 1;
+    return root;
+}
+
+static int mode_serve_key( const WCHAR *path, const WCHAR *sddl, DWORD seconds )
+{
+    SECURITY_ATTRIBUTES sa = { sizeof(sa) };
+    HKEY root = key_root( &path ), key;
+    LSTATUS err;
+
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW( sddl, SDDL_REVISION_1, &sa.lpSecurityDescriptor, NULL ))
+        return 1;
+    if ((err = RegCreateKeyExW( root, path, 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, &sa, &key, NULL )))
+    {
+        printf( "error=%lu\n", err );
+        return 1;
+    }
+    printf( "serving\n" );
+    fflush( stdout );
+    Sleep( seconds * 1000 );
+    RegCloseKey( key );
+    RegDeleteKeyW( root, path );
+    return 0;
+}
+
+static int mode_open_key( const WCHAR *path )
+{
+    HKEY root = key_root( &path ), key;
+    LSTATUS err = RegOpenKeyExW( root, path, 0, KEY_READ, &key );
+
+    if (!err) RegCloseKey( key );
+    printf( "key=%lu\n", err );
+    return 0;
+}
+
+static BOOL be_in_package( const WCHAR *sid )
+{
+    NTSTATUS (WINAPI *create)( HANDLE *, HANDLE, ACCESS_MASK, OBJECT_ATTRIBUTES *, PSID, ULONG, SID_AND_ATTRIBUTES *, ULONG, HANDLE * );
+    SID_AND_ATTRIBUTES cap = { NULL, SE_GROUP_ENABLED };
+    HANDLE token, lowbox = NULL, thread_token = NULL;
+    NTSTATUS status;
+    PSID package;
+    BOOL ret;
+
+    create = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), "NtCreateLowBoxToken" );
+    if (!create || !ConvertStringSidToSidW( sid, &package ) || !ConvertStringSidToSidW( L"S-1-15-3-1", &cap.Sid ) ||
+        !OpenProcessToken( GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, &token ))
+    {
+        printf( "FAIL no AppContainer tokens here\n" );
+        return FALSE;
+    }
+    if ((status = create( &lowbox, token, TOKEN_ALL_ACCESS, NULL, package, 1, &cap, 0, NULL )))
+    {
+        printf( "FAIL no AppContainer token (status %08lx)\n", (unsigned long)status );
+        return FALSE;
+    }
+    ret = DuplicateTokenEx( lowbox, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenImpersonation, &thread_token ) &&
+          SetThreadToken( NULL, thread_token );
+    if (!ret) printf( "FAIL the thread does not take the token (error %lu)\n", GetLastError() );
+    if (thread_token) CloseHandle( thread_token );
+    CloseHandle( lowbox );
+    CloseHandle( token );
+    LocalFree( cap.Sid );
+    LocalFree( package );
+    return ret;
+}
+
 int wmain( int argc, WCHAR **argv )
 {
     const WCHAR *mode = argc > 1 ? argv[1] : L"";
     int ret;
 
+    if (!lstrcmpW( mode, L"package" ) && argc > 3)
+    {
+        if (!be_in_package( argv[2] )) return 1;
+        argv += 2;
+        argc -= 2;
+        mode = argv[1];
+    }
     if (!lstrcmpW( mode, L"keys" ) && argc > 2)
     {
         ret = mode_keys( argv[2] );
@@ -325,6 +409,10 @@ int wmain( int argc, WCHAR **argv )
     if (!lstrcmpW( mode, L"serve-event" ) && argc > 4) return mode_serve( FALSE, argv[2], argv[3], _wtoi( argv[4] ) );
     if (!lstrcmpW( mode, L"open-pipe" ) && argc > 2) return mode_open( TRUE, argv[2] );
     if (!lstrcmpW( mode, L"open-event" ) && argc > 2) return mode_open( FALSE, argv[2] );
-    printf( "usage: probe <keys HKCU|HKLM|run MODE...|serve-pipe|serve-event NAME SDDL SECONDS|open-pipe|open-event NAME>\n" );
+    if (!lstrcmpW( mode, L"serve-key" ) && argc > 4 && wcschr( argv[2], '\\' ))
+        return mode_serve_key( argv[2], argv[3], _wtoi( argv[4] ) );
+    if (!lstrcmpW( mode, L"open-key" ) && argc > 2 && wcschr( argv[2], '\\' )) return mode_open_key( argv[2] );
+    printf( "usage: probe <keys HKCU|HKLM|run MODE...|package SID MODE...|serve-pipe|serve-event|serve-key NAME SDDL SECONDS|"
+            "open-pipe|open-event|open-key NAME>\n" );
     return 2;
 }
