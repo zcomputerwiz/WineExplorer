@@ -618,8 +618,6 @@ if getent passwd administrator >/dev/null 2>&1 && [ ! -e /var/lib/AccountsServic
     rm -f "$new"
 fi
 
-# The only reload here (each costs seconds on a slow machine): every unit file is there, and enabling makes links for the next start
-systemctl daemon-reload || true
 # The module that binds an account's protected data to its password, in the common PAM files. When an administrator has changed those by hand
 # pam-auth-update leaves them alone: logons work, and the data stays unbound (docs/DPAPI_SECRETS.md 4.9.11)
 /usr/local/libexec/wineexplorer/wex-pam-update.sh package || true
@@ -638,11 +636,11 @@ fi
 /usr/local/sbin/wex-locale-gen || true
 systemctl enable --no-reload wex-locale-gen.service || true
 systemctl enable --no-reload wex-textsetup.service wex-setup.service wex-oobe.service || true
-systemctl enable --no-reload wexprefetchd.socket || true
+systemctl enable --no-reload wexprefetchd.socket wex-journal-bridge.socket wexksmtuned.service || true
+# The only reload here (each costs seconds on a slow machine), after the last unit is enabled: systemd warns at each start otherwise
+systemctl daemon-reload || true
 systemctl start wexprefetchd.socket || true
-systemctl enable --no-reload wex-journal-bridge.socket || true
 systemctl start wex-journal-bridge.socket || true
-systemctl enable --no-reload wexksmtuned.service || true
 systemctl start wexksmtuned.service || true
 if [ "$1" = "configure" ] && [ -d /var/lib/wineexplorer/machine/drive_c/windows/system32 ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
     /usr/local/bin/wex-setup-machine.sh --update

@@ -1260,8 +1260,8 @@ if [ "${WEX_SYSRUN_ENABLE:-1}" != "0" ]; then
     fi
     rm -rf -- "$ACCOUNTS_TMP"
     # systemd reads all its units again at a daemon-reload, and "systemctl enable" asks for one each time: about 7 s each on a slow
-    # machine, 22 of them in one update. So every unit and drop-in is written first, one reload follows, and only then
-    # units are enabled and started, with --no-reload (the links that enabling makes are for the next start).
+    # machine, 22 of them in one update. So every unit and drop-in is written and enabled first (--no-reload), one reload follows,
+    # and only then units are started. Enabling after the reload works too, but systemd then warns at each start.
     ACCOUNTS_UNITS_ON=0; SESSION0_UNITS_ON=0
     UNITS_SOURCE="$(dirname -- "$(readlink -f -- "$0")")/../installer"
     if [ "$SYSRUN_DIR" = /usr/local/libexec/wineexplorer ] && [ "$SYSRUN_CONF" = /etc/wineexplorer/sysrun.conf ]; then
@@ -1300,19 +1300,26 @@ if [ "${WEX_SYSRUN_ENABLE:-1}" != "0" ]; then
             SESSION0_UNITS_ON=0
         fi
     fi
-    [ "$ACCOUNTS_UNITS_ON$SESSION0_UNITS_ON" = 00 ] || systemctl daemon-reload
-    unit_on() { systemctl enable --no-reload --now "$@"; }   # UNIT...: from the next start on, and now
-    if [ "$ACCOUNTS_UNITS_ON" = 1 ]; then unit_on wex-accounts.path wex-accounts.timer; fi
+    # with session 0: its own services.exe (T5.3; the sessions forward the machine-wide services to it); domain Group Policy
+    # (docs/GROUP_POLICY.md; the refresh does nothing on a machine that is not joined) and gpupdate's requests; the domain join
+    # engine's socket (docs/DOMAIN_JOIN.md) and the one for its questions, which any user may ask
+    SESSION0_MORE=()
     if [ "$SESSION0_UNITS_ON" = 1 ]; then
-        unit_on wex-session0.service
-        # session 0's own services.exe (T5.3): the sessions forward the machine-wide services to it
-        [ ! -f /lib/systemd/system/wex-session0-services.service ] ||
-            unit_on wex-session0-services.service ||
-            echo "WARNING: session 0's services did not start (wex-session0-services.service)" >&2
-        # domain Group Policy (docs/GROUP_POLICY.md; the refresh does nothing on a machine that is not joined) and gpupdate's
-        # requests; the domain join engine's socket (docs/DOMAIN_JOIN.md) and the one for its questions, which any user may ask
-        for f in wex-gpupdate.timer wex-gpupdate.path wex-domain-join.socket wex-domain-query.socket; do
-            [ ! -f "/lib/systemd/system/$f" ] || unit_on "$f" || true
+        for f in wex-session0-services.service wex-gpupdate.timer wex-gpupdate.path wex-domain-join.socket wex-domain-query.socket; do
+            [ ! -f "/lib/systemd/system/$f" ] || SESSION0_MORE+=("$f")
+        done
+        systemctl enable --no-reload wex-session0.service
+        for f in "${SESSION0_MORE[@]}"; do systemctl enable --no-reload "$f" || true; done
+    fi
+    [ "$ACCOUNTS_UNITS_ON" = 0 ] || systemctl enable --no-reload wex-accounts.path wex-accounts.timer
+    [ "$ACCOUNTS_UNITS_ON$SESSION0_UNITS_ON" = 00 ] || systemctl daemon-reload
+    unit_on() { systemctl enable --no-reload --now "$@"; }   # UNIT...: one that is known to be wanted only later
+    if [ "$ACCOUNTS_UNITS_ON" = 1 ]; then systemctl start wex-accounts.path wex-accounts.timer; fi
+    if [ "$SESSION0_UNITS_ON" = 1 ]; then
+        systemctl start wex-session0.service
+        for f in "${SESSION0_MORE[@]}"; do
+            systemctl start "$f" || [ "$f" != wex-session0-services.service ] ||
+                echo "WARNING: session 0's services did not start (wex-session0-services.service)" >&2
         done
         # the accounts helper (docs/LOCAL_USERS_DESIGN.md): its own account (wexaccounts, no other group), a group whose
         # only member is session 0's account (the socket's group), the configuration it reads (it cannot read

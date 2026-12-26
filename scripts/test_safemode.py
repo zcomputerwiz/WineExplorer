@@ -2534,7 +2534,7 @@ class TestPackage(TempDirTest):
         """The postinst's Safe Mode part, with its paths moved under the test directory."""
         script = PACKAGE.read_text(encoding="utf-8")
         start = script.index("# Safe Mode (docs/SAFE_MODE.md). The earlier")
-        end = script.index("systemctl daemon-reload || true", start)
+        end = script.index("# The module that binds an account's protected data", start)
         block = script[start:end]
         for path in ("/etc/", "/run/", "/var/lib/", "/boot/"):
             block = block.replace(path, f"{self.tmp}{path}")

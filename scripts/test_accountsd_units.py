@@ -105,6 +105,9 @@ for name, text in (('setup', setup), ('the package', postinst)):
     check(sum('systemctl daemon-reload' in line for line in lines) == 1, name + ': one reload of systemd')
     enables = [line for line in lines if re.search(r'systemctl (--global )?enable', line)]
     check(enables and all('--no-reload' in line for line in enables), name + ': enabling a unit does not reload systemd')
+    reload = next(i for i, line in enumerate(lines) if 'systemctl daemon-reload' in line)
+    late = [line for line in lines[reload + 1:] if line in enables and not line.startswith('unit_on()')]
+    check(not late, name + ': units are enabled before the reload (systemd warns at each start otherwise)')
 check('libsystemd-dev' in read('scripts/lab/wexgpo-iso.sh'), 'the ISO build machine has libsystemd-dev')
 
 # F3: the shipped binary has none of the lab options that bypass the peer check (they exist only with
