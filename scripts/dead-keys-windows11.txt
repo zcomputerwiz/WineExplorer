@@ -1,0 +1,89 @@
+# What dead-key-probe.c says on Windows 11 Pro 26300 for its German, French and Swiss German layouts (BINT-136, BINT-137), without the
+# rows in which the keyboards of xkb have other characters. wayland-layout-change.sh, row tables, compares with it.
+de: virtual keys: 02=31 03=32 04=33 05=34 06=35 07=36 08=37 09=38 0a=39 0b=30 0c=db 0d=dd 0e=08 0f=09 10=51 11=57 12=45 13=52 14=54 15=5a 16=55 17=49 18=4f 19=50 1a=ba 1b=bb 1c=0d 1d=11 1e=41 1f=53 20=44 21=46 22=47 23=48 24=4a 25=4b 26=4c 27=c0 28=de 29=dc 2a=10 2b=bf 2c=59 2d=58 2e=43 2f=56 30=42 31=4e 32=4d 33=bc 34=be 35=bd 56=e2
+de: 0d, e: 0d=dd>-1,00b4 12=45>1,00e9
+de: 0d, shift e: 0d=dd>-1,00b4 12=45>1,00c9
+de: 0d, x: 0d=dd>-1,00b4 2d=58>2,00b4,0078
+de: 0d, space: 0d=dd>-1,00b4 39=20>1,00b4
+de: 0d, twice: 0d=dd>-1,00b4 0d=dd>2,00b4,00b4 12=45>1,0065
+de: 0d, shifted, e: 0d=dd>-1,0060 12=45>1,00e8
+de: 0d, the other one: 0d=dd>-1,00b4 0d=dd>2,00b4,0060 12=45>1,0065
+de: 0d, backspace: 0d=dd>-1,00b4 0e=08>2,00b4,0008 12=45>1,0065
+de: 0d, escape: 0d=dd>-1,00b4 01=1b>2,00b4,001b 12=45>1,0065
+de: 0d, ctrl c: 0d=dd>-1,00b4 2e=43>1,0003 12=45>1,00e9
+de: 0d, altgr e: 0d=dd>-1,00b4 12=45>2,00b4,20ac 12=45>1,0065
+de: 0d, shift: 0d=dd>-1,00b4 2a=10>0 12=45>1,00e9
+de: 0d, without state: 0d=dd>-1,00b4 12=45>1,00e9 12=45>1,00e9
+de: 0d, itself without state: 0d=dd>-1,00b4 12=45>1,0065
+de: 0d, caps, e: 0d=dd>-1,00b4 12=45>1,00c9
+de: 0d, caps, shift e: 0d=dd>-1,00b4 12=45>1,00e9
+de: 0d, caps, altgr e: 12=45>1,20ac
+de: 29, e: 29=dc>-1,005e 12=45>1,00ea
+de: 29, shift e: 29=dc>-1,005e 12=45>1,00ca
+de: 29, x: 29=dc>-1,005e 2d=58>2,005e,0078
+de: 29, space: 29=dc>-1,005e 39=20>1,005e
+de: 29, twice: 29=dc>-1,005e 29=dc>2,005e,005e 12=45>1,0065
+de: 29, shifted, e: 29=dc>1,00b0 12=45>1,0065
+de: 29, the other one: 29=dc>-1,005e 29=dc>2,005e,00b0 12=45>1,0065
+de: 29, backspace: 29=dc>-1,005e 0e=08>2,005e,0008 12=45>1,0065
+de: 29, escape: 29=dc>-1,005e 01=1b>2,005e,001b 12=45>1,0065
+de: 29, ctrl c: 29=dc>-1,005e 2e=43>1,0003 12=45>1,00ea
+de: 29, altgr e: 29=dc>-1,005e 12=45>2,005e,20ac 12=45>1,0065
+de: 29, shift: 29=dc>-1,005e 2a=10>0 12=45>1,00ea
+de: 29, without state: 29=dc>-1,005e 12=45>1,00ea 12=45>1,00ea
+de: 29, itself without state: 29=dc>-1,005e 12=45>1,0065
+de: 29, caps, e: 29=dc>-1,005e 12=45>1,00ca
+de: 29, caps, shift e: 29=dc>-1,005e 12=45>1,00ea
+de: 29, caps, altgr e: 12=45>1,20ac
+fr: virtual keys: 02=31 03=32 04=33 05=34 06=35 07=36 08=37 09=38 0a=39 0b=30 0c=db 0d=bb 0e=08 0f=09 10=41 11=5a 12=45 13=52 14=54 15=59 16=55 17=49 18=4f 19=50 1a=dd 1b=ba 1c=0d 1d=11 1e=51 1f=53 20=44 21=46 22=47 23=48 24=4a 25=4b 26=4c 27=4d 28=c0 29=de 2a=10 2b=dc 2c=57 2d=58 2e=43 2f=56 30=42 31=4e 32=bc 33=be 34=bf 35=df 56=e2
+fr: 1a, e: 1a=dd>-1,005e 12=45>1,00ea
+fr: 1a, shift e: 1a=dd>-1,005e 12=45>1,00ca
+fr: 1a, x: 1a=dd>-1,005e 2d=58>2,005e,0078
+fr: 1a, space: 1a=dd>-1,005e 39=20>1,005e
+fr: 1a, twice: 1a=dd>-1,005e 1a=dd>2,005e,005e 12=45>1,0065
+fr: 1a, shifted, e: 1a=dd>-1,00a8 12=45>1,00eb
+fr: 1a, the other one: 1a=dd>-1,005e 1a=dd>2,005e,00a8 12=45>1,0065
+fr: 1a, backspace: 1a=dd>-1,005e 0e=08>2,005e,0008 12=45>1,0065
+fr: 1a, escape: 1a=dd>-1,005e 01=1b>2,005e,001b 12=45>1,0065
+fr: 1a, ctrl c: 1a=dd>-1,005e 2e=43>1,0003 12=45>1,00ea
+fr: 1a, altgr e: 1a=dd>-1,005e 12=45>2,005e,20ac 12=45>1,0065
+fr: 1a, shift: 1a=dd>-1,005e 2a=10>0 12=45>1,00ea
+fr: 1a, without state: 1a=dd>-1,005e 12=45>1,00ea 12=45>1,00ea
+fr: 1a, itself without state: 1a=dd>-1,005e 12=45>1,0065
+fr: 1a, caps, shift e: 1a=dd>-1,005e 12=45>1,00ea
+fr: 1a, caps, altgr e: 12=45>1,20ac
+ch: virtual keys: 02=31 03=32 04=33 05=34 06=35 07=36 08=37 09=38 0a=39 0b=30 0c=db 0d=dd 0e=08 0f=09 10=51 11=57 12=45 13=52 14=54 15=5a 16=55 17=49 18=4f 19=50 1a=ba 1b=c0 1c=0d 1d=11 1e=41 1f=53 20=44 21=46 22=47 23=48 24=4a 25=4b 26=4c 27=de 28=dc 29=bf 2a=10 2b=df 2c=59 2d=58 2e=43 2f=56 30=42 31=4e 32=4d 33=bc 34=be 35=bd 56=e2
+ch: 0d, e: 0d=dd>-1,005e 12=45>1,00ea
+ch: 0d, shift e: 0d=dd>-1,005e 12=45>1,00ca
+ch: 0d, x: 0d=dd>-1,005e 2d=58>2,005e,0078
+ch: 0d, space: 0d=dd>-1,005e 39=20>1,005e
+ch: 0d, twice: 0d=dd>-1,005e 0d=dd>2,005e,005e 12=45>1,0065
+ch: 0d, shifted, e: 0d=dd>-1,0060 12=45>1,00e8
+ch: 0d, the other one: 0d=dd>-1,005e 0d=dd>2,005e,0060 12=45>1,0065
+ch: 0d, backspace: 0d=dd>-1,005e 0e=08>2,005e,0008 12=45>1,0065
+ch: 0d, escape: 0d=dd>-1,005e 01=1b>2,005e,001b 12=45>1,0065
+ch: 0d, ctrl c: 0d=dd>-1,005e 2e=43>1,0003 12=45>1,00ea
+ch: 0d, altgr e: 0d=dd>-1,005e 12=45>2,005e,20ac 12=45>1,0065
+ch: 0d, shift: 0d=dd>-1,005e 2a=10>0 12=45>1,00ea
+ch: 0d, without state: 0d=dd>-1,005e 12=45>1,00ea 12=45>1,00ea
+ch: 0d, itself without state: 0d=dd>-1,005e 12=45>1,0065
+ch: 0d, caps, e: 0d=dd>-1,005e 12=45>1,00ca
+ch: 0d, caps, shift e: 0d=dd>-1,005e 12=45>1,00ea
+ch: 0d, caps, altgr e: 12=45>1,20ac
+ch: 29, e: 29=bf>1,00a7 12=45>1,0065
+ch: 29, shift e: 29=bf>1,00a7 12=45>1,0045
+ch: 29, x: 29=bf>1,00a7 2d=58>1,0078
+ch: 29, space: 29=bf>1,00a7 39=20>1,0020
+ch: 29, twice: 29=bf>1,00a7 29=bf>1,00a7 12=45>1,0065
+ch: 29, shifted, e: 29=bf>1,00b0 12=45>1,0065
+ch: 29, the other one: 29=bf>1,00a7 29=bf>1,00b0 12=45>1,0065
+ch: 29, backspace: 29=bf>1,00a7 0e=08>1,0008 12=45>1,0065
+ch: 29, escape: 29=bf>1,00a7 01=1b>1,001b 12=45>1,0065
+ch: 29, ctrl c: 29=bf>1,00a7 2e=43>1,0003 12=45>1,0065
+ch: 29, altgr e: 29=bf>1,00a7 12=45>1,20ac 12=45>1,0065
+ch: 29, shift: 29=bf>1,00a7 2a=10>0 12=45>1,0065
+ch: 29, without state: 29=bf>1,00a7 12=45>1,0065 12=45>1,0065
+ch: 29, itself without state: 29=bf>1,00a7 12=45>1,0065
+ch: 29, caps, e: 29=bf>1,00a7 12=45>1,0045
+ch: 29, caps, shift e: 29=bf>1,00a7 12=45>1,0065
+ch: 29, caps, altgr e: 12=45>1,20ac

@@ -8,14 +8,15 @@
 #   only     a keyboard with de alone: the program has German in both halves of the handle
 #   variant  us and us(dvorak): the second has a number of its own, the language is the user's
 #   set      a program activates one of the keyboard's layouts, and one that the keyboard does not have
-#   dead     a German dead key and E. Fails, and is only counted as KNOWN (BINT-136)
+#   dead     German dead keys and E, X, Space, the dead key again, Backspace (BINT-136)
+#   tables   dead-key-probe.c with German, French and Swiss German: virtual keys, dead keys, Caps Lock, against Windows 11's answers
 # W: the Wine build under test, COMP: the compositor. OUT, WINEPREFIX (made new, removed at the end). BITS: "64 32".
 # The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 [ -x "$COMP" ] || { echo "refusing to run: COMP is not set (the compositor)"; exit 2; }
 OUT=${OUT:-/root/wllayout-out}
 export WINEPREFIX=${WINEPREFIX:-/root/wllayout-pfx}
-ROWS=${ROWS:-german russian only variant set dead}
+ROWS=${ROWS:-german russian only variant set dead tables}
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)
 TOOLS=${TOOLS:-$OUT/tools}
 [ ! -e "$WINEPREFIX" ] || { echo "refusing to run: $WINEPREFIX exists (it is made new and removed)"; exit 2; }
@@ -23,7 +24,7 @@ TOOLS=${TOOLS:-$OUT/tools}
 own_x11_dir "$@"
 need_tools gcc wayland-scanner x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc
 mkdir -p "$OUT" "$TOOLS"; rm -f "${OUT:?}"/*.txt "${OUT:?}"/*.go
-for a in x86_64 i686; do $a-w64-mingw32-gcc -mwindows -o "$OUT/layout-$a.exe" "$SELF_DIR/../layout-switch-probe.c" || exit 2; done
+for a in x86_64 i686; do $a-w64-mingw32-gcc -mwindows -o "$OUT/layout-$a.exe" "$SELF_DIR/../layout-switch-probe.c" && $a-w64-mingw32-gcc -o "$OUT/dead-$a.exe" "$SELF_DIR/../dead-key-probe.c" || exit 2; done
 build_wl vkey-client virtual-keyboard-unstable-v1 virtual-keyboard-unstable-v1-client-protocol.h -lxkbcommon
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d"
 unset WAYLAND_DISPLAY DISPLAY
@@ -91,8 +92,18 @@ for bits in ${BITS:-64 32}; do
             ./server/wineserver -k; start q set=040c040c; touch "$LOG.go"; till 50 'grep -q ^SET "$LOG"'
             is "one that it does not have" "$(got)" "READY 04090409 2: 04090409 04070407; SET 00000000, now 04090409; " ;;
         dead)
-            keyboard de s7000 $(k 13) $(k 18) s1500; sleep 1; start p; till 100 'grep -q "^KEY 45" "$LOG"'; sleep 0.5
-            r=$(got | sed 's/^READY[^;]*; //'); [ "$r" = "KEY dd 0d; DEAD 00b4; KEY 45 12; CHAR 00e9; " ] && echo "PASS $a, $row" || echo "KNOWN $a, $row: $r(BINT-136)" ;;
+            d="KEY dd 0d; DEAD 00b4; "
+            keyboard de s7000 $(k 13) $(k 18) $(k 13) $(k 42 18) $(k 41) $(k 45) $(k 13) $(k 57) $(k 13) $(k 13) $(k 18) $(k 13) $(k 14) s1500; sleep 1; start p
+            till 100 'grep -q "^CHAR 0008" "$LOG"'; sleep 0.5
+            is "accents and letters" "$(got | sed 's/^READY[^;]*; //; s/CHANGE 00 04070407; //g; s/KEY 10 2a; //g')" "${d}KEY 45 12; CHAR 00e9; ${d}KEY 45 12; CHAR 00c9; KEY dc 29; DEAD 005e; KEY 58 2d; CHAR 005e; CHAR 0078; ${d}KEY 20 39; CHAR 00b4; ${d}KEY dd 0d; CHAR 00b4; CHAR 00b4; KEY 45 12; CHAR 0065; ${d}KEY 08 0e; CHAR 00b4; CHAR 0008; " ;;
+        tables)
+            for l in de fr ch; do
+                keyboard $l s15000; sleep 1; timeout 60 ./wine "Z:$OUT/dead-$a.exe" "Z:$OUT/$a-dead-$l.txt" - >>"$OUT/wine.err" 2>&1
+                tr -d '\r' <"$SELF_DIR/../dead-keys-windows11.txt" | sed -n "s/^$l: //p" >"$OUT/$a-want-$l.txt"
+                n=$(wc -l <"$OUT/$a-want-$l.txt"); same=$(tr -d '\r' <"$OUT/$a-dead-$l.txt" | grep -Fxc -f "$OUT/$a-want-$l.txt")
+                is "$l, answers as on Windows 11" "$same" "$n"; [ "$same" = "$n" ] || tr -d '\r' <"$OUT/$a-dead-$l.txt" | grep -Fxv -f - "$OUT/$a-want-$l.txt" | head -5
+                ./server/wineserver -k; server_down; server_up
+            done ;;
         esac
         ./server/wineserver -k; server_down
     done

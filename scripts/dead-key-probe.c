@@ -6,8 +6,8 @@
  *
  * dead-key-probe.exe OUT.txt [LAYOUT]   LAYOUT as for LoadKeyboardLayout (00000407, the default, is German; 0000040c French).
  *                                       Without one that Windows has not loaded yet it is loaded for this program alone and
- *                                       unloaded at the end. "-": the active layout.
- * First VkKeyScanEx and MapVirtualKeyEx for accents, then sequences of keys through ToUnicodeEx: a line has the keys and
+ *                                       unloaded at the end. "-": the active layout, a second after the start.
+ * First the virtual keys of the letters and signs, VkKeyScanEx and MapVirtualKeyEx for accents, then sequences of keys through ToUnicodeEx: a line has the keys and
  * what each one returns, with its characters. No window, no message.
  */
 #include <windows.h>
@@ -18,7 +18,7 @@ static FILE *out;
 static HKL layout;
 
 /* a key is a character of the layout's unshifted or shifted keys, by its scan code: "s" before it is Shift, "c" Ctrl, "a" AltGr,
- * "k" the same without a change of the state (flag 4) */
+ * "l" Caps Lock, "k" the same without a change of the state (flag 4) */
 static void keys( const char *what, const char *sequence )
 {
     char line[1024], *word, *next;
@@ -38,6 +38,7 @@ static void keys( const char *what, const char *sequence )
             if (*word == 's') state[VK_SHIFT] = 0x80;
             if (*word == 'c' || *word == 'a') state[VK_CONTROL] = 0x80;
             if (*word == 'a') state[VK_MENU] = 0x80;
+            if (*word == 'l') state[VK_CAPITAL] = 1;
             if (*word == 'k') flags = 4;
         }
         scan = strtoul( word, NULL, 16 );
@@ -56,16 +57,27 @@ static void keys( const char *what, const char *sequence )
 
 int main( int argc, char **argv )
 {
-    static const WCHAR accents[] = { 0xb4, 0x60, 0x5e, 0xa8, 0x7e, 0xb0, 0xe9, 0xea, 'e', '@' };
+    static const WCHAR accents[] = { 0xb4, 0x60, 0x5e, 0xa8, 0x7e, 0xb0, 0xe9, 0xea, 'e', 'E', '@' };
     const char *name = argc > 2 ? argv[2] : "00000407";
     HKL before[32];
-    int i, count, loaded = 1;
+    int i, count, loaded = 1, active;
+    char lang[9];
 
     if (argc < 2 || !(out = fopen( argv[1], "w" ))) return 2;
+    GetDesktopWindow();
+    if ((active = !strcmp( name, "-" ))) Sleep( 1000 );
     count = GetKeyboardLayoutList( 32, before );
-    layout = strcmp( name, "-" ) ? LoadKeyboardLayoutA( name, KLF_NOTELLSHELL ) : GetKeyboardLayout( 0 );
+    layout = active ? GetKeyboardLayout( 0 ) : LoadKeyboardLayoutA( name, KLF_NOTELLSHELL );
+    if (active)
+    {
+        sprintf( lang, "%08x", HIWORD(layout) );
+        name = lang;
+    }
     for (i = 0; i < count; i++) if (before[i] == layout) loaded = 0;
     fprintf( out, "layout %08x\n", (UINT)(ULONG_PTR)layout );
+    fprintf( out, "virtual keys:" );
+    for (i = 0x02; i <= 0x35; i++) fprintf( out, " %02x=%02x", i, MapVirtualKeyExW( i, MAPVK_VSC_TO_VK, layout ) );
+    fprintf( out, " 56=%02x\n", MapVirtualKeyExW( 0x56, MAPVK_VSC_TO_VK, layout ) );
     for (i = 0; i < ARRAYSIZE(accents); i++)
         fprintf( out, "scan of %04x: %04x\n", accents[i], (WORD)VkKeyScanExW( accents[i], layout ) );
     for (i = 0x0c; i <= 0x35; i++)
@@ -83,6 +95,7 @@ int main( int argc, char **argv )
             { "e", "%s 12" }, { "shift e", "%s s12" }, { "x", "%s 2d" }, { "space", "%s 39" }, { "twice", "%s %s 12" },
             { "shifted, e", "s%s 12" }, { "the other one", "%s s%s 12" }, { "backspace", "%s 0e 12" }, { "escape", "%s 01 12" },
             { "ctrl c", "%s c2e 12" }, { "altgr e", "%s a12 12" }, { "shift", "%s 2a 12" }, { "without state", "%s k12 12" }, { "itself without state", "k%s 12" },
+            { "caps, e", "l%s l12" }, { "caps, shift e", "%s ls12" }, { "caps, altgr e", "la12" }, { "caps, altgr q", "la10" }, { "caps, 1", "l02 ls02" },
         };
         int row;
 
@@ -102,7 +115,7 @@ int main( int argc, char **argv )
         }
         if (!strcmp( name, "0000040c" )) break;
     }
-    if (loaded && strcmp( name, "-" )) UnloadKeyboardLayout( layout );
+    if (loaded && !active) UnloadKeyboardLayout( layout );
     fclose( out );
     return 0;
 }

@@ -12836,7 +12836,7 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   `pGetKeyboardLayout` and `pGetKeyboardLayoutList`, so win32u accepts these handles. The event thread activates the layout itself: it sends the keys, and
   its layout gives them their virtual keys. `KLLF_ALTGR` only if the right Alt key is `ISO_Level3_Shift` or `Mode_switch` in the layout, and the right
   Ctrl key is sent with it only then. Alt alone has the characters without it (BINT-91).
-- Left out: a program that activates another of the keyboard's layouts changes its own thread only, not the compositor's; dead keys (BINT-136).
+- Left out: a program that activates another of the keyboard's layouts changes its own thread only, not the compositor's.
 - Tests: `scripts/wexbuild-root/wayland-placement-cases.sh CASE=held`, `x11-layout-change.sh` (row `cyrillic`), `wayland-layout-change.sh`.
 
 ## win32u: open programs follow a change of the window metrics (BINT-96, Wine branch `claude/input-and-theme`, 2026-12-26)
@@ -12858,3 +12858,16 @@ As measured on Windows 11 with `scripts/metrics-change-probe.c`, ten kinds of wi
 - `dlls/uxtheme/window.c` (`nc_paint_revealed`): the region of a themed frame follows the window's size only while the frame is painted. The client area of a window whose
   borders have grown lies partly outside the region before; that part is not copied, and is now marked for painting when the new region is set.
 - Tests: `scripts/wexbuild-root/x11-metrics-change.sh`, `hosted-theme-change.sh`, `x11-fluent-style.sh` (the lower edge of a window that was there).
+
+## win32u, winewayland.drv: dead keys, and the virtual keys of a German keyboard (BINT-136, BINT-137, Wine branch `claude/dead-keys`, 2026-12-26)
+
+- `dlls/winewayland.drv/wayland_keyboard.c`: dead keys are in the tables as in those of Windows: `WCH_DEAD`, their accents in the next entry (`VK__none_`), and the
+  pairs of accent and letter in `pDeadKey`. The pairs come from the Compose rules of the user's locale (`xkbcommon-compose.h`), en_US.UTF-8 without them; letters only, since
+  Compose has accents on digits and signs as well. The rules are read once, and only for a layout with dead keys (1.5 ms measured, 25 for pt_BR).
+- `dlls/win32u/input.c`, `ntuser_private.h`: `NtUserToUnicodeEx` keeps the accent in the thread (`dead_char`); flag 4 changes nothing. `NtUserVkKeyScanEx` finds accents,
+  prefers the key with the fewest modifiers and passes over the entries for Caps Lock. `NtUserMapVirtualKeyEx` marks dead keys with 0x80000000, and characters above 0xff
+  are whole. Only for drivers with tables, which is winewayland; winex11 has its own.
+- The entries for Caps Lock keep the characters that it does not change; those with AltGr were lost.
+- `scan2vk_german`: the table for German was the Swiss one.
+- Left out: ligatures, and accents that follow each other (no layout from xkb has them in this form); the virtual keys in winex11 (BINT-138).
+- Tests: `scripts/wexbuild-root/wayland-layout-change.sh`, rows `dead` and `tables` (`scripts/dead-key-probe.c`, answers of Windows 11 in `scripts/dead-keys-windows11.txt`).
