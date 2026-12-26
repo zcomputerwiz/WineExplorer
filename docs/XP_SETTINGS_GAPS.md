@@ -4,6 +4,11 @@ Survey of 2026-11-22 (read-only, from source and docs; nothing was built or run,
 re-opened by a second reader, so check one before relying on it). Goal of the project: XP's dialogs with XP's settings;
 what cannot work on Wine/Linux is shown grayed, with a reason a user can read.
 
+**State 2026-12-26: this is the picture of November.** Done since, whatever the tables say: Environment Variables, Internet Time, Performance's effects, Automatic Updates (sections 1
+and 4); Themes Save As and Delete, Effects, Advanced Appearance, Customize Desktop (2); pointers and their schemes (5); sounds and their schemes (6); Power Options (7); Network
+Connections (8); Folder Options (9); User Accounts, Windows Security, Event Viewer, Accessibility Options, Printers and Faxes (10 and 11). What cannot work is gray. **What is
+still open, with sizes, is in `OPEN_STEPS.md`** (sections 1 and 2); this survey keeps the details.
+
 Classes used below:
 
 - **A** works.
@@ -192,8 +197,8 @@ The Control Panel **Category View** ("Pick a category") is not implemented eithe
 |---|---|---|
 | Start menu styles, pinned, most used, All Programs (plus "Linux Applications") | works; the Linux list is flat and capped at 512 | A, C |
 | Run, Search Companion | works; Help, Internet search, Indexing grayed with stated reasons; "Computers and people" grayed with none | A, B stated, D |
-| Help and Support | starts `hh.exe` with no arguments; no Help and Support Center | D (B plausible: remove or wire to something real) |
-| Windows Update, Windows Catalog | `wupdmgr.exe` does not exist; Catalog opens a dead link | D |
+| Help and Support | gray since batch 1275; no Help and Support Center | B, or our own pages |
+| Windows Update, Windows Catalog | `wupdmgr.exe` exists (batch 1275) and waits for the update service; both items are gray in the classic Start menu | C, B |
 | Log Off, Switch User, Turn Off Computer | works (logind, LightDM greeter); Stand By grayed when logind says no (B stated); Shift for Hibernate not wired (`WEX_POWER_HIBERNATE` exists) | A, C; Disconnect B |
 | Welcome screen, classic Log On | works; no "N programs running", no password hint | A, C |
 | Fast User Switching | works; turned off in User Accounts | A |
@@ -210,9 +215,9 @@ The Control Panel **Category View** ("Pick a category") is not implemented eithe
 | Local Security Policy, Group Policy editor | works; not every XP node | A |
 | Administrative Tools folder | absent in Control Panel (`devmgmt`, `gpedit`, `eventvwr` exist); the Start menu has the folder, with Event Viewer | C |
 | Task Manager | stock Wine: Applications, Processes, Performance; no Networking, Users, Shut Down menu | A, C |
-| Accessibility Options | missing; Wine implements only Show Sounds and keyboard preference of the SPI settings; the rest is `WINE_SPI_FIXME` | C, with the Wine-unsupported controls grayed (B) |
+| Accessibility Options | `src/dlls/access.cpl` (batch 1275): high contrast and the four keyboard aids on X11 (`STOCK_CHANGES.md`) | A; the rest C |
 | Game Controllers | stock Wine (`joy.cpl`) | A, not XP's tabs |
-| Printers and Faxes | `shfldr_printers.c` `EnumObjects` returns `E_NOTIMPL` | D |
+| Printers and Faxes | `shfldr_printers.c` lists the printers of CUPS and adds one through `printui` (batch 1275) | A |
 | Fonts | no applet; the folder exists | C |
 | Add or Remove Programs | stock Wine, named "Add/Remove Programs", one page | A, C (XP name and left band) |
 | Internet Options | stock Wine, named "Internet Settings"; Privacy, Programs, Advanced absent | A, C |
@@ -227,6 +232,8 @@ The Control Panel **Category View** ("Pick a category") is not implemented eithe
 | Notepad, WordPad, Command Prompt, Regedit, Minesweeper, Calculator | present | A |
 
 ## Highest-value C items
+
+(November's list. Of it are left: the Screen Saver tab, `netplwiz`, Scheduled Tasks, Fonts and the two names; `OPEN_STEPS.md` OS-11, OS-24, OS-27.)
 
 1. Internet Time tab (backend exists), Environment Variables handlers, the Customize Desktop module-handle fix: three
    small items.

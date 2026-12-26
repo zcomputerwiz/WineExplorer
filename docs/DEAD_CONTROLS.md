@@ -10,14 +10,16 @@ shows a message or changes nothing. LOST: the value is saved and nobody reads it
 
 | Package | Findings | Branch | State |
 | --- | --- | --- | --- |
-| P1 shell: desktop menu, taskbar menu, Start menu | 1-20, 24-28 | `claude/dead-controls-shell` | in work, 2026-12-23 |
-| P2 Display, Mouse, Sounds, System | 54-87, 110-114 | `claude/dead-controls-applets` | in work, 2026-12-23 |
-| P3 Volume Control, power and its tray menu | 29-53, 88-103 (81-82: the functions) | `claude/audio-power` | written 2026-12-23, not built or run yet; test `scripts/audio-power-check.sh` |
-| P4 network: connection properties (with item 2 of the milestone) | 104-109 | `claude/network-connections` | code written (not yet built), 2026-12-23 |
-| P5 Compatibility tab, Calculator, Media Player, Device Manager | 115-127 | | open |
-| P6 Setup's pages, `consent` | 128-137 | | open |
-| Printers, network places (items 2 and 4 of the milestone) | 21-23 | | open |
-| Event Viewer, the grayed node of Computer Management (item 6 of the milestone) | none: a missing snap-in, not a control | `claude/event-viewer` | written 2026-12-23, not built yet |
+| P1 shell: desktop menu, taskbar menu, Start menu | 1-20, 24-28 | `claude/dead-controls-shell` | done, batch 1275: wired or gray. Finding 27 is still kept and not used (`OPEN_STEPS.md` OS-136) |
+| P2 Display, Mouse, Sounds, System | 54-87, 110-114 | `claude/dead-controls-applets` | done, batch 1275: wired or gray. 81 and 82 (default sound devices) are gray although the function exists (OS-135) |
+| P3 Volume Control, power and its tray menu | 29-53, 88-103 (81-82: the functions) | `claude/audio-power` | done, batch 1275; test `scripts/audio-power-check.sh` |
+| P4 network: connection properties (with item 2 of the milestone) | 104-109 | `claude/network-connections` | done, batch 1275 |
+| P5 Compatibility tab, Calculator, Media Player, Device Manager | 115-127 | | done, batch 1275: wired or gray |
+| P6 Setup's pages, `consent` | 128-137 | | done, batch 1275: wired or gray; the gray network and workgroup choices are OS-86 |
+| Printers, network places (items 2 and 4 of the milestone) | 21-23 | | printers done, batch 1275; network places open (OS-7) |
+| Event Viewer, the grayed node of Computer Management (item 6 of the milestone) | none: a missing snap-in, not a control | `claude/event-viewer` | done, batch 1275 |
+
+The tables below are the finding of 2026-12-23 and were not rewritten.
 
 ## Scope & Coverage
 
