@@ -17,7 +17,7 @@ separate gates. A Winetricks verb is useful prior art, not a licensing grant.
 
 | Component | Status | Actual remaining problem |
 | --- | --- | --- |
-| vcrun2022 | Enabled candidate only | Exact 14.44.35211.0 x86/x64 extraction/artifacts are implemented; full rebuilt-image OOBE/later-launch and desktop acceptance still required |
+| vcrun2022 | Enabled candidate only | Exact 14.44.35211.0 x86/x64 extraction/artifacts are implemented; full rebuilt-image OOBE/later-launch and desktop acceptance still required. A newer runtime that another program installed counts as installed too (`docs/KNOWN_BUGS.md` B397): the versions in the DLLs decide, the same one for all DLLs of an architecture; Wine's own DLLs, an older and a mixed set do not count. When only one architecture is newer, the install leaves that one alone and puts the pinned DLLs into the other; the receipt names it (`kept`) |
 | corefonts | Enabled | All 11 package payloads and 30 TrueType fonts verified against pinned SHA-256 evidence. Offline staging into winetricks cache and execution under /usr/bin/unshare --net prevents network access. Pre-existing font symlinks in drive_c/windows/Fonts are purged prior to winetricks font copy to prevent open-font symlink overwrite in /usr/share/fonts. Setup machine root guard protects fonts against symlink replacement. Font registration verified in HKLM\Software\Microsoft\Windows NT\CurrentVersion\Fonts. |
 | tahoma | Disabled pending rights/terms verification | Verified historical CAB contains the two fonts, but Core Fonts EULA does not automatically cover this separate IE language pack; exact applicable terms/use rights remain unresolved |
 | d3dcompiler_47 | Enabled | First-party Microsoft Windows 8.1 Standalone SDK cabinet distribution integrated. License RTF extracted statically from sdksetup.exe Burn manifest (u1, 64,354 bytes -> 18,295-byte plain text, SHA-256 5b575dc8...); offline staging and unshared net execution extracts 32-bit (syswow64) and 64-bit (system32) d3dcompiler_47.dll PEs with exact SHA-256 verification. Machine root DLL overrides protected to retain Wine builtin default globally while enabling native compiler fallback. Verified in live OOBE UI dual-acceptance flow. |
@@ -113,11 +113,21 @@ Windows ships it; Wine has none, so without it the popup fails in the WebView2 l
   `wine <installer> /silent /install` under `unshare --net` in the machine prefix (about 50 s). The installer leaves
   its update service running, so `wineserver -k` follows a successful exit (otherwise `wineserver -w` never returns).
 - **Updater:** the installer registers two Microsoft Edge Update scheduled-task files
-  (`system32\tasks\MicrosoftEdgeUpdateTaskMachineCore/UA`) and COM classes, but no Windows service and no Run key.
-  Wine does not run scheduled tasks, so nothing starts at boot; only the process the installer itself starts lingers.
-  To keep the runtime on the verified version even if something launches the updater, install also sets
-  `HKLM\SOFTWARE\Policies\Microsoft\EdgeUpdate` `UpdateDefault=0`, `Update{F3017226-…}=0` and
-  `AutoUpdateCheckPeriodMinutes=0` (Wine shares this key between the 32- and 64-bit views), and verification checks them.
+  (`system32\tasks\MicrosoftEdgeUpdateTaskMachineCore/UA`), COM classes and its update service. Wine does not run
+  scheduled tasks. The service runs in session 0, which has the network, and looks for updates in the seconds after
+  the install. **Updates go through, as on Windows** (decided 2026-12-25: they are the browser's security updates).
+  Measured on an installed 1274: 158.0.4370.33 was installed, and 4 minutes later the updater had replaced it with
+  159.0.4402.78. Before B396 the install also set `HKLM\SOFTWARE\Policies\Microsoft\EdgeUpdate` `UpdateDefault=0`
+  and two more values, to hold the version. The updater's log says "Machine is not Enterprise Managed", and it does
+  not read them there; they are no longer set. A machine that got its components before that still has the values, and
+  as a member of a domain its updater would read them and bring no security updates: do not carry such an image over.
+- **Installed means:** the registered version (`pv`) is the pinned one or a newer one, and its files are there. An
+  older one does not count. Installing again then runs nothing and is a success; the receipt keeps the version
+  installed here (`release`) and notes the one found (`found_release`). What the updater downloads is checked by the
+  updater, not by this program. The same holds for Edge and Copilot.
+- **WebView2 and Edge directly after each other** (installed 1274, 2 processors, a busy host): 4 min 58 s and
+  5 min 15 s. The updater replaced WebView2 during Edge's install, and Edge's own setup started after it had finished;
+  the limit of 30 minutes for an install is far away.
 - **Verification:** `msedgewebview2.exe` and `msedge.dll` in `Program Files (x86)\Microsoft\EdgeWebView\Application\<version>`
   and `pv` in the registry key above; the receipt `webview2.json` records the terms digest.
 - **Tested:** fresh VM overlay, `--prepare-terms`, `--install`, `is_installed()` true, 130 s including the download.
@@ -151,23 +161,18 @@ components install them with msiexec as session 0's account, which is SYSTEM to 
   the user agent `WineExplorer-components/1.0`: Microsoft's servers refuse Wget's. Nothing of the text is stored here.
 - **Install:** after the terms digest is accepted, the MSI is downloaded (deadline 30 minutes), verified, staged for
   session 0's account and run as `msiexec /i Z:\…\<msi> /qn /norestart` (msiexec reads a Unix path as an option, so
-  the staged path goes through the machine prefix's `Z:` drive, which must map `/`). As with WebView2, the update
-  policy is set and the machine prefix's Wine stopped afterwards (the updater lingers).
+  the staged path goes through the machine prefix's `Z:` drive, which must map `/`). As with WebView2, the machine
+  prefix's Wine is stopped afterwards where there is no session 0 (the updater lingers).
 - **Disk space:** checked before anything is downloaded (`disk_space`: Edge 3 GiB, Copilot 5 GiB free on the machine
   root). The MSI exists several times over during the install (cache, staged copy, msi's working copy, the updater's
   `Install` and `Download` copies) and the setup the updater runs unpacks through file mappings; Wine does not
   implement its preallocation (`failed to pre-allocate the file: Call not implemented`), so on a full disk the setup
   died with an unhandled page fault halfway (setup exit 0xC0000354 after the auto-debugger, msiexec 1627, seen as exit
   91). Measured for Copilot: 2.9 GiB more in use at the peak than before. Before the check an 18 GB test image failed so.
-- **Updater policy:** `HKLM\SOFTWARE\Policies\Microsoft\EdgeUpdate` `UpdateDefault=0`, `AutoUpdateCheckPeriodMinutes=0`
-  and `Update{56EB18F8-B008-4CBD-B6D2-8C97FE7E9062}=0` (Edge) or `Update{C50565E9-CCCF-44B4-BA15-5AC5C6569197}=0`
-  (Copilot). Observed: during the Copilot install its newer updater (1.3.319.41, run by session 0's services, which
-  have the network) still downloaded 158.0.4370.33 differential updates for the installed WebView2 and Edge, with the
-  policies set (Edge Update honours update policies only on domain-joined or managed machines). Their setup failed
-  (`Failed to set zero data for hollow archive: Request not supported`, `InstallerError 506`), so both stayed on the
-  pinned 157.0.4341.60 and verified; this relied on a Wine gap (FSCTL_SET_ZERO_DATA, `docs/KNOWN_BUGS.md` B110), not
-  on the policy. Wine 7217a7389b7 closes the gap, so from that pin on such updates are expected to succeed and the
-  components to leave their pins (not checked); a hold on these updates is still to do.
+- **Updater:** as for WebView2 above: updates go through, and a version newer than the pin counts as installed. Seen
+  first during a Copilot install (2026-11-25): its updater downloaded 158.0.4370.33 for the installed WebView2 and Edge
+  although the policies of that time were set. Those setups failed only because of a gap in Wine (`FSCTL_SET_ZERO_DATA`,
+  `docs/KNOWN_BUGS.md` B110), which is closed since Wine 7217a7389b7.
 - **Tested (2026-11-25):** clean overlay of the efr2 image (Wine 0ec8719014e, class 60) with a 27 GB root, as root
   through `prepare_terms`, `license_text` and `install()`: `webview2` 77 s, `edge` 75 s, `copilot` 148 s (including
   the downloads), each `is_installed()` true, all three receipts valid at the end. An earlier run refused Edge before
@@ -180,7 +185,7 @@ components install them with msiexec as session 0's account, which is SYSTEM to 
   true, all three receipts valid; about 10.5 GiB more in use at the peak than at the start, 11 GB free at the end.
 - **Verification:** Edge: `Edge\Application\msedge.exe` and `Edge\Application\<version>\msedge.dll`; Copilot:
   `Copilot\Application\copilotapp.exe` and `Copilot\Application\<version>\Installer\setup.exe` (under
-  `Program Files (x86)\Microsoft`), `pv` under `EdgeUpdate\Clients\{app}` and the policy values.
+  `Program Files (x86)\Microsoft`), and `pv` under `EdgeUpdate\Clients\{app}`.
 
 ## Compiler 47 — Enabled with Microsoft SDK cabinet distribution
 

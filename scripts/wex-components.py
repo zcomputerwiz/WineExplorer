@@ -630,27 +630,68 @@ def runtime_artifact_paths(machine):
             yield machine / 'drive_c/windows' / directory / (name + '.dll'), digest
 
 
-def verify_runtime_artifacts(machine):
-    """Read only, through descriptors (a link, a FIFO or a device in a name is refused, never followed or waited on)."""
-    windows = machine / 'drive_c/windows'
+def native_dll_version(data, machine):
+    """The file version of a native DLL for MACHINE (0x14c, 0x8664), from its version resource. Wine's own DLLs, which
+    have version numbers too, are refused."""
+    if not pe_machine_is(data, machine) or data[0x40:0x60].startswith((b'Wine builtin DLL', b'Wine placeholder DLL')):
+        raise ValueError('Not a native DLL for this architecture')
+    info = pe_resource(data, 16, 1, 0x409)      # RT_VERSION
+    if info[6:38] != 'VS_VERSION_INFO\0'.encode('utf-16-le') or _pe_unpack(info, 40, '<I')[0] != 0xfeef04bd:
+        raise ValueError('Malformed version resource')
+    high, low = _pe_unpack(info, 48, '<II')
+    return high >> 16, high & 0xffff, low >> 16, low & 0xffff
+
+
+def runtime_pin():
+    return release_key(COMPONENTS_METADATA['vcrun2022']['release'])
+
+
+def runtime_versions(machine):
+    """The Visual C++ runtime in the machine root, {'x86': version, 'x64': version}: runtime_pin() for exactly the
+    approved DLLs, a newer version when another program's installer put that one there and every DLL has it
+    (docs/KNOWN_BUGS.md B397), None for anything else. The two may differ, as on Windows, because each has its own
+    installer. The registration (VisualStudio\\14.0\\VC\\Runtimes) says nothing: Wine's own registry has one of a
+    newer version. Read only, through descriptors (a link, a FIFO or a device in a name is refused, never followed or
+    waited on)."""
+    pin = runtime_pin()
+    found = {'x86': set(), 'x64': set()}
     try:
         root = machine_open_for_reading(machine, ('drive_c', 'windows'))
-    except ValueError:
-        raise ValueError('Approved runtime artifact missing or changed: ' + str(windows)) from None
+    except (ValueError, OSError):
+        return dict.fromkeys(found)
     try:
         for path, digest in runtime_artifact_paths(machine):
+            arch, image = ('x86', 0x14c) if path.parent.name == 'syswow64' else ('x64', 0x8664)
+            version = None
             try:
-                fd = machine_open_regular(root, list(path.relative_to(windows).parts))
-                try:
-                    actual = machine_fd_sha256(fd)
-                finally:
-                    os.close(fd)
-            except ValueError:
-                actual = None
-            if actual != digest:
-                raise ValueError('Approved runtime artifact missing or changed: ' + str(path))
+                data = machine_read_regular(root, [path.parent.name, path.name], REVIEW_MAX_PACKAGE_BYTES)
+                if hashlib.sha256(data).hexdigest() == digest:
+                    version = pin
+                elif (other := native_dll_version(data, image)) > pin:
+                    version = other
+            except (ValueError, OSError):
+                pass
+            found[arch].add(version)
     finally:
         os.close(root)
+    return {arch: versions.pop() if len(versions) == 1 else None for arch, versions in found.items()}
+
+
+def newer_runtimes(machine):
+    """The architectures whose runtime is newer than the pinned one, with its version as text. Those are left alone, as
+    on Windows: the pinned DLLs over them would take from another program what it brought."""
+    pin = runtime_pin()
+    return {arch: '.'.join(map(str, version)) for arch, version in runtime_versions(machine).items()
+            if version is not None and version > pin}
+
+
+def verify_runtime_artifacts(machine):
+    """Each architecture has the approved DLLs or a newer runtime."""
+    for arch, version in runtime_versions(machine).items():
+        if version is None:
+            directory = 'syswow64' if arch == 'x86' else 'system32'
+            raise ValueError('Approved runtime artifact missing or changed: ' +
+                             str(machine / 'drive_c/windows' / directory))
 
 
 COREFONTS_ARTIFACTS = {
@@ -797,11 +838,15 @@ def repair_runtime_artifacts(machine, cache):
     The vendor MSI may retain higher-version Wine builtins. cabextract can also
     return zero for a missing -F match, so its exit status alone proves nothing.
     Stage and validate both architectures before changing any destination.
+    An architecture with a newer runtime is left alone.
     """
+    newer = newer_runtimes(machine)
     with tempfile.TemporaryDirectory(prefix='runtime-members-', dir=cache) as scratch:
         staged = []
         for payload in COMPONENTS_METADATA['vcrun2022']['payloads']:
             arch = payload['architecture']
+            if arch in newer:
+                continue
             package = cache / 'vcrun2022' / payload['name']
             if package.is_symlink() or hashlib.sha256(package.read_bytes()).hexdigest() != payload['sha256']:
                 raise ValueError('Runtime package changed before extraction')
@@ -846,8 +891,10 @@ def publish_system_files(machine, staged):
             os.close(descriptor)
 
 
-def approved_runtime_recipe(path=None):
-    """Only two exact download statements may differ from Debian's pinned script.
+def approved_runtime_recipe(path=None, kept=()):
+    """Only two exact download statements may differ from Debian's pinned script, and for an architecture in KEPT
+    (newer_runtimes()) the two statements that put the runtime there are left out: its installer would refuse
+    to replace a newer one, and winetricks takes that for a failure.
 
     The reviewed vcrun2022 function has no w_call dependencies. Its two payloads
     are preverified; execution is network-isolated so implicit downloads cannot
@@ -868,7 +915,20 @@ def approved_runtime_recipe(path=None):
         if content.count(original) != 1:
             raise ValueError('Reviewed runtime recipe changed')
         content = content.replace(original, replacement)
-    return content.encode('utf-8')
+    if not kept:
+        return content.encode('utf-8')
+    start = content.index('\nload_vcrun2022()\n{\n')
+    end = content.index('\n}\n', start) + 1
+    function = content[start:end]
+    for arch in kept:
+        folder, bits, member = {'x86': ('SYSTEM32', '32', 'a10'), 'x64': ('SYSTEM64', '64', 'a11')}[arch]
+        for statement in ('w_try_cabextract --directory="${W_' + folder + '_DLLS}" "${W_TMP}/win' + bits + '/' + member +
+                          '" -F \'msvcp140.dll\'\n',
+                          'w_try_ms_installer "${WINE}" vc_redist.' + arch + '.exe ${W_OPT_UNATTENDED:+/q}\n'):
+            if function.count(statement) != 1:
+                raise ValueError('Reviewed runtime recipe changed')
+            function = function.replace(statement, ':\n')
+    return (content[:start] + function + content[end:]).encode('utf-8')
 
 
 def cache_runtime_payloads(cache):
@@ -964,23 +1024,16 @@ def cache_webview2_payload(cache):
     return target
 
 
-# The installer also registers Microsoft's update tasks and COM classes. These
-# EdgeUpdate policies turn automatic updates off (0 = updates disabled), so the
-# runtime stays on the pinned, verified version.
-WEBVIEW2_POLICY_KEY = r'HKLM\SOFTWARE\Policies\Microsoft\EdgeUpdate'
-WEBVIEW2_POLICY = (('UpdateDefault', 0), ('Update{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 0),
-                   ('AutoUpdateCheckPeriodMinutes', 0))
 # The apps of Microsoft's updater (Edge Update) installed by their own installers; WebView2 first (COMPONENTS order).
 EDGEUPDATE_APPS = ('webview2', 'edge', 'copilot')
 EDGEUPDATE_MSI_POLICY = 'edgeupdate-msi-machine-v1'
 
 
-def edgeupdate_policy(verb):
-    """The EdgeUpdate policies an app's install sets: updates off, for that app as well."""
-    if verb == 'webview2':
-        return WEBVIEW2_POLICY
-    return (('UpdateDefault', 0), ('Update' + COMPONENTS_METADATA[verb]['client_guid'], 0),
-            ('AutoUpdateCheckPeriodMinutes', 0))
+def release_key(text):
+    """A four-part version as numbers, for comparing; None for anything else."""
+    if not isinstance(text, str) or not re.fullmatch(r'[0-9]{1,9}(\.[0-9]{1,9}){3}', text):
+        return None
+    return tuple(int(part) for part in text.split('.'))
 
 
 def check_free_space(machine, meta):
@@ -1019,10 +1072,16 @@ def registry_section(lines, header):
     return None
 
 
+class RegisteredFilesMissing(ValueError):
+    """A version that would count is registered, but its files are not there."""
+
+
 def verify_webview2_artifacts(machine, verb='webview2'):
-    """The program folder and the EdgeUpdate registration the installer of VERB (an EDGEUPDATE_APPS one) must leave."""
+    """The program folder and the EdgeUpdate registration the installer of VERB (an EDGEUPDATE_APPS one) must leave.
+    Returns the registered version: the pinned one or a newer one. Microsoft's updater replaces these programs with
+    newer versions by itself, as on Windows, from the first minutes after the install on (docs/KNOWN_BUGS.md B396);
+    it checks what it downloads. An older version than the pinned one is refused."""
     meta = COMPONENTS_METADATA[verb]
-    version = meta['release']
     title = 'WebView2' if verb == 'webview2' else meta['title']
     label = 'WebView2 runtime' if verb == 'webview2' else title
     base = machine / 'drive_c/Program Files (x86)/Microsoft'
@@ -1031,6 +1090,18 @@ def verify_webview2_artifacts(machine, verb='webview2'):
     # Read only, through descriptors (a link, a FIFO or a device in a name is refused, never followed or waited on).
     root = machine_open_for_reading(machine)
     try:
+        try:
+            raw = machine_read_regular(root, ['system.reg'], MAX_MACHINE_HIVE_BYTES)
+        except ValueError:
+            raise ValueError('Machine registry missing') from None
+        text = raw.decode('utf-8', errors='replace').replace('\r\n', '\n').replace('\r', '\n')   # as read_text() reads it
+        key = (r'[Software\\Wow6432Node\\Microsoft\\EdgeUpdate\\Clients\\' + meta['client_guid'] + ']').lower()
+        values = [re.fullmatch(r'"pv"="([^"]*)"', line) for line in registry_section(text.split('\n'), key) or ()]
+        version = next((value[1] for value in values if value), None)
+        if release_key(version) is None:
+            raise ValueError(title + ' is not registered in the machine registry')
+        if release_key(version) < release_key(meta['release']):
+            raise ValueError(f'{title} {version} is older than {meta["release"]}')
         for name in artifacts:
             path = base / name.format(release=version)
             try:
@@ -1042,27 +1113,24 @@ def verify_webview2_artifacts(machine, verb='webview2'):
             except ValueError:
                 size = 0
             if size < 1024 * 1024:
-                raise ValueError(label + ' file missing: ' + str(path))
-        try:
-            raw = machine_read_regular(root, ['system.reg'], MAX_MACHINE_HIVE_BYTES)
-        except ValueError:
-            raise ValueError('Machine registry missing') from None
+                raise RegisteredFilesMissing(label + ' file missing: ' + str(path))
     finally:
         os.close(root)
-    text = raw.decode('utf-8', errors='replace').replace('\r\n', '\n').replace('\r', '\n')   # as read_text() reads it
-    key = (r'[Software\\Wow6432Node\\Microsoft\\EdgeUpdate\\Clients\\' + meta['client_guid'] + ']').lower()
-    lines = text.split('\n')
-    section = registry_section(lines, key)
-    if section is None or ('"pv"="' + version + '"') not in section:
-        raise ValueError(title + ' is not registered in the machine registry')
-    # Wine shares HKLM\SOFTWARE\Policies between the 32- and 64-bit views.
-    for hive in (r'[Software\\Policies\\Microsoft\\EdgeUpdate]',):
-        block = registry_section(lines, hive)
-        if block is None:
-            raise ValueError(title + ' update policy missing: ' + hive)
-        for name, data in edgeupdate_policy(verb):
-            if f'"{name}"=dword:{data:08x}' not in block:
-                raise ValueError(f'{title} update policy {name} not set in {hive}')
+    return version
+
+
+def settled_webview2_artifacts(machine, verb):
+    """verify_webview2_artifacts() for install(), whose answer is final. While the updater replaces a program, its old
+    files can be gone when system.reg still names the old version, because session 0 writes the registry to the disk
+    only now and then: look again for as long as that can take. Everything else is answered at once."""
+    deadline = time.monotonic() + HIVE_SAVE_TIMEOUT
+    while True:
+        try:
+            return verify_webview2_artifacts(machine, verb)
+        except RegisteredFilesMissing:
+            if time.monotonic() >= deadline:
+                raise
+        time.sleep(2)
 
 
 def cache_corefonts_payloads(cache, review_cache=None):
@@ -1327,10 +1395,6 @@ def component_identity(verb):
         record['corefonts_artifacts'] = COREFONTS_ARTIFACTS
     elif verb == 'd3dcompiler_47':
         record['d3dcompiler_artifacts'] = D3DCOMPILER_47_ARTIFACTS
-    elif verb == 'webview2':
-        record['webview2_policy'] = [WEBVIEW2_POLICY_KEY, WEBVIEW2_POLICY]
-    elif verb in EDGEUPDATE_APPS:
-        record['edgeupdate_policy'] = [WEBVIEW2_POLICY_KEY, edgeupdate_policy(verb)]
     return hashlib.sha256(json.dumps(record, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
@@ -2720,8 +2784,8 @@ class MachineWine:
         """After Wine programs that changed the machine: their changes are in system.reg. Without session 0 root's
         server has exited; with it session 0 has saved the hive since the last program of this run ended (when
         nothing changed it saves nothing: the verification that follows decides). Not since the first one started:
-        session 0 saves during a long installer, and the writes after it (WebView2's update policy) would be missing
-        from the file the verification reads. Nothing to wait for when no program ran."""
+        session 0 saves during a long installer, and the writes after it would be missing from the file the
+        verification reads. Nothing to wait for when no program ran."""
         if self.started_ns is None:
             return
         if not self.session0:
@@ -2933,8 +2997,59 @@ def protect_builtins(machine, wine, libraries=WINE_LIBRARIES):
                 os.close(descriptor)
 
 
+def component_receipt(verb, machine):
+    """The root-owned receipt of VERB, or None."""
+    receipts_dir = machine.parent / 'component-receipts'
+    json_file = receipts_dir / (verb + '.json')
+    try:
+        for path in (receipts_dir, json_file):
+            info = path.lstat()
+            if path.is_symlink() or info.st_uid != 0 or info.st_mode & 0o022:
+                return None
+        if not json_file.is_file() or json_file.stat().st_size > 1024 * 1024:
+            return None
+        data = json.loads(json_file.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and data.get('verb') == verb else None
+
+
+def newer_runtime(machine):
+    """The versions of the Visual C++ runtime as text when both architectures count and one is newer than the pinned
+    one; else None (with the pinned one in both, the receipt decides)."""
+    versions = runtime_versions(machine)
+    if None in versions.values() or max(versions.values()) == runtime_pin():
+        return None
+    return ', '.join(arch + ' ' + '.'.join(map(str, version)) for arch, version in versions.items())
+
+
+def present_version(verb, machine, verify=verify_webview2_artifacts):
+    """The version of VERB that is in the machine root now, when that alone makes it installed; else None. Microsoft's
+    updater moves WebView2, Edge and Copilot past the version of the receipt, a program may have brought its own, and
+    so may one bring a newer Visual C++ runtime. install() passes settled_webview2_artifacts as VERIFY where a "no"
+    is final."""
+    if verb == 'vcrun2022':
+        return newer_runtime(machine)
+    if verb not in EDGEUPDATE_APPS:
+        return None
+    try:
+        return verify(machine, verb)
+    except (ValueError, OSError):
+        return None
+
+
 def is_installed(verb, accepted_digest=None, machine=None):
+    """VERB is there: as this program installed it, or in a version that counts by itself (present_version). For that
+    one the receipt only says which terms were accepted."""
     machine = machine or MACHINE
+    if verb not in EDGEUPDATE_APPS and receipt_is_current(verb, accepted_digest, machine):
+        return True
+    return present_version(verb, machine) is not None and (
+        accepted_digest is None or (component_receipt(verb, machine) or {}).get('terms_sha256') == accepted_digest)
+
+
+def receipt_is_current(verb, accepted_digest, machine):
+    """VERB's receipt is one of this program's present package, and what it installed is unchanged."""
     receipts_dir = machine.parent / 'component-receipts'
     json_file = receipts_dir / (verb + '.json')
     if json_file.is_file():
@@ -2979,7 +3094,9 @@ def is_installed(verb, accepted_digest=None, machine=None):
                 if verb == 'vcrun2022':
                     if data.get('component_identity') != component_identity(verb):
                         return False
-                    if data.get('execution_recipe_sha256') != hashlib.sha256(approved_runtime_recipe()).hexdigest():
+                    kept = [arch for arch in ('x86', 'x64') if arch in (data.get('kept') or ())]
+                    if data.get('execution_recipe_sha256') != hashlib.sha256(
+                            approved_runtime_recipe(kept=kept)).hexdigest():
                         return False
                     verify_runtime_artifacts(machine)
                 elif verb == 'corefonts':
@@ -2992,10 +3109,6 @@ def is_installed(verb, accepted_digest=None, machine=None):
                     if data.get('execution_recipe_sha256') != hashlib.sha256(approved_d3dcompiler_recipe()).hexdigest():
                         return False
                     verify_d3dcompiler_artifacts(machine)
-                elif verb in EDGEUPDATE_APPS:
-                    if data.get('component_identity') != component_identity(verb):
-                        return False
-                    verify_webview2_artifacts(machine, verb)
                 return True
         except Exception:
             pass
@@ -3005,9 +3118,6 @@ def is_installed(verb, accepted_digest=None, machine=None):
 
 def get_installed_receipts(machine=None):
     machine = machine or MACHINE
-    receipts_dir = machine.parent / 'component-receipts'
-    if not receipts_dir.is_dir():
-        return set()
     installed = set()
     for verb in COMPONENTS:
         if is_installed(verb, machine=machine):
@@ -4702,6 +4812,59 @@ def uninstall(verb):
         (receipt.parent / (verb + '.sha256')).unlink(missing_ok=True)
 
 
+def publish_component_receipt(verb, digest, data):
+    """Write VERB's receipt DATA and its digest file. Receipts contain package identities, not license text,
+    credentials or private operation details. Users need them to validate shared defaults."""
+    receipt = MACHINE.parent / 'component-receipts'
+    receipt.mkdir(mode=0o755, exist_ok=True)
+    if receipt.is_symlink() or receipt.stat().st_uid != 0 or receipt.stat().st_mode & 0o022:
+        raise ValueError('Untrusted component receipt directory')
+    receipt.chmod(0o755)
+    # Publish complete records atomically; a truncated JSON is not success.
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=receipt,
+                                     prefix='.' + verb, delete=False) as out:
+        temporary_receipt = Path(out.name)
+        os.fchmod(out.fileno(), 0o644)
+        json.dump(data, out, indent=2)
+        out.write('\n')
+        out.flush()
+        os.fsync(out.fileno())
+    try:
+        os.replace(temporary_receipt, receipt / (verb + '.json'))
+    finally:
+        temporary_receipt.unlink(missing_ok=True)
+    # The digest file too (a plain write_text was left empty by a power-off right after an install), and then
+    # the directory, so that both renames survive one.
+    with tempfile.NamedTemporaryFile(mode='w', encoding='ascii', dir=receipt,
+                                     prefix='.' + verb, delete=False) as out:
+        temporary_receipt = Path(out.name)
+        os.fchmod(out.fileno(), 0o644)
+        out.write(digest + '\n')
+        out.flush()
+        os.fsync(out.fileno())
+    try:
+        os.replace(temporary_receipt, receipt / (verb + '.sha256'))
+    finally:
+        temporary_receipt.unlink(missing_ok=True)
+    directory = os.open(receipt, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def note_present_component(verb, digest, found):
+    """VERB is there already in the version FOUND (present_version), the pinned one or a newer one: a success without
+    running its installer. The receipt keeps the version this program installed ("release": null when it did not
+    install it, missing in a receipt from before B396) and notes the one found and the terms just accepted."""
+    title = COMPONENTS_METADATA[verb]['title']
+    data = component_receipt(verb, MACHINE) or {'verb': verb, 'release': None}
+    data.update(title=title, sha256=digest, terms_sha256=digest, found_release=found,
+                found_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
+    publish_component_receipt(verb, digest, data)
+    print(f'{title} is already installed ({found}); the package here has {COMPONENTS_METADATA[verb]["release"]}')
+
+
 def install(verb, accepted_digest):
     validate_verb(verb)
     if COMPONENTS_METADATA.get(verb, {}).get('execution_policy') in (UWP_XAML_POLICY, UWP_FRAMEWORKS_POLICY,
@@ -4733,8 +4896,12 @@ def install(verb, accepted_digest):
         if is_installed(verb, accepted_digest, machine=MACHINE):
             return
         for need in meta.get('requires', ()):
-            if not is_installed(need, machine=MACHINE):
+            if (not is_installed(need, machine=MACHINE) and
+                    present_version(need, MACHINE, settled_webview2_artifacts) is None):
                 raise RefusedForGood(f'{meta["title"]} needs {COMPONENTS_METADATA[need]["title"]}: install it first')
+        if (found := present_version(verb, MACHINE)) is not None:
+            # Its installer refuses to put an older version over a newer one (WebView2's with exit 13).
+            return note_present_component(verb, current, found)
         # Do not kill somebody else's maintenance client or wait for a desktop.
         wine.require_idle()
         cache = CACHE
@@ -4745,10 +4912,12 @@ def install(verb, accepted_digest):
             raise ValueError('Component cache must be root-owned and not writable by others')
         program = '/usr/bin/winetricks'
         execution_digest = None
+        kept = {}           # vcrun2022: the architectures that have a newer one already
         isolate = True      # every pinned recipe runs without a network
         if verb in ('vcrun2022', 'd3dcompiler_47'):
             if verb == 'vcrun2022':
-                recipe = approved_runtime_recipe()
+                kept = newer_runtimes(MACHINE)
+                recipe = approved_runtime_recipe(kept=kept)
                 cache_runtime_payloads(cache)
             else:
                 recipe = approved_d3dcompiler_recipe()
@@ -4801,22 +4970,6 @@ def install(verb, accepted_digest):
             # Without a network; the lock and builtin snapshots stay until Wine has also stopped.
             result = wine.run(argv, timeout=1800, isolate=isolate)
             try:
-                if verb in EDGEUPDATE_APPS and result.returncode == 0:
-                    # Keep the runtime on the version we verified: no machine-wide
-                    # self-update from a system-level updater (see WEBVIEW2_POLICY).
-                    try:
-                        for name, data in edgeupdate_policy(verb):
-                            wine.run(['/usr/bin/xvfb-run', '-a', wine.WINE, 'reg', 'add', WEBVIEW2_POLICY_KEY,
-                                      '/v', name, '/t', 'REG_DWORD', '/d', str(data), '/f'],
-                                     timeout=120, check=True, stdout=subprocess.DEVNULL)
-                    except (subprocess.SubprocessError, OSError):
-                        # The installer's updater keeps the server busy: stop what is left
-                        # before reporting, or the lock-holding prefix never idles.
-                        wine.stop(check=False)
-                        if recovery is not None:
-                            recovery['safe_to_restore'] = True
-                        raise ValueError(f'{meta["title"]} installed but its update policy could not be set; '
-                                         'machine-prefix Wine stopped')
                 # Microsoft's installer leaves its update service running: stop what is
                 # left once the installer succeeded, and after a deadline.
                 if result.returncode in (124, 137) or (verb in EDGEUPDATE_APPS and result.returncode == 0):
@@ -4837,7 +4990,10 @@ def install(verb, accepted_digest):
                 elif verb == 'd3dcompiler_47':
                     repair_d3dcompiler_artifacts(MACHINE, cache)
         if result.returncode:
+            if (found := present_version(verb, MACHINE, settled_webview2_artifacts)) is not None:
+                return note_present_component(verb, current, found)     # the updater was faster than the installer
             raise ValueError(f'{verb} failed (exit {result.returncode}); installation may be partial; see console output')
+        found = None
         if verb == 'vcrun2022':
             verify_runtime_artifacts(MACHINE)
         elif verb == 'corefonts':
@@ -4845,14 +5001,7 @@ def install(verb, accepted_digest):
         elif verb == 'd3dcompiler_47':
             verify_d3dcompiler_artifacts(MACHINE)
         elif verb in EDGEUPDATE_APPS:
-            verify_webview2_artifacts(MACHINE, verb)
-        receipt = MACHINE.parent / 'component-receipts'
-        receipt.mkdir(mode=0o755, exist_ok=True)
-        if receipt.is_symlink() or receipt.stat().st_uid != 0 or receipt.stat().st_mode & 0o022:
-            raise ValueError('Untrusted component receipt directory')
-        # Receipts contain package identities, not license text, credentials or
-        # private operation details. Users need them to validate shared defaults.
-        receipt.chmod(0o755)
+            found = settled_webview2_artifacts(MACHINE, verb)
         receipt_data = {
             'verb': verb,
             'title': meta.get('title', verb),
@@ -4866,37 +5015,11 @@ def install(verb, accepted_digest):
             'component_identity': component_identity(verb),
             'execution_recipe_sha256': execution_digest,
         }
-        # Publish complete records atomically; a truncated JSON is not success.
-        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=receipt,
-                                         prefix='.' + verb, delete=False) as out:
-            temporary_receipt = Path(out.name)
-            os.fchmod(out.fileno(), 0o644)
-            json.dump(receipt_data, out, indent=2)
-            out.write('\n')
-            out.flush()
-            os.fsync(out.fileno())
-        try:
-            os.replace(temporary_receipt, receipt / (verb + '.json'))
-        finally:
-            temporary_receipt.unlink(missing_ok=True)
-        # The digest file too (a plain write_text was left empty by a power-off right after an install), and then
-        # the directory, so that both renames survive one.
-        with tempfile.NamedTemporaryFile(mode='w', encoding='ascii', dir=receipt,
-                                         prefix='.' + verb, delete=False) as out:
-            temporary_receipt = Path(out.name)
-            os.fchmod(out.fileno(), 0o644)
-            out.write(current + '\n')
-            out.flush()
-            os.fsync(out.fileno())
-        try:
-            os.replace(temporary_receipt, receipt / (verb + '.sha256'))
-        finally:
-            temporary_receipt.unlink(missing_ok=True)
-        directory = os.open(receipt, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
+        if found is not None:
+            receipt_data.update(release=meta['release'], found_release=found)
+        if kept:
+            receipt_data['kept'] = kept
+        publish_component_receipt(verb, current, receipt_data)
 
 
 def format_size(total):
