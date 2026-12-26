@@ -6,6 +6,43 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## shell32: drive General Properties page (Wine branch `copilot/property-pages`, 2026-12-26)
+
+* `dlls/shell32/shfldr_mycomp.c`, `shlview_cmenu.c`, `shellord.c`, `shell32.rc`, `shresdef.h`, `shell32_main.h`: added
+  Windows XP's General tab (`IDD_DRIVE_PROPERTIES`) for drive roots in My Computer and via `SHObjectProperties`.
+* `SHObjectProperties` checks for a drive letter (`PathGetDriveNumberW(szObject) >= 0 && PathIsRootW(szObject)`) so
+  `\\server\share` is not treated as a drive (S3).
+* Queries `drive_type_name`, `SHGetFileInfoW` (icon and display-name caption), `GetVolumeInformationW`, and
+  `GetDiskFreeSpaceExW` on a background thread (refcounted non-blocking cancel on `WM_DESTROY`/`PSPCB_RELEASE`, posting
+  `WM_APP_DRIVE_INFO` inside the critical section, S1) so dead drives never block opening or closing the page; the
+  initial caption is the drive letter until the worker replies (C3).
+* Enables the volume label edit box (limited to 32 characters) only when volume info succeeds, the volume is not
+  read-only, the drive type is fixed/removable/RAM disk, and the file system is NTFS; applies changes via
+  `SetVolumeLabelW`. On failure, shows the system error message and keeps the page open with `PSNRET_INVALID` (C2).
+  The new label is a file `.windows-label`, not the disk's own label.
+* Draws a DPI-scaled 3D oval pie chart (`WM_DRAWITEM`, blue used / magenta free / gray unavailable) and color swatches;
+  shows `Drive <letter>`, disables `Disk Cleanup`, and disables the two XP checkboxes (`Compress drive to save disk space`,
+  `Allow Indexing Service to index this disk for fast file searching`).
+* Test: `scripts/drive-props-probe.c` (64-bit and 32-bit; screenshots at 96 and 144 DPI). Always on.
+
+## shell32: folder size, size on disk, and contains count in Properties (Wine branch `copilot/property-pages`, 2026-12-26)
+
+* `dlls/shell32/shlview_cmenu.c`, `shell32.rc`, `shresdef.h`, `shell32_main.h`: replaced the `(unknown)` placeholder on
+  `IDD_FOLDER_PROPERTIES` with Windows XP's Size, Size on disk, and Contains fields counted on a background thread via
+  iterative DFS using `NtOpenFile` + `NtQueryDirectoryFile(FileDirectoryInformation)`.
+* Follows user-chosen root folders even when they are links or mount points (both single and multi-selection, C1); skips
+  reparse-point directories only below roots and tracks visited `(dwVolumeSerialNumber, nFileIndex)` pairs in a hash set
+  so loops terminate. Access-denied or dead subdirectories are skipped and the rest counted.
+* Posts coalesced progress updates inside the critical section (S1) every 100 ms while counting; closing the page
+  cancels immediately and releases the dialog's reference without blocking (removed unused `cancel_event`).
+* Multi-selection moves `GetFileAttributesW` and `SHGetFileInfoW` calls into the worker thread, sums all selected files
+  and folders (`include_root_items = TRUE`), disables rename, shows tri-state attribute checkboxes, and writes
+  `SetFileAttributesW` only for files whose effective attributes changed (S2).
+* Added shared `SHELL32_FormatNumber` (user locale separators/grouping, `LeadingZero = 1`, `NumDigits = 0`) and
+  `SHELL32_FormatSize` (using `StrFormatByteSizeW` and `SHELL32_FormatNumber`). Single-file properties now also query
+  `FileStandardInformation.AllocationSize`.
+* Test: `scripts/folder-size-probe.c` (64-bit and 32-bit). Always on.
+
 ## server: a described token keeps its user for denial only (BXSRV-45, Wine branch `claude/token-description-flags`, 2026-12-25)
 
 * `server/token.c`: `token_describe()` ends with a word of `WEX_TOKEN_DESC_*` flags when one is set, so far only for a user that counts for denial only (B201);
