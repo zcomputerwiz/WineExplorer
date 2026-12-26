@@ -12788,3 +12788,12 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   program that let the cursor go ended with `BadWindow` (`X_UnmapWindow`), or unmapped, moved and resized a window of its own or of another program.
 - Without a manager the cursor is not confined. The server and its protocol are unchanged, and so is the way a new manager takes a desktop over (B120, B121).
 - Test: `scripts/wexbuild-root/x11-clip-gone.sh`.
+
+## win32u: a program that may not read the display devices gets the virtual monitor (B393, Wine branch `claude/display-denied`, 2026-12-25)
+
+- `dlls/win32u/sysparams.c` (`lock_display_devices`, `is_display_registry_denied`): when the stored display devices cannot be read and one of their two keys
+  (`System\CurrentControlSet\Enum`, `HARDWARE\DEVICEMAP\VIDEO`) is refused with access denied, the process gets the virtual monitor of services, 1024x768, for
+  itself only. It looks again at each call, so nothing stays when only a thread impersonates such a token.
+- Why: a program with a browser sandbox's token has no entry for its graphics card, nor may it make one, and ended with an assertion in `add_source`.
+- Every other program takes the same way as before; the look at the keys is made only when the devices would be made anew.
+- Test: `test_registry_denied` in user32 `monitor`.
