@@ -19,7 +19,9 @@
 #define IDS_CPL_TITLE    3
 
 #define ICO_MAIN         100
-#define ICO_SHIELD       101
+#define ICO_OK           101
+#define ICO_WARN         102
+#define ICO_OFF          103
 
 #define IDD_AUTOUPDATE   1001
 

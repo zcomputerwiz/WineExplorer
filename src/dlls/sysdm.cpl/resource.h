@@ -33,7 +33,10 @@
 
 #define ICO_MAIN            100
 #define IDB_WINLOGO         101
-#define ICO_UPDATE_SHIELD   102
+#define ICO_UPDATE_MAIN     102
+#define ICO_UPDATE_OK       103
+#define ICO_UPDATE_WARN     104
+#define ICO_UPDATE_OFF      105
 
 /* Dialogs */
 #define IDD_GENERAL         1001

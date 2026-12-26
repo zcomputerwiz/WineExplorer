@@ -28,8 +28,14 @@ LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
 ICO_MAIN ICON "sysdm.ico"
 /* @makedep: windows.bmp */
 IDB_WINLOGO BITMAP "windows.bmp"
-/* @makedep: update_shield.ico */
-ICO_UPDATE_SHIELD ICON "update_shield.ico"
+/* @makedep: update_main.ico */
+ICO_UPDATE_MAIN ICON "update_main.ico"
+/* @makedep: update_ok.ico */
+ICO_UPDATE_OK ICON "update_ok.ico"
+/* @makedep: update_warn.ico */
+ICO_UPDATE_WARN ICON "update_warn.ico"
+/* @makedep: update_off.ico */
+ICO_UPDATE_OFF ICON "update_off.ico"
 
 STRINGTABLE
 BEGIN
@@ -376,7 +382,7 @@ STYLE WS_CHILD | WS_CAPTION | WS_DISABLED
 CAPTION "Automatic Updates"
 FONT 8, "MS Shell Dlg"
 BEGIN
-    ICON            ICO_UPDATE_SHIELD, IDC_AU_HEADER_ICON, 10, 10, 20, 20
+    ICON            ICO_UPDATE_MAIN, IDC_AU_HEADER_ICON, 10, 10, 20, 20
     LTEXT           "Keep your computer up to date automatically. This computer can check for, download, and prepare updates for you.", IDC_AU_INTRO, 38, 10, 208, 24
 
     AUTORADIOBUTTON "&Automatic (recommended)", IDC_AU_RADIO_AUTO, 12, 42, 232, 10, WS_GROUP | WS_TABSTOP
@@ -390,9 +396,9 @@ BEGIN
     AUTORADIOBUTTON "&Turn off Automatic Updates.", IDC_AU_RADIO_OFF, 12, 136, 232, 10
     LTEXT           "Your computer may miss important fixes until you check for updates manually.", IDC_AU_OFF_WARN, 24, 148, 222, 16
 
-    ICON            ICO_UPDATE_SHIELD, IDC_AU_SHIELD_ICON, 12, 166, 16, 16
-    LTEXT           "", IDC_AU_STATUS_TEXT, 30, 166, 216, 18
-    LTEXT           "", IDC_AU_STALE_TEXT, 12, 186, 234, 12
+    ICON            "", IDC_AU_SHIELD_ICON, 12, 162, 16, 16
+    LTEXT           "", IDC_AU_STATUS_TEXT, 30, 162, 216, 25
+    LTEXT           "", IDC_AU_STALE_TEXT, 12, 188, 234, 11
     PUSHBUTTON      "Open &Windows Update...", IDC_AU_OPEN_BTN, 134, 200, 112, 14
 END
 

@@ -17,7 +17,7 @@ static HINSTANCE g_hInstance = NULL;
 
 static INT_PTR CALLBACK autoupdate_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
-    return wex_au_page_proc(hwnd, msg, wparam, lparam, g_hInstance, ICO_MAIN, ICO_SHIELD);
+    return wex_au_page_proc(hwnd, msg, wparam, lparam, g_hInstance, ICO_MAIN, ICO_OK, ICO_WARN, ICO_OFF);
 }
 
 static void show_automatic_updates(HWND hwndParent)

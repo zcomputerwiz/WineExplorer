@@ -46,9 +46,14 @@ struct wex_au_ctx
     HWND hwnd;
     HINSTANCE inst;
     UINT icon_main;
-    UINT icon_shield;
+    UINT icon_ok;
+    UINT icon_warn;
+    UINT icon_off;
     HICON hicon_main;
-    HICON hicon_shield;
+    HICON hicon_ok;
+    HICON hicon_warn;
+    HICON hicon_off;
+    HICON hicon_shield;   /* shared system IDI_SHIELD; do not destroy */
     BOOL have_status;
     BOOL subscribed;
     BOOL dirty;
@@ -77,7 +82,9 @@ static inline void wex_au_ctx_release(struct wex_au_ctx *ctx)
     if (InterlockedDecrement(&ctx->refs) == 0)
     {
         if (ctx->hicon_main) DestroyIcon(ctx->hicon_main);
-        if (ctx->hicon_shield) DestroyIcon(ctx->hicon_shield);
+        if (ctx->hicon_ok) DestroyIcon(ctx->hicon_ok);
+        if (ctx->hicon_warn) DestroyIcon(ctx->hicon_warn);
+        if (ctx->hicon_off) DestroyIcon(ctx->hicon_off);
         free(ctx);
     }
 }
@@ -167,6 +174,26 @@ static inline void wex_au_apply_enable(HWND hwnd, const struct wex_au_ctx *ctx)
     ShowWindow(GetDlgItem(hwnd, IDC_AU_SHIELD_ICON), show_shield ? SW_SHOW : SW_HIDE);
 }
 
+static inline void wex_au_update_header_icon(HWND hwnd, const struct wex_au_ctx *ctx)
+{
+    BOOL service_ok = ctx->have_status && ctx->last_err == ERROR_SUCCESS;
+    HICON hicon = ctx->hicon_main;
+
+    if (service_ok)
+    {
+        if (ctx->status.index_stale || ctx->status.error_code[0])
+            hicon = ctx->hicon_warn;
+        else if (ctx->status.mode == WEX_UPDATE_MODE_AUTO)
+            hicon = ctx->hicon_ok;
+        else if (ctx->status.mode == WEX_UPDATE_MODE_OFF)
+            hicon = ctx->hicon_off;
+        else
+            hicon = ctx->hicon_main;
+    }
+    if (hicon)
+        SendDlgItemMessageW(hwnd, IDC_AU_HEADER_ICON, STM_SETICON, (WPARAM)hicon, 0);
+}
+
 static inline void wex_au_populate_ui(HWND hwnd, const struct wex_au_ctx *ctx)
 {
     WCHAR text[512], timebuf[64], errbuf[384];
@@ -183,6 +210,7 @@ static inline void wex_au_populate_ui(HWND hwnd, const struct wex_au_ctx *ctx)
                                       : L"Checking update service...");
         SetDlgItemTextW(hwnd, IDC_AU_STALE_TEXT, L"");
         ShowWindow(GetDlgItem(hwnd, IDC_AU_STALE_TEXT), SW_HIDE);
+        wex_au_update_header_icon(hwnd, ctx);
         wex_au_apply_enable(hwnd, ctx);
         return;
     }
@@ -229,11 +257,12 @@ static inline void wex_au_populate_ui(HWND hwnd, const struct wex_au_ctx *ctx)
         ShowWindow(GetDlgItem(hwnd, IDC_AU_STALE_TEXT), SW_HIDE);
     }
 
+    wex_au_update_header_icon(hwnd, ctx);
     wex_au_apply_enable(hwnd, ctx);
 }
 
 static inline INT_PTR wex_au_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
-                                       HINSTANCE inst, UINT icon_main, UINT icon_shield)
+                                       HINSTANCE inst, UINT icon_main, UINT icon_ok, UINT icon_warn, UINT icon_off)
 {
     struct wex_au_ctx *ctx = (struct wex_au_ctx *)GetWindowLongPtrW(hwnd, DWLP_USER);
 
@@ -254,9 +283,15 @@ static inline INT_PTR wex_au_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
         ctx->hwnd = hwnd;
         ctx->inst = inst;
         ctx->icon_main = icon_main;
-        ctx->icon_shield = icon_shield;
+        ctx->icon_ok = icon_ok;
+        ctx->icon_warn = icon_warn;
+        ctx->icon_off = icon_off;
         ctx->hicon_main = LoadImageW(inst, MAKEINTRESOURCEW(icon_main), IMAGE_ICON, lg_cx, lg_cy, 0);
-        ctx->hicon_shield = LoadImageW(inst, MAKEINTRESOURCEW(icon_shield), IMAGE_ICON, sm_cx, sm_cy, 0);
+        ctx->hicon_ok = LoadImageW(inst, MAKEINTRESOURCEW(icon_ok), IMAGE_ICON, lg_cx, lg_cy, 0);
+        ctx->hicon_warn = LoadImageW(inst, MAKEINTRESOURCEW(icon_warn), IMAGE_ICON, lg_cx, lg_cy, 0);
+        ctx->hicon_off = LoadImageW(inst, MAKEINTRESOURCEW(icon_off), IMAGE_ICON, lg_cx, lg_cy, 0);
+        /* Wine's built-in open LGPL elevation shield (wine/dlls/user32/resources/oic_shield.ico) */
+        ctx->hicon_shield = LoadImageW(NULL, MAKEINTRESOURCEW(32518) /* IDI_SHIELD */, IMAGE_ICON, sm_cx, sm_cy, LR_SHARED);
         SetWindowLongPtrW(hwnd, DWLP_USER, (LONG_PTR)ctx);
 
         if (ctx->hicon_main)

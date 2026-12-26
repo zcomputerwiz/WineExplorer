@@ -41,8 +41,11 @@ struct wu_ctx
     HINSTANCE inst;
     HFONT bold_font;
     HICON hicon_main;
-    HICON hicon_shield;
+    HICON hicon_shield;   /* shared system IDI_SHIELD; do not destroy */
     BOOL subscribed;
+    int min_w;
+    int min_h;
+    int dpi;
     BOOL have_status;
     BOOL refreshing;
     BOOL refresh_again;
@@ -76,7 +79,6 @@ static void wu_ctx_release(struct wu_ctx *ctx)
     {
         if (ctx->bold_font) DeleteObject(ctx->bold_font);
         if (ctx->hicon_main) DestroyIcon(ctx->hicon_main);
-        if (ctx->hicon_shield) DestroyIcon(ctx->hicon_shield);
         free(ctx);
     }
 }
@@ -188,49 +190,166 @@ static void wu_switch_tab(HWND hwnd, int tab)
     ShowWindow(GetDlgItem(hwnd, IDC_WU_HISTORY_LIST), show_updates ? SW_HIDE : SW_SHOW);
 }
 
-static void wu_init_lists(HWND hwnd)
+static void wu_fit_columns(HWND list, int fixed1, int fixed2, int fixed3, int fixed4, int name_col, int dpi)
+{
+    RECT rc;
+    int avail, w1, w2, w3, w4, wname;
+
+    if (!GetClientRect(list, &rc)) return;
+    avail = rc.right - rc.left;
+    if (GetWindowLongW(list, GWL_STYLE) & WS_VSCROLL)
+        avail -= GetSystemMetrics(SM_CXVSCROLL);
+    avail -= 2;
+    if (avail < 120) avail = 120;
+
+    w1 = MulDiv(fixed1, dpi, 96);
+    w2 = MulDiv(fixed2, dpi, 96);
+    w3 = MulDiv(fixed3, dpi, 96);
+    w4 = MulDiv(fixed4, dpi, 96);
+    wname = avail - (w1 + w2 + w3 + w4);
+    if (wname < MulDiv(100, dpi, 96))
+    {
+        int shrink = MulDiv(100, dpi, 96) - wname;
+        wname = MulDiv(100, dpi, 96);
+        w1 = max(36, w1 - shrink / 4);
+        w2 = max(36, w2 - shrink / 4);
+        w3 = max(36, w3 - shrink / 4);
+        w4 = max(36, w4 - (shrink - 3 * (shrink / 4)));
+    }
+    if (name_col == 0)
+    {
+        SendMessageW(list, LVM_SETCOLUMNWIDTH, 0, wname);
+        SendMessageW(list, LVM_SETCOLUMNWIDTH, 1, w1);
+        SendMessageW(list, LVM_SETCOLUMNWIDTH, 2, w2);
+        SendMessageW(list, LVM_SETCOLUMNWIDTH, 3, w3);
+        SendMessageW(list, LVM_SETCOLUMNWIDTH, 4, w4);
+    }
+    else
+    {
+        SendMessageW(list, LVM_SETCOLUMNWIDTH, 0, w1);
+        SendMessageW(list, LVM_SETCOLUMNWIDTH, 1, wname);
+        SendMessageW(list, LVM_SETCOLUMNWIDTH, 2, w2);
+        SendMessageW(list, LVM_SETCOLUMNWIDTH, 3, w3);
+        SendMessageW(list, LVM_SETCOLUMNWIDTH, 4, w4);
+    }
+}
+
+static void wu_fit_all_columns(HWND hwnd, int dpi)
+{
+    wu_fit_columns(GetDlgItem(hwnd, IDC_WU_UPDATES_LIST), 66, 66, 58, 92, 0, dpi);
+    wu_fit_columns(GetDlgItem(hwnd, IDC_WU_HISTORY_LIST), 124, 66, 56, 56, 1, dpi);
+}
+
+static void wu_layout(HWND hwnd, int cw, int ch, int dpi)
+{
+    int pad = MulDiv(12, dpi, 96);
+    int inner = MulDiv(10, dpi, 96);
+    int hdr_h = MulDiv(48, dpi, 96);
+    int notice_h = MulDiv(46, dpi, 96);
+    int prog_h = MulDiv(18, dpi, 96);
+    int prog_txt_h = MulDiv(18, dpi, 96);
+    int btn_h = MulDiv(24, dpi, 96);
+    int tab_top = hdr_h + notice_h + pad;
+    int bot_y = ch - pad - btn_h;
+    int prog_txt_y = bot_y - MulDiv(6, dpi, 96) - prog_txt_h;
+    int prog_y = prog_txt_y - MulDiv(3, dpi, 96) - prog_h;
+    int tab_h = max(MulDiv(120, dpi, 96), prog_y - pad - tab_top);
+    int tab_w = max(MulDiv(200, dpi, 96), cw - pad * 2);
+    int tab_hdr = MulDiv(26, dpi, 96);
+    int content_x = pad + inner;
+    int content_y = tab_top + tab_hdr;
+    int content_w = max(MulDiv(160, dpi, 96), tab_w - inner * 2);
+    int content_h = max(MulDiv(80, dpi, 96), tab_h - tab_hdr - inner);
+    int whatsnew_lbl_h = MulDiv(16, dpi, 96);
+    int whatsnew_h = MulDiv(62, dpi, 96);
+    int ulist_h = max(MulDiv(50, dpi, 96), content_h - whatsnew_lbl_h - whatsnew_h - MulDiv(12, dpi, 96));
+    int sm = GetSystemMetrics(SM_CXSMICON);
+    int b1 = MulDiv(82, dpi, 96), b2 = MulDiv(80, dpi, 96), b3 = MulDiv(74, dpi, 96);
+    int b4 = MulDiv(66, dpi, 96), b5 = MulDiv(78, dpi, 96), b6 = MulDiv(68, dpi, 96);
+    int gap = MulDiv(6, dpi, 96);
+
+    MoveWindow(GetDlgItem(hwnd, IDC_WU_HEADLINE), MulDiv(62, dpi, 96), MulDiv(12, dpi, 96),
+               max(100, cw - MulDiv(96, dpi, 96) - sm), MulDiv(22, dpi, 96), TRUE);
+    MoveWindow(GetDlgItem(hwnd, IDC_WU_SUBTITLE), MulDiv(62, dpi, 96), MulDiv(34, dpi, 96),
+               max(100, cw - MulDiv(96, dpi, 96) - sm), MulDiv(18, dpi, 96), TRUE);
+    MoveWindow(GetDlgItem(hwnd, IDC_WU_ADMIN_ICON), cw - pad - sm, MulDiv(18, dpi, 96), sm, sm, TRUE);
+
+    MoveWindow(GetDlgItem(hwnd, IDC_WU_NOTICE), pad, hdr_h + MulDiv(4, dpi, 96), tab_w, notice_h, TRUE);
+    MoveWindow(GetDlgItem(hwnd, IDC_WU_TABS), pad, tab_top, tab_w, tab_h, TRUE);
+
+    MoveWindow(GetDlgItem(hwnd, IDC_WU_UPDATES_LIST), content_x, content_y, content_w, ulist_h, TRUE);
+    MoveWindow(GetDlgItem(hwnd, IDC_WU_WHATSNEW_LBL), content_x, content_y + ulist_h + MulDiv(8, dpi, 96),
+               content_w, whatsnew_lbl_h, TRUE);
+    MoveWindow(GetDlgItem(hwnd, IDC_WU_WHATSNEW), content_x,
+               content_y + ulist_h + whatsnew_lbl_h + MulDiv(10, dpi, 96), content_w, whatsnew_h, TRUE);
+
+    MoveWindow(GetDlgItem(hwnd, IDC_WU_HISTORY_LIST), content_x, content_y, content_w, content_h, TRUE);
+
+    MoveWindow(GetDlgItem(hwnd, IDC_WU_PROGRESS), pad, prog_y, tab_w, prog_h, TRUE);
+    MoveWindow(GetDlgItem(hwnd, IDC_WU_PROGRESS_TXT), pad, prog_txt_y, tab_w, prog_txt_h, TRUE);
+
+    MoveWindow(GetDlgItem(hwnd, IDC_WU_CHECK_BTN), pad, bot_y, b1, btn_h, TRUE);
+    MoveWindow(GetDlgItem(hwnd, IDC_WU_DOWNLOAD_BTN), pad + b1 + gap, bot_y, b2, btn_h, TRUE);
+    MoveWindow(GetDlgItem(hwnd, IDC_WU_INSTALL_BTN), pad + b1 + b2 + gap * 2, bot_y, b3, btn_h, TRUE);
+    MoveWindow(GetDlgItem(hwnd, IDC_WU_CANCEL_BTN), pad + b1 + b2 + b3 + gap * 3, bot_y, b4, btn_h, TRUE);
+    MoveWindow(GetDlgItem(hwnd, IDC_WU_CLOSE_BTN), cw - pad - b6, bot_y, b6, btn_h, TRUE);
+    MoveWindow(GetDlgItem(hwnd, IDC_WU_SETTINGS_BTN), cw - pad - b6 - gap - b5, bot_y, b5, btn_h, TRUE);
+
+    wu_fit_all_columns(hwnd, dpi);
+    RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+}
+
+static void wu_init_lists(HWND hwnd, int dpi)
 {
     HWND ulist = GetDlgItem(hwnd, IDC_WU_UPDATES_LIST);
     HWND hlist = GetDlgItem(hwnd, IDC_WU_HISTORY_LIST);
     LVCOLUMNW col = {0};
     TCITEMW tc = {0};
-    int dpi = 96;
-    HDC hdc = GetDC(hwnd);
-    if (hdc) { dpi = GetDeviceCaps(hdc, LOGPIXELSX); ReleaseDC(hwnd, hdc); }
 
     SendMessageW(ulist, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
     SendMessageW(hlist, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
 
     col.mask = LVCF_TEXT | LVCF_WIDTH;
-    col.pszText = (LPWSTR)L"Name";    col.cx = MulDiv(205, dpi, 96); SendMessageW(ulist, LVM_INSERTCOLUMNW, 0, (LPARAM)&col);
-    col.pszText = (LPWSTR)L"Current"; col.cx = MulDiv(80, dpi, 96);  SendMessageW(ulist, LVM_INSERTCOLUMNW, 1, (LPARAM)&col);
-    col.pszText = (LPWSTR)L"New";     col.cx = MulDiv(80, dpi, 96);  SendMessageW(ulist, LVM_INSERTCOLUMNW, 2, (LPARAM)&col);
-    col.pszText = (LPWSTR)L"Size";    col.cx = MulDiv(68, dpi, 96);  SendMessageW(ulist, LVM_INSERTCOLUMNW, 3, (LPARAM)&col);
-    col.pszText = (LPWSTR)L"State";   col.cx = MulDiv(74, dpi, 96);  SendMessageW(ulist, LVM_INSERTCOLUMNW, 4, (LPARAM)&col);
+    col.pszText = (LPWSTR)L"Name";    col.cx = MulDiv(160, dpi, 96); SendMessageW(ulist, LVM_INSERTCOLUMNW, 0, (LPARAM)&col);
+    col.pszText = (LPWSTR)L"Current"; col.cx = MulDiv(66, dpi, 96);  SendMessageW(ulist, LVM_INSERTCOLUMNW, 1, (LPARAM)&col);
+    col.pszText = (LPWSTR)L"New";     col.cx = MulDiv(66, dpi, 96);  SendMessageW(ulist, LVM_INSERTCOLUMNW, 2, (LPARAM)&col);
+    col.pszText = (LPWSTR)L"Size";    col.cx = MulDiv(58, dpi, 96);  SendMessageW(ulist, LVM_INSERTCOLUMNW, 3, (LPARAM)&col);
+    col.pszText = (LPWSTR)L"State";   col.cx = MulDiv(92, dpi, 96);  SendMessageW(ulist, LVM_INSERTCOLUMNW, 4, (LPARAM)&col);
 
-    col.pszText = (LPWSTR)L"Date";    col.cx = MulDiv(118, dpi, 96); SendMessageW(hlist, LVM_INSERTCOLUMNW, 0, (LPARAM)&col);
-    col.pszText = (LPWSTR)L"Name";    col.cx = MulDiv(178, dpi, 96); SendMessageW(hlist, LVM_INSERTCOLUMNW, 1, (LPARAM)&col);
-    col.pszText = (LPWSTR)L"Version"; col.cx = MulDiv(78, dpi, 96);  SendMessageW(hlist, LVM_INSERTCOLUMNW, 2, (LPARAM)&col);
-    col.pszText = (LPWSTR)L"Action";  col.cx = MulDiv(66, dpi, 96);  SendMessageW(hlist, LVM_INSERTCOLUMNW, 3, (LPARAM)&col);
-    col.pszText = (LPWSTR)L"Result";  col.cx = MulDiv(66, dpi, 96);  SendMessageW(hlist, LVM_INSERTCOLUMNW, 4, (LPARAM)&col);
+    col.pszText = (LPWSTR)L"Date";    col.cx = MulDiv(124, dpi, 96); SendMessageW(hlist, LVM_INSERTCOLUMNW, 0, (LPARAM)&col);
+    col.pszText = (LPWSTR)L"Name";    col.cx = MulDiv(160, dpi, 96); SendMessageW(hlist, LVM_INSERTCOLUMNW, 1, (LPARAM)&col);
+    col.pszText = (LPWSTR)L"Version"; col.cx = MulDiv(66, dpi, 96);  SendMessageW(hlist, LVM_INSERTCOLUMNW, 2, (LPARAM)&col);
+    col.pszText = (LPWSTR)L"Action";  col.cx = MulDiv(56, dpi, 96);  SendMessageW(hlist, LVM_INSERTCOLUMNW, 3, (LPARAM)&col);
+    col.pszText = (LPWSTR)L"Result";  col.cx = MulDiv(56, dpi, 96);  SendMessageW(hlist, LVM_INSERTCOLUMNW, 4, (LPARAM)&col);
 
     tc.mask = TCIF_TEXT;
     tc.pszText = (LPWSTR)L"Updates";
     SendMessageW(GetDlgItem(hwnd, IDC_WU_TABS), TCM_INSERTITEMW, 0, (LPARAM)&tc);
     tc.pszText = (LPWSTR)L"History";
     SendMessageW(GetDlgItem(hwnd, IDC_WU_TABS), TCM_INSERTITEMW, 1, (LPARAM)&tc);
+    wu_fit_all_columns(hwnd, dpi);
 }
 
 static void wu_update_whatsnew(HWND hwnd, const struct wu_ctx *ctx)
 {
     HWND ulist = GetDlgItem(hwnd, IDC_WU_UPDATES_LIST);
     int sel = (int)SendMessageW(ulist, LVM_GETNEXTITEM, -1, MAKELPARAM(LVNI_SELECTED, 0));
-    WCHAR buf[384] = L"";
+    static WCHAR buf[8600];
+    WCHAR wsum[256] = L"", wnotes[8192] = L"";
 
+    buf[0] = 0;
     if (ctx->have_status && sel >= 0 && (DWORD)sel < ctx->status.update_count)
     {
-        wex_update_utf8_to_wide(ctx->status.updates[sel].summary, buf, ARRAY_SIZE(buf));
-        if (!buf[0]) lstrcpyW(buf, L"No release notes were supplied for this update.");
+        wex_update_utf8_to_wide(ctx->status.updates[sel].summary, wsum, ARRAY_SIZE(wsum));
+        wex_update_utf8_to_wide(ctx->status.updates[sel].notes, wnotes, ARRAY_SIZE(wnotes));
+        if (wsum[0] && wnotes[0])
+            swprintf(buf, ARRAY_SIZE(buf), L"%ls\r\n\r\n%ls", wsum, wnotes);
+        else if (wsum[0])
+            lstrcpynW(buf, wsum, ARRAY_SIZE(buf));
+        else if (wnotes[0])
+            lstrcpynW(buf, wnotes, ARRAY_SIZE(buf));
+        else
+            lstrcpyW(buf, L"No release notes were supplied for this update.");
     }
     SetDlgItemTextW(hwnd, IDC_WU_WHATSNEW, buf);
 }
@@ -294,9 +413,23 @@ static void wu_populate(HWND hwnd, const struct wu_ctx *ctx)
         wex_update_utf8_to_wide(it->current_version, wcur, ARRAY_SIZE(wcur));
         wex_update_utf8_to_wide(it->new_version, wnew, ARRAY_SIZE(wnew));
         wex_update_format_size(it->size_bytes, wsize, ARRAY_SIZE(wsize));
-        if (!strcmp(it->state, "due")) { lstrcpyW(wstate, L"Available"); has_due = TRUE; }
+        if (!strcmp(it->state, "downloading")) lstrcpyW(wstate, L"Downloading");
+        else if (!strcmp(it->state, "ready")) lstrcpyW(wstate, L"Ready to install");
+        else if (!strcmp(it->state, "failed")) lstrcpyW(wstate, L"Failed");
         else if (!strcmp(it->state, "later")) lstrcpyW(wstate, L"Later");
         else if (!strcmp(it->state, "held-back")) lstrcpyW(wstate, L"Held back");
+        else if (!strcmp(it->state, "due"))
+        {
+            if (is_downloading) lstrcpyW(wstate, L"Downloading");
+            else if (is_ready || is_waiting) lstrcpyW(wstate, L"Ready to install");
+            else if (ctx->status.error_code[0] && !strcmp(ctx->status.state, "error"))
+                lstrcpyW(wstate, L"Failed");
+            else
+            {
+                lstrcpyW(wstate, L"Available");
+                has_due = TRUE;
+            }
+        }
         else wex_update_utf8_to_wide(it->state, wstate, ARRAY_SIZE(wstate));
 
         lvi.mask = LVIF_TEXT;
@@ -428,6 +561,7 @@ static void wu_populate(HWND hwnd, const struct wu_ctx *ctx)
     EnableWindow(GetDlgItem(hwnd, IDC_WU_CANCEL_BTN),
                  !ctx->busy_action && (ctx->status.can_cancel || is_checking || is_downloading || is_waiting));
     EnableWindow(GetDlgItem(hwnd, IDC_WU_SETTINGS_BTN), TRUE);
+    wu_fit_all_columns(hwnd, ctx->dpi ? ctx->dpi : 96);
 }
 
 static INT_PTR CALLBACK install_choice_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
@@ -470,8 +604,20 @@ static INT_PTR CALLBACK wupdmgr_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
         InitializeSRWLock(&ctx->lock);
         ctx->hwnd = hwnd;
         ctx->inst = GetModuleHandleW(NULL);
+        ctx->dpi = 96;
+        {
+            HDC hdc = GetDC(hwnd);
+            if (hdc) { ctx->dpi = GetDeviceCaps(hdc, LOGPIXELSX); ReleaseDC(hwnd, hdc); }
+        }
+        {
+            RECT wr;
+            GetWindowRect(hwnd, &wr);
+            ctx->min_w = wr.right - wr.left;
+            ctx->min_h = wr.bottom - wr.top;
+        }
         ctx->hicon_main = LoadImageW(ctx->inst, MAKEINTRESOURCEW(ICO_MAIN), IMAGE_ICON, lg_cx, lg_cy, 0);
-        ctx->hicon_shield = LoadImageW(ctx->inst, MAKEINTRESOURCEW(ICO_SHIELD), IMAGE_ICON, sm_cx, sm_cy, 0);
+        /* Wine's built-in open LGPL elevation shield (wine/dlls/user32/resources/oic_shield.ico) */
+        ctx->hicon_shield = LoadImageW(NULL, MAKEINTRESOURCEW(32518) /* IDI_SHIELD */, IMAGE_ICON, sm_cx, sm_cy, LR_SHARED);
         SetWindowLongPtrW(hwnd, DWLP_USER, (LONG_PTR)ctx);
 
         if (ctx->hicon_main)
@@ -494,7 +640,12 @@ static INT_PTR CALLBACK wupdmgr_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
                 SendDlgItemMessageW(hwnd, IDC_WU_HEADLINE, WM_SETFONT, (WPARAM)ctx->bold_font, TRUE);
         }
 
-        wu_init_lists(hwnd);
+        wu_init_lists(hwnd, ctx->dpi);
+        {
+            RECT cr;
+            GetClientRect(hwnd, &cr);
+            wu_layout(hwnd, cr.right - cr.left, cr.bottom - cr.top, ctx->dpi);
+        }
         ctx->tab = g_start_history ? 1 : 0;
         SendMessageW(GetDlgItem(hwnd, IDC_WU_TABS), TCM_SETCURSEL, ctx->tab, 0);
         wu_switch_tab(hwnd, ctx->tab);
@@ -505,6 +656,24 @@ static INT_PTR CALLBACK wupdmgr_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
         SetFocus(GetDlgItem(hwnd, IDC_WU_CLOSE_BTN));
         return FALSE;
     }
+
+    case WM_GETMINMAXINFO:
+        if (ctx && ctx->min_w > 0 && ctx->min_h > 0)
+        {
+            MINMAXINFO *mmi = (MINMAXINFO *)lparam;
+            mmi->ptMinTrackSize.x = ctx->min_w;
+            mmi->ptMinTrackSize.y = ctx->min_h;
+            return 0;
+        }
+        break;
+
+    case WM_SIZE:
+        if (ctx && wparam != SIZE_MINIMIZED)
+        {
+            wu_layout(hwnd, LOWORD(lparam), HIWORD(lparam), ctx->dpi ? ctx->dpi : 96);
+            return 0;
+        }
+        break;
 
     case WM_WU_CHANGED:
         if (ctx) wu_start_op(ctx, WU_OP_STATUS);
@@ -542,6 +711,20 @@ static INT_PTR CALLBACK wupdmgr_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
             {
                 MessageBoxW(hwnd, wex_update_win32_error_sentence(res->err),
                             L"Windows Update", MB_OK | MB_ICONERROR);
+            }
+            else if (res->err == ERROR_SUCCESS &&
+                     (res->op == WU_OP_INSTALL_RESTART || res->op == WU_OP_INSTALL_OFF))
+            {
+                DWORD action = (res->op == WU_OP_INSTALL_OFF) ? WEX_POWER_SHUTDOWN : WEX_POWER_REBOOT;
+                DWORD perr = WexPowerDo(hwnd, action);
+                if (perr != ERROR_SUCCESS)
+                {
+                    MessageBoxW(hwnd,
+                                (res->op == WU_OP_INSTALL_OFF)
+                                    ? L"The shut down did not start or was cancelled. Updates remain staged and will be installed the next time you shut down or restart. Click Cancel in Windows Update to undo staging."
+                                    : L"The restart did not start or was cancelled. Updates remain staged and will be installed the next time you restart. Click Cancel in Windows Update to undo staging.",
+                                L"Windows Update", MB_OK | MB_ICONINFORMATION);
+                }
             }
             wu_start_op(ctx, WU_OP_STATUS);
         }

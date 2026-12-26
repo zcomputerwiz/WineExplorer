@@ -40,8 +40,17 @@ static inline const WCHAR *wex_update_day_name(DWORD day)
 
 static inline void wex_update_format_hour(DWORD hour, WCHAR *out, DWORD count)
 {
+    SYSTEMTIME st = {0};
+
     if (hour > 23) hour = 3;
-    swprintf(out, count, L"%02lu:00", (unsigned long)hour);
+    st.wYear = 2026;
+    st.wMonth = 1;
+    st.wDay = 1;
+    st.wHour = (WORD)hour;
+    st.wMinute = 0;
+    st.wSecond = 0;
+    if (!GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &st, NULL, out, (int)count))
+        swprintf(out, count, L"%02lu:00", (unsigned long)hour);
 }
 
 static inline void wex_update_format_size(UINT64 bytes, WCHAR *out, DWORD count)
@@ -61,6 +70,7 @@ static inline void wex_update_format_time(INT64 unix_secs, WCHAR *out, DWORD cou
     FILETIME ft, lft;
     SYSTEMTIME st;
     ULONGLONG ticks;
+    WCHAR datebuf[64] = L"", timebuf[64] = L"";
 
     if (unix_secs <= 0)
     {
@@ -75,8 +85,16 @@ static inline void wex_update_format_time(INT64 unix_secs, WCHAR *out, DWORD cou
         lstrcpynW(out, L"Unknown", count);
         return;
     }
-    swprintf(out, count, L"%04u-%02u-%02u %02u:%02u",
-             st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
+    if (GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &st, NULL, datebuf, ARRAYSIZE(datebuf), NULL) &&
+        GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &st, NULL, timebuf, ARRAYSIZE(timebuf)))
+    {
+        swprintf(out, count, L"%ls %ls", datebuf, timebuf);
+    }
+    else
+    {
+        swprintf(out, count, L"%04u-%02u-%02u %02u:%02u",
+                 st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
+    }
 }
 
 static inline void wex_update_utf8_to_wide(const char *src, WCHAR *dst, DWORD count)
@@ -113,7 +131,7 @@ static inline void wex_update_error_sentence(const char *code, const char *detai
     else if (!strcmp(code, "held_back"))
         msg = L"An update is waiting for a required system package that is not available yet. Check again later.";
     else if (!strcmp(code, "apt_locked"))
-        msg = L"Another software update is currently running. Wait a few minutes and try again.";
+        msg = L"Another program is installing software. Try again in a few minutes.";
     else if (!strcmp(code, "debian_mirror"))
         msg = L"The system package mirror did not answer. Checks for WineExplorer updates still succeeded; try again later for dependencies.";
     else if (!strcmp(code, "not_authorized"))

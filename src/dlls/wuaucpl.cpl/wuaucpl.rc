@@ -13,8 +13,12 @@ LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
 
 /* @makedep: wuaucpl.ico */
 ICO_MAIN ICON "wuaucpl.ico"
-/* @makedep: update_shield.ico */
-ICO_SHIELD ICON "update_shield.ico"
+/* @makedep: update_ok.ico */
+ICO_OK ICON "update_ok.ico"
+/* @makedep: update_warn.ico */
+ICO_WARN ICON "update_warn.ico"
+/* @makedep: update_off.ico */
+ICO_OFF ICON "update_off.ico"
 
 STRINGTABLE
 BEGIN
@@ -42,9 +46,9 @@ BEGIN
     AUTORADIOBUTTON "&Turn off Automatic Updates.", IDC_AU_RADIO_OFF, 12, 136, 232, 10
     LTEXT           "Your computer may miss important fixes until you check for updates manually.", IDC_AU_OFF_WARN, 24, 148, 222, 16
 
-    ICON            ICO_SHIELD, IDC_AU_SHIELD_ICON, 12, 166, 16, 16
-    LTEXT           "", IDC_AU_STATUS_TEXT, 30, 166, 216, 18
-    LTEXT           "", IDC_AU_STALE_TEXT, 12, 186, 234, 12
+    ICON            "", IDC_AU_SHIELD_ICON, 12, 162, 16, 16
+    LTEXT           "", IDC_AU_STATUS_TEXT, 30, 162, 216, 25
+    LTEXT           "", IDC_AU_STALE_TEXT, 12, 188, 234, 11
     PUSHBUTTON      "Open &Windows Update...", IDC_AU_OPEN_BTN, 134, 200, 112, 14
 END
 

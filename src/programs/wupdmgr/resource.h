@@ -14,7 +14,6 @@
 #include <commctrl.h>
 
 #define ICO_MAIN            100
-#define ICO_SHIELD          101
 
 #define IDD_WUPDMGR         1001
 #define IDD_INSTALL_CHOICE  1002
