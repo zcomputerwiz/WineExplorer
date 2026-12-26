@@ -956,6 +956,79 @@ class TestMenu(TempDirTest):
         self.assertEqual(self.run_keys(*[down] * 3, enter, f8, *[down] * 4, enter, enter), ("boot", "safenet", None))
         self.assertEqual(self.vintner_log(), [])
 
+    # ---- an update that did not succeed (wex-update-failed.service, docs/UPDATES_DESIGN.md section 5) ----
+
+    def update_failed(self, info, keys, codes=()):
+        """update_failed() with KEYS; what wex-update-offline is asked to do ends with CODES, then 0. Returns the commands."""
+        calls, codes, screens = [], list(codes), []
+        self.menu.quit_plymouth = lambda: None
+        self.menu.Screen.text_and_list = lambda screen, title, paragraphs, items, index: screens.append((paragraphs, items, index))
+        stdscr = FakeStdscr(keys)
+
+        def run(command, **kwargs):
+            if command[1:] == ["failure-info"]:
+                return subprocess.CompletedProcess(command, 0 if info is not None else 1, json.dumps(info), "")
+            calls.append(command)
+            return subprocess.CompletedProcess(command, codes.pop(0) if codes and command[0] == self.menu.UPDATE_OFFLINE else 0)
+
+        self.assertEqual(self.menu.update_failed(run, lambda function, *args: function(stdscr, *args)), 0)
+        self.assertEqual(stdscr.keys, [])
+        return calls, screens
+
+    UPDATE_INFO = {"what": "packages", "can_go_back": True, "back_version": "1.0-1", "back_reason": "", "settings_at_risk": False,
+                   "can_start": False}
+
+    def test_update_failed_choices(self):
+        down, enter, offline = curses.KEY_DOWN, 10, self.menu.UPDATE_OFFLINE
+        self.assertEqual(self.update_failed(self.UPDATE_INFO, [enter])[0], [[offline, "try-again"]])
+        # going back is asked once more, and opens on "Do not go back"
+        self.assertEqual(self.update_failed(self.UPDATE_INFO, [down, enter, down, enter])[0], [[offline, "go-back"]])
+        self.assertEqual(self.update_failed(self.UPDATE_INFO, [down, enter, enter, enter])[0], [[offline, "try-again"]])
+        self.assertEqual(self.update_failed(self.UPDATE_INFO, [curses.KEY_UP, enter])[0], [["systemctl", "--no-block", "poweroff"]])
+        calls = self.update_failed(self.UPDATE_INFO, [down, down, enter])[0]
+        self.assertEqual(calls[-1], ["systemctl", "--no-block", "start", "getty@tty1.service"])
+        self.assertFalse([c for c in calls if "sulogin" in " ".join(c) or "rescue" in " ".join(c) or "emergency" in " ".join(c)])
+
+    def test_update_failed_without_a_version_before(self):
+        info = dict(self.UPDATE_INFO, can_go_back=False, back_version="", back_reason="It was not kept.")
+        calls, screens = self.update_failed(info, [curses.KEY_DOWN, 10])
+        self.assertEqual(calls[-1][-1], "getty@tty1.service")       # Down skips the gray line and its reason
+        items = screens[0][1]
+        self.assertEqual([(i.label.strip(), i.selectable) for i in items], [
+            ("Try again", True), ("Go back to the version before", False), ("It was not kept.", False),
+            ("Start without WineExplorer", True), ("Switch off", True)])
+
+    def test_update_failed_says_what_going_back_costs(self):
+        keys = [curses.KEY_DOWN, 10, curses.KEY_DOWN, 10]
+        self.assertNotIn(self.menu.GO_BACK_AT_RISK, self.update_failed(self.UPDATE_INFO, keys)[1][-1][0])
+        info = dict(self.UPDATE_INFO, settings_at_risk=True)
+        self.assertIn(self.menu.GO_BACK_AT_RISK, self.update_failed(info, keys)[1][-1][0])
+
+    def test_update_failed_stays_until_something_works(self):
+        calls, screens = self.update_failed(self.UPDATE_INFO, [10, 10], codes=[1])
+        self.assertEqual([c[1] for c in calls], ["try-again", "try-again"])
+        self.assertIn("That was not possible. Nothing was changed.", screens[-1][0])
+        # the update program says nothing: the screen comes, without going back
+        calls, screens = self.update_failed(None, [curses.KEY_UP, 10])
+        self.assertEqual(calls, [["systemctl", "--no-block", "poweroff"]])
+        self.assertFalse(screens[0][1][1].selectable)
+
+    def test_update_failed_starts_the_desktop_only_when_told_so(self):
+        info = dict(self.UPDATE_INFO, what="link", can_go_back=False, back_reason="Not now.", can_start=True)
+        self.assertEqual(self.update_failed(info, [curses.KEY_DOWN, 10])[0], [["systemctl", "--no-block", "start", "graphical.target"]])
+
+    def test_update_failed_imports_nothing_of_ours(self):
+        """Our packages can be half replaced then: a module of ours that does not fit must not matter."""
+        copy = self.tmp / "sbin"
+        copy.mkdir()
+        shutil.copy(SCRIPTS / "wex-advanced-options.py", copy / "wex-advanced-options")
+        (copy / "wexcommon.py").write_text("raise SystemExit('imported')\n", encoding="ascii")
+        probe = ("import sys, importlib.machinery, importlib.util\n"
+                 f"sys.argv = ['x', '--update-failed']; l = importlib.machinery.SourceFileLoader('m', {str(copy / 'wex-advanced-options')!r})\n"
+                 "m = importlib.util.module_from_spec(importlib.util.spec_from_loader('m', l)); l.exec_module(m); print(m.UPDATE_OFFLINE)\n")
+        done = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+
     PGREP = ["pgrep", "-x", "plymouthd"]
 
     def plymouth(self, answers, alive=()):

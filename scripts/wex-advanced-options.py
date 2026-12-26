@@ -26,6 +26,10 @@ start-up check (wex-startup-check) removes the record once the logon screen is u
 A Safe Mode choice restarts into the Advanced Options variant (`vintner next-boot variant advanced`), which counts
 nothing, and the menu there starts the recorded mode without showing itself.
 
+An update of WineExplorer that did not succeed shows a screen of its own (`--update-failed`, wex-update-failed.service):
+try again, go back to the version before, start without WineExplorer, switch off. Nothing on it is chosen by a countdown.
+What there is to say and what the choices do is wex-update-offline's part (docs/UPDATES_DESIGN.md, section 5).
+
 Installed as /usr/local/sbin/wex-advanced-options. The WEX_* variables let the tests use other paths.
 """
 
@@ -39,17 +43,21 @@ import sys
 import textwrap
 import time
 
-for _dir in (os.path.dirname(os.path.realpath(__file__)), "/usr/local/lib/wineexplorer/python"):
-    if _dir not in sys.path:
-        sys.path.insert(0, _dir)
+# These two run while our packages can be half replaced. dpkg puts each file in place whole, so this one is either the old or
+# the new, but a module of ours beside it can be the other: they use Python's own library only.
+STANDALONE = {"--update-failed", "--quit-plymouth"}
+if not STANDALONE & set(sys.argv[1:]):
+    for _dir in (os.path.dirname(os.path.realpath(__file__)), "/usr/local/lib/wineexplorer/python"):
+        if _dir not in sys.path:
+            sys.path.insert(0, _dir)
 
-import wexcommon
-from wexcommon import (
-    COUNTDOWN_MAX,
-    atomic_write,
-    boot_conf_value,
-    recovery_enabled as _recovery_enabled,
-)
+    import wexcommon
+    from wexcommon import (
+        COUNTDOWN_MAX,
+        atomic_write,
+        boot_conf_value,
+        recovery_enabled as _recovery_enabled,
+    )
 
 STATE_DIR = os.environ.get("WEX_BOOTMODE_STATE_DIR", "/run/wineexplorer")
 SETUP_STAGE = os.environ.get("WEX_BOOTMODE_SETUP_STAGE", "/etc/wineexplorer/setup/stage")
@@ -71,6 +79,7 @@ PENDING = os.environ.get("WEX_BOOTMODE_PENDING", "/var/lib/wineexplorer/next-boo
 # A start through the menu that counts (any choice but a Safe Mode), until the start-up check sees it succeed
 MENU_START = os.environ.get("WEX_MENU_START", "/var/lib/wineexplorer/menu-start")
 FELL_BACK_ACK = os.environ.get("WEX_FELL_BACK_ACK", "/var/lib/wineexplorer/fell-back-ack")
+UPDATE_OFFLINE = os.environ.get("WEX_UPDATE_OFFLINE", "/usr/lib/wineexplorer/update/wex-update-offline")
 VARIANT = "advanced"     # installer/vintner/advanced.conf
 SAFE_MODES = ("safe", "safenet", "safecmd")
 KDSETMODE, KD_TEXT = 0x4B3A, 0x00   # linux/kd.h
@@ -92,6 +101,26 @@ FAILURE_TEXT = (
     "If the last start was interrupted by a power failure or by the Power or Reset button, or if you are not "
     f"sure what caused the problem, choose Start {OS_NAME} Normally.",
 )
+
+# --update-failed: what happened, by the word wex-update-offline gives
+UPDATE_FAILED_TEXT = {
+    "packages": ("The last update could not be installed completely, and the parts of WineExplorer do not fit together "
+                 "now. It was not started, to protect your settings.",),
+    "rollback": ("The last update could not be installed, and going back to the version before did not succeed either. "
+                 "WineExplorer was not started, to protect your settings.",),
+    "machine": ("The last update was installed, but preparing this computer for it did not succeed. WineExplorer was not "
+                "started, to protect your settings.",),
+    "record": ("The last update could not be finished: nothing can be written to the disk. It may be full, or damaged.",
+               "To free some space, choose Start without WineExplorer and log on."),
+    "link": ("An update is waiting, but it cannot be started: the file /system-update cannot be removed. Nothing was "
+             "changed on this computer.",),
+    "unknown": ("The last update could not be finished. WineExplorer was not started, to protect your settings.",),
+}
+GO_BACK_TEXT = ("The version before the last update will be installed again. The computer restarts for this. Your files "
+                "stay as they are.",
+                "The last update may have made WineExplorer safer. It is not installed again; the next one is.")
+GO_BACK_AT_RISK = ("WineExplorer has already run with the new version: settings made since then may be lost, or the "
+                   "version before may not understand them.")
 
 MODES = ("normal", "safe", "safenet", "safecmd")
 OPTIONS = ("bootlog", "debug", "norestart", "lastgood", "vga")
@@ -629,6 +658,21 @@ class Screen:
         self.scr.refresh()
 
 
+    def text_and_list(self, title, paragraphs, items, index):
+        """A title on row 1, paragraphs broken as on an 80-column screen, the choices below them."""
+        self.scr.erase()
+        self.put(1, self.LEFT, title)
+        width = min(self.scr.getmaxyx()[1], self.TEXT_WIDTH) - self.LEFT - 1
+        row = 3
+        for paragraph in paragraphs:
+            for line in textwrap.wrap(paragraph, width):
+                self.put(row, self.LEFT, line)
+                row += 1
+            row += 1
+        self.list_lines(row, items, index)
+        self.scr.refresh()
+
+
 ENTER_KEYS = (curses.KEY_ENTER, 10, 13)
 
 
@@ -801,8 +845,95 @@ def failure_screen():
     return 0
 
 
+def update_failed_items(info):
+    """The choices after an update that did not succeed. What cannot be done is gray, with the reason in the line below."""
+    can_go_back = info.get("can_go_back") is True
+    version = str(info.get("back_version") or "")
+    items = [Item("Try again", "again"),
+             Item("Go back to the version before" + (f" ({version})" if version else ""), "back",
+                  unavailable=None if can_go_back else "see below")]
+    if not can_go_back:
+        items.append(Item("    " + str(info.get("back_reason") or "It is not possible now."), None, unavailable="a reason"))
+    if info.get("can_start") is True:
+        items.append(Item(f"Start {OS_NAME} without the update", "start"))
+    items += [Item(f"Start without {OS_NAME}", "console"), Item("Switch off", "off")]
+    return items
+
+
+def choose(stdscr, title, paragraphs, items, index=0):
+    """A list without a countdown: it waits for a person."""
+    screen = Screen(stdscr)
+    stdscr.timeout(-1)
+    flush = True
+    while True:
+        screen.text_and_list(title, paragraphs, items, index)
+        if flush:
+            screen.flush_input()
+            flush = False
+        key = stdscr.getch()
+        if key in (curses.KEY_UP, curses.KEY_DOWN):
+            index = move(items, index, -1 if key == curses.KEY_UP else 1)
+        elif key in ENTER_KEYS:
+            return items[index].action
+
+
+def run_update_failed(stdscr, info, message=""):
+    """The screen; returns "again", "back", "start", "console" or "off". Going back is asked once more, with what it costs."""
+    title = f"{OS_NAME} Update"
+    paragraphs = ((message,) if message else ()) + UPDATE_FAILED_TEXT.get(info.get("what"), UPDATE_FAILED_TEXT["unknown"])
+    while True:
+        action = choose(stdscr, title, paragraphs, update_failed_items(info))
+        if action != "back":
+            return action
+        cost = GO_BACK_TEXT + ((GO_BACK_AT_RISK,) if info.get("settings_at_risk") else ())
+        if choose(stdscr, title, cost, [Item("Do not go back", "stay"), Item("Go back", "back")]) == "back":
+            return action
+
+
+def update_failure_info(run=subprocess.run):
+    """What wex-update-offline says about it. When it says nothing, the screen comes all the same, without going back."""
+    try:
+        result = run([UPDATE_OFFLINE, "failure-info"], check=False, stdout=subprocess.PIPE, text=True, timeout=300)
+        info = json.loads(result.stdout) if result.returncode == 0 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        info = None
+    return info if isinstance(info, dict) else {"what": "unknown", "back_reason": "The update program does not answer."}
+
+
+def start_console(run=subprocess.run):
+    """An ordinary logon on tty1; sudo works from there. In the update boot nothing else of a normal start runs, so what a logon
+    and the network need is started first (what is not installed is no loss). The logon ends this screen: it wants tty1."""
+    for unit in ("systemd-user-sessions.service", "systemd-logind.service", "NetworkManager.service", "networking.service",
+                 "ssh.service", "getty@tty1.service"):
+        run(["systemctl", "--no-block", "start", unit], check=False)
+
+
+def update_failed(run=subprocess.run, wrapper=curses.wrapper):
+    """wex-update-failed.service. Never a root shell, and never a choice made by itself. If the screen cannot be shown,
+    the unit fails and an ordinary logon comes instead (its OnFailure=)."""
+    quit_plymouth()
+    message = ""
+    while True:
+        action = wrapper(run_update_failed, update_failure_info(run), message)
+        if action == "off":
+            run(["systemctl", "--no-block", "poweroff"], check=False)
+            return 0
+        if action == "console":
+            start_console(run)
+            return 0
+        if action == "start":
+            run(["systemctl", "--no-block", "start", "graphical.target"], check=False)
+            return 0
+        command = "go-back" if action == "back" else "try-again"
+        if run([UPDATE_OFFLINE, command], check=False).returncode == 0:
+            return 0        # the restart is ordered
+        message = "That was not possible. Nothing was changed."
+
+
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
+    if args == ["--update-failed"]:   # wex-update-failed.service
+        return update_failed()
     if args == ["--quit-plymouth"]:   # wex-plymouth-quit.service
         end_plymouth()
         return 0

@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+# The screen for an update that did not succeed, on tty1: try again, go back, start without WineExplorer, switch off
+# (wex-advanced-options --update-failed, docs/UPDATES_DESIGN.md section 5). A service and not a target, so that the network and
+# ssh stay up. Started by OnFailure= of the update units and by wex-update-end; never enabled.
+[Unit]
+Description=WineExplorer Update Failure Screen
+DefaultDependencies=no
+Wants=wex-plymouth-quit.service
+After=sysinit.target systemd-vconsole-setup.service wex-plymouth-quit.service
+# it has tty1 for itself until something is chosen
+Conflicts=getty@tty1.service shutdown.target
+Before=getty@tty1.service shutdown.target
+# a unit also fails when it has ordered a restart: then there is nothing to ask
+ConditionPathExists=!/run/wineexplorer-update-end
+# whatever happens to the screen, there is a way to log on
+OnFailure=getty@tty1.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/wex-advanced-options --update-failed
+Environment=TERM=linux
+StandardInput=tty-force
+StandardOutput=tty
+StandardError=journal
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
