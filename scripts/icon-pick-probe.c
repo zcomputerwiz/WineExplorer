@@ -9,7 +9,10 @@
 #include <windows.h>
 #include <stdio.h>
 
-struct image { int size, bits; };
+struct image { int size, bits, said; };   /* said: the depth in the directory if it is another one, -1: 0, as some tools write it */
+
+static int said(const struct image *image) { return image->said < 0 ? 0 : image->said ? image->said : image->bits; }
+static int colours(const struct image *image) { return image->bits < 8 ? 1 << image->bits : 0; }
 struct kind { const char *name; int count; struct image images[9]; };
 
 static FILE *out;
@@ -59,8 +62,8 @@ static void make_file(const WCHAR *path, const struct kind *kind, int pattern)
     {
         size = make_image(data, &kind->images[i], pattern);
         entry[0] = entry[1] = kind->images[i].size;
-        entry[2] = kind->images[i].bits == 4 ? 16 : 0;
-        entry[4] = 1; entry[6] = kind->images[i].bits;
+        entry[2] = colours(&kind->images[i]);
+        entry[4] = 1; entry[6] = said(&kind->images[i]);
         memcpy(entry + 8, &size, 4); memcpy(entry + 12, &offset, 4);
         fwrite(entry, sizeof(entry), 1, file);
         offset += size;
@@ -119,7 +122,8 @@ static int lookup(const struct kind *kind, int size)
     for (i = 0; i < kind->count; i++)
     {
         dir.entries[i].w = dir.entries[i].h = kind->images[i].size;
-        dir.entries[i].planes = 1; dir.entries[i].bits = kind->images[i].bits;
+        dir.entries[i].colours = colours(&kind->images[i]);
+        dir.entries[i].planes = 1; dir.entries[i].bits = said(&kind->images[i]);
         dir.entries[i].bytes = 1000; dir.entries[i].id = i + 1;
     }
     id = LookupIconIdFromDirectoryEx((BYTE *)&dir, TRUE, size, size, LR_DEFAULTCOLOR);
@@ -149,6 +153,21 @@ int wmain(int argc, WCHAR **argv)
         { "24 of 8 bit, 49 of 32 bit", 2, { { 24, 8 }, { 49, 32 } } },
         { "24 of 4 bit, 51 of 32 bit", 2, { { 24, 4 }, { 51, 32 } } },
         { "24 of 4 bit, 53 of 32 bit", 2, { { 24, 4 }, { 53, 32 } } },
+        { "no depths: 16 32 48 of 32 bit", 3, { { 16, 32, -1 }, { 32, 32, -1 }, { 48, 32, -1 } } },
+        { "no depths: each of 4, 8, 32 bit", 9, { { 16, 4, -1 }, { 16, 8, -1 }, { 16, 32, -1 }, { 32, 4, -1 }, { 32, 8, -1 }, { 32, 32, -1 }, { 48, 4, -1 }, { 48, 8, -1 }, { 48, 32, -1 } } },
+        { "no depths: the other way round", 9, { { 48, 32, -1 }, { 48, 8, -1 }, { 48, 4, -1 }, { 32, 32, -1 }, { 32, 8, -1 }, { 32, 4, -1 }, { 16, 32, -1 }, { 16, 8, -1 }, { 16, 4, -1 } } },
+        { "24 of 32 bit without a depth, 32 of 32 bit", 2, { { 24, 32, -1 }, { 32, 32 } } },
+        { "24 of 32 bit without a depth, 55 of 32 bit", 2, { { 24, 32, -1 }, { 55, 32 } } },
+        { "24 of 32 bit without a depth, 57 of 32 bit", 2, { { 24, 32, -1 }, { 57, 32 } } },
+        { "24 of 4 bit without a depth, 51 of 32 bit", 2, { { 24, 4, -1 }, { 51, 32 } } },
+        { "24 of 4 bit without a depth, 53 of 32 bit", 2, { { 24, 4, -1 }, { 53, 32 } } },
+        { "24 of 4 bit without a depth, 55 of 32 bit", 2, { { 24, 4, -1 }, { 55, 32 } } },
+        { "24 of 4 bit without a depth, 57 of 32 bit", 2, { { 24, 4, -1 }, { 57, 32 } } },
+        { "24 of 32 bit without a depth, 24 of 4 bit", 2, { { 24, 32, -1 }, { 24, 4 } } },
+        { "24 of 1 bit without a depth, 54 of 32 bit", 2, { { 24, 1, -1 }, { 54, 32 } } },
+        { "24 of 1 bit without a depth, 56 of 32 bit", 2, { { 24, 1, -1 }, { 56, 32 } } },
+        { "24 of 4 bit called 32, 32 of 32 bit", 2, { { 24, 4, 32 }, { 32, 32 } } },
+        { "24 of 32 bit called 4, 32 of 32 bit", 2, { { 24, 32, 4 }, { 32, 32 } } },
     };
     static const int sizes[] = { 16, 18, 20, 22, 24, 26, 28, 32, 36, 40, 44, 48, 64 };
     static const struct kind one[] = { { "32", 1, { { 32, 32 } } }, { "16", 1, { { 16, 32 } } },
