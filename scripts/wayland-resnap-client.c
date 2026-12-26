@@ -34,6 +34,9 @@
  * not part of its window (set_window_geometry) and is gone while it is maximized or full screen; the first 40 rows are 224466
  * (its header bar), not in full screen. The button moves it by the header bar and sizes it by its corners (20 pixels, inside). RESNAP_FSFILE may hold a number then: full screen on that output (1: the leftmost), BINT-123.
  *
+ * RESNAP_STATES=1: the printed configure ends with "maximized" or "full screen", as with RESNAP_CSD. RESNAP_HOLDFILE: while the
+ * file exists no configure is answered; the last one is when it is gone (a client that is busy for a while).
+ *
  * Build: wayland-scanner client-header /usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml xdg-shell-client.h
  *        wayland-scanner private-code  /usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml xdg-shell-code.c
  *        wayland-scanner client-header /usr/share/wayland-protocols/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml xdg-decoration-client.h
@@ -62,6 +65,9 @@ static struct xdg_wm_base *wm_base;
 static struct wl_surface *surface;
 static struct xdg_surface *xdg_surface;
 static int csd;                /* RESNAP_CSD */
+static int states_printed;     /* RESNAP_STATES */
+static const char *holdfile;   /* RESNAP_HOLDFILE */
+static uint32_t held;          /* the serial of the configure to answer when the file is gone */
 static struct { struct wl_output *output; int x; } outputs[4];
 static int output_count;
 static int cfg_fullscreen;     /* the last configure had the fullscreen state */
@@ -129,9 +135,11 @@ static void surface_configure(void *data, struct xdg_surface *xdg, uint32_t seri
     if (times[next] && t - times[next] < 1.0 && !storm) { storm = 1; printf("configure storm\n"); }
     times[next] = t;
     next = (next + 1) % 20;
-    printf("configure %d %d%s\n", want_w, want_h, !csd ? "" : cfg_fullscreen ? " full screen" : cfg_maximized ? " maximized" : "");
+    printf("configure %d %d%s\n", want_w, want_h, !csd && !states_printed ? "" : cfg_fullscreen ? " full screen" : cfg_maximized ? " maximized" : "");
     fflush(stdout);
     if (hung) return;   /* no acknowledgement, no commit */
+    if (holdfile && !access(holdfile, F_OK)) { held = serial; return; }
+    held = 0;
     xdg_surface_ack_configure(xdg, serial);
     if (snap > 1 && w > snap && h > snap) { w -= w % snap; h -= h % snap; }
     /* every acknowledged configure is answered with a new frame (as a terminal redraws), at the size it chose */
@@ -243,6 +251,8 @@ int main(int argc, char **argv)
     if (argc >= 6) { dw = atoi(argv[4]); dh = atoi(argv[5]); }
     if (getenv("RESNAP_SNAP")) snap = atoi(getenv("RESNAP_SNAP"));
     csd = getenv("RESNAP_CSD") != NULL;
+    states_printed = getenv("RESNAP_STATES") != NULL;
+    holdfile = getenv("RESNAP_HOLDFILE");
     noack = getenv("RESNAP_NOACK");
     fsfile = getenv("RESNAP_FSFILE");
     maxfile = getenv("RESNAP_MAXFILE");
@@ -303,6 +313,7 @@ int main(int argc, char **argv)
                 if (cfg_fullscreen) xdg_toplevel_unset_fullscreen(top); else xdg_toplevel_set_fullscreen(top, NULL);
             }
         }
+        if (held && access(holdfile, F_OK)) surface_configure(NULL, xdg, held);
         /* RESNAP_MAXFILE: the client asks to be maximized while the file exists and gives it up when it is gone */
         if (maxfile)
         {
