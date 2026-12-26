@@ -8,7 +8,7 @@
  *   consent-hold-probe.exe prompt        a window with a red client area, on the desktop it was started on
  *   consent-hold-probe.exe started       a window with a green client area
  *
- * Each window writes its keys, clicks and activations as lines, and ends with the key Q.
+ * Each window writes its keys, clicks and activations as lines, to the file named after its role if there is one, and ends with the key Q.
  * Build: x86_64-w64-mingw32-gcc -O2 -municode -o consent-hold-probe.exe consent-hold-probe.c -lgdi32 -luser32
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -89,6 +89,9 @@ int wmain( int argc, WCHAR **argv )
 {
     setvbuf( stdout, NULL, _IONBF, 0 );
     who = argc > 1 ? argv[1] : L"";
+    /* an elevated program has no output of its caller's */
+    if (argc > 2 && wcscmp( who, L"broker" ) && !_wfreopen( argv[2], L"w", stdout )) return 3;
+    setvbuf( stdout, NULL, _IONBF, 0 );
     if (!wcscmp( who, L"program" )) return window( RGB( 64, 96, 128 ), 150, 120, 600, 400 );
     if (!wcscmp( who, L"prompt" )) return window( RGB( 192, 32, 32 ), 700, 300, 400, 240 );
     if (!wcscmp( who, L"started" )) return window( RGB( 32, 160, 32 ), 100, 480, 300, 200 );
