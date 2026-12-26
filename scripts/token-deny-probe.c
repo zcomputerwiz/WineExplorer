@@ -243,6 +243,20 @@ static int mode_keys_child( const WCHAR *root_name, const WCHAR *sid )
     return failures;
 }
 
+/* only a program with this privilege switched on may make somebody else the owner of what it makes */
+static void allow_any_owner(void)
+{
+    TOKEN_PRIVILEGES privs = { 1 };
+    HANDLE token;
+
+    privs.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    if (!LookupPrivilegeValueW( NULL, SE_RESTORE_NAME, &privs.Privileges[0].Luid ) ||
+        !OpenProcessToken( GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token ))
+        return;
+    AdjustTokenPrivileges( token, FALSE, &privs, 0, NULL, NULL );
+    CloseHandle( token );
+}
+
 static int mode_serve( BOOL pipe, const WCHAR *name, const WCHAR *sddl, DWORD seconds )
 {
     SECURITY_ATTRIBUTES sa = { sizeof(sa) };
@@ -250,6 +264,7 @@ static int mode_serve( BOOL pipe, const WCHAR *name, const WCHAR *sddl, DWORD se
     HANDLE handle;
     DWORD end = GetTickCount() + seconds * 1000;
 
+    allow_any_owner();
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW( sddl, SDDL_REVISION_1, &sa.lpSecurityDescriptor, NULL ))
         return 1;
     if (!pipe)
@@ -317,6 +332,7 @@ static int mode_serve_key( const WCHAR *path, const WCHAR *sddl, DWORD seconds )
     HKEY root = key_root( &path ), key;
     LSTATUS err;
 
+    allow_any_owner();
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW( sddl, SDDL_REVISION_1, &sa.lpSecurityDescriptor, NULL ))
         return 1;
     if ((err = RegCreateKeyExW( root, path, 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS | KEY_WOW64_64KEY, &sa, &key, NULL )))
