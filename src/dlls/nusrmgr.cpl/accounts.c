@@ -36,6 +36,7 @@
 #include "wexhost.h"
 #include "wexlogon.h"
 #include "wexres.h"
+#include "wexsafemode.h"
 #include "wexusername.h"
 #include "nusrmgr.h"
 #include "resource.h"
@@ -73,7 +74,7 @@ DWORD accounts_load( struct account **accounts, unsigned int *count )
     char *buffer = NULL, *line, *next;
     DWORD err, needed = 0, size = 4096;
     unsigned int n = 0, lines = 1;
-    BOOL safe = GetSystemMetrics( SM_CLEANBOOT ) != 0;
+    BOOL safe = wex_safe_mode();
 
     *accounts = NULL;
     *count = 0;

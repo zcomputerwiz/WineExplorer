@@ -55,6 +55,7 @@
 #include "wexlogon.h"
 #include "wexpower.h"
 #include "wexres.h"
+#include "wexsafemode.h"
 #include "resource.h"
 #include "wine/debug.h"
 
@@ -185,17 +186,6 @@ static void draw( HDC hdc, HBITMAP bmp, int x, int y, int w, int h )
 
 /* ------------------------------------------------------------------ accounts */
 
-/* Safe Mode: SM_CLEANBOOT once Wine reports it (docs/SAFE_MODE_WORKORDER.md B2); until then wex-greeter.sh passes
- * the mode in WEXMODE, as the session scripts do for Explorer */
-static BOOL safe_mode( void )
-{
-    WCHAR mode[16];
-
-    if (GetSystemMetrics( SM_CLEANBOOT )) return TRUE;
-    if (!GetEnvironmentVariableW( L"WEXMODE", mode, ARRAY_SIZE(mode) )) return FALSE;
-    return !lstrcmpiW( mode, L"safe" ) || !lstrcmpiW( mode, L"safenet" ) || !lstrcmpiW( mode, L"safecmd" );
-}
-
 /* by the name on the tile, ignoring case as XP does, then by account name */
 static int __cdecl compare_users( const void *a, const void *b )
 {
@@ -209,7 +199,7 @@ static void load_users( void )
 {
     char *buffer = NULL, *line, *next;
     DWORD needed = 0, size = 4096;
-    BOOL safe = safe_mode();
+    BOOL safe = wex_safe_mode();
 
     user_count = 0;
     for (;;)
@@ -513,7 +503,7 @@ static void paint_classic( HDC hdc, int cx, int cy )
     int len = lstrlenW( corner ), saved;
 
     FillRect( hdc, &rc, GetStockObject( BLACK_BRUSH ) );
-    if (!safe_mode()) return;
+    if (!wex_safe_mode()) return;
     saved = SaveDC( hdc );
     if (SystemParametersInfoW( SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0 ))
     {
