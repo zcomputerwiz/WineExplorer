@@ -108,7 +108,7 @@ See [WEXDEV.md](WEXDEV.md) for exact commands, overrides, dependencies and accep
 * `scripts/wexbuild-root/wayland-mouse-resize.sh` (`W=BUILD COMP=LABWC`, about two minutes): the mouse resizes a Windows program's window
   under a headless wexcomp (BINT-100, `mouse-resize-probe.c`): each side and corner outwards and back, a program that limits its size
   (WM_GETMINMAXINFO), and a drag of the title, which only moves the window, also of an inactive one. After each drag the window is still
-  the active one, a key pressed then arrives, and one pressed during the drag of a title does not (BINT-104; needs `wtype`); the same with a Linux program in front (`foot`). The compositor takes one step of a resize per frame, so a test
+  the active one, a key pressed then arrives, and one pressed during the drag of a title does not (BINT-104; needs `wtype`); the same with a Linux program in front (`foot`). Drags in haste: the pointer goes on in the same moment as the press, in part or all the way (BINT-121). The compositor takes one step of a resize per frame, so a test
   has to wait between the pointer's moves. `PROBE_CC=i686-w64-mingw32-gcc` for a 32-bit program. For a SceneFX build: `modprobe vgem`,
   `WLR_RENDERER=gles2` and `WEX_BLUR_TEST_VGEM=1`. Last line `PASS wayland mouse-resize`.
 * wexcomp `tests/wex/run-consent.sh` (root, about a minute): the screen and the input for the administrator's consent prompt alone (BINT-103): who may hold them, a lock screen and layer surfaces, and real keys and buttons, by running the compositor inside another one. It needs a build that reads another configuration file (`-DWEX_SYSRUN_CONF`, see the script's head); the rule is the same as in the build that ships.

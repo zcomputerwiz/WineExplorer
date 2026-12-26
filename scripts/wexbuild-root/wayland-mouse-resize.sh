@@ -78,13 +78,18 @@ if len(xs) < 5000: print(0, 0, 0, 0); sys.exit()
 print(min(xs), min(ys), max(xs) + 1, max(ys) + 1)
 PY
 }
-# drag NAME X Y DX DY LEFT TOP RIGHT BOTTOM: from X,Y by DX,DY in three steps; the edges must then be these
+# drag NAME X Y DX DY LEFT TOP RIGHT BOTTOM: from X,Y by DX,DY in three steps; the edges must then be these. HASTE=part or once: the
+# first step, or the whole way, comes in the same moment as the press, before the program can have asked for the drag (BINT-121)
 n=0
 drag() { local name=$1 x=$2 y=$3 dx=$4 dy=$5 want="$6 $7 $8 $9" enter exits got shot was sleep
     enter=$(grep -c '^enter' "$LOG"); exits=$(grep -c '^exit' "$LOG"); n=$((n + 1))
     was=$(grep -c '^active 0' "$LOG"); case $name in title*) sleep=900 ;; *) sleep=80 ;; esac
-    pointer move $x $y sleep 150 down sleep 150 move $((x + dx / 3)) $((y + dy / 3)) sleep 80 \
+    if [ "$HASTE" = once ]; then sleep=0; pointer move $x $y sleep 150 down move $((x + dx)) $((y + dy)) sleep 400 up sleep 300 move 640 790 &
+    elif [ "$HASTE" = part ]; then sleep=0
+        pointer move $x $y sleep 150 down move $((x + dx / 3)) $((y + dy / 3)) sleep 250 move $((x + dx)) $((y + dy)) sleep 80 up sleep 300 move 640 790 &
+    else pointer move $x $y sleep 150 down sleep 150 move $((x + dx / 3)) $((y + dy / 3)) sleep 80 \
         move $((x + dx * 2 / 3)) $((y + dy * 2 / 3)) sleep $sleep move $((x + dx)) $((y + dy)) sleep 80 up sleep 300 move 640 790 &
+    fi
     [ $sleep = 900 ] && { sleep 0.8; wtype z; }; wait $!
     till 10 'place; [ "$L $T $R_ $B" = "'"$want"'" ]'; sleep 0.3; place; got="$L $T $R_ $B"
     grim -o HEADLESS-1 "$OUT/$tag-$n.png"; shot=$(blue "$OUT/$tag-$n.png")
@@ -114,6 +119,12 @@ if run free; then
         done
     done
     place; drag title $((L + 120)) $((T + 14)) 60 -45 $((L + 60)) $((T - 45)) $((R_ + 60)) $((B - 45))
+    for i in 1 2 3; do for h in part once; do
+        place; HASTE=$h drag "title, in haste ($h)" $((L + 120)) $((T + 14)) -60 45 $((L - 60)) $((T + 45)) $((R_ - 60)) $((B + 45))
+        place; HASTE=$h drag "title, in haste back ($h)" $((L + 120)) $((T + 14)) 60 -45 $((L + 60)) $((T - 45)) $((R_ + 60)) $((B - 45))
+        place; HASTE=$h drag "right, in haste ($h)" $((R_ - 2)) $(((T + B) / 2)) 42 0 $L $T $((R_ + 42)) $B
+        place; HASTE=$h drag "right, in haste back ($h)" $((R_ - 2)) $(((T + B) / 2)) -42 0 $L $T $((R_ - 42)) $B
+    done; done
     # with another program in front: the press activates this one, and it stays that
     first=$LOG; if run other; then
         tag=free LOG=$first keys=$(grep -c '^key' "$first"); place
