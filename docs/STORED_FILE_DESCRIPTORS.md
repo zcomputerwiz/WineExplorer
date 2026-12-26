@@ -646,6 +646,14 @@ one, else the mode's) and get only the label: no DACL of them was measured.
   "linked below write") and pass with it; advapi32:security otherwise the same 4 old failures and the lab-only 4412,
   ntdll:file 8, kernel32:file 7, the known folders as before. `test_b3_machine_root.sh`: 25 rows pass, the new
   `b3_stored_descriptor_removed_on_acl_change` among them (owner, group and mode stay; only the named user's ACL entry goes).
+- C2: the access ACL was read with `fgetxattr`, which fails with `EBADF` on the O_PATH descriptor a confined open pins: trust
+  by ownership refused every machine file at an open (Edge\Application included), and the walk took the error for "no ACL".
+  `get_access_acl()` is now the one reader (`path_fd_name`, else `fgetxattr`, as `get_attr`), with three answers: there, none
+  (`ENODATA`, `ENOTSUP`), not known; not known is not trusted and ends the walk. Root's lab prefix cannot show it (a root
+  server never trusts by ownership): owed on the installed 1275, as an ordinary user under the launcher, before the Edge start:
+  a file of session 0's account, 664, group wexsys, access ACL `group:wexsys:rwx`, with a stored descriptor that grants a
+  restricted token reading, opened for reading by a restricted token (accepted); the same with a named user in the ACL (not
+  trusted).
 
 **Still owed.** advapi32, shell32 and msi as an ordinary user (not root) on an installed system; the create cost (the
 bench waits for the timing lock).
