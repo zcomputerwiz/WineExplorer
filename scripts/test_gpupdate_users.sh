@@ -409,6 +409,22 @@ grep -qx 'apply /user:S-1-5-21-111-222-333-1104' "$FX/wexpolicy.log" || { cat "$
 # the plain name (winbind use default domain) finds the same record
 run_logon "$FX/map3" wexuser1
 grep -qx 'apply /user:S-1-5-21-111-222-333-1104' "$FX/wexpolicy.log" || fail 'logon: the plain name of a domain user did not find the record'
+# a domain user whose plain name is a local account's too, the local one first in the map, and begins with a letter that is an escape
+# behind a backslash (\a): the domain's record, not the local one's; and the local one's for the plain name
+cat > "$FX/map4" <<'EOF'
+WEXACCOUNTS 2 4 1030 11 22 33 111 222 333 WEXLAB
+alice 1001 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa active local 21 11 22 33 1001
+WEXLAB\alice 21106 dddddddddddddddddddddddddddddddd active domain 21 111 222 333 1106
+WEXLAB\anna 21107 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee active domain 21 111 222 333 1107
+EOF
+rm -f "$ARCH"/*.pol
+printf 'LOCALU' > "$LG/User/Registry.pol"
+for pair in 'WEXLAB\alice 111-222-333-1106' 'wexlab\Alice 111-222-333-1106' 'alice 11-22-33-1001' 'WEXLAB\anna 111-222-333-1107' 'anna 111-222-333-1107'; do
+    run_logon "$FX/map4" "${pair% *}"
+    [ "$(sed -n 's/^apply //p' "$FX/wexpolicy.log")" = "/user:S-1-5-21-${pair#* }" ] ||
+        { cat "$FX/wexpolicy.log" "$FX/out.log"; fail "logon: ${pair% *} did not get the policy of ${pair#* }"; }
+done
+rm -f "$LG/User/Registry.pol"
 echo 'OK: wex-gpupdate.sh --logon (a first logon only, or SyncForegroundPolicy; only with policy; only that user)'
 # ---- --background (docs/GROUP_POLICY.md, "The refresh interval"): the timer's run does nothing until the time the last run
 # set, which comes from GroupPolicyRefreshTime (minutes, 90 by default) plus a random part of GroupPolicyRefreshTimeOffset

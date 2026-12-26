@@ -39,13 +39,10 @@ if [ "${WEX_REGISTER_TEST:-}" != 1 ] && [ "$(id -u)" != 0 ]; then echo "wex-regi
 # through the environment: awk -v would turn a backslash in LAB\alice into an escape (\a is BEL)
 records()
 {
-    WEX_WANT="$*" awk '
+    wex_accounts_records "$MAP" | WEX_WANT="$*" awk '
         function plain(s) { sub(/^.*\\/, "", s); return s }
         BEGIN { n = split(ENVIRON["WEX_WANT"], w, " "); for (i = 1; i <= n; i++) want[tolower(plain(w[i]))] = 1 }
-        NR == 1 { v = $2; next }
-        $4 == "active" && $2 >= 1000 && $2 != 65534 && (n == 0 || (tolower(plain($1)) in want)) {
-            o = (v == 2) ? 1 : 0
-            print plain($1), "S-1-5-21-" $(6 + o) "-" $(7 + o) "-" $(8 + o) "-" $(9 + o) }' "$MAP"
+        n == 0 || (tolower(plain($1)) in want) { print plain($1), $3 }'
 }
 
 # the entry, with this ProfileImagePath, is in session 0's saved registry (system.reg, as root reads it) or was

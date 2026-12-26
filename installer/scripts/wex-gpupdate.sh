@@ -71,13 +71,15 @@ if [ "${1:-}" = --logon ]; then
     LOGON_MAP=${WEX_ACCOUNTS_MAP:-/etc/wineexplorer/accounts.map}
     case $LOGON_NAME in ""|-*|*[!A-Za-z0-9._\\\ \$@-]*) echo "wex-gpupdate: --logon: not a user name"; exit 0 ;; esac
     [ -r "$LOGON_MAP" ] || exit 0
-    # name, kind (local or domain: a version 2 map says it), SID, as the loop over the map further down reads them
-    LOGON_REC=$(awk -v want="$LOGON_NAME" '
-        function plain(s) { sub(/^.*\\/, "", s); return tolower(s) }
-        NR == 1 { v = $2; next }
-        $4 == "active" && $2 >= 1000 && $2 != 65534 && (tolower($1) == tolower(want) || plain($1) == plain(want)) {
-            o = (v == 2) ? 1 : 0
-            print $1, (v == 2 ? $5 : "unknown"), "S-1-5-21-" $(6 + o) "-" $(7 + o) "-" $(8 + o) "-" $(9 + o); exit }' "$LOGON_MAP")
+    # its record, as the loop over the map further down reads them: the one of that name; else, by the plain name, a domain account's
+    # (never a local account's for a domain user of the same plain name: it is somebody else). The name goes in through the environment:
+    # awk -v would turn the backslash of LAB\alice into an escape
+    LOGON_REC=$(wex_accounts_records "$LOGON_MAP" | WEX_WANT="$LOGON_NAME" awk '
+        function plain(s) { sub(/^.*\\/, "", s); return s }
+        BEGIN { want = tolower(ENVIRON["WEX_WANT"]) }
+        tolower($1) == want { found = $0; exit }
+        index($1, "\\") && other == "" && plain(tolower($1)) == plain(want) { other = $0 }
+        END { if (found != "") print found; else if (other != "") print other }')
     [ -n "$LOGON_REC" ] || { echo "wex-gpupdate: --logon $LOGON_NAME: no active record in the accounts map"; exit 0; }
     read -r _ logon_kind ONLY_SID <<<"$LOGON_REC"
     LOGON_GPO=$MACHINE_ROOT/drive_c/windows/system32
@@ -498,18 +500,11 @@ else
     fi
 fi
 
-# The people of the accounts map (UID 1000 or more): name in column 1, UID in column 2, "active" in column 4, the
-# SID's last four parts after the "21" (columns 6 to 9 of a version 1 map, where "21" is column 5; a version 2 map has
-# local|domain in column 5, so they are one further on, and the name of a domain record is the Winbind name
-# DOMAIN\user, docs/DOMAIN_LOGON.md). Every one of them gets the local object's user policy; a domain user also gets
-# the domain's, after it.
+# The people of the accounts map (wex_accounts_records). Every one of them gets the local object's user policy; a domain
+# user also gets the domain's, after it.
 [ -r "$MAP" ] || { [ ! -e "$LISTS/failed" ]; exit; }
 LOCAL_USER=$(local_file User)
-awk 'NR == 1 { v = $2; next }
-     $4 == "active" && $2 >= 1000 && $2 != 65534 {
-         o = (v == 2) ? 1 : 0
-         print $1, (v == 2 ? $5 : "unknown"), "S-1-5-21-" $(6 + o) "-" $(7 + o) "-" $(8 + o) "-" $(9 + o) }' \
-    "$MAP" | while read -r name kind sid; do
+wex_accounts_records "$MAP" | while read -r name kind sid; do
     # a logon run is for one user (ONLY_SID)
     [ -z "$ONLY_SID" ] || [ "$sid" = "$ONLY_SID" ] || continue
     # only domain users have policy objects of the domain; a local account is not known to the domain ("net ads

@@ -257,6 +257,19 @@ if bad=$(grep -nE 'index\(l, (want|head)\)|awk .*system\.reg' "$HERE"/wex-*.sh "
 else pass "the hives are read by wex_reg_section"; fi
 
 
+# 2f. wex_accounts_records: both versions of the map; no system account, nobody or removed one
+printf '%s\n' 'WEXACCOUNTS 1 3 1030 11 22 33' 'daemon 1 k1 active 21 11 22 33 1001' 'nobody 65534 k2 active 21 11 22 33 1002' \
+    'bob 1001 k4 active 21 11 22 33 1029' 'gone 1002 k5 tombstone 21 11 22 33 1028' > "$TMPDIR/map1"
+printf '%s\n' 'WEXACCOUNTS 2 3 1030 11 22 33' 'bob 1001 k4 active local 21 11 22 33 1029' 'LAB\alice 21100 k6 active domain 21 44 55 66 1107' \
+    'LAB\old 21101 k7 tombstone domain 21 44 55 66 1108' > "$TMPDIR/map2"
+if [ "$(wex_accounts_records "$TMPDIR/map1")" = "bob unknown S-1-5-21-11-22-33-1029" ] &&
+   [ "$(wex_accounts_records "$TMPDIR/map2" | tr '\n' ';')" = 'bob local S-1-5-21-11-22-33-1029;LAB\alice domain S-1-5-21-44-55-66-1107;' ]; then
+    pass "wex_accounts_records: versions 1 and 2"
+else fail "wex_accounts_records: $(wex_accounts_records "$TMPDIR/map1"; wex_accounts_records "$TMPDIR/map2")"; fi
+if bad=$(grep -n 'S-1-5-21-" \$(' "$HERE"/wex-*.sh "$HERE/../installer/scripts/"wex-*.sh 2>/dev/null); then
+    fail "the accounts map is read without wex_accounts_records: $bad"
+else pass "the accounts map is read by wex_accounts_records"; fi
+
 # ==============================================================================
 # 3. wex_prefix_needs_update
 # ==============================================================================

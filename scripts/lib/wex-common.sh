@@ -70,6 +70,18 @@ wex_sysrun_value() {
     "${3:-/usr/local/libexec/wineexplorer/wex-is-admin}" --print-value "$1" "${2:-/etc/wineexplorer/sysrun.conf}"
 }
 
+# wex_accounts_records MAP: the people in the accounts map (docs/E1_S4_ACCOUNTS_MAP.md), one line each: NAME KIND SID. These are the active
+# records with a user's number (1000 and more, not nobody's). NAME is the Winbind name DOMAIN\user for a domain account
+# (docs/DOMAIN_LOGON.md); KIND is local or domain, or unknown in a map of version 1, which does not say it; SID is made of the record's
+# last parts: 21 and four numbers, one column further on in version 2, which has KIND in column 5.
+wex_accounts_records() {
+    awk 'NR == 1 { v = $2; next }
+         $4 == "active" && $2 >= 1000 && $2 != 65534 {
+             o = (v == 2) ? 1 : 0
+             print $1, (v == 2 ? $5 : "unknown"), "S-1-5-21-" $(6 + o) "-" $(7 + o) "-" $(8 + o) "-" $(9 + o)
+         }' "$1"
+}
+
 # Prints the value lines of one key of a Wine .reg hive, from the line after
 # [KEY] (case-insensitive match on the bracketed name, ignoring the timestamp after ])
 # up to the next line that starts with [. A key can be there more than once: text appended to a hive, which Wine merges when it loads the
