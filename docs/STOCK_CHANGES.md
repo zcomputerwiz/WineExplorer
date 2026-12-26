@@ -12794,10 +12794,11 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - `dlls/user32/user_main.c` (`LockWorkStation`): no longer returns `ERROR_CALL_NOT_IMPLEMENTED`.
   Checks `DisableLockWorkstation` (REG_DWORD != 0) under `HKLM` and `HKCU`
   `Software\Microsoft\Windows\CurrentVersion\Policies\System` and fails with `ERROR_ACCESS_DENIED` when set.
-  Otherwise loads `wexhost.dll` from system32 (`WexPowerCan`/`WexPowerDo`), fails with `ERROR_NOT_SUPPORTED`
-  when locking is unavailable, posts `WM_HOTKEY` `0x1ff` (`IDHK_LOCK`) to `Shell_TrayWnd` when present so the
-  lock completes even if the caller exits right away, and otherwise runs `WexPowerDo(NULL, WEX_POWER_LOCK)` on
-  a detached thread so the call returns at once without adding a second D-Bus client to user32.
+  Otherwise checks `Shell_TrayWnd` first and posts `WM_HOTKEY` `WEX_IDHK_LOCK` (`0x1ff`, shared via
+  `include/wine/wex_hotkey.h` with `src/dlls/wexshell/systray.c`) without loading `wexhost.dll`. Only when no
+  tray window is present does it load `wexhost.dll` from system32 (`WexPowerCan`/`WexPowerDo`), fail with
+  `ERROR_NOT_SUPPORTED` when locking is unavailable, and run `WexPowerDo(NULL, WEX_POWER_LOCK)` on a detached
+  thread so the call returns at once without adding a second D-Bus client to user32.
 - Test: `dlls/user32/tests/winstation.c` (`test_lock_workstation`), 64- and 32-bit.
   Not tested against a live LightDM session (none in WSL).
 
@@ -12811,7 +12812,9 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   (`CF_HDROP` count > 1). Posts throttled incremental updates (`WM_APP + 1`) while counting, skips
   `FILE_ATTRIBUTE_REPARSE_POINT` (does not follow links out of the folder) and unreadable directories. Closing the
   page sets the stop flag, clears `hwnd` under `cs`, and releases the UI ref without waiting on the thread so a
-  dead network folder cannot freeze closing the dialog.
+  dead network folder cannot freeze closing the dialog. Holds a `shell32` module reference via
+  `GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, ...)` before `CreateThread()` and ends the worker
+  with `FreeLibraryAndExitThread()` (Round 3 C3) so unloading `shell32` while the worker is blocked cannot crash.
 - Note: `docs/UI_BLOCKING.md` referenced by the work order does not exist in this repository.
 - Test: `dlls/shell32/tests/shlview.c` (`test_folder_properties`), 64- and 32-bit.
 - Verified in Round 2 (64- and 32-bit):
@@ -12836,7 +12839,9 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   Client writes `WXEVLOG1` backup files from `WEX_EVTLOG_STREAM` with CRC32 trailers and handles `ERROR_RETRY`
   on `ClearEventLogW` (up to 8 retries, then mode 2). `ReadEventLogA` buffers unread UTF-16 records so retries
   after `ERROR_INSUFFICIENT_BUFFER` do not lose sequential position. `OpenBackupEventLogW` validates the
-  `WXEVLOG1` version-1 header and rejects corrupt files with `ERROR_EVENTLOG_FILE_CORRUPT`.
+  `WXEVLOG1` version-1 header and rejects corrupt files with `ERROR_EVENTLOG_FILE_CORRUPT`. Round 3 fixes:
+  preserves the backup file on a transport error after `WEX_EVTLOG_CLEAR` is sent (C2), and disconnects the pipe
+  on `ERROR_OUTOFMEMORY` after sending a request so an unread reply cannot desynchronize subsequent calls (S2).
 - Service-side (`dlls/wevtsvc/wevtsvc.c`, Round 2):
   - `do_open`: `OpenEventLog` resolves source names to their owning log via `source_log()` when the name is not
     a log key (`is_log_name()`); `log_rights()` runs **after** resolution so opening a `Security` source without
@@ -12871,8 +12876,11 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - `server/process.h`, `server/process.c`, `server/user.c`: replaced `gdi_handles`/`gdi_handles_peak` with
   `client_ptr_t gdi_handles_addr`; explicitly zeroed `user_handles`, `user_handles_peak`, and `gdi_handles_addr`
   in `create_process` (fixing Round 1's `0x55555555` uninitialized `alloc_object` fill). `get_gui_resources`
-  reads `{ current, peak }` with `read_process_memory` only on demand, returning 0 on a GDI-less, exiting, or
-  unreadable target without waiting (`clear_error()`).
+  reads `{ current, peak }` with `read_process_memory_vm_only()` (`process_vm_readv` only, never flipping
+  `not_supported` or falling back to ptrace; Round 3 C1) only on demand, returning 0 on a GDI-less, exiting, or
+  unreadable target without waiting. `user_handle_dec()` saves/restores `get_error()` around
+  `get_process_from_id()` (Round 3 S1) so freeing a handle after its owner exits never clobbers the reply status
+  with `STATUS_INVALID_CID`.
 - `dlls/win32u/gdiobj.c`: keeps `static unsigned int gdi_res_counts[2]` updated under `gdi_lock` with zero
   server calls in `alloc_gdi_handle` / `free_gdi_handle`; calls `set_gdi_handles_addr` once in
   `init_gdi_shared()` before the WoW64 early return.
@@ -12887,9 +12895,10 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 ## kernel32: WTSGetActiveConsoleSessionId shares WTSEnumerateSessionsW (2026-12-26)
 
 - `dlls/kernel32/process.c` (`WTSGetActiveConsoleSessionId`): no longer returns `Peb->SessionId` directly as a stub;
-  loads `wtsapi32.dll` from system32 and calls `WTSEnumerateSessionsW` (the single implementation backed by
-  `session0_sessions` / `wexhost`'s `WexConsoleSession`), returning the session id of the active `"Console"` entry
-  or `0xFFFFFFFF` when none is active.
+  loads `wtsapi32.dll` from system32 once (caching the handle and function pointers via
+  `InterlockedCompareExchangePointer`, Round 3 N) and calls `WTSEnumerateSessionsW` (the single implementation
+  backed by `session0_sessions` / `wexhost`'s `WexConsoleSession`), returning the session id of the active
+  `"Console"` entry or `0xFFFFFFFF` when none is active.
 - Test: `dlls/kernel32/tests/process.c` (`test_session_info`), 64- and 32-bit (`3430 tests, 0 failures`).
   Not tested from session 0 against a live logind seat0 session (plain prefix in WSL).
 
