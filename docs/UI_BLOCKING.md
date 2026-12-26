@@ -59,7 +59,7 @@ UI thread. For a shortcut **with** an explicit icon location (`dead-app-icon.lnk
 - **`SHMapIDListToImageListIndexAsync` (SHELL32.148)**: exported in `shell32.spec:140`; stub returning `E_FAIL`
   at `iconcache.c:834`.
 
-## 4. Design (round 2)
+## 4. Design (rounds 2 and 3)
 
 1. **Lock-free extraction in `dlls/shell32/iconcache.c`**:
    - Release `SHELL32_SicCS` before calling `SIC_ExtractIcons` / `PrivateExtractIconsW`.
@@ -79,19 +79,27 @@ UI thread. For a shortcut **with** an explicit icon location (`dead-app-icon.lnk
        an extract-only job with the `GIL_DEFAULTICON` fallback.
      - `E_PENDING`: return `GIL_DEFAULTICON` (or stock icon) and queue a job.
      - Drives, folders, `.lnk`, control panel items, and `"%1"` self-icon files all return `E_PENDING`
-       for `GIL_ASYNC` in `dlls/shell32/folders.c`.
-   - **Place keys & per-place concurrency**: `get_place()` keys by `\\server\share`, first two directory
-     components of `C:`/`Z:` (with trailing `\` for folder targets), or drive letter `x:`. (Note:
-     `src/dlls/wexshell/desktop_pictures.c` was not present in `origin/copilot/desktop-io-1272`, so
-     `get_place()` was implemented from the specification.) Unseen places and late places (a job taking
-     >2 s) allow **1** worker; places that have answered allow **2** workers so healthy folders run in
-     parallel (e.g. `C:\Bench`). Shortcuts (`.lnk`) use two phases so a hung target mount never holds the
-     source place gate or ties up more than one worker.
+       for `GIL_ASYNC` in `dlls/shell32/folders.c`; a `"%1"` file whose icon is in the cache already gets it
+       at once.
+   - **Somebody always looks at the queue**: a worker that takes a job starts or wakes another one, still
+     under the lock, when more jobs wait (`serve_queue_locked()`). `idle_workers` alone does not tell: the
+     window queues all its jobs before a woken worker has run.
+   - **Place keys & per-place concurrency**: `get_place()` keys by `\\server` (a server that is gone is gone
+     with all its shares), first two directory components of `C:`/`Z:` (with trailing `\` for folder targets),
+     or drive letter `x:`. Unseen places and late places (a job taking >2 s) allow **1** worker; places that
+     have answered allow **2** workers so healthy folders run in parallel (e.g. `C:\Bench`).
+   - **Shortcuts (`.lnk`) use two phases**, so a hung target never holds the place of the shortcut's folder or
+     ties up more than one worker. The first phase reads only the `.lnk`: the target's path is taken from the
+     link's own data, because `SHGetPathFromIDListW()` reads the `desktop.ini` of the target's folder. Targets
+     that only have an item list share one place. A shortcut without an item list uses its path; a shortcut to
+     a shortcut is not followed, as in `IExtractIconW::GetIconLocation`. Left: a shortcut with nothing but a
+     *relative* path asks for its target while it is loaded (`ShellLink_UpdatePath`), under its own folder's place.
    - **Client-owned results & lifetimes**: workers never hold `IShellViewImpl*`, `IShellFolder*`, or
      `hWndList`. Each view owns a client handle `(view_id, gen)` with a `results` list; workers post a
      pointerless `SHV_ICON_READY` (`WM_USER + 0x1114`, `0, 0`) only when `!client->msg_pending`, batching
-     multiple ready icons per message. Unconsumed results are drained and freed on reset/destroy. Matches
-     require `(view_id, gen, item_id, pidl)` and redraw via `LVM_REDRAWITEMS` only.
+     multiple ready icons per message; when the message cannot be posted they wait in the list for the next
+     one. Unconsumed results are drained and freed on reset/destroy. Matches require
+     `(view_id, gen, item_id, pidl)` and redraw via `LVM_REDRAWITEMS` only.
    - Removed unreachable stale-job branch from `pick_next_job_locked()`.
 3. **Minimal hooks in `dlls/shell32/shlview.c`**:
    - Register/destroy `icon_view` on create/destroy/release; reset on `ShellView_FillList`.
@@ -101,7 +109,12 @@ UI thread. For a shortcut **with** an explicit icon location (`dead-app-icon.lnk
      filmstrip preview in Thumbnails/Filmstrip modes).
    - Handle `SHCNE_ASSOCCHANGED` by calling `icon_async_clear_cache()` + `free_thumbnails()` +
      `InvalidateRect`.
-   - Remove item entries on `LVN_DELETEITEM`, `LV_RenameItem`, `sync_with_folder`, and `LVN_ENDLABELEDITW`.
+   - The tables of icons and thumbnails go by the address of the item's pidl, and the view replaces the pidls
+     of all items whenever something in the folder changes. `replace_item_pidl(This, old, new)` serves all
+     four places (`LVN_DELETEITEM`, `LV_RenameItem`, `sync_with_folder`, `LVN_ENDLABELEDITW`): same contents,
+     only the key changes; other contents (size, date, name), the old picture stays until the new answer is
+     there and a thumbnail is drawn again in its place; `NULL`, both are forgotten and the thumbnail's place in
+     the image list is used again.
 4. **`desktop.ini` locking (`GetPrivateProfileStringW`)**:
    - Round 2 removed `SHELL32_GetIniStringW` and restored `GetPrivateProfileStringW` on all three
      `desktop.ini` reads (`shlfolder.c`, `shfldr_fs.c`).
@@ -114,6 +127,9 @@ UI thread. For a shortcut **with** an explicit icon location (`dead-app-icon.lnk
 B392 moves **icon lookup and extraction** off the UI thread. A folder window can still wait on the UI
 thread for these unmigrated paths:
 
+* **My Computer with a drive that does not answer** (seen in round 3: the window's thread hangs in a
+  file call on the root of the drive). By the code: the group of a drive (`drive_group()` in `shlview.c`, `GetDriveTypeW`), its name (`shfldr_mycomp.c`,
+  `GetVolumeInformationW`), its type and sizes (`GetDriveTypeW`, `GetDiskFreeSpaceExW`). Only its icon does not wait.
 * **Left folder tree** (`dlls/explorerframe/nstc.c:323,375,566`): synchronous `SHGetFileInfoW`,
   `EnumObjects`, and `SFGAO_HASSUBFOLDER`.
 * **Size column** (`dlls/shell32/shfldr_fs.c:1090-1102`, `GetDetailsOf` / `PID_STG_SIZE`): synchronous
@@ -127,19 +143,44 @@ thread for these unmigrated paths:
   shortcut arrow on 32-bpp source icons (`p500: 0xff1eb43c -> 0x001eb43c`, `a0=768 a255=244`), making
   `ImageList_Draw(..., ILD_TRANSPARENT)` hide the base icon of 32-bpp shortcuts.
 
-## 6. Round-2 results (`x11-folder-late.sh`, `x11-folder-cases.sh`, `x11-folder-bench.sh`)
+## 6. Tests and results
 
-* **`x11-folder-late.sh`** (with `origin/claude/ini-open-unlocked` in `/root/small/tree`):
-  - 96 DPI 64-bit: **PASS**, 0 timeouts (`max_dt` 13–19 ms), close 162 ms, `.txt` icon `11`,
-    `dead-app-icon.lnk` `10 -> 12 (ref=12)`, `dead-folder.lnk` `10 -> 13 (ref=13)`, 0 main-thread hits.
-  - 96 DPI 32-bit: **PASS**, 0 timeouts (`max_dt` 17–28 ms), close 454 ms, `.txt` icon `11`,
-    `dead-app-icon.lnk` `10 -> 12 (ref=12)`, `dead-folder.lnk` `10 -> 13 (ref=13)`, 0 main-thread hits.
-  - 120 DPI 64-bit: **PASS**, 0 timeouts (`max_dt` 11–22 ms), close 155 ms, `.txt` icon `11`,
-    `dead-app-icon.lnk` `10 -> 12 (ref=12)`, `dead-folder.lnk` `10 -> 13 (ref=13)`, 0 main-thread hits.
-* **`x11-folder-cases.sh`** (64-bit): **9/9 PASS** on round 2 (`4147c86`).
-  - Failed on `7bb919c` (round 1): `special-and-drive`, `thumbnails`, `dead-drive` (and `idle-exit` kept
-    `after_idle=3` threads vs `after_idle=1` on round 2).
-  - Failed on `bee4eb0` (`origin/development`): `healthy-during-hang`, `four-dead`, `rel-lnk`, `dead-drive`.
+`x11-folder-cases.sh` (`BITS=64` or `32`), one process for each case. "Fails on" names code on which the case was
+seen to fail: `bee4eb0` development, `7bb919c` round 1, `4147c86` round 2. The list is painted from its last item
+to its first, so a dead link that must be first in the queue has the last name.
+
+| Case | What it checks | Fails on |
+|---|---|---|
+| `healthy-during-hang` | A program and a shortcut get their pictures while a third item's target hangs | `bee4eb0` |
+| `same-drive-dead` | A dead folder on the drive of a healthy program; the dead link is first in the queue and has no icon of its own | `7bb919c`, `4147c86` |
+| `four-dead` | Four dead places at once; the one that answers gets its picture | `bee4eb0` |
+| `close-race` | Ten windows closed while results come. **Asserts nothing except that the program does not crash** | - |
+| `special-and-drive` | My Computer and a drive with icons outside `system32` | `7bb919c` |
+| `thumbnails` | The general picture is replaced in Thumbnails | `7bb919c` |
+| `idle-exit` | Workers end after 30 s, a later job works | `7bb919c` (3 threads left, not 1) |
+| `rel-lnk` | A shortcut with only a relative path: the window answers while the target hangs, then its picture comes | `4147c86` (picture), `bee4eb0` (window) |
+| `one-idle` | One idle worker that wakes late, a dead link first in the queue, then a good program | `4147c86` |
+| `one-server` | Links to four shares of one dead server, then a good program | `4147c86` |
+| `no-flash` | Three files are created, a program grows and is renamed; the pictures of a program and a shortcut are looked at after every message and are never the general ones | `4147c86` |
+| `thumb-reuse` | Thumbnails: items come and go four times, a picture file changes; every item keeps its own, and the image list does not grow | `4147c86` |
+| `reopen` | A program whose icon is in the cache has it in the first moment | `4147c86` |
+| `link-to-link` | A shortcut to a shortcut keeps the general icon | `4147c86` |
+| `dead-drive` | The icon of a drive that does not answer: `E_PENDING` and the general one, at once. My Computer as a window still hangs, see section 5 | `7bb919c` |
+
+Until round 3 `dead-drive` opened My Computer, but its freeze was limited to a program name that is never
+right under Wine, so nothing hung and the case proved nothing. The one late answer that failed it (and sometimes
+`rel-lnk`) was the last question, which came when the test itself had stopped answering; both are mended.
+
+Round 3 (Wine `cef97b0`, tree with `origin/claude/ini-open-unlocked`, load average about 20 from other work):
+
+* **`x11-folder-cases.sh`**: all 15 cases pass, 64 and 32 bit.
+* **`x11-folder-late.sh`**, 96 DPI: passes, 64 and 32 bit; no timeout, slowest answer 18 ms (64 bit) and 59 ms (32 bit), the
+  process ends 132 ms and 97 ms after the close, no hung call on a main thread.
+* **Module tests** (the eight of `run-folder-module-tests.sh`): the same numbers and the same failures as in round 2, both widths.
+* **2000-file benchmark**, once: `browse_ms=3260`, `first_paint_ms=3260`, `first_own_ms=4120`, `last_change_ms=6154`, `remaining=0`, `himl_count=204`.
+
+Round 2 (`4147c86`):
+
 * **Realistic 2000-file benchmark** (visible 60 first, then scroll batches of 40, under `flock -s /mnt/wsl/wex-timing.lock`):
   - Before (`bee4eb0`, run 1): `browse_ms=4409`, `first_paint_ms=4409`, `init_himl=132`, `first_own_ms=6231`, `himl_count=203`.
   - Before (`bee4eb0`, run 2): `browse_ms=3897`, `first_paint_ms=3897`, `init_himl=132`, `first_own_ms=5316`, `himl_count=203`.

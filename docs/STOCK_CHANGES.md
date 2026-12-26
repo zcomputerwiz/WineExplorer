@@ -15,13 +15,16 @@ experimental entry below names its feature.
   No `classify_item_fast()`: the UI thread asks the parent's `IExtractIconW::GetIconLocation` with `GIL_ASYNC`
   (`S_OK` -> cache or local system module immediately with no table entry or job, else extract-only job;
   `E_PENDING` -> `GIL_DEFAULTICON` fallback + job; registered `ShellEx` icon handlers go straight to a job
-  without creating the handler on the UI thread). Only pending items are entered in the per-view table.
-  Place keys match `get_place()` (`\\server\share`, first two directory components of `C:`/`Z:`, or drive
+  without creating the handler on the UI thread). Only items whose picture is not a system one are entered in the
+  per-view table. A worker that takes a job starts or wakes another one while jobs wait (`serve_queue_locked`).
+  Place keys match `get_place()` (`\\server`, first two directory components of `C:`/`Z:`, or drive
   letter `x:`); healthy places that have answered allow 2 workers, while unseen or late (>2 s) places allow 1.
   Shortcuts (`.lnk`) use two phases so a hung target mount never holds the source place gate or ties up more
-  than one worker. Views register a client handle `(view_id, gen)` owning a `results` list; workers post a
+  than one worker; the first takes the target's path from the link's own data only, and a shortcut to a shortcut
+  is not followed. Views register a client handle `(view_id, gen)` owning a `results` list; workers post a
   pointerless `SHV_ICON_READY` (`WM_USER + 0x1114`, `0, 0`) only when `!client->msg_pending`, batching multiple
-  ready icons per message and draining/freeing unconsumed results on reset or destroy. Results are matched by
+  ready icons per message (they wait in the list when a message cannot be posted) and draining/freeing unconsumed
+  results on reset or destroy. Results are matched by
   `(view_id, gen, item_id, pidl)`, committed on the UI thread, and redrawn via `LVM_REDRAWITEMS` only.
   Removed unreachable stale-job branch in `pick_next_job_locked()`.
 * `dlls/shell32/iconcache.c`: release `SHELL32_SicCS` before calling `SIC_ExtractIcons` /
@@ -30,7 +33,7 @@ experimental entry below names its feature.
   in `SIC_OverlayShortcutImage` (removed duplicate comment). Added `SIC_LookupIconIndex`, `SIC_CommitIcons`,
   and exposed `SIC_ExtractIcons` internally. Removed unused `SIC_LoadOverlayIcon`.
 * `dlls/shell32/folders.c`: honor `GIL_ASYNC` (return `E_PENDING` for drives, folders, `.lnk`, control panel
-  items, and `"%1"` self-icon files) and `GIL_DEFAULTICON` (return `Drive\DefaultIcon` or stock icon without
+  items, and `"%1"` self-icon files whose icon is not in the cache yet) and `GIL_DEFAULTICON` (return `Drive\DefaultIcon` or stock icon without
   touching disk) in `IExtractIconW_fnGetIconLocation`.
 * `dlls/shell32/shlfolder.c`, `shfldr_fs.c`: round-2 removed `SHELL32_GetIniStringW` and restored
   `GetPrivateProfileStringW` on all three `desktop.ini` reads. **Requires** `origin/claude/ini-open-unlocked`
@@ -41,8 +44,9 @@ experimental entry below names its feature.
   `LVM_GETTOPINDEX`/`LVM_GETCOUNTPERPAGE` checks) and `make_thumbnail`, handle `SHV_ICON_READY` with a
   `refresh_item_thumbnail()` callback (`ImageList_Replace` in place + invalidate filmstrip preview in
   Thumbnails/Filmstrip modes), handle `SHCNE_ASSOCCHANGED` (`icon_async_clear_cache` + `free_thumbnails` +
-  `InvalidateRect`), and remove item entries in `LVN_DELETEITEM`, `LV_RenameItem`, `sync_with_folder`, and
-  `LVN_ENDLABELEDITW`.
+  `InvalidateRect`). `replace_item_pidl()` keeps the tables of icons and thumbnails right wherever the view replaces
+  or frees an item's pidl (`LVN_DELETEITEM`, `LV_RenameItem`, `sync_with_folder`, `LVN_ENDLABELEDITW`): an item
+  keeps its picture until a new one is there, and the thumbnail's place of an item that is gone is used again.
 * Always on. Tests: `scripts/wexbuild-root/x11-folder-late.sh`, `scripts/wexbuild-root/x11-folder-cases.sh`,
   `scripts/wexbuild-root/x11-folder-bench.sh`, `shell32:{shlview,ebrowser,shelllink,shlfileop,shellpath,systray}`,
   `comdlg32:{itemdlg,filedlg}` (both widths).
