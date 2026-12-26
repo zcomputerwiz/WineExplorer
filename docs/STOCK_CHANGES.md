@@ -12872,3 +12872,18 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - Built `dlls/winepulse.drv/winepulse.so` cleanly (`C_ASSERT` on table size passed).
 - Not tested at runtime: `pulseaudio`, `pactl`, and `pipewire` are not installed in the `wexcopilot` WSL
   distribution, so a 32-bit volume/mute test against a PulseAudio null sink could not be run here.
+
+## windows.storage: picker SettingsIdentifier folder memory and ViewMode (2026-12-26)
+
+- `dlls/windows.storage/pickers.c`:
+  - `SettingsIdentifier`: persists the last picked folder per application (exe basename + FNV-1a hash of the
+    lowercased full path) and sanitized identifier under `HKCU\Software\Wine\Windows.Storage\Pickers\<app>\<id>`
+    (`LastFolder`, REG_SZ). On subsequent picks with that identifier, if the saved folder still exists as a
+    directory, calls `IFileDialog_SetFolder` (taking precedence over `SuggestedStartLocation`, as documented for
+    `SettingsIdentifier`; measured on documentation only, no Windows binary).
+  - `ViewMode`: for `FileOpenPicker` and `FolderPicker`, advises an `IFileDialogEvents` listener whose first
+    `OnFolderChange` queries `IID_IFolderView` through `IServiceProvider` and calls `SetCurrentViewMode` with
+    `FVM_THUMBNAIL` or `FVM_LIST`.
+- Test: `dlls/windows.storage/tests/storage.c` (`test_Pickers`), 64- and 32-bit (`1891 tests, 0 failures`).
+  Visual Thumbnail/List rendering and reopening in the remembered folder across a second dialog were not checked
+  separately beyond verifying persistence and running both pickers with `PickerViewMode_Thumbnail`.
