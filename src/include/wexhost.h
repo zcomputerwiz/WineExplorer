@@ -498,12 +498,17 @@ DWORD WINAPI WexUserCreate( const char *name, const char *real_name, int account
 DWORD WINAPI WexUserSetSession( const char *name, const char *session, BOOL autologin );
 
 /* Visible freedesktop applications. UTF-8 rows: desktop ID, name, description,
- * categories, PNG path, separated by tabs and terminated by newline; final NUL.
+ * categories, icon name/path, separated by tabs and terminated by newline; final NUL.
  * ERROR_MORE_DATA returns the required byte count, including the final NUL. */
 #define WEX_APP_ID_MAX 512
 DWORD WINAPI WexAppsList( char *buffer, DWORD size, DWORD *needed );
 /* Launch by desktop ID through GIO, without the shell's Wine environment. */
 DWORD WINAPI WexAppsLaunch( const WCHAR *id );
+/* Resolve and decode an icon name or absolute path (PNG/SVG/XPM) using the tray's shared finder.
+ * pixels holds up to WEX_TRAY_PIXELS straight-alpha ARGB values. */
+DWORD WINAPI WexAppsGetIcon( const char *icon_name, int size, DWORD *pixels, UINT *out_w, UINT *out_h );
+/* Forget cached icon lookup misses (call when application/icon folders change). */
+DWORD WINAPI WexAppsClearIconMisses(void);
 
 /* The computer's hardware for Device Manager: a UTF-8 report of the devices (sysfs, the udev database) and their
  * kernel modules (libkmod), one item per line; the format is described in dlls/wexhost/hardware.c.

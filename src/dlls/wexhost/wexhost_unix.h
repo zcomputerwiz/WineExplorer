@@ -124,8 +124,11 @@ extern BOOL wl_outputs_set(const WEX_DISPLAY_MODE *mode, DWORD *err);
 
 struct apps_list_params { ULONG64 buffer; DWORD size; DWORD needed; DWORD err; };
 struct apps_launch_params { char id[WEX_APP_ID_MAX]; DWORD err; };
+struct apps_icon_params { char icon[512]; int size; ULONG64 pixels; DWORD w; DWORD h; DWORD err; };
 extern NTSTATUS apps_list(void *args);
 extern NTSTATUS apps_launch(void *args);
+extern NTSTATUS apps_icon(void *args);
+extern NTSTATUS apps_clear_icon_misses(void *args);
 
 struct hw_list_params { ULONG64 buffer; DWORD size; DWORD needed; DWORD err; };
 extern NTSTATUS hw_list(void *args);

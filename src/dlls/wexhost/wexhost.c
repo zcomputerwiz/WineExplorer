@@ -77,6 +77,35 @@ DWORD WINAPI WexAppsLaunch( const WCHAR *id )
     return params.err;
 }
 
+DWORD WINAPI WexAppsGetIcon( const char *icon_name, int size, DWORD *pixels, UINT *out_w, UINT *out_h )
+{
+    struct apps_icon_params params = {0};
+    if (out_w) *out_w = 0;
+    if (out_h) *out_h = 0;
+    if (!icon_name || !*icon_name || !pixels || !out_w || !out_h) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    if (size < 8) size = 8;
+    if (size > 64) size = 64;
+    lstrcpynA( params.icon, icon_name, sizeof(params.icon) );
+    params.size = size;
+    params.pixels = (ULONG_PTR)pixels;
+    WEXHOST_CALL( apps_icon, &params );
+    if (!params.err)
+    {
+        *out_w = params.w;
+        *out_h = params.h;
+    }
+    return params.err;
+}
+
+DWORD WINAPI WexAppsClearIconMisses(void)
+{
+    struct init_params params = {0};
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( apps_clear_icon_misses, &params );
+    return params.err;
+}
+
 DWORD WINAPI WexDisplayGet(WEX_DISPLAY *display)
 {
     struct display_get_params params;
