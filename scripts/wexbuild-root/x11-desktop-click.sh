@@ -4,7 +4,8 @@
 # x11-desktop-click.sh: the desktop's icons with Folder Options' "Single-click to open an item", without a VM: an icon opens when the
 # button is released, not when it goes down and not after a drag; it stays where the user put it when a folder option changes; pointing at
 # an icon selects it, but not while a menu is open: "Delete" there deletes the icon the menu was opened for. Then a deletion with the
-# question and with the Recycle Bin off.
+# question and with the Recycle Bin off. Properties in the menu shows the file's page, also for a program, which must not start; a program that
+# is opened starts in its own folder.
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11deskclick-out}
@@ -17,6 +18,7 @@ own_x11_dir "$@"
 need_tools Xvfb xdotool import x86_64-w64-mingw32-gcc
 mkdir -p "$OUT" "$TOOLS"; rm -rf "$OUT/display" "$OUT"/*.png "$OUT/data"
 x86_64-w64-mingw32-gcc -municode -o "$TOOLS/shell-setting.exe" "$SELF_DIR/../shell-setting.c" -lshell32 >"$OUT/build.log" 2>&1 || tool_failed shell-setting "$OUT/build.log"
+x86_64-w64-mingw32-gcc -municode -mwindows -o "$TOOLS/start-mark.exe" "$SELF_DIR/../start-mark.c" >>"$OUT/build.log" 2>&1 || tool_failed start-mark "$OUT/build.log"
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINE_X11_RETAIN_DESKTOP=1
 export XDG_DATA_HOME=$OUT/data   # the Recycle Bin of this test only
 unset WAYLAND_DISPLAY DISPLAY
@@ -35,13 +37,14 @@ lab_step boot ./wine wineboot -i; timeout 60 ./server/wineserver -w
 lab_step reg-x11 ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d x11 /f
 lab_step reg-desktop ./wine reg add 'HKCU\Software\Wine\Explorer\Desktops\Default' /v EnableShell /t REG_DWORD /d 1 /f
 D=$(ls -d "$WINEPREFIX"/drive_c/users/"$(id -un)"/Desktop) || exit 2
-mkdir -p "$D/ddd"; for f in aaa bbb ccc; do echo $f >"$D/$f.txt"; done
+mkdir -p "$D/ddd"; for f in aaa bbb ccc; do echo $f >"$D/$f.txt"; done; cp "$TOOLS/start-mark.exe" "$D/eee.exe"
+MARK=$WINEPREFIX/drive_c/started.txt
 timeout 30 ./server/wineserver -w
 (timeout 900 ./wine explorer.exe /desktop=Default,1280x800 /shell >"$OUT/shell.log" 2>&1 &)
 till 120 'xwininfo -root -tree 2>/dev/null | grep -q "\"explorer.exe\".* 1280x[2-9][0-9]+"' || { echo "FAIL no taskbar"; echo "FAIL x11 desktop click"; exit 1; }
 sleep 5
-# five special folders, then the files by name, 81 pixels apart in the first column
-AAA="40 425" BBB="40 506" CCC="40 587" DDD="40 668"
+# five special folders, then the files by name, 81 pixels apart in the first column; the program is the first of the second one
+AAA="40 425" BBB="40 506" CCC="40 587" DDD="40 668" EEE="121 20"
 region() { import -window root -crop "$1" +repage -depth 8 rgb:- | sha256sum; }     # region WxH+X+Y
 opened() { xdotool search --onlyvisible --name '^ddd$' >/dev/null 2>&1; }
 option() { lab_step "option-$1-$2" ./wine "Z:$TOOLS/shell-setting.exe" "$@"; sleep 1.5; }
@@ -73,12 +76,25 @@ opened && bad "an icon dragged away and back opened" || ok "an icon dragged away
 away; xdotool click 1; before=$(region 81x81+0+405); xdotool mousemove $AAA; sleep 1.5; import -window root "$OUT/pointed.png"
 [ "$(region 81x81+0+405)" != "$before" ] && ok "pointing at an icon selects it" || bad "pointing at an icon does not select it"
 
+# Properties in the menu: the page of a file and of a program, and the program does not start
+page() { xdotool search --onlyvisible --name "$1.*Properties|Properties.*$1" 2>/dev/null | head -1; }
+for icon in "aaa $AAA" "eee $EEE"; do
+    set -- $icon; away; xdotool click 1; xdotool mousemove $2 $3 click 3; sleep 0.7; xdotool key r
+    till 40 '[ -n "$(page '$1')" ]' && ok "Properties in the menu shows the page of $1" || bad "Properties in the menu: no page of $1"
+    import -window root "$OUT/properties-$1.png"; w=$(page $1); [ -z "$w" ] || { xdotool windowfocus "$w" 2>/dev/null; xdotool key --window "$w" Escape; xdotool key Escape; }
+    till 20 '[ -z "$(page '$1')" ]' || bad "the page of $1 does not close"
+done
+[ ! -e "$MARK" ] && ok "Properties of a program does not start it" || bad "Properties of a program started it"
+rm -f "$MARK"; away; xdotool click 1; xdotool mousemove $EEE; sleep 0.3; xdotool click 1; till 60 '[ -s "$MARK" ]'; sleep 1
+[ "$(wc -l <"$MARK" 2>/dev/null)" = 1 ] && ok "a click starts the program once" || bad "a click on the program: $(wc -l <"$MARK" 2>/dev/null) starts"
+tr -d '\r' <"$MARK" 2>/dev/null | grep -qi 'desktop$' && ok "it starts in its own folder" || bad "it starts in $(cat "$MARK" 2>/dev/null)"
+
 # the menu of aaa, and before a choice the pointer rests on bbb, left of the menu
 away; xdotool click 1; xdotool mousemove $AAA click 3; sleep 0.2; xdotool mousemove 30 500; sleep 2; import -window root "$OUT/menu.png"
 xdotool key d; till 20 '[ ! -e "$D/aaa.txt" ]'; sleep 1; import -window root "$OUT/deleted.png"
 [ ! -e "$D/aaa.txt" ] && ok "Delete in the menu deletes the icon it was opened for" || bad "Delete in the menu: aaa.txt is still there"
 [ -e "$D/bbb.txt" ] && ok "and not the one under the pointer" || bad "Delete in the menu took bbb.txt, the icon under the pointer"
-[ -e "$D/ccc.txt" ] && [ -d "$D/ddd" ] && ok "and nothing else" || bad "another icon is gone"
+[ -e "$D/ccc.txt" ] && [ -d "$D/ddd" ] && [ -e "$D/eee.exe" ] && ok "and nothing else" || bad "another icon is gone"
 [ -e "$XDG_DATA_HOME/Trash/files/aaa.txt" ] && ok "it is in the Recycle Bin, without a question" || bad "aaa.txt is not in the Recycle Bin"
 [ "$(region 81x81+460+262)" = "$placed" ] && ok "the dragged icon stays after a deletion" || bad "the dragged icon moved after a deletion"
 

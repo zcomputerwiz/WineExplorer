@@ -11,20 +11,20 @@ window, `::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\::{21EC2020-3AEA-1069-A2DD-080
 ("Pick a category") with a "Switch to Classic View" task. Stock Wine's `control.exe` opens its own applet window.
 
 1. `control.exe` with no applet opens the Control Panel folder in Explorer (classic view first: shell32's folder).
-2. Category View: the nine categories and their task pages, drawn natively in our Explorer window like the task pane.
+2. Category View: the nine categories and their task pages, drawn natively in our Explorer window like the task pane. Not built (`OPEN_STEPS.md` OS-2).
 
 ## Applets (XP Professional, classic view)
 | XP item | Here | Plan |
 |---|---|---|
-| Accessibility Options (`access.cpl`) | missing | port ReactOS `access`; what Wine does not implement (StickyKeys, FilterKeys, ToggleKeys, MouseKeys, SoundSentry, SerialKeys) grayed |
+| Accessibility Options (`access.cpl`) | ours (ReactOS port, batch 1275) | works on X11; what is left: `OPEN_STEPS.md` OS-26 |
 | Add Hardware (`hdwwiz.cpl`) | - | left out: Linux finds hardware itself |
 | Add or Remove Programs (`appwiz.cpl`) | Wine's ("Add/Remove Programs") | XP name; XP look later (left band: Change or Remove / Add New / Windows Components / Program Access and Defaults) |
-| Administrative Tools | missing here; a folder of the Start menu's Programs (Event Viewer, Wine Configuration) | folder of the tools that exist (Data Sources (ODBC)); later |
-| Automatic Updates (`wuaucpl.cpl`) | ours | done (stage U3; grayed until `wex-update.service` ships, see `docs/UPDATES_WINDOWS.md`) |
+| Administrative Tools | missing here; a folder of the Start menu's Programs (Event Viewer, Wine Configuration) | folder of the tools that exist (Data Sources (ODBC)); `OPEN_STEPS.md` OS-24 |
+| Automatic Updates (`wuaucpl.cpl`) | ours | the window is done (stage U3) and gray until `wex-update.service` ships, which is in work (`docs/UPDATES_WINDOWS.md`, `OPEN_STEPS.md` OS-77) |
 | Date and Time (`timedate.cpl`) | ours | done |
 | Display (`desk.cpl`) | ours | done |
-| Folder Options | missing | port from ReactOS shell32 (`folder_options`, General / View / File Types); Offline Files tab grayed |
-| Fonts | missing | the Fonts folder (`C:\windows\Fonts`) |
+| Folder Options | ours, in shell32 | done (batch 1266): General, View, File Types; no Offline Files tab |
+| Fonts | missing | the Fonts folder (`C:\windows\Fonts`); `OPEN_STEPS.md` OS-24 |
 | Game Controllers (`joy.cpl`) | Wine's | keep |
 | Internet Options (`inetcpl.cpl`) | Wine's ("Internet Settings") | XP name |
 | Keyboard, Mouse (`main.cpl`) | ours | done |
@@ -32,12 +32,12 @@ window, `::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\::{21EC2020-3AEA-1069-A2DD-080
 | Network Setup Wizard | - | left out: NetworkManager |
 | Phone and Modem Options (`telephon.cpl`) | - | left out: no TAPI devices |
 | Power Options (`powercfg.cpl`) | ours | done; Alarms and UPS pages missing ("Power schemes" below) |
-| Printers and Faxes | Wine's Printers folder | check it lists the CUPS printers |
-| Regional and Language Options (`intl.cpl`) | ReactOS port | formats and location use Wine user locale overrides; non-Unicode system locale, code-page installation, and input-method controls are disabled; Languages details remain future work |
+| Printers and Faxes | Wine's Printers folder | lists the CUPS printers and adds one (batch 1275); `scripts/printers-check.sh` tests printing, not the folder |
+| Regional and Language Options (`intl.cpl`) | ReactOS port | formats and location use Wine user locale overrides; non-Unicode system locale, code-page installation, and input-method controls are disabled; Languages > Details is gray because the keyboard layouts come from the system |
 | Scanners and Cameras | - | left out for now (SANE later) |
-| Scheduled Tasks | - | later (Wine's task scheduler) |
+| Scheduled Tasks | - | later (Wine's task scheduler; `OPEN_STEPS.md` OS-24) |
 | Security Center, Windows Firewall | - | left out: not Windows' firewall or antivirus |
-| Sounds and Audio Devices (`mmsys.cpl`) | ours | done |
+| Sounds and Audio Devices (`mmsys.cpl`) | ours | done but for the default devices, which are gray (`OPEN_STEPS.md` OS-135) |
 | Speech (`sapi.cpl`) | - | later, if Wine's SAPI speaks |
 | System (`sysdm.cpl`) | ours | done |
 | Taskbar and Start Menu | in Explorer | Control Panel item opening the taskbar properties |
@@ -66,8 +66,8 @@ all took effect, and the tab showed the new state.
 ## Sound (2026-12-23)
 
 Everything that sets or shows a volume goes through `wexhost`'s `WexAudio*` functions (`src/dlls/wexhost/audio.c`), a client
-of the pulse protocol: `sndvol32`, the speaker in the notification area (`stobject`), and for `mmsys.cpl` the default
-playback and recording device. Why libpulse:
+of the pulse protocol: `sndvol32` and the speaker in the notification area (`stobject`). Not yet `mmsys.cpl`: its default devices are gray and its
+volume page still starts `wpctl` or `pactl` (2026-12-26, `OPEN_STEPS.md` OS-135). Why libpulse:
 
 - PipeWire (`pipewire-pulse`) and PulseAudio both speak it, and `winepulse.drv` needs the library anyway, so there is no
   new dependency; the PipeWire library would leave PulseAudio out, and there is no D-Bus interface;

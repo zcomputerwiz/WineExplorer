@@ -168,8 +168,8 @@ scripts/test_session_supervisor.sh      sh:scripts/test_session_supervisor.sh
 scripts/vmtest.py                       py:scripts/test_safemode.py
 
 # static unit tests of the helper scripts (seconds each; before 2026-12-09 no rule ran them)
-scripts/wex-components.py               py:scripts/test_component_review.py,py:scripts/test_component_terms.py,py:scripts/test_component_recovery.py,py:scripts/test_component_powershell.py,py:scripts/test_component_runtime_artifacts.py,py:scripts/test_component_uwp_xaml.py,py:scripts/test_component_uwp_frameworks.py,py:scripts/test_runtime_repairs.py,normalsuite
-scripts/test_component_*.py             py:scripts/test_component_review.py,py:scripts/test_component_terms.py,py:scripts/test_component_recovery.py,py:scripts/test_component_powershell.py,py:scripts/test_component_runtime_artifacts.py,py:scripts/test_component_uwp_xaml.py,py:scripts/test_component_uwp_frameworks.py
+scripts/wex-components.py               py:scripts/test_component_review.py,py:scripts/test_component_terms.py,py:scripts/test_component_recovery.py,py:scripts/test_component_newer.py,py:scripts/test_component_powershell.py,py:scripts/test_component_runtime_artifacts.py,py:scripts/test_component_uwp_xaml.py,py:scripts/test_component_uwp_frameworks.py,py:scripts/test_runtime_repairs.py,normalsuite
+scripts/test_component_*.py             py:scripts/test_component_review.py,py:scripts/test_component_terms.py,py:scripts/test_component_recovery.py,py:scripts/test_component_newer.py,py:scripts/test_component_powershell.py,py:scripts/test_component_runtime_artifacts.py,py:scripts/test_component_uwp_xaml.py,py:scripts/test_component_uwp_frameworks.py
 scripts/test_runtime_repairs.py         py:scripts/test_runtime_repairs.py
 scripts/wexcommon.py                    py:scripts/test_wexcommon.py,normalsuite
 scripts/test_wexcommon.py               py:scripts/test_wexcommon.py

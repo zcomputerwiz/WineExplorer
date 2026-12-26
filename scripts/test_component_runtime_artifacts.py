@@ -548,24 +548,18 @@ class D3DCompiler47ArtifactTests(unittest.TestCase):
         for name in ('msedgewebview2.exe', 'msedge.dll'):
             with open(base / name, 'wb') as out:
                 out.truncate(2 * 1024 * 1024)
-        values = ''.join(f'"{name}"=dword:{data:08x}\n' for name, data in c.WEBVIEW2_POLICY)
         client = (r'[Software\\Wow6432Node\\Microsoft\\EdgeUpdate\\Clients\\' + meta['client_guid'] + '] 1\n'
                   '"pv"="' + meta['release'] + '"\n\n')
-        parent = r'[Software\\Policies\\Microsoft\\EdgeUpdate] 1' + '\n'
-        child = r'[Software\\Policies\\Microsoft\\EdgeUpdate\\ClientState] 1' + '\n'
         registry = self.machine / 'system.reg'
-        # the policy values in a subkey right after the (empty) policy key do not count
-        registry.write_text(parent + '\n' + child + values + '\n' + client, encoding='utf-8')
-        with self.assertRaisesRegex(ValueError, 'update policy'):
-            c.verify_webview2_artifacts(self.machine)
-        # nor does a version in the key after the client's
-        registry.write_text(parent + values + '\n' + client.replace('"pv"', '[Other] 1\n"pv"'), encoding='utf-8')
-        with self.assertRaisesRegex(ValueError, 'not registered'):
-            c.verify_webview2_artifacts(self.machine)
-        registry.write_text(parent + values + '\n' + child + '\n' + client, encoding='utf-8')
+        # a version in the key after the client's does not count, nor one in a subkey of it
+        for other in (r'[Other] 1', client.split(']')[0] + r'\\CurrentState] 1'):
+            registry.write_text(client.replace('"pv"', other + '\n"pv"'), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'not registered'):
+                c.verify_webview2_artifacts(self.machine)
+        registry.write_text(client, encoding='utf-8')
         c.verify_webview2_artifacts(self.machine)
 
-    def test_edge_verification_needs_its_files_registration_and_policy(self):
+    def test_edge_verification_needs_its_files_and_registration(self):
         meta = c.COMPONENTS_METADATA['edge']
         base = self.machine / 'drive_c/Program Files (x86)/Microsoft'
         for name in meta['artifacts']:
@@ -575,15 +569,13 @@ class D3DCompiler47ArtifactTests(unittest.TestCase):
                 out.truncate(2 * 1024 * 1024)
         client = (r'[Software\\Wow6432Node\\Microsoft\\EdgeUpdate\\Clients\\' + meta['client_guid'] + '] 1\n'
                   '"pv"="' + meta['release'] + '"\n\n')
-        parent = r'[Software\\Policies\\Microsoft\\EdgeUpdate] 1' + '\n'
         registry = self.machine / 'system.reg'
-        # WebView2's policy alone does not stop Edge's updates
-        webview2 = ''.join(f'"{name}"=dword:{data:08x}\n' for name, data in c.WEBVIEW2_POLICY)
-        registry.write_text(parent + webview2 + '\n' + client, encoding='utf-8')
-        with self.assertRaisesRegex(ValueError, 'Microsoft Edge update policy'):
+        # WebView2's registration is not Edge's
+        registry.write_text(client.replace(meta['client_guid'], c.COMPONENTS_METADATA['webview2']['client_guid']),
+                            encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'Microsoft Edge is not registered'):
             c.verify_webview2_artifacts(self.machine, 'edge')
-        values = webview2 + f'"Update{meta["client_guid"]}"=dword:00000000\n'
-        registry.write_text(parent + values + '\n' + client, encoding='utf-8')
+        registry.write_text(client, encoding='utf-8')
         c.verify_webview2_artifacts(self.machine, 'edge')
         (base / meta['artifacts'][0]).unlink()
         with self.assertRaisesRegex(ValueError, 'Microsoft Edge file missing'):
