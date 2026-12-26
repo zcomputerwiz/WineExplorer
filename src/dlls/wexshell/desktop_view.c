@@ -2345,9 +2345,9 @@ static void execute_item(DESKTOP_ITEM *item)
     }
 
     /* 3. General file / shortcut / application */
-    ShellExecuteW(NULL, L"open", item->target_path,
-                  item->arguments[0] ? item->arguments : NULL,
-                  NULL, SW_SHOWNORMAL);
+    lstrcpynW(param, item->target_path, ARRAY_SIZE(param));
+    PathRemoveFileSpecW(param);     /* it starts in its own folder, as on Windows */
+    ShellExecuteW(NULL, L"open", item->target_path, item->arguments[0] ? item->arguments : NULL, param, SW_SHOWNORMAL);
 }
 
 static BOOL clipboard_can_paste(void)
@@ -2788,7 +2788,7 @@ static void show_item_context_menu(HWND hwnd, DESKTOP_ITEM *item, POINT pt)
         else if (is_recycle_bin)
             SHObjectProperties(hwnd, SHOP_FILEPATH, L"::{645FF040-5081-101B-9F08-00AA002F954E}", NULL);
         else
-            ShellExecuteW(NULL, L"properties", item->target_path, NULL, NULL, SW_SHOWNORMAL);
+            SHObjectProperties(hwnd, SHOP_FILEPATH, item->target_path, NULL);
         break;
     }
 }

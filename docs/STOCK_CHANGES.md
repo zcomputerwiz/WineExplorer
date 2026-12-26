@@ -94,6 +94,13 @@ Built in the WoW64 tree. Before/after results and the remaining fixture limitati
 * B18, `dlls/msi/source.c`, `tests/source.c`: reject `MSIINSTALLCONTEXT_ALL` in source enumeration rather than returning an unknown product.
 * B98, `dlls/msxml3/xpath.c`, `tests/domdoc.c`: reject consecutive unary minus tokens without intervening space in the version 3 DOM; retain the measured version 6 behavior.
 
+## shell32: SHObjectProperties shows the pages of a file (B400, batch 1275, 2026-12-26)
+
+* `dlls/shell32/shellord.c` (`SHObjectProperties`, new `show_file_properties`): with `SHOP_FILEPATH` the context menu's "properties" of the item, on a thread of its own, so that the caller goes on. Until now only the Recycle Bin's. `SHOP_PRINTERNAME`, `SHOP_VOLUMEGUID` and
+  a start page stay stubs.
+* `dlls/shell32/shlview_cmenu.c`, `get_filetype`: a file whose extension has no class left a buffer unset.
+* Test: `scripts/wexbuild-root/x11-desktop-click.sh`.
+
 ## server: a list of monitors that is wrong (Wine branch `claude/monitor-list-check`, 2026-12-25)
 
 * `server/window.c`, `server/user.h`: a movement of the mouse over an active monitor without a size, or a window without a DPI, no longer divides by zero, which ended the server. A display source can be attached without a mode for a moment.
