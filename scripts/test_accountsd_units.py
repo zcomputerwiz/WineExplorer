@@ -100,7 +100,11 @@ check('unit_on wex-accountsd.socket' in setup, 'setup: enables the socket')
 # a reload of systemd costs seconds on a slow machine, and "systemctl enable" makes one unless told not to
 package = read('installer/package-wine.sh')
 postinst = package[package.index("cat > \"$STAGE_SESSION/DEBIAN/postinst\""):package.index("chmod 755 \"$STAGE_SESSION/DEBIAN/postinst\"")]
-for name, text in (('setup', setup), ('the package', postinst)):
+# machine_root_dropin has a reload of its own: only when the machine root has changed, and before session 0 starts again
+dropin = re.search(r'^machine_root_dropin\(\).*?^}$', setup, re.M | re.S).group(0)
+check(dropin.count('systemctl daemon-reload') == 1 and dropin.count('|| return 0') == 2,
+      'setup: the machine root\'s drop-ins reload systemd only when one has changed')
+for name, text in (('setup', setup.replace(dropin, '')), ('the package', postinst)):
     lines = [line.strip() for line in text.splitlines() if not line.strip().startswith('#')]
     check(sum('systemctl daemon-reload' in line for line in lines) == 1, name + ': one reload of systemd')
     enables = [line for line in lines if re.search(r'systemctl (--global )?enable', line)]
