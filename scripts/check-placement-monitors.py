@@ -48,6 +48,9 @@ for log in sys.argv[1:]:
                     block.append(k)
                 differs = [k.strip() for k in block if k.startswith("  differs")]
                 check(f"{l}: a second window with it", differs, [])
+                for k in block:   # a minimized window that comes back maximized does so on its own monitor (BINT-115)
+                    if p := re.match(r"  read, restored once: .*, window (\S+)", k):
+                        r = rect(p[1]); check(f"{l}: restored to maximized on", max(monitors, key=lambda m: overlap(m[0], r))[0], mon)
         elif m := re.match(r"without the bars, (monitor \d+): work (\S+), at the start (\S+)", l): check(f"the bars are gone, {m[1]}", m[2], m[3])
         elif m := re.match(r"set (.*): normal (\S+), show (\d+)", l):
             given = rect(m[2]); o = offset(given); p = re.match(r"  is: show \d+ flags \w+ normal (\S+) .*, window (\S+)", lines[i + 1])

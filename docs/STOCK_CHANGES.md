@@ -12743,3 +12743,12 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   there; it is seen now, but goes with the window behind it.
 - Focus: showing such a window with `SW_SHOWNA` leaves the active window alone (checked by the test).
 - Test: `scripts/wexbuild-root/wayland-frameless-windows.sh`.
+
+## win32u: a minimized window comes back maximized on its own monitor (BINT-116, Wine branch `claude/wayland-start-maximized`, 2026-12-25)
+
+- `dlls/win32u/window.c`, `window_min_maximize`: a minimized window that is to be maximized when it is restored asks for its maximized size
+  before `WS_MINIMIZE` is taken off. Its monitor is then the one of its normal rectangle. Afterwards it was looked for with the icon's place, which
+  is on no monitor, and the primary one was taken. The program gets `WM_GETMINMAXINFO` while it still counts as minimized, as it does already
+  with `SW_MAXIMIZE`.
+- `dlls/user32/tests/win.c` (`test_window_placement_monitors`): such a window on each monitor.
+- Test: `scripts/wexbuild-root/x11-two-monitors.sh` (`PARTS=place`), `scripts/check-placement-monitors.py`.
