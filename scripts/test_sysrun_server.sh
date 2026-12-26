@@ -1280,6 +1280,11 @@ register_profiles()
         bash "$SRC/scripts/wex-register-profiles.sh" "$ADM" "$STD" || fail "B221: wex-register-profiles $ADM $STD"
     [ "$(grep -c . "$ROOT/profiles-registered" 2>/dev/null)" = 2 ] ||
         { cat "$ROOT/profiles-registered" >&2 2>/dev/null || true; fail "B221: the two profiles were not registered"; }
+    # B304: the same script makes each account's temporary folder in the machine root, closed to other accounts
+    for u in "$ADM" "$STD"; do
+        [ -d "$M/drive_c/users/$u/AppData/Local/Temp" ] && [ "$(stat -c '%U:%G %a' "$M/drive_c/users/$u")" = "$ADMINS_USER:$GRP 2770" ] ||
+            { ls -la "$M/drive_c/users" "$M/drive_c/users/$u" >&2 || true; fail "B304: the folder of $u in the machine root"; }
+    done
     echo "B221: registered the profiles of $ADM and $STD"
 }
 register_profiles
@@ -6551,18 +6556,24 @@ el_temp_case()   # name expected-TEMP-prefix
     [ "$(el_fact "$EL/out.tc" tmp)" = "$t" ] || { cat "$EL/out.tc" >&2; fail "$name: TMP differs from TEMP"; }
 }
 B221_FALLBACK_LOG='is not an existing folder (is the profile in ProfileList?)'
-# B303: the broker creates no folder of the token's block, and the elevated process runs in the machine root, where
-# the fixture has no C:\users\<requester>\AppData\Local\Temp (nothing provisions it there): TEMP is then the
-# Windows directory's temp. Where the folder exists, TEMP stays the profile's.
-if [ -d "$M/drive_c/users/$ADM/AppData/Local/Temp" ]; then
-    el_temp_case c7_msi_elevated_temp_with_the_profile_registered "C:\\users\\$ADM\\"
-    ! grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" 2>/dev/null || { cat "$EL/broker.log" >&2; fail "the broker fell back with the profile's temp present"; }
-else
-    el_temp_case c7_msi_elevated_temp_with_the_profile_registered 'C:\windows\temp'
-    [ "$(el_fact "$EL/out.tc" userprofile)" = "C:\\users\\$ADM" ] || { cat "$EL/out.tc" >&2; fail "USERPROFILE is not the requester's profile"; }
-    [ ! -e "$M/drive_c/users/$ADM/AppData/Local/Temp" ] || fail "B303: the broker created the profile's temp"
-fi
+# B304: the elevated process runs in the machine root, where wex-register-profiles.sh made C:\users\<requester>\AppData\Local\Temp:
+# TEMP is the profile's
+[ -d "$M/drive_c/users/$ADM/AppData/Local/Temp" ] || fail "B304: the requester has no temporary folder in the machine root"
+el_temp_case c7_msi_elevated_temp_with_the_profile_registered "C:\\users\\$ADM\\"
+! grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" 2>/dev/null || { cat "$EL/broker.log" >&2; fail "the broker fell back with the profile's temp present"; }
+[ "$(el_fact "$EL/out.tc" userprofile)" = "C:\\users\\$ADM" ] || { cat "$EL/out.tc" >&2; fail "USERPROFILE is not the requester's profile"; }
 ok c7_msi_elevated_temp_with_the_profile_registered
+# what an elevated program leaves there is for the user, not for other accounts
+echo left > "$M/drive_c/users/$ADM/AppData/Local/Temp/b304"; chmod 644 "$M/drive_c/users/$ADM/AppData/Local/Temp/b304"
+run_as "$STD" cat "$M/drive_c/users/$ADM/AppData/Local/Temp/b304" >/dev/null 2>&1 && fail "B304: another account reads the requester's temporary folder"
+rm -f "$M/drive_c/users/$ADM/AppData/Local/Temp/b304"
+ok c7_msi_elevated_temp_is_closed_to_other_accounts
+# B303: with the folder gone the broker makes none: TEMP is the Windows directory's temp
+mv "$M/drive_c/users/$ADM/AppData/Local/Temp" "$M/drive_c/users/$ADM/AppData/Local/Temp.b303"
+el_temp_case c7_msi_elevated_temp_without_the_folder 'C:\windows\temp'
+[ ! -e "$M/drive_c/users/$ADM/AppData/Local/Temp" ] || fail "B303: the broker created the profile's temp"
+mv "$M/drive_c/users/$ADM/AppData/Local/Temp.b303" "$M/drive_c/users/$ADM/AppData/Local/Temp"
+ok c7_msi_elevated_temp_without_the_folder_is_the_windows_directorys
 # B302: ProfileList is session 0's, so a profile taken away or registered in mid-session counts at once: in the
 # user's own programs, in elevated ones and in the broker's block (B221's F3). The user's Volatile Environment,
 # which can give the block a USERPROFILE too, is cleared for it
