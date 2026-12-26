@@ -62,12 +62,13 @@ static BOOL identify_caller( HANDLE pipe, HANDLE process, struct client *client,
     }
     if (identified)
     {
-        /* the opener's identity stays; what an elevated or closed token takes from it could change */
-        if (caller.elevated == client->elevated && caller.packaged == client->packaged) return TRUE;
+        /* the opener's identity stays; who writes now may be narrowed, and an elevated or closed token takes the package away */
+        if (caller.elevated == client->elevated && caller.packaged == client->packaged && caller.kind == client->kind) return TRUE;
         WARN( "pid %#lx: not the caller that it was: refused\n", caller.pid );
         return FALSE;
     }
     client->elevated = caller.elevated;
+    client->kind = caller.kind;
     client->packaged = caller.packaged;
     if (caller.packaged)
     {

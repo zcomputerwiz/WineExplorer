@@ -15,6 +15,8 @@
  *   brokertest elevated FAMILY OUTDIR   started by main with its full token: it may open, the Host it starts may not host or launch
  *   brokertest handover PID PIPE PIPE OUTDIR  started by main with its full token: writes into two connections that main opened, and lends
  *                                       main one of its own
+ *   brokertest lend OUTDIR              the same with elevation enforced, where the handover role is started by hand: its arguments are in lend.txt
+ *   brokertest cost OUTDIR              the time of a thousand messages, one after the other
  *   brokertest starthost FAMILY OUTDIR  an ordinary Host for the elevated role, where that is started by hand (a machine with
  *                                       elevation enforced: nothing else shows how the broker treats an elevated client)
  *   brokertest impersonate OUTDIR       the same machine: an ordinary program that impersonates its linked token
@@ -1622,7 +1624,7 @@ static int run_handover( WCHAR *argv[] )
     return 0;
 }
 
-static void handed_over_connections(void)
+static void handed_over_connections( BOOL by_hand )
 {
     struct endpoint fresh, used, lent;
     int ended[2] = { 0 }, served[2] = { 0 };
@@ -1633,9 +1635,20 @@ static void handed_over_connections(void)
 
     if (ep_dynamic( &used, NULL ) && good_request( &used ) && good_request( &used ) && ep_dynamic( &fresh, NULL ))
     {
-        swprintf( args, ARRAY_SIZE(args), L"handover %lu %lu %lu \"%ls\"", GetCurrentProcessId(), HandleToULong( fresh.pipe ),
-                  HandleToULong( used.pipe ), outdir );
-        if ((process = spawn_elevated( args ))) text = read_file( L"handover.txt", deadline( 30000 ) );
+        if (by_hand)
+        {
+            char line[100];
+
+            snprintf( line, sizeof(line), "handover %lu %lu %lu\n", GetCurrentProcessId(), HandleToULong( fresh.pipe ), HandleToULong( used.pipe ) );
+            write_file( L"lend.txt", line );
+            text = read_file( L"handover.txt", 60000 );
+        }
+        else
+        {
+            swprintf( args, ARRAY_SIZE(args), L"handover %lu %lu %lu \"%ls\"", GetCurrentProcessId(), HandleToULong( fresh.pipe ),
+                      HandleToULong( used.pipe ), outdir );
+            if ((process = spawn_elevated( args ))) text = read_file( L"handover.txt", deadline( 30000 ) );
+        }
     }
     check( text && sscanf( text, "ended %d %d served %d %d lent %lu", &ended[0], &ended[1], &served[0], &served[1], &handle ) == 5,
            "handed over: the elevated program got the connections: %s", text ? text : "(nothing)" );
@@ -1790,6 +1803,28 @@ static void elevated_clients( const WCHAR *family )
     text = read_file( L"host-ready.txt", 10000 );
     check( text && !strcmp( text, "hosted 0x80070005 launch 0x80070005\n" ), "an elevated application may not host or launch: %s", text ? text : "(nothing)" );
     free( text );
+}
+
+/* what the broker asks about a caller at each message costs: HOST of a desktop program is the shortest question that is answered */
+static int run_cost(void)
+{
+    LARGE_INTEGER start, end, freq;
+    unsigned int i, round;
+    struct endpoint ep;
+    struct msg m;
+
+    if (!ep_connect( &ep, 10000 )) return 11;
+    QueryPerformanceFrequency( &freq );
+    for (round = 0; round < 5; round++)
+    {
+        QueryPerformanceCounter( &start );
+        for (i = 0; i < 1000; i++)
+            if (!send_raw( &ep, APPSERVICE_HOST, 0, i + 1, 0, 0, 0, NULL, 0 ) || !wait_for( &ep, APPSERVICE_HOSTED, ~0u, &m, 5000 )) return 12;
+        QueryPerformanceCounter( &end );
+        printf( "cost: %u us for a message and its answer\n", (unsigned int)((end.QuadPart - start.QuadPart) * 1000 / freq.QuadPart) );
+    }
+    ep_close( &ep );
+    return 0;
 }
 
 static int run_main( const WCHAR *family )
@@ -1995,7 +2030,7 @@ static int run_main( const WCHAR *family )
     open_flood( family );
 
     elevated_clients( family );
-    handed_over_connections();
+    handed_over_connections( FALSE );
 
     /* a second broker does not take the pipe */
     {
@@ -2025,6 +2060,18 @@ int wmain( int argc, WCHAR *argv[] )
     {
         wcscpy( outdir, argv[3] );
         return run_elevated( argv[2] );
+    }
+    if (argc >= 3 && !wcscmp( argv[1], L"lend" ))
+    {
+        wcscpy( outdir, argv[2] );
+        handed_over_connections( TRUE );
+        printf( failures ? "FAILURES %d\n" : "ALL PASS\n", failures );
+        return failures ? 1 : 0;
+    }
+    if (argc >= 3 && !wcscmp( argv[1], L"cost" ))
+    {
+        wcscpy( outdir, argv[2] );
+        return run_cost();
     }
     if (argc >= 6 && !wcscmp( argv[1], L"handover" ))
     {
