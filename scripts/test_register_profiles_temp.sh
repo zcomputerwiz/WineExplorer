@@ -15,6 +15,8 @@ T=$(mktemp -d "${1:-/tmp}/register-temp.XXXXXX") || exit 2
 GROUP="wexrt$$"
 OWN="wexrto$$"
 OTHER="wexrtp$$"
+BOB="wexrtb$$"
+CAROL="wexrtc$$"
 ADMINS="wexrta$$"
 USR="wexrtu$$"
 passed=0
@@ -27,6 +29,10 @@ cleanup()
     userdel "$USR" 2>/dev/null
     userdel "$OWN" 2>/dev/null
     userdel "$OTHER" 2>/dev/null
+    userdel "$CAROL" 2>/dev/null
+    userdel "$BOB" 2>/dev/null
+    groupdel "$CAROL" 2>/dev/null
+    groupdel "$BOB" 2>/dev/null
     userdel "$ADMINS" 2>/dev/null
     groupdel "$GROUP" 2>/dev/null
 }
@@ -212,6 +218,68 @@ fresh root
 python3 -I "$T/pass.py" "$M" "$GROUP" nobody "$ADMINS" > "$T/out" 2>&1 || fail "the permission pass with root's own folders"
 [ "$(stat -c %a "$M/drive_c/users/wexsetup" "$M/drive_c/users/Public" | tr '\n' ' ')" = "2775 2775 " ] || fail "root's own folders stayed closed"
 ok "the permission pass still opens setup's own folders"
+
+# the group's entry goes with the account: the next account may get the number of a deleted group
+people() # NAME:active or NAME:tombstone ...: the map
+{
+    local p n=1100
+    echo 'WEXACCOUNTS 2 3 1030 11 22 33' > "$T/map.people"
+    for p in "$@"; do n=$((n + 1)); echo "${p%:*} $(id -u "${p%:*}" 2>/dev/null || echo 1999) k$n ${p#*:} local 21 11 22 33 $n" >> "$T/map.people"; done
+}
+WEX_ACCOUNTS_MAP="$T/map.people"
+for owner in root "$ADMINS"; do
+    fresh "$owner"
+    install -d -m 2775 -o "$owner" -g "$GROUP" "$M/drive_c/users/Public"
+    setfacl -m "g:$OTHER:r-x" "$M/drive_c/users/Public"
+    useradd -M -U -s /bin/bash "$BOB" || fail "the account bob"
+    number=$(id -u "$BOB"); group=$(id -g "$BOB")
+    people "$BOB:active" "$OWN:active"
+    run || fail "the run with bob"
+    d="$M/drive_c/users/$BOB"
+    echo secret > "$d/AppData/Local/Temp/left"; chmod 644 "$d/AppData/Local/Temp/left"
+    as_user "$BOB" cat "$d/AppData/Local/Temp/left" || fail "bob cannot look into his folder"
+    own=$(getfacl -cp "$M/drive_c/users/$OWN"); public=$(getfacl -cp "$M/drive_c/users/Public"); was=$(getfacl -cpn "$d")
+    # folders that are not ours to change, and a link to one that has such an entry
+    install -d -m 750 -o "$USR" "$M/drive_c/users/theirs"; setfacl -m "g:$group:r-x" "$M/drive_c/users/theirs"
+    install -d -m 750 "$OUTSIDE/there"; setfacl -m "g:$group:r-x" "$OUTSIDE/there"; ln -s "$OUTSIDE/there" "$M/drive_c/users/link"
+    theirs=$(getfacl -cpn "$M/drive_c/users/theirs" "$OUTSIDE/there")
+
+    userdel "$BOB"; groupdel "$BOB" 2>/dev/null
+    groupadd -g "$group" "$CAROL" && useradd -M -u "$number" -g "$CAROL" -s /bin/bash "$CAROL" || fail "carol with bob's number"
+    people "$BOB:tombstone" "$CAROL:active" "$OWN:active"
+    as_user "$CAROL" cat "$d/AppData/Local/Temp/left" || fail "carol does not have what is to be taken from her"
+    run "$CAROL" || fail "the run with carol"
+    as_user "$CAROL" ls "$d" && fail "carol, with bob's number, can list his folder"
+    as_user "$CAROL" cat "$d/AppData/Local/Temp/left" && fail "carol, with bob's number, can read what his elevated programs left"
+    as_user "$CAROL" ls "$M/drive_c/users/$CAROL" || fail "carol cannot look into her own folder"
+    [ "$(getfacl -cpn "$d")" = "$(grep -v "^group:$group:" <<<"$was")" ] || { getfacl -cpn "$d" >&2; fail "more than bob's entry changed"; }
+    [ "$own" = "$(getfacl -cp "$M/drive_c/users/$OWN")" ] && [ "$public" = "$(getfacl -cp "$M/drive_c/users/Public")" ] || fail "another folder changed with bob's"
+    [ "$theirs" = "$(getfacl -cpn "$M/drive_c/users/theirs" "$OUTSIDE/there")" ] || fail "a user's folder or one behind a link was changed"
+    ok "bob is deleted: carol, who got his number, cannot look into his folder, owner $owner"
+    before=$(state "$M"; getfacl -RcpP "$M/drive_c/users"); run
+    [ "$before" = "$(state "$M"; getfacl -RcpP "$M/drive_c/users")" ] || fail "the run after that changed something"
+
+    useradd -M -U -s /bin/bash "$BOB" || fail "bob again"
+    people "$CAROL:active" "$BOB:active" "$OWN:active"
+    run || fail "the run with bob again"
+    as_user "$BOB" cat "$d/AppData/Local/Temp/left" || fail "bob, made again, cannot look into his folder"
+    as_user "$BOB" sh -c "echo x > '$d/x'" && fail "bob, made again, can write"
+    as_user "$CAROL" ls "$d" && fail "carol can look into the folder of bob, made again"
+    ok "bob, made again under his name, has his entry back, owner $owner"
+
+    # the group is no longer the account's own; the mask stays what it is
+    chmod g-w "$d"; mask=$(getfacl -cp "$d" | grep '^mask')
+    usermod -aG "$BOB" "$OTHER"; run
+    as_user "$OTHER" ls "$d" && fail "another member of bob's group can look in"
+    as_user "$BOB" ls "$d" && fail "the entry of a group with two members stayed"
+    gpasswd -d "$OTHER" "$BOB" >/dev/null; run
+    as_user "$BOB" ls "$d" || fail "bob does not have the entry again when his group is his own again"
+    usermod -g "$BOB" "$CAROL"; run
+    as_user "$CAROL" ls "$d" && fail "somebody with bob's group as the primary one can look in"
+    [ "$mask" = "$(getfacl -cp "$d" | grep '^mask')" ] || fail "the mask changed"
+    ok "a second member of bob's group, and one with it as the primary group, owner $owner"
+    userdel "$CAROL"; userdel "$BOB" 2>/dev/null; groupdel "$CAROL" 2>/dev/null; groupdel "$BOB" 2>/dev/null
+done
 WEX_ACCOUNTS_MAP="$T/map"
 
 # the account that the tree belongs to is the one that sysrun.conf names, not a fixed one

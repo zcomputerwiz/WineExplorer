@@ -81,12 +81,15 @@ s0_reg()
 # system group has all rights: elevated programs and session 0. The account itself, not elevated, may look in but not write, by
 # its group, if that is its own; an entry for the account would come before the group's and take the elevated programs' rights
 # from them. A folder of an older version is closed at the next run; one that is closed already stays as it is.
-make_temp()   # name of the folder, name in the accounts map
+# That entry must not outlive the account: the next new group may get the number of a deleted one. So every run looks at all folders
+# in users/ (--entries, with all accounts of the map): the entry goes where the folder belongs to no active account and where the
+# group is not the account's own any more, and an account that is there again gets it back. The mask stays as it is.
+make_temp()   # name of the folder, name in the accounts map; or --entries and these two of every account
 {
-    python3 -I - "$MACHINE_ROOT" "$ADMINS" "$1" "$2" <<'MAKETEMP'
+    python3 -I - "$MACHINE_ROOT" "$ADMINS" "$@" <<'MAKETEMP'
 import errno, grp, os, pwd, stat, struct, sys
 
-root, admins, account, mapped = sys.argv[1:5]
+root, admins, account = sys.argv[1:4]
 ACL = 'system.posix_acl_access'
 USER_OBJ, GROUP_OBJ, GROUP, MASK, OTHER, NO_ID = 1, 4, 8, 16, 32, 0xFFFFFFFF
 FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -104,7 +107,7 @@ class Refused(Exception):
     pass
 
 
-def own_group():
+def own_group(account, mapped):
     """the group that only this account is in, or None (a domain account, or one in a shared group)"""
     try:
         user = pwd.getpwnam(account)
@@ -116,11 +119,19 @@ def own_group():
     return None if any(other.pw_gid == user.pw_gid and other.pw_name != account for other in pwd.getpwall()) else user.pw_gid
 
 
+def read_acl(fd):
+    return {(tag, number): rights for tag, rights, number in struct.iter_unpack('<HHI', os.getxattr(fd, ACL)[4:])}
+
+
+def write_acl(fd, entries):
+    os.setxattr(fd, ACL, struct.pack('<I', 2) + b''.join(struct.pack('<HHI', tag, rights, number)
+                                                       for (tag, number), rights in sorted(entries.items())))
+
+
 def close_to_others(fd):
     mode = os.fstat(fd).st_mode
     try:
-        data = os.getxattr(fd, ACL)
-        entries = {(tag, number): rights for tag, rights, number in struct.iter_unpack('<HHI', data[4:])}
+        entries = read_acl(fd)
     except OSError as error:
         if error.errno == errno.EOPNOTSUPP:
             os.fchmod(fd, stat.S_IMODE(mode) & ~7)
@@ -129,11 +140,10 @@ def close_to_others(fd):
             raise
         entries = {(USER_OBJ, NO_ID): mode >> 6 & 7, (GROUP_OBJ, NO_ID): mode >> 3 & 7}
     entries[OTHER, NO_ID] = 0
-    group = own_group()
+    group = own_group(account, sys.argv[4])
     if group is not None and entries.setdefault((MASK, NO_ID), entries[GROUP_OBJ, NO_ID] | 5) & 5 == 5:
         entries[GROUP, group] = 5
-    os.setxattr(fd, ACL, struct.pack('<I', 2) + b''.join(struct.pack('<HHI', tag, rights, number)
-                                                       for (tag, number), rights in sorted(entries.items())))
+    write_acl(fd, entries)
 
 
 def make(parent, name, mode):
@@ -176,6 +186,50 @@ def enter(parent, name, path, create, closed=False):
     return fd
 
 
+def check_entries(users, accounts):
+    """accounts: the name in the map by the folder's name"""
+    system = os.fstat(users).st_gid
+    for name in sorted(os.listdir(users)):
+        if name.lower() == 'public':
+            continue
+        try:
+            fd = enter(users, name, name, False)
+        except (Refused, OSError):      # not a folder of ours: it has no entry of ours
+            continue
+        try:
+            entries = read_acl(fd)
+            if (MASK, NO_ID) not in entries:
+                continue
+            group = own_group(name, accounts[name]) if name in accounts else None
+            # the entry that this script makes: a group beside the system's that may read and enter
+            wanted = {(tag, number): rights for (tag, number), rights in entries.items()
+                      if tag != GROUP or rights != 5 or number in (system, group)}
+            if group is not None and not entries[OTHER, NO_ID]:
+                wanted.setdefault((GROUP, group), 5)
+            if wanted != entries:
+                write_acl(fd, wanted)
+                print('%s in the machine root: the groups with rights beside the owner\'s were %s, are %s' % (ascii(name), *(
+                    [number for tag, number in sorted(some) if tag == GROUP] for some in (entries, wanted))))
+        except OSError as error:
+            if error.errno not in (errno.ENODATA, errno.EOPNOTSUPP):
+                print('the rights on the folder %s in the machine root: %s' % (ascii(name), error))
+        finally:
+            os.close(fd)
+
+
+if account == '--entries':
+    accounts = {}
+    for name, mapped in zip(sys.argv[4::2], sys.argv[5::2]):
+        accounts.setdefault(name, mapped)       # the first of two with one folder, as below
+    try:
+        fd = enter(None, root, root, False)
+        for name in ('drive_c', 'users'):
+            fd = enter(fd, name, name, False)
+        check_entries(fd, accounts)
+    except (Refused, OSError) as error:
+        print('the rights on the folders of the accounts in the machine root were not looked at: %s' % error)
+    sys.exit(0)
+
 try:
     if account in ('', '.', '..') or '/' in account or account.lower() == 'public':
         raise Refused('no folder has the name ' + ascii(account))
@@ -193,6 +247,10 @@ except (Refused, OSError) as error:
     sys.exit(1)
 MAKETEMP
 }
+
+mapfile -t people < <(wex_accounts_records "$MAP" | awk '{ name = $1; sub(/^.*\\/, "", name); print name; print $1 }')
+said=$(make_temp --entries "${people[@]}" 2>&1)
+[ -z "$said" ] || logger -t wex-register-profiles "$said" 2>/dev/null || true
 
 declare -A temp_done
 rc=0
