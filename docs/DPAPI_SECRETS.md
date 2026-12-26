@@ -2,14 +2,15 @@
 
 # One secret per user and one per machine for CryptProtectData (BXSRV-12 design note)
 
-Status: draft 5, 2026-12-21, **GO for the design** from the Session 0 reviewer (notes I1-I6 folded in). The owner
-chose O1 (b), password binding; O5 (c), recovery through the domain's backup key first; O7, everything ships
-together; O6 (a) is decided. Step 1 (4.9.8) has the reviewer's GO; step 2 (4.10) has its GO to build. Nothing ships
-before step 5. The review history is at the end. Base: Wine development 8a4efed1, WE master
-2788fb9e. Facts about our system are cited from our own docs and code; Windows behaviour is from Microsoft's public
+Status: **shipped in batch 1273**, 2026-12-25 (WE 3328c4095, Wine f0ba712a), all steps of 4.9.8 together (O7). The owner chose O1 (b),
+password binding, O5 (c), recovery through the domain's backup key, and O6 (a). The design and each step have the Session 0
+reviewer's GO; the review history is at the end. Sections that say "today", "plan" or "before the review" are from their time. What is
+left: the old machine key sets (BXSRV-43), the password dialog of User Accounts (4.8.5), and a child domain, which was not
+tried (4.9.12, M6). The design was written on Wine development 8a4efed1 and WE master 2788fb9e.
+Facts about our system are cited from our own docs and code; Windows behaviour is from Microsoft's public
 documentation and from our own probe's black-box measurements on test data it made itself (section 8).
 
-## 1. Today
+## 1. Before batch 1273
 
 `dlls/crypt32/protectdata.c` (`load_encryption_key`, development line 705) hashes `GetUserNameA`, a constant string in
 the source, the 16-byte salt stored in the blob and the caller's optional entropy, and derives a 3DES key from it.
@@ -660,7 +661,7 @@ shipping batch, onto master or development, or behind a default-off switch, unti
 4. **The `domain-backup` protector in the module** (made when `S` is open, pending until a restore, recovery at
    logon, the user's recovery service, key change, join and leave), lab tests 1-9.
 5. **All together:** the PAM lines installed, image tests for local and domain accounts, then one batch.
-The hole of section 1 stays open until step 5 ships.
+All five steps shipped in batch 1273 (2026-12-25), which closes the hole of section 1.
 
 #### 4.9.9 Step 3, measured in the lab (2026-12-24)
 

@@ -21,7 +21,7 @@ Marks: **C** checked in the code on 2026-12-22, **D** from our documents, which 
 | 5 | **No dead controls** in Display, Mouse, Sounds, Power and System: each one works, or is gray with its reason | Several do nothing or don't stay (D, November; some fixed since) | M |
 | 6 | **Event Viewer** | The service and the bridge to the Linux journal exist, the viewer does not (C) | M |
 | 7 | **A standard user can install a program with an administrator's password** | Built and tested in the lab only, off in the product (D) | M, plus a security review |
-| 8 | **Stored passwords and keys are protected per user** (BXSRV-12) | In work; ships as a whole | in work |
+| 8 | **Stored passwords and keys are protected per user** (BXSRV-12) | Shipped in batch 1273 (2026-12-25): bound to the logon password as on Windows, with recovery through the domain; limits in the row BXSRV-12 | done |
 | 9 | **Secure Boot:** Setup explains it at once, then supports it | The boot loader can do it, Setup cannot (C) | M |
 | 10 | **Updates:** versions that grow, an update that keeps settings and files, and a way to get it without a terminal | Versions and the update test are done today (C); no update channel yet | M |
 | 11 | **Fluent is polished** (`VISUAL_AUDIT_2026-12-22.md`, packages A to D). Aero is functional: it can be chosen and used without faults, but need not look finished | Luna and Classic are whole; Fluent has no visual style (C) | L |
