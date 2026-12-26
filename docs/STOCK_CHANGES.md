@@ -12694,6 +12694,20 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - `dlls/win32u/sysparams.c`: `SPI_GET/SETSTICKYKEYS`, `FILTERKEYS`, `TOGGLEKEYS`, `MOUSEKEYS` are stored under
   `HKCU\Control Panel\Accessibility\StickyKeys`, `Keyboard Response`, `ToggleKeys`, `MouseKeys` (REG_SZ decimal; `Flags`,
   `DelayBeforeAcceptance`, `AutoRepeatDelay`, `AutoRepeatRate`, `BounceTime`, `MaximumSpeed`, `TimeToMaximumSpeed`), with
-  `WM_SETTINGCHANGE` like the other entries. Before, GET always answered "off" and SET failed. Defaults (510, 126, 1000,
-  1000, 500, 0, 62, 62, 80, 3000) are XP's as remembered, not measured: to be confirmed on Windows. `iCtrlSpeed` stays 0.
+  `WM_SETTINGCHANGE` like the other entries. Before, GET always answered "off" and SET failed. Defaults confirmed on
+  Windows 11 build 26300; `uiParam` accepts 0 or the structure size. Mouse Keys reports `MKF_LEFTBUTTONSEL` when neither
+  button is selected without adding it to the stored flags. `iCtrlSpeed` and reserved fields stay 0.
 - Test: `test_SPI_SETKEYBOARDAIDS` in `dlls/user32/tests/sysparams.c`.
+
+## X11: the desktop applies keyboard aids to the X server (Wine branch `copilot/accessibility`, 2026-12-25)
+
+- `win32u/sysparams.c`, `include/ntuser.h`: successful keyboard-aid SPI setters post an internal refresh to the desktop
+  even without `SPIF_SENDCHANGE`; the ordinary broadcast is unchanged. Explorer starts/stops it and shows confirmation
+  for server-side AccessX shortcuts. On refusal of the shortcut it switches the aid back off.
+- `winex11.drv/keyboard.c`, `window.c`, `x11drv_main.c`, `mouse.c`, `x11drv.h`: the desktop thread snapshots and applies
+  XKB controls, compares updates, and restores the managed controls on orderly exit. Server refusal is logged and does
+  not undo the stored SPI settings. Wine key events honor latched/locked XKB modifiers. XKB indicator feedback handles
+  lock keys; XI2 supplies a bell for Scroll Lock on maps without a Scroll indicator action.
+- XKB uses its own keypad actions and shared AccessX shift gestures; it does not implement the Windows Num Lock choice,
+  pointer speed modifiers, indicators in the taskbar, or the Toggle Keys Num Lock shortcut. Wayland only stores settings.
+- Test: `scripts/wexbuild-root/x11-keyboard-aids.sh` (isolated Wine and native `xev`, XKB bells, normal desktop exit and restart).
