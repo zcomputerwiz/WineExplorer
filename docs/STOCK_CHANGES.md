@@ -13228,3 +13228,18 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
   administrative defaults. The applet does not change logon-screen settings.
 - Test: `scripts/wexbuild-root/access-cpl.sh` opens the pages and settings dialogs in an isolated X11 fixture,
   captures them, and checks Apply and Cancel.
+
+## wine.inf, shell32: program files have their class (B391, branch `claude/b391-exefile`, 2026-12-26)
+
+- `loader/wine.inf.in`: `HKCR\.exe` = `exefile`. The class itself (picture `%1`, `open` and `runas` with `"%1" %*`) was there, and nothing pointed to it. Like its neighbours
+  the line does not overwrite: an older prefix gets it with its update, a class that somebody has set stays.
+- What it changes: type "Application" and the program's own picture, for the program and for shortcuts that name none; `AssocQueryString`, `assoc`; `ShellExecuteEx` with the class
+  `.exe` works; the context menu has "Open" and "Run as"; the property pages registered for `exefile` (our Compatibility page) are shown.
+- What it does not change: how programs start. `SHELL_FindExecutable` takes `exe pif bat cmd com` by the extension before it looks at the registry, whatever the class says (on Windows
+  a wrong class, also in `HKCU`, keeps programs from starting). With the class named, `"%1" %*` becomes the command line of the program itself: there is no second process and no loop.
+- `ShellExecuteEx` now looks at `exefile\shellex\ContextMenuHandlers`, as it does for every type with a class, and asks a handler that is registered there under its CLSID. We register none.
+- `dlls/shell32/shlview_cmenu.c` (`execute_verb`): a verb of the context menu runs in the item's folder, as a double click does. "Open" of a program is new there and would have
+  started it in the shell's own directory.
+- Not taken over from Windows: `Content Type`, `PersistentHandler`, `EditFlags` (our File Types page looks at one bit, which is not set there), `IsolatedCommand`, `runasuser`; the classes
+  of `.com`, `.scr`, `.pif` and `.dll`. `AssocQueryString(ASSOCSTR_EXECUTABLE)` still fails for `.exe`; Windows returns `%1`.
+- Test: `dlls/shell32/tests/shlexec.c` (`test_exe_class`; two failures of `test_exes` with the class `.exe` are gone, and one of `shlfileop.c`), `scripts/wexbuild-root/x11-exefile.sh`.
