@@ -12845,7 +12845,10 @@ As measured on Windows 11 with `scripts/metrics-change-probe.c`, ten kinds of wi
 
 - `dlls/win32u/sysparams.c` (`reload_nonclient_metrics`), `message.c`: with `WM_SETTINGCHANGE` or `WM_THEMECHANGED` from another process the sizes and fonts of
   frames, menus, scroll bars and icon titles are read again.
-- `dlls/win32u/defwnd.c` (`update_frame_sizes`), `ntuser_private.h`: if the sizes are others than those the thread's windows were laid out for, all its
+- `dlls/win32u/menu.c` (`get_menu_font`): the menus' font is made anew when the system's is another one, also after a change by the program itself. The fonts
+  before it stay until the next change, for another thread may be about to select one. The size of a character is measured again for another font.
+- `dlls/win32u/defwnd.c` (`update_frame_sizes`), `window.c`, `ntuser_private.h`: if the sizes or the menus' font are others than those the thread's windows were laid out for
+  (kept as a sum, taken when the thread makes its first window), all its
   windows and their children are laid out before the message goes on. `WM_NCCALCSIZE` gives the new client area; a window with a caption or a sizing border
   keeps its size and the window grows or shrinks by the difference, in one `SetWindowPos`. Others, and maximized ones, keep the window's size. Minimized ones
   are left alone. All at once, because a window that is painted before its own message comes would be laid out with the old outer size.

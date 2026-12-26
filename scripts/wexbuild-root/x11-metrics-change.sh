@@ -6,7 +6,8 @@
 # another program, and by themes: Classic, Luna, Fluent with modern frames, high contrast, Aero, Classic. And, as measured on
 # Windows 11, a window with a title bar keeps its client area and grows; one with scroll bars alone and a maximized or minimized one
 # keep their size; a window that keeps the messages from DefWindowProc ("silent") is laid out too. Unlike on Windows, one that
-# makes its frame client area does not grow. No VM.
+# makes its frame client area does not grow. The menu bar's text is measured too. WM_SETTINGCHANGE without another size lays out
+# nothing: a window that got its title bar by SetWindowLong alone stays as it is. No VM.
 # W: the Wine build under test. BITS: "64 32", the width of the program. OUT, WINEPREFIX (made new, removed at the end).
 # The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
@@ -54,8 +55,8 @@ sleep 12
 RC=0
 # the client areas of the windows with a frame, the outer sizes of the child with scroll bars and the popup, the minimized one's place
 sizes() {
-    sed 's/.* client at [0-9,]* \([0-9x]*\) child.* scrolled \([0-9,]* [0-9x]*\) ([0-9x]*) mdi \([0-9,]*\) [0-9x]* (\([0-9x]*\)) maximized.* fixed \([0-9,]*\) [0-9x]* (\([0-9x]*\)) tool \([0-9,]*\) [0-9x]* (\([0-9x]*\)) popup \([0-9,]* [0-9x]*\) ([0-9x]*) hidden \([0-9,]*\) [0-9x]* (\([0-9x]*\)) minimized \([0-9,]* [0-9x]*\) .* ownframe \(.*\)/main \1 scrolled \2 mdi \3 \4 fixed \5 \6 tool \7 \8 popup \9/' <<<"$1"
-    sed 's/.* hidden \([0-9,]*\) [0-9x]* (\([0-9x]*\)) minimized \([0-9,]* [0-9x]*\) .* silent \([0-9,]*\) [0-9x]* (\([0-9x]*\)) ownframe \(.*\)/hidden \1 \2 minimized \3 silent \4 \5 ownframe \6/' <<<"$1"
+    sed 's/.* client at [0-9,]* \([0-9x]*\) child.* scrolled \([0-9,]* [0-9x]*\) ([0-9x]*) mdi \([0-9,]*\) [0-9x]* (\([0-9x]*\)) maximized.* fixed \([0-9,]*\) [0-9x]* (\([0-9x]*\)) tool \([0-9,]*\) [0-9x]* (\([0-9x]*\)) popup \([0-9,]* [0-9x]*\) ([0-9x]*) hidden \([0-9,]*\) [0-9x]* (\([0-9x]*\)) minimized \([0-9,]* [0-9x]*\) .* ownframe .*/main \1 scrolled \2 mdi \3 \4 fixed \5 \6 tool \7 \8 popup \9/' <<<"$1"
+    sed 's/.* hidden \([0-9,]*\) [0-9x]* (\([0-9x]*\)) minimized \([0-9,]* [0-9x]*\) .* silent \([0-9,]*\) [0-9x]* (\([0-9x]*\)) ownframe \(.*\) leftscroll \([0-9,]*\) [0-9x]* (\([0-9x]*\)) mirrored \([0-9,]*\) [0-9x]* (\([0-9x]*\)) | restyled.*/hidden \1 \2 minimized \3 silent \4 \5 ownframe \6 leftscroll \7 \8 mirrored \9/' <<<"$1"
 }
 compare() { # WHAT: the running program's last line and the line of a new one
     local a now new old sizes
@@ -79,6 +80,12 @@ theme Classic
 for a in $ARCHS; do rm -f "$OUT/watch-$a.log"; (timeout 300 ./wine "$OUT/metrics-$a.exe" watch "Z:$OUT/watch-$a.log" 280 >/dev/null 2>&1 &); done
 for a in $ARCHS; do till 100 "[ -s '$OUT/watch-$a.log' ]" || { echo "FAIL $a: the program did not start"; exit 1; }; done
 sleep 1; compare "at first"
+for a in $ARCHS; do cp "$OUT/watch-$a.log" "$OUT/before-$a.log"; done
+timeout 30 ./wine "$OUT/metrics-x86_64.exe" touch; sleep 1.5
+for a in $ARCHS; do
+    if cmp -s "$OUT/watch-$a.log" "$OUT/before-$a.log"; then echo "PASS $a, WM_SETTINGCHANGE without another size: no window is laid out"
+    else RC=1; echo "FAIL $a, WM_SETTINGCHANGE without another size"; tail -n 2 "$OUT/watch-$a.log" | sed 's/^.* | restyled/    restyled/'; fi
+done
 timeout 30 ./wine "$OUT/metrics-x86_64.exe" set 34 24 19 3; sleep 1.5; compare "sizes set and announced by another program"
 timeout 30 ./wine "$OUT/metrics-x86_64.exe" set 18 16 11 3; sleep 1.5; compare "and back"
 for t in Luna Fluent HighContrastBlack Luna AeroOpen Classic; do theme $t; compare "theme $t"; done
