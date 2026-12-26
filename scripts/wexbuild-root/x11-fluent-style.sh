@@ -3,7 +3,8 @@
 # Copyright 2026 WineExplorer contributors
 # x11-fluent-style.sh: the Fluent visual style in the X11 session, without a VM: its colours, font and controls after a live
 # change of theme, the shell's bar as without a style, and Classic, Luna and Aero as they were after the way back.
-# W: the Wine build under test. BITS=32: the programs are 32-bit ones. OUT, WINEPREFIX (made new, removed at the end).
+# W: the Wine build under test. BITS=32: the programs are 32-bit ones. DPI=144: at that scale, to compare two
+# builds: the numbers that are expected here are those of 96. OUT, WINEPREFIX (made new, removed at the end).
 # The pictures *.png are for looking at. The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11fluent-out}
@@ -39,6 +40,7 @@ lab_step reg-desktop ./wine reg add 'HKCU\Software\Wine\Explorer\Desktops\Defaul
 for v in Composition DwmService DwmAlpha DwmMaterials DwmFrameEffects; do
     lab_step reg-$v ./wine reg add 'HKCU\Software\WineExplorer\Shell' /v $v /t REG_DWORD /d 1 /f
 done
+[ -z "$DPI" ] || lab_step reg-dpi ./wine reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d "$DPI" /f
 timeout 30 ./server/wineserver -w
 dir=$WINEPREFIX/drive_c/windows/Resources/Themes
 [ -d "$dir" ] || dir=$WINEPREFIX/drive_c/windows/resources/themes
@@ -114,6 +116,8 @@ for name, height in (("classic", 18), ("fluent", 22), ("classic-again", 18), ("l
     check(f"{name}: a caption of {height} pixels", len(sizes) == 1 and f" caption {height} " in sizes[0], "; ".join(sizes))
 n = count(picture("fluent"), (150, 48, 330, 62), (0xf3, 0xf3, 0xf3), 1); check("the caption is that of the modern frame", n > 2500, f"{n} of 2520 pixels")
 im = picture("fluent")
+# the frame of a window that is there grows with the theme (BINT-96), and its client area moves over the old edge
+n = count(im, (60, 440, 460, 459), (0xf0, 0xf0, 0xf0), 1); check("a window that was there is painted down to its lower edge", n == 7600, f"{n} of 7600 pixels")
 n = count(im, (40, 40, 480, 220), (0x00, 0x5f, 0xb8)); check("check box and radio button are Fluent's after the change", n > 100, f"{n} pixels")
 n = count(im, (40, 40, 480, 220), (0x00, 0x78, 0xd4)); check("the default button has its border", n > 180, f"{n} pixels")
 n = count(im, (40, 40, 960, 460), (0xd4, 0xd0, 0xc8), 0); check("nothing of the windows has Classic's button face", n == 0, f"{n} pixels")
