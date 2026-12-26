@@ -20,6 +20,21 @@ experimental entry below names its feature.
   the change and pass with it. Mixed: a new server of a session with an old session 0 gets every open of such a program refused (errors 233, 6 and 87); an old one with a new
   session 0 is as before.
 
+## server: tokens made with WRITE_RESTRICTED (B370, Wine branch `claude/b370-write-restricted`, 2026-12-25)
+
+* `server/token.c`: a token keeps `WRITE_RESTRICTED` (`CreateRestrictedToken`, `NtFilterToken`), and so do its copies. `token_access_check()` then lets the restricting SIDs
+  count for writing only: the rights of the type's own generic write mapping that neither its read nor its execute mapping has, and always `DELETE`, `WRITE_DAC` and
+  `WRITE_OWNER`. For `AccessCheck` it is the caller's mapping. Without the flag nothing changes.
+* The flag never loosens: a token that is restricted already refuses it (`ERROR_INVALID_PARAMETER`), and filtering without it restricts fully. With the flag and no
+  restricting SIDs a program reads as its user and writes nowhere. As on Windows, that flag alone confines nobody who does not want it: the program may filter its
+  own token again with any SIDs, its user's among them, and then writes again. For everything that asks whether a token is narrowed, such a token is.
+* Measured on Windows 10 (19045) and 11 (26300), 64 and 32 bit, each right alone, with `AccessCheck` and by opening objects. `DELETE` does count as writing; a file can still be
+  deleted by whoever may delete children in its folder.
+* Stricter than Windows, as before for every restricted token: an owner whose own SID is among the restricting ones, or who has the flag without any SIDs, gets no owner's rights.
+  Also as before: filtering a restricted token again without SIDs works here (fully restricted), Windows refuses it.
+* Test: `advapi32:security` `test_write_restricted_token`, 398 checks alone; they pass on Windows 11. Without the change 19 fail. The generic mappings of the 23 types
+  that Wine shares with Windows are the same.
+
 ## windows.web.http, winhttp: the web client of applications, and proxies (Wine branch `claude/web-http`, batch 1269, 2026-12-24)
 
 * `dlls/windows.web.http`, new: `Windows.Web.Http` (client, messages, contents, headers and their value classes), its filter `HttpBaseProtocolFilter` with cookies and the check of server certificates, all over winhttp. The first pieces of it leave
