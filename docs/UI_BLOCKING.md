@@ -622,13 +622,15 @@ extension). `x11-desktop-late.sh` has the cases.
 - shell32 opens the file with the picture under the one lock of its picture cache (`SHELL32_SicCS`). A job that asks for a shortcut's
   picture therefore touches the target first (`desktop_picture_wait_for_target`, also in the toolbars and the Start menu); otherwise a
   dead **program** would hold up every picture in the shell, those of its window's thread too.
+  Without that touch still: a folder whose `desktop.ini` names an icon file, and an Internet shortcut with an `IconFile`. When that file
+  is on a share that does not answer, shell32 holds the lock.
 - The start with 300 files (200 texts, 60 shortcuts, 40 folders; 2560x1600, WSL `wexgpo3`, 2026-12-25, load 1.4 to 2.3): the names after
   2.4 s and the last picture after 3.5 s (median of 6); before, everything at once after 5.6 s. The finished desktop is the same, pixel for
   pixel. With two dead shortcuts among four files the desktop is drawn 0.4 s later than when all answer.
 
 Not part of this: a symbolic link on the desktop to a folder that does not answer holds up the listing itself, which asks for its
 attributes. A folder window asks for its pictures on its own thread (`wine/dlls/shell32/shlview.c`), so it does not reply while a
-shortcut in it leads to a dead target. A toolbar's folder is still listed together with its pictures.
+shortcut in it leads to a dead target (B392). A toolbar's folder is still listed together with its pictures.
 
 `watch_desktop` opens the user's Desktop, the Public Desktop and the registry's notifications on one thread, one after the other. While
 the user's Desktop hangs, changes in the Public Desktop and of the settings are therefore not noticed; F5 shows them. A thread for each
