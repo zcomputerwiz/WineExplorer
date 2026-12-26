@@ -2618,7 +2618,7 @@ shell_kill() {   # the test account's explorer is killed; the new one's desktop 
     # In the guest, to the tenth of a second: how long after the new desktop window the new taskbar is there. The windows of the killed
     # shell stay until then, so "the desktop is ready" alone is no answer. Batch 1275 first took 3 s here, at each logon too: a thread of
     # the shell loaded winspool.drv, which looked for printers on the network under the loader's lock.
-    gap=$(gsh 'W=$(DISPLAY=:0 xwininfo -root | sed -n "s/.*Width: //p"); d() { DISPLAY=:0 xwininfo -root -tree | sed -n "s/^ *\(0x[0-9a-f]*\) \"Wine Desktop\".*/\1/p" | head -1; }; o=$(d); pkill -9 -u "$USER" -f "C:.windows.system32.explorer.exe /desktop"; a=; b=; for i in $(seq 600); do n=$(d); [ -n "$n" ] && [ "$n" != "$o" ] && { a=$(date +%s%3N); break; }; sleep 0.05; done; for i in $(seq 300); do DISPLAY=:0 xwininfo -root -tree | grep -qE " ${W}x([2-7][0-9])[+]0[+][1-9]" && { b=$(date +%s%3N); break; }; sleep 0.05; done; [ -n "$a" ] && [ -n "$b" ] && echo "gap=$((b - a))" || echo "gap=none"' 90 | tr -d '\r' | grep -m1 -oE '^gap=([0-9]+|none)$')
+    gap=$(session_probe "$USER_NAME" 100 "--restart-gap --timeout 60" | tr -d '\r' | grep -m1 -oE '^gap=([0-9]+|none)')
     echo "  the taskbar after the new desktop: ${gap#gap=} ms"
     case $gap in gap=none|'') fail "no new desktop and taskbar after kill -9" ;; esac
     [ "${gap#gap=}" -le 2000 ] || fail "the taskbar came ${gap#gap=} ms after the desktop (at most 2000)"
