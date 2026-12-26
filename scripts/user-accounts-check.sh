@@ -108,6 +108,15 @@ logged "it is a limited one without a password" "create doradoe (Dora Doe) type 
 accounts 10
 drive "a name that exists is refused" "$UA" has:1041 text:1040="Carol C" click:1 box:"already exists" text:1040="Other" text:1041="9lives" click:1 box:"begins with a letter" close gone
 
+# the logon name of a name with accents, of one in another alphabet and of one that begins with a digit, as at the first run; one
+# that the system has already ("Games") gets a number
+accounts 10
+drive "a name with accents" "$UA" has:1041 text:1040="Jörg Müller" shows:jorgmuller close gone
+accounts 10
+drive "a name in another alphabet" "$UA" has:1041 text:1040="Юрий" shows:user close gone
+accounts 10
+drive "a name of the system, and digits first" "$UA" has:1041 text:1040="Games" shows:games2 text:1040="3 Musketeers" shows:musketeers close gone
+
 accounts 2 doradoe
 drive "another user's password" "$UA" shows:"Dora Doe" none:1015 click:1014 has:1043 text:1043=Secret-1 text:1044=Secret-2 click:1 box:"do not match" \
     text:1043=Secret-1 text:1044=Secret-1 click:1 has:1015 shows:"Password protected"

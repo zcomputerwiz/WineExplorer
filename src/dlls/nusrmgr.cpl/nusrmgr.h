@@ -27,7 +27,7 @@
 
 #define PICTURE_SIZE   48     /* as on the Welcome screen and the Start menu */
 #define FULL_NAME_MAX  256
-#define LOGON_NAME_MAX 32     /* the accounts helper's limit */
+#define LOGON_NAME_MAX 32     /* the accounts helper's limit, and WEX_ACCOUNT_CHARS */
 
 struct account
 {
@@ -45,7 +45,9 @@ extern const WCHAR *get_string( UINT id );   /* one of a few buffers used in tur
 extern DWORD accounts_load( struct account **accounts, unsigned int *count );   /* sorted by name; the own one is always there */
 extern void accounts_free( struct account *accounts, unsigned int count );
 extern BOOL accounts_have_rights( void );
-extern void account_suggest_name( const WCHAR *full, WCHAR *name );             /* name: LOGON_NAME_MAX + 1 characters */
+extern BOOL account_name_valid( const WCHAR *name );
+extern void account_suggest_name( const WCHAR *full, const struct account *accounts, unsigned int count,
+                                  WCHAR *name );                                 /* name: LOGON_NAME_MAX + 1 characters */
 extern DWORD account_create( const WCHAR *name, const WCHAR *full, const WCHAR *password );   /* a limited account */
 extern DWORD account_set_full_name( const struct account *account, const WCHAR *full );
 extern DWORD account_set_password( const struct account *account, const WCHAR *password );   /* a reset; empty: none */

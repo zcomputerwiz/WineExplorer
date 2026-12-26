@@ -36,6 +36,7 @@
 #include "wexhost.h"
 #include "wexlogon.h"
 #include "wexres.h"
+#include "wexusername.h"
 #include "nusrmgr.h"
 #include "resource.h"
 
@@ -130,18 +131,40 @@ BOOL accounts_have_rights( void )
     return member;
 }
 
-/* A logon name made from the full name, as Setup makes it: small letters, digits, - and _, and a letter first */
-void account_suggest_name( const WCHAR *full, WCHAR *name )
+/* what the accounts helper takes as a logon name: small letters, digits, - and _, and a letter or _ first */
+BOOL account_name_valid( const WCHAR *name )
 {
-    unsigned int n = 0;
+    unsigned int len = lstrlenW( name );
 
-    for (; *full && n < LOGON_NAME_MAX; full++)
-    {
-        WCHAR c = *full >= 'A' && *full <= 'Z' ? *full - 'A' + 'a' : *full;
+    return len && len <= LOGON_NAME_MAX && ((*name >= 'a' && *name <= 'z') || *name == '_') &&
+           wcsspn( name, L"abcdefghijklmnopqrstuvwxyz0123456789-_" ) == len;
+}
 
-        if ((c >= 'a' && c <= 'z') || c == '_' || (n && ((c >= '0' && c <= '9') || c == '-'))) name[n++] = c;
-    }
-    name[n] = 0;
+struct account_list { const struct account *accounts; unsigned int count; };
+
+static bool name_taken( const char *name, void *context )
+{
+    const struct account_list *list = context;
+    WCHAR wide[LOGON_NAME_MAX + 1];
+    unsigned int i;
+
+    MultiByteToWideChar( CP_UTF8, 0, name, -1, wide, ARRAY_SIZE(wide) );
+    for (i = 0; i < list->count; i++) if (!lstrcmpW( list->accounts[i].name, wide )) return TRUE;
+    return wex_system_name_taken( name );
+}
+
+/* a logon name made from the full name, as the first run makes it, which none of the accounts has; the helper takes none that
+ * begins with a digit, so digits before a letter are left out */
+void account_suggest_name( const WCHAR *full, const struct account *accounts, unsigned int count, WCHAR *name )
+{
+    struct account_list list = { accounts, count };
+    char typed[1024], out[WEX_ACCOUNT_CHARS + 1];
+
+    if (!WideCharToMultiByte( CP_UTF8, WC_ERR_INVALID_CHARS, full, -1, typed, sizeof(typed), NULL, NULL )) typed[0] = 0;
+    wex_make_account_name( typed, name_taken, &list, out );
+    if (out[0] >= '0' && out[0] <= '9')
+        wex_make_account_name( typed + strcspn( typed, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" ), name_taken, &list, out );
+    MultiByteToWideChar( CP_UTF8, 0, out, -1, name, LOGON_NAME_MAX + 1 );
 }
 
 DWORD account_set_admin( const WCHAR *name, BOOL admin )

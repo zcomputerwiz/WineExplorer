@@ -804,15 +804,13 @@ static void apply_picture( void )
 
 static void apply_new_name( void )
 {
-    WCHAR check[LOGON_NAME_MAX + 1];
     unsigned int i;
 
     get_name( IDC_EDIT_NAME, ua.new_full, ARRAY_SIZE(ua.new_full) );
     get_name( IDC_EDIT_LOGON, ua.new_logon, ARRAY_SIZE(ua.new_logon) );
     if (!ua.new_full[0]) { message( MB_ICONEXCLAMATION, IDS_MSG_NAME_EMPTY ); return; }
     if (name_is_used( ua.new_full, NULL )) { message( MB_ICONEXCLAMATION, IDS_MSG_NAME_USED, ua.new_full ); return; }
-    account_suggest_name( ua.new_logon, check );
-    if (!check[0] || lstrcmpW( check, ua.new_logon )) { message( MB_ICONEXCLAMATION, IDS_MSG_LOGON_EMPTY ); return; }
+    if (!account_name_valid( ua.new_logon )) { message( MB_ICONEXCLAMATION, IDS_MSG_LOGON_EMPTY ); return; }
     for (i = 0; i < ua.count; i++)
         if (!lstrcmpW( ua.accounts[i].name, ua.new_logon )) { message( MB_ICONEXCLAMATION, IDS_MSG_NAME_USED, ua.new_logon ); return; }
     go( PAGE_NEW_TYPE );
@@ -1060,7 +1058,7 @@ static void command( UINT id, UINT code )
             WCHAR full[FULL_NAME_MAX + 1], logon[LOGON_NAME_MAX + 1];
 
             GetDlgItemTextW( ua.dlg, IDC_EDIT_NAME, full, ARRAY_SIZE(full) );
-            account_suggest_name( full, logon );
+            account_suggest_name( full, ua.accounts, ua.count, logon );
             SetDlgItemTextW( ua.dlg, IDC_EDIT_LOGON, logon );
         }
         break;

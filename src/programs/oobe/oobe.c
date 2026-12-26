@@ -34,7 +34,7 @@
 #include "wexdlgtext.h"
 #include "resource.h"
 #include "oobe_catalog.h"
-#include "oobe_username.h"
+#include "wexusername.h"
 #include "oobe_worker.h"
 
 static OobeContext g_ctx;
@@ -56,30 +56,14 @@ static void LogOobe(const char *msg)
     }
 }
 
-/* The file has a line that starts with "name:", as in /etc/passwd. */
-static bool FileHasEntry(const char *path, const char *name)
-{
-    size_t len = strlen(name);
-    char line[1024];
-    bool found = false, start = true;
-    FILE *f = fopen(path, "r");
-
-    while (f && !found && fgets(line, sizeof(line), f)) {
-        found = start && !strncmp(line, name, len) && line[len] == ':';
-        start = strchr(line, '\n') != NULL;
-    }
-    if (f) fclose(f);
-    return found;
-}
-
-/* The account's name is one of those already on the page, or of the system's: useradd wants a group of that name, too. */
-static bool AccountNameTaken(const char *name)
+/* The account's name is one of those already on the page, or of the system's. */
+static bool AccountNameTaken(const char *name, void *context)
 {
     int i;
 
     for (i = 0; i < g_ctx.user_count; ++i)
         if (!strcmp(g_ctx.users[i].name, name)) return true;
-    return FileHasEntry("Z:\\etc\\passwd", name) || FileHasEntry("Z:\\etc\\group", name);
+    return wex_system_name_taken(name);
 }
 
 static void CheckUnattended(void)
@@ -112,7 +96,7 @@ static void CheckUnattended(void)
      * all of them are dropped, no password of the file stays behind, and somebody has to type them. */
     for (i = 1; i <= 5; ++i) {
         WCHAR key[32], admin_key[32], pass_key[32];
-        char raw[128], clean[OOBE_ACCOUNT_CHARS + 1];
+        char raw[128], clean[WEX_ACCOUNT_CHARS + 1];
         UserAccount *user = &g_ctx.users[g_ctx.user_count];
         int found;
 
@@ -121,7 +105,7 @@ static void CheckUnattended(void)
         swprintf(pass_key, 32, L"User%dPassword", i);
         if (!(found = wex_get_answer(wpath, L"WexOobe", key, ARRAYSIZE(raw) - 1, raw, sizeof(raw)))) continue;
         if (found > 0) {
-            MakeAccountName(raw, AccountNameTaken, clean);
+            wex_make_account_name(raw, AccountNameTaken, NULL, clean);
             if (!clean[0]) continue;
             snprintf(user->name, sizeof(user->name), "%s", clean);
             snprintf(user->real_name, sizeof(user->real_name), "%s", raw);
@@ -142,10 +126,10 @@ static void CheckUnattended(void)
     /* Fallback to UserData FullName if no WexOobe users */
     if (g_ctx.unattended && g_ctx.user_count == 0) {
         char raw[128];
-        char clean[OOBE_ACCOUNT_CHARS + 1];
+        char clean[WEX_ACCOUNT_CHARS + 1];
 
         if (wex_get_answer(wpath, L"UserData", L"FullName", ARRAYSIZE(raw) - 1, raw, sizeof(raw)) > 0) {
-            MakeAccountName(raw, AccountNameTaken, clean);
+            wex_make_account_name(raw, AccountNameTaken, NULL, clean);
             if (clean[0]) {
                 g_ctx.user_count = 1;
                 snprintf(g_ctx.users[0].name, sizeof(g_ctx.users[0].name), "%s", clean);
@@ -1355,8 +1339,8 @@ static INT_PTR CALLBACK OobeUsersProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARA
                     char raw[128];
                     char clean[64];
                     BOOL fits = wex_get_dlg_text(hwnd, ids[i], raw, sizeof(raw));
-                    bool letter = OobeNameHasLetter(raw);
-                    SanitizeUsername(raw, clean, sizeof(clean));
+                    bool letter = wex_name_has_letter(raw);
+                    wex_plain_name(raw, clean, sizeof(clean));
                     if (!fits || (raw[0] && !letter)) {
                         MessageBoxA(hwnd, fits ? "A user name needs at least one letter or digit."
                                                : "This user name is too long. Type a shorter name.", "OOBE", MB_OK | MB_ICONEXCLAMATION);
@@ -1373,10 +1357,10 @@ static INT_PTR CALLBACK OobeUsersProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARA
                         return TRUE;
                     }
                     if (letter) {
-                        char account[OOBE_ACCOUNT_CHARS + 1];
+                        char account[WEX_ACCOUNT_CHARS + 1];
                         int idx, other;
 
-                        for (other = 0; other < g_ctx.user_count && !OobeSameName(g_ctx.users[other].real_name, raw); ++other) ;
+                        for (other = 0; other < g_ctx.user_count && !wex_same_name(g_ctx.users[other].real_name, raw); ++other) ;
                         if (other < g_ctx.user_count) {
                             MessageBoxA(hwnd, "This name is in the list twice. Type a different name for each person.",
                                         "OOBE", MB_OK | MB_ICONEXCLAMATION);
@@ -1384,7 +1368,7 @@ static INT_PTR CALLBACK OobeUsersProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARA
                             SetWindowLongPtrA(hwnd, DWLP_MSGRESULT, -1);
                             return TRUE;
                         }
-                        MakeAccountName(raw, AccountNameTaken, account);
+                        wex_make_account_name(raw, AccountNameTaken, NULL, account);
                         idx = g_ctx.user_count++;
                         /* nothing of an account that was there before, above all not its password */
                         SecureZeroMemory(&g_ctx.users[idx], sizeof(g_ctx.users[idx]));
