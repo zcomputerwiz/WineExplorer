@@ -13301,6 +13301,8 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
 
 ## wine.inf, shell32: program files have their class (B391, branch `claude/b391-exefile`, 2026-12-26)
 
+- `dlls/shell32/cpanelfolder.c`: `GetDisplayNameOf` returns the name of a folder in the Control Panel, such as Network Connections; it was
+  empty (B406).
 - `loader/wine.inf.in`: `eventvwr.msc` is among the consoles of `[MscFiles]` (B405).
 - `loader/wine.inf.in`: `HKCR\.exe` = `exefile`. The class itself (picture `%1`, `open` and `runas` with `"%1" %*`) was there, and nothing pointed to it. Like its neighbours
   the line does not overwrite: an older prefix gets it with its update, a class that somebody has set stays.
