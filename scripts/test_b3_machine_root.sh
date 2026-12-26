@@ -485,4 +485,22 @@ rm -f "$GPD"
 userdel "$S0USER" 2>/dev/null || true
 echo "b3_local_policy_store_is_session_0s_and_only_the_spool_is_group_writable=PASS"
 
+# B369 step 3 review (S3): a file that already has the owner, group and mode the pass gives, and whose ACL alone let somebody
+# else write, loses a planted stored descriptor when the pass takes that ACL entry away
+if command -v setfacl >/dev/null 2>&1; then
+    ACLF="$FIXTURE/drive_c/windows/acl only.txt"
+    echo data > "$ACLF"
+    chown "0:$GROUP" "$ACLF"
+    chmod 664 "$ACLF"
+    setfacl -m "u:$OUT_USER:rw-" "$ACLF"
+    python3 -c 'import os, sys; os.setxattr(sys.argv[1], "user.WINESD", b"WXSD-planted")' "$ACLF"
+    BEFORE="$(stat -c '%u %g %a' "$ACLF")"
+    run_setup apply >/tmp/b3-acl-$$.log 2>&1 || { cat /tmp/b3-acl-$$.log; fail "apply for the ACL row failed"; }
+    [ "$(stat -c '%u %g %a' "$ACLF")" = "$BEFORE" ] || fail "the ACL row's owner or mode changed: $(stat -c '%u %g %a' "$ACLF")"
+    ! getfacl -p "$ACLF" 2>/dev/null | grep -q "^user:$OUT_USER:" || fail "the pass kept the named user's ACL entry"
+    python3 -c 'import os, sys; os.getxattr(sys.argv[1], "user.WINESD")' "$ACLF" 2>/dev/null &&
+        fail "a stored descriptor survived the change of the ACL alone"
+    echo "b3_stored_descriptor_removed_on_acl_change=PASS"
+fi
+
 rm -f /tmp/b3-*-$$ /tmp/b3-*-$$.txt /tmp/b3-*-$$.log

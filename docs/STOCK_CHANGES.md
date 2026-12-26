@@ -12742,8 +12742,9 @@ from the mode; what changes for them is the read-back (users' servers now store 
   that is stored; it is inherited like the DACL, also from a folder that passes on no DACL ACE (the entry's DACL is then the
   mode's), and what a token below Medium makes gets its own level. `server/file.c`, `server/change.c` (`file_set_sd`,
   `dir_set_sd`): a label above the caller's level is refused (`STATUS_INVALID_LABEL`) unless `SeRelabelPrivilege` is enabled.
-- `server/fd.c` (`set_fd_name`): before an entry without a stored descriptor is renamed or linked into a folder with a valid one,
-  it gets the mode's descriptor (`stored_sd_before_move`).
+- `server/fd.c` (`set_fd_name`): before an entry without a stored descriptor is renamed or linked into a folder that has a valid
+  one or would hand one down, it gets the mode's descriptor (`stored_sd_before_move`, by the walk of `stored_sd_inherited`,
+  `stored_sd_above`, which goes up by `..` from a first folder checked to hold the entry).
 - `server/fd.c`, `server/stored_sd.c`: the key's inode, its name in the prefix, `DELETE` through its folder and renames or links
   onto it are refused to every confined token.
 - `server/protocol.def` (`set_low_folders`, appended at the end; protocol number kept), `server/fd.c`, `server/stored_sd.c`:
@@ -12752,8 +12753,11 @@ from the mode; what changes for them is the read-back (users' servers now store 
   points, stored on the open folder. `programs/wineboot/wineboot.c` makes the folders and asks at every logon;
   `dlls/userenv/userenv_main.c` (`CreateAppContainerProfile`) makes `AC\Temp` and asks for the new package;
   `DeleteAppContainerProfile` removes `AC\Temp`.
-- WineExplorer scripts: `scripts/setup-machine-root.sh` (the permission pass) and `scripts/wex-components.py` (the fonts pass)
-  remove `user.WINESD` wherever they change an owner or a mode.
+- WineExplorer scripts: `scripts/setup-machine-root.sh` (the permission pass and the Group Policy stores) removes `user.WINESD`
+  wherever it changes an owner, a mode or the access ACL, `scripts/wex-components.py` (the fonts pass) where it changes the
+  group or the mode.
+- `server/accounts.c` (`account_in_group`), `server/registry.c` (`user_is_administrator`): one question of the group database
+  for a member, used by the account map, the administrator check and trust by ownership.
 - `server/token.c`: the label walk of `token_access_check` becomes `sd_get_label()` (the first label that is not
   inherit-only, as Windows honours one) and `label_policy_denied()`, shared with the file check; `sd_check_new_object` uses
   `token_may_label`. `server/sysrun.c`: `is_trusted_owner` is exported as `sysrun_is_trusted_owner`, with

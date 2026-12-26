@@ -296,9 +296,11 @@ made there gets Low with OI CI).
   user would give an ordinary program's new file a mode that locks the user out. What changes for ordinary programs is the
   read-back only; a test sets a DACL as an ordinary program, reads it back and compares, and opens the file again.
 - **Moves and links.** As on Windows the result is kept on the entry. When the server renames an entry without an attribute
-  into a folder with a valid one, or makes a hard link of it there, it first stores what the entry had (the mode's
-  descriptor, Medium); for a link this matters once the old name is deleted and `st_nlink` is 1 again, so a document the user moves
-  into `LocalLow` does not become writable for Low programs through the folder. A `mv` from Linux cannot be seen: such a
+  into a folder that has a valid one or would hand one down (the same walk as `stored_sd_inherited`, `stored_sd_above`, so the
+  two cannot differ), or makes a hard link of it there, it first stores what the entry had (the mode's descriptor, Medium); for
+  a link this matters once the old name is deleted and `st_nlink` is 1 again, so a document the user moves into `LocalLow`, or
+  into a folder below it that has no attribute of its own (made before step 3, or by a Linux program), does not become
+  writable for Low programs through the folder. A `mv` from Linux cannot be seen: such a
   file has no attribute and is judged by the folder; that is a known limit.
 - The cost for ordinary programs, the parent probe, is to be measured: 10000 creates before and after, with the numbers in
   the results.
@@ -357,10 +359,14 @@ file's descriptor without the MAC when the user cannot have written it:
   write a file today can write an attribute that names wexsys and a later mode; once something gives the file to the machine
   account or takes the write away, it is believed. So everything that does that removes `user.WINESD` (or session 0 writes
   it anew):
-  - `setup-machine-root.sh`'s permission pass (chown to wexsys, chmod, the ACL), and removing a group's write bit (below);
+  - `setup-machine-root.sh`'s permission pass and its Group Policy stores, wherever they change the owner, the group, the
+    mode or the access ACL (an ACL that alone let somebody else write counts as a mode does);
   - session 0's `SetSecurity` that changes the owner or takes write away (it rewrites the attribute);
-  - `scripts/wex-components.py`, where it installs or repairs files in the machine root and sets owner or mode (to be
-    checked when built; the other shipped scripts with `chown` work on user prefixes or the greeter, not the machine root);
+  - `scripts/wex-components.py`: the fonts pass removes it where it changes group or mode. Its other owner changes act on
+    entries root has just made itself, where nobody else could have written an attribute: directories it creates (`mkdir`
+    0700, then owner and mode), files written under an `O_EXCL` temporary name (0600), a staged tree in a staging area only
+    root can enter (0700), and the copies handed to session 0's account in a `mkdtemp` directory (the other shipped scripts
+    with `chown` work on user prefixes or the greeter, not the machine root);
   - an installer's files: session 0 creates them itself, so they carry its own attribute or none.
 - A copy is a new inode owned by whoever copied it, which fails the ownership test.
 - The folder needs no such condition for the file's own descriptor: replacing the file makes an inode of the user, which
@@ -624,6 +630,22 @@ one, else the mode's) and get only the label: no DACL of them was measured.
 - Tests unchanged at both widths: advapi32:security the 4 old failures and the lab-only 4412, ntdll:file 8, kernel32:file 7.
 
 `scripts/test_b3_machine_root.sh`: 24 rows pass, `b3_stored_descriptor_removed` among them.
+
+**Review of step 3 (2026-12-26).**
+- C1: a move or hard link into a folder that has no attribute but inherits from one above (a folder in `LocalLow` made before
+  step 3) stored nothing, and the document was then judged by `LocalLow`. `stored_sd_before_move` now asks the walk itself
+  (`stored_sd_above`), the one `stored_sd_inherited` uses. Test rows in `test_low_integrity_files`: a folder made below the Low
+  one before it got its label; a file moved there and one hard-linked there (the old name deleted) stay unwritable for Low.
+- S1: `stored_sd_inherited` takes only the first folder from the text of `/proc/self/fd`, believes it when its entry of that
+  name is this inode, and goes up from there by `..` (no rename under the walk can swap a folder).
+- S2: one question of the group database, `account_in_group()` (accounts.c), used by the account map, the administrator check
+  (`user_is_administrator`) and trust by ownership; its list grows as needed.
+- S3: `setup-machine-root.sh` also removes the attribute where the access ACL changed (permission pass and Group Policy
+  stores).
+- Lab (wexcopilot, root's prefix, both widths): the two new rows fail on the server before the change ("moved below write",
+  "linked below write") and pass with it; advapi32:security otherwise the same 4 old failures and the lab-only 4412,
+  ntdll:file 8, kernel32:file 7, the known folders as before. `test_b3_machine_root.sh`: 25 rows pass, the new
+  `b3_stored_descriptor_removed_on_acl_change` among them (owner, group and mode stay; only the named user's ACL entry goes).
 
 **Still owed.** advapi32, shell32 and msi as an ordinary user (not root) on an installed system; the create cost (the
 bench waits for the timing lock).
