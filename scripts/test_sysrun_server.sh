@@ -12750,17 +12750,20 @@ grep -q '^ROW launch-protected 0 | ok' <<<"$OUT" || { echo "$OUT" >&2; ask_done;
 OUT="$(s0_wine "$ASKP" grant WexAskProt | tr -d '\r' || true)"
 grep -q '^ROW grant | ok' <<<"$OUT" || { echo "$OUT" >&2; ask_done; fail "s0_ask_server: the test service's descriptor"; }
 ok s0_ask_server_protection_set_by_system
-# another account of session 0's services is no administrator, although the server counts it with SYSTEM as session 0's own
-rm -f /tmp/wexask.ns.txt
-s0_wine sc create WexAskNs binPath= "$(winpath "$ASKP") set WexAskProt 0 --out Z:\\tmp\\wexask.ns.txt" obj= "NT AUTHORITY\\NetworkService" >/dev/null ||
-    { ask_done; fail "s0_ask_server: cannot create the test service WexAskNs"; }
-s0_wine sc start WexAskNs >/dev/null || true   # not a real service: it writes its result and exits
-for i in $(seq 1 100); do grep -q '^ROW set delayed-autostart' /tmp/wexask.ns.txt 2>/dev/null && break; sleep 0.2; done
-s0_wine sc delete WexAskNs >/dev/null || true
-OUT="$(tr -d '\r' < /tmp/wexask.ns.txt 2>/dev/null || true)"; rm -f /tmp/wexask.ns.txt
-grep -q '^ROW set launch-protected 0 | error 5' <<<"$OUT" && grep -q '^ROW set delayed-autostart 0 | ok' <<<"$OUT" ||
-    { echo "$OUT" >&2; ask_done; fail "s0_ask_server: a NetworkService service of session 0 and the protection"; }
-ok s0_ask_server_protection_refused_to_networkservice
+# the other accounts of session 0's services are no administrators, although the server counts them with SYSTEM as session 0's own
+for w in LocalService NetworkService; do
+    rm -f /tmp/wexask.svc.txt
+    s0_wine sc create WexAskSvc binPath= "$(winpath "$ASKP") set WexAskProt 0 --out Z:\\tmp\\wexask.svc.txt" obj= "NT AUTHORITY\\$w" >/dev/null ||
+        { ask_done; fail "s0_ask_server: cannot create the test service WexAskSvc as $w"; }
+    s0_wine sc start WexAskSvc >/dev/null || true   # not a real service: it writes its result and exits
+    for i in $(seq 1 100); do grep -q '^ROW set delayed-autostart' /tmp/wexask.svc.txt 2>/dev/null && break; sleep 0.2; done
+    s0_wine sc delete WexAskSvc >/dev/null || true
+    for i in $(seq 1 50); do s0_wine sc query WexAskSvc >/dev/null || break; sleep 0.2; done   # (gone when its process has ended)
+    OUT="$(tr -d '\r' < /tmp/wexask.svc.txt 2>/dev/null || true)"; rm -f /tmp/wexask.svc.txt
+    grep -q '^ROW set launch-protected 0 | error 5' <<<"$OUT" && grep -q '^ROW set delayed-autostart 0 | ok' <<<"$OUT" ||
+        { echo "$OUT" >&2; ask_done; fail "s0_ask_server: a $w service of session 0 and the protection"; }
+    ok "s0_ask_server_protection_refused_to_${w,,}"
+done
 OUT="$(as_wine "$STD" "$ASKP" set WexAskProt 0)"
 grep -q '^ROW set launch-protected 0 | error 5' <<<"$OUT" && grep -q '^ROW set delayed-autostart 0 | ok' <<<"$OUT" || ask_fail "a standard user and the protection"
 ok s0_ask_server_protection_refused_to_a_user
