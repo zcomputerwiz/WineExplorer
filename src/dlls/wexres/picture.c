@@ -20,6 +20,7 @@
 
 #define MAX_FILE_SIZE (16 * 1024 * 1024)
 #define MAX_SIDE      8192
+#define MAX_UNIX_SIDE 4096   /* of a picture that another account chose, read by the logon screen */
 
 /* GUID_WICPixelFormat32bppBGRA; initguid.h is for one file of a module, module.c here */
 static const GUID format_bgra = { 0x6fddc324, 0x4e03, 0x4bfe, { 0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x0f } };
@@ -48,9 +49,42 @@ static BYTE *read_file(const WCHAR *path, DWORD *size)
 #define BE32(p) ((UINT)BE16( p ) << 16 | BE16( (p) + 2 ))
 #define LE32(p) ((UINT)LE16( (p) + 2 ) << 16 | LE16( p ))
 
-/* Is it a PNG, GIF, BMP or JPEG file that says it is no larger than MAX_SIDE? The decoders cannot be asked: the one for PNG has decoded
- * the picture before it tells the size (measured: 200 MB for a file of 190 KB). */
-static BOOL size_allowed(const BYTE *p, DWORD size)
+/* the sub-blocks of a GIF file from offset i: the offset behind them, or size */
+static DWORD skip_gif_blocks(const BYTE *p, DWORD size, DWORD i)
+{
+    while (i < size && p[i]) i += p[i] + 1;
+    return i < size ? i + 1 : size;
+}
+
+/* A GIF file has a size, and each of its frames has one of its own. The decoder takes memory for all the frames at once, so
+ * each has to lie in the picture, and together they may have as many pixels as one of side x side. */
+static BOOL gif_frames_allowed(const BYTE *p, DWORD size, UINT side)
+{
+    UINT width = LE16(p + 6), height = LE16(p + 8);
+    ULONGLONG pixels = 0;
+    DWORD i = 13;
+
+    if (p[10] & 0x80) i += 3 << ((p[10] & 7) + 1);
+    while (i + 2 < size && p[i] != 0x3b)
+    {
+        if (p[i] == 0x21)   /* an extension: a label, sub-blocks */
+        {
+            i = skip_gif_blocks(p, size, i + 2);
+            continue;
+        }
+        if (p[i] != 0x2c || i + 11 > size) return FALSE;
+        if (LE16(p + i + 1) + LE16(p + i + 5) > width || LE16(p + i + 3) + LE16(p + i + 7) > height) return FALSE;
+        pixels += (ULONGLONG)LE16(p + i + 5) * LE16(p + i + 7);
+        if (pixels > (ULONGLONG)side * side) return FALSE;
+        /* the frame's own colours, the size of a code, sub-blocks */
+        i = skip_gif_blocks(p, size, i + 11 + (p[i + 9] & 0x80 ? 3 << ((p[i + 9] & 7) + 1) : 0));
+    }
+    return pixels != 0;
+}
+
+/* Is it a PNG, GIF, BMP or JPEG file that says it is no larger than side x side? The decoders cannot be asked: the one for PNG has
+ * decoded the picture before it tells the size (measured: 200 MB for a file of 190 KB). */
+static BOOL size_allowed(const BYTE *p, DWORD size, UINT side)
 {
     UINT width = 0, height = 0;
     DWORD i;
@@ -63,6 +97,7 @@ static BOOL size_allowed(const BYTE *p, DWORD size)
     }
     else if (!memcmp(p, "GIF8", 4))
     {
+        if (!gif_frames_allowed(p, size, side)) return FALSE;
         width = LE16(p + 6);
         height = LE16(p + 8);
     }
@@ -83,11 +118,11 @@ static BOOL size_allowed(const BYTE *p, DWORD size)
             break;
         }
     }
-    return width && height && width <= MAX_SIDE && height <= MAX_SIDE;
+    return width && height && width <= side && height <= side;
 }
 
 /* the first frame as 32-bit pixels with alpha */
-static void *decode(BYTE *data, DWORD size, UINT *width, UINT *height)
+static void *decode(BYTE *data, DWORD size, UINT side, UINT *width, UINT *height)
 {
     IWICImagingFactory *factory = NULL;
     IWICStream *stream = NULL;
@@ -96,13 +131,13 @@ static void *decode(BYTE *data, DWORD size, UINT *width, UINT *height)
     IWICFormatConverter *converter = NULL;
     void *bits = NULL;
 
-    if (!size_allowed(data, size) || FAILED(WICCreateImagingFactory_Proxy(WINCODEC_SDK_VERSION, &factory))) return NULL;
+    if (!size_allowed(data, size, side) || FAILED(WICCreateImagingFactory_Proxy(WINCODEC_SDK_VERSION, &factory))) return NULL;
     if (SUCCEEDED(IWICImagingFactory_CreateStream(factory, &stream)) &&
         SUCCEEDED(IWICStream_InitializeFromMemory(stream, data, size)) &&
         SUCCEEDED(IWICImagingFactory_CreateDecoderFromStream(factory, (IStream *)stream, NULL, WICDecodeMetadataCacheOnDemand, &decoder)) &&
         SUCCEEDED(IWICBitmapDecoder_GetFrame(decoder, 0, &frame)) &&
         SUCCEEDED(IWICBitmapFrameDecode_GetSize(frame, width, height)) &&
-        *width && *height && *width <= MAX_SIDE && *height <= MAX_SIDE &&
+        *width && *height && *width <= side && *height <= side &&
         SUCCEEDED(IWICImagingFactory_CreateFormatConverter(factory, &converter)) &&
         SUCCEEDED(IWICFormatConverter_Initialize(converter, (IWICBitmapSource *)frame, &format_bgra,
                                                  WICBitmapDitherTypeNone, NULL, 0.0, WICBitmapPaletteTypeCustom)) &&
@@ -120,9 +155,7 @@ static void *decode(BYTE *data, DWORD size, UINT *width, UINT *height)
     return bits;
 }
 
-/* The middle square of a picture (PNG, JPEG, GIF or BMP) as a bitmap of SIZE x SIZE pixels, white under the transparent
- * parts; NULL for a file that is none, over 16 MB or over 8192 pixels wide or high. */
-HBITMAP wexres_account_picture(const WCHAR *path, int size)
+static HBITMAP load_picture(const WCHAR *path, int size, UINT max_side, BOOL gif)
 {
     struct GdiplusStartupInput input = { 1 };
     GpBitmap *src = NULL, *dst = NULL;
@@ -135,7 +168,7 @@ HBITMAP wexres_account_picture(const WCHAR *path, int size)
     void *bits;
 
     if (!(data = read_file(path, &length))) return NULL;
-    bits = decode(data, length, &width, &height);
+    bits = gif || memcmp(data, "GIF", min(length, 3)) ? decode(data, length, max_side, &width, &height) : NULL;
     free(data);
     if (!bits) return NULL;
     if (GdiplusStartup(&token, &input, NULL) == Ok)
@@ -160,7 +193,15 @@ HBITMAP wexres_account_picture(const WCHAR *path, int size)
     return result;
 }
 
-/* the same for a Unix path, as AccountsService's IconFile has it */
+/* The middle square of a picture (PNG, JPEG, GIF or BMP) as a bitmap of SIZE x SIZE pixels, white under the transparent
+ * parts; NULL for a file that is none, over 16 MB or over 8192 pixels wide or high. */
+HBITMAP wexres_account_picture(const WCHAR *path, int size)
+{
+    return load_picture(path, size, MAX_SIDE, TRUE);
+}
+
+/* The same for a Unix path, as AccountsService's IconFile has it: the picture that an account has chosen, which the logon screen
+ * reads too. At most 4096 pixels wide or high, and no GIF (User Accounts saves PNG). */
 HBITMAP wexres_unix_account_picture(const char *path, int size)
 {
     WCHAR name[MAX_PATH + 16] = L"\\\\?\\unix", *p;
@@ -168,5 +209,5 @@ HBITMAP wexres_unix_account_picture(const char *path, int size)
 
     if (!path || path[0] != '/' || !MultiByteToWideChar(CP_UTF8, 0, path, -1, name + len, ARRAY_SIZE(name) - len)) return NULL;
     for (p = name + len; *p; p++) if (*p == '/') *p = '\\';
-    return wexres_account_picture(name, size);
+    return load_picture(name, size, MAX_UNIX_SIDE, FALSE);
 }

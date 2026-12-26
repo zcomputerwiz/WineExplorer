@@ -4,6 +4,7 @@
  *
  * account-picture-test: what wexres.dll makes of an account's picture (scripts/account-picture-check.sh).
  *   account-picture-test unix UNIXPATH    the picture at 48 x 48: "none" or the colours of its left, middle and right
+ *   account-picture-test file PATH        the same for a file that the user browses for in User Accounts
  *   account-picture-test gdiplus PATH     the same file read by GDI+ alone, without any limit
  * and how long it took and the most memory the process had.
  */
@@ -38,6 +39,13 @@ int wmain( int argc, WCHAR **argv )
         if (!load) { printf( "no wexres_unix_account_picture\n" ); return 1; }
         WideCharToMultiByte( CP_UTF8, 0, argv[2], -1, path, sizeof(path), NULL, NULL );
         colours( load( path, 48 ) );
+    }
+    else if (argc == 3 && !lstrcmpW( argv[1], L"file" ))
+    {
+        HBITMAP (__cdecl *load)( const WCHAR *, int ) = (void *)GetProcAddress( LoadLibraryW( L"wexres.dll" ), "wexres_account_picture" );
+
+        if (!load) { printf( "no wexres_account_picture\n" ); return 1; }
+        colours( load( argv[2], 48 ) );
     }
     else if (argc == 3 && !lstrcmpW( argv[1], L"gdiplus" ))
     {
