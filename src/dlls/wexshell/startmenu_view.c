@@ -376,13 +376,11 @@ static HBITMAP icon_to_menu_bitmap(HICON hIcon, int size)
 
     if (!hIcon) return NULL;
 
+    /* one pixel above and below and a gap before the text, like the menus of Windows (rows of 20 pixels), more for bigger icons */
     rc.left = 0;
     rc.top = 0;
-    rc.right = size;
-    rc.bottom = size;
-
-    /* small icons: one pixel above and below and a gap before the text, like the menus of Windows (rows of 20 pixels) */
-    if (size <= 16) { rc.right = size + 6; rc.bottom = size + 2; }
+    rc.right = size + size * 6 / 16;
+    rc.bottom = size + size * 2 / 16;
 
     screen_dc = GetDC(NULL);
     hdc = CreateCompatibleDC(screen_dc);
