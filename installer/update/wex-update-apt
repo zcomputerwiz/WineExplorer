@@ -64,6 +64,7 @@ KEPT_FILE = STATE_DIR / "kept"
 REFUSED_FILE = STATE_DIR / "refused"
 STAGED_DIR = STATE_DIR / "staged"
 PREVIOUS_DIR = STATE_DIR / "previous"
+KEEP_DIR = STATE_DIR / "keep"  # files of what is installed now, saved from the cache until the next stage takes them over
 
 CACHE_DIR = Path("/var/cache/wineexplorer/update")
 ARCHIVES_DIR = CACHE_DIR / "archives"
@@ -81,6 +82,11 @@ CORE_INSTALL_PACKAGES = ("wineexplorer-session",)
 KEYRING_PACKAGE = "wineexplorer-archive-keyring"
 # What is updated by name; wineexplorer and wexcomp follow the session through its exact dependencies.
 UPDATE_PACKAGES = ("wineexplorer-session", KEYRING_PACKAGE, "vintner-core", "vintner-platform")
+# One release: these have one version, and no desktop starts without them (wex-update-offline has the same names).
+CORE_PACKAGES = ("wineexplorer", "wexcomp", "wineexplorer-session")
+OUR_PACKAGES = (*CORE_PACKAGES, KEYRING_PACKAGE, "vintner-core", "vintner-platform")
+MIXED_FLAG = SOURCE_CONF_DIR / "mixed"
+DPKG_OPTIONS = ("--force-confdef", "--force-confold")
 ORIGIN_NAME = "WineExplorer"
 
 # Allowed Debian archive hosts and paths when importing Debian sources for deps.
@@ -901,39 +907,40 @@ def verify_archives_dir(archives_dir: Path, allowed_debs: dict[str, tuple[int, s
     return checked
 
 
+def load_manifest(directory: Path) -> dict:
+    """The manifest of a set of ours (staged, previous, keep); empty when there is none or it cannot be used."""
+    try:
+        loaded = json.loads(read_root_file_bytes(directory / "manifest.json").decode("utf-8"))
+    except (UpdateError, ValueError):
+        return {}
+    return loaded if isinstance(loaded, dict) and isinstance(loaded.get("files"), dict) else {}
+
+
+def write_manifest(directory: Path, manifest: dict) -> None:
+    atomic_write_text(directory / "manifest.json", json.dumps(manifest, indent=2, sort_keys=True) + "\n", mode=0o600)
+
+
 def preserve_installed_deb(entry: Path) -> None:
-    """Before dropping a cached .deb of an installed package of ours, retain it in PREVIOUS_DIR for rollback (C5)."""
-    name = entry.name
-    if not name.endswith(".deb"):
-        return
-    parts = name[:-4].split("_")
-    if len(parts) < 2:
-        return
-    pkg, ver = parts[0], parts[1].replace("%3a", ":")
-    if pkg not in (*UPDATE_PACKAGES, "wineexplorer", "wexcomp"):
-        return
-    if installed_version(pkg) != ver:
+    """Before a file leaves the cache: if it is what is installed now, keep it for the way back (KEEP_DIR)."""
+    pkg, _, rest = entry.name.removesuffix(".deb").partition("_")
+    ver = rest.rpartition("_")[0].replace("%3a", ":")
+    if pkg not in OUR_PACKAGES or not ver or installed_version(pkg) != ver:
         return
     try:
         size, sha = hash_root_file(entry)
-        prev_arch = PREVIOUS_DIR / "archives"
-        prev_arch.mkdir(parents=True, mode=0o700, exist_ok=True)
-        dst = prev_arch / name
-        if not dst.exists():
-            link_or_copy(entry, dst)
-        mpath = PREVIOUS_DIR / "manifest.json"
-        manifest: dict = {"files": {}}
-        if mpath.is_file():
-            try:
-                loaded = json.loads(read_root_file_bytes(mpath).decode("utf-8"))
-                if isinstance(loaded, dict) and isinstance(loaded.get("files"), dict):
-                    manifest = loaded
-            except (UpdateError, UnicodeDecodeError, json.JSONDecodeError):
-                pass
-        manifest["files"][name] = {"size": size, "sha256": sha, "package": pkg, "version": ver}
-        atomic_write_text(mpath, json.dumps(manifest, indent=2, sort_keys=True) + "\n", mode=0o600)
-    except (UpdateError, OSError):
-        pass
+        # its hash was compared with the signed index when it was downloaded; a file that changed since then is no way back
+        known = load_kept_hashes().get(entry.name)
+        if known != (size, sha):
+            return
+        manifest = load_manifest(KEEP_DIR) or {"files": {}}
+        (KEEP_DIR / "archives").mkdir(parents=True, mode=0o755, exist_ok=True)
+        if entry.name not in manifest["files"]:
+            (KEEP_DIR / "archives" / entry.name).unlink(missing_ok=True)
+            link_or_copy(entry, KEEP_DIR / "archives" / entry.name)
+        manifest["files"][entry.name] = {"size": size, "sha256": sha, "package": pkg, "version": ver}
+        write_manifest(KEEP_DIR, manifest)
+    except (UpdateError, OSError) as exc:
+        print(f"WARNING: {entry.name} is not kept for going back: {exc}", file=sys.stderr)
 
 
 def drop_unusable_archives(archives_dir: Path, allowed_debs: dict[str, tuple[int, str, str, str]]) -> None:
@@ -1020,7 +1027,8 @@ def installed_version(pkg: str) -> str | None:
     if "\t" not in line:
         return None
     status, ver = line.split("\t", 1)
-    if status != "installed" or not ver:
+    # waiting for a trigger of another package: installed all the same
+    if status not in ("installed", "triggers-awaited", "triggers-pending") or not ver:
         return None
     return ver
 
@@ -1066,6 +1074,14 @@ def load_refused_versions() -> dict[str, set[str]]:
         if isinstance(k, str) and isinstance(v, list):
             out[k] = {str(item) for item in v if isinstance(item, str)}
     return out
+
+
+def load_kept_hashes() -> dict[str, tuple[int, str]]:
+    try:
+        data = json.loads(read_root_file_bytes(KEPT_FILE).decode("utf-8"))
+    except (UpdateError, ValueError):
+        return {}
+    return {str(k): (v.get("size"), v.get("sha256")) for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
 
 
 def save_kept_hashes(archives_dir: Path, allowed_debs: dict[str, tuple[int, str, str, str]]) -> None:
@@ -1277,69 +1293,102 @@ def cmd_download(cfg: SourceConfig) -> int:
     return 0
 
 
+def build_previous(target: Path, stage_id: str) -> bool:
+    """Collect the files of exactly what is installed now: the way back from the set that is being staged.
+
+    They were left by the last update (staged), by the one before when that one never ran (previous), or saved from the cache
+    (keep). False when one of the desktop's packages is missing: then there is no way back, and none is offered.
+    The hashes are compared when somebody goes back, not here: this runs while a person waits for the restart.
+    """
+    files: dict[str, dict[str, object]] = {}
+    (target / "archives").mkdir(parents=True, mode=0o755)
+    for pkg in OUR_PACKAGES:
+        ver = installed_version(pkg)
+        if ver is None:
+            continue
+        for source in (STAGED_DIR, PREVIOUS_DIR, STATE_DIR / "staged.old", STATE_DIR / "previous.old", KEEP_DIR):
+            found = next(((name, info) for name, info in load_manifest(source).get("files", {}).items()
+                          if isinstance(info, dict) and (info.get("package"), info.get("version")) == (pkg, ver) and "/" not in name), None)
+            if found is None:
+                continue
+            path = source / "archives" / found[0]
+            try:
+                if not stat.S_ISREG(os.lstat(path).st_mode) or path.stat().st_size != found[1].get("size"):
+                    continue
+            except OSError:
+                continue
+            link_or_copy(path, target / "archives" / found[0])
+            files[found[0]] = found[1]
+            break
+    have = {info["package"] for info in files.values()}
+    complete = all(pkg in have for pkg in CORE_PACKAGES if installed_version(pkg) is not None)
+    write_manifest(target, {"id": os.urandom(16).hex(), "for": stage_id, "targets": {i["package"]: i["version"] for i in files.values()},
+                            "files": files})
+    return complete
+
+
+def replace_tree(new: Path, target: Path) -> None:
+    """The new tree takes the place of the old one; an interrupted change leaves target.old, which build_previous knows."""
+    old = target.with_name(target.name + ".old")
+    if target.exists():
+        remove_tree(old)
+        os.rename(target, old)
+    os.rename(new, target)
+    remove_tree(old)
+
+
 def cmd_stage(cfg: SourceConfig) -> int:
-    """Create immutable snapshot under STAGED_DIR (C6) and retain current release debs for rollback (C5)."""
+    """Make the set for the update boot: a copy that no later check or download changes, with exactly what the plan needs."""
     write_sources_files(cfg)
-    rel_date, allowed_debs = verify_lists_and_collect_packages(
-        LISTS_DIR,
-        cfg,
-        check_valid_until=False,
-        check_monotonic_date=False,
-    )
+    rel_date, allowed_debs = verify_lists_and_collect_packages(LISTS_DIR, cfg, check_valid_until=False, check_monotonic_date=False)
     verify_archives_dir(ARCHIVES_DIR, allowed_debs)
+    plan = make_plan(allowed_debs)
+    if not plan.action:
+        raise UpdateError(f"nothing to install any more ({plan.state})")
     inst_sizes = snapshot_installed_sizes(LISTS_DIR, cfg)
 
+    stage_id = os.urandom(16).hex()
     tmp_stage = STATE_DIR / "staged.new"
-    old_stage = STATE_DIR / "staged.old"
+    tmp_previous = STATE_DIR / "previous.new"
     remove_tree(tmp_stage)
-    remove_tree(old_stage)
+    remove_tree(tmp_previous)
     (tmp_stage / "archives" / "partial").mkdir(parents=True, mode=0o755)
     shutil.copytree(LISTS_DIR, tmp_stage / "lists", symlinks=True, ignore=shutil.ignore_patterns("partial", "lock", "auxfiles"))
     (tmp_stage / "lists" / "partial").mkdir(mode=0o755)
 
+    by_version = {(pkg, ver): (name, size, sha) for name, (size, sha, pkg, ver) in reversed(allowed_debs.items())}
     files_meta: dict[str, dict[str, object]] = {}
-    total_bytes = 0
+    targets: dict[str, str] = {}
     total_inst = 0
-    for entry in sorted(ARCHIVES_DIR.iterdir()):
-        if entry.suffix != ".deb":
-            continue
-        expected = allowed_debs.get(entry.name)
-        if expected is None:
-            continue
-        exp_size, exp_sha, pkg, ver = expected
-        link_or_copy(entry, tmp_stage / "archives" / entry.name)
-        files_meta[entry.name] = {"size": exp_size, "sha256": exp_sha, "package": pkg, "version": ver}
-        total_bytes += exp_size
+    for pkg, _, ver in simulate(list(plan.action)):
+        name, size, sha = by_version.get((pkg, ver), ("", 0, ""))
+        if not name or not (ARCHIVES_DIR / name).exists():
+            raise UpdateError(f"{pkg} {ver} is needed and has not been downloaded")
+        link_or_copy(ARCHIVES_DIR / name, tmp_stage / "archives" / name)
+        files_meta[name] = {"size": size, "sha256": sha, "package": pkg, "version": ver}
         total_inst += inst_sizes.get((pkg, ver), 0)
-
-    # C5: retain any existing previous/ archives or installed packages still in cache for rollback.
-    prev_arch = tmp_stage / "previous-archives"
-    prev_meta: dict[str, dict[str, object]] = {}
-    if (PREVIOUS_DIR / "manifest.json").is_file() and (PREVIOUS_DIR / "archives").is_dir():
-        try:
-            old_m = json.loads(read_root_file_bytes(PREVIOUS_DIR / "manifest.json").decode("utf-8"))
-            if isinstance(old_m, dict) and isinstance(old_m.get("files"), dict):
-                for fname, info in old_m["files"].items():
-                    src = PREVIOUS_DIR / "archives" / fname
-                    if src.is_file() and isinstance(info, dict):
-                        link_or_copy(src, prev_arch / fname)
-                        prev_meta[fname] = info
-        except (UpdateError, UnicodeDecodeError, json.JSONDecodeError):
-            pass
-    if prev_meta:
-        atomic_write_text(tmp_stage / "previous-manifest.json", json.dumps({"files": prev_meta}, indent=2, sort_keys=True) + "\n", mode=0o600)
-
-    manifest = {
+        if pkg in OUR_PACKAGES:
+            targets[pkg] = ver
+    total_bytes = sum(info["size"] for info in files_meta.values())
+    write_manifest(tmp_stage, {
+        "id": stage_id,
+        "targets": targets,     # what has to be there afterwards; the rest of the files is what these need
         "release_date": rel_date.isoformat(),
         "total_bytes": total_bytes,
         "installed_size": total_inst,
         "files": files_meta,
-    }
-    atomic_write_text(tmp_stage / "manifest.json", json.dumps(manifest, indent=2, sort_keys=True) + "\n", mode=0o600)
-    if STAGED_DIR.exists():
-        os.rename(STAGED_DIR, old_stage)
-    os.rename(tmp_stage, STAGED_DIR)
-    remove_tree(old_stage)
+    })
+    complete = build_previous(tmp_previous, stage_id)
+    os.sync()       # the restart may be seconds away, and a file that is cut short is no way back
+    if complete:
+        replace_tree(tmp_previous, PREVIOUS_DIR)
+    else:
+        print("WARNING: the files of what is installed now were not kept; this update cannot be taken back", file=sys.stderr)
+        remove_tree(tmp_previous)
+        remove_tree(PREVIOUS_DIR)
+    replace_tree(tmp_stage, STAGED_DIR)
+    remove_tree(KEEP_DIR)
+    os.sync()
     print(f"OK stage: {len(files_meta)} package(s), bytes={total_bytes}, installed={total_inst}")
     return 0
 
@@ -1358,65 +1407,141 @@ def cmd_verify(cfg: SourceConfig, *, lists_dir: Path = LISTS_DIR, archives_dir: 
     return 0
 
 
-def cmd_install(cfg: SourceConfig, *, lists_dir: Path = LISTS_DIR, archives_dir: Path = ARCHIVES_DIR) -> int:
+def our_states() -> dict[str, tuple[bool, str]]:
+    """{package: (whole, version)} of ours that are there. The wanted word ("hold") and waiting triggers are no fault."""
+    res = subprocess.run(
+        ["dpkg-query", "-W", "-f=${Package}\\t${db:Status-Eflag}\\t${db:Status-Status}\\t${Version}\\n", *OUR_PACKAGES],
+        env=clean_system_env(), stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+    if res.returncode not in (0, 1):    # 1: one of the names is not known
+        raise UpdateError("dpkg-query cannot read the installed packages")
+    states = {}
+    for line in res.stdout.splitlines():
+        pkg, error, state, ver = line.split("\t")
+        if error != "ok" or state not in ("not-installed", "config-files"):
+            states[pkg] = (error == "ok" and state in ("installed", "triggers-awaited", "triggers-pending"), ver)
+    return states
+
+
+def ours_are_whole(states: dict[str, tuple[bool, str]]) -> bool:
+    versions = {ver for pkg, (_, ver) in states.items() if pkg in CORE_PACKAGES}
+    return all(whole for whole, _ in states.values()) and (len(versions) <= 1 or MIXED_FLAG.is_file())
+
+
+def at_least(have: str, want: str) -> bool:
+    return have == want or subprocess.run(["dpkg", "--compare-versions", have, "ge", want], env=clean_system_env(), check=False).returncode == 0
+
+
+def missing_targets(targets: dict[str, str]) -> dict[str, str]:
+    """What of the wanted set is not there yet, or not whole."""
+    states = our_states()
+    return {pkg: ver for pkg, ver in targets.items()
+            if pkg not in states or not states[pkg][0] or not at_least(states[pkg][1], ver)}
+
+
+def simulate_changes(args: list[str]) -> list[tuple[str, str]] | None:
+    """Every package that "apt-get ARGS" would install or remove, as (name, version); None when APT refuses."""
+    res = run_apt(["-s", *args], capture=True)
+    if res.returncode != 0:
+        print(f"APT does not do {args[-3:]}: {(res.stderr or res.stdout).strip()}", file=sys.stderr)
+        return None
+    changes = [(pkg, ver) for pkg, _, ver in parse_simulation(res.stdout)]
+    changes += [(line.split()[1], "removal") for line in res.stdout.splitlines() if line.startswith("Remv ")]
+    installs = sum(line.startswith("Inst ") for line in res.stdout.splitlines())
+    if installs != len(parse_simulation(res.stdout)):       # a line that is not understood is not agreed to
+        changes.append(("?", "?"))
+    return changes
+
+
+def install_by_apt(options: list[str], args: list[str], allowed: set[tuple[str, str]]) -> bool:
+    """Run it if it touches nothing but the verified files; False when it was not run. Whether it helped, the packages say, not
+    its exit code: APT also finishes what is pending of other people's packages, and one of those may fail."""
+    changes = simulate_changes([*options, *args])
+    if changes is None:
+        return False
+    foreign = [f"{pkg} {ver}" for pkg, ver in changes if (pkg, ver) not in allowed]
+    if foreign:
+        print(f"APT would also change what is not in the verified set, so it is not run: {', '.join(foreign)}", file=sys.stderr)
+        return False
+    res = run_apt(["-y", "--no-download", "-o", "Acquire::Retries=0",
+                   *[arg for option in DPKG_OPTIONS for arg in ("-o", f"DPkg::Options::={option}")], *options, *args])
+    if res.returncode != 0:
+        print(f"apt-get ended with {res.returncode}", file=sys.stderr)
+    return True
+
+
+def install_by_dpkg(archives_dir: Path, wanted: dict[str, str], names: dict[tuple[str, str], str]) -> None:
+    """When APT refuses because of somebody else's package: dpkg with our verified files alone. First without doing it, so that
+    a package that needs something new does not end half installed."""
+    files = [str(archives_dir / names[item]) for item in wanted.items() if item in names]
+    if len(files) != len(wanted):
+        print("a file of the wanted set is missing", file=sys.stderr)
+        return
+    for command in (["dpkg", "--no-act", *DPKG_OPTIONS, "-i", *files], ["dpkg", *DPKG_OPTIONS, "-i", *files]):
+        res = subprocess.run(command, env=clean_apt_env(), stdin=subprocess.DEVNULL, check=False)
+        if res.returncode != 0:
+            print(f"{' '.join(command[:2])} ended with {res.returncode}", file=sys.stderr)
+            return
+
+
+def cmd_install_staged(cfg: SourceConfig) -> int:
+    """In the update boot: bring our packages to the staged versions, whatever state they and other people's are in.
+
+    0 only when everything the set promised is there and whole.
+    """
+    lists_dir, archives_dir = STAGED_DIR / "lists", STAGED_DIR / "archives"
     write_sources_files(cfg)
-    _, allowed_debs = verify_lists_and_collect_packages(
-        lists_dir,
-        cfg,
-        check_valid_until=False,
-        check_monotonic_date=False,
-    )
+    _, allowed_debs = verify_lists_and_collect_packages(lists_dir, cfg, check_valid_until=False, check_monotonic_date=False)
     verify_archives_dir(archives_dir, allowed_debs)
-    extra_opts = [
+    manifest = load_manifest(STAGED_DIR)
+    names = {(info["package"], info["version"]): name for name, info in manifest.get("files", {}).items()
+             if isinstance(info, dict) and allowed_debs.get(name, ())[2:] == (info.get("package"), info.get("version"))}
+    refused = load_refused_versions()
+    targets = {pkg: ver for pkg, ver in manifest.get("targets", {}).items()
+               if pkg in OUR_PACKAGES and (pkg, ver) in names and ver not in refused.get(pkg, set())}
+    allowed = {item for item in names if item[1] not in refused.get(item[0], set())}
+    options = [
         "-o", f"Dir::State::lists={lists_dir}",
         "-o", f"Dir::Cache::archives={archives_dir}",
+        "-o", f"Dir::Cache::pkgcache={STAGED_DIR / 'pkgcache.bin'}",
+        "-o", f"Dir::Cache::srcpkgcache={STAGED_DIR / 'srcpkgcache.bin'}",
     ]
-    if lists_dir != LISTS_DIR:
-        extra_opts.extend([
-            "-o", f"Dir::Cache::pkgcache={lists_dir.parent / 'pkgcache.bin'}",
-            "-o", f"Dir::Cache::srcpkgcache={lists_dir.parent / 'srcpkgcache.bin'}",
-        ])
-    # If a previous offline unpack was interrupted (e.g. power cut during preinst),
-    # APT refuses named `install` until broken dependencies are repaired with `-f install`.
-    # Our lists_dir and archives_dir are already signature- and SHA-256-verified above,
-    # and we pass --no-download --no-remove so only verified cached packages can be installed.
-    chk = run_apt([*extra_opts, "check"], capture=True)
-    if chk.returncode != 0:
-        plan = Plan("due", ("-f", "install", "--no-remove"))
-    elif lists_dir == LISTS_DIR:
-        plan = make_plan(allowed_debs)
-    else:
-        # Simulate using the staged lists/archives directly (C6).
-        if installed_version("wineexplorer-session") is None:
-            plan = Plan("due", ("install", "--no-remove", *CORE_INSTALL_PACKAGES))
-        else:
-            res_s = run_apt(["-s", *extra_opts, "upgrade", "--with-new-pkgs"], capture=True)
-            refused = load_refused_versions()
-            due_rows = [(pkg, cand) for pkg, _, cand in parse_simulation(res_s.stdout)] if res_s.returncode == 0 else []
-            due = {pkg for pkg, cand in due_rows if cand not in refused.get(pkg, set())}
-            targets = [pkg for pkg in UPDATE_PACKAGES if pkg in due]
-            plan = Plan("due", ("install", "--no-remove", *targets)) if targets else Plan("none")
+    if not targets:
+        return say_nothing_to_do("install", Plan("none"))
+    if not ours_are_whole(our_states()):
+        # Left so by an interrupted installation. APT refuses every named package then, and repairs only everything at once.
+        install_by_apt(options, ["-f", "install", "--no-remove"], allowed)
+        if not ours_are_whole(our_states()):
+            install_by_dpkg(archives_dir, targets, names)
+            if not ours_are_whole(our_states()):
+                raise UpdateError("the packages stay broken")
+    # Then what else is due: the repair knows only what was broken, not a newer keyring in the same set.
+    missing = missing_targets(targets)
+    if missing:
+        # by name what is updated by name; the other two follow the session through its exact dependencies
+        if not install_by_apt(options, ["install", "--no-remove", *([p for p in UPDATE_PACKAGES if p in missing] or missing)], allowed):
+            install_by_dpkg(archives_dir, missing, names)
+        missing = missing_targets(targets)
+    if missing or not ours_are_whole(our_states()):
+        raise UpdateError("not installed: " + (", ".join(f"{pkg} {ver}" for pkg, ver in missing.items()) or "the packages are not whole"))
+    print("OK install: " + ", ".join(f"{pkg} {ver}" for pkg, ver in targets.items()))
+    return 0
+
+
+def cmd_install(cfg: SourceConfig) -> int:
+    """On a running system, by hand: what is due now from the lists and the cache."""
+    write_sources_files(cfg)
+    _, allowed_debs = verify_lists_and_collect_packages(LISTS_DIR, cfg, check_valid_until=False, check_monotonic_date=False)
+    verify_archives_dir(ARCHIVES_DIR, allowed_debs)
+    plan = make_plan(allowed_debs)
     if not plan.action:
         return say_nothing_to_do("install", plan)
-    res = run_apt(
-        [
-            "-y",
-            "--no-download",
-            "-o", "Acquire::Retries=0",
-            "-o", "DPkg::Options::=--force-confdef",
-            "-o", "DPkg::Options::=--force-confold",
-            *extra_opts,
-            *plan.action,
-        ],
-        use_proxy=False,
-        capture=False,
-    )
+    res = run_apt(["-y", "--no-download", "-o", "Acquire::Retries=0",
+                   *[arg for option in DPKG_OPTIONS for arg in ("-o", f"DPkg::Options::={option}")], *plan.action])
     if res.returncode != 0:
         raise UpdateError(f"apt-get install failed with exit {res.returncode}")
     # Drop superseded .debs only after a successful install so a tampered file
     # placed in archives/ before verify/install is always caught.
-    if archives_dir == ARCHIVES_DIR:
-        run_apt(["-y", "autoclean"], use_proxy=False, capture=True)
+    run_apt(["-y", "autoclean"], use_proxy=False, capture=True)
     return 0
 
 
@@ -1468,7 +1593,7 @@ def main(argv: list[str] | None = None) -> int:
         if cmd == "verify-staged":
             return cmd_verify(cfg, lists_dir=STAGED_DIR / "lists", archives_dir=STAGED_DIR / "archives")
         if cmd == "install-staged":
-            return cmd_install(cfg, lists_dir=STAGED_DIR / "lists", archives_dir=STAGED_DIR / "archives")
+            return cmd_install_staged(cfg)
         return 2
     except UpdateError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
