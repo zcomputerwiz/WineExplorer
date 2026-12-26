@@ -63,14 +63,16 @@
 
 /* General Page Controls */
 #define IDC_GEN_OS_LABEL       2001
-#define IDC_GEN_VER_LABEL      2002
-#define IDC_GEN_DE_LABEL       2003
+#define IDC_GEN_SYSTEM2_LABEL  2002
+#define IDC_GEN_SYSTEM3_LABEL  2003
 #define IDC_GEN_REG_USER       2004
 #define IDC_GEN_REG_ORG        2005
 #define IDC_GEN_REG_PID        2006
 #define IDC_GEN_CPU_LABEL      2007
 #define IDC_GEN_RAM_LABEL      2008
 #define IDC_GEN_LOGO_STATIC    2009
+#define IDC_GEN_SYSTEM4_LABEL  2010
+#define IDC_GEN_SPEED_LABEL    2011
 
 /* Computer Name Controls */
 #define IDC_COMP_DESC          2101
