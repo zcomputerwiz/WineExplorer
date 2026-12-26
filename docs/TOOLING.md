@@ -114,6 +114,11 @@ See [WEXDEV.md](WEXDEV.md) for exact commands, overrides, dependencies and accep
   (WM_GETMINMAXINFO), and a drag of the title, which only moves the window. The compositor takes one step of a resize per frame, so a test
   has to wait between the pointer's moves. `PROBE_CC=i686-w64-mingw32-gcc` for a 32-bit program. For a SceneFX build: `modprobe vgem`,
   `WLR_RENDERER=gles2` and `WEX_BLUR_TEST_VGEM=1`. Last line `PASS wayland mouse-resize`.
+* `scripts/wexbuild-root/wayland-drag-monitors.sh` (`W=BUILD COMP=LABWC OUT=DIR`, `LOGPIXELS`, `TRIPS`, about eight minutes; `OUT` must not exist yet): a
+  window is dragged by its title from a monitor at 100 % to one at 150 % and back under a headless wexcomp (BINT-109, `mouse-resize-probe.c`): it ends where the
+  pointer let it go, in Win32 and on the screen, and its program asked the compositor for no place; the same with a program that is slow, that moves
+  itself away and back, that knows the DPI, that snaps or refuses; a change of the monitor's scale. Renderer and 32-bit programs as above.
+  Last line `PASS wayland drag-monitors`.
 * `scripts/wexbuild-root/x11-dwm-frame.sh` (`W=BUILD`, about nine minutes): the frames of windows with all DWM settings on in the X11 session (`dwm-frame-probe.c`): sizes at 96 to 192 DPI, border, shadows and corners against the values measured on Windows (`docs/probe-results/WINDOWS11_SHADOW.md`), light, dark, active, inactive, maximized; Aero's buttons; Classic keeps its own frame. `PROBE_CC=i686-w64-mingw32-gcc` for a 32-bit program. Last line `PASS x11 dwm-frame`. A change of frames or shadows also changes the picture of `x11-effects-compare.sh`: its reference has to be made again.
 * `scripts/wexbuild-root/wayland-frameless-windows.sh` (`W=BUILD COMP=LABWC OUT=NEW_FOLDER`, about a minute): windows without a frame that draw themselves once (`frameless-windows-probe.c`) stay on the screen
   in the Wayland session when another window has the front, after a move and when the window behind them is hidden, and take no focus when they are shown without being activated (BINT-114). `PROBE_CC=i686-w64-mingw32-gcc` for 32 bits.
