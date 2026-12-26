@@ -6,6 +6,36 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## shell32: asynchronous folder-view icons and lock-free icon/INI reads (Wine branch `copilot/folder-pictures`, 2026-12-25)
+
+* `dlls/shell32/iconasync.c` (new), `Makefile.in`, `shell32_main.h`: fixed pool of up to 4 worker threads
+  (created lazily, pinning `shell32.dll` via `GetModuleHandleExW` and exiting via `FreeLibraryAndExitThread`)
+  with per-thread STA (`CoInitializeEx(NULL, COINIT_APARTMENTTHREADED)`). Visible items run ahead of offscreen
+  items; priority promotion runs at most once per pending item. One worker at a time accesses each drive or
+  `\\server\share` mount key; shortcuts (`.lnk`) use two phases so a hung target mount never holds the source
+  drive gate or ties up more than one worker. Views register a `(view_id, gen)` handle, never pass
+  `IShellViewImpl*` or `IShellFolder*` to workers, match results by `(view_id, gen, item_id, pidl)`, commit
+  icons on the UI thread, and redraw only the matched row (`LVM_REDRAWITEMS`). Fast UI-thread classification
+  resolves special folders, drives, and registry-mapped extension icons without disk I/O or background jobs.
+* `dlls/shell32/iconcache.c`: release `SHELL32_SicCS` before calling `SIC_ExtractIcons` /
+  `PrivateExtractIconsW`, re-search `sic_hdpa` after re-acquiring the lock before inserting, snapshot entries in
+  `SIC_ReloadShellIcons` and extract outside the lock, and protect `s_shortcut_img_idx` / `ImageList_GetIcon`
+  in `SIC_OverlayShortcutImage`. Added `SIC_LookupIconIndex`, `SIC_CommitIcons`, and exposed `SIC_ExtractIcons`
+  internally. Removed unused `SIC_LoadOverlayIcon`.
+* `dlls/shell32/folders.c`: honor `GIL_ASYNC` (return `E_PENDING` for folders, `.lnk`, and `"%1"` self-icon
+  files) and `GIL_DEFAULTICON` (return generic stock icon without touching disk) in
+  `IExtractIconW_fnGetIconLocation`.
+* `dlls/shell32/shlfolder.c`, `shfldr_fs.c`: added lock-free `SHELL32_GetIniStringW` (direct
+  `CreateFileW`/`ReadFile`, UTF-16LE/UTF-8/ACP, capped at 64 KB) for `desktop.ini` reads instead of
+  `GetPrivateProfileStringW`, which holds kernel32's process-wide `PROFILE_CritSect` across file I/O and
+  caused a worker stalled on a hung target's `desktop.ini` to block the UI thread on healthy folders.
+* `dlls/shell32/shlview.c`: create/destroy `icon_view` on view create/destroy/release, reset on
+  `ShellView_FillList`, call `icon_async_get_icon` from `LVN_GETDISPINFO` (`LVIF_IMAGE`) and `make_thumbnail`,
+  handle `SHV_ICON_READY` (`WM_USER + 0x1114`), and remove item entries in `LVN_DELETEITEM`, `LV_RenameItem`,
+  `sync_with_folder`, and `LVN_ENDLABELEDITW`.
+* Always on. Tests: `scripts/wexbuild-root/x11-folder-late.sh`, `scripts/wexbuild-root/x11-folder-bench.sh`,
+  `shell32:{shlview,ebrowser,shelllink,shlfileop,shellpath,systray}`, `comdlg32:{itemdlg,filedlg}` (both widths).
+
 ## windows.web.http, winhttp: the web client of applications, and proxies (Wine branch `claude/web-http`, batch 1269, 2026-12-24)
 
 * `dlls/windows.web.http`, new: `Windows.Web.Http` (client, messages, contents, headers and their value classes), its filter `HttpBaseProtocolFilter` with cookies and the check of server certificates, all over winhttp. The first pieces of it leave

@@ -159,9 +159,10 @@ run_one_width() {
         start_desktop
         timeout 30 ./wine explorer.exe "C:\\LateTest" >>"'"$OUT/steps-${bits}.log"'" 2>&1 &
         sleep 2
-        timeout 15 ./wine "'"$probe"'" resize "LateTest" >>"'"$OUT/steps-${bits}.log"'" 2>&1 || true
-        sleep 0.5
-        timeout 30 ./wine "'"$probe"'" dump "LateTest" "'"$plog"'" HEALTHY >>"'"$OUT/steps-${bits}.log"'" 2>&1
+        timeout 15 ./wine "'"$TOOLS/probe64.exe"'" resize "LateTest" >>"'"$OUT/steps-${bits}.log"'" 2>&1 || true
+        sleep 1
+        xwininfo -root -tree >>"'"$OUT/xwin-${bits}.log"'" 2>&1 || true
+        timeout 30 ./wine "'"$TOOLS/probe64.exe"'" dump "LateTest" "'"$plog"'" HEALTHY >>"'"$OUT/steps-${bits}.log"'" 2>&1
         "'"$TOOLS/wex-xgrab"'" "'"$OUT/healthy-${bits}-${DPI}.ppm"'" 2>/dev/null || true
         timeout 15 ./server/wineserver -k >/dev/null 2>&1 || true
         sleep 1
@@ -177,14 +178,14 @@ run_one_width() {
             WEX_FREEZE_LOG="'"$flog"'" \
             timeout 30 ./wine explorer.exe "C:\\LateTest" >>"'"$OUT/steps-${bits}.log"'" 2>&1 &
         sleep 0.2
-        timeout 30 ./wine "'"$probe"'" ping "LateTest" "'"$plog"'" 2500 0 >>"'"$OUT/steps-${bits}.log"'" 2>&1
+        timeout 30 ./wine "'"$TOOLS/probe64.exe"'" ping "LateTest" "'"$plog"'" 2500 0 >>"'"$OUT/steps-${bits}.log"'" 2>&1
         echo "PING_RC=$?" >>"'"$plog"'"
         "'"$TOOLS/wex-xgrab"'" "'"$OUT/during-${bits}-${DPI}.ppm"'" 2>/dev/null || true
 
         # Release gate and verify real icons follow
         rm -f "'"$gate"'"
         sleep 2
-        timeout 30 ./wine "'"$probe"'" dump "LateTest" "'"$plog"'" AFTER >>"'"$OUT/steps-${bits}.log"'" 2>&1
+        timeout 30 ./wine "'"$TOOLS/probe64.exe"'" dump "LateTest" "'"$plog"'" AFTER >>"'"$OUT/steps-${bits}.log"'" 2>&1
         "'"$TOOLS/wex-xgrab"'" "'"$OUT/after-${bits}-${DPI}.ppm"'" 2>/dev/null || true
         timeout 15 ./server/wineserver -k >/dev/null 2>&1 || true
         sleep 1
@@ -214,7 +215,7 @@ run_one_width() {
             WEX_FREEZE_PATH="'"$freeze_dir"'" \
             WEX_FREEZE_GATE="'"$gate"'" \
             WEX_FREEZE_LOG="'"$flog"'" \
-            timeout 30 ./wine "'"$probe"'" ebrowser "C:\\LateTest" "'"$plog"'" "C:\\Healthy" 2500 800 1 >>"'"$OUT/steps-${bits}.log"'" 2>&1
+            timeout 30 ./wine "'"$probe"'" ebrowser "C:\\LateTest" "'"$plog"'" "C:\\Healthy" 3500 800 1 >>"'"$OUT/steps-${bits}.log"'" 2>&1
         echo "EB_RC=$?" >>"'"$plog"'"
         rm -f "'"$gate"'"
         timeout 15 ./server/wineserver -k >/dev/null 2>&1 || true

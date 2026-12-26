@@ -196,9 +196,14 @@ static int cmd_ping(int argc, wchar_t **argv)
     }
     if (list)
     {
-        RECT rcw = { 40, 40, 960, 620 };
+        RECT rcw = { 40, 40, 960, 620 }, rct = {0}, rcl = {0};
+        ShowWindowAsync(top, SW_SHOWNORMAL);
         SetWindowPos(top, HWND_TOP, rcw.left, rcw.top, rcw.right - rcw.left, rcw.bottom - rcw.top,
                      SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS);
+        GetWindowRect(top, &rct);
+        GetWindowRect(list, &rcl);
+        log_line(fp, "RECT top=(%ld,%ld)-(%ld,%ld) list=(%ld,%ld)-(%ld,%ld)",
+                 rct.left, rct.top, rct.right, rct.bottom, rcl.left, rcl.top, rcl.right, rcl.bottom);
     }
     {
         DWORD pid = 0, tid = GetWindowThreadProcessId(top, &pid);
@@ -471,6 +476,7 @@ static int cmd_ebrowser(int argc, wchar_t **argv)
     {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
+        if (!IsWindow(hwnd)) continue;
         if (pidl2 && navigated == 0 && nav_at_ms > 0 && now_ms() - ctx.start_ms >= (ULONGLONG)nav_at_ms)
         {
             ULONGLONG tb = now_ms();
@@ -641,7 +647,11 @@ int wmain(int argc, wchar_t **argv)
     if (argc >= 2 && !wcscmp(argv[1], L"resize"))
     {
         HWND top = find_shell_window(argv[2]);
-        if (top) SetWindowPos(top, HWND_TOP, 40, 40, 960, 620, SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS);
+        if (top)
+        {
+            ShowWindowAsync(top, SW_SHOWNORMAL);
+            SetWindowPos(top, HWND_TOP, 40, 40, 960, 620, SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS);
+        }
         return top ? 0 : 1;
     }
     return 2;

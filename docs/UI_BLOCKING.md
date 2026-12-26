@@ -107,4 +107,11 @@ UI thread. For a shortcut **with** an explicit icon location (`dead-app-icon.lnk
    - Register/destroy `view_id` on create/destroy; reset on `ShellView_FillList`.
    - Call `icon_async_get_icon` from `LVN_GETDISPINFO` (`LVIF_IMAGE`) and `make_thumbnail`.
    - Handle `SHV_ICON_READY` by updating the view map and redrawing only the matched item.
-   - Clean up item entries on `LVN_DELETEITEM` and `LV_RenameItem`.
+   - Clean up item entries on `LVN_DELETEITEM`, `LV_RenameItem`, `sync_with_folder`, and `LVN_ENDLABELEDITW`.
+5. **Lock-free `desktop.ini` reader in `dlls/shell32/shlfolder.c` / `shfldr_fs.c`**:
+   - During testing, moving `fstatat .../t:/hang/desktop.ini` to the worker thread still stalled the UI thread
+     because kernel32's `GetPrivateProfileStringW` holds a single process-wide `PROFILE_CritSect` across file I/O.
+     When the worker stalled reading `T:\hang\desktop.ini`, the UI thread blocked on `C:\LateTest\desktop.ini`
+     (via `SHELL32_BindToChild` / `get_folder_shortcut_target`).
+   - Replaced all three `desktop.ini` reads in `shell32` (`shlfolder.c:75`, `shfldr_fs.c:903,979`) with a
+     small lock-free `SHELL32_GetIniStringW` helper (`CreateFileW`/`ReadFile`, UTF-16LE/UTF-8/ACP, 64 KB cap).
