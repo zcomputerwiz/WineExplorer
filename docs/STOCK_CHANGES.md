@@ -12816,3 +12816,11 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   answer to the last one follows. It took the size or WS_MAXIMIZE from a program that had changed its mind before it read its messages.
   Only with wexcomp, which answers every request.
 - Test: `scripts/wexbuild-root/wayland-start-maximized.sh`, `scripts/start-maximized-probe.c`.
+
+## winewayland.drv: the place of a host whose program draws its own frame (BINT-123, Wine branch `claude/own-frame-fullscreen`, 2026-12-26)
+
+- `dlls/winewayland.drv/wayland_zones.c` (`item_position`, ours): a place that the compositor reports for a host of a Linux program was ignored, for the shell places those.
+  Now only for hosts with the Windows frame (`WEX_WAYLAND_RESIZE_ENABLE_PROP`, which the shell sets for as long as the host lives). The compositor drags the others itself.
+- `dlls/winewayland.drv/window.c` (`wayland_win_data_get_config`): a maximized window without a caption that covers its monitor counts as full screen. Not for a host
+  (`WEX_WAYLAND_HOST_PROP`) which the shell has not marked as full screen (`WEX_WAYLAND_FULLSCREEN_HOST_PROP`, new in `include/wexwayland.h`): it is maximized (BINT-128).
+- Test: `scripts/wexbuild-root/wayland-own-frame.sh`.
