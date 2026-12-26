@@ -12789,7 +12789,10 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - Without a manager the cursor is not confined. The server and its protocol are unchanged, and so is the way a new manager takes a desktop over (B120, B121).
 - Test: `scripts/wexbuild-root/x11-clip-gone.sh`.
 
-## xmllite: character references above U+FFFF (Wine `claude/xmllite-references`)
+## xmllite: references (Wine `claude/xmllite-references`, `claude/xmllite-text-references`)
 
 `dlls/xmllite/reader.c` (`reader_parse_reference`): the number was kept in 16 bits. It is a surrogate pair now; a number above 0x10FFFF, a surrogate and U+FFFE/U+FFFF are `WC_E_XMLCHARACTER`, as measured
 on Windows 11 26100 in attribute values and in text (BXAML-136). Test: `dlls/xmllite/tests/reader.c` (`attributes_tests`, `test_read_charref`).
+
+`reader_parse_chardata`: a bad reference in text is an error, no longer text; the text in front of an entity that is not known (`&foo;`) is returned first, unless it is only white space, as measured on Windows 11.
+5,265 XML files of applications, frameworks, our sources and the lab's system read the same before and after. Test: `text_tests`, `test_read_charref`.
