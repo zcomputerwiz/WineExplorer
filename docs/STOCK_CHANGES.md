@@ -13341,3 +13341,10 @@ Jobs that several of our programs did each in their own way, with one owner now.
 - `include/wine/wex_evtlog_write.h` (new, in `include/Makefile.in`): `wex_evtlog_write`, an event written straight to the EventLog service,
   with a wait for a busy one and an error for the caller. `wexmsiserver` and msi's SYSTEM host (`dlls/msi/syshost.c`, `host_audit`) had a
   copy each that gave up when the pipe was busy. Test: `scripts/evtlog-write-check.sh`.
+
+## win32u: a program that may not open the table of the windows (B399, Wine branch `claude/session-table-denied`, 2026-12-26)
+
+`dlls/win32u/winstation.c`, `driver.c`, `win32u_private.h`: the shared session section was opened anew for each block, with the token of the thread that happened to need it, and a refusal left the
+pointer to it NULL. Now it is opened once and the handle is kept (protected from being closed); when the thread impersonates somebody who may not open it, the process's own token is tried, and so for
+the display driver. The thread gets its token back, or the process ends. A process that may not open the section keeps an empty table, in which every window handle is invalid. Test:
+`tests/environment/window-table-denied.sh` (user32 has to be loaded late, so it is none of user32's own tests).
