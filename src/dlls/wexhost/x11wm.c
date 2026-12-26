@@ -80,7 +80,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(wexhost);
     FUNC(XKeysymToKeycode) FUNC(XGetWMNormalHints) FUNC(XGetTransientForHint) FUNC(XGetWMProtocols) \
     FUNC(XGetWMHints) FUNC(XGetTextProperty) FUNC(Xutf8TextPropertyToTextList) FUNC(XFreeStringList) \
     FUNC(XLookupKeysym) FUNC(XGrabPointer) FUNC(XUngrabPointer) FUNC(XCreateFontCursor) FUNC(XFreeCursor) \
-    FUNC(XCheckTypedEvent) FUNC(XGrabKeyboard) FUNC(XUngrabKeyboard)
+    FUNC(XCheckTypedEvent) FUNC(XGrabKeyboard) FUNC(XUngrabKeyboard) \
+    FUNC(XGetScreenSaver) FUNC(XSetScreenSaver) FUNC(XResetScreenSaver)
 /* libXext, optional: without it no client gets _NET_WM_SYNC_REQUEST */
 #define XSYNC_FUNCS \
     FUNC(XSyncQueryExtension) FUNC(XSyncInitialize) FUNC(XSyncQueryCounter) FUNC(XSyncCreateAlarm) \
@@ -144,6 +145,15 @@ struct client
 
 static pthread_once_t load_once = PTHREAD_ONCE_INIT;
 static BOOL loaded;
+static BOOL dpms_loaded;
+static int (*pDPMSQueryExtension)( Display *, int *, int * );
+static int (*pDPMSInfo)( Display *, unsigned short *, unsigned char * );
+static int (*pDPMSDisable)( Display * );
+static int (*pDPMSEnable)( Display * );
+static BOOL exec_held;
+static int saved_ss_timeout, saved_ss_interval, saved_ss_blanking, saved_ss_exposures;
+static BOOL saved_dpms_enabled;
+static Display *exec_display;
 static pthread_mutex_t x_mutex = PTHREAD_MUTEX_INITIALIZER;
 static Display *display;
 static Window root, desktop_window, check_window;
@@ -174,6 +184,11 @@ static BOOL load_xsync(void)
 {
     void *xext = dlopen( "libXext.so.6", RTLD_NOW );
     if (!xext) return FALSE;
+    pDPMSQueryExtension = dlsym( xext, "DPMSQueryExtension" );
+    pDPMSInfo = dlsym( xext, "DPMSInfo" );
+    pDPMSDisable = dlsym( xext, "DPMSDisable" );
+    pDPMSEnable = dlsym( xext, "DPMSEnable" );
+    dpms_loaded = pDPMSQueryExtension && pDPMSInfo && pDPMSDisable && pDPMSEnable;
 #define FUNC(name) if (!(p##name = dlsym( xext, #name ))) return FALSE;
     XSYNC_FUNCS
 #undef FUNC
@@ -1438,6 +1453,72 @@ NTSTATUS x11_wm_get_icon( void *args )
     return STATUS_SUCCESS;
 }
 
+static void restore_exec_state_locked( Display *dpy )
+{
+    if (!exec_held || !dpy) return;
+    pXSetScreenSaver( dpy, saved_ss_timeout, saved_ss_interval, saved_ss_blanking, saved_ss_exposures );
+    if (dpms_loaded && saved_dpms_enabled) pDPMSEnable( dpy );
+    pXFlush( dpy );
+    exec_held = FALSE;
+    saved_dpms_enabled = FALSE;
+}
+
+void x11_exec_state_apply( BOOL hold_display, BOOL reset_display )
+{
+    Display *dpy;
+    BOOL opened = FALSE;
+
+    pthread_once( &load_once, load_library );
+    if (!loaded) return;
+
+    pthread_mutex_lock( &x_mutex );
+    dpy = display ? display : exec_display;
+    if (!dpy && (hold_display || reset_display || exec_held))
+    {
+        if ((dpy = pXOpenDisplay( NULL )))
+        {
+            exec_display = dpy;
+            opened = TRUE;
+        }
+    }
+    if (dpy)
+    {
+        if (hold_display && !exec_held)
+        {
+            int dummy1 = 0, dummy2 = 0;
+            unsigned short power_level = 0;
+            unsigned char state = 0;
+
+            pXGetScreenSaver( dpy, &saved_ss_timeout, &saved_ss_interval, &saved_ss_blanking, &saved_ss_exposures );
+            pXSetScreenSaver( dpy, 0, saved_ss_interval, saved_ss_blanking, saved_ss_exposures );
+            saved_dpms_enabled = FALSE;
+            if (dpms_loaded && pDPMSQueryExtension( dpy, &dummy1, &dummy2 ) &&
+                pDPMSInfo( dpy, &power_level, &state ) && state)
+            {
+                saved_dpms_enabled = TRUE;
+                pDPMSDisable( dpy );
+            }
+            pXFlush( dpy );
+            exec_held = TRUE;
+        }
+        else if (!hold_display && exec_held)
+        {
+            restore_exec_state_locked( dpy );
+        }
+        if (reset_display)
+        {
+            pXResetScreenSaver( dpy );
+            pXFlush( dpy );
+        }
+        if (!exec_held && exec_display && (opened || dpy == exec_display))
+        {
+            pXCloseDisplay( exec_display );
+            exec_display = NULL;
+        }
+    }
+    pthread_mutex_unlock( &x_mutex );
+}
+
 NTSTATUS x11_wm_stop( void *args )
 {
     struct wm_stop_params *params = args;
@@ -1445,6 +1526,7 @@ NTSTATUS x11_wm_stop( void *args )
     params->err = ERROR_SUCCESS;
     if (!running) return STATUS_SUCCESS;
     pthread_mutex_lock( &x_mutex );
+    restore_exec_state_locked( display );
     compose_set( display, root, desktop_window, &x_error, FALSE );
     while (client_count) release_client( &clients[0], &clients[0].screen );
     pXDeleteProperty( display, root, atoms[NET_SUPPORTING_WM_CHECK] );

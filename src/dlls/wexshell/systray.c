@@ -612,6 +612,42 @@ static POINT get_icon_pos( struct icon *icon )
 #define IDT_AUTOHIDE 9998
 #define IDT_THEMEREDRAW 9997
 #define IDT_ICON_AGING 9996
+#define IDT_EXEC_STATE 9995
+
+static DWORD exec_last_state;
+static DWORD exec_last_display_seq;
+static BOOL exec_seq_inited;
+
+static void exec_state_poll(void)
+{
+    static NTSTATUS (WINAPI *query_exec)( ULONG *, ULONG *, ULONG * );
+    static BOOL looked_up;
+    ULONG state = 0, dseq = 0, sseq = 0;
+    BOOL reset_display = FALSE;
+
+    if (!looked_up)
+    {
+        HMODULE ntdll = GetModuleHandleW( L"ntdll.dll" );
+        if (ntdll) query_exec = (void *)GetProcAddress( ntdll, "NtQueryWexExecutionState" );
+        looked_up = TRUE;
+    }
+    if (!query_exec || query_exec( &state, &dseq, &sseq )) return;
+    if (!exec_seq_inited)
+    {
+        exec_last_display_seq = dseq;
+        exec_seq_inited = TRUE;
+    }
+    else if (dseq != exec_last_display_seq)
+    {
+        exec_last_display_seq = dseq;
+        reset_display = TRUE;
+    }
+    if (state != exec_last_state || reset_display)
+    {
+        exec_last_state = state;
+        WexExecStateApply( state, reset_display );
+    }
+}
 static BOOL taskbar_hidden;
 static BOOL tray_polling;
 /* the foreground window is a full-screen window on the taskbar's monitor: the taskbar is not topmost, below it (as Windows
@@ -2518,6 +2554,8 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
     case WM_DESTROY:
         KillTimer(hwnd, IDT_AUTOHIDE);
         KillTimer(hwnd, IDT_ICON_AGING);
+        KillTimer(hwnd, IDT_EXEC_STATE);
+        if (exec_last_state) { exec_last_state = 0; WexExecStateApply( 0, FALSE ); }
         tray_polling = FALSE;
         WexTrayStop();
         shellservices_stop();
@@ -2861,6 +2899,11 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         break;
 
     case WM_TIMER:
+        if (wparam == IDT_EXEC_STATE)
+        {
+            exec_state_poll();
+            return 0;
+        }
         if (wparam == IDT_ICON_AGING)
         {
             KillTimer(hwnd, IDT_ICON_AGING);
@@ -3055,6 +3098,8 @@ void initialize_systray( BOOL arg_using_root, BOOL arg_enable_shell, BOOL arg_sh
         unsigned int i;
         for (i = 0; i < ARRAY_SIZE(hotkeys); i++) RegisterHotKey( tray_window, hotkeys[i].id, hotkeys[i].mod, hotkeys[i].key );
         do_show_systray();
+        SetTimer( tray_window, IDT_EXEC_STATE, 1000, NULL );
+        exec_state_poll();
     }
     else do_hide_systray();
     if (enable_taskbar && !no_tray_items)

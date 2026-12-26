@@ -685,6 +685,83 @@ static NTSTATUS power_do( void *args )
     return STATUS_SUCCESS;
 }
 
+static int inhibit_idle_fd = -1, inhibit_sleep_fd = -1;
+static pthread_mutex_t inhibit_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+#ifndef ES_SYSTEM_REQUIRED
+#define ES_SYSTEM_REQUIRED  0x00000001
+#endif
+#ifndef ES_DISPLAY_REQUIRED
+#define ES_DISPLAY_REQUIRED 0x00000002
+#endif
+
+static int acquire_inhibit( const char *what, const char *why )
+{
+    DBusConnection *bus = get_system_bus();
+    DBusMessage *msg, *reply;
+    DBusMessageIter it;
+    DBusError err;
+    const char *who = "WineExplorer", *mode = "block";
+    int fd = -1;
+
+    if (!bus) return -1;
+    msg = p_dbus_message_new_method_call( LOGIN_DEST, LOGIN_PATH, LOGIN_IFACE, "Inhibit" );
+    if (!msg)
+    {
+        p_dbus_connection_unref( bus );
+        return -1;
+    }
+    p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &what, DBUS_TYPE_STRING, &who,
+                                DBUS_TYPE_STRING, &why, DBUS_TYPE_STRING, &mode, DBUS_TYPE_INVALID );
+    p_dbus_error_init( &err );
+    reply = p_dbus_connection_send_with_reply_and_block( bus, msg, 5000, &err );
+    p_dbus_message_unref( msg );
+    if (reply)
+    {
+        if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_UNIX_FD)
+        {
+            p_dbus_message_iter_get_basic( &it, &fd );
+        }
+        p_dbus_message_unref( reply );
+    }
+    else
+    {
+        TRACE( "login1 Inhibit(%s) failed: %s: %s\n", what, err.name ? err.name : "", err.message ? err.message : "" );
+        p_dbus_error_free( &err );
+    }
+    p_dbus_connection_unref( bus );
+    return fd;
+}
+
+NTSTATUS exec_state_apply( void *args )
+{
+    struct exec_state_apply_params *params = args;
+    BOOL want_idle = (params->state & ES_DISPLAY_REQUIRED) != 0;
+    BOOL want_sleep = (params->state & ES_SYSTEM_REQUIRED) != 0;
+
+    pthread_mutex_lock( &inhibit_mutex );
+    if (want_idle && inhibit_idle_fd < 0)
+        inhibit_idle_fd = acquire_inhibit( "idle", "Application requested display stay on" );
+    else if (!want_idle && inhibit_idle_fd >= 0)
+    {
+        close( inhibit_idle_fd );
+        inhibit_idle_fd = -1;
+    }
+
+    if (want_sleep && inhibit_sleep_fd < 0)
+        inhibit_sleep_fd = acquire_inhibit( "sleep", "Application requested system stay awake" );
+    else if (!want_sleep && inhibit_sleep_fd >= 0)
+    {
+        close( inhibit_sleep_fd );
+        inhibit_sleep_fd = -1;
+    }
+    pthread_mutex_unlock( &inhibit_mutex );
+
+    x11_exec_state_apply( want_idle, params->reset_display );
+    params->err = ERROR_SUCCESS;
+    return STATUS_SUCCESS;
+}
+
 /* ------------------------------------------------------------------ UPower: battery */
 
 static NTSTATUS battery_get( void *args )

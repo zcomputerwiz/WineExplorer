@@ -6,6 +6,29 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## ntdll, kernel32, twinapi.appcore, server: thread execution state and power requests (branch `copilot/open-steps-2`, 2026-12-26)
+
+* `include/winnt.h`: added `ES_AWAYMODE_REQUIRED` (`0x00000040`).
+* `server/protocol.def`, `include/wine/server_protocol.h`, `server/request_handlers.h`, `server/request_trace.h`: added
+  `set_thread_execution_state`, `get_session_execution_state`, `create_power_request`, and `set_power_request` at the end
+  of `protocol.def`.
+* `server/thread.h`, `server/thread.c`: stored `exec_state` per thread (initialized to `ES_CONTINUOUS`, cleared on
+  `kill_thread`); added handle-scoped `power_request` objects (removed from `power_request_list` on destroy, including on
+  process termination) and per-session one-shot sequence counters (`display_seq`, `system_seq`). `set_thread_execution_state`
+  validates flags (`ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED | ES_AWAYMODE_REQUIRED | ES_CONTINUOUS`, rejecting 0, unknown
+  bits, and `ES_AWAYMODE_REQUIRED` without `ES_CONTINUOUS`), returns the previous thread state, and either updates the
+  thread's continuous state or increments the one-shot counter. `get_session_execution_state` ORs held flags across live
+  threads and open power request handles in the caller's session.
+* `dlls/ntdll/unix/system.c`: wired `NtSetThreadExecutionState` and `NtPowerInformation(SystemExecutionState)` to the server.
+* `dlls/ntdll/sec.c`, `ntdll.spec`, `include/winternl.h`: added private exports `NtQueryWexExecutionState`,
+  `NtWexCreatePowerRequest`, and `NtWexSetPowerRequest`.
+* `dlls/kernel32/powermgnt.c`: `SetThreadExecutionState` initializes `old = 0` and returns `0` on failure; implemented
+  `PowerCreateRequest`, `PowerSetRequest`, and `PowerClearRequest` over the private ntdll exports.
+* `dlls/twinapi.appcore/display_request.c`: backed `DisplayRequest` by a process-wide `PowerRequest` handle (falling back
+  to `SetThreadExecutionState` if unavailable) so active requests survive exit of the thread that called `RequestActive`.
+* Why: keeps the monitor and system awake during media playback or long copies, and releases holds automatically when a
+  thread exits or a process is killed. Always on. Tests: `kernel32:power`, `twinapi.appcore:capabilities`.
+
 ## windows.web.http, winhttp: the web client of applications, and proxies (Wine branch `claude/web-http`, batch 1269, 2026-12-24)
 
 * `dlls/windows.web.http`, new: `Windows.Web.Http` (client, messages, contents, headers and their value classes), its filter `HttpBaseProtocolFilter` with cookies and the check of server certificates, all over winhttp. The first pieces of it leave

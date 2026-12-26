@@ -1774,3 +1774,11 @@ DWORD WINAPI WexOobeReviewCancel( const char *op_id, char *err_buf, DWORD err_si
     if (err_buf && err_size) lstrcpynA( err_buf, params.err_buf, err_size );
     return params.err;
 }
+
+DWORD WINAPI WexExecStateApply( DWORD state, BOOL reset_display )
+{
+    struct exec_state_apply_params params = { state, reset_display, 0 };
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( exec_state_apply, &params );
+    return params.err;
+}
