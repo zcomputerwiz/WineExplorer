@@ -6961,8 +6961,12 @@ el_up "$ADM"
 wam7_elevated c7_wam_shell "/home/$ADM/wexel/wam7-5.log"
 wam7_result "no broker, the user's shell, elevated program" "/home/$ADM/wexel/wam7-5.log" ||
     { tail -20 "$ROOT/wam7-shell.log" >&2; wam7_fail "wam: an elevated program for which the shell starts the broker"; }
-grep -q '^broker: ' "$WAM_HOMES" || wam7_fail "wam: no broker was seen"
-! grep '^broker: ' "$WAM_HOMES" | grep -q "WINEPREFIX=$M" || wam7_fail "wam: the broker has the machine root's prefix"
+# the broker that stays is the one that served; the tests start one themselves as well, elevated and with a low integrity token, which
+# has the machine root's prefix and ends at once (web_core.c, broker_impostor), and the watcher sees it or not
+WAM_LEFT="$(wam7_brokers)"; [ -n "$WAM_LEFT" ] || wam7_fail "wam: no broker stays"
+for q in $WAM_LEFT; do
+    ! tr '\0' '\n' 2>/dev/null < "/proc/$q/environ" | grep -qx "WINEPREFIX=$M" || wam7_fail "wam: the broker has the machine root's prefix"
+done
 ok c7_wam_the_users_shell_starts_the_broker_for_an_elevated_program
 pkill -9 -u "$ADM" -f 'C:.windows.system32.explorer.exe /desktop=Default' 2>/dev/null || true
 wine_as "$ADM" reg delete 'HKCU\Software\Wine\Explorer\Desktops\Default' /f >/dev/null 2>&1 || true
