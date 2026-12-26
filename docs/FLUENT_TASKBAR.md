@@ -11,7 +11,7 @@ In short:
 - The style draws all surfaces. The shell gets its sizes from the style instead of from constants.
 - Luna, Royale, Aero, Classic and high contrast stay as they are, to the pixel.
 - Five steps, one batch each: the sizes alone, which must change nothing; the light bar; the light Start menu (with the bar if both are ready); dark; the rest.
-- The owner's decisions are in section 6. A new picture for the Start button is needed.
+- The owner's decisions are in section 6.
 
 ## 1. What Windows 11 shows
 
@@ -192,7 +192,7 @@ The sizes are estimates of changed lines, without pictures and tests.
 | Step | What | Where, how much | How it is tested |
 |---|---|---|---|
 | 1 | One table of sizes, read everywhere, able to scale. **Nothing looks different yet**, at any scale | `themeui` 120, `taskband.c`, `toolbars.c`, `systray.c`, `startmenu_view.c` 350 | Pictures of bar and menu before and after, equal to the pixel at 100 and 150 %: Luna, Royale, Aero, Classic, high contrast; one and three rows; locked and unlocked. At 125 % the rounding is compared with today's, not with an ideal |
-| 2 | The bar in light Fluent: surfaces, colours of text, marks, flashing, clock, Start button with its new picture (section 6); "Cancel" in the Turn Off dialog | Style 250, shell 350 | New test: each state is brought about, and colours and places are compared with section 1, at 100, 125 and 150 %. The table of section 1 is the test's data, both columns from the start. Luna and Classic again as in step 1. A program that does not know the scale |
+| 2 | The bar in light Fluent: surfaces, colours of text, marks, flashing, clock, Start button; "Cancel" in the Turn Off dialog | Style 250, shell 350 | New test: each state is brought about, and colours and places are compared with section 1, at 100, 125 and 150 %. The table of section 1 is the test's data, both columns from the start. Luna and Classic again as in step 1. A program that does not know the scale |
 | 3 | The Start menu in light Fluent, 12 pixels above the bar, round corners, its largest height | Style 150, shell 250 | The same for the menu; keyboard, dragging, pinning, "All Programs" as before; 1024x768 at 150 % with a full list |
 | 4 | Dark, the box in Display Properties, the messages; dark menus and tips of the shell | Style 150 (the same shapes in other colours), shell 200, Display Properties 80 | Tests of 2 and 3 with the dark column; changing while programs, menu and previews are open |
 | 5 | The rest, each on its own: the bar at the other three edges, a fade for the flashing and the hover, smaller pictures when held down, the strip for "Show desktop", previews and the small pictures in "Taskbar and Start Menu Properties" in Fluent, see-through surfaces, Luna and Classic at other scales as on Windows XP | 50 to 250 each | Each its own |
@@ -200,7 +200,7 @@ The sizes are estimates of changed lines, without pictures and tests.
 - Step 1 ships alone: it touches every layout and must change nothing, so a difference in Luna or Classic has one cause. Steps 2 and 3 go together only if both are ready. Step 5 is optional.
 - No change to stock Wine is expected. If the previews or tips need one, it goes to `STOCK_CHANGES.md`.
 - Step 1 starts from 1276, which changes `appbar.c` and `startmenu_view.c`. Several changes for 1277 touch `systray.c` or the menu as well; which of them are in is settled at the start.
-- The new picture for Start is a commit of its own. It shows in Luna and Classic too, so it stays out of step 1's comparison.
+- The new picture for Start comes before step 1, on its own branch. It shows in Luna and Classic too, so step 1's pictures "before" are taken with it.
 
 What can go wrong:
 
@@ -215,9 +215,8 @@ What can go wrong:
 
 - Decided (2026-12-26): the bar is 48 pixels tall, and light unless the user chooses dark, as Windows 11 does it. The Start button shows the picture alone; one property of the style's `Start::Button` says so. The buttons stay
   at the left. Windows 10's way may be taken where Windows 11's is much more work (section 2).
-- **Open: the picture itself.** Today's stand-in (`src/dlls/wexres/start.ico`, `startflag.bmp`: Wine's glass, OS-4) does not do alone. It was looked at on both colours of the bar: at 24 pixels it is about ten wide, its pale parts
-  nearly vanish on the light bar, and it has 16, 32, 48 and 256 pixels, the small ones in old pixel art, none at 24 or 36. Needed: a picture of our own as SVG, about as wide as tall, that fills 24 pixels, reads on EEEEEE and on 1C1C1C (in two versions
-  if one does not do), and is drawn from the SVG at 16, 24, 32, 36 and 48. No likeness to the Windows logo. The owner chooses from the drafts in `assets/start-drafts` (`sheet.png` shows them at every size). The other two places with the stand-in (`docs/ASSETS.md`) can take it as well.
+- Decided (2026-12-26): the picture is our own mark, a white glass on a round burgundy ground (OS-4, branch `claude/start-mark`; "Our mark" in `ASSETS.md`). `start.ico` has every size from 16 to 256 that the bar asks for, and one version
+  does for the light and the dark bar. A sailing boat follows it when the user interface gets its last polish, so the style and the resources never name the glass: the part is "mark" or "start" everywhere.
 
 ## 7. Measuring Windows 10 and Windows XP
 
