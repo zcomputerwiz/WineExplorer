@@ -551,6 +551,38 @@ DWORD WINAPI WexTrayStop(void);
 DWORD WINAPI WexTrayAction(DWORD token, DWORD action, INT x, INT y, INT value);
 DWORD WINAPI WexTrayGetMenu(DWORD token, INT root, WEX_TRAY_MENU *menu);
 
+/* Linux desktop notifications (org.freedesktop.Notifications). */
+#define WEX_NOTIFY_ICON_MAX       64
+#define WEX_NOTIFY_PIXELS         (WEX_NOTIFY_ICON_MAX * WEX_NOTIFY_ICON_MAX)
+#define WEX_NOTIFY_EVENT_SHOW     1
+#define WEX_NOTIFY_EVENT_CLOSE    2
+#define WEX_NOTIFY_REASON_EXPIRED   1
+#define WEX_NOTIFY_REASON_DISMISSED 2
+#define WEX_NOTIFY_REASON_CLOSED    3
+#define WEX_NOTIFY_REASON_UNDEFINED 4
+#define WEX_NOTIFY_FLAG_DEFAULT_ACTION 0x01
+#define WEX_NOTIFY_FLAG_CRITICAL       0x02
+typedef struct
+{
+    DWORD event;
+    DWORD id;
+    DWORD replaces_id;
+    DWORD flags;
+    DWORD urgency;
+    DWORD timeout_ms;       /* 0: stay until closed/clicked */
+    DWORD width, height;
+    char  sender[128];
+    char  app_name[128];
+    char  summary[256];
+    char  body[2048];
+    DWORD pixels[WEX_NOTIFY_PIXELS]; /* premultiplied BGRA */
+} WEX_NOTIFY_EVENT;
+typedef void (CALLBACK *WEX_NOTIFY_CALLBACK)(const WEX_NOTIFY_EVENT *, void *);
+DWORD WINAPI WexNotifyStart(WEX_NOTIFY_CALLBACK callback, void *context);
+DWORD WINAPI WexNotifyStop(void);
+DWORD WINAPI WexNotifyClosed(DWORD id, DWORD reason);
+DWORD WINAPI WexNotifyAction(DWORD id, const char *action_key);
+
 /* Read lease on the image of an elevated program (the elevation broker, docs/ELEVATION_CONSENT_WORKORDER.md Part A).
  * WexLeaseTake takes a Linux read lease on the open file and starts watching it; *lease is 0 if none is needed (the
  * user cannot write the file anyway). ERROR_NOT_SUPPORTED: the image filesystem is unvalidated or cannot be

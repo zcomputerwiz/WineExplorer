@@ -115,6 +115,7 @@ struct icon
     WCHAR          native_key[300];
     BOOL           toast;           /* the shell's own, while it shows a program's notification (toasts.c) */
     BOOL           closed;          /* the user closed the balloon */
+    BOOL           clicked;         /* the user clicked the balloon body */
 };
 
 #define WM_NATIVE_TRAY (WM_APP + 42)
@@ -298,6 +299,7 @@ static LRESULT CALLBACK balloon_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM
     case WM_LBUTTONUP:
         if (hwnd != balloon_window || !icon) break;
         icon->closed = TRUE;
+        icon->clicked = TRUE;
         SetTimer( icon->window, BALLOON_SHOW_TIMER, 0, NULL );
         if (!icon->toast) notify_owner( icon, NIN_BALLOONUSERCLICK, 0 );    /* may delete the icon */
         return 0;
@@ -344,7 +346,7 @@ static void balloon_create_timer( struct icon *icon )
     update_systray_balloon_position();
     SendMessageW( balloon_window, TTM_TRACKACTIVATE, TRUE, (LPARAM)&ti );
     KillTimer( icon->window, BALLOON_CREATE_TIMER );
-    SetTimer( icon->window, BALLOON_SHOW_TIMER, icon->info_timeout, NULL );
+    if (icon->info_timeout) SetTimer( icon->window, BALLOON_SHOW_TIMER, icon->info_timeout, NULL );
 }
 
 static BOOL show_balloon( struct icon *icon )
@@ -354,6 +356,7 @@ static BOOL show_balloon( struct icon *icon )
     if (!icon->info_text[0]) return FALSE;  /* no balloon */
     balloon_icon = icon;
     icon->closed = FALSE;
+    icon->clicked = FALSE;
     SetTimer( icon->window, BALLOON_CREATE_TIMER, icon->toast ? 0 : BALLOON_CREATE_TIMEOUT, NULL );
     return TRUE;
 }
@@ -401,7 +404,7 @@ static void balloon_timer( struct icon *icon )
     hide_balloon( icon );
     if (icon->toast)
     {
-        toasts_balloon_ended( icon->closed );   /* removes the icon and shows the next balloon */
+        toasts_balloon_ended( icon->closed, icon->clicked );   /* removes the icon and shows the next balloon */
         return;
     }
     show_next_balloon();
@@ -1711,7 +1714,7 @@ BOOL systray_can_show_toast(void)
     return enable_taskbar && !no_tray_items && !balloon_icon && !fullscreen_app;
 }
 
-BOOL systray_show_toast( const WCHAR *title, const WCHAR *text, const WCHAR *source, HICON image )
+BOOL systray_show_toast( const WCHAR *title, const WCHAR *text, const WCHAR *source, HICON image, UINT timeout_ms )
 {
     NOTIFYICONDATAW nid = { .cbSize = sizeof(nid), .hWnd = tray_window, .uID = TOAST_ICON_ID, .uFlags = NIF_ICON | NIF_TIP };
     struct icon *icon;
@@ -1728,7 +1731,7 @@ BOOL systray_show_toast( const WCHAR *title, const WCHAR *text, const WCHAR *sou
     lstrcpynW( icon->info_text, text, ARRAY_SIZE(icon->info_text) );
     icon->info_flags = image ? NIIF_USER : NIIF_NONE;
     icon->info_icon = image ? CopyIcon( image ) : NULL;
-    icon->info_timeout = BALLOON_TOAST_TIMEOUT;
+    icon->info_timeout = timeout_ms;
     update_balloon( icon );
     return TRUE;
 }
@@ -2557,6 +2560,7 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         KillTimer(hwnd, IDT_EXEC_STATE);
         if (exec_last_state) { exec_last_state = 0; WexExecStateApply( 0, FALSE ); }
         tray_polling = FALSE;
+        toasts_stop();
         WexTrayStop();
         shellservices_stop();
         break;

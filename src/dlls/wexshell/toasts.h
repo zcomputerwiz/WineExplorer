@@ -15,13 +15,14 @@
 
 /* toasts.c, for systray.c */
 extern void toasts_start( HWND window, UINT message );
+extern void toasts_stop(void);
 extern void toasts_take_requests(void);         /* message arrived */
-extern void toasts_balloon_ended( BOOL by_user );
+extern void toasts_balloon_ended( BOOL by_user, BOOL clicked );
 extern void toasts_pump(void);                  /* no balloon is shown: is there a notification for it? */
 
 /* systray.c, for toasts.c */
 extern BOOL systray_can_show_toast(void);
-extern BOOL systray_show_toast( const WCHAR *title, const WCHAR *text, const WCHAR *source, HICON image );
+extern BOOL systray_show_toast( const WCHAR *title, const WCHAR *text, const WCHAR *source, HICON image, UINT timeout_ms );
 extern void systray_hide_toast(void);
 
 #endif /* WEXSHELL_TOASTS_H */

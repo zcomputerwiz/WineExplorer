@@ -11,6 +11,7 @@
 #include <windows.h>
 
 #include "wine/debug.h"
+#include "wexhost.h"
 #include "toastpipe.h"
 #include "toasts.h"
 
@@ -19,13 +20,33 @@ WINE_DEFAULT_DEBUG_CHANNEL(wextoast);
 #define TOAST_TIMER         0x7457  /* on the taskbar's window, with a function of its own */
 #define TOAST_LOOK_MS       1000    /* something waits that cannot be shown now */
 #define TOAST_SHOWN_TEXT    400     /* characters of a text that a balloon shows */
+#define TOAST_DEFAULT_MS    7000
 
-/* ToastDismissalReason */
-enum { REASON_USER_CANCELED, REASON_APPLICATION_HIDDEN, REASON_TIMED_OUT };
+/* ToastDismissalReason (plus REASON_CROWDED_OUT for Linux notifications) */
+enum { REASON_USER_CANCELED, REASON_APPLICATION_HIDDEN, REASON_TIMED_OUT, REASON_CROWDED_OUT };
+
+struct toast_linux_ctx
+{
+    UINT32 id;
+    BOOL   has_default;
+    BOOL   replaced;
+};
+
+struct linux_item
+{
+    struct linux_item *next;
+    WEX_NOTIFY_EVENT   event;
+};
+
+static CRITICAL_SECTION linux_cs;
+static BOOL linux_cs_init;
+static struct linux_item *linux_head, **linux_tail = &linux_head;
+static UINT toast_message;
+static BOOL notify_started;
 
 static void toast_ended( struct toast *toast, enum toast_end why );
 
-/* a toast's context is its request, from the moment it is in the queue */
+/* a toast's context is its request (or toast_linux_ctx for TOAST_LINUX), from the moment it is in the queue */
 static struct toast_queue queue = { .ended = toast_ended };
 static struct toast *shown;
 static HWND toast_window;
@@ -33,16 +54,43 @@ static HWND toast_window;
 /* tells the program, once; the caller frees the toast */
 static void end_toast( struct toast *toast, UINT32 reason )
 {
-    struct toast_request *request = toast->context;
+    if (toast->source.kind == TOAST_LINUX)
+    {
+        struct toast_linux_ctx *ctx = toast->context;
+        toast->context = NULL;
+        if (!ctx) return;
+        if (!ctx->replaced)
+        {
+            DWORD dbus_reason = WEX_NOTIFY_REASON_EXPIRED;
+            if (reason == REASON_USER_CANCELED) dbus_reason = WEX_NOTIFY_REASON_DISMISSED;
+            else if (reason == REASON_APPLICATION_HIDDEN) dbus_reason = WEX_NOTIFY_REASON_CLOSED;
+            else if (reason == REASON_CROWDED_OUT) dbus_reason = WEX_NOTIFY_REASON_UNDEFINED;
+            WexNotifyClosed( ctx->id, dbus_reason );
+        }
+        free( ctx );
+        return;
+    }
+    else
+    {
+        struct toast_request *request = toast->context;
 
-    toast->context = NULL;
-    if (!request) return;
-    toast_request_ended( request, reason );
-    toast_request_free( request );
+        toast->context = NULL;
+        if (!request) return;
+        toast_request_ended( request, reason );
+        toast_request_free( request );
+    }
 }
 
 static void toast_ended( struct toast *toast, enum toast_end why )
 {
+    if (toast->source.kind == TOAST_LINUX)
+    {
+        UINT32 reason = REASON_TIMED_OUT;
+        if (why == TOAST_END_CANCELLED) reason = REASON_APPLICATION_HIDDEN;
+        else if (why == TOAST_END_CROWDED_OUT) reason = REASON_CROWDED_OUT;
+        end_toast( toast, reason );
+        return;
+    }
     end_toast( toast, why == TOAST_END_EXPIRED || why == TOAST_END_CROWDED_OUT ? REASON_TIMED_OUT : REASON_APPLICATION_HIDDEN );
 }
 
@@ -146,9 +194,13 @@ static BOOL show( const struct toast *toast )
     else wcscpy( source, toast->source.name );
     copy_shortened( title, toast->title, TOAST_BALLOON_TITLE_MAX );
     copy_shortened( part, toast->text, TOAST_SHOWN_TEXT );
-    swprintf( text, ARRAY_SIZE(text), L"%s%s%s", part, part[0] ? L"\n\n" : L"", source );
+    if (toast->source.kind == TOAST_LINUX && !source[0])
+        wcscpy( text, part[0] ? part : title );
+    else
+        swprintf( text, ARRAY_SIZE(text), L"%s%s%s", part, part[0] ? L"\n\n" : L"", source );
     image = picture_icon( toast );
-    ret = systray_show_toast( title, text, source, image );
+    ret = systray_show_toast( title, text, source[0] ? source : L"Notification", image,
+                              toast->has_timeout ? toast->timeout_ms : TOAST_DEFAULT_MS );
     if (image) DestroyIcon( image );
     return ret;
 }
@@ -196,9 +248,135 @@ static void finish_shown( UINT32 reason )
     systray_hide_toast();       /* comes back to toasts_pump() */
 }
 
-void toasts_balloon_ended( BOOL by_user )
+void toasts_balloon_ended( BOOL by_user, BOOL clicked )
 {
+    if (shown && shown->source.kind == TOAST_LINUX && shown->context)
+    {
+        struct toast_linux_ctx *ctx = shown->context;
+        if (clicked && ctx->has_default) WexNotifyAction( ctx->id, "default" );
+    }
     finish_shown( by_user ? REASON_USER_CANCELED : REASON_TIMED_OUT );
+}
+
+static void utf8_to_clean_w( WCHAR *dst, size_t max, const char *src, BOOL lines )
+{
+    WCHAR tmp[TOAST_TEXT_MAX + 1];
+    int len;
+
+    dst[0] = 0;
+    if (!src || !src[0]) return;
+    len = MultiByteToWideChar( CP_UTF8, 0, src, -1, tmp, ARRAY_SIZE(tmp) );
+    if (len <= 0)
+    {
+        len = (int)ARRAY_SIZE(tmp) - 1;
+        MultiByteToWideChar( CP_UTF8, 0, src, (int)strlen( src ), tmp, len );
+        tmp[len] = 0;
+    }
+    toast_clean_text( dst, max, tmp, wcslen( tmp ), lines );
+}
+
+static void CALLBACK linux_notify_cb( const WEX_NOTIFY_EVENT *ev, void *unused )
+{
+    struct linux_item *item;
+
+    if (!linux_cs_init || !toast_window) return;
+    if (!(item = malloc( sizeof(*item) )))
+    {
+        if (ev->event == WEX_NOTIFY_EVENT_SHOW) WexNotifyClosed( ev->id, WEX_NOTIFY_REASON_UNDEFINED );
+        return;
+    }
+    item->next = NULL;
+    item->event = *ev;
+    EnterCriticalSection( &linux_cs );
+    *linux_tail = item;
+    linux_tail = &item->next;
+    LeaveCriticalSection( &linux_cs );
+    PostMessageW( toast_window, toast_message, 0, 0 );
+}
+
+static void take_linux_close( UINT32 id, BOOL replaced )
+{
+    struct toast *toast;
+
+    if (shown && shown->source.kind == TOAST_LINUX && shown->context &&
+        ((struct toast_linux_ctx *)shown->context)->id == id)
+    {
+        if (replaced) ((struct toast_linux_ctx *)shown->context)->replaced = TRUE;
+        finish_shown( REASON_APPLICATION_HIDDEN );
+        return;
+    }
+    for (toast = queue.first; toast; toast = toast->next)
+    {
+        if (toast->source.kind != TOAST_LINUX || !toast->context) continue;
+        if (((struct toast_linux_ctx *)toast->context)->id != id) continue;
+        if (replaced) ((struct toast_linux_ctx *)toast->context)->replaced = TRUE;
+        toast_queue_cancel( &queue, &toast->source, toast->id );
+        return;
+    }
+}
+
+static void take_linux_show( const WEX_NOTIFY_EVENT *ev )
+{
+    struct toast_linux_ctx *ctx;
+    struct toast *toast;
+
+    if (ev->replaces_id)
+        take_linux_close( ev->replaces_id, TRUE );
+
+    if (!(toast = calloc( 1, sizeof(*toast) )) || !(ctx = calloc( 1, sizeof(*ctx) )))
+    {
+        free( toast );
+        WexNotifyClosed( ev->id, WEX_NOTIFY_REASON_UNDEFINED );
+        return;
+    }
+    ctx->id = ev->id;
+    ctx->has_default = (ev->flags & WEX_NOTIFY_FLAG_DEFAULT_ACTION) != 0;
+    toast->source.kind = TOAST_LINUX;
+    utf8_to_clean_w( toast->source.key, TOAST_KEY_MAX, ev->sender[0] ? ev->sender : "dbus", FALSE );
+    utf8_to_clean_w( toast->source.name, TOAST_NAME_MAX, ev->app_name, FALSE );
+    utf8_to_clean_w( toast->title, TOAST_TITLE_MAX, ev->summary, FALSE );
+    utf8_to_clean_w( toast->text, TOAST_TEXT_MAX, ev->body, TRUE );
+    if (!toast->title[0] && !toast->text[0]) wcscpy( toast->title, L"Notification" );
+    toast->has_timeout = TRUE;
+    toast->timeout_ms = ev->timeout_ms;
+    if (ev->width && ev->height && ev->width <= WEX_NOTIFY_ICON_MAX && ev->height <= WEX_NOTIFY_ICON_MAX)
+    {
+        size_t bytes = (size_t)ev->width * ev->height * 4;
+        if ((toast->picture = malloc( bytes )))
+        {
+            memcpy( toast->picture, ev->pixels, bytes );
+            toast->picture_width = ev->width;
+            toast->picture_height = ev->height;
+        }
+    }
+    toast->context = ctx;
+    if (!toast_queue_add( &queue, toast, GetTickCount() ))
+    {
+        WexNotifyClosed( ev->id, WEX_NOTIFY_REASON_UNDEFINED );
+        free( ctx );
+    }
+}
+
+static void take_linux_requests(void)
+{
+    struct linux_item *list, *next;
+
+    if (!linux_cs_init) return;
+    EnterCriticalSection( &linux_cs );
+    list = linux_head;
+    linux_head = NULL;
+    linux_tail = &linux_head;
+    LeaveCriticalSection( &linux_cs );
+
+    for (; list; list = next)
+    {
+        next = list->next;
+        if (list->event.event == WEX_NOTIFY_EVENT_SHOW)
+            take_linux_show( &list->event );
+        else if (list->event.event == WEX_NOTIFY_EVENT_CLOSE)
+            take_linux_close( list->event.id, FALSE );
+        free( list );
+    }
 }
 
 static void take_show( struct toast_request *request )
@@ -248,11 +426,66 @@ void toasts_take_requests(void)
         if (request->kind == TOAST_REQUEST_SHOW) take_show( request );
         else take_hide( request );
     }
+    take_linux_requests();
     toasts_pump();
 }
 
 void toasts_start( HWND window, UINT message )
 {
+    DWORD err;
+
+    toast_message = message;
+    if (!linux_cs_init)
+    {
+        InitializeCriticalSection( &linux_cs );
+        linux_cs_init = TRUE;
+    }
     if (!toast_pipe_start( window, message )) WARN( "programs cannot show notifications\n" );
-    else toast_window = window;
+    toast_window = window;
+    if (!notify_started)
+    {
+        err = WexNotifyStart( linux_notify_cb, NULL );
+        if (!err) notify_started = TRUE;
+        else WARN( "Linux notifications unavailable: %lu\n", err );
+    }
+}
+
+void toasts_stop(void)
+{
+    struct linux_item *item, *next;
+    struct toast *toast;
+
+    if (notify_started)
+    {
+        WexNotifyStop();
+        notify_started = FALSE;
+    }
+    if (linux_cs_init)
+    {
+        EnterCriticalSection( &linux_cs );
+        item = linux_head;
+        linux_head = NULL;
+        linux_tail = &linux_head;
+        LeaveCriticalSection( &linux_cs );
+        for (; item; item = next)
+        {
+            next = item->next;
+            free( item );
+        }
+    }
+    while ((toast = queue.first))
+    {
+        queue.first = toast->next;
+        if (toast->source.kind == TOAST_LINUX) free( toast->context );
+        else toast_request_free( toast->context );
+        toast_free( toast );
+    }
+    if (shown)
+    {
+        if (shown->source.kind == TOAST_LINUX) free( shown->context );
+        else toast_request_free( shown->context );
+        toast_free( shown );
+        shown = NULL;
+    }
+    toast_window = NULL;
 }

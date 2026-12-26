@@ -320,6 +320,17 @@ extern NTSTATUS tray_wake(void *args);
 extern NTSTATUS tray_action(void *args);
 extern NTSTATUS tray_menu(void *args);
 
+struct notify_params { WEX_NOTIFY_EVENT event; DWORD err; };
+struct notify_signal_params { DWORD id, kind, reason; char action[64]; DWORD err; };
+extern NTSTATUS notify_start(void *args);
+extern NTSTATUS notify_next(void *args);
+extern NTSTATUS notify_wake(void *args);
+extern NTSTATUS notify_stop(void *args);
+extern NTSTATUS notify_signal(void *args);
+#ifdef WINE_UNIX_LIB
+extern BOOL tray_load_icon(const char *name, int max_px, DWORD *pixels, unsigned int *width, unsigned int *height);
+#endif
+
 struct lease_take_params { UINT64 file; UINT64 lease; DWORD err; };
 struct lease_monitor_params { UINT64 lease; DWORD broken; DWORD err; };
 struct lease_arm_params { UINT64 lease; DWORD pid; DWORD err; };
