@@ -44,7 +44,7 @@ s0journal() {
 
 # a link line for a uid: "session N (server pid P, uid U) answers on its link"
 link_line() {
-    s0journal | grep -Eq "session [0-9]+ \(server pid [0-9]+, uid $1\) answers on its link"
+    s0journal | grep -E "session [0-9]+ \(server pid [0-9]+, uid $1\) answers on its link" >/dev/null
 }
 
 UID_I=$(id -u "$INSTALLED_USER" 2>/dev/null)
@@ -248,7 +248,7 @@ fi
 # 13. the installed user's session links again under its own id
 relinked=0
 for i in $(seq 1 15); do
-    if s0journal | grep -Eq "session [0-9]+ \(server pid [0-9]+, uid $UID_I\) linked again"; then
+    if s0journal | grep -E "session [0-9]+ \(server pid [0-9]+, uid $UID_I\) linked again" >/dev/null; then
         relinked=1; break
     fi
     sleep 1

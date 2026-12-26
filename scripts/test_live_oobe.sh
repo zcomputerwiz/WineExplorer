@@ -38,7 +38,7 @@ nohup sudo -u wexsetup env DISPLAY="$DISP" WINEPREFIX=/tmp/wexsetup-wine WINEDEB
 WPID=$!
 sleep 6
 
-WID=$(DISPLAY="$DISP" xdotool search --name "OOBE - Wine Desktop" | head -n 1)
+WID=$(DISPLAY="$DISP" xdotool search --name "OOBE - Wine Desktop" | sed -n 1p)
 echo "    Found Wine Desktop window ID: $WID"
 
 send_key() {

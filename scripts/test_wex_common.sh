@@ -413,7 +413,7 @@ else fail "wex_put_file: a link in the file's place was followed"; fi
 # what fails leaves the old file and no rest
 if wex_put_file "$TMPDIR/no such source" "$D/file" 0644 "$me" 2>/dev/null || wex_put_file "$TMPDIR/source" "$D/file" 0644 "no-such-account:no-such-group" 2>/dev/null; then
     fail "wex_put_file: a failure was reported as success"
-elif [ "$(cat "$D/file")" = "new text" ] && [ "$(stat -c %a "$D/file")" = 640 ] && ! ls -A "$D" | grep -q '^\.wex-new'; then
+elif [ "$(cat "$D/file")" = "new text" ] && [ "$(stat -c %a "$D/file")" = 640 ] && ! ls -A "$D" | grep '^\.wex-new' >/dev/null; then
     pass "wex_put_file: a failure leaves the old file and no rest"
 else fail "wex_put_file: a failure changed the file or left a rest: $(ls -A "$D")"; fi
 mkdir "$TMPDIR/stage"
@@ -436,7 +436,7 @@ for n in $(seq 0 $((size - 1))); do   # cut anywhere
     head -c "$n" "$WHOLE" > "$C"; chmod 644 "$C"; wex_sysrun_conf_cut_off "$C" || wrong="$wrong $n"
 done
 if [ -z "$wrong" ]; then pass "a sysrun.conf cut off at any of its $size bytes is known as one"; else fail "not known as cut off at:$wrong"; fi
-grep -vE '^(admins_user|builtin_administrator)=' "$WHOLE" | head -c 330 > "$C"
+grep -vE '^(admins_user|builtin_administrator)=' "$WHOLE" | head -c 330 > "$C"   # pipefail: a short file, written at once
 if wex_sysrun_conf_cut_off "$C"; then pass "cut off, without the lines that not every version writes"; else fail "a cut-off file of an older version is refused"; fi
 { head -c 200 "$WHOLE"; head -c 300 /dev/zero; } > "$C"
 if wex_sysrun_conf_cut_off "$C"; then pass "cut off, the rest zero bytes"; else fail "zero bytes at the end are refused"; fi

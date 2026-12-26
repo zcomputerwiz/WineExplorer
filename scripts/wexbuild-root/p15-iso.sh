@@ -16,7 +16,7 @@ echo "=== configure $(date)"; timeout 1200 ../../wine/configure --enable-archs=i
 echo "=== make $(date)"; timeout 3600 make -j16 >/root/p15-make.log 2>&1 || { tail -30 /root/p15-make.log; exit 1; }
 cd "$R"
 echo "=== package $(date)"; timeout 2400 env BUILD_DIR="$R/build/wow64" bash installer/package-wine.sh >/root/p15-package.log 2>&1 || { tail -30 /root/p15-package.log; exit 1; }
-grep -a -i "aero\|warning" /root/p15-package.log | head -10
+grep -a -i "aero\|warning" /root/p15-package.log | sed -n 1,10p
 ls -lh installer/live-build/config/packages.chroot/
 echo "=== iso $(date)"
 timeout 3600 env WORK_DIR=/root/iso-work-rel OUT_ISO=/root/wineexplorer-rel.iso BUILD_DIR="$R/build/wow64" bash installer/build-iso.sh --clean >/root/p15-isobuild.log 2>&1 || { tail -30 /root/p15-isobuild.log; exit 1; }

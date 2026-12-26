@@ -184,6 +184,9 @@ scripts/test_component_*.py             py:scripts/test_component_review.py,py:s
 scripts/test_runtime_repairs.py         py:scripts/test_runtime_repairs.py
 scripts/wexcommon.py                    py:scripts/test_wexcommon.py,sh:scripts/test_put_whole.sh,py:scripts/test_safemode.py,py:scripts/test_regional.py,py:scripts/test_timesync1.py,normalsuite
 scripts/test_wexcommon.py               py:scripts/test_wexcommon.py
+# "cmd | grep -q" and the like under pipefail; the harness runs it over every shell script
+scripts/pipefail_check.py               py:scripts/test_pipefail_check.py
+scripts/test_pipefail_check.py          py:scripts/test_pipefail_check.py
 scripts/wex-timesync1.py                py:scripts/test_timesync1.py,normalsuite
 scripts/test_timesync1.py               py:scripts/test_timesync1.py
 scripts/wexrootsvc.py                   py:scripts/test_wexrootsvc.py,normalsuite

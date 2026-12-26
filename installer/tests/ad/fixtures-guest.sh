@@ -34,7 +34,7 @@ REG_TOOL_M='{D02B1F72-3407-48AE-BA88-E8213C6761F1}'
 REG_TOOL_U='{D02B1F73-3407-48AE-BA88-E8213C6761F1}'
 SEC_TOOL='{803E14A0-B4FB-11D0-A0D0-00A0C90F574B}'
 
-guid_of() { samba-tool gpo listall | awk -v n="$1" '$1 == "GPO" { g = $3 } $1 == "display" { sub(/^display name *: */, ""); if ($0 == n) print g }' | head -n 1; }
+guid_of() { samba-tool gpo listall | awk -v n="$1" '$1 == "GPO" { g = $3 } $1 == "display" { sub(/^display name *: */, ""); if ($0 == n) print g }' | sed -n 1p; }
 
 # make_gpo NAME LINK_DN: the object's GUID; made and linked if it does not exist
 make_gpo()
@@ -46,7 +46,7 @@ make_gpo()
         guid=$(guid_of "$1")
     fi
     [ -n "$guid" ] || { echo "cannot make $1" >&2; exit 1; }
-    samba-tool gpo getlink "$2" -U "$AUTH" 2>/dev/null | grep -qi "$guid" ||
+    samba-tool gpo getlink "$2" -U "$AUTH" 2>/dev/null | grep -i "$guid" >/dev/null ||
         samba-tool gpo setlink "$2" "$guid" -U "$AUTH" >/dev/null
     echo "$guid"
 }
@@ -55,7 +55,7 @@ make_gpo()
 set_object()
 {
     local dir="$SYSVOL/$1" old new
-    old=$(sed -n 's/^Version=//p' "$dir/GPT.INI" 2>/dev/null | tr -d '\r' | head -n 1)
+    old=$(sed -n 's/^Version=//p' "$dir/GPT.INI" 2>/dev/null | tr -d '\r' | sed -n 1p)
     new=$(( ${old:-0} + 65537 ))
     printf '[General]\r\nVersion=%s\r\n' "$new" > "$dir/GPT.INI"
     {
@@ -71,13 +71,13 @@ set_object()
 }
 
 # the OU and the user
-samba-tool ou list 2>/dev/null | grep -qx 'OU=WexMachines' || samba-tool ou create "OU=WexMachines,$BASE" >/dev/null
+samba-tool ou list 2>/dev/null | grep -x 'OU=WexMachines' >/dev/null || samba-tool ou create "OU=WexMachines,$BASE" >/dev/null
 samba-tool user show wexuser1 >/dev/null 2>&1 ||
     samba-tool user create wexuser1 "$(cat /root/wexuser1pw)" --given-name=Wex --surname=User >/dev/null
 if [ -s /root/wexadmin1pw ]; then
     samba-tool user show wexadmin1 >/dev/null 2>&1 ||
         samba-tool user create wexadmin1 "$(cat /root/wexadmin1pw)" --given-name=Wex --surname=Admin >/dev/null
-    samba-tool group listmembers 'Domain Admins' | grep -qx wexadmin1 ||
+    samba-tool group listmembers 'Domain Admins' | grep -x wexadmin1 >/dev/null ||
         samba-tool group addmembers 'Domain Admins' wexadmin1 >/dev/null
 fi
 

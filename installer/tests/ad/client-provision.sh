@@ -23,8 +23,8 @@ MACAddress=$LAB_MAC
 Address=$ADDR/24
 EOF
 systemctl restart systemd-networkd
-for i in $(seq 1 30); do ip -4 addr | grep -q "$ADDR" && break; sleep 1; done
-ip -4 addr | grep -q "$ADDR"
+for i in $(seq 1 30); do ip -4 addr | grep "$ADDR" >/dev/null && break; sleep 1; done
+ip -4 addr | grep "$ADDR" >/dev/null
 
 apt-get update
 apt-get install -y samba winbind libnss-winbind libpam-winbind krb5-user smbclient dnsutils
@@ -65,7 +65,7 @@ net ads join -U "Administrator%$(cat /root/adminpw)"
 systemctl restart winbind
 net ads testjoin
 kinit Administrator < /root/adminpw
-klist | head -5
+klist | sed -n 1,5p
 
 bash /root/wex-domain-state.sh --print > /root/detect.after
 echo "before=[$(cat /root/detect.before)] after=[$(cat /root/detect.after)]"

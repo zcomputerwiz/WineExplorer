@@ -10,10 +10,10 @@ BASE='DC=ad,DC=wexlab,DC=example'
 AUTH="Administrator%$(cat /root/adminpw)"
 SYSVOL=/var/lib/samba/sysvol/ad.wexlab.example/Policies
 
-GUID=$(samba-tool gpo listall | awk -v n="$NAME" '$1 == "GPO" { g = $3 } $1 == "display" && $4 == n { print g }' | head -n 1)
+GUID=$(samba-tool gpo listall | awk -v n="$NAME" '$1 == "GPO" { g = $3 } $1 == "display" && $4 == n { print g }' | sed -n 1p)
 if [ -z "$GUID" ]; then
     samba-tool gpo create "$NAME" -U "$AUTH" >/dev/null
-    GUID=$(samba-tool gpo listall | awk -v n="$NAME" '$1 == "GPO" { g = $3 } $1 == "display" && $4 == n { print g }' | head -n 1)
+    GUID=$(samba-tool gpo listall | awk -v n="$NAME" '$1 == "GPO" { g = $3 } $1 == "display" && $4 == n { print g }' | sed -n 1p)
     samba-tool gpo setlink "$BASE" "$GUID" -U "$AUTH" >/dev/null
 fi
 [ -n "$GUID" ]
@@ -24,7 +24,7 @@ cp /root/gpo-machine.pol "$DIR/Machine/Registry.pol"
 cp /root/gpo-user.pol "$DIR/User/Registry.pol"
 
 # the version: user changes in the high word, machine changes in the low word; both go up by one
-OLD=$(sed -n 's/^Version=//p' "$DIR/GPT.INI" | tr -d '\r' | head -n 1)
+OLD=$(sed -n 's/^Version=//p' "$DIR/GPT.INI" | tr -d '\r' | sed -n 1p)
 NEW=$(( ${OLD:-0} + 65537 ))
 printf '[General]\r\nVersion=%s\r\n' "$NEW" > "$DIR/GPT.INI"
 cat > /root/gpo-version.ldif <<EOF
