@@ -66,7 +66,7 @@ BEGIN
     LTEXT "You can choose optional compatibility components to download and install. These are not required to complete setup or use the desktop. Open replacement fonts and Wine's builtin DirectX compiler remain the defaults.", IDC_STATIC, 15, 18, 287, 24
     CONTROL "", IDC_COMP_LIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_NOCOLUMNHEADER | WS_BORDER | WS_TABSTOP, 15, 44, 210, 60
     PUSHBUTTON "&Review terms...", IDC_BTN_TERMS, 230, 44, 72, 14, WS_TABSTOP
-    LTEXT "", IDC_COMP_SIZE, 230, 62, 72, 10
+    LTEXT "", IDC_COMP_SIZE, 230, 62, 72, 28
     LTEXT "", IDC_COMP_DESC, 15, 106, 287, 22
     LTEXT "", IDC_COMP_STATUS, 15, 130, 287, 10
 END

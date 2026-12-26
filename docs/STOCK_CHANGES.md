@@ -61,6 +61,27 @@ experimental entry below names its feature.
 * Test: `dlls/kernel32/tests/thread.c` (`terminate_keys`). The lock is held over a call only while the program connects, so the test met the fault only in a lab build that loses the
   channel at every call: without the change a hang at the first such thread, with it about 650 of them in a run and no failure, 64 and 32 bit.
 
+## Notepad: Lucida Console at 10 points (Wine branch `copilot/small-faults`, `233679e6`)
+
+* `programs/notepad/main.c`: use the XP–7 default instead of System, scaling the point size at the same DPI as a
+  saved preference. The per-user font settings still take precedence. On WineExplorer the installed substitution
+  maps Lucida Console to DejaVu Sans Mono.
+
+## NLS: match measured Windows short dates (Wine branch `copilot/small-faults`, `9c46280a`, `9831ef0`)
+
+* `dlls/kernelbase/locale.c`: override the generated CLDR `yMd` default only for the 42 locale names whose
+  `scripts/short-date-probe.c` results on Windows 11 showed a different default. The table includes neutral names;
+  matches and the fallback results for `ie` and `lld` are not overrides. Gregorian calendar queries use the same
+  default; other calendars, the generated data, and per-user overrides are unchanged.
+* `kernel32:locale` checks all 42 defaults without user overrides and allows differences on Windows before 10.
+
+## Explorer: register ShellWindows in the first session (Wine branch `copilot/small-faults`, `9dd72336`)
+
+* `programs/wineboot/wineboot.c`, `programs/explorer/desktop.c`: the prefix setup window can start Explorer before
+  `actxprxy` has installed the `IServiceProvider` proxy. Registration then fails with `E_NOINTERFACE`, and shell32
+  cannot activate ShellWindows. Wineboot now asks that desktop to retry after proxy installation. Explorer
+  revokes a partially registered class before retrying and leaves successful registrations alone.
+
 ## windows.web.http, winhttp: the web client of applications, and proxies (Wine branch `claude/web-http`, batch 1269, 2026-12-24)
 
 * `dlls/windows.web.http`, new: `Windows.Web.Http` (client, messages, contents, headers and their value classes), its filter `HttpBaseProtocolFilter` with cookies and the check of server certificates, all over winhttp. The first pieces of it leave
