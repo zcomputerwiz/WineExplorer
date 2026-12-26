@@ -12800,3 +12800,24 @@ Four static-function headers under `include/wine/` replace duplicated implementa
 - `include/wine/winrt_events.h` (`c0f694ef`): `EventRegistrationToken` list with optional tag filtering, snapshot-under-lock / invoke-without-lock (agile references are resolved without the lock too: that may call the thread the handler belongs to, which may be waiting for the lock), `CRITICAL_SECTION` and `SRWLOCK` wrappers, and optional `IAgileReference` wrapping (`WINRT_EVENTS_AGILE`). Used by `twinapi.appcore/core_view.c`, `windows.media.playback.mediaplayer/handlers.c` (and `private.h`), `coremessaging/dispatcher.c` (fixes `event_handlers_add` returning `HRESULT` instead of silently returning `S_OK` on OOM), `windows.applicationmodel/appservice.c`, `windows.storage/query.c`, `wpnapps/toast.c`, and `windows.ui.input.inking/collections.c`. (No `windows.media/handlers.c` exists; `inking` has one event-handler list in `collections.c`.)
 - Tests: `windows.ui:accountssettings` (`check_completed_action`), `wintypes:wintypes`, `windows.storage:storage`, `windows.ui.input.inking:inking`, `windows.applicationmodel:resources`; the tests of all converted modules pass in both widths.
 - `src/dlls/wexshell/desktop.c`: removed ~2,284 lines of dead code copied from `programs/explorer/desktop.c`.
+
+## Classes the Microsoft Store asks for when it starts (Wine `claude/store-classes-2`)
+
+They say what is true on this system: no account of the Store, no installation under way, no S mode, the one user of the session. What only the Store's
+servers know, and everything that would install, download, buy or set an account, is `E_NOTIMPL`. Nothing here reaches a server or a licence.
+
+- `dlls/installservice` (new): `Windows.ApplicationModel.Store.Preview.InstallControl.AppInstallManager` (`IAppInstallManager` to `7`) and `AppInstallOptions`. The lists of installations are
+  empty; `StartAppInstallAsync`, `StartProductInstallAsync`, `UpdateAppByPackageFamilyNameAsync`, `Restart`, `Cancel`, `Pause`, the entitlements and the questions whether a product may be
+  installed or applies are `E_NOTIMPL` in all their forms. A search for updates answers "none" without having looked anywhere. `AutoUpdateSetting` and `AcquisitionIdentity` keep what was set, in the object only.
+  `ItemCompleted` and `ItemStatusChanged` take handlers and are never raised.
+- `dlls/windows.applicationmodel.store` (new): `Windows.ApplicationModel.Store.Preview.StoreConfiguration`: no web account, no purchase policy, no manufacturer's data, nothing can be pinned; every setter is `E_NOTIMPL`.
+- `dlls/windows.security.integrity` (new): `Windows.System.Profile.WindowsIntegrityPolicy`: not in S mode, as Windows 11 26300 answers when it is not.
+- `dlls/windows.applicationmodel/packagecatalog.c` (new): `PackageCatalog`. Its handlers are kept, but its events are not raised yet when a package is installed or removed; adding and removing
+  optional and resource packages is `E_NOTIMPL`.
+- `dlls/twinapi.appcore`: `User.FindAllAsync` in its three forms (`user.c`); `UserPicker` (`user_picker.c`, `IsSupported` is false as on a Windows 11 desktop); the arguments of a launch are agile (`core_view.c`).
+- `dlls/windows.security.authentication.web.core/manager.c`: `FindAccountProviderAsync` for a user (`IWebAuthenticationCoreManagerStatics2`); the only user is that of the process.
+- `include/wine/winrt_vector.h`: lists of objects tell their interfaces, their trust level and, when the module gives the name of the elements' class (`type`), their own class name, as measured on Windows 11
+  26100 with the list of `User.FindAllAsync` (Windows lists `IWeakReferenceSource` besides, which ours do not have).
+- `include/wine/winrt_async.h`: one finished operation for every kind of result, now with booleans; the separate one for numbers (`WINRT_ASYNC_U32`) is gone.
+- Tests: `installservice:install`, `windows.applicationmodel.store:store`, `windows.security.integrity:integrity`, `twinapi.appcore:twinapi` (`check_user_find_all`, `test_UserPicker`),
+  `windows.applicationmodel:model`, `windows.security.authentication.web.core:web_core`.
