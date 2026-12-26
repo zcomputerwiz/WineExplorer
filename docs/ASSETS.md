@@ -61,7 +61,7 @@ when present and falls back to the open pictures otherwise; resource packs also 
 `Shell Icons` key at the theme's `xpres_shell32.dll`).
 
 ## Our mark
-The Start button, the Welcome screen and the Turn off / Log Off dialogs show a mark of our own (OS-4). The owner chose the wine glass on 2026-12-26. The sailing boat is to follow it when the user interface gets its last polish; until then
+The Start button, the Welcome screen, the classic logon dialog, the Turn off / Log Off dialogs and System Properties show a mark of our own (OS-4). The owner chose the wine glass on 2026-12-26. The sailing boat is to follow it when the user interface gets its last polish; until then
 nothing uses it. Its known weak point is the hull at 16 pixels on the Welcome screen's blue.
 
 | Mark | File | Used |
@@ -75,8 +75,9 @@ Every size is drawn from the one SVG. To change the mark, change `MARK` in `scri
 python3 scripts/open_assets.py mark     # needs Pillow and rsvg-convert, not ReactOS or Wine
 ```
 
-It writes `src/dlls/wexres/start.ico` (16 to 256 pixels), `src/dlls/wexres/startflag.bmp` (Luna's Start button, 32 bits with alpha), `src/dlls/msgina/res_power/flag.bmp` and `src/programs/logonui/logo.bmp`. The names of files and
-resources say "start" or "logo", never which mark it is; styles must do the same. The classic logon dialog still shows stock Wine's `IDI_WINLOGO`.
+It writes `src/dlls/wexres/start.ico` (16 to 256 pixels), `src/dlls/wexres/startflag.bmp` (Luna's Start button, 32 bits with alpha), `src/dlls/msgina/res_power/flag.bmp`, `src/programs/logonui/logo.bmp` and `src/dlls/sysdm.cpl/windows.bmp`
+(System Properties, with alpha). The classic logon dialog takes `start.ico` from wexres. The names of files and
+resources say "start" or "logo", never which mark it is; styles must do the same. Stock Wine's `IDI_WINLOGO` stays Wine's, for programs that ask for it.
 
 ## Art still wanted
 These have a neutral placeholder (or an interim Wine logo) until someone draws them. The licence must be compatible
@@ -88,7 +89,6 @@ matches, for example `network-wireless`.
 | `src/dlls/devmgr/icons/21.ico` | Device Manager class icon: IEEE 1394 Bus host controllers, 16/32 px | placeholder |
 | `src/dlls/devmgr/icons/22.ico` | Device Manager class icon: Infrared devices and Modems, 16/32 px | placeholder |
 | `src/dlls/devmgr/icons/25.ico` | Device Manager class icon: Smart card readers, 16/32 px | placeholder |
-| `src/dlls/sysdm.cpl/windows.bmp` | the product logo on System Properties > General, 118 x 113 | placeholder |
 | `src/dlls/wexres/net_wireless.ico` | wireless network adapter (antenna), 16/32/48 px | placeholder |
 | `src/dlls/wexsearch/rover.bmp` | Search Companion still character (shown when no animated character is installed), 56 x 68, magenta background | placeholder |
 | `src/dlls/wexres/wzcui.bmp` | wireless network list strip, 8 images of 16 x 16: checkbox off, checkbox on, access point, access point preferred (blue ring), access point unavailable (red X), ad hoc, ad hoc preferred, ad hoc unavailable | placeholder |

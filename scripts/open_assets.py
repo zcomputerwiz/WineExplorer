@@ -19,7 +19,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 ROS = os.path.join(ROOT, "references", "reactos")
 WINE = os.path.join(ROOT, "wine")
 
-# Our mark: the Start button, the Welcome screen, the Turn Off and Log Off dialogs.  Every size comes from this one SVG
+# Our mark: the Start button, the Welcome screen, the logon, Turn Off and Log Off dialogs, System Properties.  Every size comes from this one SVG
 # (assets/art/mark-<name>.svg), so another mark is this line and "open_assets.py mark" (rsvg-convert draws them).
 # The owner chose the glass on 2026-12-26; "boat" is to follow it when the user interface gets its last polish.
 MARK = "glass"
@@ -70,7 +70,7 @@ TABLE = {
     "dlls/powercfg.cpl/plug.ico": ("copy", "dll/cpl/powercfg/resources/ac.ico"),
     "dlls/powercfg.cpl/pwrmng.ico": ("copy", "dll/cpl/powercfg/resources/acdc.ico"),
     "dlls/sysdm.cpl/sysdm.ico": ("copy", "dll/cpl/sysdm/resources/applet.ico"),
-    "dlls/sysdm.cpl/windows.bmp": ("wanted", ("the product logo on System Properties > General", (118, 113), (255, 1, 255))),
+    "dlls/sysdm.cpl/windows.bmp": ("mark", ((118, 113), None, 96, (11, 8))),   # System Properties > General
     "dlls/timedate.cpl/timedate.ico": ("copy", "dll/cpl/timedate/resources/applet.ico"),
     "dlls/timedate.cpl/world.bmp": ("copy", "dll/cpl/timedate/resources/world.bmp"),
     # ReactOS's 21, 22, 25 and 41 are one file, identical to Windows XP's blank icon: ours are drawn or wanted

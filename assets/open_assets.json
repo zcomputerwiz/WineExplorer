@@ -214,9 +214,8 @@
  },
  {
   "path": "src/dlls/sysdm.cpl/windows.bmp",
-  "kind": "wanted",
-  "source": "placeholder",
-  "wanted": "the product logo on System Properties > General"
+  "kind": "mark",
+  "source": "assets/art/mark-glass.svg"
  },
  {
   "path": "src/dlls/timedate.cpl/timedate.ico",

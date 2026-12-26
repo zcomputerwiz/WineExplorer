@@ -7,6 +7,8 @@
 #define IDB_TURNOFF_STRIP    1039
 #define IDB_LOGOFF_STRIP     1040
 
+#define IDI_START            1020   /* in wexres.dll: our mark */
+
 /* the classic "Log On to Windows" dialog (logon.c, logon.rc) */
 #define IDD_LOGON            1500
 #define IDC_LOGON_BANNER     1501

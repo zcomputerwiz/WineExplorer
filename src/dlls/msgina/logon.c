@@ -38,6 +38,7 @@
 #include "wine/debug.h"
 #include "wexlogon.h"
 #include "wexpower.h"
+#include "wexres.h"
 #include "resource.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(msgina);
@@ -86,7 +87,7 @@ static void hgradient( HDC hdc, int left, int top, int right, int bottom, COLORR
     GdiGradientFill( hdc, v, 2, &gr, 1, GRADIENT_FILL_RECT_H );
 }
 
-/* WineExplorer's banner: the Welcome screen's blues, Wine's logo (the interim logo, as on the Welcome screen), the
+/* WineExplorer's banner: the Welcome screen's blues, our mark (scripts/open_assets.py, as on the Welcome screen), the
  * product's name and a copyright line where XP has its own */
 static void draw_banner( const DRAWITEMSTRUCT *item, const struct logon *data )
 {
@@ -102,7 +103,7 @@ static void draw_banner( const DRAWITEMSTRUCT *item, const struct logon *data )
     hgradient( hdc, rc.left, rc.top + field, rc.left + w / 2, rc.bottom, dark, glow );
     hgradient( hdc, rc.left + w / 2, rc.top + field, rc.right, rc.bottom, glow, light );
 
-    if ((logo = LoadImageW( NULL, (const WCHAR *)IDI_WINLOGO, IMAGE_ICON, 48, 48, 0 )))
+    if ((logo = LoadImageW( WexResModule(), MAKEINTRESOURCEW(IDI_START), IMAGE_ICON, 48, 48, 0 )))
     {
         DrawIconEx( hdc, logo_x, rc.top + (field - 48) / 2 - 6, logo, 48, 48, 0, NULL, DI_NORMAL );
         DestroyIcon( logo );
