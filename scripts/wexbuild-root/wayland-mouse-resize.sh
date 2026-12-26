@@ -120,12 +120,23 @@ fi
 unset WAYLAND_DEBUG
 # a program behind the mouse sends the places of earlier steps back: they must not move it
 ./wine taskkill /f /im mouse-resize-probe.exe >/dev/null 2>&1; sleep 1
-if run slow slow; then
+for how in slow behind; do
+./wine taskkill /f /im mouse-resize-probe.exe >/dev/null 2>&1; sleep 1
+if run $how $how; then
     place; l=$L t=$T r=$R_ b=$B y=$(((T + B) / 2)); m1=
     for i in 1 2 3 4 5 6 7; do m1="$m1 move $((l + 1 - 42 * i / 7)) $y sleep 15"; done
     pointer move $((l + 1)) $y sleep 150 down sleep 150 $m1 up sleep 300 move 640 790; sleep 2; place
     [ "$L $T $R_ $B" = "$((l - 42)) $t $r $b" ] && ok "$tag: left, behind the mouse ($L $T $R_ $B)" ||
         bad "$tag: left, behind the mouse: at $L $T $R_ $B, expected $((l - 42)) $t $r $b"
+fi; done
+# past its limit by the left edge, and at once by the right one: it stays where it is
+./wine taskkill /f /im mouse-resize-probe.exe >/dev/null 2>&1; sleep 1
+if run past limit; then
+    place; l=$L t=$T r=$R_ b=$B y=$(((T + B) / 2)); m1= m2=
+    for i in 1 2 3 4 5 6 7; do m1="$m1 move $((l + 1 + 150 * i / 7)) $y sleep 15"; m2="$m2 move $((r - 2 + 42 * i / 7)) $y sleep 15"; done
+    pointer move $((l + 1)) $y sleep 150 down sleep 150 $m1 up sleep 40 move $((r - 2)) $y sleep 40 down sleep 110 $m2 up sleep 300 move 640 790; sleep 2; place
+    [ "$L $T $R_ $B" = "$((r - 300)) $t $((r + 42)) $b" ] && ok "$tag: past its limit by the left edge, then by the right one ($L $T $R_ $B)" ||
+        bad "$tag: past its limit by the left edge, then by the right one: at $L $T $R_ $B, expected $((r - 300)) $t $((r + 42)) $b"
 fi
 [ $RC = 0 ] && echo "PASS wayland mouse-resize" || echo "FAIL wayland mouse-resize"
 exit $RC
