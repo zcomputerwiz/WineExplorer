@@ -518,8 +518,9 @@ struct desktop_listing
     size_t count;
     int icon_size;
     BOOL show_hidden, show_super_hidden, complete;
-    BOOL missing;   /* complete, but the folder is not there, or there is nothing at all in it, as in the place of a share that is
-                     * not mounted: its files may come back */
+    BOOL users;     /* the user's own folder, which can be on a share */
+    BOOL missing;   /* complete, but the folder is not there, or there is nothing at all in the user's own, as in the place of a
+                     * share that is not mounted: its files may come back */
 };
 
 static struct desktop_folder
@@ -542,6 +543,8 @@ static void free_listing(void *arg)
     free(list);
 }
 
+static HANDLE watch_again;   /* for watch_desktop: a folder was not found */
+
 static void read_desktop_directory(void *arg)
 {
     struct desktop_listing *list = arg;
@@ -556,10 +559,11 @@ static void read_desktop_directory(void *arg)
     {
         DWORD error = GetLastError();
         list->complete = list->missing = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+        if (list->missing && watch_again) SetEvent(watch_again);
         return;
     }
 
-    list->missing = TRUE;
+    list->missing = list->users;
     do
     {
         WCHAR full_path[MAX_PATH];
@@ -622,6 +626,7 @@ static void start_listing(struct desktop_folder *folder)
     if (!(list = calloc(1, sizeof(*list)))) return;
     lstrcpynW(list->path, folder->path, MAX_PATH);
     list->icon_size = g_desktop_view.icon_size;
+    list->users = folder == &desktop_folders[0];
     SHGetSetSettings(&ss, SSF_SHOWALLOBJECTS | SSF_SHOWSUPERHIDDEN, FALSE);
     list->show_hidden = ss.fShowAllObjects != 0;
     list->show_super_hidden = list->show_hidden && ss.fShowSuperHidden && !shell_restricted(L"DontShowSuperHidden");
@@ -657,8 +662,8 @@ static BOOL collect_listing(struct desktop_folder *folder, DWORD timeout)
 }
 
 /* Has the folder of this file been read, so that a file which is not listed is gone? Not when it has not answered yet, and not when it
- * is not there or quite empty, as on a share that is not mounted. A file of another folder (the desktop was somewhere else) is gone when
- * both have answered; an empty one says nothing about it, and the Public Desktop is mostly empty. */
+ * is not there, as on a share that is not mounted (see missing). A file of another folder (the desktop was somewhere else) is gone when
+ * both have answered. */
 static BOOL files_are_known(const WCHAR *name)
 {
     BOOL all = TRUE;
@@ -1182,7 +1187,8 @@ void desktop_view_refresh(void)
 
 /* What the desktop shows can be changed by any program: the files by all of them, the special icons by Display
  * Properties, whose SHChangeNotify does not leave its own process in Wine. The thread ends with the window. To open
- * a folder for its notifications can take for ever on a drive that does not answer, so that is done here as well. */
+ * a folder for its notifications can take for ever on a drive that does not answer, so that is done here as well.
+ * A folder that is not there, or goes away, is tried again every few seconds. */
 static DWORD CALLBACK watch_desktop(void *arg)
 {
     static const WCHAR *const paths[] =
@@ -1190,58 +1196,82 @@ static DWORD CALLBACK watch_desktop(void *arg)
         L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons",
         L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CLSID",
     };
-    static const int folders[] = { CSIDL_DESKTOPDIRECTORY, CSIDL_COMMON_DESKTOPDIRECTORY };
-    HANDLE handles[ARRAY_SIZE(paths) + ARRAY_SIZE(folders)];
-    HKEY keys[ARRAY_SIZE(handles)];   /* NULL: the handle is a folder's */
+    static const int csidls[] = { CSIDL_DESKTOPDIRECTORY, CSIDL_COMMON_DESKTOPDIRECTORY };
+    struct { HANDLE handle; WCHAR path[MAX_PATH]; } folders[ARRAY_SIZE(csidls)] = {{0}};
+    HANDLE handles[ARRAY_SIZE(paths) + 1 + ARRAY_SIZE(csidls)];
+    HKEY keys[ARRAY_SIZE(paths)];
     HWND hwnd = arg;
-    DWORD i, count = 0;
+    DWORD i, count, key_count = 0;
+    BOOL changed = TRUE;   /* also what changed since the first listing was read, and before this could see it */
 
     for (i = 0; i < ARRAY_SIZE(paths); i++)
     {
-        if (RegCreateKeyExW(HKEY_CURRENT_USER, paths[i], 0, NULL, 0, KEY_NOTIFY, NULL, &keys[count], NULL)) continue;
-        handles[count] = CreateEventW(NULL, FALSE, FALSE, NULL);
-        if (handles[count] && !RegNotifyChangeKeyValue(keys[count], TRUE, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET,
-                                                       handles[count], TRUE)) count++;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, paths[i], 0, NULL, 0, KEY_NOTIFY, NULL, &keys[key_count], NULL)) continue;
+        handles[key_count] = CreateEventW(NULL, FALSE, FALSE, NULL);
+        if (handles[key_count] && !RegNotifyChangeKeyValue(keys[key_count], TRUE, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET,
+                                                           handles[key_count], TRUE)) key_count++;
         else
         {
-            if (handles[count]) CloseHandle(handles[count]);
-            RegCloseKey(keys[count]);
+            if (handles[key_count]) CloseHandle(handles[key_count]);
+            RegCloseKey(keys[key_count]);
         }
     }
-    for (i = 0; i < ARRAY_SIZE(folders); i++)
+    for (;;)
     {
-        WCHAR path[MAX_PATH];
+        BOOL missing = FALSE;
 
-        if (SHGetFolderPathW(NULL, folders[i], NULL, SHGFP_TYPE_CURRENT, path) != S_OK) continue;
-        keys[count] = NULL;
-        handles[count] = FindFirstChangeNotificationW(path, FALSE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME);
-        if (handles[count] != INVALID_HANDLE_VALUE) count++;
-    }
-    /* what has changed since the first listing was read, and before this could see it */
-    if (count) PostMessageW(hwnd, WM_DESKTOP_CHANGED, 0, 0);
-    while (count)
-    {
-        BOOL again;
+        for (i = 0; i < ARRAY_SIZE(folders); i++)
+        {
+            if (folders[i].handle) continue;
+            if (SHGetFolderPathW(NULL, csidls[i] | CSIDL_FLAG_DONT_VERIFY, NULL, SHGFP_TYPE_CURRENT, folders[i].path) != S_OK) continue;
+            folders[i].handle = FindFirstChangeNotificationW(folders[i].path, FALSE,
+                                                             FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME);
+            if (folders[i].handle != INVALID_HANDLE_VALUE) changed = TRUE;
+            else
+            {
+                folders[i].handle = NULL;
+                missing = TRUE;
+            }
+        }
+        if (changed) PostMessageW(hwnd, WM_DESKTOP_CHANGED, 0, 0);
+        changed = FALSE;
 
-        i = WaitForMultipleObjects(count, handles, FALSE, INFINITE);
-        if (i >= count || !IsWindow(hwnd)) break;
+        count = key_count;
+        if (watch_again) handles[count++] = watch_again;
+        for (i = 0; i < ARRAY_SIZE(folders); i++) if (folders[i].handle) handles[count++] = folders[i].handle;
+        if (!count) break;
+        i = WaitForMultipleObjects(count, handles, FALSE, missing ? 5000 : INFINITE);
+        if (!IsWindow(hwnd)) break;
+        if (i == WAIT_TIMEOUT) continue;
+        if (i >= count) break;
+        changed = handles[i] != watch_again;
         Sleep(300);   /* a burst of changes is taken once */
-        if (keys[i]) again = !RegNotifyChangeKeyValue(keys[i], TRUE, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, handles[i], TRUE);
-        else again = FindNextChangeNotification(handles[i]);
-        PostMessageW(hwnd, WM_DESKTOP_CHANGED, 0, 0);
-        if (again) continue;
-        /* gone (the folder was deleted): the others go on */
-        if (keys[i]) { CloseHandle(handles[i]); RegCloseKey(keys[i]); }
-        else FindCloseChangeNotification(handles[i]);
-        count--;
-        handles[i] = handles[count];
-        keys[i] = keys[count];
+        if (i < key_count)
+        {
+            if (!RegNotifyChangeKeyValue(keys[i], TRUE, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, handles[i], TRUE)) continue;
+            /* gone: the others go on */
+            CloseHandle(handles[i]);
+            RegCloseKey(keys[i]);
+            key_count--;
+            handles[i] = handles[key_count];
+            keys[i] = keys[key_count];
+            continue;
+        }
+        for (count = 0; count < ARRAY_SIZE(folders); count++)
+        {
+            if (!folders[count].handle) continue;
+            if (GetFileAttributesW(folders[count].path) != INVALID_FILE_ATTRIBUTES &&
+                (folders[count].handle != handles[i] || FindNextChangeNotification(handles[i]))) continue;
+            FindCloseChangeNotification(folders[count].handle);
+            folders[count].handle = NULL;
+        }
     }
-    while (count--)
+    while (key_count--)
     {
-        if (keys[count]) { CloseHandle(handles[count]); RegCloseKey(keys[count]); }
-        else FindCloseChangeNotification(handles[count]);
+        CloseHandle(handles[key_count]);
+        RegCloseKey(keys[key_count]);
     }
+    for (i = 0; i < ARRAY_SIZE(folders); i++) if (folders[i].handle) FindCloseChangeNotification(folders[i].handle);
     return 0;
 }
 
@@ -3354,6 +3384,7 @@ HWND desktop_view_create(HWND parent_desktop, int width, int height)
                                                     SHCNE_UPDATEDIR | SHCNE_ASSOCCHANGED, WM_DESKTOP_CHANGED, 1, &entry);
             ILFree(desktop);
         }
+        if (!watch_again) watch_again = CreateEventW(NULL, FALSE, FALSE, NULL);
         if ((watcher = CreateThread(NULL, 0, watch_desktop, g_desktop_view.hwnd, 0, NULL))) CloseHandle(watcher);
         SetPropW(g_desktop_view.hwnd, WEX_WAYLAND_ROLE_PROP, (HANDLE)WEX_WAYLAND_DESKTOP);
         shell_restrictions_watch(g_desktop_view.hwnd, WM_WEX_POLICY);

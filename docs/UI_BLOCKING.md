@@ -595,8 +595,9 @@ The milestone was written before the jobs. What it does on the desktop, in the t
 - **The network icons**: the worker reads the traffic as well as the connections, and the window waits two seconds for it at its end.
   The list of wireless networks opens in a process of its own from the tray.
 
-A folder that is not there, or has nothing at all in it, as the place of a share that is not mounted, counts as "not read" for the
-places of its files (`files_are_known`): they stay stored and their cells free until the folder is back.
+A folder that is not there counts as "not read" for the places of its files (`files_are_known`): they stay stored and their cells free
+until the folder is back. So does the user's own folder when there is nothing at all in it, as in the place of a share that is not
+mounted; not the Public Desktop, a local folder, which is empty whenever its last shortcut is gone.
 
 Two locks in Wine made the shell's thread wait although only a job was held; both are mended with this batch, and the test above has a
 case for each (no taskbar before):
@@ -613,7 +614,8 @@ none of the files next to the shortcut. The names would have to come first, with
 
 `watch_desktop` opens the user's Desktop, the Public Desktop and the registry's notifications on one thread, one after the other. While
 the user's Desktop hangs, changes in the Public Desktop and of the settings are therefore not noticed; F5 shows them. A thread for each
-would mend that.
+would mend that. A folder that goes away while the shell runs is tried again every 5 seconds once that was noticed (by a change in it, or
+by a listing), and the desktop shows its files again by itself. Not noticed: a share that is mounted again over its empty folder; F5.
 
 Still on the shell's thread: New Folder and New Text Document on the desktop; the pictures of the pinned and frequent programs in the
 Start panel, now also those of the registered browser and mail program; the list of wireless networks when the Start menu opens it;

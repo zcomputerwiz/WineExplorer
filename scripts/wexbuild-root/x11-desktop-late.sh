@@ -114,7 +114,9 @@ for place in nothing "an empty folder"; do
     drawn $to && ! drawn $from && [ "$(stored "$A") $(stored "$B")" = "0,405 486,324" ] && ok "an icon is dragged, its files keep their stored places" ||
         bad "stored after the drag: '$(stored "$A")' and '$(stored "$B")'"
     [ "$place" = nothing ] && [ -e "$D" ] && bad "somebody has made the folder again"
-    rmdir "$D" 2>/dev/null; mv "$D.away" "$D"; xdotool click 1; sleep 0.3; xdotool key F5; till 40 'drawn 6 4'; sleep 1
+    # a folder that was missing is watched again by itself, after 5 seconds at the most; an empty one in its place needs F5
+    rmdir "$D" 2>/dev/null; mv "$D.away" "$D"; [ "$place" = nothing ] || { xdotool click 1; sleep 0.3; xdotool key F5; }
+    till 60 'drawn 6 4'; sleep 1
     import -window root "$OUT/back-${place##* }.png"
     [ "$(all)" = "$before" ] && drawn $to && ok "it is back, and every icon is where it was" || bad "an icon is elsewhere after the folder is back"
     from="11 1" to="0 1"
@@ -123,6 +125,12 @@ done
 rm "$D/late-b.txt"; xdotool key F5; sleep 1.5
 drag "0 1" "11 1"; drag "11 1" "0 1"
 [ -z "$(stored "$B")" ] && ok "a deleted file loses its place" || bad "a deleted file keeps its place: $(stored "$B")"
+# nor does the last file of the Public Desktop keep its place: an empty one is not taken for missing
+Q="c:\\users\\public\\desktop\\public.txt"
+[ "$(stored "$Q")" = 0,486 ] || bad "the public file's place is $(stored "$Q")"
+rm "$P/public.txt"; xdotool key F5; sleep 1.5; drag "0 1" "11 1"; drag "11 1" "0 1"
+[ -z "$(stored "$Q")" ] && ok "nor does the last file of the Public Desktop keep its place" || bad "the Public Desktop's last file keeps its place: $(stored "$Q")"
+place "$Q" 0,486; echo p >"$P/public.txt"; till 40 'drawn 0 6' || bad "the public file does not come back to its place"
 place "$B" 486,324; echo b >"$D/late-b.txt"; away; xdotool click 1; sleep 0.3; xdotool key F5
 till 40 'drawn 6 4' || bad "a new file does not come to its stored place"
 sleep 1; before=$(all)
