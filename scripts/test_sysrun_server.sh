@@ -9309,10 +9309,11 @@ done
 # an owner may read the descriptor and change the DACL without an entry: a package that owns something gives nobody these
 # rights, whoever names it; for the user as the owner they are there, so the missing entry is not what refuses
 for k in key pipe; do
-    [ $k = pipe ] && CTR=0x12019f || CTR=KA
+    # (every open of a pipe needs FILE_READ_ATTRIBUTES and SYNCHRONIZE too, 0x100080: everybody has them here)
+    [ $k = pipe ] && CTR=0x12019f CTB='(A;;0x100080;;;WD)' || CTR=KA CTB=
     for w in Package User; do
         [ $w = Package ] && CTO=$CT_PKG || CTO=$CT_STD
-        s0_wine "$CTP" serve-$k "$(ct_name $k "Of$w")" "O:${CTO}D:P(A;;GA;;;SY)(A;;$CTR;;;$CT_ADM)S:(ML;;NW;;;LW)" 60 > "$ROOT/ct-$k-$w.out" 2>&1 &
+        s0_wine "$CTP" serve-$k "$(ct_name $k "Of$w")" "O:${CTO}D:P(A;;GA;;;SY)(A;;$CTR;;;$CT_ADM)${CTB}S:(ML;;NW;;;LW)" 60 > "$ROOT/ct-$k-$w.out" 2>&1 &
         for i in $(seq 1 60); do grep -q '^serving' "$ROOT/ct-$k-$w.out" 2>/dev/null && break; sleep 0.5; done
         grep -q '^serving' "$ROOT/ct-$k-$w.out" || { cat "$ROOT/ct-$k-$w.out" >&2; fail "s0_container: the $k of the ${w,,} is not there"; }
     done

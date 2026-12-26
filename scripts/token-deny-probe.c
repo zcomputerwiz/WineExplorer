@@ -32,7 +32,8 @@
  *   open-event NAME     open it for EVENT_MODIFY_STATE: "event=ERROR"
  *   serve-key PATH SDDL SECONDS      make the volatile key PATH (HKLM\... or HKU\...); prints "serving", removes it at the end
  *   open-key PATH       open it for reading: "key=ERROR"
- *   own-pipe NAME, own-key PATH      open it for READ_CONTROL and WRITE_DAC, the rights of an owner: as open-pipe and open-key
+ *   own-key PATH        as open-key, for READ_CONTROL and WRITE_DAC, the rights of an owner
+ *   own-pipe NAME       as open-pipe, for READ_CONTROL (and what CreateFile adds, FILE_READ_ATTRIBUTES and SYNCHRONIZE)
  *   package SID MODE ARGS...         MODE while the thread has an AppContainer token of its own user that names the package SID
  *                       and the capability S-1-15-3-1 (NtCreateLowBoxToken: any program may name any package)
  * The keys mode is the same on Windows, for an ordinary user with HKCU.
@@ -289,27 +290,6 @@ static int mode_serve( BOOL pipe, const WCHAR *name, const WCHAR *sddl, DWORD se
     return 0;
 }
 
-/* CreateFile asks for FILE_READ_ATTRIBUTES and SYNCHRONIZE as well, which an owner has no right to */
-static DWORD open_exactly( const WCHAR *path, DWORD access, HANDLE *handle )
-{
-    NTSTATUS (WINAPI *open)( HANDLE *, ACCESS_MASK, OBJECT_ATTRIBUTES *, IO_STATUS_BLOCK *, ULONG, ULONG );
-    ULONG (WINAPI *to_error)( NTSTATUS );
-    OBJECT_ATTRIBUTES attr = { sizeof(attr) };
-    UNICODE_STRING name;
-    IO_STATUS_BLOCK io;
-    WCHAR nt_path[220];
-
-    open = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), "NtOpenFile" );
-    to_error = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), "RtlNtStatusToDosError" );
-    swprintf( nt_path, 220, L"\\??\\pipe\\%ls", path + 9 );   /* behind \\.\pipe\ */
-    name.Buffer = nt_path;
-    name.Length = lstrlenW( nt_path ) * sizeof(WCHAR);
-    name.MaximumLength = name.Length + sizeof(WCHAR);
-    attr.ObjectName = &name;
-    attr.Attributes = OBJ_CASE_INSENSITIVE;
-    return to_error( open( handle, access, &attr, &io, FILE_SHARE_READ | FILE_SHARE_WRITE, 0 ));
-}
-
 static int mode_open( BOOL pipe, const WCHAR *name, DWORD access )
 {
     unsigned int i;
@@ -322,12 +302,8 @@ static int mode_open( BOOL pipe, const WCHAR *name, DWORD access )
         swprintf( path, 200, L"\\\\.\\pipe\\lrpc\\%ls", name );
         for (i = 0; i < 50; i++)  /* its one instance may still be with the client before */
         {
-            if (access & GENERIC_READ)
-            {
-                handle = CreateFileW( path, access, 0, NULL, OPEN_EXISTING, 0, NULL );
-                err = handle == INVALID_HANDLE_VALUE ? GetLastError() : 0;
-            }
-            else err = open_exactly( path, access, &handle );
+            handle = CreateFileW( path, access, 0, NULL, OPEN_EXISTING, 0, NULL );
+            err = handle == INVALID_HANDLE_VALUE ? GetLastError() : 0;
             if (err != ERROR_PIPE_BUSY) break;
             Sleep( 100 );
         }
@@ -450,7 +426,7 @@ int wmain( int argc, WCHAR **argv )
     if (!lstrcmpW( mode, L"serve-pipe" ) && argc > 4) return mode_serve( TRUE, argv[2], argv[3], _wtoi( argv[4] ) );
     if (!lstrcmpW( mode, L"serve-event" ) && argc > 4) return mode_serve( FALSE, argv[2], argv[3], _wtoi( argv[4] ) );
     if (!lstrcmpW( mode, L"open-pipe" ) && argc > 2) return mode_open( TRUE, argv[2], GENERIC_READ | GENERIC_WRITE );
-    if (!lstrcmpW( mode, L"own-pipe" ) && argc > 2) return mode_open( TRUE, argv[2], READ_CONTROL | WRITE_DAC );
+    if (!lstrcmpW( mode, L"own-pipe" ) && argc > 2) return mode_open( TRUE, argv[2], READ_CONTROL );
     if (!lstrcmpW( mode, L"open-event" ) && argc > 2) return mode_open( FALSE, argv[2], 0 );
     if (!lstrcmpW( mode, L"serve-key" ) && argc > 4 && wcschr( argv[2], '\\' ))
         return mode_serve_key( argv[2], argv[3], _wtoi( argv[4] ) );
