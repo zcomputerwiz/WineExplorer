@@ -13344,7 +13344,9 @@ Jobs that several of our programs did each in their own way, with one owner now.
 
 ## win32u: a program that may not open the table of the windows (B399, Wine branch `claude/session-table-denied`, 2026-12-26)
 
-`dlls/win32u/winstation.c`, `driver.c`, `win32u_private.h`: the shared session section was opened anew for each block, with the token of the thread that happened to need it, and a refusal left the
+`dlls/win32u/winstation.c`, `window.c`, `driver.c`, `win32u_private.h`: the shared session section was opened anew for each block, with the token of the thread that happened to need it, and a refusal left the
 pointer to it NULL. Now it is opened once and the handle is kept (protected from being closed); when the thread impersonates somebody who may not open it, the process's own token is tried, and so for
-the display driver. The thread gets its token back, or the process ends. A process that may not open the section keeps an empty table, in which every window handle is invalid. Test:
+the display driver. The thread gets its token back, or the process ends. A process that may not open the section keeps an empty table, in which every window handle is invalid; it is looked for again as long as it was not the process's own token that was refused. The wait for the desktop's process, during
+which the thread serves messages, is in `load_display_driver` now and never runs with the process's token. The refusal of a thread that impersonates at identification level (elevation on) is
+`STATUS_BAD_IMPERSONATION_LEVEL` and treated alike; that status was not seen in a test yet. Test:
 `tests/environment/window-table-denied.sh` (user32 has to be loaded late, so it is none of user32's own tests).

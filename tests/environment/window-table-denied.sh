@@ -31,12 +31,14 @@ check() { if [ "$1" = 0 ]; then echo "PASS $2"; else echo "FAIL $2"; overall=1; 
 part() { sed -n "/^== $1\$/,/^exit /p" "$run/$a.txt"; }
 for a in x86_64 i686; do
   timeout 200s "$build/wine" "$run/$a.exe" 2>&1 | tr -d '\r' > "$run/$a.txt"
-  for kind in plain thread process; do
+  for kind in plain thread identify process; do
     part $kind | grep -qx END && part $kind | grep -qx 'exit 0'; check $? "$a $kind: the program goes on to its end"
     ! part $kind | grep -qE 'EXCEPTION|-1073741819'; check $? "$a $kind: no fault, and none in an answer"
   done
-  [ "$(part thread | grep -c 'window yes, error 0, IsWindow 1, visible 1')" = 3 ]; check $? "$a thread: a window with the token, in another thread and without it"
-  part thread | grep -qx 'the thread still has its token: 1, restricted 1'; check $? "$a thread: it has its token back"
+  for kind in thread identify; do
+    [ "$(part $kind | grep -c 'window yes, error 0, IsWindow 1, visible 1')" = 3 ]; check $? "$a $kind: a window with the token, in another thread and without it"
+    part $kind | grep -qx 'the thread still has its token: 1, restricted 1'; check $? "$a $kind: it has its token back"
+  done
   part process | grep -qE 'desktop yes, IsWindow 0,' && part process | grep -qE 'window no, error 1400,'; check $? "$a process: no window, with an error"
 done
 echo "RESULT $([ $overall = 0 ] && echo passed || echo failed)"

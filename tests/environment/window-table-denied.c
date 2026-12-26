@@ -3,9 +3,10 @@
 /* Window calls of a program whose token, or whose first thread's token, is a sandbox's (restricted to the null SID): B399. user32 is
  * loaded only when it is needed; a program that links it has the table of the windows open before it gives up its rights, which is why
  * this is not one of Wine's own user32 tests. For window-table-denied.sh.
- *   window-table-denied            starts itself in the three ways
+ *   window-table-denied            starts itself in the four ways
  *   window-table-denied plain      no such token
  *   window-table-denied thread     the first thread impersonates the token and is the first to use user32; then the process itself
+ *   window-table-denied identify   as thread, but the token is only good for identification, as a server's thread has its client's
  *   window-table-denied process    the process has the token, its first thread had a stronger one to begin with */
 #include <windows.h>
 #include <stdio.h>
@@ -54,9 +55,11 @@ int main( int argc, char **argv )
         AddVectoredExceptionHandler( 1, fault );
         if (!strcmp( argv[1], "process" )) RevertToSelf();
         if (!strcmp( argv[1], "thread" ) && !(null_token( &token, NULL ) && ImpersonateLoggedOnUser( token ))) { printf( "no token, error %lu\n", GetLastError() ); return 1; }
+        if (!strcmp( argv[1], "identify" ) && !(null_token( &token, NULL ) && DuplicateTokenEx( token, TOKEN_ALL_ACCESS, NULL, SecurityIdentification,
+                                                TokenImpersonation, &thread ) && SetThreadToken( NULL, thread ))) { printf( "no token, error %lu\n", GetLastError() ); return 1; }
         if (!(user32 = LoadLibraryA( "user32.dll" ))) { printf( "user32: error %lu\n", GetLastError() ); return 1; }
         calls( argv[1] );
-        if (!strcmp( argv[1], "thread" ))
+        if (!strcmp( argv[1], "thread" ) || !strcmp( argv[1], "identify" ))
         {
             BOOL still = OpenThreadToken( GetCurrentThread(), TOKEN_QUERY, TRUE, &token );
             printf( "the thread still has its token: %d, restricted %d\n", still, still && IsTokenRestricted( token ) );
@@ -67,9 +70,9 @@ int main( int argc, char **argv )
         printf( "END\n" ); fflush( stdout );
         return 0;
     }
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < 4; i++)
     {
-        static const char * const kinds[] = { "plain", "thread", "process" };
+        static const char * const kinds[] = { "plain", "thread", "identify", "process" };
         STARTUPINFOA si = { sizeof(si) };
         PROCESS_INFORMATION pi;
         char self[MAX_PATH], command[MAX_PATH + 20];
@@ -77,7 +80,7 @@ int main( int argc, char **argv )
         BOOL ok;
         GetModuleFileNameA( NULL, self, MAX_PATH ); sprintf( command, "\"%s\" %s", self, kinds[i] );
         printf( "== %s\n", kinds[i] ); fflush( stdout );
-        if (i < 2) ok = CreateProcessA( NULL, command, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi );
+        if (i < 3) ok = CreateProcessA( NULL, command, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi );
         else
         {
             ok = null_token( &token, &thread ) && CreateProcessAsUserA( token, NULL, command, NULL, NULL, TRUE, CREATE_SUSPENDED, NULL, NULL, &si, &pi );
