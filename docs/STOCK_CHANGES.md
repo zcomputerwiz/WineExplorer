@@ -6,6 +6,14 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## server: one reader of the protector file (Wine branch `claude/shared-checks-wine`, 2026-12-26)
+
+* `include/wine/wex_protect_file.h`, new: the format's numbers and its reader, a walk without copies. `server/wex_protect.c` and `src/pam_wexprotect/wexprot.c` had a reader each. Each side
+  keeps its own HMAC and its own writer.
+* The server takes the first "file" protector whose check value is right. It took the first one and failed when that was wrong, so that a file which the login module opened could be
+  closed to the server. Both check the SID's own length now, and refuse a file over 64 KB, one that is cut off, and one with something after the last record.
+* Tests: `make check` in `src/pam_wexprotect`, `s0_dpapi` (new: a wrong protector before the right one, a wrong one alone, files that are not whole) and `s0_dpapi_logon`.
+
 ## netapi32, msi: limits for a service that does not answer (Wine branch `claude/shared-checks-wine`, 2026-12-26)
 
 * `include/wine/wex_pipe.h`: `wex_pipe_transact_deadline()`, one deadline for the write and the read, and whether the request was written.

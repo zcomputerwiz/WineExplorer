@@ -10200,6 +10200,29 @@ DPF="$(ls "$DPH" 2>/dev/null)"
 ok dpapi_users_keys_are_in_its_home_mode_600
 [ ! -e "$STD_HOME/.wine/wex/protect/$DPF" ] || fail dpapi_users_keys_are_not_in_its_prefix
 ok dpapi_users_keys_are_not_in_its_prefix
+# the server takes the first "file" protector whose check value is right, as the login module does; a file that is cut off is no file, for the
+# record that is asked for too. (docs/SHARED_CHECKS.md, W6; the file is changed in its place, and put back)
+cat > "$ROOT/wexprot-edit.py" <<'WPE'
+import os, struct, sys
+path, what = sys.argv[1], sys.argv[2]
+data = open(path, 'rb').read()
+at = 12 + struct.unpack_from('<H', data, 10)[0] + 4 + 16 + 8 + 16        # the first record's protector count
+count = struct.unpack_from('<I', data, at)[0]
+wrong = struct.pack('<HHI', 2, 0, 32) + os.urandom(32)
+if what == 'wrong-first': data = data[:at] + struct.pack('<I', count + 1) + wrong + data[at + 4:]
+elif what == 'wrong-only': data = data[:at] + struct.pack('<I', 1) + wrong
+elif what == 'cut': data = data[:-1]
+elif what == 'longer': data = data + b'\0'
+open(path, 'r+b').write(data); os.truncate(path, len(data))
+WPE
+cp -p "$DPH/$DPF" "$ROOT/wexprot.kept"
+wp_back() { cat "$ROOT/wexprot.kept" > "$DPH/$DPF"; }
+wp_try() { python3 -I "$ROOT/wexprot-edit.py" "$DPH/$DPF" "$1" || fail "s0_dpapi: cannot change the protector file"; WPO="$(dp_user unprot "$U1")" || true; wp_back; }
+wp_try wrong-first; dp_expect dpapi_a_wrong_file_protector_before_the_right_one '^unprot=0x0 match=1$' "$WPO"
+wp_try wrong-only; ! grep -q '^unprot=0x0' <<<"$WPO" || fail "s0_dpapi: a protector with a wrong check value was used: $WPO"
+for w in cut longer; do wp_try $w; ! grep -q '^unprot=0x0' <<<"$WPO" || fail "s0_dpapi: a protector file that is not whole was used ($w): $WPO"; done
+rm -f "$ROOT/wexprot.kept"
+dp_expect dpapi_a_malformed_protector_file_is_refused_and_the_good_one_is_used_again '^unprot=0x0 match=1$' "$(dp_user unprot "$U1")"
 
 # the machine scope: the user's server asks session 0 (C3); only session 0's prefix holds the machine's secret
 OUT="$(dp_user prot machine)"; UM="$(dp_blob "$OUT")"
