@@ -1,0 +1,221 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+# The taskbar and the Start menu with Fluent (OS-41): numbers and design
+
+With Fluent the windows, controls and menus look like Windows 11's, but the taskbar and the Start menu like Windows Classic's: the style has
+no parts for them, and the shell then draws as without a style. This document has what Windows 11 shows, measured, and what is proposed for
+ours. No code yet: the shell changes in batch 1275.
+
+In short:
+
+- The taskbar and the Start menu keep Windows XP's arrangement and every function. They take their colours, shapes, sizes and text from Windows 11.
+- The style draws all surfaces. The shell gets its sizes from the style instead of from constants.
+- Luna, Royale, Aero, Classic and high contrast stay as they are, to the pixel.
+- Five steps. The first two (sizes; the light look) and the third (the Start menu) ship together, the rest one by one.
+- Three questions for the owner, at the end.
+
+## 1. What Windows 11 shows
+
+Windows 11 Pro 26300, 1920x1200, `scripts/probes/taskbar-probe.cs`. The machine has no 3D graphics, so the surfaces are plain colours there; with 3D
+graphics the bar and the Start menu are partly see-through, which is **not measured**. **Windows 10 is not measured yet** (section 7).
+
+### The bar, at 100, 150 and 200 %
+
+| | 100 % | 150 % | 200 % |
+|---|---|---|---|
+| Height; the work area ends there | 48 | 72 | 96 |
+| Line at the upper edge, inside the height | 1 | 1 and a paler one | 2 and a paler one |
+| Plate of a button (what is painted under the mouse), height | 40 | 60 | 80 |
+| Plate: distance from the bar's upper edge, line included, and from its lower edge | 4 | 6 | 8 |
+| Plate: distance from the button's sides | 2 | 3 | 4 |
+| Start button, centred; at the left edge it has 10 pixels (15 at 150 %) before it | 45 | 68 | 90 |
+| A program that is not running, or running without a label; task view | 44 | 66 | 88 |
+| Search box | 220x32 | 330x48 | no room |
+| Picture of a program | 24 | 36 | 48 |
+| Running programs with labels: "Beta window", "Alpha window", "Gamma window", a long title | 122, 129, 140, 180 | narrower, no room | narrower, no room |
+| Arrow for hidden icons; an icon of the notification area; its picture | 32, 32, 16 | 48, 48, 24 | 64, 64, 32 |
+| Network, volume, battery | 24, 24, 28 | 36, 36, 42 | 48, 48, 56 |
+| Clock, two lines | 70 | 105 | 139 |
+| Show desktop, at the right edge | 12 | 18 | 24 |
+
+- Where the buttons need more room than there is, all of them get narrower, the longest titles most; at 200 % Start, task view and the pictures too (64 instead of 88).
+- The corners of a plate are round, by about 4 pixels at 100 %. Its border is one pixel (two at 150 and 200 %).
+- In a button with a label the picture starts 8 to 10 pixels from the button's side and the text at about 40. Font: Segoe UI, 12 pixels at 100 %. A long title is cut off, without dots.
+- The active program's text is neither bold nor shifted. While a button is held down its picture gets smaller, Start's too.
+- The clock: time above date, to the right. While it is held down its text is paler.
+
+### Colours of the bar
+
+| | Light | Dark |
+|---|---|---|
+| Bar | EEEEEE | 1C1C1C |
+| Line at the upper edge (the paler one at 150, 200 %) | BEBEBE (D6D6D6, CFCFCF) | 404040 (not read) |
+| Text | 191919 | FFFFFF |
+| Text of the clock, held down | 5C5C5C | CDCDCD |
+| Plate under the mouse: fill, border, lower border | F7F7F7, E9E9E9, E0E0E0 | 292929, 333333 above, 292929 |
+| Plate held down: fill, border | F3F3F3, E9E9E9 | 252525, none |
+| Active program: fill, border, lower border | F7F7F7, E7E7E7, D9D9D9 | 292929, 383838 above and 2F2F2F, 2F2F2F |
+| Active program under the mouse: fill, border, lower border | FAFAFA, E9E9E9, E0E0E0 | 2F2F2F, 333333 above, 292929 |
+| Active program held down | as held down | as held down |
+| Start button while its menu is open | as the active program | as the active program |
+
+### The mark under a program
+
+Three pixels high, with round ends, from 40 pixels below the bar's upper edge on, in the middle under the picture.
+
+| | Width at 100 % | Light | Dark |
+|---|---|---|---|
+| Active | 16 | 0078D4 | 4CC2FF |
+| Running or minimized | 6 | 848484 (898989 under the mouse, 868686 held down) | 989898 |
+| Wants attention | 32 | C42B1C | FF99A4 |
+
+### A program that wants attention
+
+- The plate goes back and forth between the bar's colour and E9AFAA (dark: 7F434A), about every 1.6 seconds, and stays at that colour from about the sixth second on.
+- Under the mouse: F8E7E5 (dark: 8A5259). Held down, dark: 4C302F.
+- The text keeps its colour. The mark is as in the table above.
+
+### The Start menu, at 100 %
+
+| | Light | Dark |
+|---|---|---|
+| Size; distance from the bar and from the screen's edge | 832x864; 12 and 12 | the same |
+| Middle part | F2F2F2 | 242424 |
+| Upper part (63 high, with the search box) and lower part (63 high, with user and power) | EEEEEE | 1C1C1C |
+| Lines between them | E0E0E0 | 191919 |
+| Text | 1A1A1A | FFFFFF |
+| Program under the mouse (96x84, picture 32) | FBFBFB, no border | 313131, no border |
+| Group under the mouse (156 wide): fill, border | F5F5F5, E4E4E4 | 2C2C2C, 202020 |
+| User and power button under the mouse (40 high) | FAFAFA | 292929 |
+| Menu of the power button: fill, border | F9F9F9, E4E4E4 | 2C2C2C, 1D1D1D |
+
+The menu has round corners and a dark, see-through line around it. The text of the middle part is Segoe UI, 12 pixels.
+
+## 2. What stays from Windows XP, and what changes
+
+| | Stays as on Windows XP | From Windows 11 |
+|---|---|---|
+| Start button | At the left edge; opens our Start menu; the word "Start" beside the picture (question 2) | Plate, pressed and open look, Segoe UI. The picture is our own open one, never a Windows logo |
+| Quick Launch and the other toolbars | All of them, with their menus, handles when the taskbar is unlocked, and the arrow when there is no room | Plates of the same kind, pictures of 24 pixels where a program has them |
+| Programs | One button for each window with its title, similar ones grouped when there is no room, all menus, the list of a group, the previews | Plate, mark, flashing, picture of 24 pixels, text neither bold nor shifted |
+| Width of a button | All alike, narrower when there is no room, as now | 180 instead of 160 |
+| A title that is too long | Ends in dots, as now | nothing |
+| Several rows, other edges, auto-hide, always on top, lock | All | Row height |
+| Notification area | "Hide inactive icons", its arrow, balloons, the clock's three lines in a tall bar | Icons 32 apart, plates, clock with time above date |
+| Show desktop | In Quick Launch | Also the narrow strip at the right edge (step 5, can be left out) |
+| Start menu | Two columns, user above, "All Programs", "Log Off" and "Turn Off Computer" below, pinning, dragging, the classic menu as a choice | Surfaces, lines, text, hover, round corners, 12 pixels above the bar |
+| Not taken over | | Centred buttons, the search box in the bar, widgets, the page of tiles |
+
+## 3. Who draws what
+
+Today `theme_is_visual_styles_active()` asks whether the style has a taskbar background. With one, the shell draws with the style; without, as Classic. As soon
+as Fluent has that part, all of the shell asks the style, **the Start menu too**. That is why both go out together.
+
+| Drawn by the style (`src/resources/themes/fluent-open`: `parts.py`, `NormalFluent.INI`) | Drawn by the shell (`src/dlls/wexshell`) |
+|---|---|
+| `TaskBar`: background for the four edges with its line; the handle when unlocked | Pictures, text, the order of the buttons |
+| `Start::Button`: normal, hot, pressed; the open menu shows as pressed | Start's picture |
+| `TaskBand::Toolbar` button: normal, hot, pressed, active, active and hot. `TaskBand`: flash button and its entry in a group's list, group count | The course of the flashing: today two looks in turn, then a fade between them |
+| The mark: a new part each for active, running and flashing. Styles without these parts get no mark | Where the mark goes: in the middle under the picture |
+| `TrayNotify`: background (the bar's own), clock text; hover plate for icons | Icons, arrow, layout |
+| `StartPanel`: user, programs, "All Programs", places, log off; separators; arrow | Rows, pictures, round corners of the window |
+| `Toolbar`, `Rebar` for the toolbars in the bar, with the bar's own names, so that Explorer's toolbars do not change | |
+
+**The sizes.** Today they are constants: rows of 30 and 28, pictures of 16, text 4 pixels beside them, buttons of 160, a menu of 380 pixels. With the screen at 150 % the bar is as tall as
+at 100 %: only the notification area can be scaled, and only with the experimental switch for scales on Wayland. The sizes go into one table in `themeui`, filled in this order: high contrast and Classic; the numbers in the style; Luna's
+numbers. The style carries them as ordinary properties of its `TaskBar` class. Everything that lays out the bar or the menu reads that table, scaled for Fluent. For
+Classic and Luna it is **not** scaled at first: what Windows XP does at 120 and 144 DPI has to be measured in the Windows XP machine before that changes.
+
+| | Classic | Luna, Royale, Aero | Fluent |
+|---|---|---|---|
+| First row, further rows | 28, 26 | 30, 30 | 48, 44 (question 1) |
+| Plate in a row: above, below | 3, 3 | 0, 0 (the picture has margins) | 4, 4 |
+| Picture of a program | 16 | 16 | 24 |
+| Text of the active program | bold, shifted by 1 | bold, shifted by 1 | plain |
+| Mark | none | none | 3 high, from 40 below the row's upper edge on |
+| Start menu above the bar | 0 | 0 | 12 |
+
+The row for Luna repeats what the code does today; step 1 has to prove it with pictures. "44" is ours: Windows 11 has no second row.
+
+## 4. Light, dark, high contrast, without composition
+
+- **Light and dark.** On Windows the bar and the Start menu follow `SystemUsesLightTheme`, programs follow `AppsUseLightTheme`, both under
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, and a change is announced with `WM_SETTINGCHANGE` and "ImmersiveColorSet". The shell reads the first one, listens for the
+  message, and paints anew. The dark parts are in the same style file under a prefix, as its dark controls are already (`DarkMode_Explorer::`); a style without them stays light. The style's own menus, lists of a group and
+  tool tips that the shell opens follow the same value. There is no box for the setting yet: Display Properties gets one with step 4.
+- **High contrast** is untouched. It has no style, so the shell takes the way it takes now. The table's first line keeps its sizes.
+- **Without composition** (the X11 session, or composition switched off) everything above looks the same: plain colours, no part is see-through. The menu's round corners are cut with a window region there, without
+  smoothing, and it has no shadow of its own beyond the one the session gives its windows. That is also what Windows 11 itself shows without 3D graphics, colours included.
+- **With composition** a see-through bar and menu are possible later (step 5). They come from the compositor, need the colours of step 4 with an alpha value, and fall back to the plain ones. What they look like on
+  Windows 11 has to be measured on a machine with 3D graphics first.
+
+## 5. The steps
+
+The sizes are estimates of changed lines, without pictures and tests.
+
+| Step | What | Where, how much | How it is tested |
+|---|---|---|---|
+| 1 | One table of sizes, read everywhere, able to scale. **Nothing looks different yet**, at any scale | `themeui` 120, `taskband.c`, `toolbars.c`, `systray.c`, `startmenu_view.c` 350 | Pictures of bar and menu before and after, equal to the pixel at 100 and 150 %: Luna, Royale, Aero, Classic, high contrast; one and three rows; locked and unlocked |
+| 2 | The bar in light Fluent: surfaces, marks, flashing, clock, Start button | Style 250, shell 300 | New test: each state is brought about, and colours and places are compared with section 1, at 100 and 150 %. Luna and Classic again as in step 1 |
+| 3 | The Start menu in light Fluent, 12 pixels above the bar, round corners | Style 150, shell 200 | The same for the menu; keyboard, dragging, pinning, "All Programs" as before |
+| 4 | Dark, the box in Display Properties, the messages; dark menus and tips of the shell | Style 150 (the same shapes in other colours), shell 200, Display Properties 80 | Tests of 2 and 3 with the dark column; changing while programs, menu and previews are open |
+| 5 | The rest, each on its own: a fade for the flashing and the hover, smaller pictures when held down, the strip for "Show desktop", previews and the small pictures in "Taskbar and Start Menu Properties" in Fluent, see-through surfaces, Luna and Classic at other scales as on Windows XP | 50 to 250 each | Each its own |
+
+- Steps 1 to 3 go into one batch (see section 3), each as its own commit. Step 4 can be a batch of its own, step 5 is optional.
+- No change to stock Wine is expected. If the previews or tips need one, it goes to `STOCK_CHANGES.md`.
+- Not before 1275 is out: it changes `systray.c`, `taskband.c` and `toolbars.c`.
+
+What can go wrong:
+
+- **Programs that dock to an edge, and maximized windows:** the bar gets 18 pixels taller when the theme changes. The work area changes with it, while programs run. The tests for maximized windows, docked bars and full-screen programs
+  (`x11-work-area.sh`, `x11-two-monitors.sh`, the placement cases) have to pass once with a bar of 48.
+- **Tests with fixed numbers:** some look for the bar at 28 or 30 pixels. They only run with Classic or Luna today; a search for such numbers is part of step 1.
+- **Icons of 24 pixels:** programs send 16 and 32. The shell asks for the 32 one and makes it smaller; old programs with only a 16 one keep it at 16, in the middle.
+- **Narrow screens:** at 1024 pixels there is room for four buttons of 180 beside Start, Quick Launch and clock. They get narrower and group as they do now.
+
+## 6. Questions for the owner
+
+1. **How tall is the bar?** Proposed: 48, as on Windows 11, further rows 44. The other choice is 40, as Windows 10's is said to be (not measured yet), which keeps more of XP's proportions but leaves no room for 24-pixel pictures and
+   the mark.
+2. **Does the Start button keep its word?** Proposed: yes, "Start" in Segoe UI beside our picture, since the arrangement stays Windows XP's. Windows 11 has the picture alone.
+3. **Is a light bar the default?** Proposed: yes, as on Windows 11. Windows 10 came with a dark one.
+
+Steps 1 and 3 do not depend on the answers; the table takes any of them.
+
+## 7. Measuring Windows 10
+
+For a lab machine only: the program moves the mouse, clicks on the taskbar, opens windows of its own and Start, and changes two settings (light or dark; how buttons are combined). It writes both back at the end. It
+writes numbers, and pictures only when a folder is given as the last argument: leave that away.
+
+Build, on the machine itself (the compiler is part of Windows):
+
+```
+C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:winexe /platform:x64 /out:taskbar-probe.exe /r:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF\UIAutomationClient.dll /r:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF\UIAutomationTypes.dll /r:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF\WindowsBase.dll taskbar-probe.cs
+```
+
+Run in the signed-in user's own session, not as a service, with nothing else open and no hand on the mouse. The folder for the file has to exist. A run takes one to two minutes; the program shows nothing and ends by itself.
+
+```
+taskbar-probe.exe C:\probe\100-light-labels.txt light labels
+taskbar-probe.exe C:\probe\100-dark-labels.txt dark labels
+taskbar-probe.exe C:\probe\100-dark-combined.txt dark combined
+```
+
+Then, with the screen at 150 % and after signing out and in again:
+
+```
+taskbar-probe.exe C:\probe\150-light-labels.txt light labels
+```
+
+What each file has:
+
+| Lines | Meaning |
+|---|---|
+| `windows`, `taskbar`, `window` | Version, scale, screen, work area; the bar's place; the windows inside it |
+| `Pane`, `Button`, `Text` ... | The elements with their places. Names are cut to their first word |
+| `state NAME`, then `top row`, `mark row`, `side col` | Runs of equal pixels through the plate, the mark and the button's side: `EEEEEEx6 F7F7F7` are six pixels of EEEEEE, then one of F7F7F7. "row 1160 539" starts at y 1160, x 539, "col 551 1150" at x 551, y 1150 |
+| `ink darkest`, `lightest` | The extremes in the button: the text's colour |
+| `NNN ms` | The colour of a flashing button over time |
+| `state start-...` | The same through the open Start menu. The places are Windows 11's; on Windows 10 these lines may miss, which does no harm |
+| `DONE` | The program came to its end, the settings are written back |
+
+The four text files are the result. Of interest beyond them on Windows 10: the bar with two rows (its height, and the distance between the rows).
