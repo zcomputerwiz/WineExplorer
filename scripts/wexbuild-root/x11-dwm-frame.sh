@@ -167,7 +167,8 @@ session; theme WexModern
 [ "$(pixel 600 212)" = '#F3F3F3' ] && ok "a modern theme: the modern frame" || bad "no modern frame ($(pixel 600 212))"
 theme WexClassic; sleep 3; tag=classic; import -window root "$OUT/$tag.png"
 case $(pixel 500 212) in '#F3F3F3'|'#FFFFFF') bad "Classic: not its own frame ($(pixel 500 212))" ;; *) ok "Classic: its own frame ($(pixel 500 212))" ;; esac
-same "Classic: a sizing frame of 4 pixels" "$(pixel 304 300) $(pixel 303 300)" '#FFFFFF #D4D0C8'
+# the client area stays where it was and the border around it gets narrower, as on Windows (BINT-96)
+same "Classic: a sizing frame of 4 pixels around the same client area" "$(pixel 308 300) $(pixel 307 300) $(pixel 304 300) $(pixel 303 300)" '#FFFFFF #D4D0C8 #D4D0C8 #3A6EA5'
 same "Classic: the window has a new X window, and that has the keyboard" "$(focus)" Frame
 theme WexModern; sleep 3; tag=after; import -window root "$OUT/$tag.png"
 same "and back: the same picture" "$(compare -metric AE -extract 700x400+250+150 "$OUT/before.png" "$OUT/after.png" null: 2>&1 | cut -d' ' -f1)" 0
