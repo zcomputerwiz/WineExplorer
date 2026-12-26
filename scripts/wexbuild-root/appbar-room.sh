@@ -5,7 +5,8 @@
 # the X11 or the Wayland session, 64- and 32-bit, compared with what Windows 11 does (docs/WINDOWS_APPBARS.md). SESSION=x11
 # (default): Xvfb, explorer /shell in the virtual desktop, also a program that knows nothing of the DPI at 144 DPI. SESSION=wayland
 # with COMP, the compositor: two outputs, a bar goes to the second one. W: the Wine build under test. OUT, WINEPREFIX (made new,
-# removed at the end). The last line is PASS or FAIL. About three minutes.
+# removed at the end). A maximized program that hangs
+# must not hold up the taskbar ("hung"). The last line is PASS or FAIL. About three minutes.
 SESSION=${SESSION:-x11}
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 [ "$SESSION" = x11 ] || [ -x "$COMP" ] || { echo "refusing to run: COMP names the compositor"; exit 2; }
@@ -69,7 +70,14 @@ for l in lines:
 l0, t0, R, B = monitors[0]; T = steps[0][1][0][3]; other = monitors[1:]
 check("the taskbar's place is taken at the start", steps[0][1], [(l0, t0, R, T)] + other); check("there is a taskbar", T < B, True)
 frame = [a - b for a, b in zip(steps[0][2], steps[0][1][0])]
-if mode == "auto":
+if mode == "hung":
+    want = {"31": (0, 50, R, T), "32": (0, 0, R, T)}
+    during = [re.search(r"answers (\d), (\d+) ms; a question (\d+) ms; what is posted (\d), (\d+) ms", l) for l in lines if "meanwhile:" in l]
+    check("the taskbar answers within a second while a maximized program hangs", [m[1] == "1" and int(m[2]) < 1000 and int(m[3]) < 1000 and m[4] == "1" and int(m[5]) < 1000 for m in during], [True] * 2)
+    check("the program hung all the time", "30 it still hangs: 1" in lines, True)
+    check("the new work area is known at once", [s[1][0] for s in steps if s[0] == "29"], [(0, 40, R, T)])
+    check("the bar hears of it afterwards", "A:abn1" in {s[0]: s[3] for s in steps}["31"], True)
+elif mode == "auto":
     want = {"27": (0, 0, R, B), "28": (0, 0, R, T)}
 else:
     b11 = min(T, B - 40)
@@ -114,7 +122,7 @@ sys.exit(fails > 0)
 PY
 }
 shell
-probe "$SESSION-64" x86_64; probe "$SESSION-32" i686; probe "$SESSION-taskbar" x86_64 auto
+probe "$SESSION-64" x86_64; probe "$SESSION-32" i686; probe "$SESSION-taskbar" x86_64 auto; probe "$SESSION-hung" x86_64 hung
 if [ "$SESSION" = x11 ]; then
     ./server/wineserver -k; timeout 30 ./server/wineserver -w
     lab_step reg-dpi ./wine reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d 144 /f; timeout 30 ./server/wineserver -w

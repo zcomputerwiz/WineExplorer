@@ -87,8 +87,10 @@ static struct list appbars = LIST_INIT(appbars);
 static HWND autohide_bars[4];   /* by edge; a bar need not be on the list for this */
 static RECT taskbar_rect;       /* where the taskbar is, or comes when it is hidden */
 static BOOL taskbar_reserves;
+static BOOL taskbar_known;      /* it has been placed once: this shell draws one, and the work areas are its business */
 
 #define WM_APPBAR_UPDATE (WM_APP + 1)   /* the work areas, when the program that moved a bar has its answer */
+#define WM_APPBAR_CHANGED (WM_APP + 2)  /* from the thread that sets them: they are set, and everybody has been told */
 #define IDT_APPBAR_GONE 1
 
 #ifndef ABM_SETSTATE
@@ -264,16 +266,106 @@ static void publish_reservations(void)
     }
 }
 
-/* each monitor's work area is what the taskbar and the bars leave of it. Not while a program waits for the answer to its
- * SHAppBarMessage: its maximized windows are asked and moved from here (WM_APPBAR_UPDATE). */
+/* The work areas are set on a thread of their own: Wine asks every maximized window for its size and waits for the answer
+ * without a limit, and then up to two seconds for each window that is told, and the taskbar must not stand still for that.
+ * One set at a time; the newest one replaces one that waits. */
+static CRITICAL_SECTION work_cs;
+static HANDLE work_event;
+static struct monitor_works next_works;
+static BOOL works_waiting, works_busy;
+static DPI_AWARENESS_CONTEXT shell_context;
+static HDESK shell_desk;
+
+static BOOL take_works( struct monitor_works *works )
+{
+    BOOL ret;
+
+    EnterCriticalSection( &work_cs );
+    if ((ret = works_waiting)) *works = next_works;
+    works_waiting = FALSE;
+    works_busy = ret;
+    LeaveCriticalSection( &work_cs );
+    return ret;
+}
+
+static BOOL newer_works_wait(void)
+{
+    BOOL ret;
+
+    EnterCriticalSection( &work_cs );
+    ret = works_waiting;
+    LeaveCriticalSection( &work_cs );
+    return ret;
+}
+
+static DWORD CALLBACK work_area_thread( void *arg )
+{
+    struct monitor_works works;
+    BOOL changed = FALSE;
+    UINT i;
+
+    SetThreadDesktop( shell_desk );
+    SetThreadDpiAwarenessContext( shell_context );   /* the rectangles are the shell's */
+    for (;;)
+    {
+        if (!take_works( &works ))
+        {
+            /* after WM_SETTINGCHANGE, as on Windows */
+            if (changed) PostMessageW( appbarmsg_window, WM_APPBAR_CHANGED, 0, 0 );
+            changed = FALSE;
+            WaitForSingleObject( work_event, INFINITE );
+            continue;
+        }
+        for (i = 0; i < works.count && !newer_works_wait(); i++)
+        {
+            MONITORINFO now = { sizeof(now) };
+            RECT *work = &works.works[i].info.rcWork;
+
+            /* another mode since then: the taskbar is placed again for it */
+            if (!GetMonitorInfoW( works.works[i].monitor, &now ) ||
+                !EqualRect( &now.rcMonitor, &works.works[i].info.rcMonitor )) continue;
+            /* Equal after it was set, because this thread is per-monitor aware as the shell is. A rounded rectangle never
+             * would be, and a bar that answers ABN_POSCHANGED with ABM_SETPOS would keep this going for ever. */
+            if (EqualRect( &now.rcWork, work )) continue;
+            TRACE( "work area %s\n", wine_dbgstr_rect( work ));
+            /* TRUE: maximized windows follow. Without SPIF_UPDATEINIFILE Wine tells nobody. */
+            if (SystemParametersInfoW( SPI_SETWORKAREA, TRUE, work, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE )) changed = TRUE;
+        }
+    }
+    return 0;
+}
+
+static BOOL start_work_area_thread(void)
+{
+    HANDLE thread;
+
+    if (work_event) return TRUE;
+    shell_context = GetThreadDpiAwarenessContext();
+    shell_desk = GetThreadDesktop( GetCurrentThreadId() );
+    if (!(work_event = CreateEventW( NULL, FALSE, FALSE, NULL ))) return FALSE;
+    InitializeCriticalSection( &work_cs );
+    if ((thread = CreateThread( NULL, 0, work_area_thread, NULL, 0, NULL )))
+    {
+        CloseHandle( thread );
+        return TRUE;
+    }
+    ERR( "no thread for the work areas\n" );
+    DeleteCriticalSection( &work_cs );
+    CloseHandle( work_event );
+    work_event = NULL;
+    return FALSE;
+}
+
+/* each monitor's work area is what the taskbar and the bars leave of it */
 static void update_work_areas(void)
 {
     struct monitor_works all = { 0 };
     struct appbar_data *data;
-    BOOL changed = FALSE;
+    BOOL differs = FALSE;
     UINT i;
 
     publish_reservations();
+    if (!taskbar_known || !start_work_area_thread()) return;
     EnumDisplayMonitors( 0, NULL, collect_monitor, (LPARAM)&all );
     for (i = 0; i < all.count; i++)
     {
@@ -285,13 +377,19 @@ static void update_work_areas(void)
             if (data->space_reserved && monitor_from_bar( &data->rc ) == all.works[i].monitor)
                 cut_bar( &work, data->edge, &data->rc );
         /* bars that leave nothing get nothing */
-        if (IsRectEmpty( &work )) continue;
-        if (EqualRect( &work, &all.works[i].info.rcWork )) continue;
-        TRACE( "work area %s\n", wine_dbgstr_rect( &work ));
-        /* TRUE: maximized windows follow. Without SPIF_UPDATEINIFILE Wine tells nobody. */
-        if (SystemParametersInfoW( SPI_SETWORKAREA, TRUE, &work, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE )) changed = TRUE;
+        if (IsRectEmpty( &work ) || EqualRect( &work, &all.works[i].info.rcWork )) continue;
+        all.works[i].info.rcWork = work;
+        differs = TRUE;
     }
-    if (changed) send_poschanged( NULL );
+    EnterCriticalSection( &work_cs );
+    /* an older set that is not done yet may still change what is right now */
+    if (differs || works_waiting || works_busy)
+    {
+        next_works = all;
+        works_waiting = TRUE;
+        SetEvent( work_event );
+    }
+    LeaveCriticalSection( &work_cs );
 }
 
 /* the taskbar's place (that of the hidden one is where it comes), and whether it takes it out of the work area */
@@ -299,6 +397,7 @@ void appbar_taskbar_placed( const RECT *rect, BOOL reserves )
 {
     taskbar_rect = *rect;
     taskbar_reserves = reserves;
+    taskbar_known = TRUE;
     update_work_areas();
 }
 
@@ -575,6 +674,9 @@ static LRESULT CALLBACK appbar_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
         /* the taskbar's settings: it takes its place again, and the work areas with it. Such a message cannot be posted. */
         if (wparam) SendMessageW( FindWindowW( L"Shell_TrayWnd", NULL ), WM_SETTINGCHANGE, 0, 0 );
         update_work_areas();
+        return 0;
+    case WM_APPBAR_CHANGED:
+        send_poschanged( NULL );
         return 0;
     case WM_TIMER:
         if (wparam == IDT_APPBAR_GONE) remove_gone_bars();

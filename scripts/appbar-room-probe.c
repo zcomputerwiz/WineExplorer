@@ -2,6 +2,7 @@
 /* Copyright 2026 WineExplorer contributors */
 /* appbar-room-probe.c: what a docked bar (SHAppBarMessage) does to the work area, to other bars and to a maximized window (BINT-113).
  * Prints one line a step, for comparing Windows with Wine. "unaware" as argument: as a program that knows nothing of the DPI. "auto": only the taskbar's own hiding, on and off again.
+ * "hung": another program's maximized window takes no messages for ten seconds, and a bar docks meanwhile.
  * Its bars are gone at the end. x86_64-w64-mingw32-gcc -municode -O2 -o appbar-room-probe.exe appbar-room-probe.c -lshell32 -luser32 -lgdi32 */
 #include <windows.h>
 #include <shellapi.h>
@@ -34,6 +35,7 @@ static LRESULT CALLBACK proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
     if (msg == WM_SETTINGCHANGE) event( " %s:setting%#x", name, (int)wp );
     if (msg == WM_SIZE && hwnd == maximized && maximized) event( " M:size%dx%d", LOWORD(lp), HIWORD(lp) );
     if (msg == WM_DISPLAYCHANGE) event( " %s:display", name );
+    if (msg == WM_TIMER) { KillTimer( hwnd, wp ); Sleep( 10000 ); return 0; }   /* "hangs" */
     return DefWindowProcW( hwnd, msg, wp, lp );
 }
 
@@ -117,6 +119,45 @@ static void taskbar( const char *step )
             data.uEdge, data.rc.left, data.rc.top, data.rc.right, data.rc.bottom, data.hWnd ? "given" : "none", rect.left, rect.top, rect.right, rect.bottom );
 }
 
+/* Whether the taskbar takes messages, and how long a question to the shell takes. A thread that waits in SendMessage still
+ * answers what is sent to it, but takes nothing that is posted, as clicks and repaints are. WM_SETREDRAW is posted because
+ * another process can see that it was taken: it only turns WS_VISIBLE off and on, nothing is painted or hidden. */
+static void answers( const char *step )
+{
+    APPBARDATA data = { sizeof(data) };
+    HWND bar = FindWindowW( L"Shell_TrayWnd", NULL );
+    DWORD_PTR result;
+    DWORD start = GetTickCount(), tray, question, posted;
+    BOOL ok = SendMessageTimeoutW( bar, WM_NULL, 0, 0, SMTO_NORMAL, 3000, &result ) != 0, taken;
+
+    tray = GetTickCount() - start;
+    start = GetTickCount();
+    if (ok) SHAppBarMessage( ABM_GETTASKBARPOS, &data );   /* waits without a limit */
+    question = GetTickCount() - start;
+    start = GetTickCount();
+    PostMessageW( bar, WM_SETREDRAW, FALSE, 0 );
+    do
+    {
+        pump( 10 );
+        taken = !(GetWindowLongW( bar, GWL_STYLE ) & WS_VISIBLE);
+        posted = GetTickCount() - start;
+    } while (!taken && posted < 3000);
+    PostMessageW( bar, WM_SETREDRAW, TRUE, 0 );
+    printf( "%s: the taskbar answers %d, %lu ms; a question %lu ms; what is posted %d, %lu ms\n", step, ok, tray, question,
+            taken, posted );
+}
+
+static BOOL start_self( const WCHAR *argument, PROCESS_INFORMATION *pi )
+{
+    WCHAR path[MAX_PATH], line[MAX_PATH + 20];
+    STARTUPINFOW si = { sizeof(si) };
+
+    GetModuleFileNameW( NULL, path, MAX_PATH );
+    wsprintfW( line, L"\"%s\" %s", path, argument );
+    fflush( stdout );
+    return CreateProcessW( path, line, NULL, NULL, TRUE, 0, NULL, NULL, &si, pi );
+}
+
 static HWND create( const WCHAR *title, DWORD style, DWORD ex_style )
 {
     return CreateWindowExW( ex_style, L"AppbarRoomProbe", title, style, 100, 100, 300, 200, 0, 0, GetModuleHandleW( NULL ), NULL );
@@ -150,6 +191,15 @@ int wmain( int argc, WCHAR **argv )
         TerminateProcess( GetCurrentProcess(), 0 );
     }
 
+    if (argc > 1 && !lstrcmpW( argv[1], L"hangs" ))   /* the other child: maximized, and takes no messages for ten seconds */
+    {
+        HWND hwnd = create( L"hangs", WS_OVERLAPPEDWINDOW, 0 );
+        ShowWindow( hwnd, SW_SHOWMAXIMIZED );
+        SetTimer( hwnd, 1, 1500, NULL );
+        pump( 13000 );
+        return 0;
+    }
+
     for (i = 0; i < monitor_count; i++)
     {
         GetMonitorInfoW( monitors[i], &info );
@@ -167,6 +217,21 @@ int wmain( int argc, WCHAR **argv )
     pump( 500 ); events[0] = 0;
     report( "1 start" ); taskbar( "1 taskbar" );
     if (argc > 1 && !lstrcmpW( argv[1], L"auto" )) goto hide;
+    if (argc > 1 && !lstrcmpW( argv[1], L"hung" ))
+    {
+        PROCESS_INFORMATION pi;
+        if (!start_self( L"hangs", &pi )) return 1;
+        pump( 3000 ); events[0] = 0;
+        bar( "29 new A", ABM_NEW, bars[0], 0, 0, 0, 0, 0 );
+        bar( "29 set A top 40", ABM_SETPOS, bars[0], ABE_TOP, l, t, r, t + 40 ); report( "29" ); answers( "29 meanwhile" );
+        bar( "30 set A top 60", ABM_SETPOS, bars[0], ABE_TOP, l, t, r, t + 60 );
+        bar( "30 set A top 50", ABM_SETPOS, bars[0], ABE_TOP, l, t, r, t + 50 ); report( "30" ); answers( "30 meanwhile" );
+        printf( "30 it still hangs: %d\n", WaitForSingleObject( pi.hProcess, 0 ) == WAIT_TIMEOUT );
+        while (MsgWaitForMultipleObjects( 1, &pi.hProcess, FALSE, 15000, QS_ALLINPUT ) == 1) pump( 10 );
+        pump( 1000 ); report( "31" );
+        bar( "32 remove A", ABM_REMOVE, bars[0], 0, 0, 0, 0, 0 ); report( "32" );
+        goto hide;
+    }
     for (i = 0; i < 4; i++) hiding( "1 hidden bar", ABM_GETAUTOHIDEBAR, 0, i, 0 );
 
     bar( "2 set without new", ABM_SETPOS, bars[0], ABE_TOP, l, t, r, t + 40 ); report( "2" );
