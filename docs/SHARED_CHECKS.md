@@ -93,7 +93,10 @@ asks for GENERIC_WRITE, which netapi32 no longer does; wexmsiserver's descriptor
    and do not repeat the change.
 4. In msi only the start gets a limit: 60 s for the answer to the request and 60 s for READY. The frames after it have none, because a custom action may take as long as it likes, and a
    host that dies ends the pipe. A host that becomes ready after the client has given up finds the pipe closed, ends, and runs nothing. How long the start took is logged.
-5. OS-145 goes in here too: 15 s for session 0's services to come back before the failure is logged.
+5. OS-145 goes in here too: 15 s for session 0's services to come back before the failure is logged. An install waits once, and its rollback once: the actions after a first
+   failure do not wait again.
+6. msi goes on asking for GENERIC_WRITE. `wex_pipe_connect()` gives an overlapped handle, and msi's frames need a synchronous one; the service's descriptor grants
+   GENERIC_WRITE without the right to make instances, so it does no harm.
 
 The servers stay as they are.
 

@@ -84,6 +84,13 @@ const WCHAR *usr_error_text( DWORD err )
     return system;
 }
 
+/* the error of a call that only reads. A call that broke off says that a change may have been made; here there was none, so it is the same as nobody
+ * being there */
+DWORD usr_read_error( DWORD err )
+{
+    return err == RPC_S_CALL_FAILED ? RPC_S_SERVER_UNAVAILABLE : err;
+}
+
 /* the end of every change: nothing for success, the elevation offer for a refusal, a message otherwise. TRUE when the list has to be
  * read again: also when nobody knows whether the change was made */
 static BOOL finish( HWND owner, DWORD err )
@@ -523,7 +530,7 @@ static void user_properties( HWND owner, const WCHAR *name )
 
     if ((err = NetUserGetInfo( NULL, name, 20, (BYTE **)&info )))
     {
-        finish( owner, err );
+        finish( owner, usr_read_error( err ) );
         return;
     }
     lstrcpynW( p.name, info->usri20_name, ARRAY_SIZE(p.name) );

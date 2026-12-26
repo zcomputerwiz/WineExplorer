@@ -57,6 +57,7 @@ DWORD usr_commands( HWND list );                           /* the USR_ flags */
 BOOL usr_command( HWND list, HWND owner, UINT command );   /* IDM_USR_*; TRUE when the list should be filled again */
 void usr_context_menu( HWND list, HWND owner, int x, int y );
 const WCHAR *usr_error_text( DWORD err );
+DWORD usr_read_error( DWORD err );
 
 /* Event Viewer (events.c): one pane that shows a log, or with index -1 the list of them. The logs are entries of the tree
  * below the snap-in's node; the pane has them add, select and remove theirs through the cm_ functions here. */
