@@ -13240,3 +13240,6 @@ Jobs that several of our programs did each in their own way, with one owner now.
 - `include/wine/wex_pipe.h`: `wex_pipe_user_sddl`, the descriptor of a pipe that a program of the user's serves for the user's others
   (the app-service broker's, the shell's two listeners' and, new, the token broker's). Test: `windows.security.authentication.web.core:web_core`
   (`test_broker_pipe_rights`, with the test authority of the suite's section c4_wam).
+- `include/wine/wex_evtlog_write.h` (new, in `include/Makefile.in`): `wex_evtlog_write`, an event written straight to the EventLog service,
+  with a wait for a busy one and an error for the caller. `wexmsiserver` and msi's SYSTEM host (`dlls/msi/syshost.c`, `host_audit`) had a
+  copy each that gave up when the pipe was busy. Test: `scripts/evtlog-write-check.sh`.
