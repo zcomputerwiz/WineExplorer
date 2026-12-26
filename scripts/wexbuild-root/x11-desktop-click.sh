@@ -5,7 +5,7 @@
 # button is released, not when it goes down and not after a drag; it stays where the user put it when a folder option changes; pointing at
 # an icon selects it, but not while a menu is open: "Delete" there deletes the icon the menu was opened for. Then a deletion with the
 # question and with the Recycle Bin off. Properties in the menu shows the file's page, also for a program, which must not start; a program that
-# is opened starts in its own folder.
+# is opened starts in its own folder. At last Properties in the menus of the Start panel, for My Documents and for a program.
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11deskclick-out}
@@ -112,6 +112,18 @@ done
 [ ! -e "$XDG_DATA_HOME/Trash/files/bbb.txt" ] && ok "and not in the Recycle Bin" || bad "bbb.txt is in the Recycle Bin"
 [ -e "$D/ccc.txt" ] && [ -d "$D/ddd" ] && ok "nothing else was deleted" || bad "another icon is gone"
 opened && bad "the folder is open at the end" || ok "nothing was opened late"
+
+# Properties in the menus of the Start panel: the page comes, and nothing starts
+lab_step reg-panel ./wine reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' /v Start_Style /t REG_DWORD /d 1 /f
+started() { ./wine tasklist 2>/dev/null | tr -d '\r' | grep -ic '^notepad'; }
+for item in "Documents 262 411" "Notepad 70 535"; do
+    set -- $item; away; xdotool click 1; sleep 0.5; xdotool mousemove 25 785 click 1; sleep 2; xdotool mousemove $2 $3; sleep 0.5; xdotool click 3; sleep 1
+    import -window root "$OUT/panel-$1.png"; xdotool key r
+    till 40 '[ -n "$(page '$1')" ]' && ok "Properties in the Start panel shows the page of $1" || bad "Properties in the Start panel: no page of $1"
+    sleep 1; import -window root "$OUT/panel-properties-$1.png"; w=$(page $1); [ -z "$w" ] || { xdotool windowfocus "$w" 2>/dev/null; xdotool key Escape; }
+    till 20 '[ -z "$(page '$1')" ]' || bad "the page of $1 does not close"
+done
+[ "$(started)" = 0 ] && ok "and does not start the program" || bad "Properties in the Start panel started the program"
 
 [ $RC = 0 ] && { echo "PASS x11 desktop click"; exit 0; }
 echo "FAIL x11 desktop click"; exit 1

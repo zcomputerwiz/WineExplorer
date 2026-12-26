@@ -2997,7 +2997,7 @@ static void panel_context_menu(HWND hwnd, int hit, POINT screen)
         AppendMenuW(menu, MF_STRING | (!locked && (dyn || fixed) ? 0 : MF_GRAYED), PCM_PIN, pinned || fixed ? L"Unpin from Start menu" : L"Pin to Start menu");
         if (!fixed) AppendMenuW(menu, MF_STRING | (!locked && dyn ? 0 : MF_GRAYED), PCM_REMOVE, L"Remove &from This List");
         AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, PCM_PROPS, L"P&roperties");
+        AppendMenuW(menu, MF_STRING | (dyn ? 0 : MF_GRAYED), PCM_PROPS, L"P&roperties");
     }
     else
     {
@@ -3065,14 +3065,23 @@ static void panel_context_menu(HWND hwnd, int hit, POINT screen)
         break;
     case PCM_PROPS:
     {
-        WCHAR path[MAX_PATH];
+        WCHAR path[MAX_PATH] = {0};
 
+        /* the programs of a new user's list have no folder: notepad.exe */
+        if (cmd >= 4000 && (int)(cmd - 4000) < g_dyn_n &&
+            !SearchPathW(NULL, g_dyn[cmd - 4000].path, NULL, ARRAY_SIZE(path), path, NULL))
+            lstrcpynW(path, g_dyn[cmd - 4000].path, ARRAY_SIZE(path));
         startmenu_view_hide();
+        if (path[0])
+        {
+            SHObjectProperties(NULL, SHOP_FILEPATH, path, NULL);
+            break;
+        }
         /* the properties of My Computer are the System Properties, those of My Network Places the connections */
         if (csidl == CSIDL_DRIVES) ShellExecuteW(NULL, L"open", L"control.exe", L"sysdm.cpl", NULL, SW_SHOWNORMAL);
         else if (csidl == CSIDL_NETWORK) run_start_command(STARTMENU_CMD_NETWORK, g_tray_parent);
         else if (SUCCEEDED(SHGetFolderPathW(NULL, csidl, NULL, 0, path)))
-            ShellExecuteW(NULL, L"properties", path, NULL, NULL, SW_SHOWNORMAL);
+            SHObjectProperties(NULL, SHOP_FILEPATH, path, NULL);
         break;
     }
     }
