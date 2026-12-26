@@ -1,5 +1,7 @@
 # WineExplorer DE Roadmap
 
+What was begun and is not finished: [OPEN_STEPS.md](OPEN_STEPS.md) (since 2026-12-26). What the milestone needs: [FEATURE_COMPLETE.md](FEATURE_COMPLETE.md).
+
 ## Latest verification (2026-10-12)
 
 The installer port is merged and its full Wine build, interactive installation,
@@ -12,7 +14,7 @@ EFI/physical-machine verification are still open.
 
 ## Desktop direction (2026-10-09)
 
-Customized Wine remains the desktop runtime; Explorer manages X11 windows from native Linux and independent Wine/Proton applications. Proton is not replacing the desktop's Wine. The X11 WM, foreign-window hosts, XP Alt+Tab and Linux desktop-entry Start menu launcher are implemented. Next: application menu icons/categories, Linux tray/notifications, and real Steam/Proton runtime verification. Gamescope is optional per application; a session-wide compositor/service bridge is future work. See [HANDOFF.md](HANDOFF.md) and [LINUX_WINDOWS.md](LINUX_WINDOWS.md). Older completed phases below describe their original scope, not verification of a current Gamescope session.
+Customized Wine remains the desktop runtime; Explorer manages X11 windows from native Linux and independent Wine/Proton applications. Proton is not replacing the desktop's Wine. The X11 WM, foreign-window hosts, XP Alt+Tab and Linux desktop-entry Start menu launcher are implemented. Tray icons of Linux programs are done; menu icons and categories, notifications and Steam/Proton are open ([OPEN_STEPS.md](OPEN_STEPS.md) OS-3, OS-5, OS-20). Gamescope is optional per application; a session-wide compositor/service bridge is future work. See [HANDOFF.md](HANDOFF.md) and [LINUX_WINDOWS.md](LINUX_WINDOWS.md). Older completed phases below describe their original scope, not verification of a current Gamescope session.
 
 Recent verification completed: native client-area focus and keyboard input,
 cross-runtime Alt+Tab, native dialog work-area constraints, folder task-button
@@ -104,8 +106,8 @@ steps and remaining limits are recorded in [HANDOFF.md](HANDOFF.md).
     (wexhost `WexHardwareList`: sysfs, udev database, ACPI companions, libkmod) shown as Windows XP would: devices by
     type/connection, resources by type, hidden devices (virtual adapters, volumes, Non-Plug and Play Drivers = unbound
     kernel modules); General/Driver/Details/Resources pages and Driver File Details. Update/Disable/Uninstall grayed.
-    Open: Resources by connection lists like by type (bridge windows need root); Power Management tab; class
-    properties; Show/Hide Console Tree and Action Pane do nothing.
+    Resources by connection is gray (bridge windows need root). Open: Power Management tab, class properties
+    (`OPEN_STEPS.md` OS-39).
   - [x] Advanced page (`IDD_ADVANCED`) with Performance Options, User Profiles, Startup & Recovery, and Environment Variables.
   - [x] Performance Options dialog (`IDD_PERFORMANCE`) with Visual Effects checklist (desktop icon drop shadows, window dragging, font smoothing).
   - [x] Environment Variables dialog (`IDD_ENVVARS`) for User and System variables.
@@ -230,8 +232,8 @@ steps and remaining limits are recorded in [HANDOFF.md](HANDOFF.md).
   - Added `WINE_CONFIG_MAKEFILE(dlls/main.cpl)` to `wine/configure.ac`.
 
 ## Phase 12: Verification, Packaging & Deployment (Next Steps)
-- [ ] Test build configuration with Wine build system (`./configure && make`).
-- [ ] Verify Gamescope session startup with display manager.
+- [x] Test build configuration with Wine build system: every batch builds WoW64 and an ISO (`TOOLING.md`).
+- Dropped: a Gamescope session. The session runs on X11, or on `wexcomp` as a preview.
 - [x] Provide comprehensive administration and user documentation ([ADMIN_GUIDE.md](ADMIN_GUIDE.md), [USER_GUIDE.md](USER_GUIDE.md)).
 
 
@@ -255,11 +257,14 @@ Windows, then the services and the broker's decision moved there; phases T0 to T
 
 - Unified tokens, program elevation and Chromium functional compatibility:
   `TOKEN_SECURITY_WORKORDER.md` (Gemini), with sources/licenses in
-  `TOKEN_SECURITY_REFERENCES.md`. Functionality first; hostile-code containment is
-  a later hardening stage. `ELEVATION_WORKORDER.md` is historical input. Keep the
+  `TOKEN_SECURITY_REFERENCES.md`. Functionality first; the hardening
+  stage is in work since 2026-12-25 (`OPEN_STEPS.md` OS-99). `ELEVATION_WORKORDER.md` is historical input. Keep the
   backend seam suitable for the later system tier without requiring it up front.
 
 ## Future: stock browser installers (2026-11-02)
+
+State 2026-12-26: Edge's MSI installs as a component and, since batch 1262, when a user runs it (KNOWN_BUGS B108). Chrome's MSI and stub
+installed and ran in the lab on 2026-11-05 (`BROWSER_INSTALLER_TEST_PLAN.md`, rounds 12 and 13). The text below is the plan from before.
 
 Priority is below the DWM phases (`DWM_ARCHITECTURE.md`). Goal: the vendors' own installers run unmodified in the combined
 WoW64 build and produce a browser that starts, without manual extraction of the payload. Order: Chromium installer
@@ -316,7 +321,7 @@ fixture and never shipped; decide the trust architecture; filtered-administrator
 authenticated identity; secure presentation on X11 and Wayland; image integration). The shared system tier (session 0) is
 not a prerequisite. Lab status: the test broker works in the QEMU guest (`CHROME_INSTALLER_ANALYSIS.md` section 14).
 
-### E1 follow-ups (added 2026-11-11, not started)
+### E1 follow-ups (added 2026-11-11, not started; `OPEN_STEPS.md` OS-87 and OS-88)
 
 Both come after the standard-user password elevation leaves the lab (status: `docs/E1_S18E_REMEDIATION.md`). The ideas
 were confirmed by looking at how the Raven project handles installers (`docs/uwp/NOTE_RAVEN_REUSE.md` has the licence
@@ -335,7 +340,9 @@ notes; concepts only, no code).
   the filesystem has it, otherwise a hardlink tree or an archive), who may restore (an administrator, through the
   same elevation), retention, and behaviour while other users' programs run from the machine root.
 
-## Future: Group Policy and domain join (added 2026-11-11, not started)
+## Group Policy and domain join (added 2026-11-11)
+
+**Built** (`GROUP_POLICY.md` steps 1 to 7, `DOMAIN_JOIN.md`): the list below is the plan of that day. What is left: `OPEN_STEPS.md` OS-32 and OS-109.
 
 Design note: `docs/GROUP_POLICY.md`. When the host is joined to an Active Directory domain, the domain's policy
 reaches the Windows side: Samba's `samba-gpupdate` fetches the GPOs and a small extension of ours writes the registry
@@ -355,7 +362,10 @@ Independent of the domain: local policy tools over the existing values (`secpol.
 supported join, the per-logon trigger for user policy, protecting the user policy keys, and the licence of the
 extension (Samba's API is GPL-3.0-or-later).
 
-## Future: DWM graphics follow-ups (added 2026-11-11, not started)
+## Future: DWM graphics follow-ups (added 2026-11-11)
+
+Of the first idea the child-window targets are built (`DWM_ARCHITECTURE.md`, P7b slice 2); left is the composition on the processor. Lines OS-54
+and OS-127 of `OPEN_STEPS.md`.
 
 Two ideas kept from comparing our compositor design with the Raven project's presentation code (concepts only; the
 comparison found no reason to rework the design in `DWM_ARCHITECTURE.md`). Both belong to existing DWM phases.
@@ -375,7 +385,10 @@ comparison found no reason to rework the design in `DWM_ARCHITECTURE.md`). Both 
   of showing a gap or the old size. First step: measure what `wexcomp` shows today during an interactive resize of a
   GPU-presenting window (this was not checked), then decide.
 
-## Future: Wayland as the default session (added 2026-11-11, not started)
+## Future: Wayland as the default session (added 2026-11-11)
+
+The present list of what is missing: `OPEN_STEPS.md` section 7. The conditions below are those of November; hotkeys of the shell, the lock and the
+greeter are settled since (`WAYLAND_DEFAULT.md`).
 
 X11 stays the installed default; the opt-in `wexcomp` session has passed L1/L2 on VMs (WAYLAND_PLAN.md,
 WAYLAND_L2.md). Conditions to revisit the default: L4 (global hotkeys, Win+L session lock, output management and
@@ -386,7 +399,7 @@ Wayland-native windows, and a passing run on physical hardware (Intel/AMD/Nvidia
 
 Requested by the GPO and Domain session (the owner asked for it). An optional download in the component list the OOBE
 offers, never in the image; an optional download rather than bundled, because the zip is 115 MB (256 MB unpacked, with
-its own .NET), ages inside an image, and has only been tried as x64 (an offline copy in the ISO build stays a later
+its own .NET), ages inside an image, and is offered as x64 only (an offline copy in the ISO build stays a later
 option).
 
 * **Component `powershell`** (policy `powershell-extract-v1`, like `uwp-xaml`): the official PowerShell 7.7.0
@@ -406,5 +419,5 @@ option).
 * **Console:** `pwsh.exe` needs a console window: with plain pipes it exits without running anything. From Explorer
   or Run it gets one. The lab's batch runs it with `start "pwsh" /wait`; a pty works too.
 * **Still open:** `pwsh` by name in Run and on PATH (App Paths or a PATH entry needs a registry step the component does
-  not have yet); a Start menu entry; 32-bit PowerShell (the x86 zip is untried); a bump of the pin for new releases
+  not have yet); a Start menu entry; 32-bit PowerShell in the list (the x86 zip runs, `POWERSHELL.md`) (`OPEN_STEPS.md` OS-85); a bump of the pin for new releases
   (size, SHA-256, licence URL, then `python3 scripts/test_component_powershell.py`).

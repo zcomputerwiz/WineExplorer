@@ -8,7 +8,7 @@
 # maximized and full screen on the second, a click there, and where the window goes when its monitor goes. An icon dragged to the
 # second monitor stays there when a folder option changes (shell-setting.c).
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). SHELL_ARGS: default "/shell /monitors", as the
-# session script has it. PARTS: default "layouts metrics plug icons restart start settings one dock dark"; "composition"
+# session script has it. PARTS: default "layouts place metrics plug icons restart start settings one dock dark"; "composition"
 # (all effects on, in a run of its own) and BITS=32 (the test window as a 32-bit program) by request. Needs xserver-xorg-core and xserver-xorg-video-dummy. The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11two-out}
@@ -146,7 +146,7 @@ check() {
     import -window root "$OUT/$tag-full.png"
     tell normal; tell move $((l + 60)) $((t + 60)) 300 200
 }
-PARTS=${PARTS:-layouts metrics plug icons restart start settings one dock dark}
+PARTS=${PARTS:-layouts place metrics plug icons restart start settings one dock dark}
 export XDG_CONFIG_HOME=$OUT/config
 session; probe
 if [[ " $PARTS " = *" layouts "* ]]; then
@@ -190,6 +190,16 @@ if [[ " $PARTS " = *" composition "* ]]; then
     timeout 30 ./wine taskkill /f /im notepad.exe >/dev/null 2>&1; sleep 1
     layout 0x0 off; tag=composition-unplugged; ask; picture; same "$tag: the window is on the one that is left" "$(get window)" 60,60,360,260
     layout 0x0 big2 1280x0; check composition-right 1280 0 2304 768
+fi
+if [[ " $PARTS " = *" place "* ]]; then
+    # GetWindowPlacement and SetWindowPlacement on each monitor, with bars that take a part of the left or the top (B385), as on Windows
+    $CC -O2 -municode -o "$C/place.exe" "$SELF_DIR/../placement-monitors-probe.c" -lshell32 -luser32 || tool_failed placement-monitors
+    for l in "right 1280x0 pS" "left -1024x100 sP"; do
+        set -- $l; case $1 in right) layout 0x0 big2 1280x0;; left) layout 1024x0 big2 0x100;; esac
+        timeout 200 ./wine 'C:\place.exe' "C:\\place-$1.txt" $3 >/dev/null 2>&1; cp "$C/place-$1.txt" "$OUT/"
+        python3 "$SELF_DIR/../check-placement-monitors.py" "$OUT/place-$1.txt" || RC=1
+    done
+    layout 0x0 big2 1280x0
 fi
 if [[ " $PARTS " = *" metrics "* ]]; then
     for x in left right; do

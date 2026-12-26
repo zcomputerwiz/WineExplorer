@@ -17,7 +17,6 @@ static const GUID group = {0x214d2,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 static FILE *report;
 static int failures;
 static HMODULE module;
-static BOOL cpl_mode;
 #define CHECK(condition, label) do { BOOL passed = !!(condition); \
     fprintf(report, "%s %s\n", passed ? "PASS" : "FAIL", label); fflush(report); \
     if (!passed) failures++; } while (0)
@@ -36,13 +35,7 @@ static DWORD WINAPI cancel_dialog(void *unused)
     CHECK(dialog && IsWindowVisible(dialog), "network dialog visible");
     if (dialog)
     {
-        if (cpl_mode)
-        {
-            DWORD pid;
-            GetWindowThreadProcessId(dialog, &pid);
-            CHECK(pid == GetCurrentProcessId(), "ncpa uses shared UI in its own caller process");
-        }
-        else CHECK((HMODULE)GetWindowLongPtrW(dialog, GWLP_HINSTANCE) == module, "dialog resources belong to feature DLL");
+        CHECK((HMODULE)GetWindowLongPtrW(dialog, GWLP_HINSTANCE) == module, "dialog resources belong to feature DLL");
         GetWindowRect(dialog, &rect);
         CHECK(rect.left >= 0 && rect.top >= 0 && rect.right <= GetSystemMetrics(SM_CXSCREEN) &&
               rect.bottom <= GetSystemMetrics(SM_CYSCREEN), "network dialog within display");
@@ -88,13 +81,19 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, char *command, int sh
         CHECK(applet != NULL, "ncpa applet available");
         if (applet)
         {
-            HANDLE worker;
-            cpl_mode = TRUE;
-            worker = CreateThread(NULL, 0, cancel_dialog, NULL, 0, NULL);
-            applet(NULL, CPL_DBLCLK, 0, 0);
-            WaitForSingleObject(worker, 15000);
-            CloseHandle(worker);
-            CHECK(!FindWindowW(L"#32770", NULL), "ncpa dialog cancels");
+            HWND folder = NULL;
+            int i;
+            /* the Control Panel folder, which has no window, shows the folder of netshell.dll in its place */
+            CHECK(!applet(NULL, CPL_GETCOUNT, 0, 0), "ncpa stays out of the Control Panel folder");
+            CHECK(applet(GetDesktopWindow(), CPL_GETCOUNT, 0, 0) == 1, "ncpa can be started");
+            applet(GetDesktopWindow(), CPL_DBLCLK, 0, 0);
+            for (i = 0; i < 300 && !folder; i++)
+            {
+                folder = FindWindowW(L"CabinetWClass", L"Network Connections");
+                Sleep(50);
+            }
+            CHECK(folder != NULL, "ncpa opens the Network Connections folder");
+            if (folder) PostMessageW(folder, WM_CLOSE, 0, 0);
         }
         if (cpl) FreeLibrary(cpl);
         goto done;
@@ -133,7 +132,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, char *command, int sh
             CHECK(SUCCEEDED(IOleCommandTarget_Exec(target, &group, OLECMDID_NEW, 0, NULL, NULL)) &&
                   FindWindowW(L"Connections Tray", NULL), "connection tray starts");
             SetTimer(NULL, 0, 300, cancel_menu);
-            SendMessageW(FindWindowW(L"Connections Tray", NULL), WM_APP + 200, 1001, WM_RBUTTONUP);
+            SendMessageW(FindWindowW(L"Connections Tray", NULL), WM_APP + 200, 1, WM_RBUTTONUP);
             CHECK(!FindWindowW(L"#32768", NULL), "connection menu cancels");
             IOleCommandTarget_Exec(target, &group, OLECMDID_SAVE, 0, NULL, NULL);
             CHECK(!FindWindowW(L"Connections Tray", NULL), "connection tray stops");

@@ -1,0 +1,13 @@
+Name: Protected data of Windows programs (WineExplorer)
+Default: yes
+Priority: -10
+Auth-Type: Additional
+Auth:
+	optional	pam_wexprotect.so
+Session-Type: Additional
+Session-Interactive-Only: yes
+Session:
+	optional	pam_wexprotect.so
+Password-Type: Additional
+Password:
+	optional	pam_wexprotect.so

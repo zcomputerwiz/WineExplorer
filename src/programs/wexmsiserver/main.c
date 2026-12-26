@@ -46,11 +46,11 @@
 #include <sddl.h>
 
 #include "wine/wex_caller.h"
-#include "wine/wex_eventlog.h"
+#include "wine/wex_evtlog_write.h"
 #include "wine/wex_msisys.h"
+#include "wine/wex_pipe.h"
 
 #define SERVICE_NAME    L"wexmsiserver"
-#define EVENT_SOURCE    WEX_MSISYS_EVENT_SOURCE
 #define MAX_CONNECTIONS 64
 #define READ_DEADLINE_MS     5000   /* the request must arrive this soon: a silent client cannot hold a slot */
 #define MAX_PER_CALLER       4      /* connections of one account at a time */
@@ -78,57 +78,11 @@ static BOOL read_full( HANDLE h, void *buffer, DWORD size )
 
 /* ------------------------------------------------------------------------------------------ the event */
 
-static void write_event( WORD type, DWORD id, const WCHAR **strings, int count, const BYTE *sid, DWORD sid_size )
+static void write_event( WORD type, DWORD id, const WCHAR **strings, int count, BYTE *sid )
 {
-    struct wex_evtlog_header hdr = { WEX_EVTLOG_MAGIC, WEX_EVTLOG_VERSION, WEX_EVTLOG_OPEN }, reply;
-    struct wex_evtlog_open open = { WEX_EVTLOG_OPEN_SOURCE, sizeof(EVENT_SOURCE) };
-    struct wex_evtlog_report report = { type, 0, id, count, 0, 0, sid_size };
-    DWORD mode = PIPE_READMODE_MESSAGE, done, size, pos;
-    BYTE *msg;
-    HANDLE pipe;
-    int i;
+    DWORD err = wex_evtlog_write( WEX_MSISYS_EVENT_SOURCE, type, id, sid, strings, count );
 
-    pipe = CreateFileW( WEX_EVTLOG_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
-                        SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL );
-    if (pipe == INVALID_HANDLE_VALUE) return;
-    SetNamedPipeHandleState( pipe, &mode, NULL, NULL );
-
-    size = sizeof(hdr) + sizeof(open) + sizeof(EVENT_SOURCE);
-    if (!(msg = malloc( size ))) goto done;
-    hdr.size = size;
-    memcpy( msg, &hdr, sizeof(hdr) );
-    memcpy( msg + sizeof(hdr), &open, sizeof(open) );
-    memcpy( msg + sizeof(hdr) + sizeof(open), EVENT_SOURCE, sizeof(EVENT_SOURCE) );
-    if (!WriteFile( pipe, msg, size, &done, NULL ) || !ReadFile( pipe, &reply, sizeof(reply), &done, NULL ) ||
-            done < sizeof(reply) || reply.status)
-    {
-        free( msg );
-        goto done;
-    }
-    free( msg );
-
-    for (i = 0; i < count; i++) report.strings_size += (lstrlenW( strings[i] ) + 1) * sizeof(WCHAR);
-    size = sizeof(hdr) + sizeof(report) + sid_size + report.strings_size;
-    if (!(msg = calloc( 1, size ))) goto done;
-    hdr.op = WEX_EVTLOG_REPORT;
-    hdr.size = size;
-    hdr.handle = reply.handle;
-    memcpy( msg, &hdr, sizeof(hdr) );
-    memcpy( msg + sizeof(hdr), &report, sizeof(report) );
-    pos = sizeof(hdr) + sizeof(report);
-    if (sid_size) memcpy( msg + pos, sid, sid_size );
-    pos += sid_size;
-    for (i = 0; i < count; i++)
-    {
-        DWORD len = (lstrlenW( strings[i] ) + 1) * sizeof(WCHAR);
-        memcpy( msg + pos, strings[i], len );
-        pos += len;
-    }
-    if (WriteFile( pipe, msg, size, &done, NULL )) ReadFile( pipe, &reply, sizeof(reply), &done, NULL );
-    free( msg );
-
-done:
-    CloseHandle( pipe );
+    if (err) fprintf( stderr, "wexmsiserver: event %lu about %ls is not in the log: %lu\n", id, strings[0], err );
 }
 
 /* ------------------------------------------------------------------------------------------ the gate */
@@ -156,7 +110,7 @@ static void identify( HANDLE pipe, struct caller *caller )
         swprintf( caller->session, ARRAY_SIZE(caller->session), L"%lu", session );
     if (!ImpersonateNamedPipeClient( pipe )) return;
     ok = OpenThreadToken( GetCurrentThread(), TOKEN_QUERY, TRUE, &token );
-    RevertToSelf();
+    wex_revert_to_self();
     if (!ok) return;
     if (GetTokenInformation( token, TokenUser, user, sizeof(user_buffer), &size ) &&
             GetLengthSid( user->User.Sid ) <= sizeof(caller->sid))
@@ -419,7 +373,7 @@ static DWORD WINAPI connection_thread( void *param )
         strings[4] = reason;
         if (slot_may_log_refusal( slot ))
             write_event( EVENTLOG_WARNING_TYPE, WEX_MSISYS_EVENT_REFUSED, strings, 5,
-                         caller.sid_size ? caller.sid : NULL, caller.sid_size );
+                         caller.sid_size ? caller.sid : NULL );
         /* the client reads the answer and closes: wait for that, no longer than for a request. Over the bridge a write
          * is done before the client has read, and the disconnect below would drop the answer (BXSRV-23) */
         if (WriteFile( pipe, &status, sizeof(status), &done, NULL )) read_request( pipe, &request );
@@ -436,7 +390,7 @@ static DWORD WINAPI connection_thread( void *param )
 
     swprintf( pid_string, ARRAY_SIZE(pid_string), L"%lu", pid );
     strings[4] = pid_string;
-    write_event( EVENTLOG_INFORMATION_TYPE, WEX_MSISYS_EVENT_HOST, strings, 5, caller.sid, caller.sid_size );
+    write_event( EVENTLOG_INFORMATION_TYPE, WEX_MSISYS_EVENT_HOST, strings, 5, caller.sid_size ? caller.sid : NULL );
     slot_release( slot );
     CloseHandle( pipe );  /* not disconnected: the host has the connection */
     InterlockedDecrement( &connections );
@@ -457,8 +411,8 @@ static DWORD WINAPI listener_thread( void *param )
 {
     SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, FALSE };
     /* any authenticated caller may connect and ask: who gets a host is the gate's, and every refusal is logged (a
-     * refusal by this descriptor at the open would leave no trace) */
-    static const WCHAR sddl[] = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)";
+     * refusal by this descriptor at the open would leave no trace). Nobody else makes instances of the pipe */
+    static const WCHAR sddl[] = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;" WEX_PIPE_CLIENT_ACCESS_GENERIC L";;;AU)";
     /* synchronous instances: the host reads and writes its connection synchronously; a stop cancels the wait for a
      * client (CancelSynchronousIo from the control handler) */
     DWORD flags = PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE;

@@ -56,27 +56,37 @@ static LRESULT CALLBACK trayvol_mouse_hook(int code, WPARAM wparam, LPARAM lpara
     return CallNextHookEx(g_hook, code, wparam, lparam);
 }
 
+static void show_status(HWND hwnd)
+{
+    AUDIO_STATUS_INFO status;
+
+    audio_backend_get_status(&status);
+    /* Trackbar vertical: 0 is top (max), 100 is bottom (min) */
+    SendDlgItemMessageW(hwnd, IDC_TRAY_VOLUME_SLIDER, TBM_SETPOS, TRUE, 100 - status.volume_percent);
+    CheckDlgButton(hwnd, IDC_TRAY_VOLUME_MUTE, status.is_muted ? BST_CHECKED : BST_UNCHECKED);
+}
+
+void trayvol_refresh(void)
+{
+    /* the thumb stays under the mouse while it is dragged */
+    if (trayvol_is_visible() && GetCapture() != GetDlgItem(g_hwnd_trayvol, IDC_TRAY_VOLUME_SLIDER))
+        show_status(g_hwnd_trayvol);
+}
+
 static INT_PTR CALLBACK TrayVolDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     switch (msg)
     {
     case WM_INITDIALOG:
     {
-        AUDIO_STATUS_INFO status;
         HWND hTrack = GetDlgItem(hwnd, IDC_TRAY_VOLUME_SLIDER);
-
-        audio_backend_get_status(&status);
 
         if (hTrack)
         {
             SendMessageW(hTrack, TBM_SETRANGE, TRUE, MAKELPARAM(0, 100));
             SendMessageW(hTrack, TBM_SETPAGESIZE, 0, 10);
-            /* Trackbar vertical: 0 is top (max), 100 is bottom (min) */
-            SendMessageW(hTrack, TBM_SETPOS, TRUE, 100 - status.volume_percent);
         }
-
-        CheckDlgButton(hwnd, IDC_TRAY_VOLUME_MUTE,
-                       status.is_muted ? BST_CHECKED : BST_UNCHECKED);
+        show_status(hwnd);
         return TRUE;
     }
 
@@ -131,6 +141,10 @@ static INT_PTR CALLBACK TrayVolDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
 
 void trayvol_toggle(HWND hwnd_tray_icon, POINT pt_cursor)
 {
+    MONITORINFO mi = { sizeof(mi) };
+    RECT rcWin, rcWork;
+    int x, y, width, height;
+
     if (trayvol_is_visible())
     {
         trayvol_dismiss();
@@ -146,18 +160,15 @@ void trayvol_toggle(HWND hwnd_tray_icon, POINT pt_cursor)
         return;
     }
 
-    RECT rcWin, rcWork;
-    HMONITOR hMon = MonitorFromPoint(pt_cursor, MONITOR_DEFAULTTONEAREST);
-    MONITORINFO mi = { sizeof(mi) };
-    GetMonitorInfoW(hMon, &mi);
+    GetMonitorInfoW(MonitorFromPoint(pt_cursor, MONITOR_DEFAULTTONEAREST), &mi);
     rcWork = mi.rcWork;
 
     GetWindowRect(g_hwnd_trayvol, &rcWin);
-    int width = rcWin.right - rcWin.left;
-    int height = rcWin.bottom - rcWin.top;
+    width = rcWin.right - rcWin.left;
+    height = rcWin.bottom - rcWin.top;
 
-    int x = pt_cursor.x - (width / 2);
-    int y = pt_cursor.y - height - 4;
+    x = pt_cursor.x - (width / 2);
+    y = pt_cursor.y - height - 4;
 
     /* Clamp inside working area */
     if (x + width > rcWork.right) x = rcWork.right - width - 4;

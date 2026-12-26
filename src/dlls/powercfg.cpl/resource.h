@@ -33,6 +33,7 @@
 #define IDD_PAGE_POWERMETER        202
 #define IDD_PAGE_ADVANCED          203
 #define IDD_PAGE_HIBERNATE         204
+#define IDD_SAVE_SCHEME            205
 
 /* Power Schemes Controls */
 #define IDC_SCHEME_LIST            1001
@@ -46,6 +47,9 @@
 #define IDC_STANDBY_DC             1009
 #define IDC_HIBERNATE_AC           1010
 #define IDC_HIBERNATE_DC           1011
+#define IDC_LABEL_AC               1012
+#define IDC_LABEL_DC               1013
+#define IDC_SAVE_NAME              1014
 
 /* Power Meter Controls */
 #define IDC_METER_SOURCE           1101
@@ -53,12 +57,17 @@
 #define IDC_METER_PERCENT          1103
 #define IDC_METER_DETAILS          1104
 #define IDC_METER_ICON             1105
+#define IDC_METER_CAPACITY         1106
+#define IDC_METER_TIME_LABEL       1107
+#define IDC_METER_TIME             1108
 
 /* Advanced Controls */
 #define IDC_ADV_SYSTRAY_ICON       1201
 #define IDC_ADV_PASSWORD           1202
 #define IDC_ADV_PWRBTN             1203
 #define IDC_ADV_LID                1204
+#define IDC_ADV_LID_LABEL          1205
+#define IDC_ADV_NOTE               1206
 
 /* Hibernate Controls */
 #define IDC_HIB_ENABLE             1301

@@ -97,6 +97,13 @@ static struct appbar_data* get_appbar(HWND hwnd)
     return NULL;
 }
 
+/* let the driver of the bar's window look at its reservation again. The program is waiting for the answer to its
+ * SHAppBarMessage and takes no messages until then, so this must not wait for it in turn. */
+static void refresh_appbar_window(HWND hwnd)
+{
+    SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+}
+
 /* send_poschanged: send ABN_POSCHANGED to every appbar except one */
 static void send_poschanged(HWND hwnd)
 {
@@ -185,7 +192,7 @@ static UINT_PTR handle_appbarmessage(DWORD msg, struct appbar_data_msg *abd)
             RemovePropW(hwnd, WEX_WAYLAND_ROLE_PROP);
             RemovePropW(hwnd, WEX_WAYLAND_EDGE_PROP);
             RemovePropW(hwnd, WEX_WAYLAND_SIZE_PROP);
-            SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            refresh_appbar_window(hwnd);
 
             send_poschanged(hwnd);
 
@@ -218,7 +225,7 @@ static UINT_PTR handle_appbarmessage(DWORD msg, struct appbar_data_msg *abd)
             appbar_publish_reservation(hwnd, data->edge,
                 data->edge == ABE_LEFT || data->edge == ABE_RIGHT ?
                 data->rc.right - data->rc.left : data->rc.bottom - data->rc.top);
-            SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            refresh_appbar_window(hwnd);
         }
         else
         {

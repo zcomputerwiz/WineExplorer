@@ -6,13 +6,14 @@
 set -euo pipefail
 
 # the shared library (scripts/lib/wex-common.sh): installed, else next to this script in the repository
-# (an installed copy older than this script lacks wex_sysrun_conf_decide: the repository's is taken then)
+# (an installed copy older than this script lacks wex_wine_overrides: the repository's is taken then)
 for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/lib/wex-common.sh"; do
-    [ -r "$wex_lib" ] && . "$wex_lib" && declare -F wex_sysrun_conf_decide >/dev/null && break
+    [ -r "$wex_lib" ] && . "$wex_lib" && declare -F wex_wine_overrides >/dev/null && break
 done
-declare -F wex_sysrun_conf_decide >/dev/null || { echo "Error: no wex-common.sh with wex_sysrun_conf_decide (WEX_LIB_DIR)" >&2; exit 1; }
+declare -F wex_wine_overrides >/dev/null || { echo "Error: no wex-common.sh with wex_wine_overrides (WEX_LIB_DIR)" >&2; exit 1; }
 
-MACHINE_ROOT="${WEX_MACHINE_ROOT:-/var/lib/wineexplorer/machine}"
+# (WEX_MACHINE_ROOT, else the one of the last setup, which the package's update has to keep, else the default)
+MACHINE_ROOT="$(wex_machine_root)"
 SKEL_PFX="${WEX_SKEL_PFX:-/etc/skel/.wine}"
 
 ACTION="${1:-apply}"
@@ -321,6 +322,41 @@ GIVEBACK
 }
 give_back_session0_files || die "session 0's private files could not be given back to $S0_WINE_ACCOUNT"
 WEX_S0_RUN="${WEX_S0_RUN:-/usr/local/sbin/wex-s0-run}"
+
+# The units that name the default machine root (a unit cannot ask wex_machine_root): session 0's server, and the path unit that waits for
+# gpupdate's requests, which gpsvc writes in session 0's root. For another root each gets a drop-in; for the default one there is none.
+UNIT_DROPINS=/etc/systemd/system
+machine_root_dropin()   # UNIT TEXT
+{
+    local file="$UNIT_DROPINS/$1.d/machine-root.conf"
+    if [ "$MACHINE_ROOT" = /var/lib/wineexplorer/machine ]; then
+        [ -e "$file" ] || return 0
+        rm -f -- "$file"
+    else
+        [ ! -f "$file" ] || [ "$(cat -- "$file")" != "$2" ] || return 0
+        install -d -m 0755 -- "${file%/*}"
+        wex_put_output "$file" 0644 printf '%s\n' "$2" || die "$file was not written"
+    fi
+    systemctl daemon-reload
+}
+machine_root_dropins()
+{
+    # what is special in a unit: "%" everywhere, the backslash and the quote in a quoted value
+    local root="${MACHINE_ROOT//%/%%}" quoted
+    quoted="${root//\\/\\\\}"; quoted="${quoted//\"/\\\"}"
+    machine_root_dropin wex-session0.service "[Service]
+Environment=\"WINEPREFIX=$quoted\""
+    [ ! -f /lib/systemd/system/wex-gpupdate.path ] || machine_root_dropin wex-gpupdate.path "[Path]
+PathChanged=
+PathChanged=$root/drive_c/windows/system32/GroupPolicy/Refresh"
+}
+# only for the machine's own setup: a test's machine root is not the one of this machine's session 0
+if [ "$SESSION0_ENABLE" = 1 ] && [ "${WEX_SYSRUN_ENABLE:-1}" != 0 ] && [ -d /run/systemd/system ] &&
+   [ "${WEX_SYSRUN_DIR:-/usr/local/libexec/wineexplorer}" = /usr/local/libexec/wineexplorer ] &&
+   [ "${WEX_SYSRUN_CONF:-/etc/wineexplorer/sysrun.conf}" = /etc/wineexplorer/sysrun.conf ]; then
+    machine_root_dropins   # before session 0 restarts below
+fi
+
 if [ -d "$MACHINE_ROOT/drive_c/windows/system32" ] && [ -d /run/systemd/system ] &&
    systemctl is-active --quiet wex-session0.service 2>/dev/null; then
     id "$S0_WINE_ACCOUNT" >/dev/null 2>&1 || die "session 0 runs, but its account $S0_WINE_ACCOUNT does not exist"
@@ -335,7 +371,9 @@ if [ -d "$MACHINE_ROOT/drive_c/windows/system32" ] && [ -d /run/systemd/system ]
     trap 'rm -rf "$S0_WINE_HOME"' EXIT
 fi
 
-# machine_wine [VAR=VALUE...] PROGRAM [ARGS...]: Wine on the machine root, through session 0 when it runs
+# machine_wine [VAR=VALUE...] PROGRAM [ARGS...]: Wine on the machine root, through session 0 when it runs. Mono and Gecko are on, for the
+# steps that install or use them, but never ask for a download (wex_wine_overrides)
+MACHINE_OVERRIDES="$(wex_wine_overrides addons)"
 machine_wine()
 {
     local vars=()
@@ -344,9 +382,9 @@ machine_wine()
         # B241: through root's wex-s0-run (session 0 serves no program that connects to its master socket on its own);
         # the account is sysrun.conf's session0_user, the temporary home and the variables as before
         "$WEX_S0_RUN" --prefix "$MACHINE_ROOT" --home "$S0_WINE_HOME" --wine "$WINE_BIN" --path /usr/local/bin:/usr/bin:/bin \
-            LANG=C.UTF-8 WINEDEBUG=-all WINEDLLOVERRIDES=winemenubuilder.exe=d "${vars[@]}" "$@"
+            LANG=C.UTF-8 WINEDEBUG=-all "WINEDLLOVERRIDES=$MACHINE_OVERRIDES" "${vars[@]}" "$@"
     else
-        env WINEPREFIX="$MACHINE_ROOT" WINEDLLOVERRIDES=winemenubuilder.exe=d "${vars[@]}" "$WINE_BIN" "$@"
+        env WINEPREFIX="$MACHINE_ROOT" "WINEDLLOVERRIDES=$MACHINE_OVERRIDES" "${vars[@]}" "$WINE_BIN" "$@"
     fi
 }
 
@@ -389,7 +427,7 @@ if [ ! -d "$MACHINE_ROOT/drive_c/windows/system32" ]; then
         fi
 
         if [ "${WEX_SKIP_WINEBOOT:-0}" != "1" ]; then
-            WINELINKFAKEDLLS=1 WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINEDEBUG=-all \
+            WINELINKFAKEDLLS=1 WINEDLLOVERRIDES="$(wex_wine_overrides quiet)" WINEDEBUG=-all \
                 WINEPREFIX="$MACHINE_ROOT" "$WINE_BIN" wineboot.exe -i
             WINEPREFIX="$MACHINE_ROOT" "$WINESERVER_BIN" -w
         fi
@@ -404,7 +442,7 @@ else
             [ ! -d "$MACHINE_ROOT/drive_c/windows/$dir" ] || find "$MACHINE_ROOT/drive_c/windows/$dir" -xdev -type f -size 0 \
                 -regextype posix-extended -iregex '.*\.(dll|exe|drv|sys|ocx|cpl|acm|ax|com|tlb|ds|vxd)' -printf '  removed, an empty program file: %P\n' -delete
         done
-        machine_wine WINELINKFAKEDLLS=1 "WINEDLLOVERRIDES=mscoree,mshtml=;winemenubuilder.exe=d" WINEDEBUG=-all \
+        machine_wine WINELINKFAKEDLLS=1 "WINEDLLOVERRIDES=$(wex_wine_overrides quiet)" WINEDEBUG=-all \
             wineboot.exe -u
         machine_wine_wait
     fi
@@ -493,17 +531,23 @@ if [ ! -e "$MACHINE_ROOT/drive_c/windows/Prefetch" ] || [ -L "$MACHINE_ROOT/driv
     ln -sfn "$PREFETCH_DIR" "$MACHINE_ROOT/drive_c/windows/Prefetch"
 fi
 if [ "${WEX_SKIP_WINEBOOT:-0}" != "1" ]; then
-    PREFETCH_REG="$(mktemp)"
-    cat > "$PREFETCH_REG" <<'PFREG'
+    MACHINE_DEFAULTS_REG="$(mktemp)"
+    cat > "$MACHINE_DEFAULTS_REG" <<'MACHINEREG'
 Windows Registry Editor Version 5.00
 
 [HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters]
 "EnablePrefetcher"=dword:00000003
-PFREG
-    chmod 644 "$PREFETCH_REG"   # session 0's account reads it (it holds nothing secret)
-    machine_wine regedit.exe /S "$PREFETCH_REG"
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\App Paths\wordpad.exe]
+@="C:\\Program Files\\Windows NT\\Accessories\\wordpad.exe"
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\App Paths\write.exe]
+@="C:\\Program Files\\Windows NT\\Accessories\\wordpad.exe"
+MACHINEREG
+    chmod 644 "$MACHINE_DEFAULTS_REG"   # session 0's account reads it (it holds nothing secret)
+    machine_wine regedit.exe /S "$MACHINE_DEFAULTS_REG"
     machine_wine_wait
-    rm -f "$PREFETCH_REG"
+    rm -f "$MACHINE_DEFAULTS_REG"
 fi
 if [ -f /usr/share/applications/wex-components.desktop ]; then
     put_machine_file /usr/share/applications/wex-components.desktop \
@@ -532,7 +576,9 @@ done
 if [ -f "$MACHINE_ROOT/system.reg" ]; then
     # (an old migration of root's profile path: only while no server holds the hive, B81; session 0 machines are newer)
     [ "$S0_CLIENT" = 1 ] ||
-        sed -i 's/\\\\users\\\\root\\\\Favorites/\\\\users\\\\Public\\\\Favorites/g' "$MACHINE_ROOT/system.reg"
+        WEX_PUT_STAGE="$BACKUP_DIR" wex_put_output "$MACHINE_ROOT/system.reg" 0660 \
+            sed 's/\\\\users\\\\root\\\\Favorites/\\\\users\\\\Public\\\\Favorites/g' "$MACHINE_ROOT/system.reg" ||
+        die "$MACHINE_ROOT/system.reg was not written"
     # Enforced elevation: the helper's name in the machine hive is the switch (the servers and ntdll read
     # HKLM\Software\Wine\Elevation, value Helper). The hive file is written only while no server has it: at
     # the first setup none runs yet; later, session 0 holds it and the value is set through session 0 instead.
@@ -549,7 +595,9 @@ if [ -f "$MACHINE_ROOT/system.reg" ]; then
         elif pgrep -f 'wineserver --session0' >/dev/null 2>&1; then
             echo "NOTE: session 0 is running; set HKLM\\Software\\Wine\\Elevation\\Helper through it, then restart session 0, to enforce elevation" >&2
         else
-            cat >> "$MACHINE_ROOT/system.reg" <<'ELEVATION_EOF'
+            # (whole: a section without its value would count as done the next time)
+            WEX_PUT_STAGE="$BACKUP_DIR" wex_put_output "$MACHINE_ROOT/system.reg" 0660 \
+                cat -- "$MACHINE_ROOT/system.reg" - <<'ELEVATION_EOF' || die "$MACHINE_ROOT/system.reg was not written"
 
 [Software\\Wine\\Elevation]
 "Helper"="C:\\windows\\system32\\consent.exe"
@@ -1321,120 +1369,117 @@ if [ "${WEX_SYSRUN_ENABLE:-1}" != "0" ]; then
         die "E1-S4 account map sync failed"
     fi
     rm -rf -- "$ACCOUNTS_TMP"
-    if [ "$ACCOUNTS_AUTOSYNC" = 1 ] && [ "$SYSRUN_DIR" = /usr/local/libexec/wineexplorer ] && [ "$SYSRUN_CONF" = /etc/wineexplorer/sysrun.conf ] && [ -d /run/systemd/system ]; then
-        ACCOUNTS_UNITS="$(dirname -- "$(readlink -f -- "$0")")/../installer/systemd"
-        if [ -f "$ACCOUNTS_UNITS/wex-accounts.path" ]; then
-            for f in wex-accounts.service wex-accounts.path wex-accounts.timer; do put_unit "$ACCOUNTS_UNITS/$f"; done
-        fi
-        systemctl daemon-reload
-        systemctl enable --now wex-accounts.path wex-accounts.timer
+    # systemd reads all its units again at a daemon-reload, and "systemctl enable" asks for one each time: about 7 s each on a slow
+    # machine, 22 of them in one update. So every unit and drop-in is written and enabled first (--no-reload), one reload follows,
+    # and only then units are started. Enabling after the reload works too, but systemd then warns at each start.
+    ACCOUNTS_UNITS_ON=0; SESSION0_UNITS_ON=0
+    UNITS_SOURCE="$(dirname -- "$(readlink -f -- "$0")")/../installer"
+    if [ "$SYSRUN_DIR" = /usr/local/libexec/wineexplorer ] && [ "$SYSRUN_CONF" = /etc/wineexplorer/sysrun.conf ]; then
+        [ "$ACCOUNTS_AUTOSYNC" != 1 ] || [ ! -d /run/systemd/system ] || ACCOUNTS_UNITS_ON=1
+        [ "$SESSION0_ENABLE" != 1 ] || SESSION0_UNITS_ON=1
     fi
-    if [ "$SESSION0_ENABLE" = 1 ] && [ "$SYSRUN_DIR" = /usr/local/libexec/wineexplorer ] && [ "$SYSRUN_CONF" = /etc/wineexplorer/sysrun.conf ]; then
-        # From a source checkout the units are installed from it; on an installed system the package has put
-        # them in /lib/systemd/system already (this script is /usr/local/bin/wex-setup-machine.sh there).
-        SESSION0_UNITS="$(dirname -- "$(readlink -f -- "$0")")/../installer/systemd"
-        if [ -f "$SESSION0_UNITS/wex-session0.service" ]; then
+    # From a source checkout the units are installed from it; on an installed system the package has put
+    # them in /lib/systemd/system already (this script is /usr/local/bin/wex-setup-machine.sh there).
+    if [ "$ACCOUNTS_UNITS_ON" = 1 ] && [ -f "$UNITS_SOURCE/systemd/wex-accounts.path" ]; then
+        for f in wex-accounts.service wex-accounts.path wex-accounts.timer; do put_unit "$UNITS_SOURCE/systemd/$f"; done
+    fi
+    if [ "$SESSION0_UNITS_ON" = 1 ]; then
+        if [ -f "$UNITS_SOURCE/systemd/wex-session0.service" ]; then
             install -d -m 0755 /lib/systemd/system
-            put_unit "$SESSION0_UNITS/wex-session0.service"
-            [ ! -f "$SESSION0_UNITS/wex-session0-services.service" ] ||
-                put_unit "$SESSION0_UNITS/wex-session0-services.service"
+            for f in wex-session0.service wex-session0-services.service wex-accounts-blank.service wex-accounts-blank.path; do
+                [ ! -f "$UNITS_SOURCE/systemd/$f" ] || put_unit "$UNITS_SOURCE/systemd/$f"
+            done
         fi
         if [ -f /lib/systemd/system/wex-session0.service ] && [ -d /run/systemd/system ]; then
-            systemctl daemon-reload
-            systemctl enable --now wex-session0.service
-            # session 0's own services.exe (T5.3): the sessions forward the machine-wide services to it
-            [ ! -f /lib/systemd/system/wex-session0-services.service ] ||
-                systemctl enable --now wex-session0-services.service ||
-                echo "WARNING: session 0's services did not start (wex-session0-services.service)" >&2
-            # domain Group Policy (docs/GROUP_POLICY.md): the refresh does nothing on a machine that is not joined
-            [ ! -f /lib/systemd/system/wex-gpupdate.timer ] || systemctl enable --now wex-gpupdate.timer || true
             DROPIN_TMP="$(mktemp)"
-            # gpupdate's requests (gpsvc writes them in session 0's root; the unit names the default root)
-            if [ -f /lib/systemd/system/wex-gpupdate.path ]; then
-                if [ "$MACHINE_ROOT" != /var/lib/wineexplorer/machine ]; then
-                    install -d -m 0755 /etc/systemd/system/wex-gpupdate.path.d
-                    printf '[Path]\nPathChanged=\nPathChanged=%s/drive_c/windows/system32/GroupPolicy/Refresh\n' \
-                        "$MACHINE_ROOT" > "$DROPIN_TMP"
-                    wex_put_file "$DROPIN_TMP" /etc/systemd/system/wex-gpupdate.path.d/machine-root.conf 0644 root:root
-                    systemctl daemon-reload
-                fi
-                systemctl enable --now wex-gpupdate.path || true
-            fi
+            # gpupdate's requests for another machine root: machine_root_dropins has written that drop-in
             # the domain join engine's socket (docs/DOMAIN_JOIN.md): the system group may connect (the unit names wexsys)
-            if [ -f /lib/systemd/system/wex-domain-join.socket ]; then
-                if [ "$MACHINE_GROUP" != wexsys ]; then
-                    install -d -m 0755 /etc/systemd/system/wex-domain-join.socket.d
-                    printf '[Socket]\nSocketGroup=%s\n' "$MACHINE_GROUP" > "$DROPIN_TMP"
-                    wex_put_file "$DROPIN_TMP" /etc/systemd/system/wex-domain-join.socket.d/group.conf 0644 root:root
-                    systemctl daemon-reload
-                fi
-                systemctl enable --now wex-domain-join.socket || true
+            if [ -f /lib/systemd/system/wex-domain-join.socket ] && [ "$MACHINE_GROUP" != wexsys ]; then
+                install -d -m 0755 /etc/systemd/system/wex-domain-join.socket.d
+                printf '[Socket]\nSocketGroup=%s\n' "$MACHINE_GROUP" > "$DROPIN_TMP"
+                wex_put_file "$DROPIN_TMP" /etc/systemd/system/wex-domain-join.socket.d/group.conf 0644 root:root
             fi
-            # and its questions, which any user may ask (read only)
-            if [ -f /lib/systemd/system/wex-domain-query.socket ]; then
-                systemctl enable --now wex-domain-query.socket || true
-            fi
-            # the accounts helper (docs/LOCAL_USERS_DESIGN.md): its own account (wexaccounts, no other group), a group whose
-            # only member is session 0's account (the socket's group), the configuration it reads (it cannot read
-            # sysrun.conf), the binary and the socket. A failure here leaves Local Users and Groups unavailable, nothing else.
-            ACCOUNTSD_PKG="$(dirname -- "$(readlink -f -- "$0")")/wex-accountsd.bin"
-            ACCOUNTSD_SOURCE="$(dirname -- "$(readlink -f -- "$0")")/../tools/wex-accountsd/wex-accountsd.c"
-            ACCOUNTSD_TMP="$(mktemp -d)"
-            ACCOUNTSD_OK=0
-            if [ -f /lib/systemd/system/wex-accountsd.socket ]; then
-                if [ -n "${WEX_ACCOUNTSD_BIN:-}" ]; then
-                    cp -- "$WEX_ACCOUNTSD_BIN" "$ACCOUNTSD_TMP/wex-accountsd" && ACCOUNTSD_OK=1
-                elif [ -f "$ACCOUNTSD_PKG" ]; then
-                    cp -- "$ACCOUNTSD_PKG" "$ACCOUNTSD_TMP/wex-accountsd" && ACCOUNTSD_OK=1
-                elif [ -f "$ACCOUNTSD_SOURCE" ] && command -v cc >/dev/null 2>&1; then
-                    cc -O2 -Wall -Wextra -fPIE -pie -D_FORTIFY_SOURCE=2 -fstack-protector-strong -Wl,-z,relro,-z,now \
-                        -o "$ACCOUNTSD_TMP/wex-accountsd" "$ACCOUNTSD_SOURCE" -lsystemd && ACCOUNTSD_OK=1
-                fi
-            fi
-            if [ "$ACCOUNTSD_OK" = 1 ]; then
-                wex_put_file "$ACCOUNTSD_TMP/wex-accountsd" "$SYSRUN_DIR/wex-accountsd" 0755 root:root || die "wex-accountsd was not installed"
-                id wexaccounts >/dev/null 2>&1 ||
-                    useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --user-group wexaccounts
-                usermod -G '' wexaccounts
-                getent group wexsession0 >/dev/null || groupadd --system wexsession0
-                gpasswd -M "$S0_ACCOUNT" wexsession0 >/dev/null
-                ACCOUNTSD_ADMIN_GROUP="$(sed -n 's/^admin_group=//p' "$SYSRUN_CONF" | head -n 1)"
-                ACCOUNTSD_BUILTIN="$(sed -n 's/^builtin_administrator=//p' "$SYSRUN_CONF" | head -n 1)"
-                {
-                    echo '# written by wex-setup-machine.sh: what the accounts helper needs from sysrun.conf, which it cannot read'
-                    echo "session0_user=$S0_ACCOUNT"
-                    echo 'session0_unit=wex-session0.service'
-                    echo "admin_group=${ACCOUNTSD_ADMIN_GROUP:-sudo}"
-                    echo "builtin_administrator=$ACCOUNTSD_BUILTIN"
-                    echo 'sync_unit=wex-accounts-sync.service'
-                    echo 'helper_user=wexaccounts'
-                } > "$ACCOUNTSD_TMP/accountsd.conf"
-                wex_put_file "$ACCOUNTSD_TMP/accountsd.conf" "$(dirname -- "$SYSRUN_CONF")/accountsd.conf" 0644 root:root || die "accountsd.conf was not written"
-                systemctl enable --now wex-accountsd.socket ||
-                    echo "WARNING: the accounts helper's socket did not start (wex-accountsd.socket)" >&2
-                # blank passwords at the logon screen only (docs/BLANK_PASSWORDS.md): the root-run reconcile of the group
-                # nopasswdlogin (the helper asks for it, the path unit repeats it when the password file changes) and the PAM
-                # change that drops nullok, so that only the greeter takes an empty password. From a source checkout the files
-                # are installed from it; on an installed system the package has put them there already.
-                BLANK_SRC="$(dirname -- "$(readlink -f -- "$0")")/../installer"
-                for f in wex-accounts-blank-reconcile wex-blank-pam.sh; do
-                    [ ! -f "$BLANK_SRC/blank/$f" ] || wex_put_file "$BLANK_SRC/blank/$f" "$SYSRUN_DIR/$f" 0755 root:root || die "$f was not installed"
-                done
-                for f in wex-accounts-blank.service wex-accounts-blank.path; do
-                    [ ! -f "$BLANK_SRC/systemd/$f" ] || put_unit "$BLANK_SRC/systemd/$f"
-                done
-                if [ -x "$SYSRUN_DIR/wex-accounts-blank-reconcile" ] && [ -f /lib/systemd/system/wex-accounts-blank.service ]; then
-                    systemctl daemon-reload
-                    systemctl enable --now wex-accounts-blank.path wex-accounts-blank.service ||
-                        echo "WARNING: the blank-password reconcile did not start (wex-accounts-blank)" >&2
-                    [ ! -x "$SYSRUN_DIR/wex-blank-pam.sh" ] || "$SYSRUN_DIR/wex-blank-pam.sh" apply ||
-                        echo "WARNING: PAM still accepts empty passwords for other stacks than the greeter (wex-blank-pam.sh)" >&2
-                fi
-            else
-                echo "NOTE: no accounts helper binary: Local Users and Groups stays unavailable" >&2
-            fi
-            rm -rf -- "$ACCOUNTSD_TMP" "$DROPIN_TMP"
+            rm -f -- "$DROPIN_TMP"
+        else
+            SESSION0_UNITS_ON=0
         fi
+    fi
+    # with session 0: its own services.exe (T5.3; the sessions forward the machine-wide services to it); domain Group Policy
+    # (docs/GROUP_POLICY.md; the refresh does nothing on a machine that is not joined) and gpupdate's requests; the domain join
+    # engine's socket (docs/DOMAIN_JOIN.md) and the one for its questions, which any user may ask
+    SESSION0_MORE=()
+    if [ "$SESSION0_UNITS_ON" = 1 ]; then
+        for f in wex-session0-services.service wex-gpupdate.timer wex-gpupdate.path wex-domain-join.socket wex-domain-query.socket; do
+            [ ! -f "/lib/systemd/system/$f" ] || SESSION0_MORE+=("$f")
+        done
+        systemctl enable --no-reload wex-session0.service
+        for f in "${SESSION0_MORE[@]}"; do systemctl enable --no-reload "$f" || true; done
+    fi
+    [ "$ACCOUNTS_UNITS_ON" = 0 ] || systemctl enable --no-reload wex-accounts.path wex-accounts.timer
+    [ "$ACCOUNTS_UNITS_ON$SESSION0_UNITS_ON" = 00 ] || systemctl daemon-reload
+    unit_on() { systemctl enable --no-reload --now "$@"; }   # UNIT...: one that is known to be wanted only later
+    if [ "$ACCOUNTS_UNITS_ON" = 1 ]; then systemctl start wex-accounts.path wex-accounts.timer; fi
+    if [ "$SESSION0_UNITS_ON" = 1 ]; then
+        systemctl start wex-session0.service
+        for f in "${SESSION0_MORE[@]}"; do
+            systemctl start "$f" || [ "$f" != wex-session0-services.service ] ||
+                echo "WARNING: session 0's services did not start (wex-session0-services.service)" >&2
+        done
+        # the accounts helper (docs/LOCAL_USERS_DESIGN.md): its own account (wexaccounts, no other group), a group whose
+        # only member is session 0's account (the socket's group), the configuration it reads (it cannot read
+        # sysrun.conf), the binary and the socket. A failure here leaves Local Users and Groups unavailable, nothing else.
+        ACCOUNTSD_PKG="$(dirname -- "$(readlink -f -- "$0")")/wex-accountsd.bin"
+        ACCOUNTSD_SOURCE="$(dirname -- "$(readlink -f -- "$0")")/../tools/wex-accountsd/wex-accountsd.c"
+        ACCOUNTSD_TMP="$(mktemp -d)"
+        ACCOUNTSD_OK=0
+        if [ -f /lib/systemd/system/wex-accountsd.socket ]; then
+            if [ -n "${WEX_ACCOUNTSD_BIN:-}" ]; then
+                cp -- "$WEX_ACCOUNTSD_BIN" "$ACCOUNTSD_TMP/wex-accountsd" && ACCOUNTSD_OK=1
+            elif [ -f "$ACCOUNTSD_PKG" ]; then
+                cp -- "$ACCOUNTSD_PKG" "$ACCOUNTSD_TMP/wex-accountsd" && ACCOUNTSD_OK=1
+            elif [ -f "$ACCOUNTSD_SOURCE" ] && command -v cc >/dev/null 2>&1; then
+                cc -O2 -Wall -Wextra -fPIE -pie -D_FORTIFY_SOURCE=2 -fstack-protector-strong -Wl,-z,relro,-z,now \
+                    -o "$ACCOUNTSD_TMP/wex-accountsd" "$ACCOUNTSD_SOURCE" -lsystemd && ACCOUNTSD_OK=1
+            fi
+        fi
+        if [ "$ACCOUNTSD_OK" = 1 ]; then
+            wex_put_file "$ACCOUNTSD_TMP/wex-accountsd" "$SYSRUN_DIR/wex-accountsd" 0755 root:root || die "wex-accountsd was not installed"
+            id wexaccounts >/dev/null 2>&1 ||
+                useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --user-group wexaccounts
+            usermod -G '' wexaccounts
+            getent group wexsession0 >/dev/null || groupadd --system wexsession0
+            gpasswd -M "$S0_ACCOUNT" wexsession0 >/dev/null
+            ACCOUNTSD_ADMIN_GROUP="$(wex_sysrun_value admin_group "$SYSRUN_CONF" "$SYSRUN_DIR/wex-is-admin")" || [ $? = 3 ] || die "invalid or unprotected sysrun config"
+            ACCOUNTSD_BUILTIN="$(wex_sysrun_value builtin_administrator "$SYSRUN_CONF" "$SYSRUN_DIR/wex-is-admin")" || [ $? = 3 ] || die "invalid or unprotected sysrun config"
+            {
+                echo '# written by wex-setup-machine.sh: what the accounts helper needs from sysrun.conf, which it cannot read'
+                echo "session0_user=$S0_ACCOUNT"
+                echo 'session0_unit=wex-session0.service'
+                echo "admin_group=${ACCOUNTSD_ADMIN_GROUP:-sudo}"
+                echo "builtin_administrator=$ACCOUNTSD_BUILTIN"
+                echo 'sync_unit=wex-accounts-sync.service'
+                echo 'helper_user=wexaccounts'
+            } > "$ACCOUNTSD_TMP/accountsd.conf"
+            wex_put_file "$ACCOUNTSD_TMP/accountsd.conf" "$(dirname -- "$SYSRUN_CONF")/accountsd.conf" 0644 root:root || die "accountsd.conf was not written"
+            unit_on wex-accountsd.socket ||
+                echo "WARNING: the accounts helper's socket did not start (wex-accountsd.socket)" >&2
+            # blank passwords at the logon screen only (docs/BLANK_PASSWORDS.md): the root-run reconcile of the group
+            # nopasswdlogin (the helper asks for it, the path unit repeats it when the password file changes) and the PAM
+            # change that drops nullok, so that only the greeter takes an empty password. From a source checkout the files
+            # are installed from it; on an installed system the package has put them there already.
+            for f in wex-accounts-blank-reconcile wex-blank-pam.sh wex-pam-update.sh; do
+                [ ! -f "$UNITS_SOURCE/blank/$f" ] || wex_put_file "$UNITS_SOURCE/blank/$f" "$SYSRUN_DIR/$f" 0755 root:root || die "$f was not installed"
+            done
+            if [ -x "$SYSRUN_DIR/wex-accounts-blank-reconcile" ] && [ -f /lib/systemd/system/wex-accounts-blank.service ]; then
+                unit_on wex-accounts-blank.path wex-accounts-blank.service ||
+                    echo "WARNING: the blank-password reconcile did not start (wex-accounts-blank)" >&2
+                [ ! -x "$SYSRUN_DIR/wex-blank-pam.sh" ] || "$SYSRUN_DIR/wex-blank-pam.sh" apply ||
+                    echo "WARNING: PAM still accepts empty passwords for other stacks than the greeter (wex-blank-pam.sh)" >&2
+            fi
+        else
+            echo "NOTE: no accounts helper binary: Local Users and Groups stays unavailable" >&2
+        fi
+        rm -rf -- "$ACCOUNTSD_TMP"
     fi
 fi
 

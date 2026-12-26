@@ -1966,7 +1966,7 @@ class TestWaylandSession(TempDirTest):
         compositor = self.tmp / "wexcomp"
         compositor.write_text('#!/bin/sh\necho "wexcomp $* WEXMODE=$WEXMODE DISPLAY=${DISPLAY-unset}'
                               ' WEX_OUTPUT_MODE=${WEX_OUTPUT_MODE-unset}" >> "$LOG"\n'
-                              '[ "$FAKE_COMPOSITOR" = sleep ] && exec sleep 30\n'
+                              '[ "$FAKE_COMPOSITOR" = sleep ] && exec /bin/sleep 120\n'
                               'exit "$FAKE_COMPOSITOR"\n', encoding="ascii")
         compositor.chmod(0o755)
         wine = self.tmp / "wine"
@@ -1977,7 +1977,14 @@ class TestWaylandSession(TempDirTest):
         choice = self.tmp / "session-choice"
         choice.write_text('#!/bin/sh\necho "choice $*" >> "$LOG"\n', encoding="ascii")
         choice.chmod(0o755)
-        env = {"PATH": os.environ["PATH"], "LOG": str(log), "HOME": str(self.tmp), "USER": "wineuser",
+        path = os.environ["PATH"]
+        if compositor_status == "sleep":    # the session waits a minute for its compositor: its pauses are short here
+            clock = self.tmp / "bin"
+            clock.mkdir(exist_ok=True)
+            (clock / "sleep").write_text("#!/bin/sh\nexec /bin/sleep .002\n", encoding="ascii")
+            (clock / "sleep").chmod(0o755)
+            path = f"{clock}:{path}"
+        env = {"PATH": path, "LOG": str(log), "HOME": str(self.tmp), "USER": "wineuser",
                "XDG_RUNTIME_DIR": str(runtime), "DISPLAY": ":9", "WINE": str(wine), "WEX_SESSION_CHOICE": str(choice),
                "WEX_WEXCOMP_BIN": str(compositor), "WEX_WAYLAND_CONFIG": "/cfg",
                "WEX_BOOTMODE_HELPER": self.fake_helper(mode, option=option), "WEX_SAFE_TERMINAL": "/safe-terminal",
@@ -2116,7 +2123,7 @@ class TestLocaleGen(TempDirTest):
         self.assertIn('"$ROOT_DIR/scripts/wex-locale-gen.sh" "$STAGE_SESSION/usr/local/sbin/wex-locale-gen"', package)
         self.assertIn("wex-locale-gen.service", package)
         self.assertIn("/usr/local/sbin/wex-locale-gen en_US.UTF-8 || true", package)
-        self.assertIn("systemctl enable wex-locale-gen.service", package)
+        self.assertIn("systemctl enable --no-reload wex-locale-gen.service", package)
         self.assertRegex(package, r"Depends: [^\n]*\blocales\b")
 
 
@@ -2534,7 +2541,7 @@ class TestPackage(TempDirTest):
         """The postinst's Safe Mode part, with its paths moved under the test directory."""
         script = PACKAGE.read_text(encoding="utf-8")
         start = script.index("# Safe Mode (docs/SAFE_MODE.md). The earlier")
-        end = script.index("systemctl daemon-reload || true", start)
+        end = script.index("# The module that binds an account's protected data", start)
         block = script[start:end]
         for path in ("/etc/", "/run/", "/var/lib/", "/boot/"):
             block = block.replace(path, f"{self.tmp}{path}")
@@ -2584,7 +2591,7 @@ class TestPackage(TempDirTest):
         # GRUB's F8 entry is no longer packaged (removed 2026-11-11)
         self.assertNotIn("$STAGE_SESSION/etc/grub.d", script)
         self.assertNotIn("includes.chroot/etc/grub.d", script)
-        self.assertIn("systemctl enable wex-startup-check.service", self.safe_mode_block(),
+        self.assertIn("systemctl enable --no-reload wex-startup-check.service", self.safe_mode_block(),
                       "the VM test runs only the postinst's Safe Mode part, so the unit is enabled there")
         self.assertIn('"$STAGE_SESSION/etc/ssh/sshd_config.d/wineexplorer.conf"', script)
         self.assertIn("echo /etc/ssh/sshd_config.d/wineexplorer.conf >> \"$STAGE_SESSION/DEBIAN/conffiles\"", script)
@@ -2903,15 +2910,15 @@ class TestPackage(TempDirTest):
         for _ in range(2):
             subprocess.run(["sh", "-e", "-c", block], check=True, env=env)
         self.assertEqual(log.read_text().splitlines(), [
-            "systemctl enable wex-startup-check.service",
-            "systemctl enable wex-bootmode-record.service",
-            "systemctl enable wex-failure-check.service",
-            "systemctl enable wex-session-choice.service",
+            "systemctl enable --no-reload wex-startup-check.service",
+            "systemctl enable --no-reload wex-bootmode-record.service",
+            "systemctl enable --no-reload wex-failure-check.service",
+            "systemctl enable --no-reload wex-session-choice.service",
             "useradd --create-home --comment Administrator --shell /bin/bash --groups sudo administrator",
-            "systemctl enable wex-startup-check.service",
-            "systemctl enable wex-bootmode-record.service",
-            "systemctl enable wex-failure-check.service",
-            "systemctl enable wex-session-choice.service"])
+            "systemctl enable --no-reload wex-startup-check.service",
+            "systemctl enable --no-reload wex-bootmode-record.service",
+            "systemctl enable --no-reload wex-failure-check.service",
+            "systemctl enable --no-reload wex-session-choice.service"])
         self.assertEqual((acc / "administrator").read_text(),
                          "[User]\nSession=wine-explorer\nXSession=wine-explorer\nSystemAccount=false\n")
         lightdm = (etc / "pam.d/lightdm").read_text()

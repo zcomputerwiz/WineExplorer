@@ -187,10 +187,11 @@ static void post_folder(struct search_job *job, const WCHAR *folder)
 
 static void found(struct search_job *job, const WCHAR *path, const WIN32_FIND_DATAW *fd)
 {
-    SEARCH_RESULT *r = malloc(sizeof(*r));
+    size_t bytes = (wcslen(path) + 1) * sizeof(*path);
+    SEARCH_RESULT *r = malloc(sizeof(*r) + bytes);
 
     if (!r) return;
-    lstrcpynW(r->path, path, MAX_PATH);
+    memcpy(r->path, path, bytes);
     r->attributes = fd->dwFileAttributes;
     r->size = ((ULONGLONG)fd->nFileSizeHigh << 32) | fd->nFileSizeLow;
     r->modified = fd->ftLastWriteTime;
@@ -205,16 +206,50 @@ static BOOL skip_folder(struct search_job *job, const WCHAR *path, DWORD attribu
     return attributes & FILE_ATTRIBUTE_REPARSE_POINT;   /* links to elsewhere: searched once, where they point */
 }
 
+/* Keep ordinary DOS paths short when possible for shell consumers. For long
+ * absolute paths use the NT namespace spelling understood by Win32 file I/O. */
+static WCHAR *join_path(const WCHAR *folder, const WCHAR *name)
+{
+    size_t len = wcslen(folder), name_len = wcslen(name);
+    BOOL sep = len && folder[len - 1] != '\\';
+    const WCHAR *prefix = L"";
+    size_t count = len + sep + name_len + 1, extra;
+    WCHAR *path, *end;
+
+    if (count > MAX_PATH && wcsncmp(folder, L"\\\\?\\", 4) && wcsncmp(folder, L"\\\\.\\", 4))
+    {
+        if (len >= 3 && folder[1] == ':' && folder[2] == '\\') prefix = L"\\\\?\\";
+        else if (len >= 3 && folder[0] == '\\' && folder[1] == '\\')
+        {
+            prefix = L"\\\\?\\UNC\\";
+            folder += 2;
+            len -= 2;
+            count -= 2;
+        }
+    }
+    extra = wcslen(prefix);
+    if (count + extra > 32767 || !(path = malloc((count + extra) * sizeof(*path)))) return NULL;
+    memcpy(path, prefix, extra * sizeof(*path));
+    end = path + extra;
+    memcpy(end, folder, len * sizeof(*path));
+    end += len;
+    if (sep) *end++ = '\\';
+    memcpy(end, name, (name_len + 1) * sizeof(*path));
+    return path;
+}
+
 static void walk(struct search_job *job, const WCHAR *folder, int depth)
 {
-    WCHAR pattern[MAX_PATH], path[MAX_PATH];
+    WCHAR *pattern, *path;
     WIN32_FIND_DATAW fd;
     HANDLE find;
 
     if (job->stop || depth > 64) return;
     post_folder(job, folder);
-    PathCombineW(pattern, folder, L"*");
-    if ((find = FindFirstFileW(pattern, &fd)) == INVALID_HANDLE_VALUE) return;
+    if (!(pattern = join_path(folder, L"*"))) return;
+    find = FindFirstFileW(pattern, &fd);
+    free(pattern);
+    if (find == INVALID_HANDLE_VALUE) return;
     do
     {
         BOOL dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
@@ -222,7 +257,7 @@ static void walk(struct search_job *job, const WCHAR *folder, int depth)
 
         if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
         if (!job->c.hidden && (fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN)) continue;
-        if (!PathCombineW(path, folder, fd.cFileName)) continue;
+        if (!(path = join_path(folder, fd.cFileName))) continue;
 
         if (name_matches(&job->c, fd.cFileName) && type_matches(&job->c, fd.cFileName, dir) &&
             date_matches(&job->c, &fd) && size_matches(&job->c, size, dir) &&
@@ -230,6 +265,7 @@ static void walk(struct search_job *job, const WCHAR *folder, int depth)
             found(job, path, &fd);
 
         if (dir && job->c.subfolders && !skip_folder(job, path, fd.dwFileAttributes)) walk(job, path, depth + 1);
+        free(path);
     } while (!job->stop && FindNextFileW(find, &fd));
     FindClose(find);
 }

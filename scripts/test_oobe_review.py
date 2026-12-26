@@ -255,6 +255,11 @@ class CatalogAndTermsProtocolTests(CoordinatorReviewTests):
         # The real disabled component advertises review availability too.
         self.assertTrue(rows['corefonts'].endswith(f'\tR:{corefonts_total}:0'))
         self.assertTrue(rows['vcrun2022'].endswith('\t0'))
+        # the last column only where a component needs others; the bridge and OOBE read into 4096 bytes
+        self.assertTrue(rows['edge'].endswith('\t0\tN:webview2'), rows['edge'])
+        self.assertTrue(rows['copilot'].endswith('\t0\tN:webview2'), rows['copilot'])
+        self.assertEqual(rows['webview2'].count('\t'), 9)
+        self.assertLess(len(reply.encode()), 4095)
         self.assertEqual(opener.log, [])
 
     def test_review_info_reports_totals_and_cache_state(self):
@@ -585,7 +590,9 @@ class StagePeerAndShutdownProtocolTests(CoordinatorReviewTests):
         target = directory / first
         target.write_bytes(tcr.FIXTURES['synfont']['files'][first])
         os.chmod(target, 0o600)
-        self.start_fake_network(on_read=lambda _c: time.sleep(0.5))
+        # The coordinator looks at the stage every two seconds. Four reads are left (two packages), so with half a
+        # second each the review could rightly be finished and published before the shutdown was noticed.
+        self.start_fake_network(on_read=lambda _c: time.sleep(3))
         self.start_coordinator()
         op_id = self.start_review('synfont')
         deadline = time.monotonic() + 15.0
@@ -613,11 +620,11 @@ class StagePeerAndShutdownProtocolTests(CoordinatorReviewTests):
             f"s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n"
             "s.settimeout(3.0)\n"
             f"s.connect({str(self.sock_path)!r})\n"
-            "s.sendall(b'REVIEW_INFO synfont\\n')\n"
             "try:\n"
+            "    s.sendall(b'REVIEW_INFO synfont\\n')\n"
             "    data = s.recv(4096)\n"
-            "except ConnectionResetError:\n"
-            "    data = b''  # server closed with the request unread: rejected\n"
+            "except (BrokenPipeError, ConnectionResetError):\n"
+            "    data = b''  # server closed before the request or with it unread: rejected\n"
             "print('EOF' if not data else 'DATA')\n"
         )
         result = subprocess.run([sys.executable, '-I', '-c', code],

@@ -44,8 +44,13 @@ echo "kdestroy" >> "$FX/calls.log"
 EOF
 cat > "$FX/bin/pam-auth-update" <<EOF
 #!/bin/sh
-echo "pam-auth-update \$*" >> "$FX/calls.log"
+echo "pam-auth-update \$* (not through wex-pam-update.sh)" >> "$FX/calls.log"
 EOF
+cat > "$FX/bin/wex-pam-update.sh" <<EOF
+#!/bin/sh
+echo "wex-pam-update \$*" >> "$FX/calls.log"
+EOF
+export WEX_PAM_UPDATE=$FX/bin/wex-pam-update.sh
 cat > "$FX/bin/systemctl" <<EOF
 #!/bin/sh
 echo "systemctl \$*" >> "$FX/calls.log"
@@ -170,6 +175,11 @@ grep -q '^realm = AD.WEXLAB.EXAMPLE$' <(sed 's/^ *//' "$FX/etc/samba/smb.conf") 
 sed 's/^ *//' "$FX/etc/samba/smb.conf" | grep -qx 'workgroup = AD' || fail 'the NetBIOS name of the domain is the first label'
 sed 's/^ *//' "$FX/etc/samba/smb.conf" | grep -qx 'netbios name = WEXBOX' || { cat "$FX/etc/samba/smb.conf"; fail 'the computer name is not set'; }
 sed 's/^ *//' "$FX/etc/samba/smb.conf" | grep -qx 'security = ads' || fail 'no security = ads'
+sed 's/^ *//' "$FX/etc/samba/smb.conf" | grep -qx 'winbind refresh tickets = yes' || fail 'a session that began without a controller would get no ticket'
+grep -qx 'LimitCORE=0' "$FX/etc/systemd/system/winbind.service.d/wineexplorer.conf" || fail 'winbind may leave a core dump'
+grep -q '^systemctl enable --now wex-bkrp-key.timer' "$FX/calls.log" && grep -q '^systemctl start --no-block wex-bkrp-key.service' "$FX/calls.log" &&
+    grep -q '^systemctl --global enable wex-protect-recover.path wex-protect-recover.timer' "$FX/calls.log" || fail 'the recovery of protected data was not turned on'
+[ "$(grep -n -m1 '^systemctl daemon-reload' "$FX/calls.log" | cut -d: -f1)" -lt "$(grep -n -m1 '^systemctl enable --now winbind' "$FX/calls.log" | cut -d: -f1)" ] || fail 'winbind started before its setting was read'
 sed 's/^ *//' "$FX/etc/samba/smb.conf" | grep -qx 'idmap config AD : range = 20000-99999' || fail 'no idmap range of the domain'
 grep -q 'default_realm = AD.WEXLAB.EXAMPLE' "$FX/etc/krb5.conf" || fail 'krb5.conf has no default realm'
 [ "$(grep -c '^passwd:.*winbind' "$FX/etc/nsswitch.conf")" = 1 ] && [ "$(grep -c '^group:.*winbind' "$FX/etc/nsswitch.conf")" = 1 ] || { cat "$FX/etc/nsswitch.conf"; fail 'nsswitch'; }
@@ -180,7 +190,7 @@ grep -q '^kinit Administrator@AD.WEXLAB.EXAMPLE ' "$FX/calls.log" || { cat "$FX/
 ! grep -q 's3cret-pw' "$FX/calls.log" || fail 'the password is on a command line'
 grep -q '^net ads join -k createcomputer=WexMachines osName=WineExplorer osVer=[^ ]*$' "$FX/calls.log" || { cat "$FX/calls.log"; fail 'net ads join'; }
 grep -q '^host -t SRV _ldap._tcp.ad.wexlab.example' "$FX/calls.log" || fail 'no DNS check'
-grep -q '^pam-auth-update --enable winbind mkhomedir' "$FX/calls.log" && grep -q '^systemctl enable --now winbind' "$FX/calls.log" && grep -q '^net ads testjoin' "$FX/calls.log" || { cat "$FX/calls.log"; fail 'the setup after the join'; }
+grep -q '^wex-pam-update enable winbind mkhomedir' "$FX/calls.log" && grep -q '^systemctl enable --now winbind' "$FX/calls.log" && grep -q '^net ads testjoin' "$FX/calls.log" || { cat "$FX/calls.log"; fail 'the setup after the join'; }
 cc=$(sed 's/^FILE://' "$FX/kinit.cc"); [ ! -e "$cc" ] && [ ! -e "$(dirname "$cc")" ] || fail 'the ticket cache was not removed'
 grep -q '^kdestroy' "$FX/calls.log" || fail 'the ticket was not destroyed'
 echo 'OK: wex-domain-join.sh join (files, calls, the password only on standard input, the cache removed)'
@@ -224,13 +234,32 @@ grep -q 'missing: kinit' <<<"$out" || { echo "$out"; fail 'the missing tool is n
 mv "$FX/bin/kinit.off" "$FX/bin/kinit"
 echo 'OK: wex-domain-join.sh refusals (names, user, password, kinds of join, DNS, host name, missing tools)'
 
+# ---- a file's first version that cannot be kept (a full disk): the join stops before it writes any of them
+cat > "$FX/bin/cp" <<EOF
+#!/bin/sh
+for a in "\$@"; do case "\$a" in *"\$(cat "$FX/cp.fail" 2>/dev/null || echo /no such file/)"*.wex-pre-join.*) echo "cp: No space left on device" >&2; exit 1 ;; esac; done
+exec /bin/cp "\$@"
+EOF
+chmod 755 "$FX/bin/cp"
+for f in samba/smb.conf krb5.conf nsswitch.conf; do
+    reset_etc; echo "$f" > "$FX/cp.fail"
+    out=$(join ad.wexlab.example --user Administrator --password-stdin) && fail "a first version of $f that cannot be kept was no error"
+    grep -q 'cannot be kept' <<<"$out" || { echo "$out"; fail "a first version of $f that cannot be kept: the message"; }
+    [ "$(cat "$FX/etc/samba/smb.conf")" = "${ORIG_SMB%$'\n'}" ] && [ "$(cat "$FX/etc/krb5.conf")" = "${ORIG_KRB%$'\n'}" ] && [ "$(cat "$FX/etc/nsswitch.conf")" = "${ORIG_NSS%$'\n'}" ] ||
+        fail "a first version of $f that cannot be kept: the files were changed"
+    [ -z "$(find "$FX/etc" -name '*.wex-pre-join*')" ] || { find "$FX/etc"; fail "a first version of $f that cannot be kept: copies are left"; }
+    ! grep -q '^kinit\|^net ads join' "$FX/calls.log" || fail "a first version of $f that cannot be kept: the join went on"
+done
+rm -f "$FX/bin/cp" "$FX/cp.fail"; reset_etc
+echo 'OK: wex-domain-join.sh a first version that cannot be kept stops the join before anything is written'
+
 # ---- a join that fails before the machine account exists puts the files back
 for stage in kinit join; do
     reset_etc; echo 1 > "$FX/$stage.rc"
     out=$(join ad.wexlab.example --user Administrator --password-stdin) && fail "a failing $stage was not an error"
     [ "$(cat "$FX/etc/samba/smb.conf")" = "${ORIG_SMB%$'\n'}" ] && [ "$(cat "$FX/etc/krb5.conf")" = "${ORIG_KRB%$'\n'}" ] && [ "$(cat "$FX/etc/nsswitch.conf")" = "${ORIG_NSS%$'\n'}" ] ||
         { cat "$FX/etc/samba/smb.conf"; fail "a failing $stage left the files changed"; }
-    ! grep -q '^pam-auth-update\|^systemctl enable' "$FX/calls.log" || fail "a failing $stage went on to set up winbind"
+    ! grep -q '^pam-auth-update\|^wex-pam-update\|^systemctl enable' "$FX/calls.log" || fail "a failing $stage went on to set up winbind"
     [ "$stage" = join ] || ! grep -q '^net ads join' "$FX/calls.log" || fail 'net ads join ran after a failed kinit'
     cc=$(sed 's/^FILE://' "$FX/kinit.cc"); [ ! -e "$(dirname "$cc")" ] || fail "a failing $stage left the ticket cache"
 done
@@ -250,19 +279,22 @@ out=$(leave --user Administrator --password-stdin) || { echo "$out"; cat "$FX/ca
 grep -q '^net ads leave -k' "$FX/calls.log" && grep -q '^kinit Administrator@AD.WEXLAB.EXAMPLE' "$FX/calls.log" || { cat "$FX/calls.log"; fail 'the leave did not use the administrator'; }
 ! grep -q '^passwd:.*winbind' "$FX/etc/nsswitch.conf" && ! grep -q '^group:.*winbind' "$FX/etc/nsswitch.conf" || { cat "$FX/etc/nsswitch.conf"; fail 'nsswitch still has winbind'; }
 grep -q '^shadow:         files$' "$FX/etc/nsswitch.conf" && grep -q '^passwd:         files systemd$' "$FX/etc/nsswitch.conf" || { cat "$FX/etc/nsswitch.conf"; fail 'nsswitch is not as it was'; }
-grep -q '^pam-auth-update --remove winbind' "$FX/calls.log" && grep -q '^systemctl disable --now winbind' "$FX/calls.log" || fail 'winbind was not taken out'
+grep -q '^wex-pam-update remove winbind' "$FX/calls.log" && grep -q '^systemctl disable --now winbind' "$FX/calls.log" || fail 'winbind was not taken out'
 [ "$(cat "$FX/etc/samba/smb.conf")" = "${ORIG_SMB%$'\n'}" ] && [ ! -e "$FX/etc/samba/smb.conf.wex-pre-join" ] || fail 'smb.conf was not put back'
+[ ! -e "$FX/etc/systemd/system/winbind.service.d" ] || fail 'the setting for winbind was left'
+grep -q '^systemctl disable --now wex-bkrp-key.timer' "$FX/calls.log" && grep -q '^systemctl --global disable wex-protect-recover.path wex-protect-recover.timer' "$FX/calls.log" ||
+    fail 'the recovery of protected data was not turned off'
 [ "$(cat "$FX/etc/krb5.conf")" = "${ORIG_KRB%$'\n'}" ] || fail 'krb5.conf was not put back'
 # the leave takes out what the join put in: mkhomedir too, and the join's first nsswitch.conf is not left for a later
 # failed join to put back
-grep -q '^pam-auth-update --remove winbind mkhomedir' "$FX/calls.log" || { cat "$FX/calls.log"; fail 'the leave did not take out mkhomedir'; }
+grep -q '^wex-pam-update remove winbind mkhomedir' "$FX/calls.log" || { cat "$FX/calls.log"; fail 'the leave did not take out mkhomedir'; }
 [ ! -e "$FX/etc/nsswitch.conf.wex-pre-join" ] && [ ! -e "$FX/etc/wineexplorer/domain-join-added" ] || fail 'the leave left the join records'
 # mkhomedir that was on before the join (for local users) stays on
 reset_etc; mkdir -p "$FX/etc/pam.d"; echo 'session optional pam_mkhomedir.so' > "$FX/etc/pam.d/common-session"
 join ad.wexlab.example --user Administrator --password-stdin >/dev/null || fail 'the join with mkhomedir on'
 echo winbind > "$FX/kind"; : > "$FX/calls.log"
 leave --user Administrator --password-stdin >/dev/null || fail 'the leave with mkhomedir on'
-grep -qx 'pam-auth-update --remove winbind' "$FX/calls.log" || { cat "$FX/calls.log"; fail 'the leave took out a mkhomedir the join did not turn on'; }
+grep -qx 'wex-pam-update remove winbind' "$FX/calls.log" || { cat "$FX/calls.log"; fail 'the leave took out a mkhomedir the join did not turn on'; }
 rm -rf "$FX/etc/pam.d"
 # the files are replaced, not written in place: the mode stays
 reset_etc; chmod 0640 "$FX/etc/krb5.conf"
@@ -453,7 +485,7 @@ for op in join leave rename verify reset; do
 done
 expect 87 'a question with a password' 'op=validate' 'nametype=machine' 'name=newbox' 'password=x'
 expect 87 'an unknown field' 'op=status' 'evil=1'
-! grep -qE '^(kinit|net ads (join|leave|changetrustpw)|pam-auth-update|systemctl|hostnamectl)' "$FX/calls.log" ||
+! grep -qE '^(kinit|net ads (join|leave|changetrustpw)|pam-auth-update|wex-pam-update|systemctl|hostnamectl)' "$FX/calls.log" ||
     { cat "$FX/calls.log"; fail "serve-query: a question changed something"; }
 [ "$(cat "$FX/etc/samba/smb.conf" "$FX/etc/krb5.conf" "$FX/etc/nsswitch.conf" | md5sum)" = "$before" ] || fail 'serve-query: a file changed'
 unset SERVE_MODE

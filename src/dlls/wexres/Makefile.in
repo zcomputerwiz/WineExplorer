@@ -3,9 +3,10 @@
 MODULE = wexres.dll
 IMPORTLIB = wexres
 IMPORTS = user32 gdi32 advapi32
-DELAYIMPORTS = shell32 shlwapi ole32 comctl32 uxtheme
+DELAYIMPORTS = shell32 shlwapi ole32 comctl32 uxtheme gdiplus windowscodecs
 SOURCES = \
     module.c \
+    picture.c \
     shellfolders.c \
     shellres.c \
     resources.rc

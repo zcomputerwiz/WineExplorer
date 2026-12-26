@@ -68,7 +68,7 @@ password later by `passwd(1)` would never leave the group. A root-run piece keep
    failed. In the greeter service (`WEX_BLANK_PAM_SERVICES`, default `lightdm`; **the greeter is assumed to be lightdm**) that line is
    replaced by `auth [success=ignore default=1] pam_succeed_if.so quiet user ingroup nopasswdlogin` and `auth [success=done
    default=ignore] pam_unix.so nullok`: an empty-field member gets in without a prompt, a member with a password must type it,
-   others fall through to `common-auth`. Only that service keeps `nullok`. `pam-auth-update` runs without `--force` and the script
+   others fall through to `common-auth`. Only that service keeps `nullok`. `pam-auth-update` runs without `--force` (through `wex-pam-update.sh`, `UPDATE_POWER_CUT.md`) and the script
    dies with its message when it refuses. `wex-blank-pam.sh undo` puts Debian's profile back.
    - **The screen locker (G5), settled 2026-11-27:** there is no separate locker. Win+L and Lock Computer call LightDM's
      `Seat.Lock` (`docs/WAYLAND_DEFAULT.md`, both sessions), which shows our `logonui` greeter, so a blank user unlocks through

@@ -43,6 +43,7 @@
 #include "restrictions.h"
 #include "wextheme.h"
 #include "wexpower.h"
+#include "desktop_pictures.h"
 #include "desktop_view.h"
 #include "shellfolders.h"
 #include "shellres.h"
@@ -53,8 +54,11 @@
 #include "toolbars.h"
 #include "wexwlan.h"
 #include "module.h"
+#include "path_job.h"
 #include "wexres.h"
+#include "wine/debug.h"
 
+WINE_DEFAULT_DEBUG_CHANNEL(startmenu);
 
 #define STARTBUTTON_CLASS L"Start"
 #define STARTMENU_WND_CLASS L"WineStartMenuWnd"
@@ -73,6 +77,11 @@ static HHOOK g_mouse_hook = NULL;
 
 #define MAX_PROGRAM_ENTRIES 256
 static WCHAR g_program_paths[MAX_PROGRAM_ENTRIES][MAX_PATH];
+static HMENU g_program_menus[MAX_PROGRAM_ENTRIES];
+static FILETIME g_program_times[MAX_PROGRAM_ENTRIES];
+static HBITMAP g_program_bitmaps[MAX_PROGRAM_ENTRIES];
+static BOOL g_program_icon_shown[MAX_PROGRAM_ENTRIES];
+static int g_program_icon_size;
 static UINT g_program_count = 0;
 
 #define MAX_LINUX_PROGRAMS 512
@@ -103,39 +112,136 @@ static LRESULT CALLBACK mouse_hook_proc(int nCode, WPARAM wParam, LPARAM lParam)
     return CallNextHookEx(g_mouse_hook, nCode, wParam, lParam);
 }
 
-/* The name shown for the user: the account's display name (AccountsService) when there is one, cached so
- * painting never talks to D-Bus. */
+/* The account's display name and picture (AccountsService and a file), read by a job: neither the bus nor a drive that does not
+ * answer holds the shell up. What was read last is shown until the new ones are there. */
+struct user_info
+{
+    WCHAR name[128];
+    HBITMAP picture;   /* NULL when the account has none */
+};
+
+static struct
+{
+    struct user_info info;
+    BOOL known, reload;
+    struct path_job *job;
+    struct user_info *pending;
+} shown_user;
+
+#define IDT_SHOWN_USER 2   /* of the Start button, beside IDT_PROGRAM_ICONS */
+
+static void free_user_info(void *arg)
+{
+    struct user_info *info = arg;
+
+    if (info->picture) DeleteObject(info->picture);
+    free(info);
+}
+
+static void read_user_info(void *arg)
+{
+    struct user_info *info = arg;
+    WCHAR path[MAX_PATH], dir[MAX_PATH], user[64];
+    WEX_USER u;
+    DWORD len = ARRAY_SIZE(info->name);
+    BOOL found = !WexUserGet(&u);
+
+    if (found && u.real_name[0])
+        MultiByteToWideChar(CP_UTF8, 0, u.real_name, -1, info->name, ARRAY_SIZE(info->name));
+    else if (!GetUserNameW(info->name, &len))
+        lstrcpyW(info->name, L"User");
+    if (found) info->picture = wexres_unix_account_picture(u.icon_file, 96);   /* twice what is drawn, for a high DPI */
+    /* where Windows XP keeps it */
+    len = ARRAY_SIZE(user);
+    if (!info->picture && SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_COMMON_APPDATA, NULL, SHGFP_TYPE_CURRENT, dir)) &&
+        GetUserNameW(user, &len) &&
+        swprintf(path, ARRAY_SIZE(path), L"%s\\Microsoft\\User Account Pictures\\%s.bmp", dir, user) > 0)
+        info->picture = LoadImageW(NULL, path, IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE | LR_CREATEDIBSECTION);
+}
+
+static void CALLBACK update_shown_user(HWND hwnd, UINT msg, UINT_PTR id, DWORD time);
+
+static void check_shown_user(DWORD budget)
+{
+    static ULONGLONG since;
+
+    if (!shown_user.job && shown_user.reload)
+    {
+        struct user_info *info = calloc(1, sizeof(*info));
+
+        if (info && (shown_user.job = path_job_start(L"<start menu user>", info, read_user_info, free_user_info)))
+        {
+            shown_user.pending = info;
+            shown_user.reload = FALSE;
+        }
+        else free(info);
+    }
+    if (path_job_wait(shown_user.job, budget))
+    {
+        if (!shown_user.reload)   /* else it has changed since: the next answer counts */
+        {
+            if (shown_user.info.picture) DeleteObject(shown_user.info.picture);
+            shown_user.info = *shown_user.pending;
+            shown_user.pending->picture = NULL;
+            shown_user.known = TRUE;
+            if (g_startmenu_wnd) InvalidateRect(g_startmenu_wnd, NULL, FALSE);
+        }
+        path_job_release(shown_user.job);
+        shown_user.job = NULL;
+        shown_user.pending = NULL;
+    }
+    if (!g_startbutton_hwnd) return;
+    if (shown_user.job || shown_user.reload)
+        SetTimer(g_startbutton_hwnd, IDT_SHOWN_USER, path_job_poll_delay(&since, budget != 0), update_shown_user);
+    else
+    {
+        since = 0;
+        KillTimer(g_startbutton_hwnd, IDT_SHOWN_USER);
+    }
+}
+
+static void CALLBACK update_shown_user(HWND hwnd, UINT msg, UINT_PTR id, DWORD time)
+{
+    check_shown_user(0);
+}
+
+void startmenu_view_user_changed(void)
+{
+    shown_user.reload = TRUE;
+    check_shown_user(0);
+}
+
+static void clear_shown_user(void)
+{
+    if (g_startbutton_hwnd) KillTimer(g_startbutton_hwnd, IDT_SHOWN_USER);
+    path_job_release(shown_user.job);
+    if (shown_user.info.picture) DeleteObject(shown_user.info.picture);
+    memset(&shown_user, 0, sizeof(shown_user));
+}
+
+/* the logon name until the account's own has been read */
 static void get_display_user_name(WCHAR *buf, DWORD count)
 {
-    static WCHAR cached[128];
-    static BOOL done;
+    DWORD len = count;
 
-    if (!done)
-    {
-        WEX_USER u;
-        DWORD len = ARRAY_SIZE(cached);
-
-        done = TRUE;
-        if (!WexUserGet(&u) && u.real_name[0])
-            MultiByteToWideChar(CP_UTF8, 0, u.real_name, -1, cached, ARRAY_SIZE(cached));
-        else if (!GetUserNameW(cached, &len))
-            lstrcpyW(cached, L"User");
-    }
-    lstrcpynW(buf, cached, count);
+    if (shown_user.known) lstrcpynW(buf, shown_user.info.name, count);
+    else if (!GetUserNameW(buf, &len)) lstrcpynW(buf, L"User", count);
 }
 
 /* --- Helpers for Loading Shell and System Icons --- */
 
 static HICON load_shell_icon(int index, int size)
 {
+    HICON hLarge = NULL;
+    HICON hSmall = NULL;
+    UINT count;
+
     if (index < 0)
     {
         HICON icon = shellres_icon(-index, size);
         if (icon) return icon;
     }
-    HICON hLarge = NULL;
-    HICON hSmall = NULL;
-    UINT count = ExtractIconExW(L"shell32.dll", index, &hLarge, &hSmall, 1);
+    count = ExtractIconExW(L"shell32.dll", index, &hLarge, &hSmall, 1);
     if (count > 0)
     {
         if (size >= 32 && hLarge)
@@ -201,6 +307,7 @@ static void free_menu_bitmaps(void)
         if (g_menu_bitmaps[i].icon) DestroyIcon(g_menu_bitmaps[i].icon);
     }
     g_menu_bitmap_count = 0;
+    memset(g_program_bitmaps, 0, sizeof(g_program_bitmaps));
 }
 
 static HBITMAP retain_menu_icon(HBITMAP bitmap, HICON icon, int x, int y, int size)
@@ -302,12 +409,11 @@ static HBITMAP get_padded_icon_bitmap(int id, int size, int left, int right)
 static HBITMAP get_padded_icon_bitmap_app(const WCHAR *app, int id, int size, int left, int right)
 {
     HICON icon = app ? shellres_app_icon(app, size) : NULL;
-
-    if (!icon) icon = load_shell_icon(-id, size);
     HDC screen = GetDC(NULL), dc = CreateCompatibleDC(screen);
     HBITMAP bmp = CreateCompatibleBitmap(screen, left + size + right, size), old = SelectObject(dc, bmp);
     RECT rc = { 0, 0, left + size + right, size };
 
+    if (!icon) icon = load_shell_icon(-id, size);
     FillRect(dc, &rc, GetSysColorBrush(COLOR_MENU));
     if (icon)
     {
@@ -345,7 +451,7 @@ static void shortcut_target(const WCHAR *file_path, WCHAR *target)
     psl->lpVtbl->Release(psl);
 }
 
-static HBITMAP get_file_icon_bitmap(const WCHAR *file_path, int size)
+static HICON get_file_icon(const WCHAR *file_path, int size, BOOL *generic)
 {
     SHFILEINFOW sfi;
     WCHAR target[MAX_PATH];
@@ -361,16 +467,25 @@ static HBITMAP get_file_icon_bitmap(const WCHAR *file_path, int size)
     if (!hIcon)
     {
         memset(&sfi, 0, sizeof(sfi));
+        desktop_picture_wait_for_target(file_path);
         if (SHGetFileInfoW(file_path, 0, &sfi, sizeof(sfi), SHGFI_ICON | SHGFI_SMALLICON) && sfi.hIcon)
+        {
+            /* shell32 has a picture for a missing target too */
+            if (target[0] && GetFileAttributesW(target) == INVALID_FILE_ATTRIBUTES) *generic = TRUE;
             hIcon = sfi.hIcon;
+        }
         else
         {
             if (target[0]) ExtractIconExW(target, 0, NULL, &hIcon, 1);
-            if (!hIcon) hIcon = load_shell_icon(0, size);
+            if (!hIcon)
+            {
+                *generic = TRUE;
+                hIcon = load_shell_icon(0, size);
+            }
         }
     }
 
-    return icon_to_menu_bitmap(hIcon, size);
+    return hIcon;
 }
 
 /* a popup menu without room for check marks: the pictures start at the left edge, like on Windows */
@@ -401,6 +516,12 @@ static void append_menu_item_icon(HMENU hMenu, UINT uFlags, UINT_PTR uIDNewItem,
         mii.hSubMenu = (HMENU)uIDNewItem;
     }
 
+    if (uFlags & (MF_GRAYED | MF_DISABLED))
+    {
+        mii.fMask |= MIIM_STATE;
+        mii.fState = MFS_GRAYED;
+    }
+
     if (hbm)
     {
         mii.fMask |= MIIM_BITMAP | MIIM_DATA;
@@ -409,6 +530,311 @@ static void append_menu_item_icon(HMENU hMenu, UINT uFlags, UINT_PTR uIDNewItem,
     }
 
     InsertMenuItemW(hMenu, GetMenuItemCount(hMenu), TRUE, &mii);
+}
+
+struct file_menu_icon
+{
+    WCHAR path[MAX_PATH];
+    int size;
+    HICON icon;
+    BOOL generic;
+};
+
+static void read_file_menu_icon(void *arg)
+{
+    struct file_menu_icon *result = arg;
+    result->icon = get_file_icon(result->path, result->size, &result->generic);
+}
+
+static void free_file_menu_icon(void *arg)
+{
+    struct file_menu_icon *result = arg;
+    if (result->icon) DestroyIcon(result->icon);
+    free(result);
+}
+
+static void fill_file_menu_icons(HMENU top, HMENU const *menus, UINT first, const WCHAR (*paths)[MAX_PATH],
+                                 UINT count, ULONGLONG until)
+{
+    struct
+    {
+        struct path_job *job;
+        struct file_menu_icon *result;
+        HICON icon;
+    } icons[MAX_PROGRAM_ENTRIES] = {0};
+    UINT i, pass, done = 0;
+
+    /* Poll the batch, not each path in turn. A dead target shouldn't
+     * use up the wait budget before we even submit the healthy ones. */
+    do
+    {
+        for (pass = 0; pass < 2; ++pass)
+        {
+            for (i = 0; i < count; ++i)
+            {
+                struct file_menu_icon *result;
+
+                if ((menus[i] == top) != (pass == 0) || icons[i].job) continue;
+                if (!(result = calloc(1, sizeof(*result)))) break;
+                lstrcpyW(result->path, paths[i]);
+                result->size = 16;
+                icons[i].job = path_job_start_kind(PATH_JOB_RECENT_ICON, result->path, result, read_file_menu_icon, free_file_menu_icon);
+                if (icons[i].job) icons[i].result = result;
+                else free(result);
+            }
+        }
+        for (i = 0; i < count; ++i)
+        {
+            if (!icons[i].result || !path_job_wait(icons[i].job, 0)) continue;
+            icons[i].icon = icons[i].result->icon;
+            icons[i].result->icon = NULL;
+            icons[i].result = NULL;
+            ++done;
+        }
+        if (done == count || GetTickCount64() >= until) break;
+        Sleep(1);
+    } while (TRUE);
+
+    for (i = 0; i < count; ++i)
+    {
+        MENUITEMINFOW item = { sizeof(item), MIIM_BITMAP | MIIM_DATA };
+        HBITMAP bitmap;
+
+        path_job_release(icons[i].job);
+        bitmap = icons[i].icon ? icon_to_menu_bitmap(icons[i].icon, 16) : get_shell32_icon_bitmap(0, 16);
+        if (!bitmap) continue;
+        item.hbmpItem = HBMMENU_CALLBACK;
+        item.dwItemData = (ULONG_PTR)bitmap;
+        SetMenuItemInfoW(menus[i], first + i, FALSE, &item);
+    }
+}
+
+#define IDT_PROGRAM_ICONS 1
+#define MAX_PROGRAM_ICONS (2 * MAX_PROGRAM_ENTRIES)
+
+/* The icons to be read are in a queue, and up to MAX_PROGRAM_ICON_JOBS workers take them one by one: a thread for each icon was several
+ * times slower. A link whose target does not answer holds its worker only. An item belongs to its entry and to the queue or worker. */
+struct icon_item
+{
+    LONG refs, done, dropped;
+    struct icon_item *next;
+    struct file_menu_icon file;
+};
+
+static SRWLOCK icon_queue_lock = SRWLOCK_INIT;
+static struct icon_item *icon_queue, **icon_queue_tail = &icon_queue;
+static struct path_job *icon_workers[MAX_PROGRAM_ICON_JOBS];
+
+static void release_icon_item(struct icon_item *item)
+{
+    if (!item || InterlockedDecrement(&item->refs)) return;
+    if (item->file.icon) DestroyIcon(item->file.icon);
+    free(item);
+}
+
+static struct icon_item *take_icon_item(void)
+{
+    struct icon_item *item;
+
+    AcquireSRWLockExclusive(&icon_queue_lock);
+    if ((item = icon_queue) && !(icon_queue = item->next)) icon_queue_tail = &icon_queue;
+    ReleaseSRWLockExclusive(&icon_queue_lock);
+    return item;
+}
+
+static struct icon_item *queue_icon_item(const WCHAR *path, int size)
+{
+    struct icon_item *item = calloc(1, sizeof(*item));
+
+    if (!item) return NULL;
+    item->refs = 2;
+    item->file.size = size;
+    lstrcpyW(item->file.path, path);
+    AcquireSRWLockExclusive(&icon_queue_lock);
+    *icon_queue_tail = item;
+    icon_queue_tail = &item->next;
+    ReleaseSRWLockExclusive(&icon_queue_lock);
+    return item;
+}
+
+static void read_icon_queue(void *arg)
+{
+    struct icon_item *item;
+
+    while ((item = take_icon_item()))
+    {
+        if (!InterlockedCompareExchange(&item->dropped, 0, 0)) read_file_menu_icon(&item->file);
+        InterlockedExchange(&item->done, TRUE);
+        release_icon_item(item);
+    }
+}
+
+static BOOL icon_queue_pending(void)
+{
+    BOOL pending;
+
+    AcquireSRWLockShared(&icon_queue_lock);
+    pending = !!icon_queue;
+    ReleaseSRWLockShared(&icon_queue_lock);
+    return pending;
+}
+
+/* a worker that ends while something is put into the queue is replaced at the next look */
+static void start_icon_workers(void)
+{
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(icon_workers); ++i)
+    {
+        WCHAR name[32];
+        void *context;
+
+        if (path_job_wait(icon_workers[i], 0))
+        {
+            path_job_release(icon_workers[i]);
+            icon_workers[i] = NULL;
+        }
+        if (icon_workers[i] || !icon_queue_pending() || !(context = malloc(1))) continue;
+        swprintf(name, ARRAY_SIZE(name), L"<program icons %u>", i);
+        if (!(icon_workers[i] = path_job_start_kind(PATH_JOB_PROGRAM_ICON, name, context, read_icon_queue, free))) free(context);
+    }
+}
+
+static void discard_icon_queue(void)
+{
+    struct icon_item *item;
+
+    while ((item = take_icon_item())) release_icon_item(item);
+}
+
+static void stop_icon_workers(void)
+{
+    unsigned int i;
+
+    discard_icon_queue();
+    for (i = 0; i < ARRAY_SIZE(icon_workers); ++i)
+    {
+        path_job_release(icon_workers[i]);
+        icon_workers[i] = NULL;
+    }
+}
+
+static struct program_icon
+{
+    WCHAR path[MAX_PATH];
+    FILETIME time;
+    int size;
+    HICON icon;
+    struct icon_item *item;
+    ULONGLONG used;
+    BOOL ready, generic;
+} program_icons[MAX_PROGRAM_ICONS];
+static ULONGLONG program_icon_serial;
+static BOOL prefetch_programs_again;
+static ULONGLONG program_icons_since;
+
+static void clear_program_icon(struct program_icon *entry)
+{
+    if (entry->item)
+    {
+        InterlockedExchange(&entry->item->dropped, TRUE);
+        release_icon_item(entry->item);
+    }
+    if (entry->icon) DestroyIcon(entry->icon);
+    memset(entry, 0, sizeof(*entry));
+}
+
+static struct program_icon *find_program_icon(const WCHAR *path, FILETIME time, int size, BOOL request)
+{
+    struct program_icon *oldest = NULL;
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(program_icons); ++i)
+    {
+        struct program_icon *entry = &program_icons[i];
+        if (entry->used && entry->size == size && !CompareFileTime(&entry->time, &time) &&
+            !wcscmp(entry->path, path))
+        {
+            if (request)
+            {
+                entry->used = ++program_icon_serial;
+                if (entry->generic) entry->ready = FALSE;   /* the target did not answer or had no icon: ask again */
+            }
+            return entry;
+        }
+        if (!entry->item && (!oldest || entry->used < oldest->used)) oldest = entry;
+    }
+    if (!request || !oldest) return NULL;
+    clear_program_icon(oldest);
+    lstrcpyW(oldest->path, path);
+    oldest->time = time;
+    oldest->size = size;
+    oldest->used = ++program_icon_serial;
+    return oldest;
+}
+
+static BOOL pump_program_icons(void)
+{
+    unsigned int i;
+    BOOL pending = FALSE;
+
+    for (i = 0; i < ARRAY_SIZE(program_icons); ++i)
+    {
+        struct program_icon *entry = &program_icons[i];
+
+        if (entry->item && InterlockedCompareExchange(&entry->item->done, 0, 0))
+        {
+            if (entry->icon) DestroyIcon(entry->icon);
+            entry->icon = entry->item->file.icon;
+            entry->generic = entry->item->file.generic;
+            entry->item->file.icon = NULL;
+            entry->ready = TRUE;
+            release_icon_item(entry->item);
+            entry->item = NULL;
+            program_icons_since = GetTickCount64();   /* many icons, but they do come */
+        }
+        if (!entry->used || entry->ready) continue;
+        if (!entry->item) entry->item = queue_icon_item(entry->path, entry->size);
+        pending = TRUE;
+    }
+    start_icon_workers();
+    return pending;
+}
+
+static BOOL CALLBACK repaint_program_popup(HWND hwnd, LPARAM unused)
+{
+    WCHAR name[16];
+    if (GetClassNameW(hwnd, name, ARRAY_SIZE(name)) && !wcscmp(name, L"#32768"))
+        InvalidateRect(hwnd, NULL, FALSE);
+    return TRUE;
+}
+
+static void publish_program_icons(BOOL reset)
+{
+    unsigned int i, j;
+    BOOL redraw = FALSE;
+
+    for (i = 0; i < g_program_count; ++i)
+    {
+        struct program_icon *entry;
+        HICON icon;
+        if (!g_program_bitmaps[i] || g_program_icon_shown[i] == !reset) continue;
+        entry = reset ? NULL : find_program_icon(g_program_paths[i], g_program_times[i], g_program_icon_size, FALSE);
+        icon = reset ? load_shell_icon(0, g_program_icon_size) : entry && entry->ready && entry->icon ? CopyIcon(entry->icon) : NULL;
+        if (!icon) continue;
+        for (j = 0; j < g_menu_bitmap_count; ++j)
+        {
+            if (g_menu_bitmaps[j].bitmap != g_program_bitmaps[i]) continue;
+            if (g_menu_bitmaps[j].icon) DestroyIcon(g_menu_bitmaps[j].icon);
+            g_menu_bitmaps[j].icon = icon;
+            g_program_icon_shown[i] = !reset;
+            if (!reset) TRACE("late Programs icon %s %s\n", debugstr_w(g_program_paths[i]), entry->generic ? "generic" : "loaded");
+            redraw = TRUE;
+            break;
+        }
+        if (j == g_menu_bitmap_count) DestroyIcon(icon);
+    }
+    if (redraw) EnumThreadWindows(GetCurrentThreadId(), repaint_program_popup, 0);
 }
 
 /* Re-enumerate on every opening so installed and removed desktop entries are reflected.
@@ -559,25 +985,14 @@ static void create_shortcut(const WCHAR *dir, const WCHAR *name, const WCHAR *ta
     }
 }
 
-static void ensure_default_shortcuts(void)
+static void ensure_default_shortcuts(const WCHAR *prog_dir)
 {
-    static BOOL initialized = FALSE;
-    WCHAR prog_dir[MAX_PATH];
     WCHAR acc_dir[MAX_PATH];
     WCHAR ent_dir[MAX_PATH];
     WCHAR sys_dir[MAX_PATH];
     WCHAR adm_dir[MAX_PATH];
     WCHAR gam_dir[MAX_PATH];
     WCHAR stu_dir[MAX_PATH];
-
-    if (initialized) return;
-    initialized = TRUE;
-
-    CoInitialize(NULL);
-
-    if (SHGetFolderPathW(NULL, CSIDL_PROGRAMS, NULL, 0, prog_dir) != S_OK &&
-        SHGetFolderPathW(NULL, CSIDL_COMMON_PROGRAMS, NULL, 0, prog_dir) != S_OK)
-        return;
 
     _snwprintf(acc_dir, MAX_PATH, L"%s\\Accessories", prog_dir);
     CreateDirectoryW(acc_dir, NULL);
@@ -609,6 +1024,7 @@ static void ensure_default_shortcuts(void)
     create_shortcut(sys_dir, L"Registry Editor", L"regedit.exe");
 
     /* Administrative Tools items */
+    create_shortcut(adm_dir, L"Event Viewer", L"eventvwr.exe");
     create_shortcut(adm_dir, L"Wine Configuration", L"winecfg.exe");
 
     /* Games items */
@@ -620,79 +1036,334 @@ static void ensure_default_shortcuts(void)
     create_shortcut(prog_dir, L"Notepad", L"notepad.exe");
 }
 
-/* Build Programs submenu by enumerating filesystem directory */
-static void populate_programs_menu(HMENU hMenu, const WCHAR *path)
+struct file_menu_entry
+{
+    WCHAR path[MAX_PATH];
+    FILETIME time;
+    size_t next;
+    BOOL directory;
+};
+
+struct file_menu_listing
+{
+    WCHAR path[MAX_PATH];
+    struct file_menu_entry *entries;
+    size_t count, capacity;
+    BOOL recent, seed, complete;
+};
+
+static struct file_menu_slot
+{
+    WCHAR path[MAX_PATH];
+    struct path_job *job;
+    struct file_menu_listing *pending, *visible;
+} programs_slots[2], recent_slot;
+
+static void free_file_menu_listing(void *arg)
+{
+    struct file_menu_listing *listing = arg;
+    if (!listing) return;
+    free(listing->entries);
+    free(listing);
+}
+
+static void clear_file_menu_slot(struct file_menu_slot *slot)
+{
+    path_job_release(slot->job);
+    free_file_menu_listing(slot->visible);
+    memset(slot, 0, sizeof(*slot));
+}
+
+static void queue_program_icons(void);
+
+void startmenu_reset_program_icons(void)
+{
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(program_icons); ++i) clear_program_icon(&program_icons[i]);
+    /* Workers held on dead paths cannot drain obsolete jobs on a theme change. */
+    discard_icon_queue();
+    publish_program_icons(TRUE);
+    for (i = 0; i < g_program_count; ++i)
+        if (g_program_bitmaps[i])
+            find_program_icon(g_program_paths[i], g_program_times[i], g_program_icon_size, TRUE);
+    prefetch_programs_again = TRUE;
+    queue_program_icons();
+}
+
+void startmenu_clear_file_menus(void)
+{
+    unsigned int i;
+
+    clear_shown_user();
+    if (g_startbutton_hwnd) KillTimer(g_startbutton_hwnd, IDT_PROGRAM_ICONS);
+    for (i = 0; i < ARRAY_SIZE(program_icons); ++i) clear_program_icon(&program_icons[i]);
+    stop_icon_workers();
+    clear_file_menu_slot(&programs_slots[0]);
+    clear_file_menu_slot(&programs_slots[1]);
+    clear_file_menu_slot(&recent_slot);
+}
+
+static BOOL scan_file_menu(struct file_menu_listing *listing, const WCHAR *path)
 {
     WIN32_FIND_DATAW fd;
     HANDLE hFind;
     WCHAR search_path[MAX_PATH];
+    unsigned int pass;
 
-    ensure_default_shortcuts();
-
-    _snwprintf(search_path, MAX_PATH, L"%s\\*", path);
-
-    /* Pass 1: Directories / Submenus */
-    hFind = FindFirstFileW(search_path, &fd);
-    if (hFind != INVALID_HANDLE_VALUE)
+    if (swprintf(search_path, MAX_PATH, L"%s\\%s", path, listing->recent ? L"*.lnk" : L"*") < 0)
+        return TRUE;
+    for (pass = listing->recent ? 1 : 0; pass < 2; ++pass)
     {
+        hFind = FindFirstFileW(search_path, &fd);
+        if (hFind == INVALID_HANDLE_VALUE)
+        {
+            DWORD error = GetLastError();
+            if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return TRUE;
+            return FALSE;
+        }
         do
         {
-            WCHAR item_path[MAX_PATH];
-            HMENU hSub;
+            WCHAR full[MAX_PATH];
+            BOOL directory = !!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+            size_t i;
 
-            if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..") || !wcscmp(fd.cFileName, L"desktop.ini"))
-                continue;
-            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
-                continue;
-
-            _snwprintf(item_path, MAX_PATH, L"%s\\%s", path, fd.cFileName);
-            hSub = find_existing_submenu(hMenu, fd.cFileName);
-            if (!hSub)
+            if (directory != (pass == 0) || !wcscmp(fd.cFileName, L".") ||
+                !wcscmp(fd.cFileName, L"..") || !wcscmp(fd.cFileName, L"desktop.ini")) continue;
+            if (!directory && !PathMatchSpecW(fd.cFileName, L"*.lnk") &&
+                (listing->recent || !PathMatchSpecW(fd.cFileName, L"*.exe"))) continue;
+            if (swprintf(full, MAX_PATH, L"%s\\%s", path, fd.cFileName) < 0) continue;
+            if (listing->count == listing->capacity)
             {
-                HBITMAP hbm = get_shell32_icon_bitmap(20, 16);   /* the folders of the Programs menu show the Programs picture */
-                hSub = create_picture_menu();
-                append_menu_item_icon(hMenu, MF_POPUP, (UINT_PTR)hSub, fd.cFileName, hbm);
-            }
-            populate_programs_menu(hSub, item_path);
-        } while (FindNextFileW(hFind, &fd));
-
-        FindClose(hFind);
-    }
-
-    /* Pass 2: Shortcuts / Executables */
-    hFind = FindFirstFileW(search_path, &fd);
-    if (hFind != INVALID_HANDLE_VALUE)
-    {
-        do
-        {
-            WCHAR item_path[MAX_PATH];
-            WCHAR title[MAX_PATH];
-            WCHAR *ext;
-
-            if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..") || !wcscmp(fd.cFileName, L"desktop.ini"))
-                continue;
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-                continue;
-
-            if (PathMatchSpecW(fd.cFileName, L"*.lnk") || PathMatchSpecW(fd.cFileName, L"*.exe"))
-            {
-                _snwprintf(item_path, MAX_PATH, L"%s\\%s", path, fd.cFileName);
-                lstrcpynW(title, fd.cFileName, MAX_PATH);
-                ext = wcsrchr(title, L'.');
-                if (ext) *ext = L'\0';
-
-                if (!menu_has_item(hMenu, title) && g_program_count < MAX_PROGRAM_ENTRIES)
+                size_t capacity = listing->capacity ? 2 * listing->capacity : 64;
+                struct file_menu_entry *entries = realloc(listing->entries, capacity * sizeof(*entries));
+                if (!entries)
                 {
-                    HBITMAP hbm = get_file_icon_bitmap(item_path, 16);
-                    lstrcpynW(g_program_paths[g_program_count], item_path, MAX_PATH);
-                    append_menu_item_icon(hMenu, MF_STRING, 2000 + g_program_count, title, hbm);
-                    g_program_count++;
+                    FindClose(hFind);
+                    return FALSE;
                 }
+                listing->entries = entries;
+                listing->capacity = capacity;
             }
-        } while (FindNextFileW(hFind, &fd));
-
+            i = listing->count++;
+            lstrcpyW(listing->entries[i].path, full);
+            listing->entries[i].time = fd.ftLastWriteTime;
+            listing->entries[i].directory = directory;
+            if (directory) scan_file_menu(listing, full);
+            listing->entries[i].next = listing->count;
+        } while ((!listing->recent || listing->count < 64) && FindNextFileW(hFind, &fd));
         FindClose(hFind);
     }
+    return TRUE;
+}
+
+static int compare_recent(const void *a, const void *b)
+{
+    return CompareFileTime(&((const struct file_menu_entry *)b)->time, &((const struct file_menu_entry *)a)->time);
+}
+
+static void read_file_menu(void *arg)
+{
+    static LONG seeded;
+    struct file_menu_listing *listing = arg;
+
+    if (listing->seed && !InterlockedCompareExchange(&seeded, 0, 0))
+    {
+        DWORD attrs = GetFileAttributesW(listing->path);
+        if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) &&
+            !InterlockedCompareExchange(&seeded, 1, 0))
+            ensure_default_shortcuts(listing->path);
+    }
+    listing->complete = scan_file_menu(listing, listing->path);
+    if (listing->recent && listing->count > 1)
+        qsort(listing->entries, listing->count, sizeof(*listing->entries), compare_recent);
+}
+
+static const struct file_menu_listing *collect_file_menu(struct file_menu_slot *slot, ULONGLONG until);
+
+static void start_file_menu(struct file_menu_slot *slot, int csidl, BOOL seed)
+{
+    struct file_menu_listing *listing;
+    WCHAR path[MAX_PATH] = L"";
+
+    SHGetFolderPathW(NULL, csidl | CSIDL_FLAG_DONT_VERIFY, NULL, 0, path);
+    if (wcsicmp(slot->path, path))
+    {
+        clear_file_menu_slot(slot);
+        lstrcpyW(slot->path, path);
+    }
+    collect_file_menu(slot, 0);
+    if (slot->job || !path[0] || !(listing = calloc(1, sizeof(*listing)))) return;
+    lstrcpyW(listing->path, path);
+    listing->recent = csidl == CSIDL_RECENT;
+    listing->seed = seed;
+    slot->job = path_job_start(path, listing, read_file_menu, free_file_menu_listing);
+    if (slot->job) slot->pending = listing;
+    else free_file_menu_listing(listing);
+}
+
+static const struct file_menu_listing *collect_file_menu(struct file_menu_slot *slot, ULONGLONG until)
+{
+    ULONGLONG now = GetTickCount64();
+
+    if (path_job_wait(slot->job, now < until ? (DWORD)(until - now) : 0))
+    {
+        if (slot->pending->complete)
+        {
+            free_file_menu_listing(slot->visible);
+            slot->visible = slot->pending;
+            path_job_take_context(slot->job);
+            if (!slot->visible->recent) prefetch_programs_again = TRUE;
+        }
+        path_job_release(slot->job);
+        slot->job = NULL;
+        slot->pending = NULL;
+    }
+    return slot->visible;
+}
+
+static int program_icon_size(void)
+{
+    UINT dpi = g_startbutton_hwnd ? GetDpiForWindow(g_startbutton_hwnd) : 96;
+    return max(16, GetSystemMetricsForDpi(SM_CXSMICON, dpi));
+}
+
+static void prefetch_program_icons(const struct file_menu_listing *listing, int size)
+{
+    unsigned int i, count = 0;
+
+    for (i = 0; i < listing->count && count < MAX_PROGRAM_ENTRIES; ++i)
+    {
+        if (listing->entries[i].directory) continue;
+        find_program_icon(listing->entries[i].path, listing->entries[i].time, size, TRUE);
+        ++count;
+    }
+}
+
+static void CALLBACK update_program_icons(HWND hwnd, UINT msg, UINT_PTR id, DWORD time)
+{
+    unsigned int i;
+    BOOL pending = FALSE;
+    int size = program_icon_size();
+    static int previous_size;
+
+    for (i = 0; i < ARRAY_SIZE(programs_slots); ++i) collect_file_menu(&programs_slots[i], 0);
+
+    for (i = 0; i < ARRAY_SIZE(programs_slots); ++i)
+    {
+        struct file_menu_slot *slot = &programs_slots[i];
+        if (slot->visible && (prefetch_programs_again || size != previous_size))
+            prefetch_program_icons(slot->visible, size);
+        pending |= !!slot->job;
+    }
+    prefetch_programs_again = FALSE;
+    previous_size = size;
+    pending |= pump_program_icons();
+    publish_program_icons(FALSE);
+    if (pending)
+    {
+        UINT delay = path_job_poll_delay(&program_icons_since, FALSE);
+        SetTimer(hwnd, id, delay > 50 ? delay : 10, update_program_icons);
+    }
+    else
+    {
+        program_icons_since = 0;
+        KillTimer(hwnd, id);
+    }
+}
+
+static void queue_program_icons(void)
+{
+    program_icons_since = GetTickCount64();
+    if (g_startbutton_hwnd) SetTimer(g_startbutton_hwnd, IDT_PROGRAM_ICONS, 10, update_program_icons);
+}
+
+static void set_program_menu_icons(ULONGLONG until)
+{
+    unsigned int i;
+
+    do
+    {
+        pump_program_icons();
+        for (i = 0; i < g_program_count; ++i)
+        {
+            struct program_icon *entry = find_program_icon(g_program_paths[i], g_program_times[i], g_program_icon_size, FALSE);
+            if (entry && !entry->ready) break;
+        }
+        if (i == g_program_count || GetTickCount64() >= until) break;
+        Sleep(1);
+    } while (TRUE);
+    for (i = 0; i < g_program_count; ++i)
+    {
+        MENUITEMINFOW item = {sizeof(item), MIIM_BITMAP | MIIM_DATA};
+        struct program_icon *entry = find_program_icon(g_program_paths[i], g_program_times[i], g_program_icon_size, FALSE);
+        HICON icon = entry && entry->icon ? CopyIcon(entry->icon) : NULL;
+
+        g_program_icon_shown[i] = icon && entry->ready;   /* a stand-in is replaced when the program's own comes */
+        g_program_bitmaps[i] = icon ? icon_to_menu_bitmap(icon, g_program_icon_size)
+                                    : get_shell32_icon_bitmap(0, g_program_icon_size);
+        if (!g_program_bitmaps[i]) continue;
+        item.hbmpItem = HBMMENU_CALLBACK;
+        item.dwItemData = (ULONG_PTR)g_program_bitmaps[i];
+        SetMenuItemInfoW(g_program_menus[i], 2000 + i, FALSE, &item);
+        TRACE("initial Programs icon %s %s\n", debugstr_w(g_program_paths[i]),
+              icon && !entry->generic ? "loaded" : "generic");
+    }
+    queue_program_icons();
+}
+
+static void append_programs(HMENU menu, const struct file_menu_entry *entries, size_t i, size_t end)
+{
+    for (; i < end; i = entries[i].next)
+    {
+        const WCHAR *filename = PathFindFileNameW(entries[i].path);
+
+        if (entries[i].directory)
+        {
+            HMENU sub = find_existing_submenu(menu, filename);
+            if (!sub)
+            {
+                if (!(sub = create_picture_menu())) continue;
+                append_menu_item_icon(menu, MF_POPUP, (UINT_PTR)sub, filename, get_shell32_icon_bitmap(20, g_program_icon_size));
+            }
+            append_programs(sub, entries, i + 1, entries[i].next);
+        }
+        else if (g_program_count < MAX_PROGRAM_ENTRIES)
+        {
+            WCHAR title[MAX_PATH], *dot;
+            lstrcpyW(title, filename);
+            if ((dot = wcsrchr(title, '.'))) *dot = 0;
+            if (menu_has_item(menu, title)) continue;
+            lstrcpyW(g_program_paths[g_program_count], entries[i].path);
+            g_program_times[g_program_count] = entries[i].time;
+            g_program_menus[g_program_count] = menu;
+            find_program_icon(entries[i].path, entries[i].time, g_program_icon_size, TRUE);
+            append_menu_item_icon(menu, MF_STRING, 2000 + g_program_count++, title, NULL);
+        }
+    }
+}
+
+static void start_programs_listing(void)
+{
+    start_file_menu(&programs_slots[0], CSIDL_PROGRAMS, TRUE);
+    start_file_menu(&programs_slots[1], CSIDL_COMMON_PROGRAMS, !programs_slots[0].path[0]);
+    queue_program_icons();
+}
+
+static void populate_programs_menu(HMENU menu)
+{
+    ULONGLONG until = GetTickCount64() + 50;
+    unsigned int i;
+
+    g_program_count = 0;
+    g_program_icon_size = program_icon_size();
+    start_programs_listing();
+    for (i = 0; i < ARRAY_SIZE(programs_slots); ++i)
+    {
+        const struct file_menu_listing *listing = collect_file_menu(&programs_slots[i], until);
+        if (listing) append_programs(menu, listing->entries, 0, listing->count);
+    }
+    set_program_menu_icons(until);
 }
 
 /* ========================================================================= */
@@ -1005,11 +1676,29 @@ static const WCHAR *command_restriction(UINT cmd)
     case STARTMENU_CMD_SEARCH:
     case STARTMENU_CMD_SEARCH_COMPUTERS: return L"NoFind";
     case STARTMENU_CMD_HELP:         return L"NoSMHelp";
+    case STARTMENU_CMD_PROGACCESS:   return L"NoSMConfigurePrograms";
+    case STARTMENU_CMD_UPDATE:       return L"NoWindowsUpdate";
     case STARTMENU_CMD_MYDOCS:       return L"NoSMMyDocs";
     case STARTMENU_CMD_RECENT_DOCS:  return L"NoRecentDocsMenu";
     case STARTMENU_CMD_MYNET:        return L"NoNetHood";
     }
     return NULL;
+}
+
+/* Commands whose target does not exist on Wine/Linux yet (kept with their IDs for later work). */
+static BOOL command_unavailable(UINT cmd)
+{
+    switch (cmd)
+    {
+    case STARTMENU_CMD_HELP:
+    case STARTMENU_CMD_PROGACCESS:
+    case STARTMENU_CMD_UPDATE:
+    case STARTMENU_CMD_CATALOG:
+    case STARTMENU_CMD_SEARCH_COMPUTERS:
+        return TRUE;
+    default:
+        return FALSE;
+    }
 }
 
 static BOOL command_allowed(UINT cmd)
@@ -1024,7 +1713,8 @@ static BOOL command_allowed(UINT cmd)
 /* a command of the Classic menu, unless a restriction removes it */
 static void append_allowed(HMENU menu, UINT_PTR cmd, const WCHAR *label, HBITMAP bitmap)
 {
-    if (command_allowed((UINT)cmd)) append_menu_item_icon(menu, MF_STRING, cmd, label, bitmap);
+    UINT flags = MF_STRING | (command_unavailable((UINT)cmd) ? MF_GRAYED : 0);
+    if (command_allowed((UINT)cmd)) append_menu_item_icon(menu, flags, cmd, label, bitmap);
 }
 
 /* a cascade, left out when every item of it is */
@@ -1034,14 +1724,28 @@ static void append_cascade(HMENU menu, HMENU sub, const WCHAR *label, HBITMAP bi
     else DestroyMenu(sub);
 }
 
+static void launch_start_client(const WCHAR *category, const WCHAR *fallback_file, const WCHAR *fallback_params)
+{
+    START_CLIENT client;
+
+    if (startclients_resolve(category, &client) && client.cmd[0])
+    {
+        WCHAR exe[MAX_PATH], args[MAX_PATH * 2];
+        startclients_split_cmd(client.cmd, exe, ARRAY_SIZE(exe), args, ARRAY_SIZE(args));
+        if (exe[0])
+        {
+            ShellExecuteW(NULL, L"open", exe, args[0] ? args : NULL, NULL, SW_SHOWNORMAL);
+            return;
+        }
+    }
+    ShellExecuteW(NULL, L"open", fallback_file, fallback_params, NULL, SW_SHOWNORMAL);
+}
+
 /* What a command of either Start menu (Classic or Windows XP style) does */
 static void run_start_command(UINT cmd, HWND tray)
 {
-    if (!command_allowed(cmd)) return;
     static const struct { UINT cmd; const WCHAR *file, *params; } programs[] =
     {
-        { STARTMENU_CMD_INTERNET,     L"iexplore.exe", NULL },
-        { STARTMENU_CMD_EMAIL,        L"mailto:", NULL },
         { 3001,                       L"wmplayer.exe", NULL },
         { 3002,                       L"notepad.exe", NULL },
         { 3003,                       L"calc.exe", NULL },
@@ -1058,6 +1762,18 @@ static void run_start_command(UINT cmd, HWND tray)
         { STARTMENU_CMD_SEARCH_COMPUTERS, L"explorer.exe", L"::{e17d4fc0-5564-11d1-83f2-00a0c90dc849}" },
     };
     int i, csidl = command_csidl(cmd);
+
+    if (!command_allowed(cmd) || command_unavailable(cmd)) return;
+    if (cmd == STARTMENU_CMD_INTERNET)
+    {
+        launch_start_client(L"StartMenuInternet", L"iexplore.exe", NULL);
+        return;
+    }
+    if (cmd == STARTMENU_CMD_EMAIL)
+    {
+        launch_start_client(L"Mail", L"mailto:", NULL);
+        return;
+    }
 
     if (csidl >= 0)
     {
@@ -1108,6 +1824,62 @@ static void close_start_menu(void)
 }
 
 static BOOL g_classic_menu_tracking;
+static START_SETTINGS g_start;
+
+static HHOOK g_menu_hook;
+static BOOL g_menu_mouse_move;   /* the menu is handling a movement of the mouse */
+static HMENU g_held_menu;        /* the cascade that movement has selected, kept closed */
+static UINT g_held_pos;
+
+static void panel_menu_mouse_move(const MSG *msg);
+
+static void release_held_cascade(void)
+{
+    if (g_held_menu) EnableMenuItem(g_held_menu, g_held_pos, MF_BYPOSITION | MF_ENABLED);
+    g_held_menu = NULL;
+}
+
+/* sees every message of the menu loop before the menu does */
+static LRESULT CALLBACK menu_filter_proc(int code, WPARAM wparam, LPARAM lparam)
+{
+    if (code == MSGF_MENU)
+    {
+        const MSG *msg = (const MSG *)lparam;
+
+        release_held_cascade();
+        g_menu_mouse_move = msg->message == WM_MOUSEMOVE;
+        if (g_menu_mouse_move) panel_menu_mouse_move(msg);
+    }
+    return CallNextHookEx(g_menu_hook, code, wparam, lparam);
+}
+
+/* "Open submenus when I pause on them with my mouse" switched off: a click or a key opens them. The menus of win32u
+ * open a cascade as soon as the mouse selects it (MenuShowDelay is not looked at), but not one that is disabled: so
+ * it is, from its WM_MENUSELECT to the next message. That concerns this menu alone, no setting of the system. */
+void startmenu_view_menu_select(WPARAM wparam, LPARAM lparam)
+{
+    UINT flags = HIWORD(wparam);
+
+    if (!g_menu_hook || g_start.hover_open || !g_menu_mouse_move || flags == 0xffff || !lparam) return;
+    if (!(flags & MF_POPUP) || (flags & (MF_GRAYED | MF_DISABLED | MF_MOUSESELECT))) return;
+    g_held_menu = (HMENU)lparam;
+    g_held_pos = LOWORD(wparam);
+    EnableMenuItem(g_held_menu, g_held_pos, MF_BYPOSITION | MF_DISABLED);
+}
+
+/* a menu of the Start menu, with the hover setting */
+static UINT track_start_popup(HMENU menu, UINT flags, int x, int y, HWND hwnd)
+{
+    UINT cmd;
+
+    g_menu_mouse_move = FALSE;
+    g_menu_hook = SetWindowsHookExW(WH_MSGFILTER, menu_filter_proc, NULL, GetCurrentThreadId());
+    cmd = TrackPopupMenu(menu, flags, x, y, 0, hwnd, NULL);
+    if (g_menu_hook) UnhookWindowsHookEx(g_menu_hook);
+    g_menu_hook = NULL;
+    release_held_cascade();
+    return cmd;
+}
 
 /* The taskbar is not the active window any more. The classic menu ends then, like the two-column one: on Wayland its menu loop never
  * sees a click on a window of another program (BINT-56). */
@@ -1123,8 +1895,6 @@ static void show_classic_start_menu(HWND tray_hwnd, const RECT *btn_rect)
     HMENU hDocuments = create_picture_menu();
     HMENU hSettings = create_picture_menu();
     HMENU hSearch = create_picture_menu();
-    WCHAR user_programs[MAX_PATH];
-    WCHAR common_programs[MAX_PATH];
     WCHAR my_docs[MAX_PATH];
     WCHAR username[128];
     WCHAR logoff_label[256];
@@ -1156,17 +1926,14 @@ static void show_classic_start_menu(HWND tray_hwnd, const RECT *btn_rect)
     HBITMAP bm_logoff;
     HBITMAP bm_shut;
 
-    g_program_count = 0;
+    startsettings_load(&g_start);
 
     /* Current username */
     get_display_user_name(username, ARRAY_SIZE(username));
     _snwprintf(logoff_label, 256, L"&Log Off %s...", username);
 
     /* Enumerate Programs hierarchy */
-    if (SHGetFolderPathW(NULL, CSIDL_PROGRAMS, NULL, 0, user_programs) == S_OK)
-        populate_programs_menu(hPrograms, user_programs);
-    if (SHGetFolderPathW(NULL, CSIDL_COMMON_PROGRAMS, NULL, 0, common_programs) == S_OK)
-        populate_programs_menu(hPrograms, common_programs);
+    populate_programs_menu(hPrograms);
     populate_linux_programs(hPrograms);
 
     /* Documents Submenu */
@@ -1205,10 +1972,10 @@ static void show_classic_start_menu(HWND tray_hwnd, const RECT *btn_rect)
         SetMenuInfo(hMenu, &mi);
     }
     /* Top Pinned Items */
-    append_menu_item_icon(hMenu, MF_STRING, STARTMENU_CMD_PROGACCESS, L"Set Pr&ogram Access and Defaults", bm_progacc);
-    append_menu_item_icon(hMenu, MF_STRING, STARTMENU_CMD_CATALOG, L"Windows &Catalog", bm_catalog);
-    append_menu_item_icon(hMenu, MF_STRING, STARTMENU_CMD_UPDATE, L"Windows &Update", bm_update);
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
+    append_allowed(hMenu, STARTMENU_CMD_PROGACCESS, L"Set Pr&ogram Access and Defaults", bm_progacc);
+    append_allowed(hMenu, STARTMENU_CMD_CATALOG, L"Windows &Catalog", bm_catalog);
+    append_allowed(hMenu, STARTMENU_CMD_UPDATE, L"Windows &Update", bm_update);
+    if (GetMenuItemCount(hMenu) > 0) AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
 
     /* Cascading and Single Standard Items */
     append_menu_item_icon(hMenu, MF_POPUP, (UINT_PTR)hPrograms, L"&Programs", bm_prog);
@@ -1252,8 +2019,8 @@ static void show_classic_start_menu(HWND tray_hwnd, const RECT *btn_rect)
     take_foreground(tray_hwnd);
     SetTimer(tray_hwnd, 9999, 15, NULL);
     g_classic_menu_tracking = TRUE;
-    cmd = TrackPopupMenu(hMenu, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD,
-                         btn_rect->left + banner_w - banner_overlap, btn_rect->top, 0, tray_hwnd, NULL);
+    cmd = track_start_popup(hMenu, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD,
+                            btn_rect->left + banner_w - banner_overlap, btn_rect->top, tray_hwnd);
     g_classic_menu_tracking = FALSE;
     KillTimer(tray_hwnd, 9999);
     /* closed by a click elsewhere: what was clicked gets the front */
@@ -1306,6 +2073,7 @@ typedef struct _PANEL_ITEM
     UINT cmd;
     BOOL bold;
     BOOL sep;
+    BOOL gray;
 } PANEL_ITEM;
 
 typedef struct _LEFT_ITEM
@@ -1407,9 +2175,12 @@ static PANEL_ITEM *panel_add(int zone, const RECT *rc, UINT cmd)
     return item;
 }
 
-static START_SETTINGS g_start;
 static START_PROGRAM g_dyn[48];
 static int g_dyn_n;
+static WCHAR g_internet_name[128];
+static WCHAR g_internet_exe[MAX_PATH];
+static WCHAR g_email_name[128];
+static WCHAR g_email_exe[MAX_PATH];
 
 static BOOL right_item_visible(UINT cmd)
 {
@@ -1512,14 +2283,44 @@ static void panel_layout(void)
     g_dyn_n = 0;
     if (g_start.show_internet)
     {
+        START_CLIENT client;
+        WCHAR args[MAX_PATH * 2];
+
+        lstrcpyW(g_internet_name, L"Web Browser");
+        lstrcpyW(g_internet_exe, L"iexplore.exe");
+        if (startclients_resolve(L"StartMenuInternet", &client))
+        {
+            if (client.name[0]) lstrcpynW(g_internet_name, client.name, ARRAY_SIZE(g_internet_name));
+            if (client.cmd[0])
+            {
+                WCHAR exe[MAX_PATH];
+                startclients_split_cmd(client.cmd, exe, ARRAY_SIZE(exe), args, ARRAY_SIZE(args));
+                if (exe[0]) lstrcpynW(g_internet_exe, exe, ARRAY_SIZE(g_internet_exe));
+            }
+        }
         SetRect(&r, c.left, y, c.right, y + PANEL_PINNED_H);
-        { PANEL_ITEM *it = panel_add(ZONE_PROG, &r, STARTMENU_CMD_INTERNET); it->title = L"Internet"; it->subtitle = L"Web Browser"; it->exe = L"iexplore.exe"; it->icon_idx = -178; it->bold = TRUE; }
+        { PANEL_ITEM *it = panel_add(ZONE_PROG, &r, STARTMENU_CMD_INTERNET); it->title = L"Internet"; it->subtitle = g_internet_name; it->exe = g_internet_exe; it->icon_idx = -178; it->bold = TRUE; }
         y += PANEL_PINNED_H;
     }
     if (g_start.show_email)
     {
+        START_CLIENT client;
+        WCHAR args[MAX_PATH * 2];
+
+        lstrcpyW(g_email_name, L"Mail Client");
+        lstrcpyW(g_email_exe, L"winebrowser.exe");
+        if (startclients_resolve(L"Mail", &client))
+        {
+            if (client.name[0]) lstrcpynW(g_email_name, client.name, ARRAY_SIZE(g_email_name));
+            if (client.cmd[0])
+            {
+                WCHAR exe[MAX_PATH];
+                startclients_split_cmd(client.cmd, exe, ARRAY_SIZE(exe), args, ARRAY_SIZE(args));
+                if (exe[0]) lstrcpynW(g_email_exe, exe, ARRAY_SIZE(g_email_exe));
+            }
+        }
         SetRect(&r, c.left, y, c.right, y + PANEL_PINNED_H);
-        { PANEL_ITEM *it = panel_add(ZONE_PROG, &r, STARTMENU_CMD_EMAIL); it->title = L"E-mail"; it->subtitle = L"Mail Client"; it->exe = L"winebrowser.exe"; it->icon_idx = -178; it->bold = TRUE; }
+        { PANEL_ITEM *it = panel_add(ZONE_PROG, &r, STARTMENU_CMD_EMAIL); it->title = L"E-mail"; it->subtitle = g_email_name; it->exe = g_email_exe; it->icon_idx = -178; it->bold = TRUE; }
         y += PANEL_PINNED_H;
     }
     {
@@ -1584,6 +2385,7 @@ static void panel_layout(void)
             it->icon_idx = g_right_items[i].icon_idx;
             if (it->cmd == STARTMENU_CMD_PROGACCESS) it->exe = L"setprogramaccess.exe";
             it->bold = g_right_items[i].is_bold;
+            it->gray = command_unavailable(it->cmd);
             any_before = TRUE;
             y += ih;
         }
@@ -1614,12 +2416,17 @@ static void panel_layout(void)
     ReleaseDC(NULL, hdc);
 }
 
+static BOOL panel_selectable(int i)
+{
+    return !g_panel[i].sep && !g_panel[i].gray;
+}
+
 static int panel_hit_test(int x, int y)
 {
     POINT pt = { x, y };
     int i;
     for (i = 0; i < g_panel_n; i++)
-        if (!g_panel[i].sep && PtInRect(&g_panel[i].rc, pt)) return i;
+        if (panel_selectable(i) && PtInRect(&g_panel[i].rc, pt)) return i;
     return -1;
 }
 
@@ -1667,9 +2474,7 @@ static void panel_draw_user(HDC hdc, HTHEME theme, struct start_skin *skin)
     POINT offset;
     int shadow_type = 0;
     MARGINS m;
-    WCHAR dir[MAX_PATH], file[MAX_PATH], user[64];
-    DWORD user_len = ARRAY_SIZE(user);
-    HBITMAP avatar = NULL;
+    HBITMAP avatar;
     BITMAP bm;
 
     zone = g_zone[ZONE_USER];
@@ -1709,12 +2514,9 @@ static void panel_draw_user(HDC hdc, HTHEME theme, struct start_skin *skin)
         content.left += m.cxLeftWidth; content.right -= m.cxRightWidth; content.top += m.cyTopHeight; content.bottom -= m.cyBottomHeight;
     }
 
-    /* the account picture: <all users>\Microsoft\User Account Pictures\<user name>.bmp, else the users icon */
-    if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_COMMON_APPDATA, NULL, SHGFP_TYPE_CURRENT, dir)) && GetUserNameW(user, &user_len))
-    {
-        swprintf(file, MAX_PATH, L"%s\\Microsoft\\User Account Pictures\\%s.bmp", dir, user);
-        avatar = LoadImageW(NULL, file, IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE | LR_CREATEDIBSECTION);
-    }
+    /* the account picture: the one set in User Accounts, which the Welcome screen shows too; else <all users>\Microsoft\
+     * User Account Pictures\<user name>.bmp, else the users icon */
+    avatar = shown_user.info.picture;
     if (avatar && GetObjectW(avatar, sizeof(bm), &bm))
     {
         HDC mem = CreateCompatibleDC(hdc);
@@ -1736,7 +2538,6 @@ static void panel_draw_user(HDC hdc, HTHEME theme, struct start_skin *skin)
             DestroyIcon(icon);
         }
     }
-    if (avatar) DeleteObject(avatar);
 
     if (skin && skin->user_bitmap.hbmp)
     {
@@ -1977,6 +2778,7 @@ static void panel_paint(HDC hdc)
             text = item_set->text_color[0];
             sub = item_set->text_color[0];
         }
+        if (item->gray) text = GetSysColor(COLOR_GRAYTEXT);
 
         if (item->zone == ZONE_MORE)
         {
@@ -2050,23 +2852,18 @@ static void panel_paint(HDC hdc)
     if (theme) CloseThemeData(theme);
 }
 
+static BOOL g_panel_menu_open;
+static int g_panel_press = -1;
+
 static void show_programs_popup_menu(HWND parent, int x, int y)
 {
     HMENU hPrograms = CreatePopupMenu();
-    WCHAR user_programs[MAX_PATH];
-    WCHAR common_programs[MAX_PATH];
     UINT cmd;
 
-    g_program_count = 0;
-
-    if (SHGetFolderPathW(NULL, CSIDL_PROGRAMS, NULL, 0, user_programs) == S_OK)
-        populate_programs_menu(hPrograms, user_programs);
-    if (SHGetFolderPathW(NULL, CSIDL_COMMON_PROGRAMS, NULL, 0, common_programs) == S_OK)
-        populate_programs_menu(hPrograms, common_programs);
+    populate_programs_menu(hPrograms);
     populate_linux_programs(hPrograms);
 
-    cmd = TrackPopupMenu(hPrograms, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD,
-                         x, y, 0, parent, NULL);
+    cmd = track_start_popup(hPrograms, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD, x, y, parent);
 
     DestroyMenu(hPrograms);
     free_menu_bitmaps();
@@ -2083,22 +2880,14 @@ static void show_programs_popup_menu(HWND parent, int x, int y)
     else if (launch_linux_program(cmd, parent)) startmenu_view_hide();
 }
 
-static BOOL g_panel_menu_open;
-static int g_panel_press = -1;
-
-typedef struct { WCHAR path[MAX_PATH]; FILETIME time; } RECENT_ENTRY;
-
-static int compare_recent(const void *a, const void *b)
-{
-    return CompareFileTime(&((const RECENT_ENTRY *)b)->time, &((const RECENT_ENTRY *)a)->time);
-}
 
 /* The flyouts of "My Recent Documents" (the shortcuts of the Recent folder) and "Connect To" */
 static void show_panel_flyout(HWND parent, UINT cmd, const RECT *item_rc)
 {
     HMENU menu = CreatePopupMenu();
     RECT wnd;
-    RECENT_ENTRY *entries = NULL;
+    WCHAR paths[15][MAX_PATH];
+    HMENU menus[ARRAY_SIZE(paths)];
     int count = 0, i;
     UINT id;
     POINT pt;
@@ -2109,36 +2898,24 @@ static void show_panel_flyout(HWND parent, UINT cmd, const RECT *item_rc)
 
     if (cmd == STARTMENU_CMD_RECENT_DOCS)
     {
-        WCHAR dir[MAX_PATH], pattern[MAX_PATH];
-        WIN32_FIND_DATAW fd;
-        HANDLE find;
+        const struct file_menu_listing *listing;
+        ULONGLONG until = GetTickCount64() + 50;
 
-        entries = HeapAlloc(GetProcessHeap(), 0, 64 * sizeof(*entries));
-        if (entries && SHGetFolderPathW(NULL, CSIDL_RECENT, NULL, 0, dir) == S_OK)
-        {
-            swprintf(pattern, MAX_PATH, L"%s\\*.lnk", dir);
-            if ((find = FindFirstFileW(pattern, &fd)) != INVALID_HANDLE_VALUE)
-            {
-                do
-                {
-                    if (count < 64)
-                    {
-                        swprintf(entries[count].path, MAX_PATH, L"%s\\%s", dir, fd.cFileName);
-                        entries[count++].time = fd.ftLastWriteTime;
-                    }
-                } while (FindNextFileW(find, &fd));
-                FindClose(find);
-            }
-        }
-        qsort(entries, count, sizeof(*entries), compare_recent);
-        for (i = 0; i < count && i < 15; i++)
+        start_file_menu(&recent_slot, CSIDL_RECENT, FALSE);
+        listing = collect_file_menu(&recent_slot, until);
+        count = listing ? min(listing->count, ARRAY_SIZE(paths)) : 0;
+        for (i = 0; i < count; i++)
         {
             WCHAR label[MAX_PATH], *dot;
-            lstrcpynW(label, PathFindFileNameW(entries[i].path), MAX_PATH);
+            lstrcpyW(paths[i], listing->entries[i].path);
+            menus[i] = menu;
+            lstrcpynW(label, PathFindFileNameW(paths[i]), MAX_PATH);
             if ((dot = wcsrchr(label, '.'))) *dot = 0;
-            append_menu_item_icon(menu, MF_STRING, 6000 + i, label, get_file_icon_bitmap(entries[i].path, 16));
+            append_menu_item_icon(menu, MF_STRING, 6000 + i, label, NULL);
         }
-        if (!count) AppendMenuW(menu, MF_STRING | MF_GRAYED, 5999, L"(Empty)");
+        fill_file_menu_icons(menu, menus, 6000, paths, count, until);
+        if (!count) AppendMenuW(menu, MF_STRING | MF_GRAYED, 5999,
+                                recent_slot.job ? L"Loading..." : L"(Empty)");
     }
     else
     {
@@ -2148,7 +2925,7 @@ static void show_panel_flyout(HWND parent, UINT cmd, const RECT *item_rc)
     }
 
     g_panel_menu_open = TRUE;
-    id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTALIGN, pt.x, pt.y, 0, parent, NULL);
+    id = track_start_popup(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTALIGN, pt.x, pt.y, parent);
     g_panel_menu_open = FALSE;
     DestroyMenu(menu);
     free_menu_bitmaps();
@@ -2156,7 +2933,7 @@ static void show_panel_flyout(HWND parent, UINT cmd, const RECT *item_rc)
     if (id >= 6000 && (int)(id - 6000) < count)
     {
         startmenu_view_hide();
-        ShellExecuteW(NULL, L"open", entries[id - 6000].path, NULL, NULL, SW_SHOWNORMAL);
+        ShellExecuteW(NULL, L"open", paths[id - 6000], NULL, NULL, SW_SHOWNORMAL);
     }
     else if (id == 5001)
     {
@@ -2169,7 +2946,6 @@ static void show_panel_flyout(HWND parent, UINT cmd, const RECT *item_rc)
         startmenu_view_hide();
         run_start_command(STARTMENU_CMD_NETWORK, g_tray_parent);
     }
-    HeapFree(GetProcessHeap(), 0, entries);
 }
 
 static void execute_startmenu_command(UINT cmd)
@@ -2314,15 +3090,15 @@ static void panel_key_move(HWND hwnd, WPARAM key)
 
     if (cur < 0)
     {
-        for (i = 0; i < n; i++) if (!g_panel[i].sep && g_panel[i].zone == ZONE_PROG) { next = i; break; }
+        for (i = 0; i < n; i++) if (panel_selectable(i) && g_panel[i].zone == ZONE_PROG) { next = i; break; }
     }
     else if (key == VK_DOWN || key == VK_UP || key == VK_TAB)
     {
         int step = (key == VK_UP || (key == VK_TAB && (GetKeyState(VK_SHIFT) & 0x8000))) ? -1 : 1;
         for (i = cur + step; i >= 0 && i < n; i += step)
-            if (!g_panel[i].sep && (key == VK_TAB || (g_panel[i].zone == zone || (zone == ZONE_PROG && g_panel[i].zone == ZONE_MORE)) || zone == ZONE_LOGOFF)) { next = i; break; }
+            if (panel_selectable(i) && (key == VK_TAB || (g_panel[i].zone == zone || (zone == ZONE_PROG && g_panel[i].zone == ZONE_MORE)) || zone == ZONE_LOGOFF)) { next = i; break; }
         if (next == cur && key == VK_TAB)
-            for (i = step > 0 ? 0 : n - 1; i >= 0 && i < n; i += step) if (!g_panel[i].sep) { next = i; break; }
+            for (i = step > 0 ? 0 : n - 1; i >= 0 && i < n; i += step) if (panel_selectable(i)) { next = i; break; }
     }
     else
     {
@@ -2340,7 +3116,7 @@ static void panel_key_move(HWND hwnd, WPARAM key)
             for (i = 0; i < n; i++)
             {
                 int d = abs((g_panel[i].rc.top + g_panel[i].rc.bottom) / 2 - y);
-                if (!g_panel[i].sep && g_panel[i].zone == target_zone && d < dist) { dist = d; best = i; }
+                if (panel_selectable(i) && g_panel[i].zone == target_zone && d < dist) { dist = d; best = i; }
             }
             if (best >= 0) next = best;
         }
@@ -2394,6 +3170,70 @@ static void panel_tip_create(HWND hwnd)
     SendMessageW(g_panel_tip, TTM_ADDTOOLW, 0, (LPARAM)&ti);
 }
 
+#define TIMER_HOVER_SUBMENU 201
+
+static int g_panel_sub = -1;   /* the item whose submenu is open */
+
+/* the time the mouse has to rest on an item before its submenu opens, or the open one closes */
+static void start_hover_timer(HWND hwnd)
+{
+    UINT delay = 400;
+
+    SystemParametersInfoW(SPI_GETMENUSHOWDELAY, 0, &delay, 0);
+    if (delay < 50) delay = 50;
+    if (delay > 2000) delay = 2000;
+    SetTimer(hwnd, TIMER_HOVER_SUBMENU, delay, NULL);
+}
+
+static BOOL is_panel_submenu_item(const PANEL_ITEM *item)
+{
+    return item->cmd == CMD_ALL_PROGRAMS ||
+           item->cmd == STARTMENU_CMD_RECENT_DOCS ||
+           (item->cmd == STARTMENU_CMD_CONNECT_TO && g_start.connect_to == START_MENU);
+}
+
+/* An open menu takes the mouse, but the panel beside it goes on following it: resting on another item closes the
+ * submenu, which could otherwise only be clicked away. */
+static void panel_menu_mouse_move(const MSG *msg)
+{
+    POINT pt = { (short)LOWORD(msg->lParam), (short)HIWORD(msg->lParam) };   /* of the screen, as the menu takes them */
+    int hit = -1;
+
+    if (g_panel_sub < 0 || !g_startmenu_open || !g_start.hover_open) return;
+    if (WindowFromPoint(pt) == g_startmenu_wnd)
+    {
+        ScreenToClient(g_startmenu_wnd, &pt);
+        hit = panel_hit_test(pt.x, pt.y);
+    }
+    if (hit < 0) hit = g_panel_sub;
+    if (hit == g_panel_hot) return;
+    g_panel_hot = hit;
+    InvalidateRect(g_startmenu_wnd, NULL, FALSE);
+    if (hit == g_panel_sub) KillTimer(g_startmenu_wnd, TIMER_HOVER_SUBMENU);
+    else start_hover_timer(g_startmenu_wnd);
+}
+
+static void open_panel_submenu(HWND hwnd, int idx)
+{
+    g_panel_sub = idx;
+    if (g_panel[idx].cmd == CMD_ALL_PROGRAMS)
+    {
+        RECT wnd_rc;
+        GetWindowRect(hwnd, &wnd_rc);
+        show_programs_popup_menu(hwnd, wnd_rc.left + g_zone[ZONE_MORE].right, wnd_rc.top + g_zone[ZONE_MORE].bottom);
+    }
+    else if (g_panel[idx].cmd == STARTMENU_CMD_RECENT_DOCS ||
+             (g_panel[idx].cmd == STARTMENU_CMD_CONNECT_TO && g_start.connect_to == START_MENU))
+    {
+        show_panel_flyout(hwnd, g_panel[idx].cmd, &g_panel[idx].rc);
+    }
+    g_panel_sub = -1;
+    KillTimer(hwnd, TIMER_HOVER_SUBMENU);
+    /* closed because the mouse rests on another one */
+    if (g_startmenu_open && g_start.hover_open && g_panel_hot >= 0 && g_panel_hot != idx &&
+        is_panel_submenu_item(&g_panel[g_panel_hot])) SetTimer(hwnd, TIMER_HOVER_SUBMENU, 10, NULL);
+}
+
 /* Two-column Start panel window procedure */
 static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
@@ -2438,15 +3278,38 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
         panel_tip_create(hwnd);
         if (hot != g_panel_hot)
         {
+            KillTimer(hwnd, TIMER_HOVER_SUBMENU);
             g_panel_hot = hot;
             SendMessageW(g_panel_tip, TTM_POP, 0, 0);
             InvalidateRect(hwnd, NULL, FALSE);
+            if (g_start.hover_open && hot >= 0 && is_panel_submenu_item(&g_panel[hot])) start_hover_timer(hwnd);
         }
         TrackMouseEvent(&tme);
         return 0;
     }
 
+    case WM_TIMER:
+        if (wparam == TIMER_HOVER_SUBMENU)
+        {
+            KillTimer(hwnd, TIMER_HOVER_SUBMENU);
+            if (g_panel_sub >= 0)
+            {
+                if (g_panel_hot != g_panel_sub) EndMenu();
+            }
+            else if (g_startmenu_open && !g_panel_menu_open && g_panel_hot >= 0 &&
+                is_panel_submenu_item(&g_panel[g_panel_hot]))
+                open_panel_submenu(hwnd, g_panel_hot);
+            return 0;
+        }
+        break;
+
+    case WM_MENUSELECT:
+        startmenu_view_menu_select(wparam, lparam);
+        return 0;
+
     case WM_MOUSELEAVE:
+        if (g_panel_sub >= 0) return 0;   /* the submenu has taken the mouse */
+        KillTimer(hwnd, TIMER_HOVER_SUBMENU);
         g_panel_hot = -1;
         InvalidateRect(hwnd, NULL, FALSE);
         return 0;
@@ -2458,17 +3321,12 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
     {
         int hit;
 
+        KillTimer(hwnd, TIMER_HOVER_SUBMENU);
         if (!g_startmenu_open) return 0;
         hit = panel_hit_test((short)LOWORD(lparam), (short)HIWORD(lparam));
         if (hit < 0) return 0;
-        if (g_panel[hit].cmd == CMD_ALL_PROGRAMS)
-        {
-            RECT wnd_rc;
-            GetWindowRect(hwnd, &wnd_rc);
-            show_programs_popup_menu(hwnd, wnd_rc.left + g_zone[ZONE_MORE].right, wnd_rc.top + g_zone[ZONE_MORE].bottom);
-        }
-        else if (g_panel[hit].cmd == STARTMENU_CMD_RECENT_DOCS || (g_panel[hit].cmd == STARTMENU_CMD_CONNECT_TO && g_start.connect_to == START_MENU))
-            show_panel_flyout(hwnd, g_panel[hit].cmd, &g_panel[hit].rc);
+        if (is_panel_submenu_item(&g_panel[hit]))
+            open_panel_submenu(hwnd, hit);
         else
             g_panel_press = hit;   /* the item runs when the button is released over it */
         return 0;
@@ -2488,6 +3346,7 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
         int hit;
         POINT pt = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
 
+        KillTimer(hwnd, TIMER_HOVER_SUBMENU);
         if (!g_startmenu_open) return 0;
         hit = panel_hit_test(pt.x, pt.y);
         if (hit >= 0)
@@ -2509,6 +3368,7 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
         break;
 
     case WM_KEYDOWN:
+        KillTimer(hwnd, TIMER_HOVER_SUBMENU);   /* the keyboard moves the selection now */
         if (wparam == VK_ESCAPE)
         {
             close_start_menu();
@@ -2523,15 +3383,8 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
         {
             if (g_panel_hot >= 0)
             {
-                if (g_panel[g_panel_hot].cmd == CMD_ALL_PROGRAMS)
-                {
-                    RECT wnd_rc;
-                    GetWindowRect(hwnd, &wnd_rc);
-                    show_programs_popup_menu(hwnd, wnd_rc.left + g_zone[ZONE_MORE].right, wnd_rc.top + g_zone[ZONE_MORE].bottom);
-                }
-                else if (g_panel[g_panel_hot].cmd == STARTMENU_CMD_RECENT_DOCS ||
-                         (g_panel[g_panel_hot].cmd == STARTMENU_CMD_CONNECT_TO && g_start.connect_to == START_MENU))
-                    show_panel_flyout(hwnd, g_panel[g_panel_hot].cmd, &g_panel[g_panel_hot].rc);
+                if (is_panel_submenu_item(&g_panel[g_panel_hot]))
+                    open_panel_submenu(hwnd, g_panel_hot);
                 else
                     execute_startmenu_command(g_panel[g_panel_hot].cmd);
             }
@@ -2589,6 +3442,10 @@ void startmenu_view_show(HWND tray_hwnd, const RECT *btn_rect)
     {
         return;
     }
+
+    start_programs_listing();
+    start_file_menu(&recent_slot, CSIDL_RECENT, FALSE);
+    check_shown_user(50);
 
     if (settings)
         style = settings->start_menu_style;
@@ -2671,6 +3528,7 @@ void startmenu_view_hide(void)
     }
     if (g_startmenu_wnd && IsWindowVisible(g_startmenu_wnd))
     {
+        KillTimer(g_startmenu_wnd, TIMER_HOVER_SUBMENU);
         ShowWindow(g_startmenu_wnd, SW_HIDE);
     }
     g_startmenu_open = FALSE;
@@ -3085,6 +3943,12 @@ HWND startbutton_create(HWND parent_tray, int x, int y, int width, int height)
                                          x, y, width, height,
                                          parent_tray, NULL, wc.hInstance, NULL);
 
+    if (g_startbutton_hwnd)
+    {
+        start_programs_listing();
+        start_file_menu(&recent_slot, CSIDL_RECENT, FALSE);
+        startmenu_view_user_changed();
+    }
     return g_startbutton_hwnd;
 }
 

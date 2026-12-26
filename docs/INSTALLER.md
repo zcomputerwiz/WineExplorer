@@ -19,7 +19,7 @@ development VM's source overlay for an ISO. Never run make install in
 assembled checkout and stages it with DESTDIR.
 
 Native text setup build dependencies include `build-essential`, `pkg-config`,
-`libfdisk-dev`, `libblkid-dev` and `libncurses-dev`, in addition to the Wine and
+`libfdisk-dev`, `libblkid-dev`, `libncurses-dev`, `libpam0g-dev` and `libsodium-dev`, in addition to the Wine and
 Debian live-build toolchains.
 
 Existing live-build state requires `--clean`; incremental chroot reuse is not
@@ -199,7 +199,7 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
 - **Execution Context**: Runs on second boot (`wex-oobe.service`) under `wexsetup` on Xorg `vt7`.
 - **Wizard Sequence**:
   1. *Welcome*: Windows XP Luna Blue background greeting.
-  2. *Automatic Updates*: Records the choice; applying system update policy is not implemented.
+  2. *Automatic Updates*: Records the choice; `wex-oobe.sh` applies it to Debian's packages (`20auto-upgrades`). Our own packages follow with the update service (`OPEN_STEPS.md` OS-79).
   3. *Internet Connectivity*: Checks network interface status via NetworkManager D-Bus.
   4. *User Account Creation*: Five user name fields, individual password entry dialogs.
   5. *Thank You*: Final transition summary.
@@ -330,8 +330,8 @@ key enrolled once as a Machine Owner Key through MokManager):
 
 ## 3. Milestones and Acceptance Evidence
 
-This is the imported milestone report. Its **DONE** labels have not yet been
-revalidated against the current merged branch by the automated install test.
+This is the imported milestone report. Each batch since installs on BIOS and UEFI
+(`TOOLING.md`), so what counts today is there; GRUB and GDM in the table are history.
 
 | Milestone | Description | Status | Evidence Location | Verification Summary |
 |---|---|---|---|---|
@@ -349,9 +349,9 @@ revalidated against the current merged branch by the automated install test.
 
 ## 4. Current Limitations & Missing Features
 
-1. **Text-Mode Repair Subsystem**: The "To repair Debian GNU/Linux with WineExplorer... press R" option is disabled/grayed out in Stage 1 until an automated recovery console and prefix verification tool is implemented.
-2. **Offline PackageKit Repository (`/pool`)**: Dynamic component installation (e.g. LibreOffice, Samba) from an offline optical pool repository during Stage 2 is stubbed; all default system packages are currently pre-installed in the base squashfs.
-3. **Active Directory / Domain Join**: Stage 2 and OOBE currently support Workgroup membership (`[Identification] JoinWorkgroup`); Windows Domain joining via SSSD/Realmd is not yet implemented.
+1. **Text-Mode Repair Subsystem**: The "To repair Debian GNU/Linux with WineExplorer... press R" option is not there (the welcome screen has no such line). The Recovery Console is an entry of the start menu of the installed system. `OPEN_STEPS.md` OS-89.
+2. **Offline PackageKit Repository (`/pool`)**: Dynamic component installation (e.g. LibreOffice, Samba) from an offline optical pool repository during Stage 2 does not exist; all default system packages are currently pre-installed in the base squashfs. `OPEN_STEPS.md` OS-80.
+3. **Active Directory / Domain Join**: Stage 2 and OOBE currently support Workgroup membership (`[Identification] JoinWorkgroup`); joining a domain is not possible in Setup. After the installation it is, in System Properties (`DOMAIN_JOIN.md`). `OPEN_STEPS.md` OS-86.
 # Refactor acceptance — 2026-10-13
 
 The installer now packages the same checkout's assembled Wine submodule

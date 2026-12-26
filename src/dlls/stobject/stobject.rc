@@ -21,5 +21,12 @@ BEGIN
 END
 
 
+/* @makedep: update_ready.ico */
+IDI_UPDATE_READY ICON "update_ready.ico"
+/* @makedep: update_warn.ico */
+IDI_UPDATE_WARN ICON "update_warn.ico"
+/* @makedep: update_off.ico */
+IDI_UPDATE_OFF ICON "update_off.ico"
+
 /* @makedep: stobject.rgs */
 1 WINE_REGISTRY stobject.rgs

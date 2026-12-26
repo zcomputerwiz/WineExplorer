@@ -19,7 +19,8 @@
  *   serve NAME byte|message|ovbyte SDDL SECONDS [SYNC_PREFIX]
  *                                          serve \\.\pipe\lrpc\NAME with 4 listener threads (SDDL "-" uses the
  *                                          default descriptor); prints "serving=NAME", then one
- *                                          "server tag=TAG case=CASE ..." line per client. Optional SYNC_PREFIX
+ *                                          "server tag=TAG case=CASE ..." line per client, and "note ..." lines for
+ *                                          what a missing one needs (B366). Optional SYNC_PREFIX
  *                                          gives "<SYNC_PREFIX>-<TAG>.go/.cont" for SIGSTOP tests.
  *   flush NAME TAG                         write + flush + disconnect; client sleeps 500 ms before reading
  *   msg2 NAME TAG                          message mode: two messages + flush + disconnect; client sleeps 500 ms
@@ -171,10 +172,12 @@ static int pipe_connect( HANDLE h, int overlapped )
     if (err != ERROR_IO_PENDING)
     {
         CloseHandle( ov.hEvent );
+        SetLastError( err );
         return 0;
     }
     err = GetOverlappedResult( h, &ov, &got, TRUE ) ? 0 : GetLastError();
     CloseHandle( ov.hEvent );
+    SetLastError( err );
     return !err;
 }
 
@@ -497,6 +500,8 @@ static void do_server_flush( HANDLE h, const char *tag, const char *case_name )
     DWORD err = 0;
     BOOL ok;
 
+    printf( "note flush begins tag=%s case=%s thread=%04lx\n", tag, case_name, GetCurrentThreadId() );
+    fflush( stdout );
     t0 = GetTickCount64();
     SetLastError( 0xdeadbeef );
     ok = FlushFileBuffers( h );
@@ -894,8 +899,18 @@ static DWORD WINAPI serve_thread( void *arg )
 
     for (;;)
     {
-        if (!pipe_connect( ctx->h, ctx->overlapped )) return 0;
-        if (read_exact_ex( ctx->h, req, sizeof(req), &err, ctx->overlapped, 10000 ))
+        if (!pipe_connect( ctx->h, ctx->overlapped ))
+        {
+            printf( "note connect failed err=%lu thread=%04lx: this instance ends\n", GetLastError(), GetCurrentThreadId() );
+            fflush( stdout );
+            return 0;
+        }
+        if (!read_exact_ex( ctx->h, req, sizeof(req), &err, ctx->overlapped, 10000 ))
+        {
+            printf( "note no request err=%lu thread=%04lx\n", err, GetCurrentThreadId() );
+            fflush( stdout );
+        }
+        else
         {
             copy_tag_str( tag, req + 1 );
             switch (req[0])
@@ -1002,7 +1017,13 @@ static DWORD WINAPI serve_thread( void *arg )
                 fflush( stdout );
                 ctx->h = CreateNamedPipeA( ctx->path, ctx->open_mode, ctx->pipe_mode, PIPE_UNLIMITED_INSTANCES,
                                            4096, 4096, 0, ctx->use_sa ? &ctx->sa : NULL );
-                if (ctx->h == INVALID_HANDLE_VALUE) return 0;
+                if (ctx->h == INVALID_HANDLE_VALUE)
+                {
+                    printf( "note no new instance err=%lu thread=%04lx: this one ends\n", GetLastError(),
+                            GetCurrentThreadId() );
+                    fflush( stdout );
+                    return 0;
+                }
                 continue;
 
             case 'R':
@@ -1050,7 +1071,11 @@ static DWORD WINAPI serve_thread( void *arg )
                 break;
             }
         }
-        DisconnectNamedPipe( ctx->h );
+        if (!DisconnectNamedPipe( ctx->h ))
+        {
+            printf( "note disconnect failed err=%lu thread=%04lx\n", GetLastError(), GetCurrentThreadId() );
+            fflush( stdout );
+        }
     }
 }
 
