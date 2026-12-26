@@ -138,13 +138,15 @@ still installs what it had checked.
    a crash or the time limit `wex-update-end` (`ExecStopPost=`, a shell script) restarts only when the mark is gone.
 2. **Everything is checked again, as root, directly before dpkg:** the signature of `InRelease`, the hash of each list, the hash of every `.deb`, Debian's dependencies included. APT itself does not look at files that are already there
    (measured), and after a power cut a file can have its full size and wrong contents.
+   **The clock** may be wrong here, and nothing sets it. With an empty battery it says 1970: the index is from the future, and `sqv`, which has no option for the time, calls the key "not live". When the clock is before the time at which the set was made, it is wrong for certain. Only then the dates are judged as at that
+   time, and instead of the signature each `InRelease` is compared, bit by bit, with the file whose signature was found good then (`staged/signed.json`, root's like the set). The computer's clock is not touched: if it had been ahead when the set was made, that would spoil a right one.
 3. The set to be installed is worked out again without a network. A smaller set is fine, since `unattended-upgrades` may have installed one of the dependencies by now. If something is needed that was not downloaded and checked, nothing is installed and the computer starts normally.
    Other people's packages do not decide: when ours were left broken, APT's repair (`-f install`) is simulated first and refused if it touches anything outside the verified set; when APT refuses because of a foreign package, `dpkg -i` installs the verified files of ours, after a try with `--no-act`. Then the rest of the set follows, a newer
    keyring for example. It counts as installed only when dpkg says that everything promised is there and whole.
 4. `dpkg` through APT with our configuration. The packages' own scripts **do not touch the machine's hives**: they leave a mark. `setup-machine-root.sh` needs session 0 for that, which hangs on `multi-user.target` and does not run
    here; root's own server cannot open the machine's keys (B81).
 5. **At most two attempts, both in this boot.** If ours stay broken after the second, the version before is installed again there and then (section 8).
-6. Restart or turn off, as asked for.
+6. Restart or turn off, as asked for. "Install and turn off" is a restart into this boot, which ends with off.
 
 **At the next ordinary start** three units run before the logon screen:
 
@@ -152,11 +154,15 @@ still installs what it had checked.
   (`RemainAfterExit=`), because the machine's step and package scripts restart session 0.
 - `wex-update-finish.service` does the machine's step once per update, not once per package, and removes the mark. It has `Wants=` and `After=` on `wex-session0.service`, not `Requires=`: the step restarts session 0 itself, and systemd would restart this unit in the
   middle of its work. It also comes after `wex-session0-services.service`, which runs `wineboot --init` on the same hives.
-- `wex-update-check.service`, after it, succeeds only if the machine's step is done. A failed step no longer shows in dpkg's state, as it did while the packages did it themselves. It is repeated once.
+- `wex-update-check.service`, after it, succeeds only if the machine's step is done. A failed step no longer shows in dpkg's state, as it did while the packages did it themselves. It runs the step **once** at most: `wex-update-finish.service` has had its turn in the same start, and the next start has another. The other way, two runs of 15 minutes and 35 minutes for the unit, would keep a person
+  before a dark screen for 50 minutes in one start. In Safe Mode, which leaves `finish` out, this is the only run; so it is ordered after session 0 as well.
 - `lightdm.service` has `Requires=` and `After=` on the last, through a drop-in; "before" alone would not hold it back when the check fails. Safe Mode starts `display-manager.service` too and is held in the same way.
 
 **How our packages are judged.** dpkg's error flag and state word, asked with `dpkg-query`, which reads an interrupted run's journal too. `ok` with `installed` or `triggers-*` is good, `config-files` and `not-installed` are "not there", everything else is broken. The wanted word (`hold`) says nothing. Only ours are asked. The desktop's three (`wineexplorer`, `wexcomp`,
 `wineexplorer-session`) decide about the start; the keyring and Vintner's packages are repaired like them but never hold anybody back.
+
+**A set that is there is not a set that waits.** `staged/` stays after a successful update, because the next way back is made of it. It is installed by itself only when none of our installed packages is newer than it and it has the packages that are broken. If somebody has installed something newer by hand since, session 0 may have run with that, and
+then only a person may go back; "Try again" does not go back under that name either. In the repair path `dpkg` gets no package that is installed in a higher version, and `--refuse-downgrade`. Only an order to go back goes down.
 
 **What is counted, and where.** `offline-record` belongs to `wex-update-offline` alone; the service writes its `state` file from memory and could bring an old number back. There are numbers for installing, going back, the machine's step, and one for the restarts that a check has ordered, whatever the others say. Each is written, with `fsync`, before the attempt.
 **No record, no attempt and no restart.** Only a healthy start sets them back.
@@ -175,6 +181,7 @@ They must never lock anyone out of a computer whose packages are fine:
 | Only the keyring or a package of Vintner's broken | Repaired as below; at the end a warning | Starts |
 | Ours broken and another program works with dpkg | Waits up to 10 minutes; never restarts while it runs | As below, or the screen |
 | Ours broken or of two releases | `dpkg --configure -a` (its exit code is no answer), then the staged set again in an update boot while attempts are left, then the version before if session 0 has not run with the new one | Never on a mixture: session 0 does not start either |
+| The same, but something of ours is newer than the staged set, or the broken package is not in it | `dpkg --configure -a`, no restart, nothing older | Screen |
 | Going back was cut off | It goes on, never forward to the version that was given up | Starts with the version before |
 | The number cannot be written or read | No restart, no attempt | Screen, with "Go back" gray |
 | Machine's step not done | Once more in the same start | Starts / screen |
@@ -236,7 +243,7 @@ For a company or a school one computer with `apt-cacher-ng` does the same job to
   - **After a logon screen was shown: only by hand**, with the sentence that settings made since then may be lost or not understood.
   - The shield says once to each user that the update was taken back (`error_code` `taken_back`), and Windows Update shows it until the next good check.
   - `previous/` holds exactly what was installed when the new set was staged, taken from the last staged set, which stays for this. Their index has expired by the time they are needed. So their hashes are in its manifest, readable and writable by root only, from when they were checked for the first time, and are compared with that.
-  - **The first update after an installation from the ISO has no version before**, because those files were never in our cache. Proposal, not built: Setup copies the `.deb` files of our packages (three, the keyring, Vintner's; about 520 MB, 300 after the split of U4) from the medium's pool to `/var/lib/wineexplorer/update/keep/archives` and writes
+  - **The first update after an installation has no way back**, because no `.deb` of the installed version is on the computer: they were never in our cache. If that update fails for good, the failure screen is all there is. **This has to be decided before U5** (section 10, point 5). Proposal, not built: Setup copies the `.deb` files of our packages (three, the keyring, Vintner's; about 520 MB, 300 after the split of U4) from the medium's pool to `/var/lib/wineexplorer/update/keep/archives` and writes
     `keep/manifest.json` with name, version, size and SHA-256 for each, both root's. `wex-update-apt stage` already takes them from there into the first `previous/` and removes the folder. With less than 10 GB free Setup leaves it out.
   - The version that was removed is written down and **refused from then on**; otherwise the next night installs it again. A higher one is taken.
 - **What a release has changed stays changed** when its packages go: the machine's hives, the accounts map, the protected records, the prefixes of the users. So this is a rule for every release: **a new format may be written only if the stable release before can read it.** A new format thus needs two releases, one that
@@ -288,6 +295,8 @@ U1 to U5 before the first release, U6 and U7 after it. U4 before U5, since the s
    fees for traffic, a release page of a code host, a small server of your own.
 3. **The keys:** the main key on a hardware token or an encrypted stick, with a copy in a second place.
 4. **Who releases:** the proposal is that the release machine builds only what you have signed (a signed tag), so that nothing reaches users without you, whatever agents have committed. That costs you one signature per release.
+5. **A way back for the first update** (due before U5, because it is Setup that has to do it, and computers installed without it never get it for their first update). Setup leaves its three files, `wineexplorer`, `wexcomp` and `wineexplorer-session`, in `/var/lib/wineexplorer/update/keep/`: about half a gigabyte on every computer until the second update has come
+   (300 MB after the split of U4). Without it, a first update that fails ends at the failure screen, with "Go back" gray. Proposal: yes, except with less than 10 GB free. The update service can use the folder already (section 8).
 
 ## 11. Open, to be measured in U1 and U2
 
