@@ -595,10 +595,25 @@ The milestone was written before the jobs. What it does on the desktop, in the t
 - **The network icons**: the worker reads the traffic as well as the connections, and the window waits two seconds for it at its end.
   The list of wireless networks opens in a process of its own from the tray.
 
-Wine lists folders under one lock for the whole process, so while a listing hangs any listing on the shell's thread waits as well. That
-is so in a first logon, when `shellfolders.c` makes the folder shortcuts "My Pictures" and the like: a Desktop that hangs then holds up
-the taskbar. Kernel32 has such a lock too, for all .ini files: while a job reads the `desktop.ini` of a folder that a shortcut on the
-desktop points to and that does not answer, the shell's start waits for it (seen 2026-12-25 with `ui-freeze-preload.c`; not repaired).
+A folder that is not there, or has nothing at all in it, as the place of a share that is not mounted, counts as "not read" for the
+places of its files (`files_are_known`): they stay stored and their cells free until the folder is back.
+
+Two locks in Wine made the shell's thread wait although only a job was held; both are mended with this batch, and the test above has a
+case for each (no taskbar before):
+
+- ntdll listed all folders of a process under one lock (B383). In a first logon `shellfolders.c` makes the folder shortcuts "My
+  Pictures" and the like on the shell's thread, so a Desktop that hung held up the taskbar.
+- kernel32 opened every .ini file under one lock (B388): a job that read the `desktop.ini` of a folder that a shortcut on the desktop
+  points to, and that does not answer, held up the shell's start. Still so: an .ini file that opens but then does not give its contents,
+  and one that is **written** on a share that does not answer, stop every other .ini access of the process.
+
+What is left there (B389): the job that lists a desktop folder also asks for the picture of each file, and for a shortcut that looks at its
+target. While one shortcut's target does not answer, the taskbar, the special icons and the other desktop folder's files are there, but
+none of the files next to the shortcut. The names would have to come first, with general pictures, and the pictures from a second job.
+
+`watch_desktop` opens the user's Desktop, the Public Desktop and the registry's notifications on one thread, one after the other. While
+the user's Desktop hangs, changes in the Public Desktop and of the settings are therefore not noticed; F5 shows them. A thread for each
+would mend that.
 
 Still on the shell's thread: New Folder and New Text Document on the desktop; the pictures of the pinned and frequent programs in the
 Start panel, now also those of the registered browser and mail program; the list of wireless networks when the Start menu opens it;

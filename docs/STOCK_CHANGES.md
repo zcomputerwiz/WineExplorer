@@ -12969,6 +12969,7 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
   (`abort_thread`) unlocks them. Before, a thread that `TerminateThread` ended in a server call inside such a section kept `fd_cache_mutex` or `virtual_mutex` locked, and the program froze.
 - Not covered: locks that are taken with `mutex_lock` alone, without a section; there the signal that ends the thread is not blocked.
 - Test: `test_terminate_handle_threads` in `dlls/kernel32/tests/thread.c`.
+
 ## ntdll: folder listings do not wait for each other (B383, Wine branch `claude/dir-mutex`, 2026-12-25)
 
 - `dlls/ntdll/unix/file.c` (`NtQueryDirectoryFile`, `pin_directory`, `get_dir_cache_entry`), `server.c` (`server_get_unix_fd_locked`, `server_call_with_cleanup`): on Linux the one lock for all directory queries is
@@ -12977,3 +12978,10 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
   refused (some containers) the way goes through `/proc/self/fd`, which costs about half of a listing's processor time again.
 - A query returns what it has after about 50 ms: signals stay blocked during it, and a slow share would hold up `SuspendThread` for the whole buffer.
 - Other systems than Linux keep the old way with the lock.
+
+## kernel32: profile files are opened for reading before the lock is taken (B388, Wine branch `claude/ini-open-unlocked`, 2026-12-25)
+
+- `dlls/kernel32/profile.c` (`PROFILE_OpenHandle`, `PROFILE_LockForReading`, `PROFILE_SetCurrent`, split from `PROFILE_Open`): the one lock for all .ini files of a process is taken
+  when the file is open, not before. To open a file on a share that does not answer can take minutes, and every other .ini access waited for it.
+- Unchanged: a file is opened under the lock to be written, so that two threads that make the same file do not lose each other's entries; the contents are read under the lock. Limits: row B388.
+- Test: `dlls/kernel32/tests/profile.c`; `scripts/wexbuild-root/x11-desktop-late.sh` (a shortcut to a folder that does not answer).
