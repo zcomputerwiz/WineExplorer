@@ -12834,26 +12834,31 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - Test: `dlls/advapi32/tests/eventlog.c` (`test_wex_eventlog_client`), 64- and 32-bit against live `wevtsvc`.
   `NotifyChangeEventLog` and full `OpenBackupEventLog` record reading were not implemented in this step.
 
-## server, win32u, wow64win, user32: GetGuiResources (2026-12-26)
+## server, win32u, wow64win, user32, taskmgr: GetGuiResources without per-object server calls (2026-12-26)
 
 - Protocol change (additions at the end of `server/protocol.def` only; bumps `SERVER_PROTOCOL_VERSION` via
-  `tools/make_requests`, regenerating `server/request.h`, `server/request_handlers.h`, `server/trace.c`,
-  `include/wine/server_protocol.h`):
+  `tools/make_requests`, regenerating `include/wine/server_protocol.h`, `server/request_handlers.h`, and
+  `server/request_trace.h`):
   - `get_gui_resources`: takes a process handle (checked with `PROCESS_QUERY_LIMITED_INFORMATION`) and `flags`
     (`GR_GDIOBJECTS`, `GR_USEROBJECTS`, `GR_GDIOBJECTS_PEAK`, `GR_USEROBJECTS_PEAK`); returns `count`.
-  - `set_gdi_resource_count`: publishes the calling process's current and peak GDI handle counts from `win32u`.
-- `server/process.h`, `server/user.c`: added `user_handles`, `user_handles_peak`, `gdi_handles`, `gdi_handles_peak`
-  to `struct process`; updated `user_handles` / `user_handles_peak` in `alloc_user_entry`, `free_user_entry`, and
-  `set_user_handle_owner`; added `DECL_HANDLER(get_gui_resources)` and `DECL_HANDLER(set_gdi_resource_count)`.
-- `dlls/win32u/gdiobj.c`, `main.c`, `win32u.spec`, `win32syscalls.h`, `include/ntuser.h`, `dlls/wow64win/user.c`:
-  tracked `gdi_res_count` / `gdi_res_peak` in `alloc_gdi_handle` / `free_gdi_handle`, published to the server
-  after unlocking `gdi_lock`, enabled `NtUserGetGuiResources(ptr long)` syscall and its 32-bit WoW64 thunk.
-- `include/winuser.h`: added `GR_GDIOBJECTS` (0), `GR_USEROBJECTS` (1), `GR_GDIOBJECTS_PEAK` (2),
-  `GR_USEROBJECTS_PEAK` (4).
-- `dlls/user32/resource.c`: `GetGuiResources` forwards to `NtUserGetGuiResources`.
-- Test: `dlls/user32/tests/resource.c` (`test_GetGuiResources`), 64- and 32-bit (including
-  `PROCESS_QUERY_LIMITED_INFORMATION` handle check). Task Manager's grayed columns (`programs/taskmgr/taskmgr.c:537`)
-  were not changed in this item. Cross-process GDI/USER count was not tested from a second process.
+  - `set_gdi_handles_addr` (replaces Round 1's `set_gdi_resource_count`): registers the calling process's
+    `unsigned int[2]` (`{ current, peak }`) address on the unix side once per process (validated non-null,
+    4-byte aligned, no overflow).
+- `server/process.h`, `server/process.c`, `server/user.c`: replaced `gdi_handles`/`gdi_handles_peak` with
+  `client_ptr_t gdi_handles_addr`; explicitly zeroed `user_handles`, `user_handles_peak`, and `gdi_handles_addr`
+  in `create_process` (fixing Round 1's `0x55555555` uninitialized `alloc_object` fill). `get_gui_resources`
+  reads `{ current, peak }` with `read_process_memory` only on demand, returning 0 on a GDI-less, exiting, or
+  unreadable target without waiting (`clear_error()`).
+- `dlls/win32u/gdiobj.c`: keeps `static unsigned int gdi_res_counts[2]` updated under `gdi_lock` with zero
+  server calls in `alloc_gdi_handle` / `free_gdi_handle`; calls `set_gdi_handles_addr` once in
+  `init_gdi_shared()` before the WoW64 early return.
+- `programs/taskmgr/taskmgr.c`, `programs/taskmgr/taskmgr.rc`: removed the forced `FALSE` override and
+  `WS_DISABLED` flags on `IDC_USEROBJECTS` and `IDC_GDIOBJECTS` so the two columns are enabled and show values.
+- Tests: `dlls/user32/tests/resource.c` (`test_GetGuiResources`, `test_GetGuiResources_cross_process` with
+  `PROCESS_QUERY_LIMITED_INFORMATION`), 64- and 32-bit (`171 tests, 0 failures`). Verified 1,000,000 brush
+  create/delete benchmark matches `f0ba712a` (64-bit ~121 ms vs ~72.2 s in Round 1; 32-bit ~245 ms vs ~72.0 s
+  in Round 1), pure non-GDI child returns 0, `SIGSTOP`-stopped process reads immediately without waiting, and
+  Task Manager displays live USER/GDI counts.
 
 ## kernel32: WTSGetActiveConsoleSessionId shares WTSEnumerateSessionsW (2026-12-26)
 
