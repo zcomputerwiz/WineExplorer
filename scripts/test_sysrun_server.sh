@@ -244,6 +244,7 @@ s0_journal       s0_base            n   s0
 s0_x0            s0_base            l   lab
 s0_x1lab         s0_base            l   lab
 s0_accounts_svc  s0_base            n   s0
+s0_ask_server    s0_base,c5_build   n   s0
 s0_accounts_chain s0_base,c5_build  2   s0
 s0_netapi_lab    s0_base,c5_build   l   lab
 gp_registry      s0_base            2   gp
@@ -12638,6 +12639,50 @@ ok st_service_manager_loop_in_a_session_does_not_fail
 kill_servers
 true; ); section_leave $?; fi
 STD_SID_ANCHOR=1
+if section s0_ask_server; then set +e; ( section_enter
+# What only the server knows is asked there, not guessed. (1) Is there a session 0: while session 0 runs and its service
+# manager does not yet, its pipes are "not found", which is not "no session 0" (B128). NetUser* then fails; it never answers
+# with a list of its own. (2) Who may set a service's protection (SERVICE_CONFIG_LAUNCH_PROTECTED): an elevated
+# administrator, not a program of his whose integrity was lowered, although Administrators is still enabled in its token.
+kill_servers; s0_stop; s0_start
+! s0_services_live || fail "s0_ask_server: session 0's service manager runs already"
+OUT="$(as_wine "$STD" "$ROOT/probes/netapi64.exe" list)"
+! s0_services_live || fail "s0_ask_server: a user's program started session 0's service manager"
+[ "$(sed -n 's/^status=\([0-9]*\).*/\1/p' <<<"$OUT")" = 1722 ] ||
+    fail "s0_ask_server: NetUserEnum while session 0's service manager does not run yet: $OUT"
+ok s0_ask_server_no_list_of_its_own_while_session0_starts
+s0_services_up
+x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/protsvc64.exe" "$SRC/scripts/bwo10-service-probe.c" -ladvapi32 -lntdll || fail "s0_ask_server: cannot build the probe"
+ASKP="$ROOT/probes/protsvc64.exe"
+ask_el()   # NAME ARGS...: the probe as ADM's elevated process; its output
+{
+    local name="$1" out="/tmp/wexask.$1.txt"; shift
+    rm -f "$out"
+    run_as "$ADM" install -d -m 0755 "/home/$ADM/wexel"; run_as "$ADM" cp "$ASKP" "/home/$ADM/wexel/protsvc.exe"
+    el_cmd "ask_$name" "$ADM" "$(winpath /home/$ADM/wexel/protsvc.exe) $* --out $(winpath "$out")"
+    tr -d '\r' < "$out" 2>/dev/null; rm -f "$out"
+}
+ask_done() { s0_wine "$ASKP" delete WexAskProt >/dev/null || true; }
+ask_fail() { echo "$OUT" >&2; ask_done; el_down "$ADM"; fail "s0_ask_server: $1"; }
+s0_wine "$ASKP" install WexAskProt 0 | tr -d '\r' | grep -q '^ROW launch-protected 0 | ok' || fail "s0_ask_server: SYSTEM of session 0 cannot set the protection"
+s0_wine "$ASKP" grant WexAskProt | tr -d '\r' | grep -q '^ROW grant | ok' || fail "s0_ask_server: the test service's descriptor"
+ok s0_ask_server_protection_set_by_system
+OUT="$(as_wine "$STD" "$ASKP" set WexAskProt 0)"
+grep -q '^ROW set launch-protected 0 | error 5' <<<"$OUT" && grep -q '^ROW set delayed-autostart 0 | ok' <<<"$OUT" || ask_fail "a standard user and the protection"
+ok s0_ask_server_protection_refused_to_a_user
+el_up "$ADM"
+OUT="$(ask_el full set WexAskProt 0)"
+grep -q '^ROW set launch-protected 0 | ok' <<<"$OUT" || ask_fail "an elevated administrator cannot set the protection"
+ok s0_ask_server_protection_set_by_an_elevated_administrator
+OUT="$(ask_el medium medium set WexAskProt 0)"
+grep -q '^ROW caller-administrators | member' <<<"$OUT" && grep -q '^ROW set delayed-autostart 0 | ok' <<<"$OUT" ||
+    ask_fail "the administrator's program at Medium integrity is not what this test needs"
+grep -q '^ROW set launch-protected 0 | error 5' <<<"$OUT" || ask_fail "an administrator's program at Medium integrity set the protection"
+ok s0_ask_server_protection_refused_at_medium_integrity
+ask_done
+el_down "$ADM"
+kill_servers
+true; ); section_leave $?; fi
 if section s0_accounts_svc; then set +e; ( section_enter
 # Local Accounts (docs/LOCAL_USERS_DESIGN.md): the service wexaccounts means something only in session 0 (its pipes are the
 # bridge's, its helper is the machine's), so it is auto-started there and nowhere else (WexStartInSession0Only): a session
