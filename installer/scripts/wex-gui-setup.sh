@@ -28,7 +28,7 @@ wex_setup_prepare_user
 chown wexsetup:adm /var/log/wineexplorer-setup.log
 chmod 660 /var/log/wineexplorer-setup.log
 
-# ("machine" shows nothing and can do without the screen)
+# ("machine" can do without Xorg: what it shows is the text screen below)
 wex_setup_start_xorg || { [ "$STAGE" = machine ]; rm -f "$WEX_SETUP_LAST"; }
 
 if [ "$STAGE" = gui ]; then
