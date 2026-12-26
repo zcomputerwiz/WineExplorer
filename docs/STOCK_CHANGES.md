@@ -12808,9 +12808,9 @@ servers know, and everything that would install, download, buy or set an account
 
 - `dlls/installservice` (new): `Windows.ApplicationModel.Store.Preview.InstallControl.AppInstallManager` (`IAppInstallManager` to `7`) and `AppInstallOptions`. The lists of installations are
   empty; `StartAppInstallAsync`, `StartProductInstallAsync`, `UpdateAppByPackageFamilyNameAsync`, `Restart`, `Cancel`, `Pause`, the entitlements and the questions whether a product may be
-  installed or applies are `E_NOTIMPL` in all their forms. A search for updates answers "none" without having looked anywhere. `AutoUpdateSetting` and `AcquisitionIdentity` keep what was set, in the object only.
+  installed or applies are `E_NOTIMPL` in all their forms. A search for updates ends with an error (`E_NOTIMPL` as the result of the operation), because nobody looks, and "none found" would tell the user that everything is up to date. `AutoUpdateSetting` is "disabled" and cannot be set; `AcquisitionIdentity` keeps what was set, in the object only. `IsStoreBlockedByPolicyAsync` does not look at the policy `RemoveWindowsStore` yet.
   `ItemCompleted` and `ItemStatusChanged` take handlers and are never raised.
-- `dlls/windows.applicationmodel.store` (new): `Windows.ApplicationModel.Store.Preview.StoreConfiguration`: no web account, no purchase policy, no manufacturer's data, nothing can be pinned; every setter is `E_NOTIMPL`.
+- `dlls/windows.applicationmodel.store` (new): `Windows.ApplicationModel.Store.Preview.StoreConfiguration`: no web account, no purchase policy, no manufacturer's data, nothing can be pinned; every setter is `E_NOTIMPL`. The policy `RequirePrivateStoreOnly` is not looked at yet.
 - `dlls/windows.security.integrity` (new): `Windows.System.Profile.WindowsIntegrityPolicy`: not in S mode, as Windows 11 26300 answers when it is not.
 - `dlls/windows.applicationmodel/packagecatalog.c` (new): `PackageCatalog`. Its handlers are kept, but its events are not raised yet when a package is installed or removed; adding and removing
   optional and resource packages is `E_NOTIMPL`.
@@ -12819,5 +12819,5 @@ servers know, and everything that would install, download, buy or set an account
 - `include/wine/winrt_vector.h`: lists of objects tell their interfaces, their trust level and, when the module gives the name of the elements' class (`type`), their own class name, as measured on Windows 11
   26100 with the list of `User.FindAllAsync` (Windows lists `IWeakReferenceSource` besides, which ours do not have).
 - `include/wine/winrt_async.h`: one finished operation for every kind of result, now with booleans; the separate one for numbers (`WINRT_ASYNC_U32`) is gone.
-- Tests: `installservice:install`, `windows.applicationmodel.store:store`, `windows.security.integrity:integrity`, `twinapi.appcore:twinapi` (`check_user_find_all`, `test_UserPicker`),
+- Tests: `installservice:install` and `windows.applicationmodel.store:store` (on Wine only: on Windows they would change settings of the Store and start real updates), `windows.security.integrity:integrity`, `twinapi.appcore:twinapi` (`check_user_find_all`, `test_UserPicker`),
   `windows.applicationmodel:model`, `windows.security.authentication.web.core:web_core`.
