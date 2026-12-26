@@ -10,7 +10,10 @@ STAGE=$(wex_setup_stage)
 case "$STAGE" in oobe|cleanup) ;; *) exit 0 ;; esac
 SETUP_DIR=/etc/wineexplorer/setup
 # oobe.exe was done, its accounts are made, and the power went before the runner could say so: it must not make them again
-[ ! -e "$SETUP_DIR/stage-oobe-done" ] || STAGE=cleanup
+if [ "$STAGE" = oobe ] && [ -e "$SETUP_DIR/stage-oobe-done" ]; then
+    STAGE=cleanup
+    wex_setup_renew_homes || echo "warning: an account's files may be incomplete" >&2
+fi
 
 echo "=== Starting WineExplorer Out-of-Box Experience (OOBE; stage $STAGE) ==="
 

@@ -213,6 +213,21 @@ disk $'gui\n'; mkdir -p "$E/skel/.wine/drive_c/windows/system32"; : > "$E/skel/.
 disk $'machine\n'; answers setup/; template own; : > "$E/skel/.wine/drive_c/windows/system32/kernel32.dll"; old "an empty kernel32.dll in the template, in machine" 0
 disk ""; answers ""; template linked; old "an empty stage, the machine root begun" 0
 
+# ---- the power went after oobe.exe was done, before the runner's sync: the new account's files have names and no contents ------------------
+for stage in oobe cleanup; do      # (in "cleanup" the runner had synced: nothing is touched)
+    disk gui; CUT=0; start; H="$T/disk/home.u/alice"
+    { grep -v '^alice:' "$E/passwd"; echo "alice:x:4242:4242::/home/alice:/bin/bash"; } > "$T/state/passwd"; cat "$T/state/passwd" > "$E/passwd"
+    mkdir -p "$H/.wine/drive_c"; : > "$H/.wine/user.reg"; : > "$H/.bashrc"; echo "alice's" > "$H/.profile"; chown -R 4242:4242 "$H"
+    echo "the template's" | tee "$E/skel/.bashrc" > "$E/skel/.profile"
+    echo "$stage" > "$E/wineexplorer/setup/stage"; touch "$E/wineexplorer/setup/stage-oobe-done"; echo off > "$E/wineexplorer/setup/automatic-updates"
+    echo alice > "$T/state/accounts"; finish; line=$(wrong | tr '\n' ';')
+    if [ "$stage" = oobe ]; then
+        [ ! -e "$H/.wine" ] || line="$line the empty user.reg is left;"
+        [ "$(cat "$H/.bashrc" "$H/.profile")" = "the template's"$'\n'"alice's" ] && [ "$(stat -c %u "$H/.bashrc")" = 4242 ] || line="$line .bashrc is '$(cat "$H/.bashrc")' of $(stat -c %u "$H/.bashrc");"
+    else [ -e "$H/.wine/user.reg" ] && [ ! -s "$H/.bashrc" ] || line="$line files of an account that were on the disk are touched;"; fi
+    if [ -z "$line" ]; then pass "an account whose files are empty, found in $stage"; else fail "an account whose files are empty, found in $stage: $line"; fi
+done
+
 # ---- a step that fails ----------------------------------------------------------------------------------------------------------
 # the stage stays, no restart by itself, no logon screen, and the reason is on the screen, in the journal and on the serial port; once the cause
 # is gone the next start finishes the installation

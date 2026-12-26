@@ -113,6 +113,22 @@ wex_setup_prepare_user() {
     chmod 644 /etc/wineexplorer/setup/* 2>/dev/null || true
 }
 
+# OOBE was done and the power went before the runner's sync: the accounts and the names of their files are on the disk, the contents may not
+# be, and an empty user.reg is an account without settings. Nobody has logged on yet, so a prefix in a home folder is only the template's
+# copy: it goes, and the first logon makes it from the template, whole (wex_init_prefix). The template's other files are filled again.
+wex_setup_renew_homes() {
+    local name uid home file own skel=${WEX_SKEL:-/etc/skel}
+    while IFS=: read -r name _ uid _ _ home _; do
+        [ "$uid" -ge 1000 ] && [ "$uid" -lt 60000 ] && [ -d "$home/.wine" ] && [ ! -L "$home/.wine" ] && [ ! -L "$home" ] || continue
+        echo "The home folder of $name may be incomplete (a power failure?): it gets the template's files again."
+        rm -rf --one-file-system -- "$home/.wine"
+        for file in "$skel"/.[!.]*; do
+            own=$home/${file##*/}
+            if [ -f "$file" ] && [ -s "$file" ] && [ -f "$own" ] && [ ! -L "$own" ] && [ ! -s "$own" ]; then cat -- "$file" > "$own"; fi
+        done
+    done < <(getent passwd)
+}
+
 wex_setup_start_xorg() {
     local ready_fd display_number i
     X_PID=""
