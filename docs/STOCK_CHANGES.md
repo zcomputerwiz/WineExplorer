@@ -12493,3 +12493,19 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   22), with the kind of frame, dark mode, the border's colour and whether the window is maximized or full screen, as `winex11.drv` does with
   `_WEX_DWM_MARGINS`. With an older compositor, or without `DwmFrameEffects`, nothing is sent and nothing changes.
 - Test: `scripts/wexbuild-root/wayland-dwm-frame.sh`.
+
+## winewayland: the screen and the input for the administrator's consent prompt (BINT-103) (2026-12-25)
+
+- `dlls/winewayland.drv/wayland_exclusive.c` (new), `wayland_surface.c` (one call), `waylanddrv.h`, `Makefile.in`, `wex-window-v1.xml` (version 23): a
+  process on the desktop `WinSta0\Winlogon`, except the desktop's own `explorer.exe`, asks the compositor before its first window for the screen and the
+  input alone (`wex_exclusive_v1`), as `winex11.drv/secure.c` takes them on X11. The compositor dims the rest and gives it no input, and
+  ends that when the process ends.
+- The compositor grants it only to a process whose effective group is the one that `/etc/wineexplorer/sysrun.conf` names; the kernel tells
+  it the group.
+- Without the protection (an older compositor, another one, refused) the window is shown as before, and a line on stderr says so, whatever
+  `WINEDEBUG` is. The elevation broker's log goes to the same place.
+- With `PromptOnSecureDesktop` 0 the prompt is on the ordinary desktop and nothing of this happens, as on X11.
+- Limits: programs that run with the system group may take the screen too (on Windows only SYSTEM gets that desktop). A program of the same user can
+  still attack the compositor's process, or draw a window that looks like the prompt. The on-screen keyboard and remote control have no
+  effect on the prompt. The compositor sets no limit in time: the broker ends the prompt, and Ctrl+Alt+F1 to F12 keep working.
+- Test: wexcomp `tests/wex/run-consent.sh`.
