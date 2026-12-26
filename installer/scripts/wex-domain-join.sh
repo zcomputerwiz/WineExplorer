@@ -28,6 +28,19 @@
 # that finds the domain's controllers (the machine's resolver pointed at the domain's DNS).
 set -u
 
+# the shared library (scripts/lib/wex-common.sh): installed, else in the repository this script is in
+for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/../../scripts/lib/wex-common.sh"; do
+    [ -r "$wex_lib" ] && . "$wex_lib" && declare -F wex_wine_overrides >/dev/null && break
+done
+# After an update that was cut off this script can be newer than the library: it needs one with the newest function, and does nothing without.
+if ! declare -F wex_wine_overrides >/dev/null; then
+    wex_lib="wex-common.sh is missing or older than this program (an update that was cut off?): install wineexplorer-session again"
+    # (the services' caller reads an answer: ERROR_GEN_FAILURE)
+    case "${1:-}" in serve*) printf 'status=31\nmessage=%s\n' "$wex_lib"; exit 0 ;; esac
+    echo "wex-domain-join: $wex_lib" >&2
+    exit 1
+fi
+
 ETC=${WEX_JOIN_ETC:-/etc}
 HERE=$(dirname -- "$(readlink -f -- "$0")")
 STATE_TOOL=${WEX_DOMAIN_STATE:-/usr/local/bin/wex-domain-state.sh}
@@ -161,31 +174,31 @@ refresh_state()
     id -u wexsys >/dev/null 2>&1 && command -v systemd-run >/dev/null 2>&1 && [ -x "$WEX_S0_RUN" ] || return 0
     out=$(mktemp) || { note "warning: the state for Windows programs was not updated (no temporary file)"; return 0; }
     timeout 90 systemd-run --quiet --wait --collect --pipe -p WorkingDirectory=/ \
-        "$WEX_S0_RUN" --unix WINEDEBUG=-all 'WINEDLLOVERRIDES=mscoree,mshtml=;winemenubuilder.exe=d' \
+        "$WEX_S0_RUN" --unix WINEDEBUG=-all "WINEDLLOVERRIDES=$(wex_wine_overrides quiet)" \
         "$STATE_TOOL" > "$out" 2>&1 ||
         note "warning: the state for Windows programs was not updated: $(tr '\n' ' ' < "$out" | cut -c1-300)"
     rm -f "$out"
 }
 
-# one file's first version is kept once, and put back by "leave"
-keep_first() { [ -e "$1" ] && [ ! -e "$1.wex-pre-join" ] && cp -p "$1" "$1.wex-pre-join"; return 0; }
-restore_first() { [ -e "$1.wex-pre-join" ] && mv -f "$1.wex-pre-join" "$1"; return 0; }
-
-# a file replaced as a whole by standard input: a new file in the same directory, renamed over the old one, so that
-# a reader (Samba, Kerberos, the state tool, Group Policy) never sees half of it; the mode is the old file's, or 0644
-replace_file()   # FILE
+# one file's first version is kept once, and put back by "leave". 1 when it cannot be kept (a full disk): the file must not be written then
+keep_first() { [ ! -e "$1" ] || [ -e "$1.wex-pre-join" ] || copy_whole "$1" "$1.wex-pre-join"; }
+restore_first() { [ -e "$1.wex-pre-join" ] && wex_put_ready "$1.wex-pre-join" "$1"; return 0; }
+copy_whole()   # FILE COPY: with the owner, the mode and the times, whole after a power cut too
 {
     local tmp
-    tmp=$(mktemp "$1.XXXXXX") || return 1
-    cat > "$tmp" || { rm -f "$tmp"; return 1; }
-    chmod --reference="$1" "$tmp" 2>/dev/null || chmod 0644 "$tmp" || { rm -f "$tmp"; return 1; }
-    mv -f "$tmp" "$1" || { rm -f "$tmp"; return 1; }
+    tmp=$(mktemp "$2.XXXXXX") || return 1
+    cp -p -- "$1" "$tmp" && wex_put_ready "$tmp" "$2" || { rm -f "$tmp"; return 1; }
 }
 
-# winbind on the passwd and group lines of nsswitch.conf, once; and off again (sed -i replaces the file by a rename).
+# a file replaced as a whole by standard input, so that a reader (Samba, Kerberos, the state tool, Group Policy) never
+# sees half of it, and none is left half written by a power cut; the owner and the mode are the old file's, or 0644
+replace_file() { wex_put_output "$1" 0644 cat; }   # FILE
+
+# winbind on the passwd and group lines of nsswitch.conf, once; and off again.
 # What the leave takes out is what the join put in, so the join's first copy is not needed after a leave
-nsswitch_add() { sed -i -E '/^(passwd|group):/ { /winbind/! s/$/ winbind/ }' "$ETC/nsswitch.conf"; }
-nsswitch_remove() { sed -i -E '/^(passwd|group):/ s/[[:space:]]+winbind([[:space:]]|$)/\1/g' "$ETC/nsswitch.conf"; }
+nsswitch_sed() { wex_put_output "$ETC/nsswitch.conf" 0644 sed -E "$1" "$ETC/nsswitch.conf"; }
+nsswitch_add() { nsswitch_sed '/^(passwd|group):/ { /winbind/! s/$/ winbind/ }'; }
+nsswitch_remove() { nsswitch_sed '/^(passwd|group):/ s/[[:space:]]+winbind([[:space:]]|$)/\1/g'; }
 nsswitch_has() { grep -Eq '^(passwd|group):.*[[:space:]]winbind' "$ETC/nsswitch.conf" 2>/dev/null; }
 
 # the PAM profiles the join turned on, so that the leave turns off those and no others (mkhomedir may have been on
@@ -318,7 +331,8 @@ cmd_join()
     principal_of "$user" "$realm" "$udom" "$workgroup"
 
     mkdir -p "$ETC/samba"
-    keep_first "$ETC/samba/smb.conf"; keep_first "$ETC/krb5.conf"; keep_first "$ETC/nsswitch.conf"
+    keep_first "$ETC/samba/smb.conf" && keep_first "$ETC/krb5.conf" && keep_first "$ETC/nsswitch.conf" ||
+        { undo_files; die "the first versions of smb.conf, krb5.conf and nsswitch.conf cannot be kept (is the disk full?): nothing was changed"; }
     write_smb_conf "$workgroup" "$realm" "$netbios" || die "cannot write smb.conf"
     write_krb5_conf "$realm" || die "cannot write krb5.conf"
     if ! get_ticket "$PRINCIPAL"; then
@@ -631,9 +645,9 @@ set_netbios_name()   # NAME
 {
     local conf=$ETC/samba/smb.conf
     if grep -q '^[[:space:]]*netbios name[[:space:]]*=' "$conf"; then
-        sed "s/^\([[:space:]]*netbios name[[:space:]]*=\).*/\1 $1/" "$conf" | replace_file "$conf"
+        wex_put_output "$conf" 0644 sed "s/^\([[:space:]]*netbios name[[:space:]]*=\).*/\1 $1/" "$conf"
     else
-        sed "/^\[global\]/a\\    netbios name = $1" "$conf" | replace_file "$conf"
+        wex_put_output "$conf" 0644 sed "/^\[global\]/a\\    netbios name = $1" "$conf"
     fi
 }
 
