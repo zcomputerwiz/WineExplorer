@@ -12983,3 +12983,10 @@ started by the shell, as with any activation. `explorer.exe shell:AppsFolder\ID`
 without UWP compatibility, is `ERROR_FILE_NOT_FOUND` with `SE_ERR_FNF`, as Windows 11 26100 answers for an unknown one; a verb other than "open" is `ERROR_NO_ASSOCIATION` ("runas" would start it without
 elevation and say it had worked); no process handle is given back. The folder itself has no listing, and
 `SHParseDisplayName` does not know it. Test: `dlls/shell32/tests/shlexec.c` (`test_apps_folder`).
+
+## appxdeploymentclient: the options and the errors of an installation (BXAML-138, Wine branch `claude/package-updates-wine`, 2026-12-26)
+
+`dlls/appxdeploymentclient` (`stage.c`, `package.c`, `private.h`): `ForceUpdateFromAnyVersion`, `ForceApplicationShutdown` and `ForceTargetApplicationShutdown` are passed on to `wexappx`, and its exit
+code, one of the deployment errors, is what the operation ends with (a higher version is installed, the package is in use, other contents, a conflict) instead of `ERROR_INSTALL_FAILURE` for each of them.
+The Stage calls put a package beside an installed version, the Add calls in its place. Provisioning a package that is provisioned is still a success; now because `wexappx` says so, not by its text.
+What Windows does: `uwp/PACKAGE_UPDATES.md`. Test: `tests/uwp/appmenu/test-updates.sh`.

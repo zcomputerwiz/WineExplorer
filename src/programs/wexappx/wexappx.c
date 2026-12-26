@@ -23,7 +23,7 @@
 /*
  * Per-user, per-prefix installation of an application package (.appx, .msix):
  *
- *   wexappx install [--development] PACKAGE
+ *   wexappx install [OPTION...] PACKAGE
  *   wexappx uninstall PACKAGE_FULL_NAME
  *   wexappx list
  *   wexappx menu
@@ -43,6 +43,9 @@
  * administrator, as provisioning a package does on Windows ("requires elevation", before the file is read): a limited
  * administrator's command is run again through the elevation broker, whose consent window describes the package, and
  * the elevated copy installs only the file the broker froze.
+ *
+ * A newer version takes the place of the installed one, whose data stays; the rules, and the exit codes, are those of
+ * Windows (measured with Add-AppxPackage, docs/uwp/PACKAGE_UPDATES.md). Frameworks stay beside each other.
  *
  * "menu" makes the Start menu of the user agree with the packages that are installed (menu.c). An installation or a
  * removal for this user does it too; for a package of every user, and whenever something was missed, the shell runs it.
@@ -1684,6 +1687,64 @@ static int check_signature( HANDLE file, const WCHAR *package, const struct mani
     return 0;
 }
 
+/* the one full-name grammar, the header's (the server and the broker use it too) */
+static BOOL valid_full_name( const WCHAR *name )
+{
+    struct wex_record_field field = { name, wcslen( name ) };
+
+    return wex_record_valid_full_name( &field );
+}
+
+struct version   /* an installed package that has the family of another, and is not that one */
+{
+    WCHAR     full_name[PACKAGE_FULL_NAME_MAX_LENGTH + 1];
+    ULONGLONG number;
+};
+
+#define MAX_VERSIONS 16   /* there is one, or a few that were installed when they did not replace each other */
+
+static BOOL parse_full_name( const WCHAR *full_name, BYTE *buffer, UINT32 size )
+{
+    return !PackageIdFromFullName( full_name, PACKAGE_INFORMATION_BASIC, &size, buffer );
+}
+
+static BOOL same_part( const WCHAR *a, const WCHAR *b )
+{
+    return !wcsicmp( a ? a : L"", b ? b : L"" );
+}
+
+/* the other packages in the catalog with the name, the publisher and the resource id of full_name; *number is its version */
+static unsigned int find_versions( const WCHAR *catalog, const WCHAR *full_name, struct version *found, ULONGLONG *number )
+{
+    BYTE buffer[sizeof(PACKAGE_ID) + sizeof(WCHAR) * (PACKAGE_FULL_NAME_MAX_LENGTH + 32)], other[sizeof(buffer)];
+    const PACKAGE_ID *id = (const PACKAGE_ID *)buffer, *other_id = (const PACKAGE_ID *)other;
+    WCHAR pattern[MAX_PATH];
+    WIN32_FIND_DATAW data;
+    unsigned int count = 0;
+    HANDLE find;
+
+    *number = 0;
+    if (!parse_full_name( full_name, buffer, sizeof(buffer) )) return 0;
+    *number = id->version.Version;
+    if (swprintf( pattern, ARRAY_SIZE(pattern), L"%s%s_*.wexappx", catalog, id->name ) < 0) return 0;
+    if ((find = FindFirstFileW( pattern, &data )) == INVALID_HANDLE_VALUE) return 0;
+    do
+    {
+        size_t len = wcslen( data.cFileName );
+
+        if (len <= 8 || len - 8 > PACKAGE_FULL_NAME_MAX_LENGTH || (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+        data.cFileName[len - 8] = 0;
+        if (!valid_full_name( data.cFileName ) || !wcsicmp( data.cFileName, full_name )) continue;
+        if (!parse_full_name( data.cFileName, other, sizeof(other) ) || !same_part( id->name, other_id->name ) ||
+            !same_part( id->publisherId, other_id->publisherId ) || !same_part( id->resourceId, other_id->resourceId )) continue;
+        wcscpy( found[count].full_name, data.cFileName );
+        found[count].number = other_id->version.Version;
+        count++;
+    } while (count < MAX_VERSIONS && FindNextFileW( find, &data ));
+    FindClose( find );
+    return count;
+}
+
 /* a line of the query file: one line, no control characters (the values come from an untrusted package) */
 static void query_line( HANDLE out, const WCHAR *key, const WCHAR *value )
 {
@@ -1699,8 +1760,9 @@ static void query_line( HANDLE out, const WCHAR *key, const WCHAR *value )
 /*
  * wexappx query PACKAGE RESULT: what the installer window shows, written to the file RESULT as UTF-16 lines key=value
  * (state: trusted, untrusted, unsigned, invalid, inconsistent, mismatch, revoked; name, display, publisher, signer,
- * version, problem, note, and one line missing=NAME version VERSION for each dependency that is not installed). Installs
- * nothing and changes nothing but RESULT.
+ * version, problem, note, one line missing=NAME version VERSION for each dependency that is not installed, and when this user
+ * has the package in some version, installed=VERSION and relation: older, newer, same, or other for the same version for
+ * another processor). Installs nothing and changes nothing but RESULT.
  */
 static int query( const WCHAR *package, const WCHAR *result )
 {
@@ -1713,7 +1775,8 @@ static int query( const WCHAR *package, const WCHAR *result )
     BYTE *data;
     enum sig_class sig;
     static const BYTE bom[2] = { 0xff, 0xfe };
-    WCHAR resolved[PACKAGE_FULL_NAME_MAX_LENGTH + 1], missing[512];
+    WCHAR resolved[PACKAGE_FULL_NAME_MAX_LENGTH + 1], missing[512], catalog[MAX_PATH];
+    ULONGLONG number;
     unsigned int i;
     DWORD written;
 
@@ -1752,11 +1815,155 @@ static int query( const WCHAR *package, const WCHAR *result )
         swprintf( missing, ARRAY_SIZE(missing), L"%s version %s", manifest.deps[i].name, manifest.deps[i].min_version );
         query_line( out, L"missing", missing );
     }
+    if (get_catalog_dir( catalog, ARRAY_SIZE(catalog), FALSE ) && !manifest.framework &&
+        swprintf( missing, ARRAY_SIZE(missing), L"%s%s.wexappx", catalog, full_name ) > 0)
+    {
+        struct version versions[MAX_VERSIONS], *highest = NULL;
+        unsigned int count = find_versions( catalog, full_name, versions, &number );
+
+        for (i = 0; i < count; i++) if (!highest || versions[i].number > highest->number) highest = &versions[i];
+        if (GetFileAttributesW( missing ) != INVALID_FILE_ATTRIBUTES && (!highest || highest->number <= number))
+        {
+            query_line( out, L"installed", manifest.version );
+            query_line( out, L"relation", L"same" );
+        }
+        else if (highest)
+        {
+            swprintf( missing, ARRAY_SIZE(missing), L"%u.%u.%u.%u", (UINT)(highest->number >> 48), (UINT)(highest->number >> 32) & 0xffff,
+                      (UINT)(highest->number >> 16) & 0xffff, (UINT)highest->number & 0xffff );
+            query_line( out, L"installed", missing );
+            query_line( out, L"relation", highest->number < number ? L"older" : highest->number > number ? L"newer" : L"other" );
+        }
+    }
     CloseHandle( out );
     return 0;
 }
 
-static int install( const WCHAR *package, BOOL development, BOOL machine )
+/* a handle of the process when it is one of the package */
+static HANDLE open_package_process( DWORD pid, const WCHAR *full_name )
+{
+    WCHAR name[PACKAGE_FULL_NAME_MAX_LENGTH + 1];
+    UINT32 length = ARRAY_SIZE(name);
+    HANDLE process;
+
+    /* a command that the application itself has started has its package as well */
+    if (pid == GetCurrentProcessId()) return NULL;
+    if (!(process = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid ))) return NULL;
+    if (!GetPackageFullName( process, &length, name ) && !wcsicmp( name, full_name )) return process;
+    CloseHandle( process );
+    return NULL;
+}
+
+/* The processes of a package end with its removal, as on Windows: they have the files open, which would stay behind. The
+ * full-trust programs of a package are its processes too. FALSE if one of them is still there. */
+static BOOL end_package_processes( const WCHAR *full_name )
+{
+    DWORD pids[8192], size, i;
+    unsigned int pass, found = 1;
+    BOOL ended = TRUE;
+
+    /* again until none is found: one that is ending may have started another */
+    for (pass = 0; pass < 5 && found && ended; pass++)
+    {
+        found = 0;
+        if (!K32EnumProcesses( pids, sizeof(pids), &size )) return FALSE;
+        for (i = 0; i < size / sizeof(*pids); i++)
+        {
+            HANDLE process = open_package_process( pids[i], full_name ), handle;
+
+            if (!process) continue;
+            /* the number can belong to another process by now, but not while the first handle is open */
+            if ((handle = OpenProcess( PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pids[i] )))
+            {
+                found++;
+                TerminateProcess( handle, 1 );
+                if (WaitForSingleObject( handle, 10000 ) != WAIT_OBJECT_0) ended = FALSE;
+                CloseHandle( handle );
+            }
+            else if (GetLastError() != ERROR_INVALID_PARAMETER) ended = FALSE;
+            CloseHandle( process );
+        }
+    }
+    return ended && !found;
+}
+
+/* An installation leaves the programs of the package alone, as on Windows, and says which package is in use; with end they are
+ * ended (DeploymentOptions_ForceApplicationShutdown). */
+static int close_programs( const WCHAR *full_name, BOOL end )
+{
+    DWORD pids[8192], size, i;
+    HANDLE process;
+
+    if (!K32EnumProcesses( pids, sizeof(pids), &size )) size = 0;
+    for (i = 0; i < size / sizeof(*pids); i++)
+    {
+        if (!(process = open_package_process( pids[i], full_name ))) continue;
+        CloseHandle( process );
+        if (end && end_package_processes( full_name )) return 0;
+        fail( end ? L"a program of %s could not be ended" : L"%s is running, close it first", full_name );
+        return ERROR_PACKAGES_IN_USE;
+    }
+    return 0;
+}
+
+/* Is the installed package this one? The block map has the hashes of the files; a package without one is compared whole. */
+static BOOL same_contents( const WCHAR *target )
+{
+    const struct entry *map = find_entry( L"AppxBlockMap.xml" );
+    WCHAR path[MAX_PATH];
+    LARGE_INTEGER size;
+    unsigned int i;
+    BOOL same = TRUE;
+
+    for (i = 0; i < entry_count && same; i++)
+    {
+        BYTE *data, *installed = NULL;
+        DWORD read = 0;
+        HANDLE file;
+
+        if (map && &entries[i] != map) continue;
+        if (swprintf( path, ARRAY_SIZE(path), L"%s\\%s", target, entries[i].name ) < 0) return FALSE;
+        file = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL );
+        if (file == INVALID_HANDLE_VALUE) return FALSE;
+        same = GetFileSizeEx( file, &size ) && size.QuadPart == entries[i].size && (installed = malloc( entries[i].size + 1 )) &&
+               ReadFile( file, installed, entries[i].size, &read, NULL ) && read == entries[i].size;
+        CloseHandle( file );
+        if (same && (data = read_entry( &entries[i] )))
+        {
+            same = !memcmp( data, installed, read );
+            free( data );
+        }
+        else same = FALSE;
+        free( installed );
+    }
+    return same;
+}
+
+static void print_installed( const WCHAR *full_name, const struct manifest *manifest )
+{
+    WCHAR family[PACKAGE_FAMILY_NAME_MAX_LENGTH + 1];
+    const WCHAR *first = wcschr( full_name, '_' ), *last = wcsrchr( full_name, '_' );
+    unsigned int i;
+
+    wprintf( L"Installed %s\n", full_name );
+    wprintf( L"%s\n", signature_note );
+    swprintf( family, ARRAY_SIZE(family), L"%.*s%s", (int)(first - full_name), full_name, last );
+    for (i = 0; i < manifest->app_count; i++) wprintf( L"Application: %s!%s\n", family, manifest->apps[i].id );
+}
+
+static int uninstall( const WCHAR *full_name, BOOL machine );
+
+enum install_flags
+{
+    INSTALL_DEVELOPMENT  = 0x01,   /* whatever the signature is */
+    INSTALL_MACHINE      = 0x02,   /* for every user */
+    INSTALL_ANY_VERSION  = 0x04,   /* also in the place of a higher version (DeploymentOptions_ForceUpdateFromAnyVersion) */
+    INSTALL_END_PROGRAMS = 0x08,   /* the programs of the package are ended (DeploymentOptions_ForceApplicationShutdown) */
+    INSTALL_BESIDE       = 0x10,   /* other versions stay and may run (StagePackageAsync) */
+};
+
+/* 0, or the error of the deployment (1 when there is none for it) */
+static int install( const WCHAR *package, unsigned int flags )
 {
     WCHAR full_name[PACKAGE_FULL_NAME_MAX_LENGTH + 1], store[MAX_PATH], catalog[MAX_PATH];
     WCHAR staging[MAX_PATH], target[MAX_PATH], record_path[MAX_PATH], temp_path[MAX_PATH], *record = NULL;
@@ -1768,6 +1975,10 @@ static int install( const WCHAR *package, BOOL development, BOOL machine )
     DWORD written;
     unsigned int i;
     WCHAR resolved[MAX_DEPENDENCIES][PACKAGE_FULL_NAME_MAX_LENGTH + 1];
+    BOOL machine = !!(flags & INSTALL_MACHINE), end_programs = !!(flags & INSTALL_END_PROGRAMS);
+    struct version versions[MAX_VERSIONS];
+    unsigned int version_count = 0;
+    ULONGLONG number;
     int ret = 1;
 
     memset( &manifest, 0, sizeof(manifest) );
@@ -1797,7 +2008,7 @@ static int install( const WCHAR *package, BOOL development, BOOL machine )
     if (parse_manifest( data, entry->size, &manifest )) return 1;
     free( data );
     if (get_full_name( &manifest, full_name )) return 1;
-    if (check_signature( file, package, &manifest, development )) return 1;
+    if (check_signature( file, package, &manifest, !!(flags & INSTALL_DEVELOPMENT) )) return 1;
     /* every dependency has to be installed (a framework package is installed before the packages that need it) */
     for (i = 0; i < manifest.dep_count; i++)
         if (!resolve_dependency( &manifest, &manifest.deps[i], resolved[i], ARRAY_SIZE(resolved[i]) ))
@@ -1826,8 +2037,43 @@ static int install( const WCHAR *package, BOOL development, BOOL machine )
         swprintf( record_path, ARRAY_SIZE(record_path), L"%s%s.wexappx", catalog, full_name ) < 0 ||
         swprintf( temp_path, ARRAY_SIZE(temp_path), L"%s.%lu.tmp", catalog, GetCurrentProcessId() ) < 0)
         return fail( L"path too long" );
-    if (GetFileAttributesW( target ) != INVALID_FILE_ATTRIBUTES || GetFileAttributesW( record_path ) != INVALID_FILE_ATTRIBUTES)
-        return fail( L"%s is already installed", full_name );
+    /* the other versions of an application's package: the new one takes their place, a framework stays beside them */
+    if (!manifest.framework && !(flags & INSTALL_BESIDE)) version_count = find_versions( catalog, full_name, versions, &number );
+    for (i = 0; i < version_count; i++)
+    {
+        if (versions[i].number > number && !(flags & INSTALL_ANY_VERSION))
+        {
+            fail( L"a higher version of this package is already installed: %s", versions[i].full_name );
+            return ERROR_INSTALL_PACKAGE_DOWNGRADE;
+        }
+        if (versions[i].number == number)
+        {
+            fail( L"this version is already installed for another processor: %s, remove it first", versions[i].full_name );
+            return ERROR_INSTALL_RESOLVE_DEPENDENCY_FAILED;
+        }
+        /* now, and not after a large package was written */
+        if (!end_programs && (ret = close_programs( versions[i].full_name, FALSE ))) return ret;
+    }
+    if (GetFileAttributesW( record_path ) != INVALID_FILE_ATTRIBUTES)
+    {
+        /* the same package once more is no error, another one that says it is the same is */
+        if (!same_contents( target ))
+        {
+            fail( L"%s is already installed, and this package has other contents", full_name );
+            return ERROR_PACKAGE_ALREADY_EXISTS;
+        }
+        if (!(flags & INSTALL_BESIDE) && (ret = close_programs( full_name, end_programs ))) return ret;
+        print_installed( full_name, &manifest );
+        goto replace;
+    }
+    if (GetFileAttributesW( target ) != INVALID_FILE_ATTRIBUTES)
+    {
+        /* what a removal left behind (for this user only one installation runs at a time, wmain) */
+        if (!machine) remove_tree( target );
+        if (GetFileAttributesW( target ) != INVALID_FILE_ATTRIBUTES)
+            return fail( L"files of an earlier installation are in %s", target );
+    }
+    ret = 1;
 
     /* the record, with the names as they are in the archive */
     if (!(record = calloc( MAX_RECORD_CHARS, sizeof(WCHAR) ))) return fail( L"out of memory" );
@@ -1929,6 +2175,14 @@ static int install( const WCHAR *package, BOOL development, BOOL machine )
             goto done;
         }
     }
+    /* they can have been started since; one that starts from here on ends with its package (uninstall) */
+    for (i = 0; i < version_count; i++)
+    {
+        if (!(ret = close_programs( versions[i].full_name, end_programs ))) continue;
+        remove_tree( staging );
+        goto done;
+    }
+    ret = 1;
     if (!MoveFileW( staging, target ))
     {
         fail( L"cannot publish %s (error %lu)", target, GetLastError() );
@@ -1957,16 +2211,12 @@ static int install( const WCHAR *package, BOOL development, BOOL machine )
         goto done;
     }
 
-    wprintf( L"Installed %s\n", full_name );
-    wprintf( L"%s\n", signature_note );
-    for (i = 0; i < manifest.app_count; i++)
-    {
-        WCHAR family[PACKAGE_FAMILY_NAME_MAX_LENGTH + 1];
-        const WCHAR *first = wcschr( full_name, '_' ), *last = wcsrchr( full_name, '_' );
-
-        swprintf( family, ARRAY_SIZE(family), L"%.*s%s", (int)(first - full_name), full_name, last );
-        wprintf( L"Application: %s!%s\n", family, manifest.apps[i].id );
-    }
+    print_installed( full_name, &manifest );
+replace:
+    /* the new package is there before the old one goes, so an installation that is cut off leaves one or both; a program that is
+     * started between the two can be of either */
+    for (i = 0; i < version_count; i++)
+        if (uninstall( versions[i].full_name, machine )) fail( L"%s is still there beside it", versions[i].full_name );
     ret = 0;
     goto done;
 
@@ -1975,56 +2225,6 @@ too_long:
 done:
     free( record );
     return ret;
-}
-
-/* the one full-name grammar, the header's (the server and the broker use it too) */
-static BOOL valid_full_name( const WCHAR *name )
-{
-    struct wex_record_field field = { name, wcslen( name ) };
-
-    return wex_record_valid_full_name( &field );
-}
-
-/* The processes of a package end with its removal, as on Windows: they have the files open, which would stay behind. The
- * full-trust programs of a package are its processes too. FALSE if one of them is still there. */
-static BOOL end_package_processes( const WCHAR *full_name )
-{
-    WCHAR name[PACKAGE_FULL_NAME_MAX_LENGTH + 1];
-    DWORD pids[8192], size, i;
-    unsigned int pass, found = 1;
-    BOOL ended = TRUE;
-
-    /* again until none is found: one that is ending may have started another */
-    for (pass = 0; pass < 5 && found && ended; pass++)
-    {
-        found = 0;
-        if (!K32EnumProcesses( pids, sizeof(pids), &size )) return FALSE;
-        for (i = 0; i < size / sizeof(*pids); i++)
-        {
-            UINT32 length = ARRAY_SIZE(name);
-            HANDLE process;
-
-            /* a command that the application itself has started has its package as well */
-            if (pids[i] == GetCurrentProcessId()) continue;
-            if (!(process = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pids[i] ))) continue;
-            if (!GetPackageFullName( process, &length, name ) && !wcsicmp( name, full_name ))
-            {
-                HANDLE handle = OpenProcess( PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pids[i] );
-
-                /* the number can belong to another process by now, but not while the first handle is open */
-                if (handle)
-                {
-                    found++;
-                    TerminateProcess( handle, 1 );
-                    if (WaitForSingleObject( handle, 10000 ) != WAIT_OBJECT_0) ended = FALSE;
-                    CloseHandle( handle );
-                }
-                else if (GetLastError() != ERROR_INVALID_PARAMETER) ended = FALSE;
-            }
-            CloseHandle( process );
-        }
-    }
-    return ended && !found;
 }
 
 static int uninstall( const WCHAR *full_name, BOOL machine )
@@ -2227,9 +2427,12 @@ static int refresh_menu(void)
 static int usage(void)
 {
     fputws( L"Usage:\n"
-            L"  wexappx install [--development] [--all-users] PACKAGE\n"
+            L"  wexappx install [--development] [--all-users] [--any-version] [--end-programs] [--beside] PACKAGE\n"
             L"                                            install an .appx or .msix package for this user, or for every user\n"
             L"                                            (an administrator's consent through the elevation broker)\n"
+            L"                                            It takes the place of an older version, with --any-version of a newer\n"
+            L"                                            one too; --end-programs ends the package's programs that are running,\n"
+            L"                                            --beside leaves the other versions where they are\n"
             L"  wexappx query PACKAGE RESULT              write what the installer window shows (key=value, UTF-16)\n"
             L"  wexappx uninstall [--all-users] PACKAGE_FULL_NAME\n"
             L"                                            remove an installed package\n"
@@ -2263,17 +2466,25 @@ int __cdecl wmain( int argc, WCHAR **argv )
 
     if (!wcscmp( argv[1], L"install" ))
     {
-        BOOL development = FALSE, machine = FALSE;
+        static const struct { const WCHAR *name; unsigned int flag; } options[] =
+        {
+            { L"--development", INSTALL_DEVELOPMENT }, { L"--all-users", INSTALL_MACHINE }, { L"--any-version", INSTALL_ANY_VERSION },
+            { L"--end-programs", INSTALL_END_PROGRAMS }, { L"--beside", INSTALL_BESIDE },
+        };
+        unsigned int flags = 0, option;
+        BOOL machine;
+        HANDLE mutex;
         int i;
 
         /* options, then the package: a package path is never an option */
         for (i = 2; i < argc - 1; i++)
         {
-            if (!wcscmp( argv[i], L"--development" ) && !development) development = TRUE;
-            else if (!wcscmp( argv[i], L"--all-users" ) && !machine) machine = TRUE;
+            for (option = 0; option < ARRAY_SIZE(options) && wcscmp( argv[i], options[option].name ); option++) ;
+            if (option < ARRAY_SIZE(options) && !(flags & options[option].flag)) flags |= options[option].flag;
             else return usage();
         }
         if (argc < 3 || argv[argc - 1][0] == '-') return usage();
+        machine = !!(flags & INSTALL_MACHINE);
         if (machine && !token_is_elevated())
         {
             DWORD code = 1, err = run_elevated( &code );
@@ -2286,7 +2497,9 @@ int __cdecl wmain( int argc, WCHAR **argv )
             return code;
         }
         if (FAILED(CoInitializeEx( NULL, COINIT_MULTITHREADED ))) return fail( L"COM is not available" );
-        ret = install( argv[argc - 1], development, machine );
+        /* one after the other: two would take each other's files for what a removal left behind */
+        if (!machine && (mutex = CreateMutexW( NULL, FALSE, L"Local\\WexAppxInstall" ))) WaitForSingleObject( mutex, INFINITE );
+        ret = install( argv[argc - 1], flags );
         CoUninitialize();
         if (!ret && !machine && refresh_menu()) fputws( L"wexappx: the Start menu could not be brought up to date\n", stderr );
         return ret;

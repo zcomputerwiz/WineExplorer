@@ -93,6 +93,7 @@ install v2 > "$run/v2.txt"; cat "$run/v2.txt" | grep -v '^WexTest'; v2=$(grep '^
 is "$(links)" "Menu Test.lnk;My name.lnk;New Name.lnk;" "a newer version: the new name, and still nothing the user deleted"
 is "$(ls "$data" | grep -c 'One_1.0.0.0')" 0 "the icon of the older version is gone"
 [ -e "$(ls "$data"/*'!One_2.0.0.0.ico' 2>/dev/null)" ]; check $? "the icon of the newer version is there"
+w "$run/list.log" wexappx list; is "$(tr -d '\r' < "$run/list.log")" "$v2" "the older version is gone"
 
 switch 0; menu "switch off"
 is "$(links)" "Menu Test.lnk;My name.lnk;" "without the compatibility the entries are away"
@@ -108,7 +109,6 @@ menu "manifest damaged"; is "$(links)" "$before" "entries of a package that cann
 cp "$run/manifest.xml" "$manifest"
 
 w "$run/uninstall-v2.log" wexappx uninstall "$v2"; check $? "uninstall v2"
-w "$run/uninstall-v1.log" wexappx uninstall "$v1"; check $? "uninstall v1"
 is "$(links)" "Menu Test.lnk;My name.lnk;" "after the removal only the user's files are left"
 is "$(ls "$data")" "list" "and no icon"
 is "$(states)" "" "and an empty list"
