@@ -12508,4 +12508,7 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - Limits: programs that run with the system group may take the screen too (on Windows only SYSTEM gets that desktop). A program of the same user can
   still attack the compositor's process, or draw a window that looks like the prompt. The on-screen keyboard and remote control have no
   effect on the prompt. The compositor sets no limit in time: the broker ends the prompt, and Ctrl+Alt+F1 to F12 keep working.
-- Test: wexcomp `tests/wex/run-consent.sh`.
+- `window.c`, `wayland_keyboard.c`, `wayland_pointer.c`: a window that loses the keyboard while another desktop has the input stays the
+  active one, as on Windows. Before, the driver took this for a native program in front and deactivated it, and after the prompt the
+  user's program had no keyboard until it was clicked. Without the protection it still needs the click.
+- Test: wexcomp `tests/wex/run-consent.sh` (the compositor), `scripts/wexbuild-root/wayland-consent.sh` (with Wine's driver).
