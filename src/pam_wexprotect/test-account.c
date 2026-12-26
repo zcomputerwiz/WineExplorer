@@ -20,9 +20,11 @@
  * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
 
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "account.h"
@@ -40,26 +42,27 @@ static const struct
     uid_t uid;
     const char *sid;    /* NULL: not found */
     int domain;
+    enum wex_account_status status;     /* then: why */
 }
 tests[] =
 {
     { "a local account",              V1 AL, "alice", 1000, "S-1-5-21-11-22-33-1001", 0 },
-    { "another uid",                  V1 AL, "alice", 1001, NULL, 0 },
-    { "another name",                 V1 AL, "bob", 1000, NULL, 0 },
-    { "a removed account",            V1 "alice 1000 " KEY1 " tombstone 21 11 22 33 1001\n", "alice", 1000, NULL, 0 },
+    { "another uid",                  V1 AL, "alice", 1001, NULL, 0, WEX_ACCOUNT_UNKNOWN },
+    { "another name",                 V1 AL, "bob", 1000, NULL, 0, WEX_ACCOUNT_UNKNOWN },
+    { "a removed account",            V1 "alice 1000 " KEY1 " tombstone 21 11 22 33 1001\n", "alice", 1000, NULL, 0, WEX_ACCOUNT_UNKNOWN },
     { "removed and made again",       V1 "alice 1000 " KEY1 " tombstone 21 11 22 33 1001\nalice 1000 " KEY2 " active 21 11 22 33 1002\n",
                                       "alice", 1000, "S-1-5-21-11-22-33-1002", 0 },
     { "a local account, version 2",   V2 "alice 1000 " KEY1 " active local 21 11 22 33 1001\n", "alice", 1000, "S-1-5-21-11-22-33-1001", 0 },
     { "a domain account",             V2 "DOM\\carol 5000 " KEY1 " active domain 21 44 55 66 1104\n", "DOM\\carol", 5000, "S-1-5-21-44-55-66-1104", 1 },
     /* the server refuses these maps whole, so nobody is found in them */
-    { "a bad line after the record",  V1 AL "bob\n", "alice", 1000, NULL, 0 },
-    { "a SID twice",                  V1 AL "bob 1001 " KEY2 " active 21 11 22 33 1001\n", "alice", 1000, NULL, 0 },
-    { "a uid twice",                  V1 AL "bob 1000 " KEY2 " active 21 11 22 33 1002\n", "alice", 1000, NULL, 0 },
-    { "another machine's SID",        V1 "alice 1000 " KEY1 " active 21 77 22 33 1001\n", "alice", 1000, NULL, 0 },
-    { "another domain's SID",         V2 "DOM\\carol 5000 " KEY1 " active domain 21 45 55 66 1104\n", "DOM\\carol", 5000, NULL, 0 },
-    { "no line end",                  V1 "alice 1000 " KEY1 " active 21 11 22 33 1001", "alice", 1000, NULL, 0 },
-    { "another version",              "WEXACCOUNTS 3 1 1003 11 22 33\n" AL, "alice", 1000, NULL, 0 },
-    { "an empty file",                "", "alice", 1000, NULL, 0 },
+    { "a bad line after the record",  V1 AL "bob\n", "alice", 1000, NULL, 0, WEX_ACCOUNT_MAP_INVALID },
+    { "a SID twice",                  V1 AL "bob 1001 " KEY2 " active 21 11 22 33 1001\n", "alice", 1000, NULL, 0, WEX_ACCOUNT_SID_COLLISION },
+    { "a uid twice",                  V1 AL "bob 1000 " KEY2 " active 21 11 22 33 1002\n", "alice", 1000, NULL, 0, WEX_ACCOUNT_MAP_INVALID },
+    { "another machine's SID",        V1 "alice 1000 " KEY1 " active 21 77 22 33 1001\n", "alice", 1000, NULL, 0, WEX_ACCOUNT_MAP_INVALID },
+    { "another domain's SID",         V2 "DOM\\carol 5000 " KEY1 " active domain 21 45 55 66 1104\n", "DOM\\carol", 5000, NULL, 0, WEX_ACCOUNT_MAP_INVALID },
+    { "no line end",                  V1 "alice 1000 " KEY1 " active 21 11 22 33 1001", "alice", 1000, NULL, 0, WEX_ACCOUNT_MAP_INVALID },
+    { "another version",              "WEXACCOUNTS 3 1 1003 11 22 33\n" AL, "alice", 1000, NULL, 0, WEX_ACCOUNT_MAP_INVALID },
+    { "an empty file",                "", "alice", 1000, NULL, 0, WEX_ACCOUNT_MAP_INVALID },
 };
 
 static int failures;
@@ -84,7 +87,8 @@ static void write_map( const char *text )
 int main(void)
 {
     struct account account;
-    unsigned int i;
+    unsigned int i, missed;
+    pid_t pid;
     int ret;
 
     if (getuid())
@@ -97,22 +101,44 @@ int main(void)
         write_map( tests[i].map );
         memset( &account, 0, sizeof(account) );
         ret = account_lookup( tests[i].name, tests[i].uid, &account );
-        if (!tests[i].sid) check( ret == -1, tests[i].what );
+        if (!tests[i].sid) check( ret == tests[i].status, tests[i].what );
         else check( !ret && !strcmp( account.sid_name, tests[i].sid ) && !account.domain == !tests[i].domain, tests[i].what );
     }
     write_map( V1 AL );
     chmod( ACCOUNTS_MAP, 0660 );
-    check( account_lookup( "alice", 1000, &account ) == -1, "a map that its group may write" );
+    check( account_lookup( "alice", 1000, &account ) == WEX_ACCOUNT_MAP_UNPROTECTED, "a map that its group may write" );
     write_map( V1 AL );
     link( ACCOUNTS_MAP, ACCOUNTS_MAP ".2" );
-    check( account_lookup( "alice", 1000, &account ) == -1, "a map with a second name" );
+    check( account_lookup( "alice", 1000, &account ) == WEX_ACCOUNT_MAP_UNPROTECTED, "a map with a second name" );
     unlink( ACCOUNTS_MAP ".2" );
     check( !account_lookup( "alice", 1000, &account ), "the same map with one name" );
     unlink( ACCOUNTS_MAP );
     symlink( "/dev/null", ACCOUNTS_MAP );
-    check( account_lookup( "alice", 1000, &account ) == -1, "a link" );
+    check( account_lookup( "alice", 1000, &account ) == WEX_ACCOUNT_MAP_UNPROTECTED, "a link" );
     unlink( ACCOUNTS_MAP );
-    check( account_lookup( "alice", 1000, &account ) == -1, "no map" );
+    check( account_lookup( "alice", 1000, &account ) == WEX_ACCOUNT_UNKNOWN, "no map" );
+    /* the map is replaced all the time, as wex-accounts does it at each change of an account: none is missed */
+    write_map( V1 AL );
+    if (!(pid = fork()))
+    {
+        for (;;)
+        {
+            FILE *f = fopen( ACCOUNTS_MAP ".new", "w" );
+
+            if (!f) _exit( 1 );
+            fputs( V1 AL, f );
+            fclose( f );
+            rename( ACCOUNTS_MAP ".new", ACCOUNTS_MAP );
+        }
+    }
+    for (i = missed = 0; i < 5000; i++) if (account_lookup( "alice", 1000, &account )) missed++;
+    check( waitpid( pid, NULL, WNOHANG ) == 0, "the map was being replaced until the end" );
+    kill( pid, SIGKILL );
+    waitpid( pid, NULL, 0 );
+    printf( "%u of 5000 lookups missed\n", missed );
+    check( !missed, "a map that is replaced all the time" );
+    unlink( ACCOUNTS_MAP ".new" );
+    unlink( ACCOUNTS_MAP );
     printf( "account=%s\n", failures ? "FAIL" : "PASS" );
     return !!failures;
 }

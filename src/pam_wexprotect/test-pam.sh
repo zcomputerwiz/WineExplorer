@@ -296,7 +296,11 @@ rm -rf "$H/.local"; printf 'WEXACCOUNTS 1 1 99999 1 2 3\n' > accounts.map
 logon login "$A" && [ ! -e "$FILE" ] && pass unknown_account_is_left_alone || bad unknown_account_is_left_alone
 # a map that the server refuses (here: a line behind the account's own that is none) is none for the module either
 printf 'WEXACCOUNTS 1 1 99999 1 2 3\n%s %s 0123456789abcdef0123456789abcdef active 21 1 2 3 %s\nnobody\n' "$U" "$ID" "$ID" > accounts.map
-logon login "$A" && [ ! -e "$FILE" ] && pass damaged_map_is_no_map || bad damaged_map_is_no_map
+said() { journalctl -q --no-pager -o cat --since "@$SINCE" 2>/dev/null | grep -c "pam_wexprotect: the accounts map is refused .* of $U "; }
+SINCE=$(date +%s); logon login "$A" && [ ! -e "$FILE" ] && pass damaged_map_is_no_map || bad damaged_map_is_no_map
+sleep 1; [ "$(said)" -ge 1 ] && pass damaged_map_is_in_the_log || bad damaged_map_is_in_the_log
+printf 'WEXACCOUNTS 1 1 99999 1 2 3\n' > accounts.map; sleep 1; SINCE=$(date +%s); logon login "$A"; mv accounts.map "$W/away"; logon login "$A"; mv "$W/away" accounts.map
+sleep 1; [ "$(said)" = 0 ] && pass unknown_account_and_no_map_are_not || bad unknown_account_and_no_map_are_not
 # a domain account is called DOMAIN\user in the map and by Winbind: here a second name of the same uid
 LOCAL="$U"; U="LAB\\$LOCAL"; useradd --badname -o -u "$ID" -g "$(id -g "$LOCAL")" -M -d "$H" -s /bin/sh "$U" || bad domain_second_name; setpw "$A"
 printf 'WEXACCOUNTS 2 1 99999 1 2 3 4 5 6 LAB\n%s %s 0123456789abcdef0123456789abcdef active domain 21 4 5 6 1105\n' "$U" "$ID" > accounts.map

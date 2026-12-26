@@ -7,7 +7,7 @@ CFLAGS ?= -std=gnu11 -Wall -Wextra -O2
 CFLAGS += -D_GNU_SOURCE
 # the reader of the accounts map is the server's
 WINE_INCLUDE ?= ../../wine/include
-MAP_READER = $(WINE_INCLUDE)/wine/wex_accounts_map.h
+MAP_READER = $(WINE_INCLUDE)/wine/wex_accounts_map.h $(WINE_INCLUDE)/wine/wex_accounts_status.h
 
 TESTS = test-wexprot test-protect test-lightdm test-account
 CORE = protect.c wexprot.c
