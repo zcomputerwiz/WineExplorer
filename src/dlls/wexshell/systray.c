@@ -2115,12 +2115,12 @@ static void undo_save( UINT label_id, const HWND *windows, int count, BOOL is_mi
         GetWindowThreadProcessId( windows[i], &win->pid );
         win->maximized = IsZoomed( windows[i] );
         GetWindowRect( windows[i], &win->rect );
-        /* Wine counts the placement from the work area's corner */
+        /* the placement counts from what bars take at the left and top of the monitor (B385) */
         if (win->maximized && GetWindowPlacement( windows[i], &place ) &&
             GetMonitorInfoW( MonitorFromWindow( windows[i], MONITOR_DEFAULTTONEAREST ), &info ))
         {
             win->rect = place.rcNormalPosition;
-            OffsetRect( &win->rect, info.rcWork.left, info.rcWork.top );
+            OffsetRect( &win->rect, info.rcWork.left - info.rcMonitor.left, info.rcWork.top - info.rcMonitor.top );
         }
     }
     undo_state.count = i;

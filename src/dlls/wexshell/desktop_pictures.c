@@ -139,6 +139,7 @@ static void get_place(const WCHAR *path, WCHAR *place)
 static BOOL get_shortcut_source(const WCHAR *path, WCHAR *expanded)
 {
     WCHAR source[MAX_PATH] = L"";
+    DWORD len;
     IPersistFile *file;
     IShellLinkW *link;
     ITEMIDLIST *pidl;
@@ -164,7 +165,9 @@ static BOOL get_shortcut_source(const WCHAR *path, WCHAR *expanded)
         IPersistFile_Release(file);
     }
     IShellLinkW_Release(link);
-    return source[0] && ExpandEnvironmentStringsW(source, expanded, MAX_PATH);
+    if (!source[0]) return FALSE;
+    len = ExpandEnvironmentStringsW(source, expanded, MAX_PATH);
+    return len && len <= MAX_PATH;    /* more: it did not fit, and may have no end */
 }
 
 static void read_target(struct desktop_picture *picture)
