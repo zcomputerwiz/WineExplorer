@@ -15,6 +15,13 @@ TimeZone = "UTC"
 AdminPassword = ""
 OEMSkipRegional = 1
 
+[RegionalSettings]
+; Optional XP-style regional settings. Invalid values are logged and keep US English.
+; Language = 00000409
+; SystemLocale = 00000409
+; UserLocale = 00000409
+; InputLocale = 0409:00000409
+
 [UserData]
 FullName = "Administrator"
 OrgName = "WineExplorer Organization"

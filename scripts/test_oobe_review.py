@@ -199,6 +199,46 @@ class CoordinatorReviewTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.machine.iterdir()), [])
 
 
+class InstallThroughSocketTests(CoordinatorReviewTests):
+    """START_INSTALL of the real components, one after the other; install() is replaced by what every real one does first:
+    it reads the journal of operations (_machine_maintenance). A name that the journal does not take fails here (B342)."""
+
+    SHA = 'a' * 64
+
+    def setUp(self):
+        real = dict(components.COMPONENTS), dict(components.COMPONENTS_METADATA)
+        super().setUp()
+        self.verbs = [verb for verb in real[0] if not real[1].get(verb, {}).get('disabled')]
+        self.seen = []
+        patch.object(components, 'COMPONENTS', real[0]).start()
+        patch.object(components, 'COMPONENTS_METADATA', real[1]).start()
+        patch.object(components, 'license_text', return_value=('terms', self.SHA)).start()
+        patch.object(components, 'is_installed', return_value=False).start()
+        patch.object(components, 'install', side_effect=self.install).start()
+
+    def install(self, verb, _sha):
+        records = components.read_operation_journal()
+        self.seen.append([r['verb'] for r in records.values() if r['status'] == 'RUNNING'])
+
+    def test_every_component_one_after_the_other(self):
+        self.assertIn('uwp-frameworks', self.verbs)
+        self.start_coordinator()
+        for verb in self.verbs:
+            with self.subTest(verb=verb):
+                reply = self.send_request(f'START_INSTALL {verb} {self.SHA}')
+                match = re.fullmatch(r'OK (\S+) STARTED\n', reply)
+                self.assertTrue(match, reply)
+                for _ in range(100):
+                    status = self.send_request(f'QUERY_INSTALL {match.group(1)}')
+                    if not status.startswith('STATUS RUNNING'):
+                        break
+                    time.sleep(0.02)
+                self.assertEqual(status, 'STATUS SUCCESS\n')
+        self.assertEqual(self.seen, [[verb] for verb in self.verbs])
+        journal = components.read_operation_journal()
+        self.assertEqual([r['verb'] for r in journal.values()], self.verbs)
+
+
 class CatalogAndTermsProtocolTests(CoordinatorReviewTests):
     """N1/N3 protocol surface: metadata-only catalog, cached-only GET_TERMS."""
 

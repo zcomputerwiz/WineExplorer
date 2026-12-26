@@ -49,6 +49,7 @@
 #include "linux_windows.h"
 #include "shellfolders.h"
 #include "shellres.h"
+#include "wexfilenames.h"
 #include "wexwlan.h"
 
 #include "module.h"
@@ -1108,7 +1109,7 @@ static void delete_file(HWND hwnd, const WCHAR *path)
     op.pFrom = buf;
     op.fFlags = FOF_ALLOWUNDO;
 
-    SHFileOperationW(&op);
+    if (file_names_usable(hwnd, buf)) SHFileOperationW(&op);
 }
 
 static void delete_selected_items(HWND hwnd)
@@ -1267,6 +1268,13 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
              !wcsicmp((const WCHAR *)lparam, L"ShellState") ||
              !wcsicmp((const WCHAR *)lparam, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\IconUnderline"))))
             desktop_view_refresh();
+        else if (wparam == SPI_SETFONTSMOOTHING || wparam == SPI_SETFONTSMOOTHINGTYPE ||
+                 wparam == SPI_SETFONTSMOOTHINGORIENTATION)
+        {
+            /* the default procedure lets win32u read the setting again (B320); then the labels are drawn with it */
+            DefWindowProcW(hwnd, msg, wparam, lparam);
+            InvalidateRect(hwnd, NULL, TRUE);
+        }
         return 0;
 
     case WM_DISPLAYCHANGE:

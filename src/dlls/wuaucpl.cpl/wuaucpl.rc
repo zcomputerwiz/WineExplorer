@@ -1,0 +1,58 @@
+/*
+ * WineExplorer Desktop Environment - Automatic Updates Resources (wuaucpl.cpl)
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ */
+
+#include "resource.h"
+
+#pragma makedep po
+
+LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
+
+/* @makedep: wuaucpl.ico */
+ICO_MAIN ICON "wuaucpl.ico"
+/* @makedep: update_ok.ico */
+ICO_OK ICON "update_ok.ico"
+/* @makedep: update_warn.ico */
+ICO_WARN ICON "update_warn.ico"
+/* @makedep: update_off.ico */
+ICO_OFF ICON "update_off.ico"
+
+STRINGTABLE
+BEGIN
+    IDS_CPL_NAME   "Automatic Updates"
+    IDS_CPL_INFO   "Choose how this computer checks for, downloads, and prepares system updates."
+    IDS_CPL_TITLE  "Automatic Updates"
+END
+
+IDD_AUTOUPDATE DIALOGEX 0, 0, 256, 232
+STYLE WS_CHILD | WS_CAPTION | WS_DISABLED
+CAPTION "Automatic Updates"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON            ICO_MAIN, IDC_AU_HEADER_ICON, 10, 10, 20, 20
+    LTEXT           "Keep your computer up to date automatically. This computer can check for, download, and prepare updates for you.", IDC_AU_INTRO, 38, 10, 208, 24
+
+    AUTORADIOBUTTON "&Automatic (recommended)", IDC_AU_RADIO_AUTO, 12, 42, 232, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "&Download updates for me, but let me choose when to install them.", IDC_AU_RADIO_DOWNLOAD, 12, 92, 232, 18, BS_MULTILINE | BS_TOP
+    AUTORADIOBUTTON "&Notify me, but do not automatically download or install them.", IDC_AU_RADIO_NOTIFY, 12, 114, 232, 18, BS_MULTILINE | BS_TOP
+    AUTORADIOBUTTON "&Turn off Automatic Updates.", IDC_AU_RADIO_OFF, 12, 136, 232, 10
+
+    LTEXT           "Download updates automatically and prepare them for restart:", IDC_AU_AUTO_DESC, 24, 55, 224, 10, WS_GROUP
+    COMBOBOX        IDC_AU_DAY_COMBO, 24, 68, 92, 90, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "at", IDC_AU_AT_LABEL, 122, 70, 10, 10
+    COMBOBOX        IDC_AU_HOUR_COMBO, 136, 68, 56, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Your computer may miss important fixes until you check for updates manually.", IDC_AU_OFF_WARN, 24, 148, 222, 18
+
+    ICON            "", IDC_AU_SHIELD_ICON, 12, 172, 16, 16
+    LTEXT           "", IDC_AU_STATUS_TEXT, 30, 172, 216, 28
+    LTEXT           "", IDC_AU_STALE_TEXT, 12, 202, 234, 11
+    PUSHBUTTON      "Open &Windows Update...", IDC_AU_OPEN_BTN, 134, 215, 112, 14
+END
+
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+
+/* @makedep: wuaucpl.manifest */
+124 RT_MANIFEST wuaucpl.manifest

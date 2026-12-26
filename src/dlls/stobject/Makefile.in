@@ -8,6 +8,7 @@ SOURCES = \
     volumetray.c \
     trayvol_dialog.c \
     powertray.c \
+    updatetray.c \
     audio_backend.c \
     power_backend.c \
     stobject.rc

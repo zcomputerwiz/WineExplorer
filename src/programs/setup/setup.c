@@ -34,20 +34,26 @@
 #include <stdbool.h>
 #include <io.h>
 #include <time.h>
+#include <wchar.h>
 
 #include "wexhost.h"
+#include "wexdlgtext.h"
 #include <wextimezone.h>
+#include <wexregional.h>
 #include "resource.h"
 
 typedef struct {
     char owner[128];
     char org[128];
     char comp_name[64];
-    char admin_pass[128];
+    char admin_pass[WEX_PASSWORD_MAX];   /* UTF-8, as the logon screen sends it */
     char timezone[128];
     char workgroup[64];
     char locale[64];
-    char layout[64];
+    char locale_hex[16];
+    DWORD locale_lcid;
+    char klid[16];
+    GEOID geo_id;
     bool typical_net;
     bool unattended;
     bool completed;
@@ -135,11 +141,187 @@ static bool ValidateComputerName(const char *name)
     return true;
 }
 
+static void StageFileText(const char *name, const char *text)
+{
+    char tmp_path[MAX_PATH], dst_path[MAX_PATH];
+    char logmsg[256];
+    FILE *f;
+    int n1, n2;
+
+    if (!name || !text || !text[0]) return;
+
+    CreateDirectoryA("Z:\\etc\\wineexplorer\\setup", NULL);
+    CreateDirectoryA("/etc/wineexplorer/setup", NULL);
+
+    n1 = snprintf(tmp_path, sizeof(tmp_path), "Z:\\etc\\wineexplorer\\setup\\%s.tmp", name);
+    n2 = snprintf(dst_path, sizeof(dst_path), "Z:\\etc\\wineexplorer\\setup\\%s", name);
+    if (n1 < 0 || (size_t)n1 >= sizeof(tmp_path) || n2 < 0 || (size_t)n2 >= sizeof(dst_path))
+        return;
+
+    f = fopen(tmp_path, "w");
+    if (f) {
+        fprintf(f, "%s\n", text);
+        fclose(f);
+        if (MoveFileExA(tmp_path, dst_path, MOVEFILE_REPLACE_EXISTING))
+            return;
+        DeleteFileA(tmp_path);
+    }
+
+    n1 = snprintf(tmp_path, sizeof(tmp_path), "/etc/wineexplorer/setup/%s.tmp", name);
+    n2 = snprintf(dst_path, sizeof(dst_path), "/etc/wineexplorer/setup/%s", name);
+    if (n1 >= 0 && (size_t)n1 < sizeof(tmp_path) && n2 >= 0 && (size_t)n2 < sizeof(dst_path)) {
+        f = fopen(tmp_path, "w");
+        if (f) {
+            fprintf(f, "%s\n", text);
+            fclose(f);
+            if (MoveFileExA(tmp_path, dst_path, MOVEFILE_REPLACE_EXISTING))
+                return;
+            DeleteFileA(tmp_path);
+        }
+    }
+
+    snprintf(logmsg, sizeof(logmsg), "Warning: could not stage regional setting '%s'.", name);
+    LogSetup(logmsg);
+}
+
+static void StageRegionalFile(const char *name, const char *hex8)
+{
+    if (!hex8 || !wex_parse_hex_id(hex8, NULL, 0, NULL)) return;
+    StageFileText(name, hex8);
+}
+
+static void StageLocationFile(GEOID geo_id)
+{
+    char buf[16];
+    if (geo_id <= 0) return;
+    snprintf(buf, sizeof(buf), "%lu", (unsigned long)geo_id);
+    StageFileText("location", buf);
+}
+
+static BOOL ReadStagedOrPublished(const char *name, char *out, size_t out_sz)
+{
+    static const char *const fmt_paths[] = {
+        "Z:\\etc\\wineexplorer\\setup\\%s",
+        "/etc/wineexplorer/setup/%s",
+        /* Fallback: if wex_setup_publish moved the file before the stage changed, resume from it. */
+        "Z:\\etc\\wineexplorer\\%s",
+        "/etc/wineexplorer/%s",
+    };
+    char path[MAX_PATH];
+    FILE *f = NULL;
+    size_t i, n;
+    int len;
+
+    if (!out || out_sz == 0) return FALSE;
+    out[0] = '\0';
+
+    for (i = 0; i < ARRAY_SIZE(fmt_paths); ++i) {
+        len = snprintf(path, sizeof(path), fmt_paths[i], name);
+        if (len >= 0 && (size_t)len < sizeof(path)) {
+            f = fopen(path, "r");
+            if (f) break;
+        }
+    }
+    if (!f) return FALSE;
+
+    n = fread(out, 1, out_sz - 1, f);
+    fclose(f);
+    out[n] = '\0';
+    return TRUE;
+}
+
+static void ApplyKeyboardNow(const WEX_KEYBOARD_LAYOUT *kb)
+{
+    char model[32], layout[64], variant[64], options[64];
+    char logmsg[256];
+    DWORD err;
+
+    if (!kb) return;
+    if (!wex_kb_effective_xkb(kb, model, sizeof(model), layout, sizeof(layout),
+                              variant, sizeof(variant), options, sizeof(options))) {
+        LogSetup("Failed to compute effective XKB parameters for selected keyboard.");
+        return;
+    }
+
+    err = WexKeyboardSetNow(model, layout, variant, options);
+    snprintf(logmsg, sizeof(logmsg),
+             "WexKeyboardSetNow(klid=%s, model=%s, layout=%s, variant=%s, options=%s) result: %lu",
+             kb->klid, model, layout, variant, options, err);
+    LogSetup(logmsg);
+}
+
+static void SetContextLocale(const WEX_LOCALE_FORMAT *loc)
+{
+    if (!loc) return;
+    g_ctx.locale_lcid = loc->lcid;
+    snprintf(g_ctx.locale_hex, sizeof(g_ctx.locale_hex), "%s", loc->lcid_hex);
+    snprintf(g_ctx.locale, sizeof(g_ctx.locale), "%s", loc->posix_locale);
+    g_ctx.geo_id = (GEOID)loc->geo_id;
+}
+
+static void LoadStagedRegional(void)
+{
+    char buf[32], clean[32];
+    char logmsg[256];
+
+    if (ReadStagedOrPublished("keyboard", buf, sizeof(buf))) {
+        const WEX_KEYBOARD_LAYOUT *kb = wex_find_keyboard_by_klid(buf);
+        if (kb) {
+            snprintf(g_ctx.klid, sizeof(g_ctx.klid), "%s", kb->klid);
+            snprintf(logmsg, sizeof(logmsg), "Resumed staged keyboard layout: %s", kb->klid);
+            LogSetup(logmsg);
+        } else {
+            LogSetup("Ignoring invalid staged keyboard layout; keeping US English (00000409).");
+        }
+    }
+
+    if (ReadStagedOrPublished("locale", buf, sizeof(buf))) {
+        const WEX_LOCALE_FORMAT *loc = wex_find_locale_by_hex(buf);
+        if (loc) {
+            SetContextLocale(loc);
+            snprintf(logmsg, sizeof(logmsg), "Resumed staged regional format: %s (%s)",
+                     loc->lcid_hex, loc->posix_locale);
+            LogSetup(logmsg);
+        } else {
+            LogSetup("Ignoring invalid staged regional format; keeping US English (00000409).");
+        }
+    }
+
+    /* Load location after locale so an explicit saved GEOID overrides the locale's default. */
+    if (ReadStagedOrPublished("location", buf, sizeof(buf)) && wex_trim_ascii(buf, clean, sizeof(clean))) {
+        char *end = NULL;
+        unsigned long gid = strtoul(clean, &end, 10);
+        if (clean[0] && end && *end == '\0' && gid > 0 && gid <= 99999) {
+            g_ctx.geo_id = (GEOID)gid;
+            snprintf(logmsg, sizeof(logmsg), "Resumed staged location GEOID: %lu", gid);
+            LogSetup(logmsg);
+        } else {
+            LogSetup("Ignoring invalid staged location GEOID.");
+        }
+    }
+}
+
+static BOOL ReadProfileUtf8(const WCHAR *wpath, const WCHAR *section, const WCHAR *key,
+                            char *out, size_t out_sz)
+{
+    WCHAR wbuf[256];
+    DWORD len;
+
+    if (!out || out_sz == 0) return FALSE;
+    out[0] = '\0';
+    len = GetPrivateProfileStringW(section, key, L"", wbuf, ARRAY_SIZE(wbuf), wpath);
+    if (!len) return FALSE;
+    if (len >= ARRAY_SIZE(wbuf) - 1) return FALSE;
+    return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wbuf, -1, out, (int)out_sz, NULL, NULL) != 0;
+}
+
 static void CheckUnattended(void)
 {
     int i;
     WCHAR wpath[MAX_PATH];
     WCHAR buf[256];
+    char raw[128];
+    char logmsg[256];
     const char *paths[] = {
         "Z:\\etc\\wineexplorer\\setup\\unattend.sif",
         "Z:\\run\\live\\medium\\setup\\unattend.sif",
@@ -174,11 +356,9 @@ static void CheckUnattended(void)
     }
 
     /* [GuiUnattended] */
-    if (GetPrivateProfileStringW(L"GuiUnattended", L"AdminPassword", L"", buf, 256, wpath)) {
-        WideCharToMultiByte(CP_UTF8, 0, buf, -1, g_ctx.admin_pass, sizeof(g_ctx.admin_pass), NULL, NULL);
-    }
+    if (wex_get_answer(wpath, L"GuiUnattended", L"AdminPassword", WEX_PASSWORD_CHARS, g_ctx.admin_pass, sizeof(g_ctx.admin_pass)) < 0)
+        LogSetup("AdminPassword in the answer file is longer than 127 characters: the Administrator account gets no password and stays locked.");
     if (GetPrivateProfileStringW(L"GuiUnattended", L"TimeZone", L"", buf, 256, wpath)) {
-        char raw[128];
         WideCharToMultiByte(CP_UTF8, 0, buf, -1, raw, sizeof(raw), NULL, NULL);
         if (wex_resolve_timezone(raw, g_ctx.timezone, sizeof(g_ctx.timezone), NULL, 0) == NULL) {
             snprintf(g_ctx.timezone, sizeof(g_ctx.timezone), "%s", raw);
@@ -190,7 +370,182 @@ static void CheckUnattended(void)
         WideCharToMultiByte(CP_UTF8, 0, buf, -1, g_ctx.workgroup, sizeof(g_ctx.workgroup), NULL, NULL);
     }
 
+    /* [RegionalSettings]: refuse nonsense, log it, keep US English, never abort unattended setup. */
+    if (ReadProfileUtf8(wpath, L"RegionalSettings", L"Language", raw, sizeof(raw))) {
+        const WEX_LOCALE_FORMAT *loc = wex_find_locale_by_hex(raw);
+        if (!loc) {
+            snprintf(logmsg, sizeof(logmsg),
+                     "RegionalSettings Language='%s' is invalid; keeping US English (00000409).", raw);
+            LogSetup(logmsg);
+        } else if (loc->lcid != 0x0409) {
+            snprintf(logmsg, sizeof(logmsg),
+                     "RegionalSettings Language=%s accepted; display language stays English (en_US.UTF-8).",
+                     loc->lcid_hex);
+            LogSetup(logmsg);
+        }
+    }
+    if (ReadProfileUtf8(wpath, L"RegionalSettings", L"SystemLocale", raw, sizeof(raw))) {
+        const WEX_LOCALE_FORMAT *loc = wex_find_locale_by_hex(raw);
+        if (!loc) {
+            snprintf(logmsg, sizeof(logmsg),
+                     "RegionalSettings SystemLocale='%s' is invalid; keeping US English (00000409).", raw);
+            LogSetup(logmsg);
+        } else if (loc->lcid != 0x0409) {
+            snprintf(logmsg, sizeof(logmsg),
+                     "RegionalSettings SystemLocale=%s accepted; system message language stays English (LC_MESSAGES=en_US.UTF-8).",
+                     loc->lcid_hex);
+            LogSetup(logmsg);
+        }
+    }
+    if (ReadProfileUtf8(wpath, L"RegionalSettings", L"UserLocale", raw, sizeof(raw))) {
+        const WEX_LOCALE_FORMAT *loc = wex_find_locale_by_hex(raw);
+        if (!loc) {
+            snprintf(logmsg, sizeof(logmsg),
+                     "RegionalSettings UserLocale='%s' is invalid; keeping US English (00000409).", raw);
+            LogSetup(logmsg);
+        } else {
+            SetContextLocale(loc);
+            snprintf(logmsg, sizeof(logmsg), "RegionalSettings UserLocale=%s (%s).",
+                     loc->lcid_hex, loc->posix_locale);
+            LogSetup(logmsg);
+        }
+    }
+    if (ReadProfileUtf8(wpath, L"RegionalSettings", L"InputLocale", raw, sizeof(raw))) {
+        char parsed_klid[16];
+        const WEX_KEYBOARD_LAYOUT *kb = wex_parse_input_locale(raw, parsed_klid, sizeof(parsed_klid));
+        if (!kb) {
+            snprintf(logmsg, sizeof(logmsg),
+                     "RegionalSettings InputLocale='%s' is invalid; keeping US keyboard (00000409).", raw);
+            LogSetup(logmsg);
+        } else {
+            snprintf(g_ctx.klid, sizeof(g_ctx.klid), "%s", parsed_klid);
+            snprintf(logmsg, sizeof(logmsg), "RegionalSettings InputLocale='%s' -> KLID %s.",
+                     raw, parsed_klid);
+            LogSetup(logmsg);
+        }
+    }
+
     LogSetup("Parsed unattended answer file settings successfully.");
+}
+
+static void CopyLocaleInfoToReg(HKEY hKey, DWORD lcid, LCTYPE lctype, const WCHAR *val_name)
+{
+    WCHAR val[128];
+    int n = GetLocaleInfoW(lcid, lctype | LOCALE_NOUSEROVERRIDE, val, ARRAY_SIZE(val));
+    if (n > 0) {
+        RegSetValueExW(hKey, val_name, 0, REG_SZ, (const BYTE *)val,
+                       (DWORD)((wcslen(val) + 1) * sizeof(WCHAR)));
+    }
+}
+
+static void WriteLocaleToKey(HKEY root, const WCHAR *subkey, DWORD lcid, GEOID geo_id)
+{
+    static const struct { LCTYPE lctype; const WCHAR *name; } fields[] = {
+        { LOCALE_SNAME,            L"LocaleName" },
+        { LOCALE_SDECIMAL,         L"sDecimal" },
+        { LOCALE_STHOUSAND,        L"sThousand" },
+        { LOCALE_SNEGATIVESIGN,    L"sNegativeSign" },
+        { LOCALE_SPOSITIVESIGN,    L"sPositiveSign" },
+        { LOCALE_SGROUPING,        L"sGrouping" },
+        { LOCALE_SLIST,            L"sList" },
+        { LOCALE_SNATIVEDIGITS,    L"sNativeDigits" },
+        { LOCALE_INEGNUMBER,       L"iNegNumber" },
+        { LOCALE_IDIGITS,          L"iDigits" },
+        { LOCALE_ILZERO,           L"iLZero" },
+        { LOCALE_IMEASURE,         L"iMeasure" },
+        { LOCALE_IDIGITSUBSTITUTION, L"NumShape" },
+        { LOCALE_SCURRENCY,        L"sCurrency" },
+        { LOCALE_SMONDECIMALSEP,   L"sMonDecimalSep" },
+        { LOCALE_SMONTHOUSANDSEP,  L"sMonThousandSep" },
+        { LOCALE_SMONGROUPING,     L"sMonGrouping" },
+        { LOCALE_ICURRENCY,        L"iCurrency" },
+        { LOCALE_INEGCURR,         L"iNegCurr" },
+        { LOCALE_ICURRDIGITS,      L"iCurrDigits" },
+        { LOCALE_STIMEFORMAT,      L"sTimeFormat" },
+        { LOCALE_STIME,            L"sTime" },
+        { LOCALE_S1159,            L"s1159" },
+        { LOCALE_S2359,            L"s2359" },
+        { LOCALE_ITIME,            L"iTime" },
+        { LOCALE_ITIMEMARKPOSN,    L"iTimePrefix" },
+        { LOCALE_ITLZERO,          L"iTLZero" },
+        { LOCALE_SLONGDATE,        L"sLongDate" },
+        { LOCALE_SSHORTDATE,       L"sShortDate" },
+        { LOCALE_SDATE,            L"sDate" },
+        { LOCALE_IFIRSTDAYOFWEEK,  L"iFirstDayOfWeek" },
+        { LOCALE_IFIRSTWEEKOFYEAR, L"iFirstWeekOfYear" },
+        { LOCALE_IDATE,            L"iDate" },
+        { LOCALE_ICALENDARTYPE,    L"iCalendarType" },
+        { LOCALE_SCOUNTRY,         L"sCountry" },
+        { LOCALE_SABBREVLANGNAME,  L"sLanguage" },
+        { LOCALE_ICOUNTRY,         L"iCountry" },
+    };
+    static const WCHAR unix_locale[] = L"en-US";
+    HKEY hKey = NULL, hGeo = NULL;
+    WCHAR lcid_str[16];
+    WCHAR geo_path[128];
+    WCHAR geo_str[16];
+    size_t i;
+
+    if (RegCreateKeyExW(root, subkey, 0, NULL, REG_OPTION_NON_VOLATILE,
+                        KEY_SET_VALUE, NULL, &hKey, NULL) != ERROR_SUCCESS)
+        return;
+
+    swprintf(lcid_str, ARRAY_SIZE(lcid_str), L"%08lx", (unsigned long)lcid);
+    RegSetValueExW(hKey, L"Locale", 0, REG_SZ, (const BYTE *)lcid_str,
+                   (DWORD)((wcslen(lcid_str) + 1) * sizeof(WCHAR)));
+
+    for (i = 0; i < ARRAY_SIZE(fields); ++i)
+        CopyLocaleInfoToReg(hKey, lcid, fields[i].lctype, fields[i].name);
+
+    /* kernelbase (init_locale) keeps a chosen LocaleName only beside the name of the Unix locale it was chosen under;
+     * without that it takes the Unix one and writes all of these values again. LANG and LC_MESSAGES stay en_US
+     * (wex-apply-regional). */
+    RegSetValueExW(hKey, L"WineUnixLocaleName", 0, REG_SZ, (const BYTE *)unix_locale, sizeof(unix_locale));
+
+    RegFlushKey(hKey);
+    RegCloseKey(hKey);
+
+    if (geo_id > 0 && swprintf(geo_path, ARRAY_SIZE(geo_path), L"%s\\Geo", subkey) > 0) {
+        if (RegCreateKeyExW(root, geo_path, 0, NULL, REG_OPTION_NON_VOLATILE,
+                            KEY_SET_VALUE, NULL, &hGeo, NULL) == ERROR_SUCCESS) {
+            swprintf(geo_str, ARRAY_SIZE(geo_str), L"%lu", (unsigned long)geo_id);
+            RegSetValueExW(hGeo, L"Nation", 0, REG_SZ, (const BYTE *)geo_str,
+                           (DWORD)((wcslen(geo_str) + 1) * sizeof(WCHAR)));
+            RegFlushKey(hGeo);
+            RegCloseKey(hGeo);
+        }
+    }
+}
+
+/* Note (B341 S1): Wine's win32u/sysparams.c writes the active X11/Wayland layout to
+ * Keyboard Layout\Preload\1 at every process start and does not read Preload back.
+ * We still write Preload here so the template prefix records the XP layout order
+ * (with US first for non-Latin layouts); the actual active layout comes from XKB
+ * (/etc/default/keyboard). */
+static void WriteKeyboardPreloadToKey(HKEY root, const WCHAR *subkey, const WEX_KEYBOARD_LAYOUT *kb)
+{
+    HKEY hKey = NULL;
+    WCHAR wklid[16];
+
+    if (!kb) return;
+    if (RegCreateKeyExW(root, subkey, 0, NULL, REG_OPTION_NON_VOLATILE,
+                        KEY_SET_VALUE, NULL, &hKey, NULL) != ERROR_SUCCESS)
+        return;
+
+    MultiByteToWideChar(CP_UTF8, 0, kb->klid, -1, wklid, ARRAY_SIZE(wklid));
+    if (kb->non_latin) {
+        /* US first so logon screen and console default to Latin for account names/passwords. */
+        static const WCHAR us_klid[] = L"00000409";
+        RegSetValueExW(hKey, L"1", 0, REG_SZ, (const BYTE *)us_klid, sizeof(us_klid));
+        RegSetValueExW(hKey, L"2", 0, REG_SZ, (const BYTE *)wklid,
+                       (DWORD)((wcslen(wklid) + 1) * sizeof(WCHAR)));
+    } else {
+        RegSetValueExW(hKey, L"1", 0, REG_SZ, (const BYTE *)wklid,
+                       (DWORD)((wcslen(wklid) + 1) * sizeof(WCHAR)));
+        RegDeleteValueW(hKey, L"2");
+    }
+    RegFlushKey(hKey);
+    RegCloseKey(hKey);
 }
 
 static void SaveSettings(void)
@@ -198,6 +553,7 @@ static void SaveSettings(void)
     DWORD err;
     char logmsg[256];
     FILE *fh, *fo, *fw;
+    const WEX_KEYBOARD_LAYOUT *kb;
 
     LogSetup("Applying system settings via D-Bus and host integration...");
 
@@ -249,13 +605,25 @@ static void SaveSettings(void)
         LogSetup(logmsg);
     }
 
-    /* 6. Locale via WexLocaleSet (calls org.freedesktop.locale1) */
-    if (g_ctx.locale[0] || g_ctx.layout[0]) {
-        err = WexLocaleSet(g_ctx.locale[0] ? g_ctx.locale : "en_US.UTF-8",
-                           g_ctx.layout[0] ? g_ctx.layout : "us");
-        snprintf(logmsg, sizeof(logmsg), "WexLocaleSet result: %lu", err);
-        LogSetup(logmsg);
-    }
+    /* 6. Regional formats and keyboard layout:
+     *    Stage only the validated 8-hex KLID and LCID; wex-gui-setup.sh publishes them as root and
+     *    runs wex-apply-regional (which looks them up in wexregional.h and writes /etc/default/keyboard
+     *    and /etc/default/locale atomically). Also write Wine's registry values into the template prefix
+     *    (HKCU and HKU\.DEFAULT) so new user profiles inherit the chosen formats and preload layouts. */
+    kb = wex_find_keyboard_by_klid(g_ctx.klid);
+    if (!kb) kb = &g_wex_keyboards[0];
+    StageRegionalFile("keyboard", kb->klid);
+    StageRegionalFile("locale", g_ctx.locale_hex);
+    StageLocationFile(g_ctx.geo_id);
+
+    WriteLocaleToKey(HKEY_CURRENT_USER, L"Control Panel\\International", g_ctx.locale_lcid, g_ctx.geo_id);
+    WriteLocaleToKey(HKEY_USERS, L".DEFAULT\\Control Panel\\International", g_ctx.locale_lcid, g_ctx.geo_id);
+    WriteKeyboardPreloadToKey(HKEY_CURRENT_USER, L"Keyboard Layout\\Preload", kb);
+    WriteKeyboardPreloadToKey(HKEY_USERS, L".DEFAULT\\Keyboard Layout\\Preload", kb);
+
+    snprintf(logmsg, sizeof(logmsg), "Staged regional settings: locale=%s (%s) geo=%ld keyboard=%s",
+             g_ctx.locale_hex, g_ctx.locale, (long)g_ctx.geo_id, kb->klid);
+    LogSetup(logmsg);
 
     /* The template prefix in /etc/skel/.wine is built by wex-gui-setup.sh once setup.exe has finished: system()
      * here would run Wine's cmd.exe, not a Linux shell. */
@@ -382,24 +750,273 @@ static LRESULT CALLBACK BillboardWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
 }
 
 /* Wizard Page Procedures */
+static HWND g_hGeoEnumCombo = NULL;
+
+static BOOL CALLBACK SetupGeoEnumProc(GEOID gId)
+{
+    WCHAR name[128];
+    INT idx;
+
+    if (!g_hGeoEnumCombo) return FALSE;
+    if (GetGeoInfoW(gId, GEO_FRIENDLYNAME, name, ARRAY_SIZE(name), 0x0409) <= 0)
+        return TRUE;
+
+    idx = (INT)SendMessageW(g_hGeoEnumCombo, CB_ADDSTRING, 0, (LPARAM)name);
+    if (idx >= 0)
+        SendMessageW(g_hGeoEnumCombo, CB_SETITEMDATA, idx, (LPARAM)gId);
+    return TRUE;
+}
+
+static void UpdateLocaleSamples(HWND hwnd, DWORD lcid)
+{
+    WCHAR buf[128];
+
+    if (GetNumberFormatW(lcid, LOCALE_NOUSEROVERRIDE, L"123456789", NULL, buf, ARRAY_SIZE(buf)) > 0)
+        SetDlgItemTextW(hwnd, IDC_SAMPLE_NUMBER, buf);
+    else
+        SetDlgItemTextW(hwnd, IDC_SAMPLE_NUMBER, L"");
+
+    if (GetCurrencyFormatW(lcid, LOCALE_NOUSEROVERRIDE, L"123456789", NULL, buf, ARRAY_SIZE(buf)) > 0)
+        SetDlgItemTextW(hwnd, IDC_SAMPLE_CURRENCY, buf);
+    else
+        SetDlgItemTextW(hwnd, IDC_SAMPLE_CURRENCY, L"");
+
+    if (GetTimeFormatW(lcid, LOCALE_NOUSEROVERRIDE, NULL, NULL, buf, ARRAY_SIZE(buf)) > 0)
+        SetDlgItemTextW(hwnd, IDC_SAMPLE_TIME, buf);
+    else
+        SetDlgItemTextW(hwnd, IDC_SAMPLE_TIME, L"");
+
+    if (GetDateFormatW(lcid, LOCALE_NOUSEROVERRIDE | DATE_SHORTDATE, NULL, NULL, buf, ARRAY_SIZE(buf)) > 0)
+        SetDlgItemTextW(hwnd, IDC_SAMPLE_SDATE, buf);
+    else
+        SetDlgItemTextW(hwnd, IDC_SAMPLE_SDATE, L"");
+
+    if (GetDateFormatW(lcid, LOCALE_NOUSEROVERRIDE | DATE_LONGDATE, NULL, NULL, buf, ARRAY_SIZE(buf)) > 0)
+        SetDlgItemTextW(hwnd, IDC_SAMPLE_LDATE, buf);
+    else
+        SetDlgItemTextW(hwnd, IDC_SAMPLE_LDATE, L"");
+}
+
+static INT_PTR CALLBACK LocaleDlgProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+{
+    (void)lParam;
+    switch (uMsg) {
+        case WM_INITDIALOG: {
+            HWND hLoc = GetDlgItem(hwnd, IDC_LOCALE_COMBO);
+            HWND hGeo = GetDlgItem(hwnd, IDC_GEO_COMBO);
+            int i, count, sel = 0, geo_sel = -1;
+
+            for (i = 0; i < (int)ARRAY_SIZE(g_wex_locales); ++i) {
+                int idx = (int)SendMessageW(hLoc, CB_ADDSTRING, 0, (LPARAM)g_wex_locales[i].name);
+                if (idx >= 0)
+                    SendMessageW(hLoc, CB_SETITEMDATA, idx, (LPARAM)i);
+            }
+            count = (int)SendMessageW(hLoc, CB_GETCOUNT, 0, 0);
+            for (i = 0; i < count; ++i) {
+                int tbl_idx = (int)SendMessageW(hLoc, CB_GETITEMDATA, i, 0);
+                if (tbl_idx >= 0 && tbl_idx < (int)ARRAY_SIZE(g_wex_locales) &&
+                    g_wex_locales[tbl_idx].lcid == g_ctx.locale_lcid) {
+                    sel = i;
+                    break;
+                }
+            }
+            SendMessageW(hLoc, CB_SETCURSEL, sel, 0);
+            UpdateLocaleSamples(hwnd, g_ctx.locale_lcid);
+
+            g_hGeoEnumCombo = hGeo;
+            EnumSystemGeoID(GEOCLASS_NATION, 0, SetupGeoEnumProc);
+            g_hGeoEnumCombo = NULL;
+
+            count = (int)SendMessageW(hGeo, CB_GETCOUNT, 0, 0);
+            if (count <= 0) {
+                EnableWindow(hGeo, FALSE);
+            } else {
+                for (i = 0; i < count; ++i) {
+                    if ((GEOID)SendMessageW(hGeo, CB_GETITEMDATA, i, 0) == g_ctx.geo_id) {
+                        geo_sel = i;
+                        break;
+                    }
+                }
+                SendMessageW(hGeo, CB_SETCURSEL, geo_sel >= 0 ? geo_sel : 0, 0);
+            }
+            return TRUE;
+        }
+        case WM_COMMAND:
+            if (LOWORD(wParam) == IDC_LOCALE_COMBO && HIWORD(wParam) == CBN_SELCHANGE) {
+                int sel = (int)SendDlgItemMessageW(hwnd, IDC_LOCALE_COMBO, CB_GETCURSEL, 0, 0);
+                if (sel >= 0) {
+                    int tbl_idx = (int)SendDlgItemMessageW(hwnd, IDC_LOCALE_COMBO, CB_GETITEMDATA, sel, 0);
+                    if (tbl_idx >= 0 && tbl_idx < (int)ARRAY_SIZE(g_wex_locales))
+                        UpdateLocaleSamples(hwnd, g_wex_locales[tbl_idx].lcid);
+                }
+                return TRUE;
+            }
+            if (LOWORD(wParam) == IDOK) {
+                int sel = (int)SendDlgItemMessageW(hwnd, IDC_LOCALE_COMBO, CB_GETCURSEL, 0, 0);
+                if (sel >= 0) {
+                    int tbl_idx = (int)SendDlgItemMessageW(hwnd, IDC_LOCALE_COMBO, CB_GETITEMDATA, sel, 0);
+                    if (tbl_idx >= 0 && tbl_idx < (int)ARRAY_SIZE(g_wex_locales)) {
+                        g_ctx.locale_lcid = g_wex_locales[tbl_idx].lcid;
+                        snprintf(g_ctx.locale_hex, sizeof(g_ctx.locale_hex), "%s", g_wex_locales[tbl_idx].lcid_hex);
+                        snprintf(g_ctx.locale, sizeof(g_ctx.locale), "%s", g_wex_locales[tbl_idx].posix_locale);
+                    }
+                }
+                if (IsWindowEnabled(GetDlgItem(hwnd, IDC_GEO_COMBO))) {
+                    int geo_sel = (int)SendDlgItemMessageW(hwnd, IDC_GEO_COMBO, CB_GETCURSEL, 0, 0);
+                    if (geo_sel >= 0) {
+                        LRESULT gid = SendDlgItemMessageW(hwnd, IDC_GEO_COMBO, CB_GETITEMDATA, geo_sel, 0);
+                        if (gid != CB_ERR && gid > 0)
+                            g_ctx.geo_id = (GEOID)gid;
+                    }
+                }
+                StageRegionalFile("locale", g_ctx.locale_hex);
+                StageLocationFile(g_ctx.geo_id);
+                EndDialog(hwnd, IDOK);
+                return TRUE;
+            }
+            if (LOWORD(wParam) == IDCANCEL) {
+                EndDialog(hwnd, IDCANCEL);
+                return TRUE;
+            }
+            break;
+    }
+    return FALSE;
+}
+
+static void UpdateKeyboardNote(HWND hwnd, const WEX_KEYBOARD_LAYOUT *kb)
+{
+    if (!kb) return;
+    if (kb->non_latin) {
+        SetDlgItemTextW(hwnd, IDC_KB_NOTE,
+                        L"Paired with the US layout so account names and passwords remain typable "
+                        L"at the logon screen and in the text console. Press Alt+Shift to switch "
+                        L"between US and this layout.");
+    } else {
+        SetDlgItemTextW(hwnd, IDC_KB_NOTE,
+                        L"This layout takes effect immediately for the remaining Setup pages, "
+                        L"and is saved for OOBE, the logon screen, every session, and the text console.");
+    }
+}
+
+static INT_PTR CALLBACK KeyboardDlgProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+{
+    (void)lParam;
+    switch (uMsg) {
+        case WM_INITDIALOG: {
+            HWND hCombo = GetDlgItem(hwnd, IDC_KB_COMBO);
+            int i, count, sel = 0;
+
+            for (i = 0; i < (int)ARRAY_SIZE(g_wex_keyboards); ++i) {
+                int idx = (int)SendMessageW(hCombo, CB_ADDSTRING, 0, (LPARAM)g_wex_keyboards[i].name);
+                if (idx >= 0)
+                    SendMessageW(hCombo, CB_SETITEMDATA, idx, (LPARAM)i);
+            }
+            count = (int)SendMessageW(hCombo, CB_GETCOUNT, 0, 0);
+            for (i = 0; i < count; ++i) {
+                int tbl_idx = (int)SendMessageW(hCombo, CB_GETITEMDATA, i, 0);
+                if (tbl_idx >= 0 && tbl_idx < (int)ARRAY_SIZE(g_wex_keyboards) &&
+                    wex_ascii_iequal(g_wex_keyboards[tbl_idx].klid, g_ctx.klid)) {
+                    sel = i;
+                    break;
+                }
+            }
+            SendMessageW(hCombo, CB_SETCURSEL, sel, 0);
+            {
+                int tbl_idx = (int)SendMessageW(hCombo, CB_GETITEMDATA, sel, 0);
+                if (tbl_idx >= 0 && tbl_idx < (int)ARRAY_SIZE(g_wex_keyboards))
+                    UpdateKeyboardNote(hwnd, &g_wex_keyboards[tbl_idx]);
+            }
+            return TRUE;
+        }
+        case WM_COMMAND:
+            if (LOWORD(wParam) == IDC_KB_COMBO && HIWORD(wParam) == CBN_SELCHANGE) {
+                int sel = (int)SendDlgItemMessageW(hwnd, IDC_KB_COMBO, CB_GETCURSEL, 0, 0);
+                if (sel >= 0) {
+                    int tbl_idx = (int)SendDlgItemMessageW(hwnd, IDC_KB_COMBO, CB_GETITEMDATA, sel, 0);
+                    if (tbl_idx >= 0 && tbl_idx < (int)ARRAY_SIZE(g_wex_keyboards))
+                        UpdateKeyboardNote(hwnd, &g_wex_keyboards[tbl_idx]);
+                }
+                return TRUE;
+            }
+            if (LOWORD(wParam) == IDOK) {
+                int sel = (int)SendDlgItemMessageW(hwnd, IDC_KB_COMBO, CB_GETCURSEL, 0, 0);
+                if (sel >= 0) {
+                    int tbl_idx = (int)SendDlgItemMessageW(hwnd, IDC_KB_COMBO, CB_GETITEMDATA, sel, 0);
+                    if (tbl_idx >= 0 && tbl_idx < (int)ARRAY_SIZE(g_wex_keyboards)) {
+                        const WEX_KEYBOARD_LAYOUT *kb = &g_wex_keyboards[tbl_idx];
+                        snprintf(g_ctx.klid, sizeof(g_ctx.klid), "%s", kb->klid);
+                        ApplyKeyboardNow(kb);
+                        StageRegionalFile("keyboard", kb->klid);
+                    }
+                }
+                EndDialog(hwnd, IDOK);
+                return TRUE;
+            }
+            if (LOWORD(wParam) == IDCANCEL) {
+                EndDialog(hwnd, IDCANCEL);
+                return TRUE;
+            }
+            break;
+    }
+    return FALSE;
+}
+
+static void UpdateRegionalSummary(HWND hwnd)
+{
+    WCHAR text[256];
+    const WEX_LOCALE_FORMAT *loc = wex_find_locale_by_lcid(g_ctx.locale_lcid);
+    const WEX_KEYBOARD_LAYOUT *kb = wex_find_keyboard_by_klid(g_ctx.klid);
+
+    if (!loc) loc = &g_wex_locales[0];
+    if (!kb) kb = &g_wex_keyboards[0];
+
+    swprintf(text, ARRAY_SIZE(text),
+             L"Standards and formats are currently set to %s.", loc->name);
+    SetDlgItemTextW(hwnd, IDC_LOCALETEXT, text);
+
+    if (kb->non_latin) {
+        swprintf(text, ARRAY_SIZE(text),
+                 L"Text input language and method is set to %s keyboard layout (with US; Alt+Shift to switch).",
+                 kb->name);
+    } else {
+        swprintf(text, ARRAY_SIZE(text),
+                 L"Text input language and method is set to %s keyboard layout.",
+                 kb->name);
+    }
+    SetDlgItemTextW(hwnd, IDC_LAYOUTTEXT, text);
+}
+
 static INT_PTR CALLBACK RegionalPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
     switch (uMsg) {
         case WM_INITDIALOG:
+            UpdateRegionalSummary(hwnd);
             return TRUE;
         case WM_COMMAND:
-            if (LOWORD(wParam) == IDC_CUSTOMLOCALE || LOWORD(wParam) == IDC_CUSTOMLAYOUT) {
-                MessageBoxA(hwnd,
-                            "Custom regional and keyboard settings can be configured from Regional and Language Options in Control Panel after installation completes.",
-                            "Regional and Language Options", MB_OK | MB_ICONINFORMATION);
+            if (LOWORD(wParam) == IDC_CUSTOMLOCALE) {
+                if (DialogBoxW(g_hInstance, MAKEINTRESOURCEW(IDD_CUSTOM_LOCALE),
+                               hwnd, LocaleDlgProc) == IDOK)
+                    UpdateRegionalSummary(hwnd);
+                return TRUE;
+            }
+            if (LOWORD(wParam) == IDC_CUSTOMLAYOUT) {
+                if (DialogBoxW(g_hInstance, MAKEINTRESOURCEW(IDD_CUSTOM_KEYBOARD),
+                               hwnd, KeyboardDlgProc) == IDOK)
+                    UpdateRegionalSummary(hwnd);
                 return TRUE;
             }
             break;
         case WM_NOTIFY: {
             LPNMHDR pnmh = (LPNMHDR)lParam;
             if (pnmh->code == PSN_SETACTIVE) {
+                UpdateRegionalSummary(hwnd);
                 SendMessageA(GetParent(hwnd), PSM_SETWIZBUTTONS, 0, (LPARAM)PSWIZB_NEXT);
                 return TRUE;
+            }
+            if (pnmh->code == PSN_WIZNEXT) {
+                StageRegionalFile("keyboard", g_ctx.klid);
+                StageRegionalFile("locale", g_ctx.locale_hex);
+                StageLocationFile(g_ctx.geo_id);
             }
             break;
         }
@@ -449,8 +1066,10 @@ static INT_PTR CALLBACK ComputerPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
     switch (uMsg) {
         case WM_INITDIALOG:
             SetDlgItemTextA(hwnd, IDC_COMP_NAME, g_ctx.comp_name);
-            SetDlgItemTextA(hwnd, IDC_ADMIN_PASS1, g_ctx.admin_pass);
-            SetDlgItemTextA(hwnd, IDC_ADMIN_PASS2, g_ctx.admin_pass);
+            SendDlgItemMessageW(hwnd, IDC_ADMIN_PASS1, EM_LIMITTEXT, WEX_PASSWORD_CHARS, 0);
+            SendDlgItemMessageW(hwnd, IDC_ADMIN_PASS2, EM_LIMITTEXT, WEX_PASSWORD_CHARS, 0);
+            wex_set_dlg_text(hwnd, IDC_ADMIN_PASS1, g_ctx.admin_pass);
+            wex_set_dlg_text(hwnd, IDC_ADMIN_PASS2, g_ctx.admin_pass);
             return TRUE;
         case WM_NOTIFY: {
             LPNMHDR pnmh = (LPNMHDR)lParam;
@@ -458,12 +1077,16 @@ static INT_PTR CALLBACK ComputerPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                 SendMessageA(GetParent(hwnd), PSM_SETWIZBUTTONS, 0, (LPARAM)(PSWIZB_BACK | PSWIZB_NEXT));
                 return TRUE;
             } else if (pnmh->code == PSN_WIZNEXT) {
-                char comp[64], pass1[128], pass2[128];
+                char comp[64], pass1[WEX_PASSWORD_MAX], pass2[WEX_PASSWORD_MAX];
+                BOOL fits, same;
                 GetDlgItemTextA(hwnd, IDC_COMP_NAME, comp, sizeof(comp));
-                GetDlgItemTextA(hwnd, IDC_ADMIN_PASS1, pass1, sizeof(pass1));
-                GetDlgItemTextA(hwnd, IDC_ADMIN_PASS2, pass2, sizeof(pass2));
+                fits = wex_get_dlg_text(hwnd, IDC_ADMIN_PASS1, pass1, sizeof(pass1));
+                fits = wex_get_dlg_text(hwnd, IDC_ADMIN_PASS2, pass2, sizeof(pass2)) && fits;
+                same = fits && !strcmp(pass1, pass2);
+                SecureZeroMemory(pass2, sizeof(pass2));
 
                 if (!ValidateComputerName(comp)) {
+                    SecureZeroMemory(pass1, sizeof(pass1));
                     MessageBoxA(hwnd,
                                 "The computer name entered is invalid. Standard names may contain letters, numbers, and hyphens (up to 15 characters), but no spaces or quotes.",
                                 "Setup", MB_OK | MB_ICONEXCLAMATION);
@@ -471,14 +1094,17 @@ static INT_PTR CALLBACK ComputerPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                     return TRUE;
                 }
 
-                if (strcmp(pass1, pass2) != 0) {
-                    MessageBoxA(hwnd, "The passwords you entered do not match. Please re-enter your password.", "Setup", MB_OK | MB_ICONEXCLAMATION);
+                if (!same) {
+                    SecureZeroMemory(pass1, sizeof(pass1));
+                    MessageBoxA(hwnd, fits ? "The passwords you entered do not match. Please re-enter your password."
+                                           : "The password is too long. Please type a shorter password.", "Setup", MB_OK | MB_ICONEXCLAMATION);
                     SetWindowLongPtrA(hwnd, DWLP_MSGRESULT, -1);
                     return TRUE;
                 }
 
                 snprintf(g_ctx.comp_name, sizeof(g_ctx.comp_name), "%s", comp);
                 snprintf(g_ctx.admin_pass, sizeof(g_ctx.admin_pass), "%s", pass1);
+                SecureZeroMemory(pass1, sizeof(pass1));
             }
             break;
         }
@@ -800,13 +1426,21 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     snprintf(g_ctx.workgroup, sizeof(g_ctx.workgroup), "WORKGROUP");
     snprintf(g_ctx.timezone, sizeof(g_ctx.timezone), "Etc/UTC");
     snprintf(g_ctx.locale, sizeof(g_ctx.locale), "en_US.UTF-8");
-    snprintf(g_ctx.layout, sizeof(g_ctx.layout), "us");
+    snprintf(g_ctx.locale_hex, sizeof(g_ctx.locale_hex), "00000409");
+    g_ctx.locale_lcid = 0x0409;
+    snprintf(g_ctx.klid, sizeof(g_ctx.klid), "00000409");
+    g_ctx.geo_id = 244;
     g_ctx.typical_net = true;
     g_ctx.minutes_remaining = 33;
     g_ctx.install_step = 3;   /* the pages are collected under "Installing Debian & Wine", as on XP */
 
     LogSetup("=== WineExplorer GUI-mode Setup (setup.exe) Started ===");
     CheckUnattended();
+    if (!g_ctx.unattended) {
+        LoadStagedRegional();
+        if (!wex_ascii_iequal(g_ctx.klid, "00000409"))
+            ApplyKeyboardNow(wex_find_keyboard_by_klid(g_ctx.klid));
+    }
 
     /* Register and create Billboard Window */
     memset(&wc, 0, sizeof(wc));

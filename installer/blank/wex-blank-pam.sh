@@ -41,6 +41,9 @@ LINE2='auth [success=done default=ignore] pam_unix.so nullok'
 
 die() { echo "wex-blank-pam: $*" >&2; exit 1; }
 
+# put NEW FILE: NEW takes FILE's place whole, on the disk before and after (B361; docs: scripts/lib/wex-common.sh)
+put() { sync -- "$1" && mv -fT -- "$1" "$2" && sync -- "$(dirname "$2")"; }
+
 diverted() { [ -z "$ROOT" ] && dpkg-divert --list "$PROFILE" 2> /dev/null | grep -q .; }
 
 drop_nullok() {
@@ -62,7 +65,9 @@ add_group_line() {
         { print }
         END { if (!done) exit 3 }
     ' "$f" > "$f.new" || { rm -f "$f.new"; echo "wex-blank-pam: $1 has no @include common-auth: not changed" >&2; return 1; }
-    cat "$f.new" > "$f" && rm -f "$f.new"
+    if ! { chown --reference="$f" "$f.new" && chmod --reference="$f" "$f.new" && put "$f.new" "$f"; }; then
+        rm -f "$f.new"; echo "wex-blank-pam: $1 was not written" >&2; return 1
+    fi
     echo "wex-blank-pam: $1 now lets an empty password in only for members of nopasswdlogin"
 }
 
@@ -76,6 +81,9 @@ remaining_nullok() {
 case ${1:-} in
 apply)
     [ -f "$PROFILE" ] || [ -f "$DISTRIB" ] || die "no $PROFILE: not a Debian PAM layout"
+    # unfinished files of an earlier run that was cut off (one with our nullok line would fail the check below)
+    rm -f -- "$PAMD"/.wex-new.*
+    for s in $SERVICES; do rm -f -- "$PAMD/$s.new"; done
     install -d -m 0755 "$(dirname "$DISTRIB")"
     if [ -z "$ROOT" ] && ! diverted; then
         dpkg-divert --quiet --add --rename --divert "$DISTRIB" "$PROFILE" || die "dpkg-divert failed"
@@ -86,11 +94,12 @@ apply)
     drop_nullok "$DISTRIB" > "$PROFILE.new" || die "cannot write the profile"
     if grep -q nullok "$PROFILE.new"; then rm -f "$PROFILE.new"; die "nullok is still in the profile"; fi
     chmod 0644 "$PROFILE.new"
-    mv -- "$PROFILE.new" "$PROFILE"
+    put "$PROFILE.new" "$PROFILE" || die "the profile was not written"
     if [ -z "$ROOT" ]; then
         # without --force: a common-* file that was edited by hand is not overwritten; then this stops and says so
         out=$(DEBIAN_FRONTEND=noninteractive pam-auth-update --package 2>&1) ||
             die "pam-auth-update refused ($out): resolve the local changes of /etc/pam.d/common-* and run this again"
+        sync -- "$PAMD"/common-* "$PAMD"
     fi
     for s in $SERVICES; do add_group_line "$s" || exit 1; done
     if remaining_nullok; then die "nullok is still in $PAMD"; fi

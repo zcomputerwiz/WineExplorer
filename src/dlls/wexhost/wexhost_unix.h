@@ -79,6 +79,9 @@ struct timesync_get_params { char servers[WEX_TIMESYNC_SERVERS_MAX + 64]; DWORD 
 struct timesync_set_params { char servers[WEX_TIMESYNC_SERVERS_MAX + 64]; DWORD err; };
 struct timesync_now_params { DWORD err; };
 struct appsvc_start_params { DWORD err; };
+struct update_status_params { WEX_UPDATE_STATUS status; DWORD err; };
+struct update_settings_params { DWORD mode, day, hour; char message[512]; DWORD err; };
+struct update_action_params { DWORD value, err; };
 struct user_get_params { WEX_USER info; DWORD err; };
 
 struct net_get_status_params { WEX_NET_STATUS status; DWORD err; };
@@ -132,8 +135,9 @@ extern NTSTATUS hw_list(void *args);
 
 struct users_list_params { ULONG64 buffer; DWORD size; DWORD needed; DWORD err; };
 struct locale_set_params { char locale[64]; char layout[64]; DWORD err; };
-struct root_pass_set_params { char password[128]; DWORD err; };
-struct user_create_params { char name[64]; char real_name[128]; int account_type; char password[128]; DWORD err; };
+struct keyboard_set_now_params { char model[32]; char layout[64]; char variant[64]; char options[64]; DWORD err; };
+struct root_pass_set_params { char password[WEX_PASSWORD_MAX]; DWORD err; };
+struct user_create_params { char name[64]; char real_name[128]; int account_type; char password[WEX_PASSWORD_MAX]; DWORD err; };
 struct user_set_session_params { char name[64]; char session[64]; BOOL autologin; DWORD err; };
 struct greeter_params { char text[512]; DWORD value; DWORD err; };
 struct greeter_read_params { ULONG64 buffer; DWORD size; DWORD timeout; DWORD err; };
@@ -295,6 +299,7 @@ extern NTSTATUS composition_clock_wait(void *args);
 extern DWORD compose_set(void *display, unsigned long root, unsigned long desktop, int *x_error, BOOL enabled);
 extern BOOL compose_enabled(void);
 extern DWORD compose_shadow(unsigned long window, BOOL shadow);
+extern void compose_active(unsigned long window);
 extern DWORD compose_corner(unsigned long window, unsigned int radius);
 extern DWORD compose_backdrop(unsigned long window, unsigned int backdrop, unsigned int tint, const INT *region,
                               unsigned int blend);

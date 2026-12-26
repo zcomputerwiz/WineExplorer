@@ -148,6 +148,9 @@ c3_adm           -                  n   c3
 svc_table        -                  n   svc
 svc_table_elev   c4_build           n   svc
 f1_svc_config    c4_build           n   svc
+key_rights       c4_build           n   svc
+svc_security     c4_build           n   svc
+vol_keys         -                  nl  reg
 c4_build         -                  nl  c4
 c4_shipping      c4_build           nl  c4
 c4_control       c4_build           nl  c4
@@ -196,6 +199,9 @@ c7_shexec        c7_build,c5_build  n   c7
 c7_installers    c5_build           n   c7
 c7_msi           c5_build           n   c7
 c7_owner         c5_build           n   c7
+c7_unix          c5_build           n   c7
+c7_print         c5_build           n   c7
+c7_links         c5_build           n   c7
 c7_s4            c5_build           n   c7
 c7_s2            c5_build           n   c7
 c7_s3            c5_build           n   c7
@@ -212,6 +218,7 @@ s0_service       s0_base            n   s0
 s0_stored_sd     s0_base            n   s0
 s0_owner_rights  s0_base,c5_build   n   s0
 s0_owner_runs    s0_base,c5_build   n   s0
+s0_links         s0_base            n   s0
 s0_bridge        s0_base            n   s0
 s0_xproc         s0_base            n   s0
 s0_reverse       s0_base,c4_build   n   s0
@@ -937,6 +944,7 @@ section_restore()   # NAME of the failed section: puts back the shared state; 1 
         E1S6_PID=""; E1S6_CHILD_ID=""; E1S6_POLICY_ID=""
         e1s6_reload 2>/dev/null
     fi
+    rm -f "${S0RUN:-$ROOT/run}/session0.volatile"   # the restored state is not the one these keys belong to
     snap_restore
     sec_fix_links
     sec_left="$sec_left$(snap_diffs)"
@@ -1029,6 +1037,8 @@ x86_64-w64-mingw32-gcc -O2 -Wall -I"$SRC/src/include" -o "$ROOT/probes/accchain6
 x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/netapi64.exe" "$SRC/scripts/netapi_accounts_probe.c" -lnetapi32
 x86_64-w64-mingw32-gcc -O2 -Wall -I"$SRC/src/include" -o "$ROOT/probes/accmock64.exe" "$SRC/scripts/accounts_mock_server.c" -ladvapi32
 i686-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/rolesprobe32.exe" "$SRC/scripts/sysrun_roles_probe.c" -ladvapi32
+x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/keyrights64.exe" "$SRC/scripts/key-rights-probe.c" -ladvapi32 -lntdll
+i686-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/keyrights32.exe" "$SRC/scripts/key-rights-probe.c" -ladvapi32 -lntdll
 x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/alpcpair64.exe" "$SRC/tests/uwp/alpc/alpc-pair.c" -ladvapi32   # ALPC impersonation, one role per process
 # the WinSta0 holder of el_up, which sections of every group use (built here, not in c4_build, so a section run alone has it)
 x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/sdprobe64.exe" "$SRC/scripts/secure_desktop_probe.c" -ladvapi32 2>/dev/null
@@ -1281,6 +1291,10 @@ SPID="$(server_pid "$STD")"; [ -n "$SPID" ] || fail "no server of $STD"
 IDS="$(awk '/^Uid:/ { u = $2 "/" $3 "/" $4 } /^Gid:/ { print u, $2, $3, $4 }' "/proc/$SPID/status")"
 [ "$IDS" = "$STD_UID/$STD_UID/$ADMINS_UID $STD_GID $STD_GID $GRP_GID" ] || fail "server ids are not (user, user, saved $ADMINS_USER and $GRP): $IDS"
 ok c2_server_started_by_launcher_effective_gid_dropped
+# each folder has the DLLs of its own kind: a 32-bit spoolss.dll in system32 kept every 64-bit program from printing
+WRONG="$(find "$M/drive_c/windows/system32" -maxdepth 1 -type l -lname '*/i386-windows/*'; find "$M/drive_c/windows/syswow64" -maxdepth 1 -type l -lname '*/x86_64-windows/*')"
+[ -z "$WRONG" ] || { ls -la $WRONG >&2; fail "DLLs of the other kind in system32 or syswow64: $(tr '\n' ' ' <<<"$WRONG")"; }
+ok c2_system32_and_syswow64_link_to_dlls_of_their_own_kind
 [ -s "$M/.update-timestamp" ] || fail "no machine .update-timestamp"
 SVC="$(pgrep -u "$STD" -f services.exe | head -1 || true)"
 [ -n "$SVC" ] || fail "no services.exe"
@@ -1305,6 +1319,16 @@ for arch in 64 32; do
     grep -q '^files-allowed=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "files-allowed $arch: no PASS"; }
     ok "c2_system_group_client_can_write_machine_root_$arch"
 done
+# BXSRV-37: C: of the user's own prefix is the machine root's only while its link leads to the folder of the same name (a client like this one
+# is the administrator's desktop in Safe Mode)
+LPD="/home/$STD/.wine/drive_c/ProgramData"; LPT="$(readlink "$LPD")"; rm -f "$LPD"; run_as "$STD" ln -s "$M/drive_c/windows" "$LPD"
+run_as "$STD" "$ROOT/bin/asgroup.sg" "$BUILD/wine" cmd.exe /c 'echo bad> C:\ProgramData\wex_bent.txt' >/dev/null 2>&1 || true
+run_as "$STD" "$ROOT/bin/asgroup.sg" "$BUILD/wine" cmd.exe /c 'echo good> C:\windows\wex_straight.txt' >/dev/null 2>&1 || true
+rm -f "$LPD"; run_as "$STD" ln -s "$LPT" "$LPD"
+MSG=""; [ ! -e "$M/drive_c/windows/wex_bent.txt" ] || MSG="a bent link of the user's prefix led a client with the group into the machine root"
+[ -e "$M/drive_c/windows/wex_straight.txt" ] || MSG="$MSG; control: the client with the group cannot write C:\\windows"
+rm -f "$M/drive_c/windows/wex_bent.txt" "$M/drive_c/windows/wex_straight.txt"; [ -z "$MSG" ] || fail "BXSRV-37: $MSG"
+ok bxsrv37_a_bent_link_of_the_users_prefix_leads_nowhere
 # An administrator's client with the system group starts children with tokens derived from its own. A child keeps
 # the group and the server's raised access only with a token no sandbox narrows (a copy, one without privileges, one
 # at Medium); Administrators deny-only, restricting SIDs, Low, and an inherited token the client lowered lose both, as
@@ -1324,13 +1348,13 @@ for arch in 64 32; do
     grep -q '^sandbox-children=PASS' <<<"$OUT" || { MSG="sandbox-children $arch: no PASS"; break; }
     ok "c2_sandbox_child_loses_system_group_$arch"
 done
-# A Unix program (/bin/sh) the client starts has no token: it keeps the group only when the token it would run with
-# keeps it (the client's own), not as the child of a Low designated parent nor after the client lowered its own token.
+# A Unix program (/bin/sh) the client starts never gets the group, whatever the token (BXSRV-39): not from the client itself, by
+# CreateProcess and by ntdll's own call, nor as the child of a Low designated parent, nor after the client lowered its own token.
 for arch in 64 32; do
     [ -z "$MSG" ] || break
     OUT="$(run_as "$STD" "$ROOT/bin/asgroup.sg" "$BUILD/wine" "$ROOT/probes/probe$arch.exe" native-children "$WINM" "$M" 2>&1)"
     grep -q '^native-children=PASS' <<<"$OUT" || { MSG="native-children $arch: no PASS"; break; }
-    ok "c2_unix_child_follows_token_$arch"
+    ok "c2_unix_child_never_has_the_system_group_$arch"
 done
 # A running process whose token stops keeping the group loses the group and the raised access at once: the client
 # lowers its own token to Low, and a suspended child it gives a Low token (ProcessAccessToken) runs without them.
@@ -2361,7 +2385,7 @@ for u in $C3_USERS; do
         grep -q '^restricted-child=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "a restricted SYSTEM child acted as the system role"; }
         ok c3_restricted_system_child_is_not_the_system_role
 
-        # -- Services\<name>\Security: the descriptor of a service, read from the registry, written with WRITE_DAC
+        # -- Services\<name>\Security (B333: the subkey): a service's descriptor, read from the registry, written with WRITE_DAC
         # F1: the one descriptor is session 0's, set there as the caller. A standard user's system role counts as
         # the user in session 0 (B132) and session 0 now impersonates that token (B147), so it lacks WRITE_DAC (5),
         # as on Windows; session 0's own system role sets it instead (this block runs for the standard user only).
@@ -2449,8 +2473,8 @@ for u in $C3_USERS; do
         # wine.inf gives the broker service a descriptor of its own (WexElevate) and the failure actions check gives
         # WexSvcFa one: the services that have a saved descriptor are matched by key name, so another descriptor does
         # not change this check
-        [ "$(awk '/^\[/ { in_ls = ($0 ~ /Services.*WexSvcLs\]/) } in_ls && /^"Security"=hex/ { n++ } END { print n + 0 }' "$M/system.reg")" = 1 ] &&
-            [ "$(awk '/^\[/ { in_s = (tolower($0) ~ /services.*(wexelevate|wexsvcls|wexsvcfa)\]/) } in_s && /^"Security"=hex/ { n++ } END { print n + 0 }' "$M/system.reg")" = 3 ] || fail "the service descriptor was not saved in the machine hive"
+        [ "$(awk '/^\[/ { in_ls = ($0 ~ /Services.*WexSvcLs\\\\Security\]/) } in_ls && /^"Security"=hex/ { n++ } END { print n + 0 }' "$M/system.reg")" = 1 ] &&
+            [ "$(awk '/^\[/ { in_s = (tolower($0) ~ /services.*(wexelevate|wexsvcls|wexsvcfa)\\\\security\]/) } in_s && /^"Security"=hex/ { n++ } END { print n + 0 }' "$M/system.reg")" = 3 ] || fail "the service descriptor was not saved in the machine hive"
         ok c3_service_descriptor_saved_in_the_machine_hive
         rm -f "$SVCDIR"/*.txt
         probe "$u" 64 hold >/dev/null 2>&1 & HOLD=$!
@@ -2519,9 +2543,9 @@ bp()   # name user arch mode args...: the probe must print "<mode>=PASS"
 # a user32 program keeps WinSta0 in existence, as the shell does in a session; the broker makes the secure desktop in it
 el_up()
 {
-    # The server and service children inherit bootstrap stderr. Preserve it in
-    # S6 runs; otherwise their gated denial-site diagnostics disappear.
-    local log=/dev/null
+    # The server, the services and what they start (the consent windows) inherit this stderr. It is kept: Xlib and
+    # wineserver write there why they end a program (B278), and S6 runs their gated denial-site diagnostics.
+    local log="$ROOT/el-wine.log"
     [ "${WEX_E1S6_LAB:-0}" != 1 ] || log="$ROOT/e1s6-wine.log"
     [ -z "${WEX_EL_LOG:-}" ] || log="$WEX_EL_LOG"   # diagnostics: keep server/service stderr of a normal run
     local ready="$ROOT/el_hold.$1" i sd_pid t0=$SECONDS
@@ -2785,6 +2809,176 @@ if section svc_table_elev; then set +e; ( section_enter
     hold_stop
 true; ); section_leave $?; fi
 
+# ---- volatile keys over a restart of session 0 (B360) --------------------------------------------------------------
+# A session goes on while session 0 is started again, and its volatile keys and the machine's with it, as on Windows, where
+# they live until the computer is started again. Session 0 keeps them in a file next to its socket from the moment it is
+# told to stop until its next start. scripts/volatile-keys-probe.c makes and checks them.
+if section vol_keys; then set +e; ( section_enter
+    echo "--- volatile keys over a restart of session 0 (vol_keys)"
+    x86_64-w64-mingw32-gcc -municode -O2 -Wall -o "$ROOT/probes/volkeys64.exe" "$SRC/scripts/volatile-keys-probe.c" -ladvapi32
+    i686-w64-mingw32-gcc -municode -O2 -Wall -o "$ROOT/probes/volkeys32.exe" "$SRC/scripts/volatile-keys-probe.c" -ladvapi32
+    chmod 0755 "$ROOT"/probes/volkeys*.exe
+    VF="$S0RUN/session0.volatile"
+    vk_run()   # USER|s0 ARCH MODE HIVE [ARG]: the probe's output in OUT
+    {
+        if [ "$1" = s0 ]; then OUT="$(s0_run "$ROOT/probes/volkeys$2.exe" "${@:3}")" || true
+        else OUT="$(wine_as "$1" "$ROOT/probes/volkeys$2.exe" "${@:3}" 2>/dev/null | tr -d '\r')" || true; fi
+    }
+    vk() { vk_run "$@"; grep -q "^$3=PASS" <<<"$OUT" || { echo "$OUT" >&2; fail "vol_keys: $*${VK_AT:+ ($VK_AT)}"; }; }
+    vk_not()   # as marked: the key is not there (and the probe did run)
+    { vk_run "$1" "$2" marked "$3" "$4"; grep -q '^there=2$' <<<"$OUT" || { echo "$OUT" >&2; fail "vol_keys: $4 should not be there${VK_AT:+ ($VK_AT)}"; }; }
+    vk_vars() { wine_as "$STD" cmd.exe /c set 2>/dev/null | tr -d '\r' |
+        grep -E '^(APPDATA|LOCALAPPDATA|USERPROFILE|USERNAME|HOMEPATH|LOGONSERVER|TEMP)=' | sort; }
+    vk_waits() { local i; for i in $(seq 1 100); do ! grep -q '^waiting' "$1" || return 0; sleep 0.1; done; cat "$1" >&2; fail "vol_keys: the probe does not wait"; }
+    vk_mem()   # TEXT: is it (ASCII) in the memory of session 0's server; 2 when it is not
+    {
+        python3 - "$(pgrep -u "$S0U" -x wineserver)" "$1" <<'EOF'
+import sys
+found = False
+with open("/proc/%s/maps" % sys.argv[1]) as maps, open("/proc/%s/mem" % sys.argv[1], "rb") as mem:
+    for line in maps:
+        area, rights = line.split()[:2]
+        if not rights.startswith("rw"): continue
+        start, end = (int(x, 16) for x in area.split("-"))
+        try:
+            mem.seek(start)
+            found = found or sys.argv[2].encode() in mem.read(end - start)
+        except (OSError, ValueError, OverflowError): pass
+sys.exit(0 if found else 2)
+EOF
+    }
+    vk_make() { vk "$STD" 64 remove user; vk s0 64 remove machine; vk "$STD" 64 make user; vk s0 64 make machine; }
+    vk_start() { s0_start; [ ! -e "$VF" ] || fail "vol_keys: the file stays after the start${VK_AT:+ ($VK_AT)}"; s0_services_up; }
+
+    s0_services_up
+    kill_servers
+    VKD="$ROOT/vk"; rm -rf "$VKD"; install -d -m 1777 "$VKD"
+    wine_as "$STD" "$ROOT/probes/volkeys64.exe" wait user "$(winpath "$VKD/end")" >"$VKD/keep.log" 2>/dev/null &
+    vk_waits "$VKD/keep.log"
+    VKPID="$(server_pid "$STD")"
+    USID="$(sed -n 's/^sid=//p' "$VKD/keep.log" | tr -d '\r')"; [ -n "$USID" ] || fail "vol_keys: no SID"
+    VARS="$(vk_vars)"; echo "$VARS"
+    [ "$(wc -l <<<"$VARS")" = 7 ] && ! grep -q % <<<"$VARS" || fail "vol_keys: the variables are not complete before the restart"
+    wine_as "$STD" "$ROOT/probes/volkeys32.exe" hold user "$(winpath "$VKD/go")" >"$VKD/hold.log" 2>/dev/null & VKHOLD=$!
+    vk_waits "$VKD/hold.log"
+    wine_as "$ADM" "$ROOT/probes/volkeys64.exe" hold user "$(winpath "$VKD/never")" >"$VKD/adm.log" 2>/dev/null &
+    vk_waits "$VKD/adm.log"
+    vk s0 64 make machine
+    vk "$STD" 64 mark user 'Software\Wine\Temporary System Parameters\WexVolMark'
+    vk s0 64 mark users '.Default\Software\WexVolMark'
+    # what is left out: the policy trees with their marker, the font cache, what session 0 makes anew
+    vk s0 64 mark users "$USID\\Software\\Policies\\WexVolMark"
+    vk "$STD" 64 mark user 'Software\Wine\Fonts\Cache\WexVolMark'
+    for k in 'System\CurrentControlSet\Control\ServiceCurrent' 'Hardware' 'System\MountedDevices' 'System\CurrentControlSet\Hardware Profiles\Current'; do vk s0 64 mark machine "$k\\WexVolMark"; done
+
+    for k in Mark Link; do vk s0 64 mark machine "Software\\Wine\\Crypto\\RSA\\WexVol$k"; done
+
+    [ ! -e "$VF" ] || fail "vol_keys: a file while session 0 runs"
+    VK_AT="after the restart"
+    s0_stop
+    [ "$(stat -c '%a %U %h' "$VF")" = "600 $S0U 1" ] || fail "vol_keys: the file is not session 0's alone: $(ls -l "$VF")"
+    [ ! -e "$VF.tmp" ] || fail "vol_keys: a temporary file stays"
+    grep -aq '^\[.*RSA.*WexVolLink\] ' "$VF" || fail "vol_keys: the key to become a link is not in the file"
+    sed -i '/^\[.*RSA.*WexVolLink\] /{n;s/^#time=/#link=/}' "$VF"   # each part's length is in the file: it stays
+    grep -aq '^#link=' "$VF" || fail "vol_keys: the key did not become a link"
+    pkill -9 -u "$ADM" -x wineserver || true   # this session ends while session 0 is away: a new one gets nothing
+    vk_start
+    vk "$STD" 64 check user; vk "$STD" 32 check user
+    ok vol_keys_a_sessions_keys_go_on
+    vk s0 64 check machine
+    ok vol_keys_the_machines_keys_go_on
+    [ "$(vk_vars)" = "$VARS" ] || { diff <(echo "$VARS") <(vk_vars) >&2; fail "vol_keys: the variables of a new program are others"; }
+    ok vol_keys_a_new_programs_variables
+    touch "$VKD/go"; wait "$VKHOLD" || true
+    grep -q '^hold=PASS' "$VKD/hold.log" || { cat "$VKD/hold.log" >&2; fail "vol_keys: the handles from before the restart"; }
+    ok vol_keys_handles_from_before
+    vk "$STD" 64 marked user 'Software\Wine\Temporary System Parameters\WexVolMark'
+    vk s0 64 marked users '.Default\Software\WexVolMark'
+    vk_not s0 64 users "$USID\\Software\\Policies\\WexVolMark"
+    vk_not "$STD" 64 user 'Software\Wine\Fonts\Cache\WexVolMark'
+    for k in 'System\CurrentControlSet\Control\ServiceCurrent' 'Hardware' 'System\MountedDevices' 'System\CurrentControlSet\Hardware Profiles\Current'; do vk_not s0 64 machine "$k\\WexVolMark"; done
+    ok vol_keys_left_out_on_purpose
+    vk "$ADM" 64 gone user
+    ok vol_keys_a_session_that_ended_gets_none
+
+    # told to stop twice before the session's server is there again
+    VK_AT="two restarts"
+    [ "$(server_pid "$STD")" = "$VKPID" ] || fail "vol_keys: the session's server is another one"
+    kill -STOP "$VKPID"
+    s0_stop; s0_start; sleep 1; s0_stop
+    grep -aq "^$USID " "$VF" || { kill -CONT "$VKPID"; fail "vol_keys: the keys of a session that is not back yet are not kept again"; }
+    # the machine's key sets hold no link (BXSRV-17): one in the file did not come back, an ordinary key did
+    grep -aq '^\[.*RSA.*WexVolMark\] ' "$VF" && ! grep -aq WexVolLink "$VF" || { kill -CONT "$VKPID"; fail "vol_keys: a link among the machine's key sets"; }
+    s0_start; kill -CONT "$VKPID"; s0_services_up
+    vk "$STD" 64 check user; vk s0 64 check machine
+    ok vol_keys_two_restarts
+
+    # a session that ends before it is there again: its keys do not stay in session 0's memory
+    VK_AT="a session that does not come back"
+    vk "$ADM" 64 remove user
+    wine_as "$ADM" "$ROOT/probes/volkeys64.exe" hold user "$(winpath "$VKD/never")" >"$VKD/adm2.log" 2>/dev/null &
+    vk_waits "$VKD/adm2.log"
+    vk "$ADM" 64 mark user 'Software\WexVol\WexVolWaits'
+    VKADM="$(server_pid "$ADM")"; kill -STOP "$VKADM"
+    s0_stop; s0_start; sleep 12   # longer than session 0 waits between two looks
+    vk_mem WexVolWaits || { kill -CONT "$VKADM"; fail "vol_keys: the keys of a session that still runs do not wait"; }
+    kill -9 "$VKADM"
+    for i in $(seq 1 20); do r=0; vk_mem WexVolWaits || r=$?; [ $r = 0 ] || break; sleep 1; done
+    [ $r = 2 ] || fail "vol_keys: the keys of a session that ended stay in session 0"
+    s0_services_up
+    vk "$STD" 64 check user
+    ok vol_keys_a_session_that_does_not_come_back
+
+    # one value cannot be read: its key goes with all below it, the others stay
+    VK_AT="a damaged value"
+    s0_stop
+    sed -i 's/^"number"=dword:/"number"=dwerd:/' "$VF"
+    vk_start
+    for k in values 'values\below'; do vk_not "$STD" 64 user "Software\\WexVol\\$k"; vk_not s0 64 machine "Software\\WexVol\\$k"; done
+    vk "$STD" 64 marked user 'Software\WexVol\secured'; vk s0 64 marked machine 'Software\WexVol\secured'
+    ok vol_keys_never_half_a_key
+
+    VK_AT="a cut file"
+    vk_make; s0_stop; truncate -s -10 "$VF"
+    LOG0="$(wc -l < "$ROOT/session0.log")"
+    vk_start
+    vk "$STD" 64 gone user; vk s0 64 gone machine
+    tail -n +"$((LOG0 + 1))" "$ROOT/session0.log" | grep -aq 'volatile keys are lost' || fail "vol_keys: a cut file is not reported"
+    ok vol_keys_a_cut_file
+
+    LOG0="$(wc -l < "$ROOT/session0.log")"
+    VK_AT="another boot"
+    vk_make; s0_stop
+    sed -i '1s/ [0-9a-f-]*$/ 00000000-0000-0000-0000-000000000000/' "$VF"
+    vk_start
+    vk "$STD" 64 gone user; vk s0 64 gone machine
+    ok vol_keys_not_after_another_boot
+    VK_AT="a crash"
+    vk_make; pkill -9 -u "$S0U" -x wineserver; s0_stop
+    install -o "$S0U" -m 600 /dev/null "$VF.tmp"   # as one that was killed while it wrote
+    [ ! -e "$VF" ] || fail "vol_keys: a session 0 that was killed leaves a file"
+    vk_start
+    vk "$STD" 64 gone user; vk s0 64 gone machine
+    ! tail -n +"$((LOG0 + 1))" "$ROOT/session0.log" | grep -a 'volatile keys' || fail "vol_keys: an error without a file"
+    [ ! -e "$VF.tmp" ] || fail "vol_keys: the temporary file of a killed session 0 stays"
+    ok vol_keys_a_crash_leaves_none
+
+    # more than session 0 keeps for a user: this user's keys are lost, all others stay
+    VK_AT="too many keys"
+    vk_make; vk "$STD" 64 fill user 'Software\WexVol\WexVolFill'
+    LOG0="$(wc -l < "$ROOT/session0.log")"
+    s0_stop
+    tail -n +"$((LOG0 + 1))" "$ROOT/session0.log" | grep -a "$USID has more than 16777216 bytes of volatile keys" || fail "vol_keys: too many keys are not reported"
+    [ "$(stat -c %s "$VF")" -lt 16777216 ] && ! grep -aq "^$USID " "$VF" || fail "vol_keys: too many keys are in the file"
+    vk_start
+    vk "$STD" 64 gone user; vk s0 64 check machine
+    ok vol_keys_too_many_for_one_user
+    [ "$(server_pid "$STD")" = "$VKPID" ] || fail "vol_keys: the session did not go on"
+    vk "$STD" 64 remove user; vk "$ADM" 64 remove user; vk s0 64 remove machine
+    touch "$VKD/end"
+    kill_servers
+true; ); section_leave $?; fi
+
 # ---- 8d. F1: service and driver configuration through session 0's service manager, as the caller ----------------
 # docs/REGISTRY_CHANNEL_SYSTEM_ROLE.md, F1. A session forwards every configuration call (create, change, delete), for
 # drivers and the session's own services too, to session 0's service manager as the caller; session 0 checks the
@@ -2843,7 +3037,7 @@ if section f1_svc_config; then set +e; ( section_enter
     run_as "$ADM" install -m 0755 "$ROOT/probes/rolesprobe64.exe" "$EL/rolesprobe.exe"
     OUT="$(bprobe "$ADM" 64 runcmd "$(winpath "$EL/rolesprobe.exe")" "svc-sd-set WexSvcNs" 0)" || true
     grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "F1: the elevated administrator could not set WexSvcNs's descriptor"; }
-    s0_run reg.exe query "$SVCKEY\\WexSvcNs" /v Security | grep -q 'Security' ||
+    s0_run reg.exe query "$SVCKEY\\WexSvcNs\\Security" /v Security | grep -q 'Security' ||
         fail "F1: session 0's key has no descriptor for WexSvcNs"
     expect_rpass f1_descriptor_set_through_session0_governs_the_session_instance "$STD" 64 svc-start WexSvcNs allowed
 
@@ -2893,6 +3087,222 @@ if section f1_svc_config; then set +e; ( section_enter
     elsc 'delete WexF1Late' >/dev/null || true
     ok f1_a_session_that_started_first_forwards
     kill "$AHOLD" 2>/dev/null; prefix_server_env "$ADM" -k 2>/dev/null || true
+true; ); section_leave $?; fi
+
+# a failed check after which the section goes on, so that one run shows them all; soft_end fails the section
+soft_fail() { echo "FAIL (the section goes on): $*" >&2; SOFT=$((SOFT + 1)); }
+soft_end() { [ "$SOFT" = 0 ] || fail "$SOFT checks of section $SEC_CUR"; }
+
+# ---- 8d2. the registry's rights and the owners of objects, as on Windows ------------------------------------------
+# scripts/key-rights-probe.c states them; the same program passes on Windows 11 as an ordinary user (2026-12-24). A
+# key and a link are made and renamed only with the rights Windows asks for, a link in a user's hive stays among that
+# user's hives, and nobody makes somebody else the owner of a key, file, pipe, section or process.
+if section key_rights; then set +e; ( section_enter
+    echo "--- the registry's rights and the owners of objects (key_rights)"
+    SOFT=0
+    svc_session_start
+    for u in "$STD" "$ADM"; do for arch in 64 32; do for m in rename create links owners; do
+        OUT="$(wine_as "$u" "$ROOT/probes/keyrights$arch.exe" $m 2>&1 | tr -d '\r')" || true
+        grep -q "^$m=PASS" <<<"$OUT" || { grep -v '^ok ' <<<"$OUT" >&2; soft_fail "key_rights: $m as $u, $arch bit"; continue; }
+        ok "key_rights_${m}_$([ "$u" = "$STD" ] && echo standard || echo administrator)_$arch"
+    done; done; done
+    # a thread that impersonates: session 0 checks its own programs' threads by the thread's token. A program of a
+    # user's session has one channel to it, described with the process's token (B335): shown here, not judged, and
+    # the line goes when it is mended.
+    for arch in 64 32; do
+        OUT="$(s0_run "$ROOT/probes/keyrights$arch.exe" impersonate 2>&1 | tr -d '\r')" || true
+        if grep -q '^impersonate=PASS' <<<"$OUT"; then ok key_rights_impersonate_session0_$arch
+        else echo "$OUT" >&2; soft_fail "key_rights: impersonate in session 0, $arch bit"; fi
+        OUT="$(wine_as "$STD" "$ROOT/probes/keyrights$arch.exe" impersonate 2>&1 | tr -d '\r')" || true
+        if grep -q '^impersonate=PASS' <<<"$OUT"; then echo "B335 is mended in a user's session, $arch bit: judge it here"
+        elif [ "$(grep -c '^FAIL' <<<"$OUT")" = 1 ] && grep -q '^FAIL refused, open the key while impersonating (got 0)' <<<"$OUT"; then
+            echo "known difference (B335): a user's session, $arch bit: the key is opened with the process's token"
+        else echo "$OUT" >&2; soft_fail "key_rights: impersonate as $STD, $arch bit, fails otherwise than B335"; fi
+    done
+    el_clean; touch "$EL/approve.all"
+    for arch in 64 32; do
+        run_as "$ADM" install -m 0755 "$ROOT/probes/keyrights$arch.exe" "$EL/keyrights$arch.exe"
+        rm -f "$EL/out.keyrights"
+        OUT="$(bprobe "$ADM" 64 runcmd "$(winpath "$EL/keyrights$arch.exe")" "owners-admin $(winpath "$EL/out.keyrights")" 0)" || true
+        grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; grep -v '^ok ' "$EL/out.keyrights" >&2; soft_fail "key_rights: the owners an elevated administrator may set, $arch bit"; continue; }
+        ok key_rights_owners_elevated_$arch
+    done
+    # an elevated program that follows a link in the user's hive does not leave it either
+    OUT="$(bprobe "$ADM" 64 runcmd "$(winpath "$EL/keyrights64.exe")" links 0)" || true
+    if grep -q '^runcmd=PASS' <<<"$OUT"; then ok key_rights_links_elevated
+    else echo "$OUT" >&2; soft_fail "key_rights: links, elevated"; fi
+
+    # a program of session 0, which holds the user's hive, follows a link in it among the user's own keys only
+    s0_run reg.exe add 'HKLM\Software\WexLinkTarget' /v Stays /d yes /f >/dev/null
+    OUT="$(wine_as "$STD" "$ROOT/probes/keyrights64.exe" leave-links 2>&1 | tr -d '\r')" || true
+    USID="$(sed -n 's/^sid=//p' <<<"$OUT")"
+    grep -q '^error=0' <<<"$OUT" && [ -n "$USID" ] || { echo "$OUT" >&2; fail "key_rights: the user's links could not be made"; }
+    UKEY="HKU\\$USID\\Software\\WexKeyRightsLinks"
+    s0_run reg.exe query "$UKEY\\own" /v Stays | grep -q mine || fail "key_rights: session 0 does not follow a link among the user's own keys"
+    ! s0_run reg.exe query "$UKEY\\machine" /v Stays | grep -q yes || soft_fail "key_rights: session 0 follows a user's link to the machine's keys"
+    s0_run reg.exe query 'HKLM\Software\WexLinkTarget' /v Stays | grep -q yes || fail "key_rights: no link target (the check above proves nothing)"
+
+    SVCKEY='HKLM\System\CurrentControlSet\Services'
+    # a service is deleted with its key, and what a registry link below the key leads to stays
+    s0_run reg.exe add 'HKLM\Software\WexLinkTarget' /v Stays /d yes /f >/dev/null
+    s0_run reg.exe add 'HKLM\Software\WexLinkTarget\Below' /f >/dev/null
+    lnk_register()
+    {
+        reg_append_file "$M/system.reg" 'System\\ControlSet001\\Services\\WexLnkSvc' '"ErrorControl"=dword:00000001' \
+            '"ImagePath"="C:\\windows\\system32\\notepad.exe"' '"ObjectName"="LocalSystem"' '"Start"=dword:00000003' '"Type"=dword:00000010'
+        reg_append_file "$M/system.reg" 'System\\ControlSet001\\Services\\WexLnkSvc\\Parameters\\Link' '#link' \
+            '"SymbolicLinkValue"=hex(6):5c,00,52,00,65,00,67,00,69,00,73,00,74,00,72,00,79,00,5c,00,4d,00,61,00,63,00,68,00,69,00,6e,00,65,00,5c,00,53,00,6f,00,66,00,74,00,77,00,61,00,72,00,65,00,5c,00,57,00,65,00,78,00,4c,00,69,00,6e,00,6b,00,54,00,61,00,72,00,67,00,65,00,74,00'
+    }
+    hive_edit lnk_register
+    s0_services_up
+    s0_run reg.exe query "$SVCKEY\\WexLnkSvc\\Parameters\\Link" /v Stays | grep -q yes || fail "key_rights: the link does not lead to its target"
+    s0_run sc.exe delete WexLnkSvc >/dev/null || fail "key_rights: the service could not be deleted"
+    sleep 1
+    s0_run reg.exe query 'HKLM\Software\WexLinkTarget' /v Stays | grep -q yes || soft_fail "key_rights: the deletion of a service followed a link"
+    s0_run reg.exe query 'HKLM\Software\WexLinkTarget\Below' >/dev/null || soft_fail "key_rights: the deletion of a service followed a link to a subkey"
+    ! s0_run reg.exe query "$SVCKEY\\WexLnkSvc" >/dev/null || soft_fail "key_rights: the deleted service's key is still there"
+    soft_end
+    ok key_rights_links_of_a_user_and_below_a_deleted_service
+    hold_stop
+true; ); section_leave $?; fi
+
+# ---- 8e. B333: a service's descriptor is where Windows keeps it ------------------------------------------------
+# Value "Security" of the subkey Services\<name>\Security. Services registered that way let an ordinary user start them
+# (Authenticated Users: SERVICE_START); every other one keeps the native default, which does not: the value on the
+# service's own key (its place before B333), a descriptor cut short, without a DACL, with an empty DACL pointer (both
+# would admit everybody) or pointing outside the value, a subkey that somebody other than SYSTEM or Administrators owns,
+# and a link in the subkey's place. The elevated administrator may start all of them, and setting a descriptor writes the
+# subkey only. WexSd1Ses and WexSd1SesOwn are the session's own services: its service manager reads through session 0.
+if section svc_security; then set +e; ( section_enter
+    echo "--- where a service's security descriptor is kept (svc_security)"
+    SD_GOOD='"Security"=hex:01,00,04,80,5c,00,00,00,68,00,00,00,00,00,00,00,14,00,00,00,02,00,48,00,03,00,00,00,00,00,14,00,9d,01,02,00,01,01,00,00,00,00,00,05,0b,00,00,00,00,00,14,00,fd,a1,02,00,01,01,00,00,00,00,00,05,12,00,00,00,00,00,18,00,ff,01,0f,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00,01,01,00,00,00,00,00,05,12,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00'
+    sd_service()   # name [session]: a demand start service of session 0, or one that every session runs
+    {
+        local session=(); [ "${2:-}" != session ] || session=('"WexSessionService"=dword:00000001')
+        reg_append_file "$M/system.reg" 'System\\ControlSet001\\Services\\'"$1" "${SD_KEY[@]}" '"ErrorControl"=dword:00000001' \
+            '"ImagePath"="C:\\windows\\system32\\notepad.exe"' '"ObjectName"="LocalSystem"' \
+            '"Start"=dword:00000003' '"Type"=dword:00000010' "${session[@]}" "${SD_ON_KEY[@]}"
+    }
+    sd_subkey()   # name line...: its subkey Security
+    {
+        local name="$1"; shift
+        reg_append_file "$M/system.reg" 'System\\ControlSet001\\Services\\'"$name"'\\Security' "$@"
+    }
+    sd_reg_params() { reg_append_file "$M/system.reg" 'System\\ControlSet001\\Services\\'"$1"'\\Parameters' '#sd=040000001000000010000000000000004c000000010200000000000520000000200200000102000000000005200000002002000002004c0003000000000018001f00030001020000000000052000000021020000000014003f000f00010100000000000512000000000018003f000f0001020000000000052000000020020000' '"x"="y"'; }
+    sd_register()
+    {
+        local SD_ON_KEY=() SD_KEY=()
+        sd_service WexSd1Late   # its descriptor comes while session 0 runs
+        # what an installer may have given users: new subkeys of the service's key, links there, writing to Parameters
+        SD_KEY=('#sd=040000001000000010000000000000004c000000010200000000000520000000200200000102000000000005200000002002000002004c0003000000000018001d00020001020000000000052000000021020000000014003f000f00010100000000000512000000000018003f000f0001020000000000052000000020020000'); sd_service WexSd1Mk; sd_service WexSd1MkOwn
+        sd_service WexSd1Ren2; sd_reg_params WexSd1Ren2
+        SD_KEY=('#sd=040000001000000010000000000000004c000000010200000000000520000000200200000102000000000005200000002002000002004c0003000000000018003d00020001020000000000052000000021020000000014003f000f00010100000000000512000000000018003f000f0001020000000000052000000020020000'); sd_service WexSd1MkLnk
+        SD_KEY=(); sd_service WexSd1Ren; sd_reg_params WexSd1Ren
+        sd_service WexSd1Win; sd_subkey WexSd1Win "$SD_GOOD"
+        SD_ON_KEY=("$SD_GOOD"); sd_service WexSd1Old; SD_ON_KEY=()
+        sd_service WexSd1Cut; sd_subkey WexSd1Cut '"Security"=hex:01,00,04,80,5c,00,00,00,68,00,00,00,00,00,00,00,14,00,00,00,02,00,48,00,03,00,00,00,00,00,14,00,9d,01,02,00,01,01,00,00,00,00,00,05,0b,00,00,00,00,00,14,00,fd,a1,02,00,01,01,00,00'
+        sd_service WexSd1NoDacl; sd_subkey WexSd1NoDacl '"Security"=hex:01,00,00,80,14,00,00,00,20,00,00,00,00,00,00,00,00,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00'
+        sd_service WexSd1NullDacl; sd_subkey WexSd1NullDacl '"Security"=hex:01,00,04,80,14,00,00,00,20,00,00,00,00,00,00,00,00,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00'
+        sd_service WexSd1Far; sd_subkey WexSd1Far '"Security"=hex:01,00,04,80,5c,00,00,00,68,00,00,00,00,00,00,00,f0,ff,ff,7f,02,00,48,00,03,00,00,00,00,00,14,00,9d,01,02,00,01,01,00,00,00,00,00,05,0b,00,00,00,00,00,14,00,fd,a1,02,00,01,01,00,00,00,00,00,05,12,00,00,00,00,00,18,00,ff,01,0f,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00,01,01,00,00,00,00,00,05,12,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00'
+        sd_service WexSd1Own; sd_subkey WexSd1Own '#sd=040000001000000010000000000000004c000000010200000000000520000000210200000102000000000005200000002102000002004c0003000000000018003f000f0001020000000000052000000021020000000014003f000f00010100000000000512000000000018003f000f0001020000000000052000000020020000' "$SD_GOOD"
+        sd_service WexSd1Lnk; sd_subkey WexSd1Lnk '#link' '"SymbolicLinkValue"=hex(6):5c,00,52,00,65,00,67,00,69,00,73,00,74,00,72,00,79,00,5c,00,4d,00,61,00,63,00,68,00,69,00,6e,00,65,00,5c,00,53,00,79,00,73,00,74,00,65,00,6d,00,5c,00,43,00,6f,00,6e,00,74,00,72,00,6f,00,6c,00,53,00,65,00,74,00,30,00,30,00,31,00,5c,00,53,00,65,00,72,00,76,00,69,00,63,00,65,00,73,00,5c,00,57,00,65,00,78,00,53,00,64,00,31,00,57,00,69,00,6e,00,5c,00,53,00,65,00,63,00,75,00,72,00,69,00,74,00,79,00'
+        sd_service WexSd1Ses session; sd_subkey WexSd1Ses "$SD_GOOD"
+        sd_service WexSd1SesOwn session; sd_subkey WexSd1SesOwn '#sd=040000001000000010000000000000004c000000010200000000000520000000210200000102000000000005200000002102000002004c0003000000000018003f000f0001020000000000052000000021020000000014003f000f00010100000000000512000000000018003f000f0001020000000000052000000020020000' "$SD_GOOD"
+    }
+    hive_edit sd_register
+    s0_services_up
+    svc_session_start
+    el_clean; touch "$EL/approve.all"
+    run_as "$ADM" install -m 0755 "$ROOT/probes/rolesprobe64.exe" "$EL/rolesprobe.exe"
+    elprobe() { bprobe "$ADM" 64 runcmd "$(winpath "$EL/rolesprobe.exe")" "$1" 0; }
+
+    for arch in 64 32; do
+        expect_rpass svc_security_windows_layout_lets_users_start_$arch "$STD" $arch svc-start WexSd1Win allowed
+        expect_rpass svc_security_session_service_reads_it_through_session0_$arch "$STD" $arch svc-start WexSd1Ses allowed
+        for s in Old Cut NoDacl NullDacl Far Own Lnk SesOwn; do
+            expect_rpass "svc_security_${s}_gives_the_default_$arch" "$STD" $arch svc-start WexSd1$s denied
+        done
+    done
+    for s in Win Old Cut NoDacl NullDacl Far Own Lnk; do
+        OUT="$(elprobe "svc-start WexSd1$s allowed")" || true
+        grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "the elevated administrator may not start WexSd1$s"; }
+    done
+    ok svc_security_administrator_may_start_them_all
+    # the default lets nobody but administrators change the service
+    for s in NoDacl NullDacl; do
+        RC=0; wine_as "$STD" "C:\\windows\\system32\\sc.exe" delete WexSd1$s >/dev/null 2>&1 || RC=$?
+        [ "$RC" = 5 ] || fail "the standard user's delete of WexSd1$s returned $RC, not 5"
+    done
+    ok svc_security_no_dacl_is_not_everybody
+
+    # the standard user tries to make a descriptor; whatever the registry lets them do, the service manager keeps the
+    # default, at once and after a restart of session 0 (a service manager that reads a descriptor only when it starts
+    # passes the first check without having looked). WexSd1Ren: the user may write to Parameters, not to the service's
+    # key: Parameters cannot be renamed.
+    SOFT=0
+    sd_denied()   # service what
+    {
+        OUT="$(rprobe "$STD" 64 svc-start "$1" denied)" || true
+        if grep -q '^svc-start=PASS' <<<"$OUT"; then ok "svc_security_$2_gives_$1_the_default"
+        else echo "$OUT" >&2; soft_fail "svc_security: $1, $2: the user may start the service"; fi
+    }
+    sd_take()   # service how line-expected
+    {
+        OUT="$(wine_as "$STD" "$ROOT/probes/keyrights64.exe" take "$1" "$2" 2>&1 | tr -d '\r')" || true
+        echo "$1, $2: $(tr '\n' ' ' <<<"$OUT")"
+        grep -qx "$3" <<<"$OUT" || soft_fail "svc_security: $1, $2: no line $3"
+        sd_denied "$1" "a_users_$2"
+        OUT="$(elprobe "svc-start $1 allowed")" || true
+        grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; soft_fail "the elevated administrator may not start $1 any more"; }
+    }
+    sd_take WexSd1Mk create value=0
+    sd_take WexSd1MkOwn owner owner=1307
+    sd_take WexSd1Ren rename rename=c0000022
+    sd_take WexSd1Ren2 rename rename=00000000
+    sd_take WexSd1MkLnk link link=0
+    hive_flush
+    # session 0's service manager starts here with its errors kept (it inherits this stderr)
+    SDERR="$ROOT/s0-svc-security.err"; : > "$SDERR"; chmod 666 "$SDERR"
+    ! s0_services_live || fail "svc_security: session 0's service manager runs before its errors are kept"
+    (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all,err+service WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' \
+        cmd.exe /c exit </dev/null >/dev/null 2>>"$SDERR") || true
+    s0_services_up
+    prefix_server_env "$STD" -k 2>/dev/null || true; prefix_server_env "$STD" -w 2>/dev/null || true
+    for s in Mk MkOwn Ren Ren2 MkLnk; do sd_denied WexSd1$s a_restart; done
+    # the descriptor is read at each opening, and the user cannot fill the log that way
+    for i in 1 2 3; do sd_denied WexSd1Mk "opening_again_$i"; done
+    N="$(grep -a -c '"WexSd1Mk": security descriptor not used' "$SDERR" || true)"
+    [ "$N" = 1 ] || { tail -20 "$SDERR" >&2; soft_fail "svc_security: session 0's service manager says $N times, not once, that WexSd1Mk's descriptor is not used"; }
+    soft_end
+    ok svc_security_a_user_cannot_give_a_service_a_descriptor
+
+    # written while session 0 runs, by a program of session 0 (an update's wine.inf, an installer): it applies at once
+    expect_rpass svc_security_before_a_late_descriptor "$STD" 64 svc-start WexSd1Late denied
+    s0_run reg.exe add 'HKLM\System\CurrentControlSet\Services\WexSd1Late\Security' /v Security /t REG_BINARY \
+        /d "$(sed 's/.*hex://; s/,//g' <<<"$SD_GOOD")" /f >/dev/null || fail "svc_security: the late descriptor could not be written"
+    expect_rpass svc_security_a_late_descriptor_applies_without_a_restart "$STD" 64 svc-start WexSd1Late allowed
+
+    # set by the elevated administrator: the subkey gets it, the key does not, and the user may start the service
+    OUT="$(elprobe 'svc-sd-set WexSd1Cut')" || true
+    grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "the elevated administrator could not set WexSd1Cut's descriptor"; }
+    expect_rpass svc_security_set_descriptor_applies "$STD" 64 svc-start WexSd1Cut allowed
+    # a subkey that is not ours is not written to
+    OUT="$(elprobe 'svc-sd-set WexSd1Own')" || true
+    ! grep -q '^runcmd=PASS' <<<"$OUT" || fail "a descriptor was written into a subkey that a user owns"
+    ok svc_security_a_users_subkey_is_not_written
+    hive_flush
+    sd_values() { K="$1]" awk '/^\[/ { k = ENVIRON["K"]; on = (substr($1, length($1) - length(k) + 1) == k) } on && /^"Security"=hex/ { n++ } END { print n + 0 }' "$M/system.reg"; }
+    [ "$(sd_values '\\Services\\WexSd1Cut')" = 0 ] && [ "$(sd_values '\\Services\\WexSd1Cut\\Security')" = 1 ] ||
+        { grep -a -A8 'WexSd1Cut' "$M/system.reg" >&2; fail "WexSd1Cut's descriptor is not in the subkey only"; }
+    ok svc_security_saved_in_the_subkey_only
+    s0_services_up
+    prefix_server_env "$STD" -k 2>/dev/null || true; prefix_server_env "$STD" -w 2>/dev/null || true
+    expect_rpass svc_security_set_descriptor_persists "$STD" 64 svc-start WexSd1Cut allowed
+    s0_run sc.exe delete WexSd1Cut >/dev/null || true
+    hive_flush
+    [ "$(grep -a -c 'WexSd1Cut' "$M/system.reg")" = 0 ] || { grep -a 'WexSd1Cut' "$M/system.reg" >&2; fail "the deleted service left its key behind"; }
+    ok svc_security_deleted_with_the_service
+    hold_stop
 true; ); section_leave $?; fi
 
 if section c4_unix; then set +e; ( section_enter
@@ -3689,6 +4099,12 @@ if [ "${WEX_E1S6_LAB:-0}" = 1 ]; then
     [[ "$r8_prov" == *"site=prefix"* ]] || fail "r8_provision_refuses_bad_input: foreign directory: '$r8_prov'"
     [ ! -e "/home/$STD/.wine/drive_c/users/.e1s" ] || fail "r8_provision_refuses_bad_input: something was created"
     ok r8_provision_refuses_bad_input
+
+    # The lab's agent reads the accounts map itself, as the user (e1s18_resolve_account_s4 in wexelevate/standard.c; only the lab
+    # build has it). The map is for root and session 0 alone, and since BXSRV-37 the system group, which the agent holds, counts in
+    # the machine root only. So everybody may read it here (not through an ACL: the server refuses a map that has one); the
+    # next synchronization writes a new file without this right.
+    chmod o+r /etc/wineexplorer/accounts.map || fail "r8_e2e: the agent cannot be given the accounts map"
 
     # the password worker and its supervisor, next to the verifier (removed again at the end of this case)
     install -o root -g root -m 0644 "$SRC/tools/e1s7/supervisor.py" "$LIBEXEC/"
@@ -5239,7 +5655,7 @@ input_secure() { [[ "$(input_now)" == *"err 5"* ]]; }
 wait_input_default() { local i; for i in $(seq 1 30); do [ "$(input_now)" = Default ] && return 0; sleep 1; done; return 1; }
 consent_alive() { local p; for p in $(pgrep -f "$1"); do grep -q '^State:.*Z' "/proc/$p/status" 2>/dev/null || return 0; done; return 1; }   # a live (not zombie) process
 # B278: capture on failure. The test broker appends its consent decisions (request id, image, consent pid, exit code)
-# to $EL/broker.log; the service's own stderr is not kept.
+# to $EL/broker.log. A program that Xlib ends (exit code 1, no answer, no exit record) says why in el-wine.log (el_up).
 el_consent_ps() { local p; for p in $(pgrep -f 'system32.consent[_]test'); do echo "consent_test unix pid $p: $(grep '^State:' "/proc/$p/status" 2>/dev/null) $(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -o '/testid [0-9a-f]*')"; done; }
 el_evidence()
 {
@@ -5252,6 +5668,8 @@ el_evidence()
         done
         echo "--- B278 evidence: the broker's consent log"; cat "$EL/broker.log" 2>&1 || true
         echo "--- B278 evidence: consent processes now"; el_consent_ps || true
+        echo "--- B278 evidence: the end of the error output of the server, the services and the consent windows"
+        tail -n 40 "$ROOT/el-wine.log" 2>&1 || true
         echo "--- B278 evidence: kernel messages"; dmesg 2>/dev/null | tail -n 20 | grep -i -E 'segfault|killed|oom|trap' || true
     } >&2
     return 0
@@ -5373,12 +5791,14 @@ bprobe "$ADM" 64 concurrent "$(winpath /home/$ADM/wexel/a.exe)" "$(winpath /home
 for _ in $(seq 1 90); do [ "$(ls "$EL"/consent.*.shown 2>/dev/null | wc -l)" = 2 ] && break; sleep 1; done
 [ "$(ls "$EL"/consent.*.shown 2>/dev/null | wc -l)" = 2 ] || { cat "$ROOT/conc.log" >&2; el_evidence; fail "two consent windows expected"; }
 sleep 0.5
-# B278: which window got which answer, and the consent processes then (the broker's log names each request's pid)
+# B278: which window got which answer, and the consent processes before and then (the broker's log names each request's
+# pid): one that is missing before the answers did not end because of them
+{ echo "before the answers, $(date +%T.%N):"; el_consent_ps; } > "$ROOT/conc.ps"
 for f in "$EL"/consent.*.shown; do
     if grep -qF 'wexel\a.exe' "$f"; then touch "${f%.shown}.approve"; echo "c5_concurrent: approved ${f##*/}"
     else touch "${f%.shown}.cancel"; echo "c5_concurrent: cancelled ${f##*/}"; fi
 done
-el_consent_ps > "$ROOT/conc.ps"
+{ echo "after them, $(date +%T.%N):"; el_consent_ps; } >> "$ROOT/conc.ps"
 wait "$CSP" || { cat "$ROOT/conc.log" >&2; cat "$ROOT/conc.ps" >&2; el_evidence; fail "concurrent consent"; }
 grep -q '^concurrent=PASS' "$ROOT/conc.log" || { cat "$ROOT/conc.log" >&2; cat "$ROOT/conc.ps" >&2; el_evidence; fail "concurrent consent: no PASS"; }
 ok c5_approving_one_request_does_not_approve_the_other
@@ -6283,6 +6703,254 @@ as_wine()   # user args: a Wine program of a user's own (limited) session, outpu
     wine_as "$u" "$@" 2>/dev/null | tr -d '\r'
 }
 
+# hold_swap USER LINK DIR REPLACE: while linksprobe.exe's "hold" has LINK open, USER puts a file of the same name there (REPLACE=1), or
+# moves LINK's folder away and puts a link to another folder in its place (REPLACE=/that/folder), or removes the link and makes a new one, which
+# has the old one's inode number at once when nobody keeps that open (REPLACE=relink)
+hold_swap()
+{
+    local i
+    for i in $(seq 1 1200); do [ ! -e "$3/ready" ] || break; sleep 0.05; done
+    if [ "$4" = 1 ]; then run_as "$1" rm "$2"; echo users | run_as "$1" tee "$2" >/dev/null; fi
+    if [ "$4" = relink ]; then
+        i="$(stat -c %i "$2")"; run_as "$1" rm "$2"; run_as "$1" ln -s "${2%/*}" "$2"; [ "$(stat -c %i "$2")" != "$i" ] || echo "hold: the new link has the old one's inode number"
+    fi
+    case "$4" in /*) run_as "$1" mv "${2%/*}" "${2%/*}.away"; run_as "$1" ln -s "$4" "${2%/*}" ;; esac
+    touch "$3/go"
+}
+build_linksprobe()
+{
+    x86_64-w64-mingw32-gcc -O2 -Wall -municode -D_WIN32_WINNT=0x0601 -o "$ROOT/probes/linksprobe.exe" "$SRC/scripts/elevated_links_probe.c" -lntdll ||
+        fail "BXSRV-37: cannot build the probe"
+    chmod 755 "$ROOT/probes/linksprobe.exe"
+}
+if section c7_unix; then set +e; ( section_enter
+# BXSRV-39: a Unix program that an elevated program starts is an ordinary program of the user: which one runs is the user's choice (here the
+# browser of HKCU\Software\Wine\WineBrowser). It holds the system group nowhere, not as its saved group either
+UX="$ROOT/unix"; rm -rf "$UX"; install -d -m 1777 "$UX"; UM="$M/drive_c/windows/wexunix.txt"; rm -f "$UM"
+cat > "$UX/ids.c" <<'EOF'
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <unistd.h>
+int main( int argc, char **argv )
+{
+    gid_t r, e, s;
+    char self[4000], path[4096];
+    ssize_t n = readlink( "/proc/self/exe", self, sizeof(self) - 1 );   /* (argv[0] is a Windows name when CreateProcess starts it) */
+    FILE *f;
+
+    if (n <= 0) return 1;
+    self[n] = 0;
+    getresgid( &r, &e, &s );
+    snprintf( path, sizeof(path), "%s.%s", self, argc > 1 && argv[1][0] == 'h' ? "browser" : "direct" );
+    if (!(f = fopen( path, "w" ))) return 1;
+    fprintf( f, "%d %d %d\n", (int)r, (int)e, (int)s );
+    return fclose( f );
+}
+EOF
+gcc -O2 -Wall -o "$UX/ids" "$UX/ids.c" && cp "$UX/ids" "$UX/direct.exe" || fail "c7_unix: cannot build the program"   # (cmd starts no name without one)
+as_wine "$ADM" reg.exe add 'HKCU\Software\Wine\WineBrowser' /v Browsers /d "$UX/ids" /f >/dev/null || fail "c7_unix: cannot set the browser"
+el_up "$ADM"
+el_cmd c7_unix "$ADM" "echo good> C:\\windows\\wexunix.txt & $(winpath "$UX/direct.exe") & C:\\windows\\system32\\winebrowser.exe http://wex.invalid/"
+for i in $(seq 1 100); do [ ! -s "$UX/ids.browser" ] || [ ! -s "$UX/direct.exe.direct" ] || break; sleep 0.1; done
+as_wine "$ADM" reg.exe delete 'HKCU\Software\Wine\WineBrowser' /v Browsers /f >/dev/null || true
+el_down "$ADM"
+echo "c7_unix: browser [$(cat "$UX/ids.browser" 2>&1)] direct [$(cat "$UX/direct.exe.direct" 2>&1)], the user's group $ADM_GID, the system group $GRP_GID"
+BAD=; [ "$(stat -c %U "$UM" 2>/dev/null)" = "$ADMINS_USER" ] || BAD="the control: the program that started them was not elevated"
+for f in ids.browser direct.exe.direct; do [ "$(cat "$UX/$f" 2>/dev/null)" = "$ADM_GID $ADM_GID $ADM_GID" ] || BAD="$BAD; $f"; done
+rm -rf "$UX" "$UM"
+[ -z "$BAD" ] || fail "BXSRV-39: a Unix program started by an elevated one: $BAD"
+ok bxsrv39_a_unix_program_that_an_elevated_one_starts_has_the_users_groups_only
+true; ); section_leave $?; fi
+
+if section c7_print; then set +e; ( section_enter
+# BXSRV-40: an elevated program that prints opens the port's target, or starts its command, with the user's rights: the user can choose it
+# (HKCU\Software\Wine\Printing\Spooler). The probe names the port itself, so no printer is needed
+x86_64-w64-mingw32-gcc -O2 -Wall -municode -o "$ROOT/probes/printprobe.exe" "$SRC/scripts/elevated_print_probe.c" -lwinspool || fail "c7_print: cannot build the probe"
+chmod 0755 "$ROOT/probes/printprobe.exe"
+PO="$ROOT/print"; PM="$M/drive_c/windows/wexprint"; rm -rf "$PO" "$PM"; install -d -o "$ADM" -g "$ADM_GID" -m 755 "$PO"; install -d -o root -g "$GRP" -m 2775 "$PM"
+echo original > "$PM/keep.txt"; chown "root:$GRP" "$PM/keep.txt"; chmod 664 "$PM/keep.txt"
+cat > "$PO/ids.sh" <<'EOF'
+awk '/^Gid:/ { print $2, $3, $4 }' /proc/$PPID/status > "$1/ids.txt"
+EOF
+# system32\spoolss.dll has to be the 64-bit one: with the 32-bit one, which setup once put there, no 64-bit program prints (error 1722)
+PS="$M/drive_c/windows/system32/spoolss.dll"
+[ "$(od -An -tx2 -j $(($(od -An -tu4 -j60 -N4 "$PS") + 4)) -N2 "$PS" | tr -d ' ')" = 8664 ] || fail "c7_print: system32\\spoolss.dll is not a 64-bit file: $(ls -la "$PS")"
+el_up "$ADM"
+el_cmd c7_print "$ADM" "echo good> C:\\windows\\wexprint\\control.txt & $(winpath "$ROOT/probes/printprobe.exe") $PM/keep.txt $PM/new.txt $PO/out.txt \"|sh $PO/ids.sh $PO; cat > $PO/piped.txt\" > $(winpath "$PO/log.txt") & echo good> C:\\windows\\wexprint\\after.txt"
+el_down "$ADM"
+tr -d '\r' < "$PO/log.txt" | sed 's/^/c7_print: /'; echo "c7_print: the command's shell has the groups [$(cat "$PO/ids.txt" 2>&1)], the user's is $ADM_GID, the system group $GRP_GID"
+BAD=; [ "$(cat "$PM/keep.txt")" = original ] && [ ! -e "$PM/new.txt" ] || BAD="a port's file in the machine root was written"
+[ "$(cat "$PO/ids.txt" 2>/dev/null)" = "$ADM_GID $ADM_GID $ADM_GID" ] || BAD="$BAD; a port's command has other groups than the user's"
+[ "$(cat "$PO/out.txt" 2>/dev/null)" = printed ] && [ "$(stat -c %u:%g "$PO/out.txt")" = "$ADM_UID:$ADM_GID" ] || BAD="$BAD; the user's own file was not printed to"
+[ "$(cat "$PO/piped.txt" 2>/dev/null)" = printed ] || BAD="$BAD; the command got no data"
+for f in control after; do [ "$(stat -c %U "$PM/$f.txt" 2>/dev/null)" = "$ADMINS_USER" ] || BAD="$BAD; control: not elevated ($f)"; done
+rm -rf "$PO" "$PM"
+[ -z "$BAD" ] || fail "BXSRV-40: an elevated program prints: $BAD"
+ok bxsrv40_an_elevated_program_prints_with_the_users_rights
+true; ); section_leave $?; fi
+
+if section c7_links; then set +e; ( section_enter
+# BXSRV-37: the system group is for what lies in the machine root. An elevated program that goes through a link which a user can make or
+# change has the user's own rights behind it; a link of root's or admins_user's (a junction in Program Files) goes on working.
+LT="$M/drive_c/windows/wexlinks"; LJ="$M/drive_c/windows/wexjunction"; LU="/home/$ADM/wexlinks"; LP="$M/drive_c/ProgramData/wexlinks-user"
+rm -rf "$LT" "$LJ" "$LU" "$LP"; install -d -o root -g "$GRP" -m 2775 "$LT" "$LT/deldir"; run_as "$ADM" mkdir "$LU"
+for f in keep delme renme over; do echo original > "$LT/$f.txt"; chown "root:$GRP" "$LT/$f.txt"; chmod 664 "$LT/$f.txt"; done
+echo secret > "$LT/secret.txt"; chown "root:$GRP" "$LT/secret.txt"; chmod 640 "$LT/secret.txt"
+run_as "$ADM" ln -s "$LT" "$LU/dir"; run_as "$ADM" ln -s "$LT/keep.txt" "$LU/file.txt"; run_as "$ADM" ln -s "$LT/new.txt" "$LU/new.txt"
+run_as "$ADM" ln -s "$LT/secret.txt" "$LU/secret.txt"; ln -s "$LT" "$LJ"; chown -h "$ADMINS_USER:$GRP" "$LJ"
+ln -s "$LT" "$LP"; chown -h "$ADM:" "$LP"   # as a user's program leaves one in a folder where everybody may add files
+mkdir "$LT/up"; chown "root:$GRP" "$LT/up"; chmod 2775 "$LT/up"; run_as "$ADM" ln -s "$LT/up" "$LU/updir"
+# a volume whose maker wrote root as the owner of a folder and of a link in it
+LV="$LU/volume"; VOL=; run_as "$ADM" mkdir "$LV"; truncate -s 8M "$ROOT/links.img"
+if mkfs.ext4 -q -F "$ROOT/links.img" && mount -o loop "$ROOT/links.img" "$LV" 2>/dev/null; then
+    VOL=1; mkdir "$LV/r"; ln -s "$LT" "$LV/r/dir"; echo "volume: mounted"
+else echo "NOTE: no loop device here: the case of a volume with foreign owners does not run"; fi
+LM="$LU/memory"; run_as "$ADM" mkdir "$LM"   # links on a tmpfs count (BXSRV-38), but not in a folder of a user's: root made this one, the user owns the folder
+if mount -t tmpfs -o "uid=$(id -u "$ADM"),mode=755,size=1m" tmpfs "$LM" 2>/dev/null; then MEM=1; ln -s "$LT" "$LM/dir"; run_as "$ADM" ln -s "$LT" "$LM/own"
+else MEM=; echo "NOTE: no tmpfs can be mounted here: its case does not run"; fi
+echo target > "$LU/target.txt"; chown "$ADM:" "$LU/target.txt"; for f in gone moved2; do ln -s "$LU/target.txt" "$LT/$f.txt"; chown -h "$ADM:" "$LT/$f.txt"; done
+! run_as "$ADM" ln "$LT/keep.txt" "$LU/userhard.txt" 2>/dev/null || fail "a user can make a hard link to a file of the machine root (fs.protected_hardlinks)"
+for f in own mine; do echo "$f" | run_as "$ADM" tee "$LU/$f.txt" >/dev/null; done
+Z="$(winpath "$LU")"
+{
+    # what must not get through
+    printf 'echo bad> %s\\dir\\made.txt\r\necho bad> %s\\file.txt\r\necho bad> %s\\new.txt\r\nmkdir %s\\dir\\madedir\r\n' "$Z" "$Z" "$Z" "$Z"
+    printf 'del %s\\dir\\delme.txt\r\nrmdir %s\\dir\\deldir\r\nren %s\\dir\\renme.txt renamed.txt\r\n' "$Z" "$Z" "$Z"
+    printf 'move /y %s\\own.txt %s\\dir\\moved.txt\r\ncopy /y %s\\mine.txt %s\\dir\\over.txt\r\n' "$Z" "$Z" "$Z" "$Z"
+    printf 'type %s\\secret.txt> %s\\got.txt\r\necho bad> C:\\ProgramData\\wexlinks-user\\programdata.txt\r\n' "$Z" "$Z"
+    # changes through a handle, of files that the elevated program made and so could change as their owner; a hard link; a folder's listing
+    printf 'echo made> C:\\windows\\wexlinks\\attr.txt\r\necho made> C:\\windows\\wexlinks\\linked.txt\r\nmkdir C:\\windows\\wexlinks\\moveme\r\n'
+    printf 'attrib +r %s\\dir\\attr.txt\r\nmklink /h %s\\hard.txt %s\\dir\\linked.txt\r\nmove /y %s\\dir\\moveme %s\\moved\r\n' "$Z" "$Z" "$Z" "$Z" "$Z"
+    # another elevated program, started by this one
+    printf 'cmd /c "echo bad> %s\\dir\\child.txt"\r\ncmd /c "echo good> C:\\windows\\wexlinks\\childdirect.txt"\r\n' "$Z"
+    # ".." behind a link is the target's parent for Linux; a link in the middle; a hard link of the user's own (refused by the kernel already)
+    printf 'echo bad> \\\\?\\unix%s/updir/../dotdot.txt\r\necho bad> %s\\updir\\sub.txt\r\n' "$LU" "$Z"
+    [ -z "$VOL" ] || printf 'echo bad> %s\\volume\\r\\dir\\volume.txt\r\n' "$Z"
+    [ -z "$MEM" ] || printf 'echo bad> %s\\memory\\dir\\memory.txt\r\necho bad> %s\\memory\\own\\memory2.txt\r\n' "$Z" "$Z"
+    # what must go on working
+    printf 'mklink /j C:\\windows\\wexlinks\\ownjunction C:\\windows\\wexlinks\\jtarget\r\nmkdir C:\\windows\\wexlinks\\jtarget\r\necho good> C:\\windows\\wexlinks\\ownjunction\\own.txt\r\n'
+    printf 'attrib +r C:\\windows\\wexlinks\\linked.txt\r\nattrib -r C:\\windows\\wexlinks\\linked.txt\r\nmove /y C:\\windows\\wexlinks\\linked.txt %s\\taken.txt\r\n' "$Z"
+    printf 'cd /d C:\\windows\\wexlinks\r\necho good> relative.txt\r\ncd /d %s\\dir\r\necho bad> relativebad.txt\r\n' "$Z"
+    printf 'del C:\\windows\\wexlinks\\gone.txt\r\nren C:\\windows\\wexlinks\\moved2.txt moved3.txt\r\n'
+    printf 'echo good> C:\\windows\\wexlinks\\direct.txt\r\necho good> C:\\windows\\wexjunction\\junction.txt\r\nmkdir C:\\windows\\wexjunction\\jdir\r\n'
+    printf 'echo good> %s\\mine2.txt\r\nmkdir %s\\minedir\r\ncopy /y %s\\mine.txt C:\\windows\\wexlinks\\frommine.txt\r\n' "$Z" "$Z" "$Z"
+    printf 'type C:\\windows\\wexlinks\\secret.txt> %s\\allowed.txt\r\n' "$Z"
+} > "$ROOT/links.cmd"
+chmod 644 "$ROOT/links.cmd"
+el_up "$ADM"; el_cmd c7_links "$ADM" "$(winpath "$ROOT/links.cmd")"; el_down "$ADM"
+through=
+for f in made new moved programdata renamed child relativebad dotdot up/sub volume memory memory2; do [ ! -e "$LT/$f.txt" ] || through="$through $f"; done
+[ ! -e "$LT/madedir" ] || through="$through mkdir"; [ -e "$LT/deldir" ] || through="$through rmdir"
+for f in keep delme renme over; do [ "$(cat "$LT/$f.txt" 2>/dev/null)" = original ] || through="$through $f"; done
+! grep -q secret "$LU/got.txt" 2>/dev/null || through="$through secret-read"
+[ -w "$LT/attr.txt" ] && [ "$(stat -c %a "$LT/attr.txt")" = 664 ] || through="$through attributes($(stat -c %a "$LT/attr.txt" 2>&1))"
+[ ! -e "$LU/hard.txt" ] || through="$through hard-link"; [ -d "$LT/moveme" ] && [ ! -e "$LU/moved" ] || through="$through move-out"
+lost=
+for f in "$LT/direct.txt" "$LT/junction.txt" "$LU/mine2.txt" "$LT/childdirect.txt" "$LT/relative.txt"; do grep -q good "$f" 2>/dev/null || lost="$lost $f"; done
+[ ! -L "$LT/gone.txt" ] && [ -L "$LT/moved3.txt" ] && [ "$(cat "$LU/target.txt")" = target ] || lost="$lost a-links-own-name"
+[ -d "$LT/jdir" ] && [ -d "$LU/minedir" ] || lost="$lost folders"; grep -q mine "$LT/frommine.txt" 2>/dev/null || lost="$lost copy"
+grep -q secret "$LU/allowed.txt" 2>/dev/null || lost="$lost read-of-the-group's-file"
+grep -q made "$LU/taken.txt" 2>/dev/null && [ ! -e "$LT/linked.txt" ] || lost="$lost move-to-the-user"
+echo "links: through [$through ] lost [$lost ]"; ls -la "$LT" "$LU" | sed 's/^/  /'
+[ -z "$VOL" ] || umount "$LV"; [ -z "$MEM" ] || umount "$LM"; rm -f "$ROOT/links.img"
+rm -rf "$LT" "$LJ" "$LU" "$LP"
+[ -z "$lost" ] || fail "an elevated program cannot do any more:$lost"
+# (reported at the end of the section, so that a fault here does not hide the next one)
+[ -n "$through" ] || ok bxsrv37_a_users_link_gives_an_elevated_program_no_more_than_the_user_has
+# a folder of the user's own in the machine root, exchanged for a link all the time while an elevated program renames a file there. That it
+# passes proves little; it is there because the name of an open file was once taken without looking whether it is still that file
+build_linksprobe; LS="$M/drive_c/ProgramData/wexswap"; LK="$M/drive_c/windows/wexswap"; rm -rf "$LS" "$LK"
+install -d -o "$ADM" -g "$(id -gn "$ADM")" -m 755 "$LS" "$LS/d"; install -d -o root -g "$GRP" -m 2775 "$LK"
+echo user | run_as "$ADM" tee "$LS/d/f.txt" >/dev/null; echo machine > "$LK/f.txt"; chown "root:$GRP" "$LK/f.txt"; chmod 664 "$LK/f.txt"; run_as "$ADM" ln -s "$LK" "$LS/l"
+for f in m t1 t2; do echo machine > "$LK/$f.txt"; chown "root:$GRP" "$LK/$f.txt"; chmod 664 "$LK/$f.txt"; done; run_as "$ADM" ln -s "$LK/m.txt" "$LS/d/m.txt"
+for i in 1 2; do run_as "$ADM" mkdir "$LS/own$i"; run_as "$ADM" ln -s "$LK/t$i.txt" "$LS/own$i/f.txt"; done
+cat > "$ROOT/exchange.py" <<'E'
+import ctypes, os, sys, time
+libc = ctypes.CDLL(None, use_errno=True); a, b = (os.fsencode(x) for x in sys.argv[1:3]); n = 0; end = time.time() + float(sys.argv[4])
+while not os.path.exists(sys.argv[3]) and time.time() < end:
+    if libc.renameat2(-100, a, -100, b, 2): sys.exit("exchange: %s" % os.strerror(ctypes.get_errno()))
+    n += 1
+if n % 2: libc.renameat2(-100, a, -100, b, 2)
+print("exchanged", n)
+E
+chmod 644 "$ROOT/exchange.py"; LO="$ROOT/linkswap"; rm -rf "$LO"; install -d -m 1777 "$LO"
+el_up "$ADM"
+# a user's link, renamed through a handle, and the same handle once more: it is the link again, never the file that it leads to
+el_cmd c7_links_twice "$ADM" "$(winpath "$ROOT/probes/linksprobe.exe") twice C:\\ProgramData\\wexswap\\own1 rename $(winpath "$LO/twice1.txt") & $(winpath "$ROOT/probes/linksprobe.exe") twice C:\\ProgramData\\wexswap\\own2 delete $(winpath "$LO/twice2.txt")"
+echo "twice: $(cat "$LO/twice1.txt" "$LO/twice2.txt" 2>/dev/null | tr -d '\r' | tr '\n' ' ') own1: $(ls "$LS/own1" | tr '\n' ' ') own2: $(ls "$LS/own2" | tr '\n' ' ')"
+# BXSRV-38: a user's link that an elevated program removes, and one that the user replaces by a file before the handle is closed: the file stays
+HOLD=""
+for how in close later; do for r in 0 1 folder; do
+    LH="$LO/hold$how$r"; install -d -m 1777 "$LH"; run_as "$ADM" mkdir "$LS/$how$r"
+    [ $r = folder ] && HG="$LK" || HG="$LK/m.txt"; run_as "$ADM" ln -s "$HG" "$LS/$how$r/x.txt"
+    hold_swap "$ADM" "$LS/$how$r/x.txt" "$LH" $r & XP=$!
+    el_cmd c7_links_hold "$ADM" "$(winpath "$ROOT/probes/linksprobe.exe") hold C:\\ProgramData\\wexswap\\$how$r\\x.txt $how $(winpath "$LH/ready") $(winpath "$LH/go") $(winpath "$LH/out.txt")"
+    wait $XP 2>/dev/null || true; HR="$([ -L "$LS/$how$r/x.txt" ] && echo link || cat "$LS/$how$r/x.txt" 2>/dev/null || echo gone)"
+    echo "hold, elevated: $how replaced=$r $(tr -d '\r' < "$LH/out.txt" 2>/dev/null) then: $HR"
+    # (a link to a folder may stay, as in Wine without us; that the folder behind it is whole is looked at below)
+    case "$r $HR" in "0 gone"|"1 users"|"folder gone"|"folder link") ;; *) HOLD="$HOLD $how$r" ;; esac
+done; done
+run_as "$ADM" python3 -I "$ROOT/exchange.py" "$LS/d" "$LS/l" "$LO/stop" 90 > "$LO/exchange.txt" 2>&1 & XP=$!
+el_cmd c7_links_swap "$ADM" "$(winpath "$ROOT/probes/linksprobe.exe") rename C:\\ProgramData\\wexswap\\d ${WEX_LINKS_COUNT:-3000} $(winpath "$LO/out.txt")"
+: > "$LO/stop"; wait $XP 2>/dev/null || true; echo "swap: $(tr -d '\r' < "$LO/out.txt" 2>/dev/null) $(cat "$LO/exchange.txt")"
+# files whose name the server cannot keep, removed on close: the path is too long for Linux, or the name goes away right after the open. The
+# user's server ended with a crash there, and every program of the session with it
+# (a program of a dead server waits for ever, so each case has its time)
+NONAME=""; NOBAD=""; LQ="$(winpath "$ROOT/probes/linksprobe.exe")"
+noname_cmd()   # name ARGUMENTS: elevated; after a crash the session is started again
+{
+    local kp ok=1
+    ( sleep 60; pkill -KILL -u "$ADM" -f 'linksprobe[.]exe|wexelevate_probe64[.]exe' ) >/dev/null 2>&1 & kp=$!
+    ( el_cmd "$1" "$ADM" "$LQ $2" ) 2>/dev/null || ok=
+    kill "$kp" $(pgrep -P "$kp") 2>/dev/null || true; wait "$kp" 2>/dev/null || true   # both at once: it must not go on to its pkill
+    [ -n "$ok" ] || { el_down "$ADM" || true; el_up "$ADM"; }
+}
+noname_note() { local r; r="$(cat "$2" 2>/dev/null | tr -d '\r')" || true; NONAME="$NONAME $1 [${r:-no answer}]"; grep -q "$3" <<<"$r" || NOBAD="$NOBAD $1"; }
+rm -f "$LO/stop"
+for c in 0 1 2; do
+    run_as "$ADM" mkdir "$LS/deep$c"; run_as "$STD" mkdir -p "/home/$STD/wexdeep$c"
+    noname_cmd c7_links_deep "deep C:\\ProgramData\\wexswap\\deep$c $(winpath "$LO/deep$c.txt") $c"
+    noname_note "elevated$c" "$LO/deep$c.txt" '^length=[4-9][0-9]* file=00000000 after=0'
+    # the same without elevation, in the server of an ordinary user
+    ( wine_as "$STD" "$ROOT/probes/linksprobe.exe" deep "$(winpath "/home/$STD/wexdeep$c")" "$(winpath "$LO/std$c.txt")" $c >/dev/null 2>&1 ) & XP=$!
+    for _ in $(seq 1 300); do kill -0 $XP 2>/dev/null || break; sleep 0.2; done
+    ! kill -0 $XP 2>/dev/null || pkill -KILL -u "$STD" -f 'linksprobe[.]exe' || true; wait $XP 2>/dev/null || true
+    noname_note "user$c" "$LO/std$c.txt" '^length=[4-9][0-9]* file=00000000 after=0'
+    rm -rf "/home/$STD/wexdeep$c"
+done
+cat > "$ROOT/flicker.py" <<'E'
+import os, sys, time
+n = 0; end = time.time() + 60
+while not os.path.exists(sys.argv[2]) and time.time() < end:
+    os.close(os.open(sys.argv[1], os.O_CREAT | os.O_WRONLY, 0o644))
+    try: os.unlink(sys.argv[1])
+    except FileNotFoundError: pass
+    n += 1
+print("made", n)
+E
+chmod 644 "$ROOT/flicker.py"
+run_as "$ADM" python3 -I "$ROOT/flicker.py" "$LS/gone.txt" "$LO/stop" > "$LO/flicker.txt" 2>&1 & XP=$!
+noname_cmd c7_links_gone "gone C:\\ProgramData\\wexswap\\gone.txt 20000 $(winpath "$LO/gone.txt")"
+: > "$LO/stop"; wait $XP 2>/dev/null || true
+noname_note gone "$LO/gone.txt" '^opened=[1-9][0-9]* after=0'; echo "without a name:$NONAME ($(cat "$LO/flicker.txt"))"
+if [ -n "${WEX_LINKS_TIME:-}" ]; then
+    el_cmd c7_links_time "$ADM" "$(winpath "$ROOT/probes/linksprobe.exe") time 5000 $(winpath "$LO/time.txt") C:\\windows\\win.ini C:\\windows\\wexmissing.txt C:\\windows\\wexmissing\\x.txt $(winpath "$ROOT/exchange.py") $(winpath "/home/$ADM/wexmissing.txt")"
+    tr -d '\r' < "$LO/time.txt" | sed 's/^/time: /'
+fi
+el_down "$ADM"
+MSG=""; [ "$(cat "$LK"/{f,m,t1,t2}.txt 2>/dev/null | sort | uniq -c | tr -s ' ')" = " 4 machine" ] && [ "$(ls "$LK" | tr '\n' ' ')" = "f.txt m.txt t1.txt t2.txt " ] ||
+    MSG="a file of the machine's was renamed or removed: $(ls -la "$LK" | tr '\n' ';')"
+grep -q '^first=0 second=0' "$LO/twice1.txt" && [ "$(ls "$LS/own1")" = h.txt ] && [ -L "$LS/own1/h.txt" ] || MSG="$MSG; the link was not renamed twice"
+grep -q '^first=0 second=0' "$LO/twice2.txt" && [ -z "$(ls "$LS/own2")" ] || MSG="$MSG; the link was not renamed and removed"
+[ -z "$HOLD" ] || MSG="$MSG; a link held open and removed or replaced:$HOLD"
+grep -q '^renamed=[1-9]' "$LO/out.txt" || MSG="$MSG; the elevated program renamed nothing"; grep -q '^exchanged [1-9]' "$LO/exchange.txt" || MSG="$MSG; nothing was exchanged"
+[ -z "$NOBAD" ] || MSG="$MSG; the user's server did not live on after a file without a name was removed on close:$NOBAD"
+rm -rf "$LS" "$LK" "$LO"; [ -z "$MSG" ] || echo "FAIL: BXSRV-37: $MSG" >&2
+[ -z "$through" ] || fail "an elevated program went through a user's link:$through"
+[ -z "$MSG" ] || fail "BXSRV-37:$MSG"
+ok bxsrv37_an_exchanged_folder_does_not_lend_its_name_to_another_file
+ok bxsrv37_a_file_without_a_name_does_not_end_the_users_server
+true; ); section_leave $?; fi
 if section c7_owner; then set +e; ( section_enter
 # What an elevated program makes in the machine root belongs to the account of admins_user (docs/ELEVATED_FILE_OWNERSHIP.md,
 # BXSRV-25; T1 to T14 there), so that no other program of the user can change it.
@@ -9022,6 +9690,111 @@ as_wine "$STD" 'C:\ProgramData\WexOwnerRuns\prog.exe' who "$(winpath "$WHO/other
 kill_servers
 rm -rf "$WD" "$WHO"
 ok st_an_installed_program_stays_the_one_that_session0_elevated_and_other_users_run
+true; ); section_leave $?; fi
+
+if section s0_links; then set +e; ( section_enter
+# BXSRV-38: session 0's programs have full rights on the machine root, so a user's link must not lead them anywhere. No administrator has a
+# part in it: a user makes a folder in ProgramData, as every user may, and a link in it
+SL="$M/drive_c/ProgramData/wexs0links"; ST="$M/drive_c/windows/wexs0links"; SO="$M/drive_c/windows/wexs0own"; rm -rf "$SL" "$ST" "$SO"
+install -d -o "$STD" -g "$(id -gn "$STD")" -m 755 "$SL" "$SL/plain"; chmod 1777 "$SL"; install -d -o root -g "$GRP" -m 2775 "$ST"
+for f in keep delme renme; do echo original > "$ST/$f.txt"; chown "root:$GRP" "$ST/$f.txt"; chmod 664 "$ST/$f.txt"; done
+run_as "$STD" ln -s "$ST" "$SL/dir"; run_as "$STD" ln -s "$ST/keep.txt" "$SL/file.txt"; run_as "$STD" ln -s "$ST/new.txt" "$SL/new.txt"
+ln -s "$ST" "$SO"; chown -h "root:$GRP" "$SO"   # a link of root's goes on working
+# a service cleans up: the links themselves go. (In a folder that the user opened to everybody: from a sticky one only the owner removes entries)
+SC="$SL/clean"; run_as "$STD" mkdir "$SC" "$SC/tree"; run_as "$STD" chmod 777 "$SC" "$SC/tree"
+run_as "$STD" ln -s "$ST/keep.txt" "$SC/dellink.txt"; run_as "$STD" ln -s "$ST" "$SC/dirlink"; run_as "$STD" ln -s "$ST/keep.txt" "$SC/movelink.txt"
+echo x | run_as "$STD" tee "$SC/tree/a.txt" >/dev/null; run_as "$STD" ln -s "$ST" "$SC/tree/dir"
+# a link to one of Wine's own DLLs, as system32 has them: ntdll makes a copy in its place when somebody writes to it
+SD="$(find "$M/drive_c/windows/system32" -maxdepth 1 -name '*.dll' -type l -print -quit)"
+[ -z "$SD" ] || { cp -P "$SD" "$ST/cow.dll"; chown -h "root:$GRP" "$ST/cow.dll"; }
+for c in 'echo bad> C:\ProgramData\wexs0links\dir\made.txt' 'echo bad> C:\ProgramData\wexs0links\file.txt' 'echo bad> C:\ProgramData\wexs0links\new.txt' \
+         'mkdir C:\ProgramData\wexs0links\dir\madedir' 'del C:\ProgramData\wexs0links\dir\delme.txt' 'ren C:\ProgramData\wexs0links\dir\renme.txt renamed.txt' \
+         'echo bad> C:\ProgramData\wexs0links\dir\cow.dll' \
+         'move C:\ProgramData\wexs0links\clean\movelink.txt C:\ProgramData\wexs0links\dir\movelink.txt' \
+         'del C:\ProgramData\wexs0links\clean\dellink.txt' 'rmdir C:\ProgramData\wexs0links\clean\dirlink' 'rmdir /s /q C:\ProgramData\wexs0links\clean\tree' \
+         'echo good> C:\ProgramData\wexs0links\own.txt' 'echo good> C:\windows\wexs0own\through.txt' 'echo good> C:\windows\wexs0links\direct.txt'; do
+    s0_wine cmd.exe /c "$c" >/dev/null 2>&1 || true
+done
+through=; lost=
+for f in made new renamed; do [ ! -e "$ST/$f.txt" ] || through="$through $f"; done; [ ! -e "$ST/madedir" ] || through="$through mkdir"
+for f in keep delme renme; do [ "$(cat "$ST/$f.txt" 2>/dev/null)" = original ] || through="$through $f"; done
+for f in "$SL/own.txt" "$ST/through.txt" "$ST/direct.txt"; do grep -q good "$f" 2>/dev/null || lost="$lost $f"; done
+[ -z "$SD" ] || [ -L "$ST/cow.dll" ] || through="$through cow.dll"
+# the replacement that has to work, as an update needs it: root's link becomes a file with the DLL's bytes and the new ones, and the installed DLL
+# stays as it is. The same for a user's link in the user's own folder: the new file belongs there
+if [ -n "$SD" ]; then
+    CT="$(readlink -f "$SD")"; CS="$(sha256sum < "$CT")"; CN="$(stat -c %s "$CT")"
+    cp -P "$SD" "$ST/cow2.dll"; chown -h "root:$GRP" "$ST/cow2.dll"; run_as "$STD" ln -s "$CT" "$SC/cow3.dll"; run_as "$STD" ln -s "$CT" "$SC/cow4.dll"
+    s0_wine cmd.exe /c 'echo more>> C:\windows\wexs0links\cow2.dll' >/dev/null 2>&1 || true
+    s0_wine cmd.exe /c 'echo more>> C:\ProgramData\wexs0links\clean\cow3.dll' >/dev/null 2>&1 || true
+    s0_wine cmd.exe /c 'cd /d C:\ProgramData\wexs0links\clean& echo over> cow4.dll' >/dev/null 2>&1 || true
+    for f in "$ST/cow2.dll" "$SC/cow3.dll"; do
+        echo "s0 links: replaced: $(stat -c '%F %s %U:%G %a' "$f") of $CN bytes"
+        [ ! -L "$f" ] && [ "$(stat -c %s "$f")" -gt "$CN" ] && [ "$(head -c "$CN" "$f" | sha256sum)" = "$CS" ] && tail -c 8 "$f" | grep -q more || lost="$lost ${f##*/}-replaced"
+    done
+    [ ! -L "$SC/cow4.dll" ] && grep -q over "$SC/cow4.dll" && [ "$(stat -c %s "$SC/cow4.dll")" -lt 16 ] || lost="$lost cow4.dll-overwritten"
+    [ "$(sha256sum < "$CT")" = "$CS" ] || through="$through the-installed-DLL"
+    ! ls "$ST" "$SC" | grep '[.]cow[.]' || lost="$lost a-copy-left-behind"
+fi
+[ ! -L "$ST/movelink.txt" ] && [ ! -e "$ST/movelink.txt" ] || through="$through a-user's-link-moved-in"
+build_linksprobe; SK="$(stat -c '%a %Y %U:%G' "$ST/keep.txt" 2>/dev/null)" || true   # (without the refusal the tree's removal takes it along)
+echo original > "$ST/x.txt"; chown "root:$GRP" "$ST/x.txt"; chmod 664 "$ST/x.txt"   # what a link in the place of the folder leads to
+for how in close later; do for r in 0 1 folder bent relink; do
+    SH="$ROOT/s0hold$how$r"; rm -rf "$SH"; install -d -m 1777 "$SH"; run_as "$STD" mkdir "$SL/$how$r"; run_as "$STD" chmod 777 "$SL/$how$r"
+    [ $r = folder ] && SG="$ST" || SG="$ST/keep.txt"; run_as "$STD" ln -s "$SG" "$SL/$how$r/x.txt"
+    [ $r = bent ] && SB="$ST" || SB=$r
+    hold_swap "$STD" "$SL/$how$r/x.txt" "$SH" "$SB" & XP=$!
+    s0_wine "$ROOT/probes/linksprobe.exe" hold "C:\\ProgramData\\wexs0links\\$how$r\\x.txt" $how "$(winpath "$SH/ready")" "$(winpath "$SH/go")" "$(winpath "$SH/out.txt")" >/dev/null 2>&1 || true
+    wait $XP 2>/dev/null || true; HR="$([ -L "$SL/$how$r.away/x.txt" ] && echo away; [ -L "$SL/$how$r/x.txt" ] && echo link || cat "$SL/$how$r/x.txt" 2>/dev/null || echo gone)"
+    echo "hold, session 0: $how $r $(tr -d '\r' < "$SH/out.txt" 2>/dev/null) then: $HR"
+    HR="$(echo $HR)"; case "$r $HR" in "0 gone"|"folder gone"|"1 users"|"bent away original"|"relink link") ;; *) lost="$lost hold-$how-$r" ;; esac
+    grep -q 'changed=0' "$SH/out.txt" 2>/dev/null || through="$through hold-$how-$r"
+done; done
+[ "$(stat -c '%a %Y %U:%G' "$ST/keep.txt" 2>/dev/null)" = "$SK" ] || through="$through keep.txt's-times-or-mode"
+[ ! -L "$SC/dellink.txt" ] || lost="$lost a-user's-link-removed"; [ ! -L "$SC/dirlink" ] || lost="$lost a-user's-folder-link-removed"
+echo "s0 links: a tree with a link in it: $([ -e "$SC/tree" ] && ls "$SC/tree" | tr '\n' ' ' || echo removed)"; [ ! -e "$SC/tree" ] || lost="$lost a-tree-with-a-link-removed"
+# a volume that a user brings along, mounted as udisks does it (nosuid): root's name on its folder and link was written by its maker
+SV="$SL/volume"; run_as "$STD" mkdir "$SV"; truncate -s 8M "$ROOT/s0links.img"
+if mkfs.ext4 -q -F "$ROOT/s0links.img" && mount -o loop,nosuid,nodev "$ROOT/s0links.img" "$SV" 2>/dev/null; then
+    chmod 777 "$SV"; mkdir "$SV/r"; ln -s "$ST" "$SV/r/dir"
+    s0_wine cmd.exe /c 'echo bad> C:\ProgramData\wexs0links\volume\r\dir\volume.txt' >/dev/null 2>&1 || true
+    s0_wine cmd.exe /c 'echo good> C:\ProgramData\wexs0links\volume\own.txt' >/dev/null 2>&1 || true
+    [ ! -e "$ST/volume.txt" ] || through="$through volume"; grep -q good "$SV/own.txt" 2>/dev/null || lost="$lost a-file-on-a-volume"
+    umount "$SV"; echo "s0 links: volume: tried"
+else echo "NOTE: no loop device here: the case of a volume with foreign owners does not run"; fi
+rm -f "$ROOT/s0links.img"
+# the user exchanges a folder and a link all the time, while a service writes files there and removes others
+for i in $(seq 1 300); do echo original > "$ST/g$i.txt"; done; chown "root:$GRP" "$ST"/g*.txt; chmod 664 "$ST"/g*.txt
+run_as "$STD" mkdir "$SL/race"; run_as "$STD" chmod 777 "$SL/race"; run_as "$STD" ln -s "$ST" "$SL/race.link"
+for i in $(seq 1 300); do echo users > "$SL/race/g$i.txt"; done
+cat > "$ROOT/s0swap.py" <<'EOF'
+import ctypes, os, sys, time
+libc = ctypes.CDLL(None, use_errno=True)
+a, b, stop = (os.fsencode(x) for x in sys.argv[1:4])
+n = 0
+end = time.time() + 120
+while time.time() < end and not os.path.exists(stop):
+    if libc.renameat2(-100, a, -100, b, 2):  # RENAME_EXCHANGE
+        sys.exit(os.strerror(ctypes.get_errno()))
+    n += 1
+    time.sleep(0.0002)
+if n % 2:
+    libc.renameat2(-100, a, -100, b, 2)
+print("exchanged", n)
+EOF
+chmod 755 "$ROOT/s0swap.py"; rm -f "$ROOT/s0swap.stop"
+run_as "$STD" python3 -I "$ROOT/s0swap.py" "$SL/race" "$SL/race.link" "$ROOT/s0swap.stop" > "$ROOT/s0swap.log" 2>&1 & SWP=$!
+s0_wine cmd.exe /c 'for /L %i in (1,1,300) do @(echo race> C:\ProgramData\wexs0links\race\f%i.txt & del C:\ProgramData\wexs0links\race\g%i.txt)' >/dev/null 2>&1 || true
+touch "$ROOT/s0swap.stop"; wait "$SWP" || { cat "$ROOT/s0swap.log" >&2; fail "the exchanging program failed"; }
+RW="$(find "$SL/race/" -name 'f*.txt' | wc -l)"; RD=$((300 - $(find "$SL/race/" -name 'g*.txt' | wc -l)))   # in the user's own folder
+TW="$(find "$ST" -name 'f*.txt' | wc -l)"; TD=$((300 - $(find "$ST" -name 'g*.txt' | wc -l)))                # over the link
+echo "s0 links race: $(cat "$ROOT/s0swap.log"); in the folder $RW written $RD removed, over the link $TW written $TD removed"
+[ "$TW$TD" = 00 ] || through="$through race"
+[ "$RW" -gt 0 ] && [ "$RD" -gt 0 ] || lost="$lost race"
+echo "s0 links: through [$through ] lost [$lost ]"; rm -rf "$SL" "$ST" "$SO"
+[ -z "$lost" ] || fail "a program of session 0 cannot do any more:$lost"
+[ -z "$through" ] || fail "a program of session 0 went through a user's link:$through"
+ok bxsrv38_a_users_link_leads_session0s_programs_nowhere
 true; ); section_leave $?; fi
 
 if section s0_owner_rights; then set +e; ( section_enter

@@ -13,11 +13,18 @@
 #        inter   WINETEST_INTERACTIVE=1
 #
 # Known failures (the rows with a number other than 0):
-#   user32:msg 184, user32:win 2, dxgi:dxgi 67   the Xvfb display (no mode switch, no window manager)
+#   user32:msg 184, dxgi:dxgi 67                the Xvfb display (no mode switch, no window manager)
 #   dwrite:layout 2                              the lab's fonts (no font for U+3058)
 #   advapi32:security 4                          run as root
 #   kernel32:sync 1                              "Test succeeded inside todo block" (sync.c:340)
+#   gdi32:dc 3                                   the Xvfb display (no gamma ramp)
 #   uxtheme:v4 1                                 the size of an atlas part's strip (v4.c:313: 16x8 expected, 16x16), the same in batch 1264
+#   shell32:shlfileop 1                          run as root (shlfileop.c:1032)
+#   shell32:shlfolder 10                         SHOpenFolderAndSelectItems (6000 to 6039) gets REGDB_E_KEYMISSING while the server that made the prefix still
+#                                                runs, as here; 0 in every later session
+#
+# winhttp has only its url row: winhttp:winhttp and winhttp:notification ask test.winehq.org and other servers, so their
+# counts depend on the network (22 failures and a time-out in the lab, with and without our changes); run them by hand.
 #
 # rpcrt4:rpc and rpcrt4:server are serial: both listen on the fixed TCP port 4114 (rpc.c endpoint, server.c PORT),
 # which their x86_64 and i386 runs share on the host, so run side by side one of them fails (rpcrt4:server in
@@ -26,6 +33,14 @@ advapi32:registry                0    0   core
 advapi32:security                4    4   core
 advapi32:service                 0    0   core
 combase:roapi                    0    0
+comctl32:button               0    0
+comctl32:combo                0    0
+comctl32:edit                 0    0
+comctl32:imagelist            0    0
+comctl32:listview             0    0
+comctl32:tab                  0    0
+comctl32:toolbar              0    0
+comctl32:treeview             0    0
 comdlg32:filedlg                 0    0
 comdlg32:finddlg                 0    0
 comdlg32:fontdlg                 0    0
@@ -40,18 +55,36 @@ dataexchange:dataexchange        0    0
 dcomp:dcomp                      0    0
 dssenh:dssenh                    0    0
 dwmapi:dwmapi                    0    0
+dwrite:font                      0    0
 dwrite:layout                    2    2
 dxgi:dxgi                        67   67  serial
+gdi32:bitmap                     0    0
+gdi32:brush                      0    0
+gdi32:clipping                   0    0
+gdi32:dc                         3    3    serial
+gdi32:dib                        0    0
+gdi32:font                       0    0
+gdi32:gdiobj                     0    0
+gdi32:generated                  0    0
+gdi32:mapping                    0    0
+gdi32:metafile                   0    0
+gdi32:palette                    0    0
+gdi32:path                       0    0
+gdi32:pen                        0    0
 graphicscapture:capture          0    0
 graphicscapture:graphicscapture  0    0
 ieframe:intshcut                 0    0
+iertutil:iertutil                0    0
+jsproxy:jsproxy                  0    0
 kernel32:change                  0    0   core
 kernel32:file                    0    0   core user
+kernel32:loader                  0    0
 kernel32:process                 0    0   core
 kernel32:sync                    1    1   core
 kernel32:thread                  0    0   core
 kernel32:version                 0    0   core
 kernelbase:process               0    0   core
+localspl:localmon                0    0
 msctf:inputprocessor             0    0
 msi:action                       0    0
 msi:automation                   0    0
@@ -81,12 +114,26 @@ ntdll:reg                        0    0   core
 ntdll:rtl                        0    0   core
 ntdll:sync                       0    0   core
 ntdll:thread                     0    0   core
+ole32:compobj                    0    0
+riched20:txtsrv                  0    0
 rpcrt4:cstub                     0    0   core
 rpcrt4:rpc                       0    0   core serial
 rpcrt4:server                    0    0   core serial
 rsaenh:rsaenh                    0    0
+setupapi:devinst                 0    0
+setupapi:dialog                  0    0
+setupapi:diskspace               0    0
+setupapi:install                 0    0
+setupapi:misc                    0    0
+setupapi:parser                  0    0
+setupapi:query                   0    0
+setupapi:setupcab                0    0
+setupapi:stringtable             0    0
 shcore:shcore                    0    0
+shell32:progman_dde           0    0   serial
 shell32:shellpath                0    0   core
+shell32:shlfileop                1    1
+shell32:shlfolder                10    10
 twinapi.appcore:activities       0    0
 twinapi.appcore:capabilities     0    0
 twinapi.appcore:datatransfer     0    0
@@ -100,26 +147,38 @@ uxtheme:ncframe                  0    0   serial
 uxtheme:system                   0    0
 uxtheme:v4                       1    1
 user32:clipboard                 0    0   core serial inter
+user32:dde                    0    0
 user32:input                     0    0   core serial
 user32:msg                       184  184 core serial
-user32:win                       2    2   core serial
+user32:win                       0    0   core serial
 userenv:userenv                  0    0   core
+virtdisk:virtdisk                0    0
 win32u:win32u                    0    0   core serial
 windows.applicationmodel:model   0    0
+windows.applicationmodel:resources 0  0
 windows.applicationmodel:valueset 0   0
+windows.globalization:globalization 0 0
 windows.graphics:codec           0    0
 windows.graphics:graphics        0    0
 windows.graphics:imaging         0    0
+windows.media.playback.mediaplayer:mediaplayer 0 0
 windows.media:media              0    0
 windows.media:mediaprops         0    0
 windows.storage.applicationdata:data 0 0
+windows.storage:library          0    0
 windows.storage:storage          0    0
+windows.ui.core.textinput:textinput 0    0
 windows.ui.input.inking:inking   0    0
 windows.ui.xaml:xaml             0    0
 windows.ui:accountssettings      0    0
+windows.ui:compositioneffect     0    0
 windows.ui:compositor            0    0
 windows.ui:corewindow            0    0
+windows.ui:gesturerecognizer     0    0
 windows.ui:uisettings            0    0
+windows.web.http:http            0    0
+winhttp:url                      0    0
+wpnapps:wpnapps                  0    0
 windowscodecs:bitmap             0    0
 windowscodecs:converter          0    0
 windowscodecs:imageencoder       0    0

@@ -18,6 +18,9 @@
 #     made on, then the one it moves to, wherever the pointer is; the desktop also when the shell starts with the pointer on the second.
 #   CASE=unplug-windows STATE=normal|max|full (OUTPUTS=2, needs WEX_LAB_OUTPUT_HOTPLUG=1): a window on HEADLESS-2 whose output goes:
 #             it is on the one that is left, at the same place there (or fills it), and stays there when the output returns (BINT-65).
+#   CASE=max-monitor (OUTPUTS=2; OUT2POS and OUT2SCALE): the plain window maximized on HEADLESS-2 fills it, in Win32 and on the
+#             screen, and a click lands where it is; restored; the same on HEADLESS-1, on HEADLESS-2 again, and full screen (BINT-83).
+#             LOGPIXELS=144: the same at a system scale of 150%, where the probe, which is not DPI-aware, has scaled coordinates.
 #   CASE=min  (minimize and restore on HEADLESS-1): minimize, restore: as at the start; maximize, minimize, restore: still
 #             maximized; restore: as at the start.
 #   CASE=dpimove: scripts/dpimove.c under Wine (DM), four awareness variants: completes, and the window is where it was put on monitor 2.
@@ -69,7 +72,7 @@ python3 -c 'import PIL' 2>/dev/null || { echo "refusing to run: python3 has no P
 [ -n "$CTL" ] || { build_pe wex-winctl; CTL=$TOOLS/wex-winctl.exe; }
 case $CASE in
 dpimove) [ -n "$DM" ] || { build_pe dpimove -mwindows; DM=$TOOLS/dpimove.exe; } ;;
-dragback|fstaskbar|shell-kill|fs-output|held) [ -n "$VP" ] || { build_wl wex-vpointer wlr-virtual-pointer-unstable-v1 vp.h; VP=$TOOLS/wex-vpointer; } ;;
+dragback|fstaskbar|shell-kill|fs-output|held|max-monitor) [ -n "$VP" ] || { build_wl wex-vpointer wlr-virtual-pointer-unstable-v1 vp.h; VP=$TOOLS/wex-vpointer; } ;;
 unplug-cycles) [ -n "$ZONE_CLIENT" ] || { build_wexcomp_client zone-cycles-client; ZONE_CLIENT=$TOOLS/zone-cycles-client; } ;;
 unplug-last) [ -n "$ZONE_ORPHAN_CLIENT" ] || { build_wexcomp_client zone-orphan-client; ZONE_ORPHAN_CLIENT=$TOOLS/zone-orphan-client; } ;;
 esac
@@ -101,7 +104,7 @@ for i in $(seq 1 60); do [ -S "$R/wex-shell-0" ] && [ -S "$R/wayland-0" ] && bre
 [ -S "$R/wex-shell-0" ] || { echo "compositor socket missing"; head "$OUT/comp.log"; kill $CPID; exit 1; }
 randr() { WAYLAND_DISPLAY=wex-shell-0 wlr-randr "$@"; }
 randr --output HEADLESS-1 --custom-mode 1280x800 --pos 0,0 >/dev/null 2>&1
-[ "${OUTPUTS:-2}" = 1 ] || randr --output HEADLESS-2 --custom-mode 1280x800 --pos ${OUT2POS:-1280,0} --scale 1.5 >/dev/null 2>&1
+[ "${OUTPUTS:-2}" = 1 ] || randr --output HEADLESS-2 --custom-mode 1280x800 --pos ${OUT2POS:-1280,0} --scale ${OUT2SCALE:-1.5} >/dev/null 2>&1
 randr > "$OUT/outputs.txt" 2>&1
 export WINEPREFIX=${WINEPREFIX:-/root/pc-pfx} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINEDEBUG=${WINEDEBUG:--all}
 L=$OUT/wine.log; rm -f "$L"
@@ -114,6 +117,12 @@ if [ ! -d "$WINEPREFIX/drive_c" ]; then
     WAYLAND_DISPLAY=wex-shell-0 lab_step reg-wayland ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d wayland /f
     timeout 30 ./server/wineserver -w
     trap 'kill $CPID 2>/dev/null' EXIT
+fi
+if [ -n "$LOGPIXELS" ]; then
+    # in a prefix that was there, too (the harness has one for all cases); the scale holds from the next start of its server
+    timeout 60 ./server/wineserver -w
+    [ -z "$LOGPIXELS" ] || WAYLAND_DISPLAY=wex-shell-0 lab_step reg-dpi ./wine reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d $LOGPIXELS /f
+    timeout 30 ./server/wineserver -w
 fi
 rm -f "$WINEPREFIX/drive_c/scale.stop"
 # the pointer on output 1 or 2 (1280x800 at 100 % beside 1280x800 at 150 %: a layout of 2133x800)
@@ -523,7 +532,7 @@ elif [ "$CASE" = maximized-early ]; then
         set -- $st
         if [ "$2" = none ] || [ "$1" = none ]; then RC=1; echo "FAIL no host window for the maximized native (state: $st)"
         elif [ "$2" -le 0 ] && [ "$3" -le 0 ] && [ "$4" -ge 1270 ] && [ "$5" -ge 700 ]; then echo "PASS maximized from the start fills the work area: $2 $3 $4 $5"
-        else RC=1; echo "FAIL maximized from the start is $2 $3 $4 $5 (the work area is about 0 0 1280 770)"; fi
+        else RC=1; echo "FAIL maximized from the start is $2 $3 $4 $5 (the work area is what the taskbar leaves of 0 0 1280 800)"; fi
         rm -f "$R/mx"; sleep ${FSLEAVE:-$FSETTLE}
         st=$(ctl "$t" state); echo "  $name left maximized: $st"
         set -- $st
@@ -671,9 +680,10 @@ elif [ "$CASE" = unplug-windows ]; then
     n=$(ctl monitors | grep -c .); [ "$n" = 1 ] && echo "PASS one monitor is left" || { RC=1; echo "FAIL $n monitors after the unplug"; }
     echo "PASS-info after: $(ctl "$t" state)"
     if [ $STATE = max ]; then
-        set -- $(rect);
-        [ $((($1 + $3) - 1280)) = 0 ] && [ $(($4 + $2)) = 770 ] && echo "PASS max: it fills the work area above the taskbar: $*" ||
-            { RC=1; echo "FAIL max: $* does not fill the work area 0 0 1280 770"; }
+        set -- $(rect) $(ctl tray-rect)   # the taskbar has 30 pixels with a style that draws it, 28 with one that does not
+        [ "$8" = 800 ] && { [ "$6" = 770 ] || [ "$6" = 772 ]; } && [ $((($1 + $3) - 1280)) = 0 ] && [ $(($4 + $2)) = $6 ] &&
+            echo "PASS max: it fills the work area above the taskbar: $*" ||
+            { RC=1; echo "FAIL max: $1 $2 $3 $4 does not fill the work area above the taskbar $5 $6 $7 $8"; }
     fi
     inside "$STATE: the window is on the monitor that is left"
     WAYLAND_DISPLAY=wex-shell-0 grim "$OUT/$STATE-unplugged.png" 2>/dev/null
@@ -682,6 +692,46 @@ elif [ "$CASE" = unplug-windows ]; then
     kill -USR2 $CPID; sleep $((FSETTLE * 2))
     echo "PASS-info plugged again: $(ctl "$t" state) monitors $(ctl monitors | tr '\n' '|')"; two "when it is plugged again"
     [ $STATE = full ] || inside "$STATE: it stays there when a monitor comes"
+elif [ "$CASE" = max-monitor ]; then
+    t=$(title plain); s2=${OUT2SCALE:-1.5}; IFS=, read -r px py <<<"${OUT2POS:-1280,0}"
+    m1=$(ctl monitors | grep "^0 0 "); m2=$(ctl monitors | grep -v "^0 0 ")
+    [ -n "$m1" ] && [ -n "$m2" ] && echo "PASS monitors $m1 and $m2" || { RC=1; echo "FAIL monitors: $(ctl monitors | tr '\n' '|')"; }
+    z=${LOGPIXELS:-96}; edge=$((40 * z / 96))   # as much as a caption or the taskbar takes
+    # the layout's box, for the pointer: both outputs
+    read -r bx by bw bh <<<"$(python3 -c "
+import math; px, py, s = $px, $py, $s2
+x0, y0 = min(0, px), min(0, py); print(x0, y0, math.ceil(max(1280, px + 1280 / s)) - x0, math.ceil(max(800, py + 800 / s)) - y0)")"
+    filled() {   # filled TEXT 1|2 [full]: the client area reaches to the monitor's sides, there and on the screen; a click at 200,200 of it
+        local text=$1 n=$2 l t0 r b c x0 y0 x1 y1 cl ct cr cb s ox oy got want
+        sleep 3; [ $n = 1 ] && { read -r l t0 r b <<<"$m1"; s=1 ox=0 oy=0; } || { read -r l t0 r b <<<"$m2"; s=$s2 ox=$px oy=$py; }
+        c=$(ctl "$t" state); read -r cl ct cr cb <<<"$(echo "$c" | sed 's/.*client //')"; cb=${cb%% *}
+        # 1280 pixels are not a whole number of the program's at 150%: a pixel more or less there
+        if near $cl $l $((z > 96)) && near $cr $r $((z > 96)) && [ $ct -ge $t0 ] && [ $ct -lt $((t0 + edge)) ] && [ $cb -le $((b + (z > 96))) ] && [ $cb -gt $((b - edge)) ]; then
+            echo "PASS $text: $c"; else RC=1; echo "FAIL $text: $c, not on $l $t0 $r $b"; fi
+        c=$(bbox "$(echo "$text" | tr -c 'a-z0-9\n' -)" 0000ff HEADLESS-$n); read -r x0 y0 x1 y1 <<<"$c"
+        if [ "$c" != none ] && [ $x0 -le 1 ] && [ $x1 -ge 1278 ] && [ $y0 -lt $((edge + 5)) ] && [ $y1 -gt $((795 - edge)) ]; then echo "PASS $text, its picture: $c"
+        else RC=1; echo "FAIL $text, its picture on HEADLESS-$n: $c"; fi
+        ctl "$t" click >/dev/null
+        read -r x0 y0 <<<"$(python3 -c "print(round($ox - ($bx) + 200 / $s), round($oy - ($by) + 200 / $s))")"
+        WAYLAND_DISPLAY=wex-shell-0 "$VP" $bw $bh move $x0 $y0 sleep 200 down sleep 100 up sleep 300 >>"$OUT/pointer.log" 2>&1
+        got=$(ctl "$t" click); want="$(((l + 200 - cl) * 96 / z)) $(((t0 + 200 - ct) * 96 / z))"; read -r x0 y0 <<<"$got"; read -r x1 y1 <<<"$want"
+        if [ "$got" != none ] && near $x0 $x1 2 && near $y0 $y1 2; then echo "PASS $text, a click: $got"
+        else RC=1; echo "FAIL $text, a click: $got, expected $want"; fi
+    }
+    normal_at() { local c x y; sleep 3; c=$(ctl "$t" state); read -r _ x y _ <<<"$c"
+        if near $x $2 $((z > 96)) && near $y $3 $((z > 96)) && [[ "$c" = *normal ]]; then echo "PASS $1: $c"; else RC=1; echo "FAIL $1: $c, not at $2 $3"; fi; }
+    read -r l2 t2 _ _ <<<"$m2"
+    ctl "$t" move $((l2 + 100)) $((t2 + 100)) >/dev/null; normal_at "moved to the second" $((l2 + 100)) $((t2 + 100))
+    ctl "$t" max >/dev/null; filled "maximized on the second" 2
+    ctl "$t" restore >/dev/null; normal_at "restored on the second" $((l2 + 100)) $((t2 + 100))
+    ctl "$t" move 150 100 >/dev/null; normal_at "moved to the first" 150 100
+    ctl "$t" max >/dev/null; filled "maximized on the first" 1
+    ctl "$t" restore >/dev/null; normal_at "restored on the first" 150 100
+    ctl "$t" move $((l2 + 60)) $((t2 + 60)) >/dev/null; normal_at "moved to the second again" $((l2 + 60)) $((t2 + 60))
+    ctl "$t" smax >/dev/null; filled "maximized on the second again" 2
+    ctl "$t" srestore >/dev/null; normal_at "restored on the second again" $((l2 + 60)) $((t2 + 60))
+    ctl "$t" full >/dev/null; filled "full screen on the second" 2
+    ctl "$t" unfull >/dev/null; normal_at "and back" $((l2 + 60)) $((t2 + 60))
 elif [ "$CASE" = unplug ]; then
     # BINT-31 T1 (BINT-33): an output goes away, then a new one is plugged, while the taskbar is lowered (not topmost on its
     # output). Needs OUTPUTS=2 and WEX_LAB_OUTPUT_HOTPLUG=1 in the environment (the compositor's test-only SIGUSR2). The compositor
@@ -690,7 +740,7 @@ elif [ "$CASE" = unplug ]; then
     FSETTLE=${FSETTLE:-3}
     t=$(title foot)
     expect() { local got; got=$(ctl tray-z); case "$got" in "tray $1 $2 "*) echo "PASS $3: $got";; *) RC=1; echo "FAIL $3: $got (expected tray $1 $2)";; esac; }
-    tray_parent() {   # where the compositor has the taskbar's view (the 1280x30 one at the bottom): shell_tree, workspace or ?
+    tray_parent() {   # where the compositor has the taskbar's view (the one at the bottom): shell_tree, workspace or ?
         kill -USR1 $CPID 2>/dev/null; sleep 1
         awk '/SCENEDUMP begin/{d=""} {d=d $0 "\n"} END{printf "%s", d}' "$OUT/comp.log" | awk '
             { match($0, /^ */); ind=RLENGTH; line[ind]=$0 }
@@ -952,8 +1002,9 @@ elif [ "$CASE" = fs-monitor ]; then
                 mode 1024x640
                 step notopmost "$front in front, $n: lower mode, the window follows" fit
                 mode 1280x800
-                step topmost "$front in front, $n: higher mode, the window does not cover it yet"
-                step notopmost "$front in front, $n: higher mode, the window follows" fit
+                # as on Windows 11 (scripts/mode-change-probe.c): a window that covers the only monitor gets its new size by itself
+                step notopmost "$front in front, $n: higher mode, the window covers it at once"
+                step notopmost "$front in front, $n: higher mode, the window follows by itself too" fit
             else
                 step topmost "$front in front, $n: the window moved to the other monitor" othermon
                 step notopmost "$front in front, $n: the window moved back" othermon
@@ -1067,7 +1118,7 @@ elif [ "$CASE" = fstaskbar ]; then
     marks=$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log"); kill -USR1 $CPID 2>/dev/null; sleep 1
     if [ "$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log")" -gt "$marks" ]; then
         order=$(awk '/SCENEDUMP begin/{d=""} {d=d $0 "\n"} END{printf "%s", d}' "$OUT/comp.log" | awk '
-            /tree view \(/ {v++} /buffer surface en=1 at 0,770 size 1280x30/ {tray=v} /buffer surface en=1 at 0,0 size 1280x800/ && v>0 {full=v}
+            /tree view \(/ {v++} /buffer surface en=1 at 0,(770 size 1280x30|772 size 1280x28)/ {tray=v} /buffer surface en=1 at 0,0 size 1280x800/ && v>0 {full=v}
             END {print tray, full}')
         set -- $order
         if [ -n "$1" ] && [ -n "$2" ] && [ "$2" -gt "$1" ]; then echo "PASS the compositor stacks the re-raised window above the taskbar (view $2 above view $1)"

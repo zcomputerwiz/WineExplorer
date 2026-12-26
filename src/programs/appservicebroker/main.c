@@ -36,6 +36,7 @@
 
 #include "wine/debug.h"
 #include "wine/wex_pipe.h"
+#include "wexcaller.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(appsvcbroker);
 
@@ -44,167 +45,29 @@ static DWORD own_session;
 static LONG active_clients;
 static HANDLE client_slots;     /* semaphore: BROKER_MAX_CLIENTS pipe instances and client threads (C2) */
 
-static SID *token_user_sid( HANDLE token )
-{
-    char buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
-    TOKEN_USER *user = (TOKEN_USER *)buffer;
-    DWORD len;
-    SID *sid;
-
-    if (!GetTokenInformation( token, TokenUser, buffer, sizeof(buffer), &len )) return NULL;
-    len = GetLengthSid( user->User.Sid );
-    if ((sid = malloc( len ))) CopySid( len, sid, user->User.Sid );
-    return sid;
-}
-
-/* what a token says about its owner */
-struct identity
-{
-    DWORD session;
-    BOOL  user_ok;      /* the broker's own user */
-    BOOL  packaged;
-    WCHAR full_name[WEX_RECORD_FULL_NAME_MAX + 1];
-    WCHAR family[WEX_RECORD_FULL_NAME_MAX + 1];
-    WCHAR app_id[WEX_RECORD_APP_ID_MAX + 1];
-};
-
-/* The token's package context: TRUE with the names filled or a desktop program (packaged FALSE); FALSE when the query
- * fails otherwise or answers something malformed, which refuses the caller. */
-static BOOL read_package( HANDLE token, struct identity *id )
-{
-    WINE_TOKEN_PACKAGE_INFORMATION *info;
-    const WCHAR *str;
-    ULONG size = 0;
-    NTSTATUS status;
-    BOOL ret = FALSE;
-
-    id->packaged = FALSE;
-    status = NtQueryInformationToken( token, TokenWinePackage, NULL, 0, &size );
-    if (status == STATUS_NOT_FOUND) return TRUE;   /* no package: a desktop program */
-    if (status != STATUS_BUFFER_TOO_SMALL || !size || !(info = malloc( size ))) return FALSE;
-    if (!NtQueryInformationToken( token, TokenWinePackage, info, size, &size ) &&
-        info->full_name_len && info->full_name_len / sizeof(WCHAR) <= WEX_RECORD_FULL_NAME_MAX &&
-        info->family_name_len && info->family_name_len / sizeof(WCHAR) <= WEX_RECORD_FULL_NAME_MAX &&
-        info->app_id_len && info->app_id_len / sizeof(WCHAR) <= WEX_RECORD_APP_ID_MAX &&
-        (SIZE_T)info->full_name_len + info->family_name_len + info->app_id_len <=
-            size - offsetof( WINE_TOKEN_PACKAGE_INFORMATION, data ))
-    {
-        str = info->data;
-        memcpy( id->full_name, str, info->full_name_len );
-        id->full_name[info->full_name_len / sizeof(WCHAR)] = 0;
-        str += info->full_name_len / sizeof(WCHAR);
-        memcpy( id->family, str, info->family_name_len );
-        id->family[info->family_name_len / sizeof(WCHAR)] = 0;
-        str += info->family_name_len / sizeof(WCHAR);
-        memcpy( id->app_id, str, info->app_id_len );
-        id->app_id[info->app_id_len / sizeof(WCHAR)] = 0;
-        id->packaged = TRUE;
-        ret = TRUE;
-    }
-    free( info );
-    return ret;
-}
-
-static BOOL read_identity( HANDLE token, struct identity *id )
-{
-    DWORD len;
-    SID *sid;
-
-    memset( id, 0, sizeof(*id) );
-    id->session = ~0u;
-    if (!(sid = token_user_sid( token ))) return FALSE;
-    id->user_ok = EqualSid( sid, own_sid );
-    free( sid );
-    if (!GetTokenInformation( token, TokenSessionId, &id->session, sizeof(id->session), &len )) return FALSE;
-    return read_package( token, id );
-}
-
-/* The client's token as the Wine server recorded it when the pipe was opened (B147: bound to the connection, kept
- * after the client ends), through impersonation. NULL when the client opened anonymously or impersonation fails. */
-static HANDLE client_token( HANDLE pipe )
-{
-    HANDLE token = NULL;
-
-    if (!ImpersonateNamedPipeClient( pipe )) return NULL;
-    if (!OpenThreadToken( GetCurrentThread(), TOKEN_QUERY, TRUE, &token )) token = NULL;
-    if (!RevertToSelf())
-    {
-        /* never go on as the client */
-        ERR( "RevertToSelf failed: %lu\n", GetLastError() );
-        ExitProcess( 1 );
-    }
-    return token;
-}
-
-/* the primary token of the pipe's client process (by the process id the server recorded), or NULL */
-static HANDLE client_process_token( HANDLE pipe, ULONG *pid )
-{
-    HANDLE process, token = NULL;
-
-    *pid = 0;
-    if (!GetNamedPipeClientProcessId( pipe, pid ) || !*pid) return NULL;
-    /* the query right, not only the limited one: with elevation enforced WineExplorer's server gives a process's
-     * token only to a handle with PROCESS_QUERY_INFORMATION (server/token.c, open_token) */
-    if (!(process = OpenProcess( PROCESS_QUERY_INFORMATION, FALSE, *pid ))) return NULL;
-    if (!OpenProcessToken( process, TOKEN_QUERY, &token )) token = NULL;
-    CloseHandle( process );
-    return token;
-}
-
-/* Who opened the pipe (§2). The identity is the client's token the server recorded at open, read by impersonation.
- * Two server rules bind it: a thread token is always an impersonation token (B257: a primary token is refused, as on
- * Windows), so the recorded token is never a primary token whose pending package an image check could settle later,
- * and a pending package context never reaches an impersonation duplicate (B254). The client process's own token,
- * found by the recorded process id, is the cross-check, as defence in depth: user, session, package full name and
- * application id must be the same in both. (Before B257 it was the guard against a pending package on a primary
- * token used as the thread token to open the pipe and then settled by CreateProcessAsUser of the package's image;
- * brokertest's token_swap case.) A process id that was reused can only make the two differ, so a race refuses the
- * caller and never gives it another identity. Nothing the client says about itself counts. FALSE refuses the
- * caller. */
+/* Who opened the pipe (§2): wex_caller_identify, for the broker's own user and session. FALSE refuses the caller. */
 static BOOL identify_caller( HANDLE pipe, struct client *client )
 {
-    struct identity bound, process;
-    HANDLE token;
-    ULONG pid;
-    BOOL ok;
+    struct wex_caller caller;
+    const char *why;
 
-    if (!(token = client_token( pipe )))
+    if (!wex_caller_identify( pipe, own_sid, own_session, &caller, &why ))
     {
-        WARN( "the client's token cannot be read (anonymous open?): refused\n" );
-        return FALSE;
-    }
-    ok = read_identity( token, &bound );
-    CloseHandle( token );
-    if (!ok || !bound.user_ok || bound.session != own_session)
-    {
-        WARN( "a caller of another user or session (session %lu, own %lu): refused\n", bound.session, own_session );
-        return FALSE;
-    }
-    if (!(token = client_process_token( pipe, &pid )))
-    {
-        WARN( "pid %#lx: the process token cannot be read: refused\n", pid );
-        return FALSE;
-    }
-    ok = read_identity( token, &process );
-    CloseHandle( token );
-    if (!ok || !process.user_ok || process.session != bound.session || process.packaged != bound.packaged ||
-        (bound.packaged && (wcscmp( process.full_name, bound.full_name ) || wcscmp( process.app_id, bound.app_id ))))
-    {
-        WARN( "pid %#lx: the process's token does not match the connection's: refused\n", pid );
+        WARN( "pid %#lx, session %lu (own %lu): %s: refused\n", caller.pid, caller.session, own_session, why );
         return FALSE;
     }
     /* the process the client was counted against at connect (D1) */
-    if (pid != client->pid)
+    if (caller.pid != client->pid)
     {
-        WARN( "pid %#lx: not the process that connected (%#lx): refused\n", pid, client->pid );
+        WARN( "pid %#lx: not the process that connected (%#lx): refused\n", caller.pid, client->pid );
         return FALSE;
     }
-    client->packaged = bound.packaged;
-    if (bound.packaged)
+    client->packaged = caller.packaged;
+    if (caller.packaged)
     {
-        wcscpy( client->full_name, bound.full_name );
-        wcscpy( client->family, bound.family );
-        wcscpy( client->app_id, bound.app_id );
+        wcscpy( client->full_name, caller.full_name );
+        wcscpy( client->family, caller.family );
+        wcscpy( client->app_id, caller.app_id );
     }
     return TRUE;
 }
@@ -331,7 +194,7 @@ int __cdecl wmain( int argc, WCHAR *argv[] )
         CloseHandle( token );
         return 1;
     }
-    own_sid = token_user_sid( token );
+    own_sid = wex_caller_token_sid( token );
     CloseHandle( token );
     if (!own_sid || !ConvertSidToStringSidW( own_sid, &sid_string )) return 1;
     swprintf( name, ARRAY_SIZE(name), L"%s%s-%lu", APPSERVICE_PIPE_PREFIX, sid_string, own_session );

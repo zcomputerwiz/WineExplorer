@@ -20,7 +20,7 @@ window, `::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\::{21EC2020-3AEA-1069-A2DD-080
 | Add Hardware (`hdwwiz.cpl`) | - | left out: Linux finds hardware itself |
 | Add or Remove Programs (`appwiz.cpl`) | Wine's ("Add/Remove Programs") | XP name; XP look later (left band: Change or Remove / Add New / Windows Components / Program Access and Defaults) |
 | Administrative Tools | missing | folder of the tools that exist (Data Sources (ODBC)); later |
-| Automatic Updates (`wuaucpl.cpl`) | - | left out: the distribution updates the system |
+| Automatic Updates (`wuaucpl.cpl`) | ours | done (stage U3; grayed until `wex-update.service` ships, see `docs/UPDATES_WINDOWS.md`) |
 | Date and Time (`timedate.cpl`) | ours | done |
 | Display (`desk.cpl`) | ours | done |
 | Folder Options | missing | port from ReactOS shell32 (`folder_options`, General / View / File Types); Offline Files tab grayed |

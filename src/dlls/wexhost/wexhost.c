@@ -571,6 +571,23 @@ DWORD WINAPI WexLocaleSet( const char *locale, const char *layout )
     return params.err;
 }
 
+DWORD WINAPI WexKeyboardSetNow( const char *model, const char *layout, const char *variant, const char *options )
+{
+    struct keyboard_set_now_params params = {0};
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    if (!layout || !layout[0]) return ERROR_INVALID_PARAMETER;
+    if (model && strlen( model ) >= sizeof(params.model)) return ERROR_INVALID_PARAMETER;
+    if (strlen( layout ) >= sizeof(params.layout)) return ERROR_INVALID_PARAMETER;
+    if (variant && strlen( variant ) >= sizeof(params.variant)) return ERROR_INVALID_PARAMETER;
+    if (options && strlen( options ) >= sizeof(params.options)) return ERROR_INVALID_PARAMETER;
+    if (model) strcpy( params.model, model );
+    strcpy( params.layout, layout );
+    if (variant) strcpy( params.variant, variant );
+    if (options) strcpy( params.options, options );
+    WEXHOST_CALL( keyboard_set_now, &params );
+    return params.err;
+}
+
 DWORD WINAPI WexRootPasswordSet( const char *password )
 {
     struct root_pass_set_params params = {0};
@@ -638,6 +655,8 @@ DWORD WINAPI WexNetConnectWifi( const char *ssid, const char *passphrase, BOOL s
     DWORD ret;
 
     if (!unix_ready || !ssid) return ERROR_NOT_SUPPORTED;
+    if (strlen( ssid ) >= sizeof(params.ssid) ||
+        (passphrase && strlen( passphrase ) >= sizeof(params.passphrase ))) return ERROR_BUFFER_OVERFLOW;
     memset( &params, 0, sizeof(params) );
     lstrcpynA( params.ssid, ssid, sizeof(params.ssid) );
     if (passphrase) lstrcpynA( params.passphrase, passphrase, sizeof(params.passphrase) );
@@ -1753,5 +1772,71 @@ DWORD WINAPI WexOobeReviewCancel( const char *op_id, char *err_buf, DWORD err_si
     lstrcpynA( params.op_id, op_id, sizeof(params.op_id) );
     WEXHOST_CALL( oobe_review_cancel, &params );
     if (err_buf && err_size) lstrcpynA( err_buf, params.err_buf, err_size );
+    return params.err;
+}
+
+DWORD WINAPI WexUpdateStatus( WEX_UPDATE_STATUS *status )
+{
+    struct update_status_params *params;
+    DWORD err;
+
+    if (!status) return ERROR_INVALID_PARAMETER;
+    memset( status, 0, sizeof(*status) );
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    if (!(params = calloc( 1, sizeof(*params) ))) return ERROR_NOT_ENOUGH_MEMORY;
+    WEXHOST_CALL( update_status, params );
+    err = params->err;
+    if (!err) *status = params->status;
+    free( params );
+    return err;
+}
+
+DWORD WINAPI WexUpdateSetSettings( HWND owner, DWORD mode, DWORD day, DWORD hour, char *message, DWORD message_size )
+{
+    struct update_settings_params params = {0};
+
+    if (message && message_size) message[0] = 0;
+    if (mode > WEX_UPDATE_MODE_AUTO || day > 7 || hour > 23) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    params.mode = mode;
+    params.day = day;
+    params.hour = hour;
+    run_pumped( owner, unix_update_set_settings, &params );
+    if (message && message_size) lstrcpynA( message, params.message, message_size );
+    return params.err;
+}
+
+DWORD WINAPI WexUpdateCheck( void )
+{
+    struct update_action_params params = {0};
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( update_check, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexUpdateDownload( void )
+{
+    struct update_action_params params = {0};
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( update_download, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexUpdateInstallAtRestart( DWORD power_mode )
+{
+    struct update_action_params params = {0};
+    if (power_mode != WEX_UPDATE_INSTALL_RESTART && power_mode != WEX_UPDATE_INSTALL_OFF)
+        return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    params.value = power_mode;
+    WEXHOST_CALL( update_install, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexUpdateCancel( void )
+{
+    struct update_action_params params = {0};
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( update_cancel, &params );
     return params.err;
 }

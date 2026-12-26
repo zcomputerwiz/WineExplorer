@@ -447,8 +447,12 @@ def main():
                 shutil.copy(pngs[3], os.path.join(png_dir, f"app_{app_name}.png"))
 
     # 4. Theme file
-    base_theme = "Luna.theme" if name == "XP" else "Classic.theme"
-    theme_path = os.path.join(ROOT, "src", "resources", "themes", base_theme)
+    themes_dir = os.path.join(ROOT, "src", "resources", "themes")
+    theme_path = os.path.join(themes_dir, "Luna.theme" if name == "XP" else "Classic.theme")
+    # a pack with a visual style of its own (Fluent: fluent-open) has the theme file beside it
+    own_theme = os.path.join(themes_dir, f"{name.lower()}-open", f"{name}.theme")
+    if os.path.isfile(own_theme):
+        theme_path = own_theme
     if os.path.isfile(theme_path):
         theme = open(theme_path).read()
         theme = re.sub(r"^DisplayName=.*$", f"DisplayName={pack['display_name']}", theme, count=1, flags=re.M)
@@ -459,6 +463,9 @@ def main():
             theme += f"\n[WineExplorer]\nIconPack=%ResourceDir%\\Themes\\{name}\\Icons\n"
         elif "IconPack=" not in theme:
             theme = theme.replace("[WineExplorer]\n", f"[WineExplorer]\nIconPack=%ResourceDir%\\Themes\\{name}\\Icons\n")
+
+        if "frame_style" in pack:   # the frames of windows, DwmFrameStyle (src/dlls/themeui/theme_engine.c)
+            theme = theme.replace("[WineExplorer]\n", f"[WineExplorer]\nFrameStyle={pack['frame_style']}\n")
 
         open(os.path.join(dest, f"{name}.theme"), "w").write(theme)
 

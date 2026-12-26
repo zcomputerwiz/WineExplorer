@@ -5,8 +5,12 @@
 DirectWrite Replacements section, and assets/font_substitutes.json (which scripts/fonts.py reads). A copy missed in
 one of them only shows in a lab run, so this test keeps them in step."""
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -37,6 +41,25 @@ def table_rows():
 
 
 class FontTablesTests(unittest.TestCase):
+    def test_font_verifier_reads_utf8_under_ascii_locale(self):
+        names = ['Jörg Müller', 'Ærø', 'Łódź', 'Иван', 'محمد', '名前', '😀',
+                 "O'Neil Sans", '-Family', '😀' * 63]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            mappings = path / 'font-substitutes.reg'
+            mappings.write_text(''.join(f'"Source {i}"="{name}"\n' for i, name in enumerate(names)),
+                                encoding='utf-8')
+            listing = path / 'families'
+            listing.write_text('\n'.join(names) + '\n', encoding='utf-8')
+            fc_list = path / 'fc-list'
+            fc_list.write_text('#!/bin/sh\nexec /bin/cat "$FIXTURE_FAMILIES"\n', encoding='ascii')
+            fc_list.chmod(0o755)
+            env = dict(os.environ, PATH=tmp, FIXTURE_FAMILIES=str(listing), LC_ALL='C',
+                       PYTHONUTF8='0', PYTHONCOERCECLOCALE='0')
+            result = subprocess.run([sys.executable, ROOT / 'scripts/check-font-targets.py', mappings],
+                                    env=env, encoding='utf-8', capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_gdi_and_directwrite_sections_agree(self):
         sections = reg_sections()
         self.assertEqual(sections[FONT_SUBSTITUTES], sections[REPLACEMENTS])

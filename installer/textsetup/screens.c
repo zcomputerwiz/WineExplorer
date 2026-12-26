@@ -52,6 +52,7 @@
 
 static bool install_vintner(SetupState *state);
 static SetupStage screen_start_files_failed(SetupState *state);
+static void screen_uefi_start_missing(const SetupState *state);
 
 #define ROOT_MIN_MB 8      /* smallest new partition, as on the Create partition screen */
 
@@ -118,6 +119,26 @@ static void find_live_medium_dev(char *out_dev, size_t out_len)
         }
     }
     fclose(f);
+}
+
+/* libfdisk opens a disk for writing with O_EXCL, and as long as it has it so the kernel mounts none of the disk's partitions (EBUSY). Setup looks into them while
+ * the list is up: whose disk it is, whether Setup has been here before. So the file is opened here, without that. */
+static void open_disk(DiskDevice *disk)
+{
+    disk->fd = open(disk->device, O_RDWR | O_CLOEXEC);
+    if (disk->fd < 0) return;
+    if (!(disk->cxt = fdisk_new_context()) || fdisk_assign_device_by_fd(disk->cxt, disk->fd, disk->device, 0) != 0) {
+        /* write-protected, or unreadable: listed without partitions, and no context without a device (libfdisk ends the program over one) */
+        if (disk->cxt) fdisk_unref_context(disk->cxt);
+        disk->cxt = NULL;
+        close(disk->fd);
+        disk->fd = -1;
+        return;
+    }
+    disk->sector_size = fdisk_get_sector_size(disk->cxt);
+    disk->nsectors = fdisk_get_nsectors(disk->cxt);
+    disk->size_mb = (disk->nsectors * disk->sector_size) / (1024ULL * 1024ULL);
+    disk->is_gpt = fdisk_is_label(disk->cxt, GPT);
 }
 
 static int scan_disks(DiskDevice *disks, int max_disks)
@@ -195,16 +216,7 @@ static int scan_disks(DiskDevice *disks, int max_disks)
             snprintf(disk->bus, sizeof(disk->bus), "scsi");
         }
 
-        /* Open libfdisk context */
-        disk->cxt = fdisk_new_context();
-        if (disk->cxt) {
-            if (fdisk_assign_device(disk->cxt, disk->device, 0) == 0) {
-                disk->sector_size = fdisk_get_sector_size(disk->cxt);
-                disk->nsectors = fdisk_get_nsectors(disk->cxt);
-                disk->size_mb = (disk->nsectors * disk->sector_size) / (1024ULL * 1024ULL);
-                disk->is_gpt = fdisk_is_label(disk->cxt, GPT);
-            }
-        }
+        open_disk(disk);
 
         count++;
     }
@@ -287,8 +299,8 @@ static int scan_partitions(DiskDevice *disk, int disk_idx, PartitionEntry *entri
             format_partition_device(pe->device, sizeof(pe->device), disk->device, pe->partno);
 
             /* Probe filesystem: only a partition that is on disk has one; a new one shows New (Raw) */
-            blkid_probe pr = partition_on_disk(pe->device, pe->start_sector, pe->num_sectors, disk->sector_size)
-                                 ? blkid_new_probe_from_filename(pe->device) : NULL;
+            pe->on_disk = partition_on_disk(pe->device, pe->start_sector, pe->num_sectors, disk->sector_size);
+            blkid_probe pr = pe->on_disk ? blkid_new_probe_from_filename(pe->device) : NULL;
             if (pr) {
                 blkid_do_probe(pr);
                 const char *val = NULL;
@@ -688,6 +700,46 @@ static void screen_setup_message(const char *const *lines, int nlines)
     }
 }
 
+/* Whether a partition has this file (a path from its root). Read only, ext4 without its journal; the partition is left as
+ * it is. blocked: set when the partition could not be looked into although nothing says that it is empty or damaged. */
+static bool file_on_partition(const char *dev, const char *fstype, const char *file, bool *blocked)
+{
+    char dir[] = "/run/wexsetup-XXXXXX", path[128];
+    bool found = false;
+
+    if (!mkdtemp(dir)) {
+        if (blocked) *blocked = true;
+        return false;
+    }
+    if (mount(dev, dir, fstype, MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, strcmp(fstype, "ext4") ? NULL : "noload") == 0) {
+        snprintf(path, sizeof(path), "%s%s", dir, file);
+        found = access(path, F_OK) == 0;
+        umount(dir);
+    } else if (errno == EBUSY && blocked) *blocked = true;
+    rmdir(dir);
+    return found;
+}
+
+/* TRUE when the text phase has already installed on this partition and the graphical phase has not finished: the mark
+ * that the CD's menu looks for as well. */
+static bool setup_unfinished_on(const char *dev, bool *blocked)
+{
+    return file_on_partition(dev, "ext4", "/etc/wineexplorer/setup/stage", blocked);
+}
+
+/* A disk that starts through Vintner Boot: its boot storage has the state's manifest, twice in case one is damaged. The
+ * partition type alone says nothing, other systems use it too. */
+static bool disk_starts_through_vintner(const PartitionEntry *entries, int n)
+{
+    for (int i = 0; i < n; ++i) {
+        if (!entries[i].on_disk || entries[i].sys_kind != SYS_BOOT_STORAGE) continue;
+        if (file_on_partition(entries[i].device, "vfat", "/vintner/state/manifest-a", NULL) ||
+            file_on_partition(entries[i].device, "vfat", "/vintner/state/manifest-b", NULL))
+            return true;
+    }
+    return false;
+}
+
 static void screen_mbr_disk(void)
 {
     static const char *const lines[] = {
@@ -758,6 +810,191 @@ static bool screen_system_partitions_notice(const PartitionEntry *entries, int n
     while (1) {
         int ch = ui_getch();
         if (ch == 10 || ch == 13 || ch == KEY_ENTER) return true;
+        if (ch == 27) return false;
+    }
+}
+
+/* B326: a BIOS computer starts one loader from a disk: the one its boot sector names, which lies in the BIOS boot
+ * partition. When that partition holds something and the disk does not start through Vintner Boot, it is another
+ * system's GRUB. A partition that cannot be read counts as used. (Not seen: another system that took the disk's start back
+ * after Vintner was installed.) */
+static bool partition_holds_data(const char *dev)
+{
+    unsigned char buf[4096];
+    bool data = true;
+    int fd = open(dev, O_RDONLY | O_CLOEXEC);
+
+    if (fd < 0) return true;
+    if (read(fd, buf, sizeof(buf)) == (ssize_t)sizeof(buf)) {
+        size_t i = 0;
+        while (i < sizeof(buf) && !buf[i]) ++i;
+        data = i < sizeof(buf);
+    }
+    close(fd);
+    return data;
+}
+
+/* An EFI system partition with a folder of a system other than ours: \EFI\BOOT is the fallback of whoever came first. One that
+ * cannot be mounted counts as none: only the hint about the BIOS mode is lost with it. */
+static bool esp_has_other_system(const char *dev)
+{
+    char dir[] = "/run/wexsetup-XXXXXX", path[64];
+    bool other = false;
+
+    if (!mkdtemp(dir)) return false;
+    if (mount(dev, dir, "vfat", MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL) == 0) {
+        snprintf(path, sizeof(path), "%s/EFI", dir);
+        DIR *efi = opendir(path);
+        struct dirent *de;
+        while (efi && (de = readdir(efi)))
+            if (de->d_name[0] != '.' && strcasecmp(de->d_name, "BOOT") && strcasecmp(de->d_name, "vintner")) other = true;
+        if (efi) closedir(efi);
+        umount(dir);
+    }
+    rmdir(dir);
+    return other;
+}
+
+/* What a disk held before Setup changed anything, in memory or on it: partitions that were created or deleted in the list
+ * since then say nothing about the systems that start from the disk. created: the system partitions Setup made since (bits
+ * of SystemPartKind); they are formatted whatever an old partition at the same place left there. */
+typedef struct {
+    bool bios_boot_used;   /* a loader in the BIOS boot partition */
+    bool vintner;          /* the disk starts through Vintner Boot */
+    bool esp_other;        /* another system is set up for UEFI */
+    unsigned created;
+} DiskFacts;
+
+static DiskFacts read_disk_facts(const PartitionEntry *entries, int n)
+{
+    DiskFacts facts = { .vintner = disk_starts_through_vintner(entries, n) };
+    for (int i = 0; i < n; ++i) {
+        if (!entries[i].on_disk) continue;
+        if (entries[i].sys_kind == SYS_BIOS_BOOT && partition_holds_data(entries[i].device)) facts.bios_boot_used = true;
+        if (entries[i].sys_kind == SYS_ESP && esp_has_other_system(entries[i].device)) facts.esp_other = true;
+    }
+    return facts;
+}
+
+/* The system set up for UEFI is still there: its EFI partition was not deleted in the list, nor made anew by Setup. */
+static bool uefi_system_left(const DiskFacts *facts, const PartitionEntry *entries, int n)
+{
+    if (!facts->esp_other || (facts->created & (1u << SYS_ESP))) return false;
+    for (int i = 0; i < n; ++i)
+        if (entries[i].on_disk && entries[i].sys_kind == SYS_ESP) return true;
+    return false;
+}
+
+static unsigned missing_system_kinds(const PartitionEntry *entries, int n)
+{
+    unsigned kinds = 0;
+    for (size_t k = 0; k < NUM_SYSTEM_PARTS; ++k)
+        if (!disk_has_system_part(entries, n, system_parts[k].kind)) kinds |= 1u << system_parts[k].kind;
+    return kinds;
+}
+
+typedef enum { OTHER_NONE, OTHER_MAYBE, OTHER_YES } OtherSystem;
+
+/* Whether another system starts from this disk that is still there afterwards; target is the partition WineExplorer goes to
+ * (-1: free space). On a disk of ours another Linux may have taken the start back since (its GRUB installs itself again with
+ * its updates): any other partition with a Linux file system counts as a possible one. */
+static OtherSystem other_system_on_disk(const DiskFacts *facts, const PartitionEntry *entries, int n, int target)
+{
+    static const char *const linux_types[] = { "ext2", "ext3", "ext4", "btrfs", "xfs", "LVM2_member", "crypto_LUKS" };
+    bool other = false, other_linux = false;
+
+    for (int i = 0; i < n; ++i) {
+        if (i == target || !entries[i].on_disk || entries[i].sys_kind != SYS_NONE) continue;
+        other = true;
+        for (size_t k = 0; k < sizeof(linux_types) / sizeof(linux_types[0]); ++k)
+            if (!strcmp(entries[i].fstype, linux_types[k])) other_linux = true;
+    }
+    if (facts->vintner) return other_linux ? OTHER_MAYBE : OTHER_NONE;
+    return facts->bios_boot_used && other ? OTHER_YES : OTHER_NONE;
+}
+
+/* Vintner Boot needs one BIOS boot partition of at least 1 MB (its rule L6); shown before the disk is changed. */
+static bool bios_boot_usable(const PartitionEntry *entries, int n)
+{
+    int count = 0;
+    bool large_enough = true;
+    for (int i = 0; i < n; ++i) {
+        if (entries[i].is_free_space || entries[i].sys_kind != SYS_BIOS_BOOT) continue;
+        count++;
+        if (entries[i].size_mb < 1) large_enough = false;
+    }
+    return count <= 1 && large_enough;
+}
+
+static void screen_bios_boot_unusable(void)
+{
+    static const char *const lines[] = {
+        "Setup cannot install on this disk as it is: this computer starts through",
+        "its BIOS, and the disk's BIOS boot partition is too small, or there is",
+        "more than one.",
+        "",
+        "Choose another disk, or delete the partitions of this one.",
+        "No disk has been changed.",
+        "",
+        "Press ENTER to return to the list of partitions.",
+    };
+    screen_setup_message(lines, sizeof(lines) / sizeof(lines[0]));
+}
+
+/* true: go on all the same. The only protection there is: vintner install does not refuse (their decision, 2026-12-23). */
+static bool screen_other_system_stops(OtherSystem other)
+{
+    ui_clear_screen();
+    ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
+    int base_y = (LINES > 25) ? (LINES - 25) / 3 + 3 : 5;
+    int margin_x = (COLS > 80) ? (COLS - 80) / 4 + 6 : 6;
+
+    attron(COLOR_PAIR(PAIR_NORMAL));
+    if (other == OTHER_YES) {
+        mvprintw(base_y, margin_x, "Another operating system starts from this disk. This computer can start only");
+        mvprintw(base_y + 1, margin_x, "one system from a disk, so if you continue, THE OTHER SYSTEM WILL NO LONGER");
+        mvprintw(base_y + 2, margin_x, "START. Its files are not deleted.");
+    } else {
+        mvprintw(base_y, margin_x, "Another operating system may start from this disk. This computer can start");
+        mvprintw(base_y + 1, margin_x, "only one system from a disk, so if you continue, such a system will no longer");
+        mvprintw(base_y + 2, margin_x, "start. Its files are not deleted.");
+    }
+    mvprintw(base_y + 4, margin_x, "To keep both, install WineExplorer on another hard disk.");
+    mvprintw(base_y + 6, margin_x + 2, "- To return to the previous screen without changing the disk, press ESC.");
+    mvprintw(base_y + 7, margin_x + 2, "- To continue, press C.");
+    attroff(COLOR_PAIR(PAIR_NORMAL));
+    ui_draw_status("C=Continue  ESC=Cancel");
+
+    while (1) {
+        int ch = ui_getch();
+        if (ch == 'c' || ch == 'C') return true;
+        if (ch == 27) return false;
+    }
+}
+
+/* Setup was started through the BIOS, and the disk has a system set up for UEFI: ours then starts in BIOS mode only, the
+ * other one in UEFI mode, and one has to know the firmware's switch to change between them. true: go on */
+static bool screen_bios_mode_only(void)
+{
+    ui_clear_screen();
+    ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
+    int base_y = (LINES > 25) ? (LINES - 25) / 3 + 3 : 5;
+    int margin_x = (COLS > 80) ? (COLS - 80) / 4 + 6 : 6;
+
+    attron(COLOR_PAIR(PAIR_NORMAL));
+    mvprintw(base_y, margin_x, "The operating system on this disk starts in UEFI mode, but Setup was started");
+    mvprintw(base_y + 1, margin_x, "in BIOS mode. WineExplorer would then start in BIOS mode only.");
+    mvprintw(base_y + 3, margin_x, "It is better to start again from the CD or USB stick in UEFI mode. The");
+    mvprintw(base_y + 4, margin_x, "firmware's boot menu usually lists the stick twice; choose the entry with");
+    mvprintw(base_y + 5, margin_x, "\"UEFI\" in its name.");
+    mvprintw(base_y + 7, margin_x + 2, "- To return to the previous screen without changing the disk, press ESC.");
+    mvprintw(base_y + 8, margin_x + 2, "- To continue in BIOS mode, press C.");
+    attroff(COLOR_PAIR(PAIR_NORMAL));
+    ui_draw_status("C=Continue  ESC=Cancel");
+
+    while (1) {
+        int ch = ui_getch();
+        if (ch == 'c' || ch == 'C') return true;
         if (ch == 27) return false;
     }
 }
@@ -866,6 +1103,8 @@ static void close_all_disks(DiskDevice *disks, int num_disks)
             fdisk_unref_context(disks[d].cxt);
             disks[d].cxt = NULL;
         }
+        if (disks[d].fd >= 0) close(disks[d].fd);
+        disks[d].fd = -1;
     }
     system("udevadm settle >/dev/null 2>&1 || sleep 1");
     /* every disk, not only sda (NVMe, virtio); the names come from libblkid */
@@ -899,13 +1138,16 @@ SetupStage screen_partition(SetupState *state)
 
     PartitionEntry entries[MAX_DISKS][MAX_PARTS];
     int num_entries[MAX_DISKS];
+    DiskFacts facts[MAX_DISKS];
     for (int d = 0; d < num_disks; ++d) {
         num_entries[d] = scan_partitions(&disks[d], d, entries[d], MAX_PARTS);
+        facts[d] = read_disk_facts(entries[d], num_entries[d]);
     }
 
     /* Unattended execution */
     if (state->unattended) {
         int target_d = 0;   /* no TargetDisk: the first disk, as XP's unattended Setup */
+        bool disk_named = state->target_disk[0] != '\0';
         if (state->target_disk[0]) {
             target_d = -1;
             for (int d = 0; d < num_disks; ++d) {
@@ -941,6 +1183,53 @@ SetupStage screen_partition(SetupState *state)
         int existing_parts = 0;
         for (int i = 0; i < num_entries[target_d]; ++i) {
             if (!entries[target_d][i].is_free_space) existing_parts++;
+        }
+
+        /* B323: the computer has started from the CD or USB stick again instead of the disk. Going on would erase what
+         * the round before has installed, without end. Without TargetDisk every disk counts: the first disk of this
+         * start need not be the first of the one before. */
+        bool unfinished = false, blocked = false;
+        char blocked_dev[sizeof(entries[0][0].device)] = "";
+        for (int d = 0; d < num_disks; ++d) {
+            if (disk_named && d != target_d) continue;
+            for (int i = 0; i < num_entries[d] && !unfinished; ++i) {
+                const PartitionEntry *pe = &entries[d][i];
+                unfinished = !pe->is_free_space && strcmp(pe->fstype, "ext4") == 0 && setup_unfinished_on(pe->device, &blocked);
+                if (blocked && !blocked_dev[0]) snprintf(blocked_dev, sizeof(blocked_dev), "%s", pe->device);
+            }
+        }
+        /* nobody is asked here before a disk is erased: what cannot be checked stops Setup */
+        if (!unfinished && (blocked || !disk->cxt)) {
+            char what[160];
+            snprintf(what, sizeof(what), blocked ? "Setup cannot look into the partition %s." : "Setup cannot open the disk %s for writing.",
+                     blocked ? blocked_dev : disk->device);
+            close_all_disks(disks, num_disks);
+            const char *const lines[] = {
+                what,
+                "No disk has been changed.",
+                "",
+                "Setup cannot continue. Press ENTER to quit.",
+            };
+            screen_setup_message(lines, sizeof(lines) / sizeof(lines[0]));
+            return STAGE_QUIT;
+        }
+        if (unfinished) {
+            close_all_disks(disks, num_disks);
+            static const char *const lines[] = {
+                "Setup has already copied its files to a hard disk of this computer, but",
+                "the computer has started from the CD or USB stick again. No disk has been",
+                "changed.",
+                "",
+                "To continue Setup, take out the CD or USB stick and press ENTER to restart",
+                "your computer.",
+                "",
+                "To install again from the beginning, restart from the CD or USB stick and",
+                "choose \"Install Debian with WineExplorer\".",
+            };
+            screen_setup_message(lines, sizeof(lines) / sizeof(lines[0]));
+            sync();
+            system("reboot || systemctl reboot || true");
+            return STAGE_QUIT;
         }
 
         if (existing_parts > 0 && !state->repartition) {
@@ -1131,6 +1420,7 @@ SetupStage screen_partition(SetupState *state)
                         uint64_t end = pe->start_sector + pe->num_sectors;
                         size_t new_pno = 0;
                         bool created = false;
+                        facts[d].created |= missing_system_kinds(entries[d], num_entries[d]);
                         if (create_missing_system_partitions(&disks[d], entries[d], num_entries[d], &start, end) == 0) {
                             start = align_mb(&disks[d], start);
                             uint64_t num_sec = mb_to_sectors(&disks[d], new_mb);
@@ -1195,6 +1485,17 @@ SetupStage screen_partition(SetupState *state)
                     continue;
                 }
 
+                /* On a UEFI computer the other system's partition is left alone and only UEFI is set up (below). */
+                OtherSystem other_system = other_system_on_disk(&facts[d], entries[d], num_entries[d], pe->is_free_space ? -1 : e);
+                if (!state->is_uefi) {
+                    if (!bios_boot_usable(entries[d], num_entries[d])) {
+                        screen_bios_boot_unusable();
+                        continue;
+                    }
+                    if (uefi_system_left(&facts[d], entries[d], num_entries[d]) && !screen_bios_mode_only()) continue;
+                    if (other_system != OTHER_NONE && !screen_other_system_stops(other_system)) continue;
+                }
+
                 /* Missing system partitions go at the start of the chosen free space, or, when an existing
                  * partition is chosen, into the largest free space on the disk. */
                 uint64_t sys_mb = missing_system_mb(entries[d], num_entries[d]);
@@ -1217,9 +1518,7 @@ SetupStage screen_partition(SetupState *state)
                     snprintf(state->target_fstype, sizeof(state->target_fstype), "%s", pe->fstype);
                 }
 
-                bool made_bios_boot = !disk_has_system_part(entries[d], num_entries[d], SYS_BIOS_BOOT);
-                bool made_esp = !disk_has_system_part(entries[d], num_entries[d], SYS_ESP);
-                bool made_boot_storage = !disk_has_system_part(entries[d], num_entries[d], SYS_BOOT_STORAGE);
+                facts[d].created |= missing_system_kinds(entries[d], num_entries[d]);
                 bool ok = (sys_mb == 0 ||
                            create_missing_system_partitions(disk, entries[d], num_entries[d], &start, end) == 0);
                 if (ok && target_is_free) {
@@ -1249,9 +1548,11 @@ SetupStage screen_partition(SetupState *state)
 
                 snprintf(state->target_disk, sizeof(state->target_disk), "%s", disk->device);
                 record_target_layout(state, entries[d], num_entries[d]);
-                state->format_esp = made_esp;
-                state->format_boot_storage = made_boot_storage;
-                state->wipe_bios_boot = made_bios_boot;
+                if (state->is_uefi && (other_system != OTHER_NONE || !bios_boot_usable(entries[d], num_entries[d])))
+                    state->bios_boot_part[0] = '\0';   /* install-vintner.sh then takes --firmware uefi */
+                state->format_esp = facts[d].created & (1u << SYS_ESP);
+                state->format_boot_storage = facts[d].created & (1u << SYS_BOOT_STORAGE);
+                state->wipe_bios_boot = (facts[d].created & (1u << SYS_BIOS_BOOT)) && state->bios_boot_part[0];
                 state->target_disk_idx = d;
                 state->target_disk_size_mb = disk->size_mb;
                 snprintf(state->target_disk_bus, sizeof(state->target_disk_bus), "%s", disk->bus);
@@ -1440,7 +1741,7 @@ SetupStage screen_format(SetupState *state)
      * and UEFI machines alike. An existing ESP with a file system (for example one Windows uses) is never
      * formatted. The BIOS boot partition stays raw: Vintner Boot writes its GRUB core image there. */
     if (state->wipe_bios_boot) wipe_signatures(state->bios_boot_part);
-    format_fat_partition(state->efi_part, state->format_esp, NULL);
+    format_fat_partition(state->efi_part, state->format_esp, "EFI");
     format_fat_partition(state->boot_storage_part, state->format_boot_storage, "BOOTSTORAGE");
 
     for (int p = 50; p <= 100; p += 10) {
@@ -1991,6 +2292,16 @@ SetupStage screen_init(SetupState *state)
 
     system("umount /target/run /target/sys /target/proc /target/dev/pts /target/dev 2>/dev/null || true");
 
+    if (wex_uefi_start_missing("/target/var/log/vintner-install.log")) {
+        FILE *f = fopen("/target/var/log/wineexplorer-setup.log", "a");
+        if (f) {
+            fprintf(f, "Text phase: %s; the reason is in vintner-install.log\n",
+                    state->is_uefi ? "the firmware has no entry for the installed system" : "the installed system starts in BIOS mode only");
+            fclose(f);
+        }
+        if (!state->unattended) screen_uefi_start_missing(state);
+    }
+
     sleep(1);
     return STAGE_REBOOT;
 }
@@ -2121,8 +2432,74 @@ static SetupStage screen_start_files_failed(SetupState *state)
     }
 }
 
+/* The installation is complete, but the firmware does not start it in UEFI mode. Setup's own start decides what to say: a
+ * computer that started it through UEFI may have no BIOS mode at all. An unattended Setup does not ask. */
+static void screen_uefi_start_missing(const SetupState *state)
+{
+    ui_clear_screen();
+    ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
+    int base_y = (LINES > 25) ? (LINES - 25) / 3 + 3 : 5;
+    int margin_x = (COLS > 80) ? (COLS - 80) / 4 + 6 : 6;
+
+    attron(COLOR_PAIR(PAIR_NORMAL));
+    if (!state->is_uefi) {
+        mvprintw(base_y, margin_x, "WineExplorer is installed, but this computer starts it in BIOS mode only.");
+        mvprintw(base_y + 2, margin_x, "The disk also has the start file of another system for UEFI mode, and Setup");
+        mvprintw(base_y + 3, margin_x, "left it alone. If WineExplorer does not start, choose BIOS mode (often called");
+        mvprintw(base_y + 4, margin_x, "\"Legacy\" or \"CSM\") in the computer's firmware settings.");
+    } else {
+        mvprintw(base_y, margin_x, "WineExplorer is installed, but this computer does not start it yet.");
+        mvprintw(base_y + 2, margin_x, "The disk also has the start file of another system, and Setup left it alone.");
+        mvprintw(base_y + 3, margin_x, "Setup could not add an entry for WineExplorer to the firmware. Add one in the");
+        mvprintw(base_y + 4, margin_x, "computer's firmware settings, for this file on the EFI partition:");
+        attron(COLOR_PAIR(PAIR_HIGHLIGHT));
+        mvprintw(base_y + 6, margin_x + 4, "%s", state->secure_boot ? "\\EFI\\vintner\\shimx64.efi" : "\\EFI\\vintner\\systemd-bootx64.efi");
+        attron(COLOR_PAIR(PAIR_NORMAL));
+    }
+    mvprintw(base_y + 9, margin_x, "To continue, press ENTER.");
+    attroff(COLOR_PAIR(PAIR_NORMAL));
+    ui_draw_status("ENTER=Continue");
+
+    while (1) {
+        int ch = ui_getch();
+        if (ch == 10 || ch == 13 || ch == KEY_ENTER) return;
+    }
+}
+
+/* MokManager asks for the key once: it deletes the request before it shows its menu. The way back, as walked through in a
+ * virtual machine. A partition that Setup made is called EFI, the other one BOOTSTORAGE (format_fat_partition's callers). */
+static void screen_mok_missed(void)
+{
+    ui_clear_screen();
+    ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
+    int base_y = (LINES > 25) ? (LINES - 25) / 3 + 3 : 4;
+    int margin_x = (COLS > 80) ? (COLS - 80) / 4 + 6 : 6;
+
+    attron(COLOR_PAIR(PAIR_NORMAL));
+    mvprintw(base_y + 0, margin_x, "If you missed the blue screen, the computer stops with the message");
+    mvprintw(base_y + 1, margin_x, "\"Verification failed: Security Violation\". Write this down:");
+    mvprintw(base_y + 3, margin_x + 2, "1. Press ENTER, and then any key within 10 seconds.");
+    mvprintw(base_y + 4, margin_x + 2, "2. Choose \"Enroll key from disk\".");
+    mvprintw(base_y + 5, margin_x + 2, "3. Choose the disk EFI, not BOOTSTORAGE. (Without such names, the right");
+    mvprintw(base_y + 6, margin_x + 5, "one is where step 4 finds the file. ESC goes back.)");
+    mvprintw(base_y + 7, margin_x + 2, "4. Choose EFI/, then vintner/, then machine-cert.cer.");
+    mvprintw(base_y + 8, margin_x + 2, "5. Choose Continue, Yes and Reboot. There is no password this time.");
+    mvprintw(base_y + 10, margin_x, "If the message comes again, no key was pressed in time: begin again.");
+    mvprintw(base_y + 12, margin_x, "Or turn Secure Boot off in your firmware settings; WineExplorer starts");
+    mvprintw(base_y + 13, margin_x, "without the key then. Nothing has been lost either way.");
+    mvprintw(base_y + 15, margin_x, "To return to the password, press ESC.");
+    attroff(COLOR_PAIR(PAIR_NORMAL));
+    ui_draw_status("ESC=Return");
+
+    while (1) {
+        int ch = ui_getch();
+        if (ch == 27 || ch == 10 || ch == 13 || ch == KEY_ENTER) return;
+    }
+}
+
 SetupStage screen_reboot(SetupState *state)
 {
+show_password:
     ui_clear_screen();
     ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
 
@@ -2159,17 +2536,21 @@ SetupStage screen_reboot(SetupState *state)
         mvprintw(base_y + 12, margin_x + 2, "4. Type the password above and press ENTER");
         mvprintw(base_y + 13, margin_x + 2, "5. Reboot");
 
-        mvprintw(base_y + 15, margin_x, "If this goes wrong, turn Secure Boot off in your firmware settings");
-        mvprintw(base_y + 16, margin_x, "and start the computer again. Nothing has been lost.");
-
-        mvprintw(base_y + 18, margin_x, "Remove any CD and press ENTER to restart your computer.");
+        mvprintw(base_y + 15, margin_x, "The blue screen asks only once: do not turn the computer off there, and");
+        mvprintw(base_y + 16, margin_x, "do not choose \"Continue boot\". If you miss it, turn Secure Boot off in");
+        mvprintw(base_y + 17, margin_x, "your firmware settings, or press F1 now for a way that leaves it on.");
+        mvprintw(base_y + 19, margin_x, "Remove any CD and press ENTER to restart your computer.");
         attroff(COLOR_PAIR(PAIR_NORMAL));
-        ui_draw_status("ENTER=Restart Computer");
+        ui_draw_status("ENTER=Restart Computer  F1=If you miss the blue screen");
 
         while (1) {
             int ch = ui_getch();
             if (ch == 10 || ch == 13 || ch == KEY_ENTER) {
                 break;
+            } else if (ch == KEY_F(1)) {
+                wex_secure_zero(spaced, sizeof(spaced));
+                screen_mok_missed();
+                goto show_password;
             }
         }
         wex_secure_zero(spaced, sizeof(spaced));

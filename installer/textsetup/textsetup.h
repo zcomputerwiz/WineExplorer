@@ -67,6 +67,7 @@ typedef struct {
     uint64_t nsectors;
     bool is_gpt;
     struct fdisk_context *cxt;
+    int fd;                /* the context's; ours to close */
 } DiskDevice;
 
 /* System partitions, recognised by their GPT partition type (docs/VINTNER_BOOT.md section 4.1). They hold boot
@@ -87,6 +88,7 @@ typedef struct {
     uint64_t num_sectors;
     size_t partno;
     bool is_free_space;
+    bool on_disk;          /* the kernel has it at this place and size; false: only in Setup's unwritten table */
     bool is_esp;
     SystemPartKind sys_kind;
     int disk_index;

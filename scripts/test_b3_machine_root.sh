@@ -374,6 +374,23 @@ find "$THEME_ROOT" | sort > /tmp/b3-th2-$$.txt
 cmp -s /tmp/b3-th1-$$.txt /tmp/b3-th2-$$.txt || { diff /tmp/b3-th1-$$.txt /tmp/b3-th2-$$.txt || true; fail "--update changes the themes"; }
 [ -f "$THEME_ROOT/Luna/Luna.msstyles" ] && [ ! -e "$THEME_ROOT/Luna/Luna" ] || fail "theme directory nested: $(cat /tmp/b3-th2-$$.txt)"
 echo "b3_update_themes_not_nested=PASS"
+# B361: a file of the machine root is put in place whole. The folders there are the system group's: when one is a link to somewhere else, what
+# root leaves at its end must not be writable for that group. A link or a FIFO in the file's own place is replaced, not opened.
+OUTSIDE="$(mktemp -d /tmp/b3-outside.XXXXXX)"; chmod 755 "$OUTSIDE"
+rm -rf "$THEME_ROOT/Luna"; ln -s "$OUTSIDE" "$THEME_ROOT/Luna"
+rm -f "$THEME_ROOT/Luna.theme"; mkfifo "$THEME_ROOT/Luna.theme"
+WEX_THEME_DATA_DIR="$FIX2-themes" timeout 120 bash -c "$(declare -f run_setup2); $(declare -p FIX2 SKEL GROUP2 SETUP); run_setup2 --update" >/tmp/b3-th3-$$.log 2>&1 || true
+[ -f "$OUTSIDE/Luna.msstyles" ] || fail "the theme did not go through the planted folder: the check tests nothing"
+[ "$(stat -c '%a %u:%g' "$OUTSIDE/Luna.msstyles")" = "644 0:0" ] || fail "outside the machine root setup left $(stat -c '%a %U:%G' "$OUTSIDE/Luna.msstyles")"
+[ -f "$THEME_ROOT/Luna.theme" ] && [ "$(cat "$THEME_ROOT/Luna.theme")" = theme ] || fail "a FIFO in the place of a file was not replaced"
+rm -rf "$THEME_ROOT/Luna" "$OUTSIDE" /tmp/b3-th3-$$.log; mkdir "$THEME_ROOT/Luna"
+echo "$OUTSIDE/x" > "$FIX2-themes/planted"; ln -s "$FIX2-themes/planted" "$THEME_ROOT/Luna/Luna.msstyles"
+WEX_THEME_DATA_DIR="$FIX2-themes" run_setup2 --update >/tmp/b3-th4-$$.log 2>&1 || { cat /tmp/b3-th4-$$.log; fail "theme run 4 failed"; }
+[ ! -L "$THEME_ROOT/Luna/Luna.msstyles" ] && [ "$(cat "$THEME_ROOT/Luna/Luna.msstyles")" = style ] && [ "$(cat "$FIX2-themes/planted")" = "$OUTSIDE/x" ] ||
+    fail "a link in the place of a file was followed"
+[ -z "$(find "$FIX2-backup" -name '.wex-new.*')" ] || fail "unfinished files are left in the backup folder"
+rm -f "$FIX2-themes/planted" /tmp/b3-th4-$$.log
+echo "b3_files_of_the_machine_root_are_put_in_place_whole=PASS"
 
 # The local Group Policy store (docs/GROUP_POLICY.md, "Local policy"): session 0's account is its only writer. A tree
 # that an earlier version left group-writable, with a link, a FIFO and a stale request in it, is set right: owned

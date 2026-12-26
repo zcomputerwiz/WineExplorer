@@ -31,6 +31,7 @@
 #include <shlwapi.h>
 #include <mmsystem.h>
 #include <uxtheme.h>
+#include <vsstyle.h>
 
 #include "wine/debug.h"
 #include "wextheme.h"
@@ -397,22 +398,37 @@ static void apply_registry_sections(const WCHAR *path)
 static void apply_dwm_settings(const WCHAR *path)
 {
     WCHAR value[64];
-    DWORD frame_style = 0;
+    DWORD frame_style = 3;
     HKEY key;
 
-    /* [WineExplorer] FrameStyle: "aero"/"1" = Vista/7 glass; "flat8"/"2" = opaque accent; else modern. */
+    /* [WineExplorer] FrameStyle: "aero"/"1" = Vista/7 glass; "flat8"/"2" = opaque accent; "modern"/"0" = Windows 10/11.
+     * A theme without one keeps the frames of its visual style, or Classic's, as XP's themes do. */
     GetPrivateProfileStringW(L"WineExplorer", L"FrameStyle", L"", value, sizeof(value)/sizeof(WCHAR), path);
     if (!wcsicmp(value, L"aero") || !wcscmp(value, L"1")) frame_style = 1;
     else if (!wcsicmp(value, L"flat8") || !wcscmp(value, L"2")) frame_style = 2;
+    else if (!wcsicmp(value, L"modern") || !wcscmp(value, L"0")) frame_style = 0;
     if (!RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\WineExplorer\\Shell", 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL))
     {
         RegSetValueExW(key, L"DwmFrameStyle", 0, REG_DWORD, (const BYTE *)&frame_style, sizeof(frame_style));
         RegCloseKey(key);
     }
 
-    /* [VisualStyles] ColorizationColor: hex like "0X6B74B8FC"; leave the registry alone if missing or unparsable */
+    /* [VisualStyles] ColorizationColor: hex like "0X6B74B8FC". A theme without one takes back what the theme before it
+     * set (visual audit, row 25), but not a colour the user or a program chose since. */
     GetPrivateProfileStringW(L"VisualStyles", L"ColorizationColor", L"", value, sizeof(value)/sizeof(WCHAR), path);
-    if (value[0])
+    if (!value[0])
+    {
+        DWORD color, set_by_theme, size = sizeof(DWORD);
+
+        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\WineExplorer\\Shell", L"ThemeColorizationColor", RRF_RT_REG_DWORD,
+                         NULL, &set_by_theme, &size))
+            set_by_theme = 0x6B74B8FC; /* AeroOpen's, applied before this value was kept */
+        size = sizeof(DWORD);
+        if (!RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", L"ColorizationColor", RRF_RT_REG_DWORD,
+                          NULL, &color, &size) && color == set_by_theme)
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", L"ColorizationColor");
+    }
+    else
     {
         const WCHAR *start = value;
         DWORD color;
@@ -425,12 +441,154 @@ static void apply_dwm_settings(const WCHAR *path)
         {
             RegSetValueExW(key, L"ColorizationColor", 0, REG_DWORD, (const BYTE *)&color, sizeof(color));
             RegCloseKey(key);
+            RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\WineExplorer\\Shell", L"ThemeColorizationColor", REG_DWORD,
+                            &color, sizeof(color));
         }
     }
 }
 
+/* [VisualStyles] HighContrast: 1 to 4 for the names Windows knows, 0 or nothing for a theme that is not one of high contrast */
+static const WCHAR *const high_contrast_schemes[] =
+{
+    NULL, L"High Contrast #1", L"High Contrast #2", L"High Contrast Black", L"High Contrast White"
+};
+static const WCHAR high_contrast_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\HighContrast";
+
+static int theme_high_contrast(const WCHAR *path)
+{
+    int scheme = *path ? GetPrivateProfileIntW(L"VisualStyles", L"HighContrast", 0, path) : 0;
+
+    return scheme > 0 && scheme < (int)ARRAY_SIZE(high_contrast_schemes) ? scheme : 0;
+}
+
+static void read_current_theme(WCHAR *path)
+{
+    DWORD size = MAX_PATH * sizeof(WCHAR);
+
+    if (RegGetValueW(HKEY_CURRENT_USER, themes_key, L"CurrentTheme", RRF_RT_REG_SZ, NULL, path, &size)) path[0] = 0;
+}
+
+/* The flag that programs ask for follows the theme, and the theme before it is kept for the way back. "old" is the theme until now. */
+static void apply_high_contrast_flag(const WCHAR *path, const WCHAR *old)
+{
+    HIGHCONTRASTW info = { sizeof(info) };
+    int scheme = theme_high_contrast(path);
+
+    if (scheme && *old && !theme_high_contrast(old))
+        RegSetKeyValueW(HKEY_CURRENT_USER, high_contrast_key, L"Pre-High Contrast Scheme", REG_SZ, old, (lstrlenW(old) + 1) * sizeof(WCHAR));
+    if (!SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(info), &info, 0)) return;
+    if (!(info.dwFlags & HCF_HIGHCONTRASTON) == !scheme &&
+        (!scheme || (info.lpszDefaultScheme && !wcscmp(info.lpszDefaultScheme, high_contrast_schemes[scheme])))) return;
+    if (scheme)
+    {
+        info.dwFlags |= HCF_HIGHCONTRASTON;
+        info.lpszDefaultScheme = (WCHAR *)high_contrast_schemes[scheme];
+    }
+    else info.dwFlags &= ~HCF_HIGHCONTRASTON;
+    SystemParametersInfoW(SPI_SETHIGHCONTRAST, sizeof(info), &info, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+}
+
+/* The sizes of Windows 11, which keeps them in high contrast; other themes without a visual style have those of Windows Classic. The
+ * sizes until now, in pixels at the system's DPI, are kept for the next theme that is not one of high contrast, and so are the colours,
+ * because a theme file does not have to name them all. */
+static void switch_high_contrast_look(BOOL on, BOOL save)
+{
+    NONCLIENTMETRICSW metrics = { sizeof(metrics) };
+    int dpi = GetDpiForSystem(), indices[COLOR_MENUBAR + 1], i;
+    int sizes[6];   /* the DPI, border, captions, scroll bars */
+    COLORREF colors[COLOR_MENUBAR + 1];
+    DWORD size = sizeof(sizes), colors_size = sizeof(colors);
+
+    if (!SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0x80000000 /* SPIF_WINE_SET_HEIGHTS */)) return;
+    if (on)
+    {
+        int old[6] = { dpi, metrics.iBorderWidth, metrics.iCaptionHeight, metrics.iSmCaptionHeight, metrics.iScrollWidth, metrics.iScrollHeight };
+
+        for (i = 0; i < (int)ARRAY_SIZE(colors); i++) colors[i] = GetSysColor(i);
+        if (save)
+        {
+            RegSetKeyValueW(HKEY_CURRENT_USER, high_contrast_key, L"WineSizes", REG_BINARY, old, sizeof(old));
+            RegSetKeyValueW(HKEY_CURRENT_USER, high_contrast_key, L"WineColors", REG_BINARY, colors, sizeof(colors));
+        }
+        metrics.iBorderWidth = MulDiv(5, dpi, 96);   /* with the padding, which programs see as a part of the frame here */
+        metrics.iCaptionHeight = metrics.iSmCaptionHeight = MulDiv(22, dpi, 96);
+        metrics.iScrollWidth = metrics.iScrollHeight = MulDiv(17, dpi, 96);
+    }
+    else
+    {
+        if (!RegGetValueW(HKEY_CURRENT_USER, high_contrast_key, L"WineColors", RRF_RT_REG_BINARY, NULL, colors, &colors_size) &&
+            colors_size == sizeof(colors))
+        {
+            for (i = 0; i < (int)ARRAY_SIZE(colors); i++) indices[i] = i;
+            SetSysColors(ARRAY_SIZE(colors), indices, colors);
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, high_contrast_key, L"WineColors");
+        }
+        if (RegGetValueW(HKEY_CURRENT_USER, high_contrast_key, L"WineSizes", RRF_RT_REG_BINARY, NULL, sizes, &size) ||
+            size != sizeof(sizes) || sizes[0] <= 0) return;
+        metrics.iBorderWidth = MulDiv(sizes[1], dpi, sizes[0]);
+        metrics.iCaptionHeight = MulDiv(sizes[2], dpi, sizes[0]);
+        metrics.iSmCaptionHeight = MulDiv(sizes[3], dpi, sizes[0]);
+        metrics.iScrollWidth = MulDiv(sizes[4], dpi, sizes[0]);
+        metrics.iScrollHeight = MulDiv(sizes[5], dpi, sizes[0]);
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, high_contrast_key, L"WineSizes");
+    }
+    SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(metrics), &metrics, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+}
+
+/* A program switched high contrast with SystemParametersInfo: the shell applies the theme for it, or the one before. */
+BOOL theme_follow_high_contrast(void)
+{
+    HIGHCONTRASTW info = { sizeof(info) };
+    WCHAR current[MAX_PATH], path[MAX_PATH];
+    DWORD size = sizeof(path);
+    int scheme;
+
+    if (!SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(info), &info, 0)) return FALSE;
+    read_current_theme(current);
+    scheme = theme_high_contrast(current);
+    if (info.dwFlags & HCF_HIGHCONTRASTON)
+    {
+        BOOL white = info.lpszDefaultScheme && (!wcscmp(info.lpszDefaultScheme, high_contrast_schemes[4]));
+
+        /* a theme file may have one of the other two names */
+        if (scheme && info.lpszDefaultScheme && !wcscmp(info.lpszDefaultScheme, high_contrast_schemes[scheme])) return FALSE;
+        if (scheme == (white ? 4 : 3)) return FALSE;
+        return theme_apply_file(white ? L"HighContrastWhite" : L"HighContrastBlack");
+    }
+    if (!scheme) return FALSE;
+    if (RegGetValueW(HKEY_CURRENT_USER, high_contrast_key, L"Pre-High Contrast Scheme", RRF_RT_REG_SZ, NULL, path, &size) || !path[0] ||
+        theme_high_contrast(path)) lstrcpyW(path, L"Luna");
+    return theme_apply_file(path) || theme_apply_file(L"Classic");
+}
+
+static BOOL CALLBACK post_theme_changed_child(HWND hwnd, LPARAM lparam)
+{
+    PostMessageW(hwnd, WM_THEMECHANGED, 0, 0);
+    return TRUE;
+}
+
+static BOOL CALLBACK post_theme_changed(HWND hwnd, LPARAM lparam)
+{
+    PostMessageW(hwnd, WM_THEMECHANGED, 0, 0);
+    EnumChildWindows(hwnd, post_theme_changed_child, 0);
+    return TRUE;
+}
+
+/* The colours of a theme without a visual style. uxtheme has told all windows of the change before they are set, and a control that
+ * was quick has read the colours from before the first theme, so the windows are told again when that made a difference. */
+static void apply_classic_colors(THEME_CONFIG *cfg)
+{
+    BOOL changed = FALSE;
+    int i;
+
+    for (i = 0; i < cfg->num_colors; i++) if (GetSysColor(cfg->color_indices[i]) != cfg->color_values[i]) changed = TRUE;
+    SetSysColors(cfg->num_colors, cfg->color_indices, cfg->color_values);
+    if (changed) EnumWindows(post_theme_changed, 0);
+}
+
 BOOL theme_apply(THEME_CONFIG *cfg)
 {
+    WCHAR old_theme[MAX_PATH];
     HMODULE huxtheme;
     HKEY hkey;
 
@@ -457,6 +615,10 @@ BOOL theme_apply(THEME_CONFIG *cfg)
         if (FAILED(hr)) return FALSE;
     }
 
+    read_current_theme(old_theme);
+    /* before a visual style keeps the sizes it finds for the way back to a theme without one */
+    if (theme_high_contrast(old_theme) && !theme_high_contrast(cfg->theme_path)) switch_high_contrast_look(FALSE, FALSE);
+
     /* Remember the theme first (Windows keeps the active theme in HKCU\\...\\Themes) */
     if (!RegCreateKeyExW(HKEY_CURRENT_USER, themes_key, 0, NULL, 0, KEY_SET_VALUE, NULL, &hkey, NULL))
     {
@@ -466,6 +628,7 @@ BOOL theme_apply(THEME_CONFIG *cfg)
 
     /* DWM settings before WM_THEMECHANGED, so windows see the new values when they repaint */
     apply_dwm_settings(cfg->theme_path);
+    apply_high_contrast_flag(cfg->theme_path, old_theme);
 
     /* shell32's icons follow the theme's icon pack; written before WM_THEMECHANGED goes out, which reloads them */
     shellres_reset();
@@ -506,7 +669,11 @@ BOOL theme_apply(THEME_CONFIG *cfg)
 
     /* 2. System colors from the theme (the visual style supplies its own; Classic needs these) */
     if (cfg->has_custom_colors && cfg->num_colors > 0 && !cfg->has_visual_styles)
-        SetSysColors(cfg->num_colors, cfg->color_indices, cfg->color_values);
+    {
+        /* also from one high contrast theme to the other: ApplyTheme has put back the sizes from before the last visual style */
+        if (theme_high_contrast(cfg->theme_path)) switch_high_contrast_look(TRUE, !theme_high_contrast(old_theme));
+        apply_classic_colors(cfg);
+    }
 
     /* 3. Sounds, desktop icons and cursors */
     apply_registry_sections(cfg->theme_path);
@@ -562,26 +729,34 @@ void theme_set_start_menu_style(int style)
     current_theme.start_menu_style = style;
 }
 
+/* Whether the shell is drawn with the visual style. A style for controls only (Fluent) has no parts for the taskbar;
+ * the shell looks as with Windows Classic then. Asking is needed: "Start::Button" of such a style is a push button. */
 BOOL theme_is_visual_styles_active(void)
 {
-    return IsThemeActive();
+    HTHEME theme;
+    BOOL ret;
+
+    if (!IsThemeActive() || !(theme = OpenThemeData(NULL, L"TaskBar"))) return FALSE;
+    ret = IsThemePartDefined(theme, TBP_BACKGROUNDBOTTOM, 0);
+    CloseThemeData(theme);
+    return ret;
 }
 
 /* Taskbar rows as measured on Windows XP: the first row is 30 pixels with a visual style and 28 for Windows Classic,
  * every further row adds 30 (Classic 26) */
 int theme_taskbar_first_row(void)
 {
-    return IsThemeActive() ? 30 : 28;
+    return theme_is_visual_styles_active() ? 30 : 28;
 }
 
 int theme_taskbar_row_pitch(void)
 {
-    return IsThemeActive() ? 30 : 26;
+    return theme_is_visual_styles_active() ? 30 : 26;
 }
 
 HTHEME theme_open(HWND hwnd, const WCHAR *classes)
 {
-    return IsThemeActive() ? OpenThemeData(hwnd, classes) : NULL;
+    return theme_is_visual_styles_active() ? OpenThemeData(hwnd, classes) : NULL;
 }
 
 void theme_play_sound(const WCHAR *event_name)
@@ -671,11 +846,8 @@ void theme_reload(void)
     }
     if (path[0] && PathFileExistsW(path))
         theme_load_file(path, &current_theme);
-    if (!IsThemeActive())
-    {
-        current_theme.has_visual_styles = FALSE;
-        current_theme.start_menu_style = THEME_STARTMENU_CLASSIC;
-    }
+    if (!IsThemeActive()) current_theme.has_visual_styles = FALSE;
+    if (!theme_is_visual_styles_active()) current_theme.start_menu_style = THEME_STARTMENU_CLASSIC;
 }
 
 void theme_init(HWND hwnd_main)

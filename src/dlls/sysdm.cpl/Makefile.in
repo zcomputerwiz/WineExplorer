@@ -5,6 +5,7 @@ VER_FILEDESCRIPTION_STR = "System Control Panel Applet"
 
 SOURCES = \
 	advanced.c \
+	autoupdate.c \
 	compname.c \
 	envvar.c \
 	general.c \

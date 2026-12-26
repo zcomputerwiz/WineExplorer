@@ -128,6 +128,21 @@ x64 and x86). If the junction cannot be made the two checks are left out and the
 Covered: a mount-point junction only. Symbolic links to a folder or a file are not tested (Wine reports a Linux
 symbolic link to a folder as a reparse point too, by its code; no run).
 
+### The types of a setting (measured on Windows)
+
+2026-12-24, in `ViewAppdata`: every type that `PropertyValue` can make is written in the first run and read in both, the
+single ones and arrays of them (37 checks). All of them come back with the same type and the same content. An array
+without items is refused with 800705b6 and leaves nothing behind, an array of objects with 8007065e, and null is S_OK and
+stores nothing. Wine before `claude/settings-types` refused `TimeSpan`, `Guid`, `Point`, `Size`, `Rect` and all arrays;
+Media Player ended at its first `Guid`.
+
+The first run writes with a locale that has a decimal comma set in ucrtbase, the second reads without one.
+
+Limits: a value of 8192 bytes (a string of 4095 characters with its end; each string of an array counts 4 bytes and its end),
+more gives 80073dc8, also inside a composite value. A composite value of 65536 bytes, more gives 80073dc7: 8 bytes, and for
+each entry 12 bytes, the name with its end and the value, up to a multiple of 8 (checked with names of 5 to 10 characters).
+A name of 254 characters, more gives 80073dc9. The old value stays when a new one is refused.
+
 ### Settings of two processes (measured on Windows, passes on Wine from f89e9689: BXAML-63)
 
 2026-12-21, six applications (`run-settings.ps1`; on Wine a part of `run-wine-lifecycle.sh`). A writer's launcher
@@ -180,6 +195,11 @@ passes; the stress loops take 160 to 240 ms.
   `CopyAsync(folder, name)` and `MoveAsync(folder, name)` work and `MoveAsync` updates the object's `Name` and `Path`;
   `DeleteAsync` of a deleted file is `0x80070002`; deleting a folder removes its content.
 * `GetFileFromApplicationUriAsync` takes `ms-appdata:///local/...` and `ms-appx:///...` (the package folder).
+* The change tracker of a library (2026-12-24, needs the capability `musicLibrary`): after `Enable` the first batch is
+  empty and `GetLastChangeId` gives 0; `StorageLibraryLastChangeId.Unknown` is the largest 64-bit number. Wine watches no
+  files: its first batch has one change, `ChangeTrackingLost`, with the id Unknown, until it is accepted or the tracker is
+  reset; then it is empty with the id 0. A program that keeps a list of files reads them all again after such a change.
+  Known limit: such an empty batch does not mean that no file has changed, only that Wine has nothing more to say.
 
 Wine, 2026-11-13, candidate `u11-2` of `codex/uwp-runtime`: the same `view.exe` bits pass all 59 checks on x64 and
 x86 (`run-wine-lifecycle.sh` runs application `ViewStorage` after the application data runs). What is in Wine now:

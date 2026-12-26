@@ -56,6 +56,31 @@ export WEX_SHELL_SOCKET=$shell_socket
 export WEX_WAYLAND_NATIVE_WINDOWS=1
 unset DISPLAY WAYLAND_DISPLAY
 
+wex_start_compositor_env() {
+    # Export system keyboard layout from /etc/default/keyboard for wexcomp/wlroots (parsed safely, never sourced).
+    if [ -r /etc/default/keyboard ]; then
+        local k v
+        while IFS='=' read -r k v || [ -n "$k" ]; do
+            k=${k#"${k%%[![:space:]]*}"}; k=${k%"${k##*[![:space:]]}"}
+            case "$k" in
+                XKBMODEL|XKBLAYOUT|XKBVARIANT|XKBOPTIONS) ;;
+                *) continue ;;
+            esac
+            v=${v#"${v%%[![:space:]]*}"}; v=${v%"${v##*[![:space:]]}"}
+            v=${v#\"}; v=${v%\"}; v=${v#\'}; v=${v%\'}
+            [[ "$v" =~ ^[A-Za-z0-9_,:-]*$ ]] || continue
+            [[ "$v" != -* ]] || continue
+            case "$k" in
+                XKBMODEL)   [ -z "$v" ] || export XKB_DEFAULT_MODEL="$v" ;;
+                XKBLAYOUT)  [ -z "$v" ] || export XKB_DEFAULT_LAYOUT="$v" ;;
+                XKBVARIANT) export XKB_DEFAULT_VARIANT="$v" ;;
+                XKBOPTIONS) export XKB_DEFAULT_OPTIONS="$v" ;;
+            esac
+        done < /etc/default/keyboard
+    fi
+}
+wex_start_compositor_env
+
 # With Command Prompt the recovery console replaces the shell, as Windows starts its AlternateShell. It is an xterm,
 # so it runs on the compositor's XWayland (which sets DISPLAY for it), needs no Wine, and the compositor ends with
 # it (-S), which ends the session.

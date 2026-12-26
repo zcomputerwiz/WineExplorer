@@ -98,6 +98,7 @@ if [ -z "$VINTNER_CORE" ] || [ -z "$VINTNER_PLATFORM" ]; then
     echo "Vintner Boot: no vintner-core or vintner-platform package in $VINTNER_DEBS"
     exit 1
 fi
+bash "$SCRIPT_DIR/check-vintner-words.sh" "$VINTNER_CORE" || exit 1
 
 echo "=== Copying live-build configuration to $WORK_DIR ==="
 cp -a "$SCRIPT_DIR/live-build/config"/* "$WORK_DIR/config/" 2>/dev/null || true

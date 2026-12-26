@@ -19,6 +19,29 @@ BUILD_ISO = ROOT / "installer" / "build-iso.sh"
 BUILD_TEST_ISO = ROOT / "installer" / "tests" / "build-test-iso.sh"
 QUICK_STAGE = ROOT / "installer" / "tests" / "quick-stage.sh"
 
+# What the packages of the last shipped batch depend on (batch 1268). An installed machine without a network cannot get anything
+# else: dpkg leaves the package unpacked, as in batch 1269's check. A name may leave these lists, none may join them. What is new
+# goes into Recommends and the image's package list, and the scripts manage without it.
+SESSION_DEPENDS = (
+    "wineexplorer, wexcomp, acl, logrotate, libcap2-bin, locales, lightdm, lightdm-gtk-greeter, "
+    "accountsservice, xterm, xorg, xserver-xorg-video-all, xserver-xorg-input-all, x11-xserver-utils, "
+    "x11-utils, xdotool, libfdisk1, libblkid1, ncurses-bin, desktop-base, python3, python3-dbus, "
+    "python3-gi, vulkan-tools, winetricks, cabextract, zenity, pkexec, xvfb, xauth"
+)
+WINE_DEPENDS = (
+    "libc6, libasound2t64, libavcodec61, libavformat61, libcapi20-3t64, libcups2t64, libdbus-1-3, "
+    "libfontconfig1, libfreetype6, libgdk-pixbuf-2.0-0, libgettextpo0, libgl1, libglu1-mesa, "
+    "libgnutls30t64, libgphoto2-6t64, libgstreamer-plugins-base1.0-0, libkrb5-3, libldap2, libncursesw6, "
+    "libopenal1, libosmesa6, libpcap0.8t64, libpcsclite1, libpulse0, librsvg2-common, libsdl2-2.0-0, "
+    "libssl3t64, libudev1, libunwind8, libusb-1.0-0, libv4l-0t64, libvulkan1, libwayland-client0, "
+    "libx11-6, libxcomposite1, libxcursor1, libxdamage1, libxext6, libxfixes3, libxi6, libxinerama1, "
+    "libxkbfile1, libxkbregistry0, libxml2, libxmu6, libxrandr2, libxrender1, libxslt1.1, libxt6t64, "
+    "libxtst6, libxxf86dga1, libxxf86vm1, zlib1g, fontconfig, fonts-dejavu-core, fonts-liberation, "
+    "fonts-liberation-sans-narrow, fonts-crosextra-carlito, fonts-crosextra-caladea, fonts-noto-core, "
+    "fonts-noto-cjk, fonts-noto-color-emoji, fonts-comic-neue, fonts-cascadia-code, fonts-texgyre, "
+    "fonts-ipafont-gothic, fonts-ipafont-mincho, fonts-unfonts-core"
+)
+
 
 def find_bash():
     if os.name == "nt":
@@ -350,6 +373,16 @@ class TestPackageVersions(unittest.TestCase):
             with self.subTest(left=left, op=op, right=right):
                 res = subprocess.run([dpkg, "--compare-versions", left, op, right], check=False)
                 self.assertEqual(res.returncode, 0, f"expected {left} {op} {right}")
+
+    def test_no_new_dependencies(self):
+        text = PACKAGE_WINE.read_text(encoding="utf-8")
+        session = re.findall(r"\nDepends: (wineexplorer, wexcomp[^\n]*)", text)
+        wine = re.findall(r'\nWINE_DEPS="([^"]*)"', text)
+        self.assertEqual((len(session), len(wine)), (1, 2))
+        for now, shipped in ((session[0], SESSION_DEPENDS), (", ".join(wine), WINE_DEPENDS)):
+            def names(value):
+                return {name.strip() for name in value.split(",") if name.strip() not in ("", "$WINE_DEPS")}
+            self.assertEqual(names(now) - names(shipped), set(), "new dependencies: an update without a network would fail")
 
 
 if __name__ == "__main__":

@@ -287,9 +287,14 @@ BOOL net_backend_connect_wireless(const WCHAR *ssid, const WCHAR *passphrase)
     int i;
 
     if (!ssid || !ssid[0]) return FALSE;
-    WideCharToMultiByte(CP_UTF8, 0, ssid, -1, a_ssid, sizeof(a_ssid), NULL, NULL);
-    if (passphrase && passphrase[0])
-        WideCharToMultiByte(CP_UTF8, 0, passphrase, -1, a_pwd, sizeof(a_pwd), NULL, NULL);
+    if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, ssid, -1, a_ssid, sizeof(a_ssid), NULL, NULL) ||
+        (passphrase && !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, passphrase, -1,
+                                          a_pwd, sizeof(a_pwd), NULL, NULL)))
+    {
+        SecureZeroMemory(a_pwd, sizeof(a_pwd));
+        WARN("Wi-Fi text is invalid or too long for UTF-8 conversion\n");
+        return FALSE;
+    }
     for (i = 0; i < g_sae_count; i++) if (!strcmp(g_sae_only[i], a_ssid)) sae = TRUE;
 
     ok = !WexNetConnectWifi(a_ssid, a_pwd, sae);

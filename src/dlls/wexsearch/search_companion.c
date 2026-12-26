@@ -210,9 +210,14 @@ static void draw_link_picture(SEARCH_UI *ui, HDC hdc, const ITEM *it, int x, int
     }
 }
 
+/* the colours of Windows XP's panes, with a style for the shell; one for controls only (Fluent) gets the system's */
 static BOOL themed(void)
 {
-    return IsThemeActive();
+    HTHEME theme = IsThemeActive() ? OpenThemeData(NULL, L"TaskBar") : NULL;
+    BOOL ret = theme && IsThemePartDefined(theme, TBP_BACKGROUNDBOTTOM, 0);
+
+    if (theme) CloseThemeData(theme);
+    return ret;
 }
 
 static COLORREF balloon_color(void)
@@ -1331,6 +1336,8 @@ static FILETIME day_bound(const SYSTEMTIME *st, BOOL end)
     return ft;
 }
 
+static void search_finished(SEARCH_UI *ui);
+
 static void start_search(SEARCH_UI *ui)
 {
     static const WCHAR media_types[3][128] =
@@ -1411,6 +1418,7 @@ static void start_search(SEARCH_UI *ui)
     }
 
     if (ui->job) search_stop(ui->job);
+    ui->job = NULL;
     ui->found = 0;
     ui->job_id++;
     ui->searching[0] = 0;
@@ -1427,6 +1435,7 @@ static void start_search(SEARCH_UI *ui)
     build_page(ui);
     layout_pane(ui);
     character_play(ui, from == PAGE_MEDIA ? L"ImageSearching" : L"Searching", L"Searching");
+    if (!ui->job) search_finished(ui);   /* refused: too many searches still hang in a share that does not answer */
 }
 
 static void search_finished(SEARCH_UI *ui)

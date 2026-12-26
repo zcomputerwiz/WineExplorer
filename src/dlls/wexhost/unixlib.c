@@ -59,6 +59,7 @@
 
 #include "wine/debug.h"
 #include "wexhost_unix.h"
+#include "wexutf8.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL( wexhost );
 
@@ -117,6 +118,47 @@ DBUS_FUNCS;
 static pthread_once_t dbus_once = PTHREAD_ONCE_INIT;
 static BOOL dbus_loaded;
 
+static typeof( dbus_message_iter_append_basic ) *append_basic_unchecked;
+
+/* Both functions that put text into a message, in place of libdbus' own: with a string that is not UTF-8 those end the program (B352).
+ * Leaving the value out would end it as well, when the container around it is closed. */
+static dbus_bool_t append_basic_text( DBusMessageIter *iter, int type, const void *value )
+{
+    const char *text;
+    dbus_bool_t ret;
+    size_t len;
+    char *copy;
+
+    if (type != DBUS_TYPE_STRING || ((text = *(const char * const *)value) && wex_utf8_valid( text )))
+        return append_basic_unchecked( iter, type, value );
+    if (!(copy = strdup( text ? text : "" ))) return FALSE;
+    WARN( "a text for D-Bus is not UTF-8, repaired\n" );   /* not shown: it can be a password */
+    len = strlen( copy );
+    wex_utf8_repair( copy );
+    ret = append_basic_unchecked( iter, type, &copy );
+    explicit_bzero( copy, len );
+    free( copy );
+    return ret;
+}
+
+/* basic types only */
+static dbus_bool_t append_args_text( DBusMessage *msg, int type, ... )
+{
+    dbus_bool_t ret = TRUE;
+    DBusMessageIter iter;
+    va_list args;
+
+    p_dbus_message_iter_init_append( msg, &iter );
+    va_start( args, type );
+    while (ret && type != DBUS_TYPE_INVALID)
+    {
+        ret = append_basic_text( &iter, type, va_arg( args, const void * ) );
+        type = va_arg( args, int );
+    }
+    va_end( args );
+    return ret;
+}
+
 static void load_dbus_once( void )
 {
     void *handle;
@@ -125,6 +167,9 @@ static void load_dbus_once( void )
 #define DO_FUNC( f ) if (!(p_##f = dlsym( handle, #f ))) { ERR( "missing %s\n", #f ); return; }
     DBUS_FUNCS;
 #undef DO_FUNC
+    append_basic_unchecked = p_dbus_message_iter_append_basic;
+    p_dbus_message_iter_append_basic = append_basic_text;
+    p_dbus_message_append_args = append_args_text;
     if (!p_dbus_threads_init_default()) return;
     dbus_loaded = TRUE;
 }
@@ -210,6 +255,8 @@ static int call_timeout( DBusMessage *msg )
     BOOL ours = destination && !strncmp( destination, WEX_SERVICE_PREFIX, strlen( WEX_SERVICE_PREFIX ) );
     BOOL read = member && (!strncmp( member, "Get", 3 ) || !strncmp( member, "List", 4 ) || !strncmp( member, "Can", 3 ));
 
+    if (destination && !strcmp( destination, "org.wineexplorer.Update1" ))
+        return (member && !strcmp( member, "SetSettings" )) ? 120000 : 3000;
     if (ours) return read ? 150000 : DBUS_TIMEOUT_INFINITE;
     if (read || (destination && !strcmp( destination, "org.freedesktop.NetworkManager" ))) return 5000;
     return 120000;
@@ -261,7 +308,9 @@ static BOOL change_connect( void )
         "type='signal',sender='org.freedesktop.UPower',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',path='/org/freedesktop/UPower'",
         "type='signal',sender='org.freedesktop.UPower',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',path='/org/freedesktop/UPower/devices/DisplayDevice'",
         "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.NetworkManager'",
-        "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.UPower'"
+        "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.UPower'",
+        "type='signal',sender='org.wineexplorer.Update1',interface='org.wineexplorer.Update1',member='Changed',path='/org/wineexplorer/Update1'",
+        "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.wineexplorer.Update1'"
     };
     DBusError error;
     unsigned int i;
@@ -310,7 +359,11 @@ static DWORD change_message( DBusMessage *msg )
         p_dbus_message_iter_get_basic( &it, &name );
         if (!strcmp( name, "org.freedesktop.NetworkManager" )) return WEX_HOST_CHANGE_NETWORK;
         if (!strcmp( name, "org.freedesktop.UPower" )) return WEX_HOST_CHANGE_POWER;
+        if (!strcmp( name, "org.wineexplorer.Update1" )) return WEX_HOST_CHANGE_UPDATE;
     }
+    if (!strcmp( iface, "org.wineexplorer.Update1" ) && !strcmp( member, "Changed" ) &&
+        !strcmp( path, "/org/wineexplorer/Update1" ))
+        return WEX_HOST_CHANGE_UPDATE;
     if ((!strcmp( member, "PropertiesChanged" ) || !strcmp( member, "StateChanged" ) ||
          !strcmp( member, "DeviceAdded" ) || !strcmp( member, "DeviceRemoved" )) &&
         (!strcmp( path, "/org/freedesktop/NetworkManager" ) ||
@@ -708,6 +761,227 @@ static NTSTATUS hostname_set( void *args )
     return STATUS_SUCCESS;
 }
 
+/* ------------------------------------------------------------------ Updates: org.wineexplorer.Update1 */
+
+#define UPDATE_DEST  "org.wineexplorer.Update1"
+#define UPDATE_PATH  "/org/wineexplorer/Update1"
+#define UPDATE_IFACE "org.wineexplorer.Update1"
+
+static void read_update_items( DBusMessageIter *var, WEX_UPDATE_STATUS *st )
+{
+    DBusMessageIter arr, item;
+
+    if (p_dbus_message_iter_get_arg_type( var ) != DBUS_TYPE_ARRAY) return;
+    p_dbus_message_iter_recurse( var, &arr );
+    while (p_dbus_message_iter_get_arg_type( &arr ) == DBUS_TYPE_STRUCT && st->update_count < WEX_UPDATE_MAX_ITEMS)
+    {
+        WEX_UPDATE_ITEM *dst = &st->updates[st->update_count];
+        const char *s;
+        dbus_uint64_t sz = 0;
+
+        p_dbus_message_iter_recurse( &arr, &item );
+        if (p_dbus_message_iter_get_arg_type( &item ) != DBUS_TYPE_STRING) goto next;
+        p_dbus_message_iter_get_basic( &item, &s );
+        snprintf( dst->name, sizeof(dst->name), "%s", s ? s : "" );
+        if (!p_dbus_message_iter_next( &item ) || p_dbus_message_iter_get_arg_type( &item ) != DBUS_TYPE_STRING) goto next;
+        p_dbus_message_iter_get_basic( &item, &s );
+        snprintf( dst->current_version, sizeof(dst->current_version), "%s", s ? s : "" );
+        if (!p_dbus_message_iter_next( &item ) || p_dbus_message_iter_get_arg_type( &item ) != DBUS_TYPE_STRING) goto next;
+        p_dbus_message_iter_get_basic( &item, &s );
+        snprintf( dst->new_version, sizeof(dst->new_version), "%s", s ? s : "" );
+        if (!p_dbus_message_iter_next( &item ) || p_dbus_message_iter_get_arg_type( &item ) != DBUS_TYPE_UINT64) goto next;
+        p_dbus_message_iter_get_basic( &item, &sz );
+        dst->size_bytes = sz;
+        if (!p_dbus_message_iter_next( &item ) || p_dbus_message_iter_get_arg_type( &item ) != DBUS_TYPE_STRING) goto next;
+        p_dbus_message_iter_get_basic( &item, &s );
+        snprintf( dst->summary, sizeof(dst->summary), "%s", s ? s : "" );
+        if (!p_dbus_message_iter_next( &item ) || p_dbus_message_iter_get_arg_type( &item ) != DBUS_TYPE_STRING) goto next;
+        p_dbus_message_iter_get_basic( &item, &s );
+        snprintf( dst->notes, sizeof(dst->notes), "%s", s ? s : "" );
+        if (!p_dbus_message_iter_next( &item ) || p_dbus_message_iter_get_arg_type( &item ) != DBUS_TYPE_STRING) goto next;
+        p_dbus_message_iter_get_basic( &item, &s );
+        snprintf( dst->state, sizeof(dst->state), "%s", s ? s : "" );
+        st->update_count++;
+    next:
+        p_dbus_message_iter_next( &arr );
+    }
+}
+
+static void read_update_history( DBusMessageIter *var, WEX_UPDATE_STATUS *st )
+{
+    DBusMessageIter arr, item;
+
+    if (p_dbus_message_iter_get_arg_type( var ) != DBUS_TYPE_ARRAY) return;
+    p_dbus_message_iter_recurse( var, &arr );
+    while (p_dbus_message_iter_get_arg_type( &arr ) == DBUS_TYPE_STRUCT && st->history_count < WEX_UPDATE_MAX_HISTORY)
+    {
+        WEX_UPDATE_HISTORY_ITEM *dst = &st->history[st->history_count];
+        const char *s;
+        dbus_int64_t ts = 0;
+
+        p_dbus_message_iter_recurse( &arr, &item );
+        if (p_dbus_message_iter_get_arg_type( &item ) != DBUS_TYPE_INT64) goto next;
+        p_dbus_message_iter_get_basic( &item, &ts );
+        dst->timestamp = ts;
+        if (!p_dbus_message_iter_next( &item ) || p_dbus_message_iter_get_arg_type( &item ) != DBUS_TYPE_STRING) goto next;
+        p_dbus_message_iter_get_basic( &item, &s );
+        snprintf( dst->name, sizeof(dst->name), "%s", s ? s : "" );
+        if (!p_dbus_message_iter_next( &item ) || p_dbus_message_iter_get_arg_type( &item ) != DBUS_TYPE_STRING) goto next;
+        p_dbus_message_iter_get_basic( &item, &s );
+        snprintf( dst->version, sizeof(dst->version), "%s", s ? s : "" );
+        if (!p_dbus_message_iter_next( &item ) || p_dbus_message_iter_get_arg_type( &item ) != DBUS_TYPE_STRING) goto next;
+        p_dbus_message_iter_get_basic( &item, &s );
+        snprintf( dst->action, sizeof(dst->action), "%s", s ? s : "" );
+        if (!p_dbus_message_iter_next( &item ) || p_dbus_message_iter_get_arg_type( &item ) != DBUS_TYPE_STRING) goto next;
+        p_dbus_message_iter_get_basic( &item, &s );
+        snprintf( dst->result, sizeof(dst->result), "%s", s ? s : "" );
+        st->history_count++;
+    next:
+        p_dbus_message_iter_next( &arr );
+    }
+}
+
+static NTSTATUS update_status( void *args )
+{
+    struct update_status_params *params = args;
+    DBusMessage *msg, *reply = NULL;
+    DBusMessageIter it, arr, entry, var;
+
+    memset( &params->status, 0, sizeof(params->status) );
+    params->status.can_configure = TRUE;
+    msg = load_dbus() ? p_dbus_message_new_method_call( UPDATE_DEST, UPDATE_PATH, UPDATE_IFACE, "Status" ) : NULL;
+    params->err = call_system( msg, &reply );
+    if (msg) p_dbus_message_unref( msg );
+    if (params->err || !reply)
+    {
+        if (reply) p_dbus_message_unref( reply );
+        return STATUS_SUCCESS;
+    }
+    if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_ARRAY)
+    {
+        p_dbus_message_iter_recurse( &it, &arr );
+        while (p_dbus_message_iter_get_arg_type( &arr ) == DBUS_TYPE_DICT_ENTRY)
+        {
+            const char *key = NULL;
+            int type;
+
+            p_dbus_message_iter_recurse( &arr, &entry );
+            if (p_dbus_message_iter_get_arg_type( &entry ) != DBUS_TYPE_STRING) goto next_entry;
+            p_dbus_message_iter_get_basic( &entry, &key );
+            if (!p_dbus_message_iter_next( &entry ) || p_dbus_message_iter_get_arg_type( &entry ) != DBUS_TYPE_VARIANT) goto next_entry;
+            p_dbus_message_iter_recurse( &entry, &var );
+            type = p_dbus_message_iter_get_arg_type( &var );
+            if (!strcmp( key, "updates" )) read_update_items( &var, &params->status );
+            else if (!strcmp( key, "history" )) read_update_history( &var, &params->status );
+            else if (type == DBUS_TYPE_UINT32)
+            {
+                dbus_uint32_t u = 0;
+                p_dbus_message_iter_get_basic( &var, &u );
+                if (!strcmp( key, "mode" )) params->status.mode = u;
+                else if (!strcmp( key, "day" )) params->status.day = u;
+                else if (!strcmp( key, "hour" )) params->status.hour = u;
+                else if (!strcmp( key, "progress_percent" )) params->status.progress_percent = u > 100 ? 100 : u;
+            }
+            else if (type == DBUS_TYPE_BOOLEAN)
+            {
+                dbus_bool_t b = FALSE;
+                p_dbus_message_iter_get_basic( &var, &b );
+                if (!strcmp( key, "can_configure" )) params->status.can_configure = b != 0;
+                else if (!strcmp( key, "has_updates" )) params->status.has_updates = b != 0;
+                else if (!strcmp( key, "index_stale" )) params->status.index_stale = b != 0;
+                else if (!strcmp( key, "restart_required" )) params->status.restart_required = b != 0;
+                else if (!strcmp( key, "ready_to_install" )) params->status.ready_to_install = b != 0;
+                else if (!strcmp( key, "can_cancel" )) params->status.can_cancel = b != 0;
+            }
+            else if (type == DBUS_TYPE_INT64)
+            {
+                dbus_int64_t x = 0;
+                p_dbus_message_iter_get_basic( &var, &x );
+                if (!strcmp( key, "last_check" )) params->status.last_check = x;
+            }
+            else if (type == DBUS_TYPE_UINT64)
+            {
+                dbus_uint64_t t = 0;
+                p_dbus_message_iter_get_basic( &var, &t );
+                if (!strcmp( key, "downloaded_bytes" )) params->status.downloaded_bytes = t;
+                else if (!strcmp( key, "total_bytes" )) params->status.total_bytes = t;
+            }
+            else if (type == DBUS_TYPE_STRING)
+            {
+                const char *s = "";
+                p_dbus_message_iter_get_basic( &var, &s );
+                if (!s) s = "";
+                if (!strcmp( key, "state" )) snprintf( params->status.state, sizeof(params->status.state), "%s", s );
+                else if (!strcmp( key, "install_mode" )) snprintf( params->status.install_mode, sizeof(params->status.install_mode), "%s", s );
+                else if (!strcmp( key, "current_item" )) snprintf( params->status.current_item, sizeof(params->status.current_item), "%s", s );
+                else if (!strcmp( key, "error_code" )) snprintf( params->status.error_code, sizeof(params->status.error_code), "%s", s );
+                else if (!strcmp( key, "error_detail" )) snprintf( params->status.error_detail, sizeof(params->status.error_detail), "%s", s );
+            }
+        next_entry:
+            p_dbus_message_iter_next( &arr );
+        }
+    }
+    p_dbus_message_unref( reply );
+    if (params->status.mode > WEX_UPDATE_MODE_AUTO) params->status.mode = WEX_UPDATE_MODE_OFF;
+    if (params->status.day > 7) params->status.day = 0;
+    if (params->status.hour > 23) params->status.hour = 3;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS update_set_settings( void *args )
+{
+    struct update_settings_params *params = args;
+    DBusMessage *msg;
+    dbus_uint32_t mode = params->mode, day = params->day, hour = params->hour;
+    dbus_bool_t interactive = TRUE;
+
+    msg = load_dbus() ? p_dbus_message_new_method_call( UPDATE_DEST, UPDATE_PATH, UPDATE_IFACE, "SetSettings" ) : NULL;
+    if (msg) p_dbus_message_append_args( msg, DBUS_TYPE_UINT32, &mode, DBUS_TYPE_UINT32, &day,
+                                         DBUS_TYPE_UINT32, &hour, DBUS_TYPE_BOOLEAN, &interactive,
+                                         DBUS_TYPE_INVALID );
+    params->err = call_bus( msg, NULL, params->message, sizeof(params->message) );
+    if (msg) p_dbus_message_unref( msg );
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS update_simple_call( struct update_action_params *params, const char *method )
+{
+    DBusMessage *msg;
+
+    msg = load_dbus() ? p_dbus_message_new_method_call( UPDATE_DEST, UPDATE_PATH, UPDATE_IFACE, method ) : NULL;
+    params->err = call_system( msg, NULL );
+    if (msg) p_dbus_message_unref( msg );
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS update_check( void *args )
+{
+    return update_simple_call( args, "Check" );
+}
+
+static NTSTATUS update_download( void *args )
+{
+    return update_simple_call( args, "Download" );
+}
+
+static NTSTATUS update_install( void *args )
+{
+    struct update_action_params *params = args;
+    const char *action = params->value == WEX_UPDATE_INSTALL_OFF ? "off" : "restart";
+    DBusMessage *msg;
+
+    msg = load_dbus() ? p_dbus_message_new_method_call( UPDATE_DEST, UPDATE_PATH, UPDATE_IFACE, "InstallAtRestart" ) : NULL;
+    if (msg) p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &action, DBUS_TYPE_INVALID );
+    params->err = call_system( msg, NULL );
+    if (msg) p_dbus_message_unref( msg );
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS update_cancel( void *args )
+{
+    return update_simple_call( args, "Cancel" );
+}
+
 /* ------------------------------------------------------------------ Startup and Recovery: org.wineexplorer.Boot1 */
 
 #define BOOT_DEST  "org.wineexplorer.Boot1"
@@ -940,11 +1214,17 @@ static void logged_on_users( char *out, size_t size )
     p_dbus_message_unref( reply );
 }
 
+static void one_line( char *text )
+{
+    for (; *text; text++) if (*text == '\t' || *text == '\n') *text = ' ';
+}
+
 /* The accounts the logon screen offers: AccountsService's cached users without system accounts and without locked
  * ones (they cannot log on; XP leaves disabled accounts off the Welcome screen too, and the built-in Administrator
  * stays locked while it has no password), one per line as "name\treal name\ticon file\tlogged on (0 or 1)\tsession"
  * (the session LightDM saved for the account, AccountsService's XSession, which may be empty). needed gets the size
- * including the terminating NUL. */
+ * including the terminating NUL. An account that is not in this list cannot log on at all, so a tab or a line break
+ * in a full name, which users may be able to set for themselves, becomes a space (B350). */
 static NTSTATUS users_list( void *args )
 {
     struct users_list_params *params = args;
@@ -981,8 +1261,10 @@ static NTSTATUS users_list( void *args )
             p_dbus_message_iter_get_basic( &arr, &path );
             p_dbus_message_iter_next( &arr );
             if (get_properties( "org.freedesktop.Accounts", path, "org.freedesktop.Accounts.User", props, ARRAYSIZE(props) )
-                || system || locked || !name[0] || strpbrk( name, "\t\n" ) || strpbrk( real, "\t\n" ) || strpbrk( icon, "\t\n" ))
+                || system || locked || !name[0] || strpbrk( name, "\t\n" ))
                 continue;
+            one_line( real );
+            if (strpbrk( icon, "\t\n" )) icon[0] = 0;
             if (strpbrk( session, "\t\n" )) session[0] = 0;
             snprintf( key, sizeof(key), "\n%s\n", name );
             n = snprintf( line, sizeof(line), "%s\t%s\t%s\t%d\t%s\n", name, real, icon, strstr( logged, key ) != NULL,
@@ -1465,6 +1747,12 @@ static NTSTATUS net_connect_wifi( void *args )
 
     params->ssid[sizeof(params->ssid) - 1] = 0;
     params->passphrase[sizeof(params->passphrase) - 1] = 0;
+    if (!wex_utf8_valid( params->passphrase ))   /* a repaired key would only be a wrong one */
+    {
+        memset( params->passphrase, 0, sizeof(params->passphrase) );
+        params->err = ERROR_INVALID_PARAMETER;
+        return STATUS_SUCCESS;
+    }
     if (!load_dbus() || !nm_first_wifi( dev, sizeof(dev) )) { params->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
 
     msg = p_dbus_message_new_method_call( NM_DEST, NM_PATH, NM_IFACE, "AddAndActivateConnection" );
@@ -2122,8 +2410,94 @@ STUB( root_pass_set, struct root_pass_set_params )
 STUB( user_create, struct user_create_params )
 STUB( user_set_session, struct user_set_session_params )
 STUB( console_session, struct console_session_params )
+STUB( update_status, struct update_status_params )
+STUB( update_set_settings, struct update_settings_params )
+STUB( update_check, struct update_action_params )
+STUB( update_download, struct update_action_params )
+STUB( update_install, struct update_action_params )
+STUB( update_cancel, struct update_action_params )
 
 #endif
+
+static BOOL is_safe_xkb_token( const char *s, BOOL allow_empty )
+{
+    size_t i;
+    if (!s || !s[0]) return allow_empty;
+    if (s[0] == '-') return FALSE;
+    for (i = 0; s[i]; ++i)
+    {
+        char c = s[i];
+        BOOL ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                  (c >= '0' && c <= '9') || c == '_' || c == '-' ||
+                  c == ',' || c == ':';
+        if (!ok) return FALSE;
+    }
+    return TRUE;
+}
+
+/* Apply XKB layout immediately to the current X11 display via setxkbmap (no shell). */
+static NTSTATUS keyboard_set_now( void *args )
+{
+    struct keyboard_set_now_params *params = args;
+    const char *model;
+    char *argv[12];
+    int argc = 0, status = 0;
+    pid_t pid, r;
+
+    params->model[sizeof(params->model) - 1] = 0;
+    params->layout[sizeof(params->layout) - 1] = 0;
+    params->variant[sizeof(params->variant) - 1] = 0;
+    params->options[sizeof(params->options) - 1] = 0;
+
+    model = params->model[0] ? params->model : "pc105";
+    if (!is_safe_xkb_token( model, FALSE ) ||
+        !is_safe_xkb_token( params->layout, FALSE ) ||
+        !is_safe_xkb_token( params->variant, TRUE ) ||
+        !is_safe_xkb_token( params->options, TRUE ))
+    {
+        params->err = ERROR_INVALID_PARAMETER;
+        return STATUS_SUCCESS;
+    }
+
+    argv[argc++] = (char *)"setxkbmap";
+    argv[argc++] = (char *)"-model";
+    argv[argc++] = (char *)model;
+    argv[argc++] = (char *)"-layout";
+    argv[argc++] = params->layout;
+    argv[argc++] = (char *)"-variant";
+    argv[argc++] = params->variant;
+    /* Clear existing options first so toggling back from a non-Latin pair removes grp:alt_shift_toggle. */
+    argv[argc++] = (char *)"-option";
+    argv[argc++] = (char *)"";
+    if (params->options[0])
+    {
+        argv[argc++] = (char *)"-option";
+        argv[argc++] = params->options;
+    }
+    argv[argc] = NULL;
+
+    pid = fork();
+    if (pid < 0)
+    {
+        params->err = ERROR_GEN_FAILURE;
+        return STATUS_SUCCESS;
+    }
+    if (pid == 0)
+    {
+        execv( "/usr/bin/setxkbmap", argv );
+        if (errno == ENOENT) execv( "/bin/setxkbmap", argv );
+        _exit( errno == ENOENT ? 127 : 126 );
+    }
+    do {
+        r = waitpid( pid, &status, 0 );
+    } while (r < 0 && errno == EINTR);
+
+    if (r < 0) params->err = ERROR_GEN_FAILURE;
+    else if (WIFEXITED( status ) && WEXITSTATUS( status ) == 0) params->err = ERROR_SUCCESS;
+    else if (WIFEXITED( status ) && WEXITSTATUS( status ) == 127) params->err = ERROR_FILE_NOT_FOUND;
+    else params->err = ERROR_GEN_FAILURE;
+    return STATUS_SUCCESS;
+}
 
 static NTSTATUS host_watch_start( void *args )
 {
@@ -2183,7 +2557,7 @@ static NTSTATUS host_watch_next( void *args )
                 p_dbus_connection_close( change_bus );
                 p_dbus_connection_unref( change_bus );
                 change_bus = NULL;
-                params->changes |= WEX_HOST_CHANGE_NETWORK | WEX_HOST_CHANGE_POWER;
+                params->changes |= WEX_HOST_CHANGE_NETWORK | WEX_HOST_CHANGE_POWER | WEX_HOST_CHANGE_UPDATE;
             }
         }
 #endif
@@ -2215,7 +2589,7 @@ static NTSTATUS host_watch_next( void *args )
         /* Bus recovery is the only timed wake, and never polls service state. */
         if (!ret && !change_bus && change_connect())
         {
-            params->changes = WEX_HOST_CHANGE_NETWORK | WEX_HOST_CHANGE_POWER;
+            params->changes = WEX_HOST_CHANGE_NETWORK | WEX_HOST_CHANGE_POWER | WEX_HOST_CHANGE_UPDATE;
             return STATUS_SUCCESS;
         }
 #endif

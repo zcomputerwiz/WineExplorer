@@ -1311,6 +1311,7 @@ NTSTATUS x11_wm_focus( void *args )
 
     if (!begin_call( &params->err )) return STATUS_SUCCESS;
     params->err = ERROR_SUCCESS;
+    compose_active( params->window );
     focus_window = params->window;
     focus_lost = FALSE;
     client = find_client( params->window );

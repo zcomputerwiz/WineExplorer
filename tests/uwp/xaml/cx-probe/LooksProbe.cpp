@@ -7,6 +7,11 @@
 // the recorder takes the foreground for a moment: acrylic then shows its fallback colour on Windows.
 #include "pch.h"
 #include <vector>
+#include <roapi.h>
+#include <wrl/wrappers/corewrappers.h>
+#pragma comment(lib, "runtimeobject.lib")
+
+namespace Wrappers = Microsoft::WRL::Wrappers;
 
 using namespace XamlProbe;
 using namespace Platform;
@@ -326,8 +331,88 @@ static void RunTips()
     timer->Start();
 }
 
+/* With LocalState\facts.txt: small questions with one answer each, logged, then the program closes.
+ * inner: what a composable factory gives as the inner object when there is no outer one (C#/WinRT releases it always).
+ * null setting: a setting set to null, there before or not; only this program's own settings, removed again. */
+struct __declspec(uuid("ae814041-c531-43b4-bf99-12f506f7b01c")) IGridFactoryAbi : ::IInspectable
+{
+    virtual HRESULT __stdcall CreateInstance(::IInspectable* outer, ::IInspectable** inner, ::IInspectable** result) = 0;
+};
+struct __declspec(uuid("c1b81cc0-57cd-4f2f-b0a9-e1801b28f76b")) IPropertyMetadataFactoryAbi : ::IInspectable
+{
+    virtual HRESULT __stdcall CreateInstanceWithDefaultValue(::IInspectable* value, ::IInspectable* outer, ::IInspectable** inner, ::IInspectable** result) = 0;
+};
+
+static void LogInner(const wchar_t* name, HRESULT hr, ::IInspectable* inner, ::IInspectable* result)
+{
+    wchar_t text[200];
+    ::IUnknown *a = nullptr, *b = nullptr;
+    HSTRING cls = nullptr;
+    if (inner) inner->QueryInterface(__uuidof(::IUnknown), (void**)&a);
+    if (result) result->QueryInterface(__uuidof(::IUnknown), (void**)&b);
+    if (inner) inner->GetRuntimeClassName(&cls);
+    swprintf_s(text, L"facts inner %s: %08lx, inner %s, same pointer %d, same object %d, class %s", name, hr, inner ? L"there" : L"null",
+               inner == result, a == b, WindowsGetStringRawBuffer(cls, nullptr));
+    Log(ref new String(text));
+    WindowsDeleteString(cls);
+    if (a) a->Release();
+    if (b) b->Release();
+    if (inner) { swprintf_s(text, L"facts inner %s: references left %lu", name, inner->Release()); Log(ref new String(text)); }
+    if (result) { swprintf_s(text, L"facts result %s: references left %lu", name, result->Release()); Log(ref new String(text)); }
+}
+
+static String^ Settings(String^ what, Windows::Foundation::Collections::IPropertySet^ values, Object^ value)
+{
+    String^ line = L"facts null setting " + what + L": ";
+    try { line += L"Insert replaced " + values->Insert(L"facts", value).ToString(); }
+    catch (Exception^ e) { line += L"Insert failed " + e->HResult.ToString(); }
+    line += L", HasKey " + values->HasKey(L"facts").ToString() + L", size " + values->Size.ToString();
+    try { line += values->Lookup(L"facts") ? L", Lookup a value" : L", Lookup null"; }
+    catch (Exception^ e) { line += L", Lookup failed " + e->HResult.ToString(); }
+    return line;
+}
+
+static void RunFacts()
+{
+    ::IInspectable *inner = nullptr, *result = nullptr;
+    IGridFactoryAbi* grid = nullptr;
+    IPropertyMetadataFactoryAbi* metadata = nullptr;
+    HRESULT hr = RoGetActivationFactory(Wrappers::HStringReference(L"Windows.UI.Xaml.Controls.Grid").Get(), __uuidof(IGridFactoryAbi), (void**)&grid);
+    if (SUCCEEDED(hr)) { hr = grid->CreateInstance(nullptr, &inner, &result); grid->Release(); }
+    LogInner(L"Grid", hr, inner, result);
+    inner = result = nullptr;
+    hr = RoGetActivationFactory(Wrappers::HStringReference(L"Windows.UI.Xaml.PropertyMetadata").Get(), __uuidof(IPropertyMetadataFactoryAbi), (void**)&metadata);
+    if (SUCCEEDED(hr)) { hr = metadata->CreateInstanceWithDefaultValue(nullptr, nullptr, &inner, &result); metadata->Release(); }
+    LogInner(L"PropertyMetadata", hr, inner, result);
+
+    auto local = Windows::Storage::ApplicationData::Current->LocalSettings;
+    local->Values->Remove(L"facts");
+    Log(Settings(L"not there before", local->Values, nullptr));
+    Log(Settings(L"a value", local->Values, 1));
+    Log(Settings(L"there before", local->Values, nullptr));
+    local->Values->Remove(L"facts");
+    auto composite = ref new Windows::Storage::ApplicationDataCompositeValue();
+    Log(Settings(L"composite", composite, nullptr));
+    Log(L"facts exit");
+
+    Window::Current->Content = ref new Grid();
+    Window::Current->Activate();
+    timer = ref new DispatcherTimer();
+    TimeSpan span;
+    span.Duration = 20000000;
+    timer->Interval = span;
+    timer->Tick += ref new EventHandler<Object^>([](Object^, Object^) { Application::Current->Exit(); });
+    timer->Start();
+}
+
 bool XamlProbe::RunLooksSession()
 {
+    auto folder = Windows::Storage::ApplicationData::Current->LocalFolder->Path;
+    if (GetFileAttributesW((folder + L"\\facts.txt")->Data()) != INVALID_FILE_ATTRIBUTES)
+    {
+        RunFacts();
+        return true;
+    }
     if (GetFileAttributesW((Windows::Storage::ApplicationData::Current->LocalFolder->Path + L"\\tips.txt")->Data()) != INVALID_FILE_ATTRIBUTES)
     {
         RunTips();

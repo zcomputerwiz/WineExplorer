@@ -295,3 +295,85 @@ PASS (Bob desktop 5 s after logon); screenshots in /tmp/vmtest/gemini-wow64-test
   - `docs/ASSETS.md` (updated rip-check verification and cursor sources)
   - `docs/STOCK_CHANGES.md` (documented `user32` cursor reset and `shell32` module icon override)
   - `docs/iconpacks/fluent.md` & `docs/iconpacks/fluent-preview.png` (regenerated icon provenance)
+
+---
+
+## Visual style (2026-12-24)
+
+`src/resources/themes/fluent-open` is an open visual style for the Fluent theme, in the light look of Windows 11, with the dark parts for
+programs that ask for them:
+
+- `textfiles/NormalFluent.INI`: colours, fonts and sizes, as measured on Windows 11 with `scripts/style-numbers-probe.c`.
+- `parts.py`: draws the pictures of the parts as SVG when the style is built. They are our own drawings from the measured
+  sizes and colours; nothing is copied or traced. Borders are one pixel at every scale, as on Windows; check boxes, radio
+  buttons and arrows have a picture for each scale (96, 120, 144, 192, 240, 288 DPI).
+- `Fluent.theme`: the theme file. `scripts/build_iconpack.py` adds the icon pack and the cursors.
+- `installer/package-wine.sh` builds `Fluent.msstyles` beside the icon pack.
+
+What it has: push buttons, check boxes, radio buttons, group boxes, command links, edits, combo boxes (slice 1); scroll bars
+and tabs (slice 2); headers, tree glyphs, status bars, tool bars, spin buttons, progress and track bars, menus, tool tips,
+the items of lists and trees, and task dialogs (slice 3); the dark parts (slice 4).
+
+- **Scroll bars** are a thin line without arrows. While the mouse is on the bar, or holds its thumb, the line is thick and
+  the arrows show, as on Windows 11. The width of both follows the scale. The arrows grow with the scale too; Windows 11 keeps
+  them at one size from 144 DPI on.
+- **Tabs** at the top are flat with a line around them. Tabs at the side or below are drawn as with Windows Classic, as
+  Wine does for every theme.
+
+- **Menus** have the measures of Windows 11: a row is 7 pixels higher than its text, the text starts at 35. The item under the
+  mouse is filled; the item that the keyboard chose has a black outline. Differences: Windows fills the first item of a
+  submenu that the right arrow key opened, here it has the outline; the bar's items change under the mouse only while a menu
+  is open; the arrows of a menu that scrolls look as before.
+- **Tool tips** have no window frame but the style's own. The title of a balloon is larger on Windows.
+- **Lists and trees** have the light blue selection only with `SetWindowTheme(hwnd, L"Explorer", NULL)`, as on Windows; all
+  others keep the highlight colour. Windows draws the lines of the header on through the rows of such a list; here they end at
+  the header. Compared with Windows: report view with whole-row selection, 96 DPI. Not compared: the icon views, trees with
+  `TVS_TRACKSELECT`, and menus, tool tips and lists at higher DPI (looked at with 144 only).
+- **Task dialogs** have the white panel, the blue instruction and the line above the buttons. The arrangement of the controls is
+  Wine's own: Windows leaves more room above and below the panel, has smaller buttons without a dotted line when the dialog opens, and
+  round icons in newer colours.
+- **Dark parts:** `SetWindowTheme(hwnd, L"DarkMode_Explorer", NULL)` gives dark buttons, edits, scroll bars, trees and tool tips,
+  `DarkMode_CFD` dark combo boxes and edits, `DarkMode_ItemsView` dark lists and headers. This works for every program, as on Windows.
+  `SetPreferredAppMode`, `AllowDarkModeForWindow` and their queries (ordinals of `uxtheme`) follow the rules measured on Windows 11
+  (`scripts/dark-mode-probe.c`): while the applications are set to dark, the windows that a program allows get the dark parts for
+  their usual names, and its popup menus are dark. The Fluent theme itself stays light: no switch for a dark desktop yet.
+  Differences: the text of dark radio buttons is white here, on Windows it stays black; an edit without anything to scroll sideways
+  shows no arrows in its disabled bar, a disabled scroll bar control shows them, and on Windows it is the other way round. Windows 11
+  also has the newer names `DarkMode_DarkTheme` and `DarkMode_Explorer` for tabs, tool bars, combo boxes and progress bars; here they are light.
+- **Transition times:** the style has those of Windows 11 for push buttons, edits, combo boxes and spin buttons, for programs that ask
+  (`GetThemeTransitionDuration`). Nothing fades here: `BeginBufferedAnimation` is a stub in Wine.
+- **Tool bars:** the arrow of a button with `BTNS_WHOLEDROPDOWN` is still the old triangle, and the text of a disabled button
+  is embossed.
+- `scripts/control-layout-probe.c` writes the measures and pictures of menus, tool tips, lists and trees, for a comparison, `scripts/task-dialog-probe.c`
+  pictures of three task dialogs.
+
+- **Window frames** are not in the style: `uxtheme` draws them (`FrameStyle`).
+- **The taskbar and the Start menu** stay as they were with Fluent. `theme_is_visual_styles_active()` (`themeui.dll`) says
+  yes only for a style with a taskbar part, so the shell does not take the style's push button for its Start button.
+- **Desktop colour**: the blue of the theme file. Windows 11 has black there, under its wallpaper.
+- **Not there**: the fading between two states (Windows: 100 to 225 ms); Wine's controls do not do that for any theme.
+- **Changing themes**: a theme file without `ColorizationColor` takes back the frame colour that the theme before it set, and the open
+  Luna and Aero styles define every system colour, so nothing of Fluent is left after the way back.
+
+## High contrast (2026-12-24)
+
+`HighContrastBlack.theme` and `HighContrastWhite.theme` are themes without a visual style, as high contrast is on Windows: programs see no
+active style, and everything is drawn from the system colours. The values are those that `GetSysColor` gives on Windows 11 for the two
+schemes. `[VisualStyles] HighContrast=3` (black) or `4` (white) marks such a theme.
+
+- **The flag and the theme belong together.** Choosing one of the themes sets the flag that programs read with `SPI_GETHIGHCONTRAST`; choosing
+  another takes it back. A program that calls `SPI_SETHIGHCONTRAST` only sets the flag: the taskbar hears of it and applies the
+  theme (`theme_follow_high_contrast()`, `themeui.dll`). The theme before it is kept in `Themes\HighContrast\Pre-High Contrast Scheme`,
+  for the way back. Windows 11 keeps the flag and the scheme's name for good and switches the theme even when the program passes neither
+  `SPIF_UPDATEINIFILE` nor `SPIF_SENDCHANGE` (measured), and so do we. A taskbar that starts looks once whether flag and theme agree. A
+  theme file with `HighContrast=1` or `2` has the name "High Contrast #1" or "#2" in the flag and stays.
+- **Frames** (`uxtheme`, `paint_high_contrast_nc`): caption and borders in the caption's colour, a line around them, square corners, buttons in
+  the colours of push buttons. Every window with a caption has the width of a sizing frame, dialogs too, except in programs for a Windows
+  before Vista. **Menus** (`win32u`): the window's colour, a line around them, and boxes round check marks.
+- **Differences from Windows 11:** no shadow round windows (Windows keeps it); the pressed look of a caption button and the glyphs of maximized
+  windows are not measured; menu rows are as high as Windows Classic's, Windows keeps those of its style; the menu highlight and the second
+  colours of the captions are the first ones' (Windows gives 800080 and 008000 there, which nothing in its own look shows). Programs
+  that are open keep the frame's sizes of the theme before, as with every change of theme (BINT-96).
+- **The way back:** sizes and colours from before are kept in `Themes\HighContrast` (`WineSizes`, `WineColors`).
+- **Not there:** the key combination (left Alt, left Shift, Print Screen), a page in the control panel, the schemes with other colours.
+- `scripts/high-contrast-probe.c` shows the state, and switches high contrast as a program does. Test: `scripts/wexbuild-root/x11-high-contrast.sh`.

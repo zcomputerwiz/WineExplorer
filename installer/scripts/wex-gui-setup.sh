@@ -30,13 +30,22 @@ wex_setup_start_xorg
 RES=$(wex_setup_resolution)
 echo "Detected display resolution: $RES"
 
-# Run setup.exe inside dedicated wine prefix as wexsetup
+# Run setup.exe inside dedicated wine prefix as wexsetup.
+# Do not remove staged keyboard/locale/location files so an interrupted Setup resumes from the user's choice.
 rm -f /etc/wineexplorer/setup/owner /etc/wineexplorer/setup/workgroup
 wex_setup_run "GUI-mode Setup" Setup /etc/wineexplorer/setup/stage-gui-done "$RES" setup.exe -newsetup
 
 # setup.exe stages these settings; publish them with root ownership for their consumers.
 wex_setup_publish owner
 wex_setup_publish workgroup
+wex_setup_publish keyboard
+wex_setup_publish locale
+wex_setup_publish location
+if [ -x /usr/local/sbin/wex-apply-regional ]; then
+    /usr/local/sbin/wex-apply-regional \
+        --keyboard-file /etc/wineexplorer/keyboard \
+        --locale-file /etc/wineexplorer/locale || echo "Regional settings application failed"
+fi
 
 # Template prefix for new users (AccountsService copies /etc/skel into each new home): their first logon then
 # does not build a prefix.  The runner's own profile folder is dropped; Wine creates each user's on first use.

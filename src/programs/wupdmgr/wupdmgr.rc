@@ -1,0 +1,63 @@
+/*
+ * WineExplorer Desktop Environment - Windows Update Resources (wupdmgr.exe)
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ */
+
+#include "resource.h"
+
+#pragma makedep po
+
+LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
+
+/* @makedep: wupdmgr.ico */
+ICO_MAIN ICON "wupdmgr.ico"
+
+IDD_WUPDMGR DIALOGEX 0, 0, 360, 290
+STYLE DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME
+CAPTION "Windows Update"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON            ICO_MAIN, IDC_WU_ICON, 10, 10, 24, 24
+    LTEXT           "Windows Update", IDC_WU_HEADLINE, 42, 10, 286, 12
+    LTEXT           "Checking update service...", IDC_WU_SUBTITLE, 42, 24, 286, 11
+    ICON            "", IDC_WU_ADMIN_ICON, 334, 14, 16, 16
+
+    EDITTEXT        IDC_WU_NOTICE, 10, 42, 340, 32, ES_MULTILINE | ES_READONLY | NOT WS_TABSTOP, WS_EX_STATICEDGE
+
+    CONTROL         "", IDC_WU_TABS, "SysTabControl32", TCS_TABS | WS_TABSTOP, 10, 80, 340, 150
+
+    CONTROL         "", IDC_WU_UPDATES_LIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 18, 98, 324, 82
+    LTEXT           "What is new:", IDC_WU_WHATSNEW_LBL, 18, 184, 324, 9
+    EDITTEXT        IDC_WU_WHATSNEW, 18, 194, 324, 30, ES_MULTILINE | ES_READONLY | WS_VSCROLL | WS_BORDER
+
+    CONTROL         "", IDC_WU_HISTORY_LIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | WS_BORDER | WS_TABSTOP, 18, 98, 324, 126
+
+    CONTROL         "", IDC_WU_PROGRESS, "msctls_progress32", PBS_SMOOTH, 10, 236, 340, 11
+    LTEXT           "", IDC_WU_PROGRESS_TXT, 10, 249, 340, 11
+
+    PUSHBUTTON      "&Check now", IDC_WU_CHECK_BTN, 10, 266, 56, 15
+    PUSHBUTTON      "&Download", IDC_WU_DOWNLOAD_BTN, 70, 266, 54, 15
+    PUSHBUTTON      "&Install...", IDC_WU_INSTALL_BTN, 128, 266, 50, 15
+    PUSHBUTTON      "Ca&ncel", IDC_WU_CANCEL_BTN, 182, 266, 44, 15
+    PUSHBUTTON      "&Settings...", IDC_WU_SETTINGS_BTN, 248, 266, 52, 15
+    PUSHBUTTON      "Cl&ose", IDC_WU_CLOSE_BTN, 304, 266, 46, 15
+END
+
+IDD_INSTALL_CHOICE DIALOGEX 0, 0, 252, 102
+STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Install Updates"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON            ICO_MAIN, -1, 10, 12, 20, 20
+    LTEXT           "Updates are downloaded and ready to install. Installation happens when nothing is running, before your desktop starts again.\n\nWhen would you like to install them?", IDC_IC_TEXT, 40, 10, 202, 54
+    DEFPUSHBUTTON   "&Restart now", IDC_IC_RESTART_BTN, 10, 76, 68, 15
+    PUSHBUTTON      "&Shut down", IDC_IC_SHUTDOWN_BTN, 84, 76, 68, 15
+    PUSHBUTTON      "&Later", IDC_IC_LATER_BTN, 184, 76, 58, 15
+END
+
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+
+/* @makedep: wupdmgr.manifest */
+124 RT_MANIFEST wupdmgr.manifest
