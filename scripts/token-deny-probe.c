@@ -289,6 +289,27 @@ static int mode_serve( BOOL pipe, const WCHAR *name, const WCHAR *sddl, DWORD se
     return 0;
 }
 
+/* CreateFile asks for FILE_READ_ATTRIBUTES and SYNCHRONIZE as well, which an owner has no right to */
+static DWORD open_exactly( const WCHAR *path, DWORD access, HANDLE *handle )
+{
+    NTSTATUS (WINAPI *open)( HANDLE *, ACCESS_MASK, OBJECT_ATTRIBUTES *, IO_STATUS_BLOCK *, ULONG, ULONG );
+    ULONG (WINAPI *to_error)( NTSTATUS );
+    OBJECT_ATTRIBUTES attr = { sizeof(attr) };
+    UNICODE_STRING name;
+    IO_STATUS_BLOCK io;
+    WCHAR nt_path[220];
+
+    open = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), "NtOpenFile" );
+    to_error = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), "RtlNtStatusToDosError" );
+    swprintf( nt_path, 220, L"\\??\\pipe\\%ls", path + 9 );   /* behind \\.\pipe\ */
+    name.Buffer = nt_path;
+    name.Length = lstrlenW( nt_path ) * sizeof(WCHAR);
+    name.MaximumLength = name.Length + sizeof(WCHAR);
+    attr.ObjectName = &name;
+    attr.Attributes = OBJ_CASE_INSENSITIVE;
+    return to_error( open( handle, access, &attr, &io, FILE_SHARE_READ | FILE_SHARE_WRITE, 0 ));
+}
+
 static int mode_open( BOOL pipe, const WCHAR *name, DWORD access )
 {
     unsigned int i;
@@ -301,8 +322,12 @@ static int mode_open( BOOL pipe, const WCHAR *name, DWORD access )
         swprintf( path, 200, L"\\\\.\\pipe\\lrpc\\%ls", name );
         for (i = 0; i < 50; i++)  /* its one instance may still be with the client before */
         {
-            handle = CreateFileW( path, access, 0, NULL, OPEN_EXISTING, 0, NULL );
-            err = handle == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+            if (access & GENERIC_READ)
+            {
+                handle = CreateFileW( path, access, 0, NULL, OPEN_EXISTING, 0, NULL );
+                err = handle == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+            }
+            else err = open_exactly( path, access, &handle );
             if (err != ERROR_PIPE_BUSY) break;
             Sleep( 100 );
         }
