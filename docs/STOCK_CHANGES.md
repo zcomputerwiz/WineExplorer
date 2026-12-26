@@ -6,6 +6,17 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## kernelbase: CheckTokenMembership is an access check (Wine branch `claude/token-membership`, 2026-12-26)
+
+* `dlls/kernelbase/security.c`: `CheckTokenMembership()` asks the server for an access check (`NtAccessCheck`) with one entry for the SID. Stock Wine compared the token's
+  enabled groups, so a program that asked whether it runs as SYSTEM, or as a certain user, got "no".
+* Measured on Windows 11 with tokens of the probe's own, 32 and 64 bit: the user counts, unless it is for denial only; a restricted token needs the SID in both lists; a
+  write-restricted one does not; at the anonymous level the call fails (1346), for a primary token too (1309).
+* Still different: an AppContainer's token is a member of nothing on Windows; here its user and groups count, until the server checks the container's half as well. With NULL and a
+  restricted token on the thread Windows failed with 5 in the probe; here it answers.
+* Tests: `test_CheckTokenMembership` in `dlls/advapi32/tests/security.c`, which passes on Windows. In Wine six of its checks fail without the change and none with it, in both
+  widths. Eight sections of the suite about tokens, services and installers pass with it (wexgpo2, 2026-12-26).
+
 ## server: a described token keeps its user for denial only (BXSRV-45, Wine branch `claude/token-description-flags`, 2026-12-25)
 
 * `server/token.c`: `token_describe()` ends with a word of `WEX_TOKEN_DESC_*` flags when one is set, so far only for a user that counts for denial only (B201);
