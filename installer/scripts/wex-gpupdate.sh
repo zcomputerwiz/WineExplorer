@@ -36,8 +36,12 @@
 set -u
 
 # the shared library (scripts/lib/wex-common.sh): installed, else next to this script in the repository
-for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/lib/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/../../scripts/lib/wex-common.sh"; do [ -r "$wex_lib" ] && break; done
-. "$wex_lib"
+for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/lib/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/../../scripts/lib/wex-common.sh"; do
+    [ -r "$wex_lib" ] && . "$wex_lib" && declare -F wex_wine_overrides >/dev/null && break
+done
+# After an update that was cut off this script can be newer than the library: it needs one with the newest function, and does nothing without.
+declare -F wex_wine_overrides >/dev/null ||
+    { echo "wex-gpupdate: wex-common.sh is missing or older than this program (an update that was cut off?)" >&2; exit 1; }
 
 PRINT=0
 [ "${1:-}" = --print ] && PRINT=1

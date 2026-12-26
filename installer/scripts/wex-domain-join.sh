@@ -29,8 +29,17 @@
 set -u
 
 # the shared library (scripts/lib/wex-common.sh): installed, else in the repository this script is in
-for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/../../scripts/lib/wex-common.sh"; do [ -r "$wex_lib" ] && break; done
-. "$wex_lib"
+for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/../../scripts/lib/wex-common.sh"; do
+    [ -r "$wex_lib" ] && . "$wex_lib" && declare -F wex_wine_overrides >/dev/null && break
+done
+# After an update that was cut off this script can be newer than the library: it needs one with the newest function, and does nothing without.
+if ! declare -F wex_wine_overrides >/dev/null; then
+    wex_lib="wex-common.sh is missing or older than this program (an update that was cut off?): install wineexplorer-session again"
+    # (the services' caller reads an answer: ERROR_GEN_FAILURE)
+    case "${1:-}" in serve*) printf 'status=31\nmessage=%s\n' "$wex_lib"; exit 0 ;; esac
+    echo "wex-domain-join: $wex_lib" >&2
+    exit 1
+fi
 
 ETC=${WEX_JOIN_ETC:-/etc}
 HERE=$(dirname -- "$(readlink -f -- "$0")")

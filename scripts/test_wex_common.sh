@@ -520,6 +520,25 @@ else pass "sysrun.conf is read by the shared reader"; fi
 if bad=$(grep -nE ':-/var/lib/wineexplorer/machine|hook WEX_MACHINE_ROOT /' "$HERE"/*.sh "$HERE/../installer/scripts/"*.sh 2>/dev/null | grep -v '/wex-lastgood\.sh:\|/test_'); then
     fail "a machine root that sysrun.conf does not change: $bad"
 else pass "every script takes the machine root from sysrun.conf"; fi
+# the join, the leave and Group Policy do nothing without a library, and with one that is older than they are
+if [ -d "$HERE/../installer/scripts" ]; then
+    A="$TMPDIR/alone"; mkdir -p "$A/etc/samba" "$A/bin" "$A/old" "$A/none"
+    cp "$HERE/../installer/scripts/wex-domain-join.sh" "$HERE/../installer/scripts/wex-gpupdate.sh" "$A/bin/"
+    sed 's/^wex_wine_overrides()/wex_no_such()/' "$LIB" > "$A/old/wex-common.sh"
+    printf 'joined\n' > "$A/etc/samba/smb.conf"; printf 'first\n' > "$A/etc/samba/smb.conf.wex-pre-join"
+    before=$(cd "$A/etc" && find . -type f -exec md5sum {} + | sort)
+    for version in none old; do
+        for call in "wex-domain-join.sh join ad.example --user a --password-stdin" "wex-domain-join.sh leave --force" "wex-gpupdate.sh" "wex-gpupdate.sh --logon alice"; do
+            rc=0; out=$(WEX_LIB_DIR="$A/$version" WEX_JOIN_ETC="$A/etc" WEX_JOIN_NOROOT=1 WEX_JOIN_LOCK="$A/lock" WEX_GPO_LOCK="$A/lock" WEX_GPO_DUE="$A/due" WEX_GPO_STATE="$A/state" \
+                WEX_NO_STATE_REFRESH=1 WEX_ACCOUNTS_MAP="$A/map" WEX_S0_RUN=/bin/false WEX_MACHINE_ROOT="$A/machine" timeout 20 bash "$A/bin/"$call 2>&1 </dev/null) || rc=$?
+            if [ "$rc" = 1 ] && grep -q 'missing or older' <<<"$out" && [ "$(cd "$A/etc" && find . -type f -exec md5sum {} + | sort)" = "$before" ]; then
+                pass "the library: $version: $call"
+            else fail "the library: $version: $call: status $rc: $(tail -n 3 <<<"$out")"; fi
+        done
+    done
+    res=$(printf 'op=leave\n' | WEX_LIB_DIR="$A/none" WEX_JOIN_ETC="$A/etc" WEX_JOIN_NOROOT=1 bash "$A/bin/wex-domain-join.sh" serve) || true
+    if grep -qx 'status=31' <<<"$res" && grep -q '^message=.*missing or older' <<<"$res"; then pass "the library: the join service answers"; else fail "the library: the join service answers '$res'"; fi
+fi
 # the packages' scripts set up the machine root that sysrun.conf names, and setup tells the units about it
 PACKAGE="$HERE/../installer/package-wine.sh"
 if [ -f "$PACKAGE" ]; then
