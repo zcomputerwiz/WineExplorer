@@ -1,5 +1,10 @@
 [
  {
+  "path": "src/dlls/access.cpl/applet.ico",
+  "kind": "copy",
+  "source": "reactos/dll/cpl/access/resources/applet.ico"
+ },
+ {
   "path": "wine/dlls/comctl32/idi_dragarrow.ico",
   "kind": "draw",
   "source": "drawn by scripts/open_assets.py"
