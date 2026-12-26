@@ -309,7 +309,7 @@ static BOOL change_connect( void )
         "type='signal',sender='org.freedesktop.UPower',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',path='/org/freedesktop/UPower/devices/DisplayDevice'",
         "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.NetworkManager'",
         "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.UPower'",
-        "type='signal',interface='org.wineexplorer.Update1',member='Changed',path='/org/wineexplorer/Update1'",
+        "type='signal',sender='org.wineexplorer.Update1',interface='org.wineexplorer.Update1',member='Changed',path='/org/wineexplorer/Update1'",
         "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.wineexplorer.Update1'"
     };
     DBusError error;

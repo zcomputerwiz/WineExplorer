@@ -39,6 +39,13 @@
 #define WM_AU_STATUS  (WM_APP + 310)
 #define WM_AU_CHANGED (WM_APP + 311)
 
+struct wex_au_result
+{
+    LONG generation;
+    DWORD err;
+    WEX_UPDATE_STATUS status;
+};
+
 struct wex_au_ctx
 {
     LONG refs;
@@ -60,6 +67,7 @@ struct wex_au_ctx
     BOOL refreshing;
     BOOL refresh_again;
     LONG generation;
+    struct wex_au_result *pending;
     WEX_UPDATE_STATUS status;
     DWORD last_err;
 };
@@ -67,20 +75,15 @@ struct wex_au_ctx
 struct wex_au_job
 {
     struct wex_au_ctx *ctx;
+    HMODULE module;
     LONG generation;
-};
-
-struct wex_au_result
-{
-    LONG generation;
-    DWORD err;
-    WEX_UPDATE_STATUS status;
 };
 
 static inline void wex_au_ctx_release(struct wex_au_ctx *ctx)
 {
     if (InterlockedDecrement(&ctx->refs) == 0)
     {
+        if (ctx->pending) free(ctx->pending);
         if (ctx->hicon_main) DestroyIcon(ctx->hicon_main);
         if (ctx->hicon_ok) DestroyIcon(ctx->hicon_ok);
         if (ctx->hicon_warn) DestroyIcon(ctx->hicon_warn);
@@ -93,7 +96,9 @@ static inline DWORD WINAPI wex_au_fetch_thread(void *arg)
 {
     struct wex_au_job *job = arg;
     struct wex_au_ctx *ctx = job->ctx;
+    HMODULE module = job->module;
     struct wex_au_result *res = calloc(1, sizeof(*res));
+    struct wex_au_result *old = NULL;
     HWND target = NULL;
 
     if (res)
@@ -101,26 +106,30 @@ static inline DWORD WINAPI wex_au_fetch_thread(void *arg)
         res->generation = job->generation;
         res->err = WexUpdateStatus(&res->status);
     }
-    AcquireSRWLockShared(&ctx->lock);
+    AcquireSRWLockExclusive(&ctx->lock);
     target = ctx->hwnd;
-    ReleaseSRWLockShared(&ctx->lock);
     if (target && res)
     {
-        if (!PostMessageW(target, WM_AU_STATUS, 0, (LPARAM)res))
-            free(res);
+        old = ctx->pending;
+        ctx->pending = res;
+        res = NULL;
     }
-    else
-    {
-        free(res);
-    }
+    ReleaseSRWLockExclusive(&ctx->lock);
+    free(old);
+    free(res);
+    if (target)
+        PostMessageW(target, WM_AU_STATUS, 0, 0);
     free(job);
     wex_au_ctx_release(ctx);
+    if (module)
+        FreeLibraryAndExitThread(module, 0);
     return 0;
 }
 
 static inline void wex_au_start_refresh(struct wex_au_ctx *ctx)
 {
     struct wex_au_job *job;
+    HMODULE module = NULL;
     HANDLE thread;
 
     if (ctx->refreshing)
@@ -130,7 +139,14 @@ static inline void wex_au_start_refresh(struct wex_au_ctx *ctx)
     }
     job = calloc(1, sizeof(*job));
     if (!job) return;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                            (LPCWSTR)wex_au_fetch_thread, &module))
+    {
+        free(job);
+        return;
+    }
     job->ctx = ctx;
+    job->module = module;
     job->generation = InterlockedIncrement(&ctx->generation);
     InterlockedIncrement(&ctx->refs);
     ctx->refreshing = TRUE;
@@ -141,6 +157,7 @@ static inline void wex_au_start_refresh(struct wex_au_ctx *ctx)
         ctx->refreshing = FALSE;
         free(job);
         wex_au_ctx_release(ctx);
+        FreeLibrary(module);
         return;
     }
     CloseHandle(thread);
@@ -194,7 +211,7 @@ static inline void wex_au_update_header_icon(HWND hwnd, const struct wex_au_ctx 
         SendDlgItemMessageW(hwnd, IDC_AU_HEADER_ICON, STM_SETICON, (WPARAM)hicon, 0);
 }
 
-static inline void wex_au_populate_ui(HWND hwnd, const struct wex_au_ctx *ctx)
+static inline void wex_au_populate_ui(HWND hwnd, const struct wex_au_ctx *ctx, BOOL keep_choices)
 {
     WCHAR text[512], timebuf[64], errbuf[384];
     int radio = IDC_AU_RADIO_OFF;
@@ -202,9 +219,12 @@ static inline void wex_au_populate_ui(HWND hwnd, const struct wex_au_ctx *ctx)
 
     if (!ctx->have_status || ctx->last_err != ERROR_SUCCESS)
     {
-        CheckRadioButton(hwnd, IDC_AU_RADIO_AUTO, IDC_AU_RADIO_OFF, IDC_AU_RADIO_OFF);
-        SendDlgItemMessageW(hwnd, IDC_AU_DAY_COMBO, CB_SETCURSEL, 0, 0);
-        SendDlgItemMessageW(hwnd, IDC_AU_HOUR_COMBO, CB_SETCURSEL, 3, 0);
+        if (!keep_choices)
+        {
+            CheckRadioButton(hwnd, IDC_AU_RADIO_AUTO, IDC_AU_RADIO_OFF, IDC_AU_RADIO_OFF);
+            SendDlgItemMessageW(hwnd, IDC_AU_DAY_COMBO, CB_SETCURSEL, 0, 0);
+            SendDlgItemMessageW(hwnd, IDC_AU_HOUR_COMBO, CB_SETCURSEL, 3, 0);
+        }
         SetDlgItemTextW(hwnd, IDC_AU_STATUS_TEXT,
                         ctx->last_err ? wex_update_win32_error_sentence(ctx->last_err)
                                       : L"Checking update service...");
@@ -215,19 +235,22 @@ static inline void wex_au_populate_ui(HWND hwnd, const struct wex_au_ctx *ctx)
         return;
     }
 
-    switch (ctx->status.mode)
+    if (!keep_choices)
     {
-    case WEX_UPDATE_MODE_AUTO:     radio = IDC_AU_RADIO_AUTO; break;
-    case WEX_UPDATE_MODE_DOWNLOAD: radio = IDC_AU_RADIO_DOWNLOAD; break;
-    case WEX_UPDATE_MODE_NOTIFY:   radio = IDC_AU_RADIO_NOTIFY; break;
-    default:                       radio = IDC_AU_RADIO_OFF; break;
-    }
-    CheckRadioButton(hwnd, IDC_AU_RADIO_AUTO, IDC_AU_RADIO_OFF, radio);
+        switch (ctx->status.mode)
+        {
+        case WEX_UPDATE_MODE_AUTO:     radio = IDC_AU_RADIO_AUTO; break;
+        case WEX_UPDATE_MODE_DOWNLOAD: radio = IDC_AU_RADIO_DOWNLOAD; break;
+        case WEX_UPDATE_MODE_NOTIFY:   radio = IDC_AU_RADIO_NOTIFY; break;
+        default:                       radio = IDC_AU_RADIO_OFF; break;
+        }
+        CheckRadioButton(hwnd, IDC_AU_RADIO_AUTO, IDC_AU_RADIO_OFF, radio);
 
-    day = (ctx->status.day <= 7) ? (int)ctx->status.day : 0;
-    hour = (ctx->status.hour <= 23) ? (int)ctx->status.hour : 3;
-    SendDlgItemMessageW(hwnd, IDC_AU_DAY_COMBO, CB_SETCURSEL, day, 0);
-    SendDlgItemMessageW(hwnd, IDC_AU_HOUR_COMBO, CB_SETCURSEL, hour, 0);
+        day = (ctx->status.day <= 7) ? (int)ctx->status.day : 0;
+        hour = (ctx->status.hour <= 23) ? (int)ctx->status.hour : 3;
+        SendDlgItemMessageW(hwnd, IDC_AU_DAY_COMBO, CB_SETCURSEL, day, 0);
+        SendDlgItemMessageW(hwnd, IDC_AU_HOUR_COMBO, CB_SETCURSEL, hour, 0);
+    }
 
     if (!ctx->status.can_configure)
     {
@@ -308,7 +331,7 @@ static inline INT_PTR wex_au_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
             wex_update_format_hour(i, hbuf, ARRAY_SIZE(hbuf));
             SendDlgItemMessageW(hwnd, IDC_AU_HOUR_COMBO, CB_ADDSTRING, 0, (LPARAM)hbuf);
         }
-        wex_au_populate_ui(hwnd, ctx);
+        wex_au_populate_ui(hwnd, ctx, FALSE);
         ctx->subscribed = (WexHostSubscribe(hwnd, WM_AU_CHANGED, WEX_HOST_CHANGE_UPDATE) == ERROR_SUCCESS);
         wex_au_start_refresh(ctx);
         return TRUE;
@@ -320,11 +343,15 @@ static inline INT_PTR wex_au_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
 
     case WM_AU_STATUS:
     {
-        struct wex_au_result *res = (struct wex_au_result *)lparam;
-        if (ctx && res)
+        struct wex_au_result *res = NULL;
+        if (ctx)
         {
+            AcquireSRWLockExclusive(&ctx->lock);
+            res = ctx->pending;
+            ctx->pending = NULL;
+            ReleaseSRWLockExclusive(&ctx->lock);
             ctx->refreshing = FALSE;
-            if (res->generation == ctx->generation)
+            if (res && res->generation == ctx->generation)
             {
                 ctx->last_err = res->err;
                 ctx->have_status = (res->err == ERROR_SUCCESS);
@@ -332,9 +359,10 @@ static inline INT_PTR wex_au_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
                     ctx->status = res->status;
                 else
                     memset(&ctx->status, 0, sizeof(ctx->status));
-                ctx->dirty = FALSE;
-                SendMessageW(GetParent(hwnd), PSM_UNCHANGED, (WPARAM)hwnd, 0);
-                wex_au_populate_ui(hwnd, ctx);
+                /* Never overwrite user choices or clear dirty while an edit is pending */
+                if (!ctx->dirty)
+                    SendMessageW(GetParent(hwnd), PSM_UNCHANGED, (WPARAM)hwnd, 0);
+                wex_au_populate_ui(hwnd, ctx, ctx->dirty);
             }
             if (ctx->refresh_again) wex_au_start_refresh(ctx);
         }
@@ -350,8 +378,9 @@ static inline INT_PTR wex_au_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
         case IDC_AU_RADIO_DOWNLOAD:
         case IDC_AU_RADIO_NOTIFY:
         case IDC_AU_RADIO_OFF:
-            if (HIWORD(wparam) == BN_CLICKED && ctx->have_status && ctx->status.can_configure)
+            if (HIWORD(wparam) == BN_CLICKED && (!ctx->have_status || ctx->status.can_configure))
             {
+                CheckRadioButton(hwnd, IDC_AU_RADIO_AUTO, IDC_AU_RADIO_OFF, LOWORD(wparam));
                 ctx->dirty = TRUE;
                 wex_au_apply_enable(hwnd, ctx);
                 SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
@@ -360,7 +389,7 @@ static inline INT_PTR wex_au_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
 
         case IDC_AU_DAY_COMBO:
         case IDC_AU_HOUR_COMBO:
-            if (HIWORD(wparam) == CBN_SELCHANGE && ctx->have_status && ctx->status.can_configure)
+            if (HIWORD(wparam) == CBN_SELCHANGE && (!ctx->have_status || ctx->status.can_configure))
             {
                 ctx->dirty = TRUE;
                 SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
@@ -433,6 +462,7 @@ static inline INT_PTR wex_au_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
             }
             AcquireSRWLockExclusive(&ctx->lock);
             ctx->hwnd = NULL;
+            if (ctx->pending) { free(ctx->pending); ctx->pending = NULL; }
             ReleaseSRWLockExclusive(&ctx->lock);
             SetWindowLongPtrW(hwnd, DWLP_USER, 0);
             wex_au_ctx_release(ctx);

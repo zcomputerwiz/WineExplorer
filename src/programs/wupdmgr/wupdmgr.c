@@ -33,6 +33,14 @@ enum wu_op
     WU_OP_CANCEL
 };
 
+struct wu_result
+{
+    enum wu_op op;
+    LONG generation;
+    DWORD err;
+    WEX_UPDATE_STATUS status;
+};
+
 struct wu_ctx
 {
     LONG refs;
@@ -53,6 +61,8 @@ struct wu_ctx
     LONG generation;
     int tab;
     DWORD last_err;
+    struct wu_result *pending_status;
+    struct wu_result *pending_action;
     WEX_UPDATE_STATUS status;
 };
 
@@ -63,20 +73,32 @@ struct wu_job
     LONG generation;
 };
 
-struct wu_result
-{
-    enum wu_op op;
-    LONG generation;
-    DWORD err;
-    WEX_UPDATE_STATUS status;
-};
-
 static BOOL g_start_history = FALSE;
+static UINT g_activate_msg = 0;
+
+static const WCHAR WU_SINGLE_MUTEX[] = L"Local\\WineExplorer.WindowsUpdate.SingleInstance";
+static const WCHAR WU_ACTIVATE_MSG[] = L"WineExplorer.WindowsUpdate.Activate";
+static const WCHAR WU_WINDOW_PROP[]  = L"WexWindowsUpdate";
+
+static const char *wu_op_name(enum wu_op op)
+{
+    switch (op)
+    {
+    case WU_OP_CHECK:           return "check";
+    case WU_OP_DOWNLOAD:        return "download";
+    case WU_OP_INSTALL_RESTART:
+    case WU_OP_INSTALL_OFF:     return "install";
+    case WU_OP_CANCEL:          return "cancel";
+    default:                    return "settings";
+    }
+}
 
 static void wu_ctx_release(struct wu_ctx *ctx)
 {
     if (InterlockedDecrement(&ctx->refs) == 0)
     {
+        if (ctx->pending_status) free(ctx->pending_status);
+        if (ctx->pending_action) free(ctx->pending_action);
         if (ctx->bold_font) DeleteObject(ctx->bold_font);
         if (ctx->hicon_main) DestroyIcon(ctx->hicon_main);
         free(ctx);
@@ -88,7 +110,9 @@ static DWORD WINAPI wu_worker(void *arg)
     struct wu_job *job = arg;
     struct wu_ctx *ctx = job->ctx;
     struct wu_result *res = calloc(1, sizeof(*res));
+    struct wu_result *old = NULL;
     HWND target = NULL;
+    UINT msg = (job->op == WU_OP_STATUS) ? WM_WU_STATUS : WM_WU_ACTION;
 
     if (res)
     {
@@ -117,20 +141,28 @@ static DWORD WINAPI wu_worker(void *arg)
         }
     }
 
-    AcquireSRWLockShared(&ctx->lock);
+    AcquireSRWLockExclusive(&ctx->lock);
     target = ctx->hwnd;
-    ReleaseSRWLockShared(&ctx->lock);
-
     if (target && res)
     {
-        UINT msg = (job->op == WU_OP_STATUS) ? WM_WU_STATUS : WM_WU_ACTION;
-        if (!PostMessageW(target, msg, 0, (LPARAM)res))
-            free(res);
+        if (job->op == WU_OP_STATUS)
+        {
+            old = ctx->pending_status;
+            ctx->pending_status = res;
+        }
+        else
+        {
+            old = ctx->pending_action;
+            ctx->pending_action = res;
+        }
+        res = NULL;
     }
-    else
-    {
-        free(res);
-    }
+    ReleaseSRWLockExclusive(&ctx->lock);
+
+    free(old);
+    free(res);
+    if (target)
+        PostMessageW(target, msg, 0, 0);
     free(job);
     wu_ctx_release(ctx);
     return 0;
@@ -478,7 +510,9 @@ static void wu_populate(HWND hwnd, const struct wu_ctx *ctx)
     notice[0] = 0;
     if (is_waiting)
     {
-        lstrcpyW(headline, L"Restart required to finish installing");
+        lstrcpyW(headline, !strcmp(ctx->status.install_mode, "off")
+                               ? L"Shut down required to finish installing"
+                               : L"Restart required to finish installing");
         lstrcpynW(notice,
                   !strcmp(ctx->status.install_mode, "off")
                       ? L"Updates are scheduled to install the next time you shut down your computer."
@@ -587,6 +621,19 @@ static INT_PTR CALLBACK wupdmgr_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
 {
     struct wu_ctx *ctx = (struct wu_ctx *)GetWindowLongPtrW(hwnd, DWLP_USER);
 
+    if (g_activate_msg && msg == g_activate_msg && ctx)
+    {
+        if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+        if (wparam == 1)
+        {
+            ctx->tab = 1;
+            SendMessageW(GetDlgItem(hwnd, IDC_WU_TABS), TCM_SETCURSEL, 1, 0);
+            wu_switch_tab(hwnd, 1);
+        }
+        SetForegroundWindow(hwnd);
+        return TRUE;
+    }
+
     switch (msg)
     {
     case WM_INITDIALOG:
@@ -619,6 +666,7 @@ static INT_PTR CALLBACK wupdmgr_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
         /* Wine's built-in open LGPL elevation shield (wine/dlls/user32/resources/oic_shield.ico) */
         ctx->hicon_shield = LoadImageW(NULL, MAKEINTRESOURCEW(32518) /* IDI_SHIELD */, IMAGE_ICON, sm_cx, sm_cy, LR_SHARED);
         SetWindowLongPtrW(hwnd, DWLP_USER, (LONG_PTR)ctx);
+        SetPropW(hwnd, WU_WINDOW_PROP, (HANDLE)1);
 
         if (ctx->hicon_main)
         {
@@ -681,11 +729,15 @@ static INT_PTR CALLBACK wupdmgr_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
 
     case WM_WU_STATUS:
     {
-        struct wu_result *res = (struct wu_result *)lparam;
-        if (ctx && res)
+        struct wu_result *res = NULL;
+        if (ctx)
         {
+            AcquireSRWLockExclusive(&ctx->lock);
+            res = ctx->pending_status;
+            ctx->pending_status = NULL;
+            ReleaseSRWLockExclusive(&ctx->lock);
             ctx->refreshing = FALSE;
-            if (res->generation == ctx->generation)
+            if (res && res->generation == ctx->generation)
             {
                 ctx->last_err = res->err;
                 ctx->have_status = (res->err == ERROR_SUCCESS);
@@ -703,16 +755,20 @@ static INT_PTR CALLBACK wupdmgr_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
 
     case WM_WU_ACTION:
     {
-        struct wu_result *res = (struct wu_result *)lparam;
-        if (ctx && res)
+        struct wu_result *res = NULL;
+        if (ctx)
         {
+            AcquireSRWLockExclusive(&ctx->lock);
+            res = ctx->pending_action;
+            ctx->pending_action = NULL;
+            ReleaseSRWLockExclusive(&ctx->lock);
             ctx->busy_action = FALSE;
-            if (res->err != ERROR_SUCCESS && res->err != ERROR_CANCELLED)
+            if (res && res->err != ERROR_SUCCESS && res->err != ERROR_CANCELLED)
             {
-                MessageBoxW(hwnd, wex_update_win32_error_sentence(res->err),
+                MessageBoxW(hwnd, wex_update_action_error_sentence(res->err, wu_op_name(res->op)),
                             L"Windows Update", MB_OK | MB_ICONERROR);
             }
-            else if (res->err == ERROR_SUCCESS &&
+            else if (res && res->err == ERROR_SUCCESS &&
                      (res->op == WU_OP_INSTALL_RESTART || res->op == WU_OP_INSTALL_OFF))
             {
                 DWORD action = (res->op == WU_OP_INSTALL_OFF) ? WEX_POWER_SHUTDOWN : WEX_POWER_REBOOT;
@@ -797,7 +853,10 @@ static INT_PTR CALLBACK wupdmgr_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
             }
             AcquireSRWLockExclusive(&ctx->lock);
             ctx->hwnd = NULL;
+            if (ctx->pending_status) { free(ctx->pending_status); ctx->pending_status = NULL; }
+            if (ctx->pending_action) { free(ctx->pending_action); ctx->pending_action = NULL; }
             ReleaseSRWLockExclusive(&ctx->lock);
+            RemovePropW(hwnd, WU_WINDOW_PROP);
             SetWindowLongPtrW(hwnd, DWLP_USER, 0);
             wu_ctx_release(ctx);
         }
@@ -805,6 +864,16 @@ static INT_PTR CALLBACK wupdmgr_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
         return TRUE;
     }
     return FALSE;
+}
+
+static BOOL CALLBACK find_existing_wu(HWND hwnd, LPARAM lparam)
+{
+    if (GetPropW(hwnd, WU_WINDOW_PROP))
+    {
+        *(HWND *)lparam = hwnd;
+        return FALSE;
+    }
+    return TRUE;
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show)
@@ -820,13 +889,29 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show)
         .dwFlags = ACTCTX_FLAG_HMODULE_VALID | ACTCTX_FLAG_RESOURCE_NAME_VALID,
     };
     ULONG_PTR cookie = 0;
-    HANDLE context;
+    HANDLE context, mutex;
     BOOL activated;
-    HWND hwnd;
+    HWND hwnd, existing = NULL;
     MSG msg;
 
     if (cmdline && (wcsstr(cmdline, L"--history") || wcsstr(cmdline, L"/history")))
         g_start_history = TRUE;
+
+    g_activate_msg = RegisterWindowMessageW(WU_ACTIVATE_MSG);
+    mutex = CreateMutexW(NULL, FALSE, WU_SINGLE_MUTEX);
+    if (mutex && GetLastError() == ERROR_ALREADY_EXISTS)
+    {
+        EnumWindows(find_existing_wu, (LPARAM)&existing);
+        if (existing)
+        {
+            if (IsIconic(existing)) ShowWindow(existing, SW_RESTORE);
+            SetForegroundWindow(existing);
+            if (g_activate_msg)
+                PostMessageW(existing, g_activate_msg, g_start_history ? 1 : 0, 0);
+        }
+        CloseHandle(mutex);
+        return 0;
+    }
 
     OleInitialize(NULL);
     context = CreateActCtxW(&context_desc);
@@ -851,5 +936,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show)
     if (activated) DeactivateActCtx(0, cookie);
     if (context != INVALID_HANDLE_VALUE) ReleaseActCtx(context);
     OleUninitialize();
+    if (mutex) CloseHandle(mutex);
     return 0;
 }

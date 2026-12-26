@@ -25,6 +25,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 #define WM_UPDATETRAY_NOTIFY  (WM_APP + 230)
 #define WM_UPDATETRAY_CHANGED (WM_APP + 231)
 #define WM_UPDATETRAY_STATUS  (WM_APP + 232)
+#define IDT_UPDATETRAY_RETRY  104
 #define UPDATETRAY_CLASS_NAME L"Update Tray Window"
 #define UPDATETRAY_ICON_ID    1004
 #define UPDATETRAY_REG_KEY    L"Software\\WineExplorer\\WindowsUpdate"
@@ -32,6 +33,12 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 
 #define IDM_UPD_OPEN     2401
 #define IDM_UPD_SETTINGS 2402
+
+struct updatetray_result
+{
+    DWORD err;
+    WEX_UPDATE_STATUS status;
+};
 
 struct updatetray_ctx
 {
@@ -42,14 +49,18 @@ struct updatetray_ctx
     BOOL refreshing;
     BOOL refresh_again;
     BOOL icon_added;
+    BOOL have_last;
     int current_icon;
+    UINT taskbar_created;
     NOTIFYICONDATAW nid;
+    struct updatetray_result *pending;
+    struct updatetray_result last_result;
 };
 
-struct updatetray_result
+struct updatetray_job
 {
-    DWORD err;
-    WEX_UPDATE_STATUS status;
+    struct updatetray_ctx *ctx;
+    HMODULE module;
 };
 
 static HWND g_hwnd_updatetray = NULL;
@@ -59,6 +70,7 @@ static void ut_ctx_release(struct updatetray_ctx *ctx)
 {
     if (InterlockedDecrement(&ctx->refs) == 0)
     {
+        if (ctx->pending) free(ctx->pending);
         if (ctx->nid.hIcon) DestroyIcon(ctx->nid.hIcon);
         free(ctx);
     }
@@ -101,32 +113,41 @@ static void mark_balloon_shown_today(void)
 
 static DWORD WINAPI ut_fetch_thread(void *arg)
 {
-    struct updatetray_ctx *ctx = arg;
+    struct updatetray_job *job = arg;
+    struct updatetray_ctx *ctx = job->ctx;
+    HMODULE module = job->module;
     struct updatetray_result *res = calloc(1, sizeof(*res));
+    struct updatetray_result *old = NULL;
     HWND target = NULL;
 
     if (res)
         res->err = WexUpdateStatus(&res->status);
 
-    AcquireSRWLockShared(&ctx->lock);
+    AcquireSRWLockExclusive(&ctx->lock);
     target = ctx->hwnd;
-    ReleaseSRWLockShared(&ctx->lock);
-
     if (target && res)
     {
-        if (!PostMessageW(target, WM_UPDATETRAY_STATUS, 0, (LPARAM)res))
-            free(res);
+        old = ctx->pending;
+        ctx->pending = res;
+        res = NULL;
     }
-    else
-    {
-        free(res);
-    }
+    ReleaseSRWLockExclusive(&ctx->lock);
+
+    free(old);
+    free(res);
+    if (target)
+        PostMessageW(target, WM_UPDATETRAY_STATUS, 0, 0);
+    free(job);
     ut_ctx_release(ctx);
+    if (module)
+        FreeLibraryAndExitThread(module, 0);
     return 0;
 }
 
 static void ut_start_refresh(struct updatetray_ctx *ctx)
 {
+    struct updatetray_job *job;
+    HMODULE module = NULL;
     HANDLE thread;
 
     if (ctx->refreshing)
@@ -134,21 +155,34 @@ static void ut_start_refresh(struct updatetray_ctx *ctx)
         ctx->refresh_again = TRUE;
         return;
     }
+    job = calloc(1, sizeof(*job));
+    if (!job) return;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                            (LPCWSTR)ut_fetch_thread, &module))
+    {
+        free(job);
+        return;
+    }
+    job->ctx = ctx;
+    job->module = module;
     ctx->refreshing = TRUE;
     ctx->refresh_again = FALSE;
     InterlockedIncrement(&ctx->refs);
-    thread = CreateThread(NULL, 0, ut_fetch_thread, ctx, 0, NULL);
+    thread = CreateThread(NULL, 0, ut_fetch_thread, job, 0, NULL);
     if (!thread)
     {
         ctx->refreshing = FALSE;
+        free(job);
         ut_ctx_release(ctx);
+        FreeLibrary(module);
         return;
     }
     CloseHandle(thread);
 }
 
-static void ut_remove_icon(struct updatetray_ctx *ctx)
+static void ut_remove_icon(HWND hwnd, struct updatetray_ctx *ctx)
 {
+    KillTimer(hwnd, IDT_UPDATETRAY_RETRY);
     if (ctx->icon_added)
     {
         Shell_NotifyIconW(NIM_DELETE, &ctx->nid);
@@ -170,11 +204,13 @@ static void ut_apply_status(HWND hwnd, struct updatetray_ctx *ctx, const struct 
     WCHAR balloon_text[256] = L"";
     DWORD balloon_flags = NIIF_INFO;
     BOOL want_balloon = FALSE;
+    BOOL show_balloon = FALSE;
+    BOOL ok;
     const WEX_UPDATE_STATUS *st;
 
     if (!res || res->err != ERROR_SUCCESS)
     {
-        ut_remove_icon(ctx);
+        ut_remove_icon(hwnd, ctx);
         return;
     }
     st = &res->status;
@@ -182,9 +218,18 @@ static void ut_apply_status(HWND hwnd, struct updatetray_ctx *ctx, const struct 
     if (st->restart_required || !strcmp(st->state, "waiting_restart"))
     {
         icon_id = IDI_UPDATE_READY;
-        lstrcpynW(tip, L"Updates are ready to install at restart", ARRAY_SIZE(tip));
-        lstrcpynW(balloon_title, L"Restart to install updates", ARRAY_SIZE(balloon_title));
-        lstrcpynW(balloon_text, L"Updates will be installed the next time you restart. Click here for details.", ARRAY_SIZE(balloon_text));
+        if (!strcmp(st->install_mode, "off"))
+        {
+            lstrcpynW(tip, L"Updates are ready to install at shut down", ARRAY_SIZE(tip));
+            lstrcpynW(balloon_title, L"Shut down to install updates", ARRAY_SIZE(balloon_title));
+            lstrcpynW(balloon_text, L"Updates will be installed the next time you shut down. Click here for details.", ARRAY_SIZE(balloon_text));
+        }
+        else
+        {
+            lstrcpynW(tip, L"Updates are ready to install at restart", ARRAY_SIZE(tip));
+            lstrcpynW(balloon_title, L"Restart to install updates", ARRAY_SIZE(balloon_title));
+            lstrcpynW(balloon_text, L"Updates will be installed the next time you restart. Click here for details.", ARRAY_SIZE(balloon_text));
+        }
         want_balloon = TRUE;
     }
     else if (st->ready_to_install || !strcmp(st->state, "ready"))
@@ -218,7 +263,7 @@ static void ut_apply_status(HWND hwnd, struct updatetray_ctx *ctx, const struct 
         balloon_flags = NIIF_WARNING;
         want_balloon = TRUE;
     }
-    else if (st->error_code[0])
+    else if (!strcmp(st->state, "error"))
     {
         icon_id = IDI_UPDATE_WARN;
         lstrcpynW(tip, L"Could not check for updates", ARRAY_SIZE(tip));
@@ -231,7 +276,7 @@ static void ut_apply_status(HWND hwnd, struct updatetray_ctx *ctx, const struct 
 
     if (!icon_id)
     {
-        ut_remove_icon(ctx);
+        ut_remove_icon(hwnd, ctx);
         return;
     }
 
@@ -249,14 +294,14 @@ static void ut_apply_status(HWND hwnd, struct updatetray_ctx *ctx, const struct 
     ctx->nid.uCallbackMessage = WM_UPDATETRAY_NOTIFY;
     lstrcpynW(ctx->nid.szTip, tip, ARRAY_SIZE(ctx->nid.szTip));
 
-    if (want_balloon && balloon_allowed_today())
+    show_balloon = want_balloon && balloon_allowed_today();
+    if (show_balloon)
     {
         ctx->nid.uFlags |= NIF_INFO;
         lstrcpynW(ctx->nid.szInfoTitle, balloon_title, ARRAY_SIZE(ctx->nid.szInfoTitle));
         lstrcpynW(ctx->nid.szInfo, balloon_text, ARRAY_SIZE(ctx->nid.szInfo));
         ctx->nid.dwInfoFlags = balloon_flags;
         ctx->nid.uTimeout = 10000;
-        mark_balloon_shown_today();
     }
     else
     {
@@ -266,12 +311,31 @@ static void ut_apply_status(HWND hwnd, struct updatetray_ctx *ctx, const struct 
 
     if (!ctx->icon_added)
     {
-        Shell_NotifyIconW(NIM_ADD, &ctx->nid);
-        ctx->icon_added = TRUE;
+        ok = Shell_NotifyIconW(NIM_ADD, &ctx->nid);
+        if (ok)
+        {
+            ctx->icon_added = TRUE;
+            KillTimer(hwnd, IDT_UPDATETRAY_RETRY);
+            if (show_balloon) mark_balloon_shown_today();
+        }
+        else
+        {
+            SetTimer(hwnd, IDT_UPDATETRAY_RETRY, 2000, NULL);
+        }
     }
     else
     {
-        Shell_NotifyIconW(NIM_MODIFY, &ctx->nid);
+        ok = Shell_NotifyIconW(NIM_MODIFY, &ctx->nid);
+        if (ok)
+        {
+            KillTimer(hwnd, IDT_UPDATETRAY_RETRY);
+            if (show_balloon) mark_balloon_shown_today();
+        }
+        else
+        {
+            ctx->icon_added = FALSE;
+            SetTimer(hwnd, IDT_UPDATETRAY_RETRY, 2000, NULL);
+        }
     }
 }
 
@@ -296,6 +360,16 @@ static void ut_show_menu(HWND hwnd, POINT pt)
 
 static LRESULT CALLBACK UpdateTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
+    if (g_ctx && g_ctx->taskbar_created && msg == g_ctx->taskbar_created)
+    {
+        g_ctx->icon_added = FALSE;
+        if (g_ctx->have_last)
+            ut_apply_status(hwnd, g_ctx, &g_ctx->last_result);
+        else
+            ut_start_refresh(g_ctx);
+        return 0;
+    }
+
     switch (msg)
     {
     case WM_CREATE:
@@ -304,6 +378,7 @@ static LRESULT CALLBACK UpdateTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LP
         g_ctx->refs = 1;
         InitializeSRWLock(&g_ctx->lock);
         g_ctx->hwnd = hwnd;
+        g_ctx->taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
         g_ctx->subscribed = (WexHostSubscribe(hwnd, WM_UPDATETRAY_CHANGED, WEX_HOST_CHANGE_UPDATE) == ERROR_SUCCESS);
         ut_start_refresh(g_ctx);
         return 0;
@@ -312,13 +387,27 @@ static LRESULT CALLBACK UpdateTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LP
         if (g_ctx) ut_start_refresh(g_ctx);
         return 0;
 
+    case WM_TIMER:
+        if (wparam == IDT_UPDATETRAY_RETRY && g_ctx && g_ctx->have_last)
+            ut_apply_status(hwnd, g_ctx, &g_ctx->last_result);
+        return 0;
+
     case WM_UPDATETRAY_STATUS:
     {
-        struct updatetray_result *res = (struct updatetray_result *)lparam;
+        struct updatetray_result *res = NULL;
         if (g_ctx)
         {
+            AcquireSRWLockExclusive(&g_ctx->lock);
+            res = g_ctx->pending;
+            g_ctx->pending = NULL;
+            ReleaseSRWLockExclusive(&g_ctx->lock);
             g_ctx->refreshing = FALSE;
-            ut_apply_status(hwnd, g_ctx, res);
+            if (res)
+            {
+                g_ctx->last_result = *res;
+                g_ctx->have_last = TRUE;
+                ut_apply_status(hwnd, g_ctx, res);
+            }
             if (g_ctx->refresh_again) ut_start_refresh(g_ctx);
         }
         free(res);
@@ -351,9 +440,10 @@ static LRESULT CALLBACK UpdateTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LP
                 WexHostUnsubscribe(hwnd);
                 g_ctx->subscribed = FALSE;
             }
-            ut_remove_icon(g_ctx);
+            ut_remove_icon(hwnd, g_ctx);
             AcquireSRWLockExclusive(&g_ctx->lock);
             g_ctx->hwnd = NULL;
+            if (g_ctx->pending) { free(g_ctx->pending); g_ctx->pending = NULL; }
             ReleaseSRWLockExclusive(&g_ctx->lock);
             ut_ctx_release(g_ctx);
             g_ctx = NULL;

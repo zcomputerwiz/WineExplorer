@@ -154,25 +154,41 @@ static inline void wex_update_error_sentence(const char *code, const char *detai
     }
 }
 
-static inline const WCHAR *wex_update_win32_error_sentence(DWORD err)
+static inline const WCHAR *wex_update_action_error_sentence(DWORD err, const char *action)
 {
+    if (!action) action = "settings";
     switch (err)
     {
     case ERROR_SUCCESS:
         return L"";
     case ERROR_ACCESS_DENIED:
+        if (!strcmp(action, "check"))
+            return L"Administrator permission is required to check for updates.";
+        if (!strcmp(action, "download"))
+            return L"Administrator permission is required to download updates.";
+        if (!strcmp(action, "install"))
+            return L"Administrator permission is required to install updates.";
+        if (!strcmp(action, "cancel"))
+            return L"Administrator permission is required to cancel this update operation.";
         return L"Administrator permission is required to change Automatic Updates settings.";
     case ERROR_NOT_SUPPORTED:
         return WEX_UPDATE_UNAVAILABLE_TEXT;
     case ERROR_TIMEOUT:
         return L"The update service did not answer in time. Try again in a moment.";
     case ERROR_INVALID_PARAMETER:
-        return L"The selected update setting is not valid.";
+        if (!strcmp(action, "settings"))
+            return L"The selected update setting is not valid.";
+        return L"The update service rejected the request.";
     case ERROR_CANCELLED:
         return L"The action was cancelled.";
     default:
         return L"The update service could not complete the request. Try again later.";
     }
+}
+
+static inline const WCHAR *wex_update_win32_error_sentence(DWORD err)
+{
+    return wex_update_action_error_sentence(err, "settings");
 }
 
 #endif /* __WINE_WEXUPDATE_TEXT_H */
