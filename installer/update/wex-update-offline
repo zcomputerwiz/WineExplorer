@@ -267,16 +267,7 @@ def is_dpkg_lock_held(lock_path: Path) -> bool:
         os.close(fd)
 
 
-def parse_dpkg_status(status_path: Path) -> tuple[dict[str, tuple[str, str]], list[str]]:
-    """Parse /var/lib/dpkg/status -> ({pkg: (status, version)}, [broken_OUR_pkg_names])."""
-    pkgs: dict[str, tuple[str, str]] = {}
-    broken_ours: list[str] = []
-    if not status_path.is_file():
-        return pkgs, broken_ours
-    try:
-        text = status_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return pkgs, broken_ours
+def _parse_dpkg_blocks(text: str, pkgs: dict[str, tuple[str, str]]) -> None:
     for block in text.split("\n\n"):
         name = status = ver = ""
         for line in block.splitlines():
@@ -289,12 +280,45 @@ def parse_dpkg_status(status_path: Path) -> tuple[dict[str, tuple[str, str]], li
         if not name:
             continue
         pkgs[name] = (status, ver)
-        # C2: Only WineExplorer's own packages decide health; foreign packages/triggers never lock users out.
-        if name in OUR_CHECK_PACKAGES:
-            if status.startswith("install ok ") and status != "install ok installed":
-                broken_ours.append(name)
-            elif status.startswith("install reinstreq "):
-                broken_ours.append(name)
+
+
+def parse_dpkg_status(status_path: Path) -> tuple[dict[str, tuple[str, str]], list[str]]:
+    """Parse /var/lib/dpkg/status plus any uncommitted /var/lib/dpkg/updates/* journal entries.
+
+    Returns ({pkg: (status, version)}, [broken_OUR_pkg_names]).
+    """
+    pkgs: dict[str, tuple[str, str]] = {}
+    if status_path.is_file():
+        try:
+            _parse_dpkg_blocks(status_path.read_text(encoding="utf-8", errors="replace"), pkgs)
+        except OSError:
+            pass
+    # Merge uncommitted dpkg write-ahead journal entries (e.g. after a mid-unpack power cut).
+    updates_dir = status_path.parent / "updates"
+    if updates_dir.is_dir():
+        try:
+            journal_files = sorted(
+                (p for p in updates_dir.iterdir() if p.is_file() and p.name.isdigit()),
+                key=lambda p: int(p.name),
+            )
+            for jf in journal_files:
+                try:
+                    _parse_dpkg_blocks(jf.read_text(encoding="utf-8", errors="replace"), pkgs)
+                except OSError:
+                    continue
+        except OSError:
+            pass
+    # C2: Only WineExplorer's own packages decide health; foreign packages/triggers never lock users out.
+    broken_ours: list[str] = []
+    for name in OUR_CHECK_PACKAGES:
+        info = pkgs.get(name)
+        if info is None:
+            continue
+        status, _ = info
+        if status.startswith("install ") and status != "install ok installed":
+            broken_ours.append(name)
+        elif "reinstreq" in status.split():
+            broken_ours.append(name)
     return pkgs, broken_ours
 
 
@@ -681,8 +705,14 @@ def cmd_check(paths: Paths, *, dry_run: bool = False, expected_uid: int | None =
             if ok and not machine_pending:
                 return 0
 
-    # C4: If packages are fine but machine-setup-needed is still present, fail so finish/recovery runs.
+    # C4: If packages are fine but machine-setup-needed is still present, retry up to MAX_ATTEMPTS
+    # (never skip silently, and never drop to recovery after only a single failed attempt).
     if ok and machine_pending:
+        if not dry_run and paths.machine_needed_file.exists():
+            while int(st.get("finish_attempts", 0)) < MAX_ATTEMPTS:
+                if cmd_finish(paths, dry_run=False, expected_uid=expected_uid) == 0:
+                    return 0
+                st = load_state(paths, expected_uid=expected_uid)
         finish_attempts = int(st.get("finish_attempts", 0))
         if finish_attempts < MAX_ATTEMPTS:
             print(f"ERROR: machine setup did not finish (attempt {finish_attempts}/{MAX_ATTEMPTS})", file=sys.stderr)

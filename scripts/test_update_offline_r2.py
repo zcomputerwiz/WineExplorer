@@ -148,8 +148,77 @@ def test_s7(mod, base: Path, uid: int) -> None:
     print("PASS S7")
 
 
+def test_c1_dpkg_journal(mod, base: Path, uid: int) -> None:
+    # Real power cut during preinst/unpack leaves /var/lib/dpkg/status clean (v1)
+    # while /var/lib/dpkg/updates/0000 holds reinstreq/unpacked!
+    p = make_paths(mod, base / "c1_journal")
+    write_status(p.dpkg_status, [
+        ("wineexplorer", "install ok installed", "11.19+wex1-1"),
+        ("wexcomp", "install ok installed", "11.19+wex1-1"),
+        ("wineexplorer-session", "install ok installed", "11.19+wex1-1"),
+    ])
+    updates_dir = p.dpkg_status.parent / "updates"
+    updates_dir.mkdir(parents=True, exist_ok=True)
+    (updates_dir / "0000").write_text(
+        "Package: wineexplorer-session\nStatus: install ok unpacked\nVersion: 11.19+wex2-1\n\n"
+        "Package: wineexplorer\nStatus: install reinstreq half-installed\nVersion: 11.19+wex1-1\n",
+        encoding="utf-8",
+    )
+    ok, reason = mod.our_packages_consistent(p)
+    assert not ok, f"C1_JOURNAL FAIL: missed pending /var/lib/dpkg/updates/ journal! reason={reason}"
+    rc = mod.cmd_check(p, dry_run=True, expected_uid=uid)
+    assert rc != 0, f"C1_JOURNAL FAIL: cmd_check returned 0 with pending reinstreq journal!"
+    print("PASS C1_JOURNAL")
+
+
+def test_c4_finish_retry(mod, base: Path, uid: int) -> None:
+    # Real boot: wex-update-finish.service fails once (finish_attempts=1);
+    # cmd_check() must retry cmd_finish() once (up to MAX_ATTEMPTS=2) before failing to recovery.
+    p = make_paths(mod, base / "c4_retry")
+    write_status(p.dpkg_status, [
+        ("wineexplorer", "install ok installed", "11.19+wex2-1"),
+        ("wexcomp", "install ok installed", "11.19+wex2-1"),
+        ("wineexplorer-session", "install ok installed", "11.19+wex2-1"),
+    ])
+    cnt_file = p.state_dir / "setup-cnt"
+    p.setup_machine.write_text(
+        f"#!/bin/sh\nc=0\n[ -f '{cnt_file}' ] && c=$(cat '{cnt_file}')\nc=$((c+1))\necho $c > '{cnt_file}'\n"
+        "[ $c -ge 2 ] && exit 0\nexit 1\n",
+        encoding="utf-8",
+    )
+    p.setup_machine.chmod(0o755)
+    p.machine_needed_file.write_text("1\n", encoding="utf-8")
+    # Attempt 1 fails (like wex-update-finish.service)
+    rc1 = mod.cmd_finish(p, dry_run=False, expected_uid=uid)
+    assert rc1 != 0 and mod.load_state(p, expected_uid=uid)["finish_attempts"] == 1
+    # cmd_check retries attempt 2 -> succeeds!
+    rc2 = mod.cmd_check(p, dry_run=False, expected_uid=uid)
+    assert rc2 == 0, f"C4_RETRY FAIL: expected retry to succeed, rc={rc2}"
+    assert not p.machine_needed_file.exists()
+    assert cnt_file.read_text().strip() == "2"
+
+    # Now fail always -> must attempt twice then fail (never infinite, never only 1).
+    p2 = make_paths(mod, base / "c4_fail2")
+    write_status(p2.dpkg_status, [
+        ("wineexplorer", "install ok installed", "11.19+wex2-1"),
+        ("wexcomp", "install ok installed", "11.19+wex2-1"),
+        ("wineexplorer-session", "install ok installed", "11.19+wex2-1"),
+    ])
+    cnt2 = p2.state_dir / "setup-cnt"
+    p2.setup_machine.write_text(
+        f"#!/bin/sh\nc=0\n[ -f '{cnt2}' ] && c=$(cat '{cnt2}')\nc=$((c+1))\necho $c > '{cnt2}'\nexit 1\n",
+        encoding="utf-8",
+    )
+    p2.setup_machine.chmod(0o755)
+    p2.machine_needed_file.write_text("1\n", encoding="utf-8")
+    assert mod.cmd_finish(p2, dry_run=False, expected_uid=uid) != 0
+    assert mod.cmd_check(p2, dry_run=False, expected_uid=uid) != 0
+    assert cnt2.read_text().strip() == "2", f"C4_RETRY FAIL: expected 2 attempts, got {cnt2.read_text().strip()}"
+    print("PASS C4_RETRY")
+
+
 def main() -> int:
-    tests = sys.argv[1:] or ["c1", "c2", "c3", "c4", "s7"]
+    tests = sys.argv[1:] or ["c1", "c2", "c3", "c4", "s7", "c1_dpkg_journal", "c4_finish_retry"]
     mod = load_mod()
     uid = os.geteuid()
     with tempfile.TemporaryDirectory(prefix="wex-r2-") as td:
