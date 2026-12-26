@@ -1482,6 +1482,12 @@ def at_least(have: str, want: str) -> bool:
     return have == want or subprocess.run(["dpkg", "--compare-versions", have, "ge", want], env=clean_system_env(), check=False).returncode == 0
 
 
+def not_newer(targets: dict[str, str]) -> dict[str, str]:
+    """Without the packages that are installed, whole or not, in a higher version: mending never goes down."""
+    states = our_states()
+    return {pkg: ver for pkg, ver in targets.items() if pkg not in states or states[pkg][1] in ("", ver) or not at_least(states[pkg][1], ver)}
+
+
 def missing_targets(targets: dict[str, str]) -> dict[str, str]:
     """What of the wanted set is not there yet, or not whole."""
     states = our_states()
@@ -1521,14 +1527,9 @@ def install_by_apt(options: list[str], args: list[str], allowed: set[tuple[str, 
 
 
 def install_by_dpkg(archives_dir: Path, wanted: dict[str, str], names: dict[tuple[str, str], str]) -> None:
-def not_newer(targets: dict[str, str]) -> dict[str, str]:
-    """Without the packages that are installed, whole or not, in a higher version: mending never goes down."""
-    states = our_states()
-    return {pkg: ver for pkg, ver in targets.items() if pkg not in states or states[pkg][1] in ("", ver) or not at_least(states[pkg][1], ver)}
-
-
     """When APT refuses because of somebody else's package: dpkg with our verified files alone. First without doing it, so that
     a package that needs something new does not end half installed."""
+    wanted = not_newer(wanted)
     files = [str(archives_dir / names[item]) for item in wanted.items() if item in names]
     if not files or len(files) != len(wanted):
         print("a file of the wanted set is missing, or everything installed is newer", file=sys.stderr)
@@ -1570,7 +1571,6 @@ def cmd_install_staged(cfg: SourceConfig) -> int:
         # Left so by an interrupted installation. APT refuses every named package then, and repairs only everything at once.
         install_by_apt(options, ["-f", "install", "--no-remove"], allowed)
         if not ours_are_whole(our_states()):
-    wanted = not_newer(wanted)
             install_by_dpkg(archives_dir, targets, names)
             if not ours_are_whole(our_states()):
                 raise UpdateError("the packages stay broken")
