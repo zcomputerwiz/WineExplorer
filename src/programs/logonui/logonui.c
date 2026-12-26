@@ -50,6 +50,7 @@
 #include <commctrl.h>
 
 #include "wexhost.h"
+#include "wexdlgtext.h"
 #include "wexlogon.h"
 #include "wexpower.h"
 #include "wexres.h"
@@ -108,9 +109,9 @@ static RECT go_rect, help_rect, turnoff_rect;
 static BOOL classic;                       /* the Welcome screen has made way for it: a black screen */
 static unsigned int sas_presses;
 static HWND classic_dialog;                /* while a logon typed in it runs */
-/* more than the 127 of the classic dialog and of Setup: a password set with a Linux tool can be longer */
+/* more than the WEX_PASSWORD_CHARS of every other window: a password set with a Linux tool can be longer */
 #define PASSWORD_EDIT_CHARS 255
-static char classic_secret[512];
+static char classic_secret[WEX_PASSWORD_UTF8_MAX];
 static BOOL classic_typed, classic_answered;   /* a password was typed; it went to PAM */
 static WCHAR classic_name[WEX_LOGON_NAME_MAX];  /* the account's name as Winlogon remembers it */
 
@@ -807,12 +808,12 @@ static void wrong_password( void )
 static void send_password( void )
 {
     WCHAR password[PASSWORD_EDIT_CHARS + 1];
-    char secret[512];
+    char secret[WEX_PASSWORD_UTF8_MAX];
     BOOL sent;
 
     if (state != ASKING || !IsWindowEnabled( password_edit )) return;
     GetWindowTextW( password_edit, password, ARRAY_SIZE(password) );
-    sent = WideCharToMultiByte( CP_UTF8, WC_ERR_INVALID_CHARS, password, -1, secret, sizeof(secret), NULL, NULL ) != 0;
+    sent = wex_password_utf8( password, secret, sizeof(secret) );
     SecureZeroMemory( password, sizeof(password) );
     SetWindowTextW( password_edit, L"" );
     hide_balloon();
@@ -850,11 +851,7 @@ static DWORD CALLBACK classic_logon( void *context, HWND dialog, const WCHAR *ty
         TRACE( "no account %s\n", debugstr_w( typed ) );
         return ERROR_LOGON_FAILURE;
     }
-    if (!WideCharToMultiByte( CP_UTF8, WC_ERR_INVALID_CHARS, password, -1, classic_secret, sizeof(classic_secret), NULL, NULL ))
-    {
-        SecureZeroMemory( classic_secret, sizeof(classic_secret) );
-        return ERROR_LOGON_FAILURE;
-    }
+    if (!wex_password_utf8( password, classic_secret, sizeof(classic_secret) )) return ERROR_LOGON_FAILURE;
     classic_typed = password[0] != 0;
     classic_answered = FALSE;
     classic_dialog = dialog;

@@ -36,6 +36,7 @@
 #include <commctrl.h>
 
 #include "wine/debug.h"
+#include "wexdlgtext.h"
 #include "wexlogon.h"
 #include "wexpower.h"
 #include "msgina_private.h"
@@ -48,7 +49,6 @@ WINE_DEFAULT_DEBUG_CHANNEL(msgina);
  * show ("Log on to" and the like), so XP seems to centre the full template and then take those rows away. */
 #define CENTRED_HEIGHT 411
 #define BANNER_STRIPE  5      /* the banner's last rows: a stripe, light in the middle */
-#define PASSWORD_MAX   127
 #define TIMER_LANG_LAYOUT 1
 #define LANG_POLL_MS      250
 
@@ -198,7 +198,7 @@ static void failed( HWND dlg, struct logon *data, DWORD err )
 
 static void begin( HWND dlg, struct logon *data )
 {
-    WCHAR user[WEX_LOGON_NAME_MAX], password[PASSWORD_MAX + 1];
+    WCHAR user[WEX_LOGON_NAME_MAX], password[WEX_PASSWORD_CHARS + 1];
     DWORD err;
 
     if (data->busy) return;
@@ -370,7 +370,7 @@ static INT_PTR CALLBACK logon_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM lp
         reset_keyboard_layout();
         data->lang_hwnd = GetDlgItem( dlg, IDC_LOGON_LANG );
         SendDlgItemMessageW( dlg, IDC_LOGON_USER, EM_LIMITTEXT, WEX_LOGON_NAME_MAX - 1, 0 );
-        SendDlgItemMessageW( dlg, IDC_LOGON_PASSWORD, EM_LIMITTEXT, PASSWORD_MAX, 0 );
+        SendDlgItemMessageW( dlg, IDC_LOGON_PASSWORD, EM_LIMITTEXT, WEX_PASSWORD_CHARS, 0 );
         SetDlgItemTextW( dlg, IDC_LOGON_USER, data->params->user );
         set_expanded( dlg, FALSE );
         poll_lang_indicator( dlg, data );

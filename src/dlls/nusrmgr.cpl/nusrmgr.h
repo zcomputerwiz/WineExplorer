@@ -26,7 +26,6 @@
 #include <windows.h>
 
 #define PICTURE_SIZE   48     /* as on the Welcome screen and the Start menu */
-#define PASSWORD_MAX   127
 #define FULL_NAME_MAX  256
 #define LOGON_NAME_MAX 32     /* the accounts helper's limit */
 

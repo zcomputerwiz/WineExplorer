@@ -27,7 +27,7 @@ static INT_PTR CALLBACK page_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM lpa
     }
     if (msg == WM_NOTIFY && ((NMHDR *)lparam)->code == PSN_WIZFINISH)
     {
-        char text[WEX_PASSWORD_MAX];
+        char text[WEX_PASSWORD_UTF8_MAX];
         BOOL ok = wex_get_dlg_text( dlg, 100, text, sizeof(text) );
         FILE *f = fopen( file_name, "wb" );
 
@@ -87,7 +87,7 @@ static int answers_test( void )
     static const struct { const WCHAR *key; int count, expect; } tests[] =
         { { L"Short", 127, 1 }, { L"Long", 128, -1 }, { L"Cut", 300, -1 }, { L"Longest", 600, -1 }, { L"Missing", 0, 0 } };
     WCHAR dir[MAX_PATH], file[MAX_PATH], text[601];
-    char out[WEX_PASSWORD_MAX];
+    char out[WEX_PASSWORD_UTF8_MAX];
     int i, j, ret, failed = 0;
 
     GetTempPathW( MAX_PATH, dir );
@@ -113,7 +113,8 @@ static int limits_test( void )
     static const struct { WCHAR letter; int count; BOOL fits; } tests[] =
     {
         { 'a', 127, TRUE }, { 0x43f, 127, TRUE },      /* Cyrillic, 254 bytes */
-        { 0x20ac, 85, TRUE }, { 0x20ac, 86, FALSE },   /* the euro sign, 255 and 258 bytes */
+        { 0x20ac, 127, TRUE },                         /* the euro sign, 381 bytes: as much as a window takes */
+        { 0x20ac, 171, FALSE },                        /* 513 bytes */
         { 0xd800, 1, FALSE },                          /* half of a surrogate pair */
         { 'a', 600, FALSE },
     };
@@ -123,7 +124,7 @@ static int limits_test( void )
     SendMessageW( edit, EM_LIMITTEXT, 1000, 0 );
     for (i = 0; i < ARRAYSIZE(tests); i++)
     {
-        char out[WEX_PASSWORD_MAX];
+        char out[WEX_PASSWORD_UTF8_MAX];
         BOOL ret;
 
         for (j = 0; j < tests[i].count; j++) text[j] = tests[i].letter;

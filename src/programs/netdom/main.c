@@ -127,29 +127,43 @@ static const WCHAR *parse_options( int argc, WCHAR **argv, struct options *o, BO
     return NULL;
 }
 
-/* a password asked for: without echo at a console, one line from standard input otherwise */
+/* a password asked for: without echo at a console, one line from standard input otherwise, in UTF-8 or else in the console's
+ * code page. FALSE for none and for one that does not fit: it is not cut. */
 static BOOL ask_password( const WCHAR *prompt, WCHAR *password, DWORD chars )
 {
     HANDLE in = GetStdHandle( STD_INPUT_HANDLE );
     DWORD mode, done, n = 0;
+    char line[1024];
     WCHAR c;
-    BOOL console = GetConsoleMode( in, &mode );
+    BOOL ok, console = GetConsoleMode( in, &mode );
 
     wex_console_printf( L"%ls", prompt );
     if (console) SetConsoleMode( in, mode & ~ENABLE_ECHO_INPUT );
-    while (n + 1 < chars)
+    for (;;)
     {
-        BOOL ok = console ? ReadConsoleW( in, &c, 1, &done, NULL ) : ReadFile( in, &c, 1, &done, NULL );
-
-        if (!ok || !done) break;
-        if (!console) { c &= 0xff; }
-        if (c == '\n') break;
-        if (c == '\r') { if (console) break; continue; }
-        password[n++] = c;
+        c = 0;
+        ok = console ? ReadConsoleW( in, &c, 1, &done, NULL ) : ReadFile( in, &c, 1, &done, NULL );
+        if (!ok || !done || c == '\n' || (console && c == '\r')) break;
+        if (c == '\r') continue;
+        if (n < (console ? chars : ARRAY_SIZE(line)) - 1) { if (console) password[n] = c; else line[n] = c; }
+        n++;
     }
-    password[n] = 0;
-    if (console) { SetConsoleMode( in, mode ); wex_console_write( L"\n" ); }
-    return n > 0;
+    if (console)
+    {
+        ok = n && n < chars;
+        password[ok ? n : 0] = 0;
+        SetConsoleMode( in, mode );
+        wex_console_write( L"\n" );
+    }
+    else
+    {
+        ok = n && n < ARRAY_SIZE(line);
+        line[ok ? n : 0] = 0;
+        ok = ok && (MultiByteToWideChar( CP_UTF8, MB_ERR_INVALID_CHARS, line, -1, password, chars ) ||
+                    (GetLastError() == ERROR_NO_UNICODE_TRANSLATION && MultiByteToWideChar( GetConsoleCP(), 0, line, -1, password, chars )));
+        SecureZeroMemory( line, sizeof(line) );
+    }
+    return ok;
 }
 
 /* the failure: the system's text for the code (as NETDOM prints it), else the engine's; the engine's reason is added when
@@ -212,7 +226,12 @@ static BOOL credentials( struct options *o, WCHAR *password, DWORD chars, BOOL r
         if (required) { wex_console_write( L"The /UserD option is required: this computer has no logged-on domain account to use.\n" ); *failure = bad_parameters( NULL ); }
         return !required;
     }
-    if (o->password && wcscmp( o->password, L"*" ) && o->password[0]) { lstrcpynW( password, o->password, chars ); return TRUE; }
+    if (o->password && wcscmp( o->password, L"*" ) && o->password[0])
+    {
+        if (lstrlenW( o->password ) < chars) { lstrcpyW( password, o->password ); return TRUE; }
+        *failure = bad_parameters( L"The password is too long." );
+        return FALSE;
+    }
     if (!ask_password( L"Type the password associated with the domain user: ", password, chars ))
     {
         *failure = bad_parameters( L"A password is required." );
@@ -232,7 +251,7 @@ static int cmd_join( struct options *o )
     if (o->read_only || o->other_user) { wex_console_write( L"The read-only join and the options for another computer's account are not supported.\n" ); return failed( ERROR_NOT_SUPPORTED ); }
     if (!credentials( o, password, ARRAY_SIZE(password), TRUE, &failure )) return failure;
     status = NetJoinDomain( NULL, o->domain, o->ou && o->ou[0] ? o->ou : NULL, o->user, password, WEX_NETSETUP_JOIN_DOMAIN | WEX_NETSETUP_ACCT_CREATE );
-    memset( password, 0, sizeof(password) );
+    SecureZeroMemory( password, sizeof(password) );
     return status ? failed( status ) : succeeded();
 }
 
@@ -248,7 +267,7 @@ static int cmd_remove( struct options *o )
     if (!(o->force && (!o->user || !o->user[0])) && !credentials( o, password, ARRAY_SIZE(password), TRUE, &failure )) return failure;
     if (o->user && o->user[0]) status = NetUnjoinDomain( NULL, o->user, password, WEX_NETSETUP_ACCT_DELETE );
     else status = NetUnjoinDomain( NULL, NULL, NULL, 0 );
-    memset( password, 0, sizeof(password) );
+    SecureZeroMemory( password, sizeof(password) );
     return status ? failed( status ) : succeeded();
 }
 
@@ -275,7 +294,7 @@ static int cmd_rename( struct options *o )
     {
         /* the join engine renames the account and the host name together */
         status = NetRenameMachineInDomain( NULL, o->new_name, o->user, password, WEX_NETSETUP_ACCT_CREATE );
-        memset( password, 0, sizeof(password) );
+        SecureZeroMemory( password, sizeof(password) );
         return status ? failed( status ) : succeeded();
     }
     status = WexHostnameSet( NULL, name, FALSE );

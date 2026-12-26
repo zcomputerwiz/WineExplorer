@@ -46,7 +46,7 @@ typedef struct {
     char owner[512];
     char org[512];
     char comp_name[64];
-    char admin_pass[WEX_PASSWORD_MAX];   /* UTF-8, as the logon screen sends it */
+    char admin_pass[WEX_PASSWORD_UTF8_MAX];   /* UTF-8, as the logon screen sends it */
     char timezone[128];
     char workgroup[64];
     char locale[64];
@@ -1108,7 +1108,7 @@ static INT_PTR CALLBACK ComputerPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                 SendMessageA(GetParent(hwnd), PSM_SETWIZBUTTONS, 0, (LPARAM)(PSWIZB_BACK | PSWIZB_NEXT));
                 return TRUE;
             } else if (pnmh->code == PSN_WIZNEXT) {
-                char comp[64], pass1[WEX_PASSWORD_MAX], pass2[WEX_PASSWORD_MAX];
+                char comp[64], pass1[WEX_PASSWORD_UTF8_MAX], pass2[WEX_PASSWORD_UTF8_MAX];
                 BOOL fits, same;
                 GetDlgItemTextA(hwnd, IDC_COMP_NAME, comp, sizeof(comp));
                 fits = wex_get_dlg_text(hwnd, IDC_ADMIN_PASS1, pass1, sizeof(pass1));

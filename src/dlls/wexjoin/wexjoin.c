@@ -69,14 +69,14 @@ struct request
     BOOL bad;
 };
 
-/* a field: the value in UTF-8, without a control character, at most 512 bytes (the engine's limit) */
+/* a field: the value in UTF-8 (one that is not valid Unicode is refused), without a control character, at most 512 bytes (the engine's limit) */
 static void add_field( struct request *r, const char *key, const WCHAR *value )
 {
     char utf8[1024];
     int n, i;
 
     if (!value) return;
-    n = WideCharToMultiByte( CP_UTF8, 0, value, -1, utf8, sizeof(utf8), NULL, NULL );
+    n = WideCharToMultiByte( CP_UTF8, WC_ERR_INVALID_CHARS, value, -1, utf8, sizeof(utf8), NULL, NULL );
     if (!n || n - 1 > 512) r->bad = TRUE;
     for (i = 0; !r->bad && i < n - 1; i++) if ((unsigned char)utf8[i] < 0x20 || utf8[i] == 0x7f) r->bad = TRUE;
     if (!r->bad && r->length + strlen( key ) + n + 2 >= sizeof(r->text)) r->bad = TRUE;

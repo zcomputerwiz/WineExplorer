@@ -966,10 +966,11 @@ DWORD WINAPI WexAgentRespond( const char *cookie, const char *user, const char *
     DWORD ret;
 
     if (!unix_ready || !cookie) return ERROR_NOT_SUPPORTED;
+    if (password && strlen( password ) >= sizeof(params.password)) return ERROR_INVALID_PARAMETER;
     memset( &params, 0, sizeof(params) );
     lstrcpynA( params.cookie, cookie, sizeof(params.cookie) );
     if (user) lstrcpynA( params.user, user, sizeof(params.user) );
-    if (password) lstrcpynA( params.password, password, sizeof(params.password) );
+    if (password) strcpy( params.password, password );
     params.cancel = cancel;
     WEXHOST_CALL( agent_respond, &params );
     ret = params.err;

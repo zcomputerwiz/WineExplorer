@@ -43,6 +43,7 @@
 #include <gdiplus.h>
 
 #include "wine/debug.h"
+#include "wexdlgtext.h"
 #include "wexhost.h"
 #include "wexlogon.h"
 #include "wexres.h"
@@ -384,9 +385,9 @@ static void build_password( void )
         y += 40;
     }
     add_text( LEFT, y, WIDTH, 1, NULL, IDS_PW_ASK );
-    add_edit( IDC_EDIT_PASSWORD, ES_PASSWORD, PASSWORD_MAX, y + 11 );
+    add_edit( IDC_EDIT_PASSWORD, ES_PASSWORD, WEX_PASSWORD_CHARS, y + 11 );
     add_text( LEFT, y + 30, WIDTH, 1, NULL, IDS_PW_ASK_AGAIN );
-    add_edit( IDC_EDIT_CONFIRM, ES_PASSWORD, PASSWORD_MAX, y + 41 );
+    add_edit( IDC_EDIT_CONFIRM, ES_PASSWORD, WEX_PASSWORD_CHARS, y + 41 );
     add_text( LEFT, y + 60, WIDTH, 2, NULL, IDS_PW_NOTE );
     if (ua.page == PAGE_NEW_PASSWORD) add_buttons( IDS_NEW_BUTTON );
     else add_buttons( account->blank ? IDS_PW_BUTTON_CREATE : IDS_PW_BUTTON );
@@ -555,7 +556,7 @@ static void show_page( enum page page )
         if (current()->own)
         {
             add_text( LEFT, TOP + 56, WIDTH, 1, NULL, IDS_NOPW_ASK );
-            add_edit( IDC_EDIT_OLD, ES_PASSWORD, PASSWORD_MAX, TOP + 67 );
+            add_edit( IDC_EDIT_OLD, ES_PASSWORD, WEX_PASSWORD_CHARS, TOP + 67 );
         }
         else add_text( LEFT, TOP + 56, WIDTH, 4, NULL, IDS_PW_RESET_WARN );
         add_buttons( IDS_NOPW_BUTTON );
@@ -659,7 +660,7 @@ static void create_account( const WCHAR *password )
 
 static void apply_password( void )
 {
-    WCHAR password[PASSWORD_MAX + 1], confirm[PASSWORD_MAX + 1];
+    WCHAR password[WEX_PASSWORD_CHARS + 1], confirm[WEX_PASSWORD_CHARS + 1];
     BOOL same;
 
     GetDlgItemTextW( ua.dlg, IDC_EDIT_PASSWORD, password, ARRAY_SIZE(password) );
@@ -704,7 +705,7 @@ static void set_busy( BOOL busy )
  * LOCAL_USERS_DESIGN.md, "Removing the own password"). Nothing may wait for the user between that and the change. */
 static void remove_own_password( void )
 {
-    WCHAR password[PASSWORD_MAX + 1];
+    WCHAR password[WEX_PASSWORD_CHARS + 1];
     char utf8[WEX_PASSWORD_UTF8_MAX];
     BOOL prepared;
     DWORD err;
@@ -714,7 +715,7 @@ static void remove_own_password( void )
     SetDlgItemTextW( ua.dlg, IDC_EDIT_OLD, L"" );
     set_busy( TRUE );
     /* passwd checks it and is left before it changes anything */
-    if (password[0] && WideCharToMultiByte( CP_UTF8, WC_ERR_INVALID_CHARS, password, -1, utf8, sizeof(utf8), NULL, NULL ))
+    if (password[0] && wex_password_utf8( password, utf8, sizeof(utf8) ))
         err = WexPasswordChange( ua.dlg, utf8, NULL, NULL, 0 );
     else
         err = ERROR_INVALID_PASSWORD;

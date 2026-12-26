@@ -4271,7 +4271,7 @@ static NTSTATUS agent_respond( void *args )
 
     params->cookie[WEX_COOKIE_MAX - 1] = 0;
     params->user[WEX_USER_MAX - 1] = 0;
-    params->password[WEX_PASSWORD_MAX - 1] = 0;
+    params->password[WEX_PASSWORD_UTF8_MAX - 1] = 0;
 
     pthread_mutex_lock( &agent_mutex );
     for (i = 0; i < MAX_PENDING; i++) if (pending[i].msg && !strcmp( pending[i].cookie, params->cookie )) break;

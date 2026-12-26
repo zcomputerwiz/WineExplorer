@@ -1425,7 +1425,7 @@ static INT_PTR CALLBACK OobePasswordProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                 SendMessageA(GetParent(hwnd), PSM_SETWIZBUTTONS, 0, (LPARAM)(PSWIZB_BACK | PSWIZB_NEXT));
                 return TRUE;
             } else if (pnmh->code == PSN_WIZNEXT) {
-                char p1[WEX_PASSWORD_MAX], p2[WEX_PASSWORD_MAX];
+                char p1[WEX_PASSWORD_UTF8_MAX], p2[WEX_PASSWORD_UTF8_MAX];
                 BOOL fits, same;
 
                 fits = wex_get_dlg_text(hwnd, IDC_PASS_EDIT1, p1, sizeof(p1));
