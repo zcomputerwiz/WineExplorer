@@ -38,14 +38,17 @@ timeout 30 ./server/wineserver -w
 (till 480 'grep -q "^busy" "$OUT/probe.txt"' && kill -STOP $CPID && sleep 2; kill -CONT $CPID) 2>/dev/null &
 # what is on the screen: the maximized window's red on the monitor it was moved to, and only there
 red() { [ "$(convert "$OUT/look$1.png" -crop 1x1+$2+$3 -depth 8 txt:- | grep -io '#[0-9a-f]\{6\}' | head -1)" = '#C80000' ]; }
-(for n in 1 0; do till 720 'grep -q "^look '$n'" "$OUT/probe.txt"' && sleep 1.5 && grim "$OUT/look$n.png"; done) 2>/dev/null &
-timeout 180 ./wine "$OUT/probe.exe" >"$OUT/probe.txt" 2>"$OUT/probe.err"; RC=$?
+(for n in 1 0 small full limit larger; do till 720 'grep -q "^look '$n'" "$OUT/probe.txt"' && sleep 1.5 && grim "$OUT/look$n.png"; done) 2>/dev/null &
+timeout 220 ./wine "$OUT/probe.exe" >"$OUT/probe.txt" 2>"$OUT/probe.err"; RC=$?
 tr -d '\r' <"$OUT/probe.txt" >"$OUT/checks.txt"
 grep '^PASS\|^FAIL' "$OUT/checks.txt"
 red 1 1300 50 && red 1 2290 750 && ! red 1 640 400 && echo "PASS the moved window is seen on the second monitor" ||
     { RC=1; echo "FAIL the moved window is not seen on the second monitor"; }
 red 0 20 50 && red 0 1260 750 && ! red 0 1800 400 && echo "PASS moved back it is seen on the first" || { RC=1; echo "FAIL moved back it is not seen on the first"; }
+# own_size NAME, a point in the window and one that it does not cover
+own_size() { red $1 $2 $3 && ! red $1 $4 $5 && echo "PASS own size, $1: it is seen like that" || { RC=1; echo "FAIL own size, $1: it is not seen like that"; }; }
+own_size small 400 400 900 600; own_size full 1260 750 1800 400; own_size limit 650 450 900 600; own_size larger 1000 700 1200 700
 [ "$(tail -1 "$OUT/checks.txt")" = end ] || { RC=1; echo "FAIL the program did not come to its end"; }
-[ "$(grep -c '^PASS' "$OUT/checks.txt")" = 65 ] || { RC=1; echo "FAIL not all 65 checks passed"; }
+[ "$(grep -c '^PASS' "$OUT/checks.txt")" = 72 ] || { RC=1; echo "FAIL not all 72 checks passed"; }
 [ $RC = 0 ] && echo "PASS wayland start-maximized" || echo "FAIL wayland start-maximized"
 exit $RC
