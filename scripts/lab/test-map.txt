@@ -145,6 +145,7 @@ src/dlls/wexhost/x11wm.c                normalsuite,lab,x11fx
 scripts/dwm-effects-probe.c             x11fx
 scripts/wexbuild-root/x11-effects-compare.*  x11fx
 src/dlls/wexhost/password.c             sh:scripts/test_password_exchange.sh,image
+src/dlls/wexhost/child.*                sh:scripts/test_password_exchange.sh,image
 src/dlls/wexhost/*                      normalsuite,lab,py:scripts/test_oobe_bridge.py,py:scripts/test_oobe_review.py
 src/programs/wexelevate/*               normalsuite,lab
 src/programs/consent/*                  normalsuite,lab
@@ -201,6 +202,13 @@ scripts/password-exchange-test.c        sh:scripts/test_password_exchange.sh
 scripts/test_password_exchange.sh       sh:scripts/test_password_exchange.sh
 scripts/fake-passwd.sh                  sh:scripts/test_password_exchange.sh
 scripts/user-accounts-*                 none
+# Windows Update's "Restart now": scripts/updates-restart-check.sh needs a build (the harness runs it in bint)
+scripts/updates-*                       none
+scripts/account-picture-*               none
+scripts/tray-icon-*                     none
+# events written by programs of session 0: scripts/evtlog-write-check.sh needs a build (the harness runs it in bint)
+wine:include/wine/wex_evtlog_write.h    normalsuite
+scripts/evtlog-write-*                  none
 
 # what the image installs and boots
 installer/systemd/*                     chain

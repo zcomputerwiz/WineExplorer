@@ -141,7 +141,7 @@ static void free_user_info(void *arg)
 static void read_user_info(void *arg)
 {
     struct user_info *info = arg;
-    WCHAR path[MAX_PATH + 16] = L"\\\\?\\unix", dir[MAX_PATH], user[64], *p;
+    WCHAR path[MAX_PATH], dir[MAX_PATH], user[64];
     WEX_USER u;
     DWORD len = ARRAY_SIZE(info->name);
     BOOL found = !WexUserGet(&u);
@@ -150,13 +150,7 @@ static void read_user_info(void *arg)
         MultiByteToWideChar(CP_UTF8, 0, u.real_name, -1, info->name, ARRAY_SIZE(info->name));
     else if (!GetUserNameW(info->name, &len))
         lstrcpyW(info->name, L"User");
-    len = lstrlenW(path);
-    if (found && u.icon_file[0] == '/' &&
-        MultiByteToWideChar(CP_UTF8, 0, u.icon_file, -1, path + len, ARRAY_SIZE(path) - len))
-    {
-        for (p = path; *p; p++) if (*p == '/') *p = '\\';
-        info->picture = desktop_view_load_picture(path);
-    }
+    if (found) info->picture = wexres_unix_account_picture(u.icon_file, 96);   /* twice what is drawn, for a high DPI */
     /* where Windows XP keeps it */
     len = ARRAY_SIZE(user);
     if (!info->picture && SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_COMMON_APPDATA, NULL, SHGFP_TYPE_CURRENT, dir)) &&

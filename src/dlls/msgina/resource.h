@@ -53,3 +53,6 @@
 #define IDS_PWD_REFUSED_WHY  1559
 #define IDS_PWD_NO_SERVICE   1560
 #define IDS_PWD_UNCERTAIN    1561
+
+/* "End Program" (power_mgmt.c, endprogram.rc) */
+#define IDD_END_PROGRAM      1570

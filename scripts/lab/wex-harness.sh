@@ -513,6 +513,10 @@ if want bint; then
     # which keyboard layout is active while a password is typed, and back to the first for the next user (B344)
     x11case logonlay ../logon-layout-check.sh "PASS logon-layout-check"
     x11case accounts ../user-accounts-check.sh "PASS user-accounts-check"
+    x11case trayicon ../tray-icon-check.sh "PASS tray-icon-check"
+    x11case evtwrite ../evtlog-write-check.sh "PASS evtlog-write-check"
+    x11case accpicture ../account-picture-check.sh "PASS account-picture-check"
+    x11case updrestart ../updates-restart-check.sh "PASS updates-restart-check"
     x11case deskclick x11-desktop-click.sh "PASS x11 desktop click"
     # the icons' places when a folder of the desktop answers after the shell has started
     x11case late x11-desktop-late.sh "PASS x11 desktop-late"

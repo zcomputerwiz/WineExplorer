@@ -37,6 +37,7 @@
 #include <shellapi.h>
 
 #include "wine/debug.h"
+#include "wexdlgtext.h"
 #include "wexhost.h"
 #include "wexlogon.h"
 #include "wexpower.h"
@@ -46,7 +47,6 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(msgina);
 
-#define PASSWORD_MAX 127
 #define WM_SEC_FILL  (WM_APP + 1)
 
 /* "COMPUTER\user" or "DOMAIN\user" */
@@ -68,7 +68,7 @@ static void user_name( WCHAR *name, DWORD size )
 
 struct passwords
 {
-    WCHAR old_password[PASSWORD_MAX + 1], new_password[PASSWORD_MAX + 1], confirm[PASSWORD_MAX + 1];
+    WCHAR old_password[WEX_PASSWORD_CHARS + 1], new_password[WEX_PASSWORD_CHARS + 1], confirm[WEX_PASSWORD_CHARS + 1];
     char  old8[WEX_PASSWORD_UTF8_MAX], new8[WEX_PASSWORD_UTF8_MAX];
 };
 
@@ -79,7 +79,7 @@ static DWORD minimum_length( void )
 
     if (RegGetValueW( HKEY_LOCAL_MACHINE, L"Software\\WineExplorer\\Elevation", L"MinPasswordLength",
                       RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY, NULL, &value, &size )) return 0;
-    return min( value, PASSWORD_MAX );
+    return min( value, WEX_PASSWORD_CHARS );
 }
 
 static void password_message( HWND dlg, UINT icon, UINT id, ... )
@@ -137,8 +137,9 @@ static BOOL change_password( HWND dlg, struct passwords *p )
         retype( dlg, IDC_PWD_NEW );
         return FALSE;
     }
-    if (!WideCharToMultiByte( CP_UTF8, 0, p->old_password, -1, p->old8, sizeof(p->old8), NULL, NULL ) ||
-        !WideCharToMultiByte( CP_UTF8, 0, p->new_password, -1, p->new8, sizeof(p->new8), NULL, NULL ))
+    /* one that is not valid Unicode is refused here: the logon screen would refuse it too */
+    if (!wex_password_utf8( p->old_password, p->old8, sizeof(p->old8) ) ||
+        !wex_password_utf8( p->new_password, p->new8, sizeof(p->new8) ))
     {
         password_message( dlg, MB_ICONERROR, IDS_PWD_REFUSED );
         retype( dlg, IDC_PWD_OLD );
@@ -181,7 +182,7 @@ static INT_PTR CALLBACK password_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM
     case WM_INITDIALOG:
         user_name( name, ARRAY_SIZE(name) );
         SetDlgItemTextW( dlg, IDC_PWD_USER, name );
-        for (i = IDC_PWD_OLD; i <= IDC_PWD_CONFIRM; i++) SendDlgItemMessageW( dlg, i, EM_LIMITTEXT, PASSWORD_MAX, 0 );
+        for (i = IDC_PWD_OLD; i <= IDC_PWD_CONFIRM; i++) SendDlgItemMessageW( dlg, i, EM_LIMITTEXT, WEX_PASSWORD_CHARS, 0 );
         SetFocus( GetDlgItem( dlg, IDC_PWD_OLD ) );
         return FALSE;
 

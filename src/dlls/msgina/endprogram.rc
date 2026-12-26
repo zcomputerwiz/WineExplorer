@@ -1,0 +1,44 @@
+/*
+ * "End Program": a program that does not say whether Windows may shut down - resources
+ *
+ * Copyright 2026 WineExplorer contributors
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
+#include "windef.h"
+#include "winuser.h"
+#include "resource.h"
+
+#pragma makedep po
+
+LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
+
+/* power_mgmt.c adds the title of the program's window to the caption, and shows the box */
+IDD_END_PROGRAM DIALOGEX 0, 0, 276, 92
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+EXSTYLE WS_EX_TOPMOST
+CAPTION "End Program"
+FONT 8, "Tahoma"
+BEGIN
+    LTEXT           "Windows is waiting for this program, which has not said that it is ready to close.", -1, 7, 8, 262, 10
+    LTEXT           "To return to Windows and check the status of the program, click Cancel.", -1, 7, 24, 262, 10
+    LTEXT           "If you end the program now, you will lose any unsaved data. To end it and go on, click End Now.", -1, 7, 40, 262, 20
+    /* Cancel first: it gets the focus */
+    DEFPUSHBUTTON   "Cancel", IDCANCEL, 211, 70, 58, 14
+    PUSHBUTTON      "&End Now", IDOK, 148, 70, 58, 14
+END

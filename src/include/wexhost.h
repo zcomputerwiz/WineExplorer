@@ -34,7 +34,7 @@ extern "C" {
 #define WEX_TZ_NAME_MAX   64
 #define WEX_COOKIE_MAX    128
 #define WEX_USER_MAX      64
-#define WEX_PASSWORD_MAX  256
+#define WEX_PASSWORD_UTF8_MAX 512   /* every password in UTF-8, with its end: 127 characters of three bytes fit */
 #define WEX_TEXT_MAX      256
 #define WEX_MAX_IDENTITIES 8
 
@@ -103,6 +103,7 @@ void WINAPI WexHostUnsubscribe( HWND window );
 typedef struct { char static_name[64]; char pretty_name[128]; char transient_name[64]; } WEX_HOSTNAME;
 
 DWORD WINAPI WexHostnameGet( WEX_HOSTNAME *info );
+/* the computer's name (ERROR_INVALID_PARAMETER when it is none: wexhostname.h) or, with pretty, its description, any text */
 DWORD WINAPI WexHostnameSet( HWND owner, const char *name, BOOL pretty );
 
 /* startup and recovery (sysdm.cpl): org.wineexplorer.Boot1, scripts/wex-boot1.py */
@@ -369,7 +370,6 @@ DWORD WINAPI WexAccountSetPicture( HWND owner, const char *name, const char *uni
  * NULL only checks old_password. ERROR_INVALID_PASSWORD: old_password is wrong; ERROR_PASSWORD_RESTRICTION: the new
  * one is refused, message (may be NULL) says why; ERROR_NOT_SUPPORTED: no passwd here; ERROR_GEN_FAILURE: passwd was
  * killed or stopped answering after both new passwords were sent, message says what to try. Clear the passwords afterwards. */
-#define WEX_PASSWORD_UTF8_MAX 512
 DWORD WINAPI WexPasswordChange( HWND owner, const char *old_password, const char *new_password, char *message, DWORD size );
 /* The user's own password is about to be removed (an empty one set, which PAM does not see): what CryptProtectData protects with it
  * opens without a password from now on (docs/DPAPI_SECRETS.md 4.8.5). It changes no password. ERROR_SUCCESS: go on, also when nothing

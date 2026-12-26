@@ -12,8 +12,8 @@
 #include <string.h>
 #include <stdlib.h>
 
-#ifndef WEX_PASSWORD_MAX   /* wexhost.h; scripts/test_oobe_native.c has this file alone */
-#define WEX_PASSWORD_MAX 256
+#ifndef WEX_PASSWORD_UTF8_MAX   /* wexhost.h; scripts/test_oobe_native.c has this file alone */
+#define WEX_PASSWORD_UTF8_MAX 512
 #endif
 
 /* Largest review payload the catalog grammar will accept (16 GiB). */
@@ -42,7 +42,7 @@ typedef struct {
 typedef struct {
     char name[64];
     char real_name[128];
-    char password[WEX_PASSWORD_MAX];   /* UTF-8, as the logon screen sends it */
+    char password[WEX_PASSWORD_UTF8_MAX];   /* UTF-8, as the logon screen sends it */
     bool is_admin;
 } UserAccount;
 

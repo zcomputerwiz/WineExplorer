@@ -3,13 +3,15 @@
 /* dlgtext-test.c: src/include/wexdlgtext.h as Setup and OOBE use it, for dlgtext-check.sh (B325).
  *   type FILE    a wizard page like theirs (PropertySheetA) with a password field; what is typed is written to FILE as UTF-8 when
  *                Next is pressed. The window's title is "dlgtext-test".
- *   limits       what does not fit and what is not valid Unicode is refused and leaves nothing; the same for an answer file
+ *   limits       what does not fit and what is not valid Unicode is refused and leaves nothing; the same for an answer file.
+ *                Also what is a name for a computer (src/include/wexhostname.h), which Setup's page asks for with the password
  */
 #include <windows.h>
 #include <commctrl.h>
 #include <stdio.h>
 #include "wexhost.h"
 #include "wexdlgtext.h"
+#include "wexhostname.h"
 
 static const char *file_name;
 
@@ -27,7 +29,7 @@ static INT_PTR CALLBACK page_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM lpa
     }
     if (msg == WM_NOTIFY && ((NMHDR *)lparam)->code == PSN_WIZFINISH)
     {
-        char text[WEX_PASSWORD_MAX];
+        char text[WEX_PASSWORD_UTF8_MAX];
         BOOL ok = wex_get_dlg_text( dlg, 100, text, sizeof(text) );
         FILE *f = fopen( file_name, "wb" );
 
@@ -87,7 +89,7 @@ static int answers_test( void )
     static const struct { const WCHAR *key; int count, expect; } tests[] =
         { { L"Short", 127, 1 }, { L"Long", 128, -1 }, { L"Cut", 300, -1 }, { L"Longest", 600, -1 }, { L"Missing", 0, 0 } };
     WCHAR dir[MAX_PATH], file[MAX_PATH], text[601];
-    char out[WEX_PASSWORD_MAX];
+    char out[WEX_PASSWORD_UTF8_MAX];
     int i, j, ret, failed = 0;
 
     GetTempPathW( MAX_PATH, dir );
@@ -113,7 +115,8 @@ static int limits_test( void )
     static const struct { WCHAR letter; int count; BOOL fits; } tests[] =
     {
         { 'a', 127, TRUE }, { 0x43f, 127, TRUE },      /* Cyrillic, 254 bytes */
-        { 0x20ac, 85, TRUE }, { 0x20ac, 86, FALSE },   /* the euro sign, 255 and 258 bytes */
+        { 0x20ac, 127, TRUE },                         /* the euro sign, 381 bytes: as much as a window takes */
+        { 0x20ac, 171, FALSE },                        /* 513 bytes */
         { 0xd800, 1, FALSE },                          /* half of a surrogate pair */
         { 'a', 600, FALSE },
     };
@@ -123,7 +126,7 @@ static int limits_test( void )
     SendMessageW( edit, EM_LIMITTEXT, 1000, 0 );
     for (i = 0; i < ARRAYSIZE(tests); i++)
     {
-        char out[WEX_PASSWORD_MAX];
+        char out[WEX_PASSWORD_UTF8_MAX];
         BOOL ret;
 
         for (j = 0; j < tests[i].count; j++) text[j] = tests[i].letter;
@@ -138,6 +141,18 @@ static int limits_test( void )
     return answers_test() || failed;
 }
 
+static int names_test( void )
+{
+    static const char *const good[] = { "WEX-PC", "a", "pc1", "1pc", "ABCDEFGHIJKLMNO" };
+    static const char *const bad[] = { "", "ABCDEFGHIJKLMNOP", "my pc", "my_pc", "pc.home", "pc!", "a@b", "-pc", "pc-", "123", "b\xc3\xbcro", "a/b" };
+    int i, failed = 0;
+
+    for (i = 0; i < ARRAYSIZE(good); i++) if (!wex_valid_computer_name( good[i] )) { printf( "FAIL the name %s is refused\n", good[i] ); failed = 1; }
+    for (i = 0; i < ARRAYSIZE(bad); i++) if (wex_valid_computer_name( bad[i] )) { printf( "FAIL the name %s is taken\n", bad[i] ); failed = 1; }
+    if (!failed) printf( "PASS names of computers\n" );
+    return failed;
+}
+
 int main( int argc, char **argv )
 {
     if (argc == 3 && !strcmp( argv[1], "type" ))
@@ -145,5 +160,5 @@ int main( int argc, char **argv )
         file_name = argv[2];
         return type_test();
     }
-    return limits_test();
+    return names_test() | limits_test();
 }

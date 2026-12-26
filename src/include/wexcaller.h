@@ -111,19 +111,16 @@ static inline BOOL wex_caller_read_identity( HANDLE token, PSID user, struct wex
     return wex_caller_read_package( token, id );
 }
 
-/* The client's token as the Wine server recorded it when the pipe was opened (B147: bound to the connection, kept
- * after the client ends), through impersonation. NULL when the client opened anonymously or impersonation fails. */
+/* The client's token as impersonation gives it (B147: bound to the connection, kept after the client ends): the one of who
+ * wrote last, or, for a client that asked for static tracking, as it was when the pipe was opened. Who opened the pipe is
+ * wine/wex_pipe.h's wex_pipe_opener_token. NULL when the client opened anonymously or impersonation fails. */
 static inline HANDLE wex_caller_bound_token( HANDLE pipe )
 {
     HANDLE token = NULL;
 
     if (!ImpersonateNamedPipeClient( pipe )) return NULL;
     if (!OpenThreadToken( GetCurrentThread(), TOKEN_QUERY, TRUE, &token )) token = NULL;
-    if (!RevertToSelf())
-    {
-        /* never go on as the client */
-        ExitProcess( 1 );
-    }
+    wex_revert_to_self();
     return token;
 }
 
