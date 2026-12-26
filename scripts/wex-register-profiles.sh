@@ -15,7 +15,9 @@
 #   is. An account whose entry has the right ProfileImagePath is left alone (a renamed account's is corrected), and no
 #   entry is removed at logoff (Windows keeps it). A failure is said and ends with 1; the callers (wex-register-profiles
 #   .service, started by the account sync units; the logon step of PAM) go on without it.
-# Test hooks: WEX_ACCOUNTS_MAP, WEX_MACHINE_ROOT, WEX_S0_RUN (the tests use a fake), WEX_REGISTERED_STATE.
+#   Every account, registered already or not, also gets its temporary folder in the machine root (B304, make_temp below).
+#   A folder that cannot be made is said and changes nothing else: elevated programs then use C:\windows\temp.
+# Test hooks: WEX_ACCOUNTS_MAP, WEX_MACHINE_ROOT, WEX_S0_RUN (the tests use a fake), WEX_REGISTERED_STATE, WEX_ADMINS_USER.
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
@@ -66,6 +68,91 @@ s0_reg()
         WINEDEBUG=-all reg.exe "$@" </dev/null >/dev/null 2>&1)
 }
 
+# B304: C:\users\<name>\AppData\Local\Temp in the machine root, where elevated programs run: the TEMP of the registered profile.
+# Nobody else makes it (the broker must not, B303), and without it every elevated program shares C:\windows\temp.
+# Whoever has the system group can write drive_c/users, and older versions left folders there that belong to users, so root
+# trusts no name on the way: it goes down one folder at a time, each opened in the one before without following a link, and
+# stops at what is not a folder of root's or of the account of elevated programs' files (WEX_ADMINS_USER, to which setup gives
+# everything below drive_c, BXSRV-25), and at a folder that others may write. A missing folder is made as the owner and group of
+# the folder it is in, so it has them, the mode and the default ACL of its neighbours from the start: no chown or chmod is needed,
+# and none is made, on anything.
+make_temp()
+{
+    python3 -I - "$MACHINE_ROOT" "${WEX_ADMINS_USER:-wexadmins}" "$1" <<'MAKETEMP'
+import errno, os, pwd, stat, sys
+
+root, admins, account = sys.argv[1:4]
+FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+is_root = os.geteuid() == 0
+trusted = {os.geteuid()}        # root; the self-test may run as somebody else
+try:
+    uid = pwd.getpwnam(admins).pw_uid
+    if 0 < uid < 1000:          # a system account, never a person's
+        trusted.add(uid)
+except KeyError:
+    pass
+
+
+class Refused(Exception):
+    pass
+
+
+def make(parent, name):
+    st = os.fstat(parent)
+    umask = os.umask(0)
+    try:
+        if is_root:
+            os.setegid(st.st_gid)
+            os.seteuid(st.st_uid)
+        os.mkdir(name, 0o775, dir_fd=parent)
+    except FileExistsError:     # looked at like any other
+        pass
+    finally:
+        if is_root:
+            os.seteuid(0)
+            os.setegid(0)
+        os.umask(umask)
+
+
+def enter(parent, name, path, create):
+    for made in (False, True):
+        try:
+            fd = os.open(name, FLAGS, dir_fd=parent)
+            break
+        except FileNotFoundError:
+            if made or not create:
+                raise Refused(path + ' does not exist')
+            make(parent, name)
+        except OSError as error:
+            if error.errno in (errno.ELOOP, errno.ENOTDIR):
+                raise Refused(path + ' is a link or not a folder')
+            raise
+    st = os.fstat(fd)
+    if st.st_uid not in trusted:
+        raise Refused('%s belongs to uid %d' % (path, st.st_uid))
+    if st.st_mode & 0o002 or st.st_mode & 0o020 and parent is not None and st.st_gid != os.fstat(parent).st_gid:
+        raise Refused('%s can be written by others (mode %o, group %d)' % (path, stat.S_IMODE(st.st_mode), st.st_gid))
+    return fd
+
+
+try:
+    if account in ('', '.', '..') or '/' in account:
+        raise Refused('no folder has the name ' + ascii(account))
+    if is_root:
+        os.setgroups([])
+    path, fd = root, enter(None, root, root, False)
+    for name, create in (('drive_c', False), ('users', False), (account, True), ('AppData', True), ('Local', True), ('Temp', True)):
+        path += '/' + name
+        inner = enter(fd, name, path, create)
+        os.close(fd)
+        fd = inner
+except (Refused, OSError) as error:
+    print('no temporary folder for %s: %s' % (account, error))
+    sys.exit(1)
+MAKETEMP
+}
+
+declare -A temp_done
 rc=0
 mkdir -p "$(dirname "$STATE")" 2>/dev/null || true
 for pass in 1 2 3 4 5; do
@@ -73,6 +160,13 @@ for pass in 1 2 3 4 5; do
     while read -r name sid; do
         [ -n "$name" ] && [ -n "$sid" ] || continue
         case $name in *[!A-Za-z0-9._\ \$@-]*|-*) echo "wex-register-profiles: skipping the account name $name" >&2; continue ;; esac
+        if [ -z "${temp_done[$name]:-}" ]; then
+            temp_done[$name]=1
+            if ! said=$(make_temp "$name" 2>&1); then
+                echo "wex-register-profiles: $said" >&2
+                logger -t wex-register-profiles "$said" 2>/dev/null || true
+            fi
+        fi
         registered "$name" "$sid" && continue
         key="HKLM\\$PROFILE_KEY\\$sid"
         if s0_reg add "$key" /v ProfileImagePath /t REG_EXPAND_SZ /d "%SystemDrive%\\users\\$name" /f &&

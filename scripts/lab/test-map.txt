@@ -85,7 +85,8 @@ scripts/gpedit-model-test.c             sh:scripts/test_gpedit_model.sh
 scripts/test_gpupdate_users.sh          sh:scripts/test_gpupdate_users.sh
 installer/scripts/wex-domain-join.sh    sh:scripts/test_domain_join.sh,normalsuite,gpolab
 installer/scripts/wex-domain-state.sh   normalsuite,gpolab
-scripts/wex-register-profiles.sh         sh:installer/tests/test-register-profiles.sh
+scripts/wex-register-profiles.sh         sh:installer/tests/test-register-profiles.sh sh:scripts/test_register_profiles_temp.sh
+scripts/test_register_profiles_temp.sh   sh:scripts/test_register_profiles_temp.sh
 installer/tests/test-register-profiles.sh sh:installer/tests/test-register-profiles.sh
 installer/scripts/wex-gpupdate.sh       sh:scripts/test_gpupdate_users.sh,normalsuite,gpolab
 scripts/wex-domain-admit-pam.sh         gpolab
