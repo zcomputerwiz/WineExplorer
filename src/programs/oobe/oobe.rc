@@ -122,7 +122,7 @@ STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Vendor License Agreement"
 FONT 8, "MS Shell Dlg"
 BEGIN
-    LTEXT "Please review the license terms from the official vendor:", IDC_STATIC, 10, 8, 280, 10
+    LTEXT "Please review the license terms from the official vendor:", IDC_TERMS_INTRO, 10, 4, 280, 16
     EDITTEXT IDC_TERMS_TEXT, 10, 20, 280, 134, ES_MULTILINE | ES_READONLY | WS_VSCROLL | WS_BORDER | WS_TABSTOP
     AUTOCHECKBOX "I &accept the terms of this license agreement", IDC_TERMS_AGREE, 10, 158, 280, 12, WS_TABSTOP
     DEFPUSHBUTTON "OK", IDOK, 185, 178, 50, 14, WS_TABSTOP

@@ -141,6 +141,7 @@ components install them with msiexec as session 0's account, which is SYSTEM to 
   on their own. The Copilot app embeds WebView2 for its pages and its Microsoft account sign-in. With WebView2 in
   place the updater already has an app when the MSI registers its own, which is also what makes a user-run Edge MSI
   work around B108.
+  OOBE learns of it from the last column of `GET_COMPONENTS` and ticks WebView2 together with Edge or Copilot (B371).
 - **Terms:** web pages, not documents. Edge: `https://explore.microsoft.com/en-us/edge/terms` (Microsoft Software
   License Terms, Microsoft Edge, as the MSI's own `edge://terms` shows). Copilot: the Microsoft Copilot Terms of Use,
   `https://www.microsoft.com/en-us/copilot/termsofuse` (its supplemental terms; they refer to
