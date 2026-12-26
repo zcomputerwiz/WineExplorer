@@ -417,9 +417,23 @@ session0_settled()
 }
 if own_machine; then session0_settled; fi
 
+# dpkg has put the new units in place, but systemd reads them again only at the end of this setup. The wineexplorer package is configured first,
+# and its restart of session 0 would run the new server with the old unit's command, until the other package's run, or until the next start when
+# the update is cut off between the two. So when systemd says that a unit has changed: one reload now.
+session0_units_current()
+{
+    local unit
+    for unit in wex-session0.service wex-session0-services.service; do
+        [ "$(systemctl show -p NeedDaemonReload --value "$unit" 2>/dev/null)" = yes ] || continue
+        systemctl daemon-reload
+        return
+    done
+}
+
 if [ -d "$MACHINE_ROOT/drive_c/windows/system32" ] && [ -d /run/systemd/system ] &&
    systemctl is-active --quiet wex-session0.service 2>/dev/null; then
     id "$S0_WINE_ACCOUNT" >/dev/null 2>&1 || die "session 0 runs, but its account $S0_WINE_ACCOUNT does not exist"
+    session0_units_current
     echo "Restarting session 0 for the update; the machine registry is changed through it..."
     systemctl restart wex-session0.service || die "session 0 did not restart"
     systemctl start wex-session0-services.service || die "session 0's services did not start"

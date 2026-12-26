@@ -121,6 +121,23 @@ if [ "$(grep -n '^if own_machine; then session0_settled' "$HERE/setup-machine-ro
    grep -q '^After=.*wex-session0.service' "$HERE/../installer/systemd/wex-setup.service"; then pass "setup decides after that, and its unit starts after session 0"
 else fail "setup decides about session 0 before it is settled"; fi
 
+# ---- the units of session 0 that dpkg has replaced are read again before its restart, once, and only then -------------------------------------
+sed -n '/^session0_units_current()/,/^}/p' "$HERE/setup-machine-root.sh" > "$T/current.sh"
+for case in "yes yes 1" "yes no 1" "no yes 1" "no no 0" "- - 0"; do
+    read -r one two wanted <<< "$case"; : > "$T/calls"
+    ONE=$one TWO=$two bash -euo pipefail -c '
+        systemctl() {
+            case "$*" in
+                "show -p NeedDaemonReload --value wex-session0.service") echo "$ONE" ;;
+                "show -p NeedDaemonReload --value wex-session0-services.service") echo "$TWO" ;;
+                *) echo "$*" >> "$T/calls" ;;
+            esac
+        }
+        . "$T/current.sh"; session0_units_current' 2>/dev/null; RC=$?
+    if [ "$RC" = 0 ] && [ "$(grep -cx daemon-reload "$T/calls")" = "$wanted" ] && [ "$(wc -l < "$T/calls")" = "$wanted" ]; then pass "NeedDaemonReload of session 0's units $one, $two: $wanted reload(s)"
+    else fail "NeedDaemonReload of session 0's units $one, $two: status $RC, $(tr '\n' '|' < "$T/calls")"; fi
+done
+
 # ---- a path that sysrun.conf cannot hold ------------------------------------------------------------------------------------------------
 for path in $'/srv/a\nb' $'/srv/a\tb' $'/srv/\303\244' $'/srv/a\177'; do
     setup WEX_MACHINE_ROOT="$path" --update; refused "the machine root $(printf '%q' "$path")" "plain ASCII"
