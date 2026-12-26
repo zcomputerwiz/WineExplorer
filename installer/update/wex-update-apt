@@ -1376,7 +1376,14 @@ def cmd_install(cfg: SourceConfig, *, lists_dir: Path = LISTS_DIR, archives_dir:
             "-o", f"Dir::Cache::pkgcache={lists_dir.parent / 'pkgcache.bin'}",
             "-o", f"Dir::Cache::srcpkgcache={lists_dir.parent / 'srcpkgcache.bin'}",
         ])
-    if lists_dir == LISTS_DIR:
+    # If a previous offline unpack was interrupted (e.g. power cut during preinst),
+    # APT refuses named `install` until broken dependencies are repaired with `-f install`.
+    # Our lists_dir and archives_dir are already signature- and SHA-256-verified above,
+    # and we pass --no-download --no-remove so only verified cached packages can be installed.
+    chk = run_apt([*extra_opts, "check"], capture=True)
+    if chk.returncode != 0:
+        plan = Plan("due", ("-f", "install", "--no-remove"))
+    elif lists_dir == LISTS_DIR:
         plan = make_plan(allowed_debs)
     else:
         # Simulate using the staged lists/archives directly (C6).
