@@ -1542,22 +1542,13 @@ static DWORD approve_stub( struct request *req )
 #endif
 
 /* Safe Mode, as Windows: User Account Control is off, and an administrator's request is approved without a prompt.
- * The boot mode comes from /run/wineexplorer/bootmode itself, which only root can create, and not from
- * SafeBoot\Option, which wineboot publishes from that file but an elevated program could write. */
+ * The server reads the boot mode from the file that only root can write (wine/wex_bootmode.h), and not from SafeBoot\Option,
+ * which wineboot publishes but an elevated program could write. When it cannot be asked, this is a normal start. */
 static BOOL safe_boot(void)
 {
-    char buffer[16];
-    DWORD size = 0;
-    HANDLE file;
+    int (CDECL *boot_mode)(void) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), "__wine_boot_mode" );
 
-    file = CreateFileW( L"\\\\?\\unix\\run\\wineexplorer\\bootmode", GENERIC_READ,
-                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL );
-    if (file == INVALID_HANDLE_VALUE) return FALSE;
-    if (!ReadFile( file, buffer, sizeof(buffer) - 1, &size, NULL )) size = 0;
-    CloseHandle( file );
-    buffer[size] = 0;
-    buffer[strcspn( buffer, "\r\n" )] = 0;
-    return !strcmp( buffer, "safe" ) || !strcmp( buffer, "safenet" ) || !strcmp( buffer, "safecmd" );
+    return boot_mode && boot_mode() != 0;   /* WEX_BOOT_NORMAL */
 }
 
 static DWORD approve( struct request *req )

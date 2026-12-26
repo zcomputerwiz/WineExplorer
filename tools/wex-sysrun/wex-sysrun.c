@@ -77,6 +77,7 @@
 #include <sys/wait.h>
 #include <syslog.h>
 #include <unistd.h>
+#include "../../wine/include/wine/wex_bootmode.h"
 #include "../../wine/include/wine/wex_sysrun_conf.h"
 #include "../../wine/include/wine/wex_sysrun_peer.h"
 
@@ -371,29 +372,15 @@ static int connect_server(const struct passwd *pw, uid_t uid, gid_t rgid, gid_t 
     return fd;
 }
 
-/* Safe Mode (docs/SAFE_MODE.md): /run/wineexplorer/bootmode, a regular file that root owns and others cannot write,
- * in a root-owned directory that others cannot write, says safe or safenet (safecmd has no desktop). The same
- * source of truth as the server's and the broker's. Returns the mode (the desktop's WEXMODE), or NULL. */
+/* the desktop's WEXMODE in a Safe Mode start that has a desktop (safecmd has none), or NULL. Read as the server reads it */
 static const char *safe_mode_desktop(void)
 {
-    struct stat st;
-    char buf[16];
-    ssize_t n;
-    int fd;
-
-    if (lstat("/run/wineexplorer", &st) || !S_ISDIR(st.st_mode) || st.st_uid || (st.st_mode & 022)) return NULL;
-    if ((fd = open("/run/wineexplorer/bootmode", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)) < 0) return NULL;
-    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_uid || (st.st_mode & 022) || (n = read(fd, buf, sizeof(buf) - 1)) <= 0)
+    switch (wex_boot_mode_read())
     {
-        close(fd);
-        return NULL;
+    case WEX_BOOT_SAFE:    return "safe";
+    case WEX_BOOT_SAFENET: return "safenet";
+    default:               return NULL;
     }
-    close(fd);
-    buf[n] = 0;
-    buf[strcspn(buf, "\r\n")] = 0;
-    if (!strcmp(buf, "safe")) return "safe";
-    if (!strcmp(buf, "safenet")) return "safenet";
-    return NULL;
 }
 
 /* Is the invoking user an administrator? The shared rule of the server (wex-is-admin, which reads the same protected
