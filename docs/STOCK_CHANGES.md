@@ -6,6 +6,19 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## winepulse.drv, mmdevapi: 32-bit endpoint volume thunks and change notifications (Wine branch `copilot/open-steps-3`, 2026-12-26)
+
+* `dlls/winepulse.drv/pulse.c`: added `pulse_wow64_endpoint_volume()`, `pulse_wow64_get_endpoint_volume()`, and
+  `pulse_wow64_set_endpoint_volume()` and wired them into `__wine_unix_call_wow64_funcs[]` (previously
+  `pulse_not_implemented`, returning `E_NOTIMPL` for 32-bit callers). Audited the rest of the table: all other
+  `pulse_not_implemented` entries (`midi_init`, `midi_release`, `midi_out_message`, `midi_in_message`, `midi_notify_wait`,
+  `aux_message`) are also unimplemented in `__wine_unix_call_funcs[]`; `winealsa.drv`, `winecoreaudio.drv`, and
+  `wineoss.drv` do not implement `get_endpoint_volume`/`set_endpoint_volume`.
+* `dlls/mmdevapi/audiovolume.c`: implemented `RegisterControlChangeNotify()`, `UnregisterControlChangeNotify()`, and
+  `aev_fire_notify()` (called after `SetMasterVolumeLevel`, `SetMasterVolumeLevelScalar`, `SetMute` when changed,
+  `VolumeStepUp`, and `VolumeStepDown`, invoking callbacks outside the critical section).
+* Test: `scripts/audio-volume-probe.c` (64-bit and 32-bit against PulseAudio null sink). Always on.
+
 ## user32, wexshell, wexhost: LockWorkStation (Wine branch `copilot/open-steps-3`, 2026-12-26)
 
 * `dlls/user32/user_main.c`: implemented `LockWorkStation()`. Returns `FALSE` with `ERROR_ACCESS_DENIED` in session 0
