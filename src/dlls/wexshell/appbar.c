@@ -80,6 +80,7 @@ struct appbar_data
     UINT edge;
     RECT rc;
     BOOL space_reserved;
+    UINT published;             /* what the Wayland compositor is told */
 };
 
 static struct list appbars = LIST_INIT(appbars);
@@ -218,6 +219,51 @@ static BOOL CALLBACK collect_monitor( HMONITOR monitor, HDC hdc, RECT *rect, LPA
     return all->count < ARRAY_SIZE(all->works);
 }
 
+/* how far a bar reaches into its monitor from its edge */
+static int bar_depth( UINT edge, const RECT *rect )
+{
+    MONITORINFO info = { sizeof(info) };
+
+    if (!GetMonitorInfoW( monitor_from_bar( rect ), &info )) return 0;
+    switch (edge)
+    {
+    case ABE_LEFT: return max( 0, rect->right - info.rcMonitor.left );
+    case ABE_TOP: return max( 0, rect->bottom - info.rcMonitor.top );
+    case ABE_RIGHT: return max( 0, info.rcMonitor.right - rect->left );
+    case ABE_BOTTOM: return max( 0, info.rcMonitor.bottom - rect->top );
+    default: return 0;
+    }
+}
+
+/* The Wayland compositor adds up what the windows at an edge reserve: each bar gives what it reaches beyond those before it */
+static void publish_reservations(void)
+{
+    struct appbar_data *data, *other;
+
+    LIST_FOR_EACH_ENTRY(data, &appbars, struct appbar_data, entry)
+    {
+        int depth, before = 0;
+        UINT size;
+
+        if (!data->space_reserved) continue;
+        if (data->edge == ABE_BOTTOM && taskbar_reserves && monitor_from_bar( &taskbar_rect ) == monitor_from_bar( &data->rc ))
+            before = bar_depth( ABE_BOTTOM, &taskbar_rect );
+        LIST_FOR_EACH_ENTRY(other, &appbars, struct appbar_data, entry)
+        {
+            if (other == data) break;
+            if (other->space_reserved && other->edge == data->edge && monitor_from_bar( &other->rc ) == monitor_from_bar( &data->rc ))
+                before = max( before, bar_depth( other->edge, &other->rc ));
+        }
+        depth = bar_depth( data->edge, &data->rc );
+        size = depth > before ? depth - before : 0;
+        /* the edge in the upper half: another edge is another reservation */
+        if (data->published == MAKELONG( size, data->edge + 1 )) continue;
+        data->published = MAKELONG( size, data->edge + 1 );
+        appbar_publish_reservation( data->hwnd, data->edge, size );
+        refresh_appbar_window( data->hwnd );
+    }
+}
+
 /* each monitor's work area is what the taskbar and the bars leave of it. Not while a program waits for the answer to its
  * SHAppBarMessage: its maximized windows are asked and moved from here (WM_APPBAR_UPDATE). */
 static void update_work_areas(void)
@@ -227,6 +273,7 @@ static void update_work_areas(void)
     BOOL changed = FALSE;
     UINT i;
 
+    publish_reservations();
     EnumDisplayMonitors( 0, NULL, collect_monitor, (LPARAM)&all );
     for (i = 0; i < all.count; i++)
     {
@@ -241,8 +288,8 @@ static void update_work_areas(void)
         if (IsRectEmpty( &work )) continue;
         if (EqualRect( &work, &all.works[i].info.rcWork )) continue;
         TRACE( "work area %s\n", wine_dbgstr_rect( &work ));
-        /* TRUE: maximized windows follow */
-        if (SystemParametersInfoW( SPI_SETWORKAREA, TRUE, &work, SPIF_SENDCHANGE )) changed = TRUE;
+        /* TRUE: maximized windows follow. Without SPIF_UPDATEINIFILE Wine tells nobody. */
+        if (SystemParametersInfoW( SPI_SETWORKAREA, TRUE, &work, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE )) changed = TRUE;
     }
     if (changed) send_poschanged( NULL );
 }
@@ -307,28 +354,33 @@ static void set_taskbar_state( LPARAM state )
     if (!autohide || !get_autohide_bar( ABE_BOTTOM )) settings->autohide = autohide;
     settings->always_on_top = (state & ABS_ALWAYSONTOP) != 0;
     taskbar_settings_save();
-    PostMessageW( FindWindowW( L"Shell_TrayWnd", NULL ), WM_SETTINGCHANGE, 0, 0 );
+    PostMessageW( appbarmsg_window, WM_APPBAR_UPDATE, TRUE, 0 );
 }
 
-/* The DPI awareness a program's rectangle is meant in: that of its bar, or of the program when it names no window */
+struct process_window
+{
+    DWORD process;
+    HWND hwnd;
+};
+
+static BOOL CALLBACK find_process_window( HWND hwnd, LPARAM lparam )
+{
+    struct process_window *find = (struct process_window *)lparam;
+    DWORD process;
+
+    if (!GetWindowThreadProcessId( hwnd, &process ) || process != find->process) return TRUE;
+    find->hwnd = hwnd;
+    return FALSE;
+}
+
+/* The DPI awareness a program's rectangle is meant in: that of its bar, or of any window it has when it names none (Wine does
+ * not tell another process' awareness). NULL when it has none: its rectangles are taken as they are. */
 static DPI_AWARENESS_CONTEXT get_caller_context( HWND hwnd, DWORD process )
 {
-    DPI_AWARENESS awareness = DPI_AWARENESS_INVALID;
-    HANDLE handle;
+    struct process_window find = { process, IsWindow( hwnd ) ? hwnd : 0 };
 
-    if (IsWindow( hwnd )) return GetWindowDpiAwarenessContext( hwnd );
-    if ((handle = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process )))
-    {
-        if (!GetProcessDpiAwarenessInternal( handle, &awareness )) awareness = DPI_AWARENESS_INVALID;
-        CloseHandle( handle );
-    }
-    switch (awareness)
-    {
-    case DPI_AWARENESS_UNAWARE: return DPI_AWARENESS_CONTEXT_UNAWARE;
-    case DPI_AWARENESS_SYSTEM_AWARE: return DPI_AWARENESS_CONTEXT_SYSTEM_AWARE;
-    case DPI_AWARENESS_PER_MONITOR_AWARE: return DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE;
-    default: return NULL;
-    }
+    if (!find.hwnd) EnumWindows( find_process_window, (LPARAM)&find );
+    return find.hwnd ? GetWindowDpiAwarenessContext( find.hwnd ) : NULL;
 }
 
 /* a rectangle from one awareness' coordinates to the other's, on the monitor it is on */
@@ -436,10 +488,6 @@ static UINT_PTR handle_appbarmessage(DWORD msg, struct appbar_data_msg *abd, DWO
             data->rc = rect;
             data->space_reserved = TRUE;
             PostMessageW( appbarmsg_window, WM_APPBAR_UPDATE, 0, 0 );
-            appbar_publish_reservation(hwnd, data->edge,
-                data->edge == ABE_LEFT || data->edge == ABE_RIGHT ?
-                data->rc.right - data->rc.left : data->rc.bottom - data->rc.top);
-            refresh_appbar_window(hwnd);
         }
         else
         {
@@ -524,6 +572,8 @@ static LRESULT CALLBACK appbar_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
             return TRUE;
         }
     case WM_APPBAR_UPDATE:
+        /* the taskbar's settings: it takes its place again, and the work areas with it. Such a message cannot be posted. */
+        if (wparam) SendMessageW( FindWindowW( L"Shell_TrayWnd", NULL ), WM_SETTINGCHANGE, 0, 0 );
         update_work_areas();
         return 0;
     case WM_TIMER:

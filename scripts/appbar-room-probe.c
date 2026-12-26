@@ -157,6 +157,8 @@ int wmain( int argc, WCHAR **argv )
                 info.dwFlags & MONITORINFOF_PRIMARY ? " primary" : "" );
     }
     maximized = create( L"maximized", WS_OVERLAPPEDWINDOW, 0 );
+    ShowWindow( maximized, SW_SHOW );
+    pump( 700 );
     ShowWindow( maximized, SW_SHOWMAXIMIZED );
     bars[0] = create( L"bar A", WS_POPUP, WS_EX_TOOLWINDOW | WS_EX_TOPMOST );
     bars[1] = create( L"bar B", WS_POPUP, WS_EX_TOOLWINDOW | WS_EX_TOPMOST );

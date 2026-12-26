@@ -2775,6 +2775,7 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         SetTimer( hwnd, IDT_THEMEREDRAW, 300, NULL );
         /* fall through */
     case WM_SETTINGCHANGE:
+        if (msg == WM_SETTINGCHANGE && wparam == SPI_SETWORKAREA) break;   /* from here (appbar_taskbar_placed) */
         /* not inside the program's SystemParametersInfo call: the theme takes a while */
         if (msg == WM_SETTINGCHANGE && wparam == SPI_SETHIGHCONTRAST) PostMessageW( hwnd, WM_TRAY_HIGHCONTRAST, 0, 0 );
         update_taskbar_layout();
