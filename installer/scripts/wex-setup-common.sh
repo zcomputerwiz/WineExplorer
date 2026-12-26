@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
 # Shared helpers for GUI-mode Setup and OOBE. Sourcing this file has no side effects.
+# the shared library (scripts/lib/wex-common.sh): installed, else in the repository this script is in
+for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../../scripts/lib/wex-common.sh"; do [ -r "$wex_lib" ] && break; done
+. "$wex_lib"
 
 wex_setup_prepare_user() {
     if ! id wexsetup >/dev/null 2>&1; then
@@ -157,6 +160,7 @@ wex_setup_run() {
     local label=$1 desktop=$2 done_file=$3 resolution=$4
     shift 4
     rm -f -- "$done_file"
+    # The first program makes the template prefix, and with it Wine Mono's installation (wex_wine_overrides).
     # "--" ends su's options: the program's own arguments (setup.exe -newsetup) come after the user, and su parses
     # options anywhere on its command line ("-newsetup" was taken as -n...; found on the installed image)
     su -s /bin/bash -c '
@@ -164,10 +168,10 @@ wex_setup_run() {
         DESKTOP=$2
         DONE_FILE=$3
         LABEL=$4
-        shift 4
+        export WINEDLLOVERRIDES=$5
+        shift 5
         export DISPLAY=:0
         export WINEPREFIX=${WEX_SETUP_PREFIX:-/etc/skel/.wine}
-        export WINEDLLOVERRIDES="winemenubuilder.exe=d"
         export WINEDEBUG=-all
         /usr/local/bin/wine explorer "/desktop=$DESKTOP,$RES" "$@" &
         WINE_PID=$!
@@ -181,5 +185,5 @@ wex_setup_run() {
         sleep 1
         wineserver -k 2>/dev/null || true
         wait "$WINE_PID" 2>/dev/null || true
-    ' -- wexsetup bash "$resolution" "$desktop" "$done_file" "$label" "$@"
+    ' -- wexsetup bash "$resolution" "$desktop" "$done_file" "$label" "$(wex_wine_overrides addons)" "$@"
 }

@@ -6,11 +6,11 @@
 set -euo pipefail
 
 # the shared library (scripts/lib/wex-common.sh): installed, else next to this script in the repository
-# (an installed copy older than this script lacks wex_sysrun_value: the repository's is taken then)
+# (an installed copy older than this script lacks wex_wine_overrides: the repository's is taken then)
 for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/lib/wex-common.sh"; do
-    [ -r "$wex_lib" ] && . "$wex_lib" && declare -F wex_sysrun_value >/dev/null && break
+    [ -r "$wex_lib" ] && . "$wex_lib" && declare -F wex_wine_overrides >/dev/null && break
 done
-declare -F wex_sysrun_value >/dev/null || { echo "Error: no wex-common.sh with wex_sysrun_value (WEX_LIB_DIR)" >&2; exit 1; }
+declare -F wex_wine_overrides >/dev/null || { echo "Error: no wex-common.sh with wex_wine_overrides (WEX_LIB_DIR)" >&2; exit 1; }
 
 # (WEX_MACHINE_ROOT, else the one of the last setup, which the package's update has to keep, else the default)
 MACHINE_ROOT="$(wex_machine_root)"
@@ -336,7 +336,9 @@ if [ -d "$MACHINE_ROOT/drive_c/windows/system32" ] && [ -d /run/systemd/system ]
     trap 'rm -rf "$S0_WINE_HOME"' EXIT
 fi
 
-# machine_wine [VAR=VALUE...] PROGRAM [ARGS...]: Wine on the machine root, through session 0 when it runs
+# machine_wine [VAR=VALUE...] PROGRAM [ARGS...]: Wine on the machine root, through session 0 when it runs. Mono and Gecko are on, for the
+# steps that install or use them, but never ask for a download (wex_wine_overrides)
+MACHINE_OVERRIDES="$(wex_wine_overrides addons)"
 machine_wine()
 {
     local vars=()
@@ -345,9 +347,9 @@ machine_wine()
         # B241: through root's wex-s0-run (session 0 serves no program that connects to its master socket on its own);
         # the account is sysrun.conf's session0_user, the temporary home and the variables as before
         "$WEX_S0_RUN" --prefix "$MACHINE_ROOT" --home "$S0_WINE_HOME" --wine "$WINE_BIN" --path /usr/local/bin:/usr/bin:/bin \
-            LANG=C.UTF-8 WINEDEBUG=-all WINEDLLOVERRIDES=winemenubuilder.exe=d "${vars[@]}" "$@"
+            LANG=C.UTF-8 WINEDEBUG=-all "WINEDLLOVERRIDES=$MACHINE_OVERRIDES" "${vars[@]}" "$@"
     else
-        env WINEPREFIX="$MACHINE_ROOT" WINEDLLOVERRIDES=winemenubuilder.exe=d "${vars[@]}" "$WINE_BIN" "$@"
+        env WINEPREFIX="$MACHINE_ROOT" "WINEDLLOVERRIDES=$MACHINE_OVERRIDES" "${vars[@]}" "$WINE_BIN" "$@"
     fi
 }
 
@@ -390,7 +392,7 @@ if [ ! -d "$MACHINE_ROOT/drive_c/windows/system32" ]; then
         fi
 
         if [ "${WEX_SKIP_WINEBOOT:-0}" != "1" ]; then
-            WINELINKFAKEDLLS=1 WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINEDEBUG=-all \
+            WINELINKFAKEDLLS=1 WINEDLLOVERRIDES="$(wex_wine_overrides quiet)" WINEDEBUG=-all \
                 WINEPREFIX="$MACHINE_ROOT" "$WINE_BIN" wineboot.exe -i
             WINEPREFIX="$MACHINE_ROOT" "$WINESERVER_BIN" -w
         fi
@@ -405,7 +407,7 @@ else
             [ ! -d "$MACHINE_ROOT/drive_c/windows/$dir" ] || find "$MACHINE_ROOT/drive_c/windows/$dir" -xdev -type f -size 0 \
                 -regextype posix-extended -iregex '.*\.(dll|exe|drv|sys|ocx|cpl|acm|ax|com|tlb|ds|vxd)' -printf '  removed, an empty program file: %P\n' -delete
         done
-        machine_wine WINELINKFAKEDLLS=1 "WINEDLLOVERRIDES=mscoree,mshtml=;winemenubuilder.exe=d" WINEDEBUG=-all \
+        machine_wine WINELINKFAKEDLLS=1 "WINEDLLOVERRIDES=$(wex_wine_overrides quiet)" WINEDEBUG=-all \
             wineboot.exe -u
         machine_wine_wait
     fi

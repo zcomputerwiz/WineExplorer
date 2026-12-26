@@ -165,7 +165,7 @@ refresh_state()
     id -u wexsys >/dev/null 2>&1 && command -v systemd-run >/dev/null 2>&1 && [ -x "$WEX_S0_RUN" ] || return 0
     out=$(mktemp) || { note "warning: the state for Windows programs was not updated (no temporary file)"; return 0; }
     timeout 90 systemd-run --quiet --wait --collect --pipe -p WorkingDirectory=/ \
-        "$WEX_S0_RUN" --unix WINEDEBUG=-all 'WINEDLLOVERRIDES=mscoree,mshtml=;winemenubuilder.exe=d' \
+        "$WEX_S0_RUN" --unix WINEDEBUG=-all "WINEDLLOVERRIDES=$(wex_wine_overrides quiet)" \
         "$STATE_TOOL" > "$out" 2>&1 ||
         note "warning: the state for Windows programs was not updated: $(tr '\n' ' ' < "$out" | cut -c1-300)"
     rm -f "$out"

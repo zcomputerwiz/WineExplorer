@@ -170,6 +170,17 @@ fresh_prefix() {
 whole "personalize-prefix, the first logon" "$D/prefix/user.reg" bash "$S/personalize-prefix.sh" "$D/prefix" alice
 whole "personalize-prefix --strip" "$D/prefix/user.reg" bash "$S/personalize-prefix.sh" --strip "$D/prefix"
 
+# setup's own edits of the machine hive, taken from it: the switch of the enforced elevation is there with its value or not at all
+{ echo 'set -euo pipefail; [ ! -r "$WEX_LIB_DIR/wex-common.sh" ] || . "$WEX_LIB_DIR/wex-common.sh"; die() { echo "Error: $*" >&2; exit 1; }; pgrep() { return 1; }'
+  echo 'MACHINE_ROOT=$1 BACKUP_DIR=$2 S0_CLIENT=0 ELEVATION_ENABLE=1'
+  sed -n '/^if \[ -f "\$MACHINE_ROOT\/system\.reg" \]; then$/,/^fi$/p' "$S/setup-machine-root.sh"; } > "$T/setup-hive.sh"
+FRESH=fresh_setup
+fresh_setup() { mkdir "$D/machine" "$D/backup"; hive now > "$D/machine/system.reg"; chmod 660 "$D/machine/system.reg"; }
+whole "setup: the elevation switch" "$D/machine/system.reg" bash "$T/setup-hive.sh" "$D/machine" "$D/backup"
+rm -rf "$D"; mkdir "$D"; fresh_setup; { hive now; printf '\n[Software\\\\Wine\\\\Elevation]\n"Helper"="C:\\\\windows\\\\system32\\\\consent.exe"\n'; } > "$T/expected"
+bash "$T/setup-hive.sh" "$D/machine" "$D/backup" > "$T/out" 2>&1 && bash "$T/setup-hive.sh" "$D/machine" "$D/backup" >> "$T/out" 2>&1 && cmp "$T/expected" "$D/machine/system.reg" &&
+    [ "$(stat -c %a "$D/machine/system.reg")" = 660 ] && [ -z "$(ls -A "$D/backup")" ] && pass "setup: the elevation switch, once" || fail "setup: the elevation switch: $(cat "$T/out"; tail -4 "$D/machine/system.reg")"
+
 # the file functions of the join, taken from it
 JOIN="$S/../installer/scripts/wex-domain-join.sh"
 if [ -f "$JOIN" ]; then

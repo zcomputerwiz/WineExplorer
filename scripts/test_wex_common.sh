@@ -270,6 +270,29 @@ if bad=$(grep -n 'S-1-5-21-" \$(' "$HERE"/wex-*.sh "$HERE/../installer/scripts/"
     fail "the accounts map is read without wex_accounts_records: $bad"
 else pass "the accounts map is read by wex_accounts_records"; fi
 
+# 2g. wex_wine_overrides: nothing asks for a download, whatever is installed; and every shipped place has overrides that are meant for it
+W="$TMPDIR/winedata"; mkdir -p "$W/mono" "$W/gecko"
+of() { WEX_WINE_DATA="$TMPDIR/none $W" wex_wine_overrides "$1"; }
+res="$(of addons)|"; : > "$W/mono/wine-mono-11.3.0-x86.msi"; res="$res$(of addons)|"
+: > "$W/gecko/wine-gecko-2.47.4-x86.msi"; res="$res$(of addons)|"; : > "$W/gecko/wine-gecko-2.47.4-x86_64.msi"; res="$res$(of addons)|$(of quiet)|"
+rm "$W/mono/"*; res="$res$(of addons)"
+quiet='mscoree,mshtml=;winemenubuilder.exe=d'
+if [ "$res" = "$quiet|mshtml=;winemenubuilder.exe=d|mshtml=;winemenubuilder.exe=d|winemenubuilder.exe=d|$quiet|mscoree=;winemenubuilder.exe=d" ] &&
+   ! wex_wine_overrides other 2>/dev/null; then pass "wex_wine_overrides"; else fail "wex_wine_overrides: $res"; fi
+if [ -d "$HERE/../installer/systemd" ]; then
+    # (a name of the DLL in a line that is no comment; the desktop session's own and the components' are without Mono and Gecko in them)
+    res=$(cd "$HERE/.." && grep -nE '^[^#]*(mscoree|winemenubuilder)' scripts/wex-*.sh scripts/wine-explorer-*.sh scripts/setup-machine-root.sh scripts/setup-greeter.sh \
+          scripts/wex-components.py installer/scripts/*.sh installer/systemd/*.service | sed 's/:[0-9]*:.*WINEDLLOVERRIDES/ /; s/^\([^ ]*\) [^a-z$]*/\1 /; s/["'"'"',].*winemenubuilder/ + winemenubuilder/; s/=d.*/=d/')
+    want='scripts/wex-greeter.sh mscoree + winemenubuilder.exe=d
+scripts/wine-explorer-session-common.sh winemenubuilder.exe=d
+scripts/wex-components.py winemenubuilder.exe=d
+installer/systemd/wex-session0-services.service appwiz.cpl + winemenubuilder.exe=d
+installer/systemd/wex-session0-services.service mscoree + winemenubuilder.exe=d'
+    if [ "$res" = "$want" ]; then pass "the overrides that are written out are the known ones"; else fail "overrides that wex_wine_overrides does not know: $res"; fi
+    if grep -qF "\"WINEDLLOVERRIDES=$quiet\" /usr/local/bin/wex-domain-state.sh" "$HERE/../installer/systemd/wex-session0-services.service" &&
+       grep -qF "WINEDLLOVERRIDES=\"$quiet\"" "$HERE/wex-greeter.sh"; then pass "the ones written out are the function's"; else fail "the ones written out differ from wex_wine_overrides quiet"; fi
+fi
+
 # ==============================================================================
 # 3. wex_prefix_needs_update
 # ==============================================================================

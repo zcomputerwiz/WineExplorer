@@ -59,8 +59,9 @@ if [ -f /etc/wineexplorer/owner ]; then
         rm -f -- "$OWNER_TMP"
     fi
 fi
-OWNER_REG="$OWNER_REG" su -s /bin/bash wexsetup -c '
-    export WINEPREFIX=/etc/skel/.wine WINELINKFAKEDLLS=1 WINEDLLOVERRIDES="winemenubuilder.exe=d" WINEDEBUG=-all
+# (Mono and Gecko come from the package's files, and the machine root takes them from here: wex_wine_overrides)
+OWNER_REG="$OWNER_REG" WINEDLLOVERRIDES="$(wex_wine_overrides addons)" su -s /bin/bash wexsetup -c '
+    export WINEPREFIX=/etc/skel/.wine WINELINKFAKEDLLS=1 WINEDLLOVERRIDES WINEDEBUG=-all
     /usr/local/bin/wine wineboot -u
     if [ -n "$OWNER_REG" ] && [ -f "$OWNER_REG" ]; then
         /usr/local/bin/wine regedit.exe /S "$OWNER_REG" || echo "Owner registry import failed"

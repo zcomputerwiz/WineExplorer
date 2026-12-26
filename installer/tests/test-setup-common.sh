@@ -9,6 +9,7 @@ for script in installer/scripts/wex-setup-common.sh installer/scripts/wex-gui-se
               installer/scripts/wex-oobe.sh installer/package-wine.sh installer/tests/test-setup-common.sh; do
     bash -n "$ROOT/$script"
 done
+export WEX_LIB_DIR="$ROOT/scripts/lib"
 source "$ROOT/installer/scripts/wex-setup-common.sh"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -106,7 +107,14 @@ function /usr/local/bin/wine {
 wineserver() { printf '%s\n' "$*" >> "$scratch/wineserver.log"; }
 # Reap the fake child at a polling point, avoiding real sleeps and scheduling races in the test.
 sleep() { wait "$WINE_PID" 2>/dev/null || true; }
+# Mono and Gecko are on when their files are there, and never ask for a download when they are not
+command mkdir -p "$scratch/data/mono" "$scratch/data/gecko"; export WEX_WINE_DATA="$scratch/data"
 for desktop in Setup OOBE; do
+    overrides='mscoree,mshtml=;winemenubuilder.exe=d'
+    if [ "$desktop" = OOBE ]; then
+        overrides=winemenubuilder.exe=d
+        touch "$scratch/data/mono/wine-mono-1-x86.msi" "$scratch/data/gecko/wine-gecko-1-x86.msi" "$scratch/data/gecko/wine-gecko-1-x86_64.msi"
+    fi
     if [ "$desktop" = Setup ]; then
         label='GUI-mode Setup'; app=setup.exe; args=(-newsetup)
     else
@@ -115,7 +123,7 @@ for desktop in Setup OOBE; do
     wine_result=done
     wex_setup_run "$label" "$desktop" "$scratch/done" 1600x900 "$app" "${args[@]}" 'argument with spaces;literal'
     [ -f "$scratch/done" ] || fail "$desktop completion"
-    expected=$(printf '%s\n' :0 /etc/skel/.wine winemenubuilder.exe=d -all explorer "/desktop=$desktop,1600x900" \
+    expected=$(printf '%s\n' :0 /etc/skel/.wine "$overrides" -all explorer "/desktop=$desktop,1600x900" \
         "$app" "${args[@]}" 'argument with spaces;literal')
     [ "$(cat "$scratch/wine.log")" = "$expected" ] || fail "$desktop command/environment"
 

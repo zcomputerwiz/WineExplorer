@@ -146,6 +146,37 @@ wex_reg_dword() {
     [ -n "$hex" ] && printf '%d\n' "0x$hex"
 }
 
+# wex_wine_overrides KIND: prints WINEDLLOVERRIDES for a step of the machine. A step that finds neither Wine Mono (.NET) nor its installer
+# asks in a window whether to download it, and so does one that uses mshtml without Wine Gecko: nobody answers that in a step of setup, of a
+# package or of a service. Two kinds:
+#   quiet    neither of them: the step needs no .NET and no HTML (wineboot of a prefix whose machine part is made already, reg)
+#   addons   the step installs them from the files that the package ships (the template prefix, whose Mono the machine root gets, and
+#            Gecko in setup): each is on as long as its files are there, and off, so without a question, when they are not
+# No step makes menu entries for Linux (winemenubuilder). Written out where this library is not at hand: the logon screen (wex-greeter.sh,
+# quiet) and session 0's services (wex-session0-services.service, which says why it leaves mscoree on and appwiz.cpl off instead). A
+# desktop session leaves both on, for the user's programs. scripts/test_wex_common.sh knows these places.
+wex_wine_overrides() {
+    local dir mono= gecko= off
+    case "${1:-}" in
+        quiet) ;;
+        addons)
+            # (where appwiz.cpl looks for them)
+            for dir in ${WEX_WINE_DATA:-/usr/local/share/wine /usr/share/wine /opt/wine}; do
+                set -- "$dir"/mono/wine-mono-*-x86.msi
+                [ ! -f "$1" ] || mono=1
+                set -- "$dir"/gecko/wine-gecko-*-x86.msi
+                [ ! -f "$1" ] || { set -- "$dir"/gecko/wine-gecko-*-x86_64.msi; [ ! -f "$1" ] || gecko=1; }
+            done ;;
+        *) echo "wex_wine_overrides: quiet or addons" >&2; return 2 ;;
+    esac
+    case "$mono$gecko" in
+        11) off= ;;
+        "") off="mscoree,mshtml=;" ;;
+        *) if [ -n "$mono" ]; then off="mshtml=;"; else off="mscoree=;"; fi ;;
+    esac
+    printf '%s\n' "${off}winemenubuilder.exe=d"
+}
+
 # Set 640x480 resolution for Safe Mode or VGA mode via xrandr.
 wex_low_resolution() {
     local output
