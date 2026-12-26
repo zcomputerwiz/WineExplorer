@@ -59,59 +59,89 @@ UI thread. For a shortcut **with** an explicit icon location (`dead-app-icon.lnk
 - **`SHMapIDListToImageListIndexAsync` (SHELL32.148)**: exported in `shell32.spec:140`; stub returning `E_FAIL`
   at `iconcache.c:834`.
 
-## 4. Design
+## 4. Design (round 2)
 
 1. **Lock-free extraction in `dlls/shell32/iconcache.c`**:
    - Release `SHELL32_SicCS` before calling `SIC_ExtractIcons` / `PrivateExtractIconsW`.
    - Re-acquire `SHELL32_SicCS` and re-search `sic_hdpa` before appending; discard duplicates.
-   - Make `SIC_OverlayShortcutImage` cache `s_imgListIdx` and read `shell_imagelists[]` safely under the lock.
+   - Protect `s_shortcut_img_idx` / `shell_imagelists[]` in `SIC_OverlayShortcutImage` (removed duplicate comment).
    - Snapshot entries in `SIC_ReloadShellIcons` and extract outside the lock.
-   - Expose `SIC_LookupIconIndex` (cache-only, zero disk I/O). Failures are never cached.
-2. **Async icon queue in new file `dlls/shell32/iconasync.c`**:
-   - Small fixed pool of **4** worker threads for the process (created lazily; never more than 4, since a hung
-     thread cannot be terminated). Each worker pins `shell32.dll` (`GetModuleHandleExW` + `FreeLibraryAndExitThread`)
-     and initializes its own STA (`CoInitializeEx(NULL, COINIT_APARTMENTTHREADED)`).
-   - Fast UI-thread path (`icon_async_get_icon`) performs **zero disk I/O** and never calls `GetUIObjectOf`:
-     - Already-resolved result in the view's icon map -> return immediately.
-     - Special folders / drives -> registry or stock `shell32.dll` icon directly.
-     - Ordinary files whose `HKCR` default icon is not `"%1"` (e.g. `.txt`) and have no `IExtractIconW` ShellEx
-       handler -> resolve from registry + `SIC_GetIconIndex` (for system modules / cached entries) with **no job**.
-     - Shortcuts (`.lnk`), `"%1"` self-icon files (`.exe`, `.ico`, `.scr`, `.cpl`, `.cur`, `.ani`, `.dll`),
-       folders (for possible `desktop.ini`), and ShellEx handlers -> return generic icon immediately
-       (shortcut-overlaid document, generic app, generic folder, generic document) and queue a job.
-   - Priority queue: visible items (`priority = 1`) ahead of offscreen items (`priority = 0`); repeated requests
-     for a queued offscreen item promote it.
-   - **Per-mount serialization (two-phase for shortcuts)**:
-     - Mount key is `X:` for drive paths and `\\server\share` for UNC paths (lowercased).
-     - Only one worker accesses a given mount key at a time. A dead mount holds at most **one** worker regardless
-       of how many items point to it; the other three workers keep serving healthy mounts.
-     - For `.lnk` files, phase 1 acquires the source drive gate, reads only the `.lnk` (with `SLGP_RAWPATH`,
-       no target probe), releases the source gate, then tries to acquire the **target/icon** mount gate.
-       If the target mount is already busy, the job is re-queued in phase 2 keyed by the target mount so the
-       worker is immediately free for healthy work.
-   - **Lifetimes & identity matching**:
-     - Workers never hold `IShellViewImpl*`, `IShellFolder*`, or `hWndList`.
-     - Each view owns a unique `view_id` and generation `gen` (bumped on refresh / folder change).
-     - On `WM_DESTROY` / `DestroyViewWindow`, the view deactivates `view_id` and cancels queued jobs without waiting
-       for in-flight workers.
-     - Results are matched by `(view_id, gen, item_id, pidl)` on the UI thread via `SHV_ICON_READY` (`WM_USER + 0x1114`).
-       Deleted, renamed, or stale items are ignored and freed.
-   - **No flicker or disturbance**:
-     - Updates call `LVM_REDRAWITEMS(iItem, iItem)` only — never `LVM_UPDATE` or `LVM_SETITEMW`. Selection,
-       in-place rename, drag, and open menus stay undisturbed. Sorting never reads `iImage`.
-3. **Honor `GIL_ASYNC` / `GIL_DEFAULTICON` in `dlls/shell32/folders.c`**:
-   - Return `E_PENDING` for `GIL_ASYNC` when locating the icon requires disk I/O (`.lnk`, folders with
-     `desktop.ini`, `"%1"` files).
-   - Return the generic stock icon for `GIL_DEFAULTICON`.
-4. **Minimal hooks in `dlls/shell32/shlview.c`**:
-   - Register/destroy `view_id` on create/destroy; reset on `ShellView_FillList`.
-   - Call `icon_async_get_icon` from `LVN_GETDISPINFO` (`LVIF_IMAGE`) and `make_thumbnail`.
-   - Handle `SHV_ICON_READY` by updating the view map and redrawing only the matched item.
-   - Clean up item entries on `LVN_DELETEITEM`, `LV_RenameItem`, `sync_with_folder`, and `LVN_ENDLABELEDITW`.
-5. **Lock-free `desktop.ini` reader in `dlls/shell32/shlfolder.c` / `shfldr_fs.c`**:
-   - During testing, moving `fstatat .../t:/hang/desktop.ini` to the worker thread still stalled the UI thread
-     because kernel32's `GetPrivateProfileStringW` holds a single process-wide `PROFILE_CritSect` across file I/O.
-     When the worker stalled reading `T:\hang\desktop.ini`, the UI thread blocked on `C:\LateTest\desktop.ini`
-     (via `SHELL32_BindToChild` / `get_folder_shortcut_target`).
-   - Replaced all three `desktop.ini` reads in `shell32` (`shlfolder.c:75`, `shfldr_fs.c:903,979`) with a
-     small lock-free `SHELL32_GetIniStringW` helper (`CreateFileW`/`ReadFile`, UTF-16LE/UTF-8/ACP, 64 KB cap).
+   - Expose `SIC_LookupIconIndex` (cache-only, zero disk I/O) and `SIC_CommitIcons`. Failures are never cached.
+2. **Async icon queue in `dlls/shell32/iconasync.c`**:
+   - Small fixed pool of up to **4** worker threads for the process (created lazily, pinning `shell32.dll`
+     via `GetModuleHandleExW`). Workers exit cleanly after **30 s idle**, decrementing `worker_count`
+     atomically under `pool_cs`, calling `CoUninitialize()` and `FreeLibraryAndExitThread()`, and draining
+     the thread message queue (`PeekMessageW`) after each job.
+   - **Single decision path (no `classify_item_fast()`)**: `icon_async_get_icon()` skips `GetUIObjectOf` for
+     registered `ShellEx` icon handlers (queuing them straight to a job) and otherwise calls the parent's
+     `IExtractIconW::GetIconLocation` with `GIL_ASYNC`:
+     - `S_OK`: resolve from cache or local system module immediately (no table entry, no job), else queue
+       an extract-only job with the `GIL_DEFAULTICON` fallback.
+     - `E_PENDING`: return `GIL_DEFAULTICON` (or stock icon) and queue a job.
+     - Drives, folders, `.lnk`, control panel items, and `"%1"` self-icon files all return `E_PENDING`
+       for `GIL_ASYNC` in `dlls/shell32/folders.c`.
+   - **Place keys & per-place concurrency**: `get_place()` keys by `\\server\share`, first two directory
+     components of `C:`/`Z:` (with trailing `\` for folder targets), or drive letter `x:`. (Note:
+     `src/dlls/wexshell/desktop_pictures.c` was not present in `origin/copilot/desktop-io-1272`, so
+     `get_place()` was implemented from the specification.) Unseen places and late places (a job taking
+     >2 s) allow **1** worker; places that have answered allow **2** workers so healthy folders run in
+     parallel (e.g. `C:\Bench`). Shortcuts (`.lnk`) use two phases so a hung target mount never holds the
+     source place gate or ties up more than one worker.
+   - **Client-owned results & lifetimes**: workers never hold `IShellViewImpl*`, `IShellFolder*`, or
+     `hWndList`. Each view owns a client handle `(view_id, gen)` with a `results` list; workers post a
+     pointerless `SHV_ICON_READY` (`WM_USER + 0x1114`, `0, 0`) only when `!client->msg_pending`, batching
+     multiple ready icons per message. Unconsumed results are drained and freed on reset/destroy. Matches
+     require `(view_id, gen, item_id, pidl)` and redraw via `LVM_REDRAWITEMS` only.
+   - Removed unreachable stale-job branch from `pick_next_job_locked()`.
+3. **Minimal hooks in `dlls/shell32/shlview.c`**:
+   - Register/destroy `icon_view` on create/destroy/release; reset on `ShellView_FillList`.
+   - Call `icon_async_get_icon` from `LVN_GETDISPINFO` (`LVIF_IMAGE`, without redundant
+     `LVM_GETTOPINDEX`/`LVM_GETCOUNTPERPAGE` checks) and `make_thumbnail`.
+   - Handle `SHV_ICON_READY` with `refresh_item_thumbnail()` (`ImageList_Replace` in place + invalidate
+     filmstrip preview in Thumbnails/Filmstrip modes).
+   - Handle `SHCNE_ASSOCCHANGED` by calling `icon_async_clear_cache()` + `free_thumbnails()` +
+     `InvalidateRect`.
+   - Remove item entries on `LVN_DELETEITEM`, `LV_RenameItem`, `sync_with_folder`, and `LVN_ENDLABELEDITW`.
+4. **`desktop.ini` locking (`GetPrivateProfileStringW`)**:
+   - Round 2 removed `SHELL32_GetIniStringW` and restored `GetPrivateProfileStringW` on all three
+     `desktop.ini` reads (`shlfolder.c`, `shfldr_fs.c`).
+   - **Dependency**: `copilot/folder-pictures` requires `origin/claude/ini-open-unlocked` (`25362670`,
+     `dlls/kernel32/profile.c`: opens profile files outside `PROFILE_CritSect`). That commit was applied
+     to `/root/small/tree` for testing only and is not included on `copilot/folder-pictures`.
+
+## 5. What still waits on the UI thread
+
+B392 moves **icon lookup and extraction** off the UI thread. A folder window can still wait on the UI
+thread for these unmigrated paths:
+
+* **Left folder tree** (`dlls/explorerframe/nstc.c:323,375,566`): synchronous `SHGetFileInfoW`,
+  `EnumObjects`, and `SFGAO_HASSUBFOLDER`.
+* **Size column** (`dlls/shell32/shfldr_fs.c:1090-1102`, `GetDetailsOf` / `PID_STG_SIZE`): synchronous
+  `GetFileAttributesExW` for files in Details/Tiles views.
+* **Real thumbnails** (`dlls/shell32/shlview.c:469-515`, `make_thumbnail`): synchronous `draw_picture`,
+  `draw_folder_thumbnail`, `get_folder_shortcut_target`, and `PathIsDirectoryW` for image files and folders.
+* **Task pane** (`src/dlls/wexbrowse/browser_taskpane.c:204,272,688`): synchronous `SHGetFileInfoW` on
+  the current folder and selection.
+* Also note a pre-existing stock Wine bug discovered during round-2 testing:
+  `SIC_OverlayShortcutImage` (`dlls/shell32/iconcache.c`) clears the alpha channel outside the `16x16`
+  shortcut arrow on 32-bpp source icons (`p500: 0xff1eb43c -> 0x001eb43c`, `a0=768 a255=244`), making
+  `ImageList_Draw(..., ILD_TRANSPARENT)` hide the base icon of 32-bpp shortcuts.
+
+## 6. Round-2 results (`x11-folder-late.sh`, `x11-folder-cases.sh`, `x11-folder-bench.sh`)
+
+* **`x11-folder-late.sh`** (with `origin/claude/ini-open-unlocked` in `/root/small/tree`):
+  - 96 DPI 64-bit: **PASS**, 0 timeouts (`max_dt` 13–19 ms), close 162 ms, `.txt` icon `11`,
+    `dead-app-icon.lnk` `10 -> 12 (ref=12)`, `dead-folder.lnk` `10 -> 13 (ref=13)`, 0 main-thread hits.
+  - 96 DPI 32-bit: **PASS**, 0 timeouts (`max_dt` 17–28 ms), close 454 ms, `.txt` icon `11`,
+    `dead-app-icon.lnk` `10 -> 12 (ref=12)`, `dead-folder.lnk` `10 -> 13 (ref=13)`, 0 main-thread hits.
+  - 120 DPI 64-bit: **PASS**, 0 timeouts (`max_dt` 11–22 ms), close 155 ms, `.txt` icon `11`,
+    `dead-app-icon.lnk` `10 -> 12 (ref=12)`, `dead-folder.lnk` `10 -> 13 (ref=13)`, 0 main-thread hits.
+* **`x11-folder-cases.sh`** (64-bit): **9/9 PASS** on round 2 (`4147c86`).
+  - Failed on `7bb919c` (round 1): `special-and-drive`, `thumbnails`, `dead-drive` (and `idle-exit` kept
+    `after_idle=3` threads vs `after_idle=1` on round 2).
+  - Failed on `bee4eb0` (`origin/development`): `healthy-during-hang`, `four-dead`, `rel-lnk`, `dead-drive`.
+* **Realistic 2000-file benchmark** (visible 60 first, then scroll batches of 40, under `flock -s /mnt/wsl/wex-timing.lock`):
+  - Before (`bee4eb0`, run 1): `browse_ms=4409`, `first_paint_ms=4409`, `init_himl=132`, `first_own_ms=6231`, `himl_count=203`.
+  - Before (`bee4eb0`, run 2): `browse_ms=3897`, `first_paint_ms=3897`, `init_himl=132`, `first_own_ms=5316`, `himl_count=203`.
+  - After (`4147c86`, run 1): `browse_ms=2957`, `first_paint_ms=2957`, `init_himl=3`, `first_own_ms=4139`, `last_change_ms=5772`, `remaining=0`, `himl_count=204`.
+  - After (`4147c86`, run 2): `browse_ms=4443`, `first_paint_ms=4443`, `init_himl=3`, `first_own_ms=5977`, `last_change_ms=8270`, `remaining=0`, `himl_count=204`.

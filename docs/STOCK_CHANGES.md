@@ -6,35 +6,46 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
-## shell32: asynchronous folder-view icons and lock-free icon/INI reads (Wine branch `copilot/folder-pictures`, 2026-12-25)
+## shell32: asynchronous folder-view icons and lock-free iconcache extraction (Wine branch `copilot/folder-pictures`, 2026-12-25)
 
 * `dlls/shell32/iconasync.c` (new), `Makefile.in`, `shell32_main.h`: fixed pool of up to 4 worker threads
-  (created lazily, pinning `shell32.dll` via `GetModuleHandleExW` and exiting via `FreeLibraryAndExitThread`)
-  with per-thread STA (`CoInitializeEx(NULL, COINIT_APARTMENTTHREADED)`). Visible items run ahead of offscreen
-  items; priority promotion runs at most once per pending item. One worker at a time accesses each drive or
-  `\\server\share` mount key; shortcuts (`.lnk`) use two phases so a hung target mount never holds the source
-  drive gate or ties up more than one worker. Views register a `(view_id, gen)` handle, never pass
-  `IShellViewImpl*` or `IShellFolder*` to workers, match results by `(view_id, gen, item_id, pidl)`, commit
-  icons on the UI thread, and redraw only the matched row (`LVM_REDRAWITEMS`). Fast UI-thread classification
-  resolves special folders, drives, and registry-mapped extension icons without disk I/O or background jobs.
+  (created lazily, pinning `shell32.dll` via `GetModuleHandleExW` and exiting via `CoUninitialize()` +
+  `FreeLibraryAndExitThread()` after 30 s idle, decrementing `worker_count` under `pool_cs` and draining thread
+  messages via `PeekMessageW` after each job). Each worker initializes its own STA (`COINIT_APARTMENTTHREADED`).
+  No `classify_item_fast()`: the UI thread asks the parent's `IExtractIconW::GetIconLocation` with `GIL_ASYNC`
+  (`S_OK` -> cache or local system module immediately with no table entry or job, else extract-only job;
+  `E_PENDING` -> `GIL_DEFAULTICON` fallback + job; registered `ShellEx` icon handlers go straight to a job
+  without creating the handler on the UI thread). Only pending items are entered in the per-view table.
+  Place keys match `get_place()` (`\\server\share`, first two directory components of `C:`/`Z:`, or drive
+  letter `x:`); healthy places that have answered allow 2 workers, while unseen or late (>2 s) places allow 1.
+  Shortcuts (`.lnk`) use two phases so a hung target mount never holds the source place gate or ties up more
+  than one worker. Views register a client handle `(view_id, gen)` owning a `results` list; workers post a
+  pointerless `SHV_ICON_READY` (`WM_USER + 0x1114`, `0, 0`) only when `!client->msg_pending`, batching multiple
+  ready icons per message and draining/freeing unconsumed results on reset or destroy. Results are matched by
+  `(view_id, gen, item_id, pidl)`, committed on the UI thread, and redrawn via `LVM_REDRAWITEMS` only.
+  Removed unreachable stale-job branch in `pick_next_job_locked()`.
 * `dlls/shell32/iconcache.c`: release `SHELL32_SicCS` before calling `SIC_ExtractIcons` /
   `PrivateExtractIconsW`, re-search `sic_hdpa` after re-acquiring the lock before inserting, snapshot entries in
   `SIC_ReloadShellIcons` and extract outside the lock, and protect `s_shortcut_img_idx` / `ImageList_GetIcon`
-  in `SIC_OverlayShortcutImage`. Added `SIC_LookupIconIndex`, `SIC_CommitIcons`, and exposed `SIC_ExtractIcons`
-  internally. Removed unused `SIC_LoadOverlayIcon`.
-* `dlls/shell32/folders.c`: honor `GIL_ASYNC` (return `E_PENDING` for folders, `.lnk`, and `"%1"` self-icon
-  files) and `GIL_DEFAULTICON` (return generic stock icon without touching disk) in
-  `IExtractIconW_fnGetIconLocation`.
-* `dlls/shell32/shlfolder.c`, `shfldr_fs.c`: added lock-free `SHELL32_GetIniStringW` (direct
-  `CreateFileW`/`ReadFile`, UTF-16LE/UTF-8/ACP, capped at 64 KB) for `desktop.ini` reads instead of
-  `GetPrivateProfileStringW`, which holds kernel32's process-wide `PROFILE_CritSect` across file I/O and
-  caused a worker stalled on a hung target's `desktop.ini` to block the UI thread on healthy folders.
+  in `SIC_OverlayShortcutImage` (removed duplicate comment). Added `SIC_LookupIconIndex`, `SIC_CommitIcons`,
+  and exposed `SIC_ExtractIcons` internally. Removed unused `SIC_LoadOverlayIcon`.
+* `dlls/shell32/folders.c`: honor `GIL_ASYNC` (return `E_PENDING` for drives, folders, `.lnk`, control panel
+  items, and `"%1"` self-icon files) and `GIL_DEFAULTICON` (return `Drive\DefaultIcon` or stock icon without
+  touching disk) in `IExtractIconW_fnGetIconLocation`.
+* `dlls/shell32/shlfolder.c`, `shfldr_fs.c`: round-2 removed `SHELL32_GetIniStringW` and restored
+  `GetPrivateProfileStringW` on all three `desktop.ini` reads. **Requires** `origin/claude/ini-open-unlocked`
+  (`25362670`, `dlls/kernel32/profile.c`: opens profile files before taking `PROFILE_CritSect`), which is
+  applied to the test build tree only and not to this branch.
 * `dlls/shell32/shlview.c`: create/destroy `icon_view` on view create/destroy/release, reset on
-  `ShellView_FillList`, call `icon_async_get_icon` from `LVN_GETDISPINFO` (`LVIF_IMAGE`) and `make_thumbnail`,
-  handle `SHV_ICON_READY` (`WM_USER + 0x1114`), and remove item entries in `LVN_DELETEITEM`, `LV_RenameItem`,
-  `sync_with_folder`, and `LVN_ENDLABELEDITW`.
-* Always on. Tests: `scripts/wexbuild-root/x11-folder-late.sh`, `scripts/wexbuild-root/x11-folder-bench.sh`,
-  `shell32:{shlview,ebrowser,shelllink,shlfileop,shellpath,systray}`, `comdlg32:{itemdlg,filedlg}` (both widths).
+  `ShellView_FillList`, call `icon_async_get_icon` from `LVN_GETDISPINFO` (`LVIF_IMAGE`, dropped redundant
+  `LVM_GETTOPINDEX`/`LVM_GETCOUNTPERPAGE` checks) and `make_thumbnail`, handle `SHV_ICON_READY` with a
+  `refresh_item_thumbnail()` callback (`ImageList_Replace` in place + invalidate filmstrip preview in
+  Thumbnails/Filmstrip modes), handle `SHCNE_ASSOCCHANGED` (`icon_async_clear_cache` + `free_thumbnails` +
+  `InvalidateRect`), and remove item entries in `LVN_DELETEITEM`, `LV_RenameItem`, `sync_with_folder`, and
+  `LVN_ENDLABELEDITW`.
+* Always on. Tests: `scripts/wexbuild-root/x11-folder-late.sh`, `scripts/wexbuild-root/x11-folder-cases.sh`,
+  `scripts/wexbuild-root/x11-folder-bench.sh`, `shell32:{shlview,ebrowser,shelllink,shlfileop,shellpath,systray}`,
+  `comdlg32:{itemdlg,filedlg}` (both widths).
 
 ## windows.web.http, winhttp: the web client of applications, and proxies (Wine branch `claude/web-http`, batch 1269, 2026-12-24)
 
