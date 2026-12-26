@@ -207,8 +207,9 @@ installer/lightdm/*                     chain
 installer/live-build/*                  chain
 installer/polkit/*                      chain
 installer/dbus/*                        chain
-installer/scripts/wex-setup-common.sh   sh:installer/tests/test-setup-common.sh,sh:scripts/test_wex_common.sh,image
-installer/scripts/wex-gui-setup.sh      sh:installer/tests/test-setup-common.sh,sh:scripts/test_wex_common.sh,image
+installer/scripts/wex-setup-common.sh   sh:installer/tests/test-setup-common.sh,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,image
+installer/scripts/wex-gui-setup.sh      sh:installer/tests/test-setup-common.sh,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,image
+installer/scripts/wex-oobe.sh           sh:installer/tests/test-setup-common.sh,image
 installer/*                             image
 vintner/*                               chain
 scripts/setup-machine-root.sh           sh:scripts/test_wex_common.sh,sh:scripts/test_b3_machine_root.sh,normalsuite,chain

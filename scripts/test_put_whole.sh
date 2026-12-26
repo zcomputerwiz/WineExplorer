@@ -181,6 +181,16 @@ rm -rf "$D"; mkdir "$D"; fresh_setup; { hive now; printf '\n[Software\\\\Wine\\\
 bash "$T/setup-hive.sh" "$D/machine" "$D/backup" > "$T/out" 2>&1 && bash "$T/setup-hive.sh" "$D/machine" "$D/backup" >> "$T/out" 2>&1 && cmp "$T/expected" "$D/machine/system.reg" &&
     [ "$(stat -c %a "$D/machine/system.reg")" = 660 ] && [ -z "$(ls -A "$D/backup")" ] && pass "setup: the elevation switch, once" || fail "setup: the elevation switch: $(cat "$T/out"; tail -4 "$D/machine/system.reg")"
 
+# the installation's stage: GUI-mode Setup's last word. A start after the cut begins GUI-mode Setup again or OOBE, never neither
+SETUP_COMMON="$S/../installer/scripts/wex-setup-common.sh"
+if [ -f "$SETUP_COMMON" ]; then
+    line=$(grep -E '^wex_setup_set_stage oobe$|> /etc/wineexplorer/setup/stage$' "$S/../installer/scripts/wex-gui-setup.sh")
+    printf '. "$1"; WEX_SETUP_ETC=$2; %s\n' "${line//\/etc\/wineexplorer/\$2}" > "$T/stage.sh"
+    FRESH=fresh_stage
+    fresh_stage() { mkdir -p "$D/etc/setup"; echo gui > "$D/etc/setup/stage"; }
+    whole "GUI-mode Setup: the stage" "$D/etc/setup/stage" bash "$T/stage.sh" "$SETUP_COMMON" "$D/etc"
+fi
+
 # the file functions of the join, taken from it
 JOIN="$S/../installer/scripts/wex-domain-join.sh"
 if [ -f "$JOIN" ]; then

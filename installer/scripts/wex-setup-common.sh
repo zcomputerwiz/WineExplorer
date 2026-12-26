@@ -6,6 +6,33 @@
 for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../../scripts/lib/wex-common.sh"; do [ -r "$wex_lib" ] && break; done
 . "$wex_lib"
 
+# wex_setup_set_stage gui|oobe: the stage that the next start begins, whole after a power cut. The folder is wexsetup's, so the new
+# file is made in root's one above it.
+wex_setup_set_stage() {
+    local etc=${WEX_SETUP_ETC:-/etc/wineexplorer}
+    WEX_PUT_STAGE="$etc" wex_put_output "$etc/setup/stage" 0644 echo "$1"
+}
+
+# Prints the stage of the installation, gui or oobe; nothing when there is no stage file (it is finished). Before the file was written whole
+# (above) a power cut could leave it empty: both runners then ended at once, the logon screen waits for the file to go, and nothing
+# started any more. So any other content begins a stage again. It is OOBE when the template prefix has the machine root's registry already,
+# which the end of GUI-mode Setup gives it: OOBE can begin again at any time, and GUI-mode Setup cannot work in such a template. Else it is
+# GUI-mode Setup. The answer is written down, so that both runners, which start side by side, get the same one.
+wex_setup_stage() {
+    local file=${WEX_SETUP_ETC:-/etc/wineexplorer}/setup/stage stage
+    [ -f "$file" ] || return 0
+    stage=$(tr -d ' \r\n\000' < "$file")
+    case "$stage" in
+        gui|oobe) ;;
+        *)
+            stage=gui
+            [ ! -L "${WEX_SKEL_PFX:-/etc/skel/.wine}/system.reg" ] || stage=oobe
+            echo "The stage of the installation is not known (a power failure?): beginning $stage again." >&2
+            wex_setup_set_stage "$stage" || true ;;
+    esac
+    printf '%s\n' "$stage"
+}
+
 wex_setup_prepare_user() {
     if ! id wexsetup >/dev/null 2>&1; then
         useradd -r -m -d /var/lib/wexsetup -s /usr/sbin/nologin -G audio,video,render,users,adm wexsetup

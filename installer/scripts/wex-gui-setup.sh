@@ -6,10 +6,7 @@ set -e
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/wex-setup-common.sh"
 
-STAGE_FILE="/etc/wineexplorer/setup/stage"
-[ -f "$STAGE_FILE" ] || exit 0
-STAGE=$(cat "$STAGE_FILE" 2>/dev/null | tr -d ' \r\n')
-[ "$STAGE" = "gui" ] || exit 0
+[ "$(wex_setup_stage)" = "gui" ] || exit 0
 
 echo "=== Starting WineExplorer GUI-mode Setup ==="
 
@@ -108,7 +105,7 @@ wex_setup_stop_xorg
 echo "=== GUI-mode Setup stage finished ==="
 
 # Ensure stage transitioned to oobe
-echo "oobe" > /etc/wineexplorer/setup/stage
+wex_setup_set_stage oobe
 touch /etc/wineexplorer/setup/stage-oobe
 sync
 

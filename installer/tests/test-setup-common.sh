@@ -24,6 +24,27 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# The stage: what the file says; and with any other content the one that can begin again, written down for the other runner.
+mkdir -p "$scratch/stage/setup" "$scratch/skel"
+stage_is() {   # WANTED MESSAGE: the answer, and the file afterwards
+    [ "$(WEX_SETUP_ETC="$scratch/stage" WEX_SKEL_PFX="$scratch/skel" wex_setup_stage 2>/dev/null)" = "$1" ] || fail "stage: $2"
+    [ -z "$1" ] || [ "$(cat "$scratch/stage/setup/stage")" = "$1" ] || fail "stage: $2 (the file)"
+}
+stage_is "" "no file"
+[ ! -e "$scratch/stage/setup/stage" ] || fail "stage: a file was made for a finished installation"
+for template in own linked; do
+    [ "$template" = own ] || ln -s /machine/system.reg "$scratch/skel/system.reg"
+    for stage in gui oobe; do printf '%s\n' "$stage" > "$scratch/stage/setup/stage"; stage_is "$stage" "$stage, the template $template"; done
+    if [ "$template" = own ]; then wanted=gui; else wanted=oobe; fi
+    for content in '' 'oo' '\0\0\0\0' 'something else\n'; do
+        printf "$content" > "$scratch/stage/setup/stage"
+        stage_is "$wanted" "content '$content', the template $template"
+        # (the other runner, later: GUI-mode Setup has linked the template meanwhile)
+        ln -sf /machine/system.reg "$scratch/skel/system.reg"; stage_is "$wanted" "the second runner"
+        [ "$template" = linked ] || rm "$scratch/skel/system.reg"
+    done
+done
+
 # Resolution selection, including both tool failures.
 xdpyinfo() { printf '%s\n' '  dimensions:    1920x1080 pixels (508x285 millimeters)'; }
 xdotool() { fail "xdotool must be a fallback"; }

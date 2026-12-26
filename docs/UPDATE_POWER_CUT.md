@@ -40,7 +40,8 @@ it its owner. With a machine root on a file system of its own this last case is 
 
 Outside an update the same rule holds for `system.reg` and the saved control sets (`wex-lastgood`), `/etc/locale.gen`, `ntbtlog.txt`, the lists of
 Group Policy, `smb.conf`, `krb5.conf` and `nsswitch.conf` at a domain join, a user's `~/.dmrc`, `/etc/default/keyboard` and `/etc/default/locale`,
-and the receipts, caches and journal of `wex-components`.
+the receipts, caches and journal of `wex-components`, and the stage of an installation (`/etc/wineexplorer/setup/stage`). An installation whose stage
+file is empty all the same begins OOBE again when the template prefix is linked to the machine root, else GUI-mode Setup (`wex_setup_stage`).
 
 **Copies on purpose.** `wex-lastgood` and `wex-pam-update.sh` are the way back after an update that was cut off, whose files can come from two
 versions, so they need no other file of ours; `wex-blank-pam.sh` is installed where the library is not; `personalize-prefix.sh` is also used as a
