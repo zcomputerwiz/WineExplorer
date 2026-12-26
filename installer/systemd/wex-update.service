@@ -12,12 +12,17 @@
 # - PrivateNetwork=: cannot be set because wex-update-apt check/download fetches over HTTPS.
 [Unit]
 Description=WineExplorer update service
-After=dbus.socket network.target
+# not beside the check of the ordinary start: both write the state file, and the hourly timer is Persistent=
+After=dbus.socket network.target wex-update-check.service
 
 [Service]
 Type=dbus
 BusName=org.wineexplorer.Update1
 ExecStart=/usr/local/libexec/wineexplorer/wex-updated
+# It ends by itself when it is idle, with 0. After a crash systemd starts it again and not the next caller: the windows read
+# the state again when an owner appears, and only then (docs/UPDATES_DESIGN.md, section 5).
+Restart=on-failure
+RestartSec=2
 ProtectSystem=full
 ProtectHome=yes
 PrivateTmp=yes

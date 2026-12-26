@@ -359,7 +359,16 @@ static DWORD change_message( DBusMessage *msg )
         p_dbus_message_iter_get_basic( &it, &name );
         if (!strcmp( name, "org.freedesktop.NetworkManager" )) return WEX_HOST_CHANGE_NETWORK;
         if (!strcmp( name, "org.freedesktop.UPower" )) return WEX_HOST_CHANGE_POWER;
-        if (!strcmp( name, "org.wineexplorer.Update1" )) return WEX_HOST_CHANGE_UPDATE;
+        if (!strcmp( name, "org.wineexplorer.Update1" ))
+        {
+            /* (name, old owner, new owner): only an owner that appears is news. The update service ends when it is idle and is
+             * started by the next call, so the Status() that listeners answer a change with would start it again, for ever.
+             * What it said last stays true while it is away (docs/UPDATES_DESIGN.md, section 5). */
+            if (!p_dbus_message_iter_next( &it ) || !p_dbus_message_iter_next( &it ) ||
+                p_dbus_message_iter_get_arg_type( &it ) != DBUS_TYPE_STRING) return 0;
+            p_dbus_message_iter_get_basic( &it, &name );
+            return name && name[0] ? WEX_HOST_CHANGE_UPDATE : 0;
+        }
     }
     if (!strcmp( iface, "org.wineexplorer.Update1" ) && !strcmp( member, "Changed" ) &&
         !strcmp( path, "/org/wineexplorer/Update1" ))

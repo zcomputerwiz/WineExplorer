@@ -363,7 +363,7 @@ EOF
             \"$W/wine\" \"\$PROBE\" countwin \"Windows Update\" >\"$dir/single-count2.txt\" 2>&1 || true
             \"$W/wine\" \"\$PROBE\" inspect \"Windows Update\" 3000 >\"$dir/single-hist.txt\" 2>&1 || true
 
-            # B.5: Service vanishes -> shield goes away
+            # B.5: the service ends when it is idle -> the shield stays, and nobody starts it again
             echo vanish > \"$fake_in\"
             sleep 2
             \"$W/wine\" \"\$PROBE\" traycheck 500 >\"$dir/tray-vanished.txt\" 2>&1 || true
@@ -695,11 +695,11 @@ else
     record FAIL "waiting_off64-96" "unexpected output"
 fi
 
-# 10. Vanish while window open
+# 10. The service ends while the window is open: what it said last stays (an idle service ends, that is no news)
 run_in_prefix "vanish64" "available" 64 96 1 en-US
 if grep -Fq "3 updates are available" "$OUT/run-vanish64/wu.txt" && \
-   grep -Fq "does not receive updates automatically yet" "$OUT/run-vanish64/wu-after.txt"; then
-    record PASS "vanish64" "switched to unavailable when service vanished"
+   grep -Fq "3 updates are available" "$OUT/run-vanish64/wu-after.txt"; then
+    record PASS "vanish64" "the list stays when the idle service ends"
 else
     record FAIL "vanish64" "unexpected output"
 fi
@@ -752,10 +752,21 @@ else
     record FAIL "tray-click-opens" "clicking tray shield did not open Windows Update"
 fi
 
-if [ "$H_TRAY_VANISHED" = "$H_TRAY_NONE" ] || [ "$H_TRAY_VANISHED" != "$H_TRAY_READY" ]; then
-    record PASS "tray-vanish" "shield disappeared from tray when service vanished"
+if [ "$H_TRAY_VANISHED" != "$H_TRAY_NONE" ]; then
+    record PASS "tray-vanish" "the shield stays when the idle service ends"
 else
-    record FAIL "tray-vanish" "shield stayed after service vanished"
+    record FAIL "tray-vanish" "the shield went away with the idle service"
+fi
+
+SERVICE="${SERVICE:-/root/u2/build/wex-updated-test}"
+if [ -x "$SERVICE" ]; then
+    IDLE_LINE="$(W="$W" OUT="$OUT/run-idle" SERVICE="$SERVICE" bash "$SCRIPT_DIR/updates-idle-check.sh" | tail -n 1 || true)"
+    case "$IDLE_LINE" in
+        PASS*) record PASS "tray-leaves-idle-service" "${IDLE_LINE#*: }" ;;
+        *) record FAIL "tray-leaves-idle-service" "${IDLE_LINE:-no result}" ;;
+    esac
+else
+    record FAIL "tray-leaves-idle-service" "no lab build of the service at $SERVICE"
 fi
 
 if [ "$H_TRAY_RESTART" != "$H_TRAY_NONE" ] && \

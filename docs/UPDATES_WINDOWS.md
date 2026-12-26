@@ -71,7 +71,7 @@ Clients cap `updates` and `history` at 32 entries each (`WEX_UPDATE_MAX_ITEMS`, 
 |---|---|---|
 | `Changed` | *(none)* | State, settings, progress, updates, error, or history changed. Clients treat this as an invalidation hint and call `Status()` again on a worker thread. |
 
-Clients also watch `org.freedesktop.DBus.NameOwnerChanged` for `arg0='org.wineexplorer.Update1'`. When the owner vanishes while a window is open, the window re-reads `Status()`, receives `ERROR_NOT_SUPPORTED`, switches to the unavailable message, and disables every control.
+Clients also watch `org.freedesktop.DBus.NameOwnerChanged` for `arg0='org.wineexplorer.Update1'`. Only an owner that **appears** is news. The service ends after a minute without work and is started by the next call, so an owner that vanishes means nothing: the windows and the shield keep what it said last. If they asked `Status()` then, that call would start the service again, for ever (`change_message()` in `src/dlls/wexhost/unixlib.c`; test: `scripts/updates-idle-check.sh`). After a crash systemd starts the service again (`Restart=on-failure`), and its new owner makes them read the state.
 
 For download progress, the service should emit `Changed` at a modest rate (at most a few times per second, plus on state transitions).
 

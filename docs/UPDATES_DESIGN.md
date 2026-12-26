@@ -175,6 +175,9 @@ desktop with a mix of old and new Wine.
 fixed configuration. The four modes (section 6) are for administrators, the rest for who is logged on at the computer. PackageKit was looked at and left: it offers every session calls with names, paths and flags, and in April 2026 one of them made any local
 user root (CVE-2026-41651). `49-wexsetup.rules` still allows all of PackageKit's actions to Setup's account; that line goes if nothing uses it.
 
+**The service ends when it is idle, and nobody who only listens may start it again.** D-Bus starts it for a call, and it leaves a minute after the last one. So a client asks `Status()` when it opens, after `Changed`, and when an owner of the name *appears*; it does nothing when the owner
+goes. Otherwise the shield would answer every end with a call that starts the service again, for ever. The service in turn sends `Changed` only for a change, never when it starts or ends. The other way, a service that stays while a shell listens, would keep a root process running on every computer all day for an icon.
+
 **Vintner:** a boot into `system-update.target` never reaches `boot-complete.target`, so a generation that is not yet GOOD uses up one of its tries there. U2 looks at a kernel update in the same restart. To be tried as well: `systemctl soft-reboot` into the update,
 which needs no firmware, no boot menu and no try, and makes "turn off" one start shorter, if the generator for offline updates runs then.
 
