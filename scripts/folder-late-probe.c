@@ -603,54 +603,72 @@ static int cmd_bench(int argc, wchar_t **argv)
 
     /* Sample like a real folder window:
      * 1) Record first paint (already done via UpdateWindow above).
-     * 2) Touch visible items only; wait until the first non-default icon arrives (first_own_ms).
-     * 3) Ask for the remaining items ONCE (no repeated 2000-item poll every 20 ms).
-     * 4) Track only pending .exe items until all 200 custom icons resolve (last_picture_ms). */
+     * 2) Touch visible items first (at most 60 in Icon view if ListView reports 2000).
+     * 3) Pump messages and touch remaining items once in small scroll batches (~40 items).
+     * 4) Track only pending app_*.exe items until all 200 custom icons resolve. */
     {
-        int *pending = NULL, n_pending = 0, vis_count, k;
+        int *pending = NULL, n_pending = 0, vis_count, next_touch = 0, k;
         ULONGLONG t_first_own = 0, t_last_pic = 0;
         int init_count = himl ? ImageList_GetImageCount(himl) : 0;
+        int own_threshold = init_count + 2; /* skip the 1 generic window icon added on first miss */
 
         vis_count = list ? (int)SendMessageW(list, LVM_GETCOUNTPERPAGE, 0, 0) : 0;
-        if (vis_count <= 0 || vis_count > count) vis_count = count < 60 ? count : 60;
-        if (count > 0)
-        {
-            pending = calloc(count, sizeof(int));
-            /* Touch all 2000 items ONCE, just like scrolling through the folder once. */
-            for (i = 0; i < count; i++)
-            {
-                wchar_t text[64] = {0};
-                LVITEMW it = { .mask = LVIF_IMAGE | LVIF_TEXT, .iItem = i, .iSubItem = 0,
-                               .pszText = text, .cchTextMax = 64 };
-                if (SendMessageW(list, LVM_GETITEMW, 0, (LPARAM)&it))
-                {
-                    prev_img[i] = it.iImage;
-                    if (!wcsncmp(text, L"app_", 4))
-                        pending[n_pending++] = i;
-                }
-            }
-        }
-        log_line(fp, "BENCH_QUEUED t=%llu vis=%d exe_pending=%d init_himl=%d after_himl=%d",
-                 now_ms() - t0, vis_count, n_pending, init_count, himl ? ImageList_GetImageCount(himl) : 0);
-        if (himl && ImageList_GetImageCount(himl) >= init_count + 200)
-        {
-            /* Synchronous build already extracted all 200 icons during the first pass. */
-            t_last_pic = now_ms() - t0;
-            t_first_own = t_last_pic;
-            n_pending = 0;
-        }
+        if (vis_count <= 0 || vis_count > 60) vis_count = 60;
+        if (vis_count > count) vis_count = count;
+        pending = count > 0 ? calloc(count, sizeof(int)) : NULL;
 
-        while (now_ms() - t0 < (ULONGLONG)wait_ms && n_pending > 0)
+        /* First ask for visible items only */
+        while (next_touch < vis_count)
         {
-            int cur_himl;
+            wchar_t text[64] = {0};
+            LVITEMW it = { .mask = LVIF_IMAGE | LVIF_TEXT, .iItem = next_touch, .iSubItem = 0,
+                           .pszText = text, .cchTextMax = 64 };
+            if (SendMessageW(list, LVM_GETITEMW, 0, (LPARAM)&it))
+            {
+                prev_img[next_touch] = it.iImage;
+                if (!wcsncmp(text, L"app_", 4))
+                    pending[n_pending++] = next_touch;
+            }
+            next_touch++;
+        }
+        log_line(fp, "BENCH_VIS t=%llu vis=%d exe_pending=%d init_himl=%d after_vis_himl=%d",
+                 now_ms() - t0, vis_count, n_pending, init_count, himl ? ImageList_GetImageCount(himl) : 0);
+
+        while (now_ms() - t0 < (ULONGLONG)wait_ms && (next_touch < count || n_pending > 0))
+        {
+            int cur_himl, batch_end;
             while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
             {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
+            /* Touch next batch of unseen items once while pumping messages */
+            batch_end = next_touch + 40;
+            if (batch_end > count) batch_end = count;
+            while (next_touch < batch_end)
+            {
+                wchar_t text[64] = {0};
+                LVITEMW it = { .mask = LVIF_IMAGE | LVIF_TEXT, .iItem = next_touch, .iSubItem = 0,
+                               .pszText = text, .cchTextMax = 64 };
+                if (SendMessageW(list, LVM_GETITEMW, 0, (LPARAM)&it))
+                {
+                    prev_img[next_touch] = it.iImage;
+                    if (!wcsncmp(text, L"app_", 4))
+                        pending[n_pending++] = next_touch;
+                }
+                next_touch++;
+            }
             cur_himl = himl ? ImageList_GetImageCount(himl) : 0;
-            if (!t_first_own && cur_himl >= init_count + 1)
+            if (!t_first_own && cur_himl >= own_threshold)
                 t_first_own = now_ms() - t0;
+
+            if (next_touch == count && cur_himl >= init_count + 200)
+            {
+                /* Catch synchronous builds where all 200 custom icons were added during touch */
+                if (!t_last_pic) t_last_pic = now_ms() - t0;
+                n_pending = 0;
+                break;
+            }
 
             /* Poll only the remaining pending .exe items (at most 200, shrinking toward 0). */
             for (k = n_pending - 1; k >= 0; k--)
@@ -665,7 +683,7 @@ static int cmd_bench(int argc, wchar_t **argv)
                     if (!t_first_own) t_first_own = t_last_pic;
                 }
             }
-            Sleep(20);
+            if (next_touch >= count && n_pending > 0) Sleep(20);
         }
         free(pending);
         t_last_change = t_last_pic;
