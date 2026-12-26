@@ -12833,3 +12833,24 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - Service-side (`dlls/wevtsvc/wevtsvc.c`) was not changed; gaps found during live testing are noted in the report.
 - Test: `dlls/advapi32/tests/eventlog.c` (`test_wex_eventlog_client`), 64- and 32-bit against live `wevtsvc`.
   `NotifyChangeEventLog` and full `OpenBackupEventLog` record reading were not implemented in this step.
+
+## server, win32u, wow64win, user32: GetGuiResources (2026-12-26)
+
+- Protocol change (additions at the end of `server/protocol.def` only; bumps `SERVER_PROTOCOL_VERSION` via
+  `tools/make_requests`, regenerating `server/request.h`, `server/request_handlers.h`, `server/trace.c`,
+  `include/wine/server_protocol.h`):
+  - `get_gui_resources`: takes a process handle (checked with `PROCESS_QUERY_LIMITED_INFORMATION`) and `flags`
+    (`GR_GDIOBJECTS`, `GR_USEROBJECTS`, `GR_GDIOBJECTS_PEAK`, `GR_USEROBJECTS_PEAK`); returns `count`.
+  - `set_gdi_resource_count`: publishes the calling process's current and peak GDI handle counts from `win32u`.
+- `server/process.h`, `server/user.c`: added `user_handles`, `user_handles_peak`, `gdi_handles`, `gdi_handles_peak`
+  to `struct process`; updated `user_handles` / `user_handles_peak` in `alloc_user_entry`, `free_user_entry`, and
+  `set_user_handle_owner`; added `DECL_HANDLER(get_gui_resources)` and `DECL_HANDLER(set_gdi_resource_count)`.
+- `dlls/win32u/gdiobj.c`, `main.c`, `win32u.spec`, `win32syscalls.h`, `include/ntuser.h`, `dlls/wow64win/user.c`:
+  tracked `gdi_res_count` / `gdi_res_peak` in `alloc_gdi_handle` / `free_gdi_handle`, published to the server
+  after unlocking `gdi_lock`, enabled `NtUserGetGuiResources(ptr long)` syscall and its 32-bit WoW64 thunk.
+- `include/winuser.h`: added `GR_GDIOBJECTS` (0), `GR_USEROBJECTS` (1), `GR_GDIOBJECTS_PEAK` (2),
+  `GR_USEROBJECTS_PEAK` (4).
+- `dlls/user32/resource.c`: `GetGuiResources` forwards to `NtUserGetGuiResources`.
+- Test: `dlls/user32/tests/resource.c` (`test_GetGuiResources`), 64- and 32-bit (including
+  `PROCESS_QUERY_LIMITED_INFORMATION` handle check). Task Manager's grayed columns (`programs/taskmgr/taskmgr.c:537`)
+  were not changed in this item. Cross-process GDI/USER count was not tested from a second process.
