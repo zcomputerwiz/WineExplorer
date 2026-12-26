@@ -201,6 +201,12 @@ static void item_pos_value_name(const DESKTOP_ITEM *item, WCHAR *out, int len)
     if (item->type != DESKTOP_ITEM_NAMESPACE) CharLowerW(out);
 }
 
+/* the stored names are in small letters, also those outside ASCII, which wcsicmp takes for different ones */
+static BOOL same_name(const WCHAR *a, const WCHAR *b)
+{
+    return CompareStringOrdinal(a, -1, b, -1, TRUE) == CSTR_EQUAL;
+}
+
 static const WCHAR grid_value[] = L"Grid";   /* the cell the places are counted in; no item has such a name */
 
 static BOOL load_point(const WCHAR *name, POINT *pt)
@@ -254,14 +260,14 @@ static BOOL load_place(const WCHAR *name, const POINT *grid, POINT *pt, POINT *b
     return TRUE;
 }
 
-static BOOL listings_known(void);
+static BOOL files_are_known(const WCHAR *name);
 
-/* The stored places that are not written now. Files that are gone lose theirs, or the key would grow for ever, but only when all
- * files have been listed: a folder that has not answered yet still has its files. A special folder can be shown again. What
- * stays is counted in the new grid, as the others. */
+/* The stored places that are not written now. Files that are gone lose theirs, or the key would grow for ever, but only when their
+ * folder has been read: one that has not answered yet, or is not there, still has its files. A special folder can be shown again.
+ * What stays is counted in the new grid, as the others. */
 static void tidy_stored_places(HKEY key, const POINT *grid)
 {
-    BOOL known = listings_known(), scaled = grid->x != g_desktop_view.grid_cx || grid->y != g_desktop_view.grid_cy;
+    BOOL scaled = grid->x != g_desktop_view.grid_cx || grid->y != g_desktop_view.grid_cy;
     WCHAR name[MAX_PATH];
     LSTATUS err;
     DWORD len, i = 0;
@@ -278,9 +284,9 @@ static void tidy_stored_places(HKEY key, const POINT *grid)
             POINT pt, base;
 
             for (j = 0; j < g_desktop_view.item_count; j++)
-                if (!wcsicmp(name, g_desktop_view.items[j]->target_path)) break;
+                if (same_name(name, g_desktop_view.items[j]->target_path)) break;
             gone = j == g_desktop_view.item_count;
-            if (gone && name[0] != '{' && known)
+            if (gone && name[0] != '{' && files_are_known(name))
             {
                 if (!RegDeleteValueW(key, name)) continue;
             }
@@ -512,6 +518,8 @@ struct desktop_listing
     size_t count;
     int icon_size;
     BOOL show_hidden, show_super_hidden, complete;
+    BOOL missing;   /* complete, but the folder is not there, or there is nothing at all in it, as in the place of a share that is
+                     * not mounted: its files may come back */
 };
 
 static struct desktop_folder
@@ -547,10 +555,11 @@ static void read_desktop_directory(void *arg)
     if (hFind == INVALID_HANDLE_VALUE)
     {
         DWORD error = GetLastError();
-        list->complete = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+        list->complete = list->missing = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
         return;
     }
 
+    list->missing = TRUE;
     do
     {
         WCHAR full_path[MAX_PATH];
@@ -559,8 +568,9 @@ static void read_desktop_directory(void *arg)
         BOOL is_hidden = (fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) != 0;
         BOOL is_super_hidden = is_hidden && (fd.dwFileAttributes & FILE_ATTRIBUTE_SYSTEM) != 0;
 
-        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..") || !wcscmp(fd.cFileName, L"desktop.ini"))
-            continue;
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+        list->missing = FALSE;
+        if (!wcscmp(fd.cFileName, L"desktop.ini")) continue;
         if (is_super_hidden && !list->show_super_hidden)
             continue;
         if (is_hidden && !list->show_hidden)
@@ -646,14 +656,27 @@ static BOOL collect_listing(struct desktop_folder *folder, DWORD timeout)
     return FALSE;
 }
 
-/* the files of both folders have been read at least once */
-static BOOL listings_known(void)
+/* Has the folder of this file been read, so that a file which is not listed is gone? Not when it has not answered yet, and not when it
+ * is not there or quite empty, as on a share that is not mounted. A file of another folder (the desktop was somewhere else) is gone when
+ * both have answered; an empty one says nothing about it, and the Public Desktop is mostly empty. */
+static BOOL files_are_known(const WCHAR *name)
 {
+    BOOL all = TRUE;
     unsigned int i;
 
     for (i = 0; i < ARRAY_SIZE(desktop_folders); ++i)
-        if (desktop_folders[i].path[0] && !desktop_folders[i].visible) return FALSE;
-    return TRUE;
+    {
+        const struct desktop_folder *folder = &desktop_folders[i];
+        int len = lstrlenW(folder->path);
+
+        if (!len) continue;
+        if (folder->path[len - 1] == '\\') --len;
+        if (lstrlenW(name) > len && name[len] == '\\' && !wcschr(name + len + 1, '\\') &&
+            CompareStringOrdinal(name, len, folder->path, len, TRUE) == CSTR_EQUAL)
+            return folder->visible && !folder->visible->missing;
+        if (!folder->visible) all = FALSE;
+    }
+    return all;
 }
 
 static int g_rb_full = -1;
@@ -752,7 +775,8 @@ static BOOL position_is_visible(const DESKTOP_ITEM *item)
     return PtInRect(&info.rcMonitor, middle);
 }
 
-/* The stored places of files that are not listed yet, because their folder has not answered: nobody else may get them meanwhile. */
+/* The stored places of files that are not listed because their folder has not answered or is not there: nobody else may get them
+ * meanwhile. */
 static RECT *get_reserved_places(const POINT *grid, int *count)
 {
     RECT *places = NULL, *new_places;
@@ -763,7 +787,7 @@ static RECT *get_reserved_places(const POINT *grid, int *count)
     int j;
 
     *count = 0;
-    if (listings_known() || RegOpenKeyExW(HKEY_CURRENT_USER, desktop_pos_key, 0, KEY_READ, &key)) return NULL;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, desktop_pos_key, 0, KEY_READ, &key)) return NULL;
     for (i = 0;; i++)
     {
         POINT pt, base;
@@ -772,9 +796,9 @@ static RECT *get_reserved_places(const POINT *grid, int *count)
         err = RegEnumValueW(key, i, name, &len, NULL, NULL, NULL, NULL);
         if (err == ERROR_MORE_DATA) continue;
         if (err) break;
-        if (name[0] == '{' || !wcscmp(name, grid_value)) continue;
+        if (name[0] == '{' || !wcscmp(name, grid_value) || files_are_known(name)) continue;
         for (j = 0; j < g_desktop_view.item_count; j++)
-            if (!wcsicmp(name, g_desktop_view.items[j]->target_path)) break;
+            if (same_name(name, g_desktop_view.items[j]->target_path)) break;
         if (j < g_desktop_view.item_count || !load_place(name, grid, &pt, &base)) continue;
         if (!(new_places = realloc(places, (*count + 1) * sizeof(*places)))) break;
         places = new_places;

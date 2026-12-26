@@ -6,6 +6,8 @@
 #    - the special icons and the files of the Public Desktop are shown, and none of them gets the cell of a file that is not listed
 #    - an icon is dragged meanwhile, which stores all places: those of the files not listed stay stored
 #    - when the folder is back (F5), its files come to their stored places, and nobody else has moved
+#    Then it goes while the shell runs, with nothing or an empty folder in its place (a share that is unmounted), and comes back: an
+#    icon dragged meanwhile takes no place from its files.
 # 2. It hangs when the shell starts (scripts/ui-freeze-preload.c holds it at one entry; the Public Desktop waits too, Wine lists folders
 #    under one lock): the taskbar is there, and when the folder answers all icons come to their places by themselves.
 # 3. With large icons (Display Properties, 48 pixels) the cells grow and the order of the icons stays.
@@ -86,7 +88,32 @@ drawn 0 5 && drawn 6 4 && ok "the files come to their stored places" || bad "the
 [ "$(cell 0 6)" = "$public" ] && drawn 9 2 && ! drawn 0 0 && ok "and nobody else has moved" || bad "another icon has moved"
 
 all() { local c; for c in "0 5" "6 4" "0 6" "9 2"; do cell $c; done; }
-before=$(all)
+# drag FROM TO: the icon at column, row
+drag() { local x1=$((81 * ${1% *} + 40)) y1=$((81 * ${1#* } + 25)) x2=$((81 * ${2% *} + 40)) y2=$((81 * ${2#* } + 25))
+    xdotool mousemove $x1 $y1 mousedown 1; sleep 0.2; xdotool mousemove 600 400; sleep 0.1; xdotool mousemove $x2 $y2; sleep 0.2; xdotool mouseup 1
+    sleep 0.5; away; }
+away; xdotool click 1; sleep 0.5; before=$(all)
+from="0 1" to="11 1"   # My Computer goes there, and back in the second round
+for place in nothing "an empty folder"; do
+    mv "$D" "$D.away"; [ "$place" = nothing ] || mkdir "$D"
+    xdotool key F5; till 40 '! drawn 6 4'; sleep 1; import -window root "$OUT/gone-${place##* }.png"
+    ! drawn 6 4 && ! drawn 0 5 && drawn 0 6 && ok "$place in the Desktop's place: its files are gone" || bad "$place in the Desktop's place: its files are still shown"
+    drag "$from" "$to"
+    drawn $to && ! drawn $from && [ "$(stored "$A") $(stored "$B")" = "0,405 486,324" ] && ok "an icon is dragged, its files keep their stored places" ||
+        bad "stored after the drag: '$(stored "$A")' and '$(stored "$B")'"
+    [ "$place" = nothing ] && [ -e "$D" ] && bad "somebody has made the folder again"
+    rmdir "$D" 2>/dev/null; mv "$D.away" "$D"; xdotool click 1; sleep 0.3; xdotool key F5; till 40 'drawn 6 4'; sleep 1
+    import -window root "$OUT/back-${place##* }.png"
+    [ "$(all)" = "$before" ] && drawn $to && ok "it is back, and every icon is where it was" || bad "an icon is elsewhere after the folder is back"
+    from="11 1" to="0 1"
+done
+# a file that is really deleted does lose its place
+rm "$D/late-b.txt"; xdotool key F5; sleep 1.5
+drag "0 1" "11 1"; drag "11 1" "0 1"
+[ -z "$(stored "$B")" ] && ok "a deleted file loses its place" || bad "a deleted file keeps its place: $(stored "$B")"
+place "$B" 486,324; echo b >"$D/late-b.txt"; away; xdotool click 1; sleep 0.3; xdotool key F5
+till 40 'drawn 6 4' || bad "a new file does not come to its stored place"
+sleep 1; before=$(all)
 stop_shell
 mkdir "$D/zz-hold"; touch "$OUT/gate"
 start_shell
