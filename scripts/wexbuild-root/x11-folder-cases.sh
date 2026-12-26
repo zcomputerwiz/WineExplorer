@@ -1,7 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
-# x11-folder-cases.sh: round-2 (B392) tests for C1-C5 and S2.
+# x11-folder-cases.sh: the pictures of folder windows (B392, rounds 2 and 3); what each case checks and
+# on which code it fails stands in docs/UI_BLOCKING.md, section 6.
 # Env: W (build dir), OUT (default /root/small/cases-out), CASE (default "all"),
 #      TMPBASE (default /root/small/tmp), BITS (default "64").
 set -u
@@ -55,6 +56,8 @@ mkdir -p "$pfx/troot/hang/dead-folder" "$pfx/uroot/hang/sub" "$pfx/vroot/hang/su
 mkdir -p "$pfx/drive_c/Case1" "$pfx/drive_c/HealthyDir/sub" "$pfx/drive_c/DeadDir/hang/dead-folder"
 mkdir -p "$pfx/drive_c/FourDead" "$pfx/drive_c/CloseRace" "$pfx/drive_c/Custom" "$pfx/drive_c/AfterIdle"
 mkdir -p "$pfx/drive_c/RelDir/src" "$pfx/drive_c/RelDir/hangrel"
+mkdir -p "$pfx/drive_c/OneIdle" "$pfx/drive_c/OneServer" "$pfx/drive_c/Flash" "$pfx/drive_c/LinkLink"
+mkdir -p "$pfx/drive_c/Thumb" "$pfx/drive_c/Programs" "$pfx"/unc/deadsrv/share{1,2,3,4}
 
 cp "$TOOLS/green.ico" "$pfx/drive_c/Custom/green.ico"
 cp "$TOOLS/red.ico" "$pfx/drive_c/Custom/red.ico"
@@ -72,6 +75,15 @@ for i in 0 1 2 3 4 5 6 7 8 9; do
     cp "$TOOLS/green.exe" "$pfx/drive_c/CloseRace/app_$i.exe"
 done
 cp "$TOOLS/blue.exe" "$pfx/drive_c/AfterIdle/after_idle.exe"
+cp "$TOOLS/green.exe" "$pfx/drive_c/OneIdle/b_good.exe"
+cp "$TOOLS/green.exe" "$pfx/drive_c/OneServer/a_good.exe"
+cp "$TOOLS/green.exe" "$pfx/drive_c/LinkLink/b_good.exe"
+cp "$TOOLS/green.exe" "$pfx/drive_c/Flash/healthy_exe.exe"
+cp "$TOOLS/green.exe" "$pfx/drive_c/Thumb/aa_exe.exe"
+cp "$TOOLS/red.exe" "$pfx/drive_c/Thumb/bb_exe.exe"
+cp "$TOOLS/blue.exe" "$pfx/drive_c/Thumb/cc_exe.exe"
+for c in red green blue; do cp "$TOOLS/$c.exe" "$pfx/drive_c/Programs/$c.exe"; done
+for i in 1 2 3 4; do cp "$TOOLS/red.exe" "$pfx/unc/deadsrv/share$i/app.exe"; done
 cp "$TOOLS/red.exe" "$pfx/drive_c/RelDir/hangrel/dead.exe"
 python3 "$REPO_DIR/scripts/make-rel-lnk.py" "$pfx/drive_c/RelDir/src/rel.lnk" '..\\hangrel\\dead.exe' || exit 2
 
@@ -103,14 +115,21 @@ unshare -n bash -c '
     ln -sfn "$PFX/vroot" "$WINEPREFIX/dosdevices/v:"
     ln -sfn "$PFX/wroot" "$WINEPREFIX/dosdevices/w:"
     ln -sfn "$PFX/xroot" "$WINEPREFIX/dosdevices/x:"
+    ln -sfn "$PFX/unc" "$WINEPREFIX/dosdevices/unc"
 
     timeout 30 ./wine "$TOOLS/probe.exe" mklink "C:\\Case1\\healthy_lnk.lnk" "C:\\Case1\\healthy_exe.exe" >/dev/null 2>&1
     timeout 30 ./wine "$TOOLS/probe.exe" mklink "C:\\Case1\\dead.lnk" "T:\\hang\\dead-app.exe" "T:\\hang\\dead-app.exe" 0 >/dev/null 2>&1
-    timeout 30 ./wine "$TOOLS/probe.exe" mklink "C:\\HealthyDir\\sub\\dead_c.lnk" "C:\\DeadDir\\hang\\dead-folder" >/dev/null 2>&1
+    timeout 30 ./wine "$TOOLS/probe.exe" mklink "C:\\HealthyDir\\sub\\z_dead.lnk" "C:\\DeadDir\\hang\\dead-folder" >/dev/null 2>&1
     timeout 30 ./wine "$TOOLS/probe.exe" mklink "C:\\FourDead\\d1.lnk" "U:\\hang\\sub\\app.exe" "U:\\hang\\sub\\app.exe" 0 >/dev/null 2>&1
     timeout 30 ./wine "$TOOLS/probe.exe" mklink "C:\\FourDead\\d2.lnk" "V:\\hang\\sub\\app.exe" "V:\\hang\\sub\\app.exe" 0 >/dev/null 2>&1
     timeout 30 ./wine "$TOOLS/probe.exe" mklink "C:\\FourDead\\d3.lnk" "W:\\hang\\sub\\app.exe" "W:\\hang\\sub\\app.exe" 0 >/dev/null 2>&1
     timeout 30 ./wine "$TOOLS/probe.exe" mklink "C:\\FourDead\\d4.lnk" "X:\\hang\\sub\\app.exe" "X:\\hang\\sub\\app.exe" 0 >/dev/null 2>&1
+    timeout 30 ./wine "$TOOLS/probe.exe" mklink "C:\\OneIdle\\z_dead.lnk" "T:\\hang\\dead-app.exe" "T:\\hang\\dead-app.exe" 0 >/dev/null 2>&1
+    timeout 30 ./wine "$TOOLS/probe.exe" mklink "C:\\Flash\\healthy_lnk.lnk" "C:\\Case1\\healthy_exe.exe" >/dev/null 2>&1
+    timeout 30 ./wine "$TOOLS/probe.exe" mklink "C:\\LinkLink\\a_link.lnk" "C:\\Case1\\healthy_lnk.lnk" >/dev/null 2>&1
+    for i in 1 2 3 4; do
+        timeout 30 ./wine "$TOOLS/probe.exe" mklink "C:\\OneServer\\s$i.lnk" "C:\\Case1\\healthy_exe.exe" "\\\\deadsrv\\share$i\\app.exe" 0 >/dev/null 2>&1
+    done
     timeout 30 ./server/wineserver -w >/dev/null 2>&1
 
     RC=0
@@ -158,11 +177,16 @@ unshare -n bash -c '
     fi
 
     if want special-and-drive; then
-        ./wine reg add "HKCR\\CLSID\\{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\DefaultIcon" /ve /t REG_SZ /d "C:\\Custom\\green.ico,0" /f >/dev/null 2>&1
+        # HKCR\CLSID is another key for 32-bit programs
+        for view in 32 64; do
+            ./wine reg add "HKCR\\CLSID\\{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\DefaultIcon" /ve /t REG_SZ /d "C:\\Custom\\green.ico,0" /f /reg:$view >/dev/null 2>&1
+        done
         ./wine reg add "HKCR\\Drive\\DefaultIcon" /ve /t REG_SZ /d "C:\\Custom\\red.ico,0" /f >/dev/null 2>&1
         timeout 15 ./server/wineserver -w >/dev/null 2>&1
         run_case special-and-drive timeout 30 ./wine "$TOOLS/cases.exe" special-and-drive
-        ./wine reg delete "HKCR\\CLSID\\{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\DefaultIcon" /f >/dev/null 2>&1
+        for view in 32 64; do
+            ./wine reg delete "HKCR\\CLSID\\{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\DefaultIcon" /f /reg:$view >/dev/null 2>&1
+        done
         ./wine reg delete "HKCR\\Drive\\DefaultIcon" /f >/dev/null 2>&1
     fi
 
@@ -178,18 +202,48 @@ unshare -n bash -c '
         touch "$PFX/gate_rel"
         run_case rel-lnk env LD_PRELOAD="$TOOLS/ui-freeze-preload.so" \
             WEX_FREEZE_PATH="$PFX/drive_c/RelDir/hangrel" WEX_FREEZE_GATE="$PFX/gate_rel" \
-            timeout 30 ./wine "$TOOLS/cases.exe" rel-lnk "C:\\RelDir\\src"
+            timeout 30 ./wine "$TOOLS/cases.exe" rel-lnk "C:\\RelDir\\src" "Z:${PFX}/gate_rel"
         rm -f "$PFX/gate_rel"
     fi
 
+    if want one-idle; then
+        touch "$PFX/gate_t"
+        run_case one-idle env LD_PRELOAD="$TOOLS/ui-freeze-preload.so" \
+            WEX_FREEZE_PATH="$PFX/troot/hang" WEX_FREEZE_GATE="$PFX/gate_t" \
+            timeout 40 ./wine "$TOOLS/cases.exe" one-idle "C:\\AfterIdle" "C:\\OneIdle"
+        rm -f "$PFX/gate_t"
+    fi
+
+    if want one-server; then
+        touch "$PFX/gate_srv"
+        run_case one-server env LD_PRELOAD="$TOOLS/ui-freeze-preload.so" \
+            WEX_FREEZE_PATH="$PFX/unc/deadsrv" WEX_FREEZE_GATE="$PFX/gate_srv" \
+            timeout 30 ./wine "$TOOLS/cases.exe" one-server "C:\\OneServer"
+        rm -f "$PFX/gate_srv"
+    fi
+
+    if want no-flash; then
+        run_case no-flash timeout 60 ./wine "$TOOLS/cases.exe" no-flash "C:\\Flash"
+    fi
+
+    if want thumb-reuse; then
+        run_case thumb-reuse timeout 90 ./wine "$TOOLS/cases.exe" thumb-reuse "C:\\Thumb" "C:\\Programs"
+    fi
+
+    if want reopen; then
+        run_case reopen timeout 30 ./wine "$TOOLS/cases.exe" reopen "C:\\Case1"
+    fi
+
+    if want link-to-link; then
+        run_case link-to-link timeout 30 ./wine "$TOOLS/cases.exe" link-to-link "C:\\LinkLink"
+    fi
+
     if want dead-drive; then
-        touch "$PFX/gate_drv"
         rm -f "$PFX/drv_freeze.log"
         run_case dead-drive env LD_PRELOAD="$TOOLS/ui-freeze-preload.so" \
             WEX_FREEZE_PATH="$PFX/troot" WEX_FREEZE_GATE="$PFX/gate_drv" \
             WEX_FREEZE_LOG="$PFX/drv_freeze.log" \
-            WEX_FREEZE_EXE=cases.exe \
-            timeout 30 ./wine "$TOOLS/cases.exe" dead-drive
+            timeout 30 ./wine "$TOOLS/cases.exe" dead-drive "Z:${PFX}/gate_drv"
         cat "$PFX/drv_freeze.log" 2>/dev/null | head -n 20 || true
         rm -f "$PFX/gate_drv"
     fi

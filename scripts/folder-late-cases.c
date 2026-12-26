@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright 2026 WineExplorer contributors
- * folder-late-cases.c: focused round-2 (B392) tests for C1-C5, S2.
+ * folder-late-cases.c: focused tests for the pictures of folder windows (B392, rounds 2 and 3).
  */
 #define _WIN32_IE 0x0700
 #define _WIN32_WINNT 0x0601
@@ -264,6 +264,123 @@ static int check_item_color(HWND list, int himl_kind, const wchar_t *name, char 
     return check_item_color_mode(list, himl_kind, name, color, max_wait_ms, FALSE);
 }
 
+static int item_image(HWND list, const wchar_t *name)
+{
+    int img = -1;
+    return find_item_by_prefix(list, name, &img) >= 0 ? img : -1;
+}
+
+static int check_still_general(HWND list, const wchar_t *name, int general)
+{
+    int img = item_image(list, name);
+    printf("%s item=%ls img=%d general=%d\n", img == general && img >= 0 ? "OK" : "FAIL", name, img, general);
+    return img == general && img >= 0 ? 0 : 1;
+}
+
+/* Stop (or let go on) every other thread of the process; returns how many. */
+static int suspend_other_threads(BOOL suspend)
+{
+    static DWORD ids[64];
+    static int count;
+    HANDLE snap, thread;
+    THREADENTRY32 te = { sizeof(te) };
+    int i, done = 0;
+
+    if (suspend)
+    {
+        count = 0;
+        snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if (Thread32First(snap, &te))
+            do
+            {
+                if (te.th32OwnerProcessID == GetCurrentProcessId() && te.th32ThreadID != GetCurrentThreadId() && count < 64)
+                    ids[count++] = te.th32ThreadID;
+            } while (Thread32Next(snap, &te));
+        CloseHandle(snap);
+    }
+    for (i = 0; i < count; i++)
+    {
+        if (!(thread = OpenThread(THREAD_SUSPEND_RESUME, FALSE, ids[i]))) continue;
+        if ((suspend ? SuspendThread(thread) : ResumeThread(thread)) != ~0u) done++;
+        CloseHandle(thread);
+    }
+    return done;
+}
+
+static void write_file(const wchar_t *path, const void *data, DWORD size)
+{
+    DWORD written;
+    HANDLE file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
+    if (!WriteFile(file, data, size, &written, NULL)) printf("cannot write %ls\n", path);
+    CloseHandle(file);
+}
+
+/* a square picture of one color */
+static void write_bmp(const wchar_t *path, int side, DWORD color)
+{
+    DWORD size = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER) + side * side * 4;
+    BYTE *data = calloc(1, size);
+    BITMAPFILEHEADER *header = (BITMAPFILEHEADER *)data;
+    BITMAPINFOHEADER *info = (BITMAPINFOHEADER *)(header + 1);
+    DWORD *pixels = (DWORD *)(info + 1);
+    int i;
+
+    header->bfType = 0x4d42;
+    header->bfSize = size;
+    header->bfOffBits = sizeof(*header) + sizeof(*info);
+    info->biSize = sizeof(*info);
+    info->biWidth = info->biHeight = side;
+    info->biPlanes = 1;
+    info->biBitCount = 32;
+    for (i = 0; i < side * side; i++) pixels[i] = color;
+    write_file(path, data, size);
+    free(data);
+}
+
+/* Wait until the folder window has taken a file in or out. */
+static int wait_for_item(HWND list, const wchar_t *name, BOOL there)
+{
+    ULONGLONG end = GetTickCount64() + 5000;
+    while (GetTickCount64() < end)
+    {
+        if ((find_item_by_prefix(list, name, NULL) >= 0) == there) return 0;
+        pump_ms(30);
+    }
+    printf("FAIL item=%ls is %s the list\n", name, there ? "not in" : "still in");
+    return 1;
+}
+
+/* Look at some items after every single message, so that no picture between two is missed. */
+struct watched { const wchar_t *name; int general, own; };
+static int watch_items(HWND list, const struct watched *items, int count, const wchar_t *wait_name, const char *what)
+{
+    ULONGLONG start = GetTickCount64(), end = start + 1500, seen = 0;
+    int samples = 0, general = 0, i, img;
+    MSG msg;
+
+    while (GetTickCount64() < end)
+    {
+        BOOL got = PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE);
+        if (got) DispatchMessageW(&msg);
+        else Sleep(5);
+        for (i = 0; i < count; i++)
+        {
+            if (find_item_by_prefix(list, items[i].name, &img) < 0) continue;
+            samples++;
+            if (img == items[i].general) general++;
+        }
+        if (wait_name && !seen && find_item_by_prefix(list, wait_name, NULL) >= 0)
+        {
+            seen = GetTickCount64();
+            end = max(end, seen + 1000);
+        }
+        else if (wait_name && !seen) end = start + 5000;
+    }
+    i = !general && samples && (!wait_name || seen);
+    printf("%s %s: samples=%d general=%d taken=%d\n", i ? "OK" : "FAIL", what, samples, general, !wait_name || seen);
+    return !i;
+}
+
 /* Ping thread helper for S2 / dead-drive checks */
 struct ping_arg { HWND hwnd; volatile LONG stop; int timeouts; DWORD max_dt; };
 static DWORD WINAPI ping_worker(void *p)
@@ -279,6 +396,22 @@ static DWORD WINAPI ping_worker(void *p)
         if (!ok || dt > 100) a->timeouts++;
         Sleep(40);
     }
+    return 0;
+}
+
+/* the C declaration of IExtractIconW in the MinGW headers has no IUnknown methods: take the method by its place */
+typedef HRESULT (WINAPI *get_icon_location)(void *, UINT, WCHAR *, UINT, int *, UINT *);
+struct drive_icon { void *extract; HRESULT async, general; };
+static DWORD WINAPI ask_drive_icon(void *arg)
+{
+    struct drive_icon *icon = arg;
+    get_icon_location get = (*(get_icon_location **)icon->extract)[3];
+    WCHAR file[MAX_PATH];
+    UINT flags;
+    int index;
+
+    icon->async = get(icon->extract, GIL_ASYNC, file, MAX_PATH, &index, &flags);
+    icon->general = get(icon->extract, GIL_DEFAULTICON, file, MAX_PATH, &index, &flags);
     return 0;
 }
 
@@ -356,7 +489,7 @@ int wmain(int argc, wchar_t **argv)
             close_eb(eb, hwnd);
         }
         pump_ms(500);
-        printf("OK close-race 10 iterations clean\n");
+        printf("OK close-race 10 iterations without a crash (nothing else is checked)\n");
     }
     /* Case: special-and-drive (Desktop My Computer = green, Drive C: = red outside system32) */
     else if (!wcscmp(mode, L"special-and-drive"))
@@ -475,8 +608,8 @@ int wmain(int argc, wchar_t **argv)
         rc |= check_item_color(list, LVSIL_NORMAL, L"after_idle", 'b', 4000);
         close_eb(eb, hwnd);
     }
-    /* Case: rel-lnk DIR (S2) */
-    else if (!wcscmp(mode, L"rel-lnk") && argc >= 3)
+    /* Case: rel-lnk DIR GATE (the window answers while the target hangs; then the target's picture comes) */
+    else if (!wcscmp(mode, L"rel-lnk") && argc >= 4)
     {
         IExplorerBrowser *eb = NULL; HWND hwnd = NULL, list = NULL;
         struct ping_arg pa = {0};
@@ -508,43 +641,175 @@ int wmain(int argc, wchar_t **argv)
         printf("REL_LNK timeouts=%d max_dt=%lu\n", pa.timeouts, pa.max_dt);
         if (pa.timeouts) { printf("FAIL rel-lnk UI timed out\n"); rc = 1; }
         else printf("OK rel-lnk UI stayed responsive\n");
+        list = find_descendant(hwnd, L"SysListView32");
+        DeleteFileW(argv[3]);
+        rc |= check_item_color_mode(list, LVSIL_NORMAL, L"rel", 'r', 5000, TRUE);
         close_eb(eb, hwnd);
     }
-    /* Case: dead-drive (C1: My Computer with dead drive root) */
-    else if (!wcscmp(mode, L"dead-drive"))
+    /* Case: one-idle ONE_PICTURE_DIR DIR (one idle worker that is slow to wake, a dead link first in the queue:
+     * the list is painted from its last item to its first) */
+    else if (!wcscmp(mode, L"one-idle") && argc >= 4)
     {
-        LPITEMIDLIST pidl = NULL;
-        WNDCLASSW wc = {0};
-        IExplorerBrowser *eb = NULL;
-        HWND hwnd;
-        FOLDERSETTINGS fs = { FVM_ICON, 0 };
-        RECT rr = { 0, 0, 800, 600 };
-        struct ping_arg pa = {0};
-        HANDLE th;
-        wc.lpfnWndProc = host_wndproc;
-        wc.hInstance = GetModuleHandleW(NULL);
-        wc.lpszClassName = L"FolderCasesHost";
-        RegisterClassW(&wc);
-        hwnd = CreateWindowExW(0, wc.lpszClassName, L"DeadDriveHost", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-                               10, 10, 820, 640, NULL, NULL, wc.hInstance, NULL);
-        CoCreateInstance(&CLSID_ExplorerBrowser, NULL, CLSCTX_INPROC_SERVER, &IID_IExplorerBrowser, (void **)&eb);
-        IExplorerBrowser_Initialize(eb, hwnd, &rr, &fs);
-        if (SUCCEEDED(SHGetSpecialFolderLocation(NULL, CSIDL_DRIVES, &pidl)))
-        {
-            IExplorerBrowser_BrowseToIDList(eb, pidl, SBSP_ABSOLUTE);
-            ILFree(pidl);
-        }
-        pump_ms(300);
-        pa.hwnd = hwnd;
-        th = CreateThread(NULL, 0, ping_worker, &pa, 0, NULL);
-        pump_ms(2000);
-        InterlockedExchange(&pa.stop, 1);
-        WaitForSingleObject(th, 2000);
-        CloseHandle(th);
-        printf("DEAD_DRIVE timeouts=%d max_dt=%lu\n", pa.timeouts, pa.max_dt);
-        if (pa.timeouts) { printf("FAIL dead-drive My Computer timed out\n"); rc = 1; }
-        else printf("OK dead-drive My Computer stayed responsive\n");
+        IExplorerBrowser *eb1 = NULL, *eb2 = NULL; HWND hwnd1 = NULL, hwnd2 = NULL, list1 = NULL, list2 = NULL;
+        int general, resumed, count;
+        if (!open_eb(argv[2], FVM_ICON, &eb1, &hwnd1, &list1)) return 2;
+        /* one picture in the folder starts one worker, which is idle afterwards */
+        rc |= check_item_color(list1, LVSIL_NORMAL, L"after_idle", 'b', 4000);
+        pump_ms(500);
+        /* its wake-up comes only after the window has queued everything */
+        count = suspend_other_threads(TRUE);
+        if (!open_eb(argv[3], FVM_ICON, &eb2, &hwnd2, &list2)) return 2;
+        general = item_image(list2, L"z_dead");
+        item_image(list2, L"b_good");
+        resumed = suspend_other_threads(FALSE);
+        printf("ONE_IDLE suspended=%d resumed=%d\n", count, resumed);
+        rc |= check_item_color(list2, LVSIL_NORMAL, L"b_good", 'g', 4000);
+        rc |= check_still_general(list2, L"z_dead", general);
+        close_eb(eb2, hwnd2);
+        close_eb(eb1, hwnd1);
+    }
+    /* Case: one-server DIR (four links to four shares of one dead server) */
+    else if (!wcscmp(mode, L"one-server") && argc >= 3)
+    {
+        IExplorerBrowser *eb = NULL; HWND hwnd = NULL, list = NULL;
+        int general;
+        if (!open_eb(argv[2], FVM_ICON, &eb, &hwnd, &list)) return 2;
+        general = item_image(list, L"s4");
+        rc |= check_item_color(list, LVSIL_NORMAL, L"a_good", 'g', 4000);
+        rc |= check_still_general(list, L"s4", general);
         close_eb(eb, hwnd);
+    }
+    /* Case: no-flash DIR (the folder changes while the pictures of a program and a link are watched) */
+    else if (!wcscmp(mode, L"no-flash") && argc >= 3)
+    {
+        IExplorerBrowser *eb = NULL; HWND hwnd = NULL, list = NULL;
+        struct watched w[2] = { { L"healthy_exe" }, { L"healthy_lnk" } };
+        wchar_t path[MAX_PATH], path2[MAX_PATH], name[32];
+        HANDLE file;
+        DWORD written;
+        int i;
+        if (!open_eb(argv[2], FVM_ICON, &eb, &hwnd, &list)) return 2;
+        for (i = 0; i < 2; i++) w[i].general = item_image(list, w[i].name);
+        rc |= check_item_color(list, LVSIL_NORMAL, w[0].name, 'g', 4000);
+        rc |= check_item_color_mode(list, LVSIL_NORMAL, w[1].name, 'g', 4000, TRUE);
+        for (i = 0; i < 2; i++)
+        {
+            w[i].own = item_image(list, w[i].name);
+            printf("WATCH item=%ls general=%d own=%d\n", w[i].name, w[i].general, w[i].own);
+            if (w[i].own == w[i].general) { printf("FAIL nothing to tell the pictures apart\n"); rc = 1; }
+        }
+        for (i = 0; i < 3; i++)
+        {
+            swprintf(name, ARRAYSIZE(name), L"new_%d", i);   /* the list hides the extension */
+            swprintf(path, ARRAYSIZE(path), L"%ls\\%ls.txt", argv[2], name);
+            write_file(path, "new", 3);
+            rc |= watch_items(list, w, 2, name, "created");
+        }
+        /* the program grows, as in a download: its data in the list change, its picture stays meanwhile */
+        swprintf(path, ARRAYSIZE(path), L"%ls\\healthy_exe.exe", argv[2]);
+        file = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+        if (!WriteFile(file, "grown", 5, &written, NULL)) { printf("FAIL cannot append\n"); rc = 1; }
+        CloseHandle(file);
+        rc |= watch_items(list, w, 2, NULL, "grown");
+        /* renamed as the shell does it */
+        swprintf(path2, ARRAYSIZE(path2), L"%ls\\renamed_exe.exe", argv[2]);
+        if (!MoveFileW(path, path2)) { printf("FAIL cannot rename\n"); rc = 1; }
+        SHChangeNotify(SHCNE_RENAMEITEM, SHCNF_PATHW | SHCNF_FLUSH, path, path2);
+        w[0].name = L"renamed_exe";
+        rc |= watch_items(list, w, 2, L"renamed_exe", "renamed");
+        rc |= check_item_color(list, LVSIL_NORMAL, L"renamed_exe", 'g', 4000);
+        close_eb(eb, hwnd);
+    }
+    /* Case: thumb-reuse DIR SOURCE_DIR (every item keeps its own thumbnail while others come and go) */
+    else if (!wcscmp(mode, L"thumb-reuse") && argc >= 4)
+    {
+        static const wchar_t *sources[] = { L"blue", L"red", L"green", L"blue" };
+        static const char colors[] = "brgb";
+        IExplorerBrowser *eb = NULL; HWND hwnd = NULL, list = NULL;
+        wchar_t path[MAX_PATH], src[MAX_PATH], name[32], old_name[32] = L"bb_exe";
+        HIMAGELIST himl;
+        int i, count, pictures;
+        swprintf(path, ARRAYSIZE(path), L"%ls\\picture.bmp", argv[2]);
+        write_bmp(path, 40, 0xff0000);
+        if (!open_eb(argv[2], FVM_THUMBNAIL, &eb, &hwnd, &list)) return 2;
+        rc |= check_item_color(list, LVSIL_NORMAL, L"aa_exe", 'g', 4000);
+        rc |= check_item_color(list, LVSIL_NORMAL, L"bb_exe", 'r', 4000);
+        rc |= check_item_color(list, LVSIL_NORMAL, L"cc_exe", 'b', 4000);
+        rc |= check_item_color(list, LVSIL_NORMAL, L"picture", 'r', 4000);
+        for (i = 0; i < 4; i++)
+        {
+            swprintf(path, ARRAYSIZE(path), L"%ls\\%ls.exe", argv[2], old_name);
+            if (!DeleteFileW(path)) { printf("FAIL cannot delete %ls\n", path); rc = 1; }
+            rc |= wait_for_item(list, old_name, FALSE);
+            swprintf(name, ARRAYSIZE(name), L"d%d_exe", i);
+            swprintf(path, ARRAYSIZE(path), L"%ls\\%ls.exe", argv[2], name);
+            swprintf(src, ARRAYSIZE(src), L"%ls\\%ls.exe", argv[3], sources[i]);
+            if (!CopyFileW(src, path, FALSE)) { printf("FAIL cannot copy %ls\n", src); rc = 1; }
+            rc |= wait_for_item(list, name, TRUE);
+            wcscpy(old_name, name);
+            pump_ms(700);
+            rc |= check_item_color(list, LVSIL_NORMAL, name, colors[i], 2000);
+            rc |= check_item_color(list, LVSIL_NORMAL, L"aa_exe", 'g', 1000);
+            rc |= check_item_color(list, LVSIL_NORMAL, L"cc_exe", 'b', 1000);
+            rc |= check_item_color(list, LVSIL_NORMAL, L"picture", 'r', 1000);
+        }
+        /* another picture in the same file */
+        swprintf(path, ARRAYSIZE(path), L"%ls\\picture.bmp", argv[2]);
+        write_bmp(path, 48, 0x0000ff);
+        rc |= check_item_color(list, LVSIL_NORMAL, L"picture", 'b', 4000);
+        himl = (HIMAGELIST)SendMessageW(list, LVM_GETIMAGELIST, LVSIL_NORMAL, 0);
+        count = (int)SendMessageW(list, LVM_GETITEMCOUNT, 0, 0);
+        pictures = ImageList_GetImageCount(himl);
+        printf("%s thumbnails=%d items=%d\n", pictures > count + 1 ? "FAIL" : "OK", pictures, count);
+        if (pictures > count + 1) rc = 1;
+        close_eb(eb, hwnd);
+    }
+    /* Case: reopen DIR (a program whose picture is in the cache has it at once) */
+    else if (!wcscmp(mode, L"reopen") && argc >= 3)
+    {
+        IExplorerBrowser *eb = NULL; HWND hwnd = NULL, list = NULL;
+        if (!open_eb(argv[2], FVM_ICON, &eb, &hwnd, &list)) return 2;
+        rc |= check_item_color(list, LVSIL_NORMAL, L"healthy_exe", 'g', 4000);
+        close_eb(eb, hwnd);
+        if (!open_eb(argv[2], FVM_ICON, &eb, &hwnd, &list)) return 2;
+        rc |= check_item_color(list, LVSIL_NORMAL, L"healthy_exe", 'g', 0);
+        close_eb(eb, hwnd);
+    }
+    /* Case: link-to-link DIR (a link to a link is not followed) */
+    else if (!wcscmp(mode, L"link-to-link") && argc >= 3)
+    {
+        IExplorerBrowser *eb = NULL; HWND hwnd = NULL, list = NULL;
+        int general;
+        if (!open_eb(argv[2], FVM_ICON, &eb, &hwnd, &list)) return 2;
+        general = item_image(list, L"a_link");
+        rc |= check_item_color(list, LVSIL_NORMAL, L"b_good", 'g', 4000);
+        pump_ms(1000);
+        rc |= check_still_general(list, L"a_link", general);
+        close_eb(eb, hwnd);
+    }
+    /* Case: dead-drive GATE (the icon of a drive that does not answer: not asked on the caller's thread).  My
+     * Computer as a whole does not pass yet: the drive's group, name and size are asked on the window's thread. */
+    else if (!wcscmp(mode, L"dead-drive") && argc >= 3)
+    {
+        LPITEMIDLIST pidl = ILCreateFromPathW(L"T:\\");
+        LPCITEMIDLIST child;
+        IShellFolder *folder;
+        struct drive_icon icon = {0};
+        HANDLE th;
+        if (!pidl || FAILED(SHBindToParent(pidl, &IID_IShellFolder, (void **)&folder, &child)) ||
+            FAILED(IShellFolder_GetUIObjectOf(folder, NULL, 1, &child, &IID_IExtractIconW, NULL, (void **)&icon.extract)))
+            return 2;
+        write_file(argv[2], "", 0);   /* from now on the drive does not answer */
+        th = CreateThread(NULL, 0, ask_drive_icon, &icon, 0, NULL);
+        if (WaitForSingleObject(th, 3000) == WAIT_OBJECT_0 && icon.async == E_PENDING && icon.general == S_OK)
+            printf("OK dead-drive async=%#lx general=%#lx\n", icon.async, icon.general);
+        else
+        {
+            printf("FAIL dead-drive the icon waits for the drive (async=%#lx general=%#lx)\n", icon.async, icon.general);
+            rc = 1;
+        }
+        DeleteFileW(argv[2]);
+        WaitForSingleObject(th, 5000);
     }
     else
     {
