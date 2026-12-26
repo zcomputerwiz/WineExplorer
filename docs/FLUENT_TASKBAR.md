@@ -11,7 +11,7 @@ In short:
 - The style draws all surfaces. The shell gets its sizes from the style instead of from constants.
 - Luna, Royale, Aero, Classic and high contrast stay as they are, to the pixel.
 - Five steps. The first two (sizes; the light look) and the third (the Start menu) ship together, the rest one by one.
-- Three questions for the owner, at the end.
+- The owner's decisions are in section 6. A new picture for the Start button is needed.
 
 ## 1. What Windows 11 shows
 
@@ -94,7 +94,7 @@ The menu has round corners and a dark, see-through line around it. The text of t
 
 | | Stays as on Windows XP | From Windows 11 |
 |---|---|---|
-| Start button | At the left edge; opens our Start menu; the word "Start" beside the picture (question 2) | Plate, pressed and open look, Segoe UI. The picture is our own open one, never a Windows logo |
+| Start button | At the left edge; opens our Start menu; named "Start" for screen readers and UI Automation. Luna and Classic keep the word | The picture alone, 24 pixels, never a Windows logo; plate, pressed and open look; the tool tip "Start"; 55 wide, of which the first 10 belong to it too, so that the screen's corner opens the menu |
 | Quick Launch and the other toolbars | All of them, with their menus, handles when the taskbar is unlocked, and the arrow when there is no room | Plates of the same kind, pictures of 24 pixels where a program has them |
 | Programs | One button for each window with its title, similar ones grouped when there is no room, all menus, the list of a group, the previews | Plate, mark, flashing, picture of 24 pixels, text neither bold nor shifted |
 | Width of a button | All alike, narrower when there is no room, as now | 180 instead of 160 |
@@ -113,7 +113,7 @@ as Fluent has that part, all of the shell asks the style, **the Start menu too**
 | Drawn by the style (`src/resources/themes/fluent-open`: `parts.py`, `NormalFluent.INI`) | Drawn by the shell (`src/dlls/wexshell`) |
 |---|---|
 | `TaskBar`: background for the four edges with its line; the handle when unlocked | Pictures, text, the order of the buttons |
-| `Start::Button`: normal, hot, pressed; the open menu shows as pressed | Start's picture |
+| `Start::Button`: normal, hot, pressed; the open menu shows as pressed | Start's picture; the word, where the style asks for it |
 | `TaskBand::Toolbar` button: normal, hot, pressed, active, active and hot. `TaskBand`: flash button and its entry in a group's list, group count | The course of the flashing: today two looks in turn, then a fade between them |
 | The mark: a new part each for active, running and flashing. Styles without these parts get no mark | Where the mark goes: in the middle under the picture |
 | `TrayNotify`: background (the bar's own), clock text; hover plate for icons | Icons, arrow, layout |
@@ -127,12 +127,13 @@ Classic and Luna it is **not** scaled at first: what Windows XP does at 120 and 
 
 | | Classic | Luna, Royale, Aero | Fluent |
 |---|---|---|---|
-| First row, further rows | 28, 26 | 30, 30 | 48, 44 (question 1) |
+| First row, further rows | 28, 26 | 30, 30 | 48, 44 |
 | Plate in a row: above, below | 3, 3 | 0, 0 (the picture has margins) | 4, 4 |
 | Picture of a program | 16 | 16 | 24 |
 | Text of the active program | bold, shifted by 1 | bold, shifted by 1 | plain |
 | Mark | none | none | 3 high, from 40 below the row's upper edge on |
 | Start menu above the bar | 0 | 0 | 12 |
+| Word on the Start button | yes | yes | no |
 
 The row for Luna repeats what the code does today; step 1 has to prove it with pictures. "44" is ours: Windows 11 has no second row.
 
@@ -154,7 +155,7 @@ The sizes are estimates of changed lines, without pictures and tests.
 
 | Step | What | Where, how much | How it is tested |
 |---|---|---|---|
-| 1 | One table of sizes, read everywhere, able to scale. **Nothing looks different yet**, at any scale | `themeui` 120, `taskband.c`, `toolbars.c`, `systray.c`, `startmenu_view.c` 350 | Pictures of bar and menu before and after, equal to the pixel at 100 and 150 %: Luna, Royale, Aero, Classic, high contrast; one and three rows; locked and unlocked |
+| 1 | One table of sizes, read everywhere, able to scale. **Nothing looks different yet**, at any scale. Beside it, as a commit of its own: the new picture for Start (section 6) | `themeui` 120, `taskband.c`, `toolbars.c`, `systray.c`, `startmenu_view.c` 350 | Pictures of bar and menu before and after, equal to the pixel at 100 and 150 %: Luna, Royale, Aero, Classic, high contrast; one and three rows; locked and unlocked |
 | 2 | The bar in light Fluent: surfaces, marks, flashing, clock, Start button | Style 250, shell 300 | New test: each state is brought about, and colours and places are compared with section 1, at 100 and 150 %. Luna and Classic again as in step 1 |
 | 3 | The Start menu in light Fluent, 12 pixels above the bar, round corners | Style 150, shell 200 | The same for the menu; keyboard, dragging, pinning, "All Programs" as before |
 | 4 | Dark, the box in Display Properties, the messages; dark menus and tips of the shell | Style 150 (the same shapes in other colours), shell 200, Display Properties 80 | Tests of 2 and 3 with the dark column; changing while programs, menu and previews are open |
@@ -172,16 +173,17 @@ What can go wrong:
 - **Icons of 24 pixels:** programs send 16 and 32. The shell asks for the 32 one and makes it smaller; old programs with only a 16 one keep it at 16, in the middle.
 - **Narrow screens:** at 1024 pixels there is room for four buttons of 180 beside Start, Quick Launch and clock. They get narrower and group as they do now.
 
-## 6. Questions for the owner
+## 6. Decided, and open
 
-1. **How tall is the bar?** Proposed: 48, as on Windows 11, further rows 44. The other choice is 40, as Windows 10's is said to be (not measured yet), which keeps more of XP's proportions but leaves no room for 24-pixel pictures and
-   the mark.
-2. **Does the Start button keep its word?** Proposed: yes, "Start" in Segoe UI beside our picture, since the arrangement stays Windows XP's. Windows 11 has the picture alone.
-3. **Is a light bar the default?** Proposed: yes, as on Windows 11. Windows 10 came with a dark one.
+- Decided (2026-12-26): the bar is 48 pixels tall, and light unless the user chooses dark, as Windows 11 does it. The Start button shows the picture alone; one property of the style's `Start::Button` says so. The buttons stay
+  at the left; centred ones are not built.
+- **Open: the picture itself.** Today's stand-in (`src/dlls/wexres/start.ico`, `startflag.bmp`: Wine's glass, OS-4) does not do alone. It was looked at on both colours of the bar: at 24 pixels it is about ten wide, its pale parts
+  nearly vanish on the light bar, and it has 16, 32, 48 and 256 pixels, the small ones in old pixel art, none at 24 or 36. Needed: a picture of our own as SVG, about as wide as tall, that fills 24 pixels, reads on EEEEEE and on 1C1C1C (in two versions
+  if one does not do), and is drawn from the SVG at 16, 24, 32, 36 and 48. No likeness to the Windows logo. The owner chooses from drafts. The other two places with the stand-in (`docs/ASSETS.md`) can take it as well.
 
-Steps 1 and 3 do not depend on the answers; the table takes any of them.
+## 7. Measuring Windows 10 and Windows XP
 
-## 7. Measuring Windows 10
+### Windows 10
 
 For a lab machine only: the program moves the mouse, clicks on the taskbar, opens windows of its own and Start, and changes two settings (light or dark; how buttons are combined). It writes both back at the end. It
 writes numbers, and pictures only when a folder is given as the last argument: leave that away.
@@ -219,3 +221,26 @@ What each file has:
 | `DONE` | The program came to its end, the settings are written back |
 
 The four text files are the result. Of interest beyond them on Windows 10: the bar with two rows (its height, and the distance between the rows).
+
+### Windows XP at 120 and 144 DPI
+
+For Luna and Classic at other scales. `scripts/probes/taskbar-sizes-probe.c` changes no settings; it opens four windows and the Start menu, writes numbers and ends after about ten seconds. The build line is in its first
+comment. The taskbar unlocked or locked as it is, Quick Launch on, one row, at 1024x768 or more. The scale is in Display Properties, Settings, Advanced, "DPI setting", and needs a restart.
+
+```
+taskbar-sizes-probe.exe C:\xp-96-luna.txt
+taskbar-sizes-probe.exe C:\xp-96-classic.txt
+taskbar-sizes-probe.exe C:\xp-120-luna.txt
+taskbar-sizes-probe.exe C:\xp-120-classic.txt
+taskbar-sizes-probe.exe C:\xp-144-luna.txt
+taskbar-sizes-probe.exe C:\xp-144-classic.txt
+```
+
+| Lines | Meaning |
+|---|---|
+| `dpi`, `caption` | Scale, screen, work area; the system's sizes and fonts |
+| Under `taskbar` | Each window in the bar with its place; for toolbars the buttons: number, size, place |
+| Under `windows of the shell` | The Start menu's windows with their places |
+| `DONE` | The program came to its end |
+
+By eye, at 144 DPI in both themes: are the pictures in the buttons, in Quick Launch and in the notification area larger than 16 pixels, and is the text of the bar larger? Of interest too, once at 144 DPI: the heights with two rows.
