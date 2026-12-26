@@ -51,6 +51,7 @@
 #define COBJMACROS
 #include <windows.h>
 #include <appmodel.h>
+#include <psapi.h>
 #include <objbase.h>
 #include <initguid.h>
 #include <xmllite.h>
@@ -1909,6 +1910,48 @@ static BOOL valid_full_name( const WCHAR *name )
     return wex_record_valid_full_name( &field );
 }
 
+/* The processes of a package end with its removal, as on Windows: they have the files open, which would stay behind. The
+ * full-trust programs of a package are its processes too. FALSE if one of them is still there. */
+static BOOL end_package_processes( const WCHAR *full_name )
+{
+    WCHAR name[PACKAGE_FULL_NAME_MAX_LENGTH + 1];
+    DWORD pids[8192], size, i;
+    unsigned int pass, found = 1;
+    BOOL ended = TRUE;
+
+    /* again until none is found: one that is ending may have started another */
+    for (pass = 0; pass < 5 && found && ended; pass++)
+    {
+        found = 0;
+        if (!K32EnumProcesses( pids, sizeof(pids), &size )) return FALSE;
+        for (i = 0; i < size / sizeof(*pids); i++)
+        {
+            UINT32 length = ARRAY_SIZE(name);
+            HANDLE process;
+
+            /* a command that the application itself has started has its package as well */
+            if (pids[i] == GetCurrentProcessId()) continue;
+            if (!(process = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pids[i] ))) continue;
+            if (!GetPackageFullName( process, &length, name ) && !wcsicmp( name, full_name ))
+            {
+                HANDLE handle = OpenProcess( PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pids[i] );
+
+                /* the number can belong to another process by now, but not while the first handle is open */
+                if (handle)
+                {
+                    found++;
+                    TerminateProcess( handle, 1 );
+                    if (WaitForSingleObject( handle, 10000 ) != WAIT_OBJECT_0) ended = FALSE;
+                    CloseHandle( handle );
+                }
+                else if (GetLastError() != ERROR_INVALID_PARAMETER) ended = FALSE;
+            }
+            CloseHandle( process );
+        }
+    }
+    return ended && !found;
+}
+
 static int uninstall( const WCHAR *full_name, BOOL machine )
 {
     WCHAR store[MAX_PATH], catalog[MAX_PATH], target[MAX_PATH], record_path[MAX_PATH];
@@ -1919,13 +1962,15 @@ static int uninstall( const WCHAR *full_name, BOOL machine )
     if (swprintf( target, ARRAY_SIZE(target), L"%s%s", store, full_name ) < 0 ||
         swprintf( record_path, ARRAY_SIZE(record_path), L"%s%s.wexappx", catalog, full_name ) < 0)
         return fail( L"path too long" );
-    /* the record goes first: the package stops being visible; then only the directory of that name */
+    /* the record goes first: the package stops being visible, and nothing of it is started any more; then its processes, and
+     * then only the directory of that name */
     if (!DeleteFileW( record_path ))
     {
         if (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND)
             return fail( L"%s is not installed", full_name );
         return fail( L"cannot remove the catalog record (error %lu)", GetLastError() );
     }
+    if (!end_package_processes( full_name )) wprintf( L"A program of %s could not be ended.\n", full_name );
     remove_tree( target );
     if (GetFileAttributesW( target ) != INVALID_FILE_ATTRIBUTES)
         return fail( L"%s is no longer registered, but files remain in %s", full_name, target );

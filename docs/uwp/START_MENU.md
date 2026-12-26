@@ -28,6 +28,11 @@ An elevated `wexappx` (an installation for every user, the setup) writes no user
 written are left out. An entry that the user has deleted, moved or renamed is `gone` and does not come back, not even with a newer version, until the package is removed; that a shortcut cannot be read is no
 proof of it, and the next run looks again. Without UWP compatibility the entries are taken away; they come back with it.
 
+## The removal
+
+`wexappx uninstall` takes the catalog record away first, so that nothing of the package is started any more, then ends the processes that have the package (its full-trust programs too), as Windows does, and then removes
+the files. What the application had not saved is lost, as on Windows. Test: `tests/uwp/appmenu/test-removal.sh`.
+
 ## Not done
 
 - The shortcut has no `System.AppUserModel.ID`: shell32's shortcuts do not keep properties yet. The taskbar therefore neither groups nor pins by application.
