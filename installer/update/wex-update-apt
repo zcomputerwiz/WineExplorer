@@ -709,7 +709,7 @@ def iter_packages(path: Path):
 
     Line by line: Debian's index is some 50 MB, and as a whole it took more than 300 MB in memory.
     """
-    wanted = {"Package", "Version", "Architecture", "Size", "SHA256"}
+    wanted = {"Package", "Version", "Architecture", "Size", "SHA256", "Phased-Update-Percentage"}
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     with os.fdopen(fd, "rb") as raw:
         opened = lzma.open(raw) if path.suffix == ".xz" else gzip.open(raw) if path.suffix == ".gz" else raw
@@ -1100,7 +1100,19 @@ def save_kept_hashes(archives_dir: Path, allowed_debs: dict[str, tuple[int, str,
     atomic_write_text(KEPT_FILE, json.dumps(kept, indent=2, sort_keys=True) + "\n", mode=0o600)
 
 
-def make_plan(allowed_debs: dict[str, tuple[int, str, str, str]]) -> Plan:
+def stopped_versions(cfg: SourceConfig) -> set[tuple[str, str]]:
+    """(package, version) of ours that the verified index has at 0 %.
+
+    APT holds a computer back when its number, 0 to 100, is above the percentage. So at 0 % those with a 0 still took a release
+    that was stopped: 8 of 600.
+    """
+    prefix = f"{find_repo_inrelease(LISTS_DIR, cfg)[0]}_dists_{cfg.suite}_"
+    return {(p.get("Package", ""), p.get("Version", "")) for entry in LISTS_DIR.iterdir()
+            if entry.name.startswith(prefix) and "Packages" in entry.name
+            for p in iter_packages(entry) if p.get("Phased-Update-Percentage", "").strip("0") == "" and "Phased-Update-Percentage" in p}
+
+
+def make_plan(allowed_debs: dict[str, tuple[int, str, str, str]], stopped: set[tuple[str, str]] = frozenset()) -> Plan:
     """Decide on the fixed apt-get action for a first install or an update.
 
     Only our packages and what they need: Debian's own updates belong to unattended-upgrades. But APT follows
@@ -1115,7 +1127,7 @@ def make_plan(allowed_debs: dict[str, tuple[int, str, str, str]]) -> Plan:
             targets.append(KEYRING_PACKAGE)
         return Plan("due", ("install", "--no-remove", *targets))
     due_rows = [(pkg, cand) for pkg, _, cand in simulate(["upgrade", "--with-new-pkgs"])]
-    due = {pkg for pkg, cand in due_rows if cand not in refused.get(pkg, set())}
+    due = {pkg for pkg, cand in due_rows if cand not in refused.get(pkg, set()) and (pkg, cand) not in stopped}
     targets = [pkg for pkg in UPDATE_PACKAGES if pkg in due]
     if targets:
         return Plan("due", ("install", "--no-remove", *targets))
@@ -1257,7 +1269,7 @@ def cmd_list(cfg: SourceConfig) -> int:
         sizes[(pkg, ver)] = size
     inst_sizes = snapshot_installed_sizes(LISTS_DIR, cfg)
 
-    plan = make_plan(allowed_debs)
+    plan = make_plan(allowed_debs, stopped_versions(cfg))
     items = [
         {
             "package": pkg,
@@ -1281,7 +1293,7 @@ def cmd_download(cfg: SourceConfig) -> int:
         check_monotonic_date=False,
     )
     drop_unusable_archives(ARCHIVES_DIR, allowed_debs)
-    plan = make_plan(allowed_debs)
+    plan = make_plan(allowed_debs, stopped_versions(cfg))
     if not plan.action:
         return say_nothing_to_do("download", plan)
     res = run_apt(["-y", "-d", *plan.action], use_proxy=True, capture=False)
@@ -1342,7 +1354,7 @@ def cmd_stage(cfg: SourceConfig) -> int:
     write_sources_files(cfg)
     rel_date, allowed_debs = verify_lists_and_collect_packages(LISTS_DIR, cfg, check_valid_until=False, check_monotonic_date=False)
     verify_archives_dir(ARCHIVES_DIR, allowed_debs)
-    plan = make_plan(allowed_debs)
+    plan = make_plan(allowed_debs, stopped_versions(cfg))
     if not plan.action:
         raise UpdateError(f"nothing to install any more ({plan.state})")
     inst_sizes = snapshot_installed_sizes(LISTS_DIR, cfg)
@@ -1532,7 +1544,7 @@ def cmd_install(cfg: SourceConfig) -> int:
     write_sources_files(cfg)
     _, allowed_debs = verify_lists_and_collect_packages(LISTS_DIR, cfg, check_valid_until=False, check_monotonic_date=False)
     verify_archives_dir(ARCHIVES_DIR, allowed_debs)
-    plan = make_plan(allowed_debs)
+    plan = make_plan(allowed_debs, stopped_versions(cfg))
     if not plan.action:
         return say_nothing_to_do("install", plan)
     res = run_apt(["-y", "--no-download", "-o", "Acquire::Retries=0",

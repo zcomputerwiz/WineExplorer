@@ -760,11 +760,14 @@ fi
 
 SERVICE="${SERVICE:-/root/u2/build/wex-updated-test}"
 if [ -x "$SERVICE" ]; then
-    IDLE_LINE="$(W="$W" OUT="$OUT/run-idle" SERVICE="$SERVICE" bash "$SCRIPT_DIR/updates-idle-check.sh" | tail -n 1 || true)"
-    case "$IDLE_LINE" in
-        PASS*) record PASS "tray-leaves-idle-service" "${IDLE_LINE#*: }" ;;
-        *) record FAIL "tray-leaves-idle-service" "${IDLE_LINE:-no result}" ;;
-    esac
+    W="$W" OUT="$OUT/run-idle" SERVICE="$SERVICE" bash "$SCRIPT_DIR/updates-idle-check.sh" > "$OUT/idle.txt" || true
+    for name in tray-taken-back tray-leaves-idle-service; do
+        IDLE_LINE="$(grep " $name: " "$OUT/idle.txt" || true)"
+        case "$IDLE_LINE" in
+            PASS*) record PASS "$name" "${IDLE_LINE#*: }" ;;
+            *) record FAIL "$name" "${IDLE_LINE:-no result}" ;;
+        esac
+    done
 else
     record FAIL "tray-leaves-idle-service" "no lab build of the service at $SERVICE"
 fi

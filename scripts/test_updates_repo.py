@@ -572,6 +572,9 @@ class TestUpdateAptHelpers(unittest.TestCase):
             self.assertEqual(plan(libc, newer), wex_update.Plan("later"))
             held = plan(libc, wex_update.UpdateError("unmet dependencies"))
             self.assertEqual((held.state, held.action, held.reason), ("held-back", (), "unmet dependencies"))
+            # at 0 % APT still names it to one computer in a hundred
+            wex_update.simulate = lambda args: newer
+            self.assertEqual(wex_update.make_plan({}, {("wineexplorer-session", "11.19+b-1")}), wex_update.Plan("later"))
         finally:
             wex_update.installed_version, wex_update.simulate = saved
 

@@ -686,6 +686,15 @@ systemctl reboot
     c.starts()
     if c.happened("ACCEPTED") or c.happened("NOT-READY"):
         c.notes.append("a stopped version was accepted" if c.happened("ACCEPTED") else "never ready")
+    # a computer whose number for V3 is 0, so that APT alone would take it even at 0 %
+    if c.installed("wineexplorer") == version(2):
+        (c.root / "etc/machine-id").write_text("2b24d495052a8ce66358eb576b8912c8\n")
+        server = c.serve(stopped)
+        c.helper("wex-update-apt", "check")
+        state = json.loads(c.helper("wex-update-apt", "list").stdout)["state"]
+        server.kill()
+        if state != "later":
+            c.notes.append(f"stopped, and {state} for a computer with the number 0")
     return dict(core=2, logon=True, screen=False, starts=2, s0="V2", notes=True)
 
 
@@ -888,6 +897,19 @@ def keyring_in_the_set(c: Case) -> dict:
     return dict(core=3, logon=True, screen=False, starts=4, s0="V3", vintner=3, notes=True)
 
 
+def keyring_after_a_repair(c: Case) -> dict:
+    """One of ours is broken before the update boot: the repair brings that one, and the newer keyring must not be forgotten."""
+    c.prepare(3, extra=[("wineexplorer-archive-keyring", 2)])
+    status = c.root / "var/lib/dpkg/status"
+    text = status.read_text()
+    assert "Package: wineexplorer\nStatus: install ok installed" in text
+    status.write_text(text.replace("Package: wineexplorer\nStatus: install ok installed", "Package: wineexplorer\nStatus: install reinstreq half-installed"))
+    c.starts()
+    if c.installed("wineexplorer-archive-keyring") != version(2):
+        c.notes.append("the keyring was forgotten")
+    return dict(core=3, logon=True, screen=False, starts=2, s0="V3", notes=True)
+
+
 def always_failing_postinst(c: Case) -> dict:
     c.prepare(3)
     c.flag("fail-postinst-wineexplorer-session-3")
@@ -993,6 +1015,7 @@ CASES = [
     ("18b", two_cuts, "v2"), ("19", foreign_half_configured, "v2"), ("20", state_unwritable_no_loop, "v2"), ("21", user_check_after_stage, "v2"),
     ("22", cut_while_going_back, "v3"), ("23", vintner_fails, "v2"), ("23b", vintner_fails_no_version_before, "v1"), ("24", held, "v2"),
     ("25", foreign_unmet_dependency, "v2"), ("26", foreign_reinstreq, "v2"), ("27", keyring_in_the_set, "v2"),
+    ("27b", keyring_after_a_repair, "v2"),
     ("28", always_failing_postinst, "v2"), ("29a", screen_try_again, "v1"), ("29b", screen_try_again_helps, "v1"),
     ("29c", screen_console, "v1"), ("29d", screen_go_back, "v2"), ("30", restart_now, "v2"), ("31", link_stays, "v2"),
     ("31b", link_stays_start_anyway, "v2"), ("31c", crash_in_the_update_boot, "v2"),

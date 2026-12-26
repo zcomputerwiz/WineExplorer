@@ -227,7 +227,7 @@ For a company or a school one computer with `apt-cacher-ng` does the same job to
 
 - **Phasing:** `Phased-Update-Percentage` in the index: 5 % on the first day, 25 % on the second, all on the fourth. The computer decides by a number from its machine ID, nothing is reported to us. APT 3.0.4 knows the
   field; whether `apt-get` follows it with our configuration is part of U1.
-- **Stopping:** the percentage goes to 0. **Taking back** for everybody: the good contents are released again under a higher version number, because APT does not go back by itself.
+- **Stopping:** the percentage goes to 0. APT holds a computer back when its number (0 to 100) is *above* the percentage, so at 0 % 8 of 600 computers still took the release; `wex-update-apt` leaves out what our index has at 0 % for everybody. **Taking back** for everybody: the good contents are released again under a higher version number, because APT does not go back by itself.
 - **On one computer:** after two starts that did not reach the desktop following an update, the recovery console offers "Remove the last update". What the last update changed is written down (ours, Vintner's, or both), and exactly that is taken back from the kept packages; Debian's dependencies stay, and so does our keyring: an older one may not know the key that
   signs the index now, and that computer would never get an update again.
   - **By itself, until session 0 has run with the new version.** Up to there nothing has written with it, so going back is safe without any condition on data. It happens in the same update boot, after the second failed attempt, or after a power cut at the early check. Once per update, recorded before it starts; the set complete and its hashes right; no kernel, headers
