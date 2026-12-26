@@ -857,7 +857,7 @@ static void observe_wayland_window(struct linux_window *lw, const WEX_WM_EVENT *
          * the group until the frame commits the matching size, and a frame that never follows ends in its timeout and
          * a rollback to the old place (B231). The driver's next request then matches the answer. */
         if (event->serial && event->serial == group &&
-            !minimized && !lw->interactive && !(lw->flags & WEX_WM_NO_BORDER) &&
+            !minimized && !lw->interactive && !lw->fullscreen && !(lw->flags & WEX_WM_NO_BORDER) &&
             !(event->states & (WEX_WM_STATE_MAXIMIZED | WEX_WM_STATE_FULLSCREEN)))
         {
             int dw, dh;
@@ -884,7 +884,9 @@ static void observe_wayland_window(struct linux_window *lw, const WEX_WM_EVENT *
         lw->geometry_pending=FALSE;
         lw->scale_hold=FALSE;
     }
-    if (!minimized && !lw->interactive && !lw->geometry_pending &&
+    /* A full-screen host covers its monitor, whatever size the native has: one that rounds its size answers a layout from before
+     * the full screen late, and following that moved the window by its old frame's borders again and again, off the screen. */
+    if (!minimized && !lw->interactive && !lw->geometry_pending && !lw->fullscreen &&
         ((lw->flags & WEX_WM_NO_BORDER) ||
          !(event->states & (WEX_WM_STATE_MAXIMIZED | WEX_WM_STATE_FULLSCREEN))))
     {
