@@ -50,15 +50,23 @@ the runner had cleaned up).
 
 | Stage | Who | A start after a cut in it |
 |---|---|---|
-| `gui` | `wex-gui-setup.sh` | `setup.exe` asks its questions again |
+| `gui` | `wex-gui-setup.sh` | `setup.exe` asks its questions again, with a new template prefix: a cut while Wine made it leaves empty program files, which Wine keeps (B361) |
 | `machine` | `wex-gui-setup.sh` | no questions; settings published, template prefix and machine root made again from where they are |
-| `oobe` | `wex-oobe.sh` | `oobe.exe` begins again, unless it was done (`stage-oobe-done`): then `cleanup` |
+| `oobe` | `wex-oobe.sh` | `oobe.exe` begins again, unless it was done (`stage-oobe-done`): then `cleanup`, and the new accounts' prefixes are made from the template again at the first logon, since their contents may not have reached the disk |
 | `cleanup` | `wex-oobe.sh` | the installation's account, files and rights go; the stage file last, then the logon screen comes |
 
 `setup-machine-root.sh` moves the template's `windows` folder into the machine root last, after the registry: without the folder everything before it is
-done again, with it everything before it is there. `oobe` without the file `stage-oobe` is from an older `setup.exe` and means `machine`; any other content
+done again, with it everything before it is there. What it copies is on the disk (`sync -f`) before the source goes. In the second start session 0 can be
+starting beside the runner: `wex-setup.service` comes after it, and setup waits until it runs or does not run before it touches the registry (B81). `oobe` without the file `stage-oobe` is from an older `setup.exe` and means `machine`; any other content
 means `machine` when the template belongs to the machine root already, else `gui` (`wex_setup_stage`). Not covered: a cut while `oobe.exe` makes the
 accounts. An answer file's user whose account is there already gets a second one with a number.
+
+**A step that fails.** The stage stays, nothing restarts by itself (a full disk would do that for ever), and Setup's text screen on tty1 says why:
+"Setup could not complete the installation", the last line of what the step said, the log's name; ENTER restarts and the stage goes on. The same for
+an Xorg that does not start and a `setup.exe` or `oobe.exe` that ends early (`wex_setup_failed`, from the EXIT trap of both runners). For an unattended
+installation the line "Setup could not complete the installation: ..." is in the journal of `wex-setup.service` or `wex-oobe.service` and on the first
+serial port at once, and the unit has failed. While the machine's files are made the same screen says "Setup is completing the installation"
+(`wex-setup-screen@.service`, `wex-advanced-options --setup-screen`).
 
 **Copies on purpose.** `wex-lastgood` and `wex-pam-update.sh` are the way back after an update that was cut off, whose files can come from two
 versions, so they need no other file of ours; `wex-blank-pam.sh` is installed where the library is not; `personalize-prefix.sh` is also used as a

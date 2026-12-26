@@ -193,7 +193,8 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
 - **User Template Prefix**: Builds clean `/etc/skel/.wine` template prefix via `wineboot -u`, ensuring instant first logon for created users.
 - **Stages**: only the runner writes `/etc/wineexplorer/setup/stage`, whole (`wex_setup_set_stage`): `machine` when `setup.exe` has its answers, and
   `oobe` when the template prefix and the machine root are complete; then it reboots into Stage 3. A start after a power cut in `machine` asks
-  nothing again and makes the machine's files again (`UPDATE_POWER_CUT.md`, "An installation that is cut off").
+  nothing again and makes the machine's files again. A step that fails leaves the stage as it is and says why on a text screen, in the journal and
+  on the serial port; ENTER restarts (`UPDATE_POWER_CUT.md`, "An installation that is cut off").
 
 ---
 
