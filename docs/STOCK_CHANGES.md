@@ -12711,3 +12711,14 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - XKB uses its own keypad actions and shared AccessX shift gestures; it does not implement the Windows Num Lock choice,
   pointer speed modifiers, indicators in the taskbar, or the Toggle Keys Num Lock shortcut. Wayland only stores settings.
 - Test: `scripts/wexbuild-root/x11-keyboard-aids.sh` (isolated Wine and native `xev`, XKB bells, normal desktop exit and restart).
+
+## Accessibility Options Control Panel (WineExplorer `copilot/accessibility`)
+
+- Our `src/dlls/access.cpl` ports the ReactOS applet. The keyboard and mouse pages edit the four keyboard-aid SPIs.
+  Sound saves ShowSounds; Display saves High Contrast and caret options. High Contrast uses the existing shell
+  theme transition (`FLUENT_THEME.md`). General sets shortcut warnings for Sticky, Filter and Mouse Keys, and
+  shortcut sounds for Sticky and Filter Keys.
+- Unsupported options are disabled, including SoundSentry, SerialKeys, idle reset, the High Contrast shortcut, and
+  administrative defaults. The applet does not change logon-screen settings.
+- Test: `scripts/wexbuild-root/access-cpl.sh` opens the pages and settings dialogs in an isolated X11 fixture,
+  captures them, and checks Apply and Cancel.

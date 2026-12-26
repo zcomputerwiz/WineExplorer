@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+MODULE = access.cpl
+IMPORTS = comctl32 user32 gdi32 advapi32
+
+SOURCES = \
+	access.c \
+	access.rc \
+	display.c \
+	keyboard.c \
+	mouse.c \
+	sound.c

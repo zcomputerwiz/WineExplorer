@@ -54,6 +54,7 @@ TABLE = {
     "dlls/mmsys.cpl/speaker.ico": ("copy", "dll/cpl/mmsys/resources/speaker.ico"),
     "dlls/mmsys.cpl/syssound.ico": ("copy", "dll/cpl/mmsys/resources/4353.ico"),
     "dlls/mmsys.cpl/volspkr.bmp": ("icon2bmp", ("dll/cpl/mmsys/resources/speaker.ico", (72, 72), (192, 192, 192))),
+    "dlls/access.cpl/applet.ico": ("copy", "dll/cpl/access/resources/applet.ico"),
     "dlls/ncpa.cpl/netfol.ico": ("copy", "dll/shellext/netshell/res/netshell.ico"),
     "dlls/netshell/foldwiz.ico": ("copy", "dll/shellext/netshell/res/netsetup.ico"),
     "dlls/netshell/netfol.ico": ("copy", "dll/shellext/netshell/res/netshell.ico"),
