@@ -34,7 +34,7 @@ n=$(( $(cat "$S/count") + 1 )); echo "$n" > "$S/count"
 if [ "$n" = "$CUT" ]; then all="$name $*"; echo "$n ${all:0:90}" > "$S/cut"; exec /bin/sleep 1000; fi
 [ "$name" != su ] || name=runuser
 case "$BREAK $name $*" in "cp cp "*/system.reg" "*/machine/) echo "cp: error writing '/var/lib/wineexplorer/machine/system.reg': No space left on device" >&2; exit 1 ;; esac
-echo "$name $*" >> "$S/steps"
+if [ "$(id -u)" = 0 ]; then echo "$name $*"; else echo "$name $* uid=$(id -u)"; fi >> "$S/steps"
 [ "$name" != sync ] || exit 0   # (what is on the disk is not seen here, and the whole machine's disks would have to wait)
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin exec "$name" "$@"
 EOF
@@ -215,6 +215,7 @@ disk $'machine\n'; answers setup/; template own; : > "$E/skel/.wine/drive_c/wind
 disk ""; answers ""; template linked; old "an empty stage, the machine root begun" 0
 
 # ---- the power went after oobe.exe was done, before the runner's sync: the new account's files have names and no contents ------------------
+# (the user does it, not root, who would follow a link that comes in the way: "runuser" and what root runs are written down)
 for stage in oobe cleanup; do      # (in "cleanup" the runner had synced: nothing is touched)
     disk gui; CUT=0; start; H="$T/disk/home.u/alice"
     { grep -v '^alice:' "$E/passwd"; echo "alice:x:4242:4242::/home/alice:/bin/bash"; } > "$T/state/passwd"; cat "$T/state/passwd" > "$E/passwd"
@@ -227,6 +228,7 @@ for stage in oobe cleanup; do      # (in "cleanup" the runner had synced: nothin
         [ ! -e "$H/.wine" ] || line="$line the empty user.reg is left;"
         aside=("$H"/.wine.backup-*)
         [ "${#aside[@]}" = 1 ] && [ "$(cat "${aside[0]}/prefix/drive_c/work.txt" 2>/dev/null)" = "alice's work" ] || line="$line the user's file in the prefix is gone;"
+        ! grep -E '^(mv|mktemp|chown|cp) .*/home/alice' "$T/state/steps" | grep -vq '^[a-z]* .*uid=4242$' || line="$line root works in the home folder: $(grep -E '^(mv|mktemp|chown|cp) .*/home/alice' "$T/state/steps" | head -n 1);"
         [ "$(stat -c %u:%g "${aside[0]}" 2>/dev/null)" = 4242:4242 ] || line="$line the prefix that was put aside is not the user's;"
         [ "$(cat "$H/.bashrc" "$H/.profile")" = "the template's"$'\n'"alice's" ] && [ "$(stat -c %u "$H/.bashrc")" = 4242 ] || line="$line .bashrc is '$(cat "$H/.bashrc")' of $(stat -c %u "$H/.bashrc");"
     else [ -e "$H/.wine/user.reg" ] && [ ! -s "$H/.bashrc" ] || line="$line files of an account that were on the disk are touched;"; fi

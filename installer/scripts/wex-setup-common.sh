@@ -118,18 +118,22 @@ wex_setup_prepare_user() {
 # (wex_init_prefix). It is never removed: mostly it is only the template's copy, but when the text mode left the file system intact, the home
 # folder and the prefix in it can be those of the old system, with the user's programs and files. The template's other files are filled
 # again where they are empty.
+# The user does all of it, not root: something of the old system's can run already (a crontab's @reboot) and put a link in the place of a
+# file or folder between two steps. Root only opens the template's file.
 wex_setup_renew_homes() {
-    local name uid gid home file own backup skel=${WEX_SKEL:-/etc/skel}
-    while IFS=: read -r name _ uid gid _ home _; do
+    local name uid home file own backup skel=${WEX_SKEL:-/etc/skel}
+    while IFS=: read -r name _ uid _ _ home _; do
         [ "$uid" -ge 1000 ] && [ "$uid" -lt 60000 ] && [ -d "$home/.wine" ] && [ ! -L "$home/.wine" ] && [ ! -L "$home" ] || continue
         for file in "$skel"/.[!.]*; do
             own=$home/${file##*/}
-            if [ -f "$file" ] && [ -s "$file" ] && [ -f "$own" ] && [ ! -L "$own" ] && [ ! -s "$own" ]; then cat -- "$file" > "$own"; fi
+            if [ -f "$file" ] && [ -s "$file" ] && [ -f "$own" ] && [ ! -L "$own" ] && [ ! -s "$own" ]; then
+                runuser -u "$name" -- sh -c 'cat > "$1"' sh "$own" < "$file" || echo "warning: $own is empty, and could not be filled" >&2
+            fi
         done
-        if backup=$(wex_prefix_aside "$home/.wine") && chown -- "$uid:$gid" "$backup"; then
+        if backup=$(runuser -u "$name" -- bash -c "$(declare -f wex_prefix_aside)"'; wex_prefix_aside "$1"' bash "$home/.wine" < /dev/null); then
             echo "The files of $name may be incomplete (a power failure?): the first logon makes the prefix again; this one is in $backup"
         else
-            echo "warning: the prefix of $name may be incomplete, and could not be put aside" >&2
+            echo "warning: the prefix of $name may be incomplete, and could not be put aside: it is still $home/.wine" >&2
         fi
     done < <(getent passwd)
 }
