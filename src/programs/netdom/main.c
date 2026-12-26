@@ -46,6 +46,7 @@
 
 #include "wexconsole.h"
 #include "wexhost.h"
+#include "wexhostname.h"
 #include "wexjoin.h"
 
 #define MAX_TEXT 1024
@@ -283,13 +284,14 @@ static int cmd_rename( struct options *o )
     BOOL in_domain;
 
     if (!o->new_name) return bad_parameters( L"The /NewName option is required." );
+    if (!WideCharToMultiByte( CP_UTF8, 0, o->new_name, -1, name, sizeof(name), NULL, NULL ) || !wex_valid_computer_name( name ))
+        return failed( ERROR_INVALID_COMPUTERNAME );
     if (!is_this_computer( o->computer )) { wex_console_write( L"Renaming another computer is not supported: run NETDOM on the computer.\n" ); return failed( ERROR_NOT_SUPPORTED ); }
     if (o->other_user) { wex_console_write( L"The options for another computer's account are not supported.\n" ); return failed( ERROR_NOT_SUPPORTED ); }
     NetGetJoinInformation( NULL, &joined, &type );
     if (joined) NetApiBufferFree( joined );
     in_domain = type == NetSetupDomainName;
     if (in_domain && !credentials( o, password, ARRAY_SIZE(password), TRUE, &failure )) return failure;
-    if (!WideCharToMultiByte( CP_UTF8, 0, o->new_name, -1, name, sizeof(name), NULL, NULL )) return bad_parameters( L"The new name is not valid." );
     if (in_domain)
     {
         /* the join engine renames the account and the host name together */

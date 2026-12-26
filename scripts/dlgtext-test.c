@@ -3,13 +3,15 @@
 /* dlgtext-test.c: src/include/wexdlgtext.h as Setup and OOBE use it, for dlgtext-check.sh (B325).
  *   type FILE    a wizard page like theirs (PropertySheetA) with a password field; what is typed is written to FILE as UTF-8 when
  *                Next is pressed. The window's title is "dlgtext-test".
- *   limits       what does not fit and what is not valid Unicode is refused and leaves nothing; the same for an answer file
+ *   limits       what does not fit and what is not valid Unicode is refused and leaves nothing; the same for an answer file.
+ *                Also what is a name for a computer (src/include/wexhostname.h), which Setup's page asks for with the password
  */
 #include <windows.h>
 #include <commctrl.h>
 #include <stdio.h>
 #include "wexhost.h"
 #include "wexdlgtext.h"
+#include "wexhostname.h"
 
 static const char *file_name;
 
@@ -139,6 +141,18 @@ static int limits_test( void )
     return answers_test() || failed;
 }
 
+static int names_test( void )
+{
+    static const char *const good[] = { "WEX-PC", "a", "pc1", "1pc", "ABCDEFGHIJKLMNO" };
+    static const char *const bad[] = { "", "ABCDEFGHIJKLMNOP", "my pc", "my_pc", "pc.home", "pc!", "a@b", "-pc", "pc-", "123", "b\xc3\xbcro", "a/b" };
+    int i, failed = 0;
+
+    for (i = 0; i < ARRAYSIZE(good); i++) if (!wex_valid_computer_name( good[i] )) { printf( "FAIL the name %s is refused\n", good[i] ); failed = 1; }
+    for (i = 0; i < ARRAYSIZE(bad); i++) if (wex_valid_computer_name( bad[i] )) { printf( "FAIL the name %s is taken\n", bad[i] ); failed = 1; }
+    if (!failed) printf( "PASS names of computers\n" );
+    return failed;
+}
+
 int main( int argc, char **argv )
 {
     if (argc == 3 && !strcmp( argv[1], "type" ))
@@ -146,5 +160,5 @@ int main( int argc, char **argv )
         file_name = argv[2];
         return type_test();
     }
-    return limits_test();
+    return names_test() | limits_test();
 }

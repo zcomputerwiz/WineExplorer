@@ -103,6 +103,7 @@ void WINAPI WexHostUnsubscribe( HWND window );
 typedef struct { char static_name[64]; char pretty_name[128]; char transient_name[64]; } WEX_HOSTNAME;
 
 DWORD WINAPI WexHostnameGet( WEX_HOSTNAME *info );
+/* the computer's name (ERROR_INVALID_PARAMETER when it is none: wexhostname.h) or, with pretty, its description, any text */
 DWORD WINAPI WexHostnameSet( HWND owner, const char *name, BOOL pretty );
 
 /* startup and recovery (sysdm.cpl): org.wineexplorer.Boot1, scripts/wex-boot1.py */

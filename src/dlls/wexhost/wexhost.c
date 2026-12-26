@@ -33,6 +33,7 @@
 
 #include "wexhost_unix.h"
 #include "waylandhost.h"
+#include "wexhostname.h"
 
 static BOOL unix_ready;
 static HINSTANCE wexhost_instance;
@@ -396,7 +397,8 @@ DWORD WINAPI WexHostnameSet( HWND owner, const char *name, BOOL pretty )
 {
     struct hostname_set_params params;
 
-    if (!unix_ready || !name) return ERROR_NOT_SUPPORTED;
+    if (!name || (!pretty && !wex_valid_computer_name( name ))) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
     memset( &params, 0, sizeof(params) );
     lstrcpynA( params.name, name, sizeof(params.name) );
     params.pretty = pretty;
