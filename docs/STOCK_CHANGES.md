@@ -82,6 +82,18 @@ experimental entry below names its feature.
   cannot activate ShellWindows. Wineboot now asks that desktop to retry after proxy installation. Explorer
   revokes a partially registered class before retrying and leaves successful registrations alone.
 
+## Known-cause repairs (Wine branch `copilot/known-causes`)
+
+Built in the WoW64 tree. Before/after results and the remaining fixture limitations are in [KNOWN_BUGS.md](KNOWN_BUGS.md).
+
+* B347, `dlls/winhttp/request.c`, `tests/winhttp.c`: return the header read error rather than reporting truncated headers as a successful reply. The test includes an orderly EOF before the blank line.
+* B131, `dlls/msi/package.c`, `tests/package.c`: use the four common shortcut folders for machine installs, recalculate them after install properties are parsed, and honor `MSIINSTALLPERUSER=1` with `ALLUSERS=2` in both routing and package initialization.
+* B220, `dlls/crypt32/rootstore.c`, `tests/store.c`: use the same 64-bit registry view for host import bookkeeping as for machine roots. Only attempt migration when the bookkeeping key is missing and the caller can create a subkey of its parent.
+* B320, `dlls/win32u/sysparams.c`, `dlls/gdi32/tests/font.c`: parameter reads fall back to the permanent registry key when no volatile override can be opened. The Windows 10 probe confirmed the existing explicit quality policy: non-antialiased stays monochrome, antialiased stays gray, and both ClearType qualities stay subpixel even when smoothing is off. The GDI test now exercises smoothing off with the type set to ClearType and restores the settings.
+* B144, `dlls/win32u/window.c`, `dlls/user32/tests/win.c`: maximization from normal sets `WPF_RESTORETOMAXIMIZED`, including when queried cross-process. The ten-step Windows 10 sequence is covered. The `SW_SHOWNORMAL` flag assertion is a Wine todo: clearing the flag for every maximized window broke four existing `user32:msg` checks on each width.
+* B18, `dlls/msi/source.c`, `tests/source.c`: reject `MSIINSTALLCONTEXT_ALL` in source enumeration rather than returning an unknown product.
+* B98, `dlls/msxml3/xpath.c`, `tests/domdoc.c`: reject consecutive unary minus tokens without intervening space in the version 3 DOM; retain the measured version 6 behavior.
+
 ## windows.web.http, winhttp: the web client of applications, and proxies (Wine branch `claude/web-http`, batch 1269, 2026-12-24)
 
 * `dlls/windows.web.http`, new: `Windows.Web.Http` (client, messages, contents, headers and their value classes), its filter `HttpBaseProtocolFilter` with cookies and the check of server certificates, all over winhttp. The first pieces of it leave
