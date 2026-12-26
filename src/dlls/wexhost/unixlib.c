@@ -797,6 +797,9 @@ static void read_update_items( DBusMessageIter *var, WEX_UPDATE_STATUS *st )
         snprintf( dst->summary, sizeof(dst->summary), "%s", s ? s : "" );
         if (!p_dbus_message_iter_next( &item ) || p_dbus_message_iter_get_arg_type( &item ) != DBUS_TYPE_STRING) goto next;
         p_dbus_message_iter_get_basic( &item, &s );
+        snprintf( dst->notes, sizeof(dst->notes), "%s", s ? s : "" );
+        if (!p_dbus_message_iter_next( &item ) || p_dbus_message_iter_get_arg_type( &item ) != DBUS_TYPE_STRING) goto next;
+        p_dbus_message_iter_get_basic( &item, &s );
         snprintf( dst->state, sizeof(dst->state), "%s", s ? s : "" );
         st->update_count++;
     next:

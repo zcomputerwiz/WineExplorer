@@ -161,8 +161,9 @@ typedef struct
     char   current_version[48];
     char   new_version[48];
     UINT64 size_bytes;
-    char   summary[256];
-    char   state[16];          /* "due", "later", "held-back" */
+    char   summary[208];       /* one line, plain text, at most 200 chars */
+    char   notes[8192];        /* longer release notes, plain text, at most 8 KB */
+    char   state[16];          /* "due", "downloading", "ready", "later", "held-back", "failed" */
 } WEX_UPDATE_ITEM;
 
 typedef struct

@@ -20,12 +20,12 @@ No method accepts a package name, a file path, a URL, an APT flag, or a command 
 
 | Method | In signature | Out signature | Caller rights | Description |
 |---|---|---|---|---|
-| `Status` | *(none)* | `a{sv}` | Any local session | Returns the full current snapshot (keys below). Must return quickly without waiting on APT or the network. |
-| `Check` | *(none)* | *(none)* | Any local console session | Starts an asynchronous check for updates. Returns immediately once accepted (or raises `Busy` / `NotAuthorized`). Progress and completion arrive via `Changed`. |
-| `Download` | *(none)* | *(none)* | Any local console session | Starts downloading the currently available due updates. Returns immediately once accepted. Progress and completion arrive via `Changed`. |
-| `InstallAtRestart` | `s action` | *(none)* | Any local console session | Schedules the ready update for the offline boot. `action` must be `"restart"` or `"off"`. Any other value raises `InvalidArgs`. |
-| `Cancel` | *(none)* | *(none)* | Any local console session | Cancels an in-progress check or download, or cancels a pending `InstallAtRestart` request. Safe to call when idle (no-op). |
-| `SetSettings` | `u mode, u day, u hour, b interactive` | *(none)* | Administrator via polkit (`org.wineexplorer.update1.configure`) | Changes the Automatic Updates policy. Arguments are validated before polkit is asked (`InvalidArgs`). |
+| `Status` | *(none)* | `a{sv}` | Any local user, any session | Returns the full current snapshot (keys below). Must return quickly without waiting on APT or the network. |
+| `Check` | *(none)* | *(none)* | Active local session | Starts an asynchronous check for updates. Waits up to 10 seconds for APT's lock; if still held, sets `error_code = "apt_locked"`. Progress and completion arrive via `Changed`. |
+| `Download` | *(none)* | *(none)* | Active local session | Starts downloading the currently available due updates. Returns immediately once accepted. Progress and completion arrive via `Changed`. |
+| `InstallAtRestart` | `s action` | *(none)* | Active local session | Stages the ready update for the offline boot and returns without rebooting. `action` must be `"restart"` or `"off"`; any other value raises `InvalidArgs`. The window then calls `WexPowerDo` (`WEX_POWER_REBOOT` / `WEX_POWER_SHUTDOWN`) so programs can save or refuse. If the restart is refused or cancelled, the update remains staged for the next restart and the window tells the user. |
+| `Cancel` | *(none)* | *(none)* | Active local session | Cancels an in-progress check or download, or takes back a pending `InstallAtRestart` staging. Safe to call when idle (no-op). |
+| `SetSettings` | `u mode, u day, u hour, b interactive` | *(none)* | Active local session; administrator via polkit (`org.wineexplorer.update1.configure`) | Changes the Automatic Updates policy. Arguments are validated before polkit is asked (`InvalidArgs`). Calling with unchanged `(mode, day, hour)` is a no-op and emits no `Changed` signal. |
 
 ### Argument values for `SetSettings`
 
@@ -45,7 +45,7 @@ All keys are optional for forward compatibility, but a compliant service returns
 | `mode` | `u` | Current Automatic Updates mode (`0`..`3`, same encoding as `SetSettings`). |
 | `day` | `u` | Scheduled day (`0` = every day, `1`..`7` = Sunday..Saturday). |
 | `hour` | `u` | Scheduled hour (`0`..`23`). |
-| `can_configure` | `b` | `true` if the calling peer may change settings (either already authorized or allowed to authenticate through polkit). `false` if the caller lacks rights; clients display the shield icon and lock the controls. |
+| `can_configure` | `b` | `true` when polkit answers `yes`, or `challenge` for a member of the administrators group; `false` for everyone else. When `false`, clients display the open elevation shield (`IDI_SHIELD`) and lock the controls. |
 | `last_check` | `x` | Unix UTC timestamp (seconds) of the last completed check, or `0` if never checked. |
 | `state` | `s` | Current state: `"idle"`, `"checking"`, `"no_updates"`, `"available"`, `"downloading"`, `"ready"`, `"waiting_restart"`, `"error"`. |
 | `has_updates` | `b` | `true` when one or more updates are available, downloading, ready, or waiting for restart. |
@@ -60,8 +60,8 @@ All keys are optional for forward compatibility, but a compliant service returns
 | `current_item` | `s` | Short display name of the item currently being downloaded (empty when not downloading). |
 | `error_code` | `s` | Stable machine-readable code for the last error (empty when none); see section 5. |
 | `error_detail` | `s` | Optional short diagnostic text (no secrets, no stack traces). |
-| `updates` | `a(ssstss)` | Available/pending items: `(name, current_version, new_version, size_bytes, summary, item_state)` where `item_state` is `"due"`, `"later"`, or `"held-back"`. |
-| `history` | `a(xssss)` | Recent history entries, newest first: `(timestamp_unix_s, name, version, action, result)` where `action` is `"install"`, `"rollback"`, or `"check"`, and `result` is `"ok"`, `"failed"`, or `"cancelled"`. |
+| `updates` | `a(ssstsss)` | Available/pending items: `(name, current_version, new_version, size_bytes, summary, notes, item_state)`. `summary` is one line of plain text (at most 200 characters). `notes` is longer plain text (at most 8 KB), never HTML. `item_state` is `"due"`, `"downloading"`, `"ready"`, `"later"`, `"held-back"`, or `"failed"`. |
+| `history` | `a(xssss)` | Recent history entries, newest first: `(timestamp_unix_s, name, version, action, result)` where `action` is `"install"`, `"rollback"`, or `"check"`, and `result` is `"ok"`, `"failed"`, or `"cancelled"`. The service stores history outside rollback state (at most 200 entries, with each failed or rolled-back update as its own entry); windows display the newest 32. |
 
 Clients cap `updates` and `history` at 32 entries each (`WEX_UPDATE_MAX_ITEMS`, `WEX_UPDATE_MAX_HISTORY`).
 
@@ -102,7 +102,7 @@ Clients map every `error_code` via `src/include/wexupdate_text.h` to a plain sen
 | `disk_full` | Free up disk space (at least twice the update size) and try again. |
 | `low_battery` | Connect the computer to AC power or charge the battery above 30 percent, then try again. |
 | `held_back` | A required system package is not available yet; check again later. |
-| `apt_locked` | Another software update is already running; wait a few minutes and try again. |
+| `apt_locked` | Another program is installing software. Try again in a few minutes. (`Check` waits up to 10 seconds for APT's lock before reporting this code.) |
 | `debian_mirror` | The system package mirror did not answer; update checks for WineExplorer still worked, try again later. |
 | `not_authorized` | Administrator rights are required for this action. |
 | `cancelled` | The last operation was cancelled. |
@@ -136,18 +136,19 @@ Today, `wex-update.service` does not exist yet:
 - Clicking the shield or the balloon opens `wupdmgr.exe`.
 - Right-clicking opens a menu with **Open Windows Update** and **Automatic Updates Settings...**.
 
-## 9. Wording rules
+## 9. Wording and icon rules
 
 - The Start menu entry name **"Windows Update"** stays (`src/dlls/wexshell/startmenu_view.c`).
 - Neither the word "Microsoft" nor any Microsoft logo, sign, or copied text appears in the update windows, pages, icons, or resources.
-- All icons are original open art drawn for this project (GPL-2.0-or-later).
+- Update shield icons are original open art generated by `scripts/generate-update-icons.py` (GPL-2.0-or-later) and recorded in `assets/open_assets.json`: one blue arrow shield for updates everywhere, green tick only when Automatic Updates are on and the last check is fresh, warning amber shield when stale or on error, red cross shield when turned off.
+- The "administrators only" shield uses Wine's built-in open LGPL `IDI_SHIELD` (`wine/dlls/user32/resources/oic_shield.ico`) — never a 2x2 coloured-square shield.
 
-## 10. Open questions for stage U2 (`wex-update.service`)
+## 10. Resolved service contract decisions (stage U2)
 
-1. Should `InstallAtRestart("restart")` initiate the reboot immediately inside `wex-update.service` or only stage `/system-update` and expect the window (or `wexhost` `WexPowerDo(WEX_POWER_REBOOT)`) to trigger the restart?
-2. Should `can_configure` return `true` when polkit would return `challenge` (prompting for an administrator password) and `false` only when polkit returns `no`, or should it return `true` only when the user is already an administrator? The UI currently shows the shield and locks controls when `can_configure == false`.
-3. How should `history` be persisted across rollbacks and failed offline updates (file format and maximum entry count)? Clients cap at 32 entries.
-4. For `updates` items, what exact `summary` text format will the repository index provide (plain one-line UTF-8, or multi-line release notes)? The UI currently displays it in a read-only multi-line edit box.
-5. Does `wex-update.service` expose `Status` directly to a non-console SSH session, or return `NotAuthorized`?
-6. Should `SetSettings` emit `Changed` even when the caller saves the exact same `(mode, day, hour)` values?
-7. When `unattended-upgrades` holds the APT lock during a user-initiated `Check`, should `Check` wait briefly inside the service or report `error_code = "apt_locked"` immediately?
+1. **`InstallAtRestart`**: only stages the update and returns. The window then asks for restart or shut down the normal way (`WexPowerDo` with `WEX_POWER_REBOOT` / `WEX_POWER_SHUTDOWN`) so programs can save or refuse. If the restart is refused or cancelled, the update stays staged for the next restart and the window tells the user. `Cancel` takes the staging back.
+2. **`can_configure`**: `true` when polkit answers `yes`, or `challenge` for a member of the administrators group; `false` for everyone else.
+3. **`history`**: persisted outside what a rollback takes back, at most 200 entries; each failed or rolled-back update is an entry of its own. Windows show the newest 32.
+4. **`summary` and `notes`**: `summary` is one line of at most 200 characters; `notes` is a separate plain-text field of at most 8 KB. Never HTML. Windows display both as plain text.
+5. **Session access**: `Status` is readable by every local user from any session; all other methods require an active local session.
+6. **Unchanged settings**: `SetSettings` with unchanged `(mode, day, hour)` values emits no `Changed` signal.
+7. **APT lock**: `Check` waits up to 10 seconds for APT's lock, then sets `error_code = "apt_locked"`. The window says that another program is installing software and to try again in a few minutes.
