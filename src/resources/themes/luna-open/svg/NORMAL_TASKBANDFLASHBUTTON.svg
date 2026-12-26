@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="26" height="28" viewBox="0 0 26 28">
+  <defs>
+    <linearGradient id="flash" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f8a040"/>
+      <stop offset="50%" stop-color="#ec8420"/>
+      <stop offset="100%" stop-color="#d86c0c"/>
+    </linearGradient>
+  </defs>
+  <!-- a button that asks for attention: the shape of REACTOS_TASKBANDBUTTON in orange -->
+  <rect x="0.5" y="0.5" width="25" height="27" fill="url(#flash)" stroke="#8c3c00" stroke-width="1"/>
+  <line x1="1" y1="1.5" x2="25" y2="1.5" stroke="#ffd094" stroke-width="1" opacity="0.8"/>
+</svg>
