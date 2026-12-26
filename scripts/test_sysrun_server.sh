@@ -12745,8 +12745,10 @@ ask_el()   # NAME ARGS...: the probe as ADM's elevated process; its output
 }
 ask_done() { s0_wine "$ASKP" delete WexAskProt >/dev/null || true; }
 ask_fail() { echo "$OUT" >&2; ask_done; el_down "$ADM"; fail "s0_ask_server: $1"; }
-s0_wine "$ASKP" install WexAskProt 0 | tr -d '\r' | grep -q '^ROW launch-protected 0 | ok' || fail "s0_ask_server: SYSTEM of session 0 cannot set the protection"
-s0_wine "$ASKP" grant WexAskProt | tr -d '\r' | grep -q '^ROW grant | ok' || fail "s0_ask_server: the test service's descriptor"
+OUT="$(s0_wine "$ASKP" install WexAskProt 0 | tr -d '\r' || true)"
+grep -q '^ROW launch-protected 0 | ok' <<<"$OUT" || { echo "$OUT" >&2; ask_done; fail "s0_ask_server: SYSTEM of session 0 cannot set the protection"; }
+OUT="$(s0_wine "$ASKP" grant WexAskProt | tr -d '\r' || true)"
+grep -q '^ROW grant | ok' <<<"$OUT" || { echo "$OUT" >&2; ask_done; fail "s0_ask_server: the test service's descriptor"; }
 ok s0_ask_server_protection_set_by_system
 # another account of session 0's services is no administrator, although the server counts it with SYSTEM as session 0's own
 rm -f /tmp/wexask.ns.txt
