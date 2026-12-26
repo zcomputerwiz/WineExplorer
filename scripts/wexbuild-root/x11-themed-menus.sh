@@ -172,7 +172,11 @@ for style in ("0", "NOCHECK", "CHECKORBMP", "NOCHECK|CHECKORBMP"):
         if number(case, 0, "bitmap", 1) != number(case, 0, "bitmap") + cx - 1: wrong.append(f"{case}: the bitmap is not whole: {cases[case][0]}")
         if not number(case, 0, "text") > number(case, 0, "bitmap", 1): wrong.append(f"{case}: the text is on the bitmap: {cases[case][0]}")
         if not number(case, 3, "after", 1) < number(case, 3, "item", 1) - 1: wrong.append(f"{case}: the arrow is cut off: {cases[case][3]}")
-ok = len(cases) == 64 and lines[-1] == "done" and not wrong
+# the longest text has no bitmap beside it: it starts behind the bitmaps of the others, and is whole
+long = [number(c, 1, "text", 1) - number(c, 1, "text") for c in ("NOCHECK, bitmap 32x32, a long text without one, no short cut", "0, bitmap 32x32, a long text without one, no short cut")]
+want("0, bitmap 32x32, a long text without one, no short cut", 1, "text", 54)
+if long[0] != long[1]: wrong.append(f"the end of a long text without a bitmap is cut off: {long[1]} of {long[0]}")
+ok = len(cases) == 80 and lines[-1] == "done" and not wrong
 print(f"{'PASS' if ok else 'FAIL'} {sys.argv[2]}: {len(cases)} menus have their parts where Windows 11 has them"); [print("  " + x) for x in wrong[:20]]
 sys.exit(not ok)
 PY

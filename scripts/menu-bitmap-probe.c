@@ -178,7 +178,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int show
         { { 0, "0" }, { MNS_NOCHECK, "NOCHECK" }, { MNS_CHECKORBMP, "CHECKORBMP" }, { MNS_NOCHECK | MNS_CHECKORBMP, "NOCHECK|CHECKORBMP" } };
     /* kind 1: HBMMENU_CALLBACK, 2: a bitmap, 3: HBMMENU_POPUP_CLOSE, 4: a bitmap and no texts, 5: item 0 is owner-drawn, 6: no short cut,
      * 7: a bitmap and no short cut, 8: the menu has a brush of its own, 9: a bitmap, and item 0 has one of 10x10,
-     * 10: HBMMENU_POPUP_CLOSE, and item 0 has HBMMENU_CALLBACK: without the visual style */
+     * 10: HBMMENU_POPUP_CLOSE, and item 0 has HBMMENU_CALLBACK: without the visual style, 11: only item 0 has a bitmap, and item 1, which
+     * has none, a long text, 12: the same with HBMMENU_CALLBACK, 13, 14: the same two, and no short cut */
     static const struct { int kind; SIZE size; const char *name; } bitmaps[] =
     {
         { 0, { 0, 0 }, "none" }, { 1, { 10, 10 }, "callback 10x10" }, { 1, { 22, 18 }, "callback 22x18" }, { 1, { 42, 32 }, "callback 42x32" },
@@ -187,6 +188,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int show
         { 7, { 22, 18 }, "bitmap 22x18, no short cut" }, { 8, { 0, 0 }, "none, a brush" },
         { 2, { 10, 10 }, "bitmap 10x10" }, { 9, { 42, 32 }, "bitmaps 10x10 and 42x32" },
         { 10, { 10, 10 }, "POPUP_CLOSE and callback 10x10" },
+        { 11, { 32, 32 }, "bitmap 32x32, a long text without one" }, { 12, { 32, 32 }, "callback 32x32, a long text without one" },
+        { 13, { 32, 32 }, "bitmap 32x32, a long text without one, no short cut" },
+        { 14, { 32, 32 }, "callback 32x32, a long text without one, no short cut" },
     };
     WNDCLASSW class = { 0, proc, 0, 0, instance, NULL, NULL, NULL, NULL, L"menu-bitmap-probe" };
     NONCLIENTMETRICSW ncm = { sizeof(ncm) };
@@ -219,7 +223,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int show
         for (s = 0; s < ARRAYSIZE(styles); s++)
         {
             MENUINFO info = { sizeof(info), MIM_STYLE, styles[s].style };
-            BOOL text = bitmaps[b].kind != 4, tab = bitmaps[b].kind != 6 && bitmaps[b].kind != 7;
+            BOOL text = bitmaps[b].kind != 4, longer = bitmaps[b].kind >= 11;
+            BOOL tab = bitmaps[b].kind != 6 && bitmaps[b].kind != 7 && bitmaps[b].kind < 13;
             HBITMAP bitmap = NULL, small = NULL;
             HANDLE thread;
             POINT cursor;
@@ -235,10 +240,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int show
             fprintf(out, "%d. %s, %s\n", case_number, styles[s].name, bitmaps[b].name);
             fflush(out);
             bitmap_size = bitmaps[b].size;
-            if (bitmaps[b].kind == 1) bitmap = HBMMENU_CALLBACK;
+            if (bitmaps[b].kind == 1 || bitmaps[b].kind == 12 || bitmaps[b].kind == 14) bitmap = HBMMENU_CALLBACK;
             if (bitmaps[b].kind == 3 || bitmaps[b].kind == 10) bitmap = HBMMENU_POPUP_CLOSE;
             if (bitmaps[b].kind == 10) small = HBMMENU_CALLBACK;
-            if (bitmaps[b].kind == 2 || bitmaps[b].kind == 4 || bitmaps[b].kind == 7 || bitmaps[b].kind == 9)
+            if (bitmaps[b].kind == 2 || bitmaps[b].kind == 4 || bitmaps[b].kind == 7 || bitmaps[b].kind == 9 ||
+                bitmaps[b].kind == 11 || bitmaps[b].kind == 13)
                 bitmap = red_bitmap(bitmap_size.cx, bitmap_size.cy);
             if (bitmaps[b].kind == 9) small = red_bitmap(10, 10);
             sub = CreatePopupMenu();
@@ -253,8 +259,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int show
                 item.wID = i + 1;
                 if (i == 6) { item.fMask |= MIIM_FTYPE; item.fType = MFT_SEPARATOR; }
                 else if (!i && bitmaps[b].kind == 5) { item.fMask |= MIIM_FTYPE; item.fType = MFT_OWNERDRAW; }
-                else if (text) { item.fMask |= MIIM_STRING; item.dwTypeData = i == 2 && tab ? (WCHAR *)TEXT L"\tHH" : (WCHAR *)TEXT; }
-                if (bitmap && (i == 0 || i == 3 || i == 4 || (!text && i < 6))) { item.fMask |= MIIM_BITMAP; item.hbmpItem = !i && small ? small : bitmap; }
+                else if (text) { item.fMask |= MIIM_STRING; item.dwTypeData = i == 2 && tab ? (WCHAR *)TEXT L"\tHH" : i == 1 && longer ? (WCHAR *)TEXT TEXT TEXT : (WCHAR *)TEXT; }
+                if (bitmap && (i == 0 || (i == 3 && !longer) || (i == 4 && !longer) || (!text && i < 6))) { item.fMask |= MIIM_BITMAP; item.hbmpItem = !i && small ? small : bitmap; }
                 if (i == 3) { item.fMask |= MIIM_SUBMENU; item.hSubMenu = sub; }
                 if (i == 4 || i == 5) { item.fMask |= MIIM_STATE; item.fState = MFS_CHECKED; }
                 InsertMenuItemW(popup, i, TRUE, &item);
@@ -267,7 +273,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int show
             WaitForSingleObject(thread, 10000);
             CloseHandle(thread);
             DestroyMenu(popup);
-            if (bitmap && bitmaps[b].kind != 1 && bitmaps[b].kind != 3 && bitmaps[b].kind != 10) DeleteObject(bitmap);
+            if (bitmap && bitmap != HBMMENU_CALLBACK && bitmap != HBMMENU_POPUP_CLOSE) DeleteObject(bitmap);
             if (bitmaps[b].kind == 9) DeleteObject(small);
         }
     fprintf(out, "done\n");
