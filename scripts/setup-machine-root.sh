@@ -663,6 +663,18 @@ def access_acl(mode, named):
 DEFAULT_ACL = acl([(1, 7, UNDEFINED), (4, 7, UNDEFINED), (8, 7, GID), (16, 7, UNDEFINED), (32, 5, UNDEFINED)])
 
 
+def drop_stored_descriptor(path):
+    # B369 step 3 (docs/STORED_FILE_DESCRIPTORS.md): a stored descriptor is bound to the owner and the mode it was
+    # written for. One planted for the owner or mode that this pass is about to give (somebody who could write the file
+    # before) would become valid, and a user's server trusts session 0's files by ownership: the pass removes it wherever
+    # it changes an owner or a mode
+    try:
+        os.removexattr(path, 'user.WINESD')
+    except OSError as error:
+        if error.errno not in (errno.ENODATA, errno.EOPNOTSUPP):
+            raise
+
+
 def strip(path, directory):
     for name in (ACCESS, DEFAULT) if directory else (ACCESS,):
         try:
@@ -708,6 +720,7 @@ def fix(dirfd, name, rel, kind):
     """kind: root, hive, dir, file, private (owner, mode, ACL), chown (owner only) or top (the same, but not what is
     session 0's account's)."""
     fd = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=dirfd)
+    st = None
     try:
         st = os.fstat(fd)
         if stat.S_ISLNK(st.st_mode):
@@ -784,7 +797,13 @@ def fix(dirfd, name, rel, kind):
             strip(path, False)
             die(show(rel) + ' got another name while its permissions were set; run the setup again')
     finally:
-        os.close(fd)
+        try:
+            if st is not None and (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
+                now = os.fstat(fd)
+                if (now.st_uid, now.st_gid, stat.S_IMODE(now.st_mode)) != (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)):
+                    drop_stored_descriptor('/proc/self/fd/%d' % fd)
+        finally:
+            os.close(fd)
 
 
 def desktop_ini(dirfd, rel):

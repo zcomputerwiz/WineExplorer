@@ -12720,3 +12720,44 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - Tests: advapi32:security `test_restricted_token_files`, `test_restricted_token_dup`, `test_restricted_token_requests`,
   `test_restricted_token_startup`; ws2_32:sock
   `test_restricted_token_socket`.
+
+## server, wineboot, userenv: stored descriptors for confined tokens, labels (B369 step 3, Wine branch `claude/sandbox-sd-step3`, 2026-12-26, local only)
+
+Design and results: `docs/STORED_FILE_DESCRIPTORS.md`, "Step 3". Ordinary programs are still checked against the descriptor made
+from the mode; what changes for them is the read-back (users' servers now store descriptors too) and the parent probe at a create.
+
+- `server/stored_sd.c`: a per-user key `wexsd.key` in the prefix, made by the user's server at the first store; users' servers
+  store and read back descriptors of the user's own files. Header version 2 binds the file system by `f_fsid` (`st_dev` where it
+  is 0); version 1 is still read. `stored_sd_inherited` is the one place that decides what a confined token is judged by besides
+  a file's own stored descriptor: an entry with no attribute and one link takes what it would inherit from the nearest folder
+  above with a valid one (through folders of the user that others cannot write and that have no ACL, same device, at most 16
+  levels); anything else gets the mode's descriptor.
+- `server/stored_sd.c` (`trusted_by_ownership`): a user's server started by the launcher reads, without the MAC, the stored
+  descriptor of a file of session 0's account that the user cannot have written: the user is not root, the user's account is
+  not in the system group (group database), and only the owner and the system group may write it (mode and POSIX ACL).
+- `server/token.c`, `server/fd.c`, `server/stored_sd.c`: a token below Medium counts as confined. Its label check uses the
+  stored descriptor's label; no label counts as Medium with no write up (write, attributes, delete, descriptor, adding to a
+  folder, `FILE_DELETE_CHILD`), `MAXIMUM_ALLOWED` gives the smaller mask, `DELETE` through the folder is not added against the
+  object's own label, and a hard link to a file whose label it may not write is refused. The label is the only part of a SACL
+  that is stored; it is inherited like the DACL, also from a folder that passes on no DACL ACE (the entry's DACL is then the
+  mode's), and what a token below Medium makes gets its own level. `server/file.c`, `server/change.c` (`file_set_sd`,
+  `dir_set_sd`): a label above the caller's level is refused (`STATUS_INVALID_LABEL`) unless `SeRelabelPrivilege` is enabled.
+- `server/fd.c` (`set_fd_name`): before an entry without a stored descriptor is renamed or linked into a folder with a valid one,
+  it gets the mode's descriptor (`stored_sd_before_move`).
+- `server/fd.c`, `server/stored_sd.c`: the key's inode, its name in the prefix, `DELETE` through its folder and renames or links
+  onto it are refused to every confined token.
+- `server/protocol.def` (`set_low_folders`, appended at the end; protocol number kept), `server/fd.c`, `server/stored_sd.c`:
+  the Low OI CI label on `AppData\LocalLow`, `Local\Temp\Low`, `Local\Microsoft\Windows\INetCache\Low` and each package's `AC`
+  and `AC\Temp`, walked by the server from an open profile or package folder, one component at a time without links or reparse
+  points, stored on the open folder. `programs/wineboot/wineboot.c` makes the folders and asks at every logon;
+  `dlls/userenv/userenv_main.c` (`CreateAppContainerProfile`) makes `AC\Temp` and asks for the new package;
+  `DeleteAppContainerProfile` removes `AC\Temp`.
+- WineExplorer scripts: `scripts/setup-machine-root.sh` (the permission pass) and `scripts/wex-components.py` (the fonts pass)
+  remove `user.WINESD` wherever they change an owner or a mode.
+- `server/token.c`: the label walk of `token_access_check` becomes `sd_get_label()` (the first label that is not
+  inherit-only, as Windows honours one) and `label_policy_denied()`, shared with the file check; `sd_check_new_object` uses
+  `token_may_label`. `server/sysrun.c`: `is_trusted_owner` is exported as `sysrun_is_trusted_owner`, with
+  `sysrun_owner_says_system` for trust by ownership. The write bits (the read-only attribute) are not part of a stored
+  descriptor's binding.
+- Tests: advapi32:security `test_stored_sd_confined`, `test_low_integrity_files`, `test_stored_sd_key`,
+  `test_low_known_folders`; userenv:userenv (the AC label); `scripts/test_b3_machine_root.sh` (`b3_stored_descriptor_removed`).

@@ -105,9 +105,15 @@ PY
 
 echo "Initial: $(stat -c '%a %u %g' "$FIXTURE")"
 
+# B369 step 3: a stored descriptor planted for the mode the pass gives must not survive the change
+python3 -c 'import os, sys; os.setxattr(sys.argv[1], "user.WINESD", b"WXSD-planted")' "$FIXTURE/drive_c/windows/test file.txt"
+
 # 1. Apply, then check the Unix-tier write behaviour.
 run_setup apply
 [ "$(stat -c '%a' "$FIXTURE/drive_c/windows/test file.txt")" != "700" ] || fail "apply did not change the file mode"
+python3 -c 'import os, sys; os.getxattr(sys.argv[1], "user.WINESD")' "$FIXTURE/drive_c/windows/test file.txt" 2>/dev/null &&
+    fail "a stored descriptor survived the change of the mode"
+echo "b3_stored_descriptor_removed=PASS"
 
 write_as()
 {

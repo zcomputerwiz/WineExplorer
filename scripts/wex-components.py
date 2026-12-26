@@ -780,9 +780,18 @@ def corefonts_publish_modes(machine):
             except ValueError:
                 continue
             try:
-                if os.fstat(fd).st_nlink == 1:          # a hard link to a file elsewhere is never changed
+                before = os.fstat(fd)
+                if before.st_nlink == 1:                # a hard link to a file elsewhere is never changed
                     os.fchown(fd, -1, group)
                     os.fchmod(fd, 0o644)
+                    if (before.st_gid, stat.S_IMODE(before.st_mode)) != (group, 0o644):
+                        # B369 step 3: a stored descriptor planted for the new group or mode must not become valid
+                        # (docs/STORED_FILE_DESCRIPTORS.md); session 0's files are trusted by ownership
+                        try:
+                            os.removexattr(fd, 'user.WINESD')
+                        except OSError as error:
+                            if error.errno not in (errno.ENODATA, errno.EOPNOTSUPP):
+                                raise
             except OSError:
                 pass
             finally:

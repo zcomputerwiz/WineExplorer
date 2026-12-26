@@ -184,7 +184,7 @@ Windows' `SetNamedSecurityInfo` adds the parent's inherited ACEs back after the 
 | rename or move within the file system | same inode, attribute kept; inherited ACEs from the old parent stay | none needed: Windows keeps the descriptor on a same-volume move too |
 | move across file systems | copy + delete: as `cp` | as `cp` |
 | `chmod`, `chown`, `chgrp` (Unix side) | binding no longer matches | fallback, logged; a chmod back to the same bits makes it valid again (as Samba's hash would) |
-| the readonly attribute (`attrib +r`: ntdll removes the write bits) | binding no longer matches | fallback, logged; `attrib -r` makes it valid again |
+| the readonly attribute (`attrib +r`: ntdll removes the write bits) | from step 3 the write bits are not compared: the descriptor stays, as on Windows, where the attribute leaves the DACL alone (steps 1 and 2: fallback until `attrib -r`) | none |
 | an editor that saves by writing a new file and renaming it | new inode, no attribute | fallback (missing) |
 | `setfattr` by the same user | MAC fails | fallback, logged |
 | hard link | same inode, same attribute | correct |
@@ -216,7 +216,7 @@ Measured in the lab VM (batch 1214 overlay, session 0): see "Results, steps 1 an
 4. Tests: the WO-B rows (exact DACL, 0x9004, children 0x13/0x10), a `chmod` from Unix (fallback), a forged attribute
    (fallback), at both widths, in session 0 and as a user.
 
-### Step 3: per-user keys, checked for confined tokens (design, 2026-12-26; not built)
+### Step 3: per-user keys, checked for confined tokens (design 2026-12-26; built the same day, Wine `claude/sandbox-sd-step3`, local only; results at the end)
 
 Why: a sandboxed program on Windows is checked against the descriptor that was set, not one made from the mode. A program grants
 its sandbox a folder with an ACE (a package SID, ALL APPLICATION PACKAGES, a restricting SID), and Low programs may write only
@@ -341,15 +341,18 @@ network service and its LPAC processes are refused their own program folder. A u
 file's descriptor without the MAC when the user cannot have written it:
 - Linux lets a process set a `user.` attribute only with write permission on the inode (or as its owner, or with
   `CAP_FOWNER`). The machine root has a default ACL (`setup-machine-root.sh`: `g:<system group>:rwx`, mode 2775), so files
-  below it get an access ACL whose group bits are the mask. The test therefore reads the ACL: the inode belongs to the machine
-  account (wexsys); the user's server runs as another Unix user that is not root, and **the user's account** is not a member
+  below it get an access ACL whose group bits are the mask. The test therefore reads the ACL: the inode belongs to root,
+  `admins_user` or session 0's account on a volume of this system (the owners and the volume rule of `sysrun.c`'s paths:
+  `sysrun_owner_says_system`; measured, see the results); the user's server runs as another Unix user that is not root, and **the user's account** is not a member
   of the system group (the group database and the account's supplementary groups, not the server's own group ids: the setgid
   launcher starts the user's server with the system group as its effective or saved group, and `wex-session0-switch.sh`
   finds the servers by that); the entries
   are owner, owning group, named groups and mask, where any entry that may write is the owner's or names the system group;
   no named user; others without write. Members of the system group are elevated programs and session 0, so an ordinary
-  user's program cannot have written the attribute. **To be measured first:** `getfacl` and `stat` of `Edge\Application`
-  and one DLL on an installed 1274, and the rule checked against them.
+  user's program cannot have written the attribute. Put the other way, as the test reads it: the owner is not this user,
+  and neither the mode nor the ACL gives this user's uid or any of the account's groups write (group write is accepted only
+  for the system group, of which the account is not a member). Narrower than that answer in one place: a group-writable
+  file of a group the user is not in is refused too.
 - The binding does not help against a forgery: without the MAC the forger chooses what it says. A user who owns or may
   write a file today can write an attribute that names wexsys and a later mode; once something gives the file to the machine
   account or takes the write away, it is believed. So everything that does that removes `user.WINESD` (or session 0 writes
@@ -565,3 +568,60 @@ Accepted limits (Session 0 review, 2026-12-16):
 Test: suite section `s0_stored_sd` (`scripts/probe-stored-sd.c` mode `locked`; its rows are the same on Windows 11 at both
 widths). The kill was run in the lab with strace's `inject=fchmod:signal=SIGKILL`, at a create's and at a read-back's last
 `fchmod`.
+
+
+## Results, step 3 (2026-12-26)
+
+Wine branch `claude/sandbox-sd-step3` (from `claude/sandbox-files` d41523f8), six commits: dc00d02c (version 2, users'
+servers store), b28e75bc (the one place: `stored_sd_inherited`), 51f98497 (trust by ownership), f3d6d509 (labels, Low is
+confined), ac1f1de1 (moves and links, the key), a4d82943 (known folders). Lab: wexcopilot, a prefix of root, both widths.
+
+**Unchanged for ordinary programs.** advapi32:security keeps its 4 old failures (the `CreateFile error 0` rows at 4433, 4442,
+4452, 4485), ntdll:file 8, kernel32:file 7, userenv 0. 23 `todo_wine` rows of advapi32:security now pass (a DACL set by an
+ordinary program reads back as set) and lost their `todo_wine`.
+
+**Confined tokens.** `test_stored_sd_confined` (a folder granting Everyone modify, a restricted token) passes in Wine and on
+Windows 11 (19 of 19 at both widths). `test_low_integrity_files` (the parked commit's rows, measured on Windows 11) passes with
+the labels in the stored descriptor. Its new rows (a file moved and a file hard-linked into a Low folder stay Medium) and
+`test_stored_sd_key` (a token restricted to the user may not read, delete or replace the key) fail without the server change and
+pass with it. Without the change the key was deleted and replaced in the test prefix.
+
+**Files without an attribute** (`scripts/lab/stored-sd/walk.sh` with `walkprobe.c`, a token restricted to Everyone, a folder granting Everyone
+modify, inherited): a file Linux made in the folder, and one two levels down, may be written (the folder's grant); a file with
+a forged attribute, a file with a second link, and a file outside the folder may not (the mode's descriptor, mode 644).
+
+**Known folders** (`scripts/lab/stored-sd/known-folders.sh`). After `wineboot -u`, LocalLow, Temp\Low and INetCache\Low carry the stored descriptor, Temp and Documents
+none. Then LocalLow replaced by a link to another folder, a package's `AC\Temp` as a junction (`mklink /J`) and another's as a
+link to Documents, and another logon: the link's target and Documents have no attribute (Documents' attributes unchanged), both
+`AC` folders are labelled, neither `Temp` entry is followed. `test_low_known_folders` (LocalLow Low OI CI, Documents without a
+label) and the AC label after `CreateAppContainerProfile` pass at both widths. The folders keep their DACL (their valid stored
+one, else the mode's) and get only the label: no DACL of them was measured.
+
+**Differences from the design text.**
+- Trust by ownership accepts session 0's account as the owner only. The machine root's permission pass gives standard files
+  root or `admins_user` as owner, so what the installed Edge shows decides whether those owners count too: the getfacl/stat of
+  `Edge\Application`, `id` and `/proc/PID/status` of a user's server on an installed 1274 are still owed (Edge check slot).
+- A descriptor whose label is all it has (a folder that passes on a label and no DACL ACE) takes its DACL from the mode wherever
+  it is stored or judged; a descriptor without a DACL is never judged as it is.
+- Found in passing: Wine's `GetFileSecurityW` asks for no right for `LABEL_SECURITY_INFORMATION` (Windows needs `READ_CONTROL`),
+  so it fails on files; the tests read labels with `GetKernelObjectSecurity`. Not changed here.
+
+**Rework after the measurement (2026-12-26, 2aff2f09).**
+- Measured on an installed 1274 (overlay of `b1274a-base-uefi`): the machine root `/var/lib/wineexplorer/machine` is
+  `root:wexsys` 2775 with the default ACL; `drive_c`, `Program Files`, `windows` and their files are `admins_user`'s
+  (`wexadmins`, uid 996) with group `wexsys`, 2775 and 664, access ACL `group:wexsys:rwx`; the builtin modules are links
+  to root's files in `/usr/local/lib/wine`. The user's server runs as the user with the system group and `admins_user` as
+  its saved ids (`Uid: 1001 1001 996 1001`, `Gid: 1001 1001 985 1001`); the account `wineuser` is in `sudo` and `users`, not
+  in `wexsys`. So the first rule (owner wexsys only) would have trusted none of them: the owner rule is now root,
+  `admins_user` or session 0's account, the one in `sysrun.c` (`sysrun_is_trusted_owner`), on a volume of this system
+  (`is_owner_known`). The ACL rule held as written.
+- Read-only: the write bits are no longer part of the binding (ntdll sets the attribute with `fchmod` in the client, which
+  the server does not see). Any other mode change, also a Linux program's, still ends the descriptor, and the file is then
+  judged by the mode, never by what the folder would give. Row added to `test_stored_sd_confined`.
+- One implementation each: `sd_get_label()` reads labels and `label_policy_denied()` says what a label refuses, for every
+  object and for files (token.c); `sd_check_new_object` and the file check share `token_may_label`; the walk up the folders
+  (`stored_sd_inherited`) and the reading of the attribute (`read_stored_sd`) were single already.
+- Tests unchanged at both widths: advapi32:security the 4 old failures and the lab-only 4412, ntdll:file 8, kernel32:file 7.
+
+**Still owed.** advapi32, shell32 and msi as an ordinary user (not root) on an installed
+system; `scripts/test_b3_machine_root.sh` with the removal row.
