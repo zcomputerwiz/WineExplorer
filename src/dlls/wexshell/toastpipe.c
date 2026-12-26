@@ -216,7 +216,7 @@ static BOOL client_identify( struct toast_client *client )
     const char *why;
     UINT count = 0;
 
-    if (!wex_caller_identify( client->pipe, own_sid, own_session, &caller, &why ))
+    if (!wex_caller_identify( client->pipe, own_sid, own_session, FALSE, &caller, &why ))
     {
         WARN( "pid %lu: refused: %s\n", client->pid, why );
         return FALSE;

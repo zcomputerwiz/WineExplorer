@@ -316,13 +316,13 @@ class MachineLinkTests(unittest.TestCase):
         base = self.machine / 'drive_c/Program Files (x86)/Microsoft/EdgeWebView/Application' / meta['release']
         base.mkdir(parents=True)
         os.mkfifo(base / 'msedgewebview2.exe')
-        with self.assertRaisesRegex(ValueError, 'WebView2 runtime file missing'):
-            c.verify_webview2_artifacts(self.machine)
-        for name in ('msedgewebview2.exe', 'msedge.dll'):
-            (base / name).unlink(missing_ok=True)
-            with open(base / name, 'wb') as out:
-                out.truncate(2 * 1024 * 1024)
         with self.assertRaisesRegex(ValueError, 'Machine registry missing'):   # the FIFO hive
+            c.verify_webview2_artifacts(self.machine)
+        (self.machine / 'system.reg').unlink()
+        (self.machine / 'system.reg').write_text(
+            r'[Software\\Wow6432Node\\Microsoft\\EdgeUpdate\\Clients\\' + meta['client_guid'] + '] 1\n'
+            '"pv"="' + meta['release'] + '"\n', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'WebView2 runtime file missing'):
             c.verify_webview2_artifacts(self.machine)
 
     def test_verification_racing_a_swap_to_a_fifo_never_blocks(self):

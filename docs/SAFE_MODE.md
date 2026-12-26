@@ -380,7 +380,8 @@ its command has ended, as on XP.
 Welcome screen, in any start, the first Ctrl+Alt+Delete changes nothing and the second shows XP's "Log On to Windows"
 dialog on a black screen; in Safe Mode "Safe Mode" stands in the four corners and the version line at the top, as on
 the Safe Mode desktop. The dialog has XP's measured size and place, WineExplorer's own banner, the last user's name
-filled in and the focus on Password; Options >> adds Shut Down..., Cancel goes back to the Welcome screen. The name
+filled in and the focus on Password; Options >> adds Shut Down..., Cancel goes back to the Welcome screen (with the
+classic logon chosen in User Accounts there is none: the dialog comes at once, and again after Cancel). The name
 is typed in any case, so the Administrator logs on in a normal start and a hidden account in any start; root, system
 and locked accounts, a wrong password and a password typed for an account without one get XP's "Logon Message".
 msgina.dll shows the dialog and logonui.exe does the logon through LightDM, so PAM checks the password as for a tile

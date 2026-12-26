@@ -17,7 +17,7 @@ if [ -z "${WINEPREFIX:-}" ]; then
     WINEPREFIX=$home/.wine
 fi
 export WINEPREFIX
-export WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d"   # see wine-explorer-session.sh
+export WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d"   # (wex_wine_overrides quiet, written out: a logon screen without the library is better than none)
 export WINEDEBUG="${WINEDEBUG:--all,err+all}"
 WINE="${WINE:-/usr/local/bin/wine}"
 # the shared library (scripts/lib/wex-common.sh): installed, else next to this script in the repository

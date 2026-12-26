@@ -280,7 +280,7 @@ static INT_PTR CALLBACK new_user_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM
                 MessageBoxW( dlg, cm_string( IDS_USR_NAME_EMPTY ), cm_string( IDS_APPNAME ), MB_OK | MB_ICONWARNING );
                 break;
             }
-            if (lstrcmpW( d->pw1, d->pw2 ))
+            if (wcscmp( d->pw1, d->pw2 ))
             {
                 SecureZeroMemory( d->pw1, sizeof(d->pw1) );
                 SecureZeroMemory( d->pw2, sizeof(d->pw2) );
@@ -351,7 +351,7 @@ static INT_PTR CALLBACK password_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM
         case IDOK:
             GetDlgItemTextW( dlg, IDC_USR_PW1, d->pw1, ARRAY_SIZE(d->pw1) );
             GetDlgItemTextW( dlg, IDC_USR_PW2, d->pw2, ARRAY_SIZE(d->pw2) );
-            if (lstrcmpW( d->pw1, d->pw2 ))
+            if (wcscmp( d->pw1, d->pw2 ))
             {
                 SecureZeroMemory( d->pw1, sizeof(d->pw1) );
                 SecureZeroMemory( d->pw2, sizeof(d->pw2) );

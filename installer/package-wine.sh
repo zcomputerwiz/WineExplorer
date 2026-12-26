@@ -270,13 +270,21 @@ set -e
 if [ "$1" = "configure" ] && command -v fc-cache >/dev/null 2>&1; then
     fc-cache -f /usr/local/share/fonts
 fi
-if [ "$1" = "configure" ] && [ -d /var/lib/wineexplorer/machine/drive_c/windows/system32 ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
+# the machine root of the last setup; the library is the session package's, which is not there yet at the first installation
+machine_root=/var/lib/wineexplorer/machine
+if [ -r /usr/local/lib/wineexplorer/wex-common.sh ]; then
+    . /usr/local/lib/wineexplorer/wex-common.sh
+    if command -v wex_machine_root >/dev/null 2>&1; then machine_root=$(wex_machine_root); fi
+fi
+if [ "$1" = "configure" ] && [ -d "$machine_root/drive_c/windows/system32" ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
     /usr/local/bin/wex-setup-machine.sh --update
 fi
 exit 0
 EOF
 chmod 755 "$STAGE_WINE/DEBIAN/postinst"
 
+# Recommends: the decoders for what Media Foundation, quartz and the media player play through winegstreamer; without them a file does not open.
+# Not Depends: an update without a network would leave the package unpacked (see the session package below). The image has them in its list.
 cat > "$STAGE_WINE/DEBIAN/control" <<EOF
 Package: wineexplorer
 Version: $WINE_VERSION
@@ -285,6 +293,7 @@ Priority: optional
 Architecture: amd64
 Maintainer: WineExplorer Team <wineexplorer@local>
 Depends: $WINE_DEPS
+Recommends: gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-libav, gstreamer1.0-plugins-ugly
 Description: Wine customized and configured with Windows XP / Server 2003 shell
  This package provides Wine customized as a full desktop environment
  matching the Windows XP and Windows Server 2003 shell experience.
@@ -642,7 +651,8 @@ systemctl daemon-reload || true
 systemctl start wexprefetchd.socket || true
 systemctl start wex-journal-bridge.socket || true
 systemctl start wexksmtuned.service || true
-if [ "$1" = "configure" ] && [ -d /var/lib/wineexplorer/machine/drive_c/windows/system32 ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
+# (the machine root of the last setup)
+if [ "$1" = "configure" ] && [ -d "$(wex_machine_root)/drive_c/windows/system32" ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
     /usr/local/bin/wex-setup-machine.sh --update
 fi
 exit 0
@@ -672,7 +682,7 @@ Section: x11
 Priority: optional
 Architecture: all
 Maintainer: WineExplorer Team <wineexplorer@local>
-Recommends: systemd-zram-generator, console-setup, kbd
+Recommends: systemd-zram-generator, console-setup, kbd, pipewire, pipewire-pulse, pipewire-alsa, wireplumber, rtkit, alsa-utils, alsa-ucm-conf, cups, cups-client, avahi-daemon, libnss-mdns, ipp-usb
 Depends: wineexplorer, wexcomp, acl, logrotate, libcap2-bin, libpam0g, libpam-runtime, libsodium23, locales, lightdm, lightdm-gtk-greeter, accountsservice, xterm, xorg, xserver-xorg-video-all, xserver-xorg-input-all, x11-xserver-utils, x11-utils, xdotool, libfdisk1, libblkid1, ncurses-bin, desktop-base, python3, python3-dbus, python3-gi, vulkan-tools, winetricks, cabextract, zenity, pkexec, xvfb, xauth
 Replaces: wineexplorer (<< 11.19-wineexplorer2)
 Description: WineExplorer session scripts and desktop configuration

@@ -20,6 +20,7 @@
 
 #include <windows.h>
 #include <commctrl.h>
+#include <uxtheme.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -58,6 +59,34 @@ static BOOL query_hardware_cpuid_brand(WCHAR *out_str, size_t max_chars)
     return FALSE;
 }
 
+static void draw_product_picture(HWND hwnd, const DRAWITEMSTRUCT *item)
+{
+    HBITMAP bitmap = (HBITMAP)GetWindowLongPtrW(hwnd, DWLP_USER);
+    RECT rect = item->rcItem;
+    BLENDFUNCTION blend = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    HDC src;
+    HGDIOBJ old;
+    BITMAP bm;
+
+    if (FAILED(DrawThemeParentBackground(item->hwndItem, item->hDC, &rect)))
+    {
+        HBRUSH brush = (HBRUSH)SendMessageW(hwnd, WM_CTLCOLORSTATIC, (WPARAM)item->hDC, (LPARAM)item->hwndItem);
+        FillRect(item->hDC, &rect, brush ? brush : GetSysColorBrush(COLOR_BTNFACE));
+    }
+    if (!bitmap || !GetObjectW(bitmap, sizeof(bm), &bm) || !(src = CreateCompatibleDC(item->hDC))) return;
+    if ((old = SelectObject(src, bitmap)))
+    {
+        int x = (rect.left + rect.right - bm.bmWidth) / 2;
+        int y = (rect.top + rect.bottom - bm.bmHeight) / 2;
+
+        /* Older replacement bitmaps without an alpha channel are opaque. */
+        if (bm.bmBitsPixel != 32) blend.AlphaFormat = 0;
+        GdiAlphaBlend(item->hDC, x, y, bm.bmWidth, bm.bmHeight, src, 0, 0, bm.bmWidth, bm.bmHeight, blend);
+        SelectObject(src, old);
+    }
+    DeleteDC(src);
+}
+
 INT_PTR CALLBACK general_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     switch (msg)
@@ -74,14 +103,9 @@ INT_PTR CALLBACK general_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         BOOL got_reg_pid = FALSE;
         BOOL got_cpu = FALSE;
 
-        /* Set authentic Windows banner bitmap */
-        {
-            HBITMAP hbmLogo = LoadBitmapW(g_hInstance, MAKEINTRESOURCEW(IDB_WINLOGO));
-            if (hbmLogo)
-            {
-                SendDlgItemMessageW(hwnd, IDC_GEN_LOGO_STATIC, STM_SETIMAGE, IMAGE_BITMAP, (LPARAM)hbmLogo);
-            }
-        }
+        /* Keep the product picture's premultiplied alpha; SS_BITMAP v6 would multiply it again. */
+        SetWindowLongPtrW(hwnd, DWLP_USER, (LONG_PTR)LoadImageW(g_hInstance, MAKEINTRESOURCEW(IDB_WINLOGO),
+                                                             IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION));
 
         /* Platform line: the Wine this shell is running on */
         {
@@ -196,6 +220,20 @@ INT_PTR CALLBACK general_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         }
 
         return TRUE;
+    }
+    case WM_DRAWITEM:
+        if (wparam == IDC_GEN_LOGO_STATIC)
+        {
+            draw_product_picture(hwnd, (const DRAWITEMSTRUCT *)lparam);
+            return TRUE;
+        }
+        break;
+
+    case WM_DESTROY:
+    {
+        HBITMAP bitmap = (HBITMAP)SetWindowLongPtrW(hwnd, DWLP_USER, 0);
+        if (bitmap) DeleteObject(bitmap);
+        break;
     }
     }
     return FALSE;

@@ -1,6 +1,7 @@
 MODULE    = calc.exe
 IMPORTS   = advapi32 comctl32 user32 shell32 gdi32
 
+EXTRADEFS = -DDISABLE_HTMLHELP_SUPPORT
 EXTRADLLFLAGS = -mwindows -municode
 
 SOURCES = \

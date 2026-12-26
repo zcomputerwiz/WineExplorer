@@ -30,6 +30,11 @@ systemd-timesyncd
 libnss-myhostname
 # glibc's locales and locale-gen: Setup's locale is generated (wex-locale-gen); without it only C.UTF-8 exists
 locales
+# Decoders for winegstreamer (MP3, AAC, H.264 and so on): only recommended by the wineexplorer package
+gstreamer1.0-plugins-base
+gstreamer1.0-plugins-good
+gstreamer1.0-libav
+gstreamer1.0-plugins-ugly
 # Text console keymap tools (setupcon, loadkeys): console-setup reads /etc/default/keyboard for VT consoles
 console-setup
 kbd
@@ -42,6 +47,21 @@ htop
 curl
 wget
 nano
+
+# Sound and printing (hook 0510-sound-printers). cups is the whole package: its parts alone cannot convert PostScript for a printer
+# without a driver of its own. avahi finds printers on the network, ipp-usb makes USB printers look like those.
+pipewire
+pipewire-pulse
+pipewire-alsa
+wireplumber
+rtkit
+alsa-utils
+alsa-ucm-conf
+cups
+cups-client
+avahi-daemon
+libnss-mdns
+ipp-usb
 
 # Virtualization Guest Drivers & Daemons
 spice-vdagent

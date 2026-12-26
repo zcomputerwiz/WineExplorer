@@ -28,6 +28,7 @@
 
 #include <windows.h>
 #include <shellapi.h>
+#include <wexhost.h>
 
 #include "wine/debug.h"
 #include "resource.h"
@@ -41,8 +42,10 @@
 WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 
 #define WM_VOLUMETRAY_NOTIFY (WM_APP + 210)
-#define IDT_VOLUMETRAY_TIMER 102
+#define WM_VOLUMETRAY_CHANGED (WM_APP + 211)
 #define VOLUMETRAY_CLASS_NAME L"Volume Tray Window"
+/* bits of Applets\SysTray "Services" as on Windows: 1 power, 2 unplug or eject hardware, 4 volume */
+#define STSERVICE_VOLUME 0x00000004
 
 static HWND g_hwnd_volumetray = NULL;
 static NOTIFYICONDATAW g_vol_nid = {0};
@@ -50,10 +53,31 @@ static AUDIO_STATUS_INFO g_audio_status;
 static int g_current_vol_icon = 0;
 static BOOL g_vol_icon_shown = FALSE;
 
+static BOOL is_volume_icon_enabled(void)
+{
+    DWORD services = STSERVICE_VOLUME;
+    DWORD size = sizeof(services);
+
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Applets\\SysTray",
+                     L"Services", RRF_RT_REG_DWORD, NULL, &services, &size))
+        return TRUE;
+    return (services & STSERVICE_VOLUME) != 0;
+}
+
 static void update_vol_tray_icon_and_tooltip(HWND hwnd)
 {
     int new_icon_id;
     WCHAR new_tip[128] = {0};
+
+    if (!is_volume_icon_enabled())
+    {
+        if (g_vol_icon_shown)
+        {
+            Shell_NotifyIconW(NIM_DELETE, &g_vol_nid);
+            g_vol_icon_shown = FALSE;
+        }
+        return;
+    }
 
     audio_backend_get_status(&g_audio_status);
 
@@ -94,6 +118,8 @@ static void update_vol_tray_icon_and_tooltip(HWND hwnd)
 static void show_volume_context_menu(HWND hwnd, POINT pt)
 {
     HMENU hMenu = CreatePopupMenu();
+    UINT cmd;
+
     if (!hMenu) return;
 
     AppendMenuW(hMenu, MF_STRING, IDM_VOL_OPEN_MIXER, L"&Open Volume Control");
@@ -102,8 +128,8 @@ static void show_volume_context_menu(HWND hwnd, POINT pt)
     SetMenuDefaultItem(hMenu, IDM_VOL_OPEN_MIXER, FALSE);
 
     SetForegroundWindow(hwnd);
-    UINT cmd = TrackPopupMenu(hMenu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
-                              pt.x, pt.y, 0, hwnd, NULL);
+    cmd = TrackPopupMenu(hMenu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+                         pt.x, pt.y, 0, hwnd, NULL);
     DestroyMenu(hMenu);
 
     switch (cmd)
@@ -124,8 +150,6 @@ static LRESULT CALLBACK VolumeTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LP
     {
     case WM_CREATE:
     {
-        audio_backend_init();
-
         memset(&g_vol_nid, 0, sizeof(g_vol_nid));
         g_vol_nid.cbSize = sizeof(NOTIFYICONDATAW);
         g_vol_nid.hWnd = hwnd;
@@ -133,16 +157,28 @@ static LRESULT CALLBACK VolumeTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LP
         g_vol_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         g_vol_nid.uCallbackMessage = WM_VOLUMETRAY_NOTIFY;
 
+        /* the first notification comes when the sound server answers, also when it starts after the shell */
+        if (WexHostSubscribe(hwnd, WM_VOLUMETRAY_CHANGED, WEX_HOST_CHANGE_AUDIO))
+            WARN("no notification of volume changes\n");
         update_vol_tray_icon_and_tooltip(hwnd);
-        SetTimer(hwnd, IDT_VOLUMETRAY_TIMER, 500, NULL);
         return 0;
     }
 
-    case WM_TIMER:
-        if (wparam == IDT_VOLUMETRAY_TIMER)
-        {
+    case WM_VOLUMETRAY_CHANGED:
+    {
+        MSG next;
+
+        /* a dragged slider sends many: one look for all that wait */
+        while (PeekMessageW(&next, hwnd, WM_VOLUMETRAY_CHANGED, WM_VOLUMETRAY_CHANGED, PM_REMOVE)) /* nothing */;
+        update_vol_tray_icon_and_tooltip(hwnd);
+        trayvol_refresh();
+        return 0;
+    }
+
+    case WM_SETTINGCHANGE:
+        /* Follow mmsys.cpl "Place volume icon in the taskbar" changes immediately */
+        if (!lparam || !wcsicmp((const WCHAR *)lparam, L"Applets\\SysTray"))
             update_vol_tray_icon_and_tooltip(hwnd);
-        }
         return 0;
 
     case WM_VOLUMETRAY_NOTIFY:
@@ -182,7 +218,7 @@ static LRESULT CALLBACK VolumeTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LP
     }
 
     case WM_DESTROY:
-        KillTimer(hwnd, IDT_VOLUMETRAY_TIMER);
+        WexHostUnsubscribe(hwnd);
         trayvol_dismiss();
         if (g_vol_icon_shown)
         {
@@ -194,7 +230,6 @@ static LRESULT CALLBACK VolumeTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LP
             DestroyIcon(g_vol_nid.hIcon);
             g_vol_nid.hIcon = NULL;
         }
-        audio_backend_shutdown();
         g_hwnd_volumetray = NULL;
         return 0;
     }
@@ -204,10 +239,10 @@ static LRESULT CALLBACK VolumeTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LP
 
 BOOL volumetray_init(HWND hwnd_tray)
 {
-    if (g_hwnd_volumetray) return TRUE;
-
     WNDCLASSEXW wc = {0};
     HINSTANCE hInst = stobject_module();
+
+    if (g_hwnd_volumetray) return TRUE;
 
     wc.cbSize = sizeof(WNDCLASSEXW);
     wc.lpfnWndProc = VolumeTrayWndProc;

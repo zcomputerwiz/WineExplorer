@@ -28,6 +28,7 @@
 #include <winnls.h>
 #include <winuser.h>
 #include <winreg.h>
+#include <sddl.h>
 #include <winternl.h>
 
 #include "wexhost_unix.h"
@@ -528,6 +529,104 @@ DWORD WINAPI WexUsersList( char *buffer, DWORD size, DWORD *needed )
     return params.err;
 }
 
+DWORD WINAPI WexAccountGet( const char *name, WEX_ACCOUNT *info )
+{
+    struct account_get_params params;
+
+    if (!info) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    memset( &params, 0, sizeof(params) );
+    if (name && strlen( name ) >= sizeof(params.name)) return ERROR_INVALID_PARAMETER;
+    if (name) strcpy( params.name, name );
+    WEXHOST_CALL( account_get, &params );
+    if (!params.err) *info = params.info;
+    return params.err;
+}
+
+DWORD WINAPI WexAccountSetPicture( HWND owner, const char *name, const char *unix_path )
+{
+    struct account_set_picture_params params;
+
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    if (name && strlen( name ) >= sizeof(params.name)) return ERROR_INVALID_PARAMETER;
+    if (!unix_path || strlen( unix_path ) >= sizeof(params.path)) return ERROR_INVALID_PARAMETER;
+    memset( &params, 0, sizeof(params) );
+    if (name) strcpy( params.name, name );
+    strcpy( params.path, unix_path );
+    run_pumped( owner, unix_account_set_picture, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexPasswordChange( HWND owner, const char *old_password, const char *new_password, char *message, DWORD size )
+{
+    struct password_change_params params;
+
+    if (message && size) message[0] = 0;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    if (!old_password || strlen( old_password ) >= sizeof(params.old_password)) return ERROR_INVALID_PARAMETER;
+    if (new_password && strlen( new_password ) >= sizeof(params.new_password)) return ERROR_INVALID_PARAMETER;
+    memset( &params, 0, sizeof(params) );
+    strcpy( params.old_password, old_password );
+    if (new_password) strcpy( params.new_password, new_password );
+    else params.check_only = TRUE;
+    run_pumped( owner, unix_password_change, &params );
+    SecureZeroMemory( params.old_password, sizeof(params.old_password) );
+    SecureZeroMemory( params.new_password, sizeof(params.new_password) );
+    if (message && size) lstrcpynA( message, params.message, size );
+    return params.err;
+}
+
+/* The SID of the account whose Unix user this process runs as, as its protected data has it; empty when nothing is protected. In a program
+ * that another administrator elevated the token names that one, and LookupAccountName knows no account but the token's. So the SID comes
+ * from the account's own folder, and counts only when it has the account's name: LookupAccountSid asks the accounts map. */
+static DWORD own_protected_sid( char *buffer, DWORD size )
+{
+    struct password_protected_accounts_params params;
+    WCHAR name[128], found[128], domain[256];
+    DWORD found_size, domain_size;
+    char *line, *next;
+    WEX_ACCOUNT account;
+    SID_NAME_USE use;
+    BOOL match;
+    PSID sid;
+
+    buffer[0] = 0;
+    memset( &params, 0, sizeof(params) );
+    params.err = ERROR_GEN_FAILURE;
+    WEXHOST_CALL( password_protected_accounts, &params );
+    if (params.err || !params.sids[0]) return params.err;
+    if (WexAccountGet( NULL, &account ) || !MultiByteToWideChar( CP_UTF8, 0, account.name, -1, name, ARRAY_SIZE(name) )) return ERROR_NO_SUCH_USER;
+    for (line = params.sids; (next = strchr( line, '\n' )); line = next + 1)
+    {
+        *next = 0;
+        if (strlen( line ) >= size || !ConvertStringSidToSidA( line, &sid )) continue;
+        found_size = ARRAY_SIZE(found);
+        domain_size = ARRAY_SIZE(domain);
+        match = LookupAccountSidW( NULL, sid, found, &found_size, domain, &domain_size, &use ) && use == SidTypeUser && !wcscmp( found, name );
+        LocalFree( sid );
+        if (!match) continue;
+        strcpy( buffer, line );
+        return ERROR_SUCCESS;
+    }
+    return ERROR_NO_SUCH_USER;
+}
+
+DWORD WINAPI WexPasswordProtectBlank( HWND owner, const char *old_password, BOOL undo )
+{
+    struct password_protect_blank_params params;
+
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    if (!old_password || !old_password[0] || strlen( old_password ) >= sizeof(params.password)) return ERROR_INVALID_PARAMETER;
+    memset( &params, 0, sizeof(params) );
+    if ((params.err = own_protected_sid( params.sid, sizeof(params.sid) )) || !params.sid[0]) return params.err;
+    strcpy( params.password, old_password );
+    params.undo = !!undo;
+    params.err = ERROR_GEN_FAILURE;
+    run_pumped( owner, unix_password_protect_blank, &params );
+    SecureZeroMemory( params.password, sizeof(params.password) );
+    return params.err;
+}
+
 static DWORD greeter_call( unsigned int func, const char *text, DWORD *value )
 {
     struct greeter_params params = {0};
@@ -649,24 +748,6 @@ DWORD WINAPI WexNetScanWifi( WEX_WIFI_AP *aps, DWORD max, DWORD *count )
     return params.err;
 }
 
-DWORD WINAPI WexNetConnectWifi( const char *ssid, const char *passphrase, BOOL sae )
-{
-    struct net_connect_wifi_params params;
-    DWORD ret;
-
-    if (!unix_ready || !ssid) return ERROR_NOT_SUPPORTED;
-    if (strlen( ssid ) >= sizeof(params.ssid) ||
-        (passphrase && strlen( passphrase ) >= sizeof(params.passphrase ))) return ERROR_BUFFER_OVERFLOW;
-    memset( &params, 0, sizeof(params) );
-    lstrcpynA( params.ssid, ssid, sizeof(params.ssid) );
-    if (passphrase) lstrcpynA( params.passphrase, passphrase, sizeof(params.passphrase) );
-    params.sae = sae;
-    WEXHOST_CALL( net_connect_wifi, &params );
-    ret = params.err;
-    SecureZeroMemory( &params, sizeof(params) );
-    return ret;
-}
-
 DWORD WINAPI WexNetDisconnect( void )
 {
     struct net_disconnect_params params;
@@ -682,6 +763,121 @@ DWORD WINAPI WexNetEnable( void )
 
     if (!unix_ready) return ERROR_NOT_SUPPORTED;
     WEXHOST_CALL( net_enable, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexNetList( WEX_NET_CONNECTION *list, DWORD max, DWORD *count )
+{
+    struct net_list_params params = {0};
+
+    if (count) *count = 0;
+    if (!list || !count) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    params.buffer = (ULONG_PTR)list;
+    params.max = max;
+    WEXHOST_CALL( net_list, &params );
+    *count = params.count;
+    return params.err;
+}
+
+DWORD WINAPI WexNetGetDetails( const char *key, WEX_NET_DETAILS *details )
+{
+    struct net_get_details_params params = {0};
+
+    if (!key || !details) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    lstrcpynA( params.key, key, sizeof(params.key) );
+    WEXHOST_CALL( net_get_details, &params );
+    if (!params.err) *details = params.details;
+    return params.err;
+}
+
+DWORD WINAPI WexNetGetIp( const char *key, WEX_NET_IP *ip )
+{
+    struct net_get_ip_params params = {0};
+
+    if (!key || !ip) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    lstrcpynA( params.key, key, sizeof(params.key) );
+    WEXHOST_CALL( net_get_ip, &params );
+    if (!params.err) *ip = params.ip;
+    return params.err;
+}
+
+DWORD WINAPI WexNetSetIp( HWND owner, const char *key, const WEX_NET_IP *ip, DWORD which, char *message, DWORD message_size )
+{
+    struct net_set_ip_params params = {0};
+
+    if (message && message_size) message[0] = 0;
+    if (!key || !ip) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    lstrcpynA( params.key, key, sizeof(params.key) );
+    params.ip = *ip;
+    params.which = which;
+    run_pumped( owner, unix_net_set_ip, &params );
+    if (message && message_size) lstrcpynA( message, params.message, message_size );
+    return params.err;
+}
+
+DWORD WINAPI WexNetAction( HWND owner, const char *key, DWORD action, DWORD *reason, char *message, DWORD message_size )
+{
+    struct net_action_params params = {0};
+
+    if (reason) *reason = WEX_NET_FAIL_OTHER;
+    if (message && message_size) message[0] = 0;
+    if (!key) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    lstrcpynA( params.key, key, sizeof(params.key) );
+    params.action = action;
+    run_pumped( owner, unix_net_action, &params );
+    if (reason) *reason = params.reason;
+    if (message && message_size) lstrcpynA( message, params.message, message_size );
+    return params.err;
+}
+
+DWORD WINAPI WexNetRename( HWND owner, const char *key, const char *name, char *message, DWORD message_size )
+{
+    struct net_rename_params params = {0};
+
+    if (message && message_size) message[0] = 0;
+    if (!key || !name || !name[0]) return ERROR_INVALID_PARAMETER;
+    if (strlen( name ) >= sizeof(params.name)) return ERROR_FILENAME_EXCED_RANGE;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    lstrcpynA( params.key, key, sizeof(params.key) );
+    strcpy( params.name, name );
+    run_pumped( owner, unix_net_rename, &params );
+    if (message && message_size) lstrcpynA( message, params.message, message_size );
+    return params.err;
+}
+
+DWORD WINAPI WexNetJoinWifi( HWND owner, const char *ssid, const char *passphrase, BOOL sae, DWORD *reason,
+                             char *message, DWORD message_size )
+{
+    struct net_join_wifi_params params = {0};
+    DWORD err;
+
+    if (reason) *reason = WEX_NET_FAIL_OTHER;
+    if (message && message_size) message[0] = 0;
+    if (!ssid || !ssid[0] || strlen( ssid ) >= sizeof(params.ssid)) return ERROR_INVALID_PARAMETER;
+    if (passphrase && strlen( passphrase ) >= sizeof(params.passphrase)) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    strcpy( params.ssid, ssid );
+    if (passphrase) strcpy( params.passphrase, passphrase );
+    params.sae = sae;
+    run_pumped( owner, unix_net_join_wifi, &params );
+    if (reason) *reason = params.reason;
+    if (message && message_size) lstrcpynA( message, params.message, message_size );
+    err = params.err;
+    SecureZeroMemory( &params, sizeof(params) );
+    return err;
+}
+
+DWORD WINAPI WexDnsFlush( void )
+{
+    struct dns_flush_params params = {0};
+
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( dns_flush, &params );
     return params.err;
 }
 
@@ -1772,5 +1968,170 @@ DWORD WINAPI WexOobeReviewCancel( const char *op_id, char *err_buf, DWORD err_si
     lstrcpynA( params.op_id, op_id, sizeof(params.op_id) );
     WEXHOST_CALL( oobe_review_cancel, &params );
     if (err_buf && err_size) lstrcpynA( err_buf, params.err_buf, err_size );
+    return params.err;
+}
+
+/* ---- sound (audio.c) ---- */
+
+DWORD WINAPI WexAudioList( DWORD kind, WEX_AUDIO_ITEM *items, DWORD max, DWORD *count )
+{
+    struct audio_list_params params = { (ULONG_PTR)items, kind, max };
+
+    if (!count || (!items && max)) return ERROR_INVALID_PARAMETER;
+    *count = 0;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( audio_list, &params );
+    *count = params.count;
+    return params.err;
+}
+
+static DWORD audio_change( DWORD kind, DWORD index, DWORD what, DWORD value, INT balance )
+{
+    struct audio_set_params params = { kind, index, what, value, balance };
+
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( audio_set, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexAudioSetVolume( DWORD kind, DWORD index, DWORD volume, INT balance )
+{
+    return audio_change( kind, index, WEX_AUDIO_SET_VOLUME, volume, balance );
+}
+
+DWORD WINAPI WexAudioSetMute( DWORD kind, DWORD index, BOOL mute )
+{
+    return audio_change( kind, index, WEX_AUDIO_SET_MUTE, mute, 0 );
+}
+
+DWORD WINAPI WexAudioSetDefault( DWORD kind, DWORD index )
+{
+    if (index == WEX_AUDIO_DEFAULT) return ERROR_INVALID_PARAMETER;
+    return audio_change( kind, index, WEX_AUDIO_SET_DEFAULT, 0, 0 );
+}
+
+/* ---- power schemes (idle.c, unixlib.c) ---- */
+
+DWORD WINAPI WexIdleGet( DWORD *idle, BOOL *monitor_off )
+{
+    struct idle_get_params params = {0};
+
+    if (idle) *idle = 0;
+    if (monitor_off) *monitor_off = FALSE;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( idle_get, &params );
+    if (idle) *idle = params.idle;
+    if (monitor_off) *monitor_off = params.monitor_off;
+    return params.err;
+}
+
+DWORD WINAPI WexMonitorTimeoutSet( DWORD seconds )
+{
+    struct monitor_timeout_params params = { seconds };
+
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( monitor_timeout_set, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexPowerInfoGet( WEX_POWER_INFO *info )
+{
+    struct power_info_get_params params;
+
+    if (!info) return ERROR_INVALID_PARAMETER;
+    memset( info, 0, sizeof(*info) );
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( power_info_get, &params );
+    if (!params.err) *info = params.info;
+    return params.err;
+}
+
+DWORD WINAPI WexPowerProfileSet( const char *profile )
+{
+    struct power_profile_set_params params = {0};
+
+    if (!profile || !*profile) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    lstrcpynA( params.profile, profile, sizeof(params.profile) );
+    WEXHOST_CALL( power_profile_set, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexSleepDelay( BOOL hold, BOOL *pending )
+{
+    struct sleep_delay_params params = { hold };
+
+    if (pending) *pending = FALSE;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( sleep_delay, &params );
+    if (pending) *pending = params.pending;
+    return params.err;
+}
+
+/* ---- updates (unixlib.c) ---- */
+
+DWORD WINAPI WexUpdateStatus( WEX_UPDATE_STATUS *status )
+{
+    struct update_status_params *params;
+    DWORD err;
+
+    if (!status) return ERROR_INVALID_PARAMETER;
+    memset( status, 0, sizeof(*status) );
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    if (!(params = calloc( 1, sizeof(*params) ))) return ERROR_NOT_ENOUGH_MEMORY;
+    WEXHOST_CALL( update_status, params );
+    err = params->err;
+    if (!err) *status = params->status;
+    free( params );
+    return err;
+}
+
+DWORD WINAPI WexUpdateSetSettings( HWND owner, DWORD mode, DWORD day, DWORD hour, char *message, DWORD message_size )
+{
+    struct update_settings_params params = {0};
+
+    if (message && message_size) message[0] = 0;
+    if (mode > WEX_UPDATE_MODE_AUTO || day > 7 || hour > 23) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    params.mode = mode;
+    params.day = day;
+    params.hour = hour;
+    run_pumped( owner, unix_update_set_settings, &params );
+    if (message && message_size) lstrcpynA( message, params.message, message_size );
+    return params.err;
+}
+
+DWORD WINAPI WexUpdateCheck( void )
+{
+    struct update_action_params params = {0};
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( update_check, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexUpdateDownload( void )
+{
+    struct update_action_params params = {0};
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( update_download, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexUpdateInstallAtRestart( DWORD power_mode )
+{
+    struct update_action_params params = {0};
+    if (power_mode != WEX_UPDATE_INSTALL_RESTART && power_mode != WEX_UPDATE_INSTALL_OFF)
+        return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    params.value = power_mode;
+    WEXHOST_CALL( update_install, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexUpdateCancel( void )
+{
+    struct update_action_params params = {0};
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( update_cancel, &params );
     return params.err;
 }

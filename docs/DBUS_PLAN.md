@@ -8,8 +8,9 @@ and the shell's ordinary notification icons; real-program SNI/XEmbed checks
 pass in fresh X11 and Wayland installations (TRAY_SNI.md). Signed-in Steam
 close/reopen is reserved for manual acceptance. It uses signals rather than
 polling item properties.
-Still to do: PipeWire native volume events (volume works through winepulse), notifications,
-D-Bus signals instead of polling (nettray/powertray/volumetray still poll every 0.5-1.5 s), native Wayland displays.
+Volume, devices and their change events: libpulse in `wexhost` since 2026-12-23 (CONTROL_PANEL.md, "Sound"); power schemes:
+login1, power-profiles-daemon and the X server ("Power schemes" there).
+Still to do: notifications (`OPEN_STEPS.md` OS-5) and more than one Wayland display (OS-117).
 Display Properties now uses native XRandR through `wexhost` on X11 / supported Xwayland sessions; see DISPLAY.md.
 Original intent follows.  Today's backends (`hostcmd.c` running `nmcli`,
 `wpctl`/`pactl`/`amixer`, `systemctl`, `sudo date`, `timedatectl`) are a stopgap. They are shell-free (argv only), but
@@ -28,8 +29,8 @@ they parse text, poll, and force our own password handling. Other Linux desktops
 | Locale / keyboard | `org.freedesktop.locale1` (`SetLocale`, `SetX11Keyboard`): `WexLocaleSet` | `setup.exe` Regional page |
 | Accounts | `org.freedesktop.Accounts` (`CreateUser`, `SetPassword` with an in-process SHA-512 crypt hash, `SetXSession`, `SetAutomaticLogin`): `WexUserCreate`, `WexRootPasswordSet`, `WexUserSetSession` | `setup.exe`, `oobe.exe` |
 | User name / picture | `org.freedesktop.Accounts` (AccountsService) | Start menu user tile |
-| Tray icons from Linux apps | `org.kde.StatusNotifierWatcher` / StatusNotifierItem | systray |
-| Notifications | `org.freedesktop.Notifications` | balloon tips |
+| Tray icons from Linux apps (done) | `org.kde.StatusNotifierWatcher` / StatusNotifierItem | systray |
+| Notifications (to do) | `org.freedesktop.Notifications` | balloon tips |
 | Displays | X11: XRandR (stock Wine already); Wayland/gamescope: output-management protocols | desk.cpl |
 
 ## Architecture

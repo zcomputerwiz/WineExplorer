@@ -1,10 +1,11 @@
 MODULE    = sysdm.cpl
-IMPORTS   = advapi32 ole32 comctl32 shell32 user32 gdi32 netapi32 wexhost
+IMPORTS   = advapi32 ole32 comctl32 shell32 user32 gdi32 uxtheme netapi32 wexhost
 
 VER_FILEDESCRIPTION_STR = "System Control Panel Applet"
 
 SOURCES = \
 	advanced.c \
+	autoupdate.c \
 	compname.c \
 	envvar.c \
 	general.c \

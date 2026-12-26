@@ -96,12 +96,11 @@ now has `Option "AccelMethod" "none"`; the previous file is kept as `.before-acc
 
 ## Not done yet
 
-- Docks and struts (`_NET_WM_STRUT_PARTIAL`) in the work area, and multiple monitors.
+- Docks and struts (`_NET_WM_STRUT_PARTIAL`) in the work area (`OPEN_STEPS.md` OS-45). Several monitors work on X11 (BINT-65).
 - Grouping by program: every host belongs to Explorer's process. Windows without `_NET_WM_ICON` now use a generic program icon.
 - If Explorer dies, the save set cannot bring the Linux windows back, because their parent is destroyed with Wine's
   connection. A normal shell exit releases them first.
-- Linux application menu categories/icons, pinned/MFU entries and the remaining freedesktop services (StatusNotifierItem, notifications).
-- A compositing phase like DWM: redirect windows with the X Composite extension for live taskbar and Alt+Tab
-  thumbnails and transparency. XP had no compositor, so it is optional and later.
+- Linux application menu categories/icons, pinned/MFU entries (OS-3) and notifications (OS-5). Tray icons (StatusNotifierItem) are done.
+- Compositing, live thumbnails and transparency are built and off by default (`DWM_ARCHITECTURE.md`, `OPEN_STEPS.md` section 9).
 - Gamescope cannot run as the session compositor at the same time, because it is a window manager itself. Run it per
   game (`gamescope -- game`) as a window instead.

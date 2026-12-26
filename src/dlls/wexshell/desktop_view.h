@@ -40,6 +40,8 @@ typedef enum _DESKTOP_ITEM_TYPE
     DESKTOP_ITEM_SHORTCUT
 } DESKTOP_ITEM_TYPE;
 
+struct desktop_picture;
+
 typedef struct _DESKTOP_ITEM
 {
     DESKTOP_ITEM_TYPE type;
@@ -47,7 +49,8 @@ typedef struct _DESKTOP_ITEM
     WCHAR display_name[MAX_PATH];
     WCHAR target_path[MAX_PATH];
     WCHAR arguments[MAX_PATH];
-    HICON icon;
+    HICON icon;                 /* that of its kind until its own has been read */
+    struct desktop_picture *picture;   /* its own, asked for and not there yet (desktop_pictures.h) */
     POINT pos;
     RECT  bounds;
     BOOL  selected;
@@ -55,6 +58,10 @@ typedef struct _DESKTOP_ITEM
     int   grid_x;               /* the cell on its monitor */
     int   grid_y;
     POINT base;                 /* the origin of its monitor, in screen coordinates as pos and bounds */
+    BOOL  displaced;            /* its own place cannot be seen (the monitor is gone) and stays stored */
+    ULONGLONG size;             /* what the icons are sorted by, read with the folder */
+    FILETIME modified;
+    WCHAR type_name[80];
 } DESKTOP_ITEM;
 
 typedef struct _DESKTOP_VIEW
@@ -103,6 +110,7 @@ typedef struct _DESKTOP_VIEW
     HBITMAP hbm_wallpaper;
     int     wallpaper_width;
     int     wallpaper_height;
+    int     wallpaper_style;
 } DESKTOP_VIEW;
 
 /* Desktop View API */
@@ -112,11 +120,13 @@ void desktop_view_destroy(void);
 void desktop_view_refresh(void);
 void desktop_view_auto_arrange(void);
 void desktop_view_align_to_grid(void);
-void desktop_view_load_wallpaper(const WCHAR *path);
+/* Any picture format; NULL when it cannot be read. It reads the file: for a job (path_job.h), not for a window's thread. */
+HBITMAP desktop_view_load_picture(const WCHAR *path);
 void desktop_view_paint(HDC hdc, const RECT *clip_rect);
 void desktop_view_on_display_change(int width, int height);
 HWND desktop_view_get_hwnd(void);
 BOOL desktop_view_safe_mode(void);
 void desktop_view_hold_icons(BOOL hold);
+BOOL desktop_delete_path(HWND owner, const WCHAR *path);
 
 #endif /* __WINE_EXPLORER_DESKTOP_VIEW_H */

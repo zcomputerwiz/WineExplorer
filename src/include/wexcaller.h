@@ -50,6 +50,7 @@ struct wex_caller
     BOOL  user_ok;      /* the user the server serves */
     BOOL  packaged;
     BOOL  ordinary;     /* not in a container, not restricted, integrity medium or above */
+    BOOL  elevated;     /* TokenIsElevated of the token bound to the connection */
     WCHAR full_name[WEX_RECORD_FULL_NAME_MAX + 1];
     WCHAR family[WEX_RECORD_FULL_NAME_MAX + 1];
     WCHAR app_id[WEX_RECORD_APP_ID_MAX + 1];
@@ -94,6 +95,7 @@ static inline BOOL wex_caller_read_package( HANDLE token, struct wex_caller *id 
 
 static inline BOOL wex_caller_read_identity( HANDLE token, PSID user, struct wex_caller *id )
 {
+    TOKEN_ELEVATION elevation;
     DWORD len;
     SID *sid;
 
@@ -103,6 +105,8 @@ static inline BOOL wex_caller_read_identity( HANDLE token, PSID user, struct wex
     id->user_ok = EqualSid( sid, user );
     free( sid );
     if (!GetTokenInformation( token, TokenSessionId, &id->session, sizeof(id->session), &len )) return FALSE;
+    if (!GetTokenInformation( token, TokenElevation, &elevation, sizeof(elevation), &len )) return FALSE;
+    id->elevated = elevation.TokenIsElevated != 0;
     id->ordinary = wex_token_is_ordinary( token );
     return wex_caller_read_package( token, id );
 }
@@ -130,8 +134,9 @@ static inline HANDLE wex_caller_process_token( HANDLE pipe, ULONG *pid )
 
     *pid = 0;
     if (!GetNamedPipeClientProcessId( pipe, pid ) || !*pid) return NULL;
-    /* the query right, not only the limited one: with elevation enforced WineExplorer's server gives a process's
-     * token only to a handle with PROCESS_QUERY_INFORMATION (server/token.c, open_token) */
+    /* Reading a token needs only the limited right (server/token.c, open_token). It is the token's own descriptor that
+     * decides: with elevation enforced an elevated process's token admits SYSTEM and Administrators only, as on
+     * Windows, so an ordinary server gets NULL for an elevated client, whatever right it opens the process with. */
     if (!(process = OpenProcess( PROCESS_QUERY_INFORMATION, FALSE, *pid ))) return NULL;
     if (!OpenProcessToken( process, TOKEN_QUERY, &token )) token = NULL;
     CloseHandle( process );
@@ -147,8 +152,14 @@ static inline HANDLE wex_caller_process_token( HANDLE pipe, ULONG *pid )
  * token used as the thread token to open the pipe and then settled by CreateProcessAsUser of the package's image;
  * brokertest's token_swap case.) A process id that was reused can only make the two differ, so a race refuses the
  * caller and never gives it another identity. Nothing the client says about itself counts. FALSE refuses the
- * caller; *why says which check did, for the server's log. */
-static inline BOOL wex_caller_identify( HANDLE pipe, PSID user, DWORD session, struct wex_caller *caller, const char **why )
+ * caller; *why says which check did, for the server's log.
+ * ELEVATED_CLIENTS: an ordinary server cannot read the process token of an elevated client while elevation is
+ * enforced. A server that serves such clients says so: a caller whose recorded token is elevated (and in no container,
+ * not restricted, of medium integrity or above) is then taken by that token alone, always as a program without a
+ * package. The recorded token is the identity already; who passes for elevated only loses the package. Without
+ * ELEVATED_CLIENTS nothing changes: the cross-check has to pass. */
+static inline BOOL wex_caller_identify( HANDLE pipe, PSID user, DWORD session, BOOL elevated_clients,
+                                        struct wex_caller *caller, const char **why )
 {
     struct wex_caller process;
     HANDLE token;
@@ -167,6 +178,18 @@ static inline BOOL wex_caller_identify( HANDLE pipe, PSID user, DWORD session, s
     {
         *why = "a caller of another user or session";
         return FALSE;
+    }
+    if (elevated_clients && caller->elevated && caller->ordinary)
+    {
+        if (!GetNamedPipeClientProcessId( pipe, &caller->pid ) || !caller->pid)
+        {
+            *why = "the client's process is not known";
+            return FALSE;
+        }
+        caller->packaged = FALSE;
+        caller->full_name[0] = caller->family[0] = caller->app_id[0] = 0;
+        *why = NULL;
+        return TRUE;
     }
     token = wex_caller_process_token( pipe, &pid );
     caller->pid = pid;

@@ -1232,6 +1232,12 @@ static INT_PTR CALLBACK credentials_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam,
         /* A further attempt exists only after a refused password: say so in the fresh dialog. */
         if (data->attempt > 1)
             SetDlgItemTextW(hwnd, IDC_UAC_ERROR, L"The user name or password is incorrect. Please try again.");
+#else
+        /* Without WEXELEVATE_E1S18 no credential verifier exists: show the refusal and disable input/Yes. */
+        EnableWindow(GetDlgItem(hwnd, IDC_UAC_ACCOUNT), FALSE);
+        EnableWindow(GetDlgItem(hwnd, IDC_UAC_PASSWORD), FALSE);
+        EnableWindow(GetDlgItem(hwnd, IDYES), FALSE);
+        SetDlgItemTextW(hwnd, IDC_UAC_ERROR, L"Administrator credential verification is not available in this build.");
 #endif
 
         SetFocus(GetDlgItem(hwnd, IDC_UAC_ACCOUNT));
@@ -1280,11 +1286,11 @@ static INT_PTR CALLBACK credentials_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam,
                 return TRUE;
             }
 
+#ifdef WEXELEVATE_E1S18
             GetDlgItemTextW(hwnd, IDC_UAC_PASSWORD, data->password, ARRAY_SIZE(data->password));
             lstrcpynA(data->account, ascii_account, sizeof(data->account));
             data->account[sizeof(data->account) - 1] = '\0';
 
-#ifdef WEXELEVATE_E1S18
             /* WO-28: on OK send SELECT with the entered name if not already sent */
             if (!data->r8_attach_ok)
             {
@@ -1359,9 +1365,8 @@ static INT_PTR CALLBACK credentials_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam,
                 EndDialog(hwnd, IDYES);
                 return TRUE;
             }
-#endif
-
-            /* Transmit S1 Answer record with answer_kind = CONFIRM */
+#else
+            /* Without WEXELEVATE_E1S18 no credential verifier exists: always refuse. */
             if (data->channel_pipe && data->channel_pipe != INVALID_HANDLE_VALUE)
             {
                 BYTE answer_buf[WEX_S1_ANSWER_LENGTH];
@@ -1371,7 +1376,7 @@ static INT_PTR CALLBACK credentials_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam,
                 if (wex_build_answer_record(data->request_id,
                                             data->attempt ? data->attempt : 1,
                                             0, 0,
-                                            WEX_ANSWER_KIND_CONFIRM,
+                                            WEX_ANSWER_KIND_CANCEL,
                                             data->nonce,
                                             data->binding_digest,
                                             data->request_digest,
@@ -1387,9 +1392,10 @@ static INT_PTR CALLBACK credentials_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam,
 
             wex_secure_wipe(data->password, sizeof(data->password));
             SetDlgItemTextW(hwnd, IDC_UAC_PASSWORD, L"");
-            data->confirmed = TRUE;
-            EndDialog(hwnd, IDYES);
+            data->confirmed = FALSE;
+            EndDialog(hwnd, IDNO);
             return TRUE;
+#endif
         }
 
         case IDNO:

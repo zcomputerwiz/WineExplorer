@@ -23,6 +23,7 @@
 
 #include <windef.h>
 #include <winbase.h>
+#include <winuser.h>
 
 extern HINSTANCE compmgmt_module;
 
@@ -56,5 +57,26 @@ DWORD usr_commands( HWND list );                           /* the USR_ flags */
 BOOL usr_command( HWND list, HWND owner, UINT command );   /* IDM_USR_*; TRUE when the list should be filled again */
 void usr_context_menu( HWND list, HWND owner, int x, int y );
 const WCHAR *usr_error_text( DWORD err );
+
+/* Event Viewer (events.c): one pane that shows a log, or with index -1 the list of them. The logs are entries of the tree
+ * below the snap-in's node; the pane has them add, select and remove theirs through the cm_ functions here. */
+#define EVT_MAX_VIEWS 64
+
+HWND evt_create_view( HWND parent );
+int evt_view_count( void );
+const WCHAR *evt_view_name( int index );
+HICON evt_log_icon( void );
+void evt_show( int index );
+void evt_hide( void );                                     /* stops reading */
+void evt_refresh( void );
+void evt_command( HWND owner, UINT command );              /* IDM_EVT_*, IDM_PROPERTIES and IDM_EXPORT */
+void evt_update_action( HMENU menu, BOOL shown );          /* the snap-in's commands at the top of the Action menu */
+void evt_fill_view_menu( HMENU menu );
+void evt_tree_menu( HWND owner, int x, int y );
+BOOL evt_dialog_message( MSG *msg );                       /* TRUE when the message was for the open Find window */
+
+void cm_add_log( int index );
+void cm_select_log( int index );                           /* -1: the snap-in's own node */
+void cm_remove_log( int index );
 
 #endif
