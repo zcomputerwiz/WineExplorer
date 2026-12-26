@@ -107,7 +107,9 @@ near() { local got; for i in $(seq 10); do grim -s 1 "$OUT/$kind-$1.png"; got=$(
         python3 -c 'import sys; a, b = ([int(v) for v in t.replace(" ", ",").split(",")] for t in sys.argv[1:]); sys.exit(any(abs(p - q) > 2 for p, q in zip(a, b)))' "$got" "$2" && break; [ $i = 10 ] && {
         bad "$kind: $1: at $got, expected $2"; return; }; sleep 0.5; done; ok "$kind: $1 ($got)"; }
 scaled() { kind=scaled; local l=1710 t=236 r=2130 b=536 y k n gy dy; vw=2560   # it opens in the middle of the monitor with the pointer
+    # before the modern frames 14 pixels above the middle
     "$VP" $vw 800 move 1800 700 >>"$OUT/pointer.log" 2>&1; start_client RESNAP_CSD=1
+    [ "$(echo "$start" | cut -d, -f5)" -lt 245 ] 2>/dev/null || t=250 b=550
     near "opens on the second monitor" "$l,$((t + 40)),$r,$b $l,$t,$r,$((t + 40))"
     # 44 pixels are 66 there. A size that ends between two real pixels is rounded, and the window grows by one or two (BINT-127).
     for k in 2:100 7:100 7:15; do STEPS=${k%:*} GAP=${k#*:}; for k in bl:-6:44 tl:6:-44; do IFS=: read -r n gy dy <<<"$k"
