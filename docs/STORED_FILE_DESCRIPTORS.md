@@ -212,9 +212,80 @@ Measured in the lab VM (batch 1214 overlay, session 0): see "Results, steps 1 an
 1. Server: write and read `user.WINESD` for directories and files with the trust checks above; machine key in session 0
    only (user files fall back) — this covers SPP's and installers' machine-owned stores.
 2. Inheritance from a stored parent at creation.
-3. Per-user keys for user-owned files.
+3. Per-user keys for user-owned files, checked for confined tokens only (design below, 2026-12-26).
 4. Tests: the WO-B rows (exact DACL, 0x9004, children 0x13/0x10), a `chmod` from Unix (fallback), a forged attribute
    (fallback), at both widths, in session 0 and as a user.
+
+### Step 3: per-user keys, checked for confined tokens (design, 2026-12-26; not built)
+
+Why: a sandboxed program on Windows is checked against the descriptor that was set, not one made from the mode. A program grants
+its sandbox a folder with an ACE (a package SID, ALL APPLICATION PACKAGES, a restricting SID), and Low programs may write only
+where a Low label is. B369's file check, which judges confined tokens against the made descriptor, refuses the first and cannot
+do the second. The owner (2026-12-26): stored descriptors are "intended where needed".
+
+**What is checked against what: one place.** `confined_granted()` and `check_object_access()` for a disk file ask one function,
+`file_sd_for_check( token, ... )`:
+- a token that is not confined gets the descriptor made from the mode, exactly as today. A stored descriptor never refuses or
+  grants anything to an ordinary program; the decision of 2026-12-12 stands for them;
+- a confined token (restricting SIDs, a deny-only user, below Medium, a container) gets the valid stored descriptor, else what
+  the entry would inherit from the nearest folder with a valid one (below), else the one made from the mode.
+
+What is missing, broken, copied, forged, from another user or under another key counts as not there: the mode's descriptor,
+Medium, no extra grants. It can never make an ordinary program's check fail, because ordinary programs never read it.
+
+**Where the key lies.** `wexsd.key` in the user's prefix, next to `system.reg` (outside `drive_c`, so not among the files that
+programs see as theirs): 32 random bytes, 0600, made once by the user's server at the first store (`O_CREAT | O_EXCL`, so two
+servers of one prefix cannot race). Session 0 keeps its machine key as now. A key is chosen by the file's owner: the machine
+account's files take the machine key (session 0), the server's own user's files take the user key. Anything else falls back.
+- The server refuses the key's inode to every confined token, whatever the mode says. Wine's `Z:` drive reaches every path, so
+  the location alone does not hide it.
+- **Native code of the same user can read the key** and forge or copy attributes. Until the kernel part of the containment
+  (step c: Landlock, seccomp), this protects against programs that go through the server, not against native code in a
+  sandbox. Ordinary programs of the same user gain nothing by forging, since a stored descriptor gives them nothing.
+
+**Format.** The header stays as built: binding (device, inode, owner, group, permission bits) and HMAC-SHA256. The version
+becomes 2: the descriptor may carry a SACL with mandatory-label ACEs only (other SACL parts are not stored). A server of the
+previous version ignores a version-2 attribute and uses the mode, so going back never reads a half-understood label. There is no
+in-place upgrade of real installations yet (no real users), so no conversion: version-1 attributes (session 0) stay valid.
+
+**Labels.** `SetSecurity` with `LABEL_SECURITY_INFORMATION` stores the label as part of the SACL, under Windows' rules measured
+for B369 (`lowprobe`, Windows 11): only at or below the caller's own level (`ERROR_INVALID_LABEL` above it), with `WRITE_OWNER`.
+A Low program therefore can never set or remove a label on a file it may not change. For a token below Medium, a file or folder
+with no label counts as Medium with no write up: reading as the DACL says, but no writing, deleting, attribute or descriptor
+change, adding to a folder, or hard link (measured: Windows refuses all of these, and `MAXIMUM_ALLOWED` gives the reading
+rights only).
+
+**Inheritance at creation** follows step 2's rule, now also in users' servers: one `getxattr` probe of the parent at each create
+(usually `ENODATA`), and the full read and a store only when the parent has a valid attribute. The label's OI/CI/NP inheritance
+goes with the DACL's (measured on Windows: a Medium program's file in a Low folder reads back an inherited Low label; a folder
+made there gets Low with OI CI). As on Windows the result is kept on the entry, so a file moved into `LocalLow` stays what it was.
+The cost for ordinary programs, the parent probe, is to be measured: 10000 creates before and after, with the numbers in the
+results.
+
+**Files that got no descriptor of their own** (made by Linux programs, saved by an editor's rename, after a `chmod`): only in a
+confined token's check, an entry without a valid descriptor below a folder with a valid one is judged by what it would inherit
+from the nearest such folder. The walk goes up from the server's opened folder (`..` of an `O_PATH` descriptor), only through
+folders of the same owner that nobody else may write, and stops at the mount point. It is never done for ordinary programs.
+
+**Known folders.** wineboot gives `AppData\LocalLow`, `Local\Temp\Low`, `Local\Microsoft\Windows\INetCache\Low` and each package's
+`AC` and `AC\Temp` the descriptor measured on Windows (their DACL and the Low OI CI label) when they have no valid one, at every
+logon, so profiles made before get them too. `CreateAppContainerProfile` does the same for a new package.
+
+**At an update from today's version.** User files carry no attribute today (stores happen only in session 0), so there is
+nothing to convert. A user's server starts to store at the first creation with a descriptor or `SetSecurity` after the update.
+
+**Backup and copying a profile.** `cp -a`, `rsync -X` and a restore make new inodes, so the binding no longer matches and every
+descriptor falls back to the mode, as in session 0 today. A profile copied to another machine takes its key along but not its
+inodes, with the same result. Sandboxed programs then lose the grants they had set and must set them again.
+
+**Session 0 and a user's file.** Session 0 holds no user key. It never verifies or writes a user's attribute: queries get the
+mode's descriptor, and a mode change by session 0 makes the user's attribute invalid by its binding.
+
+**File systems without extended attributes.** Nothing is stored: everything there is judged by the mode, and counts as Medium
+without a label, so a Low program can write nothing there.
+
+**Until this is built** (B369 ships before it): a Low program may write what its user may, and a program that grants its
+sandbox a folder with an ACE is refused there. Both are named in B369's row as known limits.
 
 ### Owner's answers (2026-12-12)
 

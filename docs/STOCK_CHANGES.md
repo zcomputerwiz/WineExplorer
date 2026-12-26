@@ -12704,5 +12704,15 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - `dlls/ws2_32/socket.c` (`load_provider`): the first socket of a process opens `system32\mswsock.dll` under the effective token, as Windows loads its provider;
   only access denied fails it (`WSAEPROVIDERFAILEDINIT`), success is kept.
 - `dlls/ntdll/unix/file.c` (`xattr_fget`): an `O_PATH` descriptor's attributes through its `/proc` name, only after `EBADF`.
+- `server/process.c` (`new_process`, `process_startup_handle_given`), `server/fd.c` (`confined_startup_open`): until a process has started, its loader's opens for
+  reading or running are judged as its creator's token, kept in `process->startup_token`; any handle to the starting process with more than query and synchronize
+  rights that another process gets (`open_process`, `get_next_process`, `duplicate_handle`) drops it. `server/handle.c` calls it after a duplicate.
+- `server/fd.c` (`is_dir_empty`): an `O_PATH` descriptor is listed by opening the folder again through it, only after `fdopendir` fails with `EBADF`.
+- `server/fd.c` (`confined_entry_access`): what a folder adds only from the folder that holds the pinned inode by the name's last component (not empty, `.` or `..`,
+  not a link); a rename's replaced entry is asked of the pinned destination folder. `DECL_HANDLER(ioctl)`, `reparse_rename`: a confined token sets or removes a
+  reparse point only with `FILE_WRITE_DATA` or `FILE_WRITE_ATTRIBUTES` on the handle, and those renames never replace an entry. `confined_open_prepare`:
+  `ACCESS_SYSTEM_SECURITY` on a new entry needs `SeSecurityPrivilege` (`token_system_security_enabled`, now exported). `confined_create_file`/`_dir`:
+  `sysrun_note_fd( fd, 0 )`.
 - Everybody else: the same path and system calls as before, apart from the one open of the provider. Design and limits: `docs/SANDBOX_STEP_B.md`.
-- Tests: advapi32:security `test_restricted_token_files`, `test_restricted_token_dup`; ws2_32:sock `test_restricted_token_socket`.
+- Tests: advapi32:security `test_restricted_token_files`, `test_restricted_token_dup`, `test_restricted_token_requests`; ws2_32:sock
+  `test_restricted_token_socket`.

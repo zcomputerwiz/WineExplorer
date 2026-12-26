@@ -63,6 +63,11 @@ Without that last rule the GPU process could not write what it creates in a 0700
    - `DELETE` when it grants `FILE_DELETE_CHILD`;
    - `FILE_READ_ATTRIBUTES` when it grants `FILE_LIST_DIRECTORY`.
 
+   Only the folder that really holds the pinned object is asked. The name's last component must not be empty, `.` or `..`,
+   and that entry of the pinned folder (not following a link) must be the pinned inode. A client that talks to the server
+   directly chooses the text of the name: without this rule, `W/..` would ask a folder W it may write in about W's parent,
+   and a link in W would let W grant rights to a file elsewhere.
+
    `MAXIMUM_ALLOWED` becomes the granted mask. The open then uses a disposition that never creates: `OPEN_IF` becomes `OPEN`,
    and `OVERWRITE_IF`/`SUPERSEDE` become `OVERWRITE`. The descriptor must be the pinned inode (device and inode compared), else
    the lookup starts again, at most four times. Truncation stays where it was: after the sharing check, on that descriptor.
@@ -70,7 +75,9 @@ Without that last rule the GPU process could not write what it creates in a 0700
    descriptor, not a readable one, because `get_handle_fd` hands a descriptor out whatever the handle's rights are. ntdll reads
    the extended attributes of such a descriptor through its `/proc/self/fd` name.
 4. **The object is missing and the disposition creates.** The folder is pinned (`O_PATH | O_DIRECTORY`) and must grant
-   `FILE_ADD_FILE` (or `FILE_ADD_SUBDIRECTORY`). The entry is made with `openat(O_CREAT | O_EXCL | O_NOFOLLOW)` or `mkdirat`
+   `FILE_ADD_FILE` (or `FILE_ADD_SUBDIRECTORY`). The new entry gets all rights that were asked for, but
+   `ACCESS_SYSTEM_SECURITY` only with `SeSecurityPrivilege`, as `check_object_access` asks it also without a descriptor. Its
+   descriptor is noted as 0 (`sysrun_note_fd`), so it never inherits an earlier descriptor's mark. The entry is made with `openat(O_CREAT | O_EXCL | O_NOFOLLOW)` or `mkdirat`
    below that very folder. If somebody else made it meanwhile, the lookup starts again with the original disposition.
    `FILE_CREATE` reports the collision. In session 0 the entry is made by name, as its own rules require, and is then compared
    with the pinned folder's entry.
@@ -83,6 +90,14 @@ Without that last rule the GPU process could not write what it creates in a 0700
    - the owner rights (B300, `open_for_owner()`).
 
    Session 0's rules (`sysrun_*`, managed profiles, BXSRV-34) still run after this check, so the result can only get narrower.
+
+### Reparse points
+
+`FSCTL_SET_REPARSE_POINT` and `FSCTL_DELETE_REPARSE_POINT` carry no access bits in their codes, but Wine's server renames the
+file to `name?` and back. For a confined token they need `FILE_WRITE_DATA` or `FILE_WRITE_ATTRIBUTES` on the handle, before any
+change (Windows 11 refuses both with error 5 to a handle that may only read; measured with the request test, both widths). Their
+renames never replace an entry that is there (`RENAME_NOREPLACE`). For everybody else this can follow with B372, once Windows
+has been measured for which right it wants.
 
 ### Rename and hard link (`set_fd_name`, request `set_fd_name_info`)
 
@@ -122,7 +137,8 @@ So no path with a stored descriptor is checked twice with different answers. Two
   and the storage service works on handles it was given. Duplicating a handle without asking for more rights is not checked
   either, which is how the broker passes handles.
 - **Disposition (`FileDispositionInformation`) and delete on close** need `DELETE` on the handle, which the open now checks.
-  `unlink_closed_fd` already compares the inode.
+  `unlink_closed_fd` already compares the inode. A folder opened with `DELETE` alone holds an `O_PATH` descriptor; the check that
+  it is empty opens it again through that descriptor (only after `fdopendir` fails with `EBADF`).
 
 ### Starting a process
 
@@ -138,15 +154,26 @@ the WoW64 ntdll and the apiset DLL. A child restricted to the null SID, as a ren
   acts for the creator anyway. Whatever file the name leads to by then, the creator may read it.
 - Once the first thread runs, the program loads its other DLLs under its own token, or, like a browser's page, under the stronger
   token its creator gave the first thread.
+- **Another process that holds the starting process ends it.** A program of the same user may open the starting process, for
+  example with `PROCESS_VM_WRITE`, and change the name the loader opens next. As soon as any process other than the new one
+  itself gets a handle to it with more than query, synchronize and `READ_CONTROL` rights, the creator's token is dropped. Such
+  handles come from `OpenProcess`, the process enumeration (`NtGetNextProcess`) or a duplicate; a global duplicate counts as
+  given to another process. From then on, the new process's opens are checked under its own token. The creator's own handles
+  from `CreateProcess` do not end it: the creator could read those files anyway.
 
 ## Not in step b
 
 - **Attributes by name** (`NtQueryAttributesFile`) stay with the client's `stat`: native code can call `stat` anyway.
 - **The client's own I/O**: the case-insensitive lookup's directory listing, native libraries, NLS, fonts, DNS (`getaddrinfo`). That
-  is step c. Step b's part for c is that every refusal already happens in the server before any change, so c only has to take away
+  is step c. On a descriptor it has, native code of the same Unix user can also call `fchmod`, `fchown`, `futimens` and
+  `fsetxattr`; Landlock does not cover those calls, so step c needs seccomp for them. Step b's part for c is that every refusal already happens in the server before any change, so c only has to take away
   the client's direct path. It needs nothing else prepared here.
-- **What a container's or a Low token alone may do.** That needs the container-side check for all objects and a default label. That
-  is step d1.
+- **What a container's token alone may do.** That needs the container-side check for all objects. That is step d1.
+- **Low integrity, and folders that a program grants its sandbox.** A Low program may still write what its user may, since a
+  file without a label counts as Medium only on Windows. And a program that grants its sandbox a folder with an ACE (a package
+  SID, ALL APPLICATION PACKAGES, a restricting SID) is refused there, because the made descriptor knows nothing of that ACE.
+  Both need the descriptor a program set: per-user stored descriptors (`docs/STORED_FILE_DESCRIPTORS.md`, step 3), which are
+  then also checked for confined tokens. Until then this is a known limit. Other objects for Low: B395.
 - **Everyone-readable files.** `mode_to_sd` gives Everyone read on a file of mode 0644. The GPU process, which has Everyone among its
   restricting SIDs, can therefore read the user's ordinary files under umask 022. Under umask 077 the result is as on Windows.
   - Windows refuses this because a user's own files name only the user, SYSTEM and Administrators. The made descriptor is what is
@@ -159,6 +186,13 @@ the WoW64 ntdll and the apiset DLL. A child restricted to the null SID, as a ren
   `WRITE_RESTRICTED` is honoured (B370, X0's part), such a program could not read its own files. B370 must ship before or with
   this. With B370, `token_access_check` checks the restricting SIDs only for writing; `DELETE` counts as writing.
   `FILE_DELETE_CHILD` is in no generic mapping, so such a program may still delete in a folder whatever its user may, as on Windows.
+
+- **A handle's Unix descriptor is the whole descriptor.** `get_handle_fd` hands out the descriptor behind a handle whatever the
+  handle may do. Step b's `O_PATH` descriptor covers a handle with neither data nor attribute rights, but not:
+  - a handle with `FILE_WRITE_ATTRIBUTES` or `FILE_READ_EA` alone, whose descriptor is readable;
+  - **a duplicate with fewer rights**. A browser gives its pages a read-only duplicate of a shared section, and a page can ask
+    the server for the descriptor behind it, which can be written. This matters for Chromium's design: before anything is
+    called a boundary, the server must hand out a descriptor no stronger than the handle (a reopened one, or none).
 
 ## Sockets
 
@@ -203,6 +237,16 @@ step d.
   started suspended with a first-thread token restricted to the user and its groups, starts, reads an inherited handle, and is
   refused a duplicate with more rights (error 5), as on Windows 11 at 64 and 32 bits. Under an impersonation token restricted to
   the user, `MAXIMUM_ALLOWED` on a file that grants the user only reading gives reading and not writing.
+- **`advapi32:security` `test_restricted_token_requests`** (review C1 to C3), under a token restricted to Everyone or to the user:
+  - requests sent to the server directly, with Unix names a client chooses (Wine only): `W/..` gets no `DELETE` on W's parent,
+    and neither do `P/.` and `/`; `W` itself, which grants it, does;
+  - a handle that may only read sets and removes no reparse point (error 5), and the file keeps its name;
+  - a new file with `ACCESS_SYSTEM_SECURITY` is refused (1314) and not made;
+  - `WRITE_DAC` alone changes the descriptor (`NtSetSecurityObject` through the `O_PATH` descriptor), after which writing is
+    refused.
+
+  Windows 11 passes the parts that are not Wine only at 64 and 32 bits. The server without the review's changes fails `W/..`, the
+  reparse point and the SACL. `test_restricted_token_files` also removes a folder under the token restricted to the user.
 - **`ws2_32:sock` `test_restricted_token_socket`.** In a process that has made sockets, the null-SID and Everyone tokens get one.
   In a child that has made none, the null-SID token gets 10106 twice, then a socket after one under its own token.
 - **The probe `tests/sandbox`** (WineExplorer `claude/sandbox-probe`), before and after, against Windows 10's column, at 64 and
