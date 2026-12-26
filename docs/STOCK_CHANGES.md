@@ -12793,5 +12793,6 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 
 `dlls/shell32/shlexec.c`: `ShellExecuteEx` starts `shell:AppsFolder\ID`, a packaged application by its application user model id, through `IApplicationActivationManager`; an elevated caller's application is
 started by the shell, as with any activation. `explorer.exe shell:AppsFolder\ID` works by it, which is what the entries of the Start menu are (`uwp/START_MENU.md`). An application that does not exist, or any
-without UWP compatibility, is `ERROR_FILE_NOT_FOUND` with `SE_ERR_FNF`, as Windows 11 26100 answers for an unknown one; no process handle is given back. The folder itself has no listing, and
+without UWP compatibility, is `ERROR_FILE_NOT_FOUND` with `SE_ERR_FNF`, as Windows 11 26100 answers for an unknown one; a verb other than "open" is `ERROR_NO_ASSOCIATION` ("runas" would start it without
+elevation and say it had worked); no process handle is given back. The folder itself has no listing, and
 `SHParseDisplayName` does not know it. Test: `dlls/shell32/tests/shlexec.c` (`test_apps_folder`).

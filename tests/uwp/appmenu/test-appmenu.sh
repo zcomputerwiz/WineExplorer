@@ -63,10 +63,31 @@ python3 -I "$here/check-icon.py" "$data"/*'!Two_1.0.0.0.ico' 16,24,32 00ff00 000
 stamp() { stat -c '%n %y %i' "$programs"/* "$data"/* | md5sum; }
 before=$(stamp); menu "second run"; is "$(stamp)" "$before" "a second run touches nothing"
 
+# a list that somebody else has written: a path in the place of an application, and lines that are there twice
+touch "$home/AppData/victim_1.0.ico"
+python3 -I - "$data/list" <<'EOF'
+import sys
+lines = open(sys.argv[1], encoding='utf-16-le').read().split('\n')
+one = next(line for line in lines if '!One\t' in line)
+lines[-1:] = ['\t'.join(('shown', '1.0', 'en-US', '..\\..\\..\\victim', 'Victim.lnk')), one, one.replace('WexTest', 'WexFake'),
+              '\t'.join(('shown', '..\\x', 'en-US', one.split('\t')[3] + 'x', 'x.lnk')), '']
+open(sys.argv[1], 'w', encoding='utf-16-le', newline='').write('\n'.join(lines))
+EOF
+before=$(links); menu "list of somebody else"; is "$(links)" "$before" "lines that cannot be ours change no entry"
+[ -e "$home/AppData/victim_1.0.ico" ]; check $? "and no file elsewhere"
+is "$(states 4 | tr ';' '\n' | grep -c .)" 3 "and are gone from the list"
+
+# what cannot be told is not the user's wish
+mv "$programs/A B c.lnk" "$run/kept.lnk"; mkdir "$programs/A B c.lnk"
+w "$run/menu.log" wexappx menu; [ $? != 0 ]; check $? "a shortcut that cannot be read: the run says so"
+is "$(states)" "shown;shown;shown;" "and nothing is taken for deleted"
+rmdir "$programs/A B c.lnk"; mv "$run/kept.lnk" "$programs/A B c.lnk"; menu "readable again"
+
 rm "$programs/A B c.lnk"
 mv "$programs/Menu Test (3).lnk" "$programs/My name.lnk"
 menu "deleted and renamed"
 is "$(links)" "Menu Test (2).lnk;Menu Test.lnk;My name.lnk;" "deleted and renamed entries stay so"
+[ -e "$(ls "$data"/*'!Two_1.0.0.0.ico' 2>/dev/null)" ]; check $? "a renamed shortcut keeps its picture"
 
 install v2 > "$run/v2.txt"; cat "$run/v2.txt" | grep -v '^WexTest'; v2=$(grep '^WexTest' "$run/v2.txt")
 is "$(links)" "Menu Test.lnk;My name.lnk;New Name.lnk;" "a newer version: the new name, and still nothing the user deleted"

@@ -33,7 +33,9 @@
  *   gone    the user has moved, renamed or deleted it; it does not come back until the package is removed
  *   off     taken away because UWP compatibility is off
  *
- * A file is only changed or deleted if it is on the list and still starts that application.
+ * A file is only changed or deleted if it is on the list and still starts that application. Any program of the user can
+ * write the list, so a line has to be one that this program could have written. An entry becomes "gone" only on proof;
+ * what cannot be found out now is left as it is, for the next run.
  */
 
 #define COBJMACROS
@@ -88,6 +90,50 @@ static BOOL get_folders(void)
 
 /* ---- the list ---- */
 
+/* FAMILY!APPLICATION, by the rules of the catalog's records */
+static BOOL valid_app_model_id( const WCHAR *id )
+{
+    WCHAR full_name[WEX_RECORD_FULL_NAME_MAX + 1];
+    const WCHAR *app = wcschr( id, '!' ), *publisher;
+    struct wex_record_field field;
+
+    if (!app) return FALSE;
+    for (publisher = app; publisher > id && publisher[-1] != '_'; publisher--) ;
+    if (publisher == id || app == publisher) return FALSE;
+    /* a family name is a full name without its middle */
+    if (swprintf( full_name, ARRAY_SIZE(full_name), L"%.*s1.0.0.0_x64__%.*s", (int)(publisher - id), id,
+                  (int)(app - publisher), publisher ) < 0) return FALSE;
+    field.str = full_name;
+    field.len = wcslen( full_name );
+    if (!wex_record_valid_full_name( &field )) return FALSE;
+    field.str = app + 1;
+    field.len = wcslen( app + 1 );
+    return wex_record_valid_app_id( &field );
+}
+
+static BOOL valid_link_name( const WCHAR *link )
+{
+    size_t len = wcslen( link );
+    const WCHAR *ch;
+
+    if (len <= 4 || wcsicmp( link + len - 4, L".lnk" )) return FALSE;
+    for (ch = link; *ch; ch++) if (*ch < 0x20 || wcschr( L"\\/:*?\"<>|", *ch )) return FALSE;
+    return TRUE;
+}
+
+/* the first line of an application, and of a shortcut that is in use, counts */
+static BOOL is_repeated( const struct menu_entry *entry )
+{
+    unsigned int i;
+
+    for (i = 0; i < entry_count; i++)
+    {
+        if (!wcsicmp( entries[i].id, entry->id )) return TRUE;
+        if (entry->state != ENTRY_GONE && entries[i].state != ENTRY_GONE && !wcsicmp( entries[i].link, entry->link )) return TRUE;
+    }
+    return FALSE;
+}
+
 static BOOL parse_entry( WCHAR *line, struct menu_entry *entry )
 {
     WCHAR *fields[5];
@@ -107,8 +153,9 @@ static BOOL parse_entry( WCHAR *line, struct menu_entry *entry )
     if (wcslen( fields[1] ) >= ARRAY_SIZE(entry->version) || wcslen( fields[2] ) >= ARRAY_SIZE(entry->language) ||
         wcslen( fields[3] ) >= ARRAY_SIZE(entry->id) || wcslen( fields[4] ) >= ARRAY_SIZE(entry->link))
         return FALSE;
-    /* a name, never a path */
-    if (!fields[4][0] || wcspbrk( fields[4], L"\\/:" )) return FALSE;
+    if (!fields[1][0] || wcsspn( fields[1], L"0123456789." ) != wcslen( fields[1] )) return FALSE;
+    if (wcsspn( fields[2], L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" ) != wcslen( fields[2] )) return FALSE;
+    if (!valid_app_model_id( fields[3] ) || !valid_link_name( fields[4] )) return FALSE;
     wcscpy( entry->version, fields[1] );
     wcscpy( entry->language, fields[2] );
     wcscpy( entry->id, fields[3] );
@@ -143,7 +190,7 @@ static BOOL load_list(void)
         {
             if ((next = wcschr( line, '\n' ))) *next++ = 0;
             else break;     /* cut off */
-            if (parse_entry( line, &entries[entry_count] )) entry_count++;
+            if (parse_entry( line, &entries[entry_count] ) && !is_repeated( &entries[entry_count] )) entry_count++;
         }
     }
     free( text );
@@ -201,23 +248,40 @@ static void link_path( const WCHAR *link, WCHAR path[MAX_PATH] )
     if (swprintf( path, MAX_PATH, L"%s\\%s", programs_dir, link ) < 0) path[0] = 0;
 }
 
-/* does this shortcut start this application? */
-static BOOL link_starts( const WCHAR *path, const WCHAR *id )
+enum link_state
 {
-    WCHAR arguments[INFOTIPSIZE], expect[INFOTIPSIZE];
+    LINK_OURS,      /* starts this application by its name */
+    LINK_OTHER,     /* starts something else */
+    LINK_MISSING,   /* there is no such file */
+    LINK_UNKNOWN,   /* cannot be told now */
+};
+
+static BOOL get_explorer( WCHAR path[MAX_PATH] )
+{
+    if (!GetWindowsDirectoryW( path, MAX_PATH - 16 )) return FALSE;
+    wcscat( path, L"\\explorer.exe" );
+    return TRUE;
+}
+
+static enum link_state get_link_state( const WCHAR *path, const WCHAR *id )
+{
+    WCHAR arguments[INFOTIPSIZE], expect[INFOTIPSIZE], target[MAX_PATH], explorer[MAX_PATH];
+    enum link_state ret = LINK_UNKNOWN;
     IPersistFile *file;
     IShellLinkW *link;
-    BOOL ret = FALSE;
 
-    if (!path[0] || GetFileAttributesW( path ) == INVALID_FILE_ATTRIBUTES) return FALSE;
-    if (FAILED(CoCreateInstance( &CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&link ))) return FALSE;
+    if (!path[0] || !get_explorer( explorer )) return LINK_UNKNOWN;
+    if (GetFileAttributesW( path ) == INVALID_FILE_ATTRIBUTES)
+        return GetLastError() == ERROR_FILE_NOT_FOUND ? LINK_MISSING : LINK_UNKNOWN;
+    if (FAILED(CoCreateInstance( &CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&link ))) return LINK_UNKNOWN;
     if (SUCCEEDED(IShellLinkW_QueryInterface( link, &IID_IPersistFile, (void **)&file )))
     {
         swprintf( expect, ARRAY_SIZE(expect), L"shell:AppsFolder\\%s", id );
-        arguments[0] = 0;
-        ret = SUCCEEDED(IPersistFile_Load( file, path, STGM_READ )) &&
-              SUCCEEDED(IShellLinkW_GetArguments( link, arguments, ARRAY_SIZE(arguments) )) &&
-              !wcsicmp( arguments, expect );
+        arguments[0] = target[0] = 0;
+        if (SUCCEEDED(IPersistFile_Load( file, path, STGM_READ )) &&
+            SUCCEEDED(IShellLinkW_GetArguments( link, arguments, ARRAY_SIZE(arguments) )) &&
+            SUCCEEDED(IShellLinkW_GetPath( link, target, ARRAY_SIZE(target), NULL, 0 )))
+            ret = !wcsicmp( arguments, expect ) && !wcsicmp( target, explorer ) ? LINK_OURS : LINK_OTHER;
         IPersistFile_Release( file );
     }
     IShellLinkW_Release( link );
@@ -232,8 +296,7 @@ static BOOL write_link( const struct menu_app *app, const WCHAR *path, const WCH
     IShellLinkW *link;
     HRESULT hr;
 
-    if (!GetWindowsDirectoryW( explorer, MAX_PATH - 16 )) return FALSE;
-    wcscat( explorer, L"\\explorer.exe" );
+    if (!get_explorer( explorer )) return FALSE;
     swprintf( arguments, ARRAY_SIZE(arguments), L"shell:AppsFolder\\%s", app->id );
     /* without a usable logo the icon of the program */
     if (!icon[0] && swprintf( executable, ARRAY_SIZE(executable), L"%s\\%s", app->root, app->executable ) > 0) icon = executable;
@@ -283,8 +346,28 @@ static BOOL is_device_name( const WCHAR *name )
     return FALSE;
 }
 
-/* A name a package chose, as the name of a file: no character that a file cannot have, none that is not seen or that
- * turns the direction of the text (a name must not look like another), no spaces or dots at the ends. */
+/* characters that show nothing, or that turn the direction of the text */
+static BOOL is_unseen( WCHAR ch )
+{
+    static const struct { WCHAR first, last; } ranges[] =
+    {
+        { 0x00ad, 0x00ad }, { 0x034f, 0x034f }, { 0x061c, 0x061c }, { 0x115f, 0x1160 }, { 0x180b, 0x180f }, { 0x200b, 0x200f },
+        { 0x2028, 0x202e }, { 0x2060, 0x206f }, { 0x2800, 0x2800 }, { 0x3164, 0x3164 }, { 0xfe00, 0xfe0f }, { 0xfeff, 0xfeff },
+        { 0xffa0, 0xffa0 }, { 0xfff9, 0xfffb },
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(ranges); i++) if (ch >= ranges[i].first && ch <= ranges[i].last) return TRUE;
+    return FALSE;
+}
+
+static BOOL is_space( WCHAR ch )
+{
+    return ch == 0x00a0 || ch == 0x1680 || (ch >= 0x2000 && ch <= 0x200a) || ch == 0x202f || ch == 0x205f || ch == 0x3000;
+}
+
+/* A name a package chose, as the name of a file: no character that a file cannot have, none that is not seen (a name must
+ * not look like another), one kind of space and never two, no spaces or dots at the ends. */
 static void clean_name( WCHAR *name, const struct menu_app *app )
 {
     WCHAR *in = name, *out = name;
@@ -293,13 +376,21 @@ static void clean_name( WCHAR *name, const struct menu_app *app )
     {
         WCHAR ch = *in;
 
-        if (ch < 0x20 || (ch >= 0x7f && ch < 0xa0) || wcschr( L"\\/:*?\"<>|", ch )) ch = ' ';
-        if (ch == 0x00ad || (ch >= 0x200b && ch <= 0x200f) || (ch >= 0x2028 && ch <= 0x202e) ||
-            (ch >= 0x2060 && ch <= 0x206f) || ch == 0xfeff) continue;
+        if (IS_HIGH_SURROGATE( ch ))
+        {
+            if (!IS_LOW_SURROGATE( in[1] )) continue;
+            in++;
+            /* U+E0000 to U+E0FFF: tags and selectors of variants */
+            if (ch == 0xdb40 || out - name + 2 > NAME_MAX_LEN) continue;
+            *out++ = ch;
+            *out++ = *in;
+            continue;
+        }
+        if (IS_LOW_SURROGATE( ch ) || is_unseen( ch )) continue;
+        if (ch < 0x20 || (ch >= 0x7f && ch < 0xa0) || is_space( ch ) || wcschr( L"\\/:*?\"<>|", ch )) ch = ' ';
         if (ch == ' ' && (out == name || out[-1] == ' ')) continue;
         *out++ = ch;
     }
-    if (out > name && IS_HIGH_SURROGATE( out[-1] )) out--;
     while (out > name && (out[-1] == ' ' || out[-1] == '.')) out--;
     *out = 0;
     if (!name[0] || is_device_name( name ))
@@ -334,7 +425,14 @@ static BOOL choose_link( const WCHAR *name, const struct menu_entry *entry, WCHA
         if (link_is_listed( link, entry )) continue;
         link_path( link, path );
         if (!path[0]) return FALSE;
-        if (GetFileAttributesW( path ) == INVALID_FILE_ATTRIBUTES || link_starts( path, entry->id )) return TRUE;
+        switch (get_link_state( path, entry->id ))
+        {
+        case LINK_MISSING:
+        case LINK_OURS:
+            return TRUE;
+        default:
+            break;
+        }
     }
     return FALSE;
 }
@@ -356,13 +454,26 @@ static void remove_icon( const struct menu_entry *entry )
     if (icon_path( entry, path )) DeleteFileW( path );
 }
 
-static void remove_link( const struct menu_entry *entry )
+/* takes the shortcut away if it is still ours; FALSE if that could not be done or told */
+static BOOL remove_link( struct menu_entry *entry )
 {
     WCHAR path[MAX_PATH];
 
     link_path( entry->link, path );
-    if (!link_starts( path, entry->id )) return;
-    if (DeleteFileW( path )) SHChangeNotify( SHCNE_DELETE, SHCNF_PATHW, path, NULL );
+    switch (get_link_state( path, entry->id ))
+    {
+    case LINK_OURS:
+        if (!DeleteFileW( path )) return FALSE;
+        SHChangeNotify( SHCNE_DELETE, SHCNF_PATHW, path, NULL );
+        entry->state = ENTRY_OFF;
+        return TRUE;
+    case LINK_OTHER:
+    case LINK_MISSING:
+        entry->state = ENTRY_GONE;
+        return TRUE;
+    default:
+        return FALSE;
+    }
 }
 
 static struct menu_entry *find_entry_of( const WCHAR *id )
@@ -377,7 +488,7 @@ static BOOL show_app( const struct menu_app *app, const WCHAR *language )
 {
     WCHAR name[512], link[NAME_MAX_LEN + 16], path[MAX_PATH], old[MAX_PATH], icon[MAX_PATH];
     struct menu_entry *entry = find_entry_of( app->id ), previous;
-    BOOL present, current;
+    BOOL present = FALSE, current;
 
     if (!entry)
     {
@@ -391,12 +502,21 @@ static BOOL show_app( const struct menu_app *app, const WCHAR *language )
     if (entry->state == ENTRY_GONE) return TRUE;
 
     link_path( entry->link, old );
-    present = entry->state == ENTRY_SHOWN && link_starts( old, app->id );
-    if (entry->state == ENTRY_SHOWN && !present)
+    if (entry->state == ENTRY_SHOWN)
     {
-        entry->state = ENTRY_GONE;
-        remove_icon( entry );
-        return TRUE;
+        switch (get_link_state( old, app->id ))
+        {
+        case LINK_OURS:
+            present = TRUE;
+            break;
+        case LINK_OTHER:
+        case LINK_MISSING:
+            /* the picture stays: a shortcut that was moved or renamed shows it */
+            entry->state = ENTRY_GONE;
+            return TRUE;
+        default:
+            return FALSE;
+        }
     }
     current = !wcscmp( entry->version, app->version );
     if (present && current && !wcscmp( entry->language, language )) return TRUE;
@@ -436,7 +556,7 @@ static BOOL show_app( const struct menu_app *app, const WCHAR *language )
 
 int update_menu( const struct menu_app *apps, unsigned int count, BOOL enabled )
 {
-    WCHAR language[LOCALE_NAME_MAX_LENGTH], path[MAX_PATH];
+    WCHAR language[LOCALE_NAME_MAX_LENGTH];
     unsigned int i, j;
     HANDLE mutex;
     DWORD wait;
@@ -460,17 +580,7 @@ int update_menu( const struct menu_app *apps, unsigned int count, BOOL enabled )
 
     if (!enabled)
     {
-        for (i = 0; i < entry_count; i++)
-        {
-            if (entries[i].state != ENTRY_SHOWN) continue;
-            link_path( entries[i].link, path );
-            if (link_starts( path, entries[i].id ))
-            {
-                remove_link( &entries[i] );
-                entries[i].state = ENTRY_OFF;
-            }
-            else entries[i].state = ENTRY_GONE;
-        }
+        for (i = 0; i < entry_count; i++) if (entries[i].state == ENTRY_SHOWN && !remove_link( &entries[i] )) ret = 1;
     }
     else
     {
@@ -491,7 +601,11 @@ int update_menu( const struct menu_app *apps, unsigned int count, BOOL enabled )
         for (i = 0; i < entry_count; i++)
         {
             if (entries[i].keep) continue;
-            if (entries[i].state == ENTRY_SHOWN) remove_link( &entries[i] );
+            if (entries[i].state == ENTRY_SHOWN && !remove_link( &entries[i] ))
+            {
+                ret = 1;                /* it stays on the list, for the next run */
+                continue;
+            }
             remove_icon( &entries[i] );
             entries[i].id[0] = 0;       /* save_list leaves it out */
         }

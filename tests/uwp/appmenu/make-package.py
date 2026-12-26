@@ -4,7 +4,7 @@
 
 One    pictures without a plate (red), with one (white) and a tile, so the red one has to be taken
 Two    only a tile (44 pixels, a green square on nothing), on the color #0000ff, so no icon of 48; the same name as One
-Three  a name that is no file name, and no picture
+Three  a name that is no file name and has characters that are not seen ("A B c" is left of it), and no picture
 Four   not to be listed
 """
 import struct
@@ -37,6 +37,8 @@ def app(name, title, logo, color, extra=''):
 
 exe, version, out = sys.argv[1:4]
 one = 'Menu Test' if version == '1' else 'New Name'
+# written as characters: Wine's xmllite cuts a reference like &#xE0041; to 16 bits (BXAML-136)
+unseen = '\u00a0A/B:\u2003 \u202ec\u3164?.\U000e0041\u3000'
 manifest = f'''<?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
@@ -46,7 +48,7 @@ manifest = f'''<?xml version="1.0" encoding="utf-8"?>
 <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0"/></Dependencies>
 <Resources><Resource Language="en-US"/></Resources>
 <Applications>
-{app('One', one, 'One.png', 'transparent')}{app('Two', 'Menu Test', 'Two.png', '#0000ff')}{app('Three', 'A/B: &#x202E;c?.', 'Three.png', '#ffffff')}{app('Four', 'Hidden', 'One.png', '#ffffff', ' AppListEntry="none"')}</Applications>
+{app('One', one, 'One.png', 'transparent')}{app('Two', 'Menu Test', 'Two.png', '#0000ff')}{app('Three', unseen, 'Three.png', '#ffffff')}{app('Four', 'Hidden', 'One.png', '#ffffff', ' AppListEntry="none"')}</Applications>
 <Capabilities><rescap:Capability Name="runFullTrust"/></Capabilities>
 </Package>
 '''

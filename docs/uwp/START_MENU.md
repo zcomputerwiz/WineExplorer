@@ -24,8 +24,9 @@ An elevated `wexappx` (an installation for every user, the setup) writes no user
 
 ## What belongs to the user
 
-`%LOCALAPPDATA%\WineExplorer\AppMenu\list` says which shortcuts are ours; a file is only changed or deleted if it is on the list and still starts that application. An entry that the user has deleted, moved or
-renamed is `gone` and does not come back, not even with a newer version, until the package is removed. Without UWP compatibility the entries are taken away; they come back with it.
+`%LOCALAPPDATA%\WineExplorer\AppMenu\list` says which shortcuts are ours; a file is only changed or deleted if it is on the list and still starts that application. Lines that `wexappx` cannot have
+written are left out. An entry that the user has deleted, moved or renamed is `gone` and does not come back, not even with a newer version, until the package is removed; that a shortcut cannot be read is no
+proof of it, and the next run looks again. Without UWP compatibility the entries are taken away; they come back with it.
 
 ## Not done
 
@@ -33,6 +34,7 @@ renamed is `gone` and does not come back, not even with a newer version, until t
 - `shell:AppsFolder` cannot be listed or opened as a folder.
 - The forms of the logo for high contrast, and pictures told apart by folders (`scale-200\Logo.png`) or only in `resources.pri`, are not used.
 - Tiles, their updates and badges on the entries.
+- The name of an icon file has the version in it: a copy of a shortcut on the desktop loses its picture with the next version of the package.
 
 Test: `tests/uwp/appmenu/test-appmenu.sh` (packages of its own; no display needed). Seen with real applications on 2026-12-26: Calculator and Media Player, in the menu with their icons; Calculator was started by its entry.
 The names in another language than English were not seen; the packages at hand have only English ones.
