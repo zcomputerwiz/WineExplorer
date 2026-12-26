@@ -52,7 +52,7 @@ the runner had cleaned up).
 |---|---|---|
 | `gui` | `wex-gui-setup.sh` | `setup.exe` asks its questions again, with a new template prefix: a cut while Wine made it leaves empty program files, which Wine keeps (B361) |
 | `machine` | `wex-gui-setup.sh` | no questions; settings published, template prefix and machine root made again from where they are |
-| `oobe` | `wex-oobe.sh` | `oobe.exe` begins again, unless it was done (`stage-oobe-done`): then `cleanup`, and the new accounts' prefixes are made from the template again at the first logon, since their contents may not have reached the disk |
+| `oobe` | `wex-oobe.sh` | `oobe.exe` begins again, unless it was done (`stage-oobe-done`): then `cleanup`, and the first logon of each account copies the template again, since the contents of its files may not have reached the disk; the prefix that is there is put aside (`.wine.backup-DATE.XXXXXX`), never removed: it can be an old system's, when the text mode left the file system intact |
 | `cleanup` | `wex-oobe.sh` | the installation's account, files and rights go; the stage file last, then the logon screen comes |
 
 `setup-machine-root.sh` moves the template's `windows` folder into the machine root last, after the registry: without the folder everything before it is

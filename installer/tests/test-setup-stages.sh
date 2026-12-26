@@ -217,12 +217,16 @@ disk ""; answers ""; template linked; old "an empty stage, the machine root begu
 for stage in oobe cleanup; do      # (in "cleanup" the runner had synced: nothing is touched)
     disk gui; CUT=0; start; H="$T/disk/home.u/alice"
     { grep -v '^alice:' "$E/passwd"; echo "alice:x:4242:4242::/home/alice:/bin/bash"; } > "$T/state/passwd"; cat "$T/state/passwd" > "$E/passwd"
-    mkdir -p "$H/.wine/drive_c"; : > "$H/.wine/user.reg"; : > "$H/.bashrc"; echo "alice's" > "$H/.profile"; chown -R 4242:4242 "$H"
+    # (and the prefix has a file of the user's: with "Leave the current file system intact" it can be the old system's)
+    mkdir -p "$H/.wine/drive_c"; echo "alice's work" > "$H/.wine/drive_c/work.txt"; : > "$H/.wine/user.reg"; : > "$H/.bashrc"; echo "alice's" > "$H/.profile"; chown -R 4242:4242 "$H"
     echo "the template's" | tee "$E/skel/.bashrc" > "$E/skel/.profile"
     echo "$stage" > "$E/wineexplorer/setup/stage"; touch "$E/wineexplorer/setup/stage-oobe-done"; echo off > "$E/wineexplorer/setup/automatic-updates"
     echo alice > "$T/state/accounts"; finish; line=$(wrong | tr '\n' ';')
     if [ "$stage" = oobe ]; then
         [ ! -e "$H/.wine" ] || line="$line the empty user.reg is left;"
+        aside=("$H"/.wine.backup-*)
+        [ "${#aside[@]}" = 1 ] && [ "$(cat "${aside[0]}/prefix/drive_c/work.txt" 2>/dev/null)" = "alice's work" ] || line="$line the user's file in the prefix is gone;"
+        [ "$(stat -c %u:%g "${aside[0]}" 2>/dev/null)" = 4242:4242 ] || line="$line the prefix that was put aside is not the user's;"
         [ "$(cat "$H/.bashrc" "$H/.profile")" = "the template's"$'\n'"alice's" ] && [ "$(stat -c %u "$H/.bashrc")" = 4242 ] || line="$line .bashrc is '$(cat "$H/.bashrc")' of $(stat -c %u "$H/.bashrc");"
     else [ -e "$H/.wine/user.reg" ] && [ ! -s "$H/.bashrc" ] || line="$line files of an account that were on the disk are touched;"; fi
     if [ -z "$line" ]; then pass "an account whose files are empty, found in $stage"; else fail "an account whose files are empty, found in $stage: $line"; fi

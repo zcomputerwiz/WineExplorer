@@ -192,6 +192,15 @@ wex_machine_links() {
         "drive_c/users/Public" "system.reg" "userdef.reg"
 }
 
+# wex_prefix_aside PREFIX: a prefix that is not to be used goes into a new folder beside it (PREFIX.backup-DATE.XXXXXX/prefix), whose name
+# is printed. Nothing is removed: it can hold a user's files.
+wex_prefix_aside() {
+    local backup
+    backup=$(mktemp -d "$1.backup-$(date +%Y%m%d-%H%M%S).XXXXXX") || return 1
+    mv -T -- "$1" "$backup/prefix" || return 1
+    printf '%s\n' "$backup"
+}
+
 # wex_drop_empty_programs DRIVE_C: empty program files, which a power cut left while Wine wrote them, go: Wine would take one for somebody's
 # own and keep it (B361).
 wex_drop_empty_programs() {
