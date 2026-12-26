@@ -43,7 +43,7 @@ program that does not hide it; a program that wants to lend its own identity can
 
 **A second limit.** The Wine server gives the token of the latest write, not the one of the message that was read last, as Windows does. With two writers on one pipe, a narrowed one
 whose message is followed at once by an ordinary one's passes for the ordinary one. It needs the same lent connection. The place for the repair is the server, which already keeps
-the writer of each message for the elevation broker (BXSRV-48).
+the writer of each message for the elevation broker (BXSRV-49).
 
 What changes for programs: nothing for an ordinary or an elevated one. A caller whose token cannot be read is refused by the token broker too. The header stays in `src/include`:
 every user of it is a program or DLL of ours, and assembled trees have it in `wine/include`.
