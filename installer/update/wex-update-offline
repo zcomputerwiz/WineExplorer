@@ -349,13 +349,15 @@ def announce(message: str) -> None:
 
 
 def do_power(paths: Paths, mode: str) -> bool:
-    """Order the restart, or the end with "off", and leave the mark that says so."""
+    """Order the restart, or the end with "off". The mark that says so comes first: the shutdown ends this program at once, and
+    without the mark wex-update-end took that for a crash and ordered a restart, over "turn off" too."""
     action = "poweroff" if mode == "off" else "reboot"
-    if run(["systemctl", "--no-block", action], limit=60).returncode != 0:
-        log(f"ERROR: systemctl {action} failed")
-        return False
     leave_end_mark(paths, action)
-    return True
+    if run(["systemctl", "--no-block", action], limit=60).returncode == 0:
+        return True
+    log(f"ERROR: systemctl {action} failed")
+    paths.end_mark.unlink(missing_ok=True)      # nothing is ordered: the failure screen may come
+    return False
 
 
 def leave_end_mark(paths: Paths, word: str) -> None:

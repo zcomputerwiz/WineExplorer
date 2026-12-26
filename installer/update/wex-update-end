@@ -8,9 +8,14 @@
 # With the link still there a restart would come back into the update boot, for ever: then the failure screen, and nothing by
 # itself. Without it the next start is an ordinary one, whose check looks at the packages.
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
-[ -e /run/wineexplorer-update-end ] && exit 0       # the restart is ordered, or the update is another program's
+mark=$(cat /run/wineexplorer-update-end 2>/dev/null)
+[ "$mark" = foreign ] && exit 0         # another program's update
+# The computer is going down already: ordered by the program, or somebody has turned it off. A restart would take its place.
+[ "$(systemctl is-system-running 2>/dev/null)" = stopping ] && exit 0
 if [ -L /system-update ] || [ -e /system-update ]; then
     [ "$(readlink /system-update)" = /var/lib/wineexplorer/update/staged ] || exit 0
     exec systemctl --no-block start wex-update-failed.service
 fi
-exec systemctl --no-block reboot
+# the mark without a shutdown: the program was killed between the two, so what it wanted is ordered here
+[ "$mark" = poweroff ] || mark=reboot
+exec systemctl --no-block "$mark"

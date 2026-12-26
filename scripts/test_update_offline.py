@@ -235,6 +235,28 @@ class OfflineTest(unittest.TestCase):
         self.assertEqual(self.power, ["poweroff"])          # also when it failed
         self.assertFalse(self.paths.machine_needed_file.exists())       # nothing was changed
 
+    def test_the_mark_is_there_before_the_order(self) -> None:
+        """The shutdown ends this program at once; without the mark wex-update-end ordered a restart over "turn off"."""
+        self.update_waits()
+        self.write("state", {"restart_required": True, "install_mode": "off"})
+        self.on_helper = lambda word: 1
+        run, seen = self.mod.run, []
+
+        def systemctl(command, **kwargs):
+            if command[0] == "systemctl":
+                seen.append(self.paths.end_mark.read_text().strip() if self.paths.end_mark.exists() else "no mark")
+                return subprocess.CompletedProcess(command, self.code, "", "")
+            return run(command, **kwargs)
+
+        self.mod.run = systemctl
+        self.code = 0
+        self.mod.cmd_install(self.paths)
+        self.assertEqual(seen, ["poweroff"])
+        # and gone again when the order failed: then the failure screen may come
+        self.code = 1
+        self.assertFalse(self.mod.do_power(self.paths, "restart"))
+        self.assertFalse(self.paths.end_mark.exists())
+
     # ---- going back
 
     def failing_update(self) -> None:

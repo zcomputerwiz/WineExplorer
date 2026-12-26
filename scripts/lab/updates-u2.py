@@ -1134,6 +1134,31 @@ def step_without_finish_unit(c: Case) -> dict:
     return dict(core=3, logon=True, screen=False, starts=2, s0="V3", setup=1)
 
 
+def install_and_turn_off(c: Case) -> dict:
+    """Chosen in the window: the computer starts into the update, and is off afterwards."""
+    with_service(c, 3)
+    c.at_logon(SERVICE.replace("@PORT@", str(c.port)) + "ask InstallAtRestart s off && systemctl reboot\n")
+    c.starts()
+    if c.ends != ["restart", "off"]:
+        c.notes.append("not off after the update: " + ", ".join(c.ends))
+    c.start()
+    return dict(core=3, logon=True, screen=False, starts=3, s0="V2 V3", notes=True)
+
+
+def turned_off_while_installing(c: Case) -> dict:
+    """Somebody turns the computer off in the update boot, before anything was changed: it stays off."""
+    helper = c.root / "usr/lib/wineexplorer/update/wex-update-apt"
+    c.prepare(3)
+    helper.rename(helper.with_suffix(".real"))
+    helper.write_text('#!/bin/sh\ncase "$1" in verify*) systemctl --no-block poweroff; sleep 5 ;; esac\n'
+                      'exec /usr/lib/wineexplorer/update/wex-update-apt.real "$@"\n')
+    helper.chmod(0o755)
+    if c.start() != "off":
+        c.notes.append("it restarted")
+    c.starts()
+    return dict(core=2, logon=True, screen=False, starts=2, s0="V2", notes=True)
+
+
 CASES = [
     ("1", normal_update, "v2"), ("2", kill_verifying, "v2"), ("3", kill_unpacking_1, "v1"), ("4", kill_unpacking_2, "v1"),
     ("5", kill_postinst, "v2"), ("6", kill_finish, "v2"), ("7", disk_full, "v2"), ("8", failing_postinst, "v1"),
@@ -1148,7 +1173,7 @@ CASES = [
     ("29c", screen_console, "v1"), ("29d", screen_go_back, "v2"), ("30", restart_now, "v2"), ("31", link_stays, "v2"),
     ("31b", link_stays_start_anyway, "v2"), ("31c", crash_in_the_update_boot, "v2"),
     ("32", newer_by_hand, "v2"), ("32b", finished_set_repairs, "v2"), ("33", clock_at_1970, "v2"), ("33b", clock_a_year_ahead, "v2"),
-    ("33c", clock_at_1970_and_another_index, "v2"),
+    ("33c", clock_at_1970_and_another_index, "v2"), ("34", install_and_turn_off, "v2"), ("34b", turned_off_while_installing, "v2"),
 ]
 
 
