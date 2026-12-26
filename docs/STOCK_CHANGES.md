@@ -12688,3 +12688,12 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   redirect (`no_redirect`: `catroot`, `catroot2`, `driversstore`, `drivers\etc`, `logfiles`, `spool`), now compared as whole names. Before, `spoolss.dll` counted as part of
   `spool`: the 32-bit one replaced the 64-bit one in `system32`, `localspl.dll` did not load, and every 64-bit program that prints got error 1722.
 - Test: `c2_system32_and_syswow64_link_to_dlls_of_their_own_kind`; on installed disks `scripts/lab/installed-disk-widths.sh`.
+
+## win32u: the keyboard aids keep their settings (Wine branch `copilot/accessibility`, 2026-12-25)
+
+- `dlls/win32u/sysparams.c`: `SPI_GET/SETSTICKYKEYS`, `FILTERKEYS`, `TOGGLEKEYS`, `MOUSEKEYS` are stored under
+  `HKCU\Control Panel\Accessibility\StickyKeys`, `Keyboard Response`, `ToggleKeys`, `MouseKeys` (REG_SZ decimal; `Flags`,
+  `DelayBeforeAcceptance`, `AutoRepeatDelay`, `AutoRepeatRate`, `BounceTime`, `MaximumSpeed`, `TimeToMaximumSpeed`), with
+  `WM_SETTINGCHANGE` like the other entries. Before, GET always answered "off" and SET failed. Defaults (510, 126, 1000,
+  1000, 500, 0, 62, 62, 80, 3000) are XP's as remembered, not measured: to be confirmed on Windows. `iCtrlSpeed` stays 0.
+- Test: `test_SPI_SETKEYBOARDAIDS` in `dlls/user32/tests/sysparams.c`.
