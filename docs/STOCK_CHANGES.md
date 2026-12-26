@@ -12892,8 +12892,10 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   and wired them into `__wine_unix_call_wow64_funcs[]` (replacing the last two `pulse_not_implemented` slots).
   The preceding six `pulse_not_implemented` slots are MIDI/aux functions unimplemented on 64-bit as well.
 - Built `dlls/winepulse.drv/winepulse.so` cleanly (`C_ASSERT` on table size passed).
-- Not tested at runtime: `pulseaudio`, `pactl`, and `pipewire` are not installed in the `wexcopilot` WSL
-  distribution, so a 32-bit volume/mute test against a PulseAudio null sink could not be run here.
+- Verified at runtime (Round 2) against a private `pulseaudio` server with a null sink (`wexnull`, own
+  `XDG_RUNTIME_DIR` under `mktemp -d`, no system service): 64-bit and 32-bit `IAudioEndpointVolume`
+  get/set/mute matched `pactl` readback (`0.50/0` -> 64-bit `0.37/1` -> `37% yes` -> 32-bit `0.63/0` ->
+  `63% no` -> 32-bit `0.25/1` -> `25% yes` -> 64-bit readback `0.25/1`).
 
 ## windows.storage: picker SettingsIdentifier folder memory and ViewMode (2026-12-26)
 
