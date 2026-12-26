@@ -11932,12 +11932,13 @@ done
     fail "ul_launch_audit_kept_after_reading: ${ULEV:-0} entries 9100 before the restart, ${ULEV2:-0} after"
 ok ul_launch_audit_kept_after_reading
 # N3: SYSTEM's own token with its TokenSessionId set to the user's session (the classic Windows pattern) is not a
-# launch: the process is created in session 0's server (its prefix the machine root) and is a process of session 0
-# (the process's session comes from its server, not from the token's field); only WTSQueryUserToken's token crosses
+# launch: the process is created in session 0's server and is a process of session 0 (the process's session comes from its
+# server, not from the token's field); only WTSQueryUserToken's token crosses. Z:\proc\self is the server's own, which opens
+# the file: session 0's programs cannot read it, since that server is not dumpable (B404)
 ULN3=/tmp/wts-ul-n3.txt; rm -f "$ULN3"; touch "$ULN3"; chmod 666 "$ULN3"
 s0_wine "$ROOT/probes/wtsprobe64.exe" sessid "$(ul_img 64)" "$ULSTD" "$(winpath "$ULN3")" | tr -d '\r' |
     grep -q '^sessid=PASS' || fail ul_sessionid_copy_runs_in_session0
-grep -qx "session 0" "$ULN3" && grep -qx "user S-1-5-18" "$ULN3" && grep -q '^unix WINEPREFIX .*machine' "$ULN3" ||
+grep -qx "session 0" "$ULN3" && grep -qx "user S-1-5-18" "$ULN3" && grep -qx 'unix WINEPREFIX -' "$ULN3" ||
     { cat "$ULN3" >&2; fail ul_sessionid_copy_runs_in_session0; }
 ok ul_sessionid_copy_runs_in_session0
 rm -f "$ULN3"
