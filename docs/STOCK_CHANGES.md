@@ -12,8 +12,10 @@ experimental entry below names its feature.
   enabled groups, so a program that asked whether it runs as SYSTEM, or as a certain user, got "no".
 * Measured on Windows 11 with tokens of the probe's own, 32 and 64 bit: the user counts, unless it is for denial only; a restricted token needs the SID in both lists; a
   write-restricted one does not; at the anonymous level the call fails (1346), for a primary token too (1309).
-* Still different: an AppContainer's token is a member of nothing on Windows; here its user and groups count, until the server checks the container's half as well. With NULL and a
-  restricted token on the thread Windows failed with 5 in the probe; here it answers.
+* An AppContainer's token is a member of nothing, as on Windows.
+* With NULL the process's token is asked only when the thread has none (ERROR_NO_TOKEN). Stock Wine did so after any failure, for example when the client's token was at the
+  anonymous level or its descriptor kept the service out: a service that asked about its client then got the answer for itself. The thread's token is opened as the
+  thread, as on Windows.
 * Tests: `test_CheckTokenMembership` in `dlls/advapi32/tests/security.c`, which passes on Windows. In Wine six of its checks fail without the change and none with it, in both
   widths. Eight sections of the suite about tokens, services and installers pass with it (wexgpo2, 2026-12-26).
 
