@@ -318,7 +318,7 @@ static int mode_serve_key( const WCHAR *path, const WCHAR *sddl, DWORD seconds )
 
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW( sddl, SDDL_REVISION_1, &sa.lpSecurityDescriptor, NULL ))
         return 1;
-    if ((err = RegCreateKeyExW( root, path, 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, &sa, &key, NULL )))
+    if ((err = RegCreateKeyExW( root, path, 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS | KEY_WOW64_64KEY, &sa, &key, NULL )))
     {
         printf( "error=%lu\n", err );
         return 1;
@@ -327,14 +327,14 @@ static int mode_serve_key( const WCHAR *path, const WCHAR *sddl, DWORD seconds )
     fflush( stdout );
     Sleep( seconds * 1000 );
     RegCloseKey( key );
-    RegDeleteKeyW( root, path );
+    RegDeleteKeyExW( root, path, KEY_WOW64_64KEY, 0 );
     return 0;
 }
 
 static int mode_open_key( const WCHAR *path )
 {
     HKEY root = key_root( &path ), key;
-    LSTATUS err = RegOpenKeyExW( root, path, 0, KEY_READ, &key );
+    LSTATUS err = RegOpenKeyExW( root, path, 0, KEY_READ | KEY_WOW64_64KEY, &key );
 
     if (!err) RegCloseKey( key );
     printf( "key=%lu\n", err );
