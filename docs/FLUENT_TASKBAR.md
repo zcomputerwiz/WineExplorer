@@ -196,7 +196,7 @@ What can go wrong:
   at the left. Windows 10's way may be taken where Windows 11's is much more work (section 2).
 - **Open: the picture itself.** Today's stand-in (`src/dlls/wexres/start.ico`, `startflag.bmp`: Wine's glass, OS-4) does not do alone. It was looked at on both colours of the bar: at 24 pixels it is about ten wide, its pale parts
   nearly vanish on the light bar, and it has 16, 32, 48 and 256 pixels, the small ones in old pixel art, none at 24 or 36. Needed: a picture of our own as SVG, about as wide as tall, that fills 24 pixels, reads on EEEEEE and on 1C1C1C (in two versions
-  if one does not do), and is drawn from the SVG at 16, 24, 32, 36 and 48. No likeness to the Windows logo. The owner chooses from drafts. The other two places with the stand-in (`docs/ASSETS.md`) can take it as well.
+  if one does not do), and is drawn from the SVG at 16, 24, 32, 36 and 48. No likeness to the Windows logo. The owner chooses from the drafts in `assets/start-drafts` (`sheet.png` shows them at every size). The other two places with the stand-in (`docs/ASSETS.md`) can take it as well.
 
 ## 7. Measuring Windows 10 and Windows XP
 
