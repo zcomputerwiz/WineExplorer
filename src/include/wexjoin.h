@@ -70,6 +70,8 @@
 
 #if !defined(WINE_UNIX_LIB) && defined(WINAPI)
 
+#include <winreg.h>
+
 /* netapi32's join functions (forwarded to wexjoin.dll): Wine's lmjoin.h declares only NetGetJoinInformation */
 DWORD WINAPI NetJoinDomain( const WCHAR *server, const WCHAR *domain, const WCHAR *ou, const WCHAR *account,
                             const WCHAR *password, DWORD flags );
@@ -78,6 +80,31 @@ DWORD WINAPI NetValidateName( const WCHAR *server, const WCHAR *name, const WCHA
                               DWORD type );
 DWORD WINAPI NetRenameMachineInDomain( const WCHAR *server, const WCHAR *new_name, const WCHAR *account,
                                        const WCHAR *password, DWORD flags );
+
+/* The domain that this computer is a member of, as session 0's services record it: its flat (NetBIOS) name and, when dns is not
+ * NULL, its DNS name (empty when it is not known). FALSE outside a domain. Our keys below HKLM\Software are in the 64-bit view
+ * only, whatever program asks. */
+static inline BOOL wex_joined_domain( WCHAR *flat, DWORD flat_chars, WCHAR *dns, DWORD dns_chars )
+{
+    static const WCHAR key[] = L"Software\\WineExplorer\\Domain";
+    DWORD size = dns_chars * sizeof(WCHAR);
+
+    if (dns && RegGetValueW( HKEY_LOCAL_MACHINE, key, L"Name", RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, NULL, dns, &size )) dns[0] = 0;
+    size = flat_chars * sizeof(WCHAR);
+    if (RegGetValueW( HKEY_LOCAL_MACHINE, key, L"FlatName", RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, NULL, flat, &size )) flat[0] = 0;
+    return flat[0] != 0;
+}
+
+/* the computer named on a command line (none, NAME or \\NAME) is this one */
+static inline BOOL wex_is_this_computer( const WCHAR *computer )
+{
+    WCHAR name[MAX_COMPUTERNAME_LENGTH + 1];
+    DWORD size = sizeof(name) / sizeof(name[0]);
+
+    if (!computer || !computer[0]) return TRUE;
+    while (*computer == '\\') computer++;
+    return GetComputerNameW( name, &size ) && !_wcsicmp( computer, name );
+}
 
 /* wexjoin's own exports, for the tools and the dialogs: wexjoin.dll is loaded when asked for, so that a program that
  * only shows the membership does not need it */

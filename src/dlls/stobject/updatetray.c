@@ -13,6 +13,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <wexhost.h>
+#include <wextray.h>
 #include <wexupdate_text.h>
 
 #include "wine/debug.h"
@@ -48,11 +49,8 @@ struct updatetray_ctx
     BOOL subscribed;
     BOOL refreshing;
     BOOL refresh_again;
-    BOOL icon_added;
-    BOOL have_last;
     int current_icon;
-    UINT taskbar_created;
-    NOTIFYICONDATAW nid;
+    struct wex_tray_icon tray;
     struct updatetray_result *pending;
     struct updatetray_result last_result;
 };
@@ -71,7 +69,7 @@ static void ut_ctx_release(struct updatetray_ctx *ctx)
     if (InterlockedDecrement(&ctx->refs) == 0)
     {
         if (ctx->pending) free(ctx->pending);
-        if (ctx->nid.hIcon) DestroyIcon(ctx->nid.hIcon);
+        if (ctx->tray.nid.hIcon) DestroyIcon(ctx->tray.nid.hIcon);
         free(ctx);
     }
 }
@@ -182,16 +180,11 @@ static void ut_start_refresh(struct updatetray_ctx *ctx)
 
 static void ut_remove_icon(HWND hwnd, struct updatetray_ctx *ctx)
 {
-    KillTimer(hwnd, IDT_UPDATETRAY_RETRY);
-    if (ctx->icon_added)
+    wex_tray_hide(&ctx->tray);
+    if (ctx->tray.nid.hIcon)
     {
-        Shell_NotifyIconW(NIM_DELETE, &ctx->nid);
-        ctx->icon_added = FALSE;
-    }
-    if (ctx->nid.hIcon)
-    {
-        DestroyIcon(ctx->nid.hIcon);
-        ctx->nid.hIcon = NULL;
+        DestroyIcon(ctx->tray.nid.hIcon);
+        ctx->tray.nid.hIcon = NULL;
     }
     ctx->current_icon = 0;
 }
@@ -204,8 +197,6 @@ static void ut_apply_status(HWND hwnd, struct updatetray_ctx *ctx, const struct 
     WCHAR balloon_text[256] = L"";
     DWORD balloon_flags = NIIF_INFO;
     BOOL want_balloon = FALSE;
-    BOOL show_balloon = FALSE;
-    BOOL ok;
     const WEX_UPDATE_STATUS *st;
 
     if (!res || res->err != ERROR_SUCCESS)
@@ -282,61 +273,15 @@ static void ut_apply_status(HWND hwnd, struct updatetray_ctx *ctx, const struct 
 
     if (icon_id != ctx->current_icon)
     {
-        if (ctx->nid.hIcon) DestroyIcon(ctx->nid.hIcon);
-        ctx->nid.hIcon = LoadImageW(stobject_module(), MAKEINTRESOURCEW(icon_id), IMAGE_ICON,
+        if (ctx->tray.nid.hIcon) DestroyIcon(ctx->tray.nid.hIcon);
+        ctx->tray.nid.hIcon = LoadImageW(stobject_module(), MAKEINTRESOURCEW(icon_id), IMAGE_ICON,
                                     GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
         ctx->current_icon = icon_id;
     }
-    ctx->nid.cbSize = sizeof(NOTIFYICONDATAW);
-    ctx->nid.hWnd = hwnd;
-    ctx->nid.uID = UPDATETRAY_ICON_ID;
-    ctx->nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
-    ctx->nid.uCallbackMessage = WM_UPDATETRAY_NOTIFY;
-    lstrcpynW(ctx->nid.szTip, tip, ARRAY_SIZE(ctx->nid.szTip));
+    lstrcpynW(ctx->tray.nid.szTip, tip, ARRAY_SIZE(ctx->tray.nid.szTip));
 
-    show_balloon = want_balloon && balloon_allowed_today();
-    if (show_balloon)
-    {
-        ctx->nid.uFlags |= NIF_INFO;
-        lstrcpynW(ctx->nid.szInfoTitle, balloon_title, ARRAY_SIZE(ctx->nid.szInfoTitle));
-        lstrcpynW(ctx->nid.szInfo, balloon_text, ARRAY_SIZE(ctx->nid.szInfo));
-        ctx->nid.dwInfoFlags = balloon_flags;
-        ctx->nid.uTimeout = 10000;
-    }
-    else
-    {
-        ctx->nid.szInfoTitle[0] = 0;
-        ctx->nid.szInfo[0] = 0;
-    }
-
-    if (!ctx->icon_added)
-    {
-        ok = Shell_NotifyIconW(NIM_ADD, &ctx->nid);
-        if (ok)
-        {
-            ctx->icon_added = TRUE;
-            KillTimer(hwnd, IDT_UPDATETRAY_RETRY);
-            if (show_balloon) mark_balloon_shown_today();
-        }
-        else
-        {
-            SetTimer(hwnd, IDT_UPDATETRAY_RETRY, 2000, NULL);
-        }
-    }
-    else
-    {
-        ok = Shell_NotifyIconW(NIM_MODIFY, &ctx->nid);
-        if (ok)
-        {
-            KillTimer(hwnd, IDT_UPDATETRAY_RETRY);
-            if (show_balloon) mark_balloon_shown_today();
-        }
-        else
-        {
-            ctx->icon_added = FALSE;
-            SetTimer(hwnd, IDT_UPDATETRAY_RETRY, 2000, NULL);
-        }
-    }
+    if (!want_balloon || !balloon_allowed_today()) wex_tray_show(&ctx->tray);
+    else if (wex_tray_balloon(&ctx->tray, balloon_title, balloon_text, balloon_flags)) mark_balloon_shown_today();
 }
 
 static void ut_show_menu(HWND hwnd, POINT pt)
@@ -360,13 +305,9 @@ static void ut_show_menu(HWND hwnd, POINT pt)
 
 static LRESULT CALLBACK UpdateTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
-    if (g_ctx && g_ctx->taskbar_created && msg == g_ctx->taskbar_created)
+    if (g_ctx && wex_tray_again(&g_ctx->tray, msg, wparam))
     {
-        g_ctx->icon_added = FALSE;
-        if (g_ctx->have_last)
-            ut_apply_status(hwnd, g_ctx, &g_ctx->last_result);
-        else
-            ut_start_refresh(g_ctx);
+        ut_apply_status(hwnd, g_ctx, &g_ctx->last_result);   /* with the balloon that has not been seen yet */
         return 0;
     }
 
@@ -378,18 +319,13 @@ static LRESULT CALLBACK UpdateTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LP
         g_ctx->refs = 1;
         InitializeSRWLock(&g_ctx->lock);
         g_ctx->hwnd = hwnd;
-        g_ctx->taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
+        wex_tray_init(&g_ctx->tray, hwnd, UPDATETRAY_ICON_ID, WM_UPDATETRAY_NOTIFY, IDT_UPDATETRAY_RETRY);
         g_ctx->subscribed = (WexHostSubscribe(hwnd, WM_UPDATETRAY_CHANGED, WEX_HOST_CHANGE_UPDATE) == ERROR_SUCCESS);
         ut_start_refresh(g_ctx);
         return 0;
 
     case WM_UPDATETRAY_CHANGED:
         if (g_ctx) ut_start_refresh(g_ctx);
-        return 0;
-
-    case WM_TIMER:
-        if (wparam == IDT_UPDATETRAY_RETRY && g_ctx && g_ctx->have_last)
-            ut_apply_status(hwnd, g_ctx, &g_ctx->last_result);
         return 0;
 
     case WM_UPDATETRAY_STATUS:
@@ -405,7 +341,6 @@ static LRESULT CALLBACK UpdateTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LP
             if (res)
             {
                 g_ctx->last_result = *res;
-                g_ctx->have_last = TRUE;
                 ut_apply_status(hwnd, g_ctx, res);
             }
             if (g_ctx->refresh_again) ut_start_refresh(g_ctx);

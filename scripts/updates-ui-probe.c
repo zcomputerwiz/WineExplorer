@@ -13,6 +13,12 @@
  *   trayquit             - post WM_QUIT to Shell_TrayWnd thread and wait for exit (ms)
  *   click TITLE ID       - click button ID inside window TITLE
  *   setcombo TITLE ID I  - select item I in ComboBox ID
+ *   apart TITLE TITLE2   - are both windows visible and does neither cover the other
+ *   hold HOW             - a program with a window "Unsaved text" that is asked before a restart: HOW refuse says no at once,
+ *                          slow asks its user for 8 seconds first and then says no, ready says yes, hung never answers,
+ *                          deaf goes on without ever answering, question does so with a message box "Save changes" over its
+ *                          window and says no when that is closed, enddeaf says yes and never returns from WM_ENDSESSION;
+ *                          prints what it was told
  */
 
 #include <stdio.h>
@@ -238,6 +244,19 @@ static BOOL CALLBACK enum_count_win(HWND hwnd, LPARAM lparam)
     return TRUE;
 }
 
+static int do_apart(const WCHAR *title, const WCHAR *title2)
+{
+    HWND one = find_win(title, 5000), two = find_win(title2, 5000);
+    RECT rc, rc2, both;
+
+    if (!one || !two || !IsWindowVisible(one) || !IsWindowVisible(two)) { printf("apart=missing\n"); return 1; }
+    GetWindowRect(one, &rc);
+    GetWindowRect(two, &rc2);
+    printf("apart=%d (%ld,%ld)-(%ld,%ld) (%ld,%ld)-(%ld,%ld)\n", !IntersectRect(&both, &rc, &rc2), rc.left, rc.top, rc.right,
+           rc.bottom, rc2.left, rc2.top, rc2.right, rc2.bottom);
+    return 0;
+}
+
 static int do_countwin(const WCHAR *title)
 {
     struct count_win_ctx c = { title, 0 };
@@ -394,6 +413,64 @@ static int do_trayquit(void)
     return 1;
 }
 
+static WCHAR hold_how;
+
+static void hold_forever(void)
+{
+    MSG m;
+
+    while (GetMessageW(&m, NULL, 0, 0) > 0) DispatchMessageW(&m);
+}
+
+static LRESULT CALLBACK hold_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    if (msg == WM_QUERYENDSESSION)
+    {
+        DWORD start = GetTickCount();
+        MSG m;
+
+        printf("hold.asked\n");
+        fflush(stdout);
+        if (hold_how == L'h') Sleep(INFINITE);
+        if (hold_how == L'd') hold_forever();
+        if (hold_how == L'q') MessageBoxW(hwnd, L"Do you want to save the changes?", L"Save changes", MB_YESNOCANCEL);
+        while (hold_how == L's' && GetTickCount() - start < 8000)
+        {
+            /* as a program does that shows "Do you want to save the changes?" */
+            MsgWaitForMultipleObjects(0, NULL, FALSE, 100, QS_ALLINPUT);
+            while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+        }
+        printf("hold.answer=%d\n", hold_how == L'r' || hold_how == L'e');
+        fflush(stdout);
+        return hold_how == L'r' || hold_how == L'e';
+    }
+    if (msg == WM_ENDSESSION)
+    {
+        printf("hold.end=%d\n", (int)wparam);
+        fflush(stdout);
+        if (hold_how == L'e') hold_forever();
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+static int do_hold(const WCHAR *how)
+{
+    WNDCLASSW wc = { 0 };
+    MSG m;
+
+    hold_how = !wcscmp(how, L"ready") ? L'r' : !wcscmp(how, L"slow") ? L's' : !wcscmp(how, L"hung") ? L'h' :
+               !wcscmp(how, L"deaf") ? L'd' : !wcscmp(how, L"question") ? L'q' : !wcscmp(how, L"enddeaf") ? L'e' : L'n';
+    wc.lpfnWndProc = hold_proc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"WexUnsavedText";
+    RegisterClassW(&wc);
+    CreateWindowW(wc.lpszClassName, L"Unsaved text", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 600, 500, 300, 150, NULL, NULL,
+                  wc.hInstance, NULL);
+    while (GetMessageW(&m, NULL, 0, 0) > 0) DispatchMessageW(&m);
+    return 0;
+}
+
 int wmain(int argc, WCHAR **argv)
 {
     if (argc < 2) return 2;
@@ -409,6 +486,10 @@ int wmain(int argc, WCHAR **argv)
         return do_bmclick(argv[2], _wtoi(argv[3]));
     if (!wcscmp(argv[1], L"countwin") && argc >= 3)
         return do_countwin(argv[2]);
+    if (!wcscmp(argv[1], L"apart") && argc >= 4)
+        return do_apart(argv[2], argv[3]);
+    if (!wcscmp(argv[1], L"hold") && argc >= 3)
+        return do_hold(argv[2]);
     if (!wcscmp(argv[1], L"sentences"))
         return do_sentences();
     if (!wcscmp(argv[1], L"traycheck"))

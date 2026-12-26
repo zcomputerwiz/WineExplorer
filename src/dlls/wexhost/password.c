@@ -39,13 +39,14 @@
 #define PASSWD_WAIT_MS 120000   /* for one answer: a domain controller, a module that seals secrets */
 #define BLANK_PROGRAM "/usr/local/libexec/wineexplorer/wex-protect-blank"
 #define BLANK_WAIT_MS 15000     /* it gives itself 6 s */
+#define POLKIT_PROGRAMS "/usr/lib/polkit-1/polkit-agent-helper-1", "/usr/libexec/polkit-1/polkit-agent-helper-1", \
+                        "/usr/lib/policykit-1/polkit-agent-helper-1"
+#define POLKIT_WAIT_MS 60000
 #endif
 
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
-#include <fcntl.h>
-#include <poll.h>
 #include <pwd.h>
 #include <signal.h>
 #include <stdio.h>
@@ -55,13 +56,17 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "child.h"
+
+static const char *const child_environment[] = { "LC_ALL=C", "PATH=/usr/bin:/bin", NULL };   /* passwd's prompts in English */
+
 enum password_result
 {
     PASSWORD_DONE,       /* changed; or, when it was only to be checked, right */
     PASSWORD_WRONG,      /* the old password is not the user's */
     PASSWORD_REFUSED,    /* the new one is not taken; message says why, when PAM said it */
     PASSWORD_NO_SERVICE, /* no passwd on this system, or it did not answer */
-    PASSWORD_UNCERTAIN   /* passwd was killed or stopped answering after both new passwords were sent */
+    PASSWORD_UNCERTAIN   /* passwd was killed, stopped answering, or how it ended is not known, after both new passwords were sent */
 };
 
 enum prompt { PROMPT_NONE, PROMPT_OLD, PROMPT_NEW };
@@ -92,70 +97,30 @@ static void note_line( const char *line, char *message, size_t size )
     snprintf( message, size, "%s", line );
 }
 
-static int write_all( int fd, const char *data, size_t len )
-{
-    while (len)
-    {
-        ssize_t n = write( fd, data, len );
-
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) return 0;
-        data += n;
-        len -= n;
-    }
-    return 1;
-}
-
-static int answer( int fd, const char *password )
-{
-    return write_all( fd, password, strlen( password ) ) && write_all( fd, "\n", 1 );
-}
-
 /* Changes the caller's password from old_password to new_password. new_password NULL: only finds out whether
  * old_password is right, by leaving passwd when it asks for the new one. An account without a password is asked for no old
  * one; old_password is then empty. */
 static enum password_result exchange_password( const char *old_password, const char *new_password, char *message, size_t size )
 {
-    static const char *const environment[] = { "LC_ALL=C", "PATH=/usr/bin:/bin", NULL };   /* the prompts in English */
-    int to_child[2], from_child[2], old_sent = 0, new_sent = 0, accepted = 0, hung = 0, done = 0, status = 0;
+    static const char *const argv[] = { "passwd", NULL };
+    int old_sent = 0, new_sent = 0, accepted = 0, hung = 0, done = 0, known, status;
+    struct child child;
     char text[1024];
     size_t len = 0;
-    pid_t pid;
 
     message[0] = 0;
     if (strpbrk( old_password, "\r\n" ) || (new_password && strpbrk( new_password, "\r\n" ))) return PASSWORD_REFUSED;
-    if (access( PASSWD_PROGRAM, X_OK ) || pipe2( to_child, O_CLOEXEC )) return PASSWORD_NO_SERVICE;
-    if (pipe2( from_child, O_CLOEXEC ))
-    {
-        close( to_child[0] );
-        close( to_child[1] );
-        return PASSWORD_NO_SERVICE;
-    }
-    if (!(pid = fork()))
-    {
-        dup2( to_child[0], 0 );
-        dup2( from_child[1], 1 );
-        dup2( from_child[1], 2 );
-        signal( SIGPIPE, SIG_DFL );
-        execle( PASSWD_PROGRAM, "passwd", (char *)NULL, (char *const *)environment );
-        _exit( 127 );
-    }
-    close( to_child[0] );
-    close( from_child[1] );
+    if (access( PASSWD_PROGRAM, X_OK ) ||
+        !child_start( &child, PASSWD_PROGRAM, argv, child_environment, CHILD_IN | CHILD_OUT | CHILD_ERR )) return PASSWORD_NO_SERVICE;
 
-    while (pid > 0 && !done)
+    while (!done)
     {
-        struct pollfd pfd = { from_child[0], POLLIN, 0 };
-        int ready = poll( &pfd, 1, PASSWD_WAIT_MS );
+        int n = child_read( &child, text + len, sizeof(text) - 1 - len, PASSWD_WAIT_MS );
         enum prompt prompt;
-        ssize_t n;
         char *end;
 
-        if (ready < 0 && errno == EINTR) continue;
-        if (ready <= 0) { hung = 1; break; }
-        n = read( from_child[0], text + len, sizeof(text) - 1 - len );
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;   /* it has ended */
+        if (n < 0) hung = 1;
+        if (n <= 0) break;
         len += n;
         text[len] = 0;
         while ((end = strchr( text, '\n' )))
@@ -177,7 +142,7 @@ static enum password_result exchange_password( const char *old_password, const c
             if (old_sent) { done = 1; break; }
             old_sent = 1;
             message[0] = 0;
-            if (!answer( to_child[1], old_password )) done = 1;
+            if (!child_write_line( &child, old_password )) done = 1;
         }
         else
         {
@@ -188,7 +153,7 @@ static enum password_result exchange_password( const char *old_password, const c
             /* new, new again; a third time means that this one was refused, and message says why */
             if (new_sent == 2) { done = 1; break; }
             message[0] = 0;
-            if (!answer( to_child[1], new_password )) { done = 1; break; }
+            if (!child_write_line( &child, new_password )) { done = 1; break; }
             new_sent++;
         }
         len = 0;
@@ -196,16 +161,11 @@ static enum password_result exchange_password( const char *old_password, const c
     }
 
     /* without its input passwd gives up and changes nothing more */
-    close( to_child[1] );
-    close( from_child[0] );
-    if (pid > 0)
-    {
-        if (hung) kill( pid, SIGKILL );
-        while (waitpid( pid, &status, 0 ) < 0 && errno == EINTR) ;
-    }
+    known = child_finish( &child, hung ? 0 : PASSWD_WAIT_MS, &status );
 
-    if (pid <= 0 || (WIFEXITED(status) && WEXITSTATUS(status) == 127)) return PASSWORD_NO_SERVICE;
-    if (accepted && new_password && new_sent == 2 && !done && (hung || WIFSIGNALED(status)))
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 127) return PASSWORD_NO_SERVICE;
+    /* an exit that is not known (a passwd that closed its output and goes on as root cannot be killed) is not "changed" */
+    if (accepted && new_password && new_sent == 2 && !done && (hung || !known || WIFSIGNALED(status)))
         return PASSWORD_UNCERTAIN;
     if (hung) return PASSWORD_NO_SERVICE;
     if (accepted)
@@ -256,56 +216,17 @@ static int protected_accounts( char *buffer, size_t size )
 
 static enum blank_result run_protect_blank( const char *sid, const char *password, int undo )
 {
-    static const char *const environment[] = { "LC_ALL=C", "PATH=/usr/bin:/bin", NULL };
-    int input[2], alive[2], status = 0, ended = 0;
-    pid_t pid, reaped = -1;
-    struct pollfd pfd;
+    const char *argv[] = { "wex-protect-blank", undo ? "--undo" : sid, undo ? sid : NULL, NULL };
+    struct child child;
+    char text[256];
+    int n, status;
 
-    if (pipe2( input, O_CLOEXEC )) return BLANK_FAILED;
-    if (pipe2( alive, O_CLOEXEC ))
-    {
-        close( input[0] );
-        close( input[1] );
-        return BLANK_FAILED;
-    }
-    if (!(pid = fork()))
-    {
-        /* its output is the pipe that closes when it ends; it has nothing to say there */
-        dup2( input[0], 0 );
-        dup2( alive[1], 1 );
-        dup2( alive[1], 2 );
-        signal( SIGPIPE, SIG_DFL );
-        if (undo) execle( BLANK_PROGRAM, "wex-protect-blank", "--undo", sid, (char *)NULL, (char *const *)environment );
-        else execle( BLANK_PROGRAM, "wex-protect-blank", sid, (char *)NULL, (char *const *)environment );
-        _exit( 127 );
-    }
-    close( input[0] );
-    close( alive[1] );
-    if (pid > 0)
-    {
-        answer( input[1], password );
-        pfd.fd = alive[0];
-        pfd.events = POLLIN;
-        while (!ended)
-        {
-            char text[256];
-            int ready = poll( &pfd, 1, BLANK_WAIT_MS );
-            ssize_t n;
-
-            if (ready < 0 && errno == EINTR) continue;
-            if (ready <= 0) break;
-            n = read( alive[0], text, sizeof(text) );
-            if (n < 0 && errno == EINTR) continue;
-            ended = n <= 0;
-        }
-        if (!ended) kill( pid, SIGKILL );
-        while ((reaped = waitpid( pid, &status, 0 )) < 0 && errno == EINTR) ;
-    }
-    close( input[1] );
-    close( alive[0] );
-    if (pid <= 0) return BLANK_FAILED;
+    /* its output is the pipe that closes when it ends; it has nothing to say there */
+    if (!child_start( &child, BLANK_PROGRAM, argv, child_environment, CHILD_IN | CHILD_OUT | CHILD_ERR )) return BLANK_FAILED;
+    child_write_line( &child, password );
+    while ((n = child_read( &child, text, sizeof(text), BLANK_WAIT_MS )) > 0) ;
     /* no exit code (a process that ignores SIGCHLD gets none) is not "done" */
-    if (!ended || reaped != pid || !WIFEXITED(status)) return BLANK_KILLED;
+    if (!child_finish( &child, n < 0 ? 0 : BLANK_WAIT_MS, &status ) || n < 0 || !WIFEXITED(status)) return BLANK_KILLED;
     return WEXITSTATUS(status) < BLANK_FAILED ? WEXITSTATUS(status) : BLANK_FAILED;
 }
 
@@ -335,6 +256,39 @@ static enum blank_result protect_blank( const char *sid, const char *password, i
     /* After an error the caller may count on it that nothing has changed. The password is still there, so this is no guess. */
     if (killed && !undo) run_protect_blank( sid, password, 1 );
     return BLANK_FAILED;
+}
+
+/* ---- polkit asks for a password (our authentication agent, unixlib.c) ---- */
+
+/* polkit-agent-helper-1 speaks a line protocol: we send the cookie, it asks PAM prompts ("PAM_PROMPT_ECHO_OFF text"), we answer
+ * with the password, it ends with SUCCESS or FAILURE and, on success, tells polkitd itself. TRUE when authorized. */
+int polkit_authorize( const char *user, const char *cookie, const char *password )
+{
+    static const char *const programs[] = { POLKIT_PROGRAMS };
+    const char *argv[] = { NULL, user, NULL };
+    int n, answered = 0, ok = 0, status;
+    struct child child;
+    unsigned int i;
+    char line[512], c;
+    size_t len = 0;
+
+    for (i = 0; !argv[0] && i < sizeof(programs) / sizeof(programs[0]); i++) if (!access( programs[i], X_OK )) argv[0] = programs[i];
+    if (!argv[0] || !child_start( &child, argv[0], argv, NULL, CHILD_IN | CHILD_OUT )) return 0;
+    child_write_line( &child, cookie );
+    while ((n = child_read( &child, &c, 1, POLKIT_WAIT_MS )) > 0)
+    {
+        if (c != '\n') { if (len < sizeof(line) - 1) line[len++] = c; continue; }
+        line[len] = 0;
+        len = 0;
+        if (!strncmp( line, "PAM_PROMPT_ECHO_OFF", 19 ) || !strncmp( line, "PAM_PROMPT_ECHO_ON", 18 ))
+        {
+            if (answered++) break;   /* asked again: wrong password, let it fail */
+            child_write_line( &child, password );
+        }
+        else if ((ok = !strcmp( line, "SUCCESS" )) || !strcmp( line, "FAILURE" )) break;
+    }
+    child_finish( &child, n < 0 ? 0 : POLKIT_WAIT_MS, &status );
+    return ok;
 }
 
 #ifndef WEX_PASSWORD_TEST

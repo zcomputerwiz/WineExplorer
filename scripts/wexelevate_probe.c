@@ -170,6 +170,7 @@ static void facts(FILE *out)
     char *str, dir[MAX_PATH];
 
     fprintf(out, "pid=%lu\nparent=%lu\n", GetCurrentProcessId(), parent_pid());
+    if (GetModuleFileNameA(NULL, dir, sizeof(dir))) fprintf(out, "image=%s\n", dir);
     if (ProcessIdToSessionId(GetCurrentProcessId(), &value)) fprintf(out, "session=%lu\n", value);
     if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
     {
@@ -2700,7 +2701,7 @@ static void r8endorse_mode(const char *result_file)
 #endif /* WEXELEVATE_TEST_APPROVAL */
 
 /* ---- the package of an msiexec request (the broker freezes it like the image) -------------------------------------
- * image is a copy of this program named msiexec.exe, which is what makes the broker look for a package; the request
+ * image has the bytes of the machine's msiexec.exe (the suite puts this program there), which is what makes the broker look for a package; the request
  * is "<image> child <out> /i <package>" */
 
 static DWORD ask_doc(const char *image, const char *pkg, const char *out, HANDLE *process)
@@ -2891,7 +2892,7 @@ static void docrace_mode(const char *image, const char *pkg, const char *out)
 }
 
 /* ---- the package of a "wexappx install" request (frozen like msiexec's) ---------------------------------------------
- * image is a copy of this program named wexappx.exe; the request is "<image> install --all-users --out=<out> <package>"
+ * image has the bytes of the machine's wexappx.exe (the suite puts this program there); the request is "<image> install --all-users --out=<out> <package>"
  * (wexappx would refuse the --out option; the stub reads it). With pkg "-" there is no package: the broker refuses it,
  * as a package install it cannot hold would run unchecked. */
 

@@ -8170,9 +8170,11 @@ broker). Reviewed by Codex in three rounds; rounds 1 and 2 found the gaps the la
   fails with 1392 and leaves the cached package byte for byte, with no extra file in the Installer directory; with the
   right hash it succeeds and the cache holds the checked copy. A refused first copy of a read-only source leaves no
   file in the Installer directory.
-- The broker's side (`src/programs/wexelevate/main.c`): msiexec is recognised once per request (`classify_msiexec`,
-  `req->msiexec`) by name, trailing dots and spaces dropped, or by the SHA-256 of the machine's system32 or syswow64
-  msiexec.exe; a reference that exists but cannot be hashed fails the request. `doc_of`, the `/y` `/z` refusal and
+- The broker's side (`src/programs/wexelevate/main.c`): msiexec and wexappx are recognised once per request
+  (`classify_installer`, `req->installer`) by the SHA-256 of the machine's system32 or syswow64 one, whatever the file is
+  called; the consent window is told which it is (`/msi`, `/appx`). A copy is not run itself: the machine's own file with
+  the same bytes is frozen and started in its place. Any other program is an ordinary one, described as itself. A reference
+  that exists but cannot be hashed fails the request. `doc_of`, the `/y` `/z` refusal and
   the environment all use it. The standard-user launch (lab only, `WEXELEVATE_E1S18`) sets the same variables
   (`standard.c`, through `env_with_doc`); measured as a compile check only (both ABIs, lab and shipping defines).
 - Not covered: registered patches still open from their `LocalPackage` path (HKLM, administrators only), unchecked as
@@ -13314,3 +13316,22 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
 - Not taken over from Windows: `Content Type`, `PersistentHandler`, `EditFlags` (our File Types page looks at one bit, which is not set there), `IsolatedCommand`, `runasuser`; the classes
   of `.com`, `.scr`, `.pif` and `.dll`. `AssocQueryString(ASSOCSTR_EXECUTABLE)` still fails for `.exe`; Windows returns `%1`.
 - Test: `dlls/shell32/tests/shlexec.c` (`test_exe_class`, `test_context_menu_directory`; two failures of `test_exes` with the class `.exe` are gone, and one of `shlfileop.c`), `scripts/wexbuild-root/x11-exefile.sh`.
+
+## Shared helpers (Wine and WineExplorer `claude/shared-helpers`)
+
+Jobs that several of our programs did each in their own way, with one owner now. Stock files are not touched.
+
+- `include/wine/wex_pipe.h`: `WEX_PIPE_CLIENT_ACCESS`, what a pipe's descriptor grants its clients (never GW, which holds the right to
+  make instances), and `WEX_PIPE_CLIENT_ACCESS_GENERIC` for a pipe whose clients ask for GENERIC_WRITE, which has FILE_WRITE_EA
+  besides. The two are not the same rights: EventLog, the accounts service and wexelevate grant the first (`0x12018b`),
+  `wexmsiserver` and rpcrt4's endpoints the second (`0x12019b`);
+  `wex_revert_to_self`, which ends the process when an impersonation cannot be ended, for
+  `wexmsiserver`, the token broker, `wexcaller.h` and wexelevate's lab broker.
+- `dlls/wevtsvc/wevtsvc.c` (`identify`, `do_tokenview`) and `programs/services/rpc.c` (`revert_client`, new; also for `forward.c`):
+  the same after `ImpersonateNamedPipeClient` and `RpcImpersonateClient`, whose end was not checked.
+- `include/wine/wex_pipe.h`: `wex_pipe_user_sddl`, the descriptor of a pipe that a program of the user's serves for the user's others
+  (the app-service broker's, the shell's two listeners' and, new, the token broker's). Test: `windows.security.authentication.web.core:web_core`
+  (`test_broker_pipe_rights`, with the test authority of the suite's section c4_wam).
+- `include/wine/wex_evtlog_write.h` (new, in `include/Makefile.in`): `wex_evtlog_write`, an event written straight to the EventLog service,
+  with a wait for a busy one and an error for the caller. `wexmsiserver` and msi's SYSTEM host (`dlls/msi/syshost.c`, `host_audit`) had a
+  copy each that gave up when the pipe was busy. Test: `scripts/evtlog-write-check.sh`.

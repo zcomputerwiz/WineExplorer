@@ -30,6 +30,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <wexhost.h>
+#include <wextray.h>
 
 #include "wine/debug.h"
 #include "resource.h"
@@ -46,6 +47,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 /* WM_NETCON_CHANGED is WM_APP + 201 */
 #define WM_NETTRAY_STATE   (WM_APP + 202)
 #define IDT_NETTRAY_TIMER  101
+#define IDT_NETTRAY_RETRY  110     /* and one more for each connection */
 #define LIMITED_DELAY      10000   /* a connection may be limited for a moment while it comes up */
 
 #define IDM_NET_SWITCH           2001
@@ -59,10 +61,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 struct tray_icon
 {
     NETCON con;                 /* key empty: the place is free */
-    BOOL shown;
+    struct wex_tray_icon tray;
     int picture;
-    HICON icon;
-    WCHAR tip[128];
     struct net_counters now, last;
     BOOL known;                 /* now could be read */
     BOOL counted;
@@ -192,32 +192,11 @@ static const WCHAR *get_signal_strength_str(int bars)
     }
 }
 
-static void tray_message(DWORD message, struct tray_icon *icon, const WCHAR *balloon)
-{
-    NOTIFYICONDATAW nid = { sizeof(nid) };
-
-    nid.hWnd = g_hwnd_nettray;
-    nid.uID = icon - g_icons + 1;
-    nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
-    nid.uCallbackMessage = WM_NETTRAY_NOTIFY;
-    nid.hIcon = icon->icon;
-    lstrcpynW(nid.szTip, icon->tip, ARRAY_SIZE(nid.szTip));
-    if (balloon)
-    {
-        nid.uFlags |= NIF_INFO;
-        nid.dwInfoFlags = NIIF_WARNING;
-        lstrcpynW(nid.szInfoTitle, icon->con.name, ARRAY_SIZE(nid.szInfoTitle));
-        lstrcpynW(nid.szInfo, balloon, ARRAY_SIZE(nid.szInfo));
-    }
-    Shell_NotifyIconW(message, &nid);
-}
-
 static void hide_icon(struct tray_icon *icon)
 {
-    if (icon->shown) tray_message(NIM_DELETE, icon, NULL);
-    if (icon->icon) DestroyIcon(icon->icon);
-    icon->icon = NULL;
-    icon->shown = FALSE;
+    wex_tray_hide(&icon->tray);
+    if (icon->tray.nid.hIcon) DestroyIcon(icon->tray.nid.hIcon);
+    icon->tray.nid.hIcon = NULL;
     icon->picture = 0;
     icon->counted = FALSE;
 }
@@ -274,23 +253,22 @@ static void update_icon(struct tray_icon *icon)
     else if (con->type == WEX_NET_WIFI && con->state == WEX_NET_STATE_DISCONNECTED)
         swprintf(tip, ARRAY_SIZE(tip), L"%.60ls\nNot connected. Click here to view the available networks.", con->name);
     else swprintf(tip, ARRAY_SIZE(tip), L"%.60ls\nStatus: %ls", con->name, netcon_status_text(con));
-    tip[ARRAY_SIZE(icon->tip) - 1] = 0;
+    tip[ARRAY_SIZE(icon->tray.nid.szTip) - 1] = 0;
 
-    if (!icon->shown || picture != icon->picture || wcscmp(tip, icon->tip))
+    if (!icon->tray.added || picture != icon->picture || wcscmp(tip, icon->tray.nid.szTip))
     {
-        HICON old = icon->icon;
+        HICON old = icon->tray.nid.hIcon;
 
-        icon->icon = CopyIcon(LoadIconW(WexResIconModule(), MAKEINTRESOURCEW(picture)));
+        icon->tray.nid.hIcon = CopyIcon(LoadIconW(WexResIconModule(), MAKEINTRESOURCEW(picture)));
         icon->picture = picture;
-        lstrcpyW(icon->tip, tip);
-        tray_message(icon->shown ? NIM_MODIFY : NIM_ADD, icon, NULL);
-        icon->shown = TRUE;
+        lstrcpyW(icon->tray.nid.szTip, tip);
+        wex_tray_show(&icon->tray);
         if (old) DestroyIcon(old);
     }
     if (notify && !icon->told && GetTickCount64() - icon->limited_since >= LIMITED_DELAY)
     {
-        icon->told = TRUE;
-        tray_message(NIM_MODIFY, icon, L"This connection has limited or no connectivity. You might not be able to reach the Internet or some network resources. For more information, click this message.");
+        icon->told = wex_tray_balloon(&icon->tray, con->name, L"This connection has limited or no connectivity. You might not be able to reach the Internet or some network resources. For more information, click this message.",
+                                      NIIF_WARNING);
     }
 }
 
@@ -303,7 +281,7 @@ static void update_icons(HWND hwnd)
     {
         if (!g_icons[i].con.key[0]) continue;
         update_icon(&g_icons[i]);
-        if (g_icons[i].shown && (g_icons[i].con.state == WEX_NET_STATE_CONNECTED || (g_icons[i].limited_since && !g_icons[i].told))) follow = TRUE;
+        if (g_icons[i].tray.added && (g_icons[i].con.state == WEX_NET_STATE_CONNECTED || (g_icons[i].limited_since && !g_icons[i].told))) follow = TRUE;
     }
     /* This timer has the worker read traffic only; NetworkManager is not asked. */
     if (follow) SetTimer(hwnd, IDT_NETTRAY_TIMER, 2000, NULL);
@@ -341,6 +319,8 @@ static void take_snapshot(void)
         }
         if (i < ARRAY_SIZE(g_icons)) place = &g_icons[i];
         if (!place) continue;
+        if (!place->con.key[0])
+            wex_tray_init(&place->tray, g_hwnd_nettray, place - g_icons + 1, WM_NETTRAY_NOTIFY, IDT_NETTRAY_RETRY + (place - g_icons));
         place->con = reading->con;
         place->now = reading->counters;
         place->known = reading->counted;
@@ -396,6 +376,9 @@ static void show_menu(HWND hwnd, const NETCON *shown)
 static LRESULT CALLBACK NetTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(g_icons); i++)
+        if (wex_tray_again(&g_icons[i].tray, msg, wparam)) wex_tray_show(&g_icons[i].tray);
 
     switch (msg)
     {

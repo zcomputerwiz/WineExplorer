@@ -225,13 +225,9 @@ int __cdecl wmain( int argc, WCHAR *argv[] )
     if (!own_sid || !ConvertSidToStringSidW( own_sid, &sid_string )) return 1;
     if (GetEnvironmentVariableW( L"WEX_NO_SCREEN", NULL, 0 ) && !serve_without_screen()) return 0;
     swprintf( name, ARRAY_SIZE(name), L"%s%s-%lu", APPSERVICE_PIPE_PREFIX, sid_string, own_session );
-    /* The user and AppContainers: read, write data and attributes, never FILE_CREATE_PIPE_INSTANCE (0x12018b). The
-     * Wine server lets the creator add instances to such a pipe and refuses every other process, so this descriptor
-     * is the one-broker guard: a second broker's create fails below. The OWNER RIGHTS ACE takes the owner's implicit
-     * READ_CONTROL and WRITE_DAC away, so that no process of the user can open the pipe and grant itself the right.
-     * A low label, so that AppContainer processes may write. */
-    swprintf( sddl, ARRAY_SIZE(sddl), L"D:P(A;;0x12018b;;;OW)(A;;0x12018b;;;%s)(A;;0x12018b;;;AC)S:(ML;;NW;;;LW)",
-              sid_string );
+    /* The Wine server lets the creator add instances to such a pipe and refuses every other process, so this descriptor
+     * is the one-broker guard: a second broker's create fails below. */
+    if (!wex_pipe_user_sddl( sid_string, TRUE, sddl, ARRAY_SIZE(sddl) )) return 1;
     LocalFree( sid_string );
     if (!(ov.hEvent = CreateEventW( NULL, TRUE, FALSE, NULL ))) return 1;
     /* AppContainer clients check the server with wex_pipe_server_is */

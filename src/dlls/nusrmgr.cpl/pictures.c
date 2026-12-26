@@ -86,54 +86,6 @@ HBITMAP picture_default( unsigned int index, int size )
     return bitmap;
 }
 
-/* the middle square of a picture in any format GDI+ reads; NULL when it is none */
-HBITMAP picture_from_file( const WCHAR *path, int size )
-{
-    GpBitmap *src = NULL, *dst = NULL;
-    GpGraphics *graphics = NULL;
-    HBITMAP result = NULL;
-    LARGE_INTEGER file_size;
-    HANDLE handle;
-    UINT width = 0, height = 0, side;
-
-    handle = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL );
-    if (handle == INVALID_HANDLE_VALUE) return NULL;
-    if (!GetFileSizeEx( handle, &file_size ) || file_size.QuadPart <= 0 || file_size.QuadPart > 16 * 1024 * 1024)
-    {
-        CloseHandle( handle );
-        return NULL;
-    }
-    CloseHandle( handle );
-    if (GdipCreateBitmapFromFile( path, &src ) != Ok) return NULL;
-    GdipGetImageWidth( (GpImage *)src, &width );
-    GdipGetImageHeight( (GpImage *)src, &height );
-    side = min( width, height );
-    if (side && width <= 8192 && height <= 8192 &&
-        GdipCreateBitmapFromScan0( size, size, 0, PixelFormat32bppARGB, NULL, &dst ) == Ok &&
-        GdipGetImageGraphicsContext( (GpImage *)dst, &graphics ) == Ok)
-    {
-        GdipGraphicsClear( graphics, 0xffffffff );   /* under the transparent parts of a picture */
-        GdipSetInterpolationMode( graphics, InterpolationModeHighQualityBicubic );
-        GdipDrawImageRectRectI( graphics, (GpImage *)src, 0, 0, size, size, (width - side) / 2, (height - side) / 2,
-                                side, side, UnitPixel, NULL, NULL, NULL );
-        GdipDeleteGraphics( graphics );
-        GdipCreateHBITMAPFromBitmap( dst, &result, 0xffffffff );
-    }
-    if (dst) GdipDisposeImage( (GpImage *)dst );
-    GdipDisposeImage( (GpImage *)src );
-    return result;
-}
-
-HBITMAP picture_from_unix_file( const char *path, int size )
-{
-    WCHAR name[MAX_PATH + 16] = L"\\\\?\\unix", *p;
-    int len = lstrlenW( name );
-
-    if (!path || path[0] != '/' || !MultiByteToWideChar( CP_UTF8, 0, path, -1, name + len, ARRAY_SIZE(name) - len )) return NULL;
-    for (p = name + len; *p; p++) if (*p == '/') *p = '\\';
-    return picture_from_file( name, size );
-}
-
 static BOOL save_png( HBITMAP bitmap, const WCHAR *path )
 {
     static const CLSID png = { 0x557cf406, 0x1a04, 0x11d3, { 0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e } };
