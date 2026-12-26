@@ -149,6 +149,23 @@ still installs what it had checked.
 - `wex-update-check.service`, after it, succeeds only if the state below is good **and** the machine's step has succeeded. A failed step no longer shows in dpkg's state, as it did while the packages did it themselves. It is repeated once, then comes the recovery console.
 - `lightdm.service` has `Requires=` and `After=` on the check, through a drop-in; "before" alone would not hold it back when the check fails. Safe Mode starts `display-manager.service` too and is held in the same way.
 
+#### `wex-update-check.service` fail-safe decision table
+
+The check must never lock anyone out of a computer whose packages are fine:
+
+| Condition | Action | Logon screen |
+|---|---|---|
+| No state file or corrupt state file | Check dpkg status only; ignore state | Starts if packages are fine |
+| Full or read-only disk | Log warning; do not fail if packages are `install ok installed` and matching release | Starts |
+| Root-owned `/etc/wineexplorer/update/mixed` exists | Skip release-version equality check (lab machines) | Starts if `install ok installed` |
+| `dpkg` lock held by `unattended-upgrades` | Wait up to 30 s (`dpkg --configure -a` retry); succeed if no interrupted state | Starts if packages are fine |
+| Interrupted `dpkg` (`half-installed`, `unpacked`, `half-configured`) | Run `dpkg --configure -a`; if still broken and `attempts < 2`, re-stage offline install and reboot; else fail to recovery | Never mixed Wine |
+| Version mismatch (no `/etc/wineexplorer/update/mixed`) | If `attempts < 2`, re-stage offline install and reboot; else fail to recovery | Never mixed Wine |
+| Machine step failed once (`machine_failed`, `attempts < 2`) | Retry once | Retries once |
+| Machine step failed twice (`attempts >= 2`) | Fail unit (`OnFailure=rescue.target`) | Recovery console |
+| Healthy packages, matching release | Reset `attempts` and `step`, exit 0 | Starts |
+| `vintner status --json` missing or non-`image` restart reason | Do not prompt for restart | Starts |
+
 **The logon screen starts only if all our packages are `install ok installed` and of the same release.** On lab machines, where single packages are replaced on purpose, a file that root owns (`/etc/wineexplorer/update/mixed`) turns the comparison of the releases off. A power cut in the middle of unpacking leaves a package that `dpkg --configure -a` cannot finish; it has to be installed again
 from its file. So: if the state is not good, the installation is repeated from the kept files, in the offline boot; after the second failure the computer goes to the recovery console with a sentence about it, never to a
 desktop with a mix of old and new Wine.
@@ -253,3 +270,15 @@ U1 to U5 before the first release, U6 and U7 after it. U4 before U5, since the s
 - Does the generator for offline updates run after `systemctl soft-reboot`?
 - Do Vintner's tries and "did not start successfully" stay right over an offline update?
 - How are the files cut into blocks so that few change and the package does not grow: by size, or by module?
+
+### Stage U2 implementation & test table (`copilot/updates-service`)
+
+| Part | Files | Tested? | Notes |
+|---|---|---|---|
+| `wex-update.service` (`org.wineexplorer.Update1`) | `tools/wex-updated/wex-updated.c`, `installer/dbus/org.wineexplorer.Update1.*`, `installer/polkit/org.wineexplorer.update1.policy`, `installer/systemd/wex-update*.service`, `wex-update-auto.timer` | **Yes** (`scripts/test_update_service.py`: 12/12 PASS; shipped binary verified free of lab flags) | Built in C with `sd-bus`/`sd-event`; disabled by default |
+| Offline install, finish, check, rollback | `installer/update/wex-update-offline`, `installer/systemd/wex-update-{install,finish,check}.service`, `installer/systemd/dropins/lightdm-wex-update-check.conf` | **Unit tested** (`scripts/test_update_offline.py`: 9/9 PASS) | Units installed disabled; `lightdm` drop-in not enabled by default |
+| APT helper updates (10s lock wait on `check`, `kept` hashes, `refused` versions) | `installer/update/wex-update-apt` | **Yes** (`scripts/test_updates_repo.py`: 24/24 OK) | Higher versions after a refused version still install |
+| Package `postinst` offline-boot mark | `installer/package-wine.sh` | **Reviewed** (ordinary `apt install` unchanged) | Leaves `/var/lib/wineexplorer/update/machine-setup-needed` when `/run/wineexplorer-update-offline` exists |
+| Real booted trixie lab (`systemd-nspawn --boot`) | `scripts/lab/updates-u2.sh` | **Syntax-checked only** (`bash -n`) | `mmdebstrap`, `debootstrap`, `systemd-nspawn`, `qemu-system-x86_64`, `reprepro` are not installed in `wexcopilot` |
+| Windows against real `wex-updated` on private bus | `wupdmgr.exe`, `wuaucpl.cpl` vs `wex-updated-test` | **Yes** (`PASS windows_vs_real_wex_updated`) | Real C daemon + real `wupdmgr.exe` (`Check` -> `available` -> `Download` -> `ready`) + `wuaucpl.cpl` |
+| Real installed machine (BIOS & UEFI, power cuts, Vintner tries, kernel update, Safe Mode, old-on-new data) | — | **Not tested** | Requires full installed VM with both firmwares and Vintner Boot |
