@@ -1116,7 +1116,7 @@ static DWORD run_elevated( DWORD *code )
 
 /* The elevated copy that the broker started for a frozen file installs that file only: the path in WEXELEVATE_DOC_PATH
  * has to be this package, and the bytes held here (the ones that are checked and installed) have to have the SHA-256
- * the broker computed when the user consented. TRUE when the broker froze nothing (a direct run by an elevated token). */
+ * the broker computed when the user consented. TRUE without a broker's consent (a direct run by an elevated token). */
 static BOOL package_is_frozen_file( const WCHAR *package, const BYTE *bytes, ULONGLONG length )
 {
     WCHAR want[MAX_PATH], full_want[MAX_PATH], full[MAX_PATH], expected[65], hex[65];
@@ -1127,6 +1127,7 @@ static BOOL package_is_frozen_file( const WCHAR *package, const BYTE *bytes, ULO
     ULONGLONG done;
     BOOL ok = FALSE;
 
+    if (GetEnvironmentVariableW( L"WEXELEVATE_DOC_NONE", NULL, 0 )) return FALSE;   /* a consent that named no package */
     len = GetEnvironmentVariableW( L"WEXELEVATE_DOC_PATH", want, ARRAY_SIZE(want) );
     if (!len && !GetEnvironmentVariableW( L"WEXELEVATE_DOC_SHA256", expected, ARRAY_SIZE(expected) )) return TRUE;
     if (!len || len >= ARRAY_SIZE(want) || GetEnvironmentVariableW( L"WEXELEVATE_DOC_SHA256", expected, ARRAY_SIZE(expected) ) != 64)

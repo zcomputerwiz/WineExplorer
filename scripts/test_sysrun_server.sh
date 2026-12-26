@@ -5795,6 +5795,30 @@ consent_appx_case()   # name package expected-publisher
 consent_appx_case c5_appx_untrusted_publisher_is_unknown_publisher signed "Unknown publisher"
 consent_appx_case c5_appx_unsigned_is_unknown_publisher unsigned "Unknown publisher"
 consent_appx_case c5_appx_changed_package_is_invalid_signature bad-block "Invalid signature"
+# an installer under another name (B63: trailing dots, a copy) is still one to the window: it names the package. Cancelled:
+# the copies are the real programs
+run_as "$ADM" cp "$SYS32/wexappx.exe" "/home/$ADM/wexel/appx/setup7.exe"
+run_as "$ADM" cp "$SYS32/msiexec.exe" "/home/$ADM/wexel/appx/setup8.exe"
+run_as "$ADM" cp "$ROOT/probes/wexelevate_probe64.exe" "/home/$ADM/wexel/appx/msiexec.exe"
+consent_named_case()   # name probe-mode image package program
+{
+    local name="$1" shown
+    el_clean
+    bprobe "$ADM" 64 "$2" "$(winpath "/home/$ADM/wexel/appx/$3")" "$(winpath "/home/$ADM/wexel/appx/$4")" "$(winpath $EL/out.named)" > "$ROOT/cs.log" 2>&1 & CSP=$!
+    shown="$(wait_shown)" || { cat "$ROOT/cs.log" >&2; fail "$name: no consent window"; }
+    grep -qx "program=$5" "$shown" || { cat "$shown" >&2; fail "$name: the window does not name the package"; }
+    touch "${shown%.shown}.cancel"
+    wait "$CSP" || true   # 1223, which the probe does not expect here
+    ok "$name"
+}
+consent_named_case c5_appx_installer_with_a_trailing_dot appxdoc wexappx.exe. signed.appx "Signature test"
+consent_named_case c5_appx_copy_of_the_installer appxdoc setup7.exe signed.appx "Signature test"
+if command -v msibuild >/dev/null; then
+    msibuild "$ROOT/named.msi" -s "Named package" "WineExplorer" ";1033" "{8D2F0A35-1F2B-4C3C-9C67-2D0D6A0F5B11}" || fail "msibuild"
+    run_as "$ADM" cp "$ROOT/named.msi" "/home/$ADM/wexel/appx/named.msi"
+    consent_named_case c5_msi_msiexec_with_a_trailing_dot docrun msiexec.exe. named.msi "Named package"
+    consent_named_case c5_msi_copy_of_msiexec docrun setup8.exe named.msi "Named package"
+fi
 true; ); section_leave $?; fi
 
 if section c5_concurrent; then set +e; ( section_enter
