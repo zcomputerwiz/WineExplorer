@@ -7118,7 +7118,9 @@ for a in 64 32; do
     lim_own shared4$a "$ADM" $a shared "$W\\open2" "adm.txt" ../open/admin.txt; all_are shared4$a 0
     el_own use$a "$ADM" $a use "$W"; all_are use$a 0
     el_own junction$a "$ADM" $a junction "$W"; all_are junction$a 0
-    [ -z "$(getfattr -h --absolute-names -n user.WINEREPARSE "$L/link" 2>/dev/null)" ] || fail "a removed junction left its data"
+    # not getfattr: where the attr package is missing, no tool looked like no data
+    [ "$(python3 -I -c 'import os, sys; p = sys.argv[1]; print(os.path.lexists(p) and "user.WINEREPARSE" in os.listxattr(p, follow_symlinks=False))' "$L/link")" = False ] \
+        || fail "a removed junction left its data, or it could not be read"
     el_own hardlink$a "$ADM" $a hardlink "$W"; all_are hardlink$a 0
     want_ids "$L/app.txt" "$ADMINS_USER:$GRP:664" use; want_ids "$L/locked/key.txt" "$ADMINS_USER:$GRP:770" use
     ok c7_owner_elevated_programs_change_it_times_and_attributes_too_$a
