@@ -12990,3 +12990,8 @@ elevation and say it had worked); no process handle is given back. The folder it
 code, one of the deployment errors, is what the operation ends with (a higher version is installed, the package is in use, other contents, a conflict) instead of `ERROR_INSTALL_FAILURE` for each of them.
 The Stage calls put a package beside an installed version, the Add calls in its place. Provisioning a package that is provisioned is still a success; now because `wexappx` says so, not by its text.
 What Windows does: `uwp/PACKAGE_UPDATES.md`. Test: `tests/uwp/appmenu/test-updates.sh`.
+
+## server: a closed desktop is not the input desktop any more (BXAML-139, Wine branch `claude/input-desktop-retired`, 2026-12-26)
+
+`server/winstation.c` (`create_desktop`): the server closes a desktop without users after a second and takes its name away; while handles keep it, it stayed the input desktop, and the next desktop of
+that name got no input. A new desktop now takes the place of an input desktop without a name, never a secure one. Follows from the rule that input is accepted for the input desktop only.
