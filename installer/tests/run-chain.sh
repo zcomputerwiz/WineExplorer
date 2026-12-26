@@ -25,8 +25,9 @@
 # WEX_TEST_XAML_ZIP (uwpxaml; scripts/lab/wex-batch.sh sets it from the host's component cache).
 # WEX_CHAIN_UPDATE_FROM=OLD: the stage "update" (part of the default stages when this is set): the disks OLD-bios and
 # OLD-uefi, installed from the last shipped image, get this image's packages twice (update-install.sh, which never
-# writes OLD's disks), then the logons on the updated machine. The packages come from --iso (packages-from-iso.sh), or
-# from the folder WEX_CHAIN_UPDATE_DEBS. About 20 minutes for each firmware.
+# writes OLD's disks), then the logons on the updated machine; and once while a user is logged on, with logons before
+# any restart (update-in-use.sh). The packages come from --iso (packages-from-iso.sh), or from the folder
+# WEX_CHAIN_UPDATE_DEBS. About 30 minutes for each firmware.
 # Results: /var/tmp/wex-chain/NAME/ (one log per job, the failure screenshots, summary.txt); the exit status is 0
 # when every job passed. A firmware whose install or baseline failed is left out, and the others' stages still run.
 set -u
@@ -108,6 +109,9 @@ if [ "${WEX_CHAIN_COPY:-}" != "$SRC" ]; then
     rm -rf "$SRC" && mkdir -p "$SRC"
     tar -C "$CHECKOUT" --exclude='*.vdi' --exclude='*.iso' --exclude=installer/live-build/config/packages.chroot \
         --exclude=installer/test-evidence --exclude=__pycache__ -cf - scripts installer | tar -C "$SRC" -xf - || exit 1
+    # the names of wineserver's requests, for the record of a busy one (wex-busy-server.py)
+    [ ! -f "$CHECKOUT/wine/include/wine/server_protocol.h" ] ||
+        install -D -m 644 "$CHECKOUT/wine/include/wine/server_protocol.h" "$SRC/wine/include/wine/server_protocol.h" || exit 1
     [ -f "$SRC/installer/tests/safe-mode.sh" ] || { echo "no copy of the tests"; exit 1; }
     ARGS=(-j "$LANES" --fws "$FWS")
     [ -n "$ISO" ] && ARGS+=(--iso "$ISO")
@@ -221,14 +225,16 @@ if [ "$BASELINE" = 1 ]; then
 fi
 
 run_update() {   # run_update FW: the last shipped image's machine gets this image's packages, then the logons
-    local fw=$1 debs=${WEX_CHAIN_UPDATE_DEBS:-$OUT/debs}
+    local fw=$1 debs=${WEX_CHAIN_UPDATE_DEBS:-$OUT/debs} in_use=0
     [ -f "$VMTEST_DIR/$UPDATE_FROM-$fw/disk.qcow2" ] ||
         { echo "FAIL: no installed disk $UPDATE_FROM-$fw (run-chain.sh --iso its image $UPDATE_FROM defaults makes it)"; return 1; }
+    # its result counts at the end: the other update is looked at in any case
+    WEX_TEST_FIRMWARE=$fw bash "$SRC/installer/tests/update-in-use.sh" --debs "$debs" "$UPDATE_FROM-$fw" "$NAME-inuse-$fw" || in_use=1
     WEX_TEST_FIRMWARE=$fw bash "$SRC/installer/tests/update-install.sh" --times 2 --user --logs --debs "$debs" \
         "$UPDATE_FROM-$fw" "$NAME-updated-$fw" || return 1
     # shellcheck disable=SC2046   # the phases are words
     WEX_TEST_FIRMWARE=$fw WEX_SAFEMODE_BASELINE='' bash "$SRC/installer/tests/safe-mode.sh" "$NAME-updated-$fw" \
-        "$NAME-update-$fw" $(phases_of update)
+        "$NAME-update-$fw" $(phases_of update) && [ "$in_use" = 0 ]
 }
 run_job() {   # run_job STAGE FW
     local stage=$1 fw=$2 name test rc t0 source=$NAME-$fw mode=
@@ -253,6 +259,11 @@ run_job() {   # run_job STAGE FW
         done
     fi
 
+    if [ "$stage" = update ]; then   # and of the update in use
+        for f in "$VMTEST_DIR/$NAME-inuse-$fw"/in-use/*-fail.png "$VMTEST_DIR/$NAME-inuse-$fw"/in-use/journal.txt; do
+            [ -f "$f" ] && cp "$f" "$OUT/$name-$fw-in-use-$(basename "$f")"
+        done
+    fi
     for f in "$VMTEST_DIR/$test"/safe-mode/*-stuck-state*.txt; do   # B93: the guest's state when a phase failed
         [ -f "$f" ] && cp "$f" "$OUT/$name-$fw-$(basename "$f")"
     done

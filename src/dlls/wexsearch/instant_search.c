@@ -702,6 +702,7 @@ void instant_search_update(HWND edit, const WCHAR *text)
 
     /* the files and folders of your own folders come as they are found */
     if (g.job) search_stop(g.job);
+    g.job = NULL;
     search_criteria_init(&c);
     lstrcpynW(c.names, g.query, MAX_PATH);
     c.system_folders = FALSE;

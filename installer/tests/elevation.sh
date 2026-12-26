@@ -160,6 +160,7 @@ else RESULT+=$'\n'"not ok consent_dialog_answered: no dialog, or no Continue but
 echo "$RESULT" | tail -1
 
 "${V[@]}" shutdown "$TEST" --timeout 120 >/dev/null 2>&1 || true
+if ! running "$STATE/disk.qcow2" && attach ro >/dev/null 2>&1; then diag_busy_collect; detach; fi
 
 NOTOK=$(grep '^not ok ' <<<"$RESULT" || true)
 if [ -n "$NOTOK" ]; then echo "FAIL: enforced elevation on the installed machine:"; printf '%s\n' "$NOTOK"; exit 1; fi

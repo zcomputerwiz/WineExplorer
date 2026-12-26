@@ -6,6 +6,7 @@
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -30,6 +31,17 @@ class TestWexCommon(unittest.TestCase):
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_shell_registry_reader_accepts_relative_hive_paths(self):
+        helper = Path(__file__).resolve().with_name("lib") / "wex-common.sh"
+        for name in ('Jörg Müller', 'Ærø', 'Łódź', 'Иван', 'محمد', '名前', '😀',
+                     "O'Neil $ hive", '-hive', 'hive=name', 'hive\nname', '😀' * 63 + 'abc'):
+            with self.subTest(name=name):
+                (self.tmp / name).write_text('[Software]\n"Name"="値"\n', encoding='utf-8')
+                result = subprocess.run(
+                    ['sh', '-c', '. "$1"; wex_reg_section "$2" Software', 'sh', helper, name],
+                    cwd=self.tmp, capture_output=True, encoding='utf-8', check=True)
+                self.assertEqual(result.stdout, '"Name"="値"\n')
 
     def test_duplicate_key_uses_documented_default(self):
         """Duplicate keys indicate a malformed boot.conf -> use documented defaults."""

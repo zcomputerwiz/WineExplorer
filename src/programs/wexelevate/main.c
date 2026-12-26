@@ -125,11 +125,17 @@ static void __attribute__((format(printf, 2, 3))) consent_log( ULONGLONG id, con
     {
         HANDLE file = CreateFileW( CONSENT_LOG_FILE, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
                                    OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
+        char timed[sizeof(line) + 16];
+        SYSTEMTIME now;
         DWORD done;
 
         if (file != INVALID_HANDLE_VALUE)
         {
-            WriteFile( file, line, n + m, &done, NULL );
+            /* B278: when, to compare with the times of the consent windows' files */
+            GetLocalTime( &now );
+            n = snprintf( timed, sizeof(timed), "%02u:%02u:%02u.%03u %.*s", now.wHour, now.wMinute, now.wSecond,
+                          now.wMilliseconds, n + m, line );
+            WriteFile( file, timed, n, &done, NULL );
             CloseHandle( file );
         }
     }

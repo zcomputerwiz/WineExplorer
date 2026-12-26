@@ -177,6 +177,7 @@ printf '%s\n' "$GUEST_OUT"
 # a guest that never finished may be wedged: its state first (diag_on_fail stops the VM)
 [ "$done_seen" -eq 1 ] || diag_on_fail
 "${V[@]}" shutdown "$TEST" --timeout 120 >/dev/null 2>&1 || true
+if wait_off 30 && attach ro >/dev/null 2>&1; then diag_busy_collect; detach; fi
 
 # ---- the verdict ----
 

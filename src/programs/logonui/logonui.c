@@ -109,6 +109,8 @@ static RECT go_rect, help_rect, turnoff_rect;
 static BOOL classic;                       /* the Welcome screen has made way for it: a black screen */
 static unsigned int sas_presses;
 static HWND classic_dialog;                /* while a logon typed in it runs */
+/* more than the 127 of the classic dialog and of Setup: a password set with a Linux tool can be longer */
+#define PASSWORD_EDIT_CHARS 255
 static char classic_secret[512];
 static BOOL classic_typed, classic_answered;   /* a password was typed; it went to PAM */
 static WCHAR classic_name[WEX_LOGON_NAME_MAX];  /* the account's name as Winlogon remembers it */
@@ -838,20 +840,38 @@ static void cancel_logon( void )
     if (was_selected) reset_keyboard_layout();
 }
 
+/* as XP: the tile stays open and shows its balloon; LightDM needs a new authentication */
+static void wrong_password( void )
+{
+    DWORD sequence;
+
+    EnableWindow( password_edit, TRUE );
+    if (selected < 0) return;
+    WexGreeterAuthenticate( pending_user, &sequence );
+    set_state( ASKING );
+    show_balloon();
+}
+
 static void send_password( void )
 {
-    WCHAR password[256];
+    WCHAR password[PASSWORD_EDIT_CHARS + 1];
     char secret[512];
+    BOOL sent;
 
     if (state != ASKING || !IsWindowEnabled( password_edit )) return;
     GetWindowTextW( password_edit, password, ARRAY_SIZE(password) );
-    WideCharToMultiByte( CP_UTF8, 0, password, -1, secret, sizeof(secret), NULL, NULL );
+    sent = WideCharToMultiByte( CP_UTF8, WC_ERR_INVALID_CHARS, password, -1, secret, sizeof(secret), NULL, NULL ) != 0;
     SecureZeroMemory( password, sizeof(password) );
     SetWindowTextW( password_edit, L"" );
     hide_balloon();
     EnableWindow( password_edit, FALSE );   /* the tile stays open while LightDM checks */
-    WexGreeterRespond( secret );
+    if (sent) sent = !WexGreeterRespond( secret );
     SecureZeroMemory( secret, sizeof(secret) );
+    if (!sent)   /* LightDM still waits for an answer, and none comes from it */
+    {
+        WexGreeterCancel();
+        wrong_password();
+    }
 }
 
 /* ------------------------------------------------------------------ the classic dialog's logon */
@@ -878,7 +898,11 @@ static DWORD CALLBACK classic_logon( void *context, HWND dialog, const WCHAR *ty
         TRACE( "no account %s\n", debugstr_w( typed ) );
         return ERROR_LOGON_FAILURE;
     }
-    WideCharToMultiByte( CP_UTF8, 0, password, -1, classic_secret, sizeof(classic_secret), NULL, NULL );
+    if (!WideCharToMultiByte( CP_UTF8, WC_ERR_INVALID_CHARS, password, -1, classic_secret, sizeof(classic_secret), NULL, NULL ))
+    {
+        SecureZeroMemory( classic_secret, sizeof(classic_secret) );
+        return ERROR_LOGON_FAILURE;
+    }
     classic_typed = password[0] != 0;
     classic_answered = FALSE;
     classic_dialog = dialog;
@@ -923,7 +947,12 @@ static void handle_event( char *msg )
                     return;
                 }
                 classic_answered = TRUE;
-                WexGreeterRespond( classic_secret );
+                if (WexGreeterRespond( classic_secret ))
+                {
+                    WexGreeterCancel();
+                    classic_finish( ERROR_LOGON_FAILURE );
+                    return;
+                }
                 SecureZeroMemory( classic_secret, sizeof(classic_secret) );
             }
             else if (style == 1)                   /* secret: show the password box */
@@ -962,15 +991,7 @@ static void handle_event( char *msg )
             WexGreeterStartSession( chosen_session( FALSE ) );
             return;
         }
-        /* wrong password: XP keeps the tile open and shows its balloon; LightDM needs a new authentication */
-        EnableWindow( password_edit, TRUE );
-        if (selected >= 0)
-        {
-            DWORD sequence;
-            WexGreeterAuthenticate( pending_user, &sequence );
-            set_state( ASKING );
-            show_balloon();
-        }
+        wrong_password();
         return;
     }
     if (sscanf( msg, "session %u", &result ) == 1 && classic_dialog)
@@ -1116,6 +1137,7 @@ static LRESULT CALLBACK main_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         }
         password_edit = CreateWindowExW( 0, L"EDIT", NULL, WS_CHILD | ES_PASSWORD | ES_AUTOHSCROLL, 0, 0, 10, 10, hwnd,
                                          NULL, instance, NULL );
+        SendMessageW( password_edit, EM_LIMITTEXT, PASSWORD_EDIT_CHARS, 0 );
         SendMessageW( password_edit, WM_SETFONT, (WPARAM)font_edit, FALSE );
         SetWindowLongPtrW( password_edit, GWLP_USERDATA,
                            SetWindowLongPtrW( password_edit, GWLP_WNDPROC, (LONG_PTR)edit_proc ) );

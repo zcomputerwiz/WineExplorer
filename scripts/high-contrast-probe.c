@@ -10,6 +10,7 @@
  * "silent" SPIF_SENDCHANGE too. It does not put anything back: run it with "off" after it. The frame of a captioned window without a sizing
  * frame depends on the program's subsystem version (6 and later: as wide as a sizing frame).
  * Usage: high-contrast-probe.exe LOG [on|off [SCHEME [session|silent]]]
+ *        high-contrast-probe.exe LOG wait    until the taskbar is there and has its part of the work area; exit code 1 after a minute without
  * Build: x86_64-w64-mingw32-gcc -O2 -municode -o high-contrast-probe.exe high-contrast-probe.c -luxtheme -ldwmapi -lgdi32 -luser32 -ladvapi32
  *        -Wl,--major-subsystem-version,6,--minor-subsystem-version,0
  */
@@ -108,6 +109,20 @@ int wmain( int argc, WCHAR **argv )
     WNDCLASSW cls = { 0, proc };
 
     if (argc < 2 || !(out = _wfopen( argv[1], L"w" ))) return 1;
+    if (argc > 2 && !wcscmp( argv[2], L"wait" ))
+    {
+        for (start = GetTickCount(); GetTickCount() - start < 60000; Sleep( 200 ))
+        {
+            HWND tray = FindWindowW( L"Shell_TrayWnd", NULL );
+            RECT work;
+
+            SystemParametersInfoW( SPI_GETWORKAREA, 0, &work, 0 );
+            if (!tray || !IsWindowVisible( tray ) || work.bottom >= GetSystemMetrics( SM_CYSCREEN )) continue;
+            fprintf( out, "the taskbar is there after %lu ms\n", GetTickCount() - start );
+            return fclose( out );
+        }
+        return 1;
+    }
     state( "before" );
     if (argc > 2)
     {

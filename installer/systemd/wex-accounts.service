@@ -3,8 +3,12 @@
 [Unit]
 Description=Synchronize WineExplorer account authority
 ConditionPathExists=/etc/wineexplorer/accounts.map
+# an account that is made changes the files several times; with the default limit (5 starts in 10 s) systemd gives up the path unit for good (B357)
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
+# session 0 and the logon screen wait for it at start-up
+TimeoutStartSec=20
 ExecStart=/usr/local/libexec/wineexplorer/wex-accounts sync
 ExecStartPost=-/usr/bin/systemctl start --no-block wex-register-profiles.service

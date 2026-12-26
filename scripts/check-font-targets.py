@@ -20,8 +20,8 @@ def main():
     parser.add_argument('mappings', nargs='?', type=Path,
                         default=Path('/usr/local/share/wineexplorer/fonts/font-substitutes.reg'))
     args = parser.parse_args()
-    listing = subprocess.run(['fc-list', ':', 'family'], check=True, text=True, capture_output=True).stdout
-    missing = missing_families(args.mappings.read_text(), listing)
+    listing = subprocess.run(['fc-list', ':', 'family'], check=True, encoding='utf-8', capture_output=True).stdout
+    missing = missing_families(args.mappings.read_text(encoding='utf-8'), listing)
     if missing:
         print('Missing exact font families: ' + ', '.join(missing), file=sys.stderr)
         return 1

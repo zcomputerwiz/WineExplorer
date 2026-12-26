@@ -1336,6 +1336,8 @@ static FILETIME day_bound(const SYSTEMTIME *st, BOOL end)
     return ft;
 }
 
+static void search_finished(SEARCH_UI *ui);
+
 static void start_search(SEARCH_UI *ui)
 {
     static const WCHAR media_types[3][128] =
@@ -1416,6 +1418,7 @@ static void start_search(SEARCH_UI *ui)
     }
 
     if (ui->job) search_stop(ui->job);
+    ui->job = NULL;
     ui->found = 0;
     ui->job_id++;
     ui->searching[0] = 0;
@@ -1432,6 +1435,7 @@ static void start_search(SEARCH_UI *ui)
     build_page(ui);
     layout_pane(ui);
     character_play(ui, from == PAGE_MEDIA ? L"ImageSearching" : L"Searching", L"Searching");
+    if (!ui->job) search_finished(ui);   /* refused: too many searches still hang in a share that does not answer */
 }
 
 static void search_finished(SEARCH_UI *ui)
