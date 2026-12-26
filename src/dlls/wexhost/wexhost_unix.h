@@ -79,6 +79,9 @@ struct timesync_get_params { char servers[WEX_TIMESYNC_SERVERS_MAX + 64]; DWORD 
 struct timesync_set_params { char servers[WEX_TIMESYNC_SERVERS_MAX + 64]; DWORD err; };
 struct timesync_now_params { DWORD err; };
 struct appsvc_start_params { DWORD err; };
+struct update_status_params { WEX_UPDATE_STATUS status; DWORD err; };
+struct update_settings_params { DWORD mode, day, hour; char message[512]; DWORD err; };
+struct update_action_params { DWORD value, err; };
 struct user_get_params { WEX_USER info; DWORD err; };
 
 struct net_get_status_params { WEX_NET_STATUS status; DWORD err; };

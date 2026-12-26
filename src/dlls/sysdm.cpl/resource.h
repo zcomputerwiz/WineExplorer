@@ -25,6 +25,7 @@
 #include <winbase.h>
 #include <winuser.h>
 #include <commctrl.h>
+#include <wexupdate_page.h>
 
 #define IDS_CPL_NAME        1
 #define IDS_CPL_INFO        2
@@ -32,6 +33,10 @@
 
 #define ICO_MAIN            100
 #define IDB_WINLOGO         101
+#define ICO_UPDATE_MAIN     102
+#define ICO_UPDATE_OK       103
+#define ICO_UPDATE_WARN     104
+#define ICO_UPDATE_OFF      105
 
 /* Dialogs */
 #define IDD_GENERAL         1001
@@ -45,6 +50,7 @@
 #define IDD_COMPNAME_MORE   1009
 #define IDD_JOIN_CREDS      1010
 #define IDD_JOIN_ERROR      1011
+#define IDD_AUTOUPDATE      1012
 /* the Network Identification Wizard */
 #define IDD_NETID_WELCOME   1020
 #define IDD_NETID_USAGE     1021

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright 2026 WineExplorer contributors
- * Shared PE dispatcher for NetworkManager, UPower, logind and sound server state invalidations.
+ * Shared PE dispatcher for NetworkManager, UPower, logind, update service and sound server state invalidations.
  */
 #include <stdarg.h>
 #include <windef.h>
@@ -8,7 +8,7 @@
 #include <winuser.h>
 #include "wexhost_unix.h"
 
-#define HOST_CHANGES (WEX_HOST_CHANGE_NETWORK | WEX_HOST_CHANGE_POWER | WEX_HOST_CHANGE_SLEEP)
+#define HOST_CHANGES (WEX_HOST_CHANGE_NETWORK | WEX_HOST_CHANGE_POWER | WEX_HOST_CHANGE_SLEEP | WEX_HOST_CHANGE_UPDATE)
 
 static SRWLOCK lifetime = SRWLOCK_INIT, listeners_lock = SRWLOCK_INIT;
 static struct listener { HWND window; UINT message; DWORD changes, generation; } listeners[16];

@@ -9,6 +9,7 @@ SOURCES = \
     trayvol_dialog.c \
     powertray.c \
     powerpolicy.c \
+    updatetray.c \
     audio_backend.c \
     power_backend.c \
     stobject.rc
