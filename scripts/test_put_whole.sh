@@ -156,6 +156,20 @@ fresh_dmrc() {
 }
 whole "wex-session-choice --fallback" "$D/home/.dmrc" sh -c 'PATH=$2/bin:$PATH HOME=$2/home USER=somebody WEX_BOOTMODE_HELPER=$2/bin/bootmode sh "$1/wex-session-choice.sh" --fallback wine-explorer' sh "$S" "$D"
 
+# without the library, and with a broken one, the account's choice still reaches AccountsService (busctl here writes down what it is asked)
+cp "$S/wex-session-choice.sh" "$T/wex-session-choice.sh"
+for broken in none "" "wex_put_output() { if" "exit 3"; do
+    rm -rf "$D"; mkdir "$D"; fresh_dmrc; rm -f "$T/broken/wex-common.sh"
+    [ "$broken" = none ] || printf '%s' "$broken" > "$T/broken/wex-common.sh"
+    printf '#!/bin/sh\necho "$*" >> "%s/calls"\ncase "$*" in *FindUserByName*) echo "o \\"/user\\"" ;; esac\n' "$D" > "$D/bin/busctl"
+    cp "$D/home/.dmrc" "$T/dmrc"
+    if PATH="$D/bin:$PATH" HOME="$D/home" USER=somebody WEX_LIB_DIR="$T/broken" WEX_BOOTMODE_HELPER="$D/bin/bootmode" \
+           sh "$T/wex-session-choice.sh" --fallback wine-explorer > "$T/out" 2>&1 &&
+       grep -q 'SetXSession s wine-explorer$' "$D/calls" && grep -q 'the next logon of somebody starts wine-explorer' "$T/out" && cmp -s "$T/dmrc" "$D/home/.dmrc"; then
+        pass "wex-session-choice --fallback, the library: '$broken'"
+    else fail "wex-session-choice --fallback, the library: '$broken': $(cat "$T/out")"; fi
+done
+
 FRESH=fresh_log
 fresh_log() { mkdir "$D/windir"; printf 'Service Pack 3\r\nLoaded driver x\r\n' > "$D/windir/ntbtlog.txt"; printf 'loop 1 0 - Live 0x0\n' > "$D/modules"; }
 # (only the conversion replaces the file; the lines of this start are appended, so the new file is not one fixed text: cut off at the append)

@@ -18,8 +18,14 @@
 #               Not in Safe Mode, whose logons never change the choice.
 # The WEX_SESSION_CHOICE_* and WEX_BOOTMODE_HELPER variables let scripts/test_safemode.py point it elsewhere.
 # the shared library (scripts/lib/wex-common.sh): installed, else next to this script in the repository
-for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/lib/wex-common.sh"; do [ -r "$wex_lib" ] && break; done
-. "$wex_lib"
+# Only the files need it. --fallback, the way out of a Wayland session that does not start, and --restore have to reach AccountsService
+# without it too, so a library that is missing or broken (an update that was cut off) does not end this script, as "." would in sh.
+for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/lib/wex-common.sh"; do
+    # (tried in a shell of its own first)
+    if [ -r "$wex_lib" ] && ( . "$wex_lib" && command -v wex_put_output ) >/dev/null 2>&1; then . "$wex_lib"; break; fi
+done
+command -v wex_put_output >/dev/null 2>&1 ||
+    wex_put_output() { echo "wex-session-choice: no shared library: $1 is not written" >&2; return 1; }
 users_dir=${WEX_SESSION_CHOICE_USERS:-/var/lib/AccountsService/users}
 run_dir=${WEX_SESSION_CHOICE_RUN:-/run/wineexplorer/session-choice}
 lightdm_conf=${WEX_SESSION_CHOICE_LIGHTDM:-/etc/lightdm}
