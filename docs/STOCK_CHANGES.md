@@ -12800,3 +12800,18 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   a detached thread so the call returns at once without adding a second D-Bus client to user32.
 - Test: `dlls/user32/tests/winstation.c` (`test_lock_workstation`), 64- and 32-bit.
   Not tested against a live LightDM session (none in WSL).
+
+## shell32: Folder Properties counts size, size on disk and contents on a worker thread (2026-12-26)
+
+- `dlls/shell32/shresdef.h`, `dlls/shell32/shell32.rc`: added `IDC_FPROP_CONTAINS_LABEL` / `IDC_FPROP_CONTAINS`
+  and `Size on disk:` (`IDC_FPROP_SIZEONDISK_LABEL` / `IDC_FPROP_SIZEONDISK`) to `IDD_FOLDER_PROPERTIES`, shifting
+  `Created:` and `Attributes:` down cleanly (height 155 -> 185).
+- `dlls/shell32/shlview_cmenu.c`: replaced `(unknown)` and the `TODO` with an iterative background worker thread
+  counting files, folders, logical size and cluster-rounded size on disk for a folder or multiple selected items
+  (`CF_HDROP` count > 1). Posts throttled incremental updates (`WM_APP + 1`) while counting, skips
+  `FILE_ATTRIBUTE_REPARSE_POINT` (does not follow links out of the folder) and unreadable directories. Closing the
+  page sets the stop flag, clears `hwnd` under `cs`, and releases the UI ref without waiting on the thread so a
+  dead network folder cannot freeze closing the dialog.
+- Note: `docs/UI_BLOCKING.md` referenced by the work order does not exist in this repository.
+- Test: `dlls/shell32/tests/shlview.c` (`test_folder_properties`), 64- and 32-bit. Unreadable-folder skip was not
+  tested as root (root bypasses chmod 000) and a dead network share was not simulated.
