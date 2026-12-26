@@ -6,6 +6,20 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## shell32: drive General Properties page (Wine branch `copilot/open-steps-3`, 2026-12-26)
+
+* `dlls/shell32/shfldr_mycomp.c`, `shlview_cmenu.c`, `shellord.c`, `shell32.rc`, `shresdef.h`, `shell32_main.h`: added
+  Windows XP's General tab (`IDD_DRIVE_PROPERTIES`) for drive roots in My Computer and via `SHObjectProperties`.
+* Queries `GetVolumeInformationW` and `GetDiskFreeSpaceExW` on a background thread (refcounted non-blocking cancel on
+  `WM_DESTROY`/`PSPCB_RELEASE`) so dead drives never block opening or closing the page.
+* Enables the volume label edit box only when volume info succeeds, the volume is not read-only, the drive type is
+  fixed/removable/RAM disk, and the file system is NTFS (matching Wine's `set_volume_label` support); applies changes via
+  `SetVolumeLabelW`. Reuses `drive_type_name`, `SHELL32_FormatNumber`, and `StrFormatByteSizeW`.
+* Draws a DPI-scaled 3D oval pie chart (`WM_DRAWITEM`, blue used / magenta free / gray unavailable) and color swatches;
+  shows `Drive <letter>`, disables `Disk Cleanup`, and disables the two XP checkboxes (`Compress drive to save disk space`,
+  `Allow Indexing Service to index this disk for fast file searching`).
+* Test: `scripts/drive-props-probe.c` (64-bit and 32-bit; screenshots at 96 and 144 DPI). Always on.
+
 ## shell32: folder size, size on disk, and contains count in Properties (Wine branch `copilot/open-steps-3`, 2026-12-26)
 
 * `dlls/shell32/shlview_cmenu.c`, `shell32.rc`, `shresdef.h`, `shell32_main.h`: replaced the `(unknown)` placeholder on
