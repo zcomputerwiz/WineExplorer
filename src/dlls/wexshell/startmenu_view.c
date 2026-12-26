@@ -43,6 +43,7 @@
 #include "restrictions.h"
 #include "wextheme.h"
 #include "wexpower.h"
+#include "desktop_pictures.h"
 #include "desktop_view.h"
 #include "shellfolders.h"
 #include "shellres.h"
@@ -472,6 +473,7 @@ static HICON get_file_icon(const WCHAR *file_path, int size, BOOL *generic)
     if (!hIcon)
     {
         memset(&sfi, 0, sizeof(sfi));
+        desktop_picture_wait_for_target(file_path);
         if (SHGetFileInfoW(file_path, 0, &sfi, sizeof(sfi), SHGFI_ICON | SHGFI_SMALLICON) && sfi.hIcon)
         {
             /* shell32 has a picture for a missing target too */

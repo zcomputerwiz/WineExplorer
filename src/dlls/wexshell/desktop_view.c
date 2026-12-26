@@ -46,6 +46,7 @@
 #include "restrictions.h"
 #include "wextheme.h"
 #include <wincodec.h>
+#include "desktop_pictures.h"
 #include "desktop_view.h"
 #include "linux_windows.h"
 #include "path_job.h"
@@ -66,6 +67,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 #define IDT_DESKTOP_WALLPAPER 2
 #define IDT_DESKTOP_ACTIONS 3
 #define IDT_DESKTOP_CHANGED 4
+#define IDT_DESKTOP_PICTURES 5
 #ifndef WM_DPICHANGED
 #define WM_DPICHANGED 0x02E0
 #endif
@@ -452,19 +454,22 @@ failed:
     return NULL;
 }
 
-static void free_all_items(void)
+static void free_items(DESKTOP_ITEM **items, int count)
 {
     int i;
-    for (i = 0; i < g_desktop_view.item_count; i++)
+
+    for (i = 0; i < count; i++)
     {
-        if (g_desktop_view.items[i])
-        {
-            if (g_desktop_view.items[i]->icon)
-                DestroyIcon(g_desktop_view.items[i]->icon);
-            free(g_desktop_view.items[i]);
-        }
+        desktop_picture_release(items[i]->picture);
+        if (items[i]->icon) DestroyIcon(items[i]->icon);
+        free(items[i]);
     }
-    free(g_desktop_view.items);
+    free(items);
+}
+
+static void free_all_items(void)
+{
+    free_items(g_desktop_view.items, g_desktop_view.item_count);
     g_desktop_view.items = NULL;
     g_desktop_view.item_count = 0;
     g_desktop_view.item_capacity = 0;
@@ -486,21 +491,6 @@ static void next_cell(int *row, int *col)
     }
 }
 
-/* the picture of 48 pixels, in place of the large icon drawn larger */
-static void use_extra_large_icon(SHFILEINFOW *info)
-{
-    IImageList *list;
-    HICON icon = NULL;
-
-    if (FAILED(SHGetImageList(SHIL_EXTRALARGE, &IID_IImageList, (void **)&list))) return;
-    if (SUCCEEDED(IImageList_GetIcon(list, info->iIcon, ILD_NORMAL, &icon)) && icon)
-    {
-        DestroyIcon(info->hIcon);
-        info->hIcon = icon;
-    }
-    IImageList_Release(list);
-}
-
 struct desktop_entry
 {
     DESKTOP_ITEM_TYPE type;
@@ -508,7 +498,16 @@ struct desktop_entry
     WCHAR type_name[80];
     ULONGLONG size;
     FILETIME modified;
+    const struct desktop_kind *kind;
+};
+
+/* the picture of a folder, or of the files with an extension */
+struct desktop_kind
+{
+    struct desktop_kind *next;
+    BOOL folder;
     HICON icon;
+    WCHAR extension[MAX_PATH];
 };
 
 struct desktop_listing
@@ -516,7 +515,9 @@ struct desktop_listing
     WCHAR path[MAX_PATH];
     struct desktop_entry *entries;
     size_t count;
+    struct desktop_kind *kinds;
     int icon_size;
+    BOOL asked;     /* for the files' own pictures, when it was shown first */
     BOOL show_hidden, show_super_hidden, complete;
     BOOL users;     /* the user's own folder, which can be on a share */
     BOOL missing;   /* complete, but the folder is not there, or there is nothing at all in the user's own, as in the place of a
@@ -534,17 +535,38 @@ static struct desktop_folder
 static void free_listing(void *arg)
 {
     struct desktop_listing *list = arg;
-    size_t i;
+    struct desktop_kind *kind;
 
     if (!list) return;
-    for (i = 0; i < list->count; i++)
-        if (list->entries[i].icon) DestroyIcon(list->entries[i].icon);
+    while ((kind = list->kinds))
+    {
+        list->kinds = kind->next;
+        if (kind->icon) DestroyIcon(kind->icon);
+        free(kind);
+    }
     free(list->entries);
     free(list);
 }
 
+static const struct desktop_kind *get_desktop_kind(struct desktop_listing *list, const WCHAR *name, DWORD attributes)
+{
+    BOOL folder = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    const WCHAR *extension = folder ? L"" : PathFindExtensionW(name);
+    struct desktop_kind *kind;
+
+    for (kind = list->kinds; kind; kind = kind->next)
+        if (kind->folder == folder && CompareStringOrdinal(kind->extension, -1, extension, -1, TRUE) == CSTR_EQUAL) return kind;
+    if (!(kind = calloc(1, sizeof(*kind)))) return NULL;
+    kind->folder = folder;
+    lstrcpynW(kind->extension, extension, ARRAY_SIZE(kind->extension));
+    kind->icon = desktop_kind_picture(name, attributes, list->icon_size);
+    kind->next = list->kinds;
+    return list->kinds = kind;
+}
+
 static HANDLE watch_again;   /* for watch_desktop: a folder was not found */
 
+/* Only the folder itself is read here: the picture of a shortcut is in its target, which may not answer (desktop_pictures.c). */
 static void read_desktop_directory(void *arg)
 {
     struct desktop_listing *list = arg;
@@ -599,17 +621,14 @@ static void read_desktop_directory(void *arg)
             entry->type = DESKTOP_ITEM_FILE;
 
         ZeroMemory(&sfi, sizeof(sfi));
-        SHGetFileInfoW(full_path, fd.dwFileAttributes, &sfi, sizeof(sfi),
-                       SHGFI_ICON | SHGFI_LARGEICON | SHGFI_DISPLAYNAME | SHGFI_TYPENAME);
-        if (sfi.hIcon && list->icon_size > GetSystemMetrics(SM_CXICON))
-            use_extra_large_icon(&sfi);
+        SHGetFileInfoW(full_path, fd.dwFileAttributes, &sfi, sizeof(sfi), SHGFI_DISPLAYNAME | SHGFI_TYPENAME);
 
         lstrcpynW(entry->path, full_path, MAX_PATH);
         lstrcpynW(entry->name, sfi.szDisplayName[0] ? sfi.szDisplayName : fd.cFileName, MAX_PATH);
         lstrcpynW(entry->type_name, sfi.szTypeName, ARRAY_SIZE(entry->type_name));
         entry->size = entry->type == DESKTOP_ITEM_FOLDER ? 0 : ((ULONGLONG)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
         entry->modified = fd.ftLastWriteTime;
-        entry->icon = sfi.hIcon;
+        entry->kind = get_desktop_kind(list, fd.cFileName, fd.dwFileAttributes);
     } while (FindNextFileW(hFind, &fd));
 
     list->complete = GetLastError() == ERROR_NO_MORE_FILES;
@@ -1018,6 +1037,97 @@ done:
     free(placed);
 }
 
+/* The picture an item had stays until the new one has come, when the file is as it was. A picture that is still waited for is not asked
+ * for again, or a target that does not answer would be asked at each refresh. */
+static void ask_for_picture(DESKTOP_ITEM *item, const struct desktop_entry *entry, const struct desktop_listing *list,
+                            DESKTOP_ITEM **old_items, int old_count)
+{
+    BOOL known = FALSE;
+    int i;
+
+    for (i = 0; i < old_count && !same_item(item, old_items[i]); i++) {}
+    if (i < old_count && old_items[i]->type == item->type && old_items[i]->size == item->size &&
+        (item->type == DESKTOP_ITEM_FOLDER || !CompareFileTime(&old_items[i]->modified, &item->modified)))
+    {
+        item->icon = old_items[i]->icon;
+        item->picture = old_items[i]->picture;
+        old_items[i]->icon = NULL;
+        old_items[i]->picture = NULL;
+        known = list->asked;
+    }
+    if (!item->icon && entry->kind && entry->kind->icon) item->icon = CopyIcon(entry->kind->icon);
+    if (known) return;
+    if (item->picture && desktop_picture_size(item->picture) != list->icon_size)
+    {
+        desktop_picture_release(item->picture);
+        item->picture = NULL;
+    }
+    if (!item->picture) item->picture = desktop_picture_ask(item->target_path, item->type == DESKTOP_ITEM_SHORTCUT, list->icon_size);
+}
+
+/* The pictures that have come: only their own cells are drawn again, and the items stay, so that nothing the user does ends. TRUE while
+ * others are waited for. */
+static BOOL collect_pictures(BOOL *fresh)
+{
+    BOOL pending = FALSE;
+    int i;
+
+    for (i = 0; i < g_desktop_view.item_count; i++)
+    {
+        DESKTOP_ITEM *item = g_desktop_view.items[i];
+        HICON icon;
+
+        if (!item->picture) continue;
+        if (!desktop_picture_take(item->picture, &icon))
+        {
+            pending = TRUE;
+            continue;
+        }
+        desktop_picture_release(item->picture);
+        item->picture = NULL;
+        *fresh = TRUE;
+        if (!icon) continue;
+        if (item->icon) DestroyIcon(item->icon);
+        item->icon = icon;
+        TRACE("Own picture of Desktop item %s\n", debugstr_w(item->target_path));
+        invalidate_screen_rect(&item->bounds);
+    }
+    return pending;
+}
+
+/* until: how long this may wait, so that the first drawing has the pictures that come at once; when none comes for a while they are
+ * those that hang */
+static void check_desktop_pictures(ULONGLONG until, BOOL fresh)
+{
+    static ULONGLONG since;
+    ULONGLONG last = GetTickCount64();
+
+    for (;;)
+    {
+        BOOL arrived = FALSE, pending;
+        ULONGLONG now;
+
+        desktop_pictures_start();
+        pending = collect_pictures(&arrived);
+        now = GetTickCount64();
+        if (arrived)
+        {
+            fresh = TRUE;
+            last = now;
+        }
+        if (!pending)
+        {
+            since = 0;
+            KillTimer(g_desktop_view.hwnd, IDT_DESKTOP_PICTURES);
+            return;
+        }
+        if (now >= until || now - last >= 200) break;
+        Sleep(5);
+    }
+    if (!SetTimer(g_desktop_view.hwnd, IDT_DESKTOP_PICTURES, path_job_poll_delay(&since, fresh), NULL))
+        WARN("Could not schedule the desktop's pictures\n");
+}
+
 static void show_desktop_listings(void)
 {
     DESKTOP_ITEM **old_items;
@@ -1059,32 +1169,28 @@ static void show_desktop_listings(void)
 
     for (i = 0; i < ARRAY_SIZE(desktop_folders); ++i)
     {
-        const struct desktop_listing *list = desktop_folders[i].visible;
+        struct desktop_listing *list = desktop_folders[i].visible;
         size_t j;
         if (!list) continue;
         for (j = 0; j < list->count; ++j)
         {
             const struct desktop_entry *entry = &list->entries[j];
-            DESKTOP_ITEM *item = add_desktop_item(entry->type, entry->name, entry->path,
-                                                  entry->icon ? CopyIcon(entry->icon) : NULL, col, row);
+            DESKTOP_ITEM *item = add_desktop_item(entry->type, entry->name, entry->path, NULL, col, row);
             if (!item) continue;
             item->size = entry->size;
             item->modified = entry->modified;
             lstrcpyW(item->type_name, entry->type_name);
+            ask_for_picture(item, entry, list, old_items, old_count);
             TRACE("Published Desktop item %s\n", debugstr_w(entry->path));
             next_cell(&row, &col);
         }
+        list->asked = TRUE;
     }
 
     place_items(old_items, old_count);
     g_desktop_view.placed_cx = g_desktop_view.grid_cx;
     g_desktop_view.placed_cy = g_desktop_view.grid_cy;
-    for (i = 0; i < old_count; i++)
-    {
-        if (old_items[i]->icon) DestroyIcon(old_items[i]->icon);
-        free(old_items[i]);
-    }
-    free(old_items);
+    free_items(old_items, old_count);
     InvalidateRect(g_desktop_view.hwnd, NULL, TRUE);
 }
 
@@ -1122,7 +1228,9 @@ static void check_desktop_listings(DWORD budget, BOOL redraw)
         since = 0;
         KillTimer(g_desktop_view.hwnd, IDT_DESKTOP_FOLDERS);
     }
-    if (redraw) show_desktop_listings();
+    if (!redraw) return;
+    show_desktop_listings();
+    check_desktop_pictures(until, TRUE);
 }
 
 static void clear_desktop_folder(struct desktop_folder *folder)
@@ -2967,6 +3075,11 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             check_wallpaper(0);
             return 0;
         }
+        if (wparam == IDT_DESKTOP_PICTURES)
+        {
+            check_desktop_pictures(0, FALSE);
+            return 0;
+        }
         if (wparam == IDT_DESKTOP_FOLDERS)
         {
             if (!user_is_busy()) check_desktop_listings(0, FALSE);
@@ -2993,7 +3106,9 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         desktop_notify = 0;
         KillTimer(hwnd, IDT_DESKTOP_CHANGED);
         refresh_pending = FALSE;
+        KillTimer(hwnd, IDT_DESKTOP_PICTURES);
         free_all_items();
+        desktop_pictures_stop();
         g_desktop_view.hwnd = NULL;
         return 0;
 

@@ -11,9 +11,12 @@
 # 2. It hangs when the shell starts (scripts/ui-freeze-preload.c holds it at one entry; the Public Desktop waits too, Wine lists folders
 #    under one lock): the taskbar is there, and when the folder answers all icons come to their places by themselves.
 # 3. With large icons (Display Properties, 48 pixels) the cells grow and the order of the icons stays.
-# 4. A shortcut on the desktop points to a folder that does not answer when the shell starts: the taskbar, the special icons and the
-#    public file are there. (Its desktop.ini is read by a thread; Wine's lock for .ini files must not be held meanwhile, B388.) The user's
-#    own files come when it answers, not before (B389).
+# 4. Shortcuts on the desktop point to a folder and to a program that do not answer when the shell starts:
+#    - the taskbar is there
+#    - within 2 seconds the other files are there with their own pictures, and the dead shortcuts with a general one (B389)
+#    - a shortcut that is made meanwhile gets its own picture (shell32's lock for its pictures must not be held by the dead program)
+#    - when they answer, their pictures come by themselves; a drag goes on and a menu stays open meanwhile
+#    - F5 while they hang again leaves every picture as it is
 # 5. A first logon while the Desktop hangs: the taskbar is there. (The shell makes "My Pictures" and the like then, on its own thread;
 #    Wine must not list all folders under one lock, B383.)
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL.
@@ -24,7 +27,7 @@ SELF_DIR=$(cd "$(dirname "$0")" && pwd)
 [ ! -e "$WINEPREFIX" ] || { echo "refusing to run: $WINEPREFIX exists (it is made new and removed)"; exit 2; }
 . "$SELF_DIR/lib-lab-tools.sh"
 own_x11_dir "$@"
-need_tools Xvfb xdotool xwininfo import gcc x86_64-w64-mingw32-gcc
+need_tools Xvfb xdotool import convert gcc x86_64-w64-mingw32-gcc
 mkdir -p "$OUT"; rm -rf "$OUT/display" "$OUT"/*.png "$OUT/gate" "$OUT/stalls.log" "$OUT/shell.log"
 gcc -Wall -fPIC -shared -o "$OUT/preload.so" "$SELF_DIR/../ui-freeze-preload.c" -ldl >"$OUT/build.log" 2>&1 || tool_failed ui-freeze-preload "$OUT/build.log"
 x86_64-w64-mingw32-gcc -municode -o "$OUT/probe.exe" "$SELF_DIR/../ui-freeze-probe.c" -lole32 -luuid -lgdi32 >"$OUT/build.log" 2>&1 ||
@@ -62,14 +65,18 @@ drawn() { [ "$(import -window root -crop "81x81+$((81 * $1))+$((81 * $2))" +repa
 cell() { import -window root -crop "81x81+$((81 * $1))+$((81 * $2))" +repage -depth 8 rgb:- | sha256sum | cut -c1-16; }
 stored() { ./wine reg query "$KEY" /v "$1" 2>/dev/null | tr -d '\r' | awk '/REG_SZ/ { print $NF }'; }
 away() { xdotool mousemove 900 500; sleep 0.3; }
-# start_shell [HELD]: with what hangs while the gate is there
+# how many colours the place of the Start button has: 1 without a taskbar
+start_button() { import -window root -crop 60x24+0+775 +repage -format %k info:-; }
+# start_shell [HELD [quick]]: with what hangs while the gate is there; quick: without waiting for the pictures
 start_shell() {
     (LD_PRELOAD="$OUT/preload.so" WEX_FREEZE_PATH=$(realpath -m "${1:-$D/zz-hold}") WEX_FREEZE_GATE="$OUT/gate" WEX_FREEZE_LOG="$OUT/stalls.log" \
         timeout 900 ./wine explorer.exe /desktop=Default,1280x800 /shell >>"$OUT/shell.log" 2>&1 &)
-    till 240 'xwininfo -root -tree 2>/dev/null | grep -q "\"explorer.exe\".* 1280x[2-9][0-9]+"' || { bad "no taskbar"; return 1; }
-    sleep 4; away
+    # the Start button is drawn (the desktop's own window is there earlier)
+    till 240 '[ "$(start_button)" -gt 3 ]' || { bad "no taskbar"; return 1; }
+    [ "$2" = quick ] || { sleep 4; away; }
 }
-stop_shell() { ./server/wineserver -k; timeout 30 ./server/wineserver -w; sleep 1; }
+# the old windows can stay on the screen for a moment after the server has gone
+stop_shell() { ./server/wineserver -k; timeout 30 ./server/wineserver -w; till 40 '[ "$(start_button)" = 1 ]' || bad "the old taskbar stays"; sleep 1; }
 
 # the first start makes the folders of a first logon ("My Pictures" and the like), which reads folders on the shell's own thread
 start_shell || { echo "FAIL x11 desktop-late"; exit 1; }
@@ -152,20 +159,64 @@ big() { [ "$(import -window root -crop "97x97+$((97 * $1))+$((97 * $2))" +repage
 big 0 5 && big 6 4 && big 0 6 && big 9 2 && ! big 5 4 && ok "with large icons the cells grow and the order stays" || bad "large icons are in the wrong cells"
 [ "$(stored Grid) $(stored "$B")" = "97,97 582,388" ] && ok "their places are stored in the new measure" || bad "stored: $(stored Grid), $(stored "$B")"
 
-# a shortcut to a folder that does not answer
+# shortcuts to a folder and a program that do not answer; small icons again, and places of their own
 stop_shell
-mkdir -p "$OUT/stalled/target"; link="$D/dead.lnk"
-lab_step link ./wine "$OUT/probe.exe" link "Z:${link//\//\\}" "Z:${OUT//\//\\}\\stalled\\target"
-place "c:\\users\\$ME\\desktop\\dead.lnk" 679,291; timeout 30 ./server/wineserver -w
+rm "$D/late-b.txt" "$P/public.txt"
+lab_step small ./wine reg add 'HKCU\Control Panel\Desktop\WindowMetrics' /v "Shell Icon Size" /t REG_SZ /d 32 /f
+lab_step places ./wine reg delete "$KEY" /f
+mkdir -p "$OUT/stalled/target"; cp "$WINEPREFIX/drive_c/windows/notepad.exe" "$OUT/stalled/program.exe"
+Z="Z:${OUT//\//\\}\\stalled"
+link() { lab_step "link-$1" ./wine "$OUT/probe.exe" link "C:\\users\\$ME\\Desktop\\$1.lnk" "$2" "${3:-$2}"; }
+link good 'C:\windows\regedit.exe'; link new 'C:\windows\system32\taskmgr.exe'
+link deadfolder "$Z\\target" folder; link deadprogram "$Z\\program.exe"
+for i in 1 2 3 4 5; do cp "$D/deadfolder.lnk" "$D/more$i.lnk"; done
+# the toolbar asks for its picture too, on a thread of its own
+Q="$WINEPREFIX/drive_c/users/$ME/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch"
+mkdir -p "$Q"; cp "$D/deadprogram.lnk" "$Q/dead.lnk"
+n=5; place Grid 81,81
+for i in good new deadfolder deadprogram; do place "c:\\users\\$ME\\desktop\\$i.lnk" $((81 * n++)),0; done
+place "$A" 405,324; timeout 30 ./server/wineserver -w
+# what everything looks like when all answer
+start_shell "$OUT/stalled"; import -window root "$OUT/link-all.png"
+good=$(cell 5 0) new=$(cell 6 0) folder=$(cell 7 0) program=$(cell 8 0) text=$(cell 5 4)
+# the upper part of a cell is the picture alone
+picture() { import -window root -crop "81x40+$((81 * $1))+$((81 * $2))" +repage -depth 8 rgb:- | sha256sum | cut -c1-16; }
+[ "$({ picture 5 0; picture 6 0; picture 7 0; picture 8 0; } | sort -u | wc -l)" = 4 ] && ok "four shortcuts have four pictures" ||
+    bad "the shortcuts look alike when everything answers"
+stop_shell
+mv "$D/new.lnk" "$OUT/new.lnk"
 : >"$OUT/stalls.log"; touch "$OUT/gate"
-if start_shell "$OUT/stalled"; then
-    import -window root "$OUT/link-held.png"
-    grep -q '/stalled/' "$OUT/stalls.log" && big 0 1 && big 0 4 && big 0 6 && big 9 2 &&
-        ok "the taskbar, the special icons and the public file are there while a shortcut's folder does not answer" ||
-        bad "wrong icons while a shortcut's folder does not answer (held: $(head -3 "$OUT/stalls.log" | tr '\n' ';'))"
+if start_shell "$OUT/stalled" quick; then
+    began=$(date +%s%N)
+    # one picture of the screen, judged afterwards: each takes a while
+    sleep 1.2; import -window root "$OUT/link-held.png"; ms=$((($(date +%s%N) - began) / 1000000))
+    shot() { convert "$OUT/link-held.png" -crop "81x81+$((81 * $1))+$((81 * $2))" +repage -depth 8 rgb:- | sha256sum | cut -c1-16; }
+    [ "$(shot 5 0) $(shot 5 4)" = "$good $text" ] && [ $ms -lt 2000 ] && drawn 0 0 && drawn 0 4 &&
+        ok "the files beside dead shortcuts are there with their own pictures ($ms ms after the taskbar)" ||
+        bad "the files beside dead shortcuts after $ms ms (held: $(head -3 "$OUT/stalls.log" | tr '\n' ';'))"
+    grep -q '/stalled/' "$OUT/stalls.log" && drawn 7 0 && drawn 8 0 && [ "$(cell 7 0)" != "$folder" ] && [ "$(cell 8 0)" != "$program" ] &&
+        ok "the dead shortcuts have a general picture" || bad "the dead shortcuts' pictures while nothing answers"
+    # the text to column 10, row 2, with a stop on the way while the dead ones answer
+    mv "$OUT/new.lnk" "$D/new.lnk"
+    till 20 '[ "$(cell 6 0)" = "$new" ]' && ok "a shortcut made meanwhile gets its own picture" || bad "a shortcut made meanwhile has no picture of its own"
+    n=$(awk '{ print $1 }' "$OUT/stalls.log" | sort -u | wc -l)
+    [ $n -le 2 ] && ok "seven shortcuts on the desktop and one in Quick Launch to one dead place hold $n thread(s)" ||
+        bad "seven shortcuts on the desktop and one in Quick Launch to one dead place hold $n threads"
+    xdotool mousemove 445 349 mousedown 1; sleep 0.2; xdotool mousemove 600 400; sleep 0.3
     rm "$OUT/gate"
-    till 40 'big 7 3'; sleep 1; import -window root "$OUT/link-there.png"
-    big 0 5 && big 6 4 && big 7 3 && ok "and the user's files when it answers" || bad "the user's files do not come when a shortcut's folder answers"
+    till 20 '[ "$(cell 7 0) $(cell 8 0)" = "$folder $program" ]' && ok "their own pictures come when they answer" || bad "the pictures do not come when the targets answer"
+    xdotool mousemove 850 187; sleep 0.2; xdotool mouseup 1; sleep 0.5; away; xdotool click 1; sleep 0.5; away
+    [ "$(cell 10 2)" = "$text" ] && ! drawn 5 4 && ok "a drag goes on meanwhile" || bad "the drag ended when the pictures came"
+    touch "$OUT/gate"; : >"$OUT/stalls.log"
+    xdotool key F5; till 20 'grep -q /stalled/ "$OUT/stalls.log"' || bad "F5 does not ask for the pictures again"
+    sleep 1.5; import -window root "$OUT/link-again.png"
+    [ "$(cell 5 0) $(cell 6 0) $(cell 7 0) $(cell 8 0)" = "$good $new $folder $program" ] && ok "F5 while they hang leaves the pictures" || bad "F5 while they hang changes a picture"
+    # a menu over the free part of the desktop
+    region() { import -window root -crop 500x400+600+300 +repage -depth 8 rgb:- | sha256sum; }
+    none=$(region); xdotool mousemove 700 400 click 3; sleep 1; menu=$(region)
+    rm "$OUT/gate"; sleep 2.5; import -window root "$OUT/link-menu.png"
+    [ "$menu" != "$none" ] && [ "$(region)" = "$menu" ] && ok "a menu stays open when pictures come" || bad "the menu when pictures come"
+    xdotool key Escape; sleep 0.3
 fi
 rm -f "$OUT/gate"; stop_shell
 

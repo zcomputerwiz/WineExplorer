@@ -40,6 +40,8 @@ typedef enum _DESKTOP_ITEM_TYPE
     DESKTOP_ITEM_SHORTCUT
 } DESKTOP_ITEM_TYPE;
 
+struct desktop_picture;
+
 typedef struct _DESKTOP_ITEM
 {
     DESKTOP_ITEM_TYPE type;
@@ -47,7 +49,8 @@ typedef struct _DESKTOP_ITEM
     WCHAR display_name[MAX_PATH];
     WCHAR target_path[MAX_PATH];
     WCHAR arguments[MAX_PATH];
-    HICON icon;
+    HICON icon;                 /* that of its kind until its own has been read */
+    struct desktop_picture *picture;   /* its own, asked for and not there yet (desktop_pictures.h) */
     POINT pos;
     RECT  bounds;
     BOOL  selected;
