@@ -12788,3 +12788,40 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   program that let the cursor go ended with `BadWindow` (`X_UnmapWindow`), or unmapped, moved and resized a window of its own or of another program.
 - Without a manager the cursor is not confined. The server and its protocol are unchanged, and so is the way a new manager takes a desktop over (B120, B121).
 - Test: `scripts/wexbuild-root/x11-clip-gone.sh`.
+
+## wintrust: the members of a catalog (B70, B74, Wine branch `copilot/known-causes-2`, 2026-12-26)
+
+- `dlls/wintrust/softpub.c` (`SOFTPUB_LoadCatalogMessage`, new `SOFTPUB_VerifyCatalogMember` and `SOFTPUB_HashMember`): `WinVerifyTrust` with
+  `WTD_CHOICE_CATALOG` looks the member up by its tag in the list that the catalog's signature covers and compares its digest: the entry's algorithm, an image
+  without its own signature, a flat file as a whole. A difference, or a digest that cannot be computed (subjects other than images and flat files, flat files of 4 GB and
+  more), is `TRUST_E_BAD_DIGEST`; no tag or no such tag `TRUST_E_NOSIGNATURE`; a file that is not there `CRYPT_E_FILE_ERROR`. A hash that the caller gives stands for
+  the file, as on Windows; one that is not SHA1 needs the catalog administrator context (`hCatAdmin`, new in `include/wintrust.h`). Before, the member was not looked at.
+- `SOFTPUB_HashPEFile` takes an image without a signature of its own when a catalog asks. `SoftpubLoadMessage`: with `WTD_HASH_ONLY_FLAG` every error of the object
+  is `TRUST_E_NOSIGNATURE`, as on Windows.
+- `dlls/wintrust/crypt.c`: `load_member` is what `CryptCATEnumerateMember` did, now shared with `WINTRUST_LoadCatalogMember`. `CryptCATEnumerateAttr`, `CryptCATGetAttrInfo` and
+  `CryptCATGetMemberInfo` were stubs. Members and their attributes belong to the catalog until `CryptCATClose`, as on Windows; before, each enumeration
+  had one structure that the next call changed and the last one freed.
+- Not done: `WTD_HASH_ONLY_FLAG` still looks at the certificate (Windows does not).
+- Test: `wintrust:catalog` (new; passes on Windows 11 in both widths); `tests/uwp/signature/cattrust.c` prints the whole table.
+
+## msi: an elevation broker that is not ready (B51, Wine branch `copilot/known-causes-2`, 2026-12-26)
+
+- `dlls/msi/custom.c` (`msi_install_through_broker`, ours; new `run_through_broker`, `report_broker_refusal`): a request that the broker refuses with
+  `ERROR_NOT_SUPPORTED` is made again each second for up to 15 s, but not after a refusal that may have followed a consent. When it stays so, the
+  log file and a message box say it; none with `/qn` and `/qb-`. New string `IDS_BROKER_REFUSED` (`msi.rc`, `resource.h`).
+
+## services: the failure actions "run a command" and "restart the computer" (B119, Wine branch `copilot/known-causes-2`, 2026-12-26)
+
+- `programs/services/services.c` (`failure_action_callback`, new `run_failure_command`, `expand_failure_command`, `report_failure_reboot`): `SC_ACTION_RUN_COMMAND` starts the
+  service's `FailureCommand` after its delay under the same account as the service (Microsoft's page on `SERVICE_FAILURE_ACTIONS`), with that account's environment and
+  the service's desktop, and with the number of the failure for each `%1%`. `SC_ACTION_REBOOT` writes `RebootMessage` to the log and does not restart the computer.
+- Test: `test_failure_command` in `advapi32:service`.
+
+## dwrite: a variable font at any axis values (B15, Wine branch `copilot/known-causes-2`, 2026-12-26)
+
+- `dlls/dwrite` (`fontfacereference_CreateFontFaceWithSimulations`, new `struct dwrite_var_position`, `opentype_get_var_position`, `opentype_get_var_position_style`): a face reference whose axis values are
+  no named instance's gives a face at that position. The unix side sets it with `FT_Set_Var_Design_Coordinates`, so advances, outlines and bitmaps follow; weight, stretch
+  and style come from the axes. The position is part of the face's identity (the factory's cache, `Equals`). Values are clamped to the axis and the first of two for an axis counts,
+  as on Windows. A face's own reference (`CreateFontFaceWithSimulations`) keeps the instance or the position.
+- Not done: a reference at such values in a font set still is the font itself there; `GetFontAxisValues` and `HasVariations` of a face; metrics that `MVAR` varies.
+- Test: `test_fontface_axis_values` in `dwrite:font`; `tests/uwp/dwrite/varaxes.cpp` prints what Windows does, font sets included.
