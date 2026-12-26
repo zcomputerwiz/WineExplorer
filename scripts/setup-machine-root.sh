@@ -59,6 +59,7 @@ case "$ELEVATION_ENABLE" in 0|1) ;; *) die 'WEX_ELEVATION must be 0 or 1' ;; esa
 DWM_COMPOSITION=${WEX_DWM_COMPOSITION:-0}
 case "$DWM_COMPOSITION" in 0|1) ;; *) die 'WEX_DWM_COMPOSITION must be 0 or 1' ;; esac
 
+UPDATING=0; [ "$ACTION" != --update ] || UPDATING=1
 case "$ACTION" in
     apply|update|--update) ACTION=apply ;;  # the package postinst passes --update
     rollback|--rollback) ;;
@@ -247,7 +248,8 @@ if [ -d "$MACHINE_ROOT" ] && [ ! -f "$STAT_BACKUP" ]; then
     fi
 fi
 wex_put_clean "$BACKUP_DIR"
-trap 'echo "Setup failed; run \"$0 rollback\" to restore the captured metadata." >&2' ERR
+# (only for an update: in an installation there is nothing to go back to, and its failure screen shows the last line, which has to be the reason)
+[ "$UPDATING" = 0 ] || trap 'echo "Setup failed; run \"$0 rollback\" to restore the captured metadata." >&2' ERR
 
 echo "=== WineExplorer S2 Machine Root Setup ==="
 echo "Machine root: $MACHINE_ROOT"

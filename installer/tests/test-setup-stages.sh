@@ -33,6 +33,7 @@ name=${0##*/}; S=$STAGES_STATE
 n=$(( $(cat "$S/count") + 1 )); echo "$n" > "$S/count"
 if [ "$n" = "$CUT" ]; then all="$name $*"; echo "$n ${all:0:90}" > "$S/cut"; exec /bin/sleep 1000; fi
 [ "$name" != su ] || name=runuser
+case "$BREAK $name $*" in "cp cp "*/system.reg" "*/machine/) echo "cp: error writing '/var/lib/wineexplorer/machine/system.reg': No space left on device" >&2; exit 1 ;; esac
 echo "$name $*" >> "$S/steps"
 [ "$name" != sync ] || exit 0   # (what is on the disk is not seen here, and the whole machine's disks would have to wait)
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin exec "$name" "$@"
@@ -301,6 +302,15 @@ if [ $((cuts * STRIDE)) -lt 20 ]; then fail "setup-machine-root.sh, $place: only
 elif [ "$bad" = 0 ]; then pass "setup-machine-root.sh, $place: the machine root is the template's after each of $cuts cuts"
 else fail "setup-machine-root.sh, $place: $bad of $cuts cuts end badly, for example:"$'\n'"$(head -8 <<<"$list" | cut -c1-300)"; fi
 done
+
+# ---- the real script fails, under the real runner: the screen has the reason, not what the script says after it ------------------------------
+unset WEX_SKEL_PFX; disk gui; CUT=0
+{ echo '#!/bin/bash'; cat "$T/machine.sh"; } | sed 's/ && touch .*//' > "$T/disk/usr_local.u/bin/wex-setup-machine.sh"
+BREAK=cp; start; BREAK=
+line=$(head -n 1 "$T/state/failure" 2>/dev/null)
+if [ "$line" = "cp: error writing '/var/lib/wineexplorer/machine/system.reg': No space left on device" ] && [ "$(cat "$E/wineexplorer/setup/stage")" = machine ]; then
+    pass "a full disk in setup-machine-root.sh: the screen shows cp's reason"
+else fail "a full disk in setup-machine-root.sh: the screen shows '$line', stage $(cat "$E/wineexplorer/setup/stage"): $(tail -n 3 "$T/state/out")"; fi
 
 echo
 echo "=== Test Summary: $passed passed, $failed failed ==="
