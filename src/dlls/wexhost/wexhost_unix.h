@@ -316,6 +316,14 @@ extern NTSTATUS tray_stop(void *args);
 extern NTSTATUS tray_wake(void *args);
 extern NTSTATUS tray_action(void *args);
 extern NTSTATUS tray_menu(void *args);
+
+struct notify_params { WEX_NOTIFY_EVENT event; DWORD err; };
+struct notify_signal_params { DWORD id, kind, reason; char action[64]; DWORD err; };
+extern NTSTATUS notify_start(void *args);
+extern NTSTATUS notify_next(void *args);
+extern NTSTATUS notify_wake(void *args);
+extern NTSTATUS notify_stop(void *args);
+extern NTSTATUS notify_signal(void *args);
 #ifdef WINE_UNIX_LIB
 /* Shared safe icon loader (tray.c). WARNING: may block indefinitely on a dead
  * filesystem mount; never call from the taskbar or menu thread, and never while

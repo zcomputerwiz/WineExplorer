@@ -242,6 +242,84 @@ DWORD WINAPI WexTrayGetMenu(DWORD token, INT root, WEX_TRAY_MENU *menu)
     return err;
 }
 
+static HANDLE notify_thread;
+static WEX_NOTIFY_CALLBACK notify_callback;
+static void *notify_context;
+static LONG notify_running;
+
+static DWORD WINAPI notify_events(void *unused)
+{
+    struct notify_params *params = calloc(1, sizeof(*params));
+    if (!params) return ERROR_NOT_ENOUGH_MEMORY;
+    while (InterlockedCompareExchange(&notify_running, 1, 1))
+    {
+        WEXHOST_CALL(notify_next, params);
+        if (params->err) break;
+        if (params->event.event) notify_callback(&params->event, notify_context);
+    }
+    free(params);
+    return 0;
+}
+
+DWORD WINAPI WexNotifyStart(WEX_NOTIFY_CALLBACK callback, void *context)
+{
+    struct init_params params = {0};
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    if (!callback) return ERROR_INVALID_PARAMETER;
+    if (InterlockedCompareExchange(&notify_running, 1, 0)) return ERROR_ALREADY_EXISTS;
+    WEXHOST_CALL(notify_start, &params);
+    if (params.err) { InterlockedExchange(&notify_running, 0); return params.err; }
+    notify_callback = callback;
+    notify_context = context;
+    notify_thread = CreateThread(NULL, 0, notify_events, NULL, 0, NULL);
+    if (!notify_thread)
+    {
+        DWORD err = GetLastError();
+        InterlockedExchange(&notify_running, 0);
+        WEXHOST_CALL(notify_stop, &params);
+        return err;
+    }
+    return 0;
+}
+
+/* N1: wait for the bus thread for a limited time (3 s) so shutdown never hangs on a dead bus/mount. */
+DWORD WINAPI WexNotifyStop(void)
+{
+    struct init_params params = {0};
+    DWORD wait = WAIT_OBJECT_0;
+    if (!InterlockedExchange(&notify_running, 0)) return 0;
+    WEXHOST_CALL(notify_wake, &params);
+    if (notify_thread)
+    {
+        wait = WaitForSingleObject(notify_thread, 3000);
+        CloseHandle(notify_thread);
+        notify_thread = NULL;
+    }
+    if (wait == WAIT_OBJECT_0)
+    {
+        WEXHOST_CALL(notify_stop, &params);
+        return params.err;
+    }
+    return ERROR_TIMEOUT;
+}
+
+DWORD WINAPI WexNotifyClosed(DWORD id, DWORD reason)
+{
+    struct notify_signal_params params = { id, 1, reason };
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL(notify_signal, &params);
+    return params.err;
+}
+
+DWORD WINAPI WexNotifyAction(DWORD id, const char *action_key)
+{
+    struct notify_signal_params params = { id, 2, 0 };
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    lstrcpynA(params.action, action_key ? action_key : "default", sizeof(params.action));
+    WEXHOST_CALL(notify_signal, &params);
+    return params.err;
+}
+
 /* One Wine thread per lease sits in the Unix monitor (it cannot be a pthread there: it must set the event and a
  * foreign thread cannot call the server) and sets the event when the lease broke. */
 struct lease_watch { UINT64 lease; HANDLE event, thread; };

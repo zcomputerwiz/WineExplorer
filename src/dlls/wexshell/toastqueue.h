@@ -50,6 +50,8 @@ struct toast
     BYTE *picture;                      /* 32-bit pixels, top down, rows of 4 * width bytes; malloc()ed, may be NULL */
     DWORD expires;                      /* a tick count, when has_expiry */
     BOOL  has_expiry;
+    UINT  timeout_ms;                   /* 0 with has_timeout: stays until dismissed (yields after 30s if queued) */
+    BOOL  has_timeout;
     void *context;                      /* the sender's */
 };
 
