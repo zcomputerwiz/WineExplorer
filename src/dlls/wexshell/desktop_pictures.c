@@ -12,6 +12,7 @@
 #include <commctrl.h>
 #include <commoncontrols.h>
 
+#include "wine/wex_place.h"
 #include "desktop_pictures.h"
 #include "path_job.h"
 #include "shellres.h"
@@ -19,7 +20,7 @@
 /* The pictures to be read are in a queue, and up to MAX_DESKTOP_ICON_JOBS readers take them one by one. A target that does not answer
  * holds its reader for as long as it takes, so there are never more waiting threads than that. For the others to get their pictures
  * nevertheless, the files and the shortcuts themselves, which are in the desktop's folder, come first, then the shortcuts to the system
- * drive, and of those whose targets are in the same place (a server, a mounted drive) only one is read at a time: a share that is gone
+ * drive, and of those whose targets are in the same place (wine/wex_place.h) only one is read at a time: a share that is gone
  * holds one reader, however many shortcuts lead to it. Four places that are gone hold all, until one of them answers. */
 struct desktop_picture
 {
@@ -60,7 +61,7 @@ static BOOL place_is_held(const WCHAR *place)
 
     if (!place[0]) return FALSE;
     for (other = reading; other; other = other->next)
-        if (CompareStringOrdinal(other->place, -1, place, -1, TRUE) == CSTR_EQUAL) return TRUE;
+        if (!wcscmp(other->place, place)) return TRUE;
     return FALSE;
 }
 
@@ -118,23 +119,6 @@ static void end_picture(struct desktop_picture *picture, BOOL again)
     release_picture(picture);
 }
 
-/* What probably answers or hangs as a whole: \\server, a drive, or the first two folders of C: and Z:, since Linux mounts its disks and
- * shares in places like Z:\mnt\disk. */
-static void get_place(const WCHAR *path, WCHAR *place)
-{
-    const WCHAR *end = path;
-    int i, count = 1;
-
-    if (path[0] == '\\' && path[1] == '\\') end = path + 2;
-    else
-    {
-        if (path[0] && path[1] == ':') end = path + 2;
-        if (wcschr(L"CcZz", path[0])) count = 3;
-    }
-    for (i = 0; end && i < count; i++) if ((end = wcschr(end, '\\')) && i < count - 1) end++;
-    lstrcpynW(place, path, end ? (int)(end - path) + 1 : MAX_PATH);
-}
-
 /* The file or folder that a shortcut's picture is in. Only the shortcut itself is read here, not what it leads to. */
 static BOOL get_shortcut_source(const WCHAR *path, WCHAR *expanded)
 {
@@ -175,7 +159,7 @@ static void read_target(struct desktop_picture *picture)
     WCHAR system[MAX_PATH];
 
     if (!get_shortcut_source(picture->path, picture->source)) picture->source[0] = 0;
-    else get_place(picture->source, picture->place);
+    else wex_get_place(picture->source, picture->place, ARRAY_SIZE(picture->place));
     picture->near_target = !picture->source[0] || (GetSystemDirectoryW(system, ARRAY_SIZE(system)) && !wcsnicmp(picture->source, system, 3));
 }
 

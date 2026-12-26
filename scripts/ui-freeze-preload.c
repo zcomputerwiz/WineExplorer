@@ -59,19 +59,40 @@ static int correct_process(void)
     return name && !strcmp(name + 1, only);
 }
 
+static int armed_for_path(const char *root, const char *gate, const char *resolved, char *gate_out, size_t gate_sz)
+{
+    const char *per = getenv("WEX_FREEZE_PER_SUBDIR");
+    if (per && per[0] == '1' && resolved)
+    {
+        size_t n = strlen(root);
+        const char *rel = resolved + n;
+        if (*rel == '/')
+        {
+            const char *slash = strchr(rel + 1, '/');
+            size_t len = slash ? (size_t)(slash - (rel + 1)) : strlen(rel + 1);
+            if (len > 0 && snprintf(gate_out, gate_sz, "%s.%.*s", gate, (int)len, rel + 1) < (int)gate_sz)
+                return armed(gate_out);
+        }
+    }
+    if (snprintf(gate_out, gate_sz, "%s", gate) >= (int)gate_sz) return 0;
+    return armed(gate_out);
+}
+
 static void stall(int fd, const char *path, const char *call)
 {
     static _Thread_local int inspecting;
     int saved = errno;
     const char *root = getenv("WEX_FREEZE_PATH"), *gate = getenv("WEX_FREEZE_GATE");
     const char *log = getenv("WEX_FREEZE_LOG");
-    char base[PATH_MAX], absolute[PATH_MAX], resolved[PATH_MAX];
+    char base[PATH_MAX], absolute[PATH_MAX], resolved[PATH_MAX], use_gate[PATH_MAX];
     char *parent;
     int len, match = 0;
 
     if (inspecting || !root || root[0] != '/' || !root[1] ||
-        root[strlen(root) - 1] == '/' || !gate || !armed(gate) || !correct_process()) goto done;
+        root[strlen(root) - 1] == '/' || !gate || !correct_process()) goto done;
+    if (!(getenv("WEX_FREEZE_PER_SUBDIR") && getenv("WEX_FREEZE_PER_SUBDIR")[0] == '1') && !armed(gate)) goto done;
     inspecting = 1;
+    resolved[0] = 0;
     if (!path || !*path)
     {
         if (!fd_path(fd, absolute)) goto checked;
@@ -110,7 +131,7 @@ static void stall(int fd, const char *path, const char *call)
     }
 checked:
     inspecting = 0;
-    if (match && armed(gate))
+    if (match && armed_for_path(root, gate, resolved[0] ? resolved : absolute, use_gate, sizeof(use_gate)))
     {
         if (log)
         {
@@ -126,7 +147,7 @@ checked:
                 syscall(SYS_close, out);
             }
         }
-        while (armed(gate)) nanosleep(&(const struct timespec){0, 10000000}, NULL);
+        while (armed(use_gate)) nanosleep(&(const struct timespec){0, 10000000}, NULL);
     }
 done:
     errno = saved;
