@@ -4,8 +4,8 @@
 # x11-metrics-change.sh: a program that is open while the sizes and fonts of windows change has them, and its windows have the
 # frame, menu and scroll bars of that size, as a program that is started afterwards (BINT-96). By SPI_SETNONCLIENTMETRICS of
 # another program, and by themes: Classic, Luna, Fluent with modern frames, high contrast, Aero, Classic. And, as measured on
-# Windows 11, a window with a title bar keeps its client area and grows; one with scroll bars alone and a maximized or minimized one
-# keep their size; a window that keeps the messages from DefWindowProc ("silent") is laid out too. Unlike on Windows, one that
+# Windows 11, a window with a title bar keeps its client area and grows around it: by the border on all sides, by the title bar and
+# menu downwards. A maximized one follows the border alone, one with scroll bars alone and a minimized one keep their size; a window that keeps the messages from DefWindowProc ("silent") is laid out too. Unlike on Windows, one that
 # makes its frame client area does not grow. The menu bar's text is measured too. WM_SETTINGCHANGE without another size lays out
 # nothing: a window that got its title bar by SetWindowLong alone stays as it is. No VM.
 # W: the Wine build under test. BITS: "64 32", the width of the program. OUT, WINEPREFIX (made new, removed at the end).
@@ -53,10 +53,22 @@ cp "$themes/Classic.theme" "$themes/Luna.theme" "$themes/HighContrastBlack.theme
 (timeout 900 ./wine explorer.exe /desktop=Default,1280x800 /shell >"$OUT/shell.log" 2>&1 &)
 sleep 12
 RC=0
-# the client areas of the windows with a frame, the outer sizes of the child with scroll bars and the popup, the minimized one's place
+# what stays: the client areas of the windows with a frame (their size, and their place but for the caption: the left and the top of
+# the window without its border), the outer size of the child with scroll bars, the popup and the minimized one. The maximized one's
+# border lies outside the work area
 sizes() {
-    sed 's/.* client at [0-9,]* \([0-9x]*\) child.* scrolled \([0-9,]* [0-9x]*\) ([0-9x]*) mdi \([0-9,]*\) [0-9x]* (\([0-9x]*\)) maximized.* fixed \([0-9,]*\) [0-9x]* (\([0-9x]*\)) tool \([0-9,]*\) [0-9x]* (\([0-9x]*\)) popup \([0-9,]* [0-9x]*\) ([0-9x]*) hidden \([0-9,]*\) [0-9x]* (\([0-9x]*\)) minimized \([0-9,]* [0-9x]*\) .* ownframe .*/main \1 scrolled \2 mdi \3 \4 fixed \5 \6 tool \7 \8 popup \9/' <<<"$1"
-    sed 's/.* hidden \([0-9,]*\) [0-9x]* (\([0-9x]*\)) minimized \([0-9,]* [0-9x]*\) .* silent \([0-9,]*\) [0-9x]* (\([0-9x]*\)) ownframe \(.*\) leftscroll \([0-9,]*\) [0-9x]* (\([0-9x]*\)) mirrored \([0-9,]*\) [0-9x]* (\([0-9x]*\)) | restyled.*/hidden \1 \2 minimized \3 silent \4 \5 ownframe \6 leftscroll \7 \8 mirrored \9/' <<<"$1"
+    python3 - "$1" <<'PY'
+import re, sys
+line = sys.argv[1]
+border = int(re.search(r" border (\d+) ", line).group(1))
+print("main", re.search(r" client at \S+ (\S+) child", line).group(1))
+for name, x, y, size, client in re.findall(r"(\w+) (-?\d+),(-?\d+) (\d+x\d+) \((\d+x\d+)\)", line.split("|")[2]):
+    x, y = int(x), int(y)
+    if name in ("scrolled", "popup", "minimized", "ownframe"): print(name, x, y, size)
+    elif name == "fixed": print(name, client)   # a dialog's border is as wide as a sizing one in some styles
+    elif name == "maximized": print(name, x + border, y + border, "%d" % (int(size.split("x")[0]) - 2 * border))
+    else: print(name, x + border, y + border, client)
+PY
 }
 compare() { # WHAT: the running program's last line and the line of a new one
     local a now new old sizes

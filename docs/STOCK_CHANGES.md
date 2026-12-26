@@ -12850,7 +12850,8 @@ As measured on Windows 11 with `scripts/metrics-change-probe.c`, ten kinds of wi
 - `dlls/win32u/defwnd.c` (`update_frame_sizes`), `window.c`, `ntuser_private.h`: if the sizes or the menus' font are others than those the thread's windows were laid out for
   (kept as a sum, taken when the thread makes its first window), all its
   windows and their children are laid out before the message goes on. `WM_NCCALCSIZE` gives the new client area; a window with a caption or a sizing border
-  keeps its size and the window grows or shrinks by the difference, in one `SetWindowPos`. Others, and maximized ones, keep the window's size. Minimized ones
-  are left alone. All at once, because a window that is painted before its own message comes would be laid out with the old outer size.
-- Unlike Windows: a window that makes its frame client area does not grow, since its frame has not changed; a window whose parent belongs to another thread is not laid out.
-- Test: `scripts/wexbuild-root/x11-metrics-change.sh`.
+  keeps its size and the window grows or shrinks by the difference, in one `SetWindowPos`: by another border on all four sides, by another caption or menu
+  downwards. A maximized one gets the place that maximizing it again gives if the border is another one (measured). Others keep the window's size. Minimized
+  ones are left alone. All at once, because a window that is painted before its own message comes would be laid out with the old outer size.
+- Unlike Windows: a window that makes its frame client area does not grow, since its frame has not changed; the normal place of a minimized one does not follow the border; a window whose parent belongs to another thread is not laid out.
+- Tests: `scripts/wexbuild-root/x11-metrics-change.sh`, `hosted-theme-change.sh`.

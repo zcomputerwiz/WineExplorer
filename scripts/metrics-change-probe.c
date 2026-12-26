@@ -7,8 +7,9 @@
  * metrics-change-probe.exe watch OUT.txt SECONDS   a window with a menu and a child with scroll bars. Writes its numbers each
  *                                                  time they change, until the time is over or the file OUT.txt.end is there
  * metrics-change-probe.exe once OUT.txt            the numbers of a program that starts now
- * metrics-change-probe.exe set CAPTION SCROLL FONT FLAGS   SPI_SETNONCLIENTMETRICS with these sizes and this height of the
- *                                                  fonts; FLAGS as for SystemParametersInfo (3: saved and announced)
+ * metrics-change-probe.exe set CAPTION SCROLL FONT FLAGS [BORDER]   SPI_SETNONCLIENTMETRICS with these sizes and this height of the
+ *                                                  fonts; FLAGS as for SystemParametersInfo (3: saved and announced);
+ *                                                  BORDER: the width of the sizing border, too
  * metrics-change-probe.exe touch                   WM_SETTINGCHANGE to all windows, as if the environment were another one
  * A line has what the system says (caption, small caption, menu, scroll bar, fonts of caption, menu and message) and what the
  * windows have: the place and size of the client area in the window, and that of the child in the child. After the second bar,
@@ -17,7 +18,8 @@
  * bar, a hidden window, a minimized one (its normal place), one that keeps WM_SETTINGCHANGE and WM_THEMECHANGED from
  * DefWindowProc, one that makes its frame client area, one with its scroll bar on the left, and one written from right to left
  * (these two with the scroll bar's width in the client area's).
- * After the third bar a window that got its title bar by SetWindowLong alone, with the number of WM_NCCALCSIZE it has seen.
+ * After the third bar the normal place of the maximized one, and a window that got its title bar by SetWindowLong alone, with the
+ * number of WM_NCCALCSIZE it has seen.
  */
 #include <windows.h>
 #include <stdio.h>
@@ -72,6 +74,7 @@ static void numbers( char *text )
     RECT rect, client, crect, cclient, item = { 0 };
     unsigned int i;
     LOGFONTW icon = { 0 };
+    WINDOWPLACEMENT max = { sizeof(max) };
 
     SystemParametersInfoW( SPI_GETNONCLIENTMETRICS, sizeof(m), &m, 0 );
     SystemParametersInfoW( SPI_GETICONTITLELOGFONT, sizeof(icon), &icon, 0 );
@@ -103,10 +106,12 @@ static void numbers( char *text )
         sprintf( text + strlen( text ), " %s %ld,%ld %ldx%ld (%ldx%ld)", names[i], rect.left, rect.top, rect.right - rect.left,
                  rect.bottom - rect.top, client.right, client.bottom );
     }
+    GetWindowPlacement( others[2], &max );
     GetWindowRect( restyled, &rect );
     GetClientRect( restyled, &client );
-    sprintf( text + strlen( text ), " | restyled %ldx%ld (%ldx%ld) %d", rect.right - rect.left, rect.bottom - rect.top,
-             client.right, client.bottom, restyled_calcs );
+    sprintf( text + strlen( text ), " | normal %ld,%ld %ldx%ld restyled %ldx%ld (%ldx%ld) %d", max.rcNormalPosition.left, max.rcNormalPosition.top,
+             max.rcNormalPosition.right - max.rcNormalPosition.left, max.rcNormalPosition.bottom - max.rcNormalPosition.top,
+             rect.right - rect.left, rect.bottom - rect.top, client.right, client.bottom, restyled_calcs );
 }
 
 int main( int argc, char **argv )
@@ -120,13 +125,14 @@ int main( int argc, char **argv )
 
     if (argc == 2 && !strcmp( argv[1], "touch" ))
         return !SendMessageTimeoutW( HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"Environment", SMTO_ABORTIFHUNG, 2000, NULL );
-    if (argc == 6 && !strcmp( argv[1], "set" ))
+    if (argc >= 6 && !strcmp( argv[1], "set" ))
     {
         NONCLIENTMETRICSW m = { sizeof(m) };
         SystemParametersInfoW( SPI_GETNONCLIENTMETRICS, sizeof(m), &m, 0 );
         m.iCaptionHeight = m.iCaptionWidth = m.iSmCaptionHeight = m.iSmCaptionWidth = m.iMenuHeight = m.iMenuWidth = atoi( argv[2] );
         m.iScrollWidth = m.iScrollHeight = atoi( argv[3] );
         m.lfCaptionFont.lfHeight = m.lfMenuFont.lfHeight = m.lfMessageFont.lfHeight = -atoi( argv[4] );
+        if (argc > 6) m.iBorderWidth = atoi( argv[6] );
         return !SystemParametersInfoW( SPI_SETNONCLIENTMETRICS, sizeof(m), &m, atoi( argv[5] ));
     }
     if (argc < 3 || !(out = fopen( argv[2], "w" ))) return 2;
