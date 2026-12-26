@@ -544,6 +544,27 @@ def core_is(now: Judgement, targets: dict[str, str]) -> bool:
                for name, want in targets.items())
 
 
+def newer_than_set(now: Judgement, targets: dict[str, str]) -> list[str]:
+    """Our packages, whole or not, that have a higher version than this set would give them."""
+    return [name for name, want in targets.items()
+            if (package := now.packages.get(name)) and package.there and package.version not in ("", want)
+            and run(["dpkg", "--compare-versions", package.version, "gt", want], limit=30).returncode == 0]
+
+
+def why_not_this_set(now: Judgement, targets: dict[str, str]) -> str:
+    """Why the staged set may not mend what is broken by itself, or "".
+
+    staged/ stays after a successful update, because the next way back is made of it: a set that is there is not one that waits.
+    When something newer was installed since, session 0 may have run with it, and then only a person may go back.
+    """
+    newer = newer_than_set(now, targets)
+    if newer:
+        return "newer than the kept set: " + ", ".join(newer)
+    broken = now.broken if now.core_ok else [name for name in now.core_versions]
+    absent = [name for name in broken if name not in targets]
+    return "not in the kept set: " + ", ".join(absent) if absent else ""
+
+
 # ---------------------------------------------------------------- going back
 
 def make_order(paths: Paths, now: Judgement, by: str) -> tuple[dict | None, str]:
@@ -773,6 +794,18 @@ def run_install(paths: Paths, rec: dict, staged: dict) -> bool:
     if before is None:
         show_failure(paths, "internal", "The installed packages cannot be read.")
         return False
+    newer = newer_than_set(before, targets)
+    if newer:       # installed by hand after this set was prepared
+        log(f"nothing is installed: {', '.join(newer)} is newer than the prepared set")
+        if before.all_ok:
+            rec["doing"] = ""
+            show(paths, step="", state="idle", has_updates=False, ready_to_install=False, restart_required=False, install_mode="",
+                 updates=[], error_code="", error_detail="", progress_percent=0)
+        else:
+            rec["failed"] = "install"
+            show_failure(paths, "internal", "A newer version was installed, and not completely.")
+        save_record(paths, rec)
+        return before.all_ok
     mark_was_there = lexists(paths.machine_needed_file)
     code, detail = "internal", "The update could not be installed."
     while rec["install_attempts"] < MAX_ATTEMPTS:
@@ -927,8 +960,8 @@ def packages_fine(paths: Paths, rec: dict, now: Judgement) -> int:
     """Session 0 may start. Whatever cannot be written here does not hold anybody back."""
     before = dict(rec)
     staged = load_set(paths.stage_target)
-    if staged and rec["touched"] == staged["id"] and core_is(now, staged["targets"]):
-        rec["started"] = staged["id"]
+    if staged and rec["touched"] == staged["id"]:
+        rec["started"] = staged["id"]       # whatever is installed now: from here on going back is a person's decision
     if rec["doing"] == "install" and staged and has_set(now, staged["targets"]):
         # the power went after dpkg had finished, or the configuration was all that was missing
         note_installed(paths, rec, staged["targets"].get("wineexplorer-session", ""))
@@ -991,7 +1024,10 @@ def cmd_check_packages(paths: Paths) -> int:
         return packages_fine(paths, rec, now)
 
     staged = load_set(paths.stage_target)
-    if trusted and staged is not None and rec["failed"] != "rollback":
+    why = why_not_this_set(now, staged["targets"]) if staged is not None else "no kept set"
+    if why:
+        log(f"nothing is installed by itself: {why}")
+    elif trusted and rec["failed"] != "rollback":
         tried = rec["install_attempts"] if rec["stage_id"] == staged["id"] else 0
         if tried < MAX_ATTEMPTS:
             if restart_into_update(paths, rec, "install"):
@@ -1038,9 +1074,8 @@ def cmd_check(paths: Paths) -> int:
         if not lexists(paths.machine_needed_file):
             break
         rec, trusted = load_record(paths)
-        if trusted and rec["finish_attempts"] >= MAX_ATTEMPTS:
-            break
-        cmd_finish(paths)
+        if not trusted or rec["finish_attempts"] < MAX_ATTEMPTS:
+            cmd_finish(paths)
     if lexists(paths.machine_needed_file):
         log("ERROR: the machine's step of the update is not done")
         return 1
@@ -1151,7 +1186,7 @@ def cmd_try_again(paths: Paths) -> int:
                 return 1
             return 0 if restart_into_update(paths, rec, "rollback") else 1
     staged = load_set(paths.stage_target)
-    if broken and staged is not None:
+    if broken and staged is not None and (now is None or not why_not_this_set(now, staged["targets"])):
         rec.update(stage_id=staged["id"], install_attempts=MAX_ATTEMPTS - 1, failed="")
         return 0 if restart_into_update(paths, rec, "install") else 1
     if not save_record(paths, rec):

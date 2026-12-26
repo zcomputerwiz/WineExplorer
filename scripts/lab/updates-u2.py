@@ -111,6 +111,51 @@ systemctl start wex-session0-services.service || exit 1
 exit 0
 """
 
+# The clock belongs to the kernel and so to the host: a library in front of libc shifts it for the programs in the container.
+# systemd and its helpers keep the real one.
+CLOCK = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/time.h>
+#include <time.h>
+static long long shift;
+__attribute__((constructor)) static void start(void)
+{
+    char name[32] = "";
+    FILE *f = fopen("/proc/self/comm", "r");
+    if (f) { if (!fgets(name, sizeof(name), f)) name[0] = 0; fclose(f); }
+    if (!strncmp(name, "systemd", 7) || name[0] == '(') return;
+    if ((f = fopen("/etc/wexlab/clock", "r"))) { if (fscanf(f, "%lld", &shift) != 1) shift = 0; fclose(f); }
+}
+int clock_gettime(clockid_t id, struct timespec *ts)
+{
+    static int (*real)(clockid_t, struct timespec *);
+    int ret;
+    if (!real) real = (int (*)(clockid_t, struct timespec *))dlsym(RTLD_NEXT, "clock_gettime");
+    ret = real(id, ts);
+    if (!ret && (id == CLOCK_REALTIME || id == CLOCK_REALTIME_COARSE)) ts->tv_sec += shift;
+    return ret;
+}
+time_t time(time_t *t)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    if (t) *t = ts.tv_sec;
+    return ts.tv_sec;
+}
+int gettimeofday(struct timeval *tv, void *tz)
+{
+    struct timespec ts;
+    (void)tz;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    tv->tv_sec = ts.tv_sec;
+    tv->tv_usec = ts.tv_nsec / 1000;
+    return 0;
+}
+"""
+
 VERSIONS = "$(cat /usr/share/doc/wineexplorer/version) $(cat /usr/share/doc/wineexplorer-session/version) $(cat /usr/share/doc/wexcomp/version)"
 
 SESSION0 = f"""#!/bin/sh
@@ -211,6 +256,8 @@ class Lab:
         self.make_deb("other-program", "1.0-1", 1, "all", "other", "a-package-that-is-nowhere")
         run("gcc", "-O2", "-Wall", "-Wextra", "-Werror", self.code / "tools/wex-updated/wex-updated.c", "-o", self.work / "wex-updated",
             "-lsystemd")
+        (self.work / "clock.c").write_text(CLOCK)
+        run("gcc", "-O2", "-Wall", "-shared", "-fPIC", self.work / "clock.c", "-o", self.work / "clock.so", "-ldl")
         self.roots["v1"] = self.make_system()
         # What the product itself leaves behind: V2 installed by an update from V1, V3 by one from V2
         for n in (2, 3):
@@ -1006,12 +1053,93 @@ def link_stays_start_anyway(c: Case) -> dict:
     return dict(core=2, logon=True, screen=True, starts=1, s0="V2", link="ours")
 
 
+def by_hand(c: Case, n: int) -> str:
+    folder = c.root / f"root/by-hand-{n}"
+    folder.mkdir()
+    for package in ("wineexplorer", "wexcomp", "wineexplorer-session"):
+        shutil.copy(c.lab.deb(package, n), folder)
+    return f"dpkg -i /root/by-hand-{n}/*.deb\n"
+
+
+def newer_by_hand(c: Case) -> dict:
+    """V2 came as an update and its set is still there, as the next way back. V3 is installed by hand and runs; installing V4 by
+    hand is cut off. Nothing may go down to V2 by itself: session 0 has run with V3."""
+    c.at_logon(by_hand(c, 3) + "systemctl reboot\n")
+    ran = c.start() == "restart"
+    c.flag("slow-preinst-wineexplorer-4")
+    c.at_logon(by_hand(c, 4))
+    c.cut_seen = c.start(cut_at="PREINST-wineexplorer-4") == "power cut" and ran
+    c.unflag("slow-preinst-wineexplorer-4")
+    c.starts()
+    if version(2) in [c.installed(p) for p in ("wineexplorer", "wexcomp", "wineexplorer-session")]:
+        c.notes.append("V2 was installed over V3")
+    return dict(core=None, logon=True, screen=True, starts=3, s0="V2 V3", audit=False, notes=True)
+
+
+def finished_set_repairs(c: Case) -> dict:
+    """The same set, and nothing newer: a package of its own version is damaged, and it is mended with it."""
+    status = c.root / "var/lib/dpkg/status"
+    text = status.read_text()
+    assert "Package: wineexplorer\nStatus: install ok installed" in text
+    status.write_text(text.replace("Package: wineexplorer\nStatus: install ok installed", "Package: wineexplorer\nStatus: install reinstreq half-installed"))
+    (c.root / "usr/share/doc/wineexplorer/version").unlink()
+    c.starts()
+    if not (c.root / "usr/share/doc/wineexplorer/version").exists():
+        c.notes.append("its file is still missing")
+    return dict(core=2, logon=True, screen=False, starts=3, s0="V2", notes=True)
+
+
+def set_clock(c: Case, shift: float) -> None:
+    shutil.copy(c.lab.work / "clock.so", c.root / "usr/local/lib/labclock.so")
+    (c.root / "etc/ld.so.preload").write_text("/usr/local/lib/labclock.so\n")
+    (c.root / "etc/wexlab/clock").write_text(str(int(shift)))
+    seen = c.lab.inside(c.root, "python3", "-c", "import time; print(time.gmtime().tm_year)").stdout.strip()
+    if seen != str(time.gmtime(time.time() + shift).tm_year):
+        c.notes.append(f"the clock is not shifted: {seen}")
+
+
+def wrong_clock(c: Case, shift: float) -> dict:
+    """In the update boot nothing sets the clock; the set was checked when it was prepared."""
+    c.prepare(3)
+    set_clock(c, shift)
+    c.starts()
+    return dict(core=3, logon=True, screen=False, starts=2, s0="V3", setup=1, notes=True)
+
+
+def clock_at_1970(c: Case) -> dict:
+    return wrong_clock(c, 3600 - time.time())
+
+
+def clock_at_1970_and_another_index(c: Case) -> dict:
+    """The wrong clock opens no door: an index that is not the one that was checked is refused."""
+    c.prepare(3)
+    set_clock(c, 3600 - time.time())
+    flip(next((c.state_dir / "staged/lists").glob("*_InRelease")), -60)
+    c.starts()
+    return dict(core=2, logon=True, screen=False, starts=2, s0="V2", error="bad_signature", setup=0, notes=True)
+
+
+def clock_a_year_ahead(c: Case) -> dict:
+    return wrong_clock(c, 366 * 86400)
+
+
+def step_without_finish_unit(c: Case) -> dict:
+    """Safe Mode does not pull multi-user.target in, and so not wex-update-finish.service: the check does the step alone, and it
+    needs session 0 for it."""
+    (c.root / "etc/systemd/system/multi-user.target.wants/wex-update-finish.service").unlink()
+    with open(c.root / "etc/systemd/system/wex-session0.service.d/lab.conf", "a") as f:
+        f.write("ExecStartPre=/bin/sleep 4\n")      # it loads the registry before it is ready
+    c.prepare(3)
+    c.starts()
+    return dict(core=3, logon=True, screen=False, starts=2, s0="V3", setup=1)
+
+
 CASES = [
     ("1", normal_update, "v2"), ("2", kill_verifying, "v2"), ("3", kill_unpacking_1, "v1"), ("4", kill_unpacking_2, "v1"),
     ("5", kill_postinst, "v2"), ("6", kill_finish, "v2"), ("7", disk_full, "v2"), ("8", failing_postinst, "v1"),
     ("9", unattended_upgrades, "v2"), ("10", phased_zero, "v2"), ("11", three_weeks_off, "v2"), ("12", tampered_cache, "v2"),
     ("13", bad_signature, "v2"), ("14", failed_machine_step_once, "v2"), ("15", failed_machine_step_twice, "v2"),
-    ("16", foreign_sysupdate, "v2"), ("17", rollback_and_refuse, "v3"), ("18", one_cut_repeat, "v2"),
+    ("15b", step_without_finish_unit, "v2"), ("16", foreign_sysupdate, "v2"), ("17", rollback_and_refuse, "v3"), ("18", one_cut_repeat, "v2"),
     ("18b", two_cuts, "v2"), ("19", foreign_half_configured, "v2"), ("20", state_unwritable_no_loop, "v2"), ("21", user_check_after_stage, "v2"),
     ("22", cut_while_going_back, "v3"), ("23", vintner_fails, "v2"), ("23b", vintner_fails_no_version_before, "v1"), ("24", held, "v2"),
     ("25", foreign_unmet_dependency, "v2"), ("26", foreign_reinstreq, "v2"), ("27", keyring_in_the_set, "v2"),
@@ -1019,6 +1147,8 @@ CASES = [
     ("28", always_failing_postinst, "v2"), ("29a", screen_try_again, "v1"), ("29b", screen_try_again_helps, "v1"),
     ("29c", screen_console, "v1"), ("29d", screen_go_back, "v2"), ("30", restart_now, "v2"), ("31", link_stays, "v2"),
     ("31b", link_stays_start_anyway, "v2"), ("31c", crash_in_the_update_boot, "v2"),
+    ("32", newer_by_hand, "v2"), ("32b", finished_set_repairs, "v2"), ("33", clock_at_1970, "v2"), ("33b", clock_a_year_ahead, "v2"),
+    ("33c", clock_at_1970_and_another_index, "v2"),
 ]
 
 
@@ -1045,7 +1175,7 @@ def judge(c: Case, want: dict) -> tuple[list[str], dict]:
         if not good:
             wrong.append(f"{name}: {seen.get(name, '')}")
 
-    expect("core", core == [version(want["core"])] * 3)
+    expect("core", want["core"] is None or core == [version(want["core"])] * 3)
     expect("logon", seen["logon"] == want["logon"])
     expect("screen", seen["screen"] == want["screen"])
     expect("starts", c.count <= want["starts"])

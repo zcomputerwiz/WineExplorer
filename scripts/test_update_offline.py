@@ -356,6 +356,45 @@ class OfflineTest(unittest.TestCase):
             self.mod.cmd_check_packages(self.paths)
         self.assertEqual(self.power, ["reboot"] * self.mod.MAX_RESTARTS)
 
+    def test_a_finished_set_is_no_waiting_one(self) -> None:
+        """staged/ stays after a success as the next way back. When something newer was installed since, it may not come by itself."""
+        self.staged(V1)
+        self.packages(V2, wineexplorer=f"install reinstreq half-installed|{V2}")
+        self.assertEqual(self.mod.cmd_check_packages(self.paths), 1)
+        self.assertEqual(self.power, [])
+        self.assertFalse(self.paths.sysupd_link.is_symlink())
+        # nor when only one is newer, and it is the broken one
+        self.packages(V1, wineexplorer=f"install reinstreq half-installed|{V2}")
+        self.assertEqual(self.mod.cmd_check_packages(self.paths), 1)
+        self.assertEqual(self.power, [])
+        # "Try again" does not go back under that name either: an ordinary restart
+        self.assertEqual(self.mod.cmd_try_again(self.paths), 0)
+        self.assertEqual(self.power, ["reboot"])
+        self.assertFalse(self.paths.sysupd_link.is_symlink())
+        # and nothing newer: mended with it
+        self.power.clear()
+        self.packages(V1, wineexplorer="install reinstreq half-installed")
+        self.assertEqual(self.mod.cmd_check_packages(self.paths), 1)
+        self.assertEqual(self.power, ["reboot"])
+        self.assertTrue(self.paths.sysupd_link.is_symlink())
+
+    def test_a_set_without_the_broken_package_is_no_help(self) -> None:
+        self.packages(V1, wineexplorer="install ok half-configured")
+        self.write_set("staged", V2, {"id": "a" * 32}, names=("vintner-core",))
+        self.assertEqual(self.mod.cmd_check_packages(self.paths), 1)
+        self.assertEqual(self.power, [])
+
+    def test_a_newer_version_came_before_the_restart(self) -> None:
+        """Prepared, then something newer by hand, then the restart: nothing is installed, and nothing is wrong."""
+        self.packages("11.19+wex3-1")
+        self.staged()
+        self.write("state", {"restart_required": True, "install_mode": "restart"})
+        self.link()
+        self.mod.cmd_install(self.paths)
+        self.assertEqual((self.commands, self.power), ([], ["reboot"]))
+        self.assertEqual(self.read("state")["error_code"], "")
+        self.assertFalse(self.paths.machine_needed_file.exists())
+
     def test_session_0_that_is_started_again_is_not_held_back(self) -> None:
         """A package's script restarts it in the middle of an installation."""
         self.packages(V1, wineexplorer="install ok half-configured")
