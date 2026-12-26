@@ -175,6 +175,10 @@ We will add a small clean-room packager (`tools/mkmsstyles.py`) that compiles SV
 ## 4. Settings Model & GPU Capability Gating
 
 ### 4.1 Registry Schema
+
+**As built (2026-12-26):** there is no `DwmMode`, `CompositionBackend` or `EnableBlur`. The switches are `Composition`, `DwmService`, `DwmAlpha`, `DwmFrameEffects`,
+`DwmMaterials`, `TaskbarThumbnails`, `AltTabThumbnails` and `TaskbarPeek`, all 0 by default, and a theme sets `DwmFrameStyle` only. What is missing before
+they can be on: `OPEN_STEPS.md` section 9. The table is the plan.
 We maintain two synchronized registry keys so both WineExplorer shell components (`wexshell`, `wexhost`) and third-party Windows apps querying standard DWM keys see consistent values:
 
 **1. `HKCU\Software\WineExplorer\Shell` (Master WineExplorer configuration):**
@@ -191,6 +195,8 @@ We maintain two synchronized registry keys so both WineExplorer shell components
 - `Composition` (`REG_DWORD`, synced to `Shell\Composition` by `wexshell`), `ColorizationColor` (`REG_DWORD`, default `0xC40078D7`), `ColorizationAfterglow` (`REG_DWORD`, default `0xC40078D7`), `ColorizationOpaqueBlend` (`REG_DWORD`, `0` when blur active, `1` when opaque/low-GPU), `EnableAeroPeek` (`REG_DWORD`, default `1`), `ColorPrevalence` (`REG_DWORD`, default `0`).
 
 ### 4.2 Per-Theme Defaults & XP Mode vs Aero Mode Switch
+
+(Not built: `OPEN_STEPS.md` OS-40.)
 - When the user applies a theme in Display Properties (`src/dlls/themeui` / `wextheme`):
   - **Luna / Classic / Royale / Zune / Embedded / Aero Basic:** Sets `Composition = 0` (unless user explicitly checked "Enable desktop composition" in Advanced settings), `DwmMode = 1`, `uxtheme` uses classic/v3 path, and `wexshell` broadcasts `WM_DWMCOMPOSITIONCHANGED` (`0x031E`).
   - **Aero (Vista/7):** Sets `Composition = 1`, `DwmMode = 2`, `ColorizationColor = 0x6B74B8FC`.
@@ -198,6 +204,8 @@ We maintain two synchronized registry keys so both WineExplorer shell components
   - **Windows 11 Fluent:** Sets `Composition = 1`, `DwmMode = 4`, `ColorizationColor = 0xC40078D7`.
 
 ### 4.3 Graphics-Capability Gating (Old Intel / Low-End GPUs)
+
+(Not built: `OPEN_STEPS.md` OS-50. Flip 3D: OS-47.)
 In `src/dlls/wexhost/compose.c:compose_set_enabled`, classify the display server into three capability tiers before enabling expensive passes:
 - **Tier 0 (No XComposite 0.2+, XRender, XDamage, or XFixes):** `compose_set_enabled` returns `FALSE`, `Composition` falls back to `0`, and `DwmIsCompositionEnabled` reports `FALSE`.
 - **Tier 1 (Software X11 / `llvmpipe` / Xephyr / no `GLX_EXT_texture_from_pixmap`):** Enables XRender composition, 9-slice drop shadows, 8-bit rounded corner masks, live `DwmRegisterThumbnail`, Aero Peek, and **cached Mica** (since Mica blurs the static wallpaper only once on wallpaper change). Disables per-frame behind-window Gaussian blur (Aero Glass and Acrylic automatically fall back to translucent `ColorizationColor` alpha blend with `ColorizationOpaqueBlend = 1`).
@@ -336,6 +344,8 @@ To achieve pixel-accurate Vista/7/8/10/11 geometry and timing without ever copyi
    - *Mitigation:* In `flat10.msstyles` and `fluent11.msstyles`, we can either keep the resize border inside the visible frame (with `x11wm.c` providing an outer 6px invisible X11 input-only grab border) or replicate the exact 7px `DWMWA_EXTENDED_FRAME_BOUNDS` inset measured in Section 6.1.
 
 ### Open Questions for the Owner
+
+(Settled in the code since: 1. it answers FALSE while composition is off; 2. the measured geometry with the invisible border, (B). 3 is open, `OPEN_STEPS.md` OS-47.)
 1. **Default behavior of `DwmIsCompositionEnabled()` when `Composition == 0` (XP Mode):**
    - Currently on `dwmapi-d4` (`wine/dlls/dwmapi/dwmapi_main.c:262`), `DwmIsCompositionEnabled` always writes `*enabled = TRUE` so modern apps (and `dwmapi-probe.exe`) exercise the DWM code paths even when the shell is in XP mode. Once `D5` lands, should `DwmIsCompositionEnabled` strictly return `FALSE` when `Composition == 0` (true XP/Vista-Basic behavior), or should there be a separate `ReportDwmEnabled` registry override for apps that refuse to start when `DwmIsCompositionEnabled` returns `FALSE`?
 2. **Windows 10/11 Invisible Resize Border Strategy:**

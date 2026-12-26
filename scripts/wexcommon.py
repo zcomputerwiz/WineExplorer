@@ -41,8 +41,32 @@ def _is_symlink_dir(directory):
     return False
 
 
+def put_ready(temp, path):
+    """TEMP, a finished file in the directory of PATH, takes the place of PATH (a link there is replaced, not followed). TEMP
+    reaches the disk first and the directory afterwards, so that a power cut leaves the old file or the new one, whole (B361;
+    wex_put_ready of scripts/lib/wex-common.sh does the same).
+    """
+    fd = os.open(temp, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        os.fsync(fd)
+    except OSError:
+        if os.name != "nt":   # (Windows, where some tests run, flushes only a file that is open for writing)
+            raise
+    finally:
+        os.close(fd)
+    os.replace(temp, path)
+    try:
+        dir_fd = os.open(os.path.dirname(os.fspath(path)) or ".", os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+    except OSError:
+        pass
+
+
 def atomic_write(path, data, mode=0o644):
-    """Replace path atomically: a temporary file in its directory, write, fsync, os.replace, fsync the directory.
+    """Replace path whole (put_ready): the new file is made in its directory, with a name nobody else knows, and has MODE.
     Refuses a symlinked target directory.
     """
     path = os.fspath(path)
@@ -58,38 +82,22 @@ def atomic_write(path, data, mode=0o644):
     fd, temp = tempfile.mkstemp(prefix=prefix, dir=directory)
     try:
         if isinstance(data, str):
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
                 f.write(data)
-                f.flush()
-                os.fsync(f.fileno())
         else:
             with os.fdopen(fd, "wb") as f:
                 f.write(data)
-                f.flush()
-                os.fsync(f.fileno())
         try:
             os.chmod(temp, mode)
         except OSError:
             pass
-        os.replace(temp, path)
+        put_ready(temp, path)
     except BaseException:
         try:
             os.unlink(temp)
         except OSError:
             pass
         raise
-
-    try:
-        flags = os.O_RDONLY
-        if hasattr(os, "O_DIRECTORY"):
-            flags |= os.O_DIRECTORY
-        dir_fd = os.open(directory, flags)
-        try:
-            os.fsync(dir_fd)
-        finally:
-            os.close(dir_fd)
-    except OSError:
-        pass
 
 
 def read_boot_conf(path=None):

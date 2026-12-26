@@ -29,6 +29,7 @@ TimeoutStartSec=10min
 User=wexsys
 Group=wexsys
 UMask=0022
+# (the default machine root; for another one setup writes wex-session0.service.d/machine-root.conf: setup-machine-root.sh, machine_root_dropins)
 Environment=WINEPREFIX=/var/lib/wineexplorer/machine
 ExecStart=/usr/local/bin/wineserver --session0 -f
 Restart=always

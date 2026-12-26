@@ -87,17 +87,69 @@ experimental entry below names its feature.
 Built in the WoW64 tree. Before/after results and the remaining fixture limitations are in [KNOWN_BUGS.md](KNOWN_BUGS.md).
 
 * B347, `dlls/winhttp/request.c`, `tests/winhttp.c`: return the header read error rather than reporting truncated headers as a successful reply. The test includes an orderly EOF before the blank line.
-* B131, `dlls/msi/package.c`, `tests/package.c`: use the four common shortcut folders for machine installs, recalculate them after install properties are parsed, and honor `MSIINSTALLPERUSER=1` with `ALLUSERS=2` in both routing and package initialization.
+* B131, `dlls/msi/package.c`, `tests/package.c`: use the four common shortcut folders for machine installs, and recalculate them after install properties are parsed. `MSIINSTALLPERUSER=1` with `ALLUSERS=2` still installs for the machine, as before (`todo_wine`): for the user alone, Program Files would have to be the user's own, and the elevation broker's early check would have to agree.
 * B220, `dlls/crypt32/rootstore.c`, `tests/store.c`: use the same 64-bit registry view for host import bookkeeping as for machine roots. Only attempt migration when the bookkeeping key is missing and the caller can create a subkey of its parent.
 * B320, `dlls/win32u/sysparams.c`, `dlls/gdi32/tests/font.c`: parameter reads fall back to the permanent registry key when no volatile override can be opened. The Windows 10 probe confirmed the existing explicit quality policy: non-antialiased stays monochrome, antialiased stays gray, and both ClearType qualities stay subpixel even when smoothing is off. The GDI test now exercises smoothing off with the type set to ClearType and restores the settings.
 * B144, `dlls/win32u/window.c`, `dlls/user32/tests/win.c`: maximization from normal sets `WPF_RESTORETOMAXIMIZED`, including when queried cross-process. The ten-step Windows 10 sequence is covered. The `SW_SHOWNORMAL` flag assertion is a Wine todo: clearing the flag for every maximized window broke four existing `user32:msg` checks on each width.
 * B18, `dlls/msi/source.c`, `tests/source.c`: reject `MSIINSTALLCONTEXT_ALL` in source enumeration rather than returning an unknown product.
 * B98, `dlls/msxml3/xpath.c`, `tests/domdoc.c`: reject consecutive unary minus tokens without intervening space in the version 3 DOM; retain the measured version 6 behavior.
 
+## shell32: SHObjectProperties shows the pages of a file (B400, batch 1275, 2026-12-26)
+
+* `dlls/shell32/shellord.c` (`SHObjectProperties`, new `show_file_properties`): with `SHOP_FILEPATH` the context menu's "properties" of the item, on a thread of its own, so that the caller goes on. Until now only the Recycle Bin's. `SHOP_PRINTERNAME`, `SHOP_VOLUMEGUID` and
+  a start page stay stubs.
+* `dlls/shell32/shlview_cmenu.c`, `get_filetype`: a file whose extension has no class left a buffer unset.
+* Test: `scripts/wexbuild-root/x11-desktop-click.sh`.
+
 ## server: a list of monitors that is wrong (Wine branch `claude/monitor-list-check`, 2026-12-25)
 
 * `server/window.c`, `server/user.h`: a movement of the mouse over an active monitor without a size, or a window without a DPI, no longer divides by zero, which ended the server. A display source can be attached without a mode for a moment.
 * `server/winstation.c`, `set_winstation_monitors`: an empty list, a list with a broken length, more than 1024 monitors, or an active monitor without a DPI or a scale is refused, and the old one stays. Test: `scripts/lab/monitor-list-check.sh`.
+
+## shell32: asynchronous folder-view icons and lock-free iconcache extraction (Wine branch `copilot/folder-pictures`, 2026-12-25)
+
+* `dlls/shell32/iconasync.c` (new), `Makefile.in`, `shell32_main.h`: fixed pool of up to 4 worker threads
+  (created lazily, pinning `shell32.dll` via `GetModuleHandleExW` and exiting via `CoUninitialize()` +
+  `FreeLibraryAndExitThread()` after 30 s idle, decrementing `worker_count` under `pool_cs` and draining thread
+  messages via `PeekMessageW` after each job). Each worker initializes its own STA (`COINIT_APARTMENTTHREADED`).
+  No `classify_item_fast()`: the UI thread asks the parent's `IExtractIconW::GetIconLocation` with `GIL_ASYNC`
+  (`S_OK` -> cache or local system module immediately with no table entry or job, else extract-only job;
+  `E_PENDING` -> `GIL_DEFAULTICON` fallback + job; registered `ShellEx` icon handlers go straight to a job
+  without creating the handler on the UI thread). Only items whose picture is not a system one are entered in the
+  per-view table. A worker that takes a job starts or wakes another one while jobs wait (`serve_queue_locked`).
+  Place keys come from `include/wine/wex_place.h`, which WineExplorer's desktop uses too (`\\server`, first two directory components of `C:`/`Z:`, or drive
+  letter `x:`); healthy places that have answered allow 2 workers, while unseen or late (>2 s) places allow 1.
+  Shortcuts (`.lnk`) use two phases so a hung target mount never holds the source place gate or ties up more
+  than one worker; the first takes the target's path from the link's own data only, and a shortcut to a shortcut
+  is not followed. Views register a client handle `(view_id, gen)` owning a `results` list; workers post a
+  pointerless `SHV_ICON_READY` (`WM_USER + 0x1114`, `0, 0`) only when `!client->msg_pending`, batching multiple
+  ready icons per message (they wait in the list when a message cannot be posted) and draining/freeing unconsumed
+  results on reset or destroy. Results are matched by
+  `(view_id, gen, item_id, pidl)`, committed on the UI thread, and redrawn via `LVM_REDRAWITEMS` only.
+  Removed unreachable stale-job branch in `pick_next_job_locked()`.
+* `dlls/shell32/iconcache.c`: release `SHELL32_SicCS` before calling `SIC_ExtractIcons` /
+  `PrivateExtractIconsW`, re-search `sic_hdpa` after re-acquiring the lock before inserting, snapshot entries in
+  `SIC_ReloadShellIcons` and extract outside the lock, and protect `s_shortcut_img_idx` / `ImageList_GetIcon`
+  in `SIC_OverlayShortcutImage` (removed duplicate comment). Added `SIC_LookupIconIndex`, `SIC_CommitIcons`,
+  and exposed `SIC_ExtractIcons` internally. Removed unused `SIC_LoadOverlayIcon`.
+* `dlls/shell32/folders.c`: honor `GIL_ASYNC` (return `E_PENDING` for drives, folders, `.lnk`, control panel
+  items, and `"%1"` self-icon files whose icon is not in the cache yet) and `GIL_DEFAULTICON` (return `Drive\DefaultIcon` or stock icon without
+  touching disk) in `IExtractIconW_fnGetIconLocation`.
+* `dlls/shell32/shlfolder.c`, `shfldr_fs.c`: round-2 removed `SHELL32_GetIniStringW` and restored
+  `GetPrivateProfileStringW` on all three `desktop.ini` reads. **Requires** `origin/claude/ini-open-unlocked`
+  (`25362670`, `dlls/kernel32/profile.c`: opens profile files before taking `PROFILE_CritSect`), which is
+  applied to the test build tree only and not to this branch.
+* `dlls/shell32/shlview.c`: create/destroy `icon_view` on view create/destroy/release, reset on
+  `ShellView_FillList`, call `icon_async_get_icon` from `LVN_GETDISPINFO` (`LVIF_IMAGE`, dropped redundant
+  `LVM_GETTOPINDEX`/`LVM_GETCOUNTPERPAGE` checks) and `make_thumbnail`, handle `SHV_ICON_READY` with a
+  `refresh_item_thumbnail()` callback (`ImageList_Replace` in place + invalidate filmstrip preview in
+  Thumbnails/Filmstrip modes), handle `SHCNE_ASSOCCHANGED` (`icon_async_clear_cache` + `free_thumbnails` +
+  `InvalidateRect`). `replace_item_pidl()` keeps the tables of icons and thumbnails right wherever the view replaces
+  or frees an item's pidl (`LVN_DELETEITEM`, `LV_RenameItem`, `sync_with_folder`, `LVN_ENDLABELEDITW`): an item
+  keeps its picture until a new one is there, and the thumbnail's place of an item that is gone is used again.
+* Always on. Tests: `scripts/wexbuild-root/x11-folder-late.sh`, `scripts/wexbuild-root/x11-folder-cases.sh`,
+  `scripts/wexbuild-root/x11-folder-bench.sh`, `shell32:{shlview,ebrowser,shelllink,shlfileop,shellpath,systray}`,
+  `comdlg32:{itemdlg,filedlg}` (both widths).
 
 ## windows.web.http, winhttp: the web client of applications, and proxies (Wine branch `claude/web-http`, batch 1269, 2026-12-24)
 
@@ -13228,6 +13280,40 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
   administrative defaults. The applet does not change logon-screen settings.
 - Test: `scripts/wexbuild-root/access-cpl.sh` opens the pages and settings dialogs in an isolated X11 fixture,
   captures them, and checks Apply and Cancel.
+
+## win32u: a program that may not read the display devices gets the virtual monitor (B393, Wine branch `claude/display-denied`, 2026-12-25)
+
+- `dlls/win32u/sysparams.c` (`lock_display_devices`, `is_display_registry_denied`): when the stored display devices cannot be read and one of their two keys
+  (`System\CurrentControlSet\Enum`, `HARDWARE\DEVICEMAP\VIDEO`) is refused with access denied, the process gets the virtual monitor of services, 1024x768, for
+  itself only. It looks again at each call, so nothing stays when only a thread impersonates such a token; the keys that are held open are closed for that.
+- The same when the devices are missing or incomplete and the sources cannot be stored (no `KEY_SET_VALUE` on the `VIDEO` key), or when no source could be made. The assertions of
+  `add_source`, `add_monitor`, `add_modes` and `default_update_display_devices` are returns now.
+- `update_display_cache_from_registry` sends the monitors only when all was read. The work area of the virtual monitor cannot be set.
+- `sysparams_init`: the system's DPI is 96, not 0, when `HKCU\Software\Wine` cannot be opened.
+- Why: a program with a browser sandbox's token has no entry for its graphics card, nor may it make one, and ended with an assertion in `add_source`.
+- Every other program takes the same way as before; the look at the keys is made only when the devices would be made anew.
+- Test: `test_registry_denied` in user32 `monitor`.
+
+## wine.inf, shell32: program files have their class (B391, branch `claude/b391-exefile`, 2026-12-26)
+
+- `loader/wine.inf.in`: `HKCR\.exe` = `exefile`. The class itself (picture `%1`, `open` and `runas` with `"%1" %*`) was there, and nothing pointed to it. Like its neighbours
+  the line does not overwrite: an older prefix gets it with its update, a class that somebody has set stays.
+- What it changes: type "Application" and the program's own picture, for the program and for shortcuts that name none; `AssocQueryString`, `assoc`; `ShellExecuteEx` with the class
+  `.exe` works; the context menu has "Open" and "Run as"; the property pages registered for `exefile` (our Compatibility page) are shown.
+- What it does not change: how programs start. `SHELL_FindExecutable` takes `exe pif bat cmd com` by the extension before it looks at the registry, whatever the class says (on Windows
+  a wrong class, also in `HKCU`, keeps programs from starting). With the class named, `"%1" %*` becomes the command line of the program itself: there is no second process and no loop.
+- `ShellExecuteEx` now looks at `exefile\shellex\ContextMenuHandlers`, as it does for every type with a class, and asks a handler that is registered there under its CLSID. We register none.
+- `dlls/shell32/shlview_cmenu.c` (`ItemMenu_InvokeCommand`, `execute_verb`): a verb runs in the directory that the call names (`lpDirectory`, or `lpDirectoryW` of the EX structure with
+  `CMIC_MASK_UNICODE`), else in the caller's own, as measured on Windows 11. `nShow` of the call counts too; 0 is taken for "not set" and shows the program, because callers that clear
+  the structure and never set it were common while it was ignored (shell32's own folder view was one). So SW_HIDE cannot be asked for here.
+- `dlls/shell32/shlview.c` (`ShellView_DoContextMenu`, new `get_folder_path`): the folder view gives its folder and `SW_SHOWNORMAL` with the call. "Open" of a program is new in that menu and
+  would have started it in the shell's own directory. Enter and a double click take the folder from the same place; before, they asked for attributes with a mask that was not set. The File
+  menu of our folder window (`src/dlls/wexbrowse/browser_ui.c`) gives it too.
+- Not for `runas`: the directory of the call is left out, and shell32 gives the caller's own to the elevation broker (`execute_with_broker`), which starts the program there. Windows
+  starts it in system32.
+- Not taken over from Windows: `Content Type`, `PersistentHandler`, `EditFlags` (our File Types page looks at one bit, which is not set there), `IsolatedCommand`, `runasuser`; the classes
+  of `.com`, `.scr`, `.pif` and `.dll`. `AssocQueryString(ASSOCSTR_EXECUTABLE)` still fails for `.exe`; Windows returns `%1`.
+- Test: `dlls/shell32/tests/shlexec.c` (`test_exe_class`, `test_context_menu_directory`; two failures of `test_exes` with the class `.exe` are gone, and one of `shlfileop.c`), `scripts/wexbuild-root/x11-exefile.sh`.
 
 ## Shared helpers (Wine and WineExplorer `claude/shared-helpers`)
 

@@ -1966,7 +1966,7 @@ class TestWaylandSession(TempDirTest):
         compositor = self.tmp / "wexcomp"
         compositor.write_text('#!/bin/sh\necho "wexcomp $* WEXMODE=$WEXMODE DISPLAY=${DISPLAY-unset}'
                               ' WEX_OUTPUT_MODE=${WEX_OUTPUT_MODE-unset}" >> "$LOG"\n'
-                              '[ "$FAKE_COMPOSITOR" = sleep ] && exec sleep 30\n'
+                              '[ "$FAKE_COMPOSITOR" = sleep ] && exec /bin/sleep 120\n'
                               'exit "$FAKE_COMPOSITOR"\n', encoding="ascii")
         compositor.chmod(0o755)
         wine = self.tmp / "wine"
@@ -1977,7 +1977,14 @@ class TestWaylandSession(TempDirTest):
         choice = self.tmp / "session-choice"
         choice.write_text('#!/bin/sh\necho "choice $*" >> "$LOG"\n', encoding="ascii")
         choice.chmod(0o755)
-        env = {"PATH": os.environ["PATH"], "LOG": str(log), "HOME": str(self.tmp), "USER": "wineuser",
+        path = os.environ["PATH"]
+        if compositor_status == "sleep":    # the session waits a minute for its compositor: its pauses are short here
+            clock = self.tmp / "bin"
+            clock.mkdir(exist_ok=True)
+            (clock / "sleep").write_text("#!/bin/sh\nexec /bin/sleep .002\n", encoding="ascii")
+            (clock / "sleep").chmod(0o755)
+            path = f"{clock}:{path}"
+        env = {"PATH": path, "LOG": str(log), "HOME": str(self.tmp), "USER": "wineuser",
                "XDG_RUNTIME_DIR": str(runtime), "DISPLAY": ":9", "WINE": str(wine), "WEX_SESSION_CHOICE": str(choice),
                "WEX_WEXCOMP_BIN": str(compositor), "WEX_WAYLAND_CONFIG": "/cfg",
                "WEX_BOOTMODE_HELPER": self.fake_helper(mode, option=option), "WEX_SAFE_TERMINAL": "/safe-terminal",

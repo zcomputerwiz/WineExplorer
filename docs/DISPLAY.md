@@ -58,8 +58,8 @@ This backend handles one active XRandR output, including an Xwayland output when
 RandR modes. Direct X11 is tested. Gamescope is not installed in the current VM, so its runtime behavior is not yet
 verified; changing an Xwayland surface does not necessarily change the compositor's physical display. Pure Wayland
 needs compositor output-management support, not a universal D-Bus display service. When the host backend cannot
-handle a session, the applet uses only modes enumerated and tested by Wine's display driver. Multi-monitor physical
-configuration and rollback if the entire CPL process is forcibly killed remain future work.
+handle a session, the applet uses only modes enumerated and tested by Wine's display driver. Several monitors:
+next section. Rollback if the entire CPL process is forcibly killed remains future work.
 
 ### Several monitors (BINT-65)
 
@@ -67,7 +67,7 @@ With several monitors Settings lists them, and the picture shows where they are;
 the resolution is for. After Yes the arrangement goes to `~/.config/wineexplorer/display-layout`, one line for each output:
 `output x y rate(mHz) primary(0/1) rotation mode`. The X11 session script restores it at logon, only when exactly these outputs are
 active; the profile for one monitor is then not used. The monitors cannot be dragged to other places yet, and a Wayland
-session does not save them.
+session does not save them (`OPEN_STEPS.md` OS-30 and OS-117).
 
 ## Validation (2026-10-09)
 
