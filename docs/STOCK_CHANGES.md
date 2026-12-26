@@ -12830,9 +12830,26 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   on `ClearEventLogW` (up to 8 retries, then mode 2). `ReadEventLogA` buffers unread UTF-16 records so retries
   after `ERROR_INSUFFICIENT_BUFFER` do not lose sequential position. `OpenBackupEventLogW` validates the
   `WXEVLOG1` version-1 header and rejects corrupt files with `ERROR_EVENTLOG_FILE_CORRUPT`.
-- Service-side (`dlls/wevtsvc/wevtsvc.c`) was not changed; gaps found during live testing are noted in the report.
-- Test: `dlls/advapi32/tests/eventlog.c` (`test_wex_eventlog_client`), 64- and 32-bit against live `wevtsvc`.
-  `NotifyChangeEventLog` and full `OpenBackupEventLog` record reading were not implemented in this step.
+- Service-side (`dlls/wevtsvc/wevtsvc.c`, Round 2):
+  - `do_open`: `OpenEventLog` resolves source names to their owning log via `source_log()` when the name is not
+    a log key (`is_log_name()`); `log_rights()` runs **after** resolution so opening a `Security` source without
+    `SeSecurityPrivilege` fails with `ERROR_ACCESS_DENIED`. `source_log()` falls back to the log itself when the
+    source names an existing log key (fixing `RegisterEventSourceA(NULL, "Wine")`), keeping `Security` denied.
+  - `do_report`: allows `ReportEvent` on an `OpenEventLog` handle only when both the opened log handle and
+    `RegisterEventSource` for `h->source_name` grant `RIGHT_WRITE`; normalizes unknown event types (such as
+    `0x20`) to `EVENTLOG_SUCCESS` as Vista/Win10+ do.
+  - `evt_build_record`, `ServiceMain`: stores `GetComputerNameExW(ComputerNameDnsFullyQualified)` (buffer 256,
+    NetBIOS fallback), always sets `rec->UserSidOffset = sid_offset`, 8-byte aligns offsets (and ANSI `off` in
+    `dlls/advapi32/eventlog.c`), and emits `EVENT_EventlogStarted` (`0x80001775` / code `6005`, source `EventLog`,
+    24-byte payload) once per service start.
+- Client fix (`dlls/advapi32/eventlog.c`): moved `evtlog_trace_strings()` in `ReportEventW` after handle and
+  `wNumStrings > WEX_EVTLOG_MAX_STRINGS` validation (fixing a crash with exit code 5 / `0xc0000005` that had
+  masked the end of `test_wex_eventlog_client()`).
+- Test: `dlls/advapi32/tests/eventlog.c` (`test_wex_eventlog_client`), fixed the `too_many[]` array for the
+  `WEX_EVTLOG_MAX_STRINGS + 1` check and added Security-source resolution, `SeSecurityPrivilege` no-write, and
+  read-only `CustomSD` tests; 64- and 32-bit pass (`526`/`533` tests: 67 `todo_wine` successes, only 2 real
+  failures at `eventlog.c:1413, 1478` where upstream expects short NetBIOS name vs FQDN at line 1028).
+  `NotifyChangeEventLog` and full `OpenBackupEventLog` record reading remain unimplemented.
 
 ## server, win32u, wow64win, user32, taskmgr: GetGuiResources without per-object server calls (2026-12-26)
 
