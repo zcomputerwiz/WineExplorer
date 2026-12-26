@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+# D-Bus activation of WineExplorer's update service (installer/systemd/wex-update.service).
+[D-BUS Service]
+Name=org.wineexplorer.Update1
+Exec=/bin/false
+User=root
+SystemdService=wex-update.service

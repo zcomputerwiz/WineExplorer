@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+# Hourly check window for Automatic Updates (day/hour filtering happens inside wex-updated --scheduled).
+# Installed disabled in U2; enabled only in the reviewed release batch.
+[Unit]
+Description=WineExplorer scheduled update timer
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=15m
+Persistent=true
+Unit=wex-update-auto.service
+
+[Install]
+WantedBy=timers.target
