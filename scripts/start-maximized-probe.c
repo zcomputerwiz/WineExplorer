@@ -1,9 +1,13 @@
 /*
  * A window that starts maximized, as programs do that keep their window's place (BINT-115): made hidden, given its place
- * with SetWindowPlacement, then restored, maximized again and restored again. On every monitor, in five ways:
+ * with SetWindowPlacement, then restored, maximized again and restored again. On every monitor, in seven ways:
  *   placement: SetWindowPlacement with SW_SHOWMAXIMIZED        show: SetWindowPos, then ShowWindow( SW_SHOWMAXIMIZED )
  *   minimized: SetWindowPlacement with SW_SHOWMINIMIZED and WPF_RESTORETOMAXIMIZED, then restored to maximized
  *   visible: shown normally on the first monitor, then as "placement"    corner: as "placement", its place is the work area's corner
+ *   at once: visible on the first monitor and minimized, its place set to this one, then to maximized and to normal without a pause
+ *   twice: visible and maximized on the first monitor, restored, and at once as "placement"
+ * "by itself": a visible window made maximized there and normal again with its style and place, without a pause;
+ * "across": its corner is on the monitor at the left; shown and maximized before it has painted;
  * and "edge": a normal window shown with its left part off the left of the leftmost monitor.
  * After each step a line "PASS" or "FAIL" with the window's place and the one expected.
  *
@@ -63,6 +67,21 @@ static void check_normal( HWND hwnd, const char *what, const RECT *want )
             rect.left, rect.top, rect.right, rect.bottom, want->left, want->top, want->right, want->bottom );
 }
 
+static int moved, strayed;
+static const RECT *home;   /* where the window has to stay from now on */
+
+static LRESULT CALLBACK window_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
+{
+    RECT rect;
+
+    if (msg == WM_WINDOWPOSCHANGED)
+    {
+        moved++;
+        if (home && GetWindowRect( hwnd, &rect ) && !EqualRect( &rect, home )) strayed++;
+    }
+    return DefWindowProcW( hwnd, msg, wp, lp );
+}
+
 static HWND make_window(void)
 {
     return CreateWindowExW( 0, L"start-maximized", L"start-maximized", WS_OVERLAPPEDWINDOW, 60, 60, 300, 200, 0, 0, 0, 0 );
@@ -70,12 +89,13 @@ static HWND make_window(void)
 
 int wmain( int argc, WCHAR **argv )
 {
-    WNDCLASSW wc = { .lpfnWndProc = DefWindowProcW, .lpszClassName = L"start-maximized", .hbrBackground = (HBRUSH)(COLOR_WINDOW + 1) };
-    static const char *ways[] = { "placement", "show", "minimized", "visible", "corner" };
+    WNDCLASSW wc = { .lpfnWndProc = window_proc, .lpszClassName = L"start-maximized", .hbrBackground = (HBRUSH)(COLOR_WINDOW + 1) };
+    static const char *ways[] = { "placement", "show", "minimized", "visible", "corner", "at once", "twice" };
     WINDOWPLACEMENT wp;
     RECT normal, first;
+    POINT corner;
     char what[64];
-    int i, way;
+    int i, n, way;
     HWND hwnd;
 
     if (argc > 1) delay = _wtoi( argv[1] );
@@ -89,38 +109,57 @@ int wmain( int argc, WCHAR **argv )
         const MONITORINFO *mi = &monitors[i];
 
         if (mi->rcMonitor.left < first.left) first = mi->rcMonitor;
-        for (way = 0; way < 5; way++)
+        for (way = 0; way < 7; way++)
         {
             SetRect( &normal, mi->rcWork.left + 150, mi->rcWork.top + 120, mi->rcWork.left + 550, mi->rcWork.top + 420 );
             if (way == 4) OffsetRect( &normal, -150, -120 );
             hwnd = make_window();
-            if (way == 3)
+            if (way == 3 || way >= 5)
             {
                 ShowWindow( hwnd, SW_SHOWNORMAL );
+                pump();
+            }
+            if (way == 6)   /* the compositor still waits for the window's restored size when it is maximized elsewhere */
+            {
+                ShowWindow( hwnd, SW_MAXIMIZE );
+                pump();
+                ShowWindow( hwnd, SW_RESTORE );
+            }
+            if (way == 5)
+            {
+                ShowWindow( hwnd, SW_MINIMIZE );
                 pump();
             }
             memset( &wp, 0, sizeof(wp) );
             wp.length = sizeof(wp);
             wp.rcNormalPosition = normal;
             OffsetRect( &wp.rcNormalPosition, mi->rcMonitor.left - mi->rcWork.left, mi->rcMonitor.top - mi->rcWork.top );
-            wp.showCmd = way == 2 ? SW_SHOWMINIMIZED : SW_SHOWMAXIMIZED;
-            if (way == 2) wp.flags = WPF_RESTORETOMAXIMIZED;
+            wp.showCmd = way == 2 || way == 5 ? SW_SHOWMINIMIZED : SW_SHOWMAXIMIZED;
+            if (way == 2 || way == 5) wp.flags = WPF_RESTORETOMAXIMIZED;
             if (way == 1)
             {
                 SetWindowPos( hwnd, 0, normal.left, normal.top, 400, 300, SWP_NOZORDER | SWP_NOACTIVATE );
                 ShowWindow( hwnd, SW_SHOWMAXIMIZED );
             }
             else SetWindowPlacement( hwnd, &wp );
-            if (way == 2)
+            if (way == 2 || way == 5)
             {
                 pump();
+                moved = 0;
                 ShowWindow( hwnd, SW_RESTORE );
             }
             sprintf( what, "monitor %d, %s, first", i, ways[way] );
-            check_maximized( hwnd, what, mi );
+            if (way != 5) check_maximized( hwnd, what, mi );   /* else restored before anybody has seen it maximized */
             ShowWindow( hwnd, SW_RESTORE );
             sprintf( what, "monitor %d, %s, restored", i, ways[way] );
             check_normal( hwnd, what, &normal );
+            if (way == 5)
+            {
+                int before = moved;
+                pump();
+                printf( "%s monitor %d, %s, at rest: %d moves, %d until then\n", moved == before ? "PASS" : "FAIL", i, ways[way],
+                        moved - before, before );
+            }
             ShowWindow( hwnd, SW_MAXIMIZE );
             sprintf( what, "monitor %d, %s, again", i, ways[way] );
             check_maximized( hwnd, what, mi );
@@ -130,6 +169,47 @@ int wmain( int argc, WCHAR **argv )
             DestroyWindow( hwnd );
             pump();
         }
+        if (i)
+        {
+            /* A program that maximizes its visible window on this monitor by itself, style and place in one step, and takes it
+             * back at once: the compositor's answer to the first comes when the window is back on the first monitor. */
+            hwnd = make_window();
+            GetWindowRect( hwnd, &normal );
+            ShowWindow( hwnd, SW_SHOWNORMAL );
+            pump();
+            printf( "busy\n" );   /* the script stops the compositor for two seconds now, as if it was busy */
+            Sleep( 700 );
+            SetWindowLongW( hwnd, GWL_STYLE, GetWindowLongW( hwnd, GWL_STYLE ) | WS_MAXIMIZE );
+            SetWindowPos( hwnd, 0, mi->rcWork.left, mi->rcWork.top, mi->rcWork.right - mi->rcWork.left,
+                          mi->rcWork.bottom - mi->rcWork.top, SWP_NOZORDER | SWP_FRAMECHANGED );
+            SetWindowLongW( hwnd, GWL_STYLE, GetWindowLongW( hwnd, GWL_STYLE ) & ~WS_MAXIMIZE );
+            SetWindowPos( hwnd, 0, normal.left, normal.top, 300, 200, SWP_NOZORDER | SWP_FRAMECHANGED );
+            home = &normal;
+            strayed = 0;
+            for (n = 0; n < 4; n++) pump();
+            sprintf( what, "monitor %d, by itself, back", i );
+            check_normal( hwnd, what, &normal );
+            home = NULL;
+            printf( "%s monitor %d, by itself, stays: %d times elsewhere\n", strayed ? "FAIL" : "PASS", i, strayed );
+            DestroyWindow( hwnd );
+            pump();
+        }
+        /* Its corner on the monitor at the left, most of it on this one; shown and maximized before it has painted. */
+        SetRect( &normal, mi->rcMonitor.left - 100, mi->rcWork.top + 120, mi->rcMonitor.left + 300, mi->rcWork.top + 420 );
+        corner.x = normal.left;
+        corner.y = normal.top;
+        if (!MonitorFromPoint( corner, MONITOR_DEFAULTTONULL )) continue;
+        hwnd = make_window();
+        SetWindowPos( hwnd, 0, normal.left, normal.top, 400, 300, SWP_NOZORDER | SWP_NOACTIVATE );
+        ShowWindow( hwnd, SW_SHOWNORMAL );
+        ShowWindow( hwnd, SW_MAXIMIZE );
+        sprintf( what, "monitor %d, across, first", i );
+        check_maximized( hwnd, what, mi );
+        ShowWindow( hwnd, SW_RESTORE );
+        sprintf( what, "monitor %d, across, restored", i );
+        check_normal( hwnd, what, &normal );
+        DestroyWindow( hwnd );
+        pump();
     }
     SetRect( &normal, first.left - 200, first.top + 150, first.left + 200, first.top + 450 );
     hwnd = make_window();

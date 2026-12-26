@@ -12756,7 +12756,10 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 ## winewayland.drv: a window that starts maximized (BINT-115, Wine branch `claude/wayland-start-maximized`, 2026-12-25)
 
 - `dlls/winewayland.drv/wayland_zones.c` (new `wayland_zone_choose_output`), called by `window.c` before `xdg_toplevel.set_maximized`, which has no
-  output: if the window is not known to be on the monitor that Win32 maximizes it on, the driver first asks for a place on that monitor.
+  output: if the window is not known to be on the monitor that Win32 maximizes it on, the driver first asks for a place on that monitor. A window
+  without a picture asks always, one larger than the monitor is centred on it: the compositor goes by the window's middle.
+- New `request_position`, used by it and by `wayland_zone_place`: asks for a place and keeps it, so that the compositor's answer is not taken for a
+  move. Without that a window that was normal again before the answer came jumped to the other monitor and back.
 - `item_position`: the place that the compositor reports for a maximized, full-screen or minimized window does not count as the place of the restored
   one, which is therefore always asked for. A minimized window's reported place is not taken over.
 - `waylanddrv.h` (`struct wayland_surface`): `zone_output_id`, the output of the last request.

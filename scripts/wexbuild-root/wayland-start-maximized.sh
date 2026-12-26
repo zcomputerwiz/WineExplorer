@@ -5,8 +5,7 @@
 # restored to their place in the Wayland session (BINT-115), without a VM: headless wexcomp with two outputs, explorer /shell,
 # start-maximized-probe.c, which does the checks.
 # COMP and W: the compositor and the wow64 build under test. PROBE_CC: i686-w64-mingw32-gcc for a 32-bit program. OUT: a
-# folder that does not exist yet; the prefix goes there, and nothing is removed. The last line is PASS or FAIL. About a minute
-# and a half.
+# folder that does not exist yet; the prefix goes there and is removed at the end. The last line is PASS or FAIL. About two minutes.
 [ -n "$W" ] && [ -x "$COMP" ] || { echo "refusing to run: W and COMP name the builds under test"; exit 2; }
 OUT=${OUT:-/root/wlstartmax-out}
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -24,7 +23,7 @@ unset DISPLAY WAYLAND_DISPLAY
 echo '<?xml version="1.0"?><labwc_config><core><decoration>server</decoration></core></labwc_config>' >"$R/cfg/rc.xml"
 "$COMP" -C "$R/cfg" >"$OUT/comp.log" 2>&1 &
 CPID=$!
-finish() { (cd "$W" && ./server/wineserver -k); kill $CPID 2>/dev/null; }
+finish() { (cd "$W" && ./server/wineserver -k; timeout 30 ./server/wineserver -w); rm -rf "${OUT:?}/pfx"; kill $CPID 2>/dev/null; }
 trap finish EXIT
 till() { local i; for i in $(seq "$1"); do eval "$2" && return 0; sleep 0.25; done; return 1; }
 till 80 '[ -S "$R/wex-shell-0" ]' || { echo "FAIL no compositor"; head "$OUT/comp.log"; exit 1; }
@@ -36,10 +35,11 @@ lab_step boot ./wine wineboot -i; timeout 30 ./server/wineserver -w
 lab_step reg-wayland ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d wayland /f
 timeout 30 ./server/wineserver -w
 (timeout 300 ./wine explorer.exe /shell >"$OUT/shell.log" 2>&1 &); sleep 12
-timeout 120 ./wine "$OUT/probe.exe" >"$OUT/probe.txt" 2>"$OUT/probe.err"; RC=$?
+(till 480 'grep -q "^busy" "$OUT/probe.txt"' && kill -STOP $CPID && sleep 2; kill -CONT $CPID) 2>/dev/null &
+timeout 180 ./wine "$OUT/probe.exe" >"$OUT/probe.txt" 2>"$OUT/probe.err"; RC=$?
 tr -d '\r' <"$OUT/probe.txt" >"$OUT/checks.txt"
 grep '^PASS\|^FAIL' "$OUT/checks.txt"
 [ "$(tail -1 "$OUT/checks.txt")" = end ] || { RC=1; echo "FAIL the program did not come to its end"; }
-[ "$(grep -c '^PASS' "$OUT/checks.txt")" = 41 ] || { RC=1; echo "FAIL not all 41 checks passed"; }
+[ "$(grep -c '^PASS' "$OUT/checks.txt")" = 61 ] || { RC=1; echo "FAIL not all 61 checks passed"; }
 [ $RC = 0 ] && echo "PASS wayland start-maximized" || echo "FAIL wayland start-maximized"
 exit $RC
