@@ -9,7 +9,7 @@ set -euo pipefail
 script=$(realpath "$0")
 if [[ ${1:-} != --isolated ]]; then
     if [[ $# -lt 2 || $# -gt 4 ]]; then
-        echo "Usage: $0 WINE_BUILD FIXTURE_PARENT [x86_64|i386] [all|c1|c2|s1|s2|s3|s4|altgr]" >&2
+        echo "Usage: $0 WINE_BUILD FIXTURE_PARENT [x86_64|i386] [all|c1|c2|s1|s2|s3|s4|r1|r2|r3|refresh|altgr|altgr-usde]" >&2
         exit 2
     fi
     exec unshare -nm --propagation private bash "$script" --isolated "$@"
@@ -34,14 +34,27 @@ xp= server= server2= probe= probe2= hangp= notepad= native= bells=
 cleanup()
 {
     local pid
+    "$build/server/wineserver" -k 2>/dev/null || :
     for pid in "$probe" "$probe2" "$hangp" "$notepad" "$server" "$server2" "$native" "$bells" "$xp"; do
         if [[ -n $pid ]]; then kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; fi
     done
+    rm -rf "$work"/prefix*
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 fail() { echo "FAIL: $*" >&2; exit 1; }
 want() { [[ $only == all || $only == "$1" ]]; }
+find_explorer_pid()
+{
+    local pid
+    for pid in $(pgrep -f 'explorer\.exe' || true); do
+        if [[ -r /proc/$pid/environ ]] && tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | grep -Fxq "WINEPREFIX=$WINEPREFIX"; then
+            echo "$pid"
+            return 0
+        fi
+    done 2>/dev/null
+    return 1
+}
 
 mkdir -m 700 "$WINEPREFIX"
 mkdir -m 1777 "$work/sockets"
@@ -132,6 +145,26 @@ short_long()
     xdotool keydown b; sleep .55; xdotool keyup b
 }
 five_shifts() { xdotool key --delay 100 Shift_L Shift_L Shift_L Shift_L Shift_L; }
+shift_overlap()
+{
+    xdotool key Shift_L
+    sleep .08
+    xdotool keydown a
+    sleep .05
+    xdotool keydown b
+    sleep .05
+    xdotool keyup a
+    sleep .05
+    xdotool keyup b
+}
+shift_repeat_a()
+{
+    xdotool key Shift_L
+    sleep .08
+    xdotool keydown a
+    sleep 1.0
+    xdotool keyup a
+}
 altgr_q() { xdotool key ISO_Level3_Shift; sleep .08; xdotool key q; }
 settle() { sleep .35; }
 cursor() { xdotool getmouselocation --shell | grep -E '^[XY]='; }
@@ -271,8 +304,13 @@ if want c1; then
         "$build/server/wineserver" -f -p &
         s2=$!
         sleep .2
-        trap 'kill "$s2" 2>/dev/null || :; wait "$s2" 2>/dev/null || :' EXIT
+        trap '"$build/server/wineserver" -k 2>/dev/null || :; kill "$s2" 2>/dev/null || :; wait "$s2" 2>/dev/null || :' EXIT
         timeout 300 "$build/wine" wineboot -i >"$work/wineboot2.log" 2>&1
+        "$build/server/wineserver" -k 2>/dev/null || :
+        wait "$s2" 2>/dev/null || :
+        "$build/server/wineserver" -f -p &
+        s2=$!
+        sleep .2
         timeout 15 "$build/wine" "$exe" off persist
         "$build/wine" explorer /desktop=second,640x480 "$exe" listen >"$work/second.log" 2>&1 &
         p2=$!
@@ -295,12 +333,7 @@ if want c1; then
     keys "$win" "$work/windows.log" shift_a A
 
     # Kill -9 the desktop explorer, then start a new desktop and exit it cleanly.
-    exp_pid=$(ps -eo pid,args | awk '/explorer\.exe/ && !/awk/ {print $1}' | while read -r pid; do
-        if tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | grep -Fxq "WINEPREFIX=$WINEPREFIX"; then
-            echo "$pid"
-        fi
-    done 2>/dev/null | head -n 1)
-    [[ -n $exp_pid ]] || fail "C1: could not find desktop explorer PID"
+    exp_pid=$(find_explorer_pid) || fail "C1: could not find desktop explorer PID"
     kill -9 "$exp_pid"
     for i in {1..40}; do
         [[ $("$xkb" owner) == 0x0 ]] && break
@@ -533,6 +566,199 @@ if want s4; then
     echo "PASS: S4 second aid triggered during first confirmation is queued and asked afterwards"
 fi
 
+if want r1; then
+    run off
+    run sticky
+    settle
+    keys "$xwin" "$work/native.log" shift_overlap Ab
+    keys "$win" "$work/windows.log" shift_overlap Ab
+    mods_are 'shift=0 ctrl=0 alt=0 win=0'
+
+    before=$(wc -l <"$work/windows.log")
+    xdotool windowfocus --sync "$win"
+    shift_repeat_a
+    sleep .15
+    suffix=$(tail -n "+$((before + 1))" "$work/windows.log")
+    actual=$(awk '/^char / { printf "%c", $2 + 0 }' <<<"$suffix")
+    [[ $actual =~ ^Aa+$ ]] || fail "R1: held 'a' after latched Shift expected 'Aa+', got '$actual'"
+    mods_are 'shift=0 ctrl=0 alt=0 win=0'
+    echo "PASS: R1 overlapping keys gave 'Ab' and held 'a' gave '$actual'"
+fi
+
+if want r2; then
+    run off
+    run sticky
+    settle
+    xdotool windowfocus --sync "$win"
+    xdotool mousemove --window "$win" 100 80 click 4
+    sleep .1
+    before=$(wc -l <"$work/windows.log")
+    xdotool key Control_L; sleep .1
+    xdotool mousemove --window "$win" 100 80 click 1; sleep .15
+    suffix=$(tail -n "+$((before + 1))" "$work/windows.log")
+    grep -q '^lbuttondown .*ctrl=1' <<<"$suffix" || fail "R2: latched Ctrl was not down on mouse click after wheel: $suffix"
+    mods_are 'shift=0 ctrl=0 alt=0 win=0'
+    echo "PASS: R2 mouse wheel does not keep latched Ctrl stuck after click"
+fi
+
+if want r3; then
+    run off
+    settle
+    xdotool windowfocus --sync "$xwin"
+    sleep .2
+    probe_pid=$probe
+    if [[ ! -d /proc/$probe_pid ]]; then fail "R3: probe process missing"; fi
+    # Count successful recvmsg/recvfrom calls on the idle probe while pressing modifiers in xev.
+    strace -e trace=recvmsg,recvfrom -e status=successful -o "$work/r3.strace" -p "$probe_pid" >/dev/null 2>&1 &
+    spid=$!
+    sleep .2
+    for k in Shift_L Control_L Alt_L Super_L; do
+        xdotool key "$k"
+        sleep .05
+    done
+    sleep .2
+    kill -INT "$spid" 2>/dev/null || :; wait "$spid" 2>/dev/null || :
+    r3_count=$(grep -cE "recv(msg|from)\(" "$work/r3.strace" || true)
+    echo "R3 idle probe X11 socket reads (aids off): $r3_count"
+    [[ $r3_count -eq 0 ]] || fail "R3: idle probe woke $r3_count times on modifier presses with aids off"
+    # Also verify that toggling Sticky Keys on then off unsubscribes again.
+    run sticky; settle
+    run off; settle
+    xdotool windowfocus --sync "$xwin"
+    sleep .2
+    strace -e trace=recvmsg,recvfrom -e status=successful -o "$work/r3-toggle.strace" -p "$probe_pid" >/dev/null 2>&1 &
+    spid=$!
+    sleep .2
+    for k in Shift_L Control_L Alt_L Super_L; do
+        xdotool key "$k"
+        sleep .05
+    done
+    sleep .2
+    kill -INT "$spid" 2>/dev/null || :; wait "$spid" 2>/dev/null || :
+    r3_count2=$(grep -cE "recv(msg|from)\(" "$work/r3-toggle.strace" || true)
+    echo "R3 idle probe X11 socket reads (after on->off): $r3_count2"
+    [[ $r3_count2 -eq 0 ]] || fail "R3: idle probe woke $r3_count2 times after toggling Sticky Keys on->off"
+    echo "PASS: R3 idle probe receives 0 modifier events with aids off and after on->off"
+fi
+
+if want refresh; then
+    # First owner holds selection, then is killed so owner becomes 0x0.
+    run sticky persist
+    settle
+    owner1=$("$xkb" owner)
+    [[ $owner1 != 0x0 ]] || fail "REFRESH: initial desktop did not take selection"
+    exp_pid=$(find_explorer_pid) || fail "REFRESH: could not find desktop explorer PID"
+
+    # A) Non-shell secondary desktop must NOT take over on REFRESH after owner dies.
+    pfx_sec="$work/prefix-sec"
+    mkdir -m 700 "$pfx_sec"
+    (
+        export WINEPREFIX="$pfx_sec"
+        "$build/server/wineserver" -f -p &
+        s2=$!
+        sleep .2
+        trap '"$build/server/wineserver" -k 2>/dev/null || :; kill "$s2" 2>/dev/null || :; wait "$s2" 2>/dev/null || :' EXIT
+        timeout 300 "$build/wine" wineboot -i >"$work/wineboot-sec.log" 2>&1
+        "$build/server/wineserver" -k 2>/dev/null || :
+        wait "$s2" 2>/dev/null || :
+        for i in {1..40}; do [[ $("$xkb" owner) == "$owner1" ]] && break; sleep .1; done
+        "$build/server/wineserver" -f -p &
+        s2=$!
+        sleep .2
+        exe_win="Z:${exe//\//\\}"
+        trig_sec="$work/go-sec"
+        trig_sec_win="Z:${trig_sec//\//\\}"
+        "$build/wine" explorer /desktop=second,640x480 "$exe_win" trigger-refresh "$trig_sec_win" >"$work/sec-desk.log" 2>&1 &
+        p2=$!
+        for i in {1..100}; do [[ -e $trig_sec.ready ]] && break; sleep .05; done
+        [[ -e $trig_sec.ready ]] || { echo "FAIL: REFRESH-A: second desktop probe did not start" >&2; cat "$work/sec-desk.log" >&2 || :; exit 1; }
+        [[ $("$xkb" owner) == "$owner1" ]] || { echo "FAIL: REFRESH-A: second desktop stole selection" >&2; exit 1; }
+        kill -9 "$exp_pid"
+        for i in {1..40}; do [[ $("$xkb" owner) == 0x0 ]] && break; sleep .1; done
+        [[ $("$xkb" owner) == 0x0 ]] || { echo "FAIL: REFRESH-A: owner not cleared after kill -9" >&2; exit 1; }
+        touch "$trig_sec"
+        for i in {1..100}; do [[ -e $trig_sec.done ]] && break; sleep .1; done
+        [[ -e $trig_sec.done ]] || { echo "FAIL: REFRESH-A: trigger-refresh did not fire" >&2; cat "$work/sec-desk.log" >&2 || :; exit 1; }
+        sleep .5
+        [[ $("$xkb" owner) == 0x0 ]] || { echo "FAIL: REFRESH-A: non-shell desktop took over selection on REFRESH" >&2; exit 1; }
+        kill "$p2" 2>/dev/null || :; wait "$p2" 2>/dev/null || :
+    )
+    kill "$probe"; wait "$probe" 2>/dev/null || :; probe=
+    kill "$server"; wait "$server" 2>/dev/null || :; server=
+
+    # B) Consent prompt's Winlogon desktop must NOT take over on START or REFRESH when nobody owns selection.
+    pfx_wl="$work/prefix-wl"
+    mkdir -m 700 "$pfx_wl"
+    (
+        export WINEPREFIX="$pfx_wl"
+        "$build/server/wineserver" -f -p &
+        s2=$!
+        sleep .2
+        trap '"$build/server/wineserver" -k 2>/dev/null || :; kill "$s2" 2>/dev/null || :; wait "$s2" 2>/dev/null || :' EXIT
+        timeout 300 "$build/wine" wineboot -i >"$work/wineboot-wl.log" 2>&1
+        "$build/server/wineserver" -k 2>/dev/null || :
+        wait "$s2" 2>/dev/null || :
+        for i in {1..40}; do [[ $("$xkb" owner) == 0x0 ]] && break; sleep .1; done
+        "$build/server/wineserver" -f -p &
+        s2=$!
+        sleep .2
+        [[ $("$xkb" owner) == 0x0 ]] || { echo "FAIL: REFRESH-B: owner not empty before Winlogon start" >&2; exit 1; }
+        exe_win="Z:${exe//\//\\}"
+        trig_wl="$work/go-wl"
+        trig_wl_win="Z:${trig_wl//\//\\}"
+        "$build/wine" explorer /desktop=Winlogon,640x480 "$exe_win" trigger-refresh "$trig_wl_win" >"$work/wl-desk.log" 2>&1 &
+        p2=$!
+        for i in {1..150}; do [[ -e $trig_wl.ready ]] && break; sleep .1; done
+        [[ -e $trig_wl.ready ]] || { echo "FAIL: REFRESH-B: Winlogon probe did not start" >&2; cat "$work/wl-desk.log" >&2 || :; exit 1; }
+        [[ $("$xkb" owner) == 0x0 ]] || { echo "FAIL: REFRESH-B: Winlogon desktop acquired selection on START" >&2; exit 1; }
+        touch "$trig_wl"
+        for i in {1..100}; do [[ -e $trig_wl.done ]] && break; sleep .1; done
+        [[ -e $trig_wl.done ]] || { echo "FAIL: REFRESH-B: trigger-refresh did not fire" >&2; cat "$work/wl-desk.log" >&2 || :; exit 1; }
+        sleep .5
+        [[ $("$xkb" owner) == 0x0 ]] || { echo "FAIL: REFRESH-B: Winlogon desktop took over selection on REFRESH" >&2; exit 1; }
+        kill "$p2" 2>/dev/null || :; wait "$p2" 2>/dev/null || :
+    )
+
+    # C) Passive shell (Default) desktop DOES take over on REFRESH once owner is gone.
+    start_server
+    start_probe "$work/refresh-owner.log"
+    run sticky persist
+    settle
+    owner1=$("$xkb" owner)
+    [[ $owner1 != 0x0 ]] || fail "REFRESH-C: initial desktop did not take selection"
+    exp_pid=$(find_explorer_pid) || fail "REFRESH-C: could not find desktop explorer PID"
+    pfx_sh="$work/prefix-shell"
+    mkdir -m 700 "$pfx_sh"
+    (
+        export WINEPREFIX="$pfx_sh"
+        "$build/server/wineserver" -f -p &
+        s2=$!
+        sleep .2
+        trap '"$build/server/wineserver" -k 2>/dev/null || :; kill "$s2" 2>/dev/null || :; wait "$s2" 2>/dev/null || :' EXIT
+        timeout 300 "$build/wine" wineboot -i >"$work/wineboot-sh.log" 2>&1
+        "$build/wine" "$exe" listen >"$work/sh-desk.log" 2>&1 &
+        p2=$!
+        timeout 15 xdotool search --limit 1 --sync --onlyvisible --name '^Wine keyboard aids probe$' >/dev/null || true
+        sleep 1.0
+        [[ $("$xkb" owner) == "$owner1" ]] || { echo "FAIL: REFRESH-C: shell desktop stole selection while owner alive" >&2; exit 1; }
+        kill -9 "$exp_pid"
+        for i in {1..40}; do [[ $("$xkb" owner) == 0x0 ]] && break; sleep .1; done
+        [[ $("$xkb" owner) == 0x0 ]] || { echo "FAIL: REFRESH-C: owner not cleared after kill -9" >&2; exit 1; }
+        timeout 15 "$build/wine" "$exe" off
+        sleep .6
+        [[ $("$xkb" owner) != 0x0 ]] || { echo "FAIL: REFRESH-C: passive shell desktop did not take over on REFRESH" >&2; exit 1; }
+        [[ $("$xkb" sticky-enabled) == 0 ]] || { echo "FAIL: REFRESH-C: passive shell desktop did not apply its own OFF setting" >&2; exit 1; }
+        timeout 15 "$build/wine" "$exe" close-desktop
+        for i in {1..40}; do [[ $("$xkb" snapshot) == "$host_controls" ]] && break; sleep .1; done
+        kill "$p2" 2>/dev/null || :; wait "$p2" 2>/dev/null || :
+    )
+    kill "$probe"; wait "$probe" 2>/dev/null || :; probe=
+    kill "$server"; wait "$server" 2>/dev/null || :; server=
+    start_server
+    start_probe "$work/windows.log"
+    echo "PASS: REFRESH takeover only in shell/first desktop, never in non-shell or Winlogon desktop"
+fi
+
 if want altgr; then
     run off
     run sticky
@@ -543,6 +769,41 @@ if want altgr; then
     setxkbmap us
     settle
     echo "PASS: German layout latched AltGr+Q gives '@' in xev and Wine"
+fi
+
+if want altgr-usde; then
+    run off
+    run sticky
+    setxkbmap -layout us,de
+    "$xkb" group1
+    settle
+    # In us,de, keycode 108 (<RALT>) is Alt_R in group 0 and ISO_Level3_Shift in group 1.
+    # Use raw XTest keycodes so xdotool does not reset the active XKB group back to 0.
+    altgr_usde_q() { "$xkb" tap 108; sleep .08; "$xkb" tap 24; }
+    keys "$xwin" "$work/native.log" altgr_usde_q '@'
+    keys "$win" "$work/windows.log" altgr_usde_q '@'
+    mods_are 'shift=0 ctrl=0 alt=0 win=0'
+    # Verify overlapping q then a after latched AltGr doesn't keep AltGr held.
+    before=$(wc -l <"$work/windows.log")
+    xdotool windowfocus --sync "$win"
+    "$xkb" tap 108
+    sleep .08
+    "$xkb" down 24
+    sleep .05
+    "$xkb" down 38
+    sleep .05
+    "$xkb" up 24
+    sleep .05
+    "$xkb" up 38
+    sleep .15
+    suffix=$(tail -n "+$((before + 1))" "$work/windows.log")
+    actual=$(awk '/^char / { printf "%c", $2 + 0 }' <<<"$suffix")
+    [[ $actual == '@a' ]] || fail "altgr-usde: overlapping AltGr+q,a expected '@a', got '$actual'"
+    mods_are 'shift=0 ctrl=0 alt=0 win=0'
+    "$xkb" group0
+    setxkbmap us
+    settle
+    echo "PASS: us,de layout with German active handles latched AltGr+Q and releases AltGr"
 fi
 
 if [[ $only == all ]]; then

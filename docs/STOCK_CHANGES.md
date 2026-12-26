@@ -12709,27 +12709,42 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - `winex11.drv/keyboard.c`, `window.c`, `x11drv_main.c`, `mouse.c`, `event.c`, `clipboard.c`, `x11drv.h`: one Explorer
   desktop per X server owns the `_WINE_KEYBOARD_AIDS` selection (acquired under `XGrabServer` and verified afterwards)
   and saves the server's previous controls in the `_WINE_KEYBOARD_AIDS_SAVED` root property (type `XA_CARDINAL`, format
-  32, fixed length with version and range checks before use). A desktop that finds an existing owner stays passive, even
-  if that owner later exits; a desktop that finds the property without an owner follows a killed desktop and restores
-  the original state on orderly exit, deleting the property and releasing the selection. Server refusal is logged and
-  does not undo the stored SPI settings. `accessx_controls_notify()` and `confirm_keyboard_aid()` update settings without
-  `SPIF_SENDCHANGE` and broadcast `WM_SETTINGCHANGE` asynchronously with `SendNotifyMessage`.
+  32, fixed length with version and range checks before use). `START` reads the server's controls before grabbing the
+  server. A desktop that finds an existing owner stays passive; on `WINE_KEYBOARD_AIDS_REFRESH`, a passive desktop tries
+  `START` again only when it has the shell window or previously owned the selection, and never on `Winlogon` (the
+  consent prompt's desktop, which also skips `START`). A desktop that finds the property without an owner follows a
+  killed desktop and restores the original state on orderly exit, deleting the property and releasing the selection.
+  Server refusal is logged and does not undo the stored SPI settings. `accessx_controls_notify()` and
+  `confirm_keyboard_aid()` update settings without `SPIF_SENDCHANGE` and broadcast `WM_SETTINGCHANGE` asynchronously
+  with `SendNotifyMessage`.
 - Filter Keys shortcut: `XkbAX_SlowWarnFBMask` is not set (no four-second warning beep for either Shift), and
   `accessx_controls_notify()` rejects `XkbSlowKeysMask` changes whose `event->keycode` is not `XK_Shift_R`, refreshing
   the controls back without changing the setting or prompting.
 - Sticky Keys: while Sticky Keys are on, a modifier that XKB keeps latched or locked after its physical release stays
   down for Windows programs until the next non-modifier key goes down and up, a mouse click ends, the modifier is
   pressed again and unlatched/unlocked, focus is lost, the window is destroyed, Sticky Keys turn off, XKB drops the
-  latch/lock, or the thread detaches. `KeymapNotify` does not release a modifier that XKB still reports as active.
-  A cross-client latch fallback handles modifiers latched in another X client. XKB indicator feedback handles lock
-  keys; XI2 supplies a bell for Scroll Lock on maps without a Scroll indicator action.
+  latch/lock, or the thread detaches. Before sending any `KeyPress` of another key (including auto-repeat) or any
+  `ButtonPress`, held modifiers whose mask is missing from `event->state` are released with no X11 round trip, so
+  overlapping keys and auto-repeat follow the X server's latch and a lost key release cannot leave a modifier stuck.
+  Held mouse buttons come from `event->state` (`Button1Mask..Button3Mask`) and `XkbStateNotify`'s `ptr_buttons`
+  instead of a cached mask, so wheel buttons cannot keep a modifier down. `sticky_mod_mask()` checks
+  `ISO_Level3_Shift` in the event's active layout group rather than only group 0. `sticky_release_inactive()`
+  zero-initializes `XkbStateRec`. `X11DRV_DestroyWindow()` releases held modifiers after releasing the window data lock,
+  matching `X11DRV_DestroyNotify()`. The modifier details of `XkbStateNotify` are selected only while
+  `thread->sticky_keys` is set (updated at thread start and in `XkbControlsNotify`), while group details remain
+  selected always. `KeymapNotify` does not release a modifier that XKB still reports as active. A cross-client latch
+  fallback handles modifiers latched in another X client. XKB indicator feedback handles lock keys; XI2 supplies a
+  bell for Scroll Lock on maps without a Scroll indicator action.
 - Differences from Windows: the aid is active while its shortcut confirmation is open; XKB uses its own keypad actions
   and shared AccessX Shift gestures; Num Lock selection for Mouse Keys, Ctrl/Shift pointer-speed modifiers, taskbar
-  indicators, and the Toggle Keys Num Lock shortcut are not implemented; passive desktops on the same X server do not
-  take over after the owner exits. Wayland only stores settings.
+  indicators, and the Toggle Keys Num Lock shortcut are not implemented; passive non-shell and `Winlogon` desktops on
+  the same X server do not take over after the owner exits (a shell or former-owner desktop retries on refresh).
+  Wayland only stores settings.
 - Test: `scripts/wexbuild-root/x11-keyboard-aids.sh` (isolated Wine and native `xev`, XKB bells, single-owner second
-  desktop, killed-desktop recovery, left/right Shift 8 s, held-back Alt/Win/Ctrl/Shift chords, Ctrl+click, hung-window
-  non-blocking prompt, queued confirmations, German AltGr+Q, normal desktop exit and restart).
+  desktop, killed-desktop recovery, left/right Shift 8 s, held-back Alt/Win/Ctrl/Shift chords, Ctrl+click, wheel +
+  Ctrl + click, overlapping keys and held `a` auto-repeat, idle event count with aids off and after toggling on/off,
+  `REFRESH` takeover rules for non-shell/`Winlogon`/shell desktops, hung-window non-blocking prompt, queued
+  confirmations, German and `us,de` AltGr+Q, normal desktop exit and restart; removes its prefixes at exit).
 
 ## Accessibility Options Control Panel (WineExplorer `copilot/accessibility`)
 

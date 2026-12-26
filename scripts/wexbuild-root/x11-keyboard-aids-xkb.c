@@ -2,11 +2,24 @@
  * Copyright 2026 WineExplorer contributors
  */
 
+#include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <X11/Xatom.h>
 #include <X11/XKBlib.h>
+
+static int fake_key(Display *display, unsigned int keycode, int press)
+{
+    typedef int (*xtest_fake_key_t)(Display *, unsigned int, Bool, unsigned long);
+    void *lib = dlopen("libXtst.so.6", RTLD_LAZY);
+    xtest_fake_key_t fn = lib ? dlsym(lib, "XTestFakeKeyEvent") : NULL;
+    if (!fn) { fprintf(stderr, "XTestFakeKeyEvent unavailable\n"); return 0; }
+    fn(display, keycode, press ? True : False, CurrentTime);
+    XSync(display, False);
+    return 1;
+}
 
 int main(int argc, char **argv)
 {
@@ -15,7 +28,7 @@ int main(int argc, char **argv)
     Display *display;
     int event_base, major = XkbMajorVersion, minor = XkbMinorVersion;
 
-    if (argc != 2) return 2;
+    if (argc < 2 || argc > 3) return 2;
     if (!(display = XOpenDisplay(NULL))) return 1;
     if (!XkbQueryExtension(display, NULL, &event_base, NULL, &major, &minor) ||
         XkbGetControls(display, XkbAllControlsMask, &desc) != Success)
@@ -39,6 +52,28 @@ int main(int argc, char **argv)
         printf("%u\n", !!(ctrl.enabled_ctrls & XkbSlowKeysMask));
     else if (!strcmp(argv[1], "sticky-enabled"))
         printf("%u\n", !!(ctrl.enabled_ctrls & XkbStickyKeysMask));
+    else if (!strcmp(argv[1], "group0"))
+    {
+        XkbLockGroup(display, XkbUseCoreKbd, 0);
+        XSync(display, False);
+    }
+    else if (!strcmp(argv[1], "group1"))
+    {
+        XkbLockGroup(display, XkbUseCoreKbd, 1);
+        XSync(display, False);
+    }
+    else if (argc == 3 && (!strcmp(argv[1], "down") || !strcmp(argv[1], "up") || !strcmp(argv[1], "tap")))
+    {
+        unsigned int kc = (unsigned int)strtoul(argv[2], NULL, 10);
+        if (!strcmp(argv[1], "down")) { if (!fake_key(display, kc, 1)) return 1; }
+        else if (!strcmp(argv[1], "up")) { if (!fake_key(display, kc, 0)) return 1; }
+        else
+        {
+            if (!fake_key(display, kc, 1)) return 1;
+            usleep(20000);
+            if (!fake_key(display, kc, 0)) return 1;
+        }
+    }
     else if (!strcmp(argv[1], "owner"))
     {
         Atom sel = XInternAtom(display, "_WINE_KEYBOARD_AIDS", True);

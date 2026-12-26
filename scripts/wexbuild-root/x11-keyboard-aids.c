@@ -67,6 +67,36 @@ static LRESULT CALLBACK hang_proc(HWND window, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcW(window, msg, wp, lp);
 }
 
+static char trigger_path[MAX_PATH];
+
+static LRESULT CALLBACK trigger_proc(HWND window, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (msg == WM_TIMER && wp == 1 && trigger_path[0] &&
+        GetFileAttributesA(trigger_path) != INVALID_FILE_ATTRIBUTES)
+    {
+        STICKYKEYS sticky = {sizeof(sticky)};
+        char done_path[MAX_PATH + 8];
+        HANDLE hf;
+        sticky.dwFlags = SKF_AVAILABLE | SKF_TRISTATE | SKF_TWOKEYSOFF | SKF_STICKYKEYSON;
+        KillTimer(window, 1);
+        DeleteFileA(trigger_path);
+        if (SystemParametersInfoW(SPI_SETSTICKYKEYS, 0, &sticky, 0))
+            puts("refreshed");
+        else
+            printf("refresh-failed %lu\n", GetLastError());
+        snprintf(done_path, sizeof(done_path), "%s.done", trigger_path);
+        hf = CreateFileA(done_path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (hf != INVALID_HANDLE_VALUE) CloseHandle(hf);
+        return 0;
+    }
+    if (msg == WM_DESTROY)
+    {
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(window, msg, wp, lp);
+}
+
 static BOOL show_window(const WCHAR *class_name, const WCHAR *title, WNDPROC proc, int x, int y, BOOL hang)
 {
     HINSTANCE instance = GetModuleHandleW(NULL);
@@ -150,6 +180,36 @@ int main(int argc, char **argv)
         ok = show_second_desktop();
     else if (!strcmp(op, "hang"))
         ok = show_window(L"KeyboardAidsHang", L"Wine keyboard aids hang", hang_proc, 40, 260, TRUE);
+    else if (!strcmp(op, "trigger-refresh") && argc == 3)
+    {
+        WNDCLASSW wc = {0};
+        HWND window;
+        MSG msg;
+        int ret;
+        lstrcpynA(trigger_path, argv[2], sizeof(trigger_path));
+        wc.hInstance = GetModuleHandleW(NULL);
+        wc.lpfnWndProc = trigger_proc;
+        wc.lpszClassName = L"KeyboardAidsTrigger";
+        if (RegisterClassW(&wc) &&
+            (window = CreateWindowW(wc.lpszClassName, L"Wine keyboard aids trigger",
+                                    WS_OVERLAPPEDWINDOW | WS_VISIBLE, 100, 100, 200, 120,
+                                    NULL, NULL, wc.hInstance, NULL)))
+        {
+            char ready_path[MAX_PATH + 8];
+            HANDLE hf;
+            SetTimer(window, 1, 50, NULL);
+            snprintf(ready_path, sizeof(ready_path), "%s.ready", trigger_path);
+            hf = CreateFileA(ready_path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+            if (hf != INVALID_HANDLE_VALUE) CloseHandle(hf);
+            puts("waiting");
+            while ((ret = GetMessageW(&msg, NULL, 0, 0)) > 0)
+            {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            ok = ret == 0;
+        }
+    }
     else if (!strcmp(op, "close-desktop"))
         ok = PostMessageW(GetDesktopWindow(), WM_CLOSE, 0, 0);
     else if (!strcmp(op, "no"))
@@ -166,10 +226,10 @@ int main(int argc, char **argv)
     else if (!strcmp(op, "mods"))
     {
         printf("shift=%d ctrl=%d alt=%d win=%d\n",
-               !!(GetAsyncKeyState(VK_LSHIFT) & 0x8000),
-               !!(GetAsyncKeyState(VK_LCONTROL) & 0x8000),
-               !!(GetAsyncKeyState(VK_LMENU) & 0x8000),
-               !!(GetAsyncKeyState(VK_LWIN) & 0x8000));
+               !!((GetAsyncKeyState(VK_LSHIFT) | GetAsyncKeyState(VK_RSHIFT)) & 0x8000),
+               !!((GetAsyncKeyState(VK_LCONTROL) | GetAsyncKeyState(VK_RCONTROL)) & 0x8000),
+               !!((GetAsyncKeyState(VK_LMENU) | GetAsyncKeyState(VK_RMENU)) & 0x8000),
+               !!((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000));
         ok = TRUE;
     }
     else if (!strcmp(op, "state"))
