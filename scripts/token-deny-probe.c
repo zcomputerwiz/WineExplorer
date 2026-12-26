@@ -32,6 +32,7 @@
  *   open-event NAME     open it for EVENT_MODIFY_STATE: "event=ERROR"
  *   serve-key PATH SDDL SECONDS      make the volatile key PATH (HKLM\... or HKU\...); prints "serving", removes it at the end
  *   open-key PATH       open it for reading: "key=ERROR"
+ *   own-pipe NAME, own-key PATH      open it for READ_CONTROL and WRITE_DAC, the rights of an owner: as open-pipe and open-key
  *   package SID MODE ARGS...         MODE while the thread has an AppContainer token of its own user that names the package SID
  *                       and the capability S-1-15-3-1 (NtCreateLowBoxToken: any program may name any package)
  * The keys mode is the same on Windows, for an ordinary user with HKCU.
@@ -273,7 +274,7 @@ static int mode_serve( BOOL pipe, const WCHAR *name, const WCHAR *sddl, DWORD se
     return 0;
 }
 
-static int mode_open( BOOL pipe, const WCHAR *name )
+static int mode_open( BOOL pipe, const WCHAR *name, DWORD access )
 {
     unsigned int i;
     WCHAR path[200];
@@ -285,7 +286,7 @@ static int mode_open( BOOL pipe, const WCHAR *name )
         swprintf( path, 200, L"\\\\.\\pipe\\lrpc\\%ls", name );
         for (i = 0; i < 50; i++)  /* its one instance may still be with the client before */
         {
-            handle = CreateFileW( path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL );
+            handle = CreateFileW( path, access, 0, NULL, OPEN_EXISTING, 0, NULL );
             err = handle == INVALID_HANDLE_VALUE ? GetLastError() : 0;
             if (err != ERROR_PIPE_BUSY) break;
             Sleep( 100 );
@@ -331,10 +332,10 @@ static int mode_serve_key( const WCHAR *path, const WCHAR *sddl, DWORD seconds )
     return 0;
 }
 
-static int mode_open_key( const WCHAR *path )
+static int mode_open_key( const WCHAR *path, REGSAM access )
 {
     HKEY root = key_root( &path ), key;
-    LSTATUS err = RegOpenKeyExW( root, path, 0, KEY_READ | KEY_WOW64_64KEY, &key );
+    LSTATUS err = RegOpenKeyExW( root, path, 0, access | KEY_WOW64_64KEY, &key );
 
     if (!err) RegCloseKey( key );
     printf( "key=%lu\n", err );
@@ -407,11 +408,13 @@ int wmain( int argc, WCHAR **argv )
     if (!lstrcmpW( mode, L"exec" ) && argc > 3) return run_program( argv[2], argv[3], TRUE );
     if (!lstrcmpW( mode, L"serve-pipe" ) && argc > 4) return mode_serve( TRUE, argv[2], argv[3], _wtoi( argv[4] ) );
     if (!lstrcmpW( mode, L"serve-event" ) && argc > 4) return mode_serve( FALSE, argv[2], argv[3], _wtoi( argv[4] ) );
-    if (!lstrcmpW( mode, L"open-pipe" ) && argc > 2) return mode_open( TRUE, argv[2] );
-    if (!lstrcmpW( mode, L"open-event" ) && argc > 2) return mode_open( FALSE, argv[2] );
+    if (!lstrcmpW( mode, L"open-pipe" ) && argc > 2) return mode_open( TRUE, argv[2], GENERIC_READ | GENERIC_WRITE );
+    if (!lstrcmpW( mode, L"own-pipe" ) && argc > 2) return mode_open( TRUE, argv[2], READ_CONTROL | WRITE_DAC );
+    if (!lstrcmpW( mode, L"open-event" ) && argc > 2) return mode_open( FALSE, argv[2], 0 );
     if (!lstrcmpW( mode, L"serve-key" ) && argc > 4 && wcschr( argv[2], '\\' ))
         return mode_serve_key( argv[2], argv[3], _wtoi( argv[4] ) );
-    if (!lstrcmpW( mode, L"open-key" ) && argc > 2 && wcschr( argv[2], '\\' )) return mode_open_key( argv[2] );
+    if (!lstrcmpW( mode, L"open-key" ) && argc > 2 && wcschr( argv[2], '\\' )) return mode_open_key( argv[2], KEY_READ );
+    if (!lstrcmpW( mode, L"own-key" ) && argc > 2 && wcschr( argv[2], '\\' )) return mode_open_key( argv[2], READ_CONTROL | WRITE_DAC );
     printf( "usage: probe <keys HKCU|HKLM|run MODE...|package SID MODE...|serve-pipe|serve-event|serve-key NAME SDDL SECONDS|"
             "open-pipe|open-event|open-key NAME>\n" );
     return 2;

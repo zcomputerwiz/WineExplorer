@@ -9214,6 +9214,22 @@ for k in key pipe event; do
     done
     pkill -f 'denyprobe64.exe serve-' 2>/dev/null || true
 done
+# an owner may read the descriptor and change the DACL without an entry: a package that owns something gives nobody these
+# rights, whoever names it; for the user as the owner they are there, so the missing entry is not what refuses
+for k in key pipe; do
+    [ $k = pipe ] && CTR=0x12019f || CTR=KA
+    for w in Package User; do
+        [ $w = Package ] && CTO=$CT_PKG || CTO=$CT_STD
+        s0_wine "$CTP" serve-$k "$(ct_name $k "Of$w")" "O:${CTO}D:P(A;;GA;;;SY)(A;;$CTR;;;$CT_ADM)S:(ML;;NW;;;LW)" 60 > "$ROOT/ct-$k-$w.out" 2>&1 &
+        for i in $(seq 1 60); do grep -q '^serving' "$ROOT/ct-$k-$w.out" 2>/dev/null && break; sleep 0.5; done
+        grep -q '^serving' "$ROOT/ct-$k-$w.out" || { cat "$ROOT/ct-$k-$w.out" >&2; fail "s0_container: the $k of the ${w,,} is not there"; }
+    done
+    R="$({ as_wine "$STD" "$CTP" own-$k "$(ct_name $k OfPackage)"; as_wine "$STD" "$CTP" package $CT_PKG own-$k "$(ct_name $k OfPackage)"
+           as_wine "$STD" "$CTP" own-$k "$(ct_name $k OfUser)"; } | sed 's/ denyonly=0$//; s/^[a-z]*=//' | tr '\n' ' ')"
+    [ "$R" = "5 5 0 " ] || fail "s0_container: an owner's rights on a $k that a package owns (as it is, naming the package; then the user's own): $R"
+    ok "s0_container_${k}_that_a_package_owns"
+    pkill -f 'denyprobe64.exe serve-' 2>/dev/null || true
+done
 pkill -f denyprobe64.exe 2>/dev/null || true
 el_down "$STD"
 kill_servers
