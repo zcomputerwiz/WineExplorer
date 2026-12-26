@@ -33,6 +33,12 @@ import sys
 import tempfile
 import uuid
 
+for _dir in (os.path.dirname(os.path.realpath(__file__)), '/usr/local/lib/wineexplorer/python'):
+    if _dir not in sys.path:
+        sys.path.insert(0, _dir)
+
+from wexcommon import atomic_write, put_ready  # noqa: E402
+
 OPERATION_STATE = Path('/var/lib/wineexplorer/component-operations')
 
 
@@ -966,11 +972,9 @@ def cache_runtime_payloads(cache):
                             raise ValueError('Runtime download exceeded approved size/deadline')
                         digest.update(chunk)
                         out.write(chunk)
-                    out.flush()
-                    os.fsync(out.fileno())
             if total != payload['size'] or digest.hexdigest() != payload['sha256']:
                 raise ValueError('Runtime payload hash/size mismatch; no installer started')
-            os.replace(temporary, target)
+            put_ready(temporary, target)
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
@@ -1012,12 +1016,10 @@ def cache_webview2_payload(cache):
                         raise ValueError('WebView2 download exceeded approved size/deadline')
                     digest.update(chunk)
                     out.write(chunk)
-                out.flush()
-                os.fsync(out.fileno())
         if total != payload['size'] or digest.hexdigest() != payload['sha256']:
             raise ValueError('WebView2 installer hash/size mismatch (Microsoft may have replaced the file); nothing was run')
         os.chmod(temporary, 0o644)
-        os.replace(temporary, target)
+        put_ready(temporary, target)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
@@ -1169,9 +1171,7 @@ def cache_corefonts_payloads(cache, review_cache=None):
                 temporary = Path(out.name)
                 os.fchmod(out.fileno(), 0o600)
                 shutil.copyfile(source, temporary)
-                out.flush()
-                os.fsync(out.fileno())
-            os.replace(temporary, target)
+            put_ready(temporary, target)
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
@@ -1327,9 +1327,7 @@ def cache_d3dcompiler_payloads(cache, review_cache=None):
                 temporary = Path(out.name)
                 os.fchmod(out.fileno(), 0o600)
                 shutil.copyfile(source, temporary)
-                out.flush()
-                os.fsync(out.fileno())
-            os.replace(temporary, target)
+            put_ready(temporary, target)
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
@@ -1350,13 +1348,11 @@ def cache_d3dcompiler_payloads(cache, review_cache=None):
                 temporary = Path(out.name)
                 subprocess.run(['/usr/bin/cabextract', '-p', '-F', entry['member'], str(cabinet)],
                                stdout=out, check=True, timeout=30)
-                out.flush()
-                os.fsync(out.fileno())
             data = temporary.read_bytes()
             if len(data) != entry['size'] or hashlib.sha256(data).hexdigest() != entry['sha256']:
                 raise ValueError(f'Extracted {dll_name} failed verification')
-            os.replace(temporary, dll_path)
-            os.chmod(dll_path, 0o600)
+            os.chmod(temporary, 0o600)
+            put_ready(temporary, dll_path)
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
@@ -1399,25 +1395,7 @@ def component_identity(verb):
 
 
 def atomic_json(path, data, mode=0o600):
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
-                                         prefix='.' + path.name, delete=False) as out:
-            temporary = Path(out.name)
-            os.fchmod(out.fileno(), mode)
-            json.dump(data, out, sort_keys=True, indent=2)
-            out.write('\n')
-            out.flush()
-            os.fsync(out.fileno())
-        os.replace(temporary, path)
-        descriptor = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    atomic_write(path, json.dumps(data, sort_keys=True, indent=2) + '\n', mode)
 
 
 def extract_docx_terms(data):
@@ -2502,9 +2480,7 @@ def review_download(verb, cache_dir=None, terms_dir=None, progress=None, cancel=
                         raise ValueError(f'{package["name"]} download was truncated')
                     if digest.hexdigest() != package['sha256']:
                         raise ValueError(f'{package["name"]} does not match the reviewed package hash')
-                    out.flush()
-                    os.fsync(out.fileno())
-                os.replace(part, path)
+                put_ready(part, path)
             except BaseException:
                 part.unlink(missing_ok=True)
                 raise
@@ -3187,13 +3163,13 @@ def apply_user_defaults():
             temporary = Path(out.name)
             out.write(updated)
             out.flush()
-            os.fsync(out.fileno())
+            os.fsync(out.fileno())   # here already, so that only the rename comes after the check below
         shutil.copystat(registry, temporary)
         current = registry.lstat()
         if any(getattr(current, field) != getattr(info, field) for field in
                ('st_dev', 'st_ino', 'st_size', 'st_mtime_ns', 'st_ctime_ns')):
             raise ValueError('User registry changed while preparing runtime defaults')
-        os.replace(temporary, registry)
+        put_ready(temporary, registry)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
@@ -3352,12 +3328,10 @@ def cache_pinned_download(verb, payload, cache, redirects, label, deadline=None)
                         raise ValueError(f'{label} download exceeded approved size/deadline')
                     digest.update(chunk)
                     out.write(chunk)
-                out.flush()
-                os.fsync(out.fileno())
         if total != payload['size'] or digest.hexdigest() != payload['sha256']:
             raise ValueError(f'{label} payload hash/size mismatch; nothing installed')
         os.chmod(temporary, 0o600)
-        os.replace(temporary, target)
+        put_ready(temporary, target)
         temporary = None
     finally:
         if temporary is not None:
@@ -3971,7 +3945,7 @@ def _machine_maintenance():
             wine.wait_idle()
 
 
-def _uwp_xaml_receipt_dir():
+def component_receipt_dir():
     receipt = MACHINE.parent / 'component-receipts'
     receipt.mkdir(mode=0o755, exist_ok=True)
     if receipt.is_symlink() or receipt.stat().st_uid != 0 or receipt.stat().st_mode & 0o022:
@@ -4054,19 +4028,7 @@ def install_uwp_xaml(verb, accepted_digest):
                 wine.wait_idle()
             except Exception as error:
                 print(f'UWP XAML upgrade: removing {len(stale)} classes failed: {error}', file=sys.stderr)
-        receipt = _uwp_xaml_receipt_dir()
-        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=receipt, prefix='.' + verb, delete=False) as out:
-            temporary_receipt = Path(out.name)
-            os.fchmod(out.fileno(), 0o644)
-            json.dump(data, out, indent=2)
-            out.write('\n')
-            out.flush()
-            os.fsync(out.fileno())
-        try:
-            os.replace(temporary_receipt, receipt / (verb + '.json'))
-        finally:
-            temporary_receipt.unlink(missing_ok=True)
-        (receipt / (verb + '.sha256')).write_text(current + '\n', encoding='ascii')
+        publish_component_receipt(verb, current, data)
 
 
 # ---------------------------------------------------------------------------
@@ -4276,9 +4238,9 @@ def install_powershell(verb, accepted_digest):
             except OSError as error:
                 print(f'PowerShell rollback: receipt removal failed: {error}', file=sys.stderr)
             raise
-        receipt = _uwp_xaml_receipt_dir()
+        receipt = component_receipt_dir()
         atomic_json(receipt / (verb + '.json'), data, mode=0o644)
-        (receipt / (verb + '.sha256')).write_text(current + '\n', encoding='ascii')
+        atomic_write(receipt / (verb + '.sha256'), current + '\n', 0o644)
 
 
 def uninstall_powershell(verb):
@@ -4766,7 +4728,7 @@ def install_uwp_frameworks_into(verb, machine, cache, terms_digest):
     if receipt_dir.is_symlink() or receipt_dir.stat().st_uid != UWP_XAML_OWNER or receipt_dir.stat().st_mode & 0o022:
         raise ValueError('Untrusted component receipt directory')
     atomic_json(receipt_dir / (verb + '.json'), data_receipt, mode=0o644)
-    (receipt_dir / (verb + '.sha256')).write_text(terms_digest + '\n', encoding='ascii')
+    atomic_write(receipt_dir / (verb + '.sha256'), terms_digest + '\n', 0o644)
 
 
 def uninstall_uwp_frameworks(verb, machine):
@@ -4815,42 +4777,11 @@ def uninstall(verb):
 def publish_component_receipt(verb, digest, data):
     """Write VERB's receipt DATA and its digest file. Receipts contain package identities, not license text,
     credentials or private operation details. Users need them to validate shared defaults."""
-    receipt = MACHINE.parent / 'component-receipts'
-    receipt.mkdir(mode=0o755, exist_ok=True)
-    if receipt.is_symlink() or receipt.stat().st_uid != 0 or receipt.stat().st_mode & 0o022:
-        raise ValueError('Untrusted component receipt directory')
-    receipt.chmod(0o755)
-    # Publish complete records atomically; a truncated JSON is not success.
-    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=receipt,
-                                     prefix='.' + verb, delete=False) as out:
-        temporary_receipt = Path(out.name)
-        os.fchmod(out.fileno(), 0o644)
-        json.dump(data, out, indent=2)
-        out.write('\n')
-        out.flush()
-        os.fsync(out.fileno())
-    try:
-        os.replace(temporary_receipt, receipt / (verb + '.json'))
-    finally:
-        temporary_receipt.unlink(missing_ok=True)
-    # The digest file too (a plain write_text was left empty by a power-off right after an install), and then
-    # the directory, so that both renames survive one.
-    with tempfile.NamedTemporaryFile(mode='w', encoding='ascii', dir=receipt,
-                                     prefix='.' + verb, delete=False) as out:
-        temporary_receipt = Path(out.name)
-        os.fchmod(out.fileno(), 0o644)
-        out.write(digest + '\n')
-        out.flush()
-        os.fsync(out.fileno())
-    try:
-        os.replace(temporary_receipt, receipt / (verb + '.sha256'))
-    finally:
-        temporary_receipt.unlink(missing_ok=True)
-    directory = os.open(receipt, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(directory)
-    finally:
-        os.close(directory)
+    receipt = component_receipt_dir()
+    # Publish complete records atomically; a truncated JSON is not success. The digest file too: a plain write_text
+    # was left empty by a power-off right after an install.
+    atomic_write(receipt / (verb + '.json'), json.dumps(data, indent=2) + '\n', 0o644)
+    atomic_write(receipt / (verb + '.sha256'), digest + '\n', 0o644)
 
 
 def note_present_component(verb, digest, found):
@@ -4923,14 +4854,8 @@ def install(verb, accepted_digest):
                 recipe = approved_d3dcompiler_recipe()
                 cache_d3dcompiler_payloads(cache)
             execution_digest = hashlib.sha256(recipe).hexdigest()
-            with tempfile.NamedTemporaryFile(dir=cache, prefix='.approved-' + verb + '-', delete=False) as out:
-                script = Path(out.name)
-                os.fchmod(out.fileno(), 0o700)
-                out.write(recipe)
-                out.flush()
-                os.fsync(out.fileno())
             approved_script = cache / ('approved-' + verb + '.sh')
-            os.replace(script, approved_script)
+            atomic_write(approved_script, recipe, 0o700)
             program = str(wine.stage(cache / verb, approved_script) / approved_script.name)
             argv = ['/usr/bin/xvfb-run', '-a', program, '-q', verb]
         elif verb == 'corefonts':
@@ -5329,16 +5254,7 @@ def run_oobe_coordinator():
     def save_operations():
         records = {key: {k: v for k, v in value.items() if k != 'thread'}
                    for key, value in active_operations.items()}
-        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8',
-                                         dir=OPERATION_STATE, delete=False) as out:
-            temporary = Path(out.name)
-            json.dump(records, out)
-            out.flush()
-            os.fsync(out.fileno())
-        try:
-            os.replace(temporary, journal)
-        finally:
-            temporary.unlink(missing_ok=True)
+        atomic_write(journal, json.dumps(records), 0o600)
 
     if journal.exists() or journal.is_symlink():
         active_operations = read_operation_journal()

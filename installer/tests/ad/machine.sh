@@ -216,6 +216,10 @@ if [ "${WEX_LAB_TREE_GPUPDATE:-0}" = 1 ]; then
     install -m 0755 "$REPO/installer/scripts/wex-gpupdate.sh" "$MNT/usr/local/bin/wex-gpupdate.sh"
     echo "using this tree's wex-gpupdate.sh"
 fi
+# the shared shell library that both of them read
+if [ "${WEX_LAB_TREE_GPUPDATE:-0}" = 1 ] || [ "${WEX_LAB_TREE_JOIN:-0}" = 1 ]; then
+    install -D -m 0644 "$REPO/scripts/lib/wex-common.sh" "$MNT/usr/local/lib/wineexplorer/wex-common.sh"
+fi
 # WEX_LAB_TREE_JOIN=1: this tree's join engine (wex-domain-join.sh) in place of the image's
 if [ "${WEX_LAB_TREE_JOIN:-0}" = 1 ]; then
     install -m 0755 "$REPO/installer/scripts/wex-domain-join.sh" "$MNT/usr/local/sbin/wex-domain-join.sh"

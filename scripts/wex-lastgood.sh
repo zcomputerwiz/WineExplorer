@@ -14,9 +14,15 @@
 #
 # Installed as /usr/local/sbin/wex-lastgood. The WEX_* variables let scripts/test_safemode.py use other paths.
 set -u
-# the shared library (scripts/lib/wex-common.sh): installed, else next to this script in the repository
-for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/lib/wex-common.sh"; do [ -r "$wex_lib" ] && break; done
-. "$wex_lib"
+# This is the way back when a start fails, also after an update that was cut off, whose files can be from two versions
+# (docs/UPDATE_POWER_CUT.md). So nothing here needs the shared library (scripts/lib/wex-common.sh): it is asked for the
+# machine root when it can be read as a whole, else that is the default one; put_ready is a copy of its wex_put_ready,
+# and scripts/test_put_whole.sh compares the two.
+for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/lib/wex-common.sh"; do
+    # (tried in a shell of its own first: an error in a file that is read with "." ends the shell)
+    if [ -r "$wex_lib" ] && ( . "$wex_lib" && command -v wex_machine_root ) >/dev/null 2>&1; then . "$wex_lib"; break; fi
+done
+command -v wex_machine_root >/dev/null 2>&1 || wex_machine_root() { echo "${WEX_MACHINE_ROOT:-/var/lib/wineexplorer/machine}"; }
 umask 077
 machine=${WEX_LASTGOOD_MACHINE:-$(wex_machine_root)}
 state=${WEX_LASTGOOD_DIR:-/var/lib/wineexplorer/lastgood}
@@ -48,6 +54,12 @@ control_set() {
     ' "$2"
 }
 
+# NEW, a finished file in DEST's folder, takes the place of DEST: after a power cut there is the old file or the new one,
+# whole (B361)
+put_ready() {   # put_ready NEW DEST
+    sync -- "$1" && mv -fT -- "$1" "$2" && sync -- "$(dirname -- "$2")"
+}
+
 has_keys() {
     [ -s "$1" ] && grep -q '^\[' "$1"
 }
@@ -55,15 +67,17 @@ has_keys() {
 save() {
     [ -s "$system_reg" ] || { echo "no machine registry at $system_reg"; return 1; }
     mkdir -p "$state"
+    rm -f "$state"/*.tmp*   # what a cut left
+    new=$(mktemp "$saved.tmp.XXXXXX") || return 1
     lock_registry -s
-    control_set 1 "$system_reg" > "$saved.tmp" || { unlock_registry; rm -f "$saved.tmp"; return 1; }
+    control_set 1 "$system_reg" > "$new" || { unlock_registry; rm -f "$new"; return 1; }
     unlock_registry
-    if ! has_keys "$saved.tmp"; then
-        rm -f "$saved.tmp"
+    if ! has_keys "$new"; then
+        rm -f "$new"
         echo "the machine registry has no control set"
         return 1
     fi
-    mv -f "$saved.tmp" "$saved"
+    put_ready "$new" "$saved" || { rm -f "$new"; return 1; }
     echo "saved the control set ($(grep -c '^\[' "$saved") keys) as the last known good configuration"
 }
 
@@ -78,10 +92,13 @@ restore() {
 }
 
 replace_control_set() {   # restore's work, under the lock
-    control_set 1 "$system_reg" > "$failed.tmp" && mv -f "$failed.tmp" "$failed" || return 1
-    new=$system_reg.lastgood-tmp
-    # The copy keeps the owner, the mode and the ACLs; prefixes link to system.reg by name, so a rename keeps them.
-    cp -a "$system_reg" "$new" || return 1
+    rm -f "$system_reg".lastgood-* "$state"/*.tmp*   # what a cut left
+    # (on the disk before the registry changes, so that a cut never leaves neither of the two)
+    new=$(mktemp "$failed.tmp.XXXXXX") || return 1
+    control_set 1 "$system_reg" > "$new" && put_ready "$new" "$failed" || { rm -f "$new"; return 1; }
+    new=$(mktemp "$system_reg.lastgood-XXXXXX") || return 1
+    # The new file has the owner, the mode and the ACLs; prefixes link to system.reg by name, so a rename keeps them.
+    cp -a --attributes-only "$system_reg" "$new" || { rm -f "$new"; return 1; }
     # The saved keys go where the control set was.
     if ! awk -v saved="$saved" '
             function put_saved(    line) {
@@ -98,7 +115,7 @@ replace_control_set() {   # restore's work, under the lock
         rm -f "$new"
         return 1
     fi
-    mv -f "$new" "$system_reg"
+    put_ready "$new" "$system_reg" || { rm -f "$new"; return 1; }
     echo "went back to the last known good configuration ($(grep -c '^\[' "$saved") keys); the replaced control" \
          "set is in $failed"
 }

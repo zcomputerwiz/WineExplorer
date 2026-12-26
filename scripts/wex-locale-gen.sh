@@ -13,6 +13,9 @@
 # A locale that is already there costs one `locale -a`. One that glibc does not list in SUPPORTED is reported and
 # left alone. The paths can be moved for the tests (scripts/test_safemode.py).
 set -u
+# the shared library (scripts/lib/wex-common.sh): installed, else next to this script in the repository
+for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/lib/wex-common.sh"; do [ -r "$wex_lib" ] && break; done
+. "$wex_lib"
 default_file=${WEX_LOCALE_DEFAULT:-/etc/default/locale}
 conf_file=${WEX_LOCALE_CONF:-/etc/locale.conf}
 gen_file=${WEX_LOCALE_GEN:-/etc/locale.gen}
@@ -70,10 +73,9 @@ for want in $wants; do
             { s = $0; sub(/^#[[:space:]]*/, "", s); split(s, f, /[[:space:]]+/) }
             f[1] == w { found = 1 }
             END { exit !found }' "$gen_file"; then
-        awk -v w="$want" '
+        wex_put_output "$gen_file" 0644 awk -v w="$want" '
             { s = $0; sub(/^#[[:space:]]*/, "", s); split(s, f, /[[:space:]]+/)
-              if (f[1] == w) print s; else print }' "$gen_file" > "$gen_file.wex-tmp" \
-            && mv -f "$gen_file.wex-tmp" "$gen_file"
+              if (f[1] == w) print s; else print }' "$gen_file"
     else
         printf '%s\n' "$line" >> "$gen_file"
     fi

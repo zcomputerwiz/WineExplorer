@@ -17,6 +17,9 @@
 #               SESSION, the X11 session, becomes the account's saved session, so its next logon starts that one.
 #               Not in Safe Mode, whose logons never change the choice.
 # The WEX_SESSION_CHOICE_* and WEX_BOOTMODE_HELPER variables let scripts/test_safemode.py point it elsewhere.
+# the shared library (scripts/lib/wex-common.sh): installed, else next to this script in the repository
+for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/lib/wex-common.sh"; do [ -r "$wex_lib" ] && break; done
+. "$wex_lib"
 users_dir=${WEX_SESSION_CHOICE_USERS:-/var/lib/AccountsService/users}
 run_dir=${WEX_SESSION_CHOICE_RUN:-/run/wineexplorer/session-choice}
 lightdm_conf=${WEX_SESSION_CHOICE_LIGHTDM:-/etc/lightdm}
@@ -38,6 +41,12 @@ default_session() {   # LightDM's user-session, the last one set in its configur
         | tail -n 1 | tr -d ' \r'
 }
 
+set_dmrc_session() {   # SESSION: ~/.dmrc names it, when the file is there and names another one
+    dmrc=${HOME:-/nonexistent}/.dmrc
+    [ -f "$dmrc" ] && [ ! -L "$dmrc" ] && grep -q '^Session=' "$dmrc" && ! grep -qx "Session=$1" "$dmrc" || return 0
+    wex_put_output "$dmrc" 0644 sed "s/^Session=.*/Session=$1/" "$dmrc"
+}
+
 case "${1:-}" in
 --snapshot)
     safe_mode || exit 0
@@ -53,8 +62,7 @@ case "${1:-}" in
         if [ -n "${WEX_SESSION_CHOICE_HOMES:-}" ]; then home=$WEX_SESSION_CHOICE_HOMES/$name
         else home=$(getent passwd "$name" | cut -d: -f6); fi
         if [ -n "$home" ] && [ -e "$home/.dmrc" ]; then dmrc=present; else dmrc=absent; fi
-        printf '%s\ndmrc=%s\n' "$session" "$dmrc" > "$run_dir/$name.tmp" && chmod 644 "$run_dir/$name.tmp" \
-            && mv -f "$run_dir/$name.tmp" "$run_dir/$name"
+        wex_put_output "$run_dir/$name" 0644 printf '%s\ndmrc=%s\n' "$session" "$dmrc"
     done
     ;;
 --restore)
@@ -80,8 +88,8 @@ case "${1:-}" in
     dmrc=${HOME:-/nonexistent}/.dmrc
     if [ "$had_dmrc" = absent ] && [ -f "$dmrc" ] && [ ! -L "$dmrc" ]; then
         rm -f "$dmrc"   # LightDM made it at this logon
-    elif [ -f "$dmrc" ] && [ ! -L "$dmrc" ] && grep -q '^Session=' "$dmrc" && ! grep -qx "Session=$saved" "$dmrc"; then
-        sed "s/^Session=.*/Session=$saved/" "$dmrc" > "$dmrc.tmp" && mv -f "$dmrc.tmp" "$dmrc"
+    else
+        set_dmrc_session "$saved"
     fi
     ;;
 --fallback)
@@ -95,10 +103,7 @@ case "${1:-}" in
     if [ -n "$path" ] && busctl --system call $accounts "$path" $accounts.User SetXSession s "$session"; then
         echo "the next logon of $user starts $session"
     fi
-    dmrc=${HOME:-/nonexistent}/.dmrc
-    if [ -f "$dmrc" ] && [ ! -L "$dmrc" ] && grep -q '^Session=' "$dmrc" && ! grep -qx "Session=$session" "$dmrc"; then
-        sed "s/^Session=.*/Session=$session/" "$dmrc" > "$dmrc.tmp" && mv -f "$dmrc.tmp" "$dmrc"
-    fi
+    set_dmrc_session "$session"
     ;;
 *)
     echo "usage: wex-session-choice --snapshot|--restore|--fallback SESSION" >&2

@@ -83,7 +83,7 @@ scripts/secpol-model-test.c             sh:scripts/test_secpol_model.sh
 scripts/test_gpedit_model.sh            sh:scripts/test_gpedit_model.sh
 scripts/gpedit-model-test.c             sh:scripts/test_gpedit_model.sh
 scripts/test_gpupdate_users.sh          sh:scripts/test_gpupdate_users.sh
-installer/scripts/wex-domain-join.sh    sh:scripts/test_domain_join.sh,normalsuite,gpolab
+installer/scripts/wex-domain-join.sh    sh:scripts/test_domain_join.sh,sh:scripts/test_put_whole.sh,normalsuite,gpolab
 installer/scripts/wex-domain-state.sh   normalsuite,gpolab
 scripts/wex-register-profiles.sh         sh:installer/tests/test-register-profiles.sh
 installer/tests/test-register-profiles.sh sh:installer/tests/test-register-profiles.sh
@@ -159,8 +159,18 @@ installer/tests/popup-check.py          py:installer/tests/test_popup_check.py
 installer/tests/test_popup_check.py     py:installer/tests/test_popup_check.py
 installer/tests/*                       py:scripts/test_safemode.py,py:installer/tests/test_copydirs.py,sh:installer/tests/test-setup-common.sh
 scripts/wex-greeter.sh                  py:scripts/test_safemode.py,chain
-scripts/lib/wex-common.sh               py:scripts/test_safemode.py,sh:scripts/test_wex_common.sh,normalsuite,chain
+scripts/lib/wex-common.sh               py:scripts/test_safemode.py,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,sh:scripts/test_gpupdate_users.sh,sh:scripts/test_domain_join.sh,sh:installer/tests/test-register-profiles.sh,normalsuite,chain
 scripts/test_wex_common.sh              sh:scripts/test_wex_common.sh
+# files that a power cut must not leave half written (docs/UPDATE_POWER_CUT.md)
+scripts/test_put_whole.sh               sh:scripts/test_put_whole.sh
+scripts/wex-lastgood.sh                 py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
+scripts/wex-locale-gen.sh               py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
+scripts/wex-session-choice.sh           py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
+scripts/wex-bootlog.sh                  py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
+scripts/personalize-prefix.sh           sh:scripts/lab/guest-sysrole/test-personalize.sh,sh:scripts/test_put_whole.sh,normalsuite,chain
+scripts/wex-advanced-options.py         py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
+scripts/wex-apply-regional.py           py:scripts/test_regional.py,sh:scripts/test_put_whole.sh,chain
+scripts/test_regional.py                py:scripts/test_regional.py
 scripts/wine-explorer-session.sh        sh:scripts/test_session_supervisor.sh,sh:scripts/test_session_init.sh,chain
 scripts/wine-explorer-wayland-session.sh sh:scripts/test_session_supervisor.sh,chain
 scripts/wine-explorer-session-common.sh sh:scripts/test_session_supervisor.sh,sh:scripts/test_session_init.sh,chain
@@ -168,10 +178,10 @@ scripts/test_session_supervisor.sh      sh:scripts/test_session_supervisor.sh
 scripts/vmtest.py                       py:scripts/test_safemode.py
 
 # static unit tests of the helper scripts (seconds each; before 2026-12-09 no rule ran them)
-scripts/wex-components.py               py:scripts/test_component_review.py,py:scripts/test_component_terms.py,py:scripts/test_component_recovery.py,py:scripts/test_component_newer.py,py:scripts/test_component_powershell.py,py:scripts/test_component_runtime_artifacts.py,py:scripts/test_component_uwp_xaml.py,py:scripts/test_component_uwp_frameworks.py,py:scripts/test_runtime_repairs.py,normalsuite
+scripts/wex-components.py               py:scripts/test_component_review.py,py:scripts/test_component_terms.py,py:scripts/test_component_recovery.py,py:scripts/test_component_newer.py,py:scripts/test_component_powershell.py,py:scripts/test_component_runtime_artifacts.py,py:scripts/test_component_uwp_xaml.py,py:scripts/test_component_uwp_frameworks.py,py:scripts/test_runtime_repairs.py,sh:scripts/test_put_whole.sh,normalsuite
 scripts/test_component_*.py             py:scripts/test_component_review.py,py:scripts/test_component_terms.py,py:scripts/test_component_recovery.py,py:scripts/test_component_newer.py,py:scripts/test_component_powershell.py,py:scripts/test_component_runtime_artifacts.py,py:scripts/test_component_uwp_xaml.py,py:scripts/test_component_uwp_frameworks.py
 scripts/test_runtime_repairs.py         py:scripts/test_runtime_repairs.py
-scripts/wexcommon.py                    py:scripts/test_wexcommon.py,normalsuite
+scripts/wexcommon.py                    py:scripts/test_wexcommon.py,sh:scripts/test_put_whole.sh,py:scripts/test_safemode.py,py:scripts/test_regional.py,py:scripts/test_timesync1.py,normalsuite
 scripts/test_wexcommon.py               py:scripts/test_wexcommon.py
 scripts/wex-timesync1.py                py:scripts/test_timesync1.py,normalsuite
 scripts/test_timesync1.py               py:scripts/test_timesync1.py

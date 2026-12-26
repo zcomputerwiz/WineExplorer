@@ -13,6 +13,9 @@ FX="$(mktemp -d)"
 chmod 755 "$FX"   # the fake loader runs as session 0's account (nobody) and has to reach its files
 trap 'rm -rf -- "$FX"; rm -rf /run/wineexplorer-policy' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
+# (it starts itself again when a request came in meanwhile, so it has to be executable, which git's mode of it is not)
+mkdir "$FX/scripts"; install -m 755 "$SCRIPT" "$HERE/../installer/scripts/wex-domain-state.sh" "$FX/scripts/"
+SCRIPT="$FX/scripts/wex-gpupdate.sh"; export WEX_LIB_DIR="$HERE/lib"
 
 GUID='{AAAAAAAA-0000-0000-0000-000000000001}'
 POL="$FX/cache/gpo_cache/AD.WEXLAB.EXAMPLE/POLICIES/$GUID/USER"   # Samba's cache names the folder in capitals
@@ -75,7 +78,16 @@ esac
 printf '%s\n' "$out" >> "$D/detail.log"
 exit 0
 EOF
-chmod 0755 "$FX"/bin/* "$FX/wine"
+# root's launch of session 0's programs (B241), as far as it matters here: "--wine WINE ... [VAR=VALUE] PROGRAM ARGS" as session 0's account
+cat > "$FX/s0run" <<'EOF'
+#!/bin/bash
+while [ $# -gt 0 ]; do
+    case "$1" in --wine) wine=$2; shift 2 ;; --*) shift 2 ;; *=*) shift ;; *) break ;; esac
+done
+exec runuser -u nobody -- "$wine" "$@"
+EOF
+export WEX_S0_RUN="$FX/s0run"
+chmod 0755 "$FX"/bin/* "$FX/wine" "$FX/s0run"
 # runuser and the script's own tools come from the fakes first
 run_gpupdate()
 {

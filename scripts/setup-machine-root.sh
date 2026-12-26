@@ -6,11 +6,11 @@
 set -euo pipefail
 
 # the shared library (scripts/lib/wex-common.sh): installed, else next to this script in the repository
-# (an installed copy older than this script lacks wex_sysrun_conf_decide: the repository's is taken then)
+# (an installed copy older than this script lacks wex_put_output: the repository's is taken then)
 for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/lib/wex-common.sh"; do
-    [ -r "$wex_lib" ] && . "$wex_lib" && declare -F wex_sysrun_conf_decide >/dev/null && break
+    [ -r "$wex_lib" ] && . "$wex_lib" && declare -F wex_put_output >/dev/null && break
 done
-declare -F wex_sysrun_conf_decide >/dev/null || { echo "Error: no wex-common.sh with wex_sysrun_conf_decide (WEX_LIB_DIR)" >&2; exit 1; }
+declare -F wex_put_output >/dev/null || { echo "Error: no wex-common.sh with wex_put_output (WEX_LIB_DIR)" >&2; exit 1; }
 
 MACHINE_ROOT="${WEX_MACHINE_ROOT:-/var/lib/wineexplorer/machine}"
 SKEL_PFX="${WEX_SKEL_PFX:-/etc/skel/.wine}"
@@ -538,7 +538,9 @@ done
 if [ -f "$MACHINE_ROOT/system.reg" ]; then
     # (an old migration of root's profile path: only while no server holds the hive, B81; session 0 machines are newer)
     [ "$S0_CLIENT" = 1 ] ||
-        sed -i 's/\\\\users\\\\root\\\\Favorites/\\\\users\\\\Public\\\\Favorites/g' "$MACHINE_ROOT/system.reg"
+        WEX_PUT_STAGE="$BACKUP_DIR" wex_put_output "$MACHINE_ROOT/system.reg" 0660 \
+            sed 's/\\\\users\\\\root\\\\Favorites/\\\\users\\\\Public\\\\Favorites/g' "$MACHINE_ROOT/system.reg" ||
+        die "$MACHINE_ROOT/system.reg was not written"
     # Enforced elevation: the helper's name in the machine hive is the switch (the servers and ntdll read
     # HKLM\Software\Wine\Elevation, value Helper). The hive file is written only while no server has it: at
     # the first setup none runs yet; later, session 0 holds it and the value is set through session 0 instead.
@@ -555,7 +557,9 @@ if [ -f "$MACHINE_ROOT/system.reg" ]; then
         elif pgrep -f 'wineserver --session0' >/dev/null 2>&1; then
             echo "NOTE: session 0 is running; set HKLM\\Software\\Wine\\Elevation\\Helper through it, then restart session 0, to enforce elevation" >&2
         else
-            cat >> "$MACHINE_ROOT/system.reg" <<'ELEVATION_EOF'
+            # (whole: a section without its value would count as done the next time)
+            WEX_PUT_STAGE="$BACKUP_DIR" wex_put_output "$MACHINE_ROOT/system.reg" 0660 \
+                cat -- "$MACHINE_ROOT/system.reg" - <<'ELEVATION_EOF' || die "$MACHINE_ROOT/system.reg was not written"
 
 [Software\\Wine\\Elevation]
 "Helper"="C:\\windows\\system32\\consent.exe"

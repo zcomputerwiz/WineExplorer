@@ -142,7 +142,7 @@ schedule_background()
     # (a time of 0 asks for a refresh about every 7 seconds on Windows, for tests: here every tick of the timer)
     [ "$interval" -ge 5 ] || interval=5
     add=$(( (RANDOM * 32768 + RANDOM) % (offset * 60 + 1) ))
-    echo $(( $(date +%s) + interval * 60 + add )) > "$DUE_FILE.new" && mv -f "$DUE_FILE.new" "$DUE_FILE" &&
+    wex_put_output "$DUE_FILE" 0644 echo $(( $(date +%s) + interval * 60 + add )) &&
         logger -t wex-gpupdate -- "refresh done; the next background refresh is due in $(( interval * 60 + add )) s" 2>/dev/null
     return 0
 }
@@ -164,6 +164,7 @@ wexpolicy_failed() { echo "wex-gpupdate: wexpolicy $* failed" >&2; [ -z "$LISTS"
 if [ "$PRINT" != 1 ]; then
     exec 9> "${WEX_GPO_LOCK:-/run/wex-gpupdate.lock}"
     flock -w "$LOCK_WAIT" 9 || { echo "wex-gpupdate: another run did not end in time" >&2; exit 1; }
+    wex_put_clean "${WEX_GPO_STATE:-/var/lib/wineexplorer/gpo-lists}"   # what a power cut left of a list
 fi
 
 # gpsvc numbers the refresh requests and leaves the last number in the request file (Refresh). The run reads it now,
@@ -344,7 +345,7 @@ domain_list()
     if [ "$ONLINE" = 1 ] && raw=$(net ads gpo list "$name" -P 2>&1); then
         printf '%s\n' "$raw" | gpo_parse "$kind" > "$out"
         win_order "$out" "$name"
-        if install -d -m 0700 "$STATE" && cp "$out" "$STATE/$key.list.new"; then mv -f "$STATE/$key.list.new" "$STATE/$key.list"; fi
+        install -d -m 0700 "$STATE" && wex_put_output "$STATE/$key.list" 0644 cat -- "$out"
         return 0
     fi
     if [ -f "$STATE/$key.list" ]; then

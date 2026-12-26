@@ -31,6 +31,11 @@ export PATH
 
 say() { echo "wex-session0-switch: $*" >&2; }
 [ "$(id -u)" = 0 ] || { say "root only"; exit 1; }
+# the shared library (scripts/lib/wex-common.sh): installed, else next to this script in the repository (never from the caller's
+# environment, see below)
+for wex_lib in /usr/local/lib/wineexplorer/wex-common.sh "$(dirname -- "$(readlink -f -- "$0")")/lib/wex-common.sh"; do [ -r "$wex_lib" ] && break; done
+unset WEX_PUT_STAGE
+. "$wex_lib" || exit 1
 
 # The test hooks come from the caller's environment, which systemd and sudo's env_reset keep clean; a sudo rule with
 # env_keep or a wrapper would not. So a hook is honoured only when it cannot make root run, read or write what its
@@ -101,7 +106,7 @@ case "$NEW" in 0|1) ;; *) untrusted "the record $RECORD holds no switch value" ;
 
 OLD=$(head -c 2 "$APPLIED" 2>/dev/null)
 record_applied() {
-    mkdir -p "$(dirname "$APPLIED")" && printf '%s\n' "$NEW" > "$APPLIED.tmp" && mv -f "$APPLIED.tmp" "$APPLIED" ||
+    mkdir -p "$(dirname "$APPLIED")" && wex_put_output "$APPLIED" 0644 printf '%s\n' "$NEW" ||
         say "cannot keep the applied value in $APPLIED"
 }
 # recorded first (E4): whatever happens below, the next run compares with the value now in force

@@ -178,6 +178,32 @@ wex_put_file() {
     return 1
 }
 
+# wex_new_file DEST [MODE]: prints the name of a new, empty file, to be filled and then given to wex_put_ready with DEST. It has the owner,
+# the mode and the ACL of DEST when that is a plain file; else MODE (0644) and the caller's owner. It is made beside DEST, or in
+# WEX_PUT_STAGE (above) when that is on the same file system.
+wex_new_file() {
+    local new beside
+    beside=$(dirname -- "$1")
+    if [ -n "${WEX_PUT_STAGE:-}" ] && [ "$(stat -c %d -- "$WEX_PUT_STAGE" 2>/dev/null)" = "$(stat -c %d -- "$beside")" ]; then
+        beside=$WEX_PUT_STAGE
+    fi
+    new=$(mktemp "$beside/.wex-new.XXXXXXXXXX") || return 1
+    if [ -f "$1" ] && [ ! -L "$1" ]; then cp -a --attributes-only -- "$1" "$new"; else chmod -- "${2:-0644}" "$new"; fi ||
+        { rm -f -- "$new"; return 1; }
+    printf '%s\n' "$new"
+}
+
+# wex_put_output DEST MODE COMMAND [ARGUMENTS]: what COMMAND (a program or a function) prints becomes DEST, whole, with the rights that
+# wex_new_file gives it. When COMMAND fails DEST stays as it is, so COMMAND is not a pipe whose first part can fail unseen.
+wex_put_output() {
+    local wex_put_dest="$1" wex_put_new
+    wex_put_new=$(wex_new_file "$1" "$2") || return 1
+    shift 2
+    if "$@" > "$wex_put_new" && wex_put_ready "$wex_put_new" "$wex_put_dest"; then return 0; fi
+    rm -f -- "$wex_put_new"
+    return 1
+}
+
 # wex_put_clean FOLDER...: what a cut left of unfinished files
 wex_put_clean() {
     local dir

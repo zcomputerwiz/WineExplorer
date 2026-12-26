@@ -6,8 +6,9 @@ session 0 did not start, no logon got a desktop, and setup stopped at the empty 
 
 **The rule:** a file of the system is made beside the old one, with its owner, mode and capabilities, is written to the disk (fsync), takes
 the old one's name (rename), and the folder is written to the disk. After a cut there is the old file or the new one, whole.
-`wex_put_file` and `wex_put_ready` in `scripts/lib/wex-common.sh` do this; `scripts/test_wex_common.sh` fails when setup writes in
-place again. Where others can write to the folder (the machine root: the system group), the new file is made in a folder that only
+`wex_put_file`, `wex_put_output` (what a command prints becomes the file) and `wex_put_ready` in `scripts/lib/wex-common.sh` do this, and
+`atomic_write` and `put_ready` in `scripts/wexcommon.py`; `scripts/test_wex_common.sh` fails when setup writes in
+place again, and `scripts/test_put_whole.sh` stops every script that uses them at each of its steps. Where others can write to the folder (the machine root: the system group), the new file is made in a folder that only
 root can write (`WEX_PUT_STAGE`: the backup folder beside the machine root). It arrives as root's, readable only; the permission pass gives
 it its owner. With a machine root on a file system of its own this last case is a copy, not a rename.
 
@@ -27,7 +28,7 @@ it its owner. With a machine root on a file system of its own this last case is 
 | `/etc/pam.d/common-*` | `pam-auth-update`, called by `wex-pam-update.sh` | Debian's own way | written to the disk afterwards; what a cut leaves is made good by the next run (below) |
 | `/var/lib/AccountsService/users/administrator` | `postinst`, once | in place | whole |
 | `system.reg`, `user.reg`, `userdef.reg` of the machine root | session 0's server | whole, with fsync | unchanged |
-| the same, by setup itself (elevation value, an old migration) | setup, only when no session 0 runs (first installation) | in place | unchanged: not part of an update |
+| the same, by setup itself (elevation value, an old migration) | setup, only when no session 0 runs (first installation) | in place, or renamed without fsync | whole |
 | `/etc/skel/.wine/user.reg` (template of new accounts) | setup, `personalize-prefix.sh` | in place | whole |
 | `/etc/skel/.wine/.update-timestamp` | setup | in place | whole |
 | links: `dosdevices/z:` of the machine root and the template | setup | removed, then made | replaced by a rename |
@@ -36,6 +37,14 @@ it its owner. With a machine root on a file system of its own this last case is 
 | `system32`, `syswow64` and the rest of the machine root's Windows | Wine (`wineboot -u`, `regsvr32`) | Wine's own way, in place | on the disk (`sync -f`) before setup writes its own files. The next setup makes them again: most are links; an empty program file, which Wine would keep as somebody's own, is removed first |
 | accounts and groups | `useradd`, `usermod`, `gpasswd` | their own way, whole | on the disk before setup ends |
 | the packages' own files | dpkg | whole for each file | unchanged |
+
+Outside an update the same rule holds for `system.reg` and the saved control sets (`wex-lastgood`), `/etc/locale.gen`, `ntbtlog.txt`, the lists of
+Group Policy, `smb.conf`, `krb5.conf` and `nsswitch.conf` at a domain join, a user's `~/.dmrc`, `/etc/default/keyboard` and `/etc/default/locale`,
+and the receipts, caches and journal of `wex-components`.
+
+**Copies on purpose.** `wex-lastgood` and `wex-pam-update.sh` are the way back after an update that was cut off, whose files can come from two
+versions, so they need no other file of ours; `wex-blank-pam.sh` is installed where the library is not; `personalize-prefix.sh` is also used as a
+single file in lab guests; `wex-bootmode` is asked by the boot-mode generator and PAM, and writes only to `/run`.
 
 ## `pam-auth-update` that is cut off
 
