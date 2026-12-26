@@ -9,10 +9,12 @@
  * "by itself": a visible window made maximized there and normal again with its style and place, without a pause;
  * "across": its corner is on the monitor at the left; shown and maximized before it has painted;
  * and "edge": a normal window shown with its left part off the left of the leftmost monitor.
+ * "moved": a maximized window moved to this monitor and back (BINT-118); for the lines "look N" the script takes a picture;
+ * "place": a maximized window given a place on this monitor stays where it is and is restored to that place.
  * After each step a line "PASS" or "FAIL" with the window's place and the one expected.
  *
  * Usage: start-maximized-probe.exe [milliseconds after each step, default 700]
- * Build: x86_64-w64-mingw32-gcc -O2 -municode -o start-maximized-probe.exe start-maximized-probe.c -luser32
+ * Build: x86_64-w64-mingw32-gcc -O2 -municode -o start-maximized-probe.exe start-maximized-probe.c -luser32 -lgdi32
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright 2026 WineExplorer contributors
@@ -89,10 +91,10 @@ static HWND make_window(void)
 
 int wmain( int argc, WCHAR **argv )
 {
-    WNDCLASSW wc = { .lpfnWndProc = window_proc, .lpszClassName = L"start-maximized", .hbrBackground = (HBRUSH)(COLOR_WINDOW + 1) };
+    WNDCLASSW wc = { .lpfnWndProc = window_proc, .lpszClassName = L"start-maximized", .hbrBackground = CreateSolidBrush( RGB(200,0,0) ) };
     static const char *ways[] = { "placement", "show", "minimized", "visible", "corner", "at once", "twice" };
     WINDOWPLACEMENT wp;
-    RECT normal, first;
+    RECT normal, first, max;
     POINT corner;
     char what[64];
     int i, n, way;
@@ -191,6 +193,44 @@ int wmain( int argc, WCHAR **argv )
             check_normal( hwnd, what, &normal );
             home = NULL;
             printf( "%s monitor %d, by itself, stays: %d times elsewhere\n", strayed ? "FAIL" : "PASS", i, strayed );
+            DestroyWindow( hwnd );
+            pump();
+        }
+        if (i)
+        {
+            hwnd = make_window();
+            GetWindowRect( hwnd, &normal );
+            ShowWindow( hwnd, SW_SHOWMAXIMIZED );
+            pump();
+            GetWindowRect( hwnd, &max );
+            SetWindowPos( hwnd, 0, mi->rcWork.left + max.left - monitors[0].rcWork.left, mi->rcWork.top + max.top - monitors[0].rcWork.top,
+                          mi->rcWork.right - mi->rcWork.left + max.right - max.left - monitors[0].rcWork.right + monitors[0].rcWork.left,
+                          mi->rcWork.bottom - mi->rcWork.top + max.bottom - max.top - monitors[0].rcWork.bottom + monitors[0].rcWork.top,
+                          SWP_NOZORDER | SWP_NOACTIVATE );
+            sprintf( what, "monitor %d, moved, there", i );
+            check_maximized( hwnd, what, mi );
+            printf( "look %d\n", i );
+            for (n = 0; n < 4; n++) pump();
+            SetWindowPos( hwnd, 0, max.left, max.top, max.right - max.left, max.bottom - max.top, SWP_NOZORDER | SWP_NOACTIVATE );
+            sprintf( what, "monitor %d, moved, back", i );
+            check_maximized( hwnd, what, &monitors[0] );
+            printf( "look 0\n" );
+            for (n = 0; n < 4; n++) pump();
+
+            memset( &wp, 0, sizeof(wp) );   /* the maximized position is 0,0 then, which is not where the window is */
+            wp.length = sizeof(wp);
+            wp.showCmd = SW_SHOWMAXIMIZED;
+            SetRect( &wp.rcNormalPosition, mi->rcWork.left + 150, mi->rcWork.top + 120, mi->rcWork.left + 550, mi->rcWork.top + 420 );
+            SetWindowPlacement( hwnd, &wp );
+            pump();
+            GetWindowRect( hwnd, &normal );
+            printf( "%s monitor %d, place, stays: %ld,%ld-%ld,%ld, expected %ld,%ld-%ld,%ld\n", EqualRect( &normal, &max ) ? "PASS" : "FAIL", i,
+                    normal.left, normal.top, normal.right, normal.bottom, max.left, max.top, max.right, max.bottom );
+            ShowWindow( hwnd, SW_RESTORE );
+            sprintf( what, "monitor %d, place, restored", i );
+            normal = wp.rcNormalPosition;
+            OffsetRect( &normal, mi->rcWork.left - mi->rcMonitor.left, mi->rcWork.top - mi->rcMonitor.top );
+            check_normal( hwnd, what, &normal );
             DestroyWindow( hwnd );
             pump();
         }
