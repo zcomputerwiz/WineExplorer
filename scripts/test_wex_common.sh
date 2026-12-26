@@ -570,11 +570,14 @@ if [ -f "$PACKAGE" ]; then
           cat "$P/units/wex-session0.service.d/machine-root.conf" 2>/dev/null || true ) | tr '\n' '|'
     }
     res="$(dropins /var/lib/wineexplorer/machine) $(dropins '/srv/a%b "c\d') $(dropins '/srv/a%b "c\d') $(dropins /var/lib/wineexplorer/machine)"
-    text='[Service]|Environment="WINEPREFIX=/srv/a%%b \"c\\d"|'
+    text='[Unit]|RequiresMountsFor="/srv/a%%b \"c\\d"|[Service]|Environment="WINEPREFIX=/srv/a%%b \"c\\d"|'
     if [ "$res" = " daemon-reload|$text $text daemon-reload|" ] && [ ! -e "$P/units/wex-session0.service.d/machine-root.conf" ]; then
         pass "session 0's unit: a drop-in for another machine root, none for the default one"
     else fail "session 0's unit: $res"; fi
 fi
+if ! grep -q '^RequiresMountsFor=/var/lib/wineexplorer/machine$' "$HERE/../installer/systemd/wex-session0.service"; then
+    fail "session 0's unit does not wait for the file system of the machine root"
+else pass "session 0's unit waits for the file system of the machine root"; fi
 # nothing that a power cut could leave half written: setup and the package's script have no other way to write
 if bad=$(grep -nE '^\s*(\[.*\|\| *)?install -m|^\s*mv -- |> */etc/|> *"?\$SYSRUN_(CONF|DIR)' "$HERE/setup-machine-root.sh"); then
     fail "setup-machine-root.sh writes in place: $bad"

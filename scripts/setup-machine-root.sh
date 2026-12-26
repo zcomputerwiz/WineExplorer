@@ -378,7 +378,9 @@ machine_root_dropins()
     # what is special in a unit: "%" everywhere, the backslash and the quote in a quoted value
     local root="${MACHINE_ROOT//%/%%}" quoted
     quoted="${root//\\/\\\\}"; quoted="${quoted//\"/\\\"}"
-    machine_root_dropin wex-session0.service "[Service]
+    machine_root_dropin wex-session0.service "[Unit]
+RequiresMountsFor=\"$quoted\"
+[Service]
 Environment=\"WINEPREFIX=$quoted\""
     [ ! -f /lib/systemd/system/wex-gpupdate.path ] || machine_root_dropin wex-gpupdate.path "[Path]
 PathChanged=
