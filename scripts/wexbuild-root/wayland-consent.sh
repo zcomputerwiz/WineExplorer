@@ -30,7 +30,7 @@ unset DISPLAY WAYLAND_DISPLAY
 echo '<?xml version="1.0"?><labwc_config><core><decoration>none</decoration></core></labwc_config>' >"$R/cfg/rc.xml"
 mkdir -m 755 "$CONF"; echo "group=$GROUP" >"$CONF/sysrun.conf"; chmod 644 "$CONF/sysrun.conf"
 PIDS=()
-finish() { (cd "$W" && XDG_RUNTIME_DIR=$R/inner ./server/wineserver -k); kill "${PIDS[@]}" 2>/dev/null; rm -f "$CONF/sysrun.conf"; rmdir "$CONF"; }
+finish() { (cd "$W" && XDG_RUNTIME_DIR=$R/inner ./server/wineserver -k; timeout 30 ./server/wineserver -w); rm -rf "${OUT:?}/pfx"; kill "${PIDS[@]}" 2>/dev/null; rm -f "$CONF/sysrun.conf"; rmdir "$CONF"; }
 trap finish EXIT
 till() { local i; for i in $(seq "$1"); do eval "$2" && return 0; sleep 0.25; done; return 1; }
 XDG_RUNTIME_DIR=$R/outer WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 "$OUTER" -C "$R/cfg" >"$OUT/outer.log" 2>&1 & PIDS+=($!)
@@ -89,6 +89,14 @@ for how in quit killed; do
     ! has program "program: not active"; say $? "$how: the program was the active window all the time"
     timeout 10 grim "$OUT/$how-picture.png" 2>/dev/null; say $? "$how: a picture of the screen again"
 done
+
+# the program that the broker starts after the answer
+setpriv --regid $GROUP --clear-groups timeout 100 ./wine "$OUT/probe.exe" broker start >"$OUT/yes.txt" 2>"$OUT/yes.err" &
+till 80 'has yes "prompt: active"'; sleep 1; k=$(count program "program: key x"); type 16
+till 40 'has yes "started: active"'; say $? "yes: the started program is in front"
+sleep 1; type 45; has yes "started: key x" && [ "$(count program "program: key x")" = $k ]; say $? "yes: and has the keyboard"
+type 16; till 40 'has yes "broker: end"'; sleep 1; type 45
+[ "$(count program "program: key x")" = $((k + 1)) ]; say $? "yes: when it ends, the program from before has it"
 
 timeout 100 ./wine "$OUT/probe.exe" broker >"$OUT/plain.txt" 2>"$OUT/plain.err" &
 till 80 'has plain "prompt: active"'; say $? "without the group: the prompt is there and active"

@@ -4,7 +4,9 @@
  *
  *   consent-hold-probe.exe program       a window with a blue client area on the user's desktop
  *   consent-hold-probe.exe broker        makes the desktop, switches to it, starts "prompt" on it, and switches back when that has ended
+ *   consent-hold-probe.exe broker start  the same, and then starts "started" on the user's desktop, as after a "Yes"
  *   consent-hold-probe.exe prompt        a window with a red client area, on the desktop it was started on
+ *   consent-hold-probe.exe started       a window with a green client area
  *
  * Each window writes its keys, clicks and activations as lines, and ends with the key Q.
  * Build: x86_64-w64-mingw32-gcc -O2 -municode -o consent-hold-probe.exe consent-hold-probe.c -lgdi32 -luser32
@@ -49,7 +51,7 @@ static int window( COLORREF color, int x, int y, int width, int height )
     return 0;
 }
 
-static int broker(void)
+static int broker( BOOL start )
 {
     STARTUPINFOW si = { sizeof(si) };
     PROCESS_INFORMATION pi;
@@ -72,6 +74,13 @@ static int broker(void)
     if (!CreateProcessW( path, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi )) return 1;
     WaitForSingleObject( pi.hProcess, 60000 );
     if (!SwitchDesktop( before )) printf( "broker: no switch back, error %lu\n", GetLastError() );
+    if (start)   /* at once, as the real one */
+    {
+        swprintf( cmd, MAX_PATH + 16, L"\"%ls\" started", path );
+        si.lpDesktop = (WCHAR *)L"WinSta0\\Default";
+        if (!CreateProcessW( path, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi )) return 1;
+        WaitForSingleObject( pi.hProcess, 60000 );
+    }
     printf( "broker: end\n" );
     return 0;
 }
@@ -82,7 +91,8 @@ int wmain( int argc, WCHAR **argv )
     who = argc > 1 ? argv[1] : L"";
     if (!wcscmp( who, L"program" )) return window( RGB( 64, 96, 128 ), 150, 120, 600, 400 );
     if (!wcscmp( who, L"prompt" )) return window( RGB( 192, 32, 32 ), 700, 300, 400, 240 );
-    if (!wcscmp( who, L"broker" )) return broker();
-    printf( "program, broker or prompt\n" );
+    if (!wcscmp( who, L"started" )) return window( RGB( 32, 160, 32 ), 100, 480, 300, 200 );
+    if (!wcscmp( who, L"broker" )) return broker( argc > 2 && !wcscmp( argv[2], L"start" ) );
+    printf( "program, broker, prompt or started\n" );
     return 2;
 }

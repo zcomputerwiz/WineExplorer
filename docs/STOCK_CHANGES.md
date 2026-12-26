@@ -12510,5 +12510,6 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   effect on the prompt. The compositor sets no limit in time: the broker ends the prompt, and Ctrl+Alt+F1 to F12 keep working.
 - `window.c`, `wayland_keyboard.c`, `wayland_pointer.c`: a window that loses the keyboard while another desktop has the input stays the
   active one, as on Windows. Before, the driver took this for a native program in front and deactivated it, and after the prompt the
-  user's program had no keyboard until it was clicked. Without the protection it still needs the click.
+  user's program had no keyboard until it was clicked. Without the protection it still needs the click, and if a Linux program is
+  clicked instead, the Windows program's caption and task button look active until it is clicked itself.
 - Test: wexcomp `tests/wex/run-consent.sh` (the compositor), `scripts/wexbuild-root/wayland-consent.sh` (with Wine's driver).
