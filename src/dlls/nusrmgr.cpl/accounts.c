@@ -35,6 +35,7 @@
 
 #include "wexhost.h"
 #include "wexlogon.h"
+#include "wexres.h"
 #include "nusrmgr.h"
 #include "resource.h"
 
@@ -60,7 +61,7 @@ static void fill_account( struct account *account, const WEX_ACCOUNT *info, BOOL
     account->blank = info->blank;
     account->logged_on = info->logged_on;
     account->own = own;
-    account->picture = picture_from_unix_file( info->icon_file, PICTURE_SIZE );
+    account->picture = wexres_unix_account_picture( info->icon_file, PICTURE_SIZE );
     if (!account->picture) account->picture = picture_default( 0, PICTURE_SIZE );
 }
 

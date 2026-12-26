@@ -45,6 +45,7 @@
 #include "wine/debug.h"
 #include "wexhost.h"
 #include "wexlogon.h"
+#include "wexres.h"
 #include "nusrmgr.h"
 #include "resource.h"
 
@@ -768,7 +769,7 @@ static void browse_picture( void )
     ofn.nMaxFile = ARRAY_SIZE(file);
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
     if (!GetOpenFileNameW( &ofn )) return;
-    if (!(picture = picture_from_file( file, PICTURE_SIZE )))
+    if (!(picture = wexres_account_picture( file, PICTURE_SIZE )))
     {
         message( MB_ICONEXCLAMATION, IDS_MSG_NOT_A_PICTURE, file );
         return;
@@ -792,7 +793,7 @@ static void apply_picture( void )
 
     if (index < 0) return;
     if (index < (LPARAM)picture_default_count()) picture = picture_default( index, SAVED_PICTURE );
-    else picture = picture_from_file( ua.browsed, SAVED_PICTURE );
+    else picture = wexres_account_picture( ua.browsed, SAVED_PICTURE );
     if (!picture) { message( MB_ICONEXCLAMATION, IDS_MSG_NOT_A_PICTURE, ua.browsed ); return; }
     err = picture_set( ua.dlg, current(), picture );
     DeleteObject( picture );

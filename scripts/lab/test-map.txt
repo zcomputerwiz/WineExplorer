@@ -192,6 +192,7 @@ scripts/fake-passwd.sh                  sh:scripts/test_password_exchange.sh
 scripts/user-accounts-*                 none
 # Windows Update's "Restart now": scripts/updates-restart-check.sh needs a build (the harness runs it in bint)
 scripts/updates-*                       none
+scripts/account-picture-*               none
 
 # what the image installs and boots
 installer/systemd/*                     chain

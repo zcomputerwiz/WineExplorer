@@ -54,11 +54,9 @@ extern DWORD account_set_admin( const WCHAR *name, BOOL admin );
 extern DWORD account_delete( HWND owner, const struct account *account, BOOL delete_files );
 extern const WCHAR *account_error_text( DWORD err );
 
-/* pictures.c (GDI+ must be started) */
+/* pictures.c (GDI+ must be started); a picture from a file: wexres.h */
 extern unsigned int picture_default_count( void );
 extern HBITMAP picture_default( unsigned int index, int size );
-extern HBITMAP picture_from_file( const WCHAR *path, int size );
-extern HBITMAP picture_from_unix_file( const char *path, int size );
 extern DWORD picture_set( HWND owner, const struct account *account, HBITMAP bitmap );
 
 #endif /* __NUSRMGR_H */

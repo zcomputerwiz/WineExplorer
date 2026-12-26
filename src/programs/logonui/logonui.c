@@ -48,12 +48,11 @@
 #include <winuser.h>
 #include <winreg.h>
 #include <commctrl.h>
-#include <objbase.h>
-#include <gdiplus.h>
 
 #include "wexhost.h"
 #include "wexlogon.h"
 #include "wexpower.h"
+#include "wexres.h"
 #include "resource.h"
 #include "wine/debug.h"
 
@@ -103,7 +102,6 @@ static char pending_user[64];
 static WCHAR texts[16][256];
 static HFONT font_begin, font_name, font_small, font_small_bold, font_turnoff, font_edit;
 static HBITMAP bitmaps[128];
-static ULONG_PTR gdiplus_token;
 static RECT go_rect, help_rect, turnoff_rect;
 
 /* the classic "Log On to Windows" dialog (msgina.dll), after Ctrl+Alt+Delete twice */
@@ -183,32 +181,6 @@ static void draw( HDC hdc, HBITMAP bmp, int x, int y, int w, int h )
     draw_blended( hdc, bmp, x, y, w, h, 255 );
 }
 
-/* the account picture (AccountsService IconFile, usually a PNG) scaled to 48 x 48 */
-static HBITMAP load_picture( const char *unix_path )
-{
-    WCHAR path[MAX_PATH + 16] = L"\\\\?\\unix";
-    GpBitmap *src = NULL, *dst = NULL;
-    GpGraphics *g = NULL;
-    HBITMAP result = NULL;
-    int len = lstrlenW( path );
-
-    if (!unix_path[0] || unix_path[0] != '/') return NULL;
-    MultiByteToWideChar( CP_UTF8, 0, unix_path, -1, path + len, ARRAY_SIZE(path) - len );
-    for (WCHAR *p = path + len; *p; p++) if (*p == '/') *p = '\\';
-    if (GdipCreateBitmapFromFile( path, &src ) != Ok) return NULL;
-    if (GdipCreateBitmapFromScan0( 48, 48, 0, PixelFormat32bppARGB, NULL, &dst ) == Ok &&
-        GdipGetImageGraphicsContext( (GpImage *)dst, &g ) == Ok)
-    {
-        GdipSetInterpolationMode( g, InterpolationModeHighQualityBicubic );
-        GdipDrawImageRectI( g, (GpImage *)src, 0, 0, 48, 48 );
-        GdipDeleteGraphics( g );
-        GdipCreateHBITMAPFromBitmap( dst, &result, 0xff000000 );
-    }
-    if (dst) GdipDisposeImage( (GpImage *)dst );
-    GdipDisposeImage( (GpImage *)src );
-    return result;
-}
-
 /* ------------------------------------------------------------------ accounts */
 
 /* Safe Mode: SM_CLEANBOOT once Wine reports it (docs/SAFE_MODE_WORKORDER.md B2); until then wex-greeter.sh passes
@@ -267,7 +239,7 @@ static void load_users( void )
         MultiByteToWideChar( CP_UTF8, 0, *field[1] ? field[1] : field[0], -1, u->display, ARRAY_SIZE(u->display) );
         u->logged_on = n > 3 && field[3][0] == '1';
         lstrcpynA( u->session, n > 4 ? field[4] : "", sizeof(u->session) );
-        u->picture = load_picture( field[2] );
+        u->picture = wexres_unix_account_picture( field[2], 48 );
         user_count++;
     }
     free( buffer );
@@ -1254,7 +1226,6 @@ static LRESULT CALLBACK main_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
 int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, WCHAR *cmdline, int show )
 {
     INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_WIN95_CLASSES };
-    struct GdiplusStartupInput gsi = { 1 };
     WNDCLASSW wc = {0};
     MSG msg;
     DWORD err;
@@ -1267,7 +1238,6 @@ int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, WCHAR *cmdline, int show )
         return 1;
     }
     InitCommonControlsEx( &icc );
-    GdiplusStartup( &gdiplus_token, &gsi, NULL );
     font_begin = make_font( -19, FW_NORMAL );
     font_name = make_font( -19, FW_NORMAL );
     font_small = make_font( -11, FW_NORMAL );
@@ -1300,6 +1270,5 @@ int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, WCHAR *cmdline, int show )
         TranslateMessage( &msg );
         DispatchMessageW( &msg );
     }
-    GdiplusShutdown( gdiplus_token );
     return 0;
 }
