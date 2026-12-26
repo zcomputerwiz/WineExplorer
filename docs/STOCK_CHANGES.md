@@ -29,6 +29,21 @@ experimental entry below names its feature.
 * Why: keeps the monitor and system awake during media playback or long copies, and releases holds automatically when a
   thread exits or a process is killed. Always on. Tests: `kernel32:power`, `twinapi.appcore:capabilities`.
 
+## advapi32, ntdll, server: LookupAccountNameW and LsaLookupNames from accounts.map (branch `copilot/open-steps-2`, 2026-12-26)
+
+* `server/protocol.def`, `include/wine/server_protocol.h`, `server/request_handlers.h`, `server/request_trace.h`: added
+  `lookup_account_name` at the end of `protocol.def`.
+* `server/accounts.h`, `server/accounts.c`, `server/token.c`: added `accounts_sid_of_name` using the exact same protected
+  `name_cache` as `accounts_name_of_sid` (active records only, no tombstones, no uid or key, case-insensitive, local or
+  `DOMAIN\user`, no winbind calls and no waits). Added `DECL_HANDLER(lookup_account_name)`.
+* `dlls/ntdll/ntdll.spec`, `include/winternl.h`, `dlls/ntdll/sec.c`: added private export `NtLookupWexAccountName`.
+* `dlls/advapi32/security.c`: factored `copy_sid_and_domain`; handled `.\name`, `COMPUTER\name`, `name`, local group
+  `None` (RID 513), and `DOMAIN\user` via `NtLookupWexAccountName`. Fixed an explicit wrong domain falling through to
+  `GetUserNameW` (now returns `ERROR_NONE_MAPPED` with `*handled = FALSE` so `LsaLookupNames2` reports `SidTypeUnknown`).
+* `dlls/advapi32/lsa.c`: implemented `LsaLookupNames` on top of `LsaLookupNames2`.
+* Why: resolves other local accounts, `.\` / `COMPUTER\` forms, and local group `None` by name without exposing more than
+  `LookupAccountSidW` already exposes. Always on. Tests: `advapi32:security`, `advapi32:lsa`.
+
 ## windows.web.http, winhttp: the web client of applications, and proxies (Wine branch `claude/web-http`, batch 1269, 2026-12-24)
 
 * `dlls/windows.web.http`, new: `Windows.Web.Http` (client, messages, contents, headers and their value classes), its filter `HttpBaseProtocolFilter` with cookies and the check of server certificates, all over winhttp. The first pieces of it leave
