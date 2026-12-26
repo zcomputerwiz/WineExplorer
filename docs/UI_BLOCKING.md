@@ -780,6 +780,7 @@ thread for these unmigrated paths:
   `draw_folder_thumbnail`, `get_folder_shortcut_target`, and `PathIsDirectoryW` for image files and folders.
 * **Task pane** (`src/dlls/wexbrowse/browser_taskpane.c:204,272,688`): synchronous `SHGetFileInfoW` on
   the current folder and selection.
+* **Start menu and toolbars** (`src/dlls/wexshell/startmenu.c:214`, `startmenu_view.c:477`, `toolbars.c:247`): `SHGetFileInfoW` directly. Since programs have their class (B391) this opens the program, so a shortcut without an icon of its own to a program on a share that is gone holds them up.
 * Also note a pre-existing stock Wine bug discovered during round-2 testing:
   `SIC_OverlayShortcutImage` (`dlls/shell32/iconcache.c`) clears the alpha channel outside the `16x16`
   shortcut arrow on 32-bpp source icons (`p500: 0xff1eb43c -> 0x001eb43c`, `a0=768 a255=244`), making
