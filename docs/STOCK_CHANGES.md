@@ -13,8 +13,8 @@ experimental entry below names its feature.
   of the operations and includes it. No value changed.
 * `include/wine/wex_accounts_map.h` and `wex_accounts_status.h`, new: `read_protected()` and `parse_map()` of `server/accounts.c`, moved as they were. The check for
   access ACLs is the one of `wex_sysrun_conf.h`, which was the same. `src/pam_wexprotect/account.c` includes them. Its own reader left out a line that it could
-  not read, and used the rest of a map that the server refuses whole. Such a map now gives no account there either: the logon goes on, and the
-  account's protected data stays closed.
+  not read, and used the rest of a map that the server refuses whole. Such a map now gives no account there either: the logon goes on, the
+  account's protected data stays closed, and the journal has a warning with the reason. A map that is being replaced at that moment is read again.
 * Tests, on wexgpo2, 2026-12-26: `src/pam_wexprotect/test-account.c` (new, part of `make check`), `test-pam.sh` and `test-session.sh` (their maps were not
   valid for the server), `scripts/test_accountsd.py`, `scripts/test_accounts_map.sh`, and the sections `s0_accounts*`, `s0_dpapi` and `s0_dpapi_logon`.
 ## netapi32, msi, services: what only the server knows is asked there (Wine branch `claude/ask-the-server`, 2026-12-26)
