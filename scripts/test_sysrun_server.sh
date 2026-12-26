@@ -7472,6 +7472,10 @@ gpttmpl() { { printf '\xff\xfe'; printf '%s\r\n' "$@" | iconv -f UTF-8 -t UTF-16
 if section s0_base; then set +e; ( section_enter
 [ "$(stat -c '%U %a' "$S0RUN/session0")" = "$S0U 666" ] || fail "session 0 socket: $(stat -c '%U %a' "$S0RUN/session0")"
 ok st_session0_runs_as_its_own_account
+# B404: the server protects itself (its files in /proc are root's), or the accounts helper refuses it on an installed machine; the
+# sections of the accounts leave that check of the helper out
+[ "$(stat -c %U "/proc/$(S0PID)/stat")" = root ] || fail "session 0's server is dumpable: its programs may read its memory"
+ok st_session0s_server_is_not_dumpable
 # T4-0: with session 0 each user's logon token has the user's own SID from the accounts map
 "$LIBEXEC/wex-accounts" --directory /etc/wineexplorer sync >/dev/null || fail "accounts sync"
 x86_64-w64-mingw32-gcc -O2 -Wall -municode -o "$ROOT/probes/tierprobe64.exe" "$SRC/scripts/system-tier-probe.c" -ladvapi32 -lntdll

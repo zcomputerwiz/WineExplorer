@@ -578,7 +578,8 @@ static void show_page( enum page page )
     if (visible)
     {
         SendMessageW( ua.dlg, WM_SETREDRAW, TRUE, 0 );
-        RedrawWindow( ua.dlg, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN );
+        /* the frame as well: under a window manager nothing of the window is left on the screen by now */
+        RedrawWindow( ua.dlg, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN );
     }
     if ((first = GetNextDlgTabItem( ua.dlg, NULL, FALSE ))) SendMessageW( ua.dlg, WM_NEXTDLGCTL, (WPARAM)first, TRUE );
 }

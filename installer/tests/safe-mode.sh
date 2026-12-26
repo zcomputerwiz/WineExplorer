@@ -2301,6 +2301,23 @@ to_logon_screen() {   # from a normal start's desktop to the logon screen (fast 
     logon_screen
 }
 
+# The accounts service by its whole way, as User Accounts and Local Users and Groups go it: a program of the user, session 0's
+# service, its server, systemd's socket, wex-accountsd, AccountsService. The suite's helper listens itself and leaves out the check
+# that the server is protected, so two faults that closed this way on every installed machine were not seen there (B404).
+accounts_chain() {
+    local bits out log
+    [ -n "$PROBE_DIR" ] && [ -f "$PROBE_DIR/accounts-chain-probe64.exe" ] ||
+        { echo "  accounts service: not asked (no accounts-chain-probe in WEX_TEST_PROBES)"; return 0; }
+    for bits in 32 64; do
+        log=/tmp/wex-accchain$bits.log
+        out=$(gsh "rm -f $log; python3 $HELPER --user $USER_NAME --wait --log-file $log $PROBES/accounts-chain-probe$bits.exe list >/dev/null; echo answer: \$(tr -d '\r' < $log | grep -E '^(status|total|open_error|write_error|closed)')" 120 | grep '^answer:' | tail -n 1)
+        echo "  accounts service, $bits-bit: $out"
+        grep -q '^answer: status=0 ' <<< "$out" && grep -qw "$USER_NAME" <<< "$out" && continue
+        gsh "journalctl -b --no-pager -u wex-accountsd.service | tail -n 5" 30
+        fail "the accounts service does not answer a $bits-bit program: ${out:-nothing}"
+    done
+}
+
 phase_accounts() {   # provisioning gave Administrator a test password and hid wexhidden ("Hidden Test")
     local out
     menu_choice "$ROW_SAFE" "Safe Mode"
@@ -2320,6 +2337,7 @@ phase_accounts() {   # provisioning gave Administrator a test password and hid w
     # a normal start logs the test user on automatically; its logon screen leaves out both accounts
     start_vm
     desktop 600
+    accounts_chain
     to_logon_screen
     shows "$USER_NAME" || fail "the logon screen of a normal start does not show $USER_NAME"
     hides Administrator || fail "the logon screen of a normal start shows Administrator"
@@ -2785,6 +2803,9 @@ if [ -n "$PROBE_DIR" ]; then
     install -m 755 "$PROBE_DIR/safeboot-probe32.exe" "$PROBE_DIR/safeboot-probe64.exe" "$MNT$PROBES/" \
         || die "cannot install the Safe Mode probes"
     for bits in 32 64; do   # the display probe (waylanddisplay), when the directory has it
+        if [ -f "$PROBE_DIR/accounts-chain-probe$bits.exe" ]; then   # the accounts phase's client of the accounts service
+            install -m 755 "$PROBE_DIR/accounts-chain-probe$bits.exe" "$MNT$PROBES/" || die "cannot install the accounts probe"
+        fi
         if [ -f "$PROBE_DIR/display-probe$bits.exe" ]; then
             install -m 755 "$PROBE_DIR/display-probe$bits.exe" "$MNT$PROBES/" || die "cannot install the display probe"
         fi
