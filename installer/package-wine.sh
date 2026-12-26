@@ -230,7 +230,12 @@ if [ "$1" = "configure" ] && command -v fc-cache >/dev/null 2>&1; then
     fc-cache -f /usr/local/share/fonts
 fi
 if [ "$1" = "configure" ] && [ -d /var/lib/wineexplorer/machine/drive_c/windows/system32 ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
-    /usr/local/bin/wex-setup-machine.sh --update
+    if [ -e /run/wineexplorer-update-offline ]; then
+        mkdir -p /var/lib/wineexplorer/update
+        touch /var/lib/wineexplorer/update/machine-setup-needed
+    else
+        /usr/local/bin/wex-setup-machine.sh --update
+    fi
 fi
 exit 0
 EOF
@@ -611,7 +616,12 @@ systemctl start wex-journal-bridge.socket || true
 systemctl enable wexksmtuned.service || true
 systemctl start wexksmtuned.service || true
 if [ "$1" = "configure" ] && [ -d /var/lib/wineexplorer/machine/drive_c/windows/system32 ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
-    /usr/local/bin/wex-setup-machine.sh --update
+    if [ -e /run/wineexplorer-update-offline ]; then
+        mkdir -p /var/lib/wineexplorer/update
+        touch /var/lib/wineexplorer/update/machine-setup-needed
+    else
+        /usr/local/bin/wex-setup-machine.sh --update
+    fi
 fi
 exit 0
 EOF

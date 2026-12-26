@@ -60,6 +60,8 @@ LISTS_DIR = STATE_DIR / "lists"
 SOURCES_OUT_DIR = STATE_DIR / "sources.list.d"
 SOURCES_OWN_DIR = STATE_DIR / "sources-own.d"  # only ours: see cmd_check
 LAST_RELEASE_FILE = STATE_DIR / "last-release.json"
+KEPT_FILE = STATE_DIR / "kept"
+REFUSED_FILE = STATE_DIR / "refused"
 
 CACHE_DIR = Path("/var/cache/wineexplorer/update")
 ARCHIVES_DIR = CACHE_DIR / "archives"
@@ -1011,6 +1013,39 @@ class Plan:
     reason: str = ""
 
 
+def load_refused_versions() -> dict[str, set[str]]:
+    """Return {package: {refused_exact_versions}} written by rollback (never blocks higher versions)."""
+    if not REFUSED_FILE.exists() and not REFUSED_FILE.is_symlink():
+        return {}
+    try:
+        data = json.loads(read_root_file_bytes(REFUSED_FILE).decode("utf-8", errors="strict"))
+    except (UpdateError, UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out: dict[str, set[str]] = {}
+    for k, v in data.items():
+        if isinstance(k, str) and isinstance(v, list):
+            out[k] = {str(item) for item in v if isinstance(item, str)}
+    return out
+
+
+def save_kept_hashes(archives_dir: Path, allowed_debs: dict[str, tuple[int, str, str, str]]) -> None:
+    """Persist SHA-256 hashes of verified cached packages (root-only 0600) for offline rollback."""
+    kept: dict[str, dict[str, object]] = {}
+    if not archives_dir.exists() or archives_dir.is_symlink():
+        return
+    for entry in sorted(archives_dir.iterdir()):
+        if entry.suffix != ".deb":
+            continue
+        expected = allowed_debs.get(entry.name)
+        if expected is None:
+            continue
+        exp_size, exp_sha, pkg, ver = expected
+        kept[entry.name] = {"size": exp_size, "sha256": exp_sha, "package": pkg, "version": ver}
+    atomic_write_text(KEPT_FILE, json.dumps(kept, indent=2, sort_keys=True) + "\n", mode=0o600)
+
+
 def make_plan(allowed_debs: dict[str, tuple[int, str, str, str]]) -> Plan:
     """Decide on the fixed apt-get action for a first install or an update.
 
@@ -1018,20 +1053,23 @@ def make_plan(allowed_debs: dict[str, tuple[int, str, str, str]]) -> Plan:
     Phased-Update-Percentage only in "upgrade", not for a package named to "install". So "upgrade" is asked (simulated)
     whether this computer is due, and what is due is then installed by name. Nothing may be removed for it.
     """
+    refused = load_refused_versions()
     if installed_version("wineexplorer-session") is None:
         targets = list(CORE_INSTALL_PACKAGES)
         available_pkgs = {pkg for _, _, pkg, _ in allowed_debs.values()}
         if KEYRING_PACKAGE in available_pkgs and installed_version(KEYRING_PACKAGE) is None:
             targets.append(KEYRING_PACKAGE)
         return Plan("due", ("install", "--no-remove", *targets))
-    due = {pkg for pkg, _, _ in simulate(["upgrade", "--with-new-pkgs"])}
+    due_rows = [(pkg, cand) for pkg, _, cand in simulate(["upgrade", "--with-new-pkgs"])]
+    due = {pkg for pkg, cand in due_rows if cand not in refused.get(pkg, set())}
     targets = [pkg for pkg in UPDATE_PACKAGES if pkg in due]
     if targets:
         return Plan("due", ("install", "--no-remove", *targets))
     # "upgrade" says nothing in both cases: not our turn yet, or it cannot be installed. By name the second one fails.
     ours = [pkg for pkg in UPDATE_PACKAGES if installed_version(pkg) is not None]
     try:
-        newer = simulate(["install", "--no-remove", *ours])
+        newer = [(pkg, cand) for pkg, _, cand in simulate(["install", "--no-remove", *ours])
+                 if cand not in refused.get(pkg, set())]
     except UpdateError as exc:
         return Plan("held-back", reason=str(exc))
     return Plan("later" if newer else "none")
@@ -1155,6 +1193,7 @@ def cmd_download(cfg: SourceConfig) -> int:
     if res.returncode != 0:
         raise UpdateError(f"apt-get download failed with exit {res.returncode}")
     count = verify_archives_dir(ARCHIVES_DIR, allowed_debs)
+    save_kept_hashes(ARCHIVES_DIR, allowed_debs)
     print(f"OK download: verified {count} package(s)")
     return 0
 
@@ -1205,16 +1244,21 @@ def cmd_install(cfg: SourceConfig) -> int:
     return 0
 
 
-def take_lock() -> int:
+def take_lock(wait_seconds: int = 0) -> int:
     """One run at a time: two would share the staging directory. Returns the descriptor, which stays open."""
     import fcntl
+    import time
     fd = os.open(STATE_DIR / "run.lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError as exc:
-        os.close(fd)
-        raise UpdateError("another run of wex-update-apt is in progress") from exc
-    return fd
+    deadline = time.monotonic() + max(0, wait_seconds)
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except BlockingIOError as exc:
+            if time.monotonic() >= deadline:
+                os.close(fd)
+                raise UpdateError("another run of wex-update-apt is in progress") from exc
+            time.sleep(0.25)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1230,7 +1274,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         verify_tree_ownership()
         ensure_runtime_dirs()
-        take_lock()
+        # Check waits up to 10 seconds for APT's lock before reporting apt_locked (docs/UPDATES_WINDOWS.md).
+        take_lock(wait_seconds=10 if cmd == "check" else 0)
         cfg = load_source_conf()
         if cmd == "check":
             return cmd_check(cfg)

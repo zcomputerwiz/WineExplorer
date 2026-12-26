@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+# Offline update installation in system-update.target (docs/UPDATES_DESIGN.md section 5).
+# Installed disabled in U2; enabled only in the reviewed release batch.
+[Unit]
+Description=Install WineExplorer updates
+DefaultDependencies=no
+Requires=sysinit.target
+After=sysinit.target system-update-pre.target vintner-update-boot.service
+Before=system-update.target shutdown.target
+Conflicts=shutdown.target
+ConditionPathIsSymbolicLink=/system-update
+FailureAction=reboot
+JobTimeoutSec=1800
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/wineexplorer/update/wex-update-offline install
+StandardOutput=journal+console
+StandardError=journal+console

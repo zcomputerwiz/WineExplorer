@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+# Runs setup-machine-root.sh --update once after an offline update, once session 0 is ready.
+# Uses Wants= (not Requires=) on wex-session0.service because setup-machine-root restarts session 0 itself.
+# Installed disabled in U2; enabled only in the reviewed release batch.
+[Unit]
+Description=Finish WineExplorer update machine setup
+Wants=wex-session0.service
+After=wex-session0.service wex-session0-services.service
+Before=wex-update-check.service display-manager.service lightdm.service
+ConditionPathExists=/var/lib/wineexplorer/update/machine-setup-needed
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/wineexplorer/update/wex-update-offline finish
+TimeoutStartSec=300
+StandardOutput=journal
+StandardError=journal
