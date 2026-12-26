@@ -46,14 +46,14 @@ static const struct
 }
 tests[] =
 {
-    { "a local account",              V1 AL, "alice", 1000, "S-1-5-21-11-22-33-1001", 0 },
+    { "a local account",              V1 AL, "alice", 1000, "S-1-5-21-11-22-33-1001", 0, WEX_ACCOUNT_OK },
     { "another uid",                  V1 AL, "alice", 1001, NULL, 0, WEX_ACCOUNT_UNKNOWN },
     { "another name",                 V1 AL, "bob", 1000, NULL, 0, WEX_ACCOUNT_UNKNOWN },
     { "a removed account",            V1 "alice 1000 " KEY1 " tombstone 21 11 22 33 1001\n", "alice", 1000, NULL, 0, WEX_ACCOUNT_UNKNOWN },
     { "removed and made again",       V1 "alice 1000 " KEY1 " tombstone 21 11 22 33 1001\nalice 1000 " KEY2 " active 21 11 22 33 1002\n",
-                                      "alice", 1000, "S-1-5-21-11-22-33-1002", 0 },
-    { "a local account, version 2",   V2 "alice 1000 " KEY1 " active local 21 11 22 33 1001\n", "alice", 1000, "S-1-5-21-11-22-33-1001", 0 },
-    { "a domain account",             V2 "DOM\\carol 5000 " KEY1 " active domain 21 44 55 66 1104\n", "DOM\\carol", 5000, "S-1-5-21-44-55-66-1104", 1 },
+                                      "alice", 1000, "S-1-5-21-11-22-33-1002", 0, WEX_ACCOUNT_OK },
+    { "a local account, version 2",   V2 "alice 1000 " KEY1 " active local 21 11 22 33 1001\n", "alice", 1000, "S-1-5-21-11-22-33-1001", 0, WEX_ACCOUNT_OK },
+    { "a domain account",             V2 "DOM\\carol 5000 " KEY1 " active domain 21 44 55 66 1104\n", "DOM\\carol", 5000, "S-1-5-21-44-55-66-1104", 1, WEX_ACCOUNT_OK },
     /* the server refuses these maps whole, so nobody is found in them */
     { "a bad line after the record",  V1 AL "bob\n", "alice", 1000, NULL, 0, WEX_ACCOUNT_MAP_INVALID },
     { "a SID twice",                  V1 AL "bob 1001 " KEY2 " active 21 11 22 33 1001\n", "alice", 1000, NULL, 0, WEX_ACCOUNT_SID_COLLISION },
@@ -89,7 +89,7 @@ int main(void)
     struct account account;
     unsigned int i, missed;
     pid_t pid;
-    int ret;
+    enum wex_account_status status;
 
     if (getuid())
     {
@@ -100,9 +100,9 @@ int main(void)
     {
         write_map( tests[i].map );
         memset( &account, 0, sizeof(account) );
-        ret = account_lookup( tests[i].name, tests[i].uid, &account );
-        if (!tests[i].sid) check( ret == tests[i].status, tests[i].what );
-        else check( !ret && !strcmp( account.sid_name, tests[i].sid ) && !account.domain == !tests[i].domain, tests[i].what );
+        status = account_lookup( tests[i].name, tests[i].uid, &account );
+        if (!tests[i].sid) check( status == tests[i].status, tests[i].what );
+        else check( !status && !strcmp( account.sid_name, tests[i].sid ) && !account.domain == !tests[i].domain, tests[i].what );
     }
     write_map( V1 AL );
     chmod( ACCOUNTS_MAP, 0660 );
