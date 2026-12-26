@@ -1,0 +1,45 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+# wayland-start-maximized.sh: windows that start maximized, or minimized to be maximized, come up on their own monitor and are
+# restored to their place in the Wayland session (BINT-115), without a VM: headless wexcomp with two outputs, explorer /shell,
+# start-maximized-probe.c, which does the checks.
+# COMP and W: the compositor and the wow64 build under test. PROBE_CC: i686-w64-mingw32-gcc for a 32-bit program. OUT: a
+# folder that does not exist yet; the prefix goes there, and nothing is removed. The last line is PASS or FAIL. About a minute
+# and a half.
+[ -n "$W" ] && [ -x "$COMP" ] || { echo "refusing to run: W and COMP name the builds under test"; exit 2; }
+OUT=${OUT:-/root/wlstartmax-out}
+SELF_DIR=$(cd "$(dirname "$0")" && pwd)
+. "$SELF_DIR/lib-lab-tools.sh"
+own_x11_dir "$@"
+[ ! -e "$OUT" ] || { echo "refusing to run: $OUT exists (it is made new)"; exit 2; }
+PROBE_CC=${PROBE_CC:-x86_64-w64-mingw32-gcc}
+need_tools wlr-randr "$PROBE_CC"
+R=$OUT/run; mkdir -p "$R/cfg"; chmod 700 "$R"
+"$PROBE_CC" -O2 -municode -o "$OUT/probe.exe" "$SELF_DIR/../start-maximized-probe.c" -luser32 || exit 2
+export WINEPREFIX=$OUT/pfx XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=${WLR_RENDERER:-pixman} WLR_HEADLESS_OUTPUTS=2
+export WEX_SHELL_SOCKET=wex-shell-0 WLR_RENDERER_ALLOW_SOFTWARE=1
+export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d"
+unset DISPLAY WAYLAND_DISPLAY
+echo '<?xml version="1.0"?><labwc_config><core><decoration>server</decoration></core></labwc_config>' >"$R/cfg/rc.xml"
+"$COMP" -C "$R/cfg" >"$OUT/comp.log" 2>&1 &
+CPID=$!
+finish() { (cd "$W" && ./server/wineserver -k); kill $CPID 2>/dev/null; }
+trap finish EXIT
+till() { local i; for i in $(seq "$1"); do eval "$2" && return 0; sleep 0.25; done; return 1; }
+till 80 '[ -S "$R/wex-shell-0" ]' || { echo "FAIL no compositor"; head "$OUT/comp.log"; exit 1; }
+export WAYLAND_DISPLAY=wex-shell-0 WEX_WAYLAND_NATIVE_WINDOWS=1
+wlr-randr --output HEADLESS-1 --custom-mode 1280x800 --pos 0,0 --scale 1
+wlr-randr --output HEADLESS-2 --on --custom-mode 1024x768 --pos 1280,0 --scale 1
+cd "$W" || exit 2
+lab_step boot ./wine wineboot -i; timeout 30 ./server/wineserver -w
+lab_step reg-wayland ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d wayland /f
+timeout 30 ./server/wineserver -w
+(timeout 300 ./wine explorer.exe /shell >"$OUT/shell.log" 2>&1 &); sleep 12
+timeout 120 ./wine "$OUT/probe.exe" >"$OUT/probe.txt" 2>"$OUT/probe.err"; RC=$?
+tr -d '\r' <"$OUT/probe.txt" >"$OUT/checks.txt"
+grep '^PASS\|^FAIL' "$OUT/checks.txt"
+[ "$(tail -1 "$OUT/checks.txt")" = end ] || { RC=1; echo "FAIL the program did not come to its end"; }
+[ "$(grep -c '^PASS' "$OUT/checks.txt")" = 41 ] || { RC=1; echo "FAIL not all 41 checks passed"; }
+[ $RC = 0 ] && echo "PASS wayland start-maximized" || echo "FAIL wayland start-maximized"
+exit $RC

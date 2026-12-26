@@ -12752,3 +12752,14 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
   with `SW_MAXIMIZE`.
 - `dlls/user32/tests/win.c` (`test_window_placement_monitors`): such a window on each monitor.
 - Test: `scripts/wexbuild-root/x11-two-monitors.sh` (`PARTS=place`), `scripts/check-placement-monitors.py`.
+
+## winewayland.drv: a window that starts maximized (BINT-115, Wine branch `claude/wayland-start-maximized`, 2026-12-25)
+
+- `dlls/winewayland.drv/wayland_zones.c` (new `wayland_zone_choose_output`), called by `window.c` before `xdg_toplevel.set_maximized`, which has no
+  output: if the window is not known to be on the monitor that Win32 maximizes it on, the driver first asks for a place on that monitor.
+- `item_position`: the place that the compositor reports for a maximized, full-screen or minimized window does not count as the place of the restored
+  one, which is therefore always asked for. A minimized window's reported place is not taken over.
+- `waylanddrv.h` (`struct wayland_surface`): `zone_output_id`, the output of the last request.
+- Needs wexcomp's part (`claude/start-maximized`): a window that was not shown yet may ask for its output and place, and is not centred when it
+  first gets its own size. With an older wexcomp such a window goes to the middle as before.
+- Test: `scripts/wexbuild-root/wayland-start-maximized.sh`, `scripts/start-maximized-probe.c`.
