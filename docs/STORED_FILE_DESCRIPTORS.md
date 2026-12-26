@@ -255,14 +255,21 @@ user's files take the user key. Anything else falls back.
 - **The file system is named by `f_fsid` of `fstatfs()`, not `st_dev`.** `st_dev` is not stable: disks change order, and
   btrfs and device-mapper give numbers at mount. For read-back that cost nothing; here every grant would be gone after such a
   start, and Edge would break. Before it is built, check on ext4 and btrfs that `f_fsid` survives a remount and a restart;
-  if it does not on one, that file system uses `st_dev` and the result says so.
+  if it does not on one, that file system uses `st_dev` and the result says so. An `f_fsid` of 0 means `st_dev`. ext4 and
+  btrfs make it from the file system's UUID; XFS and FAT, as far as known, from the device number, so there it is no better
+  than `st_dev` (named in the results).
 - Version 2 means: the device field holds `f_fsid`, and the descriptor may carry a SACL with mandatory-label ACEs only (other
   SACL parts are not stored).
 - A server of the previous version ignores a version-2 attribute and uses the mode, so going back never reads a
-  half-understood label, and nothing fails: before step 3 the attribute only served the read-back. The reviewer asked to
-  write version 1 as long as there is no label, so that the release before can still read it; that would keep `st_dev` for
-  those files and lose the point above. Proposed: version 2 always; the release before shows the mode's descriptor in the
-  read-back of such files.
+  half-understood label. It is not without effect: session 0's read-back is what the licensing service's store check and MSI
+  look at, and after going back they see the mode's descriptor, as before step 1.
+- Version 2 is written always (agreed with the reviewer, 2026-12-26): version 1 would tie those files to `st_dev`. The rule
+  of `docs/UPDATES_DESIGN.md` section 8 (on the updates branch), "a new format may be written only if the stable release
+  before can read it", counts from the first stable release, and there is none yet. If step 3 comes after it, one release
+  earlier must read version 2 (the `f_fsid` binding; a label it does not understand means "not valid"), and only the next one
+  writes it; then the reader goes in early.
+- A user's server that trusts machine files by ownership also reads version 1 (with `st_dev`): Edge's folders on images made
+  until then carry it.
 - Version-1 attributes (session 0) stay valid where they are, and are rewritten as version 2 at their next store. There is
   no in-place upgrade of real installations yet (no real users).
 
@@ -288,8 +295,9 @@ made there gets Low with OI CI).
   attribute is stored, bound to that mode. Otherwise a folder whose DACL names SYSTEM, Administrators and a package but not the
   user would give an ordinary program's new file a mode that locks the user out. What changes for ordinary programs is the
   read-back only; a test sets a DACL as an ordinary program, reads it back and compares, and opens the file again.
-- **Moves.** As on Windows the result is kept on the entry. When the server renames an entry without an attribute into a
-  folder with a valid one, it first stores what the entry had (the mode's descriptor, Medium), so a document the user moves
+- **Moves and links.** As on Windows the result is kept on the entry. When the server renames an entry without an attribute
+  into a folder with a valid one, or makes a hard link of it there, it first stores what the entry had (the mode's
+  descriptor, Medium); for a link this matters once the old name is deleted and `st_nlink` is 1 again, so a document the user moves
   into `LocalLow` does not become writable for Low programs through the folder. A `mv` from Linux cannot be seen: such a
   file has no attribute and is judged by the folder; that is a known limit.
 - The cost for ordinary programs, the parent probe, is to be measured: 10000 creates before and after, with the numbers in
@@ -303,12 +311,13 @@ become writable for the sandbox again once its binding broke. The same for a fil
 one folder, and none of them decides. The walk goes up from the server's opened folder (`..` of an `O_PATH` descriptor), only through
 folders of the same owner that nobody else may write, and stops at the mount point. It is never done for ordinary programs.
 
-**Known folders.** wineboot gives `AppData\LocalLow`, `Local\Temp\Low`, `Local\Microsoft\Windows\INetCache\Low` and each package's
+**Known folders.** The server gives (one request from wineboot at each logon: these folders of this profile; the server
+does the whole walk itself, since only it holds the key and so there is no gap between check and change) `AppData\LocalLow`, `Local\Temp\Low`, `Local\Microsoft\Windows\INetCache\Low` and each package's
 `AC` and `AC\Temp` the descriptor measured on Windows (their DACL and the Low OI CI label) when they have no valid one, at every
 logon, so profiles made before get them too. `CreateAppContainerProfile` does the same for a new package. Each path is
 opened component by component without following links or reparse points (`openat` with `O_NOFOLLOW | O_DIRECTORY` from the
 profile folder; an entry with `user.WINEREPARSE` or a `?` name is refused), each component must be owned by the user, and the
-descriptor is set on that open descriptor (`fsetxattr`), never again by name. wineboot runs unconfined, and `AC\Temp` lies
+descriptor is set on that open descriptor (`fsetxattr`), never again by name. wineboot's process is unconfined, and `AC\Temp` lies
 inside `AC`, which the package may write: it could replace `Temp` by a link or a junction to Documents, and at the next logon
 Documents would get the label. Tests: `LocalLow` as a link to another folder, and `AC\Temp` as a junction to Documents;
 neither target gets a label or an ACE.
@@ -333,7 +342,10 @@ file's descriptor without the MAC when the user cannot have written it:
 - Linux lets a process set a `user.` attribute only with write permission on the inode (or as its owner, or with
   `CAP_FOWNER`). The machine root has a default ACL (`setup-machine-root.sh`: `g:<system group>:rwx`, mode 2775), so files
   below it get an access ACL whose group bits are the mask. The test therefore reads the ACL: the inode belongs to the machine
-  account (wexsys); the user's server runs as another Unix user that is not root and not in the system group; the entries
+  account (wexsys); the user's server runs as another Unix user that is not root, and **the user's account** is not a member
+  of the system group (the group database and the account's supplementary groups, not the server's own group ids: the setgid
+  launcher starts the user's server with the system group as its effective or saved group, and `wex-session0-switch.sh`
+  finds the servers by that); the entries
   are owner, owning group, named groups and mask, where any entry that may write is the owner's or names the system group;
   no named user; others without write. Members of the system group are elevated programs and session 0, so an ordinary
   user's program cannot have written the attribute. **To be measured first:** `getfacl` and `stat` of `Edge\Application`
