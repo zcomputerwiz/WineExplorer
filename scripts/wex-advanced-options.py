@@ -27,7 +27,8 @@ A Safe Mode choice restarts into the Advanced Options variant (`vintner next-boo
 nothing, and the menu there starts the recorded mode without showing itself.
 
 An installation that stops shows why on a screen of its own (`--setup-screen failed`, wex-setup-screen@.service, started by Setup's runners):
-ENTER restarts, and Setup goes on with the step that failed (installer/scripts/wex-setup-common.sh).
+ENTER restarts, and Setup goes on with the step that failed (installer/scripts/wex-setup-common.sh). While the machine's files are made
+`--setup-screen working` says so.
 
 Installed as /usr/local/sbin/wex-advanced-options. The WEX_* variables let the tests use other paths.
 """
@@ -105,6 +106,9 @@ SETUP_TITLE = f"{OS_NAME} Setup"
 SETUP_FAILED_TEXT = "Setup could not complete the installation."
 SETUP_RESTART_TEXT = ("Press ENTER to restart the computer. Setup then goes on with the step that failed. If this message comes again, the "
                       "disk may be full or damaged.")
+
+SETUP_WORKING_TEXT = ("Setup is completing the installation.",
+                      "This can take several minutes. Please do not turn off the computer; it restarts by itself when Setup is done.")
 
 MODES = ("normal", "safe", "safenet", "safecmd")
 OPTIONS = ("bootlog", "debug", "norestart", "lastgood", "vga")
@@ -822,8 +826,8 @@ def setup_failed_text():
     return tuple(text for text in (SETUP_FAILED_TEXT, reason, f"The log file is {log}." if log else "", SETUP_RESTART_TEXT) if text)
 
 
-def run_setup_screen(stdscr, paragraphs):
-    """Setup's text screen, until ENTER."""
+def run_setup_screen(stdscr, paragraphs, failed=True):
+    """Setup's text screen: until ENTER when it failed, else until the unit is stopped."""
     screen = Screen(stdscr)
     flush = True
     while True:
@@ -832,27 +836,29 @@ def run_setup_screen(stdscr, paragraphs):
             screen.flush_input()
             flush = False
         key = stdscr.getch()
-        if key in ENTER_KEYS:
+        if failed and key in ENTER_KEYS:
             return
         if key == -1:   # the console is gone: do not run round and round
             time.sleep(1)
 
 
-def setup_screen(run=subprocess.run, wrapper=curses.wrapper):
-    """wex-setup-screen@failed.service, on tty1, when a runner of the installation has stopped. Not Wine, which may be what does not work.
-    Nothing is done again by itself: with a full disk the computer would restart for ever."""
+def setup_screen(kind, run=subprocess.run, wrapper=curses.wrapper):
+    """wex-setup-screen@KIND.service, on tty1. "failed": a runner of the installation has stopped. Not Wine, which may be what does not work.
+    Nothing is done again by itself: with a full disk the computer would restart for ever. "working": the minutes without a question, which
+    would look like a computer that hangs."""
     quit_plymouth()
     try:
         fcntl.ioctl(sys.stdin.fileno(), VT_ACTIVATE, 1)     # the installation's Xorg was on another console
     except (OSError, ValueError, AttributeError):           # not a virtual console
         pass
-    paragraphs = setup_failed_text()
+    failed = kind == "failed"
+    paragraphs = setup_failed_text() if failed else SETUP_WORKING_TEXT
     try:
-        wrapper(run_setup_screen, paragraphs)
+        wrapper(run_setup_screen, paragraphs, failed)
     except Exception as error:      # the same without the drawing
         print(f"wex-advanced-options: {error}", file=sys.stderr)
         print("\n\n".join((SETUP_TITLE,) + paragraphs), flush=True)
-        if not sys.stdin.readline():
+        if not failed or not sys.stdin.readline():
             return 1        # (nobody can press anything: it stays as it is)
     reboot(run)
     return 0
@@ -880,10 +886,10 @@ def main(argv=None):
     if args == ["--ack-failure"]:   # wex-startup-check.sh
         acknowledge_failure()
         return 0
-    if args == ["--setup-screen", "failed"]:   # wex-setup-screen@.service
+    if args in (["--setup-screen", "failed"], ["--setup-screen", "working"]):   # wex-setup-screen@.service
         for number in (signal.SIGINT, signal.SIGQUIT, signal.SIGTSTP):      # keys that would end it and leave nothing on the screen
             signal.signal(number, signal.SIG_IGN)
-        return setup_screen()
+        return setup_screen(args[1])
     if args == ["--failure-check"]:
         return failure_check()
     if args == ["--failure-screen"]:

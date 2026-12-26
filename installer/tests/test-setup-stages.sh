@@ -95,7 +95,7 @@ echo '[ "$1" != --oobe-coordinator ] || exec /bin/sleep 1000' | stub fake/wex-co
 stub fake/wex-setup-machine.sh <<'EOF'
 R=/var/lib/wineexplorer/machine P=/etc/skel/.wine
 stage() { [ "$(cat /etc/wineexplorer/setup/stage)" != oobe ] || echo "BAD the stage is oobe while the machine root is made" >> "$S/log"; }
-stage; mkdir -p "$R/drive_c"
+stage; mkdir -p "$R/drive_c"; echo "machine root" >> "$S/log"
 [ "$BREAK" != machine ] || { echo "cp: error writing '$R/x': No space left on device" >&2; exit 1; }
 if [ ! -d "$R/drive_c/windows/system32" ]; then
     [ -d "$P/drive_c/windows/system32" ] || { echo "BAD no template to make the machine root from" >> "$S/log"; exit 1; }
@@ -150,6 +150,7 @@ finish() {   # starts without a cut until the logon screen comes
 }
 wrong() {   # what is not as it has to be at the end
     grep BAD "$T/state/log" | sort -u
+    ! grep -q '^machine root' "$T/state/log" || grep -q '^screen working' "$T/state/log" || echo "nothing on the screen while the machine's files are made"
     [ -e "$T/state/logon" ] || echo "the logon screen never comes (stage '$(cat "$E/wineexplorer/setup/stage" 2>/dev/null)')"
     [ ! -e "$E/wineexplorer/setup/stage" ] && [ -z "$(ls -A "$E/wineexplorer/setup" 2>/dev/null)" ] || echo "left in setup/: $(ls -A "$E/wineexplorer/setup")"
     ! grep -q '^wexsetup:' "$E/passwd" 2>/dev/null || echo "the account wexsetup is left"

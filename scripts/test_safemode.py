@@ -1398,6 +1398,17 @@ class TestMenu(TempDirTest):
         os.remove(self.menu.SETUP_FAILURE)      # nothing written down: the screen comes all the same
         self.assertEqual(self.menu.setup_failed_text(), (self.menu.SETUP_FAILED_TEXT, self.menu.SETUP_RESTART_TEXT))
 
+    def test_setup_screen_while_the_files_are_made(self):
+        text = self.drawn("text_and_list", self.menu.SETUP_TITLE, self.menu.SETUP_WORKING_TEXT, (), None)
+        self.assertEqual([line for _, (_, line, _) in sorted(text.items())], [
+            "WineExplorer Setup", "Setup is completing the installation.",
+            "This can take several minutes. Please do not turn off the computer; it restarts",
+            "by itself when Setup is done."])
+        FakeScreen.text_and_list = lambda *args: None
+        self.addCleanup(lambda: delattr(FakeScreen, "text_and_list"))
+        with self.assertRaises(AssertionError):     # ENTER does nothing: it asks for one more key
+            self.menu.run_setup_screen(FakeStdscr([10, 13]), (), False)
+
     def test_setup_screen_restarts_on_enter_only(self):
         self.menu.SETUP_FAILURE = str(self.tmp / "none")
         self.menu.quit_plymouth = lambda: None
@@ -1408,7 +1419,7 @@ class TestMenu(TempDirTest):
             self.menu.run_setup_screen(FakeStdscr(keys), ())
         calls = []
         wrapper = lambda function, *args: function(FakeStdscr(keys + [10]), *args)
-        self.assertEqual(self.menu.setup_screen(run=lambda cmd, **_: calls.append(cmd), wrapper=wrapper), 0)
+        self.assertEqual(self.menu.setup_screen("failed", run=lambda cmd, **_: calls.append(cmd), wrapper=wrapper), 0)
         self.assertEqual(calls, [["systemctl", "reboot"]])
         # a console that curses cannot draw on: the same text, and a restart only when somebody can press ENTER
         def broken(*args):
@@ -1417,7 +1428,7 @@ class TestMenu(TempDirTest):
             calls.clear()
             with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()), \
                  unittest.mock.patch("sys.stdin", io.StringIO(typed)):
-                self.assertEqual(self.menu.setup_screen(run=lambda cmd, **_: calls.append(cmd), wrapper=broken), status)
+                self.assertEqual(self.menu.setup_screen("failed", run=lambda cmd, **_: calls.append(cmd), wrapper=broken), status)
             self.assertIn("Setup could not complete the installation.", out.getvalue())
             self.assertEqual(len(calls), restarts)
 

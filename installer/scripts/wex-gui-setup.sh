@@ -47,6 +47,10 @@ if [ "$STAGE" = gui ]; then
     wex_setup_set_stage machine
 fi
 
+# From here on nothing is asked and nothing is shown for minutes, which looks like a computer that hangs, and somebody turns it off: Setup's text
+# screen says what goes on, until the restart. (It takes the console from Xorg, which stays for Wine.)
+systemctl --no-block start wex-setup-screen@working.service 2>/dev/null || true
+
 # setup.exe stages these settings; publish them with root ownership for their consumers. (One that is no good is said and left out.)
 for name in owner workgroup keyboard locale location; do wex_setup_publish "$name" || true; done
 if [ -x /usr/local/sbin/wex-apply-regional ]; then

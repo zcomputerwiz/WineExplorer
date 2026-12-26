@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
-# Setup's text screen on tty1 (wex-advanced-options --setup-screen): "failed", an installation that stopped, and why; ENTER restarts.
+# Setup's text screen on tty1 (wex-advanced-options --setup-screen): "failed", an installation that stopped, and why; ENTER restarts;
+# "working", while the machine's files are made.
 # Started by the installation's runners (installer/scripts/wex-setup-common.sh), never enabled.
 [Unit]
 Description=WineExplorer Setup Screen (%i)

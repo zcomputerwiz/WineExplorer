@@ -91,6 +91,7 @@ wex_setup_failed() {
     echo "Setup could not complete the installation: $line (log: $WEX_SETUP_LOG)" >&2
     [ ! -e "$port" ] || timeout 2 sh -c 'printf "\r\n%s\r\n" "$1" > "$2"' sh "Setup could not complete the installation: $line" "$port" 2>/dev/null
     printf '%s\n' "$line" "$WEX_SETUP_LOG" > /run/wex-setup-failure
+    systemctl stop wex-setup-screen@working.service 2>/dev/null
     systemctl --no-block start wex-setup-screen@failed.service
 }
 
