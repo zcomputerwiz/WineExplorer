@@ -86,6 +86,41 @@ if grep -qF "machine root: $OTHER ===" <<<"$OUT"; then pass "session 0 runs on t
 echo inactive > "$T/active"; mkdir -m 700 "/var/lib/wineexplorer/backup/$(printf '%s' /srv/new | sha256sum | cut -c1-16)"; setup WEX_MACHINE_ROOT=/srv/new rollback
 if grep -qF "machine root: /srv/new ===" <<<"$OUT"; then pass "session 0 is stopped: another root can be set up"; else fail "session 0 is stopped: $OUT"; fi
 
+# ---- session 0 on its way up or down (B81): setup waits until it is one or the other -----------------------------------------------------------
+sed -n '/^session0_state()/,/^if own_machine/p' "$HERE/setup-machine-root.sh" | sed '$d' > "$T/settled.sh"
+settled() {   # STATE NEXT...: the states that session 0 has one after the other, each when something was asked of it
+    printf '%s\n' "$@" > "$T/states"; : > "$T/calls"
+    OUT=$(cat > "$T/run.sh" <<'EOF'
+die() { echo "Error: $*"; exit 1; }
+sleep() { sed -i 1d "$T/states"; }
+timeout() { shift; "$@"; }
+systemctl() {
+    case "$1" in
+        is-active) head -n 1 "$T/states"; [ "$(head -n 1 "$T/states")" = active ] ;;
+        *) echo "$*" >> "$T/calls"; [ "$(wc -l < "$T/states")" -lt 2 ] || sed -i 1d "$T/states"; [ "$(head -n 1 "$T/states")" = active ] || [ "$1" = stop ] ;;
+    esac
+}
+. "$T/settled.sh"; session0_settled
+EOF
+        bash -euo pipefail "$T/run.sh" 2>&1); RC=$?
+    STATE=$(head -n 1 "$T/states")
+}
+is_settled() {   # NAME STATE CALLS
+    if [ -s "$T/settled.sh" ] && [ "$RC" = 0 ] && [ "$STATE" = "$2" ] && [ "$(tr '\n' '|' < "$T/calls")" = "$3" ]; then pass "session 0 $1"
+    else fail "session 0 $1: status $RC, it is $STATE after '$(tr '\n' '|' < "$T/calls")': $OUT"; fi
+}
+settled active; is_settled "runs: nothing to wait for" active ""
+settled inactive; is_settled "does not run: nothing to wait for" inactive ""
+settled activating active; is_settled "is starting: its start is waited for" active "start wex-session0.service|"
+settled activating failed; is_settled "is starting and fails" failed "start wex-session0.service|"
+settled activating activating inactive; is_settled "starts again and again: stopped" inactive "start wex-session0.service|stop wex-session0.service|"
+settled deactivating deactivating inactive; is_settled "is stopping: waited for, not started again" inactive ""
+settled deactivating activating active; is_settled "is restarting: both are waited for" active "start wex-session0.service|"
+# (and the decision comes after it)
+if [ "$(grep -n '^if own_machine; then session0_settled' "$HERE/setup-machine-root.sh" | cut -d: -f1)" -lt "$(grep -n 'is-active --quiet wex-session0.service' "$HERE/setup-machine-root.sh" | head -n 1 | cut -d: -f1)" ] 2>/dev/null &&
+   grep -q '^After=.*wex-session0.service' "$HERE/../installer/systemd/wex-setup.service"; then pass "setup decides after that, and its unit starts after session 0"
+else fail "setup decides about session 0 before it is settled"; fi
+
 # ---- a path that sysrun.conf cannot hold ------------------------------------------------------------------------------------------------
 for path in $'/srv/a\nb' $'/srv/a\tb' $'/srv/\303\244' $'/srv/a\177'; do
     setup WEX_MACHINE_ROOT="$path" --update; refused "the machine root $(printf '%q' "$path")" "plain ASCII"

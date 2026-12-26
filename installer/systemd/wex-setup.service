@@ -2,6 +2,8 @@
 Description=WineExplorer GUI-mode Setup
 ConditionPathExists=/etc/wineexplorer/setup/stage
 Before=display-manager.service
+# a start in the stage "machine" (a power cut) can have session 0 already: Setup's Wine steps go through it when it runs
+After=wex-session0.service
 
 [Service]
 Type=simple

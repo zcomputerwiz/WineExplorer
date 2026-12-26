@@ -392,6 +392,31 @@ PathChanged=$root/drive_c/windows/system32/GroupPolicy/Refresh"
 }
 if own_machine; then machine_root_dropins; fi   # (before session 0 restarts below)
 
+# Session 0 can be on its way up or down now: enabled by an installation that a power cut stopped, it starts beside the runner that goes on
+# with it, and the start can take minutes. "Not active" would be read as "not there" below, and root's own server would open the registry that
+# session 0 is about to hold (B81). So wait until it is one or the other. One that never gets there, starting again and again, is stopped:
+# this setup can be the one that mends it, and starts it at its end.
+session0_state() { systemctl is-active wex-session0.service 2>/dev/null || true; }
+session0_settled()
+{
+    local tries=240
+    if [ "$(session0_state)" = deactivating ]; then   # (first: a restart goes on to "activating")
+        echo "Session 0 is stopping; waiting for it..."
+        while [ "$(session0_state)" = deactivating ] && [ $((tries -= 1)) -gt 0 ]; do sleep 0.5; done
+    fi
+    case "$(session0_state)" in
+        activating|reloading)
+            echo "Session 0 is starting; waiting for it..."
+            timeout 660 systemctl start wex-session0.service || true ;;   # (returns when that start is done, or has failed)
+    esac
+    case "$(session0_state)" in
+        activating|reloading|deactivating)
+            echo "Session 0 does not come up; it is stopped for this setup" >&2
+            systemctl stop wex-session0.service || die "session 0 neither starts nor stops" ;;
+    esac
+}
+if own_machine; then session0_settled; fi
+
 if [ -d "$MACHINE_ROOT/drive_c/windows/system32" ] && [ -d /run/systemd/system ] &&
    systemctl is-active --quiet wex-session0.service 2>/dev/null; then
     id "$S0_WINE_ACCOUNT" >/dev/null 2>&1 || die "session 0 runs, but its account $S0_WINE_ACCOUNT does not exist"
