@@ -6,6 +6,21 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## winepulse.drv, mmdevapi: 32-bit endpoint volume thunks and change notifications (Wine branch `copilot/audio-volume-32`, 2026-12-26)
+
+* `dlls/winepulse.drv/pulse.c`: added `pulse_wow64_endpoint_volume()`, `pulse_wow64_get_endpoint_volume()`, and
+  `pulse_wow64_set_endpoint_volume()` and wired them into `__wine_unix_call_wow64_funcs[]` (previously
+  `pulse_not_implemented`, returning `E_NOTIMPL` for 32-bit callers). Audited the rest of the table: all other
+  `pulse_not_implemented` entries (`midi_init`, `midi_release`, `midi_out_message`, `midi_in_message`, `midi_notify_wait`,
+  `aux_message`) are also unimplemented in `__wine_unix_call_funcs[]`; `winealsa.drv`, `winecoreaudio.drv`, and
+  `wineoss.drv` do not implement `get_endpoint_volume`/`set_endpoint_volume`.
+* `dlls/mmdevapi/audiovolume.c`: implemented `RegisterControlChangeNotify()`, `UnregisterControlChangeNotify()`, and
+  `aev_fire_notify()` (called after `SetMasterVolumeLevel`, `SetMasterVolumeLevelScalar`, `SetMute` when changed,
+  `VolumeStepUp`, and `VolumeStepDown`, invoking callbacks outside the critical section).
+* Limit (S5): only the `IAudioEndpointVolume` object through which a change was made notifies its callbacks; Windows
+  notifies every registered callback, including after changes from elsewhere.
+* Test: `scripts/audio-volume-probe.c` (64-bit and 32-bit against PulseAudio null sink). Always on.
+
 ## server: a described token keeps its user for denial only (BXSRV-45, Wine branch `claude/token-description-flags`, 2026-12-25)
 
 * `server/token.c`: `token_describe()` ends with a word of `WEX_TOKEN_DESC_*` flags when one is set, so far only for a user that counts for denial only (B201);
