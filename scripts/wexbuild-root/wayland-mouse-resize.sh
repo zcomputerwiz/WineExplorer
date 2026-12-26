@@ -142,7 +142,7 @@ if run free; then
         drag "title of an inactive window behind a Linux program" $((L + 120)) $((T + 14)) 60 -45 $((L + 60)) $((T - 45)) $((R_ + 60)) $((B - 45))
         [ "$(feet)" = 2 ] || bad "foot: it got a key that was typed for the other window"
     fi
-    pkill -x foot
+    pkill -f "$OUT/foot-keys.txt"   # only this test's
 fi
 for i in 1 2; do ./wine taskkill /f /im mouse-resize-probe.exe >/dev/null 2>&1; done; sleep 1
 if run limited limit; then
