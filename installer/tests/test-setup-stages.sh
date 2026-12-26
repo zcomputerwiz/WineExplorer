@@ -33,6 +33,7 @@ name=${0##*/}; S=$STAGES_STATE
 n=$(( $(cat "$S/count") + 1 )); echo "$n" > "$S/count"
 if [ "$n" = "$CUT" ]; then all="$name $*"; echo "$n ${all:0:90}" > "$S/cut"; exec /bin/sleep 1000; fi
 [ "$name" != su ] || name=runuser
+echo "$name $*" >> "$S/steps"
 [ "$name" != sync ] || exit 0   # (what is on the disk is not seen here, and the whole machine's disks would have to wait)
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin exec "$name" "$@"
 EOF
@@ -123,7 +124,7 @@ start() {   # a start of the machine with $CUT, until it is cut, restarts or has
     { kill -KILL "$pid"; wait "$pid"; } 2>/dev/null
 }
 disk() {   # STAGE: a disk after the text mode, in that stage
-    rm -rf "$T/disk" "$T/state/"*; : > "$T/state/log"; : > "$T/state/accounts"; : > "$T/state/out"; chmod 666 "$T/state/"*
+    rm -rf "$T/disk" "$T/state/"*; : > "$T/state/log"; : > "$T/state/accounts"; : > "$T/state/out"; : > "$T/state/steps"; chmod 666 "$T/state/"*
     mkdir -p "$T/disk/"{etc,var,usr_local,home}.{u,w} "$T/disk/etc.u/wineexplorer/setup" "$T/disk/etc.u/skel/.wine" "$T/disk/usr_local.u/"{bin,lib,libexec} "$T/disk/var.u/lib/wineexplorer"
     # (nothing of an installation, or of another test, that this machine has shows through: opaque folders)
     python3 -I -c 'import os, sys
@@ -224,6 +225,16 @@ whole_template() {
 # (the test's /etc and /var are two file systems, where the windows folder is copied; in the usual one it is renamed)
 for place in "two file systems" "one file system"; do
 if [ "$place" = "one file system" ]; then PLACE="$T/disk/var.u/lib/skel/.wine"; export WEX_SKEL_PFX=/var/lib/skel/.wine; else PLACE="$E/skel/.wine"; fi
+# what is copied is on the disk (sync does nothing here, so its place among the steps is looked at) before its source goes or the windows folder
+# gets its name; and between two file systems mv is no rename
+whole_template; CUT=0; start "$T/machine.sh"
+line=$(awk -v two="$([ "$place" = "two file systems" ] && echo 1)" '
+    /^(cp|mv) / && /\/machine\// { if ($0 ~ /drive_c\/windows$/ && $1 == "mv") { if (dirty) print "the windows folder gets its name before the copies are on the disk"; done = 1 } else if (!done) { dirty = 1; seen = 1 } }
+    /^mv / && two && /\.wine\/drive_c\// { print "mv between file systems: " $0 }
+    /^sync -f/ { dirty = 0 }
+    /^rm / && /\.wine\/drive_c\/(Program|users\/Public)/ && !/Desktop/ && dirty { print "a source goes before its copy is on the disk: " $0 }
+    END { if (!seen || !done) print "no copies were seen" }' "$T/state/steps")
+if [ -z "$line" ]; then pass "setup-machine-root.sh, $place: a source goes after its copy is on the disk"; else fail "setup-machine-root.sh, $place: $line"; fi
 cuts=0 bad=0 linked=0; list=
 for ((step = 1; step < 400; step += STRIDE)); do
     whole_template; CUT=$step; start "$T/machine.sh"

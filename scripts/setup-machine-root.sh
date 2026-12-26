@@ -435,40 +435,45 @@ if [ ! -d "$MACHINE_ROOT/drive_c/windows/system32" ]; then
         echo "Promoting existing prefix $SKEL_PFX into machine root $MACHINE_ROOT..."
         # The windows folder goes last: as long as it is not there this whole part is done again (a power cut, OS-138), and once it is
         # there the rest is too, the registry above all. What an earlier try has moved already is kept.
-        ensure_machine_prefix_links
-        for dir in "Program Files" "Program Files (x86)"; do
-            [ -d "$SKEL_PFX/drive_c/$dir" ] && [ ! -L "$SKEL_PFX/drive_c/$dir" ] || continue
-            if [ -e "$MACHINE_ROOT/drive_c/$dir" ]; then
-                cp -a "$SKEL_PFX/drive_c/$dir"/. "$MACHINE_ROOT/drive_c/$dir/"
-                rm -rf "${SKEL_PFX:?}/drive_c/$dir"
+        # What is copied loses its source only after the copy is on the disk ("sync -f" below): the removal and the new names could reach it
+        # seconds before the contents, and a power cut would leave empty files here and nothing there.
+        copied=()
+        same_disk() { [ "$(stat -c %d -- "$SKEL_PFX/drive_c")" = "$(stat -c %d -- "$MACHINE_ROOT/drive_c")" ]; }
+        promote_dir()   # a folder of drive_c: renamed when it can be, else copied
+        {
+            local from="$SKEL_PFX/drive_c/$1" to="$MACHINE_ROOT/drive_c/$1"
+            [ -d "$from" ] && [ ! -L "$from" ] || return 0
+            if [ ! -e "$to" ] && same_disk; then
+                mv -T "$from" "$to"
             else
-                mv -T "$SKEL_PFX/drive_c/$dir" "$MACHINE_ROOT/drive_c/$dir"
+                mkdir -p "$to"
+                cp -a "$from"/. "$to/"
+                copied+=("$from")
             fi
-        done
+        }
+        ensure_machine_prefix_links
+        promote_dir "Program Files"
+        promote_dir "Program Files (x86)"
         ensure_common_shell_dirs
-        if [ -d "$SKEL_PFX/drive_c/ProgramData" ] && [ ! -L "$SKEL_PFX/drive_c/ProgramData" ]; then
-            cp -a "$SKEL_PFX/drive_c/ProgramData"/. "$MACHINE_ROOT/drive_c/ProgramData/"
+        for dir in ProgramData users/Public; do
+            promote_dir "$dir"
             # the template belongs to wexsetup, which goes when the installation ends; nobody else has been here yet (B313)
-            chown -hR "root:$MACHINE_GROUP" "$MACHINE_ROOT/drive_c/ProgramData"
-            rm -rf "$SKEL_PFX/drive_c/ProgramData"
-        fi
-        if [ -d "$SKEL_PFX/drive_c/users/Public" ] && [ ! -L "$SKEL_PFX/drive_c/users/Public" ]; then
-            cp -a "$SKEL_PFX/drive_c/users/Public"/. "$MACHINE_ROOT/drive_c/users/Public/"
-            chown -hR "root:$MACHINE_GROUP" "$MACHINE_ROOT/drive_c/users/Public"
-            rm -rf "$SKEL_PFX/drive_c/users/Public"
-        fi
+            chown -hR "root:$MACHINE_GROUP" "$MACHINE_ROOT/drive_c/$dir"
+        done
         [ ! -f "$SKEL_PFX/system.reg" ] || cp "$SKEL_PFX/system.reg" "$MACHINE_ROOT/"
         [ ! -f "$SKEL_PFX/userdef.reg" ] || cp "$SKEL_PFX/userdef.reg" "$MACHINE_ROOT/"
         [ ! -f "$SKEL_PFX/user.reg" ] || cp "$SKEL_PFX/user.reg" "$MACHINE_ROOT/"
         [ ! -f "$SKEL_PFX/.update-timestamp" ] || cp "$SKEL_PFX/.update-timestamp" "$MACHINE_ROOT/"
         windows="$SKEL_PFX/drive_c/windows"
-        if [ "$(stat -c %d -- "$windows")" != "$(stat -c %d -- "$MACHINE_ROOT/drive_c")" ]; then
+        if ! same_disk; then
             # (between two file systems mv copies: under another name first)
             rm -rf "$MACHINE_ROOT/drive_c/.wex-windows"
             cp -a "$windows" "$MACHINE_ROOT/drive_c/.wex-windows"
             windows="$MACHINE_ROOT/drive_c/.wex-windows"
         fi
         sync -f -- "$MACHINE_ROOT"
+        # (before the windows folder is there: from then on this part is not done again, and the links below need these names)
+        for dir in "${copied[@]}"; do rm -rf --one-file-system -- "$dir"; done
         mv -T "$windows" "$MACHINE_ROOT/drive_c/windows"
         rm -rf "${SKEL_PFX:?}/drive_c/windows"
     else
