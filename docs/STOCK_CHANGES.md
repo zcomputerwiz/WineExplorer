@@ -12854,3 +12854,12 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - Test: `dlls/user32/tests/resource.c` (`test_GetGuiResources`), 64- and 32-bit (including
   `PROCESS_QUERY_LIMITED_INFORMATION` handle check). Task Manager's grayed columns (`programs/taskmgr/taskmgr.c:537`)
   were not changed in this item. Cross-process GDI/USER count was not tested from a second process.
+
+## kernel32: WTSGetActiveConsoleSessionId shares WTSEnumerateSessionsW (2026-12-26)
+
+- `dlls/kernel32/process.c` (`WTSGetActiveConsoleSessionId`): no longer returns `Peb->SessionId` directly as a stub;
+  loads `wtsapi32.dll` from system32 and calls `WTSEnumerateSessionsW` (the single implementation backed by
+  `session0_sessions` / `wexhost`'s `WexConsoleSession`), returning the session id of the active `"Console"` entry
+  or `0xFFFFFFFF` when none is active.
+- Test: `dlls/kernel32/tests/process.c` (`test_session_info`), 64- and 32-bit (`3430 tests, 0 failures`).
+  Not tested from session 0 against a live logind seat0 session (plain prefix in WSL).
