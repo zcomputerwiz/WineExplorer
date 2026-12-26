@@ -104,6 +104,14 @@ void taskbar_settings_load(void)
     }
 }
 
+/* The taskbar reads its settings again. Sent: a message with a pointer, as this one is, cannot be posted. */
+static void tell_taskbar(void)
+{
+    HWND tray = FindWindowW(L"Shell_TrayWnd", NULL);
+
+    if (tray) SendMessageW(tray, WM_SETTINGCHANGE, 0, 0);
+}
+
 void taskbar_settings_save(void)
 {
     HKEY hKey;
@@ -368,7 +376,7 @@ static INT_PTR CALLBACK taskbar_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             g_settings.show_clock = (IsDlgButtonChecked(hwnd, IDC_SHOWCLOCK) == BST_CHECKED);
             g_settings.hide_inactive_icons = (IsDlgButtonChecked(hwnd, IDC_HIDEINACTIVEICONS) == BST_CHECKED);
             taskbar_settings_save();
-            { HWND tray = FindWindowW(L"Shell_TrayWnd", NULL); if (tray) PostMessageW(tray, WM_SETTINGCHANGE, 0, 0); }
+            tell_taskbar();
             return TRUE;
         }
         break;
@@ -430,11 +438,10 @@ static INT_PTR CALLBACK startmenu_page_proc(HWND hwnd, UINT msg, WPARAM wparam, 
         NMHDR *nmhdr = (NMHDR *)lparam;
         if (nmhdr->code == PSN_APPLY)
         {
-            HWND hTray = FindWindowW(L"Shell_TrayWnd", NULL);
             g_settings.start_menu_style = s_preview_style;
             theme_set_start_menu_style(s_preview_style);
             taskbar_settings_save();
-            if (hTray) PostMessageW(hTray, WM_SETTINGCHANGE, 0, 0);
+            tell_taskbar();
             return TRUE;
         }
         break;
@@ -847,7 +854,6 @@ static INT_PTR CALLBACK startskin_page_proc(HWND hwnd, UINT msg, WPARAM wparam, 
         if (nmhdr->code == PSN_APPLY)
         {
             HKEY hkey;
-            HWND tray;
 
             collect_page_options(hwnd);
 
@@ -864,8 +870,7 @@ static INT_PTR CALLBACK startskin_page_proc(HWND hwnd, UINT msg, WPARAM wparam, 
 
             startskin_invalidate_active();
 
-            tray = FindWindowW(L"Shell_TrayWnd", NULL);
-            if (tray) PostMessageW(tray, WM_SETTINGCHANGE, 0, 0);
+            tell_taskbar();
             return TRUE;
         }
         break;

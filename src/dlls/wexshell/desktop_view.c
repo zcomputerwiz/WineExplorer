@@ -1478,7 +1478,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         HWND tray = FindWindowW(L"Shell_TrayWnd", NULL);
 
         desktop_view_refresh();
-        if (tray) PostMessageW(tray, WM_SETTINGCHANGE, 0, 0);
+        if (tray) SendMessageW(tray, WM_SETTINGCHANGE, 0, 0);   /* it cannot be posted */
         return 0;
     }
 

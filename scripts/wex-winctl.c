@@ -121,7 +121,7 @@ int wmain( int argc, WCHAR **argv )
     if (argc >= 4 && !wcscmp( argv[1], L"tray-setting" ))
     {
         /* tray-setting NAME 0|1: a taskbar setting (AutoHide, AlwaysOnTop) written as the properties dialog does, then
-         * WM_SETTINGCHANGE to the taskbar */
+         * WM_SETTINGCHANGE to the taskbar (sent: a message with a pointer cannot be posted) */
         HWND tray = FindWindowW( L"Shell_TrayWnd", NULL );
         HKEY key;
         DWORD value = _wtoi( argv[3] );
@@ -129,7 +129,7 @@ int wmain( int argc, WCHAR **argv )
                              KEY_WRITE, NULL, &key, NULL )) return 1;
         RegSetValueExW( key, argv[2], 0, REG_DWORD, (BYTE *)&value, sizeof(value) );
         RegCloseKey( key );
-        if (tray) PostMessageW( tray, WM_SETTINGCHANGE, 0, 0 );
+        if (tray) SendMessageTimeoutW( tray, WM_SETTINGCHANGE, 0, 0, SMTO_ABORTIFHUNG, 5000, NULL );
         return tray ? 0 : 1;
     }
     if (argc >= 2 && !wcscmp( argv[1], L"desk-click" ))
