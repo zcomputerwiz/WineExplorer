@@ -51,6 +51,16 @@ experimental entry below names its feature.
 * Test: `advapi32:security` `test_write_restricted_token`, 398 checks alone; they pass on Windows 11. Without the change 19 fail. The generic mappings of the 23 types
   that Wine shares with Windows are the same.
 
+## ntdll: a thread that is terminated in a server call releases the registry channel's lock (B382, Wine branch `claude/b382-registry-lock`, 2026-12-25)
+
+* `dlls/ntdll/unix/wex_regkey.c` (`wexkey_abort_thread`, called by `abort_thread` in `thread.c`): the lock over the channel to session 0 is held while the program calls its own server
+  (to make the channel, and to ask whether session 0 has the user's hive). `TerminateThread` in such a call ended the thread with the lock, and every later registry access of the program
+  that goes to session 0 hung. The thread now releases it, also while the process exits. B381 does the same for the locks of uninterrupted sections.
+* A channel that was cut off at its last step has no relay for change notifications. It is closed then, and the next call makes a new one.
+* As before, a thread that waits for session 0's answer ends only when the answer comes.
+* Test: `dlls/kernel32/tests/thread.c` (`terminate_keys`). The lock is held over a call only while the program connects, so the test met the fault only in a lab build that loses the
+  channel at every call: without the change a hang at the first such thread, with it about 650 of them in a run and no failure, 64 and 32 bit.
+
 ## windows.web.http, winhttp: the web client of applications, and proxies (Wine branch `claude/web-http`, batch 1269, 2026-12-24)
 
 * `dlls/windows.web.http`, new: `Windows.Web.Http` (client, messages, contents, headers and their value classes), its filter `HttpBaseProtocolFilter` with cookies and the check of server certificates, all over winhttp. The first pieces of it leave
