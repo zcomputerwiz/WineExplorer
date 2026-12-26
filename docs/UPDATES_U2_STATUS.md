@@ -1,75 +1,87 @@
 <!-- SPDX-License-Identifier: GPL-2.0-or-later
      Copyright 2026 WineExplorer contributors -->
-# Stage U2 Status (`copilot/updates-service`)
+# Stage U2: state (`copilot/updates-service`)
 
-This file tracks progress on `work-orders/updates-u2-service.md` and round 2 (`work-orders/updates-u2-service-2.md`).
+Work orders: `work-orders/updates-u2-service.md`, `-2.md`, `-3.md`. How it works: `docs/UPDATES_DESIGN.md` sections 5 and 8. This page says what was tried, and what was not.
 
-## Done and tested
+**Everything is off.** No package installs the units, the drop-ins, `wex-update-offline`, `wex-update-end`, the service or its bus file yet; `installer/package-wine.sh` has only the APT part of U1. The batch that takes U2 up has to add them:
 
-- **Service (`wex-update.service`, `tools/wex-updated/wex-updated.c`)**
-  - C / `sd-bus` / `sd-event` daemon, zero warnings under `-Wall -Wextra -Werror`, shipped binary verified free of lab flags.
-  - Round-2 fixes (C7–C12, S1–S3, S8): 2 s `sd_bus_set_method_call_timeout`, `MAX_PENDING_STATUS=16`, single open `SetSettings` prompt, 60 s `Check` cooldown, at most one `"check"` entry in history, session re-check (`Active`, `Remote`, `Class=="user"`, `User` UID) after polkit, root-only `ScheduledTick` invoked by `wex-update-auto.service` (all four modes tested with a movable clock), UPower `OnBattery` on `/org/freedesktop/UPower` + `Percentage` on `DisplayDevice`, separate `settings` file (defaults to `mode=0` if corrupt), `MAX_FILE_BYTES=2 MB`, `MAX_CHILD_STDOUT=512 KB`, separate stdout/stderr pipes with blocking child ends, stall timeout reset on progress, `index_stale` from `last_check` (including `0`), `Download` `"nothing to do"` != ready, `JOB_STAGE_FOR_INSTALL`, `verify_state_parents`, polkit `allow_any=no`/`allow_inactive=no`, `NoNewPrivileges=yes`, `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK`, `StateDirectory`/`CacheDirectory`/`LogsDirectory`.
-  - Proven by:
-    - `scripts/test_update_service.py`: **12/12 PASS**
-    - `scripts/test_update_service_r2.py`: **6/6 PASS** (`S1_S2`, `C12_settings_and_stale`, `C9_session_class_and_uid`, `C12_large_list_stdout`, `C12_download_nothing_to_do`, `C10_scheduled_tick`)
+- `installer/update/wex-update-offline`, `wex-update-end` to `/usr/lib/wineexplorer/update/` (0755), `wex-updated` to `/usr/local/libexec/wineexplorer/`;
+- the units `wex-update{,-install,-packages,-finish,-check,-failed,-auto}.service` and `wex-update-auto.timer`;
+- the drop-ins: `lightdm-wex-update-check.conf` for `lightdm.service`, `session0-wex-update-packages.conf` for `wex-session0.service` **and** `wex-session0-services.service`. With a drop-in its unit is in use, so they come together with the units;
+- enabled: `wex-update-install.service` (it has an `[Install]` section), a link for `wex-update-finish.service` in `multi-user.target.wants`, the timer;
+- the bus policy and polkit's file. With `org.wineexplorer.Update1.service` in D-Bus's folder a call starts the service even when its unit is "disabled": as long as it has to stay off, that file must not be installed, or the unit has to be masked.
 
-- **APT helper (`installer/update/wex-update-apt`)**
-  - Round-2 fixes (C5, C6, C12, + real-boot `-f install` recovery): immutable `staged/` snapshot (`stage`, `verify-staged`, `install-staged`) with isolated `pkgcache.bin`/`srcpkgcache.bin`, `Installed-Size` in `list`, `preserve_installed_deb` before `drop_unusable_archives`, 10 s `run.lock` wait on `check`, `kept` SHA-256 registry, `refused` exact-version filter, and `apt-get check` -> `-f install --no-remove` recovery after an interrupted unpack leaves `wineexplorer-session` unpacked at the new version and `wineexplorer` `reinstreq half-installed`.
-  - Proven by `scripts/test_updates_repo.py`: **24/24 OK**, plus real booted cases `user_check_after_stage`, `kill_unpacking_1`, `one_cut_repeat`, `rollback_and_refuse`.
+## Tests
 
-- **Offline step (`installer/update/wex-update-offline` + units)**
-  - Round-2 fixes (C1–C4, S4–S7, + real-boot journal/retry fixes): separate `install_attempts`/`finish_attempts` counters (bumped only before attempt), `OUR_CHECK_PACKAGES`-only health check (foreign broken packages/triggers ignored), `is_dpkg_lock_held` (`F_GETLK` + `flock`), refuse reboot when state write or `/system-update` unlink fails, `fsync_dir` after `/system-update` unlink, `fsync` `machine-setup-needed` before APT/dpkg, move `rollback-order` to `rollback-order.failed` before `dpkg -i`, `JobTimeoutSec=7200` + `JobTimeoutAction=reboot`, `TimeoutStartSec=300` on `wex-update-check.service`, `[Install]\nWantedBy=system-update.target` (disabled by default) on `wex-update-install.service`.
-  - Real-boot fixes committed on top of round 2:
-    - `7bd14dcd`: merge uncommitted `/var/lib/dpkg/updates/*` journal entries in `parse_dpkg_status()` so mid-unpack power cuts are caught before LightDM starts; retry `cmd_finish()` once in `cmd_check()` while `finish_attempts < MAX_ATTEMPTS` before failing to `rescue.target`.
-    - `30f2bcd7`: run `-f install --no-remove` in `wex-update-apt cmd_install()` when `apt-get check` reports broken dependencies after an interrupted unpack.
-  - Proven by:
-    - `scripts/test_update_offline.py`: **9/9 PASS**
-    - `scripts/test_update_offline_r2.py`: **7/7 PASS** (`C1`, `C2`, `C3`, `C4`, `S7`, `C1_JOURNAL`, `C4_RETRY`)
+| Test | Result |
+|---|---|
+| `scripts/test_update_offline.py` (what is judged and counted, with the real `dpkg-query`) | 29 of 29 |
+| `scripts/test_update_service.py`, `_r2.py`, `_r3.py` (private bus) | all pass; the 7 of `_r3` fail on 42160e4b |
+| `scripts/test_updates_repo.py` | 24 of 24 |
+| `scripts/test_safemode.py` (with the failure screen) | 180 of 180 |
+| `scripts/updates-window-check.sh` | 33 of 33 (before the line about "taken back" was added; that one ran by itself, next row) |
+| `scripts/updates-idle-check.sh` (the shell leaves an ended service alone; "taken back" is said) | 1 start in 45 s; 9 with the client of 42160e4b |
+| `scripts/lab/updates-u2.py` | 39 of 39; 25 of the 39 that were also run on 42160e4b fail there |
 
-- **D-Bus `.service` activation vs `"disabled"` unit**
-  - `installer/dbus/org.wineexplorer.Update1.service` contains `SystemdService=wex-update.service`. Because D-Bus invokes systemd directly on activation, a `disabled` (or static, no `[Install]`) unit **still starts on the first D-Bus call** if that `.service` file is present in `/usr/share/dbus-1/system-services/`.
-  - To keep the service genuinely off until the reviewed release batch enables it, packaging must either **omit `org.wineexplorer.Update1.service` from `/usr/share/dbus-1/system-services/`** (or ship it outside D-Bus's activation directory), or **mask `wex-update.service`**, or gate activation behind a `systemctl enable` alias (`Alias=dbus-org.wineexplorer.Update1.service`). In this branch no package install script enables or activates any U2 unit or drop-in by default.
+## The cases with real starts
 
-- **Locked root account on `rescue.target`**
-  - Documented in `docs/UPDATES_DESIGN.md` section 5: `sulogin` offers no way out without a root password or network, along with the proposed dedicated recovery screen ("Go back to the version before") without building it in U2.
+`scripts/lab/updates-u2.py`: a Debian trixie system in which systemd really starts (`systemd-nspawn --boot`), a new copy for each case, six starts at most (more is a loop). V1 is installed with `dpkg` as Setup does it, so there is no version before. V2 and V3 are installed by the product, so there is one.
+"Session 0" is the real unit with a stand-in program that writes down the versions it finds, compared with the journal; "never" means that it was not started in the whole case. The machine's step fails when it is called without session 0. The screen is driven through the console.
 
-## Real booted 21-case suite (`scripts/lab/updates-u2.sh`, `systemd-nspawn --boot`)
+| # | Case | Expected | Packages | Logon | Screen | Starts | Session 0 (start: version) | Machine's step | Result | On 42160e4b |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | `normal_update` | V3, logon | V3 | yes | no | 2 | 2: V3 | 1 | PASS | passes |
+| 2 | `kill_verifying` | V2 (nothing changed), logon | V2 | yes | no | 2 | 2: V2 | 0 | PASS | passes |
+| 3 | `kill_unpacking_1` | V2, logon; session 0 not before | V2 | yes | no | 4 | 4: V2 | 1 | PASS | fails: s0: V1/V2/V1 V2 |
+| 4 | `kill_unpacking_2` | V2, logon | V2 | yes | no | 2 | 2: V2 | 1 | PASS | fails: setup: 3 |
+| 5 | `kill_postinst` | V3, logon | V3 | yes | no | 2 | 2: V3 | 1 | PASS | fails: setup: 2 |
+| 6 | `kill_finish` | V3, logon | V3 | yes | no | 3 | 2: V3, 3: V3 | 2 | PASS | passes |
+| 7 | `disk_full` | V2, logon, `disk_full` | V2 | yes | no | 2 | 2: V2 | 0 | PASS | passes |
+| 8 | `failing_postinst` | no version before: screen, session 0 never | V2 | no | yes | 2 | never | 0 | PASS | fails: starts: 4; s0: V2 |
+| 9 | `unattended_upgrades` | V3, logon | V3 | yes | no | 2 | 2: V3 | 1 | PASS | passes |
+| 10 | `phased_zero` | V2, no update boot | V2 | yes | no | 2 | 1: V2, 2: V2 | 0 | PASS | fails: core: V3/V3/V3; starts: 3; s0: V2 V3; a stopped version was accepted |
+| 11 | `three_weeks_off` | V3, logon | V3 | yes | no | 2 | 2: V3 | 1 | PASS | passes |
+| 12 | `tampered_cache` | V2, logon | V2 | yes | no | 2 | 2: V2 | 0 | PASS | passes |
+| 13 | `bad_signature` | V2, logon | V2 | yes | no | 2 | 2: V2 | 0 | PASS | passes |
+| 14 | `failed_machine_step_once` | V3, logon | V3 | yes | no | 2 | 2: V3 | 2 | PASS | passes |
+| 15 | `failed_machine_step_twice` | screen | V3 | no | yes | 2 | 2: V3 | 2 | PASS | passes |
+| 16 | `foreign_sysupdate` | its link left alone | V2 | yes | no | 2 | 2: V2 | 0 | PASS | passes |
+| 17 | `rollback_and_refuse` | V2; V3 refused, V4 offered | V2 | yes | no | 2 | 2: V2 | 1 | PASS | fails: error: ; the machine's step was called without session 0; V3 is offered again |
+| 18 | `one_cut_repeat` | V3, logon | V3 | yes | no | 4 | 4: V3 | 1 | PASS | fails: s0: V2/V3/V2 V3 |
+| 18b | `two_cuts` | two cuts: back to V2 | V2 | yes | no | 6 | 6: V2 | 1 | PASS | fails: core: V2/V3/V2; logon: False; screen: True; s0: V2/V3/V2; error: |
+| 19 | `foreign_half_configured` | logon, no restart | V2 | yes | no | 1 | 1: V2 | 0 | PASS | passes |
+| 20 | `state_unwritable_no_loop` | screen, no restart | V2 | no | yes | 1 | never | 0 | PASS | fails: s0: V2 |
+| 21 | `user_check_after_stage` | V3 as promised | V3 | yes | no | 2 | 2: V3 | 1 | PASS | passes |
+| 22 | `cut_while_going_back` | V2, V3 refused | V2 | yes | no | 4 | 4: V2 | 1 | PASS | fails: core: V3/V3/V3; logon: False; screen: True; s0: V3/V2/V2 V3; error: internal; V3 is not refused |
+| 23 | `vintner_fails` | all back to V2, no loop | V2 | yes | no | 2 | 2: V2 | 1 | PASS | fails: core: V3/V3/V3; logon: False; starts: 6; s0: V3; link: ours; error: internal; vintner: 0.3.0; LOOP |
+| 23b | `vintner_fails_no_version_before` | no version before: V2, logon, no loop | V2 | yes | no | 3 | 2: V2, 3: V2 | 1 | PASS | fails: logon: False; starts: 7; LOOP |
+| 24 | `held` | logon, no restart | V2 | yes | no | 1 | 1: V2 | 0 | PASS | fails: logon: False; starts: 6; LOOP |
+| 25 | `foreign_unmet_dependency` | V3, logon | V3 | yes | no | 2 | 2: V3 | 1 | PASS | fails: core: V2/V2/V2; s0: V2 |
+| 26 | `foreign_reinstreq` | V3, logon | V3 | yes | no | 2 | 2: V3 | 1 | PASS | fails: core: V2/V2/V2; s0: V2 |
+| 27 | `keyring_in_the_set` | V3 and keyring and vintner-core | V3 | yes | no | 4 | 4: V3 | 1 | PASS | fails: s0: V2/V3/V2 V3 |
+| 27b | `keyring_after_a_repair` | V3 and the keyring | V3 | yes | no | 2 | 2: V3 | 1 | PASS | fails: the keyring was forgotten |
+| 28 | `always_failing_postinst` | V2 at the logon screen in one update boot | V2 | yes | no | 2 | 2: V2 | 1 | PASS | fails: core: V3/V3/V3; logon: False; screen: True; starts: 4; s0: V3; error: internal |
+| 29a | `screen_try_again` | one attempt more, screen again | V2 | no | yes | 4 | never | 0 | PASS | fails: s0: V2; install_attempts=None |
+| 29b | `screen_try_again_helps` | V2, logon | V2 | yes | yes | 4 | 4: V2 | 1 | PASS | fails: screen: False; setup: 2 |
+| 29c | `screen_console` | logon on tty1, sudo | V2 | no | yes | 2 | never | 0 | PASS | fails: screen: False; s0: V2; link: ours; no logon |
+| 29d | `screen_go_back` | V2, logon, in the history | V2 | yes | yes | 4 | 2: V3, 4: V2 | 3 | PASS | fails: core: V3/V3/V3; s0: V3; error: ; no word about the settings; not in the history |
+| 30 | `restart_now` | V3, logon | V3 | yes | no | 3 | 1: V2, 3: V3 | 1 | PASS | fails: core: V2/V2/V2; s0: V2 |
+| 31 | `link_stays` | screen, no restart | V2 | no | yes | 1 | never | 0 | PASS | fails: screen: False; starts: 6; LOOP |
+| 31b | `link_stays_start_anyway` | logon with V2, no restart | V2 | yes | yes | 1 | 1: V2 | 0 | PASS | fails: logon: False; screen: False; starts: 6; s0: ; LOOP |
+| 31c | `crash_in_the_update_boot` | killed in the update boot: V2, logon | V2 | yes | no | 2 | 2: V2 | 0 | PASS | passes |
 
-All 21 cases booted a fresh clone of the disposable Debian trixie rootfs (`/root/u2/base-rootfs`) via `systemd-nspawn --register=no --keep-unit --boot --private-network --console=pipe --quiet` with throwaway keys via `scripts/release/wex-repo.py`. `V1 = 11.19+wex20261225000001-1`, `V2 = 11.19+wex20261225000002-1`, `V3 = 11.19+wex20261225000003-1`. **21/21 passed**, all 5 kill points confirmed `cut_seen=1`, zero mixed logon screens, zero reboot loops:
+`dpkg --audit` is clean everywhere except where the case leaves something broken on purpose (8, 19, 20, 23b, 25, 26, 29a, 29c).
 
-| # | Case | Expected | `wineexplorer` | `wineexplorer-session` | `wexcomp` | `dpkg --audit` | Logon | Recovery | Boots | `/system-update` | Notes / Proof |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | `normal_update` | v2, logon, clean | V2 | V2 | V2 | clean | yes | no | 2 | gone | `setup=1` |
-| 2 | `kill_verifying` | v1, logon, clean | V1 | V1 | V1 | clean | yes | no | 2 | gone | `cut_seen=1` |
-| 3 | `kill_unpacking_1` | same ver or recovery | V2 | V2 | V2 | clean | yes | no | 4 | gone | `cut_seen=1` (recovered via dpkg journal + `-f install`) |
-| 4 | `kill_unpacking_2` | same ver or recovery | V2 | V2 | V2 | clean | yes | no | 2 | gone | `cut_seen=1` |
-| 5 | `kill_postinst` | v2, logon, clean | V2 | V2 | V2 | clean | yes | no | 2 | gone | `cut_seen=1` |
-| 6 | `kill_finish` | v2, logon, clean | V2 | V2 | V2 | clean | yes | no | 3 | gone | `cut_seen=1`, `setup=2` |
-| 7 | `disk_full` | v1, logon, `disk_full` | V1 | V1 | V1 | clean | yes | no | 2 | gone | `err=disk_full` |
-| 8 | `failing_postinst` | recovery, no logon | V2 | V2 | V2 | half-configured | no | yes | 4 | gone | `postinst_failed` |
-| 9 | `unattended_upgrades` | v2, logon, clean | V2 | V2 | V2 | clean | yes | no | 2 | gone | `lock_held_4s` |
-| 10 | `phased_zero` | v1, logon, clean | V1 | V1 | V1 | clean | yes | no | 2 | gone | `phasing=0%` |
-| 11 | `three_weeks_off` | v2, logon, clean | V2 | V2 | V2 | clean | yes | no | 2 | gone | `expired_21d_installed` |
-| 12 | `tampered_cache` | v1, logon, clean | V1 | V1 | V1 | clean | yes | no | 2 | gone | `tampered_deb_refused` |
-| 13 | `bad_signature` | v1, logon, clean | V1 | V1 | V1 | clean | yes | no | 2 | gone | `bad_sig_refused` |
-| 14 | `failed_machine_step_once` | v2, logon, clean | V2 | V2 | V2 | clean | yes | no | 2 | gone | `setup_count=2` (retried once in `check`) |
-| 15 | `failed_machine_step_twice` | recovery, no logon | V2 | V2 | V2 | clean | no | yes | 2 | gone | `setup_count=2` (stopped after 2 attempts) |
-| 16 | `foreign_sysupdate` | v1, link kept | V1 | V1 | V1 | clean | no | no | 1 | present | `foreign_saw=/var/lib/other-updater` |
-| 17 | `rollback_and_refuse` | v1, refused v2, logon | V1 | V1 | V1 | clean | yes | no | 4 | gone | `refused_v2=yes`, `list` returned `"state": "none"` |
-| 18 | `one_cut_repeat` | v2, logon, no recovery | V2 | V2 | V2 | clean | yes | no | 4 | gone | `cut_seen=1` (C1) |
-| 19 | `foreign_half_configured` | v1, logon, 1 boot | V1 | V1 | V1 | foreign warning only | yes | no | 1 | gone | `foreign_broken_ignored` (C2) |
-| 20 | `state_unwritable_no_loop` | no loop, 1 boot, recovery | V1 | V1 | V1 | half-configured (ours) | no | yes | 1 | gone | `eis_dir_blocked_reboot` (C3) |
-| 21 | `user_check_after_stage` | v2 promised, logon, clean | V2 | V2 | V2 | clean | yes | no | 2 | gone | `live_replaced_with_v3` (C6) |
+## Not tested
 
-- **Windows suite (`scripts/updates-window-check.sh`)**
-  - Re-run with the final sources (`W=/root/deskio/tree/build/wow64`): **32 passed, 0 failed** (64-bit all cases, 32-bit start, `en-US`/`de-DE`, real notification area shield/balloon/60s hang, unload probes 64/32, dirty edit survival, action sentences, sender match rule).
+- A real installed machine, with BIOS and with UEFI: real hives, descriptors, the elevation value; the real `setup-machine-root.sh`, which can take longer than the 15 minutes it has now on a very slow disk; Plymouth and tty1 (the lab has a console and no virtual terminals).
+- Vintner Boot: its tries, `vintner-update-boot.service`, the recovery console, a kernel in the same restart. The going back of Vintner's packages was tried with a stand-in only.
+- Safe Mode with a broken update, `systemctl soft-reboot`, the old release on data of the new one.
+- A power cut is SIGKILL for the whole system: what the kernel had not yet written to the disk is not lost in it.
+- polkit in the container (the service's own tests have a stand-in).
 
-## Honest list of what was NOT tested
+## Known and open
 
-- **Real installed hardware / VMs with BIOS and UEFI firmware** (real hives, descriptors, and elevation values after offline update).
-- **Real Vintner Boot try counters and `vintner-update-boot.service`** (`vintner` binary is absent in the disposable container rootfs).
-- **Kernel update in the same restart** (no kernel/initramfs in the nspawn container).
-- **Safe Mode holdback** and **`systemctl soft-reboot` offline-update generator**.
-- **Old-release session on new-release user/machine data**.
-- **Locked-root `rescue.target` user experience on a real booted VM** (lab overrides `rescue.service` to record the marker and power off rather than hanging on `sulogin`).
-- **Nothing is enabled by default**: all new units, timer, D-Bus activation behavior, and the LightDM drop-in remain off until the reviewed release batch enables them.
+- A foreign package that is broken *before* the download keeps APT from making a plan, so nothing is offered; ours are only installed past it once they are staged.
+- The first update after an installation from the ISO cannot be taken back; the proposal is in the design, section 8.
