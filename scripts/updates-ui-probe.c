@@ -22,6 +22,10 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <wexhost.h>
+#ifndef ARRAY_SIZE
+#define ARRAY_SIZE(x) ARRAYSIZE(x)
+#endif
+#include <wexupdate_text.h>
 
 static void print_utf8(const char *label, const WCHAR *ws)
 {
@@ -170,14 +174,90 @@ static int do_resize(const WCHAR *title, int w, int h)
     return 0;
 }
 
+struct find_ctrl_ctx
+{
+    int id;
+    HWND found;
+};
+
+static BOOL CALLBACK enum_find_ctrl(HWND hwnd, LPARAM lparam)
+{
+    struct find_ctrl_ctx *c = (struct find_ctrl_ctx *)lparam;
+    if (GetDlgCtrlID(hwnd) == c->id)
+    {
+        c->found = hwnd;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static HWND find_ctrl_recursive(HWND root, int id)
+{
+    struct find_ctrl_ctx c = { id, GetDlgItem(root, id) };
+    if (c.found) return c.found;
+    EnumChildWindows(root, enum_find_ctrl, (LPARAM)&c);
+    return c.found;
+}
+
 static int do_click(const WCHAR *title, int id)
 {
     HWND hwnd = find_win(title, 5000);
     HWND btn;
     if (!hwnd) return 1;
-    btn = GetDlgItem(hwnd, id);
+    btn = find_ctrl_recursive(hwnd, id);
     if (!btn) return 2;
-    PostMessageW(hwnd, WM_COMMAND, MAKEWPARAM(id, BN_CLICKED), (LPARAM)btn);
+    PostMessageW(GetParent(btn), WM_COMMAND, MAKEWPARAM(id, BN_CLICKED), (LPARAM)btn);
+    return 0;
+}
+
+static int do_bmclick(const WCHAR *title, int id)
+{
+    HWND hwnd = find_win(title, 5000);
+    HWND btn;
+    if (!hwnd) return 1;
+    btn = find_ctrl_recursive(hwnd, id);
+    if (!btn) return 2;
+    SendMessageW(btn, BM_CLICK, 0, 0);
+    return 0;
+}
+
+struct count_win_ctx
+{
+    const WCHAR *title;
+    int count;
+};
+
+static BOOL CALLBACK enum_count_win(HWND hwnd, LPARAM lparam)
+{
+    struct count_win_ctx *c = (struct count_win_ctx *)lparam;
+    WCHAR buf[256] = L"";
+    if (!IsWindowVisible(hwnd)) return TRUE;
+    GetWindowTextW(hwnd, buf, ARRAYSIZE(buf));
+    if (!wcscmp(buf, c->title))
+        c->count++;
+    return TRUE;
+}
+
+static int do_countwin(const WCHAR *title)
+{
+    struct count_win_ctx c = { title, 0 };
+    EnumWindows(enum_count_win, (LPARAM)&c);
+    printf("win.count=%d\n", c.count);
+    return 0;
+}
+
+static int do_sentences(void)
+{
+    static const char *const actions[] = { "check", "download", "install", "cancel", "settings" };
+    int i;
+    for (i = 0; i < (int)ARRAYSIZE(actions); i++)
+    {
+        char lbl[64];
+        snprintf(lbl, sizeof(lbl), "sent.denied.%s", actions[i]);
+        print_utf8(lbl, wex_update_action_error_sentence(ERROR_ACCESS_DENIED, actions[i]));
+        snprintf(lbl, sizeof(lbl), "sent.invalid.%s", actions[i]);
+        print_utf8(lbl, wex_update_action_error_sentence(ERROR_INVALID_PARAMETER, actions[i]));
+    }
     return 0;
 }
 
@@ -270,6 +350,15 @@ static int do_trayclick(void)
     return 0;
 }
 
+static int do_traydblclick(void)
+{
+    HWND ut = FindWindowW(L"Update Tray Window", NULL);
+    if (!ut) { printf("traydblclick.error=no_window\n"); return 1; }
+    PostMessageW(ut, WM_APP + 230, 1004, WM_LBUTTONDBLCLK);
+    PostMessageW(ut, WM_APP + 230, 1004, WM_LBUTTONUP);
+    return 0;
+}
+
 static int do_trayping(void)
 {
     HWND tray = FindWindowW(L"Shell_TrayWnd", NULL);
@@ -316,10 +405,18 @@ int wmain(int argc, WCHAR **argv)
         return do_resize(argv[2], _wtoi(argv[3]), _wtoi(argv[4]));
     if (!wcscmp(argv[1], L"click") && argc >= 4)
         return do_click(argv[2], _wtoi(argv[3]));
+    if (!wcscmp(argv[1], L"bmclick") && argc >= 4)
+        return do_bmclick(argv[2], _wtoi(argv[3]));
+    if (!wcscmp(argv[1], L"countwin") && argc >= 3)
+        return do_countwin(argv[2]);
+    if (!wcscmp(argv[1], L"sentences"))
+        return do_sentences();
     if (!wcscmp(argv[1], L"traycheck"))
         return do_traycheck(argc >= 3 ? _wtoi(argv[2]) : 0);
     if (!wcscmp(argv[1], L"trayclick"))
         return do_trayclick();
+    if (!wcscmp(argv[1], L"traydblclick"))
+        return do_traydblclick();
     if (!wcscmp(argv[1], L"trayping"))
         return do_trayping();
     if (!wcscmp(argv[1], L"trayquit"))

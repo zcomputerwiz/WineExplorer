@@ -26,13 +26,16 @@ echo "=== Building test helpers into $TOOLS ==="
 gcc -O2 -Wall "$SCRIPT_DIR/updates-window-grab.c" -o "$TOOLS/grab" -lX11 -lpng
 
 USE_PY_BUS=0
-if python3 -c "import dbus, gi" >/dev/null 2>&1; then
-    USE_PY_BUS=1
-    echo "fake-bus: python3-dbus" | tee -a "$LOG"
-else
+if pkg-config --exists dbus-1 >/dev/null 2>&1; then
     DBUS_FLAGS="$(pkg-config --cflags --libs dbus-1)"
     gcc -O2 -Wall "$SCRIPT_DIR/updates-fake-bus.c" -o "$TOOLS/fake-bus" $DBUS_FLAGS
     echo "fake-bus: libdbus-1 ($TOOLS/fake-bus)" | tee -a "$LOG"
+elif python3 -c "import dbus, gi" >/dev/null 2>&1; then
+    USE_PY_BUS=1
+    echo "fake-bus: python3-dbus" | tee -a "$LOG"
+else
+    echo "ERROR: neither libdbus-1 nor python3-dbus found" >&2
+    exit 1
 fi
 
 x86_64-w64-mingw32-gcc -O2 -municode "$SCRIPT_DIR/updates-ui-probe.c" \
@@ -41,6 +44,10 @@ x86_64-w64-mingw32-gcc -O2 -municode "$SCRIPT_DIR/updates-ui-probe.c" \
 i686-w64-mingw32-gcc -O2 -municode "$SCRIPT_DIR/updates-ui-probe.c" \
     -o "$TOOLS/probe32.exe" -I"$SCRIPT_DIR/../src/include" -L"$W/dlls/wexhost/i386-windows" \
     -lwexhost -luser32 -lcomctl32 -lshell32 -ladvapi32
+x86_64-w64-mingw32-gcc -O2 -municode "$SCRIPT_DIR/updates-unload-probe.c" \
+    -o "$TOOLS/unload64.exe" -luser32
+i686-w64-mingw32-gcc -O2 -municode "$SCRIPT_DIR/updates-unload-probe.c" \
+    -o "$TOOLS/unload32.exe" -luser32
 
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -262,6 +269,7 @@ EOF
             \"$W/server/wineserver\" -w 2>/dev/null || true
         '
     "
+    rm -rf "$pfx"
 }
 
 run_tray_test() {
@@ -346,6 +354,15 @@ EOF
             \"$W/wine\" \"\$PROBE\" inspect \"Windows Update\" 6000 >\"$dir/tray-opened-wu.txt\" 2>&1 || true
             \"$TOOLS/grab\" \"$SHOTS/tray-clicked-wupdmgr-96dpi.png\" || true
 
+            # R3.3: Double-click shield + second wupdmgr --history keeps ONE window & switches to History
+            \"$W/wine\" \"\$PROBE\" traydblclick >\"$dir/tray-dblclick.txt\" 2>&1 || true
+            sleep 1.2
+            \"$W/wine\" \"\$PROBE\" countwin \"Windows Update\" >\"$dir/single-count1.txt\" 2>&1 || true
+            \"$W/wine\" \"$W/programs/wupdmgr/x86_64-windows/wupdmgr.exe\" --history >/dev/null 2>&1 || true
+            sleep 1
+            \"$W/wine\" \"\$PROBE\" countwin \"Windows Update\" >\"$dir/single-count2.txt\" 2>&1 || true
+            \"$W/wine\" \"\$PROBE\" inspect \"Windows Update\" 3000 >\"$dir/single-hist.txt\" 2>&1 || true
+
             # B.5: Service vanishes -> shield goes away
             echo vanish > \"$fake_in\"
             sleep 2
@@ -353,6 +370,26 @@ EOF
             \"$TOOLS/grab\" \"$SHOTS/tray-vanished-96dpi.png\" || true
 
             \"$W/wine\" \"\$PROBE\" trayquit >\"$dir/quit-ready.txt\" 2>&1 || true
+            wait \$SH_PID 2>/dev/null || true
+            kill \$KPID \$FPID 2>/dev/null || true
+            \"$W/server/wineserver\" -k 2>/dev/null || true
+            \"$W/server/wineserver\" -w 2>/dev/null || true
+
+            # R3.5: idle + apt_locked -> NO amber warning shield
+            rm -f \"$dir/fake-apt.in\"
+            mkfifo \"$dir/fake-apt.in\"
+            \"$TOOLS/fake-bus\" \"$addr\" idle_apt_locked \"$dir/fake-apt.log\" >\"$dir/fake-apt.out\" 2>\"$dir/fake-apt.err\" <\"$dir/fake-apt.in\" &
+            FPID=\$!
+            sleep 120 >\"$dir/fake-apt.in\" &
+            KPID=\$!
+            for _ in \$(seq 1 40); do grep -q READY \"$dir/fake-apt.out\" 2>/dev/null && break; sleep 0.1; done
+
+            \"$W/wine\" explorer.exe /desktop=Default,1024x768 /shell >/dev/null 2>&1 &
+            SH_PID=\$!
+            sleep 4
+            \"$W/wine\" \"\$PROBE\" traycheck 1000 >\"$dir/tray-apt-locked.txt\" 2>&1 || true
+            \"$TOOLS/grab\" \"$SHOTS/tray-apt-locked-96dpi.png\" || true
+            \"$W/wine\" \"\$PROBE\" trayquit >\"$dir/quit-apt.txt\" 2>&1 || true
             wait \$SH_PID 2>/dev/null || true
             kill \$KPID \$FPID 2>/dev/null || true
             \"$W/server/wineserver\" -k 2>/dev/null || true
@@ -398,6 +435,126 @@ EOF
             \"$W/server/wineserver\" -w 2>/dev/null || true
         '
     "
+    rm -rf "$pfx"
+}
+
+run_waiting_off_and_r3_tests() {
+    local dir="$OUT/run-r3"
+    local pfx="$dir/pfx"
+    mkdir -p "$dir"
+    local sock="$dir/system_bus_socket"
+    local addr="unix:path=$sock"
+
+    echo "=== Running round-3 regression tests ==="
+    unshare -n bash -c "
+        set -e
+        ip link set lo up || true
+        dbus_conf='$dir/dbus.conf'
+        cat > \"\$dbus_conf\" <<EOF
+<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN\"
+ \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">
+<busconfig>
+  <type>system</type>
+  <listen>unix:path=$sock</listen>
+  <auth>EXTERNAL</auth>
+  <policy context=\"default\">
+    <allow own=\"*\"/>
+    <allow send_destination=\"*\"/>
+    <allow send_type=\"signal\"/>
+    <allow receive_sender=\"*\"/>
+  </policy>
+</busconfig>
+EOF
+        dbus-daemon --config-file=\"\$dbus_conf\" --nofork --nopidfile >'$dir/dbus.log' 2>&1 &
+        DBUS_PID=\$!
+        FPID=''
+        KPID=''
+        trap 'kill \$KPID \$FPID \$DBUS_PID 2>/dev/null || true; WINEPREFIX=$pfx $W/server/wineserver -k 2>/dev/null || true' EXIT
+        for _ in \$(seq 1 40); do [ -S '$sock' ] && break; sleep 0.1; done
+        export DBUS_SYSTEM_BUS_ADDRESS='$addr'
+
+        xvfb-run -a -s '-screen 0 1024x768x24 -dpi 96' bash -c '
+            set -e
+            export WINEPREFIX=\"$pfx\"
+            export WINEDLLOVERRIDES=\"mscoree,mshtml=\"
+            export WINEDEBUG=\"-all\"
+            export DBUS_SYSTEM_BUS_ADDRESS=\"$addr\"
+            \"$W/wine\" wineboot --init >/dev/null 2>&1
+
+            # R3.6: Action-specific error sentences
+            \"$W/wine\" \"$TOOLS/probe64.exe\" sentences >\"$dir/sentences.txt\" 2>&1 || true
+
+            # R3.1: Worker thread DLL lifetime (20 open/close rounds each, 3s delay stand-in, both widths)
+            mkfifo \"$dir/fake-delay.in\"
+            \"$TOOLS/fake-bus\" \"$addr\" delay \"$dir/fake-delay.log\" >\"$dir/fake-delay.out\" 2>\"$dir/fake-delay.err\" <\"$dir/fake-delay.in\" &
+            FPID=\$!
+            sleep 180 >\"$dir/fake-delay.in\" &
+            KPID=\$!
+            for _ in \$(seq 1 40); do grep -q READY \"$dir/fake-delay.out\" 2>/dev/null && break; sleep 0.1; done
+
+            for spec in \"unload64.exe:wuaucpl.cpl\" \"unload64.exe:sysdm.cpl\" \"unload32.exe:wuaucpl.cpl\" \"unload32.exe:sysdm.cpl\"; do
+                bin=\"\${spec%%:*}\"
+                dll=\"\${spec##*:}\"
+                tag=\"\${bin%.exe}-\${dll%.cpl}\"
+                set +e
+                \"$W/wine\" \"$TOOLS/\$bin\" \"\$dll\" 20 >\"$dir/unload-\$tag.txt\" 2>&1
+                echo \"EXIT_RC=\$?\" >>\"$dir/unload-\$tag.txt\"
+                set -e
+            done
+            kill \$KPID \$FPID 2>/dev/null || true
+            wait \$FPID 2>/dev/null || true
+
+            # R3.2: Dirty edit preserved during live download signals + Apply sends new choice
+            mkfifo \"$dir/fake-dirty.in\"
+            \"$TOOLS/fake-bus\" \"$addr\" downloading \"$dir/fake-dirty.log\" >\"$dir/fake-dirty.out\" 2>\"$dir/fake-dirty.err\" <\"$dir/fake-dirty.in\" &
+            FPID=\$!
+            sleep 120 >\"$dir/fake-dirty.in\" &
+            KPID=\$!
+            for _ in \$(seq 1 40); do grep -q READY \"$dir/fake-dirty.out\" 2>/dev/null && break; sleep 0.1; done
+
+            \"$W/wine\" control.exe wuaucpl.cpl >/dev/null 2>&1 &
+            AU_PID=\$!
+            sleep 1.5
+            # Select Notify (IDC_AU_RADIO_NOTIFY = 2809 -> mode 1)
+            \"$W/wine\" \"$TOOLS/probe64.exe\" bmclick \"Automatic Updates\" 2809 >\"$dir/dirty-click.txt\" 2>&1 || true
+            echo \"progress 55\" > \"$dir/fake-dirty.in\"
+            sleep 1
+            echo \"progress 75\" > \"$dir/fake-dirty.in\"
+            sleep 1
+            echo \"progress 90\" > \"$dir/fake-dirty.in\"
+            sleep 1
+            # Click Apply (ID_APPLY_NOW = 12321)
+            \"$W/wine\" \"$TOOLS/probe64.exe\" bmclick \"Automatic Updates\" 12321 >\"$dir/dirty-apply.txt\" 2>&1 || true
+            sleep 1
+            kill \$AU_PID 2>/dev/null || true
+            wait \$AU_PID 2>/dev/null || true
+
+            # R3.8: Spoofed Changed signal from non-owner is ignored; real owner signal refreshes
+            \"$W/wine\" \"$W/programs/wupdmgr/x86_64-windows/wupdmgr.exe\" >/dev/null 2>&1 &
+            WU_PID=\$!
+            sleep 1.5
+            c1=\$(grep -c \"^Status\$\" \"$dir/fake-dirty.log\" || echo 0)
+            echo \"SPOOF_BEFORE=\$c1\" >\"$dir/sender.txt\"
+            if command -v dbus-send >/dev/null 2>&1; then
+                dbus-send --system --type=signal /org/wineexplorer/Update1 org.wineexplorer.Update1.Changed >/dev/null 2>&1 || true
+            fi
+            sleep 1.5
+            c2=\$(grep -c \"^Status\$\" \"$dir/fake-dirty.log\" || echo 0)
+            echo \"SPOOF_AFTER=\$c2\" >>\"$dir/sender.txt\"
+            echo \"progress 95\" > \"$dir/fake-dirty.in\"
+            sleep 1.5
+            c3=\$(grep -c \"^Status\$\" \"$dir/fake-dirty.log\" || echo 0)
+            echo \"REAL_AFTER=\$c3\" >>\"$dir/sender.txt\"
+            kill \$WU_PID 2>/dev/null || true
+            wait \$WU_PID 2>/dev/null || true
+
+            kill \$KPID \$FPID 2>/dev/null || true
+            wait \$FPID 2>/dev/null || true
+            \"$W/server/wineserver\" -k 2>/dev/null || true
+            \"$W/server/wineserver\" -w 2>/dev/null || true
+        '
+    "
+    rm -rf "$pfx"
 }
 
 echo "=== Running window scenarios ==="
@@ -530,6 +687,14 @@ else
     record FAIL "waiting64-96" "unexpected output"
 fi
 
+run_in_prefix "waiting_off64-96" "waiting_off" 64 96 1 en-US
+if grep -Fq "Shut down required to finish installing" "$OUT/run-waiting_off64-96/wu.txt" && \
+   grep -Fq "next time you shut down" "$OUT/run-waiting_off64-96/wu.txt"; then
+    record PASS "waiting_off64-96" "shut down wording for install_mode=off"
+else
+    record FAIL "waiting_off64-96" "unexpected output"
+fi
+
 # 10. Vanish while window open
 run_in_prefix "vanish64" "available" 64 96 1 en-US
 if grep -Fq "3 updates are available" "$OUT/run-vanish64/wu.txt" && \
@@ -608,6 +773,59 @@ if grep -Fq "trayping.ok=1" "$OUT/run-tray-shell/hang-ping.txt" && \
     record PASS "tray-60s-hang" "taskbar ($PING_MS) and shell exit ($QUIT_MS) during 60s hang"
 else
     record FAIL "tray-60s-hang" "hang check failed"
+fi
+
+if grep -Fq "win.count=1" "$OUT/run-tray-shell/single-count1.txt" && \
+   grep -Fq "win.count=1" "$OUT/run-tray-shell/single-count2.txt" && \
+   grep -Fq "ctrl[2009].class=SysListView32 enabled=1 visible=1" "$OUT/run-tray-shell/single-hist.txt"; then
+    record PASS "single-instance" "double-click & --history kept 1 window and switched to History tab"
+else
+    record FAIL "single-instance" "single-instance check failed"
+fi
+
+H_TRAY_APT="$(png_region_hash "$SHOTS/tray-apt-locked-96dpi.png" 905 740 960 768)"
+if [ "$H_TRAY_APT" = "$H_TRAY_NONE" ]; then
+    record PASS "tray-no-warn-apt-locked" "no amber shield for state=idle error_code=apt_locked"
+else
+    record FAIL "tray-no-warn-apt-locked" "unexpected tray icon for state=idle error_code=apt_locked"
+fi
+
+# 13. Round-3 regression checks (DLL lifetime, dirty edit, sentences, sender match rule)
+run_waiting_off_and_r3_tests
+
+for tag in unload64-wuaucpl unload64-sysdm unload32-wuaucpl unload32-sysdm; do
+    if grep -Fq "PASS unload-probe" "$OUT/run-r3/unload-$tag.txt" && \
+       grep -Fq "EXIT_RC=0" "$OUT/run-r3/unload-$tag.txt"; then
+        record PASS "unload-$tag" "20 open/close rounds with 3s delay exited 0"
+    else
+        record FAIL "unload-$tag" "unload probe failed"
+    fi
+done
+
+if grep -Eq "^SetSettings 1 [0-9]+ [0-9]+ changed=1" "$OUT/run-r3/fake-dirty.log"; then
+    SET_LINE="$(grep -E '^SetSettings 1 ' "$OUT/run-r3/fake-dirty.log" | tail -n 1)"
+    record PASS "au-dirty-edit" "user edit survived 3s download signals: $SET_LINE"
+else
+    record FAIL "au-dirty-edit" "SetSettings with new mode=1 not observed in fake-dirty.log"
+fi
+
+if grep -Fq "sent.denied.check=Administrator permission is required to check for updates." "$OUT/run-r3/sentences.txt" && \
+   grep -Fq "sent.denied.download=Administrator permission is required to download updates." "$OUT/run-r3/sentences.txt" && \
+   grep -Fq "sent.denied.install=Administrator permission is required to install updates." "$OUT/run-r3/sentences.txt" && \
+   grep -Fq "sent.denied.cancel=Administrator permission is required to cancel this update operation." "$OUT/run-r3/sentences.txt" && \
+   ! grep -E '^sent\.(denied|invalid)\.(check|download|install|cancel)=' "$OUT/run-r3/sentences.txt" | grep -iq "setting"; then
+    record PASS "action-sentences" "Check/Download/Install/Cancel errors do not mention settings"
+else
+    record FAIL "action-sentences" "unexpected action error sentences"
+fi
+
+SB="$(grep '^SPOOF_BEFORE=' "$OUT/run-r3/sender.txt" | cut -d= -f2 || echo -1)"
+SA="$(grep '^SPOOF_AFTER=' "$OUT/run-r3/sender.txt" | cut -d= -f2 || echo -2)"
+RA="$(grep '^REAL_AFTER=' "$OUT/run-r3/sender.txt" | cut -d= -f2 || echo -3)"
+if [ "$SB" = "$SA" ] && [ "$RA" -gt "$SA" ]; then
+    record PASS "sender-match-rule" "spoofed Changed ignored ($SB->$SA), real owner accepted ($SA->$RA)"
+else
+    record FAIL "sender-match-rule" "unexpected counts before=$SB spoof=$SA real=$RA"
 fi
 
 echo "=== Summary: $PASS_COUNT passed, $FAIL_COUNT failed ===" | tee -a "$LOG"

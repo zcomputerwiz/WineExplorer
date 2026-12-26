@@ -74,6 +74,7 @@ struct svc_state
 
 static FILE *g_log = NULL;
 static int g_hang = 0;
+static int g_delay_ms = 0;
 
 static void log_op(const char *fmt, ...)
 {
@@ -105,6 +106,20 @@ static void init_state(struct svc_state *st, const char *scenario)
     {
         g_hang = 1;
         strcpy(st->state, "idle");
+        return;
+    }
+    if (!strcmp(scenario, "delay"))
+    {
+        g_delay_ms = 3000;
+        strcpy(st->state, "available");
+        st->has_updates = TRUE;
+        st->updates[0] = (struct update_item){
+            "WineExplorer desktop", "1272.0", "1273.0", 15ULL * 1024 * 1024,
+            "Delayed status response test.",
+            "Used to test module lifetime on early dialog close.",
+            "due"
+        };
+        st->update_count = 1;
         return;
     }
     if (!strcmp(scenario, "available"))
@@ -189,6 +204,31 @@ static void init_state(struct svc_state *st, const char *scenario)
             "ready"
         };
         st->update_count = 1;
+    }
+    else if (!strcmp(scenario, "waiting_off"))
+    {
+        strcpy(st->state, "waiting_restart");
+        st->has_updates = TRUE;
+        st->ready_to_install = TRUE;
+        st->restart_required = TRUE;
+        strcpy(st->install_mode, "off");
+        st->can_cancel = TRUE;
+        st->progress_percent = 100;
+        st->downloaded_bytes = 15ULL * 1024 * 1024;
+        st->total_bytes = 15ULL * 1024 * 1024;
+        st->updates[0] = (struct update_item){
+            "WineExplorer desktop", "1272.0", "1273.0", 15ULL * 1024 * 1024,
+            "Scheduled for installation at next shut down.",
+            "Click Cancel to undo staging.",
+            "ready"
+        };
+        st->update_count = 1;
+    }
+    else if (!strcmp(scenario, "idle_apt_locked"))
+    {
+        strcpy(st->state, "idle");
+        strcpy(st->error_code, "apt_locked");
+        strcpy(st->error_detail, "");
     }
     else if (!strcmp(scenario, "error"))
     {
@@ -347,6 +387,11 @@ static void handle_call(DBusConnection *conn, DBusMessage *msg, struct svc_state
     {
         log_op("HANG %s", member);
         return;   /* never reply: simulates a 60s+ wedged service */
+    }
+    if (g_delay_ms > 0)
+    {
+        log_op("DELAY %d %s", g_delay_ms, member);
+        usleep((useconds_t)g_delay_ms * 1000u);
     }
     if (!strcmp(member, "Status"))
     {
