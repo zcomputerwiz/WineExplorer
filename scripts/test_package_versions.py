@@ -376,12 +376,13 @@ class TestPackageVersions(unittest.TestCase):
 
     def test_no_new_dependencies(self):
         text = PACKAGE_WINE.read_text(encoding="utf-8")
-        session = re.findall(r"\nDepends: (wineexplorer, wexcomp[^\n]*)", text)
+        # Exact versions are required so wineexplorer, wexcomp, and wineexplorer-session always move together.
+        session = re.findall(r"\nDepends: (wineexplorer \(= \$WINE_VERSION\), wexcomp \(= \$WEX_PACKAGE_VERSION\)[^\n]*)", text)
         wine = re.findall(r'\nWINE_DEPS="([^"]*)"', text)
         self.assertEqual((len(session), len(wine)), (1, 2))
         for now, shipped in ((session[0], SESSION_DEPENDS), (", ".join(wine), WINE_DEPENDS)):
             def names(value):
-                return {name.strip() for name in value.split(",") if name.strip() not in ("", "$WINE_DEPS")}
+                return {re.sub(r"\s*\([^)]*\)", "", name).strip() for name in value.split(",") if name.strip() not in ("", "$WINE_DEPS")}
             self.assertEqual(names(now) - names(shipped), set(), "new dependencies: an update without a network would fail")
 
 
