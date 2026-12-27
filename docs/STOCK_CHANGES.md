@@ -13373,7 +13373,7 @@ Jobs that several of our programs did each in their own way, with one owner now.
 - `dlls/combase/roerror.c` (new; the stubs left `roapi.c`), `combase.spec`, `include/roerrorapi.h`, `include/restrictederrorinfo.idl`: the thread keeps an object
   with `IRestrictedErrorInfo`, `IErrorInfo` and `ILanguageExceptionErrorInfo2` in the place of `SetErrorInfo`. New exports: `RoClearError`, `RoCaptureErrorContext`,
   `RoGetMatchingRestrictedErrorInfo`, `IsErrorPropagationEnabled`. As measured on Windows 11, but `GetRestrictedErrorInfo(NULL)` gives `E_POINTER` (Windows crashes).
-  `RoReportUnhandledError` tells nobody (OS-160). Test: combase `roapi` 879, both widths.
+  `RoReportUnhandledError` tells nobody (OS-164). Test: combase `roapi` 879, both widths.
 - `dlls/combase/marshal.c`: the free-threaded marshaler answers `IMarshal2` and `IAgileObject`. Without that C#/WinRT fills its stack as soon as such an error exists.
 
 ## Which features the system has (BXAML-149, Wine branches `claude/system-features`, `claude/system-features-once`, 2026-12-27)
@@ -13381,9 +13381,9 @@ Jobs that several of our programs did each in their own way, with one owner now.
 - `dlls/windows.applicationmodel.store/features.c` (new): `StoreConfiguration.FilterUnsupportedSystemFeaturesAsync`. Delayed imports of d3d11, d3d12 and dxgi; the graphics
   hardware is asked once in a program. Memory counts from 7/8 of the nominal size (our choice: a part never reaches the system). Test: 92.
 - `include/wine/winrt_vector.h`: a view of numbers of 32 bits or an enumeration (`WINRT_VECTOR_UINT32`).
-- `dlls/wintypes/main.c`: `IsEnumNamedValuePresent` from a table with one enumeration (OS-162). Test: 1797.
+- `dlls/wintypes/main.c`: `IsEnumNamedValuePresent` from a table with one enumeration (OS-166). Test: 1797.
 - `dlls/windows.media.devices/main.c`: the three selectors; `dlls/propsys/propsys_main.c`: `System.Devices.WinPhone8CameraFlags`, which that for cameras names.
-- `dlls/windows.devices.sensors`, `dlls/windows.networking.proximity` (new modules, `configure`): no default device, without an error (OS-161). Tests: 41 and 7.
+- `dlls/windows.devices.sensors`, `dlls/windows.networking.proximity` (new modules, `configure`): no default device, without an error (OS-165). Tests: 41 and 7.
 
 ## installservice: "may this be installed?" (OS-148, Wine branch `claude/store-product-questions`, 2026-12-27)
 
