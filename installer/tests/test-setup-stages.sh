@@ -228,7 +228,7 @@ for stage in oobe cleanup; do      # (in "cleanup" the runner had synced: nothin
         [ ! -e "$H/.wine" ] || line="$line the empty user.reg is left;"
         aside=("$H"/.wine.backup-*)
         [ "${#aside[@]}" = 1 ] && [ "$(cat "${aside[0]}/prefix/drive_c/work.txt" 2>/dev/null)" = "alice's work" ] || line="$line the user's file in the prefix is gone;"
-        ! grep -E '^(mv|mktemp|chown|cp) .*/home/alice' "$T/state/steps" | grep -vq '^[a-z]* .*uid=4242$' || line="$line root works in the home folder: $(grep -E '^(mv|mktemp|chown|cp) .*/home/alice' "$T/state/steps" | head -n 1);"
+        ! grep -E '^(mv|mktemp|chown|cp) .*/home/alice' "$T/state/steps" | grep -v '^[a-z]* .*uid=4242$' >/dev/null || line="$line root works in the home folder: $(grep -E '^(mv|mktemp|chown|cp) .*/home/alice' "$T/state/steps" | head -n 1);"
         [ "$(stat -c %u:%g "${aside[0]}" 2>/dev/null)" = 4242:4242 ] || line="$line the prefix that was put aside is not the user's;"
         [ "$(cat "$H/.bashrc" "$H/.profile")" = "the template's"$'\n'"alice's" ] && [ "$(stat -c %u "$H/.bashrc")" = 4242 ] || line="$line .bashrc is '$(cat "$H/.bashrc")' of $(stat -c %u "$H/.bashrc");"
     else [ -e "$H/.wine/user.reg" ] && [ ! -s "$H/.bashrc" ] || line="$line files of an account that were on the disk are touched;"; fi

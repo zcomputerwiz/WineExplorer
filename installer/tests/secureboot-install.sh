@@ -90,7 +90,7 @@ fi
 
 # the stick's menu shows for five seconds at a start: a picture and a note of when it was seen
 saw_menu() {   # saw_menu TEXT WHEN
-    if printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | grep -q "continue setup"; then
+    if printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | grep "continue setup" >/dev/null; then
         [ -e "$STATE/continue-menu-$2.png" ] || { "${V[@]}" shot "$VM_ON" "$STATE/continue-menu-$2.png" >/dev/null || true; echo "\"Continue Setup\" menu seen $2 the key"; }
     fi
 }
@@ -103,12 +103,12 @@ while [ "$SECONDS" -lt "$deadline" ]; do
     screen=$("${V[@]}" text "$VM_ON" 2>/dev/null || true)
     low=$(printf '%s' "$screen" | tr '[:upper:]' '[:lower:]')
     saw_menu "$screen" before
-    if printf '%s' "$low" | grep -q "enroll mok"; then
+    if grep -q "enroll mok" <<<"$low"; then
         mok_ready=true
         break
     fi
     # MokManager's own prompt only: the CD asks "Press any key to boot from CD", and a key would start Setup again
-    if printf '%s' "$low" | grep -q "mok management"; then
+    if grep -q "mok management" <<<"$low"; then
         "${V[@]}" key "$VM_ON" ret >/dev/null
         sleep 1
         continue
@@ -143,7 +143,7 @@ desktop=false; deadline=$((SECONDS + 900))
 while [ "$SECONDS" -lt "$deadline" ]; do
     screen=$("${V[@]}" text "$VM_ON" 2>/dev/null || true)
     saw_menu "$screen" after
-    if printf '%s' "$screen" | grep -q "My Documents"; then desktop=true; break; fi
+    if grep -q "My Documents" <<<"$screen"; then desktop=true; break; fi
     sleep 1
 done
 $desktop || fail "no desktop after MokManager enrollment"

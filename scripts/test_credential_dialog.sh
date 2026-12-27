@@ -75,13 +75,13 @@ check_dialog_geometry()
             fail "geometry: dialog window not found via xdotool"
         fi
         GEOM="$(DISPLAY="$disp" xdotool getwindowgeometry "$WID" 2>/dev/null)"
-        X="$(printf '%s\n' "$GEOM" | awk '/Position:/ {split($2, a, ","); print a[1]; exit}')"
-        Y="$(printf '%s\n' "$GEOM" | awk '/Position:/ {split($2, a, ","); print a[2]; exit}')"
-        W="$(printf '%s\n' "$GEOM" | awk '/Geometry:/ {split($2, a, "x"); print a[1]; exit}')"
-        H="$(printf '%s\n' "$GEOM" | awk '/Geometry:/ {split($2, a, "x"); print a[2]; exit}')"
+        X="$(awk '/Position:/ {split($2, a, ","); print a[1]; exit}' <<<"$GEOM")"
+        Y="$(awk '/Position:/ {split($2, a, ","); print a[2]; exit}' <<<"$GEOM")"
+        W="$(awk '/Geometry:/ {split($2, a, "x"); print a[1]; exit}' <<<"$GEOM")"
+        H="$(awk '/Geometry:/ {split($2, a, "x"); print a[2]; exit}' <<<"$GEOM")"
     else
         for ((i=0; i<100; i++)); do
-            WID="$(DISPLAY="$disp" xwininfo -root -tree 2>/dev/null | grep -F '"User Account Control"' | head -n1 | awk '{print $1}')"
+            WID="$(DISPLAY="$disp" xwininfo -root -tree 2>/dev/null | grep -F '"User Account Control"' | sed -n 1p | awk '{print $1}')"
             [ -n "$WID" ] && break
             sleep 0.1
         done
@@ -91,10 +91,10 @@ check_dialog_geometry()
             fail "geometry: dialog window not found via xwininfo"
         fi
         GEOM="$(DISPLAY="$disp" xwininfo -id "$WID" 2>/dev/null)"
-        X="$(printf '%s\n' "$GEOM" | awk '/Absolute upper-left X/ {print $NF; exit}')"
-        Y="$(printf '%s\n' "$GEOM" | awk '/Absolute upper-left Y/ {print $NF; exit}')"
-        W="$(printf '%s\n' "$GEOM" | awk '/^  Width:/ {print $NF; exit}')"
-        H="$(printf '%s\n' "$GEOM" | awk '/^  Height:/ {print $NF; exit}')"
+        X="$(awk '/Absolute upper-left X/ {print $NF; exit}' <<<"$GEOM")"
+        Y="$(awk '/Absolute upper-left Y/ {print $NF; exit}' <<<"$GEOM")"
+        W="$(awk '/^  Width:/ {print $NF; exit}' <<<"$GEOM")"
+        H="$(awk '/^  Height:/ {print $NF; exit}' <<<"$GEOM")"
     fi
 
     # Close the dialog (bounded wait, then kill).

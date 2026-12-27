@@ -112,7 +112,7 @@ usermod -a -G sudo carol
 
 # Phase A: no desktop user is in the system group.
 for u in alice carol bob; do
-    if id -nG "$u" | tr ' ' '\n' | grep -qx "$SYS_GRP"; then
+    if id -nG "$u" | tr ' ' '\n' | grep -x "$SYS_GRP" >/dev/null; then
         echo "FAIL: $u is a member of $SYS_GRP; desktop users must not be!"
         exit 1
     fi
@@ -323,7 +323,7 @@ su - bob -c '
     export WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d"
     OUTPUT=$(/usr/local/bin/wine cmd.exe /c "C:\\Program Files\\SharedTool\\tool.bat" 2>&1 || true)
     echo "$OUTPUT"
-    echo "$OUTPUT" | grep -q "Shared Tool Running Successfully"
+    grep -q "Shared Tool Running Successfully" <<<"$OUTPUT"
 '
 echo "PASS: Bob successfully executed application installed for all users by Alice."
 

@@ -23,8 +23,8 @@ MACAddress=$LAB_MAC
 Address=$ADDR/24
 EOF
 systemctl restart systemd-networkd
-for i in $(seq 1 30); do ip -4 addr | grep -q "$ADDR" && break; sleep 1; done
-ip -4 addr | grep -q "$ADDR"
+for i in $(seq 1 30); do ip -4 addr | grep "$ADDR" >/dev/null && break; sleep 1; done
+ip -4 addr | grep "$ADDR" >/dev/null
 
 apt-get update
 apt-get install -y samba samba-ad-dc samba-ad-provision krb5-user winbind smbclient ldb-tools dnsutils python3-setproctitle ||

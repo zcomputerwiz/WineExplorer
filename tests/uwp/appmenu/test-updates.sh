@@ -28,7 +28,7 @@ check() { if [ "$1" = 0 ]; then note "PASS $2"; else note "FAIL $2"; overall=1; 
 is() { if [ "$1" = "$2" ]; then check 0 "$3"; else check 1 "$3"; note "     expected $2"; note "     got      $1"; fi; }
 trap '"$WINESERVER" -k; "$WINESERVER" -w' EXIT
 count() { local n=0 f; for f in /proc/[0-9]*; do
-  { tr '\0' ' ' < "$f/cmdline" | grep -qiF '\app.exe' && tr '\0' '\n' < "$f/environ" | grep -qxF "WINEPREFIX=$WINEPREFIX" && n=$((n+1)); } 2>/dev/null; done; echo $n; }
+  { tr '\0' ' ' < "$f/cmdline" | grep -iF '\app.exe' >/dev/null && tr '\0' '\n' < "$f/environ" | grep -xF "WINEPREFIX=$WINEPREFIX" >/dev/null && n=$((n+1)); } 2>/dev/null; done; echo $n; }
 
 w "$run/wineboot.log" wineboot -i || { note "FAIL wineboot"; exit 1; }
 cp "$build/programs/wexappx/x86_64-windows/wexappx.exe" "$WINEPREFIX/drive_c/windows/system32/" || exit 1

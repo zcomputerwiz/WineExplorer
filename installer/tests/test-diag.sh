@@ -81,7 +81,7 @@ EOF
         local line f=
         for f in "$unit/$src.service" "$MNT/lib/systemd/system/$src.service"; do [ -f "$f" ] && break || f=; done
         [ -n "$f" ] || continue
-        line=$(sed -n 's/^ExecStart=//p' "$f" | head -n 1)
+        line=$(sed -n 's/^ExecStart=//p' "$f" | sed -n 1p)
         [ -n "$line" ] || continue
         case "$src" in
             lightdm) line="$line -d" ;;
@@ -176,10 +176,10 @@ menu_capture() {
         if [ -f "$STATE/efivars.fd" ] && command -v virt-fw-vars >/dev/null 2>&1; then
             if [ -f "$OUT/menu-efivars-before.fd" ]; then
                 echo "##### EFI variables (Loader*, Boot*) in the variable store before this start"
-                virt-fw-vars -i "$OUT/menu-efivars-before.fd" -p -x 2>&1 | grep -iE -A2 'Loader|Boot|Timeout' | head -n 80
+                virt-fw-vars -i "$OUT/menu-efivars-before.fd" -p -x 2>&1 | grep -iE -A2 'Loader|Boot|Timeout' | sed -n 1,80p
             fi
             echo "##### EFI variables (Loader*, Boot*) in the variable store now"
-            virt-fw-vars -i "$STATE/efivars.fd" -p -x 2>&1 | grep -iE -A2 'Loader|Boot|Timeout' | head -n 80
+            virt-fw-vars -i "$STATE/efivars.fd" -p -x 2>&1 | grep -iE -A2 'Loader|Boot|Timeout' | sed -n 1,80p
         fi
         echo "##### the serial transcript (the firmware and the loader write nothing there unless a console is set): tail"
         tail -n 40 "$VMTEST_SERIAL_LOG" 2>/dev/null

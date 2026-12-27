@@ -116,7 +116,7 @@ command -v qemu-nbd >/dev/null || fail "qemu-nbd is missing"
 if [ ! -f "$SRC_DISK" ]; then fail "no disk $SRC_DISK"; fi
 if running "$SRC_DISK"; then fail "$SOURCE is running; stop it first"; fi
 if [ -e "$STATE/disk.qcow2" ]; then
-    if ! qemu-img info "$STATE/disk.qcow2" 2>/dev/null | grep -qx "backing file: $SRC_DISK"; then
+    if ! qemu-img info "$STATE/disk.qcow2" 2>/dev/null | grep -x "backing file: $SRC_DISK" >/dev/null; then
         fail "$STATE/disk.qcow2 exists and is not an overlay of $SOURCE; choose another TEST_VM"
     fi
     "${V[@]}" stop "$TEST" >/dev/null 2>&1 || true
@@ -127,7 +127,7 @@ mkdir -p "$OUT"
 qemu-img create -q -f qcow2 -b "$SRC_DISK" -F qcow2 "$STATE/disk.qcow2" || fail "cannot create the overlay"
 
 # a random throwaway password for the overlay's root, for this test only (never printed)
-head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16 > "$PWFILE"
+head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16 > "$PWFILE"   # pipefail: 88 bytes, written at once
 chmod 600 "$PWFILE"
 
 echo "=== $TEST: session 0 on an overlay of $SOURCE, $FIRMWARE"

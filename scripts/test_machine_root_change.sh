@@ -39,7 +39,7 @@ disk() { (cd "$T" && find etc.u var.u usr_local.u usr_lib_systemd.u srv.u -exec 
 setup() {   # [VAR=VALUE...] ACTION: setup's words in $OUT, its status, and what it changed in $CHANGED
     : > "$T/calls"; local before; before=$(disk)
     OUT=$(env WEX_SKIP_WINEBOOT=1 WEX_ACCOUNTS_AUTOSYNC=0 "${@:1:$#-1}" timeout 60 bash "$HERE/setup-machine-root.sh" "${@: -1}" 2>&1 < /dev/null); RC=$?
-    CHANGED=$(diff <(echo "$before") <(disk) | grep '^[<>]' | head -5; grep -E '^(restart|start|stop|enable|daemon-reload)' "$T/calls" | head -5)
+    CHANGED=$(diff <(echo "$before") <(disk) | grep '^[<>]' | sed -n 1,5p; grep -E '^(restart|start|stop|enable|daemon-reload)' "$T/calls" | sed -n 1,5p)
 }
 refused() {   # NAME TEXT...: it stopped, said every TEXT, and changed nothing
     local name=$1 text; shift

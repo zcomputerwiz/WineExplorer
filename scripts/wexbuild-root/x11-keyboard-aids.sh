@@ -48,7 +48,7 @@ find_explorer_pid()
 {
     local pid
     for pid in $(pgrep -f 'explorer\.exe' || true); do
-        if [[ -r /proc/$pid/environ ]] && tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | grep -Fxq "WINEPREFIX=$WINEPREFIX"; then
+        if [[ -r /proc/$pid/environ ]] && tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | grep -Fx "WINEPREFIX=$WINEPREFIX" >/dev/null; then
             echo "$pid"
             return 0
         fi
@@ -548,7 +548,7 @@ if want s4; then
     five_shifts
     d1=$(timeout 15 xdotool search --sync --onlyvisible --name '^Accessibility Options$' 2>/dev/null) ||
         fail "S4: first confirmation (Sticky Keys) did not open"
-    run dialog-text | grep -qi 'Sticky Keys' || fail "S4: first prompt was not Sticky Keys"
+    run dialog-text | grep -i 'Sticky Keys' >/dev/null || fail "S4: first prompt was not Sticky Keys"
     # While Sticky Keys prompt is open, hold Shift_R for 9 s to trigger Filter Keys.
     xdotool keydown Shift_R; sleep 9; xdotool keyup Shift_R
     sleep .3
@@ -560,7 +560,7 @@ if want s4; then
         sleep .1
     done
     [[ -n $d2 ]] || fail "S4: second confirmation (Filter Keys) did not appear after first closed"
-    run dialog-text | grep -qi 'Filter Keys' || fail "S4: second prompt was not Filter Keys"
+    run dialog-text | grep -i 'Filter Keys' >/dev/null || fail "S4: second prompt was not Filter Keys"
     run no
     wait_dialog_gone
     state 'sticky=0 filter=0 toggle=0 mouse=0'

@@ -172,15 +172,15 @@ refused()   # WHY ARGS...: runs join with the arguments and expects a refusal th
 reset_etc
 out=$(join ad.wexlab.example --user Administrator --password-stdin --ou 'OU=WexMachines,DC=ad,DC=wexlab,DC=example') || { echo "$out"; cat "$FX/calls.log"; fail 'the join failed'; }
 grep -q '^realm = AD.WEXLAB.EXAMPLE$' <(sed 's/^ *//' "$FX/etc/samba/smb.conf") || { cat "$FX/etc/samba/smb.conf"; fail 'smb.conf has no realm'; }
-sed 's/^ *//' "$FX/etc/samba/smb.conf" | grep -qx 'workgroup = AD' || fail 'the NetBIOS name of the domain is the first label'
-sed 's/^ *//' "$FX/etc/samba/smb.conf" | grep -qx 'netbios name = WEXBOX' || { cat "$FX/etc/samba/smb.conf"; fail 'the computer name is not set'; }
-sed 's/^ *//' "$FX/etc/samba/smb.conf" | grep -qx 'security = ads' || fail 'no security = ads'
-sed 's/^ *//' "$FX/etc/samba/smb.conf" | grep -qx 'winbind refresh tickets = yes' || fail 'a session that began without a controller would get no ticket'
+sed 's/^ *//' "$FX/etc/samba/smb.conf" | grep -x 'workgroup = AD' >/dev/null || fail 'the NetBIOS name of the domain is the first label'
+sed 's/^ *//' "$FX/etc/samba/smb.conf" | grep -x 'netbios name = WEXBOX' >/dev/null || { cat "$FX/etc/samba/smb.conf"; fail 'the computer name is not set'; }
+sed 's/^ *//' "$FX/etc/samba/smb.conf" | grep -x 'security = ads' >/dev/null || fail 'no security = ads'
+sed 's/^ *//' "$FX/etc/samba/smb.conf" | grep -x 'winbind refresh tickets = yes' >/dev/null || fail 'a session that began without a controller would get no ticket'
 grep -qx 'LimitCORE=0' "$FX/etc/systemd/system/winbind.service.d/wineexplorer.conf" || fail 'winbind may leave a core dump'
 grep -q '^systemctl enable --now wex-bkrp-key.timer' "$FX/calls.log" && grep -q '^systemctl start --no-block wex-bkrp-key.service' "$FX/calls.log" &&
     grep -q '^systemctl --global enable wex-protect-recover.path wex-protect-recover.timer' "$FX/calls.log" || fail 'the recovery of protected data was not turned on'
 [ "$(grep -n -m1 '^systemctl daemon-reload' "$FX/calls.log" | cut -d: -f1)" -lt "$(grep -n -m1 '^systemctl enable --now winbind' "$FX/calls.log" | cut -d: -f1)" ] || fail 'winbind started before its setting was read'
-sed 's/^ *//' "$FX/etc/samba/smb.conf" | grep -qx 'idmap config AD : range = 20000-99999' || fail 'no idmap range of the domain'
+sed 's/^ *//' "$FX/etc/samba/smb.conf" | grep -x 'idmap config AD : range = 20000-99999' >/dev/null || fail 'no idmap range of the domain'
 grep -q 'default_realm = AD.WEXLAB.EXAMPLE' "$FX/etc/krb5.conf" || fail 'krb5.conf has no default realm'
 [ "$(grep -c '^passwd:.*winbind' "$FX/etc/nsswitch.conf")" = 1 ] && [ "$(grep -c '^group:.*winbind' "$FX/etc/nsswitch.conf")" = 1 ] || { cat "$FX/etc/nsswitch.conf"; fail 'nsswitch'; }
 grep -q '^shadow:         files$' "$FX/etc/nsswitch.conf" || fail 'nsswitch: another line changed'
@@ -201,7 +201,7 @@ printf 'Domain: ad.wexlab.example
 Pre-Win2k Domain: WEXLAB
 ' > "$FX/lookup"
 out=$(join ad.wexlab.example --user Administrator --password-stdin) || { echo "$out"; cat "$FX/calls.log"; fail 'the join with a lookup failed'; }
-sed 's/^ *//' "$FX/etc/samba/smb.conf" | grep -qx 'workgroup = WEXLAB' || { cat "$FX/etc/samba/smb.conf"; fail 'the NetBIOS name was not taken from the controller'; }
+sed 's/^ *//' "$FX/etc/samba/smb.conf" | grep -x 'workgroup = WEXLAB' >/dev/null || { cat "$FX/etc/samba/smb.conf"; fail 'the NetBIOS name was not taken from the controller'; }
 grep -q '^net ads lookup -S ad.wexlab.example' "$FX/calls.log" || fail 'the controller was not asked'
 rm -f "$FX/lookup"
 reset_etc
@@ -300,7 +300,7 @@ rm -rf "$FX/etc/pam.d"
 reset_etc; chmod 0640 "$FX/etc/krb5.conf"
 join ad.wexlab.example --user Administrator --password-stdin >/dev/null || fail 'the join for the mode'
 [ "$(stat -c %a "$FX/etc/krb5.conf")" = 640 ] && [ "$(stat -c %a "$FX/etc/samba/smb.conf")" = 644 ] || { stat -c '%a %n' "$FX/etc/krb5.conf" "$FX/etc/samba/smb.conf"; fail 'a replaced file has another mode'; }
-! ls "$FX/etc/samba/" | grep -q 'smb.conf\.[A-Za-z0-9]\{6\}$' || fail 'a temporary file was left'
+! ls "$FX/etc/samba/" | grep 'smb.conf\.[A-Za-z0-9]\{6\}$' >/dev/null || fail 'a temporary file was left'
 # a controller that does not answer: nothing is changed without --force
 reset_etc; join ad.wexlab.example --user Administrator --password-stdin >/dev/null; echo winbind > "$FX/kind"; echo 1 > "$FX/leave.rc"; : > "$FX/calls.log"
 out=$(leave --user Administrator --password-stdin) && fail 'a failing net ads leave was not an error'; grep -q -- '--force' <<<"$out" || fail 'the --force hint'
@@ -332,7 +332,7 @@ serve()   # request lines...; the empty line that ends the request is added. SER
     { printf '%s\n' "$@"; echo; } | PATH="$FX/bin:$PATH" WEX_JOIN_NOROOT=1 WEX_JOIN_ETC="$FX/etc" WEX_DOMAIN_STATE="$FX/state" \
         WEX_JOIN_HOSTNAME=wexbox WEX_JOIN_LOCK="$FX/lock" bash "$SCRIPT" "${SERVE_MODE:-serve}" 2>&1
 }
-status_of() { sed -n 's/^status=//p' <<<"$1" | head -n 1; }
+status_of() { sed -n 's/^status=//p' <<<"$1" | sed -n 1p; }
 expect()   # CODE WHAT request lines...
 {
     local want=$1 what=$2 out; shift 2
@@ -347,7 +347,7 @@ expect 0 'a join' 'op=join' 'domain=ad.wexlab.example' 'user=Administrator' "pas
 [ "$(cat "$FX/kinit.stdin")" = "$PWSPEC" ] || fail 'serve: the password reached kinit changed'
 ! grep -qF 'p w' "$FX/calls.log" || fail 'serve: the password is on a command line'
 grep -q '^net ads join -k createcomputer=WexMachines' "$FX/calls.log" || fail 'serve: the join did not run with the OU'
-out=$(serve op=join domain=ad.wexlab.example user=Administrator password=x); echo "$out" | grep -q 'message=' || fail 'serve: no message'
+out=$(serve op=join domain=ad.wexlab.example user=Administrator password=x); grep -q 'message=' <<<"$out" || fail 'serve: no message'
 # a user principal name is used as it is, as an enterprise name (the controller resolves its case and suffix)
 reset_etc; expect 0 'a join with a UPN' 'op=join' 'domain=ad.wexlab.example' 'user=admin@ad.wexlab.example' 'password=pw'
 grep -q '^kinit -E admin@ad.wexlab.example ' "$FX/calls.log" || { cat "$FX/calls.log"; fail 'serve: the UPN was changed'; }
@@ -574,7 +574,7 @@ grep -q '^sAMAccountName: NEWBOX\$' "$FX/ldif.log" && grep -q '^dNSHostName: new
 grep -q '^hostnamectl set-hostname newbox$' "$FX/calls.log" || { cat "$FX/calls.log"; fail 'rename: the host name was not set'; }
 ! grep -qF 'p w' "$FX/calls.log" "$FX/ldif.log" || fail 'rename: the password is on a command line or in the LDIF'
 # the order: password, then the keytab flushed (it takes the names off), the names set, the keytab made
-a=$(grep -n '^net ads changetrustpw' "$FX/calls.log" | head -n 1 | cut -d: -f1)
+a=$(grep -n '^net ads changetrustpw' "$FX/calls.log" | sed -n 1p | cut -d: -f1)
 b=$(grep -n '^net ads keytab flush' "$FX/calls.log" | tail -n 1 | cut -d: -f1)
 c=$(grep -n '^net ads keytab create' "$FX/calls.log" | tail -n 1 | cut -d: -f1)
 [ -n "$a" ] && [ -n "$b" ] && [ -n "$c" ] && [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] || { cat "$FX/calls.log"; fail 'rename: the order of the password and the keytab'; }

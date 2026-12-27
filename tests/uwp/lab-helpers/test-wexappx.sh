@@ -78,7 +78,7 @@ for arch in x64 x86; do
     if [ "$rc" != 0 ] || [ -z "$full" ] || [ -z "$aumid" ]; then note "FAIL $arch $case install (exit $rc)"; overall=1; continue; fi
     # a second install of the same package is refused and changes nothing
     w "$run/$arch-$case-again.log" wexappx install --development $mflag "Z:$run/pkg/$arch-$case.appx"; [ $? != 0 ]; check $? "$arch $case second install refused"
-    w "$run/$arch-$case-list.log" wexappx list $mflag; tr -d '\r' < "$run/$arch-$case-list.log" | grep -q -x -F "$full"; check $? "$arch $case listed"
+    w "$run/$arch-$case-list.log" wexappx list $mflag; tr -d '\r' < "$run/$arch-$case-list.log" | grep -x -F "$full" >/dev/null; check $? "$arch $case listed"
     [ -f "$store/$full/[Content_Types].xml" ] && [ -f "$store/$full/Assets/note.txt" ]; check $? "$arch $case files extracted"
     w "$run/$arch-$case-launch.log" "$fixture/$arch/launcher.exe" "$aumid" "$case" "C:\\u1out\\$arch-$case.txt" "$full"; rc=$?
     text="$WINEPREFIX/drive_c/u1out/$arch-$case.txt"
