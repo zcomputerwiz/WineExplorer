@@ -13114,8 +13114,7 @@ python3 -I "$SRC/scripts/lab/make-preg.py" "$POL/user.pol" 'Software\Policies\We
 python3 -I "$SRC/scripts/lab/make-preg.py" "$POL/machine.pol" 'Software\Policies\WexPol' Machine 5
 pol_user() { local i v=; for i in $(seq 1 20); do v="$(v32 query 'HKCU\Software\Policies\WexPol' /v Limit | val Limit)"; [ "$v" = "$1" ] && break; sleep 0.5; done; echo "$v"; }
 s0_wine sc start gpsvc >/dev/null || true
-for i in $(seq 1 20); do pgrep -u "$S0U" -f wexpolicy >/dev/null && break; sleep 0.5; done
-pgrep -u "$S0U" -f wexpolicy >/dev/null || fail "policy: the service gpsvc does not run in session 0"
+s0_svc_wait s0_wine gpsvc RUNNING || fail "policy: the service gpsvc does not run in session 0"
 OUT="$(s0_wine wexpolicy apply "/user:$STD_SID" "$(winpath "$POL/user.pol")" | tr -d '\r')" || true
 grep -q 'set=1 deleted=0 skipped=1 status=0 (the user is not logged on' <<<"$OUT" || { echo "$OUT" >&2; fail "policy: apply for a user who is not logged on"; }
 [ "$(pol_user 0x7)" = 0x7 ] || fail "policy: a 32-bit program of $STD does not read the user policy after logon: [$(pol_user 0x7)]"
