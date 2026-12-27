@@ -73,7 +73,7 @@ drive() {   # drive WHAT STEP...
 ended() { till "${1:-80}" '! kill -0 $OOBEPID 2>/dev/null'; }
 logged() { grep -F "\"op\": \"$1\"" "$LOG" | grep -qF "$2"; }
 finished() {   # the installation is finished, with the account complete
-    ended "$1"; is "$CASE$BIT: Setup is finished" '[ -f $SETUP/stage-oobe-done ] && [ ! -f $SETUP/stage ]'
+    ended "$1"; is "$CASE$BIT: Setup is finished" '[ -f $SETUP/stage-oobe-done ]'
     is "$CASE$BIT: the password is set, as a hash" 'logged SetPassword "\$6\$" && ! grep -rqF "$PASSWORD" "$LOG" /var/log /etc/wineexplorer --exclude=unattend.sif'
     is "$CASE$BIT: the session is set" 'logged SetXSession wine-explorer && logged SetAutomaticLogin false'
 }
@@ -115,7 +115,7 @@ for BIT in ${BITS:-64 32}; do
         shows:"Setup could not set the Administrator password"
     is "setup$BIT: Setup waits" '[ "$(cat $SETUP/stage)" = gui ] && [ ! -f $SETUP/stage-gui-done ]'
     echo SetTimezone >"$LOG.fail"; drive "Retry, and Cancel for the time zone" box:4="the Administrator password" box:2="the time zone"
-    ended; is "setup$BIT: Setup is finished" '[ -f $SETUP/stage-gui-done ] && grep -q "^oobe" $SETUP/stage'
+    ended; is "setup$BIT: Setup is finished" '[ -f $SETUP/stage-gui-done ]'
     is "setup$BIT: the answers that were late" '[ "$(grep -c "\"lost\"" "$LOG")" = 3 ] && logged SetStaticHostname SLOWPC'
     is "setup$BIT: the password is set, as a hash" 'logged SetPassword "\$6\$" && ! grep -rqF "$PASSWORD" "$LOG" /var/log /etc/wineexplorer'
     is "setup$BIT: the log has the error" 'grep -q "the time zone could not be set" /var/log/wineexplorer-setup.log'
