@@ -199,6 +199,15 @@ else
     notok blank_test_user_created "zzaccd could not be created"
 fi
 
+# a password with the "!" of a disabled account in one write, as NetUserSetInfo level 1 has it made
+runuser -u wexaccounts -- "${CREATE[@]}" >/dev/null 2>&1
+if id zzaccd >/dev/null 2>&1; then
+    umode SetPassword ss "!$SECHASH" ''; sleep 2
+    [ "$(shadow zzaccd 2)" = "!$SECHASH" ] && [ "$(lockedp)" = true ] && ok a_password_and_disabled_are_one_write || notok a_password_and_disabled_are_one_write "field [$(shadow zzaccd 2 | cut -c1-5)...] Locked [$(lockedp)]"
+    umode SetPassword ss "$SECHASH" ''; sleep 2
+    [ "$(shadow zzaccd 2)" = "$SECHASH" ] && [ "$(lockedp)" = false ] && ok a_password_and_enabled_are_one_write || notok a_password_and_enabled_are_one_write "field [$(shadow zzaccd 2 | cut -c1-5)...] Locked [$(lockedp)]"
+else notok a_password_and_disabled_are_one_write "zzaccd could not be created"; fi
+
 # 6. a rename keeps the SID: the helper's note, AccountsService's rename, and the sync that follows /etc/passwd by itself (tools/wex-accounts/rename_note.h)
 MAP=/etc/wineexplorer/accounts.map
 record() { awk -v n="$1" '$1 == n && $4 == "active" { $1 = ""; print }' "$MAP"; }
@@ -206,7 +215,7 @@ waitrecord() { local i; for i in $(seq 1 60); do [ -n "$(record "$1")" ] && retu
 runuser -u wexaccounts -- "${CREATE[@]}" >/dev/null 2>&1
 if waitrecord zzaccd && [ "$(stat -c '%U %a' /var/lib/wex-accountsd 2>/dev/null)" = "wexaccounts 700" ]; then
     before="$(record zzaccd)"; uid=$(id -u zzaccd)
-    runuser -u wexaccounts -- sh -c "umask 077; printf 'WEXRENAME 1\nzzaccd zzaccd2 $uid\n' > /var/lib/wex-accountsd/rename"
+    runuser -u wexaccounts -- sh -c "umask 077; printf 'WEXRENAME 1\nzzaccd zzaccd2 $uid %s\n' \$(cat /proc/sys/kernel/random/boot_id) > /var/lib/wex-accountsd/rename"
     umode SetUserName s zzaccd2
     if waitrecord zzaccd2 && [ "$(record zzaccd2)" = "$before" ]; then ok a_renamed_account_keeps_its_sid
     else notok a_renamed_account_keeps_its_sid "before [$before], after [$(record zzaccd2)], passwd [$(getent passwd "$uid" | cut -d: -f1)]"; fi

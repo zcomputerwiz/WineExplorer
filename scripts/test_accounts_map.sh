@@ -244,7 +244,7 @@ expect_lookup 0 robert
 
 # The accounts helper's own rename: its note (tools/wex-accounts/rename_note.h) is there before the host rename, and whichever sync comes next keeps the identity
 NOTES="$FIXTURE/notes"; install -d -m 0700 -o 65534 "$NOTES"
-note() { printf 'WEXRENAME 1\n%s %s %s\n' "$1" "$2" "$3" > "$NOTES/rename"; chown 65534 "$NOTES/rename"; chmod 0600 "$NOTES/rename"; }
+note() { printf 'WEXRENAME 1\n%s %s %s %s\n' "$1" "$2" "$3" "${4:-$(cat /proc/sys/kernel/random/boot_id)}" > "$NOTES/rename"; chown 65534 "$NOTES/rename"; chmod 0600 "$NOTES/rename"; }
 host_rename() { sed "s/^$1:/$2:/" "$PASSWD" > "$FIXTURE/passwd.next"; mv "$FIXTURE/passwd.next" "$PASSWD"; }
 TOOL+=(--test-rename-folder "$NOTES")
 sync_map
@@ -258,6 +258,22 @@ host_rename david dora; sync_map
 [ -z "$(active david)" ] && ! grep -q '^david 1004 .* tombstone' "$MAP" || fail "the helper's rename left a record of the old name"
 [ ! -e "$NOTES/rename" ] || fail 'the note of a finished rename is still there'
 G="$(generation)"; sync_map; [ "$(generation)" = "$G" ] || fail 'the sync after a rename changed the map again'
+# a rename that never came: while the old name is there its note goes after ten minutes, or at the next start of the machine, so that a later account does not find it
+note dora daisy 1004; touch -d '20 minutes ago' "$NOTES/rename"; sync_map
+[ ! -e "$NOTES/rename" ] || fail 'the note of a rename that never came is kept for good'
+note dora daisy 1004 00000000-0000-0000-0000-000000000000; sync_map
+[ ! -e "$NOTES/rename" ] || fail 'the note of a rename that never came outlives a restart'
+# one that did come counts, however late the sync is: the machine was cut off right after it
+note dora daisy 1004 00000000-0000-0000-0000-000000000000; touch -d '20 minutes ago' "$NOTES/rename"; host_rename dora daisy; sync_map
+[ "$(active daisy | cut -d' ' -f2-)" = "$DAVID" ] || fail 'a rename before a restart changed the identity'
+note daisy dora 1004; host_rename daisy dora; sync_map
+[ "$(active dora | cut -d' ' -f2-)" = "$DAVID" ] || fail 'the way back changed the identity'
+# an account that the map does not have yet when the note is written
+printf 'newbie:x:1050:2001::/home/newbie:/bin/sh\n' >> "$PASSWD"; note newbie veteran 1050; sync_map
+NEWBIE="$(active newbie | cut -d' ' -f2-)"; [ -n "$NEWBIE" ] && [ -e "$NOTES/rename" ] || fail 'the note of an account that is new in the map was dropped'
+host_rename newbie veteran; sync_map
+[ "$(active veteran | cut -d' ' -f2-)" = "$NEWBIE" ] || fail 'a new account lost its identity by a rename'
+sed -i '/^veteran:/d' "$PASSWD"; sync_map
 # a note that did not come true: the uid went to another name, so that is another account
 note dora dolly 1004; host_rename dora eric; sync_map
 [ "$(active eric | awk '{print $3}')" != "$(awk '{print $2}' <<<"$DAVID")" ] || fail 'the note of another rename gave an account its identity'

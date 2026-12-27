@@ -13010,10 +13010,8 @@ grep -Eq '"op": "SetPassword", "user": "zednet", "value": "!\$6\$' "$CH/fake.log
 : > "$CH/fake.log"
 OUT="$(el_na n14 level1 alice 'Passw0rd!y' 1)"
 [ "$(st <<<"$OUT")" = 2452 ] && ! grep -q '"op": "Set' "$CH/fake.log" || { echo "$OUT" >&2; chain_fail "netapi: level 1 for the last administrator gave [$(st <<<"$OUT")], or changed the password first"; }
-echo SetLocked > "$CH/fake.log.fail"; chown wexaccounts "$CH/fake.log.fail"
 OUT="$(el_na n15 level1 zednet 'Passw0rd!z' 0)"
-rm -f "$CH/fake.log.fail"
-[ "$(st <<<"$OUT")" = 299 ] && grep -q '^parm=8' <<<"$OUT" || { echo "$OUT" >&2; chain_fail "netapi: level 1 whose second half failed gave [$(st <<<"$OUT")], not 299 with the flags as the member"; }
+[ "$(st <<<"$OUT")" = 0 ] && grep -Eq '"op": "SetPassword", "user": "zednet", "value": "\$6\$' "$CH/fake.log" || { echo "$OUT" >&2; chain_fail "netapi: level 1 did not enable the account together with its password: [$(st <<<"$OUT")]"; }
 # the logon name (level 0): AccountsService renames only when the note for the account map is there
 OUT="$(el_na n16 rename zednet zednew)"
 [ "$(st <<<"$OUT")" = 0 ] || { echo "$OUT" >&2; chain_fail "netapi: NetUserSetInfo level 0 gave [$(st <<<"$OUT")]"; }

@@ -27,7 +27,7 @@ failures = 0
 WEXA_MAGIC = 0x41584557
 (LIST, GET, ADMINS, CREATE, DELETE, RENAME, FULLNAME, LOCKED, TYPE, PASSWORD, SYNC) = range(1, 12)
 (OK, DENIED, NOT_FOUND, EXISTS, BAD_ARG, LOGGED_IN, BUSY, UNAVAILABLE, LAST_ADMIN, BAD_REQUEST) = range(10)
-DELETE_PENDING, PASSWORD_ONLY = 12, 13
+DELETE_PENDING = 12
 NONE, USER, ELEVATED = 0, 1, 2
 HASH = '$6$saltsalt$' + 'A' * 86
 HASH2 = '$6$rounds=5000$pepper$' + 'B' * 86
@@ -821,7 +821,9 @@ def tests_whole_changes(binary, tmp):
         # rename: the note is on the disk before the account has its new name
         check(c.req(frame(RENAME, s('carol') + s('cara')))[0] == OK, 'rename: done')
         call = [x for x in rig.calls() if x['op'] == 'SetUserName'][-1]
-        check(call['note'] == 'WEXRENAME 1\ncarol cara 50003\n', 'rename: the note for the account map was there first (%r)' % call['note'])
+        with open('/proc/sys/kernel/random/boot_id') as f:
+            boot = f.read().strip()
+        check(call['note'] == 'WEXRENAME 1\ncarol cara 50003 %s\n' % boot, 'rename: the note for the account map was there first (%r)' % call['note'])
         check(os.path.exists(note) and os.stat(note).st_mode & 0o777 == 0o600, 'rename: it stays for the sync')
         # the next one waits for the map, and is refused while the note before it is still needed
         passwd(('cara', 50003), ('dave', 50004))
@@ -842,7 +844,12 @@ def tests_whole_changes(binary, tmp):
         check(r[0] == BUSY and not ops(n), 'rename: nothing is renamed when no note can be left (status %d)' % r[0])
         os.rename(rig.state + '.gone', rig.state)
         check(c.req(frame(RENAME, s('cara') + s('carol')))[0] == OK, 'rename: and it works again')
-        map_has_it()
+        # a rename that got no answer: the account still has its old name, and it may still get the new one. Then no account is made or deleted, for a while
+        n = len(rig.calls())
+        check(c.req(frame(CREATE, s('nora') + s('N') + u(0) + s(HASH)))[0] == BUSY and c.req(frame(DELETE, s('carol')))[0] == BUSY and
+              c.req(frame(RENAME, s('carol') + s('clara')))[0] == BUSY and not ops(n), 'rename: nothing else is begun while one may still come')
+        os.utime(note, (time.time() - 60, time.time() - 60))
+        check(c.req(frame(CREATE, s('nora') + s('N') + u(0) + s(HASH)))[0] == OK and not os.path.exists(note), 'rename: later its note is dropped before an account is made')
 
         # a password and the account's state in one request
         n = len(rig.calls())
@@ -855,12 +862,14 @@ def tests_whole_changes(binary, tmp):
         check(c.req(frame(PASSWORD, s('dave') + s(HASH2) + u(1)))[0] == OK and ops(n) == [('SetPassword', '!' + HASH2), ('SetLocked', True)],
               'both: disabled with the new password in the same write (%s)' % [o for o, _ in ops(n)])
         n = len(rig.calls())
-        check(c.req(frame(PASSWORD, s('dave') + s(HASH) + u(0)))[0] == OK and ops(n) == [('SetPassword', HASH), ('SetLocked', False)], 'both: enabled again')
+        check(c.req(frame(PASSWORD, s('dave') + s(HASH) + u(0)))[0] == OK and ops(n) == [('SetPassword', HASH)] and
+              parse_record(c.req(frame(GET, s('dave'), verdict=USER))[1], 0)[0]['locked'] == 0, 'both: enabled again, in one write too')
         inject('fail', 'SetLocked')
         n = len(rig.calls())
         r = c.req(frame(PASSWORD, s('dave') + s(HASH2) + u(1)))
         clear('fail')
-        check(ops(n) == [('SetPassword', '!' + HASH2)] and r[0] == PASSWORD_ONLY, 'both: the second half failed, and the answer says that the password is changed (status %d)' % r[0])
+        check(ops(n) == [('SetPassword', '!' + HASH2)] and r[0] == OK and
+              parse_record(c.req(frame(GET, s('dave'), verdict=USER))[1], 0)[0]['locked'] == 1, 'both: nothing after that write can fail (status %d)' % r[0])
         check(c.req(frame(PASSWORD, s('dave') + s(HASH) + u(0)))[0] == OK, 'both: put right again')
 
         # unlocked, and then nobody can say whether it is
@@ -890,6 +899,17 @@ def tests_whole_changes(binary, tmp):
         check(r is not None and took < 14.8 and there == (r[0] == OK), 'time: a slow create is answered in %.1f s (status %s), and the account is %s' %
               (took, r and r[0], 'there' if there else 'not there'))
         c.close()
+
+        # a list whose accounts do not answer in time is no list, and it does not keep a change waiting for long
+        c = rig.connect()
+        inject('slowfind', '')
+        t0 = time.time()
+        r = c.req(frame(LIST, verdict=USER))
+        took = time.time() - t0
+        clear('slowfind')
+        check(r[0] in (BUSY, UNAVAILABLE) and took < 6.5, 'time: a list that is not complete is refused, after %.1f s (status %d)' % (took, r[0]))
+        c.close()
+        time.sleep(9)
 
         # a request that has waited behind a slow one until its caller gave up: it is not begun any more
         c = rig.connect()

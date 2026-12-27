@@ -602,7 +602,8 @@ static int rename_record( struct account_map *map, const struct account_native *
 }
 
 /* The accounts helper's own rename (rename_note.h), for a sync. USERS were read before the note, so a new name in them has its note already. *OVER: the note has
- * done its work or can no longer be true, and goes once the map is written. 1 when the map changed */
+ * done its work or can no longer be true, and goes once the map is written. 1 when the map changed, -1 when the note is there and cannot be read now: then a sync
+ * could cost the account its identity, so it has to wait */
 static int announced_rename( struct account_map *map, const struct account_native *users, unsigned int count, const struct account_policy *policy,
                              int folder, uid_t owner, int *over )
 {
@@ -613,6 +614,11 @@ static int announced_rename( struct account_map *map, const struct account_nativ
 
     *over = 0;
     if (!got) return 0;
+    if (got == -2)
+    {
+        fprintf( stderr, "wex-accounts: the note of a rename cannot be read: %s\n", strerror( errno ) );
+        return -1;
+    }
     *over = 1;
     if (got < 0 || !accounts_valid_name( note.old_name ) || !accounts_valid_name( note.new_name ))
     {
@@ -622,12 +628,12 @@ static int announced_rename( struct account_map *map, const struct account_nativ
     for (i = 0; i < map->count; i++)
         if (map->records[i].active && !map->records[i].domain && map->records[i].uid == note.uid && !strcmp( map->records[i].name, note.old_name ))
             r = &map->records[i];
-    if (!r || !strcmp( note.old_name, policy->builtin_admin )) return 0;
     for (i = 0; i < count; i++) if (users[i].uid == note.uid && !strcmp( users[i].name, note.old_name ))
     {
-        *over = 0;  /* not renamed yet */
+        *over = !rename_note_fresh( &note );  /* not renamed yet, or never (the map may get this account only now) */
         return 0;
     }
+    if (!r || !strcmp( note.old_name, policy->builtin_admin )) return 0;
     if (!rename_record( map, users, count, note.old_name, note.new_name )) return 0;
     printf( "wex-accounts: account %s (uid %u) is now %s\n", note.old_name, note.uid, note.new_name );
     return 1;
@@ -805,8 +811,18 @@ recovered:
             changed = 1;
         }
         /* (no folder: a machine without the helper) */
-        else if ((renames = rename_note_open( rename_folder, &rename_owner )) != -1 &&
-                 announced_rename( map, users, count, &policy, renames, rename_owner, &rename_over )) changed = 1;
+        else if ((renames = rename_note_open( rename_folder, &rename_owner )) != -1)
+        {
+            int renamed = announced_rename( map, users, count, &policy, renames, rename_owner, &rename_over );
+
+            if (renamed < 0) { status = WEX_ACCOUNT_MAP_UNREADABLE; goto done; }
+            if (renamed) changed = 1;
+        }
+        else if (errno != ENOENT)
+        {
+            fprintf( stderr, "wex-accounts: %s cannot be used: %s\n", rename_folder, strerror( errno ) );
+            if (errno != ENOTDIR && errno != ELOOP && errno != EACCES) { status = WEX_ACCOUNT_MAP_UNREADABLE; goto done; }
+        }
         /* local records follow /etc/passwd; domain records follow Winbind (check_domain_records), except that a
          * local account always wins a UID */
         for (i = 0; i < map->count; i++) if (map->records[i].active && !map->records[i].domain)

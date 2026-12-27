@@ -94,8 +94,10 @@ static const char *state_folder = RENAME_NOTE_FOLDER;
 #endif
 #define BUS_TIMEOUT_USEC (10 * 1000000ULL)          /* one call, at most */
 /* The whole operation, with everything it waits for. The server gives up after 15 s (WEX_ACCOUNTS_TIMEOUT) and the Windows program is told 1722; an answer
- * comes before that, so that it is never told so about a change that is still being made */
-#define OP_TIME_USEC     (11 * 1000000ULL)
+ * comes before that, so that it is not told so about a change that is still being made. Its time runs from the connection, also while the request waits behind
+ * another one: changes come one at a time, and a read before a change takes no more than what is left then */
+#define OP_TIME_USEC     (9 * 1000000ULL)
+#define READ_TIME_USEC   (5 * 1000000ULL)
 #define OP_START_USEC    (2 * 1000000ULL)           /* with less than this left no change is begun */
 #define ROLLBACK_USEC    (3 * 1000000ULL)           /* what taking back an unfinished account may take beyond it */
 #define DELETE_WAIT_USEC (8 * 1000000ULL)           /* how long DeleteUser(remove_files=1) waits before answering WEXA_DELETE_PENDING */
@@ -840,6 +842,8 @@ static int collect_users( struct user_info **out, uint32_t *total_out, int has_e
         all[total++] = u;
     }
     sd_bus_message_unref( reply );
+    /* an account that did not answer in time was left out: that is no list */
+    if (op_deadline && monotonic_usec() >= op_deadline) { free( all ); return WEXA_BUSY; }
     *out = all;
     *total_out = total;
     return WEXA_OK;
@@ -1123,6 +1127,27 @@ static void drop_rename_note( void )
     close( dir );
 }
 
+/* Before an account is made, deleted or renamed: what a rename before it has left. A note whose account still has the old name is of a rename that got no answer: it
+ * may still come (then nothing else is begun), or it never will, and then the note must not wait for the next account with this uid. */
+static int settle_rename_note( void )
+{
+    struct rename_note before;
+    char now[64];
+    uid_t owner;
+    int dir = rename_note_open( state_folder, &owner ), got, status = WEXA_OK;
+
+    if (dir == -1) return WEXA_OK;
+    if ((got = rename_note_read( dir, owner, &before )) == 1)
+    {
+        name_of_uid( before.uid, now );
+        if (!strcmp( now, before.old_name ) && time( NULL ) - before.written >= 0 && time( NULL ) - before.written < 30) status = WEXA_BUSY;
+        else if (strcmp( now, before.new_name )) unlinkat( dir, RENAME_NOTE, 0 );
+    }
+    else if (got) unlinkat( dir, RENAME_NOTE, 0 );
+    close( dir );
+    return status;
+}
+
 /* Before SetUserName: what wex-accounts has to know so that the account keeps its SID (tools/wex-accounts/rename_note.h). There is one note at a time. Without it
  * nothing is renamed: a sync would take the account for another one */
 static int write_rename_note( const char *old_name, const char *new_name, uint32_t uid )
@@ -1137,14 +1162,14 @@ static int write_rename_note( const char *old_name, const char *new_name, uint32
     strcpy( note.old_name, old_name );
     strcpy( note.new_name, new_name );
     note.uid = uid;
+    rename_note_boot( note.boot );
     if ((len = rename_note_format( &note, text, sizeof(text) )) < 0) return WEXA_BAD_ARGUMENT;
     if ((dir = rename_note_open( state_folder, &owner )) == -1)
     {
         logf_( "nothing is renamed: %s cannot be used (%s)", state_folder, strerror( errno ) );
         return WEXA_BUSY;
     }
-    /* The one before was made and is not in the map yet: its sync first. (An account that still has the old name was not renamed after all: AccountsService has
-     * answered this request's questions since then, and it does one thing at a time) */
+    /* the one before was made and is not in the map yet: its sync first (settle_rename_note has dealt with any other) */
     for (i = 0; (got = rename_note_read( dir, owner, &before )) == 1; i++)
     {
         name_of_uid( before.uid, now );
@@ -1257,8 +1282,8 @@ static int wait_membership( const char *name, int want )
  * empties the shadow field. Invariant: a user is in nopasswdlogin if and only if the shadow field is empty. A blank is
  * finished when the reconcile has put the user in the group (until then the greeter refuses it: fail safe); a hash is
  * finished when the reconcile has taken the user out (the account is passwordless at the greeter until then, as it was).
- * An account that is locked has "!" in the field, so it is not blank and not a member. With WILL_BE_LOCKED the hash is written with that "!" in front, so that
- * the account cannot be used with its new password before SetLocked, which also ends its validity.
+ * An account that is locked has "!" in the field, so it is not blank and not a member. SetPassword writes the whole field, so it also enables an account or, with
+ * WILL_BE_LOCKED and that "!" in front of the hash, disables it, in the one write (measured on Debian 13).
  * Once AccountsService has changed the password, every failure is BUSY: a DENIED, which systemd or polkit may give for the
  * reconcile, means to the caller that nothing was touched (User Accounts takes its preparation back then, docs/DPAPI_SECRETS.md 4.8.5). */
 static int apply_password( const struct user_info *u, const char *hash, int will_be_locked )
@@ -1319,17 +1344,15 @@ static int apply_locked( const struct user_info *u, int locked )
     return WEXA_BAD_ARGUMENT;
 }
 
-/* A new password together with the account's state, for a caller that sets both at once: everything that can be refused has been before this, so that a refusal
- * means that nothing is changed. The state is written with the password where AccountsService's calls allow it; when the rest of it fails, the answer says that
- * the password is a new one all the same. */
+/* A new password together with the account's state, for a caller that sets both at once: everything that can be refused has been before this, and the password
+ * and the state are one write. AccountsService itself says "enabled" of a disabled account until it has read the file again, up to two seconds later; asked to
+ * disable it once more it says so at once. That changes nothing on the disk, and neither does its failure. */
 static int apply_password_and_state( const struct user_info *u, const char *hash, int locked )
 {
     int status = apply_password( u, hash, locked );
 
-    if (status != WEXA_OK || (!locked && !u->locked)) return status;
-    if ((status = apply_locked( u, locked )) == WEXA_OK || (status = apply_locked( u, locked )) == WEXA_OK) return WEXA_OK;
-    logf_( "user '%s' has the new password, but could not be %s (status %d)", u->name, locked ? "disabled" : "enabled", status );
-    return WEXA_PASSWORD_ONLY;
+    if (locked && status == WEXA_OK) call_user_method( u, "SetLocked", "b", 1 );
+    return status;
 }
 
 static int handle_op( const struct wexa_request *req, const uint8_t *body, struct writer *w, char *logname, char *hash )
@@ -1395,6 +1418,7 @@ static int handle_op( const struct wexa_request *req, const uint8_t *body, struc
         set_logname( logname, name );
         if (!valid_user_name( name ) || !valid_full_name( full ) || value > 1 || !password_form( hash )) return WEXA_BAD_ARGUMENT;
         if (!name_is_free( name )) return WEXA_EXISTS;
+        if ((status = settle_rename_note()) != WEXA_OK) return status;
         if (!hash[0] && !pam_refuses_empty()) { logf_( "a blank password is refused: PAM accepts empty passwords (nullok)" ); return WEXA_BLANK_REFUSED; }
         {
             sd_bus_error err = SD_BUS_ERROR_NULL;
@@ -1458,6 +1482,7 @@ static int handle_op( const struct wexa_request *req, const uint8_t *body, struc
         if (u.uid == req->caller_uid) return WEXA_DENIED;
         if (is_admin_name( name ) && !other_active_admins( name )) return WEXA_LAST_ADMIN;
         if (is_logged_in( u.uid )) return WEXA_LOGGED_IN;
+        if ((status = settle_rename_note()) != WEXA_OK) return status;
         if (value) return op_delete_user_files( &u, logname );
         {
             sd_bus_error err = SD_BUS_ERROR_NULL;
@@ -1480,7 +1505,7 @@ static int handle_op( const struct wexa_request *req, const uint8_t *body, struc
         if ((status = check_target( &u, req->caller_uid )) != WEXA_OK) return status;
         if (!name_is_free( other )) return WEXA_EXISTS;
         if (is_logged_in( u.uid )) return WEXA_LOGGED_IN;
-        if ((status = write_rename_note( name, other, u.uid )) != WEXA_OK) return status;
+        if ((status = settle_rename_note()) != WEXA_OK || (status = write_rename_note( name, other, u.uid )) != WEXA_OK) return status;
         status = call_user_method( &u, "SetUserName", "s", other );
         if (status == WEXA_OK) sync_after_change();
         else if (!op_unanswered) drop_rename_note();   /* (else it may still happen, and the sync that sees it needs the note) */
@@ -1548,6 +1573,7 @@ static int handle( const struct wexa_request *req, const uint8_t *body, struct w
     hash[0] = 0;
     /* (the first request of a connection has the time from its accept, with the peer check in it) */
     if (!op_deadline) op_deadline = monotonic_usec() + OP_TIME_USEC;
+    if (req->op < WEXA_CREATE_USER) op_deadline -= OP_TIME_USEC - READ_TIME_USEC;
     op_client = client;
     op_changed = 0;
     status = handle_op( req, body, w, logname, hash );

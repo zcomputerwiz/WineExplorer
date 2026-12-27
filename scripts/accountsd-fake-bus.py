@@ -186,8 +186,8 @@ class User(dbus.service.Object):
         injected('SetPassword')
         slowly()
         log(op='SetPassword', user=self.name, value=str(password))
-        if str(password).startswith('!'):   # what a locked account's shadow field looks like
-            self.u()['locked'] = True
+        # the whole shadow field, with the "!" of a disabled account or without it (measured on Debian 13)
+        self.u()['locked'] = str(password).startswith('!')
         self.u()['blank'] = False
         self.u()['wasblank'] = False
 
