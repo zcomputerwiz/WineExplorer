@@ -1516,13 +1516,16 @@ OUT="$(sysprobe "$SYS" 64 hklm-read)"; grep -q '^hklm-read=PASS' <<<"$OUT" || { 
 ok c2_symlinked_hives_system_account_hklm_from_machine_root
 # the server it gets is the launcher-started one: its saved group is the system group (section 1's recognition); a
 # client holds it while it is looked at (the server ends with its last program; the -k below ends both)
-sysprobe "$SYS" 64 hold >/dev/null 2>&1 &
-sleep 4
-SPID="$(server_pid "$SYS")"; [ -n "$SPID" ] || fail "no server of $SYS"
+rm -f "$ROOT/sysacct-hold.out"
+sysprobe "$SYS" 64 hold >"$ROOT/sysacct-hold.out" 2>&1 &
+SYSHOLD=$!
+until_true 30 grep '^hold=ready' "$ROOT/sysacct-hold.out" >/dev/null ||
+    { cat "$ROOT/sysacct-hold.out" >&2; fail "hold probe of $SYS did not become ready (server_pid: [$(server_pid "$SYS")])"; }
+SPID="$(server_pid "$SYS")"; [ -n "$SPID" ] || { cat "$ROOT/sysacct-hold.out" >&2; fail "no server of $SYS"; }
 IDS="$(awk '/^Uid:/ { u = $2 "/" $3 "/" $4 } /^Gid:/ { print u, $2, $3, $4 }' "/proc/$SPID/status")"
 [ "$IDS" = "$SYS_UID/$SYS_UID/$ADMINS_UID $SYS_GID $SYS_GID $GRP_GID" ] || fail "server ids are not (user, user, saved $ADMINS_USER and $GRP): $IDS"
 ok c2_symlinked_hives_system_account_server_started_by_launcher
-sysprefix_env "$SYS" -k || true; sysprefix_env "$SYS" -w
+sysprefix_env "$SYS" -k || true; sysprefix_env "$SYS" -w; wait "$SYSHOLD" 2>/dev/null || true
 [ "$(cat "$M/drive_c/windows/wex_marker2.txt")" = MARKER2 ] || fail "the machine-root file behind the prefix symlink was overwritten"
 ok c2_symlinked_hives_system_account_target_not_overwritten
 hive_flush
