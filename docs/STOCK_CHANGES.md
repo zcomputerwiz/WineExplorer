@@ -13384,7 +13384,9 @@ get its layers (`__COMPAT_LAYER`). Test: `scripts/wexbuild-root/x11-compat-layer
 
 - `dlls/user32/edit.c`, `dlls/comctl32_v6/edit.c` (`EDIT_HidePointer`): "Hide pointer while typing". A letter that is put into an edit
   control takes the pointer away when `SPI_GETMOUSEVANISH` is set and the pointer is over a window of that program; its next move sets the
-  cursor again. Off by default, as before. RichEdit hides it always, as before.
+  cursor again. RichEdit hides it always, as before.
+- `dlls/win32u/sysparams.c` (`user_prefs`): that choice is on by default, as in Windows XP and later. The flags share one registry value
+  (`UserPreferencesMask`): a user who changed any of them before (a menu effect, say) has the whole value stored, with this one off.
 - `dlls/win32u/sysparams.c` (`invalidate_font_smoothing`): a program that runs already sees the new value of this flag and of
   `SPI_GETMOUSESONAR` after `WM_SETTINGCHANGE`; the flags were read once.
 - Test: `scripts/wexbuild-root/x11-mouse-options.sh`, 64 and 32 bit; `scripts/applets-check.sh` for the page.

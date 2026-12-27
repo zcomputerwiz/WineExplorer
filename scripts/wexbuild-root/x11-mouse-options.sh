@@ -64,6 +64,8 @@ timeout 60 ./server/wineserver -w
 (timeout 600 ./wine explorer.exe /desktop=Default,1280x800 /shell >"$OUT/shell.log" 2>&1 &)
 till 120 'xwininfo -root -tree 2>/dev/null | grep -q "\"explorer.exe\".* 1280x[2-9][0-9]+"' || { echo "FAIL no taskbar"; echo "FAIL x11 mouse options"; exit 1; }
 sleep 2
+# "Hide pointer while typing" is on for a user who never touched it
+for b in 64 32; do is "a new user's settings, $b bit" "$(run "$OUT/probe$b.exe" get)" "vanish=1 sonar=0"; done
 key() { xdotool key "$1"; sleep 0.7; pointer; }
 move() { xdotool mousemove "$1" "$2"; sleep 0.7; pointer; }
 # rings XDOTOOL-COMMANDS...: what is seen in the second after these keys: the middle of the rings, "gone" when they went again; "none"
@@ -73,13 +75,14 @@ rings() {
         line=$(xwininfo -name WexPointerRings 2>/dev/null)
         if [ -n "$line" ]; then
             seen=$(awk '/Absolute upper-left X/{x=$NF}/Absolute upper-left Y/{y=$NF}/Width/{w=$2}/Height/{h=$2}END{print x+w/2","y+h/2}' <<<"$line")
+            [ "$seen" != 0,0 ] || seen=none   # (it went while xwininfo asked)
             [ $i -gt 8 ] || import -window root "$OUT/rings-$i.png"
         elif [ $seen != none ]; then echo "$seen gone"; return; fi
         sleep 0.03
     done
     echo "$seen"
 }
-run "$OUT/probe64.exe" set sonar 0; xdotool mousemove 640 400; sleep 0.5
+run "$OUT/probe64.exe" set vanish 0; run "$OUT/probe64.exe" set sonar 0; is "both switched off" "$(run "$OUT/probe32.exe" get)" "vanish=0 sonar=0"; xdotool mousemove 640 400; sleep 0.5
 is "rings without the setting" "$(rings key ctrl)" none
 run "$OUT/probe64.exe" set sonar 1
 is "rings" "$(rings key ctrl)" "640,400 gone"

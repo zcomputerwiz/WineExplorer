@@ -526,14 +526,14 @@ static void test_main_cpl(void)
 
     select_page(sheet, 2); /* Pointer Options */
     page = get_current_page(sheet);
-    on = user_pref(2, 0x01);   /* the setting that programs ask for with SPI_GETMOUSEVANISH */
+    SystemParametersInfoW(SPI_GETMOUSEVANISH, 0, &on, 0);   /* (nothing is stored before the first change: the default counts) */
     report((IsDlgButtonChecked(page, MOUSE_VANISH) == BST_CHECKED) == on, "main.cpl motion: Hide pointer while typing shows the setting");
     CheckDlgButton(page, MOUSE_VANISH, on ? BST_UNCHECKED : BST_CHECKED);
     click_btn_send(page, MOUSE_VANISH);
     apply_sheet(sheet);
     report(user_pref(2, 0x01) == !on, "main.cpl motion: Apply writes Hide pointer while typing");
     report(IsWindowEnabled(GetDlgItem(page, MOUSE_VANISH)), "main.cpl motion: Hide pointer while typing can be clicked");
-    on = user_pref(1, 0x40);   /* SPI_GETMOUSESONAR */
+    SystemParametersInfoW(SPI_GETMOUSESONAR, 0, &on, 0);
     report((IsDlgButtonChecked(page, MOUSE_SONAR) == BST_CHECKED) == on, "main.cpl motion: Show location with CTRL shows the setting");
     CheckDlgButton(page, MOUSE_SONAR, on ? BST_UNCHECKED : BST_CHECKED);
     click_btn_send(page, MOUSE_SONAR);
