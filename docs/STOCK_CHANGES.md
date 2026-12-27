@@ -13860,3 +13860,11 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
   other three too, but Windows 11 exports them from `sppc.dll` only (measured on 26300, 64-bit), and so does Wine. `include/slpublic.h`, `slerror.h`: their declarations.
 - Everything is from Microsoft's public documentation, the names of the calls that Office was seen to make, and the answers it was seen to start with. Test: `test_license_files` in `dlls/slc/tests/slc.c`, on Wine
   only: on Windows the calls would change the machine's license store.
+
+## gdi32: a page for a printer that was only just added (batch 1276, 2026-12-26)
+
+- `dlls/gdi32/dc.c` (`CreateDCW`, `find_new_printer`): the driver's name comes from `[devices]`, which winspool writes when it reads the list of
+  printers. It did so while it was loaded, which held up the shell (list_printers, batch 1275); since then it does at the first call. A program that
+  prints on a new printer without looking at the list before got no device context (error 126). When the name is not found and the device is no
+  display, the printer is opened once, which makes winspool read the list, and the name is looked up again.
+- Test: `scripts/printers-check.sh`, "a page for it", with a printer that another program has added.
