@@ -16,7 +16,7 @@ In short:
 ## 1. What Windows 11 shows
 
 Windows 11 Pro 26300, 1920x1200, `scripts/probes/taskbar-probe.cs`. The machine has no 3D graphics, so the surfaces are plain colours there; with 3D
-graphics the bar and the Start menu are partly see-through, which is **not measured**. **Windows 10 is not measured yet** (section 7).
+graphics the bar and the Start menu are partly see-through, which is **not measured**. Windows 10 is at the end of this section.
 
 ### The bar, at 100, 150 and 200 %
 
@@ -90,6 +90,34 @@ Three pixels high, with round ends, from 40 pixels below the bar's upper edge on
 
 The menu has round corners and a dark, see-through line around it. The text of the middle part is Segoe UI, 12 pixels.
 
+### Windows 10, for comparison
+
+Windows 10 19045, 1920x1080, buttons with labels (files on `claude/win10-taskbar-numbers`, 2026-12-27).
+
+| | 100 % | 150 % |
+|---|---|---|
+| Height of the bar, and of every button in it; no line above | 40 | 60 |
+| Start; Action Center | 48; 48 | 72; 72 |
+| Program with a label, from one to the next | 160 | 171 |
+| Program without a label | 49 | 68 or 69 |
+| Icon of the notification area; the arrow | 24; 24 | 36; 36 |
+| Clock | 64 | 104 |
+| Show desktop | 5 | 8 |
+| Line under a running program | 2 | 3 |
+
+- The bar was see-through and shows the wallpaper: its colour changes from left to right (CBE5EF to CBD4E5; dark 001A24 to 000B1B). So the colours are no fixed values. What lies over the bar is white; its strength follows from the numbers:
+
+| White over the bar | Light | Dark |
+|---|---|---|
+| Under the mouse, also the active program with a label | 40 % | 10 % |
+| Held down, also the active program with a label | 20 % | 5 % |
+| Active program | 60 % | 20 % |
+
+- The line under a program is 0078D7 (dark 76B9ED), FF7200 for one that wants attention. Flashing goes back and forth between the bar's colour and F7A663 about once a second (dark AD6020) and stays at F4B37F at the end.
+- Not measured: the clock under the mouse (the program looked for a button, but it is a pane there), a bar with two rows, the width of the Start menu's list.
+- For us: everything but the labelled button grows with the scale, as planned in section 3. The notification area keeps Windows 11's 32 for an icon, which leaves room for the round plate; 24 is the width to fall back on
+  where the bar has no room. The see-through values are a start for step 5.
+
 ## 2. What stays from Windows XP, and what changes
 
 | | Stays as on Windows XP | From Windows 11 |
@@ -119,8 +147,7 @@ By the owner's decision (2026-12-26) Fluent may be a mixture of the two where Wi
 | Start menu | Our panel: a list of programs at the left, user and power in it, no search box above | A page of pinned pictures with groups is a new window with its own dragging, keyboard and storage; our panel has all that already |
 | Menus of a program's button | Our menus, in Fluent's look | Jump lists need the lists of recent files of every program first |
 
-Where a size of these parts has to come from Windows 10 (the notification area's spacing, a second row, the width of the Start menu's list) it stays open until Windows 10 is measured. That concerns step 2 at the notification area and
-step 3 at the list; step 1 does not need it.
+Two sizes of these parts stay open, because Windows 10's are not measured: a second row and the width of the Start menu's list. They concern step 2 and step 3; step 1 does not need them.
 
 ## 3. Who draws what
 
