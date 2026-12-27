@@ -97,8 +97,12 @@ ignores the saved search it is given.
 
 `SHFindFiles` opens `explorer.exe ::{E17D4FC0-...},"folder"`: Search on the page for all files, with that folder under "Look in". "Search..." on a
 folder of the Start menu and in the Start button's menu (the user's Start Menu folder) use it. A folder without a path (My Computer) and one that is
-gone are left out, and Search opens as from the Start menu. A folder's own menu in a folder window has no "Search..." yet. Check:
-`scripts/wexbuild-root/x11-search-folder.sh`.
+gone are left out, and Search opens as from the Start menu. Check: `scripts/wexbuild-root/x11-search-folder.sh`.
+
+"Search..." in the menu of a folder or drive in a folder window is the verb `find` of the classes Folder and Drive (`wine.inf`), also for a program
+that asks for it with ShellExecute. It is not there for several items at once, for a virtual folder, or with the policy NoFind. The icons of the
+desktop (folders, My Documents, My Computer) have it from the shell. "Open" stays the first and the default command. Missing: "Search for
+Computers..." of My Network Places.
 
 **Phase 3, only if programs need it**: the Vista+ APIs (`ISearchFolderItemFactory`, `search-ms:`, structured query,
 the Windows Search OLE DB provider). Wine has none of them; this is a large separate project.

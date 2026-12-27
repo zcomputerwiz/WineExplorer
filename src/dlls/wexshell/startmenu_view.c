@@ -1743,7 +1743,7 @@ static void launch_start_client(const WCHAR *category, const WCHAR *fallback_fil
 
 /* "Search..." on a folder: Search, with that folder to look in. One without a path (My Computer) has Local Hard Drives there, as
  * Search in its window has. */
-static void search_folder(int csidl)
+void startmenu_search_folder(int csidl)
 {
     LPITEMIDLIST pidl = NULL;
 
@@ -1769,7 +1769,7 @@ static void run_start_command(UINT cmd, HWND tray)
         { STARTMENU_CMD_HELP,         L"hh.exe", NULL },
         { STARTMENU_CMD_CATALOG,      L"iexplore.exe", L"http://go.microsoft.com/fwlink/?LinkId=374" },
         { STARTMENU_CMD_UPDATE,       L"wupdmgr.exe", NULL },
-        /* the Search Companion ("Search..." on a folder: search_folder) */
+        /* the Search Companion ("Search..." on a folder: startmenu_search_folder) */
         { STARTMENU_CMD_SEARCH,       L"explorer.exe", L"::{e17d4fc0-5564-11d1-83f2-00a0c90dc849}" },
         { STARTMENU_CMD_SEARCH_COMPUTERS, L"explorer.exe", L"::{e17d4fc0-5564-11d1-83f2-00a0c90dc849}" },
     };
@@ -3070,7 +3070,7 @@ static void panel_context_menu(HWND hwnd, int hit, POINT screen)
         break;
     case PCM_SEARCH:
         startmenu_view_hide();
-        search_folder(csidl);
+        startmenu_search_folder(csidl);
         break;
     case PCM_SHOWDESK:
         shellfolder_set_on_desktop(csidl, !shellfolder_on_desktop(csidl));
@@ -3916,7 +3916,7 @@ static LRESULT CALLBACK startbutton_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
             break;
         }
         case IDM_STARTBTN_SEARCH:
-            search_folder(CSIDL_STARTMENU);
+            startmenu_search_folder(CSIDL_STARTMENU);
             break;
         case IDM_STARTBTN_PROPERTIES:
             taskbar_props_show(hwnd);

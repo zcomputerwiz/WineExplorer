@@ -184,7 +184,7 @@ See [WEXDEV.md](WEXDEV.md) for exact commands, overrides, dependencies and accep
     (`.dirty`) gets none, because an update knows new files by their time (`wine.inf`'s, in `wineboot`). The check, about 2 minutes:
     `BUILD_DIR=... bash installer/tests/test-packages-twice.sh`. It packs one Wine build twice. Wine itself
     is built with its own commit's time (`scripts/lab/wex-make.sh`): the linkers write that into each DLL. In a tree that is built again, the
-    DLLs that did not change keep the time of the older commit; only builds from nothing are the same.
+    DLLs that did not change keep the time of the older commit. So a build that is to be compared starts from nothing.
   - The ISO is built there as well, as root, from the clone:
     `WORK_DIR=/root/iso-build OUT_ISO=/root/out/NAME.iso bash installer/build-iso.sh --clean [--vintner=DIR]`.
     It needs live-build, debootstrap, squashfs-tools, xorriso, mtools, msitools, zstd, unzip, the textsetup libraries
