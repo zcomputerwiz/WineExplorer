@@ -711,6 +711,28 @@ def access_acl(mode, named):
 DEFAULT_ACL = acl([(1, 7, UNDEFINED), (4, 7, UNDEFINED), (8, 7, GID), (16, 7, UNDEFINED), (32, 5, UNDEFINED)])
 
 
+def drop_stored_descriptor(path):
+    # B369 step 3 (docs/STORED_FILE_DESCRIPTORS.md): a stored descriptor is bound to the owner and the mode it was
+    # written for. One planted for the owner or mode that this pass is about to give (somebody who could write the file
+    # before) would become valid, and a user's server trusts session 0's files by ownership: the pass removes it wherever
+    # it changes an owner, a mode or the access ACL
+    try:
+        os.removexattr(path, 'user.WINESD')
+    except OSError as error:
+        if error.errno not in (errno.ENODATA, errno.EOPNOTSUPP):
+            raise
+
+
+def access_acl_of(path):
+    # the access ACL (who may write the inode besides owner and group), None without one
+    try:
+        return os.getxattr(path, ACCESS)
+    except OSError as error:
+        if error.errno not in (errno.ENODATA, errno.EOPNOTSUPP):
+            raise
+        return None
+
+
 def strip(path, directory):
     for name in (ACCESS, DEFAULT) if directory else (ACCESS,):
         try:
@@ -756,8 +778,11 @@ def fix(dirfd, name, rel, kind):
     """kind: root, hive, dir, file, private (owner, mode, ACL), chown (owner only) or top (the same, but not what is
     session 0's account's)."""
     fd = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=dirfd)
+    st = acl_before = None
     try:
         st = os.fstat(fd)
+        if stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode):
+            acl_before = access_acl_of('/proc/self/fd/%d' % fd)
         if stat.S_ISLNK(st.st_mode):
             # the link itself (as chown -h did; never its target): fchownat(fd, "", AT_EMPTY_PATH). In a folder open to
             # users a user's link stays its maker's, and one of ours belongs to the folder's owner: with
@@ -832,7 +857,15 @@ def fix(dirfd, name, rel, kind):
             strip(path, False)
             die(show(rel) + ' got another name while its permissions were set; run the setup again')
     finally:
-        os.close(fd)
+        try:
+            if st is not None and (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
+                now = os.fstat(fd)
+                # an ACL that alone let somebody else write (strip, set_acl) counts as an owner or mode does
+                if ((now.st_uid, now.st_gid, stat.S_IMODE(now.st_mode)) != (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)) or
+                        access_acl_of('/proc/self/fd/%d' % fd) != acl_before):
+                    drop_stored_descriptor('/proc/self/fd/%d' % fd)
+        finally:
+            os.close(fd)
 
 
 def desktop_ini(dirfd, rel):
@@ -1096,6 +1129,29 @@ def strip(fd, directory):
                 raise
 
 
+def permissions(fd):
+    st = os.fstat(fd)
+    try:
+        access = os.getxattr('/proc/self/fd/%d' % fd, ACCESS)
+    except OSError as error:
+        if error.errno not in (errno.ENODATA, errno.EOPNOTSUPP):
+            raise
+        access = None
+    return st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode), access
+
+
+def drop_if_changed(fd, before):
+    # B369 step 3: a stored descriptor planted for the owner, mode or ACL given here would become valid (as in the
+    # permission pass, drop_stored_descriptor)
+    if permissions(fd) == before:
+        return
+    try:
+        os.removexattr('/proc/self/fd/%d' % fd, 'user.WINESD')
+    except OSError as error:
+        if error.errno not in (errno.ENODATA, errno.EOPNOTSUPP):
+            raise
+
+
 def open_dir(name, dirfd, create=False):
     try:
         return os.open(name, FLAGS, dir_fd=dirfd)
@@ -1111,9 +1167,11 @@ def open_dir(name, dirfd, create=False):
 
 
 def set_dir(fd, mode):
+    before = permissions(fd)
     os.fchown(fd, UID, GID)
     os.fchmod(fd, mode)
     strip(fd, True)
+    drop_if_changed(fd, before)
 
 
 def remove_all(dirfd):
@@ -1149,9 +1207,11 @@ def fix_files(dfd, names):
                 os.unlink(name, dir_fd=dfd)
                 print('  removed (not a file or directory, or a file with more than one name): ' + name)
                 continue
+            before = permissions(fd)
             os.fchown(fd, UID, GID)
             os.fchmod(fd, 0o644)
             strip(fd, False)
+            drop_if_changed(fd, before)
         finally:
             os.close(fd)
 
@@ -1172,6 +1232,7 @@ for top in ('GroupPolicy', 'GroupPolicyUsers'):
     if top == 'GroupPolicy':
         spool = open_dir('Spool', topfd, create=True)
         remove_all(spool)
+        before = permissions(spool)
         os.fchown(spool, UID, GID)
         os.fchmod(spool, 0o2770)
         strip(spool, True)
@@ -1183,6 +1244,7 @@ for top in ('GroupPolicy', 'GroupPolicyUsers'):
                     raise
                 print('Warning: the file system of the machine root has no POSIX ACLs', file=sys.stderr)
                 break
+        drop_if_changed(spool, before)
         os.close(spool)
     os.close(topfd)
 os.close(system32)

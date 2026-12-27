@@ -13390,3 +13390,80 @@ Jobs that several of our programs did each in their own way, with one owner now.
 - `include/wine/wex_evtlog_write.h` (new, in `include/Makefile.in`): `wex_evtlog_write`, an event written straight to the EventLog service,
   with a wait for a busy one and an error for the caller. `wexmsiserver` and msi's SYSTEM host (`dlls/msi/syshost.c`, `host_audit`) had a
   copy each that gave up when the pipe was busy. Test: `scripts/evtlog-write-check.sh`.
+
+## server, ws2_32, ntdll: files for tokens with restricting SIDs or a deny-only user (B369, Wine branch `claude/sandbox-files`, 2026-12-25)
+
+- `server/token.c` (`token_is_confined`, `current_is_confined`): a token with restricting SIDs or a deny-only user, the thread's or else the process's.
+  `check_object_access` judges a file or folder (`object_is_disk_file`) against `get_sd()` for such a token; before, a file object without a descriptor granted
+  everything, also to a duplicate with more rights and to `MAXIMUM_ALLOWED`.
+- `server/fd.c` (`open_fd`, `confined_*`): for such a token, what the name leads to is pinned with `O_PATH` and checked before any change; `DELETE` and
+  `FILE_READ_ATTRIBUTES` also through the folder (`FILE_DELETE_CHILD`, `FILE_LIST_DIRECTORY`); a new entry is made below the checked folder with `O_EXCL`; the
+  descriptor must be the checked inode; no second chances (link replacing, `sysrun_open_link`, `open_for_owner`); a handle that may neither read nor write gets an
+  `O_PATH` descriptor. `server/file.c` (`create_file`) gives the first handle what `open_fd` granted (`fd_confined_access`).
+- `server/fd.c` (`confined_set_fd_name`, `set_fd_name_info`): a rename needs `DELETE` on the handle; the new folder must let the token add and a replaced entry
+  must let it delete; both folders are pinned and both leaves compared again; `RENAME_NOREPLACE` where nothing is replaced.
+- `server/e1s_profile.c` (`fd_getxattr`): attributes also through an `O_PATH` descriptor (its `/proc` name).
+- `dlls/ws2_32/socket.c` (`load_provider`): the first socket of a process opens `system32\mswsock.dll` under the effective token, as Windows loads its provider;
+  only access denied fails it (`WSAEPROVIDERFAILEDINIT`), success is kept.
+- `dlls/ntdll/unix/file.c` (`xattr_fget`): an `O_PATH` descriptor's attributes through its `/proc` name, only after `EBADF`.
+- `server/process.c` (`new_process`, `process_startup_handle_given`), `server/fd.c` (`confined_startup_open`): until a process has started, its loader's opens for
+  reading or running are judged as its creator's token, kept in `process->startup_token`; any handle to the starting process with more than query and synchronize
+  rights that another process gets (`open_process`, `get_next_process`, `duplicate_handle`) drops it. `server/handle.c` calls it after a duplicate.
+- `server/fd.c` (`is_dir_empty`): an `O_PATH` descriptor is listed by opening the folder again through it, only after `fdopendir` fails with `EBADF`.
+- `server/fd.c` (`confined_entry_access`): what a folder adds only from the folder that holds the pinned inode by the name's last component (not empty, `.` or `..`,
+  not a link); a rename's replaced entry is asked of the pinned destination folder. `DECL_HANDLER(ioctl)`, `reparse_rename`: a confined token sets or removes a
+  reparse point only with `FILE_WRITE_DATA` or `FILE_WRITE_ATTRIBUTES` on the handle, and those renames never replace an entry. `confined_open_prepare`:
+  `ACCESS_SYSTEM_SECURITY` on a new entry needs `SeSecurityPrivilege` (`token_system_security_enabled`, now exported). `confined_create_file`/`_dir`:
+  `sysrun_note_fd( fd, 0 )`.
+- `server/process.c` (`startup_creator`, `startup_rule_end`): handles given to the creator of a starting process do not end its loader's rule.
+- `server/handle.c` (`narrow_inherited_handles`): an inherited handle to a starting process ends its loader's rule. `server/fd.c` (`reparse_rename`): a confined
+  rename needs the name to lead to the handle's file; sets only errno (`set_reparse_point` now reports a failed rename). `is_dir_empty`: errno saved before `close()`.
+- Everybody else: the same path and system calls as before, apart from the one open of the provider. Design and limits: `docs/SANDBOX_STEP_B.md`.
+- Tests: advapi32:security `test_restricted_token_files`, `test_restricted_token_dup`, `test_restricted_token_requests`,
+  `test_restricted_token_startup`; ws2_32:sock
+  `test_restricted_token_socket`.
+
+## server, wineboot, userenv: stored descriptors for confined tokens, labels (B369 step 3, Wine branch `claude/sandbox-sd-step3`, 2026-12-26, local only)
+
+Design and results: `docs/STORED_FILE_DESCRIPTORS.md`, "Step 3". Ordinary programs are still checked against the descriptor made
+from the mode; what changes for them is the read-back (users' servers now store descriptors too) and the parent probe at a create.
+
+- `server/stored_sd.c`: a per-user key `wexsd.key` in the prefix, made by the user's server at the first store; users' servers
+  store and read back descriptors of the user's own files. Header version 2 binds the file system by `f_fsid` (`st_dev` where it
+  is 0); version 1 is still read. `stored_sd_inherited` is the one place that decides what a confined token is judged by besides
+  a file's own stored descriptor: an entry with no attribute and one link takes what it would inherit from the nearest folder
+  above with a valid one (through folders of the user that others cannot write and that have no ACL, same device, at most 16
+  levels); anything else gets the mode's descriptor.
+- `server/stored_sd.c` (`trusted_by_ownership`): a user's server started by the launcher reads, without the MAC, the stored
+  descriptor of a file of session 0's account that the user cannot have written: the user is not root, the user's account is
+  not in the system group (group database), and only the owner and the system group may write it (mode and POSIX ACL).
+- `server/token.c`, `server/fd.c`, `server/stored_sd.c`: a token below Medium counts as confined. Its label check uses the
+  stored descriptor's label; no label counts as Medium with no write up (write, attributes, delete, descriptor, adding to a
+  folder, `FILE_DELETE_CHILD`), `MAXIMUM_ALLOWED` gives the smaller mask, `DELETE` through the folder is not added against the
+  object's own label, and a hard link to a file whose label it may not write is refused. The label is the only part of a SACL
+  that is stored; it is inherited like the DACL, also from a folder that passes on no DACL ACE (the entry's DACL is then the
+  mode's), and what a token below Medium makes gets its own level. `server/file.c`, `server/change.c` (`file_set_sd`,
+  `dir_set_sd`): a label above the caller's level is refused (`STATUS_INVALID_LABEL`) unless `SeRelabelPrivilege` is enabled.
+- `server/fd.c` (`set_fd_name`): before an entry without a stored descriptor is renamed or linked into a folder that has a valid
+  one or would hand one down, it gets the mode's descriptor (`stored_sd_before_move`, by the walk of `stored_sd_inherited`,
+  `stored_sd_above`, which goes up by `..` from a first folder checked to hold the entry).
+- `server/fd.c`, `server/stored_sd.c`: the key's inode, its name in the prefix, `DELETE` through its folder and renames or links
+  onto it are refused to every confined token.
+- `server/protocol.def` (`set_low_folders`, appended at the end; protocol number kept), `server/fd.c`, `server/stored_sd.c`:
+  the Low OI CI label on `AppData\LocalLow`, `Local\Temp\Low`, `Local\Microsoft\Windows\INetCache\Low` and each package's `AC`
+  and `AC\Temp`, walked by the server from an open profile or package folder, one component at a time without links or reparse
+  points, stored on the open folder. `programs/wineboot/wineboot.c` makes the folders and asks at every logon;
+  `dlls/userenv/userenv_main.c` (`CreateAppContainerProfile`) makes `AC\Temp` and asks for the new package;
+  `DeleteAppContainerProfile` removes `AC\Temp`.
+- WineExplorer scripts: `scripts/setup-machine-root.sh` (the permission pass and the Group Policy stores) removes `user.WINESD`
+  wherever it changes an owner, a mode or the access ACL, `scripts/wex-components.py` (the fonts pass) where it changes the
+  group or the mode.
+- `server/accounts.c` (`account_in_group`), `server/registry.c` (`user_is_administrator`): one question of the group database
+  for a member, used by the account map, the administrator check and trust by ownership.
+- `server/token.c`: the label walk of `token_access_check` becomes `sd_get_label()` (the first label that is not
+  inherit-only, as Windows honours one) and `label_policy_denied()`, shared with the file check; `sd_check_new_object` uses
+  `token_may_label`. `server/sysrun.c`: `is_trusted_owner` is exported as `sysrun_is_trusted_owner`, with
+  `sysrun_owner_says_system` for trust by ownership. The write bits (the read-only attribute) are not part of a stored
+  descriptor's binding.
+- Tests: advapi32:security `test_stored_sd_confined`, `test_low_integrity_files`, `test_stored_sd_key`,
+  `test_low_known_folders`; userenv:userenv (the AC label); `scripts/test_b3_machine_root.sh` (`b3_stored_descriptor_removed`).
