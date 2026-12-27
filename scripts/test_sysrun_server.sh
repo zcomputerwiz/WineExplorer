@@ -8477,8 +8477,8 @@ sleep 7
 ! grep -q '"v"="acked"' "$UREG" || fail "a failed save wrote user.reg"
 rmdir "/home/$STD/.wine/user.reg.wex-session0"
 [ ! -e "/home/$STD/.wine/user.reg.wex-session0" ] || fail "the save test's stand-in for the temporary file is still there (the snapshot does not see it: SNAP_TEMPS)"
-sleep 7
-grep -q '^"v"="acked"' "$UREG" || fail "session 0 did not send the hive again after a failed save"
+until_true 60 grep '^"v"="acked"' "$UREG" >/dev/null ||
+    { tail -20 "$UREG" >&2; fail "session 0 did not send the hive again after a failed save"; }
 el_down "$STD"
 ok st_a_failed_save_of_the_user_hive_is_sent_again
 # a server that the user starts without the launcher is no client of session 0 (session 0 serves launcher-started
@@ -8486,9 +8486,13 @@ ok st_a_failed_save_of_the_user_hive_is_sent_again
 # with the reason instead of running on an empty machine registry, and session 0 never sees it
 S0_LINES="$(wc -l < "$ROOT/session0.log")"
 prefix_server_env "$STD" -p 30 >/dev/null 2>"$ROOT/s0link-plain.err" &
-sleep 2
-[ -z "$(server_pid "$STD")" ] && grep -q "cannot open the machine hive $M/system.reg" "$ROOT/s0link-plain.err" ||
-    { cat "$ROOT/s0link-plain.err" >&2; fail "a server started without the launcher ran without the machine's hives"; }
+s0link_plain_gone()
+{
+    [ -z "$(server_pid "$STD")" ] &&
+        grep "cannot open the machine hive $M/system.reg" "$ROOT/s0link-plain.err" >/dev/null
+}
+until_true 30 s0link_plain_gone ||
+    { cat "$ROOT/s0link-plain.err" >&2; fail "a server started without the launcher ran without the machine's hives (server_pid: [$(server_pid "$STD")])"; }
 # (session 0's own lines; X0's "x0:" lines name the uid of earlier servers that end meanwhile)
 ! tail -n +"$((S0_LINES + 1))" "$ROOT/session0.log" | grep -a '^session0: ' | grep -q "uid $(id -u "$STD")" ||
     fail "session 0 registered a server started without the launcher"
