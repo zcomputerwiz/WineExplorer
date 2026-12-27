@@ -6,6 +6,15 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## server: no access check for the server's own wait handles (B430, Wine branch `claude/b430-wait-handles-wine`, 2026-12-27)
+
+* `server/async.c` (`create_request_async()`, the cancel wait in `cancel_process_async()`), `server/completion.c` (`create_completion_wait()`) and
+  `server/fd.c` (`lock_fd()`): the wait handle of an object the server makes for a request is allocated with `alloc_handle_no_access_check()`.
+  With elevation enforced, `check_object_access` refuses every thread token below impersonation level, so a thread impersonating at
+  Identification level could no longer read or write a pipe, wait for a file lock or a completion port on handles it already held. Windows
+  lets all of these go (measured on Windows 11); the caller opens nothing there.
+* Tests: `test_identification_io` in `dlls/kernel32/tests/pipe.c`; `test_impersonate_level_rules` case 2 passes again with enforcement.
+
 ## server, kernelbase, ntdll: only the known places have a 32-bit registry view (BXSRV-56, BXSRV-57, Wine branch `claude/one-view-wine`, 2026-12-27)
 
 * `server/registry.c`: `key_has_wow_view()`, new. `key_link_name` makes a `Wow6432Node` the 32-bit view of its parent only when the parent is `HKLM\Software`, `HKLM\Software\Classes` or a
