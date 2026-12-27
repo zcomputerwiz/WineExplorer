@@ -12,6 +12,8 @@
 # Stand-ins, in a mount namespace of the script's own (needs root): accountsd-fake-bus.py for AccountsService and logind on a
 # private bus, user-accounts-probe.exe for the accounts service of session 0, fake-passwd.sh bound over /usr/bin/passwd, a script
 # in place of wex-protect-blank, a copy of /etc/group, and of /etc/passwd with another home for root. The machine is not changed.
+# netapi32 asks the server whether there is a session 0, and here is none: a netapi32.dll made with WEX_NETAPI_LAB_TEST, which reads the
+# stand-in's pipe from the registry, lies over the build's (64-bit, in this namespace only; a shipped one never reads that value).
 # Not covered: the elevation prompt and polkit's (an installed machine), "Browse for more pictures", the logon screen.
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). Last line: PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
@@ -26,7 +28,7 @@ export WINEPREFIX=${WINEPREFIX:-/root/uacheck-pfx}
 . "$SELF_DIR/wexbuild-root/lib-lab-tools.sh"
 own_x11_dir "$@"
 need_tools Xvfb xdotool import python3 dbus-daemon x86_64-w64-mingw32-gcc
-rm -rf "$OUT/pw" "$OUT"/fake.log* "$OUT"/service.log* "$OUT/display" "$OUT"/*.png "$OUT/commands"; mkdir -p "$OUT/pw"
+rm -rf "$OUT/pw" "$OUT"/fake.log* "$OUT"/service.log* "$OUT/display" "$OUT"/*.png "$OUT/commands" "$OUT/netapi"; mkdir -p "$OUT/pw" "$OUT/netapi"
 x86_64-w64-mingw32-gcc -municode -O2 -Wall -I"$SELF_DIR/../src/include" -o "$OUT/probe.exe" "$SELF_DIR/user-accounts-probe.c" \
     -luser32 >"$OUT/build.log" 2>&1 || tool_failed user-accounts-probe.exe "$OUT/build.log"
 
@@ -50,6 +52,16 @@ mount --bind "$OUT/passwd" /usr/bin/passwd && mount --bind "$OUT/group" /etc/gro
 [ -d /usr/local/libexec ] && LIBEXEC=/usr/local/libexec || LIBEXEC=/usr/local
 mount -t tmpfs tmpfs $LIBEXEC && mkdir -p /usr/local/libexec/wineexplorer &&
     cp "$OUT/protect" /usr/local/libexec/wineexplorer/wex-protect-blank || { echo "FAIL no private wex-protect-blank"; exit 1; }
+
+# the build's own commands for netapi32.dll as if wexaccounts.c had changed, with their two results elsewhere
+NETAPI=dlls/netapi32/x86_64-windows
+(cd "$W" && make --no-print-directory -n -W "$(sed -n 's/^srcdir *= *//p' Makefile | head -1)/dlls/netapi32/wexaccounts.c" $NETAPI/netapi32.dll) >"$OUT/netapi/make" 2>&1
+sed -E "s#(^|[[:space:]])$NETAPI/wexaccounts\.o#\1$OUT/netapi/wexaccounts.o#g; s#-o $NETAPI/netapi32\.dll#-o $OUT/netapi/netapi32.dll#g;
+    s#(-o $OUT/netapi/wexaccounts\.o)#-DWEX_NETAPI_LAB_TEST \1#" "$OUT/netapi/make" >"$OUT/netapi/commands"
+if ! grep -q WEX_NETAPI_LAB_TEST "$OUT/netapi/commands" || ! (cd "$W" && bash -e "$OUT/netapi/commands") >>"$OUT/netapi/make" 2>&1; then
+    tool_failed "netapi32.dll for the test" "$OUT/netapi/make"
+fi
+mount --bind "$OUT/netapi/netapi32.dll" "$W/$NETAPI/netapi32.dll" || { echo "FAIL no private netapi32.dll"; exit 1; }
 
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINE_X11_RETAIN_DESKTOP=1 TZ=UTC
 export LC_ALL=C.UTF-8
@@ -94,6 +106,7 @@ lab_step boot ./wine wineboot -i; timeout 60 ./server/wineserver -w
 lab_step reg-x11 ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d x11 /f
 # the prefix's own accounts service would own the pipe names first
 lab_step reg-svc ./wine reg add 'HKLM\System\CurrentControlSet\Services\wexaccounts' /v Start /t REG_DWORD /d 4 /f
+lab_step reg-pipe ./wine reg add 'HKLM\Software\WineExplorer\AccountsTest' /v Pipe /t REG_SZ /d '\\.\pipe\WexSession0\accounts' /f
 ./server/wineserver -k; sleep 2
 (timeout 1800 ./wine "Z:$OUT/probe.exe" serve "Z:$OUT/commands" "Z:$OUT/service.log" root:admin carol dave >/dev/null 2>&1 &)
 till 160 'grep -qx ready "$OUT/service.log" 2>/dev/null' || { echo "FAIL the accounts service stand-in does not start"; exit 1; }
