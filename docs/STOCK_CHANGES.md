@@ -13924,3 +13924,11 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
 - `server/signal.c` (`do_sigsegv`, `init_signals`): after "wineserver crashed" come the signal, the address, the thread, the number of the request and a
   backtrace (glibc only). The handler has a stack of its own, so a full stack is reported as well, and it takes SIGBUS, SIGILL and SIGFPE too. As before it is
   there only while core dumps are off.
+
+## winver: WineExplorer's version (Wine branch `claude/winver-release`, 2026-12-27, OS-153)
+
+* `programs/winver/winver.c`: the box has a second line, "WineExplorer 1.0 Preview (Build 1276)", between Wine's version and "Running
+  on", from `WexReleaseGet` of `wexhost.dll` (batch 1276; the same text as in System Properties). It is looked up when winver runs, as
+  `shell32` does for `wexhost`: without WineExplorer, or without a release file, the box is Wine's own. `struct wex_release` is a copy of
+  `WEX_RELEASE` in `src/include/wexhost.h`; both change together.
+* Test: `scripts/winver-check.sh`, 64 and 32 bit.
