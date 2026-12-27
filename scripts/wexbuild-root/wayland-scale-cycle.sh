@@ -189,6 +189,7 @@ fi
 touch "$WINEPREFIX/drive_c/scale.stop"
 [ -n "$RESNAP" ] && pkill -9 -f "$R/resnap-client" 2>/dev/null
 stop_mine
+watch_lines "$OUT/comp.log"
 kill $CPID 2>/dev/null; wait $CPID 2>/dev/null
 rm -rf "$R"
 [ "$RC" = 0 ] && echo "PASS the windows keep their top left and follow the scale through live scale changes" \

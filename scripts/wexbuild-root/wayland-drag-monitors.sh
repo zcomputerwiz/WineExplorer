@@ -38,7 +38,7 @@ cat >"$R/cfg/rc.xml" <<'END'
 END
 "$COMP" -C "$R/cfg" >"$OUT/comp.log" 2>&1 &
 CPID=$!
-finish() { (cd "$W" && ./server/wineserver -k); kill $CPID 2>/dev/null; }
+finish() { watch_lines "$OUT/comp.log"; (cd "$W" && ./server/wineserver -k); kill $CPID 2>/dev/null; }
 trap finish EXIT
 till() { local i; for i in $(seq "$1"); do eval "$2" && return 0; sleep 0.5; done; return 1; }
 till 40 '[ -S "$R/wex-shell-0" ]' || { echo "FAIL no compositor"; head "$OUT/comp.log"; exit 1; }

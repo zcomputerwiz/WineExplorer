@@ -39,7 +39,7 @@ gcc -shared -fPIC -o "$OUT/output-damage-log.so" "$SELF_DIR/../output-damage-log
     "$PROBE_CC" -municode -o "$OUT/small-damage-probe.exe" "$SELF_DIR/../small-damage-probe.c" -lgdi32 -luser32 || exit 2
 OUTPUT_DAMAGE_LOG=$OUT/damage.txt LD_PRELOAD=$OUT/output-damage-log.so "$COMP" -C "$R/cfg" >"$OUT/comp.log" 2>&1 &
 CPID=$!
-finish() { (cd "$W" && ./server/wineserver -k); kill $CPID 2>/dev/null; rm -rf "${WINEPREFIX:?}" "${R:?}"; }
+finish() { watch_lines "$OUT/comp.log"; (cd "$W" && ./server/wineserver -k); kill $CPID 2>/dev/null; rm -rf "${WINEPREFIX:?}" "${R:?}"; }
 trap finish EXIT
 till() { local i; for i in $(seq "$1"); do eval "$2" && return 0; sleep 0.5; done; return 1; }
 till 40 '[ -S "$R/wex-shell-0" ]' || { echo "FAIL no compositor"; head "$OUT/comp.log"; exit 1; }
