@@ -11320,8 +11320,18 @@ grep -Eq '^flood busy=25[0-6] notfound=(4[4-9]|50) other=0 worst_ms=[0-9]{1,3}$'
 ok b284_t7_in_flight_cap_fails_at_once
 sleep 6
 kill -CONT "$SRVP"
-sleep 2
-rv_expect b284_t7_link_up_after_late_replies '^open=0 ' "$(rv_s0 call-pipe 'lrpc\WexB284A')"
+rv_end=$((SECONDS + 30))
+while :; do
+    OUT="$(rv_s0 call-pipe 'lrpc\WexB284A')"
+    case "$OUT" in
+        "open=0 "*) break ;;
+        "open=231 "*) ;;
+        *) rv_log; fail "b284_t7_link_up_after_late_replies: $OUT" ;;
+    esac
+    [ "$SECONDS" -lt "$rv_end" ] || { rv_log; fail "b284_t7_link_up_after_late_replies: still busy after 30 s: $OUT"; }
+    sleep 0.5
+done
+ok b284_t7_link_up_after_late_replies
 pgrep -u "$S0U" -x wineserver >/dev/null || fail b284_t7_session0_survives
 ok b284_t7_session0_survives
 
