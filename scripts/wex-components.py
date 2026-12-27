@@ -3949,10 +3949,15 @@ def uwp_xaml_remove_directory(machine, arch):
 
 def uwp_xaml_rollback(machine, arches, classes, wine):
     """After a failed unpack, registration or verification: best effort, never masking the original error."""
+    for view in UWP_XAML_VIEWS.values():                    # each by itself: one that fails does not keep the other
+        try:
+            uwp_xaml_unregister_view(wine, view, classes)
+        except Exception as error:
+            print(f'UWP XAML rollback: registry cleanup failed ({view}): {error}', file=sys.stderr)
     try:
-        uwp_xaml_unregister(wine, classes)
+        wine.wait_idle()
     except Exception as error:
-        print(f'UWP XAML rollback: registry cleanup failed: {error}', file=sys.stderr)
+        print(f'UWP XAML rollback: waiting for Wine failed: {error}', file=sys.stderr)
     for arch in ([arches] if isinstance(arches, str) else arches):
         try:
             uwp_xaml_remove_directory(machine, arch)
