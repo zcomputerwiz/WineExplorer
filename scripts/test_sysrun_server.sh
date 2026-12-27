@@ -7041,8 +7041,9 @@ wam7_none; el_down "$ADM"   # its holder has the desktop: the shell comes first
 wine_as "$ADM" reg add 'HKCU\Software\Wine\Explorer\Desktops\Default' /v EnableShell /t REG_DWORD /d 1 /f >/dev/null 2>&1 ||
     wam7_fail "wam: the EnableShell key"
 WAM_DEBUG="$WAM_DEBUG,+wexstart,trace+webcore"
-wam7_env 280 "$BUILD/wine" explorer.exe /desktop=Default,1280x800 /shell > "$ROOT/wam7-shell.log" 2>&1 & sleep 15
-pgrep -u "$ADM" -f 'C:.windows.system32.explorer.exe /desktop=Default' > /dev/null || { tail -20 "$ROOT/wam7-shell.log" >&2; wam7_fail "wam: no shell"; }
+wam7_env 280 "$BUILD/wine" explorer.exe /desktop=Default,1280x800 /shell > "$ROOT/wam7-shell.log" 2>&1 &
+until_true 30 pgrep -u "$ADM" -f 'C:.windows.system32.explorer.exe /desktop=Default' >/dev/null ||
+    { tail -20 "$ROOT/wam7-shell.log" >&2; ps -u "$ADM" -o pid,args >&2; wam7_fail "wam: no shell"; }
 el_up "$ADM"
 wam7_elevated c7_wam_shell "/home/$ADM/wexel/wam7-5.log"
 wam7_result "no broker, the user's shell, elevated program" "/home/$ADM/wexel/wam7-5.log" ||
