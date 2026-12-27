@@ -172,8 +172,11 @@ unhandled `NotImplementedException`. No window content yet.
 (`IHttpClientFactory.Create`); `DefaultRequestHeaders`; the header collection queried for `IMap<String, String>`; `HasKey("Referer")`; `Insert("Referer", ...)`.
 No request was sent, no other header set through the typed properties, and `HttpRequestMessage` was not asked for.
 
-Seen on the way and open: `Windows.UI.Xaml.Media.XamlLight`, `Windows.ApplicationModel.Store.Preview.InstallControl.AppInstallManager`,
-`Windows.UI.Notifications.BadgeUpdateManager` and `Windows.ApplicationModel.PackageCatalog` do not exist (none ends it so far); boxed `Thickness`; setters of some of the application's own classes
+**2026-12-26** (batch 1275's Wine with `claude/store-classes-2`, XamlShim 0.3.34, a network that leads nowhere): the Store stays open and shows its title bar, the search box and the frame of its first
+page with a loading ring. It has sent no request and asked for no name. Without the classes of that branch the window stays empty. What the ring waits for is not known; it is not the network
+(the ring stays without a network card too, where Windows 10 shows "Check your connection" after 10 s).
+
+Seen on the way until 2026-12-23 and not looked at again since: `Windows.UI.Xaml.Media.XamlLight` did not exist; boxed `Thickness`; setters of some of the application's own classes
 answer "not implemented"; Win2D's `CanvasAnimatedControl` and a panel of a control library are not found by the page reader.
 
 ## Where missing pieces come from
