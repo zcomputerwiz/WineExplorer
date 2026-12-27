@@ -12368,9 +12368,22 @@ grep -aqE 'x1lab: after the reply, object 0 has [1-9][0-9]* references' "$ROOT/s
 s0_wine "$X1P" event WexX1Z2 manual 0 "$X1SD" 1 | tr -d '\r' | grep -q '^event=PASS' ||
     fail "x1: session 0 stopped serving after the last reference went"
 ok x1_object_whose_last_reference_goes_after_the_reply_survives_wake_up
+X1LHN=0
+x1l_s0_hold()   # mode args...: session 0 holder, wait until it prints =PASS
+{
+    local out pid
+    X1LHN=$((X1LHN + 1))
+    out="$ROOT/x1l-hold-$X1LHN.out"
+    rm -f "$out"
+    s0_wine "$X1P" "$@" >"$out" 2>&1 &
+    pid=$!
+    x1l_hold_ready() { grep -E '^(event|mutex|sem)=' "$out" >/dev/null 2>&1 || ! kill -0 "$pid" 2>/dev/null; }
+    until_true 30 x1l_hold_ready || true
+    grep -E '^(event|mutex|sem)=PASS' "$out" >/dev/null 2>&1 ||
+        { cat "$out" >&2; kill "$pid" 2>/dev/null || true; fail "x1l_s0_hold ($*): holder did not create its object"; }
+}
 # G1
-s0_wine "$X1P" sem WexX1G 0 2 "$X1SD" 120 >/dev/null 2>&1 &
-sleep 4
+x1l_s0_hold sem WexX1G 0 2 "$X1SD" 120
 x0 "$(s0pid)" x1 delay 8000 >/dev/null
 x1l_bg "$ROOT/x1l-g.out" kill-waiter WexX1G 9000
 s0_wine "$X1P" sem-release WexX1G 1 0 | tr -d '\r' | grep -q '^sem-release=PASS' || fail "x1: session 0 could not release"
@@ -12380,8 +12393,7 @@ s0_wine "$X1P" query-sem WexX1G 1 2 | tr -d '\r' | grep -q '^query-sem=PASS' ||
     { s0_wine "$X1P" query-sem WexX1G 1 2 | tr -d '\r' >&2; fail x1_terminated_waiter_leaves_the_semaphore_count; }
 ok x1_terminated_waiter_leaves_the_semaphore_count
 # kernel APCs during a pending remote wait
-s0_wine "$X1P" event WexX1K manual 0 "$X1SD" 120 >/dev/null 2>&1 &
-sleep 4
+x1l_s0_hold event WexX1K manual 0 "$X1SD" 120
 X1W0="$(x0 "$(s0pid)" x1 waits | x0fld waits)"
 x1l_bg "$ROOT/x1l-k.out" wait WexX1K 30000 0
 X1KPID="$(tr -d '\r' < "$ROOT/x1l-k.out" | sed -n 's/^pid=//p' | head -1)"
@@ -12392,8 +12404,7 @@ ok x1_kernel_apc_sends_no_second_wait_for_a_pure_remote_wait
 s0_wine "$X1P" set WexX1K | tr -d '\r' | grep -q '^set=PASS' || fail "x1: session 0 could not set"
 x1l_done $X1BG "$ROOT/x1l-k.out" x1_waiter_gets_the_grant_after_kernel_apcs wait
 # a user APC racing a decided grant
-s0_wine "$X1P" event WexX1Y auto 0 "$X1SD" 120 >/dev/null 2>&1 &
-sleep 4
+x1l_s0_hold event WexX1Y auto 0 "$X1SD" 120
 x0 "$(s0pid)" x1 delay 15000 >/dev/null
 x1l_bg "$ROOT/x1l-y.out" apc-race WexX1Y 8000
 s0_wine "$X1P" set WexX1Y | tr -d '\r' | grep -q '^set=PASS' || fail "x1: session 0 could not set"
@@ -12402,10 +12413,9 @@ x0 "$(s0pid)" x1 delay 0 >/dev/null
 # step 5: a mixed wait-any whose local event wins while session 0's grant of the global object is decided (its reply
 # held): the grant goes back, so a semaphore's count is unchanged, an auto-reset event is still set, and an abandoned
 # mutex is still abandoned for the next waiter (A1)
-s0_wine "$X1P" sem WexX1MS 0 2 "$X1SD" 120 >/dev/null 2>&1 &
-s0_wine "$X1P" event WexX1ME auto 0 "$X1SD" 120 >/dev/null 2>&1 &
-s0_wine "$X1P" mutex WexX1MA free "$X1SD" 120 >/dev/null 2>&1 &
-sleep 4
+x1l_s0_hold sem WexX1MS 0 2 "$X1SD" 120
+x1l_s0_hold event WexX1ME auto 0 "$X1SD" 120
+x1l_s0_hold mutex WexX1MA free "$X1SD" 120
 x0 "$(s0pid)" x1 delay 15000 >/dev/null
 x1l_bg "$ROOT/x1l-ms.out" mixed WexX1MS lg local 30000 12000
 s0_wine "$X1P" sem-release WexX1MS 1 0 | tr -d '\r' | grep -q '^sem-release=PASS' || fail "x1: session 0 could not release"
