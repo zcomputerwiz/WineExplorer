@@ -3521,10 +3521,13 @@ ok c4_root_owned_image_needs_no_lease_and_user_owned_has_one
 # no lease can be taken: a writer has the file open (32), a file the user can write but does not own (665)
 el_clean; touch "$EL/approve.all"
 run_as "$ADM" cp "$ROOT/probes/wexelevate_probe64.exe" "/home/$ADM/wexel/lv.exe"
-run_as "$ADM" bash -c 'exec 3>>"$1"; sleep 25' _ "/home/$ADM/wexel/lv.exe" & WP=$!
-sleep 1
+LV_READY="/home/$ADM/wexel/lv.ready"; LV_STOP="/home/$ADM/wexel/lv.stop"
+rm -f "$LV_READY" "$LV_STOP"
+run_as "$ADM" bash -c 'exec 3>>"$1"; : > "$2"; while [ ! -e "$3" ]; do sleep 0.2; done' \
+    _ "/home/$ADM/wexel/lv.exe" "$LV_READY" "$LV_STOP" & WP=$!
+until_true 30 test -e "$LV_READY" || { kill "$WP" 2>/dev/null || true; fail "lease holder did not open lv.exe (no $LV_READY)"; }
 bp c4_image_open_for_writing_by_someone_fails_with_sharing_violation "$ADM" 64 run "$(winpath /home/$ADM/wexel/lv.exe)" 32 "$(winpath $EL/out.nolease)" -
-pkill -u "$ADM" -f 'sleep 25' || true; wait "$WP" 2>/dev/null || true
+: > "$LV_STOP"; wait "$WP" 2>/dev/null || true; rm -f "$LV_READY" "$LV_STOP"
 install -m 666 -o root -g root "$ROOT/probes/wexelevate_probe64.exe" "/tmp/wexelev/rootw.exe"
 bp c4_image_writable_by_the_user_but_not_owned_fails_with_file_system_limitation "$ADM" 64 run "$(winpath $EL/rootw.exe)" 665 "$(winpath $EL/out.nolease)" -
 [ ! -e "$EL/out.nolease" ] || fail "a request without a lease started a process"
