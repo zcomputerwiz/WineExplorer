@@ -162,6 +162,9 @@ wine:include/wine/appservice_broker.h   normalsuite
 scripts/test_safemode.py                py:scripts/test_safemode.py
 installer/tests/popup-check.py          py:installer/tests/test_popup_check.py
 installer/tests/test_popup_check.py     py:installer/tests/test_popup_check.py
+installer/tests/test-setup-stages.sh    sh:installer/tests/test-setup-stages.sh
+installer/tests/test-live-account.sh    sh:installer/tests/test-live-account.sh
+installer/textsetup/liveuser.*          sh:installer/tests/test-live-account.sh,image
 installer/tests/*                       py:scripts/test_safemode.py,py:installer/tests/test_copydirs.py,sh:installer/tests/test-setup-common.sh
 scripts/wex-greeter.sh                  py:scripts/test_safemode.py,chain
 scripts/lib/wex-common.sh               py:scripts/test_safemode.py,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,sh:scripts/test_gpupdate_users.sh,sh:scripts/test_domain_join.sh,sh:installer/tests/test-register-profiles.sh,normalsuite,chain
@@ -214,17 +217,21 @@ wine:include/wine/wex_evtlog_write.h    normalsuite
 scripts/evtlog-write-*                  none
 
 # what the image installs and boots
+installer/systemd/wex-setup*            py:scripts/test_safemode.py,sh:scripts/test_machine_root_change.sh,image
 installer/systemd/*                     chain
 installer/lightdm/*                     chain
 installer/live-build/*                  chain
 installer/polkit/*                      chain
 installer/dbus/*                        chain
-installer/scripts/wex-setup-common.sh   sh:installer/tests/test-setup-common.sh,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,image
-installer/scripts/wex-gui-setup.sh      sh:installer/tests/test-setup-common.sh,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,image
-installer/scripts/wex-oobe.sh           sh:installer/tests/test-setup-common.sh,image
+src/programs/setup/*                    sh:installer/tests/test-setup-stages.sh,image
+src/programs/oobe/*                     sh:installer/tests/test-setup-stages.sh,image
+installer/scripts/wex-setup-common.sh   sh:installer/tests/test-setup-common.sh,sh:installer/tests/test-setup-stages.sh,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,image
+installer/scripts/wex-gui-setup.sh      sh:installer/tests/test-setup-common.sh,sh:installer/tests/test-setup-stages.sh,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,image
+installer/scripts/wex-oobe.sh           sh:installer/tests/test-setup-common.sh,sh:installer/tests/test-setup-stages.sh,image
 installer/*                             image
 vintner/*                               chain
-scripts/setup-machine-root.sh           sh:scripts/test_wex_common.sh,sh:scripts/test_b3_machine_root.sh,normalsuite,chain
+scripts/test_machine_root_change.sh     sh:scripts/test_machine_root_change.sh
+scripts/setup-machine-root.sh           sh:scripts/test_wex_common.sh,sh:scripts/test_machine_root_change.sh,sh:installer/tests/test-setup-stages.sh,sh:scripts/test_b3_machine_root.sh,normalsuite,chain
 scripts/wex-session0-switch.sh          sh:scripts/test_wex_common.sh,normalsuite
 scripts/wex-boot1.py                    chain
 scripts/wex-bootmode.sh                 chain

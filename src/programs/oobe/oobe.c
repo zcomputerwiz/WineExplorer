@@ -165,6 +165,18 @@ static void ProvisionUsers(void)
 
     LogOobe("Provisioning user accounts via AccountsService...");
 
+    /* 0. Record automatic updates choice for wex-oobe.sh: before the accounts, after which a power cut does not begin OOBE again */
+    {
+        FILE *fup = fopen("Z:\\etc\\wineexplorer\\setup\\automatic-updates", "w");
+        if (!fup) fup = fopen("/etc/wineexplorer/setup/automatic-updates", "w");
+        if (fup) {
+            fprintf(fup, "%s\n", g_ctx.automatic_updates ? "on" : "off");
+            fflush(fup);
+            _commit(_fileno(fup));
+            fclose(fup);
+        }
+    }
+
     for (i = 0; i < g_ctx.user_count; ++i) {
         UserAccount *u = &g_ctx.users[i];
         DWORD err;
@@ -187,27 +199,9 @@ static void ProvisionUsers(void)
     for (i = 0; i < g_ctx.user_count; ++i)
         WexUserSetSession(g_ctx.users[i].name, "wine-explorer", autologin);
 
-    /* 3. Record automatic updates choice for wex-oobe.sh */
-    {
-        FILE *fup = fopen("Z:\\etc\\wineexplorer\\setup\\automatic-updates", "w");
-        if (!fup) fup = fopen("/etc/wineexplorer/setup/automatic-updates", "w");
-        if (fup) {
-            fprintf(fup, "%s\n", g_ctx.automatic_updates ? "on" : "off");
-            fclose(fup);
-        }
-    }
-
-    /* 4. Cleanup setup state */
-    LogOobe("Cleaning up temporary setup files and permissions...");
-    remove("Z:\\etc\\wineexplorer\\setup\\stage");
-    remove("/etc/wineexplorer/setup/stage");
-    remove("Z:\\etc\\wineexplorer\\setup\\stage-oobe");
-    remove("/etc/wineexplorer/setup/stage-oobe");
-    remove("Z:\\etc\\polkit-1\\rules.d\\49-wexsetup.rules");
-    remove("/etc/polkit-1/rules.d/49-wexsetup.rules");
-
+    /* The files and rights of the installation, the stage file last, go with the runner (wex-oobe.sh). */
     g_ctx.provisioned = true;
-    LogOobe("OOBE user provisioning and cleanup completed.");
+    LogOobe("OOBE user provisioning completed.");
 }
 
 /* Background Window Procedure: Classic Windows XP Luna Blue */
@@ -1596,6 +1590,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         if (!fdone) fdone = fopen("/etc/wineexplorer/setup/stage-oobe-done", "w");
         if (fdone) {
             fprintf(fdone, "done\n");
+            fflush(fdone);
+            _commit(_fileno(fdone));
             fclose(fdone);
         }
     }

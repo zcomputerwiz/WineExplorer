@@ -26,6 +26,10 @@ start-up check (wex-startup-check) removes the record once the logon screen is u
 A Safe Mode choice restarts into the Advanced Options variant (`vintner next-boot variant advanced`), which counts
 nothing, and the menu there starts the recorded mode without showing itself.
 
+An installation that stops shows why on a screen of its own (`--setup-screen failed`, wex-setup-screen@.service, started by Setup's runners):
+ENTER restarts, and Setup goes on with the step that failed (installer/scripts/wex-setup-common.sh). While the machine's files are made
+`--setup-screen working` says so.
+
 Installed as /usr/local/sbin/wex-advanced-options. The WEX_* variables let the tests use other paths.
 """
 
@@ -34,6 +38,7 @@ import fcntl
 import json
 import math
 import os
+import signal
 import subprocess
 import sys
 import textwrap
@@ -76,6 +81,8 @@ FELL_BACK_ACK = os.environ.get("WEX_FELL_BACK_ACK", "/var/lib/wineexplorer/fell-
 VARIANT = "advanced"     # installer/vintner/advanced.conf
 SAFE_MODES = ("safe", "safenet", "safecmd")
 KDSETMODE, KD_TEXT = 0x4B3A, 0x00   # linux/kd.h
+VT_ACTIVATE = 0x5606                # linux/vt.h
+SETUP_FAILURE = os.environ.get("WEX_SETUP_FAILURE", "/run/wex-setup-failure")   # the reason, and the log's name (wex_setup_failed)
 OS_NAME = "WineExplorer"
 LASTGOOD_LABEL = "Last Known Good Configuration (your most recent settings that worked)"
 COUNTDOWN = 30      # seconds, as XP's failure screen, unless boot.conf says otherwise
@@ -94,6 +101,14 @@ FAILURE_TEXT = (
     "If the last start was interrupted by a power failure or by the Power or Reset button, or if you are not "
     f"sure what caused the problem, choose Start {OS_NAME} Normally.",
 )
+
+SETUP_TITLE = f"{OS_NAME} Setup"
+SETUP_FAILED_TEXT = "Setup could not complete the installation."
+SETUP_RESTART_TEXT = ("Press ENTER to restart the computer. Setup then goes on with the step that failed. If this message comes again, the "
+                      "disk may be full or damaged.")
+
+SETUP_WORKING_TEXT = ("Setup is completing the installation.",
+                      "This can take several minutes. Please do not turn off the computer; it restarts by itself when Setup is done.")
 
 MODES = ("normal", "safe", "safenet", "safecmd")
 OPTIONS = ("bootlog", "debug", "norestart", "lastgood", "vga")
@@ -574,7 +589,9 @@ class Screen:
         return self.scr.getmaxyx()[0] - 1
 
     def list_lines(self, row, items, index):
-        """ITEMS from ROW down, the one at INDEX highlighted; returns the footer's row, one empty row below."""
+        """ITEMS from ROW down, the one at INDEX highlighted; returns the footer's row, one empty row below. No items: nothing."""
+        if not items:
+            return row
         for n, item in enumerate(items):
             if item is None:
                 continue
@@ -622,6 +639,21 @@ class Screen:
         footer = self.list_lines(row, items, index)
         if seconds is not None:
             self.put(footer + 1, self.LEFT, f"Seconds until {OS_NAME} starts: {seconds}")
+        self.scr.refresh()
+
+
+    def text_and_list(self, title, paragraphs, items, index):
+        """A title on row 1, paragraphs broken as on an 80-column screen, the choices below them."""
+        self.scr.erase()
+        self.put(1, self.LEFT, title)
+        width = min(self.scr.getmaxyx()[1], self.TEXT_WIDTH) - self.LEFT - 1
+        row = 3
+        for paragraph in paragraphs:
+            for line in textwrap.wrap(paragraph, width):
+                self.put(row, self.LEFT, line)
+                row += 1
+            row += 1
+        self.list_lines(row, items, index)
         self.scr.refresh()
 
 
@@ -783,6 +815,55 @@ def finish_failure(status, mode, option, run=subprocess.run):
     return False
 
 
+def setup_failed_text():
+    """What the runner of the installation wrote down before it stopped: the reason, and its log."""
+    try:
+        with open(SETUP_FAILURE, encoding="utf-8", errors="replace") as f:
+            lines = ["".join(c for c in line if c.isprintable()).strip()[:400] for line in f.read().splitlines()]
+    except OSError:
+        lines = []
+    reason, log = (lines + ["", ""])[:2]
+    return tuple(text for text in (SETUP_FAILED_TEXT, reason, f"The log file is {log}." if log else "", SETUP_RESTART_TEXT) if text)
+
+
+def run_setup_screen(stdscr, paragraphs, failed=True):
+    """Setup's text screen: until ENTER when it failed, else until the unit is stopped."""
+    screen = Screen(stdscr)
+    flush = True
+    while True:
+        screen.text_and_list(SETUP_TITLE, paragraphs, (), None)
+        if flush:       # what was pressed before the screen was there chooses nothing
+            screen.flush_input()
+            flush = False
+        key = stdscr.getch()
+        if failed and key in ENTER_KEYS:
+            return
+        if key == -1:   # the console is gone: do not run round and round
+            time.sleep(1)
+
+
+def setup_screen(kind, run=subprocess.run, wrapper=curses.wrapper):
+    """wex-setup-screen@KIND.service, on tty1. "failed": a runner of the installation has stopped. Not Wine, which may be what does not work.
+    Nothing is done again by itself: with a full disk the computer would restart for ever. "working": the minutes without a question, which
+    would look like a computer that hangs."""
+    quit_plymouth()
+    try:
+        fcntl.ioctl(sys.stdin.fileno(), VT_ACTIVATE, 1)     # the installation's Xorg was on another console
+    except (OSError, ValueError, AttributeError):           # not a virtual console
+        pass
+    failed = kind == "failed"
+    paragraphs = setup_failed_text() if failed else SETUP_WORKING_TEXT
+    try:
+        wrapper(run_setup_screen, paragraphs, failed)
+    except Exception as error:      # the same without the drawing
+        print(f"wex-advanced-options: {error}", file=sys.stderr)
+        print("\n\n".join((SETUP_TITLE,) + paragraphs), flush=True)
+        if not failed or not sys.stdin.readline():
+            return 1        # (nobody can press anything: it stays as it is)
+    reboot(run)
+    return 0
+
+
 def failure_screen():
     """wex-failure-screen.service: XP's "did not start successfully" screen on tty1 (failure_check)."""
     status = None
@@ -805,6 +886,10 @@ def main(argv=None):
     if args == ["--ack-failure"]:   # wex-startup-check.sh
         acknowledge_failure()
         return 0
+    if args in (["--setup-screen", "failed"], ["--setup-screen", "working"]):   # wex-setup-screen@.service
+        for number in (signal.SIGINT, signal.SIGQUIT, signal.SIGTSTP):      # keys that would end it and leave nothing on the screen
+            signal.signal(number, signal.SIG_IGN)
+        return setup_screen(args[1])
     if args == ["--failure-check"]:
         return failure_check()
     if args == ["--failure-screen"]:

@@ -276,7 +276,9 @@ if [ -r /usr/local/lib/wineexplorer/wex-common.sh ]; then
     . /usr/local/lib/wineexplorer/wex-common.sh
     if command -v wex_machine_root >/dev/null 2>&1; then machine_root=$(wex_machine_root); fi
 fi
-if [ "$1" = "configure" ] && [ -d "$machine_root/drive_c/windows/system32" ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
+# (with another root that sysrun.conf does not name any more, setup says what to do)
+if [ "$1" = "configure" ] && [ -x /usr/local/bin/wex-setup-machine.sh ] &&
+   { [ -d "$machine_root/drive_c/windows/system32" ] || [ -e /etc/systemd/system/wex-session0.service.d/machine-root.conf ]; }; then
     /usr/local/bin/wex-setup-machine.sh --update
 fi
 exit 0
@@ -413,6 +415,7 @@ echo /etc/vintner/product.conf >> "$STAGE_SESSION/DEBIAN/conffiles"
 cp "$SCRIPT_DIR/systemd/wex-textsetup.service" "$STAGE_SESSION/lib/systemd/system/"
 cp "$SCRIPT_DIR/systemd/wex-setup.service" "$STAGE_SESSION/lib/systemd/system/"
 cp "$SCRIPT_DIR/systemd/wex-oobe.service" "$STAGE_SESSION/lib/systemd/system/"
+cp "$SCRIPT_DIR/systemd/wex-setup-screen@.service" "$STAGE_SESSION/lib/systemd/system/"
 for unit in wex-advanced-options.target wex-advanced-options.service wex-safemode.target wex-safenet.target \
             wex-bootlog.service wex-startup-check.service wex-bootmode-record.service \
             wex-failure-check.service wex-failure-screen.service wex-plymouth-quit.service wex-session-choice.service \
@@ -651,8 +654,9 @@ systemctl daemon-reload || true
 systemctl start wexprefetchd.socket || true
 systemctl start wex-journal-bridge.socket || true
 systemctl start wexksmtuned.service || true
-# (the machine root of the last setup)
-if [ "$1" = "configure" ] && [ -d "$(wex_machine_root)/drive_c/windows/system32" ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
+# (the machine root of the last setup; with another one that sysrun.conf does not name any more, setup says what to do)
+if [ "$1" = "configure" ] && [ -x /usr/local/bin/wex-setup-machine.sh ] &&
+   { [ -d "$(wex_machine_root)/drive_c/windows/system32" ] || [ -e /etc/systemd/system/wex-session0.service.d/machine-root.conf ]; }; then
     /usr/local/bin/wex-setup-machine.sh --update
 fi
 exit 0

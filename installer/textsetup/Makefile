@@ -3,7 +3,7 @@ CFLAGS ?= -Wall -Wextra -O2 -std=gnu11 -D_GNU_SOURCE $(shell pkg-config --cflags
 LDFLAGS ?= -lncursesw $(shell pkg-config --libs fdisk blkid 2>/dev/null || echo "-lfdisk -lblkid")
 
 
-SRCS = main.c ui.c screens.c copydirs.c secureboot.c
+SRCS = main.c ui.c screens.c copydirs.c liveuser.c secureboot.c
 OBJS = $(SRCS:.c=.o)
 TARGET = textsetup
 
@@ -12,7 +12,7 @@ all: $(TARGET)
 $(TARGET): $(OBJS)
 	$(CC) $(OBJS) -o $@ $(LDFLAGS)
 
-%.o: %.c textsetup.h copydirs.h secureboot.h
+%.o: %.c textsetup.h copydirs.h liveuser.h secureboot.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
 clean:

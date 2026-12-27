@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+# Setup's text screen on tty1 (wex-advanced-options --setup-screen): "failed", an installation that stopped, and why; ENTER restarts;
+# "working", while the machine's files are made.
+# Started by the installation's runners (installer/scripts/wex-setup-common.sh), never enabled.
+[Unit]
+Description=WineExplorer Setup Screen (%i)
+# plymouthd reads tty1 and could stall this unit's set-up of it (wex-plymouth-quit.service)
+Wants=wex-plymouth-quit.service
+After=wex-plymouth-quit.service systemd-vconsole-setup.service
+# it has tty1 for itself
+Conflicts=getty@tty1.service
+Before=getty@tty1.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/wex-advanced-options --setup-screen %i
+Environment=TERM=linux
+StandardInput=tty-force
+StandardOutput=tty
+StandardError=journal
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes

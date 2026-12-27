@@ -6,11 +6,11 @@
 set -euo pipefail
 
 # the shared library (scripts/lib/wex-common.sh): installed, else next to this script in the repository
-# (an installed copy older than this script lacks wex_wine_overrides: the repository's is taken then)
+# (an installed copy older than this script lacks wex_drop_empty_programs: the repository's is taken then)
 for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/lib/wex-common.sh"; do
-    [ -r "$wex_lib" ] && . "$wex_lib" && declare -F wex_wine_overrides >/dev/null && break
+    [ -r "$wex_lib" ] && . "$wex_lib" && declare -F wex_drop_empty_programs >/dev/null && break
 done
-declare -F wex_wine_overrides >/dev/null || { echo "Error: no wex-common.sh with wex_wine_overrides (WEX_LIB_DIR)" >&2; exit 1; }
+declare -F wex_drop_empty_programs >/dev/null || { echo "Error: no wex-common.sh with wex_drop_empty_programs (WEX_LIB_DIR)" >&2; exit 1; }
 
 # (WEX_MACHINE_ROOT, else the one of the last setup, which the package's update has to keep, else the default)
 MACHINE_ROOT="$(wex_machine_root)"
@@ -59,6 +59,7 @@ case "$ELEVATION_ENABLE" in 0|1) ;; *) die 'WEX_ELEVATION must be 0 or 1' ;; esa
 DWM_COMPOSITION=${WEX_DWM_COMPOSITION:-0}
 case "$DWM_COMPOSITION" in 0|1) ;; *) die 'WEX_DWM_COMPOSITION must be 0 or 1' ;; esac
 
+UPDATING=0; [ "$ACTION" != --update ] || UPDATING=1
 case "$ACTION" in
     apply|update|--update) ACTION=apply ;;  # the package postinst passes --update
     rollback|--rollback) ;;
@@ -81,12 +82,51 @@ case "$MACHINE_ROOT" in
     /*) ;;
     *) die "machine root must be an absolute path: $MACHINE_ROOT" ;;
 esac
+# sysrun.conf holds the path as a line of plain ASCII, and its readers refuse the whole file for any other character (wex_sysrun_conf.h):
+# with a line end or a letter like \303\244 in it nobody could log on any more.
+[ -z "$(printf '%s' "$MACHINE_ROOT" | LC_ALL=C tr -d '\040-\176' | od -An -tx1)" ] ||
+    die "the machine root's path may have the characters of plain ASCII only, and no control characters: $(printf '%q' "$MACHINE_ROOT")"
 [ "$(realpath -m -- "$MACHINE_ROOT")" = "$MACHINE_ROOT" ] ||
     die "machine root is not a canonical path: $MACHINE_ROOT"
 case "$MACHINE_ROOT" in
     /|/bin|/boot|/dev|/etc|/home|/lib|/lib32|/lib64|/opt|/proc|/root|/run|/sbin|/srv|/sys|/tmp|/usr|/var|/var/lib)
         die "dangerous machine root path: $MACHINE_ROOT" ;;
 esac
+
+# Another machine root than the default one, before anything is changed. This is the machine's own setup only with the usual paths: a
+# test's machine root is not the one of this machine's session 0.
+UNIT_DROPINS=/etc/systemd/system
+own_machine()
+{
+    [ "$SESSION0_ENABLE" = 1 ] && [ "${WEX_SYSRUN_ENABLE:-1}" != 0 ] && [ -d /run/systemd/system ] &&
+        [ "${WEX_SYSRUN_DIR:-/usr/local/libexec/wineexplorer}" = /usr/local/libexec/wineexplorer ] &&
+        [ "${WEX_SYSRUN_CONF:-/etc/wineexplorer/sysrun.conf}" = /etc/wineexplorer/sysrun.conf ]
+}
+# the machine root that session 0's unit has: that of setup's drop-in (machine_root_dropins, which wrote it), else the unit's own
+unit_machine_root()
+{
+    local value
+    value="$(sed -n 's/^Environment="WINEPREFIX=\(.*\)"$/\1/p' "$UNIT_DROPINS/wex-session0.service.d/machine-root.conf" 2>/dev/null | sed -e 's/\\\(.\)/\1/g' -e 's/%%/%/g')"
+    printf '%s\n' "${value:-/var/lib/wineexplorer/machine}"
+}
+if own_machine; then
+    # Nobody names a root (no sysrun.conf, or one that was cut off, has the key twice or can be written by others), and session 0 has
+    # another one than the default: going on would leave the machine's files where they are and begin a new, empty machine.
+    if ! wex_machine_root_named >/dev/null && [ "$(unit_machine_root)" != "$MACHINE_ROOT" ]; then
+        die "/etc/wineexplorer/sysrun.conf does not say where the machine root is (it is missing, cut off or not protected). Session 0 has \
+$(unit_machine_root), the default is $MACHINE_ROOT. Nothing was changed; run setup again with the right one, for example \
+WEX_MACHINE_ROOT=$(unit_machine_root)"
+    fi
+    # A server that runs serves the old root's registry, and its clients are the sessions that are logged on.
+    case "$(systemctl is-active wex-session0.service 2>/dev/null || true)" in
+        active|activating|reloading|deactivating)
+            served="$(systemctl show -p MainPID --value wex-session0.service 2>/dev/null || true)"
+            served="$( { tr '\0' '\n' < "/proc/$served/environ" | sed -n 's/^WINEPREFIX=//p' | head -n 1; } 2>/dev/null || true)"
+            served="${served:-$(unit_machine_root)}"
+            [ "$served" = "$MACHINE_ROOT" ] || die "session 0 runs on the machine root $served, and this setup is for $MACHINE_ROOT. Nothing was \
+changed; stop session 0 first (systemctl stop wex-session0.service) and run setup again" ;;
+    esac
+fi
 
 # Metadata backups live outside the machine root: members of the machine group can write there,
 # and rollback runs as root and trusts the backup.
@@ -208,7 +248,8 @@ if [ -d "$MACHINE_ROOT" ] && [ ! -f "$STAT_BACKUP" ]; then
     fi
 fi
 wex_put_clean "$BACKUP_DIR"
-trap 'echo "Setup failed; run \"$0 rollback\" to restore the captured metadata." >&2' ERR
+# (only for an update: in an installation there is nothing to go back to, and its failure screen shows the last line, which has to be the reason)
+[ "$UPDATING" = 0 ] || trap 'echo "Setup failed; run \"$0 rollback\" to restore the captured metadata." >&2' ERR
 
 echo "=== WineExplorer S2 Machine Root Setup ==="
 echo "Machine root: $MACHINE_ROOT"
@@ -325,7 +366,6 @@ WEX_S0_RUN="${WEX_S0_RUN:-/usr/local/sbin/wex-s0-run}"
 
 # The units that name the default machine root (a unit cannot ask wex_machine_root): session 0's server, and the path unit that waits for
 # gpupdate's requests, which gpsvc writes in session 0's root. For another root each gets a drop-in; for the default one there is none.
-UNIT_DROPINS=/etc/systemd/system
 machine_root_dropin()   # UNIT TEXT
 {
     local file="$UNIT_DROPINS/$1.d/machine-root.conf"
@@ -344,22 +384,58 @@ machine_root_dropins()
     # what is special in a unit: "%" everywhere, the backslash and the quote in a quoted value
     local root="${MACHINE_ROOT//%/%%}" quoted
     quoted="${root//\\/\\\\}"; quoted="${quoted//\"/\\\"}"
-    machine_root_dropin wex-session0.service "[Service]
+    machine_root_dropin wex-session0.service "[Unit]
+RequiresMountsFor=\"$quoted\"
+[Service]
 Environment=\"WINEPREFIX=$quoted\""
     [ ! -f /lib/systemd/system/wex-gpupdate.path ] || machine_root_dropin wex-gpupdate.path "[Path]
 PathChanged=
 PathChanged=$root/drive_c/windows/system32/GroupPolicy/Refresh"
 }
-# only for the machine's own setup: a test's machine root is not the one of this machine's session 0
-if [ "$SESSION0_ENABLE" = 1 ] && [ "${WEX_SYSRUN_ENABLE:-1}" != 0 ] && [ -d /run/systemd/system ] &&
-   [ "${WEX_SYSRUN_DIR:-/usr/local/libexec/wineexplorer}" = /usr/local/libexec/wineexplorer ] &&
-   [ "${WEX_SYSRUN_CONF:-/etc/wineexplorer/sysrun.conf}" = /etc/wineexplorer/sysrun.conf ]; then
-    machine_root_dropins   # before session 0 restarts below
-fi
+if own_machine; then machine_root_dropins; fi   # (before session 0 restarts below)
+
+# Session 0 can be on its way up or down now: enabled by an installation that a power cut stopped, it starts beside the runner that goes on
+# with it, and the start can take minutes. "Not active" would be read as "not there" below, and root's own server would open the registry that
+# session 0 is about to hold (B81). So wait until it is one or the other. One that never gets there, starting again and again, is stopped:
+# this setup can be the one that mends it, and starts it at its end.
+session0_state() { systemctl is-active wex-session0.service 2>/dev/null || true; }
+session0_settled()
+{
+    local tries=240
+    if [ "$(session0_state)" = deactivating ]; then   # (first: a restart goes on to "activating")
+        echo "Session 0 is stopping; waiting for it..."
+        while [ "$(session0_state)" = deactivating ] && [ $((tries -= 1)) -gt 0 ]; do sleep 0.5; done
+    fi
+    case "$(session0_state)" in
+        activating|reloading)
+            echo "Session 0 is starting; waiting for it..."
+            timeout 660 systemctl start wex-session0.service || true ;;   # (returns when that start is done, or has failed)
+    esac
+    case "$(session0_state)" in
+        activating|reloading|deactivating)
+            echo "Session 0 does not come up; it is stopped for this setup" >&2
+            systemctl stop wex-session0.service || die "session 0 neither starts nor stops" ;;
+    esac
+}
+if own_machine; then session0_settled; fi
+
+# dpkg has put the new units in place, but systemd reads them again only at the end of this setup. The wineexplorer package is configured first,
+# and its restart of session 0 would run the new server with the old unit's command, until the other package's run, or until the next start when
+# the update is cut off between the two. So when systemd says that a unit has changed: one reload now.
+session0_units_current()
+{
+    local unit
+    for unit in wex-session0.service wex-session0-services.service; do
+        [ "$(systemctl show -p NeedDaemonReload --value "$unit" 2>/dev/null)" = yes ] || continue
+        systemctl daemon-reload
+        return
+    done
+}
 
 if [ -d "$MACHINE_ROOT/drive_c/windows/system32" ] && [ -d /run/systemd/system ] &&
    systemctl is-active --quiet wex-session0.service 2>/dev/null; then
     id "$S0_WINE_ACCOUNT" >/dev/null 2>&1 || die "session 0 runs, but its account $S0_WINE_ACCOUNT does not exist"
+    session0_units_current
     echo "Restarting session 0 for the update; the machine registry is changed through it..."
     systemctl restart wex-session0.service || die "session 0 did not restart"
     systemctl start wex-session0-services.service || die "session 0's services did not start"
@@ -398,26 +474,49 @@ machine_wine_wait()
 if [ ! -d "$MACHINE_ROOT/drive_c/windows/system32" ]; then
     if [ -d "$SKEL_PFX/drive_c/windows" ] && [ ! -L "$SKEL_PFX/drive_c/windows" ]; then
         echo "Promoting existing prefix $SKEL_PFX into machine root $MACHINE_ROOT..."
+        # The windows folder goes last: as long as it is not there this whole part is done again (a power cut, OS-138), and once it is
+        # there the rest is too, the registry above all. What an earlier try has moved already is kept.
+        # What is copied loses its source only after the copy is on the disk ("sync -f" below): the removal and the new names could reach it
+        # seconds before the contents, and a power cut would leave empty files here and nothing there.
+        copied=()
+        same_disk() { [ "$(stat -c %d -- "$SKEL_PFX/drive_c")" = "$(stat -c %d -- "$MACHINE_ROOT/drive_c")" ]; }
+        promote_dir()   # a folder of drive_c: renamed when it can be, else copied
+        {
+            local from="$SKEL_PFX/drive_c/$1" to="$MACHINE_ROOT/drive_c/$1"
+            [ -d "$from" ] && [ ! -L "$from" ] || return 0
+            if [ ! -e "$to" ] && same_disk; then
+                mv -T "$from" "$to"
+            else
+                mkdir -p "$to"
+                cp -a "$from"/. "$to/"
+                copied+=("$from")
+            fi
+        }
         ensure_machine_prefix_links
-        mv "$SKEL_PFX/drive_c/windows" "$MACHINE_ROOT/drive_c/"
-        mv "$SKEL_PFX/drive_c/Program Files" "$MACHINE_ROOT/drive_c/"
-        mv "$SKEL_PFX/drive_c/Program Files (x86)" "$MACHINE_ROOT/drive_c/"
+        promote_dir "Program Files"
+        promote_dir "Program Files (x86)"
         ensure_common_shell_dirs
-        if [ -d "$SKEL_PFX/drive_c/ProgramData" ] && [ ! -L "$SKEL_PFX/drive_c/ProgramData" ]; then
-            cp -a "$SKEL_PFX/drive_c/ProgramData"/. "$MACHINE_ROOT/drive_c/ProgramData/"
+        for dir in ProgramData users/Public; do
+            promote_dir "$dir"
             # the template belongs to wexsetup, which goes when the installation ends; nobody else has been here yet (B313)
-            chown -hR "root:$MACHINE_GROUP" "$MACHINE_ROOT/drive_c/ProgramData"
-            rm -rf "$SKEL_PFX/drive_c/ProgramData"
-        fi
-        if [ -d "$SKEL_PFX/drive_c/users/Public" ] && [ ! -L "$SKEL_PFX/drive_c/users/Public" ]; then
-            cp -a "$SKEL_PFX/drive_c/users/Public"/. "$MACHINE_ROOT/drive_c/users/Public/"
-            chown -hR "root:$MACHINE_GROUP" "$MACHINE_ROOT/drive_c/users/Public"
-            rm -rf "$SKEL_PFX/drive_c/users/Public"
-        fi
+            chown -hR "root:$MACHINE_GROUP" "$MACHINE_ROOT/drive_c/$dir"
+        done
         [ ! -f "$SKEL_PFX/system.reg" ] || cp "$SKEL_PFX/system.reg" "$MACHINE_ROOT/"
         [ ! -f "$SKEL_PFX/userdef.reg" ] || cp "$SKEL_PFX/userdef.reg" "$MACHINE_ROOT/"
         [ ! -f "$SKEL_PFX/user.reg" ] || cp "$SKEL_PFX/user.reg" "$MACHINE_ROOT/"
         [ ! -f "$SKEL_PFX/.update-timestamp" ] || cp "$SKEL_PFX/.update-timestamp" "$MACHINE_ROOT/"
+        windows="$SKEL_PFX/drive_c/windows"
+        if ! same_disk; then
+            # (between two file systems mv copies: under another name first)
+            rm -rf "$MACHINE_ROOT/drive_c/.wex-windows"
+            cp -a "$windows" "$MACHINE_ROOT/drive_c/.wex-windows"
+            windows="$MACHINE_ROOT/drive_c/.wex-windows"
+        fi
+        sync -f -- "$MACHINE_ROOT"
+        # (before the windows folder is there: from then on this part is not done again, and the links below need these names)
+        for dir in "${copied[@]}"; do rm -rf --one-file-system -- "$dir"; done
+        mv -T "$windows" "$MACHINE_ROOT/drive_c/windows"
+        rm -rf "${SKEL_PFX:?}/drive_c/windows"
     else
         echo "Bootstrapping machine root at $MACHINE_ROOT..."
         # never wipe an existing machine root: it holds the programs installed for all users
@@ -437,11 +536,7 @@ else
     echo "Updating existing machine root at $MACHINE_ROOT..."
     ensure_machine_prefix_links
     if [ "${WEX_SKIP_WINEBOOT:-0}" != "1" ]; then
-        # an empty program file, left by a power cut while Wine wrote it: Wine would take it for somebody's own and keep it (B361)
-        for dir in system32 syswow64; do
-            [ ! -d "$MACHINE_ROOT/drive_c/windows/$dir" ] || find "$MACHINE_ROOT/drive_c/windows/$dir" -xdev -type f -size 0 \
-                -regextype posix-extended -iregex '.*\.(dll|exe|drv|sys|ocx|cpl|acm|ax|com|tlb|ds|vxd)' -printf '  removed, an empty program file: %P\n' -delete
-        done
+        wex_drop_empty_programs "$MACHINE_ROOT/drive_c"
         machine_wine WINELINKFAKEDLLS=1 "WINEDLLOVERRIDES=$(wex_wine_overrides quiet)" WINEDEBUG=-all \
             wineboot.exe -u
         machine_wine_wait
@@ -1271,6 +1366,8 @@ wex_put_clean "$SKEL_PFX"
 
 # Link the machine folders and the shared hives (S3 shared HKLM/HKU.DEFAULT) into the template prefix
 # (wex_machine_links): every folder, a hive only once the machine root has it
+# (a windows folder of the template's own is what a power cut left of its move into the machine root on another file system)
+[ -L "$SKEL_PFX/drive_c/windows" ] || rm -rf "${SKEL_PFX:?}/drive_c/windows"
 MACHINE_LINKS="$(wex_machine_links)"   # a failure stops the setup here (set -e), not silently in the loop
 while IFS= read -r rel; do
     case "$rel" in *.reg) [ -f "$MACHINE_ROOT/$rel" ] || continue ;; esac

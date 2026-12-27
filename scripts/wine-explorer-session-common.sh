@@ -50,8 +50,7 @@ wex_init_prefix()
     }
     mkdir -p -- "$(dirname "$WINEPREFIX")" || return 1
     if [ -e "$WINEPREFIX" ] || [ -L "$WINEPREFIX" ]; then
-        backup=$(mktemp -d "${WINEPREFIX}.backup-$(date +%Y%m%d-%H%M%S).XXXXXX") || return 1
-        mv -T -- "$WINEPREFIX" "$backup/prefix" || return 1
+        backup=$(wex_prefix_aside "$WINEPREFIX") || return 1
         echo "Saved interrupted prefix in $backup/prefix"
     fi
     staging=$(mktemp -d "${WINEPREFIX}.init.XXXXXX") || return 1
