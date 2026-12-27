@@ -14200,3 +14200,11 @@ the frames.
   `SetWindowPos( owner, HWND_NOTOPMOST )` leaves the owned popups topmost; Windows takes the mark from all. Since popups that own popups become topmost now, that second fault
   shows in more places of `test_topmost`. Both belong together and get a branch of their own.
 - Test: `dlls/user32/tests/win.c` (`test_topmost_owner`, new; in `test_topmost` eight `todo_wine` are gone and ten are new, for the second fault), `scripts/wexbuild-root/x11-shell-kill.sh`.
+
+## netapi32: the scheduler's calls return an RPC failure as their error (B420, Wine branch `claude/netapi-sched-errors`, 2026-12-27)
+
+- `dlls/netapi32/netapi32.c`: `NetScheduleJobAdd`, `NetScheduleJobDel`, `NetScheduleJobEnum` and `NetScheduleJobGetInfo` call the scheduler's RPC interface inside
+  `__TRY`/`__EXCEPT` (`I_RpcExceptionFilter`) and return the exception's code. So far the exception went through, and a program that asked while no Task Scheduler ran
+  in its session ended with 0x6d9 (`EPT_S_NOT_REGISTERED`). Windows returns an error from these calls.
+- Test: by hand in a plain prefix with no scheduler started (before: the program ended; after: `NetScheduleJobAdd` returned 1753). No test file: whether a scheduler runs
+  depends on the machine.
