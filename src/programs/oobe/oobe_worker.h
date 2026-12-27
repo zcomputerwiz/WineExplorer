@@ -47,6 +47,7 @@ typedef struct {
     int current_idx;
     HANDLE hPromptEvent;
     int prompt_result;
+    bool prompt_retry;     /* the failure is one that a retry may change */
     char prompt_msg[512];
     char status_msg[256];
     LONG generation;

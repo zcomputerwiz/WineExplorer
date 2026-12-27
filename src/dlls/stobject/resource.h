@@ -90,7 +90,6 @@
 #define IDI_NET_SIG4             1011
 #define IDI_NET_SIG5             1012
 #define IDI_NET_WIRELESS         1013
-#define IDB_WZC_LISTICONS        1014
 
 /* Dialogs */
 #define IDD_WZCQCFG              103
@@ -162,6 +161,9 @@
 #define IDI_BATTERYPLUG          1017
 #define IDI_BATT                 1018
 #define IDI_HOTPLUG              1019
+#define IDI_UPDATE_READY         1041
+#define IDI_UPDATE_WARN          1042
+#define IDI_UPDATE_OFF           1043
 #define IDI_START                1020
 #define IDB_STARTBTN             1029
 #define IDB_STARTFLAG            1030

@@ -22,3 +22,6 @@
 @ cdecl shellfolder_desktop_items_style(ptr long long)
 @ cdecl shellfolder_link_media_folders()
 @ stdcall WexResIconModule()
+@ stdcall WexResIconPath(ptr long)
+@ cdecl wexres_account_picture(wstr long)
+@ cdecl wexres_unix_account_picture(str long)

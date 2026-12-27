@@ -43,6 +43,29 @@ class TestWexCommon(unittest.TestCase):
                     cwd=self.tmp, capture_output=True, encoding='utf-8', check=True)
                 self.assertEqual(result.stdout, '"Name"="値"\n')
 
+    def test_programs_take_the_modules_beside_them_before_the_installed_ones(self):
+        """Run from a tree on a machine with an older package, a program must not take the package's wexcommon."""
+        installed = self.tmp / "installed"
+        for folder in (installed, self.tmp / "tree"):
+            folder.mkdir()
+            (folder / "wexcommon.py").write_text(f"where = {folder.name!r}\n", encoding="utf-8")
+        scripts = Path(__file__).resolve().parent
+        programs = [path for path in sorted(scripts.glob("wex-*.py"))
+                    if "/usr/local/lib/wineexplorer/python" in path.read_text(encoding="utf-8")]
+        self.assertEqual(len(programs), 5, programs)
+        for program in programs:
+            # the lines that set the path, run in a program of that name there
+            source = program.read_text(encoding="utf-8")
+            start = source.index("for _dir in (")
+            lines = source[start:source.index("\n\n", start)].replace("/usr/local/lib/wineexplorer/python", str(installed))
+            for folder, options, wanted in (("tree", [], "tree"), ("tree", ["-I"], "tree"), ("bin", [], "installed")):
+                with self.subTest(program=program.name, folder=folder, options=options):
+                    (self.tmp / folder).mkdir(exist_ok=True)
+                    copy = self.tmp / folder / program.name
+                    copy.write_text(f"import os\nimport sys\n{lines}\nimport wexcommon\nprint(wexcommon.where)\n", encoding="utf-8")
+                    result = subprocess.run([sys.executable, *options, str(copy)], capture_output=True, text=True, check=True)
+                    self.assertEqual(result.stdout.strip(), wanted)
+
     def test_duplicate_key_uses_documented_default(self):
         """Duplicate keys indicate a malformed boot.conf -> use documented defaults."""
         conf = self.tmp / "boot.conf"

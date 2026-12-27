@@ -25,6 +25,7 @@
 #include <winbase.h>
 #include <winuser.h>
 #include <commctrl.h>
+#include <wexupdate_page.h>
 
 #define IDS_CPL_NAME        1
 #define IDS_CPL_INFO        2
@@ -32,6 +33,10 @@
 
 #define ICO_MAIN            100
 #define IDB_WINLOGO         101
+#define ICO_UPDATE_MAIN     102
+#define ICO_UPDATE_OK       103
+#define ICO_UPDATE_WARN     104
+#define ICO_UPDATE_OFF      105
 
 /* Dialogs */
 #define IDD_GENERAL         1001
@@ -45,6 +50,7 @@
 #define IDD_COMPNAME_MORE   1009
 #define IDD_JOIN_CREDS      1010
 #define IDD_JOIN_ERROR      1011
+#define IDD_AUTOUPDATE      1012
 /* the Network Identification Wizard */
 #define IDD_NETID_WELCOME   1020
 #define IDD_NETID_USAGE     1021
@@ -60,17 +66,30 @@
 #define IDS_STARTREC_SMALL_DUMP  12
 #define IDS_STARTREC_KERNEL_DUMP 13
 #define IDS_STARTREC_FULL_DUMP   14
+#define IDS_FX_MENU_ANIM         21
+#define IDS_FX_TOOLTIP_ANIM      22
+#define IDS_FX_DROP_SHADOW       23
+#define IDS_FX_CURSOR_SHADOW     24
+#define IDS_FX_DRAG_FULL         25
+#define IDS_FX_COMBO_ANIM        26
+#define IDS_FX_FONT_SMOOTH       27
+#define IDS_FX_LISTBOX_SMOOTH    28
+#define IDS_FX_WEBVIEW           29
+#define IDS_FX_VISUAL_STYLES     30
+#define IDS_FX_NO_STYLE          31
 
 /* General Page Controls */
 #define IDC_GEN_OS_LABEL       2001
-#define IDC_GEN_VER_LABEL      2002
-#define IDC_GEN_DE_LABEL       2003
+#define IDC_GEN_SYSTEM2_LABEL  2002
+#define IDC_GEN_SYSTEM3_LABEL  2003
 #define IDC_GEN_REG_USER       2004
 #define IDC_GEN_REG_ORG        2005
 #define IDC_GEN_REG_PID        2006
 #define IDC_GEN_CPU_LABEL      2007
 #define IDC_GEN_RAM_LABEL      2008
 #define IDC_GEN_LOGO_STATIC    2009
+#define IDC_GEN_SYSTEM4_LABEL  2010
+#define IDC_GEN_SPEED_LABEL    2011
 
 /* Computer Name Controls */
 #define IDC_COMP_DESC          2101

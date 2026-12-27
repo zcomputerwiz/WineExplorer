@@ -73,6 +73,8 @@ keep() { mkdir -p "$K"; cp -a "$@" "$K/" 2>/dev/null; }
 # x11-two-monitors.sh), and a test whose display number another one uses as well gets no window at all (batch 1272, the
 # first module tests: xvfb-run -a looks only at the files of its own distribution). With nothing but the loopback device.
 alone() { unshare -n bash -c 'ip link set lo up || exit 97; exec "$@"' alone "$@"; }
+# for a test that needs the network: an X display number that no distribution uses
+free_display() { local n=$((400 + BASHPID % 500)); while grep -q "X11-unix/X$n\$" /proc/net/unix || [ -e /tmp/.X$n-lock ]; do n=$((n + 1)); done; echo $n; }
 keepas() { mkdir -p "$K"; cp -a "$1" "$K/$2" 2>/dev/null; }   # one file under a name of its own
 
 : > "$H/step"
@@ -208,6 +210,13 @@ if want static; then
             fail "server/protocol.def changed and SERVER_PROTOCOL_VERSION did not rise (scripts/lab/protocol-check.py)"
         ( cd "$P" && python3 check.py link old-wex_session0.h new-wex_session0.h ) ||
             fail "include/wine/wex_session0.h changed and WEX_SESSION0_VERSION did not rise (scripts/lab/protocol-check.py)"
+        # the compositor's protocol is one file in three places (scripts/check-wex-protocol-xml.sh wants them checked out)
+        wcomp=$("${SGIT[@]}" rev-parse "$REV:wexcomp")
+        "${G[@]}" --git-dir="$SHARED/modules/wexcomp" show "$wcomp:protocols/wex-window-v1.xml" | tr -d '\r' > "$P/xml-wexcomp"
+        "${SGIT[@]}" show "$REV:src/dlls/wexhost/wex-window-v1.xml" | tr -d '\r' > "$P/xml-wexhost"
+        "${G[@]}" --git-dir="$SHARED/modules/wine" show "$wnew:dlls/winewayland.drv/wex-window-v1.xml" | tr -d '\r' > "$P/xml-winewayland"
+        [ -s "$P/xml-wexcomp" ] || fail "no protocols/wex-window-v1.xml in the wexcomp of $REV"
+        for f in wexhost winewayland; do cmp -s "$P/xml-wexcomp" "$P/xml-$f" || fail "wex-window-v1.xml of $f differs from wexcomp's"; done
     fi
     # the vendors' licence texts as reviewed: a component whose text has gone or changed cannot be installed any more, and no
     # other check installs uwp-frameworks or vcrun2022 (BXAML-88). Reads only; no answer from the network is no failure.
@@ -220,10 +229,11 @@ if want static; then
     # test_accountsd and test_accountsd_units are not unittest files (scripts/lab/test-map.txt runs them);
     # test_oobe_review_layout fails on master (its probe string is gone from oobe.c); the test_g4_*, test_graphics_*,
     # test_gate_e_* and test_webview2_* files belong to the graphics lab.
-    STATIC_ROOT="test_safemode test_font_tables test_runtime_repairs test_component_uwp_frameworks test_oobe_bridge test_oobe_review test_harness_watchdog test_harness_wait_capture"
-    STATIC_USER="test_assembly_registration test_component_machine_wine test_component_powershell test_component_terms test_component_uwp_xaml test_oobe_capture_audit test_timesync1 test_wexcommon test_wexrootsvc test_kbcheck test_protocol_check test_conflict_markers test_package_versions test_secureboot"
-    # shell tests, as root (bash FILE): setup's permission pass and rollback, with accounts and folders of its own in /tmp
-    STATIC_SH="test_b3_machine_root"
+    STATIC_ROOT="test_safemode test_font_tables test_runtime_repairs test_component_newer test_component_uwp_frameworks test_oobe_bridge test_oobe_review test_harness_watchdog test_harness_wait_capture"
+    STATIC_USER="test_assembly_registration test_component_machine_wine test_component_powershell test_component_terms test_component_uwp_xaml test_oobe_capture_audit test_regional test_timesync1 test_wexcommon test_wexrootsvc test_kbcheck test_protocol_check test_conflict_markers test_package_versions test_secureboot"
+    # shell tests, as root (bash FILE): setup's permission pass and rollback, with accounts and folders of its own in /tmp; the files that a
+    # power cut must not leave half written
+    STATIC_SH="test_b3_machine_root test_put_whole"
     # from a copy with git's file modes (the D: worktree shows every file executable), where wextest can read it. The
     # whole tree at REV (about 50 MB, no submodules): the tests read installer/, assets/, src/ and tools/ next to
     # scripts/ (batch 1245 copied scripts/ alone and four of them failed).
@@ -246,7 +256,7 @@ if want static; then
     for t in $STATIC_USER; do static wextest "$t"; done
     for t in $STATIC_SH; do
         rc=0; out=$(cd "$ST/scripts" && timeout 600 bash "$t.sh" 2>&1) || rc=$?
-        echo "$t: $(grep -c '=PASS$' <<<"$out") passed, status $rc"
+        echo "$t: $(grep -c '=PASS$\|^PASS: ' <<<"$out") passed, status $rc"
         [ $rc = 0 ] || { grep '^FAIL' <<<"$out" | head -4; echo "$out" > "$H/static-$t.log"; keep "$H/static-$t.log"; fail "static $t (status $rc)"; }
     done
     rm -rf "$ST"
@@ -278,7 +288,7 @@ record_hang() # prefix: the threads of its processes with what they wait for, an
 modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: no summary line; -2: no failures, but an
           # exit code, 124 when it hung after the summary), its exit code and the number of tests that ran into its .res
 {
-    local dt=$1 a=$2 sfx=${3:-} d=${1%%:*} t=${1#*:} e dir iv ru flags n c rc w seal
+    local dt=$1 a=$2 sfx=${3:-} d=${1%%:*} t=${1#*:} e dir iv ru flags n c rc w seal disp
     e=$B/dlls/$d/tests/$a-windows/${d}_test.exe
     dir=/var/tmp/wt$TAG-$d-$t-$a$sfx
     rm -rf "$dir"; mkdir -p "$dir"
@@ -292,9 +302,11 @@ modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: 
     # a minute before the limit, what it hangs in is written down
     ( trap 'kill $s 2>/dev/null' TERM; sleep $((MODLIMIT - 60)) & s=$!; wait $s && record_hang "$dir/pfx" > "$dir/hang.log" 2>&1 ) >/dev/null 2>&1 &
     w=$!
-    seal=alone; case "$dt" in msxml3:httpreq|windows.web.http:http) seal= ;; esac   # they ask servers on the network
+    seal=alone disp=-a
+    case "$dt" in   # these ask servers on the network
+    msxml3:httpreq|windows.web.http:http|crypt32:cert|crypt32:chain) seal= disp="-n $(free_display)" ;; esac
     ( cd "$dir" && $seal $ru env -u WAYLAND_DISPLAY -u XDG_RUNTIME_DIR $iv WINEPREFIX=$dir/pfx WINEDEBUG=$wd \
-        timeout $MODLIMIT xvfb-run -a -s '-screen 0 1280x800x24' "$B/wine" "$e" "$t" > win.log 2> debug.log ); rc=$?
+        timeout $MODLIMIT xvfb-run $disp -s '-screen 0 1280x800x24' "$B/wine" "$e" "$t" > win.log 2> debug.log ); rc=$?
     kill $w 2>/dev/null; wait $w 2>/dev/null
     # apart while it runs, or a line of the debug channels can land inside the summary (rpcrt4:server in batch 1265: passed,
     # and read as "ended without a summary")
@@ -500,11 +512,20 @@ if want bint; then
     x11case dlgtext ../dlgtext-check.sh "PASS dlgtext-check"
     # which keyboard layout is active while a password is typed, and back to the first for the next user (B344)
     x11case logonlay ../logon-layout-check.sh "PASS logon-layout-check"
+    x11case accounts ../user-accounts-check.sh "PASS user-accounts-check"
+    x11case trayicon ../tray-icon-check.sh "PASS tray-icon-check"
+    x11case evtwrite ../evtlog-write-check.sh "PASS evtlog-write-check"
+    x11case accpicture ../account-picture-check.sh "PASS account-picture-check"
+    x11case updrestart ../updates-restart-check.sh "PASS updates-restart-check"
     x11case deskclick x11-desktop-click.sh "PASS x11 desktop click"
+    # the icons' places when a folder of the desktop answers after the shell has started
+    x11case late x11-desktop-late.sh "PASS x11 desktop-late"
     # the window in front keeps the keyboard when Wine makes its X window again (BINT-76)
     x11case remade x11-remade-focus.sh "PASS x11 remade-focus"
     # and does not go below the desktop then; the mouse goes through the holes of windows (BINT-77)
     x11case order x11-remade-order.sh "PASS x11 remade-order"
+    # programs that let the cursor go when the desktop's manager, and with it the window that confines the cursor, has gone (B278)
+    x11case clipgone x11-clip-gone.sh "PASS x11 clip-gone"
     # a program that moves the mouse gets no earlier position back; games, and a native menu that moves it (B322)
     x11case echo x11-mouse-echo.sh "PASS x11 mouse-echo"
     # AltGr in a program that ran before the keyboard's layout came (B340)

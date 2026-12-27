@@ -41,13 +41,16 @@ WINE_DEFAULT_DEBUG_CHANNEL(consent);
 #define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
 #endif
 
+enum package_kind { PACKAGE_NONE, PACKAGE_MSI, PACKAGE_APPX };
+
 struct consent_data
 {
     HWND hwnd_parent;
     WCHAR cmdline[32768];
     WCHAR exepath[MAX_PATH];
     WCHAR image[MAX_PATH];     /* /image: the frozen image of the elevation broker, shown and checked instead of the first word of the command line */
-    WCHAR doc[MAX_PATH];       /* /doc: the package the broker froze for msiexec, as an absolute path; the only one described */
+    WCHAR doc[MAX_PATH];       /* /msi, /appx: the package the broker froze, as an absolute path; the only one described */
+    enum package_kind doc_kind;   /* which of the two: the broker knows the installer, whatever its image is called (B63) */
     WCHAR details[32768 + 2 * MAX_PATH];
     BOOL broker;               /* /broker: started by the elevation broker, which waits for the exit code */
     BOOL secure;               /* /secure: on the secure desktop, which the driver already covers and dims */
@@ -476,9 +479,10 @@ static void parse_command_line(const WCHAR *cmd, struct consent_data *data)
             }
             *dst = 0;
         }
-        else if (!wcsnicmp(p, L"/doc", 4))
+        else if (!wcsnicmp(p, L"/msi", 4) || !wcsnicmp(p, L"/appx", 5))
         {
-            p += 4;
+            data->doc_kind = p[1] == 'm' ? PACKAGE_MSI : PACKAGE_APPX;
+            while (*p && *p != ' ') p++;
             while (*p == ' ' || *p == '\t') p++;
             dst = data->doc;
             if (*p == '"')
@@ -531,8 +535,7 @@ static void parse_command_line(const WCHAR *cmd, struct consent_data *data)
     describe_program(data);
 }
 
-/* msiexec /i "<package>": the package is what the user installs, so its name and signature are described
- * instead of msiexec's own. Returns FALSE when the image is not msiexec or the command line names no package. */
+/* msiexec /i "<package>", without a broker. Returns FALSE when the image is not msiexec or the command line names no package. */
 static BOOL msi_package_of(const struct consent_data *data, WCHAR *package)
 {
     const WCHAR *base = wcsrchr(data->exepath, '\\'), *p = data->cmdline;
@@ -540,15 +543,6 @@ static BOOL msi_package_of(const struct consent_data *data, WCHAR *package)
 
     base = base ? base + 1 : data->exepath;
     if (wcsicmp(base, L"msiexec.exe")) return FALSE;
-
-    /* From the broker, only the file it froze is described, by the absolute path it froze: the command line is the
-     * caller's, and a relative path or a second /i in it would name another file than the one that is installed. */
-    if (data->broker)
-    {
-        if (!data->doc[0]) return FALSE;
-        lstrcpyW(package, data->doc);
-        return TRUE;
-    }
 
     while (*p)
     {
@@ -612,9 +606,8 @@ static void package_name(const WCHAR *package, WCHAR *name, DWORD len)
     MsiCloseHandle(summary);
 }
 
-/* wexappx install [--development] [--all-users] "<package>": an application package for every user. As for msiexec, from
- * the broker only the file it froze is described, by the absolute path it froze. Returns FALSE when the image is not
- * wexappx or the command line is no install of a package. */
+/* wexappx install [--development] [--all-users] "<package>", an application package for every user, without a broker.
+ * Returns FALSE when the image is not wexappx or the command line is no install of a package. */
 static BOOL appx_package_of(const struct consent_data *data, WCHAR *package)
 {
     const WCHAR *base = wcsrchr(data->exepath, '\\'), *slash = wcsrchr(data->exepath, '/'), *p = data->cmdline;
@@ -623,12 +616,6 @@ static BOOL appx_package_of(const struct consent_data *data, WCHAR *package)
     if (slash && (!base || slash > base)) base = slash;
     base = base ? base + 1 : data->exepath;
     if (wcsicmp(base, L"wexappx.exe")) return FALSE;
-    if (data->broker)
-    {
-        if (!data->doc[0]) return FALSE;
-        lstrcpyW(package, data->doc);
-        return TRUE;
-    }
 
     package[0] = 0;
     while (*p)
@@ -654,6 +641,19 @@ static BOOL appx_package_of(const struct consent_data *data, WCHAR *package)
         if (token[0] != '-') lstrcpyW(package, token);
     }
     return installing && package[0];
+}
+
+/* The package that the program installs: it is described in the program's place. From the broker, only the file it froze, as
+ * what the broker says it is: the command line is the caller's, and a relative path or a second /i in it would name another
+ * file than the one that is installed. */
+static enum package_kind package_of(const struct consent_data *data, WCHAR *package)
+{
+    if (data->broker)
+    {
+        lstrcpyW(package, data->doc);
+        return data->doc[0] ? data->doc_kind : PACKAGE_NONE;
+    }
+    return appx_package_of(data, package) ? PACKAGE_APPX : msi_package_of(data, package) ? PACKAGE_MSI : PACKAGE_NONE;
 }
 
 /* What "wexappx query" says about a package (the name, the publisher and how its signature came out), the same reading
@@ -740,14 +740,13 @@ static BOOL appx_describe(struct consent_data *data, const WCHAR *package)
 static void describe_program(struct consent_data *data)
 {
     WCHAR package[MAX_PATH], signer[256];
-    BOOL is_package, named = FALSE;
+    enum package_kind kind = package_of(data, package);
+    BOOL is_package = kind == PACKAGE_MSI, named = FALSE;
     const WCHAR *subject;
 
     /* an application package: described by what the package installer reads from it; unreadable gives the plain
      * "Unknown publisher" of any program below */
-    if (appx_package_of(data, package) && appx_describe(data, package)) return;
-
-    is_package = msi_package_of(data, package);
+    if (kind == PACKAGE_APPX && appx_describe(data, package)) return;
 
     /* msiexec /i {product code}: removal, repair or a patch of a registered product; the product's name, and
      * msiexec itself is what runs */
@@ -1232,6 +1231,12 @@ static INT_PTR CALLBACK credentials_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam,
         /* A further attempt exists only after a refused password: say so in the fresh dialog. */
         if (data->attempt > 1)
             SetDlgItemTextW(hwnd, IDC_UAC_ERROR, L"The user name or password is incorrect. Please try again.");
+#else
+        /* Without WEXELEVATE_E1S18 no credential verifier exists: show the refusal and disable input/Yes. */
+        EnableWindow(GetDlgItem(hwnd, IDC_UAC_ACCOUNT), FALSE);
+        EnableWindow(GetDlgItem(hwnd, IDC_UAC_PASSWORD), FALSE);
+        EnableWindow(GetDlgItem(hwnd, IDYES), FALSE);
+        SetDlgItemTextW(hwnd, IDC_UAC_ERROR, L"Administrator credential verification is not available in this build.");
 #endif
 
         SetFocus(GetDlgItem(hwnd, IDC_UAC_ACCOUNT));
@@ -1280,11 +1285,11 @@ static INT_PTR CALLBACK credentials_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam,
                 return TRUE;
             }
 
+#ifdef WEXELEVATE_E1S18
             GetDlgItemTextW(hwnd, IDC_UAC_PASSWORD, data->password, ARRAY_SIZE(data->password));
             lstrcpynA(data->account, ascii_account, sizeof(data->account));
             data->account[sizeof(data->account) - 1] = '\0';
 
-#ifdef WEXELEVATE_E1S18
             /* WO-28: on OK send SELECT with the entered name if not already sent */
             if (!data->r8_attach_ok)
             {
@@ -1359,9 +1364,8 @@ static INT_PTR CALLBACK credentials_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam,
                 EndDialog(hwnd, IDYES);
                 return TRUE;
             }
-#endif
-
-            /* Transmit S1 Answer record with answer_kind = CONFIRM */
+#else
+            /* Without WEXELEVATE_E1S18 no credential verifier exists: always refuse. */
             if (data->channel_pipe && data->channel_pipe != INVALID_HANDLE_VALUE)
             {
                 BYTE answer_buf[WEX_S1_ANSWER_LENGTH];
@@ -1371,7 +1375,7 @@ static INT_PTR CALLBACK credentials_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam,
                 if (wex_build_answer_record(data->request_id,
                                             data->attempt ? data->attempt : 1,
                                             0, 0,
-                                            WEX_ANSWER_KIND_CONFIRM,
+                                            WEX_ANSWER_KIND_CANCEL,
                                             data->nonce,
                                             data->binding_digest,
                                             data->request_digest,
@@ -1387,9 +1391,10 @@ static INT_PTR CALLBACK credentials_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam,
 
             wex_secure_wipe(data->password, sizeof(data->password));
             SetDlgItemTextW(hwnd, IDC_UAC_PASSWORD, L"");
-            data->confirmed = TRUE;
-            EndDialog(hwnd, IDYES);
+            data->confirmed = FALSE;
+            EndDialog(hwnd, IDNO);
             return TRUE;
+#endif
         }
 
         case IDNO:

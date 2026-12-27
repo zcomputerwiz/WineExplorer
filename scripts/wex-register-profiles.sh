@@ -19,8 +19,12 @@
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
+# the shared library (scripts/lib/wex-common.sh): installed, else next to this script in the repository
+for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/lib/wex-common.sh"; do [ -r "$wex_lib" ] && break; done
+. "$wex_lib" || exit 1
+
 MAP=${WEX_ACCOUNTS_MAP:-/etc/wineexplorer/accounts.map}
-MACHINE_ROOT=${WEX_MACHINE_ROOT:-/var/lib/wineexplorer/machine}
+MACHINE_ROOT=$(wex_machine_root)
 WINE=${WINE:-/usr/local/bin/wine}
 WEX_S0_RUN=${WEX_S0_RUN:-/usr/local/sbin/wex-s0-run}
 # what this boot registered already: session 0 saves its registry (system.reg) some time after a change, so the file
@@ -35,13 +39,10 @@ if [ "${WEX_REGISTER_TEST:-}" != 1 ] && [ "$(id -u)" != 0 ]; then echo "wex-regi
 # through the environment: awk -v would turn a backslash in LAB\alice into an escape (\a is BEL)
 records()
 {
-    WEX_WANT="$*" awk '
+    wex_accounts_records "$MAP" | WEX_WANT="$*" awk '
         function plain(s) { sub(/^.*\\/, "", s); return s }
         BEGIN { n = split(ENVIRON["WEX_WANT"], w, " "); for (i = 1; i <= n; i++) want[tolower(plain(w[i]))] = 1 }
-        NR == 1 { v = $2; next }
-        $4 == "active" && $2 >= 1000 && $2 != 65534 && (n == 0 || (tolower(plain($1)) in want)) {
-            o = (v == 2) ? 1 : 0
-            print plain($1), "S-1-5-21-" $(6 + o) "-" $(7 + o) "-" $(8 + o) "-" $(9 + o) }' "$MAP"
+        n == 0 || (tolower(plain($1)) in want) { print plain($1), $3 }'
 }
 
 # the entry, with this ProfileImagePath, is in session 0's saved registry (system.reg, as root reads it) or was
@@ -50,14 +51,10 @@ registered()
 {
     local name=$1 sid=$2 want="%SystemDrive%\\\\users\\\\$1"
     grep -qxF "$sid $name" "$STATE" 2>/dev/null && return 0
-    WEX_SID=$sid WEX_PATH="$want" awk '
-        BEGIN { head = tolower("[Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\ProfileList\\\\" ENVIRON["WEX_SID"] "]")
-                want = tolower("\"ProfileImagePath\"=str(2):\"" ENVIRON["WEX_PATH"] "\"") }
-        { l = tolower($0) }
-        index(l, head) == 1 { inside = 1; next }
-        substr(l, 1, 1) == "[" { inside = 0 }
-        inside && l == want { found = 1 }
-        END { exit found ? 0 : 1 }' "$MACHINE_ROOT/system.reg" 2>/dev/null
+    wex_reg_section "$MACHINE_ROOT/system.reg" "$PROFILE_KEY\\$sid" 2>/dev/null | WEX_PATH="$want" awk '
+        BEGIN { want = tolower("\"ProfileImagePath\"=str(2):\"" ENVIRON["WEX_PATH"] "\"") }
+        tolower($0) == want { found = 1 }
+        END { exit found ? 0 : 1 }'
 }
 
 s0_reg()

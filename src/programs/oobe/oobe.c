@@ -34,6 +34,7 @@
 #include "wexdlgtext.h"
 #include "resource.h"
 #include "oobe_catalog.h"
+#include "wexusername.h"
 #include "oobe_worker.h"
 
 static OobeContext g_ctx;
@@ -55,16 +56,14 @@ static void LogOobe(const char *msg)
     }
 }
 
-static void SanitizeUsername(const char *in, char *out, size_t out_len)
+/* The account's name is one of those already on the page, or of the system's. */
+static bool AccountNameTaken(const char *name, void *context)
 {
-    size_t i, j = 0;
-    for (i = 0; in[i] && j + 1 < out_len; ++i) {
-        char c = (char)tolower((unsigned char)in[i]);
-        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
-            out[j++] = c;
-        }
-    }
-    out[j] = '\0';
+    int i;
+
+    for (i = 0; i < g_ctx.user_count; ++i)
+        if (!strcmp(g_ctx.users[i].name, name)) return true;
+    return wex_system_name_taken(name);
 }
 
 static void CheckUnattended(void)
@@ -97,7 +96,7 @@ static void CheckUnattended(void)
      * all of them are dropped, no password of the file stays behind, and somebody has to type them. */
     for (i = 1; i <= 5; ++i) {
         WCHAR key[32], admin_key[32], pass_key[32];
-        char raw[128], clean[64];
+        char raw[128], clean[WEX_ACCOUNT_CHARS + 1];
         UserAccount *user = &g_ctx.users[g_ctx.user_count];
         int found;
 
@@ -106,7 +105,7 @@ static void CheckUnattended(void)
         swprintf(pass_key, 32, L"User%dPassword", i);
         if (!(found = wex_get_answer(wpath, L"WexOobe", key, ARRAYSIZE(raw) - 1, raw, sizeof(raw)))) continue;
         if (found > 0) {
-            SanitizeUsername(raw, clean, sizeof(clean));
+            wex_make_account_name(raw, AccountNameTaken, NULL, clean);
             if (!clean[0]) continue;
             snprintf(user->name, sizeof(user->name), "%s", clean);
             snprintf(user->real_name, sizeof(user->real_name), "%s", raw);
@@ -127,10 +126,10 @@ static void CheckUnattended(void)
     /* Fallback to UserData FullName if no WexOobe users */
     if (g_ctx.unattended && g_ctx.user_count == 0) {
         char raw[128];
-        char clean[64];
+        char clean[WEX_ACCOUNT_CHARS + 1];
 
         if (wex_get_answer(wpath, L"UserData", L"FullName", ARRAYSIZE(raw) - 1, raw, sizeof(raw)) > 0) {
-            SanitizeUsername(raw, clean, sizeof(clean));
+            wex_make_account_name(raw, AccountNameTaken, NULL, clean);
             if (clean[0]) {
                 g_ctx.user_count = 1;
                 snprintf(g_ctx.users[0].name, sizeof(g_ctx.users[0].name), "%s", clean);
@@ -287,14 +286,41 @@ static INT_PTR CALLBACK OobeUpdatesProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPA
     return FALSE;
 }
 
+static void UpdateConnectivityStatus(HWND hwnd)
+{
+    WEX_NET_STATUS status;
+    char text[256];
+    DWORD err;
+
+    memset(&status, 0, sizeof(status));
+    err = WexNetGetStatus(&status);
+    if (err != ERROR_SUCCESS) {
+        SetDlgItemTextA(hwnd, IDC_NET_STATUS, "Network status could not be checked.");
+    } else if (status.connected) {
+        if (status.type == WEX_NET_WIFI && status.ssid[0])
+            snprintf(text, sizeof(text), "Connected to Wi-Fi network \"%s\".", status.ssid);
+        else if (status.type == WEX_NET_ETHERNET && status.ifname[0])
+            snprintf(text, sizeof(text), "Connected via Ethernet (%s).", status.ifname);
+        else
+            snprintf(text, sizeof(text), "Network connection is active.");
+        SetDlgItemTextA(hwnd, IDC_NET_STATUS, text);
+    } else if (status.present) {
+        SetDlgItemTextA(hwnd, IDC_NET_STATUS, "A network adapter is present, but no active connection was detected.");
+    } else {
+        SetDlgItemTextA(hwnd, IDC_NET_STATUS, "No network adapter was detected.");
+    }
+}
+
 static INT_PTR CALLBACK OobeConnectivityProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
     switch (uMsg) {
         case WM_INITDIALOG:
+            UpdateConnectivityStatus(hwnd);
             return TRUE;
         case WM_NOTIFY: {
             LPNMHDR pnmh = (LPNMHDR)lParam;
             if (pnmh->code == PSN_SETACTIVE) {
+                UpdateConnectivityStatus(hwnd);
                 SendMessageA(GetParent(hwnd), PSM_SETWIZBUTTONS, 0, (LPARAM)(PSWIZB_BACK | PSWIZB_NEXT));
                 return TRUE;
             }
@@ -371,6 +397,17 @@ static INT_PTR CALLBACK OobeTermsProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARA
 
             snprintf(title, sizeof(title), "%s - Vendor License Agreement", comp->title);
             SetWindowTextA(hwnd, title);
+            {
+                /* opened for a component that is selected already and needs this one */
+                int dependent = OobeSelectedDependent(&g_ctx, (int)(comp - g_ctx.components));
+                char intro[384];
+
+                if (dependent >= 0 && !comp->checked) {
+                    snprintf(intro, sizeof(intro), "%s needs %s, which is installed with it. Please review its license terms, too:",
+                             g_ctx.components[dependent].title, comp->title);
+                    SetDlgItemTextA(hwnd, IDC_TERMS_INTRO, intro);
+                }
+            }
             SetDlgItemTextA(hwnd, IDC_TERMS_TEXT, "Retrieving official vendor license terms over the network... Please wait.");
             EnableWindow(GetDlgItem(hwnd, IDC_TERMS_AGREE), FALSE);
             EnableWindow(GetDlgItem(hwnd, IDOK), FALSE);
@@ -841,7 +878,7 @@ static void SetListCheckState(HWND hList, int idx, BOOL checked)
 
 static void UpdateComponentDetails(HWND hwnd, int idx)
 {
-    char sbuf[64];
+    char sbuf[256];
     char desc_buf[512];
     OobeComponentItem *comp;
     if (idx < 0 || idx >= g_ctx.component_count) return;
@@ -856,8 +893,61 @@ static void UpdateComponentDetails(HWND hwnd, int idx)
         snprintf(desc_buf, sizeof(desc_buf), "%s", comp->description);
     }
     SetDlgItemTextA(hwnd, IDC_COMP_DESC, desc_buf);
-    snprintf(sbuf, sizeof(sbuf), "Size: %s", comp->size);
+    OobeSizeText(&g_ctx, idx, sbuf, sizeof(sbuf));
     SetDlgItemTextA(hwnd, IDC_COMP_SIZE, sbuf);
+}
+
+static void ReviewComponentTerms(HWND hwnd, int idx);
+
+/* The component at idx is not selected any more, and with it nothing that needs it. */
+static void DeselectComponent(HWND hwnd, int idx)
+{
+    char names[256] = "", status[512];
+    int dependent;
+
+    g_ctx.components[idx].checked = false;
+    while ((dependent = OobeSelectedDependent(&g_ctx, idx)) >= 0) {
+        size_t len = strlen(names);
+
+        DeselectComponent(hwnd, dependent);
+        SetListCheckState(GetDlgItem(hwnd, IDC_COMP_LIST), dependent, FALSE);
+        snprintf(names + len, sizeof(names) - len, "%s%s", len ? ", " : "", g_ctx.components[dependent].title);
+    }
+    if (!names[0]) return;
+    snprintf(status, sizeof(status), "Without it, these are not selected either: %s", names);
+    SetDlgItemTextA(hwnd, IDC_COMP_STATUS, status);
+}
+
+/* The component at idx, whose terms are accepted, is selected, and with it what it needs, after the user accepted those terms as
+ * well. Without them it is not selected either. */
+static void SelectComponent(HWND hwnd, int idx)
+{
+    HWND hList = GetDlgItem(hwnd, IDC_COMP_LIST);
+    OobeComponentItem *comp = &g_ctx.components[idx];
+    int need;
+
+    comp->checked = true;
+    while (!comp->installed && (need = OobeOpenNeed(&g_ctx, idx)) >= 0) {
+        OobeComponentItem *other = &g_ctx.components[need];
+        char status[384];
+
+        if (!other->disabled) {
+            if (!other->accepted) ReviewComponentTerms(hwnd, need);
+            else {
+                other->checked = true;
+                SetListCheckState(hList, need, TRUE);
+            }
+        }
+        if (!other->checked) {
+            DeselectComponent(hwnd, idx);
+            SetListCheckState(hList, idx, FALSE);
+            snprintf(status, sizeof(status), "%s is not selected: it needs %s.", comp->title, other->title);
+            SetDlgItemTextA(hwnd, IDC_COMP_STATUS, status);
+            return;
+        }
+        snprintf(status, sizeof(status), "%s needs %s, so both are selected.", comp->title, other->title);
+        SetDlgItemTextA(hwnd, IDC_COMP_STATUS, status);
+    }
 }
 
 static void ReviewComponentTerms(HWND hwnd, int idx)
@@ -876,8 +966,9 @@ static void ReviewComponentTerms(HWND hwnd, int idx)
             if (res == IDOK && comp->accepted) {
                 comp->checked = true;
                 SetListCheckState(hList, idx, TRUE);
+                if (comp->checked) SelectComponent(hwnd, idx);
             } else {
-                comp->checked = false;
+                if (!comp->installed) DeselectComponent(hwnd, idx);
                 SetListCheckState(hList, idx, FALSE);
             }
         }
@@ -896,9 +987,11 @@ static void ReviewComponentTerms(HWND hwnd, int idx)
     res = DialogBoxParamA(g_hInstance, MAKEINTRESOURCEA(IDD_OOBE_TERMS), hwnd, OobeTermsProc, (LPARAM)comp);
     if (res == IDOK && comp->accepted) {
         comp->checked = true;
+        /* a change of the check mark selects what it needs from within; the check mark may have been there before */
         SetListCheckState(hList, idx, TRUE);
+        if (comp->checked) SelectComponent(hwnd, idx);
     } else {
-        comp->checked = false;
+        if (!comp->installed) DeselectComponent(hwnd, idx);
         SetListCheckState(hList, idx, FALSE);
     }
     SetFocus(hList);
@@ -916,7 +1009,7 @@ static void PopulateComponentsList(HWND hwnd)
     SendMessageA(hList, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT);
     memset(&lvc, 0, sizeof(lvc));
     lvc.mask = LVCF_TEXT | LVCF_WIDTH;
-    lvc.cx = 280;
+    lvc.cx = 0;
     lvc.pszText = (LPSTR)"Component";
     SendMessageA(hList, LVM_INSERTCOLUMNA, 0, (LPARAM)&lvc);
 
@@ -943,6 +1036,12 @@ static void PopulateComponentsList(HWND hwnd)
         lvi.lParam = i;
         SendMessageA(hList, LVM_INSERTITEMA, 0, (LPARAM)&lvi);
         SetListCheckState(hList, i, g_ctx.components[i].checked ? TRUE : FALSE);
+    }
+    /* Measure after inserting the rows, when any vertical scroll bar is present. */
+    {
+        RECT client;
+        if (GetClientRect(hList, &client))
+            SendMessageA(hList, LVM_SETCOLUMNWIDTH, 0, MAKELPARAM(client.right, 0));
     }
     if (g_ctx.component_count > 0) {
         LVITEMA lvi;
@@ -989,9 +1088,19 @@ static DWORD WINAPI InstallWorkerThread(LPVOID lpParam)
                 g_ctx.installed_count++;
             } else {
                 g_ctx.failed_count++;
-                snprintf(state->prompt_msg, sizeof(state->prompt_msg),
-                         "Failed to install %s:\n%s\n\nClick Retry to try again, or Cancel to continue without this component.",
-                         comp->title, err_buf[0] ? err_buf : "Installation error");
+                err_buf[strcspn(err_buf, "\r\n")] = 0;
+                {
+                    const char *text = OobeInstallError(err_buf, &state->prompt_retry);
+                    /* the user interface takes the check marks of what needs it away together with its own */
+                    const char *without = OobeSelectedDependent(&g_ctx, i) >= 0 ? "it and the components that need it" : "this component";
+
+                    /* the terms may have changed: selecting it again asks for them again */
+                    if (!state->prompt_retry) comp->accepted = false;
+                    snprintf(state->prompt_msg, sizeof(state->prompt_msg), state->prompt_retry
+                             ? "Failed to install %s:\n%s\n\nClick Retry to try again, or Cancel to continue without %s."
+                             : "Failed to install %s:\n%s\n\nSetup continues without %s.",
+                             comp->title, text, without);
+                }
                 ResetEvent(state->hPromptEvent);
                 state->prompt_result = IDCANCEL;
                 if (state->hwnd) {
@@ -1041,7 +1150,8 @@ static INT_PTR CALLBACK OobeComponentsProc(HWND hwnd, UINT uMsg, WPARAM wParam, 
         case WM_OOBE_INSTALL_PROMPT: {
             if (!g_install_state || g_install_state->generation != (LONG)lParam) return TRUE;
             if (g_install_state) {
-                int res = MessageBoxA(hwnd, g_install_state->prompt_msg, "Installation Failure", MB_RETRYCANCEL | MB_ICONEXCLAMATION);
+                int res = MessageBoxA(hwnd, g_install_state->prompt_msg, "Installation Failure",
+                                      (g_install_state->prompt_retry ? MB_RETRYCANCEL : MB_OK) | MB_ICONEXCLAMATION);
                 g_install_state->prompt_result = res;
                 if (res != IDRETRY) {
                     SetListCheckState(GetDlgItem(hwnd, IDC_COMP_LIST), (int)wParam, FALSE);
@@ -1106,6 +1216,7 @@ static INT_PTR CALLBACK OobeComponentsProc(HWND hwnd, UINT uMsg, WPARAM wParam, 
                     if ((pnmv->uNewState & 0x3000) != (pnmv->uOldState & 0x3000)) {
                         BOOL checked = ((pnmv->uNewState & 0x2000) != 0);
                         int idx = pnmv->iItem;
+                        if (!g_install_state) SetDlgItemTextA(hwnd, IDC_COMP_STATUS, "");
                         if (idx >= 0 && idx < g_ctx.component_count) {
                             if (checked) {
                                 if (g_ctx.components[idx].disabled) {
@@ -1121,13 +1232,13 @@ static INT_PTR CALLBACK OobeComponentsProc(HWND hwnd, UINT uMsg, WPARAM wParam, 
                                 } else if (!g_ctx.components[idx].accepted && !g_ctx.components[idx].installed) {
                                     ReviewComponentTerms(hwnd, idx);
                                 } else {
-                                    g_ctx.components[idx].checked = true;
+                                    SelectComponent(hwnd, idx);
                                 }
                             } else {
                                 if (g_ctx.components[idx].installed) {
                                     SetListCheckState(GetDlgItem(hwnd, IDC_COMP_LIST), idx, TRUE);
                                 } else {
-                                    g_ctx.components[idx].checked = false;
+                                    DeselectComponent(hwnd, idx);
                                 }
                             }
                         }
@@ -1228,9 +1339,10 @@ static INT_PTR CALLBACK OobeUsersProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARA
                     char raw[128];
                     char clean[64];
                     BOOL fits = wex_get_dlg_text(hwnd, ids[i], raw, sizeof(raw));
-                    SanitizeUsername(raw, clean, sizeof(clean));
-                    if (!fits || (raw[0] && !clean[0])) {
-                        MessageBoxA(hwnd, fits ? "A user name needs at least one letter from A to Z or one digit."
+                    bool letter = wex_name_has_letter(raw);
+                    wex_plain_name(raw, clean, sizeof(clean));
+                    if (!fits || (raw[0] && !letter)) {
+                        MessageBoxA(hwnd, fits ? "A user name needs at least one letter or digit."
                                                : "This user name is too long. Type a shorter name.", "OOBE", MB_OK | MB_ICONEXCLAMATION);
                         SetFocus(GetDlgItem(hwnd, ids[i]));
                         SetWindowLongPtrA(hwnd, DWLP_MSGRESULT, -1);
@@ -1244,11 +1356,23 @@ static INT_PTR CALLBACK OobeUsersProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARA
                         SetWindowLongPtrA(hwnd, DWLP_MSGRESULT, -1);
                         return TRUE;
                     }
-                    if (clean[0]) {
-                        int idx = g_ctx.user_count++;
+                    if (letter) {
+                        char account[WEX_ACCOUNT_CHARS + 1];
+                        int idx, other;
+
+                        for (other = 0; other < g_ctx.user_count && !wex_same_name(g_ctx.users[other].real_name, raw); ++other) ;
+                        if (other < g_ctx.user_count) {
+                            MessageBoxA(hwnd, "This name is in the list twice. Type a different name for each person.",
+                                        "OOBE", MB_OK | MB_ICONEXCLAMATION);
+                            SetFocus(GetDlgItem(hwnd, ids[i]));
+                            SetWindowLongPtrA(hwnd, DWLP_MSGRESULT, -1);
+                            return TRUE;
+                        }
+                        wex_make_account_name(raw, AccountNameTaken, NULL, account);
+                        idx = g_ctx.user_count++;
                         /* nothing of an account that was there before, above all not its password */
                         SecureZeroMemory(&g_ctx.users[idx], sizeof(g_ctx.users[idx]));
-                        snprintf(g_ctx.users[idx].name, sizeof(g_ctx.users[idx].name), "%s", clean);
+                        snprintf(g_ctx.users[idx].name, sizeof(g_ctx.users[idx].name), "%s", account);
                         snprintf(g_ctx.users[idx].real_name, sizeof(g_ctx.users[idx].real_name), "%s", raw);
                         g_ctx.users[idx].is_admin = (idx == 0);
                     }
@@ -1277,14 +1401,15 @@ static INT_PTR CALLBACK OobePasswordProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
             LPNMHDR pnmh = (LPNMHDR)lParam;
             if (pnmh->code == PSN_SETACTIVE) {
                 if (g_ctx.user_count > 0) {
-                    char label[128];
-                    snprintf(label, sizeof(label), "Setting password for user: %s", g_ctx.users[0].name);
-                    SetDlgItemTextA(hwnd, IDC_PASS_USER_LABEL, label);
+                    char label[192];
+                    snprintf(label, sizeof(label), "Setting password for user: %s",
+                             g_ctx.users[0].real_name[0] ? g_ctx.users[0].real_name : g_ctx.users[0].name);
+                    wex_set_dlg_text(hwnd, IDC_PASS_USER_LABEL, label);
                 }
                 SendMessageA(GetParent(hwnd), PSM_SETWIZBUTTONS, 0, (LPARAM)(PSWIZB_BACK | PSWIZB_NEXT));
                 return TRUE;
             } else if (pnmh->code == PSN_WIZNEXT) {
-                char p1[WEX_PASSWORD_MAX], p2[WEX_PASSWORD_MAX];
+                char p1[WEX_PASSWORD_UTF8_MAX], p2[WEX_PASSWORD_UTF8_MAX];
                 BOOL fits, same;
 
                 fits = wex_get_dlg_text(hwnd, IDC_PASS_EDIT1, p1, sizeof(p1));
@@ -1318,9 +1443,9 @@ static INT_PTR CALLBACK OobeFinishProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
         case WM_NOTIFY: {
             LPNMHDR pnmh = (LPNMHDR)lParam;
             if (pnmh->code == PSN_SETACTIVE) {
-                char summary[512];
-                WCHAR summaryW[512];
-                int offset = 0;
+                char summary[1536];
+                WCHAR summaryW[1536];
+                int offset = 0, i;
                 offset += snprintf(summary + offset, sizeof(summary) - offset,
                     "Optional components summary:\r\n  • Installed: %d\r\n  • Skipped / Not selected: %d\r\n",
                     g_ctx.installed_count, g_ctx.skipped_count);
@@ -1332,6 +1457,10 @@ static INT_PTR CALLBACK OobeFinishProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
                     offset += snprintf(summary + offset, sizeof(summary) - offset,
                         "  • Failed: %d\r\n", g_ctx.failed_count);
                 }
+                /* the classic logon window and the profile's folder have this name */
+                for (i = 0; i < g_ctx.user_count; ++i)
+                    offset += snprintf(summary + offset, sizeof(summary) - offset, "%s%s (%s)", i ? ", " : "Account names: ",
+                                       g_ctx.users[i].name, g_ctx.users[i].real_name);
                 MultiByteToWideChar(CP_UTF8, 0, summary, -1, summaryW, sizeof(summaryW) / sizeof(summaryW[0]));
                 SetDlgItemTextW(hwnd, IDC_FINISH_SUMMARY, summaryW);
                 SendMessageA(GetParent(hwnd), PSM_SETWIZBUTTONS, 0, (LPARAM)PSWIZB_FINISH);

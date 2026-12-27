@@ -13,6 +13,9 @@ FX="$(mktemp -d)"
 chmod 755 "$FX"   # the fake loader runs as session 0's account (nobody) and has to reach its files
 trap 'rm -rf -- "$FX"; rm -rf /run/wineexplorer-policy' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
+# (it starts itself again when a request came in meanwhile, so it has to be executable, which git's mode of it is not)
+mkdir "$FX/scripts"; install -m 755 "$SCRIPT" "$HERE/../installer/scripts/wex-domain-state.sh" "$FX/scripts/"
+SCRIPT="$FX/scripts/wex-gpupdate.sh"; export WEX_LIB_DIR="$HERE/lib"
 
 GUID='{AAAAAAAA-0000-0000-0000-000000000001}'
 POL="$FX/cache/gpo_cache/AD.WEXLAB.EXAMPLE/POLICIES/$GUID/USER"   # Samba's cache names the folder in capitals
@@ -75,7 +78,16 @@ esac
 printf '%s\n' "$out" >> "$D/detail.log"
 exit 0
 EOF
-chmod 0755 "$FX"/bin/* "$FX/wine"
+# root's launch of session 0's programs (B241), as far as it matters here: "--wine WINE ... [VAR=VALUE] PROGRAM ARGS" as session 0's account
+cat > "$FX/s0run" <<'EOF'
+#!/bin/bash
+while [ $# -gt 0 ]; do
+    case "$1" in --wine) wine=$2; shift 2 ;; --*) shift 2 ;; *=*) shift ;; *) break ;; esac
+done
+exec runuser -u nobody -- "$wine" "$@"
+EOF
+export WEX_S0_RUN="$FX/s0run"
+chmod 0755 "$FX"/bin/* "$FX/wine" "$FX/s0run"
 # runuser and the script's own tools come from the fakes first
 run_gpupdate()
 {
@@ -394,9 +406,32 @@ run_logon "$FX/map3" 'WEXLAB\wexuser1'
 grep -qx 'apply /user:S-1-5-21-111-222-333-1104' "$FX/wexpolicy.log" || { cat "$FX/wexpolicy.log" "$FX/out.log"; fail 'logon: a domain user was not applied'; }
 [ "$(cat "$FX/net.log")" = 'gpo list wexuser1' ] || { cat "$FX/net.log"; fail 'logon: the domain was asked for more than the user'; }
 ! grep -q 'machine' "$FX/wexpolicy.log" || fail 'logon: the computer policy was touched'
-# the plain name (winbind use default domain) finds the same record
-run_logon "$FX/map3" wexuser1
-grep -qx 'apply /user:S-1-5-21-111-222-333-1104' "$FX/wexpolicy.log" || fail 'logon: the plain name of a domain user did not find the record'
+# the same plain name without the domain, or in another one, is somebody else (a local account that is not in the map yet)
+no_record() {   # MAP NAME
+    run_logon "$1" "$2"
+    [ ! -s "$FX/wexpolicy.log" ] && grep -q 'no active record' "$FX/out.log" || { cat "$FX/wexpolicy.log" "$FX/out.log"; fail "logon: $2 got somebody else's policy"; }
+}
+no_record "$FX/map3" wexuser1
+no_record "$FX/map3" 'OTHER\wexuser1'
+# a domain user whose plain name is a local account's too, the local one first in the map, and begins with a letter that is an escape
+# behind a backslash (\a): the domain's record, not the local one's; and the local one's for the plain name
+cat > "$FX/map4" <<'EOF'
+WEXACCOUNTS 2 4 1030 11 22 33 111 222 333 WEXLAB
+alice 1001 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa active local 21 11 22 33 1001
+WEXLAB\alice 21106 dddddddddddddddddddddddddddddddd active domain 21 111 222 333 1106
+WEXLAB\bob 21107 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee active domain 21 111 222 333 1107
+EOF
+rm -f "$ARCH"/*.pol
+printf 'LOCALU' > "$LG/User/Registry.pol"
+for pair in 'WEXLAB\alice 111-222-333-1106' 'wexlab\Alice 111-222-333-1106' 'alice 11-22-33-1001' 'WEXLAB\bob 111-222-333-1107'; do
+    run_logon "$FX/map4" "${pair% *}"
+    [ "$(sed -n 's/^apply //p' "$FX/wexpolicy.log")" = "/user:S-1-5-21-${pair#* }" ] ||
+        { cat "$FX/wexpolicy.log" "$FX/out.log"; fail "logon: ${pair% *} did not get the policy of ${pair#* }"; }
+done
+no_record "$FX/map4" bob
+no_record "$FX/map4" 'OTHER\bob'
+no_record "$FX/map4" 'OTHER\alice'
+rm -f "$LG/User/Registry.pol"
 echo 'OK: wex-gpupdate.sh --logon (a first logon only, or SyncForegroundPolicy; only with policy; only that user)'
 # ---- --background (docs/GROUP_POLICY.md, "The refresh interval"): the timer's run does nothing until the time the last run
 # set, which comes from GroupPolicyRefreshTime (minutes, 90 by default) plus a random part of GroupPolicyRefreshTimeOffset

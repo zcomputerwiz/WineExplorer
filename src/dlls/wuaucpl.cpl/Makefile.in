@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+MODULE    = wuaucpl.cpl
+IMPORTS   = ole32 comctl32 shell32 user32 gdi32 wexhost
+
+VER_FILEDESCRIPTION_STR = "Automatic Updates Control Panel Applet"
+
+SOURCES = \
+	wuaucpl.c \
+	wuaucpl.rc

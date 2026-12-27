@@ -92,12 +92,14 @@ lusrmgr snap-in / net.exe / any program
 - **Protective rules in the service** (not the client): never `root`, never a UID below 1000; `DeleteUser` of the
   caller's own account, of the last administrator, and of the built-in administrator (RID 500) is refused
   (`NERR_LastAdmin` or `ERROR_ACCESS_DENIED`); the last administrator cannot be removed from Administrators or locked;
-  `removeFiles` is always false (a deleted user's profile stays, as Windows keeps it).
+  `NetUserDel` keeps `removeFiles` false (a deleted user's profile stays, as Windows keeps it), while `netapi32`'s
+  private `WexNetUserDel(..., TRUE)` asks `wex-accountsd` to pass `removeFiles = true` asynchronously (waiting about
+  8 s before returning `WEXA_DELETE_PENDING` / `ERROR_IO_PENDING` if `userdel` is still removing files).
 - **Authorization at the host:** the polkit rule (`installer/polkit/`) grants `org.freedesktop.accounts.user-administration`
   only to the unix account of session 0, and nothing else; a rule that names the account, never a group a user can
   join, and never `login-session` or `change-own-password`. A process in a session cannot use it: it is not that
   account, and the D-Bus caller identity is the connection's uid.
-- **The calls** (AccountsService methods): `CreateUser(name, fullname, type)`, `DeleteUser(id, false)`,
+- **The calls** (AccountsService methods): `CreateUser(name, fullname, type)`, `DeleteUser(id, remove_files)`,
   `SetRealName`, `SetAccountType`, `SetLocked`, `SetUserName`, `SetPassword(hash, hint)` (the hash made in the service:
   the password crosses the bridged pipe once, never a file, never an argument, and is wiped after use),
   `FindUserByName`, `ListCachedUsers`, `CacheUser` (so a Linux account AccountsService has not seen is found). Group
@@ -297,7 +299,7 @@ those rules without reading them too, which would be a second copy.
 | get user (name) | user | the name's grammar; UID in range; not a system account | `FindUserByName`, properties |
 | admin group members | user | none (reads `getgrnam` of the admin group named in the accounts config) | none |
 | create user (name, full name, type, hash) | elevated administrator | name grammar and not existing; the full name at most 255, no control characters; **hash form** `$6$` + bounded `rounds=` + salt + digest, length and alphabet (U2); type 0 or 1 | `CreateUser`, `SetPassword`, then `SetAccountType` |
-| delete user | elevated administrator | UID in range; not the caller's own account (the verdict carries it); not the last administrator; not RID 500's account; not a logged-in user (`loginctl`-style check through `ListSessions` or utmp: refused with a distinct status) | `DeleteUser(id, false)` |
+| delete user | elevated administrator | UID in range; not the caller's own account (the verdict carries it); not the last administrator; not RID 500's account; not a logged-in user (`loginctl`-style check through `ListSessions` or utmp: refused with a distinct status); while a `remove_files` delete is running, every mutating op and `WEXA_START_SYNC` returns `WEXA_BUSY` without touching D-Bus, and `WEXA_LIST_USERS` / `WEXA_GET_USER` are answered from a snapshot taken before `DeleteUser` (excluding the deleted account) | `DeleteUser(id, remove_files)` (with `remove_files=1`, async call with ~8 s wait and 30 min bound; returns `WEXA_DELETE_PENDING` if still running, logs errors, and syncs the map when done. After 30 minutes or a restart of the helper the account is no longer guarded, so once the helper loses track a request may reach AccountsService while `userdel` is still running and wait or queue there, and another admin could see stale state until `userdel` finishes) |
 | rename user | elevated administrator | the new name's grammar; not existing; not a logged-in user; not RID 500's | `SetUserName` |
 | set full name | elevated administrator | as above | `SetRealName` |
 | lock / unlock | elevated administrator | not the last administrator when locking; not the caller | `SetLocked` |
@@ -452,6 +454,42 @@ shipped) swaps the helper for a stand-in and the map for a file. Test: `scripts/
 plain prefix and `scripts/accounts_service_probe.c` as its client: 28 checks, all passing: relays, every kind of malformed
 request, the helper's statuses passing through, the wait for the map in its three cases, two slow changes served in order with the
 helper never seeing two at once, and the cap of connections).
+
+### The own password (2026-12-23)
+
+The chain above is for administrators, and what it does to a password is a **reset**: it carries a new hash and no old password. A user's
+own change must hand PAM both, because a module hooked into the change can only then seal again what the old password protects
+(BXSRV-12's `pam_wexprotect` acts for the PAM services `lightdm`, `login`, `sshd` and `passwd`). The ways a program in a session has:
+
+| Way | Old password in the exchange | Works without rights |
+|---|---|---|
+| AccountsService `SetPassword` (polkit's `change-own-password`) | no: a hash, a reset | yes, after polkit asks |
+| `pam_chauthtok` in the program itself | yes | no: `pam_unix` can check the old password (`unix_chkpwd`), but only root writes the shadow file, and the other modules run without root too |
+| a root service of ours that calls `pam_chauthtok` | only if it checks the old one itself: for root `pam_unix` asks no old password | a new privileged path that handles two clear passwords |
+| **`passwd(1)`**, chosen | yes, both, with PAM's service `passwd` | yes: it is the setuid program for exactly this, and it binds the change to the caller's uid |
+
+`WexPasswordChange` (`src/dlls/wexhost/password.c`) runs `/usr/bin/passwd` with pipes for its input and output, as GNOME's settings do,
+and answers its prompts. It never answers "New password" before "Current password" was asked and answered, so it cannot turn into a
+reset. The passwords are never an argument, in the environment or in a file, and all copies are cleared. winbind's prompts work the same
+way, so a domain user can change the domain password. With no new password the call only checks the old one: it leaves `passwd` at the prompt for the new
+one. User Accounts asks for that before it removes the own password.
+
+**Removing the own password** is not seen by PAM: the accounts helper sets an empty one, and at the next logon that would look like an
+administrator's reset, which closes the data that `CryptProtectData` protects. So the dialog calls `WexPasswordProtectBlank` with the old password right
+before it: `wex-protect-blank` then runs as the user and makes the data open without a password (`DPAPI_SECRETS.md` 4.8.5). The order: everything that waits for the
+user first; the check of the old password; this call; the empty password at once. If the accounts helper then refuses before it touches
+anything (access denied, or no blank passwords on this computer), the same call takes it back (`undo`). After any other error it is left, because the password may be
+gone already: the helper empties it first and joins `nopasswdlogin` later, so `WexAccountGet` can still say that there is one. Left as it is, the data is bound to the
+password again by itself, at the next logons with it. When the call fails, the dialog says that saved passwords and keys will stay closed, and the user decides. The password goes to the program
+through a pipe, as with `passwd`. Whose data it is does not come from the program's token, which names another administrator when that one elevated it: the call takes
+the SID from the account's own folder (`~/.local/share/wineexplorer/protect`) and uses it only when `LookupAccountSid` gives the account's name for it; when the accounts map cannot be
+read, it fails. No file there: nothing is protected. Tests: `scripts/test_password_exchange.sh`, `src/pam_wexprotect/test-pam.sh` with `WEXPT_WINE` (also with another account's token),
+`scripts/user-accounts-check.sh` for the dialog.
+
+**A blank password** cannot be changed this way: Debian's `common-password` has no `nullok`, so `passwd` refuses an empty old password. A
+limited user without a password is told that an administrator gives the first one. Two ways to open this, neither taken here: the helper could
+accept `WEXA_SET_PASSWORD` from an account for itself while it is in `nopasswdlogin` (a new permission for the verdict "user"), or `nullok`
+for the service `passwd` only.
 
 ### The reviewer's findings on the helper (F1 to F6, 2026-11-24), and what was done
 

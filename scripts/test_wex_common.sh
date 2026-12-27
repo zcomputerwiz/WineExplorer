@@ -84,6 +84,15 @@ else
     fail "wex_machine_root: duplicate key expected '/var/lib/wineexplorer/machine', got '$res'"
 fi
 
+# 1c2. A value that was cut off (no end of the line) is not taken; one that is followed by others is
+printf 'group=wexsys\nmachine_root=/custom/mach' > "$TMPDIR/cut_root.conf"; chmod 644 "$TMPDIR/cut_root.conf"
+res=$(WEX_MACHINE_ROOT="" WEX_SYSRUN_CONF="$TMPDIR/cut_root.conf" wex_machine_root)
+if [ "$res" = "/var/lib/wineexplorer/machine" ]; then
+    pass "wex_machine_root: a value that was cut off is not taken"
+else
+    fail "wex_machine_root: a value that was cut off gave '$res'"
+fi
+
 # 1d. Unsafe mode ignored -> default
 CONF_UNSAFE="$TMPDIR/unsafe.conf"
 cat > "$CONF_UNSAFE" <<'EOF'
@@ -159,7 +168,7 @@ EOF
 
 # 2a. Case-insensitive key match
 out=$(wex_reg_section "$REG" 'software\vendor\app')
-if echo "$out" | grep -Fq '"Version"="1.0.0"' && echo "$out" | grep -Fq '"InstallDir"="C:\\Program Files\\App"'; then
+if grep -Fq '"Version"="1.0.0"' <<<"$out" && grep -Fq '"InstallDir"="C:\\Program Files\\App"' <<<"$out"; then
     pass "wex_reg_section: case-insensitive key match"
 else
     fail "wex_reg_section: case-insensitive key did not match expected values: $out"
@@ -167,28 +176,28 @@ fi
 
 # Case-insensitive with uppercase and doubled backslashes
 out_upper=$(wex_reg_section "$REG" 'SOFTWARE\\VENDOR\\APP')
-if echo "$out_upper" | grep -q '"Version"="1.0.0"'; then
+if grep -q '"Version"="1.0.0"' <<<"$out_upper"; then
     pass "wex_reg_section: uppercase and doubled backslashes match"
 else
     fail "wex_reg_section: uppercase query failed: $out_upper"
 fi
 
 # Multi-line value preserved
-if echo "$out" | grep -q '05,06'; then
+if grep -q '05,06' <<<"$out"; then
     pass "wex_reg_section: continuation lines preserved"
 else
     fail "wex_reg_section: multi-line continuation missing: $out"
 fi
 
 # 2b. Stops at the next key
-if echo "$out" | grep -q 'ShouldStopBeforeThis'; then
+if grep -q 'ShouldStopBeforeThis' <<<"$out"; then
     fail "wex_reg_section: did not stop at next key; output contains following section"
 else
     pass "wex_reg_section: stops at next key"
 fi
 
 # 2c. Subkey with same prefix is not matched
-if echo "$out" | grep -q 'MustNotMatch'; then
+if grep -q 'MustNotMatch' <<<"$out"; then
     fail "wex_reg_section: subkey with same prefix was matched"
 else
     pass "wex_reg_section: subkey with same prefix not matched in section values"
@@ -204,7 +213,7 @@ fi
 
 # Querying exact root key
 out_root=$(wex_reg_section "$REG" 'Software')
-if echo "$out_root" | grep -q '"RootVal"="1"' && ! echo "$out_root" | grep -q '"Version"='; then
+if grep -q '"RootVal"="1"' <<<"$out_root" && ! grep -q '"Version"=' <<<"$out_root"; then
     pass "wex_reg_section: exact root key matched without subkeys"
 else
     fail "wex_reg_section: exact root key output unexpected: $out_root"
@@ -213,12 +222,76 @@ fi
 # 2d. .reg.lock shared locking
 touch "$TMPDIR/.reg.lock"
 out_locked=$(wex_reg_section "$REG" 'Software')
-if echo "$out_locked" | grep -q '"RootVal"="1"'; then
+if grep -q '"RootVal"="1"' <<<"$out_locked"; then
     pass "wex_reg_section: read succeeds with .reg.lock present"
 else
     fail "wex_reg_section: read failed with .reg.lock: $out_locked"
 fi
 
+
+# 2e. wex_reg_dword: names in any case, the exact name only, the number in decimal, nothing for what is not a DWORD or not there
+printf '%s\n' 'WINE REGISTRY Version 2' '' '[Software\\Policies\\X] 1' '"AB"=dword:00000005' '"a"="text"' '"A"=dword:0000005a' '"big"=dword:ffffffff' '' \
+    '[Software\\Policies\\X\\Y] 1' '"other"=dword:00000007' > "$TMPDIR/dword.reg"
+res="$(wex_reg_dword "$TMPDIR/dword.reg" 'software\policies\x' ab) $(wex_reg_dword "$TMPDIR/dword.reg" 'Software\Policies\X' BIG)"
+if [ "$res" = "5 4294967295" ]; then pass "wex_reg_dword: the number"; else fail "wex_reg_dword: got '$res'"; fi
+if [ "$(wex_reg_dword "$TMPDIR/dword.reg" 'Software\Policies\X' a)" = 90 ]; then pass "wex_reg_dword: the DWORD, not a text of that name"; else fail "wex_reg_dword: a text"; fi
+if ! res=$(wex_reg_dword "$TMPDIR/dword.reg" 'Software\Policies\X' other) && [ -z "$res" ] &&
+   ! res=$(wex_reg_dword "$TMPDIR/dword.reg" 'Software\Policies' ab) && [ -z "$res" ] && ! res=$(wex_reg_dword "$TMPDIR/none.reg" X ab) && [ -z "$res" ]; then
+    pass "wex_reg_dword: nothing from another key or no file"
+else fail "wex_reg_dword: got '$res' from another key"; fi
+# a key that is there twice, as text appended to a hive makes it: both parts count, the later value wins, as Wine loads it
+printf '%s\n' '[X] 1' '"a"=dword:00000001' '' '[Y] 1' '"a"=dword:00000009' '' '[x] 2' '"b"=dword:00000002' '"A"=dword:00000003' > "$TMPDIR/twice.reg"
+if [ "$(wex_reg_dword "$TMPDIR/twice.reg" X a) $(wex_reg_dword "$TMPDIR/twice.reg" X b)" = "3 2" ]; then pass "wex_reg_dword: a key twice in the file"
+else fail "wex_reg_dword: a key twice in the file: $(wex_reg_section "$TMPDIR/twice.reg" X)"; fi
+# a hive that wex-lastgood is putting back (the exclusive lock) is read afterwards
+mkdir "$TMPDIR/locked"; printf '[X] 1\n"v"=dword:00000001\n' > "$TMPDIR/locked/system.reg"; : > "$TMPDIR/locked/.reg.lock"
+if command -v flock >/dev/null 2>&1; then
+    flock -x "$TMPDIR/locked/.reg.lock" sh -c 'sleep 1.5; printf "[X] 1\n\"v\"=dword:00000002\n" > "$1"' sh "$TMPDIR/locked/system.reg" &
+    sleep 0.5
+    if [ "$(wex_reg_dword "$TMPDIR/locked/system.reg" X v)" = 2 ]; then pass "wex_reg_dword: waits for the lock"; else fail "wex_reg_dword: does not wait for the lock"; fi
+    wait
+fi
+# one reader: no other shipped script takes a key of a hive apart (wex-lastgood moves the whole control set, under its own lock)
+if bad=$(grep -nE 'index\(l, (want|head)\)|awk .*system\.reg' "$HERE"/wex-*.sh "$HERE/../installer/scripts/"wex-*.sh 2>/dev/null); then
+    fail "a hive is read without wex_reg_section: $bad"
+else pass "the hives are read by wex_reg_section"; fi
+
+
+# 2f. wex_accounts_records: both versions of the map; no system account, nobody or removed one
+printf '%s\n' 'WEXACCOUNTS 1 3 1030 11 22 33' 'daemon 1 k1 active 21 11 22 33 1001' 'nobody 65534 k2 active 21 11 22 33 1002' \
+    'bob 1001 k4 active 21 11 22 33 1029' 'gone 1002 k5 tombstone 21 11 22 33 1028' > "$TMPDIR/map1"
+printf '%s\n' 'WEXACCOUNTS 2 3 1030 11 22 33' 'bob 1001 k4 active local 21 11 22 33 1029' 'LAB\alice 21100 k6 active domain 21 44 55 66 1107' \
+    'LAB\old 21101 k7 tombstone domain 21 44 55 66 1108' > "$TMPDIR/map2"
+if [ "$(wex_accounts_records "$TMPDIR/map1")" = "bob unknown S-1-5-21-11-22-33-1029" ] &&
+   [ "$(wex_accounts_records "$TMPDIR/map2" | tr '\n' ';')" = 'bob local S-1-5-21-11-22-33-1029;LAB\alice domain S-1-5-21-44-55-66-1107;' ]; then
+    pass "wex_accounts_records: versions 1 and 2"
+else fail "wex_accounts_records: $(wex_accounts_records "$TMPDIR/map1"; wex_accounts_records "$TMPDIR/map2")"; fi
+if bad=$(grep -n 'S-1-5-21-" \$(' "$HERE"/wex-*.sh "$HERE/../installer/scripts/"wex-*.sh 2>/dev/null); then
+    fail "the accounts map is read without wex_accounts_records: $bad"
+else pass "the accounts map is read by wex_accounts_records"; fi
+
+# 2g. wex_wine_overrides: nothing asks for a download, whatever is installed; and every shipped place has overrides that are meant for it
+W="$TMPDIR/winedata"; mkdir -p "$W/mono" "$W/gecko"
+of() { WEX_WINE_DATA="$TMPDIR/none $W" wex_wine_overrides "$1"; }
+res="$(of addons)|"; : > "$W/mono/wine-mono-11.3.0-x86.msi"; res="$res$(of addons)|"
+: > "$W/gecko/wine-gecko-2.47.4-x86.msi"; res="$res$(of addons)|"; : > "$W/gecko/wine-gecko-2.47.4-x86_64.msi"; res="$res$(of addons)|$(of quiet)|"
+rm "$W/mono/"*; res="$res$(of addons)"
+quiet='mscoree,mshtml=;winemenubuilder.exe=d'
+if [ "$res" = "$quiet|mshtml=;winemenubuilder.exe=d|mshtml=;winemenubuilder.exe=d|winemenubuilder.exe=d|$quiet|mscoree=;winemenubuilder.exe=d" ] &&
+   ! wex_wine_overrides other 2>/dev/null; then pass "wex_wine_overrides"; else fail "wex_wine_overrides: $res"; fi
+if [ -d "$HERE/../installer/systemd" ]; then
+    # (a name of the DLL in a line that is no comment; the desktop session's own and the components' are without Mono and Gecko in them)
+    res=$(cd "$HERE/.." && grep -nE '^[^#]*(mscoree|winemenubuilder)' scripts/wex-*.sh scripts/wine-explorer-*.sh scripts/setup-machine-root.sh scripts/setup-greeter.sh \
+          scripts/wex-components.py installer/scripts/*.sh installer/systemd/*.service | sed 's/:[0-9]*:.*WINEDLLOVERRIDES/ /; s/^\([^ ]*\) [^a-z$]*/\1 /; s/["'"'"',].*winemenubuilder/ + winemenubuilder/; s/=d.*/=d/')
+    want='scripts/wex-greeter.sh mscoree + winemenubuilder.exe=d
+scripts/wine-explorer-session-common.sh winemenubuilder.exe=d
+scripts/wex-components.py winemenubuilder.exe=d
+installer/systemd/wex-session0-services.service appwiz.cpl + winemenubuilder.exe=d
+installer/systemd/wex-session0-services.service mscoree + winemenubuilder.exe=d'
+    if [ "$res" = "$want" ]; then pass "the overrides that are written out are the known ones"; else fail "overrides that wex_wine_overrides does not know: $res"; fi
+    if grep -qF "\"WINEDLLOVERRIDES=$quiet\" /usr/local/bin/wex-domain-state.sh" "$HERE/../installer/systemd/wex-session0-services.service" &&
+       grep -qF "WINEDLLOVERRIDES=\"$quiet\"" "$HERE/wex-greeter.sh"; then pass "the ones written out are the function's"; else fail "the ones written out differ from wex_wine_overrides quiet"; fi
+fi
 
 # ==============================================================================
 # 3. wex_prefix_needs_update
@@ -404,11 +477,99 @@ if [ "$(id -u)" = 0 ] && { [ -n "${WEX_TEST_READER:-}" ] || { [ -f "$HERE/../win
         if [ "$(wex_sysrun_conf_decide "$R/reader" "$R/sysrun.conf")" = "keep daemon" ]; then pass "a whole file keeps its group"; else fail "a whole file is not kept"; fi
         echo "group=again" >> "$R/sysrun.conf"
         if wex_sysrun_conf_decide "$R/reader" "$R/sysrun.conf" >/dev/null; then fail "a wrong whole file is taken"; else pass "a wrong whole file is refused"; fi
+        # wex_sysrun_value: the same reader
+        cp "$R/whole" "$R/sysrun.conf"; chmod 644 "$R/sysrun.conf"
+        if [ "$(wex_sysrun_value admin_group "$R/sysrun.conf" "$R/reader")" = daemon ]; then pass "wex_sysrun_value: a value"; else fail "wex_sysrun_value: a value"; fi
+        rc=0; wex_sysrun_value no_such_key "$R/sysrun.conf" "$R/reader" >/dev/null || rc=$?
+        rc2=0; wex_sysrun_value group "$R/none/sysrun.conf" "$R/reader" >/dev/null || rc2=$?
+        if [ "$rc $rc2" = "3 3" ]; then pass "wex_sysrun_value: status 3 without the key or the file"; else fail "wex_sysrun_value: status $rc, $rc2"; fi
+        echo "admin_group=bin" >> "$R/sysrun.conf"; rc=0; out=$(wex_sysrun_value admin_group "$R/sysrun.conf" "$R/reader") || rc=$?
+        if [ "$rc" = 1 ] && [ -z "$out" ]; then pass "wex_sysrun_value: a key twice is refused"; else fail "wex_sysrun_value: a key twice gave '$out', status $rc"; fi
+        # root's step after session 0's start (wex-session0-switch.sh), with a process of nobody as session 0: a machine root of its own in
+        # the file, and a file that the reader refuses, on which it does nothing
+        runuser -u nobody -- sleep 60 & sleep 0.5; s0=$(pgrep -n -u nobody -x sleep); start=$(sed 's/.*) //' "/proc/$s0/stat" | cut -d' ' -f20)
+        mkdir "$R/root"; printf '1 %s %s\n' "$s0" "$start" > "$R/root/session0.elevation"; chown nobody "$R/root/session0.elevation"
+        sed -e "s|^machine_root=.*|machine_root=$R/root|" -e 's/^session0_user=.*/session0_user=nobody/' "$R/whole" > "$R/sysrun.conf"
+        switch_step() {
+            WEX_SWITCH_APPLIED="$R/applied" WEX_SYSRUN_CONF="$R/sysrun.conf" WEX_IS_ADMIN_HELPER="$R/reader" WEX_SESSION0_PID="$s0" WEX_SWITCH_NO_LOGIND=1 \
+                bash "$HERE/wex-session0-switch.sh" 2>&1
+        }
+        out=$(switch_step)
+        if [ -z "$out" ] && [ "$(cat "$R/applied" 2>/dev/null)" = 1 ]; then pass "wex-session0-switch: the machine root of sysrun.conf"
+        else fail "wex-session0-switch: the machine root of sysrun.conf: '$out', applied '$(cat "$R/applied" 2>/dev/null)'"; fi
+        echo "session0_user=nobody" >> "$R/sysrun.conf"; out=$(switch_step)
+        if [ ! -e "$R/applied" ] && grep -q 'the file is refused; nothing to do' <<<"$out"; then pass "wex-session0-switch: a file with a key twice: nothing is done"
+        else fail "wex-session0-switch: a file with a key twice: '$out'"; fi
+        kill "$s0" 2>/dev/null; wait 2>/dev/null
+        # setup without WEX_MACHINE_ROOT (the package's update) takes the root that the file names (a rollback, which finds no backup and
+        # changes nothing)
+        cp "$R/whole" "$R/sysrun.conf"; sed -i "s|^machine_root=.*|machine_root=$R/root|" "$R/sysrun.conf"; mkdir -m 755 "$R/backup"
+        mkdir -m 700 "$R/backup/$(printf '%s' "$R/root" | sha256sum | cut -c1-16)"
+        out=$(WEX_SYSRUN_CONF="$R/sysrun.conf" WEX_BACKUP_DIR="$R/backup" bash "$HERE/setup-machine-root.sh" rollback 2>&1) || true
+        if grep -qF "machine root: $R/root ===" <<<"$out"; then pass "setup-machine-root: the machine root of sysrun.conf"
+        else fail "setup-machine-root: the machine root of sysrun.conf: $out"; fi
         cp "$R/whole" "$R/sysrun.conf"; chmod 666 "$R/sysrun.conf"
         if wex_sysrun_conf_decide "$R/reader" "$R/sysrun.conf" >/dev/null; then fail "a file that others can write is taken"; else pass "a file that others can write is refused"; fi
     else fail "the reader does not build: $(tail -2 "$TMPDIR/cc.log")"; fi
     rm -rf -- "$R"
 else echo "skipped: the decision with the real reader (needs root, and WEX_TEST_READER or cc and the Wine sources)"; fi
+# one reader: no shipped script takes sysrun.conf apart by itself (setup's two loops over the old file come after the reader's answer)
+if bad=$(grep -nE "(sed|awk|grep|cut) .*(sysrun\.conf|\\\$SYSRUN_CONF|\\\$CONF)\\b" "$HERE"/wex-*.sh "$HERE/setup-machine-root.sh" | grep -v ':[0-9]*: *#'); then
+    fail "sysrun.conf is read without the shared reader: $bad"
+else pass "sysrun.conf is read by the shared reader"; fi
+if bad=$(grep -nE ':-/var/lib/wineexplorer/machine|hook WEX_MACHINE_ROOT /' "$HERE"/*.sh "$HERE/../installer/scripts/"*.sh 2>/dev/null | grep -v '/wex-lastgood\.sh:\|/test_'); then
+    fail "a machine root that sysrun.conf does not change: $bad"
+else pass "every script takes the machine root from sysrun.conf"; fi
+# the join, the leave and Group Policy do nothing without a library, and with one that is older than they are
+if [ -d "$HERE/../installer/scripts" ]; then
+    A="$TMPDIR/alone"; mkdir -p "$A/etc/samba" "$A/bin" "$A/old" "$A/none"
+    cp "$HERE/../installer/scripts/wex-domain-join.sh" "$HERE/../installer/scripts/wex-gpupdate.sh" "$A/bin/"
+    sed 's/^wex_wine_overrides()/wex_no_such()/' "$LIB" > "$A/old/wex-common.sh"
+    printf 'joined\n' > "$A/etc/samba/smb.conf"; printf 'first\n' > "$A/etc/samba/smb.conf.wex-pre-join"
+    before=$(cd "$A/etc" && find . -type f -exec md5sum {} + | sort)
+    for version in none old; do
+        for call in "wex-domain-join.sh join ad.example --user a --password-stdin" "wex-domain-join.sh leave --force" "wex-gpupdate.sh" "wex-gpupdate.sh --logon alice"; do
+            rc=0; out=$(WEX_LIB_DIR="$A/$version" WEX_JOIN_ETC="$A/etc" WEX_JOIN_NOROOT=1 WEX_JOIN_LOCK="$A/lock" WEX_GPO_LOCK="$A/lock" WEX_GPO_DUE="$A/due" WEX_GPO_STATE="$A/state" \
+                WEX_NO_STATE_REFRESH=1 WEX_ACCOUNTS_MAP="$A/map" WEX_S0_RUN=/bin/false WEX_MACHINE_ROOT="$A/machine" timeout 20 bash "$A/bin/"$call 2>&1 </dev/null) || rc=$?
+            if [ "$rc" = 1 ] && grep -q 'missing or older' <<<"$out" && [ "$(cd "$A/etc" && find . -type f -exec md5sum {} + | sort)" = "$before" ]; then
+                pass "the library: $version: $call"
+            else fail "the library: $version: $call: status $rc: $(tail -n 3 <<<"$out")"; fi
+        done
+    done
+    res=$(printf 'op=leave\n' | WEX_LIB_DIR="$A/none" WEX_JOIN_ETC="$A/etc" WEX_JOIN_NOROOT=1 bash "$A/bin/wex-domain-join.sh" serve) || true
+    if grep -qx 'status=31' <<<"$res" && grep -q '^message=.*missing or older' <<<"$res"; then pass "the library: the join service answers"; else fail "the library: the join service answers '$res'"; fi
+fi
+# the packages' scripts set up the machine root that sysrun.conf names, and setup tells the units about it
+PACKAGE="$HERE/../installer/package-wine.sh"
+if [ -f "$PACKAGE" ]; then
+    P="$TMPDIR/package"; mkdir -p "$P/other/drive_c/windows/system32" "$P/lib"
+    printf 'group=wexsys\nmachine_root=%s/other\n' "$P" > "$P/sysrun.conf"; printf 'group=wexsys\nmachine_root=%s/none\n' "$P" > "$P/none.conf"; chmod 644 "$P/"*.conf
+    printf '#!/bin/sh\necho "setup $*"\n' > "$P/setup"; chmod 755 "$P/setup"
+    script() {   # FIRST LINE: a script of the package from there to its end, with the paths of this test
+        sed -n "$1,/^EOF\$/p" "$PACKAGE" | sed -e '/^cat > /d' -e '/^EOF$/d' -e '/^if .*fc-cache/,/^fi$/d' -e "s|/usr/local/lib/wineexplorer|$P/lib|g" -e "s|/usr/local/bin/wex-setup-machine.sh|$P/setup|g"
+    }
+    script '/STAGE_WINE\/DEBIAN\/postinst" <</' > "$P/wine.postinst"
+    { echo '. "$LIB"'; script '/^systemctl start wexksmtuned/' | sed 1d; } > "$P/session.postinst"
+    for package in wine session; do
+        cp "$LIB" "$P/lib/"
+        res="$(LIB="$LIB" WEX_MACHINE_ROOT= WEX_SYSRUN_CONF="$P/sysrun.conf" sh "$P/$package.postinst" configure)|$(LIB="$LIB" WEX_MACHINE_ROOT= WEX_SYSRUN_CONF="$P/none.conf" sh "$P/$package.postinst" configure)"
+        if [ "$res" = "setup --update|" ]; then pass "the $package package's script: the machine root of sysrun.conf"; else fail "the $package package's script: '$res'"; fi
+    done
+    rm "$P/lib/wex-common.sh"
+    if WEX_SYSRUN_CONF="$P/none.conf" sh "$P/wine.postinst" configure > "$P/out" 2>&1; then pass "the wine package's script without the session package"
+    else fail "the wine package's script without the session package: $(cat "$P/out")"; fi
+
+    sed -n '/^UNIT_DROPINS=/,/^# only for the machine.s own setup/p' "$HERE/setup-machine-root.sh" > "$P/dropins.sh"
+    dropins() {   # MACHINE_ROOT: what is written, and whether systemd is told
+        ( MACHINE_ROOT=$1; die() { echo "Error: $*"; exit 1; }; systemctl() { echo "$*"; }
+          . "$P/dropins.sh"; UNIT_DROPINS="$P/units"; machine_root_dropins; cat "$P/units/wex-session0.service.d/machine-root.conf" 2>/dev/null || true ) | tr '\n' '|'
+    }
+    res="$(dropins /var/lib/wineexplorer/machine) $(dropins '/srv/a%b "c\d') $(dropins '/srv/a%b "c\d') $(dropins /var/lib/wineexplorer/machine)"
+    text='[Service]|Environment="WINEPREFIX=/srv/a%%b \"c\\d"|'
+    if [ "$res" = " daemon-reload|$text $text daemon-reload|" ] && [ ! -e "$P/units/wex-session0.service.d/machine-root.conf" ]; then
+        pass "session 0's unit: a drop-in for another machine root, none for the default one"
+    else fail "session 0's unit: $res"; fi
+fi
 # nothing that a power cut could leave half written: setup and the package's script have no other way to write
 if bad=$(grep -nE '^\s*(\[.*\|\| *)?install -m|^\s*mv -- |> */etc/|> *"?\$SYSRUN_(CONF|DIR)' "$HERE/setup-machine-root.sh"); then
     fail "setup-machine-root.sh writes in place: $bad"

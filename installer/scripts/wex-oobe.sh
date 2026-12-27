@@ -6,10 +6,7 @@ set -e
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/wex-setup-common.sh"
 
-STAGE_FILE="/etc/wineexplorer/setup/stage"
-[ -f "$STAGE_FILE" ] || exit 0
-STAGE=$(cat "$STAGE_FILE" 2>/dev/null | tr -d ' \r\n')
-[ "$STAGE" = "oobe" ] || exit 0
+[ "$(wex_setup_stage)" = "oobe" ] || exit 0
 
 echo "=== Starting WineExplorer Out-of-Box Experience (OOBE) ==="
 

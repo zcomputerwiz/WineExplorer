@@ -16,11 +16,11 @@ PACKAGE_WINE = ROOT / "installer" / "package-wine.sh"
 BUILD_ISO = ROOT / "installer" / "build-iso.sh"
 BUILD_TEST_ISO = ROOT / "installer" / "tests" / "build-test-iso.sh"
 
-# What the packages of the last shipped batch depend on (batch 1268). An installed machine without a network cannot get anything
+# What the packages of the last shipped batch depend on (batch 1273). An installed machine without a network cannot get anything
 # else: dpkg leaves the package unpacked, as in batch 1269's check. A name may leave these lists, none may join them. What is new
 # goes into Recommends and the image's package list, and the scripts manage without it.
 SESSION_DEPENDS = (
-    "wineexplorer, wexcomp, acl, logrotate, libcap2-bin, locales, lightdm, lightdm-gtk-greeter, "
+    "wineexplorer, wexcomp, acl, logrotate, libcap2-bin, libpam0g, libpam-runtime, libsodium23, locales, lightdm, lightdm-gtk-greeter, "
     "accountsservice, xterm, xorg, xserver-xorg-video-all, xserver-xorg-input-all, x11-xserver-utils, "
     "x11-utils, xdotool, libfdisk1, libblkid1, ncurses-bin, desktop-base, python3, python3-dbus, "
     "python3-gi, vulkan-tools, winetricks, cabextract, zenity, pkexec, xvfb, xauth"
@@ -290,6 +290,35 @@ class TestPackageVersions(unittest.TestCase):
                 "wineexplorer": "11.19-wineexplorer1",
                 "wineexplorer-session": "1.0-1",
             })
+
+    def test_release_file(self):
+        suffix = "wex20261222081200.2478c3d1ced0"
+
+        def release(script, **env):
+            full_env = {**os.environ, "WEX_PACKAGE_VERSION_SUFFIX": suffix, "WEX_BUILD": "", **env}
+            return subprocess.run([BASH, str(script), "--print-release"], capture_output=True, text=True, env=full_env, check=False)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            script = copy_package_script(tmp)
+            first = release(script, WEX_BUILD="1276")
+            self.assertEqual(first.returncode, 0, first.stderr)
+            self.assertEqual(first.stdout, 'NAME="WineExplorer"\nVERSION="1.0"\nSTAGE="Preview"\nBUILD="1276"\n'
+                                           f'PACKAGE_VERSION="1.0+{suffix}-1"\n')
+            self.assertEqual(first.stdout, release(script, WEX_BUILD="1276").stdout)
+            self.assertNotIn("BUILD=", release(script).stdout)
+            for bad in ("12a", "-1", "1 2", "1276\n", "123456789", "$(id)"):
+                with self.subTest(bad=bad):
+                    result = release(script, WEX_BUILD=bad)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Invalid WEX_BUILD", result.stderr)
+                    self.assertEqual(result.stdout, "")
+            sourced = subprocess.run([BASH, "-c", 'eval "$1"; echo "$NAME|$VERSION|$STAGE|$BUILD|$PACKAGE_VERSION"', "x", first.stdout],
+                                     capture_output=True, text=True, check=False)
+            self.assertEqual(sourced.stdout, f"WineExplorer|1.0|Preview|1276|1.0+{suffix}-1\n")
+        pkg = PACKAGE_WINE.read_text(encoding="utf-8")
+        self.assertIn('print_release > "$STAGE_SESSION/usr/lib/wineexplorer/release"', pkg)
+        self.assertIn('WEX_BUILD="${WEX_BUILD:-}"', BUILD_ISO.read_text(encoding="utf-8"))
+        self.assertIn('WEX_BUILD="${WEX_BUILD:-}"', BUILD_TEST_ISO.read_text(encoding="utf-8"))
 
     def test_scripts_syntax_and_wiring(self):
         for path in (PACKAGE_WINE, BUILD_ISO, BUILD_TEST_ISO):

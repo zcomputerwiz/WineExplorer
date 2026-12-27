@@ -14,6 +14,7 @@
  * Ctrl+Alt+Delete pressed twice switches to the classic "Log On to Windows" dialog (msgina.dll, wexlogon.h) on a
  * black screen, where any account's name can be typed, hidden ones and the built-in Administrator included.  It
  * fills in the last user, Winlogon's DefaultUserName, which every logon here records (in the greeter's HKCU).
+ * With the classic logon (LogonType 0, set in User Accounts) the dialog comes at once and the Welcome screen never.
  *
  * Copyright 2026 WineExplorer Desktop Environment Project
  *
@@ -47,12 +48,14 @@
 #include <winuser.h>
 #include <winreg.h>
 #include <commctrl.h>
-#include <objbase.h>
-#include <gdiplus.h>
 
 #include "wexhost.h"
+#include "wexjoin.h"
+#include "wexdlgtext.h"
 #include "wexlogon.h"
 #include "wexpower.h"
+#include "wexres.h"
+#include "wexsafemode.h"
 #include "resource.h"
 #include "wine/debug.h"
 
@@ -102,16 +105,15 @@ static char pending_user[64];
 static WCHAR texts[16][256];
 static HFONT font_begin, font_name, font_small, font_small_bold, font_turnoff, font_edit;
 static HBITMAP bitmaps[128];
-static ULONG_PTR gdiplus_token;
 static RECT go_rect, help_rect, turnoff_rect;
 
 /* the classic "Log On to Windows" dialog (msgina.dll), after Ctrl+Alt+Delete twice */
 static BOOL classic;                       /* the Welcome screen has made way for it: a black screen */
 static unsigned int sas_presses;
 static HWND classic_dialog;                /* while a logon typed in it runs */
-/* more than the 127 of the classic dialog and of Setup: a password set with a Linux tool can be longer */
+/* more than the WEX_PASSWORD_CHARS of every other window: a password set with a Linux tool can be longer */
 #define PASSWORD_EDIT_CHARS 255
-static char classic_secret[512];
+static char classic_secret[WEX_PASSWORD_UTF8_MAX];
 static BOOL classic_typed, classic_answered;   /* a password was typed; it went to PAM */
 static WCHAR classic_name[WEX_LOGON_NAME_MAX];  /* the account's name as Winlogon remembers it */
 
@@ -182,62 +184,7 @@ static void draw( HDC hdc, HBITMAP bmp, int x, int y, int w, int h )
     draw_blended( hdc, bmp, x, y, w, h, 255 );
 }
 
-/* the account picture (AccountsService IconFile, usually a PNG) scaled to 48 x 48 */
-static HBITMAP load_picture( const char *unix_path )
-{
-    WCHAR path[MAX_PATH + 16] = L"\\\\?\\unix";
-    GpBitmap *src = NULL, *dst = NULL;
-    GpGraphics *g = NULL;
-    HBITMAP result = NULL;
-    int len = lstrlenW( path );
-
-    if (!unix_path[0] || unix_path[0] != '/') return NULL;
-    MultiByteToWideChar( CP_UTF8, 0, unix_path, -1, path + len, ARRAY_SIZE(path) - len );
-    for (WCHAR *p = path + len; *p; p++) if (*p == '/') *p = '\\';
-    if (GdipCreateBitmapFromFile( path, &src ) != Ok) return NULL;
-    if (GdipCreateBitmapFromScan0( 48, 48, 0, PixelFormat32bppARGB, NULL, &dst ) == Ok &&
-        GdipGetImageGraphicsContext( (GpImage *)dst, &g ) == Ok)
-    {
-        GdipSetInterpolationMode( g, InterpolationModeHighQualityBicubic );
-        GdipDrawImageRectI( g, (GpImage *)src, 0, 0, 48, 48 );
-        GdipDeleteGraphics( g );
-        GdipCreateHBITMAPFromBitmap( dst, &result, 0xff000000 );
-    }
-    if (dst) GdipDisposeImage( (GpImage *)dst );
-    GdipDisposeImage( (GpImage *)src );
-    return result;
-}
-
 /* ------------------------------------------------------------------ accounts */
-
-/* The accounts XP's Welcome screen leaves out: a REG_DWORD value of 0 named after the account (1 shows it) */
-static const WCHAR special_accounts[] =
-    L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\SpecialAccounts\\UserList";
-
-/* Safe Mode: SM_CLEANBOOT once Wine reports it (docs/SAFE_MODE_WORKORDER.md B2); until then wex-greeter.sh passes
- * the mode in WEXMODE, as the session scripts do for Explorer */
-static BOOL safe_mode( void )
-{
-    WCHAR mode[16];
-
-    if (GetSystemMetrics( SM_CLEANBOOT )) return TRUE;
-    if (!GetEnvironmentVariableW( L"WEXMODE", mode, ARRAY_SIZE(mode) )) return FALSE;
-    return !lstrcmpiW( mode, L"safe" ) || !lstrcmpiW( mode, L"safenet" ) || !lstrcmpiW( mode, L"safecmd" );
-}
-
-/* A value in SpecialAccounts\UserList decides. Without one, the built-in Administrator (the account named
- * administrator, docs/SAFE_MODE_WORKORDER.md C4) shows only in Safe Mode, as on XP Professional. */
-static BOOL user_hidden( HKEY list, const char *name, BOOL safe )
-{
-    WCHAR wname[64];
-    DWORD value = 1, size = sizeof(value), type;
-
-    if (list && MultiByteToWideChar( CP_UTF8, 0, name, -1, wname, ARRAY_SIZE(wname) ) &&
-        !RegQueryValueExW( list, wname, NULL, &type, (BYTE *)&value, &size ) && type == REG_DWORD &&
-        size == sizeof(value))
-        return value == 0;
-    return !safe && !lstrcmpiA( name, "administrator" );
-}
 
 /* by the name on the tile, ignoring case as XP does, then by account name */
 static int __cdecl compare_users( const void *a, const void *b )
@@ -252,8 +199,7 @@ static void load_users( void )
 {
     char *buffer = NULL, *line, *next;
     DWORD needed = 0, size = 4096;
-    HKEY list = NULL;
-    BOOL safe = safe_mode();
+    BOOL safe = wex_safe_mode();
 
     user_count = 0;
     for (;;)
@@ -266,7 +212,6 @@ static void load_users( void )
         if (err) { WARN( "no account list: %lu\n", err ); free( buffer ); return; }
         break;
     }
-    if (RegOpenKeyExW( HKEY_LOCAL_MACHINE, special_accounts, 0, KEY_READ, &list )) list = NULL;
     for (line = buffer; *line && user_count < MAX_USERS; line = next)
     {
         char *field[5] = { line }, *p = line;
@@ -277,7 +222,7 @@ static void load_users( void )
         else next = line + strlen( line );
         while (n < 5 && (p = strchr( p, '\t' ))) { *p++ = 0; field[n++] = p; }
         if (n < 3) continue;
-        if (user_hidden( list, field[0], safe ))
+        if (wex_account_hidden( field[0], safe ))
         {
             TRACE( "%s is hidden (SpecialAccounts\\UserList or the Administrator rule)\n", debugstr_a(field[0]) );
             continue;
@@ -286,10 +231,9 @@ static void load_users( void )
         MultiByteToWideChar( CP_UTF8, 0, *field[1] ? field[1] : field[0], -1, u->display, ARRAY_SIZE(u->display) );
         u->logged_on = n > 3 && field[3][0] == '1';
         lstrcpynA( u->session, n > 4 ? field[4] : "", sizeof(u->session) );
-        u->picture = load_picture( field[2] );
+        u->picture = wexres_unix_account_picture( field[2], 48 );
         user_count++;
     }
-    if (list) RegCloseKey( list );
     free( buffer );
     /* XP lists the tiles alphabetically (measured 2026-11-11, docs/SAFE_MODE_WORKORDER.md C7); AccountsService
      * returns them in no set order */
@@ -315,12 +259,9 @@ static BOOL resolve_domain_account( const WCHAR *typed, const WCHAR *slash, char
                                     WCHAR *remembered, int remembered_len )
 {
     WCHAR flat[16], user[WEX_LOGON_NAME_MAX], full[WEX_LOGON_NAME_MAX];
-    DWORD size = sizeof(flat);
     const WCHAR *p;
 
-    if (RegGetValueW( HKEY_LOCAL_MACHINE, L"Software\\WineExplorer\\Domain", L"FlatName",
-                      RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, NULL, flat, &size ) || !flat[0])
-        return FALSE;
+    if (!wex_joined_domain( flat, ARRAY_SIZE(flat), NULL, 0 )) return FALSE;
     if (slash - typed != lstrlenW( flat ) || wcsnicmp( typed, flat, slash - typed )) return FALSE;
     lstrcpynW( user, slash + 1, ARRAY_SIZE(user) );
     if (!user[0] || lstrlenW( user ) > 20) return FALSE;
@@ -562,7 +503,7 @@ static void paint_classic( HDC hdc, int cx, int cy )
     int len = lstrlenW( corner ), saved;
 
     FillRect( hdc, &rc, GetStockObject( BLACK_BRUSH ) );
-    if (!safe_mode()) return;
+    if (!wex_safe_mode()) return;
     saved = SaveDC( hdc );
     if (SystemParametersInfoW( SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0 ))
     {
@@ -855,12 +796,12 @@ static void wrong_password( void )
 static void send_password( void )
 {
     WCHAR password[PASSWORD_EDIT_CHARS + 1];
-    char secret[512];
+    char secret[WEX_PASSWORD_UTF8_MAX];
     BOOL sent;
 
     if (state != ASKING || !IsWindowEnabled( password_edit )) return;
     GetWindowTextW( password_edit, password, ARRAY_SIZE(password) );
-    sent = WideCharToMultiByte( CP_UTF8, WC_ERR_INVALID_CHARS, password, -1, secret, sizeof(secret), NULL, NULL ) != 0;
+    sent = wex_password_utf8( password, secret, sizeof(secret) );
     SecureZeroMemory( password, sizeof(password) );
     SetWindowTextW( password_edit, L"" );
     hide_balloon();
@@ -898,11 +839,7 @@ static DWORD CALLBACK classic_logon( void *context, HWND dialog, const WCHAR *ty
         TRACE( "no account %s\n", debugstr_w( typed ) );
         return ERROR_LOGON_FAILURE;
     }
-    if (!WideCharToMultiByte( CP_UTF8, WC_ERR_INVALID_CHARS, password, -1, classic_secret, sizeof(classic_secret), NULL, NULL ))
-    {
-        SecureZeroMemory( classic_secret, sizeof(classic_secret) );
-        return ERROR_LOGON_FAILURE;
-    }
+    if (!wex_password_utf8( password, classic_secret, sizeof(classic_secret) )) return ERROR_LOGON_FAILURE;
     classic_typed = password[0] != 0;
     classic_answered = FALSE;
     classic_dialog = dialog;
@@ -1068,12 +1005,15 @@ static void show_classic( void )
     if (session_list) ShowWindow( session_list, SW_HIDE );
     InvalidateRect( main_window, NULL, FALSE );
     UpdateWindow( main_window );
-    load_default_user( params.user, ARRAY_SIZE(params.user) );
     params.logon = classic_logon;
-    ret = show( main_window, &params );
-    if (classic_dialog) WexGreeterCancel();
-    classic_dialog = NULL;
-    SecureZeroMemory( classic_secret, sizeof(classic_secret) );
+    do
+    {
+        load_default_user( params.user, ARRAY_SIZE(params.user) );
+        ret = show( main_window, &params );
+        if (classic_dialog) WexGreeterCancel();
+        classic_dialog = NULL;
+        SecureZeroMemory( classic_secret, sizeof(classic_secret) );
+    } while (ret == IDCANCEL && wex_classic_logon());   /* no Welcome screen behind it: the dialog comes again */
     if (ret == IDOK) return;   /* the session is starting: the screen stays black until LightDM takes over */
     classic = FALSE;
     if (session_list) ShowWindow( session_list, SW_SHOW );
@@ -1271,7 +1211,6 @@ static LRESULT CALLBACK main_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
 int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, WCHAR *cmdline, int show )
 {
     INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_WIN95_CLASSES };
-    struct GdiplusStartupInput gsi = { 1 };
     WNDCLASSW wc = {0};
     MSG msg;
     DWORD err;
@@ -1284,7 +1223,6 @@ int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, WCHAR *cmdline, int show )
         return 1;
     }
     InitCommonControlsEx( &icc );
-    GdiplusStartup( &gdiplus_token, &gsi, NULL );
     font_begin = make_font( -19, FW_NORMAL );
     font_name = make_font( -19, FW_NORMAL );
     font_small = make_font( -11, FW_NORMAL );
@@ -1305,6 +1243,7 @@ int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, WCHAR *cmdline, int show )
     SetForegroundWindow( main_window );
     SetFocus( main_window );
     CloseHandle( CreateThread( NULL, 0, reader_thread, NULL, 0, NULL ) );
+    if (wex_classic_logon()) show_classic();   /* User Accounts, Change the way users log on or off */
 
     while (GetMessageW( &msg, NULL, 0, 0 ))
     {
@@ -1316,6 +1255,5 @@ int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, WCHAR *cmdline, int show )
         TranslateMessage( &msg );
         DispatchMessageW( &msg );
     }
-    GdiplusShutdown( gdiplus_token );
     return 0;
 }

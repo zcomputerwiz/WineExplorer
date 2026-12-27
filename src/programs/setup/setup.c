@@ -38,15 +38,16 @@
 
 #include "wexhost.h"
 #include "wexdlgtext.h"
+#include "wexhostname.h"
 #include <wextimezone.h>
 #include <wexregional.h>
 #include "resource.h"
 
 typedef struct {
-    char owner[128];
-    char org[128];
+    char owner[512];
+    char org[512];
     char comp_name[64];
-    char admin_pass[WEX_PASSWORD_MAX];   /* UTF-8, as the logon screen sends it */
+    char admin_pass[WEX_PASSWORD_UTF8_MAX];   /* UTF-8, as the logon screen sends it */
     char timezone[128];
     char workgroup[64];
     char locale[64];
@@ -55,6 +56,7 @@ typedef struct {
     char klid[16];
     GEOID geo_id;
     bool typical_net;
+    bool datetime_modified;
     bool unattended;
     bool completed;
     char unattend_path[MAX_PATH];
@@ -123,22 +125,6 @@ static void PumpEvents(DWORD ms)
         }
         Sleep(20);
     }
-}
-
-static bool ValidateComputerName(const char *name)
-{
-    size_t len, i;
-    const char *invalid_chars = " \\/?:*\"<>|'`,;=+[]";
-
-    if (!name || !*name) return false;
-    len = strlen(name);
-    if (len > 15) return false;
-
-    for (i = 0; i < len; ++i) {
-        if (strchr(invalid_chars, name[i])) return false;
-        if ((unsigned char)name[i] < 33 || (unsigned char)name[i] > 126) return false;
-    }
-    return true;
 }
 
 static void StageFileText(const char *name, const char *text)
@@ -345,14 +331,23 @@ static void CheckUnattended(void)
     MultiByteToWideChar(CP_UTF8, 0, g_ctx.unattend_path, -1, wpath, MAX_PATH);
 
     /* [UserData] */
-    if (GetPrivateProfileStringW(L"UserData", L"FullName", L"", buf, 256, wpath)) {
-        WideCharToMultiByte(CP_UTF8, 0, buf, -1, g_ctx.owner, sizeof(g_ctx.owner), NULL, NULL);
+    if (GetPrivateProfileStringW(L"UserData", L"FullName", L"", buf, ARRAY_SIZE(buf), wpath)) {
+        if (!WideCharToMultiByte(CP_UTF8, 0, buf, -1, g_ctx.owner, sizeof(g_ctx.owner), NULL, NULL))
+            g_ctx.owner[0] = '\0';
+        g_ctx.owner[sizeof(g_ctx.owner) - 1] = '\0';
     }
-    if (GetPrivateProfileStringW(L"UserData", L"OrgName", L"", buf, 256, wpath)) {
-        WideCharToMultiByte(CP_UTF8, 0, buf, -1, g_ctx.org, sizeof(g_ctx.org), NULL, NULL);
+    if (GetPrivateProfileStringW(L"UserData", L"OrgName", L"", buf, ARRAY_SIZE(buf), wpath)) {
+        if (!WideCharToMultiByte(CP_UTF8, 0, buf, -1, g_ctx.org, sizeof(g_ctx.org), NULL, NULL))
+            g_ctx.org[0] = '\0';
+        g_ctx.org[sizeof(g_ctx.org) - 1] = '\0';
     }
-    if (GetPrivateProfileStringW(L"UserData", L"ComputerName", L"", buf, 256, wpath)) {
-        WideCharToMultiByte(CP_UTF8, 0, buf, -1, g_ctx.comp_name, sizeof(g_ctx.comp_name), NULL, NULL);
+    if (GetPrivateProfileStringW(L"UserData", L"ComputerName", L"", buf, ARRAY_SIZE(buf), wpath)) {
+        char name[64];
+
+        if (WideCharToMultiByte(CP_UTF8, 0, buf, -1, name, sizeof(name), NULL, NULL) && wex_valid_computer_name(name))
+            snprintf(g_ctx.comp_name, sizeof(g_ctx.comp_name), "%s", name);
+        else
+            LogSetup("ComputerName in the answer file is not a valid name (15 letters, digits and hyphens at most): the computer keeps the default one.");
     }
 
     /* [GuiUnattended] */
@@ -577,9 +572,16 @@ static void SaveSettings(void)
     fo = fopen("Z:\\etc\\wineexplorer\\setup\\owner", "w");
     if (!fo) fo = fopen("/etc/wineexplorer/setup/owner", "w");
     if (fo) {
-        fprintf(fo, "RegisteredOwner=%s\nRegisteredOrganization=%s\n",
-                g_ctx.owner[0] ? g_ctx.owner : "Wine User",
-                g_ctx.org[0] ? g_ctx.org : "Home");
+        char owner_line[512], org_line[512];
+        size_t j;
+        snprintf(owner_line, sizeof(owner_line), "%s", g_ctx.owner[0] ? g_ctx.owner : "Wine User");
+        snprintf(org_line, sizeof(org_line), "%s", g_ctx.org[0] ? g_ctx.org : "Home");
+        /* Keep owner file strictly one key=value pair per line. */
+        for (j = 0; owner_line[j]; ++j)
+            if (owner_line[j] == '\r' || owner_line[j] == '\n') owner_line[j] = ' ';
+        for (j = 0; org_line[j]; ++j)
+            if (org_line[j] == '\r' || org_line[j] == '\n') org_line[j] = ' ';
+        fprintf(fo, "RegisteredOwner=%s\nRegisteredOrganization=%s\n", owner_line, org_line);
         fclose(fo);
     }
 
@@ -594,6 +596,7 @@ static void SaveSettings(void)
     /* 4. Root / Admin Password via WexRootPasswordSet (AccountsService User0) */
     if (g_ctx.admin_pass[0]) {
         err = WexRootPasswordSet(g_ctx.admin_pass);
+        SecureZeroMemory(g_ctx.admin_pass, sizeof(g_ctx.admin_pass));
         snprintf(logmsg, sizeof(logmsg), "WexRootPasswordSet result: %lu", err);
         LogSetup(logmsg);
     }
@@ -1027,13 +1030,21 @@ static INT_PTR CALLBACK RegionalPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
 static INT_PTR CALLBACK UserInfoPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
     switch (uMsg) {
-        case WM_INITDIALOG:
-            SetDlgItemTextA(hwnd, IDC_OWNER_NAME, g_ctx.owner);
-            SetDlgItemTextA(hwnd, IDC_ORG_NAME, g_ctx.org);
+        case WM_INITDIALOG: {
+            WCHAR wowner[128], worg[128];
+            wowner[0] = 0;
+            worg[0] = 0;
+            MultiByteToWideChar(CP_UTF8, 0, g_ctx.owner, -1, wowner, ARRAY_SIZE(wowner));
+            MultiByteToWideChar(CP_UTF8, 0, g_ctx.org, -1, worg, ARRAY_SIZE(worg));
+            wowner[ARRAY_SIZE(wowner) - 1] = 0;
+            worg[ARRAY_SIZE(worg) - 1] = 0;
+            SetDlgItemTextW(hwnd, IDC_OWNER_NAME, wowner);
+            SetDlgItemTextW(hwnd, IDC_ORG_NAME, worg);
             return TRUE;
+        }
         case WM_COMMAND:
             if (LOWORD(wParam) == IDC_OWNER_NAME && HIWORD(wParam) == EN_CHANGE) {
-                BOOL has_name = (GetWindowTextLengthA(GetDlgItem(hwnd, IDC_OWNER_NAME)) > 0);
+                BOOL has_name = (GetWindowTextLengthW(GetDlgItem(hwnd, IDC_OWNER_NAME)) > 0);
                 SendMessageA(GetParent(hwnd), PSM_SETWIZBUTTONS, 0,
                              (LPARAM)(has_name ? (PSWIZB_BACK | PSWIZB_NEXT) : PSWIZB_BACK));
                 return TRUE;
@@ -1042,13 +1053,21 @@ static INT_PTR CALLBACK UserInfoPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
         case WM_NOTIFY: {
             LPNMHDR pnmh = (LPNMHDR)lParam;
             if (pnmh->code == PSN_SETACTIVE) {
-                BOOL has_name = (GetWindowTextLengthA(GetDlgItem(hwnd, IDC_OWNER_NAME)) > 0);
+                BOOL has_name = (GetWindowTextLengthW(GetDlgItem(hwnd, IDC_OWNER_NAME)) > 0);
                 SendMessageA(GetParent(hwnd), PSM_SETWIZBUTTONS, 0,
                              (LPARAM)(has_name ? (PSWIZB_BACK | PSWIZB_NEXT) : PSWIZB_BACK));
                 return TRUE;
             } else if (pnmh->code == PSN_WIZNEXT) {
-                GetDlgItemTextA(hwnd, IDC_OWNER_NAME, g_ctx.owner, sizeof(g_ctx.owner));
-                GetDlgItemTextA(hwnd, IDC_ORG_NAME, g_ctx.org, sizeof(g_ctx.org));
+                WCHAR wowner[128], worg[128];
+                /* Read Unicode and store UTF-8 so Cyrillic and other non-ASCII names survive intact. */
+                GetDlgItemTextW(hwnd, IDC_OWNER_NAME, wowner, ARRAY_SIZE(wowner));
+                GetDlgItemTextW(hwnd, IDC_ORG_NAME, worg, ARRAY_SIZE(worg));
+                if (!WideCharToMultiByte(CP_UTF8, 0, wowner, -1, g_ctx.owner, sizeof(g_ctx.owner), NULL, NULL))
+                    g_ctx.owner[0] = '\0';
+                if (!WideCharToMultiByte(CP_UTF8, 0, worg, -1, g_ctx.org, sizeof(g_ctx.org), NULL, NULL))
+                    g_ctx.org[0] = '\0';
+                g_ctx.owner[sizeof(g_ctx.owner) - 1] = '\0';
+                g_ctx.org[sizeof(g_ctx.org) - 1] = '\0';
                 if (!g_ctx.owner[0]) {
                     MessageBoxA(hwnd, "You must enter your name before continuing.", "Setup", MB_OK | MB_ICONEXCLAMATION);
                     SetWindowLongPtrA(hwnd, DWLP_MSGRESULT, -1);
@@ -1077,7 +1096,7 @@ static INT_PTR CALLBACK ComputerPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                 SendMessageA(GetParent(hwnd), PSM_SETWIZBUTTONS, 0, (LPARAM)(PSWIZB_BACK | PSWIZB_NEXT));
                 return TRUE;
             } else if (pnmh->code == PSN_WIZNEXT) {
-                char comp[64], pass1[WEX_PASSWORD_MAX], pass2[WEX_PASSWORD_MAX];
+                char comp[64], pass1[WEX_PASSWORD_UTF8_MAX], pass2[WEX_PASSWORD_UTF8_MAX];
                 BOOL fits, same;
                 GetDlgItemTextA(hwnd, IDC_COMP_NAME, comp, sizeof(comp));
                 fits = wex_get_dlg_text(hwnd, IDC_ADMIN_PASS1, pass1, sizeof(pass1));
@@ -1085,7 +1104,7 @@ static INT_PTR CALLBACK ComputerPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                 same = fits && !strcmp(pass1, pass2);
                 SecureZeroMemory(pass2, sizeof(pass2));
 
-                if (!ValidateComputerName(comp)) {
+                if (!wex_valid_computer_name(comp)) {
                     SecureZeroMemory(pass1, sizeof(pass1));
                     MessageBoxA(hwnd,
                                 "The computer name entered is invalid. Standard names may contain letters, numbers, and hyphens (up to 15 characters), but no spaces or quotes.",
@@ -1127,6 +1146,7 @@ static INT_PTR CALLBACK DateTimePageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
             GetLocalTime(&st);
             if (hDate) SendMessageW(hDate, DTM_SETSYSTEMTIME, GDT_VALID, (LPARAM)&st);
             if (hTime) SendMessageW(hTime, DTM_SETSYSTEMTIME, GDT_VALID, (LPARAM)&st);
+            g_ctx.datetime_modified = false;
 
             SendMessageW(hCombo, CB_RESETCONTENT, 0, 0);
             for (i = 0; i < ARRAY_SIZE(g_xp_timezones); ++i) {
@@ -1186,7 +1206,11 @@ static INT_PTR CALLBACK DateTimePageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
             break;
         case WM_NOTIFY: {
             LPNMHDR pnmh = (LPNMHDR)lParam;
-            if (pnmh->code == PSN_SETACTIVE) {
+            if (pnmh->code == DTN_DATETIMECHANGE &&
+                (pnmh->idFrom == IDC_DATEPICKER || pnmh->idFrom == IDC_TIMEPICKER)) {
+                g_ctx.datetime_modified = true;
+                return TRUE;
+            } else if (pnmh->code == PSN_SETACTIVE) {
                 SendMessageA(GetParent(hwnd), PSM_SETWIZBUTTONS, 0, (LPARAM)(PSWIZB_BACK | PSWIZB_NEXT));
                 return TRUE;
             } else if (pnmh->code == PSN_WIZNEXT) {
@@ -1200,10 +1224,14 @@ static INT_PTR CALLBACK DateTimePageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                         }
                     }
                 }
-                {
+                if (g_ctx.datetime_modified) {
                     HWND hDate = GetDlgItem(hwnd, IDC_DATEPICKER);
                     HWND hTime = GetDlgItem(hwnd, IDC_TIMEPICKER);
-                    SYSTEMTIME stDate, stTime, stCombined;
+                    SYSTEMTIME stDate, stTime, stCombined, stNow;
+                    FILETIME ftNow, ftNew;
+                    ULARGE_INTEGER a, b;
+                    DWORD err;
+                    char logmsg[128];
                     if (hDate && hTime &&
                         SendMessageW(hDate, DTM_GETSYSTEMTIME, 0, (LPARAM)&stDate) == GDT_VALID &&
                         SendMessageW(hTime, DTM_GETSYSTEMTIME, 0, (LPARAM)&stTime) == GDT_VALID) {
@@ -1212,7 +1240,25 @@ static INT_PTR CALLBACK DateTimePageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                         stCombined.wMinute = stTime.wMinute;
                         stCombined.wSecond = stTime.wSecond;
                         stCombined.wMilliseconds = 0;
-                        SetLocalTime(&stCombined);
+                        /* Relative delta matches timedate.cpl so Wine/host zone differences cancel out. */
+                        GetLocalTime(&stNow);
+                        if (SystemTimeToFileTime(&stNow, &ftNow) &&
+                            SystemTimeToFileTime(&stCombined, &ftNew)) {
+                            a.LowPart = ftNow.dwLowDateTime;
+                            a.HighPart = ftNow.dwHighDateTime;
+                            b.LowPart = ftNew.dwLowDateTime;
+                            b.HighPart = ftNew.dwHighDateTime;
+                            err = WexTimedateSetTime(GetParent(hwnd), ((INT64)b.QuadPart - (INT64)a.QuadPart) / 10, TRUE);
+                            snprintf(logmsg, sizeof(logmsg), "WexTimedateSetTime result: %lu", err);
+                            LogSetup(logmsg);
+                            if (err != ERROR_SUCCESS && err != ERROR_CANCELLED) {
+                                MessageBoxA(hwnd,
+                                            err == ERROR_NOT_SUPPORTED
+                                                ? "The system time service is not available. The date and time were not changed."
+                                                : "Setup could not change the date and time. You can adjust it later from Date and Time in Control Panel.",
+                                            "Date and Time Settings", MB_OK | MB_ICONWARNING);
+                            }
+                        }
                     }
                 }
             }
@@ -1298,8 +1344,8 @@ static int CALLBACK PropSheetCallback(HWND hwndDlg, UINT uMsg, LPARAM lParam)
 
 static void ShowSetupWizard(HWND hParent)
 {
-    PROPSHEETPAGEA psp[6];
-    PROPSHEETHEADERA psh;
+    PROPSHEETPAGEW psp[6];
+    PROPSHEETHEADERW psh;
     int page_count = 0;
 
     if (g_ctx.unattended) {
@@ -1311,14 +1357,14 @@ static void ShowSetupWizard(HWND hParent)
     memset(psp, 0, sizeof(psp));
 
     #define ADD_PAGE(id, proc, title_id, subtitle_id) do { \
-        psp[page_count].dwSize = sizeof(PROPSHEETPAGEA); \
+        psp[page_count].dwSize = sizeof(PROPSHEETPAGEW); \
         psp[page_count].dwFlags = PSP_USETITLE | PSP_USEHEADERTITLE | PSP_USEHEADERSUBTITLE; \
         psp[page_count].hInstance = g_hInstance; \
-        psp[page_count].pszTemplate = MAKEINTRESOURCEA(id); \
+        psp[page_count].pszTemplate = MAKEINTRESOURCEW(id); \
         psp[page_count].pfnDlgProc = proc; \
-        psp[page_count].pszTitle = "Setup"; \
-        psp[page_count].pszHeaderTitle = MAKEINTRESOURCEA(title_id); \
-        psp[page_count].pszHeaderSubTitle = MAKEINTRESOURCEA(subtitle_id); \
+        psp[page_count].pszTitle = L"Setup"; \
+        psp[page_count].pszHeaderTitle = MAKEINTRESOURCEW(title_id); \
+        psp[page_count].pszHeaderSubTitle = MAKEINTRESOURCEW(subtitle_id); \
         page_count++; \
     } while(0)
 
@@ -1330,17 +1376,17 @@ static void ShowSetupWizard(HWND hParent)
     ADD_PAGE(IDD_PAGE_WORKGRP,  WorkgrpPageProc,  IDS_TITLE_WORKGRP,  IDS_SUBTITLE_WORKGRP);
 
     memset(&psh, 0, sizeof(psh));
-    psh.dwSize = sizeof(PROPSHEETHEADERA);
+    psh.dwSize = sizeof(PROPSHEETHEADERW);
     psh.dwFlags = PSH_PROPSHEETPAGE | PSH_WIZARD97 | PSH_HEADER | PSH_USECALLBACK;
     psh.pfnCallback = PropSheetCallback;
     psh.hwndParent = hParent;
     psh.hInstance = g_hInstance;
-    psh.pszCaption = "Debian GNU/Linux with WineExplorer Setup";
+    psh.pszCaption = L"Debian GNU/Linux with WineExplorer Setup";
     psh.nPages = page_count;
     psh.nStartPage = 0;
     psh.ppsp = psp;
 
-    PropertySheetA(&psh);
+    PropertySheetW(&psh);
 }
 
 static void RunAutomaticSetupSteps(HWND hwnd)
@@ -1469,6 +1515,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
     /* Continue automatic stages */
     RunAutomaticSetupSteps(g_hBillboard);
+    SecureZeroMemory(g_ctx.admin_pass, sizeof(g_ctx.admin_pass));
 
     DestroyWindow(g_hBillboard);
 

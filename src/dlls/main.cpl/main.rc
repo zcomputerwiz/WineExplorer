@@ -104,6 +104,8 @@ BEGIN
     IDS_CURSOR_SIZEALL      "Move"
     IDS_CURSOR_UPARROW      "Alternate Select"
     IDS_CURSOR_HAND         "Link Select"
+    IDS_SCHEME_NAME_EMPTY   "Please enter a name for the cursor scheme."
+    IDS_SCHEME_SAVE_FAIL    "The cursor scheme could not be saved."
 END
 
 /* Mouse Buttons Dialog */
@@ -207,12 +209,13 @@ BEGIN
     LTEXT           "Long", MOUSE_TRAILSCROLLTXT2, 145, 143, 20, 8
     CONTROL         "", MOUSE_TRAILSCROLL, "msctls_trackbar32", TBS_AUTOTICKS | WS_GROUP | WS_TABSTOP, 61, 139, 80, 16
 
+    /* Disabled: both require a display-server keyboard hook / overlay */
     ICON            IDI_PTVANISH, MOUSE_PTRVANISH, 13, 160, 20, 20
-    AUTOCHECKBOX    "&Hide pointer while typing", MOUSE_VANISH, 42, 165, 174, 10
+    AUTOCHECKBOX    "&Hide pointer while typing", MOUSE_VANISH, 42, 165, 174, 10, WS_DISABLED
 
     ICON            IDI_PTSONAR, MOUSE_PTRSONAR, 13, 185, 20, 20
     AUTOCHECKBOX    "&Show location of pointer when I press the CTRL key",
-                    MOUSE_SONAR, 42, 190, 196, 10
+                    MOUSE_SONAR, 42, 190, 196, 10, WS_DISABLED
 END
 
 /* Mouse Wheel Dialog */
