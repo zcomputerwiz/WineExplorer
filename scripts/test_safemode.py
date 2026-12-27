@@ -2169,13 +2169,16 @@ class TestSessionAndGreeter(unittest.TestCase):
 class TestWaylandSession(TempDirTest):
     """wine-explorer-wayland-session.sh with a stand-in compositor and Wine."""
 
-    def run_session(self, mode, compositor_status=0, option=""):
+    def run_session(self, mode, compositor_status=0, option="", busy=0, limit=None):
+        """busy: the compositor works for so many seconds (of a time that goes about 20 times as fast, as with "sleep")
+        and then opens the shell's socket; limit: WEX_COMPOSITOR_LIMIT."""
         log = self.tmp / "calls.log"
         log.unlink(missing_ok=True)
         compositor = self.tmp / "wexcomp"
         compositor.write_text('#!/bin/sh\necho "wexcomp $* WEXMODE=$WEXMODE DISPLAY=${DISPLAY-unset}'
                               ' WEX_OUTPUT_MODE=${WEX_OUTPUT_MODE-unset}" >> "$LOG"\n'
                               '[ "$FAKE_COMPOSITOR" = sleep ] && exec /bin/sleep 120\n'
+                              '[ "$FAKE_COMPOSITOR" = busy ] && exec python3 -c "$BUSY"\n'
                               'exit "$FAKE_COMPOSITOR"\n', encoding="ascii")
         compositor.chmod(0o755)
         wine = self.tmp / "wine"
@@ -2187,7 +2190,7 @@ class TestWaylandSession(TempDirTest):
         choice.write_text('#!/bin/sh\necho "choice $*" >> "$LOG"\n', encoding="ascii")
         choice.chmod(0o755)
         path = os.environ["PATH"]
-        if compositor_status == "sleep":    # the session waits a minute for its compositor: its pauses are short here
+        if compositor_status in ("sleep", "busy"):    # the session waits a minute for its compositor: its pauses are short here
             clock = self.tmp / "bin"
             clock.mkdir(exist_ok=True)
             (clock / "sleep").write_text("#!/bin/sh\nexec /bin/sleep .002\n", encoding="ascii")
@@ -2197,7 +2200,12 @@ class TestWaylandSession(TempDirTest):
                "XDG_RUNTIME_DIR": str(runtime), "DISPLAY": ":9", "WINE": str(wine), "WEX_SESSION_CHOICE": str(choice),
                "WEX_WEXCOMP_BIN": str(compositor), "WEX_WAYLAND_CONFIG": "/cfg",
                "WEX_BOOTMODE_HELPER": self.fake_helper(mode, option=option), "WEX_SAFE_TERMINAL": "/safe-terminal",
-               "FAKE_COMPOSITOR": str(compositor_status)}
+               "FAKE_COMPOSITOR": str(compositor_status), "WEX_SKEL_PFX": "/nonexistent",
+               "BUSY": f"import os, socket, time\nend = time.monotonic() + {busy}\nwhile time.monotonic() < end: pass\n"
+                       "s = socket.socket(socket.AF_UNIX)\n"
+                       "s.bind(os.environ['XDG_RUNTIME_DIR'] + '/wex-shell-0')\ntime.sleep(60)\n"}
+        if limit is not None:
+            env["WEX_COMPOSITOR_LIMIT"] = str(limit)
         result = subprocess.run(["bash", str(SCRIPTS / "wine-explorer-wayland-session.sh")], env=env,
                                 capture_output=True, text=True, timeout=30)
         calls = log.read_text(encoding="ascii").splitlines() if log.exists() else []
@@ -2230,11 +2238,28 @@ class TestWaylandSession(TempDirTest):
             self.assertEqual(calls, [f"wexcomp -C /cfg WEXMODE=normal DISPLAY=unset WEX_OUTPUT_MODE={size}",
                                      self.FALLBACK], option)
 
-    def test_a_compositor_that_never_opens_its_socket_falls_back_too(self):
-        """A compositor that keeps running without the shell's socket: after the wait, the same fallback."""
+    def session_log(self):
+        return (self.tmp / ".local/state/wineexplorer-wayland/session.log").read_text(encoding="utf-8")
+
+    def test_a_compositor_that_hangs_falls_back_too(self):
+        """A compositor that keeps running, does nothing and has not opened the shell's socket: the same fallback."""
         status, calls = self.run_session("normal", compositor_status="sleep")
         self.assertEqual(status, 1)
         self.assertEqual(calls[-1], self.FALLBACK)
+        self.assertIn("has done nothing for 60 seconds", self.session_log())
+
+    def test_a_slow_compositor_is_waited_for(self):
+        """The compositor needs longer than a minute, and works all the time: the session goes on, and the account's
+        choice of the Wayland session stays."""
+        _, calls = self.run_session("normal", compositor_status="busy", busy=9)
+        self.assertNotIn(self.FALLBACK, calls)
+        self.assertIn("wine explorer.exe /shell", calls)
+
+    def test_a_compositor_that_is_busy_for_ever_falls_back(self):
+        status, calls = self.run_session("normal", compositor_status="busy", busy=60, limit=70)
+        self.assertEqual(status, 1)
+        self.assertEqual(calls[-1], self.FALLBACK)
+        self.assertIn("though it is still busy", self.session_log())
 
     def test_a_normal_start_restores_the_saved_display_mode(self):
         """Display Properties' profile (wexhost): a normal Wayland session starts the output at that size; Safe Mode

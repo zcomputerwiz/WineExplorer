@@ -379,4 +379,5 @@ way.
    - X11 fallback when wexcomp cannot start. **Done 2026-11-12:** when the compositor exits or never opens the shell's
      socket, the Wayland session runs `wex-session-choice --fallback wine-explorer` (as the account: AccountsService
      and `~/.dmrc`) and ends, so the next logon is X11. In Safe Mode the fallback saves nothing, as Safe Mode logons
-     never change the choice.
+     never change the choice. Since 2026-12-26 a compositor that is only slow is waited for: it falls back when it has
+     ended, has done nothing for a minute, or is still busy after 15 minutes.

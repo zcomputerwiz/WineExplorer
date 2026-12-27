@@ -100,12 +100,14 @@ cleanup()
     fi
 }
 trap cleanup EXIT
-# X11 is the fallback: when the compositor cannot start, the account's next logon starts the X11 session (outside Safe
-# Mode, wex-session-choice --fallback), and this one ends back at the logon screen.
+# X11 is the fallback: when the compositor cannot start (it ended, or hangs: wex_start_compositor), the account's next
+# logon starts the X11 session (outside Safe Mode, wex-session-choice --fallback), and this one ends back at the logon
+# screen. That is for good, so a compositor that is only slow must not get here.
 compositor_failed() {
     echo "wexcomp did not start"
     cat "$state/compositor.log"
     "${WEX_SESSION_CHOICE:-/usr/local/bin/wex-session-choice}" --fallback wine-explorer || true
+    wex_stop_compositor   # one that hangs may not end when it is asked to
     exit 1
 }
 # wexcomp-fx is the SceneFX build (backdrop blur and the material blend on a GPU); it runs only on SceneFX's GLES2
@@ -122,19 +124,42 @@ wex_render_node()
     done
     return 1
 }
-# wex_start_compositor PROGRAM SECONDS: until its socket is there. On a slow or busy computer the drivers alone took 5 seconds, and with 10 in
-# all the session gave up on a wexcomp that was nearly there (B387); one that ends is noticed at once.
+# What the compositor has done so far: page faults that read the disk, processor time, bytes read. It changes for as
+# long as the compositor works.
+wex_compositor_work()
+{
+    local line key value bytes=
+    local -a field
+    { read -r line < "/proc/$compositor/stat"; } 2>/dev/null || return 0
+    read -r -a field <<< "${line##*) }"   # (the fields after the name)
+    { while read -r key value; do [ "$key" != read_bytes: ] || bytes=$value; done < "/proc/$compositor/io"; } 2>/dev/null || true
+    echo "${field[9]} ${field[11]} ${field[12]} $bytes"
+}
+# wex_start_compositor PROGRAM SECONDS: until its socket is there. How long that takes says nothing: on a busy computer the drivers alone
+# took 5 seconds (B387), and a cold hard disk takes minutes. So it is given up when it ends, which is noticed at once,
+# and when it hangs: no work at all (wex_compositor_work) for SECONDS. WEX_COMPOSITOR_LIMIT seconds end the wait for one
+# that is busy and never gets there.
 wex_start_compositor()
 {
+    local i work last= quiet=0 limit=${WEX_COMPOSITOR_LIMIT:-900}
     "$1" -C "$compositor_config" > "$state/compositor.log" 2>&1 &
     compositor=$!
-    local i
-    for ((i=0;i<$2*10;i++)); do
+    for ((i=0;i<limit*10;i++)); do
         test ! -S "$XDG_RUNTIME_DIR/$shell_socket" || return 0
         kill -0 "$compositor" 2>/dev/null || return 1
+        if [ $((i % 10)) = 0 ]; then
+            work=$(wex_compositor_work)
+            if [ "$work" != "$last" ]; then last=$work; quiet=0; else quiet=$((quiet + 1)); fi
+            if [ "$quiet" -ge "$2" ]; then
+                echo "$1 runs, but has done nothing for $2 seconds and has not opened its socket"
+                return 1
+            fi
+        fi
         sleep .1
     done
-    test -S "$XDG_RUNTIME_DIR/$shell_socket"
+    test ! -S "$XDG_RUNTIME_DIR/$shell_socket" || return 0
+    echo "$1 has not opened its socket in $limit seconds, though it is still busy"
+    return 1
 }
 # Ends the compositor just started, bounded: SIGTERM, up to about 2 seconds, then SIGKILL. A wexcomp-fx stuck in GPU
 # initialisation (a hung driver, an uninterruptible wait) must not hold the session up, with wexcomp never starting.
