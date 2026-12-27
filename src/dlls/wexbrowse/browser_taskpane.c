@@ -641,18 +641,35 @@ static void scroll_to(HWND hwnd, int pos)
     InvalidateRect(hwnd, NULL, FALSE);
 }
 
+/* the arrow of a heading without a visual style, as on Windows XP: two angles, each seven pixels wide and four high */
+static void draw_classic_arrow(HDC hdc, int left, int top, BOOL down, COLORREF color)
+{
+    HBRUSH brush = CreateSolidBrush(color);
+    int angle, row;
+
+    for (angle = 0; angle < 2; angle++)
+        for (row = 0; row < 4; row++)
+        {
+            int y = top + angle * 4 + (down ? 3 - row : row);
+            RECT part = { left + 3 - row, y, left + 3 - row + min(row + 1, 2), y + 1 };
+
+            FillRect(hdc, &part, brush);
+            SetRect(&part, left + 4 + row - min(row + 1, 2), y, left + 4 + row, y + 1);
+            FillRect(hdc, &part, brush);
+        }
+    DeleteObject(brush);
+}
+
 static void paint(HWND hwnd, HDC hdc)
 {
     HTHEME theme = theme_open(hwnd, L"ExplorerBar");
-    HIGHCONTRASTW contrast = { sizeof(contrast) };
-    BOOL high_contrast = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) && (contrast.dwFlags & HCF_HIGHCONTRASTON);
     RECT rc;
     HFONT font, bold;
     int g, i;
 
     GetClientRect(hwnd, &rc);
     if (theme) DrawThemeBackground(theme, hdc, 0, 0, &rc, NULL);
-    else FillRect(hdc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+    else FillRect(hdc, &rc, GetSysColorBrush(COLOR_WINDOW));
 
     layout(hdc, rc.right, theme);
     SetViewportOrgEx(hdc, 0, -g_pane.scroll, NULL);
@@ -678,11 +695,11 @@ static void paint(HWND hwnd, HDC hdc)
         }
         else
         {
-            /* the style has no pictures for the pane, or there is none (Windows Classic, high contrast): the text colors that go
-             * with the system colors used below */
-            head_color = GetSysColor(COLOR_CAPTIONTEXT);
-            link_color = hot_color = GetSysColor(COLOR_HOTLIGHT);
-            text_color = name_color = GetSysColor(COLOR_WINDOWTEXT);
+            /* the style has no pictures for the pane, or there is none (Windows Classic, high contrast): as Windows XP does it, the
+             * special group in the color of a selection, the others in that of a button, all other text as in a window */
+            head_color = GetSysColor(grp->special ? COLOR_HIGHLIGHTTEXT : COLOR_BTNTEXT);
+            hot_color = GetSysColor(COLOR_HOTLIGHT);
+            link_color = text_color = name_color = GetSysColor(COLOR_WINDOWTEXT);
         }
 
         if (!grp->collapsed && grp->count)
@@ -690,7 +707,14 @@ static void paint(HWND hwnd, HDC hdc)
             body.top = grp->head.bottom;
             body.bottom = g_pane.lines[grp->first + grp->count - 1].rc.bottom + 8;
             if (theme) DrawThemeBackground(theme, hdc, body_part, 0, &body, NULL);
-            else FillRect(hdc, &body, GetSysColorBrush(COLOR_WINDOW));
+            else
+            {
+                /* a line in the color of the heading, left, right and below */
+                RECT inside = { body.left + 1, body.top, body.right - 1, body.bottom - 1 };
+
+                FillRect(hdc, &body, GetSysColorBrush(grp->special ? COLOR_HIGHLIGHT : COLOR_BTNFACE));
+                FillRect(hdc, &inside, GetSysColorBrush(COLOR_WINDOW));
+            }
             if (grp->watermark)
             {
                 /* the style's faint picture in the bottom right corner of the group */
@@ -708,7 +732,7 @@ static void paint(HWND hwnd, HDC hdc)
             }
         }
         if (theme) DrawThemeBackground(theme, hdc, head_part, 0, &grp->head, NULL);
-        else FillRect(hdc, &grp->head, GetSysColorBrush(COLOR_ACTIVECAPTION));
+        else FillRect(hdc, &grp->head, GetSysColorBrush(grp->special ? COLOR_HIGHLIGHT : COLOR_BTNFACE));
         text = grp->head;
         text.left += 10; text.right -= 28;
         if (grp->style_icon)
@@ -750,6 +774,7 @@ static void paint(HWND hwnd, HDC hdc)
                 DrawThemeBackground(theme, hdc, arrow_part, state, &arrow, NULL);
             }
         }
+        else draw_classic_arrow(hdc, grp->head.right - 18, grp->head.top + 7, grp->collapsed, head_color);
 
         if (grp->collapsed) continue;
         for (i = grp->first; i < grp->first + grp->count; i++)
