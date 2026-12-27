@@ -20,7 +20,7 @@ An elevated `wexappx` (an installation for every user, the setup) writes no user
   those that are not seen or turn the direction of the text, are left out. If there is a file of that name, a number follows.
 - The icon is made of `Square44x44Logo` in 16, 24, 32, 48 and 256 pixels (`menuicon.c`): of the forms the package has, told apart by their file names, the one for a light background, else the one without
   a plate, else the one with it on `BackgroundColor`, and never a smaller one than is needed. Without a picture it is the program's icon.
-- `AppListEntry="none"` gives none. Of two versions of a package only the newer one has entries.
+- `AppListEntry="none"` gives none. Of two versions of a package only the newer one has entries; as a rule there is only one (`PACKAGE_UPDATES.md`).
 
 ## What belongs to the user
 

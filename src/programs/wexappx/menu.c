@@ -454,6 +454,22 @@ static void remove_icon( const struct menu_entry *entry )
     if (icon_path( entry, path )) DeleteFileW( path );
 }
 
+/* the icons of every version: when the list was lost, nobody knows which one a renamed shortcut has kept (an application's id has no '_') */
+static void remove_all_icons( const struct menu_entry *entry )
+{
+    WCHAR path[MAX_PATH], pattern[MAX_PATH];
+    WIN32_FIND_DATAW data;
+    HANDLE find;
+
+    if (swprintf( pattern, ARRAY_SIZE(pattern), L"%s\\%s_*.ico", data_dir, entry->id ) < 0) return;
+    if ((find = FindFirstFileW( pattern, &data )) == INVALID_HANDLE_VALUE) return;
+    do
+    {
+        if (swprintf( path, ARRAY_SIZE(path), L"%s\\%s", data_dir, data.cFileName ) > 0) DeleteFileW( path );
+    } while (FindNextFileW( find, &data ));
+    FindClose( find );
+}
+
 /* takes the shortcut away if it is still ours; FALSE if that could not be done or told */
 static BOOL remove_link( struct menu_entry *entry )
 {
@@ -606,7 +622,7 @@ int update_menu( const struct menu_app *apps, unsigned int count, BOOL enabled )
                 ret = 1;                /* it stays on the list, for the next run */
                 continue;
             }
-            remove_icon( &entries[i] );
+            remove_all_icons( &entries[i] );
             entries[i].id[0] = 0;       /* save_list leaves it out */
         }
     }

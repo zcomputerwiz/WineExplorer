@@ -52,6 +52,7 @@
 struct info
 {
     WCHAR state[32], name[128], display[256], publisher[512], signer[256], version[64], problem[256], note[512];
+    WCHAR installed[64], relation[16];   /* the version this user has, and what it is to this one: older, newer, same, other */
     WCHAR missing[1024];      /* the packages the app needs and that are not installed, one on a line */
     unsigned int components;  /* which components of the setup bring some of them, a bit for each entry of component_titles */
     BOOL others;              /* no component brings one of them */
@@ -138,6 +139,7 @@ static void set_field( struct info *info, const WCHAR *key, size_t key_len, cons
         { L"display", info->display, ARRAY_SIZE(info->display) }, { L"publisher", info->publisher, ARRAY_SIZE(info->publisher) },
         { L"signer", info->signer, ARRAY_SIZE(info->signer) }, { L"version", info->version, ARRAY_SIZE(info->version) },
         { L"problem", info->problem, ARRAY_SIZE(info->problem) }, { L"note", info->note, ARRAY_SIZE(info->note) },
+        { L"installed", info->installed, ARRAY_SIZE(info->installed) }, { L"relation", info->relation, ARRAY_SIZE(info->relation) },
     };
     unsigned int i;
 
@@ -212,6 +214,11 @@ static const WCHAR *refusal_text(void)
 {
     static WCHAR needs[2048];
 
+    if (!wcscmp( info.state, L"trusted" ) && !wcscmp( info.relation, L"same" )) return L"This app is already installed.";
+    if (!wcscmp( info.state, L"trusted" ) && !wcscmp( info.relation, L"newer" ))
+        return L"A newer version of this app is already installed.";
+    if (!wcscmp( info.state, L"trusted" ) && !wcscmp( info.relation, L"other" ))
+        return L"This version of the app is already installed for another type of processor. Remove it before you install this one.";
     if (!wcscmp( info.state, L"trusted" ) && info.missing[0])
     {
         BOOL first = TRUE;
@@ -253,15 +260,17 @@ static const WCHAR *refusal_text(void)
 static void update_texts(void)
 {
     WCHAR title[512], lines[1536], publisher[256], shown[256];
-    BOOL known = !wcscmp( info.state, L"trusted" );
+    BOOL known = !wcscmp( info.state, L"trusted" ), update = known && !wcscmp( info.relation, L"older" );
 
     if (!info.name[0]) wcscpy( shown, L"this app" );
     else if (info.display[0] && wcsncmp( info.display, L"ms-resource:", 12 )) wcscpy( shown, info.display );
     else wcscpy( shown, info.name );
     common_name( info.signer[0] ? info.signer : info.publisher, publisher, ARRAY_SIZE(publisher) );
-    swprintf( title, ARRAY_SIZE(title), L"Install %s?", shown );
-    swprintf( lines, ARRAY_SIZE(lines), L"Publisher: %s\r\nVersion: %s", known ? publisher : L"Unknown",
-              info.version[0] ? info.version : L"" );
+    swprintf( title, ARRAY_SIZE(title), update ? L"Update %s?" : L"Install %s?", shown );
+    if (known && info.installed[0])
+        swprintf( lines, ARRAY_SIZE(lines), L"Publisher: %s\r\nVersion: %s (installed: %s)", publisher, info.version, info.installed );
+    else swprintf( lines, ARRAY_SIZE(lines), L"Publisher: %s\r\nVersion: %s", known ? publisher : L"Unknown", info.version );
+    SetWindowTextW( install_button, update ? L"Update" : L"Install" );
     SetWindowTextW( heading, title );
     SetWindowTextW( details, lines );
     swprintf( title, ARRAY_SIZE(title), L"Source: %s", package );
@@ -326,8 +335,15 @@ static void finish_install(void)
     installing = FALSE;
     read_log( reason, ARRAY_SIZE(reason) );
     if (install_log != INVALID_HANDLE_VALUE) { CloseHandle( install_log ); DeleteFileW( log_path ); }
+    if (code == ERROR_PACKAGES_IN_USE)
+    {
+        /* what the user has not saved is the user's: nothing is ended here */
+        SetWindowTextW( message, L"The app is running. Close it, and then choose Update again." );
+        EnableWindow( install_button, TRUE );
+        return;
+    }
     if (code) swprintf( text, ARRAY_SIZE(text), L"The app could not be installed. %s", reason );
-    else wcscpy( text, L"The app was installed." );
+    else wcscpy( text, !wcscmp( info.relation, L"older" ) ? L"The app was updated." : L"The app was installed." );
     SetWindowTextW( message, text );
     ShowWindow( message, SW_SHOW );
     SetWindowTextW( cancel_button, L"Close" );
@@ -397,6 +413,11 @@ static LRESULT CALLBACK window_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         if (LOWORD(wp) == ID_INSTALL && !installing) start_install();
         else if (LOWORD(wp) == ID_CANCEL && !installing) DestroyWindow( hwnd );
         return 0;
+    case WM_CTLCOLORSTATIC:
+        /* the texts have the color of the window, not of a dialog */
+        SetTextColor( (HDC)wp, GetSysColor( COLOR_WINDOWTEXT ) );
+        SetBkColor( (HDC)wp, GetSysColor( COLOR_WINDOW ) );
+        return (LRESULT)GetSysColorBrush( COLOR_WINDOW );
     case WM_CLOSE:
         if (!installing) DestroyWindow( hwnd );
         return 0;

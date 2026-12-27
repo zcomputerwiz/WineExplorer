@@ -28,6 +28,7 @@ experimental entry below names its feature.
   account's protected data stays closed, and the journal has a warning with the reason. A map that is being replaced at that moment is read again.
 * Tests, on wexgpo2, 2026-12-26: `src/pam_wexprotect/test-account.c` (new, part of `make check`), `test-pam.sh` and `test-session.sh` (their maps were not
   valid for the server), `scripts/test_accountsd.py`, `scripts/test_accounts_map.sh`, and the sections `s0_accounts*`, `s0_dpapi` and `s0_dpapi_logon`.
+
 ## netapi32, msi, services: what only the server knows is asked there (Wine branch `claude/ask-the-server`, 2026-12-26)
 
 * `include/wine/wex_session0_use.h`, new: `wex_uses_session0()`, one request (`get_session0_use`, F1). `programs/services/forward.c` uses it instead
@@ -42,6 +43,7 @@ experimental entry below names its feature.
 * Tests: section `s0_ask_server` of `scripts/test_sysrun_server.sh`, with `scripts/bwo10-service-probe.c` (new: `medium` and `--out`). Run on wexgpo2,
   2026-12-26: it passes, its first check fails without the change to netapi32 and its last one without the change to services.exe. For msi:
   a case at the end of `c7_msi`, session 0 without its services.
+
 ## kernelbase: CheckTokenMembership is an access check (Wine branch `claude/token-membership`, 2026-12-26)
 
 * `dlls/kernelbase/security.c`: `CheckTokenMembership()` asks the server for an access check (`NtAccessCheck`) with one entry for the SID. Stock Wine compared the token's
@@ -4490,7 +4492,6 @@ See TOKEN_SECURITY_REPAIR_REVIEW.md and the checkpoint-B work order.
 - `dlls/advapi32/tests/security.c`: `test_restricted_sid_intersection` expects 0 restricting SIDs for a
   disjoint intersection.
 
-
 ## Elevation boundary, plan steps 2 and 3 (2026-10-22)
 
 Everything below applies only while `HKLM\Software\Wine\Elevation\Helper` (64-bit view) is configured, using
@@ -8196,6 +8197,7 @@ Wine `claude/b98-xpath-unary` 7c8f207e:
   and 32 bit, 0 failures in `domdoc`); stock Wine fails all seven, fixed Wine passes `domdoc` with 0 failures on both
   architectures (wexgpo2, the batch 1171 pin's msxml3 built alone).
 - Not changed: `--1` (msxml3 on Windows refuses it with E_FAIL; Wine and msxml6 accept it).
+
 ## B63: an msiexec the elevation broker started with no frozen package opens only cached packages (2026-12-01)
 
 Wine `claude/b63-msi-doc-none` (b9f56c46, c94f2115, 5607323b, df1da7fd), with WineExplorer `claude/b63-msiexec-unfrozen` (the
@@ -8231,6 +8233,7 @@ broker). Reviewed by Codex in three rounds; rounds 1 and 2 found the gaps the la
   (`standard.c`, through `env_with_doc`); measured as a compile check only (both ABIs, lab and shipping defines).
 - Not covered: registered patches still open from their `LocalPackage` path (HKLM, administrators only), unchecked as
   before; `MsiAdvertiseProductW` is unimplemented.
+
 ## B65: a profile below HKEY_USERS cannot be deleted or renamed (2026-12-01)
 
 Wine `claude/b65-hive-root-delete` (6dc1f2db, a652f521), `server/registry.c`, `delete_key` request handler: a key whose
@@ -8247,6 +8250,7 @@ deletions (hive loads and unloads) do not go through the handler and are unchang
   `NtDeleteKey` gives `0xc0000121`; before the fix, by reading, `0xc0000022` from the subkey check). Lab probe on
   a plain prefix: deleting an empty key directly below `HKEY_USERS` gives `0xc0000121`, a rename gives 5, and its subkeys still delete and rename (64 and 32 bit; wineboot of a new
   prefix unchanged).
+
 ## B83: every server saves the key permissions it loaded (2026-12-01)
 
 Wine `claude/b83-save-key-sd` (7035aa9a), `server/registry.c` `save_subkeys`: a key's stored security descriptor (the
@@ -8785,6 +8789,7 @@ and `get_token_info` replies `keep_group`), `dlls/ntdll/unix/process.c` (`NtCrea
 - **Round 7, wow64** (Wine 6e2e8987, `dlls/wow64/process.c`): ThreadIoPriority, implemented in ntdll by 1ed7b9fe
   (2026-11-28), was missing from the WoW64 thunks, so a 32-bit program got STATUS_INVALID_INFO_CLASS (`ntdll:info`
   2585 on i386). Both the query and the set list pass it now; i386 `ntdll:info` 0 failures.
+
 ## B213: a hosted frame's layout request waits for the shell's conversion (2026-12-01)
 **Status (audit 2026-12-20): landed as** 2425b5bf**.**
 
@@ -9030,7 +9035,6 @@ before calling it. On a GL 4.1 driver (Mesa svga) the test called NULL and the r
 Tests: `opengl32:opengl` on Xvfb 9562, 0 failures; headless wexcomp pixman 9365, 3 failures, 64- and 32-bit; the
 WineExplorer-FX VM runs the whole file (8669 and 8663 tests; the failures are BGFX-5's).
 
-
 ## winewayland.drv: a former subsurface gets a foreign render parent through a holder (2026-12-04)
 
 `dlls/winewayland.drv/wayland_surface.c`, `waylanddrv.h` (Wine `claude/bgfx8-render-role` df977df9, merged in 9bda22f9;
@@ -9126,6 +9130,7 @@ write HKLM. Tests: `advapi32:hwprofile`, 23 tests on Windows 11 and Wine, 64- an
 `dlls/ntdll/tests/reg.c` (Wine `claude/licensevalue-tests-1173` 5a99c0ff, written by Qwen). Tests only: NULL and empty
 names, NULL result length and type, buffer sizes, measured on Windows 11 (64- and 32-bit); Wine-only cases use
 synthetic values under `HKLM\Software\Wine\LicenseInformation`.
+
 ## B216 step 1: WTSEnumerateSessions in session 0 lists the users' sessions (2026-11-30)
 
 - `server/protocol.def`, `server/session0.c`: `get_session0_sessions` gives a program of session 0 the users' sessions
@@ -9493,6 +9498,7 @@ Changes:
 - Tests: `tests/uwp/appservice/broker` (`brokertest`): own token, primary duplicate with a package (set, pending,
   readable), impersonation duplicate without (`STATUS_NOT_FOUND`); the broker's pipe opened while impersonating it
   sees a desktop program (`HOST` refused, no family at the provider).
+
 ## ntdll: a Wine path variable that cannot be converted is removed (2026-12-06)
 
 Found in the review of the app-service broker, which takes `WINECONFIGDIR` as the process's own prefix (its catalog).
@@ -11185,7 +11191,6 @@ AppUnavailable), clienttest ALL PASS, the fixture's single-declarer package 71 o
 package 123 of 123 as on Windows, the XAML probe with the released XamlShim 0.3.14 38 of 38 with no known
 differences (Broken's open AppUnavailable, its process gone).
 
-
 ## App-model policy by package, and a DispatcherQueue on a view's thread (the Store, 2026-12-15)
 
 `docs/uwp/STORE_APP.md` ("Phase 6"). Wine branch `claude/appmodel-policy` (on `claude/appsvc-accept` 73a752da).
@@ -11691,6 +11696,7 @@ Not in Wine development until 2026-12-21; rebased on Wine 022ecf8e as `claude/dw
 - `fallback_map_characters`: when no font of an entry has the character, the mapped length is that of the entry's characters, not of
   all the text left.
 - `dlls/dwrite/tests/layout.c`: `test_system_fallback` asks for a font for U+2080 and five other characters.
+
 ## rpcrt4 tests: the server's state is dumped when its stop wait times out (B272, 2026-12-16)
 
 - What: `dlls/rpcrt4/tests/server.c`. When `run_server` (the server process of `test_reconnect`) waits 5 s for the
@@ -11924,7 +11930,6 @@ Commits (Wine development, batch 1247, merge 0d958ace): 5e3a1477, f8d76a70 (revi
 - Tests: `c2_unreadable_id_files_answer_busy_and_relink_later` and `c2_session_cap_refuses_a_new_logon_at_once` in
   `reg_elev_switch` of `scripts/test_sysrun_server.sh`.
 
-
 ## X11 virtual desktop: the desktop window outlives the shell (B121, 2026-11-26)
 
 Wine `claude/b121-adopt-fallback-r2` (on development 2c42ba99; commits 645abdc6, a850908f, e94bcd9d, 6e667960, 10bb9c59, 69ef8130, f73d6c2f, 07000867, in order; the branch tip is what counts): `dlls/winex11.drv/desktop.c`, `window.c`, `x11drv.h`. Only with
@@ -11992,6 +11997,7 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   `st_session0_names_every_account_of_the_map_by_sid`, `st_session0_does_not_name_a_deleted_account` and
   `st_elevated_program_names_its_requester` in `s0_token`, and a domain account's `GetUserName` in `dom_logon`, of
   `scripts/test_sysrun_server.sh` (probe `scripts/system-tier-probe.c`: `username`, `lookupsid`).
+
 ## winewayland.drv: the taskbar can be not topmost, below a full-screen window (BINT-26 follow-up, Wine branch `claude/bint31-fs-scanout`, 2026-12-20)
 
 * `include/wexwayland.h`: new window property `WEX_WAYLAND_NOTOPMOST_PROP`, read for shell-role windows (the taskbar).
@@ -12925,6 +12931,7 @@ prefix has, has the parts of menus too. The places of the parts in a menu: see "
 - Follow-up on `claude/temporary-display-mode-r2`: `apply_display_settings` clears `TemporaryMode` only after the sources have their new mode, because the
   desktop's process can hear of the driver's change earlier and would move the windows into the game's mode (from reading, not reproduced);
   `move_windows_with_monitors` remembers hidden windows too, and `maximized_rect` takes no more than the system's frame for a window's (BINT-90).
+
 ## winewayland: the last size of a resize with the mouse (BINT-100) (2026-12-24)
 
 - `dlls/winewayland.drv/window.c` (`wayland_configure_window()`): a size is also taken from the configure that ends a resize with the mouse.
@@ -13698,6 +13705,7 @@ without UWP compatibility, is `ERROR_FILE_NOT_FOUND` with `SE_ERR_FNF`, as Windo
 elevation and say it had worked); no process handle is given back. The folder itself has no listing, and
 `SHParseDisplayName` does not know it. Test: `dlls/shell32/tests/shlexec.c` (`test_apps_folder`).
 
+
 ## win32u: bitmaps in menus that the visual style draws, and the DPI of such menus (B402, branch `claude/b402-themed-menu`, 2026-12-26)
 
 Measured on Windows 11 at 96 DPI with `scripts/menu-bitmap-probe.c` (80 menus of its own; the same numbers in each run).
@@ -13734,3 +13742,16 @@ Measured on Windows 11 with `scripts/icon-pick-probe.c`, which makes its icons i
 - Tests: `test_icon_image_choice`, `test_icon_scaling` in user32 `cursoricon`.
 - Not the same as Windows: which columns are left out when an image of fewer than 32 bits is scaled, and in `DrawIconEx` (gdi's choice, by one column).
 - Not scaled linearly: images of 32 bits with `BI_BITFIELDS`; they go through `StretchDIBits`, and their alpha bitmap with gdi's default stretch mode.
+
+## appxdeploymentclient: the options and the errors of an installation (BXAML-138, Wine branch `claude/package-updates-wine`, 2026-12-26)
+
+`dlls/appxdeploymentclient` (`stage.c`, `package.c`, `private.h`): `ForceUpdateFromAnyVersion`, `ForceApplicationShutdown` and `ForceTargetApplicationShutdown` are passed on to `wexappx`, and its exit
+code, one of the deployment errors, is what the operation ends with (a higher version is installed, the package is in use, other contents, a conflict) instead of `ERROR_INSTALL_FAILURE` for each of them.
+The Stage calls put a package beside an installed version, the Add calls in its place. Provisioning a package that is provisioned is still a success; now because `wexappx` says so, not by its text.
+What Windows does: `uwp/PACKAGE_UPDATES.md`. Test: `tests/uwp/appmenu/test-updates.sh`.
+
+## server: a closed desktop is not the input desktop any more (BXAML-139, Wine branch `claude/input-desktop-retired`, 2026-12-26)
+
+`server/winstation.c` (`create_desktop`): the server closes a desktop without users after a second and takes its name away; while handles keep it, it stayed the input desktop, and the next desktop of
+that name got no input. A new desktop now takes the place of an input desktop without a name. Neither may be a secure one: the secure desktop gets and gives the input by a switch only.
+Follows from the rule that input is accepted for the input desktop only. Test: `tests/environment/input-after-last-program.sh`.

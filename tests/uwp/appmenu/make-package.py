@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
-"""make-package.py EXE VERSION OUT: a package with four applications for test-appmenu.sh.
+"""make-package.py EXE VERSION OUT [ARCHITECTURE | framework]: a package with four applications for test-appmenu.sh, or a framework.
 
 One    pictures without a plate (red), with one (white) and a tile, so the red one has to be taken
 Two    only a tile (44 pixels, a green square on nothing), on the color #0000ff, so no icon of 48; the same name as One
@@ -36,6 +36,7 @@ def app(name, title, logo, color, extra=''):
 
 
 exe, version, out = sys.argv[1:4]
+architecture = sys.argv[4] if len(sys.argv) > 4 else 'x64'
 one = 'Menu Test' if version == '1' else 'New Name'
 # written as characters: Wine's xmllite cuts a reference like &#xE0041; to 16 bits (BXAML-136)
 unseen = '\u00a0A/B:\u2003 \u202ec\u3164?.\U000e0041\u3000'
@@ -43,7 +44,7 @@ manifest = f'''<?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities">
-<Identity Name="WexTest.Menu" Publisher="CN=WineExplorer Test" Version="{version}.0.0.0" ProcessorArchitecture="x64"/>
+<Identity Name="WexTest.Menu" Publisher="CN=WineExplorer Test" Version="{version}.0.0.0" ProcessorArchitecture="{architecture}"/>
 <Properties><DisplayName>Menu test package</DisplayName><PublisherDisplayName>WineExplorer</PublisherDisplayName><Logo>Assets\\One.png</Logo></Properties>
 <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0"/></Dependencies>
 <Resources><Resource Language="en-US"/></Resources>
@@ -66,6 +67,14 @@ files = {
     'Assets/Two.scale-100.png': png(44, green, True),
     'Assets/Two.scale-200_contrast-white.png': png(88, white),
 }
+if architecture == 'framework':
+    files = {'AppxManifest.xml': f'''<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
+<Identity Name="WexTest.Frame" Publisher="CN=WineExplorer Test" Version="{version}.0.0.0" ProcessorArchitecture="x64"/>
+<Properties><Framework>true</Framework><DisplayName>Test framework</DisplayName><PublisherDisplayName>WineExplorer</PublisherDisplayName><Logo>One.png</Logo></Properties>
+<Resources><Resource Language="en-US"/></Resources>
+</Package>
+'''.encode(), 'One.png': png(44, white)}
 with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as package:
     for name in sorted(files):
         package.writestr(name, files[name])
