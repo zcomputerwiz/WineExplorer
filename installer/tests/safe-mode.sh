@@ -479,6 +479,9 @@ start_vm() { "${V[@]}" start "$TEST" "${START_ARGS[@]}" >/dev/null || fail "QEMU
 shot() { "${V[@]}" shot "$TEST" "$OUT/$PHASE-$1.png" >/dev/null; }
 screen_sum() { "${V[@]}" shot "$TEST" >/dev/null 2>&1; md5sum < "$STATE/screen.ppm"; }
 wait_text() { "${V[@]}" wait "$TEST" "$1" --timeout "$2" >/dev/null; }
+# The Run dialog in a Wayland session, which the window probe cannot see: by any of its texts, since the OCR now and then misses the
+# first line of an open dialog (b1275g)
+run_dialog_shows() { wait_text "Type the name" 15 || wait_text "and Wine will open" 5 || wait_text "Browse" 5; }
 
 open_menu() {
     # Vintner Boot's menu shows while Shift is held on BIOS (its GRUB's keystatus --shift, then no timeout) and after a
@@ -1508,7 +1511,7 @@ shell_keys_check() {   # shell_keys_check x11|wayland|xwayland: with a Linux pro
     sleep 3
     shot program
     "${V[@]}" key "$TEST" meta_l-r >/dev/null
-    wait_text "Type the name" 20 || { shot no-run; fail "Win+R with the Linux program on the keyboard did not open Run"; }
+    run_dialog_shows || { shot no-run; fail "Win+R with the Linux program on the keyboard did not open Run"; }
     shot run
     "${V[@]}" key "$TEST" esc >/dev/null
     sleep 2
@@ -1573,7 +1576,7 @@ phase_waylandshellrestart() {   # see the header: Notepad survives the shell's r
     desktop 600
     expect_compositor
     "${V[@]}" key "$TEST" meta_l-r >/dev/null
-    wait_text "Type the name" 20 || { shot no-run; fail "Win+R did not open Run"; }
+    run_dialog_shows || { shot no-run; fail "Win+R did not open Run"; }
     "${V[@]}" type "$TEST" "notepad"
     "${V[@]}" key "$TEST" ret >/dev/null
     wait_text "Untitled - Notepad" 60 || { shot no-notepad; fail "Notepad did not open"; }
@@ -2301,6 +2304,23 @@ to_logon_screen() {   # from a normal start's desktop to the logon screen (fast 
     logon_screen
 }
 
+# The accounts service by its whole way, as User Accounts and Local Users and Groups go it: a program of the user, session 0's
+# service, its server, systemd's socket, wex-accountsd, AccountsService. The suite's helper listens itself and leaves out the check
+# that the server is protected, so two faults that closed this way on every installed machine were not seen there (B404).
+accounts_chain() {
+    local bits out log
+    [ -n "$PROBE_DIR" ] && [ -f "$PROBE_DIR/accounts-chain-probe64.exe" ] ||
+        { echo "  accounts service: not asked (no accounts-chain-probe in WEX_TEST_PROBES)"; return 0; }
+    for bits in 32 64; do
+        log=/tmp/wex-accchain$bits.log
+        out=$(gsh "rm -f $log; python3 $HELPER --user $USER_NAME --wait --log-file $log $PROBES/accounts-chain-probe$bits.exe list >/dev/null; echo answer: \$(tr -d '\r' < $log | grep -E '^(status|total|open_error|write_error|closed)')" 120 | grep '^answer:' | tail -n 1)
+        echo "  accounts service, $bits-bit: $out"
+        grep -q '^answer: status=0 ' <<< "$out" && grep -qw "$USER_NAME" <<< "$out" && continue
+        gsh "journalctl -b --no-pager -u wex-accountsd.service | tail -n 5" 30
+        fail "the accounts service does not answer a $bits-bit program: ${out:-nothing}"
+    done
+}
+
 phase_accounts() {   # provisioning gave Administrator a test password and hid wexhidden ("Hidden Test")
     local out
     menu_choice "$ROW_SAFE" "Safe Mode"
@@ -2320,6 +2340,7 @@ phase_accounts() {   # provisioning gave Administrator a test password and hid w
     # a normal start logs the test user on automatically; its logon screen leaves out both accounts
     start_vm
     desktop 600
+    accounts_chain
     to_logon_screen
     shows "$USER_NAME" || fail "the logon screen of a normal start does not show $USER_NAME"
     hides Administrator || fail "the logon screen of a normal start shows Administrator"
@@ -2594,11 +2615,16 @@ popup_tooltip() {   # the pointer rests on the notification area's clock (the bo
 
 
 shell_kill() {   # the test account's explorer is killed; the new one's desktop and taskbar must come up (B120)
-    local old new i
+    local old new i gap
     old=$(gsh 'pgrep -u "$USER" -f "explorer.exe /desktop" | tail -1' | tr -d '\r' | grep -E '^[0-9]+$' | sed -n 1p)
     [ -n "$old" ] || fail "no explorer of $USER_NAME to kill"
-    gsh 'pkill -9 -u "$USER" -f "C:.windows.system32.explorer.exe /desktop"; true' >/dev/null
-    sleep 5
+    # In the guest, to the tenth of a second: how long after the new desktop window the new taskbar is there. The windows of the killed
+    # shell stay until then, so "the desktop is ready" alone is no answer. Batch 1275 first took 3 s here, at each logon too: a thread of
+    # the shell loaded winspool.drv, which looked for printers on the network under the loader's lock.
+    gap=$(session_probe "$USER_NAME" 100 "--restart-gap --timeout 60" | tr -d '\r' | grep -m1 -oE '^gap=([0-9]+|none)')
+    echo "  the taskbar after the new desktop: ${gap#gap=} ms"
+    case $gap in gap=none|'') fail "no new desktop and taskbar after kill -9" ;; esac
+    [ "${gap#gap=}" -le 2000 ] || fail "the taskbar came ${gap#gap=} ms after the desktop (at most 2000)"
     desktop 120 || fail "the shell did not come back after kill -9 (the supervisor's restart)"
     for i in 1 2 3 4 5 6; do
         new=$(gsh 'pgrep -u "$USER" -f "C:.windows.system32.explorer.exe /desktop" | tail -1' | tr -d '\r' | grep -E '^[0-9]+$' | sed -n 1p)
@@ -2785,6 +2811,9 @@ if [ -n "$PROBE_DIR" ]; then
     install -m 755 "$PROBE_DIR/safeboot-probe32.exe" "$PROBE_DIR/safeboot-probe64.exe" "$MNT$PROBES/" \
         || die "cannot install the Safe Mode probes"
     for bits in 32 64; do   # the display probe (waylanddisplay), when the directory has it
+        if [ -f "$PROBE_DIR/accounts-chain-probe$bits.exe" ]; then   # the accounts phase's client of the accounts service
+            install -m 755 "$PROBE_DIR/accounts-chain-probe$bits.exe" "$MNT$PROBES/" || die "cannot install the accounts probe"
+        fi
         if [ -f "$PROBE_DIR/display-probe$bits.exe" ]; then
             install -m 755 "$PROBE_DIR/display-probe$bits.exe" "$MNT$PROBES/" || die "cannot install the display probe"
         fi

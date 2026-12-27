@@ -122,6 +122,38 @@ def probe(account, args):
     return 1
 
 
+def restart_gap(account, args):
+    """--restart-gap: kills the X11 session's shell and prints how many milliseconds after the new desktop window the new
+    taskbar is there. The killed shell's windows stay until then, so only windows with new ids count. 0 when both came,
+    1 when not, 3 without xwininfo."""
+    if not shutil.which("xwininfo", path="/usr/bin:/bin"):
+        print("probe=unavailable")
+        return 3
+    _, raw = desktop_session(account)
+    environment = {os.fsdecode(k): os.fsdecode(v) for k, v in raw.items()}
+    environment.setdefault("HOME", account.pw_dir)
+    width, height = root_size(x_query(environment, "-root"))
+    old = {w["id"] for w in parse_tree(x_query(environment, "-root", "-tree"))}
+    if not width or not old:
+        print("gap=none (no X windows)")
+        return 1
+    subprocess.run(["pkill", "-9", "-u", account.pw_name, "-f", "C:.windows.system32.explorer.exe /desktop"], check=False)
+    end = time.monotonic() + args.timeout
+    desktop = None
+    while time.monotonic() < end:
+        now = time.monotonic()
+        new = [w for w in parse_tree(x_query(environment, "-root", "-tree"))
+               if w["id"] not in old and "explorer.exe" in w["cls"]]
+        if desktop is None and any((w["w"], w["h"], w["x"], w["y"]) == (width, height, 0, 0) for w in new):
+            desktop = now
+        if desktop is not None and any(w["w"] == width and 0 < w["h"] < height // 4 and w["y"] + w["h"] == height for w in new):
+            print(f"gap={int((now - desktop) * 1000)}")
+            return 0
+        time.sleep(0.05)
+    print("gap=none (%s)" % ("no new desktop" if desktop is None else "no new taskbar"))
+    return 1
+
+
 def desktop_session(account):
     candidates = []
     for entry in Path("/proc").iterdir():
@@ -172,6 +204,7 @@ def main():
     probes.add_argument("--wait-window", metavar="REGEX", help="until a viewable window's title matches")
     probes.add_argument("--gone-window", metavar="REGEX", help="until no viewable window's title matches")
     probes.add_argument("--wait-desktop", action="store_true", help="until the desktop view and the taskbar show")
+    probes.add_argument("--restart-gap", action="store_true", help="kill the shell; the time from its new desktop to its new taskbar")
     parser.add_argument("--timeout", type=float, default=0, help="seconds the probes wait (default: look once)")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -180,6 +213,8 @@ def main():
     # serial login) only in its own.
     if os.geteuid() not in (0, account.pw_uid):
         raise SystemExit("Run through the test VM's root serial console, or as the desktop user.")
+    if args.restart_gap:
+        raise SystemExit(restart_gap(account, args))
     if args.windows or args.wait_window or args.gone_window or args.wait_desktop:
         raise SystemExit(probe(account, args))
     shell_pid, raw_environment = desktop_session(account)
