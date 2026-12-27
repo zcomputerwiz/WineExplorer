@@ -5,6 +5,7 @@
  *                           prints the state of each before that: "off", "on", with "gray" when it cannot be clicked
  *   themes                  what a program can ask uxtheme: is a theme active, is this program themed, has a button a theme
  *   start FILE [ARGUMENT]   CreateProcess, and waits for the end: prints its exit code, or the error
+ *   shell FILE              the same with ShellExecuteEx
  *   screen [SECONDS]        the size of the screen for a program at its start, and at the end */
 #include <windows.h>
 #include <shlobj.h>
@@ -101,6 +102,20 @@ static int do_start( const WCHAR *file, const WCHAR *argument )
     return 0;
 }
 
+static int do_shell( const WCHAR *file )
+{
+    SHELLEXECUTEINFOW info = { sizeof(info), SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI };
+    DWORD code = 0;
+
+    info.lpFile = file;
+    info.lpParameters = L"exit";
+    if (!ShellExecuteExW( &info )) return printf( "error %lu\n", GetLastError() ), 1;
+    WaitForSingleObject( info.hProcess, INFINITE );
+    GetExitCodeProcess( info.hProcess, &code );
+    printf( "exit code %lu\n", code );
+    return 0;
+}
+
 static int do_screen( int seconds )
 {
     MSG msg;
@@ -123,6 +138,7 @@ int wmain( int argc, WCHAR **argv )
     if (argc > 2 && !wcscmp( argv[1], L"page" )) return do_page( argc - 2, argv + 2 );
     if (argc > 1 && !wcscmp( argv[1], L"themes" )) return do_themes();
     if (argc > 2 && !wcscmp( argv[1], L"start" )) return do_start( argv[2], argc > 3 ? argv[3] : L"" );
+    if (argc > 2 && !wcscmp( argv[1], L"shell" )) return do_shell( argv[2] );
     if (argc > 1 && !wcscmp( argv[1], L"screen" )) return do_screen( argc > 2 ? _wtoi( argv[2] ) : 0 );
     if (argc > 1 && !wcscmp( argv[1], L"exit" )) return 7;
     return 2;

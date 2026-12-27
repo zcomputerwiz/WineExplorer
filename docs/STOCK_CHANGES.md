@@ -13373,3 +13373,6 @@ get its layers (`__COMPAT_LAYER`). Test: `scripts/wexbuild-root/x11-compat-layer
 
 - `dlls/uxtheme/system.c` (`UXTHEME_LoadTheme`), "Disable visual themes" (`DISABLETHEMES`): no theme in this process, by the same way as
   in Safe Mode. The account's theme, its colours and the sizes of the frames stay as they are.
+- `dlls/kernelbase/process.c` (`is_elevation_required`), "Run this program as an administrator" (`RUNASADMIN`): as if the program's
+  manifest said `requireAdministrator`: error 740 from `CreateProcess`, and `ShellExecute` asks the elevation broker. Only where
+  elevation is enforced, and not in a process that is elevated already.

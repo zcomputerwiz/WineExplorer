@@ -3,6 +3,8 @@
 # Copyright 2026 WineExplorer contributors
 # x11-compat-layers.sh: the choices on a program's Compatibility page do what they say (OS-136), without a VM. Each is clicked on the
 # page itself, for a 64 and a 32 bit program: "Disable visual themes": that program is not themed, a copy of it is.
+# "Run as an administrator": it does not start without elevation (error 740, with which the shell asks for one); gray where nothing
+# is elevated.
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL. About a minute.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11compatlayers-out}
@@ -35,7 +37,7 @@ lab_step boot ./wine wineboot -i; timeout 60 ./server/wineserver -w
 lab_step reg-x11 ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d x11 /f
 lab_step reg-desktop ./wine reg add 'HKCU\Software\Wine\Explorer\Desktops\Default' /v EnableShell /t REG_DWORD /d 1 /f
 D="$WINEPREFIX/drive_c/a, b folder"; mkdir -p "$D"
-for b in 64 32; do for n in themes plain; do cp "$OUT/probe$b.exe" "$D/$n $b.exe"; done; done
+for b in 64 32; do for n in themes admin plain; do cp "$OUT/probe$b.exe" "$D/$n $b.exe"; done; done
 echo exit >"$D/file.cmd"
 timeout 60 ./server/wineserver -w
 (timeout 600 ./wine explorer.exe /desktop=Default,1280x800 /shell >"$OUT/shell.log" 2>&1 &)
@@ -53,6 +55,20 @@ for b in 64 32; do
     is "$b: themes again" "$(run "${P}themes $b.exe" themes)" "active=1 app=1 button=1"
 done
 is "a command file has no themes of its own" "$(page 64 "${P}file.cmd" | state themes)" off,gray
+is "admin without elevation" "$(page 64 "${P}plain 64.exe" admin | state admin)" off,gray
+
+# last, since the prefix does not go back: elevation is enforced from here on
+run reg add 'HKLM\Software\Wine\Elevation' /v Helper /t REG_SZ /d 'C:\windows\system32\wexelevate.exe' /f >/dev/null
+for b in 64 32; do
+    is "$b: started before" "$(run "$OUT/probe$b.exe" start "${P}admin $b.exe" exit)" "exit code 7"
+    is "$b: the choice" "$(page $b "${P}admin $b.exe" admin | state admin)" off
+    is "$b: as an administrator" "$(run "$OUT/probe$b.exe" start "${P}admin $b.exe" exit)" "error 740"
+    got=$(run "$OUT/probe$b.exe" shell "${P}admin $b.exe"); [ "$got" != "exit code 7" ] && ok "$b: the shell does not start it as it is: $got" || bad "$b: the shell: $got"
+    is "$b: another program" "$(run "$OUT/probe$b.exe" shell "${P}plain $b.exe")" "exit code 7"
+    is "$b: the choice is kept" "$(page $b "${P}admin $b.exe" admin | state admin)" on
+    is "$b: started again" "$(run "$OUT/probe$b.exe" shell "${P}admin $b.exe")" "exit code 7"
+done
+is "a command file cannot" "$(page 64 "${P}file.cmd" | state admin)" off,gray
 
 [ $RC = 0 ] && echo "PASS x11 compat layers" || echo "FAIL x11 compat layers"
 exit $RC
