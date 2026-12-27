@@ -1099,22 +1099,24 @@ static uint32_t uid_of_path( const char *path )
 
 /* -------------------------------------------------------------------------------------- the note of a rename */
 
-/* the account that has this uid in the passwd file now; empty for none */
-static void name_of_uid( uint32_t uid, char name[64] )
+/* the account that has this uid in the passwd file now; empty for none. 0 when the file cannot be read */
+static int name_of_uid( uint32_t uid, char name[64] )
 {
     char *line = NULL, *save, *n, *p;
     size_t cap = 0;
     FILE *f = fopen( passwd_path, "re" );
 
     name[0] = 0;
-    if (!f) return;
+    if (!f) return 0;
     while (!name[0] && getline( &line, &cap, f ) > 0)
     {
         if (!(n = strtok_r( line, ":", &save )) || !strtok_r( NULL, ":", &save ) || !(p = strtok_r( NULL, ":", &save ))) continue;
         if (strtoul( p, NULL, 10 ) == uid && strlen( n ) < 64) strcpy( name, n );
     }
     free( line );
+    if (!name[0] && ferror( f )) uid = 0;
     fclose( f );
+    return uid != 0;
 }
 
 static void drop_rename_note( void )
@@ -1139,10 +1141,11 @@ static int settle_rename_note( void )
     if (dir == -1) return WEXA_OK;
     if ((got = rename_note_read( dir, owner, &before )) == 1)
     {
-        name_of_uid( before.uid, now );
-        if (!strcmp( now, before.old_name ) && time( NULL ) - before.written >= 0 && time( NULL ) - before.written < 30) status = WEXA_BUSY;
-        else if (strcmp( now, before.new_name )) unlinkat( dir, RENAME_NOTE, 0 );
+        if (!name_of_uid( before.uid, now )) status = WEXA_BUSY;
+        else if (!strcmp( now, before.old_name ) && time( NULL ) - before.written >= 0 && time( NULL ) - before.written < 30) status = WEXA_BUSY;
+        else if (strcmp( now, before.new_name )) rename_note_drop( dir, before.file );
     }
+    else if (got == -2) status = WEXA_BUSY;   /* it is there, and what it says is not known now */
     else if (got) unlinkat( dir, RENAME_NOTE, 0 );
     close( dir );
     return status;

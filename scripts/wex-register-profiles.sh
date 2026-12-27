@@ -53,17 +53,44 @@ records()
         n == 0 || (tolower(plain($1)) in want) { print plain($1), $3, $1 }'
 }
 
-# the folder in C:\users that the account of a SID has: as this boot registered it, else from session 0's saved registry
-# (system.reg, as root reads it); nothing for none, or for a path that is not in C:\users
-folder_of()   # SID
+# The folders in C:\users that the accounts have, by SID: from session 0's saved registry (system.reg, as root reads it; both forms: ours, and the plain one
+# that wineboot writes for the account of its own process), and over that as this boot registered them. Read once per pass, however many accounts there are
+declare -A folders
+read_folders()
 {
-    local folder
-    folder=$(WEX_SID="$1" awk 'index($0, ENVIRON["WEX_SID"] " ") == 1 { found = substr($0, length(ENVIRON["WEX_SID"]) + 2) } END { print found }' "$STATE" 2>/dev/null)
-    [ -n "$folder" ] || folder=$(wex_reg_section "$MACHINE_ROOT/system.reg" "$PROFILE_KEY\\$1" 2>/dev/null | awk '
-        BEGIN { start = "\"profileimagepath\"=str(2):\"%systemdrive%\\\\users\\\\" }
-        index(tolower($0), start) == 1 { path = substr($0, length(start) + 1); sub(/"[ \t\r]*$/, "", path) }
-        END { if (path !~ /[\\\/"]/) print path }')
-    printf '%s\n' "$folder"
+    local sid folder
+    folders=()
+    while read -r sid folder; do [ -z "$folder" ] || folders[$sid]=$folder; done < <(
+        awk '
+            BEGIN {
+                list = "[software\\\\microsoft\\\\windows nt\\\\currentversion\\\\profilelist\\\\"
+                form[1] = "\"profileimagepath\"=str(2):\"%systemdrive%\\\\users\\\\"
+                form[2] = "\"profileimagepath\"=\"c:\\\\users\\\\"
+            }
+            /^\[/ {
+                sid = ""
+                if (index(tolower($0), list) == 1) { sid = substr($0, length(list) + 1); sub(/\].*$/, "", sid); if (sid !~ /^S-[0-9-]+$/) sid = "" }
+                next
+            }
+            sid != "" {
+                for (i in form) if (index(tolower($0), form[i]) == 1) {
+                    path = substr($0, length(form[i]) + 1); sub(/"[ \t\r]*$/, "", path)
+                    if (path !~ /[\\\/"]/) print sid, path
+                }
+            }' "$MACHINE_ROOT/system.reg" 2>/dev/null
+        cat "$STATE" 2>/dev/null)
+}
+folder_of() { printf '%s\n' "${folders[$1]:-}"; }   # SID; nothing for none, or for a path that is not in C:\users
+
+# what session 0 itself has for a SID that seems to have none: its saved registry may be older, or not readable
+ask_folder()   # KEY
+{
+    (cd / && timeout -k 2 20 "$WEX_S0_RUN" --prefix "$MACHINE_ROOT" --home "$MACHINE_ROOT" --wine "$WINE" --path /usr/bin:/bin \
+        WINEDEBUG=-all reg.exe query "$1" </dev/null 2>/dev/null 8>&-) | tr -d '\r' | awk '
+        tolower($1) == "profileimagepath" && $2 ~ /^REG_/ {
+            path = $0; sub(/^[ \t]*[^ \t]+[ \t]+REG_[A-Z_]+[ \t]+/, "", path); low = tolower(path)
+            if (sub(/^(%systemdrive%|c:)\\users\\/, "", low)) { path = substr(path, length(path) - length(low) + 1); if (path !~ /[\\\/"]/) print path }
+        }'
 }
 
 # the folder of an account that has none yet: its name, unless another account of the map has that one
@@ -82,7 +109,7 @@ new_folder()   # NAME, SID, the map's name
 s0_reg()
 {
     (cd / && "$WEX_S0_RUN" --prefix "$MACHINE_ROOT" --home "$MACHINE_ROOT" --wine "$WINE" --path /usr/bin:/bin \
-        WINEDEBUG=-all reg.exe "$@" </dev/null >/dev/null 2>&1)
+        WINEDEBUG=-all reg.exe "$@" </dev/null >/dev/null 2>&1 8>&-)   # (what it leaves running must not have the lock)
 }
 
 # B304: C:\users\<name>\AppData\Local\Temp in the machine root, where elevated programs run: the TEMP of the registered profile.
@@ -265,20 +292,30 @@ except (Refused, OSError) as error:
 MAKETEMP
 }
 
+mkdir -p "$(dirname "$STATE")" 2>/dev/null || true
+# one run at a time (a logon's, the unit's after a sync): two accounts would find the same folder free. A run that cannot have the lock goes on without it: the
+# logon waits for this
+exec 8>>"$STATE.lock" && flock -w 10 8 || echo "wex-register-profiles: another run is still busy" >&2
+read_folders
 mapfile -t people < <(records | while read -r name sid mapped; do folder=$(folder_of "$sid"); printf '%s\n' "${folder:-$name}" "$name" "$mapped"; done)
 said=$(make_temp --entries "${people[@]}" 2>&1)
 [ -z "$said" ] || logger -t wex-register-profiles "$said" 2>/dev/null || true
 
 declare -A temp_done
 rc=0
-mkdir -p "$(dirname "$STATE")" 2>/dev/null || true
 for pass in 1 2 3 4 5; do
     did=0
+    read_folders
     while read -r name sid mapped; do
         [ -n "$name" ] && [ -n "$sid" ] || continue
         case $name in *[!A-Za-z0-9._\ \$@-]*|-*) echo "wex-register-profiles: skipping the account name $name" >&2; continue ;; esac
-        folder=$(folder_of "$sid"); known=$folder
-        [ -n "$folder" ] || folder=$(new_folder "$name" "$sid" "$mapped")
+        key="HKLM\\$PROFILE_KEY\\$sid"
+        folder=${folders[$sid]:-}; new=
+        if [ -z "$folder" ]; then
+            folder=$(ask_folder "$key")
+            if [ -n "$folder" ]; then echo "$sid $folder" >> "$STATE"; else folder=$(new_folder "$name" "$sid" "$mapped"); new=1; fi
+            folders[$sid]=$folder
+        fi
         if [ -z "${temp_done[$folder]:-}" ]; then
             temp_done[$folder]=1
             if ! said=$(make_temp "$folder" "$name" "$mapped" 2>&1); then
@@ -286,8 +323,7 @@ for pass in 1 2 3 4 5; do
                 logger -t wex-register-profiles "$said" 2>/dev/null || true
             fi
         fi
-        [ -z "$known" ] || continue
-        key="HKLM\\$PROFILE_KEY\\$sid"
+        [ -n "$new" ] || continue
         if s0_reg add "$key" /v ProfileImagePath /t REG_EXPAND_SZ /d "%SystemDrive%\\users\\$folder" /f &&
            s0_reg add "$key" /v Flags /t REG_DWORD /d 0 /f &&
            s0_reg add "$key" /v State /t REG_DWORD /d 0 /f; then

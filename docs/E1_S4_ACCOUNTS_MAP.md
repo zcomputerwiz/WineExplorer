@@ -229,7 +229,9 @@ has read the accounts, so a sync that sees the new name finds the note too, and
 applies the same rule as `rename OLD NEW`. The note goes when the map has the new
 name or when it can no longer be true. While the old name is still there it counts
 for ten minutes and until the next start (it names the boot): a rename that never
-came must not wait for the next account with that UID. When it cannot be read, the
+came must not wait for the next account with that UID. (Root's own `userdel` and
+`useradd` with the same two names and UID within that time still pass for the
+rename, as the paragraph below says of an account made again.) When it cannot be read, the
 sync fails and is tried again. It counts only as a regular file of the
 folder's owner that nobody else can write; it says nothing that the helper could not
 do anyway, since the account of that UID stays the same one. The built-in

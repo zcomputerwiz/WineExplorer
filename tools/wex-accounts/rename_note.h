@@ -32,7 +32,8 @@ struct rename_note
 {
     char         old_name[64], new_name[64], boot[40];
     unsigned int uid;
-    time_t       written;   /* the file's time (not in its text) */
+    time_t       written;   /* the file's time and number (not in its text) */
+    ino_t        file;
 };
 
 /* the kernel's name of this boot; "-" when it cannot be read */
@@ -95,9 +96,18 @@ static inline int rename_note_read( int folder, uid_t owner, struct rename_note 
     text[len] = 0;
     memset( note, 0, sizeof(*note) );
     note->written = st.st_mtime;
+    note->file = st.st_ino;
     if (strlen( text ) != (size_t)len || sscanf( text, "WEXRENAME 1\n%63s %63s %10u %39s", note->old_name, note->new_name, &note->uid, note->boot ) != 4 ||
         rename_note_format( note, again, sizeof(again) ) != len || memcmp( text, again, len )) return -1;
     return 1;
+}
+
+/* take away the note that was read, not one that has come since */
+static inline void rename_note_drop( int folder, ino_t file )
+{
+    struct stat st;
+
+    if (!fstatat( folder, RENAME_NOTE, &st, AT_SYMLINK_NOFOLLOW ) && (!file || st.st_ino == file)) unlinkat( folder, RENAME_NOTE, 0 );
 }
 
 #endif /* WEX_RENAME_NOTE_H */

@@ -605,10 +605,10 @@ static int rename_record( struct account_map *map, const struct account_native *
  * done its work or can no longer be true, and goes once the map is written. 1 when the map changed, -1 when the note is there and cannot be read now: then a sync
  * could cost the account its identity, so it has to wait */
 static int announced_rename( struct account_map *map, const struct account_native *users, unsigned int count, const struct account_policy *policy,
-                             int folder, uid_t owner, int *over )
+                             int folder, uid_t owner, int *over, ino_t *file )
 {
     const struct account_record *r = NULL;
-    struct rename_note note;
+    struct rename_note note = { 0 };
     unsigned int i;
     int got = rename_note_read( folder, owner, &note );
 
@@ -620,6 +620,7 @@ static int announced_rename( struct account_map *map, const struct account_nativ
         return -1;
     }
     *over = 1;
+    *file = note.file;
     if (got < 0 || !accounts_valid_name( note.old_name ) || !accounts_valid_name( note.new_name ))
     {
         fprintf( stderr, "wex-accounts: the note of a rename is not valid: it is removed\n" );
@@ -655,6 +656,7 @@ int main( int argc, char **argv )
     int dir = -1, lock = -1, initialize = 0, fresh = 0, changed = 0, ok = 0, renames = -1, rename_over = 0;
     const char *rename_folder = RENAME_NOTE_FOLDER;
     uid_t rename_owner = 0;
+    ino_t rename_file = 0;
     size_t length;
     enum wex_account_status status = WEX_ACCOUNT_MAP_INVALID;
 
@@ -813,7 +815,7 @@ recovered:
         /* (no folder: a machine without the helper) */
         else if ((renames = rename_note_open( rename_folder, &rename_owner )) != -1)
         {
-            int renamed = announced_rename( map, users, count, &policy, renames, rename_owner, &rename_over );
+            int renamed = announced_rename( map, users, count, &policy, renames, rename_owner, &rename_over, &rename_file );
 
             if (renamed < 0) { status = WEX_ACCOUNT_MAP_UNREADABLE; goto done; }
             if (renamed) changed = 1;
@@ -884,8 +886,7 @@ save:
         map->generation++;
         if (!save_map( dir, map, policy.system_gid, fresh )) goto done;
     }
-    if (rename_over && unlinkat( renames, RENAME_NOTE, 0 ) && errno != ENOENT)
-        fprintf( stderr, "wex-accounts: the note of a rename cannot be removed: %s\n", strerror( errno ) );
+    if (rename_over) rename_note_drop( renames, rename_file );
     /* the admitted account's domain groups, after its record is in the map (WO 2) */
     status = WEX_ACCOUNT_NSS_ERROR;
     if (admitted[0] && !record_domain_groups( dir, map, policy.system_gid, admitted )) goto done;
