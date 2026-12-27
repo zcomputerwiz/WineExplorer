@@ -2362,10 +2362,11 @@ for u in $C3_USERS; do
             expect_in "c3_sys_service_in_group_$g" "$SVCDIR/sys.txt" group=$g:enabled
         done
 
-        # -- the Unix side: none of the three services of the session has the system group, and none is dumpable
+        # -- the Unix side: the session's LocalSystem service keeps the system group as its saved group only (no access to files with it, and
+        # no program of the user may attach to it); LocalService and NetworkService have none; none is dumpable
         P="$(svc_pid "$u" WexSvcSys)"; [ -n "$P" ] || fail "no WexSvcSys process"
-        [ "$(proc_gids "$P")" = "$STD_GID $STD_GID $STD_GID" ] || fail "WexSvcSys gids: $(proc_gids "$P")"
-        ok c3_sys_service_process_has_no_system_group
+        [ "$(proc_gids "$P")" = "$STD_GID $STD_GID $GRP_GID" ] || fail "WexSvcSys gids: $(proc_gids "$P")"
+        ok c3_sys_service_keeps_the_system_group_as_saved_group_only
         [ "$(stat -c %U "/proc/$P/environ")" = root ] || fail "the LocalSystem service is dumpable, the user could ptrace it"
         ok c3_sys_service_process_is_not_dumpable
         for img in services.exe winedevice.exe; do
@@ -8734,8 +8735,9 @@ ok st_no_virtual_key_while_a_thread_impersonates
 true; ); section_leave $?; fi
 if section s0_svcgroup; then set +e; ( section_enter
 # A user's session runs services of its own as SYSTEM. Their processes do what programs of the user ask for, so they have the user's access
-# to files: only those on services.exe's list keep the system group (session_service_keeps_group: Schedule, wexelevate). Every one of
-# them, with the group or without, is closed to the user's other processes (not dumpable: its /proc entries are root's).
+# to files: only those on services.exe's list keep the system group (session_service_keeps_group: Schedule, wexelevate). The others keep
+# it as their saved group only, so that no program of the user may attach to them at any moment (the kernel compares the real, effective
+# and saved group); every one is closed to the user's other processes (not dumpable: its /proc entries are root's).
 SG_GID="$(getent group "$GRP" | cut -d: -f3)"; SG_KEY='HKLM\System\CurrentControlSet\Services'; SG_OLD=""
 [ -n "$SG_GID" ] || fail "svcgroup: no group $GRP"
 SG_START='BITS MSIServer Schedule Spooler TermService wexelevate'   # (PlugPlay, RpcSs, SamSs and the drivers' hosts start by themselves)
@@ -8747,7 +8749,8 @@ done
 sg_back() { local e; for e in $SG_OLD; do s0_run reg.exe add "$SG_KEY\\${e%=*}" /v Start /t REG_DWORD /d "${e#*=}" /f >/dev/null; done; }
 sg_fail() { sg_back; fail "svcgroup: $*"; }
 sg_pids() { pgrep -u "$1" -f "^C:.windows.system32.$2"; }
-sg_holds() { awk -v g="$SG_GID" '/^Gid:/ { exit !($3 == g || $4 == g || $5 == g) }' "/proc/$1/status"; }   # effective, saved or file system group
+sg_holds() { awk -v g="$SG_GID" '/^Gid:/ { exit !($3 == g || $5 == g) }' "/proc/$1/status"; }   # effective or file system group: access to files
+sg_saved() { awk -v g="$SG_GID" '/^Gid:/ { exit !($2 != g && $4 == g) }' "/proc/$1/status"; }   # the saved group, the real one the user's
 for u in "$STD" "$ADM"; do
     el_up "$u"
     for s in $SG_START PlugPlay RpcSs SamSs; do
@@ -8756,7 +8759,7 @@ for u in "$STD" "$ADM"; do
     done
     for s in lsass.exe rpcss.exe plugplay.exe winedevice.exe 'msiexec.exe /V' spoolsv.exe termsv.exe; do
         l="$(sg_pids "$u" "$s")" || sg_fail "no process $s of $u"
-        for q in $l; do ! sg_holds "$q" || sg_fail "$s of $u (pid $q) has the system group"; done
+        for q in $l; do ! sg_holds "$q" || sg_fail "$s of $u (pid $q) has the system group"; sg_saved "$q" || sg_fail "$s of $u (pid $q) has no saved system group"; done
     done
     # BITS and the Task Scheduler are both "svchost.exe -k netsvcs", each in a process of its own: one of them keeps the group
     n=0; k=0; for q in $(sg_pids "$u" 'svchost.exe -k netsvcs'); do n=$((n + 1)); ! sg_holds "$q" || k=$((k + 1)); done

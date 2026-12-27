@@ -14224,7 +14224,13 @@ takes a path from its caller could be talked into writing where the caller may n
   machine's tasks and checks its callers itself) and `wexelevate` (elevated programs get the group from it). `get_service_token` tells the server.
 - `include/wine/wex_caller.h`: `WEX_SERVICE_TOKEN_KEEPS_GROUP`, and the group S-1-87-2 next to the marker group S-1-87-1. No change of the protocol.
 - `server/token.c` (`token_keeps_system_group`): a token with the marker group keeps the system group only with S-1-87-2, enabled. Without it the server gives
-  the process no raised access, and ntdll starts it without the group and closed to the user's other processes, as LocalService's always were.
+  the process no raised access.
+- The process keeps the system group as its **saved group** only (`token_system_group_mode`, 2; ntdll's `sysrun_child_group`, `sysrun_prepare_child`,
+  `sysrun_lower_to_saved`): it is started with the group as effective and saved group, so that the kernel makes it not dumpable at its exec, and gives up the
+  effective one as ntdll's first step. Its own Unix calls and the server then give it the user's access to files, and no program of the user may attach to it at
+  any moment: the kernel lets a user attach only to a process whose real, effective and saved groups are all the user's. Its SYSTEM children get the same, and no child
+  gets more than its parent. LocalService and NetworkService keep no group, as before. (A first version dropped the group before the exec; the review found the
+  moment between the exec and ntdll's first step in which such a process was open to the user's programs.)
 - Not on the list, so without the group: also a service that an administrator marks `WexSessionService`=1. Services of session 0 are not affected.
 - Measured (14 of the 15 built-in services, in a standard user's and an administrator's session, with 26 of Wine's test files at both widths and every raised file
   operation logged; FontCache3.0.0.0 has no program and never starts; msi's and the scheduler's own suite sections run apart from this): with the group
@@ -14233,5 +14239,7 @@ takes a path from its caller could be talked into writing where the caller may n
   ntdll makes of a linked file is made next to the link, never in another folder, and the registry's virtual store does not take SYSTEM's writes.
 - What it costs: a BITS download fails with an error (B422). An administrator's elevated program cannot have BITS write to a machine folder either.
 - **The limits.** The rule stops a service from being talked into a write that its caller may not do. It does not contain a service that has been taken over: that one
-  is still SYSTEM in its session and may ask services.exe for another service. The services on the list have no protection from it; they must check their callers.
-- Suite: `s0_svcgroup` (new), `c3_std` (the session's LocalSystem service cannot write the machine root), `c7_sched`.
+  is still SYSTEM in its session and may ask services.exe for another service, and it can take its effective group back from the saved one, as it had it before this
+  change; the server's raised access does not come back. The services on the list have no protection from it; they must check their callers.
+- Suite: `s0_svcgroup` (new: the group, the saved group, root's /proc entries), `c3_std` (the session's LocalSystem service cannot write the machine root and
+  keeps the saved group only), `c7_sched`; `installer/tests/session0-guest.sh` for two users on an installed machine.

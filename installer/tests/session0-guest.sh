@@ -176,7 +176,8 @@ else
 fi
 
 # 9b. the sessions' own services have the user's access to files: only services.exe, the elevation broker and the Task
-#     Scheduler (one "svchost.exe -k netsvcs") keep the system group, and none of them is open to the user's other programs
+#     Scheduler (one "svchost.exe -k netsvcs") keep the system group; the others keep it as their saved group only, so that no program of
+#     the user may attach to them; none of them is open to the user's other programs
 SYS_GID=$(getent group "$(sed -n 's/^group=//p' "$CONF" 2>/dev/null)" | cut -d: -f3)
 session_services() {   # USER: a line for each fault, and "seen N" for the processes looked at
     local p line image seen=0 kept=0
@@ -187,7 +188,8 @@ session_services() {   # USER: a line for each fault, and "seen N" for the proce
         case "$line" in *msiexec.exe*) case "$line" in *'/V'*) ;; *) continue ;; esac ;; esac
         seen=$((seen + 1))
         [ "$(stat -c %U "/proc/$p/mem" 2>/dev/null)" = root ] || echo "$image ($p) of $1 is open to the user"
-        if awk -v g="$SYS_GID" '/^Gid:/ { exit !($3 == g || $4 == g || $5 == g) }' "/proc/$p/status" 2>/dev/null; then
+        awk -v g="$SYS_GID" '/^Gid:/ { exit !($4 == g) }' "/proc/$p/status" 2>/dev/null || echo "$image ($p) of $1 has no saved system group"
+        if awk -v g="$SYS_GID" '/^Gid:/ { exit !($3 == g || $5 == g) }' "/proc/$p/status" 2>/dev/null; then
             case "$image" in
                 services|wexelevate) ;;
                 svchost) kept=$((kept + 1)); [ "$kept" -le 1 ] || echo "$kept svchost.exe of $1 have the system group" ;;
