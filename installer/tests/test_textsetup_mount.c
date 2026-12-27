@@ -13,8 +13,12 @@ static bool mounted;          /* the folder of the last mount */
 static char message[512];
 static jmp_buf copying;
 
+static bool home_deleted, setup_deleted;   /* /home/wineuser and /setup of the partition */
+
 static int fake_system(const char *cmd)
 {
+    if (strstr(cmd, "userdel -r") || (strstr(cmd, "rm -rf") && strstr(cmd, "/target/home/wineuser"))) home_deleted = true;
+    if (strstr(cmd, "rm -rf") && strstr(cmd, "/target/setup")) setup_deleted = true;
     if (!strncmp(cmd, "mount ", 6)) {
         size_t len = strlen(refused);
         const char *dir = strstr(cmd, " /target");
@@ -37,7 +41,10 @@ static void fake_print(int y, int x, const char *format, ...)
     vsnprintf(message + len, sizeof(message) - len, format, args);
     va_end(args);
 }
-static void fake_status(const char *text) { if (!strncmp(text, "Reading installation layout", 27)) longjmp(copying, 1); }
+static void fake_status(const char *text)
+{
+    if (!strncmp(text, "Reading installation layout", 27) || strstr(text, "installing the start-up files")) longjmp(copying, 1);
+}
 static int fake_getch(void) { return KEY_F(3); }
 
 #define system fake_system
@@ -81,6 +88,26 @@ static int check(const char *name, bool uefi, const char *dir, int times, const 
     return !ok;
 }
 
+/* what Setup deletes after the copy: the live system's user and files, but nobody's on a partition that was not formatted */
+static int check_deleted(const char *name, int format_choice, bool deleted)
+{
+    static SetupState state;
+    bool ok;
+
+    memset(&state, 0, sizeof(state));
+    strcpy(state.target_part, "/dev/null");
+    state.format_choice = format_choice;
+    home_deleted = setup_deleted = false;
+    if (!access("/target", F_OK)) {   /* screen_init writes there by itself, too */
+        printf("SKIP %s: this computer has a /target\n", name);
+        return 0;
+    }
+    if (!setjmp(copying)) screen_init(&state);
+    ok = home_deleted == deleted && setup_deleted == deleted;
+    printf("%s %s\n", ok ? "PASS" : "FAIL", name);
+    return !ok;
+}
+
 int main(void)
 {
     int failed = 0;
@@ -90,5 +117,7 @@ int main(void)
     failed |= check("the second try", true, "/target/boot/efi", 1, NULL);
     failed |= check("the EFI partition cannot be mounted", true, "/target/boot/efi", 9, "EFI system partition: /dev/zero");
     failed |= check("the target cannot be mounted", true, "/target", 9, "target partition: /dev/null");
+    failed |= check_deleted("a formatted partition loses the live user's home", 0, true);
+    failed |= check_deleted("a kept partition keeps /home/wineuser and /setup", 2, false);
     return failed;
 }

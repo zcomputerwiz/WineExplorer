@@ -2211,7 +2211,9 @@ SetupStage screen_init(SetupState *state)
 
     /* 3. Purge live artifacts from target */
     system("rm -f /target/etc/sudoers.d/live /target/etc/sudoers.d/wineuser /target/etc/sudoers.d/wexsetup");
-    system("rm -rf /target/etc/live /target/setup /target/home/wineuser /target/var/lib/AccountsService/users/wineuser");
+    system("rm -rf /target/etc/live /target/var/lib/AccountsService/users/wineuser");
+    /* (on a partition that was not formatted these are somebody's; the layout has neither) */
+    if (state->format_choice != 2) system("rm -rf /target/setup /target/home/wineuser");
     system("rm -f /target/usr/lib/systemd/system/wex-textsetup.service /target/etc/systemd/system/multi-user.target.wants/wex-textsetup.service");
 
     /* Remove the live desktop's automatic logon before installed setup. */
@@ -2264,7 +2266,7 @@ SetupStage screen_init(SetupState *state)
     system("mount --bind /run /target/run 2>/dev/null || true");
 
     /* Purge live packages and live user in chroot */
-    system("chroot /target /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /usr/sbin/userdel -r -f wineuser 2>/dev/null || true");
+    system("chroot /target /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /usr/sbin/userdel -f wineuser 2>/dev/null || true");
     system("chroot /target /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /usr/sbin/groupdel wineuser 2>/dev/null || true");
     system("chroot /target /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -c 'dpkg --purge live-boot live-config live-config-systemd live-tools live-boot-doc live-config-doc live-boot-initramfs-tools 2>/dev/null || true'");
 
