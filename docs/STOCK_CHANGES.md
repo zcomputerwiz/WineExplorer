@@ -33,6 +33,26 @@ Only our own client for session 0's registry changes (`dlls/ntdll/unix/wex_regke
   absolute path, in the 64-bit view, which is what the server's name of such a key means, unless the program asks for the 32-bit view (Wine branch `claude/b415-late-hive-wine`).
 * Tests: `scripts/registry-view-probe.c` (runs on Windows, too) and section `s0_regview` of `scripts/test_sysrun_server.sh`.
 
+## msi, setupapi: a package's Visual C++ runtime takes the place of Wine's own (B398, Wine branch `claude/b398-vcruntime-files`, 2026-12-27)
+
+* `dlls/msi/files.c` (`msi_get_disk_file_version`): Wine's `msvcp140`, `msvcp140_2` and `vcruntime140_1` carry versions like Microsoft's, so msi kept them beside the files
+  of an older package (14.50), a mixed set. For the twelve files of that runtime, by name (`runtime_dlls[]`, the same names as `RUNTIME_ARTIFACTS` in
+  `scripts/wex-components.py`) and only in `system32` and `syswow64`, a DLL of Wine's own counts as older than any other. "Wine's own" is the builtin or placeholder mark in the
+  file, not a version or a date. No other file of Wine's is treated so, `ucrtbase` included.
+* The version of a native one of the twelve is read from the file. `GetFileVersionInfo()` maps the DLL, and unless the user's settings prefer the native one, that gives the
+  version of Wine's own. Native files are compared by version, as before.
+* `ACTION_RemoveFiles`: one of Wine's own is not removed, and after the removal of a native one Wine's own is put back, so that programs which load it still start. This
+  serves the uninstall and the roll-back of a failed install, which is the same action.
+* `dlls/setupapi/fakedll.c`, `setupapi.spec` (`wine_restore_dll`, new, exported for msi, which loads setupapi when it needs it): puts Wine's DLL of a given machine type at a
+  path where nothing is, as a link where new prefixes have links, else as a copy. FALSE when Wine has no such DLL (`vcamp140`, `vcruntime140_threads`).
+* On an installed machine such a link belongs to the user who confirmed the uninstall, not to root as setup's own. That gives the user nothing (the folder decides about removal
+  and replacement; checked from Linux and from Wine), and setup's next pass gives the link to root.
+* Tests: `test_runtime_dlls` in `dlls/msi/tests/install.c` (32 and 64 bit, prefixes with links and with copies; four failures without the change). On installed 1275 with these two
+  modules, 2026-12-27: Microsoft's 14.50 gives a complete set in both widths, also over the component `vcrun2022` with no logon between; the component after 14.50 ends with 0 and keeps the
+  newer one; after the uninstall, and after a package that fails behind its files, Wine's own are back. A 32-bit and a 64-bit program that need the runtime pass their 12
+  checks after each step. Without the change the first step leaves three of Wine's own in the set.
+* Not tried: 14.50 uninstalled after it replaced the component's runtime. The component's receipt then still names it as installed.
+
 ## server: what an AppContainer token opens (BXSRV-47, Wine branch `claude/lowbox-sids`, 2026-12-26)
 
 * `server/token.c`: `create_lowbox_token` takes only a package SID (S-1-15-2-...) as the package and only capability SIDs (S-1-15-3-...) as capabilities, and answers
