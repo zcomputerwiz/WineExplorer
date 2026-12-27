@@ -12,6 +12,21 @@ experimental entry below names its feature.
   `HKLM\System\CurrentControlSet\Control` is read as the REG_DWORD that it is on Windows; stock Wine's REG_SZ still counts. On a cold hard disk a service
   that worked took longer than 10 seconds and counted as failed (error 1053). Test: `scripts/service-slow-check.sh`, 64 and 32 bit.
 
+## services: starting a service waits for its turn (Wine branch `claude/slow-starts`, 2026-12-26)
+
+* `programs/services/services.c` (`scmdatabase_lock_startup`, `scmdatabase_unlock_startup`): one service is started at a time, as before, but whoever waits is
+  served in the order of asking (stock Wine: a loop with `Sleep(10)`, in which a list that takes the lock again at once leaves nobody a turn). The wait ends when
+  `services.exe` ends.
+* `autostart_service`, new: the auto-start and the delayed list hold that lock for one service at a time, not for the whole list, in the same order. A service
+  that was started, disabled or deleted since the list was made is left out.
+* `programs/services/rpc.c` (`svcctl_StartServiceW`): waits for as long as the services ahead take; each of those has its own limit. Stock Wine gave up after 3
+  seconds with error 1055 (`ERROR_SERVICE_DATABASE_LOCKED`), so that a program could not start its service while a slow one started. After the wait it asks again
+  whether the service is disabled, marked for delete or running. **Left as it was:** a caller that is itself a service's process still gets 1055 after 3
+  seconds, because a service that starts another one in its own start would wait for itself.
+* `main`: a second `services.exe` waits for the first one's started event for as long as the first one lives (before: 30 seconds), since that event comes after
+  all auto-start services. For this the first one owns the mutex `__wine_SvcctlInstance`.
+* Test: `scripts/service-start-order-check.sh`, 64 and 32 bit. `scripts/service-start-order-probe.c` also runs on Windows.
+
 ## server: a described token keeps its user for denial only (BXSRV-45, Wine branch `claude/token-description-flags`, 2026-12-25)
 
 * `server/token.c`: `token_describe()` ends with a word of `WEX_TOKEN_DESC_*` flags when one is set, so far only for a user that counts for denial only (B201);
@@ -5849,7 +5864,7 @@ layout and was only verified under Wine (1002 tests, 0 failures, x86_64 and i386
 
 `wine/programs/services/services.c` takes the named mutex `__wine_SvcctlInstance` after creating the started event. A
 second `services.exe` (the 32-bit and 64-bit `wineboot --init` can start two within ~200 ms in a WoW64 prefix, before
-either sets the started event) waits for the started event and exits 0 instead of building a second service database.
+either sets the started event) waits for the started event, for as long as the first one lives, and exits 0 instead of building a second service database.
 Verified in the QEMU guest with the Chrome updater service (it now reaches the dispatcher and reports running) and with
 the advapi32 `service` test (759/777 tests, 0 failures). See `CHROME_INSTALLER_ANALYSIS.md` section 9.
 

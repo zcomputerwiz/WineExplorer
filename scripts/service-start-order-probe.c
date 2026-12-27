@@ -16,7 +16,8 @@
  *   nested-dispatcher, nested-main, nested-pending, nested-running      starts the service OTHER at that place, in the
  *                same thread (nested-running: after SERVICE_RUNNING), and writes the result to service-start-order.txt
  *                beside the program
- *   launch       starts a program of its own that starts OTHER, and does not wait for it
+ *   launch       starts "service-start-order-probe.exe OTHER... note" and does not wait for it
+ * For the check in Wine: ... wait SECONDS; ... second (runs a second services.exe and says how long it stayed)
  *
  * Build: x86_64-w64-mingw32-gcc -O2 -o service-start-order-probe.exe service-start-order-probe.c -ladvapi32
  */
@@ -113,7 +114,7 @@ static int service_program( void )
         PROCESS_INFORMATION pi;
         char command[2 * MAX_PATH];
 
-        snprintf( command, sizeof(command), "\"%s\" start %s note", program, other );
+        snprintf( command, sizeof(command), "\"%s\" %s %s note", program, strcmp( other, "second" ) ? "start" : "", other );
         CreateProcessA( NULL, command, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi );
     }
     at( "dispatcher" );
@@ -263,9 +264,24 @@ int main( int argc, char **argv )
         return !!install( argv[2], argv[3], argv[4], argv[5], argc > 6 ? argv[6] : "" );
     if (argc >= 3 && !strcmp( argv[1], "start" ))
     {
+        if (argc > 3) Sleep( 2000 );  /* (the next service of the list is being started by then) */
         err = start_service( argv[2], &ms );
         printf( "%s: error %lu after %lu ms\n", argv[2], err, ms );
         if (argc > 3) note( "%s: error %lu after %lu ms", argv[2], err, ms );
+        return 0;
+    }
+    if (argc == 3 && !strcmp( argv[1], "wait" )) { Sleep( 1000 * atoi( argv[2] ) ); return 0; }
+    if (argc >= 2 && !strcmp( argv[1], "second" ))
+    {
+        STARTUPINFOA si = { sizeof(si) };
+        PROCESS_INFORMATION pi;
+        char command[64];
+
+        /* (always the 64-bit one) */
+        sprintf( command, "C:\\windows\\%s\\services.exe", sizeof(void *) == 8 ? "system32" : "sysnative" );
+        if (!CreateProcessA( NULL, command, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi )) return 1;
+        WaitForSingleObject( pi.hProcess, INFINITE );
+        note( "second: error 0 after %lu ms", GetTickCount() - program_start );
         return 0;
     }
     if (argc == 3 && !strcmp( argv[1], "disable" )) return !!disable( argv[2] );
