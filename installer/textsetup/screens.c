@@ -1595,7 +1595,7 @@ static void wipe_signatures(const char *dev)
     if (!dev[0]) return;
     wait_for_device(dev);
     char cmd[160];
-    snprintf(cmd, sizeof(cmd), "wipefs -a -q %s >/dev/null 2>&1", dev);
+    snprintf(cmd, sizeof(cmd), "wipefs -a -q %s", dev);
     system(cmd);
 }
 
@@ -1615,8 +1615,9 @@ static void format_fat_partition(const char *dev, bool force, const char *label)
     if (has_vfat && !force) return;
     wipe_signatures(dev);
     char cmd[256];
-    if (label) snprintf(cmd, sizeof(cmd), "mkfs.vfat -F32 -n %s %s >/dev/null 2>&1", label, dev);
-    else snprintf(cmd, sizeof(cmd), "mkfs.vfat -F32 %s >/dev/null 2>&1", dev);
+    if (label) snprintf(cmd, sizeof(cmd), "mkfs.vfat -F32 -n %s %s", label, dev);
+    else snprintf(cmd, sizeof(cmd), "mkfs.vfat -F32 %s", dev);
+    setup_log("Formatting %s (FAT32)", dev);
     if (system(cmd) != 0) {
         sleep(1);
         system(cmd);
@@ -1696,7 +1697,7 @@ static SetupStage screen_room_for_two_systems(const SetupState *state)
         /* nothing is written before the choice is made, not even what a cut has left in the journal */
         mkdir("/target", 0755);
         system("umount -R /target >/dev/null 2>&1");
-        snprintf(line2, sizeof(line2), "mount -o ro,noload %s /target >/dev/null 2>&1", state->target_part);
+        snprintf(line2, sizeof(line2), "mount -o ro,noload %s /target", state->target_part);
         if (system(line2) != 0) {
             snprintf(line1, sizeof(line1), "Setup was unable to mount the target partition: %s", state->target_part);
             return screen_cannot(line1, NULL, !state->unattended);
@@ -1870,11 +1871,12 @@ SetupStage screen_format(SetupState *state)
         usleep(60000);
     }
 
+    if (state->format_choice != 2) setup_log("Formatting %s (ext4)", state->target_part);
     /* Format according to choice */
     if (state->format_choice == 0) {
         /* Quick ext4 */
         char fmt_root[256];
-        snprintf(fmt_root, sizeof(fmt_root), "mkfs.ext4 -F -q %s >/dev/null 2>&1", state->target_part);
+        snprintf(fmt_root, sizeof(fmt_root), "mkfs.ext4 -F -q %s", state->target_part);
         if (system(fmt_root) != 0) {
             sleep(1);
             system(fmt_root);
@@ -1882,7 +1884,7 @@ SetupStage screen_format(SetupState *state)
     } else if (state->format_choice == 1) {
         /* Full ext4 */
         char fmt_root[256];
-        snprintf(fmt_root, sizeof(fmt_root), "mkfs.ext4 -F %s >/dev/null 2>&1", state->target_part);
+        snprintf(fmt_root, sizeof(fmt_root), "mkfs.ext4 -F -q %s", state->target_part);
         if (system(fmt_root) != 0) {
             sleep(1);
             system(fmt_root);
@@ -1997,7 +1999,7 @@ static bool mount_target(const char *dev, const char *dir)
     char cmd[256];
 
     wait_for_device(dev);
-    snprintf(cmd, sizeof(cmd), "mount %s %s >/dev/null 2>&1", dev, dir);
+    snprintf(cmd, sizeof(cmd), "mount %s %s", dev, dir);
     if (system(cmd) != 0) {
         sleep(1);
         system(cmd);
@@ -2608,8 +2610,6 @@ static bool install_vintner(SetupState *state)
         return false;
     }
     if (pid == 0) {
-        int nothing = open("/dev/null", O_RDONLY | O_CLOEXEC);
-        if (nothing >= 0) dup2(nothing, STDIN_FILENO);
         if (said[1] == 3) fcntl(3, F_SETFD, 0);
         else if (said[1] >= 0) dup2(said[1], 3);
         if (said[1] >= 0) setenv("WEX_SETUP_STATUS_FD", "3", 1);

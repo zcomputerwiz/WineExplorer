@@ -49,16 +49,28 @@ static void use(int fd)
     dup2(fd, STDERR_FILENO);
 }
 
-FILE *setup_log_begin(const char *run_path)
+/* the descriptor where no program finds it; the standard one itself when that fails */
+static FILE *take(int fd, const char *mode, FILE *standard)
 {
-    int screen = fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 10);
+    int copy = fcntl(fd, F_DUPFD_CLOEXEC, 10);
+    FILE *file = copy < 0 ? NULL : fdopen(copy, mode);
 
-    if (screen < 0) return NULL;
+    return file ? file : standard;
+}
+
+void setup_log_begin(const char *run_path, FILE **screen, FILE **keys)
+{
+    int nothing;
+
+    *screen = take(STDOUT_FILENO, "w", stdout);
+    *keys = take(STDIN_FILENO, "r", stdin);
+    if (*screen == stdout || *keys == stdin) return;
+    if ((nothing = open("/dev/null", O_RDONLY | O_CLOEXEC)) >= 0) dup2(nothing, STDIN_FILENO);
+    if (nothing >= 0) close(nothing);
     run_log = open(run_path, O_RDWR | O_CREAT | O_APPEND | O_CLOEXEC, 0640);
     /* without a log the output is lost, but it still does not run over the screen */
     if (run_log < 0) run_log = open("/dev/null", O_RDWR | O_CLOEXEC);
     if (run_log >= 0) use(run_log);
-    return fdopen(screen, "w");
 }
 
 void setup_log_continue_in(const char *path)
@@ -105,15 +117,11 @@ void setup_log(const char *format, ...)
 
 int setup_run(const char *what, const char *cmd)
 {
-    char line[2048];
+    char line[1024];
     int status;
 
     setup_log("%s", what);
-    if (snprintf(line, sizeof(line), "{ %s\n} </dev/null", cmd) >= (int)sizeof(line)) {
-        setup_log("the command is too long");
-        return -1;
-    }
-    status = system(line);
+    status = system(cmd);
     if (status == 0) return 0;
     if (status != -1 && WIFEXITED(status)) status = WEXITSTATUS(status);
     snprintf(line, sizeof(line), SETUP_WARNING "%s failed (status %d)\n", what, status);

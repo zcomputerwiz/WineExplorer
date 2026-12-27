@@ -22,8 +22,11 @@ static bool really;           /* "copy" */
 
 static bool home_deleted, setup_deleted;   /* /home/wineuser and /setup of the partition */
 
-static int fake_system(const char *cmd)
+static int fake_system(const char *command)
 {
+    char cmd[1024];
+
+    snprintf(cmd, sizeof(cmd), "%s ", command);   /* a folder ends with a space, the last one too */
     if (strstr(cmd, "userdel -r") || (strstr(cmd, "rm -rf") && strstr(cmd, "/target/home/wineuser"))) home_deleted = true;
     if (strstr(cmd, "rm -rf") && strstr(cmd, "/target/setup")) setup_deleted = true;
     if (!strncmp(cmd, "mount ", 6)) {

@@ -173,6 +173,9 @@ scripts/test_safemode.py                py:scripts/test_safemode.py
 installer/tests/popup-check.py          py:installer/tests/test_popup_check.py
 installer/tests/test_popup_check.py     py:installer/tests/test_popup_check.py
 installer/tests/test_previous_system.py py:installer/tests/test_previous_system.py
+installer/tests/test_setup_log.py       py:installer/tests/test_setup_log.py
+installer/live-build/config/includes.chroot/etc/initramfs-tools/* sh:installer/tests/check-trim-hook.sh,chain
+installer/tests/check-trim-hook.sh      sh:installer/tests/check-trim-hook.sh
 installer/useradd-post-home             py:installer/tests/test_previous_system.py,image
 scripts/wex-home-handover.py            py:installer/tests/test_previous_system.py,image
 installer/tests/*                       py:scripts/test_safemode.py,py:installer/tests/test_copydirs.py,sh:installer/tests/test-setup-common.sh
@@ -241,7 +244,7 @@ installer/dbus/*                        chain
 installer/scripts/wex-setup-common.sh   sh:installer/tests/test-setup-common.sh,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,image
 installer/scripts/wex-gui-setup.sh      sh:installer/tests/test-setup-common.sh,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,image
 installer/scripts/wex-oobe.sh           sh:installer/tests/test-setup-common.sh,image
-installer/textsetup/*                   py:installer/tests/test_copydirs.py,py:installer/tests/test_previous_system.py,py:scripts/test_secureboot.py,image
+installer/textsetup/*                   py:installer/tests/test_copydirs.py,py:installer/tests/test_previous_system.py,py:installer/tests/test_setup_log.py,py:scripts/test_secureboot.py,image
 installer/*                             image
 vintner/*                               chain
 scripts/setup-machine-root.sh           sh:scripts/test_wex_common.sh,sh:scripts/test_b3_machine_root.sh,normalsuite,chain
