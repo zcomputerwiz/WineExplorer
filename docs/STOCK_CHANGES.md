@@ -14015,11 +14015,6 @@ which the thread serves messages, is in `load_display_driver` now and never runs
 `STATUS_BAD_IMPERSONATION_LEVEL` and treated alike; that status was not seen in a test yet. Test:
 `tests/environment/window-table-denied.sh` (user32 has to be loaded late, so it is none of user32's own tests).
 
-## wintypes: the full-trust application contract is present (BXAML-141, Wine branch `claude/fulltrust-contract`, 2026-12-26)
-
-`dlls/wintypes/main.c`: `Windows.ApplicationModel.FullTrustAppContract` is in the list of `ApiInformation.IsApiContractPresent`, with version 1, the one of the methods `FullTrustProcessLauncher` has here.
-Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
-
 ## sppc, slc: license files are accepted and discarded (B217, Wine branch `claude/b217-licence-files`, 2026-12-26)
 
 - `dlls/sppc/sppc.c`, `sppc.spec`: `SLInstallLicense` was a stub without code, and Office 2024's setup ended there. It checks its arguments, returns a new file id and

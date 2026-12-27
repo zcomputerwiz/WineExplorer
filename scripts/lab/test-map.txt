@@ -16,8 +16,40 @@
 #                 scripts/wexbuild-root/x11-effects-compare.sh with SAVE=DIR on the old build, COMPARE=DIR on the new
 #   gpolab        the GPO lab's installed-machine guests on wexgpo: gpo-lab-run.sh machines (printed, not run)
 #   wifivm        the first start's wireless networks in a VM with simulated adapters: scripts/lab/wifi-vm.sh (printed, not run)
+#   desk:NAME     a test of the desktop with real windows on a screen of its own, declared below (printed, not run; wex-harness.sh runs them, step desk)
 # A Wine module with a tests folder (dlls/X, programs/X, and WineExplorer's own under src/) always gets its own
 # Wine tests, both architectures, without a rule. A path no rule matches gets normalsuite and a note: add a rule.
+
+# The desk tests: @NAME, its seconds (measured on 2026-12-26 and 27 with two others beside it), when it runs, its script in
+# scripts/wexbuild-root (or ../ for scripts), its variables. W, OUT and WINEPREFIX come from the caller, for SESSION=wayland COMP too;
+# LUNA (the folder with the built Luna.msstyles) adds Luna to effects, effects-32 and shell-dpi. scripts/lab/desk-tests.sh gives all
+# of them, runs three at a time, and fails for a script that is not in the tree. When:
+#   batch   in every batch: it is what a user meets first, or changes far away have broken it
+#   files   when a path below names it
+#   full    every few batches, with all the others: the same rows for the other width, or facts that only a new table changes;
+#           and when a path below names it
+@start-looks           111  batch  x11-start-looks.sh
+@altgr-keys            157  batch  altgr-keys.sh SESSION=x11
+@effects               193  batch  theme-effects.sh PART=themes
+@effects-guards        451  files  theme-effects.sh PART=guards
+@effects-wayland       261  files  theme-effects.sh SESSION=wayland
+@effects-32            193  full   theme-effects.sh PART=themes BITS=32
+@shell-dpi             270  files  x11-shell-dpi.sh
+@shell-dpi-32          272  full   x11-shell-dpi.sh BITS=32
+@start-looks-32        111  full   x11-start-looks.sh BITS=32
+@fluent-32             190  full   x11-fluent-style.sh BITS=32
+@dwm-frame-32          565  full   x11-dwm-frame.sh PROBE_CC=i686-w64-mingw32-gcc
+@altgr-keys-wayland    167  files  altgr-keys.sh SESSION=wayland
+@key-codes             391  files  x11-key-codes.sh
+@layout-wayland        253  files  wayland-layout-change.sh
+@layout-wayland-codes  235  full   wayland-layout-change.sh ROWS=codes
+@theme-hosted          134  files  hosted-theme-change.sh SESSION=x11
+@theme-hosted-wayland  130  files  hosted-theme-change.sh SESSION=wayland
+@metrics-change        124  files  x11-metrics-change.sh
+@max-caption            57  files  x11-max-caption.sh
+# PipeWire is what Debian 13 has; PulseAudio answers the same calls. The parts power and sleep need the screen of a VM
+@sound                 179  files  ../audio-power-check.sh PARTS="devices card sound" SOUND_SERVER=pipewire
+@sound-pulse           165  full   ../audio-power-check.sh PARTS="devices card sound"
 
 docs/*                                  none
 *.md                                    none
@@ -53,7 +85,9 @@ scripts/lab/system-tier-t1.sh           t1suite
 scripts/lab/r8-lab-build.sh             lab
 scripts/lab/wex-run.sh                  none
 scripts/lab/wex-test.sh                 none
-scripts/lab/test-map.txt                none
+scripts/lab/test-map.txt                py:scripts/test_desk_tests.py
+scripts/lab/desk-tests.sh               py:scripts/test_desk_tests.py
+scripts/test_desk_tests.py              py:scripts/test_desk_tests.py
 scripts/lab/wex-batch.sh                none
 scripts/lab/wex-make.sh                 py:scripts/test_package_versions.py
 scripts/lib/wine-source-date.sh         py:scripts/test_package_versions.py
@@ -123,6 +157,59 @@ src/dlls/wexgpstore/*                   normalsuite,gpolab
 src/dlls/wexjoin/*                      normalsuite,gpolab
 src/dlls/sysdm.cpl/*                    normalsuite,image,gpolab
 
+# the desktop: a change of these tests runs them, not the normal suite
+scripts/altgr-keys-*                    desk:altgr-keys,desk:altgr-keys-wayland
+scripts/wexbuild-root/altgr-keys.sh     desk:altgr-keys,desk:altgr-keys-wayland
+scripts/key-codes-*                     desk:key-codes,desk:layout-wayland-codes
+scripts/wexbuild-root/x11-key-codes.sh  desk:key-codes
+scripts/dead-key*                       desk:layout-wayland
+scripts/wexbuild-root/wayland-layout-change.sh  desk:layout-wayland
+scripts/start-looks-probe.c             desk:start-looks
+scripts/wexbuild-root/x11-start-looks.sh  desk:start-looks
+scripts/shell-dpi-probe.c               desk:shell-dpi
+scripts/wexbuild-root/x11-shell-dpi.sh  desk:shell-dpi
+scripts/theme-effects-probe.c           desk:effects,desk:effects-guards,desk:effects-wayland
+scripts/wexbuild-root/theme-effects.sh  desk:effects,desk:effects-guards,desk:effects-wayland
+scripts/wexbuild-root/hosted-theme-change.sh  desk:theme-hosted,desk:theme-hosted-wayland
+scripts/metrics-change-probe.c          desk:metrics-change
+scripts/wexbuild-root/x11-metrics-change.sh  desk:metrics-change
+scripts/caption-row-probe.c             desk:max-caption
+scripts/wexbuild-root/x11-max-caption.sh  desk:max-caption
+scripts/audio-power-check.*             desk:sound
+scripts/fake-sound-card.c               desk:sound
+# the keyboard. In server/queue.c the state of the keys changes, in win32u the messages are made from it
+wine:server/queue.c                     normalsuite,t1suite,lab,desk:altgr-keys,desk:altgr-keys-wayland
+wine:dlls/winex11.drv/keyboard.c        image,desk:altgr-keys,desk:key-codes
+wine:dlls/winewayland.drv/wayland_keyboard.c  image,desk:altgr-keys-wayland,desk:layout-wayland
+wine:include/wine/wex_layout_keys.h     image,desk:altgr-keys,desk:key-codes,desk:layout-wayland,desk:layout-wayland-codes
+wine:dlls/win32u/input.c                image,desk:altgr-keys,desk:altgr-keys-wayland,desk:key-codes,desk:layout-wayland
+wine:dlls/riched20/*                    image,desk:altgr-keys
+# win32u hands the messages of frames and glass to the programs; a wrong one there has left black windows
+wine:dlls/win32u/message.c              image,desk:altgr-keys,desk:effects,desk:effects-wayland
+wine:dlls/win32u/defwnd.c               image,desk:effects,desk:theme-hosted,desk:theme-hosted-wayland,desk:max-caption
+wine:dlls/win32u/dce.c                  image,desk:effects,desk:effects-wayland
+wine:dlls/win32u/window.c               image,desk:effects,desk:effects-wayland
+wine:dlls/win32u/sysparams.c            image,desk:metrics-change,desk:shell-dpi,desk:start-looks
+wine:dlls/uxtheme/*                     image,desk:effects,desk:theme-hosted,desk:theme-hosted-wayland,desk:max-caption
+wine:dlls/dwmapi/*                      image,desk:effects,desk:effects-guards,desk:effects-wayland
+wine:programs/explorer/dwmhost.c        image,desk:effects,desk:effects-guards,desk:effects-wayland
+wine:programs/wineboot/*                normalsuite,image,desk:shell-dpi
+src/dlls/themeui/*                      image,desk:effects,desk:effects-guards,desk:effects-wayland
+src/dlls/wexshell/dwm_bridge.c          image,desk:effects,desk:effects-guards,desk:effects-wayland
+src/dlls/wexshell/desktop.c             image,desk:effects,desk:effects-guards,desk:effects-wayland,desk:start-looks
+src/dlls/wexshell/desktop_view.c        image,desk:start-looks,desk:shell-dpi
+src/dlls/wexshell/startmenu*            image,desk:start-looks,desk:shell-dpi
+src/dlls/wexshell/shell_dpi.*           image,desk:shell-dpi
+src/dlls/wexshell/taskband.c            image,desk:shell-dpi
+src/dlls/wexshell/toolbars.c            image,desk:shell-dpi
+src/dlls/wexshell/tray_clock.c          image,desk:shell-dpi
+src/dlls/wexshell/systray.c             image,desk:shell-dpi,desk:sound
+src/dlls/desk.cpl/*                     image,desk:effects,desk:shell-dpi
+src/dlls/mmsys.cpl/*                    image,desk:sound
+src/programs/sndvol32/*                 image,desk:sound
+src/dlls/stobject/*                     image,desk:sound
+src/resources/themes/*                  image,desk:effects,desk:theme-hosted
+
 # the system tier: server, accounts, registry, services, elevation
 wine:server/*                           normalsuite,t1suite,lab
 wine:include/wine/server_protocol.h     normalsuite,t1suite,lab
@@ -159,10 +246,11 @@ src/dlls/wexhost/wex-window-v1.xml      normalsuite,sh:scripts/check-wex-protoco
 wine:dlls/winewayland.drv/wex-window-v1.xml  normalsuite,sh:scripts/check-wex-protocol-xml.sh
 wexcomp                                  normalsuite,sh:scripts/check-wex-protocol-xml.sh
 # the X11 composer: its pixels before and after (scripts/wexbuild-root/x11-effects-compare.sh)
-src/dlls/wexhost/compose.c              normalsuite,lab,x11fx
+src/dlls/wexhost/compose.c              normalsuite,lab,x11fx,desk:effects,desk:effects-guards
 src/dlls/wexhost/x11wm.c                normalsuite,lab,x11fx
 scripts/dwm-effects-probe.c             x11fx
 scripts/wexbuild-root/x11-effects-compare.*  x11fx
+src/dlls/wexhost/audio.c                normalsuite,lab,py:scripts/test_oobe_bridge.py,py:scripts/test_oobe_review.py,desk:sound,desk:sound-pulse
 src/dlls/wexhost/password.c             sh:scripts/test_password_exchange.sh,image
 src/dlls/wexhost/child.*                sh:scripts/test_password_exchange.sh,image
 src/dlls/wexhost/unixlib.c              normalsuite,lab,py:scripts/test_oobe_bridge.py,py:scripts/test_oobe_review.py,wifivm

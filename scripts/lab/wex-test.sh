@@ -15,7 +15,7 @@
 #      tests, both architectures (make MODULE/tests/check, in a prefix of its own under /var/tmp/wex-test).
 #   4. The static tests the map names (py:FILE, sh:FILE).
 #   5. The suites the map names, each once: t1suite, normalsuite, lab (wex-run.sh on the build of step 2).
-#   6. VM checks (image, chain, gpolab, wifivm) are printed as the command to run, not run.
+#   6. VM checks (image, chain, gpolab, wifivm) and desk tests (desk:NAME) are printed as the command to run, not run.
 # WEX_TEST_PLAN=1 prints the plan (steps 1 and 6) without building or running anything.
 #
 # A targeted run is for iterating; it is never a merge check: before a merge the full suite and the batch run
@@ -67,11 +67,11 @@ echo "base $BASE (Wine ${old:0:12}); ${#changed[@]} changed paths"
 [ ${#changed[@]} -gt 0 ] || { echo "nothing changed"; exit 0; }
 
 # step 1: the map
-local -A checks=() modules=()
+local -A checks=() modules=() desk=()
 local glob list matched c m i unmapped=0 globs=() lists=()
 # the map is read once (a batch changes hundreds of paths)
 while read -r glob list; do
-    case $glob in ''|'#'*) continue ;; esac
+    case $glob in ''|'#'*) continue ;; @*) desk[${glob#@}]=$list; continue ;; esac
     globs+=("$glob"); lists+=("$list")
 done < "$MAP"
 for p in "${changed[@]}"; do
@@ -168,9 +168,25 @@ echo "TARGETED $([ $rc = 0 ] && echo PASS || echo FAILED) ($(( (SECONDS - t0 + 3
 exit $rc
 }
 
+# each desk test that the changes call for, with its seconds, and how long all take one after the other
+print_desk()
+{
+    local c n sec when script vars sum=0
+    while read -r n; do
+        read -r sec when script vars <<< "${desk[$n]:-}"
+        [ -n "$script" ] || { echo "NOTE: scripts/lab/test-map.txt names desk:$n and does not declare it"; continue; }
+        [ -f "$D/scripts/wexbuild-root/$script" ] || { echo "NOTE: desk:$n: $script is not in this tree"; continue; }
+        sum=$((sum + sec))
+        case $vars in *SESSION=wayland*) c=" COMP=/path/to/labwc" ;; *) case $script in wayland-*) c=" COMP=/path/to/labwc" ;; *) c= ;; esac ;; esac
+        echo "DESK: $n ($sec s): W=$MAIN OUT=/tmp/desk-$n WINEPREFIX=/tmp/desk-$n-pfx$c${vars:+ $vars} bash scripts/wexbuild-root/$script"
+    done < <(printf '%s\n' "${!checks[@]}" | sed -n 's/^desk://p' | sort)
+    [ $sum = 0 ] || echo "DESK: $(( (sum + 30) / 60 )) minutes one after the other; up to three can run at a time"
+}
+
 print_vm()
 {
     local rev
+    print_desk
     rev=$("${SGIT[@]}" rev-parse HEAD)
     if [ -n "${checks[chain]:-}" ]; then
         echo "VM: the whole chain (wex-batch.sh $rev NAME), or one stage onto an installed disk with installer/tests/quick-run.sh"
