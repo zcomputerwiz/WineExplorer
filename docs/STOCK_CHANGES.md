@@ -6,6 +6,23 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## ntdll: the registry view of names relative to a session 0 key (B415, Wine branch `claude/b415-wow64-parent-wine`, 2026-12-27)
+
+Only our own client for session 0's registry changes (`dlls/ntdll/unix/wex_regkey.c`, `registry.c`, `unix_private.h`); the server and the protocol are as they were.
+
+* A 32-bit program's request that names no view was sent with `KEY_WOW64_32KEY`. The server tells the two apart: without a flag it leaves the parent as it was opened, with it it goes
+  to the parent's `Wow6432Node` twin. `wexkey_target_access()` adds the program's view only to absolute names now, and always for 64-bit programs, which the server cannot tell from
+  32-bit ones on this connection.
+* A key is opened again by its path and view: on a new channel, and by another process that gets a duplicate. For a key whose view is not its parent's no such pair is right.
+  `wexkey_add_target()` asks session 0 for the real name then, on the same channel, one request more for these keys only. `\Registry\Machine` and a user's key have no view, so
+  `KEY_WOW64_64KEY` below `HKEY_LOCAL_MACHINE` costs nothing.
+* `NtOpenKeyEx` and the virtual store open a session 0 key with one function, `wexkey_open_target()`. The store opened the real key by its path and could get the other view's.
+* The virtual store has a place for each view, as on Windows 11: `VirtualStore\Machine\Software\<rest>` for a key of the 64-bit view, and below `Wow6432Node` for the 32-bit view. All
+  went to the second. What a 32-bit program wrote to the 64-bit view before stays there and is read by the 32-bit view only.
+* A key of the user's `Software\Classes` that a program opened before session 0 had the hive is a key of its own server's (`s0_local_parent`). Names below it are opened by the
+  absolute path, in the 64-bit view, which is what the server's name of such a key means, unless the program asks for the 32-bit view (Wine branch `claude/b415-late-hive-wine`).
+* Tests: `scripts/registry-view-probe.c` (runs on Windows, too) and section `s0_regview` of `scripts/test_sysrun_server.sh`.
+
 ## server: what an AppContainer token opens (BXSRV-47, Wine branch `claude/lowbox-sids`, 2026-12-26)
 
 * `server/token.c`: `create_lowbox_token` takes only a package SID (S-1-15-2-...) as the package and only capability SIDs (S-1-15-3-...) as capabilities, and answers
