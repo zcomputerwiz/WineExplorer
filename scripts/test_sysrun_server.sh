@@ -9942,7 +9942,9 @@ for b in 64 32; do
         W="C:${d#$M/drive_c}"; W="${W//\//\\}"
         OUT="$(s0_wine "$ROOT/probes/storedsd$b.exe" locked "$W" | tr -d '\r')" || true
         [ "${WEX_B292_SHOW:-0}" != 1 ] || { echo "b292 $b $W"; echo "$OUT"; stat -c '%a %n' "$d"/*; }
-        grep -q '^locked=PASS' <<<"$OUT" || { echo "$OUT" >&2; tail -5 "$ROOT/session0.log" >&2; fail "B292: a restrictive descriptor is not read back ($b-bit, $W)"; }
+        grep -q '^locked=PASS' <<<"$OUT" || { echo "$OUT" >&2; tail -5 "$ROOT/session0.log" >&2
+            stat -c 'the key: %U:%G:%a %n' "$M/wexsd.key" >&2 || true
+            fail "B292: a restrictive descriptor is not read back ($b-bit, $W)"; }
         for f in create-empty create-deny set-file set-dir; do
             case "$(stat -c '%a' "$d/locked-$f.tmp")" in ?|??|?0??) ;; *) ls -la "$d" >&2; fail "B292: $f is left open to its owner ($b-bit, $W)" ;; esac
         done
@@ -10028,6 +10030,12 @@ for b in 64 32; do
     done
 done
 rm -rf "$SDX" "$SDP"
+# the machine root's key is session 0's own: setup's first wineboot as root once made it root's, and session 0 refused it
+[ "$(stat -c '%U:%a' "$M/wexsd.key" 2>&1)" = "$S0U:600" ] ||
+    fail "B292: the machine root's key is $(stat -c '%U:%G:%a' "$M/wexsd.key" 2>&1), not session 0's own"
+# and two accounts never share one (a copy of a template that had a key gave every account the same)
+[ ! -f "/home/$STD/.wine/wexsd.key" ] || [ ! -f "/home/$ADM/.wine/wexsd.key" ] ||
+    ! cmp -s "/home/$STD/.wine/wexsd.key" "/home/$ADM/.wine/wexsd.key" || fail "B292: $STD and $ADM have the same key"
 ok bxsrv1_masks_of_files_are_stored_and_inherited_as_on_windows
 ok b292_restrictive_descriptors_are_kept_and_the_files_stay_locked
 ok b292_interrupted_changes_are_finished_by_the_next_read_back

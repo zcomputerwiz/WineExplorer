@@ -87,6 +87,10 @@ if [[ ${1-} == --strip ]]; then
     prefix=$1
     shift
     strip_profile_names "$prefix" "$@"
+    # A Wine program in the template (setup's wineboot, OOBE in the template itself) leaves the server's key of stored
+    # descriptors, and a program that used CryptProtectData its DPAPI keys: useradd would give every account the same key
+    # (docs/STORED_FILE_DESCRIPTORS.md). Also when the hives are links
+    rm -rf --one-file-system -- "$prefix/wexsd.key" "$prefix/wex"
     # The stripped template carries a marker: an account whose prefix is a copy of it has no profile folders and shell
     # folder values yet, and its first logon makes them (wine-explorer-session-common.sh removes the marker once that
     # worked). Not the profile folder as the test: wineboot makes it for accounts that only used su or ssh.

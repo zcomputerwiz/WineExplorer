@@ -485,7 +485,9 @@ of, and a night costs nobody a day.
 
 - **While iterating:** the quickest check that covers the change: a module's own Wine tests (both architectures),
   the T1 lab (`wex-run.sh labt1`), one VM phase (`safe-mode.sh` with `diag=PHASE`, `installer/tests/quick-run.sh`
-  onto an installed disk), or the app's own test.
+  onto an installed disk), or the app's own test. Wine's own tests of descriptors and tokens (`advapi32:security`
+  above all) run as an ordinary account, never as root: root's server keeps no stored descriptors (step 3, 1276), so
+  as root the step-3 cases skip or fail.
 - **Before a merge:** (since 2026-11-23: per batch of changes, not per change; see "Targeted runs" above) the full
   suite (`wex-run.sh full`), plus the VM stages the change touches. A change
   that cannot affect booting (a Wine module, a program, a test) gets the image smoke check: `WEX_BATCH_FWS=uefi

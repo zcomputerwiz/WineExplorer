@@ -153,6 +153,23 @@ wex_reg_dword() {
 # No step makes menu entries for Linux (winemenubuilder). Written out where this library is not at hand: the logon screen (wex-greeter.sh,
 # quiet) and session 0's services (wex-session0-services.service, which says why it leaves mscoree on and appwiz.cpl off instead). A
 # desktop session leaves both on, for the user's programs. scripts/test_wex_common.sh knows these places.
+# wex_copy_prefix SOURCE TARGET: a prefix's copy (the template's, for an account, the logon screen or OOBE) into TARGET,
+# a new or empty folder, which takes SOURCE's mode. An account's own secrets stay out: the key of its stored descriptors
+# (wexsd.key, docs/STORED_FILE_DESCRIPTORS.md) and its DPAPI keys (wex). A key that two accounts share is no key, and the
+# template's can be root's 0600, which the account cannot read: its copy must not fail at a file it has no business with.
+# Every copy of a prefix goes through here.
+wex_copy_prefix() {
+    local src=$1 dst=$2 entry
+    [ -d "$src" ] || return 1
+    mkdir -p -- "$dst" || return 1
+    for entry in "$src"/* "$src"/.[!.]* "$src"/..?*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        case "${entry##*/}" in wexsd.key|wex) continue ;; esac
+        cp -a -- "$entry" "$dst/" || return 1
+    done
+    chmod --reference="$src" -- "$dst"
+}
+
 wex_wine_overrides() {
     local dir mono= gecko= off
     case "${1:-}" in

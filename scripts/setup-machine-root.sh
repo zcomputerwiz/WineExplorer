@@ -354,8 +354,15 @@ for name in sorted(os.listdir(rootfd)):
     except FileNotFoundError:   # session 0 may still run and rename its temporary files
         continue
     st = os.fstat(fd)
-    if (st.st_uid == 0 and not st.st_mode & 0o077 and
-            (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode) and st.st_nlink == 1)):
+    private = not st.st_mode & 0o077 and (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode) and st.st_nlink == 1)
+    if name == 'wexsd.key' and not (private and stat.S_ISREG(st.st_mode) and st.st_uid in (0, uid)):
+        # the key of session 0's stored descriptors that somebody else made (a third account; a readable one; another
+        # Wine's root server in a first wineboot) is no key of session 0's, which refuses it and would store nothing:
+        # it goes, and session 0 makes its own at its next start
+        if not stat.S_ISDIR(st.st_mode):
+            os.unlink(name, dir_fd=rootfd)
+            print('  removed (a key of stored descriptors that is not session 0\'s): %s' % ascii(name))
+    elif st.st_uid == 0 and private:
         os.chown('/proc/self/fd/%d' % fd, uid, -1)
         print('  given back to %s: %s' % (sys.argv[2], ascii(name)))
     os.close(fd)
@@ -1357,6 +1364,11 @@ if [ "$MACHINE_ROOT" = /var/lib/wineexplorer/machine ] && [ -x "$COMPONENTS_BIN"
     "$COMPONENTS_BIN" --refresh-uwp-frameworks || echo "Warning: the UWP frameworks records were not all refreshed" >&2
 fi
 
+# 2d. Once more after the Wine steps and the pass, also on a first installation, before session 0 first starts: what root's own
+# server left private beside the hives in step 1 (a Wine from before the 1276 fix made wexsd.key there in the first wineboot)
+# is session 0's, and a key that is not session 0's goes
+give_back_session0_files || die "session 0's private files could not be given back to $S0_WINE_ACCOUNT"
+
 # 3. Create or update template prefix in /etc/skel/.wine
 echo "Configuring template prefix in $SKEL_PFX..."
 mkdir -p "$SKEL_PFX/dosdevices" "$SKEL_PFX/drive_c/users"
@@ -1425,7 +1437,7 @@ fi
 PERSONALIZE="$(dirname -- "$(readlink -f -- "$0")")/personalize-prefix.sh"
 [ -x "$PERSONALIZE" ] || PERSONALIZE=/usr/local/bin/wex-personalize-prefix
 if [ -x "$PERSONALIZE" ]; then
-    [ -L "$SKEL_PFX/user.reg" ] || "$PERSONALIZE" --strip "$SKEL_PFX" wexsetup root
+    "$PERSONALIZE" --strip "$SKEL_PFX" wexsetup root   # (it leaves hives that are links alone, and removes the key)
 else
     echo "Warning: no personalize-prefix helper, the template may still name wexsetup (B221)" >&2
 fi
