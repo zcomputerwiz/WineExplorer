@@ -57,6 +57,7 @@ static void keys( const char *what, const char *sequence )
 
 int main( int argc, char **argv )
 {
+    static const WCHAR signs[] = L"*+-/.,0123456789=<>?;:#'\"()[]{}|\\_&%$!";
     static const WCHAR accents[] = { 0xb4, 0x60, 0x5e, 0xa8, 0x7e, 0xb0, 0xe9, 0xea, 'e', 'E', '@' };
     const char *name = argc > 2 ? argv[2] : "00000407";
     HKL before[32];
@@ -78,6 +79,9 @@ int main( int argc, char **argv )
     fprintf( out, "virtual keys:" );
     for (i = 0x02; i <= 0x35; i++) fprintf( out, " %02x=%02x", i, MapVirtualKeyExW( i, MAPVK_VSC_TO_VK, layout ) );
     fprintf( out, " 56=%02x\n", MapVirtualKeyExW( 0x56, MAPVK_VSC_TO_VK, layout ) );
+    fprintf( out, "keys of signs:" );
+    for (i = 0; signs[i]; i++) fprintf( out, " %c=%04x", signs[i], (WORD)VkKeyScanExW( signs[i], layout ) );
+    fprintf( out, "\n" );
     for (i = 0; i < ARRAYSIZE(accents); i++)
         fprintf( out, "scan of %04x: %04x\n", accents[i], (WORD)VkKeyScanExW( accents[i], layout ) );
     for (i = 0x0c; i <= 0x35; i++)

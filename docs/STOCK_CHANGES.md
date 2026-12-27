@@ -12864,10 +12864,13 @@ As measured on Windows 11 with `scripts/metrics-change-probe.c`, ten kinds of wi
 - `dlls/winewayland.drv/wayland_keyboard.c`: dead keys are in the tables as in those of Windows: `WCH_DEAD`, their accents in the next entry (`VK__none_`), and the
   pairs of accent and letter in `pDeadKey`. The pairs come from the Compose rules of the user's locale (`xkbcommon-compose.h`), en_US.UTF-8 without them; letters only, since
   Compose has accents on digits and signs as well. The rules are read once, and only for a layout with dead keys (1.5 ms measured, 25 for pt_BR).
-- `dlls/win32u/input.c`, `ntuser_private.h`: `NtUserToUnicodeEx` keeps the accent in the thread (`dead_char`); flag 4 changes nothing. `NtUserVkKeyScanEx` finds accents,
-  prefers the key with the fewest modifiers and passes over the entries for Caps Lock. `NtUserMapVirtualKeyEx` marks dead keys with 0x80000000, and characters above 0xff
+- `dlls/win32u/input.c`, `ntuser_private.h`: `NtUserToUnicodeEx` keeps the accent in the thread (`dead_char`); flag 4 changes nothing. `NtUserVkKeyScanEx` finds accents
+  and passes over the entries for Caps Lock. Of several keys it takes one that all keyboards have, then the one beside the left Shift key, then AltGr, and the number pad and
+  the Brazilian keys last, as Windows does with its tables: US, German, French and ABNT give the same keys for 40 signs, Swiss German all but three that xkb has elsewhere. `NtUserMapVirtualKeyEx` marks dead keys with 0x80000000, and characters above 0xff
   are whole. Only for drivers with tables, which is winewayland; winex11 has its own.
 - The entries for Caps Lock keep the characters that it does not change; those with AltGr were lost.
 - `scan2vk_german`: the table for German was the Swiss one.
+- A key without a virtual key made an entry that ended the table, so the keys after it had no characters (on a Brazilian keyboard after the slash key). Such keys are passed
+  over, and the table is not filled beyond its end. The Brazilian slash key and the point of its number pad have their scan codes and virtual keys (`VK_ABNT_C1`, `VK_ABNT_C2`).
 - Left out: ligatures, and accents that follow each other (no layout from xkb has them in this form); the virtual keys in winex11 (BINT-138).
-- Tests: `scripts/wexbuild-root/wayland-layout-change.sh`, rows `dead` and `tables` (`scripts/dead-key-probe.c`, answers of Windows 11 in `scripts/dead-keys-windows11.txt`).
+- Tests: `scripts/wexbuild-root/wayland-layout-change.sh`, rows `dead`, `tables` and `brazil` (`scripts/dead-key-probe.c`, answers of Windows 11 in `scripts/dead-keys-windows11.txt`).

@@ -9,14 +9,16 @@
 #   variant  us and us(dvorak): the second has a number of its own, the language is the user's
 #   set      a program activates one of the keyboard's layouts, and one that the keyboard does not have
 #   dead     German dead keys and E, X, Space, the dead key again, Backspace (BINT-136)
-#   tables   dead-key-probe.c with German, French and Swiss German: virtual keys, dead keys, Caps Lock, against Windows 11's answers
+#   tables   dead-key-probe.c with German, French, Swiss German, US and Brazilian: virtual keys, the keys of signs, dead keys, Caps Lock,
+#            against Windows 11's answers
+#   brazil   the slash key of a Brazilian keyboard and the keys whose entries come after it: number pad's divide, a dead key
 # W: the Wine build under test, COMP: the compositor. OUT, WINEPREFIX (made new, removed at the end). BITS: "64 32".
 # The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 [ -x "$COMP" ] || { echo "refusing to run: COMP is not set (the compositor)"; exit 2; }
 OUT=${OUT:-/root/wllayout-out}
 export WINEPREFIX=${WINEPREFIX:-/root/wllayout-pfx}
-ROWS=${ROWS:-german russian only variant set dead tables}
+ROWS=${ROWS:-german russian only variant set dead tables brazil}
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)
 TOOLS=${TOOLS:-$OUT/tools}
 [ ! -e "$WINEPREFIX" ] || { echo "refusing to run: $WINEPREFIX exists (it is made new and removed)"; exit 2; }
@@ -97,13 +99,17 @@ for bits in ${BITS:-64 32}; do
             till 100 'grep -q "^CHAR 0008" "$LOG"'; sleep 0.5
             is "accents and letters" "$(got | sed 's/^READY[^;]*; //; s/CHANGE 00 04070407; //g; s/KEY 10 2a; //g')" "${d}KEY 45 12; CHAR 00e9; ${d}KEY 45 12; CHAR 00c9; KEY dc 29; DEAD 005e; KEY 58 2d; CHAR 005e; CHAR 0078; ${d}KEY 20 39; CHAR 00b4; ${d}KEY dd 0d; CHAR 00b4; CHAR 00b4; KEY 45 12; CHAR 0065; ${d}KEY 08 0e; CHAR 00b4; CHAR 0008; " ;;
         tables)
-            for l in de fr ch; do
+            for l in de fr ch us br; do
                 keyboard $l s15000; sleep 1; timeout 60 ./wine "Z:$OUT/dead-$a.exe" "Z:$OUT/$a-dead-$l.txt" - >>"$OUT/wine.err" 2>&1
                 tr -d '\r' <"$SELF_DIR/../dead-keys-windows11.txt" | sed -n "s/^$l: //p" >"$OUT/$a-want-$l.txt"
                 n=$(wc -l <"$OUT/$a-want-$l.txt"); same=$(tr -d '\r' <"$OUT/$a-dead-$l.txt" | grep -Fxc -f "$OUT/$a-want-$l.txt")
                 is "$l, answers as on Windows 11" "$same" "$n"; [ "$same" = "$n" ] || tr -d '\r' <"$OUT/$a-dead-$l.txt" | grep -Fxv -f - "$OUT/$a-want-$l.txt" | head -5
                 ./server/wineserver -k; server_down; server_up
             done ;;
+        brazil)
+            # 89 the slash key, 98 the number pad's divide, 26 the acute accent, 121 the number pad's point
+            keyboard br s7000 $(k 89) $(k 98) $(k 26) $(k 18) $(k 121) s1500; sleep 1; start p; till 100 '[ $(grep -c "^CHAR" "$LOG") = 4 ]'; sleep 0.5
+            is "slash, divide, accent and letter, point" "$(got | sed 's/^READY[^;]*; //; s/CHANGE [^;]*; //g')" "KEY c1 73; CHAR 002f; KEY 6f 35; CHAR 002f; KEY db 1a; DEAD 00b4; KEY 45 12; CHAR 00e9; KEY c2 7e; CHAR 002e; " ;;
         esac
         ./server/wineserver -k; server_down
     done
