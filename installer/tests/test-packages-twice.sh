@@ -8,7 +8,7 @@
 #
 # The second time the clock, the umask, the time zone, the language and the temporary folder are others, our own small
 # programs are compiled again, and the compositor is built from nothing. Wine is not built again: BUILD_DIR's files are
-# packed twice. (Its DLLs carry the time of their linking: two builds of Wine differ, docs/TOOLING.md.) Needs what the
+# packed twice. (Two builds of Wine: test-wine-twice.sh.) Needs what the
 # two scripts need, and a clean commit, or WEX_PACKAGE_VERSION_SUFFIX or SOURCE_DATE_EPOCH.
 # KEEP=1 leaves the packages in the folder that is printed.
 set -uo pipefail

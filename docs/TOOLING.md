@@ -222,6 +222,10 @@ See [WEXDEV.md](WEXDEV.md) for exact commands, overrides, dependencies and accep
     is built with its own commit's time (`scripts/lab/wex-make.sh`): the linkers write that into each DLL. In a tree that is built again, the
     DLLs that did not change keep the time of the older commit. So a build that is to be compared starts from nothing.
     A tree with changes gets the commit's time as well, so the DLLs of two states can differ in nothing but their contents.
+    `WINE_SRC=... bash installer/tests/test-wine-twice.sh` builds Wine twice like that and says which files differ and in which
+    section (45 minutes, by hand, holds the build lock; `FIRST=`, `ELSEWHERE=1`). 2026-12-27: in the same folder all 4426
+    installed files are the same. In another folder 1799 differ, only in debug information and what is computed from it (build ID,
+    checksum): gcc writes the build's path there. So packages that are to be compared are built at the same path.
   - The ISO is built there as well, as root, from the clone:
     `WORK_DIR=/root/iso-build OUT_ISO=/root/out/NAME.iso bash installer/build-iso.sh --clean [--vintner=DIR]`.
     It needs live-build, debootstrap, squashfs-tools, xorriso, mtools, msitools, zstd, unzip, the textsetup libraries
