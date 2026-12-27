@@ -6,6 +6,16 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## qmgr: the temporary file is beside the target (Wine branch `claude/bits-step2`, ships with step 3 of `BITS.md`)
+
+* `dlls/qmgr/local.c` (new): the names that `AddFile` takes, the hidden temporary file in the folder of the target, and the rename in `Complete`. The folder is known
+  by its volume and file id. qmgr imports `ntdll` for the rename with the folder's handle.
+* `dlls/qmgr/job.c`: `AddFileSet` adds all or none; `Complete` that cannot rename returns the error and can be called again; the worker begins a file only with the lock
+  of the job.
+* `dlls/qmgr/file.c`: a local source is copied by qmgr itself; the target gets its attributes and time, or the time that the server tells. A stop of the service
+  ends the transfer.
+* Tests: `dlls/qmgr/tests/local.c` (new) and `http.c`. Run on Windows 11 and in a plain prefix, 64 and 32 bit, as root and as an ordinary user.
+
 ## server: a described token keeps its user for denial only (BXSRV-45, Wine branch `claude/token-description-flags`, 2026-12-25)
 
 * `server/token.c`: `token_describe()` ends with a word of `WEX_TOKEN_DESC_*` flags when one is set, so far only for a user that counts for denial only (B201);

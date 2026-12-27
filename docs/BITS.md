@@ -63,9 +63,13 @@ D: documented. M: measured. The steps are below.
 | `GetOwnerIntegrityLevel`, `GetOwnerElevationState` | from the owner's token (D, M) | E_NOTIMPL | 1 |
 | Who does the file operations | the job's owner (D) | the service (M, by a pipe as the source) | 1 |
 | Who calls the callbacks | the job's owner, for identification only (M) | the service (M) | 1 |
-| `AddFile`, no right to write in the folder | E_ACCESSDENIED at once (D, M) | S_OK | 1 |
-| `AddFile`, folder missing | 0x8007010b at once (M) | S_OK | 1 |
-| `AddFile`, relative local name, unknown protocol, empty name | E_INVALIDARG (D, M) | S_OK | 1 |
+| `AddFile`, no right to write in the folder; a target that is read-only | E_ACCESSDENIED at once (D, M) | S_OK | 2 |
+| `AddFile`, folder missing | 0x8007010b at once (M) | S_OK | 2 |
+| `AddFile`, relative local name, unknown protocol, empty name | E_INVALIDARG (D, M) | S_OK | 2 |
+| `AddFile`, target open in any program, whatever it shares | 0x80070020 (M) | S_OK | 2 |
+| `AddFileSet` with one bad file | nothing is added (M) | the files before it | 2 |
+| `AddFile` to a job that is TRANSFERRED | the job goes on by itself (M) | nothing happens | 2 |
+| Attributes of a local source | the target has them (M) | the same, by the copy | 2 |
 | Another user's job, or one of a higher integrity level | may not be changed: E_ACCESSDENIED (D, M) | anybody may | 1 |
 | `EnumJobs(BG_JOB_ENUM_ALL_USERS)` without administrator rights | E_ACCESSDENIED (D, M) | all jobs | 1 |
 | Temporary file: place | beside the target (M) | the service's temp folder | 2 |
@@ -144,7 +148,7 @@ permissions of the one Unix user decide. Measured with five kinds of restricted 
 **The folder.** `AddFile` keeps the identity of the target's folder (volume and file id). `Complete` opens the folder, refuses when it is another one, and
 renames below that open handle, not by the path a second time. Whether our `NtSetInformationFile` renames below a handle is to be checked before the code.
 
-## Step 2: the temporary file beside the target
+## Step 2: the temporary file beside the target (written, Wine branch `claude/bits-step2`)
 
 `AddFile` makes it with `GetTempFileNameW(folder, L"BIT", 0, ...)` as the owner, and hides it. That gives Windows' errors for a missing
 folder and for one that may not be written, without a check of our own. When the size is known, the file gets it, so that a full disk is
@@ -158,7 +162,30 @@ on Windows. With step 3 the job is still there to be cancelled; until then, the 
 Therefore steps 2 and 3 ship together. Another reason is a crash: only with the store are the temporary files known afterwards. An empty hidden file that
 stays after a crash in the middle of `AddFile` is accepted.
 
+**As it was written.** All of it is in `local.c`, and every access to a file of a job goes through one function there, `as_owner()`, which does it as
+the service until X0's note says how to do it as the owner. The rename is `NtSetInformationFile` with the handle of the folder, which works in our Wine.
+A folder that the Unix user may not write is refused at `AddFile`; this was tried by hand, as an ordinary user.
+
+* The worker begins a file only with the lock of the job, and `Cancel` and `Complete` hold that lock while they work on the files. This was
+  tried with a load test: six threads that cancel, complete, resume and add at any moment, some 5900 jobs, with the client in both widths, and with clients that
+  are killed. No error, no file left over, except those of the dead clients' jobs, which `net stop` removes.
+* A full disk is found by the free space, because the size alone takes no room on a Unix disk.
+* Until the store is there, a stop of the service cancels all jobs. It ends the transfer at once and does not wait for the file.
+* `%20` in a `file:` address stays as it is, as on Windows (measured).
+* Our `SetFileTime` takes away the attributes of a file (B429), so qmgr sets both together. That goes when B429 is cured.
+
 ## Step 3: jobs that survive
+
+**To take along from step 2 and its review:**
+
+* A temporary file that cannot be made is TRANSIENT_ERROR, 0x80070003, when the folder is gone, and ERROR, 0x80070005, when the folder may not be
+  written; both after four quick attempts (measured).
+* A source that is in use is TRANSIENT_ERROR, 0x80070020, after four; a folder as the source is ERROR, 0x80070005 (measured).
+* After a cancel WinHTTP's thread stays in its read until content comes, the server closes, or its own limit ends it. Many cancelled jobs on
+  slow servers hold as many threads. The same would hold for `Suspend`.
+* The stop must then keep the jobs, and no longer cancel them.
+* How the jobs are divided between two instances of the service, if there are two, is not decided: by the owner alone is not enough, the
+  folder of the target counts too (the reviewer). From X0's note; the store must not rule it out.
 
 **One store for one instance of the service**, never one folder for several. One function names the folder:
 
@@ -254,7 +281,8 @@ TRANSIENT_ERROR needs the retry delay, so that property comes with this step and
 In the order in which programs need them:
 
 1. `JobModification`, `FileTransferred`, and a callback that is set after the event (measured: it is called at once).
-2. Priority with checks (above 3: E_NOTIMPL). Foreground jobs run beside each other, up to four of ours at a time, and one background job.
+2. More than one job at a time, by priority and then by age, and the callbacks apart from the transfers: today one thread does it all, and takes the newest
+   job first (OS-176). Priority with checks (above 3: E_NOTIMPL). Foreground jobs run beside each other, up to four of ours at a time, and one background job.
 3. The no-progress timeout, the error count (measured: it also counts retries and is not reset) and `GetTimes`.
 4. The command line, run as the user who set it, with a zero exit code as success and otherwise again after the retry delay (documented). Not for
    the service accounts (documented).
@@ -272,6 +300,7 @@ worse than an error, so `AddFileWithRanges` and `ReplaceRemotePrefix` change fro
 In `dlls/qmgr/tests`, 64 and 32 bit, valid on Windows too wherever Windows can show the same:
 
 * `job.c`: the old target after `Cancel`; the order of the files; the owner; the table of errors of `AddFile`; `Complete` with the target in use, then again.
+* `local.c`, new: the names, the temporary file, the target in use, `Complete` again, and a folder that is changed under the job.
 * `http.c`, new: a web server in the test itself, a thread on 127.0.0.1. All status codes of the table, an interruption with and without ranges,
   a changed file, no length, the order of the requests.
 * `identity.c`, new: the test starts itself with a low-integrity token. `owner.c` with a pipe, the callback, the changes of another's job.
