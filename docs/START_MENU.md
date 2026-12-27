@@ -30,9 +30,9 @@ The first version is a flat list, capped at 512 entries. Category folders, appli
 
 With *Highlight newly installed programs* (*Customize Start Menu*, *Advanced*; on by default) a program that came into All Programs has a
 pale orange row, and so have its folder and *All Programs* (*Programs* in the classic menu), until it is started from the Start menu, or
-for a week. What a folder of All Programs has when the shell reads it for the first time is not new. The list is kept while the option
+for a week. What a folder of All Programs has when the shell reads it for the first time is not new, also when it has nothing. With more than 2000 programs in a folder none is new. The list is kept while the option
 is off. With high contrast the row has a frame. Not highlighted: Linux applications. Windows' balloon "New programs installed" is not
-there. Test: `scripts/wexbuild-root/x11-new-programs.sh`.
+there. The colour and the days are in `startsettings.h`. Test: `scripts/wexbuild-root/x11-new-programs.sh`.
 
 ## Options shown but not available
 

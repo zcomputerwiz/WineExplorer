@@ -346,15 +346,28 @@ void startprograms_clear_list(void)
  * The shortcuts that All Programs has had, each a value named by its path: 0, or the time when it came while it is new. The value of
  * the folder itself says that the folder has been read once: what is in it then is not new. */
 
-#define NEW_PROGRAM_TIME (7 * 24 * 3600 * (ULONGLONG)10000000)
+#define MAX_KNOWN_PROGRAMS 2000
 
 static int __cdecl compare_paths(const void *a, const void *b)
 {
     return wcscmp(a, b);
 }
 
-/* Which of the shortcuts under folder are new. An empty folder is taken for one that could not be read. */
-void startprograms_find_new(const WCHAR *folder, const WCHAR *const *paths, unsigned int count, BOOL *is_new)
+static BOOL get_program_time(HKEY key, const WCHAR *name, ULONGLONG *came)
+{
+    DWORD type, size = sizeof(*came);
+    LSTATUS err = RegQueryValueExW(key, name, NULL, &type, (BYTE *)came, &size);
+
+    if (err || type != REG_QWORD || size != sizeof(*came)) *came = 0;   /* a damaged value: known */
+    return !err || err == ERROR_MORE_DATA;
+}
+
+static void set_program_time(HKEY key, const WCHAR *name, ULONGLONG came)
+{
+    RegSetValueExW(key, name, 0, REG_QWORD, (BYTE *)&came, sizeof(came));
+}
+
+void startprograms_find_new(const WCHAR *folder, const WCHAR *const *paths, unsigned int count, BOOL complete, BOOL *is_new)
 {
     WCHAR root[MAX_PATH], name[MAX_PATH], (*names)[MAX_PATH];
     DWORD index = 0, size, len;
@@ -364,7 +377,7 @@ void startprograms_find_new(const WCHAR *folder, const WCHAR *const *paths, unsi
     HKEY key;
 
     memset(is_new, 0, count * sizeof(*is_new));
-    if (!count || !(names = malloc(count * sizeof(*names)))) return;
+    if (count > MAX_KNOWN_PROGRAMS || !(names = malloc((count + 1) * sizeof(*names)))) return;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, programs_key, 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &key, NULL))
     {
         free(names);
@@ -373,26 +386,20 @@ void startprograms_find_new(const WCHAR *folder, const WCHAR *const *paths, unsi
     GetSystemTimeAsFileTime((FILETIME *)&now);
     lstrcpynW(root, folder, MAX_PATH);
     CharLowerW(root);
-    if ((first = RegQueryValueExW(key, root, NULL, NULL, NULL, NULL) != ERROR_SUCCESS))
-    {
-        came = 0;
-        RegSetValueExW(key, root, 0, REG_QWORD, (BYTE *)&came, sizeof(came));
-    }
+    first = !get_program_time(key, root, &came);
     for (i = 0; i < count; i++)
     {
         lstrcpynW(names[i], paths[i], MAX_PATH);
         CharLowerW(names[i]);
-        size = sizeof(came);
-        if (RegQueryValueExW(key, names[i], NULL, NULL, (BYTE *)&came, &size))
-        {
-            came = first ? 0 : now;
-            RegSetValueExW(key, names[i], 0, REG_QWORD, (BYTE *)&came, sizeof(came));
-        }
-        is_new[i] = came && now - came < NEW_PROGRAM_TIME;
+        if (!get_program_time(key, names[i], &came)) set_program_time(key, names[i], came = first ? 0 : now);
+        is_new[i] = came && now - came < NEW_PROGRAM_DAYS * 24 * 3600 * (ULONGLONG)10000000;
     }
-    /* one that was removed is new when it comes back */
+    /* last: a shell that ends before, or another one that reads at the same time, takes the shortcuts for old ones too */
+    if (first && complete) set_program_time(key, root, 0);
+
+    /* One that was removed is new when it comes back. A folder without any may be one that is not there for the moment. */
     qsort(names, count, sizeof(*names), compare_paths);
-    while (len = ARRAY_SIZE(name), !RegEnumValueW(key, index, name, &len, NULL, NULL, NULL, NULL))
+    while (count && complete && (len = ARRAY_SIZE(name), !RegEnumValueW(key, index, name, &len, NULL, NULL, NULL, NULL)))
     {
         size = wcslen(root);
         if (wcsncmp(name, root, size) || name[size] != '\\' || bsearch(name, names, count, sizeof(*names), compare_paths)) index++;
@@ -405,14 +412,13 @@ void startprograms_find_new(const WCHAR *folder, const WCHAR *const *paths, unsi
 /* a program that has been started is not new any more */
 void startprograms_not_new(const WCHAR *path)
 {
-    ULONGLONG came = 0;
     WCHAR name[MAX_PATH];
     HKEY key;
 
     lstrcpynW(name, path, MAX_PATH);
     CharLowerW(name);
     if (RegOpenKeyExW(HKEY_CURRENT_USER, programs_key, 0, KEY_READ | KEY_WRITE, &key)) return;
-    if (!RegQueryValueExW(key, name, NULL, NULL, NULL, NULL)) RegSetValueExW(key, name, 0, REG_QWORD, (BYTE *)&came, sizeof(came));
+    if (!RegQueryValueExW(key, name, NULL, NULL, NULL, NULL)) set_program_time(key, name, 0);
     RegCloseKey(key);
 }
 

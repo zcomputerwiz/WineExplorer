@@ -5,7 +5,7 @@
 # program that comes while the shell runs is highlighted in both menu styles, with its folder and "All Programs", also after the
 # shell has started again; not when the option is off, not any more once it was started or a week is over; the option in the dialog.
 # Seen by the highlight's color in pictures of the screen, OUT/*.png.
-# W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL. Two minutes.
+# W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL. Two and a half minutes.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11newprograms-out}
 export WINEPREFIX=${WINEPREFIX:-/root/x11newprograms-pfx}
@@ -93,14 +93,29 @@ menu; xdotool key p; sleep 1; expect "the classic menu: the folder" 9-classic-fo
 point; expect "the classic menu: the program" 9-classic-program 1
 xdotool mousemove $PLACE; sleep 0.3; xdotool click 1; sleep 2; close_menu
 menu; xdotool key p; sleep 1; expect "once it was started it is not new any more" 10-started 0; close_menu
-mkdir -p "$COMMON"; cp "$OUT/tool.exe" "$COMMON/Yak.exe"; cp "$OUT/tool.exe" "$OWN/Zebra/Hooves.exe"
-menu; close_menu; menu; expect "one for all users is new, too" 11-common 1; close_menu
-name=$(./wine reg query "$KNOWN" 2>/dev/null | tr -d '\r' | sed -n 's/^ *\(.*hooves\.exe\) .*/\1/p')
-[ -n "$name" ] && ok "the shortcuts are remembered" || bad "the shortcuts are not remembered"
+# the folder for all users has nothing on a new computer; the menu reads the folders when it opens
+again() { menu; close_menu; menu; expect "$@"; close_menu; }
+[ -z "$(find "$COMMON" -name '*.lnk' -o -name '*.exe')" ] || bad "$COMMON is not empty"
+mkdir -p "$COMMON/Zebra"; cp "$OUT/tool.exe" "$COMMON/Yak.exe"
+again "the first one for all users is new, too" 11-common 1
+known() { ./wine reg query "$KNOWN" 2>/dev/null | tr -d '\r' | grep -ic "$1"; }
+yak='c:\programdata\microsoft\windows\start menu\programs\yak.exe'
 # 2020 is more than a week ago
-./wine reg add "$KNOWN" /v "$name" /t REG_QWORD /d 0x01d5c03100000000 /f >/dev/null 2>&1
-./wine reg add "$KNOWN" /v "$(echo "$name" | sed 's/.*/c:\\programdata\\microsoft\\windows\\start menu\\programs\\yak.exe/')" /t REG_QWORD /d 0x01d5c03100000000 /f >/dev/null 2>&1
-menu; close_menu; menu; expect "nor after a week" 12-week 0; close_menu
+./wine reg add "$KNOWN" /v "$yak" /t REG_QWORD /d 0x01d5c03100000000 /f >/dev/null 2>&1
+again "not after a week" 12-week 0
+./wine reg add "$KNOWN" /v "$yak" /t REG_BINARY /d ffffff /f >/dev/null 2>&1
+again "not with a value that is too short" 12-short 0
+./wine reg add "$KNOWN" /v "$yak" /t REG_BINARY /d ffffffffffffffffffffffffffffffff /f >/dev/null 2>&1
+again "nor with one that is too long" 12-long 0
+cp "$OUT/tool.exe" "$COMMON/Zebra/Stripes.exe"
+again "one that the menu does not show, behind another of its name, highlights nothing" 12-hidden 0
+[ "$(known 'zebra.*stripes')" = 2 ] && ok "both are remembered" || bad "$(known 'zebra.*stripes') of 2 are remembered"
+rm "$COMMON/Yak.exe"; menu; close_menu; menu; close_menu
+[ "$(known yak)" = 0 ] && ok "one that was removed is forgotten" || bad "one that was removed is still remembered"
+mkdir "$OWN/Many"; for i in $(seq 2001); do : >"$OWN/Many/$i.exe"; done
+again "too many are not looked after" 12-many 0
+[ "$(known '\\many\\')" = 0 ] && ok "and not remembered" || bad "$(known '\\many\\') of too many are remembered"
+rm -r "$OWN/Many"
 
 # the option: Start button, Properties, Start Menu, Customize, Advanced
 setting Start_Style 1

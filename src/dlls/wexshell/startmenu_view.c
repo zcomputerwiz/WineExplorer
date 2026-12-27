@@ -332,6 +332,7 @@ static HBITMAP retain_menu_icon(HBITMAP bitmap, HICON icon, int x, int y, int si
 
 static START_SETTINGS g_start;
 static BOOL g_program_new[MAX_PROGRAM_ENTRIES];
+static int new_program_shown = -1;     /* any_new_program's answer, -1: not known */
 
 static void mark_menu_bitmap_new(ULONG_PTR bitmap)
 {
@@ -340,7 +341,12 @@ static void mark_menu_bitmap_new(ULONG_PTR bitmap)
         if ((ULONG_PTR)g_menu_bitmaps[i].bitmap == bitmap) g_menu_bitmaps[i].is_new = TRUE;
 }
 
-/* a pale orange over the color that is there, so that the text keeps its contrast on a dark menu too */
+static BYTE mix_new_program(BYTE back, BYTE color)
+{
+    return (back * (100 - NEW_PROGRAM_PERCENT) + color * NEW_PROGRAM_PERCENT) / 100;
+}
+
+/* pale, over the color that is there, so that the text keeps its contrast on a dark menu too */
 static void fill_new_program(HDC hdc, const RECT *rc)
 {
     HIGHCONTRASTW contrast = { sizeof(contrast) };
@@ -353,7 +359,9 @@ static void fill_new_program(HDC hdc, const RECT *rc)
         return;
     }
     if (back == CLR_INVALID) back = GetSysColor(COLOR_MENU);
-    brush = CreateSolidBrush(RGB((GetRValue(back) * 7 + 255 * 3) / 10, (GetGValue(back) * 7 + 165 * 3) / 10, GetBValue(back) * 7 / 10));
+    brush = CreateSolidBrush(RGB(mix_new_program(GetRValue(back), GetRValue(NEW_PROGRAM_COLOR)),
+                                 mix_new_program(GetGValue(back), GetGValue(NEW_PROGRAM_COLOR)),
+                                 mix_new_program(GetBValue(back), GetBValue(NEW_PROGRAM_COLOR))));
     FillRect(hdc, rc, brush);
     DeleteObject(brush);
 }
@@ -1099,6 +1107,7 @@ struct file_menu_listing
     struct file_menu_entry *entries;
     size_t count, capacity;
     BOOL recent, seed, complete;
+    BOOL partial;      /* a folder in it could not be read */
 };
 
 static struct file_menu_slot
@@ -1121,6 +1130,7 @@ static void clear_file_menu_slot(struct file_menu_slot *slot)
     path_job_release(slot->job);
     free_file_menu_listing(slot->visible);
     memset(slot, 0, sizeof(*slot));
+    new_program_shown = -1;
 }
 
 static void queue_program_icons(void);
@@ -1199,7 +1209,7 @@ static BOOL scan_file_menu(struct file_menu_listing *listing, const WCHAR *path)
             listing->entries[i].time = fd.ftLastWriteTime;
             listing->entries[i].directory = directory;
             listing->entries[i].is_new = FALSE;
-            if (directory) scan_file_menu(listing, full);
+            if (directory && !scan_file_menu(listing, full)) listing->partial = TRUE;
             listing->entries[i].next = listing->count;
         } while ((!listing->recent || listing->count < 64) && FindNextFileW(hFind, &fd));
         FindClose(hFind);
@@ -1221,7 +1231,7 @@ static void find_new_programs(struct file_menu_listing *listing)
     if (paths && is_new)
     {
         for (i = 0; i < listing->count; i++) if (!listing->entries[i].directory) paths[count++] = listing->entries[i].path;
-        startprograms_find_new(listing->path, paths, count, is_new);
+        startprograms_find_new(listing->path, paths, count, !listing->partial, is_new);
         for (i = count = 0; i < listing->count; i++) if (!listing->entries[i].directory) listing->entries[i].is_new = is_new[count++];
     }
     free(paths);
@@ -1283,6 +1293,7 @@ static const struct file_menu_listing *collect_file_menu(struct file_menu_slot *
             if (!slot->visible->recent)
             {
                 prefetch_programs_again = TRUE;
+                new_program_shown = -1;
                 if (g_startmenu_wnd) InvalidateRect(g_startmenu_wnd, NULL, FALSE);   /* "All Programs" may have something new */
             }
         }
@@ -1293,15 +1304,34 @@ static const struct file_menu_listing *collect_file_menu(struct file_menu_slot *
     return slot->visible;
 }
 
+/* Does the menu show a newly installed program? As append_programs does it: the first MAX_PROGRAM_ENTRIES programs, and of two with
+ * the same place and name the first (a folder counts, too). Asked with every painting, so the answer is kept until something changes. */
 static BOOL any_new_program(void)
 {
-    unsigned int i;
-    size_t j;
+    struct { const WCHAR *text; size_t len; } *names;
+    size_t i, j, k, count = 0, programs = 0;
 
-    for (i = 0; g_start.notify_new_apps && i < ARRAY_SIZE(programs_slots); i++)
-        for (j = 0; programs_slots[i].visible && j < programs_slots[i].visible->count; j++)
-            if (programs_slots[i].visible->entries[j].is_new) return TRUE;
-    return FALSE;
+    if (!g_start.notify_new_apps) return FALSE;
+    if (new_program_shown != -1) return new_program_shown;
+    new_program_shown = FALSE;
+    for (i = 0; i < ARRAY_SIZE(programs_slots); i++) if (programs_slots[i].visible) count += programs_slots[i].visible->count;
+    if (!count || !(names = malloc(count * sizeof(*names)))) return FALSE;
+    for (i = count = 0; i < ARRAY_SIZE(programs_slots); i++)
+        for (j = 0; programs_slots[i].visible && j < programs_slots[i].visible->count && programs < MAX_PROGRAM_ENTRIES; j++)
+        {
+            const struct file_menu_entry *entry = &programs_slots[i].visible->entries[j];
+            const WCHAR *name = entry->path + wcslen(programs_slots[i].visible->path);
+            size_t len = entry->directory ? wcslen(name) : PathFindExtensionW(name) - name;
+
+            for (k = 0; k < count; k++) if (names[k].len == len && !wcsnicmp(names[k].text, name, len)) break;
+            if (k < count) continue;
+            names[count].text = name;
+            names[count++].len = len;
+            if (!entry->directory) programs++;
+            if (entry->is_new) new_program_shown = TRUE;
+        }
+    free(names);
+    return new_program_shown;
 }
 
 /* The program is started: it is not new any more, nor is one with the same place and name in the other folder, which the menu
@@ -1324,6 +1354,7 @@ static void program_started(const WCHAR *path)
             struct file_menu_entry *entry = &programs_slots[i].visible->entries[j];
             if (!entry->is_new || wcsicmp(entry->path + wcslen(programs_slots[i].path), path)) continue;
             entry->is_new = FALSE;
+            new_program_shown = -1;
             startprograms_not_new(entry->path);
         }
 }
