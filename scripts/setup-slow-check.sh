@@ -135,13 +135,14 @@ useradd -m anna & p=$!; while kill -0 $p 2>/dev/null && [ ! -e /home/anna/.wine/
 is "cut: an account with half a home" 'grep -q "^anna:" /etc/passwd && [ "$(ls /home/anna/.wine/drive_c | wc -l)" -lt 4000 ]'
 # as if the home folder were an old system's, which the text mode left there; and an account whose home was not made yet
 echo "a letter" >/home/anna/letter.txt; chown anna: /home/anna/letter.txt; echo "from the template" >/etc/skel/.wexcheck; rm -f /home/anna/.wexcheck
-mkdir /home/anna/backup; echo "root's" >/home/anna/backup/file; mkfifo /etc/skel/.x 2>/dev/null; rm -f /etc/skel/.x; echo "x" >/etc/skel/.wexfifo; mkfifo /home/anna/.wexfifo
+mkdir /home/anna/backup; echo "root's" >/home/anna/backup/file; echo "x" >/etc/skel/.wexfifo; mkfifo /home/anna/.wexfifo
 useradd -M bert; echo 'bert:' >>$SETUP/accounts-begun; sed -i '/^bert:/d' /etc/shadow; chown root:root /home/anna/.wine
 mend() { ( export WEX_LIB_DIR=$SELF_DIR/lib; . "$SELF_DIR/../installer/scripts/wex-setup-common.sh"; wex_setup_mend_begun ); }
 mend >"$OUT/cut.txt" 2>&1
 is "cut: the account stays, with every file of the home folder" 'grep -q "^anna:" /etc/passwd && [ "$(cat /home/anna/letter.txt)" = "a letter" ]'
 is "cut: the half prefix is aside, and the first logon makes a whole one" '[ ! -e /home/anna/.wine ] && [ "$(ls -d /home/anna/.wine.backup-* | wc -l)" = 1 ]'
-is "cut: the template's files are there, and the user's" '[ "$(cat /home/anna/.wexcheck)" = "from the template" ] && [ -z "$(find /home/anna -maxdepth 1 ! -user anna ! -name backup)" ]'
+is "cut: the template's files are there, and the user's" '[ "$(cat /home/anna/.wexcheck)" = "from the template" ] && [ -z "$(find /home/anna -maxdepth 1 ! -user anna ! -name backup ! -name .wexfifo)" ]'
+is "cut: what is no plain file is left alone" '[ -p /home/anna/.wexfifo ]'
 is "cut: what root had put into the old home stays root's" '[ "$(stat -c %u /home/anna/backup /home/anna/backup/file | tr -d "\n")" = 00 ]'
 is "cut: a home that was missing is made whole" '[ "$(ls /home/bert/.wine/drive_c | wc -l)" = 4000 ] && [ -z "$(find /home/bert ! -user bert)" ] && [ "$(stat -c %a /home/bert)" = 700 ]'
 is "cut: a missing line in the shadow file too" 'grep -q "^bert:" /etc/shadow'
