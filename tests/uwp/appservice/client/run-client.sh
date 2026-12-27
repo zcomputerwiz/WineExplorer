@@ -12,6 +12,11 @@
 # exist. STARTER, when given, is a wex-appservice-start built for this Wine (make WINE_LOADER=WINE_BUILD_DIR/wine):
 # the starter round runs it on a private session bus (dbus-run-session); the starter refuses root, so that round runs
 # as an ordinary user (STARTER_ONLY=1 runs it alone). Prints PASS/FAIL lines; overall=0 when everything passed.
+# A screen of its own, never the one of the shell that starts this: all WSL distributions see each other's X servers, and a
+# window of this test in the middle of another test's screen makes that one fail.
+if [ -z "${WEX_OWN_DISPLAY:-}" ]; then
+  exec env -u WAYLAND_DISPLAY WEX_OWN_DISPLAY=1 xvfb-run -a -s '-screen 0 1280x800x24' bash "$0" "$@"
+fi
 set -uo pipefail
 build=$(readlink -f "$1")
 tests=$(readlink -f "$2")
@@ -134,6 +139,18 @@ z.close()' "$run/clienttest-$arch.appx")
   # the broker stays up for the session, and Host may still be leaving: end both before the package's files go
   "$WINESERVER" -k 2>/dev/null; "$WINESERVER" -w 2>/dev/null
   [ -n "$starter" ] && starter_round "$arch" "$stage/clienttest.exe"
+  # a false broker (the test itself under the broker's name; Wine would take its own program of that name) sends a
+  # connection that nobody asked for
+  dir=system32; [ "$arch" = x86 ] && dir=syswow64
+  fake="$WINEPREFIX/drive_c/windows/$dir/appservicebroker.exe"
+  "$WINESERVER" -k 2>/dev/null; "$WINESERVER" -w 2>/dev/null
+  cp "$fake" "$run/broker-$arch.saved" 2>/dev/null; rm -f "$WINEPREFIX/drive_c/false-broker.txt"
+  cp "$tests/$arch/clienttest.exe" "$fake"
+  (unset DBUS_SESSION_BUS_ADDRESS; export WINEDLLOVERRIDES="$WINEDLLOVERRIDES;appservicebroker.exe=n"; w "$run/$arch-unasked.log" "$tests/$arch/clienttest.exe" unasked 'C:'); rc=$?
+  tr -d '\r' < "$run/$arch-unasked.log" | sed "s/^/$arch unasked: /" | tee -a "$run/summary.txt" | grep -E ': (FAIL|ALL PASS|FAILURES)'
+  check $rc "$arch a connection nobody asked for"
+  "$WINESERVER" -k 2>/dev/null; "$WINESERVER" -w 2>/dev/null
+  if [ -f "$run/broker-$arch.saved" ]; then cp "$run/broker-$arch.saved" "$fake"; else rm -f "$fake"; fi
   w "$run/$arch-uninstall.log" wexappx uninstall "$full"; check $? "$arch uninstall"
 done
 "$WINESERVER" -k 2>/dev/null

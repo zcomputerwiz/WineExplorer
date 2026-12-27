@@ -162,6 +162,10 @@ int wmain(int argc, WCHAR **argv)
     /* the stand-in's answers pass through: down is UNAVAILABLE, a protective refusal keeps its status */
     check(one(WEXA_GET_USER, "down") == WEXA_UNAVAILABLE, "the helper not reachable gives UNAVAILABLE", NULL);
     check(one(WEXA_DELETE_USER, "last") == WEXA_LAST_ADMIN, "the helper's own refusal passes through", NULL);
+    n = put_str(body, "last"); *(DWORD *)(body + n) = 1; n += 4;
+    check(xact(p, WEXA_DELETE_USER, body, n, &st, reply, &reply_len) && st == WEXA_LAST_ADMIN, "delete with remove_files flag is relayed", NULL);
+    n = put_str(body, "last"); body[n++] = 'x';
+    check(xact(p, WEXA_DELETE_USER, body, n, &st, reply, &reply_len) && st == WEXA_BAD_REQUEST, "delete with truncated flag is BAD_REQUEST", NULL);
 
     /* frames that end the connection */
     {

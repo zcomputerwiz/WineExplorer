@@ -67,6 +67,15 @@ scripts/test_accountsd_units.py         py:scripts/test_accountsd_units.py
 tools/wex-accountsd/*                   py:scripts/test_accountsd.py
 scripts/test_accountsd.py               py:scripts/test_accountsd.py
 scripts/accountsd-fake-bus.py           py:scripts/test_accountsd.py
+# protected data and the password (docs/DPAPI_SECRETS.md 4.9.11); its lab tests (test-pam.sh, test-recover.sh, wex-bkrp's) are run by hand
+installer/stage-protect.sh              sh:scripts/test_protect_package.sh
+installer/pam/wexprotect                sh:scripts/test_protect_package.sh
+installer/systemd/wex-protect-recover.* sh:scripts/test_protect_package.sh
+installer/systemd/wex-bkrp-key.*        sh:scripts/test_protect_package.sh
+installer/systemd/dropins/user-wexprotect.conf sh:scripts/test_protect_package.sh
+scripts/test_protect_package.sh         sh:scripts/test_protect_package.sh
+src/pam_wexprotect/*                    sh:scripts/test_protect_package.sh
+src/wex-bkrp/*                          sh:scripts/test_protect_package.sh
 scripts/test_domain_join.sh             sh:scripts/test_domain_join.sh
 scripts/test_preg.sh                    sh:scripts/test_preg.sh
 scripts/test_secpol_model.sh            sh:scripts/test_secpol_model.sh
@@ -74,7 +83,7 @@ scripts/secpol-model-test.c             sh:scripts/test_secpol_model.sh
 scripts/test_gpedit_model.sh            sh:scripts/test_gpedit_model.sh
 scripts/gpedit-model-test.c             sh:scripts/test_gpedit_model.sh
 scripts/test_gpupdate_users.sh          sh:scripts/test_gpupdate_users.sh
-installer/scripts/wex-domain-join.sh    sh:scripts/test_domain_join.sh,normalsuite,gpolab
+installer/scripts/wex-domain-join.sh    sh:scripts/test_domain_join.sh,sh:scripts/test_put_whole.sh,normalsuite,gpolab
 installer/scripts/wex-domain-state.sh   normalsuite,gpolab
 scripts/wex-register-profiles.sh         sh:installer/tests/test-register-profiles.sh
 installer/tests/test-register-profiles.sh sh:installer/tests/test-register-profiles.sh
@@ -135,6 +144,8 @@ src/dlls/wexhost/compose.c              normalsuite,lab,x11fx
 src/dlls/wexhost/x11wm.c                normalsuite,lab,x11fx
 scripts/dwm-effects-probe.c             x11fx
 scripts/wexbuild-root/x11-effects-compare.*  x11fx
+src/dlls/wexhost/password.c             sh:scripts/test_password_exchange.sh,image
+src/dlls/wexhost/child.*                sh:scripts/test_password_exchange.sh,image
 src/dlls/wexhost/*                      normalsuite,lab,py:scripts/test_oobe_bridge.py,py:scripts/test_oobe_review.py
 src/programs/wexelevate/*               normalsuite,lab
 src/programs/consent/*                  normalsuite,lab
@@ -149,8 +160,18 @@ installer/tests/popup-check.py          py:installer/tests/test_popup_check.py
 installer/tests/test_popup_check.py     py:installer/tests/test_popup_check.py
 installer/tests/*                       py:scripts/test_safemode.py,py:installer/tests/test_copydirs.py,sh:installer/tests/test-setup-common.sh
 scripts/wex-greeter.sh                  py:scripts/test_safemode.py,chain
-scripts/lib/wex-common.sh               py:scripts/test_safemode.py,sh:scripts/test_wex_common.sh,normalsuite,chain
+scripts/lib/wex-common.sh               py:scripts/test_safemode.py,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,sh:scripts/test_gpupdate_users.sh,sh:scripts/test_domain_join.sh,sh:installer/tests/test-register-profiles.sh,normalsuite,chain
 scripts/test_wex_common.sh              sh:scripts/test_wex_common.sh
+# files that a power cut must not leave half written (docs/UPDATE_POWER_CUT.md)
+scripts/test_put_whole.sh               sh:scripts/test_put_whole.sh
+scripts/wex-lastgood.sh                 py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
+scripts/wex-locale-gen.sh               py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
+scripts/wex-session-choice.sh           py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
+scripts/wex-bootlog.sh                  py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
+scripts/personalize-prefix.sh           sh:scripts/lab/guest-sysrole/test-personalize.sh,sh:scripts/test_put_whole.sh,normalsuite,chain
+scripts/wex-advanced-options.py         py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
+scripts/wex-apply-regional.py           py:scripts/test_regional.py,sh:scripts/test_put_whole.sh,chain
+scripts/test_regional.py                py:scripts/test_regional.py
 scripts/wine-explorer-session.sh        sh:scripts/test_session_supervisor.sh,sh:scripts/test_session_init.sh,chain
 scripts/wine-explorer-wayland-session.sh sh:scripts/test_session_supervisor.sh,chain
 scripts/wine-explorer-session-common.sh sh:scripts/test_session_supervisor.sh,sh:scripts/test_session_init.sh,chain
@@ -158,10 +179,10 @@ scripts/test_session_supervisor.sh      sh:scripts/test_session_supervisor.sh
 scripts/vmtest.py                       py:scripts/test_safemode.py
 
 # static unit tests of the helper scripts (seconds each; before 2026-12-09 no rule ran them)
-scripts/wex-components.py               py:scripts/test_component_review.py,py:scripts/test_component_terms.py,py:scripts/test_component_recovery.py,py:scripts/test_component_powershell.py,py:scripts/test_component_runtime_artifacts.py,py:scripts/test_component_uwp_xaml.py,py:scripts/test_component_uwp_frameworks.py,py:scripts/test_runtime_repairs.py,normalsuite
-scripts/test_component_*.py             py:scripts/test_component_review.py,py:scripts/test_component_terms.py,py:scripts/test_component_recovery.py,py:scripts/test_component_powershell.py,py:scripts/test_component_runtime_artifacts.py,py:scripts/test_component_uwp_xaml.py,py:scripts/test_component_uwp_frameworks.py
+scripts/wex-components.py               py:scripts/test_component_review.py,py:scripts/test_component_terms.py,py:scripts/test_component_recovery.py,py:scripts/test_component_newer.py,py:scripts/test_component_powershell.py,py:scripts/test_component_runtime_artifacts.py,py:scripts/test_component_uwp_xaml.py,py:scripts/test_component_uwp_frameworks.py,py:scripts/test_runtime_repairs.py,sh:scripts/test_put_whole.sh,normalsuite
+scripts/test_component_*.py             py:scripts/test_component_review.py,py:scripts/test_component_terms.py,py:scripts/test_component_recovery.py,py:scripts/test_component_newer.py,py:scripts/test_component_powershell.py,py:scripts/test_component_runtime_artifacts.py,py:scripts/test_component_uwp_xaml.py,py:scripts/test_component_uwp_frameworks.py
 scripts/test_runtime_repairs.py         py:scripts/test_runtime_repairs.py
-scripts/wexcommon.py                    py:scripts/test_wexcommon.py,normalsuite
+scripts/wexcommon.py                    py:scripts/test_wexcommon.py,sh:scripts/test_put_whole.sh,py:scripts/test_safemode.py,py:scripts/test_regional.py,py:scripts/test_timesync1.py,normalsuite
 scripts/test_wexcommon.py               py:scripts/test_wexcommon.py
 scripts/wex-timesync1.py                py:scripts/test_timesync1.py,normalsuite
 scripts/test_timesync1.py               py:scripts/test_timesync1.py
@@ -172,15 +193,35 @@ scripts/test_assembly_registration.py   py:scripts/test_assembly_registration.py
 scripts/check-oobe-captures.py          py:scripts/test_oobe_capture_audit.py
 scripts/test_oobe_*.py                  py:scripts/test_oobe_bridge.py,py:scripts/test_oobe_review.py,py:scripts/test_oobe_review_layout.py,py:scripts/test_oobe_capture_audit.py
 
+# User Accounts, Change Password and Windows Security: scripts/user-accounts-check.sh needs a build (the harness runs it in bint)
+src/dlls/nusrmgr.cpl/*                  image
+src/dlls/msgina/*                       py:scripts/test_safemode.py,image
+src/programs/logonui/*                  py:scripts/test_safemode.py,chain
+scripts/password-exchange-test.c        sh:scripts/test_password_exchange.sh
+scripts/test_password_exchange.sh       sh:scripts/test_password_exchange.sh
+scripts/fake-passwd.sh                  sh:scripts/test_password_exchange.sh
+scripts/user-accounts-*                 none
+# Windows Update's "Restart now": scripts/updates-restart-check.sh needs a build (the harness runs it in bint)
+scripts/updates-*                       none
+scripts/account-picture-*               none
+scripts/tray-icon-*                     none
+# events written by programs of session 0: scripts/evtlog-write-check.sh needs a build (the harness runs it in bint)
+wine:include/wine/wex_evtlog_write.h    normalsuite
+scripts/evtlog-write-*                  none
+
 # what the image installs and boots
 installer/systemd/*                     chain
 installer/lightdm/*                     chain
 installer/live-build/*                  chain
 installer/polkit/*                      chain
 installer/dbus/*                        chain
+installer/scripts/wex-setup-common.sh   sh:installer/tests/test-setup-common.sh,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,image
+installer/scripts/wex-gui-setup.sh      sh:installer/tests/test-setup-common.sh,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,image
+installer/scripts/wex-oobe.sh           sh:installer/tests/test-setup-common.sh,image
 installer/*                             image
 vintner/*                               chain
-scripts/setup-machine-root.sh           normalsuite,chain
+scripts/setup-machine-root.sh           sh:scripts/test_wex_common.sh,sh:scripts/test_b3_machine_root.sh,normalsuite,chain
+scripts/wex-session0-switch.sh          sh:scripts/test_wex_common.sh,normalsuite
 scripts/wex-boot1.py                    chain
 scripts/wex-bootmode.sh                 chain
 scripts/wex-startup-check.sh            chain

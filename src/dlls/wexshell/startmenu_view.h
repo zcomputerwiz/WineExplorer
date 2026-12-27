@@ -57,13 +57,17 @@
 /* Start Menu API */
 void startmenu_view_show(HWND tray_hwnd, const RECT *start_btn_rect);
 void startmenu_view_hide(void);
+void startmenu_clear_file_menus(void);
+void startmenu_reset_program_icons(void);
 void startmenu_run(UINT cmd, HWND tray);
 void startmenu_toggle(void);   /* Ctrl+Esc and the Windows key */
 void shell_key_pressed(void);  /* the keyboard hook saw a key that opens the Start menu */
 BOOL startmenu_view_is_open(void);
+void startmenu_view_user_changed(void);   /* the user's name and picture are read again */
 void startmenu_view_tray_deactivated(void);
 void startmenu_on_enter_menu_loop(void);
 BOOL startmenu_view_menu_icon(UINT msg, LPARAM lp);
+void startmenu_view_menu_select(WPARAM wparam, LPARAM lparam);   /* the owner's WM_MENUSELECT */
 
 /* Start Button API */
 HWND startbutton_create(HWND parent_tray, int x, int y, int width, int height);

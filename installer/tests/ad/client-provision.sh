@@ -50,6 +50,7 @@ cat > /etc/samba/smb.conf <<EOF
     idmap config WEXLAB : range = 20000-99999
     winbind use default domain = no
     winbind offline logon = yes
+    winbind refresh tickets = yes
     template shell = /bin/bash
     template homedir = /home/%D/%U
 EOF

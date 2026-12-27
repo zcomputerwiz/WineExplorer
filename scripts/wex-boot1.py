@@ -35,9 +35,11 @@ import sys
 import tempfile
 import time
 
-for _dir in (os.path.dirname(os.path.realpath(__file__)), "/usr/local/lib/wineexplorer/python"):
-    if _dir not in sys.path:
-        sys.path.insert(0, _dir)
+# this program's own folder comes first, then the installed modules: from a tree it takes the tree's, not an older package's
+for _dir in ("/usr/local/lib/wineexplorer/python", os.path.dirname(os.path.realpath(__file__))):
+    if _dir in sys.path:
+        sys.path.remove(_dir)
+    sys.path.insert(0, _dir)
 
 import wexcommon
 from wexcommon import (

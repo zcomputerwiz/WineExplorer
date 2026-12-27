@@ -20,8 +20,13 @@
 # before common-auth, which lets a member in without a password, also one who has a password (the group is kept by the
 # reconcile, which can be late or fail). In the services named in WEX_BLANK_PAM_SERVICES (default: lightdm) that exist that
 # line is replaced, before the first @include common-auth, by
-#   auth [success=ignore default=1] pam_succeed_if.so quiet user ingroup nopasswdlogin
-#   auth [success=done default=ignore] pam_unix.so nullok
+#   auth [success=ignore default=3] pam_succeed_if.so quiet user ingroup nopasswdlogin
+#   auth [success=ok default=2] pam_unix.so nullok
+#   -auth optional pam_wexprotect.so
+#   auth [success=done default=ignore] pam_unix.so nullok use_first_pass
+# The third line lets the module of docs/DPAPI_SECRETS.md see a member's password, which common-auth would show it otherwise ("-": no message when it is not
+# installed). The fourth ends the stack, and asks pam_unix once more instead of saying yes: a line that somebody puts in between makes the jumps land on the
+# wrong line, and then whoever comes there still needs the password.
 # A member whose field is empty gets in without a prompt (pam_unix accepts an empty field with nullok), a member who has a
 # password must type it, and everyone else falls through to common-auth. Only these services keep nullok. The screen locker,
 # when there is one, must call such a service. The greeter is assumed to be lightdm.
@@ -35,9 +40,12 @@ PROFILE=$ROOT/usr/share/pam-configs/unix
 # nullok would be a second profile and put the nullok line back)
 DISTRIB=$ROOT/usr/share/wineexplorer/pam-config-unix.distrib
 PAMD=$ROOT/etc/pam.d
+UPDATE=$(dirname -- "$0")/wex-pam-update.sh
 SERVICES=${WEX_BLANK_PAM_SERVICES:-lightdm}
-LINE1='auth [success=ignore default=1] pam_succeed_if.so quiet user ingroup nopasswdlogin'
-LINE2='auth [success=done default=ignore] pam_unix.so nullok'
+LINE1='auth [success=ignore default=3] pam_succeed_if.so quiet user ingroup nopasswdlogin'
+LINE2='auth [success=ok default=2] pam_unix.so nullok'
+LINE3='-auth optional pam_wexprotect.so'
+LINE4='auth [success=done default=ignore] pam_unix.so nullok use_first_pass'
 
 die() { echo "wex-blank-pam: $*" >&2; exit 1; }
 
@@ -54,17 +62,16 @@ drop_nullok() {
 add_group_line() {
     f=$PAMD/$1
     [ -f "$f" ] || return 0
-    if grep -qxF -- "$LINE1" "$f" && grep -qxF -- "$LINE2" "$f" && ! grep -v -xF -e "$LINE1" "$f" | grep -q 'ingroup nopasswdlogin'; then
-        return 0
-    fi
-    # any other rule that lets the group in, and an earlier copy of ours, are taken out; ours go before common-auth
-    awk -v l1="$LINE1" -v l2="$LINE2" '
-        $0 == l1 || $0 == l2 { next }
-        /pam_succeed_if\.so.*ingroup nopasswdlogin/ { next }
-        !done && $0 ~ /^@include[ \t]+common-auth/ { print l1; print l2; done = 1 }
+    # Taken out: any rule that lets the group in, any auth line of pam_unix with nullok (it would take an empty field from everybody), the module's line: Debian's,
+    # and ours of any version. Then the four go in, together and directly before common-auth. The new file
+    # takes the old one's place whole (put, B361)
+    awk -v l1="$LINE1" -v l2="$LINE2" -v l3="$LINE3" -v l4="$LINE4" '
+        /^-?auth[ \t]/ && (/pam_succeed_if\.so.*ingroup nopasswdlogin/ || /pam_unix\.so.*nullok/ || /pam_wexprotect\.so/) { next }
+        !done && $0 ~ /^@include[ \t]+common-auth/ { print l1; print l2; print l3; print l4; done = 1 }
         { print }
         END { if (!done) exit 3 }
     ' "$f" > "$f.new" || { rm -f "$f.new"; echo "wex-blank-pam: $1 has no @include common-auth: not changed" >&2; return 1; }
+    if cmp -s "$f.new" "$f"; then rm -f "$f.new"; return 0; fi
     if ! { chown --reference="$f" "$f.new" && chmod --reference="$f" "$f.new" && put "$f.new" "$f"; }; then
         rm -f "$f.new"; echo "wex-blank-pam: $1 was not written" >&2; return 1
     fi
@@ -75,7 +82,7 @@ add_group_line() {
 remaining_nullok() {
     set --
     for s in $SERVICES; do set -- "$@" "--exclude=$s"; done
-    grep -rn --exclude='*.pam-old' --exclude='*.dpkg-*' --exclude='*~' "$@" nullok "$PAMD" 2> /dev/null
+    grep -rn --exclude='*.pam-old' --exclude='*.dpkg-*' --exclude='*~' --exclude='.wex-new.*' "$@" nullok "$PAMD" 2> /dev/null
 }
 
 case ${1:-} in
@@ -97,9 +104,9 @@ apply)
     put "$PROFILE.new" "$PROFILE" || die "the profile was not written"
     if [ -z "$ROOT" ]; then
         # without --force: a common-* file that was edited by hand is not overwritten; then this stops and says so
-        out=$(DEBIAN_FRONTEND=noninteractive pam-auth-update --package 2>&1) ||
-            die "pam-auth-update refused ($out): resolve the local changes of /etc/pam.d/common-* and run this again"
-        sync -- "$PAMD"/common-* "$PAMD"
+        # (it also makes good a run that a power cut stopped, and writes the files to the disk)
+        out=$(sh "$UPDATE" package 2>&1) ||
+            die "/etc/pam.d/common-* were not brought up to date ($out): run this again"
     fi
     for s in $SERVICES; do add_group_line "$s" || exit 1; done
     if remaining_nullok; then die "nullok is still in $PAMD"; fi
@@ -111,7 +118,7 @@ undo)
     elif diverted; then
         rm -f -- "$PROFILE"
         dpkg-divert --quiet --remove --rename "$PROFILE" || die "dpkg-divert --remove failed"
-        out=$(DEBIAN_FRONTEND=noninteractive pam-auth-update --package 2>&1) || die "pam-auth-update refused ($out)"
+        out=$(sh "$UPDATE" package 2>&1) || die "/etc/pam.d/common-* were not brought up to date ($out)"
     fi
     ;;
 status)

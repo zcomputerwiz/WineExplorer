@@ -38,6 +38,8 @@ typedef struct _TASK_ITEM
     BOOL        minimized;
     BOOL        seen;
     BOOL        icon_dirty; /* refresh after the publishing process finishes its X11 update */
+    BOOL        process_icon_pending;
+    BOOL        group_name_pending;
     BOOL        hot;       /* mouse is over the button */
     BOOL        pressed;   /* left button held down on it */
     RECT        rect;       /* empty for a window shown by its group's button */

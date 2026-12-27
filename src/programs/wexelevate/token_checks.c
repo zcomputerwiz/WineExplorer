@@ -118,13 +118,6 @@ BOOL wex_token_integrity_at_least( HANDLE token, DWORD rid )
     return last >= rid;
 }
 
-void wex_revert_to_self( void )
-{
-    if (RevertToSelf()) return;
-    TerminateProcess( GetCurrentProcess(), ERROR_ACCESS_DENIED );
-    for (;;) Sleep( INFINITE );   /* never go on as the client */
-}
-
 #endif /* _WIN32 */
 
 #else

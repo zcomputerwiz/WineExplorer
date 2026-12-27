@@ -29,10 +29,13 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <wexhost.h>
+#include <wextray.h>
+#include <wexpowercfg.h>
 
 #include "wine/debug.h"
 #include "resource.h"
 #include "power_backend.h"
+#include "powerpolicy.h"
 #include "powertray.h"
 
 #include "module.h"
@@ -42,52 +45,43 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 
 #define WM_POWERTRAY_NOTIFY  (WM_APP + 220)
 #define WM_POWERTRAY_CHANGED (WM_APP + 221)
+/* WM_APP + 222 is WEX_WM_POWER_APPLY (wexpowercfg.h) */
 #define IDT_POWERTRAY_TIMER  103
-#define POWERTRAY_CLASS_NAME L"Power Tray Window"
+#define IDT_POWERPOLICY      104
+#define IDT_POWERTRAY_RETRY  105
 
 static HWND g_hwnd_powertray = NULL;
-static NOTIFYICONDATAW g_pwr_nid = {0};
+static struct wex_tray_icon g_pwr_tray;
 static POWER_STATUS_INFO g_pwr_status = {0};
 static int g_current_pwr_icon = 0;
-static BOOL g_icon_added = FALSE;
 static BOOL g_power_watch;
-
-static const WCHAR *g_scheme_names[] = {
-    L"Home/Office Desk",
-    L"Portable/Laptop",
-    L"Presentation",
-    L"Always On",
-    L"Minimal Power Management",
-    L"Max Battery"
-};
 
 static void update_pwr_tray_icon_and_tooltip(HWND hwnd)
 {
     int new_icon_id;
     WCHAR new_tip[128] = {0};
+    GLOBAL_USER_POWER_POLICY global;
 
     power_backend_get_status(&g_pwr_status);
+    powerpolicy_set_source(g_pwr_status.has_battery && !g_pwr_status.ac_online);
     if (!g_power_watch || power_backend_uses_fallback())
         SetTimer(hwnd, IDT_POWERTRAY_TIMER, 30000, NULL);
     else
         KillTimer(hwnd, IDT_POWERTRAY_TIMER);
 
-    /* If machine is a desktop without battery and AC online, don't clutter tray unless forced */
-    if (!g_pwr_status.has_battery)
+    /* "Always show icon on the taskbar" (powercfg.cpl); without it the icon is there while running on batteries */
+    wex_power_read_global(&global, g_pwr_status.has_battery);
+    if (!(global.GlobalFlags & EnableSysTrayBatteryMeter) && (!g_pwr_status.has_battery || g_pwr_status.ac_online))
     {
-        if (g_icon_added)
-        {
-            Shell_NotifyIconW(NIM_DELETE, &g_pwr_nid);
-            g_icon_added = FALSE;
-        }
+        wex_tray_hide(&g_pwr_tray);
         return;
     }
 
     /* Select icon */
-    if (g_pwr_status.ac_online)
+    if (g_pwr_status.ac_online || !g_pwr_status.has_battery)
     {
         new_icon_id = IDI_BATTERYPLUG;
-        if (g_pwr_status.is_charging)
+        if (g_pwr_status.has_battery && g_pwr_status.is_charging)
             wsprintfW(new_tip, L"%d%% remaining (charging)", g_pwr_status.battery_percent);
         else
             lstrcpyW(new_tip, L"On AC power");
@@ -107,51 +101,34 @@ static void update_pwr_tray_icon_and_tooltip(HWND hwnd)
         }
     }
 
-    if (!g_icon_added)
+    if (!g_pwr_tray.added || new_icon_id != g_current_pwr_icon || wcscmp(new_tip, g_pwr_tray.nid.szTip) != 0)
     {
         g_current_pwr_icon = new_icon_id;
-        memset(&g_pwr_nid, 0, sizeof(g_pwr_nid));
-        g_pwr_nid.cbSize = sizeof(NOTIFYICONDATAW);
-        g_pwr_nid.hWnd = hwnd;
-        g_pwr_nid.uID = 1003;
-        g_pwr_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
-        g_pwr_nid.uCallbackMessage = WM_POWERTRAY_NOTIFY;
-        g_pwr_nid.hIcon = LoadIconW(WexResIconModule(), MAKEINTRESOURCEW(new_icon_id));
-        lstrcpynW(g_pwr_nid.szTip, new_tip, 128);
-
-        Shell_NotifyIconW(NIM_ADD, &g_pwr_nid);
-        g_icon_added = TRUE;
-    }
-    else if (new_icon_id != g_current_pwr_icon || wcscmp(new_tip, g_pwr_nid.szTip) != 0)
-    {
-        g_current_pwr_icon = new_icon_id;
-        if (g_pwr_nid.hIcon) DestroyIcon(g_pwr_nid.hIcon);
-        g_pwr_nid.hIcon = LoadIconW(WexResIconModule(), MAKEINTRESOURCEW(new_icon_id));
-        lstrcpynW(g_pwr_nid.szTip, new_tip, 128);
-
-        Shell_NotifyIconW(NIM_MODIFY, &g_pwr_nid);
+        g_pwr_tray.nid.hIcon = LoadIconW(WexResIconModule(), MAKEINTRESOURCEW(new_icon_id));
+        lstrcpynW(g_pwr_tray.nid.szTip, new_tip, 128);
+        wex_tray_show(&g_pwr_tray);
     }
 }
 
 static void show_power_context_menu(HWND hwnd, POINT pt)
 {
+    static struct wex_power_scheme schemes[WEX_POWER_SCHEMES_MAX];   /* the shell's thread only */
     HMENU hMenu = CreatePopupMenu();
-    UINT cmd, i;
+    UINT cmd, i, count, active;
     if (!hMenu) return;
 
     AppendMenuW(hMenu, MF_STRING, IDM_PWR_PROPERTIES, L"&Adjust Power Properties");
-    AppendMenuW(hMenu, MF_STRING, IDM_PWR_OPEN_METER, L"&Open Power Meter");
+    /* the page is there only on a computer with a battery */
+    AppendMenuW(hMenu, g_pwr_status.has_battery ? MF_STRING : MF_STRING | MF_GRAYED, IDM_PWR_OPEN_METER,
+                L"&Open Power Meter");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
 
-    /* Populate power schemes radio list */
-    for (i = 0; i <= POWER_SCHEME_MAXBATTERY; i++)
-    {
-        UINT flags = MF_STRING;
-        if (i == g_pwr_status.active_scheme)
-            flags |= MF_CHECKED;
-
-        AppendMenuW(hMenu, flags, IDM_PWR_SCHEME_BASE + i, g_scheme_names[i]);
-    }
+    /* the schemes of powercfg.cpl, the user's own ones included */
+    count = wex_power_read_schemes(schemes, ARRAY_SIZE(schemes));
+    active = wex_power_get_active();
+    for (i = 0; i < count; i++)
+        AppendMenuW(hMenu, schemes[i].id == active ? MF_STRING | MF_CHECKED : MF_STRING, IDM_PWR_SCHEME_BASE + i,
+                    schemes[i].name);
 
     SetMenuDefaultItem(hMenu, IDM_PWR_PROPERTIES, FALSE);
 
@@ -160,37 +137,47 @@ static void show_power_context_menu(HWND hwnd, POINT pt)
                          pt.x, pt.y, 0, hwnd, NULL);
     DestroyMenu(hMenu);
 
-    if (cmd == IDM_PWR_PROPERTIES || cmd == IDM_PWR_OPEN_METER)
-    {
+    if (cmd == IDM_PWR_PROPERTIES)
         ShellExecuteW(NULL, L"open", L"control.exe", L"powercfg.cpl", NULL, SW_SHOWNORMAL);
-    }
-    else if (cmd >= IDM_PWR_SCHEME_BASE && cmd <= IDM_PWR_SCHEME_BASE + POWER_SCHEME_MAXBATTERY)
+    else if (cmd == IDM_PWR_OPEN_METER)
+        ShellExecuteW(NULL, L"open", L"control.exe", L"powercfg.cpl,,1", NULL, SW_SHOWNORMAL);
+    else if (cmd >= IDM_PWR_SCHEME_BASE && cmd < IDM_PWR_SCHEME_BASE + count)
     {
-        UINT scheme = cmd - IDM_PWR_SCHEME_BASE;
-        power_backend_set_scheme(scheme);
-        update_pwr_tray_icon_and_tooltip(hwnd);
+        if (!wex_power_set_active(schemes[cmd - IDM_PWR_SCHEME_BASE].id)) powerpolicy_apply();
     }
 }
 
 static LRESULT CALLBACK PowerTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
+    if (wex_tray_again(&g_pwr_tray, msg, wparam))
+    {
+        wex_tray_show(&g_pwr_tray);
+        return 0;
+    }
+
     switch (msg)
     {
     case WM_CREATE:
-        g_power_watch = !WexHostSubscribe(hwnd, WM_POWERTRAY_CHANGED, WEX_HOST_CHANGE_POWER);
-        power_backend_init();
+        wex_tray_init(&g_pwr_tray, hwnd, 1003, WM_POWERTRAY_NOTIFY, IDT_POWERTRAY_RETRY);
+        g_power_watch = !WexHostSubscribe(hwnd, WM_POWERTRAY_CHANGED, WEX_HOST_CHANGE_POWER | WEX_HOST_CHANGE_SLEEP);
         update_pwr_tray_icon_and_tooltip(hwnd);
+        powerpolicy_start(hwnd, IDT_POWERPOLICY);
         return 0;
 
     case WM_POWERTRAY_CHANGED:
+        /* the sleep first: the computer waits only a few seconds for the lock */
+        powerpolicy_sleep_changed();
+        update_pwr_tray_icon_and_tooltip(hwnd);
+        return 0;
+
+    case WEX_WM_POWER_APPLY:   /* powercfg.cpl changed something */
+        powerpolicy_apply();
         update_pwr_tray_icon_and_tooltip(hwnd);
         return 0;
 
     case WM_TIMER:
-        if (wparam == IDT_POWERTRAY_TIMER)
-        {
-            update_pwr_tray_icon_and_tooltip(hwnd);
-        }
+        if (wparam == IDT_POWERTRAY_TIMER) update_pwr_tray_icon_and_tooltip(hwnd);
+        else if (wparam == IDT_POWERPOLICY) powerpolicy_timer();
         return 0;
 
     case WM_POWERTRAY_NOTIFY:
@@ -212,19 +199,11 @@ static LRESULT CALLBACK PowerTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPA
     }
 
     case WM_DESTROY:
+        powerpolicy_stop();
         WexHostUnsubscribe(hwnd);
         g_power_watch = FALSE;
         KillTimer(hwnd, IDT_POWERTRAY_TIMER);
-        if (g_icon_added)
-        {
-            Shell_NotifyIconW(NIM_DELETE, &g_pwr_nid);
-            if (g_pwr_nid.hIcon)
-            {
-                DestroyIcon(g_pwr_nid.hIcon);
-                g_pwr_nid.hIcon = NULL;
-            }
-            g_icon_added = FALSE;
-        }
+        wex_tray_hide(&g_pwr_tray);
         g_hwnd_powertray = NULL;
         return 0;
     }
@@ -245,11 +224,11 @@ BOOL powertray_init(HWND hwnd_tray)
     wc.cbSize = sizeof(WNDCLASSEXW);
     wc.lpfnWndProc = PowerTrayWndProc;
     wc.hInstance = hInst;
-    wc.lpszClassName = POWERTRAY_CLASS_NAME;
+    wc.lpszClassName = WEX_POWER_TRAY_CLASS;
 
     RegisterClassExW(&wc);
 
-    g_hwnd_powertray = CreateWindowExW(0, POWERTRAY_CLASS_NAME, L"Power Tray Window",
+    g_hwnd_powertray = CreateWindowExW(0, WEX_POWER_TRAY_CLASS, L"Power Tray Window",
                                        WS_OVERLAPPED, 0, 0, 0, 0,
                                        NULL, NULL, hInst, NULL);
 

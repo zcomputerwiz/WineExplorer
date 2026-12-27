@@ -72,18 +72,18 @@ fault while four of its six pages ended it. One row a page: does it open, what i
 | | Playlists | yes | nothing found; no playlist was made | |
 | | Settings | yes | nothing found; "App theme" and "Accent color" open with their choices, none was changed, "Add folder" was not used | Wine claude/uri-identity |
 | | Menu | yes | nothing found; the search was not used | |
-| | Playing | **no** | nothing plays yet, no file was opened; casting is not there (Windows.Media.Casting.CastingDevicePicker) | to do |
+| | Playing | yes | "Open file(s)" with MP3, FLAC, M4A, WMA, MP4: sound, title, artist, album and cover, the bar, the times, pause; a file that cannot be played gets the application's message. a video of 4 s in 640x360 with its picture. Long and large videos, seeking in one and full screen were not tried; the looks were not compared with Windows; casting is not there | BXAML-102, 105, 108, 112, 119, 120 |
 | Notepad, Terminal, Microsoft Store | | to do | | Terminal ends at its start (BXAML-94); the Store shows its frame only |
 
 Lab runs of 2026-12-24 on wexgpo3: Wine of batch 1267 with the branches that wait for review, XamlShim wex/navigation 0eb303d4 (Media Player and the
-later rows 55c86c0b), English (US). Not a shipped image: there Timer and Alarm still end Clock, and Media Player does not start, until those
+later rows 55c86c0b, "Playing" of 2026-12-25 dcd9dcbc90), English (US). Not a shipped image: there Timer and Alarm still end Clock, and Media Player does not start, until those
 branches and a shim after 0.3.33 are in it.
 
 ## Results
 
 | # | Installs | Starts | Usable for a minute | Closes, starts again | Uninstalls | Where it stops |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | yes | yes | yes | yes | yes | Works with a fault: the second start has a window of 1200x900 (BXAML-87) |
+| 1 | yes | yes | yes | yes | yes | Works. The window comes back at its place with Wine `claude/window-size` (BXAML-87) |
 | 3 | yes, with the component windows-app-runtime | **no**: the process ends after 10 to 25 s without a window, unhandled 0x80004001 (not implemented) | | | | to be found; asked for without an answer before it: Windows.Security.Credentials.PasswordVault, Windows.ApplicationModel.Background.TimeTrigger |
 | 2, 11, 12, 13 | need the component windows-app-runtime (2) by their manifests; not run yet | | | | | |
 | 4 | yes | **no** | | | yes | No window. Reads its pages and styles, then a type initializer fails (0x80131534); not looked into yet |

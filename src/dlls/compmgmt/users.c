@@ -37,11 +37,11 @@
 
 #include "compmgmt.h"
 #include "resource.h"
+#include "wexdlgtext.h"
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(compmgmt);
 
-#define PASSWORD_MAX 127
 
 /* not in Wine's lmaccess.h (netapi32 exports NetUserSetInfo since the accounts service) */
 #ifndef FILTER_NORMAL_ACCOUNT
@@ -219,7 +219,7 @@ DWORD usr_commands( HWND list )
 
 /* ------------------------------------------------------------------------------------------------ dialogs */
 
-struct new_user_data { WCHAR name[UNLEN + 1], full[257], pw1[PASSWORD_MAX + 1], pw2[PASSWORD_MAX + 1]; BOOL disabled, created; HWND owner; };
+struct new_user_data { WCHAR name[UNLEN + 1], full[257], pw1[WEX_PASSWORD_CHARS + 1], pw2[WEX_PASSWORD_CHARS + 1]; BOOL disabled, created; HWND owner; };
 
 static DWORD create_user( HWND owner, const struct new_user_data *d )
 {
@@ -258,8 +258,8 @@ static INT_PTR CALLBACK new_user_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM
         SetWindowLongPtrW( dlg, DWLP_USER, lparam );
         SendDlgItemMessageW( dlg, IDC_USR_NAME, EM_LIMITTEXT, UNLEN, 0 );
         SendDlgItemMessageW( dlg, IDC_USR_FULLNAME, EM_LIMITTEXT, 256, 0 );
-        SendDlgItemMessageW( dlg, IDC_USR_PW1, EM_LIMITTEXT, PASSWORD_MAX, 0 );
-        SendDlgItemMessageW( dlg, IDC_USR_PW2, EM_LIMITTEXT, PASSWORD_MAX, 0 );
+        SendDlgItemMessageW( dlg, IDC_USR_PW1, EM_LIMITTEXT, WEX_PASSWORD_CHARS, 0 );
+        SendDlgItemMessageW( dlg, IDC_USR_PW2, EM_LIMITTEXT, WEX_PASSWORD_CHARS, 0 );
         return TRUE;
 
     case WM_COMMAND:
@@ -280,7 +280,7 @@ static INT_PTR CALLBACK new_user_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM
                 MessageBoxW( dlg, cm_string( IDS_USR_NAME_EMPTY ), cm_string( IDS_APPNAME ), MB_OK | MB_ICONWARNING );
                 break;
             }
-            if (lstrcmpW( d->pw1, d->pw2 ))
+            if (wcscmp( d->pw1, d->pw2 ))
             {
                 SecureZeroMemory( d->pw1, sizeof(d->pw1) );
                 SecureZeroMemory( d->pw2, sizeof(d->pw2) );
@@ -325,7 +325,7 @@ static INT_PTR CALLBACK new_user_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM
     return FALSE;
 }
 
-struct password_data { const WCHAR *name; WCHAR pw1[PASSWORD_MAX + 1], pw2[PASSWORD_MAX + 1]; };
+struct password_data { const WCHAR *name; WCHAR pw1[WEX_PASSWORD_CHARS + 1], pw2[WEX_PASSWORD_CHARS + 1]; };
 
 static INT_PTR CALLBACK password_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM lparam )
 {
@@ -340,8 +340,8 @@ static INT_PTR CALLBACK password_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM
         swprintf( title, ARRAY_SIZE(title), cm_string( IDS_USR_PW_TITLE ), d->name );
         SetWindowTextW( dlg, title );
         SetDlgItemTextW( dlg, IDC_USR_NOTE, cm_string( IDS_USR_PW_WARN ) );
-        SendDlgItemMessageW( dlg, IDC_USR_PW1, EM_LIMITTEXT, PASSWORD_MAX, 0 );
-        SendDlgItemMessageW( dlg, IDC_USR_PW2, EM_LIMITTEXT, PASSWORD_MAX, 0 );
+        SendDlgItemMessageW( dlg, IDC_USR_PW1, EM_LIMITTEXT, WEX_PASSWORD_CHARS, 0 );
+        SendDlgItemMessageW( dlg, IDC_USR_PW2, EM_LIMITTEXT, WEX_PASSWORD_CHARS, 0 );
         return TRUE;
 
     case WM_COMMAND:
@@ -351,7 +351,7 @@ static INT_PTR CALLBACK password_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM
         case IDOK:
             GetDlgItemTextW( dlg, IDC_USR_PW1, d->pw1, ARRAY_SIZE(d->pw1) );
             GetDlgItemTextW( dlg, IDC_USR_PW2, d->pw2, ARRAY_SIZE(d->pw2) );
-            if (lstrcmpW( d->pw1, d->pw2 ))
+            if (wcscmp( d->pw1, d->pw2 ))
             {
                 SecureZeroMemory( d->pw1, sizeof(d->pw1) );
                 SecureZeroMemory( d->pw2, sizeof(d->pw2) );

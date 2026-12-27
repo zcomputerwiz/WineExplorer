@@ -2,6 +2,36 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
 # Shared helpers for GUI-mode Setup and OOBE. Sourcing this file has no side effects.
+# the shared library (scripts/lib/wex-common.sh): installed, else in the repository this script is in
+for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../../scripts/lib/wex-common.sh"; do [ -r "$wex_lib" ] && break; done
+. "$wex_lib"
+
+# wex_setup_set_stage gui|oobe: the stage that the next start begins, whole after a power cut. The folder is wexsetup's, so the new
+# file is made in root's one above it.
+wex_setup_set_stage() {
+    local etc=${WEX_SETUP_ETC:-/etc/wineexplorer}
+    WEX_PUT_STAGE="$etc" wex_put_output "$etc/setup/stage" 0644 echo "$1"
+}
+
+# Prints the stage of the installation, gui or oobe; nothing when there is no stage file (it is finished). Before the file was written whole
+# (above) a power cut could leave it empty: both runners then ended at once, the logon screen waits for the file to go, and nothing
+# started any more. So any other content begins a stage again. It is OOBE when the template prefix has the machine root's registry already,
+# which the end of GUI-mode Setup gives it: OOBE can begin again at any time, and GUI-mode Setup cannot work in such a template. Else it is
+# GUI-mode Setup. The answer is written down, so that both runners, which start side by side, get the same one.
+wex_setup_stage() {
+    local file=${WEX_SETUP_ETC:-/etc/wineexplorer}/setup/stage stage
+    [ -f "$file" ] || return 0
+    stage=$(tr -d ' \r\n\000' < "$file")
+    case "$stage" in
+        gui|oobe) ;;
+        *)
+            stage=gui
+            [ ! -L "${WEX_SKEL_PFX:-/etc/skel/.wine}/system.reg" ] || stage=oobe
+            echo "The stage of the installation is not known (a power failure?): beginning $stage again." >&2
+            wex_setup_set_stage "$stage" || true ;;
+    esac
+    printf '%s\n' "$stage"
+}
 
 wex_setup_prepare_user() {
     if ! id wexsetup >/dev/null 2>&1; then
@@ -110,11 +140,54 @@ wex_setup_publish() {
     chown root:root -- "$temp" && chmod 0644 -- "$temp" && mv -T -- "$temp" "$etc/$name"
 }
 
+# Build a UTF-16LE Windows Registry Editor Version 5.00 file for HKLM\Software\Microsoft\Windows NT\CurrentVersion
+# RegisteredOwner and RegisteredOrganization from the published owner file. Using a Python writer and UTF-16LE .reg
+# quoting keeps quotes, backslashes, percent signs and Cyrillic/UTF-8 names literal and blocks line/command injection.
+wex_setup_owner_reg() {
+    local owner_file=$1 out_reg=$2
+    [ -f "$owner_file" ] && [ ! -L "$owner_file" ] || return 1
+    python3 -I - "$owner_file" "$out_reg" <<'OWNERREG'
+import sys
+
+owner_file, out_reg = sys.argv[1:3]
+values = {}
+with open(owner_file, 'r', encoding='utf-8', errors='replace') as fh:
+    for line in fh:
+        line = line.rstrip('\r\n')
+        if '=' not in line:
+            continue
+        key, val = line.split('=', 1)
+        if key in ('RegisteredOwner', 'RegisteredOrganization'):
+            values[key] = val.replace('\x00', '')
+
+if not values:
+    sys.exit(1)
+
+def reg_quote(s):
+    return '"' + s.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+lines = [
+    'Windows Registry Editor Version 5.00',
+    '',
+    r'[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows NT\CurrentVersion]',
+]
+for key in ('RegisteredOwner', 'RegisteredOrganization'):
+    if key in values:
+        lines.append('%s=%s' % (reg_quote(key), reg_quote(values[key])))
+lines.append('')
+
+data = '\r\n'.join(lines).encode('utf-16-le')
+with open(out_reg, 'wb') as out:
+    out.write(b'\xff\xfe' + data)
+OWNERREG
+}
+
 # Arguments: diagnostic label, desktop name, done file, resolution, executable and its arguments.
 wex_setup_run() {
     local label=$1 desktop=$2 done_file=$3 resolution=$4
     shift 4
     rm -f -- "$done_file"
+    # The first program makes the template prefix, and with it Wine Mono's installation (wex_wine_overrides).
     # "--" ends su's options: the program's own arguments (setup.exe -newsetup) come after the user, and su parses
     # options anywhere on its command line ("-newsetup" was taken as -n...; found on the installed image)
     su -s /bin/bash -c '
@@ -122,10 +195,10 @@ wex_setup_run() {
         DESKTOP=$2
         DONE_FILE=$3
         LABEL=$4
-        shift 4
+        export WINEDLLOVERRIDES=$5
+        shift 5
         export DISPLAY=:0
         export WINEPREFIX=${WEX_SETUP_PREFIX:-/etc/skel/.wine}
-        export WINEDLLOVERRIDES="winemenubuilder.exe=d"
         export WINEDEBUG=-all
         /usr/local/bin/wine explorer "/desktop=$DESKTOP,$RES" "$@" &
         WINE_PID=$!
@@ -139,5 +212,5 @@ wex_setup_run() {
         sleep 1
         wineserver -k 2>/dev/null || true
         wait "$WINE_PID" 2>/dev/null || true
-    ' -- wexsetup bash "$resolution" "$desktop" "$done_file" "$label" "$@"
+    ' -- wexsetup bash "$resolution" "$desktop" "$done_file" "$label" "$(wex_wine_overrides addons)" "$@"
 }

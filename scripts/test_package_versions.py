@@ -16,11 +16,11 @@ PACKAGE_WINE = ROOT / "installer" / "package-wine.sh"
 BUILD_ISO = ROOT / "installer" / "build-iso.sh"
 BUILD_TEST_ISO = ROOT / "installer" / "tests" / "build-test-iso.sh"
 
-# What the packages of the last shipped batch depend on (batch 1268). An installed machine without a network cannot get anything
+# What the packages of the last shipped batch depend on (batch 1273). An installed machine without a network cannot get anything
 # else: dpkg leaves the package unpacked, as in batch 1269's check. A name may leave these lists, none may join them. What is new
 # goes into Recommends and the image's package list, and the scripts manage without it.
 SESSION_DEPENDS = (
-    "wineexplorer, wexcomp, acl, logrotate, libcap2-bin, locales, lightdm, lightdm-gtk-greeter, "
+    "wineexplorer, wexcomp, acl, logrotate, libcap2-bin, libpam0g, libpam-runtime, libsodium23, locales, lightdm, lightdm-gtk-greeter, "
     "accountsservice, xterm, xorg, xserver-xorg-video-all, xserver-xorg-input-all, x11-xserver-utils, "
     "x11-utils, xdotool, libfdisk1, libblkid1, ncurses-bin, desktop-base, python3, python3-dbus, "
     "python3-gi, vulkan-tools, winetricks, cabextract, zenity, pkexec, xvfb, xauth"
