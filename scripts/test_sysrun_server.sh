@@ -11820,9 +11820,19 @@ X1P="$ROOT/probes/x1probe64.exe"
 [ -x "$X1P" ] || x86_64-w64-mingw32-gcc -O2 -Wall -o "$X1P" "$SRC/scripts/x1-sync-probe.c" -ladvapi32 -lntdll ||
     fail "s0_xsync_ntsync: cannot build the probe"
 X1SD='D:(A;;GA;;;SY)(A;;GA;;;AU)'
-s0_wine "$X1P" event WexX1N manual 0 "$X1SD" 120 >/dev/null 2>&1 &
-s0_wine "$X1P" event WexX1N2 manual 0 "$X1SD" 120 >/dev/null 2>&1 &
-sleep 4
+rm -f "$ROOT/x1-hold-WexX1N.out" "$ROOT/x1-hold-WexX1N2.out"
+s0_wine "$X1P" event WexX1N manual 0 "$X1SD" 120 >"$ROOT/x1-hold-WexX1N.out" 2>&1 & X1NP1=$!
+s0_wine "$X1P" event WexX1N2 manual 0 "$X1SD" 120 >"$ROOT/x1-hold-WexX1N2.out" 2>&1 & X1NP2=$!
+x1n_holders_ready()
+{
+    { grep '^event=' "$ROOT/x1-hold-WexX1N.out" >/dev/null 2>&1 || ! kill -0 "$X1NP1" 2>/dev/null; } &&
+    { grep '^event=' "$ROOT/x1-hold-WexX1N2.out" >/dev/null 2>&1 || ! kill -0 "$X1NP2" 2>/dev/null; }
+}
+until_true 30 x1n_holders_ready || true
+for n in WexX1N WexX1N2; do
+    grep '^event=PASS' "$ROOT/x1-hold-$n.out" >/dev/null 2>&1 ||
+        { cat "$ROOT/x1-hold-$n.out" >&2; fail "x1: $n holder did not create its event"; }
+done
 rm -f "$ROOT/x1-n.out"
 wine_as "$STD" "$X1P" wait WexX1N 20000 0 > "$ROOT/x1-n.out" 2>/dev/null &
 X1NB=$!
