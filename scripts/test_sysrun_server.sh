@@ -10782,11 +10782,10 @@ BX23S0PID="$(server_pid "$S0U")"
 rm -f "$ROOT/bx23-sync-cm1.go" "$ROOT/bx23-sync-cm1.cont"
 wine_as "$STD" "$BX23P" cancel-mid WexBx23Ov cm1 > "$ROOT/bx23-cm1-cli.out" 2>/dev/null &
 BX23CM=$!
-for i in $(seq 1 100); do grep -q '^server tag=cm1 case=cancel-mid ready=1' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null && break; sleep 0.05; done
-grep -q '^server tag=cm1 case=cancel-mid ready=1' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null || { cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_cancel_mid_write_keeps_framing (not ready)"; }
+until_true 30 grep '^server tag=cm1 case=cancel-mid ready=1' "$ROOT/bx23-WexBx23Ov.out" >/dev/null || { cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_cancel_mid_write_keeps_framing (not ready)"; }
 bx23_stop "$BX23UPID"
 touch "$ROOT/bx23-sync-cm1.go"
-for i in $(seq 1 100); do grep -q '^server tag=cm1 case=cancel-mid cancelled_done=1' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null && break; sleep 0.05; done
+until_true 30 grep '^server tag=cm1 case=cancel-mid cancelled_done=1' "$ROOT/bx23-WexBx23Ov.out" >/dev/null || { bx23_cont; touch "$ROOT/bx23-sync-cm1.cont"; cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_cancel_mid_write_keeps_framing (cancel not done)"; }
 bx23_cont
 touch "$ROOT/bx23-sync-cm1.cont"
 wait "$BX23CM" 2>/dev/null || true
@@ -10803,11 +10802,10 @@ ok bxsrv23_cancel_mid_write_keeps_framing
 rm -f "$ROOT/bx23-sync-nw1.go" "$ROOT/bx23-sync-nw1.cont"
 wine_as "$STD" "$BX23P" nowait-mid WexBx23Ov nw1 > "$ROOT/bx23-nw1-cli.out" 2>/dev/null &
 BX23NW=$!
-for i in $(seq 1 100); do grep -q '^server tag=nw1 case=nowait-mid ready=1' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null && break; sleep 0.05; done
-grep -q '^server tag=nw1 case=nowait-mid ready=1' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null || { cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_nowait_mid_write_no_duplicates (not ready)"; }
+until_true 30 grep '^server tag=nw1 case=nowait-mid ready=1' "$ROOT/bx23-WexBx23Ov.out" >/dev/null || { cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_nowait_mid_write_no_duplicates (not ready)"; }
 bx23_stop "$BX23UPID"
 touch "$ROOT/bx23-sync-nw1.go"
-for i in $(seq 1 100); do grep -q '^server tag=nw1 case=nowait-mid done=1' "$ROOT/bx23-WexBx23Ov.out" 2>/dev/null && break; sleep 0.05; done
+until_true 30 grep '^server tag=nw1 case=nowait-mid done=1' "$ROOT/bx23-WexBx23Ov.out" >/dev/null || { bx23_cont; touch "$ROOT/bx23-sync-nw1.cont"; cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_nowait_mid_write_no_duplicates (nowait not done)"; }
 bx23_cont
 touch "$ROOT/bx23-sync-nw1.cont"
 wait "$BX23NW" 2>/dev/null || true
@@ -10831,13 +10829,11 @@ bx23_poke_case()   # name tag cmd(J|W) from(user|s0) hexbytes
     rm -f "$go"
     wine_as "$STD" "$BX23P" poke-client WexBx23Ov "$tag" "Z:$go" "$pcmd" > "$cli" 2>/dev/null &
     local cp=$!
-    for i in $(seq 1 100); do grep -q '^poke=pre' "$cli" 2>/dev/null && break; sleep 0.05; done
-    grep -q '^poke=pre' "$cli" 2>/dev/null || { cat "$cli" >&2; kill "$cp" 2>/dev/null || true; fail "$name (client not pre)"; }
+    until_true 30 grep '^poke=pre' "$cli" >/dev/null || { cat "$cli" >&2; kill "$cp" 2>/dev/null || true; fail "$name (client not pre)"; }
     python3 "$POKEPY" snapshot "$BX23S0PID" > "$s0b" || fail "$name (s0 snapshot)"
     python3 "$POKEPY" snapshot "$BX23UPID" > "$ub" || fail "$name (user snapshot)"
     touch "$go"
-    for i in $(seq 1 100); do grep -q '^poke=ready' "$cli" 2>/dev/null && break; sleep 0.05; done
-    grep -q '^poke=ready' "$cli" 2>/dev/null || { cat "$cli" >&2; kill "$cp" 2>/dev/null || true; fail "$name (client not ready)"; }
+    until_true 30 grep '^poke=ready' "$cli" >/dev/null || { cat "$cli" >&2; kill "$cp" 2>/dev/null || true; fail "$name (client not ready)"; }
     sleep 0.5
     if [ "$from" = user ]; then send_pid="$BX23UPID"; send_before="$ub"; else send_pid="$BX23S0PID"; send_before="$s0b"; fi
     python3 "$POKEPY" send "$send_pid" "$send_before" "$hex" || { kill "$cp" 2>/dev/null || true; fail "$name (poke send)"; }
@@ -10900,8 +10896,7 @@ ok bxsrv23_rpc_fwd_unread_does_not_hold_stop
 # also when the other client before it was slow (the time runs from this client's request).
 wine_as "$STD" "$BX23P" unread WexBx23Byte unr1 200 > "$ROOT/bx23-unread.out" 2>/dev/null &
 BX23UNR=$!
-for i in $(seq 1 50); do grep -q '^ok unread:' "$ROOT/bx23-unread.out" 2>/dev/null && break; sleep 0.1; done
-grep -q '^ok unread:' "$ROOT/bx23-unread.out" 2>/dev/null || { cat "$ROOT/bx23-unread.out" >&2; fail "bxsrv23_unread_client_allows_other_clients (unread did not connect)"; }
+until_true 30 grep '^ok unread:' "$ROOT/bx23-unread.out" >/dev/null || { cat "$ROOT/bx23-unread.out" >&2; fail "bxsrv23_unread_client_allows_other_clients (unread did not connect)"; }
 bx23_run bxsrv23_unread_client_allows_other_clients flush WexBx23Byte oth1
 line="$(bx23_wait_line WexBx23Byte oth1)" || { cat "$ROOT/bx23-WexBx23Byte.out" >&2; fail "bxsrv23_unread_client_allows_other_clients (no other line)"; }
 ms="$(bx23_ms "$line")"
