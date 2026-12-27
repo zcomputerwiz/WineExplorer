@@ -13428,14 +13428,17 @@ Jobs that several of our programs did each in their own way, with one owner now.
 
 - `dlls/win32u/window.c` (`swp_owner_popups`, `fixup_swp_flags`): as measured on Windows 11,
   - `HWND_TOPMOST`, or a place behind a topmost window, makes all popups of the window topmost, also one that is at its place already;
-  - `HWND_NOTOPMOST` takes the mark from the window, its popups and their popups, in the order they have, also when only a popup has it; for a popup of a topmost owner it takes it from the
-    owner first, and so from the whole family. An owner of another thread is not waited for.
+  - `HWND_NOTOPMOST`, or a place behind an ordinary window for one that is topmost, takes the mark from the window, its popups and their popups, in the order they have, also when only a popup has it; for a popup of a topmost owner it takes it from the
+    owner first, and so from the whole family.
+  - An owner of another thread is not waited for, since it may hang. So the popup is still topmost until both threads have looked at their messages (on Windows it
+    is not when the call returns), and it stays topmost with an owner that hangs for good.
   - A popup that is put directly above its owner no longer goes behind a topmost window that comes before the owner.
   An internal flag of `SetWindowPos` (`SWP_WINE_WITH_OWNER`) tells a popup that moves with its owner; it is taken out before any message.
 - `server/window.c` (`link_window`): a window behind a topmost one is topmost, whatever comes after it (this replaces the rule of B408 for a window's own popup); with `HWND_NOTOPMOST` a popup is
-  not kept above a topmost owner, which follows.
+  not kept above a topmost owner, which follows. For a child window `WS_EX_TOPMOST` is a bit without effect, as on Windows 11: no place in the order sets or clears it, `HWND_TOP` puts a child
+  before one that has it, and it does not spread to the next one.
 - `server/window.c` (`get_desktop_window`): the data of the desktop's and the message windows' parent are cleared as a whole. `sizeof(info)` was the size of a pointer, so `GWLP_USERDATA` of
   such a window was 0x55555555 when no `explorer.exe` had set it.
-- Not changed: a window that is directly behind a topmost one already stays as it is (Wine's own test expects that; Windows 11 marks a visible one), `HWND_BOTTOM` and a place behind another
+- Not changed: a window that is directly behind a topmost one already stays as it is (Wine's own test expects that; Windows 11 marks a visible one), `HWND_BOTTOM`, and a popup behind another
   program's window (BINT-147), and `HWND_NOTOPMOST` for a popup without the mark, which on Windows 11 can take it from the popup beside it.
-- Test: `dlls/user32/tests/win.c`: `test_topmost_popups` (new; 34 sequences, visible and hidden; passes on Windows 11 in 64 and 32 bit), and 19 `todo_wine` are gone.
+- Test: `dlls/user32/tests/win.c`: `test_topmost_popups` (new; 36 sequences, visible and hidden), `test_topmost_owner_thread` and `test_topmost_children` (new; all pass on Windows 11 in 64 and 32 bit), and 19 `todo_wine` are gone.
