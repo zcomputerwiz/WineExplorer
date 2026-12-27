@@ -13421,3 +13421,10 @@ Jobs that several of our programs did each in their own way, with one owner now.
   system's color for a default text color too; before it gave `CLR_DEFAULT`.
 - `dlls/comctl32/listview.c` (`LISTVIEW_DrawGroupHeaders`, ours): on a dark window the headings of the groups are in the text color of the list, and their line fades to the window's color, not to white.
 - Test: `dlls/comctl32/tests/rebar.c` (`test_colors`), `dlls/comctl32/tests/listview.c` (`test_group_header_color`), `scripts/wexbuild-root/x11-open-window-colors.sh`.
+
+## comctl32: a tooltip follows the system colors (BINT-149, Wine branch `claude/tooltip-colors`, 2026-12-27)
+
+- `dlls/comctl32/tooltips.c`: a tooltip took the system's colors when it was made and with WM_SETTINGCHANGE only. It takes them at WM_SYSCOLORCHANGE and WM_THEMECHANGED too, and colors that the program
+  has set (`TTM_SETTIPBKCOLOR`, `TTM_SETTIPTEXTCOLOR`) stay; before, WM_SETTINGCHANGE replaced them. Measured on Windows 11: version 5 follows at once, a program's own colors stay in 5 and 6.
+- Different from Windows 11: there version 6 keeps the colors it was made with, but its tips are drawn by the theme, which Windows 11 always has. Ours follows, because version 6 also runs without a visual style here.
+- Test: `dlls/comctl32/tests/tooltips.c` (`test_system_colors`).
