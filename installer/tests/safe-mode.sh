@@ -479,6 +479,9 @@ start_vm() { "${V[@]}" start "$TEST" "${START_ARGS[@]}" >/dev/null || fail "QEMU
 shot() { "${V[@]}" shot "$TEST" "$OUT/$PHASE-$1.png" >/dev/null; }
 screen_sum() { "${V[@]}" shot "$TEST" >/dev/null 2>&1; md5sum < "$STATE/screen.ppm"; }
 wait_text() { "${V[@]}" wait "$TEST" "$1" --timeout "$2" >/dev/null; }
+# The Run dialog in a Wayland session, which the window probe cannot see: by any of its texts, since the OCR now and then misses the
+# first line of an open dialog (b1275g)
+run_dialog_shows() { wait_text "Type the name" 15 || wait_text "and Wine will open" 5 || wait_text "Browse" 5; }
 
 open_menu() {
     # Vintner Boot's menu shows while Shift is held on BIOS (its GRUB's keystatus --shift, then no timeout) and after a
@@ -1508,7 +1511,7 @@ shell_keys_check() {   # shell_keys_check x11|wayland|xwayland: with a Linux pro
     sleep 3
     shot program
     "${V[@]}" key "$TEST" meta_l-r >/dev/null
-    wait_text "Type the name" 20 || { shot no-run; fail "Win+R with the Linux program on the keyboard did not open Run"; }
+    run_dialog_shows || { shot no-run; fail "Win+R with the Linux program on the keyboard did not open Run"; }
     shot run
     "${V[@]}" key "$TEST" esc >/dev/null
     sleep 2
@@ -1573,7 +1576,7 @@ phase_waylandshellrestart() {   # see the header: Notepad survives the shell's r
     desktop 600
     expect_compositor
     "${V[@]}" key "$TEST" meta_l-r >/dev/null
-    wait_text "Type the name" 20 || { shot no-run; fail "Win+R did not open Run"; }
+    run_dialog_shows || { shot no-run; fail "Win+R did not open Run"; }
     "${V[@]}" type "$TEST" "notepad"
     "${V[@]}" key "$TEST" ret >/dev/null
     wait_text "Untitled - Notepad" 60 || { shot no-notepad; fail "Notepad did not open"; }
