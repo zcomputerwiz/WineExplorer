@@ -11,6 +11,7 @@
 #include <windows.h>
 
 #include "wine/debug.h"
+#include "startpipe.h"
 #include "toastpipe.h"
 #include "toasts.h"
 
@@ -255,4 +256,5 @@ void toasts_start( HWND window, UINT message )
 {
     if (!toast_pipe_start( window, message )) WARN( "programs cannot show notifications\n" );
     else toast_window = window;
+    start_pipe_start();
 }

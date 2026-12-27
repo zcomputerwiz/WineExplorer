@@ -6,8 +6,9 @@ session 0 did not start, no logon got a desktop, and setup stopped at the empty 
 
 **The rule:** a file of the system is made beside the old one, with its owner, mode and capabilities, is written to the disk (fsync), takes
 the old one's name (rename), and the folder is written to the disk. After a cut there is the old file or the new one, whole.
-`wex_put_file` and `wex_put_ready` in `scripts/lib/wex-common.sh` do this; `scripts/test_wex_common.sh` fails when setup writes in
-place again. Where others can write to the folder (the machine root: the system group), the new file is made in a folder that only
+`wex_put_file`, `wex_put_output` (what a command prints becomes the file) and `wex_put_ready` in `scripts/lib/wex-common.sh` do this, and
+`atomic_write` and `put_ready` in `scripts/wexcommon.py`; `scripts/test_wex_common.sh` fails when setup writes in
+place again, and `scripts/test_put_whole.sh` stops every script that uses them at each of its steps. Where others can write to the folder (the machine root: the system group), the new file is made in a folder that only
 root can write (`WEX_PUT_STAGE`: the backup folder beside the machine root). It arrives as root's, readable only; the permission pass gives
 it its owner. With a machine root on a file system of its own this last case is a copy, not a rename.
 
@@ -20,14 +21,14 @@ it its owner. With a machine root on a file system of its own this last case is 
 | `/etc/wineexplorer/accounts.map`, `.accounts.initialized` | `wex-accounts` | whole, with fsync | unchanged |
 | `wex-is-admin`, `wex-sysrun`, `wex-accounts`, `wex-accountsd` in `/usr/local/libexec/wineexplorer` | setup | in place; `wex-sysrun` got its capability afterwards | whole, the capability before the rename |
 | `wex-accounts-blank-reconcile`, `wex-blank-pam.sh`, units in `/lib/systemd/system` | dpkg; setup only from a source checkout | dpkg whole; setup in place | whole |
-| drop-ins for another machine root or group (`wex-gpupdate.path.d`, `wex-domain-join.socket.d`) | setup, never on an ordinary installation | in place | whole |
+| drop-ins for another machine root or group (`wex-session0.service.d`, `wex-gpupdate.path.d`, `wex-domain-join.socket.d`) | setup, never on an ordinary installation | in place | whole |
 | `/etc/pam.d/lightdm`, `lightdm-autologin` (Safe Mode and domain lines) | the package's `postinst` | lines removed with `sed -i`, then added one by one with `>>`: a cut left a logon without them, which lets everybody log on in Safe Mode | whole, and only when something changes |
 | `/etc/pam.d/lightdm` (empty passwords) | `wex-blank-pam.sh` | in place (`cat >`) | whole |
 | Debian's PAM profile without `nullok` | `wex-blank-pam.sh` | renamed, no fsync | whole |
-| `/etc/pam.d/common-*` | `pam-auth-update` | Debian's own way | written to the disk afterwards |
+| `/etc/pam.d/common-*` | `pam-auth-update`, called by `wex-pam-update.sh` | Debian's own way | written to the disk afterwards; what a cut leaves is made good by the next run (below) |
 | `/var/lib/AccountsService/users/administrator` | `postinst`, once | in place | whole |
 | `system.reg`, `user.reg`, `userdef.reg` of the machine root | session 0's server | whole, with fsync | unchanged |
-| the same, by setup itself (elevation value, an old migration) | setup, only when no session 0 runs (first installation) | in place | unchanged: not part of an update |
+| the same, by setup itself (elevation value, an old migration) | setup, only when no session 0 runs (first installation) | in place, or renamed without fsync | whole |
 | `/etc/skel/.wine/user.reg` (template of new accounts) | setup, `personalize-prefix.sh` | in place | whole |
 | `/etc/skel/.wine/.update-timestamp` | setup | in place | whole |
 | links: `dosdevices/z:` of the machine root and the template | setup | removed, then made | replaced by a rename |
@@ -37,6 +38,36 @@ it its owner. With a machine root on a file system of its own this last case is 
 | accounts and groups | `useradd`, `usermod`, `gpasswd` | their own way, whole | on the disk before setup ends |
 | the packages' own files | dpkg | whole for each file | unchanged |
 
+Outside an update the same rule holds for `system.reg` and the saved control sets (`wex-lastgood`), `/etc/locale.gen`, `ntbtlog.txt`, the lists of
+Group Policy, `smb.conf`, `krb5.conf` and `nsswitch.conf` at a domain join, a user's `~/.dmrc`, `/etc/default/keyboard` and `/etc/default/locale`,
+the receipts, caches and journal of `wex-components`, and the stage of an installation (`/etc/wineexplorer/setup/stage`). An installation whose stage
+file is empty all the same begins OOBE again when the template prefix is linked to the machine root, else GUI-mode Setup (`wex_setup_stage`).
+
+**Copies on purpose.** `wex-lastgood` and `wex-pam-update.sh` are the way back after an update that was cut off, whose files can come from two
+versions, so they need no other file of ours; `wex-blank-pam.sh` is installed where the library is not; `personalize-prefix.sh` is also used as a
+single file in lab guests; `wex-bootmode` is asked by the boot-mode generator and PAM, and writes only to `/run`.
+
+## `pam-auth-update` that is cut off
+
+`pam-auth-update` replaces five files one after the other, and after each one its own record of it in `/var/lib/pam`. Two gaps outlast a restart
+(found with BXSRV-12, whose profile is new; both keep every logon working, and nothing reports them):
+
+1. **The file is new, its record is old.** The next run takes the difference for an administrator's change and leaves all five files alone, for
+   good. In the measured case `common-auth` had the line of `pam_wexprotect` and the other files did not, so protected data stayed unbound.
+2. **The list of offered profiles (`seen`) is written before the first file.** After a cut there the new profile counts as offered and not wanted.
+
+`wex-pam-update.sh` stands before it in the package's scripts, in `wex-blank-pam.sh`, and in the domain join and leave (there gap 1 would keep
+winbind out, also when the join is repeated).
+
+- **Gap 1.** The new record is still there under its first name. When it has its content (the program was killed), the second rename is finished. After
+  a power cut it is mostly empty: ext4 writes the data of a file at once when the file is renamed over another one, and the record is not renamed yet.
+  Then the common file of before the run is put back from a copy in `/var/lib/pam`, which was on the disk before the run began, and the run starts
+  again. A common file that was changed after the cut is left alone.
+- **Gap 2.** A mark is on the disk while our profile is put in the first time. A run that finds it asks for the profile by name.
+
+It never uses `--force`: files that an administrator changed are left alone as before. `scripts/test_protect_package.sh` stops the program at each of its renames, also
+with the record emptied. A test that writes the whole disk before the cut does not show the empty record.
+
 ## A `sysrun.conf` that is cut off
 
 Setup reads two choices from the old file: the administrators' group and the built-in Administrator. Before it asks the shared reader
@@ -45,7 +76,8 @@ Setup reads two choices from the old file: the administrators' group and the bui
 end missing (`wex_sysrun_conf_cut_off`), in a plain file of root that nobody else can write. Then the file is made anew, with the two choices
 from what is left of it, else from `accountsd.conf`, else the defaults (`sudo`, `administrator`), and setup and the journal
 (`wex-setup-machine`) say so. **Everything else is refused as before:** a whole file with a wrong line, a file that somebody else owns or can
-write, a link.
+write, a link. The scripts that ask for the machine root (`wex_machine_root`) take no line without its end either, and other values only from
+the shared reader (`wex_sysrun_value`).
 
 ## A session 0 that does not run
 

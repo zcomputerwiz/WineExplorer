@@ -1,5 +1,7 @@
 # WineExplorer handoff — current entry point
 
+What was begun and is not finished, in one list: [OPEN_STEPS.md](OPEN_STEPS.md) (2026-12-26).
+
 ## Unified development baseline (2026-11-01)
 
 Development test automation: [WEXDEV.md](WEXDEV.md) documents
@@ -68,7 +70,7 @@ the earlier 11.20 pin.
      - B112 on a fresh image.
      - Program start and Edge/Copilot sign-in after a components install on the 158 pins (not re-checked since the
        pin move).
-  3. B108: the Edge MSI run by a user (not through the components) still fails: a system tier question (what a
+  3. (Shipped since: the MSI's steps run as SYSTEM, batch 1262.) B108: the Edge MSI run by a user (not through the components) failed: a system tier question (what a
      session's services see of the session's processes). [session 0: the cross-server design,
      `docs/SESSION0_CROSS_SERVER.md`; Windows' rule that a deferred custom action without impersonation runs as
      LocalSystem is the other half]
@@ -190,10 +192,10 @@ Guest cursor images changed correctly during the original fault; a driver/hyperv
 
 ## Remaining work / next pickup
 
-1. Linux Applications menu icons/categories and pinned/MFU integration. Current menu is a flat, dynamically refreshed list capped at 512 entries.
-2. Linux tray icons (StatusNotifierItem) and notifications; see DBUS_PLAN.md.
+1. Linux Applications menu icons/categories and pinned/MFU integration. Current menu is a flat, dynamically refreshed list capped at 512 entries (`OPEN_STEPS.md` OS-3).
+2. Notifications of Linux programs (OS-5); tray icons are done (TRAY_SNI.md).
 3. Launch and verify a real Steam/Proton application using its independent runtime/prefix. Native Linux hosting is verified; this continuation did not exercise a Proton application in WineExplorer-VM.
-4. Multi-monitor work areas/struts, foreign-window grouping and shell-crash recovery (B120: the X11 session starts the shell again, `wex_run_shell`, and a new explorer takes over the desktop; programs on the virtual desktop lose their windows; the Wayland session script does not restart it yet). A session-wide Gamescope bridge is not implemented. Native Wayland window management exists only as the opt-in `wexcomp` session (L1/L2 accepted on VMs; X11 stays the default): AUTO adoption of Wayland-native windows is disabled, and hotkeys, session lock, greeter, output management, the `CS_DROPSHADOW` gap, live scaling at 150% and physical-hardware runs are open (see WAYLAND_PLAN.md, WAYLAND_L2.md).
+4. Struts (several monitors are done on X11), foreign-window grouping and shell-crash recovery (B120: the X11 session starts the shell again, `wex_run_shell`, and a new explorer takes over the desktop; programs on the virtual desktop lose their windows; the Wayland session script restarts it too). A session-wide Gamescope bridge is not implemented. Native Wayland window management exists only as the opt-in `wexcomp` session (L1/L2 accepted on VMs; X11 stays the default): what is open there is section 7 of `OPEN_STEPS.md`.
 5. Accelerated/per-hypervisor graphics and physical-output tests need suitable hardware. The VM currently reports CPU Vulkan; nested Gamescope output resizing is not evidence of changing physical scanout.
 6. WebView2 remains a separate lab. A positive baseline-Wine test on ProtonExplorer-VM used a per-app Windows 7 override for `msedgewebview2.exe` plus SwiftShader. Do not infer accelerated rendering or shell integration from it; see WEBVIEW2.md for exact provenance and remaining tests.
 7. Chromium fresh-prefix navigation, WebGL1/2 fixture and front presentation now pass on the combined development build, alongside the desktop/Start menu/Notepad/File Explorer smoke checks. The retained v11 Wine driver bridge fixes the otherwise white browser surface. See DEVELOPMENT_VALIDATION_20261101.md. Lowbox/MIC/broker enforcement and full installer/login acceptance remain separate from this functional result.

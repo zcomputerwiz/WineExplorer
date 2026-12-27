@@ -57,6 +57,26 @@ compute_package_versions()
 }
 
 compute_package_versions
+
+# /usr/lib/wineexplorer/release: which WineExplorer is installed, in the style of os-release. src/dlls/wexhost/release.c reads it
+# (WexReleaseGet) for whoever shows the version. RELEASE_STAGE becomes empty with the first release; only the owner decides that.
+# WEX_BUILD is the batch's number, set where the images are made; without it the file has no BUILD.
+RELEASE_STAGE="Preview"
+WEX_BUILD="${WEX_BUILD:-}"
+if [ -n "$WEX_BUILD" ] && [[ ! "$WEX_BUILD" =~ ^[0-9]{1,8}$ ]]; then
+    echo "ERROR: Invalid WEX_BUILD (digits only, at most 8): $WEX_BUILD" >&2
+    exit 1
+fi
+print_release()
+{
+    printf 'NAME="WineExplorer"\nVERSION="%s"\nSTAGE="%s"\n' "$SESSION_VERSION_BASE" "$RELEASE_STAGE"
+    [ -z "$WEX_BUILD" ] || printf 'BUILD="%s"\n' "$WEX_BUILD"
+    printf 'PACKAGE_VERSION="%s"\n' "$SESSION_VERSION"
+}
+if [ "${1:-}" = "--print-release" ]; then
+    print_release
+    exit 0
+fi
 if [ "${1:-}" = "--print-versions" ]; then
     printf 'wineexplorer=%s\nwineexplorer-session=%s\n' "$WINE_VERSION" "$SESSION_VERSION"
     exit 0
@@ -270,13 +290,21 @@ set -e
 if [ "$1" = "configure" ] && command -v fc-cache >/dev/null 2>&1; then
     fc-cache -f /usr/local/share/fonts
 fi
-if [ "$1" = "configure" ] && [ -d /var/lib/wineexplorer/machine/drive_c/windows/system32 ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
+# the machine root of the last setup; the library is the session package's, which is not there yet at the first installation
+machine_root=/var/lib/wineexplorer/machine
+if [ -r /usr/local/lib/wineexplorer/wex-common.sh ]; then
+    . /usr/local/lib/wineexplorer/wex-common.sh
+    if command -v wex_machine_root >/dev/null 2>&1; then machine_root=$(wex_machine_root); fi
+fi
+if [ "$1" = "configure" ] && [ -d "$machine_root/drive_c/windows/system32" ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
     /usr/local/bin/wex-setup-machine.sh --update
 fi
 exit 0
 EOF
 chmod 755 "$STAGE_WINE/DEBIAN/postinst"
 
+# Recommends: the decoders for what Media Foundation, quartz and the media player play through winegstreamer; without them a file does not open.
+# Not Depends: an update without a network would leave the package unpacked (see the session package below). The image has them in its list.
 cat > "$STAGE_WINE/DEBIAN/control" <<EOF
 Package: wineexplorer
 Version: $WINE_VERSION
@@ -285,6 +313,7 @@ Priority: optional
 Architecture: amd64
 Maintainer: WineExplorer Team <wineexplorer@local>
 Depends: $WINE_DEPS
+Recommends: gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-libav, gstreamer1.0-plugins-ugly
 Description: Wine customized and configured with Windows XP / Server 2003 shell
  This package provides Wine customized as a full desktop environment
  matching the Windows XP and Windows Server 2003 shell experience.
@@ -305,6 +334,10 @@ mkdir -p "$STAGE_SESSION/etc/lightdm/lightdm.conf.d"
 mkdir -p "$STAGE_SESSION/etc/X11/xorg.conf.d"
 mkdir -p "$STAGE_SESSION/lib/systemd/system"
 mkdir -p "$STAGE_SESSION/etc/polkit-1/rules.d"
+
+mkdir -p "$STAGE_SESSION/usr/lib/wineexplorer"
+print_release > "$STAGE_SESSION/usr/lib/wineexplorer/release"
+chmod 644 "$STAGE_SESSION/usr/lib/wineexplorer/release"
 
 # Session launcher and setup runners
 cp "$ROOT_DIR/scripts/wine-explorer-session.sh" "$STAGE_SESSION/usr/local/bin/wine-explorer-session.sh"
@@ -421,6 +454,7 @@ install -D -m644 "$SCRIPT_DIR/polkit/49-wexaccounts.rules" "$STAGE_SESSION/etc/p
 cp "$SCRIPT_DIR/systemd/wex-accounts-blank.service" "$SCRIPT_DIR/systemd/wex-accounts-blank.path" "$STAGE_SESSION/lib/systemd/system/"
 install -D -m755 "$SCRIPT_DIR/blank/wex-accounts-blank-reconcile" "$STAGE_SESSION/usr/local/libexec/wineexplorer/wex-accounts-blank-reconcile"
 install -D -m755 "$SCRIPT_DIR/blank/wex-blank-pam.sh" "$STAGE_SESSION/usr/local/libexec/wineexplorer/wex-blank-pam.sh"
+install -D -m755 "$SCRIPT_DIR/blank/wex-pam-update.sh" "$STAGE_SESSION/usr/local/libexec/wineexplorer/wex-pam-update.sh"
 # system tier session 0 (docs/SYSTEM_TIER_WORK_ORDERS.md); enabled by setup-machine-root.sh with WEX_SESSION0=1 (the
 # default for new installs, below)
 cp "$SCRIPT_DIR/systemd/wex-session0.service" "$SCRIPT_DIR/systemd/wex-session0-services.service" "$STAGE_SESSION/lib/systemd/system/"
@@ -492,6 +526,8 @@ install -D -m755 "$ROOT_DIR/src/wex-appservice-start/wex-appservice-start" \
     "$STAGE_SESSION/usr/local/libexec/wineexplorer/wex-appservice-start"
 install -D -m644 "$SCRIPT_DIR/dbus/session/org.wineexplorer.AppServiceStart1.service" \
     "$STAGE_SESSION/usr/share/dbus-1/services/org.wineexplorer.AppServiceStart1.service"
+# an account's protected data and its password (docs/DPAPI_SECRETS.md 4.9.11): the PAM module, its profile, the logoff step, the domain's part
+bash "$SCRIPT_DIR/stage-protect.sh" "$STAGE_SESSION"
 # /etc overrides the generator's own /usr/lib/systemd/zram-generator.conf, which systemd-zram-generator owns
 install -d "$STAGE_SESSION/etc/systemd" "$STAGE_SESSION/usr/lib/sysctl.d"
 install -m644 "$SCRIPT_DIR/systemd/zram-generator.conf" "$STAGE_SESSION/etc/systemd/zram-generator.conf"
@@ -578,14 +614,14 @@ account_lines lightdm "account requisite pam_exec.so quiet stdout /usr/local/sbi
 account_lines lightdm-autologin "account requisite pam_exec.so quiet /usr/local/sbin/wex-safemode-pam-check.sh autologin" \
     "account requisite pam_exec.so quiet /usr/local/sbin/wex-domain-admit-pam.sh"
 # The start-up check: a start counts once the logon screen is up (Vintner Boot's boot-complete.target waits for it).
-systemctl enable wex-startup-check.service || true
+systemctl enable --no-reload wex-startup-check.service || true
 # Every boot records its mode in /run/wineexplorer/bootmode, where Wine reads it (SafeBoot\Option, SM_CLEANBOOT).
-systemctl enable wex-bootmode-record.service || true
+systemctl enable --no-reload wex-bootmode-record.service || true
 # An ordinary start after failed ones shows "did not start successfully" (a condition skips it on a machine that
 # Vintner Boot did not start).
-systemctl enable wex-failure-check.service || true
+systemctl enable --no-reload wex-failure-check.service || true
 # A Safe Mode logon does not change the account's X11 or Wayland choice (a snapshot before LightDM starts).
-systemctl enable wex-session-choice.service || true
+systemctl enable --no-reload wex-session-choice.service || true
 # The built-in Administrator account (docs/SAFE_MODE_WORKORDER.md C4): created locked, in the administrators' group
 # (E1's admin_group= in sysrun.conf, default sudo). Setup gives it the Administrator password (wex-gui-setup.sh copies
 # root's); until then it cannot log on, and the Welcome screen leaves it out. The AccountsService file makes it a
@@ -615,25 +651,49 @@ if getent passwd administrator >/dev/null 2>&1 && [ ! -e /var/lib/AccountsServic
     rm -f "$new"
 fi
 
-systemctl daemon-reload || true
+# The module that binds an account's protected data to its password, in the common PAM files. When an administrator has changed those by hand
+# pam-auth-update leaves them alone: logons work, and the data stays unbound (docs/DPAPI_SECRETS.md 4.9.11)
+/usr/local/libexec/wineexplorer/wex-pam-update.sh package || true
+for pam in common-auth common-session common-password; do
+    grep -q '^[^#]*pam_wexprotect' /etc/pam.d/$pam 2>/dev/null ||
+        logger -p authpriv.warning -t wineexplorer-session "/etc/pam.d/$pam has no pam_wexprotect line: protected data is not bound to the password as long as one of the three common files has none (see pam-auth-update)" || true
+done
+# A computer that joined its domain before these units were there: what the join does now
+if [ "$(/usr/local/bin/wex-domain-state.sh --kind 2>/dev/null)" = winbind ]; then
+    systemctl enable --no-reload wex-bkrp-key.timer || true
+    systemctl --global enable --no-reload wex-protect-recover.path wex-protect-recover.timer || true
+fi
 # The system locale (wex-locale-gen): en_US.UTF-8, Setup's default, is generated here, so the image is built with it,
 # and so is the machine's own when it differs. The unit generates a locale chosen in Setup at the next start.
 /usr/local/sbin/wex-locale-gen en_US.UTF-8 || true
 /usr/local/sbin/wex-locale-gen || true
-systemctl enable wex-locale-gen.service || true
-systemctl enable wex-textsetup.service wex-setup.service wex-oobe.service || true
-systemctl enable wexprefetchd.socket || true
+systemctl enable --no-reload wex-locale-gen.service || true
+systemctl enable --no-reload wex-textsetup.service wex-setup.service wex-oobe.service || true
+systemctl enable --no-reload wexprefetchd.socket wex-journal-bridge.socket wexksmtuned.service || true
+# The only reload here (each costs seconds on a slow machine), after the last unit is enabled: systemd warns at each start otherwise
+systemctl daemon-reload || true
 systemctl start wexprefetchd.socket || true
-systemctl enable wex-journal-bridge.socket || true
 systemctl start wex-journal-bridge.socket || true
-systemctl enable wexksmtuned.service || true
 systemctl start wexksmtuned.service || true
-if [ "$1" = "configure" ] && [ -d /var/lib/wineexplorer/machine/drive_c/windows/system32 ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
+# (the machine root of the last setup)
+if [ "$1" = "configure" ] && [ -d "$(wex_machine_root)/drive_c/windows/system32" ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
     /usr/local/bin/wex-setup-machine.sh --update
 fi
 exit 0
 EOF
 chmod 755 "$STAGE_SESSION/DEBIAN/postinst"
+# the PAM files name the module no longer when its file goes
+cat > "$STAGE_SESSION/DEBIAN/prerm" <<'EOF'
+#!/bin/sh
+set -e
+if [ "$1" = remove ]; then
+    /usr/local/libexec/wineexplorer/wex-pam-update.sh remove wexprotect || true
+    systemctl --global disable wex-protect-recover.path wex-protect-recover.timer || true
+    systemctl disable --now wex-bkrp-key.timer || true
+fi
+exit 0
+EOF
+chmod 755 "$STAGE_SESSION/DEBIAN/prerm"
 
 # Replaces: matches only the package from before the split, 11.19-wineexplorer1; 11.19+wex...-1 sorts above 11.19-wineexplorer2
 # (said here: a package's control file must not hold comments)
@@ -646,8 +706,8 @@ Section: x11
 Priority: optional
 Architecture: all
 Maintainer: WineExplorer Team <wineexplorer@local>
-Recommends: systemd-zram-generator, console-setup, kbd
-Depends: wineexplorer, wexcomp, acl, logrotate, libcap2-bin, locales, lightdm, lightdm-gtk-greeter, accountsservice, xterm, xorg, xserver-xorg-video-all, xserver-xorg-input-all, x11-xserver-utils, x11-utils, xdotool, libfdisk1, libblkid1, ncurses-bin, desktop-base, python3, python3-dbus, python3-gi, vulkan-tools, winetricks, cabextract, zenity, pkexec, xvfb, xauth
+Recommends: systemd-zram-generator, console-setup, kbd, pipewire, pipewire-pulse, pipewire-alsa, wireplumber, rtkit, alsa-utils, alsa-ucm-conf, cups, cups-client, avahi-daemon, libnss-mdns, ipp-usb
+Depends: wineexplorer, wexcomp, acl, logrotate, libcap2-bin, libpam0g, libpam-runtime, libsodium23, locales, lightdm, lightdm-gtk-greeter, accountsservice, xterm, xorg, xserver-xorg-video-all, xserver-xorg-input-all, x11-xserver-utils, x11-utils, xdotool, libfdisk1, libblkid1, ncurses-bin, desktop-base, python3, python3-dbus, python3-gi, vulkan-tools, winetricks, cabextract, zenity, pkexec, xvfb, xauth
 Replaces: wineexplorer (<< 11.19-wineexplorer2)
 Description: WineExplorer session scripts and desktop configuration
  Session scripts, Xorg configurations, LightDM greeter and systemd setup units

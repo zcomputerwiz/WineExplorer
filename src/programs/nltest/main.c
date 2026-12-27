@@ -143,38 +143,14 @@ static DWORD channel_call( DWORD op, WCHAR *message, DWORD chars )
 /* a field of the engine's answer (wexjoin.h: items separated by "||") */
 #define field wex_join_field
 
-/* the domain of this computer, by its NetBIOS and DNS names: the registry that session 0's services keep */
-static BOOL our_domain( WCHAR *flat, WCHAR *dns, DWORD chars )
-{
-    DWORD size;
-    BOOL ok;
-
-    size = chars * sizeof(WCHAR);
-    ok = !RegGetValueW( HKEY_LOCAL_MACHINE, L"Software\\WineExplorer\\Domain", L"FlatName", RRF_RT_REG_SZ, NULL, flat, &size );
-    size = chars * sizeof(WCHAR);
-    if (RegGetValueW( HKEY_LOCAL_MACHINE, L"Software\\WineExplorer\\Domain", L"Name", RRF_RT_REG_SZ, NULL, dns, &size )) dns[0] = 0;
-    if (!ok) flat[0] = 0;
-    return ok;
-}
-
 /* the domain named on the command line must be ours (none means ours); false: the answer is "no such domain" */
 static BOOL domain_is_ours( const WCHAR *domain )
 {
     WCHAR flat[100] = { 0 }, dns[256] = { 0 };
 
-    if (!our_domain( flat, dns, ARRAY_SIZE(flat) )) return FALSE;
+    if (!wex_joined_domain( flat, ARRAY_SIZE(flat), dns, ARRAY_SIZE(dns) )) return FALSE;
     if (!domain || !domain[0]) return TRUE;
     return !_wcsicmp( domain, flat ) || (dns[0] && !_wcsicmp( domain, dns ));
-}
-
-static BOOL is_this_computer( const WCHAR *computer )
-{
-    WCHAR name[MAX_COMPUTERNAME_LENGTH + 1];
-    DWORD size = ARRAY_SIZE(name);
-
-    if (!computer || !computer[0]) return TRUE;
-    while (*computer == '\\') computer++;
-    return GetComputerNameW( name, &size ) && !_wcsicmp( computer, name );
 }
 
 /* DsGetDcName's flags, in bit order, as NLTEST names them */
@@ -315,7 +291,7 @@ int __cdecl wmain( int argc, WCHAR **argv )
         action_value = value;
     }
     if (!action) { usage(); return 1; }
-    if (!is_this_computer( server ))
+    if (!wex_is_this_computer( server ))
     {
         err( L"I_NetLogonControl failed: Status = 50 0x32 ERROR_NOT_SUPPORTED\n" );
         return 1;

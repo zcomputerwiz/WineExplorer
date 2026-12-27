@@ -36,31 +36,23 @@
 
 #define IDD_MIXER_MAIN            500
 #define IDD_TRAYMASTER            501
+#define IDD_STRIP                 502
+#define IDD_PROPERTIES            503
 
-/* Controls */
-#define IDC_MASTER_BALANCE        1001
-#define IDC_MASTER_VOLUME         1002
-#define IDC_MASTER_MUTE           1003
+/* Controls: a strip of the mixer */
+#define IDC_STRIP_NAME            1001
+#define IDC_STRIP_BALANCE         1002
+#define IDC_STRIP_VOLUME          1003
+#define IDC_STRIP_MUTE            1004
+#define IDC_STRIP_SELECT          1005
+#define IDC_STRIP_LINE            1006
 
-#define IDC_WAVE_BALANCE          1011
-#define IDC_WAVE_VOLUME           1012
-#define IDC_WAVE_MUTE             1013
-
-#define IDC_SYNTH_BALANCE         1021
-#define IDC_SYNTH_VOLUME          1022
-#define IDC_SYNTH_MUTE            1023
-
-#define IDC_CD_BALANCE            1031
-#define IDC_CD_VOLUME             1032
-#define IDC_CD_MUTE               1033
-
-#define IDC_MIC_BALANCE           1041
-#define IDC_MIC_VOLUME            1042
-#define IDC_MIC_MUTE              1043
-
-#define IDC_LINE_BALANCE          1051
-#define IDC_LINE_VOLUME           1052
-#define IDC_LINE_MUTE             1053
+/* Properties */
+#define IDC_PROP_DEVICE           1011
+#define IDC_PROP_PLAYBACK         1012
+#define IDC_PROP_RECORDING        1013
+#define IDC_PROP_OTHER            1014
+#define IDC_PROP_CONTROLS         1015
 
 #define IDC_TRAY_VOLUME_LABEL     1101
 #define IDC_TRAY_VOLUME_SLIDER    1102

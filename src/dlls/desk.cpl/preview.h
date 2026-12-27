@@ -49,9 +49,13 @@ int preview_find_files(const WCHAR *extension, WCHAR paths[][MAX_PATH], int limi
 void preview_init_data(PREVIEW_DATA *data);
 void preview_theme_data(PREVIEW_DATA *data, const WCHAR *path);
 void preview_expand_path(const WCHAR *src, WCHAR *dst);
+void preview_file_filter(HINSTANCE instance, UINT name_id, const WCHAR *pattern, WCHAR *filter);
 void preview_register_class(HINSTANCE hinst);
 void preview_unregister_class(HINSTANCE hinst);
 void preview_update(HWND hwnd_preview, const PREVIEW_DATA *data);
+
+/* theme_page.c: writes the sizes and fonts in use to [Metrics] of a .theme file */
+void theme_page_save_metrics(const WCHAR *path);
 
 /* settings_page.c: the arrangement of several monitors in place of the one monitor picture */
 BOOL settings_draw_monitors(HDC dc, const RECT *rc);

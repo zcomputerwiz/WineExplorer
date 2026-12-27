@@ -1,5 +1,10 @@
 [
  {
+  "path": "src/dlls/access.cpl/applet.ico",
+  "kind": "copy",
+  "source": "reactos/dll/cpl/access/resources/applet.ico"
+ },
+ {
   "path": "wine/dlls/comctl32/idi_dragarrow.ico",
   "kind": "draw",
   "source": "drawn by scripts/open_assets.py"
@@ -16,21 +21,18 @@
  },
  {
   "path": "src/dlls/devmgr/icons/21.ico",
-  "kind": "wanted",
-  "source": "placeholder",
-  "wanted": "Device Manager class icon: IEEE 1394 Bus host controllers, 16/32 px"
+  "kind": "draw",
+  "source": "drawn by scripts/open_pictures.py"
  },
  {
   "path": "src/dlls/devmgr/icons/22.ico",
-  "kind": "wanted",
-  "source": "placeholder",
-  "wanted": "Device Manager class icon: Infrared devices and Modems, 16/32 px"
+  "kind": "draw",
+  "source": "drawn by scripts/open_pictures.py"
  },
  {
   "path": "src/dlls/devmgr/icons/25.ico",
-  "kind": "wanted",
-  "source": "placeholder",
-  "wanted": "Device Manager class icon: Smart card readers, 16/32 px"
+  "kind": "draw",
+  "source": "drawn by scripts/open_pictures.py"
  },
  {
   "path": "src/dlls/devmgr/icons/41.ico",
@@ -188,6 +190,11 @@
   "source": "reactos/dll/shellext/netshell/res/netshell.ico"
  },
  {
+  "path": "src/dlls/nusrmgr.cpl/nusrmgr.ico",
+  "kind": "copy",
+  "source": "wine/dlls/shell32/resources/users.ico"
+ },
+ {
   "path": "src/dlls/powercfg.cpl/batt.ico",
   "kind": "copy",
   "source": "reactos/dll/cpl/powercfg/resources/batteryfull.ico"
@@ -214,9 +221,8 @@
  },
  {
   "path": "src/dlls/sysdm.cpl/windows.bmp",
-  "kind": "wanted",
-  "source": "placeholder",
-  "wanted": "the product logo on System Properties > General"
+  "kind": "mark",
+  "source": "assets/art/mark-glass.svg"
  },
  {
   "path": "src/dlls/timedate.cpl/timedate.ico",
@@ -227,6 +233,11 @@
   "path": "src/dlls/timedate.cpl/world.bmp",
   "kind": "copy",
   "source": "reactos/dll/cpl/timedate/resources/world.bmp"
+ },
+ {
+  "path": "src/programs/eventvwr/eventvwr.ico",
+  "kind": "copy",
+  "source": "wine/programs/mmc/mmc.ico"
  },
  {
   "path": "src/dlls/wexres/batt.ico",
@@ -330,9 +341,8 @@
  },
  {
   "path": "src/dlls/wexres/net_wireless.ico",
-  "kind": "wanted",
-  "source": "placeholder",
-  "wanted": "wireless network adapter (antenna), 16/32/48 px"
+  "kind": "draw",
+  "source": "drawn by scripts/open_pictures.py"
  },
  {
   "path": "src/dlls/wexres/net_xmit.ico",
@@ -351,38 +361,28 @@
  },
  {
   "path": "src/dlls/msgina/res_power/flag.bmp",
-  "kind": "wanted",
-  "source": "wine/dlls/user32/resources/oic_winlogo.ico (interim)",
-  "wanted": "Turn off / Log Off dialog logo, 48 x 40 on the title band blue (0,52,166); until then Wine's logo"
+  "kind": "mark",
+  "source": "assets/art/mark-glass.svg"
  },
  {
   "path": "src/dlls/wexsearch/rover.bmp",
-  "kind": "wanted",
-  "source": "placeholder",
-  "wanted": "Search Companion still character (shown when no animated character is installed), 56 x 68, magenta background"
+  "kind": "draw",
+  "source": "drawn by scripts/open_pictures.py"
  },
  {
   "path": "src/dlls/wexres/start.ico",
-  "kind": "wanted",
-  "source": "wine/dlls/user32/resources/oic_winlogo.ico (interim)",
-  "wanted": "Start button logo, 16/24/32/48 px; until then Wine's logo"
+  "kind": "mark",
+  "source": "assets/art/mark-glass.svg"
  },
  {
   "path": "src/dlls/wexres/startflag.bmp",
-  "kind": "wanted",
-  "source": "wine/dlls/user32/resources/oic_winlogo.ico (interim)",
-  "wanted": "Start button logo as a 25 x 20 bitmap on black (the Start button draws it); until then Wine's logo"
+  "kind": "mark",
+  "source": "assets/art/mark-glass.svg"
  },
  {
   "path": "src/dlls/wexres/volume.ico",
   "kind": "copy",
   "source": "reactos/dll/shellext/stobject/resources/3.ico"
- },
- {
-  "path": "src/dlls/wexres/wzcui.bmp",
-  "kind": "wanted",
-  "source": "placeholder",
-  "wanted": "wireless network list strip, 8 x 16 px: checkbox off, checkbox on, access point, access point preferred (blue ring), access point unavailable (red X), ad hoc, ad hoc preferred, ad hoc unavailable"
  },
  {
   "path": "src/programs/logonui/bottomstrip.bmp",
@@ -431,9 +431,8 @@
  },
  {
   "path": "src/programs/logonui/logo.bmp",
-  "kind": "wanted",
-  "source": "wine/dlls/user32/resources/oic_winlogo.ico (interim)",
-  "wanted": "Welcome screen logo, 137 x 86 on the panel blue (90,126,220); until then Wine's logo"
+  "kind": "mark",
+  "source": "assets/art/mark-glass.svg"
  },
  {
   "path": "src/programs/logonui/shine.bmp",
@@ -526,5 +525,85 @@
   "source": "Noto Sans Math 3.000, glyph uni229E (notofonts/notofonts.github.io 55773c3e, fonts/NotoSansMath/unhinted/ttf/NotoSansMath-Regular.ttf)",
   "license": "SIL OFL 1.1, Copyright 2022 The Noto Project Authors (https://github.com/notofonts/math); the derived font is OFL; notice installed as OFL-noto-sans-math.txt beside it",
   "note": "the Windows-key notation \u229e (U+229E SQUARED PLUS) at U+F23F, scaled into Seagull's icon box by scripts/seagull_key_notation.py; not drawn or traced from any Windows art"
+ },
+ {
+  "path": "src/programs/wupdmgr/wupdmgr.ico",
+  "kind": "draw",
+  "source": "drawn by scripts/generate-update-icons.py",
+  "license": "GPL-2.0-or-later, Copyright 2026 WineExplorer contributors",
+  "note": "original blue arrow shield for Windows Update (also copied to wuaucpl.cpl/wuaucpl.ico and sysdm.cpl/update_main.ico)"
+ },
+ {
+  "path": "src/dlls/wuaucpl.cpl/wuaucpl.ico",
+  "kind": "draw",
+  "source": "drawn by scripts/generate-update-icons.py",
+  "license": "GPL-2.0-or-later, Copyright 2026 WineExplorer contributors"
+ },
+ {
+  "path": "src/dlls/wuaucpl.cpl/update_ok.ico",
+  "kind": "draw",
+  "source": "drawn by scripts/generate-update-icons.py",
+  "license": "GPL-2.0-or-later, Copyright 2026 WineExplorer contributors"
+ },
+ {
+  "path": "src/dlls/wuaucpl.cpl/update_warn.ico",
+  "kind": "draw",
+  "source": "drawn by scripts/generate-update-icons.py",
+  "license": "GPL-2.0-or-later, Copyright 2026 WineExplorer contributors"
+ },
+ {
+  "path": "src/dlls/wuaucpl.cpl/update_off.ico",
+  "kind": "draw",
+  "source": "drawn by scripts/generate-update-icons.py",
+  "license": "GPL-2.0-or-later, Copyright 2026 WineExplorer contributors"
+ },
+ {
+  "path": "src/dlls/sysdm.cpl/update_main.ico",
+  "kind": "draw",
+  "source": "drawn by scripts/generate-update-icons.py",
+  "license": "GPL-2.0-or-later, Copyright 2026 WineExplorer contributors"
+ },
+ {
+  "path": "src/dlls/sysdm.cpl/update_ok.ico",
+  "kind": "draw",
+  "source": "drawn by scripts/generate-update-icons.py",
+  "license": "GPL-2.0-or-later, Copyright 2026 WineExplorer contributors"
+ },
+ {
+  "path": "src/dlls/sysdm.cpl/update_warn.ico",
+  "kind": "draw",
+  "source": "drawn by scripts/generate-update-icons.py",
+  "license": "GPL-2.0-or-later, Copyright 2026 WineExplorer contributors"
+ },
+ {
+  "path": "src/dlls/sysdm.cpl/update_off.ico",
+  "kind": "draw",
+  "source": "drawn by scripts/generate-update-icons.py",
+  "license": "GPL-2.0-or-later, Copyright 2026 WineExplorer contributors"
+ },
+ {
+  "path": "src/dlls/stobject/update_ready.ico",
+  "kind": "draw",
+  "source": "drawn by scripts/generate-update-icons.py",
+  "license": "GPL-2.0-or-later, Copyright 2026 WineExplorer contributors"
+ },
+ {
+  "path": "src/dlls/stobject/update_warn.ico",
+  "kind": "draw",
+  "source": "drawn by scripts/generate-update-icons.py",
+  "license": "GPL-2.0-or-later, Copyright 2026 WineExplorer contributors"
+ },
+ {
+  "path": "src/dlls/stobject/update_off.ico",
+  "kind": "draw",
+  "source": "drawn by scripts/generate-update-icons.py",
+  "license": "GPL-2.0-or-later, Copyright 2026 WineExplorer contributors"
+ },
+ {
+  "path": "assets/art/mark-boat.svg",
+  "kind": "art",
+  "source": "drawn for this project, from nothing",
+  "license": "GPL-2.0-or-later, Copyright 2026 WineExplorer contributors",
+  "note": "the mark that is to follow the present one (MARK in scripts/open_assets.py)"
  }
 ]

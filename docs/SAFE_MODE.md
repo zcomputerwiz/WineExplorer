@@ -366,8 +366,8 @@ until that branch is merged together with the E1 work (B8). The shell part is in
 
 **The desktop** (`src/dlls/wexshell`). Explorer paints black instead of the wallpaper, with "Safe Mode" in white in
 the four corners of the work area and "WineExplorer (Wine <version>)" centred on the top row, in the window title
-font, smoothed. It takes Safe Mode from `SM_CLEANBOOT`, or from the session's `WEXMODE` while the Wine branch is not
-merged. Before the taskbar starts it shows a Yes/No message box titled "Desktop", in WineExplorer's own words, with
+font, smoothed. It takes Safe Mode from `SM_CLEANBOOT`, or from the session's `WEXMODE` when the key is
+missing (`src/include/wexsafemode.h`, for wexhost, logonui and User Accounts too). Before the taskbar starts it shows a Yes/No message box titled "Desktop", in WineExplorer's own words, with
 Yes as the default; the desktop icons wait for the answer. Yes goes on; No logs off, until a restore tool can take
 the place of XP's System Restore (owner decision 2). Safe Mode with Command Prompt starts no Explorer, so it shows
 neither.
@@ -380,7 +380,8 @@ its command has ended, as on XP.
 Welcome screen, in any start, the first Ctrl+Alt+Delete changes nothing and the second shows XP's "Log On to Windows"
 dialog on a black screen; in Safe Mode "Safe Mode" stands in the four corners and the version line at the top, as on
 the Safe Mode desktop. The dialog has XP's measured size and place, WineExplorer's own banner, the last user's name
-filled in and the focus on Password; Options >> adds Shut Down..., Cancel goes back to the Welcome screen. The name
+filled in and the focus on Password; Options >> adds Shut Down..., Cancel goes back to the Welcome screen (with the
+classic logon chosen in User Accounts there is none: the dialog comes at once, and again after Cancel). The name
 is typed in any case, so the Administrator logs on in a normal start and a hidden account in any start; root, system
 and locked accounts, a wrong password and a password typed for an account without one get XP's "Logon Message".
 msgina.dll shows the dialog and logonui.exe does the logon through LightDM, so PAM checks the password as for a tile

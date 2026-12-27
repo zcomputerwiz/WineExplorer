@@ -105,6 +105,7 @@ struct client
     BOOL            overflowed;     /* its control queue went over BROKER_CLIENT_CONTROL: the client is ended */
     ULONG           pid;            /* the pipe's client process, as the server recorded it at connect */
     struct process *proc;           /* set at connect (relay_client_attach) */
+    BOOL            elevated;       /* the token bound to its pipe: it may open services, not host or launch */
     BOOL            packaged;
     WCHAR           full_name[WEX_RECORD_FULL_NAME_MAX + 1];
     WCHAR           family[WEX_RECORD_FULL_NAME_MAX + 1];
