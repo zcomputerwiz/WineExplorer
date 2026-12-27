@@ -39,3 +39,4 @@ Measured on 2026-12-26 with `Add-AppxPackage` and packages of our own (one progr
 - For every user there is no such lock, and files without a record have to be removed by hand (BXAML-140).
 - An application of a package for every user that runs in another user's session is not seen (BXAML-137): the package is replaced under it.
 - What the installer window of Windows does with an application that runs was not measured.
+- An application can write into the folder of its own package here, which Windows does not let it. An unsigned package without a block map then counts as one with other contents when it is installed again; remove it first. Signed packages are compared by their block map.
