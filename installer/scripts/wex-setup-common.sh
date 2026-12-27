@@ -36,16 +36,18 @@ wex_setup_stage() {
 # The accounts that an interrupted OOBE had begun (oobe.exe notes the name before it has one made) go, with their homes: useradd writes
 # /etc/passwd first and copies the template after that, so such an account can be locked and have half a Wine prefix. Nobody has
 # logged on to it, and OOBE asks for the accounts again. Only while the stage is oobe: the caller sees to that.
+# A home that was there before the account ("name:kept", from an installation that Setup was told to leave intact) is somebody's: it stays.
 wex_setup_remove_begun() {
-    local list=${WEX_SETUP_ETC:-/etc/wineexplorer}/setup/accounts-begun name uid home
+    local list=${WEX_SETUP_ETC:-/etc/wineexplorer}/setup/accounts-begun name uid home kept remove
     [ -f "$list" ] && [ ! -L "$list" ] || return 0
-    while IFS=: read -r name _; do
+    while IFS=: read -r name kept; do
         [[ "$name" =~ ^[a-z0-9_][a-z0-9_-]*$ ]] || continue
         IFS=: read -r _ _ uid _ _ home _ < <(getent passwd -- "$name") || continue
         # (the list is wexsetup's: never an account of the system, or one with another home)
         [[ "$uid" =~ ^[0-9]+$ ]] && [ "$uid" -ge 1000 ] && [ "$uid" -lt 60000 ] && [ "$home" = "/home/$name" ] || continue
         echo "OOBE was interrupted while it made the account $name: making it again."
-        userdel -r -f -- "$name" 2>/dev/null || true
+        remove=-r; [ "${kept%$'\r'}" != kept ] || { remove=; echo "Its home folder was there before and stays."; }
+        userdel $remove -f -- "$name" 2>/dev/null || true
         rm -f -- "/var/lib/AccountsService/users/$name"
         ! getent passwd -- "$name" >/dev/null || { echo "The account $name could not be removed." >&2; return 0; }
     done < "$list"

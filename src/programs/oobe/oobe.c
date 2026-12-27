@@ -59,7 +59,8 @@ void LogOobe(const char *msg)
 }
 
 /* The accounts that this Setup has begun to make, a line "name:" for each, written before the account is made. Nobody has used them
- * yet, so their names are free on the page. When Setup is interrupted, wex-oobe.sh removes them at the next start. */
+ * yet, so their names are free on the page. When Setup is interrupted, wex-oobe.sh removes them at the next start, with their homes;
+ * "name:kept": the home was there before (Setup left the file system intact), and stays. */
 #define BEGUN_FILE "Z:\\etc\\wineexplorer\\setup\\accounts-begun"
 
 static bool AccountBegun(const char *name)
@@ -69,11 +70,14 @@ static bool AccountBegun(const char *name)
 
 static bool NoteAccountBegun(const char *name)
 {
-    FILE *f = fopen(BEGUN_FILE, "a");
-    bool ok;
+    FILE *f = fopen(BEGUN_FILE, "ab");
+    char home[MAX_PATH];
+    bool ok, kept;
 
     if (!f) return false;
-    ok = fprintf(f, "%s:\n", name) > 0 && !fflush(f) && !_commit(_fileno(f));
+    snprintf(home, sizeof(home), "Z:\\home\\%s", name);
+    kept = GetFileAttributesA(home) != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND;
+    ok = fprintf(f, "%s:%s\n", name, kept ? "kept" : "") > 0 && !fflush(f) && !_commit(_fileno(f));
     return !fclose(f) && ok;
 }
 

@@ -7,6 +7,7 @@
 #   change:  the same with Cancel: the wizard, where the same name is still free
 #   taken:   an account that is not Setup's own is left alone
 #   cut:     a useradd that was ended in the middle (a power cut), then what wex-oobe.sh does first: account and home are gone
+#   kept:    the same, where the home was there before the account: it stays
 #   setup:   setup.exe's computer name, Administrator password and time zone: answers that come too late, then a refusal: a message,
 #            Retry for the one, Cancel for the other; and unattended, where it goes on without a question
 #   components: the components' coordinator starts after the page is there, and then loses ten answers during a download
@@ -87,9 +88,10 @@ for BIT in ${BITS:-64 32}; do
     till 80 'grep -q "Creating user" /var/log/wineexplorer-oobe.log'; sleep 1; import -window root "$OUT/creating-unattended$BIT.png"; finished $((4 * ${LATE:-4} + 120))
     is "late$BIT: one account is made" '[ "$(grep -c "\"CreateUser\"" "$LOG")" = 1 ]'
 
-    begin refused "$ANSWERS"; echo SetPassword >"$LOG.fail"; serve; oobe
+    begin refused "$ANSWERS"; echo SetPassword >"$LOG.fail"; mkdir -p /home/anna; serve; oobe
     drive "a message" shows:"Setup could not finish the account for Anna"
     is "refused$BIT: Setup is not finished" '[ -f $SETUP/stage ] && [ ! -f $SETUP/stage-oobe-done ] && kill -0 $OOBEPID'
+    is "refused$BIT: a home that was there before is noted" 'grep -qx "anna:kept" $SETUP/accounts-begun'; rm -rf /home/anna
     rm "$LOG.fail"; drive "Retry" box:4="Click Retry to try again"; finished
 
     begin change "$ANSWERS"; echo SetPassword >"$LOG.fail"; serve; oobe
@@ -97,6 +99,7 @@ for BIT in ${BITS:-64 32}; do
         text:1041=$PASSWORD text:1042=$PASSWORD click:12324 shows:"anna (Anna)" click:12325 box:2="could not finish" shows:"anna (Anna)" shows:"click Finish"
     drive "Wayland is named a preview" shows:"session with Wayland, which the logon screen offers in its list, is a preview"; import -window root "$OUT/finish$BIT.png"
     drive "Back to the name" click:12323 click:12323 value:1031=Anna click:12324 text:1041=$PASSWORD text:1042=$PASSWORD click:12324 shows:"anna (Anna)"
+    is "change$BIT: a new home is no old one" 'grep -qx "anna:" $SETUP/accounts-begun'
     is "change$BIT: Setup is not finished" '[ -f $SETUP/stage ] && [ ! -f $SETUP/stage-oobe-done ] && kill -0 $OOBEPID'
     rm "$LOG.fail"; : >"$LOG.slow"; drive "Finish again, and it says what it does" click:12325 shows:"Setup is creating the accounts"
     import -window root "$OUT/creating$BIT.png"; finished
@@ -140,5 +143,11 @@ is "cut: an account with half a home" 'grep -q "^anna:" /etc/passwd && [ "$(ls /
 is "cut: account and home are gone" '! grep -q "^anna:" /etc/passwd && [ ! -e /home/anna ] && [ ! -e $SETUP/accounts-begun ]'
 is "cut: no other account" 'grep -q "^daemon:" /etc/passwd && grep -q "^nobody:" /etc/passwd && grep -q "^anna9:" /etc/passwd && [ -d /home/other ]'
 useradd -m anna; is "cut: made again, complete" '[ "$(ls /home/anna/.wine/drive_c | wc -l)" = 4000 ]'
+# the same with a home of the installation before
+begin kept ""; rm -rf "${OUT:?}/home/anna"; mkdir /home/anna; echo mine >/home/anna/letter.txt; echo 'anna:kept' >$SETUP/accounts-begun
+groupdel anna 2>/dev/null; useradd -m anna 2>/dev/null; chown -R anna: /home/anna   # (the same number as before, as with one account)
+is "kept: an account with an old home" 'grep -q "^anna:" /etc/passwd && [ "$(stat -c %U /home/anna)" = anna ]'
+( export WEX_LIB_DIR=$SELF_DIR/lib; . "$SELF_DIR/../installer/scripts/wex-setup-common.sh"; wex_setup_remove_begun ) >"$OUT/kept.txt" 2>&1
+is "kept: the account is gone, the old home is not" '! grep -q "^anna:" /etc/passwd && [ "$(cat /home/anna/letter.txt)" = mine ] && [ ! -e $SETUP/accounts-begun ]'
 
 if [ $FAIL = 0 ]; then echo "PASS slow Setup"; else echo "FAIL slow Setup ($OUT)"; exit 1; fi
