@@ -6510,7 +6510,7 @@ msi_el_cmd()   # name user arguments-of-cmd.exe
 }
 msi_s0 sc start EventLog >/dev/null || true
 msi_s0 sc start wexmsiserver >/dev/null || true
-msi_s0 sc query wexmsiserver | tr -d '\r' | grep -q RUNNING || { msi_s0 sc query wexmsiserver >&2 || true; fail "wexmsiserver does not run in session 0"; }
+s0_svc_wait msi_s0 wexmsiserver RUNNING || fail "wexmsiserver does not run in session 0"
 # while SysDll64 holds, the hosts' folders as Linux sees them (the reviewer's condition: no other uid may swap a binary)
 ( for i in $(seq 1 600); do [ -e "$MSW/waiting" ] && break; sleep 0.2; done
   for d in "$M/drive_c/windows/Installer"/WexSys*; do [ -d "$d" ] && stat -c '%U %G %a %n' "$d"; done > "$MSW/stat"
@@ -6667,6 +6667,7 @@ for f in "$EL/out.SysDll32" "$EL/out.SysDll64" "$EL/out.msi.act"; do
 done
 ok c7_msi_stopped_service_fails_the_install_instead_of_bypassing_it
 msi_s0 sc start wexmsiserver >/dev/null || true
+s0_svc_wait msi_s0 wexmsiserver RUNNING || fail "wexmsiserver did not restart before silent client check"
 # a client that connects and says nothing is dropped after the service's deadline
 out="$(wine_as "$ADM" "$ROOT/probes/msisys_probe64.exe" silent 2>&1 | tr -d '\r' || true)"
 ms="$(sed -n 's/^silent=dropped:\([0-9]*\)$/\1/p' <<<"$out")"
