@@ -51,7 +51,8 @@ ExecStart=/usr/local/sbin/wex-s0-run WINEDEBUG=${WINEDEBUG} "WINEDLLOVERRIDES=ap
 # the host's domain join, for Windows programs (docs/GROUP_POLICY.md, step 2); a failure does not fail the unit
 # (a Unix script that calls wine several times: --unix gives its tree the capability; the overrides are those of wex_wine_overrides quiet)
 ExecStartPost=-/usr/local/sbin/wex-s0-run --unix WINEDEBUG=-all "WINEDLLOVERRIDES=mscoree,mshtml=;winemenubuilder.exe=d" /usr/local/bin/wex-domain-state.sh
-TimeoutStartSec=180
+# (wineboot with all auto-start services: each of them may take 30 seconds to answer)
+TimeoutStartSec=15min
 # wineboot returns; services.exe and its services stay while the unit is active (RemainAfterExit). When the
 # unit stops, which it does before the server stops or restarts, systemd ends them (the default kill mode):
 # they do not end by themselves when their server goes, and a restarted server would get a second set.
