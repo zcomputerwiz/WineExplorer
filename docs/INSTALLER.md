@@ -146,6 +146,10 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
   - "Format the partition using the ext4 file system (Quick)"
   - "Format the partition using the ext4 file system"
   - "Leave the current file system intact" (enabled only when the selected partition is already formatted as ext4; preserves existing files).
+    An old WineExplorer on it is moved aside before anything is copied (OS-146, `set_aside_old_system` in `copydirs.c`), into
+    `/var/lib/wineexplorer.old` (`.old.2`, ...; root only): the machine root with the programs installed for all users, `/etc/wineexplorer`
+    and the template of new accounts, whose links lead into that machine root. Before, Setup took these for its own. The folders in `/home`
+    stay; the old accounts do not (`/etc/passwd` is the new system's). Test: `installer/tests/test_copydirs.py`.
   - Nothing is written to disk until the user confirms the format screen.
 - **Copy Engine**:
   - Driven by `/run/live/medium/setup/layout.inf` (generated at build time by `installer/tools/mklayout.py`).

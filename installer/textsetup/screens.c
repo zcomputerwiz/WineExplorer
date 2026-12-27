@@ -1853,12 +1853,12 @@ static bool mount_target(const char *dev, const char *dir)
     return system(cmd) == 0;
 }
 
-static SetupStage screen_mount_failed(const char *what, const char *dev)
+static SetupStage screen_cannot(const char *problem, const char *dev)
 {
     ui_clear_screen();
     ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
     attron(COLOR_PAIR(PAIR_NORMAL));
-    mvprintw(6, 6, "Setup was unable to mount the %s: %s", what, dev);
+    mvprintw(6, 6, "Setup was unable to %s: %s", problem, dev);
     mvprintw(8, 6, "Setup cannot continue. Press F3 to quit Setup.");
     attroff(COLOR_PAIR(PAIR_NORMAL));
     ui_draw_status("F3=Quit");
@@ -1882,15 +1882,21 @@ SetupStage screen_copy(SetupState *state)
     attroff(COLOR_PAIR(PAIR_NORMAL));
 
     mkdir("/target", 0755);
-    if (!mount_target(state->target_part, "/target")) return screen_mount_failed("target partition", state->target_part);
+    if (!mount_target(state->target_part, "/target")) return screen_cannot("mount the target partition", state->target_part);
 
     if (state->is_uefi && state->efi_part[0]) {
         safe_mkdir_p("/target/boot/efi");
         /* Without it the start files would go into a folder of the system partition, and the computer would not start. */
         if (!mount_target(state->efi_part, "/target/boot/efi")) {
             system("umount /target >/dev/null 2>&1");
-            return screen_mount_failed("EFI system partition", state->efi_part);
+            return screen_cannot("mount the EFI system partition", state->efi_part);
         }
+    }
+
+    /* the partition was not formatted: an old WineExplorer there is no part of the new one (OS-146) */
+    if (state->format_choice == 2 && !set_aside_old_system("/target")) {
+        system("umount /target/boot/efi /target >/dev/null 2>&1");
+        return screen_cannot("move the old installation aside on", state->target_part);
     }
 
     ui_draw_centered_progressbar(0, PAIR_PROGRESS);
