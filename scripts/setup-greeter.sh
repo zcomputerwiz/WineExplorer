@@ -9,6 +9,7 @@
 # It is the account's ~/.wine, the only prefix the system role (wex-sysrun) serves (docs/SAFE_MODE_WORKORDER.md C7).
 set -e
 cd "$(dirname "$0")"
+. lib/wex-common.sh
 PREFIX=/var/lib/lightdm/.wine
 CONF=/etc/lightdm/lightdm.conf.d/50-wineexplorer.conf
 
@@ -26,7 +27,7 @@ if [ "$1" != gtk ]; then
         else
             # no display: wineboot needs none, and the greeter's X server does not exist yet
             runuser -u lightdm -- env -u DISPLAY HOME=/var/lib/lightdm WINEPREFIX="$PREFIX" \
-                WINELINKFAKEDLLS=1 WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINEDEBUG=-all /usr/local/bin/wine wineboot.exe -i
+                WINELINKFAKEDLLS=1 WINEDLLOVERRIDES="$(wex_wine_overrides quiet)" WINEDEBUG=-all /usr/local/bin/wine wineboot.exe -i
             runuser -u lightdm -- env HOME=/var/lib/lightdm WINEPREFIX="$PREFIX" /usr/local/bin/wineserver -w
         fi
     fi

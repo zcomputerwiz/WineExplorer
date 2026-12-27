@@ -72,6 +72,13 @@ static DWORD WINAPI launch_proc( void *arg )
     fulltrust_func fulltrust;
     HRESULT hr;
 
+    /* the session starter's broker (wex-appservice-start) */
+    {
+        static LONG told;
+
+        if (GetEnvironmentVariableW( L"WEX_NO_SCREEN", NULL, 0 ) && !InterlockedExchange( &told, 1 ))
+            WARN( "started by the session starter: under X11 the windows of full-trust processes will not be seen\n" );
+    }
     hr = catalog_find_fulltrust( launch->full_name, launch->app, wcslen( launch->app ), launch->group,
                                  wcslen( launch->group ), record_app, &parameters );
     if (SUCCEEDED(hr))
@@ -113,6 +120,12 @@ void launch_request( struct client *client, const struct appservice_header *hdr,
     unsigned int in_flight = 0;
     HRESULT hr = E_INVALIDARG;
 
+    if (client->elevated)
+    {
+        WARN( "pid %lu is elevated: its full-trust launch refused\n", client->pid );
+        hr = E_ACCESSDENIED;
+        goto fail;
+    }
     if (!client->packaged)
     {
         WARN( "pid %lu: a full-trust launch from a desktop program refused\n", client->pid );

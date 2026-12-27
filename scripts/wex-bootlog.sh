@@ -52,9 +52,10 @@ version=$(wex_reg_section "$system_reg" 'Software\Microsoft\Windows NT\CurrentVe
     }
 ' 2>/dev/null)
 
+utf16_log() { printf '\377\376' && iconv -f UTF-8 -t UTF-16LE "$log"; }
 if [ -s "$log" ] && [ "$(od -An -N2 -tx1 "$log" | tr -d ' \n')" != fffe ]; then
     # plain text with CRLF line ends, as written before this format
-    { printf '\377\376'; iconv -f UTF-8 -t UTF-16LE "$log"; } > "$log.new" && mv -f "$log.new" "$log"
+    wex_put_output "$log" 0644 utf16_log
 fi
 [ -s "$log" ] || printf '\377\376' > "$log"
 

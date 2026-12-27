@@ -13,13 +13,19 @@
  *   WEXA_LIST_USERS     ([u32 start])                    -> u32 total, u32 first, u32 count, count x record
  *   WEXA_GET_USER       (name)                           -> record
  *   WEXA_ADMIN_MEMBERS  ([u32 start])                    -> u32 total, u32 first, u32 count, count x name
+ *                       from the group file, so it can still name an account that is being deleted
  * The two lists come in pages: a page holds what fits in one frame (it stops before a record that does not), `first` is
  * the start index asked for (0 when there is none), `total` the number of entries; ask again with start = first + count
  * until that reaches total. A page may hold fewer than the frame could, never a partial record.
  *   WEXA_CREATE_USER    (name, full name, u32 type, hash[, u32 locked]) -> record
  *                       hash: a crypt(3) $6$ hash, or the empty string for a blank password (docs/BLANK_PASSWORDS.md);
  *                       locked: 1 makes the account disabled in the same operation (absent: enabled)
- *   WEXA_DELETE_USER    (name)                           -> ()
+ *   WEXA_DELETE_USER    (name[, u32 remove_files])     -> ()
+ *                       remove_files: 1 deletes the home folder too (absent: keep files). With remove_files=1, the
+ *                       helper sends DeleteUser asynchronously and waits about 8 s; if it has not answered yet, it
+ *                       replies WEXA_DELETE_PENDING and keeps serving requests while awaiting the reply, logging any
+ *                       error and starting the account map sync when it completes. A second delete of the same account
+ *                       while it is pending returns WEXA_BUSY.
  *   WEXA_RENAME_USER    (name, new name)                 -> ()
  *   WEXA_SET_FULLNAME   (name, full name)                -> ()
  *   WEXA_SET_LOCKED     (name, u32 locked)               -> ()
@@ -62,7 +68,9 @@ enum wexa_status
     /* made by the Windows-side service, never by the helper: the change was made, and the account map had not shown it
      * after the wait (about 10 s). The client treats it as success with a warning. */
     WEXA_SYNC_PENDING,
-    WEXA_BLANK_REFUSED   /* a blank password is refused on this machine: PAM still accepts empty passwords outside the greeter */
+    WEXA_BLANK_REFUSED,   /* a blank password is refused on this machine: PAM still accepts empty passwords outside the greeter */
+    /* DeleteUser with remove_files=1 was sent and had not answered after about 8 s; it continues on the bus */
+    WEXA_DELETE_PENDING
 };
 
 struct wexa_request

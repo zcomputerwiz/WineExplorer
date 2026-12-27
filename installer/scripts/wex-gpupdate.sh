@@ -36,8 +36,12 @@
 set -u
 
 # the shared library (scripts/lib/wex-common.sh): installed, else next to this script in the repository
-for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/lib/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/../../scripts/lib/wex-common.sh"; do [ -r "$wex_lib" ] && break; done
-. "$wex_lib"
+for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/lib/wex-common.sh" "$(dirname -- "$(readlink -f -- "$0")")/../../scripts/lib/wex-common.sh"; do
+    [ -r "$wex_lib" ] && . "$wex_lib" && declare -F wex_wine_overrides >/dev/null && break
+done
+# After an update that was cut off this script can be newer than the library: it needs one with the newest function, and does nothing without.
+declare -F wex_wine_overrides >/dev/null ||
+    { echo "wex-gpupdate: wex-common.sh is missing or older than this program (an update that was cut off?)" >&2; exit 1; }
 
 PRINT=0
 [ "${1:-}" = --print ] && PRINT=1
@@ -64,33 +68,19 @@ ONLY_SID=
 LOCK_WAIT=270
 # A DWORD of session 0's registry (the policies of Windows that steer this script: the file system.reg, as root reads
 # it): KEY below HKLM with single backslashes, VALUE; the number on stdout, nothing when it is not there
-hive_dword()
-{
-    awk -v key="$1" -v name="$2" '
-        BEGIN {
-            n = split(tolower(key), parts, "\\"); want = parts[1]
-            for (i = 2; i <= n; i++) want = want "\\\\" parts[i]
-            want = "[" want "]"; nm = "\"" tolower(name) "\"=dword:"
-        }
-        { l = tolower($0) }
-        index(l, want) == 1 { inside = 1; next }
-        substr(l, 1, 1) == "[" { inside = 0 }
-        inside && index(l, nm) == 1 { v = substr(l, length(nm) + 1); sub(/[^0-9a-f].*/, "", v); print v; exit }' \
-        "$MACHINE_ROOT/system.reg" 2>/dev/null | { read -r hex && [ -n "$hex" ] && echo $((16#$hex)); }
-}
+hive_dword() { wex_reg_dword "$MACHINE_ROOT/system.reg" "$1" "$2" 2>/dev/null; }
 sync_foreground_policy() { [ "$(hive_dword 'Software\Policies\Microsoft\Windows NT\CurrentVersion\Winlogon' SyncForegroundPolicy)" = 1 ]; }
 if [ "${1:-}" = --logon ]; then
     LOGON_NAME=${2:-}
     LOGON_MAP=${WEX_ACCOUNTS_MAP:-/etc/wineexplorer/accounts.map}
     case $LOGON_NAME in ""|-*|*[!A-Za-z0-9._\\\ \$@-]*) echo "wex-gpupdate: --logon: not a user name"; exit 0 ;; esac
     [ -r "$LOGON_MAP" ] || exit 0
-    # name, kind (local or domain: a version 2 map says it), SID, as the loop over the map further down reads them
-    LOGON_REC=$(awk -v want="$LOGON_NAME" '
-        function plain(s) { sub(/^.*\\/, "", s); return tolower(s) }
-        NR == 1 { v = $2; next }
-        $4 == "active" && $2 >= 1000 && $2 != 65534 && (tolower($1) == tolower(want) || plain($1) == plain(want)) {
-            o = (v == 2) ? 1 : 0
-            print $1, (v == 2 ? $5 : "unknown"), "S-1-5-21-" $(6 + o) "-" $(7 + o) "-" $(8 + o) "-" $(9 + o); exit }' "$LOGON_MAP")
+    # its record, as the loop over the map further down reads them, by exactly that name, in any case. The caller has PAM's name: a domain
+    # account is DOMAIN\user there, as in the map, and a name without a domain is a local account's. Another record with the same plain name
+    # is somebody else's. The name goes in through the environment: awk -v would turn the backslash of LAB\alice into an escape
+    LOGON_REC=$(wex_accounts_records "$LOGON_MAP" | WEX_WANT="$LOGON_NAME" awk '
+        BEGIN { want = tolower(ENVIRON["WEX_WANT"]) }
+        tolower($1) == want { print; exit }')
     [ -n "$LOGON_REC" ] || { echo "wex-gpupdate: --logon $LOGON_NAME: no active record in the accounts map"; exit 0; }
     read -r _ logon_kind ONLY_SID <<<"$LOGON_REC"
     LOGON_GPO=$MACHINE_ROOT/drive_c/windows/system32
@@ -142,7 +132,7 @@ schedule_background()
     # (a time of 0 asks for a refresh about every 7 seconds on Windows, for tests: here every tick of the timer)
     [ "$interval" -ge 5 ] || interval=5
     add=$(( (RANDOM * 32768 + RANDOM) % (offset * 60 + 1) ))
-    echo $(( $(date +%s) + interval * 60 + add )) > "$DUE_FILE.new" && mv -f "$DUE_FILE.new" "$DUE_FILE" &&
+    wex_put_output "$DUE_FILE" 0644 echo $(( $(date +%s) + interval * 60 + add )) &&
         logger -t wex-gpupdate -- "refresh done; the next background refresh is due in $(( interval * 60 + add )) s" 2>/dev/null
     return 0
 }
@@ -164,6 +154,7 @@ wexpolicy_failed() { echo "wex-gpupdate: wexpolicy $* failed" >&2; [ -z "$LISTS"
 if [ "$PRINT" != 1 ]; then
     exec 9> "${WEX_GPO_LOCK:-/run/wex-gpupdate.lock}"
     flock -w "$LOCK_WAIT" 9 || { echo "wex-gpupdate: another run did not end in time" >&2; exit 1; }
+    wex_put_clean "${WEX_GPO_STATE:-/var/lib/wineexplorer/gpo-lists}"   # what a power cut left of a list
 fi
 
 # gpsvc numbers the refresh requests and leaves the last number in the request file (Refresh). The run reads it now,
@@ -344,7 +335,7 @@ domain_list()
     if [ "$ONLINE" = 1 ] && raw=$(net ads gpo list "$name" -P 2>&1); then
         printf '%s\n' "$raw" | gpo_parse "$kind" > "$out"
         win_order "$out" "$name"
-        if install -d -m 0700 "$STATE" && cp "$out" "$STATE/$key.list.new"; then mv -f "$STATE/$key.list.new" "$STATE/$key.list"; fi
+        install -d -m 0700 "$STATE" && wex_put_output "$STATE/$key.list" 0644 cat -- "$out"
         return 0
     fi
     if [ -f "$STATE/$key.list" ]; then
@@ -510,18 +501,11 @@ else
     fi
 fi
 
-# The people of the accounts map (UID 1000 or more): name in column 1, UID in column 2, "active" in column 4, the
-# SID's last four parts after the "21" (columns 6 to 9 of a version 1 map, where "21" is column 5; a version 2 map has
-# local|domain in column 5, so they are one further on, and the name of a domain record is the Winbind name
-# DOMAIN\user, docs/DOMAIN_LOGON.md). Every one of them gets the local object's user policy; a domain user also gets
-# the domain's, after it.
+# The people of the accounts map (wex_accounts_records). Every one of them gets the local object's user policy; a domain
+# user also gets the domain's, after it.
 [ -r "$MAP" ] || { [ ! -e "$LISTS/failed" ]; exit; }
 LOCAL_USER=$(local_file User)
-awk 'NR == 1 { v = $2; next }
-     $4 == "active" && $2 >= 1000 && $2 != 65534 {
-         o = (v == 2) ? 1 : 0
-         print $1, (v == 2 ? $5 : "unknown"), "S-1-5-21-" $(6 + o) "-" $(7 + o) "-" $(8 + o) "-" $(9 + o) }' \
-    "$MAP" | while read -r name kind sid; do
+wex_accounts_records "$MAP" | while read -r name kind sid; do
     # a logon run is for one user (ONLY_SID)
     [ -z "$ONLY_SID" ] || [ "$sid" = "$ONLY_SID" ] || continue
     # only domain users have policy objects of the domain; a local account is not known to the domain ("net ads

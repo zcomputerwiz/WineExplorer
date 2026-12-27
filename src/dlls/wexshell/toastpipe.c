@@ -216,7 +216,7 @@ static BOOL client_identify( struct toast_client *client )
     const char *why;
     UINT count = 0;
 
-    if (!wex_caller_identify( client->pipe, own_sid, own_session, &caller, &why ))
+    if (!wex_caller_identify( client->pipe, own_sid, own_session, FALSE, &caller, &why ))
     {
         WARN( "pid %lu: refused: %s\n", client->pid, why );
         return FALSE;
@@ -592,18 +592,15 @@ static DWORD WINAPI listen_thread( void *arg )
     WCHAR name[256], sddl[384], *sid;
     HANDLE pipe = INVALID_HANDLE_VALUE, connected, thread;
     OVERLAPPED ov = { 0 };
-    BOOL told = FALSE;
+    BOOL told = FALSE, ok;
     DWORD done;
 
     SetThreadDescription( GetCurrentThread(), L"wex_toast_listen" );
     if (!ConvertSidToStringSidW( own_sid, &sid )) return 1;
     swprintf( name, ARRAY_SIZE(name), L"%s%s-%lu", WEX_TOAST_PIPE_PREFIX, sid, own_session );
-    /* As the app-service broker's: the user and AppContainers may read and write data and attributes, not make instances of
-     * the pipe (0x12018b has no FILE_CREATE_PIPE_INSTANCE), and OWNER RIGHTS takes the owner's right to change that away.
-     * Low label, so that containers may write. */
-    swprintf( sddl, ARRAY_SIZE(sddl), L"D:P(A;;0x12018b;;;OW)(A;;0x12018b;;;%s)(A;;0x12018b;;;AC)S:(ML;;NW;;;LW)", sid );
+    ok = wex_pipe_user_sddl( sid, TRUE, sddl, ARRAY_SIZE(sddl) );
     LocalFree( sid );
-    if (!(ov.hEvent = CreateEventW( NULL, TRUE, FALSE, NULL ))) return 1;
+    if (!ok || !(ov.hEvent = CreateEventW( NULL, TRUE, FALSE, NULL ))) return 1;
 
     for (;;)
     {

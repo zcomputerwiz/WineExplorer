@@ -121,6 +121,18 @@ class WebPageTermsTests(unittest.TestCase):
         self.assertEqual(components.with_prerequisites(['edge'], installed={'webview2'}), ['edge'])
         self.assertEqual(components.with_prerequisites(['corefonts'], installed=set()), ['corefonts'])
 
+    def test_needs_are_known_available_and_listed_first(self):
+        """OOBE installs in the catalog's order, asks for the terms of what is needed and cannot select a disabled one."""
+        order = list(components.COMPONENTS_METADATA)
+        for verb, meta in components.COMPONENTS_METADATA.items():
+            for need in meta.get('requires', ()):
+                self.assertLess(order.index(need), order.index(verb))
+                self.assertFalse(components.COMPONENTS_METADATA[need].get('disabled'))
+
+    def test_oobe_error_marks_what_a_retry_cannot_change(self):
+        self.assertEqual(components.oobe_error(components.RefusedForGood('needs it')), 'NORETRY needs it')
+        self.assertEqual(components.oobe_error(ValueError('network')), 'network')
+
 
 def urllib_host(url):
     import urllib.parse

@@ -8,6 +8,9 @@
  *                                   Host; prints PASS/FAIL lines
  *   clienttest host OUTDIR          activated as FAMILY!Host: provides com.wineexplorer.probe through the private
  *                                   WexAppServiceHost export (phase 4 moves this to BackgroundActivated)
+ *   clienttest elevated FAMILY OUTDIR   started by main with its full token: it may open, not host or launch
+ *   clienttest unasked OUTDIR       against a false broker (this program as system32\\appservicebroker.exe): a connection
+ *                                   that comes to a program which hosts nothing is closed
  *
  * The host answers by the request's "op": echo (the message back), name (the provider's AppServiceName and the
  * caller's family), defer (a deferral, answered 300 ms later from another thread), silent (no answer), twice (two
@@ -38,6 +41,7 @@
 #include "windows.foundation.h"
 #define WIDL_using_Windows_ApplicationModel_AppService
 #include "windows.applicationmodel.appservice.h"
+#include "windows.applicationmodel.h"
 
 #include "wine/appservice_host.h"
 #include "wine/wex_pipe.h"
@@ -550,10 +554,39 @@ static void CALLBACK host_incoming( void *context, IInspectable *inspectable, HS
     /* the host keeps the connection for its lifetime (the reference is never released) */
 }
 
+/* FullTrustProcessLauncher.LaunchFullTrustProcessForCurrentAppAsync: the result of the operation */
+static HRESULT launch_full_trust(void)
+{
+    HSTRING class = hs( L"Windows.ApplicationModel.FullTrustProcessLauncher" );
+    __x_ABI_CWindows_CApplicationModel_CIFullTrustProcessLauncherStatics *launcher;
+    IAsyncAction *action = NULL;
+    IAsyncInfo *info;
+    AsyncStatus status = Started;
+    HRESULT hr;
+    int i;
+
+    hr = RoGetActivationFactory( class, &IID___x_ABI_CWindows_CApplicationModel_CIFullTrustProcessLauncherStatics, (void **)&launcher );
+    WindowsDeleteString( class );
+    if (FAILED(hr)) return hr;
+    hr = __x_ABI_CWindows_CApplicationModel_CIFullTrustProcessLauncherStatics_LaunchFullTrustProcessForCurrentAppAsync( launcher, &action );
+    __x_ABI_CWindows_CApplicationModel_CIFullTrustProcessLauncherStatics_Release( launcher );
+    if (FAILED(hr)) return hr;
+    IAsyncAction_QueryInterface( action, &IID_IAsyncInfo, (void **)&info );
+    for (i = 0; i < 200 && status == Started; i++)
+    {
+        IAsyncInfo_get_Status( info, &status );
+        if (status == Started) Sleep( 50 );
+    }
+    if (FAILED(IAsyncInfo_get_ErrorCode( info, &hr ))) hr = E_UNEXPECTED;
+    IAsyncInfo_Release( info );
+    IAsyncAction_Release( action );
+    return status == Started ? HRESULT_FROM_WIN32( ERROR_TIMEOUT ) : hr;
+}
+
 static int run_host(void)
 {
     PFN_WexAppServiceHost host;
-    char text[64];
+    char text[64], image[MAX_PATH];
     HRESULT hr = E_FAIL;
 
     quit_event = CreateEventW( NULL, TRUE, FALSE, NULL );
@@ -562,7 +595,10 @@ static int run_host(void)
     if ((host = (PFN_WexAppServiceHost)GetProcAddress( LoadLibraryW( L"windows.applicationmodel.dll" ),
                                                        "WexAppServiceHost" )))
         hr = host( host_incoming, NULL );
-    sprintf( text, "hosted 0x%08lx\n", (unsigned long)hr );
+    /* the package's image, for the elevated role of the main test */
+    if (GetModuleFileNameA( NULL, image, sizeof(image) ) < sizeof(image)) write_file( L"host-image.txt", image, FALSE );
+    if (hr == E_ACCESSDENIED) sprintf( text, "hosted 0x%08lx launch 0x%08lx\n", (unsigned long)hr, (unsigned long)launch_full_trust() );
+    else sprintf( text, "hosted 0x%08lx\n", (unsigned long)hr );
     write_file( L"host-ready.txt", text, FALSE );
     if (FAILED(hr)) return 1;
     WaitForSingleObject( quit_event, 300000 );
@@ -986,6 +1022,118 @@ static BOOL kill_broker( HANDLE *squat )
     return ok && *squat != INVALID_HANDLE_VALUE;
 }
 
+/* ---- an elevated program ----
+ * An elevated program may open a service of the ordinary user's broker, not host or launch. main starts the role "elevated FAMILY OUTDIR" with the
+ * full token that belongs to its own (TokenLinkedToken). */
+
+static BOOL is_elevated(void)
+{
+    TOKEN_ELEVATION elevation = { 0 };
+    HANDLE token;
+    DWORD len;
+
+    if (!OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &token )) return FALSE;
+    if (!GetTokenInformation( token, TokenElevation, &elevation, sizeof(elevation), &len )) elevation.TokenIsElevated = 0;
+    CloseHandle( token );
+    return elevation.TokenIsElevated != 0;
+}
+
+/* the role's exit code, or -1 when it could not be started */
+static int start_elevated( const WCHAR *family )
+{
+    WCHAR path[MAX_PATH], cmdline[3 * MAX_PATH];
+    STARTUPINFOW si = { sizeof(si) };
+    TOKEN_LINKED_TOKEN linked = { 0 };
+    PROCESS_INFORMATION pi;
+    DWORD code = (DWORD)-1, len;
+    HANDLE token;
+
+    if (!OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &token )) return -1;
+    if (!GetTokenInformation( token, TokenLinkedToken, &linked, sizeof(linked), &len ))
+        printf( "INFO no linked token, error %lu\n", GetLastError() );
+    CloseHandle( token );
+    if (!linked.LinkedToken) return -1;
+    GetModuleFileNameW( NULL, path, MAX_PATH );
+    swprintf( cmdline, ARRAY_SIZE(cmdline), L"\"%ls\" elevated %ls \"%ls\"", path, family, outdir );
+    if (CreateProcessAsUserW( linked.LinkedToken, path, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi ))
+    {
+        if (WaitForSingleObject( pi.hProcess, 120000 ) || !GetExitCodeProcess( pi.hProcess, &code )) code = (DWORD)-1;
+        CloseHandle( pi.hThread );
+        CloseHandle( pi.hProcess );
+    }
+    else printf( "INFO cannot start the elevated role, error %lu\n", GetLastError() );
+    CloseHandle( linked.LinkedToken );
+    return (int)code;
+}
+
+/* the package's Host with this process's own elevated token (ActivateApplication may start an ordinary one): the package
+ * is put on a duplicate of the token, which Host's image, known from its first run, settles */
+static BOOL start_elevated_host( const WCHAR *family, const WCHAR *args )
+{
+    LONG (WINAPI *set_token)( HANDLE, TOKEN_INFORMATION_CLASS, void *, ULONG ) =
+        (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), "NtSetInformationToken" );
+    WCHAR aumid[256], image[MAX_PATH], cmdline[3 * MAX_PATH];
+    HANDLE self = NULL, token = NULL;
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    char *text = read_file( L"host-image.txt", 1000 );
+    BOOL ok;
+
+    if (!text) return FALSE;
+    MultiByteToWideChar( CP_ACP, 0, text, -1, image, MAX_PATH );
+    free( text );
+    swprintf( aumid, ARRAY_SIZE(aumid), L"%ls!Host", family );
+    swprintf( cmdline, ARRAY_SIZE(cmdline), L"\"%ls\" %ls", image, args );
+    ok = OpenProcessToken( GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, &self ) &&
+         DuplicateTokenEx( self, MAXIMUM_ALLOWED, NULL, SecurityImpersonation, TokenPrimary, &token ) &&
+         !set_token( token, (TOKEN_INFORMATION_CLASS)1000 /* TokenWinePackage */, aumid, wcslen( aumid ) * sizeof(WCHAR) ) &&
+         CreateProcessAsUserW( token, image, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi );
+    if (ok)
+    {
+        CloseHandle( pi.hThread );
+        CloseHandle( pi.hProcess );
+    }
+    if (token) CloseHandle( token );
+    if (self) CloseHandle( self );
+    return ok;
+}
+
+static int run_elevated( const WCHAR *family )
+{
+    AppServiceConnectionStatus status;
+    IAppServiceConnection *connection;
+    WCHAR args[MAX_PATH + 16];
+    char line[200];
+    HRESULT hr;
+
+    if (!is_elevated()) return 10;
+    connection = connection_new( L"WineExplorer.Missing_0000000000000", SERVICE );
+    hr = open_connection( connection, &status );
+    IAppServiceConnection_Release( connection );
+    sprintf( line, "open 0x%08lx %d\n", (unsigned long)hr, status );
+    write_file( L"elevated.txt", line, FALSE );
+    swprintf( args, ARRAY_SIZE(args), L"host \"%ls\"", outdir );
+    return start_elevated_host( family, args ) ? 0 : 12;
+}
+
+static void elevated_programs( const WCHAR *family )
+{
+    WCHAR path[MAX_PATH];
+    char *text;
+    int code;
+
+    swprintf( path, ARRAY_SIZE(path), L"%ls\\host-ready.txt", outdir );
+    DeleteFileW( path );
+    code = start_elevated( family );
+    check( !code, "the elevated role ran (%d)", code );
+    text = read_file( L"elevated.txt", 1000 );
+    check( text && !strcmp( text, "open 0x00000000 1\n" ), "an elevated caller may ask for a service: %s", text ? text : "(nothing)" );
+    free( text );
+    text = read_file( L"host-ready.txt", 20000 );
+    check( text && !strcmp( text, "hosted 0x80070005 launch 0x80070005\n" ), "an elevated application does not host or launch: %s", text ? text : "(nothing)" );
+    free( text );
+}
+
 static int run_main( const WCHAR *family )
 {
     AppServiceConnectionStatus open_status;
@@ -1235,6 +1383,7 @@ static int run_main( const WCHAR *family )
     IAppServiceConnection_Release( c3 );
     close_connection( c1 );
     IAppServiceConnection_Release( c1 );
+    elevated_programs( family );
 
     if (failures) printf( "FAILURES %d\n", failures );
     else printf( "ALL PASS\n" );
@@ -1330,11 +1479,96 @@ static int run_starter( const WCHAR *family, const WCHAR *expect )
     return failures ? 1 : 0;
 }
 
+/* ---- a false broker: it answers one open and sends a connection that nobody asked for ---- */
+
+static BOOL false_send( HANDLE pipe, HANDLE event, UINT16 kind, UINT32 connection, UINT32 request, UINT32 status, UINT32 total, const void *payload, UINT32 len )
+{
+    BYTE buffer[1024];
+    struct appservice_header *hdr = (struct appservice_header *)buffer;
+    DWORD done;
+
+    memset( hdr, 0, sizeof(*hdr) );
+    hdr->magic = APPSERVICE_MAGIC;
+    hdr->version = APPSERVICE_VERSION;
+    hdr->kind = kind;
+    hdr->size = sizeof(*hdr) + len;
+    hdr->connection = connection;
+    hdr->request_id = request;
+    hdr->status = status;
+    hdr->total = total;
+    memcpy( buffer + sizeof(*hdr), payload, len );
+    return !wex_pipe_io( pipe, TRUE, buffer, hdr->size, &done, event, 5000 );
+}
+
+static int run_false_broker(void)
+{
+    static BYTE buffer[APPSERVICE_PIPE_MESSAGE];
+    struct appservice_header *hdr = (struct appservice_header *)buffer;
+    HANDLE event = CreateEventW( NULL, TRUE, FALSE, NULL ), pipe;
+    WCHAR name[256];
+    char line[100] = "no open came\n";
+    UINT32 asked = 77;
+    DWORD done;
+    FILE *f;
+
+    if (!raw_pipe_name( name, ARRAY_SIZE(name) )) return 1;
+    pipe = wex_pipe_create( name, L"D:(A;;GA;;;WD)", TRUE, APPSERVICE_PIPE_MESSAGE );
+    if (pipe == INVALID_HANDLE_VALUE) return 2;
+    ConnectNamedPipe( pipe, NULL );
+    while (!wex_pipe_io( pipe, FALSE, buffer, sizeof(buffer), &done, event, 20000 ))
+    {
+        if (hdr->kind != APPSERVICE_OPEN && hdr->kind != APPSERVICE_HOST) continue;
+        /* 77 without any registration (at an open), 78 right behind a refused one */
+        if (hdr->kind == APPSERVICE_OPEN)
+            false_send( pipe, event, APPSERVICE_OPENED, 0, hdr->request_id, APPSERVICE_STATUS_APP_NOT_INSTALLED, 0, NULL, 0 );
+        else false_send( pipe, event, APPSERVICE_HOSTED, 0, hdr->request_id, E_ACCESSDENIED, 0, NULL, 0 );
+        false_send( pipe, event, APPSERVICE_INCOMING, asked, 0, 0, sizeof(SERVICE) - sizeof(WCHAR), SERVICE, sizeof(SERVICE) - sizeof(WCHAR) );
+        if (asked == 77) line[0] = 0;
+        if (wex_pipe_io( pipe, FALSE, buffer, sizeof(buffer), &done, event, 5000 )) strcat( line, "nothing came back\n" );
+        else sprintf( line + strlen( line ), "%s %u\n", hdr->kind == APPSERVICE_CLOSE ? "closed" : "answered", hdr->connection );
+        if (asked++ == 78) break;
+    }
+    if ((f = fopen( "C:\\false-broker.txt", "wb" )))
+    {
+        fputs( line, f );
+        fclose( f );
+    }
+    Sleep( 500 );
+    return 0;
+}
+
+static int run_unasked(void)
+{
+    AppServiceConnectionStatus status;
+    IAppServiceConnection *connection;
+    PFN_WexAppServiceHost host;
+    char *text = NULL;
+    HRESULT hr;
+
+    connection = connection_new( L"WineExplorer.Missing_0000000000000", SERVICE );
+    open_connection( connection, &status );
+    check( status == AppServiceConnectionStatus_AppNotInstalled, "the false broker answered the open (%d)", status );
+    Sleep( 500 );
+    host = (PFN_WexAppServiceHost)GetProcAddress( GetModuleHandleW( L"windows.applicationmodel.dll" ), "WexAppServiceHost" );
+    hr = host( host_incoming, NULL );
+    check( hr == E_ACCESSDENIED, "the false broker refused the registration (0x%08lx)", (unsigned long)hr );
+    text = read_file( L"false-broker.txt", 20000 );
+    check( text && !strcmp( text, "closed 77\nclosed 78\n" ), "connections without a registration, and behind a refused one, are closed: %s",
+           text ? text : "(nothing)" );
+    free( text );
+    IAppServiceConnection_Release( connection );
+    if (failures) printf( "FAILURES %d\n", failures );
+    else printf( "ALL PASS\n" );
+    return failures ? 1 : 0;
+}
+
 int wmain( int argc, WCHAR *argv[] )
 {
+    WCHAR image[MAX_PATH];
     HSTRING name;
     int ret = 2;
 
+    if (argc == 1 && GetModuleFileNameW( NULL, image, MAX_PATH ) && wcsstr( image, L"\\appservicebroker.exe" )) return run_false_broker();
     CoInitializeEx( NULL, COINIT_MULTITHREADED );
     name = hs( L"Windows.Foundation.PropertyValue" );
     RoGetActivationFactory( name, &IID_IPropertyValueStatics, (void **)&statics );
@@ -1345,10 +1579,20 @@ int wmain( int argc, WCHAR *argv[] )
         wcscpy( outdir, argv[3] );
         ret = run_main( argv[2] );
     }
+    else if (argc >= 4 && !wcscmp( argv[1], L"elevated" ))
+    {
+        wcscpy( outdir, argv[3] );
+        ret = run_elevated( argv[2] );
+    }
     else if (argc >= 3 && !wcscmp( argv[1], L"host" ))
     {
         wcscpy( outdir, argv[2] );
         ret = run_host();
+    }
+    else if (argc >= 3 && !wcscmp( argv[1], L"unasked" ))
+    {
+        wcscpy( outdir, argv[2] );
+        ret = run_unasked();
     }
     else if (argc >= 2 && !wcscmp( argv[1], L"caller" ))
         ret = run_caller();

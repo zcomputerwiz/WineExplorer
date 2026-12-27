@@ -9,6 +9,7 @@ for script in installer/scripts/wex-setup-common.sh installer/scripts/wex-gui-se
               installer/scripts/wex-oobe.sh installer/package-wine.sh installer/tests/test-setup-common.sh; do
     bash -n "$ROOT/$script"
 done
+export WEX_LIB_DIR="$ROOT/scripts/lib"
 source "$ROOT/installer/scripts/wex-setup-common.sh"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -22,6 +23,27 @@ cleanup() {
     rm -rf -- "$scratch"
 }
 trap cleanup EXIT
+
+# The stage: what the file says; and with any other content the one that can begin again, written down for the other runner.
+mkdir -p "$scratch/stage/setup" "$scratch/skel"
+stage_is() {   # WANTED MESSAGE: the answer, and the file afterwards
+    [ "$(WEX_SETUP_ETC="$scratch/stage" WEX_SKEL_PFX="$scratch/skel" wex_setup_stage 2>/dev/null)" = "$1" ] || fail "stage: $2"
+    [ -z "$1" ] || [ "$(cat "$scratch/stage/setup/stage")" = "$1" ] || fail "stage: $2 (the file)"
+}
+stage_is "" "no file"
+[ ! -e "$scratch/stage/setup/stage" ] || fail "stage: a file was made for a finished installation"
+for template in own linked; do
+    [ "$template" = own ] || ln -s /machine/system.reg "$scratch/skel/system.reg"
+    for stage in gui oobe; do printf '%s\n' "$stage" > "$scratch/stage/setup/stage"; stage_is "$stage" "$stage, the template $template"; done
+    if [ "$template" = own ]; then wanted=gui; else wanted=oobe; fi
+    for content in '' 'oo' '\0\0\0\0' 'something else\n'; do
+        printf "$content" > "$scratch/stage/setup/stage"
+        stage_is "$wanted" "content '$content', the template $template"
+        # (the other runner, later: GUI-mode Setup has linked the template meanwhile)
+        ln -sf /machine/system.reg "$scratch/skel/system.reg"; stage_is "$wanted" "the second runner"
+        [ "$template" = linked ] || rm "$scratch/skel/system.reg"
+    done
+done
 
 # Resolution selection, including both tool failures.
 xdpyinfo() { printf '%s\n' '  dimensions:    1920x1080 pixels (508x285 millimeters)'; }
@@ -106,7 +128,14 @@ function /usr/local/bin/wine {
 wineserver() { printf '%s\n' "$*" >> "$scratch/wineserver.log"; }
 # Reap the fake child at a polling point, avoiding real sleeps and scheduling races in the test.
 sleep() { wait "$WINE_PID" 2>/dev/null || true; }
+# Mono and Gecko are on when their files are there, and never ask for a download when they are not
+command mkdir -p "$scratch/data/mono" "$scratch/data/gecko"; export WEX_WINE_DATA="$scratch/data"
 for desktop in Setup OOBE; do
+    overrides='mscoree,mshtml=;winemenubuilder.exe=d'
+    if [ "$desktop" = OOBE ]; then
+        overrides=winemenubuilder.exe=d
+        touch "$scratch/data/mono/wine-mono-1-x86.msi" "$scratch/data/gecko/wine-gecko-1-x86.msi" "$scratch/data/gecko/wine-gecko-1-x86_64.msi"
+    fi
     if [ "$desktop" = Setup ]; then
         label='GUI-mode Setup'; app=setup.exe; args=(-newsetup)
     else
@@ -115,7 +144,7 @@ for desktop in Setup OOBE; do
     wine_result=done
     wex_setup_run "$label" "$desktop" "$scratch/done" 1600x900 "$app" "${args[@]}" 'argument with spaces;literal'
     [ -f "$scratch/done" ] || fail "$desktop completion"
-    expected=$(printf '%s\n' :0 /etc/skel/.wine winemenubuilder.exe=d -all explorer "/desktop=$desktop,1600x900" \
+    expected=$(printf '%s\n' :0 /etc/skel/.wine "$overrides" -all explorer "/desktop=$desktop,1600x900" \
         "$app" "${args[@]}" 'argument with spaces;literal')
     [ "$(cat "$scratch/wine.log")" = "$expected" ] || fail "$desktop command/environment"
 
@@ -187,4 +216,31 @@ if [ "$(id -u)" = 0 ]; then
 else
     echo 'NOTE: publishing cases skipped (not root)'
 fi
+
+# Converting published owner file into a UTF-16LE .reg file (hostile characters, Cyrillic, line injection).
+python3 - "$scratch" "$ROOT/installer/scripts/wex-setup-common.sh" <<'PYEOF'
+import pathlib, subprocess, sys
+scratch = pathlib.Path(sys.argv[1])
+common_sh = sys.argv[2]
+owner = scratch / 'owner_test'
+out_reg = scratch / 'owner_test.reg'
+owner.write_text(
+    'RegisteredOwner=Иван "O\\"Reilly" \\ %PATH% $(id)\n'
+    '[HKEY_LOCAL_MACHINE\\Software\\Evil]\n'
+    'BadKey=BadVal\n'
+    'RegisteredOrganization=ООО "Рога\\Копыта"\n',
+    encoding='utf-8',
+)
+subprocess.run(
+    ['bash', '-c', 'source "$1" && wex_setup_owner_reg "$2" "$3"', 't',
+     common_sh, str(owner), str(out_reg)],
+    check=True,
+)
+raw = out_reg.read_bytes()
+assert raw.startswith(b'\xff\xfe'), 'missing UTF-16LE BOM'
+text = raw[2:].decode('utf-16-le')
+assert 'Software\\Evil' not in text and 'BadKey' not in text, 'injected line leaked'
+assert r'Иван \"O\\\"Reilly\" \\ %PATH% $(id)' in text, text
+assert r'ООО \"Рога\\Копыта\"' in text, text
+PYEOF
 echo 'PASS: setup runner syntax and shared helpers (all privileged commands faked)'

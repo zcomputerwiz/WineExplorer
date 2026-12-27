@@ -10,6 +10,9 @@ SOURCES = \
 	service.c \
 	net_backend.c \
 	net_props.c \
+	net_repair.c \
+	net_tcpip.c \
+	netfolder.c \
 	nettray.c \
 	wlan_status.c \
 	wireless_dispatch.c \

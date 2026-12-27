@@ -510,6 +510,38 @@ Completed at the other end (on another thread) and none at the closing end, a se
 A raw sender (the broker protocol, no memory for its messages) pipelines 20 requests of 100 MB for E3; a provider
 callback that sleeps 300 ms before subscribing checks E4. All pass at both widths.
 
+**The shell starts the broker first (2026-12-25).** The session starter's broker has no screen: nothing tells the bus reliably which one the session
+has. Under X11 the full-trust processes that broker starts get no window (measured on an installed machine, x64 and x86); under Wayland
+`XDG_RUNTIME_DIR` is enough to find the shell's socket. The user's Explorer has the display, the bus and the user's prefix, so the client end asks it
+first, over a pipe of its own (`wine/wex_shell_start.h`, `src/dlls/wexshell/startpipe.c`):
+
+* `\\.\pipe\WineExplorerStart-<user SID>-<session>`, one request and one answer per connection. The shell has it only when its own token is ordinary
+  and not elevated (`wex_token_is_ordinary_unelevated`): in Safe Mode an administrator's session is elevated as a whole. The client checks the
+  server (`wex_pipe_server_is_shell`) before it says anything.
+* `START_BROKER`, no parameter, for every program of the user and session, a container's and an elevated one too: one start at a time, at most one in
+  two seconds; within these two seconds the answer is success without a new start.
+* `START_TOKEN_BROKER`, no parameter, the same for `tokenbroker.exe`: for programs of the user and session that are neither in a container nor
+  restricted (the token broker serves no others), elevated or not. Its client, `windows.security.authentication.web.core`, asks in the same order;
+  the token broker does not run elevated, so without a shell an elevated program starts none and is answered as without a broker. When the shell is there but cannot (busy, no
+  answer, an older one that does not know the request), an ordinary program starts the broker itself. A sandboxed program never starts it, and it
+  ends at once with a sandbox's token.
+* `ACTIVATE` (an application user model id and arguments) for an elevated program that is neither in a container nor restricted, nobody else. The
+  shell finds the package itself and activates it as its own, so the application is an ordinary program with the user's home, as on Windows. Nothing
+  else of the elevated program's gets to it. The activation manager of `twinapi.appcore` asks so when its process is elevated; without a shell it
+  answers `E_APPLICATION_ACTIVATION_EXEC_FAILURE` and starts nothing.
+* Order of the client end without a broker: the shell; only when there is no pipe of the shell's the session starter; without that, an ordinary
+  program itself. When the shell is there and answers with an error the open ends with AppUnavailable. The shell has 10 s; when there is no broker's
+  pipe 2.5 s after its answer it is asked once more (the last broker may just have been ending).
+* A broker without a screen does not stay. The starter gives it `WEX_NO_SCREEN=1` as a fixed string. It makes an event, then asks the shell for a broker
+  and ends when there is a shell; the shell makes its pipe, then sets that event when it is there and waits until the broker is gone, 1.5 s at most (any
+  program can hold the event); once that was in vain it does not wait again until the event has been gone. Whichever comes first, one of the two sees
+  the other. Clients of a broker that ends register again, as after any loss of the broker.
+* Limits: 16 connections, 6 of a process, 4 activations of a process at once, 64 KB, 3 s for the request; an elevated client waits 30 s for its answer.
+  Nothing of it runs on the taskbar's thread.
+
+Test: `tests/uwp/shell-start/run-shell-start.sh` (x64 and x86: with a shell, without, with an elevated one, with an impostor, with a broker
+from before the shell and one that comes later).
+
 ### 4. Background activation (`twinapi.appcore`)
 
 * `BackgroundActivatedEventArgs` with an `IBackgroundTaskInstance` (`TriggerDetails`, `GetDeferral`, `Canceled`,

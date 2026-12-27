@@ -47,9 +47,11 @@ import time
 # the new, but a module of ours beside it can be the other: they use Python's own library only.
 STANDALONE = {"--update-failed", "--quit-plymouth"}
 if not STANDALONE & set(sys.argv[1:]):
-    for _dir in (os.path.dirname(os.path.realpath(__file__)), "/usr/local/lib/wineexplorer/python"):
-        if _dir not in sys.path:
-            sys.path.insert(0, _dir)
+    # this program's own folder comes first, then the installed modules: from a tree it takes the tree's, not an older package's
+    for _dir in ("/usr/local/lib/wineexplorer/python", os.path.dirname(os.path.realpath(__file__))):
+        if _dir in sys.path:
+            sys.path.remove(_dir)
+        sys.path.insert(0, _dir)
 
     import wexcommon
     from wexcommon import (
@@ -497,13 +499,7 @@ def move(items, index, step):
 
 def write_state(name, value):
     """Write /run/wineexplorer/<name> atomically, readable by everyone (the greeter and sessions ask)."""
-    os.makedirs(STATE_DIR, mode=0o755, exist_ok=True)
-    path = os.path.join(STATE_DIR, name)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="ascii") as f:
-        f.write(value + "\n")
-    os.chmod(tmp, 0o644)
-    os.replace(tmp, path)
+    atomic_write(os.path.join(STATE_DIR, name), value + "\n", mode=0o644)
 
 
 def write_menu_start(mode, option):

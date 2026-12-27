@@ -3,8 +3,8 @@
  *
  * Every check fails closed. A TokenUser (or TokenIntegrityLevel) answer is read at the size the token reports, never
  * into a fixed buffer, and its SID must lie wholly inside the bytes the call wrote; an absent or empty expected SID
- * never matches; a thread that cannot end its impersonation ends the process. The layout checks are pure C, so the
- * native unit tests run them; the calls on tokens are Win32.
+ * never matches. (A thread that cannot end its impersonation ends the process: wex_revert_to_self, wine/wex_pipe.h.) The
+ * layout checks are pure C, so the native unit tests run them; the calls on tokens are Win32.
  *
  * The shipping broker (main.c alone) keeps its own token_user_sid, which applies the same layout rule; it moves to
  * these functions when the standard-user path ships and token_checks.c joins the shipping build.
@@ -68,9 +68,6 @@ BOOL wex_token_user( HANDLE token, BYTE sid[SECURITY_MAX_SID_SIZE], DWORD *sid_l
 BOOL wex_token_user_is( HANDLE token, const BYTE *expected, DWORD expected_len );
 /* The token's mandatory label has at least one subauthority and its last one is at least rid. */
 BOOL wex_token_integrity_at_least( HANDLE token, DWORD rid );
-/* End the thread's impersonation. A thread that cannot revert would go on with the client's identity: the process
- * ends instead (fail closed); this function returns only after a successful revert. */
-void wex_revert_to_self( void );
 #endif
 
 #endif /* WEXELEVATE_TOKEN_CHECKS_H */

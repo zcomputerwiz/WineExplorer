@@ -34,6 +34,7 @@
 #include "uac_agent.h"
 
 #include "module.h"
+#include "wexdlgtext.h"
 #include "wexres.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(explorer);
@@ -290,7 +291,7 @@ static INT_PTR CALLBACK uac_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
             SendDlgItemMessageW(hwnd, IDC_UAC_ACCOUNT, CB_ADDSTRING, 0, (LPARAM)name);
         }
         SendDlgItemMessageW(hwnd, IDC_UAC_ACCOUNT, CB_SETCURSEL, 0, 0);
-        SendDlgItemMessageW(hwnd, IDC_UAC_PASSWORD, EM_LIMITTEXT, 127, 0);
+        SendDlgItemMessageW(hwnd, IDC_UAC_PASSWORD, EM_LIMITTEXT, WEX_PASSWORD_CHARS, 0);
         update_prompt(hwnd);
         SetFocus(GetDlgItem(hwnd, IDC_UAC_PASSWORD));
         /* the consent prompt is topmost (its template) and takes the keyboard once it is shown, as on Windows: it has
@@ -330,14 +331,15 @@ static INT_PTR CALLBACK uac_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
         {
         case IDYES:
         {
-            WCHAR wpw[128], wuser[WEX_USER_MAX];
-            char pw[WEX_PASSWORD_MAX], user[WEX_USER_MAX];
+            WCHAR wuser[WEX_USER_MAX];
+            char pw[WEX_PASSWORD_UTF8_MAX], user[WEX_USER_MAX];
+            BOOL valid;
             int sel = (int)SendDlgItemMessageW(hwnd, IDC_UAC_ACCOUNT, CB_GETCURSEL, 0, 0);
             DWORD err;
 
             if (sel < 0 || (DWORD)sel >= req->ev.identity_count) return TRUE;
-            GetDlgItemTextW(hwnd, IDC_UAC_PASSWORD, wpw, ARRAY_SIZE(wpw));
-            if (!wpw[0])
+            valid = wex_get_dlg_text(hwnd, IDC_UAC_PASSWORD, pw, sizeof(pw));
+            if (valid && !pw[0])
             {
                 SetDlgItemTextW(hwnd, IDC_UAC_ERROR, L"Please type a password.");
                 SetFocus(GetDlgItem(hwnd, IDC_UAC_PASSWORD));
@@ -345,14 +347,12 @@ static INT_PTR CALLBACK uac_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
             }
             SendDlgItemMessageW(hwnd, IDC_UAC_ACCOUNT, CB_GETLBTEXT, sel, (LPARAM)wuser);
             WideCharToMultiByte(CP_UTF8, 0, wuser, -1, user, sizeof(user), NULL, NULL);
-            WideCharToMultiByte(CP_UTF8, 0, wpw, -1, pw, sizeof(pw), NULL, NULL);
 
             SetDlgItemTextW(hwnd, IDC_UAC_ERROR, L"");
             SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_WAIT));
-            err = WexAgentRespond(req->ev.cookie, user, pw, FALSE);
+            err = valid ? WexAgentRespond(req->ev.cookie, user, pw, FALSE) : ERROR_ACCESS_DENIED;
             SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_ARROW));
             SecureZeroMemory(pw, sizeof(pw));
-            SecureZeroMemory(wpw, sizeof(wpw));
             SetDlgItemTextW(hwnd, IDC_UAC_PASSWORD, L"");
 
             if (!err) EndDialog(hwnd, IDYES);

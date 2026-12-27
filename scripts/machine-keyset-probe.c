@@ -23,7 +23,7 @@
  *   open     opens it, reads its descriptor, gets and exports the key
  *   enum     lists the names of the key sets that start with NAME (Windows; Wine lists no machine key sets)
  *   delete   deletes it
- *   link     tries to create a registry link named NAME below Crypto\RSA or DSS ("32": the 32-bit view; "keep": a
+ *   link     tries to create a registry link named NAME below Crypto\RSA2 or DSS2 ("32": the 32-bit view; "keep": a
  *            lasting one), BXSRV-17 M1
  *   haslink  opens that link itself (N1: none is left after session 0 starts)
  *   reg      opens the key set's registry key directly, one narrow right at a time, by absolute path, relative to the
@@ -139,7 +139,7 @@ int main( int argc, char **argv )
             if (!strcmp( argv[i], "32" )) view = KEY_WOW64_32KEY;
             if (!strcmp( argv[i], "keep" )) keep = TRUE;
         }
-        snprintf( path, sizeof(path), "Software\\Wine\\Crypto\\%s\\%s", strcmp( type, "dss" ) ? "RSA" : "DSS", name );
+        snprintf( path, sizeof(path), "Software\\Wine\\Crypto\\%s\\%s", strcmp( type, "dss" ) ? "RSA2" : "DSS2", name );
         if (!strcmp( mode, "haslink" ))
         {
             err = RegOpenKeyExA( HKEY_LOCAL_MACHINE, path, REG_OPTION_OPEN_LINK, KEY_READ | view, &hkey );
@@ -180,7 +180,7 @@ int main( int argc, char **argv )
             if (!strcmp( argv[a], "destroy" )) destroy = TRUE;
             if (!strcmp( argv[a], "deny" )) deny = TRUE;
         }
-        snprintf( dir, sizeof(dir), "Software\\Wine\\Crypto\\%s", strcmp( type, "dss" ) ? "RSA" : "DSS" );
+        snprintf( dir, sizeof(dir), "Software\\Wine\\Crypto\\%s", strcmp( type, "dss" ) ? "RSA2" : "DSS2" );
         snprintf( path, sizeof(path), "%s\\%s", dir, name );
 
         if (!strcmp( mode, "dirlink" ))

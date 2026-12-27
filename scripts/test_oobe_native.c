@@ -11,6 +11,7 @@
 #include <assert.h>
 
 #include "../src/programs/oobe/oobe_catalog.h"
+#include "../src/include/wexusername.h"
 
 static LONG released_blocks;
 static void tracked_free(void *block)
@@ -478,6 +479,118 @@ static int test_review_terms_completion_controller(void)
     return 1;
 }
 
+/* Test 10: what a component needs: the column, the selection's questions and the size line */
+static int test_catalog_needs(void)
+{
+    static const char catalog[] =
+        "webview2\tWebView2\tM\tD\t~280 MiB\t0\t0\t0\t\t0\n"
+        "edge\tEdge\tM\tD\t~281 MiB\t0\t0\t0\t\t0\tN:webview2\n"
+        "copilot\tCopilot\tM\tD\t~406 MiB\t0\t0\t0\t\t0\tN:webview2,edge\n"
+        "view\tNo match\tM\tD\t~4 MB\t0\t0\t0\t\t0\tN:webview,nosuch\n"
+        "later\tLater backend\tM\tD\t~1 MiB\t0\t0\t0\t\tR:5:1\tN:webview2\tX:1\t\n"
+        "odd\tOther column\tM\tD\t~1 MiB\t0\t0\t0\t\tR:5:1\twebview2\n"
+        "empty\tEmpty\tM\tD\t~1 MiB\t0\t0\t0\t\t0\tN:,,\n";
+    OobeContext ctx;
+    char text[256];
+    bool retry;
+    int i;
+
+    memset(&ctx, 0, sizeof(ctx));
+    ParseCatalogBuffer(catalog, &ctx);
+    TEST_ASSERT(ctx.component_count == 7, "Every row must be read");
+    TEST_ASSERT(!ctx.components[0].needs[0], "A row without the column needs nothing");
+    TEST_ASSERT(OobeNeeds(&ctx, 1, 0) && !OobeNeeds(&ctx, 0, 1), "Edge needs WebView2, not the other way round");
+    TEST_ASSERT(OobeNeeds(&ctx, 2, 0) && OobeNeeds(&ctx, 2, 1), "Two verbs must both count");
+    TEST_ASSERT(!OobeNeeds(&ctx, 3, 0) && OobeOpenNeed(&ctx, 3) == -1, "Part of a verb or an unknown one is no need");
+    TEST_ASSERT(!strcmp(ctx.components[4].needs, "webview2") && ctx.components[4].review_available, "Further columns must not spoil the known ones");
+    TEST_ASSERT(!ctx.components[5].needs[0] && ctx.components[5].review_available, "A column of another kind is left out");
+    TEST_ASSERT(OobeOpenNeed(&ctx, 6) == -1, "Empty verbs need nothing");
+
+    TEST_ASSERT(OobeOpenNeed(&ctx, 1) == 0, "WebView2 is open while it is neither selected nor installed");
+    OobeSizeText(&ctx, 1, text, sizeof(text));
+    TEST_ASSERT(!strcmp(text, "Size: ~281 MiB\nWith what it needs: ~561 MiB"), "Size with one need");
+    OobeSizeText(&ctx, 2, text, sizeof(text));
+    TEST_ASSERT(!strcmp(text, "Size: ~406 MiB\nWith what it needs: ~967 MiB"), "Size with two needs");
+    OobeSizeText(&ctx, 3, text, sizeof(text));
+    TEST_ASSERT(!strcmp(text, "Size: ~4 MB"), "Another unit is left as it is");
+
+    TEST_ASSERT(OobeSelectedDependent(&ctx, 0) == -1, "Nothing is selected");
+    ctx.components[1].checked = true;
+    TEST_ASSERT(OobeSelectedDependent(&ctx, 0) == 1, "Edge is selected and needs WebView2");
+    ctx.components[0].checked = true;
+    TEST_ASSERT(OobeOpenNeed(&ctx, 1) == -1, "A selected need is not open");
+    ctx.components[1].installed = true;
+    TEST_ASSERT(OobeSelectedDependent(&ctx, 0) == -1, "An installed component does not depend on the selection");
+    ctx.components[0].checked = false;
+    ctx.components[0].installed = true;
+    TEST_ASSERT(OobeOpenNeed(&ctx, 2) == -1, "Installed needs are not open");
+    OobeSizeText(&ctx, 2, text, sizeof(text));
+    TEST_ASSERT(!strcmp(text, "Size: ~406 MiB"), "Installed needs add no size");
+    for (i = 0; i < ctx.component_count; i++) TEST_ASSERT(!OobeNeeds(&ctx, i, i), "Nothing needs itself");
+
+    TEST_ASSERT(!strcmp(OobeInstallError("NORETRY Edge needs WebView2", &retry), "Edge needs WebView2") && !retry, "A marked error takes no retry");
+    TEST_ASSERT(!strcmp(OobeInstallError("Download failed", &retry), "Download failed") && retry, "Any other error takes one");
+    TEST_ASSERT(!strcmp(OobeInstallError("", &retry), "Installation error") && retry, "No text");
+    return 1;
+}
+
+/* Test 11: the account's name for a typed one (UTF-8) */
+static int test_username(void)
+{
+    static const struct { const char *typed, *account; } names[] = {
+        {"Bob Smith", "bobsmith"}, {"anna-lena_2", "anna-lena_2"},
+        {"J\xc3\xb6rg M\xc3\xbcller", "jorgmuller"}, {"\xc3\x89lodie", "elodie"}, {"Jo\xcc\x88rg", "jorg"},   /* the last one with a combining mark */
+        {"Stra\xc3\x9f" "e", "strasse"}, {"\xc3\x98yvind \xc3\x86r\xc3\xb8", "oyvindaero"}, {"\xc5\x81ukasz", "lukasz"},
+        {"Nguy\xe1\xbb\x85n", "nguyen"}, {"\xc3\x9e\xc3\xb3r", "thor"},
+        {"\xd0\xae\xd1\x80\xd0\xb8\xd0\xb9", ""}, {"\xff\xfe", ""}, {"", ""}, {"a/b:c", "abc"},
+    };
+    char out[64], small[5];
+    size_t i;
+
+    for (i = 0; i < ARRAYSIZE(names); i++) {
+        wex_plain_name(names[i].typed, out, sizeof(out));
+        if (strcmp(out, names[i].account)) fprintf(stderr, "name %u gives %s, not %s\n", (unsigned)i, out, names[i].account);
+        TEST_ASSERT(!strcmp(out, names[i].account), "Account name");
+    }
+    wex_plain_name("abc\xc3\x9f", small, sizeof(small));
+    TEST_ASSERT(!strcmp(small, "abc"), "Nothing is written past the end");
+    return 1;
+}
+
+/* Test 12: the account for a typed name, with "user", "user2", "games", "anna" and one long name taken */
+static bool test_taken(const char *name, void *context)
+{
+    static const char *const names[] = {"user", "user2", "games", "anna", "abcdefghijklmnopqrstuvwxyzabcdef"};
+    size_t i;
+
+    for (i = 0; i < ARRAYSIZE(names); i++) if (!strcmp(names[i], name)) return true;
+    return false;
+}
+
+static int test_account_name(void)
+{
+    static const struct { const char *typed, *account; } names[] = {
+        {"J\xc3\xb6rg M\xc3\xbcller", "jorgmuller"},
+        {"\xd0\xae\xd1\x80\xd0\xb8\xd0\xb9", "user3"},          /* Cyrillic */
+        {"\xce\x9d\xce\xaf\xce\xba\xce\xbf\xcf\x82", "user3"},    /* Greek */
+        {"\xe7\x8e\x8b\xe8\x8a\xb3", "user3"},                 /* Chinese */
+        {"\xe0\xa4\xb0\xe0\xa4\xbe\xe0\xa4\xae", "user3"},     /* Hindi */
+        {"Games", "games2"}, {"Anna", "anna2"}, {"User", "user3"}, {"-x", "x"}, {"_a", "_a"},
+        {"123", "user123"}, {"2", "user22"}, {"___", ""}, {" ", ""}, {"-", ""}, {"", ""}, {"\xff", ""},
+        {"Abcdefghijklmnopqrstuvwxyzabcdefghi", "abcdefghijklmnopqrstuvwxyzabcde2"},
+    };
+    char out[WEX_ACCOUNT_CHARS + 1];
+    size_t i;
+
+    for (i = 0; i < ARRAYSIZE(names); i++) {
+        wex_make_account_name(names[i].typed, test_taken, NULL, out);
+        if (strcmp(out, names[i].account)) fprintf(stderr, "name %u gives %s, not %s\n", (unsigned)i, out, names[i].account);
+        TEST_ASSERT(!strcmp(out, names[i].account), "Account for a typed name");
+    }
+    TEST_ASSERT(wex_same_name("J\xc3\xb6rg", "J\xc3\x96RG") && !wex_same_name("J\xc3\xb6rg", "Jorg"), "Same name in other sizes of letters");
+    return 1;
+}
+
 int main(int argc, char **argv)
 {
     (void)argc;
@@ -493,7 +606,10 @@ int main(int argc, char **argv)
     if (!test_catalog_review_column_grammar()) return 1;
     if (!test_review_only_controller_seam()) return 1;
     if (!test_review_terms_completion_controller()) return 1;
+    if (!test_catalog_needs()) return 1;
+    if (!test_username()) return 1;
+    if (!test_account_name()) return 1;
 
-    printf("ALL %d NATIVE TESTS PASSED (%d assertions verified)\n", 9, g_tests_passed);
+    printf("ALL %d NATIVE TESTS PASSED (%d assertions verified)\n", 12, g_tests_passed);
     return 0;
 }

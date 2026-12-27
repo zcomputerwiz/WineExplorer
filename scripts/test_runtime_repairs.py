@@ -510,7 +510,7 @@ class PackagingTests(unittest.TestCase):
         # the block calls machine_wine/machine_wine_wait (Wine on the machine root, through session 0 when it runs):
         # take their definitions from the script too, root's own Wine (S0_CLIENT=0)
         helpers = source[source.index('# machine_wine [VAR=VALUE...]'):source.index('# 1. Initialize or update machine root')]
-        block = 'S0_CLIENT=0\n' + helpers + source[source.index('# Reapply our own font mappings'):
+        block = f'. {ROOT / "scripts/lib/wex-common.sh"}\nS0_CLIENT=0\n' + helpers + source[source.index('# Reapply our own font mappings'):
                                                      source.index('# 2. Ensure ownership, permissions')]
         with tempfile.TemporaryDirectory(prefix='wex-bootstrap-fonts-') as scratch:
             root = Path(scratch)
@@ -1046,7 +1046,7 @@ class NativeSeamTests(unittest.TestCase):
             env['WINEARCH'] = 'win64'
             run_res = subprocess.run([wine, str(binary)], capture_output=True, text=True, env=env, timeout=90)
             self.assertEqual(run_res.returncode, 0, f'Native test run failed:\n{run_res.stdout}\n{run_res.stderr}')
-            self.assertIn('ALL 9 NATIVE TESTS PASSED (148 assertions verified)', run_res.stdout)
+            self.assertIn('ALL 12 NATIVE TESTS PASSED (210 assertions verified)', run_res.stdout)
 
 
 class UwpFrameworksRefreshTests(unittest.TestCase):

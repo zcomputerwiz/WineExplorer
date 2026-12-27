@@ -54,7 +54,7 @@ struct agent_respond_params
 {
     char cookie[WEX_COOKIE_MAX];
     char user[WEX_USER_MAX];
-    char password[WEX_PASSWORD_MAX];
+    char password[WEX_PASSWORD_UTF8_MAX];
     BOOL cancel;
     DWORD err;
 };
@@ -86,9 +86,17 @@ struct user_get_params { WEX_USER info; DWORD err; };
 
 struct net_get_status_params { WEX_NET_STATUS status; DWORD err; };
 struct net_scan_wifi_params { ULONG64 buffer; DWORD max; DWORD count; DWORD err; };
-struct net_connect_wifi_params { char ssid[64]; char passphrase[128]; BOOL sae; DWORD err; };
 struct net_disconnect_params { DWORD err; };
 struct net_enable_params { DWORD err; };
+/* Network Connections (netshell.dll, wzcdlg.dll) */
+struct net_list_params { ULONG64 buffer; DWORD max; DWORD count; DWORD err; };
+struct net_get_details_params { char key[64]; WEX_NET_DETAILS details; DWORD err; };
+struct net_get_ip_params { char key[64]; WEX_NET_IP ip; DWORD err; };
+struct net_set_ip_params { char key[64]; WEX_NET_IP ip; DWORD which; char message[512]; DWORD err; };
+struct net_action_params { char key[64]; DWORD action; DWORD reason; char message[512]; DWORD err; };
+struct net_rename_params { char key[64]; char name[128]; char message[512]; DWORD err; };
+struct net_join_wifi_params { char ssid[64]; char passphrase[128]; BOOL sae; DWORD reason; char message[512]; DWORD err; };
+struct dns_flush_params { DWORD err; };
 struct display_get_params { WEX_DISPLAY display; DWORD err; };
 struct display_set_params { WEX_DISPLAY_MODE mode; BOOL persist; DWORD err; };
 extern NTSTATUS display_get(void *args);
@@ -136,8 +144,8 @@ extern NTSTATUS hw_list(void *args);
 struct users_list_params { ULONG64 buffer; DWORD size; DWORD needed; DWORD err; };
 struct locale_set_params { char locale[64]; char layout[64]; DWORD err; };
 struct keyboard_set_now_params { char model[32]; char layout[64]; char variant[64]; char options[64]; DWORD err; };
-struct root_pass_set_params { char password[WEX_PASSWORD_MAX]; DWORD err; };
-struct user_create_params { char name[64]; char real_name[128]; int account_type; char password[WEX_PASSWORD_MAX]; DWORD err; };
+struct root_pass_set_params { char password[WEX_PASSWORD_UTF8_MAX]; DWORD err; };
+struct user_create_params { char name[64]; char real_name[128]; int account_type; char password[WEX_PASSWORD_UTF8_MAX]; DWORD err; };
 struct user_set_session_params { char name[64]; char session[64]; BOOL autologin; DWORD err; };
 struct greeter_params { char text[512]; DWORD value; DWORD err; };
 struct greeter_read_params { ULONG64 buffer; DWORD size; DWORD timeout; DWORD err; };
@@ -380,6 +388,55 @@ struct monotonic_ns_params
 C_ASSERT( sizeof(struct monotonic_ns_params) == 16 );
 C_ASSERT( FIELD_OFFSET(struct monotonic_ns_params, err) == 8 );
 extern NTSTATUS monotonic_ns(void *args);
+
+/* audio.c: Volume Control and the default sound devices */
+#define WEX_AUDIO_SET_VOLUME  0   /* value 0..100, balance */
+#define WEX_AUDIO_SET_MUTE    1
+#define WEX_AUDIO_SET_DEFAULT 2
+struct audio_list_params { UINT64 items; DWORD kind, max, count, err; };
+struct audio_set_params { DWORD kind, index, what, value; INT balance; DWORD err; };
+extern NTSTATUS audio_list(void *args);
+extern NTSTATUS audio_set(void *args);
+extern NTSTATUS audio_watch_next(void *args);   /* struct host_watch_params */
+extern NTSTATUS audio_watch_stop(void *args);   /* struct init_params */
+
+/* idle.c and unixlib.c: power schemes */
+struct idle_get_params { DWORD idle; BOOL monitor_off; DWORD err; };
+struct monitor_timeout_params { DWORD seconds, err; };
+struct power_info_get_params { WEX_POWER_INFO info; DWORD err; };
+struct power_profile_set_params { char profile[32]; DWORD err; };
+struct sleep_delay_params { BOOL hold, pending; DWORD err; };
+extern NTSTATUS idle_get(void *args);
+extern NTSTATUS monitor_timeout_set(void *args);
+/* polkit's authentication agent (unixlib.c): the helper that checks a password (password.c) */
+extern int polkit_authorize( const char *user, const char *cookie, const char *password );
+
+/* User Accounts and Change Password */
+struct account_get_params { char name[64]; WEX_ACCOUNT info; DWORD err; };   /* an empty name: the caller's account */
+C_ASSERT( FIELD_OFFSET(WEX_ACCOUNT, logon_time) == 472 );
+C_ASSERT( sizeof(WEX_ACCOUNT) == 480 );
+C_ASSERT( FIELD_OFFSET(struct account_get_params, err) == 544 );
+struct account_set_picture_params { char name[64]; char path[1024]; DWORD err; };
+struct password_change_params
+{
+    char old_password[WEX_PASSWORD_UTF8_MAX], new_password[WEX_PASSWORD_UTF8_MAX], message[256];
+    BOOL check_only;
+    DWORD err;
+};
+extern NTSTATUS password_change(void *args);
+struct password_protected_accounts_params
+{
+    char sids[1024];   /* one on a line */
+    DWORD err;
+};
+extern NTSTATUS password_protected_accounts(void *args);
+struct password_protect_blank_params
+{
+    char sid[80], password[WEX_PASSWORD_UTF8_MAX];
+    BOOL undo;
+    DWORD err;
+};
+extern NTSTATUS password_protect_blank(void *args);
 
 #define WEXHOST_CALL( func, params ) WINE_UNIX_CALL( unix_ ## func, params )
 

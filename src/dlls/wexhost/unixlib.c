@@ -32,6 +32,7 @@
 #include <string.h>
 #include <stdarg.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include <pthread.h>
 #include <poll.h>
@@ -41,10 +42,15 @@
 #include <linux/rtnetlink.h>
 #include <pwd.h>
 #include <grp.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/time.h>
+#include <time.h>
+#include <net/if.h>
+#include <arpa/inet.h>
 #ifdef SONAME_LIBDBUS_1
 # include <dlfcn.h>
 # include <dbus/dbus.h>
@@ -59,6 +65,7 @@
 
 #include "wine/debug.h"
 #include "wexhost_unix.h"
+#include "child.h"
 #include "wexutf8.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL( wexhost );
@@ -87,6 +94,7 @@ static int change_stop = -1, change_route = -1;
     DO_FUNC( dbus_error_has_name ); \
     DO_FUNC( dbus_error_init ); \
     DO_FUNC( dbus_error_is_set ); \
+    DO_FUNC( dbus_free ); \
     DO_FUNC( dbus_message_append_args ); \
     DO_FUNC( dbus_message_get_interface ); \
     DO_FUNC( dbus_message_get_destination ); \
@@ -98,6 +106,7 @@ static int change_stop = -1, change_route = -1;
     DO_FUNC( dbus_message_iter_get_arg_type ); \
     DO_FUNC( dbus_message_iter_get_basic ); \
     DO_FUNC( dbus_message_iter_get_fixed_array ); \
+    DO_FUNC( dbus_message_iter_get_signature ); \
     DO_FUNC( dbus_message_iter_append_fixed_array ); \
     DO_FUNC( dbus_message_iter_init ); \
     DO_FUNC( dbus_message_iter_init_append ); \
@@ -109,7 +118,8 @@ static int change_stop = -1, change_route = -1;
     DO_FUNC( dbus_message_new_method_return ); \
     DO_FUNC( dbus_message_ref ); \
     DO_FUNC( dbus_message_unref ); \
-    DO_FUNC( dbus_threads_init_default )
+    DO_FUNC( dbus_threads_init_default ); \
+    DO_FUNC( dbus_validate_utf8 )
 
 #define DO_FUNC( f ) static typeof( f ) (*p_##f)
 DBUS_FUNCS;
@@ -180,6 +190,12 @@ static BOOL load_dbus( void )
     return dbus_loaded;
 }
 
+/* libdbus aborts the process when given a string that is not valid UTF-8 */
+static BOOL valid_utf8( const char *s )
+{
+    return s && dbus_loaded && p_dbus_validate_utf8( s, NULL );
+}
+
 /* the bus names of our own root services (Boot1, TimeSync1: scripts/wexrootsvc.py) */
 #define WEX_SERVICE_PREFIX "org.wineexplorer."
 
@@ -188,6 +204,11 @@ static DWORD map_error( DBusError *err )
     if (p_dbus_error_has_name( err, DBUS_ERROR_ACCESS_DENIED ) ||
         p_dbus_error_has_name( err, "org.freedesktop.PolicyKit1.Error.NotAuthorized" )) return ERROR_ACCESS_DENIED;
     if (p_dbus_error_has_name( err, "org.freedesktop.PolicyKit1.Error.Cancelled" )) return ERROR_CANCELLED;
+    /* NetworkManager asks polkit itself and has names of its own for its no */
+    if (p_dbus_error_has_name( err, "org.freedesktop.NetworkManager.PermissionDenied" ) ||
+        p_dbus_error_has_name( err, "org.freedesktop.NetworkManager.Settings.PermissionDenied" ) ||
+        p_dbus_error_has_name( err, "org.freedesktop.NetworkManager.Settings.Connection.PermissionDenied" ))
+        return ERROR_ACCESS_DENIED;
     /* our root services (scripts/wexrootsvc.py): org.wineexplorer.NAME.Error.KIND, the same kinds for all */
     if (err->name && !strncmp( err->name, WEX_SERVICE_PREFIX, strlen( WEX_SERVICE_PREFIX ) ))
     {
@@ -244,8 +265,8 @@ static DBusConnection *get_system_bus( void )
 }
 
 /* How long a call may take, in milliseconds:
- * - reads (Get, List, Can) and NetworkManager: five seconds, except the reads of our own services, which may run a
- *   tool (Boot1's GetAll asks vintner twice, up to a minute each): two and a half minutes;
+ * - reads (Get, List, Can) and NetworkManager's request for a scan: five seconds, except the reads of our own services,
+ *   which may run a tool (Boot1's GetAll asks vintner twice, up to a minute each): two and a half minutes;
  * - changes of our own services: no limit of ours. They wait for polkit's password dialog and then do the work, which
  *   the service bounds itself (Boot1 publishes a generation, up to ten minutes);
  * - other changes: two minutes for polkit's password dialog. Neither a service failure nor user input can wait forever. */
@@ -264,7 +285,9 @@ static int call_timeout( DBusMessage *msg )
         return 3000;
     }
     if (ours) return read ? 150000 : DBUS_TIMEOUT_INFINITE;
-    if (read || (destination && !strcmp( destination, "org.freedesktop.NetworkManager" ))) return 5000;
+    /* a property (the power profile), logind's Inhibit and a Wi-Fi scan are answered without a question to the user */
+    if (member && (!strcmp( member, "Set" ) || !strcmp( member, "Inhibit" ) || !strcmp( member, "RequestScan" ))) return 5000;
+    if (read) return 5000;
     return 120000;
 }
 
@@ -306,6 +329,7 @@ static DWORD call_system( DBusMessage *msg, DBusMessage **reply_out )
  * both trays. Only the PE watch thread reads it. Stop wakes its eventfd; close
  * runs after that thread has joined, so poll never sees recycled descriptors. */
 static DBusConnection *change_bus;
+static BOOL sleep_pending;   /* between logind's two PrepareForSleep signals; the watch thread writes it */
 static BOOL change_connect( void )
 {
     static const char *const matches[] =
@@ -315,6 +339,7 @@ static BOOL change_connect( void )
         "type='signal',sender='org.freedesktop.UPower',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',path='/org/freedesktop/UPower/devices/DisplayDevice'",
         "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.NetworkManager'",
         "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.UPower'",
+        "type='signal',sender='org.freedesktop.login1',interface='org.freedesktop.login1.Manager',member='PrepareForSleep'",
         "type='signal',sender='org.wineexplorer.Update1',interface='org.wineexplorer.Update1',member='Changed',path='/org/wineexplorer/Update1'",
         "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.wineexplorer.Update1'"
     };
@@ -376,11 +401,20 @@ static DWORD change_message( DBusMessage *msg )
             return name && name[0] ? WEX_HOST_CHANGE_UPDATE : 0;
         }
     }
+    if (!strcmp( iface, "org.freedesktop.login1.Manager" ) && !strcmp( member, "PrepareForSleep" ) &&
+        p_dbus_message_iter_init( msg, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_BOOLEAN)
+    {
+        dbus_bool_t starts;
+        p_dbus_message_iter_get_basic( &it, &starts );
+        __atomic_store_n( &sleep_pending, !!starts, __ATOMIC_RELEASE );
+        return WEX_HOST_CHANGE_SLEEP;
+    }
     if (!strcmp( iface, "org.wineexplorer.Update1" ) && !strcmp( member, "Changed" ) &&
         !strcmp( path, "/org/wineexplorer/Update1" ))
         return WEX_HOST_CHANGE_UPDATE;
     if ((!strcmp( member, "PropertiesChanged" ) || !strcmp( member, "StateChanged" ) ||
-         !strcmp( member, "DeviceAdded" ) || !strcmp( member, "DeviceRemoved" )) &&
+         !strcmp( member, "DeviceAdded" ) || !strcmp( member, "DeviceRemoved" ) ||
+         !strcmp( member, "Updated" ) || !strcmp( member, "NewConnection" ) || !strcmp( member, "ConnectionRemoved" )) &&
         (!strcmp( path, "/org/freedesktop/NetworkManager" ) ||
          !strncmp( path, "/org/freedesktop/NetworkManager/", strlen("/org/freedesktop/NetworkManager/") )))
         return WEX_HOST_CHANGE_NETWORK;
@@ -474,7 +508,9 @@ static NTSTATUS timedate_set_tz( void *args )
     dbus_bool_t interactive = TRUE;
 
     params->timezone[WEX_TZ_NAME_MAX - 1] = 0;
-    msg = load_dbus() ? p_dbus_message_new_method_call( TD_DEST, TD_PATH, TD_IFACE, "SetTimezone" ) : NULL;
+    if (!load_dbus()) { params->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
+    if (!valid_utf8( tz )) { params->err = ERROR_INVALID_PARAMETER; return STATUS_SUCCESS; }
+    msg = p_dbus_message_new_method_call( TD_DEST, TD_PATH, TD_IFACE, "SetTimezone" );
     if (msg) p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &tz, DBUS_TYPE_BOOLEAN, &interactive, DBUS_TYPE_INVALID );
     params->err = call_system( msg, NULL );
     if (msg) p_dbus_message_unref( msg );
@@ -584,7 +620,7 @@ static DWORD get_properties( const char *dest, const char *path, const char *ifa
                 case DBUS_TYPE_BOOLEAN: *(int *)props[i].out = v.b; break;
                 case DBUS_TYPE_BYTE: *(unsigned char *)props[i].out = (unsigned char)v.u; break;
                 case DBUS_TYPE_DOUBLE: *(double *)props[i].out = v.d; break;
-                case DBUS_TYPE_UINT32: *(dbus_uint32_t *)props[i].out = v.u; break;
+                case DBUS_TYPE_INT32: case DBUS_TYPE_UINT32: *(dbus_uint32_t *)props[i].out = v.u; break;
                 case DBUS_TYPE_INT64: *(dbus_int64_t *)props[i].out = v.x; break;
                 case DBUS_TYPE_UINT64: *(dbus_uint64_t *)props[i].out = v.t; break;
                 }
@@ -741,6 +777,140 @@ static NTSTATUS battery_get( void *args )
     return STATUS_SUCCESS;
 }
 
+/* ------------------------------------------------------------------ power schemes: logind, the processor's profile */
+
+/* TRUE when a colon separated list has the word */
+static BOOL list_has( const char *list, const char *word )
+{
+    size_t len = strlen( word );
+    const char *p = list;
+
+    for (;;)
+    {
+        if (!strncmp( p, word, len ) && (!p[len] || p[len] == ':')) return TRUE;
+        if (!(p = strchr( p, ':' ))) return FALSE;
+        p++;
+    }
+}
+
+/* power-profiles-daemon's names: the present one, and the one before version 0.20 */
+static const struct { const char *dest, *path; } profile_services[] =
+{
+    { "org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles" },
+    { "net.hadess.PowerProfiles", "/net/hadess/PowerProfiles" },
+};
+
+static NTSTATUS power_info_get( void *args )
+{
+    struct power_info_get_params *params = args;
+    int active = 0, lid = 0;
+    char blocked[256] = "";
+    struct prop manager[] = {
+        { "HandlePowerKey", DBUS_TYPE_STRING, params->info.power_key, sizeof(params->info.power_key) },
+        { "HandleLidSwitch", DBUS_TYPE_STRING, params->info.lid_switch, sizeof(params->info.lid_switch) },
+        { "BlockInhibited", DBUS_TYPE_STRING, blocked, sizeof(blocked) } };
+    struct prop session[] = { { "Active", DBUS_TYPE_BOOLEAN, &active, 0 } };
+    struct prop upower[] = { { "LidIsPresent", DBUS_TYPE_BOOLEAN, &lid, 0 } };
+    struct prop profile[] = { { "ActiveProfile", DBUS_TYPE_STRING, params->info.profile, sizeof(params->info.profile) } };
+    unsigned int i;
+
+    memset( &params->info, 0, sizeof(params->info) );
+    params->err = get_properties( LOGIN_DEST, LOGIN_PATH, LOGIN_IFACE, manager, ARRAYSIZE(manager) );
+    if (params->err) return STATUS_SUCCESS;
+    /* "auto": the caller's session, or the one of the user's screen for a process outside of it */
+    get_properties( LOGIN_DEST, "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session",
+                    session, ARRAYSIZE(session) );
+    get_properties( "org.freedesktop.UPower", "/org/freedesktop/UPower", "org.freedesktop.UPower", upower, ARRAYSIZE(upower) );
+    for (i = 0; i < ARRAYSIZE(profile_services) && !params->info.profile[0]; i++)
+        get_properties( profile_services[i].dest, profile_services[i].path, profile_services[i].dest,
+                        profile, ARRAYSIZE(profile) );
+    params->info.session_active = active;
+    params->info.sleep_blocked = list_has( blocked, "sleep" ) || list_has( blocked, "idle" );
+    params->info.has_lid = lid;
+    return STATUS_SUCCESS;
+}
+
+static DWORD set_profile( unsigned int service, const char *profile )
+{
+    const char *iface = profile_services[service].dest, *name = "ActiveProfile";
+    DBusMessageIter it, var;
+    DBusMessage *msg;
+    DWORD err;
+
+    if (!valid_utf8( profile )) return ERROR_INVALID_PARAMETER;
+    msg = p_dbus_message_new_method_call( profile_services[service].dest, profile_services[service].path,
+                                          "org.freedesktop.DBus.Properties", "Set" );
+    if (!msg) return ERROR_NOT_ENOUGH_MEMORY;
+    p_dbus_message_iter_init_append( msg, &it );
+    p_dbus_message_iter_append_basic( &it, DBUS_TYPE_STRING, &iface );
+    p_dbus_message_iter_append_basic( &it, DBUS_TYPE_STRING, &name );
+    p_dbus_message_iter_open_container( &it, DBUS_TYPE_VARIANT, "s", &var );
+    p_dbus_message_iter_append_basic( &var, DBUS_TYPE_STRING, &profile );
+    p_dbus_message_iter_close_container( &it, &var );
+    err = call_system( msg, NULL );
+    p_dbus_message_unref( msg );
+    return err;
+}
+
+static NTSTATUS power_profile_set( void *args )
+{
+    struct power_profile_set_params *params = args;
+    unsigned int i;
+
+    params->profile[sizeof(params->profile) - 1] = 0;
+    params->err = ERROR_NOT_SUPPORTED;
+    if (!load_dbus()) return STATUS_SUCCESS;
+    for (i = 0; i < ARRAYSIZE(profile_services) && params->err == ERROR_NOT_SUPPORTED; i++)
+    {
+        params->err = set_profile( i, params->profile );
+        /* not every processor has "performance" */
+        if (params->err && params->err != ERROR_NOT_SUPPORTED && !strcmp( params->profile, "performance" ))
+            params->err = set_profile( i, "balanced" );
+    }
+    return STATUS_SUCCESS;
+}
+
+/* logind's "delay" inhibitor: a file descriptor, and the lock lasts until it is closed */
+static NTSTATUS sleep_delay( void *args )
+{
+    static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+    static int lock_fd = -1;
+    static const char *const what[] = { "sleep", "WineExplorer", "The session is locked first", "delay" };
+    struct sleep_delay_params *params = args;
+    DBusMessage *msg, *reply;
+    DBusMessageIter it;
+    unsigned int i;
+
+    params->err = ERROR_SUCCESS;
+    params->pending = __atomic_load_n( &sleep_pending, __ATOMIC_ACQUIRE );
+    pthread_mutex_lock( &mutex );
+    if (!params->hold)
+    {
+        if (lock_fd >= 0) close( lock_fd );
+        lock_fd = -1;
+    }
+    else if (lock_fd < 0)
+    {
+        msg = load_dbus() ? p_dbus_message_new_method_call( LOGIN_DEST, LOGIN_PATH, LOGIN_IFACE, "Inhibit" ) : NULL;
+        if (msg)
+        {
+            p_dbus_message_iter_init_append( msg, &it );
+            for (i = 0; i < ARRAYSIZE(what); i++) p_dbus_message_iter_append_basic( &it, DBUS_TYPE_STRING, &what[i] );
+        }
+        params->err = call_system( msg, &reply );
+        if (msg) p_dbus_message_unref( msg );
+        if (!params->err)
+        {
+            if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_UNIX_FD)
+                p_dbus_message_iter_get_basic( &it, &lock_fd );   /* a duplicate, ours to close; close on exec */
+            else params->err = ERROR_GEN_FAILURE;
+            p_dbus_message_unref( reply );
+        }
+    }
+    pthread_mutex_unlock( &mutex );
+    return STATUS_SUCCESS;
+}
+
 /* ------------------------------------------------------------------ hostname1 */
 
 #define HN_DEST  "org.freedesktop.hostname1"
@@ -768,8 +938,10 @@ static NTSTATUS hostname_set( void *args )
     dbus_bool_t interactive = TRUE;
 
     params->name[sizeof(params->name) - 1] = 0;
-    msg = load_dbus() ? p_dbus_message_new_method_call( HN_DEST, HN_PATH, HN_IFACE,
-                                                        params->pretty ? "SetPrettyHostname" : "SetStaticHostname" ) : NULL;
+    if (!load_dbus()) { params->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
+    if (!valid_utf8( name )) { params->err = ERROR_INVALID_PARAMETER; return STATUS_SUCCESS; }
+    msg = p_dbus_message_new_method_call( HN_DEST, HN_PATH, HN_IFACE,
+                                          params->pretty ? "SetPrettyHostname" : "SetStaticHostname" );
     if (msg) p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &name, DBUS_TYPE_BOOLEAN, &interactive, DBUS_TYPE_INVALID );
     params->err = call_system( msg, NULL );
     if (msg) p_dbus_message_unref( msg );
@@ -1050,7 +1222,9 @@ static NTSTATUS boot_set_options( void *args )
 
     params->text[sizeof(params->text) - 1] = 0;
     params->generation = 0;
-    msg = load_dbus() ? p_dbus_message_new_method_call( BOOT_DEST, BOOT_PATH, BOOT_IFACE, "SetOptions" ) : NULL;
+    if (!load_dbus()) { params->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
+    if (!valid_utf8( text )) { params->err = ERROR_INVALID_PARAMETER; return STATUS_SUCCESS; }
+    msg = p_dbus_message_new_method_call( BOOT_DEST, BOOT_PATH, BOOT_IFACE, "SetOptions" );
     if (msg) p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &text, DBUS_TYPE_BOOLEAN, &interactive,
                                          DBUS_TYPE_INVALID );
     params->err = call_bus( msg, &reply, params->message, sizeof(params->message) );
@@ -1094,7 +1268,9 @@ static NTSTATUS timesync_set( void *args )
     dbus_bool_t interactive = TRUE;
 
     params->servers[sizeof(params->servers) - 1] = 0;
-    msg = load_dbus() ? p_dbus_message_new_method_call( TS_DEST, TS_PATH, TS_IFACE, "SetServers" ) : NULL;
+    if (!load_dbus()) { params->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
+    if (!valid_utf8( servers )) { params->err = ERROR_INVALID_PARAMETER; return STATUS_SUCCESS; }
+    msg = p_dbus_message_new_method_call( TS_DEST, TS_PATH, TS_IFACE, "SetServers" );
     if (msg) p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &servers, DBUS_TYPE_BOOLEAN, &interactive,
                                          DBUS_TYPE_INVALID );
     params->err = call_system( msg, NULL );
@@ -1168,35 +1344,44 @@ static NTSTATUS appsvc_start( void *args )
 
 /* ------------------------------------------------------------------ AccountsService: the logged-in user */
 
-static NTSTATUS user_get( void *args )
+/* the AccountsService object of the caller's account */
+static DWORD own_user_path( char *path, size_t size )
 {
-    struct user_get_params *params = args;
     DBusMessage *msg, *reply;
     DBusMessageIter it;
     dbus_int64_t uid = getuid();
-    char path[128] = "";
+    DWORD err;
+
+    path[0] = 0;
+    msg = load_dbus() ? p_dbus_message_new_method_call( "org.freedesktop.Accounts", "/org/freedesktop/Accounts",
+                                                        "org.freedesktop.Accounts", "FindUserById" ) : NULL;
+    if (msg) p_dbus_message_append_args( msg, DBUS_TYPE_INT64, &uid, DBUS_TYPE_INVALID );
+    err = call_system( msg, &reply );
+    if (msg) p_dbus_message_unref( msg );
+    if (err) return err;
+
+    if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_OBJECT_PATH)
+    {
+        const char *s;
+        p_dbus_message_iter_get_basic( &it, &s );
+        snprintf( path, size, "%s", s );
+    }
+    p_dbus_message_unref( reply );
+    return path[0] ? ERROR_SUCCESS : ERROR_NOT_FOUND;
+}
+
+static NTSTATUS user_get( void *args )
+{
+    struct user_get_params *params = args;
+    char path[128];
     struct prop props[] = {
         { "UserName", DBUS_TYPE_STRING, params->info.name, sizeof(params->info.name) },
         { "RealName", DBUS_TYPE_STRING, params->info.real_name, sizeof(params->info.real_name) },
         { "IconFile", DBUS_TYPE_STRING, params->info.icon_file, sizeof(params->info.icon_file) } };
 
     memset( &params->info, 0, sizeof(params->info) );
-    msg = load_dbus() ? p_dbus_message_new_method_call( "org.freedesktop.Accounts", "/org/freedesktop/Accounts",
-                                                        "org.freedesktop.Accounts", "FindUserById" ) : NULL;
-    if (msg) p_dbus_message_append_args( msg, DBUS_TYPE_INT64, &uid, DBUS_TYPE_INVALID );
-    params->err = call_system( msg, &reply );
-    if (msg) p_dbus_message_unref( msg );
-    if (params->err) return STATUS_SUCCESS;
-
-    if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_OBJECT_PATH)
-    {
-        const char *s;
-        p_dbus_message_iter_get_basic( &it, &s );
-        snprintf( path, sizeof(path), "%s", s );
-    }
-    p_dbus_message_unref( reply );
-    if (!path[0]) { params->err = ERROR_NOT_FOUND; return STATUS_SUCCESS; }
-    params->err = get_properties( "org.freedesktop.Accounts", path, "org.freedesktop.Accounts.User", props, ARRAYSIZE(props) );
+    if (!(params->err = own_user_path( path, sizeof(path) )))
+        params->err = get_properties( "org.freedesktop.Accounts", path, "org.freedesktop.Accounts.User", props, ARRAYSIZE(props) );
     return STATUS_SUCCESS;
 }
 
@@ -1210,7 +1395,7 @@ static void logged_on_users( char *out, size_t size )
     snprintf( out, size, "\n" );
     msg = p_dbus_message_new_method_call( LOGIN_DEST, LOGIN_PATH, LOGIN_IFACE, "ListUsers" );
     if (call_system( msg, &reply )) { if (msg) p_dbus_message_unref( msg ); return; }
-    p_dbus_message_unref( msg );
+    if (msg) p_dbus_message_unref( msg );
     if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_ARRAY)
     {
         p_dbus_message_iter_recurse( &it, &arr );
@@ -1344,6 +1529,7 @@ static BOOL find_user_path( const char *name, char *path, size_t size )
     const char *s;
     BOOL ok = FALSE;
 
+    if (!valid_utf8( name )) return FALSE;
     msg = p_dbus_message_new_method_call( ACC_DEST, ACC_PATH, "org.freedesktop.Accounts", "FindUserByName" );
     if (!msg) return FALSE;
     p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &name, DBUS_TYPE_INVALID );
@@ -1362,8 +1548,11 @@ static BOOL find_user_path( const char *name, char *path, size_t size )
 
 static DWORD call_user( const char *path, const char *method, int type, const void *value )
 {
-    DBusMessage *msg = p_dbus_message_new_method_call( ACC_DEST, path, ACC_USER, method );
+    DBusMessage *msg;
     DWORD err;
+
+    if (type == DBUS_TYPE_STRING && !valid_utf8( *(const char *const *)value )) return ERROR_INVALID_PARAMETER;
+    msg = p_dbus_message_new_method_call( ACC_DEST, path, ACC_USER, method );
     if (msg) p_dbus_message_append_args( msg, type, value, DBUS_TYPE_INVALID );
     err = call_system( msg, NULL );
     if (msg) p_dbus_message_unref( msg );
@@ -1395,6 +1584,8 @@ static NTSTATUS locale_set( void *args )
 
     params->locale[sizeof(params->locale) - 1] = params->layout[sizeof(params->layout) - 1] = 0;
     params->err = load_dbus() ? ERROR_SUCCESS : ERROR_NOT_SUPPORTED;
+    if (!params->err && (!valid_utf8( params->locale ) || !valid_utf8( params->layout )))
+        params->err = ERROR_INVALID_PARAMETER;
     if (!params->err && params->locale[0])
     {
         char env[96];
@@ -1456,7 +1647,7 @@ static NTSTATUS user_create( void *args )
     params->name[sizeof(params->name) - 1] = params->real_name[sizeof(params->real_name) - 1] = 0;
     params->password[sizeof(params->password) - 1] = 0;
     if (!load_dbus()) params->err = ERROR_NOT_SUPPORTED;
-    else if (!name[0]) params->err = ERROR_INVALID_PARAMETER;
+    else if (!name[0] || !valid_utf8( name ) || !valid_utf8( real )) params->err = ERROR_INVALID_PARAMETER;
     else
     {
         msg = p_dbus_message_new_method_call( ACC_DEST, ACC_PATH, "org.freedesktop.Accounts", "CreateUser" );
@@ -1492,12 +1683,146 @@ static NTSTATUS user_set_session( void *args )
 
     params->name[sizeof(params->name) - 1] = params->session[sizeof(params->session) - 1] = 0;
     if (!load_dbus()) params->err = ERROR_NOT_SUPPORTED;
+    else if (!valid_utf8( params->name ) || !valid_utf8( session )) params->err = ERROR_INVALID_PARAMETER;
     else if (!find_user_path( params->name, path, sizeof(path) )) params->err = ERROR_NO_SUCH_USER;
     else
     {
         params->err = session[0] ? call_user( path, "SetXSession", DBUS_TYPE_STRING, &session ) : ERROR_SUCCESS;
         if (!params->err) params->err = call_user( path, "SetAutomaticLogin", DBUS_TYPE_BOOLEAN, &autologin );
     }
+    return STATUS_SUCCESS;
+}
+
+/* ------------------------------------------------------------------ User Accounts (nusrmgr.cpl)
+ * Reading one account, and the two changes netapi32 has no call for: the picture, and deleting an account with its files.
+ * AccountsService asks polkit: nothing for the own picture, an administrator for the rest. */
+
+static BOOL valid_account_query( const char *name )
+{
+    const unsigned char *p;
+
+    if (!valid_utf8( name )) return FALSE;
+    for (p = (const unsigned char *)name; *p; p++)
+        if (*p < 0x20 || *p == 0x7f) return FALSE;
+    return TRUE;
+}
+
+static DWORD account_path( const char *name, char *path, size_t size )
+{
+    if (!load_dbus()) return ERROR_NOT_SUPPORTED;
+    if (!name[0]) return own_user_path( path, size );
+    if (!valid_account_query( name )) return ERROR_INVALID_PARAMETER;
+    return find_user_path( name, path, size ) ? ERROR_SUCCESS : ERROR_NO_SUCH_USER;
+}
+
+/* A user is in the group nopasswdlogin if and only if the password is empty (docs/BLANK_PASSWORDS.md); the shadow file
+ * itself is root's to read. */
+static BOOL password_is_blank( const char *name )
+{
+    struct group group, *found = NULL;
+    char buffer[16384], **member;
+
+    if (getgrnam_r( "nopasswdlogin", &group, buffer, sizeof(buffer), &found ) || !found) return FALSE;
+    for (member = group.gr_mem; *member; member++) if (!strcmp( *member, name )) return TRUE;
+    return FALSE;
+}
+
+static BOOL is_logged_on( const char *name )
+{
+    char logged[4096], key[80];
+
+    logged_on_users( logged, sizeof(logged) );
+    snprintf( key, sizeof(key), "\n%s\n", name );
+    return strstr( logged, key ) != NULL;
+}
+
+/* when the caller's login session began, in microseconds since 1970; 0 when logind does not say */
+static dbus_uint64_t session_start_time( void )
+{
+    DBusConnection *bus = get_system_bus();
+    DBusMessage *msg, *reply = NULL;
+    DBusMessageIter it;
+    char session[64], path[128] = "";
+    const char *id = session, *s;
+    dbus_uint64_t usec = 0;
+    struct prop props[] = { { "Timestamp", DBUS_TYPE_UINT64, &usec, 0 } };
+
+    if (!bus) return 0;
+    if (find_session_id( bus, session, sizeof(session) ) &&
+        (msg = p_dbus_message_new_method_call( LOGIN_DEST, LOGIN_PATH, LOGIN_IFACE, "GetSession" )))
+    {
+        p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &id, DBUS_TYPE_INVALID );
+        if (!call_system( msg, &reply ) && p_dbus_message_iter_init( reply, &it ) &&
+            p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_OBJECT_PATH)
+        {
+            p_dbus_message_iter_get_basic( &it, &s );
+            snprintf( path, sizeof(path), "%s", s );
+        }
+        if (reply) p_dbus_message_unref( reply );
+        p_dbus_message_unref( msg );
+    }
+    p_dbus_connection_unref( bus );
+    if (path[0]) get_properties( LOGIN_DEST, path, "org.freedesktop.login1.Session", props, ARRAYSIZE(props) );
+    return usec;
+}
+
+static NTSTATUS account_get( void *args )
+{
+    struct account_get_params *params = args;
+    WEX_ACCOUNT *info = &params->info;
+    dbus_uint64_t uid = 0;
+    dbus_int32_t type = 0;
+    char path[128];
+    struct prop props[] = {
+        { "UserName", DBUS_TYPE_STRING, info->name, sizeof(info->name) },
+        { "RealName", DBUS_TYPE_STRING, info->real_name, sizeof(info->real_name) },
+        { "IconFile", DBUS_TYPE_STRING, info->icon_file, sizeof(info->icon_file) },
+        { "Uid", DBUS_TYPE_UINT64, &uid, 0 },
+        { "AccountType", DBUS_TYPE_INT32, &type, 0 } };
+
+    params->name[sizeof(params->name) - 1] = 0;
+    memset( info, 0, sizeof(*info) );
+    if ((params->err = account_path( params->name, path, sizeof(path) ))) return STATUS_SUCCESS;
+    if ((params->err = get_properties( ACC_DEST, path, ACC_USER, props, ARRAYSIZE(props) ))) return STATUS_SUCCESS;
+    info->uid = uid;
+    info->admin = type == 1;
+    info->blank = password_is_blank( info->name );
+    info->logged_on = is_logged_on( info->name );
+    if (!params->name[0]) info->logon_time = session_start_time();
+    return STATUS_SUCCESS;
+}
+
+static DWORD check_picture_file( const char *path )
+{
+    unsigned char header[12];
+    struct stat st;
+    ssize_t n;
+    int fd;
+
+    if (path[0] != '/') return ERROR_INVALID_PARAMETER;
+    fd = open( path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK );
+    if (fd < 0) return errno == EACCES || errno == EPERM || errno == ELOOP ? ERROR_ACCESS_DENIED : ERROR_FILE_NOT_FOUND;
+    if (fstat( fd, &st ) || !S_ISREG( st.st_mode ) || st.st_size <= 0 || st.st_size > 1024 * 1024)
+    { close( fd ); return ERROR_INVALID_PARAMETER; }
+    n = read( fd, header, sizeof(header) );
+    close( fd );
+    if (n >= 8 && !memcmp( header, "\x89PNG\r\n\x1a\n", 8 )) return ERROR_SUCCESS;
+    if (n >= 3 && header[0] == 0xff && header[1] == 0xd8 && header[2] == 0xff) return ERROR_SUCCESS;
+    if (n >= 6 && (!memcmp( header, "GIF87a", 6 ) || !memcmp( header, "GIF89a", 6 ))) return ERROR_SUCCESS;
+    if (n >= 2 && header[0] == 'B' && header[1] == 'M') return ERROR_SUCCESS;
+    return ERROR_INVALID_PARAMETER;
+}
+
+static NTSTATUS account_set_picture( void *args )
+{
+    struct account_set_picture_params *params = args;
+    const char *file = params->path;
+    char path[128];
+
+    params->name[sizeof(params->name) - 1] = params->path[sizeof(params->path) - 1] = 0;
+    if ((params->err = check_picture_file( file ))) return STATUS_SUCCESS;
+    if (!(params->err = account_path( params->name, path, sizeof(path) )))
+        params->err = call_user( path, "SetIconFile", DBUS_TYPE_STRING, &file );
     return STATUS_SUCCESS;
 }
 
@@ -1624,6 +1949,7 @@ static NTSTATUS net_get_status( void *args )
 
 static const char *security_name( dbus_uint32_t flags, dbus_uint32_t wpa, dbus_uint32_t rsn )
 {
+    if ((rsn & SEC_SAE) && (rsn & SEC_PSK)) return "WPA2/WPA3-PSK";
     if (rsn & SEC_SAE) return "WPA3";
     if (rsn & SEC_8021X) return "WPA2-Enterprise";
     if (rsn & SEC_PSK) return "WPA2-PSK";
@@ -1643,10 +1969,17 @@ static BOOL nm_first_wifi( char *path, size_t size )
     return FALSE;
 }
 
+struct saved_ssid { unsigned char bytes[64]; int len; };
+static void collect_wifi_ssids( struct saved_ssid **list_out, DWORD *count_out );
+static BOOL has_saved_ssid( const struct saved_ssid *list, DWORD count, const char *ssid, size_t slen );
+static BOOL find_wifi_profile( const char *ssid, char *out, size_t size );
+
 static NTSTATUS net_scan_wifi( void *args )
 {
     struct net_scan_wifi_params *params = args;
     WEX_WIFI_AP *out = (WEX_WIFI_AP *)(ULONG_PTR)params->buffer;
+    struct saved_ssid *saved_list = NULL;
+    DWORD saved_count = 0;
     char dev[128], active[128] = "";
     DBusMessage *msg, *reply;
     DBusMessageIter it, arr, opts;
@@ -1654,22 +1987,28 @@ static NTSTATUS net_scan_wifi( void *args )
     DWORD n = 0;
 
     params->count = 0;
+    if (!out && params->max) { params->err = ERROR_INVALID_PARAMETER; return STATUS_SUCCESS; }
     if (!load_dbus() || !nm_first_wifi( dev, sizeof(dev) )) { params->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
 
     /* ask for a fresh scan; the results below are whatever NetworkManager already knows */
-    msg = p_dbus_message_new_method_call( NM_DEST, dev, NM_WIFI, "RequestScan" );
-    p_dbus_message_iter_init_append( msg, &it );
-    p_dbus_message_iter_open_container( &it, DBUS_TYPE_ARRAY, "{sv}", &opts );
-    p_dbus_message_iter_close_container( &it, &opts );
-    call_system( msg, NULL );
-    p_dbus_message_unref( msg );
+    if ((msg = p_dbus_message_new_method_call( NM_DEST, dev, NM_WIFI, "RequestScan" )))
+    {
+        p_dbus_message_iter_init_append( msg, &it );
+        p_dbus_message_iter_open_container( &it, DBUS_TYPE_ARRAY, "{sv}", &opts );
+        p_dbus_message_iter_close_container( &it, &opts );
+        call_system( msg, NULL );
+        p_dbus_message_unref( msg );
+    }
 
     get_properties( NM_DEST, dev, NM_WIFI, dprops, 1 );
 
     msg = p_dbus_message_new_method_call( NM_DEST, dev, NM_WIFI, "GetAllAccessPoints" );
+    if (!msg) { params->err = ERROR_NOT_ENOUGH_MEMORY; return STATUS_SUCCESS; }
     params->err = call_system( msg, &reply );
     p_dbus_message_unref( msg );
     if (params->err) return STATUS_SUCCESS;
+
+    collect_wifi_ssids( &saved_list, &saved_count );
 
     if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_ARRAY)
     {
@@ -1704,24 +2043,28 @@ static NTSTATUS net_scan_wifi( void *args )
             out[n].secured = out[n].security[0] != 0;
             out[n].sae_only = (rsn & SEC_SAE) && !(rsn & SEC_PSK);
             out[n].connected = !strcmp( path, active );
+            out[n].saved = has_saved_ssid( saved_list, saved_count, ssid, strlen( ssid ) );
             n++;
         }
     }
+    free( saved_list );
     p_dbus_message_unref( reply );
     params->count = n;
     return STATUS_SUCCESS;
 }
 
-static void append_str_var( DBusMessageIter *dict, const char *key, const char *value )
+static BOOL append_str_var( DBusMessageIter *dict, const char *key, const char *value )
 {
     DBusMessageIter entry, var;
 
+    if (!valid_utf8( key ) || !valid_utf8( value )) return FALSE;
     p_dbus_message_iter_open_container( dict, DBUS_TYPE_DICT_ENTRY, NULL, &entry );
     p_dbus_message_iter_append_basic( &entry, DBUS_TYPE_STRING, &key );
     p_dbus_message_iter_open_container( &entry, DBUS_TYPE_VARIANT, "s", &var );
     p_dbus_message_iter_append_basic( &var, DBUS_TYPE_STRING, &value );
     p_dbus_message_iter_close_container( &entry, &var );
     p_dbus_message_iter_close_container( dict, &entry );
+    return TRUE;
 }
 
 static void append_bytes_var( DBusMessageIter *dict, const char *key, const char *bytes, int len )
@@ -1751,26 +2094,16 @@ static void end_section( DBusMessageIter *conn, DBusMessageIter *sec_entry, DBus
     p_dbus_message_iter_close_container( conn, sec_entry );
 }
 
-/* Connect to a network: create a profile (with the passphrase when given) and activate it on the Wi-Fi device. */
-static NTSTATUS net_connect_wifi( void *args )
+/* The call that makes a profile of a network (with the passphrase when given) and activates it on the Wi-Fi device. */
+static DBusMessage *wifi_message( const char *dev, const char *ssid, const char *passphrase, BOOL sae )
 {
-    struct net_connect_wifi_params *params = args;
-    char dev[128];
     DBusMessage *msg;
     DBusMessageIter it, conn, se, sd;
-    const char *any = "/", *ssid = params->ssid, *devp = dev;
+    const char *any = "/";
 
-    params->ssid[sizeof(params->ssid) - 1] = 0;
-    params->passphrase[sizeof(params->passphrase) - 1] = 0;
-    if (!wex_utf8_valid( params->passphrase ))   /* a repaired key would only be a wrong one */
-    {
-        memset( params->passphrase, 0, sizeof(params->passphrase) );
-        params->err = ERROR_INVALID_PARAMETER;
-        return STATUS_SUCCESS;
-    }
-    if (!load_dbus() || !nm_first_wifi( dev, sizeof(dev) )) { params->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
-
+    if (!valid_utf8( ssid ) || !valid_utf8( passphrase )) return NULL;
     msg = p_dbus_message_new_method_call( NM_DEST, NM_PATH, NM_IFACE, "AddAndActivateConnection" );
+    if (!msg) return NULL;
     p_dbus_message_iter_init_append( msg, &it );
     p_dbus_message_iter_open_container( &it, DBUS_TYPE_ARRAY, "{sa{sv}}", &conn );
 
@@ -1783,20 +2116,45 @@ static NTSTATUS net_connect_wifi( void *args )
     append_bytes_var( &sd, "ssid", ssid, (int)strlen( ssid ) );
     end_section( &conn, &se, &sd );
 
-    if (params->passphrase[0])
+    if (passphrase[0])
     {
         begin_section( &conn, &se, &sd, "802-11-wireless-security" );
-        append_str_var( &sd, "key-mgmt", params->sae ? "sae" : "wpa-psk" );
-        append_str_var( &sd, "psk", params->passphrase );
+        append_str_var( &sd, "key-mgmt", sae ? "sae" : "wpa-psk" );
+        append_str_var( &sd, "psk", passphrase );
         end_section( &conn, &se, &sd );
     }
     p_dbus_message_iter_close_container( &it, &conn );
-    p_dbus_message_iter_append_basic( &it, DBUS_TYPE_OBJECT_PATH, &devp );
+    p_dbus_message_iter_append_basic( &it, DBUS_TYPE_OBJECT_PATH, &dev );
     p_dbus_message_iter_append_basic( &it, DBUS_TYPE_OBJECT_PATH, &any );
-    params->err = call_system( msg, NULL );
-    p_dbus_message_unref( msg );
-    memset( params->passphrase, 0, sizeof(params->passphrase) );
-    return STATUS_SUCCESS;
+    return msg;
+}
+
+/* Validate IEEE 802.11 SSID and passphrase before sending them to NetworkManager. */
+static BOOL valid_wifi_credentials( const char *ssid, const char *passphrase, BOOL sae, char *message, size_t size )
+{
+    size_t slen = strlen( ssid ), plen = strlen( passphrase ), i;
+
+    if (!slen || slen > 32)
+    {
+        if (message && size) snprintf( message, size, "The wireless network name must be 1 to 32 bytes long." );
+        return FALSE;
+    }
+    if (!plen) return TRUE;
+    for (i = 0; i < plen; i++)
+    {
+        unsigned char c = (unsigned char)passphrase[i];
+        if (c < 0x20 || c == 0x7f)
+        {
+            if (message && size) snprintf( message, size, "The wireless network key contains invalid control characters." );
+            return FALSE;
+        }
+    }
+    if (!sae && !((plen >= 8 && plen <= 63) || (plen == 64 && strspn( passphrase, "0123456789abcdefABCDEF" ) == 64)))
+    {
+        if (message && size) snprintf( message, size, "The network key needs 8 to 63 characters, or 64 hexadecimal digits." );
+        return FALSE;
+    }
+    return TRUE;
 }
 
 static BOOL nm_primary_path( char *path, size_t size )
@@ -1835,6 +2193,1772 @@ static NTSTATUS net_enable( void *args )
                                 DBUS_TYPE_OBJECT_PATH, &none, DBUS_TYPE_INVALID );
     params->err = call_system( msg, NULL );
     p_dbus_message_unref( msg );
+    return STATUS_SUCCESS;
+}
+
+/* ------------------------------------------------------------------ NetworkManager: Network Connections (netshell.dll) */
+
+#define NM_SETTINGS      "org.freedesktop.NetworkManager.Settings"
+#define NM_SETTINGS_PATH "/org/freedesktop/NetworkManager/Settings"
+#define NM_CONN          "org.freedesktop.NetworkManager.Settings.Connection"
+#define NM_ACTIVE        "org.freedesktop.NetworkManager.Connection.Active"
+#define NM_IP4           "org.freedesktop.NetworkManager.IP4Config"
+#define NM_IP6           "org.freedesktop.NetworkManager.IP6Config"
+#define NM_DHCP4         "org.freedesktop.NetworkManager.DHCP4Config"
+#define PROPERTIES_IFACE "org.freedesktop.DBus.Properties"
+
+#define NM_ACTIVE_ACTIVATED   2     /* NMActiveConnectionState */
+#define NM_ACTIVE_DEACTIVATED 4
+#define NM_REASON_USER_REQUESTED 39 /* NMDeviceStateReason */
+#define NM_FLAGS_NOT_A_PERSONS 0xe  /* NMSettingsConnectionFlags: made by NetworkManager, volatile, external */
+#define NM_UPDATE2_TO_DISK 1
+#define NM_WAIT 90000               /* milliseconds a connection may take: DHCP alone has 45 seconds */
+
+/* the reply of a call without arguments, NULL when it fails */
+static DBusMessage *nm_reply( const char *path, const char *iface, const char *method )
+{
+    DBusMessage *msg = p_dbus_message_new_method_call( NM_DEST, path, iface, method ), *reply = NULL;
+
+    if (call_system( msg, &reply )) reply = NULL;
+    if (msg) p_dbus_message_unref( msg );
+    return reply;
+}
+
+/* One property of any type: the reply (to be released) and the iterator at the value. */
+static DBusMessage *nm_get( const char *path, const char *iface, const char *name, DBusMessageIter *value )
+{
+    DBusMessage *msg = p_dbus_message_new_method_call( NM_DEST, path, PROPERTIES_IFACE, "Get" ), *reply = NULL;
+    DBusMessageIter it;
+
+    if (msg) p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &iface, DBUS_TYPE_STRING, &name, DBUS_TYPE_INVALID );
+    if (call_system( msg, &reply )) reply = NULL;
+    if (msg) p_dbus_message_unref( msg );
+    if (!reply) return NULL;
+    if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_VARIANT)
+    {
+        p_dbus_message_iter_recurse( &it, value );
+        return reply;
+    }
+    p_dbus_message_unref( reply );
+    return NULL;
+}
+
+/* An object path property, or the first of a list of them; FALSE when there is none ("/"). */
+static BOOL nm_get_path( const char *path, const char *iface, const char *name, char *out, size_t size )
+{
+    DBusMessageIter value, list;
+    DBusMessage *reply = nm_get( path, iface, name, &value );
+    const char *s;
+
+    out[0] = 0;
+    if (!reply) return FALSE;
+    if (p_dbus_message_iter_get_arg_type( &value ) == DBUS_TYPE_ARRAY)
+    {
+        p_dbus_message_iter_recurse( &value, &list );
+        value = list;
+    }
+    if (p_dbus_message_iter_get_arg_type( &value ) == DBUS_TYPE_OBJECT_PATH)
+    {
+        p_dbus_message_iter_get_basic( &value, &s );
+        if (strcmp( s, "/" )) snprintf( out, size, "%s", s );
+    }
+    p_dbus_message_unref( reply );
+    return out[0] != 0;
+}
+
+/* The value of a key in the dictionary at dict, without its variant. */
+static BOOL dict_find( DBusMessageIter *dict, const char *key, DBusMessageIter *value )
+{
+    DBusMessageIter arr, entry;
+    const char *name;
+
+    if (p_dbus_message_iter_get_arg_type( dict ) != DBUS_TYPE_ARRAY) return FALSE;
+    for (p_dbus_message_iter_recurse( dict, &arr ); p_dbus_message_iter_get_arg_type( &arr ) == DBUS_TYPE_DICT_ENTRY;
+         p_dbus_message_iter_next( &arr ))
+    {
+        p_dbus_message_iter_recurse( &arr, &entry );
+        if (p_dbus_message_iter_get_arg_type( &entry ) != DBUS_TYPE_STRING) return FALSE;
+        p_dbus_message_iter_get_basic( &entry, &name );
+        p_dbus_message_iter_next( &entry );
+        if (strcmp( name, key )) continue;
+        if (p_dbus_message_iter_get_arg_type( &entry ) == DBUS_TYPE_VARIANT) p_dbus_message_iter_recurse( &entry, value );
+        else *value = entry;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL dict_string( DBusMessageIter *dict, const char *key, char *out, size_t size )
+{
+    DBusMessageIter value;
+    const char *s;
+
+    out[0] = 0;
+    if (!dict_find( dict, key, &value ) || p_dbus_message_iter_get_arg_type( &value ) != DBUS_TYPE_STRING) return FALSE;
+    p_dbus_message_iter_get_basic( &value, &s );
+    snprintf( out, size, "%s", s );
+    return TRUE;
+}
+
+static dbus_uint32_t dict_uint( DBusMessageIter *dict, const char *key )
+{
+    DBusMessageIter value;
+    dbus_uint32_t ret = 0;
+
+    if (dict_find( dict, key, &value ) && p_dbus_message_iter_get_arg_type( &value ) == DBUS_TYPE_UINT32)
+        p_dbus_message_iter_get_basic( &value, &ret );
+    return ret;
+}
+
+/* The same in the settings of a profile (GetSettings, a{sa{sv}}). */
+static BOOL setting_find( DBusMessage *settings, const char *section, const char *key, DBusMessageIter *value )
+{
+    DBusMessageIter it, dict;
+
+    return p_dbus_message_iter_init( settings, &it ) && dict_find( &it, section, &dict ) && dict_find( &dict, key, value );
+}
+
+static BOOL setting_string( DBusMessage *settings, const char *section, const char *key, char *out, size_t size )
+{
+    DBusMessageIter it, dict;
+
+    out[0] = 0;
+    return p_dbus_message_iter_init( settings, &it ) && dict_find( &it, section, &dict ) &&
+           dict_string( &dict, key, out, size );
+}
+
+/* Adds a word to a list separated by spaces; one that does not fit is left out whole. */
+static void add_word( char *list, size_t size, const char *word )
+{
+    size_t len = strlen( list );
+
+    if (len + strlen( word ) + 2 > size) return;
+    snprintf( list + len, size - len, "%s%s", len ? " " : "", word );
+}
+
+/* Takes the next word of such a list, and cuts what follows its slash as a number. */
+static BOOL next_word( const char **list, char *word, size_t size, dbus_uint32_t *number )
+{
+    size_t len;
+    char *slash;
+
+    if (number) *number = 0;
+    *list += strspn( *list, " " );
+    if (!(len = strcspn( *list, " " ))) return FALSE;
+    snprintf( word, size, "%.*s", (int)len, *list );
+    *list += len;
+    if (number && (slash = strchr( word, '/' )))
+    {
+        *slash = 0;
+        *number = strtoul( slash + 1, NULL, 10 );
+    }
+    return TRUE;
+}
+
+/* The addresses of an aa{sv} (address-data, NameserverData), with their prefix lengths when they have them. */
+static void read_addresses( DBusMessageIter *value, char *out, size_t size )
+{
+    DBusMessageIter arr, prefix;
+    char address[64], word[80];
+
+    out[0] = 0;
+    if (p_dbus_message_iter_get_arg_type( value ) != DBUS_TYPE_ARRAY) return;
+    for (p_dbus_message_iter_recurse( value, &arr ); p_dbus_message_iter_get_arg_type( &arr ) == DBUS_TYPE_ARRAY;
+         p_dbus_message_iter_next( &arr ))
+    {
+        if (!dict_string( &arr, "address", address, sizeof(address) )) continue;
+        if (dict_find( &arr, "prefix", &prefix ))
+            snprintf( word, sizeof(word), "%s/%u", address, dict_uint( &arr, "prefix" ));
+        else snprintf( word, sizeof(word), "%s", address );
+        add_word( out, size, word );
+    }
+}
+
+static void get_addresses( const char *path, const char *iface, const char *name, char *out, size_t size )
+{
+    DBusMessageIter value;
+    DBusMessage *reply = nm_get( path, iface, name, &value );
+
+    out[0] = 0;
+    if (!reply) return;
+    read_addresses( &value, out, size );
+    p_dbus_message_unref( reply );
+}
+
+/* What a key stands for: an adapter with the profile it uses, or a profile of its own. */
+struct nm_target
+{
+    DWORD type;                 /* WEX_NET_* */
+    struct nm_device dev;       /* path empty: none (a profile that is not active) */
+    char profile[128];          /* empty: the adapter has none */
+    char active[128];           /* empty: not active */
+};
+
+/* Does an Ethernet profile fit the adapter? */
+static BOOL ethernet_profile_fits( DBusMessage *settings, const struct nm_device *dev )
+{
+    char text[64], hwaddr[24] = "", mac[24];
+    struct prop props[] = { { "HwAddress", DBUS_TYPE_STRING, hwaddr, sizeof(hwaddr) } };
+    DBusMessageIter value, bytes;
+    const unsigned char *b = NULL;
+    int n = 0;
+
+    if (!setting_string( settings, "connection", "type", text, sizeof(text) ) || strcmp( text, "802-3-ethernet" )) return FALSE;
+    if (setting_string( settings, "connection", "interface-name", text, sizeof(text) ) && text[0] &&
+        strcmp( text, dev->name )) return FALSE;
+    if (!setting_find( settings, "802-3-ethernet", "mac-address", &value ) ||
+        p_dbus_message_iter_get_arg_type( &value ) != DBUS_TYPE_ARRAY) return TRUE;
+    p_dbus_message_iter_recurse( &value, &bytes );
+    if (p_dbus_message_iter_get_arg_type( &bytes ) != DBUS_TYPE_BYTE) return TRUE;
+    p_dbus_message_iter_get_fixed_array( &bytes, &b, &n );
+    if (n != 6) return TRUE;
+    snprintf( mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X", b[0], b[1], b[2], b[3], b[4], b[5] );
+    get_properties( NM_DEST, dev->path, NM_WIRED, props, ARRAYSIZE(props) );
+    return !strcasecmp( mac, hwaddr );
+}
+
+/* Of the profiles at list, the one that fits the adapter and was used last. */
+static BOOL last_used_profile( DBusMessageIter *list, const struct nm_device *dev, char *out, size_t size )
+{
+    dbus_uint64_t best = 0, stamp;
+    DBusMessageIter arr, value;
+
+    if (p_dbus_message_iter_get_arg_type( list ) != DBUS_TYPE_ARRAY) return FALSE;
+    for (p_dbus_message_iter_recurse( list, &arr ); p_dbus_message_iter_get_arg_type( &arr ) == DBUS_TYPE_OBJECT_PATH;
+         p_dbus_message_iter_next( &arr ))
+    {
+        DBusMessage *settings;
+        const char *path;
+
+        p_dbus_message_iter_get_basic( &arr, &path );
+        if (!(settings = nm_reply( path, NM_CONN, "GetSettings" ))) continue;
+        if (ethernet_profile_fits( settings, dev ))
+        {
+            stamp = 0;
+            if (setting_find( settings, "connection", "timestamp", &value ) &&
+                p_dbus_message_iter_get_arg_type( &value ) == DBUS_TYPE_UINT64)
+                p_dbus_message_iter_get_basic( &value, &stamp );
+            if (!out[0] || stamp > best)
+            {
+                snprintf( out, size, "%s", path );
+                best = stamp;
+            }
+        }
+        p_dbus_message_unref( settings );
+    }
+    return out[0] != 0;
+}
+
+/* The profile an adapter uses: the active one. An Ethernet adapter that is not connected has the one it would use; while
+ * the cable is out NetworkManager offers none for it, so all are looked at. A Wi-Fi adapter without a network has none:
+ * its profiles belong to the networks. */
+static void find_adapter_profile( struct nm_target *target )
+{
+    DBusMessage *reply;
+    DBusMessageIter value;
+
+    target->profile[0] = target->active[0] = 0;
+    if (nm_get_path( target->dev.path, NM_DEV, "ActiveConnection", target->active, sizeof(target->active) ) &&
+        nm_get_path( target->active, NM_ACTIVE, "Connection", target->profile, sizeof(target->profile) )) return;
+    target->active[0] = 0;
+    if (target->type != WEX_NET_ETHERNET) return;
+    if ((reply = nm_get( target->dev.path, NM_DEV, "AvailableConnections", &value )))
+    {
+        last_used_profile( &value, &target->dev, target->profile, sizeof(target->profile) );
+        p_dbus_message_unref( reply );
+    }
+    if (target->profile[0] || !(reply = nm_reply( NM_SETTINGS_PATH, NM_SETTINGS, "ListConnections" ))) return;
+    if (p_dbus_message_iter_init( reply, &value ))
+        last_used_profile( &value, &target->dev, target->profile, sizeof(target->profile) );
+    p_dbus_message_unref( reply );
+}
+
+/* The active connection of a profile, its state and its interface. */
+static dbus_uint32_t find_active( const char *uuid, struct nm_target *target )
+{
+    DBusMessageIter value, arr;
+    DBusMessage *reply = nm_get( NM_PATH, NM_IFACE, "ActiveConnections", &value );
+    dbus_uint32_t found = 0;
+
+    if (!reply) return 0;
+    if (p_dbus_message_iter_get_arg_type( &value ) == DBUS_TYPE_ARRAY)
+        for (p_dbus_message_iter_recurse( &value, &arr );
+             !found && p_dbus_message_iter_get_arg_type( &arr ) == DBUS_TYPE_OBJECT_PATH; p_dbus_message_iter_next( &arr ))
+        {
+            char id[64] = "";
+            dbus_uint32_t state = 0;
+            const char *path;
+            struct prop props[] = { { "Uuid", DBUS_TYPE_STRING, id, sizeof(id) }, { "State", DBUS_TYPE_UINT32, &state, 0 } };
+
+            p_dbus_message_iter_get_basic( &arr, &path );
+            if (get_properties( NM_DEST, path, NM_ACTIVE, props, ARRAYSIZE(props) ) || strcmp( id, uuid )) continue;
+            snprintf( target->active, sizeof(target->active), "%s", path );
+            if (nm_get_path( path, NM_ACTIVE, "Devices", target->dev.path, sizeof(target->dev.path) ))
+            {
+                struct prop name[] = { { "Interface", DBUS_TYPE_STRING, target->dev.name, sizeof(target->dev.name) } };
+                get_properties( NM_DEST, target->dev.path, NM_DEV, name, 1 );
+            }
+            found = state;
+        }
+    p_dbus_message_unref( reply );
+    return found;
+}
+
+/* The kind of connection of its own a profile is, 0 when it belongs to an adapter. */
+static DWORD profile_type( DBusMessage *settings, const char *path )
+{
+    static const char *const made[] = { "bridge", "bond", "team", "vlan" };
+    char type[64];
+    dbus_uint32_t flags = 0;
+    struct prop props[] = { { "Flags", DBUS_TYPE_UINT32, &flags, 0 } };
+    unsigned int i;
+
+    setting_string( settings, "connection", "type", type, sizeof(type) );
+    if (!strcmp( type, "vpn" ) || !strcmp( type, "wireguard" )) return WEX_NET_VPN;
+    for (i = 0; i < ARRAYSIZE(made); i++) if (!strcmp( type, made[i] )) break;
+    if (i == ARRAYSIZE(made)) return 0;
+    /* containers and virtual machines make bridges that NetworkManager only shows */
+    get_properties( NM_DEST, path, NM_CONN, props, 1 );
+    return flags & NM_FLAGS_NOT_A_PERSONS ? 0 : WEX_NET_BRIDGE;
+}
+
+/* Reads the SSID bytes of a client (non-AP) 802-11-wireless profile. */
+static BOOL match_wifi_profile_ssid( DBusMessage *settings, const unsigned char **ssid_out, int *len_out )
+{
+    DBusMessageIter value, bytes;
+    char type[64], mode[32];
+
+    if (!setting_string( settings, "connection", "type", type, sizeof(type) ) || strcmp( type, "802-11-wireless" ))
+        return FALSE;
+    if (setting_string( settings, "802-11-wireless", "mode", mode, sizeof(mode) ) && !strcmp( mode, "ap" ))
+        return FALSE;
+    if (!setting_find( settings, "802-11-wireless", "ssid", &value ) ||
+        p_dbus_message_iter_get_arg_type( &value ) != DBUS_TYPE_ARRAY)
+        return FALSE;
+    p_dbus_message_iter_recurse( &value, &bytes );
+    if (p_dbus_message_iter_get_arg_type( &bytes ) != DBUS_TYPE_BYTE) return FALSE;
+    *ssid_out = NULL;
+    *len_out = 0;
+    p_dbus_message_iter_get_fixed_array( &bytes, ssid_out, len_out );
+    return *len_out > 0;
+}
+
+static BOOL has_saved_ssid( const struct saved_ssid *list, DWORD count, const char *ssid, size_t slen )
+{
+    DWORD i;
+
+    for (i = 0; i < count; i++)
+        if ((size_t)list[i].len == slen && !memcmp( list[i].bytes, ssid, slen )) return TRUE;
+    return FALSE;
+}
+
+static void collect_wifi_ssids( struct saved_ssid **list_out, DWORD *count_out )
+{
+    struct saved_ssid *items = NULL;
+    DWORD count = 0, cap = 0;
+    DBusMessage *list, *settings;
+    DBusMessageIter it, arr;
+
+    *list_out = NULL;
+    *count_out = 0;
+    if (!(list = nm_reply( NM_SETTINGS_PATH, NM_SETTINGS, "ListConnections" ))) return;
+    if (p_dbus_message_iter_init( list, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_ARRAY)
+        for (p_dbus_message_iter_recurse( &it, &arr ); p_dbus_message_iter_get_arg_type( &arr ) == DBUS_TYPE_OBJECT_PATH;
+             p_dbus_message_iter_next( &arr ))
+        {
+            const unsigned char *b = NULL;
+            const char *path;
+            int n = 0;
+
+            p_dbus_message_iter_get_basic( &arr, &path );
+            if (!(settings = nm_reply( path, NM_CONN, "GetSettings" ))) continue;
+            if (match_wifi_profile_ssid( settings, &b, &n ) && n <= (int)sizeof(items[0].bytes) &&
+                !has_saved_ssid( items, count, (const char *)b, (size_t)n ) && count < 4096)
+            {
+                if (count == cap)
+                {
+                    DWORD next_cap = cap ? cap * 2 : 16;
+                    struct saved_ssid *grown = realloc( items, next_cap * sizeof(*items) );
+                    if (!grown) { p_dbus_message_unref( settings ); break; }
+                    items = grown;
+                    cap = next_cap;
+                }
+                memcpy( items[count].bytes, b, (size_t)n );
+                items[count].len = n;
+                count++;
+            }
+            p_dbus_message_unref( settings );
+        }
+    p_dbus_message_unref( list );
+    *list_out = items;
+    *count_out = count;
+}
+
+static BOOL find_wifi_profile( const char *ssid, char *out, size_t size )
+{
+    size_t slen = strlen( ssid );
+    DBusMessage *list, *settings;
+    DBusMessageIter it, arr, value;
+    dbus_uint64_t best = 0, stamp;
+
+    out[0] = 0;
+    if (!slen || !(list = nm_reply( NM_SETTINGS_PATH, NM_SETTINGS, "ListConnections" ))) return FALSE;
+    if (p_dbus_message_iter_init( list, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_ARRAY)
+        for (p_dbus_message_iter_recurse( &it, &arr ); p_dbus_message_iter_get_arg_type( &arr ) == DBUS_TYPE_OBJECT_PATH;
+             p_dbus_message_iter_next( &arr ))
+        {
+            const unsigned char *b = NULL;
+            const char *path;
+            int n = 0;
+
+            p_dbus_message_iter_get_basic( &arr, &path );
+            if (!(settings = nm_reply( path, NM_CONN, "GetSettings" ))) continue;
+            if (match_wifi_profile_ssid( settings, &b, &n ) && (size_t)n == slen && !memcmp( b, ssid, slen ))
+            {
+                stamp = 0;
+                if (setting_find( settings, "connection", "timestamp", &value ) &&
+                    p_dbus_message_iter_get_arg_type( &value ) == DBUS_TYPE_UINT64)
+                    p_dbus_message_iter_get_basic( &value, &stamp );
+                if (!out[0] || stamp > best)
+                {
+                    snprintf( out, size, "%s", path );
+                    best = stamp;
+                }
+            }
+            p_dbus_message_unref( settings );
+        }
+    p_dbus_message_unref( list );
+    return out[0] != 0;
+}
+
+static BOOL find_target( const char *key, struct nm_target *target )
+{
+    struct nm_device devs[MAX_DEVICES];
+    int count = nm_get_devices( devs, MAX_DEVICES ), i;
+    DBusMessage *msg, *reply = NULL;
+    DBusMessageIter it;
+    const char *path;
+
+    memset( target, 0, sizeof(*target) );
+    if (!key || !key[0] || !valid_utf8( key )) return FALSE;
+    for (i = 0; i < count; i++)
+    {
+        if (strcmp( devs[i].name, key )) continue;
+        target->dev = devs[i];
+        target->type = devs[i].type;   /* WEX_NET_ETHERNET and WEX_NET_WIFI are NetworkManager's numbers */
+        find_adapter_profile( target );
+        return TRUE;
+    }
+    if (count < 0) return FALSE;
+
+    msg = p_dbus_message_new_method_call( NM_DEST, NM_SETTINGS_PATH, NM_SETTINGS, "GetConnectionByUuid" );
+    if (!msg) return FALSE;
+    p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &key, DBUS_TYPE_INVALID );
+    if (call_system( msg, &reply )) reply = NULL;
+    p_dbus_message_unref( msg );
+    if (!reply) return FALSE;
+    if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_OBJECT_PATH)
+    {
+        p_dbus_message_iter_get_basic( &it, &path );
+        snprintf( target->profile, sizeof(target->profile), "%s", path );
+    }
+    p_dbus_message_unref( reply );
+    if (!target->profile[0] || !(reply = nm_reply( target->profile, NM_CONN, "GetSettings" ))) return FALSE;
+    target->type = profile_type( reply, target->profile );
+    p_dbus_message_unref( reply );
+    find_active( key, target );
+    return TRUE;
+}
+
+/* Windows XP's "limited or no connectivity": an address nobody gave, or a gateway through which nothing answers
+ * (NetworkManager's connectivity check, when the distribution has it on). A network without a gateway is no fault. */
+static BOOL is_limited( const char *device )
+{
+    dbus_uint32_t ip4 = 0, ip6 = 0;
+    char config[128] = "", gateway[64] = "", addresses[256];
+    struct prop props[] = { { "Ip4Connectivity", DBUS_TYPE_UINT32, &ip4, 0 }, { "Ip6Connectivity", DBUS_TYPE_UINT32, &ip6, 0 },
+                            { "Ip4Config", DBUS_TYPE_OBJECT_PATH, config, sizeof(config) } };
+    struct prop ip[] = { { "Gateway", DBUS_TYPE_STRING, gateway, sizeof(gateway) } };
+
+    if (get_properties( NM_DEST, device, NM_DEV, props, ARRAYSIZE(props) ) || !config[0] || !strcmp( config, "/" )) return FALSE;
+    get_addresses( config, NM_IP4, "AddressData", addresses, sizeof(addresses) );
+    if (!strncmp( addresses, "169.254.", 8 )) return TRUE;
+    get_properties( NM_DEST, config, NM_IP4, ip, ARRAYSIZE(ip) );
+    return gateway[0] && ip4 >= 1 && ip4 <= 3 && ip6 != 4;   /* NMConnectivityState: 1 none, 2 portal, 3 limited, 4 full */
+}
+
+/* Was the adapter disconnected by hand (Disable)? Otherwise it is without an address because none was given. */
+static BOOL disconnected_by_hand( const char *device )
+{
+    DBusMessageIter value, pair;
+    DBusMessage *reply = nm_get( device, NM_DEV, "StateReason", &value );
+    dbus_uint32_t reason = 0;
+
+    if (!reply) return TRUE;
+    if (p_dbus_message_iter_get_arg_type( &value ) == DBUS_TYPE_STRUCT)
+    {
+        p_dbus_message_iter_recurse( &value, &pair );
+        if (p_dbus_message_iter_next( &pair ) && p_dbus_message_iter_get_arg_type( &pair ) == DBUS_TYPE_UINT32)
+            p_dbus_message_iter_get_basic( &pair, &reason );
+    }
+    p_dbus_message_unref( reply );
+    return reason == NM_REASON_USER_REQUESTED;
+}
+
+static void describe_adapter( const struct nm_device *dev, WEX_NET_CONNECTION *con )
+{
+    struct nm_target target = { dev->type, *dev };
+    BOOL wifi = dev->type == NM_DEVICE_TYPE_WIFI;
+    dbus_bool_t carrier = FALSE;
+    dbus_uint32_t speed = 0;
+    char ap_path[128] = "";
+
+    memset( con, 0, sizeof(*con) );
+    snprintf( con->key, sizeof(con->key), "%s", dev->name );
+    snprintf( con->ifname, sizeof(con->ifname), "%s", dev->name );
+    snprintf( con->driver, sizeof(con->driver), "%s", dev->driver );
+    con->type = dev->type;
+    con->managed = dev->state != 10;
+    if (wifi)
+    {
+        struct prop props[] = { { "HwAddress", DBUS_TYPE_STRING, con->hwaddr, sizeof(con->hwaddr) },
+                                { "ActiveAccessPoint", DBUS_TYPE_OBJECT_PATH, ap_path, sizeof(ap_path) },
+                                { "Bitrate", DBUS_TYPE_UINT32, &speed, 0 } };
+
+        get_properties( NM_DEST, dev->path, NM_WIFI, props, ARRAYSIZE(props) );
+        con->speed_mbps = speed / 1000;     /* NM reports kb/s */
+        if (ap_path[0] && strcmp( ap_path, "/" ))
+        {
+            unsigned char strength = 0;
+            struct prop ap[] = { { "Ssid", DBUS_TYPE_ARRAY, con->ssid, sizeof(con->ssid) },
+                                 { "Strength", DBUS_TYPE_BYTE, &strength, 0 } };
+
+            get_properties( NM_DEST, ap_path, NM_AP, ap, ARRAYSIZE(ap) );
+            con->signal = strength;
+        }
+    }
+    else
+    {
+        struct prop props[] = { { "HwAddress", DBUS_TYPE_STRING, con->hwaddr, sizeof(con->hwaddr) },
+                                { "Carrier", DBUS_TYPE_BOOLEAN, &carrier, 0 }, { "Speed", DBUS_TYPE_UINT32, &speed, 0 } };
+
+        get_properties( NM_DEST, dev->path, NM_WIRED, props, ARRAYSIZE(props) );
+        con->speed_mbps = speed;
+    }
+
+    if (dev->state == NM_DEVICE_STATE_ACTIVATED) con->state = WEX_NET_STATE_CONNECTED;
+    else if (dev->state == 110) con->state = WEX_NET_STATE_DISCONNECTING;
+    else if (dev->state >= 70 && dev->state < 100) con->state = WEX_NET_STATE_ACQUIRING;
+    else if (dev->state >= 40 && dev->state < 70) con->state = WEX_NET_STATE_CONNECTING;
+    else if (dev->state == 10) con->state = carrier ? WEX_NET_STATE_CONNECTED : wifi ? WEX_NET_STATE_DISCONNECTED : WEX_NET_STATE_UNPLUGGED;
+    else if (wifi) con->state = dev->state <= 20 ? WEX_NET_STATE_DISABLED : WEX_NET_STATE_DISCONNECTED;
+    else if (!carrier) con->state = WEX_NET_STATE_UNPLUGGED;
+    else con->state = dev->state <= 20 || disconnected_by_hand( dev->path ) ? WEX_NET_STATE_DISABLED : WEX_NET_STATE_DISCONNECTED;
+
+    if (!con->managed) return;
+    find_adapter_profile( &target );
+    con->has_profile = target.profile[0] != 0;
+    if (con->state == WEX_NET_STATE_CONNECTED) con->limited = is_limited( dev->path );
+    else if (con->state == WEX_NET_STATE_DISCONNECTED && !wifi) con->limited = TRUE;
+}
+
+static NTSTATUS net_list( void *args )
+{
+    struct net_list_params *params = args;
+    WEX_NET_CONNECTION *out = (WEX_NET_CONNECTION *)(ULONG_PTR)params->buffer;
+    struct nm_device devs[MAX_DEVICES];
+    DBusMessage *list, *settings;
+    DBusMessageIter it, arr;
+    int count, i;
+
+    params->count = 0;
+    if (!load_dbus()) { params->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
+    if (!out && params->max) { params->err = ERROR_INVALID_PARAMETER; return STATUS_SUCCESS; }
+    count = nm_get_devices( devs, MAX_DEVICES );
+    if (count < 0) { params->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
+    params->err = ERROR_SUCCESS;
+    for (i = 0; i < count && params->count < params->max; i++) describe_adapter( &devs[i], &out[params->count++] );
+
+    if (!(list = nm_reply( NM_SETTINGS_PATH, NM_SETTINGS, "ListConnections" ))) return STATUS_SUCCESS;
+    if (p_dbus_message_iter_init( list, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_ARRAY)
+        for (p_dbus_message_iter_recurse( &it, &arr );
+             p_dbus_message_iter_get_arg_type( &arr ) == DBUS_TYPE_OBJECT_PATH && params->count < params->max;
+             p_dbus_message_iter_next( &arr ))
+        {
+            WEX_NET_CONNECTION con = {{0}};
+            struct nm_target target = {0};
+            const char *path;
+
+            p_dbus_message_iter_get_basic( &arr, &path );
+            if (!(settings = nm_reply( path, NM_CONN, "GetSettings" ))) continue;
+            if ((con.type = profile_type( settings, path )) &&
+                setting_string( settings, "connection", "uuid", con.key, sizeof(con.key) ))
+            {
+                setting_string( settings, "connection", "id", con.name, sizeof(con.name) );
+                con.managed = con.has_profile = TRUE;
+                switch (find_active( con.key, &target ))
+                {
+                case 1:  con.state = WEX_NET_STATE_CONNECTING; break;
+                case 2:  con.state = WEX_NET_STATE_CONNECTED; break;
+                case 3:  con.state = WEX_NET_STATE_DISCONNECTING; break;
+                default: con.state = con.type == WEX_NET_VPN ? WEX_NET_STATE_DISCONNECTED : WEX_NET_STATE_DISABLED; break;
+                }
+                /* of a VPN with a plugin NetworkManager names the adapter below it */
+                setting_string( settings, "connection", "type", con.driver, sizeof(con.driver) );
+                if (strcmp( con.driver, "vpn" )) snprintf( con.ifname, sizeof(con.ifname), "%s", target.dev.name );
+                out[params->count++] = con;
+            }
+            p_dbus_message_unref( settings );
+        }
+    p_dbus_message_unref( list );
+    return STATUS_SUCCESS;
+}
+
+/* Seconds since an interface got its IPv4 address (since the kernel has it; a renewed lease keeps it), 0 if unknown. */
+static DWORD address_age( const char *ifname )
+{
+    struct { struct nlmsghdr hdr; struct ifaddrmsg msg; } request;
+    struct timeval timeout = { 1, 0 };
+    char data[16384] __attribute__((aligned(8)));
+    unsigned int index = if_nametoindex( ifname );
+    struct timespec now;
+    DWORD age = 0, value;
+    BOOL done = FALSE;
+    struct nlmsghdr *hdr;
+    int fd, len;
+
+    if (!index || (fd = socket( AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE )) < 0) return 0;
+    setsockopt( fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout) );
+    memset( &request, 0, sizeof(request) );
+    request.hdr.nlmsg_len = sizeof(request);
+    request.hdr.nlmsg_type = RTM_GETADDR;
+    request.hdr.nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP;
+    request.msg.ifa_family = AF_INET;
+    if (send( fd, &request, sizeof(request), 0 ) != sizeof(request) || clock_gettime( CLOCK_MONOTONIC, &now ) != 0)
+        done = TRUE;
+    while (!done && (len = recv( fd, data, sizeof(data), 0 )) > 0)
+        for (hdr = (struct nlmsghdr *)data; NLMSG_OK( hdr, len ); hdr = NLMSG_NEXT( hdr, len ))
+        {
+            struct ifaddrmsg *msg = NLMSG_DATA( hdr );
+            struct rtattr *attr;
+            int left;
+
+            if (hdr->nlmsg_type == NLMSG_DONE || hdr->nlmsg_type == NLMSG_ERROR) { done = TRUE; break; }
+            if (hdr->nlmsg_type != RTM_NEWADDR || hdr->nlmsg_len < NLMSG_LENGTH( sizeof(struct ifaddrmsg) ) ||
+                msg->ifa_index != index) continue;
+            left = IFA_PAYLOAD( hdr );
+            for (attr = IFA_RTA( msg ); RTA_OK( attr, left ); attr = RTA_NEXT( attr, left ))
+            {
+                if (attr->rta_type != IFA_CACHEINFO || RTA_PAYLOAD( attr ) < sizeof(struct ifa_cacheinfo)) continue;
+                /* hundredths of a second since the start of the computer */
+                value = (DWORD)((uint64_t)now.tv_sec * 100 + (uint64_t)(now.tv_nsec / 10000000)) -
+                        ((struct ifa_cacheinfo *)RTA_DATA( attr ))->cstamp;
+                if (value < 0x80000000 && value / 100 > age) age = value / 100;
+            }
+        }
+    close( fd );
+    return age;
+}
+
+static NTSTATUS net_get_details( void *args )
+{
+    struct net_get_details_params *params = args;
+    WEX_NET_DETAILS *d = &params->details;
+    struct nm_target target;
+    char ip4[128], ip6[128], dhcp[128], text[64];
+    DBusMessageIter value;
+    DBusMessage *reply;
+
+    memset( d, 0, sizeof(*d) );
+    params->key[sizeof(params->key) - 1] = 0;
+    if (!load_dbus()) { params->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
+    if (!valid_utf8( params->key )) { params->err = ERROR_INVALID_PARAMETER; return STATUS_SUCCESS; }
+    if (!find_target( params->key, &target )) { params->err = ERROR_NOT_FOUND; return STATUS_SUCCESS; }
+    params->err = ERROR_SUCCESS;
+    if (!target.active[0]) return STATUS_SUCCESS;
+
+    if (nm_get_path( target.active, NM_ACTIVE, "Ip4Config", ip4, sizeof(ip4) ))
+    {
+        struct prop props[] = { { "Gateway", DBUS_TYPE_STRING, d->gateway, sizeof(d->gateway) } };
+
+        get_properties( NM_DEST, ip4, NM_IP4, props, 1 );
+        get_addresses( ip4, NM_IP4, "AddressData", d->addresses, sizeof(d->addresses) );
+        get_addresses( ip4, NM_IP4, "NameserverData", d->dns, sizeof(d->dns) );
+        if ((reply = nm_get( ip4, NM_IP4, "WinsServerData", &value )))
+        {
+            DBusMessageIter arr;
+            const char *s;
+
+            if (p_dbus_message_iter_get_arg_type( &value ) == DBUS_TYPE_ARRAY)
+                for (p_dbus_message_iter_recurse( &value, &arr ); p_dbus_message_iter_get_arg_type( &arr ) == DBUS_TYPE_STRING;
+                     p_dbus_message_iter_next( &arr ))
+                {
+                    p_dbus_message_iter_get_basic( &arr, &s );
+                    add_word( d->wins, sizeof(d->wins), s );
+                }
+            p_dbus_message_unref( reply );
+        }
+    }
+    if (nm_get_path( target.active, NM_ACTIVE, "Ip6Config", ip6, sizeof(ip6) ))
+        get_addresses( ip6, NM_IP6, "AddressData", d->addresses6, sizeof(d->addresses6) );
+    if (nm_get_path( target.active, NM_ACTIVE, "Dhcp4Config", dhcp, sizeof(dhcp) ) &&
+        (reply = nm_get( dhcp, NM_DHCP4, "Options", &value )))
+    {
+        d->dhcp = TRUE;
+        dict_string( &value, "dhcp_server_identifier", d->dhcp_server, sizeof(d->dhcp_server) );
+        if (dict_string( &value, "expiry", text, sizeof(text) )) d->lease_expires = strtoul( text, NULL, 10 );
+        if (d->lease_expires && dict_string( &value, "dhcp_lease_time", text, sizeof(text) ))
+        {
+            unsigned long lease_time = strtoul( text, NULL, 10 );
+            if (lease_time && lease_time <= d->lease_expires) d->lease_obtained = d->lease_expires - lease_time;
+        }
+        p_dbus_message_unref( reply );
+    }
+    if (target.dev.name[0]) d->duration = address_age( target.dev.name );
+    return STATUS_SUCCESS;
+}
+
+static DWORD ip_method( DBusMessage *settings, const char *section )
+{
+    char method[32];
+
+    if (!setting_string( settings, section, "method", method, sizeof(method) )) return WEX_NET_IP_AUTO;
+    if (!strcmp( method, "auto" ) || !strcmp( method, "dhcp" )) return WEX_NET_IP_AUTO;
+    if (!strcmp( method, "manual" )) return WEX_NET_IP_MANUAL;
+    if (!strcmp( method, "disabled" ) || !strcmp( method, "ignore" )) return WEX_NET_IP_DISABLED;
+    return WEX_NET_IP_OTHER;
+}
+
+/* The DNS servers of a profile: numbers in network byte order (IPv4), sixteen bytes each (IPv6). */
+static void read_dns( DBusMessage *settings, const char *section, char *out, size_t size )
+{
+    DBusMessageIter value, arr, sub;
+    char text[INET6_ADDRSTRLEN];
+
+    out[0] = 0;
+    if (!setting_find( settings, section, "dns", &value ) || p_dbus_message_iter_get_arg_type( &value ) != DBUS_TYPE_ARRAY) return;
+    for (p_dbus_message_iter_recurse( &value, &arr ); ; p_dbus_message_iter_next( &arr ))
+    {
+        int type = p_dbus_message_iter_get_arg_type( &arr );
+
+        if (type == DBUS_TYPE_UINT32)
+        {
+            dbus_uint32_t address;
+
+            p_dbus_message_iter_get_basic( &arr, &address );
+            if (inet_ntop( AF_INET, &address, text, sizeof(text) )) add_word( out, size, text );
+        }
+        else if (type == DBUS_TYPE_ARRAY)
+        {
+            const unsigned char *bytes = NULL;
+            int n = 0;
+
+            p_dbus_message_iter_recurse( &arr, &sub );
+            if (p_dbus_message_iter_get_arg_type( &sub ) != DBUS_TYPE_BYTE) continue;
+            p_dbus_message_iter_get_fixed_array( &sub, &bytes, &n );
+            if (n == 16 && inet_ntop( AF_INET6, bytes, text, sizeof(text) )) add_word( out, size, text );
+        }
+        else break;
+    }
+}
+
+/* Is this route of route-data a default route (another gateway in Windows XP's words)? */
+static BOOL is_default_route( DBusMessageIter *route, char *hop, size_t size )
+{
+    char dest[64];
+
+    return dict_string( route, "dest", dest, sizeof(dest) ) && !strcmp( dest, "0.0.0.0" ) && !dict_uint( route, "prefix" ) &&
+           dict_string( route, "next-hop", hop, size );
+}
+
+static NTSTATUS net_get_ip( void *args )
+{
+    struct net_get_ip_params *params = args;
+    WEX_NET_IP *ip = &params->ip;
+    struct nm_target target;
+    DBusMessage *settings;
+    DBusMessageIter value, arr;
+    char text[64], word[80];
+
+    memset( ip, 0, sizeof(*ip) );
+    params->key[sizeof(params->key) - 1] = 0;
+    if (!load_dbus()) { params->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
+    if (!valid_utf8( params->key )) { params->err = ERROR_INVALID_PARAMETER; return STATUS_SUCCESS; }
+    if (!find_target( params->key, &target ) || !target.profile[0] ||
+        !(settings = nm_reply( target.profile, NM_CONN, "GetSettings" ))) { params->err = ERROR_NOT_FOUND; return STATUS_SUCCESS; }
+    params->err = ERROR_SUCCESS;
+
+    ip->method = ip_method( settings, "ipv4" );
+    if (setting_find( settings, "ipv4", "address-data", &value )) read_addresses( &value, ip->addresses, sizeof(ip->addresses) );
+    if (setting_string( settings, "ipv4", "gateway", text, sizeof(text) ) && text[0])
+    {
+        dbus_int64_t metric = 0;
+
+        if (setting_find( settings, "ipv4", "route-metric", &value ) &&
+            p_dbus_message_iter_get_arg_type( &value ) == DBUS_TYPE_INT64) p_dbus_message_iter_get_basic( &value, &metric );
+        snprintf( word, sizeof(word), "%s/%u", text, metric > 0 ? (unsigned int)metric : 0 );
+        add_word( ip->gateways, sizeof(ip->gateways), word );
+    }
+    if (setting_find( settings, "ipv4", "route-data", &value ) && p_dbus_message_iter_get_arg_type( &value ) == DBUS_TYPE_ARRAY)
+        for (p_dbus_message_iter_recurse( &value, &arr ); p_dbus_message_iter_get_arg_type( &arr ) == DBUS_TYPE_ARRAY;
+             p_dbus_message_iter_next( &arr ))
+            if (is_default_route( &arr, text, sizeof(text) ))
+            {
+                snprintf( word, sizeof(word), "%s/%u", text, dict_uint( &arr, "metric" ));
+                add_word( ip->gateways, sizeof(ip->gateways), word );
+            }
+    read_dns( settings, "ipv4", ip->dns, sizeof(ip->dns) );
+    if (setting_find( settings, "ipv4", "dns-search", &value ) && p_dbus_message_iter_get_arg_type( &value ) == DBUS_TYPE_ARRAY)
+        for (p_dbus_message_iter_recurse( &value, &arr ); p_dbus_message_iter_get_arg_type( &arr ) == DBUS_TYPE_STRING;
+             p_dbus_message_iter_next( &arr ))
+        {
+            const char *s;
+
+            p_dbus_message_iter_get_basic( &arr, &s );
+            add_word( ip->search, sizeof(ip->search), s );
+        }
+
+    ip->method6 = ip_method( settings, "ipv6" );
+    if (setting_find( settings, "ipv6", "address-data", &value )) read_addresses( &value, ip->addresses6, sizeof(ip->addresses6) );
+    setting_string( settings, "ipv6", "gateway", ip->gateway6, sizeof(ip->gateway6) );
+    read_dns( settings, "ipv6", ip->dns6, sizeof(ip->dns6) );
+    p_dbus_message_unref( settings );
+    return STATUS_SUCCESS;
+}
+
+/* Copies the value at from, whatever its type is, and all that is in it. */
+static void copy_value( DBusMessageIter *from, DBusMessageIter *to )
+{
+    int type = p_dbus_message_iter_get_arg_type( from );
+    DBusMessageIter from_sub, to_sub;
+    char *signature = NULL;
+
+    switch (type)
+    {
+    case DBUS_TYPE_ARRAY:
+    case DBUS_TYPE_VARIANT:
+    case DBUS_TYPE_STRUCT:
+    case DBUS_TYPE_DICT_ENTRY:
+        p_dbus_message_iter_recurse( from, &from_sub );
+        if (type == DBUS_TYPE_ARRAY) signature = p_dbus_message_iter_get_signature( from );   /* "a" and the element's */
+        else if (type == DBUS_TYPE_VARIANT) signature = p_dbus_message_iter_get_signature( &from_sub );
+        if ((type == DBUS_TYPE_ARRAY || type == DBUS_TYPE_VARIANT) && !signature) break;
+        if (!p_dbus_message_iter_open_container( to, type, type == DBUS_TYPE_ARRAY ? signature + 1 : signature, &to_sub ))
+        {
+            if (signature) p_dbus_free( signature );
+            break;
+        }
+        while (p_dbus_message_iter_get_arg_type( &from_sub ) != DBUS_TYPE_INVALID)
+        {
+            copy_value( &from_sub, &to_sub );
+            p_dbus_message_iter_next( &from_sub );
+        }
+        p_dbus_message_iter_close_container( to, &to_sub );
+        if (signature) p_dbus_free( signature );
+        break;
+    case DBUS_TYPE_INVALID:
+        break;
+    default:
+    {
+        union { const char *s; dbus_uint64_t t; double d; } basic = { 0 };
+
+        p_dbus_message_iter_get_basic( from, &basic );
+        p_dbus_message_iter_append_basic( to, type, &basic );
+    }
+    }
+}
+
+static void open_var( DBusMessageIter *dict, const char *key, const char *signature, DBusMessageIter *entry, DBusMessageIter *var )
+{
+    p_dbus_message_iter_open_container( dict, DBUS_TYPE_DICT_ENTRY, NULL, entry );
+    p_dbus_message_iter_append_basic( entry, DBUS_TYPE_STRING, &key );
+    p_dbus_message_iter_open_container( entry, DBUS_TYPE_VARIANT, signature, var );
+}
+
+static void close_var( DBusMessageIter *dict, DBusMessageIter *entry, DBusMessageIter *var )
+{
+    p_dbus_message_iter_close_container( entry, var );
+    p_dbus_message_iter_close_container( dict, entry );
+}
+
+static void append_basic_var( DBusMessageIter *dict, const char *key, int type, const char *signature, const void *value )
+{
+    DBusMessageIter entry, var;
+
+    open_var( dict, key, signature, &entry, &var );
+    p_dbus_message_iter_append_basic( &var, type, value );
+    close_var( dict, &entry, &var );
+}
+
+static void append_addresses( DBusMessageIter *dict, const char *list )
+{
+    DBusMessageIter entry, var, arr, item;
+    dbus_uint32_t prefix;
+    char word[64];
+
+    open_var( dict, "address-data", "aa{sv}", &entry, &var );
+    p_dbus_message_iter_open_container( &var, DBUS_TYPE_ARRAY, "a{sv}", &arr );
+    while (next_word( &list, word, sizeof(word), &prefix ))
+    {
+        p_dbus_message_iter_open_container( &arr, DBUS_TYPE_ARRAY, "{sv}", &item );
+        append_str_var( &item, "address", word );
+        append_basic_var( &item, "prefix", DBUS_TYPE_UINT32, "u", &prefix );
+        p_dbus_message_iter_close_container( &arr, &item );
+    }
+    p_dbus_message_iter_close_container( &var, &arr );
+    close_var( dict, &entry, &var );
+}
+
+static void append_dns( DBusMessageIter *dict, const char *list, int family )
+{
+    DBusMessageIter entry, var, arr, item;
+    unsigned char address[16], *bytes = address;
+    dbus_bool_t ignore = TRUE;
+    char word[64];
+
+    if (!list[0]) return;
+    open_var( dict, "dns", family == AF_INET ? "au" : "aay", &entry, &var );
+    p_dbus_message_iter_open_container( &var, DBUS_TYPE_ARRAY, family == AF_INET ? "u" : "ay", &arr );
+    while (next_word( &list, word, sizeof(word), NULL ))
+    {
+        if (inet_pton( family, word, address ) != 1) continue;
+        if (family == AF_INET)
+        {
+            dbus_uint32_t addr4;
+            memcpy( &addr4, address, sizeof(addr4) );
+            p_dbus_message_iter_append_basic( &arr, DBUS_TYPE_UINT32, &addr4 );
+        }
+        else
+        {
+            p_dbus_message_iter_open_container( &arr, DBUS_TYPE_ARRAY, "y", &item );
+            p_dbus_message_iter_append_fixed_array( &item, DBUS_TYPE_BYTE, &bytes, 16 );
+            p_dbus_message_iter_close_container( &arr, &item );
+        }
+    }
+    p_dbus_message_iter_close_container( &var, &arr );
+    close_var( dict, &entry, &var );
+    /* as on Windows, servers given by hand take the place of DHCP's */
+    append_basic_var( dict, "ignore-auto-dns", DBUS_TYPE_BOOLEAN, "b", &ignore );
+}
+
+static const char *method_name( DWORD method )
+{
+    return method == WEX_NET_IP_MANUAL ? "manual" : method == WEX_NET_IP_DISABLED ? "disabled" : "auto";
+}
+
+/* The new values of the ipv4 section. Its other keys, and the routes a person made, stay as they are in old. */
+static void append_ip4( DBusMessageIter *dict, const WEX_NET_IP *ip, DBusMessage *old )
+{
+    const char *gateways = ip->gateways, *search = ip->search;
+    DBusMessageIter value, routes, entry, var, arr, item;
+    dbus_uint32_t metric;
+    char word[128];
+
+    append_str_var( dict, "method", method_name( ip->method ));
+    if (ip->method == WEX_NET_IP_DISABLED) return;
+    if (ip->addresses[0]) append_addresses( dict, ip->addresses );   /* with DHCP too: more addresses beside its own */
+    else gateways = "";                                              /* NetworkManager takes a gateway only with an address */
+    if (next_word( &gateways, word, sizeof(word), &metric ))
+    {
+        dbus_int64_t route_metric = metric;
+
+        append_str_var( dict, "gateway", word );
+        if (metric) append_basic_var( dict, "route-metric", DBUS_TYPE_INT64, "x", &route_metric );
+    }
+
+    open_var( dict, "route-data", "aa{sv}", &entry, &var );
+    p_dbus_message_iter_open_container( &var, DBUS_TYPE_ARRAY, "a{sv}", &arr );
+    if (setting_find( old, "ipv4", "route-data", &value ) && p_dbus_message_iter_get_arg_type( &value ) == DBUS_TYPE_ARRAY)
+        for (p_dbus_message_iter_recurse( &value, &routes ); p_dbus_message_iter_get_arg_type( &routes ) == DBUS_TYPE_ARRAY;
+             p_dbus_message_iter_next( &routes ))
+            if (!is_default_route( &routes, word, sizeof(word) )) copy_value( &routes, &arr );
+    while (next_word( &gateways, word, sizeof(word), &metric ))
+    {
+        dbus_uint32_t prefix = 0;
+
+        p_dbus_message_iter_open_container( &arr, DBUS_TYPE_ARRAY, "{sv}", &item );
+        append_str_var( &item, "dest", "0.0.0.0" );
+        append_basic_var( &item, "prefix", DBUS_TYPE_UINT32, "u", &prefix );
+        append_str_var( &item, "next-hop", word );
+        if (metric) append_basic_var( &item, "metric", DBUS_TYPE_UINT32, "u", &metric );
+        p_dbus_message_iter_close_container( &arr, &item );
+    }
+    p_dbus_message_iter_close_container( &var, &arr );
+    close_var( dict, &entry, &var );
+
+    append_dns( dict, ip->dns, AF_INET );
+    if (!search[0]) return;
+    open_var( dict, "dns-search", "as", &entry, &var );
+    p_dbus_message_iter_open_container( &var, DBUS_TYPE_ARRAY, "s", &arr );
+    while (next_word( &search, word, sizeof(word), NULL ))
+    {
+        const char *s = word;
+        if (valid_utf8( s )) p_dbus_message_iter_append_basic( &arr, DBUS_TYPE_STRING, &s );
+    }
+    p_dbus_message_iter_close_container( &var, &arr );
+    close_var( dict, &entry, &var );
+}
+
+static void append_ip6( DBusMessageIter *dict, const WEX_NET_IP *ip )
+{
+    append_str_var( dict, "method", method_name( ip->method6 ));
+    if (ip->method6 == WEX_NET_IP_DISABLED) return;
+    if (ip->addresses6[0])
+    {
+        append_addresses( dict, ip->addresses6 );
+        if (ip->gateway6[0]) append_str_var( dict, "gateway", ip->gateway6 );
+    }
+    append_dns( dict, ip->dns6, AF_INET6 );
+}
+
+/* what a change of a profile replaces; NULL/FALSE: stays */
+struct nm_change
+{
+    const WEX_NET_IP *ip4, *ip6;
+    const char *id;
+    const char *psk;                /* non-NULL: replace 802-11-wireless-security key fields and write this psk */
+    BOOL clear_psk;                 /* TRUE (with psk == NULL): replace key fields and omit psk */
+    const char *key_mgmt;           /* when psk != NULL || clear_psk: value to write, or NULL to omit */
+    const dbus_uint32_t *psk_flags; /* when psk != NULL || clear_psk: value to write, or NULL to omit */
+};
+
+/* Is this key given anew? NetworkManager's settings have the addresses and routes twice, in an old and a new form, and
+ * its service believes the old one when both are there: that goes with the new one. */
+static BOOL is_replaced( const struct nm_change *change, const char *section, const char *key )
+{
+    static const char *const ip_keys[] = { "method", "addresses", "address-data", "address-labels", "gateway", "dns", "dns-data",
+                                           "ignore-auto-dns" };
+    static const char *const route_keys[] = { "routes", "route-data", "dns-search" };
+    BOOL ip4 = change->ip4 && !strcmp( section, "ipv4" ), ip6 = change->ip6 && !strcmp( section, "ipv6" );
+    unsigned int i;
+
+    if (change->id && !strcmp( section, "connection" )) return !strcmp( key, "id" );
+    if ((change->psk || change->clear_psk) && !strcmp( section, "802-11-wireless-security" ))
+        return !strcmp( key, "key-mgmt" ) || !strcmp( key, "psk" ) || !strcmp( key, "psk-flags" );
+    if (!ip4 && !ip6) return FALSE;
+    for (i = 0; i < ARRAYSIZE(ip_keys); i++) if (!strcmp( key, ip_keys[i] )) return TRUE;
+    if (ip4 && !strcmp( key, "route-metric" )) return change->ip4->gateways[0] != 0 || change->ip4->method == WEX_NET_IP_DISABLED;
+    if (ip4 || change->ip6->method6 == WEX_NET_IP_DISABLED)
+        for (i = 0; i < ARRAYSIZE(route_keys); i++) if (!strcmp( key, route_keys[i] )) return TRUE;
+    return FALSE;
+}
+
+static void append_section( DBusMessageIter *conn, const char *name, DBusMessageIter *old_keys, const struct nm_change *change,
+                            DBusMessage *old )
+{
+    DBusMessageIter section, dict, entry;
+    const char *key;
+
+    begin_section( conn, &section, &dict, name );
+    if (old_keys && p_dbus_message_iter_get_arg_type( old_keys ) == DBUS_TYPE_ARRAY)
+        for (p_dbus_message_iter_recurse( old_keys, &entry ); p_dbus_message_iter_get_arg_type( &entry ) == DBUS_TYPE_DICT_ENTRY;
+             p_dbus_message_iter_next( &entry ))
+        {
+            DBusMessageIter first;
+
+            p_dbus_message_iter_recurse( &entry, &first );
+            p_dbus_message_iter_get_basic( &first, &key );
+            if (!is_replaced( change, name, key )) copy_value( &entry, &dict );
+        }
+    if (change->id && !strcmp( name, "connection" )) append_str_var( &dict, "id", change->id );
+    if ((change->psk || change->clear_psk) && !strcmp( name, "802-11-wireless-security" ))
+    {
+        if (change->key_mgmt) append_str_var( &dict, "key-mgmt", change->key_mgmt );
+        if (change->psk) append_str_var( &dict, "psk", change->psk );
+        if (change->psk_flags) append_basic_var( &dict, "psk-flags", DBUS_TYPE_UINT32, "u", change->psk_flags );
+    }
+    if (change->ip4 && !strcmp( name, "ipv4" )) append_ip4( &dict, change->ip4, old );
+    if (change->ip6 && !strcmp( name, "ipv6" )) append_ip6( &dict, change->ip6 );
+    end_section( conn, &section, &dict );
+}
+
+/* Writes a changed profile: NetworkManager wants all of its settings, so the others are given back as they were. GetSettings
+ * leaves the passwords out, and Update2 keeps those it has when it gets none. */
+static DWORD update_profile( const char *path, const struct nm_change *change, char *message, size_t size )
+{
+    DBusMessage *old = nm_reply( path, NM_CONN, "GetSettings" ), *msg;
+    DBusMessageIter it, conn, from, sections, entry, args;
+    dbus_uint32_t flags = NM_UPDATE2_TO_DISK;
+    BOOL has_ip4 = FALSE, has_ip6 = FALSE, has_sec = FALSE;
+    const char *name;
+    DWORD err;
+
+    if (!old) return ERROR_NOT_FOUND;
+    msg = p_dbus_message_new_method_call( NM_DEST, path, NM_CONN, "Update2" );
+    if (!msg) { p_dbus_message_unref( old ); return ERROR_NOT_ENOUGH_MEMORY; }
+    p_dbus_message_iter_init_append( msg, &it );
+    p_dbus_message_iter_open_container( &it, DBUS_TYPE_ARRAY, "{sa{sv}}", &conn );
+    if (p_dbus_message_iter_init( old, &from ) && p_dbus_message_iter_get_arg_type( &from ) == DBUS_TYPE_ARRAY)
+        for (p_dbus_message_iter_recurse( &from, &sections );
+             p_dbus_message_iter_get_arg_type( &sections ) == DBUS_TYPE_DICT_ENTRY; p_dbus_message_iter_next( &sections ))
+        {
+            p_dbus_message_iter_recurse( &sections, &entry );
+            p_dbus_message_iter_get_basic( &entry, &name );
+            p_dbus_message_iter_next( &entry );
+            append_section( &conn, name, &entry, change, old );
+            if (!strcmp( name, "ipv4" )) has_ip4 = TRUE;
+            if (!strcmp( name, "ipv6" )) has_ip6 = TRUE;
+            if (!strcmp( name, "802-11-wireless-security" )) has_sec = TRUE;
+        }
+    if (change->ip4 && !has_ip4) append_section( &conn, "ipv4", NULL, change, old );
+    if (change->ip6 && !has_ip6) append_section( &conn, "ipv6", NULL, change, old );
+    if ((change->psk || (change->clear_psk && (change->key_mgmt || change->psk_flags))) && !has_sec)
+        append_section( &conn, "802-11-wireless-security", NULL, change, old );
+    p_dbus_message_iter_close_container( &it, &conn );
+    p_dbus_message_iter_append_basic( &it, DBUS_TYPE_UINT32, &flags );
+    p_dbus_message_iter_open_container( &it, DBUS_TYPE_ARRAY, "{sv}", &args );
+    p_dbus_message_iter_close_container( &it, &args );
+    err = call_bus( msg, NULL, message, size );
+    p_dbus_message_unref( msg );
+    p_dbus_message_unref( old );
+    return err;
+}
+
+static dbus_int64_t monotonic_ms( void )
+{
+    struct timespec now;
+
+    clock_gettime( CLOCK_MONOTONIC, &now );
+    return (dbus_int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+/* NMDeviceStateReason as WEX_NET_FAIL_* */
+static DWORD device_failure( dbus_uint32_t reason )
+{
+    switch (reason)
+    {
+    case 7: case 8: case 9: case 10: return WEX_NET_FAIL_KEY;           /* no secrets, the supplicant's failures */
+    case 5: case 6: case 15: case 16: case 17: case 20: case 21: case 22: return WEX_NET_FAIL_ADDRESS;
+    case 11: return WEX_NET_FAIL_TIMEOUT;
+    case 40: return WEX_NET_FAIL_CABLE;
+    case 53: return WEX_NET_FAIL_NOT_FOUND;
+    default: return WEX_NET_FAIL_OTHER;
+    }
+}
+
+/* NMActiveConnectionStateReason as WEX_NET_FAIL_* */
+static DWORD active_failure( dbus_uint32_t reason )
+{
+    switch (reason)
+    {
+    case 9: case 10: return WEX_NET_FAIL_KEY;
+    case 5: return WEX_NET_FAIL_ADDRESS;
+    case 6: case 7: return WEX_NET_FAIL_TIMEOUT;
+    default: return WEX_NET_FAIL_OTHER;
+    }
+}
+
+/* Sends a call that activates a connection and waits until it is up or has failed. NetworkManager answers the call at once
+ * and tells the rest, with the reason, in signals only: the call goes over a connection of its own that gets them.
+ * profile (may be NULL) gets the path of the profile the call made. */
+static DWORD activate_and_wait( DBusMessage *msg, const char *device, char *profile, size_t profile_size, DWORD *reason,
+                                char *message, size_t size )
+{
+    static const char *const matches[] =
+    {
+        "type='signal',sender='org.freedesktop.NetworkManager',interface='org.freedesktop.NetworkManager.Device',member='StateChanged'",
+        "type='signal',sender='org.freedesktop.NetworkManager',interface='org.freedesktop.NetworkManager.Connection.Active',member='StateChanged'"
+    };
+    DWORD ret = ERROR_IO_PENDING, device_reason = WEX_NET_FAIL_OTHER;
+    dbus_int64_t end = 0;
+    char active[128] = "";
+    DBusConnection *bus;
+    DBusMessage *reply = NULL, *sig;
+    DBusMessageIter it;
+    DBusError error;
+    unsigned int i;
+
+    *reason = WEX_NET_FAIL_OTHER;
+    if (message && size) message[0] = 0;
+    p_dbus_error_init( &error );
+    if (!(bus = p_dbus_bus_get_private( DBUS_BUS_SYSTEM, &error )))
+    {
+        p_dbus_error_free( &error );
+        return ERROR_NOT_SUPPORTED;
+    }
+    p_dbus_connection_set_exit_on_disconnect( bus, FALSE );
+    for (i = 0; i < ARRAYSIZE(matches) && !p_dbus_error_is_set( &error ); i++) p_dbus_bus_add_match( bus, matches[i], &error );
+    if (!p_dbus_error_is_set( &error ))
+        reply = p_dbus_connection_send_with_reply_and_block( bus, msg, call_timeout( msg ), &error );
+    if (!reply)
+    {
+        ret = map_error( &error );
+        if (message && size && error.message) snprintf( message, size, "%s", error.message );
+        p_dbus_error_free( &error );
+        goto done;
+    }
+    /* the active connection comes last; a call that makes a profile gives that first */
+    if (p_dbus_message_iter_init( reply, &it ))
+        for (i = 0; p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_OBJECT_PATH; i++, p_dbus_message_iter_next( &it ))
+        {
+            const char *path;
+
+            p_dbus_message_iter_get_basic( &it, &path );
+            if (!i && profile) snprintf( profile, profile_size, "%s", path );
+            if (!profile || i >= 1) snprintf( active, sizeof(active), "%s", path );
+        }
+    p_dbus_message_unref( reply );
+    if (!active[0]) { ret = ERROR_GEN_FAILURE; goto done; }
+
+    end = monotonic_ms() + NM_WAIT;
+    while (ret == ERROR_IO_PENDING)
+    {
+        while (ret == ERROR_IO_PENDING && (sig = p_dbus_connection_pop_message( bus )))
+        {
+            const char *path = p_dbus_message_get_path( sig ), *iface = p_dbus_message_get_interface( sig );
+            const char *member = p_dbus_message_get_member( sig );
+            dbus_uint32_t value[3] = { 0 };
+
+            if (path && iface && member && !strcmp( member, "StateChanged" ) && p_dbus_message_iter_init( sig, &it ))
+            {
+                for (i = 0; i < ARRAYSIZE(value) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_UINT32; i++)
+                {
+                    p_dbus_message_iter_get_basic( &it, &value[i] );
+                    p_dbus_message_iter_next( &it );
+                }
+                /* the device: new state, old state, reason; it says why, just before the active connection ends */
+                if (!strcmp( iface, NM_DEV ) && !strcmp( path, device ) && value[0] == 120)
+                    device_reason = device_failure( value[2] );
+                else if (!strcmp( iface, NM_ACTIVE ) && !strcmp( path, active ))
+                {
+                    if (value[0] == NM_ACTIVE_ACTIVATED) ret = ERROR_SUCCESS;
+                    else if (value[0] == NM_ACTIVE_DEACTIVATED)
+                    {
+                        *reason = device_reason ? device_reason : active_failure( value[1] );
+                        ret = ERROR_CONNECTION_ABORTED;
+                    }
+                }
+            }
+            p_dbus_message_unref( sig );
+        }
+        if (ret != ERROR_IO_PENDING) break;
+        if (monotonic_ms() >= end)
+        {
+            *reason = WEX_NET_FAIL_TIMEOUT;
+            ret = ERROR_TIMEOUT;
+        }
+        else if (!p_dbus_connection_read_write( bus, 500 )) ret = ERROR_NOT_SUPPORTED;   /* the bus is gone */
+    }
+done:
+    p_dbus_connection_close( bus );
+    p_dbus_connection_unref( bus );
+    return ret;
+}
+
+/* Activates a profile. An Ethernet adapter without one gets one with DHCP, as a new adapter has it on Windows. */
+static DWORD activate_target( const struct nm_target *target, BOOL adapter, DWORD *reason, char *message, size_t size )
+{
+    const char *none = "/", *profile = target->profile[0] ? target->profile : none;
+    const char *device = adapter && target->dev.path[0] ? target->dev.path : none;
+    DBusMessage *msg;
+    DWORD err;
+
+    if (target->type == WEX_NET_ETHERNET && !target->profile[0])
+    {
+        DBusMessageIter it, conn, section, dict;
+        char name[64];
+
+        snprintf( name, sizeof(name), "Ethernet (%s)", target->dev.name );
+        if (!valid_utf8( name )) return ERROR_INVALID_PARAMETER;
+        msg = p_dbus_message_new_method_call( NM_DEST, NM_PATH, NM_IFACE, "AddAndActivateConnection" );
+        if (!msg) return ERROR_NOT_ENOUGH_MEMORY;
+        p_dbus_message_iter_init_append( msg, &it );
+        p_dbus_message_iter_open_container( &it, DBUS_TYPE_ARRAY, "{sa{sv}}", &conn );
+        begin_section( &conn, &section, &dict, "connection" );
+        append_str_var( &dict, "id", name );
+        append_str_var( &dict, "type", "802-3-ethernet" );
+        append_str_var( &dict, "interface-name", target->dev.name );
+        end_section( &conn, &section, &dict );
+        p_dbus_message_iter_close_container( &it, &conn );
+        p_dbus_message_iter_append_basic( &it, DBUS_TYPE_OBJECT_PATH, &device );
+        p_dbus_message_iter_append_basic( &it, DBUS_TYPE_OBJECT_PATH, &none );
+    }
+    else
+    {
+        msg = p_dbus_message_new_method_call( NM_DEST, NM_PATH, NM_IFACE, "ActivateConnection" );
+        if (!msg) return ERROR_NOT_ENOUGH_MEMORY;
+        p_dbus_message_append_args( msg, DBUS_TYPE_OBJECT_PATH, &profile, DBUS_TYPE_OBJECT_PATH, &device,
+                                    DBUS_TYPE_OBJECT_PATH, &none, DBUS_TYPE_INVALID );
+    }
+    err = activate_and_wait( msg, device, NULL, 0, reason, message, size );
+    p_dbus_message_unref( msg );
+    return err;
+}
+
+/* a boolean property of NetworkManager itself */
+static DWORD nm_set_switch( const char *name, BOOL on, char *message, size_t size )
+{
+    DBusMessage *msg = p_dbus_message_new_method_call( NM_DEST, NM_PATH, PROPERTIES_IFACE, "Set" );
+    const char *iface = NM_IFACE;
+    dbus_bool_t value = on;
+    DBusMessageIter it, var;
+    DWORD err;
+
+    if (!msg) return ERROR_NOT_ENOUGH_MEMORY;
+    p_dbus_message_iter_init_append( msg, &it );
+    p_dbus_message_iter_append_basic( &it, DBUS_TYPE_STRING, &iface );
+    p_dbus_message_iter_append_basic( &it, DBUS_TYPE_STRING, &name );
+    p_dbus_message_iter_open_container( &it, DBUS_TYPE_VARIANT, "b", &var );
+    p_dbus_message_iter_append_basic( &var, DBUS_TYPE_BOOLEAN, &value );
+    p_dbus_message_iter_close_container( &it, &var );
+    err = call_bus( msg, NULL, message, size );
+    p_dbus_message_unref( msg );
+    return err;
+}
+
+/* Validate IPv4/IPv6 fields in WEX_NET_IP before sending them to NetworkManager. */
+static BOOL valid_ip_word_list( const char *list, int family, BOOL need_prefix, BOOL need_one, BOOL allow_metric )
+{
+    const char *p = list;
+    char word[128];
+    unsigned char addr[16];
+    dbus_uint32_t max_num = allow_metric ? 65535 : (family == AF_INET ? 32 : 128);
+    int count = 0;
+
+    while (next_word( &p, word, sizeof(word), NULL ))
+    {
+        char *slash = strchr( word, '/' );
+        if (slash)
+        {
+            char *end = NULL;
+            unsigned long num;
+            if (!need_prefix && !allow_metric) return FALSE;
+            *slash = 0;
+            if (!slash[1]) return FALSE;
+            num = strtoul( slash + 1, &end, 10 );
+            if (*end || num > max_num || (need_prefix && num == 0)) return FALSE;
+        }
+        else if (need_prefix) return FALSE;
+        if (inet_pton( family, word, addr ) != 1) return FALSE;
+        count++;
+    }
+    return !need_one || count > 0;
+}
+
+static BOOL valid_search_list( const char *list )
+{
+    const char *p = list;
+    char word[128];
+
+    while (next_word( &p, word, sizeof(word), NULL ))
+    {
+        size_t i;
+        if (!word[0] || word[0] == '.' || strstr( word, ".." )) return FALSE;
+        for (i = 0; word[i]; i++)
+        {
+            unsigned char c = (unsigned char)word[i];
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                  c == '-' || c == '.' || c == '_'))
+                return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static BOOL valid_net_ip( WEX_NET_IP *ip, DWORD which, char *message, size_t size )
+{
+    ip->addresses[sizeof(ip->addresses) - 1] = 0;
+    ip->gateways[sizeof(ip->gateways) - 1] = 0;
+    ip->dns[sizeof(ip->dns) - 1] = 0;
+    ip->search[sizeof(ip->search) - 1] = 0;
+    ip->addresses6[sizeof(ip->addresses6) - 1] = 0;
+    ip->gateway6[sizeof(ip->gateway6) - 1] = 0;
+    ip->dns6[sizeof(ip->dns6) - 1] = 0;
+
+    if (!(which & (WEX_NET_SET_IP4 | WEX_NET_SET_IP6)))
+    {
+        snprintf( message, size, "No IP settings were selected to change." );
+        return FALSE;
+    }
+    if (which & WEX_NET_SET_IP4)
+    {
+        if (ip->method > WEX_NET_IP_DISABLED)
+        {
+            snprintf( message, size, "The IPv4 method cannot be changed from here." );
+            return FALSE;
+        }
+        if (ip->method != WEX_NET_IP_DISABLED)
+        {
+            if (!valid_ip_word_list( ip->addresses, AF_INET, TRUE, ip->method == WEX_NET_IP_MANUAL, FALSE ))
+            {
+                snprintf( message, size, "The IPv4 address list is not valid." );
+                return FALSE;
+            }
+            if (!valid_ip_word_list( ip->gateways, AF_INET, FALSE, FALSE, TRUE ))
+            {
+                snprintf( message, size, "The IPv4 gateway list is not valid." );
+                return FALSE;
+            }
+            if (!valid_ip_word_list( ip->dns, AF_INET, FALSE, FALSE, FALSE ))
+            {
+                snprintf( message, size, "The IPv4 DNS server list is not valid." );
+                return FALSE;
+            }
+            if (!valid_search_list( ip->search ))
+            {
+                snprintf( message, size, "The DNS suffix list is not valid." );
+                return FALSE;
+            }
+        }
+    }
+    if (which & WEX_NET_SET_IP6)
+    {
+        if (ip->method6 > WEX_NET_IP_DISABLED)
+        {
+            snprintf( message, size, "The IPv6 method cannot be changed from here." );
+            return FALSE;
+        }
+        if (ip->method6 != WEX_NET_IP_DISABLED)
+        {
+            if (!valid_ip_word_list( ip->addresses6, AF_INET6, TRUE, ip->method6 == WEX_NET_IP_MANUAL, FALSE ))
+            {
+                snprintf( message, size, "The IPv6 address list is not valid." );
+                return FALSE;
+            }
+            if (ip->gateway6[0])
+            {
+                unsigned char addr6[16];
+                if (inet_pton( AF_INET6, ip->gateway6, addr6 ) != 1)
+                {
+                    snprintf( message, size, "The IPv6 gateway address is not valid." );
+                    return FALSE;
+                }
+            }
+            if (!valid_ip_word_list( ip->dns6, AF_INET6, FALSE, FALSE, FALSE ))
+            {
+                snprintf( message, size, "The IPv6 DNS server list is not valid." );
+                return FALSE;
+            }
+        }
+    }
+    return TRUE;
+}
+
+static NTSTATUS net_set_ip( void *args )
+{
+    struct net_set_ip_params *params = args;
+    struct nm_change change = {0};
+    struct nm_target target;
+    DBusMessage *msg;
+    DBusMessageIter it, conn;
+    dbus_uint64_t version = 0;
+    dbus_uint32_t flags = 0;
+    DWORD reason;
+
+    params->key[sizeof(params->key) - 1] = 0;
+    params->message[0] = 0;
+    if (!valid_net_ip( &params->ip, params->which, params->message, sizeof(params->message) ))
+    {
+        params->err = ERROR_INVALID_PARAMETER;
+        return STATUS_SUCCESS;
+    }
+    if (!load_dbus()) { params->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
+    if (!valid_utf8( params->key )) { params->err = ERROR_INVALID_PARAMETER; return STATUS_SUCCESS; }
+    if (!find_target( params->key, &target ) || !target.profile[0]) { params->err = ERROR_NOT_FOUND; return STATUS_SUCCESS; }
+    if (params->which & WEX_NET_SET_IP4) change.ip4 = &params->ip;
+    if (params->which & WEX_NET_SET_IP6) change.ip6 = &params->ip;
+    params->err = update_profile( target.profile, &change, params->message, sizeof(params->message) );
+    if (params->err || !target.active[0] || !target.dev.path[0]) return STATUS_SUCCESS;
+
+    /* the connection in use takes the new settings without going down; what Reapply cannot do needs a new start */
+    msg = p_dbus_message_new_method_call( NM_DEST, target.dev.path, NM_DEV, "Reapply" );
+    if (!msg) { params->err = ERROR_NOT_ENOUGH_MEMORY; return STATUS_SUCCESS; }
+    p_dbus_message_iter_init_append( msg, &it );
+    p_dbus_message_iter_open_container( &it, DBUS_TYPE_ARRAY, "{sa{sv}}", &conn );
+    p_dbus_message_iter_close_container( &it, &conn );
+    p_dbus_message_iter_append_basic( &it, DBUS_TYPE_UINT64, &version );
+    p_dbus_message_iter_append_basic( &it, DBUS_TYPE_UINT32, &flags );
+    params->err = call_bus( msg, NULL, params->message, sizeof(params->message) );
+    if (params->err && params->err != ERROR_ACCESS_DENIED && params->err != ERROR_CANCELLED)
+    {
+        params->err = activate_target( &target, target.type == WEX_NET_ETHERNET || target.type == WEX_NET_WIFI, &reason,
+                                       params->message, sizeof(params->message) );
+        if (params->err && !params->message[0])
+        {
+            static const char *const reasons[] =
+            {
+                "",
+                "The network key or password is missing or not correct.",
+                "The network did not give this computer an address.",
+                "The network did not answer in time.",
+                "The wireless network is not in range.",
+                "The network cable is unplugged.",
+            };
+            if (reason > 0 && reason < ARRAYSIZE(reasons)) snprintf( params->message, sizeof(params->message), "%s", reasons[reason] );
+        }
+    }
+    p_dbus_message_unref( msg );
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS net_action( void *args )
+{
+    struct net_action_params *params = args;
+    char *message = params->message;
+    const size_t size = sizeof(params->message);
+    struct nm_target target;
+    BOOL adapter;
+
+    params->key[sizeof(params->key) - 1] = 0;
+    params->reason = WEX_NET_FAIL_OTHER;
+    message[0] = 0;
+    if (!load_dbus()) { params->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
+    if (!valid_utf8( params->key )) { params->err = ERROR_INVALID_PARAMETER; return STATUS_SUCCESS; }
+    if (!find_target( params->key, &target )) { params->err = ERROR_NOT_FOUND; return STATUS_SUCCESS; }
+    adapter = target.type == WEX_NET_ETHERNET || target.type == WEX_NET_WIFI;
+
+    if (target.type == WEX_NET_WIFI && (params->action == WEX_NET_ACTION_ENABLE || params->action == WEX_NET_ACTION_DISABLE))
+    {
+        /* the adapter as a whole, which NetworkManager remembers; WEX_NET_ACTION_LEAVE only leaves the network */
+        dbus_bool_t hardware = TRUE;
+        struct prop props[] = { { "WirelessHardwareEnabled", DBUS_TYPE_BOOLEAN, &hardware, 0 } };
+
+        get_properties( NM_DEST, NM_PATH, NM_IFACE, props, 1 );
+        if (params->action == WEX_NET_ACTION_ENABLE && !hardware) params->err = ERROR_NOT_READY;
+        else params->err = nm_set_switch( "WirelessEnabled", params->action == WEX_NET_ACTION_ENABLE, message, size );
+        return STATUS_SUCCESS;
+    }
+    switch (params->action)
+    {
+    case WEX_NET_ACTION_DISABLE:
+    case WEX_NET_ACTION_LEAVE:
+    {
+        const char *active = target.active;
+        DBusMessage *msg;
+
+        if (!target.active[0]) { params->err = ERROR_SUCCESS; break; }
+        if (adapter) msg = p_dbus_message_new_method_call( NM_DEST, target.dev.path, NM_DEV, "Disconnect" );
+        else if ((msg = p_dbus_message_new_method_call( NM_DEST, NM_PATH, NM_IFACE, "DeactivateConnection" )))
+            p_dbus_message_append_args( msg, DBUS_TYPE_OBJECT_PATH, &active, DBUS_TYPE_INVALID );
+        if (!msg) { params->err = ERROR_NOT_ENOUGH_MEMORY; break; }
+        params->err = call_bus( msg, NULL, message, size );
+        p_dbus_message_unref( msg );
+        break;
+    }
+    case WEX_NET_ACTION_ENABLE:
+        params->err = activate_target( &target, adapter, &params->reason, message, size );
+        break;
+    case WEX_NET_ACTION_RENEW:
+        if (!target.profile[0]) params->err = ERROR_NOT_FOUND;
+        else params->err = activate_target( &target, adapter, &params->reason, message, size );
+        break;
+    default:
+        params->err = ERROR_INVALID_PARAMETER;
+        break;
+    }
+    return STATUS_SUCCESS;
+}
+
+static BOOL valid_connection_name_utf8( const char *name )
+{
+    static const char invalid[] = "\\/:*?\"<>|";
+    const unsigned char *p;
+
+    if (!name[0] || !valid_utf8( name )) return FALSE;
+    for (p = (const unsigned char *)name; *p; p++)
+        if (*p < 0x20 || *p == 0x7f || strchr( invalid, (char)*p )) return FALSE;
+    return TRUE;
+}
+
+static NTSTATUS net_rename( void *args )
+{
+    struct net_rename_params *params = args;
+    struct nm_change change = { NULL, NULL, params->name };
+    struct nm_target target;
+
+    params->key[sizeof(params->key) - 1] = params->name[sizeof(params->name) - 1] = 0;
+    params->message[0] = 0;
+    if (!load_dbus()) params->err = ERROR_NOT_SUPPORTED;
+    else if (!valid_utf8( params->key ) || !valid_connection_name_utf8( params->name )) params->err = ERROR_INVALID_PARAMETER;
+    else if (!find_target( params->key, &target ) || !target.profile[0]) params->err = ERROR_NOT_FOUND;
+    else params->err = update_profile( target.profile, &change, params->message, sizeof(params->message) );
+    return STATUS_SUCCESS;
+}
+
+struct wifi_sec_backup
+{
+    BOOL has_key_mgmt;
+    char key_mgmt[64];
+    BOOL has_psk_flags;
+    dbus_uint32_t psk_flags;
+    BOOL has_psk;
+    char psk[128];
+};
+
+/* Checks that a saved profile may receive a plain PSK/SAE key (key-mgmt is wpa-psk, sae, or missing)
+ * and reads its current key via GetSecrets so it can be restored in memory on any failed join. */
+static DWORD check_and_backup_wifi_sec( const char *path, struct wifi_sec_backup *backup, char *message, size_t size )
+{
+    DBusMessage *settings, *msg, *secrets = NULL;
+    DBusMessageIter value;
+    const char *sec_name = "802-11-wireless-security";
+
+    memset( backup, 0, sizeof(*backup) );
+    if (!(settings = nm_reply( path, NM_CONN, "GetSettings" ))) return ERROR_NOT_FOUND;
+    if (setting_find( settings, sec_name, "key-mgmt", &value ) &&
+        p_dbus_message_iter_get_arg_type( &value ) == DBUS_TYPE_STRING)
+    {
+        const char *km = NULL;
+        p_dbus_message_iter_get_basic( &value, &km );
+        if (km && km[0])
+        {
+            if (strcmp( km, "wpa-psk" ) && strcmp( km, "sae" ))
+            {
+                snprintf( message, size, "This saved wireless profile does not use a network key (key management: %s).", km );
+                p_dbus_message_unref( settings );
+                return ERROR_NOT_SUPPORTED;
+            }
+            snprintf( backup->key_mgmt, sizeof(backup->key_mgmt), "%s", km );
+            backup->has_key_mgmt = TRUE;
+        }
+    }
+    if (setting_find( settings, sec_name, "psk-flags", &value ) &&
+        p_dbus_message_iter_get_arg_type( &value ) == DBUS_TYPE_UINT32)
+    {
+        p_dbus_message_iter_get_basic( &value, &backup->psk_flags );
+        backup->has_psk_flags = TRUE;
+    }
+    p_dbus_message_unref( settings );
+
+    if ((msg = p_dbus_message_new_method_call( NM_DEST, path, NM_CONN, "GetSecrets" )))
+    {
+        p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &sec_name, DBUS_TYPE_INVALID );
+        if (call_system( msg, &secrets )) secrets = NULL;
+        p_dbus_message_unref( msg );
+    }
+    if (secrets)
+    {
+        if (setting_find( secrets, sec_name, "psk", &value ) &&
+            p_dbus_message_iter_get_arg_type( &value ) == DBUS_TYPE_STRING)
+        {
+            const char *s = NULL;
+            size_t slen;
+            p_dbus_message_iter_get_basic( &value, &s );
+            if (s && s[0] && (slen = strlen( s )) < sizeof(backup->psk))
+            {
+                memcpy( backup->psk, s, slen + 1 );
+                backup->has_psk = TRUE;
+            }
+        }
+        p_dbus_message_unref( secrets );
+    }
+    return ERROR_SUCCESS;
+}
+
+static NTSTATUS net_join_wifi( void *args )
+{
+    struct net_join_wifi_params *params = args;
+    struct wifi_sec_backup backup;
+    char dev[128], saved[128] = "", profile[128] = "";
+    BOOL updated = FALSE;
+    DBusMessage *msg;
+
+    memset( &backup, 0, sizeof(backup) );
+    params->ssid[sizeof(params->ssid) - 1] = 0;
+    params->passphrase[sizeof(params->passphrase) - 1] = 0;
+    params->message[0] = 0;
+    params->reason = WEX_NET_FAIL_OTHER;
+    if (!load_dbus() || !nm_first_wifi( dev, sizeof(dev) )) params->err = ERROR_NOT_SUPPORTED;
+    else if (!valid_utf8( params->ssid ) || !valid_utf8( params->passphrase ) ||
+             !valid_wifi_credentials( params->ssid, params->passphrase, params->sae, params->message, sizeof(params->message) ))
+        params->err = ERROR_INVALID_PARAMETER;
+    else if (find_wifi_profile( params->ssid, saved, sizeof(saved) ))
+    {
+        /* activate the saved profile instead of creating a duplicate; update its key only when one was supplied */
+        params->err = ERROR_SUCCESS;
+        if (params->passphrase[0])
+        {
+            params->err = check_and_backup_wifi_sec( saved, &backup, params->message, sizeof(params->message) );
+            if (!params->err)
+            {
+                dbus_uint32_t psk_flags = 0;
+                struct nm_change change = { NULL, NULL, NULL, params->passphrase, FALSE,
+                                            params->sae ? "sae" : "wpa-psk", &psk_flags };
+                params->err = update_profile( saved, &change, params->message, sizeof(params->message) );
+                updated = !params->err;
+            }
+        }
+        if (!params->err)
+        {
+            const char *conn = saved, *device = dev, *none = "/";
+
+            msg = p_dbus_message_new_method_call( NM_DEST, NM_PATH, NM_IFACE, "ActivateConnection" );
+            if (!msg) params->err = ERROR_NOT_ENOUGH_MEMORY;
+            else
+            {
+                p_dbus_message_append_args( msg, DBUS_TYPE_OBJECT_PATH, &conn, DBUS_TYPE_OBJECT_PATH, &device,
+                                            DBUS_TYPE_OBJECT_PATH, &none, DBUS_TYPE_INVALID );
+                params->err = activate_and_wait( msg, dev, NULL, 0, &params->reason, params->message, sizeof(params->message) );
+                p_dbus_message_unref( msg );
+            }
+            if (params->err && updated)
+            {
+                BOOL restore_psk = backup.has_psk;
+                BOOL clear_psk = !backup.has_psk &&
+                                 ((backup.has_psk_flags && backup.psk_flags != 0) ||
+                                  (params->reason & WEX_NET_FAIL_REASON_MASK) == WEX_NET_FAIL_KEY);
+
+                if (restore_psk || clear_psk)
+                {
+                    struct nm_change restore = {
+                        NULL, NULL, NULL,
+                        restore_psk ? backup.psk : NULL,
+                        clear_psk,
+                        backup.has_key_mgmt ? backup.key_mgmt : NULL,
+                        backup.has_psk_flags ? &backup.psk_flags : NULL
+                    };
+                    char restore_msg[512];
+                    DWORD restore_err = ERROR_SUCCESS;
+
+                    /* Update2 without a key keeps the refused one, also behind the flags of a keyring; "not saved" (2) drops it.
+                     * Seen with NetworkManager 1.52.1 */
+                    if (clear_psk)
+                    {
+                        static const dbus_uint32_t not_saved = 2;
+                        struct nm_change drop = restore;
+
+                        drop.psk_flags = &not_saved;
+                        restore_err = update_profile( saved, &drop, restore_msg, sizeof(restore_msg) );
+                    }
+                    if (!restore_err) restore_err = update_profile( saved, &restore, restore_msg, sizeof(restore_msg) );
+                    if (restore_err)
+                    {
+                        WARN( "could not restore previous Wi-Fi key: %u\n", (unsigned int)restore_err );
+                        params->reason |= WEX_NET_FAIL_RESTORE_FAILED;
+                    }
+                    /* the profile has no key now, and no keyring to ask: there is no saved one to try again */
+                    else if (clear_psk && !(backup.has_psk_flags && backup.psk_flags)) params->reason |= WEX_NET_FAIL_RESTORE_FAILED;
+                }
+            }
+        }
+    }
+    else
+    {
+        msg = wifi_message( dev, params->ssid, params->passphrase, params->sae );
+        if (!msg) params->err = ERROR_NOT_ENOUGH_MEMORY;
+        else
+        {
+            params->err = activate_and_wait( msg, dev, profile, sizeof(profile), &params->reason, params->message, sizeof(params->message) );
+            p_dbus_message_unref( msg );
+            /* the profile was made for this attempt: one with a wrong key would be tried again and again */
+            if (params->err && profile[0]) nm_call_path( profile, NM_CONN, "Delete" );
+        }
+    }
+    explicit_bzero( &backup, sizeof(backup) );
+    explicit_bzero( params->passphrase, sizeof(params->passphrase) );
+    return STATUS_SUCCESS;
+}
+
+/* ------------------------------------------------------------------ systemd-resolved */
+
+static NTSTATUS dns_flush( void *args )
+{
+    struct dns_flush_params *params = args;
+    DBusMessage *msg = load_dbus() ? p_dbus_message_new_method_call( "org.freedesktop.resolve1", "/org/freedesktop/resolve1",
+                                                                     "org.freedesktop.resolve1.Manager", "FlushCaches" ) : NULL;
+
+    params->err = call_system( msg, NULL );
+    if (msg) p_dbus_message_unref( msg );
     return STATUS_SUCCESS;
 }
 
@@ -2000,7 +4124,8 @@ static void *agent_loop( void *arg )
     return NULL;
 }
 
-/* "/org/freedesktop/login1/session/_31" -> "1": components escape non-alphanumerics as _xx */
+/* "/org/freedesktop/login1/session/_31" -> "1": components escape non-alphanumerics as _xx. FALSE for a name that is not
+ * plain ASCII: libdbus ends the program when it is given a string that is not UTF-8. */
 static BOOL session_id_from_path( const char *path, char *out, size_t size )
 {
     const char *p = strrchr( path, '/' );
@@ -2011,6 +4136,7 @@ static BOOL session_id_from_path( const char *path, char *out, size_t size )
     {
         if (*p == '_' && p[1] && p[2]) { char hex[3] = { p[1], p[2], 0 }; out[n++] = (char)strtol( hex, NULL, 16 ); p += 3; }
         else out[n++] = *p++;
+        if (out[n - 1] <= ' ' || out[n - 1] > '~') return FALSE;
     }
     out[n] = 0;
     return n > 0;
@@ -2025,7 +4151,12 @@ static BOOL find_session_id( DBusConnection *conn, char *out, size_t size )
     const char *path;
     BOOL ok = FALSE;
 
-    if (env && *env) { snprintf( out, size, "%s", env ); return TRUE; }
+    if (env && *env)
+    {
+        if (!valid_utf8( env )) return FALSE;
+        snprintf( out, size, "%s", env );
+        return TRUE;
+    }
 
     msg = p_dbus_message_new_method_call( "org.freedesktop.login1", "/org/freedesktop/login1",
                                           "org.freedesktop.login1.Manager", "GetSessionByPID" );
@@ -2136,68 +4267,6 @@ static NTSTATUS agent_next_event( void *args )
     return STATUS_SUCCESS;
 }
 
-static const char *helper_path( void )
-{
-    static const char *const paths[] = { "/usr/lib/polkit-1/polkit-agent-helper-1",
-                                         "/usr/libexec/polkit-1/polkit-agent-helper-1",
-                                         "/usr/lib/policykit-1/polkit-agent-helper-1" };
-    unsigned int i;
-    for (i = 0; i < ARRAYSIZE(paths); i++) if (!access( paths[i], X_OK )) return paths[i];
-    return NULL;
-}
-
-/* polkit-agent-helper-1 speaks a line protocol: we send the cookie, it asks PAM prompts
- * ("PAM_PROMPT_ECHO_OFF text"), we answer with the password, it ends with SUCCESS or FAILURE and, on
- * success, tells polkitd itself. Returns TRUE if authorized. */
-static BOOL run_helper( const char *user, const char *cookie, const char *password )
-{
-    const char *helper = helper_path();
-    int to_child[2], from_child[2];
-    pid_t pid;
-    char line[512];
-    size_t len = 0;
-    BOOL ok = FALSE, answered = FALSE, done = FALSE;
-
-    if (!helper || pipe( to_child ) || pipe( from_child )) return FALSE;
-    if ((pid = fork()) < 0) return FALSE;
-    if (!pid)
-    {
-        dup2( to_child[0], 0 );
-        dup2( from_child[1], 1 );
-        close( to_child[0] ); close( to_child[1] ); close( from_child[0] ); close( from_child[1] );
-        execl( helper, helper, user, (char *)NULL );
-        _exit( 127 );
-    }
-    close( to_child[0] );
-    close( from_child[1] );
-
-    dprintf( to_child[1], "%s\n", cookie );
-    while (!done)
-    {
-        struct pollfd pfd = { from_child[0], POLLIN, 0 };
-        char c;
-        ssize_t n;
-
-        if (poll( &pfd, 1, 60000 ) <= 0) break;
-        if ((n = read( from_child[0], &c, 1 )) <= 0) break;
-        if (c != '\n') { if (len < sizeof(line) - 1) line[len++] = c; continue; }
-        line[len] = 0; len = 0;
-
-        if (!strncmp( line, "PAM_PROMPT_ECHO_OFF", 19 ) || !strncmp( line, "PAM_PROMPT_ECHO_ON", 18 ))
-        {
-            if (answered) break;                                  /* asked again: wrong password, let it fail */
-            dprintf( to_child[1], "%s\n", password );
-            answered = TRUE;
-        }
-        else if (!strcmp( line, "SUCCESS" )) { ok = TRUE; done = TRUE; }
-        else if (!strcmp( line, "FAILURE" )) done = TRUE;
-    }
-    close( to_child[1] );
-    close( from_child[0] );
-    waitpid( pid, NULL, 0 );
-    return ok;
-}
-
 static void finish_pending( int i, const char *error_name )
 {
     DBusMessage *r;
@@ -2217,7 +4286,7 @@ static NTSTATUS agent_respond( void *args )
 
     params->cookie[WEX_COOKIE_MAX - 1] = 0;
     params->user[WEX_USER_MAX - 1] = 0;
-    params->password[WEX_PASSWORD_MAX - 1] = 0;
+    params->password[WEX_PASSWORD_UTF8_MAX - 1] = 0;
 
     pthread_mutex_lock( &agent_mutex );
     for (i = 0; i < MAX_PENDING; i++) if (pending[i].msg && !strcmp( pending[i].cookie, params->cookie )) break;
@@ -2229,7 +4298,7 @@ static NTSTATUS agent_respond( void *args )
         finish_pending( i, "org.freedesktop.PolicyKit1.Error.Cancelled" );
         params->err = ERROR_CANCELLED;
     }
-    else if (run_helper( params->user, params->cookie, params->password ))
+    else if (polkit_authorize( params->user, params->cookie, params->password ))
     {
         finish_pending( i, NULL );
         params->err = ERROR_SUCCESS;
@@ -2416,15 +4485,27 @@ STUB( appsvc_start, struct appsvc_start_params )
 STUB( user_get, struct user_get_params )
 STUB( net_get_status, struct net_get_status_params )
 STUB( net_scan_wifi, struct net_scan_wifi_params )
-STUB( net_connect_wifi, struct net_connect_wifi_params )
 STUB( net_disconnect, struct net_disconnect_params )
 STUB( net_enable, struct net_enable_params )
+STUB( net_list, struct net_list_params )
+STUB( net_get_details, struct net_get_details_params )
+STUB( net_get_ip, struct net_get_ip_params )
+STUB( net_set_ip, struct net_set_ip_params )
+STUB( net_action, struct net_action_params )
+STUB( net_rename, struct net_rename_params )
+STUB( net_join_wifi, struct net_join_wifi_params )
+STUB( dns_flush, struct dns_flush_params )
 STUB( users_list, struct users_list_params )
 STUB( locale_set, struct locale_set_params )
 STUB( root_pass_set, struct root_pass_set_params )
 STUB( user_create, struct user_create_params )
 STUB( user_set_session, struct user_set_session_params )
 STUB( console_session, struct console_session_params )
+STUB( power_info_get, struct power_info_get_params )
+STUB( power_profile_set, struct power_profile_set_params )
+STUB( sleep_delay, struct sleep_delay_params )
+STUB( account_get, struct account_get_params )
+STUB( account_set_picture, struct account_set_picture_params )
 STUB( update_status, struct update_status_params )
 STUB( update_set_settings, struct update_settings_params )
 STUB( update_check, struct update_action_params )
@@ -2455,9 +4536,9 @@ static NTSTATUS keyboard_set_now( void *args )
 {
     struct keyboard_set_now_params *params = args;
     const char *model;
-    char *argv[12];
-    int argc = 0, status = 0;
-    pid_t pid, r;
+    const char *path = access( "/usr/bin/setxkbmap", X_OK ) ? "/bin/setxkbmap" : "/usr/bin/setxkbmap", *argv[12];
+    int argc = 0, status;
+    struct child child;
 
     params->model[sizeof(params->model) - 1] = 0;
     params->layout[sizeof(params->layout) - 1] = 0;
@@ -2474,42 +4555,26 @@ static NTSTATUS keyboard_set_now( void *args )
         return STATUS_SUCCESS;
     }
 
-    argv[argc++] = (char *)"setxkbmap";
-    argv[argc++] = (char *)"-model";
-    argv[argc++] = (char *)model;
-    argv[argc++] = (char *)"-layout";
+    argv[argc++] = "setxkbmap";
+    argv[argc++] = "-model";
+    argv[argc++] = model;
+    argv[argc++] = "-layout";
     argv[argc++] = params->layout;
-    argv[argc++] = (char *)"-variant";
+    argv[argc++] = "-variant";
     argv[argc++] = params->variant;
     /* Clear existing options first so toggling back from a non-Latin pair removes grp:alt_shift_toggle. */
-    argv[argc++] = (char *)"-option";
-    argv[argc++] = (char *)"";
+    argv[argc++] = "-option";
+    argv[argc++] = "";
     if (params->options[0])
     {
-        argv[argc++] = (char *)"-option";
+        argv[argc++] = "-option";
         argv[argc++] = params->options;
     }
     argv[argc] = NULL;
 
-    pid = fork();
-    if (pid < 0)
-    {
-        params->err = ERROR_GEN_FAILURE;
-        return STATUS_SUCCESS;
-    }
-    if (pid == 0)
-    {
-        execv( "/usr/bin/setxkbmap", argv );
-        if (errno == ENOENT) execv( "/bin/setxkbmap", argv );
-        _exit( errno == ENOENT ? 127 : 126 );
-    }
-    do {
-        r = waitpid( pid, &status, 0 );
-    } while (r < 0 && errno == EINTR);
-
-    if (r < 0) params->err = ERROR_GEN_FAILURE;
-    else if (WIFEXITED( status ) && WEXITSTATUS( status ) == 0) params->err = ERROR_SUCCESS;
-    else if (WIFEXITED( status ) && WEXITSTATUS( status ) == 127) params->err = ERROR_FILE_NOT_FOUND;
+    if (access( path, X_OK )) params->err = ERROR_FILE_NOT_FOUND;
+    else if (child_start( &child, path, argv, NULL, 0 ) && child_finish( &child, 30000, &status ) &&
+             WIFEXITED( status ) && !WEXITSTATUS( status )) params->err = ERROR_SUCCESS;
     else params->err = ERROR_GEN_FAILURE;
     return STATUS_SUCCESS;
 }

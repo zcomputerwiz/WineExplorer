@@ -37,6 +37,7 @@
 #include <wexjoin.h>
 
 #include "sysdm.h"
+#include "wexhostname.h"
 
 #ifndef PSH_WIZARD97
 #define PSH_WIZARD97 PSH_WIZARD97_NEW
@@ -296,7 +297,7 @@ static INT_PTR CALLBACK page_proc(HWND page, UINT msg, WPARAM wparam, LPARAM lpa
                 CharUpperW(upper);
                 swprintf(text, ARRAY_SIZE(text), L"Windows cannot find an account for your computer on the %ls domain.", upper);
                 SetDlgItemTextW(page, IDC_NID_COMP_TEXT, text);
-                SendDlgItemMessageW(page, IDC_NID_COMP_NAME, EM_LIMITTEXT, ARRAY_SIZE(W.comp_name) - 1, 0);
+                SendDlgItemMessageW(page, IDC_NID_COMP_NAME, EM_LIMITTEXT, WEX_COMPUTER_NAME_CHARS, 0);
                 if (!GetDlgItemTextW(page, IDC_NID_COMP_NAME, text, 2) && GetComputerNameW(name, &size))
                 {
                     SetDlgItemTextW(page, IDC_NID_COMP_NAME, name);

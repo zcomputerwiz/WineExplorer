@@ -15,6 +15,7 @@
 #include <ole2.h>
 #include <shellapi.h>
 #include <wexhost.h>
+#include <wexpower.h>
 #include <wexupdate_text.h>
 
 #include "resource.h"
@@ -771,10 +772,16 @@ static INT_PTR CALLBACK wupdmgr_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
             else if (res && res->err == ERROR_SUCCESS &&
                      (res->op == WU_OP_INSTALL_RESTART || res->op == WU_OP_INSTALL_OFF))
             {
+                BOOL started;
+
                 /* A restart in both cases: the update is installed in a start of its own, and that one turns the computer off at its
-                 * end when that was chosen. Turned off here, it would install at the next power-on and go off then. */
-                DWORD perr = WexPowerDo(hwnd, WEX_POWER_REBOOT);
-                if (perr != ERROR_SUCCESS)
+                 * end when that was chosen. Turned off here, it would install at the next power-on and go off then.
+                 * The programs are asked first, and one with unsaved work may refuse, as when the computer is turned
+                 * off from the Start menu; this window is not one of them and must stay until the answer. */
+                EnableWindow(hwnd, FALSE);
+                started = power_mgmt_execute_action(POWER_ACTION_RESTART);
+                EnableWindow(hwnd, TRUE);
+                if (!started)
                 {
                     MessageBoxW(hwnd,
                                 (res->op == WU_OP_INSTALL_OFF)

@@ -202,8 +202,8 @@ No crash or error line in the shell log of the last run. A blend would have give
   removed). `gpu-blend-test.sh`: 28 of 28 checks (the 24 states, Glass identical alone and under Acrylic and Mica, and the new
   check that Glass alone equals the wall). Not kept: SceneFX's noise 0.03 and saturation 1.25 look; Windows Acrylic has a
   noise layer of 0.02, which X11 does not draw either; to add it later it has to be a per-material setting, not the shared blur.
-- **B152 narrowed (2026-11-28, `gpu/b152.sh`, six fresh compositors, tint-over Acrylic window above a Glass window, shared
-  blur neutral, row y = 360 of the screenshot):** it is not brightness and not the shared blur values. In 4 of 6 runs the whole
+- **B152: found and fixed since** (wexcomp 061de1e4, batch 1166; `SCENEFX_OCCLUDED_BLUR.md`). The search as it stood (2026-11-28, `gpu/b152.sh`, six fresh compositors, tint-over Acrylic window above a Glass window, shared
+  blur neutral, row y = 360 of the screenshot): it is not brightness and not the shared blur values. In 4 of 6 runs the whole
   area of the Glass window (x 340 to 939, the Glass window's 600 px) reads the Acrylic's opaque tint colour 243, in the other 2
   only the Acrylic window's own area (480 to 799) does and the Glass window reads the wall's 255 as it should. (The earlier
   "221" and "200" readings at one point were this effect seen through other parameters.) The client keeps one handle per
@@ -212,8 +212,8 @@ No crash or error line in the shell log of the last run. A blend would have give
   in three, in the tint-over case only (with the blend, the 28 checks of `gpu-blend-test.sh` passed, its Glass reads included). Next: print the
   compositor's view (which rects exist, their size, colour and parent) after set_effects of both windows; guesses: the
   Acrylic rect is created with the Glass window's size when the two windows' updates interleave, or the Glass rect's colour
-  is taken from the other window's effects state. Not found yet.
-- **Open item, a noise layer per material:** Windows Acrylic has a noise texture (WinUI's recipe uses 0.02); the X11 composer draws
+  is taken from the other window's effects state.
+- **Open item, a noise layer per material (`OPEN_STEPS.md` OS-57):** Windows Acrylic has a noise texture (WinUI's recipe uses 0.02); the X11 composer draws
   none and the shared blur has none since B151. If it is wanted, it has to be a per-material setting (not SceneFX's shared blur),
   and its strength should come from a measurement of Windows on a GPU, which has not been done (the flat-wallpaper probe reads
   a single pixel, so it cannot see noise; a patch of pixels and their spread would).

@@ -463,8 +463,8 @@ is from a mirror of the policy template and was not checked against Windows).
 
 `wex-gpupdate.sh --logon NAME` is that first kind, run as root by the PAM step of the greeter
 (`scripts/wex-domain-admit-pam.sh`, after the admission of a domain account) before the user's session exists, bounded to
-60 seconds, and never failing the logon. It looks the user up in the accounts map (active records, a plain name or
-`DOMAIN\user`) and ends at once, status 0, when:
+60 seconds, and never failing the logon. It looks the user up in the accounts map (active records) by exactly
+PAM's name, `DOMAIN\user` for a domain account, and ends at once, status 0, when:
 - there is no policy to apply: a local account with none of the local files (the local User policy, the Administrators' or
   the Non-Administrators', the user's own); a domain account always may have objects, so the run finds out;
 - it is not the user's first logon (session 0 has an archive of the user's policy, `GroupPolicy\Archive\User-SID.pol`) and
