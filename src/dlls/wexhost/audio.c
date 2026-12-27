@@ -243,6 +243,7 @@ struct audio_entry
     BOOL missing;      /* nothing is plugged in there */
     BOOL other_port;   /* no device of the server yet: a port that the card can turn to */
     char profile[256];   /* with this profile; "" if it has it now */
+    char old_profile[256];   /* what it has now, if that is another one */
 };
 #define OTHER_PORT 0x80000000   /* item.index of those: this and a hash of the name */
 
@@ -436,7 +437,9 @@ static void card_cb( pa_context *context, const pa_card_info *info, int eol, voi
         entry->card = info->index;
         entry->other_port = TRUE;
         snprintf( entry->port, sizeof(entry->port), "%s", port->name );
-        if (profile != info->active_profile2) snprintf( entry->profile, sizeof(entry->profile), "%s", profile->name );
+        if (profile == info->active_profile2) continue;
+        snprintf( entry->profile, sizeof(entry->profile), "%s", profile->name );
+        if (info->active_profile2) snprintf( entry->old_profile, sizeof(entry->old_profile), "%s", info->active_profile2->name );
     }
 }
 
@@ -470,8 +473,9 @@ static DWORD run_query( struct audio_connection *c, struct audio_query *q, DWORD
     default: return ERROR_INVALID_PARAMETER;
     }
     if (!audio_wait( c, op )) return audio_error( c );
-    if (kind != WEX_AUDIO_STREAM &&
-        !audio_wait( c, p_pa_context_get_card_info_list( c->context, card_cb, q ) )) return audio_error( c );
+    /* a server that does not tell of its cards still has devices, under their own names */
+    if (kind != WEX_AUDIO_STREAM && !audio_wait( c, p_pa_context_get_card_info_list( c->context, card_cb, q ) ) && other_ports)
+        return audio_error( c );
     if (other_ports) drop_missing( q );
     return q->failed ? ERROR_NOT_ENOUGH_MEMORY : ERROR_SUCCESS;
 }
@@ -543,8 +547,8 @@ static void new_source_cb( pa_context *context, const pa_source_info *info, int 
 
 #define PORT_SETTLED 8   /* looks, 50 ms apart */
 
-/* turns a card to another port, for which it may need another profile, and makes the device the default one */
-static DWORD use_other_port( struct audio_connection *c, DWORD kind, const struct audio_entry *entry )
+/* waits for the device with the port, turns it to that and makes it the default one */
+static DWORD use_new_device( struct audio_connection *c, DWORD kind, const struct audio_entry *entry )
 {
     struct new_device device = { entry };
     BOOL recording = kind == WEX_AUDIO_RECORDING;
@@ -552,11 +556,6 @@ static DWORD use_other_port( struct audio_connection *c, DWORD kind, const struc
     pa_operation *op;
     int success = 0, settled = 0;
 
-    if (entry->profile[0])
-    {
-        op = p_pa_context_set_card_profile_by_index( c->context, entry->card, entry->profile, success_cb, &success );
-        if (!audio_wait( c, op ) || !success) return audio_error( c );
-    }
     /* PipeWire makes the device after its answer, and a moment later WirePlumber gives it the port that it had before. So the port
      * is right only when it stays. */
     for (;;)
@@ -580,6 +579,29 @@ static DWORD use_other_port( struct audio_connection *c, DWORD kind, const struc
     if (recording) op = p_pa_context_set_default_source( c->context, device.name, success_cb, &success );
     else op = p_pa_context_set_default_sink( c->context, device.name, success_cb, &success );
     return audio_wait( c, op ) && success ? ERROR_SUCCESS : audio_error( c );
+}
+
+/* turns a card to another port, for which it may need another profile */
+static DWORD use_other_port( struct audio_connection *c, DWORD kind, const struct audio_entry *entry )
+{
+    pa_operation *op;
+    int success = 0;
+    DWORD err;
+
+    if (entry->profile[0])
+    {
+        op = p_pa_context_set_card_profile_by_index( c->context, entry->card, entry->profile, success_cb, &success );
+        if (!audio_wait( c, op ) || !success) return audio_error( c );
+    }
+    /* If it fails, the card gets back what it had, or the old device would be gone and the computer silent; the server still knows
+     * that one as the default. Not if the server itself no longer answers. */
+    if ((err = use_new_device( c, kind, entry )) && entry->old_profile[0] && c->context)
+    {
+        WARN( "no %s, error %u; back to %s\n", entry->port, (unsigned int)err, entry->old_profile );
+        op = p_pa_context_set_card_profile_by_index( c->context, entry->card, entry->old_profile, success_cb, &success );
+        audio_wait( c, op );
+    }
+    return err;
 }
 
 static DWORD change_entry( struct audio_connection *c, const struct audio_set_params *params, struct audio_entry *entry )
