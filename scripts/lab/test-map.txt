@@ -38,9 +38,10 @@ scripts/dwm-adopt-probe.c              normalsuite
 scripts/test_broker_e1s18.sh            normalsuite
 scripts/eventlog-*                      normalsuite
 scripts/accounts-probe.c                normalsuite
-# (these two need a build: W=BUILD bash scripts/polkit-agent-check.sh, W=BUILD bash scripts/service-slow-check.sh)
+# (these need a build: W=BUILD bash scripts/polkit-agent-check.sh, W=BUILD bash scripts/service-slow-check.sh)
 scripts/polkit-agent-*                  none
 scripts/service-slow-*                  none
+scripts/service-start-order-*           none
 scripts/accounts-fake-helper.py         normalsuite
 scripts/test_e1s6_transport.sh          lab
 scripts/e1s10_issue_probe.c             lab
