@@ -4,15 +4,15 @@
  * Programs' notifications in the shell; see toasts.h. toastpipe.c brings Windows requests,
  * wexhost (notify.c) brings org.freedesktop.Notifications requests, toastqueue.c keeps what waits.
  *
- * Round 2 design:
- * - N2: Converts straight-alpha ARGB32 pixels from Linux notifications to premultiplied alpha
- *   in ONE place (premultiply_argb) when storing toast->picture for GdiAlphaBlend.
- * - N3: Limits the pending Linux list to 32 items; anything beyond is answered with
- *   NotificationClosed reason 4 (undefined) and never stored. Each entry allocates only its
- *   actual string and pixel lengths (no 19 KB fixed buffer per short notification).
- * - N4: Always shows sender proof on the last line (even when app_name is empty).
- * - S3: Persistent/critical notifications (timeout_ms == 0) stay, but yield after 30 s when
- *   another notification (Windows or Linux) is waiting, and return afterwards.
+ * Design notes:
+ * - Converts straight-alpha ARGB32 pixels from Linux notifications to premultiplied alpha
+ *   in one place (premultiply_argb) when storing toast->picture for GdiAlphaBlend.
+ * - Limits the pending Linux list (shows and closes) to 32 items; anything beyond is dropped
+ *   (and shows receive NotificationClosed reason 4, undefined). Each entry allocates only its
+ *   actual string and pixel lengths.
+ * - Always shows sender proof on the last line (even when app_name is empty).
+ * - Persistent/critical notifications (timeout_ms == 0) stay, but yield after 30 s when
+ *   another notification (Windows toast, tray balloon, or Linux) is waiting, and return afterwards.
  */
 
 #include <stdarg.h>
@@ -30,10 +30,10 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(wextoast);
 
-#define TOAST_TIMER         0x7457  /* on the taskbar's window */
-#define TOAST_YIELD_TIMER   0x7458  /* S3: persistent toast yields after 30 s when another waits */
-#define TOAST_LOOK_MS       1000
-#define TOAST_SHOWN_TEXT    400
+#define TOAST_TIMER         0x7457  /* on the taskbar's window, with a function of its own */
+#define TOAST_YIELD_TIMER   0x7458  /* persistent toast yields after 30 s when another waits */
+#define TOAST_LOOK_MS       1000    /* something waits that cannot be shown now */
+#define TOAST_SHOWN_TEXT    400     /* characters of a text that a balloon shows */
 #define TOAST_DEFAULT_MS    7000
 #define TOAST_YIELD_MS      30000
 #define LINUX_PENDING_MAX   32
@@ -48,7 +48,7 @@ struct toast_linux_ctx
     BOOL   replaced;
 };
 
-/* N3: compact variable-size pending item (no 19 KB WEX_NOTIFY_EVENT embedded). */
+/* compact variable-size pending item (no 19 KB WEX_NOTIFY_EVENT embedded) */
 struct linux_item
 {
     struct linux_item *next;
@@ -77,12 +77,13 @@ static BOOL notify_started;
 
 static void toast_ended( struct toast *toast, enum toast_end why );
 
+/* a toast's context is its request (Windows) or toast_linux_ctx (Linux), from the moment it is in the queue */
 static struct toast_queue queue = { .ended = toast_ended };
 static struct toast *shown;
 static DWORD shown_since;
 static HWND toast_window;
 
-/* N2: single conversion point from straight-alpha ARGB32 to premultiplied ARGB32. */
+/* single conversion point from straight-alpha ARGB32 to premultiplied ARGB32 */
 static void premultiply_argb( DWORD *dst, const DWORD *src, size_t count )
 {
     size_t i;
@@ -121,6 +122,7 @@ static char *dup_nonempty( const char *s )
     return strdup( s );
 }
 
+/* tells the program, once; the caller frees the toast */
 static void end_toast( struct toast *toast, UINT32 reason )
 {
     if (toast->source.kind == TOAST_LINUX)
@@ -162,6 +164,7 @@ static void toast_ended( struct toast *toast, enum toast_end why )
     end_toast( toast, why == TOAST_END_EXPIRED || why == TOAST_END_CROWDED_OUT ? REASON_TIMED_OUT : REASON_APPLICATION_HIDDEN );
 }
 
+/* the screen shows something else than the user's desktop: the lock screen, a consent prompt, the screen saver */
 static BOOL desktop_is_covered(void)
 {
     WCHAR name[64] = L"", own[64] = L"";
@@ -173,10 +176,12 @@ static BOOL desktop_is_covered(void)
     if (!(desktop = OpenInputDesktop( 0, FALSE, DESKTOP_READOBJECTS ))) return TRUE;
     if (!GetUserObjectInformationW( desktop, UOI_NAME, name, sizeof(name), &len )) name[0] = 0;
     CloseDesktop( desktop );
+    /* the taskbar's own, whatever it is called */
     if (!GetUserObjectInformationW( GetThreadDesktop( GetCurrentThreadId() ), UOI_NAME, own, sizeof(own), &len )) return TRUE;
     return wcsicmp( name, own ) != 0;
 }
 
+/* the picture as an icon of the usual size, with its proportions; NULL without one */
 static HICON picture_icon( const struct toast *toast )
 {
     BITMAPINFO info = { { sizeof(info.bmiHeader) } };
@@ -227,6 +232,7 @@ static HICON picture_icon( const struct toast *toast )
     return icon;
 }
 
+/* at most max characters, with an ellipsis for what is left out, never half a surrogate pair */
 static void copy_shortened( WCHAR *dst, const WCHAR *src, size_t max )
 {
     size_t len = wcslen( src );
@@ -252,7 +258,8 @@ static BOOL show( const struct toast *toast )
     HICON image;
     BOOL ret;
 
-    /* N4: always show who sent it on the last line, even when app_name is empty. */
+    /* Whose it is, always the last line and always there: a package's name from its manifest, or what a program calls itself
+     * with the name of its executable. A title can say anything. */
     if (toast->source.name[0] && toast->source.proof[0])
         swprintf( source, ARRAY_SIZE(source), L"%s (%s)", toast->source.name, toast->source.proof );
     else if (toast->source.proof[0])
@@ -277,14 +284,15 @@ static void CALLBACK timer_proc( HWND hwnd, UINT msg, UINT_PTR id, DWORD time )
     toasts_pump();
 }
 
-/* S3: if a persistent/critical toast has been shown for >= 30 s and another waits,
- * move it to the tail of the queue (without closing it) so the waiting one can show. */
+/* If a persistent/critical toast has been shown for >= 30 s and another toast or tray
+ * balloon waits, move it to the tail of the queue (without closing it) so the waiting one can show. */
 static BOOL maybe_yield_persistent(void)
 {
     struct toast *cur = shown, **link;
     DWORD elapsed;
 
-    if (!cur || !cur->has_timeout || cur->timeout_ms != 0 || !queue.first) return FALSE;
+    if (!cur || !cur->has_timeout || cur->timeout_ms != 0 ||
+        (!queue.first && !systray_has_waiting_balloon())) return FALSE;
     elapsed = GetTickCount() - shown_since;
     if (elapsed < TOAST_YIELD_MS)
     {
@@ -324,7 +332,7 @@ void toasts_pump(void)
         if (show( toast ))
         {
             TRACE( "showing %u of %s\n", toast->id, debugstr_w( toast->source.key ) );
-            if (toast->has_timeout && toast->timeout_ms == 0 && queue.first)
+            if (toast->has_timeout && toast->timeout_ms == 0 && (queue.first || systray_has_waiting_balloon()))
                 SetTimer( toast_window, TOAST_YIELD_TIMER, TOAST_YIELD_MS, timer_proc );
             break;
         }
@@ -335,6 +343,7 @@ void toasts_pump(void)
     KillTimer( toast_window, TOAST_TIMER );
 }
 
+/* the shown one is over; the balloon is gone already or goes now */
 static void finish_shown( UINT32 reason )
 {
     struct toast *toast = shown;
@@ -374,22 +383,28 @@ static void utf8_to_clean_w( WCHAR *dst, size_t max, const char *src, BOOL lines
     toast_clean_text( dst, max, tmp, wcslen( tmp ), lines );
 }
 
-/* N3: called on wexhost's notify thread. Caps pending list at LINUX_PENDING_MAX (32);
- * allocates only the actual string and pixel bytes needed. */
+/* called on wexhost's notify thread. Caps pending list (shows and closes) at LINUX_PENDING_MAX (32);
+ * drops duplicate pending closes for the same id; allocates only actual string and pixel bytes needed. */
 static void CALLBACK linux_notify_cb( const WEX_NOTIFY_EVENT *ev, void *unused )
 {
-    struct linux_item *item;
-    BOOL full = FALSE;
+    struct linux_item *item, *it;
+    BOOL drop = FALSE;
 
     if (!linux_cs_init || !toast_window) return;
 
     EnterCriticalSection( &linux_cs );
-    if (ev->event == WEX_NOTIFY_EVENT_SHOW && linux_pending_count >= LINUX_PENDING_MAX)
-        full = TRUE;
-    LeaveCriticalSection( &linux_cs );
-    if (full)
+    if (linux_pending_count >= LINUX_PENDING_MAX)
+        drop = TRUE;
+    else if (ev->event == WEX_NOTIFY_EVENT_CLOSE)
     {
-        WexNotifyClosed( ev->id, WEX_NOTIFY_REASON_UNDEFINED );
+        for (it = linux_head; it; it = it->next)
+            if (it->event == WEX_NOTIFY_EVENT_CLOSE && it->id == ev->id) { drop = TRUE; break; }
+    }
+    LeaveCriticalSection( &linux_cs );
+    if (drop)
+    {
+        if (ev->event == WEX_NOTIFY_EVENT_SHOW)
+            WexNotifyClosed( ev->id, WEX_NOTIFY_REASON_UNDEFINED );
         return;
     }
 
@@ -421,16 +436,28 @@ static void CALLBACK linux_notify_cb( const WEX_NOTIFY_EVENT *ev, void *unused )
     }
 
     EnterCriticalSection( &linux_cs );
-    if (ev->event == WEX_NOTIFY_EVENT_SHOW && linux_pending_count >= LINUX_PENDING_MAX)
+    if (linux_pending_count >= LINUX_PENDING_MAX)
     {
         LeaveCriticalSection( &linux_cs );
         free_linux_item( item );
-        WexNotifyClosed( ev->id, WEX_NOTIFY_REASON_UNDEFINED );
+        if (ev->event == WEX_NOTIFY_EVENT_SHOW)
+            WexNotifyClosed( ev->id, WEX_NOTIFY_REASON_UNDEFINED );
         return;
+    }
+    if (ev->event == WEX_NOTIFY_EVENT_CLOSE)
+    {
+        struct linux_item *it;
+        for (it = linux_head; it; it = it->next)
+            if (it->event == WEX_NOTIFY_EVENT_CLOSE && it->id == ev->id)
+            {
+                LeaveCriticalSection( &linux_cs );
+                free_linux_item( item );
+                return;
+            }
     }
     *linux_tail = item;
     linux_tail = &item->next;
-    if (ev->event == WEX_NOTIFY_EVENT_SHOW) linux_pending_count++;
+    linux_pending_count++;
     LeaveCriticalSection( &linux_cs );
     PostMessageW( toast_window, toast_message, 0, 0 );
 }
@@ -487,7 +514,7 @@ static void take_linux_show( const struct linux_item *ev )
         size_t px_count = (size_t)ev->width * ev->height;
         if ((toast->picture = malloc( px_count * sizeof(DWORD) )))
         {
-            /* N2: single conversion point from straight alpha to premultiplied alpha. */
+            /* single conversion point from straight alpha to premultiplied alpha */
             premultiply_argb( (DWORD *)toast->picture, ev->pixels, px_count );
             toast->picture_width = ev->width;
             toast->picture_height = ev->height;
@@ -531,6 +558,7 @@ static void take_show( struct toast_request *request )
 
     request->toast = NULL;
     toast->context = request;
+    /* the queue replaces what waits; what is on the screen is replaced here */
     replaces = shown && toast->tag[0] && shown->source.kind == toast->source.kind &&
                !wcscmp( shown->source.key, toast->source.key ) && !wcscmp( shown->tag, toast->tag ) &&
                !wcscmp( shown->group, toast->group );

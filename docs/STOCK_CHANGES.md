@@ -6,6 +6,18 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## wexhost, wexshell: org.freedesktop.Notifications server (WineExplorer branch `copilot/notifications`, 2026-12-26)
+
+* `src/dlls/wexhost/notify.c`, `wexshell/toasts.c`, `wexshell/systray.c`: serves `Notify`, `CloseNotification`,
+  `GetCapabilities` (`body`, `icon-static`), `GetServerInformation`, and emits `NotificationClosed`/`ActionInvoked`.
+* Uses the shared safe icon loader (`wex_load_named_icon`, 48 px, straight alpha); premultiplies once in `toasts.c`.
+* Honors any non-zero `replaces_id` (tracked in `active_ids`); refuses `CloseNotification` for unknown IDs with a D-Bus
+  error; caps pending shows and closes at 32 and deduplicates pending closes for the same id.
+* Resolves sender executable name via `GetConnectionUnixProcessID` (without PID suffix on the balloon's last line).
+  Programs in Flatpak appear as `xdg-dbus-proxy`.
+* Persistent/critical notifications (`timeout_ms == 0`) yield after 30 s when another notification or tray icon
+  `NIF_INFO` balloon waits, and return afterwards.
+
 ## server: a described token keeps its user for denial only (BXSRV-45, Wine branch `claude/token-description-flags`, 2026-12-25)
 
 * `server/token.c`: `token_describe()` ends with a word of `WEX_TOKEN_DESC_*` flags when one is set, so far only for a user that counts for denial only (B201);

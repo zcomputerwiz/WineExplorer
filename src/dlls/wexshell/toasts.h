@@ -22,6 +22,7 @@ extern void toasts_pump(void);                  /* no balloon is shown: is there
 
 /* systray.c, for toasts.c */
 extern BOOL systray_can_show_toast(void);
+extern BOOL systray_has_waiting_balloon(void);
 extern BOOL systray_show_toast( const WCHAR *title, const WCHAR *text, const WCHAR *source, HICON image, UINT timeout_ms );
 extern void systray_hide_toast(void);
 

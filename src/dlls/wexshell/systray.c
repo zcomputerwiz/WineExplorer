@@ -396,6 +396,11 @@ static void update_balloon( struct icon *icon )
     {
         show_balloon( icon );
     }
+    else if (!(icon->owner == tray_window && icon->id == TOAST_ICON_ID) && icon->info_text[0])
+    {
+        /* A tray icon balloon waits while a toast is shown; let a persistent toast arm its yield timer. */
+        toasts_pump();
+    }
 }
 
 static void balloon_timer( struct icon *icon )
@@ -1676,6 +1681,18 @@ static BOOL delete_icon( struct icon *icon )
 BOOL systray_can_show_toast(void)
 {
     return enable_taskbar && !no_tray_items && !balloon_icon && !fullscreen_app;
+}
+
+BOOL systray_has_waiting_balloon(void)
+{
+    struct icon *icon;
+
+    LIST_FOR_EACH_ENTRY( icon, &icon_list, struct icon, entry )
+    {
+        if (icon->owner == tray_window && icon->id == TOAST_ICON_ID) continue;
+        if (icon->display != ICON_DISPLAY_HIDDEN && icon->info_text[0]) return TRUE;
+    }
+    return FALSE;
 }
 
 BOOL systray_show_toast( const WCHAR *title, const WCHAR *text, const WCHAR *source, HICON image, UINT timeout_ms )

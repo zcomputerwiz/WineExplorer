@@ -5,19 +5,20 @@
  * Serves Notify, CloseNotification, GetCapabilities, GetServerInformation, and
  * emits NotificationClosed and ActionInvoked.
  *
- * Design notes (round 2):
- * - N1: Only the bus thread touches the D-Bus connection. The shell pushes
+ * Design notes:
+ * - Only the bus thread touches the D-Bus connection. The shell pushes
  *   closed/action signals into a small ring buffer protected by sig_mutex and
  *   wakes wake_fd; the shell never flushes and never waits on any lock held
  *   during icon search, file I/O, or decoding.
- * - N2: Loads icons via wex_load_named_icon() (tray.c), returning straight-alpha
+ * - Loads icons via wex_load_named_icon() (tray.c), returning straight-alpha
  *   ARGB32 pixels at 48 px. parse_image_data also outputs straight alpha;
  *   toasts.c premultiplies in one place for GdiAlphaBlend.
- * - N4: Resolves sender executable proof from GetConnectionUnixProcessID with a
+ * - Resolves sender executable proof from GetConnectionUnixProcessID with a
  *   short timeout (150 ms) and bounded cache, reading /proc/PID/exe (fallback
  *   /proc/PID/comm).
- * - S5: GetCapabilities omits "actions" (no buttons); click default stays.
- * - N:  Unused replaces_id values are ignored; newly allocated IDs skip active IDs.
+ * - GetCapabilities omits "actions" (no buttons); click default stays.
+ * - Non-zero replaces_id values are honored and tracked as active even when
+ *   unknown; newly allocated IDs skip active IDs.
  */
 
 #if 0
@@ -127,7 +128,7 @@ struct sender_pid_entry
 static pthread_once_t dbus_once = PTHREAD_ONCE_INIT;
 static BOOL dbus_loaded;
 
-/* N1: sig_mutex ONLY protects sig_queue, stopping, and wake_fd. It is NEVER held
+/* sig_mutex ONLY protects sig_queue, stopping, and wake_fd. It is NEVER held
  * during D-Bus I/O, icon search, file I/O, or image decoding. */
 static pthread_mutex_t sig_mutex = PTHREAD_MUTEX_INITIALIZER;
 static struct sig_entry sig_queue[NOTIFY_SIG_MAX];
@@ -381,7 +382,7 @@ static BOOL decode_file_uri(const char *src, char *out, size_t out_size)
     return TRUE;
 }
 
-/* N4: resolve sender executable name via GetConnectionUnixProcessID with a short
+/* Resolve sender executable name via GetConnectionUnixProcessID with a short
  * timeout (150 ms) and bounded cache on the bus thread. */
 static void resolve_sender_proof(const char *sender, char *proof, size_t proof_size)
 {
@@ -462,7 +463,7 @@ static void resolve_sender_proof(const char *sender, char *proof, size_t proof_s
             }
         }
         if (base)
-            snprintf(proof, proof_size, "%s (pid %u)", base, pid);
+            snprintf(proof, proof_size, "%s", base);
         else
             snprintf(proof, proof_size, "pid %u", pid);
     }
@@ -669,7 +670,7 @@ static void handle_notify(DBusMessage *msg)
     }
     p_dbus_message_iter_get_basic(&it, &expire_timeout);
 
-    /* N2: load icons via shared wex_load_named_icon (48 px for balloons, straight alpha).
+    /* Load icons via shared wex_load_named_icon (48 px for balloons, straight alpha).
      * Runs on the bus thread with sig_mutex unlocked so the taskbar thread never waits. */
     if (!has_image_data)
     {
@@ -717,11 +718,14 @@ static void handle_notify(DBusMessage *msg)
     copy_clean_utf8(ev.summary, sizeof(ev.summary), summary, TRUE);
     copy_clean_utf8(ev.body, sizeof(ev.body), body, TRUE);
 
-    /* N: only reuse replaces_id if it is actually in use; otherwise allocate a fresh unused id. */
-    if (replaces_id && active_id_has(replaces_id))
+    /* Per the Desktop Notifications specification, honor any non-zero replaces_id
+     * even when unknown (e.g. scripts calling notify-send -r with a fixed id),
+     * and keep it in active_ids so newly allocated ids avoid it. */
+    if (replaces_id)
     {
         out_id = replaces_id;
-        replacing = TRUE;
+        replacing = active_id_has(replaces_id);
+        if (!replacing) active_id_add(replaces_id);
     }
     else
     {
@@ -795,7 +799,7 @@ static void handle_message(DBusMessage *msg)
 
     if (!strcmp(member, "GetCapabilities"))
     {
-        /* S5: omit "actions" because no action buttons are built; default click stays. */
+        /* Omit "actions" because no action buttons are built; default click stays. */
         static const char *const caps[] = { "body", "icon-static" };
         DBusMessageIter it, arr;
         unsigned int i;
@@ -832,15 +836,18 @@ static void handle_message(DBusMessage *msg)
             return;
         }
         p_dbus_message_iter_get_basic(&it, &id);
+        if (!id || !active_id_has(id))
+        {
+            reply_error(msg, "org.freedesktop.DBus.Error.Failed", "Notification not found");
+            return;
+        }
+        active_id_remove(id);
         if (!p_dbus_message_get_no_reply(msg))
             send_and_unref(p_dbus_message_new_method_return(msg));
-        if (id)
-        {
-            memset(&ev, 0, sizeof(ev));
-            ev.event = WEX_NOTIFY_EVENT_CLOSE;
-            ev.id = id;
-            push_event(&ev);
-        }
+        memset(&ev, 0, sizeof(ev));
+        ev.event = WEX_NOTIFY_EVENT_CLOSE;
+        ev.id = id;
+        push_event(&ev);
     }
     else if (!strcmp(member, "Notify"))
     {
@@ -1003,7 +1010,7 @@ NTSTATUS notify_stop(void *args)
     return STATUS_SUCCESS;
 }
 
-/* N1: only enqueues into sig_queue and wakes the bus thread; never flushes, never
+/* Only enqueues into sig_queue and wakes the bus thread; never flushes, never
  * touches D-Bus, and never waits on any lock held during I/O or decoding. */
 NTSTATUS notify_signal(void *args)
 {
