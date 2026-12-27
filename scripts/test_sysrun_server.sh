@@ -10013,6 +10013,9 @@ rm -rf "$SDX" "$SDP"
 # the machine root's key is session 0's own: setup's first wineboot as root once made it root's, and session 0 refused it
 [ "$(stat -c '%U:%a' "$M/wexsd.key" 2>&1)" = "$S0U:600" ] ||
     fail "B292: the machine root's key is $(stat -c '%U:%G:%a' "$M/wexsd.key" 2>&1), not session 0's own"
+# and two accounts never share one (a copy of a template that had a key gave every account the same)
+[ ! -f "/home/$STD/.wine/wexsd.key" ] || [ ! -f "/home/$ADM/.wine/wexsd.key" ] ||
+    ! cmp -s "/home/$STD/.wine/wexsd.key" "/home/$ADM/.wine/wexsd.key" || fail "B292: $STD and $ADM have the same key"
 ok bxsrv1_masks_of_files_are_stored_and_inherited_as_on_windows
 ok b292_restrictive_descriptors_are_kept_and_the_files_stay_locked
 ok b292_interrupted_changes_are_finished_by_the_next_read_back

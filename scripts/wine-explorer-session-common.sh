@@ -55,7 +55,7 @@ wex_init_prefix()
     fi
     staging=$(mktemp -d "${WINEPREFIX}.init.XXXXXX") || return 1
     echo "Initializing prefix from $skel (staging in $staging)..."
-    if ! cp -a -- "$skel/." "$staging/" || [ ! -d "$staging/drive_c" ]; then
+    if ! wex_copy_prefix "$skel" "$staging" || [ ! -d "$staging/drive_c" ]; then
         echo "Prefix copy failed; retained staging directory $staging" >&2
         return 1
     fi

@@ -1437,7 +1437,7 @@ fi
 PERSONALIZE="$(dirname -- "$(readlink -f -- "$0")")/personalize-prefix.sh"
 [ -x "$PERSONALIZE" ] || PERSONALIZE=/usr/local/bin/wex-personalize-prefix
 if [ -x "$PERSONALIZE" ]; then
-    [ -L "$SKEL_PFX/user.reg" ] || "$PERSONALIZE" --strip "$SKEL_PFX" wexsetup root
+    "$PERSONALIZE" --strip "$SKEL_PFX" wexsetup root   # (it leaves hives that are links alone, and removes the key)
 else
     echo "Warning: no personalize-prefix helper, the template may still name wexsetup (B221)" >&2
 fi

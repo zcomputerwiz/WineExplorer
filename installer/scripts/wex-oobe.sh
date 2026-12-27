@@ -83,7 +83,7 @@ rm -rf "$WEX_SETUP_PREFIX"
 OOBE_IN_TEMPLATE=0
 # without the copy, OOBE runs in the template itself, through this link: the prefix stays wexsetup's ~/.wine, the only
 # one whose server the system role's launcher starts, and only it can read the machine's hives (BXSRV-14)
-cp -a /etc/skel/.wine "$WEX_SETUP_PREFIX" && chown -R wexsetup:wexsetup "$WEX_SETUP_PREFIX" ||
+wex_copy_prefix /etc/skel/.wine "$WEX_SETUP_PREFIX" && chown -R wexsetup:wexsetup "$WEX_SETUP_PREFIX" ||
     { echo "Cannot copy the template prefix for OOBE; running in the template itself" >&2; OOBE_IN_TEMPLATE=1
       rm -rf "$WEX_SETUP_PREFIX"; ln -s /etc/skel/.wine "$WEX_SETUP_PREFIX"; }
 wex_setup_run OOBE OOBE /etc/wineexplorer/setup/stage-oobe-done "$RES" oobe.exe
@@ -96,7 +96,7 @@ wex_setup_set_stage cleanup
 rm -rf /var/lib/wexsetup/.wine   # the copy, or only the link
 if [ "$OOBE_IN_TEMPLATE" != 0 ]; then
     # OOBE ran in the template (the copy failed), or may have: it names the runner's profile again, so strip it once more
-    [ -L /etc/skel/.wine/user.reg ] || /usr/local/bin/wex-personalize-prefix --strip /etc/skel/.wine wexsetup root ||
+    /usr/local/bin/wex-personalize-prefix --strip /etc/skel/.wine wexsetup root ||
         echo "warning: the template prefix may name wexsetup (B221)" >&2
 fi
 

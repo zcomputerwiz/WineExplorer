@@ -22,7 +22,7 @@ if [ "$1" != gtk ]; then
     if [ ! -e "$PREFIX/user.reg" ]; then   # under the system role a made prefix has no system.reg of its own
         echo "Making the logon prefix $PREFIX ..."
         if [ -d "/etc/skel/.wine" ]; then
-            cp -a /etc/skel/.wine "$PREFIX"
+            wex_copy_prefix /etc/skel/.wine "$PREFIX"
             chown -R lightdm:lightdm "$PREFIX"
         else
             # no display: wineboot needs none, and the greeter's X server does not exist yet

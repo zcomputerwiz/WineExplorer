@@ -240,7 +240,11 @@ servers of one prefix cannot race). Session 0 keeps its machine key as now. Root
 prefix, and no other server whose prefix is the machine root makes or uses one: setup's first `wineboot -i` runs as root
 there before sysrun.conf exists, and its server once made `wexsd.key` as root's, which session 0 then refused, storing
 nothing (found by the 1276 suite in B292 and B300). Setup also checks the key after its Wine steps, on a first installation
-too, before session 0 first starts: root's private key is handed to session 0, anybody else's goes. A key is chosen by the file's owner: the machine
+too, before session 0 first starts: root's private key is handed to session 0, anybody else's goes. The template prefix
+(`/etc/skel/.wine`) keeps no key: `personalize-prefix.sh --strip` removes `wexsd.key` and the DPAPI folder `wex` that its
+Wine steps leave, and every copy of a prefix (`wex_copy_prefix`: an account's first logon, the logon screen's prefix,
+OOBE's) leaves both out, so no two accounts share a key and a copy never fails at the template's unreadable one. Accounts
+that already have a copied key (lab machines with an early 1276 build) are not repaired; no such machine was shipped. A key is chosen by the file's owner: the machine
 account's files take the machine key in session 0 and trust by ownership in a user's server (below), the server's own
 user's files take the user key. Anything else falls back.
 - A key that is lost or made anew makes every stored descriptor of that user count as missing: all grants are gone,
