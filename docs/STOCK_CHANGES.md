@@ -14246,3 +14246,11 @@ the frames.
   in its session ended with 0x6d9 (`EPT_S_NOT_REGISTERED`). Windows returns an error from these calls.
 - Test: by hand in a plain prefix with no scheduler started (before: the program ended; after: `NetScheduleJobAdd` returned 1753). No test file: whether a scheduler runs
   depends on the machine.
+
+## server: what a confined token never opens through the server (sandbox, Wine branch `claude/sandbox-fdchecks-1278-wine`, 2026-12-27, local only)
+
+- `server/fd.c` (`confined_special_file`, called from `confined_open_prepare`; `open_fd`): for every confined token (Low, AppContainer, restricted), without
+  a switch: no file of procfs (by `fstatfs`, also as a name's folder), no character or block device but `/dev/null`, `zero`, `random` and `urandom`, no name
+  whose lookup with `RESOLVE_NO_MAGICLINKS` (`openat2`) does not lead to the pinned file (every error refuses but `ENOSYS`, and `EACCES`/`EPERM` in session 0,
+  whose server opens by `sysrun_open`), and no socket file. `server/sysrun.c`, `sysrun.h`: `sysrun_fs_type()` and `SYSRUN_FS_*`, shared with session 0's
+  link check (`is_owner_known`). Probe: `tests/sandbox/sdc-probe.c` (rows R19, R89-R99).
