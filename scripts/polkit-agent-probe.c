@@ -12,11 +12,16 @@
 #include "wexhost.h"
 
 static HANDLE got;
-static WEX_AGENT_EVENT request;
+static WEX_AGENT_EVENT request, withdrawn;
 
 static void CALLBACK on_event( const WEX_AGENT_EVENT *event, void *context )
 {
     if (event->type != WEX_EVENT_BEGIN) return;
+    if (!strcmp( event->action_id, "org.example.withdrawn" ))
+    {
+        withdrawn = *event;
+        return;
+    }
     request = *event;
     SetEvent( got );
 }
@@ -36,6 +41,8 @@ int main( int argc, char **argv )
         else
         {
             printf( "request: %s for %s after %lu ms\n", request.action_id, request.identities[0], GetTickCount() - start );
+            if (withdrawn.cookie[0])
+                printf( "withdrawn: error %lu\n", WexAgentRespond( withdrawn.cookie, "", "", TRUE ) );
             start = GetTickCount();
             err = WexAgentRespond( request.cookie, "", "", TRUE );
             printf( "answer: error %lu after %lu ms\n", err, GetTickCount() - start );

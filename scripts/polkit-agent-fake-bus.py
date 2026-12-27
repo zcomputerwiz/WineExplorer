@@ -4,7 +4,7 @@
 """A stand-in for polkit on a private system bus, for scripts/polkit-agent-check.sh: polkit-agent-fake-bus.py ANSWER...
 
 Each ANSWER is what one call of RegisterAuthenticationAgent gets, in order: "hang" (none), "fail" (an error) or "ok"; the
-last one stays. After "ok" it asks the agent for a password (BeginAuthentication), as polkit does. Prints a line for each
+last one stays. "ok:9" first asks for 9 passwords and withdraws each request. After "ok" it asks the agent for a password (BeginAuthentication), as polkit does. Prints a line for each
 call, and what the agent answered."""
 
 import sys
@@ -33,17 +33,22 @@ class Authority(dbus.service.Object):
         self.say(f"register {subject[1]['session-id']} {answer}")
         if answer == "fail":
             failed(dbus.exceptions.DBusException("not now", name=NAME + ".Error.Failed"))
-        elif answer == "ok":
+        elif answer.startswith("ok"):
             done()
-            GLib.timeout_add(200, self.ask, sender, path)
+            GLib.timeout_add(200, self.ask, sender, path, int(answer[3:] or 0))
 
-    def ask(self, sender, path):
+    def ask(self, sender, path, withdrawn):
+        """The request that counts, after so many that are withdrawn."""
         agent = dbus.Interface(self.bus.get_object(sender, path, introspect=False), NAME + ".AuthenticationAgent")
+        cookie = f"cookie-{withdrawn}"
+        if withdrawn:
+            GLib.timeout_add(50, lambda: agent.CancelAuthentication(cookie, reply_handler=lambda: None, error_handler=print))
+            GLib.timeout_add(100, self.ask, sender, path, withdrawn - 1)
         agent.BeginAuthentication(
-            "org.example.test", "a test", "", dbus.Dictionary({}, signature="ss"), "cookie-1",
+            "org.example.withdrawn" if withdrawn else "org.example.test", "a test", "", dbus.Dictionary({}, signature="ss"), cookie,
             dbus.Array([("unix-user", dbus.Dictionary({"uid": dbus.UInt32(0)}, signature="sv"))], signature="(sa{sv})"),
-            reply_handler=lambda: self.say("agent: authorized"),
-            error_handler=lambda error: self.say(f"agent: {error.get_dbus_name()}"), timeout=30)
+            reply_handler=lambda: self.say(f"agent: {cookie} authorized"),
+            error_handler=lambda error: self.say(f"agent: {cookie} {error.get_dbus_name()}"), timeout=30)
         return False
 
 

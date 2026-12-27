@@ -42,6 +42,7 @@ WINEPREFIX=$OUT/prefix "$W/wine" wineboot.exe -i > "$OUT/wineboot.txt" 2>&1
 for bits in 64 32; do
     run $bits-late wait 40 -- hang fail ok &     # no answer to the first call (10 s), an error for the second
     run $bits-ready wait 20 -- ok &
+    run $bits-withdrawn wait 20 -- ok:9 &       # (the agent keeps 8 requests at most)
     run $bits-stop stop -- hang &
 done
 wait
@@ -58,13 +59,14 @@ for bits in 64 32; do
     for name in $bits-late $bits-ready $bits-stop; do
         check "$name" "the start does not wait for polkit" within "$name" start 3000
     done
-    for name in $bits-late $bits-ready; do
+    for name in $bits-late $bits-ready $bits-withdrawn; do
         check "$name" "a password request arrives" grep -q '^request: org.example.test for root' "$OUT/$name/probe.txt"
         check "$name" "the answer does not block the password window" within "$name" answer 2000
-        check "$name" "polkit gets the answer" grep -q 'agent: org.freedesktop.PolicyKit1.Error.Cancelled' "$OUT/$name/polkit.txt"
+        check "$name" "polkit gets the answer" grep -q 'agent: cookie-0 org.freedesktop.PolicyKit1.Error.Cancelled' "$OUT/$name/polkit.txt"
     done
     check $bits-late "three tries" [ "$(grep -c ' register c9 ' "$OUT/$bits-late/polkit.txt")" = 3 ]
     check $bits-ready "one try" [ "$(grep -c ' register c9 ' "$OUT/$bits-ready/polkit.txt")" = 1 ]
+    check $bits-withdrawn "an answer to a withdrawn request says so" grep -q '^withdrawn: error 1168' "$OUT/$bits-withdrawn/probe.txt"
     check $bits-stop "stopping does not hang" within $bits-stop stop 9000
 done
 [ $failed = 0 ] && echo "PASS polkit agent" || { tail -n 20 "$OUT"/*/probe.txt "$OUT"/*/polkit.txt; echo "FAIL polkit agent ($OUT)"; exit 1; }
