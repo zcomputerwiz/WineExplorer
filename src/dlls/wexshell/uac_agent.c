@@ -435,7 +435,7 @@ void uac_agent_start(void)
     g_agent_wnd = CreateWindowExW(0, AGENT_WND_CLASS, NULL, WS_POPUP, 0, 0, 0, 0, HWND_MESSAGE, NULL, wc.hInstance, NULL);
     if (!g_agent_wnd) return;
 
-    err = WexAgentStart(agent_event, NULL);
+    err = WexAgentStart(agent_event, NULL);   /* registers on a thread of its own, and tries again */
     if (err)
     {
         WARN("polkit agent not started (%lu): authorization prompts will not be available\n", err);

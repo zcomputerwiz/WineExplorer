@@ -38,6 +38,10 @@ scripts/dwm-adopt-probe.c              normalsuite
 scripts/test_broker_e1s18.sh            normalsuite
 scripts/eventlog-*                      normalsuite
 scripts/accounts-probe.c                normalsuite
+# (these need a build: W=BUILD bash scripts/polkit-agent-check.sh, W=BUILD bash scripts/service-slow-check.sh)
+scripts/polkit-agent-*                  none
+scripts/service-slow-*                  none
+scripts/service-start-order-*           none
 scripts/accounts-fake-helper.py         normalsuite
 scripts/test_e1s6_transport.sh          lab
 scripts/e1s10_issue_probe.c             lab
@@ -172,6 +176,7 @@ scripts/test_wex_common.sh              sh:scripts/test_wex_common.sh
 # files that a power cut must not leave half written (docs/UPDATE_POWER_CUT.md)
 scripts/test_put_whole.sh               sh:scripts/test_put_whole.sh
 scripts/wex-lastgood.sh                 py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
+scripts/wex-while-working.sh            py:scripts/test_safemode.py,chain
 scripts/wex-locale-gen.sh               py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
 scripts/wex-session-choice.sh           py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
 scripts/wex-bootlog.sh                  py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
@@ -180,7 +185,7 @@ scripts/wex-advanced-options.py         py:scripts/test_safemode.py,sh:scripts/t
 scripts/wex-apply-regional.py           py:scripts/test_regional.py,sh:scripts/test_put_whole.sh,chain
 scripts/test_regional.py                py:scripts/test_regional.py
 scripts/wine-explorer-session.sh        sh:scripts/test_session_supervisor.sh,sh:scripts/test_session_init.sh,chain
-scripts/wine-explorer-wayland-session.sh sh:scripts/test_session_supervisor.sh,chain
+scripts/wine-explorer-wayland-session.sh sh:scripts/test_session_supervisor.sh,py:scripts/test_safemode.py,chain
 scripts/wine-explorer-session-common.sh sh:scripts/test_session_supervisor.sh,sh:scripts/test_session_init.sh,chain
 scripts/test_session_supervisor.sh      sh:scripts/test_session_supervisor.sh
 scripts/vmtest.py                       py:scripts/test_safemode.py
@@ -238,7 +243,7 @@ scripts/setup-machine-root.sh           sh:scripts/test_wex_common.sh,sh:scripts
 scripts/wex-session0-switch.sh          sh:scripts/test_wex_common.sh,normalsuite
 scripts/wex-boot1.py                    chain
 scripts/wex-bootmode.sh                 chain
-scripts/wex-startup-check.sh            chain
+scripts/wex-startup-check.sh            py:scripts/test_safemode.py,chain
 
 # the rest of the product: programs and shell modules are covered by their own Wine tests and the image smoke check
 src/*                                   image

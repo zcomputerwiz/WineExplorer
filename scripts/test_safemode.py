@@ -563,7 +563,7 @@ class TestStartupCheck(TempDirTest):
             "fake-advanced": 'echo "$*" >> "$ADVANCED_LOG"\n',
             "pgrep": 'user=\nwhile [ $# -gt 1 ]; do\n    case "$1" in -u) user=$2; shift 2 ;; *) shift ;; esac\ndone\n'
                      'printf "%s\\n" "$FAKE_PROCS" | while IFS="|" read -r u cmd; do\n'
-                     '    [ "$u" = "$user" ] && printf "%s\\n" "$cmd"\ndone | grep -Eq -- "$1"\n',
+                     '    [ "$u" = "$user" ] && printf "%s\\n" "$cmd"\ndone | grep -Eq -- "$1" && echo 700\n',
             "loginctl": 'case "$1" in\n    list-sessions) [ -z "$FAKE_SESSIONS" ] || echo "$FAKE_SESSIONS" ;;\n'
                         '    show-session) case "$4" in Class) echo "$FAKE_CLASS" ;; Type) echo "$FAKE_TYPE" ;; esac ;;\n'
                         'esac\n',
@@ -581,7 +581,7 @@ class TestStartupCheck(TempDirTest):
             stage_file.unlink(missing_ok=True)
         env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "WEX_BOOTMODE_CMDLINE": str(cmdline_file),
                "WEX_BOOTMODE_HELPER": self.fake_helper(mode), "WEX_BOOTMODE_SETUP_STAGE": str(stage_file),
-               "WEX_STARTUP_TIMEOUT": "0", "WEX_STARTUP_INTERVAL": "0",
+               "WEX_STARTUP_TIMEOUT": "0", "WEX_STARTUP_INTERVAL": "0", "WEX_STARTUP_QUIET": "0", "WEX_STARTUP_STEADY": "0",
                "FAKE_PROCS": "\n".join(processes), "FAKE_SESSIONS": sessions, "FAKE_CLASS": session_class, "FAKE_TYPE": session_type,
                "FAKE_ACTIVE": active, "WEX_LASTGOOD_HELPER": str(bin_dir / "fake-lastgood"),
                "LASTGOOD_LOG": str(self.lastgood_log), "WEX_MENU_START": str(self.menu_start),
@@ -714,6 +714,181 @@ class TestStartupCheck(TempDirTest):
         self.assertTrue(self.saved_lastgood(), "a start through the menu")
 
 
+class TestSlowStart(TempDirTest):
+    """wex-startup-check.sh on a slow computer, in made-up time: a start that is slow but works counts, one on which
+    nothing works any more fails, and so does one that is busy for hours. The stand-ins for the start are a /proc tree
+    with its processes and a `sleep` that moves the time on and lets them work."""
+
+    GREETER = "0::/user.slice/user-117.slice/session-c1.scope"
+    SESSION0 = "0::/system.slice/wex-session0-services.service"
+
+    SLEEP = """#!/usr/bin/env python3
+import json, os, sys
+root = os.environ["START_DIR"]
+start = json.load(open(root + "/start.json"))
+now = start["now"] = start["now"] + float(sys.argv[1])
+open(root + "/proc/uptime", "w").write(f"{now:.2f} 0.00\\n")
+for p in start["processes"]:
+    d = f"{root}/proc/{p['pid']}"
+    lives = p.get("from", 0) <= now < p.get("until", 1e9)
+    if not lives:
+        if os.path.isdir(d):
+            for name in os.listdir(d):
+                os.unlink(d + "/" + name)
+            os.rmdir(d)
+        continue
+    os.makedirs(d, exist_ok=True)
+    age = min(now, p.get("works_until", 1e9)) - p.get("from", 0)
+    # the fields after the name: state, 10 numbers, utime, stime, 6 numbers, start time
+    fields = ["S"] + ["0"] * 10 + [str(int(age * p.get("ticks", 0))), "0"] + ["0"] * 6 + [str(int(p.get("from", 0) * 100))]
+    open(d + "/stat", "w").write(f"{p['pid']} (wine (64) x) " + " ".join(fields) + " 0 0\\n")
+    open(d + "/cgroup", "w").write(p["cgroup"] + "\\n")
+    open(d + "/io", "w").write(f"rchar: 999999999\\nread_bytes: {int(age * p.get('bytes', 0))}\\nwrite_bytes: 0\\n")
+# the control groups' figures: with the processes that ended, and with those of the groups below
+usage = {}
+for p in start["processes"]:
+    seconds = max(0, min(now, p.get("works_until", 1e9), p.get("until", 1e9)) - p.get("from", 0))
+    group = p["cgroup"].removeprefix("0::")
+    while group:
+        t, b = usage.get(group, (0, 0))
+        usage[group] = (t + seconds * p.get("ticks", 0) * 10000, b + seconds * p.get("bytes", 0))
+        group = group.rpartition("/")[0]
+for group, (t, b) in usage.items():
+    d = root + "/cgroup" + group
+    os.makedirs(d, exist_ok=True)
+    open(d + "/cpu.stat", "w").write(f"usage_usec {int(t)}\\nuser_usec {int(t)}\\nsystem_usec 0\\n")
+    if start["io_stat"]:
+        open(d + "/io.stat", "w").write(f"8:0 rbytes={int(b)} wbytes=99999999 rios=1 wios=1 dbytes=0 dios=0\\n")
+json.dump(start, open(root + "/start.json", "w"))
+"""
+
+    def start(self, processes, logon_at=None, crashes_until=0, io_stat=False, **settings):
+        """Runs the check. processes: dictionaries with cgroup, ticks and bytes for each second, and from, until and
+        works_until in seconds. logon_at: when the Welcome screen is there; crashes_until: up to then it is another
+        process every few seconds; io_stat: the kernel counts the control groups' disk reads. Returns (exit status, seconds, output)."""
+        bin_dir = self.tmp / "bin"
+        for d in ("proc", "cgroup"):
+            shutil.rmtree(self.tmp / d, ignore_errors=True)
+        for d in (bin_dir, self.tmp / "proc"):
+            d.mkdir(exist_ok=True)
+        (self.tmp / "proc/uptime").write_text("0.00 0.00\n", encoding="ascii")
+        for number, process in enumerate(processes):
+            process.setdefault("pid", 500 + number)
+        state = self.tmp / "start.json"
+        state.write_text(json.dumps({"now": 0, "processes": processes, "io_stat": io_stat}), encoding="ascii")
+        self.calls = self.tmp / "calls.log"
+        self.calls.unlink(missing_ok=True)
+        fakes = {
+            "sleep": self.SLEEP,
+            "pgrep": '#!/bin/sh\ncase "$*" in *logonui*) ;; *) exit 1 ;; esac\n'
+                     f'read -r up _ < "$START_DIR/proc/uptime"\n[ "${{up%%.*}}" -ge {10**9 if logon_at is None else logon_at} ] || exit 1\n'
+                     f'[ "${{up%%.*}}" -lt {crashes_until} ] && echo "${{up%%.*}}" || echo 700\n',
+            "loginctl": "#!/bin/sh\n",
+            "id": "#!/bin/sh\necho 117\n",
+            "systemctl": '#!/bin/sh\n[ "$1" = start ] && echo "systemctl $*" >> "$START_DIR/calls.log"\n',
+            "lastgood": '#!/bin/sh\necho "lastgood $*" >> "$START_DIR/calls.log"\n',
+            "advanced": '#!/bin/sh\necho "advanced $*" >> "$START_DIR/calls.log"\n',
+        }
+        for name, text in fakes.items():
+            (bin_dir / name).write_text(text, encoding="ascii")
+            (bin_dir / name).chmod(0o755)
+        (self.tmp / "cmdline").write_text("ro quiet\n", encoding="ascii")
+        env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "START_DIR": str(self.tmp), "WEX_STARTUP_PROC": str(self.tmp / "proc"),
+               "WEX_STARTUP_CGROUPS": str(self.tmp / "cgroup"),
+               "WEX_BOOTMODE_CMDLINE": str(self.tmp / "cmdline"), "WEX_BOOTMODE_HELPER": self.fake_helper("normal"),
+               "WEX_BOOTMODE_SETUP_STAGE": str(self.tmp / "no-stage"), "WEX_MENU_START": str(self.tmp / "menu-start"),
+               "WEX_LASTGOOD_HELPER": str(bin_dir / "lastgood"), "WEX_ADVANCED_OPTIONS": str(bin_dir / "advanced"),
+               "WEX_STARTUP_INTERVAL": "10"}
+        env.update({f"WEX_STARTUP_{name.upper()}": str(value) for name, value in settings.items()})
+        result = subprocess.run(["sh", str(STARTUP_CHECK)], env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.stderr, "")
+        return result.returncode, json.loads(state.read_text())["now"], result.stdout
+
+    def test_a_slow_start_that_works_counts(self):
+        """The Welcome screen after 40 minutes: its programs read from a slow disk, or only compute."""
+        for name, work in (("reads", {"bytes": 200_000}), ("computes", {"ticks": 20})):
+            with self.subTest(name):
+                status, _, out = self.start([dict(cgroup=self.GREETER, **work)], logon_at=2400, interval=30)
+                self.assertEqual(status, 0, out)
+                self.assertIn("the Welcome screen is up after about 2400 seconds", out)
+
+    def test_session0_then_the_greeter(self):
+        """One part after the other works, with a pause between them as long as the greeter's own waits."""
+        status, _, out = self.start([{"cgroup": self.SESSION0, "bytes": 300_000, "works_until": 1300},
+                                     {"cgroup": self.GREETER, "bytes": 300_000, "from": 1420}], logon_at=2000, interval=20)
+        self.assertEqual(status, 0, out)
+
+    def test_many_short_programs_are_work(self):
+        """A prefix update runs one program after the other; none of them alone does much."""
+        programs = [{"cgroup": self.GREETER, "ticks": 10, "from": at, "until": at + 25} for at in range(600, 2000, 25)]
+        self.assertEqual(self.start(programs, logon_at=2000)[0], 0)
+
+    def test_programs_that_end_between_two_looks_are_work(self):
+        """Each of them starts and ends between two looks: only the control group's own figures have them."""
+        for name, work in (("computes", {"ticks": 90}), ("reads", {"bytes": 3_000_000, "io_stat": True})):
+            with self.subTest(name):
+                io_stat = work.pop("io_stat", False)
+                programs = [dict(cgroup=self.GREETER, **{"from": at + 1, "until": at + 8}, **work) for at in range(600, 2000, 10)]
+                self.assertEqual(self.start(programs, logon_at=2000, io_stat=io_stat)[0], 0)
+
+    def test_a_dead_start_fails_as_early_as_before(self):
+        """Nothing runs (LightDM gave up), or what runs only waits: 15 minutes, as ever."""
+        waiting = {"cgroup": self.GREETER, "ticks": 2, "bytes": 500}
+        for processes in ([], [waiting, dict(waiting, pid=600), {"cgroup": self.SESSION0, "ticks": 1}]):
+            status, seconds, out = self.start(processes, interval=20)
+            self.assertEqual(status, 1, out)
+            self.assertIn("counts as failed", out)
+            self.assertLessEqual(seconds, 920)
+
+    def test_a_start_that_stops_working_fails(self):
+        status, seconds, out = self.start([{"cgroup": self.GREETER, "bytes": 200_000, "works_until": 1500}], interval=20)
+        self.assertEqual(status, 1, out)
+        self.assertGreaterEqual(seconds, 1500 + 120)
+        self.assertLessEqual(seconds, 1500 + 240)
+
+    def test_a_start_that_never_gets_there_fails_in_the_end(self):
+        status, seconds, out = self.start([{"cgroup": self.GREETER, "ticks": 100}], interval=60)
+        self.assertEqual(status, 1, out)
+        self.assertIn("still busy", out)
+        self.assertLessEqual(seconds, 7260)
+
+    def test_a_welcome_screen_that_crashes_again_and_again_does_not_count(self):
+        works = {"cgroup": self.GREETER, "ticks": 100}
+        status, _, out = self.start([works], logon_at=20, crashes_until=10**9, hard_limit=1200, interval=20)
+        self.assertEqual(status, 1, out)
+        status, _, out = self.start([works], logon_at=20, crashes_until=300)   # it stays in the end
+        self.assertEqual(status, 0, out)
+        self.assertIn("is up after about 300 seconds", out)
+
+    def test_other_programs_are_not_the_start(self):
+        """The updater or the check itself at work does not make a dead start a slow one."""
+        for cgroup in ("0::/system.slice/unattended-upgrades.service", "0::/system.slice/wex-startup-check.service",
+                       "0::/user.slice/user-1170.slice/session-3.scope"):
+            self.assertLessEqual(self.start([{"cgroup": cgroup, "ticks": 90, "bytes": 9_000_000}], interval=20)[1], 920, cgroup)
+
+    def test_the_start_is_marked_good_before_it_is_recorded(self):
+        """The check ends at the logon screen: the copy of the control set and `vintner status` come in a unit after
+        Vintner Boot's, because a restart meanwhile costs a try."""
+        self.assertEqual(self.start([], logon_at=20)[0], 0)
+        self.assertEqual(self.calls.read_text(encoding="ascii"), "systemctl start --no-block wex-startup-record.service\n")
+        unit = (SYSTEMD / "wex-startup-record.service").read_text(encoding="utf-8").splitlines()
+        self.assertIn("After=boot-complete.target vintner-bless.service", unit)
+        self.assertIn("ExecStart=/usr/local/sbin/wex-startup-check --record", unit)
+        self.calls.unlink()
+        env = {"PATH": f"{self.tmp / 'bin'}:/usr/bin:/bin", "START_DIR": str(self.tmp),
+               "WEX_BOOTMODE_SETUP_STAGE": str(self.tmp / "no-stage"),
+               "WEX_LASTGOOD_HELPER": str(self.tmp / "bin/lastgood"), "WEX_ADVANCED_OPTIONS": str(self.tmp / "bin/advanced")}
+        subprocess.run(["sh", str(STARTUP_CHECK), "--record"], env=env, check=True, timeout=30)
+        self.assertEqual(self.calls.read_text(encoding="ascii"), "advanced --ack-failure\nlastgood save\n")
+
+    def test_the_unit_waits_longer_than_the_check(self):
+        """systemd's own limit must not end a slow start before the script does."""
+        unit = (SYSTEMD / "wex-startup-check.service").read_text(encoding="utf-8")
+        minutes = int(re.search(r"^TimeoutStartSec=(\d+)min$", unit, re.M).group(1))
+        hard = int(re.search(r"WEX_STARTUP_HARD_LIMIT:-(\d+)}", STARTUP_CHECK.read_text(encoding="utf-8")).group(1))
+        self.assertGreater(minutes * 60, hard + 600)
+
+
 class TestLastGood(TempDirTest):
     """wex-lastgood.sh: the machine registry's control set saved at a successful start and put back from the menu."""
 
@@ -739,9 +914,10 @@ class TestLastGood(TempDirTest):
         self.system_reg.write_text(self.REG.format(software=software, control=control, start=start),
                                    encoding="ascii")
 
-    def lastgood(self, command):
+    def lastgood(self, command, **settings):
         env = {"PATH": os.environ["PATH"], "WEX_LASTGOOD_MACHINE": str(self.machine),
                "WEX_LASTGOOD_DIR": str(self.state)}
+        env.update(settings)
         return subprocess.run(["sh", str(LASTGOOD), command], env=env, capture_output=True, text=True, timeout=30)
 
     def test_save_copies_the_control_set_only(self):
@@ -776,6 +952,74 @@ class TestLastGood(TempDirTest):
         # no lock file (no server has used the machine root): no wait
         lock.unlink()
         self.assertEqual(self.lastgood("save").returncode, 0)
+
+    def held_lock(self):
+        """The registry's lock, held by another program until the test ends."""
+        lock = self.machine / ".reg.lock"
+        lock.touch()
+        holder = subprocess.Popen(["flock", "-x", str(lock), "-c", "echo held; exec sleep 60"], stdout=subprocess.PIPE,
+                                  text=True, start_new_session=True)
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.stdout.close)
+        self.addCleanup(os.killpg, holder.pid, 9)
+        self.assertEqual(holder.stdout.readline(), "held\n")
+
+    def without_waiting(self):
+        """A PATH whose flock waits one second at most, whatever it is told: the script's own limits are minutes. It
+        notes the limits it was given."""
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        self.limits = self.tmp / "limits"
+        self.limits.unlink(missing_ok=True)
+        (bin_dir / "flock").write_text(f'#!/bin/sh\necho "$1 $3" >> "{self.limits}"\nexec {shutil.which("flock")} "$1" -w 1 "$4"\n',
+                                       encoding="ascii")
+        (bin_dir / "flock").chmod(0o755)
+        return {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
+
+    def test_a_save_without_the_lock_is_left_out(self):
+        self.write_reg(control="earlier")
+        self.assertEqual(self.lastgood("save").returncode, 0)
+        before = (self.state / "controlset.reg").read_bytes()
+        self.write_reg(control="half written")
+        self.held_lock()
+        result = self.lastgood("save", **self.without_waiting())
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the control set is not saved this time: the machine registry stayed locked", result.stdout)
+        self.assertEqual((self.state / "controlset.reg").read_bytes(), before, "the earlier copy stays")
+        self.assertEqual([p.name for p in self.state.iterdir()], ["controlset.reg"], "no temporary file left")
+
+    def test_a_restore_without_the_lock_is_refused(self):
+        self.write_reg(control="good")
+        self.lastgood("save")
+        self.write_reg(control="bad")
+        before = self.system_reg.read_bytes()
+        self.held_lock()
+        path = self.without_waiting()
+        result = self.lastgood("restore", **path)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the control set is not put back: the machine registry stayed locked", result.stdout)
+        self.assertEqual(self.system_reg.read_bytes(), before)
+        self.assertFalse((self.state / "failed-controlset.reg").exists())
+        # it had waited longer than a save does
+        self.lastgood("save", **path)
+        waits = dict(line.split() for line in self.limits.read_text(encoding="ascii").splitlines())
+        self.assertGreater(int(waits["-x"]), int(waits["-s"]))
+
+    def test_a_lock_that_cannot_be_taken_is_not_a_free_one(self):
+        """flock fails for another reason than the time (no flock, a file system without locks)."""
+        self.write_reg(control="good")
+        self.lastgood("save")
+        self.write_reg(control="bad")
+        (self.machine / ".reg.lock").touch()
+        path = self.without_waiting()
+        (self.tmp / "bin/flock").write_text("#!/bin/sh\nexit 71\n", encoding="ascii")
+        saved, now = (self.state / "controlset.reg").read_bytes(), self.system_reg.read_bytes()
+        for command in ("save", "restore"):
+            result = self.lastgood(command, **path)
+            self.assertNotEqual(result.returncode, 0, command)
+            self.assertIn("could not be locked (flock: status 71)", result.stdout)
+        self.assertEqual((self.state / "controlset.reg").read_bytes(), saved)
+        self.assertEqual(self.system_reg.read_bytes(), now)
 
     def test_restore_puts_the_control_set_back_and_keeps_the_rest(self):
         self.write_reg()
@@ -2021,13 +2265,16 @@ class TestSessionAndGreeter(unittest.TestCase):
 class TestWaylandSession(TempDirTest):
     """wine-explorer-wayland-session.sh with a stand-in compositor and Wine."""
 
-    def run_session(self, mode, compositor_status=0, option=""):
+    def run_session(self, mode, compositor_status=0, option="", busy=0, **settings):
+        """busy: the compositor works for so many seconds (of a time that goes about 20 times as fast, as with "sleep")
+        and then opens the shell's socket; settings: limit is WEX_COMPOSITOR_LIMIT, and so on."""
         log = self.tmp / "calls.log"
         log.unlink(missing_ok=True)
         compositor = self.tmp / "wexcomp"
         compositor.write_text('#!/bin/sh\necho "wexcomp $* WEXMODE=$WEXMODE DISPLAY=${DISPLAY-unset}'
                               ' WEX_OUTPUT_MODE=${WEX_OUTPUT_MODE-unset}" >> "$LOG"\n'
                               '[ "$FAKE_COMPOSITOR" = sleep ] && exec /bin/sleep 120\n'
+                              '[ "$FAKE_COMPOSITOR" = busy ] && exec python3 -c "$BUSY"\n'
                               'exit "$FAKE_COMPOSITOR"\n', encoding="ascii")
         compositor.chmod(0o755)
         wine = self.tmp / "wine"
@@ -2039,7 +2286,7 @@ class TestWaylandSession(TempDirTest):
         choice.write_text('#!/bin/sh\necho "choice $*" >> "$LOG"\n', encoding="ascii")
         choice.chmod(0o755)
         path = os.environ["PATH"]
-        if compositor_status == "sleep":    # the session waits a minute for its compositor: its pauses are short here
+        if compositor_status in ("sleep", "busy"):    # the session waits a minute for its compositor: its pauses are short here
             clock = self.tmp / "bin"
             clock.mkdir(exist_ok=True)
             (clock / "sleep").write_text("#!/bin/sh\nexec /bin/sleep .002\n", encoding="ascii")
@@ -2049,7 +2296,11 @@ class TestWaylandSession(TempDirTest):
                "XDG_RUNTIME_DIR": str(runtime), "DISPLAY": ":9", "WINE": str(wine), "WEX_SESSION_CHOICE": str(choice),
                "WEX_WEXCOMP_BIN": str(compositor), "WEX_WAYLAND_CONFIG": "/cfg",
                "WEX_BOOTMODE_HELPER": self.fake_helper(mode, option=option), "WEX_SAFE_TERMINAL": "/safe-terminal",
-               "FAKE_COMPOSITOR": str(compositor_status)}
+               "FAKE_COMPOSITOR": str(compositor_status), "WEX_SKEL_PFX": "/nonexistent",
+               "BUSY": f"import os, socket, time\nend = time.monotonic() + {busy}\nwhile time.monotonic() < end: pass\n"
+                       "s = socket.socket(socket.AF_UNIX)\n"
+                       "s.bind(os.environ['XDG_RUNTIME_DIR'] + '/wex-shell-0')\ntime.sleep(60)\n"}
+        env.update({f"WEX_COMPOSITOR_{name.upper()}": str(value) for name, value in settings.items()})
         result = subprocess.run(["bash", str(SCRIPTS / "wine-explorer-wayland-session.sh")], env=env,
                                 capture_output=True, text=True, timeout=30)
         calls = log.read_text(encoding="ascii").splitlines() if log.exists() else []
@@ -2082,11 +2333,35 @@ class TestWaylandSession(TempDirTest):
             self.assertEqual(calls, [f"wexcomp -C /cfg WEXMODE=normal DISPLAY=unset WEX_OUTPUT_MODE={size}",
                                      self.FALLBACK], option)
 
-    def test_a_compositor_that_never_opens_its_socket_falls_back_too(self):
-        """A compositor that keeps running without the shell's socket: after the wait, the same fallback."""
+    def session_log(self):
+        return (self.tmp / ".local/state/wineexplorer-wayland/session.log").read_text(encoding="utf-8")
+
+    def test_a_compositor_that_hangs_falls_back_too(self):
+        """A compositor that keeps running, does nothing and has not opened the shell's socket: the same fallback."""
         status, calls = self.run_session("normal", compositor_status="sleep")
         self.assertEqual(status, 1)
         self.assertEqual(calls[-1], self.FALLBACK)
+        self.assertIn("has done nothing for 60 seconds", self.session_log())
+
+    def test_a_slow_compositor_is_waited_for(self):
+        """The compositor needs longer than a minute, and works all the time: the session goes on, and the account's
+        choice of the Wayland session stays."""
+        _, calls = self.run_session("normal", compositor_status="busy", busy=9)
+        self.assertNotIn(self.FALLBACK, calls)
+        self.assertIn("wine explorer.exe /shell", calls)
+
+    def test_a_compositor_that_is_busy_for_ever_falls_back(self):
+        status, calls = self.run_session("normal", compositor_status="busy", busy=60, limit=70)
+        self.assertEqual(status, 1)
+        self.assertEqual(calls[-1], self.FALLBACK)
+        self.assertIn("though it is still busy", self.session_log())
+
+    def test_a_compositor_that_only_spins_falls_back(self):
+        """Processor time without a read or a page fault is no slow disk."""
+        status, calls = self.run_session("normal", compositor_status="busy", busy=60, spin=70)
+        self.assertEqual(status, 1)
+        self.assertEqual(calls[-1], self.FALLBACK)
+        self.assertIn("has only used the processor for 70 seconds", self.session_log())
 
     def test_a_normal_start_restores_the_saved_display_mode(self):
         """Display Properties' profile (wexhost): a normal Wayland session starts the output at that size; Safe Mode
@@ -2101,6 +2376,96 @@ class TestWaylandSession(TempDirTest):
             self.assertIn(f"WEX_OUTPUT_MODE={size}", compositor(calls), (mode, option))
         profile.write_text("1024 x768 60004\n")
         self.assertIn("WEX_OUTPUT_MODE=unset", compositor(self.run_session("normal", compositor_status=1)[1]))
+
+
+class TestWhileWorking(TempDirTest):
+    """wex-while-working.sh: a step of a unit is ended when it hangs, not when it is slow. In made-up time: uptime goes on
+    by 10 seconds each time that it is read."""
+
+    SCRIPT = SCRIPTS / "wex-while-working.sh"
+
+    def run_step(self, command, quiet=60, limit=600, work="", unit_work=""):
+        """work, unit_work: shell code that each look at the time runs first, to write the figures of the unit's own control
+        group ($OWN) and of the server's ($UNIT); $N counts the looks. Returns (exit status, stderr)."""
+        cgroups, bin_dir = self.tmp / "cgroup", self.tmp / "bin"
+        own, unit = cgroups / "system.slice/step.service", cgroups / "system.slice/server.service"
+        for d in (own, unit, bin_dir, self.tmp / "proc/self"):
+            d.mkdir(parents=True, exist_ok=True)
+        for d in (own, unit):
+            (d / "cpu.stat").write_text("usage_usec 5000000\n", encoding="ascii")
+            (d / "cgroup.procs").write_text("", encoding="ascii")
+        (self.tmp / "proc/self/cgroup").write_text("0::/system.slice/step.service\n", encoding="ascii")
+        (self.tmp / "looks").write_text("0\n", encoding="ascii")
+        (self.tmp / "proc/uptime").write_text("0.00 0.00\n", encoding="ascii")
+        # (each look asks for the figures with awk, once: that moves the time on)
+        (bin_dir / "awk").write_text('#!/bin/sh\nread -r N < "$T/looks"; N=$((N + 1)); echo "$N" > "$T/looks"\n'
+                                     f'echo "$((N * 10)).00 0.00" > "$T/proc/uptime"\n{work}\n{unit_work}\n'
+                                     f'exec {shutil.which("awk")} "$@"\n', encoding="ascii")
+        (bin_dir / "cat").write_text('#!/bin/sh\ntouch "$T/cat"\n', encoding="ascii")
+        for name in ("awk", "cat"):
+            (bin_dir / name).chmod(0o755)
+        env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "T": str(self.tmp), "OWN": str(own), "UNIT": str(unit),
+               "WEX_WORKING_CGROUPS": str(cgroups), "WEX_WORKING_PROC": str(self.tmp / "proc"), "WEX_WORKING_INTERVAL": "0.05"}
+        result = subprocess.run(["sh", str(self.SCRIPT), "-u", "server.service", str(quiet), str(limit), *command], env=env,
+                                capture_output=True, text=True, timeout=60)
+        return result.returncode, result.stderr
+
+    CPU = 'echo "usage_usec $((5000000 + N * 1000000))" > "${where}/cpu.stat"'   # 1 second of 10
+
+    def test_the_commands_own_status_at_once(self):
+        start = time.monotonic()
+        for status in (0, 7):
+            self.assertEqual(self.run_step(["sh", "-c", f"exit {status}"]), (status, ""))
+        self.assertLess(time.monotonic() - start, 5)
+
+    def test_a_step_that_hangs_is_ended(self):
+        status, err = self.run_step(["sleep", "50"])
+        self.assertEqual(status, 124)
+        self.assertIn("ending sleep: it has done nothing for 60 seconds", err)
+
+    def test_a_slow_step_is_not(self):
+        """It, or the server that works for it, uses little processor time, but goes on."""
+        for which in ("OWN", "UNIT"):
+            with self.subTest(which):
+                status, err = self.run_step(["sleep", "3"], limit=100000, work=self.CPU.replace("where", which))
+                self.assertEqual((status, err), (0, ""))
+                self.assertGreater(int((self.tmp / "looks").read_text()), 12)
+
+    def test_a_step_that_reads_is_not(self):
+        reads = ('echo 77 > "$OWN/cgroup.procs"; mkdir -p "$T/proc/77"; '
+                 'echo "read_bytes: $((N * 300000))" > "$T/proc/77/io"')
+        self.assertEqual(self.run_step(["sleep", "2"], limit=100000, work=reads), (0, ""))
+
+    def test_a_step_that_only_wakes_up_now_and_then_hangs(self):
+        """5 % of a processor: an idle system as a whole uses up to 4.4. And the looking itself is no work: no program for
+        each process."""
+        idle = self.CPU.replace("where", "OWN").replace("1000000)", "500000)")
+        idle += '; for p in 1 2 3; do echo $p; mkdir -p "$T/proc/$p"; echo "read_bytes: 9" > "$T/proc/$p/io"; done > "$OWN/cgroup.procs"'
+        self.assertEqual(self.run_step(["sleep", "50"], work=idle)[0], 124)
+        self.assertFalse((self.tmp / "cat").exists())
+
+    def test_without_figures_only_the_hard_end_ends_it(self):
+        for which in ("OWN", "UNIT"):
+            with self.subTest(which):
+                status, err = self.run_step(["sleep", "50"], limit=300, work=f'rm -f "${which}/cpu.stat"')
+                self.assertEqual(status, 124)
+                self.assertIn("ending sleep: it is still busy after 300 seconds", err)
+
+    def test_a_step_that_never_ends_is_ended(self):
+        status, err = self.run_step(["sleep", "50"], limit=300, work=self.CPU.replace("where", "OWN"))
+        self.assertEqual(status, 124)
+        self.assertIn("ending sleep: it is still busy after 300 seconds", err)
+
+    def test_the_units(self):
+        """Their own limit is longer than the script's hard end; a failed start is tried again; the package has the script."""
+        for name in ("wex-session0-services.service", "wex-locale-gen.service"):
+            unit = (SYSTEMD / name).read_text(encoding="utf-8")
+            ends = [int(end) for end in re.findall(r"^Exec\w+=-?/usr/local/sbin/wex-while-working (?:-u \S+ )?\d+ (\d+) ", unit, re.M)]
+            limit = int(re.search(r"^TimeoutStartSec=(\d+)min$", unit, re.M).group(1)) * 60
+            self.assertTrue(ends and max(ends) + 60 <= limit, name)
+            self.assertIn("Restart=on-failure", unit.splitlines(), name)
+        self.assertIn('"$ROOT_DIR/scripts/wex-while-working.sh" "$STAGE_SESSION/usr/local/sbin/wex-while-working"',
+                      PACKAGE.read_text(encoding="utf-8"))
 
 
 class TestLocaleGen(TempDirTest):
@@ -2647,7 +3012,8 @@ class TestPackage(TempDirTest):
         for piece in ("wex-bootmode.sh", "wex-advanced-options.py", "wex-bootlog.sh", "wex-bootmode-generator",
                       "system-generators", "wex-advanced-options.target", "wex-safemode.target",
                       "wex-safenet.target", "wex-bootlog.service",
-                      "wex-startup-check.sh", "wex-startup-check.service", "wex-lastgood.sh"):
+                      "wex-startup-check.sh", "wex-startup-check.service", "wex-startup-record.service",
+                      "wex-lastgood.sh"):
             self.assertIn(piece, script)
         # GRUB's F8 entry is no longer packaged (removed 2026-11-11)
         self.assertNotIn("$STAGE_SESSION/etc/grub.d", script)
@@ -2926,7 +3292,8 @@ class TestPackage(TempDirTest):
                       "wine-explorer-session-common.sh", "wex-safe-terminal.sh", "wex-advanced-options.target",
                       "wex-advanced-options.service", "wex-safemode.target", "wex-safenet.target",
                       "wex-bootlog.service", "wex-startup-check.sh",
-                      "wex-startup-check.service", "wex-lastgood.sh", "wex-failure-check.service",
+                      "wex-startup-check.service", "wex-startup-record.service", "wex-lastgood.sh",
+                      "wex-failure-check.service",
                       "wex-failure-screen.service", "wex-plymouth-quit.service", "wex-session-choice.sh",
                       "wex-session-choice.service"):
             self.assertIn(piece, sources, f"the VM test does not install {piece}")
