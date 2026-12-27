@@ -13,6 +13,12 @@ experimental entry below names its feature.
 * `dlls/qmgr/file.c`: every status but 200 is an error, `0x80190000` + status; a 206 is good when its `Content-Range` is the whole file. A transfer that ends before
   the Content-Length is `BG_E_CONNECTION_CLOSED`. The length is read with 64 bits (it was wrong above 4 GB), and a second attempt does not count the
   bytes of the first in the job's progress.
+  The size of a 206 is the total of its range. An answer with chunks and a larger Content-Length stays an error, as on Windows 11.
+* Every failure of a file sets the error's context, code and file (`set_error`), also one of the connection, of the temporary file and of a local copy;
+  before, `GetError` said for these that there was none. A temporary file that cannot be made is `BG_JOB_STATE_ERROR`, no longer a transient error
+  that nobody tried again. The result of the transfer decides whether a file has arrived, not the state alone.
+* `JobError` of the client's callback is called. It and `JobTransferred` are called only after the change of the state, not for a cancelled job, not
+  with `BG_NOTIFY_DISABLE`, without a lock and with a reference to the callback.
 * `include/bitsmsg.h`: `BG_E_INVALID_SERVER_RESPONSE` and `BG_E_CONNECTION_CLOSED`.
 * Tests: `dlls/qmgr/tests/http.c` (new, with a web server of its own on 127.0.0.1) and `job.c`. Run on Windows 11 and in a plain prefix, 64 and 32 bit.
 
