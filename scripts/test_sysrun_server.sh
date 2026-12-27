@@ -8754,7 +8754,7 @@ for u in "$STD" "$ADM"; do
         for i in $(seq 1 60); do as_wine "$u" sc query "$s" | grep RUNNING >/dev/null && break; sleep 1; done
         as_wine "$u" sc query "$s" | grep RUNNING >/dev/null || sg_fail "$s does not run in $u's session"
     done
-    for s in lsass.exe rpcss.exe plugplay.exe winedevice.exe 'msiexec.exe ./V' spoolsv.exe termsv.exe; do
+    for s in lsass.exe rpcss.exe plugplay.exe winedevice.exe 'msiexec.exe /V' spoolsv.exe termsv.exe; do
         l="$(sg_pids "$u" "$s")" || sg_fail "no process $s of $u"
         for q in $l; do ! sg_holds "$q" || sg_fail "$s of $u (pid $q) has the system group"; done
     done
