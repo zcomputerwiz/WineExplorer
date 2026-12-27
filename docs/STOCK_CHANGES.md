@@ -13868,3 +13868,13 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
   prints on a new printer without looking at the list before got no device context (error 126). When the name is not found and the device is no
   display, the printer is opened once, which makes winspool read the list, and the name is looked up again.
 - Test: `scripts/printers-check.sh`, "a page for it", with a printer that another program has added.
+
+## wine.inf, user32: Media Player and WordPad are found by name, no junk handles from ExtractIconEx (BINT-141, branch `claude/looks-1275`, 2026-12-26)
+
+- `loader/wine.inf.in`: section `[AppPaths]`, `wmplayer.exe` and `wordpad.exe` under `HKLM\...\App Paths`. It is
+  not in `[BaseWow64Install]`: both registry views share that key, and the 32-bit pass, which comes second, would enter the 32-bit programs.
+  A difference from Windows, on purpose: a 64-bit Windows 11 (26300) registers the 32-bit Media Player (`%ProgramFiles(x86)%`), and no
+  WordPad, which it no longer has. Here the 64-bit programs start.
+- `dlls/user32/exticon.c` (`PrivateExtractIconExW`): with one large and one small icon asked for, the two handles start as NULL. For a file or an
+  icon that is not there the caller got two uninitialized values.
+- Test: `scripts/wexbuild-root/x11-start-looks.sh`.
