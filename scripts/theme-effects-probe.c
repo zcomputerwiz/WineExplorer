@@ -22,7 +22,8 @@
 
 /* theme-effects-probe.exe watch OUT.txt X Y [glass]   a window of 300 x 200; a line whenever something changes:
  *       composition, frame (the DWM draws the frame), alpha (glass), light (programs shall be light), and how often
- *       WM_DWMCOMPOSITIONCHANGED and WM_SETTINGCHANGE "ImmersiveColorSet" came; glass: a sheet of glass with
+ *       WM_DWMCOMPOSITIONCHANGED and WM_SETTINGCHANGE "ImmersiveColorSet" came, and the lower edge of the visible window (a theme
+ *       with a higher title bar makes an open window higher); glass: a sheet of glass with
  *       Mica behind it, as Notepad's; it asks once, at its start
  *   press TITLE ID    clicks a control of a dialog
  *   state TITLE ID    "enabled 1 checked 0"
@@ -70,6 +71,7 @@ static int watch( int argc, WCHAR **argv )
     {
         DWORD light = 9, size = sizeof(light);
         BOOL on = FALSE;
+        RECT rect;
 
         while (PeekMessageW( &msg, 0, 0, 0, PM_REMOVE ))
         {
@@ -79,8 +81,9 @@ static int watch( int argc, WCHAR **argv )
         DwmIsCompositionEnabled( &on );
         RegGetValueW( HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme",
                       RRF_RT_REG_DWORD, NULL, &light, &size );
-        sprintf( line, "composition %d frame %d alpha %d light %lu changed %d colors %d\n", on, !!GetPropW( hwnd, L"__wine_dwm_frame" ),
-                 !!GetPropW( hwnd, L"__wine_dwm_alpha" ), light, changed, colors );
+        if (DwmGetWindowAttribute( hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &rect, sizeof(rect) )) GetWindowRect( hwnd, &rect );
+        sprintf( line, "composition %d frame %d alpha %d light %lu changed %d colors %d bottom %ld\n", on, !!GetPropW( hwnd, L"__wine_dwm_frame" ),
+                 !!GetPropW( hwnd, L"__wine_dwm_alpha" ), light, changed, colors, rect.bottom );
         if (strcmp( line, old )) fputs( strcpy( old, line ), out );
         MsgWaitForMultipleObjects( 0, NULL, FALSE, 100, QS_ALLINPUT );
     }
