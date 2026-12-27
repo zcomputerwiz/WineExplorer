@@ -103,6 +103,8 @@ BOOL is_control_panel(const ITEMIDLIST *pidl);
 void browser_page_changed(explorer_info *info);          /* another page of the categories: title, address, task pane */
 void browser_view_choice_changed(explorer_info *info);   /* classic view or categories */
 
+int shell32_image(int id);                               /* one of shell32's icons in the system image list */
+
 /* control_categories.c: the Control Panel by category */
 void categories_update(explorer_info *info, BOOL navigated);
 HWND categories_window(explorer_info *info);
