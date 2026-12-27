@@ -413,6 +413,12 @@ Left for Vintner:
     the Advanced Options variant (`vintner next-boot variant advanced`), which goes straight to that mode.
   - The boot that showed the screen was counted, so finishing it in Safe Mode would have marked the image good.
   - `docs/SAFE_MODE.md` section 3 has the details.
+  - When Vintner Boot falls back after failed starts (`booted.fell_back` true and `booted.fell_back_from` a generation
+    number), the failure screen explains that an earlier version was started after `fell_back_attempts` unfinished
+    starts, shows both versions' dates and generation numbers when `generations` includes them, and offers "Try the
+    newer version again" above Start Normally (`vintner next-boot generation <fell_back_from>`, then a restart only
+    on success). Choosing it does not acknowledge the fall-back, and an older Vintner without those fields shows the
+    standard failure screen.
 - Asked on 2026-11-11: **`vintner next-boot variant <id> --generation <n>`**. The plain request takes the variant
   of "the generation that would boot next". On a generation's last try (two failed starts, then the one showing the
   failure screen), that is an older generation or none, so Safe Mode from the failure screen could not restart. The

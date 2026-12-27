@@ -169,18 +169,22 @@ def menu_items(setup_pending, lastgood=False):
     ]
 
 
-def failure_items(setup_pending, lastgood=False):
-    """XP's "did not start successfully" list: the Safe Modes, Last Known Good and Start Normally only."""
+def failure_items(setup_pending, lastgood=False, fallback=False):
+    """XP's "did not start successfully" list: the Safe Modes, Last Known Good and Start Normally only.
+    After a Vintner Boot fall-back, offers "Try the newer version again" directly above Start Normally."""
     safe = "Setup has not finished" if setup_pending else None
-    return [
+    items = [
         Item("Safe Mode", "boot", mode="safe", unavailable=safe),
         Item("Safe Mode with Networking", "boot", mode="safenet", unavailable=safe),
         Item("Safe Mode with Command Prompt", "boot", mode="safecmd", unavailable=safe),
         None,
         Item(LASTGOOD_LABEL, "boot", option="lastgood", unavailable=None if lastgood else NO_LASTGOOD),
         None,
-        Item(f"Start {OS_NAME} Normally", "start"),
     ]
+    if fallback:
+        items.append(Item("Try the newer version again", "newer"))
+    items.append(Item(f"Start {OS_NAME} Normally", "start"))
+    return items
 
 
 def vintner_booted(path=None):
@@ -330,6 +334,86 @@ def fell_back_from(status, acknowledged=None):
     if failed == (acknowledged_failure() if acknowledged is None else acknowledged):
         return None
     return failed
+
+
+def generation_date(status, number):
+    """The date string of generation NUMBER from `vintner status --json`, or None."""
+    if not isinstance(number, int) or isinstance(number, bool):
+        return None
+    generations = (status or {}).get("generations")
+    if not isinstance(generations, list):
+        return None
+    for entry in generations:
+        if isinstance(entry, dict) and entry.get("generation") == number:
+            date = entry.get("date")
+            return date.strip() if isinstance(date, str) and date.strip() else None
+    return None
+
+
+def fallback_info(status, acknowledged=None):
+    """Details for the fall-back variant of the failure screen, or None when this boot is not an unacknowledged
+    Vintner Boot fall-back (`booted.fell_back` true and `booted.fell_back_from` an integer)."""
+    newer = fell_back_from(status, acknowledged=acknowledged)
+    if newer is None:
+        return None
+    booted = (status or {}).get("booted") or {}
+    earlier = booted.get("generation")
+    if not isinstance(earlier, int) or isinstance(earlier, bool):
+        earlier = None
+    attempts = booted.get("fell_back_attempts")
+    if not isinstance(attempts, int) or isinstance(attempts, bool) or attempts <= 0:
+        attempts = None
+    return {
+        "earlier": earlier,
+        "newer": newer,
+        "attempts": attempts,
+        "earlier_date": generation_date(status, earlier),
+        "newer_date": generation_date(status, newer),
+    }
+
+
+def fallback_paragraphs(fallback):
+    """The explanation shown when Vintner Boot fell back to an earlier generation (no word 'damaged')."""
+    attempts = fallback.get("attempts")
+    if attempts is None:
+        first = (f"{OS_NAME} was not able to finish starting, so an earlier version was started. "
+                 "If the computer was switched off or restarted during startup, nothing may be wrong.")
+    else:
+        times = "1 time" if attempts == 1 else f"{attempts} times"
+        first = (f"{OS_NAME} was not able to finish starting {times}, so an earlier version was started. "
+                 "If the computer was switched off or restarted during startup, nothing may be wrong.")
+    return (first, FAILURE_TEXT[1])
+
+
+def fallback_versions_line(fallback):
+    """Small-print line naming the earlier and newer versions when the JSON carried dates, else ''."""
+    parts = []
+    if fallback.get("earlier_date"):
+        label = fallback["earlier_date"]
+        if fallback.get("earlier") is not None:
+            label = f"{label} (#{fallback['earlier']})"
+        parts.append(f"Earlier version: {label}.")
+    if fallback.get("newer_date"):
+        label = fallback["newer_date"]
+        if fallback.get("newer") is not None:
+            label = f"{label} (#{fallback['newer']})"
+        parts.append(f"Newer version: {label}.")
+    return " ".join(parts)
+
+
+def try_newer_version(generation, run=subprocess.run):
+    """Ask Vintner Boot to boot GENERATION once at the next start (`vintner next-boot generation N`).
+    Returns None once set, else why it failed."""
+    if not isinstance(generation, int) or isinstance(generation, bool):
+        return "the newer version is unknown"
+    try:
+        result = run([VINTNER, "next-boot", "generation", str(generation)],
+                     check=False, capture_output=True, text=True)
+    except OSError as error:
+        return str(error)
+    if result.returncode == 0:
+        return None
+    return (result.stderr or result.stdout or "").strip() or f"vintner next-boot ended with {result.returncode}"
 
 
 def acknowledge_failure(run=subprocess.run):
@@ -637,17 +721,27 @@ class Screen:
             self.put(bottom - 1, self.LEFT, chosen_label, self.blue)
         self.scr.refresh()
 
-    def failure_screen(self, items, index, seconds):
+    def failure_screen(self, items, index, seconds, fallback=None, error=""):
         """The explanation from row 1, broken as on an 80-column screen; the choices after an empty row; the footer
         one empty row below them, and the countdown on the row directly under it while it runs."""
         self.scr.erase()
         width = min(self.scr.getmaxyx()[1], self.TEXT_WIDTH) - self.LEFT - 1
         row = 1
-        for paragraph in FAILURE_TEXT:
+        paragraphs = fallback_paragraphs(fallback) if fallback else FAILURE_TEXT
+        for paragraph in paragraphs:
             for line in textwrap.wrap(paragraph, width):
                 self.put(row, self.LEFT, line)
                 row += 1
             row += 1
+        if fallback:
+            versions = fallback_versions_line(fallback)
+            if versions:
+                self.put(row, self.LEFT, versions, self.gray)
+                row += 2
+        if error:
+            short = textwrap.shorten(" ".join(error.split()), width=width, placeholder="...")
+            self.put(row, self.LEFT, short)
+            row += 2
         footer = self.list_lines(row, items, index)
         if seconds is not None:
             self.put(footer + 1, self.LEFT, f"Seconds until {OS_NAME} starts: {seconds}")
@@ -735,25 +829,30 @@ def recovery_enabled(path=None):
     return _recovery_enabled(path or BOOT_CONF)
 
 
-def run_failure(stdscr, previous=None, clock=time.monotonic, countdown=None):
-    """The failure screen. Returns ("boot", mode, option). Start Normally is highlighted and chosen when the
-    countdown ends; an arrow key stops the countdown and removes its line, as on XP. A choice starts at once.
-    A countdown of 0 starts normally at once. previous: as for run_menu."""
+def run_failure(stdscr, previous=None, clock=time.monotonic, countdown=None, fallback=None, error=""):
+    """The failure screen. Returns (action, mode, option), where action is "boot" or "newer". Start Normally is
+    highlighted and chosen when the countdown ends; an arrow key stops the countdown and removes its line, as on XP.
+    A choice starts at once. A countdown of 0 starts normally at once. When ERROR is shown after a failed choice,
+    the countdown stays stopped so the message can be read. previous: as for run_menu."""
     screen = Screen(stdscr)
-    items = failure_items(os.path.exists(SETUP_STAGE), previous is not None or lastgood_saved())
+    items = failure_items(os.path.exists(SETUP_STAGE), previous is not None or lastgood_saved(),
+                          fallback=fallback is not None)
     index = start_normally(items)
     seconds_left = failure_countdown() if countdown is None else countdown
-    if seconds_left <= 0:
+    if seconds_left <= 0 and not error:
         return ("boot", "normal", None)
     deadline = clock() + seconds_left
-    counting = True
+    counting = not error
     flush = True
     stdscr.timeout(250)
     while True:
         seconds = max(0, math.ceil(deadline - clock())) if counting else None
         if seconds == 0:
             return ("boot", "normal", None)
-        screen.failure_screen(items, index, seconds)
+        if fallback or error:
+            screen.failure_screen(items, index, seconds, fallback=fallback, error=error)
+        else:
+            screen.failure_screen(items, index, seconds)
         if flush:
             screen.flush_input()
             flush = False
@@ -763,6 +862,8 @@ def run_failure(stdscr, previous=None, clock=time.monotonic, countdown=None):
             index = move(items, index, -1 if key == curses.KEY_UP else 1)
         elif key in ENTER_KEYS:
             item = items[index]
+            if item.action == "newer":
+                return ("newer", None, None)
             if item.action == "start":
                 return ("boot", "normal", None)
             return ("boot", item.mode, item.option)
@@ -827,17 +928,27 @@ def finish_failure(status, mode, option, run=subprocess.run):
     return False
 
 
-def failure_screen():
+def failure_screen(run=subprocess.run, wrapper=curses.wrapper):
     """wex-failure-screen.service: XP's "did not start successfully" screen on tty1 (failure_check)."""
     status = None
     try:
         quit_plymouth()
-        status = vintner_status()
-        _, mode, option = curses.wrapper(run_failure, previous_good(status))
+        status = vintner_status(run)
+        fallback = fallback_info(status)
+        error = ""
+        while True:
+            action, mode, option = wrapper(run_failure, previous_good(status), time.monotonic, None, fallback, error)
+            if action != "newer":
+                break
+            why = try_newer_version(fallback["newer"], run)
+            if why is None:
+                reboot(run)
+                return 0
+            error = f"Could not select the newer version: {why}"
     except Exception as error:  # never leave the machine stuck at the screen: this start goes on
         print(f"wex-advanced-options: {error}; starting normally", file=sys.stderr)
         return 0
-    finish_failure(status, mode, option)
+    finish_failure(status, mode, option, run)
     return 0
 
 

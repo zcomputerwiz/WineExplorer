@@ -203,7 +203,14 @@ the screen's start-up check records "failure G acknowledged" in `/var/lib/wineex
 the start succeeded (`wex-advanced-options --ack-failure`, run by `wex-startup-check.sh` once the logon screen is up),
 because Vintner keeps `fell_back` true until a newer generation boots good and keeps no record of what the product
 showed. A start that does not finish records nothing, so the next one shows the screen again; a newer failed
-generation is news again. Variant and recovery starts and Setup's starts do not show or record it.
+generation is news again. Variant and recovery starts and Setup's starts do not show or record it. When
+`booted.fell_back` is true and `booted.fell_back_from` is a generation number, the screen says that
+WineExplorer was not able to finish starting `fell_back_attempts` times so an earlier version was started
+(never "damaged"), prints the earlier and newer versions' dates and generation numbers when `generations`
+has them, and adds "Try the newer version again" above Start Normally. That choice runs
+`vintner next-boot generation <fell_back_from>` and restarts only when it succeeds; on failure it shows a
+line on the screen and keeps the list open without acknowledging the fall-back. An older Vintner without
+those fields shows the screen as before.
 
 **Starts through the menu** (since 2026-11-12). On XP a Safe Mode start counts for nothing, while Enable VGA Mode
 counts as a normal start does: on the XP VM (2026-11-11) a successful one updated Last Known Good, and a reset during

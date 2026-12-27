@@ -822,7 +822,7 @@ class FakeScreen:
     def os_choices(self, chosen_label):
         pass
 
-    def failure_screen(self, items, index, seconds):
+    def failure_screen(self, items, index, seconds, fallback=None, error=""):
         FakeScreen.shown.append((index, seconds))
 
     def flush_input(self):
@@ -1273,6 +1273,98 @@ class TestMenu(TempDirTest):
         self.assertIsNone(self.menu.acknowledge_failure(run=self.recording_run([])))
         self.assertFalse(os.path.exists(self.menu.FELL_BACK_ACK))
 
+    def falling_back_with_dates(self, failed=3, attempts=3, generation=2):
+        report = self.falling_back(failed=failed, generation=generation)
+        report["booted"]["fell_back_attempts"] = attempts
+        report["generations"] = [
+            {"generation": failed, "date": "2026-11-12"},
+            {"generation": generation, "date": "2026-11-10"},
+        ]
+        return report
+
+    def test_fallback_info_validation(self):
+        self.menu.FELL_BACK_ACK = str(self.tmp / "var" / "ack")
+        info = self.menu.fallback_info
+        got = info(self.falling_back_with_dates())
+        self.assertEqual(got, {
+            "earlier": 2, "newer": 3, "attempts": 3,
+            "earlier_date": "2026-11-10", "newer_date": "2026-11-12",
+        })
+        self.assertEqual(self.menu.fallback_versions_line(got),
+                         "Earlier version: 2026-11-10 (#2). Newer version: 2026-11-12 (#3).")
+        # older vintner without fields, or fell_back_from not a real integer
+        self.assertIsNone(info(self.failing(0)))
+        for bad in (None, "3", True, False, 3.0):
+            report = self.falling_back(failed=bad)
+            self.assertIsNone(info(report), repr(bad))
+        # no generation dates in JSON -> no versions line
+        plain = info(self.falling_back())
+        self.assertIsNotNone(plain)
+        self.assertEqual(self.menu.fallback_versions_line(plain), "")
+
+    def test_fallback_screen_try_newer_success_and_failure(self):
+        self.menu.FELL_BACK_ACK = str(self.tmp / "var" / "ack")
+        self.menu.PENDING = str(self.tmp / "pending")
+        self.menu.quit_plymouth = lambda *a, **k: None
+        report = self.falling_back_with_dates()
+        self.with_vintner(0, report)
+
+        # Success: Up selects "Try the newer version again", calls next-boot generation 3, reboots, does not ack
+        calls = []
+        screens = []
+
+        def make_wrapper(key_sets):
+            remaining = list(key_sets)
+
+            def wrapper(fn, *args, **kwargs):
+                screens.append(args[-1] if args else "")
+                keys = remaining.pop(0)
+                return fn(FakeStdscr(keys), *args, **kwargs)
+
+            return wrapper
+
+        def run_ok(cmd, check=False, capture_output=False, text=False, **kwargs):
+            calls.append(list(cmd))
+            if cmd[1:3] == ["status", "--json"]:
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(report), "")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        self.assertEqual(self.menu.failure_screen(run=run_ok, wrapper=make_wrapper([[curses.KEY_UP, 10]])), 0)
+        self.assertEqual(calls, [
+            [self.menu.VINTNER, "status", "--json"],
+            [self.menu.VINTNER, "next-boot", "generation", "3"],
+            ["systemctl", "reboot"],
+        ])
+        self.assertFalse(os.path.exists(self.menu.FELL_BACK_ACK))
+
+        # Failure: shows error line, never reboots, re-shows list; choosing Start Normally finishes without ack
+        calls.clear()
+        screens.clear()
+
+        def run_fail(cmd, check=False, capture_output=False, text=False, **kwargs):
+            calls.append(list(cmd))
+            if cmd[1:3] == ["status", "--json"]:
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(report), "")
+            if cmd[1:3] == ["next-boot", "generation"]:
+                return subprocess.CompletedProcess(cmd, 1, "", "generation 3 is not available")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        self.assertEqual(
+            self.menu.failure_screen(run=run_fail, wrapper=make_wrapper([[curses.KEY_UP, 10], [10]])), 0)
+        self.assertEqual(calls, [
+            [self.menu.VINTNER, "status", "--json"],
+            [self.menu.VINTNER, "next-boot", "generation", "3"],
+        ])
+        self.assertEqual(screens[0], "")
+        self.assertIn("generation 3 is not available", screens[1])
+        self.assertFalse(os.path.exists(self.menu.FELL_BACK_ACK))
+
+        # Countdown default remains Start Normally (no next-boot call)
+        self.assertEqual(
+            self.menu.run_failure(FakeStdscr([]), None, clock=lambda: 0, countdown=0,
+                                  fallback=self.menu.fallback_info(report)),
+            ("boot", "normal", None))
+
     def test_failure_check_respects_recovery_options_turned_off(self):
         # XP (measured 2026-11-12): "Time to display recovery options when needed" unchecked, a failed start shows no
         # failure screen at all and starts normally
@@ -1673,6 +1765,32 @@ class TestMenu(TempDirTest):
             self.assertLessEqual(normally + 3, 23, "the countdown fits a 25-row console")
         # an arrow key removes the countdown line
         self.assertNotIn(normally + 3, self.drawn("failure_screen", items, 6, None))
+
+    def test_fallback_screen_layout_fits_80x25(self):
+        """The fall-back screen fits 80x25 (with dates and an error line), never says 'damaged', and puts
+        'Try the newer version again' directly above Start Normally."""
+        fallback = {
+            "earlier": 2, "newer": 3, "attempts": 3,
+            "earlier_date": "2026-11-10", "newer_date": "2026-11-12",
+        }
+        items = self.menu.failure_items(False, True, fallback=True)
+        for rows, cols in ((25, 80), (50, 160)):
+            text = self.drawn("failure_screen", items, 7, 30, fallback,
+                              "Could not select the newer version: generation 3 is missing",
+                              rows=rows, cols=cols)
+            full = " ".join(line for _, line, _ in text.values())
+            self.assertIn("not able to finish starting 3 times", full)
+            self.assertIn("nothing may be wrong", full)
+            self.assertNotIn("damaged", full.lower())
+            self.assertIn("Earlier version: 2026-11-10 (#2). Newer version: 2026-11-12 (#3).", full)
+            self.assertIn("Could not select the newer version:", full)
+            normally = next(row for row, (_, line, _) in text.items() if line.endswith("Start WineExplorer Normally"))
+            self.assertEqual(text[normally], (0, "    Start WineExplorer Normally", curses.A_REVERSE))
+            self.assertEqual(text[normally - 1], (4, "Try the newer version again", curses.A_NORMAL))
+            self.assertEqual(text[normally + 2], (0, self.FOOTER, curses.A_NORMAL))
+            self.assertEqual(text[normally + 3], (0, "Seconds until WineExplorer starts: 30", curses.A_NORMAL))
+            self.assertTrue(all(len(line) <= 79 for _, line, _ in text.values()), text)
+            self.assertLessEqual(max(text), 24, text)
 
     def test_apply_safe_mode(self):
         self.menu.apply_choice("safe", run=self.fake_run)
