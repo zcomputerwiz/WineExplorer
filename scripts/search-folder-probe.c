@@ -6,6 +6,7 @@
  *   run VERB FOLDER              the item with that verb in this menu
  *   exec VERB PATH               ShellExecute with this verb
  *   default                      the command that a program gets for a folder and for a drive without naming a verb
+ *   close TITLE                  closes the window with this title
  *   look PATTERN                 waits for a Search window, says which page its Search Companion shows; on the page for all files it
  *                                searches for PATTERN and prints how many items there are. The window is closed. */
 #include <windows.h>
@@ -151,6 +152,7 @@ int wmain( int argc, WCHAR **argv )
     }
     if (argc == 4 && !wcscmp( argv[1], L"exec" ))
         return wprintf( L"exec=%d\n", (INT_PTR)ShellExecuteW( NULL, argv[2], argv[3], NULL, NULL, SW_SHOWNORMAL ) > 32 ) < 0;
+    if (argc == 3 && !wcscmp( argv[1], L"close" )) return !PostMessageW( FindWindowW( NULL, argv[2] ), WM_CLOSE, 0, 0 );
     if (argc == 2 && !wcscmp( argv[1], L"default" )) return show_default();
     if (argc < 2 || wcscmp( argv[1], L"find" )) return 2;
     find_files = (void *)GetProcAddress( LoadLibraryW( L"shell32.dll" ), MAKEINTRESOURCEA(90) );
