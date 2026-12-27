@@ -36,6 +36,8 @@ struct native_window
     WEX_WM_EVENT snapshot;
     char title[1024], app_id[256], token[33], controller[33];
     BOOL standard_ready, supplemental_ready, announced, rejected, dead, released, foreign_closed;
+    BOOL output_asked;       /* fullscreen_output came, for the state_request that follows */
+    POINT asked_output;
 };
 struct queued_event { struct queued_event *next; WEX_WM_EVENT event; };
 static pthread_mutex_t wl_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -229,6 +231,13 @@ static void got_maximum_size(void *data, struct wex_foreign_window_v1 *obj, int3
     struct native_window *window = data;
     window->snapshot.max_size = (SIZE){width,height};
 }
+/* BINT-125: sent just before the state request it belongs to */
+static void got_fullscreen_output(void *data, struct wex_foreign_window_v1 *obj, int32_t x, int32_t y)
+{
+    struct native_window *window = data;
+    window->output_asked = TRUE;
+    window->asked_output = (POINT){x,y};
+}
 /* BINT-24: the native asked for window states; the compositor applied none. Its own path (an observation is not a
  * request, queue_event's callers in observe mode never ask), the encoding of x11wm.c's WEX_WM_STATE: states to change and
  * 1 on or 0 off (the compositor sends no toggle). */
@@ -236,11 +245,20 @@ static void got_state_request(void *data, struct wex_foreign_window_v1 *obj, uin
 {
     struct native_window *window = data;
     struct queued_event *node;
+    BOOL output_asked = window->output_asked;
+
+    window->output_asked = FALSE;
     if (!window->announced || window->released || window->dead) return;
     if (!(node = malloc(sizeof(*node)))) { running = FALSE; return; }
     pthread_mutex_lock(&queue_mutex);
     node->event = window->snapshot;
     node->event.type = WEX_WM_STATE;
+    node->event.flags = 0;
+    if (output_asked)
+    {
+        node->event.flags = WEX_WM_OUTPUT;
+        node->event.rect = (RECT){window->asked_output.x,window->asked_output.y,window->asked_output.x,window->asked_output.y};
+    }
     node->event.states = states & (WEX_WM_STATE_FULLSCREEN | WEX_WM_STATE_MAXIMIZED | WEX_WM_STATE_MINIMIZED);
     node->event.value = value ? 1 : 0;
     node->next = NULL;
@@ -271,6 +289,7 @@ static const struct wex_foreign_window_v1_listener supplement_listener = {
     .maximum_size=got_maximum_size,
     .geometry_source=got_geometry_source,
     .state_request=got_state_request,
+    .fullscreen_output=got_fullscreen_output,
 };
 static void title(void *data, struct zwlr_foreign_toplevel_handle_v1 *obj, const char *title)
 {
@@ -436,7 +455,7 @@ static void global(void *data, struct wl_registry *registry,uint32_t name,const 
 {
     if (!strcmp(interface,"wex_window_manager_v1") && version >= 3)
     {
-        manager = wl_registry_bind(registry,name,&wex_window_manager_v1_interface,version < 20 ? version : 20);
+        manager = wl_registry_bind(registry,name,&wex_window_manager_v1_interface,version < 24 ? version : 24);
         wex_window_manager_v1_add_listener(manager,&manager_listener,NULL);
     }
     else if (!strcmp(interface,"zwlr_foreign_toplevel_manager_v1") && version >= 3)

@@ -13495,6 +13495,18 @@ As measured on Windows 11 with `scripts/metrics-change-probe.c`, ten kinds of wi
 - Not changed: letters, digits, the number pad, function keys, characters and dead keys; a US keyboard has the same codes as before. Japanese keyboards are as they were (BINT-139).
 - Tests: `scripts/wexbuild-root/x11-key-codes.sh` (`scripts/key-codes-probe.c`, Windows' answers in `scripts/key-codes-windows11.txt`), `wayland-layout-change.sh` (row `codes` for all layouts).
 
+## wexcomp and wexhost: full screen on the monitor that a Linux program names (BINT-125, branches `claude/fullscreen-other-monitor`, 2026-12-26)
+
+- `protocols/wex-window-v1.xml`: version 24, `wex_foreign_window_v1.fullscreen_output(x, y)`: the logical place of the output that the client named in
+  `xdg_toplevel.set_fullscreen`, sent just before the `state_request` it belongs to. Sent only to a manager bound at 24; an older shell or
+  compositor works as before (full screen on the window's own monitor). Wine's driver does not use it: its copy of the XML stays at 23 on purpose, it needs no
+  update as long as the driver does not need the event. wexcomp's and `src/dlls/wexhost`'s copies are equal.
+- wexcomp: `wex_foreign_request_fullscreen` in `src/protocols/wex-window.c`, called by `src/xdg.c`. `src/protocols/wex-scene.c` (`frame_rescaled`): a
+  layout whose frame has gone to another scale meanwhile, and draws for that, ends at once. It waited out its 2 s, for Wine sends
+  the layout for the new scale only when it has the answer to the one before.
+- Not stock Wine: `wexhost` passes it on as `WEX_WM_OUTPUT` with the monitor's place, `wexshell` (`linux_windows.c`, `set_fullscreen`) goes there.
+- Test: `scripts/wexbuild-root/wayland-placement-cases.sh CASE=fullscreen-output`, with `scripts/wayland-resnap-client.c`.
+
 ## twinapi.appcore: the SuspendingOperation has an identity of its own (BXAML-128, Wine branch `claude/suspending-operation`, 2026-12-25)
 
 - `lifecycle.c`: `SuspendingEventArgs` and `SuspendingOperation` were one COM object. .NET ended the application with an `InvalidCastException`. The rule for all WinRT
