@@ -872,32 +872,24 @@ static DWORD WINAPI display_settings_restorer_thread( void *param )
     return 0;
 }
 
+#define WM_APP_SESSION_CHANGE (WM_APP + 50)
+
 static WNDPROC desktop_orig_wndproc;
 static UINT lock_workstation_msg;
-static LONG can_lock_state = -1;
 
 static void update_can_lock( HWND hwnd )
 {
     DWORD can = WEX_POWER_NO;
-    BOOL ok = !WexPowerCan( WEX_POWER_LOCK, &can ) && can != WEX_POWER_NO;
+    BOOL ok, had;
 
     if (!hwnd || !IsWindow( hwnd )) return;
-    if (InterlockedExchange( &can_lock_state, ok ? 1 : 0 ) != (ok ? 1 : 0))
+    ok = !WexPowerCan( WEX_POWER_LOCK, &can ) && can != WEX_POWER_NO;
+    had = GetPropW( hwnd, L"WineExplorer.CanLock" ) != NULL;
+    if (ok != had)
     {
         if (ok) SetPropW( hwnd, L"WineExplorer.CanLock", (HANDLE)1 );
         else RemovePropW( hwnd, L"WineExplorer.CanLock" );
     }
-}
-
-static DWORD WINAPI can_lock_watch_thread( void *param )
-{
-    HWND hwnd = param;
-    while (IsWindow( hwnd ))
-    {
-        update_can_lock( hwnd );
-        Sleep( 5000 );
-    }
-    return 0;
 }
 
 /* window procedure for the desktop window */
@@ -907,6 +899,12 @@ static LRESULT WINAPI desktop_wnd_proc( HWND hwnd, UINT message, WPARAM wp, LPAR
     static ULONGLONG last_lock_tick;
 
     TRACE( "got msg %04x wp %Ix lp %Ix\n", message, wp, lp );
+
+    if (message == WM_APP_SESSION_CHANGE)
+    {
+        update_can_lock( hwnd );
+        return 0;
+    }
 
     if (lock_workstation_msg && message == lock_workstation_msg)
     {
@@ -1364,13 +1362,13 @@ static void set_shell_window( HWND hwnd )
     SetShellWindow( hwnd );
     if (shell_mode)
     {
-        HANDLE watch;
         /* what Windows does for the shell window: Ctrl+Esc, and the Windows key pressed and released alone */
         RegisterHotKey( hwnd, IDHK_TASKLIST, MOD_CONTROL, VK_ESCAPE );
         shell_hwnd = hwnd;
         lock_workstation_msg = RegisterWindowMessageW( L"WineExplorer.LockWorkStation" );
+        /* Subscribe before the first query so a change arriving during startup is not missed. */
+        WexHostSubscribe( hwnd, WM_APP_SESSION_CHANGE, WEX_HOST_CHANGE_SESSION );
         update_can_lock( hwnd );
-        if ((watch = CreateThread( NULL, 0, can_lock_watch_thread, hwnd, 0, NULL ))) CloseHandle( watch );
         SetWindowsHookExW( WH_KEYBOARD_LL, winkey_hook, explorer_hInstance, 0 );
     }
 }

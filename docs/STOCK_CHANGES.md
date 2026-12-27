@@ -13,13 +13,15 @@ experimental entry below names its feature.
   `NtUserGetObjectInformation(UOI_FLAGS)`). Checks `GetShellWindow()` and its `WineExplorer.CanLock` property (returns
   `FALSE` with `ERROR_NOT_SUPPORTED` if absent), then asynchronously posts the registered message
   `WineExplorer.LockWorkStation` with zero `wParam`/`lParam`.
-* `src/dlls/wexshell/desktop.c`: sets `WineExplorer.CanLock` on the shell window only when `WexPowerCan(WEX_POWER_LOCK)`
-  reports yes and updates it from a background thread when availability changes (C5). Registers
-  `WineExplorer.LockWorkStation` and calls `WexPowerDo(hwnd, WEX_POWER_LOCK)` directly when `wp == 0 && lp == 0` (never
-  shows a message box; logs `WARN` on failure), starting the 2000 ms burst cooldown only after a lock that succeeded (S4).
-* `src/dlls/wexhost/unixlib.c`: removed the 2 s cooldown and silent-success guard from `session_do(WEX_POWER_LOCK)` (C4).
-  A second concurrent caller waits up to 5 s (`pthread_cond_timedwait`) for the in-flight call and returns its real
-  result (or `ERROR_TIMEOUT` if still hung), never a fabricated `ERROR_SUCCESS`.
+* `src/dlls/wexshell/desktop.c`: subscribes the shell window to `WEX_HOST_CHANGE_SESSION` before the first query and
+  sets `WineExplorer.CanLock` per window (`GetPropW`) only when `WexPowerCan(WEX_POWER_LOCK)` reports yes (no polling
+  thread). Registers `WineExplorer.LockWorkStation` and calls `WexPowerDo(hwnd, WEX_POWER_LOCK)` directly when
+  `wp == 0 && lp == 0` (never shows a message box; logs `WARN` on failure), with a `lock_in_flight` guard against
+  `run_pumped` reentrancy and starting the 2000 ms burst cooldown only after a lock that succeeded (S4).
+* `src/dlls/wexhost/unixlib.c`, `hostwatch.c`, `src/include/wexhost.h`: added `WEX_HOST_CHANGE_SESSION` to the shared
+  system-bus watcher (`NameOwnerChanged` for `org.freedesktop.DisplayManager`, plus disconnect/reconnect notifications).
+  Removed the 2 s cooldown and silent-success guard from `session_do(WEX_POWER_LOCK)` (C4); a second concurrent caller
+  waits up to 5 s (`pthread_cond_timedwait`) for the in-flight call and returns its real result (or `ERROR_TIMEOUT`).
 * Test: `scripts/lock-workstation-probe.c` (64-bit, 32-bit, non-interactive station, 50-call burst, no display manager,
   hung display manager with Windows+L path). Always on.
 

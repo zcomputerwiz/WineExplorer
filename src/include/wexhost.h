@@ -93,6 +93,7 @@ DWORD WINAPI WexBatteryGet( WEX_BATTERY *info );
  * the window. Posted notifications are hints: always re-read the full state. */
 #define WEX_HOST_CHANGE_NETWORK 0x01
 #define WEX_HOST_CHANGE_POWER   0x02
+#define WEX_HOST_CHANGE_SESSION 0x04
 DWORD WINAPI WexHostSubscribe( HWND window, UINT message, DWORD changes );
 void WINAPI WexHostUnsubscribe( HWND window );
 

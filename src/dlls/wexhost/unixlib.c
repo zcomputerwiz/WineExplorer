@@ -294,6 +294,8 @@ static DWORD call_system( DBusMessage *msg, DBusMessage **reply_out )
     return call_bus( msg, reply_out, NULL, 0 );
 }
 
+#define LIGHTDM_DEST "org.freedesktop.DisplayManager"
+
 /* A single signal connection, independent of synchronous method calls, serves
  * both trays. Only the PE watch thread reads it. Stop wakes its eventfd; close
  * runs after that thread has joined, so poll never sees recycled descriptors. */
@@ -306,7 +308,8 @@ static BOOL change_connect( void )
         "type='signal',sender='org.freedesktop.UPower',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',path='/org/freedesktop/UPower'",
         "type='signal',sender='org.freedesktop.UPower',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',path='/org/freedesktop/UPower/devices/DisplayDevice'",
         "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.NetworkManager'",
-        "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.UPower'"
+        "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.UPower'",
+        "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='" LIGHTDM_DEST "'"
     };
     DBusError error;
     unsigned int i;
@@ -355,6 +358,7 @@ static DWORD change_message( DBusMessage *msg )
         p_dbus_message_iter_get_basic( &it, &name );
         if (!strcmp( name, "org.freedesktop.NetworkManager" )) return WEX_HOST_CHANGE_NETWORK;
         if (!strcmp( name, "org.freedesktop.UPower" )) return WEX_HOST_CHANGE_POWER;
+        if (!strcmp( name, LIGHTDM_DEST )) return WEX_HOST_CHANGE_SESSION;
     }
     if ((!strcmp( member, "PropertiesChanged" ) || !strcmp( member, "StateChanged" ) ||
          !strcmp( member, "DeviceAdded" ) || !strcmp( member, "DeviceRemoved" )) &&
@@ -584,7 +588,6 @@ static const char *const power_methods[] = { "PowerOff", "Reboot", "Suspend", "H
 static BOOL find_session_id( DBusConnection *conn, char *out, size_t size );
 
 #define GDM_DEST "org.gnome.DisplayManager"
-#define LIGHTDM_DEST "org.freedesktop.DisplayManager"
 #define LIGHTDM_IFACE "org.freedesktop.DisplayManager.Seat"
 
 /* Log off, Switch User and Lock: our own login session and the display manager's greeter */
@@ -2362,7 +2365,7 @@ static NTSTATUS host_watch_next( void *args )
                 p_dbus_connection_close( change_bus );
                 p_dbus_connection_unref( change_bus );
                 change_bus = NULL;
-                params->changes |= WEX_HOST_CHANGE_NETWORK | WEX_HOST_CHANGE_POWER;
+                params->changes |= WEX_HOST_CHANGE_NETWORK | WEX_HOST_CHANGE_POWER | WEX_HOST_CHANGE_SESSION;
             }
         }
 #endif
@@ -2394,7 +2397,7 @@ static NTSTATUS host_watch_next( void *args )
         /* Bus recovery is the only timed wake, and never polls service state. */
         if (!ret && !change_bus && change_connect())
         {
-            params->changes = WEX_HOST_CHANGE_NETWORK | WEX_HOST_CHANGE_POWER;
+            params->changes = WEX_HOST_CHANGE_NETWORK | WEX_HOST_CHANGE_POWER | WEX_HOST_CHANGE_SESSION;
             return STATUS_SUCCESS;
         }
 #endif
