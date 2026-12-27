@@ -39,6 +39,7 @@
 #include "wexdlgtext.h"
 #include "wexlogon.h"
 #include "wexpower.h"
+#include "wexres.h"
 #include "msgina_private.h"
 #include "resource.h"
 
@@ -96,7 +97,7 @@ static HFONT make_font( int height, int weight )
     return CreateFontIndirectW( &lf );
 }
 
-/* WineExplorer's banner: the Welcome screen's blues, Wine's logo (the interim logo, as on the Welcome screen), the
+/* WineExplorer's banner: the Welcome screen's blues, our mark (scripts/open_assets.py, as on the Welcome screen), the
  * product's name and a copyright line where XP has its own. Also Windows Security's and Change Password's (security.c). */
 void logon_draw_banner( const DRAWITEMSTRUCT *item )
 {
@@ -113,7 +114,7 @@ void logon_draw_banner( const DRAWITEMSTRUCT *item )
     hgradient( hdc, rc.left, rc.top + field, rc.left + w / 2, rc.bottom, dark, glow );
     hgradient( hdc, rc.left + w / 2, rc.top + field, rc.right, rc.bottom, glow, light );
 
-    if ((logo = LoadImageW( NULL, (const WCHAR *)IDI_WINLOGO, IMAGE_ICON, 48, 48, 0 )))
+    if ((logo = LoadImageW( WexResModule(), MAKEINTRESOURCEW(IDI_START), IMAGE_ICON, 48, 48, 0 )))
     {
         DrawIconEx( hdc, logo_x, rc.top + (field - 48) / 2 - 6, logo, 48, 48, 0, NULL, DI_NORMAL );
         DestroyIcon( logo );

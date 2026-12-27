@@ -50,7 +50,7 @@ own). Switching themes reloads them (`WM_THEMECHANGED`).
 
 ## Not covered yet
 - The Start panel pictures (`Luna\Shell\<scheme>\shellstyle.dll`) come only with a locally built package.
-- Compositing (glass, shadows, materials, thumbnails) is built and off by default; frames in the Wayland session are in work (`OPEN_STEPS.md` section 9 and OS-118).
+- Compositing (glass, shadows, materials, thumbnails) is built and off by default; the frames of Windows 10 and 11 are in both sessions since batch 1276 (`OPEN_STEPS.md` section 9).
 - Start menu skins in Open-Shell's format and Windows 7/11 shell layouts are separate plans (Vista through 11 `.msstyles` visual styles are now natively supported in `uxtheme`; see `docs/UXTHEME_V4.md`).
 
 ## Rounded frames and Start menu icons

@@ -38,6 +38,10 @@ scripts/dwm-adopt-probe.c              normalsuite
 scripts/test_broker_e1s18.sh            normalsuite
 scripts/eventlog-*                      normalsuite
 scripts/accounts-probe.c                normalsuite
+# (these need a build: W=BUILD bash scripts/polkit-agent-check.sh, W=BUILD bash scripts/service-slow-check.sh)
+scripts/polkit-agent-*                  none
+scripts/service-slow-*                  none
+scripts/service-start-order-*           none
 scripts/accounts-fake-helper.py         normalsuite
 scripts/test_e1s6_transport.sh          lab
 scripts/e1s10_issue_probe.c             lab
@@ -85,7 +89,8 @@ scripts/gpedit-model-test.c             sh:scripts/test_gpedit_model.sh
 scripts/test_gpupdate_users.sh          sh:scripts/test_gpupdate_users.sh
 installer/scripts/wex-domain-join.sh    sh:scripts/test_domain_join.sh,sh:scripts/test_put_whole.sh,normalsuite,gpolab
 installer/scripts/wex-domain-state.sh   normalsuite,gpolab
-scripts/wex-register-profiles.sh         sh:installer/tests/test-register-profiles.sh
+scripts/wex-register-profiles.sh         sh:installer/tests/test-register-profiles.sh sh:scripts/test_register_profiles_temp.sh
+scripts/test_register_profiles_temp.sh   sh:scripts/test_register_profiles_temp.sh
 installer/tests/test-register-profiles.sh sh:installer/tests/test-register-profiles.sh
 installer/scripts/wex-gpupdate.sh       sh:scripts/test_gpupdate_users.sh,normalsuite,gpolab
 scripts/wex-domain-admit-pam.sh         gpolab
@@ -113,6 +118,9 @@ wine:include/wine/server_protocol.h     normalsuite,t1suite,lab
 wine:include/wine/wex_session0.h        normalsuite,t1suite,lab
 wine:include/wine/wex_eventlog.h        normalsuite
 wine:include/wine/wex_accounts.h        normalsuite
+wine:include/wine/wex_accounts_wire.h   py:scripts/test_accountsd.py,normalsuite
+wine:include/wine/wex_accounts_map.h    sh:scripts/test_accounts_map.sh,sh:scripts/test_protect_package.sh,normalsuite
+wine:include/wine/wex_accounts_status.h sh:scripts/test_accounts_map.sh,sh:scripts/test_protect_package.sh,normalsuite
 wine:include/wine/internal_lock.h       normalsuite
 wine:include/wine/wex_msisys.h          normalsuite
 wine:dlls/msi/*                         normalsuite,image
@@ -158,6 +166,9 @@ wine:include/wine/appservice_broker.h   normalsuite
 scripts/test_safemode.py                py:scripts/test_safemode.py
 installer/tests/popup-check.py          py:installer/tests/test_popup_check.py
 installer/tests/test_popup_check.py     py:installer/tests/test_popup_check.py
+installer/tests/test-setup-stages.sh    sh:installer/tests/test-setup-stages.sh
+installer/tests/test-live-account.sh    sh:installer/tests/test-live-account.sh
+installer/textsetup/liveuser.*          sh:installer/tests/test-live-account.sh,image
 installer/tests/*                       py:scripts/test_safemode.py,py:installer/tests/test_copydirs.py,sh:installer/tests/test-setup-common.sh
 scripts/wex-greeter.sh                  py:scripts/test_safemode.py,chain
 scripts/lib/wex-common.sh               py:scripts/test_safemode.py,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,sh:scripts/test_gpupdate_users.sh,sh:scripts/test_domain_join.sh,sh:installer/tests/test-register-profiles.sh,normalsuite,chain
@@ -165,6 +176,7 @@ scripts/test_wex_common.sh              sh:scripts/test_wex_common.sh
 # files that a power cut must not leave half written (docs/UPDATE_POWER_CUT.md)
 scripts/test_put_whole.sh               sh:scripts/test_put_whole.sh
 scripts/wex-lastgood.sh                 py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
+scripts/wex-while-working.sh            py:scripts/test_safemode.py,chain
 scripts/wex-locale-gen.sh               py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
 scripts/wex-session-choice.sh           py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
 scripts/wex-bootlog.sh                  py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
@@ -173,7 +185,7 @@ scripts/wex-advanced-options.py         py:scripts/test_safemode.py,sh:scripts/t
 scripts/wex-apply-regional.py           py:scripts/test_regional.py,sh:scripts/test_put_whole.sh,chain
 scripts/test_regional.py                py:scripts/test_regional.py
 scripts/wine-explorer-session.sh        sh:scripts/test_session_supervisor.sh,sh:scripts/test_session_init.sh,chain
-scripts/wine-explorer-wayland-session.sh sh:scripts/test_session_supervisor.sh,chain
+scripts/wine-explorer-wayland-session.sh sh:scripts/test_session_supervisor.sh,py:scripts/test_safemode.py,chain
 scripts/wine-explorer-session-common.sh sh:scripts/test_session_supervisor.sh,sh:scripts/test_session_init.sh,chain
 scripts/test_session_supervisor.sh      sh:scripts/test_session_supervisor.sh
 scripts/vmtest.py                       py:scripts/test_safemode.py
@@ -184,6 +196,9 @@ scripts/test_component_*.py             py:scripts/test_component_review.py,py:s
 scripts/test_runtime_repairs.py         py:scripts/test_runtime_repairs.py
 scripts/wexcommon.py                    py:scripts/test_wexcommon.py,sh:scripts/test_put_whole.sh,py:scripts/test_safemode.py,py:scripts/test_regional.py,py:scripts/test_timesync1.py,normalsuite
 scripts/test_wexcommon.py               py:scripts/test_wexcommon.py
+# "cmd | grep -q" and the like under pipefail; the harness runs it over every shell script
+scripts/pipefail_check.py               py:scripts/test_pipefail_check.py
+scripts/test_pipefail_check.py          py:scripts/test_pipefail_check.py
 scripts/wex-timesync1.py                py:scripts/test_timesync1.py,normalsuite
 scripts/test_timesync1.py               py:scripts/test_timesync1.py
 scripts/wexrootsvc.py                   py:scripts/test_wexrootsvc.py,normalsuite
@@ -210,21 +225,25 @@ wine:include/wine/wex_evtlog_write.h    normalsuite
 scripts/evtlog-write-*                  none
 
 # what the image installs and boots
+installer/systemd/wex-setup*            py:scripts/test_safemode.py,sh:scripts/test_machine_root_change.sh,image
 installer/systemd/*                     chain
 installer/lightdm/*                     chain
 installer/live-build/*                  chain
 installer/polkit/*                      chain
 installer/dbus/*                        chain
-installer/scripts/wex-setup-common.sh   sh:installer/tests/test-setup-common.sh,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,image
-installer/scripts/wex-gui-setup.sh      sh:installer/tests/test-setup-common.sh,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,image
-installer/scripts/wex-oobe.sh           sh:installer/tests/test-setup-common.sh,image
+src/programs/setup/*                    sh:installer/tests/test-setup-stages.sh,image
+src/programs/oobe/*                     sh:installer/tests/test-setup-stages.sh,image
+installer/scripts/wex-setup-common.sh   sh:installer/tests/test-setup-common.sh,sh:installer/tests/test-setup-stages.sh,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,image
+installer/scripts/wex-gui-setup.sh      sh:installer/tests/test-setup-common.sh,sh:installer/tests/test-setup-stages.sh,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,image
+installer/scripts/wex-oobe.sh           sh:installer/tests/test-setup-common.sh,sh:installer/tests/test-setup-stages.sh,image
 installer/*                             image
 vintner/*                               chain
-scripts/setup-machine-root.sh           sh:scripts/test_wex_common.sh,sh:scripts/test_b3_machine_root.sh,normalsuite,chain
+scripts/test_machine_root_change.sh     sh:scripts/test_machine_root_change.sh
+scripts/setup-machine-root.sh           sh:scripts/test_wex_common.sh,sh:scripts/test_machine_root_change.sh,sh:installer/tests/test-setup-stages.sh,sh:scripts/test_b3_machine_root.sh,normalsuite,chain
 scripts/wex-session0-switch.sh          sh:scripts/test_wex_common.sh,normalsuite
 scripts/wex-boot1.py                    chain
 scripts/wex-bootmode.sh                 chain
-scripts/wex-startup-check.sh            chain
+scripts/wex-startup-check.sh            py:scripts/test_safemode.py,chain
 
 # the rest of the product: programs and shell modules are covered by their own Wine tests and the image smoke check
 src/*                                   image

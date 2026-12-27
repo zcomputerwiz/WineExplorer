@@ -57,6 +57,26 @@ compute_package_versions()
 }
 
 compute_package_versions
+
+# /usr/lib/wineexplorer/release: which WineExplorer is installed, in the style of os-release. src/dlls/wexhost/release.c reads it
+# (WexReleaseGet) for whoever shows the version. RELEASE_STAGE becomes empty with the first release; only the owner decides that.
+# WEX_BUILD_NUMBER is the batch's number, set where the images are made; without it the file has no BUILD.
+RELEASE_STAGE="Preview"
+WEX_BUILD_NUMBER="${WEX_BUILD_NUMBER:-}"
+if [ -n "$WEX_BUILD_NUMBER" ] && [[ ! "$WEX_BUILD_NUMBER" =~ ^[0-9]{1,8}$ ]]; then
+    echo "ERROR: Invalid WEX_BUILD_NUMBER (digits only, at most 8): $WEX_BUILD_NUMBER" >&2
+    exit 1
+fi
+print_release()
+{
+    printf 'NAME="WineExplorer"\nVERSION="%s"\nSTAGE="%s"\n' "$SESSION_VERSION_BASE" "$RELEASE_STAGE"
+    [ -z "$WEX_BUILD_NUMBER" ] || printf 'BUILD="%s"\n' "$WEX_BUILD_NUMBER"
+    printf 'PACKAGE_VERSION="%s"\n' "$SESSION_VERSION"
+}
+if [ "${1:-}" = "--print-release" ]; then
+    print_release
+    exit 0
+fi
 if [ "${1:-}" = "--print-versions" ]; then
     printf 'wineexplorer=%s\nwineexplorer-session=%s\n' "$WINE_VERSION" "$SESSION_VERSION"
     exit 0
@@ -276,7 +296,9 @@ if [ -r /usr/local/lib/wineexplorer/wex-common.sh ]; then
     . /usr/local/lib/wineexplorer/wex-common.sh
     if command -v wex_machine_root >/dev/null 2>&1; then machine_root=$(wex_machine_root); fi
 fi
-if [ "$1" = "configure" ] && [ -d "$machine_root/drive_c/windows/system32" ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
+# (with another root that sysrun.conf does not name any more, setup says what to do)
+if [ "$1" = "configure" ] && [ -x /usr/local/bin/wex-setup-machine.sh ] &&
+   { [ -d "$machine_root/drive_c/windows/system32" ] || [ -e /etc/systemd/system/wex-session0.service.d/machine-root.conf ]; }; then
     /usr/local/bin/wex-setup-machine.sh --update
 fi
 exit 0
@@ -315,6 +337,10 @@ mkdir -p "$STAGE_SESSION/etc/X11/xorg.conf.d"
 mkdir -p "$STAGE_SESSION/lib/systemd/system"
 mkdir -p "$STAGE_SESSION/etc/polkit-1/rules.d"
 
+mkdir -p "$STAGE_SESSION/usr/lib/wineexplorer"
+print_release > "$STAGE_SESSION/usr/lib/wineexplorer/release"
+chmod 644 "$STAGE_SESSION/usr/lib/wineexplorer/release"
+
 # Session launcher and setup runners
 cp "$ROOT_DIR/scripts/wine-explorer-session.sh" "$STAGE_SESSION/usr/local/bin/wine-explorer-session.sh"
 cp "$ROOT_DIR/scripts/wine-explorer-session-common.sh" "$STAGE_SESSION/usr/local/bin/"
@@ -348,6 +374,8 @@ install -D -m644 "$SCRIPT_DIR/polkit/org.wineexplorer.timesync1.policy" "$STAGE_
 cp "$ROOT_DIR/scripts/wex-bootlog.sh" "$STAGE_SESSION/usr/local/sbin/wex-bootlog"
 cp "$ROOT_DIR/scripts/wex-startup-check.sh" "$STAGE_SESSION/usr/local/sbin/wex-startup-check"
 cp "$ROOT_DIR/scripts/wex-lastgood.sh" "$STAGE_SESSION/usr/local/sbin/wex-lastgood"
+# runs a step of a unit for as long as it works (wex-session0-services.service, wex-locale-gen.service)
+cp "$ROOT_DIR/scripts/wex-while-working.sh" "$STAGE_SESSION/usr/local/sbin/wex-while-working"
 # The system locale is generated where Setup sets it (localed generates nothing)
 cp "$ROOT_DIR/scripts/wex-locale-gen.sh" "$STAGE_SESSION/usr/local/sbin/wex-locale-gen"
 # Setup's regional table (single source of truth) and root helper for /etc/default/keyboard and /etc/default/locale
@@ -378,6 +406,7 @@ cc -O2 -Wall -Wextra -fPIE -pie -D_FORTIFY_SOURCE=2 -fstack-protector-strong -Wl
 cc -O2 -Wall -Wextra -fPIE -pie -D_FORTIFY_SOURCE=2 -fstack-protector-strong -Wl,-z,relro,-z,now \
     -o "$STAGE_SESSION/usr/local/bin/wex-accountsd.bin" "$ROOT_DIR/tools/wex-accountsd/wex-accountsd.c" -lsystemd
 install -m755 "$ROOT_DIR/scripts/wex-graphics.py" "$STAGE_SESSION/usr/local/bin/wex-graphics"
+install -m755 "$ROOT_DIR/scripts/wex-pc-report.sh" "$STAGE_SESSION/usr/local/bin/wex-pc-report"
 install -m755 "$ROOT_DIR/scripts/wex-components.py" "$STAGE_SESSION/usr/local/bin/wex-components"
 # winetricks' wineserver for component installs through session 0 (MachineWine in wex-components)
 install -D -m755 "$ROOT_DIR/scripts/wex-maint-wineserver.py" \
@@ -413,8 +442,9 @@ echo /etc/vintner/product.conf >> "$STAGE_SESSION/DEBIAN/conffiles"
 cp "$SCRIPT_DIR/systemd/wex-textsetup.service" "$STAGE_SESSION/lib/systemd/system/"
 cp "$SCRIPT_DIR/systemd/wex-setup.service" "$STAGE_SESSION/lib/systemd/system/"
 cp "$SCRIPT_DIR/systemd/wex-oobe.service" "$STAGE_SESSION/lib/systemd/system/"
+cp "$SCRIPT_DIR/systemd/wex-setup-screen@.service" "$STAGE_SESSION/lib/systemd/system/"
 for unit in wex-advanced-options.target wex-advanced-options.service wex-safemode.target wex-safenet.target \
-            wex-bootlog.service wex-startup-check.service wex-bootmode-record.service \
+            wex-bootlog.service wex-startup-check.service wex-startup-record.service wex-bootmode-record.service \
             wex-failure-check.service wex-failure-screen.service wex-plymouth-quit.service wex-session-choice.service \
             wex-locale-gen.service wex-boot1.service wex-timesync1.service; do
     cp "$SCRIPT_DIR/systemd/$unit" "$STAGE_SESSION/lib/systemd/system/"
@@ -651,8 +681,9 @@ systemctl daemon-reload || true
 systemctl start wexprefetchd.socket || true
 systemctl start wex-journal-bridge.socket || true
 systemctl start wexksmtuned.service || true
-# (the machine root of the last setup)
-if [ "$1" = "configure" ] && [ -d "$(wex_machine_root)/drive_c/windows/system32" ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
+# (the machine root of the last setup; with another one that sysrun.conf does not name any more, setup says what to do)
+if [ "$1" = "configure" ] && [ -x /usr/local/bin/wex-setup-machine.sh ] &&
+   { [ -d "$(wex_machine_root)/drive_c/windows/system32" ] || [ -e /etc/systemd/system/wex-session0.service.d/machine-root.conf ]; }; then
     /usr/local/bin/wex-setup-machine.sh --update
 fi
 exit 0

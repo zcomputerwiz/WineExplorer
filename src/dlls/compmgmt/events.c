@@ -242,7 +242,8 @@ static void find_logs( void )
     for (i = 0; i < ARRAY_SIZE(standard); i++) add_view( standard[i], FALSE, standard[i], FALSE );
     if (RegOpenKeyExW( HKEY_LOCAL_MACHINE, EVENTLOG_KEY, 0, KEY_READ, &key )) return;
     for (i = 0; len = ARRAY_SIZE(name), !RegEnumKeyExW( key, i, name, &len, NULL, NULL, NULL, NULL ); i++)
-        if (lstrcmpiW( name, standard[0] ) && lstrcmpiW( name, standard[1] ) && lstrcmpiW( name, standard[2] ))
+        if (lstrcmpiW( name, standard[0] ) && lstrcmpiW( name, standard[1] ) && lstrcmpiW( name, standard[2] ) &&
+            lstrcmpiW( name, L"Parameters" ))   /* the key of every service, also of this one */
             add_view( name, FALSE, name, FALSE );
     RegCloseKey( key );
 }

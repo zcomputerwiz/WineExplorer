@@ -57,7 +57,7 @@ lab_up()
 {
     command -v nmcli >/dev/null 2>&1 && nmcli device set "$LAB_IF" managed no >/dev/null 2>&1
     ip link set "$LAB_IF" up
-    ip addr show dev "$LAB_IF" | grep -q "$ADDR/" || ip addr add "$ADDR/24" dev "$LAB_IF" 2>/dev/null
+    ip addr show dev "$LAB_IF" | grep "$ADDR/" >/dev/null || ip addr add "$ADDR/24" dev "$LAB_IF" 2>/dev/null
 }
 lab_up
 rm -f /etc/resolv.conf
@@ -67,7 +67,7 @@ getent hosts "dc1.$DOM" >/dev/null 2>&1 && ok lab_network || { notok lab_network
 # install what is missing (an overlay of the lab's base disk has it all: base-guest.sh)
 ensure_pkgs() {
     local p m=()
-    for p; do dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'ok installed' || m+=("$p"); done
+    for p; do dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep 'ok installed' >/dev/null || m+=("$p"); done
     [ ${#m[@]} = 0 ] || { apt-get update && apt-get install -y "${m[@]}"; }
 }
 ensure_pkgs samba winbind libnss-winbind libpam-winbind krb5-user dnsutils ldap-utils libsasl2-modules-gssapi-mit > /root/ad-apt.log 2>&1
@@ -171,14 +171,14 @@ else
         if [ "$rc" -eq 0 ]; then relogon_ok=1
         elif [ "$rc" -eq 3 ]; then
             for i in $(seq 1 60); do
-                if loginctl list-sessions --no-legend | awk '{ print $3 }' | grep -qixF "$INSTALLED_USER" &&
+                if loginctl list-sessions --no-legend | awk '{ print $3 }' | grep -ixF "$INSTALLED_USER" >/dev/null &&
                    pgrep -u "$INSTALLED_USER" -x wineserver >/dev/null 2>&1; then relogon_ok=1; break; fi
                 sleep 2
             done
         fi
     else
         for i in $(seq 1 60); do
-            if loginctl list-sessions --no-legend | awk '{ print $3 }' | grep -qixF "$INSTALLED_USER" &&
+            if loginctl list-sessions --no-legend | awk '{ print $3 }' | grep -ixF "$INSTALLED_USER" >/dev/null &&
                pgrep -u "$INSTALLED_USER" -x wineserver >/dev/null 2>&1; then relogon_ok=1; break; fi
             sleep 2
         done
@@ -220,7 +220,7 @@ wait_stage()   # NAME: the script's stage file, 4 minutes at most
     for i in $(seq 1 120); do [ -e "/tmp/ps-stage-$1" ] && return 0; grep -q '^=== done' /tmp/ps-join.out 2>/dev/null && return 1; sleep 2; done
     return 1
 }
-res() { tr -d '\r' < /tmp/ps-join.out | sed -n "s/^RESULT $1 //p" | head -1; }
+res() { tr -d '\r' < /tmp/ps-join.out | sed -n "s/^RESULT $1 //p" | sed -n 1p; }
 
 # stage "wgrename": Rename-Computer outside a domain (the polkit rule of the lab is written before the batch starts)
 if wait_stage wgrename; then
@@ -277,7 +277,7 @@ case "$(res remove)" in "ok: "*) ok ps_remove_computer ;; *) notok ps_remove_com
 net ads testjoin >/dev/null 2>&1 && notok ps_left_testjoin "still joined" || ok ps_left_testjoin
 case "$(res cim_after)" in *PartOfDomain=False*) ok ps_cim_after ;; *) notok ps_cim_after "$(res cim_after)" ;; esac
 echo "note ps_sc_after: $(res sc_after)"
-if journalctl --no-pager -b 0 2>/dev/null | grep -qF -- "$PW"; then notok ps_journal_has_no_password "the password is in the journal"; else ok ps_journal_has_no_password; fi
+if journalctl --no-pager -b 0 2>/dev/null | grep -F -- "$PW" >/dev/null; then notok ps_journal_has_no_password "the password is in the journal"; else ok ps_journal_has_no_password; fi
 echo "note account_after_remove: $(comp_dn "$ORIG") $(comp_dn PSLAB1)"
 
 # the 32-bit PowerShell: starts, answers a CIM instance query and a class listing (not elevated, a console window as above)

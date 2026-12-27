@@ -222,6 +222,21 @@ This also applies to the legacy account; update any external provisioning
 configuration that refers to its old name. The watcher must not sync between
 the host rename and the authoritative rename command.
 
+The accounts helper (`wex-accountsd`) cannot stop the watcher, and need not: before
+it renames an account it leaves a note, `/var/lib/wex-accountsd/rename`, with both
+names and the UID (`tools/wex-accounts/rename_note.h`). Every sync reads it after it
+has read the accounts, so a sync that sees the new name finds the note too, and
+applies the same rule as `rename OLD NEW`. The note goes when the map has the new
+name or when it can no longer be true. While the old name is still there it counts
+for ten minutes and until the next start (it names the boot): a rename that never
+came must not wait for the next account with that UID. (Root's own `userdel` and
+`useradd` with the same two names and UID within that time still pass for the
+rename, as the paragraph below says of an account made again.) When it cannot be read, the
+sync fails and is tried again. It counts only as a regular file of the
+folder's owner that nobody else can write; it says nothing that the helper could not
+do anyway, since the account of that UID stays the same one. The built-in
+Administrator is never renamed this way.
+
 Sync cannot detect an account deleted and recreated with the identical name
 and UID between observations. Root lifecycle tooling must `retire NAME` before
 recreation (or sync while the account is absent), then sync. Retirement does not

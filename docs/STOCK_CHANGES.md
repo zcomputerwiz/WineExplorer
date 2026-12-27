@@ -6,6 +6,68 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## server: what an AppContainer token opens (BXSRV-47, Wine branch `claude/lowbox-sids`, 2026-12-26)
+
+* `server/token.c`: `create_lowbox_token` takes only a package SID (S-1-15-2-...) as the package and only capability SIDs (S-1-15-3-...) as capabilities, and answers
+  STATUS_INVALID_PARAMETER for any other, as Windows 11 does. `token_sid_present()` looks at the kind too, for tokens that another server describes.
+* `token_user_sid_present()`, new: the user and the groups without the container's SIDs. `token_access_check()` asks it for the entries that allow and for the owner, so that
+  a package, a capability or "all packages" lets nobody in alone. The container's SIDs still count for entries that deny, and in `sd_to_mode()` (`server/file.c`), where the
+  answer lets nobody in.
+* Not done: the second half of Windows' rule, that an entry for the user alone does not let the container in.
+* Tests: `test_lowbox_sids` and `test_lowbox_access` in `dlls/advapi32/tests/security.c`; section `s0_container` of `scripts/test_sysrun_server.sh` with
+  `scripts/token-deny-probe.c`: a standard user's program names the package that an administrator's key, pipe and event let in. Without the change the pipe opens.
+
+## server, netapi32: one description of the accounts helper's frames, one reader of accounts.map (Wine branch `claude/accounts-one-header`, 2026-12-26)
+
+* `include/wine/wex_accounts_wire.h`, new: the constants and the two structures that `tools/wex-accountsd`, the server, the service `wexaccounts` and
+  netapi32 exchange. The server (`wex_accounts.h`) and `dlls/netapi32/wexaccounts.c` had a copy each. `src/include/wexaccounts_proto.h` keeps the description
+  of the operations and includes it. No value changed.
+* `dlls/shell32/shellpath.c` (`get_recorded_profile`, BXSRV-51): `%USERPROFILE%`, from which the shell folders and the environment are made, is
+  `ProfileList\<SID>\ProfileImagePath` when the account has one, as on Windows; before, always the folder with the logon name. Not for the SID `S-1-5-21-0-0-0-1000`,
+  which every account has where there is no map of the accounts.
+* `dlls/netapi32/wexaccounts.c` (BXSRV-52): `NetUserSetInfo` level 1 with a password sends the password and the "disabled" flag as one request, so that a refusal
+  of either comes before anything is changed.
+* `include/wine/wex_accounts_map.h` and `wex_accounts_status.h`, new: `read_protected()` and `parse_map()` of `server/accounts.c`, moved as they were. The check for
+  access ACLs is the one of `wex_sysrun_conf.h`, which was the same. `src/pam_wexprotect/account.c` includes them. Its own reader left out a line that it could
+  not read, and used the rest of a map that the server refuses whole. Such a map now gives no account there either: the logon goes on, the
+  account's protected data stays closed, and the journal has a warning with the reason. A map that is being replaced at that moment is read again.
+* Tests, on wexgpo2, 2026-12-26: `src/pam_wexprotect/test-account.c` (new, part of `make check`), `test-pam.sh` and `test-session.sh` (their maps were not
+  valid for the server), `scripts/test_accountsd.py`, `scripts/test_accounts_map.sh`, and the sections `s0_accounts*`, `s0_dpapi` and `s0_dpapi_logon`.
+
+## netapi32, msi, services: what only the server knows is asked there (Wine branch `claude/ask-the-server`, 2026-12-26)
+
+* `include/wine/wex_session0_use.h`, new: `wex_uses_session0()`, one request (`get_session0_use`, F1). `programs/services/forward.c` uses it instead
+  of its own copy of the request; `dlls/netapi32/wexaccounts.c` and `dlls/msi/syshost.c` use it instead of looking for the pipe `WexSession0\svcctl`.
+  "Not found" is also the answer while session 0's service manager has not started yet (B128). NetUser* and NetLocalGroup* then used the list of the
+  process itself, for the life of the process, and an installer ran its SYSTEM actions as the installing user. Now the first fail with 1722 and the
+  action fails. In session 0 itself and in a plain prefix nothing changes.
+* `programs/services/rpc.c`: `caller_is_administrator()`, which guards `SERVICE_CONFIG_LAUNCH_PROTECTED` only, asks for the caller's class
+  (`wex_caller_class_of_token()`): an elevated administrator, or SYSTEM of session 0 itself (not its LocalService and NetworkService). Until now Administrators enabled in the token was enough, also
+  at Medium integrity. A session's system role does not count: a standard user's session has one too. While elevation is not enforced everybody
+  may, as before.
+* Tests: section `s0_ask_server` of `scripts/test_sysrun_server.sh`, with `scripts/bwo10-service-probe.c` (new: `medium` and `--out`). Run on wexgpo2,
+  2026-12-26: it passes, its first check fails without the change to netapi32 and its last one without the change to services.exe. For msi:
+  a case at the end of `c7_msi`, session 0 without its services.
+
+## kernelbase: CheckTokenMembership is an access check (Wine branch `claude/token-membership`, 2026-12-26)
+
+* `dlls/kernelbase/security.c`: `CheckTokenMembership()` asks the server for an access check (`NtAccessCheck`) with one entry for the SID. Stock Wine compared the token's
+  enabled groups, so a program that asked whether it runs as SYSTEM, or as a certain user, got "no".
+* Measured on Windows 11 with tokens of the probe's own, 32 and 64 bit: the user counts, unless it is for denial only; a restricted token needs the SID in both lists; a
+  write-restricted one does not; at the anonymous level the call fails (1346), for a primary token too (1309).
+* An AppContainer's token is a member of nothing, as on Windows.
+* With NULL the process's token is asked only when the thread has none (ERROR_NO_TOKEN). Stock Wine did so after any failure, for example when the client's token was at the
+  anonymous level or its descriptor kept the service out: a service that asked about its client then got the answer for itself. The thread's token is opened as the
+  thread, as on Windows.
+* Tests: `test_CheckTokenMembership` in `dlls/advapi32/tests/security.c`, which passes on Windows. In Wine six of its checks fail without the change and none with it, in both
+  widths. Eight sections of the suite about tokens, services and installers pass with it (wexgpo2, 2026-12-26).
+
+## services: a service has 30 seconds to answer (Wine branch `claude/slow-starts`, 2026-12-26)
+
+* `programs/services/services.c`: `service_pipe_timeout` is 30 seconds, as on Windows (stock Wine: 10), and `ServicesPipeTimeout` in
+  `HKLM\System\CurrentControlSet\Control` is read as the REG_DWORD that it is on Windows; stock Wine's REG_SZ still counts. On a cold hard disk a service
+  that worked took longer than 10 seconds and counted as failed (error 1053). Test: `scripts/service-slow-check.sh`, 64 and 32 bit.
+
 ## server: a described token keeps its user for denial only (BXSRV-45, Wine branch `claude/token-description-flags`, 2026-12-25)
 
 * `server/token.c`: `token_describe()` ends with a word of `WEX_TOKEN_DESC_*` flags when one is set, so far only for a user that counts for denial only (B201);
@@ -4441,7 +4503,6 @@ See TOKEN_SECURITY_REPAIR_REVIEW.md and the checkpoint-B work order.
 - `dlls/advapi32/tests/security.c`: `test_restricted_sid_intersection` expects 0 restricting SIDs for a
   disjoint intersection.
 
-
 ## Elevation boundary, plan steps 2 and 3 (2026-10-22)
 
 Everything below applies only while `HKLM\Software\Wine\Elevation\Helper` (64-bit view) is configured, using
@@ -6982,7 +7043,7 @@ user session).
 - `Create*W` replaced by the helper: `programs/services/services.c` (`__wine_SvcctlInstance`), `dlls/sxs/cache.c`,
   `dlls/fusion/asmcache.c`, `dlls/winspool.drv/info.c`, `dlls/powrprof/powrprof.c`, `dlls/dinput/joystick_hid.c`,
   `programs/winemenubuilder/winemenubuilder.c`, `programs/explorer/desktop.c` (the clipboard and display settings
-  restorer mutexes; `src/dlls/wexshell/desktop.c` takes the same objects).
+  restorer mutexes; `src/dlls/wexshell/desktop.c` later dropped those dead copies).
 - `dlls/crypt32/rootstore.c`: the root import lock is a mutex (`crypt32_root_mutex`) instead of a semaphore created at
   0, so the waiters wake when the importing process dies instead of waiting forever.
 - Test: `dlls/kernel32/tests/sync.c` `test_wine_internal_locks` (services.exe's instance mutex is in
@@ -8147,6 +8208,7 @@ Wine `claude/b98-xpath-unary` 7c8f207e:
   and 32 bit, 0 failures in `domdoc`); stock Wine fails all seven, fixed Wine passes `domdoc` with 0 failures on both
   architectures (wexgpo2, the batch 1171 pin's msxml3 built alone).
 - Not changed: `--1` (msxml3 on Windows refuses it with E_FAIL; Wine and msxml6 accept it).
+
 ## B63: an msiexec the elevation broker started with no frozen package opens only cached packages (2026-12-01)
 
 Wine `claude/b63-msi-doc-none` (b9f56c46, c94f2115, 5607323b, df1da7fd), with WineExplorer `claude/b63-msiexec-unfrozen` (the
@@ -8182,6 +8244,7 @@ broker). Reviewed by Codex in three rounds; rounds 1 and 2 found the gaps the la
   (`standard.c`, through `env_with_doc`); measured as a compile check only (both ABIs, lab and shipping defines).
 - Not covered: registered patches still open from their `LocalPackage` path (HKLM, administrators only), unchecked as
   before; `MsiAdvertiseProductW` is unimplemented.
+
 ## B65: a profile below HKEY_USERS cannot be deleted or renamed (2026-12-01)
 
 Wine `claude/b65-hive-root-delete` (6dc1f2db, a652f521), `server/registry.c`, `delete_key` request handler: a key whose
@@ -8198,6 +8261,7 @@ deletions (hive loads and unloads) do not go through the handler and are unchang
   `NtDeleteKey` gives `0xc0000121`; before the fix, by reading, `0xc0000022` from the subkey check). Lab probe on
   a plain prefix: deleting an empty key directly below `HKEY_USERS` gives `0xc0000121`, a rename gives 5, and its subkeys still delete and rename (64 and 32 bit; wineboot of a new
   prefix unchanged).
+
 ## B83: every server saves the key permissions it loaded (2026-12-01)
 
 Wine `claude/b83-save-key-sd` (7035aa9a), `server/registry.c` `save_subkeys`: a key's stored security descriptor (the
@@ -8736,6 +8800,7 @@ and `get_token_info` replies `keep_group`), `dlls/ntdll/unix/process.c` (`NtCrea
 - **Round 7, wow64** (Wine 6e2e8987, `dlls/wow64/process.c`): ThreadIoPriority, implemented in ntdll by 1ed7b9fe
   (2026-11-28), was missing from the WoW64 thunks, so a 32-bit program got STATUS_INVALID_INFO_CLASS (`ntdll:info`
   2585 on i386). Both the query and the set list pass it now; i386 `ntdll:info` 0 failures.
+
 ## B213: a hosted frame's layout request waits for the shell's conversion (2026-12-01)
 **Status (audit 2026-12-20): landed as** 2425b5bf**.**
 
@@ -8981,7 +9046,6 @@ before calling it. On a GL 4.1 driver (Mesa svga) the test called NULL and the r
 Tests: `opengl32:opengl` on Xvfb 9562, 0 failures; headless wexcomp pixman 9365, 3 failures, 64- and 32-bit; the
 WineExplorer-FX VM runs the whole file (8669 and 8663 tests; the failures are BGFX-5's).
 
-
 ## winewayland.drv: a former subsurface gets a foreign render parent through a holder (2026-12-04)
 
 `dlls/winewayland.drv/wayland_surface.c`, `waylanddrv.h` (Wine `claude/bgfx8-render-role` df977df9, merged in 9bda22f9;
@@ -9077,6 +9141,7 @@ write HKLM. Tests: `advapi32:hwprofile`, 23 tests on Windows 11 and Wine, 64- an
 `dlls/ntdll/tests/reg.c` (Wine `claude/licensevalue-tests-1173` 5a99c0ff, written by Qwen). Tests only: NULL and empty
 names, NULL result length and type, buffer sizes, measured on Windows 11 (64- and 32-bit); Wine-only cases use
 synthetic values under `HKLM\Software\Wine\LicenseInformation`.
+
 ## B216 step 1: WTSEnumerateSessions in session 0 lists the users' sessions (2026-11-30)
 
 - `server/protocol.def`, `server/session0.c`: `get_session0_sessions` gives a program of session 0 the users' sessions
@@ -9444,6 +9509,7 @@ Changes:
 - Tests: `tests/uwp/appservice/broker` (`brokertest`): own token, primary duplicate with a package (set, pending,
   readable), impersonation duplicate without (`STATUS_NOT_FOUND`); the broker's pipe opened while impersonating it
   sees a desktop program (`HOST` refused, no family at the provider).
+
 ## ntdll: a Wine path variable that cannot be converted is removed (2026-12-06)
 
 Found in the review of the app-service broker, which takes `WINECONFIGDIR` as the process's own prefix (its catalog).
@@ -11136,7 +11202,6 @@ AppUnavailable), clienttest ALL PASS, the fixture's single-declarer package 71 o
 package 123 of 123 as on Windows, the XAML probe with the released XamlShim 0.3.14 38 of 38 with no known
 differences (Broken's open AppUnavailable, its process gone).
 
-
 ## App-model policy by package, and a DispatcherQueue on a view's thread (the Store, 2026-12-15)
 
 `docs/uwp/STORE_APP.md` ("Phase 6"). Wine branch `claude/appmodel-policy` (on `claude/appsvc-accept` 73a752da).
@@ -11642,6 +11707,7 @@ Not in Wine development until 2026-12-21; rebased on Wine 022ecf8e as `claude/dw
 - `fallback_map_characters`: when no font of an entry has the character, the mapped length is that of the entry's characters, not of
   all the text left.
 - `dlls/dwrite/tests/layout.c`: `test_system_fallback` asks for a font for U+2080 and five other characters.
+
 ## rpcrt4 tests: the server's state is dumped when its stop wait times out (B272, 2026-12-16)
 
 - What: `dlls/rpcrt4/tests/server.c`. When `run_server` (the server process of `test_reconnect`) waits 5 s for the
@@ -11875,7 +11941,6 @@ Commits (Wine development, batch 1247, merge 0d958ace): 5e3a1477, f8d76a70 (revi
 - Tests: `c2_unreadable_id_files_answer_busy_and_relink_later` and `c2_session_cap_refuses_a_new_logon_at_once` in
   `reg_elev_switch` of `scripts/test_sysrun_server.sh`.
 
-
 ## X11 virtual desktop: the desktop window outlives the shell (B121, 2026-11-26)
 
 Wine `claude/b121-adopt-fallback-r2` (on development 2c42ba99; commits 645abdc6, a850908f, e94bcd9d, 6e667960, 10bb9c59, 69ef8130, f73d6c2f, 07000867, in order; the branch tip is what counts): `dlls/winex11.drv/desktop.c`, `window.c`, `x11drv.h`. Only with
@@ -11943,6 +12008,7 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   `st_session0_names_every_account_of_the_map_by_sid`, `st_session0_does_not_name_a_deleted_account` and
   `st_elevated_program_names_its_requester` in `s0_token`, and a domain account's `GetUserName` in `dom_logon`, of
   `scripts/test_sysrun_server.sh` (probe `scripts/system-tier-probe.c`: `username`, `lookupsid`).
+
 ## winewayland.drv: the taskbar can be not topmost, below a full-screen window (BINT-26 follow-up, Wine branch `claude/bint31-fs-scanout`, 2026-12-20)
 
 * `include/wexwayland.h`: new window property `WEX_WAYLAND_NOTOPMOST_PROP`, read for shell-role windows (the taskbar).
@@ -12782,7 +12848,8 @@ does; the default is used then, as on Windows 11. Test: `riched20` txtsrv, `test
 ## Menus, tool tips and list items drawn by the visual style (2026-12-24)
 
 Only a style that has the parts changes anything (`MENU_POPUPITEM`, `TTP_STANDARD`, `LVP_LISTITEM`, `TVP_TREEITEM`, `TDLG_PRIMARYPANEL`). Of the open styles
-that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/control-layout-probe.c`, 24 pictures each).
+that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/control-layout-probe.c`, 24 pictures each). Wine's own "aero", which a new
+prefix has, has the parts of menus too. The places of the parts in a menu: see "win32u: bitmaps in menus" (B402).
 
 - `include/winuser.h` (`NCFRAME_MENU`, `NCFRAME_MENU_DRAWN`), `dlls/uxtheme/window.c` (`draw_menu_part`): the callback that draws window
   frames also draws the parts of menus, so that no new callback is needed. Without a device context it only says whether the style has them.
@@ -12834,6 +12901,34 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - `dlls/win32u/defwnd.c`, `has_wide_captions()`: true in high contrast too, as with the modern frames.
 - Test: `user32` sysparams, `test_SPI_SETHIGHCONTRAST`; `scripts/wexbuild-root/x11-high-contrast.sh`.
 
+## winewayland: the visible frame of a window, for wexcomp (package C on Wayland) (2026-12-24)
+
+- `dlls/winewayland.drv/wayland_wex.c` (`update_frame()`), `wayland.c`, `waylanddrv.h`, `wex-window-v1.xml`: a window with a composed frame has an
+  invisible band for resizing around the frame that is seen. The driver sends its insets to the compositor (`wex_window_v1.set_frame`, version
+  22), with the kind of frame, dark mode, the border's colour and whether the window is maximized or full screen, as `winex11.drv` does with
+  `_WEX_DWM_MARGINS`. With an older compositor, or without `DwmFrameEffects`, nothing is sent and nothing changes.
+- Test: `scripts/wexbuild-root/wayland-dwm-frame.sh`.
+
+## winewayland: the screen and the input for the administrator's consent prompt (BINT-103) (2026-12-25)
+
+- `dlls/winewayland.drv/wayland_exclusive.c` (new), `wayland_surface.c` (one call), `waylanddrv.h`, `Makefile.in`, `wex-window-v1.xml` (version 23): a
+  process on the desktop `WinSta0\Winlogon`, except the desktop's own `explorer.exe`, asks the compositor before its first window for the screen and the
+  input alone (`wex_exclusive_v1`), as `winex11.drv/secure.c` takes them on X11. The compositor dims the rest and gives it no input, and
+  ends that when the process ends.
+- The compositor grants it only to a process whose effective group is the one that `/etc/wineexplorer/sysrun.conf` names; the kernel tells
+  it the group.
+- Without the protection (an older compositor, another one, refused) the window is shown as before, and a line on stderr says so, whatever
+  `WINEDEBUG` is. The elevation broker's log goes to the same place.
+- With `PromptOnSecureDesktop` 0 the prompt is on the ordinary desktop and nothing of this happens, as on X11.
+- Limits: programs that run with the system group may take the screen too (on Windows only SYSTEM gets that desktop). A program of the same user can
+  still attack the compositor's process, or draw a window that looks like the prompt. The on-screen keyboard and remote control have no
+  effect on the prompt. The compositor sets no limit in time: the broker ends the prompt, and Ctrl+Alt+F1 to F12 keep working.
+- `window.c`, `wayland_keyboard.c`, `wayland_pointer.c`: a window that loses the keyboard while another desktop has the input stays the
+  active one, as on Windows. Before, the driver took this for a native program in front and deactivated it, and after the prompt the
+  user's program had no keyboard until it was clicked. Without the protection it still needs the click, and if a Linux program is
+  clicked instead, the Windows program's caption and task button look active until it is clicked itself.
+- Test: wexcomp `tests/wex/run-consent.sh` (the compositor), `scripts/wexbuild-root/wayland-consent.sh` (with Wine's driver).
+
 ## jsproxy, winhttp: what comes from the network is not trusted (B346, B347, batch 1269, 2026-12-24)
 
 - `dlls/jsproxy/main.c`, `restrict_engine`: the JScript engine that runs a proxy script gets `INTERFACESAFE_FOR_UNTRUSTED_DATA` and
@@ -12875,6 +12970,7 @@ that is Fluent; Classic, Luna and Aero draw the same pixels as before (`scripts/
 - Follow-up on `claude/temporary-display-mode-r2`: `apply_display_settings` clears `TemporaryMode` only after the sources have their new mode, because the
   desktop's process can hear of the driver's change earlier and would move the windows into the game's mode (from reading, not reproduced);
   `move_windows_with_monitors` remembers hidden windows too, and `maximized_rect` takes no more than the system's frame for a window's (BINT-90).
+
 ## winewayland: the last size of a resize with the mouse (BINT-100) (2026-12-24)
 
 - `dlls/winewayland.drv/window.c` (`wayland_configure_window()`): a size is also taken from the configure that ends a resize with the mouse.
@@ -13191,6 +13287,50 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
 - `dlls/user32/tests/win.c` (`test_window_placement_monitors`): such a window on each monitor.
 - Test: `scripts/wexbuild-root/x11-two-monitors.sh` (`PARTS=place`), `scripts/check-placement-monitors.py`.
 
+## winewayland.drv: a window that starts maximized (BINT-115, Wine branch `claude/wayland-start-maximized`, 2026-12-25)
+
+- `dlls/winewayland.drv/wayland_zones.c` (new `wayland_zone_choose_output`), called by `window.c` before `xdg_toplevel.set_maximized`, which has no
+  output: if the window is not known to be on the monitor that Win32 maximizes it on, the driver first asks for a place on that monitor. A window
+  without a picture asks always, one larger than the monitor is centred on it: the compositor goes by the window's middle.
+- New `request_position`, used by it and by `wayland_zone_place`: asks for a place and keeps it, so that the compositor's answer is not taken for a
+  move. Without that a window that was normal again before the answer came jumped to the other monitor and back.
+- `item_position`: the place that the compositor reports for a maximized, full-screen or minimized window does not count as the place of the restored
+  one, which is therefore always asked for. A minimized window's reported place is not taken over.
+- `waylanddrv.h` (`struct wayland_surface`): `zone_output_id`, the output of the last request.
+- Needs wexcomp's part (`claude/start-maximized`): a window that was not shown yet may ask for its output and place, and is not centred when it
+  first gets its own size. With an older wexcomp such a window goes to the middle as before.
+- Test: `scripts/wexbuild-root/wayland-start-maximized.sh`, `scripts/start-maximized-probe.c`.
+
+## win32u, winewayland.drv: a maximized window and another monitor (BINT-118, Wine branch `claude/wayland-maximized-moves`, 2026-12-25)
+
+- `dlls/win32u/window.c` (`set_window_placement`): a maximized window that covers its work area stays where it is, whatever maximized position the
+  placement has, as on Windows. It was moved to that position, 0,0 for programs that leave it empty.
+- `dlls/winewayland.drv/window.c` (`wayland_surface_update_state_toplevel`): when a maximized window is on another monitor for Win32, the driver asks
+  for a place there (`wayland_zone_choose_output`), as it asks for the output of a full-screen window.
+- Needs wexcomp's part (`claude/maximized-moves`): a place request for a maximized window maximizes it on the output of that place.
+- Tests: `scripts/wexbuild-root/wayland-start-maximized.sh`; `dlls/user32/tests/win.c` (`test_window_placement_monitors`).
+
+## winewayland.drv: a maximized window with a size of its own (BINT-119, Wine branch `claude/wayland-own-maximized-size`, 2026-12-25)
+
+- `dlls/winewayland.drv/window.c` (`misses_work_area`, `WAYLAND_WindowPosChanged`, `wayland_win_data_get_config`): a maximized window that does not
+  cover its monitor's work area, because of its WM_GETMINMAXINFO or because the program sized it, is not maximized for the compositor, which
+  would stretch or not show it. The rule is win32u's (`update_maximized_pos`), in the window's own pixels. It is looked at when the window
+  changes, not when the work area does, and the rectangle that comes from the compositor's own maximized size counts as covering
+  (`maximized_config_rect`): so a taskbar that hides or a new scale brings no restore and maximize.
+- `WAYLAND_SysCommand`: a maximized window is not moved or sized by the compositor, as in winex11; win32u refuses it then.
+- `wayland_configure_window`: an answer that differs in "maximized" from what was asked for last belongs to an earlier request and is left out; the
+  answer to the last one follows. It took the size or WS_MAXIMIZE from a program that had changed its mind before it read its messages.
+  Only with wexcomp, which answers every request.
+- Test: `scripts/wexbuild-root/wayland-start-maximized.sh`, `scripts/start-maximized-probe.c`.
+
+## winewayland.drv: the place of a host whose program draws its own frame (BINT-123, Wine branch `claude/own-frame-fullscreen`, 2026-12-26)
+
+- `dlls/winewayland.drv/wayland_zones.c` (`item_position`, ours): a place that the compositor reports for a host of a Linux program was ignored, for the shell places those.
+  Now only for hosts with the Windows frame (`WEX_WAYLAND_RESIZE_ENABLE_PROP`, which the shell sets for as long as the host lives). The compositor drags the others itself.
+- `dlls/winewayland.drv/window.c` (`wayland_win_data_get_config`): a maximized window without a caption that covers its monitor counts as full screen. Not for a host
+  (`WEX_WAYLAND_HOST_PROP`) which the shell has not marked as full screen (`WEX_WAYLAND_FULLSCREEN_HOST_PROP`, new in `include/wexwayland.h`): it is maximized (BINT-128).
+- Test: `scripts/wexbuild-root/wayland-own-frame.sh`.
+
 ## twinapi.appcore: the SuspendingOperation has an identity of its own (BXAML-128, Wine branch `claude/suspending-operation`, 2026-12-25)
 
 - `lifecycle.c`: `SuspendingEventArgs` and `SuspendingOperation` were one COM object. .NET ended the application with an `InvalidCastException`. The rule for all WinRT
@@ -13418,3 +13558,336 @@ from the mode; what changes for them is the read-back (users' servers now store 
   descriptor's binding.
 - Tests: advapi32:security `test_stored_sd_confined`, `test_low_integrity_files`, `test_stored_sd_key`,
   `test_low_known_folders`; userenv:userenv (the AC label); `scripts/test_b3_machine_root.sh` (`b3_stored_descriptor_removed`).
+
+## wintrust: the members of a catalog (B70, B74, Wine branch `copilot/known-causes-2`, 2026-12-26)
+
+- `dlls/wintrust/softpub.c` (`SOFTPUB_LoadCatalogMessage`, new `SOFTPUB_VerifyCatalogMember` and `SOFTPUB_HashMember`): `WinVerifyTrust` with
+  `WTD_CHOICE_CATALOG` looks the member up by its tag in the list that the catalog's signature covers and compares its digest: the entry's algorithm, an image
+  without its own signature, a flat file as a whole. A difference, or a digest that cannot be computed (subjects other than images and flat files, flat files of 4 GB and
+  more), is `TRUST_E_BAD_DIGEST`; no tag or no such tag `TRUST_E_NOSIGNATURE`; a file that is not there `CRYPT_E_FILE_ERROR`. A hash that the caller gives stands for
+  the file, as on Windows; one that is not SHA1 needs the catalog administrator context (`hCatAdmin`, new in `include/wintrust.h`). Before, the member was not looked at.
+- `SOFTPUB_HashPEFile` takes an image without a signature of its own when a catalog asks. `SoftpubLoadMessage`: with `WTD_HASH_ONLY_FLAG` every error of the object
+  is `TRUST_E_NOSIGNATURE`, as on Windows.
+- `dlls/wintrust/crypt.c`: `load_member` is what `CryptCATEnumerateMember` did, now shared with `WINTRUST_LoadCatalogMember`. `CryptCATEnumerateAttr`, `CryptCATGetAttrInfo` and
+  `CryptCATGetMemberInfo` were stubs. Members and their attributes belong to the catalog until `CryptCATClose`, as on Windows; before, each enumeration
+  had one structure that the next call changed and the last one freed.
+- Not done: `WTD_HASH_ONLY_FLAG` still looks at the certificate (Windows does not).
+- Test: `wintrust:catalog` (new; passes on Windows 11 in both widths); `tests/uwp/signature/cattrust.c` prints the whole table.
+
+## msi: an elevation broker that is not ready (B51, Wine branch `copilot/known-causes-2`, 2026-12-26)
+
+- `dlls/msi/custom.c` (`msi_install_through_broker`, ours; new `run_through_broker`, `report_broker_refusal`): a request that the broker refuses with
+  `ERROR_NOT_SUPPORTED` is made again each second for up to 15 s, but not after a refusal that may have followed a consent. When it stays so, the
+  log file and a message box say it; none with `/qn` and `/qb-`. New string `IDS_BROKER_REFUSED` (`msi.rc`, `resource.h`).
+
+## services: the failure actions "run a command" and "restart the computer" (B119, Wine branch `copilot/known-causes-2`, 2026-12-26)
+
+- `programs/services/services.c` (`failure_action_callback`, new `run_failure_command`, `expand_failure_command`, `report_failure_reboot`): `SC_ACTION_RUN_COMMAND` starts the
+  service's `FailureCommand` after its delay under the same account as the service (Microsoft's page on `SERVICE_FAILURE_ACTIONS`), with that account's environment and
+  the service's desktop, and with the number of the failure for each `%1%`. `SC_ACTION_REBOOT` writes `RebootMessage` to the log and does not restart the computer.
+- Test: `test_failure_command` in `advapi32:service`.
+
+## dwrite: a variable font at any axis values (B15, Wine branch `copilot/known-causes-2`, 2026-12-26)
+
+- `dlls/dwrite` (`fontfacereference_CreateFontFaceWithSimulations`, new `struct dwrite_var_position`, `opentype_get_var_position`, `opentype_get_var_position_style`): a face reference whose axis values are
+  no named instance's gives a face at that position. The unix side sets it with `FT_Set_Var_Design_Coordinates`, so advances, outlines and bitmaps follow; weight, stretch
+  and style come from the axes. The position is part of the face's identity (the factory's cache, `Equals`). Values are clamped to the axis and the first of two for an axis counts,
+  as on Windows. A face's own reference (`CreateFontFaceWithSimulations`) keeps the instance or the position.
+- Not done: a reference at such values in a font set still is the font itself there; `GetFontAxisValues` and `HasVariations` of a face; metrics that `MVAR` varies.
+- Test: `test_fontface_axis_values` in `dwrite:font`; `tests/uwp/dwrite/varaxes.cpp` prints what Windows does, font sets included.
+
+## user32: LockWorkStation honours DisableLockWorkstation and delegates to wexhost/shell (2026-12-26)
+
+- `dlls/user32/user_main.c` (`LockWorkStation`): no longer returns `ERROR_CALL_NOT_IMPLEMENTED`.
+  Checks `DisableLockWorkstation` (REG_DWORD != 0) under `HKLM` and `HKCU`
+  `Software\Microsoft\Windows\CurrentVersion\Policies\System` and fails with `ERROR_ACCESS_DENIED` when set.
+  Otherwise checks `Shell_TrayWnd` first and posts `WM_HOTKEY` `WEX_IDHK_LOCK` (`0x1ff`, shared via
+  `include/wine/wex_hotkey.h` with `src/dlls/wexshell/systray.c`) without loading `wexhost.dll`. Only when no
+  tray window is present does it load `wexhost.dll` from system32 (`WexPowerCan`/`WexPowerDo`), fail with
+  `ERROR_NOT_SUPPORTED` when locking is unavailable, and run `WexPowerDo(NULL, WEX_POWER_LOCK)` on a detached
+  thread so the call returns at once without adding a second D-Bus client to user32.
+- Test: `dlls/user32/tests/winstation.c` (`test_lock_workstation`), 64- and 32-bit.
+  Not tested against a live LightDM session (none in WSL).
+
+## shell32: Folder Properties counts size, size on disk and contents on a worker thread (2026-12-26)
+
+- `dlls/shell32/shresdef.h`, `dlls/shell32/shell32.rc`: added `IDC_FPROP_CONTAINS_LABEL` / `IDC_FPROP_CONTAINS`
+  and `Size on disk:` (`IDC_FPROP_SIZEONDISK_LABEL` / `IDC_FPROP_SIZEONDISK`) to `IDD_FOLDER_PROPERTIES`, shifting
+  `Created:` and `Attributes:` down cleanly (height 155 -> 185).
+- `dlls/shell32/shlview_cmenu.c`: replaced `(unknown)` and the `TODO` with an iterative background worker thread
+  counting files, folders, logical size and cluster-rounded size on disk for a folder or multiple selected items
+  (`CF_HDROP` count > 1). Posts throttled incremental updates (`WM_APP + 1`) while counting, skips
+  `FILE_ATTRIBUTE_REPARSE_POINT` (does not follow links out of the folder) and unreadable directories. Closing the
+  page sets the stop flag, clears `hwnd` under `cs`, and releases the UI ref without waiting on the thread so a
+  dead network folder cannot freeze closing the dialog. Holds a `shell32` module reference via
+  `GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, ...)` before `CreateThread()` and ends the worker
+  with `FreeLibraryAndExitThread()` (Round 3 C3) so unloading `shell32` while the worker is blocked cannot crash.
+- Note: `docs/UI_BLOCKING.md` referenced by the work order does not exist in this repository.
+- Test: `dlls/shell32/tests/shlview.c` (`test_folder_properties`), 64- and 32-bit.
+- Verified in Round 2 (64- and 32-bit):
+  - Unreadable `000` subfolder owned by root tested as a throwaway ordinary user (`wexpropuser`, removed on
+    cleanup): confirmed `Permission denied`, skipped unreadable subfolder (`1,234 bytes`, `1 File, 1 Folder`,
+    excluded `99,999`-byte `secret.bin`), stayed responsive and closed cleanly.
+  - Hanging subfolder blocked via `LD_PRELOAD` (`open`/`open64`/`openat`/`openat64`/`opendir`/`readdir`/
+    `readdir64`/`getdents64`, confirmed `FREEZE hang_sub` fired on the worker thread): dialog opened in ~152 ms,
+    stayed responsive (`SendMessageTimeoutW(WM_NULL, SMTO_ABORTIFHUNG, 500)` succeeded), closed on `WM_CLOSE`
+    (~1,172 ms), and process exited cleanly (`rc=0`, ~1,261-1,266 ms).
+
+## advapi32: classic Event Log API as client of session 0's EventLog service (step L2, 2026-12-26)
+
+- `dlls/advapi32/eventlog.c`: implemented `OpenEventLogW/A`, `RegisterEventSourceW/A`, `ReportEventW/A`,
+  `ReadEventLogW/A`, `GetNumberOfEventLogRecords`, `GetOldestEventLogRecord`, `CloseEventLog`,
+  `DeregisterEventSource`, `ClearEventLogW/A`, `BackupEventLogW/A`, and `GetEventLogInformation`
+  (including `WEX_EVTLOG_INFORMATION_LEVEL`) over `\\.\pipe\WexSession0\eventlog` using `include/wine/wex_eventlog.h`
+  and the shared pipe helpers in `include/wine/wex_pipe.h` (`wex_pipe_connect`, `wex_pipe_io`).
+  Keeps the old stub behaviour (success without effect / 0 records / EOF) when the service pipe is not present.
+  `RegisterEventSourceW` connects lazily and `ReportEventW` returns `TRUE` (tracing to the `eventlog` channel)
+  when the service is temporarily unreachable. Enforces `WEX_EVTLOG_MAX_*` limits on strings, SIDs, data and reads.
+  Client writes `WXEVLOG1` backup files from `WEX_EVTLOG_STREAM` with CRC32 trailers and handles `ERROR_RETRY`
+  on `ClearEventLogW` (up to 8 retries, then mode 2). `ReadEventLogA` buffers unread UTF-16 records so retries
+  after `ERROR_INSUFFICIENT_BUFFER` do not lose sequential position. `OpenBackupEventLogW` validates the
+  `WXEVLOG1` version-1 header and rejects corrupt files with `ERROR_EVENTLOG_FILE_CORRUPT`. Round 3 fixes:
+  preserves the backup file on a transport error after `WEX_EVTLOG_CLEAR` is sent (C2), and disconnects the pipe
+  on `ERROR_OUTOFMEMORY` after sending a request so an unread reply cannot desynchronize subsequent calls (S2).
+- Service-side (`dlls/wevtsvc/wevtsvc.c`, Round 2):
+  - `do_open`: `OpenEventLog` resolves source names to their owning log via `source_log()` when the name is not
+    a log key (`is_log_name()`); `log_rights()` runs **after** resolution so opening a `Security` source without
+    `SeSecurityPrivilege` fails with `ERROR_ACCESS_DENIED`. `source_log()` falls back to the log itself when the
+    source names an existing log key (fixing `RegisterEventSourceA(NULL, "Wine")`), keeping `Security` denied.
+  - `do_report`: allows `ReportEvent` on an `OpenEventLog` handle only when both the opened log handle and
+    `RegisterEventSource` for `h->source_name` grant `RIGHT_WRITE`; normalizes unknown event types (such as
+    `0x20`) to `EVENTLOG_SUCCESS` as Vista/Win10+ do.
+  - `evt_build_record`, `ServiceMain`: stores `GetComputerNameExW(ComputerNameDnsFullyQualified)` (buffer 256,
+    NetBIOS fallback), always sets `rec->UserSidOffset = sid_offset`, 8-byte aligns offsets (and ANSI `off` in
+    `dlls/advapi32/eventlog.c`), and emits `EVENT_EventlogStarted` (`0x80001775` / code `6005`, source `EventLog`,
+    24-byte payload) once per service start.
+- Client fix (`dlls/advapi32/eventlog.c`): moved `evtlog_trace_strings()` in `ReportEventW` after handle and
+  `wNumStrings > WEX_EVTLOG_MAX_STRINGS` validation (fixing a crash with exit code 5 / `0xc0000005` that had
+  masked the end of `test_wex_eventlog_client()`).
+- Test: `dlls/advapi32/tests/eventlog.c` (`test_wex_eventlog_client`), fixed the `too_many[]` array for the
+  `WEX_EVTLOG_MAX_STRINGS + 1` check and added Security-source resolution, `SeSecurityPrivilege` no-write, and
+  read-only `CustomSD` tests; 64- and 32-bit pass (`526`/`533` tests: 67 `todo_wine` successes, only 2 real
+  failures at `eventlog.c:1413, 1478` where upstream expects short NetBIOS name vs FQDN at line 1028).
+  `NotifyChangeEventLog` and full `OpenBackupEventLog` record reading remain unimplemented.
+
+## server, win32u, wow64win, user32, taskmgr: GetGuiResources without per-object server calls (2026-12-26)
+
+- Protocol change (additions at the end of `server/protocol.def` only; bumps `SERVER_PROTOCOL_VERSION` via
+  `tools/make_requests`, regenerating `include/wine/server_protocol.h`, `server/request_handlers.h`, and
+  `server/request_trace.h`):
+  - `get_gui_resources`: takes a process handle (checked with `PROCESS_QUERY_LIMITED_INFORMATION`) and `flags`
+    (`GR_GDIOBJECTS`, `GR_USEROBJECTS`, `GR_GDIOBJECTS_PEAK`, `GR_USEROBJECTS_PEAK`); returns `count`.
+  - `set_gdi_handles_addr` (replaces Round 1's `set_gdi_resource_count`): registers the calling process's
+    `unsigned int[2]` (`{ current, peak }`) address on the unix side once per process (validated non-null,
+    4-byte aligned, no overflow).
+- `server/process.h`, `server/process.c`, `server/user.c`: replaced `gdi_handles`/`gdi_handles_peak` with
+  `client_ptr_t gdi_handles_addr`; explicitly zeroed `user_handles`, `user_handles_peak`, and `gdi_handles_addr`
+  in `create_process` (fixing Round 1's `0x55555555` uninitialized `alloc_object` fill). `get_gui_resources`
+  reads `{ current, peak }` with `read_process_memory_vm_only()` (`process_vm_readv` only, never flipping
+  `not_supported` or falling back to ptrace; Round 3 C1) only on demand, returning 0 on a GDI-less, exiting, or
+  unreadable target without waiting. `user_handle_dec()` saves/restores `get_error()` around
+  `get_process_from_id()` (Round 3 S1) so freeing a handle after its owner exits never clobbers the reply status
+  with `STATUS_INVALID_CID`.
+- `dlls/win32u/gdiobj.c`: keeps `static unsigned int gdi_res_counts[2]` updated under `gdi_lock` with zero
+  server calls in `alloc_gdi_handle` / `free_gdi_handle`; calls `set_gdi_handles_addr` once in
+  `init_gdi_shared()` before the WoW64 early return.
+- `programs/taskmgr/taskmgr.c`, `programs/taskmgr/taskmgr.rc`: removed the forced `FALSE` override and
+  `WS_DISABLED` flags on `IDC_USEROBJECTS` and `IDC_GDIOBJECTS` so the two columns are enabled and show values.
+- Tests: `dlls/user32/tests/resource.c` (`test_GetGuiResources`, `test_GetGuiResources_cross_process` with
+  `PROCESS_QUERY_LIMITED_INFORMATION`), 64- and 32-bit (`171 tests, 0 failures`). Verified 1,000,000 brush
+  create/delete benchmark matches `f0ba712a` (64-bit ~121 ms vs ~72.2 s in Round 1; 32-bit ~245 ms vs ~72.0 s
+  in Round 1), pure non-GDI child returns 0, `SIGSTOP`-stopped process reads immediately without waiting, and
+  Task Manager displays live USER/GDI counts.
+
+## kernel32: WTSGetActiveConsoleSessionId shares WTSEnumerateSessionsW (2026-12-26)
+
+- `dlls/kernel32/process.c` (`WTSGetActiveConsoleSessionId`): no longer returns `Peb->SessionId` directly as a stub;
+  loads `wtsapi32.dll` from system32 once (caching the handle and function pointers via
+  `InterlockedCompareExchangePointer`, Round 3 N) and calls `WTSEnumerateSessionsW` (the single implementation
+  backed by `session0_sessions` / `wexhost`'s `WexConsoleSession`), returning the session id of the active
+  `"Console"` entry or `0xFFFFFFFF` when none is active.
+- Test: `dlls/kernel32/tests/process.c` (`test_session_info`), 64- and 32-bit (`3430 tests, 0 failures`).
+  Not tested from session 0 against a live logind seat0 session (plain prefix in WSL).
+
+## winepulse.drv: WoW64 thunks for endpoint volume functions (2026-12-26)
+
+- `dlls/winepulse.drv/pulse.c`: added `pulse_wow64_get_endpoint_volume` and `pulse_wow64_set_endpoint_volume`
+  and wired them into `__wine_unix_call_wow64_funcs[]` (replacing the last two `pulse_not_implemented` slots).
+  The preceding six `pulse_not_implemented` slots are MIDI/aux functions unimplemented on 64-bit as well.
+- Built `dlls/winepulse.drv/winepulse.so` cleanly (`C_ASSERT` on table size passed).
+- Verified at runtime (Round 2) against a private `pulseaudio` server with a null sink (`wexnull`, own
+  `XDG_RUNTIME_DIR` under `mktemp -d`, no system service): 64-bit and 32-bit `IAudioEndpointVolume`
+  get/set/mute matched `pactl` readback (`0.50/0` -> 64-bit `0.37/1` -> `37% yes` -> 32-bit `0.63/0` ->
+  `63% no` -> 32-bit `0.25/1` -> `25% yes` -> 64-bit readback `0.25/1`).
+
+## windows.storage: picker SettingsIdentifier folder memory and ViewMode (2026-12-26)
+
+- `dlls/windows.storage/pickers.c`:
+  - `SettingsIdentifier`: persists the last picked folder per application (exe basename + FNV-1a hash of the
+    lowercased full path) and sanitized identifier under `HKCU\Software\Wine\Windows.Storage\Pickers\<app>\<id>`
+    (`LastFolder`, REG_SZ). On subsequent picks with that identifier, if the saved folder still exists as a
+    directory, calls `IFileDialog_SetFolder` (taking precedence over `SuggestedStartLocation`, as documented for
+    `SettingsIdentifier`; measured on documentation only, no Windows binary).
+  - `ViewMode`: for `FileOpenPicker` and `FolderPicker`, advises an `IFileDialogEvents` listener whose first
+    `OnFolderChange` queries `IID_IFolderView` through `IServiceProvider` and calls `SetCurrentViewMode` with
+    `FVM_THUMBNAIL` or `FVM_LIST`.
+- Test: `dlls/windows.storage/tests/storage.c` (`test_Pickers`), 64- and 32-bit (`1891 tests, 0 failures`).
+  Visual Thumbnail/List rendering and reopening in the remembered folder across a second dialog were not checked
+  separately beyond verifying persistence and running both pickers with `PickerViewMode_Thumbnail`.
+
+## windows.graphics: DisplayInformation events on view window changes (2026-12-26)
+
+- `dlls/windows.graphics/display.c`: stored handler lists for `OrientationChanged`, `DpiChanged`,
+  `StereoEnabledChanged`, and `ColorProfileChanged` with `add_*`/`remove_*` (ref-counted, token-tracked).
+  Subclasses the view's `CoreWindow` HWND (`display_info_wndproc`) and tracks `last_dpi`, `last_orientation`, and
+  `last_monitor`; on `WM_DPICHANGED`, `WM_DISPLAYCHANGE`, `WM_MOVE`, `WM_WINDOWPOSCHANGED`, or `WM_SETTINGCHANGE`,
+  checks for changes and invokes snapshotted `AddRef`'d handlers directly on the view window's thread. Restores the
+  original window proc on `WM_NCDESTROY`.
+- Test: `dlls/windows.graphics/tests/graphics.c` (`test_DisplayInformationEvents`), 64- and 32-bit
+  (`27 tests, 0 failures`). Physical monitor switch / rotation and `StereoEnabledChanged` / `ColorProfileChanged`
+  triggers were not tested (no multi-monitor or color profile source in Xvfb).
+
+## Shared WinRT headers and dead code removal (Wine branches `copilot/shared-winrt` and `claude/shared-winrt`, 2026-12-26)
+
+Four static-function headers under `include/wine/` replace duplicated implementations across our WinRT modules (no new library; listed in `include/Makefile.in`, without which no makefile can be made); stock `dlls/windows.media.speech/vector.c` is unchanged.
+
+- `include/wine/winrt_vector.h` (`75bea896`): `IVector<T>`, `IVectorView<T>`, `IIterable<T>`, `IIterator<T>` for `HSTRING` (`WINRT_VECTOR_HSTRING`) and `IInspectable`-compatible interfaces (`WINRT_VECTOR_INSPECTABLE`), keyed by `struct winrt_vector_iids`. Used by `dlls/windows.ui/vector.c`, `dlls/windows.applicationmodel/vector.c`, `dlls/windows.storage/vector.c`, `dlls/appxdeploymentclient/vector.c`, `dlls/windows.security.authentication.web.core/vector.c`, and the vector part of `dlls/windows.ui.input.inking/collections.c`. Fixes `IIterator::GetMany` (now advances the index by items written), `IVectorView`/`IVector::GetMany` at `start == size` (`S_OK` with count 0; `E_BOUNDS` only for `start > size`), `InsertAt` bounds check, `SetAt` AddRef-before-Release, `RemoveAtEnd` on empty vector (`E_BOUNDS`), and `HSTRING` `IndexOf` content comparison.
+  - Left outside: `twinapi.appcore/hstring_vector.c` and `jumplist_vector.c` (own `CRITICAL_SECTION`, live-vector iterator, `GetIids`/`GetRuntimeClassName`, already advance `GetMany` and return `S_OK`/0 at end); `windows.media.playback.mediaplayer/playbacklist.c` (lock, `VectorChanged` events, parallel shuffled array, `E_CHANGED_STATE` invalidation, duplicate rejection; no `windows.media/playbackitem.c` exists); `windows.globalization/collation.c` (embeds `IVectorView`/`IIterable` in `CharacterGroupings` with locale state, already implements `GetMany` properly).
+- `include/wine/winrt_map.h` (`f5ab57e6`): extracted from `dlls/wintypes/map.c` (with `WINRT_MAP_MULTI_THREADED` guarding the `SRWLOCK` observable wrapper). Used by `dlls/wintypes/map.c` and `dlls/windows.applicationmodel/map.c` (which dropped its unused `multi_threaded_map_create`). Brings the later `wintypes` repairs (`GetMany` cap/advance, NULL values, deferred entry release, serial check) to `windows.applicationmodel`. `IMapView::Split` gives no views (`S_OK`, both NULL): measured on Windows 11 26100 for views of a `PropertySet`, a `ValueSet` and a `StringMap` of 0 to 5 entries.
+- `include/wine/winrt_async.h` (`d37db4ea`): already-completed `IAsyncAction` (`WINRT_ASYNC_ACTION`), `IAsyncOperation<HSTRING|interface>` (`WINRT_ASYNC_VALUE`), and `IAsyncOperation<UINT32>` (`WINRT_ASYNC_U32`). Used by `twinapi.appcore/async_action.c`, `async_status.c`, `async_value.c`, `graphicscapture/access.c`, `windows.storage.applicationdata/applicationdata.c`, and `windows.ui/accountssettings.c`. As measured on Windows 11 26100 with finished operations of `DataPackageView`, `StorageFile`, `InMemoryRandomAccessStream`, `Launcher` and `JumpList`: `put_Completed` calls the handler at once on the calling thread and does not keep it; it works once (`E_ILLEGAL_DELEGATE_ASSIGNMENT` after that), and NULL is accepted and counts as that one call; `get_Completed` gives NULL. After `Close`, `Close` and `Cancel` still succeed and everything else gives `E_ILLEGAL_METHOD_CALL` (`get_Id` stores the id all the same). The action of `ThreadPool.RunAsync` is another implementation (NULL is `E_POINTER`). `GetRuntimeClassName` has no trailing NUL in its length. (`windows.applicationmodel/fulltrust.c` runs on a threadpool thread and stays outside.)
+- `include/wine/winrt_events.h` (`c0f694ef`): `EventRegistrationToken` list with optional tag filtering, snapshot-under-lock / invoke-without-lock (agile references are resolved without the lock too: that may call the thread the handler belongs to, which may be waiting for the lock), `CRITICAL_SECTION` and `SRWLOCK` wrappers, and optional `IAgileReference` wrapping (`WINRT_EVENTS_AGILE`). Used by `twinapi.appcore/core_view.c`, `windows.media.playback.mediaplayer/handlers.c` (and `private.h`), `coremessaging/dispatcher.c` (fixes `event_handlers_add` returning `HRESULT` instead of silently returning `S_OK` on OOM), `windows.applicationmodel/appservice.c`, `windows.storage/query.c`, `wpnapps/toast.c`, and `windows.ui.input.inking/collections.c`. (No `windows.media/handlers.c` exists; `inking` has one event-handler list in `collections.c`.)
+- Tests: `windows.ui:accountssettings` (`check_completed_action`), `wintypes:wintypes`, `windows.storage:storage`, `windows.ui.input.inking:inking`, `windows.applicationmodel:resources`; the tests of all converted modules pass in both widths.
+- `src/dlls/wexshell/desktop.c`: removed ~2,284 lines of dead code copied from `programs/explorer/desktop.c`.
+
+## Classes the Microsoft Store asks for when it starts (Wine `claude/store-classes-2`)
+
+They say what is true on this system: no account of the Store, no installation under way, no S mode, the one user of the session. What only the Store's
+servers know, and everything that would install, download, buy or set an account, is `E_NOTIMPL`. Nothing here reaches a server or a licence.
+
+- `dlls/installservice` (new): `Windows.ApplicationModel.Store.Preview.InstallControl.AppInstallManager` (`IAppInstallManager` to `7`) and `AppInstallOptions`. The lists of installations are
+  empty; `StartAppInstallAsync`, `StartProductInstallAsync`, `UpdateAppByPackageFamilyNameAsync`, `Restart`, `Cancel`, `Pause`, the entitlements and the questions whether a product may be
+  installed or applies are `E_NOTIMPL` in all their forms. A search for updates ends with an error (`E_NOTIMPL` as the result of the operation), because nobody looks, and "none found" would tell the user that everything is up to date. `AutoUpdateSetting` is "disabled" and cannot be set; `AcquisitionIdentity` keeps what was set, in the object only. `IsStoreBlockedByPolicyAsync` does not look at the policy `RemoveWindowsStore` yet.
+  `ItemCompleted` and `ItemStatusChanged` take handlers and are never raised.
+- `dlls/windows.applicationmodel.store` (new): `Windows.ApplicationModel.Store.Preview.StoreConfiguration`: no web account, no purchase policy, no manufacturer's data, nothing can be pinned; every setter is `E_NOTIMPL`. The policy `RequirePrivateStoreOnly` is not looked at yet.
+- `dlls/windows.security.integrity` (new): `Windows.System.Profile.WindowsIntegrityPolicy`: not in S mode, as Windows 11 26300 answers when it is not.
+- `dlls/windows.applicationmodel/packagecatalog.c` (new): `PackageCatalog`. Its handlers are kept, but its events are not raised yet when a package is installed or removed; adding and removing
+  optional and resource packages is `E_NOTIMPL`.
+- `dlls/twinapi.appcore`: `User.FindAllAsync` in its three forms (`user.c`); `UserPicker` (`user_picker.c`, `IsSupported` is false as on a Windows 11 desktop); the arguments of a launch are agile (`core_view.c`).
+- `dlls/windows.security.authentication.web.core/manager.c`: `FindAccountProviderAsync` for a user (`IWebAuthenticationCoreManagerStatics2`); the only user is that of the process.
+- `include/wine/winrt_vector.h`: lists of objects tell their interfaces, their trust level and, when the module gives the name of the elements' class (`type`), their own class name, as measured on Windows 11
+  26100 with the list of `User.FindAllAsync` (Windows lists `IWeakReferenceSource` besides, which ours do not have).
+- `include/wine/winrt_async.h`: one finished operation for every kind of result, now with booleans; the separate one for numbers (`WINRT_ASYNC_U32`) is gone.
+- Tests: `installservice:install` and `windows.applicationmodel.store:store` (on Wine only: on Windows they would change settings of the Store and start real updates), `windows.security.integrity:integrity`, `twinapi.appcore:twinapi` (`check_user_find_all`, `test_UserPicker`),
+  `windows.applicationmodel:model`, `windows.security.authentication.web.core:web_core`.
+
+## Packaged applications by name (Wine `claude/apps-folder`)
+
+`dlls/shell32/shlexec.c`: `ShellExecuteEx` starts `shell:AppsFolder\ID`, a packaged application by its application user model id, through `IApplicationActivationManager`; an elevated caller's application is
+started by the shell, as with any activation. `explorer.exe shell:AppsFolder\ID` works by it, which is what the entries of the Start menu are (`uwp/START_MENU.md`). An application that does not exist, or any
+without UWP compatibility, is `ERROR_FILE_NOT_FOUND` with `SE_ERR_FNF`, as Windows 11 26100 answers for an unknown one; a verb other than "open" is `ERROR_NO_ASSOCIATION` ("runas" would start it without
+elevation and say it had worked); no process handle is given back. The folder itself has no listing, and
+`SHParseDisplayName` does not know it. Test: `dlls/shell32/tests/shlexec.c` (`test_apps_folder`).
+
+## win32u: bitmaps in menus that the visual style draws, and the DPI of such menus (B402, branch `claude/b402-themed-menu`, 2026-12-26)
+
+Measured on Windows 11 at 96 DPI with `scripts/menu-bitmap-probe.c` (80 menus of its own; the same numbers in each run).
+
+- `dlls/win32u/menu.c`, `menu_dpi`: the distances follow the system's DPI, as the menu's font and metrics do. `get_thread_dpi` is 0 in a program that is aware of each
+  monitor's DPI, and so was every distance: no room for check marks and arrows, rows without space, in all menus of such a program.
+- `is_themed_popup_menu`: a menu with an item that the program draws (`MF_OWNERDRAW`), or only its bitmap (`HBMMENU_CALLBACK`), is not drawn by the style at all, as on Windows: plain
+  colours, and the places these items have always had. So are our Start menus. A menu with a brush of its own stays plain too; on Windows the style draws that one (not changed here).
+- `calc_themed_menu_column`: bitmaps and check marks share one column, on its right side, as wide as the widest bitmap and at least as a check mark (16). A checked item with a bitmap
+  shows the bitmap, with `MNS_CHECKORBMP` the check mark. With `MNS_NOCHECK` there is no column: bitmaps are not shown, and the text starts at 7. The rows are 4 higher than the text
+  or 6 higher than the bitmap. The marks of the system menu are as big as a check mark.
+- Without the style: with `MNS_CHECKORBMP` the text starts behind a bitmap that is wider than a check mark; it stood on it. In system menus it moves a few pixels to the right for that.
+- `dlls/wow64win/user.c` (`NtUserThunkedMenuItemInfo`): `HBMMENU_CALLBACK` is -1 for a 32-bit program too. It arrived as another number, and the program was never asked to draw.
+- Test: `test_themed_popup_menus` in user32 `menu` (64 and 32 bit, with and without DPI awareness), `scripts/wexbuild-root/x11-themed-menus.sh`.
+- The longest text belongs to an item without a bitmap: with the style there is room for it. Without the style there is not, on Windows either: the text starts behind the bitmaps of
+  the others, that is not counted in the width, and its end is cut off or reaches into the short cuts. Kept, in the test and the probe.
+- Not done: bitmaps with an alpha channel are copied, not blended.
+
+## user32: which image of an icon is taken, and how it is scaled (B402, branch `claude/b402-themed-menu`, 2026-12-26)
+
+At 120 and 144 DPI the pictures of programs were coarse: their icons have images of 16, 32 and 48 pixels, and 24 were made of the one of 16 by doubling some pixels.
+Measured on Windows 11 with `scripts/icon-pick-probe.c`, which makes its icons itself (34 kinds, 13 sizes); the same choice here now in each case, and the same pixels for images of 32 bits.
+
+- `dlls/user32/cursoricon.c`, `CURSORICON_FindBestIcon`: size and depth count together. An image costs its distance in pixels, width and height each, twice that if it has to be made larger,
+  and twice each bit of colour it lacks; the cheapest is taken, for the same cost the better depth, then the first. Before, the nearest size won with any depth, and of 16 and 32
+  the first one for 24. So 24 comes from 32, 40 from 48, and an image of the right size with few colours loses against a good one that is not much larger.
+- `icon_entry_depth` (new): the depth is what the directory tells, also in an .ico file (it was the image's own header there): the number of colours goes before the bits, and an entry
+  without both, as some tools write it, counts as 8 bits.
+- `scale_icon_bits` (new): an icon of 32 bits is scaled linearly, each channel for itself (`LoadImage`, `CreateIconFromResourceEx`, `PrivateExtractIcons`, and `CopyImage` for every depth).
+  Images of fewer bits lose or double pixels, as on Windows; ours also mixed the bits of neighbours. Cursors are as before. `DrawIconEx` drops pixels here and on Windows: load the size
+  that is drawn.
+- `CURSORICON_GetFileEntry`: a size of 0 in an .ico file is 256, as it was for resources.
+- `programs/regedit/treeview.c`, `listview.c`: image lists of 32 bits. They had 16 colours, and a scaled picture has more.
+- Tests: `test_icon_image_choice`, `test_icon_scaling` in user32 `cursoricon`.
+- Not the same as Windows: which columns are left out when an image of fewer than 32 bits is scaled, and in `DrawIconEx` (gdi's choice, by one column).
+- Not scaled linearly: images of 32 bits with `BI_BITFIELDS`; they go through `StretchDIBits`, and their alpha bitmap with gdi's default stretch mode.
+
+## appxdeploymentclient: the options and the errors of an installation (BXAML-138, Wine branch `claude/package-updates-wine`, 2026-12-26)
+
+`dlls/appxdeploymentclient` (`stage.c`, `package.c`, `private.h`): `ForceUpdateFromAnyVersion`, `ForceApplicationShutdown` and `ForceTargetApplicationShutdown` are passed on to `wexappx`, and its exit
+code, one of the deployment errors, is what the operation ends with (a higher version is installed, the package is in use, other contents, a conflict) instead of `ERROR_INSTALL_FAILURE` for each of them.
+The Stage calls put a package beside an installed version, the Add calls in its place. Provisioning a package that is provisioned is still a success; now because `wexappx` says so, not by its text.
+What Windows does: `uwp/PACKAGE_UPDATES.md`. Test: `tests/uwp/appmenu/test-updates.sh`.
+
+## server: a closed desktop is not the input desktop any more (BXAML-139, Wine branch `claude/input-desktop-retired`, 2026-12-26)
+
+`server/winstation.c` (`create_desktop`): the server closes a desktop without users after a second and takes its name away; while handles keep it, it stayed the input desktop, and the next desktop of
+that name got no input. A new desktop now takes the place of an input desktop without a name. Neither may be a secure one: the secure desktop gets and gives the input by a switch only.
+Follows from the rule that input is accepted for the input desktop only. Test: `tests/environment/input-after-last-program.sh`.
+
+## win32u: a program that may not open the table of the windows (B399, Wine branch `claude/session-table-denied`, 2026-12-26)
+
+`dlls/win32u/winstation.c`, `window.c`, `driver.c`, `win32u_private.h`: the shared session section was opened anew for each block, with the token of the thread that happened to need it, and a refusal left the
+pointer to it NULL. Now it is opened once and the handle is kept (protected from being closed); when the thread impersonates somebody who may not open it, the process's own token is tried, and so for
+the display driver. The thread gets its token back, or the process ends. A process that may not open the section keeps an empty table, in which every window handle is invalid; it is looked for again as long as it was not the process's own token that was refused. The wait for the desktop's process, during
+which the thread serves messages, is in `load_display_driver` now and never runs with the process's token. The refusal of a thread that impersonates at identification level (elevation on) is
+`STATUS_BAD_IMPERSONATION_LEVEL` and treated alike; that status was not seen in a test yet. Test:
+`tests/environment/window-table-denied.sh` (user32 has to be loaded late, so it is none of user32's own tests).
+
+## wintypes: the full-trust application contract is present (BXAML-141, Wine branch `claude/fulltrust-contract`, 2026-12-26)
+
+`dlls/wintypes/main.c`: `Windows.ApplicationModel.FullTrustAppContract` is in the list of `ApiInformation.IsApiContractPresent`, with version 1, the one of the methods `FullTrustProcessLauncher` has here.
+Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
+
+## sppc, slc: license files are accepted and discarded (B217, Wine branch `claude/b217-licence-files`, 2026-12-26)
+
+- `dlls/sppc/sppc.c`, `sppc.spec`: `SLInstallLicense` was a stub without code, and Office 2024's setup ended there. It checks its arguments, returns a new file id and
+  discards the file: nothing is parsed, stored or logged but the size. The owner decided so on 2026-12-26; it is the one exception to "no licensing back end in Wine" (B56).
+- `SLGetSLIDList`, `SLConsumeRight`, `SLSetAuthenticationData` and `SLLoadApplicationPolicies` check their arguments and return E_NOTIMPL. Setup calls the first, Word and
+  Excel the others at every start, and a call to a stub without code ends the program. `SLUninstallLicense` returns SL_E_LICENSE_FILE_NOT_INSTALLED and `SLUnloadApplicationPolicies` SL_E_APPLICATION_POLICIES_NOT_LOADED: there is never anything to remove.
+- What a user sees: Office installs, shows "Unlicensed Product" and only lets one view files (seen with Office LTSC 2024 32-bit on an installed
+  machine of batch 1272 with these DLLs, 2026-12-26; the run is in row B217).
+- No function reports a license, a right, a policy or a key. `SLGetLicensingStatusInformation` answers SL_E_RIGHT_NOT_CONSUMED as before.
+- `dlls/slc/slc.spec`: `SLInstallLicense`, `SLUninstallLicense`, `SLGetSLIDList` and `SLConsumeRight` are forwarded to `sppc`. The documentation names `slc.dll` for the
+  other three too, but Windows 11 exports them from `sppc.dll` only (measured on 26300, 64-bit), and so does Wine. `include/slpublic.h`, `slerror.h`: their declarations.
+- Everything is from Microsoft's public documentation, the names of the calls that Office was seen to make, and the answers it was seen to start with. Test: `test_license_files` in `dlls/slc/tests/slc.c`, on Wine
+  only: on Windows the calls would change the machine's license store.
+
+## gdi32: a page for a printer that was only just added (batch 1276, 2026-12-26)
+
+- `dlls/gdi32/dc.c` (`CreateDCW`, `find_new_printer`): the driver's name comes from `[devices]`, which winspool writes when it reads the list of
+  printers. It did so while it was loaded, which held up the shell (list_printers, batch 1275); since then it does at the first call. A program that
+  prints on a new printer without looking at the list before got no device context (error 126). When the name is not found and the device is no
+  display, the printer is opened once, which makes winspool read the list, and the name is looked up again.
+- Test: `scripts/printers-check.sh`, "a page for it", with a printer that another program has added.
+
+## wine.inf, user32: Media Player and WordPad are found by name, no junk handles from ExtractIconEx (BINT-141, branch `claude/looks-1275`, 2026-12-26)
+
+- `loader/wine.inf.in`: section `[AppPaths]`, `wmplayer.exe` and `wordpad.exe` under `HKLM\...\App Paths`. It is
+  not in `[BaseWow64Install]`: both registry views share that key, and the 32-bit pass, which comes second, would enter the 32-bit programs.
+  A difference from Windows, on purpose: a 64-bit Windows 11 (26300) registers the 32-bit Media Player (`%ProgramFiles(x86)%`), and no
+  WordPad, which it no longer has. Here the 64-bit programs start.
+- `dlls/user32/exticon.c` (`PrivateExtractIconExW`): with one large and one small icon asked for, the two handles start as NULL. For a file or an
+  icon that is not there the caller got two uninitialized values.
+- Test: `scripts/wexbuild-root/x11-start-looks.sh`.
+
+## Small things found by hand on batch 1275 (batch 1276, 2026-12-26)
+
+- `dlls/shell32/dialogs.c`, `shell32.rc`, `shresdef.h` (`IDS_RUNDLG_NOT_FOUND`, 206): the Run dialog names what it does not find, in the message and as its title,
+  where it said only "File not found". Other errors are shown as before.
+- `loader/wine.inf.in`, `[MscFiles]`: `services.msc` and `lusrmgr.msc`, consoles of their own in the window of Computer Management (`src/dlls/compmgmt`, `src/programs/mmc`).
+- `dlls/wevtsvc/wevtsvc.c` (`is_log_name`): `EventLog\Parameters` is the service's own key and no log. Event Viewer does not show it either.
+- Tests: `scripts/eventvwr-check.sh` for the consoles and the logs.

@@ -1945,6 +1945,21 @@ static void draw_icon_tinted(HDC hdc, HICON icon, int x, int y, int size, COLORR
     if (info.hbmMask) DeleteObject(info.hbmMask);
 }
 
+/* Names on the desktop are white with a shadow, which stays readable on any wallpaper. In high contrast, and on a light
+ * desktop colour without a wallpaper, they are black or white, whichever the desktop colour asks for, without a shadow.
+ * In high contrast they also stand on the desktop colour, for a wallpaper set there. */
+static BOOL label_has_shadow(COLORREF *text, BOOL *box)
+{
+    HIGHCONTRASTW contrast = { sizeof(contrast) };
+    COLORREF desk = GetSysColor(COLOR_DESKTOP);
+    BOOL light = GetRValue(desk) * 299 + GetGValue(desk) * 587 + GetBValue(desk) * 114 > 160 * 1000;
+
+    *box = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) && (contrast.dwFlags & HCF_HIGHCONTRASTON);
+    if (wex_safe_mode()) *box = light = FALSE;
+    *text = light && (*box || !g_desktop_view.hbm_wallpaper) ? RGB(0, 0, 0) : RGB(255, 255, 255);
+    return !*box && *text;
+}
+
 static void draw_desktop_item(HDC hdc, DESKTOP_ITEM *item, HFONT font, HFONT underline_font, BOOL hovered)
 {
     RECT icon_rc, label_rc, text_rc;
@@ -1982,12 +1997,18 @@ static void draw_desktop_item(HDC hdc, DESKTOP_ITEM *item, HFONT font, HFONT und
     }
     else
     {
-        /* labels on the desktop have a shadow so they stay readable on any wallpaper */
         RECT shadow_rc = text_rc;
-        OffsetRect(&shadow_rc, 1, 1);
-        SetTextColor(hdc, RGB(0, 0, 0));
-        DrawTextW(hdc, item->display_name, -1, &shadow_rc, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
-        SetTextColor(hdc, RGB(255, 255, 255));
+        COLORREF color;
+        BOOL box, shadow = label_has_shadow(&color, &box);
+
+        if (box) FillRect(hdc, &text_rc, GetSysColorBrush(COLOR_DESKTOP));
+        if (shadow)
+        {
+            OffsetRect(&shadow_rc, 1, 1);
+            SetTextColor(hdc, RGB(0, 0, 0));
+            DrawTextW(hdc, item->display_name, -1, &shadow_rc, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
+        }
+        SetTextColor(hdc, color);
         DrawTextW(hdc, item->display_name, -1, &text_rc, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
     }
     SelectObject(hdc, old_font);
@@ -3412,6 +3433,22 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
     }
 }
 
+/* Programs that read the printers in the registry or win.ini, without a call into winspool, need them listed there. The first call of
+ * winspool that wants printers does it otherwise, so nothing waits for CUPS here, and a machine without it is done at once. */
+static DWORD CALLBACK list_printers(void *arg)
+{
+    BOOL (CDECL *sync_printers)(void);
+    HMODULE winspool;
+    int i;
+
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    if (!(winspool = LoadLibraryW(L"winspool.drv"))) return 0;
+    if ((sync_printers = (void *)GetProcAddress(winspool, "__wine_cups_sync_printers")))
+        for (i = 0; !sync_printers() && i < 2; i++) Sleep(31000);   /* winspool asks again after 30 s at the earliest */
+    FreeLibrary(winspool);
+    return 0;
+}
+
 HWND desktop_view_create(HWND parent_desktop, int width, int height)
 {
     USEROBJECTFLAGS uof;
@@ -3495,6 +3532,13 @@ HWND desktop_view_create(HWND parent_desktop, int width, int height)
     /* A cold icon cache may take longer than a refresh. Give the first
      * paint a longer but bounded chance to contain all the local icons. */
     refresh_desktop(1000);
+    if (g_desktop_view.hwnd)
+    {
+        static LONG listed;
+        HANDLE thread;
+
+        if (!InterlockedExchange(&listed, 1) && (thread = CreateThread(NULL, 0, list_printers, NULL, 0, NULL))) CloseHandle(thread);
+    }
     return g_desktop_view.hwnd;
 }
 

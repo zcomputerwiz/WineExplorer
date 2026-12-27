@@ -333,6 +333,24 @@ HICON shellres_icon(int id, int size)
     return icon;
 }
 
+void shellres_draw_icon(HDC hdc, int x, int y, HICON icon, int size)
+{
+    HICON scaled = NULL;
+    ICONINFO info;
+    BITMAP bitmap;
+
+    if (GetIconInfo(icon, &info))
+    {
+        if (info.hbmColor && GetObjectW(info.hbmColor, sizeof(bitmap), &bitmap) &&
+            (bitmap.bmWidth != size || bitmap.bmHeight != size))
+            scaled = CopyImage(icon, IMAGE_ICON, size, size, 0);
+        if (info.hbmColor) DeleteObject(info.hbmColor);
+        DeleteObject(info.hbmMask);
+    }
+    DrawIconEx(hdc, x, y, scaled ? scaled : icon, size, size, 0, NULL, DI_NORMAL);
+    if (scaled) DestroyIcon(scaled);
+}
+
 HBITMAP shellres_bitmap(const WCHAR *module, int id, int fallback_id)
 {
     HMODULE pack;

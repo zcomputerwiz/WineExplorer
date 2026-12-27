@@ -230,63 +230,49 @@ static void get_display_user_name(WCHAR *buf, DWORD count)
 
 /* --- Helpers for Loading Shell and System Icons --- */
 
+/* an icon of a file in the size it will be drawn in, at any DPI (ExtractIconExW only knows the system's two sizes) */
+static HICON extract_icon(const WCHAR *file, int index, int size)
+{
+    HICON icon = NULL;
+
+    if (PrivateExtractIconsW(file, index, size, size, &icon, NULL, 1, 0) != 1) return NULL;
+    return icon;
+}
+
 static HICON load_shell_icon(int index, int size)
 {
-    HICON hLarge = NULL;
-    HICON hSmall = NULL;
-    UINT count;
+    HICON icon = index < 0 ? shellres_icon(-index, size) : NULL;
 
-    if (index < 0)
+    return icon ? icon : extract_icon(L"shell32.dll", index, size);
+}
+
+/* Where a program given by its name is: on the search path or, like Media Player and WordPad, registered under App Paths */
+static BOOL find_program(const WCHAR *exe, WCHAR path[MAX_PATH])
+{
+    WCHAR key[MAX_PATH + 64], value[MAX_PATH];
+    DWORD len = SearchPathW(NULL, exe, L".exe", MAX_PATH, path, NULL), size = sizeof(value);
+
+    if (len && len < MAX_PATH) return TRUE;
+    if (wcschr(exe, '\\') || lstrlenW(exe) >= MAX_PATH) return FALSE;
+    swprintf(key, ARRAY_SIZE(key), L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\%s", exe);
+    if (RegGetValueW(HKEY_CURRENT_USER, key, NULL, RRF_RT_REG_SZ, NULL, value, &size))
     {
-        HICON icon = shellres_icon(-index, size);
-        if (icon) return icon;
+        size = sizeof(value);
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, key, NULL, RRF_RT_REG_SZ, NULL, value, &size)) return FALSE;
     }
-    count = ExtractIconExW(L"shell32.dll", index, &hLarge, &hSmall, 1);
-    if (count > 0)
-    {
-        if (size >= 32 && hLarge)
-        {
-            if (hSmall) DestroyIcon(hSmall);
-            return hLarge;
-        }
-        else if (hSmall)
-        {
-            if (hLarge) DestroyIcon(hLarge);
-            return hSmall;
-        }
-        else if (hLarge)
-        {
-            return hLarge;
-        }
-    }
-    return NULL;
+    PathUnquoteSpacesW(value);
+    if (GetFileAttributesW(value) == INVALID_FILE_ATTRIBUTES) return FALSE;
+    lstrcpynW(path, value, MAX_PATH);
+    return TRUE;
 }
 
 static HICON load_app_icon(const WCHAR *exe_name, int fallback_shell_idx, int size)
 {
-    HICON hLarge = shellres_app_icon(exe_name, size), hSmall = NULL;
-    UINT count;
+    WCHAR path[MAX_PATH];
+    HICON icon = shellres_app_icon(exe_name, size);
 
-    if (hLarge) return hLarge;
-    count = ExtractIconExW(exe_name, 0, &hLarge, &hSmall, 1);
-    if (count > 0)
-    {
-        if (size >= 32 && hLarge)
-        {
-            if (hSmall) DestroyIcon(hSmall);
-            return hLarge;
-        }
-        else if (hSmall)
-        {
-            if (hLarge) DestroyIcon(hLarge);
-            return hSmall;
-        }
-        else if (hLarge)
-        {
-            return hLarge;
-        }
-    }
-    return load_shell_icon(fallback_shell_idx, size);
+    if (!icon && find_program(exe_name, path)) icon = extract_icon(path, 0, size);
+    return icon ? icon : load_shell_icon(fallback_shell_idx, size);
 }
 
 #define MAX_MENU_BITMAPS 512
@@ -376,13 +362,11 @@ static HBITMAP icon_to_menu_bitmap(HICON hIcon, int size)
 
     if (!hIcon) return NULL;
 
+    /* one pixel above and below and a gap before the text, like the menus of Windows (rows of 20 pixels), more for bigger icons */
     rc.left = 0;
     rc.top = 0;
-    rc.right = size;
-    rc.bottom = size;
-
-    /* small icons: one pixel above and below and a gap before the text, like the menus of Windows (rows of 20 pixels) */
-    if (size <= 16) { rc.right = size + 6; rc.bottom = size + 2; }
+    rc.right = size + size * 6 / 16;
+    rc.bottom = size + size * 2 / 16;
 
     screen_dc = GetDC(NULL);
     hdc = CreateCompatibleDC(screen_dc);
@@ -476,7 +460,7 @@ static HICON get_file_icon(const WCHAR *file_path, int size, BOOL *generic)
         }
         else
         {
-            if (target[0]) ExtractIconExW(target, 0, NULL, &hIcon, 1);
+            if (target[0]) hIcon = extract_icon(target, 0, size);
             if (!hIcon)
             {
                 *generic = TRUE;
@@ -899,7 +883,7 @@ static void populate_linux_programs(HMENU programs)
     }
     free(buffer);
     if (g_linux_count)
-        append_menu_item_icon(programs, MF_POPUP, (UINT_PTR)menu, L"Linux Applications", get_shell32_icon_bitmap(20, 16));
+        append_menu_item_icon(programs, MF_POPUP, (UINT_PTR)menu, L"Linux Applications", get_shell32_icon_bitmap(20, g_program_icon_size));
     else DestroyMenu(menu);
 }
 
@@ -963,13 +947,19 @@ static void create_shortcut(const WCHAR *dir, const WCHAR *name, const WCHAR *ta
     WCHAR full_target[MAX_PATH];
     IShellLinkW *psl;
     IPersistFile *ppf;
+    BOOL found = find_program(target, full_target);
 
     _snwprintf(lnk_path, MAX_PATH, L"%s\\%s.lnk", dir, name);
     if (GetFileAttributesW(lnk_path) != INVALID_FILE_ATTRIBUTES)
-        return;
+    {
+        /* one made before the program could be found leads nowhere: made again */
+        WCHAR old[MAX_PATH];
 
-    if (!SearchPathW(NULL, target, L".exe", MAX_PATH, full_target, NULL))
-        lstrcpynW(full_target, target, MAX_PATH);
+        if (!found) return;
+        shortcut_target(lnk_path, old);
+        if (lstrcmpiW(PathFindFileNameW(old), target) || GetFileAttributesW(old) != INVALID_FILE_ATTRIBUTES) return;
+    }
+    if (!found) lstrcpynW(full_target, target, MAX_PATH);
 
     if (SUCCEEDED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER,
                                    &IID_IShellLinkW, (void **)&psl)))
@@ -2333,7 +2323,7 @@ static void panel_layout(void)
             PANEL_ITEM *it;
             SetRect(&r, c.left, y, c.right, y + row);
             it = panel_add(ZONE_PROG, &r, 4000 + i);
-            it->title = g_dyn[i].title; it->exe = g_dyn[i].path; it->icon_idx = -2; it->bold = TRUE;
+            it->title = g_dyn[i].title; it->exe = g_dyn[i].path; it->icon_idx = -3; it->bold = TRUE;
         }
         if (g_start.show_internet || g_start.show_email || np)
         {
@@ -2348,7 +2338,7 @@ static void panel_layout(void)
             PANEL_ITEM *it;
             SetRect(&r, c.left, y, c.right, y + row);
             it = panel_add(ZONE_PROG, &r, 4000 + g_dyn_n + i);
-            it->title = g_dyn[g_dyn_n + i].title; it->exe = g_dyn[g_dyn_n + i].path; it->icon_idx = -2; it->bold = TRUE;
+            it->title = g_dyn[g_dyn_n + i].title; it->exe = g_dyn[g_dyn_n + i].path; it->icon_idx = -3; it->bold = TRUE;
         }
         g_dyn_n += nm;
     }
@@ -2459,7 +2449,7 @@ static void panel_draw_icon(HDC hdc, const PANEL_ITEM *item, int x, int y, int s
             icon = info.hIcon;
     }
     if (!icon) return;
-    DrawIconEx(hdc, x, y, icon, size, size, 0, NULL, DI_NORMAL);
+    shellres_draw_icon(hdc, x, y, icon, size);
     DestroyIcon(icon);
 }
 
@@ -2999,7 +2989,7 @@ static void panel_context_menu(HWND hwnd, int hit, POINT screen)
         AppendMenuW(menu, MF_STRING | (!locked && (dyn || fixed) ? 0 : MF_GRAYED), PCM_PIN, pinned || fixed ? L"Unpin from Start menu" : L"Pin to Start menu");
         if (!fixed) AppendMenuW(menu, MF_STRING | (!locked && dyn ? 0 : MF_GRAYED), PCM_REMOVE, L"Remove &from This List");
         AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, PCM_PROPS, L"P&roperties");
+        AppendMenuW(menu, MF_STRING | (dyn ? 0 : MF_GRAYED), PCM_PROPS, L"P&roperties");
     }
     else
     {
@@ -3067,14 +3057,23 @@ static void panel_context_menu(HWND hwnd, int hit, POINT screen)
         break;
     case PCM_PROPS:
     {
-        WCHAR path[MAX_PATH];
+        WCHAR path[MAX_PATH] = {0};
 
+        /* the programs of a new user's list have no folder: notepad.exe */
+        if (cmd >= 4000 && (int)(cmd - 4000) < g_dyn_n &&
+            !SearchPathW(NULL, g_dyn[cmd - 4000].path, NULL, ARRAY_SIZE(path), path, NULL))
+            lstrcpynW(path, g_dyn[cmd - 4000].path, ARRAY_SIZE(path));
         startmenu_view_hide();
+        if (path[0])
+        {
+            SHObjectProperties(NULL, SHOP_FILEPATH, path, NULL);
+            break;
+        }
         /* the properties of My Computer are the System Properties, those of My Network Places the connections */
         if (csidl == CSIDL_DRIVES) ShellExecuteW(NULL, L"open", L"control.exe", L"sysdm.cpl", NULL, SW_SHOWNORMAL);
         else if (csidl == CSIDL_NETWORK) run_start_command(STARTMENU_CMD_NETWORK, g_tray_parent);
         else if (SUCCEEDED(SHGetFolderPathW(NULL, csidl, NULL, 0, path)))
-            ShellExecuteW(NULL, L"properties", path, NULL, NULL, SW_SHOWNORMAL);
+            SHObjectProperties(NULL, SHOP_FILEPATH, path, NULL);
         break;
     }
     }

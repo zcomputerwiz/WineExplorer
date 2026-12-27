@@ -34,11 +34,30 @@ lock=$machine/.reg.lock
 # Before R4c (2026-11-23) Wine's user servers saved system.reg in place, under an exclusive flock on the machine root's
 # .reg.lock; since then only session 0 writes it, into a new file that it renames, and takes no lock. Where the lock file
 # is left the copy is taken under a shared lock and the restore under an exclusive one, which the readers of
-# wex-common.sh (wex_reg_section) wait for.
-lock_registry() {   # lock_registry -s|-x
+# wex-common.sh (wex_reg_section) wait for. Neither goes on without the lock: a half-written registry would become the
+# copy to go back to, or be put in place of the whole one. A save that does not get it is left out (the copy of an
+# earlier start stays); a restore was asked for by the user, so it waits longer before it gives up.
+save_wait=${WEX_LASTGOOD_SAVE_WAIT:-120}
+restore_wait=${WEX_LASTGOOD_RESTORE_WAIT:-600}
+
+lock_registry() {   # lock_registry -s|-x SECONDS WHAT: status 1, with a line that WHAT is left out, when it does not get the lock
     [ -e "$lock" ] || return 0
-    exec 9<"$lock" || return 0
-    flock "$1" -w 120 9 || echo "the machine registry stayed locked for 2 minutes; going on without the lock"
+    # (tried in a shell of its own first: an exec that cannot open the file ends the shell)
+    if ! ( exec 9<"$lock" ) 2>/dev/null; then
+        echo "$3: the registry's lock $lock cannot be opened"
+        return 1
+    fi
+    exec 9<"$lock"
+    flock "$1" -w "$2" 9
+    status=$?
+    [ "$status" -ne 0 ] || return 0
+    unlock_registry
+    if [ "$status" -eq 1 ]; then
+        echo "$3: the machine registry stayed locked for $2 seconds"
+    else
+        echo "$3: the machine registry could not be locked (flock: status $status)"
+    fi
+    return 1
 }
 
 unlock_registry() {
@@ -69,7 +88,7 @@ save() {
     mkdir -p "$state"
     rm -f "$state"/*.tmp*   # what a cut left
     new=$(mktemp "$saved.tmp.XXXXXX") || return 1
-    lock_registry -s
+    lock_registry -s "$save_wait" "the control set is not saved this time" || { rm -f "$new"; return 1; }
     control_set 1 "$system_reg" > "$new" || { unlock_registry; rm -f "$new"; return 1; }
     unlock_registry
     if ! has_keys "$new"; then
@@ -84,7 +103,7 @@ save() {
 restore() {
     has_keys "$saved" || { echo "there is no last known good configuration in $state"; return 1; }
     [ -s "$system_reg" ] || { echo "no machine registry at $system_reg"; return 1; }
-    lock_registry -x
+    lock_registry -x "$restore_wait" "the control set is not put back" || return 1
     replace_control_set
     status=$?
     unlock_registry

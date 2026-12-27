@@ -338,6 +338,21 @@ complete once the logon screen is up, and Vintner Boot then counts it good; `vin
 starts of the running generation. Enable Boot Logging appends to `C:\WINDOWS\ntbtlog.txt` in the machine root. `wex-bootmode` prints the
 current mode. Design and tests: [SAFE_MODE.md](SAFE_MODE.md).
 
+### 6.6 One-shot PC Diagnostic Report (`wex-pc-report`)
+
+Run `wex-pc-report` from Run or a text console as the desktop user. The installed command is
+`/usr/local/bin/wex-pc-report` (no Start menu entry). You can decline the optional `pkexec` or `sudo` prompt.
+After authentication the helper has 90 seconds to stream completed SMART, DMI, journal and other diagnostics,
+including identifiers used only for redaction. The report lists missing parts. The user's own time budget starts
+after the helper finishes. Seven timed sections cover hardware, disk reads, startup, failures, WineExplorer,
+graphics and power. The disk test requests cache eviction for the ranges it reads. Results may still reflect
+caching. Startup times are seconds since kernel start. “Desktop ready” uses the startup check's exit time, which
+can precede logon at the greeter. Up to five journal boots show the LightDM and startup check times. Review the
+last 300 session log lines and the rest of the report before sharing it. The tool replaces identifiers with
+numbered placeholders, checks again for leaks and refuses to save on detection. It saves `WineExplorer report
+DATE TIME.txt` (at most 2 MB, under 200 characters per line) in Windows Documents and on USB sticks with a
+`wex-report/` folder. Use `--compare FILE` to compare section timings with an earlier report.
+
 ---
 
 ## 7. How to Verify (Test Script Inventory)
@@ -483,6 +498,7 @@ The repository provides comprehensive test suites in `installer/tests/` and `scr
 - `test_oobe_review.py` / `test_oobe_review_layout.py`: Tests OOBE user interface layout and DPI scaling.
 - `test_runtime_repairs.py`: Verifies runtime error detection and automatic repair mechanisms.
 - `test_safemode.py`: Safe Mode and the Advanced Options menu: boot mode parsing, generator output, PAM decisions, menu navigation and the package's migration from the old Safe Mode (run on Linux).
+- `test_pc_report.sh`: Tests `scripts/wex-pc-report.sh` (missing/failing/hanging/50 MB commands, personal data cleaning, refused password, full Documents folder, USB stick copy, and `--compare`).
 - `test_sysrun_server.sh`: Tests sysrun system-level service daemon operation.
 - `test_webview2_analysis.py`: Performs static and dynamic analysis of WebView2 runtime initialization logs.
 - `test_wex_sysrun.sh`: Tests sysrun elevation lease API and privilege granting.

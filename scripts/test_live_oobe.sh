@@ -25,7 +25,7 @@ sudo rm -f /etc/wineexplorer/setup/stage-oobe-done
 sudo pkill -f 'wex-components --oobe-coordinator' || true
 sudo rm -rf /run/wex-oobe
 sudo mkdir -p /run/wex-oobe /etc/wineexplorer/setup
-echo oobe | sudo tee /run/wex-oobe/stage /etc/wineexplorer/setup/stage >/dev/null
+echo oobe | sudo tee /run/wex-oobe/stage /etc/wineexplorer/setup/stage /etc/wineexplorer/setup/stage-oobe >/dev/null
 sudo chmod 644 /run/wex-oobe/stage /etc/wineexplorer/setup/stage
 sudo chown -R root:root /run/wex-oobe
 
@@ -38,7 +38,7 @@ nohup sudo -u wexsetup env DISPLAY="$DISP" WINEPREFIX=/tmp/wexsetup-wine WINEDEB
 WPID=$!
 sleep 6
 
-WID=$(DISPLAY="$DISP" xdotool search --name "OOBE - Wine Desktop" | head -n 1)
+WID=$(DISPLAY="$DISP" xdotool search --name "OOBE - Wine Desktop" | sed -n 1p)
 echo "    Found Wine Desktop window ID: $WID"
 
 send_key() {

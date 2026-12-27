@@ -45,6 +45,8 @@ static const struct { const char *clsid; const WCHAR *dll; const char *entry; co
     { "{5ADF5BF6-E452-11D1-945A-00C04FB984F9}", L"secpol.dll", "SecPol_ExecuteW", NULL },   /* Security Settings (local) */
     { "{58221C65-EA27-11CF-ADCF-00AA00A80033}", L"compmgmt.dll", "CompMgmt_ExecuteW", NULL },   /* Computer Management */
     { "{975797FC-4E2A-11D0-B702-00C04FD8DBF7}", L"compmgmt.dll", "EventVwr_ExecuteW", NULL },   /* Event Viewer */
+    { "{58221C66-EA27-11CF-ADCF-00AA00A80033}", L"compmgmt.dll", "Services_ExecuteW", NULL },   /* Services */
+    { "{5D6179C8-17EC-11D1-9AA9-00C04FD8FE93}", L"compmgmt.dll", "LocalUsers_ExecuteW", NULL },   /* Local Users and Groups */
 };
 
 static char *read_console( const WCHAR *path )

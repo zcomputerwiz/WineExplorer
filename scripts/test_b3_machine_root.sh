@@ -346,7 +346,7 @@ grep -q "removed (a second name of a file outside the machine root): .*windows/p
 [ ! -e "$FIX2/drive_c/windows/secret " ] || fail "a second name ending in a space stayed"
 for f in "$HLO" "$HLS" "$HLP"; do
     [ "$(stat -c '%U:%G:%a' "$f")" = "$OUT_USER:root:600" ] || fail "the outside file $f became $(stat -c '%U:%G:%a' "$f")"
-    ! getfacl -p "$f" 2>/dev/null | grep -q "^group:$GROUP2" || fail "the outside file $f got an ACL entry"
+    ! getfacl -p "$f" 2>/dev/null | grep "^group:$GROUP2" >/dev/null || fail "the outside file $f got an ACL entry"
 done
 [ ! -e "$DINI" ] && [ -L "$FIX2/drive_c/users/Public/Documents/desktop.ini" ] || fail "desktop.ini was written through a link"
 rm -f "$FIX2/drive_c/users/Public/Documents/desktop.ini" "$DINI"
@@ -460,7 +460,7 @@ done
 [ "$(stat -c '%U:%G:%a' "$GPD/Machine/Registry.pol")" = "$S0USER:$GROUP2:644" ] || fail "store file is $(stat -c '%U:%G:%a' "$GPD/Machine/Registry.pol")"
 [ ! -e "$GPD/Machine/Registry.pol.new" ] && [ ! -L "$GPD/Machine/Registry.pol.new" ] && [ ! -e "$GPD/Machine/pipe" ] || fail "a link or a FIFO stayed in the store"
 [ ! -e "$GPD/Machine/hardlink.pol" ] || fail "a file with a second name stayed in the store" ; rm -f "$HLT"
-! getfacl -R -p "$GPD/Machine" "$GPD/Archive" 2>/dev/null | grep -q '^\(default:\)\?group:[^:]' || fail "the store tree has ACL entries for groups"
+! getfacl -R -p "$GPD/Machine" "$GPD/Archive" 2>/dev/null | grep '^\(default:\)\?group:[^:]' >/dev/null || fail "the store tree has ACL entries for groups"
 [ "$(stat -c '%U:%G:%a' "$GPD/Spool")" = "$S0USER:$GROUP2:2770" ] || fail "the spool is $(stat -c '%U:%G:%a' "$GPD/Spool")"
 for d in "$GUD" "$GUD/S-1-5-32-544" "$GUD/S-1-5-32-544/User"; do
     [ "$(stat -c '%U:%G:%a' "$d")" = "$S0USER:$GROUP2:2755" ] || fail "the users' store directory $d is $(stat -c '%U:%G:%a' "$d")"
@@ -472,7 +472,7 @@ done
     [ ! -L "$GUD/S-1-5-32-544/User/linkdir" ] || fail "a link stayed in a store"
 [ "$(stat -c '%a' /etc)" = "755" ] || fail "a link to a directory sent root's change to /etc"
 rm -f "$SECRET"
-getfacl -p "$GPD/Spool" 2>/dev/null | grep -q "^default:group:$GROUP2:rwx" || fail "the spool has no default ACL for the system group"
+getfacl -p "$GPD/Spool" 2>/dev/null | grep "^default:group:$GROUP2:rwx" >/dev/null || fail "the spool has no default ACL for the system group"
 [ -z "$(ls -A "$GPD/Spool")" ] || fail "a stale request stayed in the spool"
 [ -z "$(find "$GPD" -type d -perm -g+w ! -path "$GPD/Spool" ! -path "$GPD/Spool/*")" ] ||
     fail "a directory of the store is group-writable: $(find "$GPD" -type d -perm -g+w ! -path "$GPD/Spool")"
@@ -497,7 +497,7 @@ if command -v setfacl >/dev/null 2>&1; then
     BEFORE="$(stat -c '%u %g %a' "$ACLF")"
     run_setup apply >/tmp/b3-acl-$$.log 2>&1 || { cat /tmp/b3-acl-$$.log; fail "apply for the ACL row failed"; }
     [ "$(stat -c '%u %g %a' "$ACLF")" = "$BEFORE" ] || fail "the ACL row's owner or mode changed: $(stat -c '%u %g %a' "$ACLF")"
-    ! getfacl -p "$ACLF" 2>/dev/null | grep -q "^user:$OUT_USER:" || fail "the pass kept the named user's ACL entry"
+    ! getfacl -p "$ACLF" 2>/dev/null | grep "^user:$OUT_USER:" >/dev/null || fail "the pass kept the named user's ACL entry"
     python3 -c 'import os, sys; os.getxattr(sys.argv[1], "user.WINESD")' "$ACLF" 2>/dev/null &&
         fail "a stored descriptor survived the change of the ACL alone"
     echo "b3_stored_descriptor_removed_on_acl_change=PASS"

@@ -15,32 +15,31 @@
 #    not writable by group/others (stat -c), refusing a repeated key and a line without its end (a file that was cut off).
 # 3. /var/lib/wineexplorer/machine.
 wex_machine_root() {
+    wex_machine_root_named || printf '%s\n' /var/lib/wineexplorer/machine
+}
+
+# The same without 3.: nothing and status 1 when nobody names one, or sysrun.conf cannot be relied on. For a caller that changes things
+# by the answer.
+wex_machine_root_named() {
     if [ -n "${WEX_MACHINE_ROOT:-}" ]; then
         printf '%s\n' "$WEX_MACHINE_ROOT"
         return 0
     fi
 
     local conf="${WEX_SYSRUN_CONF:-/etc/wineexplorer/sysrun.conf}"
-    local default_root="/var/lib/wineexplorer/machine"
 
     if [ -f "$conf" ] && [ ! -L "$conf" ]; then
         local st_info uid mode
-        st_info=$(stat -c '%u %a' "$conf" 2>/dev/null) || { printf '%s\n' "$default_root"; return 0; }
+        st_info=$(stat -c '%u %a' "$conf" 2>/dev/null) || return 1
         uid=${st_info% *}
         mode=${st_info#* }
 
         # Root-owned check: in production (/etc/wineexplorer/sysrun.conf), uid must be 0.
         # When WEX_SYSRUN_CONF is set, allow non-root owner for testing unless stat returns 0.
-        if [ "$uid" -ne 0 ] && [ -z "${WEX_SYSRUN_CONF:-}" ]; then
-            printf '%s\n' "$default_root"
-            return 0
-        fi
+        if [ "$uid" -ne 0 ] && [ -z "${WEX_SYSRUN_CONF:-}" ]; then return 1; fi
 
         # Not writable by group or others: mode & 022 must be 0
-        if [ "$(( 0$mode & 022 ))" -ne 0 ]; then
-            printf '%s\n' "$default_root"
-            return 0
-        fi
+        if [ "$(( 0$mode & 022 ))" -ne 0 ]; then return 1; fi
 
         # Exactly one machine_root= line, refusing repeated keys (read gives no line without its end)
         local line count=0 val=
@@ -58,8 +57,7 @@ wex_machine_root() {
         fi
     fi
 
-    printf '%s\n' "$default_root"
-    return 0
+    return 1
 }
 
 # wex_sysrun_value KEY [FILE [READER]]: prints KEY's value in sysrun.conf (or FILE), read by the reader that the server's rules are in
@@ -180,8 +178,8 @@ wex_wine_overrides() {
 # Set 640x480 resolution for Safe Mode or VGA mode via xrandr.
 wex_low_resolution() {
     local output
-    output=$(xrandr --current 2>/dev/null | awk '$2 == "connected" && / primary / { print $1; exit }')
-    [ -n "$output" ] || output=$(xrandr --current 2>/dev/null | awk '$2 == "connected" { print $1; exit }')
+    output=$(xrandr --current 2>/dev/null | awk '$2 == "connected" && / primary / && !n++ { print $1 }')
+    [ -n "$output" ] || output=$(xrandr --current 2>/dev/null | awk '$2 == "connected" && !n++ { print $1 }')
     [ -n "$output" ] || return 0
     xrandr --output "$output" --mode 640x480 2>/dev/null || echo "$output offers no 640x480 mode"
 }
@@ -192,6 +190,25 @@ wex_low_resolution() {
 wex_machine_links() {
     printf '%s\n' "drive_c/windows" "drive_c/Program Files" "drive_c/Program Files (x86)" "drive_c/ProgramData" \
         "drive_c/users/Public" "system.reg" "userdef.reg"
+}
+
+# wex_prefix_aside PREFIX: a prefix that is not to be used goes into a new folder beside it (PREFIX.backup-DATE.XXXXXX/prefix), whose name
+# is printed. Nothing is removed: it can hold a user's files.
+wex_prefix_aside() {
+    local backup
+    backup=$(mktemp -d "$1.backup-$(date +%Y%m%d-%H%M%S).XXXXXX") || return 1
+    mv -T -- "$1" "$backup/prefix" || return 1
+    printf '%s\n' "$backup"
+}
+
+# wex_drop_empty_programs DRIVE_C: empty program files, which a power cut left while Wine wrote them, go: Wine would take one for somebody's
+# own and keep it (B361).
+wex_drop_empty_programs() {
+    local dir
+    for dir in system32 syswow64; do
+        [ ! -d "$1/windows/$dir" ] || find "$1/windows/$dir" -xdev -type f -size 0 -regextype posix-extended \
+            -iregex '.*\.(dll|exe|drv|sys|ocx|cpl|acm|ax|com|tlb|ds|vxd)' -printf '  removed, an empty program file: %P\n' -delete
+    done
 }
 
 # Returns 0 if prefix needs wineboot -u update, 1 otherwise.

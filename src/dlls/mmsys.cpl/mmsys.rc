@@ -80,7 +80,7 @@ CAPTION "Volume"
 FONT 8, "MS Shell Dlg"
 BEGIN
     GROUPBOX        "Device volume", -1, 6, 6, 240, 102
-    CONTROL         IDB_VOLSPKR, IDC_VOL_SPKR_ICON, "Static", SS_BITMAP, 14, 20, 24, 24
+    ICON            IDI_CPL_MMSYS, IDC_VOL_SPKR_ICON, 14, 20, 21, 20
     LTEXT           "Default Audio Device", IDC_VOL_DEVICENAME, 44, 20, 194, 16
     LTEXT           "Low", -1, 44, 46, 20, 8
     RTEXT           "High", -1, 168, 46, 24, 8

@@ -92,7 +92,7 @@ diff "$run/expected.txt" "$run/types.txt" | sed 's/^/  /'
 left=$(tr -d '\r' < "$run/install.log" | grep -ac 'left out')
 [ "$left" = 7 ]; check $? "the others are named as left out ($left of 7)"
 [ "$(tr -d '\r' < "$run/install.log" | grep -a 'left out: no application may take it' | grep -aicE '\.(bat|exe) ')" = 2 ]; check $? "programs are named as forbidden"
-tr -d '\r' < "$run/install.log" | grep -aq 'App opens any file type: not supported yet'; check $? "an application for any type says so"
+[ "$(tr -d '\r' < "$run/install.log" | grep -ac 'App opens any file type: not supported yet')" = 1 ]; check $? "an application for any type says so, once"
 
 # 0 when the application started and wrote its file
 starts() {

@@ -43,7 +43,7 @@ usermod -a -G sudo carol
 
 # --- Phase A: no desktop user is in the system group, and none can write the machine root directly ---
 for u in alice carol bob; do
-    if id -nG "$u" | tr ' ' '\n' | grep -qx "$SYS_GRP"; then
+    if id -nG "$u" | tr ' ' '\n' | grep -x "$SYS_GRP" >/dev/null; then
         echo "FAIL: $u is a member of $SYS_GRP; desktop users must not be!"
         exit 1
     fi
@@ -78,7 +78,7 @@ fi
 
 BOB_TEMP=$(grep -E '^"TEMP"=' /home/bob/.wine/user.reg || true)
 echo "Bob user.reg TEMP: $BOB_TEMP"
-if echo "$BOB_TEMP" | grep -Fqi 'users\\bob\\AppData\\Local\\Temp'; then
+if grep -Fqi 'users\\bob\\AppData\\Local\\Temp' <<<"$BOB_TEMP"; then
     echo "PASS: user.reg uses per-user AppData\\Local\\Temp!"
 else
     echo "FAIL: user.reg TEMP is not per-user AppData\\Local\\Temp!"
@@ -210,7 +210,7 @@ BOB_OUTPUT_64=$(su - bob -c '
     wineserver -w
 ')
 echo "$BOB_OUTPUT_64"
-if echo "$BOB_OUTPUT_64" | grep -q "Process running: 64-bit"; then
+if grep -q "Process running: 64-bit" <<<"$BOB_OUTPUT_64"; then
     echo "PASS: Bob successfully executed 64-bit app from C:\\Program Files!"
 else
     echo "FAIL: Bob could not run 64-bit app!"
@@ -224,7 +224,7 @@ BOB_OUTPUT_32=$(su - bob -c '
     wineserver -w
 ')
 echo "$BOB_OUTPUT_32"
-if echo "$BOB_OUTPUT_32" | grep -q "Process running: 32-bit"; then
+if grep -q "Process running: 32-bit" <<<"$BOB_OUTPUT_32"; then
     echo "PASS: Bob successfully executed 32-bit app from C:\\Program Files!"
 else
     echo "FAIL: Bob could not run 32-bit app!"
@@ -331,7 +331,7 @@ MANIFEST_AFTER=$(mktemp)
 find "$MACHINE_ROOT/drive_c" -type f -printf "%p %u:%g %m\n" | sort > "$MANIFEST_AFTER"
 DIFF_COUNT=$(diff -u "$MANIFEST_BEFORE" "$MANIFEST_AFTER" | grep -E '^\+[^+]|^\-[^-]' | wc -l || true)
 
-[ "$DIFF_COUNT" -eq 0 ] || diff -u "$MANIFEST_BEFORE" "$MANIFEST_AFTER" | head -120
+[ "$DIFF_COUNT" -eq 0 ] || diff -u "$MANIFEST_BEFORE" "$MANIFEST_AFTER" | sed -n 1,120p
 rm -f "$MANIFEST_BEFORE" "$MANIFEST_AFTER"
 
 if [ "$DIFF_COUNT" -eq 0 ]; then

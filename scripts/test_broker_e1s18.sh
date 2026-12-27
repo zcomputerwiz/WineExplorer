@@ -116,7 +116,7 @@ for unit in $(sed -n 's/^\t\([a-z0-9_]*\.c\).*/\1/p' "$REPO/src/programs/wexelev
     for cc_pe in x86_64-w64-mingw32 i686-w64-mingw32; do
         "$cc_pe-gcc" -O2 -Wall -Werror -municode -D__WINE_PE_BUILD -I"$REPO/src/include" \
             -I"$REPO/src/programs/wexelevate" -c "$REPO/src/programs/wexelevate/$unit" -o "$FIXTURE/ship-$unit.o"
-        ! "$cc_pe-nm" --defined-only "$FIXTURE/ship-$unit.o" | grep -q ' [TDBR] ' \
+        ! "$cc_pe-nm" --defined-only "$FIXTURE/ship-$unit.o" | grep ' [TDBR] ' >/dev/null \
             || fail "$unit defines symbols in a shipping build ($cc_pe)"
     done
 done

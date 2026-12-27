@@ -24,7 +24,7 @@ before)
     U=${2:-wineuser}
     helper=$(wine_cmd "$U" 'wine reg query "HKLM\Software\Wine\Elevation" /v Helper' | tr -d '\r' | awk '$1 == "Helper" { print $NF }')
     if [ -n "$helper" ]; then ok enforcement_configured; else notok enforcement_configured "no Helper value"; fi
-    if id -nG "$U" | tr ' ' '\n' | grep -qx sudo; then ok user_is_administrator; else notok user_is_administrator "$(id -nG "$U")"; fi
+    if id -nG "$U" | tr ' ' '\n' | grep -x sudo >/dev/null; then ok user_is_administrator; else notok user_is_administrator "$(id -nG "$U")"; fi
     if wine_cmd "$U" "wine reg add \"$KEY\" /v limited /d 1 /f" >/dev/null &&
        [ -n "$(wine_cmd "$U" "wine reg query \"$KEY\" /v limited" | grep -w limited)" ]; then
         notok limited_write_refused "the administrator's own (limited) program wrote HKLM"

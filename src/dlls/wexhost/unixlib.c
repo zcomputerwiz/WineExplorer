@@ -100,6 +100,7 @@ static int change_stop = -1, change_route = -1;
     DO_FUNC( dbus_message_get_destination ); \
     DO_FUNC( dbus_message_get_member ); \
     DO_FUNC( dbus_message_get_path ); \
+    DO_FUNC( dbus_message_get_sender ); \
     DO_FUNC( dbus_message_get_type ); \
     DO_FUNC( dbus_message_iter_append_basic ); \
     DO_FUNC( dbus_message_iter_close_container ); \
@@ -369,6 +370,18 @@ static BOOL change_connect( void )
     return TRUE;
 }
 
+/* NameOwnerChanged from the bus itself. A match rule with a sender does not say so: it is for broadcasts, and any program can send a signal
+ * of this name straight to a connection. The bus writes the sender into each message. */
+static BOOL is_name_owner_changed( DBusMessage *msg )
+{
+    const char *member = p_dbus_message_get_member( msg );
+    const char *iface = p_dbus_message_get_interface( msg );
+    const char *sender = p_dbus_message_get_sender( msg );
+
+    return p_dbus_message_get_type( msg ) == DBUS_MESSAGE_TYPE_SIGNAL && iface && member && sender &&
+           !strcmp( sender, DBUS_SERVICE_DBUS ) && !strcmp( iface, DBUS_INTERFACE_DBUS ) && !strcmp( member, "NameOwnerChanged" );
+}
+
 static DWORD change_message( DBusMessage *msg )
 {
     const char *member = p_dbus_message_get_member( msg );
@@ -378,7 +391,7 @@ static DWORD change_message( DBusMessage *msg )
     const char *name;
 
     if (p_dbus_message_get_type( msg ) != DBUS_MESSAGE_TYPE_SIGNAL || !member || !iface || !path) return 0;
-    if (!strcmp( iface, DBUS_INTERFACE_DBUS ) && !strcmp( member, "NameOwnerChanged" ) &&
+    if (is_name_owner_changed( msg ) &&
         p_dbus_message_iter_init( msg, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_STRING)
     {
         p_dbus_message_iter_get_basic( &it, &name );
@@ -3960,6 +3973,8 @@ static NTSTATUS dns_flush( void *args )
 static DBusConnection *agent_conn;
 static pthread_t agent_thread;
 static BOOL agent_running;
+static BOOL agent_lost;           /* the registration is gone, with the bus or with the polkit that had it */
+static char agent_polkit[256];    /* the bus name of the polkit that has it */
 static pthread_mutex_t agent_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t agent_cond = PTHREAD_COND_INITIALIZER;
 static WEX_AGENT_EVENT event_queue[EVENT_QUEUE];
@@ -4064,12 +4079,33 @@ bad:
     }
 }
 
+/* No dbus_connection_flush here: while agent_loop runs it takes the connection back each time before a flush gets it, so
+ * the flush can wait for ever, and the password window with it. The loop itself sends the answer within 200 ms. */
+static void finish_pending( int i, const char *error_name )   /* agent_mutex held */
+{
+    DBusMessage *r;
+    if (error_name) r = p_dbus_message_new_error( pending[i].msg, error_name, "cancelled" );
+    else r = p_dbus_message_new_method_return( pending[i].msg );
+    p_dbus_connection_send( agent_conn, r, NULL );
+    p_dbus_message_unref( r );
+    p_dbus_message_unref( pending[i].msg );
+    pending[i].msg = NULL;
+}
+
+static int find_pending( const char *cookie )   /* agent_mutex held; -1: answered or withdrawn */
+{
+    int i;
+    for (i = 0; i < MAX_PENDING; i++) if (pending[i].msg && !strcmp( pending[i].cookie, cookie )) return i;
+    return -1;
+}
+
 static void handle_cancel( DBusMessage *msg )
 {
     DBusMessageIter it;
     const char *cookie;
     WEX_AGENT_EVENT ev;
     DBusMessage *r;
+    int i;
 
     if (p_dbus_message_iter_init( msg, &it ))
     {
@@ -4079,6 +4115,8 @@ static void handle_cancel( DBusMessage *msg )
         snprintf( ev.cookie, sizeof(ev.cookie), "%s", cookie );
         pthread_mutex_lock( &agent_mutex );
         push_event( &ev );
+        /* its place is free again: the window closes without an answer */
+        if ((i = find_pending( ev.cookie )) >= 0) finish_pending( i, "org.freedesktop.PolicyKit1.Error.Cancelled" );
         pthread_mutex_unlock( &agent_mutex );
     }
     r = p_dbus_message_new_method_return( msg );
@@ -4086,12 +4124,50 @@ static void handle_cancel( DBusMessage *msg )
     p_dbus_message_unref( r );
 }
 
+/* A polkit that was restarted knows nothing of its agents. (One that only went away is started by the next request.) */
+static BOOL is_new_polkit( DBusMessage *msg )
+{
+    DBusMessageIter it;
+    const char *name[3];   /* the name, its old and its new owner */
+    int i;
+
+    if (!p_dbus_message_iter_init( msg, &it )) return FALSE;
+    for (i = 0; i < 3; i++, p_dbus_message_iter_next( &it ))
+    {
+        if (p_dbus_message_iter_get_arg_type( &it ) != DBUS_TYPE_STRING) return FALSE;
+        p_dbus_message_iter_get_basic( &it, &name[i] );
+    }
+    return !strcmp( name[0], PK_DEST ) && name[2][0] && strcmp( name[2], agent_polkit );
+}
+
+/* The windows that are open close, and agent_next_event says WEX_EVENT_STOP: the caller stops the agent and registers anew */
+static void agent_is_lost(void)
+{
+    WEX_AGENT_EVENT ev;
+    int i;
+
+    pthread_mutex_lock( &agent_mutex );
+    for (i = 0; i < MAX_PENDING; i++)
+    {
+        if (!pending[i].msg) continue;
+        memset( &ev, 0, sizeof(ev) );
+        ev.type = WEX_EVENT_CANCEL;
+        memcpy( ev.cookie, pending[i].cookie, sizeof(ev.cookie) );
+        push_event( &ev );
+    }
+    agent_lost = TRUE;
+    pthread_cond_broadcast( &agent_cond );
+    pthread_mutex_unlock( &agent_mutex );
+}
+
 static void *agent_loop( void *arg )
 {
-    while (agent_running)
+    BOOL lost = FALSE;
+
+    while (agent_running && !lost)
     {
         DBusMessage *msg;
-        p_dbus_connection_read_write( agent_conn, 200 );
+        lost = !p_dbus_connection_read_write( agent_conn, 200 );   /* the bus is gone */
         while ((msg = p_dbus_connection_pop_message( agent_conn )))
         {
             if (p_dbus_message_get_type( msg ) == DBUS_MESSAGE_TYPE_METHOD_CALL)
@@ -4103,9 +4179,11 @@ static void *agent_loop( void *arg )
                     else if (!strcmp( member, "CancelAuthentication" )) handle_cancel( msg );
                 }
             }
+            else if (is_name_owner_changed( msg ) && is_new_polkit( msg )) lost = TRUE;
             p_dbus_message_unref( msg );
         }
     }
+    if (lost) agent_is_lost();
     return NULL;
 }
 
@@ -4127,20 +4205,21 @@ static BOOL session_id_from_path( const char *path, char *out, size_t size )
     return n > 0;
 }
 
-static BOOL find_session_id( DBusConnection *conn, char *out, size_t size )
+/* ERROR_NO_SUCH_LOGON_SESSION: logind says that there is none; any other error may be gone the next time */
+static DWORD get_session_id( DBusConnection *conn, char *out, size_t size )
 {
     const char *env = getenv( "XDG_SESSION_ID" );
     DBusMessage *msg, *reply;
     DBusError err;
     dbus_uint32_t pid = getpid();
     const char *path;
-    BOOL ok = FALSE;
+    DWORD ret = ERROR_NO_SUCH_LOGON_SESSION;
 
     if (env && *env)
     {
-        if (!valid_utf8( env )) return FALSE;
+        if (!valid_utf8( env )) return ERROR_NO_SUCH_LOGON_SESSION;
         snprintf( out, size, "%s", env );
-        return TRUE;
+        return ERROR_SUCCESS;
     }
 
     msg = p_dbus_message_new_method_call( "org.freedesktop.login1", "/org/freedesktop/login1",
@@ -4149,19 +4228,32 @@ static BOOL find_session_id( DBusConnection *conn, char *out, size_t size )
     p_dbus_error_init( &err );
     reply = p_dbus_connection_send_with_reply_and_block( conn, msg, 5000, &err );
     p_dbus_message_unref( msg );
-    if (!reply) { p_dbus_error_free( &err ); return FALSE; }
+    if (!reply)
+    {
+        if (!p_dbus_error_has_name( &err, "org.freedesktop.login1.NoSessionForPID" )) ret = map_error( &err );
+        p_dbus_error_free( &err );
+        return ret;
+    }
     {
         DBusMessageIter it;
         if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_OBJECT_PATH)
         {
             p_dbus_message_iter_get_basic( &it, &path );
-            ok = session_id_from_path( path, out, size );
+            if (session_id_from_path( path, out, size )) ret = ERROR_SUCCESS;
         }
     }
     p_dbus_message_unref( reply );
-    return ok;
+    return ret;
 }
 
+static BOOL find_session_id( DBusConnection *conn, char *out, size_t size )
+{
+    return !get_session_id( conn, out, size );
+}
+
+/* One try to register, on a connection of its own: polkit drops a registration with its connection, so one that it only
+ * gets to after our time is up is not in the way of the next. ERROR_MOD_NOT_FOUND and ERROR_NO_SUCH_LOGON_SESSION: there is
+ * no use in another try. Blocks for up to 15 seconds; WexAgentStart calls it on the agent's thread. */
 static NTSTATUS agent_start( void *args )
 {
     struct agent_start_params *params = args;
@@ -4170,10 +4262,11 @@ static NTSTATUS agent_start( void *args )
     DBusMessageIter it, st, arr, dict, var;
     char session[64];
     const char *kind = "unix-session", *key = "session-id", *locale = "en_US.UTF-8", *objpath = AGENT_PATH, *sid = session;
+    const char *sender;
 
     params->err = ERROR_SUCCESS;
     if (agent_running) return STATUS_SUCCESS;
-    if (!load_dbus()) { params->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
+    if (!load_dbus()) { params->err = ERROR_MOD_NOT_FOUND; return STATUS_SUCCESS; }
 
     p_dbus_error_init( &err );
     if (!(agent_conn = p_dbus_bus_get_private( DBUS_BUS_SYSTEM, &err )))
@@ -4184,10 +4277,19 @@ static NTSTATUS agent_start( void *args )
     }
     p_dbus_connection_set_exit_on_disconnect( agent_conn, FALSE );
 
-    if (!find_session_id( agent_conn, session, sizeof(session)))
+    if ((params->err = get_session_id( agent_conn, session, sizeof(session) )))
     {
-        WARN( "no login session found, cannot register as polkit agent\n" );
-        params->err = ERROR_NOT_SUPPORTED;
+        WARN( "no login session found (%u), cannot register as polkit agent\n", (unsigned int)params->err );
+        goto fail;
+    }
+
+    /* before the registration, so that no restart of polkit is missed */
+    p_dbus_bus_add_match( agent_conn, "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',"
+                          "member='NameOwnerChanged',arg0='" PK_DEST "'", &err );
+    if (p_dbus_error_is_set( &err ))
+    {
+        params->err = map_error( &err );
+        p_dbus_error_free( &err );
         goto fail;
     }
 
@@ -4216,10 +4318,20 @@ static NTSTATUS agent_start( void *args )
         p_dbus_error_free( &err );
         goto fail;
     }
+    snprintf( agent_polkit, sizeof(agent_polkit), "%s", (sender = p_dbus_message_get_sender( reply )) ? sender : "" );
     p_dbus_message_unref( reply );
 
-    agent_running = TRUE;
-    pthread_create( &agent_thread, NULL, agent_loop, NULL );
+    pthread_mutex_lock( &agent_mutex );
+    ev_count = 0;
+    agent_lost = FALSE;
+    agent_running = TRUE;   /* before the thread, which ends when it is not set */
+    if (pthread_create( &agent_thread, NULL, agent_loop, NULL ))
+    {
+        agent_running = FALSE;
+        params->err = ERROR_NO_SYSTEM_RESOURCES;
+    }
+    pthread_mutex_unlock( &agent_mutex );
+    if (params->err) goto fail;
     TRACE( "polkit agent registered for session %s\n", session );
     return STATUS_SUCCESS;
 
@@ -4235,7 +4347,7 @@ static NTSTATUS agent_next_event( void *args )
     struct agent_next_event_params *params = args;
 
     pthread_mutex_lock( &agent_mutex );
-    while (!ev_count && agent_running) pthread_cond_wait( &agent_cond, &agent_mutex );
+    while (!ev_count && agent_running && !agent_lost) pthread_cond_wait( &agent_cond, &agent_mutex );
     if (ev_count)
     {
         params->event = event_queue[ev_head];
@@ -4252,18 +4364,6 @@ static NTSTATUS agent_next_event( void *args )
     return STATUS_SUCCESS;
 }
 
-static void finish_pending( int i, const char *error_name )
-{
-    DBusMessage *r;
-    if (error_name) r = p_dbus_message_new_error( pending[i].msg, error_name, "cancelled" );
-    else r = p_dbus_message_new_method_return( pending[i].msg );
-    p_dbus_connection_send( agent_conn, r, NULL );
-    p_dbus_connection_flush( agent_conn );
-    p_dbus_message_unref( r );
-    p_dbus_message_unref( pending[i].msg );
-    pending[i].msg = NULL;
-}
-
 static NTSTATUS agent_respond( void *args )
 {
     struct agent_respond_params *params = args;
@@ -4274,21 +4374,29 @@ static NTSTATUS agent_respond( void *args )
     params->password[WEX_PASSWORD_UTF8_MAX - 1] = 0;
 
     pthread_mutex_lock( &agent_mutex );
-    for (i = 0; i < MAX_PENDING; i++) if (pending[i].msg && !strcmp( pending[i].cookie, params->cookie )) break;
-    pthread_mutex_unlock( &agent_mutex );
-    if (i == MAX_PENDING) { params->err = ERROR_NOT_FOUND; return STATUS_SUCCESS; }
-
-    if (params->cancel)
+    if ((i = find_pending( params->cookie )) < 0) params->err = ERROR_NOT_FOUND;
+    else if (params->cancel)
     {
         finish_pending( i, "org.freedesktop.PolicyKit1.Error.Cancelled" );
         params->err = ERROR_CANCELLED;
     }
-    else if (polkit_authorize( params->user, params->cookie, params->password ))
+    else
     {
-        finish_pending( i, NULL );
-        params->err = ERROR_SUCCESS;
+        BOOL authorized;
+
+        pthread_mutex_unlock( &agent_mutex );
+        authorized = polkit_authorize( params->user, params->cookie, params->password );
+        pthread_mutex_lock( &agent_mutex );
+        /* it may have been withdrawn meanwhile, and its place taken by another */
+        if ((i = find_pending( params->cookie )) < 0) params->err = ERROR_NOT_FOUND;
+        else if (authorized)
+        {
+            finish_pending( i, NULL );
+            params->err = ERROR_SUCCESS;
+        }
+        else params->err = ERROR_ACCESS_DENIED;        /* leave it pending so the dialog can retry */
     }
-    else params->err = ERROR_ACCESS_DENIED;        /* leave it pending so the dialog can retry */
+    pthread_mutex_unlock( &agent_mutex );
 
     memset( params->password, 0, sizeof(params->password) );
     return STATUS_SUCCESS;
@@ -4297,16 +4405,21 @@ static NTSTATUS agent_respond( void *args )
 static NTSTATUS agent_stop( void *args )
 {
     struct agent_stop_params *params = args;
+    BOOL running;
     int i;
 
     params->err = ERROR_SUCCESS;
-    if (!agent_running) return STATUS_SUCCESS;
     pthread_mutex_lock( &agent_mutex );
+    running = agent_running;   /* (one of two callers ends it: WexAgentStop, and the agent's own thread) */
     agent_running = FALSE;
     pthread_cond_broadcast( &agent_cond );
     pthread_mutex_unlock( &agent_mutex );
+    if (!running) return STATUS_SUCCESS;
     pthread_join( agent_thread, NULL );
+    pthread_mutex_lock( &agent_mutex );   /* (a password window can still answer) */
     for (i = 0; i < MAX_PENDING; i++) if (pending[i].msg) finish_pending( i, "org.freedesktop.PolicyKit1.Error.Cancelled" );
+    pthread_mutex_unlock( &agent_mutex );
+    p_dbus_connection_flush( agent_conn );   /* (the loop has ended) */
     p_dbus_connection_close( agent_conn );
     p_dbus_connection_unref( agent_conn );
     agent_conn = NULL;

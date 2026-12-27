@@ -145,7 +145,7 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
 - **Filesystem Formatting**:
   - "Format the partition using the ext4 file system (Quick)"
   - "Format the partition using the ext4 file system"
-  - "Leave the current file system intact" (enabled only when the selected partition is already formatted as ext4; preserves existing files).
+  - "Leave the current file system intact" (enabled only when the selected partition is already formatted as ext4; preserves existing files, home folders above all: clearing away the live system's account `wineuser` leaves a folder of that name alone, `installer/textsetup/liveuser.c`).
   - Nothing is written to disk until the user confirms the format screen.
 - **Copy Engine**:
   - Driven by `/run/live/medium/setup/layout.inf` (generated at build time by `installer/tools/mklayout.py`).
@@ -187,11 +187,15 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
       and `/etc/default/locale` (keeping `LANG` and `LC_MESSAGES` in `en_US.UTF-8` and setting `LC_*` format
       categories only after `wex-locale-gen` and `locale -a` confirm the locale is installed).
       `wex-locale-gen.service` ensures any locale named in `LANG=` or `LC_*=` is generated before OOBE and the
-      logon screen (`scripts/wex-locale-gen.sh`).
+      logon screen (`scripts/wex-locale-gen.sh`). It may take as long as it works, and is tried again when it fails
+      (`scripts/wex-while-working.sh`, which session 0's services use too).
     - Root Password: SHA-512 crypt hash passed to AccountsService User0.
   - Polkit authorization is guarded by `/etc/polkit-1/rules.d/49-wexsetup.rules` requiring presence of `/etc/wineexplorer/setup/stage`.
 - **User Template Prefix**: Builds clean `/etc/skel/.wine` template prefix via `wineboot -u`, ensuring instant first logon for created users.
-- **Transition**: Writes `oobe` to `/etc/wineexplorer/setup/stage` and reboots into Stage 3.
+- **Stages**: only the runner writes `/etc/wineexplorer/setup/stage`, whole (`wex_setup_set_stage`): `machine` when `setup.exe` has its answers, and
+  `oobe` when the template prefix and the machine root are complete; then it reboots into Stage 3. A start after a power cut in `machine` asks
+  nothing again and makes the machine's files again. A step that fails leaves the stage as it is and says why on a text screen, in the journal and
+  on the serial port; ENTER restarts (`UPDATE_POWER_CUT.md`, "An installation that is cut off").
 
 ---
 
@@ -211,7 +215,7 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
 - **Display Manager & Autologin**:
   - If exactly one user was created and that user has no password: `WexUserSetSession` asks AccountsService to enable automatic login. In Debian 13 this writes LightDM's main configuration (the legacy `[SeatDefaults]` section).
   - If multiple users or passwords exist: displays the Wine `logonui.exe` Welcome screen, running as the unprivileged `lightdm` account with its own prefix, `/var/lib/lightdm/.wine` (until 2026-11-08 `.wine-logon`, which the greeter moves on its next start). GTK greeter remains installed for recovery.
-- **Cleanup**:
+- **Cleanup** (the stage `cleanup`, from the moment `oobe.exe` is done; the stage file goes last):
   - Terminates running Wine instances and user processes.
   - Deletes temporary user `wexsetup` (`userdel -r -f wexsetup`).
   - Removes `/etc/wineexplorer/setup` staging directory.

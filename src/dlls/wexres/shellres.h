@@ -36,6 +36,9 @@ HICON shellres_module_icon(const WCHAR *module, int id, int size);
 /* Icon of a program (by executable name) from the theme's icon pack Apps folder; NULL if the pack has none */
 HICON shellres_app_icon(const WCHAR *exe, int size);
 
+/* Draw an icon in a size that may not be its own: it is scaled first, because DrawIconEx leaves out or doubles pixels */
+void shellres_draw_icon(HDC hdc, int x, int y, HICON icon, int size);
+
 /* Bitmap by (module, id) from the genuine pack, else from explorer.exe's resource fallback_id (0 = none).  Caller
  * deletes it. */
 HBITMAP shellres_bitmap(const WCHAR *module, int id, int fallback_id);

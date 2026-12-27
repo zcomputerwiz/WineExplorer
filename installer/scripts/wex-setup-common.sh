@@ -6,31 +6,93 @@
 for wex_lib in "${WEX_LIB_DIR:-/usr/local/lib/wineexplorer}/wex-common.sh" "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../../scripts/lib/wex-common.sh"; do [ -r "$wex_lib" ] && break; done
 . "$wex_lib"
 
-# wex_setup_set_stage gui|oobe: the stage that the next start begins, whole after a power cut. The folder is wexsetup's, so the new
-# file is made in root's one above it.
+# The stages of an installation after the text mode (/etc/wineexplorer/setup/stage). The logon screen waits until the file is gone; a start
+# after a power cut begins the stage in it again. Only the runners write it (the text mode writes the first one), never setup.exe or oobe.exe:
+#   gui      wex-gui-setup.sh: setup.exe asks its questions
+#   machine  wex-gui-setup.sh: setup.exe is done; its settings are published, the template prefix and the machine root are made. No question
+#            comes again, and everything in it can be done twice
+#   oobe     wex-oobe.sh: oobe.exe, which makes the accounts
+#   cleanup  wex-oobe.sh: oobe.exe is done; what the installation needed goes, this file last
+# "oobe" is written after the file stage-oobe beside it. Without that one it is from a setup.exe before batch 1276, which wrote "oobe" itself,
+# before the machine root was made, and means "machine".
+
+# wex_setup_set_stage STAGE: the stage that the next start begins, whole after a power cut. The folder is wexsetup's, so the new files
+# are made in root's one above it.
 wex_setup_set_stage() {
     local etc=${WEX_SETUP_ETC:-/etc/wineexplorer}
+    [ "$1" != oobe ] || WEX_PUT_STAGE="$etc" wex_put_output "$etc/setup/stage-oobe" 0644 echo done || return 1
     WEX_PUT_STAGE="$etc" wex_put_output "$etc/setup/stage" 0644 echo "$1"
 }
 
-# Prints the stage of the installation, gui or oobe; nothing when there is no stage file (it is finished). Before the file was written whole
-# (above) a power cut could leave it empty: both runners then ended at once, the logon screen waits for the file to go, and nothing
-# started any more. So any other content begins a stage again. It is OOBE when the template prefix has the machine root's registry already,
-# which the end of GUI-mode Setup gives it: OOBE can begin again at any time, and GUI-mode Setup cannot work in such a template. Else it is
-# GUI-mode Setup. The answer is written down, so that both runners, which start side by side, get the same one.
+# Is the template prefix the machine root's already? Its windows folder has moved there, or its registry is a link to the one there. setup.exe
+# and the template's wineboot need a prefix of their own and cannot run in it any more.
+wex_setup_template_done() {
+    [ -L "${WEX_SKEL_PFX:-/etc/skel/.wine}/system.reg" ] || [ -d "$(wex_machine_root)/drive_c/windows/system32" ]
+}
+
+# The stage "gui" begins with a template prefix of its own making: setup.exe's first start makes it, and a power cut in that leaves empty
+# program files, which Wine keeps and which would go into the machine root. Nothing else puts anything there (not the package, not the
+# image, not the text mode). Only that path goes, itself when it is a link, and nothing of another file system.
+wex_setup_new_template() {
+    local template=${WEX_SKEL_PFX:-/etc/skel/.wine}
+    if wex_setup_template_done || [ -L "$(dirname -- "$template")" ]; then return 0; fi
+    rm -rf --one-file-system -- "$template"
+}
+
+# Prints the stage; nothing when there is no stage file (the installation is finished). An older version could leave the file empty
+# (a power cut while it was written in place): both runners then ended at once and nothing started any more. So any other content begins a
+# stage again: "machine" when the template is the machine root's already, else "gui". The answer is written down, so that both runners,
+# which start side by side, get the same one.
 wex_setup_stage() {
     local file=${WEX_SETUP_ETC:-/etc/wineexplorer}/setup/stage stage
     [ -f "$file" ] || return 0
     stage=$(tr -d ' \r\n\000' < "$file")
     case "$stage" in
-        gui|oobe) ;;
+        gui|machine|cleanup) ;;
+        oobe)
+            if [ ! -e "${file%/*}/stage-oobe" ]; then
+                stage=machine
+                echo "Setup's questions are answered, but the machine's files are not known to be complete: making them again." >&2
+                wex_setup_set_stage "$stage" || true
+            fi ;;
         *)
             stage=gui
-            [ ! -L "${WEX_SKEL_PFX:-/etc/skel/.wine}/system.reg" ] || stage=oobe
+            ! wex_setup_template_done || stage=machine
             echo "The stage of the installation is not known (a power failure?): beginning $stage again." >&2
             wex_setup_set_stage "$stage" || true ;;
     esac
     printf '%s\n' "$stage"
+}
+
+# When a runner cannot go on. It says what went wrong in the journal, in its log ($WEX_SETUP_LOG) and in WEX_SETUP_LAST, which is in memory: the
+# disk can be full. The last line there is shown. The stage stays as it is, so the next start begins with the step that failed; there is no
+# restart by itself, which with a full disk would go on for ever.
+WEX_SETUP_LAST=${WEX_SETUP_LAST:-/run/wex-setup-last}
+wex_setup_say() {
+    echo "$*" >&2
+    { printf '%s\n' "$*" | tee -a -- "$WEX_SETUP_LOG" >> "$WEX_SETUP_LAST"; } 2>/dev/null || true
+}
+
+# The output of a step, for the journal, the log and WEX_SETUP_LAST: STEP > >(wex_setup_tee) 2>&1. (Not a pipe: what the step leaves
+# running would keep that open, and the runner would wait for it.)
+wex_setup_tee() { tee -a -- "$WEX_SETUP_LOG" "$WEX_SETUP_LAST" 2>/dev/null; }
+
+# wex_setup_failed STATUS COMMAND, from the runner's EXIT trap: unless it is done, or the computer goes down, Setup's text screen says that the
+# installation stopped, and why; ENTER restarts (wex-setup-screen@.service). An unattended installation has it in the journal and on
+# the serial port at once.
+wex_setup_failed() {
+    set +e
+    if [ "$1" = 0 ] || [ -n "${WEX_SETUP_STOPPED:-}" ] || [ "$(systemctl is-system-running 2>/dev/null)" = stopping ]; then return 0; fi
+    local line port=${WEX_DEBUG_SERIAL:-/dev/ttyS0}
+    sleep 0.5   # (wex_setup_tee has the last lines)
+    line=$(tr -d '\000-\010\013-\037' < "$WEX_SETUP_LAST" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 1)
+    [ -n "$line" ] || line="\"$2\" ended with status $1."
+    wex_setup_stop_xorg
+    echo "Setup could not complete the installation: $line (log: $WEX_SETUP_LOG)" >&2
+    [ ! -e "$port" ] || timeout 2 sh -c 'printf "\r\n%s\r\n" "$1" > "$2"' sh "Setup could not complete the installation: $line" "$port" 2>/dev/null
+    printf '%s\n' "$line" "$WEX_SETUP_LOG" > /run/wex-setup-failure
+    systemctl stop wex-setup-screen@starting.service wex-setup-screen@working.service 2>/dev/null
+    systemctl --no-block start wex-setup-screen@failed.service
 }
 
 wex_setup_prepare_user() {
@@ -51,6 +113,31 @@ wex_setup_prepare_user() {
     chmod 644 /etc/wineexplorer/setup/* 2>/dev/null || true
 }
 
+# OOBE was done and the power went before the runner's sync: the accounts and the names of their files are on the disk, the contents may not
+# be, and an empty user.reg is an account without settings. So the prefix is put aside, and the first logon copies the template, whole
+# (wex_init_prefix). It is never removed: mostly it is only the template's copy, but when the text mode left the file system intact, the home
+# folder and the prefix in it can be those of the old system, with the user's programs and files. The template's other files are filled
+# again where they are empty.
+# The user does all of it, not root: something of the old system's can run already (a crontab's @reboot) and put a link in the place of a
+# file or folder between two steps. Root only opens the template's file.
+wex_setup_renew_homes() {
+    local name uid home file own backup skel=${WEX_SKEL:-/etc/skel}
+    while IFS=: read -r name _ uid _ _ home _; do
+        [ "$uid" -ge 1000 ] && [ "$uid" -lt 60000 ] && [ -d "$home/.wine" ] && [ ! -L "$home/.wine" ] && [ ! -L "$home" ] || continue
+        for file in "$skel"/.[!.]*; do
+            own=$home/${file##*/}
+            if [ -f "$file" ] && [ -s "$file" ] && [ -f "$own" ] && [ ! -L "$own" ] && [ ! -s "$own" ]; then
+                runuser -u "$name" -- sh -c 'cat > "$1"' sh "$own" < "$file" || echo "warning: $own is empty, and could not be filled" >&2
+            fi
+        done
+        if backup=$(runuser -u "$name" -- bash -c "$(declare -f wex_prefix_aside)"'; wex_prefix_aside "$1"' bash "$home/.wine" < /dev/null); then
+            echo "The files of $name may be incomplete (a power failure?): the first logon makes the prefix again; this one is in $backup"
+        else
+            echo "warning: the prefix of $name may be incomplete, and could not be put aside: it is still $home/.wine" >&2
+        fi
+    done < <(getent passwd)
+}
+
 wex_setup_start_xorg() {
     local ready_fd display_number i
     X_PID=""
@@ -63,11 +150,13 @@ wex_setup_start_xorg() {
         # The screen does not go blank (-s 0 -dpms): a long installation would look like a crash (B358).
         exec {ready_fd}< <(exec Xorg :0 vt7 -nolisten tcp -noreset -keeptty -s 0 -dpms -verbose 3 -displayfd 3 3>&1 1>&2)
         X_PID=$!
-        if IFS= read -r -t 15 -u "$ready_fd" display_number && [ "$display_number" = 0 ]; then
+        # The end of a server that fails comes through the pipe at once, so the limit is for one that hangs. A slow one is no failure: with
+        # a disk of 120 requests a second Xorg took 16 s, and with a limit of 15 the installation ended there, at a text login.
+        if IFS= read -r -t "${WEX_SETUP_XORG_WAIT:-300}" -u "$ready_fd" display_number && [ "$display_number" = 0 ]; then
             exec {ready_fd}<&-
         else
             exec {ready_fd}<&-
-            echo "Setup Xorg did not signal readiness on display :0." >&2
+            wex_setup_say "Setup Xorg did not signal readiness on display :0."
             kill "$X_PID" 2>/dev/null || true
             wait "$X_PID" 2>/dev/null || true
             X_PID=""
@@ -76,7 +165,8 @@ wex_setup_start_xorg() {
     fi
 
     # An existing server has no displayfd for us; also check that this session can connect.
-    for ((i = 0; i < 30; i++)); do
+    for ((i = 0; i < ${WEX_SETUP_XSET_TRIES:-240}; i++)); do
+        [ -z "$X_PID" ] || kill -0 "$X_PID" 2>/dev/null || break
         if xset q >/dev/null 2>&1; then
             chvt 7 2>/dev/null || true
             xhost +SI:localuser:wexsetup 2>/dev/null || true
@@ -84,7 +174,7 @@ wex_setup_start_xorg() {
         fi
         sleep 0.5
     done
-    echo "Setup cannot connect to Xorg on display :0." >&2
+    wex_setup_say "Setup cannot connect to Xorg on display :0."
     if [ -n "$X_PID" ]; then
         kill "$X_PID" 2>/dev/null || true
         wait "$X_PID" 2>/dev/null || true
@@ -124,20 +214,22 @@ wex_setup_resolution() {
 # /etc/wineexplorer/NAME, 0644. wexsetup controls the staging directory, so the file is first renamed into the
 # root-only directory (a rename never follows a link) and accepted only as a small regular file with one name: a
 # link there could otherwise make root copy any file it can read into a world-readable one. Nothing staged: the
-# published file is left as it is.
+# published file is left as it is, unless a power cut left one that was on its way (the renamed one).
 wex_setup_publish() {
     local etc=${WEX_SETUP_ETC:-/etc/wineexplorer} name=$1
     local staged=$etc/setup/$1 temp=$etc/.$1.publish
-    [ -e "$staged" ] || [ -L "$staged" ] || return 0
-    rm -f -- "$temp"
-    mv -T -- "$staged" "$temp" || return 1
+    if [ -e "$staged" ] || [ -L "$staged" ]; then
+        rm -f -- "$temp"
+        mv -T -- "$staged" "$temp" || return 1
+    fi
+    [ -e "$temp" ] || [ -L "$temp" ] || return 0
     if [ -L "$temp" ] || [ ! -f "$temp" ] || [ "$(stat -c %h -- "$temp")" != 1 ] ||
        [ "$(stat -c %s -- "$temp")" -gt 4096 ]; then
         rm -f -- "$temp"
         echo "Setup left an invalid $name; not published." >&2
         return 1
     fi
-    chown root:root -- "$temp" && chmod 0644 -- "$temp" && mv -T -- "$temp" "$etc/$name"
+    chown root:root -- "$temp" && chmod 0644 -- "$temp" && wex_put_ready "$temp" "$etc/$name"
 }
 
 # Build a UTF-16LE Windows Registry Editor Version 5.00 file for HKLM\Software\Microsoft\Windows NT\CurrentVersion
@@ -182,6 +274,18 @@ with open(out_reg, 'wb') as out:
 OWNERREG
 }
 
+# Wine's first start makes the template prefix, which takes minutes on a slow disk, and nothing would be on the screen: Setup's text screen
+# ("starting", which the runner has started) comes back in front of the empty Xorg until it is made. A failure is none of this function's:
+# setup.exe's start says it.
+wex_setup_first_start() {
+    chvt 1 2>/dev/null || true
+    WINEDLLOVERRIDES="$(wex_wine_overrides addons)" su -s /bin/bash wexsetup -c '
+        export DISPLAY=:0 WINEPREFIX=${WEX_SETUP_PREFIX:-/etc/skel/.wine} WINEDLLOVERRIDES WINEDEBUG=-all
+        /usr/local/bin/wine wineboot -i' || true
+    systemctl stop wex-setup-screen@starting.service 2>/dev/null || true
+    chvt 7 2>/dev/null || true
+}
+
 # Arguments: diagnostic label, desktop name, done file, resolution, executable and its arguments.
 wex_setup_run() {
     local label=$1 desktop=$2 done_file=$3 resolution=$4
@@ -204,6 +308,7 @@ wex_setup_run() {
         WINE_PID=$!
         while [ ! -f "$DONE_FILE" ]; do
             if ! kill -0 "$WINE_PID" 2>/dev/null; then
+                [ ! -f "$DONE_FILE" ] || break   # (written, and ended, between the two looks)
                 echo "$LABEL exited without completion; preserving setup for retry." >&2
                 exit 1
             fi
@@ -212,5 +317,6 @@ wex_setup_run() {
         sleep 1
         wineserver -k 2>/dev/null || true
         wait "$WINE_PID" 2>/dev/null || true
-    ' -- wexsetup bash "$resolution" "$desktop" "$done_file" "$label" "$(wex_wine_overrides addons)" "$@"
+    ' -- wexsetup bash "$resolution" "$desktop" "$done_file" "$label" "$(wex_wine_overrides addons)" "$@" ||
+        { wex_setup_say "$label ended before it was done."; return 1; }
 }

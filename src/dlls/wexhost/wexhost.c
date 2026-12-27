@@ -38,7 +38,7 @@
 
 static BOOL unix_ready;
 static HINSTANCE wexhost_instance;
-static HANDLE agent_thread;
+static HANDLE agent_thread, agent_stop_event;
 static WEX_AGENT_CALLBACK agent_callback;
 static void *agent_context;
 
@@ -65,6 +65,18 @@ DWORD WINAPI WexHardwareList( char *buffer, DWORD size, DWORD *needed )
     params.size = size;
     WEXHOST_CALL( hw_list, &params );
     if (needed) *needed = params.needed;
+    return params.err;
+}
+
+DWORD WINAPI WexReleaseGet( WEX_RELEASE *info )
+{
+    struct release_get_params params = {0};
+
+    if (!info) return ERROR_INVALID_PARAMETER;
+    memset( info, 0, sizeof(*info) );
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( release_get, &params );
+    if (!params.err) *info = params.info;
     return params.err;
 }
 
@@ -927,29 +939,48 @@ DWORD WINAPI WexTimedateListTimezones( char *buffer, DWORD size, DWORD *needed )
     return params.err;
 }
 
+/* Registers with polkit, then hands its requests on. On a slow start polkit and logind can answer late or not at all, and
+ * after a crash of the shell polkit can still have the old one's registration: a try that fails is followed by others, after
+ * 1, 2, 4... seconds and then once a minute, or the session would have no password prompts until the next logon. The same
+ * when the registration is lost, because polkit or the bus was restarted. */
 static DWORD WINAPI agent_event_thread( void *arg )
 {
+    DWORD delay = 1000;
+
     for (;;)
     {
-        struct agent_next_event_params params;
+        struct agent_start_params start;
+        struct agent_stop_params stop;
 
-        WEXHOST_CALL( agent_next_event, &params );
-        if (params.event.type == WEX_EVENT_STOP) break;
-        if (agent_callback) agent_callback( &params.event, agent_context );
+        WEXHOST_CALL( agent_start, &start );
+        if (start.err == ERROR_MOD_NOT_FOUND || start.err == ERROR_NO_SUCH_LOGON_SESSION) return 0;
+        if (!start.err)
+        {
+            delay = 1000;
+            while (WaitForSingleObject( agent_stop_event, 0 ))   /* (WexAgentStop may have come while this registered) */
+            {
+                struct agent_next_event_params params;
+
+                WEXHOST_CALL( agent_next_event, &params );
+                if (params.event.type == WEX_EVENT_STOP) break;
+                if (agent_callback) agent_callback( &params.event, agent_context );
+            }
+            WEXHOST_CALL( agent_stop, &stop );
+        }
+        if (!WaitForSingleObject( agent_stop_event, delay )) return 0;
+        if (start.err) delay = min( delay * 2, 60000 );
     }
-    return 0;
 }
 
+/* Does not wait for polkit: the callback gets its requests from when the agent is registered */
 DWORD WINAPI WexAgentStart( WEX_AGENT_CALLBACK callback, void *context )
 {
-    struct agent_start_params params;
-
     if (!unix_ready) return ERROR_NOT_SUPPORTED;
     if (agent_thread) return ERROR_ALREADY_EXISTS;
     agent_callback = callback;
     agent_context = context;
-    WEXHOST_CALL( agent_start, &params );
-    if (params.err) return params.err;
+    if (agent_stop_event) ResetEvent( agent_stop_event );
+    else if (!(agent_stop_event = CreateEventW( NULL, TRUE, FALSE, NULL ))) return GetLastError();
     agent_thread = CreateThread( NULL, 0, agent_event_thread, NULL, 0, NULL );
     return agent_thread ? ERROR_SUCCESS : ERROR_GEN_FAILURE;
 }
@@ -1841,6 +1872,7 @@ void WINAPI WexAgentStop( void )
     struct agent_stop_params params;
 
     if (!unix_ready || !agent_thread) return;
+    SetEvent( agent_stop_event );
     WEXHOST_CALL( agent_stop, &params );
     WaitForSingleObject( agent_thread, 5000 );
     CloseHandle( agent_thread );

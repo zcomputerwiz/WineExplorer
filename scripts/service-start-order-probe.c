@@ -1,0 +1,294 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ *
+ * What StartService does while another service starts, and in a service that is itself starting. For Windows and for Wine
+ * (scripts/service-start-order-check.sh). Its services are named WexProbe...; no other service is touched.
+ *
+ *   service-start-order-probe.exe run       as an administrator: installs its services, runs the cases, prints for each
+ *                                           StartService its error and time, and removes the services again (3 minutes)
+ *   ... clean                               removes what an interrupted "run" left behind
+ *   ... install NAME demand|auto|delayed MODE SECONDS [OTHER]      ... start NAME      ... disable NAME      ... remove NAME
+ *   ... service MODE SECONDS [OTHER]        the services' program
+ * MODE, what the service does in its start:
+ *   dispatcher   waits SECONDS before StartServiceCtrlDispatcher
+ *   main         waits SECONDS in ServiceMain before its first SetServiceStatus
+ *   pending      reports SERVICE_START_PENDING, waits SECONDS, reports SERVICE_RUNNING
+ *   nested-dispatcher, nested-main, nested-pending, nested-running      starts the service OTHER at that place, in the
+ *                same thread (nested-running: after SERVICE_RUNNING), and writes the result to service-start-order.txt
+ *                beside the program
+ *   launch       starts a program of its own that starts OTHER, and does not wait for it
+ *
+ * Build: x86_64-w64-mingw32-gcc -O2 -o service-start-order-probe.exe service-start-order-probe.c -ladvapi32
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <windows.h>
+
+static const char *mode, *other = "";
+static DWORD seconds, program_start;
+static SERVICE_STATUS_HANDLE status_handle;
+static HANDLE stop_event;
+static char program[MAX_PATH], results[MAX_PATH];
+
+static void note( const char *format, ... )
+{
+    char line[512];
+    va_list args;
+    DWORD written;
+    HANDLE file;
+
+    va_start( args, format );
+    vsnprintf( line, sizeof(line) - 2, format, args );
+    va_end( args );
+    strcat( line, "\r\n" );
+    file = CreateFileA( results, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, 0, NULL );
+    if (file == INVALID_HANDLE_VALUE) return;
+    WriteFile( file, line, strlen( line ), &written, NULL );
+    CloseHandle( file );
+}
+
+/* the error of StartService, and how long it took */
+static DWORD start_service( const char *name, DWORD *ms )
+{
+    SC_HANDLE manager = OpenSCManagerA( NULL, NULL, SC_MANAGER_CONNECT );
+    SC_HANDLE service = OpenServiceA( manager, name, SERVICE_START );
+    DWORD start = GetTickCount(), err = 0;
+
+    if (!service || !StartServiceA( service, 0, NULL )) err = GetLastError();
+    *ms = GetTickCount() - start;
+    CloseServiceHandle( service );
+    CloseServiceHandle( manager );
+    return err;
+}
+
+/* ---- the services' program */
+
+static void report( DWORD state )
+{
+    SERVICE_STATUS status = { SERVICE_WIN32_OWN_PROCESS, state, state == SERVICE_RUNNING ? SERVICE_ACCEPT_STOP : 0 };
+
+    if (state == SERVICE_START_PENDING) status.dwWaitHint = 60000;
+    SetServiceStatus( status_handle, &status );
+}
+
+static void at( const char *place )
+{
+    char nested[64];
+    DWORD err, ms;
+
+    if (!strcmp( mode, place )) Sleep( 1000 * seconds );
+    snprintf( nested, sizeof(nested), "nested-%s", place );
+    if (strcmp( mode, nested )) return;
+    note( "%s: StartService(%s) begins", mode, other );
+    err = start_service( other, &ms );
+    note( "%s: StartService(%s): error %lu after %lu ms", mode, other, err, ms );
+}
+
+static void WINAPI control( DWORD code )
+{
+    if (code == SERVICE_CONTROL_STOP) SetEvent( stop_event );
+}
+
+static void WINAPI service_main( DWORD argc, char **argv )
+{
+    stop_event = CreateEventA( NULL, TRUE, FALSE, NULL );
+    status_handle = RegisterServiceCtrlHandlerA( argv[0], control );
+    at( "main" );
+    report( SERVICE_START_PENDING );
+    at( "pending" );
+    report( SERVICE_RUNNING );
+    at( "running" );
+    WaitForSingleObject( stop_event, INFINITE );
+    report( SERVICE_STOPPED );
+}
+
+static int service_program( void )
+{
+    SERVICE_TABLE_ENTRYA table[] = { { (char *)"", service_main }, { NULL, NULL } };
+
+    if (!strcmp( mode, "launch" ))
+    {
+        STARTUPINFOA si = { sizeof(si) };
+        PROCESS_INFORMATION pi;
+        char command[2 * MAX_PATH];
+
+        snprintf( command, sizeof(command), "\"%s\" start %s note", program, other );
+        CreateProcessA( NULL, command, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi );
+    }
+    at( "dispatcher" );
+    return !StartServiceCtrlDispatcherA( table );
+}
+
+/* ---- the program that uses them */
+
+static DWORD install( const char *name, const char *type, const char *how, const char *secs, const char *what )
+{
+    SC_HANDLE manager = OpenSCManagerA( NULL, NULL, SC_MANAGER_ALL_ACCESS ), service;
+    SERVICE_DELAYED_AUTO_START_INFO delayed = { TRUE };
+    char command[2 * MAX_PATH];
+    DWORD err = 0;
+
+    snprintf( command, sizeof(command), "\"%s\" service %s %s %s", program, how, secs, what );
+    service = CreateServiceA( manager, name, name, SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS,
+                              strcmp( type, "demand" ) ? SERVICE_AUTO_START : SERVICE_DEMAND_START,
+                              SERVICE_ERROR_NORMAL, command, NULL, NULL, NULL, NULL, NULL );
+    if (!service) err = GetLastError();
+    else if (!strcmp( type, "delayed" ) &&
+             !ChangeServiceConfig2A( service, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, &delayed )) err = GetLastError();
+    if (err) printf( "%s: not installed, error %lu\n", name, err );
+    CloseServiceHandle( service );
+    CloseServiceHandle( manager );
+    return err;
+}
+
+static DWORD service_state( SC_HANDLE service )
+{
+    SERVICE_STATUS status = { 0 };
+    QueryServiceStatus( service, &status );
+    return status.dwCurrentState;
+}
+
+static void remove_service( const char *name )
+{
+    SC_HANDLE manager = OpenSCManagerA( NULL, NULL, SC_MANAGER_CONNECT );
+    SC_HANDLE service = OpenServiceA( manager, name, SERVICE_ALL_ACCESS );
+    SERVICE_STATUS status;
+    int i;
+
+    if (service)
+    {
+        for (i = 0; i < 120 && service_state( service ) == SERVICE_START_PENDING; i++) Sleep( 500 );
+        ControlService( service, SERVICE_CONTROL_STOP, &status );
+        for (i = 0; i < 40 && service_state( service ) != SERVICE_STOPPED; i++) Sleep( 250 );
+        if (!DeleteService( service )) printf( "%s: not removed, error %lu\n", name, GetLastError() );
+        CloseServiceHandle( service );
+    }
+    CloseServiceHandle( manager );
+}
+
+static DWORD disable( const char *name )
+{
+    SC_HANDLE manager = OpenSCManagerA( NULL, NULL, SC_MANAGER_CONNECT );
+    SC_HANDLE service = OpenServiceA( manager, name, SERVICE_CHANGE_CONFIG );
+    DWORD err = 0;
+
+    if (!ChangeServiceConfigA( service, SERVICE_NO_CHANGE, SERVICE_DISABLED, SERVICE_NO_CHANGE,
+                               NULL, NULL, NULL, NULL, NULL, NULL, NULL )) err = GetLastError();
+    CloseServiceHandle( service );
+    CloseServiceHandle( manager );
+    return err;
+}
+
+static void print_results( void )
+{
+    char line[512];
+    FILE *file = fopen( results, "r" );
+
+    while (file && fgets( line, sizeof(line), file )) printf( "    in the service: %s", line );
+    if (file) fclose( file );
+}
+
+static DWORD WINAPI start_thread( void *name )
+{
+    DWORD err, ms;
+
+    err = start_service( name, &ms );
+    printf( "    StartService(%s): error %lu after %lu ms\n", (char *)name, err, ms );
+    return 0;
+}
+
+static void nested_case( const char *how )
+{
+    SC_HANDLE manager, service;
+    int i;
+
+    printf( "WexProbeA starts WexProbeB, %s\n", how );
+    DeleteFileA( results );
+    if (!install( "WexProbeB", "demand", "dispatcher", "0", "" ) && !install( "WexProbeA", "demand", how, "0", "WexProbeB" ))
+    {
+        start_thread( (void *)"WexProbeA" );
+        manager = OpenSCManagerA( NULL, NULL, SC_MANAGER_CONNECT );
+        service = OpenServiceA( manager, "WexProbeA", SERVICE_QUERY_STATUS );
+        for (i = 0; i < 140 && service_state( service ) == SERVICE_START_PENDING; i++) Sleep( 500 );
+        Sleep( 1000 );
+        printf( "    WexProbeA is in state %lu (4: running, 1: stopped)\n", service_state( service ) );
+        CloseServiceHandle( service );
+        service = OpenServiceA( manager, "WexProbeB", SERVICE_QUERY_STATUS );
+        printf( "    WexProbeB is in state %lu\n", service_state( service ) );
+        CloseServiceHandle( service );
+        CloseServiceHandle( manager );
+        print_results();
+    }
+    remove_service( "WexProbeA" );
+    remove_service( "WexProbeB" );
+}
+
+static void meanwhile_case( const char *how )
+{
+    HANDLE thread;
+
+    printf( "WexProbeA takes 10 s, mode %s; after 1 s WexProbeB is started from another thread\n", how );
+    if (!install( "WexProbeB", "demand", "dispatcher", "0", "" ) && !install( "WexProbeA", "demand", how, "10", "" ))
+    {
+        thread = CreateThread( NULL, 0, start_thread, (void *)"WexProbeA", 0, NULL );
+        Sleep( 1000 );
+        start_thread( (void *)"WexProbeB" );
+        WaitForSingleObject( thread, INFINITE );
+    }
+    remove_service( "WexProbeA" );
+    remove_service( "WexProbeB" );
+}
+
+int main( int argc, char **argv )
+{
+    OSVERSIONINFOW version = { sizeof(version) };
+    DWORD err, ms;
+    char *p;
+
+    program_start = GetTickCount();
+    setvbuf( stdout, NULL, _IONBF, 0 );
+    GetModuleFileNameA( NULL, program, sizeof(program) );
+    strcpy( results, program );
+    if ((p = strrchr( results, '\\' ))) strcpy( p + 1, "service-start-order.txt" );
+
+    if (argc >= 4 && !strcmp( argv[1], "service" ))
+    {
+        mode = argv[2];
+        seconds = atoi( argv[3] );
+        if (argc > 4) other = argv[4];
+        return service_program();
+    }
+    if (argc >= 6 && !strcmp( argv[1], "install" ))
+        return !!install( argv[2], argv[3], argv[4], argv[5], argc > 6 ? argv[6] : "" );
+    if (argc >= 3 && !strcmp( argv[1], "start" ))
+    {
+        err = start_service( argv[2], &ms );
+        printf( "%s: error %lu after %lu ms\n", argv[2], err, ms );
+        if (argc > 3) note( "%s: error %lu after %lu ms", argv[2], err, ms );
+        return 0;
+    }
+    if (argc == 3 && !strcmp( argv[1], "disable" )) return !!disable( argv[2] );
+    if (argc == 3 && !strcmp( argv[1], "remove" )) { remove_service( argv[2] ); return 0; }
+    if (argc == 2 && (!strcmp( argv[1], "run" ) || !strcmp( argv[1], "clean" )))
+    {
+        remove_service( "WexProbeA" );
+        remove_service( "WexProbeB" );
+        if (!strcmp( argv[1], "clean" )) return 0;
+        /* (not GetVersionEx, which tells a program without a manifest Windows 8) */
+        ((LONG (WINAPI *)(OSVERSIONINFOW *))(void *)GetProcAddress( GetModuleHandleA( "ntdll.dll" ), "RtlGetVersion" ))( &version );
+        printf( "Windows %lu.%lu.%lu, %u bit\n", version.dwMajorVersion, version.dwMinorVersion, version.dwBuildNumber,
+                (unsigned int)(8 * sizeof(void *)) );
+        nested_case( "nested-dispatcher" );
+        nested_case( "nested-main" );
+        nested_case( "nested-pending" );
+        nested_case( "nested-running" );
+        meanwhile_case( "dispatcher" );
+        meanwhile_case( "main" );
+        meanwhile_case( "pending" );
+        printf( "done after %lu s\n", (GetTickCount() - program_start) / 1000 );
+        return 0;
+    }
+    fprintf( stderr, "usage: service-start-order-probe run | clean (as an administrator)\n" );
+    return 2;
+}

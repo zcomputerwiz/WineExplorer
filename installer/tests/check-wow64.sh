@@ -82,7 +82,7 @@ echo "PASS: Program installed by Alice for all users"
 else
 OUT=$($V sh "$VM" root "$PWFILE" 'M=/var/lib/wineexplorer/machine; su alice -c "mkdir -p \"$M/drive_c/Program Files/AliceDirect\"" 2>/dev/null && echo "WR""OTE alice"; su alice -c "echo x >> $M/system.reg" 2>/dev/null && echo "WR""OTE alice system.reg"; true')
 echo "$OUT"
-if echo "$OUT" | grep -q WROTE; then
+if grep -q WROTE <<<"$OUT"; then
     echo "FAIL: Alice (sudo, not wexsys) could write to the machine root" >&2
     exit 1
 fi
@@ -106,7 +106,7 @@ echo "=== 6. Bob (standard user) is denied write access to machine root ==="
 # verdict is taken here rather than with exit in the console's login shell.
 OUT=$($V sh "$VM" root "$PWFILE" 'U=$(cat /tmp/desktop_user.txt); M=/var/lib/wineexplorer/machine; for f in "$M/drive_c/windows/bob_test.txt" "$M/drive_c/Program Files/bob_test.txt"; do su "$U" -c "touch \"$f\"" 2>/dev/null && echo "WR""OTE $f"; done; su "$U" -c "echo x >> $M/system.reg" 2>/dev/null && echo "WR""OTE $M/system.reg"; true')
 echo "$OUT"
-if echo "$OUT" | grep -q WROTE; then
+if grep -q WROTE <<<"$OUT"; then
     echo "FAIL: Bob could write to the machine root" >&2
     exit 1
 fi
