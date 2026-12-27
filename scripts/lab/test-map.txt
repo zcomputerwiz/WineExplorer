@@ -168,6 +168,7 @@ scripts/test_wex_common.sh              sh:scripts/test_wex_common.sh
 # files that a power cut must not leave half written (docs/UPDATE_POWER_CUT.md)
 scripts/test_put_whole.sh               sh:scripts/test_put_whole.sh
 scripts/wex-lastgood.sh                 py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
+scripts/wex-while-working.sh            py:scripts/test_safemode.py,chain
 scripts/wex-locale-gen.sh               py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
 scripts/wex-session-choice.sh           py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain
 scripts/wex-bootlog.sh                  py:scripts/test_safemode.py,sh:scripts/test_put_whole.sh,chain

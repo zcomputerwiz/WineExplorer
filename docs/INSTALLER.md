@@ -187,7 +187,8 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
       and `/etc/default/locale` (keeping `LANG` and `LC_MESSAGES` in `en_US.UTF-8` and setting `LC_*` format
       categories only after `wex-locale-gen` and `locale -a` confirm the locale is installed).
       `wex-locale-gen.service` ensures any locale named in `LANG=` or `LC_*=` is generated before OOBE and the
-      logon screen (`scripts/wex-locale-gen.sh`).
+      logon screen (`scripts/wex-locale-gen.sh`). It may take as long as it works, and is tried again when it fails
+      (`scripts/wex-while-working.sh`, which session 0's services use too).
     - Root Password: SHA-512 crypt hash passed to AccountsService User0.
   - Polkit authorization is guarded by `/etc/polkit-1/rules.d/49-wexsetup.rules` requiring presence of `/etc/wineexplorer/setup/stage`.
 - **User Template Prefix**: Builds clean `/etc/skel/.wine` template prefix via `wineboot -u`, ensuring instant first logon for created users.

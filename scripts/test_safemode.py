@@ -2292,6 +2292,89 @@ class TestWaylandSession(TempDirTest):
         self.assertIn("WEX_OUTPUT_MODE=unset", compositor(self.run_session("normal", compositor_status=1)[1]))
 
 
+class TestWhileWorking(TempDirTest):
+    """wex-while-working.sh: a step of a unit is ended when it hangs, not when it is slow. In made-up time: uptime goes on
+    by 10 seconds each time that it is read."""
+
+    SCRIPT = SCRIPTS / "wex-while-working.sh"
+
+    def run_step(self, command, quiet=60, limit=600, work="", unit_work=""):
+        """work, unit_work: shell code that each look at the time runs first, to write the figures of the unit's own control
+        group ($OWN) and of the server's ($UNIT); $N counts the looks. Returns (exit status, stderr, what systemd was told)."""
+        cgroups, bin_dir = self.tmp / "cgroup", self.tmp / "bin"
+        own, unit = cgroups / "system.slice/step.service", cgroups / "system.slice/server.service"
+        for d in (own, unit, bin_dir, self.tmp / "proc/self"):
+            d.mkdir(parents=True, exist_ok=True)
+        for d in (own, unit):
+            (d / "cpu.stat").write_text("usage_usec 5000000\n", encoding="ascii")
+            (d / "cgroup.procs").write_text("", encoding="ascii")
+        (self.tmp / "proc/self/cgroup").write_text("0::/system.slice/step.service\n", encoding="ascii")
+        (self.tmp / "looks").write_text("0\n", encoding="ascii")
+        (self.tmp / "told").write_text("", encoding="ascii")
+        (self.tmp / "proc/uptime").write_text("0.00 0.00\n", encoding="ascii")
+        # (each look asks for the figures with awk, once: that moves the time on)
+        (bin_dir / "awk").write_text('#!/bin/sh\nread -r N < "$T/looks"; N=$((N + 1)); echo "$N" > "$T/looks"\n'
+                                     f'echo "$((N * 10)).00 0.00" > "$T/proc/uptime"\n{work}\n{unit_work}\n'
+                                     f'exec {shutil.which("awk")} "$@"\n', encoding="ascii")
+        (bin_dir / "systemd-notify").write_text('#!/bin/sh\necho "$*" >> "$T/told"\n', encoding="ascii")
+        for name in ("awk", "systemd-notify"):
+            (bin_dir / name).chmod(0o755)
+        env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "T": str(self.tmp), "OWN": str(own), "UNIT": str(unit), "NOTIFY_SOCKET": "/none",
+               "WEX_WORKING_CGROUPS": str(cgroups), "WEX_WORKING_PROC": str(self.tmp / "proc"), "WEX_WORKING_INTERVAL": "0.05"}
+        result = subprocess.run(["sh", str(self.SCRIPT), "-u", "server.service", str(quiet), str(limit), *command], env=env,
+                                capture_output=True, text=True, timeout=60)
+        return result.returncode, result.stderr, (self.tmp / "told").read_text(encoding="ascii").splitlines()
+
+    CPU = 'echo "usage_usec $((5000000 + N * 1000000))" > "${where}/cpu.stat"'   # 1 second of 10
+
+    def test_the_commands_own_status_at_once(self):
+        start = time.monotonic()
+        for status in (0, 7):
+            self.assertEqual(self.run_step(["sh", "-c", f"exit {status}"])[:2], (status, ""))
+        self.assertLess(time.monotonic() - start, 5)
+
+    def test_a_step_that_hangs_is_ended(self):
+        status, err, _ = self.run_step(["sleep", "50"])
+        self.assertEqual(status, 124)
+        self.assertIn("ending sleep: it has done nothing for 60 seconds", err)
+
+    def test_a_slow_step_is_not(self):
+        """It, or the server that works for it, uses little processor time, but goes on; systemd is told each time."""
+        for which in ("OWN", "UNIT"):
+            with self.subTest(which):
+                status, err, told = self.run_step(["sleep", "3"], limit=100000, work=self.CPU.replace("where", which))
+                self.assertEqual((status, err), (0, ""))
+                self.assertGreater(int((self.tmp / "looks").read_text()), 12)
+                self.assertGreater(len(told), 12)
+                self.assertEqual(set(told), {"EXTEND_TIMEOUT_USEC=120000000"})
+
+    def test_a_step_that_reads_is_not(self):
+        reads = ('echo 77 > "$OWN/cgroup.procs"; mkdir -p "$T/proc/77"; '
+                 'echo "read_bytes: $((N * 300000))" > "$T/proc/77/io"')
+        self.assertEqual(self.run_step(["sleep", "2"], limit=100000, work=reads)[:2], (0, ""))
+
+    def test_a_step_that_only_wakes_up_now_and_then_hangs(self):
+        idle = self.CPU.replace("where", "OWN").replace("1000000)", "200000)")
+        self.assertEqual(self.run_step(["sleep", "50"], work=idle)[0], 124)
+
+    def test_a_step_that_never_ends_is_ended(self):
+        status, err, _ = self.run_step(["sleep", "50"], limit=300, work=self.CPU.replace("where", "OWN"))
+        self.assertEqual(status, 124)
+        self.assertIn("ending sleep: it is still busy after 300 seconds", err)
+
+    def test_the_units(self):
+        """Their own limit is longer than the script's; a failed start is tried again; the package has the script."""
+        for name in ("wex-session0-services.service", "wex-locale-gen.service"):
+            unit = (SYSTEMD / name).read_text(encoding="utf-8")
+            quiet = [int(q) for q in re.findall(r"^Exec\w+=-?/usr/local/sbin/wex-while-working (?:-u \S+ )?(\d+) \d+ ", unit, re.M)]
+            limit = int(re.search(r"^TimeoutStartSec=(\d+)min$", unit, re.M).group(1)) * 60
+            self.assertTrue(quiet and max(quiet) + 60 <= limit, name)
+            for line in ("NotifyAccess=exec", "Restart=on-failure"):
+                self.assertIn(line, unit.splitlines(), name)
+        self.assertIn('"$ROOT_DIR/scripts/wex-while-working.sh" "$STAGE_SESSION/usr/local/sbin/wex-while-working"',
+                      PACKAGE.read_text(encoding="utf-8"))
+
+
 class TestLocaleGen(TempDirTest):
     """wex-locale-gen.sh: the system locale that Setup set through localed is generated when glibc lacks it."""
 
