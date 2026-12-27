@@ -485,9 +485,10 @@ int main( int argc, char **argv )
         HANDLE log = OpenEventLogA( NULL, argv[2] );
         DWORD err = log ? 0 : GetLastError();
         BOOL ret = log && BackupEventLogA( log, argv[3] );
+        DWORD why = log && !ret ? GetLastError() : 0;
 
-        printf( "classic=%lu backup=%d file=%d\n", (unsigned long)err, ret,
-                GetFileAttributesA( argv[3] ) != INVALID_FILE_ATTRIBUTES );
+        printf( "classic=%lu backup=%d file=%d why=%lu\n", (unsigned long)err, ret,
+                GetFileAttributesA( argv[3] ) != INVALID_FILE_ATTRIBUTES, (unsigned long)why );
         if (log) CloseEventLog( log );
         return 0;
     }
