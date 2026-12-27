@@ -236,9 +236,11 @@ Medium, no extra grants. It can never make an ordinary program's check fail, bec
 
 **Where the key lies.** `wexsd.key` in the user's prefix, next to `system.reg` (outside `drive_c`, so not among the files that
 programs see as theirs): 32 random bytes, 0600, made once by the user's server at the first store (`O_CREAT | O_EXCL`, so two
-servers of one prefix cannot race). Session 0 keeps its machine key as now, and no other server whose prefix is the
-machine root makes or uses one: setup's first `wineboot -i` runs as root there, and its server once made `wexsd.key` as
-root's, which session 0 then refused, storing nothing (found by the 1276 suite in B292 and B300). A key is chosen by the file's owner: the machine
+servers of one prefix cannot race). Session 0 keeps its machine key as now. Root's server never has a key, whatever its
+prefix, and no other server whose prefix is the machine root makes or uses one: setup's first `wineboot -i` runs as root
+there before sysrun.conf exists, and its server once made `wexsd.key` as root's, which session 0 then refused, storing
+nothing (found by the 1276 suite in B292 and B300). Setup also checks the key after its Wine steps, on a first installation
+too, before session 0 first starts: root's private key is handed to session 0, anybody else's goes. A key is chosen by the file's owner: the machine
 account's files take the machine key in session 0 and trust by ownership in a user's server (below), the server's own
 user's files take the user key. Anything else falls back.
 - A key that is lost or made anew makes every stored descriptor of that user count as missing: all grants are gone,
