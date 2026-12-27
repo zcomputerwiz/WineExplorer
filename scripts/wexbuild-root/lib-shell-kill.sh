@@ -7,6 +7,7 @@
 #           still takes keys. A version of the BINT-57 change crashed the wineserver here, and every program was gone.
 #   both    the program in front and the next one are killed together: the third program is in front, with the keyboard
 #   hung    the next program is stopped, the one in front killed, then the stopped one killed: the same
+# From the second round of both and hung on, no window but the taskbar and its tooltips is topmost (wex-winctl tray-alone, B408).
 # A round that could not be set up is a failure, never a skip, and shell_kill_rounds returns 0 only when every round ran.
 # The caller sets W (and is there), WINEPREFIX, OUT, TWOWIN (scripts/fs-twowin.c built), and defines
 #   ctl ARGS       wex-winctl
@@ -96,6 +97,7 @@ shell_kill_rounds() {   # shell_kill_rounds SHELL_ROUNDS PROGRAM_ROUNDS
         sk_open_other || why=" the third program did not open"
         sk_wine notepad.exe >/dev/null 2>&1 & sk_till 60 'sk_front | grep -q "Notepad"' || why="$why Notepad did not open"
         sk_wine "Z:$TWOWIN" "Z:$a" >/dev/null 2>&1 & sk_till 60 'sk_front | grep -q "fs-twowin full"' || why="$why the full-screen program did not open"
+        [ $r = 1 ] || echo "INFO $way $r: without other topmost windows: $(ctl tray-alone)"
         touch "$a/solo"; sleep 1; touch "$a/full"; sleep 1
         p=$(sk_pids fs-twowin "Z:$a"); b=$(sk_pids notepad.exe '.*notepad\.exe')
         [ -n "$p" ] && [ -n "$b" ] && [ "$(sk_front)" = '"fs-twowin full"' ] || why="$why not set up (in front: $(sk_front))"

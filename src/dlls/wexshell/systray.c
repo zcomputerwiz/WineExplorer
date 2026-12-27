@@ -810,7 +810,12 @@ struct fs_eval
     HWND target;        /* the window the taskbar stays below, NULL: restored */
     BOOL was_on;
     BOOL skipped;       /* a 0x8004 with window 0: nothing was evaluated */
+    BOOL restored;      /* the taskbar was put back: what SetWindowPos returned, the extended style before and after it */
+    BOOL result;
+    DWORD ex_before, ex_after;
 };
+
+#define FS_TRIGGER_AGAIN 1   /* the taskbar was put back by the timer, after a first try that did not work */
 
 static struct fs_eval fs_ring[64];
 static unsigned int fs_ring_count;
@@ -893,6 +898,44 @@ static void lower_tray(void)
     if (!below) SetWindowPos( tray_window, fullscreen_hwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
 }
 
+static BOOL tray_wants_topmost(void)
+{
+    const TASKBAR_SETTINGS *s = taskbar_settings_get();
+
+    return s->always_on_top || s->autohide;
+}
+
+/* the taskbar gets its place back. What ends the timer is that it has it, not that it was asked for (B408): a window can stay
+ * behind although SetWindowPos says that it worked */
+static void restore_tray( struct fs_eval *eval )
+{
+    BOOL want = tray_wants_topmost();
+
+    eval->restored = TRUE;
+    eval->ex_before = GetWindowLongW( tray_window, GWL_EXSTYLE );
+    eval->result = SetWindowPos( tray_window, want ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+    eval->ex_after = GetWindowLongW( tray_window, GWL_EXSTYLE );
+    if (want && !(eval->ex_after & WS_EX_TOPMOST)) SetTimer( tray_window, IDT_FULLSCREEN_GONE, 1000, NULL );
+    else KillTimer( tray_window, IDT_FULLSCREEN_GONE );
+}
+
+/* the timer after a restore that did not work. Only a try that works is written to the ring, the others would fill it */
+static void restore_tray_again(void)
+{
+    struct fs_eval eval = {0};
+
+    if (!tray_wants_topmost() || (GetWindowLongW( tray_window, GWL_EXSTYLE ) & WS_EX_TOPMOST))
+    {
+        KillTimer( tray_window, IDT_FULLSCREEN_GONE );
+        return;
+    }
+    restore_tray( &eval );
+    if (!(eval.ex_after & WS_EX_TOPMOST)) return;
+    QueryPerformanceCounter( &eval.time );
+    eval.trigger = FS_TRIGGER_AGAIN;
+    fs_ring[fs_ring_count++ % ARRAY_SIZE(fs_ring)] = eval;
+}
+
 static void dump_fs_ring(void);
 static void update_fullscreen_app( DWORD trigger, HWND trigger_hwnd )
 {
@@ -945,15 +988,11 @@ static void update_fullscreen_app( DWORD trigger, HWND trigger_hwnd )
     }
     else
     {
-        TASKBAR_SETTINGS *s = taskbar_settings_get();
-
         RemovePropW( tray_window, WEX_WAYLAND_NOTOPMOST_PROP );
         fullscreen_app = FALSE;
-        KillTimer( tray_window, IDT_FULLSCREEN_GONE );
         /* fullscreen_hwnd stays while it is valid: the FULLSCREENENTER of the window that restored the taskbar (Windows
          * 10 probe, case 19) must not lower it again, and the remembered window itself lowers it when it is first again */
-        SetWindowPos( tray_window, (s->always_on_top || s->autohide) ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
-                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+        restore_tray( eval );
     }
 }
 
@@ -1000,6 +1039,13 @@ static void dump_fs_ring(void)
                         (e->time.QuadPart - t0.QuadPart) * 1000.0 / freq.QuadPart, e->trigger, e->trigger_hwnd, e->walk.trigger_pos,
                         e->walk.first, title, e->walk.index, e->walk.skipped, e->walk.first_tid, e->walk.first_pid, e->walk.first_ex, e->walk.trigger_ex, e->target, e->was_on, e->skipped ? " (skipped: window 0)" : "" );
         WriteFile( file, line, len, &len, NULL );
+        if (e->restored)
+        {
+            len = snprintf( line, sizeof(line), "            put back%s: SetWindowPos returned %d, style %#lx before, %#lx after: %s\r\n",
+                            e->trigger == FS_TRIGGER_AGAIN ? " by the timer" : "", e->result, e->ex_before, e->ex_after,
+                            (e->ex_after & WS_EX_TOPMOST) ? "topmost" : "NOT topmost" );
+            WriteFile( file, line, len, &len, NULL );
+        }
     }
     CloseHandle( file );
 }
@@ -2798,7 +2844,7 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
     case WM_TIMER:
         if (wparam == IDT_FULLSCREEN_GONE)
         {
-            if (!fullscreen_app) KillTimer( hwnd, IDT_FULLSCREEN_GONE );
+            if (!fullscreen_app) restore_tray_again();
             else if (!IsWindow( fullscreen_hwnd ))
             {
                 abn_update( 0, NULL );
