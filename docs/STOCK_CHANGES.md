@@ -13891,3 +13891,9 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
 - `loader/wine.inf.in`, `[MscFiles]`: `services.msc` and `lusrmgr.msc`, consoles of their own in the window of Computer Management (`src/dlls/compmgmt`, `src/programs/mmc`).
 - `dlls/wevtsvc/wevtsvc.c` (`is_log_name`): `EventLog\Parameters` is the service's own key and no log. Event Viewer does not show it either.
 - Tests: `scripts/eventvwr-check.sh` for the consoles and the logs.
+
+## The server says where it crashed (batch 1276, 2026-12-27, B414)
+
+- `server/signal.c` (`do_sigsegv`, `init_signals`): after "wineserver crashed" come the signal, the address, the thread, the number of the request and a
+  backtrace (glibc only). The handler has a stack of its own, so a full stack is reported as well, and it takes SIGBUS, SIGILL and SIGFPE too. As before it is
+  there only while core dumps are off.
