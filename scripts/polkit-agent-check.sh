@@ -45,7 +45,7 @@ EOF
     WINEPREFIX=$OUT/prefix DBUS_SYSTEM_BUS_ADDRESS="unix:path=$dir/bus" XDG_SESSION_ID=c9 timeout 60 "$W/wine" "$OUT/probe$bits.exe" "${args[@]}" \
         2> "$dir/err.txt" > "$dir/probe.txt" &
     probe=$!
-    if [ "${args[0]}" = lost ]; then   # polkit, or the bus with it, is restarted while a request is open
+    if [ "${args[0]}" = lost ] && [ "$case" != forged ]; then   # polkit, or the bus with it, is restarted while a request is open
         for _ in $(seq 200); do grep -q "^first request" "$dir/probe.txt" && break; sleep 0.1; done
         kill "$fake"
         mv "$dir/polkit.txt" "$dir/polkit-first.txt"
@@ -64,6 +64,7 @@ for bits in 64 32; do
     run $bits-withdrawn wait 20 -- ok:9 &       # (the agent keeps 8 requests at most)
     run $bits-restarted lost 15 -- ok &
     run $bits-bus lost 15 -- ok &
+    run $bits-forged lost 8 -- ok:forged &     # another program says that polkit was restarted
     run $bits-stop stop -- hang &
 done
 wait
@@ -92,6 +93,9 @@ for bits in 64 32; do
         check "$name" "the window of a lost request closes" grep -q '^its window: closes' "$OUT/$name/probe.txt"
         check "$name" "registered anew, once" [ "$(grep -c ' register c9 ' "$OUT/$name/polkit.txt")" = 1 ]
     done
+    check $bits-forged "another program sends the bus's signal" grep -q 'forged signal sent' "$OUT/$bits-forged/polkit.txt"
+    check $bits-forged "the window stays" grep -q '^its window: stays' "$OUT/$bits-forged/probe.txt"
+    check $bits-forged "nothing registers again" [ "$(grep -c ' register c9 ' "$OUT/$bits-forged/polkit.txt")" = 1 ]
     check $bits-stop "stopping does not hang" within $bits-stop stop 9000
 done
 if [ $failed = 0 ]; then echo "PASS polkit agent"

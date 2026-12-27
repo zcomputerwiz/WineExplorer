@@ -4,13 +4,14 @@
 """A stand-in for polkit on a private system bus, for scripts/polkit-agent-check.sh: polkit-agent-fake-bus.py ANSWER...
 
 Each ANSWER is what one call of RegisterAuthenticationAgent gets, in order: "hang" (none), "fail" (an error) or "ok"; the
-last one stays. "ok:9" first asks for 9 passwords and withdraws each request. After "ok" it asks the agent for a password (BeginAuthentication), as polkit does. Prints a line for each
-call, and what the agent answered."""
+last one stays. "ok:9" first asks for 9 passwords and withdraws each request. After "ok" it asks the agent for a password (BeginAuthentication), as polkit does. "ok:forged"
+also sends the agent a NameOwnerChanged for polkit's name, as any program can, while its window is open. Prints a line for each call, and what the agent answered."""
 
 import sys
 import time
 
 import dbus
+import dbus.lowlevel
 import dbus.mainloop.glib
 import dbus.service
 from gi.repository import GLib
@@ -35,7 +36,18 @@ class Authority(dbus.service.Object):
             failed(dbus.exceptions.DBusException("not now", name=NAME + ".Error.Failed"))
         elif answer.startswith("ok"):
             done()
+            if answer == "ok:forged":
+                GLib.timeout_add(1200, self.forge, sender)
+                answer = "ok"
             GLib.timeout_add(200, self.ask, sender, path, int(answer[3:] or 0))
+
+    def forge(self, agent):
+        signal = dbus.lowlevel.SignalMessage("/org/freedesktop/DBus", "org.freedesktop.DBus", "NameOwnerChanged")
+        signal.append(NAME, "", ":1.4711", signature="sss")
+        signal.set_destination(agent)
+        self.bus.send_message(signal)
+        self.say("forged signal sent")
+        return False
 
     def ask(self, sender, path, withdrawn):
         """The request that counts, after so many that are withdrawn."""

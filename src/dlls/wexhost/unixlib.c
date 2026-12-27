@@ -370,6 +370,18 @@ static BOOL change_connect( void )
     return TRUE;
 }
 
+/* NameOwnerChanged from the bus itself. A match rule with a sender does not say so: it is for broadcasts, and any program can send a signal
+ * of this name straight to a connection. The bus writes the sender into each message. */
+static BOOL is_name_owner_changed( DBusMessage *msg )
+{
+    const char *member = p_dbus_message_get_member( msg );
+    const char *iface = p_dbus_message_get_interface( msg );
+    const char *sender = p_dbus_message_get_sender( msg );
+
+    return p_dbus_message_get_type( msg ) == DBUS_MESSAGE_TYPE_SIGNAL && iface && member && sender &&
+           !strcmp( sender, DBUS_SERVICE_DBUS ) && !strcmp( iface, DBUS_INTERFACE_DBUS ) && !strcmp( member, "NameOwnerChanged" );
+}
+
 static DWORD change_message( DBusMessage *msg )
 {
     const char *member = p_dbus_message_get_member( msg );
@@ -379,7 +391,7 @@ static DWORD change_message( DBusMessage *msg )
     const char *name;
 
     if (p_dbus_message_get_type( msg ) != DBUS_MESSAGE_TYPE_SIGNAL || !member || !iface || !path) return 0;
-    if (!strcmp( iface, DBUS_INTERFACE_DBUS ) && !strcmp( member, "NameOwnerChanged" ) &&
+    if (is_name_owner_changed( msg ) &&
         p_dbus_message_iter_init( msg, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_STRING)
     {
         p_dbus_message_iter_get_basic( &it, &name );
@@ -4167,12 +4179,7 @@ static void *agent_loop( void *arg )
                     else if (!strcmp( member, "CancelAuthentication" )) handle_cancel( msg );
                 }
             }
-            else if (p_dbus_message_get_type( msg ) == DBUS_MESSAGE_TYPE_SIGNAL)
-            {
-                const char *iface = p_dbus_message_get_interface( msg ), *member = p_dbus_message_get_member( msg );
-                if (iface && member && !strcmp( iface, DBUS_INTERFACE_DBUS ) && !strcmp( member, "NameOwnerChanged" ) &&
-                    is_new_polkit( msg )) lost = TRUE;
-            }
+            else if (is_name_owner_changed( msg ) && is_new_polkit( msg )) lost = TRUE;
             p_dbus_message_unref( msg );
         }
     }
