@@ -5,5 +5,5 @@
 # before this one left in /home is given to it (OS-146). An error is only noted: the account is there, and useradd would report it as
 # failed; "wex-home-handover --pending" tries again.
 [ "$ACTION" = useradd ] && [ -n "$SUBJECT" ] && [ -e /home/.previous-owners ] || exit 0
-/usr/local/sbin/wex-home-handover "$SUBJECT" 2>&1 | logger -t wex-home-handover -p auth.notice
+/usr/local/sbin/wex-home-handover "$SUBJECT" 2>&1 | /usr/bin/logger -t wex-home-handover -p auth.notice
 exit 0

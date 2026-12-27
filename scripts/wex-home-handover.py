@@ -12,12 +12,16 @@ Setup, told to leave the file system intact, closes each folder in /home (root's
 (/etc/shadow-maint/useradd-post.d), so it does not matter which program makes it.
 
 In the folder, what has the old owner's number gets the new one's; what is somebody else's stays so, links are not followed, and a file
-with more than one name is left alone (its other name can be anywhere). The old Wine folder .wine belongs to the old machine, with
+with more than one name keeps its owner (its other name can be anywhere). No program in there runs with another account's rights any
+more (setuid, setgid, capabilities), and device files are root's. The old Wine folder .wine belongs to the old machine, with
 links into its folders: it goes into .wine.backup-DATE.XXXXXX, and the first logon makes a new one. The folder itself changes
 last, so nobody is in there meanwhile, and what is interrupted goes on with the next call.
 """
+import errno
+import fcntl
 import os
 import pwd
+import resource
 import stat
 import sys
 import tempfile
@@ -25,6 +29,7 @@ import time
 
 HOME = "/home"
 OWNERS = ".previous-owners"
+LOCK = "/run/wex-home-handover.lock"   # (not in /home, where everybody could hold a lock on the folder)
 
 
 def read_owners(home):
@@ -70,13 +75,36 @@ def open_folder(home, name):
         return None
 
 
+def take_rights_away(here, name, st):
+    """The old system's administrator could leave a program that runs as root, or a disk that anybody may write to; the account here can
+    be somebody without any rights. An error ends the handover: the folder stays closed."""
+    path = "/proc/self/fd/%d/%s" % (here, name)
+    if stat.S_ISREG(st.st_mode):
+        if st.st_mode & (stat.S_ISUID | stat.S_ISGID):
+            os.chmod(name, stat.S_IMODE(st.st_mode) & 0o1777, dir_fd=here)
+        try:
+            os.removexattr(path, "security.capability", follow_symlinks=False)
+        except OSError as error:
+            if error.errno not in (errno.ENODATA, errno.ENOTSUP):
+                # (an immutable file refuses this in any case: only one that has capabilities matters)
+                try:
+                    os.getxattr(path, "security.capability", follow_symlinks=False)
+                except OSError as none:
+                    if none.errno == errno.ENODATA:
+                        return
+                raise
+    elif stat.S_ISCHR(st.st_mode) or stat.S_ISBLK(st.st_mode):
+        os.chown(name, 0, 0, dir_fd=here, follow_symlinks=False)
+        os.chmod(name, 0o600, dir_fd=here)
+
+
 def change_inside(folder, uids, gids, uid, gid):
-    """the number of files left alone because they have more than one name"""
+    """The number of files that keep their old owner. Nobody else is in here: the folder is root's, 0700, so a name stays what it is."""
     left = 0
     device = os.fstat(folder).st_dev
 
     def unreadable(error):
-        print("wex-home-handover: %s" % error, file=sys.stderr)
+        raise error
 
     for _, dirs, files, here in os.fwalk(".", onerror=unreadable, dir_fd=folder, follow_symlinks=False):
         for name in dirs + files:
@@ -85,6 +113,9 @@ def change_inside(folder, uids, gids, uid, gid):
                 if name in dirs:
                     dirs.remove(name)
                 continue
+            take_rights_away(here, name, st)
+            if stat.S_ISCHR(st.st_mode) or stat.S_ISBLK(st.st_mode):
+                continue
             new_uid = uid if st.st_uid in uids and st.st_uid != uid else -1
             new_gid = gid if st.st_gid in gids and st.st_gid != gid else -1
             if new_uid == new_gid == -1:
@@ -92,7 +123,10 @@ def change_inside(folder, uids, gids, uid, gid):
             if not stat.S_ISDIR(st.st_mode) and st.st_nlink > 1:
                 left += 1
                 continue
-            os.chown(name, new_uid, new_gid, dir_fd=here, follow_symlinks=False)
+            try:
+                os.chown(name, new_uid, new_gid, dir_fd=here, follow_symlinks=False)
+            except PermissionError:   # immutable (chattr +i)
+                left += 1
     return left
 
 
@@ -127,6 +161,8 @@ def hand_over(home, name):
         write_owners(home, owners)
     left = change_inside(folder, {u for u, _ in owners[name] if u}, {g for _, g in owners[name] if g}, uid, gid)
     backup = wine_folder_aside(folder, uid, gid)
+    if pwd.getpwnam(name).pw_uid != uid:   # deleted and made again meanwhile; the number can be somebody else's by now
+        raise OSError(errno.EAGAIN, "the account has changed")
     os.fchown(folder, uid, gid)
     os.fsync(folder)
     del owners[name]
@@ -135,7 +171,7 @@ def hand_over(home, name):
     if backup:
         print("Its old Wine folder is in %s/%s/%s." % (HOME, name, backup))
     if left:
-        print("%d files with more than one name keep their old owner." % left)
+        print("%d files keep their old owner: they have more than one name or cannot be changed." % left)
 
 
 def take_back(home, name):
@@ -158,6 +194,9 @@ def main(argv):
         home = os.open(HOME, os.O_RDONLY | os.O_DIRECTORY)
     except OSError:
         return 0
+    # one at a time: two accounts made at the same moment would each write the list without what the other one did
+    lock = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    fcntl.flock(lock, fcntl.LOCK_EX)
     if argv == ["--pending"]:
         accounts = {entry.pw_name for entry in pwd.getpwall()}
         names, action = [name for name in read_owners(home) if name in accounts], hand_over
@@ -168,6 +207,9 @@ def main(argv):
     else:
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2
+    # a folder in a folder in a folder...: each open one takes a descriptor
+    limit = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+    resource.setrlimit(resource.RLIMIT_NOFILE, (limit, limit))
     status = 0
     for name in names:
         try:

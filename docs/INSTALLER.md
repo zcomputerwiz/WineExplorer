@@ -157,7 +157,9 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
     - The new system gives its account numbers anew. So each folder in `/home` becomes root's, 0700 (the folder itself only), and
       `/home/.previous-owners` keeps the numbers. When an account of the same name is made, by whatever program, `useradd` runs
       `/etc/shadow-maint/useradd-post.d/50-wineexplorer-home`, and `wex-home-handover` gives it the folder: what had the old owner's number
-      inside gets the new one's, links are not followed, files with more than one name are left alone. The old `.wine` goes into
+      inside gets the new one's, links are not followed, files with more than one name keep their owner. Setuid and setgid bits and capabilities of files in there
+      go, and device files become root's: the old system's root could have left them. One handover runs at a time (`/run/wex-home-handover.lock`). Homes of
+      domain accounts (`/home/DOMAIN/user`) and a `/home` that is a link are not handled (`ADMIN_GUIDE.md` 1.2). The old `.wine` goes into
       `.wine.backup-DATE.XXXXXX/prefix`, and the first logon makes a new one from the template.
   - Nothing is written to disk until the user confirms the format screen.
 - **Copy Engine**:

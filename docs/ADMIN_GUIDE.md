@@ -43,7 +43,11 @@ The pipeline executes through the following stages:
    again, and what is needed from `/previous-system/etc` has to be copied by hand. Do not copy whole folders back: units, cron jobs, sudoers and polkit rules of
    the old system would act in the new one, and old account numbers may belong to somebody else now. `/home` stays. Each folder there is closed (`root`, 0700) until
    an account of the same name is made, which then gets it with everything in it; `sudo wex-home-handover NAME` tries again when that went wrong
-   (`journalctl -t wex-home-handover`). When nothing is missed any more, `sudo rm -r /previous-system` frees the room.
+   (`journalctl -t wex-home-handover`). Only the name counts: make no account called `anna` for another Anna while the old folder is there; rename the folder first.
+   In a folder that is handed over no program runs with another account's rights any more (setuid, setgid, capabilities), and device files are root's.
+   Two cases are left to you. Homes of domain accounts (`/home/DOMAIN/user`) are neither closed nor handed over: compare their owners with `ls -ln` after joining
+   the domain again. And when `/home` itself is a link, the link goes to `/previous-system` and the new system starts with an empty `/home`: the files are
+   still where the link led, with their old owners' numbers, and are neither closed nor handed over. When nothing is missed any more, `sudo rm -r /previous-system` frees the room.
    **Make a backup before**: so far this has been tested step by step, and not yet with a whole installation over an old one.
 - **Stage 2 (Out-Of-Box Experience / First Boot)**:
    On first boot of the installed system, systemd launches the Out-Of-Box Experience (OOBE) wizard (`wex-gui-setup.sh`), which creates administrator and standard user accounts, configures the computer name and workgroup, initializes the Default User prefix template (`/etc/skel/.wine`), and configures LightDM as the display manager (`scripts/wex-greeter.sh`).

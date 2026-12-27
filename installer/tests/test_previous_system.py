@@ -281,7 +281,7 @@ class PreviousSystemTests(unittest.TestCase):
 HANDOVER = r"""
 set -e
 cp -a /etc "$T/etc"; mkdir -p "$T/home"; mount --bind "$T/etc" /etc; mount --bind "$T/home" /home
-mkdir -p "$T/tools" /etc/shadow-maint/useradd-post.d
+mount -t tmpfs tmpfs /run; mkdir -p "$T/tools" /etc/shadow-maint/useradd-post.d
 cp "$R/scripts/wex-home-handover.py" "$T/tools/wex-home-handover"; chmod 755 "$T/tools/wex-home-handover"
 sed "s#/usr/local/sbin/#$T/tools/#" "$R/installer/useradd-post-home" >/etc/shadow-maint/useradd-post.d/50-wineexplorer-home
 chmod 755 /etc/shadow-maint/useradd-post.d/50-wineexplorer-home
@@ -342,6 +342,57 @@ class HandoverTests(PreviousSystemTests):
         """)
         self.assertEqual(out.splitlines()[-5:], ["50007 /home/anna", "50007 /home/anna/Documents", "50007 /home/anna/Documents/letter",
                                                  "0 /home/anna", "50007:50007 anna"])
+
+    # What somebody could try with the old files, a name or the moment (the numbers: 50001 the old anna, 50002 the new one)
+
+    def test_nothing_in_the_folder_gives_more_rights_than_its_owner_has(self):
+        out = self.shell(r"""
+            home anna 50001; cd /home/anna; cp /bin/true rootshell; chmod 6755 rootshell; cp /bin/true others; chown 50002 others; chmod 4755 others
+            cp /bin/true capable; setcap cap_setuid+ep capable; mknod disk b 7 99; chown 50001 disk; chmod 666 disk
+            cp /bin/true twice; chmod 4755 twice; ln twice again; cp /bin/true plain; chmod 2750 Documents; cd /
+            "$D" aside "$T"; useradd -m -u 50002 anna 2>/dev/null; cd /home/anna
+            stat -c '%u %a %n' . rootshell others disk twice plain Documents; getcap capable
+        """)
+        self.assertEqual(out.splitlines(), ["50002 700 .", "0 755 rootshell", "50002 755 others", "0 600 disk", "0 755 twice",
+                                            "0 755 plain", "50002 2750 Documents"])
+
+    def test_accounts_made_at_the_same_moment(self):
+        out = self.shell(r"""
+            names=$(echo u{1..12}); n=50100; for u in $names; do home $u $((n++)); done; "$D" aside "$T"
+            n=50111; for u in $names; do useradd -M -u $((n--)) $u; done   # (-M: the hook runs for it, too)
+            for i in 1 2 3 4 5; do
+                for u in $names; do "$H" --take-back $u; done
+                for u in $names; do "$H" $u >/dev/null & done; wait
+                echo "$(stat -c %U /home/u* | sort -u | wc -l) $(wc -c </home/.previous-owners)"
+            done
+        """)
+        self.assertEqual(out.splitlines(), ["12 0"] * 5)
+
+    def test_a_file_that_cannot_be_changed_and_a_very_deep_folder(self):
+        out = self.shell(r"""
+            home anna 50001; chattr +i /home/anna/Documents/letter
+            python3 -c "
+import os
+os.chdir('/home/anna')
+for i in range(3000): os.mkdir('d'); os.chdir('d')
+open('end', 'w').close(); os.chown('end', 50001, 50001)"
+            "$D" aside "$T"; useradd -m -u 50002 anna 2>/dev/null
+            say /home/anna /home/anna/Documents /home/anna/Documents/letter
+            find /home/anna -name end -printf '%U end\n'; chattr -i /home/anna/Documents/letter; rm -rf /home/anna/d
+        """)
+        self.assertEqual(out.splitlines(), ["50002 /home/anna", "50002 /home/anna/Documents", "50001 /home/anna/Documents/letter",
+                                            "50002 end"])
+
+    def test_names_and_folders_that_are_not_the_accounts_own(self):
+        out = self.shell(r"""
+            home anna 50001; home root 50003; "$D" aside "$T"
+            useradd -M -u 50002 -d /home/anna mallory; say /home/anna           # another name with that folder
+            useradd -M -u 50004 -d /srv/anna anna; say /home/anna               # that name with another folder
+            "$H" root; say /home/root; "$H" ../etc 2>/dev/null || true; "$H" "" || true; "$H" --pending; say /home/anna /etc
+            mv /home/anna /home/moved; ln -s /etc /home/anna; usermod -d /home/anna anna; "$H" anna; say /home/anna/passwd /etc
+        """)
+        self.assertEqual(out.splitlines(), ["0 /home/anna", "0 /home/anna", "0 /home/root", "0 /home/anna", "0 /etc",
+                                            "0 /home/anna/passwd", "0 /etc"])
 
     def test_a_list_that_is_not_roots_counts_for_nothing(self):
         out = self.shell(r"""
