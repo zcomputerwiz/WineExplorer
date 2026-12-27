@@ -641,30 +641,42 @@ static NTSTATUS exec_state_query( BOOL open_event, ULONG *state, ULONG *display_
 
 static DWORD WINAPI exec_state_worker( void *arg )
 {
+    HANDLE stop_event = arg;
     HANDLE exec_event = NULL;
     HANDLE handles[2];
     ULONG state = 0, dseq = 0, last_state = 0, last_dseq = 0;
+    DWORD retry_ms = 0;
 
     if (exec_state_query( TRUE, &state, &dseq, &exec_event ) || !exec_event)
     {
         WARN( "session execution state event unavailable\n" );
+        CloseHandle( stop_event );
         return 0;
     }
     last_dseq = dseq;
     if (state)
     {
         last_state = state;
-        WexExecStateApply( state, FALSE );
+        if (WexExecStateApply( state, FALSE ) == ERROR_RETRY) retry_ms = 10000;
     }
 
-    handles[0] = exec_stop_event;
+    handles[0] = stop_event;
     handles[1] = exec_event;
     for (;;)
     {
-        DWORD wait = WaitForMultipleObjects( 2, handles, FALSE, INFINITE );
+        DWORD timeout = (retry_ms && (last_state & (ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED))) ? retry_ms : INFINITE;
+        DWORD wait = WaitForMultipleObjects( 2, handles, FALSE, timeout );
         BOOL reset_display = FALSE;
 
-        if (wait != WAIT_OBJECT_0 + 1) break;
+        if (wait == WAIT_OBJECT_0 || wait == WAIT_FAILED) break;
+        if (wait == WAIT_TIMEOUT)
+        {
+            if (WexExecStateApply( last_state, FALSE ) == ERROR_RETRY)
+                retry_ms = retry_ms < 120000 ? retry_ms * 2 : 120000;
+            else
+                retry_ms = 0;
+            continue;
+        }
         if (exec_state_query( FALSE, &state, &dseq, NULL )) continue;
         if (dseq != last_dseq)
         {
@@ -673,27 +685,54 @@ static DWORD WINAPI exec_state_worker( void *arg )
         }
         if (state != last_state || reset_display)
         {
+            DWORD err;
             last_state = state;
-            WexExecStateApply( state, reset_display );
+            err = WexExecStateApply( state, reset_display );
+            if (err == ERROR_RETRY && (state & (ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)))
+                retry_ms = retry_ms ? (retry_ms < 120000 ? retry_ms * 2 : 120000) : 10000;
+            else
+                retry_ms = 0;
+            /* Rate-limit one-time display resets (C1): wait on stop alone for 5 s so rapid
+             * per-frame calls collapse into the single auto-reset signal. */
+            if (reset_display && WaitForSingleObject( stop_event, 5000 ) == WAIT_OBJECT_0) break;
         }
     }
     if (last_state) WexExecStateApply( 0, FALSE );
     CloseHandle( exec_event );
+    CloseHandle( stop_event );
     return 0;
 }
 
 static void exec_state_start(void)
 {
+    HANDLE stop, worker_stop;
+
     if (exec_thread) return;
-    if (!exec_stop_event && !(exec_stop_event = CreateEventW( NULL, TRUE, FALSE, NULL ))) return;
-    ResetEvent( exec_stop_event );
-    exec_thread = CreateThread( NULL, 0, exec_state_worker, NULL, 0, NULL );
+    if (!(stop = CreateEventW( NULL, TRUE, FALSE, NULL ))) return;
+    if (!DuplicateHandle( GetCurrentProcess(), stop, GetCurrentProcess(), &worker_stop, 0, FALSE, DUPLICATE_SAME_ACCESS ))
+    {
+        CloseHandle( stop );
+        return;
+    }
+    exec_stop_event = stop;
+    exec_thread = CreateThread( NULL, 0, exec_state_worker, worker_stop, 0, NULL );
+    if (!exec_thread)
+    {
+        CloseHandle( worker_stop );
+        CloseHandle( exec_stop_event );
+        exec_stop_event = NULL;
+    }
 }
 
 static void exec_state_stop(void)
 {
-    /* Never wait on D-Bus or X11 from the taskbar thread (P2). Kernel closes fds/sockets on exit. */
-    if (exec_stop_event) SetEvent( exec_stop_event );
+    /* Never wait on D-Bus or X11 from the taskbar thread (P2). Each worker owns its stop handle (S2). */
+    if (exec_stop_event)
+    {
+        SetEvent( exec_stop_event );
+        CloseHandle( exec_stop_event );
+        exec_stop_event = NULL;
+    }
     if (exec_thread)
     {
         CloseHandle( exec_thread );

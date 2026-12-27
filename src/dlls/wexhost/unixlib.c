@@ -739,10 +739,14 @@ NTSTATUS exec_state_apply( void *args )
     /* P1: hold ONLY logind's "idle" inhibitor (mode "block") for ES_SYSTEM_REQUIRED or ES_DISPLAY_REQUIRED.
      * Never hold "sleep": the user must be able to choose Stand by while a film plays. */
     BOOL want_idle = (params->state & (ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)) != 0;
+    BOOL need_retry = FALSE;
 
     pthread_mutex_lock( &inhibit_mutex );
     if (want_idle && inhibit_idle_fd < 0 && load_dbus())
+    {
         inhibit_idle_fd = acquire_inhibit( "idle", "Application requested system or display stay awake" );
+        if (inhibit_idle_fd < 0) need_retry = TRUE;
+    }
     else if (!want_idle && inhibit_idle_fd >= 0)
     {
         close( inhibit_idle_fd );
@@ -751,7 +755,7 @@ NTSTATUS exec_state_apply( void *args )
     pthread_mutex_unlock( &inhibit_mutex );
 
     x11_exec_state_apply( want_display, params->reset_display );
-    params->err = ERROR_SUCCESS;
+    params->err = need_retry ? ERROR_RETRY : ERROR_SUCCESS;
     return STATUS_SUCCESS;
 }
 
