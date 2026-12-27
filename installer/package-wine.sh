@@ -158,7 +158,11 @@ mkdir -p "$STAGE_WINE/DEBIAN"
 mkdir -p "$STAGE_WINE/usr/local"
 
 echo "Installing from $BUILD_DIR into staging..."
-make -C "$BUILD_DIR" install prefix=/usr/local DESTDIR="$STAGE_WINE" >/dev/null
+# (what it still links gets the Wine commit's time, as in the build: scripts/lab/wex-make.sh)
+(
+    ! wine_date=$(bash "$ROOT_DIR/scripts/lib/wine-source-date.sh" "$BUILD_DIR") || export SOURCE_DATE_EPOCH="$wine_date"
+    make -C "$BUILD_DIR" install prefix=/usr/local DESTDIR="$STAGE_WINE" >/dev/null
+)
 
 if [ ! -d "$STAGE_WINE/usr/local/lib/wine/x86_64-windows" ] || \
    [ ! -d "$STAGE_WINE/usr/local/lib/wine/i386-windows" ] || \

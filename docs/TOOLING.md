@@ -214,8 +214,9 @@ See [WEXDEV.md](WEXDEV.md) for exact commands, overrides, dependencies and accep
   - The same commit gives the same packages (OS-154): `package-wine.sh` and `package-wexcomp.sh` set `SOURCE_DATE_EPOCH`
     to the commit's time, and the umask and the time zone to fixed values. `--print-source-date` shows the time. A tree with changes
     (`.dirty`) gets none, because an update knows new files by their time (`wine.inf`'s, in `wineboot`). The check, about 2 minutes:
-    `BUILD_DIR=... bash installer/tests/test-packages-twice.sh`. It packs one Wine build twice. Two builds of Wine still
-    differ: the linker writes the time into each DLL, except when `SOURCE_DATE_EPOCH` is set for the build as well.
+    `BUILD_DIR=... bash installer/tests/test-packages-twice.sh`. It packs one Wine build twice. Wine itself
+    is built with its own commit's time (`scripts/lab/wex-make.sh`): the linkers write that into each DLL. In a tree that is built again, the
+    DLLs that did not change keep the time of the older commit; only builds from nothing are the same.
   - The ISO is built there as well, as root, from the clone:
     `WORK_DIR=/root/iso-build OUT_ISO=/root/out/NAME.iso bash installer/build-iso.sh --clean [--vintner=DIR]`.
     It needs live-build, debootstrap, squashfs-tools, xorriso, mtools, msitools, zstd, unzip, the textsetup libraries
@@ -459,6 +460,7 @@ session building a tree of its own (`bash .../scripts/lab/wex-make.sh -C <build/
 - ccache when installed (Debian's `/usr/lib/ccache` wrappers for gcc and the MinGW compilers), one cache per
   distribution in `/var/cache/wex-ccache`: a rebuild of a tree with a few changed files, or of a second tree of the
   same commit, recompiles only what differs.
+- `SOURCE_DATE_EPOCH` is the Wine commit's time (`scripts/lib/wine-source-date.sh`), unless the caller has set one (OS-154).
 
 Rules for sessions: never run `make -jN` directly on the test machine; never build or check out in another session's
 tree (the ISO build's `/root/WineExplorer` included); stop lab VMs that are no longer needed (each holds 4-8 GB and a

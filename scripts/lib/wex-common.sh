@@ -230,7 +230,9 @@ wex_drop_empty_programs() {
 
 # Returns 0 if prefix needs wineboot -u update, 1 otherwise.
 # Checks WEX_NTDLL (or default /usr/local/lib/wine/x86_64-unix/ntdll.so) and
-# MACHINE_ROOT/.update-timestamp against PREFIX/.update-timestamp.
+# MACHINE_ROOT/.update-timestamp against PREFIX/.update-timestamp: when they were written, not what they say. An update to an
+# older commit counts too: wineboot writes the machine root's stamp whenever wine.inf's time is another one, older or newer.
+# (ntdll.so has its commit's time (OS-154): without a machine root an older one would not be seen. Every installed machine has one.)
 wex_prefix_needs_update() {
     local prefix="${1:-}"
     local machine_root="${2:-}"
@@ -253,6 +255,12 @@ wex_prefix_needs_update() {
     fi
 
     return 1
+}
+
+# wex_prefix_updated PREFIX: after a wineboot -u that worked. wineboot writes the stamp only when wine.inf's time is another one than the
+# stamp's: an account that did not log on between an update and the way back would be updated again at every logon.
+wex_prefix_updated() {
+    [ ! -f "$1/.update-timestamp" ] || touch -c "$1/.update-timestamp"
 }
 
 # B361: files of the system are never written in place. A power cut in the middle of an update left sysrun.conf and two programs

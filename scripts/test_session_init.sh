@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
-# Prefix initialization only: no Wine, services, or installed templates needed.
+# Prefix initialization, its update, and the end of its Wine server: no Wine, services, or installed templates needed.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -70,4 +70,32 @@ bash "$SCRIPT_DIR/personalize-prefix.sh" --strip "$STRIP" || fail 'personalize-p
 [ ! -e "$STRIP/wexsd.key" ] && [ ! -e "$STRIP/wex" ] && [ -L "$STRIP/user.reg" ] || fail '--strip left the key, the DPAPI keys, or changed a linked hive'
 echo 'strip_removes_template_key=PASS'
 chmod -R u+rwX "$WEX_SKEL_PFX"
+
+# An update to another version and back while the account did not log on: wineboot leaves the stamp alone, because wine.inf's time is
+# the one it has. The account is updated once, not at every logon.
+mkdir -p "$FIXTURE/bin" "$FIXTURE/machine"
+cat > "$FIXTURE/bin/wine" <<'SH'
+#!/bin/sh
+echo "$*" >> "$CALLS"
+exit "${WINEBOOT_STATUS:-0}"
+SH
+cat > "$FIXTURE/bin/wineserver" <<'SH'
+#!/bin/sh
+echo "wineserver $*" >> "$CALLS"
+[ "$1" != "${SERVER_ENDS:-}" ] || touch "$CALLS.ended"
+if [ "$1" = -w ] && [ -n "${SERVER_ENDS:-}" ]; then while [ ! -e "$CALLS.ended" ]; do sleep 0.1; done; fi
+SH
+chmod +x "$FIXTURE/bin/wine" "$FIXTURE/bin/wineserver"
+export CALLS="$FIXTURE/calls" WEX_MACHINE_ROOT="$FIXTURE/machine" WEX_NTDLL="$FIXTURE/none" WEXMODE=safe USER="${USER:-tester}"
+WINE="$FIXTURE/bin/wine"
+echo 1790000000 | tee "$WINEPREFIX/.update-timestamp" > "$FIXTURE/machine/.update-timestamp"
+touch -d '2026-01-01' "$WINEPREFIX/.update-timestamp"
+updates() { grep -c 'wineboot.exe -u' "$CALLS" || true; }
+WINEBOOT_STATUS=1 wex_prepare_prefix > /dev/null 2>&1
+[ "$(updates)" = 1 ] || fail 'the update was not made'
+wex_prepare_prefix > /dev/null 2>&1
+[ "$(updates)" = 2 ] || fail 'an update that failed was not made again'
+wex_prepare_prefix > /dev/null 2>&1
+[ "$(updates)" = 2 ] || fail 'the account is updated again at every logon'
+echo 'update_once=PASS'
 echo 'OK: session prefix initialization'

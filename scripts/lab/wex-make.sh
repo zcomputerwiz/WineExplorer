@@ -11,6 +11,8 @@
 #   - Through ccache when it is installed (Debian's /usr/lib/ccache wrappers, gcc and the MinGW cross compilers), with
 #     one cache for the machine's build trees: a tree that changes a few files, or a second tree of the same commit,
 #     recompiles only what differs.
+#   - With the Wine commit's time as SOURCE_DATE_EPOCH, unless the caller has set one: the linkers write it into every
+#     DLL and program, so that two builds of the same commit are the same (OS-154).
 #
 # The arguments are make's own (-C DIR, -jN, targets, VAR=VALUE). The exit status is make's. Run as root.
 set -u
@@ -31,6 +33,20 @@ if [ -d /usr/lib/ccache ] && command -v ccache >/dev/null 2>&1; then
     export PATH="/usr/lib/ccache:$PATH"
     export CCACHE_DIR="${CCACHE_DIR:-/var/cache/wex-ccache}"
     mkdir -p "$CCACHE_DIR"
+fi
+
+if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
+    dir=$PWD previous=
+    for arg in "$@"; do
+        [ "$previous" != -C ] || dir=$arg
+        previous=$arg
+    done
+    if date=$(bash "$(dirname "$0")/../lib/wine-source-date.sh" "$dir"); then
+        export SOURCE_DATE_EPOCH=$date
+    else
+        unset SOURCE_DATE_EPOCH
+        echo "wex-make: no Wine commit found for $dir: what is linked now gets the time of this build" >&2
+    fi
 fi
 
 # the lock stays with this shell (fd 9 is not given to make: no server or daemon of a build may hold it)

@@ -229,6 +229,29 @@ class TestPackageVersions(unittest.TestCase):
             self.assertIn("umask 022", lines, name)
             self.assertTrue(any("export" in line and "SOURCE_DATE_EPOCH" in line for line in lines), name)
 
+    def test_wine_is_built_with_its_commits_time(self):
+        """OS-154: the linkers write SOURCE_DATE_EPOCH into each DLL. Wine's build and the packages' "make install" get the same."""
+        helper = ROOT / "scripts" / "lib" / "wine-source-date.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            wine, build = Path(tmp) / "wine", Path(tmp) / "build" / "wow64"
+            wine.mkdir()
+            build.mkdir(parents=True)
+
+            def date():
+                result = subprocess.run([BASH, str(helper), str(build)], capture_output=True, text=True, check=False)
+                return result.returncode, result.stdout.strip()
+
+            self.assertEqual(date(), (1, ""))            # nothing configured
+            (build / "Makefile").write_text("CC = gcc\nsrcdir = ../../wine\n", encoding="utf-8")
+            self.assertEqual(date(), (1, ""))            # sources without git
+            (wine / "configure").write_text("one\n", encoding="utf-8")
+            git_run(wine, "init", "-q")
+            git_run(wine, "add", "configure")
+            git_run(wine, "commit", "-q", "-m", "initial")
+            self.assertEqual(date(), (0, "1797927120"))
+        for user in ("scripts/lab/wex-make.sh", "installer/package-wine.sh"):
+            self.assertIn("lib/wine-source-date.sh", (ROOT / user).read_text(encoding="utf-8"), user)
+
     def test_git_worktree_dot_git_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             main = Path(tmp) / "main"

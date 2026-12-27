@@ -134,7 +134,11 @@ wex_prepare_prefix()
     MACHINE_ROOT="${WEX_MACHINE_ROOT:-$(wex_machine_root)}"
     if wex_prefix_needs_update "$WINEPREFIX" "$MACHINE_ROOT"; then
         echo "Updating the Wine prefix..."
-        "$WINE" wineboot.exe -u || echo "warning: wineboot -u failed (exit $?)" >&2
+        if "$WINE" wineboot.exe -u; then
+            wex_prefix_updated "$WINEPREFIX"
+        else
+            echo "warning: wineboot -u failed (exit $?)" >&2
+        fi
         wex_stop_wine || true
     fi
 
