@@ -1839,6 +1839,36 @@ static bool copy_file_in_process(const char *src, const char *dst)
     return ok;
 }
 
+/* Mounts DEV at DIR, with a second try. A slow disk's partition may still be on its way. */
+static bool mount_target(const char *dev, const char *dir)
+{
+    char cmd[256];
+
+    wait_for_device(dev);
+    snprintf(cmd, sizeof(cmd), "mount %s %s >/dev/null 2>&1", dev, dir);
+    if (system(cmd) != 0) {
+        sleep(1);
+        system(cmd);
+    }
+    snprintf(cmd, sizeof(cmd), "mountpoint -q %s", dir);
+    return system(cmd) == 0;
+}
+
+static SetupStage screen_mount_failed(const char *what, const char *dev)
+{
+    ui_clear_screen();
+    ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
+    attron(COLOR_PAIR(PAIR_NORMAL));
+    mvprintw(6, 6, "Setup was unable to mount the %s: %s", what, dev);
+    mvprintw(8, 6, "Setup cannot continue. Press F3 to quit Setup.");
+    attroff(COLOR_PAIR(PAIR_NORMAL));
+    ui_draw_status("F3=Quit");
+    while (1) {
+        int ch = ui_getch();
+        if (ch == KEY_F(3) || ch == 'q' || ch == 'Q') return STAGE_QUIT;
+    }
+}
+
 SetupStage screen_copy(SetupState *state)
 {
     ui_clear_screen();
@@ -1853,38 +1883,15 @@ SetupStage screen_copy(SetupState *state)
     attroff(COLOR_PAIR(PAIR_NORMAL));
 
     mkdir("/target", 0755);
-    for (int retry = 0; retry < 10; ++retry) {
-        if (access(state->target_part, F_OK) == 0) break;
-        usleep(500000);
-        system("udevadm settle >/dev/null 2>&1 || true");
-    }
-
-    char mnt_root[256];
-    snprintf(mnt_root, sizeof(mnt_root), "mount %s /target >/dev/null 2>&1", state->target_part);
-    if (system(mnt_root) != 0) {
-        sleep(1);
-        system(mnt_root);
-    }
-
-    if (system("mountpoint -q /target") != 0) {
-        ui_clear_screen();
-        ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
-        attron(COLOR_PAIR(PAIR_NORMAL));
-        mvprintw(6, 6, "Setup was unable to mount the target partition: %s", state->target_part);
-        mvprintw(8, 6, "Press F3 to quit Setup.");
-        attroff(COLOR_PAIR(PAIR_NORMAL));
-        ui_draw_status("F3=Quit");
-        while (1) {
-            int ch = ui_getch();
-            if (ch == KEY_F(3) || ch == 'q' || ch == 'Q') return STAGE_QUIT;
-        }
-    }
+    if (!mount_target(state->target_part, "/target")) return screen_mount_failed("target partition", state->target_part);
 
     if (state->is_uefi && state->efi_part[0]) {
         safe_mkdir_p("/target/boot/efi");
-        char mnt_efi[256];
-        snprintf(mnt_efi, sizeof(mnt_efi), "mount %s /target/boot/efi >/dev/null 2>&1", state->efi_part);
-        system(mnt_efi);
+        /* Without it the start files would go into a folder of the system partition, and the computer would not start. */
+        if (!mount_target(state->efi_part, "/target/boot/efi")) {
+            system("umount /target >/dev/null 2>&1");
+            return screen_mount_failed("EFI system partition", state->efi_part);
+        }
     }
 
     ui_draw_centered_progressbar(0, PAIR_PROGRESS);

@@ -67,8 +67,8 @@ wait_server() {
     [ "$rc" -eq 124 ] || return 0   # it ended (or there is none to wait for)
     echo "=== the Wine server of $WINEPREFIX did not end within $1 s; ending it: $(date) ==="
     logger -t wex-greeter "the Wine server of $WINEPREFIX did not end within $1 s; ended it" 2>/dev/null || true
-    "$server" -k
-    timeout 10 "$server" -w || true
+    # as long again to save the registry (wineserver -k kills it after 10 s)
+    wex_end_wineserver "$server" "$1" || { "$server" -k; timeout 10 "$server" -w || true; }
 }
 
 # update the prefix after a Wine (re)install before showing anything (as the session script does). A made prefix

@@ -382,7 +382,7 @@ The repository provides comprehensive test suites in `installer/tests/` and `scr
 - `select-wayland.py`: Helper script configuring LightDM or session scripts to launch the Wayland compositor session.
 - `session-run.py`: Automated runner that boots a VM or container session and waits for desktop readiness.
 - `test-program.c`: Minimal Win32 GUI test program used to verify binary execution across WoW64 architectures.
-- `test_copydirs.py`: Tests recursive directory copy logic in installer staging scripts.
+- `test_copydirs.py`: Tests recursive directory copy logic in installer staging scripts, and that text Setup stops when a partition cannot be mounted (`test_textsetup_mount.c`).
 - `test_cow_cases.c`: Test program covering edge cases of copy-on-write file opens, overwrites, and unlinking.
 - `test_s1.c`: Phase S1 test program validating symlink traversal to Wine library directories.
 - `test_s2_acceptance.sh`: Phase S2 acceptance suite verifying shared machine root folders and read-only user access.

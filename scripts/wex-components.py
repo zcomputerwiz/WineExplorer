@@ -2523,7 +2523,7 @@ MAINTENANCE_WINESERVER = '/usr/local/libexec/wineexplorer/wex-maint-wineserver'
 # B241: session 0 serves no program that connects to its master socket on its own; root starts its programs (and
 # winetricks' many wine calls) through wex-s0-run --unix (docs/SESSION0_LAUNCH_CAPABILITY.md)
 S0_RUN = '/usr/local/sbin/wex-s0-run'
-HIVE_SAVE_TIMEOUT = 20      # session 0 saves a changed hive every 5 seconds (server/registry.c)
+HIVE_SAVE_TIMEOUT = 120     # session 0 saves a changed hive every 5 seconds (server/registry.c); on a slow disk a save takes long
 IN_CLOSE_WRITE, IN_MOVED_TO = 0x08, 0x80
 
 
@@ -2566,6 +2566,12 @@ def wait_for_newer(directory, name, since_ns, timeout):
                 os.read(fd, 65536)
     finally:
         os.close(fd)
+
+
+WHILE_WORKING = '/usr/local/sbin/wex-while-working'
+INSTALLER_QUIET = 300       # seconds without any work: the installer hangs (it may wait for an answer that nobody can give)
+INSTALLER_TIMEOUT = 7200    # and in all
+REG_TIMEOUT = 600           # reg.exe: the first program of a slow computer starts for minutes
 
 
 class MachineWine:
@@ -2697,11 +2703,18 @@ class MachineWine:
                     WINESERVER=MAINTENANCE_WINESERVER, W_CACHE=str(self.w_cache or self.run_dir / 'home'),
                     XDG_CACHE_HOME=home + '/.cache')
 
-    def command(self, argv, *, timeout, isolate=False):
-        """ARGV bounded by TIMEOUT seconds; ISOLATE: without a network. With session 0 inside a transient unit (a
-        deadline of systemd's too, past the inner one), started by root's wex-s0-run --unix as the account with the
-        environment below, so that the program's wine calls reach session 0 (B241)."""
+    def command(self, argv, *, timeout, isolate=False, quiet=None):
+        """ARGV bounded by TIMEOUT seconds, and ended after QUIET seconds in which it and session 0 did nothing (status
+        124); ISOLATE: without a network. With session 0 inside a transient unit (a deadline of systemd's too, past
+        the inner one), started by root's wex-s0-run --unix as the account with the environment below, so that the
+        program's wine calls reach session 0 (B241)."""
         bounded = ['/usr/bin/timeout', '--signal=TERM', '--kill-after=10s', f'{timeout}s', *argv]
+        if quiet:
+            # the rule that session 0's services have (wex-while-working: an installer works when it writes, too). It ends
+            # timeout(1), which passes that on to all programs of its process group
+            bounded[2:4] = ['--kill-after=5s', f'{timeout + 30}s']
+            unit = ['-u', 'wex-session0.service'] if self.session0 else []
+            bounded = [WHILE_WORKING, '-w', *unit, str(quiet), str(timeout), *bounded]
         if not self.session0:
             return ['/usr/bin/unshare', '--net', *bounded] if isolate else bounded
         home = str(self.run_dir / 'home')
@@ -2717,7 +2730,7 @@ class MachineWine:
         launcher += [f'{key}={value}' for key, value in sorted(env.items())]
         return command + ['--', *launcher, *bounded]
 
-    def run(self, argv, *, timeout, isolate=False, **kwargs):
+    def run(self, argv, *, timeout, isolate=False, quiet=None, **kwargs):
         """Run ARGV (see command()). Without session 0 root's environment is the program's; with it systemd-run gets
         a bare one and passes the program its own."""
         self.started_ns = self.started_ns or time.time_ns()
@@ -2729,9 +2742,9 @@ class MachineWine:
                     self._server('-w', timeout=60)
                 except subprocess.TimeoutExpired:
                     self.stop()
-            return subprocess.run(self.command(argv, timeout=timeout, isolate=isolate), env=self.environment(), **kwargs)
+            return subprocess.run(self.command(argv, timeout=timeout, isolate=isolate, quiet=quiet), env=self.environment(), **kwargs)
         try:
-            return subprocess.run(self.command(argv, timeout=timeout, isolate=isolate),
+            return subprocess.run(self.command(argv, timeout=timeout, isolate=isolate, quiet=quiet),
                                   env={'PATH': self.PATH, 'LANG': 'C.UTF-8'}, timeout=timeout + 90, **kwargs)
         finally:
             # what this program changed is in session 0's server now: a save of system.reg after this moment holds
@@ -2742,8 +2755,8 @@ class MachineWine:
         argv = [self.WINE, 'reg.exe', *args]
         if not self.session0:
             self.started_ns = self.started_ns or time.time_ns()
-            return subprocess.run(argv, env=self.environment(), capture_output=True, timeout=90, check=check)
-        return self.run(argv, timeout=90, capture_output=True, check=check)
+            return subprocess.run(argv, env=self.environment(), capture_output=True, timeout=REG_TIMEOUT, check=check)
+        return self.run(argv, timeout=REG_TIMEOUT, capture_output=True, check=check)
 
     def _server(self, *args, timeout, check=True):
         return subprocess.run([self.WINESERVER, *args], env=self.environment(), timeout=timeout, check=check)
@@ -2769,23 +2782,36 @@ class MachineWine:
 
     def wait_idle(self, timeout=120):
         """After Wine programs that changed the machine: their changes are in system.reg. Without session 0 root's
-        server has exited; with it session 0 has saved the hive since the last program of this run ended (when
-        nothing changed it saves nothing: the verification that follows decides). Not since the first one started:
-        session 0 saves during a long installer, and the writes after it would be missing from the file the
-        verification reads. Nothing to wait for when no program ran."""
+        server has exited; with it session 0 has saved the hive since the last program of this run ended. Not since
+        the first one started: session 0 saves during a long installer, and the writes after it would be missing from
+        the file the verification reads. Nothing to wait for when no program ran."""
         if self.started_ns is None:
             return
         if not self.session0:
             self._server('-w', timeout=timeout)
             return
-        wait_for_newer(self.machine, 'system.reg', self.finished_ns or self.started_ns, min(timeout, HIVE_SAVE_TIMEOUT))
+        if wait_for_newer(self.machine, 'system.reg', self.finished_ns or self.started_ns, 0):
+            return
+        # Session 0 saves nothing when nothing has changed since its last save, and the wait would then last until its
+        # end: a value of our own makes the hive changed. (A save ends within the server, between requests: one that is
+        # newer than this moment has all that the programs before it wrote.)
+        since = time.time_ns()
+        self.reg('add', 'HKLM\\Software\\WineExplorer\\Components', '/v', 'LastChange', '/d', str(since), '/f')
+        self.finished_ns = since    # (our own value is nothing to wait for the next time)
+        if not wait_for_newer(self.machine, 'system.reg', since, min(timeout, HIVE_SAVE_TIMEOUT)):
+            print('Session 0 has not saved the registry yet; checking what is there', file=sys.stderr)
 
     def stop(self, check=True):
         """End what is left of an install. Without session 0 root's whole server; with it nothing is left to end:
         systemd ended the unit's programs with the unit."""
         if not self.session0:
-            self._server('-k', timeout=15, check=check)
-            self._server('-w', timeout=30, check=check)
+            # SIGINT: the server ends the programs and saves the registry. "-k" alone would kill it after 10 seconds
+            self._server('-k2', timeout=15, check=check)
+            try:
+                self._server('-w', timeout=300, check=check)
+            except subprocess.TimeoutExpired:
+                self._server('-k', timeout=30, check=False)
+                self._server('-w', timeout=30, check=check)
 
 
 WINE_LIBRARIES = Path('/usr/local/lib/wine')
@@ -4935,7 +4961,8 @@ def install(verb, accepted_digest):
             if recovery is not None:
                 recovery['safe_to_restore'] = False
             # Without a network; the lock and builtin snapshots stay until Wine has also stopped.
-            result = wine.run(argv, timeout=1800, isolate=isolate)
+            # A slow computer needs its time: ended when it hangs. One that downloads may do little for long.
+            result = wine.run(argv, timeout=INSTALLER_TIMEOUT, isolate=isolate, quiet=INSTALLER_QUIET if isolate else None)
             try:
                 # Microsoft's installer leaves its update service running: stop what is
                 # left once the installer succeeded, and after a deadline.

@@ -172,6 +172,8 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
   1. *Regional and Language Options*: Locale selection, keyboard layout.
   2. *Personalize Your Software*: Registered Owner, Organization.
   3. *Computer Name and Administrator Password*: Hostname validation (alphanumeric and dashes, max 15 chars), root password input and verification. Since 2026-11-09 (`docs/SAFE_MODE_WORKORDER.md` C4), the same password also goes to the `administrator` account, XP's built-in Administrator. The package creates that account locked, and `wex-gui-setup.sh` copies root's hash to it. Root keeps getting the password as before, and a blank password leaves both locked.
+     When the password or the time zone (4) cannot be set, a message offers Retry, or Cancel to go on without it; an answer that only comes too late is
+     asked for again for up to an hour. An unattended installation goes on, and `/var/log/wineexplorer-setup.log` has the error.
   4. *Date and Time Settings*: Time zone combo, NTP synchronization checkbox.
   5. *Networking Settings*: Typical (DHCP) vs Custom settings.
   6. *Workgroup or Computer Domain*: Workgroup name (`WORKGROUP`).
@@ -208,7 +210,12 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
   4. *User Account Creation*: Five user name fields, individual password entry dialogs.
   5. *Thank You*: Final transition summary.
 - **User Provisioning**:
-  - Accounts created via AccountsService `CreateUser` (`WexUserCreate`).
+  - Accounts created via AccountsService `CreateUser` (`WexUserCreate`). The service copies `/etc/skel` before it answers, and a call waits 2 minutes: when the
+    answer comes too late, OOBE looks for the account for as long as the service lives (an hour at most) and completes it. The stage goes only when every account
+    has its password and its session; otherwise a message offers Retry, or Cancel to change the name or the password. Check: `scripts/setup-slow-check.sh`.
+  - Each name is noted in `/etc/wineexplorer/setup/accounts-begun` before its account is made. When OOBE is interrupted (a power cut), OOBE asks
+    again, and the same names are completed. `useradd` writes `/etc/passwd` first and the home folder after that, so such an account can be locked, without a home
+    or with half a Wine prefix: `wex-oobe.sh` makes what is missing before (`wex_setup_mend_begun`). It removes nothing, since the home folder can be an old system's.
   - First user is provisioned with `AccountType=1` (administrator, automatically assigned to `sudo` group).
   - The user name fields refuse Administrator, in any case, because the package makes that account (since 2026-11-09, `docs/SAFE_MODE_WORKORDER.md` C4).
   - Copies template prefix from `/etc/skel/.wine` to `/home/<user>/.wine` with proper user ownership.

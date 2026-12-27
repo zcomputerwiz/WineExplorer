@@ -2394,7 +2394,7 @@ class TestWhileWorking(TempDirTest):
 
     SCRIPT = SCRIPTS / "wex-while-working.sh"
 
-    def run_step(self, command, quiet=60, limit=600, work="", unit_work=""):
+    def run_step(self, command, quiet=60, limit=600, work="", unit_work="", options=()):
         """work, unit_work: shell code that each look at the time runs first, to write the figures of the unit's own control
         group ($OWN) and of the server's ($UNIT); $N counts the looks. Returns (exit status, stderr)."""
         cgroups, bin_dir = self.tmp / "cgroup", self.tmp / "bin"
@@ -2416,7 +2416,7 @@ class TestWhileWorking(TempDirTest):
             (bin_dir / name).chmod(0o755)
         env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "T": str(self.tmp), "OWN": str(own), "UNIT": str(unit),
                "WEX_WORKING_CGROUPS": str(cgroups), "WEX_WORKING_PROC": str(self.tmp / "proc"), "WEX_WORKING_INTERVAL": "0.05"}
-        result = subprocess.run(["sh", str(self.SCRIPT), "-u", "server.service", str(quiet), str(limit), *command], env=env,
+        result = subprocess.run(["sh", str(self.SCRIPT), *options, "-u", "server.service", str(quiet), str(limit), *command], env=env,
                                 capture_output=True, text=True, timeout=60)
         return result.returncode, result.stderr
 
@@ -2445,6 +2445,13 @@ class TestWhileWorking(TempDirTest):
         reads = ('echo 77 > "$OWN/cgroup.procs"; mkdir -p "$T/proc/77"; '
                  'echo "read_bytes: $((N * 300000))" > "$T/proc/77/io"')
         self.assertEqual(self.run_step(["sleep", "2"], limit=100000, work=reads), (0, ""))
+
+    def test_a_step_that_writes_only_with_the_option(self):
+        """An installer on a slow disk (wex-components)."""
+        writes = ('echo 77 > "$OWN/cgroup.procs"; mkdir -p "$T/proc/77"; '
+                  'printf "read_bytes: 4096\\nwrite_bytes: %d\\n" "$((N * 300000))" > "$T/proc/77/io"')
+        self.assertEqual(self.run_step(["sleep", "2"], limit=100000, work=writes, options=["-w"]), (0, ""))
+        self.assertEqual(self.run_step(["sleep", "50"], work=writes)[0], 124)
 
     def test_a_step_that_only_wakes_up_now_and_then_hangs(self):
         """5 % of a processor: an idle system as a whole uses up to 4.4. And the looking itself is no work: no program for
@@ -2815,21 +2822,24 @@ class TestGreeter(TempDirTest):
         (bin_dir / "logger").write_text('#!/bin/sh\necho "logger $*" >> "$LOG"\n', encoding="ascii")
         (bin_dir / "logger").chmod(0o755)
         server = self.tmp / "wineserver"
-        # -w never ends until -k ran
+        # -w never ends until SERVER_ENDS ran
         server.write_text('#!/bin/sh\necho "wineserver $*" >> "$LOG"\n'
-                          'case "$1" in\n    -k) touch "$LOG.killed" ;;\n'
+                          'case "$1" in\n    $SERVER_ENDS) touch "$LOG.killed" ;;\n'
                           '    -w) while [ ! -e "$LOG.killed" ]; do sleep 0.2; done ;;\nesac\n', encoding="ascii")
         server.chmod(0o755)
         home = self.tmp / "lightdm"
         (home / ".wine").mkdir(parents=True)   # no user.reg: the prefix is updated (wineboot -u), then waited for
-        (self.tmp / "calls.log.killed").unlink(missing_ok=True)
-        status, calls = self.run_greeter("normal", home=home, extra_env={
-            "WEX_GREETER_SERVER_WAIT": "1", "PATH": f"{bin_dir}:{os.environ['PATH']}"})
-        self.assertTrue(calls[0].startswith("wine wineboot.exe -u"), calls)
-        self.assertEqual(calls[1], "wineserver -w", calls)
-        self.assertTrue(calls[2].startswith("logger -t wex-greeter") and "did not end within 1 s" in calls[2], calls)
-        self.assertEqual(calls[3:], ["wineserver -k", "wineserver -w",
-                                     "wine explorer.exe /desktop=Logon,1024x768 logonui.exe"], calls)
+        # it gets time to save the registry first (-k2 is SIGINT); wineserver -k, which kills after 10 s, only when that does not help
+        for ends, then in (("-k2", ["wineserver -k2", "wineserver -w"]),
+                           ("-k", ["wineserver -k2", "wineserver -w", "wineserver -k", "wineserver -w"])):
+            (self.tmp / "calls.log.killed").unlink(missing_ok=True)
+            (self.tmp / "calls.log").unlink(missing_ok=True)
+            status, calls = self.run_greeter("normal", home=home, extra_env={
+                "WEX_GREETER_SERVER_WAIT": "1", "SERVER_ENDS": ends, "PATH": f"{bin_dir}:{os.environ['PATH']}"})
+            self.assertTrue(calls[0].startswith("wine wineboot.exe -u"), calls)
+            self.assertEqual(calls[1], "wineserver -w", calls)
+            self.assertTrue(calls[2].startswith("logger -t wex-greeter") and "did not end within 1 s" in calls[2], calls)
+            self.assertEqual(calls[3:], then + ["wine explorer.exe /desktop=Logon,1024x768 logonui.exe"], calls)
 
     def test_the_logon_prefix_gets_luna_copied_in(self):
         """The logon prefix's C:\\windows is its own, without the themes the machine root has (seen on the VM,

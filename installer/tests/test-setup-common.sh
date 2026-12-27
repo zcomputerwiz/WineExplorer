@@ -142,7 +142,8 @@ function /usr/local/bin/wine {
     [ "$wine_result" = done ] && touch "$DONE_FILE"
     return 0
 }
-wineserver() { printf '%s\n' "$*" >> "$scratch/wineserver.log"; }
+wineserver() { printf '%s\n' "$*" >> "$scratch/wineserver.log"; [ "$*" != -w ] || [ "$desktop" = Setup ]; }
+timeout() { printf '%s ' "$1" >> "$scratch/wineserver.log"; shift; "$@"; }
 # Reap the fake child at a polling point, avoiding real sleeps and scheduling races in the test.
 sleep() { wait "$WINE_PID" 2>/dev/null || true; }
 # Mono and Gecko are on when their files are there, and never ask for a download when they are not
@@ -173,12 +174,13 @@ for desktop in Setup OOBE; do
     [ ! -f "$scratch/done" ] || fail "$desktop kept a stale done file"
     grep -Fxq "$label exited without completion; preserving setup for retry." "$scratch/error" || fail "$desktop diagnostic"
 done
-[ "$(cat "$scratch/wineserver.log")" = "$(printf '%s\n' -k -k)" ] || fail "wineserver completion cleanup"
+# the server gets five minutes to save the registry; -k, which kills it after 10 s, only when it is still there then (as in the OOBE case)
+[ "$(cat "$scratch/wineserver.log")" = "$(printf '%s\n' -k2 '300 -w' -k2 '300 -w' -k)" ] || fail "wineserver completion cleanup"
 # A program that writes the file and ends after the look for the file and before the look for the program is done, not closed.
 kill() { touch "$DONE_FILE"; return 1; }
 wex_setup_run OOBE OOBE "$scratch/done" 1600x900 oobe.exe 2> "$scratch/error" || fail "a program that was done counts as closed: $(cat "$scratch/error")"
 unset -f kill
-unset -f su /usr/local/bin/wine wineserver sleep
+unset -f su /usr/local/bin/wine wineserver sleep timeout
 
 # Reusing a server must check readiness too; an unavailable server must not be killed.
 pidof() { return 0; }

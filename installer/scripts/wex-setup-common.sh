@@ -121,21 +121,83 @@ wex_setup_prepare_user() {
 # The user does all of it, not root: something of the old system's can run already (a crontab's @reboot) and put a link in the place of a
 # file or folder between two steps. Root only opens the template's file.
 wex_setup_renew_homes() {
-    local name uid home file own backup skel=${WEX_SKEL:-/etc/skel}
+    local name uid home
     while IFS=: read -r name _ uid _ _ home _; do
         [ "$uid" -ge 1000 ] && [ "$uid" -lt 60000 ] && [ -d "$home/.wine" ] && [ ! -L "$home/.wine" ] && [ ! -L "$home" ] || continue
-        for file in "$skel"/.[!.]*; do
-            own=$home/${file##*/}
-            if [ -f "$file" ] && [ -s "$file" ] && [ -f "$own" ] && [ ! -L "$own" ] && [ ! -s "$own" ]; then
-                runuser -u "$name" -- sh -c 'cat > "$1"' sh "$own" < "$file" || echo "warning: $own is empty, and could not be filled" >&2
-            fi
-        done
-        if backup=$(runuser -u "$name" -- bash -c "$(declare -f wex_prefix_aside)"'; wex_prefix_aside "$1"' bash "$home/.wine" < /dev/null); then
-            echo "The files of $name may be incomplete (a power failure?): the first logon makes the prefix again; this one is in $backup"
-        else
-            echo "warning: the prefix of $name may be incomplete, and could not be put aside: it is still $home/.wine" >&2
-        fi
+        wex_setup_renew_home "$name" "$home" || true
     done < <(getent passwd)
+}
+
+# NAME HOME: the template's files where they are empty or missing, and the prefix aside; 1 when it could not be put aside
+wex_setup_renew_home() {
+    local name=$1 home=$2 file own backup skel=${WEX_SKEL:-/etc/skel}
+    for file in "$skel"/.[!.]*; do
+        own=$home/${file##*/}
+        if [ -f "$file" ] && [ -s "$file" ] && [ ! -L "$own" ] && { [ ! -e "$own" ] || { [ -f "$own" ] && [ ! -s "$own" ]; }; }; then
+            runuser -u "$name" -- sh -c 'cat > "$1"' sh "$own" < "$file" || echo "warning: $own is empty, and could not be filled" >&2
+        fi
+    done
+    [ -d "$home/.wine" ] && [ ! -L "$home/.wine" ] || return 0
+    if backup=$(runuser -u "$name" -- bash -c "$(declare -f wex_prefix_aside)"'; wex_prefix_aside "$1"' bash "$home/.wine" < /dev/null); then
+        echo "The files of $name may be incomplete (a power failure?): the first logon makes the prefix again; this one is in $backup"
+    else
+        echo "warning: the prefix of $name may be incomplete, and could not be put aside: it is still $home/.wine" >&2
+        return 1
+    fi
+}
+
+# OOBE was interrupted while it made the accounts. oobe.exe notes each name before it has the account made (setup/accounts-begun): useradd
+# writes /etc/passwd first and the home folder after that, so such an account can be locked, without a home, or with half a Wine prefix.
+# What is missing is made here, and oobe.exe, which asks for the accounts again, completes the same account (its names, its kind, its
+# password). Nothing is removed: when the text mode left the file system intact, the home folder can be the one of the old system, with
+# the files of a person who takes the same name again. What cannot be mended stops the installation: with half a prefix the account
+# would count as whole.
+wex_setup_mend_begun() {
+    local list=${WEX_SETUP_ETC:-/etc/wineexplorer}/setup/accounts-begun name uid gid home
+    [ -f "$list" ] && [ ! -L "$list" ] || return 0
+    pwconv 2>/dev/null || true      # (an account without its line in the shadow file)
+    while IFS=: read -r name _; do
+        [[ "$name" =~ ^[a-z0-9_][a-z0-9_-]*$ ]] || continue
+        IFS=: read -r _ _ uid gid _ home _ < <(getent passwd "$name") || continue
+        # (the list is wexsetup's: never an account of the system, or one with another home)
+        [[ "$uid" =~ ^[0-9]+$ ]] && [ "$uid" -ge 1000 ] && [ "$uid" -lt 60000 ] && [ "$home" = "/home/$name" ] && [ ! -L "$home" ] || continue
+        echo "OOBE was interrupted while it made the account $name: it is completed now."
+        getent group "$gid" >/dev/null || groupadd -g "$gid" "$name" || true
+        if [ ! -e "$home" ]; then
+            mkhomedir_helper "$name" 0077 "${WEX_SKEL:-/etc/skel}" || { wex_setup_say "The folder $home could not be made."; return 1; }
+        elif [ -d "$home" ]; then
+            wex_setup_hand_over "$uid:$gid" "$home"
+            wex_setup_renew_home "$name" "$home" || { wex_setup_say "The files of the account $name could not be completed."; return 1; }
+        fi
+    done < "$list"
+}
+
+# OWNER HOME: what useradd had made and not handed over yet: the folder, and in it the names that the template has. No more: what is root's
+# deeper in an old system's home is there on purpose (a backup, a container's files), and with hard links it can be the system's own files.
+wex_setup_hand_over() {
+    local file own skel=${WEX_SKEL:-/etc/skel}
+    chown -h --from=0:0 "$1" "$2" || true
+    for file in "$skel"/.[!.]*; do
+        own=$2/${file##*/}
+        [ ! -L "$own" ] && { [ -d "$own" ] || { [ -f "$own" ] && [ "$(stat -c %h -- "$own")" = 1 ]; }; } || continue
+        chown -h --from=0:0 "$1" "$own" || true
+    done
+}
+
+# After OOBE: an account that was begun and then given up for another name (Cancel, and the name changed) would stay on the Welcome screen,
+# locked, perhaps an administrator. oobe.exe notes the accounts that it has finished (setup/accounts-finished); without that nothing goes. The
+# home folder stays in any case: it can be an old system's.
+wex_setup_drop_unfinished() {
+    local dir=${WEX_SETUP_ETC:-/etc/wineexplorer}/setup name uid home
+    [ -s "$dir/accounts-finished" ] && [ ! -L "$dir/accounts-finished" ] && [ -f "$dir/accounts-begun" ] && [ ! -L "$dir/accounts-begun" ] || return 0
+    while IFS=: read -r name _; do
+        [[ "$name" =~ ^[a-z0-9_][a-z0-9_-]*$ ]] && ! grep -qxF "$name:" "$dir/accounts-finished" || continue
+        IFS=: read -r _ _ uid _ _ home _ < <(getent passwd "$name") || continue
+        [[ "$uid" =~ ^[0-9]+$ ]] && [ "$uid" -ge 1000 ] && [ "$uid" -lt 60000 ] && [ "$home" = "/home/$name" ] || continue
+        echo "The account $name was begun and given up for another one: it goes."
+        userdel -f "$name" 2>/dev/null || true
+        rm -f -- "/var/lib/AccountsService/users/$name"
+    done < "$dir/accounts-begun"
 }
 
 wex_setup_start_xorg() {
@@ -315,7 +377,9 @@ wex_setup_run() {
             sleep 1
         done
         sleep 1
-        wineserver -k 2>/dev/null || true
+        # the registry is saved while the server ends; "-k" alone would kill it after 10 seconds
+        wineserver -k2 2>/dev/null || true
+        timeout 300 wineserver -w || wineserver -k 2>/dev/null || true
         wait "$WINE_PID" 2>/dev/null || true
     ' -- wexsetup bash "$resolution" "$desktop" "$done_file" "$label" "$(wex_wine_overrides addons)" "$@" ||
         { wex_setup_say "$label ended before it was done."; return 1; }

@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
 #
-# wex-while-working [-u UNIT] QUIET LIMIT COMMAND [ARGUMENT...]: runs a step of a systemd unit for as long as it works.
+# wex-while-working [-w] [-u UNIT] QUIET LIMIT COMMAND [ARGUMENT...]: runs a step of a systemd unit for as long as it works.
 #
 # A start limit in seconds cannot tell a step that hangs from one that is slow: a cold hard disk or an emulated
 # computer needs many times what a usual one does, and a step that is ended there never gets done, at this start or any
 # other. So the step is ended only when the unit's processes have done nothing for QUIET seconds (neither used the
 # processor nor read from the disk; wex-startup-check judges a whole start in the same way), or after LIMIT seconds in
-# all. With -u the work of that system unit counts too (a server that works for the step). It then ends with 124, as with
+# all. With -u the work of that system unit counts too (a server that works for the step), with -w what the processes write
+# (an installer; not for a step beside which something writes now and then in any case). It then ends with 124, as with
 # timeout(1), and says why. Otherwise it ends with the command's status, at once. Where the figures cannot be read only
 # LIMIT ends the step.
 #
@@ -16,6 +17,8 @@
 # off with EXTEND_TIMEOUT_USEC: systemd forgets that at a daemon-reload, which every installed package may cause, and ends
 # the step.) For the tests: WEX_WORKING_CGROUPS (for /sys/fs/cgroup), WEX_WORKING_PROC and WEX_WORKING_INTERVAL.
 unit=
+writes=
+if [ "$1" = -w ]; then writes=write_bytes:; shift; fi
 if [ "$1" = -u ]; then unit=$2; shift 2; fi
 quiet=$1
 limit=$2
@@ -29,7 +32,7 @@ own=$cgroups$(sed -n 's/^0:://p' "$proc/self/cgroup")
 # processor time has the processes that ended too; the bytes have not, so they can go down. One program for all the files:
 # its own work is in the figures
 work_done() {
-    awk -v proc="$proc" '
+    awk -v proc="$proc" -v writes="$writes" '
         function add(file, key,    line, part, sum) {
             sum = -1
             while ((getline line < file) > 0) if (split(line, part, " ") > 1 && part[1] == key) sum = part[2]
@@ -41,7 +44,10 @@ work_done() {
                 if ((n = add(ARGV[i] "/cpu.stat", "usage_usec")) < 0) { print "unknown"; exit }
                 time += n
                 procs = ARGV[i] "/cgroup.procs"
-                while ((getline pid < procs) > 0) if ((n = add(proc "/" pid "/io", "read_bytes:")) > 0) bytes += n
+                while ((getline pid < procs) > 0) {
+                    if ((n = add(proc "/" pid "/io", "read_bytes:")) > 0) bytes += n
+                    if (writes && (n = add(proc "/" pid "/io", writes)) > 0) bytes += n
+                }
                 close(procs)
             }
             printf "%d %d\n", time / 1000, bytes / 1024

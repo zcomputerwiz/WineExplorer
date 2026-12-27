@@ -46,6 +46,7 @@ mkdir -p /etc/wineexplorer/setup /var/lib/wexsetup /var/log
 touch /var/log/wineexplorer-oobe.log
 
 wex_setup_prepare_user
+wex_setup_mend_begun
 chown wexsetup:adm /var/log/wineexplorer-oobe.log
 chmod 660 /var/log/wineexplorer-oobe.log
 
@@ -92,6 +93,7 @@ fi
 # The accounts are made: a start after a power cut goes on here, and everything below can be done twice.
 sync
 wex_setup_set_stage cleanup
+wex_setup_drop_unfinished || echo "warning: an account that was given up may still be there" >&2
 
 rm -rf /var/lib/wexsetup/.wine   # the copy, or only the link
 if [ "$OOBE_IN_TEMPLATE" != 0 ]; then

@@ -697,7 +697,9 @@ DWORD WINAPI WexLocaleSet( const char *locale, const char *layout );
 /* Apply an XKB layout immediately to the current X11 session via setxkbmap (no shell). */
 DWORD WINAPI WexKeyboardSetNow( const char *model, const char *layout, const char *variant, const char *options );
 DWORD WINAPI WexRootPasswordSet( const char *password );
-DWORD WINAPI WexUserCreate( const char *name, const char *real_name, int account_type, const char *password );
+/* begun: an earlier call began this account and did not finish it (ERROR_TIMEOUT: the reply came too late, and the account may
+ * exist without a password). The call completes it, or makes it. With FALSE an account that exists is ERROR_USER_EXISTS. */
+DWORD WINAPI WexUserCreate( const char *name, const char *real_name, int account_type, const char *password, BOOL begun );
 DWORD WINAPI WexUserSetSession( const char *name, const char *session, BOOL autologin );
 
 /* Visible freedesktop applications. UTF-8 rows: desktop ID, name, description,
