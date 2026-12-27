@@ -3343,7 +3343,8 @@ static void append_section( DBusMessageIter *conn, const char *name, DBusMessage
 /* Writes a changed profile: NetworkManager wants all of its settings, so the others are given back as they were. GetSettings
  * leaves the passwords out, and Update2 keeps those it has when it gets none. A changed key is on trial: it is in
  * NetworkManager's memory only, and the disk keeps the old one until save_profile, also when this program or the computer stops.
- * (After an attempt that is cut off, NetworkManager itself goes on with the new key until the next restart.) */
+ * NetworkManager itself goes on with it after an attempt that was cut off, until the next restart. The old key that GetSecrets
+ * gives can therefore be one that never worked, or be missing: a failed attempt puts it back in memory, never on the disk. */
 static DWORD update_profile( const char *path, const struct nm_change *change, char *message, size_t size )
 {
     DBusMessage *old = nm_reply( path, NM_CONN, "GetSettings" ), *msg;
@@ -4061,7 +4062,6 @@ static NTSTATUS net_join_wifi( void *args )
                         restore_err = update_profile( saved, &drop, restore_msg, sizeof(restore_msg) );
                     }
                     if (!restore_err) restore_err = update_profile( saved, &restore, restore_msg, sizeof(restore_msg) );
-                    if (!restore_err) restore_err = save_profile( saved, restore_msg, sizeof(restore_msg) );
                     if (restore_err)
                     {
                         WARN( "could not restore previous Wi-Fi key: %u\n", (unsigned int)restore_err );
@@ -4070,8 +4070,6 @@ static NTSTATUS net_join_wifi( void *args )
                     /* the profile has no key now, and no keyring to ask: there is no saved one to try again */
                     else if (clear_psk && !(backup.has_psk_flags && backup.psk_flags)) params->reason |= WEX_NET_FAIL_RESTORE_FAILED;
                 }
-                /* there was no key before, and this one was not refused */
-                else save_profile( saved, NULL, 0 );
             }
         }
     }

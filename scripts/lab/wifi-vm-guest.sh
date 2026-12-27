@@ -59,7 +59,8 @@ radio_on_saved() {   # systemd saves the state some seconds after the change; wi
     return 1
 }
 profiles() { nmcli -t -f TYPE connection | grep -c wireless; }
-run() { su -s /bin/bash wexsetup -c ". /run/wifi-vm-env; $1"; }
+drive_as=wexsetup
+run() { su -s /bin/bash $drive_as -c ". /run/$([ $drive_as = bob ] && echo bob || echo wifi-vm)-env; $1"; }
 picture() { local i; sleep 1; echo "$1" >"$D/picture.new"; mv "$D/picture.new" "$D/picture"; for ((i = 0; i < 100; i++)); do [ -e "$D/picture" ] || return; sleep 0.2; done; }
 drive() {   # drive WHAT STEP...: the steps of setup-slow-probe.exe
     local what=$1 steps= got; shift
@@ -86,6 +87,50 @@ page() {
     p=$(for p in $(pgrep -f 'oobe\.exe'); do cat /proc/$p/maps; done | grep -c 'i386-windows/ntdll')
     is "oobe.exe is the one with $BITS bits" [ "$BITS:$((p > 0))" = "$([ "$BITS" = 64 ] && echo 64:0 || echo 32:1)" ]
 }
+
+# somebody who is no administrator, on the screen, with an agent that writes down each question of polkit's and answers it with an
+# administrator's password
+standard_user() {
+    local i
+    useradd -m -s /bin/bash bob; useradd -m -G sudo alice; echo "alice:$KEY" | chpasswd
+    cat >/run/agent.py <<'EOF'
+import os, subprocess, sys, dbus, dbus.service
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import GLib
+class Agent(dbus.service.Object):
+    @dbus.service.method('org.freedesktop.PolicyKit1.AuthenticationAgent', in_signature='sssa{ss}sa(sa{sv})')
+    def BeginAuthentication(self, action, message, icon, details, cookie, identities):
+        print(action, file=sys.stderr, flush=True)
+        helper = subprocess.Popen(['/usr/lib/polkit-1/polkit-agent-helper-1', 'alice'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        helper.stdin.write(cookie + '\n'); helper.stdin.flush()
+        for line in helper.stdout:
+            if line.startswith('PAM_PROMPT'): helper.stdin.write(sys.argv[1] + '\n'); helper.stdin.flush()
+        if helper.wait(): raise dbus.DBusException('refused', name='org.freedesktop.PolicyKit1.Error.Failed')
+    @dbus.service.method('org.freedesktop.PolicyKit1.AuthenticationAgent', in_signature='s')
+    def CancelAuthentication(self, cookie): pass
+DBusGMainLoop(set_as_default=True)
+bus = dbus.SystemBus(); agent = Agent(bus, '/agent')
+session = dbus.Struct(('unix-session', dbus.Dictionary({'session-id': os.environ['XDG_SESSION_ID']}, signature='sv')), signature='sa{sv}')
+bus.get_object('org.freedesktop.PolicyKit1', '/org/freedesktop/PolicyKit1/Authority').RegisterAuthenticationAgent(
+    session, 'C', '/agent', dbus_interface='org.freedesktop.PolicyKit1.Authority')
+GLib.MainLoop().run()
+EOF
+    sed 's,/var/lib/wexsetup,/home/bob,' /run/wifi-vm-env >/run/bob-env
+    cat >/run/bob.sh <<EOF
+python3 /run/agent.py $KEY 2>/home/bob/asked &
+. /run/bob-env
+timeout 400 ./wine wineboot -i; touch /home/bob/ready
+./wine 'C:\\windows\\$([ "$BITS" = 64 ] && echo system32 || echo syswow64)\\rundll32.exe' netshell.dll,NetConnections_RunDLL wireless
+touch /home/bob/closed; ./server/wineserver -k; sleep infinity
+EOF
+    # a session on the seat, of the screen's own terminal: the active one
+    systemd-run --unit=bob -p User=bob -p PAMName=login -p Environment="XDG_SEAT=seat0 XDG_VTNR=7 XDG_SESSION_CLASS=user XDG_SESSION_TYPE=x11" \
+        -p StandardOutput="append:$D/bob.txt" -p StandardError="append:$D/bob.txt" bash /run/bob.sh
+    for ((i = 0; i < 400; i++)); do [ -e /home/bob/ready ] && break; sleep 1; done
+}
+on_the_screen() { [ "$(loginctl show-session "$(loginctl show-seat seat0 -P ActiveSession)" -P Name)" = bob ]; }
+closed() { local i; for ((i = 0; i < 60; i++)); do [ -e /home/bob/closed ] && return; sleep 1; done; false; }
+asked() { cat /home/bob/asked >&2; [ "$(grep -c . /home/bob/asked)" = "$1" ] && grep -q settings.modify.system /home/bob/asked; }
 
 leave() {
     is "the connections are root's, for all users" saved_right
@@ -154,14 +199,27 @@ case $START in
     drive "a saved network, and the program is stopped while it tries another password" click:$OTHER text:$NAME=Mixed text:$PASSWORD="$WRONG" click:1 shows:'Connecting to "Mixed"'
     cut_off
     is "the old password is still on the disk" key_on_disk Mixed
+    # NetworkManager still has the password of the attempt that was cut off, and gives it as the old one
     page
+    drive "and another wrong one after that" click:$OTHER text:$NAME=Mixed text:$PASSWORD="$WRONG-2" click:1 shows:"$UNSURE" click:2 shows:'Could not connect to "Mixed"'
+    is "the old password is on the disk after both" key_on_disk Mixed
     drive "the hidden one again" click:$OTHER text:$NAME=Quiet text:$PASSWORD="$KEY" click:1 shows:'is connected to "Quiet"'
     is "one connection for each network" [ "$(profiles)" = 6 ]
     leave ;;
 3)
     radios
     is "connected to the hidden network after the restart" connected_soon Quiet
-    is "the network whose attempt was cut off connects with its old password" nmcli -w 60 connection up Mixed ;;
+    is "the network whose attempt was cut off connects with its old password" nmcli -w 60 connection up Mixed
+    prepare; standard_user
+    drive_as=bob
+    drive "the network dialog, for somebody who is no administrator" row:1303=Leaving text:1309="$KEY" text:1311="$KEY"
+    is "that is the one at the screen" on_the_screen
+    picture dialog-of-a-standard-user
+    drive "connects" click:1315
+    is "the dialog closes after it has connected" closed
+    is "NetworkManager says so" connected_soon Leaving
+    is "its connection is on the disk" key_on_disk Leaving
+    is "polkit has asked for an administrator once" asked 1 ;;
 esac
 journalctl -b --no-pager -u NetworkManager -u wpa_supplicant -u polkit >"$D/journal-$START.txt"
 finish

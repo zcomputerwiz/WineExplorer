@@ -14,7 +14,7 @@
 # Each VM starts three times. 1: no adapter, then WPA2 with a wrong and the right password, turned off and on. 2: connected
 # again after the restart with nobody logged on; hidden networks, WPA3, WPA2 with WPA3, an access point that is switched off, an
 # open network, a name that is not there, and the program stopped in the middle of an attempt. 3: connected again to the last
-# one. About nine minutes.
+# one; the network dialog, for a user who is no administrator. About ten minutes.
 # Pictures of the page: OUT/wifi-vm-*/START-NN-NAME.png. The networks' passwords are random, made for the run.
 # Nothing comes from the network and the VM has no network card. Needs /dev/kvm; status 1 for a failed check, 2 when it cannot run.
 SELF_DIR=$(cd "$(dirname "$0")" && pwd); REPO=$SELF_DIR/../..

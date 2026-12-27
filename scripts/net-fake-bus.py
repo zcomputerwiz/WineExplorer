@@ -530,6 +530,7 @@ class NetworkManager(dbus.service.Object):
 
         def finish():
             if ok:
+                if ssid is not None: log(op='Connected', ssid=ssid)
                 ac.props['State'] = dbus.UInt32(2)
                 if dev:
                     dev.dev_props['State'] = dbus.UInt32(100)
@@ -601,6 +602,7 @@ class NetworkManager(dbus.service.Object):
 
         def finish():
             if ok:
+                log(op='Connected', ssid=ssid)
                 ac.props['State'] = dbus.UInt32(2)
                 if dev:
                     dev.dev_props['State'] = dbus.UInt32(100)

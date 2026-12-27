@@ -182,7 +182,7 @@ print_vm()
              "SAVE=DIR on the build of BASE, then COMPARE=DIR on this one; see the script header"
     fi
     if [ -n "${checks[wifivm]:-}" ]; then
-        echo "VM: when the wireless networks changed (oobe_wifi.c, WexNetJoinWifi): scripts/lab/wifi-vm.sh IMAGE OUT BUILD, nine minutes, any image of ours"
+        echo "VM: when the wireless networks changed (oobe_wifi.c, WexNetJoinWifi): scripts/lab/wifi-vm.sh IMAGE OUT BUILD, ten minutes, any image of ours"
     fi
     if [ -n "${checks[gpolab]:-}" ]; then
         echo "VM: the GPO lab's installed-machine guests on wexgpo (docs/GPO_LAB.md): gpo-lab-run.sh machines SOURCE_VM [GUEST...]," \
