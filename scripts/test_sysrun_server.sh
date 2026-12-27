@@ -2492,9 +2492,16 @@ for u in $C3_USERS; do
         # server must survive it
         run_as "$u" "$ROOT/bin/asgroup.sg" "$BUILD/wine" "/home/$u/usr/services.exe" hold >/dev/null 2>&1 &
         STOPPED=$!
-        sleep 12
-        [ -z "$(pgrep -u "$u" -f 'usr.services.exe hold' | while read -r p; do grep -q '^State:.*Z' "/proc/$p/status" 2>/dev/null || echo "$p"; done)" ] ||
-            fail "a system group process with a user image kept running"
+        stopped_live()
+        {
+            local p
+            for p in $(pgrep -u "$u" -f 'usr.services.exe hold' || true); do
+                grep '^State:.*Z' "/proc/$p/status" >/dev/null 2>&1 || echo "$p"
+            done
+        }
+        stopped_gone() { ! kill -0 "$STOPPED" 2>/dev/null && [ -z "$(stopped_live)" ]; }
+        until_true 30 stopped_gone ||
+            fail "a system group process with a user image kept running (holder alive: $(kill -0 "$STOPPED" 2>/dev/null && echo yes || echo no), pids: $(stopped_live))"
         wait "$STOPPED" 2>/dev/null || true
         ok c3_system_group_process_with_unlisted_image_is_stopped
         [ -n "$(server_pid "$u")" ] || fail "the server died when it stopped the process"
