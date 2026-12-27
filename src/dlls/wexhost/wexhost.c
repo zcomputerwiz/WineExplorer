@@ -68,6 +68,18 @@ DWORD WINAPI WexHardwareList( char *buffer, DWORD size, DWORD *needed )
     return params.err;
 }
 
+DWORD WINAPI WexReleaseGet( WEX_RELEASE *info )
+{
+    struct release_get_params params = {0};
+
+    if (!info) return ERROR_INVALID_PARAMETER;
+    memset( info, 0, sizeof(*info) );
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( release_get, &params );
+    if (!params.err) *info = params.info;
+    return params.err;
+}
+
 DWORD WINAPI WexAppsLaunch( const WCHAR *id )
 {
     struct apps_launch_params params = {0};

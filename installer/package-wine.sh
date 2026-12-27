@@ -57,6 +57,26 @@ compute_package_versions()
 }
 
 compute_package_versions
+
+# /usr/lib/wineexplorer/release: which WineExplorer is installed, in the style of os-release. src/dlls/wexhost/release.c reads it
+# (WexReleaseGet) for whoever shows the version. RELEASE_STAGE becomes empty with the first release; only the owner decides that.
+# WEX_BUILD is the batch's number, set where the images are made; without it the file has no BUILD.
+RELEASE_STAGE="Preview"
+WEX_BUILD="${WEX_BUILD:-}"
+if [ -n "$WEX_BUILD" ] && [[ ! "$WEX_BUILD" =~ ^[0-9]{1,8}$ ]]; then
+    echo "ERROR: Invalid WEX_BUILD (digits only, at most 8): $WEX_BUILD" >&2
+    exit 1
+fi
+print_release()
+{
+    printf 'NAME="WineExplorer"\nVERSION="%s"\nSTAGE="%s"\n' "$SESSION_VERSION_BASE" "$RELEASE_STAGE"
+    [ -z "$WEX_BUILD" ] || printf 'BUILD="%s"\n' "$WEX_BUILD"
+    printf 'PACKAGE_VERSION="%s"\n' "$SESSION_VERSION"
+}
+if [ "${1:-}" = "--print-release" ]; then
+    print_release
+    exit 0
+fi
 if [ "${1:-}" = "--print-versions" ]; then
     printf 'wineexplorer=%s\nwineexplorer-session=%s\n' "$WINE_VERSION" "$SESSION_VERSION"
     exit 0
@@ -314,6 +334,10 @@ mkdir -p "$STAGE_SESSION/etc/lightdm/lightdm.conf.d"
 mkdir -p "$STAGE_SESSION/etc/X11/xorg.conf.d"
 mkdir -p "$STAGE_SESSION/lib/systemd/system"
 mkdir -p "$STAGE_SESSION/etc/polkit-1/rules.d"
+
+mkdir -p "$STAGE_SESSION/usr/lib/wineexplorer"
+print_release > "$STAGE_SESSION/usr/lib/wineexplorer/release"
+chmod 644 "$STAGE_SESSION/usr/lib/wineexplorer/release"
 
 # Session launcher and setup runners
 cp "$ROOT_DIR/scripts/wine-explorer-session.sh" "$STAGE_SESSION/usr/local/bin/wine-explorer-session.sh"
