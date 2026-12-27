@@ -6,6 +6,13 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## ntdll, server: the attributes of a file stay (B429, Wine branch `claude/file-attributes`, 2026-12-27)
+
+* `dlls/ntdll/unix/file.c`: `FileBasicInformation` with attributes 0 leaves them as they are (Windows 11, measured); NORMAL removes them, and `SetFileAttributes(0)` sends NORMAL.
+  The extended attribute with hidden and system is stored also in a file that is read-only: the file system refuses that to its owner, so the write bit is set for
+  that moment.
+* `server/file.c`, `set_owned_file_info`: attributes 0 leave the mode and the extended attribute alone.
+
 ## server: a described token keeps its user for denial only (BXSRV-45, Wine branch `claude/token-description-flags`, 2026-12-25)
 
 * `server/token.c`: `token_describe()` ends with a word of `WEX_TOKEN_DESC_*` flags when one is set, so far only for a user that counts for denial only (B201);
