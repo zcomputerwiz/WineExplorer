@@ -9,7 +9,7 @@
 # the end HighContrastBlack or the one before. During a change, too, no program may get the new colours and then the old ones again; for that the theme files get many sounds in front of the colours, so
 # that the colours come into the registry late. In high contrast the links of the open Control Panel (its page of
 # categories) have the theme's colour.
-# W: the Wine build. OUT, WINEPREFIX (made new, removed at the end). A picture of each failure stays in OUT. The last line is PASS or FAIL.
+# W: the Wine build. BITS=32: 32-bit programs look at the colours and switch high contrast. OUT, WINEPREFIX (made new, removed at the end). A picture of each failure stays in OUT. The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11themecolors-out}
 export WINEPREFIX=${WINEPREFIX:-/root/x11themecolors-pfx}
@@ -18,12 +18,13 @@ TOOLS=${TOOLS:-$OUT/tools}
 [ ! -e "$WINEPREFIX" ] || { echo "refusing to run: $WINEPREFIX exists (it is made new and removed)"; exit 2; }
 . "$SELF_DIR/lib-lab-tools.sh"
 own_x11_dir "$@"
-need_tools Xvfb import convert xdotool python3 x86_64-w64-mingw32-gcc
+cc=x86_64-w64-mingw32-gcc; [ "$BITS" != 32 ] || cc=i686-w64-mingw32-gcc
+need_tools Xvfb import convert xdotool python3 $cc
 THEMES=${THEMES:-Luna HighContrastBlack Luna HighContrastWhite Classic HighContrastBlack Classic}
 ROUNDS=${ROUNDS:-1}
 mkdir -p "$OUT"; rm -f "${OUT:?}/display" "${OUT:?}"/*.png "${OUT:?}"/*.txt "${OUT:?}"/*.log
-x86_64-w64-mingw32-gcc -O2 -o "$OUT/colors.exe" "$SELF_DIR/sys-colors-probe.c" -luser32 || exit 2
-x86_64-w64-mingw32-gcc -O2 -municode -o "$OUT/hc.exe" "$SELF_DIR/../high-contrast-probe.c" -lgdi32 -luser32 -ladvapi32 -luxtheme -ldwmapi || exit 2
+$cc -O2 -o "$OUT/colors.exe" "$SELF_DIR/sys-colors-probe.c" -luser32 || exit 2
+$cc -O2 -municode -o "$OUT/hc.exe" "$SELF_DIR/../high-contrast-probe.c" -lgdi32 -luser32 -ladvapi32 -luxtheme -ldwmapi || exit 2
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINE_X11_RETAIN_DESKTOP=1
 unset WAYLAND_DISPLAY DISPLAY
 cd "$W" || exit 2
