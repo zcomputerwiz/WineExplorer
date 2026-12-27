@@ -79,7 +79,8 @@ for arch in x64 x86; do
     before=$(contents)
     w "$run/$arch-$case-again.log" wexappx install --development "Z:$run/pkg/$arch-$case.appx"; rc=$?
     [ "$rc" = 0 ] && [ "$(contents)" = "$before" ]; check $? "$arch $case second install changes nothing"
-    other=positive; [ "$case" = positive ] && other=missing_class
+    # (missing_dll only lacks a file of positive)
+    other=positive; [ "$case" = positive ] && other=missing_dll
     w "$run/$arch-$case-other.log" wexappx install --development "Z:$run/pkg/$arch-$other.appx"; rc=$?
     [ "$rc" = $((0x80073cfb & 255)) ] && [ "$(contents)" = "$before" ]; check $? "$arch $case other contents of the same version refused"
     w "$run/$arch-$case-list.log" wexappx list; tr -d '\r' < "$run/$arch-$case-list.log" | grep -x -F "$full" >/dev/null; check $? "$arch $case listed"

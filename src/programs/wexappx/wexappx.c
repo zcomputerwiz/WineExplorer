@@ -1922,7 +1922,29 @@ static int close_programs( const WCHAR *full_name, BOOL end )
     return 0;
 }
 
-/* Is the installed package this one? The block map has the hashes of the files; a package without one is compared whole. */
+/* does the archive have every file below DIR, which is TARGET or a directory in it */
+static BOOL no_other_files( const WCHAR *target, const WCHAR *dir )
+{
+    WCHAR path[MAX_PATH * 2];
+    WIN32_FIND_DATAW data;
+    BOOL ret = TRUE;
+    HANDLE find;
+
+    if (swprintf( path, ARRAY_SIZE(path), L"%s\\*", dir ) < 0) return FALSE;
+    if ((find = FindFirstFileW( path, &data )) == INVALID_HANDLE_VALUE) return FALSE;
+    do
+    {
+        if (!wcscmp( data.cFileName, L"." ) || !wcscmp( data.cFileName, L".." )) continue;
+        if (swprintf( path, ARRAY_SIZE(path), L"%s\\%s", dir, data.cFileName ) < 0) ret = FALSE;
+        else if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ret = no_other_files( target, path );
+        else ret = find_entry( path + wcslen( target ) + 1 ) != NULL;
+    } while (ret && FindNextFileW( find, &data ));
+    FindClose( find );
+    return ret;
+}
+
+/* Is the installed package this one? The block map has the hashes of the files; a package without one is compared whole, in both
+ * directions: one that only lacks a file is another package. */
 static BOOL same_contents( const WCHAR *target )
 {
     const struct entry *map = find_entry( L"AppxBlockMap.xml" );
@@ -1952,7 +1974,7 @@ static BOOL same_contents( const WCHAR *target )
         else same = FALSE;
         free( installed );
     }
-    return same;
+    return same && (map || no_other_files( target, target ));
 }
 
 static void print_installed( const WCHAR *full_name, const struct manifest *manifest )
