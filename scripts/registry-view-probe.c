@@ -41,6 +41,8 @@
  *                                  virtual stores it is (plain, wow: below Wow6432Node), and which views read it. The
  *                                  first line has this process's virtualization flags; with "on" as a further argument
  *                                  it first turns virtualization on for itself, as Task Manager does for a program
+ *   probe impersonate hklm Software  a new key as above, made and opened while the thread impersonates its own process, and by
+ *                                  the process itself
  *   probe hold ROOT BASE FILE      open and deep, again after FILE exists (session 0 was restarted meanwhile)
  *   probe clean ROOT BASE          removes the keys
  *   probe xget                     the other process of push and pull
@@ -395,6 +397,32 @@ static void store_part( HKEY parent, int p, int f )
     printf( " left=%s", in_store( name, FALSE ) );
 }
 
+static void impersonate_part(void)
+{
+    static const WCHAR name[] = L"WexB415-imp";
+    LSTATUS made, opened;
+    HKEY parent = open_abs( NULL, 0, KEY_READ ), key;
+    int i;
+
+    for (i = 0; i < 3; i++)
+    {
+        if (i != 1 && !ImpersonateSelf( SecurityImpersonation )) printf( "ImpersonateSelf: e%lu\n", GetLastError() );
+        made = RegCreateKeyExW( parent, name, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &key, NULL );
+        if (!made) RegCloseKey( key );
+        opened = RegOpenKeyExW( parent, name, 0, KEY_READ, &key );
+        if (!opened) RegCloseKey( key );
+        RevertToSelf();
+        printf( "%s create=", i == 1 ? "itself" : "impersonating" );
+        if (made) printf( "e%ld", made ); else printf( "ok" );
+        printf( " open=" );
+        if (opened) printf( "e%ld", opened ); else printf( "ok" );
+        printf( " store=%s\n", in_store( name, FALSE ) );
+    }
+    in_store( name, TRUE );
+    printf( "left=%s\n", in_store( name, FALSE ) );
+    RegCloseKey( parent );
+}
+
 static void clean(void)
 {
     static const WCHAR * const subs[] = { L"Both\\Deep", L"Both", L"Closed", L"Only64", L"Only32", L"New", L"Gone", L"Tree" };
@@ -427,6 +455,11 @@ int wmain( int argc, WCHAR **argv )
     root = !lstrcmpW( argv[2], L"hklm" ) ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER;
     lstrcpynW( base, argv[3], ARRAYSIZE(base) );
 
+    if (!lstrcmpW( argv[1], L"impersonate" ))
+    {
+        impersonate_part();
+        return 0;
+    }
     if (!lstrcmpW( argv[1], L"clean" ))
     {
         clean();

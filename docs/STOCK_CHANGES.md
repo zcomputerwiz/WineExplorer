@@ -6,6 +6,16 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## server, kernelbase, ntdll: only the known places have a 32-bit registry view (BXSRV-56, BXSRV-57, Wine branch `claude/one-view-wine`, 2026-12-27)
+
+* `server/registry.c`: `key_has_wow_view()`, new. `key_link_name` makes a `Wow6432Node` the 32-bit view of its parent only when the parent is `HKLM\Software`, `HKLM\Software\Classes` or a
+  user's `Software\Classes`. Before, every parent. A renamed key gets or loses the view with its new place. A user's `Classes` keep what they had, since installers write
+  `HKCU\Software\Classes\Wow6432Node` by name for 32-bit programs (B417).
+* `dlls/kernelbase/registry.c`: `has_wow6432node_view()`, the same places, for `open_wow6432node()`, by which a 64-bit program with `KEY_WOW64_32KEY` walks. `is_classes_wow6432node()` compares the whole name; it took any key
+  below `Classes` whose name ends so.
+* `dlls/ntdll/unix/wex_regkey.c`: `virt_qualifies()` says no while the thread impersonates.
+* Tests: `test_other_wow6432node` in `dlls/advapi32/tests/registry.c`; section `s0_oneview` of `scripts/test_sysrun_server.sh`.
+
 ## ntdll: the registry view of names relative to a session 0 key (B415, Wine branch `claude/b415-wow64-parent-wine`, 2026-12-27)
 
 Only our own client for session 0's registry changes (`dlls/ntdll/unix/wex_regkey.c`, `registry.c`, `unix_private.h`); the server and the protocol are as they were.

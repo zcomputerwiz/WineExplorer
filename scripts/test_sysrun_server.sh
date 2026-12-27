@@ -8562,20 +8562,32 @@ for t in 'Software\Policies' 'Software\Microsoft\Windows\CurrentVersion\Policies
     ov_reg system32 delete "HKCU\\${t%\\*}\\Wow6432Node" /f >/dev/null || true
     s0_wine reg delete "HKU\\$OVSID\\$t\\WexOneView" /f >/dev/null || true
 done
-# a machine key where every user may add keys (the machine key sets, BXSRV-17)
-OVK='HKLM\Software\Wine\Crypto\RSA2'
+# a machine key where every user may add keys (the machine key sets, BXSRV-17), in the view of 32-bit programs: another's
+# key is not hidden from a 32-bit program by one that a user puts beside it
+OVK='HKLM\Software\Wow6432Node\Wine\Crypto\RSA2'
 s0_wine reg add "$OVK\\WexOneView" /v v /d machine /f >/dev/null || fail "BXSRV-56: a key of session 0's below $OVK"
-if ov_reg system32 add "$OVK\\Wow6432Node" /f >/dev/null; then
-    ov_reg system32 add "$OVK\\Wow6432Node\\WexOneView" /v v /d user /f >/dev/null || echo "BXSRV-56 record: the user's node in $OVK takes no key"
-    got="$(s0_wine 'C:\windows\syswow64\reg.exe' query "$OVK\\WexOneView" /v v /reg:64 | tr -d '\r' | val v)"
-    echo "BXSRV-56 record: session 0's 32-bit program, /reg:64: [$got]"
-    [ "$got" = machine ] || OVBAD="$OVBAD machine-key-set=[$got]"
-    s0_wine reg delete "$OVK\\Wow6432Node" /f >/dev/null || true
-else echo "BXSRV-56 record: a user cannot make a Wow6432Node in $OVK"; fi
+ov_reg system32 add "$OVK\\Wow6432Node\\WexOneView" /v v /d user /f >/dev/null || fail "BXSRV-56: a user cannot make a key in $OVK: the case tests nothing"
+got="$(s0_wine 'C:\windows\syswow64\reg.exe' query 'HKLM\Software\Wine\Crypto\RSA2\WexOneView' /v v | tr -d '\r' | val v)"
+[ "$got" = machine ] || OVBAD="$OVBAD machine-key-set=[$got]"
+s0_wine reg delete "$OVK\\Wow6432Node" /f >/dev/null || true
 s0_wine reg delete "$OVK\\WexOneView" /f >/dev/null || true
+# the two places that have a view keep it
+s0_wine reg add 'HKLM\Software\WexOneView' /v v /d 64 /reg:64 /f >/dev/null; s0_wine reg add 'HKLM\Software\WexOneView' /v v /d 32 /reg:32 /f >/dev/null
+for d in system32:64 syswow64:32; do
+    [ "$(ov_reg ${d%:*} query 'HKLM\Software\WexOneView' /v v | val v)" = ${d#*:} ] || OVBAD="$OVBAD machine-view:$d"
+done
+[ "$(ov_reg system32 query 'HKLM\Software\Wow6432Node\WexOneView' /v v | val v)" = 32 ] || OVBAD="$OVBAD machine-view:node"
+s0_wine reg delete 'HKLM\Software\WexOneView' /reg:64 /f >/dev/null || true; s0_wine reg delete 'HKLM\Software\WexOneView' /reg:32 /f >/dev/null || true
 [ -z "$OVBAD" ] || fail "BXSRV-56: a user's Wow6432Node leads programs away:$OVBAD"
 el_down "$STD"
 ok st_a_wow6432node_that_a_user_makes_leads_no_program_away
+# BXSRV-57: a 32-bit program's write is not virtualized while its thread impersonates, as on Windows
+i686-w64-mingw32-gcc -O2 -Wall -municode -o "$ROOT/probes/rvprobe32.exe" "$SRC/scripts/registry-view-probe.c" -ladvapi32 -lntdll || fail "BXSRV-57: cannot build the probe"
+chmod 755 "$ROOT/probes/rvprobe32.exe"
+OUT="$(as_wine "$STD" "$ROOT/probes/rvprobe32.exe" impersonate hklm Software)"
+[ "$OUT" = "$(printf '%s\n' 'impersonating create=e5 open=e2 store=-' 'itself create=ok open=ok store=wow' 'impersonating create=e5 open=e2 store=wow' 'left=-')" ] ||
+    { echo "$OUT" >&2; fail "BXSRV-57: virtual keys while a thread impersonates"; }
+ok st_no_virtual_key_while_a_thread_impersonates
 true; ); section_leave $?; fi
 if section s0_link; then set +e; ( section_enter
 # A link in the user's own user.reg does not carry session 0's load of the hive into the machine registry: the
