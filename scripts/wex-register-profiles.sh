@@ -82,13 +82,14 @@ read_folders()
 }
 folder_of() { printf '%s\n' "${folders[$1]:-}"; }   # SID; nothing for none, or for a path that is not in C:\users
 
-# what session 0 itself has for a SID that seems to have none: its saved registry may be older, or not readable. 1 when it does not answer, which is not "none"
+# what session 0 itself has for a SID that seems to have none: its saved registry may be older, or not readable. 1 when it does not answer, which is not "none".
+# Only reg.exe's own 0 and 1 (no such key) are answers: wex-s0-run ends with 125 when session 0 cannot be reached, the clock with 124 or 137
 ask_folder()   # KEY
 {
     local answer
     answer=$(cd / && timeout -k 2 "${WEX_REGISTER_ASK:-20}" "$WEX_S0_RUN" --prefix "$MACHINE_ROOT" --home "$MACHINE_ROOT" --wine "$WINE" --path /usr/bin:/bin \
         WINEDEBUG=-all reg.exe query "$1" </dev/null 2>/dev/null 8>&-)
-    case $? in 124|137) return 1 ;; esac
+    case $? in 0|1) ;; *) return 1 ;; esac
     tr -d '\r' <<< "$answer" | awk '
         tolower($1) == "profileimagepath" && $2 ~ /^REG_/ {
             path = $0; sub(/^[ \t]*[^ \t]+[ \t]+REG_[A-Z_]+[ \t]+/, "", path); low = tolower(path)

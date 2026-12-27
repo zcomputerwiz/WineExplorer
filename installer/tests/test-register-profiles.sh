@@ -106,6 +106,15 @@ echo "$*" >> "$WEX_FAKE_LOG"
 EOF
 WEX_REGISTER_ASK=1 run 'LAB\alice' 2>/dev/null && fail "no answer from session 0, and the run says that all is well"
 [ "$(count ProfileImagePath)" = 0 ] && [ ! -s "$T/state" ] || { cat "$T/log"; fail "an account got a folder although session 0 had not answered"; }
+# session 0 cannot be reached (wex-s0-run's own error): not "none" either; reg.exe's 1 is
+for status in 125 126 1; do
+    printf '%s\n' '#!/bin/bash' 'while [ $# -gt 0 ] && [ "$1" != reg.exe ]; do shift; done' 'shift' 'echo "$*" >> "$WEX_FAKE_LOG"' \
+        "[ \"\$1\" != query ] || exit $status" > "$T/s0run"
+    run 'LAB\alice' 2>/dev/null; rc=$?
+    if [ "$status" = 1 ]; then [ "$rc" = 0 ] && [ "$(count ProfileImagePath)" = 1 ] || { cat "$T/log"; fail "an account without a folder did not get one"; }
+    else [ "$rc" != 0 ] && [ "$(count ProfileImagePath)" = 0 ] && [ ! -s "$T/state" ] || { cat "$T/log"; fail "status $status of the question was taken for no folder"; }
+    fi
+done
 mv "$T/system.reg.keep" "$T/machine/system.reg"; mv "$T/s0run.keep" "$T/s0run"; rm -rf "$T/machine/drive_c/users/OldAlice"
 echo "PASS: the plain form, and an entry that is not saved yet"
 
