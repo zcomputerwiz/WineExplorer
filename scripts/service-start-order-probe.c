@@ -8,8 +8,9 @@
  *                                           StartService its error and time, and removes the services again (1 to 6 minutes)
  *   ... clean                               removes what an interrupted "run" left behind
  *   ... install NAME demand|auto|delayed|restart MODE SECONDS [OTHER]      ... start NAME      ... disable NAME      ... remove NAME
- *                                           ("restart": on demand, and again half a second after a failure)
+ *                                           ("restart": on demand, and again after a failure, without a delay)
  *   ... delete NAME                         only marks it for delete, in whatever state     ... state NAME
+ *   ... notify NAME                         waits up to 20 seconds until a stopped service is reported as stopped again
  *   ... service MODE SECONDS [OTHER]        the services' program
  * MODE, what the service does in its start:
  *   dispatcher   waits SECONDS before StartServiceCtrlDispatcher
@@ -200,7 +201,7 @@ static DWORD install( const char *name, const char *type, const char *how, const
 {
     SC_HANDLE manager = OpenSCManagerA( NULL, NULL, SC_MANAGER_ALL_ACCESS ), service;
     SERVICE_DELAYED_AUTO_START_INFO delayed = { TRUE };
-    SC_ACTION again = { SC_ACTION_RESTART, 500 };
+    SC_ACTION again = { SC_ACTION_RESTART, 0 };
     SERVICE_FAILURE_ACTIONSA failure = { INFINITE, NULL, NULL, 1, &again };
     BOOL demand = !strcmp( type, "demand" ) || !strcmp( type, "restart" );
     char command[2 * MAX_PATH];
@@ -269,6 +270,33 @@ static int show_state( const char *name )
     QueryServiceStatusEx( service, SC_STATUS_PROCESS_INFO, (BYTE *)&status, sizeof(status), &size );
     printf( "%s: state %lu exit %lu process %lu open %lu\n", name, status.dwCurrentState, status.dwWin32ExitCode, status.dwProcessId, err );
     return 0;
+}
+
+static void CALLBACK notified( void *arg )
+{
+    SERVICE_NOTIFYW *notify = arg;
+    *(BOOL *)notify->pContext = TRUE;
+}
+
+static int notify_stopped( const char *name )
+{
+    SC_HANDLE manager = OpenSCManagerA( NULL, NULL, SC_MANAGER_CONNECT );
+    SC_HANDLE service = OpenServiceA( manager, name, SERVICE_QUERY_STATUS );
+    SERVICE_NOTIFYW notify = { SERVICE_NOTIFY_STATUS_CHANGE, notified };
+    DWORD i, start, err = 0;
+    BOOL done;
+
+    notify.pContext = &done;
+    for (i = 0; i < 2 && !err; i++)   /* the first time for the state that it has now */
+    {
+        done = FALSE;
+        start = GetTickCount();
+        err = NotifyServiceStatusChangeW( service, SERVICE_NOTIFY_STOPPED, &notify );
+        while (!err && !done && GetTickCount() - start < 20000) SleepEx( 500, TRUE );
+        if (!err && !done) err = ERROR_TIMEOUT;
+    }
+    printf( "Notify%s: error %lu after %lu ms\n", name, err, GetTickCount() - start );
+    ExitProcess( 0 );
 }
 
 static int delete_service( const char *name )
@@ -396,6 +424,7 @@ int main( int argc, char **argv )
     }
     if (argc == 3 && !strcmp( argv[1], "disable" )) return !!disable( argv[2] );
     if (argc == 3 && !strcmp( argv[1], "state" )) return show_state( argv[2] );
+    if (argc == 3 && !strcmp( argv[1], "notify" )) return notify_stopped( argv[2] );
     if (argc == 3 && !strcmp( argv[1], "delete" )) return delete_service( argv[2] );
     if (argc == 3 && !strcmp( argv[1], "remove" )) { remove_service( argv[2] ); return 0; }
     if (argc == 2 && (!strcmp( argv[1], "run" ) || !strcmp( argv[1], "clean" )))

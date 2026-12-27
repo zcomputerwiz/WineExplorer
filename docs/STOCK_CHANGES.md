@@ -33,7 +33,12 @@ dispatcher, and for nothing else. Stock Wine starts one service at a time and gi
   service begins to start just then, it finds that one's name and its own start fails.
 * **Who may connect.** The start message makes its reader the service. `services.exe` now sends it only to the process that it has started, or to one that came from it (a wrapper such
   as `cmd /c`; by the parents' ids and times): `process_is_client`. Any other is disconnected, and the wait for the right one goes on. Stock Wine sends it to whoever connects first.
-  `StartServiceCtrlDispatcher` then fails with 1063 in the refused program, which stock `sechost` would end.
+  `StartServiceCtrlDispatcher` then fails with 1063 in the refused program, which stock `sechost` would end. `services.exe` says it as an error (`WINE_ERR`) with both process ids:
+  a service whose program took another one's pipe has only error 1053 to show.
+* The last failure action repeats, and then a restart waits for a second at least: with a delay of 0 there was a row of processes without an end (`service_failed`).
+* A start that fails is reported to those who wait for the state (`NotifyServiceStatusChange`), as any other end is.
+* `programs/net/net.c` (`wait_for_start`): "net start" says that a service was started when it runs, and gives the reason when it has stopped again; 30 seconds, and again after
+  each step that the service reports. `sc start` shows START_PENDING, as on Windows.
 * The end of `services.exe` ends the programs of services that are still starting, and starts none any more (`scmdatabase_end_starts`).
 * `main`: a second `services.exe` waits for the first one's started event for as long as the first one lives (before: 30 seconds), since that event comes after
   all auto-start services. For this the first one owns the mutex `__wine_SvcctlInstance`.

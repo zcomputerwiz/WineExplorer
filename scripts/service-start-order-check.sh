@@ -67,7 +67,7 @@ same() {   # the same service twice; it is disabled and deleted while it starts
 never() {   # a program that never becomes a service: only its own caller waits, and gets 1053
     control Control ServicesPipeTimeout 6000
     probe install Never demand dispatcher 60; probe install Quick demand dispatcher 0
-    end; probe wait 20 &
+    end; probe wait 20 & probe notify Never & sleep 1.5
     probe start Never & sleep 1.5; probe start Quick; sleep 8
     probe state Never; end; wait
 }
@@ -78,11 +78,21 @@ crash() {   # the service ends before it has reported anything: StartService was
     end; wait
 }
 wrapped() { probe install Wrapped demand wrapped 0; probe wait 10 & probe start Wrapped; sleep 2; probe state Wrapped; end; wait; }
-refused() {   # programs that connect to the pipe of a service that is starting, and are not its program
+refused() {   # (what services.exe says about it is on its standard error output, that of this prefix's first program)
+    export WINEDEBUG=err+service
+    # programs that connect to the pipe of a service that is starting, and are not its program
     probe install Parent demand child 3; probe install Slow demand named 6 Slow; probe wait 20 &
     probe start Parent; probe start Slow & sleep 1
     probe service thief 0 thief & probe service orphan 0 orphan & sleep 7
     probe state Slow; probe state Parent; end; wait; notes
+}
+net() {   # net start says that a service was started when it runs, not before; sc start shows the state as it is
+    local start; probe install Late demand main 3; probe install Late2 demand main 3; probe install Gone demand exit 1; probe wait 20 &
+    for n in Late Gone; do
+        start=$(date +%s%N); "$W/wine" net start $n 2>> "$dir/log" | tr -d '\r'
+        echo "$n: error 0 after $((($(date +%s%N) - start) / 1000000)) ms"; probe state $n
+    done
+    "$W/wine" sc start Late2 2>> "$dir/log" | tr -d '\r'; end; wait
 }
 drivers() {   # drivers of one group share a process, also when they are started at once; who starts one twice finds it loaded
     for d in http ndis; do control Services\\$d Group WexTest REG_SZ; done
@@ -97,7 +107,7 @@ second() {   # a second services.exe stays until the first one has started its s
     end; probe wait 2; end; notes
 }
 
-cases="windows auto_list delayed_list shutdown_list ten same never crash wrapped refused drivers second"
+cases="windows auto_list delayed_list shutdown_list ten same never crash wrapped refused net drivers second"
 for bits in 64 32; do
     for case in ${CASES:-$cases}; do
         (
@@ -146,14 +156,18 @@ for bits in 64 32; do
     expect never$bits Never 1053 5900 10000
     expect never$bits Quick 0 0 3000
     says never$bits 1 "^Never: state 1 "
+    expect never$bits NotifyNever 0 6500 12000
     expect crash$bits Gone 0 0 900
     says crash$bits 1 "^Gone: state 1 exit 1067 process 0 "
-    expect crash$bits Again 0 3 20   # (the starts, in 4 seconds)
+    expect crash$bits Again 0 3 6   # (the starts, in 4 seconds: the first restart at once, then a second between them)
     expect wrapped$bits Wrapped 0 0 5000; says wrapped$bits 1 "^Wrapped: state 4"
     for n in thief orphan child; do expect refused$bits $n 1063 0 3000; done
     expect refused$bits Slow 0 5900 10000
     says refused$bits 0 "another service"; says refused$bits 0 "name of a pipe"; says refused$bits 1 "^Slow runs$"
     says refused$bits 2 ": state 4"
+    [ -e "$OUT/refused$bits/log" ] && { grep -q 'process 0*[1-9a-f][0-9a-f]* is not the program of service L"Slow", which is process 0*[1-9a-f]' "$OUT/refused$bits/log"; result $? "refused$bits: services.exe says so"; }
+    expect net$bits Late 0 2900 9000; says net$bits 1 "^Late: state 4"; says net$bits 1 "The Late service was started successfully"
+    expect net$bits Gone 0 900 6000; says net$bits 0 "The Gone service was started successfully"; says net$bits 1 "START_PENDING"
     says drivers$bits 6 "error \(0\|1056\) after"; says drivers$bits 6 "state 4 "
     [ -e "$OUT/drivers$bits/out.txt" ] && { [ "$(sed -n 's/.*process \([0-9]*\) .*/\1/p' "$OUT/drivers$bits/out.txt" | sort -u | wc -l)" = 1 ]; result $? "drivers$bits: one process"; }
     expect second$bits second 0 36000 48000
