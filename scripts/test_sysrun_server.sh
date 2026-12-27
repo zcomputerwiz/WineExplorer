@@ -13274,7 +13274,7 @@ grep -q 'Task is not completed' <<<"$OUT" && [ ! -e "$LSE/GptTmpl.inf" ] || { ec
 # the system configures: the template is stored, gpupdate is asked, and when the refresh has run the values apply
 rm -f "$REQ" "$POL/secedit.out"
 s0_wine sc start gpsvc >/dev/null 2>&1 || true
-for i in $(seq 1 20); do pgrep -u "$S0U" -f wexpolicy >/dev/null && break; sleep 0.5; done
+s0_svc_wait s0_wine gpsvc RUNNING || fail "secedit: the service gpsvc does not run in session 0"
 (s0_wine secedit /configure /cfg "$(winpath "$POL/cfg.inf")" > "$POL/secedit.out" 2>&1; echo "rc=$?" >> "$POL/secedit.out") &
 SE_PID=$!
 for i in $(seq 1 60); do [ -s "$REQ" ] && break; sleep 0.5; done
