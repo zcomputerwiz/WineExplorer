@@ -6758,7 +6758,7 @@ ok c7_msi_an_install_removes_its_programs
 # session 0 runs and none of its services does, as while it starts: its pipes are "not found", which is not "no session 0".
 # The install fails, and no action runs as the user
 msi_s0 sc stop wexmsiserver >/dev/null || true
-for i in $(seq 1 40); do msi_s0 sc query wexmsiserver | tr -d '\r' | grep -q STOPPED && break; sleep 0.25; done
+for i in $(seq 1 40); do msi_s0 sc query wexmsiserver | tr -d '\r' | grep STOPPED >/dev/null && break; sleep 0.25; done
 pkill -KILL -u "$S0U" -f 'services\.exe' || true
 for i in $(seq 1 40); do s0_services_live || break; sleep 0.25; done
 ! s0_services_live || fail "session 0's service manager does not end"
