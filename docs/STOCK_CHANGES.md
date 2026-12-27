@@ -12869,8 +12869,20 @@ As measured on Windows 11 with `scripts/metrics-change-probe.c`, ten kinds of wi
   the Brazilian keys last, as Windows does with its tables: US, German, French and ABNT give the same keys for 40 signs, Swiss German all but three that xkb has elsewhere. `NtUserMapVirtualKeyEx` marks dead keys with 0x80000000, and characters above 0xff
   are whole. Only for drivers with tables, which is winewayland; winex11 has its own.
 - The entries for Caps Lock keep the characters that it does not change; those with AltGr were lost.
-- `scan2vk_german`: the table for German was the Swiss one.
+- `scan2vk_german`: the table for German was the Swiss one (these tables are gone with BINT-138, below).
 - A key without a virtual key made an entry that ended the table, so the keys after it had no characters (on a Brazilian keyboard after the slash key). Such keys are passed
   over, and the table is not filled beyond its end. The Brazilian slash key and the point of its number pad have their scan codes and virtual keys (`VK_ABNT_C1`, `VK_ABNT_C2`).
-- Left out: ligatures, and accents that follow each other (no layout from xkb has them in this form); the virtual keys in winex11 (BINT-138).
+- Left out: ligatures, and accents that follow each other (no layout from xkb has them in this form).
 - Tests: `scripts/wexbuild-root/wayland-layout-change.sh`, rows `dead`, `tables` and `brazil` (`scripts/dead-key-probe.c`, answers of Windows 11 in `scripts/dead-keys-windows11.txt`).
+
+## winex11.drv, winewayland.drv: the virtual keys of signs are those of Windows (BINT-138, Wine branch `claude/x11-key-codes`, 2026-12-26)
+
+- `include/wine/wex_layout_keys.h` (new, ours): the virtual key of each key of the main block for 30 layouts, as Windows 11's `MapVirtualKeyEx` gives them. Chosen by the
+  country of the xkb layout, and only if the letters are where the keyboard has them; otherwise the driver does as before. A country with several layouts has several rows.
+- `dlls/winex11.drv/keyboard.c`: `init_keycode_mappings` takes the virtual key from there; before, a sign had the virtual key of the US key with the same sign, or the next
+  free one. The key beside the right Shift key (ABNT) has its scan code. `find_keysym_key`, which answers `VkKeyScanEx`, prefers a key of the main block to the one beside the
+  left Shift key, that one to AltGr, and the Brazilian keys last, as winewayland does.
+- `dlls/winewayland.drv/wayland_keyboard.c`: the tables for German, Swiss, French and Dvorak are gone, the shared one takes their place.
+- Both: the layouts br, pt, bd, cn and tw have their own sublanguage; `SUBLANG_DEFAULT` gave Portuguese keyboards Brazil's language, for example.
+- Not changed: letters, digits, the number pad, function keys, characters and dead keys; a US keyboard has the same codes as before. Japanese keyboards are as they were (BINT-139).
+- Tests: `scripts/wexbuild-root/x11-key-codes.sh` (`scripts/key-codes-probe.c`, Windows' answers in `scripts/key-codes-windows11.txt`), `wayland-layout-change.sh`.
