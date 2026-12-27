@@ -765,6 +765,9 @@ def in_tree(st, dirfd, name, rel):
         return None                     # session 0's own, with its stored descriptor
     if S0UID and st.st_uid == S0UID and stat.S_ISDIR(st.st_mode) and st.st_mode & 0o002:
         return False                    # a folder that a service opened to users stays open
+    if (st.st_uid == 0 and private and st.st_mode & 0o070 == 0o070 and rel.count('/') == 2 and
+            rel.startswith('drive_c/users/') and rel != 'drive_c/users/Public'):
+        return False                    # an account's folder stays closed to others (B304, wex-register-profiles.sh)
     if st.st_uid == 0:
         return True                     # setup's own, whatever root's umask was
     if st.st_uid not in (0, S0UID):     # a desktop user's

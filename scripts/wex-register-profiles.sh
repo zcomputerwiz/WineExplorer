@@ -15,7 +15,9 @@
 #   is. An account whose entry has the right ProfileImagePath is left alone (a renamed account's is corrected), and no
 #   entry is removed at logoff (Windows keeps it). A failure is said and ends with 1; the callers (wex-register-profiles
 #   .service, started by the account sync units; the logon step of PAM) go on without it.
-# Test hooks: WEX_ACCOUNTS_MAP, WEX_MACHINE_ROOT, WEX_S0_RUN (the tests use a fake), WEX_REGISTERED_STATE.
+#   Every account, registered already or not, also gets its temporary folder in the machine root (B304, make_temp below).
+#   A folder that cannot be made is said and changes nothing else: elevated programs then use C:\windows\temp.
+# Test hooks: WEX_ACCOUNTS_MAP, WEX_MACHINE_ROOT, WEX_S0_RUN (the tests use a fake), WEX_REGISTERED_STATE, WEX_ADMINS_USER.
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
@@ -31,18 +33,22 @@ WEX_S0_RUN=${WEX_S0_RUN:-/usr/local/sbin/wex-s0-run}
 # alone would show an account as missing again
 STATE=${WEX_REGISTERED_STATE:-/run/wineexplorer/profiles-registered}
 PROFILE_KEY='Software\Microsoft\Windows NT\CurrentVersion\ProfileList'
+# the account that everything below drive_c belongs to, as the servers read it: without the key setup's own default, and nobody
+# when the file is refused
+ADMINS=${WEX_ADMINS_USER:-}
+[ -n "$ADMINS" ] || ADMINS=$(wex_sysrun_value admins_user 2>/dev/null) || { [ $? != 3 ] || ADMINS=wexadmins; }
 
 [ -r "$MAP" ] || exit 0
 if [ "${WEX_REGISTER_TEST:-}" != 1 ] && [ "$(id -u)" != 0 ]; then echo "wex-register-profiles: root only" >&2; exit 1; fi
 
-# name and SID of the wanted accounts, one line each (a domain account's folder is its plain name). The names go in
+# name, SID and the map's name of the wanted accounts, one line each (a domain account's folder is its plain name). The names go in
 # through the environment: awk -v would turn a backslash in LAB\alice into an escape (\a is BEL)
 records()
 {
     wex_accounts_records "$MAP" | WEX_WANT="$*" awk '
         function plain(s) { sub(/^.*\\/, "", s); return s }
         BEGIN { n = split(ENVIRON["WEX_WANT"], w, " "); for (i = 1; i <= n; i++) want[tolower(plain(w[i]))] = 1 }
-        n == 0 || (tolower(plain($1)) in want) { print plain($1), $3 }'
+        n == 0 || (tolower(plain($1)) in want) { print plain($1), $3, $1 }'
 }
 
 # the entry, with this ProfileImagePath, is in session 0's saved registry (system.reg, as root reads it) or was
@@ -63,13 +69,204 @@ s0_reg()
         WINEDEBUG=-all reg.exe "$@" </dev/null >/dev/null 2>&1)
 }
 
+# B304: C:\users\<name>\AppData\Local\Temp in the machine root, where elevated programs run: the TEMP of the registered profile.
+# Nobody else makes it (the broker must not, B303), and without it every elevated program shares C:\windows\temp.
+# Whoever has the system group can write drive_c/users, and older versions left folders there that belong to users, so root
+# trusts no name on the way: it goes down one folder at a time, each opened in the one before without following a link, and
+# stops at what is not a folder of root's or of the account of elevated programs' files (admins_user, to which setup gives
+# everything below drive_c, BXSRV-25), and at a folder that others may write. A missing folder is made as the owner and group of
+# the folder it is in, so it has them, the mode and the default ACL of its neighbours from the start, and nothing is chowned.
+# As on Windows the whole of C:\users\<name> is closed to other accounts, not Temp alone: nothing in it is for them (this copy of the
+# profile is seen by elevated programs and services only, BXSRV-34), and what installers left beside Temp is covered too. The
+# system group has all rights: elevated programs and session 0. The account itself, not elevated, may look in but not write, by
+# its group, if that is its own; an entry for the account would come before the group's and take the elevated programs' rights
+# from them. A folder of an older version is closed at the next run; one that is closed already stays as it is.
+# That entry must not outlive the account: the next new group may get the number of a deleted one. So every run looks at all folders
+# in users/ (--entries, with all accounts of the map): the entry goes where the folder belongs to no active account and where the
+# group is not the account's own any more, and an account that is there again gets it back. The mask stays as it is.
+make_temp()   # name of the folder, name in the accounts map; or --entries and these two of every account
+{
+    python3 -I - "$MACHINE_ROOT" "$ADMINS" "$@" <<'MAKETEMP'
+import errno, grp, os, pwd, stat, struct, sys
+
+root, admins, account = sys.argv[1:4]
+ACL = 'system.posix_acl_access'
+USER_OBJ, GROUP_OBJ, GROUP, MASK, OTHER, NO_ID = 1, 4, 8, 16, 32, 0xFFFFFFFF
+FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+is_root = os.geteuid() == 0
+trusted = {os.geteuid()}        # root; the self-test may run as somebody else
+try:
+    uid = pwd.getpwnam(admins).pw_uid
+    if 0 < uid < 1000:          # a system account, never a person's
+        trusted.add(uid)
+except KeyError:
+    pass
+
+
+class Refused(Exception):
+    pass
+
+
+def own_group(account, mapped):
+    """the group that only this account is in, or None (a domain account, or one in a shared group)"""
+    try:
+        user = pwd.getpwnam(account)
+        group = grp.getgrgid(user.pw_gid)
+    except KeyError:
+        return None
+    if mapped != account or group.gr_name != account or set(group.gr_mem) - {account}:
+        return None
+    return None if any(other.pw_gid == user.pw_gid and other.pw_name != account for other in pwd.getpwall()) else user.pw_gid
+
+
+def read_acl(fd):
+    return {(tag, number): rights for tag, rights, number in struct.iter_unpack('<HHI', os.getxattr(fd, ACL)[4:])}
+
+
+def write_acl(fd, entries):
+    os.setxattr(fd, ACL, struct.pack('<I', 2) + b''.join(struct.pack('<HHI', tag, rights, number)
+                                                       for (tag, number), rights in sorted(entries.items())))
+
+
+def close_to_others(fd):
+    mode = os.fstat(fd).st_mode
+    try:
+        entries = read_acl(fd)
+    except OSError as error:
+        if error.errno == errno.EOPNOTSUPP:
+            os.fchmod(fd, stat.S_IMODE(mode) & ~7)
+            return
+        if error.errno != errno.ENODATA:
+            raise
+        entries = {(USER_OBJ, NO_ID): mode >> 6 & 7, (GROUP_OBJ, NO_ID): mode >> 3 & 7}
+    entries[OTHER, NO_ID] = 0
+    group = own_group(account, sys.argv[4])
+    if group is not None and entries.setdefault((MASK, NO_ID), entries[GROUP_OBJ, NO_ID] | 5) & 5 == 5:
+        entries[GROUP, group] = 5
+    write_acl(fd, entries)
+
+
+def make(parent, name, mode):
+    st = os.fstat(parent)
+    umask = os.umask(0)
+    try:
+        if is_root:
+            os.setegid(st.st_gid)
+            os.seteuid(st.st_uid)
+        os.mkdir(name, mode, dir_fd=parent)
+    except FileExistsError:     # looked at like any other
+        pass
+    finally:
+        if is_root:
+            os.seteuid(0)
+            os.setegid(0)
+        os.umask(umask)
+
+
+def enter(parent, name, path, create, closed=False):
+    for made in (False, True):
+        try:
+            fd = os.open(name, FLAGS, dir_fd=parent)
+            break
+        except FileNotFoundError:
+            if made or not create:
+                raise Refused(path + ' does not exist')
+            make(parent, name, 0o770 if closed else 0o775)
+        except OSError as error:
+            if error.errno in (errno.ELOOP, errno.ENOTDIR):
+                raise Refused(path + ' is a link or not a folder')
+            raise
+    st = os.fstat(fd)
+    if st.st_uid not in trusted:
+        raise Refused('%s belongs to uid %d' % (path, st.st_uid))
+    if st.st_mode & 0o002 or st.st_mode & 0o020 and parent is not None and st.st_gid != os.fstat(parent).st_gid:
+        raise Refused('%s can be written by others (mode %o, group %d)' % (path, stat.S_IMODE(st.st_mode), st.st_gid))
+    if closed and (made or st.st_mode & 7):
+        close_to_others(fd)
+    return fd
+
+
+def check_entries(users, accounts):
+    """accounts: the name in the map by the folder's name"""
+    system = os.fstat(users).st_gid
+    for name in sorted(os.listdir(users)):
+        if name.lower() == 'public':
+            continue
+        try:
+            fd = enter(users, name, name, False)
+        except (Refused, OSError):      # not a folder of ours: it has no entry of ours
+            continue
+        try:
+            entries = read_acl(fd)
+            if (MASK, NO_ID) not in entries:
+                continue
+            group = own_group(name, accounts[name]) if name in accounts else None
+            # the entry that this script makes: a group beside the system's that may read and enter
+            wanted = {(tag, number): rights for (tag, number), rights in entries.items()
+                      if tag != GROUP or rights != 5 or number in (system, group)}
+            if group is not None and not entries[OTHER, NO_ID]:
+                wanted.setdefault((GROUP, group), 5)
+            if wanted != entries:
+                write_acl(fd, wanted)
+                print('%s in the machine root: the groups with rights beside the owner\'s were %s, are %s' % (ascii(name), *(
+                    [number for tag, number in sorted(some) if tag == GROUP] for some in (entries, wanted))))
+        except OSError as error:
+            if error.errno not in (errno.ENODATA, errno.EOPNOTSUPP):
+                print('the rights on the folder %s in the machine root: %s' % (ascii(name), error))
+        finally:
+            os.close(fd)
+
+
+if account == '--entries':
+    accounts = {}
+    for name, mapped in zip(sys.argv[4::2], sys.argv[5::2]):
+        accounts.setdefault(name, mapped)       # the first of two with one folder, as below
+    try:
+        fd = enter(None, root, root, False)
+        for name in ('drive_c', 'users'):
+            fd = enter(fd, name, name, False)
+        check_entries(fd, accounts)
+    except (Refused, OSError) as error:
+        print('the rights on the folders of the accounts in the machine root were not looked at: %s' % error)
+    sys.exit(0)
+
+try:
+    if account in ('', '.', '..') or '/' in account or account.lower() == 'public':
+        raise Refused('no folder has the name ' + ascii(account))
+    if is_root:
+        os.setgroups([])
+    path, fd = root, enter(None, root, root, False)
+    for name, create, closed in (('drive_c', False, False), ('users', False, False), (account, True, True),
+                                 ('AppData', True, False), ('Local', True, False), ('Temp', True, False)):
+        path += '/' + name
+        inner = enter(fd, name, path, create, closed)
+        os.close(fd)
+        fd = inner
+except (Refused, OSError) as error:
+    print('no temporary folder for %s: %s' % (account, error))
+    sys.exit(1)
+MAKETEMP
+}
+
+mapfile -t people < <(wex_accounts_records "$MAP" | awk '{ name = $1; sub(/^.*\\/, "", name); print name; print $1 }')
+said=$(make_temp --entries "${people[@]}" 2>&1)
+[ -z "$said" ] || logger -t wex-register-profiles "$said" 2>/dev/null || true
+
+declare -A temp_done
 rc=0
 mkdir -p "$(dirname "$STATE")" 2>/dev/null || true
 for pass in 1 2 3 4 5; do
     did=0
-    while read -r name sid; do
+    while read -r name sid mapped; do
         [ -n "$name" ] && [ -n "$sid" ] || continue
         case $name in *[!A-Za-z0-9._\ \$@-]*|-*) echo "wex-register-profiles: skipping the account name $name" >&2; continue ;; esac
+        if [ -z "${temp_done[$name]:-}" ]; then
+            temp_done[$name]=1
+            if ! said=$(make_temp "$name" "$mapped" 2>&1); then
+                echo "wex-register-profiles: $said" >&2
+                logger -t wex-register-profiles "$said" 2>/dev/null || true
+            fi
+        fi
         registered "$name" "$sid" && continue
         key="HKLM\\$PROFILE_KEY\\$sid"
         if s0_reg add "$key" /v ProfileImagePath /t REG_EXPAND_SZ /d "%SystemDrive%\\users\\$name" /f &&
