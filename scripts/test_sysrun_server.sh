@@ -13513,7 +13513,7 @@ gp_tree
 ELEV='HKLM\Software\WineExplorer\Elevation'; SYSK='HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System'
 TMPL="$LGP/Machine/Microsoft/Windows NT/SecEdit/GptTmpl.inf"
 s0_wine sc start gpsvc >/dev/null 2>&1 || true
-for i in $(seq 1 20); do pgrep -u "$S0U" -f wexpolicy >/dev/null && break; sleep 0.5; done
+s0_svc_wait s0_wine gpsvc RUNNING || fail "secpol: the service gpsvc does not run in session 0"
 secpolset()
 {
     local out="$POL/secpolset.out" pid i
@@ -13583,11 +13583,13 @@ ok st_secpol_setting_goes_through_the_spool_into_the_template_and_applies
 # of the system group is the one of SecPol_SetW above: the window of session 0's account does not get xdotool's input.)
 gp_tree
 s0_wine sc start gpsvc >/dev/null 2>&1 || true
-for i in $(seq 1 20); do pgrep -u "$S0U" -f wexpolicy >/dev/null && break; sleep 0.5; done
+s0_svc_wait s0_wine gpsvc RUNNING || fail "secpol window: the service gpsvc does not run in session 0"
+secpol_props_up() { XD search --onlyvisible --name 'Account lockout threshold' >/dev/null 2>&1; }
 secpol_open_threshold()   # the Properties sheet of the lockout threshold, the number set to 3, OK
 {
     XD mousemove 130 107 click 1; sleep 2
-    XD mousemove 300 94 click 1; sleep 1; XD key alt+Return; sleep 4
+    XD mousemove 300 94 click 1; sleep 1; XD key alt+Return
+    until_true 30 secpol_props_up || { secpol_shot noprops; fail "secpol window: Properties sheet did not open"; }
     XD mousemove 50 182 click 1; XD key ctrl+a BackSpace; XD type 3; sleep 1
     XD key Return
 }
@@ -13608,12 +13610,14 @@ done
 rm -f "$REQ"
 (wine_as "$STD" mmc.exe secpol.msc </dev/null > "$POL/secpol-std.out" 2>&1) &
 SPS_PID=$!
-for i in $(seq 1 60); do [ "$(secpol_windows)" -ge 1 ] && break; sleep 1; done
-sleep 5
+secpol_win_up() { [ "$(secpol_windows)" -ge 1 ]; }
+secpol_offer_up() { [ "$(secpol_offer)" -ge 1 ]; }
+until_true 60 secpol_win_up || { secpol_shot nowin; cat "$POL/secpol-std.out" >&2; fail "secpol window: Local Security Settings did not open"; }
+sleep 2
 secpol_open_threshold
-sleep 8
+until_true 30 secpol_offer_up || true
 secpol_shot denied
-[ "$(secpol_offer)" -ge 1 ] || { secpol_shot denied; fail "secpol window: a standard user was not offered elevation"; }
+[ "$(secpol_offer)" -ge 1 ] || { secpol_shot denied; fail "secpol window: a standard user was not offered elevation (offer count: $(secpol_offer))"; }
 [ ! -s "$REQ" ] || fail "secpol window: a standard user's save asked for a refresh"
 [ -z "$(as_wine "$STD" reg query "$ELEV" /v LockoutBadCount | val LockoutBadCount || true)" ] || fail "secpol window: a standard user changed the setting"
 XD key Escape; sleep 1
