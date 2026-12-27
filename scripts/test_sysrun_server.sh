@@ -13430,7 +13430,7 @@ s0_wine reg delete "$EXPL" /v NoRecentDocsHistory /f >/dev/null 2>&1 || true
 for state in 1 0; do
     rm -f "$REQ" "$POL/gpset.out"
     s0_wine sc start gpsvc >/dev/null 2>&1 || true
-    for i in $(seq 1 20); do pgrep -u "$S0U" -f wexpolicy >/dev/null && break; sleep 0.5; done
+    s0_svc_wait s0_wine gpsvc RUNNING || fail "gpedit: the service gpsvc does not run in session 0"
     (s0_wine "$ROOT/probes/tierprobe64.exe" gpset computer:NoRecentDocsHistory "$state" 0 > "$POL/gpset.out" 2>&1; echo "rc=$?" >> "$POL/gpset.out") &
     GP_PID=$!
     for i in $(seq 1 60); do [ -s "$REQ" ] && break; sleep 0.5; done
