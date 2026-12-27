@@ -8581,14 +8581,31 @@ done
 [ "$(ov_reg system32 query 'HKLM\Software\Wow6432Node\WexOneView' /v v | val v)" = 32 ] || OVBAD="$OVBAD machine-view:node"
 s0_wine reg delete 'HKLM\Software\WexOneView' /reg:64 /f >/dev/null || true; s0_wine reg delete 'HKLM\Software\WexOneView' /reg:32 /f >/dev/null || true
 [ -z "$OVBAD" ] || fail "BXSRV-56: a user's Wow6432Node leads programs away:$OVBAD"
-el_down "$STD"
 ok st_a_wow6432node_that_a_user_makes_leads_no_program_away
+# the same when the key comes from the user's file: made before, and in user.reg when session 0 loads the hive
+OVT='Software\Policies'
+ov_reg system32 add 'HKCU\Software\Wow6432Node\Policies\WexOneView' /v v /d user /f >/dev/null || fail "BXSRV-56: the user's key for the file"
+el_down "$STD"
+grep '^\[Software\\\\Wow6432Node\\\\Policies\\\\WexOneView\]' "/home/$STD/.wine/user.reg" >/dev/null || fail "BXSRV-56: the user's key is not in user.reg: the case tests nothing"
+el_up "$STD"
+s0_wine reg add "HKU\\$OVSID\\$OVT\\WexOneView" /v v /d policy /f >/dev/null || fail "BXSRV-56: writing a user policy after the load"
+for d in system32 syswow64; do
+    for v in '' /reg:32 /reg:64; do
+        got="$(ov_reg $d query "HKCU\\$OVT\\WexOneView" /v v $v | val v)"
+        [ "$got" = policy ] || fail "BXSRV-56: a Wow6432Node in user.reg leads a program away: $d ${v:-none} [$got]"
+    done
+done
+[ "$(ov_reg syswow64 query 'HKCU\Software\Wow6432Node\Policies\WexOneView' /v v | val v)" = user ] || fail "BXSRV-56: the user's key from user.reg is not readable by its name"
+ov_reg system32 delete 'HKCU\Software\Wow6432Node' /f >/dev/null || true
+s0_wine reg delete "HKU\\$OVSID\\$OVT\\WexOneView" /f >/dev/null || true
+ok st_a_wow6432node_from_user_reg_leads_no_program_away
 # BXSRV-57: a 32-bit program's write is not virtualized while its thread impersonates, as on Windows
 i686-w64-mingw32-gcc -O2 -Wall -municode -o "$ROOT/probes/rvprobe32.exe" "$SRC/scripts/registry-view-probe.c" -ladvapi32 -lntdll || fail "BXSRV-57: cannot build the probe"
 chmod 755 "$ROOT/probes/rvprobe32.exe"
 OUT="$(as_wine "$STD" "$ROOT/probes/rvprobe32.exe" impersonate hklm Software)"
 [ "$OUT" = "$(printf '%s\n' 'impersonating create=e5 open=e2 store=-' 'itself create=ok open=ok store=wow' 'impersonating create=e5 open=e2 store=wow' 'left=-')" ] ||
     { echo "$OUT" >&2; fail "BXSRV-57: virtual keys while a thread impersonates"; }
+el_down "$STD"
 ok st_no_virtual_key_while_a_thread_impersonates
 true; ); section_leave $?; fi
 if section s0_link; then set +e; ( section_enter
