@@ -13091,8 +13091,12 @@ if section s0_netapi_lab; then set +e; ( section_enter
 NL="$ROOT/netapi-lab"; rm -rf "$NL"; install -d -m 0777 "$NL"
 nl_st() { sed -n 's/^status=//p' | head -1; }
 s0_wine reg add 'HKLM\Software\WineExplorer\AccountsTest' /v Pipe /t REG_SZ /d '\\.\pipe\wexmock' /f >/dev/null
+rm -f "$NL/mock.out"
 ( as_wine "$STD" "$ROOT/probes/accmock64.exe" '\\.\pipe\wexmock' > "$NL/mock.out" 2>&1 ) & MOCKPID=$!
-sleep 3
+nl_mock_ready() { grep '^serving=' "$NL/mock.out" >/dev/null 2>&1 || ! kill -0 "$MOCKPID" 2>/dev/null; }
+until_true 30 nl_mock_ready || true
+grep '^serving=' "$NL/mock.out" >/dev/null 2>&1 ||
+    { cat "$NL/mock.out" >&2; kill "$MOCKPID" 2>/dev/null || true; fail "netapi: the mock service did not start listening"; }
 OUT="$(as_wine "$STD" "$ROOT/probes/netapi64.exe" list | tr -d '\r')"
 s0_wine reg delete 'HKLM\Software\WineExplorer\AccountsTest' /f >/dev/null 2>&1
 wait "$MOCKPID" 2>/dev/null || true

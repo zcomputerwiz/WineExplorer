@@ -51,6 +51,8 @@ int main(int argc, char **argv)
     pipe = CreateNamedPipeA(argv[1], PIPE_ACCESS_DUPLEX, PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT, 1,
                             WEXA_MAX_FRAME, WEXA_MAX_FRAME, 0, &sa);
     if (pipe == INVALID_HANDLE_VALUE) { printf("create_error=%lu\n", GetLastError()); return 1; }
+    printf("serving=%s\n", argv[1]);
+    fflush(stdout);
     while (served < 2)
     {
         BYTE in[WEXA_MAX_FRAME], out[WEXA_MAX_FRAME];
