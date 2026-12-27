@@ -37,6 +37,7 @@
 #include <wchar.h>
 
 #include "wexhost.h"
+#include "wexpatience.h"
 #include "wexdlgtext.h"
 #include "wexhostname.h"
 #include <wextimezone.h>
@@ -543,7 +544,21 @@ static void WriteKeyboardPreloadToKey(HKEY root, const WCHAR *subkey, const WEX_
     RegCloseKey(hKey);
 }
 
-static void SaveSettings(void)
+/* A setting was refused, or its answer never came: ask once more. In an unattended installation nobody is there: it goes on, and
+ * the log has the error. */
+static bool AskAgain(HWND hwnd, const char *what, DWORD err)
+{
+    char text[512];
+
+    snprintf(text, sizeof(text), "%s could not be set: error %lu", what, err);
+    LogSetup(text);
+    if (g_ctx.unattended) return false;
+    snprintf(text, sizeof(text), "Setup could not set %s (error %lu).\n\nClick Retry to try again. Click Cancel to go on without it: "
+             "you can set it after the installation, as a computer administrator.", what, err);
+    return MessageBoxA(hwnd, text, "Debian GNU/Linux with WineExplorer Setup", MB_RETRYCANCEL | MB_ICONERROR) == IDRETRY;
+}
+
+static void SaveSettings(HWND hwnd)
 {
     DWORD err;
     char logmsg[256];
@@ -554,7 +569,9 @@ static void SaveSettings(void)
 
     /* 1. Hostname via WexHostnameSet (calls org.freedesktop.hostname1) */
     if (g_ctx.comp_name[0]) {
-        err = WexHostnameSet(NULL, g_ctx.comp_name, FALSE);
+        WexPatience patience = {0};
+
+        do err = WexHostnameSet(NULL, g_ctx.comp_name, FALSE); while (wex_try_again(&patience, err));
         snprintf(logmsg, sizeof(logmsg), "WexHostnameSet('%s') result: %lu", g_ctx.comp_name, err);
         LogSetup(logmsg);
 
@@ -595,7 +612,11 @@ static void SaveSettings(void)
 
     /* 4. Root / Admin Password via WexRootPasswordSet (AccountsService User0) */
     if (g_ctx.admin_pass[0]) {
-        err = WexRootPasswordSet(g_ctx.admin_pass);
+        do {
+            WexPatience patience = {0};
+
+            do err = WexRootPasswordSet(g_ctx.admin_pass); while (wex_try_again(&patience, err));
+        } while (err && AskAgain(hwnd, "the Administrator password", err));
         SecureZeroMemory(g_ctx.admin_pass, sizeof(g_ctx.admin_pass));
         snprintf(logmsg, sizeof(logmsg), "WexRootPasswordSet result: %lu", err);
         LogSetup(logmsg);
@@ -603,7 +624,11 @@ static void SaveSettings(void)
 
     /* 5. Timezone via WexTimedateSetTimezone (calls org.freedesktop.timedate1) */
     if (g_ctx.timezone[0]) {
-        err = WexTimedateSetTimezone(NULL, g_ctx.timezone);   /* timedate1 links /etc/localtime itself */
+        do {
+            WexPatience patience = {0};
+
+            do err = WexTimedateSetTimezone(NULL, g_ctx.timezone); while (wex_try_again(&patience, err));   /* timedate1 links /etc/localtime itself */
+        } while (err && AskAgain(hwnd, "the time zone", err));
         snprintf(logmsg, sizeof(logmsg), "WexTimedateSetTimezone('%s') result: %lu", g_ctx.timezone, err);
         LogSetup(logmsg);
     }
@@ -1423,7 +1448,7 @@ static void RunAutomaticSetupSteps(HWND hwnd)
     InvalidateRect(hwnd, NULL, TRUE);
     UpdateWindow(hwnd);
     LogSetup("Stage: Copying components");
-    SaveSettings();
+    SaveSettings(hwnd);
     PumpEvents(2000);
 
     /* Step 4: Finalizing installation */
