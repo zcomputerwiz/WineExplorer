@@ -14,7 +14,7 @@ window, `::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\::{21EC2020-3AEA-1069-A2DD-080
 2. Category View: the nine categories and their task pages, drawn natively in our Explorer window like the task pane ("Category View" below).
 
 ## Category View
-Written from what Windows XP is known to do, not measured. What an XP machine should still say is at the end of this section.
+Built (`src/dlls/wexbrowse/control_categories.c`). Written from what Windows XP is known to do, not measured. What an XP machine should still say is at the end of this section.
 
 ### What the window shows
 A **home page** and a **page for each category**, in the place of the folder's icons. Everything else of the window stays: menus, toolbar,
@@ -57,10 +57,11 @@ A task opens the page of the applet that it is about, not only its first one. Fo
 the applet (`mmsys.cpl,,1`), which the other applets of ours have.
 
 ### Where the icons come from
-The folder itself (`cpanelfolder.c`) lists the applets. An applet is known by its file and icon number (`SHGFI_ICONLOCATION`:
-`main.cpl,-100` is Mouse), never by its name, which is translated. So a category shows only what is there, and policies that hide an applet
+The folder itself (`cpanelfolder.c`) lists the applets. An applet is known by the file its icon comes from
+(`SHGFI_ICONLOCATION`: `main.cpl` is Mouse or Keyboard), never by its name, which is translated. So a category shows only what is there, and policies that hide an applet
 from the folder hide it here too. Not in the folder, and added by the page: Printers and Faxes, Taskbar and Start Menu, Administrative
-Tools (the Start menu's folder, OS-24). A category's picture is the icon of one of its applets, from the icon pack in use: no new art.
+Tools (the Start menu's folder, OS-24). Display, Internet Options, Regional and Language Options and Add or Remove Programs have XP's name
+here, although Wine's applets call themselves otherwise until OS-24. A category's picture is the icon of one of its applets, from the icon pack in use: no new art.
 
 ### Going back and forth
 - Back on a category's page returns to the home page, Forward then to the category; Back on the home page leaves the Control Panel. Up on a
@@ -86,7 +87,7 @@ Up on a category goes to the home page; the words of the two lines above tasks a
 
 ### Test
 `scripts/wexbuild-root/x11-control-categories.sh`: both views and the switch between them, the policy, every page's links against the table
-above, the program each task starts, Back, Forward and Up, the keyboard, an applet no category knows, a narrow window, 144 DPI; 64 and 32 bit.
+above, the program each task starts, Back, Forward and Up, the keyboard, an applet no category knows, a narrow window, 144 DPI; 64 and 32 bit. Passed on 2026-12-27, both.
 
 ## Applets (XP Professional, classic view)
 | XP item | Here | Plan |

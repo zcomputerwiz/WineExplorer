@@ -164,7 +164,6 @@ BOOL view_folder_path(explorer_info *info, WCHAR *path)
 static UINT default_view_mode(explorer_info *info)
 {
     WCHAR path[MAX_PATH], pictures[MAX_PATH];
-    LPITEMIDLIST controls;
     DWORD value, size = sizeof(value);
     UINT mode = FVM_TILE, len;
     BOOL is_pictures = view_folder_path(info, path) &&
@@ -175,11 +174,7 @@ static UINT default_view_mode(explorer_info *info)
         value >= FVM_ICON && value <= FVM_THUMBSTRIP)
         return value == FVM_THUMBSTRIP && !is_pictures ? FVM_THUMBNAIL : value;   /* only picture folders have the filmstrip */
     if (is_pictures) return FVM_THUMBNAIL;
-    if (SUCCEEDED(SHGetSpecialFolderLocation(NULL, CSIDL_CONTROLS, &controls)))
-    {
-        if (ILIsEqual(controls, info->pidl)) mode = FVM_ICON;
-        ILFree(controls);
-    }
+    if (is_control_panel(info->pidl)) mode = FVM_ICON;
     return mode;
 }
 
@@ -222,10 +217,11 @@ void browser_view_command_done(explorer_info *info)
 /* The shell view's list control (Details, List, Icons ...) */
 static HWND view_list(explorer_info *info)
 {
-    IShellView *sv = current_view(info);
+    IShellView *sv;
     HWND view = NULL, list = NULL;
 
-    if (sv)
+    if (categories_visible(info)) return NULL;   /* the icons behind the categories are not shown */
+    if ((sv = current_view(info)))
     {
         if (SUCCEEDED(IShellView_GetWindow(sv, &view))) list = FindWindowExW(view, NULL, L"SysListView32", NULL);
         IShellView_Release(sv);
@@ -589,7 +585,10 @@ void browser_init_menu_popup(explorer_info *info, HMENU menu)
         }
         mode = get_view_mode(info);
         for (i = 0; i < 6; i++)
-            CheckMenuItem(menu, view_ids[i], MF_BYCOMMAND | (view_modes[i] == mode ? MF_CHECKED : MF_UNCHECKED));
+        {
+            CheckMenuItem(menu, view_ids[i], MF_BYCOMMAND | (view_modes[i] == mode && !categories_visible(info) ? MF_CHECKED : MF_UNCHECKED));
+            EnableMenuItem(menu, view_ids[i], MF_BYCOMMAND | (categories_visible(info) ? MF_GRAYED : MF_ENABLED));
+        }
     }
     if (GetMenuState(menu, IDM_EDIT_CUT, MF_BYCOMMAND) != (UINT)-1 || GetMenuState(menu, IDM_FILE_DELETE, MF_BYCOMMAND) != (UINT)-1)
     {
@@ -943,7 +942,7 @@ void browser_layout(explorer_info *info, int width, int height)
                 rect.left = TASKPANE_WIDTH;
             }
             results = search_ui_layout(info->search, &rect);
-            if (results) SetRect(&rect, 0, 0, 0, 0);
+            if (categories_layout(info, results ? NULL : &rect) || results) SetRect(&rect, 0, 0, 0, 0);
             IExplorerBrowser_SetRect(info->browser, NULL, rect);
             return;
         }
@@ -958,6 +957,7 @@ void browser_layout(explorer_info *info, int width, int height)
             }
         }
     }
+    if (categories_layout(info, &rect)) SetRect(&rect, 0, 0, 0, 0);
     IExplorerBrowser_SetRect(info->browser, NULL, rect);
 }
 
@@ -989,7 +989,9 @@ void browser_update_ui(explorer_info *info)
         total = item_count(info, SVGIO_ALLVIEW);
         selected = item_count(info, SVGIO_SELECTION);
     }
-    if (selected > 0)
+    if (categories_visible(info) && !search_ui_results_visible(info->search))
+        text[0] = 0;
+    else if (selected > 0)
         swprintf(text, ARRAY_SIZE(text), L"%d object%s selected", selected, selected == 1 ? L"" : L"s");
     else
         swprintf(text, ARRAY_SIZE(text), L"%d object%s", total, total == 1 ? L"" : L"s");
@@ -1154,15 +1156,15 @@ void browser_command(explorer_info *info, UINT id)
     case IDM_GO_BACK:
         /* from Search Results, Back returns to the folder */
         if (search_ui_results_visible(info->search)) browser_exit_search(info);
-        else IExplorerBrowser_BrowseToObject(info->browser, NULL, SBSP_NAVIGATEBACK);
+        else if (!categories_go(info, -1)) IExplorerBrowser_BrowseToObject(info->browser, NULL, SBSP_NAVIGATEBACK);
         break;
     case FORWARD_BUTTON:
     case IDM_GO_FORWARD:
-        IExplorerBrowser_BrowseToObject(info->browser, NULL, SBSP_NAVIGATEFORWARD);
+        if (!categories_go(info, 1)) IExplorerBrowser_BrowseToObject(info->browser, NULL, SBSP_NAVIGATEFORWARD);
         break;
     case UP_BUTTON:
     case IDM_GO_UP:
-        IExplorerBrowser_BrowseToObject(info->browser, NULL, SBSP_PARENT);
+        if (!categories_up(info)) IExplorerBrowser_BrowseToObject(info->browser, NULL, SBSP_PARENT);
         break;
     case FOLDERS_BUTTON:
     case IDM_VIEW_FOLDERS:
@@ -1229,6 +1231,7 @@ void browser_command(explorer_info *info, UINT id)
     {
         IShellView *sv = current_view(info);
         if (sv) { IShellView_Refresh(sv); IShellView_Release(sv); }
+        if (categories_visible(info)) categories_refresh(info);
         break;
     }
     case IDM_TOOLS_FOLDEROPTIONS:

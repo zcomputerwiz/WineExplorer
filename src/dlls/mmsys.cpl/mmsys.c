@@ -988,7 +988,7 @@ static INT_PTR CALLBACK AudioPageProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM
     return FALSE;
 }
 
-static void ShowAudioPropertySheet(HWND hwndParent)
+static void ShowAudioPropertySheet(HWND hwndParent, UINT page)
 {
     PROPSHEETPAGEW psp[3] = {0};
     PROPSHEETHEADERW psh = {0};
@@ -1015,6 +1015,7 @@ static void ShowAudioPropertySheet(HWND hwndParent)
     psh.pszIcon = MAKEINTRESOURCEW(IDI_CPL_MMSYS);
     psh.pszCaption = L"Sounds and Audio Devices Properties";
     psh.nPages = 3;
+    psh.nStartPage = page < 3 ? page : 0;
     psh.ppsp = psp;
 
     PropertySheetW(&psh);
@@ -1061,8 +1062,14 @@ LONG WINAPI CPlApplet(HWND hwnd, UINT uMsg, LPARAM lParam1, LPARAM lParam2)
     }
 
     case CPL_DBLCLK:
+        ShowAudioPropertySheet(hwnd, 0);
+        return 0;
+
     case CPL_STARTWPARMSW:
-        ShowAudioPropertySheet(hwnd);
+        /* "control mmsys.cpl,,1" opens the Sounds tab, as on XP: the parameters are the page's number */
+        ShowAudioPropertySheet(hwnd, lParam2 ? _wtoi((const WCHAR *)lParam2) : 0);
+        return TRUE;   /* else CPL_DBLCLK follows, and the sheet opens a second time */
+
         return 0;
 
     case CPL_STOP:
