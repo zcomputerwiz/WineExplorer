@@ -1044,6 +1044,12 @@ x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/pipeloop64.exe" "$SRC/scripts/
 x86_64-w64-mingw32-gcc -O2 -Wall -I"$SRC/src/include" -o "$ROOT/probes/accchain64.exe" "$SRC/scripts/accounts_chain_probe.c"
 x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/netapi64.exe" "$SRC/scripts/netapi_accounts_probe.c" -lnetapi32
 x86_64-w64-mingw32-gcc -O2 -Wall -municode -o "$ROOT/probes/schedprobe64.exe" "$SRC/scripts/sched_probe.c" -lnetapi32 -lole32 -luuid -lmstask
+# the scheduler's RPC interface called directly: client stubs from Wine's schrpc.idl
+SCHRPC="$ROOT/probes/schrpc"; install -d "$SCHRPC"
+printf '#pragma makedep client\n#include "wine/schrpc.idl"\n' > "$SCHRPC/schrpc.idl"
+"$BUILD/tools/widl/widl" -m64 -I"$SRC/wine/include" -I"$BUILD/include" -h -o "$SCHRPC/schrpc.h" "$SCHRPC/schrpc.idl"
+"$BUILD/tools/widl/widl" -m64 -I"$SRC/wine/include" -I"$BUILD/include" -c -o "$SCHRPC/schrpc_c.c" "$SCHRPC/schrpc.idl"
+x86_64-w64-mingw32-gcc -O2 -Wall -municode -I"$SCHRPC" -o "$ROOT/probes/schedrpc64.exe" "$SRC/scripts/sched_rpc_probe.c" "$SCHRPC/schrpc_c.c" -lrpcrt4
 x86_64-w64-mingw32-gcc -O2 -Wall -I"$SRC/src/include" -o "$ROOT/probes/accmock64.exe" "$SRC/scripts/accounts_mock_server.c" -ladvapi32
 i686-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/rolesprobe32.exe" "$SRC/scripts/sysrun_roles_probe.c" -ladvapi32
 x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/keyrights64.exe" "$SRC/scripts/key-rights-probe.c" -ladvapi32 -lntdll
@@ -7505,6 +7511,8 @@ ls "$TK"/wexsched*.job >/dev/null 2>&1 || { ls -la "$TK" >&2; fail "sched: the a
 ok c7_sched_administrator_stores_a_job
 # a limited process: the AT interface refuses (ERROR_ACCESS_DENIED) and stores nothing; nor can it copy a job file in
 before="$(ls "$TK" | sort)"
+OUT="$(run_as "$ADM" env WINEDLLOVERRIDES=winedbg.exe=d "$BUILD/wine" "$ROOT/probes/schedrpc64.exe" ver 2>/dev/null | tr -d '\r')"
+[ "$OUT" = "ver=0" ] || [ "$OUT" = "ver=0x0" ] || fail "sched: no scheduler answers in the limited administrator's session [$OUT]"
 OUT="$(run_as "$ADM" env WINEDLLOVERRIDES=winedbg.exe=d "$BUILD/wine" "$SP" at 600 'C:\windows\system32\whoami.exe' 2>/dev/null | tr -d '\r')"
 [ "$OUT" = "at=5" ] || { echo "$OUT" >&2; fail "sched: a limited AT request was not refused with 5"; }
 [ "$(ls "$TK" | sort)" = "$before" ] || { ls -la "$TK" >&2; fail "sched: a refused AT request stored a file"; }
@@ -7525,6 +7533,53 @@ rm -f "$TK"/wexsched*.job
 [ "$runs" = "user=SYSTEM session=0" ] || { echo "$runs" >&2; rm -rf "$SD"; fail "sched: the job ran as [$runs], not SYSTEM in session 0"; }
 rm -rf "$SD"
 ok c7_sched_administrator_job_runs_once_in_session0
+# The task interface itself (SchRpc*, bound directly, not through taskschd): a client that is not an elevated
+# administrator cannot register a task, update or delete an administrator's task, or make a folder; the folder on the
+# disk stays as it was. Checked for the administrator's limited half and for a standard user, each with the
+# scheduler answering in that session first (else the refusal would be another one: 1753, B420).
+SR="$ROOT/probes/schedrpc64.exe"; ST="$M/drive_c/windows/system32/Tasks"
+rm -rf "$ST/WexSchedAdmin" "$ST/WexSchedUser" "$ST/WexSchedFolder"
+el_up "$ADM"
+el_cmd c7_sched_admin_task "$ADM" "$(winpath "$SR") reg WexSchedAdmin"
+el_down "$ADM"
+[ -f "$ST/WexSchedAdmin" ] || { ls -la "$ST" >&2; fail "sched: the elevated administrator's task was not registered"; }
+ok c7_sched_administrator_registers_a_task
+tlist() { (cd "$ST" && find . -printf '%M %u %s %p\n' | sort && sha256sum WexSchedAdmin); }
+rpc_refused()   # user who: the scheduler answers in the user's session, and each changing call is refused
+{
+    local u="$1" who="$2" c out before
+    out="$(run_as "$u" env WINEDLLOVERRIDES=winedbg.exe=d "$BUILD/wine" "$SR" ver 2>/dev/null | tr -d '\r')"
+    [ "$out" = "ver=0" ] || [ "$out" = "ver=0x0" ] || fail "sched: no scheduler answers in the $who's session [$out]"
+    before="$(tlist)"
+    for c in "reg WexSchedUser" "upd WexSchedAdmin" "del WexSchedAdmin" "mkdir WexSchedFolder"; do
+        out="$(run_as "$u" env WINEDLLOVERRIDES=winedbg.exe=d "$BUILD/wine" "$SR" $c 2>/dev/null | tr -d '\r')"
+        [ "$out" = "${c%% *}=0x80070005" ] || fail "sched: the $who's ${c%% *} was not refused with E_ACCESSDENIED [$out]"
+    done
+    [ "$(tlist)" = "$before" ] || { tlist >&2; fail "sched: the $who's refused calls changed the task folder"; }
+}
+rpc_refused "$ADM" "limited administrator"
+ok c7_sched_limited_task_interface_refused
+# the standard user: nothing starts the scheduler in that session (demand start, B413) and a standard user may not;
+# Authenticated Users get SERVICE_START on Schedule for this test (set through session 0, put back afterwards)
+RPW="$(winpath "$ROOT/probes/rolesprobe64.exe")"
+ORIG="$(s0_run "$RPW" svc-dacl-get Schedule | sed -n 's/^dacl=//p' | tr -d '\r')"
+[ -n "$ORIG" ] || fail "sched: session 0 does not return Schedule's DACL"
+el_up "$ADM"
+el_cmd c7_sched_dacl_start "$ADM" "$RPW svc-dacl-set Schedule \"$ORIG(A;;0x10;;;AU)\""
+el_down "$ADM"
+wine_as "$STD" sc start Schedule >/dev/null 2>&1 || true
+for i in $(seq 1 20); do wine_as "$STD" sc query Schedule 2>/dev/null | tr -d '\r' | grep -q RUNNING && break; sleep 1; done
+el_up "$ADM"
+el_cmd c7_sched_dacl_back "$ADM" "$RPW svc-dacl-set Schedule \"$ORIG\""
+el_down "$ADM"
+[ "$(s0_run "$RPW" svc-dacl-get Schedule | sed -n 's/^dacl=//p' | tr -d '\r')" = "$ORIG" ] || fail "sched: Schedule's DACL was not put back"
+rpc_refused "$STD" "standard user"
+before="$(ls "$TK" | sort)"
+OUT="$(run_as "$STD" env WINEDLLOVERRIDES=winedbg.exe=d "$BUILD/wine" "$SP" at 600 'C:\windows\system32\whoami.exe' 2>/dev/null | tr -d '\r')"
+[ "$OUT" = "at=5" ] || fail "sched: the standard user's AT request was not refused with 5 [$OUT]"
+[ "$(ls "$TK" | sort)" = "$before" ] || { ls -la "$TK" >&2; fail "sched: the standard user's refused AT request stored a file"; }
+rm -rf "$ST/WexSchedAdmin"
+ok c7_sched_standard_user_refused
 true; ); section_leave $?; fi
 
 # System tier T1 (docs/SYSTEM_TIER_WORK_ORDERS.md): session 0 holds the machine registry. It runs as an account
