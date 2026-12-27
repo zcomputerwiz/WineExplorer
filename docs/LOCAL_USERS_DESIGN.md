@@ -304,10 +304,10 @@ those rules without reading them too, which would be a second copy.
 | set full name | elevated administrator | as above | `SetRealName` |
 | lock / unlock | elevated administrator | not the last administrator when locking; not the caller | `SetLocked` |
 | set account type | elevated administrator | not removing the last administrator or RID 500's | `SetAccountType` |
-| set password (hash[, disabled or enabled]) | elevated administrator | hash form (U2); the account in range; with the state also the rules of lock, all before anything is changed | `SetPassword` (for a disabled account the hash with its `!`, in one write), then `SetLocked` when the state changes; `WEXA_PASSWORD_ONLY` when only that fails |
+| set password (hash[, disabled or enabled]) | elevated administrator | hash form (U2); the account in range; with the state also the rules of lock, all before anything is changed | `SetPassword`: it writes the whole field, so the hash alone enables the account and the hash with `!` in front disables it (measured on Debian 13) |
 | start the map sync | elevated administrator | none beyond the verdict | systemd1 `StartUnit("wex-accounts-sync.service", "replace")` |
 
-**Time (BXSRV-52):** the server waits 15 s for an answer. The helper gives each operation 11 s, with the peer check and everything it waits for, and 3 s more to take
+**Time (BXSRV-52):** the server waits 15 s for an answer. The helper gives a change 9 s and a read 5 s, with the peer check and everything they wait for, and 3 s more to take
 back an unfinished account. It begins no change with less than 2 s left, or for a request whose caller has gone while it waited behind another one.
 
 **Serialization (U6):** the helper handles one request at a time, start to end, so the last-administrator check and the
