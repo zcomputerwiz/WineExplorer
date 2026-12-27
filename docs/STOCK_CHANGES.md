@@ -672,6 +672,22 @@ Built in the WoW64 tree. Before/after results and the remaining fixture limitati
   file fail there before and after the change (StandardDataFormats WebLink, HtmlFormatHelper, DataPackage `GetIids`
   count, the Clipboard factory refused to the multithreaded test with 0x8000001d).
 
+## d2d1: ID2D1Geometry::Widen (UWP, Wine branch `claude/geometry-widen` 4fb126db and 211d2ab4, 2026-12-27)
+
+* `dlls/d2d1/widen.c` (new), `geometry.c`, `d2d1_private.h`, `Makefile.in`: `Widen` of every geometry, where a stub was.
+  A rectangle, a rounded rectangle with one radius and a circle give their outer and inner edge as two figures with
+  curves and fill mode alternate (one figure, where the stroke covers the middle). All else gives a piece for each
+  segment, join and cap, all wound the same way, with fill mode winding; Windows writes one strip instead, with the same
+  area. Joins with the miter limit (cut off there, or a bevel), caps, a negative width; dashes with offset and caps, at
+  the ends of a line and at the first corner of a closed figure as on Windows. More than 5000 dashes in a figure are
+  drawn as a solid line: closing a path geometry of ours takes more than a second then, Windows has no such limit.
+* Why: BXAML-155. The shadow of a card in the Windows Community Toolkit needs it (Clock's floating command bar).
+* Not done: stroke transform types other than normal (said in the log); a line without length (BXAML-158).
+* Test: `dlls/d2d1/tests/d2d1.c` `test_geometry_widen` (43 strokes, three of them todo, BXAML-158) and
+  `test_geometry_widen_dashes` (72): areas, bounds and points as measured on Windows 11 by
+  `tests/uwp/alpc/d2d-widen-probe.c` (its output there: `d2d-widen-windows11.txt`). d2d1 at 64 bits 34466 tests, at 32
+  bits 34022, 0 failures (lab), also with `warn+heap`. The whole d2d1 test file is not run on the host.
+
 ## d2d1: the crop effect is drawn (Snipping Tool, Wine branch `claude/snip-save` c47c44da, 8348ddd8 and 96082763, 2026-12-12)
 
 * `dlls/d2d1/effect_render.c`: the CPU effect renderer draws `CLSID_D2D1Crop` and gives its bounds. Each edge of the
