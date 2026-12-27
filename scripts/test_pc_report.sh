@@ -229,7 +229,7 @@ if [ -f "$rep1" ]; then ok "report saved to Documents"; else fail "report saved 
 assert_contains "$ENV1/usb/wex-report/$(basename "$rep1")" "WineExplorer PC Report" "report copied to USB stick wex-report/"
 
 # Banner message check
-if printf '%s' "$out1" | grep -qF "Please read the file before you send it to anybody."; then
+if grep -qF "Please read the file before you send it to anybody." <<<"$out1"; then
     ok "banner reminder printed"
 else
     fail "banner reminder printed"
@@ -493,7 +493,7 @@ assert_not_contains "$rep5" wayland-discarded "Wayland skips row 301 from the en
 assert_not_contains "$rep5" x11-session-row "Wayland prefers its own session log"
 assert_contains "$rep5" "Earlier" "--compare table written to report"
 assert_contains "$rep5" "Delta" "--compare Delta column present"
-if printf '%s' "$cmp_out" | grep -qF "Comparison with earlier report"; then
+if grep -qF "Comparison with earlier report" <<<"$cmp_out"; then
     ok "--compare summary printed to stdout"
 else
     fail "--compare summary printed to stdout"

@@ -46,7 +46,7 @@ wexcomp_src() {
 lab_evidence() {
     local f=$OUT/slow-$1.txt p t pids=
     for p in $(ps -eo pid --no-headers); do
-        [ "$p" != $$ ] && tr '\0' '\n' 2>/dev/null </proc/$p/environ | grep -qxF "WINEPREFIX=$WINEPREFIX" && pids="$pids $p"
+        [ "$p" != $$ ] && tr '\0' '\n' 2>/dev/null </proc/$p/environ | grep -xF "WINEPREFIX=$WINEPREFIX" >/dev/null && pids="$pids $p"
     done
     {
         echo "$(date '+%F %T') $2"; cat /proc/loadavg; head -3 /proc/meminfo
