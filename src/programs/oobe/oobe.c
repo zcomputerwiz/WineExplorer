@@ -656,9 +656,10 @@ static DWORD WINAPI ReviewWorkerThread(LPVOID lpParam)
                 running = FALSE;
                 ret = qret;
                 snprintf(err_buf, sizeof(err_buf), "%s", qerr);
-            } else if (++query_fails < 3) {
+            } else if (++query_fails <= 60) {
                 /* Transient transport failure: QUERY_REVIEW is read-only, so a
-                 * bounded retry can never resubmit the start. */
+                 * bounded retry can never resubmit the start. As many as while a
+                 * component is installed (WexOobeInstall). */
                 WaitForSingleObject(ctx->hGoEvent, 500);
             } else {
                 running = FALSE;
@@ -1048,6 +1049,10 @@ static void ReviewComponentTerms(HWND hwnd, int idx)
     SetFocus(hList);
 }
 
+/* The coordinator, a Python program, may still be starting: it is asked again for a minute, once a second. */
+#define COMPONENTS_TIMER 1
+#define COMPONENTS_MS    60000
+
 static void PopulateComponentsList(HWND hwnd)
 {
     HWND hList = GetDlgItem(hwnd, IDC_COMP_LIST);
@@ -1055,14 +1060,6 @@ static void PopulateComponentsList(HWND hwnd)
     DWORD needed = 0;
     DWORD ret;
     int i;
-    LVCOLUMNA lvc;
-
-    SendMessageA(hList, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT);
-    memset(&lvc, 0, sizeof(lvc));
-    lvc.mask = LVCF_TEXT | LVCF_WIDTH;
-    lvc.cx = 0;
-    lvc.pszText = (LPSTR)"Component";
-    SendMessageA(hList, LVM_INSERTCOLUMNA, 0, (LPARAM)&lvc);
 
     if (g_ctx.component_count == 0) {
         ret = WexOobeGetComponents(buffer, sizeof(buffer), &needed);
@@ -1186,9 +1183,29 @@ static DWORD WINAPI InstallWorkerThread(LPVOID lpParam)
 
 static INT_PTR CALLBACK OobeComponentsProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
+    static ULONGLONG components_until;
+
     switch (uMsg) {
         case WM_INITDIALOG: {
+            HWND hList = GetDlgItem(hwnd, IDC_COMP_LIST);
+            LVCOLUMNA lvc;
+
+            SendMessageA(hList, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT);
+            memset(&lvc, 0, sizeof(lvc));
+            lvc.mask = LVCF_TEXT | LVCF_WIDTH;
+            lvc.cx = 0;
+            lvc.pszText = (LPSTR)"Component";
+            SendMessageA(hList, LVM_INSERTCOLUMNA, 0, (LPARAM)&lvc);
+
+            components_until = GetTickCount64() + COMPONENTS_MS;
             PopulateComponentsList(hwnd);
+            if (!g_ctx.component_count) SetTimer(hwnd, COMPONENTS_TIMER, 1000, NULL);
+            return TRUE;
+        }
+        case WM_TIMER: {
+            if (wParam != COMPONENTS_TIMER) break;
+            PopulateComponentsList(hwnd);
+            if (g_ctx.component_count || GetTickCount64() > components_until) KillTimer(hwnd, COMPONENTS_TIMER);
             return TRUE;
         }
         case WM_OOBE_INSTALL_STATUS: {
