@@ -43,10 +43,12 @@ class OfflineTest(unittest.TestCase):
         self.tmp = Path(tmp.name)
         self.state = self.tmp / "update"
         self.dpkg = self.tmp / "dpkg"
-        for directory in (self.state, self.dpkg / "updates", self.dpkg / "info", self.tmp / "run", self.tmp / "etc"):
+        for directory in (self.state, self.dpkg / "updates", self.dpkg / "info", self.tmp / "run", self.tmp / "etc",
+                          self.tmp / "machine/drive_c/windows/system32"):
             directory.mkdir(parents=True)
         self.paths = self.mod.Paths(
             state_dir=self.state, cache_archives=self.tmp / "cache", apt_helper=self.tmp / "helper", setup_machine=self.tmp / "setup",
+            machine_dir=self.tmp / "machine/drive_c/windows/system32",
             sysupd_link=self.tmp / "system-update", stage_target=self.state / "staged", offline_flag=self.tmp / "run/offline",
             end_mark=self.tmp / "run/end", session0_run=self.tmp / "run/session0", mixed_flag=self.tmp / "etc/mixed", dpkg_admin=self.dpkg)
         self.power: list[str] = []
@@ -515,6 +517,107 @@ class OfflineTest(unittest.TestCase):
         self.update_waits()
         info = self.mod.failure_info(self.paths)
         self.assertEqual((info["what"], info["can_start"], info["can_go_back"]), ("link", True, False))
+
+    def write_multi_set(self, directory: str, pkg_versions: dict[str, str], extra: dict) -> None:
+        (self.state / directory / "archives").mkdir(parents=True, exist_ok=True)
+        files = {}
+        for name, version in pkg_versions.items():
+            data = f"{name} {version}".encode()
+            (self.state / directory / "archives" / f"{name}.deb").write_bytes(data)
+            files[f"{name}.deb"] = {"package": name, "version": version, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        self.write(f"{directory}/manifest.json", {**extra, "targets": dict(pkg_versions), "files": files})
+
+    def test_half_installed_refuses_whole_set(self) -> None:
+        """C1: wineexplorer half-installed V2 while the other two stayed on V1; all three V2 versions are refused."""
+        self.update_waits()
+        self.previous()
+        self.on_helper = lambda word: 0 if word == "verify-staged" else self.packages(
+            V1, wineexplorer=f"install reinstreq half-installed|{V2}") or 1
+        self.on_dpkg = lambda command: self.packages(V1) or 0
+        self.mod.cmd_install(self.paths)
+        refused = self.read("refused")
+        for name in CORE:
+            self.assertEqual(refused.get(name), [V2], name)
+        self.assertEqual(self.power, ["reboot"])
+        self.assertEqual(self.read("state")["error_code"], "taken_back")
+
+    def test_vintner_only_leaves_wineexplorer_alone(self) -> None:
+        """C2: a staged set of vintner-core alone, WineExplorer raised by hand after stage: only vintner-core goes back."""
+        self.write_multi_set("staged", {"vintner-core": "0.3.0"}, {"id": "a" * 32})
+        self.write_multi_set("previous", {**dict.fromkeys(CORE, V1), "vintner-core": "0.2.0"}, {"id": "b" * 32, "for": "a" * 32})
+        self.packages(V2, vintner_core="install ok installed|0.2.0")
+        self.write("state", {"restart_required": True, "install_mode": "restart"})
+        self.link()
+        self.on_helper = lambda word: 0 if word == "verify-staged" else self.packages(
+            V2, vintner_core="install ok half-configured|0.3.0") or 1
+
+        def dpkg(command):
+            self.assertEqual([Path(a).name for a in command if a.endswith(".deb")], ["vintner-core.deb"])
+            self.packages(V2, vintner_core="install ok installed|0.2.0")
+            return 0
+
+        self.on_dpkg = dpkg
+        self.mod.cmd_install(self.paths)
+        refused = self.read("refused")
+        self.assertEqual(refused, {"vintner-core": ["0.3.0"]})
+        self.assertEqual(self.judged().version("wineexplorer"), V2)
+        self.assertEqual(self.judged().version("vintner-core"), "0.2.0")
+
+        # Also with manual go-back: only vintner-core is in the order and refused.
+        self.write_multi_set("staged", {"vintner-core": "0.3.0"}, {"id": "a" * 32})
+        self.write_multi_set("previous", {**dict.fromkeys(CORE, V1), "vintner-core": "0.2.0"}, {"id": "b" * 32, "for": "a" * 32})
+        self.record(stage_id="a" * 32, touched="a" * 32, started="a" * 32)
+        self.packages(V2, vintner_core="install ok installed|0.3.0")
+        self.power.clear()
+        self.assertEqual(self.mod.cmd_go_back(self.paths), 0)
+        order = self.read("rollback-order")
+        self.assertEqual([p["package"] for p in order["packages"]], ["vintner-core"])
+        self.assertEqual(order["refuse"], [{"package": "vintner-core", "version": "0.3.0"}])
+
+    def test_finish_without_setup_program(self) -> None:
+        """S1: all packages whole, no setup program: finish fails and keeps the marker; without wineexplorer-session it may go."""
+        self.packages(V2)
+        self.paths.machine_needed_file.touch()
+        self.assertFalse(self.paths.setup_machine.exists())
+        logged: list[str] = []
+        self.mod.log = logged.append
+        self.assertEqual(self.mod.cmd_finish(self.paths), 1)
+        self.assertTrue(self.paths.machine_needed_file.exists())
+        self.assertTrue(logged)
+        # Only without wineexplorer-session may the marker go.
+        self.packages(V2, wineexplorer_session="deinstall ok config-files")
+        self.assertEqual(self.mod.cmd_finish(self.paths), 0)
+        self.assertFalse(self.paths.machine_needed_file.exists())
+
+    def test_no_machine_dir_skips_machine_step_mark(self) -> None:
+        """N1: without the machine folder, request_machine_step() leaves no marker, and automatic rollback still works."""
+        shutil.rmtree(self.paths.machine_dir)
+        self.assertTrue(self.mod.request_machine_step(self.paths))
+        self.assertFalse(self.paths.machine_needed_file.exists())
+        self.update_waits()
+        self.previous()
+        self.on_helper = lambda word: 0 if word == "verify-staged" else self.packages(
+            V1, wineexplorer=f"install reinstreq half-installed|{V2}") or 1
+        self.on_dpkg = lambda command: self.packages(V1) or 0
+        self.mod.cmd_install(self.paths)
+        self.assertFalse(self.paths.machine_needed_file.exists())
+        self.assertEqual(self.read("state")["error_code"], "taken_back")
+
+    def test_untouched_staged_set_is_not_refused(self) -> None:
+        """N2: a staged set that was prepared but never installed is not refused when a person goes back."""
+        v3 = "11.19+wex3-1"
+        self.packages(V2)
+        self.previous(V1, for_stage="a" * 32)
+        self.staged(v3, stage_id="c" * 32)
+        self.record(stage_id="a" * 32, touched="a" * 32, started="a" * 32)
+        order, why = self.mod.make_order(self.paths, self.judged(), "user")
+        self.assertIsNotNone(order, why)
+        self.assertEqual({(i["package"], i["version"]) for i in order["refuse"]}, {(n, V2) for n in CORE})
+        # Even if previous["for"] matches staged["id"], untouched staged is not refused.
+        self.previous(V1, for_stage="c" * 32)
+        order, why = self.mod.make_order(self.paths, self.judged(), "user")
+        self.assertIsNotNone(order, why)
+        self.assertEqual({(i["package"], i["version"]) for i in order["refuse"]}, {(n, V2) for n in CORE})
 
 
 if __name__ == "__main__":

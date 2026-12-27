@@ -852,6 +852,30 @@ def two_cuts(c: Case) -> dict:
     return dict(core=2, logon=True, screen=False, starts=6, s0="V2", error="taken_back")
 
 
+def two_cuts_refuses_all(c: Case) -> dict:
+    """Two power cuts while wineexplorer is being unpacked; the other two stay on V2. All three V3 versions are refused and list says none."""
+    c.prepare(3)
+    c.flag("slow-preinst-wineexplorer-3")
+    c.cut_seen = c.start(cut_at="PREINST-wineexplorer-3") == "power cut" and c.start() == "restart" and \
+        c.start(cut_at="PREINST-wineexplorer-3") == "power cut"
+    c.starts()
+    refused = c.json("refused") or {}
+    for pkg in ("wineexplorer", "wexcomp", "wineexplorer-session"):
+        if version(3) not in refused.get(pkg, []):
+            c.notes.append(f"{pkg} V3 is not refused")
+    c.lab.make_repo(c.repo, c.release(3), hours_ago=1)
+    server = c.serve(c.repo)
+    try:
+        c.helper("wex-update-apt", "check")
+        state = json.loads(c.helper("wex-update-apt", "list").stdout)["state"]
+        if state != "none":
+            c.notes.append(f"V3 list state is {state}, not none")
+    finally:
+        server.kill()
+        server.wait()
+    return dict(core=2, logon=True, screen=False, starts=6, s0="V2", error="taken_back", notes=True)
+
+
 def break_foreign(c: Case, status: str, depends: str = "") -> None:
     with open(c.root / "var/lib/dpkg/status", "a") as f:
         f.write(f"\nPackage: other-program\nStatus: {status}\nPriority: optional\nSection: text\nMaintainer: x <x@x.invalid>\n"
@@ -1165,7 +1189,7 @@ CASES = [
     ("9", unattended_upgrades, "v2"), ("10", phased_zero, "v2"), ("11", three_weeks_off, "v2"), ("12", tampered_cache, "v2"),
     ("13", bad_signature, "v2"), ("14", failed_machine_step_once, "v2"), ("15", failed_machine_step_twice, "v2"),
     ("15b", step_without_finish_unit, "v2"), ("16", foreign_sysupdate, "v2"), ("17", rollback_and_refuse, "v3"), ("18", one_cut_repeat, "v2"),
-    ("18b", two_cuts, "v2"), ("19", foreign_half_configured, "v2"), ("20", state_unwritable_no_loop, "v2"), ("21", user_check_after_stage, "v2"),
+    ("18b", two_cuts, "v2"), ("18c", two_cuts_refuses_all, "v2"), ("19", foreign_half_configured, "v2"), ("20", state_unwritable_no_loop, "v2"), ("21", user_check_after_stage, "v2"),
     ("22", cut_while_going_back, "v3"), ("23", vintner_fails, "v2"), ("23b", vintner_fails_no_version_before, "v1"), ("24", held, "v2"),
     ("25", foreign_unmet_dependency, "v2"), ("26", foreign_reinstreq, "v2"), ("27", keyring_in_the_set, "v2"),
     ("27b", keyring_after_a_repair, "v2"),

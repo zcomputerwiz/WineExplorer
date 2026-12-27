@@ -1127,12 +1127,18 @@ def make_plan(allowed_debs: dict[str, tuple[int, str, str, str]], stopped: set[t
         available_pkgs = {pkg for _, _, pkg, _ in allowed_debs.values()}
         if KEYRING_PACKAGE in available_pkgs and installed_version(KEYRING_PACKAGE) is None:
             targets.append(KEYRING_PACKAGE)
-        return Plan("due", ("install", "--no-remove", *targets))
+        action = ("install", "--no-remove", *targets)
+        if refused and any(cand in refused.get(pkg, set()) for pkg, _, cand in simulate(list(action))):
+            return Plan("none")
+        return Plan("due", action)
     due_rows = [(pkg, cand) for pkg, _, cand in simulate(["upgrade", "--with-new-pkgs"])]
     due = {pkg for pkg, cand in due_rows if cand not in refused.get(pkg, set()) and (pkg, cand) not in stopped}
     targets = [pkg for pkg in UPDATE_PACKAGES if pkg in due]
     if targets:
-        return Plan("due", ("install", "--no-remove", *targets))
+        action = ("install", "--no-remove", *targets)
+        if refused and any(cand in refused.get(pkg, set()) for pkg, _, cand in simulate(list(action))):
+            return Plan("none")
+        return Plan("due", action)
     # "upgrade" says nothing in both cases: not our turn yet, or it cannot be installed. By name the second one fails.
     ours = [pkg for pkg in UPDATE_PACKAGES if installed_version(pkg) is not None]
     try:

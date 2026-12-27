@@ -578,6 +578,28 @@ class TestUpdateAptHelpers(unittest.TestCase):
         finally:
             wex_update.installed_version, wex_update.simulate = saved
 
+    def test_refused_in_simulated_action_returns_none(self):
+        """S2: when the simulated action contains any refused version, make_plan() returns none."""
+        saved = wex_update.installed_version, wex_update.simulate, wex_update.load_refused_versions
+        try:
+            wex_update.installed_version = lambda pkg: "11.19+a-1"
+            # Only wineexplorer is refused, while upgrade still lists wineexplorer-session as due.
+            wex_update.load_refused_versions = lambda: {"wineexplorer": {"11.19+b-1"}}
+
+            def simulate(args):
+                if args[0] == "upgrade":
+                    return [("wineexplorer-session", "11.19+a-1", "11.19+b-1")]
+                return [
+                    ("wineexplorer", "11.19+a-1", "11.19+b-1"),
+                    ("wexcomp", "11.19+a-1", "11.19+b-1"),
+                    ("wineexplorer-session", "11.19+a-1", "11.19+b-1"),
+                ]
+
+            wex_update.simulate = simulate
+            self.assertEqual(wex_update.make_plan({}), wex_update.Plan("none"))
+        finally:
+            wex_update.installed_version, wex_update.simulate, wex_update.load_refused_versions = saved
+
     def test_iter_packages(self):
         h = "b" * 64
         text = (f"Package: a\nVersion: 1:2-3\nArchitecture: amd64\nDescription: x\n Package: not a field\nSize: 5\nSHA256: {h}\n\n"
