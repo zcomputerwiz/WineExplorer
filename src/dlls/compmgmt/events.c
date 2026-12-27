@@ -2003,7 +2003,14 @@ static LRESULT CALLBACK pane_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
 
         stop();
         while (PeekMessageW( &pending, hwnd, WM_EVT_NEWS, WM_EVT_NEWS, PM_REMOVE ))
+        {
+            if (pending.message == WM_QUIT)   /* comes through every filter; it is for the console's loop */
+            {
+                PostQuitMessage( (int)pending.wParam );
+                break;
+            }
             evt_free_news( (struct evt_news *)pending.lParam );
+        }
         ev.current = -2;
         ev.loaded = ev.reading = ev.complete = FALSE;
         ev.status = 0;

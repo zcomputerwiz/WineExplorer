@@ -245,7 +245,7 @@ IDB_BROWSER_GO_HOT  BITMAP "res_browser/go_hot.bmp"
 /* Search Companion character at rest (Windows XP) */
 
 /* polkit authentication prompt (UAC style) */
-IDD_UAC DIALOGEX 0, 0, 246, 170
+IDD_UAC DIALOGEX 0, 0, 246, 182
 STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_TOPMOST
 CAPTION "User Account Control"
@@ -253,15 +253,15 @@ FONT 8, "Tahoma"
 BEGIN
     CONTROL         "", IDC_UAC_BANNER, "Static", SS_OWNERDRAW, 0, 0, 246, 38
     LTEXT           "Action:", -1, 12, 46, 34, 8
-    LTEXT           "", IDC_UAC_PROGRAM, 50, 46, 184, 24
-    CONTROL         "", -1, "Static", SS_ETCHEDHORZ, 12, 74, 222, 1
-    LTEXT           "", IDC_UAC_PROMPT, 12, 80, 222, 18
-    CONTROL         "", IDC_UAC_USERTILE, "Static", SS_OWNERDRAW | WS_CHILD | WS_VISIBLE, 18, 106, 22, 24
-    COMBOBOX        IDC_UAC_ACCOUNT, 46, 106, 184, 80, WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT           "Password:", IDC_UAC_PW_LABEL, 46, 127, 38, 8
-    EDITTEXT        IDC_UAC_PASSWORD, 86, 125, 144, 13, ES_PASSWORD | ES_AUTOHSCROLL
-    LTEXT           "", IDC_UAC_ERROR, 12, 150, 118, 16
-    DEFPUSHBUTTON   "&Yes", IDYES, 132, 149, 50, 14
-    PUSHBUTTON      "&No", IDNO, 186, 149, 50, 14
+    LTEXT           "", IDC_UAC_PROGRAM, 50, 46, 184, 36
+    CONTROL         "", -1, "Static", SS_ETCHEDHORZ, 12, 86, 222, 1
+    LTEXT           "", IDC_UAC_PROMPT, 12, 92, 222, 18
+    CONTROL         "", IDC_UAC_USERTILE, "Static", SS_OWNERDRAW | WS_CHILD | WS_VISIBLE, 18, 118, 22, 24
+    COMBOBOX        IDC_UAC_ACCOUNT, 46, 118, 184, 80, WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Password:", IDC_UAC_PW_LABEL, 46, 139, 38, 8
+    EDITTEXT        IDC_UAC_PASSWORD, 86, 137, 144, 13, ES_PASSWORD | ES_AUTOHSCROLL
+    LTEXT           "", IDC_UAC_ERROR, 12, 162, 118, 16
+    DEFPUSHBUTTON   "&Yes", IDYES, 132, 161, 50, 14
+    PUSHBUTTON      "&No", IDNO, 186, 161, 50, 14
 END
 

@@ -160,7 +160,12 @@ static LRESULT CALLBACK VolumeTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LP
         MSG next;
 
         /* a dragged slider sends many: one look for all that wait */
-        while (PeekMessageW(&next, hwnd, WM_VOLUMETRAY_CHANGED, WM_VOLUMETRAY_CHANGED, PM_REMOVE)) /* nothing */;
+        while (PeekMessageW(&next, hwnd, WM_VOLUMETRAY_CHANGED, WM_VOLUMETRAY_CHANGED, PM_REMOVE))
+        {
+            if (next.message != WM_QUIT) continue;   /* comes through every filter */
+            PostQuitMessage((int)next.wParam);
+            return 0;
+        }
         update_vol_tray_icon_and_tooltip(hwnd);
         trayvol_refresh();
         return 0;

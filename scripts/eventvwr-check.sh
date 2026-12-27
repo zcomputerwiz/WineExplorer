@@ -55,7 +55,7 @@ dialog() { till 80 'drive dialog "'"$1"'"' || quit "no dialog \"$1\""; sleep 0.5
 gone() { till 80 '! drive dialog "'"$1"'"' || quit "the dialog \"$1\" does not close"; }
 
 # src/dlls/compmgmt/resource.h
-OPEN=1050 SAVEAS=1051 NEWVIEW=1052 CLEAR=1053 DELETE=1054 ALL=1057 FILTER=1058 NEWEST=1059 OLDEST=1060 FIND=1061 EVENT=1062 LOG=1063
+OPEN=1050 SAVEAS=1051 NEWVIEW=1052 CLEAR=1053 DELETE=1054 ALL=1057 FILTER=1058 NEWEST=1059 OLDEST=1060 FIND=1061 EVENT=1062 LOG=1063 EXIT=1005
 SOURCE=405 ID=407 DESCRIPTION=417 TYPE_NAME=422 PREVIOUS=423 NEXT=424 WORDS=427 DATA=428 MAXSIZE=436
 OK=1 CANCEL=2 YES=6 NO=7
 
@@ -193,7 +193,10 @@ drive tree 0 0 0; wait_rows "its Application log" 2; shot compmgmt
 (timeout 600 ./wine start services.msc >"$OUT/services.log" 2>&1 &)
 till 240 'drive window "Services"' && pass "services.msc opens its own console" || bad "no console for services.msc"
 sleep 1; is "with nothing below its root" "$(drive names)" ""; shot services
-./wine taskkill /f /im mmc.exe >/dev/null 2>&1; till 40 '! drive window "Services"'
+# closed as a person does it: the window goes, and the program with it
+drive command $EXIT; till 40 '! drive window "Services"' && pass "Exit closes the console" || bad "Exit does not close the console"
+till 40 '! ./wine tasklist 2>/dev/null | grep -qi "^mmc.exe"' && pass "and no process stays behind" || bad "mmc.exe stays behind without a window"
+./wine taskkill /f /im mmc.exe >/dev/null 2>&1
 (timeout 600 ./wine start lusrmgr.msc >"$OUT/lusrmgr.log" 2>&1 &)
 till 240 'drive window "Local Users and Groups"' && pass "lusrmgr.msc opens its own console" || bad "no console for lusrmgr.msc"
 sleep 1; is "with Users and Groups below the root" "$(drive names | head -2 | tr '\n' ' ')" "Users Groups "; shot lusrmgr
