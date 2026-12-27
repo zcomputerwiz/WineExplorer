@@ -62,4 +62,77 @@ line 2 dash                hr 00000000 close 00000000 mode 1 fig 3 (hollow 0 ope
 line 2 dash offset 1       hr 00000000 close 00000000 mode 1 fig 3 (hollow 0 open 3) lines 12 bez 0 flags 0 | 0.00 -1.00 18.00 1.00 | area 20.00 | from 0.00,1.00
 line 2 dot                 hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 22 bez 0 flags 0 | 0.00 -1.00 20.00 1.00 | area 0.00 | from 0.00,1.00
 rect 2 dash                hr 00000000 close 00000000 mode 1 fig 5 (hollow 0 open 5) lines 28 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 40.00 | from 0.00,1.00
+rect 3-1 o1.5 flat miter   hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 40 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 60.00 | in 111110 | from 0.00,1.00
+closed 3-1 o1.5 flat miter hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 40 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 60.00 | in 111110 | from 0.00,1.00
+rect 3-1 o1.5 flat bevel   hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 37 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 58.50 | in 011110 | from 0.00,1.00
+closed 3-1 o1.5 flat bevel hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 37 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 58.50 | in 011110 | from 0.00,1.00
+rect 3-1 o1.5 flat round   hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 34 bez 3 flags 0 | -1.00 -1.00 11.00 11.00 | area 59.34 | in 011110 | from 0.00,1.00
+closed 3-1 o1.5 flat round hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 34 bez 3 flags 0 | -1.00 -1.00 11.00 11.00 | area 59.34 | in 011110 | from 0.00,1.00
+rect 3-1 o1.5 square miter hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 60 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 79.00 | in 111110 | from 0.00,1.00
+closed 3-1 o1.5 square miter hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 60 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 79.00 | in 111110 | from 0.00,1.00
+rect 3-1 o1.5 square bevel hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 57 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 77.50 | in 011110 | from 0.00,1.00
+closed 3-1 o1.5 square bevel hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 57 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 77.50 | in 011110 | from 0.00,1.00
+rect 3-1 o1.5 square round hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 54 bez 3 flags 0 | -1.00 -1.00 11.00 11.00 | area 78.34 | in 011110 | from 0.00,1.00
+closed 3-1 o1.5 square round hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 54 bez 3 flags 0 | -1.00 -1.00 11.00 11.00 | area 78.34 | in 011110 | from 0.00,1.00
+rect 3-1 o1.5 round miter  hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 30 bez 20 flags 0 | -1.00 -1.00 11.00 11.00 | area 75.05 | in 111110 | from 0.00,1.00
+closed 3-1 o1.5 round miter hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 30 bez 20 flags 0 | -1.00 -1.00 11.00 11.00 | area 75.05 | in 111110 | from 0.00,1.00
+rect 3-1 o1.5 round bevel  hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 27 bez 20 flags 0 | -1.00 -1.00 11.00 11.00 | area 73.55 | in 011110 | from 0.00,1.00
+closed 3-1 o1.5 round bevel hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 27 bez 20 flags 0 | -1.00 -1.00 11.00 11.00 | area 73.55 | in 011110 | from 0.00,1.00
+rect 3-1 o1.5 round round  hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 24 bez 23 flags 0 | -1.00 -1.00 11.00 11.00 | area 74.39 | in 011110 | from 0.00,1.00
+closed 3-1 o1.5 round round hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 24 bez 23 flags 0 | -1.00 -1.00 11.00 11.00 | area 74.39 | in 011110 | from 0.00,1.00
+rect 3-1 o1.5 triangle miter hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 50 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 70.00 | in 111110 | from 0.00,1.00
+closed 3-1 o1.5 triangle miter hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 50 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 70.00 | in 111110 | from 0.00,1.00
+rect 3-1 o1.5 triangle bevel hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 47 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 68.50 | in 011110 | from 0.00,1.00
+closed 3-1 o1.5 triangle bevel hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 47 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 68.50 | in 011110 | from 0.00,1.00
+rect 3-1 o1.5 triangle round hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 44 bez 3 flags 0 | -1.00 -1.00 11.00 11.00 | area 69.34 | in 011110 | from 0.00,1.00
+closed 3-1 o1.5 triangle round hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 44 bez 3 flags 0 | -1.00 -1.00 11.00 11.00 | area 69.34 | in 011110 | from 0.00,1.00
+closed 3-1 o0              hr 00000000 close 00000000 mode 1 fig 5 (hollow 0 open 5) lines 34 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 60.00 | in 001011 | from 0.00,1.00
+line20 3-1 rnd/tri/sq      hr 00000000 close 00000000 mode 1 fig 4 (hollow 0 open 4) lines 24 bez 2 flags 0 | -1.00 -1.00 21.00 1.00 | area 42.56 | in 010011 | from 0.00,1.00
+line18 3-1 rnd/tri/sq      hr 00000000 close 00000000 mode 1 fig 4 (hollow 0 open 4) lines 24 bez 2 flags 0 | -1.00 -1.00 19.00 1.00 | area 38.56 | in 010000 | from 0.00,1.00
+line20 1-3 rnd/tri/sq      hr 00000000 close 00000000 mode 1 fig 4 (hollow 0 open 4) lines 25 bez 2 flags 0 | -1.00 -1.00 19.00 1.00 | area 23.56 | in 010000 | from 0.00,1.00
+line18 1-3 rnd/tri/sq      hr 00000000 close 00000000 mode 1 fig 4 (hollow 0 open 4) lines 24 bez 2 flags 0 | -1.00 -1.00 19.00 1.00 | area 22.56 | in 010000 | from 0.00,1.00
+line19 1-3 rnd/tri/sq      hr 00000000 close 00000000 mode 1 fig 4 (hollow 0 open 4) lines 25 bez 2 flags 0 | -1.00 -1.00 19.00 1.00 | area 23.56 | in 010000 | from 0.00,1.00
+line20 DASH rnd/tri/sq     hr 00000000 close 00000000 mode 1 fig 4 (hollow 0 open 4) lines 24 bez 2 flags 0 | -1.00 -1.00 21.00 1.00 | area 34.56 | in 010011 | from 0.00,1.00
+line20 DOT rnd/tri/sq      hr 00000000 close 00000000 mode 1 fig 7 (hollow 0 open 7) lines 46 bez 2 flags 0 | -1.00 -1.00 21.00 1.00 | area 22.56 | in 010011 | from 0.00,1.00
+line20 DOT flat/flat/sq    hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 42 bez 0 flags 0 | 0.00 -1.00 20.00 1.00 | area 20.00 | in 000000 | from 0.00,1.00
+line20 DASH flat/flat/sq   hr 00000000 close 00000000 mode 1 fig 3 (hollow 0 open 3) lines 20 bez 0 flags 0 | 0.00 -1.00 20.00 1.00 | area 32.00 | in 000000 | from 0.00,1.00
+line20 DASH o4 rnd/tri/sq  hr 00000000 close 00000000 mode 1 fig 4 (hollow 0 open 4) lines 24 bez 2 flags 0 | -1.00 -1.00 21.00 1.00 | area 34.56 | in 010011 | from 0.00,1.00
+line20 DASH o2 rnd/tri/sq  hr 00000000 close 00000000 mode 1 fig 5 (hollow 0 open 5) lines 30 bez 2 flags 0 | -1.00 -1.00 21.00 1.00 | area 30.56 | in 010011 | from 0.00,1.00
+closed 3-1 o0.0 sq         hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 56 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 80.00 | in 111111 | from 0.00,1.00
+closed 3-1 o0.5 sq         hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 60 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 79.00 | in 111111 | from 0.00,1.00
+closed 3-1 o1.0 sq         hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 56 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 80.00 | in 111111 | from 0.00,1.00
+closed 3-1 o1.5 sq         hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 60 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 79.00 | in 111110 | from 0.00,1.00
+closed 3-1 o2.0 sq         hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 56 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 80.00 | in 111111 | from 0.00,1.00
+closed 3-1 o2.5 sq         hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 60 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 79.00 | in 111111 | from 0.00,1.00
+closed 3-1 o3.0 sq         hr 00000000 close 00000000 mode 1 fig 7 (hollow 0 open 7) lines 64 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 80.00 | in 111111 | from 0.00,1.00
+closed 3-1 o3.5 sq         hr 00000000 close 00000000 mode 1 fig 5 (hollow 0 open 5) lines 58 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 79.00 | in 001111 | from 1.00,1.00
+closed 3-1 o4.0 sq         hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 56 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 80.00 | in 111111 | from 0.00,1.00
+closed DOT sq              hr 00000000 close 00000000 mode 1 fig 11 (hollow 0 open 11) lines 82 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 40.00 | in 111111 | from 0.00,1.00
+closed DOT o1 sq           hr 00000000 close 00000000 mode 1 fig 10 (hollow 0 open 10) lines 80 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 40.00 | in 000000 | from 2.00,1.00
+line20 DASHDOT o0 r/t/s    hr 00000000 close 00000000 mode 1 fig 5 (hollow 0 open 5) lines 30 bez 2 flags 0 | -1.00 -1.00 21.00 1.00 | area 30.56 | in 010011 | from 0.00,1.00
+line20 DASHDOT o1 r/t/s    hr 00000000 close 00000000 mode 1 fig 5 (hollow 0 open 5) lines 33 bez 2 flags 0 | -1.00 -1.00 19.00 1.00 | area 27.56 | in 010000 | from 0.00,1.00
+line20 DASHDOT o2 r/t/s    hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 38 bez 2 flags 0 | -1.00 -1.00 21.00 1.00 | area 26.56 | in 010011 | from 0.00,1.00
+line20 DASHDOT o3 r/t/s    hr 00000000 close 00000000 mode 1 fig 4 (hollow 0 open 4) lines 31 bez 0 flags 0 | 1.00 -1.00 21.00 1.00 | area 27.00 | in 000011 | from 2.00,1.00
+line20 DASHDOT o4 r/t/s    hr 00000000 close 00000000 mode 1 fig 4 (hollow 0 open 4) lines 31 bez 0 flags 0 | -1.00 -1.00 21.00 1.00 | area 31.00 | in 110011 | from 0.00,1.00
+line20 DASHDOT o5 r/t/s    hr 00000000 close 00000000 mode 1 fig 3 (hollow 0 open 3) lines 24 bez 0 flags 0 | 1.00 -1.00 19.00 1.00 | area 28.00 | in 000000 | from 2.00,1.00
+line20 DASHDOT o6 r/t/s    hr 00000000 close 00000000 mode 1 fig 5 (hollow 0 open 5) lines 30 bez 2 flags 0 | -1.00 -1.00 21.00 1.00 | area 30.56 | in 010011 | from 0.00,1.00
+line20 1-2-3 o-2 r/t/s     hr 00000000 close 00000000 mode 1 fig 3 (hollow 0 open 3) lines 23 bez 0 flags 0 | 3.00 -1.00 21.00 1.00 | area 31.00 | in 000011 | from 4.00,1.00
+line20 1-2-3 o-1 r/t/s     hr 00000000 close 00000000 mode 1 fig 3 (hollow 0 open 3) lines 23 bez 0 flags 0 | 1.00 -1.00 21.00 1.00 | area 35.00 | in 000011 | from 2.00,1.00
+line20 1-2-3 o0 r/t/s      hr 00000000 close 00000000 mode 1 fig 4 (hollow 0 open 4) lines 25 bez 2 flags 0 | -1.00 -1.00 19.00 1.00 | area 35.56 | in 010000 | from 0.00,1.00
+line20 1-2-3 o1 r/t/s      hr 00000000 close 00000000 mode 1 fig 4 (hollow 0 open 4) lines 25 bez 2 flags 0 | -1.00 -1.00 17.00 1.00 | area 31.56 | in 010000 | from 0.00,1.00
+line20 1-2-3 o2 r/t/s      hr 00000000 close 00000000 mode 1 fig 3 (hollow 0 open 3) lines 21 bez 0 flags 0 | 1.00 -1.00 21.00 1.00 | area 31.00 | in 000011 | from 2.00,1.00
+line20 1-2-3 o3 r/t/s      hr 00000000 close 00000000 mode 1 fig 3 (hollow 0 open 3) lines 23 bez 0 flags 0 | -1.00 -1.00 21.00 1.00 | area 35.00 | in 110011 | from 0.00,1.00
+line20 1-2-3 o4 r/t/s      hr 00000000 close 00000000 mode 1 fig 4 (hollow 0 open 4) lines 25 bez 2 flags 0 | -1.00 -1.00 19.00 1.00 | area 31.56 | in 010000 | from 0.00,1.00
+line20 1-2-3 o5 r/t/s      hr 00000000 close 00000000 mode 1 fig 5 (hollow 0 open 5) lines 30 bez 2 flags 0 | -1.00 -1.00 21.00 1.00 | area 30.56 | in 010011 | from 0.00,1.00
+line20 1-2-3 o6 r/t/s      hr 00000000 close 00000000 mode 1 fig 5 (hollow 0 open 5) lines 32 bez 2 flags 0 | -1.00 -1.00 21.00 1.00 | area 30.56 | in 010011 | from 0.00,1.00
+line20 1-2-3 o7 r/t/s      hr 00000000 close 00000000 mode 1 fig 3 (hollow 0 open 3) lines 23 bez 0 flags 0 | -1.00 -1.00 21.00 1.00 | area 31.00 | in 110011 | from 0.00,1.00
+closed 100-1 o1 sq         hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 26 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 80.00 | in 111111 | from 0.00,1.00
+closed 3-1 o0 flat end     hr 00000000 close 00000000 mode 1 fig 5 (hollow 0 open 5) lines 34 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 60.00 | in 001011 | from 0.00,1.00
+closed 3-1 o3 flat end     hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 38 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 60.00 | in 001101 | from 0.00,1.00
+closed 3-1 o0 square end   hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 56 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 80.00 | in 111111 | from 0.00,1.00
+closed 3-1 o3 square end   hr 00000000 close 00000000 mode 1 fig 7 (hollow 0 open 7) lines 64 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 80.00 | in 111111 | from 0.00,1.00
+closed 3-1 o0 round end    hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 26 bez 20 flags 0 | -1.00 -1.00 11.00 11.00 | area 75.61 | in 011011 | from 0.00,1.00
+closed 3-1 o3 round end    hr 00000000 close 00000000 mode 1 fig 7 (hollow 0 open 7) lines 28 bez 24 flags 0 | -1.00 -1.00 11.00 11.00 | area 75.61 | in 011101 | from 0.00,1.00
+closed 3-1 o0 triangle end hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 46 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 70.00 | in 011011 | from 0.00,1.00
+closed 3-1 o3 triangle end hr 00000000 close 00000000 mode 1 fig 7 (hollow 0 open 7) lines 52 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 70.00 | in 011101 | from 0.00,1.00
 path not closed            hr 88990001 close 00000000 mode 0 fig 0 (hollow 0 open 0) lines 0 bez 0 flags 0 | inf inf 340282346638528859811704183484516925440.00 340282346638528859811704183484516925440.00 | area 0.00

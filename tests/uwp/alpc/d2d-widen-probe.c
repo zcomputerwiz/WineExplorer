@@ -145,6 +145,65 @@ int main(void)
     st = stroke(0, 0, 0, 10, D2D1_DASH_STYLE_DASH, 1); show("line 2 dash offset 1", G(p), 2, st, NULL, NULL, 0);
     st = stroke(0, 0, 0, 10, D2D1_DASH_STYLE_DOT, 0); show("line 2 dot", G(p), 2, st, NULL, NULL, 0);
     show("rect 2 dash", G(rect), 2, stroke(0, 0, 0, 10, D2D1_DASH_STYLE_DASH, 0), NULL, NULL, 0);
+    /* dashes where a closed figure begins inside of one, and at the end of an open line; the points tell joins and caps */
+    {
+        static const float d31[] = {3, 1}, d13[] = {1, 3};
+        static const D2D1_POINT_2F corner[] = {{-0.9f,-0.9f},{-0.5f,-0.5f},{0.5f,0.5f},{-0.9f,0.5f},{0.5f,-0.9f},{10.9f,10.9f}},
+                square[] = {{0,0},{10,0},{10,10},{0,10}}, ends[] = {{-0.9f,0.9f},{-0.9f,0},{20.9f,0.9f},{20.9f,0.8f},{20.5f,0},{20.9f,0}}, l19[] = {{0,0},{19,0}}, l18[] = {{0,0},{18,0}},
+                curve_ends[] = {{0,0},{20,0},{20,20},{0,20}};
+        D2D1_STROKE_STYLE_PROPERTIES q = { 0, 0, 0, 0, 10, D2D1_DASH_STYLE_CUSTOM, 1.5f };
+        ID2D1StrokeStyle *c; int k, j;
+        for (k = 0; k < 4; k++) for (j = 0; j < 3; j++)
+        {
+            q.dashCap = k; q.lineJoin = j; q.startCap = q.endCap = 0; q.dashOffset = 1.5f;
+            ID2D1Factory_CreateStrokeStyle(factory, &q, d31, 2, &c);
+            sprintf(name, "rect 3-1 o1.5 %s %s", caps[k], joins[j]); show(name, G(rect), 2, c, NULL, corner, 6);
+            p = lines(square, 4, D2D1_FIGURE_END_CLOSED, 0);
+            sprintf(name, "closed 3-1 o1.5 %s %s", caps[k], joins[j]); show(name, G(p), 2, c, NULL, corner, 6);
+        }
+        q.dashCap = 0; q.lineJoin = 0; q.dashOffset = 0; ID2D1Factory_CreateStrokeStyle(factory, &q, d31, 2, &c); show("closed 3-1 o0", G(p), 2, c, NULL, corner, 6);
+        q.startCap = 2; q.endCap = 3; q.dashCap = 1; q.dashOffset = 0;   /* round, triangle, square */
+        ID2D1Factory_CreateStrokeStyle(factory, &q, d31, 2, &c);
+        p = lines(one, 2, D2D1_FIGURE_END_OPEN, 0); show("line20 3-1 rnd/tri/sq", G(p), 2, c, NULL, ends, 6);
+        p = lines(l18, 2, D2D1_FIGURE_END_OPEN, 0); show("line18 3-1 rnd/tri/sq", G(p), 2, c, NULL, ends, 6);
+        ID2D1Factory_CreateStrokeStyle(factory, &q, d13, 2, &c);
+        p = lines(one, 2, D2D1_FIGURE_END_OPEN, 0); show("line20 1-3 rnd/tri/sq", G(p), 2, c, NULL, ends, 6);
+        p = lines(l18, 2, D2D1_FIGURE_END_OPEN, 0); show("line18 1-3 rnd/tri/sq", G(p), 2, c, NULL, ends, 6);
+        p = lines(l19, 2, D2D1_FIGURE_END_OPEN, 0); show("line19 1-3 rnd/tri/sq", G(p), 2, c, NULL, ends, 6);
+        q.dashStyle = D2D1_DASH_STYLE_DASH; ID2D1Factory_CreateStrokeStyle(factory, &q, NULL, 0, &c);
+        p = lines(one, 2, D2D1_FIGURE_END_OPEN, 0); show("line20 DASH rnd/tri/sq", G(p), 2, c, NULL, ends, 6);
+        q.dashStyle = D2D1_DASH_STYLE_DOT; ID2D1Factory_CreateStrokeStyle(factory, &q, NULL, 0, &c);
+        show("line20 DOT rnd/tri/sq", G(p), 2, c, NULL, ends, 6);
+        q.startCap = q.endCap = 0; ID2D1Factory_CreateStrokeStyle(factory, &q, NULL, 0, &c); show("line20 DOT flat/flat/sq", G(p), 2, c, NULL, ends, 6);
+        q.dashStyle = D2D1_DASH_STYLE_DASH; ID2D1Factory_CreateStrokeStyle(factory, &q, NULL, 0, &c); show("line20 DASH flat/flat/sq", G(p), 2, c, NULL, ends, 6);
+        q.dashOffset = 4; q.dashStyle = D2D1_DASH_STYLE_DASH; q.startCap = 2; q.endCap = 3; ID2D1Factory_CreateStrokeStyle(factory, &q, NULL, 0, &c); show("line20 DASH o4 rnd/tri/sq", G(p), 2, c, NULL, ends, 6);
+        q.dashOffset = 2; ID2D1Factory_CreateStrokeStyle(factory, &q, NULL, 0, &c); show("line20 DASH o2 rnd/tri/sq", G(p), 2, c, NULL, ends, 6);
+        /* the boundary of a dash exactly at the corner where a closed figure begins; square caps of dashes, and round ones of the line, which no closed figure has */
+        p = lines(square, 4, D2D1_FIGURE_END_CLOSED, 0);
+        q.dashStyle = D2D1_DASH_STYLE_CUSTOM; q.startCap = q.endCap = 2; q.dashCap = 1;
+        for (k = 0; k <= 8; k += 1)
+        {
+            q.dashOffset = k * 0.5f; ID2D1Factory_CreateStrokeStyle(factory, &q, d31, 2, &c);
+            sprintf(name, "closed 3-1 o%.1f sq", k * 0.5f); show(name, G(p), 2, c, NULL, corner, 6);
+        }
+        q.dashStyle = D2D1_DASH_STYLE_DOT; q.dashOffset = 0; ID2D1Factory_CreateStrokeStyle(factory, &q, NULL, 0, &c); show("closed DOT sq", G(p), 2, c, NULL, corner, 6);
+        q.dashOffset = 1; ID2D1Factory_CreateStrokeStyle(factory, &q, NULL, 0, &c); show("closed DOT o1 sq", G(p), 2, c, NULL, corner, 6);
+        /* an offset that ends with a gap inside of the pattern, and patterns of an odd length */
+        p = lines(one, 2, D2D1_FIGURE_END_OPEN, 0); q.startCap = 2; q.endCap = 3;
+        q.dashStyle = D2D1_DASH_STYLE_DASH_DOT;
+        for (k = 0; k <= 6; k++) { q.dashOffset = k; ID2D1Factory_CreateStrokeStyle(factory, &q, NULL, 0, &c); sprintf(name, "line20 DASHDOT o%d r/t/s", k); show(name, G(p), 2, c, NULL, ends, 6); }
+        { static const float d123[] = {1, 2, 3}; q.dashStyle = D2D1_DASH_STYLE_CUSTOM;
+          for (k = -2; k <= 7; k++) { q.dashOffset = k; ID2D1Factory_CreateStrokeStyle(factory, &q, d123, 3, &c); sprintf(name, "line20 1-2-3 o%d r/t/s", k); show(name, G(p), 2, c, NULL, ends, 6); } }
+        { static const float whole[] = {100, 1}; q.dashOffset = 1; q.dashCap = 1; ID2D1Factory_CreateStrokeStyle(factory, &q, whole, 2, &c);
+          p = lines(square, 4, D2D1_FIGURE_END_CLOSED, 0); show("closed 100-1 o1 sq", G(p), 2, c, NULL, corner, 6); }
+        /* a dash of no length at the corner, and one that ends there */
+        p = lines(square, 4, D2D1_FIGURE_END_CLOSED, 0); q.dashStyle = D2D1_DASH_STYLE_CUSTOM; q.startCap = q.endCap = 0; q.lineJoin = 0;
+        for (k = 0; k < 4; k++) for (j = 0; j < 2; j++)
+        {
+            q.dashCap = k; q.dashOffset = j ? 3 : 0; ID2D1Factory_CreateStrokeStyle(factory, &q, d31, 2, &c);
+            sprintf(name, "closed 3-1 o%d %s end", j ? 3 : 0, caps[k]); show(name, G(p), 2, c, NULL, corner, 6);
+        }
+    }
     ID2D1Factory_CreatePathGeometry(factory, &p); show("path not closed", G(p), 2, NULL, NULL, NULL, 0);
     return 0;
 }
