@@ -13,7 +13,7 @@ export WINEPREFIX="$HOME/.wine"
 export WEX_SKEL_PFX="$FIXTURE/skel/.wine"
 mkdir -p "$HOME" "$WINEPREFIX/drive_c"
 . "$SCRIPT_DIR/wine-explorer-session-common.sh"
-export WEX_SHELL_RESTART_DELAY=0 WEX_SHELL_WAIT=0.1 WEX_SHELL_MARKER_WAIT=3
+export WEX_SHELL_RESTART_DELAY=0 WEX_SHELL_WAIT=0.1
 MARKER="$(wex_session_ending_marker)"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -65,20 +65,73 @@ rc=0; wex_run_shell "$FIXTURE/shell_logoff" > "$FIXTURE/out" 2>&1 || rc=$?
 [ "$(runs)" = 1 ] || fail "with the session: $(runs) starts, not 1"
 echo 'ends_with_the_session=PASS'
 
-# Log Off without logind: the shell ends first and wineboot leaves the marker a moment later (within the grace time)
-reset
-cat > "$FIXTURE/shell_late" <<SH
+# Log Off without logind: the shell starts wineboot and ends first, and wineboot leaves the marker once it has loaded,
+# which takes long on a slow disk (longer than any short fixed time). The stand-in for wineboot has its command line and
+# leaves the marker after $WINEBOOT_TAKES seconds; "refused" ends without it.
+cat > "$FIXTURE/wineboot" <<'SH'
+#!/bin/bash
+sleep "$1"
+[ "$2" = refused ] || touch "$3"
+sleep 0.3
+SH
+cat > "$FIXTURE/shell_logoff_slow" <<SH
 #!/bin/bash
 d=\$(dirname "\$0")
 echo run >> "\$d/runs"
-( sleep 0.6; touch "$MARKER" ) &
+[ "\$(wc -l < "\$d/runs")" -lt 2 ] || { touch "$MARKER"; exit 0; }
+WINEPREFIX=\${WINEBOOT_PREFIX:-\$WINEPREFIX} bash -c 'exec -a "C:\\\\windows\\\\system32\\\\wineboot.exe --end-session --force --shutdown" bash "\$@"' _ \\
+    "\$d/wineboot" "\$WINEBOOT_TAKES" "\${WINEBOOT_ENDS:-well}" "$MARKER" &
+# (CreateProcess returns once the new process is there)
+until pgrep -f 'wineboot.exe --end-session' > /dev/null; do sleep 0.05; done
 exit 0
 SH
-chmod +x "$FIXTURE/shell_late"
-WEX_SHELL_MARKER_WAIT=20 wex_run_shell "$FIXTURE/shell_late" > "$FIXTURE/out" 2>&1 || true
-[ "$(runs)" = 1 ] || fail "late marker: $(runs) starts, not 1"
-grep -q 'with the session' "$FIXTURE/out" || fail 'late marker: the session did not end with it'
-echo 'late_marker_is_waited_for=PASS'
+chmod +x "$FIXTURE/shell_logoff_slow"
+reset; start=$SECONDS
+WINEBOOT_TAKES=8 wex_run_shell "$FIXTURE/shell_logoff_slow" > "$FIXTURE/out" 2>&1 || true
+[ "$(runs)" = 1 ] || fail "a slow Log Off: $(runs) starts, not 1"
+grep -q 'with the session' "$FIXTURE/out" || fail 'a slow Log Off: the session did not end with it'
+[ $((SECONDS - start)) -ge 7 ] || fail 'a slow Log Off: the marker was not waited for'
+echo 'slow_logoff_is_waited_for=PASS'
+
+# a Log Off that wineboot gives up (a program refused): the shell is missing and comes back
+reset
+WINEBOOT_TAKES=1 WINEBOOT_ENDS=refused wex_run_shell "$FIXTURE/shell_logoff_slow" > "$FIXTURE/out" 2>&1 || true
+[ "$(runs)" = 2 ] || fail "a refused Log Off: $(runs) starts, not 2"
+echo 'refused_logoff_restarts=PASS'
+
+# a Log Off of another prefix is not this session's
+reset; start=$SECONDS
+WINEBOOT_PREFIX="$FIXTURE/other-prefix" WINEBOOT_TAKES=8 WINEBOOT_ENDS=refused \
+    wex_run_shell "$FIXTURE/shell_logoff_slow" > "$FIXTURE/out" 2>&1 || true
+[ "$(runs)" = 2 ] || fail "another prefix's Log Off: $(runs) starts, not 2"
+[ $((SECONDS - start)) -lt 6 ] || fail "another prefix's Log Off was waited for"
+pkill -f 'wineboot.exe --end-session' || true
+echo 'logoff_of_another_prefix=PASS'
+
+# a crash is not held up by looking for a Log Off: the shell is back after the restart delay (2 s) and little more
+reset
+cat > "$FIXTURE/shell_crash" <<SH
+#!/bin/bash
+d=\$(dirname "\$0")
+echo run >> "\$d/runs"
+date +%s%N >> "\$d/times"
+[ "\$(wc -l < "\$d/runs")" -ge 2 ] && touch "$MARKER"
+exit 0
+SH
+chmod +x "$FIXTURE/shell_crash"; rm -f "$FIXTURE/times"
+WEX_SHELL_RESTART_DELAY=2 wex_run_shell "$FIXTURE/shell_crash" > "$FIXTURE/out" 2>&1 || true
+[ "$(runs)" = 2 ] || fail "a crash: $(runs) starts, not 2"
+gap=$(awk 'NR == 1 { a = $1 } NR == 2 { printf "%d", ($1 - a) / 1000000 }' "$FIXTURE/times")
+[ "$gap" -lt 4000 ] || fail "a crash: the shell came back after $gap ms"
+echo "crash_restarts_quickly=PASS ($gap ms)"
+
+# the session's end begins during the restart delay: no new shell
+reset
+( sleep 1; touch "$MARKER" ) &
+WEX_SHELL_RESTART_DELAY=2 wex_run_shell "$FIXTURE/shell" > "$FIXTURE/out" 2>&1 || true
+wait
+[ "$(runs)" = 1 ] || fail "the end during the delay: $(runs) starts, not 1"
+echo 'end_during_the_delay=PASS'
 
 # a stale marker from an earlier session is removed at the start: a crash is then restarted
 reset; touch "$MARKER"

@@ -534,7 +534,7 @@ logon()   # logon [LAUNCHER]: the session; what it started is in /home/$USR/star
     rm -f "/home/$USR/started"
     timeout 60 runuser -u "$USR" -- env -i HOME="/home/$USR" USER="$USR" PATH=/usr/bin:/bin WINE="$L/wine" WEX_WINESERVER="$L/wineserver" \
         WIDTH=800 HEIGHT=600 WEX_SYSRUN="${1:-$SYSRUN}" WEX_BOOTMODE_HELPER="$L/bootmode" WEX_LIB_DIR="$L/lib" \
-        WEX_MACHINE_ROOT="$M" WEX_THEME_DATA_DIR=/nonexistent WEX_SHELL_PGREP=/bin/false WEX_SHELL_MARKER_WAIT=1 \
+        WEX_MACHINE_ROOT="$M" WEX_THEME_DATA_DIR=/nonexistent WEX_SHELL_PGREP=/bin/false \
         WEX_SHELL_RESTART_DELAY=0 WEX_SHELL_RESTARTS=2 WEX_SHELL_WAIT=0.1 bash "$L/wine-explorer-session.sh" </dev/null || true
     pkill -u "$USR" || true   # the session's policy refresh, which waits for a shell in the background
 }

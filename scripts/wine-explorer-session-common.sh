@@ -267,17 +267,34 @@ wex_shell_running()
     return 1
 }
 
+# Whether a Log Off or a shutdown of this prefix is under way: wineboot with --end-session or --kill, which ExitWindowsEx
+# starts. ExitWindowsEx returns only once that process is there (CreateProcess waits for it), so a shell that ends right
+# after it, as msgina's Log Off without logind does, always leaves a wineboot to be seen, however long it then takes to
+# load and to leave the marker.
+wex_session_end_running()
+{
+    local pid env_prefix
+    for pid in $(pgrep -u "$(id -u)" -f 'wineboot(\.exe)?["'\'']? (.* )?--(end-session|kill)( |$)' 2>/dev/null); do
+        # one whose environment cannot be read (an elevated program's) counts: it is no other prefix's as far as we know
+        env_prefix=$( { tr '\0' '\n' < "/proc/$pid/environ" | sed -n 's/^WINEPREFIX=//p' | head -1; } 2>/dev/null ) || true
+        if [ -r "/proc/$pid/environ" ] && [ "${env_prefix:-$HOME/.wine}" != "$WINEPREFIX" ]; then continue; fi
+        return 0
+    done
+    return 1
+}
+
 # Runs the shell as Winlogon does: when it ends while the session lives, it is started again (AutoRestartShell).
 #   wex_run_shell COMMAND...
 # A shell that ended with the session (Log Off, shutdown) ends the session too: wineboot leaves the marker file
 # (wex_session_ending_marker) before it ends one, and the launcher's exit status cannot tell the two apart (it is 0
-# after a kill -9 as well). The shell ending without the marker is restarted after WEX_SHELL_RESTART_DELAY (2) seconds,
+# after a kill -9 as well). While a wineboot that ends the session runs (wex_session_end_running) its marker is waited for,
+# on a slow computer as long as it takes. The shell ending without either is restarted after WEX_SHELL_RESTART_DELAY (2) seconds,
 # but not while another shell of the account runs (it waits for that to end). Crash loop guard: no more than
 # WEX_SHELL_RESTARTS (3) restarts in WEX_SHELL_RESTART_WINDOW (60) seconds, then the session ends. A TERM, HUP or INT
 # to the session is passed to the shell and ends the session.
 wex_run_shell()
 {
-    local child= rc stopping=0 i now marker max=${WEX_SHELL_RESTARTS:-3} window=${WEX_SHELL_RESTART_WINDOW:-60}
+    local child= rc stopping=0 i now marker waited max=${WEX_SHELL_RESTARTS:-3} window=${WEX_SHELL_RESTART_WINDOW:-60}
     local -a times=() kept=()
     marker=$(wex_session_ending_marker)
     trap 'stopping=1; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null || true' TERM HUP INT
@@ -290,10 +307,12 @@ wex_run_shell()
         child=
         [ "$stopping" = 0 ] || { trap - TERM HUP INT; return "$rc"; }
         # Log Off without logind ends the shell at once after starting wineboot (msgina: ExitWindowsEx, then ExitProcess),
-        # and wineboot takes a moment to leave the marker: give it WEX_SHELL_MARKER_WAIT tenths of a second
-        for i in $(seq "${WEX_SHELL_MARKER_WAIT:-40}"); do [ -e "$marker" ] && break; sleep 0.1; done
+        # which leaves the marker when it has loaded. One that ends without it was refused, or failed: then the shell is
+        # missing, as after a crash
+        waited=$SECONDS
+        while [ ! -e "$marker" ] && [ "$stopping" = 0 ] && wex_session_end_running; do sleep 0.1; done
         if [ -e "$marker" ]; then
-            echo "The shell ended (status $rc) with the session (the marker was there after $((i / 10)).$((i % 10)) s)."
+            echo "The shell ended (status $rc) with the session (the marker was there after $((SECONDS - waited)) s)."
             trap - TERM HUP INT; return "$rc"
         fi
         if [ "$(wex_auto_restart_shell)" != 1 ]; then
@@ -315,5 +334,11 @@ wex_run_shell()
         times+=("$now")
         echo "The shell ended (status $rc) while the session runs; starting it again in ${WEX_SHELL_RESTART_DELAY:-2} s (AutoRestartShell)."
         sleep "${WEX_SHELL_RESTART_DELAY:-2}"
+        # the session can have begun to end meanwhile (logind's TERM reaches the shell and this script one after the other)
+        while [ ! -e "$marker" ] && [ "$stopping" = 0 ] && wex_session_end_running; do sleep 0.1; done
+        if [ "$stopping" != 0 ] || [ -e "$marker" ]; then
+            echo "The session ends; the shell is not started again."
+            trap - TERM HUP INT; return "$rc"
+        fi
     done
 }
