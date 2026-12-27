@@ -4,6 +4,7 @@
  * it calls. test_copydirs.py builds and runs it. With the argument "copy" the stage really copies, to /target of a root of its own, over
  * what lies there; only the mounts and the screen are stand-ins then. */
 #include "textsetup.h"
+#include "liveuser.h"
 #include "previous.h"
 #include <setjmp.h>
 #include <stdarg.h>
@@ -111,6 +112,12 @@ static DeleteResult fake_delete(const char *name)
 #define remove_new_system_part(root) (!really || remove_new_system_part(root))
 #define start_new_system(root) (!really || start_new_system(root))
 
+/* what the live system leaves (liveuser.c, whose test is test-live-account.sh): both parts have to be asked for */
+static int live_parts;
+static void fake_live(const char *root) { live_parts += !strcmp(root, "/target"); }
+#define remove_live_files(root) fake_live(root)
+#define remove_live_account(root) fake_live(root)
+
 #define system fake_system
 #define mkdir fake_mkdir
 #define sleep fake_sleep
@@ -175,8 +182,8 @@ static int check_old(const char *name, bool has_room, bool can_move, SetupStage 
     return !ok;
 }
 
-/* what Setup deletes after the copy: the live system's user and files, but nobody's on a partition that was not formatted */
-static int check_deleted(const char *name, int format_choice, bool deleted)
+/* what Setup deletes after the copy: the live system's account and files, and no home folder; screens.c itself deletes neither */
+static int check_deleted(const char *name, int format_choice)
 {
     static SetupState state;
     bool ok;
@@ -185,12 +192,13 @@ static int check_deleted(const char *name, int format_choice, bool deleted)
     strcpy(state.target_part, "/dev/null");
     state.format_choice = format_choice;
     home_deleted = setup_deleted = false;
+    live_parts = 0;
     if (!access("/target", F_OK)) {   /* screen_init writes there by itself, too */
         printf("SKIP %s: this computer has a /target\n", name);
         return 0;
     }
     if (!setjmp(copying)) screen_init(&state);
-    ok = home_deleted == deleted && setup_deleted == deleted;
+    ok = !home_deleted && !setup_deleted && live_parts == 2;
     printf("%s %s\n", ok ? "PASS" : "FAIL", name);
     return !ok;
 }
@@ -269,7 +277,7 @@ int main(int argc, char **argv)
     failed |= check_old("an old system goes before the EFI partition is mounted", true, true, STAGE_COPY, true, NULL);
     failed |= check_old("no room for two: said, and nothing is moved", false, true, STAGE_QUIT, false, "has 7000 MB of free space");
     failed |= check_old("it cannot be moved", true, false, STAGE_QUIT, true, "unable to move the old system");
-    failed |= check_deleted("a formatted partition loses the live user's home", 0, true);
-    failed |= check_deleted("a kept partition keeps /home/wineuser and /setup", 2, false);
+    failed |= check_deleted("a formatted partition loses what the live system left", 0);
+    failed |= check_deleted("a kept partition too, and keeps /home/wineuser", 2);
     return failed;
 }
