@@ -211,10 +211,15 @@ static int may_drop_file( const struct work *w, const struct wexprot_record *rec
 /* has the shadow entry changed since this protector last opened? Unknown (no entry now or then) is no */
 static int stamp_differs( const struct protect *ctx, const struct wexprot_protector *prot )
 {
+    struct protect now = *ctx;
     uint8_t stamp[STAMP_SIZE];
 
     if (!ctx->digest || sodium_is_zero( prot->payload + OFF_STAMP, STAMP_SIZE )) return 0;
     make_stamp( ctx, prot->payload + OFF_SALT, stamp );
+    if (!memcmp( stamp, prot->payload + OFF_STAMP, STAMP_SIZE )) return 0;
+    /* or is this logon the older one? The password was reset after its check, and a faster logon with the new one has made this protector */
+    if (!(now.digest = ctx->digest_now)) return 1;
+    make_stamp( &now, prot->payload + OFF_SALT, stamp );
     return memcmp( stamp, prot->payload + OFF_STAMP, STAMP_SIZE ) != 0;
 }
 

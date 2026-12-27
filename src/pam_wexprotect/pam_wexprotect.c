@@ -134,6 +134,8 @@ struct job
     struct account account;
     uint8_t        digest[PROTECT_DIGEST_SIZE];
     int            have_digest;
+    uint8_t        stamp[PROTECT_DIGEST_SIZE];  /* the same of the time of the password check (keep_stamp) */
+    int            have_stamp;
     int            blank;         /* the account has no password: the shadow field is there and empty */
     enum protect_automatic automatic;
     unsigned int   used_ms;       /* of the deadline and the budget, before the child */
@@ -235,7 +237,8 @@ static void __attribute__((noreturn)) run_child( struct job *job, pid_t parent )
     struct protect ctx =
     {
         .sid = job->account.sid, .sid_len = job->account.sid_len, .name = job->account.sid_name,
-        .digest = job->have_digest ? job->digest : NULL, .budget_ms = BUDGET_MS - job->used_ms,
+        .digest = job->have_stamp ? job->stamp : job->have_digest ? job->digest : NULL,
+        .digest_now = job->have_stamp && job->have_digest ? job->digest : NULL, .budget_ms = BUDGET_MS - job->used_ms,
         .automatic = job->automatic, .changes_unseen = job->changes_unseen,
         .add_key = child_add_key, .remove_keys = child_remove_keys, .log = child_log, .arg = job,
         .domain = job->account.domain, .get_key = child_get_key, .keep_kek = child_keep_kek, .recover = child_recover,
@@ -478,8 +481,8 @@ EXPORT int pam_sm_open_session( pam_handle_t *pamh, int flags, int argc, const c
         job.password = password;
         if (!job.account.domain && pam_get_data( pamh, STAMP, &stamp ) == PAM_SUCCESS && stamp)
         {
-            memcpy( job.digest, stamp, sizeof(job.digest) );
-            job.have_digest = 1;
+            memcpy( job.stamp, stamp, sizeof(job.stamp) );
+            job.have_stamp = 1;
         }
         job.ccache = pam_getenv( pamh, "KRB5CCNAME" );
         asked = now_ms();

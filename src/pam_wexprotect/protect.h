@@ -61,6 +61,7 @@ struct protect
     size_t         sid_len;
     const char    *name;           /* the file's: the SID as a string */
     const uint8_t *digest;         /* protect_shadow_digest of the shadow entry, or NULL when it cannot be read */
+    const uint8_t *digest_now;     /* at a logon whose DIGEST is of the password check: of the entry as it is now; NULL: the same */
     enum protect_automatic automatic;  /* for protect_logon */
     unsigned int   opslimit;       /* 0: the defaults above */
     unsigned int   memlimit;
