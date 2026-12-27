@@ -75,6 +75,10 @@ void startprograms_count_launch(const WCHAR *path);
 void startprograms_remove_from_list(const WCHAR *path);
 void startprograms_clear_list(void);
 
+/* Newly installed programs: the shortcuts under a folder of All Programs that came in the last days and were not started yet */
+void startprograms_find_new(const WCHAR *folder, const WCHAR *const *paths, unsigned int count, BOOL *is_new);
+void startprograms_not_new(const WCHAR *path);
+
 /* a readable name for a program: shortcut name, else the file description, else the file name */
 void startprograms_title(const WCHAR *path, WCHAR *title, int len);
 

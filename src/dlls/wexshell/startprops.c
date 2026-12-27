@@ -378,9 +378,7 @@ static INT_PTR CALLBACK advanced_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM
     case WM_INITDIALOG:
         fill_tree(GetDlgItem(hwnd, IDC_STARTMENUSETTINGS));
         CheckDlgButton(hwnd, IDC_SPCUST_HOVEROPEN, g_edit.hover_open ? BST_CHECKED : BST_UNCHECKED);
-        /* Newly installed shortcut tracking and owner-drawn menu highlighting are not implemented yet. */
-        CheckDlgButton(hwnd, IDC_SPCUST_NOTIFYNEW, BST_UNCHECKED);
-        EnableWindow(GetDlgItem(hwnd, IDC_SPCUST_NOTIFYNEW), FALSE);
+        CheckDlgButton(hwnd, IDC_SPCUST_NOTIFYNEW, g_edit.notify_new_apps ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(hwnd, IDC_SPCUST_RECENT, g_edit.recent_docs ? BST_CHECKED : BST_UNCHECKED);
         return TRUE;
 
@@ -389,6 +387,10 @@ static INT_PTR CALLBACK advanced_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM
         {
         case IDC_SPCUST_HOVEROPEN:
             g_edit.hover_open = IsDlgButtonChecked(hwnd, IDC_SPCUST_HOVEROPEN) == BST_CHECKED;
+            SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
+            break;
+        case IDC_SPCUST_NOTIFYNEW:
+            g_edit.notify_new_apps = IsDlgButtonChecked(hwnd, IDC_SPCUST_NOTIFYNEW) == BST_CHECKED;
             SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
             break;
         case IDC_SPCUST_RECENT:

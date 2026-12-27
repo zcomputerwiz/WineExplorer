@@ -29,6 +29,7 @@ static const WCHAR advanced_key[] = L"Software\\Microsoft\\Windows\\CurrentVersi
 static const WCHAR pinned_key[] = L"Software\\WineExplorer\\StartMenu\\Pinned";
 static const WCHAR mfu_key[] = L"Software\\WineExplorer\\StartMenu\\Mfu";
 static const WCHAR general_key[] = L"Software\\WineExplorer\\StartMenu";
+static const WCHAR programs_key[] = L"Software\\WineExplorer\\StartMenu\\Programs";
 
 #define HIDDEN 0xffffffff
 
@@ -339,6 +340,80 @@ void startprograms_remove_from_list(const WCHAR *path)
 void startprograms_clear_list(void)
 {
     RegDeleteTreeW(HKEY_CURRENT_USER, mfu_key);
+}
+
+/* ---- newly installed programs ----
+ * The shortcuts that All Programs has had, each a value named by its path: 0, or the time when it came while it is new. The value of
+ * the folder itself says that the folder has been read once: what is in it then is not new. */
+
+#define NEW_PROGRAM_TIME (7 * 24 * 3600 * (ULONGLONG)10000000)
+
+static int __cdecl compare_paths(const void *a, const void *b)
+{
+    return wcscmp(a, b);
+}
+
+/* Which of the shortcuts under folder are new. An empty folder is taken for one that could not be read. */
+void startprograms_find_new(const WCHAR *folder, const WCHAR *const *paths, unsigned int count, BOOL *is_new)
+{
+    WCHAR root[MAX_PATH], name[MAX_PATH], (*names)[MAX_PATH];
+    DWORD index = 0, size, len;
+    ULONGLONG now, came;
+    unsigned int i;
+    BOOL first;
+    HKEY key;
+
+    memset(is_new, 0, count * sizeof(*is_new));
+    if (!count || !(names = malloc(count * sizeof(*names)))) return;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, programs_key, 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &key, NULL))
+    {
+        free(names);
+        return;
+    }
+    GetSystemTimeAsFileTime((FILETIME *)&now);
+    lstrcpynW(root, folder, MAX_PATH);
+    CharLowerW(root);
+    if ((first = RegQueryValueExW(key, root, NULL, NULL, NULL, NULL) != ERROR_SUCCESS))
+    {
+        came = 0;
+        RegSetValueExW(key, root, 0, REG_QWORD, (BYTE *)&came, sizeof(came));
+    }
+    for (i = 0; i < count; i++)
+    {
+        lstrcpynW(names[i], paths[i], MAX_PATH);
+        CharLowerW(names[i]);
+        size = sizeof(came);
+        if (RegQueryValueExW(key, names[i], NULL, NULL, (BYTE *)&came, &size))
+        {
+            came = first ? 0 : now;
+            RegSetValueExW(key, names[i], 0, REG_QWORD, (BYTE *)&came, sizeof(came));
+        }
+        is_new[i] = came && now - came < NEW_PROGRAM_TIME;
+    }
+    /* one that was removed is new when it comes back */
+    qsort(names, count, sizeof(*names), compare_paths);
+    while (len = ARRAY_SIZE(name), !RegEnumValueW(key, index, name, &len, NULL, NULL, NULL, NULL))
+    {
+        size = wcslen(root);
+        if (wcsncmp(name, root, size) || name[size] != '\\' || bsearch(name, names, count, sizeof(*names), compare_paths)) index++;
+        else if (RegDeleteValueW(key, name)) break;
+    }
+    RegCloseKey(key);
+    free(names);
+}
+
+/* a program that has been started is not new any more */
+void startprograms_not_new(const WCHAR *path)
+{
+    ULONGLONG came = 0;
+    WCHAR name[MAX_PATH];
+    HKEY key;
+
+    lstrcpynW(name, path, MAX_PATH);
+    CharLowerW(name);
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, programs_key, 0, KEY_READ | KEY_WRITE, &key)) return;
+    if (!RegQueryValueExW(key, name, NULL, NULL, NULL, NULL)) RegSetValueExW(key, name, 0, REG_QWORD, (BYTE *)&came, sizeof(came));
+    RegCloseKey(key);
 }
 
 /* ---- registered Internet / E-mail clients (Software\Clients\<category>) ---- */
