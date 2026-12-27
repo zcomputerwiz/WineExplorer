@@ -20,8 +20,7 @@
 #   gdi32:dc 3                                   the Xvfb display (no gamma ramp)
 #   uxtheme:v4 1                                 the size of an atlas part's strip (v4.c:313: 16x8 expected, 16x16), the same in batch 1264
 #   shell32:shlfileop 1                          run as root (shlfileop.c:1032)
-#   shell32:shlfolder 10                         SHOpenFolderAndSelectItems (6000 to 6039) gets REGDB_E_KEYMISSING while the server that made the prefix still
-#                                                runs, as here; 0 in every later session
+# shell32:shlfolder had 10 until batch 1274 (SHOpenFolderAndSelectItems got REGDB_E_KEYMISSING in a prefix's first session); 0 since batch 1275.
 #
 # winhttp has only its url row: winhttp:winhttp and winhttp:notification ask test.winehq.org and other servers, so their
 # counts depend on the network (22 failures and a time-out in the lab, with and without our changes); run them by hand.
@@ -150,7 +149,7 @@ shcore:shcore                    0    0
 shell32:progman_dde           0    0   serial
 shell32:shellpath                0    0   core
 shell32:shlfileop                1    1
-shell32:shlfolder                10    10
+shell32:shlfolder                 0     0
 twinapi.appcore:activities       0    0
 twinapi.appcore:capabilities     0    0
 twinapi.appcore:datatransfer     0    0

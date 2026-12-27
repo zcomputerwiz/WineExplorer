@@ -2,7 +2,7 @@
 <!-- Copyright 2026 WineExplorer contributors -->
 # Open steps: what was begun and is not finished
 
-State: 2026-12-26, batch 1275 (`de6e37e39`, Wine `5de7cb4a`).
+State: 2026-12-26, batch 1275 (`208f92052`, Wine `98168a1a`).
 
 **What this is.** Many features were built in steps. The first step shipped, and the later ones were written down in the feature's own document, where
 nobody looks again. This page is the one list of those later steps. It is for the owner, who decides what matters, and for whoever plans the next batch.
@@ -241,10 +241,10 @@ These are finished enough to be tried and are off in a shipped image. For each: 
 
 - **Missing:** steps 2 to 5 of `E1_PRODUCTION_PLAN.md`: one build switch for the product, the password check as an installed service, an image to try it on, then the
   open points and the review. Two of its limits show to users: one request at a time on the whole computer, and the two stricter prompt policies for administrators are refused (B90).
-- **Decisions:** five, in the plan's section "Decisions that are the owner's".
-- **Recommended:** step 2 needs none and can start. (1) Password check: the plain local password first (`pam_unix`); cards, fingerprints and domains later,
-  because the plan wants a further rule for them. (2) Lockout: the policy that `net accounts` and Group Policy already set, kept over a restart. (4) Administrators: the
-  group `sudo`, as everywhere else in the system. (3) The record of attempts and (5) lifting the gate: open until step 3 and the review; the documents do not settle them.
+- **Decided (owner, 2026-12-26, as recommended; the plan, "The owner's answers"):** the local password first; the same lockout as for logging on, 10 attempts and 10 minutes
+  by default; every attempt in the Security log, never the password; everyone in `sudo`, the built-in Administrator only when it is switched on. It stays off until the
+  final review is done, it has passed on an installed computer and the owner has tried it.
+- **Next:** steps 2 to 4 of the plan; none of them waits for a decision.
 
 ### Signing in with a Microsoft account (the token broker's `Broker`; OS-64)
 

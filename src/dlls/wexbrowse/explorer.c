@@ -272,8 +272,8 @@ static BOOL create_combobox_item(IShellFolder *folder, LPCITEMIDLIST child_pidl,
 
 static void update_path_box(explorer_info *info)
 {
-    COMBOBOXEXITEMW item;
-    COMBOBOXEXITEMW main_item;
+    COMBOBOXEXITEMW item = {0};
+    COMBOBOXEXITEMW main_item = {0};
     IShellFolder *desktop;
     IPersistFolder2 *persist;
     LPITEMIDLIST desktop_pidl;
@@ -333,6 +333,7 @@ static void update_path_box(explorer_info *info)
                     {
                         LPITEMIDLIST first = ILCloneFirst(next_pidl);
                         CoTaskMemFree(item.pszText);
+                        item.pszText = NULL;
                         if(!create_combobox_item(curr_folder,first,
                                                  info->icon_list,&item))
                         {
@@ -371,6 +372,21 @@ static void update_path_box(explorer_info *info)
         IEnumIDList_Release(ids);
     }
     else WARN( "Could not enumerate the desktop\n" );
+    if (!main_item.mask && info->pidl)
+    {
+        /* a folder that the desktop does not list, such as Printers and Faxes or Network Connections from the command line (B406):
+         * the box shows it, without an entry of its own */
+        IShellFolder *parent;
+        PCUITEMID_CHILD child;
+
+        main_item.iItem = -1;
+        if (SUCCEEDED(SHBindToParent(info->pidl, &IID_IShellFolder, (void **)&parent, &child)))
+        {
+            main_item.mask = CBEIF_TEXT;
+            if (!create_combobox_item(parent, child, info->icon_list, &main_item)) main_item.mask = main_item.pszText ? CBEIF_TEXT : 0;
+            IShellFolder_Release(parent);
+        }
+    }
     {
         DWORD full_addr = 1, size = sizeof(full_addr);
         WCHAR full_path[MAX_PATH];

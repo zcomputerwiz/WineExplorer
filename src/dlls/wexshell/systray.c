@@ -605,6 +605,7 @@ static POINT get_icon_pos( struct icon *icon )
 #define IDT_AUTOHIDE 9998
 #define IDT_THEMEREDRAW 9997
 #define IDT_ICON_AGING 9996
+#define IDT_FULLSCREEN_GONE 9993   /* while the taskbar is lowered: is the full-screen window still there? (B408) */
 static BOOL taskbar_hidden;
 static BOOL tray_polling;
 /* the foreground window is a full-screen window on the taskbar's monitor: the taskbar is not topmost, below it (as Windows
@@ -935,6 +936,9 @@ static void update_fullscreen_app( DWORD trigger, HWND trigger_hwnd )
         fullscreen_hwnd = foreground;
         fullscreen_tid = GetWindowThreadProcessId( foreground, NULL );
         lower_tray();
+        /* the end of the window is told (by its program, by the server when that was killed) and looked at once each time. Once in a
+         * test all of these looks left the taskbar behind (B408): it looks again until it is back */
+        SetTimer( tray_window, IDT_FULLSCREEN_GONE, 1000, NULL );
         /* Windows 10 (probe a7): a full-screen popup that gets a caption through SetWindowLong + SWP_FRAMECHANGED, same rectangle,
          * gives topmost back: Wine's EVENT_OBJECT_LOCATIONCHANGE for the remembered window covers it (CASE=fstaskbar, caption round,
          * passes with a 10 s timer in place of the event, so no timer is kept) */
@@ -945,6 +949,7 @@ static void update_fullscreen_app( DWORD trigger, HWND trigger_hwnd )
 
         RemovePropW( tray_window, WEX_WAYLAND_NOTOPMOST_PROP );
         fullscreen_app = FALSE;
+        KillTimer( tray_window, IDT_FULLSCREEN_GONE );
         /* fullscreen_hwnd stays while it is valid: the FULLSCREENENTER of the window that restored the taskbar (Windows
          * 10 probe, case 19) must not lower it again, and the remembered window itself lowers it when it is first again */
         SetWindowPos( tray_window, (s->always_on_top || s->autohide) ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
@@ -2790,6 +2795,16 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         break;
 
     case WM_TIMER:
+        if (wparam == IDT_FULLSCREEN_GONE)
+        {
+            if (!fullscreen_app) KillTimer( hwnd, IDT_FULLSCREEN_GONE );
+            else if (!IsWindow( fullscreen_hwnd ))
+            {
+                abn_update( 0, NULL );
+                update_fullscreen_app( 0, NULL );
+            }
+            return 0;
+        }
         if (wparam == IDT_ICON_AGING)
         {
             KillTimer(hwnd, IDT_ICON_AGING);
