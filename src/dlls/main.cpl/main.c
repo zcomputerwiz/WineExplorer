@@ -38,7 +38,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
     return TRUE;
 }
 
-LONG mouse_applet(HWND parent)
+static LONG mouse_pages(HWND parent, UINT page)
 {
     PROPSHEETPAGEW psp[5];
     PROPSHEETHEADERW psh;
@@ -93,11 +93,16 @@ LONG mouse_applet(HWND parent)
     psh.pszIcon = MAKEINTRESOURCEW(IDI_MOUSE);
     psh.pszCaption = title;
     psh.nPages = 5;
-    psh.nStartPage = 0;
+    psh.nStartPage = page < psh.nPages ? page : 0;
     psh.phpage = hpsp;
 
     PropertySheetW(&psh);
     return TRUE;   /* also after Cancel (0): else control.exe sends CPL_DBLCLK, and the sheet opens a second time */
+}
+
+LONG mouse_applet(HWND parent)
+{
+    return mouse_pages(parent, 0);
 }
 
 LONG keyboard_applet(HWND parent)
@@ -179,11 +184,15 @@ LONG CALLBACK CPlApplet(HWND hwnd, UINT msg, LPARAM lp1, LPARAM lp2)
         return FALSE;
 
     case CPL_STARTWPARMSW:
+        /* "control main.cpl,@0,1" opens Mouse at the Pointers tab, as on XP: the parameters are the page's number.
+         * TRUE also after Cancel: else CPL_DBLCLK follows, and the sheet opens a second time. */
         if (lp1 == 0)
-            return mouse_applet(hwnd);
+            mouse_pages(hwnd, lp2 ? _wtoi((const WCHAR *)lp2) : 0);
         else if (lp1 == 1)
-            return keyboard_applet(hwnd);
-        return FALSE;
+            keyboard_applet(hwnd);
+        else
+            return FALSE;
+        return TRUE;
 
     case CPL_STOP:
         return TRUE;

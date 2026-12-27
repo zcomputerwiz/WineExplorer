@@ -35,6 +35,8 @@
 #include "desktop_view.h"
 #include "shellfolders.h"
 #include "resource.h"
+#include "restrictions.h"
+#include "taskbar_props.h"
 #include "wexres.h"
 #include "wexhost.h"
 #include "wexlogon.h"
@@ -59,6 +61,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(systray);
 #define IDHK_ATTENTION      0x200   /* Ctrl+Alt+Delete */
 #define IDHK_TASKMGR        0x201   /* Ctrl+Shift+Esc */
 #define TRAY_MINIMIZE_ALL_UNDO 416
+#define TRAY_PROPERTIES 413
 
 struct notify_data_icon
 {
@@ -2628,6 +2631,12 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
             if (LOWORD(wparam) == TRAY_MINIMIZE_ALL || LOWORD(wparam) == TRAY_MINIMIZE_ALL_UNDO)
             {
                 toggle_desktop();
+                break;
+            }
+            /* Windows' own number; the Control Panel sends it */
+            if (LOWORD(wparam) == TRAY_PROPERTIES && !shell_restricted( L"NoSetTaskbar" ))
+            {
+                taskbar_props_show( hwnd );
                 break;
             }
         }

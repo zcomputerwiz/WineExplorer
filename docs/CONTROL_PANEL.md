@@ -11,7 +11,86 @@ window, `::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\::{21EC2020-3AEA-1069-A2DD-080
 ("Pick a category") with a "Switch to Classic View" task. Stock Wine's `control.exe` opens its own applet window.
 
 1. `control.exe` with no applet opens the Control Panel folder in Explorer (classic view first: shell32's folder).
-2. Category View: the nine categories and their task pages, drawn natively in our Explorer window like the task pane. Not built (`OPEN_STEPS.md` OS-2).
+2. Category View: the nine categories and their task pages, drawn natively in our Explorer window like the task pane ("Category View" below).
+
+## Category View
+Built (`src/dlls/wexbrowse/control_categories.c`). Written from what Windows XP is known to do, not measured. What an XP machine should still say is at the end of this section.
+
+### What the window shows
+A **home page** and a **page for each category**, in the place of the folder's icons. Everything else of the window stays: menus, toolbar,
+address bar, Folders, Search. The pages are one window of ours (`src/dlls/wexbrowse/control_categories.c`); the folder's own view stays
+behind it, without a size, as it does behind the Search Results.
+
+- **Home page**: the heading "Pick a category" and the nine categories in two columns, each a 48 pixel picture and a name. A window too
+  narrow for two columns gets one, and what does not fit scrolls. The order, read down the first column and then the second: Appearance
+  and Themes; Network and Internet Connections; Add or Remove Programs; Sounds, Speech, and Audio Devices; Performance and Maintenance |
+  Printers and Other Hardware; User Accounts; Date, Time, Language, and Regional Options; Accessibility Options.
+- **Two categories have no page** and open their applet at once: Add or Remove Programs, User Accounts.
+- **Category page**: the category's picture and name; "Pick a task..." with the task links, each with an arrow; "or pick a Control Panel
+  icon" with the applets, 32 pixel icons in two columns. Applets open with one click, as every link here does.
+- Security Center, the tenth category of Service Pack 2, is left out with its applet (the table below).
+
+### The left pane
+| Page | Group "Control Panel" | Group "See Also" |
+|---|---|---|
+| Home | Switch to Classic View | Windows Update; Help and Support (gray, OS-13); Other Control Panel Options, when there are any |
+| Classic view | Switch to Category View | Windows Update; Help and Support (gray) |
+| A category | - | the category's own, in the table below |
+
+XP's group "Troubleshooters" is left out: it holds pages of Help and Support, which we do not have. "Other Control Panel Options" is a page
+like a category's, without tasks, with every applet that no category names. So an applet that a program installs can always be reached.
+
+### Tasks, icons and See Also
+*Gray* means: shown, with XP's words, disabled. An icon that is not there is not drawn; a gray icon would only say that a program is missing.
+
+| Category | Tasks | Icons | See Also |
+|---|---|---|---|
+| Appearance and Themes | Change the computer's theme; Change the desktop background; Choose a screen saver (*gray*, OS-11); Change the screen resolution | Display; Folder Options; Taskbar and Start Menu | Fonts; Mouse Pointers; High Contrast; User Account Picture |
+| Network and Internet Connections | Set up or change your Internet connection; Create a connection to the network at your workplace; Set up or change your home or small office network; Set up a wireless network for a home or small office; Change Windows Firewall settings (all *gray*: NetworkManager and the distribution's tools do this, as in Network Connections) | Internet Options; Network Connections | My Network Places; Printers and Other Hardware; Remote Desktop (*gray*); Phone and Modem Options (*gray*) |
+| Sounds, Speech, and Audio Devices | Adjust the system volume; Change the sound scheme; Change the speaker settings | Sounds and Audio Devices | Accessibility Sound Options; Advanced Volume Controls |
+| Performance and Maintenance | See basic information about your computer; Adjust visual effects; Free up space on your hard disk; Back up your data (both *gray*, OS-14); Rearrange items on your hard disk to make programs run faster (*gray*) | Administrative Tools; Automatic Updates; Power Options; System | File Types; System Restore (*gray*) |
+| Printers and Other Hardware | View installed printers or fax printers; Add a printer | Game Controllers; Keyboard; Mouse; Printers and Faxes | Add Hardware (*gray*); Display; Sounds, Speech, and Audio Devices; Power Options; System |
+| Date, Time, Language, and Regional Options | Change the date and time; Change the format of numbers, dates, and times; Add other languages | Date and Time; Regional and Language Options | Scheduled Tasks (*gray*, OS-24) |
+| Accessibility Options | Adjust the contrast for text and colors on your screen; Configure Windows to work for your vision, hearing, and mobility needs (the applet; XP's wizard does not exist here) | Accessibility Options | Magnifier; On-Screen Keyboard (both *gray*) |
+
+A task opens the page of the applet that it is about, not only its first one. For this `mmsys.cpl` and `main.cpl` learn the page number after
+the applet (`mmsys.cpl,,1`), which the other applets of ours have.
+
+### Where the icons come from
+The folder itself (`cpanelfolder.c`) lists the applets, and the page takes the list of the folder's view behind it, so no applet is loaded
+twice. An applet is known by its file in the system's directory, Folder Options and Network Connections by their class, never by the name,
+which is translated. So a category shows only what is there. Everything else, also a `desk.cpl` in a program's own folder, is under Other
+Control Panel Options. `NoFolderOptions` takes Folder Options and File Types away. `DisallowCpl` and `RestrictCpl` do nothing in Wine's
+folder, and so nothing here (`OPEN_STEPS.md`, OS-167).
+Not in the folder, and added by the page: Printers and Faxes, Taskbar and Start Menu, Administrative
+Tools (the Start menu's folder, OS-24). Display, Internet Options, Regional and Language Options and Add or Remove Programs have XP's name
+here, although Wine's applets call themselves otherwise until OS-24. A category's picture is the icon of one of its applets, from the icon pack in use: no new art.
+
+### Going back and forth
+- Back on a category's page returns to the home page, Forward then to the category; Back on the home page leaves the Control Panel. Up on a
+  category's page is the home page too. Back into the Control Panel from a folder that a category opened shows that category again.
+- The title, the address box and the window's icon follow: "Appearance and Themes", else "Control Panel".
+- Keyboard: Tab, Shift+Tab and the arrows move over the links that are not gray, Enter and Space open, Backspace is Back.
+- The status bar is empty; View's five views are gray, and so is what needs a selected file.
+
+### Which of the two views opens
+1. The policy `ForceClassicControlPanel` (`Policies\Explorer`, of the computer or the user): 1 is classic, 0 is the categories. The link that
+   switches is then not there. Listed in `gpedit`.
+2. Folder Options, "Use Windows classic folders": classic, because there is no left pane to switch back in.
+3. The last choice of the user, `Explorer\ControlPanel`, `StartupPage`: 0 is the categories, 1 is classic. The name is that of later Windows.
+4. Nothing set: **the categories**, as on XP.
+
+### Colours
+A visual style with the blue pane gets XP's: a blue page with white names. Every other style, dark ones, Windows Classic and high contrast get
+the window's colour with the system's text and link colours. All values are in one place at the top of `control_categories.c`.
+
+### To be measured on an XP machine
+The page's blue, the colours and sizes of heading and names, the pixel distances; whether the address box has the category's name; whether
+Up on a category goes to the home page; the words of the two lines above tasks and icons; the text of the status bar.
+
+### Test
+`scripts/wexbuild-root/x11-control-categories.sh`: both views and the switch between them, the policy, every page's links against the table
+above, the program each task starts, Back, Forward and Up, the keyboard, an applet no category knows, a narrow window, 144 DPI; 64 and 32 bit. Passed on 2026-12-27, both.
 
 ## Applets (XP Professional, classic view)
 | XP item | Here | Plan |
