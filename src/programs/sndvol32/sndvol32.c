@@ -469,7 +469,12 @@ static INT_PTR CALLBACK MainDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
         return FALSE;
 
     case WM_AUDIO_CHANGED:
-        while (PeekMessageW(&next, hwnd, WM_AUDIO_CHANGED, WM_AUDIO_CHANGED, PM_REMOVE)) /* one look for all */;
+        while (PeekMessageW(&next, hwnd, WM_AUDIO_CHANGED, WM_AUDIO_CHANGED, PM_REMOVE)) /* one look for all */
+        {
+            if (next.message != WM_QUIT) continue;   /* comes through every filter */
+            PostQuitMessage((int)next.wParam);
+            return TRUE;
+        }
         refresh(hwnd);
         return TRUE;
 
