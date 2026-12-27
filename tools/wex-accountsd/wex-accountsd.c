@@ -24,7 +24,7 @@
  * Usage: wex-accountsd [--config FILE]. Lab options (only with WEX_ACCOUNTSD_TEST=1 in the environment): --bus ADDRESS
  * (a private bus), --listen PATH (make and listen on this socket), --login-defs FILE, --admin-members a,b (instead of
  * the admin group), --mainpid PID or --mainpid-file FILE (instead of systemd's answer, the file read at each connect),
- * --any-dumpable (skip the non-dumpable check), --no-idle-exit.
+ * --any-dumpable (skip the non-dumpable check), --state-dir DIR (instead of /var/lib/wex-accountsd), --no-idle-exit.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -50,6 +50,7 @@
 #include <systemd/sd-daemon.h>
 
 #include "../../src/include/wexaccounts_proto.h"
+#include "../wex-accounts/rename_note.h"
 
 #ifndef SO_PEERPIDFD
 #define SO_PEERPIDFD 77
@@ -78,10 +79,12 @@ static int test_mode, any_dumpable, no_idle_exit;
 static const char *test_bus, *test_listen, *test_login_defs, *test_admin_members, *test_mainpid_file;
 static pid_t test_mainpid = -1;
 static const char *group_path = "/etc/group", *passwd_path = "/etc/passwd", *common_auth_path = "/etc/pam.d/common-auth";
+static const char *state_folder = RENAME_NOTE_FOLDER;
 #else
 #define common_auth_path "/etc/pam.d/common-auth"
 #define group_path "/etc/group"
 #define passwd_path "/etc/passwd"
+#define state_folder RENAME_NOTE_FOLDER
 #define test_mode 0
 #define any_dumpable 0
 #define no_idle_exit 0
@@ -89,7 +92,12 @@ static const char *group_path = "/etc/group", *passwd_path = "/etc/passwd", *com
 #define test_login_defs ((const char *)NULL)
 #define test_admin_members ((const char *)NULL)
 #endif
-#define BUS_TIMEOUT_USEC (10 * 1000000ULL)          /* below the server's read timeout (15 s), so that 1722 never hides a change that completes */
+#define BUS_TIMEOUT_USEC (10 * 1000000ULL)          /* one call, at most */
+/* The whole operation, with everything it waits for. The server gives up after 15 s (WEX_ACCOUNTS_TIMEOUT) and the Windows program is told 1722; an answer
+ * comes before that, so that it is never told so about a change that is still being made */
+#define OP_TIME_USEC     (11 * 1000000ULL)
+#define OP_START_USEC    (2 * 1000000ULL)           /* with less than this left no change is begun */
+#define ROLLBACK_USEC    (3 * 1000000ULL)           /* what taking back an unfinished account may take beyond it */
 #define DELETE_WAIT_USEC (8 * 1000000ULL)           /* how long DeleteUser(remove_files=1) waits before answering WEXA_DELETE_PENDING */
 #define DELETE_FILES_TIMEOUT_USEC (30ULL * 60 * 1000000ULL) /* explicit bound for an asynchronous DeleteUser(remove_files=1) call */
 #define CONN_IDLE_USEC (5 * 1000000ULL)             /* matches SO_RCVTIMEO on an idle client connection */
@@ -118,12 +126,41 @@ static sd_bus *bus;
 static struct pending_delete *pending_delete;
 static unsigned int uid_min = 1000, uid_max = 60000;
 
+/* the request that is being served */
+static uint64_t op_deadline;    /* 0: none */
+static int op_client = -1;      /* its connection */
+static int op_changed;          /* the first change was sent */
+static int op_unanswered;       /* the last call got no answer: whether it was done is not known */
+
 static uint64_t monotonic_usec( void )
 {
     struct timespec ts;
 
     if (clock_gettime( CLOCK_MONOTONIC, &ts ) != 0) return 0;
     return (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)(ts.tv_nsec / 1000);
+}
+
+/* the bus for the next call, which may take no longer than the operation still has */
+static sd_bus *timed_bus( void )
+{
+    uint64_t left = BUS_TIMEOUT_USEC, now = monotonic_usec();
+
+    if (op_deadline) left = op_deadline > now ? op_deadline - now : 1000;
+    sd_bus_set_method_call_timeout( bus, left < BUS_TIMEOUT_USEC ? left : BUS_TIMEOUT_USEC );
+    return bus;
+}
+
+/* Before a change. The first one of an operation is not begun when the server has given up already (this request has waited behind another one) or will before
+ * there is an answer: then nothing is changed, as the caller is told. What follows the first one is finished, whoever still waits */
+static int begin_change( void )
+{
+    struct pollfd pfd = { op_client, POLLRDHUP, 0 };
+
+    if (op_changed) return 1;
+    if (op_deadline && op_deadline < monotonic_usec() + OP_START_USEC) return 0;
+    if (op_client != -1 && poll( &pfd, 1, 0 ) > 0) return 0;
+    op_changed = 1;
+    return 1;
 }
 
 static int bus_poll_timeout_ms( uint64_t deadline_a, int has_a, uint64_t deadline_b, int has_b )
@@ -272,7 +309,7 @@ static int unit_main_pid( pid_t *pid )
     if (test_mainpid != -1) { *pid = test_mainpid; return 1; }
 #endif
     if (!bus) return 0;
-    r = sd_bus_call_method( bus, SD_DEST, "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "GetUnit", &err,
+    r = sd_bus_call_method( timed_bus(), SD_DEST, "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "GetUnit", &err,
                             &reply, "s", cfg.unit );
     if (r < 0) { sd_bus_error_free( &err ); return 0; }
     r = sd_bus_message_read( reply, "o", &path );
@@ -281,7 +318,7 @@ static int unit_main_pid( pid_t *pid )
         char path_copy[256];
         snprintf( path_copy, sizeof(path_copy), "%s", path );
         sd_bus_message_unref( reply );
-        r = sd_bus_get_property_trivial( bus, SD_DEST, path_copy, "org.freedesktop.systemd1.Service", "MainPID", &err, 'u',
+        r = sd_bus_get_property_trivial( timed_bus(), SD_DEST, path_copy, "org.freedesktop.systemd1.Service", "MainPID", &err, 'u',
                                          &main_pid );
         sd_bus_error_free( &err );
         if (r < 0 || !main_pid) return 0;
@@ -374,6 +411,13 @@ static void drop_bus( void )
     abort_pending_delete( "bus closed" );
     if (bus) sd_bus_flush_close_unref( bus );
     bus = NULL;
+}
+
+/* did a call end without an answer? Then the other side may still do what it was asked for */
+static int unanswered( int r, const sd_bus_error *err )
+{
+    if (err && err->name) return strstr( err->name, "NoReply" ) || strstr( err->name, "Timeout" ) || strstr( err->name, "Disconnected" );
+    return r == -ETIMEDOUT || r == -ENOTCONN || r == -ECONNRESET || r == -EPIPE;
 }
 
 /* an sd-bus failure as a status of the link */
@@ -478,7 +522,7 @@ static int prop_string( const char *path, const char *name, char *out, size_t si
 {
     sd_bus_error err = SD_BUS_ERROR_NULL;
     char *value = NULL;
-    int r = sd_bus_get_property_string( bus, ACC_DEST, path, ACC_USER, name, &err, &value );
+    int r = sd_bus_get_property_string( timed_bus(), ACC_DEST, path, ACC_USER, name, &err, &value );
 
     sd_bus_error_free( &err );
     if (r < 0) return r;
@@ -496,10 +540,10 @@ static int load_props( struct user_info *u )
     uint64_t uid = 0;
 
     if (prop_string( u->path, "RealName", u->full, sizeof(u->full) ) < 0) return WEXA_BUSY;
-    if (sd_bus_get_property_trivial( bus, ACC_DEST, u->path, ACC_USER, "Uid", &err, 't', &uid ) < 0 ||
-        sd_bus_get_property_trivial( bus, ACC_DEST, u->path, ACC_USER, "AccountType", &err, 'i', &type ) < 0 ||
-        sd_bus_get_property_trivial( bus, ACC_DEST, u->path, ACC_USER, "Locked", &err, 'b', &locked ) < 0 ||
-        sd_bus_get_property_trivial( bus, ACC_DEST, u->path, ACC_USER, "SystemAccount", &err, 'b', &system ) < 0)
+    if (sd_bus_get_property_trivial( timed_bus(), ACC_DEST, u->path, ACC_USER, "Uid", &err, 't', &uid ) < 0 ||
+        sd_bus_get_property_trivial( timed_bus(), ACC_DEST, u->path, ACC_USER, "AccountType", &err, 'i', &type ) < 0 ||
+        sd_bus_get_property_trivial( timed_bus(), ACC_DEST, u->path, ACC_USER, "Locked", &err, 'b', &locked ) < 0 ||
+        sd_bus_get_property_trivial( timed_bus(), ACC_DEST, u->path, ACC_USER, "SystemAccount", &err, 'b', &system ) < 0)
     {
         r = map_error( -EIO, &err );
         sd_bus_error_free( &err );
@@ -522,7 +566,7 @@ static int find_user( const char *name, struct user_info *u )
     int r;
 
     memset( u, 0, sizeof(*u) );
-    r = sd_bus_call_method( bus, ACC_DEST, ACC_PATH, ACC_IFACE, "FindUserByName", &err, &reply, "s", name );
+    r = sd_bus_call_method( timed_bus(), ACC_DEST, ACC_PATH, ACC_IFACE, "FindUserByName", &err, &reply, "s", name );
     if (r < 0)
     {
         int is_timeout = (r == -ETIMEDOUT) ||
@@ -644,7 +688,7 @@ static int is_logged_in( uid_t uid )
 {
     sd_bus_error err = SD_BUS_ERROR_NULL;
     sd_bus_message *reply = NULL;
-    int r = sd_bus_call_method( bus, LOGIN_DEST, "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "GetUser", &err,
+    int r = sd_bus_call_method( timed_bus(), LOGIN_DEST, "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "GetUser", &err,
                                 &reply, "u", (uint32_t)uid );
 
     if (r >= 0) { sd_bus_message_unref( reply ); return 1; }
@@ -730,15 +774,18 @@ static int call_user_method( const struct user_info *u, const char *method, cons
     va_list ap;
     int r;
 
+    op_unanswered = 0;
+    if (!begin_change()) return WEXA_BUSY;
     r = sd_bus_message_new_method_call( bus, &m, ACC_DEST, u->path, ACC_USER, method );
     if (r < 0) return WEXA_BUSY;
     va_start( ap, sig );
     r = sd_bus_message_appendv( m, sig, ap );
     va_end( ap );
-    if (r >= 0) r = sd_bus_call( bus, m, 0, &err, NULL );
+    if (r >= 0) r = sd_bus_call( timed_bus(), m, 0, &err, NULL );
     sd_bus_message_unref( m );
     if (r < 0)
     {
+        op_unanswered = unanswered( r, &err );
         r = map_error( r, &err );
         sd_bus_error_free( &err );
         return r;
@@ -767,7 +814,7 @@ static int collect_users( struct user_info **out, uint32_t *total_out, int has_e
     *out = NULL;
     *total_out = 0;
     if (!all) return WEXA_BUSY;
-    r = sd_bus_call_method( bus, ACC_DEST, ACC_PATH, ACC_IFACE, "ListCachedUsers", &err, &reply, "" );
+    r = sd_bus_call_method( timed_bus(), ACC_DEST, ACC_PATH, ACC_IFACE, "ListCachedUsers", &err, &reply, "" );
     if (r < 0) { r = map_error( r, &err ); sd_bus_error_free( &err ); free( all ); return r; }
     if (sd_bus_message_enter_container( reply, 'a', "o" ) < 0) { sd_bus_message_unref( reply ); free( all ); return WEXA_BUSY; }
     while (total < MAX_LIST && sd_bus_message_read( reply, "o", &path ) > 0)
@@ -856,7 +903,7 @@ static int op_admin_members( struct writer *w, uint32_t start )
 static int op_start_sync( void )
 {
     sd_bus_error err = SD_BUS_ERROR_NULL;
-    int r = sd_bus_call_method( bus, SD_DEST, "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "StartUnit", &err,
+    int r = sd_bus_call_method( timed_bus(), SD_DEST, "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "StartUnit", &err,
                                 NULL, "ss", cfg.sync_unit, "replace" );
 
     if (r < 0) { r = map_error( r, &err ); sd_bus_error_free( &err ); return r; }
@@ -966,6 +1013,7 @@ static int op_delete_user_files( const struct user_info *u, const char *logname 
         free_pending_delete( pd );
         return r == WEXA_UNAVAILABLE ? WEXA_UNAVAILABLE : WEXA_BUSY;
     }
+    if (!begin_change()) { free_pending_delete( pd ); return WEXA_BUSY; }
 
     r = sd_bus_message_new_method_call( bus, &m, ACC_DEST, ACC_PATH, ACC_IFACE, "DeleteUser" );
     if (r >= 0) r = sd_bus_message_append( m, "xb", (int64_t)u->uid, 1 );
@@ -978,6 +1026,7 @@ static int op_delete_user_files( const struct user_info *u, const char *logname 
     pending_delete = pd;
 
     deadline = monotonic_usec() + DELETE_WAIT_USEC;
+    if (op_deadline && op_deadline < deadline) deadline = op_deadline;
     while (!pd->done)
     {
         struct pollfd pfd;
@@ -1024,10 +1073,100 @@ static int op_delete_user_files( const struct user_info *u, const char *logname 
 static void rollback_create( uint32_t uid )
 {
     sd_bus_error err = SD_BUS_ERROR_NULL;
-    int r = sd_bus_call_method( bus, ACC_DEST, ACC_PATH, ACC_IFACE, "DeleteUser", &err, NULL, "xb", (int64_t)uid, 0 );
+    uint64_t end = monotonic_usec() + ROLLBACK_USEC;
+    int r;
 
+    if (op_deadline && op_deadline < end) op_deadline = end;
+    r = sd_bus_call_method( timed_bus(), ACC_DEST, ACC_PATH, ACC_IFACE, "DeleteUser", &err, NULL, "xb", (int64_t)uid, 0 );
     if (r < 0) logf_( "rollback of a created user (uid %u) failed: %s", uid, err.name ? err.name : "error" );
     sd_bus_error_free( &err );
+}
+
+/* the uid in the path of a user object, the only thing that is known of an account which was made and does not answer; 0 for none */
+static uint32_t uid_of_path( const char *path )
+{
+    unsigned int uid;
+    char again[256];
+
+    if (sscanf( path, ACC_PATH "/User%10u", &uid ) != 1) return 0;
+    snprintf( again, sizeof(again), ACC_PATH "/User%u", uid );
+    return strcmp( path, again ) ? 0 : uid;
+}
+
+/* -------------------------------------------------------------------------------------- the note of a rename */
+
+/* the account that has this uid in the passwd file now; empty for none */
+static void name_of_uid( uint32_t uid, char name[64] )
+{
+    char *line = NULL, *save, *n, *p;
+    size_t cap = 0;
+    FILE *f = fopen( passwd_path, "re" );
+
+    name[0] = 0;
+    if (!f) return;
+    while (!name[0] && getline( &line, &cap, f ) > 0)
+    {
+        if (!(n = strtok_r( line, ":", &save )) || !strtok_r( NULL, ":", &save ) || !(p = strtok_r( NULL, ":", &save ))) continue;
+        if (strtoul( p, NULL, 10 ) == uid && strlen( n ) < 64) strcpy( name, n );
+    }
+    free( line );
+    fclose( f );
+}
+
+static void drop_rename_note( void )
+{
+    uid_t owner;
+    int dir = rename_note_open( state_folder, &owner );
+
+    if (dir == -1) return;
+    unlinkat( dir, RENAME_NOTE, 0 );
+    close( dir );
+}
+
+/* Before SetUserName: what wex-accounts has to know so that the account keeps its SID (tools/wex-accounts/rename_note.h). There is one note at a time. Without it
+ * nothing is renamed: a sync would take the account for another one */
+static int write_rename_note( const char *old_name, const char *new_name, uint32_t uid )
+{
+    struct rename_note note, before;
+    char text[256], now[64];
+    int dir, fd, len, got, i, ok = 0;
+    uid_t owner;
+
+    memset( &note, 0, sizeof(note) );
+    if (strlen( old_name ) >= sizeof(note.old_name) || strlen( new_name ) >= sizeof(note.new_name)) return WEXA_BAD_ARGUMENT;
+    strcpy( note.old_name, old_name );
+    strcpy( note.new_name, new_name );
+    note.uid = uid;
+    if ((len = rename_note_format( &note, text, sizeof(text) )) < 0) return WEXA_BAD_ARGUMENT;
+    if ((dir = rename_note_open( state_folder, &owner )) == -1)
+    {
+        logf_( "nothing is renamed: %s cannot be used (%s)", state_folder, strerror( errno ) );
+        return WEXA_BUSY;
+    }
+    /* The one before was made and is not in the map yet: its sync first. (An account that still has the old name was not renamed after all: AccountsService has
+     * answered this request's questions since then, and it does one thing at a time) */
+    for (i = 0; (got = rename_note_read( dir, owner, &before )) == 1; i++)
+    {
+        name_of_uid( before.uid, now );
+        if (strcmp( now, before.new_name )) break;
+        if (i == 30)
+        {
+            logf_( "nothing is renamed: the rename before this one is not in the account map yet" );
+            close( dir );
+            return WEXA_BUSY;
+        }
+        if (i % 10 == 0) op_start_sync();
+        usleep( 100000 );
+    }
+    if ((fd = openat( dir, ".rename.new", O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600 )) != -1)
+    {
+        ok = write( fd, text, len ) == len && !fsync( fd );
+        close( fd );
+        ok = ok && !renameat( dir, ".rename.new", dir, RENAME_NOTE ) && !fsync( dir );
+    }
+    if (!ok) logf_( "nothing is renamed: the note for the account map cannot be written (%s)", strerror( errno ) );
+    close( dir );
+    return ok ? WEXA_OK : WEXA_BUSY;
 }
 
 /* ------------------------------------------------------------------------------------- blank passwords */
@@ -1090,7 +1229,7 @@ static int pam_refuses_empty( void )
 static int start_blank_reconcile( void )
 {
     sd_bus_error err = SD_BUS_ERROR_NULL;
-    int r = sd_bus_call_method( bus, SD_DEST, "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "StartUnit", &err,
+    int r = sd_bus_call_method( timed_bus(), SD_DEST, "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "StartUnit", &err,
                                 NULL, "ss", cfg.blank_unit, "replace" );
 
     if (r < 0) { r = map_error( r, &err ); sd_bus_error_free( &err ); return r; }
@@ -1105,6 +1244,7 @@ static int wait_membership( const char *name, int want )
     for (i = 0; i < 80; i++)
     {
         if (in_blank_group( name ) == want) return 1;
+        if (op_deadline && op_deadline < monotonic_usec()) return 0;
         /* a start that comes while the unit is running is merged into that run, which may have read the shadow file before our
          * change: ask again every two seconds (the reconcile also re-reads until nothing changes) */
         if (i && i % 20 == 0) start_blank_reconcile();
@@ -1117,11 +1257,13 @@ static int wait_membership( const char *name, int want )
  * empties the shadow field. Invariant: a user is in nopasswdlogin if and only if the shadow field is empty. A blank is
  * finished when the reconcile has put the user in the group (until then the greeter refuses it: fail safe); a hash is
  * finished when the reconcile has taken the user out (the account is passwordless at the greeter until then, as it was).
- * An account that is locked has "!" in the field, so it is not blank and not a member.
+ * An account that is locked has "!" in the field, so it is not blank and not a member. With WILL_BE_LOCKED the hash is written with that "!" in front, so that
+ * the account cannot be used with its new password before SetLocked, which also ends its validity.
  * Once AccountsService has changed the password, every failure is BUSY: a DENIED, which systemd or polkit may give for the
  * reconcile, means to the caller that nothing was touched (User Accounts takes its preparation back then, docs/DPAPI_SECRETS.md 4.8.5). */
 static int apply_password( const struct user_info *u, const char *hash, int will_be_locked )
 {
+    char locked_hash[WEXA_MAX_STR + 2];
     int status;
 
     if (!hash[0])
@@ -1140,7 +1282,10 @@ static int apply_password( const struct user_info *u, const char *hash, int will
         logf_( "user '%s' is blank (the old password is gone), but is not in %s yet", u->name, BLANK_GROUP );
         return WEXA_BUSY;
     }
-    if ((status = call_user_method( u, "SetPassword", "ss", hash, "" )) != WEXA_OK) return status;
+    snprintf( locked_hash, sizeof(locked_hash), "!%s", hash );
+    status = call_user_method( u, "SetPassword", "ss", will_be_locked ? locked_hash : hash, "" );
+    explicit_bzero( locked_hash, sizeof(locked_hash) );
+    if (status != WEXA_OK) return status;
     if (!in_blank_group( u->name )) return WEXA_OK;
     if ((status = start_blank_reconcile()) != WEXA_OK)
     {
@@ -1150,6 +1295,41 @@ static int apply_password( const struct user_info *u, const char *hash, int will
     if (wait_membership( u->name, 0 )) return WEXA_OK;
     logf_( "user '%s' has a password but is still in %s", u->name, BLANK_GROUP );
     return WEXA_BUSY;
+}
+
+/* Disable or enable an account, and make sure that an enabled one is.
+ * An account whose field is only "!" (a blank account that was disabled: usermod -L turned the empty field into "!", or an account that never had a password) is
+ * not enabled by this: shadow's usermod -U refuses to leave a passwordless account and AccountsService still answers success (the lab run of 2026-11-25). The
+ * account stays locked; it is not made blank again here (a "!" made by useradd for an ssh-key-only account would get a passwordless console logon): the caller is
+ * told to set a password first (a blank one included). */
+static int apply_locked( const struct user_info *u, int locked )
+{
+    struct user_info now;
+    int status;
+
+    if ((status = call_user_method( u, "SetLocked", "b", locked )) != WEXA_OK || locked) return status;
+    sleep( 1 );   /* AccountsService may report Locked=false for a moment before its file monitor reloads the account */
+    if ((status = find_user( u->name, &now )) != WEXA_OK)
+    {
+        logf_( "user '%s' was unlocked, but whether it is cannot be asked (status %d)", u->name, status );
+        return WEXA_BUSY;
+    }
+    if (!now.locked) return WEXA_OK;
+    logf_( "user '%s' is still locked after an unlock: it has no password; set a password first", u->name );
+    return WEXA_BAD_ARGUMENT;
+}
+
+/* A new password together with the account's state, for a caller that sets both at once: everything that can be refused has been before this, so that a refusal
+ * means that nothing is changed. The state is written with the password where AccountsService's calls allow it; when the rest of it fails, the answer says that
+ * the password is a new one all the same. */
+static int apply_password_and_state( const struct user_info *u, const char *hash, int locked )
+{
+    int status = apply_password( u, hash, locked );
+
+    if (status != WEXA_OK || (!locked && !u->locked)) return status;
+    if ((status = apply_locked( u, locked )) == WEXA_OK || (status = apply_locked( u, locked )) == WEXA_OK) return WEXA_OK;
+    logf_( "user '%s' has the new password, but could not be %s (status %d)", u->name, locked ? "disabled" : "enabled", status );
+    return WEXA_PASSWORD_ONLY;
 }
 
 static int handle_op( const struct wexa_request *req, const uint8_t *body, struct writer *w, char *logname, char *hash )
@@ -1220,9 +1400,18 @@ static int handle_op( const struct wexa_request *req, const uint8_t *body, struc
             sd_bus_error err = SD_BUS_ERROR_NULL;
             sd_bus_message *reply = NULL;
             const char *path = NULL;
-            int rr = sd_bus_call_method( bus, ACC_DEST, ACC_PATH, ACC_IFACE, "CreateUser", &err, &reply, "ssi", name, full, 0 );
+            int rr;
 
-            if (rr < 0) { rr = map_error( rr, &err ); sd_bus_error_free( &err ); return rr; }
+            if (!begin_change()) return WEXA_BUSY;
+            rr = sd_bus_call_method( timed_bus(), ACC_DEST, ACC_PATH, ACC_IFACE, "CreateUser", &err, &reply, "ssi", name, full, 0 );
+            if (rr < 0)
+            {
+                /* (one that is made later all the same has no password, so nobody can use it) */
+                if (unanswered( rr, &err )) logf_( "whether user '%s' was made is not known: AccountsService did not answer in time", logname );
+                rr = map_error( rr, &err );
+                sd_bus_error_free( &err );
+                return rr;
+            }
             memset( &u, 0, sizeof(u) );
             if (sd_bus_message_read( reply, "o", &path ) >= 0 && path) snprintf( u.path, sizeof(u.path), "%s", path );
             sd_bus_message_unref( reply );
@@ -1231,7 +1420,15 @@ static int handle_op( const struct wexa_request *req, const uint8_t *body, struc
         /* from here on the user exists: any failure takes it away again and reports the original status (F2) */
         if (!u.path[0] || (status = load_props( &u )) != WEXA_OK)
         {
-            if ((status = find_user( name, &u )) != WEXA_OK) return status;   /* it exists, but we cannot say more */
+            uint32_t uid = uid_of_path( u.path );   /* (find_user clears it) */
+
+            if (find_user( name, &u ) != WEXA_OK)
+            {
+                /* it exists, and nothing can be said or done about it but this */
+                if (uid_in_range( uid )) rollback_create( uid );
+                else logf_( "user '%s' was made and could not be finished: delete it", logname );
+                return WEXA_BUSY;
+            }
         }
         if (!uid_in_range( u.uid ) || u.system_account) { rollback_create( u.uid ); return WEXA_DENIED; }
         if ((status = apply_password( &u, hash, locked )) != WEXA_OK) { rollback_create( u.uid ); return status; }
@@ -1264,9 +1461,10 @@ static int handle_op( const struct wexa_request *req, const uint8_t *body, struc
         if (value) return op_delete_user_files( &u, logname );
         {
             sd_bus_error err = SD_BUS_ERROR_NULL;
-            int rr = sd_bus_call_method( bus, ACC_DEST, ACC_PATH, ACC_IFACE, "DeleteUser", &err, NULL, "xb",
-                                         (int64_t)u.uid, 0 );
+            int rr;
 
+            if (!begin_change()) return WEXA_BUSY;
+            rr = sd_bus_call_method( timed_bus(), ACC_DEST, ACC_PATH, ACC_IFACE, "DeleteUser", &err, NULL, "xb", (int64_t)u.uid, 0 );
             if (rr < 0) { rr = map_error( rr, &err ); sd_bus_error_free( &err ); return rr; }
         }
         sync_after_change();
@@ -1282,8 +1480,10 @@ static int handle_op( const struct wexa_request *req, const uint8_t *body, struc
         if ((status = check_target( &u, req->caller_uid )) != WEXA_OK) return status;
         if (!name_is_free( other )) return WEXA_EXISTS;
         if (is_logged_in( u.uid )) return WEXA_LOGGED_IN;
+        if ((status = write_rename_note( name, other, u.uid )) != WEXA_OK) return status;
         status = call_user_method( &u, "SetUserName", "s", other );
         if (status == WEXA_OK) sync_after_change();
+        else if (!op_unanswered) drop_rename_note();   /* (else it may still happen, and the sync that sees it needs the note) */
         return status;
 
     case WEXA_SET_FULLNAME:
@@ -1305,16 +1505,7 @@ static int handle_op( const struct wexa_request *req, const uint8_t *body, struc
         if ((status = check_target( &u, req->caller_uid )) != WEXA_OK) return status;
         if (value && u.uid == req->caller_uid) return WEXA_DENIED;
         if (value && is_admin_name( name ) && !other_active_admins( name )) return WEXA_LAST_ADMIN;
-        if ((status = call_user_method( &u, "SetLocked", "b", (int)value )) != WEXA_OK || value) return status;
-        /* An account whose field is only "!" (a blank account that was disabled: usermod -L turned the empty field into "!", or
-         * an account that never had a password) is not enabled by this: shadow's usermod -U refuses to leave a passwordless
-         * account and AccountsService still answers success (the lab run of 2026-11-25). The account stays locked; it is not made
-         * blank again here (a "!" made by useradd for an ssh-key-only account would get a passwordless console logon): the
-         * caller is told to set a password first (a blank one included). */
-        sleep( 1 );   /* AccountsService may report Locked=false for a moment before its file monitor reloads the account */
-        if (find_user( name, &u ) != WEXA_OK || !u.locked) return WEXA_OK;
-        logf_( "user '%s' is still locked after an unlock: it has no password; set a password first", logname );
-        return WEXA_BAD_ARGUMENT;
+        return apply_locked( &u, (int)value );
 
     case WEXA_SET_TYPE:
         rd_str( &r, name, sizeof(name) );
@@ -1329,28 +1520,39 @@ static int handle_op( const struct wexa_request *req, const uint8_t *body, struc
     case WEXA_SET_PASSWORD:
         rd_str( &r, name, sizeof(name) );
         rd_str( &r, hash, WEXA_MAX_STR + 1 );
-        if (r.bad || r.p != r.end) return WEXA_BAD_REQUEST;
+        /* an optional trailing u32: the account is disabled or enabled with it, in the one operation */
+        value = locked = 0;
+        if (!r.bad && r.p != r.end) { locked = rd_u32( &r ); value = 1; }
+        if (r.bad || r.p != r.end || locked > 1) return WEXA_BAD_REQUEST;
         set_logname( logname, name );
         if (!password_form( hash )) return WEXA_BAD_ARGUMENT;
         if ((status = find_user( name, &u )) != WEXA_OK) return status;
         if ((status = check_target( &u, req->caller_uid )) != WEXA_OK) return status;
+        if (locked && u.uid == req->caller_uid) return WEXA_DENIED;
+        if (locked && !u.locked && is_admin_name( name ) && !other_active_admins( name )) return WEXA_LAST_ADMIN;
         /* a blank password for a disabled account would leave it neither blank nor disabled in a way that can be undone
          * (the lock puts "!" in the field): the account is enabled first, or given a password */
-        if (!hash[0] && u.locked) return WEXA_BAD_ARGUMENT;
+        if (!hash[0] && (u.locked || locked)) return WEXA_BAD_ARGUMENT;
         if (!hash[0] && !pam_refuses_empty()) { logf_( "a blank password is refused: PAM accepts empty passwords (nullok)" ); return WEXA_BLANK_REFUSED; }
-        return apply_password( &u, hash, 0 );
+        return value ? apply_password_and_state( &u, hash, (int)locked ) : apply_password( &u, hash, 0 );
     }
     return WEXA_BAD_REQUEST;
 }
 
 /* F4: the hash lives in a buffer of this function and is wiped on every way out */
-static int handle( const struct wexa_request *req, const uint8_t *body, struct writer *w, char *logname )
+static int handle( const struct wexa_request *req, const uint8_t *body, struct writer *w, char *logname, int client )
 {
     char hash[WEXA_MAX_STR + 1];
     int status;
 
     hash[0] = 0;
+    /* (the first request of a connection has the time from its accept, with the peer check in it) */
+    if (!op_deadline) op_deadline = monotonic_usec() + OP_TIME_USEC;
+    op_client = client;
+    op_changed = 0;
     status = handle_op( req, body, w, logname, hash );
+    op_deadline = 0;
+    op_client = -1;
     explicit_bzero( hash, sizeof(hash) );
     return status;
 }
@@ -1374,7 +1576,7 @@ static int serve_datagram( int fd, uint8_t *buf )
         return 0;
     }
     rep.request_id = req.request_id;
-    rep.status = (uint16_t)handle( &req, buf + sizeof(req), &w, logname );
+    rep.status = (uint16_t)handle( &req, buf + sizeof(req), &w, logname, fd );
     explicit_bzero( buf, (size_t)n );   /* the request may hold a hash: it does not stay in the receive buffer (F4) */
     if (rep.status != WEXA_OK) w.used = 0;
     if (rep.status == WEXA_UNAVAILABLE && (!pending_delete || !bus || sd_bus_is_open( bus ) <= 0)) drop_bus();
@@ -1396,8 +1598,9 @@ static void serve_connection( int fd )
     uint64_t idle_deadline;
 
     /* the peer check first, before anything is read (it asks systemd over the bus: no answer, no accept) */
+    op_deadline = monotonic_usec() + OP_TIME_USEC;
     open_bus();
-    if (!peer_ok( fd )) { logf_( "peer refused" ); return; }
+    if (!peer_ok( fd )) { op_deadline = 0; logf_( "peer refused" ); return; }
     setsockopt( fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv) );
     /* once per start of the helper: the root-run reconcile repairs the passwordless group (a member whose field is not
      * empty is removed, an empty field's account is added), so that a change made outside of us never stands.
@@ -1456,6 +1659,7 @@ static void serve_connection( int fd )
         else if (monotonic_usec() >= idle_deadline)
             break;
     }
+    op_deadline = 0;
 }
 
 #ifdef WEX_ACCOUNTSD_LAB_TEST
@@ -1495,6 +1699,7 @@ int main( int argc, char **argv )
         else if (test_mode && !strcmp( argv[i], "--mainpid-file" ) && i + 1 < argc) test_mainpid_file = argv[++i];
         else if (test_mode && !strcmp( argv[i], "--group-file" ) && i + 1 < argc) group_path = argv[++i];
         else if (test_mode && !strcmp( argv[i], "--passwd-file" ) && i + 1 < argc) passwd_path = argv[++i];
+        else if (test_mode && !strcmp( argv[i], "--state-dir" ) && i + 1 < argc) state_folder = argv[++i];
         else if (test_mode && !strcmp( argv[i], "--common-auth" ) && i + 1 < argc) common_auth_path = argv[++i];
         else if (test_mode && !strcmp( argv[i], "--any-dumpable" )) any_dumpable = 1;
         else if (test_mode && !strcmp( argv[i], "--no-idle-exit" )) no_idle_exit = 1;
