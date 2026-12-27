@@ -665,5 +665,26 @@ assert_contains "$rep8" 'root part journal-warn.txt' "later journal named"
 assert_contains "$rep8" 'root part vintner.txt' "last unavailable part named"
 assert_contains "$rep8" fresh-budget-marker "user budget starts after prompt and root collection"
 
+# ------------------------------------------------------------------ 9. A domain account: its plain name, and its own Documents
+ENV9="$WORK/env9"
+mkdir -p "$ENV9/bin" "$ENV9/home/.wine/drive_c/users/quillfeather/Documents" "$ENV9/etc"
+echo 'root:x:0:0:root:/root:/bin/bash' > "$ENV9/etc/passwd"
+printf '#!/bin/sh\necho "kernel of C:/users/quillfeather/AppData and TESTLAB\\\\quillfeather"\n' > "$ENV9/bin/uname"
+printf '#!/bin/sh\necho "$@" >> "%s/synced"\nexec /bin/sync "$@"\n' "$ENV9" > "$ENV9/bin/sync"
+printf '#!/bin/sh\nexit 0\n' > "$ENV9/bin/nmcli"
+chmod +x "$ENV9/bin/"*
+env PATH="$ENV9/bin:$PATH" HOME="$ENV9/home" USER='TESTLAB\quillfeather' LOGNAME='TESTLAB\quillfeather' \
+    WEX_PC_REPORT_PASSWD="$ENV9/etc/passwd" WEX_PC_REPORT_NO_ROOT=1 WEX_PC_REPORT_SKIP_GFX_BENCH=1 \
+    WEX_PC_REPORT_USB_ROOTS="$ENV9/nousb" WEX_PC_REPORT_CMD_TIMEOUT=3 \
+    bash "$SCRIPT" --no-wait > "$ENV9/out" 2>&1 || true
+rep9=$(find "$ENV9/home" -name 'WineExplorer report *.txt' -print -quit)
+case $rep9 in
+"$ENV9/home/.wine/drive_c/users/quillfeather/Documents/"*) ok "a domain account's report is in its own Documents folder" ;;
+*) fail "a domain account's report is in '$rep9', not in its own Documents folder"; tail -n 5 "$ENV9/out" ;;
+esac
+assert_contains "$rep9" 'kernel of ' "the domain account's report has the line with the name"
+if grep -qi quillfeather "$rep9"; then fail "the plain name of a domain account is in the report"; else ok "the plain name of a domain account is hidden"; fi
+assert_contains "$ENV9/synced" wex-pc-report "the report reaches the disk before it is called saved"
+
 echo "=== $PASS passed, $FAIL failed ==="
 [ "$FAIL" -eq 0 ]

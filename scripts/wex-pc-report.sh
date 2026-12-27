@@ -1151,6 +1151,7 @@ resolve_docs_dir() {
         return
     fi
     local user_name="${USER:-$(id -un 2>/dev/null || echo "")}"
+    user_name=${user_name##*\\}   # a domain account DOMAIN\user has C:\users\user, as in wine-explorer-session-common.sh
     local win_docs="${HOME:-/nonexistent}/.wine/drive_c/users/${user_name}/Documents"
     if [ -d "$win_docs" ] || [ -L "$win_docs" ]; then
         local resolved
@@ -1255,6 +1256,9 @@ try:
                         usernames.add(g)
 except OSError:
     pass
+
+# A domain account is DOMAIN\user for Linux, but its folders and Windows' texts have the plain name.
+usernames |= {name.rsplit("\\", 1)[1] for name in usernames if "\\" in name and name.rsplit("\\", 1)[1]}
 
 hostnames: set[str] = set()
 for candidate in (
@@ -1648,7 +1652,10 @@ write_atomic() {
     if [ ! -d "$dest_dir" ]; then
         mkdir -p "$dest_dir" 2>/dev/null || return 1
     fi
-    if cp "$OUT_FINAL" "$tmp_file" 2>/dev/null && mv -f "$tmp_file" "$dest_file" 2>/dev/null; then
+    # (on the stick before it is called saved: people pull it out at once. A computer on which sync is missing or fails gets its report too)
+    if cp "$OUT_FINAL" "$tmp_file" 2>/dev/null && { sync -- "$tmp_file" 2>/dev/null || true; } &&
+       mv -f "$tmp_file" "$dest_file" 2>/dev/null; then
+        sync -- "$dest_dir" 2>/dev/null || true
         WRITTEN_PATHS+=("$dest_file")
         return 0
     fi
