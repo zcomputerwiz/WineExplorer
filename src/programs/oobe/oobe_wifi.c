@@ -435,6 +435,7 @@ static void connect_selected( HWND hwnd )
     const WEX_WIFI_AP *ap;
     struct join *join;
     const char *why;
+    BOOL ask;
 
     if (joining || !shown || row < 0 || row >= (int)shown->count) return;
     ap = &shown->aps[row];
@@ -448,7 +449,9 @@ static void connect_selected( HWND hwnd )
     strcpy( join->ssid, ap->ssid );
     join->secured = ap->secured;
     if (ap->sae_only) join->flags = WEX_WIFI_JOIN_SAE;
+    ask = ap->secured && !ap->saved;
     set_note( hwnd, "" );
+    /* (the page goes on looking behind the question, and ap is gone with the next list) */
     if (!ap->secured && !ap->saved &&
         MessageBoxW( GetParent( hwnd ), L"This network is not secured: others may see what you send and receive over it. Do you want to connect to it?",
                      L"Wireless Network Connection", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 ) != IDYES)
@@ -456,7 +459,7 @@ static void connect_selected( HWND hwnd )
         free_join( join );
         return;
     }
-    start_join( hwnd, join, ap->secured && !ap->saved );
+    start_join( hwnd, join, ask );
 }
 
 static void joined( HWND hwnd, struct join *join )
