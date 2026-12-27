@@ -1,0 +1,65 @@
+rect 2                     hr 00000000 close 00000000 mode 0 fig 2 (hollow 0 open 0) lines 6 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 80.00 | in 10100 | from -1.00,-1.00
+rect 2 scaled 2,3          hr 00000000 close 00000000 mode 0 fig 2 (hollow 0 open 0) lines 6 bez 0 flags 0 | -2.00 -3.00 22.00 33.00 | area 480.00 | from -2.00,-3.00
+rect 2 rotated             hr 00000000 close 00000000 mode 0 fig 2 (hollow 0 open 0) lines 6 bez 0 flags 0 | -6.00 -1.00 6.00 11.00 | area 80.00 | from 6.00,-1.00
+rect 10                    hr 00000000 close 00000000 mode 0 fig 1 (hollow 0 open 0) lines 3 bez 0 flags 0 | -5.00 -5.00 15.00 15.00 | area 400.00 | in 11100 | from -5.00,-5.00
+rect 30                    hr 00000000 close 00000000 mode 0 fig 1 (hollow 0 open 0) lines 3 bez 0 flags 0 | -15.00 -15.00 25.00 25.00 | area 1600.00 | in 11111 | from -15.00,-15.00
+rect 0                     hr 00000000 close 00000000 mode 0 fig 2 (hollow 0 open 0) lines 6 bez 0 flags 0 | 0.00 0.00 10.00 10.00 | area 0.00 | in 10000 | from 0.00,0.00
+rect -2                    hr 00000000 close 00000000 mode 0 fig 2 (hollow 0 open 0) lines 6 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 80.00 | in 10100 | from -1.00,-1.00
+rect 2 miter               hr 00000000 close 00000000 mode 0 fig 2 (hollow 0 open 0) lines 6 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 80.00 | in 10100 | from -1.00,-1.00
+rect 2 bevel               hr 00000000 close 00000000 mode 0 fig 2 (hollow 0 open 0) lines 10 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 78.00 | in 10000 | from -1.00,0.00
+rect 2 round               hr 00000000 close 00000000 mode 0 fig 2 (hollow 0 open 0) lines 6 bez 4 flags 2 | -1.00 -1.00 11.00 11.00 | area 79.12 | in 10000 | from -1.00,0.00
+rect 2 miter-or-bevel      hr 00000000 close 00000000 mode 0 fig 2 (hollow 0 open 0) lines 6 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 80.00 | in 10100 | from -1.00,-1.00
+rounded 4                  hr 00000000 close 00000000 mode 0 fig 2 (hollow 0 open 0) lines 6 bez 8 flags 2 | -2.00 -2.00 102.00 62.00 | area 1211.35 | from -2.00,10.00
+rounded 30                 hr 00000000 close 00000000 mode 0 fig 2 (hollow 0 open 0) lines 6 bez 4 flags 2 | -15.00 -15.00 115.00 75.00 | area 9063.42 | from -15.00,10.00
+rounded 20,10 4            hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 74 bez 0 flags 0 | -2.00 -2.00 102.00 62.00 | area 1185.08 | from 2.00,10.00
+card 72                    hr 00000000 close 00000000 mode 0 fig 2 (hollow 0 open 0) lines 6 bez 8 flags 2 | -72.00 -72.00 272.00 172.00 | area 58500.82 | in 011010 | from -72.00,8.00
+card of nothing 72         hr 00000000 close 00000000 mode 0 fig 1 (hollow 0 open 0) lines 3 bez 4 flags 2 | -72.00 -72.00 72.00 72.00 | area 16288.94 | in 11111 | from -72.00,0.00
+circle 4                   hr 00000000 close 00000000 mode 0 fig 2 (hollow 0 open 0) lines 6 bez 8 flags 2 | -12.00 -12.00 12.00 12.00 | area 251.35 | in 00000 | from -12.00,0.00
+circle 30                  hr 00000000 close 00000000 mode 0 fig 1 (hollow 0 open 0) lines 3 bez 4 flags 2 | -25.00 -25.00 25.00 25.00 | area 1963.42 | in 11111 | from -25.00,0.00
+transformed circle 4       hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 66 bez 0 flags 0 | -22.00 -32.00 22.00 32.00 | area 630.61 | from -18.00,0.00
+group 2                    hr 00000000 close 00000000 mode 1 fig 2 (hollow 0 open 2) lines 76 bez 0 flags 0 | -11.00 -11.00 11.00 11.00 | area 183.34 | from 0.00,1.00
+ellipse 20,10 4            hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 66 bez 0 flags 0 | -22.00 -12.00 22.00 12.00 | area 385.08 | from -18.00,0.00
+angle 4 miter              hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 10 bez 0 flags 0 | 0.00 -2.00 22.00 20.00 | area 160.00 | in 10010 | from 0.00,2.00
+sharp 4 miter              hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 11 bez 0 flags 0 | -0.20 -2.00 60.03 5.99 | area 300.55 | from 0.00,2.00
+very sharp 4 miter         hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 11 bez 0 flags 0 | -0.05 -2.00 60.02 3.00 | area 255.04 | from 0.00,2.00
+back 4 miter               hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 12 bez 0 flags 0 | 0.00 -2.00 40.00 2.00 | area 160.00 | from 0.00,2.00
+triangle 4 miter           hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 20 bez 0 flags 0 | -2.00 -2.00 34.83 34.83 | area 409.71 | from 0.00,2.00
+angle 4 miter limit 1      hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 11 bez 0 flags 0 | 0.00 -2.00 22.00 20.00 | area 159.31 | from 0.00,2.00
+line 4 flat caps           hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 4 bez 0 flags 0 | 0.00 -2.00 20.00 2.00 | area 80.00 | from 0.00,2.00
+dot 4 flat caps            hr 00000000 close 00000000 mode 1 fig 0 (hollow 0 open 0) lines 0 bez 0 flags 0 | inf inf 340282346638528859811704183484516925440.00 340282346638528859811704183484516925440.00 | area 0.00
+twice 4 flat caps          hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 2 bez 0 flags 0 | 5.00 3.00 5.00 7.00 | area 0.00 | from 5.00,7.00
+angle 4 bevel              hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 9 bez 0 flags 0 | 0.00 -2.00 22.00 20.00 | area 158.00 | in 10010 | from 0.00,2.00
+sharp 4 bevel              hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 9 bez 0 flags 0 | -0.20 -2.00 40.20 5.99 | area 240.80 | from 0.00,2.00
+very sharp 4 bevel         hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 9 bez 0 flags 0 | -0.05 -2.00 40.05 3.00 | area 180.14 | from 0.00,2.00
+back 4 bevel               hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 8 bez 0 flags 0 | 0.00 -2.00 20.00 2.00 | area 80.00 | from 0.00,2.00
+triangle 4 bevel           hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 17 bez 0 flags 0 | -2.00 -2.00 31.41 31.41 | area 391.22 | from 0.00,2.00
+angle 4 bevel limit 1      hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 9 bez 0 flags 0 | 0.00 -2.00 22.00 20.00 | area 158.00 | from 0.00,2.00
+line 4 square caps         hr 00000000 close 00000000 mode 1 fig 2 (hollow 0 open 2) lines 10 bez 0 flags 0 | -2.00 -2.00 22.00 2.00 | area 96.00 | from 0.00,2.00
+dot 4 square caps          hr 00000000 close 00000000 mode 1 fig 0 (hollow 0 open 0) lines 0 bez 0 flags 0 | inf inf 340282346638528859811704183484516925440.00 340282346638528859811704183484516925440.00 | area 0.00
+twice 4 square caps        hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 6 bez 0 flags 0 | 3.00 3.00 7.00 7.00 | area 16.00 | from 5.00,7.00
+angle 4 round              hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 8 bez 1 flags 0 | 0.00 -2.00 22.00 20.00 | area 159.13 | in 10010 | from 0.00,2.00
+sharp 4 round              hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 8 bez 2 flags 0 | -0.20 -2.00 42.00 5.99 | area 246.67 | from 0.00,2.00
+very sharp 4 round         hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 8 bez 2 flags 0 | -0.05 -2.00 42.00 3.00 | area 186.31 | from 0.00,2.00
+back 4 round               hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 8 bez 2 flags 0 | 0.00 -2.00 22.00 2.00 | area 86.27 | from 0.00,2.00
+triangle 4 round           hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 14 bez 5 flags 0 | -2.00 -2.00 32.00 32.00 | area 398.92 | from 0.00,2.00
+angle 4 round limit 1      hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 8 bez 1 flags 0 | 0.00 -2.00 22.00 20.00 | area 159.13 | from 0.00,2.00
+line 4 round caps          hr 00000000 close 00000000 mode 1 fig 2 (hollow 0 open 2) lines 4 bez 4 flags 0 | -2.00 -2.00 22.00 2.00 | area 92.54 | from 0.00,2.00
+dot 4 round caps           hr 00000000 close 00000000 mode 1 fig 0 (hollow 0 open 0) lines 0 bez 0 flags 0 | inf inf 340282346638528859811704183484516925440.00 340282346638528859811704183484516925440.00 | area 0.00
+twice 4 round caps         hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 0 bez 4 flags 0 | 3.00 3.00 7.00 7.00 | area 12.54 | from 5.00,7.00
+angle 4 miter-or-bevel     hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 10 bez 0 flags 0 | 0.00 -2.00 22.00 20.00 | area 160.00 | in 10010 | from 0.00,2.00
+sharp 4 miter-or-bevel     hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 9 bez 0 flags 0 | -0.20 -2.00 40.20 5.99 | area 240.80 | from 0.00,2.00
+very sharp 4 miter-or-bevel hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 9 bez 0 flags 0 | -0.05 -2.00 40.05 3.00 | area 180.14 | from 0.00,2.00
+back 4 miter-or-bevel      hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 8 bez 0 flags 0 | 0.00 -2.00 20.00 2.00 | area 80.00 | from 0.00,2.00
+triangle 4 miter-or-bevel  hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 20 bez 0 flags 0 | -2.00 -2.00 34.83 34.83 | area 409.71 | from 0.00,2.00
+angle 4 miter-or-bevel limit 1 hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 9 bez 0 flags 0 | 0.00 -2.00 22.00 20.00 | area 158.00 | from 0.00,2.00
+line 4 triangle caps       hr 00000000 close 00000000 mode 1 fig 2 (hollow 0 open 2) lines 8 bez 0 flags 0 | -2.00 -2.00 22.00 2.00 | area 88.00 | from 0.00,2.00
+dot 4 triangle caps        hr 00000000 close 00000000 mode 1 fig 0 (hollow 0 open 0) lines 0 bez 0 flags 0 | inf inf 340282346638528859811704183484516925440.00 340282346638528859811704183484516925440.00 | area 0.00
+twice 4 triangle caps      hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 4 bez 0 flags 0 | 3.00 3.00 7.00 7.00 | area 8.00 | from 5.00,7.00
+hollow triangle 4          hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 20 bez 0 flags 0 | -2.00 -2.00 34.83 34.83 | area 409.71 | from 0.00,2.00
+open triangle 4            hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 10 bez 0 flags 0 | -1.41 -2.00 34.83 31.41 | area 289.71 | from 0.00,2.00
+line 2 scaled 2,3          hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 4 bez 0 flags 0 | 0.00 -3.00 40.00 3.00 | area 240.00 | from 0.00,3.00
+line 2 dash                hr 00000000 close 00000000 mode 1 fig 3 (hollow 0 open 3) lines 12 bez 0 flags 0 | 0.00 -1.00 20.00 1.00 | area 24.00 | from 0.00,1.00
+line 2 dash offset 1       hr 00000000 close 00000000 mode 1 fig 3 (hollow 0 open 3) lines 12 bez 0 flags 0 | 0.00 -1.00 18.00 1.00 | area 20.00 | from 0.00,1.00
+line 2 dot                 hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 22 bez 0 flags 0 | 0.00 -1.00 20.00 1.00 | area 0.00 | from 0.00,1.00
+rect 2 dash                hr 00000000 close 00000000 mode 1 fig 5 (hollow 0 open 5) lines 28 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 40.00 | from 0.00,1.00
+path not closed            hr 88990001 close 00000000 mode 0 fig 0 (hollow 0 open 0) lines 0 bez 0 flags 0 | inf inf 340282346638528859811704183484516925440.00 340282346638528859811704183484516925440.00 | area 0.00
