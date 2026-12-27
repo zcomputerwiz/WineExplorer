@@ -11660,10 +11660,19 @@ x1_log()   # the X lines of session 0's log, for a failure
 {
     { grep -a 'x1:\|x0:' "$ROOT/session0.log" | tail -15; } >&2 2>/dev/null || true
 }
+X1HN=0
 x1_s0_hold()   # mode args...: a program in session 0 in the background (creates and holds)
 {
-    s0_wine "$X1P" "$@" >/dev/null 2>&1 &
-    sleep 4
+    local out pid
+    X1HN=$((X1HN + 1))
+    out="$ROOT/x1-hold-$X1HN.out"
+    rm -f "$out"
+    s0_wine "$X1P" "$@" >"$out" 2>&1 &
+    pid=$!
+    x1_hold_ready() { grep -E '^(event|mutex|sem|local-event)=' "$out" >/dev/null 2>&1 || ! kill -0 "$pid" 2>/dev/null; }
+    until_true 30 x1_hold_ready || true
+    grep -E '^(event|mutex|sem|local-event)=PASS' "$out" >/dev/null 2>&1 ||
+        { cat "$out" >&2; x1_log; kill "$pid" 2>/dev/null || true; fail "x1_s0_hold ($*): holder did not create its object"; }
 }
 x1_std()   # name mode args...: the standard user's program (64-bit unless X1B=32), PASS expected
 {
@@ -11707,8 +11716,13 @@ x1_std x1_user_sees_the_event_signaled query-event WexX1M 1 1
 x1_std x1_user_resets_it reset WexX1M
 x1_s0 x1_session0_sees_it_reset query-event WexX1M 1 0
 # the standard user creates one (no SeCreateGlobalPrivilege needed for events, as measured on Windows)
-wine_as "$STD" "$ROOT/probes/x1probe64.exe" event WexX1U auto 0 'D:(A;;GA;;;WD)' 60 >/dev/null 2>&1 &
-sleep 6
+rm -f "$ROOT/x1-hold-WexX1U.out"
+wine_as "$STD" "$ROOT/probes/x1probe64.exe" event WexX1U auto 0 'D:(A;;GA;;;WD)' 120 >"$ROOT/x1-hold-WexX1U.out" 2>&1 &
+X1UP=$!
+x1_u_ready() { grep '^event=' "$ROOT/x1-hold-WexX1U.out" >/dev/null 2>&1 || ! kill -0 "$X1UP" 2>/dev/null; }
+until_true 30 x1_u_ready || true
+grep '^event=PASS' "$ROOT/x1-hold-WexX1U.out" >/dev/null 2>&1 ||
+    { cat "$ROOT/x1-hold-WexX1U.out" >&2; x1_log; kill "$X1UP" 2>/dev/null || true; fail "x1: WexX1U holder did not create its event"; }
 x1_bg "$ROOT/x1-b.out" s0 wait WexX1U 20000 0
 x1_std x1_user_sets_its_own_global_event set WexX1U
 x1_bg_done $X1BG "$ROOT/x1-b.out" x1_session0s_waiter_is_woken_by_the_user wait
@@ -11726,9 +11740,9 @@ x1_s0 x1_pulsed_event_is_unsignaled query-event WexX1P 1 0
 # a mutex: recursive from a session; owned in a session, session 0 waits until it is released
 x1_s0_hold mutex WexX1X free "$X1SD" 120
 x1_std x1_user_takes_the_mutex_recursively recursion WexX1X
-x1_bg "$ROOT/x1-e.out" std hold-mutex WexX1X 4000
+x1_bg "$ROOT/x1-e.out" std hold-mutex WexX1X 15000
 x1_s0 x1_session0_cannot_take_the_users_mutex wait WexX1X 500 258
-x1_s0 x1_session0_takes_it_after_the_release wait WexX1X 20000 0
+x1_s0 x1_session0_takes_it_after_the_release wait WexX1X 45000 0
 x1_bg_done $X1BG "$ROOT/x1-e.out" x1_user_held_and_released_the_mutex hold-mutex
 # abandonment: a session's thread takes the mutex and ends; session 0's next wait gets WAIT_ABANDONED
 x1_s0_hold mutex WexX1A free "$X1SD" 120
@@ -11793,6 +11807,7 @@ x1_s0_hold event WexX1O2 manual 0 "$X1SD" 60
 x1_bg_done $X1BG "$ROOT/x1-o.out" x1_restart_under_infinite_wait_uses_no_cpu orphan
 # the holders' work is done: end them rather than wait out their hold times (WexX1O2 held 60 s)
 pkill -u "$S0U" -f 'x1probe64\.exe' 2>/dev/null || true
+pkill -u "$STD" -f 'x1probe64\.exe event WexX1U' 2>/dev/null || true
 wait
 kill_servers
 true; ); section_leave $?; fi
