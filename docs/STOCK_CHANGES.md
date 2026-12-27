@@ -13341,3 +13341,13 @@ Jobs that several of our programs did each in their own way, with one owner now.
 - `include/wine/wex_evtlog_write.h` (new, in `include/Makefile.in`): `wex_evtlog_write`, an event written straight to the EventLog service,
   with a wait for a busy one and an error for the caller. `wexmsiserver` and msi's SYSTEM host (`dlls/msi/syshost.c`, `host_audit`) had a
   copy each that gave up when the pipe was busy. Test: `scripts/evtlog-write-check.sh`.
+
+## shell32, services: names for people (Wine branch `claude/run-missing-name`, 2026-12-27)
+
+* `dlls/shell32/shlexec.c` (`SHELL_ShowNotFound`, `do_error_dialog`), `shell32_main.h`, `shresdef.h`, `shell32.rc`: when a file or its
+  folder is not found, the error box names it, in the text and in the title, as on Windows; before, it said "File not found." only.
+* `dlls/shell32/dialogs.c` (`RunDlg_ProgramName`, `RunDlg_ReportError`): Run names the program without its parameters: what stands in
+  quotes, or up to the first space.
+* `programs/services/services.c`, `add_winedevice_service`: the hosts of the drivers, `Winedevice1` and so on, have a display name ("Wine
+  Driver Host 1") and a description, which Services shows. The internal name stays.
+* Test: `scripts/wexbuild-root/x11-run-missing.sh`, 64 and 32 bit.
