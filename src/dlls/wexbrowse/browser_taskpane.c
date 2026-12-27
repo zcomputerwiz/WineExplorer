@@ -620,6 +620,14 @@ static void paint(HWND hwnd, HDC hdc)
             GetThemeColor(theme, head_part, 0, TMT_TEXTCOLOR, &head_color);
             GetThemeColor(theme, body_part, 0, TMT_TEXTCOLOR, &link_color);
         }
+        else
+        {
+            /* the style has no pictures for the pane, or there is none (Windows Classic, high contrast): the text colors that go
+             * with the system colors used below */
+            head_color = GetSysColor(COLOR_CAPTIONTEXT);
+            link_color = hot_color = GetSysColor(COLOR_HOTLIGHT);
+            text_color = GetSysColor(COLOR_WINDOWTEXT);
+        }
 
         if (!grp->collapsed && grp->count)
         {
@@ -723,7 +731,7 @@ static void paint(HWND hwnd, HDC hdc)
             }
             SelectObject(hdc, l->detail_head ? bold : font);
             SetTextColor(hdc, l->disabled ? GetSysColor(COLOR_GRAYTEXT) :
-                         l->plain ? (l->detail_head ? RGB(0, 0, 0) : text_color) : (hot ? hot_color : link_color));
+                         l->plain ? text_color : (hot ? hot_color : link_color));
             {
                 RECT t = l->rc;
                 DrawTextW(hdc, l->text, -1, &t, DT_WORDBREAK | DT_NOPREFIX | DT_LEFT);

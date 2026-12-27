@@ -992,6 +992,12 @@ static BOOL handle_copydata(const explorer_info *info, const COPYDATASTRUCT *cds
     return TRUE;
 }
 
+static BOOL CALLBACK tell_new_colors(HWND child, LPARAM lparam)
+{
+    SendMessageW(child, WM_SYSCOLORCHANGE, 0, 0);
+    return TRUE;
+}
+
 static LRESULT CALLBACK explorer_wnd_proc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
     explorer_info *info
@@ -1103,6 +1109,12 @@ static LRESULT CALLBACK explorer_wnd_proc(HWND hwnd, UINT uMsg, WPARAM wParam, L
             browser_queue_update(info);
         }
         break;
+    case WM_SYSCOLORCHANGE:
+        /* only top-level windows get it; the bars and the list keep copies of the colors and wait to be told */
+        EnumChildWindows(hwnd, tell_new_colors, 0);
+        if (info) taskpane_set_watermark(info);   /* the color behind the names in the list */
+        RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+        return DefWindowProcW(hwnd, uMsg, wParam, lParam);
     case WM_THEMECHANGED:
         /* a new theme can bring other shell icons (Shell Icons key): reload them in place and show them */
         shellres_reset();
