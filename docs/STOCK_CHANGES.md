@@ -13419,5 +13419,5 @@ Jobs that several of our programs did each in their own way, with one owner now.
 - `dlls/comctl32/rebar.c`: a band that is inserted without colors keeps `CLR_DEFAULT` instead of a copy of the system colors of that moment, and at WM_SYSCOLORCHANGE the control reads the
   system colors again. So such a band follows, and one that was given a color keeps it, also when it was the system's own: as measured on Windows 11. `RB_GETBANDINFO` gives the
   system's color for a default text color too; before it gave `CLR_DEFAULT`.
-- `dlls/comctl32/listview.c` (`LISTVIEW_DrawGroupHeaders`, ours): on a dark window the headings of the groups are in the text color, and their line fades to the window's color, not to white.
-- Test: `dlls/comctl32/tests/rebar.c` (`test_colors`), `scripts/wexbuild-root/x11-open-window-colors.sh`.
+- `dlls/comctl32/listview.c` (`LISTVIEW_DrawGroupHeaders`, ours): on a dark window the headings of the groups are in the text color of the list, and their line fades to the window's color, not to white.
+- Test: `dlls/comctl32/tests/rebar.c` (`test_colors`), `dlls/comctl32/tests/listview.c` (`test_group_header_color`), `scripts/wexbuild-root/x11-open-window-colors.sh`.
