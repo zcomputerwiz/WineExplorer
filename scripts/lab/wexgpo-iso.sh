@@ -71,6 +71,8 @@ for b in build/assembly-stock/*/*/*; do
     if [ -d "wine/$key" ] && [ ! -L "wine/$key" ]; then rm -rf "$b"; fi
 done
 timeout 900 bash scripts/assemble.sh > $L-assemble.log 2>&1 || { echo "ASSEMBLE FAILED"; tail -5 $L-assemble.log; exit 1; }
+# (a build that configure-wine.sh did not configure is made new: make does not compile again for other flags)
+grep '^i386_CFLAGS = ' "$B/Makefile" 2>/dev/null | grep -q -- '-ffile-prefix-map=' || rm -rf "${B:?}"
 mkdir -p "$B" && cd "$B" || exit 1
 if [ ! -f "$B/Makefile" ]; then
     timeout 1800 bash "$R/installer/configure-wine.sh" "$B" > $L-configure.log 2>&1 ||

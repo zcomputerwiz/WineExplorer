@@ -30,6 +30,8 @@ build() {   # build ROUND PLACE JOBS: installs into $T/ROUND
         export TMPDIR=$T/tmp-$round
         if [ "$round" = 2 ]; then umask 022; export TZ=Pacific/Auckland LC_ALL=C.UTF-8 LANG=C.UTF-8; else umask 002; export LC_ALL=C; fi
         nice -n 10 bash "$place/installer/configure-wine.sh" "$folder" &&
+        # (as make does by itself when configure is newer: the flags have to survive it)
+        { [ "$round" = 1 ] || { cd "$folder" && ./config.status --recheck && ./config.status && cd "$T"; }; } &&
         SOURCE_DATE_EPOCH=$(bash "$ROOT/scripts/lib/wine-source-date.sh" "$folder") && export SOURCE_DATE_EPOCH &&
         bash "$ROOT/scripts/lab/wex-make.sh" -C "$folder" -j"$jobs" &&
         nice -n 10 make -s -C "$folder" install DESTDIR="$T/$round"

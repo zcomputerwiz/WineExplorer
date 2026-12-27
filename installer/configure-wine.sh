@@ -26,12 +26,16 @@ source=$(realpath --relative-to="$build" "$ROOT/wine")      # as the compilers s
 case "$build$ROOT" in *[[:space:]=]*) echo "a folder with a space or = cannot be mapped: $build" >&2; exit 1 ;; esac
 
 # make does not compile again for other flags: what is there would stay as it is
-if [ -f Makefile ] && ! grep '^i386_CFLAGS = ' Makefile | grep -qF -- "-ffile-prefix-map=$build=/usr/src/"; then
-    echo "$build is configured otherwise, or was moved: delete it first" >&2
-    exit 1
-fi
+for flags in CFLAGS i386_CFLAGS x86_64_CFLAGS; do
+    if [ -f Makefile ] && ! grep "^$flags = " Makefile | grep -qF -- "-ffile-prefix-map=$build=/usr/src/"; then
+        echo "$build is configured otherwise, or was moved: delete it first" >&2
+        exit 1
+    fi
+done
 
 map="-ffile-prefix-map=$build=/usr/src/wineexplorer/build/wow64 -ffile-prefix-map=$source=/usr/src/wineexplorer/wine"
-export CFLAGS="${CFLAGS:--g -O2} $map" CXXFLAGS="${CXXFLAGS:--g -O2} $map" CROSSCFLAGS="${CROSSCFLAGS:--g -O2} $map"
-# (not with exec, which makes the name absolute, and the sources' folder with it)
-"$source/configure" --enable-archs=i386,x86_64 --prefix=/usr/local "$@"
+# As arguments: "config.status --recheck", which make runs by itself when configure is newer, repeats those. Of the environment it
+# keeps CFLAGS and CXXFLAGS, but not CROSSCFLAGS: the DLLs would lose the map.
+# (Not with exec, which makes the name absolute, and the sources' folder with it.)
+"$source/configure" --enable-archs=i386,x86_64 --prefix=/usr/local CFLAGS="${CFLAGS:--g -O2} $map" \
+    CXXFLAGS="${CXXFLAGS:--g -O2} $map" CROSSCFLAGS="${CROSSCFLAGS:--g -O2} $map" "$@"

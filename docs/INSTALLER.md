@@ -31,11 +31,8 @@ build machine.
 ```sh
 cd ~/src
 bash scripts/assemble.sh
-mkdir -p build/wow64
-cd build/wow64
-../../wine/configure --enable-archs=i386,x86_64 --prefix="$PWD/install"   # WoW64: 32-bit programs are required
-make -j8
-cd ../..
+bash installer/configure-wine.sh          # build/wow64, as the packages need it (WoW64: 32-bit programs are required)
+bash scripts/lab/wex-make.sh -C build/wow64 -j8
 sudo -n env BUILD_DIR="$PWD/build/wow64" \
     WORK_DIR=/srv/protonexplorer/wineexplorer-iso-work \
     OUT_ISO=/srv/protonexplorer/wineexplorer.iso bash installer/build-iso.sh
