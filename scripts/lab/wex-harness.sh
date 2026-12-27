@@ -311,7 +311,7 @@ modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: 
     w=$!
     seal=alone disp=-a
     case "$dt" in   # these ask servers on the network
-    msxml3:httpreq|windows.web.http:http|crypt32:cert|crypt32:chain|ws2_32:protocol) seal= disp="-n $(free_display)" ;; esac
+    msxml3:httpreq|windows.web.http:http|crypt32:cert|crypt32:chain|ws2_32:protocol|qmgr:job) seal= disp="-n $(free_display)" ;; esac
     # no sound server: the desktop's (WSLg) is a socket file, which a network namespace does not hide. It lets one program
     # record, which then waits for sound that never comes (winmm:mci hung so in batch 1276), and refuses the next one
     ( cd "$dir" && $seal $ru env -u WAYLAND_DISPLAY -u XDG_RUNTIME_DIR PULSE_SERVER=unix:/nonexistent $iv WINEPREFIX=$dir/pfx WINEDEBUG=$wd \

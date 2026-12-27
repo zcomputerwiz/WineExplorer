@@ -24,7 +24,8 @@
 #
 # winhttp has only its url row: winhttp:winhttp and winhttp:notification ask test.winehq.org and other servers, so their
 # counts depend on the network (22 failures and a time-out in the lab, with and without our changes); run them by hand.
-# ws2_32:protocol looks up test.winehq.org and crashes without a network, so it runs with it. ws2_32:sock has no row: with
+# ws2_32:protocol looks up test.winehq.org and crashes without a network, so it runs with it. qmgr:job downloads from there, too (34
+# failures without); qmgr:http has its own server and needs none. ws2_32:sock has no row: with
 # nothing but the loopback device it crashes at 64 bits and has 64 failures at 32; with the network its two runs want the
 # same port, and root may do what it expects to be refused (8 failures at 64 bits). Run it by hand, one at a time.
 # crypt32:cert and crypt32:chain fetch certificates and lists from servers too, and are run with the network; without it
