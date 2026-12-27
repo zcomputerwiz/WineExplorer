@@ -229,7 +229,9 @@ wex_setup_run() {
             sleep 1
         done
         sleep 1
-        wineserver -k 2>/dev/null || true
+        # the registry is saved while the server ends; "-k" alone would kill it after 10 seconds
+        wineserver -k2 2>/dev/null || true
+        timeout 300 wineserver -w || wineserver -k 2>/dev/null || true
         wait "$WINE_PID" 2>/dev/null || true
     ' -- wexsetup bash "$resolution" "$desktop" "$done_file" "$label" "$(wex_wine_overrides addons)" "$@"
 }

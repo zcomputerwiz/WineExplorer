@@ -67,14 +67,11 @@ wex_init_prefix()
     fi
 }
 
-# Stop this prefix's Wine and wait until its server is gone (instead of a fixed sleep). -k fails when no server
-# runs, which is fine; only a server that does not go away within 30 s is a failure.
+# Stop this prefix's Wine and wait until its server has saved the registry and is gone (instead of a fixed sleep).
 wex_stop_wine()
 {
-    local server="$(dirname "$WINE")/wineserver"
-    timeout -k 2s 10s "$server" -k 2>/dev/null || true
-    if ! timeout -k 2s 30s "$server" -w; then
-        echo "Warning: Wine did not stop within 30 s for $WINEPREFIX" >&2
+    if ! wex_end_wineserver "$(dirname "$WINE")/wineserver"; then
+        echo "Warning: Wine did not stop within 5 minutes for $WINEPREFIX" >&2
         return 1
     fi
 }

@@ -409,7 +409,8 @@ class ComponentsTests(unittest.TestCase):
                     patch.object(components.subprocess, 'run', side_effect=run):
                 with self.assertRaisesRegex(ValueError, 'exit 124'):
                     components.install('corefonts', 'sha')
-            self.assertLess(events.index(['/usr/local/bin/wineserver', '-k']), events.index('restore'))
+            self.assertLess(events.index(['/usr/local/bin/wineserver', '-k2']), events.index('restore'))
+            self.assertNotIn(['/usr/local/bin/wineserver', '-k'], events)   # (it kills a server that still saves the registry)
             self.assertEqual(events[-2:], [['/usr/local/bin/wineserver', '-w'], 'restore'])
             self.assertFalse((Path(scratch) / 'component-receipts/corefonts.json').exists())
 
