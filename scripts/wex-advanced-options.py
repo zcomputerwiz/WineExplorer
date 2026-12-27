@@ -171,7 +171,7 @@ def menu_items(setup_pending, lastgood=False):
 
 def failure_items(setup_pending, lastgood=False, fallback=False):
     """XP's "did not start successfully" list: the Safe Modes, Last Known Good and Start Normally only.
-    After a Vintner Boot fall-back, offers "Try the newer version again" directly above Start Normally."""
+    After a Vintner Boot fall-back, offers "Try the newer startup files again" directly above Start Normally."""
     safe = "Setup has not finished" if setup_pending else None
     items = [
         Item("Safe Mode", "boot", mode="safe", unavailable=safe),
@@ -182,7 +182,7 @@ def failure_items(setup_pending, lastgood=False, fallback=False):
         None,
     ]
     if fallback:
-        items.append(Item("Try the newer version again", "newer"))
+        items.append(Item("Try the newer startup files again", "newer"))
     items.append(Item(f"Start {OS_NAME} Normally", "start"))
     return items
 
@@ -360,52 +360,44 @@ def fallback_info(status, acknowledged=None):
     earlier = booted.get("generation")
     if not isinstance(earlier, int) or isinstance(earlier, bool):
         earlier = None
-    attempts = booted.get("fell_back_attempts")
-    if not isinstance(attempts, int) or isinstance(attempts, bool) or attempts <= 0:
-        attempts = None
     return {
         "earlier": earlier,
         "newer": newer,
-        "attempts": attempts,
         "earlier_date": generation_date(status, earlier),
         "newer_date": generation_date(status, newer),
     }
 
 
 def fallback_paragraphs(fallback):
-    """The explanation shown when Vintner Boot fell back to an earlier generation (no word 'damaged')."""
-    attempts = fallback.get("attempts")
-    if attempts is None:
-        first = (f"{OS_NAME} was not able to finish starting, so an earlier version was started. "
-                 "If the computer was switched off or restarted during startup, nothing may be wrong.")
-    else:
-        times = "1 time" if attempts == 1 else f"{attempts} times"
-        first = (f"{OS_NAME} was not able to finish starting {times}, so an earlier version was started. "
-                 "If the computer was switched off or restarted during startup, nothing may be wrong.")
+    """The explanation shown when Vintner Boot fell back to earlier startup files (no word 'damaged')."""
+    del fallback
+    first = (f"{OS_NAME} was not able to finish starting several times, so it was started with earlier startup files. "
+             "Your programs and documents are the same. If the computer was switched off or restarted during startup, "
+             "nothing may be wrong.")
     return (first, FAILURE_TEXT[1])
 
 
-def fallback_versions_line(fallback):
-    """Small-print line naming the earlier and newer versions when the JSON carried dates, else ''."""
+def fallback_generations_line(fallback):
+    """Small-print line naming the earlier and newer startup files when the JSON carried dates, else ''."""
     parts = []
     if fallback.get("earlier_date"):
         label = fallback["earlier_date"]
         if fallback.get("earlier") is not None:
             label = f"{label} (#{fallback['earlier']})"
-        parts.append(f"Earlier version: {label}.")
+        parts.append(f"Earlier startup files: {label}.")
     if fallback.get("newer_date"):
         label = fallback["newer_date"]
         if fallback.get("newer") is not None:
             label = f"{label} (#{fallback['newer']})"
-        parts.append(f"Newer version: {label}.")
+        parts.append(f"Newer startup files: {label}.")
     return " ".join(parts)
 
 
-def try_newer_version(generation, run=subprocess.run):
+def try_newer_generation(generation, run=subprocess.run):
     """Ask Vintner Boot to boot GENERATION once at the next start (`vintner next-boot generation N`).
     Returns None once set, else why it failed."""
     if not isinstance(generation, int) or isinstance(generation, bool):
-        return "the newer version is unknown"
+        return "the newer startup files are unknown"
     try:
         result = run([VINTNER, "next-boot", "generation", str(generation)],
                      check=False, capture_output=True, text=True)
@@ -638,7 +630,10 @@ def apply_choice(mode, option=None, run=subprocess.run):
 
 
 def reboot(run=subprocess.run):
-    run(["systemctl", "reboot"], check=False)
+    try:
+        return run(["systemctl", "reboot"], check=False).returncode == 0
+    except OSError:
+        return False
 
 
 class Screen:
@@ -734,9 +729,9 @@ class Screen:
                 row += 1
             row += 1
         if fallback:
-            versions = fallback_versions_line(fallback)
-            if versions:
-                self.put(row, self.LEFT, versions, self.gray)
+            generations = fallback_generations_line(fallback)
+            if generations:
+                self.put(row, self.LEFT, generations, self.gray)
                 row += 2
         if error:
             short = textwrap.shorten(" ".join(error.split()), width=width, placeholder="...")
@@ -940,11 +935,21 @@ def failure_screen(run=subprocess.run, wrapper=curses.wrapper):
             action, mode, option = wrapper(run_failure, previous_good(status), time.monotonic, None, fallback, error)
             if action != "newer":
                 break
-            why = try_newer_version(fallback["newer"], run)
+            why = try_newer_generation(fallback["newer"], run)
             if why is None:
-                reboot(run)
-                return 0
-            error = f"Could not select the newer version: {why}"
+                if reboot(run):
+                    return 0
+                cleared = False
+                try:
+                    cleared = run([VINTNER, "next-boot", "clear"], check=False, capture_output=True, text=True).returncode == 0
+                except OSError:
+                    cleared = False
+                if cleared:
+                    error = "Could not restart into the newer startup files; the request was cleared."
+                else:
+                    error = "Could not restart into the newer startup files; could not clear the request."
+            else:
+                error = f"Could not select the newer startup files: {why}"
     except Exception as error:  # never leave the machine stuck at the screen: this start goes on
         print(f"wex-advanced-options: {error}; starting normally", file=sys.stderr)
         return 0

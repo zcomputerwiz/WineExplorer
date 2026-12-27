@@ -205,12 +205,16 @@ because Vintner keeps `fell_back` true until a newer generation boots good and k
 showed. A start that does not finish records nothing, so the next one shows the screen again; a newer failed
 generation is news again. Variant and recovery starts and Setup's starts do not show or record it. When
 `booted.fell_back` is true and `booted.fell_back_from` is a generation number, the screen says that
-WineExplorer was not able to finish starting `fell_back_attempts` times so an earlier version was started
-(never "damaged"), prints the earlier and newer versions' dates and generation numbers when `generations`
-has them, and adds "Try the newer version again" above Start Normally. That choice runs
-`vintner next-boot generation <fell_back_from>` and restarts only when it succeeds; on failure it shows a
-line on the screen and keeps the list open without acknowledging the fall-back. An older Vintner without
-those fields shows the screen as before.
+WineExplorer was not able to finish starting several times so it was started with earlier startup files
+(noting that programs and documents are the same, never "damaged"), prints the earlier and newer startup
+files' dates and generation numbers when `generations` has them, and adds "Try the newer startup files
+again" above Start Normally. That choice runs `vintner next-boot generation <fell_back_from>` and restarts
+only when it succeeds; if `systemctl reboot` fails, it clears the request with `vintner next-boot clear`,
+shows a line on the screen, and keeps the list open without acknowledging the fall-back. After one good
+start with the earlier startup files the screen does not come again; from then on, the loader's menu has
+the choice ("Return to OS Choices Menu"). On the serial console the screen is not seen;
+`vintner next-boot generation N` does the same there. An older Vintner without those fields shows the
+screen as before.
 
 **Starts through the menu** (since 2026-11-12). On XP a Safe Mode start counts for nothing, while Enable VGA Mode
 counts as a normal start does: on the XP VM (2026-11-11) a successful one updated Last Known Good, and a reset during
