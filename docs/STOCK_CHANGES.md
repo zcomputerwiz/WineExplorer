@@ -13479,6 +13479,32 @@ As measured on Windows 11 with `scripts/metrics-change-probe.c`, ten kinds of wi
   objects: what is another runtime class has another `IUnknown`. The other getters of these modules that hand out a part of their object were looked at: they have.
 - Test: `tests/titlebar.c`, a view that is minimized.
 
+## wintypes: the full-trust application contract is present (BXAML-141, Wine branch `claude/fulltrust-contract`, 2026-12-26)
+
+`dlls/wintypes/main.c`: `Windows.ApplicationModel.FullTrustAppContract` is in the list of `ApiInformation.IsApiContractPresent`, with version 1, the one of the methods `FullTrustProcessLauncher` has here.
+Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
+
+## Answers the Microsoft Store waits for (BXAML-143, BXAML-145, 2026-12-26)
+
+Wine branches `claude/store-configuration` a2a59170 and fb5ddda7, `claude/onlineid-signed-out` 2ee2091b, `claude/stream-over-stream` f3eab99d, and on it
+`claude/resource-stream` d4321702. What is answered was measured on Windows 10 (19045, nobody signed in, no network) and Windows 11; there is no account,
+no ticket and no licence behind any of it.
+
+- `include/windows.applicationmodel.store.preview.idl`, `dlls/windows.applicationmodel.store`: `StoreHardwareManufacturerInfo` with the model and the
+  manufacturer of the BIOS key and two empty catalog ids; the prompting policy is an object with 0. Both were null. Imports advapi32. Test: 50, both widths.
+- `dlls/twinapi.appcore/analytics_info.c`: `DeviceForm`, from ntdll's `RtlConvertDeviceFamilyInfoToString` ("Unknown", as on a Windows 11 PC). Test: 283.
+- `dlls/windows.security.authentication.onlineid`: the authenticator of a user, its application id, the ticket requests, and a result without an identity.
+  Without a network: `ServiceConnectionError`, `ERROR_NETWORK_UNREACHABLE` (measured). With one: `Error`, `ERROR_NOT_LOGGED_ON` (**not** measured). Imports
+  ole32 (the network list manager). Test: 44; on Windows it asks for no ticket.
+- `dlls/shcore/overstream.c` (new), `main.c`, `Makefile.in` (delayed import of combase): `CreateRandomAccessStreamOverStream`, which was a stub: a position of its own,
+  clones and partial streams over the same COM stream, `RO_E_CLOSED` after closing. Reading is finished when the operation is returned; Windows reads files on
+  another thread. No `IDestinationStreamFactory`. Test: shcore 436; the clipboard and picture codec tests as before.
+- `include/wine/winrt_async.h`: finished operations with progress, as two more methods in front of those of the operations without.
+- `dlls/windows.applicationmodel/pri.c`, `resources.c`: `ResourceCandidate.GetValueAsStreamAsync` for embedded data and for files; a text is refused with
+  `ERROR_MRM_RESOURCE_TYPE_MISMATCH`. The test writes its resource files itself; Windows 11 reads them and gives the same streams.
+- `programs/wineboot/wineboot.c` (`create_sqmclient_registry_key`, BXAML-146, Wine branch `claude/machine-id-braces`): the machine id in capitals and with braces; one written
+  before without them keeps its value and gets them. A text of another form is left alone.
+
 ## windows.ui: the place of an application's window is kept (BXAML-87, Wine branch `claude/window-size`, 2026-12-25)
 
 - `window.c`: for the first window of a packaged application, in `HKCU\Software\WineExplorer\ApplicationFrame\Positions`, one binary value by application id, written at the close.
@@ -14124,3 +14150,24 @@ the frames.
 - `dlls/win32u/sysparams.c` (`invalidate_font_smoothing`): a program that runs already sees the new value of this flag and of
   `SPI_GETMOUSESONAR` after `WM_SETTINGCHANGE`; the flags were read once.
 - Test: `scripts/wexbuild-root/x11-mouse-options.sh`, 64 and 32 bit; `scripts/applets-check.sh` for the page.
+
+## Error information of Windows Runtime calls (BXAML-148, Wine branch `claude/restricted-error-info`, 2026-12-27)
+
+- `dlls/combase/roerror.c` (new; the stubs left `roapi.c`), `combase.spec`, `include/roerrorapi.h`, `include/restrictederrorinfo.idl`: the thread keeps an object
+  with `IRestrictedErrorInfo`, `IErrorInfo` and `ILanguageExceptionErrorInfo2` in the place of `SetErrorInfo`. New exports: `RoClearError`, `RoCaptureErrorContext`,
+  `RoGetMatchingRestrictedErrorInfo`, `IsErrorPropagationEnabled`. As measured on Windows 11, but `GetRestrictedErrorInfo(NULL)` gives `E_POINTER` (Windows crashes).
+  `RoReportUnhandledError` tells nobody (OS-164). Test: combase `roapi` 879, both widths.
+- `dlls/combase/marshal.c`: the free-threaded marshaler answers `IMarshal2` and `IAgileObject`. Without that C#/WinRT fills its stack as soon as such an error exists.
+
+## Which features the system has (BXAML-149, Wine branches `claude/system-features`, `claude/system-features-once`, 2026-12-27)
+
+- `dlls/windows.applicationmodel.store/features.c` (new): `StoreConfiguration.FilterUnsupportedSystemFeaturesAsync`. Delayed imports of d3d11, d3d12 and dxgi; the graphics
+  hardware is asked once in a program. Memory counts from 7/8 of the nominal size (our choice: a part never reaches the system). Test: 92.
+- `include/wine/winrt_vector.h`: a view of numbers of 32 bits or an enumeration (`WINRT_VECTOR_UINT32`).
+- `dlls/wintypes/main.c`: `IsEnumNamedValuePresent` from a table with one enumeration (OS-166). Test: 1797.
+- `dlls/windows.media.devices/main.c`: the three selectors; `dlls/propsys/propsys_main.c`: `System.Devices.WinPhone8CameraFlags`, which that for cameras names.
+- `dlls/windows.devices.sensors`, `dlls/windows.networking.proximity` (new modules, `configure`): no default device, without an error (OS-165). Tests: 41 and 7.
+
+## installservice: "may this be installed?" (OS-148, Wine branch `claude/store-product-questions`, 2026-12-27)
+
+- `dlls/installservice/appinstallmanager.c`: the five questions are answered "no" and not with `E_NOTIMPL`, in one function, because nothing is installed. Test: 92.
