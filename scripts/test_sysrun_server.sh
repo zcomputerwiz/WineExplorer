@@ -12464,10 +12464,10 @@ x3_pid()  { head -1 "$X3D/$1.pid" 2>/dev/null | tr -d '\r\n' || true; }    # tag
 x3_addr() { sed -n 2p "$X3D/$1.pid" 2>/dev/null | tr -d '\r\n' || true; }   # tag: the sleeper's marked buffer (X4)
 xval() { sed -n "s/^$1=//p" <<<"$2"; }
 for b in 64 32; do
-    TP="$(x3_sleeper s$b 6 7)"
+    TP="$(x3_sleeper s$b 15 7)"
     [ -n "$TP" ] || fail "s0_xproc: $STD's sleeper did not start ($b)"
     # PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE | PROCESS_TERMINATE
-    OUT="$(s0_wine "$ROOT/probes/x3probe$b.exe" open "$TP" 101001 30000 | tr -d '\r')"
+    OUT="$(s0_wine "$ROOT/probes/x3probe$b.exe" open "$TP" 101001 60000 | tr -d '\r')"
     echo "s0_xproc $b-bit:"; sed 's/^/  /' <<<"$OUT"
     [ "$(xval open "$OUT")" = ok ] || { echo "$OUT" >&2; fail "X3: session 0 cannot open $STD's process ($b)"; }
     [ "$(xval basic "$OUT" | cut -d' ' -f1)" = "$TP" ] && [ "$(xval basic "$OUT" | cut -d' ' -f3)" = 103 ] ||
@@ -12487,8 +12487,8 @@ for b in 64 32; do
 done
 ok st_session0_waits_on_and_queries_a_sessions_process
 # a wait-only open (SYNCHRONIZE) needs no query right and still ends with the process
-TP="$(x3_sleeper w 3 0)"
-OUT="$(s0_wine "$ROOT/probes/x3probe64.exe" open "$TP" 100000 30000 | tr -d '\r')"
+TP="$(x3_sleeper w 15 0)"
+OUT="$(s0_wine "$ROOT/probes/x3probe64.exe" open "$TP" 100000 60000 | tr -d '\r')"
 [ "$(xval open "$OUT")" = ok ] && [ "$(xval wait "$OUT")" = 0 ] && [ "$(xval basic "$OUT")" = "error c0000022" ] ||
     { echo "$OUT" >&2; fail "X3: a wait-only open"; }
 wait
@@ -12504,9 +12504,13 @@ wait
 ok st_session0_process_proxy_has_no_owner_write_dac
 # M6: the session's server ends while session 0 waits: the wait ends, with the owner-gone status
 TP="$(x3_sleeper g 120 0)"
+rm -f "$X3D/gone.out"
 s0_wine "$ROOT/probes/x3probe64.exe" open "$TP" 101000 60000 > "$X3D/gone.out" &
 G=$!
-sleep 4
+x3_gone_ready() { grep '^open=' "$X3D/gone.out" >/dev/null 2>&1 || ! kill -0 "$G" 2>/dev/null; }
+until_true 30 x3_gone_ready || true
+grep '^open=ok' "$X3D/gone.out" >/dev/null 2>&1 ||
+    { tr -d '\r' < "$X3D/gone.out" >&2; fail "X3: opener did not open $TP before killing $STD's server"; }
 pkill -9 -u "$STD" -x wineserver 2>/dev/null || true
 wait "$G"
 OUT="$(tr -d '\r' < "$X3D/gone.out")"
