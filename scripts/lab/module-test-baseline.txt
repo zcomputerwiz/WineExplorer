@@ -9,13 +9,13 @@
 # Flags: core    runs on every batch (the others run when the batch changes their module, or with
 #                WEX_HARNESS_MODTESTS=all)
 #        serial  never runs beside another test (message order, input position, display mode)
-#        user    runs as the user wextest (B276: root ignores the mode bits these check)
+#        user    runs as the user wextest, with a test file of its own (B276: root ignores the mode bits these check,
+#                and root's wineserver keeps no security descriptors)
 #        inter   WINETEST_INTERACTIVE=1
 #
 # Known failures (the rows with a number other than 0):
 #   user32:msg 184, dxgi:dxgi 67                the Xvfb display (no mode switch, no window manager)
 #   dwrite:layout 2                              the lab's fonts (no font for U+3058)
-#   advapi32:security 4                          run as root
 #   kernel32:sync 1                              "Test succeeded inside todo block" (sync.c:340)
 #   gdi32:dc 3                                   the Xvfb display (no gamma ramp)
 #   uxtheme:v4 1                                 the size of an atlas part's strip (v4.c:313: 16x8 expected, 16x16), the same in batch 1264
@@ -24,6 +24,9 @@
 #
 # winhttp has only its url row: winhttp:winhttp and winhttp:notification ask test.winehq.org and other servers, so their
 # counts depend on the network (22 failures and a time-out in the lab, with and without our changes); run them by hand.
+# ws2_32:protocol looks up test.winehq.org and crashes without a network, so it runs with it. ws2_32:sock has no row: with
+# nothing but the loopback device it crashes at 64 bits and has 64 failures at 32; with the network its two runs want the
+# same port, and root may do what it expects to be refused (8 failures at 64 bits). Run it by hand, one at a time.
 # crypt32:cert and crypt32:chain fetch certificates and lists from servers too, and are run with the network; without it
 # cert has 2 failures (4113, 4114: CRYPT_E_REVOCATION_OFFLINE) and chain ends early after 3 (from 4549 on).
 #
@@ -31,7 +34,7 @@
 # which their x86_64 and i386 runs share on the host, so run side by side one of them fails (rpcrt4:server in
 # batches 1248 and 1249: 0x800706ba, "got 3 refs"). The serial runs come after every parallel one.
 advapi32:registry                0    0   core
-advapi32:security                4    4   core
+advapi32:security                0    0   core user
 advapi32:service                 0    0   core
 combase:roapi                    0    0
 comctl32:button               0    0
@@ -168,7 +171,7 @@ user32:dde                    0    0
 user32:input                     0    0   core serial
 user32:msg                       184  184 core serial
 user32:win                       0    0   core serial
-userenv:userenv                  0    0   core
+userenv:userenv                  0    0   core user
 virtdisk:virtdisk                0    0
 win32u:win32u                    0    0   core serial
 windows.applicationmodel:model   0    0
@@ -249,3 +252,15 @@ winmm:mmio                       0    0
 winmm:timer                      0    0
 winmm:wave                       2    2
 winspool.drv:info                0    0
+installservice:install           0    0
+windows.applicationmodel.store:store 0    0
+windows.security.integrity:integrity 0    0
+wintrust:asn                     0    0
+wintrust:catalog                 0    0
+wintrust:crypt                   0    0
+wintrust:register                0    0
+wintrust:softpub                 0    0
+ws2_32:afd                       0    0
+ws2_32:protocol                  0    0
+xmllite:reader                   0    0
+xmllite:writer                   0    0
