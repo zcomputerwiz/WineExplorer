@@ -244,6 +244,10 @@ class Connection(dbus.service.Object):
                 'ipv4.addresses: invalid prefix',
                 name='org.freedesktop.NetworkManager.Settings.Connection.InvalidProperty')
         plain = deep_plain(new_settings)
+        if not plain:   # the profile as it is, on the disk (flags 1)
+            ssid = wifi_ssid_of(self.settings)
+            log(op='Save', uuid=self.uuid(), flags=int(flags), **({'ssid': ssid} if ssid is not None else {}))
+            return dbus.Dictionary({}, signature='sv')
         # Never log secret material
         new_psk = None
         if '802-11-wireless-security' in plain:
@@ -549,8 +553,15 @@ class NetworkManager(dbus.service.Object):
             ac.StateChanged(4, 2)
             ac.remove_from_connection()
 
+    @dbus.service.method(NM_DEST, in_signature='a{sa{sv}}ooa{sv}', out_signature='ooa{sv}')
+    def AddAndActivateConnection2(self, settings_in, dev_path, specific, options):
+        return self.add_and_activate(settings_in, dev_path, str(options.get('persist', 'disk'))) + (dbus.Dictionary({}, signature='sv'),)
+
     @dbus.service.method(NM_DEST, in_signature='a{sa{sv}}oo', out_signature='oo')
     def AddAndActivateConnection(self, settings_in, dev_path, specific):
+        return self.add_and_activate(settings_in, dev_path, 'disk')
+
+    def add_and_activate(self, settings_in, dev_path, persist):
         plain = deep_plain(settings_in)
         ssid_bytes = plain.get('802-11-wireless', {}).get('ssid', [])
         ssid = bytes(ssid_bytes).decode('utf-8', errors='replace') if ssid_bytes else ''
@@ -567,7 +578,7 @@ class NetworkManager(dbus.service.Object):
         connections[cpath] = cobj
         settings_obj.NewConnection(dbus.ObjectPath(cpath))
         # Never log the passphrase value.
-        log(op='AddAndActivateConnection', ssid=ssid, has_psk=has_psk, psk_len=len(psk),
+        log(op='AddAndActivateConnection', persist=persist, ssid=ssid, has_psk=has_psk, psk_len=len(psk),
             key_mgmt=sec.get('key-mgmt', ''), wifi_profiles=wifi_profile_count(ssid),
             permissions=plain.get('connection', {}).get('permissions', []), psk_flags=sec.get('psk-flags', 0),
             hidden=plain.get('802-11-wireless', {}).get('hidden', False))
@@ -582,6 +593,8 @@ class NetworkManager(dbus.service.Object):
         active_connections[apath] = ac
 
         ok = found and ((not has_psk) or (psk == accepted_key))
+        if setup and not has_psk and any(a.props['RsnFlags'] for a in in_range):
+            ok = False   # an open profile for a network with a password
         dev = devices.get(str(dev_path))
         if flag_file('.hang_wifi'):
             return dbus.ObjectPath(cpath), dbus.ObjectPath(apath)

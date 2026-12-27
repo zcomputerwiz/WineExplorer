@@ -232,10 +232,13 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
   3. *Internet Connectivity*: the state of the network, and the wireless networks with their strength (`oobe_wifi.c`, through wexhost and
      NetworkManager). Connect asks for the password (with "Show characters", again after a wrong one), "Other network" for the name of a
      hidden one; the page says so when there is no wireless adapter, when its driver or firmware is missing, and when it is turned off.
-     A network with WPA3 takes about 25 seconds to say that a password is wrong (NetworkManager tries until then).
+     A network with WPA3 takes about 25 seconds to say that a password is wrong (NetworkManager tries until then), and a weak
+     signal looks the same, so the page names both. A password is put on the disk only when the network has accepted it: an attempt
+     that is cut off leaves nothing, and a saved network keeps the password it had.
      "Next" is "Skip" without a connection and always works. The connection belongs to all users, and its password is given to NetworkManager
      only. polkit lets wexsetup do this while Setup's stage file is there (`49-wexsetup.rules`). Networks that ask for a user name are not
-     joined here (OS-29). Test: `scripts/setup-wifi-check.sh`.
+     joined here (OS-29). Tests: `scripts/setup-wifi-check.sh`, and
+     `scripts/lab/wifi-vm.sh` in a VM.
   4. *User Account Creation*: Five user name fields, individual password entry dialogs.
   5. *Thank You*: Final transition summary.
 - **User Provisioning**:

@@ -84,6 +84,7 @@ for BIT in ${BITS:-64 32}; do
     drive "the right one" text:1093=$KEY click:1 shows:'is connected to "HomeWifi"' cells:1021="HomeWifi|Excellent|Connected" value:"$NEXT" shows:'Connected to the wireless network "HomeWifi"'
     shot connected
     is "join$BIT: for all users, with its password, and only one is kept" 'right "len(joins) == 2 and all(j[\"permissions\"] == [] and j[\"psk_flags\"] == 0 and not j[\"hidden\"] and j[\"wifi_profiles\"] == 1 for j in joins)"'
+    is "join$BIT: only the one that connects is put on the disk" 'right "all(j[\"persist\"] == \"volatile\" for j in joins) and [r[\"op\"] for r in rows if r[\"op\"] in (\"AddAndActivateConnection\", \"Save\", \"Delete\")] == [\"AddAndActivateConnection\", \"Delete\", \"AddAndActivateConnection\", \"Save\"]"'
     drive "back, and on: the button is right on each page" click:12323 value:"$NEXT" click:12324 value:"$NEXT" click:12324 shows:"Optional Windows"
 
     begin open ready
@@ -97,10 +98,11 @@ for BIT in ${BITS:-64 32}; do
     begin hidden ready
     drive "by its name" click:1023 shows:"Type the name of the network" text:1091=Quiet text:1093=$KEY click:1 shows:'is connected to "Quiet"' value:"$NEXT"; shot hidden
     is "hidden$BIT: NetworkManager looks for it" 'right "len(joins) == 1 and joins[0][\"hidden\"] and joins[0][\"key_mgmt\"] == \"wpa-psk\""'
-    drive "WPA3, any length" row:1021=Büro click:1022 text:1093=abc click:1 shows:"did not accept the password. Check it" click:2 shows:'Could not connect to "Büro"'
-    drive "WPA2 and WPA3, a wrong password" row:1021=Mixed click:1022 text:1093=S3cret-wrong click:1 shows:"did not accept the password. Check it" click:2 shows:'Could not connect to "Mixed"'
+    drive "WPA3, any length" row:1021=Büro click:1022 text:1093=abc click:1 shows:"or the signal is too weak. Check the password" click:2 shows:'Could not connect to "Büro"'
+    drive "WPA2 and WPA3, a wrong password" row:1021=Mixed click:1022 text:1093=S3cret-wrong click:1 shows:"or the signal is too weak. Check the password" click:2 shows:'Could not connect to "Mixed"'
     drive "WPA3, and the network is gone" row:1021=Gone click:1022 text:1093=S3cret-wrong click:1 shows:'Could not connect to "Gone"' shows:"The network was not found"
     drive "a name that is not there" click:1023 text:1091=Nowhere text:1093=S3cret-wrong click:1 shows:'Could not connect to "Nowhere"'
+    drive "WPA3 by its name, as an open network" click:1023 text:1091=Büro pick:1092=None click:1 shows:"The network was not found"
     is "hidden$BIT: WPA3" 'right "joins[1][\"key_mgmt\"] == \"sae\" and rows[-1][\"op\"] != \"AddAndActivateConnection\""'
 
     begin skip ready hang_wifi

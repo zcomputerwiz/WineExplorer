@@ -331,6 +331,7 @@ typedef struct
 #define WEX_NET_FAIL_CABLE          5   /* no cable */
 #define WEX_NET_FAIL_REASON_MASK    0x00ff
 #define WEX_NET_FAIL_RESTORE_FAILED 0x0100   /* flag: the previous Wi-Fi key is not back after a failed join */
+#define WEX_NET_FAIL_UNSURE         0x0200   /* flag, with WEX_NET_FAIL_KEY: it can also be a weak signal */
 
 DWORD WINAPI WexNetList( WEX_NET_CONNECTION *list, DWORD max, DWORD *count );
 DWORD WINAPI WexNetGetDetails( const char *key, WEX_NET_DETAILS *details );

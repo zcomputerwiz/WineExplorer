@@ -452,7 +452,9 @@ void netcon_error_text(DWORD err, DWORD reason, const char *message, WCHAR *text
         return;
     case ERROR_TIMEOUT:
     case ERROR_CONNECTION_ABORTED:
-        lstrcpynW(text, reasons[(reason & WEX_NET_FAIL_REASON_MASK) < ARRAY_SIZE(reasons) ? (reason & WEX_NET_FAIL_REASON_MASK) : 0], count);
+        if (reason & WEX_NET_FAIL_UNSURE)
+            lstrcpynW(text, L"The network did not accept the network key or password, or the signal is too weak.", count);
+        else lstrcpynW(text, reasons[(reason & WEX_NET_FAIL_REASON_MASK) < ARRAY_SIZE(reasons) ? (reason & WEX_NET_FAIL_REASON_MASK) : 0], count);
         break;
     default:
         lstrcpynW(text, L"NetworkManager did not accept the change.", count);

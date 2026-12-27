@@ -133,6 +133,12 @@ assert [r['op'] for r in kns] == ['GetSecrets', 'Update2', 'Update2', 'Update2']
 assert kns[1].get('psk_flags') == 0 and kns[1].get('has_psk_in_request') is True, kns[1]
 assert kns[2].get('psk_flags') == 2 and not kns[2].get('has_psk_in_request'), kns[2]   # drops the refused key
 assert kns[3].get('psk_flags') == 1 and not kns[3].get('has_psk_in_request'), kns[3]
+
+# a changed key is tried in memory (flags 2); the disk gets the profile when the attempt is over
+wifi_rows = [r for r in rows if r.get('ssid') and r.get('op') in ('Update2', 'Save')]
+assert all(r['flags'] == (2 if r['op'] == 'Update2' else 1) for r in wifi_rows), wifi_rows
+for ssid in {r['ssid'] for r in wifi_rows}:
+    assert [r['op'] for r in wifi_rows if r['ssid'] == ssid][-1] == 'Save', 'the last word on %s is not on the disk' % ssid
 PY
 grep -q 'wrongpass\|correctpass\|hotspotsecret' "$OUT/bus.log" "$OUT/online.log" "$OUT/scan.log" && bad "Wi-Fi passphrase appeared in a log" || pass "Wi-Fi passphrase absent from logs"
 grep -q '"op": "Update2"' "$OUT/bus.log" && pass "Update2 called" || bad "Update2 not called"

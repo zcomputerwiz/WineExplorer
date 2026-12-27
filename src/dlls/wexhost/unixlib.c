@@ -2156,15 +2156,16 @@ static void end_section( DBusMessageIter *conn, DBusMessageIter *sec_entry, DBus
     p_dbus_message_iter_close_container( conn, sec_entry );
 }
 
-/* The call that makes a profile of a network (with the passphrase when given) and activates it on the Wi-Fi device. */
+/* The call that makes a profile of a network (with the passphrase when given) and activates it on the Wi-Fi device. The profile
+ * is not on the disk, and gone when the attempt fails, whoever is still there to see it; save_profile keeps it. */
 static DBusMessage *wifi_message( const char *dev, const char *ssid, const char *passphrase, DWORD flags )
 {
     DBusMessage *msg;
-    DBusMessageIter it, conn, se, sd;
+    DBusMessageIter it, conn, se, sd, options;
     const char *any = "/";
 
     if (!valid_utf8( ssid ) || !valid_utf8( passphrase )) return NULL;
-    msg = p_dbus_message_new_method_call( NM_DEST, NM_PATH, NM_IFACE, "AddAndActivateConnection" );
+    msg = p_dbus_message_new_method_call( NM_DEST, NM_PATH, NM_IFACE, "AddAndActivateConnection2" );
     if (!msg) return NULL;
     p_dbus_message_iter_init_append( msg, &it );
     p_dbus_message_iter_open_container( &it, DBUS_TYPE_ARRAY, "{sa{sv}}", &conn );
@@ -2189,6 +2190,9 @@ static DBusMessage *wifi_message( const char *dev, const char *ssid, const char 
     p_dbus_message_iter_close_container( &it, &conn );
     p_dbus_message_iter_append_basic( &it, DBUS_TYPE_OBJECT_PATH, &dev );
     p_dbus_message_iter_append_basic( &it, DBUS_TYPE_OBJECT_PATH, &any );
+    p_dbus_message_iter_open_container( &it, DBUS_TYPE_ARRAY, "{sv}", &options );
+    append_str_var( &options, "persist", "volatile" );
+    p_dbus_message_iter_close_container( &it, &options );
     return msg;
 }
 
@@ -2275,6 +2279,7 @@ static NTSTATUS net_enable( void *args )
 #define NM_REASON_USER_REQUESTED 39 /* NMDeviceStateReason */
 #define NM_FLAGS_NOT_A_PERSONS 0xe  /* NMSettingsConnectionFlags: made by NetworkManager, volatile, external */
 #define NM_UPDATE2_TO_DISK 1
+#define NM_UPDATE2_IN_MEMORY 2
 #define NM_WAIT 90000               /* milliseconds a connection may take: DHCP alone has 45 seconds */
 
 /* the reply of a call without arguments, NULL when it fails */
@@ -3336,12 +3341,13 @@ static void append_section( DBusMessageIter *conn, const char *name, DBusMessage
 }
 
 /* Writes a changed profile: NetworkManager wants all of its settings, so the others are given back as they were. GetSettings
- * leaves the passwords out, and Update2 keeps those it has when it gets none. */
+ * leaves the passwords out, and Update2 keeps those it has when it gets none. A changed key is on trial: it is in
+ * NetworkManager's memory only, and the disk keeps the old one until save_profile, also when this program or the computer stops. */
 static DWORD update_profile( const char *path, const struct nm_change *change, char *message, size_t size )
 {
     DBusMessage *old = nm_reply( path, NM_CONN, "GetSettings" ), *msg;
     DBusMessageIter it, conn, from, sections, entry, args;
-    dbus_uint32_t flags = NM_UPDATE2_TO_DISK;
+    dbus_uint32_t flags = change->psk || change->clear_psk ? NM_UPDATE2_IN_MEMORY : NM_UPDATE2_TO_DISK;
     BOOL has_ip4 = FALSE, has_ip6 = FALSE, has_sec = FALSE;
     const char *name;
     DWORD err;
@@ -3374,6 +3380,26 @@ static DWORD update_profile( const char *path, const struct nm_change *change, c
     err = call_bus( msg, NULL, message, size );
     p_dbus_message_unref( msg );
     p_dbus_message_unref( old );
+    return err;
+}
+
+/* Puts a profile on the disk as NetworkManager has it in its memory. */
+static DWORD save_profile( const char *path, char *message, size_t size )
+{
+    DBusMessage *msg = p_dbus_message_new_method_call( NM_DEST, path, NM_CONN, "Update2" );
+    dbus_uint32_t flags = NM_UPDATE2_TO_DISK;
+    DBusMessageIter it, none;
+    DWORD err;
+
+    if (!msg) return ERROR_NOT_ENOUGH_MEMORY;
+    p_dbus_message_iter_init_append( msg, &it );
+    p_dbus_message_iter_open_container( &it, DBUS_TYPE_ARRAY, "{sa{sv}}", &none );
+    p_dbus_message_iter_close_container( &it, &none );
+    p_dbus_message_iter_append_basic( &it, DBUS_TYPE_UINT32, &flags );
+    p_dbus_message_iter_open_container( &it, DBUS_TYPE_ARRAY, "{sv}", &none );
+    p_dbus_message_iter_close_container( &it, &none );
+    err = call_bus( msg, NULL, message, size );
+    p_dbus_message_unref( msg );
     return err;
 }
 
@@ -3910,7 +3936,8 @@ static DWORD check_and_backup_wifi_sec( const char *path, struct wifi_sec_backup
 
 /* A network with WPA3 refuses a wrong password before it lets the computer in. NetworkManager (seen with 1.52.1) has no reason
  * for that: it tries for 25 seconds and says that the network was not found. It was, when a scan has seen it since the first
- * try (since, in seconds of CLOCK_BOOTTIME); the list alone does not say so, it keeps a network that is gone for minutes. */
+ * try (since, in seconds of CLOCK_BOOTTIME); the list alone does not say so, it keeps a network that is gone for minutes.
+ * A weak signal and a network that refuses for another reason (too many computers) look the same: WEX_NET_FAIL_UNSURE. */
 static BOOL wifi_with_sae_seen( const char *dev, const char *wanted, int since )
 {
     DBusMessage *msg = p_dbus_message_new_method_call( NM_DEST, dev, NM_WIFI, "GetAllAccessPoints" ), *reply;
@@ -3941,7 +3968,7 @@ static BOOL wifi_with_sae_seen( const char *dev, const char *wanted, int since )
     return found;
 }
 
-/* activate_and_wait for the wireless network ssid */
+/* activate_and_wait for the wireless network ssid; profile is NULL for a saved one, which may have a password */
 static DWORD activate_wifi_and_wait( DBusMessage *msg, const char *dev, char *profile, size_t profile_size,
                                      struct net_join_wifi_params *params )
 {
@@ -3950,8 +3977,9 @@ static DWORD activate_wifi_and_wait( DBusMessage *msg, const char *dev, char *pr
 
     clock_gettime( CLOCK_BOOTTIME, &start );
     err = activate_and_wait( msg, dev, profile, profile_size, &params->reason, params->message, sizeof(params->message) );
-    if (err && params->reason == WEX_NET_FAIL_NOT_FOUND && wifi_with_sae_seen( dev, params->ssid, start.tv_sec ))
-        params->reason = WEX_NET_FAIL_KEY;
+    if (err && params->reason == WEX_NET_FAIL_NOT_FOUND && (params->passphrase[0] || !profile) &&
+        wifi_with_sae_seen( dev, params->ssid, start.tv_sec ))
+        params->reason = WEX_NET_FAIL_KEY | WEX_NET_FAIL_UNSURE;
     return err;
 }
 
@@ -4001,6 +4029,7 @@ static NTSTATUS net_join_wifi( void *args )
                 params->err = activate_wifi_and_wait( msg, dev, NULL, 0, params );
                 p_dbus_message_unref( msg );
             }
+            if (!params->err && updated) params->err = save_profile( saved, params->message, sizeof(params->message) );
             if (params->err && updated)
             {
                 BOOL restore_psk = backup.has_psk;
@@ -4031,6 +4060,7 @@ static NTSTATUS net_join_wifi( void *args )
                         restore_err = update_profile( saved, &drop, restore_msg, sizeof(restore_msg) );
                     }
                     if (!restore_err) restore_err = update_profile( saved, &restore, restore_msg, sizeof(restore_msg) );
+                    if (!restore_err) restore_err = save_profile( saved, restore_msg, sizeof(restore_msg) );
                     if (restore_err)
                     {
                         WARN( "could not restore previous Wi-Fi key: %u\n", (unsigned int)restore_err );
@@ -4039,6 +4069,8 @@ static NTSTATUS net_join_wifi( void *args )
                     /* the profile has no key now, and no keyring to ask: there is no saved one to try again */
                     else if (clear_psk && !(backup.has_psk_flags && backup.psk_flags)) params->reason |= WEX_NET_FAIL_RESTORE_FAILED;
                 }
+                /* there was no key before, and this one was not refused */
+                else save_profile( saved, NULL, 0 );
             }
         }
     }
@@ -4050,6 +4082,7 @@ static NTSTATUS net_join_wifi( void *args )
         {
             params->err = activate_wifi_and_wait( msg, dev, profile, sizeof(profile), params );
             p_dbus_message_unref( msg );
+            if (!params->err) params->err = save_profile( profile, params->message, sizeof(params->message) );
             /* the profile was made for this attempt: one with a wrong key would be tried again and again */
             if (params->err && profile[0]) nm_call_path( profile, NM_CONN, "Delete" );
         }

@@ -78,10 +78,13 @@ static void free_join( struct join *join )
     free( join );
 }
 
+static BOOL note_connected;   /* the note says that the computer is connected */
+
 static void set_note( HWND hwnd, const char *text )
 {
     char old[512];
 
+    note_connected = FALSE;
     wex_get_dlg_text( hwnd, IDC_WIFI_NOTE, old, sizeof(old) );
     if (strcmp( old, text )) wex_set_dlg_text( hwnd, IDC_WIFI_NOTE, text );
 }
@@ -167,7 +170,8 @@ static const char *failure_text( DWORD err, DWORD reason )
     if (err == ERROR_ACCESS_DENIED || err == ERROR_CANCELLED) return "Setup is not allowed to change the network connections.";
     switch (reason & WEX_NET_FAIL_REASON_MASK)
     {
-    case WEX_NET_FAIL_KEY:       return "The network did not accept the password.";
+    case WEX_NET_FAIL_KEY:       return reason & WEX_NET_FAIL_UNSURE ? "The network did not accept the password, or the signal is too weak."
+                                                                     : "The network did not accept the password.";
     case WEX_NET_FAIL_ADDRESS:   return "The network did not give this computer an address.";
     case WEX_NET_FAIL_TIMEOUT:   return "The network did not answer in time.";
     case WEX_NET_FAIL_NOT_FOUND: return "The network was not found. It may be too far away, or its name may be different.";
@@ -266,6 +270,7 @@ static void show_look( HWND hwnd, struct look *look )
     free( shown );
     shown = look;
     connected = !look->err && status->connected;
+    if (!connected && note_connected) set_note( hwnd, "" );
 
     if (look->err)
         strcpy( text, "Setup could not look at the network. Click Skip to go on without the Internet." );
@@ -362,7 +367,9 @@ static INT_PTR CALLBACK wifi_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
     case WM_INITDIALOG:
         join = (struct join *)lparam;
         SetWindowLongPtrW( hwnd, DWLP_USER, lparam );
-        SetDlgItemTextW( hwnd, IDC_WIFI_INFO, join->again ?
+        SetDlgItemTextW( hwnd, IDC_WIFI_INFO, join->again && (join->reason & WEX_NET_FAIL_UNSURE) ?
+                         L"The network did not accept the password, or the signal is too weak. Check the password and type it again." :
+                         join->again ?
                          L"The network did not accept the password. Check it and type it again; capital and small letters are different." :
                          join->other ? L"Type the name of the network, and choose how it is secured." :
                          L"This network needs a password. Type it and click Connect." );
@@ -471,6 +478,7 @@ static void joined( HWND hwnd, struct join *join )
     {
         snprintf( text, sizeof(text), "This computer is connected to \"%s\". All users can use this connection.", join->ssid );
         set_note( hwnd, text );
+        note_connected = TRUE;
         LogOobe( "Wi-Fi: connected" );
         free_join( join );
         look_again( hwnd, TRUE );
@@ -493,7 +501,7 @@ static void joined( HWND hwnd, struct join *join )
 
 static void init_page( HWND hwnd )
 {
-    static const struct { const WCHAR *name; int width; } columns[] = { { L"Network name", 48 }, { L"Signal", 22 }, { L"Security", 30 } };
+    static const struct { const WCHAR *name; int width; } columns[] = { { L"Network name", 42 }, { L"Signal", 21 }, { L"Security", 37 } };
     HWND list = GetDlgItem( hwnd, IDC_WIFI_LIST );
     LVCOLUMNW col = { LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM };
     RECT rect;
