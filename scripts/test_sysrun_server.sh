@@ -13350,7 +13350,7 @@ if section gp_spool; then set +e; ( section_enter
 # service does not look at who wrote a request, only at what it is).
 SP="$LGP/Spool"
 s0_wine sc start gpsvc >/dev/null 2>&1 || true
-for i in $(seq 1 20); do pgrep -u "$S0U" -f wexpolicy >/dev/null && break; sleep 0.5; done
+s0_svc_wait s0_wine gpsvc RUNNING || fail "spool: the service gpsvc does not run in session 0"
 gp_tree
 ctl129() { as_wine "$STD" "$ROOT/probes/tierprobe64.exe" svcctl gpsvc 129 | tr -d '\r'; }   # any user may send it
 spool_put()   # NAME FILE: a request as GpStoreWrite leaves it (a temporary file, then a rename)
