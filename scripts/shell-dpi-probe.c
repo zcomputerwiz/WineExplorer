@@ -11,6 +11,7 @@
  *   press TITLE ID     clicks a button
  *   choose TITLE ID N  selects the entry N of a list, as the mouse does
  *   type TITLE ID TEXT writes into the edit field of a list
+ *   enter TITLE ID     presses Enter in the edit field of a list
  *   gone TITLE         waits up to 15 s until there is no such dialog
  */
 #define _WIN32_WINNT 0x0a00
@@ -82,6 +83,13 @@ static int dialog(int argc, WCHAR **argv)
     {
         SendMessageW(control, WM_SETTEXT, 0, (LPARAM)argv[4]);
         SendMessageW(GetParent(control), WM_COMMAND, MAKEWPARAM(id, CBN_EDITCHANGE), (LPARAM)control);
+    }
+    else if (!wcscmp(argv[1], L"enter"))
+    {
+        HWND edit = FindWindowExW(control, NULL, L"Edit", NULL);
+        PostMessageW(GetParent(control), WM_NEXTDLGCTL, (WPARAM)control, TRUE);
+        PostMessageW(edit, WM_KEYDOWN, VK_RETURN, 0x001c0001);
+        PostMessageW(edit, WM_KEYUP, VK_RETURN, 0xc01c0001);
     }
     else return 2;
     return 0;

@@ -34,6 +34,11 @@
 #define MIN_DPI 96
 #define MAX_DPI 480
 
+/* own messages; WM_USER is DM_GETDEFID in a dialog, which Enter sends */
+#define RULER_SET_DPI (WM_USER)
+#define CUSTOM_SET_DPI (WM_APP + 1)
+#define GENERAL_OPEN_CUSTOM (WM_APP + 2)
+
 static const WCHAR desktop_key[] = L"Control Panel\\Desktop";
 static const WCHAR shell_key[] = L"Software\\WineExplorer\\Shell";
 static const WCHAR waiting_value[] = L"NewLogPixels";
@@ -63,12 +68,12 @@ static UINT present_dpi(void)
     return dpi ? dpi : USER_DEFAULT_SCREEN_DPI;
 }
 
-/* the DPI at the next logon */
+/* the DPI at the next logon; wineboot passes over a value outside of the limits */
 static UINT next_dpi(void)
 {
     DWORD dpi = 0, size = sizeof(dpi);
 
-    if (!RegGetValueW(HKEY_CURRENT_USER, shell_key, waiting_value, RRF_RT_REG_DWORD, NULL, &dpi, &size) && dpi) return dpi;
+    if (!RegGetValueW(HKEY_CURRENT_USER, shell_key, waiting_value, RRF_RT_REG_DWORD, NULL, &dpi, &size) && dpi == clamp_dpi(dpi)) return dpi;
     return present_dpi();
 }
 
@@ -108,8 +113,8 @@ static LRESULT CALLBACK ruler_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_DESTROY:
         RemovePropW(hwnd, L"font");
         break;
-    case WM_USER:   /* the DPI to show */
-        ruler->dpi = wp;
+    case RULER_SET_DPI:
+        ruler->dpi = clamp_dpi(wp);
         InvalidateRect(hwnd, NULL, TRUE);
         return 0;
     case WM_LBUTTONDOWN:
@@ -121,7 +126,7 @@ static LRESULT CALLBACK ruler_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (GetCapture() == hwnd)
         {
             UINT dpi = clamp_dpi(MulDiv(ruler->start_dpi, max((short)LOWORD(lp), 1), ruler->start_x));
-            if (dpi != ruler->dpi) SendMessageW(GetParent(hwnd), WM_USER, dpi, 0);
+            if (dpi != ruler->dpi) SendMessageW(GetParent(hwnd), CUSTOM_SET_DPI, dpi, 0);
         }
         return 0;
     case WM_LBUTTONUP:
@@ -178,7 +183,7 @@ static void show_custom(HWND hwnd, struct custom *custom, BOOL edit)
     SendDlgItemMessageW(hwnd, IDC_DPI_SAMPLE, WM_SETFONT, (WPARAM)custom->font, FALSE);
     swprintf(text, ARRAYSIZE(text), L"10 point Tahoma at %u pixels per inch", custom->dpi);
     SetDlgItemTextW(hwnd, IDC_DPI_SAMPLE, text);
-    SendDlgItemMessageW(hwnd, IDC_DPI_RULER, WM_USER, custom->dpi, 0);
+    SendDlgItemMessageW(hwnd, IDC_DPI_RULER, RULER_SET_DPI, custom->dpi, 0);
     custom->updating = FALSE;
 }
 
@@ -205,7 +210,7 @@ static INT_PTR CALLBACK custom_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (custom->font) DeleteObject(custom->font);
         custom->font = NULL;
         return FALSE;
-    case WM_USER:   /* from the ruler */
+    case CUSTOM_SET_DPI:   /* from the ruler */
         custom->dpi = wp;
         show_custom(hwnd, custom, TRUE);
         return TRUE;
@@ -278,7 +283,7 @@ static INT_PTR CALLBACK general_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             UINT sel = SendMessageW((HWND)lp, CB_GETCURSEL, 0, 0), dpi = chosen;
 
             if (sel < ARRAYSIZE(sizes)) dpi = sizes[sel].dpi;
-            else PostMessageW(hwnd, WM_USER, 0, 0);   /* the list closes first */
+            else PostMessageW(hwnd, GENERAL_OPEN_CUSTOM, 0, 0);   /* the list closes first */
             if (dpi != chosen)
             {
                 chosen = dpi;
@@ -288,7 +293,7 @@ static INT_PTR CALLBACK general_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return TRUE;
         }
         break;
-    case WM_USER:
+    case GENERAL_OPEN_CUSTOM:
     {
         struct custom custom = { chosen };
 
@@ -332,7 +337,7 @@ void display_advanced(HWND parent, const WCHAR *device)
     WCHAR title[200];
 
     cls.hCursor = LoadCursorW(NULL, (const WCHAR *)IDC_SIZEWE);
-    RegisterClassW(&cls);   /* registered already when it is opened again */
+    RegisterClassW(&cls);
     page.hInstance = instance;
     page.pszTemplate = MAKEINTRESOURCEW(IDD_DPI_GENERAL);
     page.pfnDlgProc = general_proc;
@@ -344,4 +349,5 @@ void display_advanced(HWND parent, const WCHAR *device)
     sheet.nPages = 1;
     sheet.ppsp = &page;
     PropertySheetW(&sheet);
+    UnregisterClassW(ruler_class, instance);   /* it would outlive the module, with a procedure that is gone */
 }

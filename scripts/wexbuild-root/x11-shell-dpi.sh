@@ -129,5 +129,16 @@ rm -f "${OUT:?}/moved"
 # a choice taken back before the next logon
 choose 144; general; probe choose Properties 2420 0; sleep 1; answer
 check "the choice taken back: nothing waits" "$(waits)" ""
+# Enter in the box of the custom size closes that dialog; it is WM_USER for a dialog, which was the ruler's message
+page() { probe text Properties 2421 | sed 's/.*(\([0-9]*\) DPI.*/\1/'; }
+general; probe choose Properties 2420 3; probe type "Custom DPI" 2426 150%; probe enter "Custom DPI" 2426; probe gone "Custom DPI"
+check "150 and Enter: the dialog is closed" $? 0
+check "150 and Enter: the page shows 144" "$(page)" 144; answer 7
+check "150 and Enter: 144 waits" "$(($(waits)))" 144
+# a value that is no DPI
+timeout 60 ./wine reg add 'HKCU\Software\WineExplorer\Shell' /v NewLogPixels /t REG_DWORD /d 4294967295 /f >/dev/null 2>&1
+general; check "a waiting value of 0xffffffff: the page opens and shows the present DPI" "$(page)" 96
+probe choose Properties 2420 3; probe press "Custom DPI" 2; probe gone "Custom DPI"; check "... and so does the custom size" $? 0
+answer; logon 96; check "... and it is gone after the logon" "$(waits)" ""
 [ -n "$LUNA" ] || echo "SKIP Luna's button (LUNA is not set)"
 if [ $fails = 0 ]; then echo "PASS x11 shell dpi"; else echo "FAIL x11 shell dpi: $fails (pictures in $OUT)"; exit 1; fi
