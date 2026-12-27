@@ -13878,3 +13878,11 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
 - `dlls/user32/exticon.c` (`PrivateExtractIconExW`): with one large and one small icon asked for, the two handles start as NULL. For a file or an
   icon that is not there the caller got two uninitialized values.
 - Test: `scripts/wexbuild-root/x11-start-looks.sh`.
+
+## Small things found by hand on batch 1275 (batch 1276, 2026-12-26)
+
+- `dlls/shell32/dialogs.c`, `shell32.rc`, `shresdef.h` (`IDS_RUNDLG_NOT_FOUND`, 206): the Run dialog names what it does not find, in the message and as its title,
+  where it said only "File not found". Other errors are shown as before.
+- `loader/wine.inf.in`, `[MscFiles]`: `services.msc` and `lusrmgr.msc`, consoles of their own in the window of Computer Management (`src/dlls/compmgmt`, `src/programs/mmc`).
+- `dlls/wevtsvc/wevtsvc.c` (`is_log_name`): `EventLog\Parameters` is the service's own key and no log. Event Viewer does not show it either.
+- Tests: `scripts/eventvwr-check.sh` for the consoles and the logs.

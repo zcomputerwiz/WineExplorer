@@ -66,7 +66,7 @@ EVK='HKLM\System\CurrentControlSet\Services\EventLog'
 lab_step reg-log ./wine reg add "$EVK\\WexDenied" /v CustomSD /t REG_SZ /d 'O:SYG:SYD:(A;;0xf0007;;;SY)' /f
 # the consoles are wine.inf's to install: a copy made here hid that eventvwr.msc was missing there (B405)
 SYS="$WINEPREFIX/drive_c/windows/system32"
-for f in eventvwr.msc compmgmt.msc; do [ -f "$SYS/$f" ] || quit "wine.inf did not install $f"; done
+for f in eventvwr.msc compmgmt.msc services.msc lusrmgr.msc; do [ -f "$SYS/$f" ] || quit "wine.inf did not install $f"; done
 C="$WINEPREFIX/drive_c"
 
 till 80 'probe count Application | grep -q "count=0"' || quit "the EventLog service does not answer: $(probe count Application)"
@@ -81,6 +81,7 @@ till 40 '[ "$(rows)" -ge 4 ]' ; sleep 1; shot logs
 is "the first three logs are Windows'" "$(drive names | head -3 | tr '\n' ' ')" "Application Security System "
 drive names | grep -qx Linux && pass "the Linux log is in the tree" || bad "no Linux log: $(drive names | tr '\n' ' ')"
 has "the list of the logs" "$(drive row 0)" "Application|Log|"
+drive names | grep -qx Parameters && bad "the service's own key is shown as a log" || pass "the service's own key is no log"
 
 drive tree 0; wait_rows "Application" 3; sleep 0.5; shot application
 has "the line above the list" "$(drive header)" "3 event(s)"
@@ -186,6 +187,16 @@ drive answer "Event Properties" $CANCEL; gone "Event Properties"
 till 240 'drive window "Computer Management"' || quit "no Computer Management"
 sleep 2; has "Event Viewer is a node of Computer Management" "$(drive names 0 | head -1)" "Event Viewer"
 drive tree 0 0 0; wait_rows "its Application log" 2; shot compmgmt
+./wine taskkill /f /im mmc.exe >/dev/null 2>&1; till 40 '! drive window "Computer Management"'
+
+# the other consoles with a single snap-in, by the names that people type
+(timeout 600 ./wine start services.msc >"$OUT/services.log" 2>&1 &)
+till 240 'drive window "Services"' && pass "services.msc opens its own console" || bad "no console for services.msc"
+sleep 1; is "with nothing below its root" "$(drive names)" ""; shot services
+./wine taskkill /f /im mmc.exe >/dev/null 2>&1; till 40 '! drive window "Services"'
+(timeout 600 ./wine start lusrmgr.msc >"$OUT/lusrmgr.log" 2>&1 &)
+till 240 'drive window "Local Users and Groups"' && pass "lusrmgr.msc opens its own console" || bad "no console for lusrmgr.msc"
+sleep 1; is "with Users and Groups below the root" "$(drive names | head -2 | tr '\n' ' ')" "Users Groups "; shot lusrmgr
 
 [ "$FAIL" = 0 ] && { echo "PASS eventvwr-check"; exit 0; }
 echo "FAIL eventvwr-check"; exit 1
