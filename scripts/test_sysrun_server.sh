@@ -13008,6 +13008,10 @@ OUT="$(el_na n13 level1 zednet 'Passw0rd!y' 1)"
 grep -Eq '"op": "SetPassword", "user": "zednet", "value": "!\$6\$' "$CH/fake.log" && grep -q '"op": "SetLocked", "user": "zednet", "value": true' "$CH/fake.log" ||
     { tail -5 "$CH/fake.log" | sed 's/\$6\$.*/(hash)/' >&2; chain_fail "netapi: level 1 did not disable the account together with its password"; }
 : > "$CH/fake.log"
+# a new password alone (level 1003, "Set Password" in our windows) does not open a disabled account again
+[ "$(el_na n13b password zednet 'Passw0rd!p' | st)" = 0 ] && grep -Eq '"op": "SetPassword", "user": "zednet", "value": "!\$6\$' "$CH/fake.log" &&
+    ! grep -Eq '"op": "SetPassword", "user": "zednet", "value": "\$6\$' "$CH/fake.log" || chain_fail "netapi: a new password enabled a disabled account"
+: > "$CH/fake.log"
 OUT="$(el_na n14 level1 alice 'Passw0rd!y' 1)"
 [ "$(st <<<"$OUT")" = 2452 ] && ! grep -q '"op": "Set' "$CH/fake.log" || { echo "$OUT" >&2; chain_fail "netapi: level 1 for the last administrator gave [$(st <<<"$OUT")], or changed the password first"; }
 OUT="$(el_na n15 level1 zednet 'Passw0rd!z' 0)"

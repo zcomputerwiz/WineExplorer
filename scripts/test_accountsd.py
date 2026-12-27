@@ -872,6 +872,16 @@ def tests_whole_changes(binary, tmp):
               parse_record(c.req(frame(GET, s('dave'), verdict=USER))[1], 0)[0]['locked'] == 1, 'both: nothing after that write can fail (status %d)' % r[0])
         check(c.req(frame(PASSWORD, s('dave') + s(HASH) + u(0)))[0] == OK, 'both: put right again')
 
+        # a new password alone changes nothing about the state: a disabled account stays disabled, and can be enabled then
+        check(c.req(frame(LOCKED, s('dave') + u(1)))[0] == OK, 'password: a disabled account')
+        n = len(rig.calls())
+        check(c.req(frame(PASSWORD, s('dave') + s(HASH2)))[0] == OK and ops(n)[:1] == [('SetPassword', '!' + HASH2)] and
+              parse_record(c.req(frame(GET, s('dave'), verdict=USER))[1], 0)[0]['locked'] == 1, 'password: a new one does not enable it (%s)' % [o for o, _ in ops(n)])
+        check(c.req(frame(LOCKED, s('dave') + u(0)))[0] == OK and
+              parse_record(c.req(frame(GET, s('dave'), verdict=USER))[1], 0)[0]['locked'] == 0, 'password: and it is enabled when it is asked for')
+        n = len(rig.calls())
+        check(c.req(frame(PASSWORD, s('dave') + s(HASH)))[0] == OK and ops(n) == [('SetPassword', HASH)], 'password: an enabled account stays enabled')
+
         # unlocked, and then nobody can say whether it is
         check(c.req(frame(LOCKED, s('dave') + u(1)))[0] == OK, 'unlock: a disabled account')
         inject('thenfail', 'SetLocked FindUserByName')

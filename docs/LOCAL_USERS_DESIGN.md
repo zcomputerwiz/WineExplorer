@@ -304,7 +304,7 @@ those rules without reading them too, which would be a second copy.
 | set full name | elevated administrator | as above | `SetRealName` |
 | lock / unlock | elevated administrator | not the last administrator when locking; not the caller | `SetLocked` |
 | set account type | elevated administrator | not removing the last administrator or RID 500's | `SetAccountType` |
-| set password (hash[, disabled or enabled]) | elevated administrator | hash form (U2); the account in range; with the state also the rules of lock, all before anything is changed | `SetPassword`: it writes the whole field, so the hash alone enables the account and the hash with `!` in front disables it (measured on Debian 13) |
+| set password (hash[, disabled or enabled]) | elevated administrator | hash form (U2); the account in range; with the state also the rules of lock, all before anything is changed | `SetPassword`: it writes the whole field, so the hash alone enables the account and the hash with `!` in front disables it (measured on Debian 13). Without a state in the request a disabled account stays disabled, as Windows is known to do (not measured) |
 | start the map sync | elevated administrator | none beyond the verdict | systemd1 `StartUnit("wex-accounts-sync.service", "replace")` |
 
 **Time (BXSRV-52):** the server waits 15 s for an answer. The helper gives a change 9 s and a read 5 s, with the peer check and everything they wait for, and 3 s more to take

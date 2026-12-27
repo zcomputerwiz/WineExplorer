@@ -822,8 +822,10 @@ recovered:
         }
         else if (errno != ENOENT)
         {
-            fprintf( stderr, "wex-accounts: %s cannot be used: %s\n", rename_folder, strerror( errno ) );
-            if (errno != ENOTDIR && errno != ELOOP && errno != EACCES) { status = WEX_ACCOUNT_MAP_UNREADABLE; goto done; }
+            int err = errno;
+
+            fprintf( stderr, "wex-accounts: %s cannot be used: %s\n", rename_folder, strerror( err ) );
+            if (err != ENOTDIR && err != ELOOP && err != EACCES) { status = WEX_ACCOUNT_MAP_UNREADABLE; goto done; }
         }
         /* local records follow /etc/passwd; domain records follow Winbind (check_domain_records), except that a
          * local account always wins a UID */

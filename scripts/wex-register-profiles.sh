@@ -82,11 +82,14 @@ read_folders()
 }
 folder_of() { printf '%s\n' "${folders[$1]:-}"; }   # SID; nothing for none, or for a path that is not in C:\users
 
-# what session 0 itself has for a SID that seems to have none: its saved registry may be older, or not readable
+# what session 0 itself has for a SID that seems to have none: its saved registry may be older, or not readable. 1 when it does not answer, which is not "none"
 ask_folder()   # KEY
 {
-    (cd / && timeout -k 2 20 "$WEX_S0_RUN" --prefix "$MACHINE_ROOT" --home "$MACHINE_ROOT" --wine "$WINE" --path /usr/bin:/bin \
-        WINEDEBUG=-all reg.exe query "$1" </dev/null 2>/dev/null 8>&-) | tr -d '\r' | awk '
+    local answer
+    answer=$(cd / && timeout -k 2 "${WEX_REGISTER_ASK:-20}" "$WEX_S0_RUN" --prefix "$MACHINE_ROOT" --home "$MACHINE_ROOT" --wine "$WINE" --path /usr/bin:/bin \
+        WINEDEBUG=-all reg.exe query "$1" </dev/null 2>/dev/null 8>&-)
+    case $? in 124|137) return 1 ;; esac
+    tr -d '\r' <<< "$answer" | awk '
         tolower($1) == "profileimagepath" && $2 ~ /^REG_/ {
             path = $0; sub(/^[ \t]*[^ \t]+[ \t]+REG_[A-Z_]+[ \t]+/, "", path); low = tolower(path)
             if (sub(/^(%systemdrive%|c:)\\users\\/, "", low)) { path = substr(path, length(path) - length(low) + 1); if (path !~ /[\\\/"]/) print path }
@@ -312,7 +315,10 @@ for pass in 1 2 3 4 5; do
         key="HKLM\\$PROFILE_KEY\\$sid"
         folder=${folders[$sid]:-}; new=
         if [ -z "$folder" ]; then
-            folder=$(ask_folder "$key")
+            if ! folder=$(ask_folder "$key"); then
+                echo "wex-register-profiles: session 0 does not say whether $name ($sid) has a profile: left for the next run" >&2
+                rc=1; continue
+            fi
             if [ -n "$folder" ]; then echo "$sid $folder" >> "$STATE"; else folder=$(new_folder "$name" "$sid" "$mapped"); new=1; fi
             folders[$sid]=$folder
         fi

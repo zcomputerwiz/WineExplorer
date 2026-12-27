@@ -96,6 +96,16 @@ EOF
 run || fail "the run without a saved registry"
 grep -q 'S-1-5-21-44-55-66-1107 /v' "$T/log" && { cat "$T/log"; fail "session 0's own entry was overwritten"; }
 grep -qx 'S-1-5-21-44-55-66-1107 OldAlice' "$T/state" && [ -d "$T/machine/drive_c/users/OldAlice/AppData/Local/Temp" ] || fail "session 0's own entry was not taken"
+# session 0 does not answer: that is not "none", so nothing is written, and the next run asks again
+cat > "$T/s0run" <<'EOF'
+#!/bin/bash
+while [ $# -gt 0 ] && [ "$1" != reg.exe ]; do shift; done
+shift
+echo "$*" >> "$WEX_FAKE_LOG"
+[ "$1" != query ] || sleep 20
+EOF
+WEX_REGISTER_ASK=1 run 'LAB\alice' 2>/dev/null && fail "no answer from session 0, and the run says that all is well"
+[ "$(count ProfileImagePath)" = 0 ] && [ ! -s "$T/state" ] || { cat "$T/log"; fail "an account got a folder although session 0 had not answered"; }
 mv "$T/system.reg.keep" "$T/machine/system.reg"; mv "$T/s0run.keep" "$T/s0run"; rm -rf "$T/machine/drive_c/users/OldAlice"
 echo "PASS: the plain form, and an entry that is not saved yet"
 

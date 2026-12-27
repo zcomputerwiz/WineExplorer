@@ -21,6 +21,7 @@
  *   delmember GROUP NAME NetLocalGroupDelMembers 3 "status=N"
  *   changepw NAME OLD NEW NetUserChangePassword    "status=N"
  *   addblank NAME [disabled]  NetUserAdd level 1, empty password (and UF_ACCOUNTDISABLE)  "status=N" "parm=P"
+ *   password NAME PASSWORD  NetUserSetInfo level 1003 "status=N"
  *   pwblank NAME         NetUserSetInfo level 1003, empty password   "status=N" "parm=P"
  * Before the mode: --setenv NAME=VALUE (any number) sets an environment variable first; the suite uses it to show that the
  * old test variables WEX_ACCOUNTS_PIPE and WEX_NETAPI_STOCK are not honoured any more.
@@ -181,6 +182,13 @@ int main(int argc, char **argv)
 
         st = NetUserSetInfo(NULL, w(argv[2]), 1003, (BYTE *)&u, &parm);
         printf("status=%lu\nparm=%lu\n", st, parm);
+    }
+    else if (!strcmp(mode, "password") && argc > 3)
+    {
+        USER_INFO_1003 u = { w(argv[3]) };
+
+        st = NetUserSetInfo(NULL, w(argv[2]), 1003, (BYTE *)&u, &parm);
+        printf("status=%lu\n", st);
     }
     else if (!strcmp(mode, "changepw") && argc > 4)
     {

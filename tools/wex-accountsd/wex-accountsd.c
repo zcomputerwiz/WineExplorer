@@ -94,8 +94,9 @@ static const char *state_folder = RENAME_NOTE_FOLDER;
 #endif
 #define BUS_TIMEOUT_USEC (10 * 1000000ULL)          /* one call, at most */
 /* The whole operation, with everything it waits for. The server gives up after 15 s (WEX_ACCOUNTS_TIMEOUT) and the Windows program is told 1722; an answer
- * comes before that, so that it is not told so about a change that is still being made. Its time runs from the connection, also while the request waits behind
- * another one: changes come one at a time, and a read before a change takes no more than what is left then */
+ * comes before that, so that it is not told so about a change that is still being made. Our time runs from the accept, the server's from its connect: a request
+ * that has waited behind another one has used up some of the server's already. Changes come one at a time, and one read before a change leaves it enough;
+ * several slow reads do not (begin_change sees only that the server has gone) */
 #define OP_TIME_USEC     (9 * 1000000ULL)
 #define READ_TIME_USEC   (5 * 1000000ULL)
 #define OP_START_USEC    (2 * 1000000ULL)           /* with less than this left no change is begun */
@@ -1561,8 +1562,10 @@ static int handle_op( const struct wexa_request *req, const uint8_t *body, struc
         /* a blank password for a disabled account would leave it neither blank nor disabled in a way that can be undone
          * (the lock puts "!" in the field): the account is enabled first, or given a password */
         if (!hash[0] && (u.locked || locked)) return WEXA_BAD_ARGUMENT;
+        /* without the flag the state stays as it is: SetPassword would enable a disabled account */
+        if (!value) locked = u.locked;
         if (!hash[0] && !pam_refuses_empty()) { logf_( "a blank password is refused: PAM accepts empty passwords (nullok)" ); return WEXA_BLANK_REFUSED; }
-        return value ? apply_password_and_state( &u, hash, (int)locked ) : apply_password( &u, hash, 0 );
+        return apply_password_and_state( &u, hash, (int)locked );
     }
     return WEXA_BAD_REQUEST;
 }
