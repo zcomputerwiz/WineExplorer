@@ -80,8 +80,8 @@ probe() { timeout 60 ./wine "$OUT/effects-x86_64.exe" "$@" 2>/dev/null | tr -d '
 last() { tail -1 "$OUT/$1.txt" | tr -d '\r'; }
 field() { last $1 | sed "s/.*$2 \([0-9]*\).*/\1/"; }
 grey() { convert "$OUT/$1.png" -crop 60x1+$2+$3 -colorspace Gray -resize 1x1! -format '%[fx:int(255*u)]' info:; }
-# the row 4 pixels under the window against one well away from it: windows of 300 x 200 at 100,100 and 600,100; and $1 of glass at 100,400
-shadow() { local near=$(grey $1 $2 $3) far=$(grey $1 $2 $(($3 + 80))); [ $near -lt $((far - 2)) ] && echo 1 || echo 0; }
+# shadow PICTURE X WINDOW: the row 4 pixels under the window against one well away from it: windows of about 300 x 200 at 100,100 and 600,100
+shadow() { local y=$(field $3 bottom); local near=$(grey $1 $2 $((y + 3))) far=$(grey $1 $2 $((y + 80))); [ $near -lt $((far - 2)) ] && echo 1 || echo 0; }
 watch() { local a=$1 name=$2; shift 2; rm -f "$OUT/$name.txt"; (timeout 900 ./wine "$OUT/effects-$a.exe" watch "Z:$OUT/$name.txt" "$@" >/dev/null 2>&1 &); till 80 '[ -s "$OUT/'$name'.txt" ]' || echo "FAIL $name did not start"; }
 windows() { watch x86_64 64 100 100; watch i686 32 600 100; watch x86_64 glass64 100 400 glass; watch i686 glass32 600 400 glass; sleep 2; }
 # LABEL EXPECTED: 1 with effects, 0 without
@@ -95,7 +95,7 @@ look() {
         if [ $on = 1 ]; then [ "$want" -gt 150 ]; else [ "$want" -gt 235 ]; fi; check "$label: Mica or its flat colour behind the sheet of glass, $n bit ($want)" $? 0
         check "$label: the frame of the window is the DWM's ($n bit)" "$(field $n frame)" $on
         check "$label: a sheet of glass is glass ($n bit)" "$(field glass$n alpha)" $on
-        check "$label: a shadow below the window ($n bit)" "$(shadow "$label" $([ $n = 64 ] && echo 200 304 || echo 700 304))" $on
+        check "$label: a shadow below the window ($n bit)" "$(shadow "$label" $([ $n = 64 ] && echo 200 || echo 700) $n)" $on
         check "$label: WM_DWMCOMPOSITIONCHANGED ($n bit)" "$(($(field $n changed) - c$n))" ${3:-1}
         eval "c$n=$(field $n changed)"
     done
@@ -124,7 +124,7 @@ plain_look() {
         [ "$g" -gt 150 ]; check "$label: the sheet of glass is not black, $n bit ($g)" $? 0
         # nothing shows a shadow on the black desktop of Safe Mode
         [ "$label" != safe-mode ] || { check "$label: the DWM's frame, glass ($n bit)" "$(field $n frame) $(field glass$n alpha)" "$on $on"; continue; }
-        check "$label: the DWM's frame, glass, a shadow ($n bit)" "$(field $n frame) $(field glass$n alpha) $(shadow "$label" $([ $n = 64 ] && echo 200 304 || echo 700 304))" "$on $on $on"
+        check "$label: the DWM's frame, glass, a shadow ($n bit)" "$(field $n frame) $(field glass$n alpha) $(shadow "$label" $([ $n = 64 ] && echo 200 || echo 700) $n)" "$on $on $on"
     done
 }
 said() { till ${2:-20} 'grep -q "'"$1"'" "$OUT/shell.log"'; check "the log says: $1" $? 0; [ -n "$3" ] || : >"$OUT/shell.log"; }
@@ -228,7 +228,7 @@ check "light again: Windows' value" "$(value "$personalize" AppsUseLightTheme)" 
 theme AeroOpen
 restart gone; windows; c64=0 c32=0
 check "the shell starts with Aero and without values: they are there" "$(values)" "8 8"
-shot upgraded; check "... and a new window has a shadow" "$(shadow upgraded 200 304)" 1
+shot upgraded; check "... and a new window has a shadow" "$(shadow upgraded 200 64)" 1
 restart reg_add "$key" Composition REG_DWORD 0
 check "a 0 that somebody set by hand stays" "$(value "$key" Composition)" 0x0
 [ -n "$LUNA" ] || echo "SKIP Luna (LUNA is not set)"
