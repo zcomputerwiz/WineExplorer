@@ -12999,3 +12999,5 @@ no ticket and no licence behind any of it.
 - `include/wine/winrt_async.h`: finished operations with progress, as two more methods in front of those of the operations without.
 - `dlls/windows.applicationmodel/pri.c`, `resources.c`: `ResourceCandidate.GetValueAsStreamAsync` for embedded data and for files; a text is refused with
   `ERROR_MRM_RESOURCE_TYPE_MISMATCH`. The test writes its resource files itself; Windows 11 reads them and gives the same streams.
+- `programs/wineboot/wineboot.c` (`create_sqmclient_registry_key`, BXAML-146, Wine branch `claude/machine-id-braces`): the machine id in capitals and with braces; one written
+  before without them keeps its value and gets them. A text of another form is left alone.
