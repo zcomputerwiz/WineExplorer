@@ -208,6 +208,7 @@ c7_s4            c5_build           n   c7
 c7_s2            c5_build           n   c7
 c7_s3            c5_build           n   c7
 c7_debuglog      c5_build           n   c7
+c7_sched         c5_build           n   c7
 s0_base          -                  nl  s0
 s0_token         s0_base,c5_build   nl  s0
 s0_hive          s0_base            nl  s0
@@ -1044,6 +1045,13 @@ x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/scmloop64.exe" "$SRC/scripts/s
 x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/pipeloop64.exe" "$SRC/scripts/pipe_loop_probe.c"
 x86_64-w64-mingw32-gcc -O2 -Wall -I"$SRC/src/include" -o "$ROOT/probes/accchain64.exe" "$SRC/scripts/accounts_chain_probe.c"
 x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/netapi64.exe" "$SRC/scripts/netapi_accounts_probe.c" -lnetapi32
+x86_64-w64-mingw32-gcc -O2 -Wall -municode -o "$ROOT/probes/schedprobe64.exe" "$SRC/scripts/sched_probe.c" -lnetapi32 -lole32 -luuid -lmstask
+# the scheduler's RPC interface called directly: client stubs from Wine's schrpc.idl
+SCHRPC="$ROOT/probes/schrpc"; install -d "$SCHRPC"
+printf '#pragma makedep client\n#include "wine/schrpc.idl"\n' > "$SCHRPC/schrpc.idl"
+"$BUILD/tools/widl/widl" -m64 -I"$SRC/wine/include" -I"$BUILD/include" -h -o "$SCHRPC/schrpc.h" "$SCHRPC/schrpc.idl"
+"$BUILD/tools/widl/widl" -m64 -I"$SRC/wine/include" -I"$BUILD/include" -c -o "$SCHRPC/schrpc_c.c" "$SCHRPC/schrpc.idl"
+x86_64-w64-mingw32-gcc -O2 -Wall -municode -I"$SCHRPC" -o "$ROOT/probes/schedrpc64.exe" "$SRC/scripts/sched_rpc_probe.c" "$SCHRPC/schrpc_c.c" -lrpcrt4
 x86_64-w64-mingw32-gcc -O2 -Wall -I"$SRC/src/include" -o "$ROOT/probes/accmock64.exe" "$SRC/scripts/accounts_mock_server.c" -ladvapi32
 i686-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/rolesprobe32.exe" "$SRC/scripts/sysrun_roles_probe.c" -ladvapi32
 x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/keyrights64.exe" "$SRC/scripts/key-rights-probe.c" -ladvapi32 -lntdll
@@ -7484,6 +7492,96 @@ wait "$DLP" || true
 [ -e "$DL.unix" ] || { rm -f "$DL".*; fail "debuglog: the user's own Unix WINEDEBUGLOG no longer reaches its process"; }
 rm -f "$DL".*
 ok c7_debuglog_a_block_without_one_inherits_none
+true; ); section_leave $?; fi
+
+if section c7_sched; then set +e; ( section_enter
+# The Task Scheduler (one instance in session 0, one in every user session): the AT interface answers elevated
+# administrators only, a user's limited process cannot put a job file into the shared folder, and an administrator's
+# job runs once, as SYSTEM in session 0, not also in the user's session. (AT jobs themselves do not run on Wine: its
+# AT interface ignores the time; the run is measured with a job of the Task Scheduler 1.0 API.)
+TK="$M/drive_c/windows/Tasks"; SD="/tmp/wexsched-$$"; rm -rf "$SD"; install -d -m 1777 "$SD"
+SP="$ROOT/probes/schedprobe64.exe"
+sched_s0() { (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all "$@" </dev/null 2>/dev/null); }
+rm -f "$TK"/wexsched*.job
+sched_s0 sc start Schedule >/dev/null || true
+sched_s0 sc query Schedule | tr -d '\r' | grep RUNNING >/dev/null || { sched_s0 sc query Schedule >&2 || true; fail "sched: the Task Scheduler does not run in session 0"; }
+el_up "$ADM"
+# the administrator's job, due in a minute: its process starts this session's instance too
+el_cmd c7_sched_admin_job "$ADM" "$(winpath "$SP") job wexsched 1 $(winpath "$SD")"
+el_down "$ADM"
+ls "$TK"/wexsched*.job >/dev/null 2>&1 || { ls -la "$TK" >&2; fail "sched: the administrator's job was not stored"; }
+ok c7_sched_administrator_stores_a_job
+# a limited process: the AT interface refuses (ERROR_ACCESS_DENIED) and stores nothing; nor can it copy a job file in
+before="$(ls "$TK" | sort)"
+OUT="$(run_as "$ADM" env WINEDLLOVERRIDES=winedbg.exe=d "$BUILD/wine" "$ROOT/probes/schedrpc64.exe" ver 2>/dev/null | tr -d '\r')"
+[ "$OUT" = "ver=0" ] || [ "$OUT" = "ver=0x0" ] || fail "sched: no scheduler answers in the limited administrator's session [$OUT]"
+OUT="$(run_as "$ADM" env WINEDLLOVERRIDES=winedbg.exe=d "$BUILD/wine" "$SP" at 600 'C:\windows\system32\whoami.exe' 2>/dev/null | tr -d '\r')"
+[ "$OUT" = "at=5" ] || { echo "$OUT" >&2; fail "sched: a limited AT request was not refused with 5"; }
+[ "$(ls "$TK" | sort)" = "$before" ] || { ls -la "$TK" >&2; fail "sched: a refused AT request stored a file"; }
+ok c7_sched_limited_at_request_refused
+cp "$(ls "$TK"/wexsched*.job | head -1)" "$SD/copy.job"; chmod 644 "$SD/copy.job"
+run_as "$ADM" cp "$SD/copy.job" "$TK/wexsched-limited.job" 2>/dev/null && { rm -f "$TK/wexsched-limited.job"; fail "sched: a limited user copied a job file into the shared folder"; }
+as_wine "$ADM" cmd.exe /c copy "$(winpath "$SD/copy.job")" 'C:\windows\Tasks\wexschedlimited.job' >/dev/null
+[ ! -e "$TK/wexschedlimited.job" ] || { rm -f "$TK/wexschedlimited.job"; fail "sched: a limited Windows process copied a job file into the shared folder"; }
+rm -f "$SD/copy.job"
+ok c7_sched_limited_user_cannot_place_a_job_file
+# the administrator's job runs once, as SYSTEM in session 0
+for i in $(seq 1 150); do ls "$SD"/run-*.txt >/dev/null 2>&1 && break; sleep 1; done
+sleep 30   # a second run (the user's session instance) would come at the same minute
+runs="$(cat "$SD"/run-*.txt 2>/dev/null | tr -d '\r')"
+rm -f "$TK"/wexsched*.job
+[ -n "$runs" ] || { rm -rf "$SD"; fail "sched: the administrator's job did not run"; }
+[ "$(echo "$runs" | wc -l)" = 1 ] || { echo "$runs" >&2; rm -rf "$SD"; fail "sched: the administrator's job ran more than once"; }
+[ "$runs" = "user=SYSTEM session=0" ] || { echo "$runs" >&2; rm -rf "$SD"; fail "sched: the job ran as [$runs], not SYSTEM in session 0"; }
+rm -rf "$SD"
+ok c7_sched_administrator_job_runs_once_in_session0
+# The task interface itself (SchRpc*, bound directly, not through taskschd): a client that is not an elevated
+# administrator cannot register a task, update or delete an administrator's task, or make a folder; the folder on the
+# disk stays as it was. Checked for the administrator's limited half and for a standard user, each with the
+# scheduler answering in that session first (else the refusal would be another one: 1753, B420).
+SR="$ROOT/probes/schedrpc64.exe"; ST="$M/drive_c/windows/system32/Tasks"
+rm -rf "$ST/WexSchedAdmin" "$ST/WexSchedUser" "$ST/WexSchedFolder"
+el_up "$ADM"
+el_cmd c7_sched_admin_task "$ADM" "$(winpath "$SR") reg WexSchedAdmin"
+el_down "$ADM"
+[ -f "$ST/WexSchedAdmin" ] || { ls -la "$ST" >&2; fail "sched: the elevated administrator's task was not registered"; }
+ok c7_sched_administrator_registers_a_task
+tlist() { (cd "$ST" && find . -printf '%M %u %s %p\n' | sort && sha256sum WexSchedAdmin); }
+rpc_refused()   # user who: the scheduler answers in the user's session, and each changing call is refused
+{
+    local u="$1" who="$2" c out before
+    out="$(run_as "$u" env WINEDLLOVERRIDES=winedbg.exe=d "$BUILD/wine" "$SR" ver 2>/dev/null | tr -d '\r')"
+    [ "$out" = "ver=0" ] || [ "$out" = "ver=0x0" ] || fail "sched: no scheduler answers in the $who's session [$out]"
+    before="$(tlist)"
+    for c in "reg WexSchedUser" "upd WexSchedAdmin" "del WexSchedAdmin" "mkdir WexSchedFolder"; do
+        out="$(run_as "$u" env WINEDLLOVERRIDES=winedbg.exe=d "$BUILD/wine" "$SR" $c 2>/dev/null | tr -d '\r')"
+        [ "$out" = "${c%% *}=0x80070005" ] || fail "sched: the $who's ${c%% *} was not refused with E_ACCESSDENIED [$out]"
+    done
+    [ "$(tlist)" = "$before" ] || { tlist >&2; fail "sched: the $who's refused calls changed the task folder"; }
+}
+rpc_refused "$ADM" "limited administrator"
+ok c7_sched_limited_task_interface_refused
+# the standard user: nothing starts the scheduler in that session (demand start, B413) and a standard user may not;
+# Authenticated Users get SERVICE_START on Schedule for this test (set through session 0, put back afterwards)
+RPW="$(winpath "$ROOT/probes/rolesprobe64.exe")"
+ORIG="$(s0_run "$RPW" svc-dacl-get Schedule | sed -n 's/^dacl=//p' | tr -d '\r')"
+[ -n "$ORIG" ] || fail "sched: session 0 does not return Schedule's DACL"
+el_up "$ADM"
+el_cmd c7_sched_dacl_start "$ADM" "$RPW svc-dacl-set Schedule \"$ORIG(A;;0x10;;;AU)\""
+el_down "$ADM"
+wine_as "$STD" sc start Schedule >/dev/null 2>&1 || true
+for i in $(seq 1 20); do wine_as "$STD" sc query Schedule 2>/dev/null | tr -d '\r' | grep -q RUNNING && break; sleep 1; done
+el_up "$ADM"
+el_cmd c7_sched_dacl_back "$ADM" "$RPW svc-dacl-set Schedule \"$ORIG\""
+el_down "$ADM"
+[ "$(s0_run "$RPW" svc-dacl-get Schedule | sed -n 's/^dacl=//p' | tr -d '\r')" = "$ORIG" ] || fail "sched: Schedule's DACL was not put back"
+rpc_refused "$STD" "standard user"
+before="$(ls "$TK" | sort)"
+OUT="$(run_as "$STD" env WINEDLLOVERRIDES=winedbg.exe=d "$BUILD/wine" "$SP" at 600 'C:\windows\system32\whoami.exe' 2>/dev/null | tr -d '\r')"
+[ "$OUT" = "at=5" ] || fail "sched: the standard user's AT request was not refused with 5 [$OUT]"
+[ "$(ls "$TK" | sort)" = "$before" ] || { ls -la "$TK" >&2; fail "sched: the standard user's refused AT request stored a file"; }
+rm -rf "$ST/WexSchedAdmin"
+ok c7_sched_standard_user_refused
 true; ); section_leave $?; fi
 
 # System tier T1 (docs/SYSTEM_TIER_WORK_ORDERS.md): session 0 holds the machine registry. It runs as an account
