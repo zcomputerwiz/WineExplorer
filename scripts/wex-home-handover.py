@@ -12,8 +12,8 @@ Setup, told to leave the file system intact, closes each folder in /home (root's
 (/etc/shadow-maint/useradd-post.d), so it does not matter which program makes it.
 
 In the folder, what has the old owner's number gets the new one's; what is somebody else's stays so, links are not followed, and a file
-with more than one name keeps its owner (its other name can be anywhere). No program in there runs with another account's rights any
-more (setuid, setgid, capabilities), and device files are root's. The old Wine folder .wine belongs to the old machine, with
+that has another name outside of the folder keeps its owner. No program in there runs with another account's rights any more (setuid,
+setgid, capabilities), and device files are root's. The old Wine folder .wine belongs to the old machine, with
 links into its folders: it goes into .wine.backup-DATE.XXXXXX, and the first logon makes a new one. The folder itself changes
 last, so nobody is in there meanwhile, and what is interrupted goes on with the next call.
 """
@@ -55,6 +55,13 @@ def read_owners(home):
 
 
 def write_owners(home, owners):
+    if not owners:   # nothing waits any more: useradd's hook looks for the list
+        try:
+            os.unlink(OWNERS, dir_fd=home)
+        except FileNotFoundError:
+            pass
+        os.fsync(home)
+        return
     new = OWNERS + ".new"
     fd = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600, dir_fd=home)
     with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as file:
@@ -101,12 +108,13 @@ def take_rights_away(here, name, st):
 def change_inside(folder, uids, gids, uid, gid):
     """The number of files that keep their old owner. Nobody else is in here: the folder is root's, 0700, so a name stays what it is."""
     left = 0
+    several = {}   # inode: [names there are, names seen, one of them, uid, gid]
     device = os.fstat(folder).st_dev
 
     def unreadable(error):
         raise error
 
-    for _, dirs, files, here in os.fwalk(".", onerror=unreadable, dir_fd=folder, follow_symlinks=False):
+    for path, dirs, files, here in os.fwalk(".", onerror=unreadable, dir_fd=folder, follow_symlinks=False):
         for name in dirs + files:
             st = os.stat(name, dir_fd=here, follow_symlinks=False)
             if st.st_dev != device:
@@ -121,12 +129,23 @@ def change_inside(folder, uids, gids, uid, gid):
             if new_uid == new_gid == -1:
                 continue
             if not stat.S_ISDIR(st.st_mode) and st.st_nlink > 1:
-                left += 1
+                several.setdefault(st.st_ino, [st.st_nlink, 0, os.path.join(path, name), new_uid, new_gid])[1] += 1
                 continue
             try:
                 os.chown(name, new_uid, new_gid, dir_fd=here, follow_symlinks=False)
             except PermissionError:   # immutable (chattr +i)
                 left += 1
+    # all names of a file are in here (a git clone beside its source, a package cache): it is in no other place
+    for links, seen, name, new_uid, new_gid in several.values():
+        try:
+            if seen != links:
+                left += 1
+            else:
+                os.chown(name, new_uid, new_gid, dir_fd=folder, follow_symlinks=False)
+        except OSError as error:
+            if error.errno not in (errno.EPERM, errno.ENAMETOOLONG):
+                raise
+            left += 1
     return left
 
 
@@ -171,7 +190,7 @@ def hand_over(home, name):
     if backup:
         print("Its old Wine folder is in %s/%s/%s." % (HOME, name, backup))
     if left:
-        print("%d files keep their old owner: they have more than one name or cannot be changed." % left)
+        print("%d files keep their old owner: they have another name elsewhere or cannot be changed." % left)
 
 
 def take_back(home, name):

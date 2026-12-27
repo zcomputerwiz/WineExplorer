@@ -1951,14 +1951,14 @@ SetupStage screen_copy(SetupState *state)
     if (state->format_choice == 2) {
         SetupStage stage = screen_room_for_two_systems(state, false);
 
+        if (stage == STAGE_COPY) remove_old_swapfile("/target");   /* its room is counted as free; Setup makes its own */
         if (stage == STAGE_COPY && !put_previous_system_aside("/target"))
             stage = screen_cannot("Setup was unable to move the old system to the folder previous-system.",
-                                  "Nothing is deleted. Setup goes on from here when it is started again.", false);
+                                  "No file is lost. Setup goes on from here when it is started again.", false);
         if (stage != STAGE_COPY) {
             system("umount /target >/dev/null 2>&1");
             return stage;
         }
-        remove_old_swapfile("/target");   /* its room is counted as free; Setup makes its own */
     }
     if (!mark_unfinished_copy("/target")) {
         system("umount /target >/dev/null 2>&1");
@@ -2024,6 +2024,7 @@ SetupStage screen_copy(SetupState *state)
                         char *pk_end = pk + strlen(pk) - 1;
                         while (pk_end > pk && isspace((unsigned char)*pk_end)) *pk_end-- = '\0';
 
+                        if (is_old_home("/target", pk)) continue;
                         uint64_t fsz = 0;
                         sscanf(val, "%*d,,%lu", &fsz);
 
@@ -2131,6 +2132,7 @@ SetupStage screen_copy(SetupState *state)
                             char *pk_end = pk + strlen(pk) - 1;
                             while (pk_end > pk && isspace((unsigned char)*pk_end)) *pk_end-- = '\0';
 
+                            if (is_old_home("/target", pk)) continue;
                             char *pt = target;
                             while (*pt && isspace((unsigned char)*pt)) pt++;
                             char *pt_end = pt + strlen(pt) - 1;

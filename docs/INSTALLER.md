@@ -147,17 +147,18 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
   - "Format the partition using the ext4 file system"
   - "Leave the current file system intact" (enabled only when the selected partition is already formatted as ext4). An old system there, an old
     WineExplorer or any other Linux, stays beside the new one but cannot start anything in it (OS-146, `installer/textsetup/previous.c`):
-    - Before the EFI partition is mounted, `etc`, `usr`, `var`, `root`, `opt`, `boot`, `bin`, `sbin`, `lib*` and the kernel links move by single renames into
-      `/previous-system` (`.2` and so on when there is one), which only root can enter. `/home`, `/srv` and folders that no system has at its top stay;
-      `/home`, `/srv`, `/tmp` and the like move only when they are links. Nothing is deleted, except the old `/swapfile`, in whose place Setup makes its own.
+    - Before the EFI partition is mounted, everything on the partition except `/home` and `lost+found` moves by single renames into `/previous-system` (`.2`
+      and so on when there is one), which only root can enter. So no program with the setuid bit and no device file of the old system can be reached. Nothing
+      is deleted, except the old `/swapfile`, in whose place Setup makes its own; a file of that name without a swap signature moves like the rest.
     - The folder is called `/previous-system.part` until all of it is there; an interrupted Setup goes on from there. An interrupted *copy* is no old
-      system: `/etc/wineexplorer/setup/copying` exists from before the first file until the end of the text part.
+      system: the file `/.wineexplorer-setup-copying` exists from before the first file until the end of the text part.
     - Both systems need room: the files of `layout.inf` and 8960 MB. Setup says how much there is and how much it needs, at this screen and once
       more before it moves anything, and does not begin without it.
     - The new system gives its account numbers anew. So each folder in `/home` becomes root's, 0700 (the folder itself only), and
-      `/home/.previous-owners` keeps the numbers. When an account of the same name is made, by whatever program, `useradd` runs
+      `/home/.previous-owners` keeps the numbers. Files that lie in `/home` itself become root's, 0600; links there go to `/previous-system/home`. What the
+      layout has below such a folder (`/home/administrator`) is not copied over it (`is_old_home`); the end of OOBE hands it over (`--pending`). When an account of the same name is made, by whatever program, `useradd` runs
       `/etc/shadow-maint/useradd-post.d/50-wineexplorer-home`, and `wex-home-handover` gives it the folder: what had the old owner's number
-      inside gets the new one's, links are not followed, files with more than one name keep their owner. Setuid and setgid bits and capabilities of files in there
+      inside gets the new one's, links are not followed, a file that has another name outside of the folder keeps its owner. Setuid and setgid bits and capabilities of files in there
       go, and device files become root's: the old system's root could have left them. One handover runs at a time (`/run/wex-home-handover.lock`). Homes of
       domain accounts (`/home/DOMAIN/user`) and a `/home` that is a link are not handled (`ADMIN_GUIDE.md` 1.2). The old `.wine` goes into
       `.wine.backup-DATE.XXXXXX/prefix`, and the first logon makes a new one from the template.
