@@ -650,7 +650,7 @@ static void paint_toolbar(TOOLBAR *tb, HDC hdc)
             else DrawEdge(hdc, &item, state == 3 ? EDGE_SUNKEN : EDGE_RAISED, BF_RECT);
         }
         if (tb->items[i].icon)
-            DrawIconEx(hdc, item.left + 3 + off, item.top + (item.bottom - item.top - 16) / 2 + off, tb->items[i].icon, 16, 16, 0, NULL, DI_NORMAL);
+            shellres_draw_icon(hdc, item.left + 3 + off, item.top + (item.bottom - item.top - 16) / 2 + off, tb->items[i].icon, 16);
         else
         {
             RECT glyph = { item.left + 4 + off, item.top + 4 + off, item.left + 18 + off, item.top + 16 + off };
@@ -720,7 +720,7 @@ static void show_overflow_menu(TOOLBAR *tb)
             bitmaps[i] = CreateCompatibleBitmap(screen, 20, 16);
             old = SelectObject(dc, bitmaps[i]);
             FillRect(dc, &r, GetSysColorBrush(COLOR_MENU));
-            DrawIconEx(dc, 0, 0, tb->items[i].icon, 16, 16, 0, NULL, DI_NORMAL);
+            shellres_draw_icon(dc, 0, 0, tb->items[i].icon, 16);
             SelectObject(dc, old);
             DeleteDC(dc);
             ReleaseDC(NULL, screen);

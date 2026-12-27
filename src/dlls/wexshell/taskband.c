@@ -732,7 +732,7 @@ static void draw_task_button(HDC hdc, TASK_ITEM *item, HFONT font_normal, HFONT 
 
     if (item->icon)
     {
-        DrawIconEx(hdc, icon_x, icon_y, item->icon, icon_size, icon_size, 0, NULL, DI_NORMAL);
+        shellres_draw_icon(hdc, icon_x, icon_y, item->icon, icon_size);
     }
 
     /* 3. Draw Window Title Text (Bold for active, Normal for inactive) */
@@ -860,7 +860,7 @@ static HBITMAP icon_bitmap(HICON icon)
 
         old = SelectObject(hdc, bitmap);
         FillRect(hdc, &rc, GetSysColorBrush(COLOR_MENU));   /* menus draw the bitmap without its alpha */
-        DrawIconEx(hdc, 2, 0, icon, 16, 16, 0, NULL, DI_NORMAL);
+        shellres_draw_icon(hdc, 2, 0, icon, 16);
         SelectObject(hdc, old);
     }
     DeleteDC(hdc);
