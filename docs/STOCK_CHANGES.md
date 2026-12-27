@@ -6,6 +6,16 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## qmgr: a job never loses the user's file (B424, B425, Wine branch `claude/bits-step0`, 2026-12-27)
+
+* `dlls/qmgr/job.c`: `Cancel` deletes the job's temporary files only, no longer the files with the local names. Files keep the order in which they were added.
+  `Complete` leaves the state of a job alone that is cancelled or completed already.
+* `dlls/qmgr/file.c`: every status but 200 is an error, `0x80190000` + status; a 206 is good when its `Content-Range` is the whole file. A transfer that ends before
+  the Content-Length is `BG_E_CONNECTION_CLOSED`. The length is read with 64 bits (it was wrong above 4 GB), and a second attempt does not count the
+  bytes of the first in the job's progress.
+* `include/bitsmsg.h`: `BG_E_INVALID_SERVER_RESPONSE` and `BG_E_CONNECTION_CLOSED`.
+* Tests: `dlls/qmgr/tests/http.c` (new, with a web server of its own on 127.0.0.1) and `job.c`. Run on Windows 11 and in a plain prefix, 64 and 32 bit.
+
 ## server: a described token keeps its user for denial only (BXSRV-45, Wine branch `claude/token-description-flags`, 2026-12-25)
 
 * `server/token.c`: `token_describe()` ends with a word of `WEX_TOKEN_DESC_*` flags when one is set, so far only for a user that counts for denial only (B201);
