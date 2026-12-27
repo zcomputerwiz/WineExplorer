@@ -12690,8 +12690,7 @@ for i in $(seq 1 60); do grep -q '^serving=WexBx23Rst' "$ROOT/bx23-rst.out" 2>/d
 grep -q '^serving=WexBx23Rst' "$ROOT/bx23-rst.out" 2>/dev/null || { cat "$ROOT/bx23-rst.out" >&2; fail "bxsrv23_session0_restart_ends_pending_flush (not serving)"; }
 wine_as "$STD" "$BX23RST" rst-flush WexBx23Rst rst1 > "$ROOT/bx23-rst-client.out" 2>&1 &
 BX23RC=$!
-for i in $(seq 1 50); do grep -q '^rst-flush=waiting' "$ROOT/bx23-rst-client.out" 2>/dev/null && break; sleep 0.1; done
-grep -q '^rst-flush=waiting' "$ROOT/bx23-rst-client.out" 2>/dev/null || { cat "$ROOT/bx23-rst-client.out" >&2; fail "bxsrv23_session0_restart_ends_pending_flush (client not waiting)"; }
+until_true 30 grep '^rst-flush=waiting' "$ROOT/bx23-rst-client.out" >/dev/null || { cat "$ROOT/bx23-rst-client.out" >&2; fail "bxsrv23_session0_restart_ends_pending_flush (client not waiting)"; }
 sleep 0.5
 s0_stop; s0_start
 for i in $(seq 1 150); do grep -q '^rst-flush=' "$ROOT/bx23-rst-client.out" 2>/dev/null && grep -q '^rst-flush ok=' "$ROOT/bx23-rst-client.out" 2>/dev/null && break; sleep 0.1; done
