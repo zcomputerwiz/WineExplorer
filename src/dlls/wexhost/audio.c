@@ -70,19 +70,23 @@ WINE_DEFAULT_DEBUG_CHANNEL(wexhost);
     DO_FUNC( pa_context_connect ) \
     DO_FUNC( pa_context_disconnect ) \
     DO_FUNC( pa_context_errno ) \
+    DO_FUNC( pa_context_get_card_info_list ) \
     DO_FUNC( pa_context_get_server_info ) \
     DO_FUNC( pa_context_get_sink_info_list ) \
     DO_FUNC( pa_context_get_sink_input_info_list ) \
     DO_FUNC( pa_context_get_source_info_list ) \
     DO_FUNC( pa_context_get_state ) \
     DO_FUNC( pa_context_new ) \
+    DO_FUNC( pa_context_set_card_profile_by_index ) \
     DO_FUNC( pa_context_set_default_sink ) \
     DO_FUNC( pa_context_set_default_source ) \
     DO_FUNC( pa_context_set_sink_input_mute ) \
     DO_FUNC( pa_context_set_sink_input_volume ) \
     DO_FUNC( pa_context_set_sink_mute_by_index ) \
+    DO_FUNC( pa_context_set_sink_port_by_index ) \
     DO_FUNC( pa_context_set_sink_volume_by_index ) \
     DO_FUNC( pa_context_set_source_mute_by_index ) \
+    DO_FUNC( pa_context_set_source_port_by_index ) \
     DO_FUNC( pa_context_set_source_volume_by_index ) \
     DO_FUNC( pa_context_set_subscribe_callback ) \
     DO_FUNC( pa_context_subscribe ) \
@@ -234,7 +238,14 @@ struct audio_entry
     WEX_AUDIO_ITEM item;
     pa_cvolume volume;
     pa_channel_map map;
+    uint32_t card;     /* PA_INVALID_INDEX: none */
+    char port[128];    /* what is in use, "" if the device has no ports */
+    BOOL missing;      /* nothing is plugged in there */
+    BOOL other_port;   /* no device of the server yet: a port that the card can turn to */
+    char profile[256];   /* with this profile; "" if it has it now */
+    char old_profile[256];   /* what it has now, if that is another one */
 };
+#define OTHER_PORT 0x80000000   /* item.index of those: this and a hash of the name */
 
 struct audio_query
 {
@@ -242,6 +253,7 @@ struct audio_query
     char standard[256];   /* the name of the default device */
     struct audio_entry *entries;
     DWORD count, size;
+    BOOL other_ports;
     BOOL failed;
 };
 
@@ -263,6 +275,7 @@ static struct audio_entry *add_entry( struct audio_query *q, uint32_t index, con
     memset( entry, 0, sizeof(*entry) );
     entry->volume = *volume;
     entry->map = *map;
+    entry->card = PA_INVALID_INDEX;
     entry->item.index = index;
     entry->item.mute = !!mute;
     /* above 100 % the server amplifies, which XP's sliders cannot show */
@@ -296,8 +309,10 @@ static void sink_cb( pa_context *context, const pa_sink_info *info, int eol, voi
 
     /* the server's stand-in for a computer without a sound device: XP then has none */
     if (eol || !info || !strcmp( info->name, "auto_null" )) return;
-    if ((entry = add_entry( q, info->index, info->name, info->description, &info->volume, &info->channel_map, info->mute )))
-        entry->item.is_default = !strcmp( info->name, q->standard );
+    if (!(entry = add_entry( q, info->index, info->name, info->description, &info->volume, &info->channel_map, info->mute ))) return;
+    entry->item.is_default = !strcmp( info->name, q->standard );
+    entry->card = info->card;
+    snprintf( entry->port, sizeof(entry->port), "%s", info->active_port ? info->active_port->name : "" );
 }
 
 /* what a recording device is on a sound card's panel: from its present port, else from the kind of device */
@@ -326,6 +341,8 @@ static void source_cb( pa_context *context, const pa_source_info *info, int eol,
     if (!(entry = add_entry( q, info->index, info->name, info->description, &info->volume, &info->channel_map, info->mute ))) return;
     entry->item.is_default = !strcmp( info->name, q->standard );
     entry->item.line = source_line( info );
+    entry->card = info->card;
+    snprintf( entry->port, sizeof(entry->port), "%s", info->active_port ? info->active_port->name : "" );
 }
 
 static void sink_input_cb( pa_context *context, const pa_sink_input_info *info, int eol, void *user )
@@ -340,13 +357,112 @@ static void sink_input_cb( pa_context *context, const pa_sink_input_info *info, 
         entry->item.playing = !info->corked;
 }
 
+/* ---- the ports of the sound cards ----
+ * The server has a device for each kind of output or input that the card's present profile has, and the device uses one
+ * port, such as speakers or headphones. HDMI beside the speakers mostly needs another profile. Windows has a device for
+ * each of these, so the others are listed too when something is plugged in there. */
+
+static BOOL port_has_profile( const pa_card_port_info *port, const pa_card_profile_info2 *profile )
+{
+    unsigned int i;
+
+    for (i = 0; profile && port->profiles2 && i < port->n_profiles; i++)
+        if (!strcmp( port->profiles2[i]->name, profile->name )) return TRUE;
+    return FALSE;
+}
+
+/* the profile that has the port and keeps most of what the card does now in the other direction */
+static const pa_card_profile_info2 *best_profile( const pa_card_info *info, const pa_card_port_info *port )
+{
+    const pa_card_profile_info2 *best = NULL, *profile;
+    unsigned int i, j, keeps, best_keeps = 0;
+
+    if (port_has_profile( port, info->active_profile2 )) return info->active_profile2;
+    for (i = 0; i < info->n_profiles; i++)
+    {
+        profile = info->profiles2[i];
+        if (!profile->available || !strcmp( profile->name, "pro-audio" ) || !port_has_profile( port, profile )) continue;
+        for (j = keeps = 0; j < info->n_ports; j++)
+            if (info->ports[j]->direction != port->direction && port_has_profile( info->ports[j], info->active_profile2 ) &&
+                port_has_profile( info->ports[j], profile )) keeps++;
+        if (best && (keeps < best_keeps || (keeps == best_keeps && profile->priority <= best->priority))) continue;
+        best = profile;
+        best_keeps = keeps;
+    }
+    return best;
+}
+
+/* "Headphones (Built-in Audio)", as Windows names them; of a screen its own name */
+static void name_port( const pa_card_info *info, const pa_card_port_info *port, char *buffer, size_t size )
+{
+    const char *card = p_pa_proplist_gets( info->proplist, PA_PROP_DEVICE_DESCRIPTION );
+    const char *text = port->proplist ? p_pa_proplist_gets( port->proplist, PA_PROP_DEVICE_PRODUCT_NAME ) : NULL;
+
+    if (!text || !text[0]) text = port->description ? port->description : port->name;
+    snprintf( buffer, size, card ? "%s (%s)" : "%s", text, card );
+}
+
+static void card_cb( pa_context *context, const pa_card_info *info, int eol, void *user )
+{
+    struct audio_query *q = user;
+    const int direction = q->kind == WEX_AUDIO_RECORDING ? PA_DIRECTION_INPUT : PA_DIRECTION_OUTPUT;
+    const pa_card_profile_info2 *profile;
+    struct audio_entry *entry;
+    char name[256], description[256];
+    pa_cvolume volume = { 1, { PA_VOLUME_MUTED } };
+    pa_channel_map map = { 1, { PA_CHANNEL_POSITION_MONO } };
+    unsigned int i, j, hash;
+    const char *p;
+
+    if (eol || !info) return;
+    for (i = 0; i < info->n_ports; i++)
+    {
+        const pa_card_port_info *port = info->ports[i];
+
+        if (port->direction != direction) continue;
+        name_port( info, port, description, sizeof(description) );
+        for (j = 0; j < q->count; j++)
+            if (q->entries[j].card == info->index && !strcmp( q->entries[j].port, port->name )) break;
+        if (j < q->count)   /* the port of a device that is there */
+        {
+            snprintf( q->entries[j].item.description, sizeof(q->entries[j].item.description), "%s", description );
+            q->entries[j].missing = port->available == PA_PORT_AVAILABLE_NO;
+            continue;
+        }
+        if (!q->other_ports || port->available == PA_PORT_AVAILABLE_NO || !(profile = best_profile( info, port ))) continue;
+        snprintf( name, sizeof(name), "card:%s:%s", info->name, port->name );
+        for (p = name, hash = 2166136261u; *p; p++) hash = (hash ^ (unsigned char)*p) * 16777619u;
+        if (!(entry = add_entry( q, OTHER_PORT | (hash & 0x3fffffff), name, description, &volume, &map, FALSE ))) return;
+        entry->item.can_balance = FALSE;
+        entry->card = info->index;
+        entry->other_port = TRUE;
+        snprintf( entry->port, sizeof(entry->port), "%s", port->name );
+        if (profile == info->active_profile2) continue;
+        snprintf( entry->profile, sizeof(entry->profile), "%s", profile->name );
+        if (info->active_profile2) snprintf( entry->old_profile, sizeof(entry->old_profile), "%s", info->active_profile2->name );
+    }
+}
+
+/* a device with nothing plugged in is no choice; the default one stays, to show what is */
+static void drop_missing( struct audio_query *q )
+{
+    DWORD i, n;
+
+    for (i = n = 0; i < q->count; i++)
+        if (!q->entries[i].missing || q->entries[i].item.is_default) q->entries[n++] = q->entries[i];
+    q->count = n;
+}
+
 /* audio_mutex held; the caller frees q->entries */
 static DWORD run_query( struct audio_connection *c, struct audio_query *q, DWORD kind )
 {
+    BOOL other_ports = !!(kind & WEX_AUDIO_OTHER_PORTS);
     pa_operation *op;
 
+    kind &= ~WEX_AUDIO_OTHER_PORTS;
     memset( q, 0, sizeof(*q) );
     q->kind = kind;
+    q->other_ports = other_ports;
     if (kind != WEX_AUDIO_STREAM && !audio_wait( c, p_pa_context_get_server_info( c->context, server_info_cb, q ) ))
         return audio_error( c );
     switch (kind)
@@ -357,6 +473,10 @@ static DWORD run_query( struct audio_connection *c, struct audio_query *q, DWORD
     default: return ERROR_INVALID_PARAMETER;
     }
     if (!audio_wait( c, op )) return audio_error( c );
+    /* a server that does not tell of its cards still has devices, under their own names */
+    if (kind != WEX_AUDIO_STREAM && !audio_wait( c, p_pa_context_get_card_info_list( c->context, card_cb, q ) ) && other_ports)
+        return audio_error( c );
+    if (other_ports) drop_missing( q );
     return q->failed ? ERROR_NOT_ENOUGH_MEMORY : ERROR_SUCCESS;
 }
 
@@ -389,12 +509,108 @@ static void success_cb( pa_context *context, int success, void *user )
     *(int *)user = success;
 }
 
+struct new_device
+{
+    const struct audio_entry *entry;   /* the card and the port */
+    uint32_t index;
+    BOOL found, other_port;
+    char name[256];
+};
+
+static void new_sink_cb( pa_context *context, const pa_sink_info *info, int eol, void *user )
+{
+    struct new_device *device = user;
+    unsigned int i;
+
+    if (eol || !info || device->found || info->card != device->entry->card) return;
+    for (i = 0; i < info->n_ports && strcmp( info->ports[i]->name, device->entry->port ); i++) /* nothing */;
+    if (i == info->n_ports) return;
+    device->found = TRUE;
+    device->index = info->index;
+    device->other_port = !info->active_port || strcmp( info->active_port->name, device->entry->port );
+    snprintf( device->name, sizeof(device->name), "%s", info->name );
+}
+
+static void new_source_cb( pa_context *context, const pa_source_info *info, int eol, void *user )
+{
+    struct new_device *device = user;
+    unsigned int i;
+
+    if (eol || !info || device->found || info->card != device->entry->card || info->monitor_of_sink != PA_INVALID_INDEX) return;
+    for (i = 0; i < info->n_ports && strcmp( info->ports[i]->name, device->entry->port ); i++) /* nothing */;
+    if (i == info->n_ports) return;
+    device->found = TRUE;
+    device->index = info->index;
+    device->other_port = !info->active_port || strcmp( info->active_port->name, device->entry->port );
+    snprintf( device->name, sizeof(device->name), "%s", info->name );
+}
+
+#define PORT_SETTLED 8   /* looks, 50 ms apart */
+
+/* waits for the device with the port, turns it to that and makes it the default one */
+static DWORD use_new_device( struct audio_connection *c, DWORD kind, const struct audio_entry *entry )
+{
+    struct new_device device = { entry };
+    BOOL recording = kind == WEX_AUDIO_RECORDING;
+    INT64 end = now_ms() + AUDIO_TIMEOUT;
+    pa_operation *op;
+    int success = 0, settled = 0;
+
+    /* PipeWire makes the device after its answer, and a moment later WirePlumber gives it the port that it had before. So the port
+     * is right only when it stays. */
+    for (;;)
+    {
+        device.found = FALSE;
+        if (recording) op = p_pa_context_get_source_info_list( c->context, new_source_cb, &device );
+        else op = p_pa_context_get_sink_info_list( c->context, new_sink_cb, &device );
+        if (!audio_wait( c, op )) return audio_error( c );
+        if (!device.found || device.other_port) settled = 0;
+        else if (++settled == PORT_SETTLED) break;
+        if (now_ms() >= end) return ERROR_NOT_FOUND;
+        if (device.found && device.other_port)
+        {
+            if (recording) op = p_pa_context_set_source_port_by_index( c->context, device.index, entry->port, success_cb, &success );
+            else op = p_pa_context_set_sink_port_by_index( c->context, device.index, entry->port, success_cb, &success );
+            if (!audio_wait( c, op )) return audio_error( c );
+        }
+        usleep( 50000 );
+    }
+    success = 0;
+    if (recording) op = p_pa_context_set_default_source( c->context, device.name, success_cb, &success );
+    else op = p_pa_context_set_default_sink( c->context, device.name, success_cb, &success );
+    return audio_wait( c, op ) && success ? ERROR_SUCCESS : audio_error( c );
+}
+
+/* turns a card to another port, for which it may need another profile */
+static DWORD use_other_port( struct audio_connection *c, DWORD kind, const struct audio_entry *entry )
+{
+    pa_operation *op;
+    int success = 0;
+    DWORD err;
+
+    if (entry->profile[0])
+    {
+        op = p_pa_context_set_card_profile_by_index( c->context, entry->card, entry->profile, success_cb, &success );
+        if (!audio_wait( c, op ) || !success) return audio_error( c );
+    }
+    /* If it fails, the card gets back what it had, or the old device would be gone and the computer silent; the server still knows
+     * that one as the default. Not if the server itself no longer answers. */
+    if ((err = use_new_device( c, kind, entry )) && entry->old_profile[0] && c->context)
+    {
+        WARN( "no %s, error %u; back to %s\n", entry->port, (unsigned int)err, entry->old_profile );
+        op = p_pa_context_set_card_profile_by_index( c->context, entry->card, entry->old_profile, success_cb, &success );
+        audio_wait( c, op );
+    }
+    return err;
+}
+
 static DWORD change_entry( struct audio_connection *c, const struct audio_set_params *params, struct audio_entry *entry )
 {
     uint32_t index = entry->item.index;
     pa_operation *op = NULL;
     int success = 0;
 
+    if (entry->other_port) return use_other_port( c, params->kind, entry );
     switch (params->what)
     {
     case WEX_AUDIO_SET_VOLUME:
@@ -438,10 +654,12 @@ NTSTATUS audio_set( void *args )
     struct audio_connection *c;
     struct audio_query q = {0};
     BOOL all = params->kind == WEX_AUDIO_STREAM && params->index == WEX_AUDIO_DEFAULT;
-    DWORD i, err;
+    DWORD i, err, kind = params->kind;
 
+    if (params->what == WEX_AUDIO_SET_DEFAULT && kind != WEX_AUDIO_STREAM && (params->index & OTHER_PORT))
+        kind |= WEX_AUDIO_OTHER_PORTS;
     pthread_mutex_lock( &audio_mutex );
-    params->err = (c = get_control()) ? run_query( c, &q, params->kind ) : ERROR_NOT_SUPPORTED;
+    params->err = (c = get_control()) ? run_query( c, &q, kind ) : ERROR_NOT_SUPPORTED;
     if (!params->err)
     {
         params->err = ERROR_NOT_FOUND;
@@ -476,7 +694,8 @@ static void stop_cb( pa_mainloop_api *api, pa_io_event *event, int fd, pa_io_eve
 static BOOL watch_connect( struct audio_connection *c, BOOL *changed )
 {
     const pa_subscription_mask_t mask = PA_SUBSCRIPTION_MASK_SINK | PA_SUBSCRIPTION_MASK_SOURCE |
-                                        PA_SUBSCRIPTION_MASK_SINK_INPUT | PA_SUBSCRIPTION_MASK_SERVER;
+                                        PA_SUBSCRIPTION_MASK_SINK_INPUT | PA_SUBSCRIPTION_MASK_SERVER |
+                                        PA_SUBSCRIPTION_MASK_CARD;   /* something was plugged in or pulled out */
     pa_mainloop_api *api;
     int success = 0;
 
