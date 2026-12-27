@@ -104,7 +104,13 @@ WEX_LB_CACHE=/root/lb-cache WEX_FAST_SQUASH=${WEX_FAST_SQUASH:-1} WEX_BUILD_TIME
     WORK_DIR=/root/iso-build OUT_ISO=/root/out/$NAME.iso bash installer/build-iso.sh --clean > "/root/iso-build-$NAME.log" 2>&1 \
     || { tail -n 60 "/root/iso-build-$NAME.log"; echo "ISO BUILD FAILED"; exit 1; }
 echo "built in $(( ($(date +%s) - start) / 60 )) min"
-cp -f "/root/out/$NAME.iso" "$OUTDIR/$NAME.iso" || exit 1
+# Writing to the Windows drive needs memory in one piece, and after days of builds there is none at times ("Cannot allocate
+# memory" with 6 GB free, batch 1276): the kernel puts it together, then once more
+for try in 1 2 3; do
+    cp -f "/root/out/$NAME.iso" "$OUTDIR/$NAME.iso" && cmp -s "/root/out/$NAME.iso" "$OUTDIR/$NAME.iso" && break
+    [ $try -lt 3 ] || { echo "the image could not be copied to $OUTDIR"; exit 1; }
+    echo "the copy failed, try $((try + 1))"; sync; echo 1 > /proc/sys/vm/compact_memory; sleep 10
+done
 grep -E 'vintner-(core|platform)_|wexcomp_|wineexplorer(-session)?_' "/root/iso-build-$NAME.log" | head -n 6
 rm -f /root/out/*.iso
 rm -rf /root/iso-build "$EXPORT"
