@@ -93,7 +93,9 @@ for BIT in ${BITS:-64 32}; do
         text:1041=$PASSWORD text:1042=$PASSWORD click:12324 shows:"anna (Anna)" click:12325 box:2="could not finish" shows:"anna (Anna)"
     is "change$BIT: Setup is not finished" '[ -f $SETUP/stage ] && [ ! -f $SETUP/stage-oobe-done ] && kill -0 $OOBEPID'
     rm "$LOG.fail"; drive "Finish again" click:12325; finished
-    is "change$BIT: the finished account is noted" '[ "$(tr -d "\r" <$SETUP/accounts-finished)" = anna: ]'
+    is "change$BIT: the finished account is noted" '[ "$(cat $SETUP/accounts-finished)" = anna: ]'
+    # the two together, as wex-oobe.sh does it: the file that oobe.exe has really written, and the runner's function
+    cp $SETUP/accounts-finished "$OUT/finished.oobe"; cp $SETUP/accounts-begun "$OUT/begun.oobe"
     is "change$BIT: one account is made" '[ "$(grep -c "\"CreateUser\"" "$LOG")" = 1 ]'
 
     begin taken "$ANSWERS"; echo 'anna:x:50001:50001::/home/anna:/bin/sh' >>/etc/passwd; serve FAKE_EXTRA=anna:50001; oobe; finished
@@ -151,7 +153,12 @@ is "cut: the names stay noted, so that OOBE completes the same accounts" 'grep -
 # a name that was given up for another one, and one that OOBE has finished
 drop() { ( export WEX_LIB_DIR=$SELF_DIR/lib; . "$SELF_DIR/../installer/scripts/wex-setup-common.sh"; wex_setup_drop_unfinished ); }
 drop; is "given up: without the list of the finished ones nobody goes" 'grep -q "^bert:" /etc/passwd && grep -q "^anna:" /etc/passwd'
-echo 'anna:' >$SETUP/accounts-finished; drop >"$OUT/drop.txt" 2>&1
+printf 'nobody-here:\r\n' >$SETUP/accounts-finished; drop 2>/dev/null
+is "given up: a list that names no account that is there takes nobody away" 'grep -q "^bert:" /etc/passwd && grep -q "^anna:" /etc/passwd'
+cp $SETUP/accounts-begun "$OUT/begun.all"; cp "$OUT/finished.oobe" "$OUT/begun.oobe" $SETUP/; mv $SETUP/finished.oobe $SETUP/accounts-finished; mv $SETUP/begun.oobe $SETUP/accounts-begun
+drop; is "given up: what oobe.exe has finished stays (its own two files)" 'grep -q "^anna:" /etc/passwd'
+cp "$OUT/begun.all" $SETUP/accounts-begun
+printf 'anna:\r\n' >$SETUP/accounts-finished; drop >"$OUT/drop.txt" 2>&1
 is "given up: the account goes, its folder and the others stay" '! grep -q "^bert:" /etc/passwd && [ -d /home/bert/.wine ] && grep -q "^anna:" /etc/passwd && grep -q "^anna9:" /etc/passwd && grep -q "^daemon:" /etc/passwd'
 mend >"$OUT/cut2.txt" 2>&1; is "cut: a second time changes nothing" '[ "$(ls -d /home/anna/.wine.backup-* | wc -l)" = 1 ] && [ "$(cat /home/anna/letter.txt)" = "a letter" ]'
 

@@ -72,7 +72,7 @@ static bool AccountBegun(const char *name)
 
 static bool NoteAccount(const char *file, const char *name)
 {
-    FILE *f = fopen(file, "a");
+    FILE *f = fopen(file, "ab");   /* (binary: a shell script reads it) */
     bool ok;
 
     if (!f) return false;

@@ -185,13 +185,17 @@ wex_setup_hand_over() {
 }
 
 # After OOBE: an account that was begun and then given up for another name (Cancel, and the name changed) would stay on the Welcome screen,
-# locked, perhaps an administrator. oobe.exe notes the accounts that it has finished (setup/accounts-finished); without that nothing goes. The
-# home folder stays in any case: it can be an old system's.
+# locked, perhaps an administrator. oobe.exe notes the accounts that it has finished (setup/accounts-finished); when that names no account
+# that is there, nothing goes. The home folder stays in any case: it can be an old system's.
 wex_setup_drop_unfinished() {
-    local dir=${WEX_SETUP_ETC:-/etc/wineexplorer}/setup name uid home
+    local dir=${WEX_SETUP_ETC:-/etc/wineexplorer}/setup name uid home finished=' '
     [ -s "$dir/accounts-finished" ] && [ ! -L "$dir/accounts-finished" ] && [ -f "$dir/accounts-begun" ] && [ ! -L "$dir/accounts-begun" ] || return 0
+    while IFS=:$'\r' read -r name _; do     # (a Windows program has written it: the line ends are its)
+        [[ "$name" =~ ^[a-z0-9_][a-z0-9_-]*$ ]] && getent passwd "$name" >/dev/null && finished+="$name "
+    done < "$dir/accounts-finished"
+    [ "$finished" != ' ' ] || { echo "warning: no finished account is known: none goes" >&2; return 0; }
     while IFS=: read -r name _; do
-        [[ "$name" =~ ^[a-z0-9_][a-z0-9_-]*$ ]] && ! grep -qxF "$name:" "$dir/accounts-finished" || continue
+        [[ "$name" =~ ^[a-z0-9_][a-z0-9_-]*$ ]] && [[ "$finished" != *" $name "* ]] || continue
         IFS=: read -r _ _ uid _ _ home _ < <(getent passwd "$name") || continue
         [[ "$uid" =~ ^[0-9]+$ ]] && [ "$uid" -ge 1000 ] && [ "$uid" -lt 60000 ] && [ "$home" = "/home/$name" ] || continue
         echo "The account $name was begun and given up for another one: it goes."
