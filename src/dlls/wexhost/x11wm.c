@@ -882,6 +882,7 @@ static void *wm_loop( void *arg )
 {
     struct pollfd fds[2];
     BOOL pending;
+    DWORD ended;
 
     fds[0].fd = ConnectionNumber( display );
     fds[1].fd = wake_pipe[0];
@@ -896,6 +897,7 @@ static void *wm_loop( void *arg )
             handle_event( &event );
         }
         compose_paint();
+        if ((ended = compose_ended())) push_simple( WEX_WM_COMPOSITION, 0, ended );
         pXFlush( display );
         /* Queries made while painting can read events into Xlib's queue. Do
          * not sleep waiting for socket bytes that Xlib has already consumed. */
@@ -1098,7 +1100,7 @@ NTSTATUS composition_set( void *args )
         if (!params->enabled) params->err = ERROR_SUCCESS;
         return STATUS_SUCCESS;
     }
-    params->err = compose_set( display, root, desktop_window, &x_error, params->enabled );
+    params->err = compose_set( display, root, desktop_window, &x_error, params->enabled, params->slow_ms );
     end_call();
     return STATUS_SUCCESS;
 }
@@ -1445,7 +1447,7 @@ NTSTATUS x11_wm_stop( void *args )
     params->err = ERROR_SUCCESS;
     if (!running) return STATUS_SUCCESS;
     pthread_mutex_lock( &x_mutex );
-    compose_set( display, root, desktop_window, &x_error, FALSE );
+    compose_set( display, root, desktop_window, &x_error, FALSE, 0 );
     while (client_count) release_client( &clients[0], &clients[0].screen );
     pXDeleteProperty( display, root, atoms[NET_SUPPORTING_WM_CHECK] );
     pXDeleteProperty( display, root, atoms[NET_CLIENT_LIST] );

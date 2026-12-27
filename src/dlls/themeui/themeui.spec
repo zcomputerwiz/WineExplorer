@@ -9,6 +9,7 @@
 @ cdecl theme_apply_file(wstr)
 @ cdecl theme_follow_high_contrast()
 @ cdecl theme_get_desktop_effects(ptr)
+@ cdecl theme_drop_desktop_effects()
 @ cdecl theme_set_desktop_effects(long)
 @ cdecl theme_get_current(ptr)
 @ cdecl theme_set_start_menu_style(long)

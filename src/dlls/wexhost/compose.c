@@ -202,6 +202,9 @@ static uint32_t present_eid, present_serial;
 static BOOL present_pending, present_again;
 static UINT64 present_sent_us;
 /* live thumbnails, replaced as a whole by compose_thumbnails under x_mutex */
+static UINT64 slow_us, started_us;   /* a frame that takes longer is slow, 0: none is; since when composition is on */
+static struct { unsigned int skip, samples, slow; UINT64 start; } watch;   /* watch_frame */
+
 static struct compose_thumb thumbs[WEX_THUMB_MAX];
 static unsigned int thumb_count;
 
@@ -2229,8 +2232,63 @@ long compose_event_mask( unsigned long id, long wm_mask )
     return wm_mask;
 }
 
+/* Composition ends without the shell having asked for it: the shell hears of it from the loop. */
+static DWORD ended_error;
+
+static void compose_end( DWORD err )
+{
+    compose_set( dpy, root, desktop, x_error, FALSE, 0 );
+    ended_error = err;
+}
+
+DWORD compose_ended(void)
+{
+    DWORD err = ended_error;
+
+    ended_error = ERROR_SUCCESS;
+    return err;
+}
+
+/* What a large change costs on this computer, in the server and without the screen: a picture of its size painted, half of it
+ * blurred, a window over it, and the copy to the output. The best of five tries, since much else runs at a logon; one good
+ * try is enough. */
+static UINT64 measure_frame( unsigned int w, unsigned int h, UINT64 limit )
+{
+    static const XRenderColor back = { 0x4000, 0x6000, 0x8000, 0xffff }, over = { 0x2000, 0x2000, 0x2000, 0x8000 };
+    XRenderPictFormat *format = pXRenderFindStandardFormat( dpy, PictStandardRGB24 );
+    UINT64 best = ~(UINT64)0, begin, took;
+    Pixmap pixmap[2];
+    Picture picture[2];
+    int i;
+
+    if (!format || w < 16 || h < 16) return 0;
+    for (i = 0; i < 2; i++)
+    {
+        pixmap[i] = pXCreatePixmap( dpy, root, w, h, 24 );
+        picture[i] = pXRenderCreatePicture( dpy, pixmap[i], format, 0, NULL );
+    }
+    pXSync( dpy, False );
+    for (i = 0; i < 5 && best > limit; i++)
+    {
+        begin = now_us();
+        pXRenderFillRectangle( dpy, PictOpSrc, picture[0], &back, 0, 0, w, h );
+        blur_into( picture[0], w, h / 2, 3, picture[1], 0, 0, None, NULL, NULL );
+        pXRenderFillRectangle( dpy, PictOpOver, picture[1], &over, w / 4, h / 4, w / 2, h / 2 );
+        pXRenderComposite( dpy, PictOpSrc, picture[1], None, picture[0], 0, 0, 0, 0, 0, 0, w, h );
+        pXSync( dpy, False );
+        took = now_us() - begin;
+        if (took < best) best = took;
+    }
+    for (i = 0; i < 2; i++)
+    {
+        pXRenderFreePicture( dpy, picture[i] );
+        pXFreePixmap( dpy, pixmap[i] );
+    }
+    return best;
+}
+
 DWORD compose_set( void *display, unsigned long root_window, unsigned long desktop_window,
-                   int *error, BOOL enable )
+                   int *error, BOOL enable, DWORD slow_ms )
 {
     struct window *w;
     XWindowAttributes attr;
@@ -2277,6 +2335,17 @@ DWORD compose_set( void *display, unsigned long root_window, unsigned long deskt
     if (!pXRenderQueryVersion( dpy, &major, &minor ) || (!major && minor < 10)) return ERROR_NOT_SUPPORTED;
     major = 1; minor = 1;
     if (!pXDamageQueryVersion( dpy, &major, &minor ) || major < 1) return ERROR_NOT_SUPPORTED;
+    slow_us = (UINT64)slow_ms * 1000;
+    if (slow_us)
+    {
+        XWindowAttributes screen;
+        UINT64 took = pXGetWindowAttributes( dpy, root, &screen ) ? measure_frame( screen.width, screen.height, slow_us ) : 0;
+
+        TRACE( "a large change takes %u us, %u ms are slow\n", (unsigned int)took, (unsigned int)slow_ms );
+        if (took > slow_us) return ERROR_WEX_COMPOSITION_SLOW;
+    }
+    memset( &watch, 0, sizeof(watch) );
+    started_us = now_us();
     snprintf( name, sizeof(name), "_NET_WM_CM_S%d", DefaultScreen( dpy ) );
     selection = pXInternAtom( dpy, name, False );
     opacity_atom = pXInternAtom( dpy, "_NET_WM_WINDOW_OPACITY", False );
@@ -2309,7 +2378,7 @@ DWORD compose_set( void *display, unsigned long root_window, unsigned long deskt
     result = redirect();
     if (result)
     {
-        compose_set( display, root, desktop, error, FALSE );
+        compose_set( display, root, desktop, error, FALSE, 0 );
         return result;
     }
     tree_dirty = TRUE;
@@ -2358,7 +2427,7 @@ void compose_event( void *xevent )
     if (!enabled) return;
     if (event->type == SelectionClear && event->xselectionclear.selection == selection)
     {
-        compose_set( dpy, root, desktop, x_error, FALSE );
+        compose_end( ERROR_ALREADY_EXISTS );   /* another program composes now */
         return;
     }
     if (event->type == GenericEvent && present_opcode && event->xcookie.extension == present_opcode)
@@ -2423,7 +2492,7 @@ void compose_event( void *xevent )
             full = id == desktop || id == mica_source || is_thumbnail_source( id );
         }
         remove_window( id, event->type == DestroyNotify );
-        if (event->type == DestroyNotify && id == desktop) { compose_set( dpy, root, desktop, x_error, FALSE ); return; }
+        if (event->type == DestroyNotify && id == desktop) { compose_set( dpy, root, desktop, x_error, FALSE, 0 ); return; }
         break;
     case PropertyNotify:
         if (event->xproperty.atom == shadow_atom && (w = find_window( event->xproperty.window )))
@@ -2458,12 +2527,8 @@ void compose_event( void *xevent )
  * and worst frame time (client and server work) and the full repaints are traced. */
 static struct { UINT64 start, frames, total_us, worst_us, full; } stats;
 
-static void frame_stats( UINT64 begin, BOOL full )
+static void frame_stats( UINT64 end, UINT64 took, BOOL full )
 {
-    UINT64 end, took;
-    pXSync( dpy, False );
-    end = now_us();
-    took = end - begin;
     if (!stats.start) stats.start = end;
     stats.frames++;
     stats.total_us += took;
@@ -2476,6 +2541,29 @@ static void frame_stats( UINT64 begin, BOOL full )
     memset( &stats, 0, sizeof(stats) );
 }
 
+/* A computer that is too slow for composition gives it up (compose_set looks at its start; this sees what the user has open).
+ * Every 16th frame waits for the server and is timed, after a slow one the next too, until 20 frames over at least 5 s are
+ * known: three quarters of them slow is too slow. Not in the first 30 s, when the programs of the logon start. */
+#define WATCH_EVERY    16
+#define WATCH_SAMPLES  20
+#define WATCH_US       5000000
+#define WATCH_AFTER_US 30000000
+
+static BOOL watch_frame( UINT64 end, UINT64 took )
+{
+    BOOL slow = took > slow_us;
+
+    watch.skip = slow ? 0 : WATCH_EVERY - 1;
+    if (!slow && !watch.slow) { watch.samples = 0; return FALSE; }
+    if (!watch.samples++) watch.start = end;
+    watch.slow += slow;
+    if (watch.samples < WATCH_SAMPLES || end - watch.start < WATCH_US) return FALSE;
+    TRACE( "%u of %u frames were slow, the last one took %u us\n", watch.slow, watch.samples, (unsigned int)took );
+    slow = watch.slow * 4 >= watch.samples * 3;
+    watch.samples = watch.slow = 0;
+    return slow;
+}
+
 void compose_paint(void)
 {
     XWindowAttributes attr;
@@ -2483,9 +2571,15 @@ void compose_paint(void)
     XRenderColor black = { 0, 0, 0, 0xffff };
     struct window *desk;
     XserverRegion desktop_clip = 0;
-    UINT64 begin = TRACE_ON(wexhost) ? now_us() : 0;
-    BOOL full;
+    UINT64 begin = 0, end;
+    BOOL full, watched = FALSE;
     if (!enabled || !dirty) return;
+    if (slow_us && now_us() - started_us > WATCH_AFTER_US)
+    {
+        if (watch.skip) watch.skip--;
+        else watched = TRUE;
+    }
+    if (watched || TRACE_ON(wexhost)) begin = now_us();
     if (tree_dirty)
     {
         struct window *w;
@@ -2517,13 +2611,13 @@ void compose_paint(void)
         if (result)
         {
             WARN( "cannot resume composition, error %u\n", (unsigned int)result );
-            compose_set( dpy, root, desktop, x_error, FALSE );
+            compose_end( result );
             return;
         }
     }
     else if (!overlay && !create_output())
     {
-        compose_set( dpy, root, desktop, x_error, FALSE );
+        compose_end( ERROR_GEN_FAILURE );
         return;
     }
     if ((full = full_repaint))
@@ -2553,16 +2647,21 @@ void compose_paint(void)
     pXFixesSetRegion( dpy, damage_region, NULL, 0 );
     dirty = full_repaint = FALSE;
     present_paint();
-    if (begin) frame_stats( begin, full );
+    if (!begin) return;
+    pXSync( dpy, False );
+    end = now_us();
+    if (TRACE_ON(wexhost)) frame_stats( end, end - begin, full );
+    if (watched && watch_frame( end, end - begin )) compose_end( ERROR_WEX_COMPOSITION_SLOW );
 }
 
 #else
 
-DWORD compose_set( void *display, unsigned long root, unsigned long desktop, int *error, BOOL enabled )
+DWORD compose_set( void *display, unsigned long root, unsigned long desktop, int *error, BOOL enabled, DWORD slow_ms )
 {
     return enabled ? ERROR_NOT_SUPPORTED : ERROR_SUCCESS;
 }
 BOOL compose_enabled(void) { return FALSE; }
+DWORD compose_ended(void) { return ERROR_SUCCESS; }
 DWORD compose_shadow( unsigned long window, BOOL shadow ) { return ERROR_NOT_SUPPORTED; }
 DWORD compose_corner( unsigned long window, unsigned int radius ) { return ERROR_NOT_SUPPORTED; }
 DWORD compose_backdrop( unsigned long window, unsigned int backdrop, unsigned int tint, const INT *region,

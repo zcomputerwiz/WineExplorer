@@ -57,8 +57,11 @@ static BOOL using_root = TRUE;
 static BOOL shell_mode;   /* WineExplorer interactive shell: taskbar, Start menu, desktop view */
 static HWND shell_desktop;
 static HWINEVENTHOOK composition_shadow_hook;
-extern BOOL dwm_composition_start(void);
+extern DWORD dwm_composition_start(void);
 static BOOL composition_running;
+static BOOL composition_stop( BOOL clear );
+static void composition_failed( DWORD err );
+#define WM_COMPOSITION_ENDED (WM_APP + 0x60)   /* to the desktop window; wParam: the error */
 extern BOOL dwm_bridge_stop( BOOL clear );
 extern BOOL dwm_clock_stop(void);
 
@@ -883,6 +886,12 @@ static LRESULT WINAPI desktop_wnd_proc( HWND hwnd, UINT message, WPARAM wp, LPAR
 
     switch(message)
     {
+    case WM_COMPOSITION_ENDED:
+        if (!composition_running) return 0;
+        composition_stop( TRUE );
+        composition_failed( wp );
+        return 0;
+
     case WM_SYSCOMMAND:
         switch(wp & 0xfff0)
         {
@@ -1389,25 +1398,44 @@ static BOOL composition_stop( BOOL clear )
     return TRUE;
 }
 
+/* The effects cannot be shown here. Without composition a frame of glass would be black, so they go for the programs as well, and
+ * the frames are plain ones. The next logon and the next choice of a theme try again. */
+static void composition_failed( DWORD err )
+{
+    ERR( "The desktop effects of the theme are off until the next logon: %s (error %lu).\n",
+         err == ERROR_WEX_COMPOSITION_SLOW ? "this computer draws them too slowly" :
+         err == ERROR_ALREADY_EXISTS ? "another program composes the screen" :
+         err == ERROR_NOT_SUPPORTED ? "the X server has not got what they need" : "composition failed", err );
+    theme_drop_desktop_effects();
+    SendNotifyMessageW( HWND_BROADCAST, WM_DWMCOMPOSITIONCHANGED, 0, 0 );   /* the programs let go of their glass */
+}
+
+/* From linux_windows.c, on its thread: composition ended by itself. */
+void composition_ended( DWORD err )
+{
+    if (shell_desktop) PostMessageW( shell_desktop, WM_COMPOSITION_ENDED, err, 0 );
+}
+
 /* Composition as the theme wants it (theme_engine.c): at the start of the shell, and after another theme or a change of the
- * box "Use desktop effects". On the thread of the desktop and the taskbar, whose messages the hook needs. */
+ * box "Use desktop effects". Never in Safe Mode. On the thread of the desktop and the taskbar, whose messages the hook needs. */
 void composition_follow_theme(void)
 {
     static BOOL started;
-    DWORD value = 0, size = sizeof(value);
+    DWORD value = 0, size = sizeof(value), err = ERROR_SUCCESS;
     BOOL on, was = composition_running;
 
     RegGetValueW( HKEY_CURRENT_USER, L"Software\\WineExplorer\\Shell", L"Composition", RRF_RT_REG_DWORD, NULL, &value, &size );
-    on = value == 1;
+    on = value == 1 && !wex_safe_mode();
     if (on == was) { started = TRUE; return; }
     if (!on) composition_stop( TRUE );
     else if (shell_desktop) SendMessageW( shell_desktop, WM_THEMECHANGED, 0, 0 );  /* the desktop starts the broker (dwm.exe) */
-    if (on && (composition_running = dwm_composition_start()))
+    if (on && (composition_running = !(err = dwm_composition_start())))
         composition_shadow_hook = SetWinEventHook( EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE, NULL, composition_shadow_event, 0, 0,
                                                    WINEVENT_OUTOFCONTEXT );
     if (started && composition_running != was) SendNotifyMessageW( HWND_BROADCAST, WM_DWMCOMPOSITIONCHANGED, 0, 0 );
     started = TRUE;
     TRACE( "composition %d, asked for %d\n", composition_running, on );
+    if (err) composition_failed( err );
 }
 
 void WINAPI WexShellStop(void)

@@ -35,6 +35,7 @@
 
 #include "wine/debug.h"
 #include "wextheme.h"
+#include "wexsafemode.h"
 #include "wexres.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(explorer);
@@ -767,6 +768,22 @@ BOOL theme_get_desktop_effects(BOOL *on)
     return path[0] && theme_frame_style(path) != 3 && !theme_high_contrast(path);
 }
 
+static void announce_desktop_effects(void)
+{
+    SendNotifyMessageW(HWND_BROADCAST, WM_THEMECHANGED, 0, 0);
+    announce_theme();
+}
+
+/* Not the user's choice, which stays: the shell cannot show the effects here. The values are missing then, and theme_init
+ * tries it again. */
+void theme_drop_desktop_effects(void)
+{
+    int i;
+
+    for (i = 0; i < ARRAY_SIZE(effect_values); i++) RegDeleteKeyValueW(HKEY_CURRENT_USER, shell_key, effect_values[i]);
+    announce_desktop_effects();
+}
+
 void theme_set_desktop_effects(BOOL on)
 {
     WCHAR path[MAX_PATH];
@@ -776,8 +793,7 @@ void theme_set_desktop_effects(BOOL on)
     read_current_theme(path);
     if (!path[0]) return;
     apply_desktop_effects(path);
-    SendNotifyMessageW(HWND_BROADCAST, WM_THEMECHANGED, 0, 0);
-    announce_theme();
+    announce_desktop_effects();
 }
 
 BOOL theme_apply_file(const WCHAR *path)
@@ -929,9 +945,10 @@ void theme_init(HWND hwnd_main)
     WCHAR path[MAX_PATH];
 
     main_window = hwnd_main;
-    /* a theme chosen before themes had effects; values that are there are left alone, also a 0 set by hand */
+    /* a theme chosen before themes had effects, or effects that the last session could not show; values that are there are left
+     * alone, also a 0 set by hand. Not in Safe Mode, which has no effects */
     read_current_theme(path);
-    if (path[0] && !composition_set() && theme_frame_style(path) != 3) apply_desktop_effects(path);
+    if (path[0] && !wex_safe_mode() && !composition_set() && theme_frame_style(path) != 3) apply_desktop_effects(path);
     /* uxtheme already activated the visual style in this process */
     theme_reload();
 }

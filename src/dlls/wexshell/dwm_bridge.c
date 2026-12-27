@@ -663,22 +663,18 @@ BOOL dwm_clock_stop(void)
 
 /* The shell uses one startup path. Only explicit Wayland WM adoption skips
  * optional X redirection; the default-off Composition gate applies to both.
- * Return whether desktop.c should install its existing X11 shadow hook. */
-BOOL dwm_composition_start(void)
+ * On success desktop.c installs its X11 shadow hook. */
+DWORD dwm_composition_start(void)
 {
     DWORD composition = 0, size = sizeof(composition), backend, capabilities, err;
     BOOL wayland;
 
     RegGetValueW( HKEY_CURRENT_USER, L"Software\\WineExplorer\\Shell", L"Composition",
                   RRF_RT_REG_DWORD, NULL, &composition, &size );
-    if (composition != 1) return FALSE;
+    if (composition != 1) return ERROR_CANCELLED;
     wayland = !WexWmGetCapabilities( &backend, &capabilities ) && backend == WEX_WM_BACKEND_WAYLAND;
-    if (!wayland && (err = WexCompositionSetEnabled( TRUE )))
-    {
-        WARN( "composition unavailable, error %lu\n", err );
-        return FALSE;
-    }
+    if (!wayland && (err = WexCompositionSetEnabled( TRUE ))) return err;
     dwm_bridge_start();
     dwm_clock_start();
-    return TRUE;   /* composition is on with either backend (the class shadow hook needs it under Wayland too) */
+    return ERROR_SUCCESS;   /* composition is on with either backend (the class shadow hook needs it under Wayland too) */
 }

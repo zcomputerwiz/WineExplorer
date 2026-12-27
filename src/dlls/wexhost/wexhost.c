@@ -1006,6 +1006,11 @@ static BOOL wm_logical;     /* the running backend reports logical coordinates (
 DWORD WINAPI WexCompositionSetEnabled( BOOL enabled )
 {
     struct composition_params params = { enabled };
+    DWORD size = sizeof(params.slow_ms);
+
+    /* 25 pictures a second; another value or 0 (never too slow) by hand */
+    if (RegGetValueW( HKEY_CURRENT_USER, L"Software\\WineExplorer\\Shell", L"CompositionSlowMs", RRF_RT_REG_DWORD, NULL,
+                      &params.slow_ms, &size )) params.slow_ms = 40;
     if (!unix_ready) return ERROR_NOT_SUPPORTED;
     WEXHOST_CALL( composition_set, &params );
     return params.err;

@@ -290,7 +290,7 @@ extern const struct wm_backend_ops wayland_wm_backend;
 extern BOOL wayland_wm_native_environment(char wayland[108], char xdisplay[128]);
 #endif
 
-struct composition_params { BOOL enabled; DWORD err; };
+struct composition_params { BOOL enabled; DWORD err; DWORD slow_ms; /* a frame that takes longer is slow, 0: none is */ };
 extern NTSTATUS composition_set(void *args);
 extern NTSTATUS composition_get(void *args);
 struct composition_shadow_params { UINT64 window; BOOL shadow; DWORD err; };
@@ -306,7 +306,8 @@ extern NTSTATUS composition_peek(void *args);
 struct composition_clock_wait_params { UINT64 generation; DWORD timeout_ms; };
 extern NTSTATUS composition_clock_wait(void *args);
 /* x11wm calls these with x_mutex held; Display/XEvent stay on the Unix side. */
-extern DWORD compose_set(void *display, unsigned long root, unsigned long desktop, int *x_error, BOOL enabled);
+extern DWORD compose_set(void *display, unsigned long root, unsigned long desktop, int *x_error, BOOL enabled, DWORD slow_ms);
+extern DWORD compose_ended(void);   /* the error when composition ended by itself since the last call */
 extern BOOL compose_enabled(void);
 extern DWORD compose_shadow(unsigned long window, BOOL shadow);
 extern void compose_active(unsigned long window);
