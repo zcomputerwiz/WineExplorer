@@ -241,7 +241,8 @@ the logon screen is up:
 
 A slow start is not a failed one (since 2026-12-26). After 15 minutes the check fails only once the programs that
 bring the logon screen up (session 0, LightDM, the greeter's session; found by their control groups) have done nothing
-for 3 minutes: less than 5 seconds of processor time and less than 8 MB read from the disk. A start on which nothing
+for 3 minutes: less than 15 seconds of processor time and less than 8 MB read from the disk (an idle system uses 2 to 5
+seconds and reads nothing). A start on which nothing
 runs fails after 15 minutes, as before; one that stays busy and never gets there fails after 2 hours. The check ends
 once the same logon screen (the same process) has been there for 10 seconds, so that one that crashes again and again does not count; no later, because a restart before Vintner Boot has marked the start good costs a try. What only
 records the start (the acknowledged fall-back, the last known good configuration) comes after the mark, in

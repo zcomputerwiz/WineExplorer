@@ -744,22 +744,38 @@ for p in start["processes"]:
     open(d + "/stat", "w").write(f"{p['pid']} (wine (64) x) " + " ".join(fields) + " 0 0\\n")
     open(d + "/cgroup", "w").write(p["cgroup"] + "\\n")
     open(d + "/io", "w").write(f"rchar: 999999999\\nread_bytes: {int(age * p.get('bytes', 0))}\\nwrite_bytes: 0\\n")
+# the control groups' figures: with the processes that ended, and with those of the groups below
+usage = {}
+for p in start["processes"]:
+    seconds = max(0, min(now, p.get("works_until", 1e9), p.get("until", 1e9)) - p.get("from", 0))
+    group = p["cgroup"].removeprefix("0::")
+    while group:
+        t, b = usage.get(group, (0, 0))
+        usage[group] = (t + seconds * p.get("ticks", 0) * 10000, b + seconds * p.get("bytes", 0))
+        group = group.rpartition("/")[0]
+for group, (t, b) in usage.items():
+    d = root + "/cgroup" + group
+    os.makedirs(d, exist_ok=True)
+    open(d + "/cpu.stat", "w").write(f"usage_usec {int(t)}\\nuser_usec {int(t)}\\nsystem_usec 0\\n")
+    if start["io_stat"]:
+        open(d + "/io.stat", "w").write(f"8:0 rbytes={int(b)} wbytes=99999999 rios=1 wios=1 dbytes=0 dios=0\\n")
 json.dump(start, open(root + "/start.json", "w"))
 """
 
-    def start(self, processes, logon_at=None, crashes_until=0, **settings):
+    def start(self, processes, logon_at=None, crashes_until=0, io_stat=False, **settings):
         """Runs the check. processes: dictionaries with cgroup, ticks and bytes for each second, and from, until and
         works_until in seconds. logon_at: when the Welcome screen is there; crashes_until: up to then it is another
-        process every few seconds. Returns (exit status, seconds, output)."""
+        process every few seconds; io_stat: the kernel counts the control groups' disk reads. Returns (exit status, seconds, output)."""
         bin_dir = self.tmp / "bin"
-        shutil.rmtree(self.tmp / "proc", ignore_errors=True)
+        for d in ("proc", "cgroup"):
+            shutil.rmtree(self.tmp / d, ignore_errors=True)
         for d in (bin_dir, self.tmp / "proc"):
             d.mkdir(exist_ok=True)
         (self.tmp / "proc/uptime").write_text("0.00 0.00\n", encoding="ascii")
         for number, process in enumerate(processes):
             process.setdefault("pid", 500 + number)
         state = self.tmp / "start.json"
-        state.write_text(json.dumps({"now": 0, "processes": processes}), encoding="ascii")
+        state.write_text(json.dumps({"now": 0, "processes": processes, "io_stat": io_stat}), encoding="ascii")
         self.calls = self.tmp / "calls.log"
         self.calls.unlink(missing_ok=True)
         fakes = {
@@ -778,6 +794,7 @@ json.dump(start, open(root + "/start.json", "w"))
             (bin_dir / name).chmod(0o755)
         (self.tmp / "cmdline").write_text("ro quiet\n", encoding="ascii")
         env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "START_DIR": str(self.tmp), "WEX_STARTUP_PROC": str(self.tmp / "proc"),
+               "WEX_STARTUP_CGROUPS": str(self.tmp / "cgroup"),
                "WEX_BOOTMODE_CMDLINE": str(self.tmp / "cmdline"), "WEX_BOOTMODE_HELPER": self.fake_helper("normal"),
                "WEX_BOOTMODE_SETUP_STAGE": str(self.tmp / "no-stage"), "WEX_MENU_START": str(self.tmp / "menu-start"),
                "WEX_LASTGOOD_HELPER": str(bin_dir / "lastgood"), "WEX_ADVANCED_OPTIONS": str(bin_dir / "advanced"),
@@ -806,10 +823,18 @@ json.dump(start, open(root + "/start.json", "w"))
         programs = [{"cgroup": self.GREETER, "ticks": 10, "from": at, "until": at + 25} for at in range(600, 2000, 25)]
         self.assertEqual(self.start(programs, logon_at=2000)[0], 0)
 
+    def test_programs_that_end_between_two_looks_are_work(self):
+        """Each of them starts and ends between two looks: only the control group's own figures have them."""
+        for name, work in (("computes", {"ticks": 90}), ("reads", {"bytes": 3_000_000, "io_stat": True})):
+            with self.subTest(name):
+                io_stat = work.pop("io_stat", False)
+                programs = [dict(cgroup=self.GREETER, **{"from": at + 1, "until": at + 8}, **work) for at in range(600, 2000, 10)]
+                self.assertEqual(self.start(programs, logon_at=2000, io_stat=io_stat)[0], 0)
+
     def test_a_dead_start_fails_as_early_as_before(self):
         """Nothing runs (LightDM gave up), or what runs only waits: 15 minutes, as ever."""
-        waiting = {"cgroup": self.GREETER, "ticks": 0.5, "bytes": 500}
-        for processes in ([], [waiting, dict(waiting, pid=600), {"cgroup": self.SESSION0, "ticks": 0.5}]):
+        waiting = {"cgroup": self.GREETER, "ticks": 2, "bytes": 500}
+        for processes in ([], [waiting, dict(waiting, pid=600), {"cgroup": self.SESSION0, "ticks": 1}]):
             status, seconds, out = self.start(processes, interval=20)
             self.assertEqual(status, 1, out)
             self.assertIn("counts as failed", out)

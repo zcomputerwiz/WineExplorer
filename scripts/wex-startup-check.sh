@@ -37,6 +37,7 @@ steady=${WEX_STARTUP_STEADY:-10}   # how long the same logon screen has to be th
 quiet_limit=${WEX_STARTUP_QUIET:-180}
 hard_limit=${WEX_STARTUP_HARD_LIMIT:-7200}
 proc=${WEX_STARTUP_PROC:-/proc}
+cgroups=${WEX_STARTUP_CGROUPS:-/sys/fs/cgroup}
 
 # What only records that this start succeeded. A cut here loses nothing: the older copy stays, and the failure screen
 # shows once more.
@@ -110,33 +111,48 @@ graphical_session() {   # an automatic logon skips the logon screen; a serial or
     return 1
 }
 
-# The processes that bring the logon screen up, by their control group: session 0, the display manager (the X server
-# too) and the greeter's session, which logind keeps in the slice of the lightdm account.
+# What brings the logon screen up, by its control group: session 0, the display manager (the X server too) and the
+# greeter's session, which logind keeps in the slice of the lightdm account.
 greeter_uid=$(id -u lightdm 2>/dev/null) || greeter_uid=
-watched='/(wex-session0|wex-session0-services|wex-accounts|wex-locale-gen|lightdm|display-manager)\.service'
-[ -z "$greeter_uid" ] || watched="$watched|/user-$greeter_uid\\.slice"
+watched=${greeter_uid:+user.slice/user-$greeter_uid.slice}
+for unit in wex-session0 wex-session0-services wex-accounts wex-locale-gen lightdm display-manager; do
+    watched="$watched system.slice/$unit.service"
+done
 
-# One line for each of them: PID and start time, processor time in ticks (100 a second), bytes read from the disk
+# One line for each of them: its name, processor time in milliseconds, kilobytes read from the disk. The group's own
+# figures have the programs that ended too (a prefix update is many short ones). Where the kernel does not count the
+# group's disk reads (io.stat, a controller that is off by default) there is a line for each process instead.
 work_done() {
-    grep -lE "($watched)(/|\$)" "$proc"/[0-9]*/cgroup 2>/dev/null | while read -r file; do
+    by_process=
+    for group in $watched; do
+        [ -r "$cgroups/$group/cpu.stat" ] || continue
+        if [ -r "$cgroups/$group/io.stat" ]; then io=$cgroups/$group/io.stat; else io=; by_process="$by_process|/$group"; fi
+        # shellcheck disable=SC2086  # none or one
+        awk -v group="$group" '
+            $1 == "usage_usec" { t = $2 }
+            { for (i = 2; i <= NF; i++) if ($i ~ /^rbytes=/) b += substr($i, 8) }
+            END { printf "%s %d %d\n", group, t / 1000, b / 1024 }' "$cgroups/$group/cpu.stat" $io 2>/dev/null
+    done
+    [ -n "$by_process" ] || return 0
+    grep -lE "(${by_process#|})(/|\$)" "$proc"/[0-9]*/cgroup 2>/dev/null | while read -r file; do
         dir=${file%/cgroup}
         { read -r line < "$dir/stat"; } 2>/dev/null || continue   # it ended meanwhile
         # shellcheck disable=SC2086  # the fields after the name, which can have spaces and brackets
         set -- ${line##*) }
         bytes=0
         { while read -r key value; do [ "$key" != read_bytes: ] || bytes=$value; done < "$dir/io"; } 2>/dev/null
-        echo "${dir##*/}/${20} $((${12} + ${13})) $bytes"
+        echo "${dir##*/}/${20} 0 $((bytes / 1024))"
     done
 }
 
-# work_since BEFORE NOW: what was done between two lists, "TICKS KILOBYTES". A process that is new did all of its work
-# since; one that ended is left out.
+# work_since BEFORE NOW: what was done between two lists, "MILLISECONDS KILOBYTES". What is new, or a unit that was
+# started again (its figures went down), did all of its work since; what ended is left out.
 work_since() {
     printf '%s\n--\n%s\n' "$1" "$2" | awk '
         $1 == "--" { now = 1; next }
-        !now { ticks[$1] = $2; bytes[$1] = $3; next }
-        NF == 3 { t += $2 - ticks[$1]; b += $3 - bytes[$1] }
-        END { printf "%d %d\n", t, b / 1024 }'
+        !now { ms[$1] = $2; kb[$1] = $3; next }
+        NF == 3 { t += $2 - ($2 < ms[$1] ? 0 : ms[$1]); b += $3 - ($3 < kb[$1] ? 0 : kb[$1]) }
+        END { printf "%d %d\n", t, b }'
 }
 
 uptime_seconds() {
@@ -144,14 +160,15 @@ uptime_seconds() {
     echo "${seconds%%.*}"
 }
 
-# The start did something: more than what programs that only wait use up (a few wakeups a second), and far less than
-# a program gets that shares a slow disk with ten others
-enough_ticks=500      # 5 seconds of processor time
+# The start did something: more than what programs that only wait use up, and far less than a program gets that shares a slow
+# disk with ten others. Measured on an installed system with a slow disk (2026-12-26), in 180 seconds: idle 2 to 5 seconds
+# of processor time (all programs together) and no reads; a start that works reads 100 MB and more in 10 seconds.
+enough_milliseconds=15000
 enough_kilobytes=8192
 
 waited=0
 active=0          # when the start had last done enough, and what it has done since
-ticks=0
+milliseconds=0
 kilobytes=0
 before=           # the last list, and when it was made
 sampled=0
@@ -168,11 +185,11 @@ until setup_screen || graphical_session || logon_screen; do
         now=$(work_done)
         if [ -n "$before" ]; then
             work=$(work_since "$before" "$now")
-            ticks=$((ticks + ${work% *}))
+            milliseconds=$((milliseconds + ${work% *}))
             kilobytes=$((kilobytes + ${work#* }))
-            if [ "$ticks" -ge "$enough_ticks" ] || [ "$kilobytes" -ge "$enough_kilobytes" ]; then
+            if [ "$milliseconds" -ge "$enough_milliseconds" ] || [ "$kilobytes" -ge "$enough_kilobytes" ]; then
                 active=$waited
-                ticks=0
+                milliseconds=0
                 kilobytes=0
             fi
         fi
