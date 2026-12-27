@@ -12,6 +12,8 @@
  *   del NAME             NetUserDel                "status=N"
  *   fullname NAME TEXT   NetUserSetInfo level 1011 "status=N"
  *   locked NAME 0|1      NetUserSetInfo level 1008 (UF_ACCOUNTDISABLE) "status=N"
+ *   rename NAME NEW      NetUserSetInfo level 0    "status=N"
+ *   level1 NAME PASSWORD 0|1  NetUserSetInfo level 1: a password and UF_ACCOUNTDISABLE at once "status=N" "parm=P"
  *   groups               NetLocalGroupEnum level 1 "status=N total=T names=a,b"
  *   members GROUP        NetLocalGroupGetMembers 3 "status=N total=T names=A\x,B\y"
  *   localgroups NAME     NetUserGetLocalGroups     "status=N names=a,b"
@@ -114,6 +116,24 @@ int main(int argc, char **argv)
 
         st = NetUserSetInfo(NULL, w(argv[2]), 1008, (BYTE *)&u, &parm);
         printf("status=%lu\n", st);
+    }
+    else if (!strcmp(mode, "rename") && argc > 3)
+    {
+        USER_INFO_0 u = { w(argv[3]) };
+
+        st = NetUserSetInfo(NULL, w(argv[2]), 0, (BYTE *)&u, &parm);
+        printf("status=%lu\n", st);
+    }
+    else if (!strcmp(mode, "level1") && argc > 4)
+    {
+        USER_INFO_1 u = { 0 };
+
+        u.usri1_name = w(argv[2]);
+        u.usri1_password = w(argv[3]);
+        u.usri1_priv = USER_PRIV_USER;
+        u.usri1_flags = UF_SCRIPT | UF_NORMAL_ACCOUNT | (atoi(argv[4]) ? UF_ACCOUNTDISABLE : 0);
+        st = NetUserSetInfo(NULL, w(argv[2]), 1, (BYTE *)&u, &parm);
+        printf("status=%lu\nparm=%lu\n", st, parm);
     }
     else if (!strcmp(mode, "groups"))
     {

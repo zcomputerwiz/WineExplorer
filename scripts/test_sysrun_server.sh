@@ -12856,7 +12856,7 @@ if section s0_accounts_chain; then set +e; ( section_enter
 CH="$ROOT/chain"; rm -rf "$CH"; install -d -m 0755 "$CH"
 # the helper runs as an account of its own: the server refuses a helper that is root (accountsd.conf's helper_user)
 HELPER_NEW=0; id wexaccounts >/dev/null 2>&1 || { useradd --system --no-create-home --shell /usr/sbin/nologin wexaccounts && HELPER_NEW=1; }
-chown wexaccounts "$CH"
+chown wexaccounts "$CH"; install -d -m 0700 -o wexaccounts "$CH/state"
 as_helper() { runuser -u wexaccounts -- "$@"; }
 gcc -O2 -Wall -DWEX_ACCOUNTSD_LAB_TEST -o "$CH/wex-accountsd" "$SRC/tools/wex-accountsd/wex-accountsd.c" -lsystemd || fail "chain: the helper's lab build"
 as_helper dbus-daemon --session --nofork --print-address=1 > "$CH/bus.addr" 2>/dev/null & BUSPID=$!
@@ -12881,7 +12881,8 @@ start_helper()
     s0_pid > "$CH/mainpid"
     rm -f /run/wineexplorer/accounts.sock
     as_helper env WEX_ACCOUNTSD_TEST=1 "$CH/wex-accountsd" --config /etc/wineexplorer/accountsd.conf --bus "$ADDR" --listen /run/wineexplorer/accounts.sock \
-        --mainpid-file "$CH/mainpid" --any-dumpable --admin-members alice,bob --group-file "$CH/group" --common-auth "$CH/common-auth" >> "$CH/helper.log" 2>&1 & HELPERPID=$!
+        --mainpid-file "$CH/mainpid" --any-dumpable --admin-members alice,bob --group-file "$CH/group" --common-auth "$CH/common-auth" \
+        --state-dir "$CH/state" >> "$CH/helper.log" 2>&1 & HELPERPID=$!
     for i in $(seq 1 40); do [ -S /run/wineexplorer/accounts.sock ] && break; sleep 0.25; done
     chmod 0666 /run/wineexplorer/accounts.sock   # the file mode is not the authority: the helper checks its peer
 }
@@ -13000,6 +13001,27 @@ grep -q '"op": "SetRealName", "user": "zednet", "value": "NetTest"' "$CH/fake.lo
 [ "$(el_na n3 addmember Administrators "$(hostname)\\zednet" | st)" = 0 ] || chain_fail "netapi: NetLocalGroupAddMembers"
 grep -q '"op": "SetAccountType", "user": "zednet", "value": 1' "$CH/fake.log" || chain_fail "netapi: the new administrator did not reach AccountsService"
 [ "$(el_na n4 delmember Administrators "$(hostname)\\zednet" | st)" = 0 ] || chain_fail "netapi: NetLocalGroupDelMembers"
+# a password and the disabled flag at once (level 1): one request, with the "!" of a disabled account in the same write; what may not be is refused before
+: > "$CH/fake.log"
+OUT="$(el_na n13 level1 zednet 'Passw0rd!y' 1)"
+[ "$(st <<<"$OUT")" = 0 ] || { echo "$OUT" >&2; chain_fail "netapi: NetUserSetInfo level 1 gave [$(st <<<"$OUT")]"; }
+grep -Eq '"op": "SetPassword", "user": "zednet", "value": "!\$6\$' "$CH/fake.log" && grep -q '"op": "SetLocked", "user": "zednet", "value": true' "$CH/fake.log" ||
+    { tail -5 "$CH/fake.log" | sed 's/\$6\$.*/(hash)/' >&2; chain_fail "netapi: level 1 did not disable the account together with its password"; }
+: > "$CH/fake.log"
+OUT="$(el_na n14 level1 alice 'Passw0rd!y' 1)"
+[ "$(st <<<"$OUT")" = 2452 ] && ! grep -q '"op": "Set' "$CH/fake.log" || { echo "$OUT" >&2; chain_fail "netapi: level 1 for the last administrator gave [$(st <<<"$OUT")], or changed the password first"; }
+echo SetLocked > "$CH/fake.log.fail"; chown wexaccounts "$CH/fake.log.fail"
+OUT="$(el_na n15 level1 zednet 'Passw0rd!z' 0)"
+rm -f "$CH/fake.log.fail"
+[ "$(st <<<"$OUT")" = 299 ] && grep -q '^parm=8' <<<"$OUT" || { echo "$OUT" >&2; chain_fail "netapi: level 1 whose second half failed gave [$(st <<<"$OUT")], not 299 with the flags as the member"; }
+# the logon name (level 0): AccountsService renames only when the note for the account map is there
+OUT="$(el_na n16 rename zednet zednew)"
+[ "$(st <<<"$OUT")" = 0 ] || { echo "$OUT" >&2; chain_fail "netapi: NetUserSetInfo level 0 gave [$(st <<<"$OUT")]"; }
+grep '"op": "SetUserName", "user": "zednet", "value": "zednew"' "$CH/fake.log" | grep 'WEXRENAME 1.nzednet zednew ' >/dev/null || chain_fail "netapi: the rename had no note for the account map"
+rm -f "$CH/state/rename"
+[ "$(el_na n17 rename zednew zednet | st)" = 0 ] || chain_fail "netapi: the second rename"
+rm -f "$CH/state/rename"
+ok st_netapi_a_change_is_made_or_refused_as_a_whole
 [ "$(el_na n5 del zednet | st)" = 0 ] || chain_fail "netapi: the elevated NetUserDel"
 grep -q '"op": "DeleteUser"' "$CH/fake.log" || chain_fail "netapi: the delete did not reach AccountsService"
 ok st_netapi_elevated_administrator_manages_users_and_groups

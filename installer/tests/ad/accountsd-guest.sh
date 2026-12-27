@@ -15,7 +15,7 @@ S0_ACCOUNT=wexsys
 ok() { echo "ok $1"; }
 notok() { echo "not ok $1: $(printf '%s' "$2" | tr '\n' ' ' | cut -c1-240)"; }
 check() { local name=$1; shift; local out; if out=$("$@" 2>&1); then ok "$name"; else notok "$name" "$out"; fi; }
-finish() { userdel -r zzaccd 2>/dev/null; echo "AD-GUEST-DONE"; exit 0; }
+finish() { userdel -r zzaccd 2>/dev/null; userdel -r zzaccd2 2>/dev/null; echo "AD-GUEST-DONE"; exit 0; }
 want() { [ "$1" = "$2" ] || { echo "got [$1], want [$2]"; return 1; }; }
 
 # 1. what the installer put there
@@ -198,5 +198,20 @@ if id zzaccd >/dev/null 2>&1; then
 else
     notok blank_test_user_created "zzaccd could not be created"
 fi
+
+# 6. a rename keeps the SID: the helper's note, AccountsService's rename, and the sync that follows /etc/passwd by itself (tools/wex-accounts/rename_note.h)
+MAP=/etc/wineexplorer/accounts.map
+record() { awk -v n="$1" '$1 == n && $4 == "active" { $1 = ""; print }' "$MAP"; }
+waitrecord() { local i; for i in $(seq 1 60); do [ -n "$(record "$1")" ] && return 0; sleep 0.5; done; return 1; }
+runuser -u wexaccounts -- "${CREATE[@]}" >/dev/null 2>&1
+if waitrecord zzaccd && [ "$(stat -c '%U %a' /var/lib/wex-accountsd 2>/dev/null)" = "wexaccounts 700" ]; then
+    before="$(record zzaccd)"; uid=$(id -u zzaccd)
+    runuser -u wexaccounts -- sh -c "umask 077; printf 'WEXRENAME 1\nzzaccd zzaccd2 $uid\n' > /var/lib/wex-accountsd/rename"
+    umode SetUserName s zzaccd2
+    if waitrecord zzaccd2 && [ "$(record zzaccd2)" = "$before" ]; then ok a_renamed_account_keeps_its_sid
+    else notok a_renamed_account_keeps_its_sid "before [$before], after [$(record zzaccd2)], passwd [$(getent passwd "$uid" | cut -d: -f1)]"; fi
+    for i in $(seq 1 20); do [ -e /var/lib/wex-accountsd/rename ] || break; sleep 0.5; done
+    [ ! -e /var/lib/wex-accountsd/rename ] && ok the_note_of_the_rename_is_gone || notok the_note_of_the_rename_is_gone "still there"
+else notok a_renamed_account_keeps_its_sid "no record of zzaccd, or /var/lib/wex-accountsd is [$(stat -c '%U %a' /var/lib/wex-accountsd 2>&1)]"; fi
 
 finish
