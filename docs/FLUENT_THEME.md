@@ -373,7 +373,7 @@ schemes. `[VisualStyles] HighContrast=3` (black) or `4` (white) marks such a the
 - **Differences from Windows 11:** no shadow round windows (Windows keeps it); the pressed look of a caption button and the glyphs of maximized
   windows are not measured; menu rows are as high as Windows Classic's, Windows keeps those of its style; the menu highlight and the second
   colours of the captions are the first ones' (Windows gives 800080 and 008000 there, which nothing in its own look shows). Programs
-  that are open keep the frame's sizes of the theme before, as with every change of theme (BINT-96).
+  that are open take the frame's sizes of the new theme (BINT-96).
 - **The way back:** sizes and colours from before are kept in `Themes\HighContrast` (`WineSizes`, `WineColors`).
 - **Not there:** the key combination (left Alt, left Shift, Print Screen), a page in the control panel, the schemes with other colours.
 - `scripts/high-contrast-probe.c` shows the state, and switches high contrast as a program does. Test: `scripts/wexbuild-root/x11-high-contrast.sh`.

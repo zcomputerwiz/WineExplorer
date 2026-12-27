@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright 2026 WineExplorer contributors */
-/* x11-own-frame-client.c FILE: an X11 window without the window manager's frame (_MOTIF_WM_HINTS), as programs that draw their own
- * have it, 420x300 at 430,236. FILE says max, fs or none: it asks the window manager for that state. Prints its place on each
+/* x11-own-frame-client.c FILE [frame]: an X11 window without the window manager's frame (_MOTIF_WM_HINTS), as programs that draw their own
+ * have it, 420x300 at 430,236; with "frame" one that has it. FILE says max, fs or none: it asks the window manager for that state. Prints its place on each
  * change. gcc -o x11-own-frame-client x11-own-frame-client.c -lX11 */
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -22,7 +22,7 @@ int main( int c, char **v )
     setvbuf( stdout, 0, _IONBF, 0 ); d = XOpenDisplay( 0 ); root = DefaultRootWindow( d );
     w = XCreateSimpleWindow( d, root, 430, 236, 420, 300, 0, 0, 0x338855 ); XStoreName( d, w, "x11own" );
     XSizeHints h = { .flags = USPosition | PSize, .x = 430, .y = 236, .width = 420, .height = 300 }; XSetWMNormalHints( d, w, &h );
-    Atom m = XInternAtom( d, "_MOTIF_WM_HINTS", 0 ); XChangeProperty( d, w, m, m, 32, 0, (void *)motif, 5 ); XMapWindow( d, w );
+    Atom m = XInternAtom( d, "_MOTIF_WM_HINTS", 0 ); if (c < 3) XChangeProperty( d, w, m, m, 32, 0, (void *)motif, 5 ); XMapWindow( d, w );
     for (;;)
     {
         FILE *f = fopen( v[1], "r" );

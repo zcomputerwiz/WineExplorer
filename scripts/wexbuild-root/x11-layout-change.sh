@@ -6,6 +6,7 @@
 # (keyboard-layout-probe.c). The rows (ROWS: default all):
 #   german   us,de there and back: the message, Y and Z, Ctrl+C, Ctrl+V, Alt+F, AltGr+Q, a dead key and E
 #   russian  the same with us,ru: the keys of Ctrl+C, Ctrl+V and Alt+F are the same ones in a layout without Latin letters
+#   cyrillic Russian as the only layout: the same keys as in the row above, Ctrl+C too (BINT-93)
 #   one      a single layout: the list has the user's, another is refused, no message
 #   set      the program in front activates German: the session has it, so the X server too
 #   onfocus  a program does when its window gets the focus, which is before the X server gives it the keyboard
@@ -23,7 +24,7 @@
 OUT=${OUT:-/root/layout-out}
 export WINEPREFIX=${WINEPREFIX:-/root/layout-pfx}
 OTHER=$WINEPREFIX-other
-ROWS=${ROWS:-german russian one set onfocus behind other desktop nofocus keys late started remap}
+ROWS=${ROWS:-german russian cyrillic one set onfocus behind other desktop nofocus keys late started remap}
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)
 TOOLS=${TOOLS:-$OUT/tools}
 for p in "$WINEPREFIX" "$OTHER"; do [ ! -e "$p" ] || { echo "refusing to run: $p exists (it is made new and removed)"; exit 2; }; done
@@ -60,7 +61,7 @@ change() { press 64 50; sleep 0.7; }
 typing() { press 29; press 52; press 37 54; press 37 55; press 64 41; press 108 24; press 21; press 26; sleep 0.5; }
 group() { "$OUT/key-device" --group; }
 US="KEY 59 15; CHAR 0079; KEY 5a 2c; CHAR 007a; KEY 43 2e; CHAR 0003; KEY 56 2f; CHAR 0016; KEY 46 21; SYSCHAR 0066; KEY 51 10; SYSCHAR 0071; KEY bb 0d; CHAR 003d; KEY 45 12; CHAR 0065; "
-DE="KEY 5a 15; CHAR 007a; KEY 59 2c; CHAR 0079; KEY 43 2e; CHAR 0003; KEY 56 2f; CHAR 0016; KEY 46 21; SYSCHAR 0066; KEY e4 38; KEY 51 10; CHAR 0040; KEY fc 78; CHAR 00e9; "
+DE="KEY 5a 15; CHAR 007a; KEY 59 2c; CHAR 0079; KEY 43 2e; CHAR 0003; KEY 56 2f; CHAR 0016; KEY 46 21; SYSCHAR 0066; KEY 51 10; CHAR 0040; KEY fc 78; CHAR 00e9; "
 RU="KEY 59 15; CHAR 043d; KEY 5a 2c; CHAR 044f; KEY 43 2e; CHAR 0003; KEY 56 2f; CHAR 0016; KEY 46 21; SYSCHAR 0430; KEY 51 10; SYSCHAR 0439; KEY bb 0d; CHAR 003d; KEY 45 12; CHAR 0443; "
 RC=0
 is() { # WHAT GOT EXPECTED
@@ -95,7 +96,7 @@ cp -a "$WINEPREFIX" "$OTHER"
 for bits in ${BITS:-64 32}; do
     a=x86_64; [ $bits = 64 ] || a=i686
     for row in $ROWS; do
-        case $row in one) server_up us ;; russian) server_up us,ru ;; *) server_up us,de ;; esac
+        case $row in one) server_up us ;; russian) server_up us,ru ;; cyrillic) server_up ru ;; *) server_up us,de ;; esac
         case $row in
         german|russian)
             if [ $row = german ]; then second=04070407 cs=00 text=$DE; else second=04190419 cs=cc text=$RU; fi
@@ -105,6 +106,7 @@ for bits in ${BITS:-64 32}; do
             typing; new p; is "the keys after it" "$GOT" "$text"
             change; new p; is "the change back" "$GOT" "CHANGE 00 04090409; "
             typing; new p; is "the keys after that" "$GOT" "$US" ;;
+        cyrillic) start p; new p; typing; new p; is "the keys" "$GOT" "$RU" ;;
         one)
             start p set=04070407; new p; is "the list" "$(echo "$GOT" | sed 's/CHANGE 00 04090409; //g')" "READY 04090409 1: 04090409; "
             typing; new p; is "the keys" "$(echo "$GOT" | sed 's/CHANGE 00 04090409; //g')" "$US"

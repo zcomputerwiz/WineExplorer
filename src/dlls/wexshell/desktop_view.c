@@ -2810,6 +2810,12 @@ static BOOL user_is_busy(void)
     return g_desktop_view.drag_active || g_desktop_view.marquee_active || g_desktop_view.menu_open;
 }
 
+/* Ctrl for a shortcut; with Alt it is AltGr, which types a character */
+static BOOL ctrl_down(void)
+{
+    return GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_MENU) >= 0;
+}
+
 static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     switch (msg)
@@ -2842,7 +2848,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         int i, current = -1, length = lstrlenW(type_prefix), start;
         BOOL cycle;
 
-        if (wparam < 32 || (GetKeyState(VK_CONTROL) & 0x8000) || !icons_shown()) return 0;
+        if (wparam < 32 || ctrl_down() || !icons_shown()) return 0;
         if (now - type_tick > 1000) length = 0;
         cycle = length == 1 && towupper(type_prefix[0]) == towupper((WCHAR)wparam);
         if (!cycle && length < ARRAY_SIZE(type_prefix) - 1) type_prefix[length++] = wparam;
@@ -3339,7 +3345,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         int i;
         /* icons that are not shown are not opened or deleted either */
         if (!icons_shown() && wparam != VK_F3 && wparam != VK_F5 &&
-            !(wparam == 'V' && (GetKeyState(VK_CONTROL) & 0x8000)))
+            !(wparam == 'V' && ctrl_down()))
             return DefWindowProcW(hwnd, msg, wparam, lparam);
         switch (wparam)
         {
@@ -3368,7 +3374,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             return 0;
 
         case 'A':
-            if (GetKeyState(VK_CONTROL) & 0x8000)
+            if (ctrl_down())
             {
                 for (i = 0; i < g_desktop_view.item_count; i++)
                     g_desktop_view.items[i]->selected = TRUE;
@@ -3378,7 +3384,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             break;
 
         case 'V':
-            if (GetKeyState(VK_CONTROL) & 0x8000)
+            if (ctrl_down())
             {
                 if (clipboard_can_paste()) paste_from_clipboard(hwnd, FALSE);
                 return 0;

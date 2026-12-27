@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="30" height="23" viewBox="0 0 30 23">
+  <defs>
+    <linearGradient id="flash" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f8a040"/>
+      <stop offset="100%" stop-color="#d86c0c"/>
+    </linearGradient>
+  </defs>
+  <rect x="0.5" y="0.5" width="29" height="22" fill="url(#flash)" stroke="#8c3c00" stroke-width="1"/>
+</svg>

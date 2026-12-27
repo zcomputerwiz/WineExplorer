@@ -13358,6 +13358,68 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
   (`WEX_WAYLAND_HOST_PROP`) which the shell has not marked as full screen (`WEX_WAYLAND_FULLSCREEN_HOST_PROP`, new in `include/wexwayland.h`): it is maximized (BINT-128).
 - Test: `scripts/wexbuild-root/wayland-own-frame.sh`.
 
+## winewayland.drv, winex11.drv: the mouse with a button held, keys by place, layouts as on Windows (BINT-78, 79, 91, 93, Wine branch `claude/input-and-theme`, 2026-12-26)
+
+- `dlls/winewayland.drv/wayland_pointer.c`, `waylanddrv.h`: for windows that wexcomp manages a position is not clamped to the window while a button is held
+  (`buttons_held`), so a program learns that the mouse has left the window (BINT-79). Motion is sent with `SEND_HWMSG_KEEP_ZORDER`, as in winex11's virtual
+  desktop: Wine does the stacking (BINT-78, never seen).
+- `dlls/winex11.drv/keyboard.c`: letters have virtual keys by place for a single layout without Latin letters too, and Ctrl with a letter key gives the control
+  character then; X takes that from a Latin layout if there is one (BINT-93).
+- `dlls/winewayland.drv/wayland_keyboard.c`, `waylanddrv_main.c`: `get_layout_hkl` has the language of the layout in both halves if it is not the user's;
+  `pGetKeyboardLayout` and `pGetKeyboardLayoutList`, so win32u accepts these handles. The event thread activates the layout itself: it sends the keys, and
+  its layout gives them their virtual keys. `KLLF_ALTGR` only if the right Alt key is `ISO_Level3_Shift` or `Mode_switch` in the layout, and the right
+  Ctrl key is sent with it only then. Alt alone has the characters without it (BINT-91).
+- Left out: a program that activates another of the keyboard's layouts changes its own thread only, not the compositor's.
+- Tests: `scripts/wexbuild-root/wayland-placement-cases.sh CASE=held`, `x11-layout-change.sh` (row `cyrillic`), `wayland-layout-change.sh`.
+
+## win32u: open programs follow a change of the window metrics (BINT-96, Wine branch `claude/input-and-theme`, 2026-12-26)
+
+As measured on Windows 11 with `scripts/metrics-change-probe.c`, ten kinds of windows, 64 and 32 bit.
+
+- `dlls/win32u/sysparams.c` (`reload_nonclient_metrics`), `message.c`: with `WM_SETTINGCHANGE` or `WM_THEMECHANGED` from another process the sizes and fonts of
+  frames, menus, scroll bars and icon titles are read again.
+- `dlls/win32u/menu.c` (`get_menu_font`): the menus' font is made anew when the system's is another one, also after a change by the program itself. The fonts
+  before it stay until the next change, for another thread may be about to select one. The size of a character is measured again for another font.
+- `dlls/win32u/defwnd.c` (`update_frame_sizes`), `window.c`, `ntuser_private.h`: if the sizes or the menus' font are others than those the thread's windows were laid out for
+  (kept as a sum, taken when the thread makes its first window), all its
+  windows and their children are laid out before the message goes on. `WM_NCCALCSIZE` gives the new client area; a window with a caption or a sizing border
+  keeps its size and the window grows or shrinks by the difference, in one `SetWindowPos`: by another border on all four sides, by another caption or menu
+  downwards. A maximized one gets the place that maximizing it again gives if the border is another one (measured). Others keep the window's size. Minimized
+  ones are left alone. All at once, because a window that is painted before its own message comes would be laid out with the old outer size.
+- Unlike Windows: a window that makes its frame client area does not grow, since its frame has not changed; the normal place of a minimized one does not follow the border; a window whose parent belongs to another thread is not laid out.
+- Whether anything has changed is asked at 96 DPI, for the sum and for the menus' font alike: a program with windows of two scales would find a change at every message.
+- `dlls/uxtheme/window.c` (`nc_paint_revealed`): the region of a themed frame follows the window's size only while the frame is painted. The client area of a window whose
+  borders have grown lies partly outside the region before; that part is not copied, and is now marked for painting when the new region is set.
+- Tests: `scripts/wexbuild-root/x11-metrics-change.sh`, `hosted-theme-change.sh`, `x11-fluent-style.sh` (the lower edge of a window that was there).
+
+## win32u, winewayland.drv: dead keys, and the virtual keys of a German keyboard (BINT-136, BINT-137, Wine branch `claude/dead-keys`, 2026-12-26)
+
+- `dlls/winewayland.drv/wayland_keyboard.c`: dead keys are in the tables as in those of Windows: `WCH_DEAD`, their accents in the next entry (`VK__none_`), and the
+  pairs of accent and letter in `pDeadKey`. The pairs come from the Compose rules of the user's locale (`xkbcommon-compose.h`), en_US.UTF-8 without them; letters only, since
+  Compose has accents on digits and signs as well. The rules are read once, and only for a layout with dead keys (1.5 ms measured, 25 for pt_BR).
+- `dlls/win32u/input.c`, `ntuser_private.h`: `NtUserToUnicodeEx` keeps the accent in the thread (`dead_char`); flag 4 changes nothing. `NtUserVkKeyScanEx` finds accents
+  and passes over the entries for Caps Lock. Of several keys it takes one that all keyboards have, then the one beside the left Shift key, then AltGr, and the number pad and
+  the Brazilian keys last, as Windows does with its tables: US, German, French and ABNT give the same keys for 40 signs, Swiss German all but three that xkb has elsewhere. `NtUserMapVirtualKeyEx` marks dead keys with 0x80000000, and characters above 0xff
+  are whole. Only for drivers with tables, which is winewayland; winex11 has its own.
+- The entries for Caps Lock keep the characters that it does not change; those with AltGr were lost.
+- `scan2vk_german`: the table for German was the Swiss one (these tables are gone with BINT-138, below).
+- A key without a virtual key made an entry that ended the table, so the keys after it had no characters (on a Brazilian keyboard after the slash key). Such keys are passed
+  over, and the table is not filled beyond its end. The Brazilian slash key and the point of its number pad have their scan codes and virtual keys (`VK_ABNT_C1`, `VK_ABNT_C2`).
+- Left out: ligatures, and accents that follow each other (no layout from xkb has them in this form).
+- Tests: `scripts/wexbuild-root/wayland-layout-change.sh`, rows `dead`, `tables` and `brazil` (`scripts/dead-key-probe.c`, answers of Windows 11 in `scripts/dead-keys-windows11.txt`).
+
+## winex11.drv, winewayland.drv: the virtual keys of signs are those of Windows (BINT-138, Wine branch `claude/x11-key-codes`, 2026-12-26)
+
+- `include/wine/wex_layout_keys.h` (new, ours): the virtual key of each key of the main block for 30 layouts, as Windows 11's `MapVirtualKeyEx` gives them. Chosen by the
+  country of the xkb layout, and only if the letters are where the keyboard has them; otherwise the driver does as before. A country with several layouts has several rows.
+- `dlls/winex11.drv/keyboard.c`: `init_keycode_mappings` takes the virtual key from there; before, a sign had the virtual key of the US key with the same sign, or the next
+  free one. The key beside the right Shift key (ABNT) has its scan code. `find_keysym_key`, which answers `VkKeyScanEx`, prefers a key of the main block to the one beside the
+  left Shift key, that one to AltGr, and the Brazilian keys last, as winewayland does.
+- `dlls/winewayland.drv/wayland_keyboard.c`: the tables for German, Swiss, French and Dvorak are gone, the shared one takes their place. A layout that Windows does not have (Dvorak of other countries than the US, Neo, Bépo): each key that types a letter has that letter's virtual key, and the key that had it in the US layout gets the other one.
+- Both: the layouts br, pt, bd, cn and tw have their own sublanguage; `SUBLANG_DEFAULT` gave Portuguese keyboards Brazil's language, for example.
+- Not changed: letters, digits, the number pad, function keys, characters and dead keys; a US keyboard has the same codes as before. Japanese keyboards are as they were (BINT-139).
+- Tests: `scripts/wexbuild-root/x11-key-codes.sh` (`scripts/key-codes-probe.c`, Windows' answers in `scripts/key-codes-windows11.txt`), `wayland-layout-change.sh` (row `codes` for all layouts).
+
 ## twinapi.appcore: the SuspendingOperation has an identity of its own (BXAML-128, Wine branch `claude/suspending-operation`, 2026-12-25)
 
 - `lifecycle.c`: `SuspendingEventArgs` and `SuspendingOperation` were one COM object. .NET ended the application with an `InvalidCastException`. The rule for all WinRT
@@ -13953,3 +14015,26 @@ The theme turns the switches of composition on and off while programs run (`them
 - Requests to the server (`theme-effects-probe.c count`, 200 times, before this change / now): `DwmIsCompositionEnabled` 0 / 1; a painted frame under Classic 18 / 9 (high contrast was asked for each
   time), with the frames of the DWM 44 / 44.
 - Test: `scripts/wexbuild-root/theme-effects.sh`, both sessions, a program of 64 and one of 32 bit that stay open; Safe Mode; effects that cannot be shown.
+
+## winex11.drv, winewayland.drv, wineserver: AltGr is the left Ctrl key and the right Alt key (BINT-140, Wine branch `claude/x11-altgr`, 2026-12-26)
+
+- `dlls/winex11.drv/keyboard.c`: the key at the place of the right Alt key that X calls ISO_Level3_Shift was a spare virtual key (0xe4); it is `VK_RMENU` now, and its group has AltGr
+  (`group_altgr`). `X11DRV_send_keyboard_input` sends `VK_LCONTROL` before it, down unless a Ctrl key is down, up unless the user holds the left one (`left_control_pressed`, from the X
+  server's keymap). `X11DRV_KeymapNotify` counts the left Ctrl key as pressed with AltGr. `X11DRV_ToUnicodeEx` turns Ctrl and Alt into the X modifier of AltGr for such a layout; before,
+  they never gave a character. A key that is the same with AltGr as without it gives none. AltGr on another key (an option of the X layout) is as before.
+- `dlls/winewayland.drv/wayland_keyboard.c`: `send_altgr_control` sends the left Ctrl key, not the right one, under the same conditions; also when a window gets the keyboard with AltGr
+  down. No characters with AltGr for keys that are the same without it.
+- `server/queue.c`, `user.h`, `winstation.c`: a low-level hook gets scan code 0x21d for that Ctrl key, by which programs tell it from a real one; raw input gets the right Alt key.
+  `altgr_control`: the right Alt key straight after it is `WM_KEYDOWN` also while a hook still has the Ctrl key. A Ctrl key that goes up with Alt down is `WM_KEYUP` while the other one is down.
+- Test: `scripts/wexbuild-root/altgr-keys.sh` (`scripts/altgr-keys-probe.c`, Windows' answers in `scripts/altgr-keys-windows11.txt`).
+
+Also for AltGr, since it holds a Ctrl key down now:
+
+- `dlls/riched20/editor.c` (`ME_KeyDown`): Ctrl+A, C, V, X, Y, Z (and Wine's own W and Q) only without Alt, as user32's edit field does; the arrow keys, Backspace and Delete are
+  as before. `dlls/shell32/shlview.c`: the same for Ctrl+A.
+- `X11DRV_ToUnicodeEx`: Ctrl with the left Alt key alone gives only ASCII and the euro sign.
+
+## riched20: letters outside of the font's code page keep their accents in rich text (BINT-144, Wine branch `claude/x11-altgr`, 2026-12-26)
+
+`dlls/riched20/writer.c` (`ME_StreamOutRTFText`): `WC_NO_BEST_FIT_CHARS`, so that such a letter is written as `\u261?` and not as "a". It concerns copy, paste and saving as rich text.
+Not for symbol fonts, whose code page takes no flags. Test: `scripts/wexbuild-root/altgr-keys.sh`, row "text".
