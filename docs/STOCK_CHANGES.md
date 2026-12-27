@@ -6,6 +6,55 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## server: what an AppContainer token opens (BXSRV-47, Wine branch `claude/lowbox-sids`, 2026-12-26)
+
+* `server/token.c`: `create_lowbox_token` takes only a package SID (S-1-15-2-...) as the package and only capability SIDs (S-1-15-3-...) as capabilities, and answers
+  STATUS_INVALID_PARAMETER for any other, as Windows 11 does. `token_sid_present()` looks at the kind too, for tokens that another server describes.
+* `token_user_sid_present()`, new: the user and the groups without the container's SIDs. `token_access_check()` asks it for the entries that allow and for the owner, so that
+  a package, a capability or "all packages" lets nobody in alone. The container's SIDs still count for entries that deny, and in `sd_to_mode()` (`server/file.c`), where the
+  answer lets nobody in.
+* Not done: the second half of Windows' rule, that an entry for the user alone does not let the container in.
+* Tests: `test_lowbox_sids` and `test_lowbox_access` in `dlls/advapi32/tests/security.c`; section `s0_container` of `scripts/test_sysrun_server.sh` with
+  `scripts/token-deny-probe.c`: a standard user's program names the package that an administrator's key, pipe and event let in. Without the change the pipe opens.
+
+## server, netapi32: one description of the accounts helper's frames, one reader of accounts.map (Wine branch `claude/accounts-one-header`, 2026-12-26)
+
+* `include/wine/wex_accounts_wire.h`, new: the constants and the two structures that `tools/wex-accountsd`, the server, the service `wexaccounts` and
+  netapi32 exchange. The server (`wex_accounts.h`) and `dlls/netapi32/wexaccounts.c` had a copy each. `src/include/wexaccounts_proto.h` keeps the description
+  of the operations and includes it. No value changed.
+* `include/wine/wex_accounts_map.h` and `wex_accounts_status.h`, new: `read_protected()` and `parse_map()` of `server/accounts.c`, moved as they were. The check for
+  access ACLs is the one of `wex_sysrun_conf.h`, which was the same. `src/pam_wexprotect/account.c` includes them. Its own reader left out a line that it could
+  not read, and used the rest of a map that the server refuses whole. Such a map now gives no account there either: the logon goes on, the
+  account's protected data stays closed, and the journal has a warning with the reason. A map that is being replaced at that moment is read again.
+* Tests, on wexgpo2, 2026-12-26: `src/pam_wexprotect/test-account.c` (new, part of `make check`), `test-pam.sh` and `test-session.sh` (their maps were not
+  valid for the server), `scripts/test_accountsd.py`, `scripts/test_accounts_map.sh`, and the sections `s0_accounts*`, `s0_dpapi` and `s0_dpapi_logon`.
+## netapi32, msi, services: what only the server knows is asked there (Wine branch `claude/ask-the-server`, 2026-12-26)
+
+* `include/wine/wex_session0_use.h`, new: `wex_uses_session0()`, one request (`get_session0_use`, F1). `programs/services/forward.c` uses it instead
+  of its own copy of the request; `dlls/netapi32/wexaccounts.c` and `dlls/msi/syshost.c` use it instead of looking for the pipe `WexSession0\svcctl`.
+  "Not found" is also the answer while session 0's service manager has not started yet (B128). NetUser* and NetLocalGroup* then used the list of the
+  process itself, for the life of the process, and an installer ran its SYSTEM actions as the installing user. Now the first fail with 1722 and the
+  action fails. In session 0 itself and in a plain prefix nothing changes.
+* `programs/services/rpc.c`: `caller_is_administrator()`, which guards `SERVICE_CONFIG_LAUNCH_PROTECTED` only, asks for the caller's class
+  (`wex_caller_class_of_token()`): an elevated administrator, or SYSTEM of session 0 itself (not its LocalService and NetworkService). Until now Administrators enabled in the token was enough, also
+  at Medium integrity. A session's system role does not count: a standard user's session has one too. While elevation is not enforced everybody
+  may, as before.
+* Tests: section `s0_ask_server` of `scripts/test_sysrun_server.sh`, with `scripts/bwo10-service-probe.c` (new: `medium` and `--out`). Run on wexgpo2,
+  2026-12-26: it passes, its first check fails without the change to netapi32 and its last one without the change to services.exe. For msi:
+  a case at the end of `c7_msi`, session 0 without its services.
+## kernelbase: CheckTokenMembership is an access check (Wine branch `claude/token-membership`, 2026-12-26)
+
+* `dlls/kernelbase/security.c`: `CheckTokenMembership()` asks the server for an access check (`NtAccessCheck`) with one entry for the SID. Stock Wine compared the token's
+  enabled groups, so a program that asked whether it runs as SYSTEM, or as a certain user, got "no".
+* Measured on Windows 11 with tokens of the probe's own, 32 and 64 bit: the user counts, unless it is for denial only; a restricted token needs the SID in both lists; a
+  write-restricted one does not; at the anonymous level the call fails (1346), for a primary token too (1309).
+* An AppContainer's token is a member of nothing, as on Windows.
+* With NULL the process's token is asked only when the thread has none (ERROR_NO_TOKEN). Stock Wine did so after any failure, for example when the client's token was at the
+  anonymous level or its descriptor kept the service out: a service that asked about its client then got the answer for itself. The thread's token is opened as the
+  thread, as on Windows.
+* Tests: `test_CheckTokenMembership` in `dlls/advapi32/tests/security.c`, which passes on Windows. In Wine six of its checks fail without the change and none with it, in both
+  widths. Eight sections of the suite about tokens, services and installers pass with it (wexgpo2, 2026-12-26).
+
 ## server: a described token keeps its user for denial only (BXSRV-45, Wine branch `claude/token-description-flags`, 2026-12-25)
 
 * `server/token.c`: `token_describe()` ends with a word of `WEX_TOKEN_DESC_*` flags when one is set, so far only for a user that counts for denial only (B201);

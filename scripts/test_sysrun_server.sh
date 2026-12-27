@@ -239,11 +239,13 @@ s0_scmloop       s0_base            n   s0
 s0_eventlog      s0_base,c5_build   n   s0
 s0_hardening     s0_base,c5_build   n   s0
 s0_deny_only     s0_base            n   s0
+s0_container     s0_base            n   s0
 s0_accounts      s0_base,c5_build   n   s0
 s0_journal       s0_base            n   s0
 s0_x0            s0_base            l   lab
 s0_x1lab         s0_base            l   lab
 s0_accounts_svc  s0_base            n   s0
+s0_ask_server    s0_base,c5_build   n   s0
 s0_accounts_chain s0_base,c5_build  2   s0
 s0_netapi_lab    s0_base,c5_build   l   lab
 gp_registry      s0_base            2   gp
@@ -6753,7 +6755,21 @@ done
 ok c7_msi_a_program_of_the_user_cannot_swap_an_elevated_installs_actions
 ! ls "$M/drive_c/windows/Installer"/*.tmp >/dev/null 2>&1 || { ls -la "$M/drive_c/windows/Installer" >&2; fail "BXSRV-24: the install left its programs in the Installer folder"; }
 ok c7_msi_an_install_removes_its_programs
+# session 0 runs and none of its services does, as while it starts: its pipes are "not found", which is not "no session 0".
+# The install fails, and no action runs as the user
+msi_s0 sc stop wexmsiserver >/dev/null || true
+for i in $(seq 1 40); do msi_s0 sc query wexmsiserver | tr -d '\r' | grep STOPPED >/dev/null && break; sleep 0.25; done
+pkill -KILL -u "$S0U" -f 'services\.exe' || true
+for i in $(seq 1 40); do s0_services_live || break; sleep 0.25; done
+! s0_services_live || fail "session 0's service manager does not end"
+msi_case c7_msi_session0_without_services machinerestart approve 1603
+! s0_services_live || fail "session 0's service manager came back during the install, so this proves nothing"
+for f in "$EL/out.SysDll32" "$EL/out.SysDll64" "$EL/out.msi.act"; do
+    [ ! -e "$f" ] || [ "$(el_fact "$f" user)" = S-1-5-18 ] || { cat "$f" >&2; fail "while session 0 had no services, an action ran as the user"; }
+done
+ok c7_msi_session0_without_its_services_fails_the_install
 el_down "$ADM"
+kill_servers; s0_stop; s0_start   # its other services were without their manager
 cp -p "$ROOT/b303-user.reg" "/home/$ADM/.wine/user.reg"
 el_up "$ADM"
 el_down "$ADM"
@@ -9252,6 +9268,69 @@ pkill -u "$S0U" -f denyprobe64.exe 2>/dev/null || true
 el_down "$STD"
 kill_servers
 true; ); section_leave $?; fi
+if section s0_container; then set +e; ( section_enter
+# An AppContainer's token opens what lets its user in AND its package (or a capability, or all packages). Any program may make
+# such a token of its own that names any package (NtCreateLowBoxToken), so an entry for a package must not open one user's
+# objects to another user. Session 0's objects: a machine key, a pipe and an event, each with entries for the administrator
+# and for a package, a capability and all packages (another user's own hive has no name in a session). The standard user's program
+# is refused as it is and with a token that names the package. The same objects with an entry for the standard user as well
+# are open to both: what refuses is the missing entry of the user.
+for b in 64 32; do
+    if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
+    $CC -municode -O2 -Wall -o "$ROOT/probes/denyprobe$b.exe" "$SRC/scripts/token-deny-probe.c" -ladvapi32 ||
+        fail "s0_container: cannot build the probe ($b)"
+done
+CTP="$ROOT/probes/denyprobe64.exe"; CT_PKG=S-1-15-2-1-2-3-4-5-6-7
+kill_servers; el_up "$STD"
+CT_STD="$(as_wine "$STD" "$ROOT/probes/tierprobe64.exe" whoami | sed -n 's/^user=//p')"
+CT_ADM="$(as_wine "$ADM" "$ROOT/probes/tierprobe64.exe" whoami | sed -n 's/^user=//p')"
+[ -n "$CT_STD" ] && [ -n "$CT_ADM" ] && [ "$CT_STD" != "$CT_ADM" ] || fail "s0_container: the users' SIDs: '$CT_STD', '$CT_ADM'"
+ct_sddl()   # RIGHTS SID...: these users, the package, its capability and all packages; writing from Low is allowed
+{
+    local r="$1" x d="D:P(A;;GA;;;SY)"; shift
+    for x in "$@" "$CT_PKG" S-1-15-3-1 AC; do d="$d(A;;$r;;;$x)"; done
+    echo "${d}S:(ML;;NW;;;LW)"
+}
+ct_name() { case "$1" in key) echo "HKLM\\Software\\WexContainer$2" ;; *) echo "WexContainer$2" ;; esac; }
+for k in key pipe event; do
+    case $k in pipe) CTR=0x12019f ;; event) CTR=0x1f0003 ;; *) CTR=KA ;; esac
+    for w in Other Both; do
+        [ $w = Other ] && CTD="$(ct_sddl $CTR "$CT_ADM")" || CTD="$(ct_sddl $CTR "$CT_ADM" "$CT_STD")"
+        s0_wine "$CTP" serve-$k "$(ct_name $k $w)" "$CTD" 60 > "$ROOT/ct-$k-$w.out" 2>&1 &
+        for i in $(seq 1 60); do grep -q '^serving' "$ROOT/ct-$k-$w.out" 2>/dev/null && break; sleep 0.5; done
+        grep -q '^serving' "$ROOT/ct-$k-$w.out" || { cat "$ROOT/ct-$k-$w.out" >&2; fail "s0_container: the $k $w is not there"; }
+    done
+    for b in 64 32; do
+        R="$(for w in Other Both; do for p in "" "package $CT_PKG"; do
+                as_wine "$STD" "$ROOT/probes/denyprobe$b.exe" $p open-$k "$(ct_name $k $w)"; done; done |
+             sed 's/ denyonly=0$//; s/^[a-z]*=//' | tr '\n' ' ')"
+        [ "$R" = "5 5 0 0 " ] ||
+            fail "s0_container: another user's $k with an entry for a package, $b bit (as it is, naming the package; then with an entry for the user): $R"
+        ok "s0_container_${k}_of_another_user_$b"
+    done
+    pkill -f 'denyprobe64.exe serve-' 2>/dev/null || true
+done
+# an owner may read the descriptor and change the DACL without an entry: a package that owns something gives nobody these
+# rights, whoever names it; for the user as the owner they are there, so the missing entry is not what refuses
+for k in key pipe; do
+    # (every open of a pipe needs FILE_READ_ATTRIBUTES and SYNCHRONIZE too, 0x100080: everybody has them here)
+    [ $k = pipe ] && CTR=0x12019f CTB='(A;;0x100080;;;WD)' || CTR=KA CTB=
+    for w in Package User; do
+        [ $w = Package ] && CTO=$CT_PKG || CTO=$CT_STD
+        s0_wine "$CTP" serve-$k "$(ct_name $k "Of$w")" "O:${CTO}D:P(A;;GA;;;SY)(A;;$CTR;;;$CT_ADM)${CTB}S:(ML;;NW;;;LW)" 60 > "$ROOT/ct-$k-$w.out" 2>&1 &
+        for i in $(seq 1 60); do grep -q '^serving' "$ROOT/ct-$k-$w.out" 2>/dev/null && break; sleep 0.5; done
+        grep -q '^serving' "$ROOT/ct-$k-$w.out" || { cat "$ROOT/ct-$k-$w.out" >&2; fail "s0_container: the $k of the ${w,,} is not there"; }
+    done
+    R="$({ as_wine "$STD" "$CTP" own-$k "$(ct_name $k OfPackage)"; as_wine "$STD" "$CTP" package $CT_PKG own-$k "$(ct_name $k OfPackage)"
+           as_wine "$STD" "$CTP" own-$k "$(ct_name $k OfUser)"; } | sed 's/ denyonly=0$//; s/^[a-z]*=//' | tr '\n' ' ')"
+    [ "$R" = "5 5 0 " ] || fail "s0_container: an owner's rights on a $k that a package owns (as it is, naming the package; then the user's own): $R"
+    ok "s0_container_${k}_that_a_package_owns"
+    pkill -f 'denyprobe64.exe serve-' 2>/dev/null || true
+done
+pkill -f denyprobe64.exe 2>/dev/null || true
+el_down "$STD"
+kill_servers
+true; ); section_leave $?; fi
 if section s0_journal; then set +e; ( section_enter
 # docs/EVENTLOG_JOURNAL.md, J1: wex-journal-bridge (here as root, serving the suite's session 0 account) maps selected
 # system journal entries, by the fields journald sets itself, into session 0's Event Log, and the Event Log's records
@@ -10210,12 +10289,12 @@ $(command -v x86_64-w64-mingw32-gcc) -O2 -Wall -o "$ROOT/probes/dpapi64.exe" "$S
     fail "s0_dpapi_logon: cannot build the probe"
 DPD="$M/drive_c/ProgramData/wexdpapi"; mkdir -p "$DPD" && cp "$ROOT/probes/dpapi64.exe" "$DPD/" && chmod 755 "$DPD" "$DPD/dpapi64.exe" || fail "s0_dpapi_logon: the probe's place"
 PWD_DIR="$ROOT/pamwex"; rm -rf "$PWD_DIR"; cp -r "$SRC/src/pam_wexprotect" "$PWD_DIR" && chmod 755 "$PWD_DIR" &&
-    make -s -C "$PWD_DIR" clean all test-keyring >"$ROOT/pamwex.log" 2>&1 || { tail -5 "$ROOT/pamwex.log" >&2; fail "s0_dpapi_logon: cannot build the module"; }
+    make -s -C "$PWD_DIR" WINE_INCLUDE="$SRC/wine/include" clean all test-keyring >"$ROOT/pamwex.log" 2>&1 || { tail -5 "$ROOT/pamwex.log" >&2; fail "s0_dpapi_logon: cannot build the module"; }
 mkdir -p "$PWD_DIR/pam.d"; for i in auth account session password; do echo "$i required pam_deny.so"; done > "$PWD_DIR/pam.d/other"
 printf 'auth [success=1 default=ignore] pam_unix.so\nauth requisite pam_deny.so\nauth optional %s/pam_wexprotect.so\nauth required pam_permit.so\naccount required pam_permit.so\nsession required pam_permit.so\nsession optional %s/pam_wexprotect.so\n' "$PWD_DIR" "$PWD_DIR" > "$PWD_DIR/pam.d/login"
 # the module binds nothing when the common password stack has no line of it (DPAPI_SECRETS 4.9.11, P1)
 printf 'password required pam_deny.so\npassword optional %s/pam_wexprotect.so\n' "$PWD_DIR" > "$PWD_DIR/pam.d/common-password"
-make -s -C "$PWD_DIR" check >"$ROOT/pamwex.log" 2>&1 || { grep FAIL "$ROOT/pamwex.log" >&2; fail "s0_dpapi_logon: the module's own tests"; }
+make -s -C "$PWD_DIR" WINE_INCLUDE="$SRC/wine/include" check >"$ROOT/pamwex.log" 2>&1 || { grep FAIL "$ROOT/pamwex.log" >&2; fail "s0_dpapi_logon: the module's own tests"; }
 ok dpl_the_modules_own_tests
 STD_ID="$(id -u "$STD")"; STD_HOME="$(getent passwd "$STD" | cut -d: -f6)"; DPH="$STD_HOME/.local/share/wineexplorer/protect"
 STD_SID="S-1-5-21-$(awk -v n="$STD" '$1 == n && $4 == "active" { print $(NF-3) "-" $(NF-2) "-" $(NF-1) "-" $NF }' /etc/wineexplorer/accounts.map)"
@@ -12647,6 +12726,66 @@ ok st_service_manager_loop_in_a_session_does_not_fail
 kill_servers
 true; ); section_leave $?; fi
 STD_SID_ANCHOR=1
+if section s0_ask_server; then set +e; ( section_enter
+# What only the server knows is asked there, not guessed. (1) Is there a session 0: while session 0 runs and its service
+# manager does not yet, its pipes are "not found", which is not "no session 0" (B128). NetUser* then fails; it never answers
+# with a list of its own. (2) Who may set a service's protection (SERVICE_CONFIG_LAUNCH_PROTECTED): an elevated
+# administrator, not a program of his whose integrity was lowered, although Administrators is still enabled in its token.
+kill_servers; s0_stop; s0_start
+! s0_services_live || fail "s0_ask_server: session 0's service manager runs already"
+OUT="$(as_wine "$STD" "$ROOT/probes/netapi64.exe" list)"
+! s0_services_live || fail "s0_ask_server: a user's program started session 0's service manager"
+[ "$(sed -n 's/^status=\([0-9]*\).*/\1/p' <<<"$OUT")" = 1722 ] ||
+    fail "s0_ask_server: NetUserEnum while session 0's service manager does not run yet: $OUT"
+ok s0_ask_server_no_list_of_its_own_while_session0_starts
+s0_services_up
+x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/protsvc64.exe" "$SRC/scripts/bwo10-service-probe.c" -ladvapi32 -lntdll || fail "s0_ask_server: cannot build the probe"
+ASKP="$ROOT/probes/protsvc64.exe"
+ask_el()   # NAME ARGS...: the probe as ADM's elevated process; its output
+{
+    local name="$1" out="/tmp/wexask.$1.txt"; shift
+    rm -f "$out"
+    run_as "$ADM" install -d -m 0755 "/home/$ADM/wexel"; run_as "$ADM" cp "$ASKP" "/home/$ADM/wexel/protsvc.exe"
+    el_cmd "ask_$name" "$ADM" "$(winpath /home/$ADM/wexel/protsvc.exe) $* --out $(winpath "$out")"
+    tr -d '\r' < "$out" 2>/dev/null; rm -f "$out"
+}
+ask_done() { s0_wine "$ASKP" delete WexAskProt >/dev/null || true; }
+ask_fail() { echo "$OUT" >&2; ask_done; el_down "$ADM"; fail "s0_ask_server: $1"; }
+OUT="$(s0_wine "$ASKP" install WexAskProt 0 | tr -d '\r' || true)"
+grep -q '^ROW launch-protected 0 | ok' <<<"$OUT" || { echo "$OUT" >&2; ask_done; fail "s0_ask_server: SYSTEM of session 0 cannot set the protection"; }
+OUT="$(s0_wine "$ASKP" grant WexAskProt | tr -d '\r' || true)"
+grep -q '^ROW grant | ok' <<<"$OUT" || { echo "$OUT" >&2; ask_done; fail "s0_ask_server: the test service's descriptor"; }
+ok s0_ask_server_protection_set_by_system
+# the other accounts of session 0's services are no administrators, although the server counts them with SYSTEM as session 0's own
+for w in LocalService NetworkService; do
+    rm -f /tmp/wexask.svc.txt
+    s0_wine sc create WexAskSvc binPath= "$(winpath "$ASKP") set WexAskProt 0 --out Z:\\tmp\\wexask.svc.txt" obj= "NT AUTHORITY\\$w" >/dev/null ||
+        { ask_done; fail "s0_ask_server: cannot create the test service WexAskSvc as $w"; }
+    s0_wine sc start WexAskSvc >/dev/null || true   # not a real service: it writes its result and exits
+    for i in $(seq 1 100); do grep -q '^ROW set delayed-autostart' /tmp/wexask.svc.txt 2>/dev/null && break; sleep 0.2; done
+    s0_wine sc delete WexAskSvc >/dev/null || true
+    for i in $(seq 1 50); do s0_wine sc query WexAskSvc >/dev/null || break; sleep 0.2; done   # (gone when its process has ended)
+    OUT="$(tr -d '\r' < /tmp/wexask.svc.txt 2>/dev/null || true)"; rm -f /tmp/wexask.svc.txt
+    grep -q '^ROW set launch-protected 0 | error 5' <<<"$OUT" && grep -q '^ROW set delayed-autostart 0 | ok' <<<"$OUT" ||
+        { echo "$OUT" >&2; ask_done; fail "s0_ask_server: a $w service of session 0 and the protection"; }
+    ok "s0_ask_server_protection_refused_to_${w,,}"
+done
+OUT="$(as_wine "$STD" "$ASKP" set WexAskProt 0)"
+grep -q '^ROW set launch-protected 0 | error 5' <<<"$OUT" && grep -q '^ROW set delayed-autostart 0 | ok' <<<"$OUT" || ask_fail "a standard user and the protection"
+ok s0_ask_server_protection_refused_to_a_user
+el_up "$ADM"
+OUT="$(ask_el full set WexAskProt 0)"
+grep -q '^ROW set launch-protected 0 | ok' <<<"$OUT" || ask_fail "an elevated administrator cannot set the protection"
+ok s0_ask_server_protection_set_by_an_elevated_administrator
+OUT="$(ask_el medium medium set WexAskProt 0)"
+grep -q '^ROW caller-administrators | member' <<<"$OUT" && grep -q '^ROW set delayed-autostart 0 | ok' <<<"$OUT" ||
+    ask_fail "the administrator's program at Medium integrity is not what this test needs"
+grep -q '^ROW set launch-protected 0 | error 5' <<<"$OUT" || ask_fail "an administrator's program at Medium integrity set the protection"
+ok s0_ask_server_protection_refused_at_medium_integrity
+ask_done
+el_down "$ADM"
+kill_servers
+true; ); section_leave $?; fi
 if section s0_accounts_svc; then set +e; ( section_enter
 # Local Accounts (docs/LOCAL_USERS_DESIGN.md): the service wexaccounts means something only in session 0 (its pipes are the
 # bridge's, its helper is the machine's), so it is auto-started there and nowhere else (WexStartInSession0Only): a session

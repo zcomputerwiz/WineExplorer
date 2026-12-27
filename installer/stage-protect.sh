@@ -10,7 +10,7 @@ LIBEXEC="$STAGE/usr/local/libexec/wineexplorer"
 # from scratch, in a folder of its own: a module left over from a test build looks for its files elsewhere
 W=$(mktemp -d "${TMPDIR:-/tmp}/wexprotect.XXXXXXXX"); trap 'rm -rf -- "$W"' EXIT
 cp "$SRC"/pam_wexprotect/*.c "$SRC"/pam_wexprotect/*.h "$SRC"/pam_wexprotect/Makefile "$W/"
-env -u LAB CFLAGS='-std=gnu11 -Wall -Wextra -O2 -D_FORTIFY_SOURCE=2 -fstack-protector-strong' make -C "$W" all >/dev/null
+env -u LAB CFLAGS='-std=gnu11 -Wall -Wextra -O2 -D_FORTIFY_SOURCE=2 -fstack-protector-strong' make -C "$W" WINE_INCLUDE="$SRC/../wine/include" all >/dev/null
 install -D -m644 "$W/pam_wexprotect.so" "$STAGE/usr/lib/$(${CC:-gcc} -print-multiarch)/security/pam_wexprotect.so"
 install -D -m644 "$HERE/pam/wexprotect" "$STAGE/usr/share/pam-configs/wexprotect"
 install -D -m755 "$W/wex-protect-revoke" "$LIBEXEC/wex-protect-revoke"
