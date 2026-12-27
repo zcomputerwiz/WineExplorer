@@ -7340,7 +7340,8 @@ while select.select([fd], [], [], 20)[0]:
 print(dict(seen))
 EOF
 python3 -I "$ROOT/watch_owner.py" "$PD/WexOwnerMany" 1000 > "$OWN/watch" & WATCH=$!
-for i in $(seq 50); do grep -q ready "$OWN/watch" && break; sleep 0.1; done
+until_true 30 grep '^ready' "$OWN/watch" >/dev/null ||
+    { cat "$OWN/watch" >&2; kill "$WATCH" 2>/dev/null || true; fail "c7_owner: watch_owner.py did not become ready"; }
 el_own many "$ADM" 64 many 'C:\windows\WexOwnerMany' 1000; all_are many 0
 wait "$WATCH"; grep -qx "{$ADMINS_UID: 1000}" "$OWN/watch" || { cat "$OWN/watch" >&2; fail "a new file had another owner than $ADMINS_UID"; }
 echo "1000 files: $(grep many_ms "$OWN/many")"
