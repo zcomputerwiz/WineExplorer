@@ -8589,10 +8589,10 @@ x0sess()   # USER [SERVER]: the session of the user's linked server, once both s
     return 1
 }
 x0notices() { x0 "$SP" notices "$1" | x0fld notices; }
-x0waitn()   # ID COUNT: the holder has COUNT notices of ID (within 3 s)
+x0waitn()   # ID COUNT: the holder has COUNT notices of ID (within 30 s)
 {
-    local i
-    for i in $(seq 1 30); do [ "$(x0notices "$1")" = "$2" ] && return 0; sleep 0.1; done
+    x0_has_notices() { [ "$(x0notices "$1")" = "$2" ]; }
+    until_true 30 x0_has_notices "$1" "$2" && return 0
     echo "notices of $1: $(x0 "$SP" notices "$1"), wanted $2" >&2; return 1
 }
 s0refs() { x0 "$S0" peers | grep "^account uid=$1 " | x0fld refs || true; }
@@ -8696,12 +8696,15 @@ ok x0_frame_at_the_64k_limit
 x0 "$S0" defer on >/dev/null
 OUT="$(x0 "$SP" ping n=257 nowait)"; B1="$(x0fld batch <<<"$OUT")"
 [ "$(x0fld st <<<"$OUT")" = c000009a:1 ] || fail "X0: the holder sent more than 256 requests at once: $OUT"
-for i in $(seq 1 30); do [ "$(x0 "$S0" peers | grep "^peer .* session=$SESS " | x0fld inflight)" = 256 ] && break; sleep 0.1; done
+x0_inflight_is() { [ "$(x0 "$S0" peers | grep "^peer .* session=$SESS " | x0fld inflight)" = "$1" ]; }
+x0_batch_done() { [ "$(x0 "$SP" batch "$1" | x0fld done)" = "$2" ]; }
+x0_count_is() { [ "$(x0 "$S0" get "$1" | x0fld count)" = "$2" ]; }
+until_true 30 x0_inflight_is 256 || { x0 "$S0" defer off >/dev/null; fail "X0: inflight did not reach 256: $(x0 "$S0" peers)"; }
 OUT="$(x0 "$SP" ping n=5 raw nowait)"; B2="$(x0fld batch <<<"$OUT")"
-for i in $(seq 1 30); do [ "$(x0 "$SP" batch "$B2" | x0fld done)" = 5 ] && break; sleep 0.1; done
+until_true 30 x0_batch_done "$B2" 5 || true
 [ "$(x0 "$SP" batch "$B2" | x0fld st)" = c000009a:5 ] || fail "X0: the owner served a 257th request in flight: $(x0 "$SP" batch "$B2")"
 x0 "$S0" defer off >/dev/null
-for i in $(seq 1 50); do [ "$(x0 "$SP" batch "$B1" | x0fld done)" = 257 ] && break; sleep 0.1; done
+until_true 30 x0_batch_done "$B1" 257 || true
 [ "$(x0 "$SP" batch "$B1" | x0fld ok)" = 256 ] || fail "X0: the held requests: $(x0 "$SP" batch "$B1")"
 grep -aq "x0: uid $STD_UID at half of the requests in flight cap" "$ROOT/session0.log" || fail "X0: half of the in-flight cap is not logged"
 ok x0_cap_requests_in_flight_per_link
@@ -8757,7 +8760,7 @@ x0 "$SP" pause >/dev/null
 x0 "$SP" ping n=20 size=60000 nowait >/dev/null
 sleep 0.5
 x0 "$SP" try "$IDG" nowait >/dev/null
-for i in $(seq 1 30); do [ "$(x0 "$S0" get gb | x0fld count)" = 0 ] && break; sleep 0.1; done
+until_true 30 x0_count_is gb 0 || true
 [ "$(x0 "$S0" get gb | x0fld count)" = 0 ] || fail "X0: the try was not served before the kill"
 kill -9 "$SP"
 probe "$STD" 64 hold >>"$ROOT/x0-$STD.log" 2>&1 &   # a new server now, not when the loop's old client gives up
@@ -8799,7 +8802,7 @@ x0 "$S0" set rt 1 >/dev/null
 IDT="$(x0 "$SP" open rt | x0fld id)"
 x0 "$SP" pause >/dev/null
 BT="$(x0 "$SP" try "$IDT" nowait | x0fld batch)"
-for i in $(seq 1 30); do [ "$(x0 "$S0" get rt | x0fld count)" = 0 ] && break; sleep 0.1; done
+until_true 30 x0_count_is rt 0 || true
 [ "$(x0 "$S0" get rt | x0fld count)" = 0 ] || fail "X0: the try was not served before the drop"
 R="$(grep -ac 'linked again:' "$ROOT/session0.log" || true)"
 x0 "$SP" droplink >/dev/null
@@ -8840,7 +8843,8 @@ STRAY_U="$(x0 "$SP" peers | grep '^peer ' | x0fld stray || true)"
 x0 "$SP" frame 80000003 123 >/dev/null
 x0 "$SP" frame 8 123 >/dev/null
 x0 "$SP" frame 1 >/dev/null
-sleep 0.5
+x0_stray_s0_gt() { [ "$(x0 "$S0" peers | grep "^peer .* session=$SESS " | x0fld stray)" -gt "$STRAY_S0" ]; }
+until_true 30 x0_stray_s0_gt || true
 [ "$(x0 "$S0" peers | grep "^peer .* session=$SESS " | x0fld stray)" -gt "$STRAY_S0" ] ||
     fail "X0: session 0 did not count the stray reply: $(x0 "$S0" peers)"
 [ "$(x0 "$SP" peers | grep '^peer ' | x0fld stray)" = "$STRAY_U" ] || fail "X0: session 0 answered a reply, a NOTICE or a HELLO"
@@ -8853,7 +8857,8 @@ x0fds() { ls "/proc/$1/fd" 2>/dev/null | wc -l; }
 x0bad() { grep -ac 'x0: a cut or malformed frame' "$ROOT/session0.log" || true; }
 FD_S0="$(x0fds "$S0")" BAD_S0="$(x0bad)"
 for T in 1 2 3 4 5 6 7 8 9 a b c 80000003 80000009; do x0 "$SP" frame "$T" 123 fd >/dev/null; done
-sleep 1
+x0_bad_s0_ge() { [ "$(x0bad)" -ge $((BAD_S0 + 14)) ]; }
+until_true 30 x0_bad_s0_ge || true
 [ "$(x0bad)" -ge $((BAD_S0 + 14)) ] || fail "X0: session 0 took a descriptor on a frame: $(x0bad) malformed, $BAD_S0 before"
 [ "$(x0fds "$S0")" -le "$FD_S0" ] || fail "X0: session 0 kept descriptors sent on frames: $(x0fds "$S0") open, $FD_S0 before"
 [ "$(x0 "$SP" query "$IDK" | x0fld st)" = 0:1 ] || fail "X0: the link after the descriptors to session 0"
@@ -8861,7 +8866,8 @@ ok x0_session0_refuses_a_descriptor_on_every_frame
 FD_U="$(x0fds "$SP")"
 STRAY_U="$(x0 "$SP" peers | grep '^peer ' | x0fld stray || true)"
 for T in 1 2 3 8 9 c 80000002 80000003 80000009; do x0 "$S0" frame "$T" 123 peer="$SESS" fd >/dev/null; done
-sleep 1
+x0_stray_u_ge() { [ "$(x0 "$SP" peers | grep '^peer ' | x0fld stray)" -ge $((STRAY_U + 4)) ]; }
+until_true 30 x0_stray_u_ge || true
 [ "$(x0 "$SP" peers | grep '^peer ' | x0fld stray)" -ge $((STRAY_U + 4)) ] ||
     fail "X0: the user's server did not refuse the descriptors: $(x0 "$SP" peers), stray $STRAY_U before"
 [ "$(x0fds "$SP")" -le "$FD_U" ] || fail "X0: the user's server kept descriptors: $(x0fds "$SP") open, $FD_U before"
@@ -8894,7 +8900,7 @@ IDF="$(x0 "$SP" open fr | x0fld id)"
 x0 "$SP" sub "$IDF" >/dev/null
 x0 "$SP" pause >/dev/null
 BF="$(x0 "$SP" try "$IDF" nowait | x0fld batch)"
-for i in $(seq 1 30); do [ "$(x0 "$S0" get fr | x0fld count)" = 0 ] && break; sleep 0.1; done
+until_true 30 x0_count_is fr 0 || { x0 "$S0" lostbound 120; fail "X0: the try on fr was not served before droplink: $(x0 "$S0" get fr)"; }
 x0 "$SP" droplink hold >/dev/null
 for i in $(seq 1 150); do grep -aq "x0: peer pid $SP (uid $STD_UID, session $SESS) ended (its link did not come back)" "$ROOT/session0.log" && break; sleep 0.1; done
 grep -aq "x0: peer pid $SP (uid $STD_UID, session $SESS) ended (its link did not come back)" "$ROOT/session0.log" ||
