@@ -1542,6 +1542,8 @@ static INT_PTR CALLBACK OobeFinishProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
                 return TRUE;
             } else if (pnmh->code == PSN_WIZFINISH) {
                 if (!ProvisionUsers(hwnd)) {   /* the wizard stays */
+                    /* and Back leads to the names and passwords, as the message says */
+                    SendMessageA(GetParent(hwnd), PSM_SETWIZBUTTONS, 0, (LPARAM)(PSWIZB_BACK | PSWIZB_FINISH));
                     SetWindowLongPtrA(hwnd, DWLP_MSGRESULT, TRUE);
                     return TRUE;
                 }
