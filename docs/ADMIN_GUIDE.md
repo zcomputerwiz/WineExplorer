@@ -338,6 +338,19 @@ complete once the logon screen is up, and Vintner Boot then counts it good; `vin
 starts of the running generation. Enable Boot Logging appends to `C:\WINDOWS\ntbtlog.txt` in the machine root. `wex-bootmode` prints the
 current mode. Design and tests: [SAFE_MODE.md](SAFE_MODE.md).
 
+### 6.6 One-shot PC Diagnostic Report (`wex-pc-report`)
+
+For troubleshooting real hardware without requiring Linux commands, run `wex-pc-report` from Run or a text console
+(installed as `/usr/local/bin/wex-pc-report` from `scripts/wex-pc-report.sh`; no Start menu entry). It runs as an
+ordinary user, asks once through `pkexec` or `sudo` for optional root-only items (SMART health, root DMI, system
+journals, and NetworkManager SSIDs for redaction), and continues if refused. It collects seven timed sections
+(computer/firmware/modules, disk and gentle read-only speed test, boot timings and `vintner status --json`, warnings
+and failures, WineExplorer state and logs, graphics, and sleep/power), cleans personal data with consistent numbered
+placeholders (`<user1>`, `<computer1>`, `<mac1>`, `<ip1>`, `<uuid1>`, `<serial1>`, `<ssid1>`, `<file1>`), runs a
+second-pass leak check that refuses to write if sensitive identifiers remain, keeps lines below 200 characters and
+the file at most 2 MB, and saves `WineExplorer report DATE TIME.txt` in the Windows Documents folder (plus any USB
+stick containing a `wex-report/` folder). Pass `--compare FILE` to show section timings beside an earlier report.
+
 ---
 
 ## 7. How to Verify (Test Script Inventory)
@@ -483,6 +496,7 @@ The repository provides comprehensive test suites in `installer/tests/` and `scr
 - `test_oobe_review.py` / `test_oobe_review_layout.py`: Tests OOBE user interface layout and DPI scaling.
 - `test_runtime_repairs.py`: Verifies runtime error detection and automatic repair mechanisms.
 - `test_safemode.py`: Safe Mode and the Advanced Options menu: boot mode parsing, generator output, PAM decisions, menu navigation and the package's migration from the old Safe Mode (run on Linux).
+- `test_pc_report.sh`: Tests `scripts/wex-pc-report.sh` (missing/failing/hanging/50 MB commands, personal data cleaning, refused password, full Documents folder, USB stick copy, and `--compare`).
 - `test_sysrun_server.sh`: Tests sysrun system-level service daemon operation.
 - `test_webview2_analysis.py`: Performs static and dynamic analysis of WebView2 runtime initialization logs.
 - `test_wex_sysrun.sh`: Tests sysrun elevation lease API and privilege granting.

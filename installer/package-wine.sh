@@ -378,6 +378,7 @@ cc -O2 -Wall -Wextra -fPIE -pie -D_FORTIFY_SOURCE=2 -fstack-protector-strong -Wl
 cc -O2 -Wall -Wextra -fPIE -pie -D_FORTIFY_SOURCE=2 -fstack-protector-strong -Wl,-z,relro,-z,now \
     -o "$STAGE_SESSION/usr/local/bin/wex-accountsd.bin" "$ROOT_DIR/tools/wex-accountsd/wex-accountsd.c" -lsystemd
 install -m755 "$ROOT_DIR/scripts/wex-graphics.py" "$STAGE_SESSION/usr/local/bin/wex-graphics"
+install -m755 "$ROOT_DIR/scripts/wex-pc-report.sh" "$STAGE_SESSION/usr/local/bin/wex-pc-report"
 install -m755 "$ROOT_DIR/scripts/wex-components.py" "$STAGE_SESSION/usr/local/bin/wex-components"
 # winetricks' wineserver for component installs through session 0 (MachineWine in wex-components)
 install -D -m755 "$ROOT_DIR/scripts/wex-maint-wineserver.py" \
