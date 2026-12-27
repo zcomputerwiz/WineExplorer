@@ -31,6 +31,9 @@ for bits in 64 32; do
 done
 cp -a /etc "$OUT/etc" && mount --bind "$OUT/etc" /etc && mount --bind "$OUT/home" /home || { echo "FAIL no private /etc and /home"; exit 1; }
 mkdir -p "$OUT/log" && mount --bind "$OUT/log" /var/log
+# a computer with the Wayland session
+mkdir -p "$OUT/share/new/wayland-sessions" "$OUT/share/work"; cp "$SELF_DIR/wine-explorer-wayland.desktop" "$OUT/share/new/wayland-sessions/"
+mount -t overlay overlay -o "lowerdir=/usr/share,upperdir=$OUT/share/new,workdir=$OUT/share/work" /usr/share
 export WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" TZ=UTC LC_ALL=C.UTF-8
 unset WAYLAND_DISPLAY DISPLAY XDG_SESSION_ID XDG_RUNTIME_DIR
 
@@ -92,6 +95,7 @@ for BIT in ${BITS:-64 32}; do
     begin change "$ANSWERS"; echo SetPassword >"$LOG.fail"; serve; oobe
     drive "Cancel, and the wizard with the same name" box:2="could not finish" click:12324 click:12324 click:12324 click:12324 value:1031=Anna click:12324 \
         text:1041=$PASSWORD text:1042=$PASSWORD click:12324 shows:"anna (Anna)" click:12325 box:2="could not finish" shows:"anna (Anna)" shows:"click Finish"
+    drive "Wayland is named a preview" shows:"session with Wayland, which the logon screen offers in its list, is a preview"; import -window root "$OUT/finish$BIT.png"
     drive "Back to the name" click:12323 click:12323 value:1031=Anna click:12324 text:1041=$PASSWORD text:1042=$PASSWORD click:12324 shows:"anna (Anna)"
     is "change$BIT: Setup is not finished" '[ -f $SETUP/stage ] && [ ! -f $SETUP/stage-oobe-done ] && kill -0 $OOBEPID'
     rm "$LOG.fail"; : >"$LOG.slow"; drive "Finish again, and it says what it does" click:12325 shows:"Setup is creating the accounts"

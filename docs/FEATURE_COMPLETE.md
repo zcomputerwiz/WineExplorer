@@ -50,7 +50,7 @@ RAID roots. The rest of what was begun: `OPEN_STEPS.md`, the lines marked "after
 
 1. **Fluent and Aero: decided by the owner on 2026-12-23:** "Fluent should be polished. Aero should be functional, but isn't strictly required."
 2. **Wayland: decided by the owner on 2026-12-22.** The milestone may be reached with X11 as the supported session and Wayland as a preview.
-   Setup and the session list must then say "preview" (not done yet, OS-83), and faults that only Wayland has don't hold the milestone.
+   Setup and the session list say "preview" (OS-83: Setup's last page, the Welcome screen's list and `wine-explorer-wayland.desktop`), and faults that only Wayland has don't hold the milestone.
 3. **Store apps: decided by the owner on 2026-12-23:** yes, and "we should test a selection of packages from the Windows 10 vm and Windows 11 host to
    ensure they 'just work' out of the box". "The Store working should be a goal, so if that hasn't been done yet we can focus on it" (14 and 15).
 4. **Real hardware: decided by the owner on 2026-12-23:** "Yes, we'll do that last. I'll get a PC ready at that point." So the last

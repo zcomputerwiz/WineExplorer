@@ -1501,6 +1501,9 @@ static INT_PTR CALLBACK OobeFinishProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
 {
     switch (uMsg) {
         case WM_INITDIALOG:
+            /* as the logon screen: its list is there when the session is */
+            if (GetFileAttributesA("Z:\\usr\\share\\wayland-sessions\\wine-explorer-wayland.desktop") == INVALID_FILE_ATTRIBUTES)
+                ShowWindow(GetDlgItem(hwnd, IDC_FINISH_WAYLAND), SW_HIDE);
             return TRUE;
         case WM_NOTIFY: {
             LPNMHDR pnmh = (LPNMHDR)lParam;

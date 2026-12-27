@@ -1072,7 +1072,7 @@ static LRESULT CALLBACK main_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
                 0, 0, 250, 180, hwnd, NULL, instance, NULL );
             SendMessageW( session_list, WM_SETFONT, (WPARAM)font_edit, FALSE );
             SendMessageW( session_list, CB_ADDSTRING, 0, (LPARAM)L"WineExplorer (X11)" );
-            SendMessageW( session_list, CB_ADDSTRING, 0, (LPARAM)L"WineExplorer (Wayland)" );
+            SendMessageW( session_list, CB_ADDSTRING, 0, (LPARAM)L"WineExplorer (Wayland, preview)" );
             SendMessageW( session_list, CB_SETCURSEL, 0, 0 );
         }
         password_edit = CreateWindowExW( 0, L"EDIT", NULL, WS_CHILD | ES_PASSWORD | ES_AUTOHSCROLL, 0, 0, 10, 10, hwnd,

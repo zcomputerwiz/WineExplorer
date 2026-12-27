@@ -80,5 +80,6 @@
 
 #define IDC_FINISH_SUMMARY      1070
 #define IDC_FINISH_NOTE         1071
+#define IDC_FINISH_WAYLAND      1072
 
 #endif /* WEX_OOBE_RESOURCE_H */

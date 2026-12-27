@@ -1058,7 +1058,7 @@ recovery_console() {   # after logging on in Safe Mode with Command Prompt: the 
     esac
 }
 
-wayland_session() {   # on the Welcome screen: choose "WineExplorer (Wayland)" in logonui.exe's session list
+wayland_session() {   # on the Welcome screen: choose "WineExplorer (Wayland, preview)" in logonui.exe's session list
     # The list's small text: OCR reads "WineExplorer" but not always "(X11)", and it is the only such word there
     "${V[@]}" clicktext "$TEST" "WineExplorer" --timeout 15 >/dev/null 2>&1 \
         || fail "no session list on the Welcome screen"
