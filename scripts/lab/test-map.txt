@@ -15,6 +15,7 @@
 #   x11fx         the X11 composer's corner, shadow and backdrop pixels, compared with a run on BASE (printed, not run):
 #                 scripts/wexbuild-root/x11-effects-compare.sh with SAVE=DIR on the old build, COMPARE=DIR on the new
 #   gpolab        the GPO lab's installed-machine guests on wexgpo: gpo-lab-run.sh machines (printed, not run)
+#   wifivm        the first start's wireless networks in a VM with simulated adapters: scripts/lab/wifi-vm.sh (printed, not run)
 # A Wine module with a tests folder (dlls/X, programs/X, and WineExplorer's own under src/) always gets its own
 # Wine tests, both architectures, without a rule. A path no rule matches gets normalsuite and a note: add a rule.
 
@@ -160,6 +161,7 @@ scripts/dwm-effects-probe.c             x11fx
 scripts/wexbuild-root/x11-effects-compare.*  x11fx
 src/dlls/wexhost/password.c             sh:scripts/test_password_exchange.sh,image
 src/dlls/wexhost/child.*                sh:scripts/test_password_exchange.sh,image
+src/dlls/wexhost/unixlib.c              normalsuite,lab,py:scripts/test_oobe_bridge.py,py:scripts/test_oobe_review.py,wifivm
 src/dlls/wexhost/*                      normalsuite,lab,py:scripts/test_oobe_bridge.py,py:scripts/test_oobe_review.py
 src/programs/wexelevate/*               normalsuite,lab
 src/programs/consent/*                  normalsuite,lab
@@ -218,7 +220,11 @@ scripts/test_oobe_*.py                  py:scripts/test_oobe_bridge.py,py:script
 src/dlls/nusrmgr.cpl/*                  image
 # Setup and the first start on a slow computer: scripts/setup-slow-check.sh, the same; its wireless networks: scripts/setup-wifi-check.sh
 scripts/oobe-fake-coordinator.py        image
+src/programs/oobe/oobe_wifi.c           image,wifivm
 src/programs/oobe/*                     image
+scripts/setup-wifi-check.sh             none
+scripts/net-fake-bus.py                 none
+scripts/lab/wifi-vm*                    wifivm
 src/programs/setup/*                    image
 src/include/wexpatience.h               image
 src/dlls/msgina/*                       py:scripts/test_safemode.py,image

@@ -12,6 +12,7 @@
  *     none:TEXT         no visible window has TEXT
  *     gray:ID           the control ID is visible and disabled
  *     cells:ID=A|B|C    the list ID has a row with these texts
+ *     pick:ID=TEXT      the entry of the drop-down list that begins with TEXT is chosen
  *     row:ID=A          the row whose first text is A is selected (no text of a list of another bitness)
  *
  * Copyright 2026 WineExplorer contributors
@@ -131,6 +132,12 @@ static BOOL try_step( const WCHAR *verb, int id, const WCHAR *value )
     EnumWindows( top_proc, (LPARAM)&s );
     if (!s.found || s.gray) return s.found != NULL;
     if (!wcscmp( verb, L"row" ) || !wcscmp( verb, L"cells" )) return find_row( s.found, value, verb[0] == 'r' );
+    if (!wcscmp( verb, L"pick" ))
+    {
+        if (SendMessageW( s.found, CB_SELECTSTRING, -1, (LPARAM)value ) == CB_ERR) return FALSE;
+        SendMessageW( GetParent( s.found ), WM_COMMAND, MAKEWPARAM( id, CBN_SELCHANGE ), (LPARAM)s.found );
+        return TRUE;
+    }
     if (!wcscmp( verb, L"click" )) return PostMessageW( s.found, BM_CLICK, 0, 0 );
     if (!wcscmp( verb, L"text" )) SendMessageTimeoutW( s.found, WM_SETTEXT, 0, (LPARAM)value, SMTO_ABORTIFHUNG, 2000, NULL );
     /* a password box does not give its text to another process */
