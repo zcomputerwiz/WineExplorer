@@ -64,7 +64,7 @@ when present and falls back to the open pictures otherwise; resource packs also 
 `Shell Icons` key at the theme's `xpres_shell32.dll`).
 
 ## Our mark
-The Start button, the Welcome screen, the classic logon dialog, the Turn off / Log Off dialogs and System Properties show a mark of our own (OS-4). The owner chose the wine glass on 2026-12-26. The sailing boat is to follow it when the user interface gets its last polish; until then
+The Start button, the Welcome screen, the classic logon dialog, the Turn off / Log Off dialogs and System Properties show a mark of our own (the boat: OS-159). The owner chose the wine glass on 2026-12-26. The sailing boat is to follow it when the user interface gets its last polish; until then
 nothing uses it. Its known weak point is the hull at 16 pixels on the Welcome screen's blue.
 
 | Mark | File | Used |

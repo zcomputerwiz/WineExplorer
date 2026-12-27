@@ -20,7 +20,7 @@ Marks: **C** checked in the code on 2026-12-22, or on 2026-12-26 where the row n
 | 3 | **User Accounts** in Control Panel, changing one's own password, the Windows Security dialog on Ctrl+Alt+Del | In batch 1275 (C): all three; the dialog comes with the classic logon, as on XP. Left: OS-31 and OS-37 | done |
 | 4 | **Printers:** the printers of the system appear in Printers and Faxes and in print dialogs, one can be added | In batch 1275 (C): the folder lists the printers of CUPS and adds one; `scripts/printers-check.sh` prints a page through a CUPS of its own, 64 and 32 bit; no test covers the folder and the wizard, and no real printer was tried (D) | done, but for the real PC |
 | 5 | **No dead controls** in Display, Mouse, Sounds, Power and System: each one works, or is gray with its reason | In batch 1275 (C, by samples of `DEAD_CONTROLS.md`): they work or are gray. The reason often stands only in the source, and some gray ones could work: the default sound device (OS-135) is the one users meet; also OS-9, OS-30, OS-136 | S to M |
-| 6 | **Event Viewer** | In batch 1275 (C): the logs with the Linux journal, filters, saved files. What Windows programs write does not reach the logs yet (OS-97) | the viewer done; L for the rest |
+| 6 | **Event Viewer** | In batch 1275 (C): the logs with the Linux journal, filters, saved files. Since batch 1276 what Windows programs write with the old functions (`ReportEvent`) reaches the logs. Left: the newer interface (OS-110) | done |
 | 7 | **A standard user can install a program with an administrator's password** | Built and tested in the lab only, off in the product (C). Four of five steps of `E1_PRODUCTION_PLAN.md` and five decisions of the owner are open (`OPEN_STEPS.md` section 9) | L, plus a security review |
 | 8 | **Stored passwords and keys are protected per user** (BXSRV-12) | Shipped in batch 1273 (2026-12-25): bound to the logon password as on Windows, with recovery through the domain; limits in the row BXSRV-12 | done |
 | 9 | **Secure Boot:** Setup explains it at once, then supports it | Shipped in batches 1265 and 1268 (C): Setup installs with Secure Boot on and explains the one-time key. Tried in virtual machines only (D). Turning it on after the installation: OS-90 | done, but for the real PC |
@@ -33,8 +33,8 @@ Marks: **C** checked in the code on 2026-12-22, or on 2026-12-26 where the row n
 
 | # | What | Today | Size |
 | --- | --- | --- | --- |
-| 14 | **Packaged apps "just work" out of the box:** a selection of packages from the Windows 10 machine and the Windows 11 host installs, starts, can be used and closes, on a fresh installation without tricks. The list and the result of each are in `docs/uwp/APP_SELECTION.md` | In the lab Calculator, Clock and Media Player run and an older Notepad does; Terminal ends at its start; the others were not run yet, and none on a shipped image (D). Packaged applications are switched off by default (OS-59, C). Also needed: OS-58, OS-60, OS-61 | L |
-| 15 | **The Microsoft Store works:** a goal of its own, in steps: it starts and shows its pages; search and an app's page; a free app is installed; signing in | Installs, gets through its `App` constructor and reads its pages since 2026-12-23, shows only its frame yet (`docs/uwp/STORE_APP.md`, phase 7, `APP_SELECTION.md`, D). Left: OS-63 | L, unknown in parts |
+| 14 | **Packaged apps "just work" out of the box:** a selection of packages from the Windows 10 machine and the Windows 11 host installs, starts, can be used and closes, on a fresh installation without tricks. The list and the result of each are in `docs/uwp/APP_SELECTION.md` | In the lab Calculator, Clock and Media Player run and an older Notepad does; Terminal ends at its start; the others were not run yet, and none on a shipped image (D). Since batch 1276 an installed application is in the Start menu, can be removed and gets updates. Packaged applications are switched off by default until Calculator and one or two others have passed on that image (OS-59, C). Also needed: OS-60, OS-61 | L |
+| 15 | **The Microsoft Store works:** a goal of its own, in steps: it starts and shows its pages; search and an app's page; a free app is installed; signing in | Installs, gets through its `App` constructor and reads its pages since 2026-12-23. In the lab it showed its home page with pictures from the network on 2026-12-26, with parts of it still empty (`docs/uwp/STORE_APP.md`, phase 7, `APP_SELECTION.md`, D). Left: OS-63 | L, unknown in parts |
 
 Limits for both: Microsoft's packages are used in the lab only and never enter a repository, CI or a release. No licence check or copy protection is
 worked around: an app that Windows itself would refuse to run without a licence is noted as such. Signing in is done by the owner, by hand.
@@ -42,7 +42,7 @@ Whether 15 holds the milestone is decided when the first steps show how far it i
 
 ## Can come after
 
-Animations and the Windows 7 and 10 taskbar functions (audit packages F and G). Wayland as the default session. Aero's finish. Office with Click-to-Run. Event subscriptions, Disk Management and the other
+Animations and the Windows 7 and 10 taskbar functions (audit packages F and G). Wayland as the default session. Aero's finish. Office with Click-to-Run: Office 2024 is a goal, but not required, and a known limit of the first release (owner, 2026-12-26; B217). Event subscriptions, Disk Management and the other
 snap-ins that are gray today. Group Policy beyond what is read now. Magnifier, Narrator and the on-screen keyboard. Translations.
 RAID roots. The rest of what was begun: `OPEN_STEPS.md`, the lines marked "after".
 
