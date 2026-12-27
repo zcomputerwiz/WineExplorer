@@ -338,6 +338,32 @@ complete once the logon screen is up, and Vintner Boot then counts it good; `vin
 starts of the running generation. Enable Boot Logging appends to `C:\WINDOWS\ntbtlog.txt` in the machine root. `wex-bootmode` prints the
 current mode. Design and tests: [SAFE_MODE.md](SAFE_MODE.md).
 
+### 6.6 Slow Starts: What Waits for What, How Long, and What Then
+
+A slow computer (a cold hard disk, a virtual machine without hardware support) is not a broken one. So most waits end when nothing is done any more, not after a
+fixed time: "works" means that the programs in question use the processor or read from the disk. When a start hangs, look for the first row whose limit has
+passed, then at its log.
+
+| What waits | For what | How long | What then | Log |
+| --- | --- | --- | --- | --- |
+| The logon screen | Session 0's server (`wex-session0.service`) | 10 minutes | The server is started again at once, and again after each failure | `journalctl -u wex-session0` |
+| The logon screen | Session 0's services (`wex-session0-services.service`: `wineboot`, which waits for all auto-start services in turn) | While they work, an hour at most; 5 minutes without any work | The logon screen comes without them. They are tried again after 10 seconds, then less and less often, every 30 minutes in the end | `/var/log/wineexplorer/session0.log` ("ending ...") |
+| The logon screen | The computer's domain state (the same unit) | 3 minutes; one minute without any work | Goes on without it | the same |
+| The logon screen | The languages of `/etc/default/locale` that are not there yet (`wex-locale-gen.service`) | While it works, an hour at most; 2 minutes without any work | The logon screen comes; until a try succeeds, programs use the C locale's formats. Four more tries within the hour, one minute apart | `journalctl -u wex-locale-gen` |
+| The logon screen | Its own Wine server, after an update of its files | One minute | The server is ended, and the logon screen starts | LightDM's log of the greeter |
+| systemd | LightDM's name on the bus (before X starts) | 90 seconds (Debian's) | LightDM is started again | `journalctl -u lightdm` |
+| The start-up check (`wex-startup-check.service`) | The logon screen, there for 10 seconds | 15 minutes; after that for as long as the start works (3 minutes without any work end it), 2 hours at most | The start counts as failed. The next one shows "WineExplorer did not start successfully"; after three the older version comes back | `journalctl -u wex-startup-check` |
+| Windows programs that start a service (`StartService`) | The services that are being started before it | Until its turn comes; each service ahead has the limits of the next two rows. 3 seconds when the caller is a service itself | Error 1055 for the service that called | |
+| `services.exe` | A service's program, to connect | 30 seconds (`ServicesPipeTimeout` in `HKLM\System\CurrentControlSet\Control`, in milliseconds) | Error 1053, and the next service | `/var/log/wineexplorer/services` for session 0 |
+| `services.exe` | A service's first report that it starts | the same again | the same | the same |
+| The shell | polkit, to register for password prompts | 10 seconds a try | Tries again after 1, 2, 4... seconds, then every minute; also when polkit or the bus is restarted. The desktop does not wait | |
+| The last known good configuration | The registry's lock | 2 minutes to save, 10 to put back | It is not saved, or not put back; the earlier copy stays | `journalctl` |
+| The session, after the shell ended | A Log Off or shutdown that is under way | 5 minutes | The shell is started again | the session's log |
+| The Wayland session | The compositor | While it works, 15 minutes at most; a minute without any work (`wexcomp-fx`: 20 seconds); 5 minutes with nothing but processor time | After `wexcomp-fx`, `wexcomp` is tried; after that the account goes to the X11 session | `compositor.log` in the session's state folder |
+
+The limits of the units are in `/lib/systemd/system`; `systemctl edit UNIT` changes one. Two rules hold them together: a unit's `TimeoutStartSec` is longer than
+the hard end that `wex-while-working` has in it, and nothing puts a unit's limit off while it runs, because systemd forgets that at a `daemon-reload`.
+
 ---
 
 ## 7. How to Verify (Test Script Inventory)
