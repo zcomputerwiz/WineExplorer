@@ -32,6 +32,7 @@ menu_start=${WEX_MENU_START:-/var/lib/wineexplorer/menu-start}
 advanced=${WEX_ADVANCED_OPTIONS:-/usr/local/sbin/wex-advanced-options}
 limit=${WEX_STARTUP_TIMEOUT:-900}
 interval=${WEX_STARTUP_INTERVAL:-2}
+steady=${WEX_STARTUP_STEADY:-10}   # how long the same logon screen has to be there
 # (longer than the greeter's own waits, in which nothing runs: up to a minute for a Wine server to end, twice)
 quiet_limit=${WEX_STARTUP_QUIET:-180}
 hard_limit=${WEX_STARTUP_HARD_LIMIT:-7200}
@@ -77,15 +78,27 @@ setup_screen() {
 }
 
 # The program itself, not a command line that names it: Explorer's "/desktop=Logon,... logonui.exe" runs before the
-# Welcome screen exists. Wine shows a program's command line with or without its Windows path.
+# Welcome screen exists. Wine shows a program's command line with or without its Windows path. It counts once the same
+# process has been there for a while: one that crashes and is started again and again is no logon screen.
+seen=             # the logon screen's processes, and since when one of them is there
+seen_at=0
 logon_screen() {
-    if pgrep -u lightdm -f '^([^ ]*[\/])?logonui\.exe( |$)' >/dev/null 2>&1; then
+    if pids=$(pgrep -u lightdm -f '^([^ ]*[\/])?logonui\.exe( |$)' 2>/dev/null); then
         found="the Welcome screen"
-    elif pgrep -u lightdm -f '^([^ ]*/)?lightdm-gtk-greeter( |$)' >/dev/null 2>&1; then
+    elif pids=$(pgrep -u lightdm -f '^([^ ]*/)?lightdm-gtk-greeter( |$)' 2>/dev/null); then
         found="the GTK greeter"
     else
+        seen=
         return 1
     fi
+    same=
+    for pid in $seen; do
+        # shellcheck disable=SC2086,SC2116  # one line of them
+        case " $(echo $pids) " in *" $pid "*) same=1 ;; esac
+    done
+    [ -n "$same" ] || { seen=$pids; seen_at=$waited; }
+    up_at=$seen_at
+    [ $((waited - seen_at)) -ge "$steady" ]
 }
 
 graphical_session() {   # an automatic logon skips the logon screen; a serial or text console logon does not count
@@ -143,7 +156,8 @@ kilobytes=0
 before=           # the last list, and when it was made
 sampled=0
 clock=$(uptime_seconds)
-until setup_screen || logon_screen || graphical_session; do
+up_at=
+until setup_screen || graphical_session || logon_screen; do
     if [ "$waited" -ge "$hard_limit" ]; then
         echo "the logon screen did not come up within $hard_limit seconds, though the start was still busy: it counts as failed"
         exit 1
@@ -164,7 +178,8 @@ until setup_screen || logon_screen || graphical_session; do
         fi
         before="$now "   # (never empty, also when nothing runs)
     fi
-    if [ "$waited" -ge "$limit" ] && [ $((waited - active)) -ge "$quiet_limit" ]; then
+    # (not while a logon screen is there that has only just come)
+    if [ "$waited" -ge "$limit" ] && [ $((waited - active)) -ge "$quiet_limit" ] && [ -z "$seen" ]; then
         echo "the logon screen did not come up within $waited seconds, and nothing works on it any more: this start counts as failed"
         exit 1
     fi
@@ -177,7 +192,8 @@ until setup_screen || logon_screen || graphical_session; do
     waited=$((waited + step))
 done
 
-echo "$found is up after about $waited seconds: this start counts as successful"
+case "$found" in "the Welcome screen"|"the GTK greeter") ;; *) up_at=$waited ;; esac
+echo "$found is up after about $up_at seconds: this start counts as successful"
 rm -f "$menu_start"
 # After Vintner Boot has marked the start good, which this script's end allows; at once where the unit is not there
 systemctl start --no-block wex-startup-record.service 2>/dev/null || record

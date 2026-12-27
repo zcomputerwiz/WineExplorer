@@ -124,8 +124,8 @@ wex_render_node()
     done
     return 1
 }
-# What the compositor has done so far: page faults that read the disk, processor time, bytes read. It changes for as
-# long as the compositor works.
+# What the compositor has done so far, "DISK PROCESSOR": page faults and bytes read from the disk, processor time. It
+# changes for as long as the compositor works.
 wex_compositor_work()
 {
     local line key value bytes=
@@ -133,15 +133,16 @@ wex_compositor_work()
     { read -r line < "/proc/$compositor/stat"; } 2>/dev/null || return 0
     read -r -a field <<< "${line##*) }"   # (the fields after the name)
     { while read -r key value; do [ "$key" != read_bytes: ] || bytes=$value; done < "/proc/$compositor/io"; } 2>/dev/null || true
-    echo "${field[9]} ${field[11]} ${field[12]} $bytes"
+    echo "${field[9]}/$bytes $((field[11] + field[12]))"
 }
 # wex_start_compositor PROGRAM SECONDS: until its socket is there. How long that takes says nothing: on a busy computer the drivers alone
 # took 5 seconds (B387), and a cold hard disk takes minutes. So it is given up when it ends, which is noticed at once,
-# and when it hangs: no work at all (wex_compositor_work) for SECONDS. WEX_COMPOSITOR_LIMIT seconds end the wait for one
-# that is busy and never gets there.
+# and when it hangs: no work at all (wex_compositor_work) for SECONDS, or for WEX_COMPOSITOR_SPIN seconds nothing but
+# processor time (a bad driver; a slow disk shows in reads and page faults). WEX_COMPOSITOR_LIMIT seconds end the wait for
+# one that reads and never gets there.
 wex_start_compositor()
 {
-    local i work last="" quiet=0 limit=${WEX_COMPOSITOR_LIMIT:-900}
+    local i work last="" quiet=0 no_disk=0 limit=${WEX_COMPOSITOR_LIMIT:-900} spin=${WEX_COMPOSITOR_SPIN:-300}
     "$1" -C "$compositor_config" > "$state/compositor.log" 2>&1 &
     compositor=$!
     for ((i=0;i<limit*10;i++)); do
@@ -149,9 +150,15 @@ wex_start_compositor()
         kill -0 "$compositor" 2>/dev/null || return 1
         if [ $((i % 10)) = 0 ]; then
             work=$(wex_compositor_work)
-            if [ "$work" != "$last" ]; then last=$work; quiet=0; else quiet=$((quiet + 1)); fi
+            if [ "$work" != "$last" ]; then quiet=0; else quiet=$((quiet + 1)); fi
+            if [ "${work% *}" != "${last% *}" ]; then no_disk=0; else no_disk=$((no_disk + 1)); fi
+            last=$work
             if [ "$quiet" -ge "$2" ]; then
                 echo "$1 runs, but has done nothing for $2 seconds and has not opened its socket"
+                return 1
+            fi
+            if [ "$no_disk" -ge "$spin" ]; then
+                echo "$1 has only used the processor for $spin seconds and has not opened its socket"
                 return 1
             fi
         fi

@@ -283,18 +283,37 @@ wex_session_end_running()
     return 1
 }
 
+# Waits for the marker while a wineboot that ends the session runs, for wex_run_shell (whose marker and stopping it reads).
+# The marker is wineboot's first step: one that has not left it after WEX_SESSION_END_WAIT (300) seconds hangs, and the
+# user sits in front of a desktop without a shell. ended_wait keeps the time over both of the loop's calls, and over the next
+# end of the shell while the same wineboot still hangs. If the marker comes after all, the session ends as ever.
+wex_wait_session_end()
+{
+    local since=$SECONDS before=$ended_wait limit=${WEX_SESSION_END_WAIT:-300}
+    while [ ! -e "$marker" ] && [ "$stopping" = 0 ]; do
+        wex_session_end_running || { ended_wait=0; return 0; }
+        [ "$before" -lt "$limit" ] || return 0
+        ended_wait=$((before + SECONDS - since))
+        if [ "$ended_wait" -ge "$limit" ]; then
+            echo "A wineboot that ends the session has run for $limit s without beginning to; not waiting for it any longer."
+            return 0
+        fi
+        sleep 0.5
+    done
+}
+
 # Runs the shell as Winlogon does: when it ends while the session lives, it is started again (AutoRestartShell).
 #   wex_run_shell COMMAND...
 # A shell that ended with the session (Log Off, shutdown) ends the session too: wineboot leaves the marker file
 # (wex_session_ending_marker) before it ends one, and the launcher's exit status cannot tell the two apart (it is 0
-# after a kill -9 as well). While a wineboot that ends the session runs (wex_session_end_running) its marker is waited for,
-# on a slow computer as long as it takes. The shell ending without either is restarted after WEX_SHELL_RESTART_DELAY (2) seconds,
+# after a kill -9 as well). While a wineboot that ends the session runs its marker is waited for, on a slow computer for
+# minutes (wex_wait_session_end). The shell ending without either is restarted after WEX_SHELL_RESTART_DELAY (2) seconds,
 # but not while another shell of the account runs (it waits for that to end). Crash loop guard: no more than
 # WEX_SHELL_RESTARTS (3) restarts in WEX_SHELL_RESTART_WINDOW (60) seconds, then the session ends. A TERM, HUP or INT
 # to the session is passed to the shell and ends the session.
 wex_run_shell()
 {
-    local child= rc stopping=0 i now marker waited max=${WEX_SHELL_RESTARTS:-3} window=${WEX_SHELL_RESTART_WINDOW:-60}
+    local child= rc stopping=0 i now marker waited ended_wait=0 max=${WEX_SHELL_RESTARTS:-3} window=${WEX_SHELL_RESTART_WINDOW:-60}
     local -a times=() kept=()
     marker=$(wex_session_ending_marker)
     trap 'stopping=1; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null || true' TERM HUP INT
@@ -310,7 +329,7 @@ wex_run_shell()
         # which leaves the marker when it has loaded. One that ends without it was refused, or failed: then the shell is
         # missing, as after a crash
         waited=$SECONDS
-        while [ ! -e "$marker" ] && [ "$stopping" = 0 ] && wex_session_end_running; do sleep 0.1; done
+        wex_wait_session_end
         if [ -e "$marker" ]; then
             echo "The shell ended (status $rc) with the session (the marker was there after $((SECONDS - waited)) s)."
             trap - TERM HUP INT; return "$rc"
@@ -335,7 +354,7 @@ wex_run_shell()
         echo "The shell ended (status $rc) while the session runs; starting it again in ${WEX_SHELL_RESTART_DELAY:-2} s (AutoRestartShell)."
         sleep "${WEX_SHELL_RESTART_DELAY:-2}"
         # the session can have begun to end meanwhile (logind's TERM reaches the shell and this script one after the other)
-        while [ ! -e "$marker" ] && [ "$stopping" = 0 ] && wex_session_end_running; do sleep 0.1; done
+        wex_wait_session_end
         if [ "$stopping" != 0 ] || [ -e "$marker" ]; then
             echo "The session ends; the shell is not started again."
             trap - TERM HUP INT; return "$rc"

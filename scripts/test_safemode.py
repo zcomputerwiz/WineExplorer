@@ -563,7 +563,7 @@ class TestStartupCheck(TempDirTest):
             "fake-advanced": 'echo "$*" >> "$ADVANCED_LOG"\n',
             "pgrep": 'user=\nwhile [ $# -gt 1 ]; do\n    case "$1" in -u) user=$2; shift 2 ;; *) shift ;; esac\ndone\n'
                      'printf "%s\\n" "$FAKE_PROCS" | while IFS="|" read -r u cmd; do\n'
-                     '    [ "$u" = "$user" ] && printf "%s\\n" "$cmd"\ndone | grep -Eq -- "$1"\n',
+                     '    [ "$u" = "$user" ] && printf "%s\\n" "$cmd"\ndone | grep -Eq -- "$1" && echo 700\n',
             "loginctl": 'case "$1" in\n    list-sessions) [ -z "$FAKE_SESSIONS" ] || echo "$FAKE_SESSIONS" ;;\n'
                         '    show-session) case "$4" in Class) echo "$FAKE_CLASS" ;; Type) echo "$FAKE_TYPE" ;; esac ;;\n'
                         'esac\n',
@@ -581,7 +581,7 @@ class TestStartupCheck(TempDirTest):
             stage_file.unlink(missing_ok=True)
         env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "WEX_BOOTMODE_CMDLINE": str(cmdline_file),
                "WEX_BOOTMODE_HELPER": self.fake_helper(mode), "WEX_BOOTMODE_SETUP_STAGE": str(stage_file),
-               "WEX_STARTUP_TIMEOUT": "0", "WEX_STARTUP_INTERVAL": "0", "WEX_STARTUP_QUIET": "0",
+               "WEX_STARTUP_TIMEOUT": "0", "WEX_STARTUP_INTERVAL": "0", "WEX_STARTUP_QUIET": "0", "WEX_STARTUP_STEADY": "0",
                "FAKE_PROCS": "\n".join(processes), "FAKE_SESSIONS": sessions, "FAKE_CLASS": session_class, "FAKE_TYPE": session_type,
                "FAKE_ACTIVE": active, "WEX_LASTGOOD_HELPER": str(bin_dir / "fake-lastgood"),
                "LASTGOOD_LOG": str(self.lastgood_log), "WEX_MENU_START": str(self.menu_start),
@@ -747,9 +747,10 @@ for p in start["processes"]:
 json.dump(start, open(root + "/start.json", "w"))
 """
 
-    def start(self, processes, logon_at=None, **settings):
+    def start(self, processes, logon_at=None, crashes_until=0, **settings):
         """Runs the check. processes: dictionaries with cgroup, ticks and bytes for each second, and from, until and
-        works_until in seconds. logon_at: when the Welcome screen is there. Returns (exit status, seconds, output)."""
+        works_until in seconds. logon_at: when the Welcome screen is there; crashes_until: up to then it is another
+        process every few seconds. Returns (exit status, seconds, output)."""
         bin_dir = self.tmp / "bin"
         shutil.rmtree(self.tmp / "proc", ignore_errors=True)
         for d in (bin_dir, self.tmp / "proc"):
@@ -764,7 +765,8 @@ json.dump(start, open(root + "/start.json", "w"))
         fakes = {
             "sleep": self.SLEEP,
             "pgrep": '#!/bin/sh\ncase "$*" in *logonui*) ;; *) exit 1 ;; esac\n'
-                     f'read -r up _ < "$START_DIR/proc/uptime"\n[ "${{up%%.*}}" -ge {10**9 if logon_at is None else logon_at} ]\n',
+                     f'read -r up _ < "$START_DIR/proc/uptime"\n[ "${{up%%.*}}" -ge {10**9 if logon_at is None else logon_at} ] || exit 1\n'
+                     f'[ "${{up%%.*}}" -lt {crashes_until} ] && echo "${{up%%.*}}" || echo 700\n',
             "loginctl": "#!/bin/sh\n",
             "id": "#!/bin/sh\necho 117\n",
             "systemctl": '#!/bin/sh\n[ "$1" = start ] && echo "systemctl $*" >> "$START_DIR/calls.log"\n',
@@ -824,6 +826,14 @@ json.dump(start, open(root + "/start.json", "w"))
         self.assertEqual(status, 1, out)
         self.assertIn("still busy", out)
         self.assertLessEqual(seconds, 7260)
+
+    def test_a_welcome_screen_that_crashes_again_and_again_does_not_count(self):
+        works = {"cgroup": self.GREETER, "ticks": 100}
+        status, _, out = self.start([works], logon_at=20, crashes_until=10**9, hard_limit=1200, interval=20)
+        self.assertEqual(status, 1, out)
+        status, _, out = self.start([works], logon_at=20, crashes_until=300)   # it stays in the end
+        self.assertEqual(status, 0, out)
+        self.assertIn("is up after about 300 seconds", out)
 
     def test_other_programs_are_not_the_start(self):
         """The updater or the check itself at work does not make a dead start a slow one."""
@@ -2169,9 +2179,9 @@ class TestSessionAndGreeter(unittest.TestCase):
 class TestWaylandSession(TempDirTest):
     """wine-explorer-wayland-session.sh with a stand-in compositor and Wine."""
 
-    def run_session(self, mode, compositor_status=0, option="", busy=0, limit=None):
+    def run_session(self, mode, compositor_status=0, option="", busy=0, **settings):
         """busy: the compositor works for so many seconds (of a time that goes about 20 times as fast, as with "sleep")
-        and then opens the shell's socket; limit: WEX_COMPOSITOR_LIMIT."""
+        and then opens the shell's socket; settings: limit is WEX_COMPOSITOR_LIMIT, and so on."""
         log = self.tmp / "calls.log"
         log.unlink(missing_ok=True)
         compositor = self.tmp / "wexcomp"
@@ -2204,8 +2214,7 @@ class TestWaylandSession(TempDirTest):
                "BUSY": f"import os, socket, time\nend = time.monotonic() + {busy}\nwhile time.monotonic() < end: pass\n"
                        "s = socket.socket(socket.AF_UNIX)\n"
                        "s.bind(os.environ['XDG_RUNTIME_DIR'] + '/wex-shell-0')\ntime.sleep(60)\n"}
-        if limit is not None:
-            env["WEX_COMPOSITOR_LIMIT"] = str(limit)
+        env.update({f"WEX_COMPOSITOR_{name.upper()}": str(value) for name, value in settings.items()})
         result = subprocess.run(["bash", str(SCRIPTS / "wine-explorer-wayland-session.sh")], env=env,
                                 capture_output=True, text=True, timeout=30)
         calls = log.read_text(encoding="ascii").splitlines() if log.exists() else []
@@ -2260,6 +2269,13 @@ class TestWaylandSession(TempDirTest):
         self.assertEqual(status, 1)
         self.assertEqual(calls[-1], self.FALLBACK)
         self.assertIn("though it is still busy", self.session_log())
+
+    def test_a_compositor_that_only_spins_falls_back(self):
+        """Processor time without a read or a page fault is no slow disk."""
+        status, calls = self.run_session("normal", compositor_status="busy", busy=60, spin=70)
+        self.assertEqual(status, 1)
+        self.assertEqual(calls[-1], self.FALLBACK)
+        self.assertIn("has only used the processor for 70 seconds", self.session_log())
 
     def test_a_normal_start_restores_the_saved_display_mode(self):
         """Display Properties' profile (wexhost): a normal Wayland session starts the output at that size; Safe Mode

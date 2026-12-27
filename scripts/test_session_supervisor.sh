@@ -99,6 +99,16 @@ WINEBOOT_TAKES=1 WINEBOOT_ENDS=refused wex_run_shell "$FIXTURE/shell_logoff_slow
 [ "$(runs)" = 2 ] || fail "a refused Log Off: $(runs) starts, not 2"
 echo 'refused_logoff_restarts=PASS'
 
+# a wineboot that hangs before its first step: the shell comes back in the end, once for the two waits together
+reset; start=$SECONDS
+WEX_SESSION_END_WAIT=4 WINEBOOT_TAKES=60 WINEBOOT_ENDS=refused \
+    timeout 30 bash -c '. "$1/wine-explorer-session-common.sh"; wex_run_shell "$2"' _ "$SCRIPT_DIR" "$FIXTURE/shell_logoff_slow" > "$FIXTURE/out" 2>&1 || true
+[ "$(runs)" = 2 ] || fail "a Log Off that hangs: $(runs) starts, not 2"
+[ "$(grep -c 'has run for 4 s without beginning to' "$FIXTURE/out")" = 1 ] || fail 'a Log Off that hangs: not one line in the log'
+[ $((SECONDS - start)) -ge 4 ] && [ $((SECONDS - start)) -lt 8 ] || fail "a Log Off that hangs: $((SECONDS - start)) s"
+pkill -f 'wineboot.exe --end-session' || true
+echo 'hung_logoff_restarts=PASS'
+
 # a Log Off of another prefix is not this session's
 reset; start=$SECONDS
 WINEBOOT_PREFIX="$FIXTURE/other-prefix" WINEBOOT_TAKES=8 WINEBOOT_ENDS=refused \
