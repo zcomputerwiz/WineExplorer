@@ -21,6 +21,7 @@ namespace XamlProbe
     bool RunBoundSession();             /* BoundPage.xaml.cpp: the same */
     bool RunListSession();              /* ListProbe.cpp: the same */
     bool RunTitleBarSession();          /* TitleBarProbe.cpp: whether it ran instead of the pages */
+    bool RunLayersSession();            /* LayersProbe.cpp: the same */
     void RunUserActivityProbe();
     extern bool MainPageDestroyed;      /* set by MainPage's destructor */
 

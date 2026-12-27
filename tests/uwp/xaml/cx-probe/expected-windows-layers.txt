@@ -1,0 +1,32 @@
+layers pass 0 ready at screen 88,65
+layers pressed a button over it at 81,19
+layers pressed the page at 81,19
+layers pressed a border over it at 201,19
+layers pressed the page at 201,19
+layers pressed a text over it at 261,19
+layers pressed the page at 261,19
+layers pressed the page at 59,129
+layers pass 1 ready at screen 88,65
+layers pressed a button over it at 81,19
+layers pressed the page at 81,19
+layers pressed a border over it at 201,19
+layers pressed the page at 201,19
+layers pressed a text over it at 261,19
+layers pressed the page at 261,19
+layers pressed the page at 59,129
+layers pass 2 ready at screen 88,65
+layers pressed the page at 21,19
+layers pressed a button over it at 81,19
+layers pressed the page at 81,19
+layers pressed a button under it at 141,19
+layers pressed the page at 141,19
+layers pressed a border over it at 201,19
+layers pressed the page at 201,19
+layers pressed a text over it at 261,19
+layers pressed the page at 261,19
+layers pressed the page at 321,19
+layers pressed the page at 381,19
+layers pressed the page at 441,19
+layers pressed the page at 501,19
+layers pressed the page at 59,129
+layers exit

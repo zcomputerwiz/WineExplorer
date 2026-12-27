@@ -37,6 +37,15 @@ a window of its own above the caption buttons and may leave the view; a popup is
 besides those above: one change of size where Windows reports the steps of its animation, and the tooltip opens at the
 pointer instead of at its element (KNOWN_BUGS BXAML-5).
 
+## Layers session
+
+With `LocalState\layers.txt` it runs `LayersProbe.cpp`: who gets a press in the extended title bar where a button, a border, a text and so on
+lies over, under or in the element given to `Window.SetTitleBar`; three kinds of that element. The presses come from outside, at 22 + 60 n, 20 of the
+window (n from 0 to 8), then one at 60,130 for the next pass. Windows 10 19045 at 96 dpi: `expected-windows-layers.txt` (the `layers` lines).
+The ordinary hit test decides: a press is the title bar's when it finds the element or something in it. So what lies over it gets its own
+presses, a button inside it or a disabled one over it does not, and a rectangle without a fill moves nothing. Wine with XamlShim 0.3.36: the same
+27 places (a pixel's difference in the positions).
+
 ## Items session
 
 With `LocalState\items.txt` it runs `ItemsPage` instead: the data contexts that the elements of an item template see while
