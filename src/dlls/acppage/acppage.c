@@ -404,6 +404,7 @@ static void init_dialog(HWND hwnd, struct acppage *obj)
     /* these layers belong to the program that runs: for a command file that is cmd.exe, for a package msiexec.exe */
     if (wcsicmp(PathFindExtensionW(obj->path), L".exe"))
     {
+        EnableWindow(GetDlgItem(hwnd, IDC_CHKRUNIN640480RES), FALSE);
         EnableWindow(GetDlgItem(hwnd, IDC_CHKDISABLEVISUALTHEMES), FALSE);
         EnableWindow(GetDlgItem(hwnd, IDC_CHKRUNASADMIN), FALSE);
     }

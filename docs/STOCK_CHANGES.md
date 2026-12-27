@@ -13376,3 +13376,6 @@ get its layers (`__COMPAT_LAYER`). Test: `scripts/wexbuild-root/x11-compat-layer
 - `dlls/kernelbase/process.c` (`is_elevation_required`), "Run this program as an administrator" (`RUNASADMIN`): as if the program's
   manifest said `requireAdministrator`: error 740 from `CreateProcess`, and `ShellExecute` asks the elevation broker. Only where
   elevation is enforced, and not in a process that is elevated already.
+- `dlls/user32/user_main.c` (`set_compat_display_mode`), "Run in 640x480 screen resolution" (`640X480`): `ChangeDisplaySettings` with
+  `CDS_FULLSCREEN` when user32 is loaded, so before the program looks at the size of the screen. Explorer puts the old mode back when
+  the process ends, and other programs' windows stay as they are, as for a game (BINT-84). Without such a mode the program runs as usual.
