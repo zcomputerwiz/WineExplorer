@@ -37,7 +37,7 @@ window, `::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\::{21EC2020-3AEA-1069-A2DD-080
 | Scanners and Cameras | - | left out for now (SANE later) |
 | Scheduled Tasks | - | later (Wine's task scheduler; `OPEN_STEPS.md` OS-24) |
 | Security Center, Windows Firewall | - | left out: not Windows' firewall or antivirus |
-| Sounds and Audio Devices (`mmsys.cpl`) | ours | done; the outputs that a card offers only in another profile are missing (`OPEN_STEPS.md` OS-135) |
+| Sounds and Audio Devices (`mmsys.cpl`) | ours | done, the sockets of a sound card included (`OPEN_STEPS.md` OS-135) |
 | Speech (`sapi.cpl`) | - | later, if Wine's SAPI speaks |
 | System (`sysdm.cpl`) | ours | done |
 | Taskbar and Start Menu | in Explorer | Control Panel item opening the taskbar properties |
@@ -68,7 +68,10 @@ all took effect, and the tab showed the new state.
 Everything that sets or shows a volume goes through `wexhost`'s `WexAudio*` functions (`src/dlls/wexhost/audio.c`), a client
 of the pulse protocol: `sndvol32`, the speaker in the notification area (`stobject`) and `mmsys.cpl` (2026-12-27). Its Audio page lists the server's devices with their
 names; Apply makes the chosen one the default, which the server keeps, and the programs that play on the default device move to it. Two devices with
-the same name get a number as on Windows ("2- Speakers"). Why libpulse:
+the same name get a number as on Windows ("2- Speakers"). A sound card has one profile at a time, and the server a device only for what that one has. The page also lists the
+card's other sockets where something is plugged in (`WEX_AUDIO_OTHER_PORTS`), named as on Windows 10 ("Headphones (Built-in Audio)"); choosing one turns the
+card to a profile that has it and keeps the microphone, and then to the socket. WirePlumber puts back the socket it remembers a moment after a change of
+the profile, so `audio.c` waits until the chosen one stays (about half a second). Why libpulse:
 
 - PipeWire (`pipewire-pulse`) and PulseAudio both speak it, and `winepulse.drv` needs the library anyway, so there is no
   new dependency; the PipeWire library would leave PulseAudio out, and there is no D-Bus interface;
