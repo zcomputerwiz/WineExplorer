@@ -22,6 +22,11 @@ experimental entry below names its feature.
 * `include/wine/wex_accounts_wire.h`, new: the constants and the two structures that `tools/wex-accountsd`, the server, the service `wexaccounts` and
   netapi32 exchange. The server (`wex_accounts.h`) and `dlls/netapi32/wexaccounts.c` had a copy each. `src/include/wexaccounts_proto.h` keeps the description
   of the operations and includes it. No value changed.
+* `dlls/shell32/shellpath.c` (`get_recorded_profile`, BXSRV-51): `%USERPROFILE%`, from which the shell folders and the environment are made, is
+  `ProfileList\<SID>\ProfileImagePath` when the account has one, as on Windows; before, always the folder with the logon name. Not for the SID `S-1-5-21-0-0-0-1000`,
+  which every account has where there is no map of the accounts.
+* `dlls/netapi32/wexaccounts.c` (BXSRV-52): `NetUserSetInfo` level 1 with a password sends the password and the "disabled" flag as one request, so that a refusal
+  of either comes before anything is changed.
 * `include/wine/wex_accounts_map.h` and `wex_accounts_status.h`, new: `read_protected()` and `parse_map()` of `server/accounts.c`, moved as they were. The check for
   access ACLs is the one of `wex_sysrun_conf.h`, which was the same. `src/pam_wexprotect/account.c` includes them. Its own reader left out a line that it could
   not read, and used the rest of a map that the server refuses whole. Such a map now gives no account there either: the logon goes on, the

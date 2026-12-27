@@ -427,6 +427,61 @@ static void test_history_stays_open(void)
     ok( key_count == 4, "the chain a second time: %d keys", key_count );
 }
 
+/* The old password is back, and the process is ended at one of its writes. The logons after it have to open what that password opens: a new record that is on the
+ * disk opens by itself, so nobody tries the password on the older ones again */
+static void test_old_password_back_cut(void)
+{
+    char at[] = "1";
+    uint8_t first[16];
+    int status;
+    pid_t pid;
+
+    for (at[0] = '1'; at[0] <= '3'; at[0]++)
+    {
+        fresh();
+        shadow( "$y$one" ); logon( "alpha" ); logon( "alpha" );
+        memcpy( first, file.records[0].id, 16 );
+        shadow( "$y$two" ); logon( "beta" );
+        shadow( "$y$three" );
+        if (!(pid = fork()))
+        {
+            setenv( "WEX_TEST_DIE_BEFORE_RENAME", at, 1 );
+            logon( "alpha" );
+            _exit( 0 );
+        }
+        waitpid( pid, &status, 0 );
+        ok( at[0] != '1' || (WIFEXITED( status ) && WEXITSTATUS( status ) == 77), "the logon was not cut" );
+        remove_keys( NULL );
+        logon( "alpha" );
+        ok( has_key( first ), "cut at write %s: the older record stays closed", at );
+        logon( "alpha" );
+        ok( has_key( first ), "cut at write %s: closed again at the logon after it", at );
+    }
+}
+
+/* The file is written, but its name is not known to be on the disk: that is no success, and no key is given out for it. The next logon goes on with what is there */
+static void test_folder_sync_fails(void)
+{
+    uint8_t first[16];
+
+    fresh();
+    shadow( "$y$one" );
+    setenv( "WEX_TEST_NO_DIR_SYNC", "1", 1 );
+    logon( "alpha" );
+    ok( !key_count, "a key was given out for a record that may be gone after a cut" );
+    unsetenv( "WEX_TEST_NO_DIR_SYNC" );
+    logon( "alpha" ); logon( "alpha" );
+    memcpy( first, file.records[0].id, 16 );
+    ok( file.count == 1 && has_key( first ), "the logon after it: %u records", file.count );
+    setenv( "WEX_TEST_NO_DIR_SYNC", "1", 1 );
+    ok( protect_change( &ctx, dir_fd, "alpha", "beta" ) == -1, "a change is reported as done" );
+    unsetenv( "WEX_TEST_NO_DIR_SYNC" );
+    logon( "alpha" );
+    ok( has_key( first ), "the old password" );
+    shadow( "$y$two" ); logon( "beta" );
+    ok( file.count == 1 && has_key( first ), "the new password: %u records", file.count );
+}
+
 /* is there a file protector that opens this record, as Wine's server looks for it? */
 static int file_opens( const uint8_t id[16] )
 {
@@ -1728,6 +1783,8 @@ int main( int argc, char **argv )
     test_change();
     test_reset();
     test_history_stays_open();
+    test_old_password_back_cut();
+    test_folder_sync_fails();
     test_blank_with_history();
     test_blank_with_a_link_to_an_older_record();
     test_changed_between_auth_and_session();

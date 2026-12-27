@@ -35,6 +35,24 @@ next_uid = [2000]
 def log(**kw):
     with open(logfile, 'a') as f:
         f.write(json.dumps(kw) + '\n')
+    # LOGFILE.thenfail "OP METHOD": METHOD fails from the moment OP was asked for
+    try:
+        with open(logfile + '.thenfail') as f:
+            op, method = f.read().split()
+    except (OSError, ValueError):
+        return
+    if kw.get('op') == op:
+        with open(logfile + '.fail', 'w') as f:
+            f.write(method)
+
+
+def slowly():
+    """LOGFILE.slowall: every call to AccountsService that uses this takes so many seconds"""
+    try:
+        with open(logfile + '.slowall') as f:
+            time.sleep(float(f.read()))
+    except OSError:
+        pass
 
 
 def add(name, uid, full='', admin=False, locked=False, system=False):
@@ -91,6 +109,7 @@ class User(dbus.service.Object):
 
     @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='ss', out_signature='v')
     def Get(self, iface, prop):
+        injected('Get')
         u = self.u()
         if prop == 'Uid': return dbus.UInt64(u['uid'])
         if prop == 'UserName': return dbus.String(u['name'])
@@ -128,6 +147,7 @@ class User(dbus.service.Object):
     @dbus.service.method('org.freedesktop.Accounts.User', in_signature='i')
     def SetAccountType(self, t):
         injected('SetAccountType')
+        slowly()
         log(op='SetAccountType', user=self.name, value=int(t))
         self.u()['type'] = int(t)
 
@@ -148,7 +168,14 @@ class User(dbus.service.Object):
 
     @dbus.service.method('org.freedesktop.Accounts.User', in_signature='s')
     def SetUserName(self, name):
-        log(op='SetUserName', user=self.name, value=str(name))
+        injected('SetUserName')
+        # what the account map's tool would find now (the helper's --state-dir is beside the log)
+        try:
+            with open(os.path.join(os.path.dirname(logfile), 'state', 'rename')) as f:
+                note = f.read()
+        except OSError:
+            note = None
+        log(op='SetUserName', user=self.name, value=str(name), note=note)
         u = users.pop(self.name)
         u['name'] = str(name)
         users[str(name)] = u
@@ -157,7 +184,10 @@ class User(dbus.service.Object):
     @dbus.service.method('org.freedesktop.Accounts.User', in_signature='ss')
     def SetPassword(self, password, hint):
         injected('SetPassword')
+        slowly()
         log(op='SetPassword', user=self.name, value=str(password))
+        # the whole shadow field, with the "!" of a disabled account or without it (measured on Debian 13)
+        self.u()['locked'] = str(password).startswith('!')
         self.u()['blank'] = False
         self.u()['wasblank'] = False
 
@@ -191,6 +221,7 @@ class Accounts(dbus.service.Object):
 
     @dbus.service.method('org.freedesktop.Accounts', in_signature='s', out_signature='o')
     def FindUserByName(self, name):
+        injected('FindUserByName')
         if os.path.exists(logfile + '.slowfind'):
             time.sleep(12)
         if str(name) not in users:
@@ -208,6 +239,7 @@ class Accounts(dbus.service.Object):
     @dbus.service.method('org.freedesktop.Accounts', in_signature='ssi', out_signature='o')
     def CreateUser(self, name, full, t):
         name = str(name)
+        slowly()
         log(op='CreateUser', user=name, full=str(full), type=int(t))
         if name in users:
             raise dbus.exceptions.DBusException('exists', name='org.freedesktop.Accounts.Error.UserExists')

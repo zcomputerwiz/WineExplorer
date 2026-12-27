@@ -18,6 +18,9 @@ User=wexaccounts
 Group=wexaccounts
 SupplementaryGroups=
 ExecStart=/usr/local/libexec/wineexplorer/wex-accountsd
+# /var/lib/wex-accountsd: the note of a rename, which wex-accounts reads as root (tools/wex-accounts/rename_note.h)
+StateDirectory=wex-accountsd
+StateDirectoryMode=0700
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 AmbientCapabilities=

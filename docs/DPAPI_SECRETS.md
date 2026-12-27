@@ -1017,7 +1017,10 @@ readable shadow entry (no `D`) there is no signal and nothing rotates (4.8.3). I
    touches, byte for byte, with snapshot A (for a new file: that there is still none). If they differ, someone else
    changed the file: the change is dropped for this logon and logged, and the keys already loaded stay. Nothing is
    ever derived under the lock. If they match, write and unlock.
-5. **Only after the `rename` has succeeded** does a new `S'` (rotation, a new file) go into the keyring. A change the
+   **A rotation is one write** (BXSRV-50): the new record, and the links of the older ones that its password opens. The older ones are tried first, in memory. With two
+   writes, a child ended between them left a new record that opened by itself at every later logon, so that nobody tried the password on the older ones again. A child that
+   is ended before the one write has changed nothing, and the next logon does all of it.
+5. **Only after the `rename` has succeeded**, and the sync of the folder with it, does a new `S'` (rotation, a new file) go into the keyring. A change the
    compare dropped (two logons at once) therefore leaves no key in the keyring that no file names, since blobs made
    with such a key would be lost at logoff. The other logon's write named its own `S'`, and the next logon loads it.
    If the deadline kills the child between the `rename` and `add_key`, that one session runs without the new key: a
@@ -1150,7 +1153,8 @@ Step 1's server side (`keyring_secret` in `server/wex_protect.c`) and what step 
 
 The payload, little endian:
 - `u16` KDF (1 = Argon2id 1.3), `u32` opslimit, `u32` memlimit in KiB, salt (16), nonce (24);
-- the **shadow stamp** (16): `HMAC-SHA256(key = the protector's salt, D)[0..15]`, where `D` is the parent's
+- the **shadow stamp** (16; at a logon `D` is taken when `auth` has just checked the password, not when the session opens: an administrator may have reset it by then, BXSRV-50):
+  `HMAC-SHA256(key = the protector's salt, D)[0..15]`, where `D` is the parent's
   `SHA-256("wex-pwstamp" || sp_pwdp)` (4.10.1). It changes with every password change, a reset on the same day
   included, unlike the day count `sp_lstchg`. It is refreshed at each logon at which the protector opens, so the
   rule of 4.8.3 reads "the shadow entry changed since this protector last opened". It lies outside the AEAD, so a

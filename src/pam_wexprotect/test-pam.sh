@@ -41,6 +41,15 @@ FILE="$H/.local/share/wineexplorer/protect/$SID"
 cp -a /etc/pam.d "$W/pam.d"
 M="$W/pam_wexprotect.so"
 printf 'auth [success=1 default=ignore] pam_unix.so nullok\nauth requisite pam_deny.so\nauth optional %s\nauth required pam_permit.so\n' "$M" > pam.d/common-auth
+# An administrator who resets the password between the two halves of a logon: after the module's place, and only when the file is there
+cat > between.sh <<E
+#!/bin/sh
+[ -s "$W/between" ] || exit 0
+chpasswd < "$W/between"; mv "$W/between" "$W/between.done"
+# and the new password's logon is faster than the session of this one
+[ ! -e "$W/faster" ] || { rm "$W/faster"; cut -d: -f2 "$W/between.done" | pamtester login "$U" authenticate open_session >/dev/null 2>&1; }
+E
+chmod 755 between.sh; printf 'auth optional pam_exec.so quiet seteuid %s\n' "$W/between.sh" >> pam.d/common-auth
 printf 'session required pam_unix.so\nsession optional %s\nsession required pam_permit.so\n' "$M" > pam.d/common-session
 printf 'password [success=1 default=ignore] pam_unix.so yescrypt\npassword requisite pam_deny.so\npassword optional %s\npassword required pam_permit.so\n' "$M" > pam.d/common-password
 for s in login sshd sudo su lightdm; do
@@ -119,6 +128,30 @@ setpw "$C"; logon login "$C"; want old_password_back $'records=3\nrecord=0 open=
 drop
 logon login "$C"; want and_at_the_logon_after_it $'records=3\nrecord=0 open=yes password\nrecord=1 open=no password\nrecord=2 open=yes password link'
 drop
+
+# a reset between the two halves of a logon: that session has the old password and opens the record; the next logon has to see the reset all the same
+rm -rf "$H/.local"; setpw "$A"; logon login "$A"; logon login "$A"; want between_before $'records=1\nrecord=0 open=yes password'
+drop; ( umask 077; printf '%s:%s\n' "$U" "$B" > "$W/between" ); logon login "$A"
+[ ! -e "$W/between" ] && pass between_the_password_was_reset || bad between_the_password_was_reset "$(tail -1 "$W/out")"
+want between_that_session_is_open $'records=1\nrecord=0 open=yes password'
+drop; logon login "$B"; want between_the_next_logon_sees_the_reset $'records=2\nrecord=0 open=yes password\nrecord=1 open=no password'
+drop; logon login "$B"; want between_and_the_one_after_it $'records=2\nrecord=0 open=yes password\nrecord=1 open=no password'
+drop
+# the same, and somebody logs on with the new password before this session opens: the older logon is no reset of the newer record
+rm -rf "$H/.local"; setpw "$A"; logon login "$A"; logon login "$A"; drop; ( umask 077; printf '%s:%s\n' "$U" "$B" > "$W/between" ); touch "$W/faster"; logon login "$A"
+[ ! -e "$W/faster" ] && pass between_the_faster_logon_ran || bad between_the_faster_logon_ran
+want between_an_older_logon_is_no_reset $'records=2\nrecord=0 open=yes password\nrecord=1 open=yes password'
+drop; logon login "$B"; want between_and_the_new_password_goes_on $'records=2\nrecord=0 open=yes password\nrecord=1 open=no password'
+drop
+
+# The recovery service of domain accounts finds a file that it cannot use for once: its request stays for the next try
+make -s WINE_INCLUDE="$HERE/../../wine/include" wex-protect-recover LAB="-DRUNTIME_DIR='\"$W/run-%u\"'" || exit 2
+chmod 755 wex-protect-recover; RUN="$W/run-$ID/wexprotect"; install -d -m 700 -o "$U" "$W/run-$ID" "$RUN"
+printf 'WEXRECOVER 1\nsid=%s\n' "$SID" > "$RUN/recover"; chown "$U" "$RUN/recover"; chmod 600 "$RUN/recover"
+recover() { setpriv --reuid "$ID" --regid "$ID" --clear-groups "$W/wex-protect-recover"; }
+chmod 640 "$FILE"; recover
+[ -e "$RUN/recover.busy" ] && pass recovery_a_read_error_keeps_the_request || bad recovery_a_read_error_keeps_the_request "$(ls "$RUN")"
+chmod 600 "$FILE"; rm -rf "$W/run-$ID"
 
 # an account that must change its password at the first logon: the session opens with the new one (F2)
 rm -rf "$H/.local"; setpw "$A"; chage -d 0 "$U"

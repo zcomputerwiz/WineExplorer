@@ -62,7 +62,7 @@ run || fail "v2 all"
 [ "$(count ProfileImagePath)" = 2 ] || fail "v2: both accounts"
 echo "PASS: v2 map, LAB\\alice"
 
-# an entry with the right path in system.reg is left alone, a stale one (a renamed account) is written again
+# an account that has a folder keeps it, also one that was renamed (alice was oldalice before): its files are there
 bs='\\'
 cat > "$T/machine/system.reg" <<EOF
 WINE REGISTRY Version 2
@@ -75,8 +75,53 @@ WINE REGISTRY Version 2
 "ProfileImagePath"=str(2):"%SystemDrive%${bs}users${bs}oldalice"
 EOF
 run || fail "run with system.reg"
-[ "$(count ProfileImagePath)" = 1 ] && grep -q 'users\\alice' "$T/log" || { cat "$T/log"; fail "bob kept, a renamed account corrected"; }
-echo "PASS: present entries left alone, stale one corrected"
+[ "$(count ProfileImagePath)" = 0 ] || { cat "$T/log"; fail "an account that has a folder was registered again"; }
+[ -d "$T/machine/drive_c/users/oldalice/AppData/Local/Temp" ] && [ -d "$T/machine/drive_c/users/bob/AppData/Local/Temp" ] || fail "the temporary folder is not in the account's own"
+echo "PASS: present entries left alone, a renamed account's too"
+
+# the plain form that wineboot writes, and an entry that session 0 has and its saved registry has not (it is asked before anything is written)
+cp "$T/machine/system.reg" "$T/system.reg.keep"; cp "$T/s0run" "$T/s0run.keep"
+sed -i "s/^\"ProfileImagePath\"=str(2):\"%SystemDrive%${bs}${bs}users${bs}${bs}oldalice\"/\"ProfileImagePath\"=\"C:${bs}${bs}users${bs}${bs}oldalice\"/" "$T/machine/system.reg"
+grep -q '^"ProfileImagePath"="C:' "$T/machine/system.reg" || fail "the plain form is not in the test's registry"
+run || fail "the run with the plain form"
+[ "$(count ProfileImagePath)" = 0 ] || { cat "$T/log"; fail "a folder in the plain form was taken for none"; }
+rm "$T/machine/system.reg"
+cat > "$T/s0run" <<'EOF'
+#!/bin/bash
+while [ $# -gt 0 ] && [ "$1" != reg.exe ]; do shift; done
+shift
+echo "$*" >> "$WEX_FAKE_LOG"
+case "$*" in 'query '*-1107) printf '\r\nHKEY_LOCAL_MACHINE\\x\r\n    Flags    REG_DWORD    0x0\r\n    ProfileImagePath    REG_EXPAND_SZ    %%SystemDrive%%\\Users\\OldAlice\r\n' ;; esac
+EOF
+run || fail "the run without a saved registry"
+grep -q 'S-1-5-21-44-55-66-1107 /v' "$T/log" && { cat "$T/log"; fail "session 0's own entry was overwritten"; }
+grep -qx 'S-1-5-21-44-55-66-1107 OldAlice' "$T/state" && [ -d "$T/machine/drive_c/users/OldAlice/AppData/Local/Temp" ] || fail "session 0's own entry was not taken"
+# session 0 does not answer: that is not "none", so nothing is written, and the next run asks again
+cat > "$T/s0run" <<'EOF'
+#!/bin/bash
+while [ $# -gt 0 ] && [ "$1" != reg.exe ]; do shift; done
+shift
+echo "$*" >> "$WEX_FAKE_LOG"
+[ "$1" != query ] || sleep 20
+EOF
+WEX_REGISTER_ASK=1 run 'LAB\alice' 2>/dev/null && fail "no answer from session 0, and the run says that all is well"
+[ "$(count ProfileImagePath)" = 0 ] && [ ! -s "$T/state" ] || { cat "$T/log"; fail "an account got a folder although session 0 had not answered"; }
+mv "$T/system.reg.keep" "$T/machine/system.reg"; mv "$T/s0run.keep" "$T/s0run"; rm -rf "$T/machine/drive_c/users/OldAlice"
+echo "PASS: the plain form, and an entry that is not saved yet"
+
+# a new account with the name that the renamed one had: another folder, with the computer's name, and the next one with a number
+HOST=$(uname -n); HOST=${HOST%%.*}; HOST=${HOST^^}
+cp "$T/map2" "$T/map4"; export WEX_ACCOUNTS_MAP="$T/map4"
+echo 'oldalice 1300 k10 active local 21 11 22 33 1050' >> "$T/map4"
+run || fail "the run with the old name again"
+[ "$(count ProfileImagePath)" = 1 ] && grep -qF "S-1-5-21-11-22-33-1050 /v ProfileImagePath /t REG_EXPAND_SZ /d %SystemDrive%\\users\\oldalice.$HOST /f" "$T/log" ||
+    { cat "$T/log"; fail "the new account has the renamed one's folder"; }
+grep -qxF "S-1-5-21-11-22-33-1050 oldalice.$HOST" "$T/state" && [ -d "$T/machine/drive_c/users/oldalice.$HOST/AppData/Local/Temp" ] || fail "the new account's folder"
+sed -i 's/^oldalice 1300/newname 1300/' "$T/map4"; echo 'OLDALICE 1301 k11 active local 21 11 22 33 1051' >> "$T/map4"
+: > "$T/log"; WEX_REGISTERED_STATE="$T/state" bash "$script" || fail "the run with the old name a third time"
+[ "$(count ProfileImagePath)" = 1 ] && grep -qF "users\\OLDALICE.$HOST.000 /f" "$T/log" || { cat "$T/log"; fail "the third account with the name"; }
+export WEX_ACCOUNTS_MAP="$T/map2"
+echo "PASS: the old name again"
 
 # a second run in the same boot (state file) writes nothing even though system.reg has not caught up
 : > "$T/log"; rm -f "$T/machine/system.reg"; rm -f "$T/state"

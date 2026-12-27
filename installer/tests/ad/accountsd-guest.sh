@@ -15,7 +15,7 @@ S0_ACCOUNT=wexsys
 ok() { echo "ok $1"; }
 notok() { echo "not ok $1: $(printf '%s' "$2" | tr '\n' ' ' | cut -c1-240)"; }
 check() { local name=$1; shift; local out; if out=$("$@" 2>&1); then ok "$name"; else notok "$name" "$out"; fi; }
-finish() { userdel -r zzaccd 2>/dev/null; echo "AD-GUEST-DONE"; exit 0; }
+finish() { userdel -r zzaccd 2>/dev/null; userdel -r zzaccd2 2>/dev/null; echo "AD-GUEST-DONE"; exit 0; }
 want() { [ "$1" = "$2" ] || { echo "got [$1], want [$2]"; return 1; }; }
 
 # 1. what the installer put there
@@ -93,8 +93,11 @@ out=$(runuser -u "$S0_ACCOUNT" -- "${START[@]}" wex-accounts-blank.service repla
 if [ $rc != 0 ]; then ok polkit_refuses_session0_account_starting_the_blank_reconcile_unit; else notok polkit_refuses_session0_account_starting_the_blank_reconcile_unit "started: $out"; fi
 # no stack takes an empty password except through the greeter's own service (the greeter's pair has nullok on purpose)
 if grep -rn --exclude='*.pam-old' --exclude='*.dpkg-*' --exclude=lightdm nullok /etc/pam.d > /tmp/accd-nullok.txt 2>&1; then notok no_nullok_in_pam_outside_the_greeter "$(head -3 /tmp/accd-nullok.txt)"; else ok no_nullok_in_pam_outside_the_greeter; fi
-grep -q 'success=ignore default=1.*ingroup nopasswdlogin' /etc/pam.d/lightdm && grep -q 'success=done default=ignore.*pam_unix.so nullok' /etc/pam.d/lightdm && ! grep -q 'sufficient.*ingroup nopasswdlogin' /etc/pam.d/lightdm &&
-    ok greeter_stack_has_the_group_and_nullok_pair || notok greeter_stack_has_the_group_and_nullok_pair "$(grep -n 'nopasswdlogin\|nullok' /etc/pam.d/lightdm | head -4)"
+# the four lines of wex-blank-pam.sh, together and directly before common-auth: the jumps count lines
+want=$(sed -n "s/^LINE[1-4]='\(.*\)'\$/\1/p" /usr/local/libexec/wineexplorer/wex-blank-pam.sh; echo '@include common-auth')
+have=$(grep -B4 -m1 '^@include[[:space:]]*common-auth' /etc/pam.d/lightdm)
+[ "$(wc -l <<< "$want")" = 5 ] && [ "$have" = "$want" ] && ! grep -q 'sufficient.*ingroup nopasswdlogin' /etc/pam.d/lightdm &&
+    ok greeter_stack_has_the_group_and_nullok_lines || notok greeter_stack_has_the_group_and_nullok_lines "$have"
 ls /usr/share/pam-configs/ | grep distrib >/dev/null && notok no_second_unix_profile_in_pam_configs "$(ls /usr/share/pam-configs)" || ok no_second_unix_profile_in_pam_configs
 if DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall libpam-runtime >/tmp/accd-reinstall.txt 2>&1; then
     if grep -rn --exclude='*.pam-old' --exclude='*.dpkg-*' --exclude=lightdm nullok /etc/pam.d >/dev/null 2>&1; then notok no_nullok_after_reinstalling_libpam_runtime "$(grep -rn nullok /etc/pam.d | head -3)"; else ok no_nullok_after_reinstalling_libpam_runtime; fi
@@ -198,5 +201,29 @@ if id zzaccd >/dev/null 2>&1; then
 else
     notok blank_test_user_created "zzaccd could not be created"
 fi
+
+# a password with the "!" of a disabled account in one write, as NetUserSetInfo level 1 has it made
+runuser -u wexaccounts -- "${CREATE[@]}" >/dev/null 2>&1
+if id zzaccd >/dev/null 2>&1; then
+    umode SetPassword ss "!$SECHASH" ''; sleep 2
+    [ "$(shadow zzaccd 2)" = "!$SECHASH" ] && [ "$(lockedp)" = true ] && ok a_password_and_disabled_are_one_write || notok a_password_and_disabled_are_one_write "field [$(shadow zzaccd 2 | cut -c1-5)...] Locked [$(lockedp)]"
+    umode SetPassword ss "$SECHASH" ''; sleep 2
+    [ "$(shadow zzaccd 2)" = "$SECHASH" ] && [ "$(lockedp)" = false ] && ok a_password_and_enabled_are_one_write || notok a_password_and_enabled_are_one_write "field [$(shadow zzaccd 2 | cut -c1-5)...] Locked [$(lockedp)]"
+else notok a_password_and_disabled_are_one_write "zzaccd could not be created"; fi
+
+# 6. a rename keeps the SID: the helper's note, AccountsService's rename, and the sync that follows /etc/passwd by itself (tools/wex-accounts/rename_note.h)
+MAP=/etc/wineexplorer/accounts.map
+record() { awk -v n="$1" '$1 == n && $4 == "active" { $1 = ""; print }' "$MAP"; }
+waitrecord() { local i; for i in $(seq 1 60); do [ -n "$(record "$1")" ] && return 0; sleep 0.5; done; return 1; }
+runuser -u wexaccounts -- "${CREATE[@]}" >/dev/null 2>&1
+if waitrecord zzaccd && [ "$(stat -c '%U %a' /var/lib/wex-accountsd 2>/dev/null)" = "wexaccounts 700" ]; then
+    before="$(record zzaccd)"; uid=$(id -u zzaccd)
+    runuser -u wexaccounts -- sh -c "umask 077; printf 'WEXRENAME 1\nzzaccd zzaccd2 $uid %s\n' \$(cat /proc/sys/kernel/random/boot_id) > /var/lib/wex-accountsd/rename"
+    umode SetUserName s zzaccd2
+    if waitrecord zzaccd2 && [ "$(record zzaccd2)" = "$before" ]; then ok a_renamed_account_keeps_its_sid
+    else notok a_renamed_account_keeps_its_sid "before [$before], after [$(record zzaccd2)], passwd [$(getent passwd "$uid" | cut -d: -f1)]"; fi
+    for i in $(seq 1 20); do [ -e /var/lib/wex-accountsd/rename ] || break; sleep 0.5; done
+    [ ! -e /var/lib/wex-accountsd/rename ] && ok the_note_of_the_rename_is_gone || notok the_note_of_the_rename_is_gone "still there"
+else notok a_renamed_account_keeps_its_sid "no record of zzaccd, or /var/lib/wex-accountsd is [$(stat -c '%U %a' /var/lib/wex-accountsd 2>&1)]"; fi
 
 finish
