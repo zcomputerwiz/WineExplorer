@@ -424,12 +424,23 @@ static int write_file( const struct protect *ctx, int dir_fd, const uint8_t *dat
     ok = write( fd, data, size ) == (ssize_t)size && !fsync( fd );
     close( fd );
 #ifdef PROTECT_TEST_HOOKS
-    if (getenv( "WEX_TEST_DIE_BEFORE_RENAME" )) _exit( 77 );
+    {
+        static int writes;
+        const char *die = getenv( "WEX_TEST_DIE_BEFORE_RENAME" );  /* the number of the write that is cut */
+
+        if (die && ++writes == atoi( die )) _exit( 77 );
+    }
     if (getenv( "WEX_TEST_NO_WRITE" )) ok = 0;
 #endif
     if (ok) ok = create ? !linkat( dir_fd, tmp, dir_fd, ctx->name, 0 ) : !renameat( dir_fd, tmp, dir_fd, ctx->name );
     if (!ok || create) unlinkat( dir_fd, tmp, 0 );
-    if (ok) fsync( dir_fd );
+    /* The name has to be on the disk too, or a cut could take back a file whose key was given out. The new file is there all the same: the next logon goes on
+     * with it. (Some file systems have no such call, which is no failure) */
+    if (ok && (fsync( dir_fd )
+#ifdef PROTECT_TEST_HOOKS
+               || (getenv( "WEX_TEST_NO_DIR_SYNC" ) && (errno = EIO))
+#endif
+              ) && errno != EINVAL && errno != ENOSYS && errno != EOPNOTSUPP) ok = 0;
     return ok ? 0 : -1;
 }
 
@@ -943,7 +954,7 @@ static int logon_once( const struct protect *ctx, int dir_fd, const char *passwo
 {
     uint8_t secret[WEXPROT_SECRET_SIZE], payload[PASSWORD_PAYLOAD_SIZE];
     struct wexprot_record *rec;
-    int index, skipped = 0, changed = 0, new_password = 0, active = 0, again = 0, from_keyring = 0, kept = 0, sealed = 0;
+    int index, skipped = 0, changed = 0, new_password = 0, active = 0, again = 0, from_keyring = 0, kept = 0, sealed = 0, new_record = 0;
     struct protect_kek kek;
     struct work w;
     uint32_t i;
@@ -1018,21 +1029,7 @@ static int logon_once( const struct protect *ctx, int dir_fd, const char *passwo
     else if (ctx->domain)
     {
         /* there is no copy that a controller could give back, or it has refused for a day, so waiting would only keep the account from protecting anything new (4.9.10, C3) */
-        if (!add_new_secret( &w, password, secret, 1 ))
-        {
-            w.opened[1].tried = 1;
-            if (!commit( &w ))
-            {
-                report( ctx, "the password does not open the current record, and no domain controller gives its key back: a new record is made, "
-                        "the older ones are kept" );
-                ctx->keep_kek( ctx->arg, NULL );
-                protect_forget_refusal( ctx, dir_fd );
-                ctx->add_key( ctx->arg, w.file.records[0].id, secret );
-                memcpy( w.opened[0].secret, secret, sizeof(secret) );
-                w.opened[0].yes = new_password = 1;
-            }
-            else if ((again = w.raced)) goto done;
-        }
+        new_record = !add_new_secret( &w, password, secret, 1 );
     }
     else if (skipped)
     {
@@ -1058,22 +1055,36 @@ static int logon_once( const struct protect *ctx, int dir_fd, const char *passwo
     }
     else if (take_keys_back( &w ), !add_new_secret( &w, password, secret, 0 ))
     {
-        w.opened[1].tried = 1;  /* the records moved on by one, and the old current one is known not to open */
-        /* in this write, before the older records are tried: one opened by a kept protector would be linked to the new one */
+        /* before the older records are tried: one opened by a kept protector would be linked to the new one */
         remove_kept( &w, 1 );
         if (ctx->automatic == PROTECT_AUTOMATIC_YES) keep_file_protector( &w.file.records[0], secret );
-        if (!commit( &w ))
-        {
-            report( ctx, "the password was reset: a new record is made, the older ones are kept" );
-            ctx->add_key( ctx->arg, w.file.records[0].id, secret );
-            memcpy( w.opened[0].secret, secret, sizeof(secret) );
-            w.opened[0].yes = new_password = 1;
-        }
-        else if ((again = w.raced)) goto done;
+        new_record = 1;
+    }
+    if (new_record)
+    {
+        w.opened[1].tried = 1;  /* the records moved on by one, and the old current one is known not to open */
+        memcpy( w.opened[0].secret, secret, sizeof(secret) );
+        w.opened[0].yes = new_password = 1;
     }
 
     /* without an open current record its password is tried on the older ones all the same, as Windows opens what it can */
     changed |= open_history( &w, password, new_password || !w.opened[0].yes, index >= 0, active );
+    /* The new record and the older ones' links to it are one write. Written alone it would open at the next logon, so that nobody would try the password on the
+     * older ones again: a process ended between the two writes would have closed them for good. Without the write the next logon does all of it once more */
+    if (new_record && !commit( &w ))
+    {
+        report( ctx, ctx->domain ? "the password does not open the current record, and no domain controller gives its key back: a new record is made, "
+                                   "the older ones are kept"
+                                 : "the password was reset: a new record is made, the older ones are kept" );
+        ctx->add_key( ctx->arg, w.file.records[0].id, secret );  /* only now, when the file holds it (F2) */
+        if (ctx->domain) ctx->keep_kek( ctx->arg, NULL );
+        changed = 0;
+    }
+    else if (new_record)
+    {
+        if ((again = w.raced)) goto done;
+        w.opened[0].yes = changed = 0;
+    }
     /* The current record was open without a password (an administrator had taken it away), and an earlier password is back: the older record that
      * it opens is linked to the current one, so it would open without the password too as long as the file protector stays. That one waits for the
      * next logon in case the password arrives in another form then (D3). This password has just opened what another logon had sealed with it: the

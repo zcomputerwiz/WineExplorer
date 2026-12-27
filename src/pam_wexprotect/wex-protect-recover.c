@@ -162,7 +162,11 @@ static void work( struct service *s )
     int open, status, copy_left;
     uint32_t i;
 
-    if (protect_read( &s->ctx, s->r.dir_fd, &file )) return;
+    if (protect_read( &s->ctx, s->r.dir_fd, &file ))
+    {
+        s->left = 1;  /* nothing is known about the file now, so nothing is done with */
+        return;
+    }
     if (!file.count) goto done;
     if ((open = recovery_from_keyring( &s->r, &file.records[0], secret ))) s->left = !!recovery_use_kept_key( &s->r, &file.records[0], secret );
     else if (!(status = recovery_restore( &s->r, &file.records[0], secret )))

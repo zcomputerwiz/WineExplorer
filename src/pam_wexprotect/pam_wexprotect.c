@@ -80,6 +80,7 @@
 #endif
 #define FIRST_UID    1000   /* accounts of people; root and the system's have no keys of this kind */
 #define STASH        "wexprotect_password"
+#define STAMP        "wexprotect_stamp"   /* the shadow entry's digest at the time of the password check */
 
 enum { ACT_LOGON = 1, ACT_PASSWORD = 2, ACT_AUTOMATIC = 4 };
 
@@ -348,13 +349,30 @@ static int sees_changes(void)
     return found;
 }
 
+/* 1 with the digest of the account's shadow entry; *BLANK: the entry is there and empty */
+static int read_shadow( const char *user, uint8_t digest[PROTECT_DIGEST_SIZE], int *blank )
+{
+    struct spwd sp, *entry = NULL;
+    char *buf = malloc( 16384 );
+    int ret = 0;
+
+    *blank = 0;
+    if (!buf) return 0;
+    if (!getspnam_r( user, &sp, buf, 16384, &entry ) && entry)
+    {
+        ret = protect_shadow_digest( entry->sp_pwdp, digest );
+        *blank = entry->sp_pwdp && !*entry->sp_pwdp;
+    }
+    explicit_bzero( buf, 16384 );
+    free( buf );
+    return ret;
+}
+
 /* the account the job is for. 0 when there is nothing to do for it: a system account, one that the accounts map does not know (yet) */
 static int prepare_job( const char *user, struct job *job, char *buf, size_t size )
 {
-    struct passwd *found;
-    struct spwd sp, *entry = NULL;
     enum wex_account_status status;
-    char *shadow_buf;
+    struct passwd *found;
 
     if (getpwnam_r( user, &job->pw, buf, size, &found ) || !found || job->pw.pw_uid < FIRST_UID) return 0;
     if ((status = account_lookup( job->pw.pw_name, job->pw.pw_uid, &job->account )))
@@ -372,17 +390,27 @@ static int prepare_job( const char *user, struct job *job, char *buf, size_t siz
         syslog( LOG_AUTHPRIV | LOG_WARNING, "pam_wexprotect: " PASSWORD_STACK " has no pam_wexprotect line, so a change of the own password would not be "
                 "seen: protected data of %s is not bound to the password", job->pw.pw_name );
     }
-    if ((shadow_buf = malloc( 16384 )))
-    {
-        if (!getspnam_r( user, &sp, shadow_buf, 16384, &entry ) && entry)
-        {
-            job->have_digest = protect_shadow_digest( entry->sp_pwdp, job->digest );
-            job->blank = entry->sp_pwdp && !*entry->sp_pwdp;
-        }
-        explicit_bzero( shadow_buf, 16384 );
-        free( shadow_buf );
-    }
+    job->have_digest = read_shadow( user, job->digest, &job->blank );
     return 1;
+}
+
+static void free_stamp( pam_handle_t *pamh, void *data, int status )
+{
+    (void)pamh;
+    (void)status;
+    free( data );
+}
+
+/* The shadow entry that belongs to the kept password. It is read when the password has just been checked, not when the session opens: an administrator may have
+ * reset it by then. This logon's password would open the record and give its protector the new entry's stamp, and the next logon, with the new password, would
+ * find no sign of a reset: it could open nothing, and make nothing new either */
+static void keep_stamp( pam_handle_t *pamh, const char *user )
+{
+    uint8_t *digest = malloc( PROTECT_DIGEST_SIZE );
+    int blank;
+
+    pam_set_data( pamh, STAMP, NULL, NULL );
+    if (!digest || !user || !read_shadow( user, digest, &blank ) || pam_set_data( pamh, STAMP, digest, free_stamp ) != PAM_SUCCESS) free( digest );
 }
 
 /* keep the password for open_session, in place of an earlier one */
@@ -402,11 +430,13 @@ EXPORT int pam_sm_authenticate( pam_handle_t *pamh, int flags, int argc, const c
     (void)flags;
     if (!allowed( pamh, ACT_LOGON )) return PAM_IGNORE;
     pam_set_data( pamh, STASH, NULL, NULL );  /* never one of an earlier authentication on the same handle */
+    pam_set_data( pamh, STAMP, NULL, NULL );
     for (i = 0; i < argc; i++) if (!strcmp( argv[i], "no_password" )) return PAM_IGNORE;  /* the stack's token is none */
     if (!(user = get_item( pamh, PAM_USER )) || !(password = get_item( pamh, PAM_AUTHTOK )) || !*password) return PAM_IGNORE;
     /* one account authenticating as another is not that account's logon */
     if ((ruser = get_item( pamh, PAM_RUSER )) && *ruser && strcmp( ruser, user )) return PAM_IGNORE;
     keep_password( pamh, password );
+    keep_stamp( pamh, user );
     return PAM_IGNORE;
 }
 
@@ -419,7 +449,7 @@ EXPORT int pam_sm_setcred( pam_handle_t *pamh, int flags, int argc, const char *
 EXPORT int pam_sm_open_session( pam_handle_t *pamh, int flags, int argc, const char **argv )
 {
     struct job job = { 0 };
-    const void *password = NULL;
+    const void *password = NULL, *stamp = NULL;
     const char *user;
     char buf[4096];
     const char *why;
@@ -446,6 +476,11 @@ EXPORT int pam_sm_open_session( pam_handle_t *pamh, int flags, int argc, const c
     if ((user = get_item( pamh, PAM_USER )) && prepare_job( user, &job, buf, sizeof(buf) ))
     {
         job.password = password;
+        if (!job.account.domain && pam_get_data( pamh, STAMP, &stamp ) == PAM_SUCCESS && stamp)
+        {
+            memcpy( job.digest, stamp, sizeof(job.digest) );
+            job.have_digest = 1;
+        }
         job.ccache = pam_getenv( pamh, "KRB5CCNAME" );
         asked = now_ms();
         if ((job.automatic = lightdm_ask( LIGHTDM, job.pw.pw_name, ASK_MS, &why )) == PROTECT_AUTOMATIC_UNKNOWN)
@@ -479,7 +514,10 @@ EXPORT int pam_sm_chauthtok( pam_handle_t *pamh, int flags, int argc, const char
     /* a password that had to be changed at the logon: the session that follows opens with the new one (F2) */
     if (allowed( pamh, ACT_LOGON ) && (new_password = get_item( pamh, PAM_AUTHTOK )) && *new_password &&
         pam_get_data( pamh, STASH, &stash ) == PAM_SUCCESS && stash)
+    {
         keep_password( pamh, new_password );
+        keep_stamp( pamh, get_item( pamh, PAM_USER ) );
+    }
     /* without the old password (root's passwd) nothing can be opened: the next logon sees the reset */
     if (!(user = get_item( pamh, PAM_USER )) || !(old_password = get_item( pamh, PAM_OLDAUTHTOK )) ||
         !(new_password = get_item( pamh, PAM_AUTHTOK )))
