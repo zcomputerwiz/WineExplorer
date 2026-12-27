@@ -53,6 +53,7 @@ case "$*" in
     "--no-block start wex-setup-screen@"*)
         echo "screen ${3##*@}" >> "$S/log"
         [ "${3##*@}" != failed.service ] || { cp /run/wex-setup-failure "$S/failure"; [ ! -e "$S/xorg" ] || echo "BAD the text screen comes while Xorg runs" >> "$S/log"; } ;;
+    "stop wex-setup-screen@starting.service") echo "screen away" >> "$S/log" ;;
     "restart display-manager.service")
         [ ! -e /etc/wineexplorer/setup/stage ] || echo "BAD the logon screen starts with the stage file there" >> "$S/log"
         [ ! -e "$S/xorg" ] || echo "BAD the logon screen starts while the installation's Xorg runs" >> "$S/log"
@@ -67,6 +68,10 @@ prefix() {   # as Wine makes one: a program file that is there is kept, also an 
     [ -e "$P/system.reg" ] || echo "WINE REGISTRY Version 2 system" > "$P/system.reg"
 }
 case "$*" in
+    "wineboot -i")
+        [ ! -L "$P/system.reg" ] || echo "BAD wineboot in the machine root's template" >> "$S/log"
+        tail -n 1 "$S/log" | grep -qx "screen starting.service" || echo "BAD nothing on the screen while Wine starts for the first time" >> "$S/log"
+        prefix ;;
     "wineboot -u")
         [ "$BREAK" != wineboot ] || { echo "wine: could not load ntdll.so"; exit 1; }
         [ ! -L "$P/system.reg" ] || echo "BAD wineboot in the machine root's template" >> "$S/log"
@@ -74,6 +79,7 @@ case "$*" in
         echo x > "$P/drive_c/Program Files/Common Files/x"
         for h in system userdef user; do echo "WINE REGISTRY Version 2 $h" > "$P/$h.reg"; done ;;
     *setup.exe*)
+        [ "$(tail -n 1 "$S/log")" = "screen away" ] || echo "BAD the text screen is in front of setup.exe" >> "$S/log"
         echo "setup.exe" >> "$S/log"; [ "$BREAK" != setup.exe ] || exit 0
         [ ! -L "$P/system.reg" ] || { echo "BAD setup.exe in the machine root's template" >> "$S/log"; exit 1; }
         prefix; printf 'RegisteredOwner=Test\n' > "$W/owner"; printf 'WORK\n' > "$W/workgroup"; printf '00000407\n' > "$W/keyboard"

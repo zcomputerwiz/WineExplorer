@@ -1648,6 +1648,16 @@ class TestMenu(TempDirTest):
             "WineExplorer Setup", "Setup is completing the installation.",
             "This can take several minutes. Please do not turn off the computer; it restarts",
             "by itself when Setup is done."])
+        text = self.drawn("text_and_list", self.menu.SETUP_TITLE, self.menu.SETUP_STARTING_TEXT, (), None)
+        self.assertEqual([line for _, (_, line, _) in sorted(text.items())], [
+            "WineExplorer Setup", "Setup is starting.",
+            "This can take several minutes on a computer with a slow disk. Please do not",
+            "turn off the computer."])
+        self.menu.quit_plymouth = lambda: None
+        for kind, paragraphs in (("starting", self.menu.SETUP_STARTING_TEXT), ("working", self.menu.SETUP_WORKING_TEXT)):
+            shown = []
+            self.assertEqual(self.menu.setup_screen(kind, run=lambda *a, **k: None, wrapper=lambda f, *args: shown.append(args)), 0)
+            self.assertEqual(shown, [(paragraphs, False)])
         FakeScreen.text_and_list = lambda *args: None
         self.addCleanup(lambda: delattr(FakeScreen, "text_and_list"))
         with self.assertRaises(AssertionError):     # ENTER does nothing: it asks for one more key

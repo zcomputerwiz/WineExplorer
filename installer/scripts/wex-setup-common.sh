@@ -91,7 +91,7 @@ wex_setup_failed() {
     echo "Setup could not complete the installation: $line (log: $WEX_SETUP_LOG)" >&2
     [ ! -e "$port" ] || timeout 2 sh -c 'printf "\r\n%s\r\n" "$1" > "$2"' sh "Setup could not complete the installation: $line" "$port" 2>/dev/null
     printf '%s\n' "$line" "$WEX_SETUP_LOG" > /run/wex-setup-failure
-    systemctl stop wex-setup-screen@working.service 2>/dev/null
+    systemctl stop wex-setup-screen@starting.service wex-setup-screen@working.service 2>/dev/null
     systemctl --no-block start wex-setup-screen@failed.service
 }
 
@@ -272,6 +272,18 @@ data = '\r\n'.join(lines).encode('utf-16-le')
 with open(out_reg, 'wb') as out:
     out.write(b'\xff\xfe' + data)
 OWNERREG
+}
+
+# Wine's first start makes the template prefix, which takes minutes on a slow disk, and nothing would be on the screen: Setup's text screen
+# ("starting", which the runner has started) comes back in front of the empty Xorg until it is made. A failure is none of this function's:
+# setup.exe's start says it.
+wex_setup_first_start() {
+    chvt 1 2>/dev/null || true
+    WINEDLLOVERRIDES="$(wex_wine_overrides addons)" su -s /bin/bash wexsetup -c '
+        export DISPLAY=:0 WINEPREFIX=${WEX_SETUP_PREFIX:-/etc/skel/.wine} WINEDLLOVERRIDES WINEDEBUG=-all
+        /usr/local/bin/wine wineboot -i' || true
+    systemctl stop wex-setup-screen@starting.service 2>/dev/null || true
+    chvt 7 2>/dev/null || true
 }
 
 # Arguments: diagnostic label, desktop name, done file, resolution, executable and its arguments.

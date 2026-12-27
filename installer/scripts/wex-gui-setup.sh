@@ -18,6 +18,7 @@ echo "=== Starting WineExplorer GUI-mode Setup (stage $STAGE) ==="
 
 # Dismiss plymouth immediately so boot doesn't hang
 plymouth --quit 2>/dev/null || true
+[ "$STAGE" != gui ] || systemctl --no-block start wex-setup-screen@starting.service 2>/dev/null || true
 
 # Ensure permissions on setup directory and logs
 mkdir -p /etc/wineexplorer/setup /var/lib/wexsetup /var/log
@@ -39,6 +40,7 @@ if [ "$STAGE" = gui ]; then
     # Run setup.exe inside dedicated wine prefix as wexsetup.
     # Do not remove staged keyboard/locale/location files so an interrupted Setup resumes from the user's choice.
     rm -f /etc/wineexplorer/setup/owner /etc/wineexplorer/setup/workgroup /etc/wineexplorer/setup/stage-oobe
+    wex_setup_first_start
     wex_setup_run "GUI-mode Setup" Setup /etc/wineexplorer/setup/stage-gui-done "$RES" setup.exe -newsetup
 
     # The answers are given (setup.exe's files, the computer's name, the Administrator's password): from here on a start after a power

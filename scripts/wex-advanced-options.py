@@ -28,7 +28,7 @@ nothing, and the menu there starts the recorded mode without showing itself.
 
 An installation that stops shows why on a screen of its own (`--setup-screen failed`, wex-setup-screen@.service, started by Setup's runners):
 ENTER restarts, and Setup goes on with the step that failed (installer/scripts/wex-setup-common.sh). While the machine's files are made
-`--setup-screen working` says so.
+`--setup-screen working` says so, and `--setup-screen starting` before Setup's window is there.
 
 Installed as /usr/local/sbin/wex-advanced-options. The WEX_* variables let the tests use other paths.
 """
@@ -109,6 +109,9 @@ SETUP_RESTART_TEXT = ("Press ENTER to restart the computer. Setup then goes on w
 
 SETUP_WORKING_TEXT = ("Setup is completing the installation.",
                       "This can take several minutes. Please do not turn off the computer; it restarts by itself when Setup is done.")
+
+SETUP_STARTING_TEXT = ("Setup is starting.",
+                       "This can take several minutes on a computer with a slow disk. Please do not turn off the computer.")
 
 MODES = ("normal", "safe", "safenet", "safecmd")
 OPTIONS = ("bootlog", "debug", "norestart", "lastgood", "vga")
@@ -844,15 +847,15 @@ def run_setup_screen(stdscr, paragraphs, failed=True):
 
 def setup_screen(kind, run=subprocess.run, wrapper=curses.wrapper):
     """wex-setup-screen@KIND.service, on tty1. "failed": a runner of the installation has stopped. Not Wine, which may be what does not work.
-    Nothing is done again by itself: with a full disk the computer would restart for ever. "working": the minutes without a question, which
-    would look like a computer that hangs."""
+    Nothing is done again by itself: with a full disk the computer would restart for ever. "starting" and "working": the minutes without a question
+    before and after setup.exe, which would look like a computer that hangs."""
     quit_plymouth()
     try:
         fcntl.ioctl(sys.stdin.fileno(), VT_ACTIVATE, 1)     # the installation's Xorg was on another console
     except (OSError, ValueError, AttributeError):           # not a virtual console
         pass
     failed = kind == "failed"
-    paragraphs = setup_failed_text() if failed else SETUP_WORKING_TEXT
+    paragraphs = setup_failed_text() if failed else SETUP_STARTING_TEXT if kind == "starting" else SETUP_WORKING_TEXT
     try:
         wrapper(run_setup_screen, paragraphs, failed)
     except Exception as error:      # the same without the drawing
@@ -886,7 +889,7 @@ def main(argv=None):
     if args == ["--ack-failure"]:   # wex-startup-check.sh
         acknowledge_failure()
         return 0
-    if args in (["--setup-screen", "failed"], ["--setup-screen", "working"]):   # wex-setup-screen@.service
+    if len(args) == 2 and args[0] == "--setup-screen" and args[1] in ("failed", "starting", "working"):   # wex-setup-screen@.service
         for number in (signal.SIGINT, signal.SIGQUIT, signal.SIGTSTP):      # keys that would end it and leave nothing on the screen
             signal.signal(number, signal.SIG_IGN)
         return setup_screen(args[1])
