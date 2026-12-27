@@ -239,7 +239,13 @@ the logon screen is up:
 - or there is a graphical session after an automatic logon (a console or serial logon does not count);
 - or, while Setup runs, `wex-setup.service` or `wex-oobe.service` is active.
 
-It waits up to 15 minutes, enough for a prefix update after a Wine update, and otherwise fails. The unit is ordered
+A slow start is not a failed one (since 2026-12-26). After 15 minutes the check fails only once the programs that
+bring the logon screen up (session 0, LightDM, the greeter's session; found by their control groups) have done nothing
+for 3 minutes: less than 5 seconds of processor time and less than 8 MB read from the disk. A start on which nothing
+runs fails after 15 minutes, as before; one that stays busy and never gets there fails after 2 hours. The check ends as
+soon as the logon screen is up, because a restart before Vintner Boot has marked the start good costs a try. What only
+records the start (the acknowledged fall-back, the last known good configuration) comes after the mark, in
+`wex-startup-record.service`, which the check starts. The unit is ordered
 before `boot-complete.target`, where Vintner Boot marks a start good (`docs/VINTNER_BOOT.md` section 4.4), so a
 failed check leaves the start uncounted. In the Advanced Options variant it counts the start unless the mode is a
 Safe Mode, in which case it reports "not counted"; Safe Mode boots also do not reach `multi-user.target`, so the check
@@ -305,8 +311,8 @@ programs, user settings and files stay as they are. WineExplorer does the same w
 (`/var/lib/wineexplorer/machine/system.reg`), where Wine keeps the control set in `System\ControlSet001` and
 `System\CurrentControlSet` links to it.
 
-- **Save:** when the start-up check counts a start as successful (section 4), outside Setup, it runs
-  `wex-lastgood save`, which copies the control set's keys to `/var/lib/wineexplorer/lastgood/controlset.reg`
+- **Save:** when the start-up check counts a start as successful (section 4), outside Setup,
+  `wex-startup-record.service` runs `wex-lastgood save`, which copies the control set's keys to `/var/lib/wineexplorer/lastgood/controlset.reg`
   (root only). A start through the menu counts and saves unless it is a Safe Mode (decision 3, revised
   2026-11-12: XP's Enable VGA Mode updated Last Known Good, Safe Mode did not); a start that goes on from the
   failure screen with Start Normally counts, and saves.

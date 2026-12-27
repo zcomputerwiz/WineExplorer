@@ -312,6 +312,7 @@ SAFE_MODE_FILES=(
     "644 installer/systemd/wex-safenet.target lib/systemd/system/wex-safenet.target"
     "644 installer/systemd/wex-bootlog.service lib/systemd/system/wex-bootlog.service"
     "644 installer/systemd/wex-startup-check.service lib/systemd/system/wex-startup-check.service"
+    "644 installer/systemd/wex-startup-record.service lib/systemd/system/wex-startup-record.service"
     "644 installer/systemd/wex-bootmode-record.service lib/systemd/system/wex-bootmode-record.service"
     "644 installer/systemd/wex-failure-check.service lib/systemd/system/wex-failure-check.service"
     "644 installer/systemd/wex-failure-screen.service lib/systemd/system/wex-failure-screen.service"
@@ -867,9 +868,11 @@ expect_check() {   # the start-up check (scripts/wex-startup-check.sh) finished 
                    # is in the system journal, which the test user cannot read; whether Vintner Boot counted the
                    # start shows at the next one (vfailed, lastgoodgen).
     local out
-    # the check ends a few seconds after the desktop is up: it records the acknowledged fall-back failure with
-    # `vintner status` (wex-advanced-options --ack-failure) and saves the control set, so wait for it to end first
+    # the check ends once the desktop is up. When the start counts, wex-startup-record.service then records the
+    # acknowledged fall-back failure with `vintner status` (wex-advanced-options --ack-failure) and saves the control
+    # set, so wait for it to end first
     wait_unit_active wex-startup-check.service 90 || true
+    wait_unit_done wex-startup-record.service 90 || echo "  wex-startup-record.service has not ended"
     out=$(gsh 'systemctl show -p ActiveState -p Result wex-startup-check.service | tr "\n" " "' | grep 'ActiveState=' | tail -n 1)
     echo "  start-up check: $out"
     case " $out " in
@@ -882,6 +885,19 @@ wait_unit_active() {   # wait_unit_active UNIT TIMEOUT: a oneshot unit with Rema
     local end=$((SECONDS + $2))
     while [ "$SECONDS" -lt "$end" ]; do
         gsh "systemctl show -p ActiveState --value $1" | tr -d '\r' | grep -qx active && return 0
+        sleep 5
+    done
+    return 1
+}
+
+wait_unit_done() {   # wait_unit_done UNIT TIMEOUT: a oneshot unit has no job left and does not run (it may never have)
+    local end=$((SECONDS + $2)) out
+    while [ "$SECONDS" -lt "$end" ]; do
+        out=$(gsh "systemctl show -p Job -p ActiveState $1 | tr '\n' ' '" | tr -d '\r' | grep 'ActiveState=' | tail -n 1)
+        case " $out " in
+            *" Job="[1-9]*|*" ActiveState=activating "*|"  ") ;;
+            *) return 0 ;;
+        esac
         sleep 5
     done
     return 1

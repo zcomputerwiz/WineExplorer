@@ -224,7 +224,7 @@ scripts/setup-machine-root.sh           sh:scripts/test_wex_common.sh,sh:scripts
 scripts/wex-session0-switch.sh          sh:scripts/test_wex_common.sh,normalsuite
 scripts/wex-boot1.py                    chain
 scripts/wex-bootmode.sh                 chain
-scripts/wex-startup-check.sh            chain
+scripts/wex-startup-check.sh            py:scripts/test_safemode.py,chain
 
 # the rest of the product: programs and shell modules are covered by their own Wine tests and the image smoke check
 src/*                                   image
