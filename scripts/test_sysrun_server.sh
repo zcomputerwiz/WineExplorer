@@ -2009,6 +2009,7 @@ P19="/home/$STD/.wine-bxsrv19"
 second_logon() {   # LOG: a new logon of $STD in a server of its own; its output to LOG (given 60 s at most)
     local p i
     mv "/home/$STD/.wine" "$P19"; cp -a "$P19" "/home/$STD/.wine"
+    SECOND_LOGON_T0=$SECONDS
     ( wine_as "$STD" "$ROOT/probes/probe64.exe" hold "$WINM" >"$1" 2>&1 ) & p=$!
     for i in $(seq 1 600); do kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
     kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true
@@ -2093,8 +2094,8 @@ run_as "$STD" env WINEPREFIX="/home/$STD/.wine" "$BUILD/server/wineserver" -k 2>
 for i in $(seq 1 100); do [ -z "$(server_pid "$STD")" ] && break; sleep 0.1; done
 [ -z "$(server_pid "$STD")" ] || fail "BXSRV-19: the account's server from the cases above did not end"
 elev_hold "the account's cap"
-T19=$SECONDS
 second_logon "$ROOT/cap19-new.log"
+T19="$SECOND_LOGON_T0"
 echo "BXSRV-19: the logon over the cap ended after $((SECONDS - T19)) s: $(grep -a 'wineserver: \|session 0' "$ROOT/cap19-new.log" | tr '\n' '|' | cut -c1-300)"
 [ $((SECONDS - T19)) -lt 15 ] &&
     grep -aq 'session 0 refused this session: this account has the most sessions it may have (1)' "$ROOT/cap19-new.log" &&
