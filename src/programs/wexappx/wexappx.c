@@ -206,6 +206,17 @@ static int fail( const WCHAR *format, ... )
     return 1;
 }
 
+/* something the manifest asks for that is not done */
+static void tell( const WCHAR *format, ... )
+{
+    va_list args;
+
+    if (quiet) return;
+    va_start( args, format );
+    vwprintf( format, args );
+    va_end( args );
+}
+
 static WORD get_word( const BYTE *p ) { return p[0] | (p[1] << 8); }
 static DWORD get_dword( const BYTE *p ) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((DWORD)p[3] << 24); }
 static ULONGLONG get_qword( const BYTE *p ) { return get_dword( p ) | ((ULONGLONG)get_dword( p + 4 ) << 32); }
@@ -569,8 +580,8 @@ static int add_file_type( struct manifest *manifest, int app, const WCHAR *name,
     if (!wex_record_valid_file_type_name( &name_field ) || !wex_record_valid_extension( &ext_field ) ||
         wex_record_forbidden_extension( &ext_field ))
     {
-        wprintf( L"File type %s of application %s left out: %s\n", ext, manifest->apps[app].id,
-                 wex_record_forbidden_extension( &ext_field ) ? L"no application may take it" : L"not supported" );
+        tell( L"File type %s of application %s left out: %s\n", ext, manifest->apps[app].id,
+              wex_record_forbidden_extension( &ext_field ) ? L"no application may take it" : L"not supported" );
         return 0;
     }
     for (i = 0; i < manifest->type_count; i++)   /* two associations may name the same type: the first has it */
@@ -579,7 +590,7 @@ static int add_file_type( struct manifest *manifest, int app, const WCHAR *name,
         return fail( L"out of memory" );
     if (manifest->type_count >= WEX_RECORD_FILE_TYPES_MAX)
     {
-        wprintf( L"File type %s of application %s left out: too many\n", ext, manifest->apps[app].id );
+        tell( L"File type %s of application %s left out: too many\n", ext, manifest->apps[app].id );
         return 0;
     }
     type = &manifest->types[manifest->type_count++];
@@ -802,8 +813,8 @@ static int parse_manifest( const BYTE *data, DWORD size, struct manifest *manife
                 file_type[0] = 0;
             }
             else if (!wcscmp( name, L"SupportsAnyFileType" ) && !wcscmp( category, L"windows.fileTypeAssociation" ))
-                wprintf( L"Application %s opens any file type: not supported yet, only the types it names are taken.\n",
-                         current_app >= 0 ? manifest->apps[current_app].id : L"(none)" );
+                tell( L"Application %s opens any file type: not supported yet, only the types it names are taken.\n",
+                      current_app >= 0 ? manifest->apps[current_app].id : L"(none)" );
             else if (!wcscmp( name, L"ParameterGroup" ) && !wcscmp( category, L"windows.fullTrustProcess" ))
             {
                 if (!get_attribute( reader, L"GroupId", group_id, ARRAY_SIZE(group_id) ) || !group_id[0])
