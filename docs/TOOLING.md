@@ -179,6 +179,11 @@ See [WEXDEV.md](WEXDEV.md) for exact commands, overrides, dependencies and accep
     `git fetch` from the bundle). Git for Windows cannot fetch from the `\\wsl.localhost` path.
   - `installer/package-wine.sh` needs python3-pil and fetches third-party assets (icons, ReactOS sources, runtime
     payloads), so run it only with the owner's agreement to those downloads (given 2026-11-09).
+  - The same commit gives the same packages (OS-154): `package-wine.sh` and `package-wexcomp.sh` set `SOURCE_DATE_EPOCH`
+    to the commit's time, and the umask and the time zone to fixed values. `--print-source-date` shows the time. A tree with changes
+    (`.dirty`) gets none, because an update knows new files by their time (`wine.inf`'s, in `wineboot`). The check, about 2 minutes:
+    `BUILD_DIR=... bash installer/tests/test-packages-twice.sh`. It packs one Wine build twice. Two builds of Wine still
+    differ: the linker writes the time into each DLL, except when `SOURCE_DATE_EPOCH` is set for the build as well.
   - The ISO is built there as well, as root, from the clone:
     `WORK_DIR=/root/iso-build OUT_ISO=/root/out/NAME.iso bash installer/build-iso.sh --clean [--vintner=DIR]`.
     It needs live-build, debootstrap, squashfs-tools, xorriso, mtools, msitools, zstd, unzip, the textsetup libraries
