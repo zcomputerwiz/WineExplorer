@@ -14226,3 +14226,10 @@ the frames.
   in its session ended with 0x6d9 (`EPT_S_NOT_REGISTERED`). Windows returns an error from these calls.
 - Test: by hand in a plain prefix with no scheduler started (before: the program ended; after: `NetScheduleJobAdd` returned 1753). No test file: whether a scheduler runs
   depends on the machine.
+
+## msi: an upgrade removes the old products (B421, Wine branch `claude/msi-remove-existing-wine`, 2026-12-27)
+
+- `dlls/msi/action.c` (`remove_existing_product`, new; `ITERATE_RemoveExistingProducts`): the removal of an old product gets `UPGRADINGPRODUCTCODE`, the code of the new
+  one, as on Windows (documented), and each product of the property gets a command of its own. The exit code is logged when it is not 0; the installation goes on as before.
+- `dlls/msi/upgrade.c` (`ITERATE_FindRelatedProducts`): the length is set again before each `RegEnumValueW`; the second product of an upgrade code gave `ERROR_MORE_DATA`.
+- Test: `dlls/msi/tests/action.c` (`test_upgrade_products`).
