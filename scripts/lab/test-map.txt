@@ -220,7 +220,7 @@ wine:include/wine/wex_evtlog_write.h    normalsuite
 scripts/evtlog-write-*                  none
 
 # what the image installs and boots
-installer/systemd/*                     chain
+installer/systemd/*                     py:scripts/test_safemode.py,chain
 installer/lightdm/*                     chain
 installer/live-build/*                  chain
 installer/polkit/*                      chain

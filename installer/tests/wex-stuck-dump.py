@@ -33,7 +33,7 @@ COMMANDS = [
     ("uptime", ["sh", "-c", "date; cat /proc/uptime /proc/loadavg; systemctl is-system-running"]),
     ("systemctl list-jobs", ["systemctl", "list-jobs", "--no-pager"]),
     ("systemctl status", ["systemctl", "status", "--no-pager", "-l", "lightdm", "accounts-daemon", "systemd-logind",
-                          "plymouth-quit", "plymouth-quit-wait", "plymouth-start", "wex-plymouth-quit", "getty@tty1",
+                          "plymouth-quit", "plymouth-quit-wait", "plymouth-start", "wex-plymouth-quit", "wex-splash-end", "getty@tty1",
                           "dbus", "wex-accounts", "wex-session-choice",
                           "wex-startup-check", "NetworkManager-wait-online"]),
     ("units not active", ["systemctl", "list-units", "--no-pager", "--state=activating,deactivating,failed"]),
@@ -53,7 +53,7 @@ COMMANDS = [
     ("journal lightdm, accounts, logind", ["journalctl", "-b", "--no-pager", "-o", "short-monotonic", "-n", "300",
                                            "-u", "lightdm", "-u", "accounts-daemon", "-u", "systemd-logind",
                                            "-u", "plymouth-quit", "-u", "plymouth-quit-wait", "-u", "plymouth-start",
-                                           "-u", "wex-plymouth-quit", "-u", "getty@tty1"]),
+                                           "-u", "wex-plymouth-quit", "-u", "wex-splash-end", "-u", "getty@tty1"]),
     ("journal tail", ["journalctl", "-b", "--no-pager", "-o", "short-monotonic", "-n", "150"]),
     # wineboot, services.exe and session 0's services write there, not to the journal (B108)
     ("session 0 logs", ["sh", "-c", "ls -lR /var/log/wineexplorer/; for f in /var/log/wineexplorer/session0.log "

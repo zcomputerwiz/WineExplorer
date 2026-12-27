@@ -14,6 +14,7 @@ Before=basic.target shutdown.target
 # Last Known Good writes the machine registry: before the system tier's session-0 server loads it (E1, T1)
 Before=wex-session0.service
 Conflicts=shutdown.target
+OnSuccess=wex-splash-again.service
 
 [Service]
 Type=oneshot
