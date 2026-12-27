@@ -1544,9 +1544,14 @@ if section c2_replace; then set +e; ( section_enter
 # ---- 4. (ii) a replacement server ------------------------------------------------------------------------------
 echo "--- replacement server (ii)"
 # a plain server for the prefix as it is cannot read the machine's hives and ends (BXSRV-14 C2)
-prefix_server_env "$STD" -p 2>"$ROOT/replace.err"; sleep 2
-[ -z "$(server_pid "$STD")" ] && grep -q "cannot open the machine hive $M/system.reg: Permission denied" "$ROOT/replace.err" ||
-    { cat "$ROOT/replace.err" >&2; fail "a replacement server ran without the machine's hives"; }
+replace_gone_with_error()
+{
+    [ -z "$(server_pid "$STD")" ] &&
+        grep -F "cannot open the machine hive $M/system.reg: Permission denied" "$ROOT/replace.err" >/dev/null
+}
+prefix_server_env "$STD" -p 2>"$ROOT/replace.err" || true
+until_true 30 replace_gone_with_error ||
+    { cat "$ROOT/replace.err" >&2; fail "a replacement server ran without the machine's hives (server_pid: [$(server_pid "$STD")])"; }
 ok c2_replacement_server_ends_without_the_machine_hives
 # the checks below need one running: the prefix gets copies of its own while they run (as before BXSRV-14, when
 # the user could read the machine's), and its links back whatever way the section ends
