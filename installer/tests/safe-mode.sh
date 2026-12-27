@@ -548,7 +548,11 @@ open_menu() {
             sleep 3
             shot menu
             VIA_MENU=1
-            [ "$(highlight_row)" = "$ROW_NORMALLY" ] || fail "the menu did not open on Start WineExplorer Normally"
+            # the bar comes with the menu's first full drawing, which on a busy computer can come after the text (batch 1276's second
+            # check: the bar was there in the failure's picture)
+            local bar=
+            for _ in $(seq 1 20); do bar=$(highlight_row); [ "$bar" = "$ROW_NORMALLY" ] && break; sleep 0.5; done
+            [ "$bar" = "$ROW_NORMALLY" ] || fail "the menu did not open on Start WineExplorer Normally (the bar is on row ${bar:-none})"
             return 0
         fi
         [ "$try" = 3 ] && fail "no Vintner Boot menu with the Advanced Options variant"
