@@ -242,6 +242,43 @@ mv "$FIXTURE/passwd.next" "$PASSWD"
 sync_map --initialize
 expect_lookup 0 robert
 
+# The accounts helper's own rename: its note (tools/wex-accounts/rename_note.h) is there before the host rename, and whichever sync comes next keeps the identity
+NOTES="$FIXTURE/notes"; install -d -m 0700 -o 65534 "$NOTES"
+note() { printf 'WEXRENAME 1\n%s %s %s\n' "$1" "$2" "$3" > "$NOTES/rename"; chown 65534 "$NOTES/rename"; chmod 0600 "$NOTES/rename"; }
+host_rename() { sed "s/^$1:/$2:/" "$PASSWD" > "$FIXTURE/passwd.next"; mv "$FIXTURE/passwd.next" "$PASSWD"; }
+TOOL+=(--test-rename-folder "$NOTES")
+sync_map
+DAVID="$(active david | cut -d' ' -f2-)"; [ -n "$DAVID" ] || fail 'no account david for the rename'
+note david dora 1004
+cp "$MAP" "$FIXTURE/before-rename"; sync_map
+cmp "$MAP" "$FIXTURE/before-rename" || fail 'a note without its host rename changed the map'
+[ -e "$NOTES/rename" ] || fail 'a sync before the host rename took the note away'
+host_rename david dora; sync_map
+[ "$(active dora | cut -d' ' -f2-)" = "$DAVID" ] || fail "the helper's rename changed the identity"
+[ -z "$(active david)" ] && ! grep -q '^david 1004 .* tombstone' "$MAP" || fail "the helper's rename left a record of the old name"
+[ ! -e "$NOTES/rename" ] || fail 'the note of a finished rename is still there'
+G="$(generation)"; sync_map; [ "$(generation)" = "$G" ] || fail 'the sync after a rename changed the map again'
+# a note that did not come true: the uid went to another name, so that is another account
+note dora dolly 1004; host_rename dora eric; sync_map
+[ "$(active eric | awk '{print $3}')" != "$(awk '{print $2}' <<<"$DAVID")" ] || fail 'the note of another rename gave an account its identity'
+[ ! -e "$NOTES/rename" ] || fail 'a note that cannot be true any more is still there'
+# notes that do not count: another owner's, one others can write to, a damaged one, another uid
+for bad in owner mode text uid; do
+    ERIC="$(active eric | awk '{print $3}')"
+    note eric erica 1004
+    case $bad in
+    owner) chown 65533 "$NOTES/rename" ;;
+    mode) chmod 0622 "$NOTES/rename" ;;
+    text) printf 'x\n' >> "$NOTES/rename" ;;
+    uid) note eric erica 1012 ;;
+    esac
+    host_rename eric erica; sync_map
+    [ "$(active erica | awk '{print $3}')" != "$ERIC" ] || fail "a note that does not count ($bad) was used"
+    [ ! -e "$NOTES/rename" ] || fail "a note that does not count ($bad) is still there"
+    host_rename erica eric; sync_map
+done
+echo 'OK: a rename by the accounts helper keeps the identity'
+
 # Built-in Administrator: sysrun.conf "builtin_administrator=NAME" gives that
 # account the reserved RID 500 once (separate fixture directory).
 B5="$FIXTURE/b5"
@@ -728,6 +765,32 @@ head -1 "$D2MAP" | grep -q ' 444 555 666 NEWDOM$' || { head -1 "$D2MAP"; fail 'd
 d2_lookup 2 'WEXLAB\wexuser3'
 d2_lookup 0 alice
 echo WEXLAB > "$WB/own-domain"; echo 'S-1-5-21-111-222-333' > "$WB/domain-sid"
+
+# the same when the old domain has no active record left: the map would stay with it, and nobody of the new one could log on
+awk 'NR > 1 && $5 == "domain" { $4 = "tombstone" } { print }' "$FIXTURE/d2.good" > "$D2MAP"
+echo NEWDOM > "$WB/own-domain"; echo 'S-1-5-21-444-555-666' > "$WB/domain-sid"
+d2_sync
+head -1 "$D2MAP" | grep -q ' 444 555 666 NEWDOM$' || { head -1 "$D2MAP"; fail 'd2: a new domain is not taken when the old one has no active record'; }
+admit_ok 'NEWDOM\nu'
+G="$(d2_gen)"; d2_sync; [ "$(d2_gen)" = "$G" ] || fail 'd2: the sync after a new domain changed the map again'
+echo WEXLAB > "$WB/own-domain"; echo 'S-1-5-21-111-222-333' > "$WB/domain-sid"
+# many accounts: one logon keeps the groups of all others (the file may have up to 1 MiB)
+{ cat "$FIXTURE/d2.good"; for n in $(seq 200); do printf 'WEXLAB\\many%03d %d %032x active domain 21 111 222 333 %d\n' "$n" $((40000+n)) $((4096+n)) $((50000+n)); done; } > "$D2MAP"
+{ echo 'WEXGROUPS 1'; for n in $(seq 200); do printf '%032x 512' $((4096+n)); printf ' %d' $(seq 60001 60090); echo; done; } > "$GRPFILE"
+printf 'WEXLAB\\many200:x:40200:20513::/home/WEXLAB/many200:/bin/bash\n' >> "$FIXTURE/d2.winbind"
+d2_lookup 0 'WEXLAB\many200'; grep -q 'admin=1' "$FIXTURE/d2.lookup" || fail 'd2: the last of many accounts has no groups'
+grep '^0000' "$GRPFILE" > "$FIXTURE/groups.many"
+admit_ok 'WEXLAB\wexuser3'
+grep '^0000' "$GRPFILE" | cmp -s - "$FIXTURE/groups.many" || fail "d2: a logon dropped the groups of $((200 - $(grep -c '^0000' "$GRPFILE"))) other accounts"
+# an account without any group (Winbind gives its own SID only): no line of it, and everybody else's groups can still be read
+KEY3="$(awk '$1 == "WEXLAB\\wexuser3" && $4 == "active" { print $3 }' "$D2MAP")"
+grep -q "^$KEY3 513\$" "$GRPFILE" || fail 'd2: the groups of the account that logged on are not recorded'
+sed -i 's/^S-1-5-21-111-222-333-1111 .*/S-1-5-21-111-222-333-1111 S-1-5-21-111-222-333-1111/' "$WB/groups"
+admit_ok 'WEXLAB\wexuser3'
+! grep -q "^$KEY3" "$GRPFILE" || fail 'd2: an account without groups has a line'
+d2_lookup 0 'WEXLAB\many200'; grep -q 'admin=1' "$FIXTURE/d2.lookup" || fail "d2: an account without groups cost the others theirs"
+cp -p "$FIXTURE/groups.good" "$GRPFILE"
+echo 'OK: a new domain without old accounts, the groups of many accounts and of one without any'
 
 # The version 2 parser fails closed (condition 5): each damage makes every lookup fail; fuzz-style.
 cp -p "$FIXTURE/d2.good" "$D2MAP"
