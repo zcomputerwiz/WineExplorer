@@ -372,8 +372,9 @@ class ComponentsTests(unittest.TestCase):
                     components.install('corefonts', 'sha')
             install = next(call for call in calls if 'winetricks' in ' '.join(call[0]))
             self.assertEqual(install[0], ['/usr/bin/unshare', '--net',
+                                         '/usr/local/sbin/wex-while-working', '-w', '300', '7200',
                                          '/usr/bin/timeout', '--signal=TERM',
-                                         '--kill-after=10s', '1800s', '/usr/bin/xvfb-run',
+                                         '--kill-after=5s', '7230s', '/usr/bin/xvfb-run',
                                          '-a', '/usr/bin/winetricks', '-q', 'corefonts'])
             self.assertEqual(install[1]['env']['WINEPREFIX'], str(machine))
             self.assertEqual(install[1]['env']['WINEDLLOVERRIDES'], 'winemenubuilder.exe=d')
