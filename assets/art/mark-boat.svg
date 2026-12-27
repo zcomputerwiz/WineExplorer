@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 24 24">
+  <!-- SPDX-License-Identifier: GPL-2.0-or-later. Copyright 2026 WineExplorer contributors. Our mark ("boat"), drawn from nothing. -->
+  <defs>
+    <linearGradient id="m" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffc23d"/><stop offset="1" stop-color="#f08a1c"/></linearGradient>
+    <linearGradient id="j" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff7a59"/><stop offset="1" stop-color="#d9402f"/></linearGradient>
+    <linearGradient id="h" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4be0c6"/><stop offset="1" stop-color="#0f8f80"/></linearGradient>
+  </defs>
+  <!-- the mainsail, the jib, the hull -->
+  <path d="M13 0.800 C19 4.200 22 9.200 22.600 15.200 H13 Z" fill="url(#m)"/>
+  <path d="M11.300 4 V15.200 H2.600 C6.600 12.400 9.600 8.700 11.300 4 Z" fill="url(#j)"/>
+  <path d="M0.600 17 H23.400 C22.400 21 19.800 23.200 16.200 23.200 H7.800 C4.200 23.200 1.600 21 0.600 17 Z" fill="url(#h)"/>
+</svg>

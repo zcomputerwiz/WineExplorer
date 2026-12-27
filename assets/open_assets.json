@@ -221,8 +221,8 @@
  },
  {
   "path": "src/dlls/sysdm.cpl/windows.bmp",
-  "kind": "draw",
-  "source": "drawn by scripts/open_pictures.py"
+  "kind": "mark",
+  "source": "assets/art/mark-glass.svg"
  },
  {
   "path": "src/dlls/timedate.cpl/timedate.ico",
@@ -361,9 +361,8 @@
  },
  {
   "path": "src/dlls/msgina/res_power/flag.bmp",
-  "kind": "wanted",
-  "source": "wine/dlls/user32/resources/oic_winlogo.ico (interim)",
-  "wanted": "Turn off / Log Off dialog logo, 48 x 40 on the title band blue (0,52,166); until then Wine's logo"
+  "kind": "mark",
+  "source": "assets/art/mark-glass.svg"
  },
  {
   "path": "src/dlls/wexsearch/rover.bmp",
@@ -372,15 +371,13 @@
  },
  {
   "path": "src/dlls/wexres/start.ico",
-  "kind": "wanted",
-  "source": "wine/dlls/user32/resources/oic_winlogo.ico (interim)",
-  "wanted": "Start button logo, 16/24/32/48 px; until then Wine's logo"
+  "kind": "mark",
+  "source": "assets/art/mark-glass.svg"
  },
  {
   "path": "src/dlls/wexres/startflag.bmp",
-  "kind": "wanted",
-  "source": "wine/dlls/user32/resources/oic_winlogo.ico (interim)",
-  "wanted": "Start button logo as a 25 x 20 bitmap on black (the Start button draws it); until then Wine's logo"
+  "kind": "mark",
+  "source": "assets/art/mark-glass.svg"
  },
  {
   "path": "src/dlls/wexres/volume.ico",
@@ -434,9 +431,8 @@
  },
  {
   "path": "src/programs/logonui/logo.bmp",
-  "kind": "wanted",
-  "source": "wine/dlls/user32/resources/oic_winlogo.ico (interim)",
-  "wanted": "Welcome screen logo, 137 x 86 on the panel blue (90,126,220); until then Wine's logo"
+  "kind": "mark",
+  "source": "assets/art/mark-glass.svg"
  },
  {
   "path": "src/programs/logonui/shine.bmp",
@@ -602,5 +598,12 @@
   "kind": "draw",
   "source": "drawn by scripts/generate-update-icons.py",
   "license": "GPL-2.0-or-later, Copyright 2026 WineExplorer contributors"
+ },
+ {
+  "path": "assets/art/mark-boat.svg",
+  "kind": "art",
+  "source": "drawn for this project, from nothing",
+  "license": "GPL-2.0-or-later, Copyright 2026 WineExplorer contributors",
+  "note": "the mark that is to follow the present one (MARK in scripts/open_assets.py)"
  }
 ]
