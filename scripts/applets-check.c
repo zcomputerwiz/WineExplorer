@@ -533,7 +533,13 @@ static void test_main_cpl(void)
     apply_sheet(sheet);
     report(user_pref(2, 0x01) == !on, "main.cpl motion: Apply writes Hide pointer while typing");
     report(IsWindowEnabled(GetDlgItem(page, MOUSE_VANISH)), "main.cpl motion: Hide pointer while typing can be clicked");
-    check_ctrl_disabled(page, MOUSE_SONAR, "main.cpl motion: Show location with CTRL disabled");
+    on = user_pref(1, 0x40);   /* SPI_GETMOUSESONAR */
+    report((IsDlgButtonChecked(page, MOUSE_SONAR) == BST_CHECKED) == on, "main.cpl motion: Show location with CTRL shows the setting");
+    CheckDlgButton(page, MOUSE_SONAR, on ? BST_UNCHECKED : BST_CHECKED);
+    click_btn_send(page, MOUSE_SONAR);
+    apply_sheet(sheet);
+    report(user_pref(1, 0x40) == !on, "main.cpl motion: Apply writes Show location with CTRL");
+    report(IsWindowEnabled(GetDlgItem(page, MOUSE_SONAR)), "main.cpl motion: Show location with CTRL can be clicked");
     close_sheet(sheet, proc);
 }
 

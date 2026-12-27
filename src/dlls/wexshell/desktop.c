@@ -36,6 +36,7 @@
 #include "wine/debug.h"
 #include "wine/internal_lock.h"
 #include "explorer_private.h"
+#include "pointer_rings.h"
 #include "resource.h"
 #include "restrictions.h"
 #include "shellfolders.h"
@@ -1256,6 +1257,8 @@ static LRESULT CALLBACK winkey_hook( int code, WPARAM wp, LPARAM lp )
     {
         BOOL win = kb->vkCode == VK_LWIN || kb->vkCode == VK_RWIN;
         BOOL down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
+
+        pointer_rings_key( kb->vkCode, down );
 
         /* Alt+Tab: the switcher takes Tab and its navigation keys */
         if (alttab_key( kb->vkCode, down )) return 1;

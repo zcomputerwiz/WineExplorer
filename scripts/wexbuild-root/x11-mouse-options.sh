@@ -3,8 +3,10 @@
 # Copyright 2026 WineExplorer contributors
 # x11-mouse-options.sh: what Mouse Properties > Pointer Options sets does what it says (OS-136), without a VM. "Hide pointer while
 # typing": a letter in an edit control takes the pointer away, the next move brings it back, also in a program that ran before the
-# setting changed; user32's edit control and that of common controls 6, 64 and 32 bit. (The page itself: scripts/applets-check.sh.)
-# W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL. About a minute.
+# setting changed; user32's edit control and that of common controls 6, 64 and 32 bit. "Show location of pointer when I
+# press the CTRL key": rings around the pointer when CTRL was pressed alone, not in a shortcut or with a click. (The page itself:
+# scripts/applets-check.sh.)
+# W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL. About two minutes.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11mouseoptions-out}
 export WINEPREFIX=${WINEPREFIX:-/root/x11mouseoptions-pfx}
@@ -64,6 +66,31 @@ till 120 'xwininfo -root -tree 2>/dev/null | grep -q "\"explorer.exe\".* 1280x[2
 sleep 2
 key() { xdotool key "$1"; sleep 0.7; pointer; }
 move() { xdotool mousemove "$1" "$2"; sleep 0.7; pointer; }
+# rings XDOTOOL-COMMANDS...: what is seen in the second after these keys: the middle of the rings, "gone" when they went again; "none"
+rings() {
+    local i line seen=none; xdotool "$@"
+    for i in $(seq 40); do
+        line=$(xwininfo -name WexPointerRings 2>/dev/null)
+        if [ -n "$line" ]; then
+            seen=$(awk '/Absolute upper-left X/{x=$NF}/Absolute upper-left Y/{y=$NF}/Width/{w=$2}/Height/{h=$2}END{print x+w/2","y+h/2}' <<<"$line")
+            [ $i -gt 8 ] || import -window root "$OUT/rings-$i.png"
+        elif [ $seen != none ]; then echo "$seen gone"; return; fi
+        sleep 0.03
+    done
+    echo "$seen"
+}
+run "$OUT/probe64.exe" set sonar 0; xdotool mousemove 640 400; sleep 0.5
+is "rings without the setting" "$(rings key ctrl)" none
+run "$OUT/probe64.exe" set sonar 1
+is "rings" "$(rings key ctrl)" "640,400 gone"
+is "rings, the other CTRL" "$(rings mousemove 300 500 sleep 0.3 key Control_R)" "300,500 gone"
+is "a shortcut" "$(rings key ctrl+c)" none
+is "CTRL with Shift" "$(rings key shift+ctrl)" none
+is "Shift with CTRL" "$(rings keydown shift keydown ctrl keyup ctrl keyup shift)" none
+is "CTRL and a click" "$(rings keydown ctrl sleep 0.1 click 1 sleep 0.1 keyup ctrl)" none
+is "rings again" "$(rings key ctrl)" "300,500 gone"
+run "$OUT/probe64.exe" set sonar 0
+is "rings, switched off" "$(rings key ctrl)" none
 
 for p in 64 64v6 32 32v6; do
     want=user32; [ $p = ${p%v6} ] || want="common controls 6"

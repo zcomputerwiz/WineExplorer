@@ -213,9 +213,8 @@ BEGIN
     AUTOCHECKBOX    "&Hide pointer while typing", MOUSE_VANISH, 42, 165, 174, 10
 
     ICON            IDI_PTSONAR, MOUSE_PTRSONAR, 13, 185, 20, 20
-    /* Disabled: requires a display-server keyboard hook / overlay */
     AUTOCHECKBOX    "&Show location of pointer when I press the CTRL key",
-                    MOUSE_SONAR, 42, 190, 196, 10, WS_DISABLED
+                    MOUSE_SONAR, 42, 190, 196, 10
 END
 
 /* Mouse Wheel Dialog */

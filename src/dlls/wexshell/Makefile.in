@@ -15,6 +15,7 @@ SOURCES = \
 	desktop_pictures.c \
 	desktop_view.c \
 	path_job.c \
+	pointer_rings.c \
 	dwm_bridge.c \
 	command.c \
 	explorer.rc \
