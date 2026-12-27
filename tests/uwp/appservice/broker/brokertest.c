@@ -1760,6 +1760,111 @@ static int run_listener(void)
     ExitProcess( 0 );
 }
 
+/* a packaged application that listens and does not read until it is told to; then its connection has to be there still */
+static int run_deaflistener(void)
+{
+    unsigned int links = 0;
+    struct endpoint ep;
+    struct msg m;
+    char line[100];
+    BOOL alive;
+
+    if (!ep_connect( &ep, 10000 )) return 2;
+    send_raw( &ep, APPSERVICE_LISTEN, 0, 1, 0, 0, 0, NULL, 0 );
+    sprintf( line, "listens 0x%08x\n", wait_for( &ep, APPSERVICE_LISTENING, ~0u, &m, 10000 ) ? (unsigned)m.hdr.status : 0xffffffffu );
+    write_file( L"deaf-ready.txt", line );
+    free( read_file( L"deaf-read.txt", 120000 ) );
+    while (wait_for( &ep, APPSERVICE_ACTIVATION, ~0u, &m, 3000 )) if (m.hdr.flags & APPSERVICE_FLAG_LAST) links++;
+    alive = send_raw( &ep, APPSERVICE_HELLO, 0, 2, 0, 0, 0, NULL, 0 ) && wait_for( &ep, APPSERVICE_HELLO, ~0u, &m, 5000 );
+    sprintf( line, "links %u alive %d\n", links, alive );
+    write_file( L"deaf-done.txt", line );
+    ep_close( &ep );
+    return 0;
+}
+
+/* a desktop program with as many links of full length at once as one may have */
+static int run_longlinks( const WCHAR *id, int idx )
+{
+    const UINT32 chunk = APPSERVICE_PIPE_MESSAGE - sizeof(struct appservice_header), id_len = wcslen( id ), text_len = 32767;
+    unsigned int i, busy = 0, timed_out = 0, other = 0;
+    struct appservice_activation *request;
+    UINT32 size, sent, n;
+    struct endpoint ep;
+    WCHAR *text, name[32];
+    char line[100];
+    struct msg m;
+
+    size = sizeof(*request) + (id_len + text_len) * sizeof(WCHAR);
+    if (!ep_connect( &ep, 10000 ) || !(request = calloc( 1, size ))) return 2;
+    request->kind = APPSERVICE_ACTIVATION_PROTOCOL;
+    request->id_len = id_len;
+    request->text_len = text_len;
+    memcpy( request + 1, id, id_len * sizeof(WCHAR) );
+    text = (WCHAR *)(request + 1) + id_len;
+    for (i = 0; i < text_len; i++) text[i] = i < 8 ? L"wexlink:"[i] : 'a';
+    for (i = 0; i < APPSERVICE_LAUNCHES_MAX; i++)
+        for (sent = 0; sent < size; sent += n)
+        {
+            n = min( size - sent, chunk );
+            send_raw( &ep, APPSERVICE_ACTIVATE, 0, 1 + i, 0, (sent ? 0 : APPSERVICE_FLAG_FIRST) | (sent + n == size ? APPSERVICE_FLAG_LAST : 0),
+                      size, (BYTE *)request + sent, n );
+        }
+    for (i = 0; i < APPSERVICE_LAUNCHES_MAX; i++)
+    {
+        if (!wait_for( &ep, APPSERVICE_ACTIVATED, ~0u, &m, 60000 )) other++;
+        else if (m.hdr.status == (UINT32)HRESULT_FROM_WIN32( ERROR_BUSY )) busy++;
+        else if (m.hdr.status == 0x8027025au /* E_APPLICATION_ACTIVATION_TIMED_OUT */) timed_out++;
+        else other++;
+    }
+    sprintf( line, "busy %u timed out %u other %u\n", busy, timed_out, other );
+    swprintf( name, ARRAY_SIZE(name), L"longlinks-%d.txt", idx );
+    write_file( name, line );
+    ep_close( &ep );
+    return 0;
+}
+
+/* 16 links of full length toward an application that does not read: some wait and time out, the others are refused, and the
+ * application keeps its connection */
+static void long_links( const WCHAR *family )
+{
+    unsigned int i, b, t, o, busy = 0, timed_out = 0, other = 0, answered = 0, links = 0;
+    WCHAR args[MAX_PATH + 250], name[32];
+    HANDLE children[4];
+    int alive = 0;
+    char *text;
+
+    swprintf( args, ARRAY_SIZE(args), L"deaflistener \"%ls\"", outdir );
+    check( activate( family, L"Other", args ), "long links: the listener is activated" );
+    text = read_file( L"deaf-ready.txt", 20000 );
+    check( text && !strcmp( text, "listens 0x00000000\n" ), "long links: it listens: %s", text ? text : "(nothing)" );
+    free( text );
+    for (i = 0; i < ARRAY_SIZE(children); i++)
+    {
+        swprintf( args, ARRAY_SIZE(args), L"longlinks \"%ls\" %ls!Other %u", outdir, family, i );
+        children[i] = spawn_self( args );
+    }
+    for (i = 0; i < ARRAY_SIZE(children); i++)
+    {
+        swprintf( name, ARRAY_SIZE(name), L"longlinks-%u.txt", i );
+        if ((text = read_file( name, 90000 )) && sscanf( text, "busy %u timed out %u other %u", &b, &t, &o ) == 3)
+        {
+            answered++;
+            busy += b;
+            timed_out += t;
+            other += o;
+        }
+        free( text );
+        if (children[i]) CloseHandle( children[i] );
+    }
+    check( answered == 4 && busy && timed_out && !other && busy + timed_out == 16,
+           "long links: 16 for one that does not read: %u refused as busy, %u timed out, %u other", busy, timed_out, other );
+    write_file( L"deaf-read.txt", "read\n" );
+    text = read_file( L"deaf-done.txt", 60000 );
+    if (text) sscanf( text, "links %u alive %d", &links, &alive );
+    check( alive && links == timed_out, "long links: it was not ended for them, and finds those that were sent: %s", text ? text : "(nothing)" );
+    free( text );
+}
+
 /* a caller of low integrity: 0 when it is refused */
 static int run_lowlink( const WCHAR *id )
 {
@@ -1808,7 +1913,7 @@ static void activations( const WCHAR *family )
     struct appservice_activation *head = (struct appservice_activation *)part;
     static WCHAR long_link[40000];
     struct endpoint ep;
-    UINT32 status, id_len;
+    UINT32 status, id_len, i, goes_on;
     UINT64 pid = 0;
     struct msg m;
     char *text;
@@ -1843,17 +1948,19 @@ static void activations( const WCHAR *family )
     status = ask_link( &ep, 11, other, L"wexlink:x", NULL );
     check( status == (UINT32)E_APPLICATION_NOT_REGISTERED, "ACTIVATE of a full-trust program: not registered (0x%08x)", (unsigned)status );
 
-    /* one at a time: a second one while the first is on its way */
+    /* four at a time: a fifth one while they are on their way; their chunks are told apart */
     head->kind = APPSERVICE_ACTIVATION_PROTOCOL;
     head->id_len = 3;
     head->text_len = 9;
-    status = 0xffffffff;
-    if (send_raw( &ep, APPSERVICE_ACTIVATE, 0, 12, 0, APPSERVICE_FLAG_FIRST, sizeof(part) + 24, part, sizeof(part) ))
-        status = ask_link( &ep, 13, other, L"wexlink:x", NULL );
-    check( status == (UINT32)HRESULT_FROM_WIN32( ERROR_BUSY ), "a second ACTIVATE of the process: ERROR_BUSY (0x%08x)", (unsigned)status );
-    status = 0xffffffff;
-    if (send_raw( &ep, APPSERVICE_ACTIVATE, 0, 12, 0, APPSERVICE_FLAG_LAST, 0, L"a!bwexlink:x", 24 )) status = activation_answer( &ep, 12, NULL );
-    check( status == (UINT32)E_APPLICATION_NOT_REGISTERED, "the first one goes on (0x%08x)", (unsigned)status );
+    for (i = 0; i < APPSERVICE_LAUNCHES_MAX; i++)
+        send_raw( &ep, APPSERVICE_ACTIVATE, 0, 20 + i, 0, APPSERVICE_FLAG_FIRST, sizeof(part) + 24, part, sizeof(part) );
+    status = ask_link( &ep, 13, other, L"wexlink:x", NULL );
+    check( status == (UINT32)HRESULT_FROM_WIN32( ERROR_BUSY ), "a fifth ACTIVATE of the process: ERROR_BUSY (0x%08x)", (unsigned)status );
+    for (i = goes_on = 0; i < APPSERVICE_LAUNCHES_MAX; i++)
+        if (send_raw( &ep, APPSERVICE_ACTIVATE, 0, 23 - i, 0, APPSERVICE_FLAG_LAST, 0, L"a!bwexlink:x", 24 ) &&
+            activation_answer( &ep, 23 - i, NULL ) == (UINT32)E_APPLICATION_NOT_REGISTERED)
+            goes_on++;
+    check( goes_on == APPSERVICE_LAUNCHES_MAX, "the four go on, the last one first (%u)", goes_on );
 
     low = low_caller( other );
     check( !low, "ACTIVATE from a program of low integrity: E_ACCESSDENIED (%lu)", low );
@@ -2078,6 +2185,7 @@ static int run_main( const WCHAR *family )
            GetTickCount() - start );
     open_flood( family );
     activations( family );
+    long_links( family );
 
     elevated_clients( family );
 
@@ -2146,6 +2254,16 @@ int wmain( int argc, WCHAR *argv[] )
     {
         wcscpy( outdir, argv[2] );
         return run_listener();
+    }
+    if (argc >= 3 && !wcscmp( argv[1], L"deaflistener" ))
+    {
+        wcscpy( outdir, argv[2] );
+        return run_deaflistener();
+    }
+    if (argc >= 5 && !wcscmp( argv[1], L"longlinks" ))
+    {
+        wcscpy( outdir, argv[2] );
+        return run_longlinks( argv[3], _wtoi( argv[4] ) );
     }
     if (argc >= 3 && !wcscmp( argv[1], L"lowlink" )) return run_lowlink( argv[2] );
     if (argc >= 3 && !wcscmp( argv[1], L"pipes" ))

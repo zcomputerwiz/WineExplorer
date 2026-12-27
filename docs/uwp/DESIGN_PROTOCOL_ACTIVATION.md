@@ -4,8 +4,8 @@ Copyright 2026 WineExplorer contributors
 -->
 # Opening a link with a packaged application (design, 2026-12-26)
 
-Status: third version (BXAML-142): the second one, after the first review, with what Windows 10 did. Written: the catalog's lines, the
-broker's request and the view's end (`ActivateForProtocol` works). Not written: registration, shell32, the launcher, XamlShim, full-trust programs, so for
+Status: accepted (BXAML-142), third version with the points of the last review. Written: the catalog's lines, the
+broker's request and the view's end (`ActivateForProtocol` works). Not written: registration, shell32, the launcher, full-trust programs, so for
 a user nothing has changed yet. It covers links with a scheme of an application's
 own (`ms-clock:`, `calculator:`), from `ShellExecute`, `Launcher.LaunchUriAsync` and `ActivateForProtocol`. It uses the way
 of [DESIGN_FILE_ACTIVATION.md](DESIGN_FILE_ACTIVATION.md) and says here only what is different. **Links come first, files
@@ -51,7 +51,8 @@ schemes (one with `Parameters`, one that both applications declare).
 | The same with `Parameters="--uri %1 --end"` | the link in the place of `%1`, again as it is |
 | What such a program asks with `AppInstance.GetActivatedEventArgs` | kind Protocol with the exact link |
 
-Not measured: whether an application in the background may launch a link (if not, the broker needs that rule).
+Not measured: whether an application in the background may launch a link (if not, the broker needs that rule); `file:` from a full-trust program of a
+package; how a scheme typed in capitals stands on a full-trust program's command line.
 
 ## Proposal
 
@@ -61,7 +62,8 @@ name is left out with a word, as a file type is. Schemes no application may take
 gives a meaning of its own (`file`, `shell`, `javascript`, `vbscript`, `about`, `res`, `ms-its`, `mk`, `search-ms`, `ms-appx`, `ms-appdata`,
 `ms-resource`) and the names of file classes that run something (`exefile`, `batfile` and the like: a scheme and a file class
 share one place in the registry). The list is policy, as with file types, and never makes a record invalid.
-`Parameters` of a full-trust program is a second field; `%1` in it is the link's place.
+`Parameters` of a full-trust program is one more field, with `%1` as the link's place; `own_record_names` and `wex_record_valid_declaration` have to
+take a line of that length then.
 
 **2. Registration.** By `wexappx menu`, which already runs in every user's session when packages come or go, for the user's packages
 and those of every user. So it is always the user's own registry, and nothing has to go through session 0.
@@ -102,12 +104,15 @@ link, in chunks from the start: 32,767 characters do not fit one pipe message. A
   view's thread; a minimized window comes back first. The program that asked, if it is the one in front, then gives the front to the application
   (`AllowSetForegroundWindow` does nothing here, so the application could not take it). **Different from Windows:** there the application comes to the front
   also for a caller that is not in front. Ours stays behind then, because the server lets only the program in front give the front away. Line for OPEN_STEPS.
-* One request at a time for each process, 16 in all, counted in the broker's total. 10 s to send it, 60 s for the application to start, 30 s to take it; then
+* Four requests at a time for each process (the shell opens links for others), 16 in all, counted in the broker's total. An application that does not read
+  what is sent to it gets no more links ("busy" for the caller), so it does not lose its app services for them. 10 s to send it, 60 s for the application to start, 30 s to take it; then
   the caller gets Windows' own errors (`E_APPLICATION_ACTIVATION_TIMED_OUT`, `..._EXEC_FAILURE`), not a second process.
 * A malformed request is answered with `E_INVALIDARG` and does not end the connection, which the caller's app services share.
 * The form of a link is checked by one function (`wine/wex_link.h`), for the caller, the broker and the full-trust programs: a scheme by the catalog's rule
   in capitals or not, a colon, no control characters. It is not compared with the application's own schemes, as on Windows.
-* The URI is in no log, traces included: links carry sign-in codes. No message that is on by default names more than its scheme.
+* The URI is in no log of ours, traces included: links carry sign-in codes. No message that is on by default names more than its scheme. (Wine's own class
+  for addresses, in iertutil, traces the text when somebody switches its channel on.)
+* An application that was started in the ordinary way and does not listen yet gets a second process by a link. That is a short moment.
 * **Containers** (BXAML-96): a link carries no rights, so unlike a file it needs no handle and no second check. A container may launch a link on
   Windows, and the application at the other end must take it for untrusted text. Until containers exist the rule for files applies.
 
@@ -120,7 +125,7 @@ The program comes from the catalog. No rule about callers is needed: a low progr
 How the link is written there: "The link is data" below. Each link starts a new process, as on Windows. `ActivateForProtocol`
 answers `E_APPLICATION_NOT_REGISTERED` for them.
 
-**7. `LaunchUriAsync`** answers FALSE for `file:` and starts nothing **when a view application asks**. For a desktop program it opens the file, as today: the
+**7. `LaunchUriAsync`** answers FALSE for `file:` and starts nothing **when a view application asks**. For a desktop program, one of a package included (the test of `is_desktop_program`), it opens the file, as today: the
 measurement corrects the second version, which followed the documentation. It decides by the scheme of the `Uri` object, not by the text, and hands over
 the scheme it found: `ShellExecute` alone would also try a string as a file name. For an unknown scheme ours answers FALSE: Windows says TRUE because it
 shows a question, and we show none.
@@ -136,7 +141,7 @@ instead, with the same checks.
 | An ordinary program of the user | Yes, without a question. It can start every program of the user anyway. |
 | A page in a browser | The page cannot; the browser can, and it asks the user first (Edge and Chromium do that themselves, before they call the shell). We add no second question and take none away. **To be tested with Edge before step 5 is released:** the question comes, and "no" starts nothing. |
 | A sandboxed part of a browser, any low or restricted program, a container | No: the broker refuses it by its token, as for files. In shell32 it ends there too, before anything is started. The browser's own ordinary process does the asking and the starting. |
-| An elevated program | Not in the first part: `ActivateForProtocol` gives `E_ACCESSDENIED`, and `ShellExecute` fails. On Windows the application starts as an ordinary one (measured); ours can when the shell does it for the elevated program, as it does for a plain start today. |
+| An elevated program | Not in the first part: `ActivateForProtocol` gives `E_ACCESSDENIED`, and `ShellExecute` fails. On Windows the application starts as an ordinary one (measured); ours can when the shell does it for the elevated program, as it does for a plain start today. The link goes to the shell as data then, and the shell asks the broker like any other caller. |
 | Another user, another session | No: one broker per user and session. |
 
 The broker knows who asks from the pipe, never from the message. The rule stands in one function that files and links share.
@@ -151,9 +156,10 @@ The broker knows who asks from the pipe, never from the message. The rule stands
   **Changed by the measurement:** a space becomes `%20` and a quote `%22`, and the link is then written **without** quotes around it. It has nothing left that
   could end the argument, so backslashes need no doubling either. For every link without a space or a quote the command line is the one of Windows, byte
   for byte. For the others Windows gives several arguments, or none that can be read; ours stays one. In `Parameters` the manifest may have quotes around `%1`:
-  a backslash at the link's end becomes `%5C` there, so it cannot take the closing quote with it.
+  when a quote follows `%1`, a backslash at the link's end (the last one is enough) becomes `%5C`, so it cannot take the closing quote with it.
   `%1` is replaced once, and the result is not looked at again. A command line that gets too long is refused. No shell, no
-  `cmd.exe` and no command template of the registry is in between. The exact link is what `AppInstance.GetActivatedEventArgs` gives.
+  `cmd.exe` and no command template of the registry is in between. `AppInstance.GetActivatedEventArgs` gives the link as the command line has it, a space as `%20`: the process has no other way to it. On Windows it is
+  the link as it was typed.
 * The scheme's text is used to look something up in the registry only after it has passed the rule of the catalog (no `\`, so it cannot leave its key).
 
 ## The questions a reviewer will ask
@@ -176,7 +182,10 @@ several applications. They get lines in OPEN_STEPS when the first part is in.
 3. Measurement on Windows 10; what it changes here. **Done** (this version): `file:` from desktop programs, the form of the command line, the front, elevated callers.
 4. XamlShim: `OnActivated`. **Written** (`wex/link-activation`); Calculator in the lab: opened by a link, brought to the front from behind another window and back from
    the taskbar, and typing arrives each time.
-5. Registration, shell32 and the launcher. **From here on a link opens something.** Before it is released, Edge: the question comes and names the application, and
+5. Registration, shell32 and the launcher. **From here on a link opens something.** The wait for an application is up to two minutes, so `ShellExecute` does it
+   on another thread and handles the messages of a thread with windows meanwhile (`MsgWaitForMultipleObjects`, sent messages only), unless the caller passes
+   `SEE_MASK_NOASYNC`, which waits without. The launcher works on a thread of its own already. An application that opens a link of its own on its view's
+   thread would wait for itself: there the shell asks and does not wait. Before it is released, Edge: the question comes and names the application, and
    "no" starts nothing.
 6. Full-trust programs. Then files, on the same request.
 

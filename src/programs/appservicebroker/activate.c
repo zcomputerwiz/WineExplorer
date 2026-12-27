@@ -42,7 +42,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(appsvcbroker);
 
-#define ACTIVATION_REQUESTS_MAX     16      /* at once, all callers; one of each caller process */
+#define ACTIVATION_REQUESTS_MAX     16      /* at once, all callers; APPSERVICE_LAUNCHES_MAX of each caller process */
 #define ACTIVATION_RECEIVE_MS       10000   /* a request is sent whole within this */
 #define ACTIVATION_START_MS         60000   /* the application asks for it within this after it was started */
 #define ACTIVATION_ANSWER_MS        30000   /* the application takes it within this after it was sent */
@@ -112,6 +112,14 @@ static void deliver( struct activation *activation, struct client *target )
     BYTE *data;
 
     activation->start = NULL;
+    /* An activation counts as control data, and relay_send ends a client with too much of that: one that does not read would lose
+     * its app services for the links that others open. The rule of the opens (relay.c). */
+    if (target->queued_control > BROKER_OPEN_WATERMARK)
+    {
+        WARN( "pid %lu does not take what is sent to it: activation %u refused\n", target->pid, activation->id );
+        finish( activation, HRESULT_FROM_WIN32( ERROR_BUSY ) );
+        return;
+    }
     size = sizeof(*out) + (family_len + in->text_len) * sizeof(WCHAR);
     if (!(data = malloc( size )))
     {
@@ -274,7 +282,7 @@ static HRESULT check_request( struct activation *activation )
 void activation_request( struct client *client, const struct appservice_header *hdr, const BYTE *payload, UINT32 len )
 {
     struct activation *activation, *found = NULL;
-    unsigned int count = 0;
+    unsigned int count = 0, own = 0;
     HRESULT hr;
 
     if (hdr->flags & APPSERVICE_FLAG_FIRST)
@@ -288,10 +296,11 @@ void activation_request( struct client *client, const struct appservice_header *
         hr = HRESULT_FROM_WIN32( ERROR_BUSY );
         LIST_FOR_EACH_ENTRY( activation, &activations, struct activation, entry )
         {
-            if (activation->caller_pid == client->pid) goto refuse;
+            if (activation->caller_pid == client->pid) own++;
             count++;
         }
-        if (count >= ACTIVATION_REQUESTS_MAX) goto refuse;
+        /* the shell opens links for others: one that waits for its application must not keep the next one out */
+        if (own >= APPSERVICE_LAUNCHES_MAX || count >= ACTIVATION_REQUESTS_MAX) goto refuse;
         hr = E_INVALIDARG;
         if (hdr->total < sizeof(struct appservice_activation) || hdr->total > APPSERVICE_ACTIVATION_MAX) goto refuse;
         hr = E_OUTOFMEMORY;
