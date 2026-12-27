@@ -96,7 +96,8 @@ LONG mouse_applet(HWND parent)
     psh.nStartPage = 0;
     psh.phpage = hpsp;
 
-    return (LONG)PropertySheetW(&psh);
+    PropertySheetW(&psh);
+    return TRUE;   /* also after Cancel (0): else control.exe sends CPL_DBLCLK, and the sheet opens a second time */
 }
 
 LONG keyboard_applet(HWND parent)
@@ -136,7 +137,8 @@ LONG keyboard_applet(HWND parent)
     psh.nStartPage = 0;
     psh.phpage = hpsp;
 
-    return (LONG)PropertySheetW(&psh);
+    PropertySheetW(&psh);
+    return TRUE;   /* also after Cancel (0): else control.exe sends CPL_DBLCLK, and the sheet opens a second time */
 }
 
 LONG CALLBACK CPlApplet(HWND hwnd, UINT msg, LPARAM lp1, LPARAM lp2)
