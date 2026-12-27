@@ -133,8 +133,8 @@ FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT "Thank you!", IDC_STATIC, 15, 7, 287, 12
     LTEXT "Congratulations, you are ready to go!", IDC_STATIC, 15, 20, 287, 10
-    LTEXT "Debian GNU/Linux with WineExplorer is now fully configured.", IDC_STATIC, 15, 32, 287, 10
-    LTEXT "", IDC_FINISH_SUMMARY, 15, 46, 287, 50
+    LTEXT "Debian GNU/Linux with WineExplorer is now fully configured.", IDC_STATIC, 15, 32, 287, 9
+    LTEXT "", IDC_FINISH_SUMMARY, 15, 41, 287, 56
     LTEXT "You can install or manage optional components anytime from Start Menu -> Administrative Tools -> Windows Components.", IDC_STATIC, 15, 97, 287, 17
     LTEXT "The session with Wayland, which the logon screen offers in its list, is a preview.", IDC_FINISH_WAYLAND, 15, 115, 287, 9
     LTEXT "To finish Setup and begin using your computer, click Finish.", IDC_FINISH_NOTE, 15, 125, 287, 17

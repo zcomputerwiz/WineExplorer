@@ -94,10 +94,11 @@ for BIT in ${BITS:-64 32}; do
     is "refused$BIT: a home that was there before is noted" 'grep -qx "anna:kept" $SETUP/accounts-begun'; rm -rf /home/anna
     rm "$LOG.fail"; drive "Retry" box:4="Click Retry to try again"; finished
 
-    begin change "$ANSWERS"; echo SetPassword >"$LOG.fail"; serve; oobe
+    begin change "$ANSWERS"; echo SetPassword >"$LOG.fail"; serve; mkdir /previous-system /previous-system.2 || exit 1; oobe
     drive "Cancel, and the wizard with the same name" box:2="could not finish" click:12324 click:12324 click:12324 click:12324 value:1031=Anna click:12324 \
         text:1041=$PASSWORD text:1042=$PASSWORD click:12324 shows:"anna (Anna)" click:12325 box:2="could not finish" shows:"anna (Anna)" shows:"click Finish"
     drive "Wayland is named a preview" shows:"session with Wayland, which the logon screen offers in its list, is a preview"; import -window root "$OUT/finish$BIT.png"
+    drive "where the old system is" shows:"The old system is in /previous-system.2, old user settings in .wine.backup folders."; rmdir /previous-system /previous-system.2
     drive "Back to the name" click:12323 click:12323 value:1031=Anna click:12324 text:1041=$PASSWORD text:1042=$PASSWORD click:12324 shows:"anna (Anna)"
     is "change$BIT: a new home is no old one" 'grep -qx "anna:" $SETUP/accounts-begun'
     is "change$BIT: Setup is not finished" '[ -f $SETUP/stage ] && [ ! -f $SETUP/stage-oobe-done ] && kill -0 $OOBEPID'

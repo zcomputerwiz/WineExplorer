@@ -116,6 +116,11 @@ APT::Periodic::Unattended-Upgrade "1";
 EOF
 fi
 
+# Folders in /home from the system before this one (OS-146): useradd has given them to the new accounts, unless something went wrong
+if [ -x /usr/local/sbin/wex-home-handover ]; then
+    /usr/local/sbin/wex-home-handover --pending || echo "Warning: an old home folder could not be given to its account" >&2
+fi
+
 # Clean up temporary setup user and files
 pkill -9 -u wexsetup 2>/dev/null || true
 rm -rf "/var/cache/wineexplorer/prefetch/$(id -u wexsetup 2>/dev/null || echo none)"

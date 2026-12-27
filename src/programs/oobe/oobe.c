@@ -1501,6 +1501,19 @@ static INT_PTR CALLBACK OobePasswordProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
     return FALSE;
 }
 
+/* The folder that text Setup has moved an old system into (installer/textsetup/previous.c), the newest one; false: there is none. */
+static bool PreviousSystem(char *name, size_t size)
+{
+    char path[64] = "Z:\\previous-system";
+    int n = 1;
+
+    while (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) {
+        snprintf(name, size, "%s", path + 3);
+        snprintf(path, sizeof(path), "Z:\\previous-system.%d", ++n);
+    }
+    return n > 1;
+}
+
 static INT_PTR CALLBACK OobeFinishProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
     switch (uMsg) {
@@ -1512,7 +1525,7 @@ static INT_PTR CALLBACK OobeFinishProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
         case WM_NOTIFY: {
             LPNMHDR pnmh = (LPNMHDR)lParam;
             if (pnmh->code == PSN_SETACTIVE) {
-                char summary[1536];
+                char summary[1536], previous[32];
                 WCHAR summaryW[1536];
                 int offset = 0, i;
                 offset += snprintf(summary + offset, sizeof(summary) - offset,
@@ -1526,6 +1539,9 @@ static INT_PTR CALLBACK OobeFinishProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
                     offset += snprintf(summary + offset, sizeof(summary) - offset,
                         "  • Failed: %d\r\n", g_ctx.failed_count);
                 }
+                if (PreviousSystem(previous, sizeof(previous)))
+                    offset += snprintf(summary + offset, sizeof(summary) - offset,
+                        "The old system is in /%s, old user settings in .wine.backup folders.\r\n", previous);
                 /* the classic logon window and the profile's folder have this name */
                 for (i = 0; i < g_ctx.user_count; ++i)
                     offset += snprintf(summary + offset, sizeof(summary) - offset, "%s%s (%s)", i ? ", " : "Account names: ",

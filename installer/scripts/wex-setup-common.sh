@@ -47,6 +47,8 @@ wex_setup_remove_begun() {
         [[ "$uid" =~ ^[0-9]+$ ]] && [ "$uid" -ge 1000 ] && [ "$uid" -lt 60000 ] && [ "$home" = "/home/$name" ] || continue
         echo "OOBE was interrupted while it made the account $name: making it again."
         remove=-r; [ "${kept%$'\r'}" != kept ] || { remove=; echo "Its home folder was there before and stays."; }
+        # (closed again until its account is made anew: the number can be another one's then)
+        [ -n "$remove" ] || [ ! -x /usr/local/sbin/wex-home-handover ] || /usr/local/sbin/wex-home-handover --take-back "$name" || true
         userdel $remove -f -- "$name" 2>/dev/null || true
         rm -f -- "/var/lib/AccountsService/users/$name"
         ! getent passwd -- "$name" >/dev/null || { echo "The account $name could not be removed." >&2; return 0; }

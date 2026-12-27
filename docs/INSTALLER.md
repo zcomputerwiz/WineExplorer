@@ -145,7 +145,20 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
 - **Filesystem Formatting**:
   - "Format the partition using the ext4 file system (Quick)"
   - "Format the partition using the ext4 file system"
-  - "Leave the current file system intact" (enabled only when the selected partition is already formatted as ext4; preserves existing files).
+  - "Leave the current file system intact" (enabled only when the selected partition is already formatted as ext4). An old system there, an old
+    WineExplorer or any other Linux, stays beside the new one but cannot start anything in it (OS-146, `installer/textsetup/previous.c`):
+    - Before the EFI partition is mounted, `etc`, `usr`, `var`, `root`, `opt`, `boot`, `bin`, `sbin`, `lib*` and the kernel links move by single renames into
+      `/previous-system` (`.2` and so on when there is one), which only root can enter. `/home`, `/srv` and folders that no system has at its top stay;
+      `/home`, `/srv`, `/tmp` and the like move only when they are links. Nothing is deleted, except the old `/swapfile`, in whose place Setup makes its own.
+    - The folder is called `/previous-system.part` until all of it is there; an interrupted Setup goes on from there. An interrupted *copy* is no old
+      system: `/etc/wineexplorer/setup/copying` exists from before the first file until the end of the text part.
+    - Both systems need room: the files of `layout.inf` and 8960 MB. Setup says how much there is and how much it needs, at this screen and once
+      more before it moves anything, and does not begin without it.
+    - The new system gives its account numbers anew. So each folder in `/home` becomes root's, 0700 (the folder itself only), and
+      `/home/.previous-owners` keeps the numbers. When an account of the same name is made, by whatever program, `useradd` runs
+      `/etc/shadow-maint/useradd-post.d/50-wineexplorer-home`, and `wex-home-handover` gives it the folder: what had the old owner's number
+      inside gets the new one's, links are not followed, files with more than one name are left alone. The old `.wine` goes into
+      `.wine.backup-DATE.XXXXXX/prefix`, and the first logon makes a new one from the template.
   - Nothing is written to disk until the user confirms the format screen.
 - **Copy Engine**:
   - Driven by `/run/live/medium/setup/layout.inf` (generated at build time by `installer/tools/mklayout.py`).
@@ -218,7 +231,7 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
   - Meanwhile the finish page (in an unattended installation the blue background) says "Setup is creating the accounts. This can take several minutes
     on a slow computer." and its buttons are gray. After a failure, Cancel leaves Back and Finish usable.
   - Each name is noted in `/etc/wineexplorer/setup/accounts-begun` before its account is made. When OOBE is interrupted (a power cut), `wex-oobe.sh` removes these
-    accounts with their homes (not one that was there before: `name:kept`) at the next start (`wex_setup_remove_begun`) and OOBE asks again: `useradd` writes `/etc/passwd` first and copies the template after
+    accounts with their homes (not one that was there before: `name:kept`; it is closed again, `wex-home-handover --take-back`) at the next start (`wex_setup_remove_begun`) and OOBE asks again: `useradd` writes `/etc/passwd` first and copies the template after
     that, so such an account is locked and has half a Wine prefix.
   - First user is provisioned with `AccountType=1` (administrator, automatically assigned to `sudo` group).
   - The user name fields refuse Administrator, in any case, because the package makes that account (since 2026-11-09, `docs/SAFE_MODE_WORKORDER.md` C4).

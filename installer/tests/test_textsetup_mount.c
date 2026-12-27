@@ -10,6 +10,7 @@
 static const char *refused;   /* the folder at which nothing can be mounted, */
 static int refusals;          /* and how many times */
 static bool mounted;          /* the folder of the last mount */
+static bool efi_first;        /* the EFI partition was mounted */
 static char message[512];
 static jmp_buf copying;
 
@@ -19,6 +20,7 @@ static int fake_system(const char *cmd)
         size_t len = strlen(refused);
         const char *dir = strstr(cmd, " /target");
 
+        if (dir && !strncmp(dir, " /target/boot/efi ", 18)) efi_first = true;
         mounted = !(dir && !strncmp(dir + 1, refused, len) && dir[1 + len] == ' ' && refusals > 0 && refusals--);
         return mounted ? 0 : 32;
     }
@@ -39,6 +41,16 @@ static void fake_print(int y, int x, const char *format, ...)
 }
 static void fake_status(const char *text) { if (!strncmp(text, "Reading installation layout", 27)) longjmp(copying, 1); }
 static int fake_getch(void) { return KEY_F(3); }
+
+/* the old system on a partition that was not formatted (previous.c, with a test of its own) */
+#include "previous.h"
+static bool room, movable, moved_before_efi;
+static bool fake_room(uint64_t *free_mb, uint64_t *need_mb) { *free_mb = room ? 20000 : 7000; *need_mb = 15000; return true; }
+static bool fake_aside(void) { moved_before_efi = !efi_first; return movable; }
+#define room_beside_previous_system(root, layout, have, need) fake_room(have, need)
+#define put_previous_system_aside(root) fake_aside()
+#define mark_unfinished_copy(root) true
+#define remove_old_swapfile(root) ((void)0)
 
 #define system fake_system
 #define mkdir fake_mkdir
@@ -81,6 +93,29 @@ static int check(const char *name, bool uefi, const char *dir, int times, const 
     return !ok;
 }
 
+/* an old system that stays: the stage that follows, STAGE_COPY when Setup copies */
+static int check_old(const char *name, bool has_room, bool can_move, SetupStage next, bool moved, const char *what)
+{
+    static SetupState state;
+    volatile SetupStage stage = STAGE_COPY;
+    bool ok;
+
+    memset(&state, 0, sizeof(state));
+    strcpy(state.target_part, "/dev/null");
+    strcpy(state.efi_part, "/dev/zero");
+    state.is_uefi = true;
+    state.format_choice = 2;
+    message[0] = 0;
+    refused = "/none";
+    mounted = efi_first = moved_before_efi = false;
+    room = has_room;
+    movable = can_move;
+    if (!setjmp(copying)) stage = screen_copy(&state);
+    ok = stage == next && moved_before_efi == moved && (!what || strstr(message, what));
+    printf("%s %s\n", ok ? "PASS" : "FAIL", name);
+    return !ok;
+}
+
 int main(void)
 {
     int failed = 0;
@@ -90,5 +125,8 @@ int main(void)
     failed |= check("the second try", true, "/target/boot/efi", 1, NULL);
     failed |= check("the EFI partition cannot be mounted", true, "/target/boot/efi", 9, "EFI system partition: /dev/zero");
     failed |= check("the target cannot be mounted", true, "/target", 9, "target partition: /dev/null");
+    failed |= check_old("an old system goes before the EFI partition is mounted", true, true, STAGE_COPY, true, NULL);
+    failed |= check_old("no room for two: said, and nothing is moved", false, true, STAGE_QUIT, false, "has 7000 MB of free space");
+    failed |= check_old("it cannot be moved", true, false, STAGE_QUIT, true, "unable to move the old system");
     return failed;
 }
