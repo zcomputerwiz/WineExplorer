@@ -84,6 +84,10 @@ till 20 '! xdotool search --onlyvisible --name "^a, b folder" >/dev/null 2>&1' |
 DDD="40 425"
 xdotool mousemove $DDD click 3; sleep 1.5; import -window root "$OUT/desktop-menu.png"; xdotool key s; looks "a folder on the desktop" "page=all items=6"
 xdotool mousemove 40 20 click 3; sleep 1.5; import -window root "$OUT/desktop-docs.png"; xdotool key s; looks "My Documents on the desktop" "page=all items=5"
+# the default value of "shell" can be a list, and name verbs that are not there
+lab_step list ./wine reg add 'HKCR\Folder\shell' /ve /d 'gone, open,find' /f; menu "a list of default verbs" 64 '*&Open|S&earch...' 'C:\a, b folder'
+lab_step gone ./wine reg add 'HKCR\Folder\shell' /ve /d gone /f; menu "a default verb that is not there" 32 '*&Open|S&earch...' 'C:\a, b folder'
+lab_step other ./wine reg add 'HKCR\Folder\shell' /ve /d find,open /f; menu "another default verb" 64 '*S&earch...|&Open' 'C:\a, b folder'
 lab_step nofind ./wine reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer' /v NoFind /t REG_DWORD /d 1 /f
 got=$(find_files 64 'C:\a, b folder'); [ "$got" = SHFindFiles=0 ] && ok "NoFind: $got" || bad "NoFind: $got"
 menu "NoFind, a folder's menu" 64 '*&Open' 'C:\a, b folder'
