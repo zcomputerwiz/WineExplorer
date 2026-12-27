@@ -14253,4 +14253,8 @@ the frames.
   a switch: no file of procfs (by `fstatfs`, also as a name's folder), no character or block device but `/dev/null`, `zero`, `random` and `urandom`, no name
   whose lookup with `RESOLVE_NO_MAGICLINKS` (`openat2`) does not lead to the pinned file (every error refuses but `ENOSYS`, and `EACCES`/`EPERM` in session 0,
   whose server opens by `sysrun_open`), and no socket file. `server/sysrun.c`, `sysrun.h`: `sysrun_fs_type()` and `SYSRUN_FS_*`, shared with session 0's
-  link check (`is_owner_known`). Probe: `tests/sandbox/sdc-probe.c` (rows R19, R89-R99).
+  link check (`is_owner_known`). The folder of a new entry gets the same question about magic links; the target of a rename or a hard link is
+  judged by its folder's rights only. When the second lookup finds another object or none (a program replacing its file), the open starts again, at
+  most four times, then refuses. Probe: `tests/sandbox/sdc-probe.c` (rows R19, R89-R99).
+- **Not a sandbox.** Without the kernel's walls (sandbox step c) this closes the way through Wine's own calls only: a confined program that makes
+  Linux system calls itself is still a process of the same user and reaches these files directly.
