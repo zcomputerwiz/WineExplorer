@@ -221,6 +221,24 @@ cat "$OUT/nores.txt"
 grep -q "^COMPLETE: 0 failures" "$OUT/nores.txt" && pass "no-resolved probe" || bad "no-resolved probe"
 stop_bus
 
+# 2a. A saved network with WPA3 stays one when its password is changed, whatever access point of that name comes first; with
+# WPA2 a new password could be guessed from what is sent. Only a network that is seen with WPA2 alone is saved so
+start_bus || { echo "FAIL start_bus (WPA3)"; exit 1; }
+FAKE_SAE=1 start_fake || { cat "$OUT/fake.err"; echo "FAIL start_fake (WPA3)"; exit 1; }
+BEFORE_SAE=$(wc -l <"$OUT/bus.log")
+./wine "$OUT/probe.exe" sae >"$OUT/sae.txt" 2>"$OUT/sae.log"
+cat "$OUT/sae.txt"
+grep -q "^COMPLETE: 0 failures" "$OUT/sae.txt" && pass "WPA3 probe" || bad "WPA3 probe"
+python3 - "$OUT/bus.log" "$BEFORE_SAE" <<'PY' && pass "a new password keeps WPA3" || bad "a new password and WPA3"
+import json, sys
+rows = [json.loads(l) for i, l in enumerate(open(sys.argv[1])) if i >= int(sys.argv[2]) and l.strip()]
+def saved(ssid):
+    return [r['settings']['802-11-wireless-security'].get('key-mgmt') for r in rows if r['op'] == 'Update2' and r.get('ssid') == ssid]
+assert saved('Guarded') == ['sae'], 'Guarded: %r' % saved('Guarded')
+assert saved('Moved') == ['wpa-psk'], 'Moved: %r' % saved('Moved')
+PY
+stop_bus
+
 # 3. Without NetworkManager
 start_bus || { echo "FAIL start_bus (offline)"; exit 1; }
 ./wine "$OUT/probe.exe" offline >"$OUT/offline.txt" 2>"$OUT/offline.log"

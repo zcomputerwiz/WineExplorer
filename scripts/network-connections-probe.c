@@ -162,6 +162,19 @@ static void run_timeout_wifi(void)
           "W5: NoKeyWifi join fails with ERROR_TIMEOUT");
 }
 
+/* new passwords for two saved networks with WPA3, without the flag that says so: what the list of networks gives for the
+ * stronger access point, which has WPA2 alone */
+static void run_sae(void)
+{
+    char msg[512];
+    DWORD err, reason = 0;
+
+    err = pWexNetJoinWifi(NULL, "Guarded", "correctpass", FALSE, &reason, msg, sizeof(msg));
+    check(err == ERROR_SUCCESS, "Guarded is joined with a new password");
+    err = pWexNetJoinWifi(NULL, "Moved", "correctpass", FALSE, &reason, msg, sizeof(msg));
+    check(err == ERROR_SUCCESS, "Moved is joined with a new password");
+}
+
 static void run_deny_restore(void)
 {
     char msg[512];
@@ -383,6 +396,7 @@ int main(int argc, char **argv)
         else if (!strcmp(mode, "timeout-wifi")) run_timeout_wifi();
         else if (!strcmp(mode, "deny-restore")) run_deny_restore();
         else if (!strcmp(mode, "scan-only")) run_scan_only();
+        else if (!strcmp(mode, "sae")) run_sae();
         else run_online();
     }
     printf("COMPLETE: %d failures\n", failures);

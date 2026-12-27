@@ -10,6 +10,8 @@ Environment:
   FAKE_NO_RESOLVED=1   do not own org.freedesktop.resolve1
   FAKE_WIFI_KEY=...    accepted WPA2 passphrase (default: correctpass)
   FAKE_DROP_FILE=...   if this file exists when ActivateConnection/Update2 runs, return UnknownConnection
+  FAKE_SAE=1           two more saved networks with WPA3: Guarded, also on the air with WPA2 alone, by a stronger access point that
+                       comes first; Moved, now on the air with WPA2 alone
   FAKE_SETUP=ready|none|firmware|off|switch   (setup-wifi-check.sh) a laptop at the first start: no cable, no saved wireless network;
                        its wireless adapter works, is not there, has no firmware, is turned off, or off by a key
 Control files alongside LOGFILE:
@@ -741,6 +743,22 @@ devices['/org/freedesktop/NetworkManager/Devices/2'] = Device(
     aps=[ap1.path, ap2.path, ap3.path, ap4.path, ap5.path, ap6.path, ap7.path], active_ap='/')
 
 access_points += [ap1, ap2, ap3, ap4, ap5, ap6, ap7]
+if os.environ.get('FAKE_SAE', '') == '1':
+    for n, name in ((20, 'Guarded'), (21, 'Moved')):
+        c = Connection('/org/freedesktop/NetworkManager/Settings/%d' % (n + 100), {
+            'connection': {'id': dbus.String(name, variant_level=1),
+                           'uuid': dbus.String('aaaaaaaa-aaaa-aaaa-aaaa-%012d' % n, variant_level=1),
+                           'type': dbus.String('802-11-wireless', variant_level=1)},
+            '802-11-wireless': {'ssid': dbus.Array([dbus.Byte(b) for b in name.encode()], signature='y')},
+            '802-11-wireless-security': {'key-mgmt': dbus.String('sae', variant_level=1),
+                                         'psk': dbus.String('oldpassword', variant_level=1)},
+        })
+        connections[c.path] = c
+    more = [AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/20', 'Guarded', 95, 1, 0, 0x100),
+            AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/21', 'Guarded', 40, 1, 0, 0x400),
+            AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/22', 'Moved', 60, 1, 0, 0x100)]
+    access_points += more
+    devices['/org/freedesktop/NetworkManager/Devices/2'].aps += [a.path for a in more]
 if setup:
     for c in list(connections):
         if c != c_eth.path:
