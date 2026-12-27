@@ -23,7 +23,7 @@ done
 
 x86_64-w64-mingw32-gcc -Wall -Werror -I "$SELF_DIR/../src/include" \
     "$SELF_DIR/network-connections-probe.c" \
-    -o "$OUT/probe.exe" || { echo "FAIL compile probe"; exit 1; }
+    -o "$OUT/probe.exe" -lgdi32 || { echo "FAIL compile probe"; exit 1; }
 
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d"
 unset DBUS_SESSION_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY XDG_RUNTIME_DIR
@@ -251,6 +251,15 @@ dialog status wlan0 "Wireless Network Connection Status"
 dialog properties wlan0 "Wireless Network Connection Properties"
 dialog repair wlan0 "Repair Wireless Network Connection"
 dialog wireless "" "Connect to Wireless Network"
+# its texts are not cut off. rundll32 is no DPI-aware program: at 120 and 144 dpi the same picture is enlarged
+timeout 60 ./server/wineserver -w
+timeout 60 ./wine rundll32.exe "$entry" wireless >/dev/null 2>&1 &
+for _ in $(seq 120); do xwininfo -root -tree 2>/dev/null | grep -qF '"Connect to Wireless Network"' && break; sleep 0.25; done
+sleep 2   # the networks come after the window
+./wine "$OUT/probe.exe" fits "Connect to Wireless Network" >"$OUT/fits.txt" 2>/dev/null
+grep FAIL "$OUT/fits.txt"
+grep -q "^COMPLETE: 0 failures" "$OUT/fits.txt" && pass "no text of the wireless dialog is cut off" || bad "texts of the wireless dialog"
+./server/wineserver -k
 stop_bus
 
 [ "$FAIL" = 0 ] && { echo "PASS network-connections-check"; exit 0; }
