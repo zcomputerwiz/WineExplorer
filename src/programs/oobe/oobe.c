@@ -62,14 +62,17 @@ static void LogOobe(const char *msg)
  * program completes them. */
 #define BEGUN_FILE "Z:\\etc\\wineexplorer\\setup\\accounts-begun"
 
+/* The accounts that are complete, in the same form: wex-oobe.sh removes one that was begun and is not among them (a name that was changed). */
+#define FINISHED_FILE "Z:\\etc\\wineexplorer\\setup\\accounts-finished"
+
 static bool AccountBegun(const char *name)
 {
     return wex_file_has_entry(BEGUN_FILE, name);
 }
 
-static bool NoteAccountBegun(const char *name)
+static bool NoteAccount(const char *file, const char *name)
 {
-    FILE *f = fopen(BEGUN_FILE, "a");
+    FILE *f = fopen(file, "a");
     bool ok;
 
     if (!f) return false;
@@ -187,7 +190,7 @@ static DWORD ProvisionUser(const UserAccount *u, bool autologin)
     DWORD err;
 
     if (!begun && wex_system_name_taken(u->name)) return ERROR_USER_EXISTS;   /* somebody else's, made since the page */
-    if (!begun && !NoteAccountBegun(u->name)) return ERROR_WRITE_FAULT;
+    if (!begun && !NoteAccount(BEGUN_FILE, u->name)) return ERROR_WRITE_FAULT;
     do {
         err = WexUserCreate(u->name, u->real_name[0] ? u->real_name : u->name, u->is_admin ? 1 : 0, u->password, begun);
         begun = true;
@@ -254,6 +257,10 @@ static bool ProvisionUsers(HWND hwnd)
     for (i = 0; i < g_ctx.user_count; ++i)
         SecureZeroMemory(g_ctx.users[i].password, sizeof(g_ctx.users[i].password));
     SetCursor(cursor);
+
+    /* only now, when all of them are: without this file no account goes */
+    remove(FINISHED_FILE);
+    for (i = 0; i < g_ctx.user_count; ++i) NoteAccount(FINISHED_FILE, g_ctx.users[i].name);
 
     /* The files and rights of the installation, the stage file last, go with the runner (wex-oobe.sh). */
     g_ctx.provisioned = true;

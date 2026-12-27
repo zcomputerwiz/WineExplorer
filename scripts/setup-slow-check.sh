@@ -93,6 +93,7 @@ for BIT in ${BITS:-64 32}; do
         text:1041=$PASSWORD text:1042=$PASSWORD click:12324 shows:"anna (Anna)" click:12325 box:2="could not finish" shows:"anna (Anna)"
     is "change$BIT: Setup is not finished" '[ -f $SETUP/stage ] && [ ! -f $SETUP/stage-oobe-done ] && kill -0 $OOBEPID'
     rm "$LOG.fail"; drive "Finish again" click:12325; finished
+    is "change$BIT: the finished account is noted" '[ "$(tr -d "\r" <$SETUP/accounts-finished)" = anna: ]'
     is "change$BIT: one account is made" '[ "$(grep -c "\"CreateUser\"" "$LOG")" = 1 ]'
 
     begin taken "$ANSWERS"; echo 'anna:x:50001:50001::/home/anna:/bin/sh' >>/etc/passwd; serve FAKE_EXTRA=anna:50001; oobe; finished
@@ -134,16 +135,23 @@ useradd -m anna & p=$!; while kill -0 $p 2>/dev/null && [ ! -e /home/anna/.wine/
 is "cut: an account with half a home" 'grep -q "^anna:" /etc/passwd && [ "$(ls /home/anna/.wine/drive_c | wc -l)" -lt 4000 ]'
 # as if the home folder were an old system's, which the text mode left there; and an account whose home was not made yet
 echo "a letter" >/home/anna/letter.txt; chown anna: /home/anna/letter.txt; echo "from the template" >/etc/skel/.wexcheck; rm -f /home/anna/.wexcheck
+mkdir /home/anna/backup; echo "root's" >/home/anna/backup/file; mkfifo /etc/skel/.x 2>/dev/null; rm -f /etc/skel/.x; echo "x" >/etc/skel/.wexfifo; mkfifo /home/anna/.wexfifo
 useradd -M bert; echo 'bert:' >>$SETUP/accounts-begun; sed -i '/^bert:/d' /etc/shadow; chown root:root /home/anna/.wine
 mend() { ( export WEX_LIB_DIR=$SELF_DIR/lib; . "$SELF_DIR/../installer/scripts/wex-setup-common.sh"; wex_setup_mend_begun ); }
 mend >"$OUT/cut.txt" 2>&1
 is "cut: the account stays, with every file of the home folder" 'grep -q "^anna:" /etc/passwd && [ "$(cat /home/anna/letter.txt)" = "a letter" ]'
 is "cut: the half prefix is aside, and the first logon makes a whole one" '[ ! -e /home/anna/.wine ] && [ "$(ls -d /home/anna/.wine.backup-* | wc -l)" = 1 ]'
-is "cut: the template's files are there, and the user's" '[ "$(cat /home/anna/.wexcheck)" = "from the template" ] && [ -z "$(find /home/anna ! -user anna)" ]'
+is "cut: the template's files are there, and the user's" '[ "$(cat /home/anna/.wexcheck)" = "from the template" ] && [ -z "$(find /home/anna -maxdepth 1 ! -user anna ! -name backup)" ]'
+is "cut: what root had put into the old home stays root's" '[ "$(stat -c %u /home/anna/backup /home/anna/backup/file | tr -d "\n")" = 00 ]'
 is "cut: a home that was missing is made whole" '[ "$(ls /home/bert/.wine/drive_c | wc -l)" = 4000 ] && [ -z "$(find /home/bert ! -user bert)" ] && [ "$(stat -c %a /home/bert)" = 700 ]'
 is "cut: a missing line in the shadow file too" 'grep -q "^bert:" /etc/shadow'
 is "cut: no other account" 'grep -q "^daemon:" /etc/passwd && grep -q "^nobody:" /etc/passwd && ! grep -q "anna9\|daemon\|nobody" "$OUT/cut.txt"'
 is "cut: the names stay noted, so that OOBE completes the same accounts" 'grep -qx "anna:" $SETUP/accounts-begun'
+# a name that was given up for another one, and one that OOBE has finished
+drop() { ( export WEX_LIB_DIR=$SELF_DIR/lib; . "$SELF_DIR/../installer/scripts/wex-setup-common.sh"; wex_setup_drop_unfinished ); }
+drop; is "given up: without the list of the finished ones nobody goes" 'grep -q "^bert:" /etc/passwd && grep -q "^anna:" /etc/passwd'
+echo 'anna:' >$SETUP/accounts-finished; drop >"$OUT/drop.txt" 2>&1
+is "given up: the account goes, its folder and the others stay" '! grep -q "^bert:" /etc/passwd && [ -d /home/bert/.wine ] && grep -q "^anna:" /etc/passwd && grep -q "^anna9:" /etc/passwd && grep -q "^daemon:" /etc/passwd'
 mend >"$OUT/cut2.txt" 2>&1; is "cut: a second time changes nothing" '[ "$(ls -d /home/anna/.wine.backup-* | wc -l)" = 1 ] && [ "$(cat /home/anna/letter.txt)" = "a letter" ]'
 
 if [ $FAIL = 0 ]; then echo "PASS slow Setup"; else echo "FAIL slow Setup ($OUT)"; exit 1; fi

@@ -554,7 +554,8 @@ static bool AskAgain(HWND hwnd, const char *what, DWORD err)
     LogSetup(text);
     if (g_ctx.unattended) return false;
     snprintf(text, sizeof(text), "Setup could not set %s (error %lu).\n\nClick Retry to try again. Click Cancel to go on without it: "
-             "you can set it after the installation, as a computer administrator.", what, err);
+             "you can set it after the installation, as a computer administrator.%s", what, err,
+             strstr(what, "password") ? " Until then nobody can log on as Administrator." : "");
     return MessageBoxA(hwnd, text, "Debian GNU/Linux with WineExplorer Setup", MB_RETRYCANCEL | MB_ICONERROR) == IDRETRY;
 }
 

@@ -93,6 +93,7 @@ fi
 # The accounts are made: a start after a power cut goes on here, and everything below can be done twice.
 sync
 wex_setup_set_stage cleanup
+wex_setup_drop_unfinished || echo "warning: an account that was given up may still be there" >&2
 
 rm -rf /var/lib/wexsetup/.wine   # the copy, or only the link
 if [ "$OOBE_IN_TEMPLATE" != 0 ]; then
