@@ -3,8 +3,8 @@
 # Copyright 2026 WineExplorer contributors
 # user-accounts-check.sh: User Accounts (nusrmgr.cpl), Change Password and Windows Security through their dialogs, without a VM.
 #   User Accounts as an administrator: create, password, name, type, picture, remove the password, delete with and without
-#   the files; the only administrator, the own account and a user who is logged on; a computer without blank passwords; the
-#   Welcome screen's switch. As a limited user: the own password and picture only.
+#   the files; the only administrator, the own account and a user who is logged on; an account that goes away while its page is open; a computer
+#   without blank passwords; the Welcome screen's switch. As a limited user: the own password and picture only.
 #   Change Password: a wrong old password, and passwd(1) getting both passwords.
 #   Removing the own password: the order of the calls (passwd, wex-protect-blank, the accounts service) and what is asked, when
 #   each of them fails, and after "No".
@@ -153,6 +153,18 @@ accounts 2 eve
 drive "deleting with files still running shows pending text" "$UA" shows:"Eve" click:1018 has:1058 click:1058 shows:"cannot be undone" click:1 box:"is being deleted. Removing its files can take a while." has:1012 close gone
 logged "the pending delete was sent with remove" "delete eve remove pending"
 rm -f "$OUT/service.log.delpending"
+
+# somebody else deletes the account while its password page is open, and the change fails: what is typed next must not go to another one
+accounts 2 dave
+drive "the password page of an account" "$UA" click:1014 has:1043 shows:"Dave"
+echo '{"op": "delete", "name": "dave"}' >"$OUT/commands"; till 40 '[ ! -e "$OUT/commands" ]' || bad "the bus stand-in takes no commands"
+touch "$OUT/service.log.pwlost"
+drive "it is gone when the change fails: back to the overview" "$UA" text:1043=Secret-4 text:1044=Secret-4 click:1 box:"does not answer" has:1011 has:1012 none:1043 close gone
+logged "it was asked for that account" "password dave lost"
+grep -q '^password root' "$OUT/service.log" && bad "another account's password was changed" || pass "no other account was touched"
+rm -f "$OUT/service.log.pwlost"
+accounts 4 dave
+drive "a page asked for an account that is not there: the overview" "$UA" has:1011 has:1012 none:1043 close gone
 
 accounts 2 root
 drive "the own account: no deletion; the only administrator stays one" "$UA" none:1018 click:1017 has:1050 disabled:1051 shows:"only computer administrator" click:2 has:1014 click:1014
