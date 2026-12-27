@@ -75,7 +75,8 @@ MENU_START = os.environ.get("WEX_MENU_START", "/var/lib/wineexplorer/menu-start"
 FELL_BACK_ACK = os.environ.get("WEX_FELL_BACK_ACK", "/var/lib/wineexplorer/fell-back-ack")
 VARIANT = "advanced"     # installer/vintner/advanced.conf
 SAFE_MODES = ("safe", "safenet", "safecmd")
-KDSETMODE, KD_TEXT = 0x4B3A, 0x00   # linux/kd.h
+KDSETMODE, KDGETMODE, KD_TEXT, KD_GRAPHICS = 0x4B3A, 0x4B3B, 0x00, 0x01   # linux/kd.h
+VT_GETMODE, VT_AUTO = 0x5601, 0x00   # linux/vt.h
 OS_NAME = "WineExplorer"
 LASTGOOD_LABEL = "Last Known Good Configuration (your most recent settings that worked)"
 COUNTDOWN = 30      # seconds, as XP's failure screen, unless boot.conf says otherwise
@@ -437,6 +438,26 @@ def end_plymouth(run=subprocess.run, sleep=time.sleep, tries=40, grace=6, retain
                 pass
             continue
         break
+
+
+def release_console(ioctl=fcntl.ioctl):
+    """After end_plymouth(retain=True), before LightDM. Usually tty1 is still plymouthd's (VT_PROCESS), and the kernel
+    takes it back at the first switch, since that process is gone. In graphics mode without an owner (VT_AUTO) it allows
+    no switch at all: Xorg would wait for VT 7 for ever (B268). Only then the console goes to text mode."""
+    try:
+        console = os.open(CONSOLE, os.O_WRONLY | os.O_NOCTTY | os.O_CLOEXEC)
+    except OSError:   # no virtual console
+        return
+    try:
+        mode = int.from_bytes(ioctl(console, KDGETMODE, bytes(4)), sys.byteorder)
+        owner = ioctl(console, VT_GETMODE, bytes(8))[0]   # struct vt_mode begins with the mode
+        if mode == KD_GRAPHICS and owner == VT_AUTO:
+            ioctl(console, KDSETMODE, KD_TEXT)
+            print("wex-advanced-options: tty1 was left in graphics mode without an owner: set to text", file=sys.stderr)
+    except OSError:
+        pass
+    finally:
+        os.close(console)
 
 
 def quit_plymouth(run=subprocess.run, sleep=time.sleep, console=None, tries=40, grace=6):
@@ -866,6 +887,7 @@ def main(argv=None):
         return 0
     if args == ["--quit-plymouth", "--retain-splash"]:   # lightdm.service, before LightDM
         end_plymouth(retain=True)
+        release_console()
         return 0
     if args == ["--splash-wanted"]:   # wex-splash-again.service
         return 0 if splash_wanted() else 1

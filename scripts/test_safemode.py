@@ -1269,6 +1269,35 @@ class TestMenu(TempDirTest):
         self.menu.end_plymouth(run=run, sleep=lambda s: None, retain=True)
         self.assertIn(["quit", "--retain-splash"], calls)
 
+    def test_console_without_an_owner_goes_to_text(self):
+        """B268: in graphics mode with VT_AUTO the kernel refuses every switch, and Xorg waits for its console for ever."""
+        def release(graphics, owner):
+            done = []
+
+            def ioctl(fd, request, argument):
+                if request == self.menu.KDGETMODE:
+                    return graphics.to_bytes(4, sys.byteorder)
+                if request == self.menu.VT_GETMODE:
+                    return bytes([owner, 0, 10, 0, 10, 0, 0, 0])
+                done.append((request, argument))
+                return 0
+            with contextlib.redirect_stderr(io.StringIO()) as notes:
+                self.menu.release_console(ioctl)
+            return done, notes.getvalue()
+        self.menu.CONSOLE = str(self.tmp / "tty1")
+        self.assertEqual(release(1, 0), ([], ""))       # no virtual console
+        (self.tmp / "tty1").write_text("")
+        done, notes = release(1, 0)
+        self.assertEqual(done, [(self.menu.KDSETMODE, self.menu.KD_TEXT)])
+        self.assertIn("tty1 was left in graphics mode without an owner: set to text", notes)
+        for graphics, owner in ((1, 1), (0, 0), (0, 1)):   # the first is the usual one after plymouthd
+            self.assertEqual(release(graphics, owner), ([], ""))
+        calls = []
+        self.menu.end_plymouth = lambda retain: calls.append("end")
+        self.menu.release_console = lambda: calls.append("release")
+        self.assertEqual(self.menu.main(["--quit-plymouth", "--retain-splash"]), 0)
+        self.assertEqual(calls, ["end", "release"])
+
     def free_console(self, vts, states, wait=3):
         """free_console against a fake machine: VTS is the console shown at each look, STATES the logon manager's state;
         the last of each stays. Returns how often it slept before it ended the splash (None: it did not end it)."""

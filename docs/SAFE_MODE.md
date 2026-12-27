@@ -737,6 +737,8 @@ which takes a minute or more on a slow disk, and for that time the text console'
 only the menu and the failure screen want that unit. LightDM ends the splash itself, when it may start
 (`ExecStartPre=`, `wex-advanced-options --quit-plymouth --retain-splash`: no text shows until Xorg does; the screen is
 black for that moment, and until the logon screen has drawn).
+If that leaves tty1 in graphics mode without an owner (`KD_GRAPHICS` with `VT_AUTO`), the kernel allows no switch to Xorg's console; then,
+and only then, tty1 is set to text, and the journal says so (`release_console`, B268).
 `getty@tty1` waits for `wex-splash-end.service` (`wex-advanced-options --free-console`), which comes after LightDM's
 start, or Setup's, and waits until their X server shows. When LightDM failed, was skipped or is not part of the start,
 or when no X server showed in 2 minutes, it ends the splash and puts the console in text mode, so a failed start ends
