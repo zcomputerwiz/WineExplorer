@@ -367,7 +367,15 @@ file's descriptor without the MAC when the user cannot have written it:
     0700, then owner and mode), files written under an `O_EXCL` temporary name (0600), a staged tree in a staging area only
     root can enter (0700), and the copies handed to session 0's account in a `mkdtemp` directory (the other shipped scripts
     with `chown` work on user prefixes or the greeter, not the machine root);
-  - an installer's files: session 0 creates them itself, so they carry its own attribute or none.
+  - an installer's files: session 0 creates them itself, so they carry its own attribute or none. None when neither the
+    program nor a folder above gives a descriptor: measured on batch 1275's image (b1275g) after WebView2 and Edge, 126 of
+    3649 entries below `Program Files (x86)\Microsoft` have none. All 126 are wexsys's and were made through Wine by the
+    installers in session 0: the folders `Edge`, `EdgeUpdate`, `EdgeWebView` and `Temp` themselves, and everything
+    below `EdgeUpdate` (122 entries: the updater's files, downloads and installer copies; folders 2775, files 664 or 775).
+    `Microsoft` and `Program Files (x86)` have no descriptor either, so there is nothing to inherit. `Edge\Application`,
+    `EdgeWebView\Application` and `EdgeCore` get one from the installer, and all 3522 entries below `Edge`, `EdgeWebView` and `EdgeCore` have one. A
+    user's server judges the 126 by the mode, as before step 3; Windows would give them the inherited DACL of
+    `Program Files`.
 - A copy is a new inode owned by whoever copied it, which fails the ownership test.
 - The folder needs no such condition for the file's own descriptor: replacing the file makes an inode of the user, which
   fails the ownership test, and a hard link of it (where `fs.protected_hardlinks` allows one at all) carries that inode's
