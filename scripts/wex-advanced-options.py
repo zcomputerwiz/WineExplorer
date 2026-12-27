@@ -495,8 +495,9 @@ def splash_wanted(run=subprocess.run):
                     return False
         except OSError:
             pass
-    try:
-        return run(["systemctl", "--quiet", "is-active", SCREEN_UNITS[0]], check=False, timeout=10).returncode != 0
+    try:   # (a unit that is being started has an exit status other than 0 as well)
+        state = run(["systemctl", "is-active", SCREEN_UNITS[0]], check=False, timeout=10, stdout=subprocess.PIPE, text=True).stdout
+        return state.strip() not in ("active", "activating", "reloading")
     except (OSError, subprocess.TimeoutExpired):
         return False
 
