@@ -30,6 +30,7 @@ The `scripts/wexbuild-root` files are a read-only 2026-11-05 mirror, not proof o
 | Compare package relationships | `scripts/compare_package_relations.py OLD NEW [--json]` | Searches `.deb` files recursively and exits 0/1/2 for no outside new requirement/new external requirement/call or package error. |
 | Add project license headers | `python3 scripts/add-license.py --dry-run` | Without `--dry-run` modifies eligible source files. |
 | Check an installed test disk for files of the wrong width | `scripts/lab/installed-disk-widths.sh DISK...` | Read-only, as root where the disks are; for installed and updated images before a batch ships (B356). |
+| Make a disk with an old system for Setup to go over, and check it afterwards (OS-146) | `scripts/lab/old-disk.sh make IMAGE`, `check IMAGE`; `plant DIR` puts the same traps into a real old system | Root, loop devices; a second or two for each. `FREE_MB=N` (too little room), `DIRTY=1` (a journal to replay), `PLAIN_SWAPFILE=1`; the made system does not start. `check` reads the shut-down disk and changes nothing |
 
 ## Tests that provision a system role
 
