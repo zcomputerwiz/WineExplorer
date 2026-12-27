@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
 # x11-search-folder.sh: "Search..." on a folder opens Search with that folder to look in (OS-16), without a VM: SHFindFiles from 64 and 32
-# bit programs, the Start button's menu, and My Documents in the Start menu. A search there finds that folder's files and no others.
-# Without a folder, for My Computer and for a folder that is gone, Search opens as from the Start menu; NoFind refuses it.
+# bit programs, the Start button's menu, My Documents in the Start menu, the desktop's icons, and the shell's menu for folders and drives. A search there finds that folder's files and no others.
+# Without a folder, for My Computer and for a folder that is gone, Search opens as from the Start menu; NoFind refuses it, and takes it out
+# of the menus. "Open" stays the first and the default one, also for a program that names no verb.
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11searchfolder-out}
@@ -15,7 +16,7 @@ own_x11_dir "$@"
 need_tools Xvfb xdotool xwininfo import x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc
 mkdir -p "$OUT"; rm -f "$OUT/display" "$OUT"/*.png
 for b in 64:x86_64 32:i686; do
-    ${b#*:}-w64-mingw32-gcc -municode -Wall -o "$OUT/probe${b%:*}.exe" "$SELF_DIR/../search-folder-probe.c" -lshell32 -lole32 >"$OUT/build.log" 2>&1 || tool_failed search-folder-probe "$OUT/build.log"
+    ${b#*:}-w64-mingw32-gcc -municode -Wall -o "$OUT/probe${b%:*}.exe" "$SELF_DIR/../search-folder-probe.c" -lshell32 -lole32 -lshlwapi -luuid >"$OUT/build.log" 2>&1 || tool_failed search-folder-probe "$OUT/build.log"
 done
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINE_X11_RETAIN_DESKTOP=1
 unset WAYLAND_DISPLAY DISPLAY
@@ -39,6 +40,7 @@ unix_of() { ./wine winepath -u "$1" | tr -d '\r'; }
 fill() { mkdir -p "$1"; local i; for i in $(seq "$2"); do echo x >"$1/zz-check-$3$i.txt"; done; }
 C=$WINEPREFIX/drive_c
 fill "$C/a, b folder/below" 3 a; fill "$C" 1 c
+mkdir -p "$C/other"; fill "$(unix_of "$(folder_of Desktop)")/ddd" 6 d
 fill "$(unix_of "$(folder_of 'Start Menu')")" 4 s; fill "$(unix_of "$(folder_of Personal)")" 5 p
 timeout 30 ./server/wineserver -w
 (timeout 600 ./wine explorer.exe /desktop=Default,1280x800 /shell >"$OUT/shell.log" 2>&1 &)
@@ -60,7 +62,26 @@ xdotool mousemove 40 785 click 3; sleep 1.5; import -window root "$OUT/button-me
 xdotool mousemove 40 785 click 1; sleep 2; import -window root "$OUT/start-menu.png"
 xdotool mousemove ${DOCS:-260 410} click 3; sleep 1.5; import -window root "$OUT/docs-menu.png"; xdotool key s; sleep 0.3; xdotool key Return
 looks "My Documents in the Start menu" "page=all items=5"
+probe() { timeout 60 ./wine "$OUT/probe$1.exe" "${@:2}" | tr -d '\r'; }
+menu() { local got; got=$(probe "$2" menu "${@:4}"); [ "$got" = "$3" ] && ok "$1: $got" || bad "$1: $got, not $3"; }
+menu "a folder's menu" 64 '*&Open|S&earch...' 'C:\a, b folder'
+menu "a folder's menu, 32 bit" 32 '*&Open|S&earch...' 'C:\a, b folder'
+menu "a drive's menu" 64 '*&Open|S&earch...' 'C:\'
+menu "two folders" 64 '*&Open' 'C:\a, b folder' 'C:\other'
+probe 64 run find 'C:\a, b folder' >/dev/null; looks "Search in a folder's menu" "page=all items=3"
+probe 64 run find 'C:\' >/dev/null; till 30 'xdotool search --onlyvisible --name "^Search Results" >/dev/null'; sleep 3; import -window root "$OUT/drive.png"
+looks "Search in a drive's menu" "page=all items=19"
+probe 32 exec find 'C:\a, b folder' >/dev/null; looks "the verb find of a program" "page=all items=3"
+got=$(probe 64 default | tr '\n' ' '); [ "$got" = "Folder: open Drive: open Directory: open " ] && ok "without a verb: $got" || bad "without a verb: $got"
+(timeout 60 ./wine start 'C:\a, b folder' >/dev/null 2>&1 &); till 40 'xdotool search --onlyvisible --name "^a, b folder" >/dev/null' && ok "without a verb the folder opens" || bad "without a verb the folder does not open"
+import -window root "$OUT/opened.png"; xdotool search --onlyvisible --name "^a, b folder" windowkill 2>/dev/null; sleep 1
+DDD="40 425"
+xdotool mousemove $DDD click 3; sleep 1.5; import -window root "$OUT/desktop-menu.png"; xdotool key s; looks "a folder on the desktop" "page=all items=6"
+xdotool mousemove 40 20 click 3; sleep 1.5; import -window root "$OUT/desktop-docs.png"; xdotool key s; looks "My Documents on the desktop" "page=all items=5"
 lab_step nofind ./wine reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer' /v NoFind /t REG_DWORD /d 1 /f
 got=$(find_files 64 'C:\a, b folder'); [ "$got" = SHFindFiles=0 ] && ok "NoFind: $got" || bad "NoFind: $got"
+menu "NoFind, a folder's menu" 64 '*&Open' 'C:\a, b folder'
+menu "NoFind, a drive's menu" 32 '*&Open' 'C:\'
+xdotool mousemove $DDD click 3; sleep 1.5; import -window root "$OUT/desktop-nofind.png"; xdotool key Escape
 [ $RC = 0 ] && echo "PASS x11 search folder" || echo "FAIL x11 search folder"
 exit $RC

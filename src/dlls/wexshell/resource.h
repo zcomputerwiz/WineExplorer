@@ -85,6 +85,7 @@
 #define IDM_ITEM_EMPTY_RECYCLE   2024
 #define IDM_ITEM_DELETE          2025
 #define IDM_ITEM_PROPERTIES      2026
+#define IDM_ITEM_SEARCH          2027
 
 /* Network Tray and Wireless Icons */
 #define IDI_NET_BLANK            1001

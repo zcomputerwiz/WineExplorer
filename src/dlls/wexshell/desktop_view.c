@@ -52,8 +52,10 @@
 #include "path_job.h"
 #include "shellfolders.h"
 #include "shellres.h"
+#include "startmenu_view.h"
 #include "toolbars.h"
 #include "wexsafemode.h"
+#include "wexsearch.h"
 #include "wexwlan.h"
 #include "wexres.h"
 
@@ -2738,6 +2740,8 @@ static void show_item_context_menu(HWND hwnd, DESKTOP_ITEM *item, POINT pt)
     AppendMenuW(hMenu, MF_STRING | MF_DEFAULT, IDM_ITEM_OPEN, L"&Open");
     if (item->type == DESKTOP_ITEM_FOLDER || (is_namespace && item->csidl != CSIDL_INTERNET))
         AppendMenuW(hMenu, MF_STRING, IDM_ITEM_EXPLORE, L"&Explore");
+    if ((item->type == DESKTOP_ITEM_FOLDER || item->csidl == CSIDL_PERSONAL || is_my_computer) && !shell_restricted(L"NoFind"))
+        AppendMenuW(hMenu, MF_STRING, IDM_ITEM_SEARCH, L"&Search...");
 
     if (is_my_computer)
     {
@@ -2774,6 +2778,16 @@ static void show_item_context_menu(HWND hwnd, DESKTOP_ITEM *item, POINT pt)
         {
             WCHAR param[MAX_PATH + 8];
             swprintf(param, ARRAY_SIZE(param), L"/e,%s", item->target_path);
+            ShellExecuteW(NULL, L"open", L"explorer.exe", param, NULL, SW_SHOWNORMAL);
+        }
+        break;
+    case IDM_ITEM_SEARCH:
+        if (is_namespace) startmenu_search_folder(item->csidl);
+        else
+        {
+            /* (not SHFindFiles: the folder can be on a computer that does not answer, and the desktop would wait for it) */
+            WCHAR param[ARRAY_SIZE(FIND_FOLDER_PATH) + MAX_PATH + 3];
+            swprintf(param, ARRAY_SIZE(param), L"%s,\"%s\"", FIND_FOLDER_PATH, item->target_path);
             ShellExecuteW(NULL, L"open", L"explorer.exe", param, NULL, SW_SHOWNORMAL);
         }
         break;

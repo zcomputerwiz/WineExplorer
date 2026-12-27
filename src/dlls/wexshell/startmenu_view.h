@@ -57,6 +57,9 @@
 /* Start Menu API */
 void startmenu_view_show(HWND tray_hwnd, const RECT *start_btn_rect);
 void startmenu_view_hide(void);
+
+/* "Search..." on a folder: Search, with that folder to look in; nothing when the policy NoFind is set */
+void startmenu_search_folder(int csidl);
 void startmenu_clear_file_menus(void);
 void startmenu_reset_program_icons(void);
 void startmenu_run(UINT cmd, HWND tray);
