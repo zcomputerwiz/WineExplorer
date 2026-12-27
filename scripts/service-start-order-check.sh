@@ -156,7 +156,7 @@ for bits in 64 32; do
     expect never$bits Never 1053 5900 10000
     expect never$bits Quick 0 0 3000
     says never$bits 1 "^Never: state 1 "
-    expect never$bits NotifyNever 0 6500 12000
+    expect never$bits NotifyNever 0 4000 12000   # (from its own start, 1.5 s before Never's; on a busy computer it is there later)
     expect crash$bits Gone 0 0 900
     says crash$bits 1 "^Gone: state 1 exit 1067 process 0 "
     expect crash$bits Again 0 3 6   # (the starts, in 4 seconds: the first restart at once, then a second between them)
