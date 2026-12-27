@@ -9872,8 +9872,7 @@ if section s0_service; then set +e; ( section_enter
 # because the section before this one ends with kill_servers; the combined run svc_table,s0_service did.
 kill_servers
 s0_wine sc start wuauserv >/dev/null || true
-for i in $(seq 1 20); do pgrep -u "$S0U" -f wuauserv >/dev/null && break; sleep 0.5; done
-if ! pgrep -u "$S0U" -f wuauserv >/dev/null; then
+if ! s0_svc_wait s0_wine wuauserv RUNNING; then
     (cd / && timeout 60 "${S0X[@]}" WINEDEBUG=err+all,+service \
         sc start wuauserv </dev/null 2>&1 | grep -v 'trace:service:load_service_config' | tail -25) >&2 || true
     s0_wine "$ROOT/probes/tierprobe64.exe" whoami >&2 || true
