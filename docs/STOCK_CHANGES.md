@@ -22,6 +22,8 @@ experimental entry below names its feature.
 * `include/wine/wex_accounts_wire.h`, new: the constants and the two structures that `tools/wex-accountsd`, the server, the service `wexaccounts` and
   netapi32 exchange. The server (`wex_accounts.h`) and `dlls/netapi32/wexaccounts.c` had a copy each. `src/include/wexaccounts_proto.h` keeps the description
   of the operations and includes it. No value changed.
+* `dlls/netapi32/wexaccounts.c`, `include/wine/wex_accounts_wire.h` (BXSRV-52): `NetUserSetInfo` level 1 with a password sends the password and the "disabled" flag as
+  one request. The new status `WEXA_PASSWORD_ONLY` is `ERROR_PARTIAL_COPY`, with `USER_FLAGS_PARMNUM` as the member: the password is changed and the flag is not.
 * `include/wine/wex_accounts_map.h` and `wex_accounts_status.h`, new: `read_protected()` and `parse_map()` of `server/accounts.c`, moved as they were. The check for
   access ACLs is the one of `wex_sysrun_conf.h`, which was the same. `src/pam_wexprotect/account.c` includes them. Its own reader left out a line that it could
   not read, and used the rest of a map that the server refuses whole. Such a map now gives no account there either: the logon goes on, the

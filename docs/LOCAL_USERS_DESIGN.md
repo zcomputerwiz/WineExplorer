@@ -57,7 +57,7 @@ local groups (phase 2); remote computers (`ERROR_NOT_SUPPORTED`).
 | Administrators (S-1-5-32-544) | the admin group, members = the users in it (+ Domain Admins implicitly on a joined machine, read-only, as on Windows) |
 | Users (S-1-5-32-545) | every local account and Authenticated Users: computed, membership not editable |
 | Guests, Power Users, Backup Operators, Replicator, custom | none in phase 1: the node lists Administrators and Users, the rest are absent |
-| user rename | AccountsService `SetUserName`; the map keeps the SID across a rename (`wex-accounts` rename rule) |
+| user rename | AccountsService `SetUserName`; the map keeps the SID across a rename: the helper leaves `wex-accounts` a note first (`E1_S4_ACCOUNTS_MAP.md`, BXSRV-51) |
 
 A user's SID in `NetUserGetInfo` level 23 and in the snap-in comes from the accounts map through the lookup the server
 already offers (`LookupAccountName`), so it is the same SID the token has. `netapi32` never makes one.
@@ -304,8 +304,11 @@ those rules without reading them too, which would be a second copy.
 | set full name | elevated administrator | as above | `SetRealName` |
 | lock / unlock | elevated administrator | not the last administrator when locking; not the caller | `SetLocked` |
 | set account type | elevated administrator | not removing the last administrator or RID 500's | `SetAccountType` |
-| set password (hash) | elevated administrator | hash form (U2); the account in range | `SetPassword` |
+| set password (hash[, disabled or enabled]) | elevated administrator | hash form (U2); the account in range; with the state also the rules of lock, all before anything is changed | `SetPassword` (for a disabled account the hash with its `!`, in one write), then `SetLocked` when the state changes; `WEXA_PASSWORD_ONLY` when only that fails |
 | start the map sync | elevated administrator | none beyond the verdict | systemd1 `StartUnit("wex-accounts-sync.service", "replace")` |
+
+**Time (BXSRV-52):** the server waits 15 s for an answer. The helper gives each operation 11 s, with the peer check and everything it waits for, and 3 s more to take
+back an unfinished account. It begins no change with less than 2 s left, or for a request whose caller has gone while it waited behind another one.
 
 **Serialization (U6):** the helper handles one request at a time, start to end, so the last-administrator check and the
 change cannot race (the service also serializes; the helper is the last line). **Statuses:** a small table the service maps
