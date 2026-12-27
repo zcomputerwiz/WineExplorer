@@ -9458,7 +9458,9 @@ grep -q 'end=eof' <<<"$OUT" && grep -q 'a malformed frame from the service' "$JB
 ok st_journal_lost_cursor_gives_a_gap_and_bad_frames_close
 # the service reconnects (it replaced the test clients) and resumes from its stored cursor: no duplicate, new events
 N=$(grep -c "serving session 0's EventLog service" "$JB/bridge.log")
-s0_wine sc stop EventLog >/dev/null || true; sleep 2; s0_wine sc start EventLog >/dev/null || true
+s0_wine sc stop EventLog >/dev/null || true
+s0_svc_wait s0_wine EventLog STOPPED || jfail "journal: EventLog did not stop before restart"
+s0_wine sc start EventLog >/dev/null || true
 jserving $((N + 1)) || jfail "journal: the restarted service did not connect again"
 systemd-run --quiet --unit=wexj-after-$R -p Type=oneshot -p 'Description=WexJ After Restart' /bin/false 2>/dev/null || true
 want System 'id=7000 .*first=WexJ After Restart' || jfail "journal: no event after the service's restart"
@@ -9483,7 +9485,9 @@ grep -q 'first=WexJ Start Test' <<<"$JSYS" && [ -n "$JLIN" ] ||
 OUT="$(as_wine "$STD" "$ROOT/probes/evp64.exe" forgecursor System 'Linux Kernel' 4)"
 grep -q '^forgecursor=0' <<<"$OUT" || { echo "$OUT" >&2; jfail "journal: the standard user's forged cursor record was not written"; }
 N=$(grep -c "serving session 0's EventLog service" "$JB/bridge.log")
-s0_wine sc stop EventLog >/dev/null || true; sleep 2; s0_wine sc start EventLog >/dev/null || true
+s0_wine sc stop EventLog >/dev/null || true
+s0_svc_wait s0_wine EventLog STOPPED || jfail "journal: EventLog did not stop before restart (forged cursor)"
+s0_wine sc start EventLog >/dev/null || true
 jserving $((N + 1)) || jfail "journal: the restarted service did not connect again (forged cursor)"
 systemd-run --quiet --unit=wexj-forged-$R -p Type=oneshot -p 'Description=WexJ After Forgery' /bin/false 2>/dev/null || true
 want System 'id=7000 .*first=WexJ After Forgery' || jfail "journal: no event after the restart (forged cursor)"
@@ -9504,7 +9508,9 @@ systemd-run --quiet --unit=wexj-window-$R -p Restart=on-failure -p RestartSec=12
 sleep 3   # the failure is read: its pending waits 2 s plus the restart delay
 JBEFORE="$(jrows)"
 N=$(grep -c "serving session 0's EventLog service" "$JB/bridge.log")
-s0_wine sc stop EventLog >/dev/null || true; sleep 2; s0_wine sc start EventLog >/dev/null || true
+s0_wine sc stop EventLog >/dev/null || true
+s0_svc_wait s0_wine EventLog STOPPED || jfail "journal: EventLog did not stop before restart (lookahead)"
+s0_wine sc start EventLog >/dev/null || true
 jserving $((N + 1)) || jfail "journal: the restarted service did not connect again (lookahead)"
 want System 'id=7031 .*first=WexJ Window Test' || wantlong System 'id=7031 .*first=WexJ Window Test' ||
     jfail "journal: no 7031 for the unit restarted during the service's restart"
@@ -9557,8 +9563,9 @@ sleep 1
 EOF
 chmod 0755 "$JB/flood.sh"
 systemd-run --quiet --unit=wexj-flood-$R -p Type=oneshot /bin/sh "$JB/flood.sh" || true
-sleep 3
-NF=$(jevs read Linux | grep -c 'source=WexJ Flood')
+jflood_ready() { NF=$(jevs read Linux | grep -c 'source=WexJ Flood' || true); [ "${NF:-0}" -ge 40 ]; }
+until_true 60 jflood_ready || true
+NF=$(jevs read Linux | grep -c 'source=WexJ Flood' || true)
 [ "$NF" -ge 40 ] && [ "$NF" -le 60 ] || jfail "journal: the flood stored $NF records (the limit's burst is 50)"
 wantlong System "id=5 type=2 source=Linux Kernel strings=3 first=wexj-flood-$R.service all=wexj-flood-$R.service|WexJ Flood|" ||
     jfail "journal: no notice of the dropped entries"
