@@ -40,9 +40,16 @@ typedef struct {
     char name[32];
     uint64_t mb;
     time_t made;
+    uint64_t inode;
 } PreviousSystem;
-size_t list_previous_systems(const char *root, PreviousSystem *systems, size_t max);
-bool delete_previous_system(const char *root, const char *name);
+/* The first of systems, so many as known, are from a list before this one: their sizes are not added up again. */
+size_t list_previous_systems(const char *root, PreviousSystem *systems, size_t known, size_t max);
+typedef enum {
+    DELETE_DONE,
+    DELETE_INCOMPLETE,     /* something in it could not be removed */
+    DELETE_OTHER_FOLDER    /* it is not the one of the list any more: nothing was removed */
+} DeleteResult;
+DeleteResult delete_previous_system(const char *root, const PreviousSystem *system);
 
 /* Free room on the partition, and how much Setup needs beside the old system: the files of the layout, and what a new system fills in
  * its first days. Counted as free: a swap file of the old system, since Setup makes its own in its place, and what an interrupted copy

@@ -138,21 +138,30 @@ static bool remove_names(int dir, int top, int depth, unsigned *deep)
     return ok;
 }
 
+/* the open folder with all that is in it, called name in dir */
+static bool remove_open(int fd, int dir, const char *name)
+{
+    unsigned deep = 0, before;
+    bool ok;
+
+    do {
+        before = deep;
+        ok = remove_names(fd, fd, 0, &deep);
+    } while (ok && deep != before);
+    return ok && !unlinkat(dir, name, AT_REMOVEDIR);
+}
+
 /* name and all that is in it: links are removed and not followed, another file system stays, and then the folder does, too (false) */
 static bool remove_tree(int dir, const char *name)
 {
-    unsigned deep = 0, before;
     bool ok;
     int fd;
 
     if (!unlinkat(dir, name, 0) || errno == ENOENT) return true;
     if (errno != EISDIR || (fd = open_inside(dir, name)) < 0) return false;
-    do {
-        before = deep;
-        ok = remove_names(fd, fd, 0, &deep);
-    } while (ok && deep != before);
+    ok = remove_open(fd, dir, name);
     close(fd);
-    return ok && !unlinkat(dir, name, AT_REMOVEDIR);
+    return ok;
 }
 
 /* the room that a folder's removal gives back, in bytes; what has another name elsewhere gives none */
@@ -453,44 +462,71 @@ bool finish_copy(const char *root)
     return ok;
 }
 
-/* when the folder was made; its other times change with what is done to it */
-static time_t made_at(int dir, const char *name)
+/* which folder it is: its inode, and when it was made (its other times change with what is done to it) */
+static bool identify(int fd, PreviousSystem *system)
 {
     struct statx st;
 
-    if (statx(dir, name, AT_SYMLINK_NOFOLLOW, STATX_BTIME | STATX_MTIME, &st)) return 0;
-    return st.stx_mask & STATX_BTIME ? st.stx_btime.tv_sec : st.stx_mtime.tv_sec;
+    if (statx(fd, "", AT_EMPTY_PATH, STATX_INO | STATX_BTIME | STATX_MTIME, &st)) return false;
+    system->inode = st.stx_ino;
+    system->made = st.stx_mask & STATX_BTIME ? st.stx_btime.tv_sec : st.stx_mtime.tv_sec;
+    return true;
 }
 
-size_t list_previous_systems(const char *root, PreviousSystem *systems, size_t max)
+static bool same_folder(const PreviousSystem *a, const PreviousSystem *b)
 {
-    int fd = open(root, O_RDONLY | O_DIRECTORY);
+    return !strcmp(a->name, b->name) && a->inode == b->inode && a->made == b->made;
+}
+
+size_t list_previous_systems(const char *root, PreviousSystem *systems, size_t known, size_t max)
+{
+    int fd = open(root, O_RDONLY | O_DIRECTORY), folder;
+    PreviousSystem *before = known ? malloc(known * sizeof(*before)) : NULL;
     size_t count = 0;
 
+    if (!before) known = 0;
+    else memcpy(before, systems, known * sizeof(*before));
     for (int n = 1; fd >= 0 && n <= 1000 && count < max; ++n) {
-        PreviousSystem *system = &systems[count];
+        PreviousSystem system = { 0 };
+        size_t i = 0;
+        bool ok;
 
-        if (n == 1) strcpy(system->name, "previous-system");
-        else snprintf(system->name, sizeof(system->name), "previous-system.%d", n);
-        if (!is_folder(fd, system->name)) continue;
-        system->mb = tree_size(fd, system->name, 0) >> 20;
-        system->made = made_at(fd, system->name);
-        ++count;
+        if (n == 1) strcpy(system.name, "previous-system");
+        else snprintf(system.name, sizeof(system.name), "previous-system.%d", n);
+        if ((folder = open_inside(fd, system.name)) < 0) continue;
+        ok = identify(folder, &system);
+        close(folder);
+        if (!ok) continue;
+        while (i < known && !same_folder(&before[i], &system)) ++i;
+        if (i < known) system.mb = before[i].mb;
+        else {
+            step(system.name);
+            system.mb = tree_size(fd, system.name, 0) >> 20;
+        }
+        systems[count++] = system;
     }
     if (fd >= 0) close(fd);
+    free(before);
     return count;
 }
 
-bool delete_previous_system(const char *root, const char *name)
+DeleteResult delete_previous_system(const char *root, const PreviousSystem *system)
 {
-    int fd = open(root, O_RDONLY | O_DIRECTORY);
-    bool ok = fd >= 0 && is_previous(name) && is_folder(fd, name) && remove_tree(fd, name);
+    int fd = open(root, O_RDONLY | O_DIRECTORY), folder = -1;
+    DeleteResult result = DELETE_INCOMPLETE;
+    PreviousSystem now = *system;
 
+    if (fd >= 0 && is_previous(system->name)) {
+        /* the list is from the time before the journal was read: what is open here is compared, and that is removed */
+        if ((folder = open_inside(fd, system->name)) < 0 || !identify(folder, &now) || !same_folder(system, &now)) result = DELETE_OTHER_FOLDER;
+        else if (remove_open(folder, fd, system->name)) result = DELETE_DONE;
+    }
+    if (folder >= 0) close(folder);
     if (fd >= 0) {
         syncfs(fd);
         close(fd);
     }
-    return ok;
+    return result;
 }
 
 static int open_old_swapfile(int root, struct stat *st)

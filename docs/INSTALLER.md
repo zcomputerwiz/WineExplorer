@@ -157,7 +157,8 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
       its room counts as free. A cut between the renames, or after them, leaves something that the next Setup moves aside like any old system.
     - Both systems need room: the files of `layout.inf` and 8960 MB. Setup says how much there is and how much it needs, at this screen and once
       more before it moves anything, and does not begin without it. When there are `/previous-system` folders of earlier installations, it names them with size
-      and date and can delete one at a time, after a question of its own whose default is to keep it. The partition is mounted read-only until then. An
+      and date and can delete one at a time, after a question of its own whose default is to keep it. The partition is mounted read-only until then, and the folder is
+      compared with the listed one (inode and date) before anything in it goes. An
       unattended Setup deletes nothing and ends with the message. Links are not followed and other file systems not entered in anything that Setup deletes.
     - The new system gives its account numbers anew. So each folder in `/home` becomes root's, 0700 (the folder itself only), and
       `/home/.previous-owners` keeps the numbers. Files that lie in `/home` itself become root's, 0600; links there go to `/previous-system/home`. `/home/administrator`, which

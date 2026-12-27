@@ -1679,12 +1679,13 @@ static bool screen_delete_previous(const PreviousSystem *system, const char *mad
 static SetupStage screen_room_for_two_systems(const SetupState *state)
 {
     int selection = 0;
+    PreviousSystem systems[8];
+    size_t count = 0;
 
     while (1) {
         uint64_t free_mb = 0, need_mb = 0;
-        PreviousSystem systems[8];
         char line1[128], line2[128], made[8][16];
-        size_t count = 0;
+        DeleteResult result = DELETE_INCOMPLETE;
         bool known;
         int ch = 0;
 
@@ -1696,9 +1697,13 @@ static SetupStage screen_room_for_two_systems(const SetupState *state)
             snprintf(line1, sizeof(line1), "Setup was unable to mount the target partition: %s", state->target_part);
             return screen_cannot(line1, NULL, !state->unattended);
         }
+        /* both can take minutes on a slow disk: this one adds up what an interrupted copy has left */
+        ui_draw_status("Looking at the free space of the partition...");
         known = room_beside_previous_system("/target", find_layout(), &free_mb, &need_mb);
-        if (known && free_mb < need_mb && !state->unattended)
-            count = list_previous_systems("/target", systems, sizeof(systems) / sizeof(systems[0]));
+        if (known && free_mb < need_mb && !state->unattended) {
+            ui_draw_status("Looking at the folders of earlier systems...");
+            count = list_previous_systems("/target", systems, count, sizeof(systems) / sizeof(systems[0]));
+        }
         system("umount /target >/dev/null 2>&1");
         if (!known) return screen_cannot("Setup could not find out how much free space the partition has.", NULL, !state->unattended);
         if (free_mb >= need_mb) return STAGE_COPY;
@@ -1735,9 +1740,13 @@ static SetupStage screen_room_for_two_systems(const SetupState *state)
         }
         if (!screen_delete_previous(&systems[selection], made[selection])) continue;
         ui_draw_status("Deleting the folder...");
-        known = mount_target(state->target_part, "/target") && delete_previous_system("/target", systems[selection].name);
+        if (mount_target(state->target_part, "/target")) result = delete_previous_system("/target", &systems[selection]);
         system("umount /target >/dev/null 2>&1");
-        if (!known) {
+        if (result == DELETE_OTHER_FOLDER) {
+            snprintf(line1, sizeof(line1), "The folder /%s is not the one that was listed.", systems[selection].name);
+            return screen_cannot(line1, "Setup has deleted nothing.", true);
+        }
+        if (result != DELETE_DONE) {
             snprintf(line1, sizeof(line1), "Setup could not delete all files in the folder /%s.", systems[selection].name);
             return screen_cannot(line1, NULL, true);
         }

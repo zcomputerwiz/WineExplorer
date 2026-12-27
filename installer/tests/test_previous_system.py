@@ -22,9 +22,11 @@ DRIVER = r"""
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 static int until;
 static void cut(const char *what) { if (!until--) { printf("%s\n", what); fflush(stdout); _exit(9); } }
+static void measured(const char *what) { printf("measured %s\n", what); }
 int main(int argc, char **argv)
 {
     uint64_t have, need;
@@ -39,14 +41,35 @@ int main(int argc, char **argv)
         if (argc > 3) { until = atoi(argv[3]); previous_system_step = cut; }
         return !publish_new_system(argv[2]);
     }
-    if (!strcmp(argv[1], "list")) {
-        PreviousSystem systems[8];
-        size_t count = list_previous_systems(argv[2], systems, 8);
-        for (size_t i = 0; i < count; ++i)
-            printf("%s %llu %lld\n", systems[i].name, (unsigned long long)systems[i].mb, (long long)systems[i].made);
+    if (!strcmp(argv[1], "list") || !strcmp(argv[1], "delete")) {
+        PreviousSystem systems[8], wanted = { 0 };
+        size_t count = list_previous_systems(argv[2], systems, 0, 8), i;
+        struct stat st;
+        char from[512], to[512];
+
+        for (i = 0; i < count; ++i) {
+            if (!strcmp(argv[1], "list")) printf("%s %llu %lld\n", systems[i].name, (unsigned long long)systems[i].mb, (long long)systems[i].made);
+            else if (!strcmp(systems[i].name, argv[3])) wanted = systems[i];
+        }
+        if (!strcmp(argv[1], "list")) return 0;
+        snprintf(from, sizeof(from), "%s/%s", argv[2], argv[3]);
+        if (!wanted.name[0] && !stat(from, &st)) wanted.inode = st.st_ino;   /* none of the list: no reason but its name */
+        snprintf(wanted.name, sizeof(wanted.name), "%s", argv[3]);
+        if (argc > 4) {   /* another folder has the name now */
+            snprintf(to, sizeof(to), "%s/moved", argv[2]);
+            if (rename(from, to)) return 7;
+            snprintf(to, sizeof(to), "%s/%s", argv[2], argv[4]);
+            if (rename(to, from)) return 7;
+        }
+        i = delete_previous_system(argv[2], &wanted);
+        if (argc > 4) return i == DELETE_OTHER_FOLDER ? 5 : 6;
+        if (i != DELETE_DONE) return 1;
+        /* the list again */
+        previous_system_step = measured;
+        count = list_previous_systems(argv[2], systems, count, 8);
+        for (i = 0; i < count; ++i) printf("%s %llu\n", systems[i].name, (unsigned long long)systems[i].mb);
         return 0;
     }
-    if (!strcmp(argv[1], "delete")) return !delete_previous_system(argv[2], argv[3]);
     if (!strcmp(argv[1], "finish")) return !finish_copy(argv[2]);
     if (!strcmp(argv[1], "swap")) return !remove_old_swapfile(argv[2]);
     if (strcmp(argv[1], "room") || !room_beside_previous_system(argv[2], argv[3], &have, &need)) return 1;
@@ -340,6 +363,16 @@ class PreviousSystemTests(unittest.TestCase):
         self.assertEqual(self.run_driver("unpart").returncode, 0)
         self.assertEqual(os.listdir(self.root), ["home"])
 
+    def test_a_folder_that_is_another_one_now(self):
+        """the list was made before the journal was read"""
+        for name in ("previous-system", "previous-system.2", "previous-system.3"):
+            write(self.root / name / "srv/letter", name)
+        self.assertEqual(self.run_driver("delete", "previous-system.2", "previous-system.3").returncode, 5)
+        self.assertEqual((self.root / "previous-system.2/srv/letter").read_text(), "previous-system.3")
+        self.assertEqual((self.root / "moved/srv/letter").read_text(), "previous-system.2")
+        self.assertEqual(self.run_driver("delete", "previous-system.2").returncode, 0)
+        self.assertEqual(sorted(os.listdir(self.root)), ["moved", "previous-system"])
+
     def test_the_folders_that_can_be_deleted(self):
         before = int(time.time())
         for name in ("previous-system", "previous-system.3", "previous-system.12", "previous-system.part", "previous-systems", "new-system.part"):
@@ -356,7 +389,8 @@ class PreviousSystemTests(unittest.TestCase):
         for name in ("previous-system.part", "previous-system.2", "previous-system.4", "previous-system.", "previous-systems", "home", "..",
                      "previous-system/srv", "previous-system.99"):
             self.assertEqual(self.run_driver("delete", name).returncode, 1, name)
-        self.assertEqual(self.run_driver("delete", "previous-system.3").returncode, 0)
+        result = self.run_driver("delete", "previous-system.3")
+        self.assertEqual((result.returncode, result.stdout), (0, "previous-system 3\nprevious-system.12 3\n"))   # none is measured again
         self.assertEqual(sorted(os.listdir(self.root)), sorted(["previous-system", "previous-system.12", "previous-system.part", "previous-systems",
                          "new-system.part", "previous-system.2", "previous-system.4", "home", "twice"]))
         self.assertEqual((self.root / "previous-system/srv/film").stat().st_size, 3 << 20)

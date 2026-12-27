@@ -55,8 +55,10 @@ static void fake_print(int y, int x, const char *format, ...)
     vsnprintf(message + len, sizeof(message) - len, format, args);
     va_end(args);
 }
+static const char *last_status = "";
 static void fake_status(const char *text)
 {
+    last_status = text;
     if (really) return;
     if (!strncmp(text, "Reading installation layout", 27) || strstr(text, "installing the start-up files")) longjmp(copying, 1);
 }
@@ -68,6 +70,8 @@ static bool room, movable, moved_before_efi;
 static PreviousSystem folders[3];      /* the folders of earlier systems */
 static size_t folder_count, room_after;   /* there is room when so few are left */
 static int listed;
+static size_t known_before;             /* what the second list was given */
+static bool other_folder;
 static bool fake_room(uint64_t *free_mb, uint64_t *need_mb)
 {
     if (!mounted) wrong_mount = true;
@@ -76,28 +80,31 @@ static bool fake_room(uint64_t *free_mb, uint64_t *need_mb)
     return true;
 }
 static bool fake_aside(void) { moved_before_efi = !efi_first; return really ? put_previous_system_aside("/target") : movable; }
-static size_t fake_list(PreviousSystem *systems)
+static size_t fake_list(PreviousSystem *systems, size_t known)
 {
+    if (!strstr(last_status, "folders of earlier systems")) wrong_mount = true;
+    if (listed) known_before = known;
     ++listed;
     if (!read_only) wrong_mount = true;
     memcpy(systems, folders, folder_count * sizeof(*folders));
     return folder_count;
 }
-static bool fake_delete(const char *name)
+static DeleteResult fake_delete(const char *name)
 {
+    if (other_folder) return DELETE_OTHER_FOLDER;
     if (read_only || !mounted) wrong_mount = true;
     for (size_t i = 0; i < folder_count; ++i)
         if (!strcmp(folders[i].name, name)) {
             memmove(folders + i, folders + i + 1, (--folder_count - i) * sizeof(*folders));
-            return true;
+            return DELETE_DONE;
         }
-    return false;
+    return DELETE_INCOMPLETE;
 }
 #define room_beside_previous_system(root, layout, have, need) fake_room(have, need)
 #define put_previous_system_aside(root) fake_aside()
 #define remove_old_swapfile(root) ((void)0)
-#define list_previous_systems(root, systems, max) fake_list(systems)
-#define delete_previous_system(root, name) fake_delete(name)
+#define list_previous_systems(root, systems, known, max) fake_list(systems, known)
+#define delete_previous_system(root, system) fake_delete((system)->name)
 #define remove_new_system_part(root) (!really || remove_new_system_part(root))
 #define start_new_system(root) (!really || start_new_system(root))
 
@@ -202,8 +209,8 @@ static int check_folders(const char *name, const int *pressed, bool unattended, 
     listed = 0;
     folder_count = 2;
     room_after = enough;
-    folders[0] = (PreviousSystem){ "previous-system", 1234, 1767268800 };      /* 2026-01-01, noon */
-    folders[1] = (PreviousSystem){ "previous-system.3", 777, 1798804800 };     /* 2027-01-01 */
+    folders[0] = (PreviousSystem){ "previous-system", 1234, 1767268800, 1 };      /* 2026-01-01, noon */
+    folders[1] = (PreviousSystem){ "previous-system.3", 777, 1798804800, 2 };     /* 2027-01-01 */
     keys = pressed;
     stage = screen_room_for_two_systems(&state);
     keys = NULL;
@@ -244,6 +251,10 @@ int main(int argc, char **argv)
     failed |= check_folders("ESC keeps it, too", escape, false, 1, STAGE_QUIT, "previous-system previous-system.3 ", "1234 MB, made on 2026-01-01");
     failed |= check_folders("the second one, and the room is still too small", second, false, 0, STAGE_QUIT, "previous-system ",
                             "delete the folder /previous-system.3");
+    if (known_before != 2) failed |= !!puts("FAIL the second list does not get the sizes of the first");
+    other_folder = true;
+    failed |= check_folders("another folder has the name", first, false, 1, STAGE_QUIT, "previous-system previous-system.3 ", "is not the one that was listed");
+    other_folder = false;
     failed |= check_folders("the first one, and there is room", first, false, 1, STAGE_COPY, "previous-system.3 ", "lost for good");
     failed |= check_folders("ENTER leads to the partitions", back, false, 0, STAGE_PARTITION, "previous-system previous-system.3 ", "7000 MB");
     failed |= check_folders("an unattended Setup ends", back, true, 1, STAGE_QUIT, "previous-system previous-system.3 ", "Setup cannot continue");
