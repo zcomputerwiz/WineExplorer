@@ -2695,6 +2695,7 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
 
     case WM_THEMECHANGED:
         /* the icon packs belong to the theme: reload them everywhere */
+        composition_follow_theme();
         theme_reload();
         theme_sync_colors();
         shellres_reset();

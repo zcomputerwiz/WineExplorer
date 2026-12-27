@@ -58,7 +58,8 @@ static BOOL shell_mode;   /* WineExplorer interactive shell: taskbar, Start menu
 static HWND shell_desktop;
 static HWINEVENTHOOK composition_shadow_hook;
 extern BOOL dwm_composition_start(void);
-extern BOOL dwm_bridge_stop(void);
+static BOOL composition_running;
+extern BOOL dwm_bridge_stop( BOOL clear );
 extern BOOL dwm_clock_stop(void);
 
 /* The class shadow (CS_DROPSHADOW) through the backend-neutral WexWmSetClassShadow. Under Wayland the surface may not
@@ -1365,10 +1366,7 @@ BOOL WINAPI WexShellStart(DWORD version, HWND hwnd, UINT width, UINT height,
             desktop_view_create( hwnd, width, height );
             uac_agent_start();
             linux_windows_start();
-            if (dwm_composition_start())
-                composition_shadow_hook = SetWinEventHook( EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE,
-                                                           NULL, composition_shadow_event, 0, 0,
-                                                           WINEVENT_OUTOFCONTEXT );
+            composition_follow_theme();
             shellfolder_link_media_folders();
 
     if (wex_safe_mode()) safe_mode_message();
@@ -1377,15 +1375,44 @@ BOOL WINAPI WexShellStart(DWORD version, HWND hwnd, UINT width, UINT height,
     return TRUE;
 }
 
-void WINAPI WexShellStop(void)
+static BOOL composition_stop( BOOL clear )
 {
-    if (!dwm_bridge_stop() || !dwm_clock_stop())
+    if (!dwm_bridge_stop( clear ) || !dwm_clock_stop())
     {
         WARN( "DWM shutdown incomplete; retaining compositor resources\n" );
-        return;
+        return FALSE;
     }
-    if (composition_shadow_hook) UnhookWinEvent(composition_shadow_hook);
-    WexCompositionSetEnabled(FALSE);
+    if (composition_shadow_hook) UnhookWinEvent( composition_shadow_hook );
+    composition_shadow_hook = NULL;
+    WexCompositionSetEnabled( FALSE );
+    composition_running = FALSE;
+    return TRUE;
+}
+
+/* Composition as the theme wants it (theme_engine.c): at the start of the shell, and after another theme or a change of the
+ * box "Use desktop effects". On the thread of the desktop and the taskbar, whose messages the hook needs. */
+void composition_follow_theme(void)
+{
+    static BOOL started;
+    DWORD value = 0, size = sizeof(value);
+    BOOL on, was = composition_running;
+
+    RegGetValueW( HKEY_CURRENT_USER, L"Software\\WineExplorer\\Shell", L"Composition", RRF_RT_REG_DWORD, NULL, &value, &size );
+    on = value == 1;
+    if (on == was) { started = TRUE; return; }
+    if (!on) composition_stop( TRUE );
+    else if (shell_desktop) SendMessageW( shell_desktop, WM_THEMECHANGED, 0, 0 );  /* the desktop starts the broker (dwm.exe) */
+    if (on && (composition_running = dwm_composition_start()))
+        composition_shadow_hook = SetWinEventHook( EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE, NULL, composition_shadow_event, 0, 0,
+                                                   WINEVENT_OUTOFCONTEXT );
+    if (started && composition_running != was) SendNotifyMessageW( HWND_BROADCAST, WM_DWMCOMPOSITIONCHANGED, 0, 0 );
+    started = TRUE;
+    TRACE( "composition %d, asked for %d\n", composition_running, on );
+}
+
+void WINAPI WexShellStop(void)
+{
+    if (!composition_stop( FALSE )) return;
     linux_windows_stop();
     if (shell_desktop && desktop_orig_wndproc)
         SetWindowLongPtrW(shell_desktop, GWLP_WNDPROC, (LONG_PTR)desktop_orig_wndproc);

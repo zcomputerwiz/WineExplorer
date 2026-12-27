@@ -39,6 +39,7 @@
 
 extern void manage_desktop( WCHAR *arg );
 extern void initialize_systray( BOOL using_root, BOOL enable_shell, BOOL show_systray, BOOL no_tray_items );
+extern void composition_follow_theme(void);
 extern void initialize_appbar(void);
 extern void appbar_publish_reservation(HWND hwnd, UINT edge, UINT size);
 extern void appbar_taskbar_placed( const RECT *rect, BOOL reserves );

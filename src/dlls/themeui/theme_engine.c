@@ -390,19 +390,67 @@ static void apply_registry_sections(const WCHAR *path)
     HeapFree(GetProcessHeap(), 0, sections);
 }
 
+static int theme_high_contrast(const WCHAR *path);
+
+/* [WineExplorer] FrameStyle: "aero"/"1" = Vista/7 glass; "flat8"/"2" = opaque accent; "modern"/"0" = Windows 10/11.
+ * A theme without one keeps the frames of its visual style, or Classic's, as XP's themes do: 3. */
+static DWORD theme_frame_style(const WCHAR *path)
+{
+    WCHAR value[64];
+
+    GetPrivateProfileStringW(L"WineExplorer", L"FrameStyle", L"", value, ARRAY_SIZE(value), path);
+    if (!wcsicmp(value, L"aero") || !wcscmp(value, L"1")) return 1;
+    if (!wcsicmp(value, L"flat8") || !wcscmp(value, L"2")) return 2;
+    if (!wcsicmp(value, L"modern") || !wcscmp(value, L"0")) return 0;
+    return 3;
+}
+
+/* The desktop effects (OS-40): glass, shadows, frames and live previews come with a theme that has frames of its own (Aero,
+ * Fluent), and go with one that has not (Luna, Classic, high contrast), so that those look as on Windows XP. The user can do
+ * without them (DesktopEffects, the box in Display Properties). Off means that the values are gone, not 0: programs then get
+ * the answers that they had before there were effects. */
+static const WCHAR shell_key[] = L"Software\\WineExplorer\\Shell";
+static const WCHAR *const effect_values[] =
+{
+    L"DwmService", L"DwmAlpha", L"DwmFrameEffects", L"DwmMaterials", L"TaskbarThumbnails", L"AltTabThumbnails", L"TaskbarPeek",
+    L"Composition"
+};
+
+static BOOL effects_allowed(void)
+{
+    DWORD value = 1, size = sizeof(value);
+
+    return RegGetValueW(HKEY_CURRENT_USER, shell_key, L"DesktopEffects", RRF_RT_REG_DWORD, NULL, &value, &size) || value;
+}
+
+static BOOL composition_set(void)
+{
+    DWORD value, size = sizeof(value);
+
+    return !RegGetValueW(HKEY_CURRENT_USER, shell_key, L"Composition", RRF_RT_REG_DWORD, NULL, &value, &size);
+}
+
+static void apply_desktop_effects(const WCHAR *path)
+{
+    BOOL on = theme_frame_style(path) != 3 && !theme_high_contrast(path) && effects_allowed();
+    DWORD one = 1;
+    int i;
+
+    for (i = 0; i < ARRAY_SIZE(effect_values); i++)
+    {
+        if (on) RegSetKeyValueW(HKEY_CURRENT_USER, shell_key, effect_values[i], REG_DWORD, &one, sizeof(one));
+        else RegDeleteKeyValueW(HKEY_CURRENT_USER, shell_key, effect_values[i]);
+    }
+}
+
 /* DWM frame style and colorization from the theme file (DWM P13) */
 static void apply_dwm_settings(const WCHAR *path)
 {
     WCHAR value[64];
-    DWORD frame_style = 3;
+    DWORD frame_style = theme_frame_style(path);
     HKEY key;
 
-    /* [WineExplorer] FrameStyle: "aero"/"1" = Vista/7 glass; "flat8"/"2" = opaque accent; "modern"/"0" = Windows 10/11.
-     * A theme without one keeps the frames of its visual style, or Classic's, as XP's themes do. */
-    GetPrivateProfileStringW(L"WineExplorer", L"FrameStyle", L"", value, sizeof(value)/sizeof(WCHAR), path);
-    if (!wcsicmp(value, L"aero") || !wcscmp(value, L"1")) frame_style = 1;
-    else if (!wcsicmp(value, L"flat8") || !wcscmp(value, L"2")) frame_style = 2;
-    else if (!wcsicmp(value, L"modern") || !wcscmp(value, L"0")) frame_style = 0;
+    apply_desktop_effects(path);
     if (!RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\WineExplorer\\Shell", 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL))
     {
         RegSetValueExW(key, L"DwmFrameStyle", 0, REG_DWORD, (const BYTE *)&frame_style, sizeof(frame_style));
@@ -701,12 +749,42 @@ void theme_get_current(THEME_CONFIG *config)
     *config = current_theme;
 }
 
+/* the taskbar reloads the shell and turns composition itself on or off */
+static void announce_theme(void)
+{
+    HWND tray;
+
+    if ((tray = FindWindowW(L"Shell_TrayWnd", NULL))) PostMessageW(tray, WM_THEMECHANGED, 0, 0);
+}
+
+/* Whether the theme in use has desktop effects; *on is the user's choice. */
+BOOL theme_get_desktop_effects(BOOL *on)
+{
+    WCHAR path[MAX_PATH];
+
+    *on = effects_allowed();
+    read_current_theme(path);
+    return path[0] && theme_frame_style(path) != 3 && !theme_high_contrast(path);
+}
+
+void theme_set_desktop_effects(BOOL on)
+{
+    WCHAR path[MAX_PATH];
+    DWORD value = !!on;
+
+    RegSetKeyValueW(HKEY_CURRENT_USER, shell_key, L"DesktopEffects", REG_DWORD, &value, sizeof(value));
+    read_current_theme(path);
+    if (!path[0]) return;
+    apply_desktop_effects(path);
+    SendNotifyMessageW(HWND_BROADCAST, WM_THEMECHANGED, 0, 0);
+    announce_theme();
+}
+
 BOOL theme_apply_file(const WCHAR *path)
 {
     THEME_CONFIG config;
     WCHAR resolved[MAX_PATH];
     DWORD attrs;
-    HWND tray;
 
     if (!path || !*path) return FALSE;
     if (theme_resolve_path(path, resolved, MAX_PATH))
@@ -716,7 +794,7 @@ BOOL theme_apply_file(const WCHAR *path)
     if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY)) return FALSE;
     if (!theme_load_file(path, &config) || !theme_apply(&config)) return FALSE;
     /* Reload the shell after all registry sections and wallpaper are applied. */
-    if ((tray = FindWindowW(L"Shell_TrayWnd", NULL))) PostMessageW(tray, WM_THEMECHANGED, 0, 0);
+    announce_theme();
     return TRUE;
 }
 
@@ -848,7 +926,12 @@ void theme_reload(void)
 
 void theme_init(HWND hwnd_main)
 {
+    WCHAR path[MAX_PATH];
+
     main_window = hwnd_main;
+    /* a theme chosen before themes had effects; values that are there are left alone, also a 0 set by hand */
+    read_current_theme(path);
+    if (path[0] && !composition_set() && theme_frame_style(path) != 3) apply_desktop_effects(path);
     /* uxtheme already activated the visual style in this process */
     theme_reload();
 }
