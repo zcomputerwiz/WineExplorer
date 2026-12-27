@@ -789,6 +789,10 @@ DWORD WINAPI WexOobeReviewCancel( const char *op_id, char *err_buf, DWORD err_si
 #define WEX_AUDIO_PLAYBACK  0   /* playback devices */
 #define WEX_AUDIO_RECORDING 1   /* recording devices */
 #define WEX_AUDIO_STREAM    2   /* what the programs play (their own streams) */
+/* With one of the first two, for WexAudioList: also the sockets of the sound cards that are not in use and have something
+ * plugged in, such as HDMI beside the speakers. These have no volume. WexAudioSetDefault turns the card to such a one;
+ * it then has another name and index. */
+#define WEX_AUDIO_OTHER_PORTS 0x100
 
 #define WEX_AUDIO_LINE_OTHER      0
 #define WEX_AUDIO_LINE_MICROPHONE 1

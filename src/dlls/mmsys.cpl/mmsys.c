@@ -849,7 +849,7 @@ static void show_devices(HWND hwnd, struct device_combo *combo)
 {
     static WEX_AUDIO_ITEM items[MAX_DEVICES];
     HWND box = GetDlgItem(hwnd, combo->id);
-    DWORD count = list_devices(combo->kind, items), i, j, same;
+    DWORD count = list_devices(combo->kind | WEX_AUDIO_OTHER_PORTS, items), i, j, same;
     int sel = -1, chosen = -1;
     WCHAR name[256], text[270];
 
@@ -901,11 +901,14 @@ static void choose_device(HWND hwnd, struct device_combo *combo)
 
 static void apply_device(HWND hwnd, struct device_combo *combo)
 {
-    DWORD err = ERROR_NOT_FOUND, i;
+    static WEX_AUDIO_ITEM items[MAX_DEVICES];
+    DWORD err = ERROR_NOT_FOUND, count, i;
 
     if (!combo->chosen[0]) return;
-    for (i = 0; i < combo->count; i++)
-        if (!strcmp(combo->items[i].name, combo->chosen)) err = WexAudioSetDefault(combo->kind, combo->items[i].index);
+    /* as they are now: another port of a card for playback may just have made the recording devices anew */
+    count = list_devices(combo->kind | WEX_AUDIO_OTHER_PORTS, items);
+    for (i = 0; i < count; i++)
+        if (!strcmp(items[i].name, combo->chosen)) err = WexAudioSetDefault(combo->kind, items[i].index);
     combo->chosen[0] = 0;
     if (err) show_devices(hwnd, combo);   /* otherwise the server tells of the change */
 }
