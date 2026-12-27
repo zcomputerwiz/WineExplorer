@@ -1791,8 +1791,11 @@ grep -q '^hklm-read=PASS' <<<"$OUT" && { echo "$OUT" >&2; fail "HKLM read throug
 chown -R -h "$STD:" "$OTPL"; rm "/home/$STD/.wine"; mv "$OTPL" "/home/$STD/.wine"
 ok c2_home_prefix_of_another_account_is_refused
 # an unelevated administrator's own server (check_server_protected looks at the standard user's)
-probe "$ADM" 64 hold >/dev/null 2>&1 & AHOLD=$!; sleep 4
-APID="$(server_pid "$ADM")"; [ -n "$APID" ] || fail "no server of $ADM"
+rm -f "$ROOT/adm-hold.out"
+probe "$ADM" 64 hold >"$ROOT/adm-hold.out" 2>&1 & AHOLD=$!
+until_true 30 grep '^hold=ready' "$ROOT/adm-hold.out" >/dev/null ||
+    { cat "$ROOT/adm-hold.out" >&2; fail "hold probe of $ADM did not become ready (server_pid: [$(server_pid "$ADM")])"; }
+APID="$(server_pid "$ADM")"; [ -n "$APID" ] || { cat "$ROOT/adm-hold.out" >&2; fail "no server of $ADM"; }
 OUT="$(run_as "$ADM" python3 -I "$ROOT/ptrace_try.py" "$APID" 2>&1)" || fail "ptrace helper: $OUT"
 grep -q '^CONTROL_ATTACH 0 .*CONTROL_MEM 0' <<<"$OUT" && grep -qE '^TARGET_ATTACH -1 .*TARGET_MEM 13' <<<"$OUT" ||
     fail "the administrator can trace or read the own server: $OUT"
