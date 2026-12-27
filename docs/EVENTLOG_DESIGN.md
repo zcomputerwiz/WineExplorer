@@ -314,8 +314,8 @@ pipe protocol itself. Only `src/dlls/compmgmt/eventlog.c` knows that; when L2 is
 - **Clear with saving** uses `CLEAR` with the last record of the file (N6), after the file was flushed to the disk.
 - **Not there:** another computer (gray); parameter strings of messages (`%%n` with a `ParameterMessageFile`, which
   Windows' auditing uses); the chosen columns, added views and filters are forgotten when the console closes.
-- **Needed in Wine** (`loader/wine.inf.in`, `[MscFiles]`): `eventvwr.msc,"@%11%\mmc.exe,-5"`. Without it `eventvwr.exe` finds
-  no console. Useful there too: an `EventMessageFile` for the source `WexMsiServer`, whose events are now shown with "The
+- **In Wine since batch 1275** (`loader/wine.inf.in`, `[MscFiles]`): `eventvwr.msc,"@%11%\mmc.exe,-5"`. Without it `eventvwr.exe` found
+  no console (B405). Useful there too: an `EventMessageFile` for the source `WexMsiServer`, whose events are now shown with "The
   description ... cannot be found".
 - **Test:** `scripts/eventvwr-check.sh` with `scripts/eventvwr-drive.c`: the window driven from another process, against the
   EventLog service of a plain prefix.

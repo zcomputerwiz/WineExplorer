@@ -238,6 +238,18 @@ unshare -n bash -c '
         run_case link-to-link timeout 30 ./wine "$TOOLS/cases.exe" link-to-link "C:\\LinkLink"
     fi
 
+    if want named-folders; then
+        # B406: a folder that the desktop does not list, from the command line: no crash, and its name in the title
+        named() {
+            local p
+            timeout 25 ./wine explorer.exe "$1" >/dev/null 2>&1 & p=$!
+            for i in $(seq 20); do sleep 1; xwininfo -root -tree | grep -qF "\"$2\"" && { kill $p; return 0; }; done
+            echo "no window named $2"; xwininfo -root -tree | grep -F explorer.exe | head -5; kill $p 2>/dev/null; return 1
+        }
+        run_case named-folders named "::{2227A280-3AEA-1069-A2DE-08002B30309D}" "Printers and Faxes"
+        run_case named-folders named "::{7007ACC7-3202-11D1-AAD2-00805FC1270E}" "Network Connections"
+    fi
+
     if want dead-drive; then
         rm -f "$PFX/drv_freeze.log"
         run_case dead-drive env LD_PRELOAD="$TOOLS/ui-freeze-preload.so" \
