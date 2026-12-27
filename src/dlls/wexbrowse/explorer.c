@@ -427,6 +427,17 @@ static void set_folder_icons(HWND hwnd, const ITEMIDLIST *pidl)
         set_window_icon(hwnd, ICON_BIG, sfi.hIcon);
 }
 
+/* The image list keeps a name without a directory as a file of the current one. While an icon pack stands for shell32 that is not
+ * noticed, but when the theme with the pack is left the icon is not found there and the pack's stays. */
+int shell32_image(int id)
+{
+    WCHAR path[MAX_PATH];
+
+    if (!GetSystemDirectoryW(path, MAX_PATH - 13)) return -1;
+    lstrcatW(path, L"\\shell32.dll");
+    return Shell_GetCachedImageIndexW(path, -id, 0);
+}
+
 /* "Search Results" in the title, the address box and the window icon, like Windows' search folder */
 static void show_search_title(explorer_info *info)
 {
@@ -439,7 +450,7 @@ static void show_search_title(explorer_info *info)
     GetWindowsDirectoryW(srchui, MAX_PATH);
     lstrcatW(srchui, L"\\srchasst\\srchui.dll");
     if (GetFileAttributesW(srchui) != INVALID_FILE_ATTRIBUTES) image = Shell_GetCachedImageIndexW(srchui, -24000, 0);
-    if (image < 0) image = Shell_GetCachedImageIndexW(L"shell32.dll", -23, 0);
+    if (image < 0) image = shell32_image(23);
     SetWindowTextW(info->main_window, L"Search Results");
     item.iItem = -1;
     item.pszText = (WCHAR *)L"Search Results";
@@ -493,8 +504,20 @@ static void show_folder_title(explorer_info *info)
 /* the title, address and icon of what the window shows */
 static void show_title(explorer_info *info)
 {
+    const WCHAR *page;
+
     if (info->search && search_ui_results_visible(info->search)) show_search_title(info);
     else show_folder_title(info);
+    if (!search_ui_results_visible(info->search) && (page = categories_title(info)))
+    {
+        /* a category of the Control Panel, with the folder's icon */
+        COMBOBOXEXITEMW item = { CBEIF_TEXT };
+
+        item.iItem = -1;
+        item.pszText = (WCHAR *)page;
+        SendMessageW(info->path_box, CBEM_SETITEMW, 0, (LPARAM)&item);
+        SetWindowTextW(info->main_window, page);
+    }
 }
 
 static void relayout_window(explorer_info *info)
@@ -502,6 +525,20 @@ static void relayout_window(explorer_info *info)
     RECT rc;
     GetClientRect(info->main_window, &rc);
     browser_layout(info, rc.right, rc.bottom);
+}
+
+void browser_page_changed(explorer_info *info)
+{
+    show_title(info);
+    browser_update_ui(info);
+}
+
+void browser_view_choice_changed(explorer_info *info)
+{
+    categories_update(info, FALSE);
+    show_title(info);
+    relayout_window(info);
+    browser_update_ui(info);
 }
 
 /* The Search button: the Search Companion on the left, looking in the folder shown */
@@ -527,7 +564,7 @@ void browser_exit_search(explorer_info *info)
     if (!info->search) return;
     search_ui_destroy(info->search);
     info->search = NULL;
-    show_folder_title(info);
+    show_title(info);
     relayout_window(info);
     browser_update_ui(info);
 }
@@ -548,6 +585,7 @@ static HRESULT WINAPI IExplorerBrowserEventsImpl_fnOnNavigationComplete(IExplore
     ILFree(This->info->pidl);
     This->info->pidl = ILClone(pidl);
     watch_folder(This->info);
+    categories_update(This->info, TRUE);
     if (This->info->search_started)
     {
         /* opened as Search Results: the folder behind it is not shown */
@@ -569,7 +607,8 @@ static HRESULT WINAPI IExplorerBrowserEventsImpl_fnOnNavigationComplete(IExplore
         }
         else browser_exit_search(This->info);
     }
-    show_folder_title(This->info);
+    show_title(This->info);
+    relayout_window(This->info);   /* the categories come or go */
     browser_navigation_state(This->info, FALSE);
     browser_apply_folder_view(This->info);
     taskpane_set_watermark(This->info);
@@ -1011,6 +1050,9 @@ static LRESULT CALLBACK explorer_wnd_proc(HWND hwnd, UINT uMsg, WPARAM wParam, L
         browser = info->browser;
     switch(uMsg)
     {
+    case WM_SETFOCUS:
+        if (info && categories_take_focus(info)) return 0;
+        break;
     case WM_BROWSER_FOLDER_CHANGED:
         if (info)
         {
@@ -1045,6 +1087,7 @@ static LRESULT CALLBACK explorer_wnd_proc(HWND hwnd, UINT uMsg, WPARAM wParam, L
         info->view_window = NULL;
         search_ui_destroy(info->search);
         info->search = NULL;
+        categories_destroy(info);
         if(info->sw)
         {
             IShellWindows_Revoke(info->sw, info->sw_cookie);
@@ -1088,10 +1131,10 @@ static LRESULT CALLBACK explorer_wnd_proc(HWND hwnd, UINT uMsg, WPARAM wParam, L
         switch(GET_APPCOMMAND_LPARAM(lParam))
         {
             case APPCOMMAND_BROWSER_BACKWARD:
-                IExplorerBrowser_BrowseToObject(browser,NULL,SBSP_NAVIGATEBACK);
+                browser_command(info, BACK_BUTTON);
                 break;
             case APPCOMMAND_BROWSER_FORWARD:
-                IExplorerBrowser_BrowseToObject(browser,NULL,SBSP_NAVIGATEFORWARD);
+                browser_command(info, FORWARD_BUTTON);
                 break;
         }
         break;
@@ -1103,6 +1146,7 @@ static LRESULT CALLBACK explorer_wnd_proc(HWND hwnd, UINT uMsg, WPARAM wParam, L
         if (info && !wParam && (!lParam || !wcsicmp((const WCHAR *)lParam, L"ShellState") || !wcsicmp((const WCHAR *)lParam, L"Policy") ||
             !wcsicmp((const WCHAR *)lParam, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\IconUnderline")))
         {
+            categories_update(info, FALSE);   /* the policy, or "Use Windows classic folders" */
             show_title(info);
             browser_apply_folder_view(info);
             relayout_window(info);

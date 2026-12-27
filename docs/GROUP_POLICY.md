@@ -803,6 +803,10 @@ as applying; the rest of the "stored" ones (`NoChangeStartMenu`, `NoFolderOption
 `SHRestricted`. Checked by hand under Xvfb with the build tree (menu with and without `NoRun`, `NoClose`, `NoLogoff`,
 `NoFind`); there is no automated check yet, since the shell needs a desktop. The procedure is below.
 
+`ForceClassicControlPanel` (`src/dlls/wexbrowse/control_categories.c`; `CONTROL_PANEL.md`, "Which of the two views opens") is
+three-valued: 1 is the classic view, 0 the categories, and only without a value the user chooses. The machine's value goes before the
+user's. Checked by `scripts/wexbuild-root/x11-control-categories.sh`.
+
 A value counts as a REG_DWORD or as the four bytes of a REG_BINARY (old ADM templates write the flags that way).
 
 To repeat the screenshot check (build machine `wexgpo`, root; needs `Xvfb`, `xdotool` and ImageMagick's `import`): build

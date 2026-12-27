@@ -95,6 +95,9 @@ const struct policy policies[] =
           "Removes the Log Off command from the Start menu.", EXPLORER, "NoLogoff" ),
     FLAG( "user:NoControlPanel", POLICY_USER, POLICY_APPLIES, PANEL_CAT, "Hide Control Panel",
           "Control Panel can no longer be opened from the shell.", EXPLORER, "NoControlPanel" ),
+    FLAG( "user:ForceClassicControlPanel", POLICY_USER, POLICY_APPLIES, PANEL_CAT, "Force classic Control Panel view",
+          "Enabled: Control Panel always opens with its icons. Disabled: it always opens by category. Not configured: each "
+          "user chooses in Control Panel.", EXPLORER, "ForceClassicControlPanel" ),
     FLAG( "user:NoSetFolders", POLICY_USER, POLICY_APPLIES, START_CAT, "Remove Control Panel and Printers from the Settings menu",
           "Removes these folders from the Settings menu.", EXPLORER, "NoSetFolders" ),
     FLAG( "user:NoSetTaskbar", POLICY_USER, POLICY_APPLIES, START_CAT, "Remove Taskbar and Start Menu from the Settings menu",
