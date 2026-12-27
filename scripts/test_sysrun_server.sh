@@ -7570,7 +7570,7 @@ el_up "$ADM"
 el_cmd c7_sched_dacl_start "$ADM" "$RPW svc-dacl-set Schedule \"$ORIG(A;;0x10;;;AU)\""
 el_down "$ADM"
 wine_as "$STD" sc start Schedule >/dev/null 2>&1 || true
-for i in $(seq 1 20); do wine_as "$STD" sc query Schedule 2>/dev/null | tr -d '\r' | grep -q RUNNING && break; sleep 1; done
+for i in $(seq 1 20); do case "$(wine_as "$STD" sc query Schedule 2>/dev/null)" in *RUNNING*) break ;; esac; sleep 1; done
 el_up "$ADM"
 el_cmd c7_sched_dacl_back "$ADM" "$RPW svc-dacl-set Schedule \"$ORIG\""
 el_down "$ADM"
