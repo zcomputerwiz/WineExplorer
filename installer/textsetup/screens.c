@@ -2478,6 +2478,7 @@ SetupStage screen_init(SetupState *state)
     if (!install_vintner(state)) {
         setup_log("The start-up files could not be installed");
         system("umount /target/run /target/sys /target/proc /target/dev/pts /target/dev 2>/dev/null || true");
+        sync();   /* the page names the log, and many will turn the computer off there */
         return screen_start_files_failed(state);
     }
     system("chroot /target /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/systemctl mask plymouth-quit-wait.service 2>/dev/null || true");

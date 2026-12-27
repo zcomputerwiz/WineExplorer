@@ -177,10 +177,12 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
   - Error handling: Displays Windows XP retry/skip/cancel modal screen if a file read or write fails.
 - **Target Sanitization & Swap**:
   - Automatically purges live-boot artifacts (`live-boot`, `live-config`, `/etc/sudoers.d/live`, `/etc/sudoers.d/wineuser`, live `wineuser` home, `/setup`, `/etc/live`, `wex-textsetup.service`).
+  - The status line names each part. What the programs write goes to Setup's log, never over the screen (`installer/textsetup/setuplog.c`: only ncurses
+    has the terminal): `/run/wineexplorer-setup.log` until the new system is in place, then `/var/log/wineexplorer-setup.log` there, which GUI Setup continues.
   - Creates a dedicated swap file (`/swapfile`) sized at 1.5× RAM (capped at 8 GB) with `/etc/fstab` entry.
   - Installs the start-up files: Vintner Boot (`installer/textsetup/install-vintner.sh`,
     [VINTNER_BOOT.md](VINTNER_BOOT.md) section 4.2). The disk then starts on BIOS and UEFI alike. If this step
-    fails, Setup stops with "Setup cannot continue" and names `/var/log/vintner-install.log` on the new
+    fails, Setup stops with "Setup cannot continue", shows the last five lines of the log and names `/var/log/vintner-install.log` on the new
     installation; there is no other loader to fall back to. (Until 2026-11-10 Setup installed GRUB, and an ISO built
     with `--grub` still did until 2026-11-11.)
   - Sets `/etc/wineexplorer/setup/stage` to `gui` and triggers a 15-second red countdown bar before ejecting media and rebooting.
@@ -351,7 +353,7 @@ key enrolled once as a Machine Owner Key through MokManager):
   system through `vintner.list.chroot`. `layout.inf` copies it into the target and text-mode Setup does not purge it.
   `install-vintner.sh` verifies both `sbsign` and `sbverify` inside the target chroot and fails with a clear message if
   either is missing. Installs with `--firmware both` (BIOS boot + ESP) remain supported.
-- **Failure screen**: If the start-up step fails for any reason, Setup shows the last meaningful line of the target's
+- **Failure screen**: If the start-up step fails for any reason, Setup shows the last five meaningful lines of the target's
   `/var/log/vintner-install.log` (control characters filtered and cut to the screen width) alongside
   "Setup cannot continue". With Secure Boot on it adds what to do if MokManager appears at the next start (the request may
   already be written, for a password that nobody has seen): "Continue boot".

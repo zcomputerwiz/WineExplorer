@@ -414,6 +414,7 @@ The repository provides comprehensive test suites in `installer/tests/` and `scr
 - `session-run.py`: Automated runner that boots a VM or container session and waits for desktop readiness.
 - `test-program.c`: Minimal Win32 GUI test program used to verify binary execution across WoW64 architectures.
 - `test_copydirs.py`: Tests recursive directory copy logic in installer staging scripts, and that text Setup stops when a partition cannot be mounted (`test_textsetup_mount.c`).
+- `test_setup_log.py`: Tests that nothing a program writes gets on the screen of text Setup (a pseudo terminal), that its log moves to the new system, and the status lines of the start-up step.
 - `test_previous_system.py`: Tests that Setup over an old system moves it aside, cut before each step and run again, on a full disk too, and that the old home folders go to the accounts of the same names, whatever their numbers (as root, with the real `useradd`).
 - `test_cow_cases.c`: Test program covering edge cases of copy-on-write file opens, overwrites, and unlinking.
 - `test_s1.c`: Phase S1 test program validating symlink traversal to Wine library directories.
