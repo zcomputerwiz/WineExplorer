@@ -221,6 +221,7 @@ Nobody but the developers meets these.
 | OS-132 | Checks without a run: Safe Mode of a standard user, a domain's policy over a local one, the acceptance scripts S2 to S4 that wait for the broker (some may be out of date) | | `SAFE_MODE_ELEVATED_DESKTOP.md`, `GPO_LAB.md` "Next", `ELEVATION_CALLERS_WORKORDER.md` | S to M | each release | after | |
 | OS-133 | XamlShim: memory given to a program is not freed; a release cannot be repeated bit by bit | | `uwp/REVIEW_2026-12-21.md` | L; S | long-running applications | after | |
 | OS-134 | Clearing up: the rest of the compositor review, log channels from the search for the Edge faults, `wexdev` (finish or remove), the test harness as a project of its own | | `COMPOSITOR_REVIEW.md`, `STOCK_CHANGES.md`, `TOOLING_GAPS.md`, `APP_TEST_HARNESS.md` | S to M each | developers | after | |
+| OS-171 | `wine_restore_dll()` in setupapi (B398) repeats the search for Wine's DLL folders of `load_fake_dll()`; one helper that takes the architecture's folder and gives the path would serve both | Both searches, alike | `STOCK_CHANGES.md`, "msi, setupapi: a package's Visual C++ runtime" | S | developers | after | B398 |
 | OS-152 | On monitors of different scales a program's menus have the size of the main scale on every monitor. Font, metrics and distances would have to follow the menu's monitor together, and the font is made once in a process | | `STOCK_CHANGES.md`, "win32u: bitmaps in menus" (B402) | M | who has two such monitors | after | |
 
 ## 9. Built but switched off

@@ -51,6 +51,11 @@ Only our own client for session 0's registry changes (`dlls/ntdll/unix/wex_regke
   modules, 2026-12-27: Microsoft's 14.50 gives a complete set in both widths, also over the component `vcrun2022` with no logon between; the component after 14.50 ends with 0 and keeps the
   newer one; after the uninstall, and after a package that fails behind its files, Wine's own are back. A 32-bit and a 64-bit program that need the runtime pass their 12
   checks after each step. Without the change the first step leaves three of Wine's own in the set.
+* What it does not do: an older package that brings only some of the twelve (a merge module of 14.0, say) replaces those and leaves the others Wine's own, a
+  mixed set again for programs set to `native,builtin`. A roll-back does not bring back a native runtime that the failed package had overwritten: Wine's own
+  come instead. Both follow from the rule's limits (by name, Wine's own only) and are left so.
+* The restored file has the list's spelling (`msvcp140_2.dll`), whatever the package called it; `wex-components.py` looks for that name.
+  `scripts/test_component_runtime_names.py` checks that `runtime_dlls[]` and `RUNTIME_ARTIFACTS` name the same twelve files.
 * Not tried: 14.50 uninstalled after it replaced the component's runtime. The component's receipt then still names it as installed.
 
 ## server: what an AppContainer token opens (BXSRV-47, Wine branch `claude/lowbox-sids`, 2026-12-26)
