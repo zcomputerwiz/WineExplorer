@@ -62,12 +62,13 @@ def setUpModule():
     BASH = find_bash()
 
 
-def run_print_versions(script, env=None, cwd=None):
+def run_print_versions(script, env=None, cwd=None, what="--print-versions"):
     full_env = os.environ.copy()
+    full_env.pop("SOURCE_DATE_EPOCH", None)
     if env is not None:
         full_env.update(env)
     return subprocess.run(
-        [BASH, str(script), "--print-versions"],
+        [BASH, str(script), what],
         capture_output=True, text=True, env=full_env, cwd=cwd, check=False,
     )
 
@@ -194,6 +195,39 @@ class TestPackageVersions(unittest.TestCase):
                 "wineexplorer": "11.19+wex20261223000000.abcdef012345-1",
                 "wineexplorer-session": "1.0+wex20261223000000.abcdef012345-1",
             })
+
+    def test_packages_have_the_commits_time(self):
+        """OS-154: SOURCE_DATE_EPOCH is the commit's, so the same commit gives the same packages. The check that builds
+        them twice is installer/tests/test-packages-twice.sh."""
+        def source_date(script, **env):
+            result = run_print_versions(script, env=env, what="--print-source-date")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout.strip()
+
+        commit_time = "1797927120"   # 2026-12-22T08:12:00Z
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            script = copy_package_script(repo)
+            (repo / "tracked.txt").write_text("one\n", encoding="utf-8")
+            git_run(repo, "init", "-q")
+            git_run(repo, "add", "installer/package-wine.sh", "tracked.txt")
+            git_run(repo, "commit", "-q", "-m", "initial")
+            clean = {"WEX_PACKAGE_VERSION_SUFFIX": ""}
+            self.assertEqual(source_date(script, **clean), commit_time)
+            self.assertEqual(source_date(script, TZ="Pacific/Auckland", **clean), commit_time)
+            # an exported commit: from its suffix
+            self.assertEqual(source_date(script, WEX_PACKAGE_VERSION_SUFFIX="wex20261222081200.2478c3d1ced0"), commit_time)
+            # the caller's own is taken
+            self.assertEqual(source_date(script, SOURCE_DATE_EPOCH="1000000000", **clean), "1000000000")
+            # with changes the packages differ, and need times that differ: an update looks at them
+            self.assertEqual(source_date(script, WEX_PACKAGE_VERSION_SUFFIX="wex20261222081200.2478c3d1ced0.dirty"), "none")
+            (repo / "tracked.txt").write_text("two\n", encoding="utf-8")
+            self.assertEqual(source_date(script, **clean), "none")
+        for name in ("package-wine.sh", "package-wexcomp.sh"):
+            lines = (ROOT / "installer" / name).read_text(encoding="utf-8").splitlines()
+            self.assertIn("umask 022", lines, name)
+            self.assertTrue(any("export" in line and "SOURCE_DATE_EPOCH" in line for line in lines), name)
 
     def test_git_worktree_dot_git_file(self):
         with tempfile.TemporaryDirectory() as tmp:

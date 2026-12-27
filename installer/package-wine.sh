@@ -56,6 +56,18 @@ compute_package_versions()
     fi
 }
 
+# OS-154: the same commit gives the same packages, bit by bit. dpkg-deb and gcc take SOURCE_DATE_EPOCH for the time: the
+# commit's, which the version has. Not for a tree with changes (.dirty): two such builds of one commit differ, and with
+# equal times an update would not see that its files are new (wineboot compares wine.inf's time).
+set_source_date()
+{
+    local version="${WINE_VERSION#"$WINE_VERSION_BASE"+}"
+    if [ -z "${SOURCE_DATE_EPOCH:-}" ] && [[ "$version" =~ ^wex([0-9]{8})([0-9]{2})([0-9]{2})([0-9]{2})\.[0-9a-f]+-1$ ]]; then
+        SOURCE_DATE_EPOCH=$(date -u -d "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}:${BASH_REMATCH[3]}:${BASH_REMATCH[4]}" +%s) || exit 1
+    fi
+    if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then export SOURCE_DATE_EPOCH; else unset SOURCE_DATE_EPOCH; fi
+}
+
 compute_package_versions
 
 # /usr/lib/wineexplorer/release: which WineExplorer is installed, in the style of os-release. src/dlls/wexhost/release.c reads it
@@ -81,6 +93,15 @@ if [ "${1:-}" = "--print-versions" ]; then
     printf 'wineexplorer=%s\nwineexplorer-session=%s\n' "$WINE_VERSION" "$SESSION_VERSION"
     exit 0
 fi
+set_source_date
+if [ "${1:-}" = "--print-source-date" ]; then
+    echo "${SOURCE_DATE_EPOCH:-none}"
+    exit 0
+fi
+[ -n "${SOURCE_DATE_EPOCH:-}" ] || echo "NOTE: not a clean commit: the packages get the time of this build."
+# nor do the builder's own settings change what is in a package
+umask 022
+export TZ=UTC
 
 BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/build/wow64}"
 OUT_DIR="${OUT_DIR:-$SCRIPT_DIR/live-build/config/packages.chroot}"

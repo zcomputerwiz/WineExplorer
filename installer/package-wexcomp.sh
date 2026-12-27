@@ -15,6 +15,9 @@ revision=$(git -C "$source_dir" rev-parse HEAD)
 # the commit's time before its hash, so that a later commit always has the higher version (a hash alone does not sort);
 # "wex" sorts after the "git" of the older versions (0.8.3+git<hash>), so an installed one is upgraded
 commit_time=$(TZ=UTC git -C "$source_dir" log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)
+# OS-154: the same commit gives the same package, bit by bit (package-wine.sh, set_source_date; here the source is never dirty)
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$source_dir" log -1 --format=%ct HEAD)}" TZ=UTC
+umask 022
 fx_build_dir="${WEXCOMP_FX_BUILD_DIR:-${build_dir}-fx}"
 if [ ! -f "$build_dir/build.ninja" ]; then
     meson setup "$build_dir" "$source_dir" --prefix=/usr/local -Dxwayland=enabled -Dman-pages=disabled -Dtest=disabled
