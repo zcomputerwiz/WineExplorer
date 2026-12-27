@@ -10436,9 +10436,11 @@ wait $HELD 2>/dev/null; rm -f "$DPD"/step*
 # the first use while someone holds the folder's lock: tried again for 2 s, then busy, never "no key"
 kill_servers; el_up "$STD"; pl_logoff; rm -f "$DPH"/S-*
 as_wine "$STD" cmd.exe /c exit >/dev/null
-( exec 9<"$DPH"; flock 9; sleep 6 ) & LOCKER=$!; sleep 0.3
+DPL_READY="$ROOT/dpapi-lock.ready"; DPL_STOP="$ROOT/dpapi-lock.stop"; rm -f "$DPL_READY" "$DPL_STOP"
+( exec 9<"$DPH"; flock 9; : > "$DPL_READY"; while [ ! -e "$DPL_STOP" ]; do sleep 0.2; done ) & LOCKER=$!
+until_true 30 test -e "$DPL_READY" || { kill "$LOCKER" 2>/dev/null || true; fail "dpl: flock holder did not acquire $DPH"; }
 pl_is dpl_a_lock_held_too_long_is_busy '^prot=0xaa$' "$(dpl_user prot user)"
-wait $LOCKER
+: > "$DPL_STOP"; wait "$LOCKER" 2>/dev/null || true; rm -f "$DPL_READY" "$DPL_STOP"
 pl_is dpl_and_the_next_call_makes_the_key '^prot=0x0 blob=' "$(dpl_user prot user)"
 pl_done
 kill_servers
