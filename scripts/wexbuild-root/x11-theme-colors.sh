@@ -6,7 +6,7 @@
 # THEMES (default "Luna HighContrastBlack Luna HighContrastWhite Classic HighContrastBlack Classic").
 # Colours that the theme file names have to be the system's; those of a visual style, and the ones a file leaves out, the same as in the
 # first round. The words "on" and "off" in THEMES stand for a program that switches high contrast; then the shell applies the theme, in
-# the end HighContrastBlack or the one before. During a change, too, no program may get the new colours and then the old ones again; for that the theme files get many sounds in front of the colours, so
+# the end HighContrastBlack or the one before (not together with HighContrastWhite: "on" takes the high contrast that was used last). During a change, too, no program may get the new colours and then the old ones again; for that the theme files get many sounds in front of the colours, so
 # that the colours come into the registry late. In high contrast the links of the open Control Panel (its page of
 # categories) have the theme's colour.
 # W: the Wine build. BITS=32: 32-bit programs look at the colours and switch high contrast. OUT, WINEPREFIX (made new, removed at the end). A picture of each failure stays in OUT. The last line is PASS or FAIL.
