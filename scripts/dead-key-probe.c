@@ -62,6 +62,7 @@ int main( int argc, char **argv )
     const char *name = argc > 2 ? argv[2] : "00000407";
     HKL before[32];
     int i, count, loaded = 1, active;
+    UINT scan;
     char lang[9];
 
     if (argc < 2 || !(out = fopen( argv[1], "w" ))) return 2;
@@ -78,7 +79,12 @@ int main( int argc, char **argv )
     fprintf( out, "layout %08x\n", (UINT)(ULONG_PTR)layout );
     fprintf( out, "virtual keys:" );
     for (i = 0x02; i <= 0x35; i++) fprintf( out, " %02x=%02x", i, MapVirtualKeyExW( i, MAPVK_VSC_TO_VK, layout ) );
-    fprintf( out, " 56=%02x\n", MapVirtualKeyExW( 0x56, MAPVK_VSC_TO_VK, layout ) );
+    fprintf( out, " 56=%02x 73=%02x\n", MapVirtualKeyExW( 0x56, MAPVK_VSC_TO_VK, layout ), MapVirtualKeyExW( 0x73, MAPVK_VSC_TO_VK, layout ) );
+    fprintf( out, "scan codes of the OEM keys:" );
+    for (i = 0xba; i <= 0xe2; i++) if ((scan = MapVirtualKeyExW( i, MAPVK_VK_TO_VSC, layout ))) fprintf( out, " %02x=%02x", i, scan );
+    fprintf( out, "\nother keys:" );
+    for (i = 0x36; i <= 0x58; i++) fprintf( out, " %02x=%02x", i, MapVirtualKeyExW( i, MAPVK_VSC_TO_VK, layout ) );
+    fprintf( out, "\n" );
     fprintf( out, "keys of signs:" );
     for (i = 0; signs[i]; i++) fprintf( out, " %c=%04x", signs[i], (WORD)VkKeyScanExW( signs[i], layout ) );
     fprintf( out, "\n" );
