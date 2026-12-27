@@ -37,5 +37,7 @@ extern void theme_page_open_file(const WCHAR *file);
 extern INT_PTR CALLBACK desktop_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
 extern INT_PTR CALLBACK appearance_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
 extern INT_PTR CALLBACK settings_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
+/* "Advanced" on the Settings page; device is the display's name, or empty */
+extern void display_advanced(HWND parent, const WCHAR *device);
 
 #endif /* __WINE_DESKCPL_PRIVATE_H */

@@ -13423,3 +13423,12 @@ Jobs that several of our programs did each in their own way, with one owner now.
 - `dlls/user32/exticon.c` (`PrivateExtractIconExW`): with one large and one small icon asked for, the two handles start as NULL. For a file or an
   icon that is not there the caller got two uninitialized values.
 - Test: `scripts/wexbuild-root/x11-start-looks.sh`.
+
+## wineboot: a DPI chosen in Display Properties comes into force at the logon (BINT-143, branch `claude/shell-dpi`, 2026-12-26)
+
+- `programs/wineboot/wineboot.c` (`apply_new_dpi`, with `--init` only): `NewLogPixels` in `HKCU\Software\WineExplorer\Shell`, written by desk.cpl,
+  becomes `LogPixels` in `HKCU\Control Panel\Desktop`. Every process reads LogPixels when it starts (win32u), so a value written at once would
+  give the programs started from then on another size than the desktop. On Windows the DPI belongs to the logon as well. The first program of a session
+  waits for this wineboot, so all of them see the new value; when `Volatile Environment` is there the user is logged on already and nothing is
+  changed. winecfg still writes LogPixels at once, as stock Wine does.
+- Test: `scripts/wexbuild-root/x11-shell-dpi.sh`.

@@ -1,9 +1,10 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
-# x11-shell-dpi.sh: the shell at 96, 120 and 144 DPI in the X11 session, without a VM (BINT-143): the taskbar, the Start button, the clock,
+# x11-shell-dpi.sh: the shell at 96, 120, 144 and 192 DPI in the X11 session, without a VM (BINT-143): the taskbar, the Start button, the clock,
 # the Start menu and the desktop's icons have the size that belongs to the DPI, and what the user has placed is in the same cell after a
-# logon with another DPI, and back.
+# logon with another DPI, and back. The DPI is chosen in Display Properties > Settings > Advanced > General; until the next logon
+# everything keeps the old one.
 # W: the Wine build under test. BITS=32: the probe is a 32-bit program. OUT, WINEPREFIX (made new, removed at the end).
 # LUNA: the folder "Luna" with the built Luna.msstyles (scripts/build_msstyles.py), for the green button; without it that part is skipped.
 # The pictures *.png are for looking at. The last line is PASS or FAIL.
@@ -34,7 +35,6 @@ fails=0
 check() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1: '$2', expected '$3'"; fails=$((fails + 1)); fi; }
 set -o pipefail
 probe() { timeout 60 ./wine "$OUT/dpi.exe" "$@" 2>/dev/null | tr -d '\r'; }
-add() { timeout 60 ./wine reg add "$1" /v "$2" /t "$3" /d "$4" /f >/dev/null 2>&1; }
 value() { timeout 60 ./wine reg query "$1" /v "$2" 2>/dev/null | tr -d '\r' | awk '$2 == "REG_SZ" || $3 == "REG_SZ" { print $NF }'; }
 px() { echo $((($1 * dpi * 2 + 96) / 192)); }      # a measure for 96 DPI at the DPI in use, rounded as MulDiv does
 lab_step boot ./wine wineboot -i; timeout 30 ./server/wineserver -w
@@ -45,10 +45,25 @@ cp "$SELF_DIR/../../src/resources/themes/Classic.theme" "$dir/"
 themes=Classic; [ -z "$LUNA" ] || { cp -r "$LUNA" "$SELF_DIR/../../src/resources/themes/Luna.theme" "$dir/" && themes="Classic Luna"; }
 places='HKCU\Software\WineExplorer\Desktop\ItemPositions'
 computer='{20d04fe0-3aea-1069-a2d8-08002b30309d}'
-logon()     # DPI: as after logging off and on with another DPI
+waits() { timeout 60 ./wine reg query 'HKCU\Software\WineExplorer\Shell' /v NewLogPixels 2>/dev/null | tr -d '\r' | awk '$1 == "NewLogPixels" { print $3 }'; }
+general()   # opens Settings > Advanced
+{
+    (timeout 300 ./wine rundll32 shell32.dll,Control_RunDLL desk.cpl desk,@Settings >/dev/null 2>&1 &)
+    probe press "Display Properties" 2405
+}
+answer() { probe press Properties 1; [ -z "$1" ] || probe press "Display Properties" "$1"; sleep 1; probe press "Display Properties" 2; probe gone Properties; }
+choose()    # DPI, with the present one in $dpi: in the dialog, "No" to logging off at once
+{
+    general
+    case $1 in 96) probe choose Properties 2420 0;; 120) probe choose Properties 2420 1;; 144) probe choose Properties 2420 2;;
+        *) probe choose Properties 2420 3; probe type "Custom DPI" 2426 $(($1 * 100 / 96))%; probe press "Custom DPI" 1; probe gone "Custom DPI";; esac
+    sleep 1; check "$dpi: the page shows the new choice" "$(probe text Properties 2421 | sed 's/.*(\([0-9]*\) DPI.*/\1/')" "$1"
+    shot "$dpi-to-$1"; answer 7
+    check "$dpi: $1 is chosen, a program started now still has $dpi" "$(probe dpi) $(($(waits)))" "$dpi $1"
+}
+logon()     # DPI: as after logging off and on
 {
     dpi=$1; timeout 20 ./server/wineserver -k; timeout 20 ./server/wineserver -w
-    add 'HKCU\Control Panel\Desktop' LogPixels REG_DWORD "$dpi"; timeout 20 ./server/wineserver -w || ./server/wineserver -k
     (timeout 900 ./wine explorer.exe /desktop=Default,${w}x$h /shell >>"$OUT/shell.log" 2>&1 &)
     sleep 5; probe wait >/dev/null || { echo "FAIL no taskbar"; exit 1; }; sleep 6
     check "$dpi: the DPI of the system" "$(probe dpi)" "$dpi"
@@ -89,8 +104,9 @@ names()     # COLUMN ROW: height of the name under an icon
     local cell; cell=$(px 81)
     convert "$OUT/$dpi-Classic-desktop.png" -crop "${cell}x$((cell - $(px 40)))+$(($1 * cell))+$(($2 * cell + $(px 40)))" +repage -trim -format '%h' info:
 }
-for d in 96 144 120 96; do
-    logon $d
+for d in 96 144 120 192 96; do
+    [ -z "$dpi" ] || choose $d
+    logon $d; check "$d: nothing waits any more" "$(waits)" ""
     if [ $fails = 0 ] && [ ! -e "$OUT/moved" ]; then
         # the user puts My Computer (second in the first column) into another cell
         theme Classic
@@ -110,5 +126,8 @@ for d in 96 144 120 96; do
     fi
 done
 rm -f "${OUT:?}/moved"
+# a choice taken back before the next logon
+choose 144; general; probe choose Properties 2420 0; sleep 1; answer
+check "the choice taken back: nothing waits" "$(waits)" ""
 [ -n "$LUNA" ] || echo "SKIP Luna's button (LUNA is not set)"
 if [ $fails = 0 ]; then echo "PASS x11 shell dpi"; else echo "FAIL x11 shell dpi: $fails (pictures in $OUT)"; exit 1; fi
