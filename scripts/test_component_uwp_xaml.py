@@ -249,8 +249,11 @@ class UwpXamlTests(unittest.TestCase):
                 calls.append(args)
                 raise OSError('wine is not available here')
 
+            def import_file(self, path):
+                self.reg('import', str(path))
+
         c.uwp_xaml_rollback(self.machine, 'x64', CLASSES, FailingWine())   # registry cleanup fails, directory still goes
-        self.assertTrue(calls and calls[0][0] == 'delete')
+        self.assertTrue(calls and calls[0][0] == 'import')
         self.assertEqual(list((self.machine / c.UWP_XAML_ROOT).iterdir()), [])
 
     def test_previous_classes_from_receipt(self):
@@ -339,13 +342,17 @@ class UwpXamlTests(unittest.TestCase):
     @staticmethod
     def fake_wine(calls):
         class FakeWine:
-            """MachineWine without Wine: reg.exe calls are recorded, the keys are missing."""
+            """MachineWine without Wine: reg.exe calls are recorded, the keys are missing; a key that an import deletes
+            is recorded as a deleted one."""
             def reg(self, *args, **kwargs):
                 calls.append(args)
                 return types.SimpleNamespace(returncode=1, stdout=b'')
 
             def import_file(self, path):
                 calls.append(('import', str(path)))
+                for line in Path(path).read_text(encoding='utf-8').splitlines():
+                    if line.startswith('[-HKEY_LOCAL_MACHINE\\'):
+                        calls.append(('delete', 'HKLM' + line[len('[-HKEY_LOCAL_MACHINE'):-1], 'by import'))
 
             def require_idle(self):
                 pass
@@ -384,7 +391,9 @@ class UwpXamlTests(unittest.TestCase):
         real_import = FakeWine.import_file
 
         def import_file(wine, path):
-            self.imported.append(Path(path).read_text(encoding='utf-8'))
+            text = Path(path).read_text(encoding='utf-8')
+            if '"DllPath"' in text:
+                self.imported.append(text)
             real_import(wine, path)
         FakeWine.import_file = import_file
         with patch.object(c, 'MACHINE', self.machine), patch.object(c, 'CACHE', self.root / 'cache'), \
@@ -488,6 +497,9 @@ class UwpXamlTests(unittest.TestCase):
                     calls.append(args)
                     stdout = outputs['subkey'][0] if args[0] == 'query' else ''
                     return types.SimpleNamespace(returncode=0, stdout=stdout.encode())
+
+                def import_file(self, path):
+                    pass
             c.uwp_xaml_unregister_view(Wine(), view, CLASSES[:1])
             self.assertNotIn(('delete', 'HKLM\\' + view + '\\Wine\\Xaml', '/f'), calls)
 
@@ -519,6 +531,37 @@ class UwpXamlTests(unittest.TestCase):
         c.uwp_xaml_unregister(self.fake_wine(calls)(), classes)
         deleted, _ = self.deleted_keys(calls)
         self.assertEqual(sorted(deleted), sorted((v, n) for v in ('Software', 'Wow6432Node') for n in everything))
+
+    def test_all_class_keys_go_in_one_import(self):
+        many = ['Windows.UI.Xaml.Controls.C%d' % n for n in range(300)]
+        calls = []
+        c.uwp_xaml_unregister(self.fake_wine(calls)(), many)
+        self.assertEqual(len(self.deleted_keys(calls)[0]), 600)
+        self.assertEqual(len([a for a in calls if a[0] == 'import']), 2)                      # one for each view
+        self.assertEqual([a for a in calls if a[0] == 'delete' and 'ActivatableClassId' in a[1] and a[2] == '/f'], [])
+        self.assertLess(len([a for a in calls if 'by import' not in a]), 10)                  # programs started
+        for path in (a[1] for a in calls if a[0] == 'import'):
+            self.assertFalse(os.path.exists(path))
+        calls.clear()
+        c.uwp_xaml_unregister_classes(self.fake_wine(calls)(), [])
+        self.assertEqual(calls, [])
+
+    def test_a_failed_import_stops_the_removal_and_keeps_the_receipt(self):
+        receipts = self.machine.parent / 'component-receipts'
+        receipts.mkdir()
+        files, classes = self.unpack(archive(self.root / 'a.zip'))
+        (receipts / 'uwp-xaml.json').write_text(c.json.dumps({'payload_architecture': 'x64', 'files': files, 'classes': classes}))
+        Wine = self.fake_wine([])
+
+        def import_file(wine, path):
+            raise c.subprocess.CalledProcessError(1, 'reg.exe')
+        Wine.import_file = import_file
+        with patch.object(c, 'MACHINE', self.machine), patch.object(c.os, 'getuid', lambda: 0), \
+                patch.object(c, '_machine_maintenance', lambda: contextlib.nullcontext(Wine())):
+            with self.assertRaises((c.subprocess.CalledProcessError, ValueError) if os.geteuid() else c.subprocess.CalledProcessError):
+                c.uninstall('uwp-xaml')
+        self.assertTrue((receipts / 'uwp-xaml.json').is_file())
+        self.assertTrue((self.machine / c.UWP_XAML_ROOT / 'x64' / 'XamlShim.dll').is_file())
 
     def test_another_name_stops_the_installation_and_the_verification(self):
         for name in REFUSED[:5]:

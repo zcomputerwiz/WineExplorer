@@ -3859,6 +3859,27 @@ def verify_uwp_xaml(machine, data, full=False):
             raise ValueError('UWP XAML registration missing: ' + arch)
 
 
+def uwp_xaml_import(wine, text):
+    """One reg import of TEXT."""
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', newline='', prefix='uwp-xaml-', suffix='.reg',
+                                     delete=False) as out:
+        registry = Path(out.name)
+        out.write(text)
+    try:
+        wine.import_file(registry)
+    finally:
+        registry.unlink(missing_ok=True)
+
+
+def uwp_xaml_unregister_text(views, classes):
+    """The .reg text that deletes the class keys of CLASSES in VIEWS; a key that is missing is fine for reg import."""
+    lines = ['Windows Registry Editor Version 5.00', '']
+    for view in views:
+        for name in classes:
+            lines += ['[-HKEY_LOCAL_MACHINE\\' + view + '\\Microsoft\\WindowsRuntime\\ActivatableClassId\\' + name + ']', '']
+    return '\r\n'.join(lines) + '\r\n'
+
+
 def uwp_xaml_unregister(wine, classes):
     """Delete the class keys and ComponentPath (and the Xaml key when nothing else is in it) in both registry views;
     missing keys are fine."""
@@ -3869,8 +3890,7 @@ def uwp_xaml_unregister(wine, classes):
 
 def uwp_xaml_unregister_view(wine, view, classes):
     """In one registry view: delete the class keys and ComponentPath (and the Xaml key when nothing else is in it)."""
-    for name in classes:
-        wine.reg('delete', 'HKLM\\' + view + '\\Microsoft\\WindowsRuntime\\ActivatableClassId\\' + name, '/f')
+    uwp_xaml_unregister_classes(wine, classes, (view,))
     key = 'HKLM\\' + view + '\\Wine\\Xaml'
     wine.reg('delete', key, '/v', 'ComponentPath', '/f')
     query = wine.reg('query', key)
@@ -3900,11 +3920,11 @@ def uwp_xaml_previous_classes(receipt_dir, verb):
     return classes if uwp_xaml_classes_valid(classes) else []
 
 
-def uwp_xaml_unregister_classes(wine, classes):
-    """Delete only these class keys (ComponentPath stays), in both registry views; missing keys are fine."""
-    for view in UWP_XAML_VIEWS.values():
-        for name in classes:
-            wine.reg('delete', 'HKLM\\' + view + '\\Microsoft\\WindowsRuntime\\ActivatableClassId\\' + name, '/f')
+def uwp_xaml_unregister_classes(wine, classes, views=None):
+    """Delete only these class keys (ComponentPath stays), in both registry views unless VIEWS says which; missing keys
+    are fine. One import for all: a reg.exe for each of the 677 classes in two views took nearly two hours."""
+    if classes:
+        uwp_xaml_import(wine, uwp_xaml_unregister_text(views or UWP_XAML_VIEWS.values(), classes))
 
 
 def uwp_xaml_drop_receipt(receipt_dir, verb):
@@ -4019,14 +4039,7 @@ def install_uwp_xaml(verb, accepted_digest):
                 if arch not in arches:
                     uwp_xaml_unregister_view(wine, UWP_XAML_VIEWS[arch], sorted(set(classes) | set(previous)))
                     uwp_xaml_remove_directory(MACHINE, arch)
-            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', newline='', dir=CACHE, prefix='.uwp-xaml-',
-                                             suffix='.reg', delete=False) as out:
-                registry = Path(out.name)
-                out.write(uwp_xaml_registry_text(arches, classes))
-            try:
-                wine.import_file(registry)
-            finally:
-                registry.unlink(missing_ok=True)
+            uwp_xaml_import(wine, uwp_xaml_registry_text(arches, classes))
             wine.wait_idle()
             verify_uwp_xaml(MACHINE, data, full=True)
         except BaseException:
