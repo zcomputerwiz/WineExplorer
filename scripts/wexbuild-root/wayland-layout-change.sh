@@ -12,6 +12,8 @@
 #   tables   dead-key-probe.c with German, French, Swiss German, US and Brazilian: virtual keys, the keys of signs, dead keys, Caps Lock,
 #            against Windows 11's answers
 #   brazil   the slash key of a Brazilian keyboard and the keys whose entries come after it: number pad's divide, a dead key
+#   letters  layouts that Windows does not have (Dvorak of other countries than the US, Neo, Bepo, a Colemak): each key that types a letter
+#            has that letter's virtual key, so that Ctrl+C is where C is, and no virtual key is there twice
 #   codes    only when it is named (four minutes): the virtual keys of 64 national layouts, there and back, against Windows 11's
 #            (key-codes-windows11.txt, key-codes-probe.c; BINT-138)
 # W: the Wine build under test, COMP: the compositor. OUT, WINEPREFIX (made new, removed at the end). BITS: "64 32".
@@ -20,7 +22,7 @@
 [ -x "$COMP" ] || { echo "refusing to run: COMP is not set (the compositor)"; exit 2; }
 OUT=${OUT:-/root/wllayout-out}
 export WINEPREFIX=${WINEPREFIX:-/root/wllayout-pfx}
-ROWS=${ROWS:-german russian only variant set dead tables brazil}
+ROWS=${ROWS:-german russian only variant set dead tables brazil letters}
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)
 TOOLS=${TOOLS:-$OUT/tools}
 [ ! -e "$WINEPREFIX" ] || { echo "refusing to run: $WINEPREFIX exists (it is made new and removed)"; exit 2; }
@@ -63,6 +65,14 @@ is() { # WHAT GOT EXPECTED
 keyboard() { # LAYOUTS EVENTS...: a keyboard that is there before the program, and types when LOG.type appears
     local l=$1; shift
     (XKB_DEFAULT_LAYOUT=$l XKB_DEFAULT_VARIANT=$VARIANT timeout 60 "$TOOLS/vkey-client" "$@" >>"$OUT/vkey.log" 2>&1 &)
+}
+codes_of() { # LAYOUT[:VARIANT]: key-codes-probe.c with this keyboard, into LOG
+    local V=; [ "$1" = "${1%%:*}" ] || V=${1#*:}
+    LOG=$OUT/$a-codes-${1/:/-}.txt
+    [ -s "$OUT/keys-$a.exe" ] || $a-w64-mingw32-gcc -mwindows -o "$OUT/keys-$a.exe" "$SELF_DIR/../key-codes-probe.c" || exit 2
+    VARIANT=$V keyboard ${1%%:*} s30000; sleep 0.4
+    (timeout 40 ./wine "Z:$OUT/keys-$a.exe" "Z:$LOG" >>"$OUT/wine.err" 2>&1 </dev/null &)
+    till 100 'grep -qs "^READY" "$LOG"'; ./server/wineserver -k; ./server/wineserver -w; server_down; server_up
 }
 start() { # LOG WORD...
     LOG=$OUT/$a-$row-$1.txt; shift; SEEN=0
@@ -108,14 +118,18 @@ for bits in ${BITS:-64 32}; do
                 is "$l, answers as on Windows 11" "$same" "$n"; [ "$same" = "$n" ] || tr -d '\r' <"$OUT/$a-dead-$l.txt" | grep -Fxv -f - "$OUT/$a-want-$l.txt" | head -5
                 ./server/wineserver -k; server_down; server_up
             done ;;
+        letters)
+            for l in us:dvorak gb:dvorak de:dvorak fr:dvorak de:neo fr:bepo us:colemak_dh gb:colemak; do
+                codes_of $l
+                is "$l, letters with their own virtual keys, others, twice" "$(tr -d '\r' <"$LOG" | awk '/^scan/ && $2 != "39" { if (seen[$4]++) twice++
+                    for (i = 5; $i != "|"; i++) {}
+                    c = $(i + 1); if (length(c) == 4 && c >= "0061" && c <= "007a") { if ((substr(c, 3, 1) - 2) substr(c, 4, 1) == $4) own++; else other++ } }
+                    END { print own + 0, other + 0, twice + 0 }')" "26 $([ $l = us:colemak_dh ] && echo 1 || echo 0) 0"   # it has Z on two keys
+            done ;;
         codes)
-            $a-w64-mingw32-gcc -mwindows -o "$OUT/keys-$a.exe" "$SELF_DIR/../key-codes-probe.c" || exit 2
             while read -r l klid want; do
                 case $l in '#'*|'') continue ;; esac
-                LOG=$OUT/$a-codes-${l/:/-}.txt; V=; [ "$l" = "${l%%:*}" ] || V=${l#*:}
-                VARIANT=$V keyboard ${l%%:*} s30000; sleep 0.4
-                (timeout 40 ./wine "Z:$OUT/keys-$a.exe" "Z:$LOG" >>"$OUT/wine.err" 2>&1 </dev/null &)
-                till 100 'grep -qs "^READY" "$LOG"'; ./server/wineserver -k; ./server/wineserver -w; server_down; server_up
+                codes_of $l
                 is "$l has the codes of $klid" "$(tr -d '\r' <"$LOG" | awk '/^scan/ && $2 != "39" { printf "%s=%s%s ", $2, $4, $6 == $2 ? "" : "(back:" $6 ")" }')" "$want "
             done < <(tr -d '\r' <"$SELF_DIR/../key-codes-windows11.txt") ;;
         brazil)

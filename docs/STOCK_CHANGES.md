@@ -13320,7 +13320,7 @@ As measured on Windows 11 with `scripts/metrics-change-probe.c`, ten kinds of wi
 - `dlls/winex11.drv/keyboard.c`: `init_keycode_mappings` takes the virtual key from there; before, a sign had the virtual key of the US key with the same sign, or the next
   free one. The key beside the right Shift key (ABNT) has its scan code. `find_keysym_key`, which answers `VkKeyScanEx`, prefers a key of the main block to the one beside the
   left Shift key, that one to AltGr, and the Brazilian keys last, as winewayland does.
-- `dlls/winewayland.drv/wayland_keyboard.c`: the tables for German, Swiss, French and Dvorak are gone, the shared one takes their place.
+- `dlls/winewayland.drv/wayland_keyboard.c`: the tables for German, Swiss, French and Dvorak are gone, the shared one takes their place. A layout that Windows does not have (Dvorak of other countries than the US, Neo, Bépo): each key that types a letter has that letter's virtual key, and the key that had it in the US layout gets the other one.
 - Both: the layouts br, pt, bd, cn and tw have their own sublanguage; `SUBLANG_DEFAULT` gave Portuguese keyboards Brazil's language, for example.
 - Not changed: letters, digits, the number pad, function keys, characters and dead keys; a US keyboard has the same codes as before. Japanese keyboards are as they were (BINT-139).
 - Tests: `scripts/wexbuild-root/x11-key-codes.sh` (`scripts/key-codes-probe.c`, Windows' answers in `scripts/key-codes-windows11.txt`), `wayland-layout-change.sh` (row `codes` for all layouts).
