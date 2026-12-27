@@ -27,6 +27,7 @@
 
 #include <wine/debug.h>
 #include <wine/list.h>
+#include <wine/wex_hotkey.h>
 
 #include "explorer_private.h"
 #include "shellres.h"
@@ -53,7 +54,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(systray);
 #define IDHK_FIND           0x1f9
 #define IDHK_SYS_PROPERTIES 0x1fd
 #define IDHK_DESKTOP        0x1fe
-#define IDHK_LOCK           0x1ff
+#define IDHK_LOCK           WEX_IDHK_LOCK
 #define IDHK_ATTENTION      0x200   /* Ctrl+Alt+Delete */
 #define IDHK_TASKMGR        0x201   /* Ctrl+Shift+Esc */
 #define TRAY_MINIMIZE_ALL_UNDO 416

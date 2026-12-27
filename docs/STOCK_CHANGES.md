@@ -13504,3 +13504,154 @@ from the mode; what changes for them is the read-back (users' servers now store 
   as on Windows. A face's own reference (`CreateFontFaceWithSimulations`) keeps the instance or the position.
 - Not done: a reference at such values in a font set still is the font itself there; `GetFontAxisValues` and `HasVariations` of a face; metrics that `MVAR` varies.
 - Test: `test_fontface_axis_values` in `dwrite:font`; `tests/uwp/dwrite/varaxes.cpp` prints what Windows does, font sets included.
+
+## user32: LockWorkStation honours DisableLockWorkstation and delegates to wexhost/shell (2026-12-26)
+
+- `dlls/user32/user_main.c` (`LockWorkStation`): no longer returns `ERROR_CALL_NOT_IMPLEMENTED`.
+  Checks `DisableLockWorkstation` (REG_DWORD != 0) under `HKLM` and `HKCU`
+  `Software\Microsoft\Windows\CurrentVersion\Policies\System` and fails with `ERROR_ACCESS_DENIED` when set.
+  Otherwise checks `Shell_TrayWnd` first and posts `WM_HOTKEY` `WEX_IDHK_LOCK` (`0x1ff`, shared via
+  `include/wine/wex_hotkey.h` with `src/dlls/wexshell/systray.c`) without loading `wexhost.dll`. Only when no
+  tray window is present does it load `wexhost.dll` from system32 (`WexPowerCan`/`WexPowerDo`), fail with
+  `ERROR_NOT_SUPPORTED` when locking is unavailable, and run `WexPowerDo(NULL, WEX_POWER_LOCK)` on a detached
+  thread so the call returns at once without adding a second D-Bus client to user32.
+- Test: `dlls/user32/tests/winstation.c` (`test_lock_workstation`), 64- and 32-bit.
+  Not tested against a live LightDM session (none in WSL).
+
+## shell32: Folder Properties counts size, size on disk and contents on a worker thread (2026-12-26)
+
+- `dlls/shell32/shresdef.h`, `dlls/shell32/shell32.rc`: added `IDC_FPROP_CONTAINS_LABEL` / `IDC_FPROP_CONTAINS`
+  and `Size on disk:` (`IDC_FPROP_SIZEONDISK_LABEL` / `IDC_FPROP_SIZEONDISK`) to `IDD_FOLDER_PROPERTIES`, shifting
+  `Created:` and `Attributes:` down cleanly (height 155 -> 185).
+- `dlls/shell32/shlview_cmenu.c`: replaced `(unknown)` and the `TODO` with an iterative background worker thread
+  counting files, folders, logical size and cluster-rounded size on disk for a folder or multiple selected items
+  (`CF_HDROP` count > 1). Posts throttled incremental updates (`WM_APP + 1`) while counting, skips
+  `FILE_ATTRIBUTE_REPARSE_POINT` (does not follow links out of the folder) and unreadable directories. Closing the
+  page sets the stop flag, clears `hwnd` under `cs`, and releases the UI ref without waiting on the thread so a
+  dead network folder cannot freeze closing the dialog. Holds a `shell32` module reference via
+  `GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, ...)` before `CreateThread()` and ends the worker
+  with `FreeLibraryAndExitThread()` (Round 3 C3) so unloading `shell32` while the worker is blocked cannot crash.
+- Note: `docs/UI_BLOCKING.md` referenced by the work order does not exist in this repository.
+- Test: `dlls/shell32/tests/shlview.c` (`test_folder_properties`), 64- and 32-bit.
+- Verified in Round 2 (64- and 32-bit):
+  - Unreadable `000` subfolder owned by root tested as a throwaway ordinary user (`wexpropuser`, removed on
+    cleanup): confirmed `Permission denied`, skipped unreadable subfolder (`1,234 bytes`, `1 File, 1 Folder`,
+    excluded `99,999`-byte `secret.bin`), stayed responsive and closed cleanly.
+  - Hanging subfolder blocked via `LD_PRELOAD` (`open`/`open64`/`openat`/`openat64`/`opendir`/`readdir`/
+    `readdir64`/`getdents64`, confirmed `FREEZE hang_sub` fired on the worker thread): dialog opened in ~152 ms,
+    stayed responsive (`SendMessageTimeoutW(WM_NULL, SMTO_ABORTIFHUNG, 500)` succeeded), closed on `WM_CLOSE`
+    (~1,172 ms), and process exited cleanly (`rc=0`, ~1,261-1,266 ms).
+
+## advapi32: classic Event Log API as client of session 0's EventLog service (step L2, 2026-12-26)
+
+- `dlls/advapi32/eventlog.c`: implemented `OpenEventLogW/A`, `RegisterEventSourceW/A`, `ReportEventW/A`,
+  `ReadEventLogW/A`, `GetNumberOfEventLogRecords`, `GetOldestEventLogRecord`, `CloseEventLog`,
+  `DeregisterEventSource`, `ClearEventLogW/A`, `BackupEventLogW/A`, and `GetEventLogInformation`
+  (including `WEX_EVTLOG_INFORMATION_LEVEL`) over `\\.\pipe\WexSession0\eventlog` using `include/wine/wex_eventlog.h`
+  and the shared pipe helpers in `include/wine/wex_pipe.h` (`wex_pipe_connect`, `wex_pipe_io`).
+  Keeps the old stub behaviour (success without effect / 0 records / EOF) when the service pipe is not present.
+  `RegisterEventSourceW` connects lazily and `ReportEventW` returns `TRUE` (tracing to the `eventlog` channel)
+  when the service is temporarily unreachable. Enforces `WEX_EVTLOG_MAX_*` limits on strings, SIDs, data and reads.
+  Client writes `WXEVLOG1` backup files from `WEX_EVTLOG_STREAM` with CRC32 trailers and handles `ERROR_RETRY`
+  on `ClearEventLogW` (up to 8 retries, then mode 2). `ReadEventLogA` buffers unread UTF-16 records so retries
+  after `ERROR_INSUFFICIENT_BUFFER` do not lose sequential position. `OpenBackupEventLogW` validates the
+  `WXEVLOG1` version-1 header and rejects corrupt files with `ERROR_EVENTLOG_FILE_CORRUPT`. Round 3 fixes:
+  preserves the backup file on a transport error after `WEX_EVTLOG_CLEAR` is sent (C2), and disconnects the pipe
+  on `ERROR_OUTOFMEMORY` after sending a request so an unread reply cannot desynchronize subsequent calls (S2).
+- Service-side (`dlls/wevtsvc/wevtsvc.c`, Round 2):
+  - `do_open`: `OpenEventLog` resolves source names to their owning log via `source_log()` when the name is not
+    a log key (`is_log_name()`); `log_rights()` runs **after** resolution so opening a `Security` source without
+    `SeSecurityPrivilege` fails with `ERROR_ACCESS_DENIED`. `source_log()` falls back to the log itself when the
+    source names an existing log key (fixing `RegisterEventSourceA(NULL, "Wine")`), keeping `Security` denied.
+  - `do_report`: allows `ReportEvent` on an `OpenEventLog` handle only when both the opened log handle and
+    `RegisterEventSource` for `h->source_name` grant `RIGHT_WRITE`; normalizes unknown event types (such as
+    `0x20`) to `EVENTLOG_SUCCESS` as Vista/Win10+ do.
+  - `evt_build_record`, `ServiceMain`: stores `GetComputerNameExW(ComputerNameDnsFullyQualified)` (buffer 256,
+    NetBIOS fallback), always sets `rec->UserSidOffset = sid_offset`, 8-byte aligns offsets (and ANSI `off` in
+    `dlls/advapi32/eventlog.c`), and emits `EVENT_EventlogStarted` (`0x80001775` / code `6005`, source `EventLog`,
+    24-byte payload) once per service start.
+- Client fix (`dlls/advapi32/eventlog.c`): moved `evtlog_trace_strings()` in `ReportEventW` after handle and
+  `wNumStrings > WEX_EVTLOG_MAX_STRINGS` validation (fixing a crash with exit code 5 / `0xc0000005` that had
+  masked the end of `test_wex_eventlog_client()`).
+- Test: `dlls/advapi32/tests/eventlog.c` (`test_wex_eventlog_client`), fixed the `too_many[]` array for the
+  `WEX_EVTLOG_MAX_STRINGS + 1` check and added Security-source resolution, `SeSecurityPrivilege` no-write, and
+  read-only `CustomSD` tests; 64- and 32-bit pass (`526`/`533` tests: 67 `todo_wine` successes, only 2 real
+  failures at `eventlog.c:1413, 1478` where upstream expects short NetBIOS name vs FQDN at line 1028).
+  `NotifyChangeEventLog` and full `OpenBackupEventLog` record reading remain unimplemented.
+
+## server, win32u, wow64win, user32, taskmgr: GetGuiResources without per-object server calls (2026-12-26)
+
+- Protocol change (additions at the end of `server/protocol.def` only; bumps `SERVER_PROTOCOL_VERSION` via
+  `tools/make_requests`, regenerating `include/wine/server_protocol.h`, `server/request_handlers.h`, and
+  `server/request_trace.h`):
+  - `get_gui_resources`: takes a process handle (checked with `PROCESS_QUERY_LIMITED_INFORMATION`) and `flags`
+    (`GR_GDIOBJECTS`, `GR_USEROBJECTS`, `GR_GDIOBJECTS_PEAK`, `GR_USEROBJECTS_PEAK`); returns `count`.
+  - `set_gdi_handles_addr` (replaces Round 1's `set_gdi_resource_count`): registers the calling process's
+    `unsigned int[2]` (`{ current, peak }`) address on the unix side once per process (validated non-null,
+    4-byte aligned, no overflow).
+- `server/process.h`, `server/process.c`, `server/user.c`: replaced `gdi_handles`/`gdi_handles_peak` with
+  `client_ptr_t gdi_handles_addr`; explicitly zeroed `user_handles`, `user_handles_peak`, and `gdi_handles_addr`
+  in `create_process` (fixing Round 1's `0x55555555` uninitialized `alloc_object` fill). `get_gui_resources`
+  reads `{ current, peak }` with `read_process_memory_vm_only()` (`process_vm_readv` only, never flipping
+  `not_supported` or falling back to ptrace; Round 3 C1) only on demand, returning 0 on a GDI-less, exiting, or
+  unreadable target without waiting. `user_handle_dec()` saves/restores `get_error()` around
+  `get_process_from_id()` (Round 3 S1) so freeing a handle after its owner exits never clobbers the reply status
+  with `STATUS_INVALID_CID`.
+- `dlls/win32u/gdiobj.c`: keeps `static unsigned int gdi_res_counts[2]` updated under `gdi_lock` with zero
+  server calls in `alloc_gdi_handle` / `free_gdi_handle`; calls `set_gdi_handles_addr` once in
+  `init_gdi_shared()` before the WoW64 early return.
+- `programs/taskmgr/taskmgr.c`, `programs/taskmgr/taskmgr.rc`: removed the forced `FALSE` override and
+  `WS_DISABLED` flags on `IDC_USEROBJECTS` and `IDC_GDIOBJECTS` so the two columns are enabled and show values.
+- Tests: `dlls/user32/tests/resource.c` (`test_GetGuiResources`, `test_GetGuiResources_cross_process` with
+  `PROCESS_QUERY_LIMITED_INFORMATION`), 64- and 32-bit (`171 tests, 0 failures`). Verified 1,000,000 brush
+  create/delete benchmark matches `f0ba712a` (64-bit ~121 ms vs ~72.2 s in Round 1; 32-bit ~245 ms vs ~72.0 s
+  in Round 1), pure non-GDI child returns 0, `SIGSTOP`-stopped process reads immediately without waiting, and
+  Task Manager displays live USER/GDI counts.
+
+## kernel32: WTSGetActiveConsoleSessionId shares WTSEnumerateSessionsW (2026-12-26)
+
+- `dlls/kernel32/process.c` (`WTSGetActiveConsoleSessionId`): no longer returns `Peb->SessionId` directly as a stub;
+  loads `wtsapi32.dll` from system32 once (caching the handle and function pointers via
+  `InterlockedCompareExchangePointer`, Round 3 N) and calls `WTSEnumerateSessionsW` (the single implementation
+  backed by `session0_sessions` / `wexhost`'s `WexConsoleSession`), returning the session id of the active
+  `"Console"` entry or `0xFFFFFFFF` when none is active.
+- Test: `dlls/kernel32/tests/process.c` (`test_session_info`), 64- and 32-bit (`3430 tests, 0 failures`).
+  Not tested from session 0 against a live logind seat0 session (plain prefix in WSL).
+
+## winepulse.drv: WoW64 thunks for endpoint volume functions (2026-12-26)
+
+- `dlls/winepulse.drv/pulse.c`: added `pulse_wow64_get_endpoint_volume` and `pulse_wow64_set_endpoint_volume`
+  and wired them into `__wine_unix_call_wow64_funcs[]` (replacing the last two `pulse_not_implemented` slots).
+  The preceding six `pulse_not_implemented` slots are MIDI/aux functions unimplemented on 64-bit as well.
+- Built `dlls/winepulse.drv/winepulse.so` cleanly (`C_ASSERT` on table size passed).
+- Verified at runtime (Round 2) against a private `pulseaudio` server with a null sink (`wexnull`, own
+  `XDG_RUNTIME_DIR` under `mktemp -d`, no system service): 64-bit and 32-bit `IAudioEndpointVolume`
+  get/set/mute matched `pactl` readback (`0.50/0` -> 64-bit `0.37/1` -> `37% yes` -> 32-bit `0.63/0` ->
+  `63% no` -> 32-bit `0.25/1` -> `25% yes` -> 64-bit readback `0.25/1`).
+
+## windows.storage: picker SettingsIdentifier folder memory and ViewMode (2026-12-26)
+
+- `dlls/windows.storage/pickers.c`:
+  - `SettingsIdentifier`: persists the last picked folder per application (exe basename + FNV-1a hash of the
+    lowercased full path) and sanitized identifier under `HKCU\Software\Wine\Windows.Storage\Pickers\<app>\<id>`
+    (`LastFolder`, REG_SZ). On subsequent picks with that identifier, if the saved folder still exists as a
+    directory, calls `IFileDialog_SetFolder` (taking precedence over `SuggestedStartLocation`, as documented for
+    `SettingsIdentifier`; measured on documentation only, no Windows binary).
+  - `ViewMode`: for `FileOpenPicker` and `FolderPicker`, advises an `IFileDialogEvents` listener whose first
+    `OnFolderChange` queries `IID_IFolderView` through `IServiceProvider` and calls `SetCurrentViewMode` with
+    `FVM_THUMBNAIL` or `FVM_LIST`.
+- Test: `dlls/windows.storage/tests/storage.c` (`test_Pickers`), 64- and 32-bit (`1891 tests, 0 failures`).
+  Visual Thumbnail/List rendering and reopening in the remembered folder across a second dialog were not checked
+  separately beyond verifying persistence and running both pickers with `PickerViewMode_Thumbnail`.
+
+## windows.graphics: DisplayInformation events on view window changes (2026-12-26)
+
+- `dlls/windows.graphics/display.c`: stored handler lists for `OrientationChanged`, `DpiChanged`,
+  `StereoEnabledChanged`, and `ColorProfileChanged` with `add_*`/`remove_*` (ref-counted, token-tracked).
+  Subclasses the view's `CoreWindow` HWND (`display_info_wndproc`) and tracks `last_dpi`, `last_orientation`, and
+  `last_monitor`; on `WM_DPICHANGED`, `WM_DISPLAYCHANGE`, `WM_MOVE`, `WM_WINDOWPOSCHANGED`, or `WM_SETTINGCHANGE`,
+  checks for changes and invokes snapshotted `AddRef`'d handlers directly on the view window's thread. Restores the
+  original window proc on `WM_NCDESTROY`.
+- Test: `dlls/windows.graphics/tests/graphics.c` (`test_DisplayInformationEvents`), 64- and 32-bit
+  (`27 tests, 0 failures`). Physical monitor switch / rotation and `StereoEnabledChanged` / `ColorProfileChanged`
+  triggers were not tested (no multi-monitor or color profile source in Xvfb).
