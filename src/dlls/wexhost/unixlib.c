@@ -4252,13 +4252,14 @@ static NTSTATUS agent_next_event( void *args )
     return STATUS_SUCCESS;
 }
 
+/* No dbus_connection_flush here: while agent_loop runs it takes the connection back each time before a flush gets it, so
+ * the flush can wait for ever, and the password window with it. The loop itself sends the answer within 200 ms. */
 static void finish_pending( int i, const char *error_name )
 {
     DBusMessage *r;
     if (error_name) r = p_dbus_message_new_error( pending[i].msg, error_name, "cancelled" );
     else r = p_dbus_message_new_method_return( pending[i].msg );
     p_dbus_connection_send( agent_conn, r, NULL );
-    p_dbus_connection_flush( agent_conn );
     p_dbus_message_unref( r );
     p_dbus_message_unref( pending[i].msg );
     pending[i].msg = NULL;
@@ -4307,6 +4308,7 @@ static NTSTATUS agent_stop( void *args )
     pthread_mutex_unlock( &agent_mutex );
     pthread_join( agent_thread, NULL );
     for (i = 0; i < MAX_PENDING; i++) if (pending[i].msg) finish_pending( i, "org.freedesktop.PolicyKit1.Error.Cancelled" );
+    p_dbus_connection_flush( agent_conn );   /* (the loop has ended) */
     p_dbus_connection_close( agent_conn );
     p_dbus_connection_unref( agent_conn );
     agent_conn = NULL;
