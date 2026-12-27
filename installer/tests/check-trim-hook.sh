@@ -33,6 +33,14 @@ run() {
 has() { [ -e "$T/d/usr/lib/$1" ]; }
 queue_has() { grep -qx "$1" "$T/queue"; }
 
+# mkinitramfs passes over a hook that is not executable, and the build takes the modes of the checkout
+for f in "$HERE"/../live-build/config/includes.chroot/etc/initramfs-tools/hooks/*; do
+    [ -x "$f" ] && pass "$(basename "$f") is executable" || fail "$(basename "$f") is not executable"
+done
+if modes=$(git -C "$HERE" ls-files -s -- ../live-build/config/includes.chroot/etc/initramfs-tools/hooks 2>/dev/null) && [ -n "$modes" ]; then
+    grep -qv '^100755 ' <<<"$modes" && fail "a hook is not executable in git: $(grep -v '^100755 ' <<<"$modes")" || pass "all hooks are executable in git"
+fi
+
 fresh; run __MODULES_TO_ADD="$T/queue"
 [ "$RC" = 0 ] && pass "plain run exits 0" || fail "plain run exits $RC"
 ! has firmware/qed && ! has firmware/netronome && ! has modules/6/kernel/drivers/net/qed.ko.xz && ! has modules/6/kernel/drivers/net/nfp.ko.xz \
