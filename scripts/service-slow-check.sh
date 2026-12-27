@@ -18,7 +18,7 @@ i686-w64-mingw32-gcc -O2 "$S/service-slow-probe.c" -o "$OUT/probe32.exe" -ladvap
 run() {   # run NAME "TYPE DATA" SERVICE BITS SECONDS: the service, with this ServicesPipeTimeout ("" for none)
     local value
     export WINEPREFIX=$OUT/$1-$3$4
-    cp -a "$OUT/prefix" "$WINEPREFIX"
+    cp -al "$OUT/prefix" "$WINEPREFIX"   # links: wineserver writes its registry files anew, and /tmp can be small
     if [ -n "$2" ]; then   # (services.exe reads it when it starts, as on Windows, where it takes a restart)
         read -r -a value <<< "$2"
         "$W/wine" reg add 'HKLM\System\CurrentControlSet\Control' /v ServicesPipeTimeout /t "${value[0]}" /d "${value[1]}" /f > "$WINEPREFIX.log" 2>&1
