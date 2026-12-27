@@ -67,13 +67,17 @@ wex_init_prefix()
     fi
 }
 
-# Stop this prefix's Wine and wait until its server has saved the registry and is gone (instead of a fixed sleep).
+# Stop this prefix's Wine and wait until its server has saved the registry and is gone (instead of a fixed sleep). One that is still
+# there after 5 minutes hangs: it is killed, as in the greeter, or each of the logon's calls would wait as long again.
+# Status 1: it is there even so. (WEX_SERVER_WAIT shortens the wait for scripts/test_session_init.sh.)
 wex_stop_wine()
 {
-    if ! wex_end_wineserver "$(dirname "$WINE")/wineserver"; then
-        echo "Warning: Wine did not stop within 5 minutes for $WINEPREFIX" >&2
-        return 1
-    fi
+    local server wait=${WEX_SERVER_WAIT:-300}
+    server="$(dirname "$WINE")/wineserver"
+    wex_end_wineserver "$server" "$wait" && return 0
+    echo "Warning: Wine did not stop within $wait seconds for $WINEPREFIX; killing it. The last changes of its registry may be lost." >&2
+    "$server" -k 2>/dev/null || true   # (kills it after 10 seconds)
+    timeout -k 2 10 "$server" -w
 }
 
 wex_prepare_prefix()

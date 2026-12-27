@@ -173,7 +173,7 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
   2. *Personalize Your Software*: Registered Owner, Organization.
   3. *Computer Name and Administrator Password*: Hostname validation (alphanumeric and dashes, max 15 chars), root password input and verification. Since 2026-11-09 (`docs/SAFE_MODE_WORKORDER.md` C4), the same password also goes to the `administrator` account, XP's built-in Administrator. The package creates that account locked, and `wex-gui-setup.sh` copies root's hash to it. Root keeps getting the password as before, and a blank password leaves both locked.
      When the password or the time zone (4) cannot be set, a message offers Retry, or Cancel to go on without it; an answer that only comes too late is
-     asked for again for up to an hour. An unattended installation goes on, and `/var/log/wineexplorer-setup.log` has the error.
+     asked for again for up to an hour (the computer's name and the time zone: ten minutes). An unattended installation goes on, and `/var/log/wineexplorer-setup.log` has the error.
   4. *Date and Time Settings*: Time zone combo, NTP synchronization checkbox.
   5. *Networking Settings*: Typical (DHCP) vs Custom settings.
   6. *Workgroup or Computer Domain*: Workgroup name (`WORKGROUP`).

@@ -569,7 +569,7 @@ static void SaveSettings(HWND hwnd)
 
     /* 1. Hostname via WexHostnameSet (calls org.freedesktop.hostname1) */
     if (g_ctx.comp_name[0]) {
-        WexPatience patience = {0};
+        WexPatience patience = { .limit = WEX_PATIENCE_SHORT };
 
         do err = WexHostnameSet(NULL, g_ctx.comp_name, FALSE); while (wex_try_again(&patience, err));
         snprintf(logmsg, sizeof(logmsg), "WexHostnameSet('%s') result: %lu", g_ctx.comp_name, err);
@@ -625,7 +625,7 @@ static void SaveSettings(HWND hwnd)
     /* 5. Timezone via WexTimedateSetTimezone (calls org.freedesktop.timedate1) */
     if (g_ctx.timezone[0]) {
         do {
-            WexPatience patience = {0};
+            WexPatience patience = { .limit = WEX_PATIENCE_SHORT };
 
             do err = WexTimedateSetTimezone(NULL, g_ctx.timezone); while (wex_try_again(&patience, err));   /* timedate1 links /etc/localtime itself */
         } while (err && AskAgain(hwnd, "the time zone", err));

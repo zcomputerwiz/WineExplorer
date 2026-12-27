@@ -79,4 +79,14 @@ wex_prepare_prefix > /dev/null 2>&1
 wex_prepare_prefix > /dev/null 2>&1
 [ "$(updates)" = 2 ] || fail 'the account is updated again at every logon'
 echo 'update_once=PASS'
+
+# A server that hangs is killed after the wait, so that the next call does not wait as long again.
+: > "$CALLS"
+SERVER_ENDS=-k WEX_SERVER_WAIT=1 wex_stop_wine 2> "$FIXTURE/said" || fail 'a server that was killed is gone'
+[ "$(tr '\n' ',' < "$CALLS")" = 'wineserver -k2,wineserver -w,wineserver -k,wineserver -w,' ] || fail "calls: $(cat "$CALLS")"
+grep -q 'did not stop within 1 seconds' "$FIXTURE/said" || fail 'nothing said about it'
+: > "$CALLS"
+WEX_SERVER_WAIT=1 wex_stop_wine || fail 'a server that ends'
+[ "$(tr '\n' ',' < "$CALLS")" = 'wineserver -k2,wineserver -w,' ] || fail "a server that ends was killed: $(cat "$CALLS")"
+echo 'hanging_server=PASS'
 echo 'OK: session prefix initialization'
