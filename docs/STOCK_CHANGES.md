@@ -12980,3 +12980,22 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
 
 `dlls/wintypes/main.c`: `Windows.ApplicationModel.FullTrustAppContract` is in the list of `ApiInformation.IsApiContractPresent`, with version 1, the one of the methods `FullTrustProcessLauncher` has here.
 Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
+
+## Answers the Microsoft Store waits for (BXAML-143, BXAML-145, 2026-12-26)
+
+Wine branches `claude/store-configuration` a2a59170 and fb5ddda7, `claude/onlineid-signed-out` 2ee2091b, `claude/stream-over-stream` f3eab99d, and on it
+`claude/resource-stream` d4321702. What is answered was measured on Windows 10 (19045, nobody signed in, no network) and Windows 11; there is no account,
+no ticket and no licence behind any of it.
+
+- `include/windows.applicationmodel.store.preview.idl`, `dlls/windows.applicationmodel.store`: `StoreHardwareManufacturerInfo` with the model and the
+  manufacturer of the BIOS key and two empty catalog ids; the prompting policy is an object with 0. Both were null. Imports advapi32. Test: 50, both widths.
+- `dlls/twinapi.appcore/analytics_info.c`: `DeviceForm`, from ntdll's `RtlConvertDeviceFamilyInfoToString` ("Unknown", as on a Windows 11 PC). Test: 283.
+- `dlls/windows.security.authentication.onlineid`: the authenticator of a user, its application id, the ticket requests, and a result without an identity.
+  Without a network: `ServiceConnectionError`, `ERROR_NETWORK_UNREACHABLE` (measured). With one: `Error`, `ERROR_NOT_LOGGED_ON` (**not** measured). Imports
+  ole32 (the network list manager). Test: 44; on Windows it asks for no ticket.
+- `dlls/shcore/overstream.c` (new), `main.c`, `Makefile.in` (delayed import of combase): `CreateRandomAccessStreamOverStream`, which was a stub: a position of its own,
+  clones and partial streams over the same COM stream, `RO_E_CLOSED` after closing. Reading is finished when the operation is returned; Windows reads files on
+  another thread. No `IDestinationStreamFactory`. Test: shcore 436; the clipboard and picture codec tests as before.
+- `include/wine/winrt_async.h`: finished operations with progress, as two more methods in front of those of the operations without.
+- `dlls/windows.applicationmodel/pri.c`, `resources.c`: `ResourceCandidate.GetValueAsStreamAsync` for embedded data and for files; a text is refused with
+  `ERROR_MRM_RESOURCE_TYPE_MISMATCH`. The test writes its resource files itself; Windows 11 reads them and gives the same streams.
