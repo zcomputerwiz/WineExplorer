@@ -2621,7 +2621,7 @@ shell_kill() {   # the test account's explorer is killed; the new one's desktop 
     # In the guest, to the tenth of a second: how long after the new desktop window the new taskbar is there. The windows of the killed
     # shell stay until then, so "the desktop is ready" alone is no answer. Batch 1275 first took 3 s here, at each logon too: a thread of
     # the shell loaded winspool.drv, which looked for printers on the network under the loader's lock.
-    gap=$(session_probe "$USER_NAME" 100 "--restart-gap --timeout 60" | tr -d '\r' | grep -m1 -oE '^gap=([0-9]+|none)')
+    gap=$(session_probe "$USER_NAME" 100 "--restart-gap --timeout 60" | tr -d '\r' | grep -oE '^gap=([0-9]+|none)' | sed -n 1p)
     echo "  the taskbar after the new desktop: ${gap#gap=} ms"
     case $gap in gap=none|'') fail "no new desktop and taskbar after kill -9" ;; esac
     [ "${gap#gap=}" -le 2000 ] || fail "the taskbar came ${gap#gap=} ms after the desktop (at most 2000)"
