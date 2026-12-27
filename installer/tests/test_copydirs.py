@@ -71,18 +71,77 @@ int main(int argc, char **argv) {
 class MountTests(unittest.TestCase):
     """screens.c with stand-ins for system() and the screen: Setup copies nothing before both partitions are mounted."""
 
-    @unittest.skipUnless(shutil.which("pkg-config") and subprocess.run(["pkg-config", "--exists", "ncursesw", "fdisk", "blkid"]).returncode == 0,
-                         "requires the libraries of text Setup")
-    def test_partitions_that_cannot_be_mounted(self):
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which("pkg-config") or subprocess.run(["pkg-config", "--exists", "ncursesw", "fdisk", "blkid"]).returncode:
+            raise unittest.SkipTest("requires the libraries of text Setup")
         source = Path(__file__).resolve().parents[1] / "textsetup"
-        with tempfile.TemporaryDirectory(prefix="wex-mount-") as directory:
-            program = Path(directory) / "mount-test"
-            flags = subprocess.run(["pkg-config", "--cflags", "--libs", "ncursesw", "fdisk", "blkid"], capture_output=True, text=True, check=True)
-            subprocess.run(["gcc", "-std=gnu11", "-D_GNU_SOURCE", "-I", str(source),
-                            str(Path(__file__).resolve().parent / "test_textsetup_mount.c"), str(source / "ui.c"), str(source / "copydirs.c"),
-                            str(source / "previous.c"), str(source / "secureboot.c"), "-o", str(program), *flags.stdout.split()], check=True)
-            result = subprocess.run([str(program)], capture_output=True, text=True, timeout=60)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        cls.build = tempfile.TemporaryDirectory(prefix="wex-mount-")
+        cls.program = Path(cls.build.name) / "mount-test"
+        flags = subprocess.run(["pkg-config", "--cflags", "--libs", "ncursesw", "fdisk", "blkid"], capture_output=True, text=True, check=True)
+        subprocess.run(["gcc", "-std=gnu11", "-D_GNU_SOURCE", "-I", str(source),
+                        str(Path(__file__).resolve().parent / "test_textsetup_mount.c"), str(source / "ui.c"), str(source / "copydirs.c"),
+                        str(source / "previous.c"), str(source / "secureboot.c"), "-o", str(cls.program), *flags.stdout.split()], check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.build.cleanup()
+
+    def test_partitions_that_cannot_be_mounted(self):
+        result = subprocess.run([str(self.program)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(hasattr(os, "geteuid") and os.geteuid() == 0 and shutil.which("unshare"), "requires root and unshare")
+    def test_files_and_links_below_an_old_home(self):
+        """The whole copy stage in a root of its own: what the layout has below an old home is not copied, all the rest is."""
+        with tempfile.TemporaryDirectory(prefix="wex-copystage-") as directory:
+            root = Path(directory)
+
+            def write(path, text, uid=0):
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(text)
+                os.chown(root / path, uid, uid)
+
+            for name in ("administrator", "fresh"):   # the live system, which is copied
+                write(f"home/{name}/.bashrc", "new", 1000)
+                write(f"home/{name}/Templates/letter", "new", 1000)
+                for folder in (root / "home" / name, root / "home" / name / "Templates"):
+                    os.chown(folder, 1000, 1000)
+                    folder.chmod(0o700)
+            write("etc/issue", "new")
+            write("target/etc/issue", "old")          # the old one
+            write("target/home/administrator/.bashrc", "changed", 1003)
+            (root / "target/home/administrator/link").symlink_to("old")
+            os.chown(root / "target/home/administrator", 1003, 1003)
+            write("setup/layout.inf", '[WinntDirectories]\n1 = "/etc"\n2 = "/home"\n'
+                  '3 = "/home/administrator"\n4 = "/home/administrator/Templates"\n5 = "/home/fresh"\n6 = "/home/fresh/Templates"\n'
+                  "[SourceDisksFiles]\netc/issue = 1,,3,,,,,1,,1,issue\n" +
+                  "".join(f"home/{name}/{file} = 1,,3,,,,,2,,1,x\n" for name in ("administrator", "fresh")
+                          for file in (".bashrc", "Templates/letter")) +
+                  '[Links]\nbin = "usr/bin"\nhome/administrator/link = "new"\nhome/administrator/more/link = "new"\nhome/fresh/link = "new"\n')
+            shutil.copy(self.program, root / "copy-test")
+            for name in ("bin", "sbin", "lib", "lib64"):
+                (root / name).symlink_to("usr/" + name)
+            (root / "usr").mkdir()
+            script = 'mount --bind /usr "$0/usr" && chroot "$0" /copy-test copy'
+            target = root / "target"
+            for run in ("the first", "after a cut"):   # nothing has taken the mark away: the second one goes on with the copy
+                result = subprocess.run(["unshare", "--mount", "--propagation", "private", "sh", "-c", script, str(root)],
+                                        capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, run + result.stdout + result.stderr)
+                old = target / "home/administrator"
+                self.assertEqual((old.stat().st_uid, stat.S_IMODE(old.stat().st_mode)), (0, 0o700), run)
+                self.assertEqual(sorted(p.name for p in old.iterdir()), [".bashrc", "link"], run)
+                self.assertEqual((old / ".bashrc").read_text(), "changed", run)
+                self.assertEqual(os.readlink(old / "link"), "old", run)
+                fresh = target / "home/fresh"
+                self.assertEqual((fresh.stat().st_uid, (fresh / ".bashrc").stat().st_uid), (1000, 1000), run)
+                self.assertEqual((fresh / "Templates/letter").read_text(), "new", run)
+                self.assertEqual(os.readlink(fresh / "link"), "new", run)
+                self.assertEqual(os.readlink(target / "bin"), "usr/bin", run)
+                self.assertEqual((target / "etc/issue").read_text(), "new", run)
+                self.assertEqual((target / "previous-system/etc/issue").read_text(), "old", run)
+                self.assertFalse((target / "previous-system.2").exists(), run)
 
 
 if __name__ == "__main__":

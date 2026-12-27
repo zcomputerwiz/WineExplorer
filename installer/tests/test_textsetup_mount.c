@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright 2026 WineExplorer contributors */
 /* Text Setup's copy stage with partitions that cannot be mounted, without root, a disk or a screen: screens.c with stand-ins for what
- * it calls. test_copydirs.py builds and runs it. */
+ * it calls. test_copydirs.py builds and runs it. With the argument "copy" the stage really copies, to /target of a root of its own, over
+ * what lies there; only the mounts and the screen are stand-ins then. */
 #include "textsetup.h"
 #include <setjmp.h>
 #include <stdarg.h>
@@ -13,6 +14,8 @@ static bool mounted;          /* the folder of the last mount */
 static bool efi_first;        /* the EFI partition was mounted */
 static char message[512];
 static jmp_buf copying;
+
+static bool really;           /* "copy" */
 
 static bool home_deleted, setup_deleted;   /* /home/wineuser and /setup of the partition */
 
@@ -31,7 +34,7 @@ static int fake_system(const char *cmd)
     if (!strncmp(cmd, "mountpoint ", 11)) return mounted ? 0 : 32;
     return 0;
 }
-static int fake_mkdir(const char *path, mode_t mode) { (void)path; (void)mode; return 0; }
+static int fake_mkdir(const char *path, mode_t mode) { return really ? mkdir(path, mode) : 0; }
 static unsigned int fake_sleep(unsigned int seconds) { (void)seconds; return 0; }
 static void fake_print(int y, int x, const char *format, ...)
 {
@@ -45,6 +48,7 @@ static void fake_print(int y, int x, const char *format, ...)
 }
 static void fake_status(const char *text)
 {
+    if (really) return;
     if (!strncmp(text, "Reading installation layout", 27) || strstr(text, "installing the start-up files")) longjmp(copying, 1);
 }
 static int fake_getch(void) { return KEY_F(3); }
@@ -53,10 +57,11 @@ static int fake_getch(void) { return KEY_F(3); }
 #include "previous.h"
 static bool room, movable, moved_before_efi;
 static bool fake_room(uint64_t *free_mb, uint64_t *need_mb) { *free_mb = room ? 20000 : 7000; *need_mb = 15000; return true; }
-static bool fake_aside(void) { moved_before_efi = !efi_first; return movable; }
+static bool fake_aside(void) { moved_before_efi = !efi_first; return really ? put_previous_system_aside("/target") : movable; }
+static bool fake_mark(void) { return !really || mark_unfinished_copy("/target"); }
 #define room_beside_previous_system(root, layout, have, need) fake_room(have, need)
 #define put_previous_system_aside(root) fake_aside()
-#define mark_unfinished_copy(root) true
+#define mark_unfinished_copy(root) fake_mark()
 #define remove_old_swapfile(root) ((void)0)
 
 #define system fake_system
@@ -143,9 +148,22 @@ static int check_deleted(const char *name, int format_choice, bool deleted)
     return !ok;
 }
 
-int main(void)
+static int copy(void)
+{
+    static SetupState state;
+
+    strcpy(state.target_part, "/dev/null");
+    state.format_choice = 2;
+    refused = "/none";
+    really = room = true;
+    return screen_copy(&state) != STAGE_INIT;
+}
+
+int main(int argc, char **argv)
 {
     int failed = 0;
+
+    if (argc > 1 && !strcmp(argv[1], "copy")) return copy();
 
     failed |= check("both are mounted", true, "/none", 0, NULL);
     failed |= check("BIOS, no EFI partition", false, "/target/boot/efi", 9, NULL);
