@@ -4024,8 +4024,11 @@ static NTSTATUS net_join_wifi( void *args )
             if (!params->err)
             {
                 dbus_uint32_t psk_flags = 0;
-                struct nm_change change = { NULL, NULL, NULL, params->passphrase, FALSE,
-                                            params->flags & WEX_WIFI_JOIN_SAE ? "sae" : "wpa-psk", &psk_flags };
+                /* The flag comes from the list of networks, and anybody can put one of this name on the air. A profile with WPA3 keeps it as
+                 * long as the network is seen with WPA3 at all: with WPA2 the new password could be guessed from what is sent. */
+                BOOL sae = (params->flags & WEX_WIFI_JOIN_SAE) ||
+                           (backup.has_key_mgmt && !strcmp( backup.key_mgmt, "sae" ) && wifi_with_sae_seen( dev, params->ssid, 0 ));
+                struct nm_change change = { NULL, NULL, NULL, params->passphrase, FALSE, sae ? "sae" : "wpa-psk", &psk_flags };
                 params->err = update_profile( saved, &change, params->message, sizeof(params->message) );
                 updated = !params->err;
             }
