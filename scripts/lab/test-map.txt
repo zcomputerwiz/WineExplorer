@@ -15,32 +15,35 @@
 #   x11fx         the X11 composer's corner, shadow and backdrop pixels, compared with a run on BASE (printed, not run):
 #                 scripts/wexbuild-root/x11-effects-compare.sh with SAVE=DIR on the old build, COMPARE=DIR on the new
 #   gpolab        the GPO lab's installed-machine guests on wexgpo: gpo-lab-run.sh machines (printed, not run)
-#   desk:NAME     a test of the desktop with real windows on a screen of its own, declared below (printed, not run)
+#   desk:NAME     a test of the desktop with real windows on a screen of its own, declared below (printed, not run; wex-harness.sh runs them, step desk)
 # A Wine module with a tests folder (dlls/X, programs/X, and WineExplorer's own under src/) always gets its own
 # Wine tests, both architectures, without a rule. A path no rule matches gets normalsuite and a note: add a rule.
 
 # The desk tests: @NAME, its seconds (measured on 2026-12-26 and 27 with two others beside it), when it runs, its script in
 # scripts/wexbuild-root (or ../ for scripts), its variables. W, OUT and WINEPREFIX come from the caller, for SESSION=wayland COMP too;
-# LUNA (the folder with the built Luna.msstyles) adds Luna to effects, effects-32 and shell-dpi. When:
+# LUNA (the folder with the built Luna.msstyles) adds Luna to effects, effects-32 and shell-dpi. scripts/lab/desk-tests.sh gives all
+# of them, runs three at a time, and fails for a script that is not in the tree. When:
 #   batch   in every batch: it is what a user meets first, or changes far away have broken it
 #   files   when a path below names it
-#   full    every few batches, with all the others: the same rows for the other width, or facts that only a new table changes
-# A script that is not in a tree yet comes with its branch (batch 1277).
+#   full    every few batches, with all the others: the same rows for the other width, or facts that only a new table changes;
+#           and when a path below names it
 @start-looks           111  batch  x11-start-looks.sh
-@altgr-keys             80  batch  altgr-keys.sh SESSION=x11
-@effects               196  batch  theme-effects.sh PART=themes
-@effects-guards        418  files  theme-effects.sh PART=guards
+@altgr-keys            157  batch  altgr-keys.sh SESSION=x11
+@effects               193  batch  theme-effects.sh PART=themes
+@effects-guards        451  files  theme-effects.sh PART=guards
 @effects-wayland       261  files  theme-effects.sh SESSION=wayland
 @effects-32            193  full   theme-effects.sh PART=themes BITS=32
 @shell-dpi             270  files  x11-shell-dpi.sh
 @shell-dpi-32          272  full   x11-shell-dpi.sh BITS=32
 @start-looks-32        111  full   x11-start-looks.sh BITS=32
-@altgr-keys-wayland     80  files  altgr-keys.sh SESSION=wayland
-@key-codes             325  files  x11-key-codes.sh
-@layout-wayland        135  files  wayland-layout-change.sh
+@fluent-32             190  full   x11-fluent-style.sh BITS=32
+@dwm-frame-32          565  full   x11-dwm-frame.sh PROBE_CC=i686-w64-mingw32-gcc
+@altgr-keys-wayland    167  files  altgr-keys.sh SESSION=wayland
+@key-codes             391  files  x11-key-codes.sh
+@layout-wayland        253  files  wayland-layout-change.sh
 @layout-wayland-codes  235  full   wayland-layout-change.sh ROWS=codes
 @theme-hosted          134  files  hosted-theme-change.sh SESSION=x11
-@theme-hosted-wayland  120  files  hosted-theme-change.sh SESSION=wayland
+@theme-hosted-wayland  130  files  hosted-theme-change.sh SESSION=wayland
 @metrics-change        124  files  x11-metrics-change.sh
 @max-caption            57  files  x11-max-caption.sh
 # PipeWire is what Debian 13 has; PulseAudio answers the same calls. The parts power and sleep need the screen of a VM
@@ -74,7 +77,9 @@ scripts/lab/system-tier-t1.sh           t1suite
 scripts/lab/r8-lab-build.sh             lab
 scripts/lab/wex-run.sh                  none
 scripts/lab/wex-test.sh                 none
-scripts/lab/test-map.txt                none
+scripts/lab/test-map.txt                py:scripts/test_desk_tests.py
+scripts/lab/desk-tests.sh               py:scripts/test_desk_tests.py
+scripts/test_desk_tests.py              py:scripts/test_desk_tests.py
 scripts/lab/wex-batch.sh                none
 scripts/lab/wex-make.sh                 none
 tests/wam/*                             normalsuite
