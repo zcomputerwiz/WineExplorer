@@ -13475,3 +13475,15 @@ Jobs that several of our programs did each in their own way, with one owner now.
 - `include/wine/wex_evtlog_write.h` (new, in `include/Makefile.in`): `wex_evtlog_write`, an event written straight to the EventLog service,
   with a wait for a busy one and an error for the caller. `wexmsiserver` and msi's SYSTEM host (`dlls/msi/syshost.c`, `host_audit`) had a
   copy each that gave up when the pipe was busy. Test: `scripts/evtlog-write-check.sh`.
+
+## winex11.drv, winewayland.drv, wineserver: AltGr is the left Ctrl key and the right Alt key (BINT-140, Wine branch `claude/x11-altgr`, 2026-12-26)
+
+- `dlls/winex11.drv/keyboard.c`: the key at the place of the right Alt key that X calls ISO_Level3_Shift was a spare virtual key (0xe4); it is `VK_RMENU` now, and its group has AltGr
+  (`group_altgr`). `X11DRV_send_keyboard_input` sends `VK_LCONTROL` before it, down unless a Ctrl key is down, up unless the user holds the left one (`left_control_pressed`, from the X
+  server's keymap). `X11DRV_KeymapNotify` counts the left Ctrl key as pressed with AltGr. `X11DRV_ToUnicodeEx` turns Ctrl and Alt into the X modifier of AltGr for such a layout; before,
+  they never gave a character. A key that is the same with AltGr as without it gives none. AltGr on another key (an option of the X layout) is as before.
+- `dlls/winewayland.drv/wayland_keyboard.c`: `send_altgr_control` sends the left Ctrl key, not the right one, under the same conditions; also when a window gets the keyboard with AltGr
+  down. No characters with AltGr for keys that are the same without it.
+- `server/queue.c`, `user.h`, `winstation.c`: a low-level hook gets scan code 0x21d for that Ctrl key, by which programs tell it from a real one; raw input gets the right Alt key.
+  `altgr_control`: the right Alt key straight after it is `WM_KEYDOWN` also while a hook still has the Ctrl key. A Ctrl key that goes up with Alt down is `WM_KEYUP` while the other one is down.
+- Test: `scripts/wexbuild-root/altgr-keys.sh` (`scripts/altgr-keys-probe.c`, Windows' answers in `scripts/altgr-keys-windows11.txt`).
