@@ -175,6 +175,44 @@ else
     notok two_sessions "no second user"
 fi
 
+# 9b. the sessions' own services have the user's access to files: only services.exe, the elevation broker and the Task
+#     Scheduler (one "svchost.exe -k netsvcs") keep the system group, and none of them is open to the user's other programs
+SYS_GID=$(getent group "$(sed -n 's/^group=//p' "$CONF" 2>/dev/null)" | cut -d: -f3)
+session_services() {   # USER: a line for each fault, and "seen N" for the processes looked at
+    local p line image seen=0 kept=0
+    for p in $(pgrep -u "$1" -f '^C:.windows.system32.(services|lsass|rpcss|plugplay|winedevice|msiexec|spoolsv|termsv|winmgmt|svchost|wexelevate)\.exe'); do
+        line=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null); image=${line%%.exe*}; image=${image##*\\}
+        [ -n "$image" ] && [ "$(stat -c %U "/proc/$p/mem" 2>/dev/null)" ] || continue
+        # msiexec without /V is a program of the user, not the service
+        case "$line" in *msiexec.exe*) case "$line" in *'/V'*) ;; *) continue ;; esac ;; esac
+        seen=$((seen + 1))
+        [ "$(stat -c %U "/proc/$p/mem" 2>/dev/null)" = root ] || echo "$image ($p) of $1 is open to the user"
+        if awk -v g="$SYS_GID" '/^Gid:/ { exit !($3 == g || $4 == g || $5 == g) }' "/proc/$p/status" 2>/dev/null; then
+            case "$image" in
+                services|wexelevate) ;;
+                svchost) kept=$((kept + 1)); [ "$kept" -le 1 ] || echo "$kept svchost.exe of $1 have the system group" ;;
+                *) echo "$image ($p) of $1 has the system group" ;;
+            esac
+        else
+            case "$image" in services|wexelevate) echo "$image ($p) of $1 has no system group" ;; esac
+        fi
+    done
+    echo "seen $seen"
+}
+if [ -z "$SYS_GID" ]; then
+    notok session_services_group "no system group in $CONF"
+else
+    wine_cmd "$SECOND_USER" "wine cmd /c ping -n 25 127.0.0.1" >/dev/null 2>&1 &
+    sleep 12
+    OUT=$(session_services "$INSTALLED_USER"; session_services "$SECOND_USER")
+    if [ "$(grep -c '^seen [1-9]' <<<"$OUT")" -eq 2 ] && ! grep -v '^seen' <<<"$OUT" >/dev/null; then
+        ok session_services_group
+        echo "note session_services_group: $(tr '\n' ' ' <<<"$OUT")"
+    else
+        notok session_services_group "$OUT"
+    fi
+fi
+
 # 10. a service started from the user's session runs in session 0, not in the session
 wine_cmd "$INSTALLED_USER" "wine net start wuauserv" >/dev/null
 sleep 3
