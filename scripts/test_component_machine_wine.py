@@ -150,6 +150,38 @@ class Session0Tests(Fixture):
             wine.wait_idle()
             self.assertEqual(wait.call_args.args[:3], (self.machine, 'system.reg', wine.finished_ns))
 
+    def slow_session0(self, wine, seconds):
+        """What stands in for session 0: it saves the hive SECONDS after a change, and nothing without a change."""
+        savers = []
+
+        def change(command, **kwargs):
+            if 'add' in command:
+                def save():
+                    time.sleep(seconds)
+                    (self.machine / 'new.tmp').write_text('new')
+                    os.replace(self.machine / 'new.tmp', self.machine / 'system.reg')
+                savers.append(threading.Thread(target=save))
+                savers[-1].start()
+                self.addCleanup(savers[-1].join)
+            return subprocess.CompletedProcess(command, 0)
+        return patch.object(c.subprocess, 'run', side_effect=change)
+
+    def test_wait_idle_asks_for_a_save(self):
+        """Everything was saved while the installer still ran: the wait does not last until its end. And a save that takes
+        longer than the 20 seconds of before is waited for (here 1 second for 10)."""
+        self.session0()
+        (self.machine / 'system.reg').write_text('old')
+        with c.MachineWine(self.machine) as wine, self.slow_session0(wine, 3):
+            wine.run(['installer'], timeout=10)
+            started = time.monotonic()
+            with patch.object(c, 'HIVE_SAVE_TIMEOUT', c.HIVE_SAVE_TIMEOUT / 10):
+                wine.wait_idle()
+            self.assertLess(time.monotonic() - started, 6)
+            self.assertEqual((self.machine / 'system.reg').read_text(), 'new')
+            # and once saved nothing is asked for again
+            with patch.object(wine, 'reg', side_effect=AssertionError('saved already')):
+                wine.wait_idle()
+
     def test_session0_must_be_serving_and_no_earlier_install_running(self):
         socket_path = self.session0()
         wine = c.MachineWine(self.machine)

@@ -2523,7 +2523,7 @@ MAINTENANCE_WINESERVER = '/usr/local/libexec/wineexplorer/wex-maint-wineserver'
 # B241: session 0 serves no program that connects to its master socket on its own; root starts its programs (and
 # winetricks' many wine calls) through wex-s0-run --unix (docs/SESSION0_LAUNCH_CAPABILITY.md)
 S0_RUN = '/usr/local/sbin/wex-s0-run'
-HIVE_SAVE_TIMEOUT = 20      # session 0 saves a changed hive every 5 seconds (server/registry.c)
+HIVE_SAVE_TIMEOUT = 120     # session 0 saves a changed hive every 5 seconds (server/registry.c); on a slow disk a save takes long
 IN_CLOSE_WRITE, IN_MOVED_TO = 0x08, 0x80
 
 
@@ -2769,16 +2769,24 @@ class MachineWine:
 
     def wait_idle(self, timeout=120):
         """After Wine programs that changed the machine: their changes are in system.reg. Without session 0 root's
-        server has exited; with it session 0 has saved the hive since the last program of this run ended (when
-        nothing changed it saves nothing: the verification that follows decides). Not since the first one started:
-        session 0 saves during a long installer, and the writes after it would be missing from the file the
-        verification reads. Nothing to wait for when no program ran."""
+        server has exited; with it session 0 has saved the hive since the last program of this run ended. Not since
+        the first one started: session 0 saves during a long installer, and the writes after it would be missing from
+        the file the verification reads. Nothing to wait for when no program ran."""
         if self.started_ns is None:
             return
         if not self.session0:
             self._server('-w', timeout=timeout)
             return
-        wait_for_newer(self.machine, 'system.reg', self.finished_ns or self.started_ns, min(timeout, HIVE_SAVE_TIMEOUT))
+        if wait_for_newer(self.machine, 'system.reg', self.finished_ns or self.started_ns, 0):
+            return
+        # Session 0 saves nothing when nothing has changed since its last save, and the wait would then last until its
+        # end: a value of our own makes the hive changed. (A save ends within the server, between requests: one that is
+        # newer than this moment has all that the programs before it wrote.)
+        since = time.time_ns()
+        self.reg('add', 'HKLM\\Software\\WineExplorer\\Components', '/v', 'LastChange', '/d', str(since), '/f')
+        self.finished_ns = since    # (our own value is nothing to wait for the next time)
+        if not wait_for_newer(self.machine, 'system.reg', since, min(timeout, HIVE_SAVE_TIMEOUT)):
+            print('Session 0 has not saved the registry yet; checking what is there', file=sys.stderr)
 
     def stop(self, check=True):
         """End what is left of an install. Without session 0 root's whole server; with it nothing is left to end:
