@@ -95,6 +95,38 @@ Only our own client for session 0's registry changes (`dlls/ntdll/unix/wex_regke
   `HKLM\System\CurrentControlSet\Control` is read as the REG_DWORD that it is on Windows; stock Wine's REG_SZ still counts. On a cold hard disk a service
   that worked took longer than 10 seconds and counted as failed (error 1053). Test: `scripts/service-slow-check.sh`, 64 and 32 bit.
 
+## services: services start side by side (Wine branch `claude/service-starts`, 2026-12-27)
+
+Measured on Windows 10 (19045) with `scripts/service-start-order-probe.c`: `StartService` waits for the service's own program, until that has reached its
+dispatcher, and for nothing else. Stock Wine starts one service at a time and gives up after 3 seconds with error 1055.
+
+* `programs/services/services.c`, `services.h`, `rpc.c` (`service_start`, `svcctl_StartServiceW`): the start lock of the database is gone. What can refuse a start
+  (disabled, marked for delete, not in Safe Mode's list, running or starting: error 1056) is asked under the database lock, and the state is START_PENDING from then on;
+  the program is started and waited for without a lock. Error 1053 goes only to who started that very service. Error 1055 does not happen any more:
+  `LockServiceDatabase` locks nothing, as on Windows since Vista.
+* `StartService` does not wait for the service's first status any more. The auto-start and the delayed list do: they start their services one after the other, as before,
+  but nobody waits for them. A service that was started, disabled or deleted since the list was made is left out.
+* A service that ends within its own start counts as failed (state stopped, exit code 1067, failure actions), also when the service manager itself has restarted it; until now it
+  was restarted once only.
+* Drivers: one `winedevice` host for each load order group is found or made under `driver_host_cs`. Who starts a driver that is being started waits for it, 30 seconds at
+  most, because `httpapi` and `setupapi` use it right after error 1056.
+* **The name of the control pipe.** Several services can be starting, so the "latest" number in `Control\ServiceCurrent` is not enough. `services.exe` puts the name into the
+  environment of each service's program, whatever its account, bits or session (`WINESERVICEPIPE`, `include/wine/svcctl.idl`); `dlls/sechost/service.c` takes it out when it
+  reads it, so the service's children do not have it. A program without the variable (a wrapper gave it an environment of its own) looks into the registry as before; when another
+  service begins to start just then, it finds that one's name and its own start fails.
+* **Who may connect.** The start message makes its reader the service. `services.exe` now sends it only to the process that it has started, or to one that came from it (a wrapper such
+  as `cmd /c`; by the parents' ids and times): `process_is_client`. Any other is disconnected, and the wait for the right one goes on. Stock Wine sends it to whoever connects first.
+  `StartServiceCtrlDispatcher` then fails with 1063 in the refused program, which stock `sechost` would end. `services.exe` says it as an error (`WINE_ERR`) with both process ids:
+  a service whose program took another one's pipe has only error 1053 to show.
+* The last failure action repeats, and then a restart waits for a second at least: with a delay of 0 there was a row of processes without an end (`service_failed`).
+* A start that fails is reported to those who wait for the state (`NotifyServiceStatusChange`), as any other end is.
+* `programs/net/net.c` (`wait_for_start`): "net start" says that a service was started when it runs, and gives the reason when it has stopped again; 30 seconds, and again after
+  each step that the service reports. `sc start` shows START_PENDING, as on Windows.
+* The end of `services.exe` ends the programs of services that are still starting, and starts none any more (`scmdatabase_end_starts`).
+* `main`: a second `services.exe` waits for the first one's started event for as long as the first one lives (before: 30 seconds), since that event comes after
+  all auto-start services. For this the first one owns the mutex `__wine_SvcctlInstance`.
+* Test: `scripts/service-start-order-check.sh`, 64 and 32 bit. The probe also runs on Windows.
+
 ## server: a described token keeps its user for denial only (BXSRV-45, Wine branch `claude/token-description-flags`, 2026-12-25)
 
 * `server/token.c`: `token_describe()` ends with a word of `WEX_TOKEN_DESC_*` flags when one is set, so far only for a user that counts for denial only (B201);
@@ -3307,7 +3339,7 @@ Wine branch `claude/b41-b42-acl`.
 * `programs/services/services.c`: `always_started`: the services.exe with the system role that does not forward
   (session 0) starts SamSs (lsass) with the auto-start services, as Windows runs lsass from boot. Started on demand
   (secur32's `start_samss`), a service that authenticates during its own start-up asked for it while the startup lock
-  was held for that start and failed after the lock's 3 s timeout. WineExplorer-specific (the system role).
+  was held for that start and failed after the lock's 3 s timeout (that lock is gone since 2026-12-27). WineExplorer-specific (the system role).
 * `loader/wine.inf.in`: SamSs in `SafeBoot\Minimal` and `SafeBoot\Network` (lsass runs in Safe Mode on Windows).
 
 ## kernelbase, server: key descriptors at creation and inheritance; machine-root file DACLs (B41, B42, 2026-11-17)
@@ -3375,8 +3407,8 @@ uxtheme section of 2026-11-03 below), and `cdda62d0ad7`, uxtheme's Safe Mode che
 * `programs/services/services.c`, `rpc.c`, `services.h`: in Safe Mode only services that `SafeBoot\Minimal` (or
   `SafeBoot\Network` with Networking) names, by service name or load order group, are started automatically, and
   `StartService` refuses the others with `ERROR_NOT_SAFEBOOT_SERVICE` (1084), as on Windows. Without a list (a
-  prefix older than the lists) nothing is held back. The check is not in `service_start`, which also starts the
-  internal `Winedevice` hosts that run the drivers.
+  prefix older than the lists) nothing is held back. `service_start` leaves the check out for the internal
+  `Winedevice` hosts that run the drivers (no `START_CHECKED`).
 * `loader/wine.inf.in`: the `[SafeBoot]` section, added to `BaseInstall`. `Minimal`: EventLog, MountMgr, PlugPlay,
   RpcSs, winebus, wineusb, Winmgmt and E1's `wexelevate`; `Network` adds LanmanServer, NDIS, nsiproxy and
   TermService. `SafeBoot\AlternateShell` is `cmd.exe`. NDIS and nsiproxy share MountMgr's "System Bus Extender"
@@ -6629,7 +6661,7 @@ auto-start services, so lsass runs before a service whose start-up loads a secur
 came after the automatic services, and Office Click-to-Run, registering NTLM for its RPC server, asked for it while the
 auto-start list held the startup lock, waited out the 3-second lock timeout and went without NTLM (no API endpoint, so
 Word's App-V layer failed). `programs/services/rpc.c` (`svcctl_StartServiceW`): a service that runs is answered with
-ERROR_SERVICE_ALREADY_RUNNING without waiting for the startup lock, as on Windows. Wine's advapi32 service tests pass
+ERROR_SERVICE_ALREADY_RUNNING without waiting for the startup lock, as on Windows (the lock is gone since 2026-12-27). Wine's advapi32 service tests pass
 (x64 777, x86 795 checks).
 
 2026-11-22 (Wine f51530f4, branch `claude/wininet-listen-timeout`): `dlls/wininet/internet.c`: `INTERNET_OPTION_LISTEN_TIMEOUT` (11) is

@@ -7,7 +7,10 @@
  *   service-start-order-probe.exe run       as an administrator: installs its services, runs the cases, prints for each
  *                                           StartService its error and time, and removes the services again (1 to 6 minutes)
  *   ... clean                               removes what an interrupted "run" left behind
- *   ... install NAME demand|auto|delayed MODE SECONDS [OTHER]      ... start NAME      ... disable NAME      ... remove NAME
+ *   ... install NAME demand|auto|delayed|restart MODE SECONDS [OTHER]      ... start NAME      ... disable NAME      ... remove NAME
+ *                                           ("restart": on demand, and again after a failure, without a delay)
+ *   ... delete NAME                         only marks it for delete, in whatever state     ... state NAME
+ *   ... notify NAME                         waits up to 20 seconds until a stopped service is reported as stopped again
  *   ... service MODE SECONDS [OTHER]        the services' program
  * MODE, what the service does in its start:
  *   dispatcher   waits SECONDS before StartServiceCtrlDispatcher
@@ -18,6 +21,12 @@
  *                beside the program
  *   helper-dispatcher, helper-main, helper-pending      the same, but a program of its own starts OTHER, and it waits for that
  *                program (a minute and a half at most)
+ *   named        as dispatcher, notes its begin, and says if the service that it runs is not OTHER
+ *   exit         ends SECONDS after ServiceMain begins, without a word to the service manager
+ *   wrapped      a program that it starts with an environment without Wine's variable is the service
+ *   thief        takes the name of the latest service's pipe from Wine's registry, orphan has only no name in its
+ *                environment: neither may become a service, when a service manager did not start it
+ *   child        SECONDS after SERVICE_RUNNING, starts itself as "orphan", with its own environment
  *   launch       starts "service-start-order-probe.exe OTHER... note" and does not wait for it
  * For the check in Wine: ... wait SECONDS; ... second (runs a second services.exe and says how long it stayed)
  *
@@ -110,6 +119,14 @@ static void WINAPI control( DWORD code )
 
 static void WINAPI service_main( DWORD argc, char **argv )
 {
+    if (!strcmp( mode, "named" )) note( "%s runs%s", other, strcmp( argv[0], other ) ? " as another service" : "" );
+    if (!strcmp( mode, "thief" ) || !strcmp( mode, "orphan" )) note( "%s runs as another service: %s", other, argv[0] );
+    if (!strcmp( mode, "exit" ))
+    {
+        note( "exit" );
+        Sleep( 1000 * seconds );
+        ExitProcess( 3 );
+    }
     stop_event = CreateEventA( NULL, TRUE, FALSE, NULL );
     status_handle = RegisterServiceCtrlHandlerA( argv[0], control );
     at( "main" );
@@ -117,6 +134,16 @@ static void WINAPI service_main( DWORD argc, char **argv )
     at( "pending" );
     report( SERVICE_RUNNING );
     at( "running" );
+    if (!strcmp( mode, "child" ))
+    {
+        STARTUPINFOA si = { sizeof(si) };
+        PROCESS_INFORMATION pi;
+        char command[2 * MAX_PATH];
+
+        Sleep( 1000 * seconds );
+        snprintf( command, sizeof(command), "\"%s\" service orphan 0 child", program );
+        CreateProcessA( NULL, command, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi );
+    }
     WaitForSingleObject( stop_event, INFINITE );
     report( SERVICE_STOPPED );
 }
@@ -134,6 +161,36 @@ static int service_program( void )
         snprintf( command, sizeof(command), "\"%s\" %s %s note", program, strcmp( other, "second" ) ? "start" : "", other );
         CreateProcessA( NULL, command, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi );
     }
+    if (!strcmp( mode, "wrapped" ))
+    {
+        STARTUPINFOA si = { sizeof(si) };
+        PROCESS_INFORMATION pi;
+        char command[2 * MAX_PATH];
+
+        SetEnvironmentVariableA( "WINESERVICEPIPE", NULL );
+        snprintf( command, sizeof(command), "\"%s\" service dispatcher 0", program );
+        if (!CreateProcessA( NULL, command, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi )) return 1;
+        WaitForSingleObject( pi.hProcess, INFINITE );
+        return 0;
+    }
+    if (!strcmp( mode, "thief" ) || !strcmp( mode, "orphan" ))
+    {
+        char name[64];
+        DWORD number = 0, size = sizeof(number), start = GetTickCount(), err;
+
+        if (GetEnvironmentVariableA( "WINESERVICEPIPE", name, sizeof(name) )) note( "%s has the name of a pipe: %s", other, name );
+        RegGetValueA( HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Control\\ServiceCurrent", NULL, RRF_RT_REG_DWORD, NULL, &number, &size );
+        snprintf( name, sizeof(name), "\\\\.\\pipe\\net\\NtControlPipe%lu", number );
+        if (!strcmp( mode, "thief" )) SetEnvironmentVariableA( "WINESERVICEPIPE", name );
+        err = StartServiceCtrlDispatcherA( table ) ? 0 : GetLastError();
+        note( "%s: error %lu after %lu ms", other, err, GetTickCount() - start );
+        return 0;
+    }
+    if (!strcmp( mode, "named" ))
+    {
+        note( "%s begins", other );
+        Sleep( 1000 * seconds );
+    }
     at( "dispatcher" );
     return !StartServiceCtrlDispatcherA( table );
 }
@@ -144,16 +201,21 @@ static DWORD install( const char *name, const char *type, const char *how, const
 {
     SC_HANDLE manager = OpenSCManagerA( NULL, NULL, SC_MANAGER_ALL_ACCESS ), service;
     SERVICE_DELAYED_AUTO_START_INFO delayed = { TRUE };
+    SC_ACTION again = { SC_ACTION_RESTART, 0 };
+    SERVICE_FAILURE_ACTIONSA failure = { INFINITE, NULL, NULL, 1, &again };
+    BOOL demand = !strcmp( type, "demand" ) || !strcmp( type, "restart" );
     char command[2 * MAX_PATH];
     DWORD err = 0;
 
     snprintf( command, sizeof(command), "\"%s\" service %s %s %s", program, how, secs, what );
     service = CreateServiceA( manager, name, name, SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS,
-                              strcmp( type, "demand" ) ? SERVICE_AUTO_START : SERVICE_DEMAND_START,
+                              demand ? SERVICE_DEMAND_START : SERVICE_AUTO_START,
                               SERVICE_ERROR_NORMAL, command, NULL, NULL, NULL, NULL, NULL );
     if (!service) err = GetLastError();
     else if (!strcmp( type, "delayed" ) &&
              !ChangeServiceConfig2A( service, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, &delayed )) err = GetLastError();
+    else if (!strcmp( type, "restart" ) &&
+             !ChangeServiceConfig2A( service, SERVICE_CONFIG_FAILURE_ACTIONS, &failure )) err = GetLastError();
     if (err) printf( "%s: not installed, error %lu\n", name, err );
     CloseServiceHandle( service );
     CloseServiceHandle( manager );
@@ -196,6 +258,55 @@ static DWORD disable( const char *name )
     CloseServiceHandle( service );
     CloseServiceHandle( manager );
     return err;
+}
+
+static int show_state( const char *name )
+{
+    SC_HANDLE manager = OpenSCManagerA( NULL, NULL, SC_MANAGER_CONNECT );
+    SC_HANDLE service = OpenServiceA( manager, name, SERVICE_QUERY_STATUS );
+    SERVICE_STATUS_PROCESS status = { 0 };
+    DWORD size, err = service ? 0 : GetLastError();
+
+    QueryServiceStatusEx( service, SC_STATUS_PROCESS_INFO, (BYTE *)&status, sizeof(status), &size );
+    printf( "%s: state %lu exit %lu process %lu open %lu\n", name, status.dwCurrentState, status.dwWin32ExitCode, status.dwProcessId, err );
+    return 0;
+}
+
+static void CALLBACK notified( void *arg )
+{
+    SERVICE_NOTIFYW *notify = arg;
+    *(BOOL *)notify->pContext = TRUE;
+}
+
+static int notify_stopped( const char *name )
+{
+    SC_HANDLE manager = OpenSCManagerA( NULL, NULL, SC_MANAGER_CONNECT );
+    SC_HANDLE service = OpenServiceA( manager, name, SERVICE_QUERY_STATUS );
+    SERVICE_NOTIFYW notify = { SERVICE_NOTIFY_STATUS_CHANGE, notified };
+    DWORD i, start, err = 0;
+    BOOL done;
+
+    notify.pContext = &done;
+    for (i = 0; i < 2 && !err; i++)   /* the first time for the state that it has now */
+    {
+        done = FALSE;
+        start = GetTickCount();
+        err = NotifyServiceStatusChangeW( service, SERVICE_NOTIFY_STOPPED, &notify );
+        while (!err && !done && GetTickCount() - start < 20000) SleepEx( 500, TRUE );
+        if (!err && !done) err = ERROR_TIMEOUT;
+    }
+    printf( "Notify%s: error %lu after %lu ms\n", name, err, GetTickCount() - start );
+    ExitProcess( 0 );
+}
+
+static int delete_service( const char *name )
+{
+    SC_HANDLE manager = OpenSCManagerA( NULL, NULL, SC_MANAGER_CONNECT );
+    SC_HANDLE service = OpenServiceA( manager, name, DELETE );
+
+    if (DeleteService( service )) return 0;
+    printf( "%s: not deleted, error %lu\n", name, GetLastError() );
+    return 1;
 }
 
 static void print_results( void )
@@ -312,6 +423,9 @@ int main( int argc, char **argv )
         return 0;
     }
     if (argc == 3 && !strcmp( argv[1], "disable" )) return !!disable( argv[2] );
+    if (argc == 3 && !strcmp( argv[1], "state" )) return show_state( argv[2] );
+    if (argc == 3 && !strcmp( argv[1], "notify" )) return notify_stopped( argv[2] );
+    if (argc == 3 && !strcmp( argv[1], "delete" )) return delete_service( argv[2] );
     if (argc == 3 && !strcmp( argv[1], "remove" )) { remove_service( argv[2] ); return 0; }
     if (argc == 2 && (!strcmp( argv[1], "run" ) || !strcmp( argv[1], "clean" )))
     {
