@@ -13897,3 +13897,13 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
 - `server/signal.c` (`do_sigsegv`, `init_signals`): after "wineserver crashed" come the signal, the address, the thread, the number of the request and a
   backtrace (glibc only). The handler has a stack of its own, so a full stack is reported as well, and it takes SIGBUS, SIGILL and SIGFPE too. As before it is
   there only while core dumps are off.
+
+## server: a window below its own topmost popup is topmost (B408, Wine branch `claude/tray-topmost`, 2026-12-27)
+
+- `server/window.c` (`link_window`): a window that is placed directly behind a topmost popup which it owns becomes topmost. `SetWindowPos( owner, HWND_TOPMOST )`
+  ends there: `swp_owner_popups` in win32u moves the popup to the top and asks for the place behind it. So far the owner became topmost only when the window
+  after it was topmost too; else it stayed as it was, and the call returned TRUE. Windows 11 makes the owner topmost in each case, also when a program asks for the place behind the popup itself.
+- Not changed: an owner with two popups of which the second is not topmost yet still fails (the second popup is placed behind the first, which it does not own), and
+  `SetWindowPos( owner, HWND_NOTOPMOST )` leaves the owned popups topmost; Windows takes the mark from all. Since popups that own popups become topmost now, that second fault
+  shows in more places of `test_topmost`. Both belong together and get a branch of their own.
+- Test: `dlls/user32/tests/win.c` (`test_topmost_owner`, new; in `test_topmost` eight `todo_wine` are gone and ten are new, for the second fault), `scripts/wexbuild-root/x11-shell-kill.sh`.
