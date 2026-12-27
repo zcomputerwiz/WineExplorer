@@ -13755,3 +13755,12 @@ What Windows does: `uwp/PACKAGE_UPDATES.md`. Test: `tests/uwp/appmenu/test-updat
 `server/winstation.c` (`create_desktop`): the server closes a desktop without users after a second and takes its name away; while handles keep it, it stayed the input desktop, and the next desktop of
 that name got no input. A new desktop now takes the place of an input desktop without a name. Neither may be a secure one: the secure desktop gets and gives the input by a switch only.
 Follows from the rule that input is accepted for the input desktop only. Test: `tests/environment/input-after-last-program.sh`.
+
+## win32u: a program that may not open the table of the windows (B399, Wine branch `claude/session-table-denied`, 2026-12-26)
+
+`dlls/win32u/winstation.c`, `window.c`, `driver.c`, `win32u_private.h`: the shared session section was opened anew for each block, with the token of the thread that happened to need it, and a refusal left the
+pointer to it NULL. Now it is opened once and the handle is kept (protected from being closed); when the thread impersonates somebody who may not open it, the process's own token is tried, and so for
+the display driver. The thread gets its token back, or the process ends. A process that may not open the section keeps an empty table, in which every window handle is invalid; it is looked for again as long as it was not the process's own token that was refused. The wait for the desktop's process, during
+which the thread serves messages, is in `load_display_driver` now and never runs with the process's token. The refusal of a thread that impersonates at identification level (elevation on) is
+`STATUS_BAD_IMPERSONATION_LEVEL` and treated alike; that status was not seen in a test yet. Test:
+`tests/environment/window-table-denied.sh` (user32 has to be loaded late, so it is none of user32's own tests).
