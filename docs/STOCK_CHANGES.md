@@ -13323,7 +13323,7 @@ As measured on Windows 11 with `scripts/metrics-change-probe.c`, ten kinds of wi
 - `dlls/winewayland.drv/wayland_keyboard.c`: the tables for German, Swiss, French and Dvorak are gone, the shared one takes their place.
 - Both: the layouts br, pt, bd, cn and tw have their own sublanguage; `SUBLANG_DEFAULT` gave Portuguese keyboards Brazil's language, for example.
 - Not changed: letters, digits, the number pad, function keys, characters and dead keys; a US keyboard has the same codes as before. Japanese keyboards are as they were (BINT-139).
-- Tests: `scripts/wexbuild-root/x11-key-codes.sh` (`scripts/key-codes-probe.c`, Windows' answers in `scripts/key-codes-windows11.txt`), `wayland-layout-change.sh`.
+- Tests: `scripts/wexbuild-root/x11-key-codes.sh` (`scripts/key-codes-probe.c`, Windows' answers in `scripts/key-codes-windows11.txt`), `wayland-layout-change.sh` (row `codes` for all layouts).
 
 ## twinapi.appcore: the SuspendingOperation has an identity of its own (BXAML-128, Wine branch `claude/suspending-operation`, 2026-12-25)
 

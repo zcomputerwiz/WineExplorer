@@ -12,6 +12,8 @@
 #   tables   dead-key-probe.c with German, French, Swiss German, US and Brazilian: virtual keys, the keys of signs, dead keys, Caps Lock,
 #            against Windows 11's answers
 #   brazil   the slash key of a Brazilian keyboard and the keys whose entries come after it: number pad's divide, a dead key
+#   codes    only when it is named (four minutes): the virtual keys of 64 national layouts, there and back, against Windows 11's
+#            (key-codes-windows11.txt, key-codes-probe.c; BINT-138)
 # W: the Wine build under test, COMP: the compositor. OUT, WINEPREFIX (made new, removed at the end). BITS: "64 32".
 # The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
@@ -106,6 +108,16 @@ for bits in ${BITS:-64 32}; do
                 is "$l, answers as on Windows 11" "$same" "$n"; [ "$same" = "$n" ] || tr -d '\r' <"$OUT/$a-dead-$l.txt" | grep -Fxv -f - "$OUT/$a-want-$l.txt" | head -5
                 ./server/wineserver -k; server_down; server_up
             done ;;
+        codes)
+            $a-w64-mingw32-gcc -mwindows -o "$OUT/keys-$a.exe" "$SELF_DIR/../key-codes-probe.c" || exit 2
+            while read -r l klid want; do
+                case $l in '#'*|'') continue ;; esac
+                LOG=$OUT/$a-codes-${l/:/-}.txt; V=; [ "$l" = "${l%%:*}" ] || V=${l#*:}
+                VARIANT=$V keyboard ${l%%:*} s30000; sleep 0.4
+                (timeout 40 ./wine "Z:$OUT/keys-$a.exe" "Z:$LOG" >>"$OUT/wine.err" 2>&1 </dev/null &)
+                till 100 'grep -qs "^READY" "$LOG"'; ./server/wineserver -k; ./server/wineserver -w; server_down; server_up
+                is "$l has the codes of $klid" "$(tr -d '\r' <"$LOG" | awk '/^scan/ && $2 != "39" { printf "%s=%s%s ", $2, $4, $6 == $2 ? "" : "(back:" $6 ")" }')" "$want "
+            done < <(tr -d '\r' <"$SELF_DIR/../key-codes-windows11.txt") ;;
         brazil)
             # 89 the slash key, 98 the number pad's divide, 26 the acute accent, 121 the number pad's point
             keyboard br s7000 $(k 89) $(k 98) $(k 26) $(k 18) $(k 121) s1500; sleep 1; start p; till 100 '[ $(grep -c "^CHAR" "$LOG") = 4 ]'; sleep 0.5

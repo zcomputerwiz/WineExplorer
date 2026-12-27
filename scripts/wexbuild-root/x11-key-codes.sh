@@ -59,8 +59,9 @@ check() { # LOG EXPECTED
         /^scan/ { if ($4 != code[$2]) print "scan " $2 " is " $4 ", on Windows " code[$2]
                   if ($6 != $2) print "code " $4 " goes back to scan " $6 ", not " $2
                   seen++ }
-        # a dead key goes to the input method, which answers with the accent as scan code 78
-        /^key/ && $2 != "39" && $2 != "78" { typed[$2] = 1; if ($3 != code[$2]) print "typed: scan " $2 " is " $3 ", on Windows " code[$2] }
+        # a dead key goes to the input method, which answers with the accent as scan code 78. After an answer of two letters (Arabic,
+        # lam with alef) each key comes as VK_PROCESSKEY first and then with its own code, also without the codes of BINT-138
+        /^key/ && $2 != "39" && $2 != "78" && $3 != "e5" { typed[$2] = 1; if ($3 != code[$2]) print "typed: scan " $2 " is " $3 ", on Windows " code[$2] }
         END { if (seen != 48) print seen " of 48 keys"; n = 0; for (i in typed) n++; if (n < 42) print n " of 48 keys typed" }' "$1"
 }
 
