@@ -7504,7 +7504,10 @@ SP="$ROOT/probes/schedprobe64.exe"
 sched_s0() { (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all "$@" </dev/null 2>/dev/null); }
 rm -f "$TK"/wexsched*.job
 sched_s0 sc start Schedule >/dev/null || true
-sched_s0 sc query Schedule | tr -d '\r' | grep RUNNING >/dev/null || { sched_s0 sc query Schedule >&2 || true; fail "sched: the Task Scheduler does not run in session 0"; }
+# it reports RUNNING a moment after the start (the lab, 1277: START_PENDING at the first look, RUNNING at the second)
+SCHED_UP=
+for i in $(seq 1 40); do case "$(sched_s0 sc query Schedule)" in *RUNNING*) SCHED_UP=1; break ;; esac; sleep 0.5; done
+[ -n "$SCHED_UP" ] || { sched_s0 sc query Schedule >&2 || true; fail "sched: the Task Scheduler does not run in session 0"; }
 el_up "$ADM"
 # the administrator's job, due in a minute: its process starts this session's instance too
 el_cmd c7_sched_admin_job "$ADM" "$(winpath "$SP") job wexsched 1 $(winpath "$SD")"
