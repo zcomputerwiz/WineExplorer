@@ -13688,3 +13688,11 @@ servers know, and everything that would install, download, buy or set an account
 - `include/wine/winrt_async.h`: one finished operation for every kind of result, now with booleans; the separate one for numbers (`WINRT_ASYNC_U32`) is gone.
 - Tests: `installservice:install` and `windows.applicationmodel.store:store` (on Wine only: on Windows they would change settings of the Store and start real updates), `windows.security.integrity:integrity`, `twinapi.appcore:twinapi` (`check_user_find_all`, `test_UserPicker`),
   `windows.applicationmodel:model`, `windows.security.authentication.web.core:web_core`.
+
+## Packaged applications by name (Wine `claude/apps-folder`)
+
+`dlls/shell32/shlexec.c`: `ShellExecuteEx` starts `shell:AppsFolder\ID`, a packaged application by its application user model id, through `IApplicationActivationManager`; an elevated caller's application is
+started by the shell, as with any activation. `explorer.exe shell:AppsFolder\ID` works by it, which is what the entries of the Start menu are (`uwp/START_MENU.md`). An application that does not exist, or any
+without UWP compatibility, is `ERROR_FILE_NOT_FOUND` with `SE_ERR_FNF`, as Windows 11 26100 answers for an unknown one; a verb other than "open" is `ERROR_NO_ASSOCIATION` ("runas" would start it without
+elevation and say it had worked); no process handle is given back. The folder itself has no listing, and
+`SHParseDisplayName` does not know it. Test: `dlls/shell32/tests/shlexec.c` (`test_apps_folder`).
