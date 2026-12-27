@@ -116,6 +116,9 @@ msi:patch                        0    0
 msi:record                       0    0
 msi:source                       0    0
 msi:suminfo                      0    0
+mstask:task                      0    0
+mstask:task_scheduler            0    0
+mstask:task_trigger              0    0
 msxml3:domdoc                    0    0
 msxml3:httpreq                   0    0
 msxml3:saxreader                 0    0
@@ -134,6 +137,12 @@ ntdll:rtl                        0    0   core
 ntdll:sync                       0    0   core
 ntdll:thread                     0    0   core
 ole32:compobj                    0    0
+qmgr:enum_files                  0    0
+qmgr:enum_jobs                   0    0
+qmgr:file                        0    0
+qmgr:http                        0    0
+qmgr:job                         0    0
+qmgr:qmgr                        0    0
 riched20:txtsrv                  0    0
 rpcrt4:cstub                     0    0   core
 rpcrt4:rpc                       0    0   core serial
