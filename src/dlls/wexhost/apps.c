@@ -103,12 +103,26 @@ failed:
 
 static void append_field( char **out, char *end, const char *text, size_t max_bytes, char separator )
 {
-    size_t written = 0;
-    while (text && *text && written < max_bytes && *out < end - 1)
+    char *start = *out;
+    size_t written = 0, avail;
+
+    if (text && *out < end - 1)
     {
-        *(*out)++ = (*text == '\t' || *text == '\n' || *text == '\r') ? ' ' : *text;
-        text++;
-        written++;
+        avail = (size_t)(end - 1 - *out);
+        if (avail > max_bytes) avail = max_bytes;
+        while (*text && written < avail)
+        {
+            *(*out)++ = (*text == '\t' || *text == '\n' || *text == '\r') ? ' ' : *text;
+            text++;
+            written++;
+        }
+        /* Cut before a multi-byte UTF-8 character that would be left incomplete. */
+        if (*text && ((unsigned char)*text & 0xc0) == 0x80)
+        {
+            while (*out > start && ((unsigned char)*(*out - 1) & 0xc0) == 0x80)
+                (*out)--;
+            if (*out > start) (*out)--;
+        }
     }
     if (*out < end) *(*out)++ = separator;
 }

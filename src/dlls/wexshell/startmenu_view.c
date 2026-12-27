@@ -44,6 +44,7 @@
 #include "wextheme.h"
 #include "wexpower.h"
 #include "desktop_view.h"
+#include "systray.h"
 #include "shellfolders.h"
 #include "shellres.h"
 #include "startmenu_view.h"
@@ -805,13 +806,18 @@ static int compare_linux_entries(const void *a, const void *b)
     return CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE, ea->label, -1, eb->label, -1) - CSTR_EQUAL;
 }
 
+#define LINUX_ICON_RETRY_AFTER_MS 30000ULL
+#define LINUX_ICON_RENEW_AFTER_MS (24ULL * 60 * 60 * 1000)
+
 struct linux_icon_cache_entry
 {
     char icon_name[512];
     int size;
     HICON icon;
     ULONGLONG used;
-    BOOL ready, failed;
+    ULONGLONG failed_tick;
+    ULONGLONG found_tick;
+    BOOL ready, failed, stale;
 };
 
 struct linux_icon_work
@@ -820,6 +826,7 @@ struct linux_icon_work
     struct linux_icon_work *next;
     char icon_name[512];
     int size;
+    BOOL refresh;
     HICON icon;
 };
 
@@ -859,7 +866,17 @@ static void clear_linux_icon_misses(void)
     unsigned int i;
     WexAppsClearIconMisses();
     for (i = 0; i < ARRAY_SIZE(linux_icon_cache); ++i)
-        if (!linux_icon_cache[i].ready) linux_icon_cache[i].failed = FALSE;
+    {
+        if (!linux_icon_cache[i].ready)
+        {
+            linux_icon_cache[i].failed = FALSE;
+            linux_icon_cache[i].failed_tick = 0;
+        }
+        else
+        {
+            linux_icon_cache[i].stale = TRUE;
+        }
+    }
 }
 
 static void release_linux_work(struct linux_icon_work *w)
@@ -959,29 +976,43 @@ static BOOL pump_linux_icons(void)
         ce = find_linux_icon_cache(w->icon_name, w->size, TRUE);
         if (ce)
         {
+            ULONGLONG now = GetTickCount64();
             if (ce->icon) DestroyIcon(ce->icon);
             ce->icon = w->icon;
             w->icon = NULL;
             ce->ready = !!ce->icon;
             ce->failed = !ce->icon;
-            if (ce->icon) copy = CopyIcon(ce->icon);
-        }
-        release_linux_work(w);
-        g_linux_pending[i] = NULL;
-        if (copy && g_linux_bitmaps[i] && !g_linux_icon_shown[i])
-        {
-            for (j = 0; j < g_menu_bitmap_count; ++j)
+            ce->stale = FALSE;
+            if (ce->ready)
             {
-                if (g_menu_bitmaps[j].bitmap != g_linux_bitmaps[i]) continue;
-                if (g_menu_bitmaps[j].icon) DestroyIcon(g_menu_bitmaps[j].icon);
-                g_menu_bitmaps[j].icon = copy;
-                g_linux_icon_shown[i] = TRUE;
-                redraw = TRUE;
-                break;
+                ce->found_tick = now;
+                ce->failed_tick = 0;
+                copy = CopyIcon(ce->icon);
             }
-            if (j == g_menu_bitmap_count) DestroyIcon(copy);
+            else
+            {
+                ce->failed_tick = now;
+            }
         }
-        else if (copy) DestroyIcon(copy);
+        {
+            BOOL refresh = w->refresh;
+            release_linux_work(w);
+            g_linux_pending[i] = NULL;
+            if (copy && g_linux_bitmaps[i] && (!g_linux_icon_shown[i] || refresh))
+            {
+                for (j = 0; j < g_menu_bitmap_count; ++j)
+                {
+                    if (g_menu_bitmaps[j].bitmap != g_linux_bitmaps[i]) continue;
+                    if (g_menu_bitmaps[j].icon) DestroyIcon(g_menu_bitmaps[j].icon);
+                    g_menu_bitmaps[j].icon = copy;
+                    g_linux_icon_shown[i] = TRUE;
+                    redraw = TRUE;
+                    break;
+                }
+                if (j == g_menu_bitmap_count) DestroyIcon(copy);
+            }
+            else if (copy) DestroyIcon(copy);
+        }
     }
     if (pending) start_linux_icon_workers();
     if (redraw) EnumThreadWindows(GetCurrentThreadId(), repaint_program_popup, 0);
@@ -1049,8 +1080,8 @@ static void populate_linux_programs(HMENU programs)
     unsigned int attempt, field, count = 0, i;
     int icon_size = program_icon_size();
     HMENU root_menu, cat_menus[ARRAY_SIZE(linux_category_names)] = {0};
-    BOOL use_submenus, queued_any = FALSE, list_changed, missing_any = FALSE;
-    ULONGLONG hash;
+    BOOL use_submenus, queued_any = FALSE, list_changed, missing_any = FALSE, cleared_misses = FALSE;
+    ULONGLONG hash, now = GetTickCount64();
 
     clear_linux_pending();
     g_linux_count = 0;
@@ -1129,7 +1160,11 @@ static void populate_linux_programs(HMENU programs)
     g_linux_prev_count = count;
     g_linux_prev_hash = hash;
     g_linux_list_valid = TRUE;
-    if (list_changed) clear_linux_icon_misses();
+    if (list_changed)
+    {
+        clear_linux_icon_misses();
+        cleared_misses = TRUE;
+    }
 
     root_menu = create_picture_menu();
     if (!root_menu) { free(entries); return; }
@@ -1163,6 +1198,23 @@ static void populate_linux_programs(HMENU programs)
         {
             bitmap = icon_to_menu_bitmap(CopyIcon(ce->icon), icon_size);
             g_linux_icon_shown[i] = TRUE;
+            if (ce->stale || (ce->found_tick && now - ce->found_tick >= LINUX_ICON_RENEW_AFTER_MS))
+            {
+                struct linux_icon_work *w = calloc(1, sizeof(*w));
+                if (w)
+                {
+                    w->refs = 2;
+                    w->size = icon_size;
+                    w->refresh = TRUE;
+                    lstrcpynA(w->icon_name, entries[i].icon_name, sizeof(w->icon_name));
+                    AcquireSRWLockExclusive(&linux_icon_lock);
+                    *linux_icon_tail = w;
+                    linux_icon_tail = &w->next;
+                    ReleaseSRWLockExclusive(&linux_icon_lock);
+                    g_linux_pending[i] = w;
+                    queued_any = TRUE;
+                }
+            }
         }
         else
         {
@@ -1170,6 +1222,16 @@ static void populate_linux_programs(HMENU programs)
             if (entries[i].icon_name[0])
             {
                 missing_any = TRUE;
+                if (ce && !ce->ready && ce->failed && now - ce->failed_tick >= LINUX_ICON_RETRY_AFTER_MS)
+                {
+                    ce->failed = FALSE;
+                    ce->failed_tick = 0;
+                    if (!cleared_misses)
+                    {
+                        WexAppsClearIconMisses();
+                        cleared_misses = TRUE;
+                    }
+                }
                 if (!ce || (!ce->ready && !ce->failed))
                 {
                     struct linux_icon_work *w = calloc(1, sizeof(*w));

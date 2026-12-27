@@ -32,6 +32,7 @@
 #include "shellres.h"
 #include "notifyprops.h"
 #include "desktop_view.h"
+#include "systray.h"
 #include "shellfolders.h"
 #include "resource.h"
 #include "wexhost.h"
