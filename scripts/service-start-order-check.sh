@@ -140,7 +140,7 @@ for bits in 64 32; do
         # Windows: no error at all, everything runs, and only the program that is late for its dispatcher is waited for
         says windows$bits 23 ": error 0 after"; says windows$bits 14 "is in state 4"
         slow=$(grep "error 0 after" "$OUT/windows$bits/out.txt" | awk '$(NF-1) > 4000')
-        [ "$(echo "$slow" | wc -l)" = 1 ] && echo "$slow" | grep -q "StartService(WexProbeA): error 0 after 1[01]...* ms"; result $? "windows$bits: one waits, for 10 s" "$slow"
+        [ "$(echo "$slow" | wc -l)" = 1 ] && grep -q "StartService(WexProbeA): error 0 after 1[01]...* ms" <<<"$slow"; result $? "windows$bits: one waits, for 10 s" "$slow"
     fi
     for list in auto_list delayed_list; do
         expect $list$bits Quick 0 0 4000
