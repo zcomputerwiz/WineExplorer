@@ -13413,3 +13413,11 @@ Jobs that several of our programs did each in their own way, with one owner now.
 - `include/wine/wex_evtlog_write.h` (new, in `include/Makefile.in`): `wex_evtlog_write`, an event written straight to the EventLog service,
   with a wait for a busy one and an error for the caller. `wexmsiserver` and msi's SYSTEM host (`dlls/msi/syshost.c`, `host_audit`) had a
   copy each that gave up when the pipe was busy. Test: `scripts/evtlog-write-check.sh`.
+
+## wine.inf, user32: Media Player and WordPad are found by name, no junk handles from ExtractIconEx (BINT-141, branch `claude/looks-1275`, 2026-12-26)
+
+- `loader/wine.inf.in`: section `[AppPaths]`, `wmplayer.exe` and `wordpad.exe` under `HKLM\...\App Paths`, as Windows registers them. It is
+  not in `[BaseWow64Install]`: both registry views share that key, and the 32-bit pass, which comes second, would enter the 32-bit programs.
+- `dlls/user32/exticon.c` (`PrivateExtractIconExW`): with one large and one small icon asked for, the two handles start as NULL. For a file or an
+  icon that is not there the caller got two uninitialized values.
+- Test: `scripts/wexbuild-root/x11-start-looks.sh`.

@@ -262,13 +262,34 @@ static HICON load_shell_icon(int index, int size)
     return NULL;
 }
 
+/* Where a program given by its name is: on the search path or, like Media Player and WordPad, registered under App Paths */
+static BOOL find_program(const WCHAR *exe, WCHAR path[MAX_PATH])
+{
+    WCHAR key[MAX_PATH + 64], value[MAX_PATH];
+    DWORD len = SearchPathW(NULL, exe, L".exe", MAX_PATH, path, NULL), size = sizeof(value);
+
+    if (len && len < MAX_PATH) return TRUE;
+    if (wcschr(exe, '\\') || lstrlenW(exe) >= MAX_PATH) return FALSE;
+    swprintf(key, ARRAY_SIZE(key), L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\%s", exe);
+    if (RegGetValueW(HKEY_CURRENT_USER, key, NULL, RRF_RT_REG_SZ, NULL, value, &size))
+    {
+        size = sizeof(value);
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, key, NULL, RRF_RT_REG_SZ, NULL, value, &size)) return FALSE;
+    }
+    PathUnquoteSpacesW(value);
+    if (GetFileAttributesW(value) == INVALID_FILE_ATTRIBUTES) return FALSE;
+    lstrcpynW(path, value, MAX_PATH);
+    return TRUE;
+}
+
 static HICON load_app_icon(const WCHAR *exe_name, int fallback_shell_idx, int size)
 {
     HICON hLarge = shellres_app_icon(exe_name, size), hSmall = NULL;
+    WCHAR path[MAX_PATH];
     UINT count;
 
     if (hLarge) return hLarge;
-    count = ExtractIconExW(exe_name, 0, &hLarge, &hSmall, 1);
+    count = find_program(exe_name, path) ? ExtractIconExW(path, 0, &hLarge, &hSmall, 1) : 0;
     if (count > 0)
     {
         if (size >= 32 && hLarge)
@@ -963,13 +984,19 @@ static void create_shortcut(const WCHAR *dir, const WCHAR *name, const WCHAR *ta
     WCHAR full_target[MAX_PATH];
     IShellLinkW *psl;
     IPersistFile *ppf;
+    BOOL found = find_program(target, full_target);
 
     _snwprintf(lnk_path, MAX_PATH, L"%s\\%s.lnk", dir, name);
     if (GetFileAttributesW(lnk_path) != INVALID_FILE_ATTRIBUTES)
-        return;
+    {
+        /* one made before the program could be found leads nowhere: made again */
+        WCHAR old[MAX_PATH];
 
-    if (!SearchPathW(NULL, target, L".exe", MAX_PATH, full_target, NULL))
-        lstrcpynW(full_target, target, MAX_PATH);
+        if (!found) return;
+        shortcut_target(lnk_path, old);
+        if (lstrcmpiW(PathFindFileNameW(old), target) || GetFileAttributesW(old) != INVALID_FILE_ATTRIBUTES) return;
+    }
+    if (!found) lstrcpynW(full_target, target, MAX_PATH);
 
     if (SUCCEEDED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER,
                                    &IID_IShellLinkW, (void **)&psl)))

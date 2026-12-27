@@ -1945,6 +1945,21 @@ static void draw_icon_tinted(HDC hdc, HICON icon, int x, int y, int size, COLORR
     if (info.hbmMask) DeleteObject(info.hbmMask);
 }
 
+/* Names on the desktop are white with a shadow, which stays readable on any wallpaper. In high contrast, and on a light
+ * desktop colour without a wallpaper, they are black or white, whichever the desktop colour asks for, without a shadow.
+ * In high contrast they also stand on the desktop colour, for a wallpaper set there. */
+static BOOL label_has_shadow(COLORREF *text, BOOL *box)
+{
+    HIGHCONTRASTW contrast = { sizeof(contrast) };
+    COLORREF desk = GetSysColor(COLOR_DESKTOP);
+    BOOL light = GetRValue(desk) * 299 + GetGValue(desk) * 587 + GetBValue(desk) * 114 > 160 * 1000;
+
+    *box = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) && (contrast.dwFlags & HCF_HIGHCONTRASTON);
+    if (wex_safe_mode()) *box = light = FALSE;
+    *text = light && (*box || !g_desktop_view.hbm_wallpaper) ? RGB(0, 0, 0) : RGB(255, 255, 255);
+    return !*box && *text;
+}
+
 static void draw_desktop_item(HDC hdc, DESKTOP_ITEM *item, HFONT font, HFONT underline_font, BOOL hovered)
 {
     RECT icon_rc, label_rc, text_rc;
@@ -1982,12 +1997,18 @@ static void draw_desktop_item(HDC hdc, DESKTOP_ITEM *item, HFONT font, HFONT und
     }
     else
     {
-        /* labels on the desktop have a shadow so they stay readable on any wallpaper */
         RECT shadow_rc = text_rc;
-        OffsetRect(&shadow_rc, 1, 1);
-        SetTextColor(hdc, RGB(0, 0, 0));
-        DrawTextW(hdc, item->display_name, -1, &shadow_rc, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
-        SetTextColor(hdc, RGB(255, 255, 255));
+        COLORREF color;
+        BOOL box, shadow = label_has_shadow(&color, &box);
+
+        if (box) FillRect(hdc, &text_rc, GetSysColorBrush(COLOR_DESKTOP));
+        if (shadow)
+        {
+            OffsetRect(&shadow_rc, 1, 1);
+            SetTextColor(hdc, RGB(0, 0, 0));
+            DrawTextW(hdc, item->display_name, -1, &shadow_rc, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
+        }
+        SetTextColor(hdc, color);
         DrawTextW(hdc, item->display_name, -1, &text_rc, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
     }
     SelectObject(hdc, old_font);
