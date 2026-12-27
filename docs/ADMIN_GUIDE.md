@@ -340,16 +340,18 @@ current mode. Design and tests: [SAFE_MODE.md](SAFE_MODE.md).
 
 ### 6.6 One-shot PC Diagnostic Report (`wex-pc-report`)
 
-For troubleshooting real hardware without requiring Linux commands, run `wex-pc-report` from Run or a text console
-(installed as `/usr/local/bin/wex-pc-report` from `scripts/wex-pc-report.sh`; no Start menu entry). It runs as an
-ordinary user, asks once through `pkexec` or `sudo` for optional root-only items (SMART health, root DMI, system
-journals, and NetworkManager SSIDs for redaction), and continues if refused. It collects seven timed sections
-(computer/firmware/modules, disk and gentle read-only speed test, boot timings and `vintner status --json`, warnings
-and failures, WineExplorer state and logs, graphics, and sleep/power), cleans personal data with consistent numbered
-placeholders (`<user1>`, `<computer1>`, `<mac1>`, `<ip1>`, `<uuid1>`, `<serial1>`, `<ssid1>`, `<file1>`), runs a
-second-pass leak check that refuses to write if sensitive identifiers remain, keeps lines below 200 characters and
-the file at most 2 MB, and saves `WineExplorer report DATE TIME.txt` in the Windows Documents folder (plus any USB
-stick containing a `wex-report/` folder). Pass `--compare FILE` to show section timings beside an earlier report.
+Run `wex-pc-report` from Run or a text console as the desktop user. The installed command is
+`/usr/local/bin/wex-pc-report` (no Start menu entry). You can decline the optional `pkexec` or `sudo` prompt.
+After authentication the helper has 90 seconds to stream completed SMART, DMI, journal and other diagnostics,
+including identifiers used only for redaction. The report lists missing parts. The user's own time budget starts
+after the helper finishes. Seven timed sections cover hardware, disk reads, startup, failures, WineExplorer,
+graphics and power. The disk test requests cache eviction for the ranges it reads. Results may still reflect
+caching. Startup times are seconds since kernel start. “Desktop ready” uses the startup check's exit time, which
+can precede logon at the greeter. Up to five journal boots show the LightDM and startup check times. Review the
+last 300 session log lines and the rest of the report before sharing it. The tool replaces identifiers with
+numbered placeholders, checks again for leaks and refuses to save on detection. It saves `WineExplorer report
+DATE TIME.txt` (at most 2 MB, under 200 characters per line) in Windows Documents and on USB sticks with a
+`wex-report/` folder. Use `--compare FILE` to compare section timings with an earlier report.
 
 ---
 

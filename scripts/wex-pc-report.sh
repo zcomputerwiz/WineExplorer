@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
 #
@@ -12,7 +12,296 @@
 set -u
 umask 077
 
-VERSION="1.0"
+# The helper has no destination argument. Only the unprivileged receiver
+# creates part files. Frames consist of "name byte-count\n" and exactly
+# byte-count bytes. An omitted frame means the part was unavailable.
+part_tools() {
+    "${PYTHON[@]}" -I -B - "$@" <<'PYEOF'
+import collections
+import os
+from pathlib import Path
+import re
+import selectors
+import signal
+import subprocess
+import sys
+import time
+
+mode = sys.argv[1]
+CAP = 262144
+jobs = {
+    "journal-warn.txt": ["journalctl", "-q", "-b", "-p", "warning", "--no-pager"],
+    "journal-prev-warn.txt": ["journalctl", "-q", "-b", "-1", "-p", "warning", "--no-pager"],
+    "journal-kmsg.txt": ["journalctl", "-q", "-k", "-b", "--no-pager"],
+    "journal-startup-check.txt": ["journalctl", "-q", "-u", "wex-startup-check.service", "--no-pager"],
+    "journal-sleep.txt": ["journalctl", "-q", "--no-pager", "-n", "200", "-g",
+                          "suspend|resume|PM: suspend|woke|Going to sleep"],
+    "coredump.txt": ["coredumpctl", "list", "--no-pager"],
+    "vintner.txt": ["vintner", "status", "--json"],
+}
+names = {"smart.txt", "dmi.txt", "secrets-serials.txt", "secrets-ssids.txt",
+         "journal-boots.txt", *jobs}
+
+def receive(folder):
+    missing = names.copy()
+    with os.fdopen(3, "rb") as stream:
+        if stream.readline(16) != b"WEX1\n":
+            return 1
+        while header := stream.readline(80):
+            match = re.fullmatch(rb"([a-z-]+\.txt) ([0-9]{1,6})\n", header)
+            if not match:
+                return 1
+            name, size = match[1].decode(), int(match[2])
+            if name not in missing or size > CAP:
+                return 1
+            data = stream.read(size)
+            if len(data) != size:
+                return 1
+            # No duplicate names, hence at most len(names) * CAP bytes.
+            with (folder / name).open("xb") as dest:
+                dest.write(data)
+            missing.remove(name)
+    for name in sorted(missing):
+        print(f"root part {name} (missing, failed or timed out)")
+    return 0
+
+if mode == "receive":
+    sys.exit(receive(Path(sys.argv[2])))
+
+# The privileged invocation has a clean environment. Direct, unprivileged
+# fixture runs may shorten the budget or substitute command/keyfile paths.
+budget = min(90, int(os.getenv("WEX_PC_REPORT_ROOT_TIMEOUT", "90")))
+if mode == "user":
+    budget = int(sys.argv[2])
+elif mode == "history":
+    budget = min(budget, int(sys.argv[2]))
+deadline = time.monotonic() + budget
+
+def finish_collection(signum, frame):
+    # The receiver has all complete frames and can report the omissions.
+    sys.exit(0)
+
+if mode == "root":
+    # Also cover file reads and discovery outside the individual commands.
+    signal.signal(signal.SIGALRM, finish_collection)
+    signal.setitimer(signal.ITIMER_REAL, max(0.001, deadline - time.monotonic()))
+
+command_limit = int(os.getenv("WEX_PC_REPORT_CMD_TIMEOUT", "20"))
+cap = min(CAP, int(os.getenv("WEX_PC_REPORT_CMD_MAX_BYTES", str(CAP))))
+
+def complete(data):
+    return data[:data.rfind(b"\n") + 1]
+
+def command(argv, consume=None, limit=None):
+    """Bound command output, or reduce complete lines over the entire stream."""
+    end = min(deadline, time.monotonic() + (limit or command_limit))
+    if time.monotonic() >= end:
+        return None
+    try:
+        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        return None
+    data = b""
+    skipping = False
+    with proc.stdout, selectors.DefaultSelector() as selector:
+        selector.register(proc.stdout, selectors.EVENT_READ)
+        try:
+            while (left := end - time.monotonic()) > 0 and selector.select(left):
+                chunk = os.read(proc.stdout.fileno(), 65536)
+                if not chunk:
+                    status = proc.wait(timeout=max(0, end - time.monotonic()))
+                    # smartctl also sets exit bits to report unhealthy disks.
+                    if status and (argv[0] != "smartctl" or not data):
+                        return None
+                    if consume and data and not skipping:
+                        consume(data)
+                    return data
+                data += chunk
+                if consume is None:
+                    if len(data) > cap:
+                        return complete(data[:cap])
+                    continue
+                lines = data.split(b"\n")
+                data = lines.pop()
+                for line in lines:
+                    if not skipping:
+                        consume(line)
+                    skipping = False
+                if len(data) > CAP:
+                    data = b""
+                    skipping = True
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        finally:
+            if proc.returncode is None:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+                proc.poll()
+    return None
+
+def history():
+    boots = collections.deque(maxlen=5)
+    def remember(line):
+        fields = line.split()
+        if len(fields) >= 2 and re.fullmatch(rb"-?\d+", fields[0]) and re.fullmatch(rb"[0-9a-fA-F]{32}", fields[1]):
+            boots.append((fields[0].decode(), fields[1].decode()))
+    command(["journalctl", "-q", "--list-boots", "--no-pager"], remember)
+    if not boots:
+        return None
+    rows = []
+    for index, boot_id in reversed(boots):
+        times = {}
+        def milestone(line):
+            match = re.match(rb"^\[\s*(\d+\.\d+)\].*?\b(Started lightdm|Finished wex-startup-check)\.service\b", line)
+            if match:
+                times.setdefault(match[2], match[1].decode() + " s")
+        command(["journalctl", "-q", "-b", boot_id, "-o", "short-monotonic",
+                 "-u", "lightdm.service", "-u", "wex-startup-check.service", "--no-pager"], milestone)
+        logon = times.get(b"Started lightdm", "unavailable")
+        ready = times.get(b"Finished wex-startup-check", "unavailable")
+        rows.append(f"Boot {index}: logon {logon}, startup check {ready}\n")
+    return "".join(rows).encode()
+
+def wifi_names():
+    for key, default in (("WEX_PC_REPORT_NM_DIR", "/etc/NetworkManager/system-connections"),
+                         ("WEX_PC_REPORT_NM_RUN_DIR", "/run/NetworkManager/system-connections")):
+        for path in Path(os.getenv(key, default)).glob("*"):
+            if time.monotonic() >= deadline:
+                return
+            try:
+                if path.is_symlink() or not path.is_file():
+                    continue
+                with path.open("rb") as f:
+                    data = f.read(CAP + 1)
+            except OSError:
+                continue
+            if len(data) > CAP:
+                data = complete(data[:CAP])
+            fields = dict(re.findall(rb"(?m)^[ \t]*(id|type|ssid)[ \t]*=[ \t]*(.*)$", data))
+            if fields.get(b"type", b"").strip() in (b"wifi", b"802-11-wireless"):
+                yield fields.get(b"id", b"")
+            ssid = fields.get(b"ssid", b"").strip()
+            if re.fullmatch(rb"(?:\d{1,3};)+", ssid):
+                try:
+                    ssid = bytes(map(int, ssid[:-1].split(b";")))
+                except ValueError:
+                    pass
+            yield ssid
+    if mode == "user":
+        for fields, args in (("SSID", ["dev", "wifi"]), ("NAME,TYPE", ["connection", "show"])):
+            output = command(["nmcli", "-t", "-f", fields, *args], limit=5)
+            for line in (output or b"").splitlines():
+                if fields == "NAME,TYPE":
+                    line, _, kind = line.rpartition(b":")
+                    if kind not in (b"wifi", b"802-11-wireless"):
+                        continue
+                yield re.sub(rb"\\([:\\])", rb"\1", line)
+
+def serials():
+    for path in [*(dmi / key for key in ("product_serial", "board_serial", "chassis_serial", "product_uuid")),
+                 *Path("/sys/class/power_supply").glob("*/serial_number")]:
+        try:
+            yield path.read_bytes().strip()
+        except OSError:
+            pass
+    for path in Path(os.getenv("WEX_PC_REPORT_BY_ID", "/dev/disk/by-id")).glob("*"):
+        yield os.fsencode(path.name)
+    disks = command(["lsblk", "-dno", "SERIAL,WWN"])
+    for line in (disks or b"").splitlines():
+        yield from line.split()
+        # Preserve serials containing spaces as well as individual values.
+        yield re.split(rb"\s+0x[0-9A-Fa-f]+\s*$", line.strip())[0]
+
+def lines(values):
+    data = bytearray()
+    for value in values:
+        if time.monotonic() >= deadline or len(data) + len(value) + 1 > cap:
+            break
+        if value:
+            data.extend(value + b"\n")
+    return bytes(data)
+
+dmi = Path("/sys/class/dmi/id")
+if mode == "user":
+    folder = Path(sys.argv[3])
+    (folder / "secrets-ssids.txt").write_bytes(lines(wifi_names()))
+    (folder / "secrets-serials.txt").write_bytes(lines(serials()))
+    sys.exit(0)
+if mode == "history":
+    sys.stdout.buffer.write(history() or b"")
+    sys.exit(0)
+
+def send(name, data):
+    if data is None:
+        return
+    if len(data) > cap:
+        data = complete(data[:cap])
+    # Do not interrupt a frame between its length and its last byte.
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
+    try:
+        stream.write(f"{name} {len(data)}\n".encode())
+        stream.write(data)
+        stream.flush()
+    finally:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
+
+def system_info():
+    for key in ("sys_vendor", "product_name", "product_version", "product_family",
+                "bios_vendor", "bios_version", "bios_date", "board_vendor", "board_name",
+                "board_version", "chassis_vendor", "chassis_type"):
+        try:
+            yield key.encode() + b": " + (dmi / key).read_bytes().strip()
+        except OSError:
+            pass
+
+stream = sys.stdout.buffer
+stream.write(b"WEX1\n")
+stream.flush()
+send("secrets-ssids.txt", lines(wifi_names()))
+send("dmi.txt", lines(system_info()) or None)
+send("secrets-serials.txt", lines(serials()))
+smart = bytearray()
+for line in (command(["lsblk", "-d", "-n", "-p", "-o", "NAME,TYPE"]) or b"").splitlines():
+    fields = line.split()
+    if len(fields) == 2 and fields[1] == b"disk" and fields[0].startswith(b"/dev/"):
+        result = command(["smartctl", "-H", "-A", os.fsdecode(fields[0])])
+        if result:
+            smart.extend(b"--- " + fields[0] + b" ---\n" + result + b"\n")
+        if len(smart) >= cap or time.monotonic() >= deadline:
+            break
+send("smart.txt", bytes(smart) or None)
+send("journal-boots.txt", history())
+for name, argv in jobs.items():
+    if time.monotonic() >= deadline:
+        break
+    send(name, command(argv))
+PYEOF
+}
+
+PYTHON=(python3)
+if [[ ${1:-} == --root-collect ]]; then
+    if (( $# != 1 )); then
+        echo "wex-pc-report: --root-collect takes no arguments" >&2
+        exit 2
+    fi
+    if [[ $EUID == 0 || -v PKEXEC_UID || -v SUDO_UID || -v SUDO_USER ]]; then
+        export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+        unset TMPDIR
+        private="$(/usr/bin/mktemp -d /tmp/wex-pc-root.XXXXXXXX)" || exit 1
+        trap '/usr/bin/rm -rf -- "$private"' EXIT
+        trap 'exit 1' HUP INT TERM
+        cd "$private" || exit 1
+        export TMPDIR="$private"
+        PYTHON=(/usr/bin/env -i "PATH=$PATH" "HOME=$private" "TMPDIR=$private" LC_ALL=C.UTF-8 /usr/bin/python3)
+    fi
+    part_tools root
+    exit $?
+fi
+
+VERSION="1.1"
 CMD_TIMEOUT="${WEX_PC_REPORT_CMD_TIMEOUT:-20}"
 TOTAL_TIMEOUT="${WEX_PC_REPORT_TOTAL_TIMEOUT:-180}"
 CMD_MAX_BYTES="${WEX_PC_REPORT_CMD_MAX_BYTES:-262144}"
@@ -20,9 +309,7 @@ REPORT_MAX_BYTES="${WEX_PC_REPORT_MAX_BYTES:-2097152}"
 LINE_MAX_CHARS="${WEX_PC_REPORT_LINE_MAX_CHARS:-199}"
 
 SELF_PATH="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
-START_EPOCH="$(date +%s)"
 COMPARE_FILE=""
-ROOT_COLLECT_DIR=""
 NO_WAIT=0
 MISSING_PARTS=()
 
@@ -41,95 +328,6 @@ Options:
 EOF
 }
 
-# ------------------------------------------------------------------ root helper
-# Runs once as root via pkexec or sudo to gather root-only read-only info and
-# NetworkManager Wi-Fi SSIDs (kept strictly in secrets-ssids.txt for redaction,
-# NEVER included in the report text).
-run_root_collect() {
-    local out_dir="$1"
-    if [ -z "$out_dir" ] || [ ! -d "$out_dir" ] || [ -L "$out_dir" ]; then
-        echo "wex-pc-report: invalid root-collect directory" >&2
-        exit 2
-    fi
-    local caller_uid="${WEX_CALLER_UID:-${PKEXEC_UID:-${SUDO_UID:-0}}}"
-    local caller_gid="${WEX_CALLER_GID:-${SUDO_GID:-0}}"
-
-    save_root_cmd() {
-        local fname="$1"; shift
-        local cmd="$1"; shift
-        if command -v "$cmd" >/dev/null 2>&1; then
-            timeout -k 2 "$CMD_TIMEOUT" "$cmd" "$@" 2>&1 | head -c "$CMD_MAX_BYTES" > "$out_dir/$fname" || true
-        fi
-    }
-
-    # SMART health (read-only)
-    : > "$out_dir/smart.txt"
-    if command -v smartctl >/dev/null 2>&1 && command -v lsblk >/dev/null 2>&1; then
-        while IFS= read -r disk; do
-            [ -n "$disk" ] || continue
-            {
-                printf -- "--- %s ---\n" "$disk"
-                timeout -k 2 "$CMD_TIMEOUT" smartctl -H -A "$disk" 2>&1 | head -c 65536 || true
-            } >> "$out_dir/smart.txt"
-        done < <(lsblk -d -n -p -o NAME,TYPE 2>/dev/null | awk '$2=="disk"{print $1}')
-    fi
-
-    # DMI info (explicitly excluding serial numbers, UUIDs, asset tags)
-    : > "$out_dir/dmi.txt"
-    for f in sys_vendor product_name product_version product_family \
-             bios_vendor bios_version bios_date board_vendor board_name board_version \
-             chassis_vendor chassis_type; do
-        if [ -r "/sys/class/dmi/id/$f" ]; then
-            printf '%s: %s\n' "$f" "$(cat "/sys/class/dmi/id/$f" 2>/dev/null)" >> "$out_dir/dmi.txt"
-        fi
-    done
-
-    # DMI serials/UUIDs -> secrets file ONLY (never emitted into report)
-    : > "$out_dir/secrets-serials.txt"
-    for f in product_serial board_serial chassis_serial product_uuid; do
-        if [ -r "/sys/class/dmi/id/$f" ]; then
-            cat "/sys/class/dmi/id/$f" 2>/dev/null >> "$out_dir/secrets-serials.txt"
-            printf '\n' >> "$out_dir/secrets-serials.txt"
-        fi
-    done
-    for f in /sys/class/power_supply/*/serial_number; do
-        if [ -r "$f" ]; then
-            cat "$f" 2>/dev/null >> "$out_dir/secrets-serials.txt"
-            printf '\n' >> "$out_dir/secrets-serials.txt"
-        fi
-    done
-
-    # NetworkManager Wi-Fi SSIDs -> secrets file ONLY (never emitted into report)
-    : > "$out_dir/secrets-ssids.txt"
-    local nm_dir="${WEX_PC_REPORT_NM_DIR:-/etc/NetworkManager/system-connections}"
-    if [ -d "$nm_dir" ]; then
-        for conn in "$nm_dir"/*; do
-            [ -f "$conn" ] && [ ! -L "$conn" ] || continue
-            awk -F= '/^[[:space:]]*ssid[[:space:]]*=/{print substr($0, index($0,"=")+1)}' "$conn" 2>/dev/null >> "$out_dir/secrets-ssids.txt" || true
-            if grep -qE '^[[:space:]]*type[[:space:]]*=[[:space:]]*(wifi|802-11-wireless)' "$conn" 2>/dev/null; then
-                awk -F= '/^[[:space:]]*id[[:space:]]*=/{print substr($0, index($0,"=")+1)}' "$conn" 2>/dev/null >> "$out_dir/secrets-ssids.txt" || true
-            fi
-        done
-    fi
-
-    # System journals (in case user is not in systemd-journal group)
-    save_root_cmd "journal-boot.txt" journalctl -b -o short-monotonic --no-pager
-    save_root_cmd "journal-warn.txt" journalctl -b -p warning --no-pager
-    save_root_cmd "journal-prev-warn.txt" journalctl -b -1 -p warning --no-pager
-    save_root_cmd "journal-kmsg.txt" journalctl -k -b --no-pager
-    save_root_cmd "journal-boots.txt" journalctl --list-boots --no-pager
-    save_root_cmd "journal-startup-check.txt" journalctl -u wex-startup-check.service --no-pager
-    save_root_cmd "journal-sleep.txt" journalctl --no-pager -n 200 -g 'suspend|resume|PM: suspend|woke|Going to sleep'
-    save_root_cmd "coredump.txt" coredumpctl list --no-pager
-    save_root_cmd "vintner.txt" vintner status --json
-
-    chmod 600 "$out_dir"/*.txt 2>/dev/null || true
-    if [ "$caller_uid" != "0" ] && [ "$caller_uid" -gt 0 ] 2>/dev/null; then
-        chown "$caller_uid:$caller_gid" "$out_dir"/*.txt 2>/dev/null || true
-    fi
-    exit 0
-}
-
 # ------------------------------------------------------------------ arg parsing
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -144,14 +342,6 @@ while [ $# -gt 0 ]; do
         --compare=*)
             COMPARE_FILE="${1#--compare=}"
             shift
-            ;;
-        --root-collect)
-            if [ $# -lt 2 ]; then
-                echo "wex-pc-report: --root-collect requires a directory" >&2
-                exit 2
-            fi
-            ROOT_COLLECT_DIR="$2"
-            shift 2
             ;;
         --no-wait)
             NO_WAIT=1
@@ -168,10 +358,6 @@ while [ $# -gt 0 ]; do
             ;;
     esac
 done
-
-if [ -n "$ROOT_COLLECT_DIR" ]; then
-    run_root_collect "$ROOT_COLLECT_DIR"
-fi
 
 if [ -n "$COMPARE_FILE" ] && [ ! -r "$COMPARE_FILE" ]; then
     echo "wex-pc-report: cannot read comparison file: $COMPARE_FILE" >&2
@@ -202,12 +388,23 @@ now_ms() {
 }
 
 remaining_sec() {
-    local elapsed=$(( $(date +%s) - START_EPOCH ))
+    local elapsed=$(( SECONDS - START_EPOCH ))
     local rem=$(( TOTAL_TIMEOUT - elapsed ))
     if [ "$rem" -lt 0 ]; then
         rem=0
     fi
     printf '%s' "$rem"
+}
+
+# Clip the remaining shell pipelines to the same user budget as run_cmd.
+bounded() {
+    local limit="$1" left
+    shift
+    left="$(remaining_sec)"
+    (( left > 0 )) || return 124
+    (( limit > left )) && limit="$left"
+    command -v timeout >/dev/null 2>&1 || return 127
+    timeout -k 2 "$limit" "$@"
 }
 
 append_line() {
@@ -318,6 +515,13 @@ with open(out_path, "wb") as out:
         out.write(chunk)
         written += len(chunk)
 
+if not timed_out and not truncated:
+    # A child may close stdout and keep running.
+    try:
+        rc = proc.wait(timeout=max(0, deadline - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        timed_out = True
+
 if timed_out or truncated:
     for sig in (signal.SIGTERM, signal.SIGKILL):
         try:
@@ -332,10 +536,12 @@ if timed_out or truncated:
     else:
         proc.poll()
     rc = 124 if timed_out else 0
-else:
-    rc = proc.wait()
 
-with open(out_path, "ab") as out:
+with open(out_path, "r+b") as out:
+    data = out.read()
+    if truncated or timed_out:
+        out.seek(data.rfind(b"\n") + 1)
+        out.truncate()
     if timed_out:
         out.write(f"\n[cut: command timed out after {int(limit)} s]\n".encode("utf-8"))
     elif truncated:
@@ -355,6 +561,18 @@ PYEOF
     return 0
 }
 
+# Read one extra byte to distinguish an exact fit from a partial last line.
+cap_lines() {
+    python3 -c '
+import sys
+limit = int(sys.argv[1])
+data = sys.stdin.buffer.read(limit + 1)
+if len(data) > limit:
+    data = data[:data.rfind(b"\n", 0, limit) + 1]
+sys.stdout.buffer.write(data)
+' "${1:-$CMD_MAX_BYTES}"
+}
+
 # Print a bounded text file if readable.
 show_file() {
     local label="$1"
@@ -365,9 +583,9 @@ show_file() {
     fi
     printf '\n--- %s ---\n' "$label" >> "$RAW_REPORT"
     if [ "$max_lines" -gt 0 ]; then
-        tail -n "$max_lines" "$path" 2>/dev/null | head -c "$CMD_MAX_BYTES" >> "$RAW_REPORT" || true
+        tail -n "$max_lines" "$path" 2>/dev/null | cap_lines >> "$RAW_REPORT" || true
     else
-        head -c "$CMD_MAX_BYTES" "$path" 2>/dev/null >> "$RAW_REPORT" || true
+        cap_lines < "$path" 2>/dev/null >> "$RAW_REPORT" || true
     fi
     printf '\n' >> "$RAW_REPORT"
     return 0
@@ -376,60 +594,46 @@ show_file() {
 # ------------------------------------------------------------------ optional root pass (once)
 ROOT_OK=0
 ROOT_NOTE="not requested"
-if [ "$(id -u)" -eq 0 ]; then
-    ROOT_OK=1
-    ROOT_NOTE="running as root"
-    "$SELF_PATH" --root-collect "$TMP_DIR/root" >/dev/null 2>&1 || true
-elif [ "${WEX_PC_REPORT_NO_ROOT:-0}" = "1" ]; then
+get_root_parts() {
+    local method="$1"
+    shift
+    # Keep stdin available to the password prompt. fd 3 carries only frames,
+    # since Python reads the receiver program itself from a here-document.
+    "$@" --root-collect | part_tools receive "$TMP_DIR/root" 3<&0 > "$TMP_DIR/missing"
+    local status=("${PIPESTATUS[@]}")
+    if (( status[0] == 0 && status[1] == 0 )); then
+        ROOT_OK=1
+        ROOT_NOTE="obtained via $method"
+        while IFS= read -r item; do
+            MISSING_PARTS+=("$item")
+        done < "$TMP_DIR/missing"
+    else
+        ROOT_NOTE="refused or failed ($method)"
+        MISSING_PARTS+=("root-only info ($method refused/failed: SMART, root DMI, root journals)")
+        # Never use a rejected stream, even if some frames looked valid.
+        rm -f -- "$TMP_DIR/root/"*.txt
+    fi
+}
+
+if [ "${WEX_PC_REPORT_NO_ROOT:-0}" = "1" ]; then
     ROOT_NOTE="skipped (root access disabled)"
     MISSING_PARTS+=("root-only info (SMART, system journal, NetworkManager SSID list)")
+elif (( EUID == 0 )); then
+    get_root_parts root "$SELF_PATH"
 else
-    CALLER_UID="$(id -u)"
-    CALLER_GID="$(id -g)"
     echo "WineExplorer PC Report: root access is optional (for SMART disk health and system logs)."
     if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v pkexec >/dev/null 2>&1; then
-        if timeout -k 2 60 pkexec env "WEX_CALLER_UID=$CALLER_UID" "WEX_CALLER_GID=$CALLER_GID" \
-            "$SELF_PATH" --root-collect "$TMP_DIR/root" >/dev/null 2>&1; then
-            ROOT_OK=1
-            ROOT_NOTE="obtained via pkexec"
-        else
-            ROOT_NOTE="refused or failed (pkexec)"
-            MISSING_PARTS+=("root-only info (pkexec refused/failed: SMART, root DMI, root journals)")
-        fi
+        get_root_parts pkexec pkexec "$SELF_PATH"
     elif command -v sudo >/dev/null 2>&1 && [ -t 0 ]; then
-        if timeout -k 2 60 sudo -E env "WEX_CALLER_UID=$CALLER_UID" "WEX_CALLER_GID=$CALLER_GID" \
-            "$SELF_PATH" --root-collect "$TMP_DIR/root" >/dev/null 2>&1; then
-            ROOT_OK=1
-            ROOT_NOTE="obtained via sudo"
-        else
-            ROOT_NOTE="refused or failed (sudo)"
-            MISSING_PARTS+=("root-only info (sudo refused/failed: SMART, root DMI, root journals)")
-        fi
+        get_root_parts sudo sudo "$SELF_PATH"
     else
         ROOT_NOTE="no pkexec/sudo prompt available"
         MISSING_PARTS+=("root-only info (no pkexec/sudo available: SMART, root DMI, root journals)")
     fi
 fi
 
-# Collect NetworkManager Wi-Fi SSIDs readable by the current user too (secrets ONLY)
-: > "$TMP_DIR/secrets-ssids.txt"
-if [ -s "$TMP_DIR/root/secrets-ssids.txt" ]; then
-    cat "$TMP_DIR/root/secrets-ssids.txt" >> "$TMP_DIR/secrets-ssids.txt"
-fi
-if command -v nmcli >/dev/null 2>&1; then
-    timeout -k 2 5 nmcli -t -f SSID dev wifi 2>/dev/null >> "$TMP_DIR/secrets-ssids.txt" || true
-    timeout -k 2 5 nmcli -t -f NAME,TYPE connection show 2>/dev/null \
-        | awk -F: '$2 ~ /(wifi|802-11-wireless)/ {print $1}' >> "$TMP_DIR/secrets-ssids.txt" || true
-fi
-if [ -n "${WEX_PC_REPORT_NM_DIR:-}" ] && [ -d "$WEX_PC_REPORT_NM_DIR" ]; then
-    for conn in "$WEX_PC_REPORT_NM_DIR"/*; do
-        [ -f "$conn" ] && [ ! -L "$conn" ] && [ -r "$conn" ] || continue
-        awk -F= '/^[[:space:]]*ssid[[:space:]]*=/{print substr($0, index($0,"=")+1)}' "$conn" 2>/dev/null >> "$TMP_DIR/secrets-ssids.txt" || true
-        if grep -qE '^[[:space:]]*type[[:space:]]*=[[:space:]]*(wifi|802-11-wireless)' "$conn" 2>/dev/null; then
-            awk -F= '/^[[:space:]]*id[[:space:]]*=/{print substr($0, index($0,"=")+1)}' "$conn" 2>/dev/null >> "$TMP_DIR/secrets-ssids.txt" || true
-        fi
-    done
-fi
+START_EPOCH=$SECONDS
+part_tools user "$(remaining_sec)" "$TMP_DIR" || MISSING_PARTS+=("local identifier lists")
 
 # ------------------------------------------------------------------ header
 REPORT_TS="$(date '+%Y-%m-%d %H:%M:%S %z')"
@@ -512,10 +716,10 @@ printf '\n--- Missed firmware ---\n' >> "$RAW_REPORT"
 if [ -s "$TMP_DIR/root/journal-kmsg.txt" ]; then
     grep -iE 'firmware.*(fail|miss|error|not found|direct-loading.*failed)' "$TMP_DIR/root/journal-kmsg.txt" | head -n 50 >> "$RAW_REPORT" || append_line "none found"
 elif command -v journalctl >/dev/null 2>&1; then
-    timeout -k 2 "$CMD_TIMEOUT" journalctl -k -b --no-pager 2>/dev/null | head -c "$CMD_MAX_BYTES" \
+    bounded "$CMD_TIMEOUT" journalctl -q -k -b --no-pager 2>/dev/null | cap_lines \
         | grep -iE 'firmware.*(fail|miss|error|not found|direct-loading.*failed)' | head -n 50 >> "$RAW_REPORT" || append_line "none found"
 elif command -v dmesg >/dev/null 2>&1; then
-    timeout -k 2 "$CMD_TIMEOUT" dmesg 2>/dev/null | head -c "$CMD_MAX_BYTES" \
+    bounded "$CMD_TIMEOUT" dmesg 2>/dev/null | cap_lines \
         | grep -iE 'firmware.*(fail|miss|error|not found|direct-loading.*failed)' | head -n 50 >> "$RAW_REPORT" || append_line "none found"
 else
     append_line "unavailable (no journalctl/dmesg)"
@@ -537,16 +741,21 @@ fi
 
 printf '\n--- Gentle read-only disk speed test (max 10 s, reads only) ---\n' >> "$RAW_REPORT"
 if [ "$(remaining_sec)" -gt 0 ]; then
-    timeout -k 2 12 python3 - >> "$RAW_REPORT" 2>&1 <<'PYEOF' || append_line "[speed test failed or timed out]"
+    bounded 12 python3 - >> "$RAW_REPORT" 2>&1 <<'PYEOF' || append_line "[speed test failed or timed out]"
 import os, random, time
 
 deadline = time.monotonic() + 10.0
+walk_end = time.monotonic() + 2.0
 candidates = []
 for root in ("/usr/lib", "/usr/local/lib", "/usr/share"):
     if not os.path.isdir(root):
         continue
     for dirpath, _, filenames in os.walk(root):
+        if time.monotonic() >= walk_end:
+            break
         for fn in filenames:
+            if time.monotonic() >= walk_end:
+                break
             p = os.path.join(dirpath, fn)
             try:
                 st = os.lstat(p)
@@ -558,8 +767,17 @@ for root in ("/usr/lib", "/usr/local/lib", "/usr/share"):
                 break
         if len(candidates) >= 2000:
             break
-    if len(candidates) >= 2000:
+    if len(candidates) >= 2000 or time.monotonic() >= walk_end:
         break
+
+advised = failed = 0
+def advise(f, offset, size):
+    global advised, failed
+    try:
+        os.posix_fadvise(f.fileno(), offset, size, os.POSIX_FADV_DONTNEED)
+        advised += 1
+    except (OSError, AttributeError):
+        failed += 1
 
 if not candidates:
     print("skipped (no readable installed files >= 64 KB)")
@@ -576,6 +794,7 @@ else:
         off = rng.randrange(0, max(1, sz - 4096), 4096) if sz > 4096 else 0
         try:
             with open(p, "rb") as f:
+                advise(f, off, 4096)
                 f.seek(off)
                 data = f.read(4096)
                 rand_bytes += len(data)
@@ -595,6 +814,7 @@ else:
             break
         try:
             with open(p, "rb") as f:
+                advise(f, 0, seq_target - seq_bytes)
                 while seq_bytes < seq_target and time.monotonic() < deadline:
                     data = f.read(min(1048576, seq_target - seq_bytes))
                     if not data:
@@ -605,6 +825,7 @@ else:
     seq_dt = max(0.0001, time.monotonic() - t1)
     mb = seq_bytes / (1024 * 1024)
     print(f"Sequential reads: {mb:.1f} MiB in {seq_dt:.3f} s ({mb / seq_dt:.1f} MiB/s)")
+    print(f"Cache eviction requested before reads (POSIX_FADV_DONTNEED): {advised} accepted, {failed} unavailable. Caching is still possible.")
 PYEOF
 else
     append_line "skipped (total time limit reached)"
@@ -616,45 +837,98 @@ section_start "3. The start"
 run_cmd "systemd-analyze" systemd-analyze
 if command -v systemd-analyze >/dev/null 2>&1; then
     printf '\n--- systemd-analyze blame (top 30) ---\n' >> "$RAW_REPORT"
-    timeout -k 2 "$CMD_TIMEOUT" systemd-analyze blame --no-pager 2>&1 | head -n 30 | head -c "$CMD_MAX_BYTES" >> "$RAW_REPORT" || true
+    bounded "$CMD_TIMEOUT" systemd-analyze blame --no-pager 2>&1 | head -n 30 | cap_lines >> "$RAW_REPORT" || true
     printf '\n--- systemd-analyze critical-chain (top 30) ---\n' >> "$RAW_REPORT"
-    timeout -k 2 "$CMD_TIMEOUT" systemd-analyze critical-chain --no-pager 2>&1 | head -n 30 | head -c "$CMD_MAX_BYTES" >> "$RAW_REPORT" || true
+    bounded "$CMD_TIMEOUT" systemd-analyze critical-chain --no-pager 2>&1 | head -n 30 | cap_lines >> "$RAW_REPORT" || true
 fi
 
-printf '\n--- Boot milestones (monotonic time from journal) ---\n' >> "$RAW_REPORT"
-JBOOT="$TMP_DIR/raw/journal-boot.txt"
-if [ -s "$TMP_DIR/root/journal-boot.txt" ]; then
-    cp "$TMP_DIR/root/journal-boot.txt" "$JBOOT"
-elif command -v journalctl >/dev/null 2>&1 && [ "$(remaining_sec)" -gt 0 ]; then
-    timeout -k 2 "$CMD_TIMEOUT" journalctl -b -o short-monotonic --no-pager 2>/dev/null | head -c "$CMD_MAX_BYTES" > "$JBOOT" || true
-fi
-if [ -s "$JBOOT" ]; then
-    python3 - "$JBOOT" >> "$RAW_REPORT" 2>/dev/null <<'PYEOF' || true
-import re, sys
-patterns = [
-    ("Logon screen shown", re.compile(r"lightdm|logonui|wex-greeter|Display Manager", re.I)),
-    ("Session begun", re.compile(r"wine-explorer-session|session opened for user", re.I)),
-    ("Shell started", re.compile(r"explorer\.exe|wexshell|wexcomp", re.I)),
-    ("Desktop ready", re.compile(r"wex-startup-check|boot-complete\.target|desktop ready|Reached target graphical\.target", re.I)),
-]
-found = {}
-ts_re = re.compile(r"^\[\s*([0-9]+\.[0-9]+)\]")
-with open(sys.argv[1], "r", encoding="utf-8", errors="replace") as f:
-    for line in f:
-        m = ts_re.match(line)
-        if not m:
+printf '\n--- Boot milestones (seconds since kernel start) ---\n' >> "$RAW_REPORT"
+python3 - "$(remaining_sec)" "$CMD_TIMEOUT" >> "$RAW_REPORT" <<'PYEOF' || append_line "Boot milestones unavailable"
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+end = time.monotonic() + int(sys.argv[1])
+limit = int(sys.argv[2])
+
+def query(*argv):
+    left = min(limit, end - time.monotonic())
+    if left <= 0:
+        return ""
+    try:
+        return subprocess.check_output(argv, timeout=left, stderr=subprocess.DEVNULL,
+                                       encoding="utf-8", errors="replace")
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+def properties(*argv):
+    return dict(line.split("=", 1) for line in query(*argv).splitlines() if "=" in line)
+
+def seconds(value, rate=1000000):
+    try:
+        ticks = int(value)
+        if ticks > 0 and rate > 0:
+            return f"{ticks / rate:.3f} s"
+    except (TypeError, ValueError):
+        pass
+    return "unavailable"
+
+def graphical_session():
+    sessions = []
+    current = os.getenv("XDG_SESSION_ID")
+    if current:
+        sessions.append(current)
+    for line in query("loginctl", "list-sessions", "--no-legend", "--no-pager").splitlines():
+        fields = line.split()
+        if len(fields) >= 2 and fields[1] == str(os.getuid()) and fields[0] not in sessions:
+            sessions.append(fields[0])
+    fallback = None
+    for sid in sessions:
+        info = properties("loginctl", "show-session", sid, "-p", "User", "-p", "Type",
+                          "-p", "Class", "-p", "Active", "-p", "TimestampMonotonic")
+        if (info.get("User") != str(os.getuid()) or info.get("Type") not in ("x11", "wayland")
+                or info.get("Class", "user") not in ("user", "user-early")):
             continue
-        t = m.group(1)
-        for label, pat in patterns:
-            if label not in found and pat.search(line):
-                found[label] = t
-for label, _ in patterns:
-    val = f"{found[label]} s" if label in found else "not seen in journal"
-    print(f"  {label}: {val}")
+        stamp = info.get("TimestampMonotonic")
+        if sid == current or info.get("Active") == "yes":
+            return stamp
+        fallback = fallback or stamp
+    return fallback
+
+def first_explorer(proc):
+    first = None
+    for entry in proc.glob("[0-9]*"):
+        if time.monotonic() >= end:
+            break
+        try:
+            if entry.stat().st_uid != os.getuid():
+                continue
+            stat = (entry / "stat").read_bytes()
+            comm, _, fields = stat.rpartition(b")")
+            if comm.partition(b"(")[2].lower() != b"explorer.exe":
+                continue
+            # fields starts at field 3 (state), starttime is field 22.
+            ticks = int(fields.split()[19])
+            if first is None or ticks < first:
+                first = ticks
+        except (OSError, IndexError, ValueError):
+            continue
+    return seconds(first, os.sysconf("SC_CLK_TCK"))
+
+lightdm = properties("systemctl", "show", "lightdm.service", "-p", "ActiveEnterTimestampMonotonic")
+check = properties("systemctl", "show", "wex-startup-check.service", "-p",
+                   "ExecMainExitTimestampMonotonic", "-p", "Result")
+print("  Logon screen shown:", seconds(lightdm.get("ActiveEnterTimestampMonotonic")))
+print("  Session begun:", seconds(graphical_session()))
+print("  Shell started:", first_explorer(Path(os.getenv("WEX_PC_REPORT_PROC", "/proc"))))
+ready = seconds(check.get("ExecMainExitTimestampMonotonic"))
+if check.get("Result") not in (None, "success"):
+    ready = f"startup check failed ({check['Result']}), exit at {ready}"
+print("  Desktop ready:", ready)
+print("  The startup check can finish at the greeter, before logon.")
 PYEOF
-else
-    append_line "unavailable (no journal access)"
-fi
 
 printf '\n--- Disk bytes read so far (/proc/diskstats) ---\n' >> "$RAW_REPORT"
 if [ -r /proc/diskstats ]; then
@@ -663,12 +937,18 @@ else
     append_line "unavailable"
 fi
 
+printf '\n--- Last five starts (seconds since kernel start) ---\n' >> "$RAW_REPORT"
 if [ -s "$TMP_DIR/root/journal-boots.txt" ]; then
-    printf '\n--- Last five starts ---\n' >> "$RAW_REPORT"
-    tail -n 5 "$TMP_DIR/root/journal-boots.txt" >> "$RAW_REPORT" 2>/dev/null || true
-elif command -v journalctl >/dev/null 2>&1; then
-    printf '\n--- Last five starts ---\n' >> "$RAW_REPORT"
-    timeout -k 2 "$CMD_TIMEOUT" journalctl --list-boots --no-pager 2>&1 | tail -n 5 | head -c 16384 >> "$RAW_REPORT" || true
+    cat "$TMP_DIR/root/journal-boots.txt" >> "$RAW_REPORT"
+elif command -v journalctl >/dev/null 2>&1 && [ "$(remaining_sec)" -gt 0 ]; then
+    part_tools history "$(remaining_sec)" > "$TMP_DIR/raw/boots.txt"
+    if [ -s "$TMP_DIR/raw/boots.txt" ]; then
+        cat "$TMP_DIR/raw/boots.txt" >> "$RAW_REPORT"
+    else
+        append_line "unavailable (no boot history)"
+    fi
+else
+    append_line "unavailable (no journal access or time limit reached)"
 fi
 
 if [ -s "$TMP_DIR/root/vintner.txt" ]; then
@@ -722,12 +1002,12 @@ WARN_PREV="$TMP_DIR/raw/warn-prev.txt"
 if [ -s "$TMP_DIR/root/journal-warn.txt" ]; then
     cp "$TMP_DIR/root/journal-warn.txt" "$WARN_CUR"
 elif command -v journalctl >/dev/null 2>&1 && [ "$(remaining_sec)" -gt 0 ]; then
-    timeout -k 2 "$CMD_TIMEOUT" journalctl -b -p warning --no-pager 2>/dev/null | head -c "$CMD_MAX_BYTES" > "$WARN_CUR" || true
+    bounded "$CMD_TIMEOUT" journalctl -q -b -p warning --no-pager 2>/dev/null | cap_lines > "$WARN_CUR" || true
 fi
 if [ -s "$TMP_DIR/root/journal-prev-warn.txt" ]; then
     cp "$TMP_DIR/root/journal-prev-warn.txt" "$WARN_PREV"
 elif command -v journalctl >/dev/null 2>&1 && [ "$(remaining_sec)" -gt 0 ]; then
-    timeout -k 2 "$CMD_TIMEOUT" journalctl -b -1 -p warning --no-pager 2>/dev/null | head -c "$CMD_MAX_BYTES" > "$WARN_PREV" || true
+    bounded "$CMD_TIMEOUT" journalctl -q -b -1 -p warning --no-pager 2>/dev/null | cap_lines > "$WARN_PREV" || true
 fi
 
 dedup_warnings "Warnings and errors (this start, deduplicated)" "$WARN_CUR"
@@ -762,7 +1042,13 @@ run_cmd "xrandr --current" xrandr --current
 run_cmd "xdpyinfo (resolution/DPI)" xdpyinfo
 
 SESSION_LOG_FOUND=0
-for cand in "${HOME:-/nonexistent}/.xsession-errors" \
+x11_log="${HOME:-/nonexistent}/.wine-session.log"
+wayland_log="${HOME:-/nonexistent}/.local/state/wineexplorer-wayland/session.log"
+session_logs=("$x11_log" "$wayland_log")
+if [[ ${XDG_SESSION_TYPE:-} == wayland || ( -z ${XDG_SESSION_TYPE:-} && -n ${WAYLAND_DISPLAY:-} ) ]]; then
+    session_logs=("$wayland_log" "$x11_log")
+fi
+for cand in "${session_logs[@]}" "${HOME:-/nonexistent}/.xsession-errors" \
             "${HOME:-/nonexistent}/.local/share/wineexplorer/session.log" \
             "${HOME:-/nonexistent}/wine-explorer-session.log"; do
     if [ -r "$cand" ]; then
@@ -778,7 +1064,7 @@ fi
 run_cmd "Session 0 state" systemctl status wex-session0.service --no-pager
 printf '\n--- Memory of WineExplorer processes ---\n' >> "$RAW_REPORT"
 if command -v ps >/dev/null 2>&1; then
-    timeout -k 2 "$CMD_TIMEOUT" ps -eo pid,comm,rss,vsz 2>/dev/null \
+    bounded "$CMD_TIMEOUT" ps -eo pid,comm,rss,vsz 2>/dev/null \
         | awk 'NR==1 || $2 ~ /(wine|wex|explorer|wineserver|lightdm|Xorg|Xwayland|logonui)/' \
         | head -n 60 >> "$RAW_REPORT" || true
 else
@@ -788,7 +1074,7 @@ fi
 if [ -s "$TMP_DIR/root/journal-startup-check.txt" ]; then
     show_file "wex-startup-check journal" "$TMP_DIR/root/journal-startup-check.txt" 80
 else
-    run_cmd "wex-startup-check journal" journalctl -u wex-startup-check.service --no-pager
+    run_cmd "wex-startup-check journal" journalctl -q -u wex-startup-check.service --no-pager
 fi
 section_end
 
@@ -831,7 +1117,7 @@ fi
 
 if [ "${WEX_PC_REPORT_SKIP_GFX_BENCH:-0}" != "1" ] && [ -n "${DISPLAY:-}" ] && command -v glxgears >/dev/null 2>&1 && [ "$(remaining_sec)" -gt 6 ]; then
     printf '\n--- 5 s graphics measurement (glxgears) ---\n' >> "$RAW_REPORT"
-    timeout -k 2 5 glxgears -info 2>&1 | tail -n 20 | head -c 16384 >> "$RAW_REPORT" || true
+    bounded 5 glxgears -info 2>&1 | tail -n 20 | cap_lines 16384 >> "$RAW_REPORT" || true
 else
     append_line "5 s graphics measurement: skipped (no DISPLAY or glxgears)"
 fi
@@ -844,7 +1130,7 @@ show_file "Memory sleep mode (/sys/power/mem_sleep)" /sys/power/mem_sleep
 if [ -s "$TMP_DIR/root/journal-sleep.txt" ]; then
     show_file "Last suspend/wake events" "$TMP_DIR/root/journal-sleep.txt" 50
 else
-    run_cmd "Last suspend/wake events" journalctl --no-pager -n 200 -g 'suspend|resume|PM: suspend|woke|Going to sleep'
+    run_cmd "Last suspend/wake events" journalctl -q --no-pager -n 200 -g 'suspend|resume|PM: suspend|woke|Going to sleep'
 fi
 section_end
 
@@ -996,14 +1282,14 @@ for mpath in (os.environ.get("WEX_PC_REPORT_MACHINE_ID", ""), "/etc/machine-id",
             machine_ids.add(line)
 
 serials: set[str] = set()
-for s in read_lines(os.path.join(tmp_dir, "root", "secrets-serials.txt")):
-    if len(s) >= 4 and s.lower() not in ("none", "default string", "to be filled by o.e.m.", "not specified", "unknown", "0"):
-        serials.add(s)
-
 ssids: set[str] = set()
-for s in read_lines(os.path.join(tmp_dir, "secrets-ssids.txt")):
-    if len(s) >= 2 and s != "--":
-        ssids.add(s)
+for folder in (tmp_dir, os.path.join(tmp_dir, "root")):
+    for s in read_lines(os.path.join(folder, "secrets-serials.txt")):
+        if len(s) >= 4 and s.lower() not in ("none", "default string", "to be filled by o.e.m.", "not specified", "unknown", "0"):
+            serials.add(s.replace(r"\x2d", "-"))
+    for s in read_lines(os.path.join(folder, "secrets-ssids.txt")):
+        if s != "--":
+            ssids.add(s.replace(r"\x2d", "-"))
 
 user_files: set[str] = set()
 home = os.environ.get("HOME", "")
@@ -1038,20 +1324,44 @@ MAC_DASH_RE = re.compile(r"\b(?:[0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2}\b")
 MAC_DOT_RE = re.compile(r"\b[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}\b")
 MAC_COMPACT_RE = re.compile(r"(?i)\b((?:mac|hwaddr|ether|bssid|lladdr)[:=\s]+)([0-9a-f]{12})\b")
 
+MAC_DEVICE_RE = re.compile(r"(?i)\b(enx|wlx|dev_)([0-9a-f]{12}|(?:[0-9a-f]{2}_){5}[0-9a-f]{2})\b")
+FAT_RE = re.compile(r"""(?i)(\bby-uuid[/\-]|\bUUID=["']?)([a-f0-9]{4}-[a-f0-9]{4})\b""")
+BY_ID_RE = re.compile(r"""(?i)(\bby-id/|\bdev-disk-by-id-)([^/\s"'<>]+?)(?=\.device\b|[/\s"'<>]|$)""")
+UNIQ_RE = re.compile(r"(?im)(\bUniq[ \t]*=[ \t]*)([^\r\n]+)")
+PLACEHOLDER_RE = re.compile(r"<(?:user|computer|file|mac|ip|ssid|uuid|serial|machine-id|email|password|key)\d+>")
+
+def name_pattern(name):
+    pattern = re.escape(name)
+    if name.isalnum():
+        pattern = r"(?<!\w)" + pattern + r"(?!\w)"
+    return re.compile(pattern, re.IGNORECASE)
+
 UUID_RE = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
-EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+EMAIL_RE = re.compile(
+    r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\."
+    r"(?!(?:service|socket|device|mount|swap|target|timer|slice|scope|path)\b)[A-Z]{2,}\b(?!\.[A-Z0-9])"
+)
 PRODUCT_KEY_RE = re.compile(r"\b[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}\b")
 
 SECRET_KV_RE = re.compile(
     r"(?i)\b((?:password|passwd|psk|passphrase|secret|token|api[_-]?key|auth[_-]?key|wifi[_-]?key|product[_-]?key|wpa[_-]?psk|wep[_-]?key)\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;]+)"
 )
 SSID_KV_RE = re.compile(
-    r"(?i)\b((?:essid|ssid)\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;]+)"
+    r"""(?i)\b((?:essid|ssid)[ \t]*[:=][ \t]*)("[^"\r\n]*"|'[^'\r\n]*'|(?:\d{1,3};)+|[^\s,;]+)"""
+)
+SSID_LOG_RE = re.compile(
+    r"""(?i)((?:\bssid|\bconnection|\bconnected to wireless network|['"]ssid['"][ \t]+value)[ \t]+)"""
+    r"""("(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*')"""
 )
 SERIAL_KV_RE = re.compile(
-    r"(?i)\b((?:serial(?:\s+number|_number|_no|no)?|s/n)\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;]+)"
+    r"""(?i)\b((?:serial(?:[ \t_]*number|_?no)?|s/n)[ \t]*[:=][ \t]*)("[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)"""
 )
 
+VERSION_PREFIX_RE = re.compile(
+    r"(?i)(?:\bLinux(?:[ \t]+\S+)?|\bversion[ :=]*|\bpackage[ \t]+[\w.+:-]+"
+    r"|\b[\w.+:-]+[ \t]+installed|\b(?:wineexplorer(?:-session|-archive-keyring)?|wexcomp|vintner-(?:core|platform)|lib[\w.+:-]+))"
+    r"[ \t:=]+v?$"
+)
 IPV4_RE = re.compile(r"\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:/\d{1,2})?\b")
 IPV6_RE = re.compile(
     r"(?<![0-9A-Za-z:])("
@@ -1072,9 +1382,12 @@ HOME_PATH_RE = re.compile(r"(/(?:home|Users)/)([^/\s:'\",;)]+)(/[^\s:'\",;)]*)?"
 WIN_PATH_RE = re.compile(r"(?i)([A-Z]:\\Users\\)([^\\\s:'\",;)]+)(\\[^\s:'\",;)]*)?")
 
 def norm_mac(s: str) -> str:
-    return re.sub(r"[:.\-]", "", s).upper()
+    return re.sub(r"[:._\-]", "", s).upper()
 
 def replace_ipv4(m: re.Match) -> str:
+    prefix = m.string[max(0, m.start() - 160):m.start()]
+    if "/" not in m[0] and VERSION_PREFIX_RE.search(prefix):
+        return m[0]
     octets = [int(m.group(i)) for i in range(1, 5)]
     if all(0 <= o <= 255 for o in octets):
         return ph.get("ip", m.group(0).split("/", 1)[0])
@@ -1106,18 +1419,19 @@ def clean_path_tail(tail: str, sep: str) -> str:
 
 def redact(text: str) -> str:
     # Work in NFC so umlauts match consistently across forms.
-    text = unicodedata.normalize("NFC", text)
+    text = unicodedata.normalize("NFC", text.replace(r"\x2d", "-"))
 
     # 1. Key=value secrets, product keys, explicit SSID/serial fields
     text = SECRET_KV_RE.sub(lambda m: m.group(1) + ph.get("password", m.group(2)), text)
     text = PRODUCT_KEY_RE.sub(lambda m: ph.get("key", m.group(0)), text)
+    text = UNIQ_RE.sub(lambda m: m[1] + ph.get("serial", m[2]), text)
+    text = SSID_LOG_RE.sub(lambda m: m[1] + ph.get("ssid", m[2][1:-1]), text)
     text = SSID_KV_RE.sub(lambda m: m.group(1) + ph.get("ssid", m.group(2).strip("\"'")), text)
     text = SERIAL_KV_RE.sub(lambda m: m.group(1) + ph.get("serial", m.group(2).strip("\"'")), text)
 
-    # 2. Known SSIDs (from NetworkManager / nmcli)
-    for s in with_unicode_forms(ssids):
-        pat = re.compile(re.escape(s), re.IGNORECASE | re.UNICODE)
-        text = pat.sub(ph.get("ssid", s), text)
+    # 2. Device paths and short filesystem identifiers.
+    text = BY_ID_RE.sub(lambda m: m[1] + ph.get("serial", m[2]), text)
+    text = FAT_RE.sub(lambda m: m[1] + ph.get("uuid", m[2]), text)
 
     # 3. Known serials & machine-id
     for s in with_unicode_forms(serials):
@@ -1135,6 +1449,7 @@ def redact(text: str) -> str:
     text = MAC_COLON_RE.sub(lambda m: ph.get("mac", norm_mac(m.group(0))), text)
     text = MAC_DASH_RE.sub(lambda m: ph.get("mac", norm_mac(m.group(0))), text)
     text = MAC_DOT_RE.sub(lambda m: ph.get("mac", norm_mac(m.group(0))), text)
+    text = MAC_DEVICE_RE.sub(lambda m: m[1] + ph.get("mac", norm_mac(m[2])), text)
     text = MAC_COMPACT_RE.sub(lambda m: m.group(1) + ph.get("mac", norm_mac(m.group(2))), text)
 
     # 6. IPv6 and IPv4
@@ -1150,23 +1465,15 @@ def redact(text: str) -> str:
         pat = re.compile(r"(?<!\w)" + re.escape(fn) + r"(?!\w)", re.IGNORECASE | re.UNICODE)
         text = pat.sub(ph.get("file", fn), text)
 
-    # 9. Known computer names (hostnames)
-    for hn in with_unicode_forms(hostnames):
-        if len(hn) >= 3:
-            pat = re.compile(r"(?<!\w)" + re.escape(hn) + r"(?!\w)", re.IGNORECASE | re.UNICODE)
-            text = pat.sub(ph.get("computer", hn), text)
-        else:
-            pat = re.compile(r"([@\s=])(" + re.escape(hn) + r")(?=$|[\s:,;.])", re.IGNORECASE | re.UNICODE)
-            text = pat.sub(lambda m: m.group(1) + ph.get("computer", m.group(2)), text)
-
-    # 10. Known user names (handles ordinary words like "video" and umlauts like "müller")
-    for un in with_unicode_forms(usernames):
-        if len(un) >= 3:
-            pat = re.compile(r"(?<!\w)" + re.escape(un) + r"(?!\w)", re.IGNORECASE | re.UNICODE)
-            text = pat.sub(ph.get("user", un), text)
-        else:
-            pat = re.compile(r"(?i)(/(?:home|Users)/|\buser[:=\s]+|(?<=\s)|^)(" + re.escape(un) + r")(?=@|:|\s|$|/)")
-            text = pat.sub(lambda m: m.group(1) + ph.get("user", m.group(2)), text)
+    # 9. Match ordinary names only as words. Don't reprocess placeholders
+    # (even when a machine or network is literally called "user1").
+    for kind, names in (("computer", hostnames), ("user", usernames), ("ssid", ssids)):
+        for name in with_unicode_forms(names):
+            pattern = name_pattern(name)
+            tag = ph.get(kind, name)
+            text = re.sub(PLACEHOLDER_RE.pattern + "|" + pattern.pattern,
+                          lambda m: m[0] if PLACEHOLDER_RE.fullmatch(m[0]) else tag,
+                          text, flags=re.IGNORECASE)
 
     return text
 
@@ -1275,33 +1582,24 @@ final_text = b"".join(final_chunks).decode("utf-8")
 
 # ---------------- Pass 2: strict verification gate (refuse to write on ANY leak)
 leaks: list[str] = []
-check_nfc = unicodedata.normalize("NFC", final_text)
-check_nfd = unicodedata.normalize("NFD", final_text)
+# Recheck escaped systemd names too, including identifiers spanning "\x2d".
+visible = PLACEHOLDER_RE.sub(" ", final_text.replace(r"\x2d", "-"))
+check_nfc = unicodedata.normalize("NFC", visible)
+check_nfd = unicodedata.normalize("NFD", visible)
 
-for un in with_unicode_forms(usernames):
-    if len(un) >= 3:
-        pat = re.compile(r"(?<!\w)" + re.escape(un) + r"(?!\w)", re.IGNORECASE | re.UNICODE)
-    else:
-        pat = re.compile(r"(?i)(/(?:home|Users)/|\buser[:=\s]+)(" + re.escape(un) + r")(?=@|:|\s|$|/)")
-    if pat.search(check_nfc) or pat.search(check_nfd):
-        leaks.append("user name")
-        break
-
-for hn in with_unicode_forms(hostnames):
-    if len(hn) >= 3:
-        pat = re.compile(r"(?<!\w)" + re.escape(hn) + r"(?!\w)", re.IGNORECASE | re.UNICODE)
+for label, names in (("user name", usernames), ("computer name", hostnames), ("Wi-Fi SSID", ssids)):
+    for name in with_unicode_forms(names):
+        pat = name_pattern(name)
         if pat.search(check_nfc) or pat.search(check_nfd):
-            leaks.append("computer name")
+            leaks.append(label)
             break
 
-if MAC_COLON_RE.search(check_nfc) or MAC_DASH_RE.search(check_nfc) or MAC_DOT_RE.search(check_nfc):
+if any(p.search(check_nfc) for p in (MAC_COLON_RE, MAC_DASH_RE, MAC_DOT_RE, MAC_DEVICE_RE, MAC_COMPACT_RE)):
     leaks.append("MAC address")
-
-for s in with_unicode_forms(ssids):
-    pat = re.compile(re.escape(s), re.IGNORECASE | re.UNICODE)
-    if pat.search(check_nfc) or pat.search(check_nfd):
-        leaks.append("Wi-Fi SSID")
-        break
+if UUID_RE.search(check_nfc) or FAT_RE.search(check_nfc):
+    leaks.append("disk UUID")
+if BY_ID_RE.search(check_nfc):
+    leaks.append("disk by-id name")
 
 for mid in with_unicode_forms(machine_ids):
     if re.search(re.escape(mid), check_nfc, re.IGNORECASE):
