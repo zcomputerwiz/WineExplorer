@@ -78,9 +78,9 @@ nobody looks again. This page is the one list of those later steps. It is for th
 
 | ID | What is missing | What exists | Next step | Size | Who meets it, how often | Belongs to | Rows, branches |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| OS-40 | Choosing Aero or Fluent changes colours and controls, but not the glass, shadows and frames: those are separate switches without a page | Everything behind the switches is built and compared with Windows by pictures | `VISUAL_AUDIT_2026-12-22.md`, package B; see "The look of Aero and Fluent" in section 9 | M | everyone who chooses one of them, daily | milestone (11) | |
+| OS-40 | **Built on `claude/theme-effects`, for review.** Aero and Fluent turn glass, shadows, frames and live previews on, Luna, Classic and high contrast off, also for programs that are open; a box in Display Properties > Appearance > Effects does without them. Not in Safe Mode; and they go by themselves, with a line in the session's log, where the computer draws them too slowly or another program composes the screen (X11) | `theme_engine.c`, test `theme-effects.sh` | A look on an installed image, with a real graphics card (OS-50) | S | everyone who chooses one of them, daily | milestone (11) | |
 | OS-41 | With Fluent the taskbar and the Start menu stay as in Windows Classic | The Fluent style for controls, menus and dialogs, light and dark parts | `VISUAL_AUDIT_2026-12-22.md` row 7, `FLUENT_THEME.md` | M to L | everyone with Fluent, daily | milestone (11) | |
-| OS-42 | No switch for a dark desktop and dark applications | Programs that ask for it get dark controls and menus | `FLUENT_THEME.md`, "Dark parts": a choice in Display Properties that writes Windows' value | S to M | everyone who likes it dark, daily | milestone, proposed (11) | |
+| OS-42 | The desktop itself has no dark look (taskbar, Start menu, folder windows) | Programs that ask for it get dark controls and menus; the box "Use dark colors in programs that support them" writes Windows' value (`claude/theme-effects`, for review) | `FLUENT_THEME.md`, "Dark parts"; with the taskbar of Fluent (OS-41) | S to M | everyone who likes it dark, daily | milestone, proposed (11) | |
 | OS-43 | Nothing moves: windows, menus and tooltips appear at once; buttons do not fade | Windows' times are measured; a window's own fade works with composition | `VISUAL_AUDIT_2026-12-22.md`, package F; `BeginBufferedAnimation` in uxtheme | L | everyone, always; looks only | after | |
 | OS-44 | After a change of the theme, open programs keep the old height of captions and the old fonts | Colours follow at once | The cache of sizes as the one of colours | M | who changes themes, sometimes | milestone, proposed (11) | BINT-96 |
 | OS-45 | Panels and docks of Linux programs get no room: maximized windows cover them | The taskbar's room, and that of the docked bars of Windows programs (batch 1276) | `LINUX_WINDOWS.md`, "Not done yet" | M | users of such a panel, daily | after | BINT-113 |
@@ -223,15 +223,16 @@ These are finished enough to be tried and are off in a shipped image. For each: 
 
 ### The look of Aero and Fluent (`Composition` and the switches with it; OS-40)
 
-- **Missing:** a theme sets the kind of frame, but not the switches (`Composition`, `DwmService`, `DwmAlpha`, `DwmFrameEffects`, `DwmMaterials`), and there is no page for them. The
-  taskbar's look (OS-41). Numbers on a real graphics card (OS-50).
-- **Decided (2026-12-26): tied to the theme, as on Windows.** Aero and Fluent turn them on; Luna, Classic and high contrast turn them off, so the look of XP stays as it is and has no
-  new risk. That is also the plan of `DWM_PLAN.md` 4.2. A box "Use desktop effects" in Display Properties turns it off for a slow PC.
+- **On with the theme** (`claude/theme-effects`, for review): Aero and Fluent turn the switches on; Luna, Classic and high contrast turn them off, so the look of XP stays as it is and has
+  no new risk (`DWM_PLAN.md` 4.2). The box "Use desktop effects" in Display Properties turns them off for a slow PC.
+- **Decided: yes**, the theme turns them on, as on Windows. Accounts that have one of the two already get the effects with the update.
+- **Not caught:** a render node that draws in software makes a Wayland session slow; the check for a slow computer is in the X11 compositor only.
+- **Missing:** the taskbar's look (OS-41). Numbers on a real graphics card (OS-50).
 
 ### Live previews in the taskbar and Alt+Tab (`TaskbarThumbnails`, `AltTabThumbnails`, `TaskbarPeek`)
 
-- **Missing:** they need the switches above. Known fault: BINT-71 (a white block in the picture of a minimized window with Aero).
-- **Decided (2026-12-26):** on together with Aero and Fluent. `DWM_PLAN.md` 4.1 always meant that; the code has 0.
+- **On together with Aero and Fluent** (`claude/theme-effects`, for review), as `DWM_PLAN.md` 4.1 meant it. Known fault: BINT-71 (a white block in the picture of a minimized window
+  with Aero).
 
 ### Packaged applications (`UwpCompatibility`; OS-59)
 

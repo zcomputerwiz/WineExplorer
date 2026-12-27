@@ -13932,3 +13932,24 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
   `shell32` does for `wexhost`: without WineExplorer, or without a release file, the box is Wine's own. `struct wex_release` is a copy of
   `WEX_RELEASE` in `src/include/wexhost.h`; both change together.
 * Test: `scripts/winver-check.sh`, 64 and 32 bit.
+
+## dwmapi, uxtheme, user32, win32u, explorer: desktop effects that come and go with the theme (OS-40, Wine branch `claude/theme-effects`, 2026-12-26)
+
+The theme turns the switches of composition on and off while programs run (`theme_engine.c`). Until then they were read once per process.
+
+- `dlls/dwmapi/dwmapi_main.c`, `dwm_client.c`: the switches are read together, and again only when their key says that it changed (`RegNotifyChangeKeyValue`). `set_glass` makes no glass without `DwmAlpha`; `WexDwmpRefreshFrame` also takes a program's own glass away
+  and puts the flat colour of Mica in its place. What a program asked for while the effects were off goes to the broker with its next call (`broker_missed`).
+- `dlls/uxtheme/window.c` (`UXTHEME_NonClientFrameDraw`): a window with glass and no frame is refreshed after a change of the theme as well.
+- `dlls/user32/user_main.c` (`load_uxtheme_frames`, before: `load_high_contrast_frames`): a program that started with Windows Classic has let go of uxtheme. It is loaded with the next frame
+  that is drawn when a visual style or frames of the DWM have come (win32u looks that up after `WM_THEMECHANGED` and says it with `NCFRAME_VISUAL_STYLE`, `include/winuser.h`); such a program kept Classic's frames in the colours of the new theme until it was started again.
+- `dlls/win32u/dce.c`, `defwnd.c`: whether composition is on is read again after `WM_THEMECHANGED` and `WM_SETTINGCHANGE`.
+- `programs/explorer/desktop.c`, `dwmhost.c`: the desktop window starts the broker (`dwm.exe`) also with `WM_THEMECHANGED`, which the shell sends it. It stays when the effects go. A broker that was
+  given up after it had ended again and again gets another try with the next choice of such a theme.
+- `dlls/win32u/message.c` (`process_message`): an internal message (`WM_WINE_UPDATEWINDOWSTATE` from dwmapi) to a window of the same thread went to the program's window procedure and did nothing.
+  A window that had glass, lost it and got it again kept an X window without alpha, and its glass was black.
+- Safe Mode (`SM_CLEANBOOT`): win32u, uxtheme, dwmapi and `dwmhost.c` take the switches as off. The registry keeps them for the next normal start.
+- Without the values `DwmIsCompositionEnabled` says TRUE, as on Windows 8 and later, where composition cannot be off. So programs get `WM_DWMCOMPOSITIONCHANGED` without another answer; they
+  paint once more and that is all.
+- Requests to the server (`theme-effects-probe.c count`, 200 times, before this change / now): `DwmIsCompositionEnabled` 0 / 1; a painted frame under Classic 18 / 9 (high contrast was asked for each
+  time), with the frames of the DWM 44 / 44.
+- Test: `scripts/wexbuild-root/theme-effects.sh`, both sessions, a program of 64 and one of 32 bit that stay open; Safe Mode; effects that cannot be shown.

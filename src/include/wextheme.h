@@ -106,6 +106,9 @@ void theme_set_start_menu_style(int style);
 void theme_refresh_wallpaper(void);
 BOOL theme_apply_file(const WCHAR *path);
 BOOL theme_follow_high_contrast(void); /* after a program switched high contrast; FALSE when nothing was to do */
+void theme_drop_desktop_effects(void);    /* they cannot be shown here: off until the next logon or choice of a theme */
+BOOL theme_get_desktop_effects(BOOL *on); /* FALSE when the theme in use has none; *on is the user's choice */
+void theme_set_desktop_effects(BOOL on);
 BOOL theme_resolve_path(const WCHAR *in_path, WCHAR *out_path, DWORD out_len);
 
 BOOL theme_is_visual_styles_active(void);

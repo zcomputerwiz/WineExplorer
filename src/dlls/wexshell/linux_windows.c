@@ -1029,6 +1029,11 @@ static void handle_event( const WEX_WM_EVENT *event )
         SendInput( 1, &input, sizeof(input) );
         return;
     }
+    if (event->type == WEX_WM_COMPOSITION)
+    {
+        composition_ended( event->value );
+        return;
+    }
     if (event->type == WEX_WM_REFOCUS)
     {
         /* the driver makes a window's X window again when its visual changes, as with DwmExtendFrameIntoClientArea:

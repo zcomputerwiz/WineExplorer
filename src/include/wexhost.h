@@ -454,6 +454,7 @@ DWORD WINAPI WexDisplaySaveLayout(void);
 
 #define WEX_WM_REFOCUS   15   /* X11, no window: the X window WexWmFocus chose last is gone and others appeared, as when Wine
                                * makes the X window of the foreground window again: call WexWmFocus for that one */
+#define WEX_WM_COMPOSITION 16 /* X11, no window: composition ended by itself; value: the error, as WexCompositionSetEnabled has it */
 
 #define WEX_WM_TYPE_NORMAL   0
 #define WEX_WM_TYPE_DIALOG   1
@@ -483,6 +484,10 @@ DWORD WINAPI WexDisplaySaveLayout(void);
 /* X11: the backend sends _NET_WM_SYNC_REQUEST with each resize of a client that supports it, and reports the client's
  * answer as OBSERVED with rect and the configure serial (the server has SYNC and libXext loaded). */
 #define WEX_WM_CAP_SYNC_SERIAL  0x10
+
+
+/* WexCompositionSetEnabled, WEX_WM_COMPOSITION: composition works, but this computer draws too slowly for it */
+#define ERROR_WEX_COMPOSITION_SLOW ERROR_NOT_CAPABLE
 
 typedef struct
 {

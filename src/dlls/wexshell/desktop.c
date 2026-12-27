@@ -45,8 +45,12 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 static BOOL shell_mode;   /* WineExplorer interactive shell: taskbar, Start menu, desktop view */
 static HWND shell_desktop;
 static HWINEVENTHOOK composition_shadow_hook;
-extern BOOL dwm_composition_start(void);
-extern BOOL dwm_bridge_stop(void);
+extern DWORD dwm_composition_start(void);
+static BOOL composition_running;
+static BOOL composition_stop( BOOL clear );
+static void composition_failed( DWORD err );
+#define WM_COMPOSITION_ENDED (WM_APP + 0x60)   /* to the desktop window; wParam: the error */
+extern BOOL dwm_bridge_stop( BOOL clear );
 extern BOOL dwm_clock_stop(void);
 
 /* The class shadow (CS_DROPSHADOW) through the backend-neutral WexWmSetClassShadow. Under Wayland the surface may not
@@ -114,6 +118,12 @@ static LRESULT WINAPI desktop_wnd_proc( HWND hwnd, UINT message, WPARAM wp, LPAR
 
     switch(message)
     {
+    case WM_COMPOSITION_ENDED:
+        if (!composition_running) return 0;
+        composition_stop( TRUE );
+        composition_failed( wp );
+        return 0;
+
     case WM_SYSCOMMAND:
         switch(wp & 0xfff0)
         {
@@ -345,10 +355,7 @@ BOOL WINAPI WexShellStart(DWORD version, HWND hwnd, UINT width, UINT height,
     desktop_view_create( hwnd, width, height );
     uac_agent_start();
     linux_windows_start();
-    if (dwm_composition_start())
-        composition_shadow_hook = SetWinEventHook( EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE,
-                                                   NULL, composition_shadow_event, 0, 0,
-                                                   WINEVENT_OUTOFCONTEXT );
+    composition_follow_theme();
     shellfolder_link_media_folders();
 
     if (wex_safe_mode()) safe_mode_message();
@@ -357,15 +364,69 @@ BOOL WINAPI WexShellStart(DWORD version, HWND hwnd, UINT width, UINT height,
     return TRUE;
 }
 
-void WINAPI WexShellStop(void)
+static BOOL composition_stop( BOOL clear )
 {
-    if (!dwm_bridge_stop() || !dwm_clock_stop())
+    if (!dwm_bridge_stop( clear ) || !dwm_clock_stop())
     {
         WARN( "DWM shutdown incomplete; retaining compositor resources\n" );
-        return;
+        return FALSE;
     }
-    if (composition_shadow_hook) UnhookWinEvent(composition_shadow_hook);
-    WexCompositionSetEnabled(FALSE);
+    if (composition_shadow_hook) UnhookWinEvent( composition_shadow_hook );
+    composition_shadow_hook = NULL;
+    WexCompositionSetEnabled( FALSE );
+    composition_running = FALSE;
+    return TRUE;
+}
+
+/* The effects cannot be shown here. Without composition a frame of glass would be black, so they go for the programs as well, and
+ * the frames are plain ones. The next logon and the next choice of a theme try again. */
+static void composition_failed( DWORD err )
+{
+    ERR( "The desktop effects of the theme are off until the next logon: %s (error %lu).\n",
+         err == ERROR_WEX_COMPOSITION_SLOW ? "this computer draws them too slowly" :
+         err == ERROR_ALREADY_EXISTS ? "another program composes the screen" :
+         err == ERROR_NOT_SUPPORTED ? "the X server has not got what they need" : "composition failed", err );
+    theme_drop_desktop_effects();
+    SendNotifyMessageW( HWND_BROADCAST, WM_DWMCOMPOSITIONCHANGED, 0, 0 );   /* the programs let go of their glass */
+}
+
+/* From linux_windows.c, on its thread: composition ended by itself. */
+void composition_ended( DWORD err )
+{
+    if (shell_desktop) PostMessageW( shell_desktop, WM_COMPOSITION_ENDED, err, 0 );
+}
+
+/* Composition as the theme wants it (theme_engine.c): at the start of the shell, and after another theme or a change of the
+ * box "Use desktop effects". Never in Safe Mode. On the thread of the desktop and the taskbar, whose messages the hook needs. */
+void composition_follow_theme(void)
+{
+    static BOOL started;
+    DWORD value = 0, size = sizeof(value), err = ERROR_SUCCESS;
+    BOOL on, was = composition_running, enabled;
+
+    RegGetValueW( HKEY_CURRENT_USER, L"Software\\WineExplorer\\Shell", L"Composition", RRF_RT_REG_DWORD, NULL, &value, &size );
+    on = value == 1 && !wex_safe_mode();
+    /* It ended by itself and could not be put away then (WM_COMPOSITION_ENDED). It has to start again, or nobody would draw the glass. */
+    if (on && was && !WexCompositionGetEnabled( &enabled ) && !enabled)
+    {
+        if (!composition_stop( FALSE )) { composition_failed( ERROR_BUSY ); return; }
+        was = FALSE;
+    }
+    if (on == was) { started = TRUE; return; }
+    if (!on) composition_stop( TRUE );
+    else if (shell_desktop) SendMessageW( shell_desktop, WM_THEMECHANGED, 0, 0 );  /* the desktop starts the broker (dwm.exe) */
+    if (on && (composition_running = !(err = dwm_composition_start())))
+        composition_shadow_hook = SetWinEventHook( EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE, NULL, composition_shadow_event, 0, 0,
+                                                   WINEVENT_OUTOFCONTEXT );
+    if (started && composition_running != was) SendNotifyMessageW( HWND_BROADCAST, WM_DWMCOMPOSITIONCHANGED, 0, 0 );
+    started = TRUE;
+    TRACE( "composition %d, asked for %d\n", composition_running, on );
+    if (err) composition_failed( err );
+}
+
+void WINAPI WexShellStop(void)
+{
+    if (!composition_stop( FALSE )) return;
     linux_windows_stop();
     if (shell_desktop && desktop_orig_wndproc)
         SetWindowLongPtrW(shell_desktop, GWLP_WNDPROC, (LONG_PTR)desktop_orig_wndproc);

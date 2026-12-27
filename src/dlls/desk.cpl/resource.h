@@ -152,6 +152,8 @@
 #define IDC_EFF_MENUSHADOWS      2355
 #define IDC_EFF_DRAGFULL         2356
 #define IDC_EFF_HIDECUES         2357
+#define IDC_EFF_DESKTOP          2358
+#define IDC_EFF_DARK             2359
 
 /* Settings Tab */
 #define IDC_SET_MONITOR_IMG 2400
