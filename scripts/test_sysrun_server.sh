@@ -13910,7 +13910,7 @@ ok st_applied_gpo_list_per_extension_for_machine_and_user
 # wex-gpupdate.path in session 0's root; gpupdate waits until the refresh run says it is done (wexpolicy refreshed)
 rm -f "$REQ"
 s0_wine sc start gpsvc >/dev/null 2>&1 || true
-for i in $(seq 1 20); do pgrep -u "$S0U" -f wexpolicy >/dev/null && break; sleep 0.5; done
+s0_svc_wait s0_wine gpsvc RUNNING || fail "gpupdate: the service gpsvc does not run in session 0"
 rm -f "$POL/gpupdate.out"
 (wine_as "$STD" gpupdate /target:computer /wait:60 > "$POL/gpupdate.out" 2>/dev/null || true) &
 GP_PID=$!
