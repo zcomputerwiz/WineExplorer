@@ -69,12 +69,18 @@ menu "a folder's menu, 32 bit" 32 '*&Open|S&earch...' 'C:\a, b folder'
 menu "a drive's menu" 64 '*&Open|S&earch...' 'C:\'
 menu "two folders" 64 '*&Open' 'C:\a, b folder' 'C:\other'
 probe 64 run find 'C:\a, b folder' >/dev/null; looks "Search in a folder's menu" "page=all items=3"
+# a path too long for MAX_PATH, as a deep folder of the Linux file system has: Search without a folder
+L=$(printf 'l%.0s' $(seq 100)); mkdir -p "$C/$L/$L/$L"
+(timeout 60 ./wine explorer.exe "::{E17D4FC0-5564-11D1-83F2-00A0C90DC849},\"C:\\$L\\$L\\$L\"" >/dev/null 2>&1 &); looks "a path of 305 characters" "page=start"
+D=$(for i in $(seq 20); do printf '%s' "\\$L"; done)
+(timeout 60 ./wine explorer.exe "::{E17D4FC0-5564-11D1-83F2-00A0C90DC849},\"C:$D\"" >/dev/null 2>&1 &); looks "a path of 2000 characters" "page=start"
 probe 64 run find 'C:\' >/dev/null; till 30 'xdotool search --onlyvisible --name "^Search Results" >/dev/null'; sleep 3; import -window root "$OUT/drive.png"
 looks "Search in a drive's menu" "page=all items=19"
 probe 32 exec find 'C:\a, b folder' >/dev/null; looks "the verb find of a program" "page=all items=3"
 got=$(probe 64 default | tr '\n' ' '); [ "$got" = "Folder: open Drive: open Directory: open " ] && ok "without a verb: $got" || bad "without a verb: $got"
 (timeout 60 ./wine start 'C:\a, b folder' >/dev/null 2>&1 &); till 40 'xdotool search --onlyvisible --name "^a, b folder" >/dev/null' && ok "without a verb the folder opens" || bad "without a verb the folder does not open"
-import -window root "$OUT/opened.png"; xdotool search --onlyvisible --name "^a, b folder" windowkill 2>/dev/null; sleep 1
+import -window root "$OUT/opened.png"; probe 64 close 'a, b folder' >/dev/null
+till 20 '! xdotool search --onlyvisible --name "^a, b folder" >/dev/null 2>&1' || bad "the folder's window stays"
 DDD="40 425"
 xdotool mousemove $DDD click 3; sleep 1.5; import -window root "$OUT/desktop-menu.png"; xdotool key s; looks "a folder on the desktop" "page=all items=6"
 xdotool mousemove 40 20 click 3; sleep 1.5; import -window root "$OUT/desktop-docs.png"; xdotool key s; looks "My Documents on the desktop" "page=all items=5"
