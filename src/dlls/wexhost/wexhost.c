@@ -929,36 +929,35 @@ DWORD WINAPI WexTimedateListTimezones( char *buffer, DWORD size, DWORD *needed )
 
 /* Registers with polkit, then hands its requests on. On a slow start polkit and logind can answer late or not at all, and
  * after a crash of the shell polkit can still have the old one's registration: a try that fails is followed by others, after
- * 1, 2, 4... seconds and then once a minute, or the session would have no password prompts until the next logon. */
+ * 1, 2, 4... seconds and then once a minute, or the session would have no password prompts until the next logon. The same
+ * when the registration is lost, because polkit or the bus was restarted. */
 static DWORD WINAPI agent_event_thread( void *arg )
 {
     DWORD delay = 1000;
 
     for (;;)
     {
-        struct agent_start_params params;
+        struct agent_start_params start;
+        struct agent_stop_params stop;
 
-        WEXHOST_CALL( agent_start, &params );
-        if (!params.err) break;
-        if (params.err == ERROR_MOD_NOT_FOUND || params.err == ERROR_NO_SUCH_LOGON_SESSION) return 0;
+        WEXHOST_CALL( agent_start, &start );
+        if (start.err == ERROR_MOD_NOT_FOUND || start.err == ERROR_NO_SUCH_LOGON_SESSION) return 0;
+        if (!start.err)
+        {
+            delay = 1000;
+            while (WaitForSingleObject( agent_stop_event, 0 ))   /* (WexAgentStop may have come while this registered) */
+            {
+                struct agent_next_event_params params;
+
+                WEXHOST_CALL( agent_next_event, &params );
+                if (params.event.type == WEX_EVENT_STOP) break;
+                if (agent_callback) agent_callback( &params.event, agent_context );
+            }
+            WEXHOST_CALL( agent_stop, &stop );
+        }
         if (!WaitForSingleObject( agent_stop_event, delay )) return 0;
-        delay = min( delay * 2, 60000 );
+        if (start.err) delay = min( delay * 2, 60000 );
     }
-    if (!WaitForSingleObject( agent_stop_event, 0 ))   /* WexAgentStop came while this registered */
-    {
-        struct agent_stop_params params;
-        WEXHOST_CALL( agent_stop, &params );
-        return 0;
-    }
-    for (;;)
-    {
-        struct agent_next_event_params params;
-
-        WEXHOST_CALL( agent_next_event, &params );
-        if (params.event.type == WEX_EVENT_STOP) break;
-        if (agent_callback) agent_callback( &params.event, agent_context );
-    }
-    return 0;
 }
 
 /* Does not wait for polkit: the callback gets its requests from when the agent is registered */
