@@ -302,14 +302,19 @@ modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: 
     # rpcrt4:server flakes (B2): warnings of the rpc channels and thread/process ids go to win.log, which is kept only when
     # the failure count differs from the baseline (no repeat loops; -all everywhere else)
     wd=-all; [ "$dt" != rpcrt4:server ] || wd=err+all,warn+rpc,warn+ncacn_np,+pid,+tid,+timestamp
-    ru=; if [[ " $flags" == *" user "* ]]; then chown wextest: "$dir"; ru="runuser -u wextest -- env HOME=$dir"; fi
+    # with a copy of the test that is the user's own: some change the permissions of their own file (advapi32:security)
+    ru=; if [[ " $flags" == *" user "* ]]; then
+        cp "$e" "$dir/"; e=$dir/${d}_test.exe; chown -R wextest: "$dir"; ru="runuser -u wextest -- env HOME=$dir"
+    fi
     # a minute before the limit, what it hangs in is written down
     ( trap 'kill $s 2>/dev/null' TERM; sleep $((MODLIMIT - 60)) & s=$!; wait $s && record_hang "$dir/pfx" > "$dir/hang.log" 2>&1 ) >/dev/null 2>&1 &
     w=$!
     seal=alone disp=-a
     case "$dt" in   # these ask servers on the network
-    msxml3:httpreq|windows.web.http:http|crypt32:cert|crypt32:chain) seal= disp="-n $(free_display)" ;; esac
-    ( cd "$dir" && $seal $ru env -u WAYLAND_DISPLAY -u XDG_RUNTIME_DIR $iv WINEPREFIX=$dir/pfx WINEDEBUG=$wd \
+    msxml3:httpreq|windows.web.http:http|crypt32:cert|crypt32:chain|ws2_32:protocol) seal= disp="-n $(free_display)" ;; esac
+    # no sound server: the desktop's (WSLg) is a socket file, which a network namespace does not hide. It lets one program
+    # record, which then waits for sound that never comes (winmm:mci hung so in batch 1276), and refuses the next one
+    ( cd "$dir" && $seal $ru env -u WAYLAND_DISPLAY -u XDG_RUNTIME_DIR PULSE_SERVER=unix:/nonexistent $iv WINEPREFIX=$dir/pfx WINEDEBUG=$wd \
         timeout $MODLIMIT xvfb-run $disp -s '-screen 0 1280x800x24' "$B/wine" "$e" "$t" > win.log 2> debug.log ); rc=$?
     kill $w 2>/dev/null; wait $w 2>/dev/null
     # apart while it runs, or a line of the debug channels can land inside the summary (rpcrt4:server in batch 1265: passed,

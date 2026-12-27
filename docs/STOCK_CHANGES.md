@@ -14190,3 +14190,13 @@ the frames.
   system's color for a default text color too; before it gave `CLR_DEFAULT`.
 - `dlls/comctl32/listview.c` (`LISTVIEW_DrawGroupHeaders`, ours): on a dark window the headings of the groups are in the text color of the list, and their line fades to the window's color, not to white.
 - Test: `dlls/comctl32/tests/rebar.c` (`test_colors`), `dlls/comctl32/tests/listview.c` (`test_group_header_color`), `scripts/wexbuild-root/x11-open-window-colors.sh`.
+
+## server: a window below its own topmost popup is topmost (B408, Wine branch `claude/tray-topmost`, 2026-12-27)
+
+- `server/window.c` (`link_window`): a window that is placed directly behind a topmost popup which it owns becomes topmost. `SetWindowPos( owner, HWND_TOPMOST )`
+  ends there: `swp_owner_popups` in win32u moves the popup to the top and asks for the place behind it. So far the owner became topmost only when the window
+  after it was topmost too; else it stayed as it was, and the call returned TRUE. Windows 11 makes the owner topmost in each case, also when a program asks for the place behind the popup itself.
+- Not changed: an owner with two popups of which the second is not topmost yet still fails (the second popup is placed behind the first, which it does not own), and
+  `SetWindowPos( owner, HWND_NOTOPMOST )` leaves the owned popups topmost; Windows takes the mark from all. Since popups that own popups become topmost now, that second fault
+  shows in more places of `test_topmost`. Both belong together and get a branch of their own.
+- Test: `dlls/user32/tests/win.c` (`test_topmost_owner`, new; in `test_topmost` eight `todo_wine` are gone and ten are new, for the second fault), `scripts/wexbuild-root/x11-shell-kill.sh`.

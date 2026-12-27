@@ -190,6 +190,18 @@ int wmain( int argc, WCHAR **argv )
                 below ? "below" : "above", title );
         return 0;
     }
+    if (argc >= 2 && !wcscmp( argv[1], L"tray-alone" ))
+    {
+        /* no topmost window but the taskbar and what it owns (its tooltips): the state in which a taskbar that wants to be topmost
+         * again stayed behind (B408) */
+        HWND tray = FindWindowW( L"Shell_TrayWnd", NULL ), w, list[64];
+        int n = 0, i;
+        for (w = GetTopWindow( NULL ); w && n < 64; w = GetWindow( w, GW_HWNDNEXT ))
+            if (w != tray && GetWindow( w, GW_OWNER ) != tray && (GetWindowLongW( w, GWL_EXSTYLE ) & WS_EX_TOPMOST)) list[n++] = w;
+        for (i = 0; i < n; i++) SetWindowPos( list[i], HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+        printf( "%d windows are not topmost any more\n", n );
+        return 0;
+    }
     if (argc >= 3 && !wcscmp( argv[2], L"activate" ))
     {
         HWND target = FindWindowW( NULL, argv[1] );

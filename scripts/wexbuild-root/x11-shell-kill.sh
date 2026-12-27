@@ -4,12 +4,13 @@
 # x11-shell-kill.sh: the shell, and programs with the front, killed in the X11 session, without a VM: the same wineserver
 # afterwards, and a window in front that takes keys (lib-shell-kill.sh has the rounds; the Wayland session's are
 # CASE=shell-kill of wayland-placement-cases.sh). Set up as x11-fullscreen-taskbar.sh.
-# W: the Wine build under test. ROUNDS (default 5) for the shell, PROGRAM_ROUNDS (default 3) for each kind of program end.
+# W: the Wine build under test. BITS=32: the 32-bit shell. ROUNDS (default 5) for the shell, PROGRAM_ROUNDS (default 3) for each kind of program end.
 # OUT, WINEPREFIX (made new, removed at the end), KEEP=1 keeps the prefix. The last line is PASS or FAIL. A setup step that
 # hangs leaves OUT/slow-STEP.txt (lab_step in lib-lab-tools.sh).
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11sk-out}
 export WINEPREFIX=${WINEPREFIX:-/root/x11sk-pfx}
+SHELL_EXE=explorer.exe; [ "${BITS:-64}" != 32 ] || SHELL_EXE='C:\windows\syswow64\explorer.exe'
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)
 TOOLS=${TOOLS:-$OUT/tools}
 [ ! -e "$WINEPREFIX" ] || { echo "refusing to run: $WINEPREFIX exists (it is made new and removed)"; exit 2; }
@@ -35,7 +36,7 @@ lab_step reg-desktop ./wine reg add 'HKCU\Software\Wine\Explorer\Desktops\Defaul
 timeout 30 ./server/wineserver -w
 ctl() { ./wine "Z:$TOOLS/wex-winctl.exe" "$@" 2>>"$OUT/ctl.err" | tr -d '\r'; }
 sk_wine() { ./wine "$@"; }
-sk_shell() { (timeout 3000 ./wine explorer.exe /desktop=Default,1280x800 /shell >>"$OUT/shell.log" 2>&1 &); }
+sk_shell() { (timeout 3000 ./wine "$SHELL_EXE" /desktop=Default,1280x800 /shell >>"$OUT/shell.log" 2>&1 &); }
 sk_key() { xdotool key a; }
 sk_click() { xdotool mousemove 800 450 sleep 0.2 click 1; }
 sk_shell
