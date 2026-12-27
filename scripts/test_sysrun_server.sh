@@ -6603,6 +6603,23 @@ for i in $(seq 1 100); do grep -q '^squat=' /tmp/msisquat.txt 2>/dev/null && bre
 msi_s0 sc delete WexMsiSquat >/dev/null || true
 out="$(tr -d '\r' < /tmp/msisquat.txt 2>/dev/null || true)"; rm -f /tmp/msisquat.txt
 [ "$out" = squat=5 ] || fail "a LocalService service made an instance of the pipe of wexmsiserver: [$out]"
+# the same for the names of the service manager's control pipes: a service of LocalService makes the next three, and one of LocalSystem,
+# started then, runs all the same and is nobody else's client
+rm -f /tmp/svcnames.txt /tmp/svcplain.txt
+msi_s0 sc create WexNames binPath= "$(winpath "$ROOT/probes/msisys_probe64.exe") svcnames Z:\\tmp\\svcnames.txt" \
+    obj= "NT AUTHORITY\\LocalService" >/dev/null || fail "cannot create the test service WexNames"
+msi_s0 sc create WexPlain binPath= "$(winpath "$ROOT/probes/msisys_probe64.exe") svcplain Z:\\tmp\\svcplain.txt" >/dev/null || fail "cannot create the test service WexPlain"
+msi_s0 sc start WexNames >/dev/null || fail "the test service WexNames does not start"
+for i in $(seq 1 100); do grep -q '^made=' /tmp/svcnames.txt 2>/dev/null && break; sleep 0.2; done
+[ "$(tr -d '\r' < /tmp/svcnames.txt 2>/dev/null)" = made=3 ] || fail "WexNames did not make the names: $(cat /tmp/svcnames.txt 2>&1)"
+msi_s0 sc start WexPlain >/dev/null || true
+for i in $(seq 1 50); do grep -q '^plain=' /tmp/svcplain.txt 2>/dev/null && break; sleep 0.2; done
+out="$(tr -d '\r' < /tmp/svcplain.txt 2>/dev/null || true)"
+[ "$out" = plain=running ] || fail "a service does not start when its pipe's name is taken: [$out], $(tr '\r\n' '  ' < /tmp/svcnames.txt)"
+for i in $(seq 1 100); do grep -q '^client=' /tmp/svcnames.txt 2>/dev/null && break; sleep 0.2; done
+out="$(tr -d '\r' < /tmp/svcnames.txt | grep '^client=' || true)"
+[ "$out" = client=none ] || fail "a service of LocalSystem was the client of a LocalService service: [$out]"
+msi_s0 sc delete WexNames >/dev/null || true; msi_s0 sc delete WexPlain >/dev/null || true; rm -f /tmp/svcnames.txt /tmp/svcplain.txt
 ok c7_msi_another_service_makes_no_instance_of_the_pipe
 msi_case c7_msi_per_machine_cancel_is_user_exit machine cancel 1602
 ok c7_msi_per_machine_cancel_returns_error_install_userexit
