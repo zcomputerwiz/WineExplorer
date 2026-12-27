@@ -150,7 +150,9 @@ wex_setup_start_xorg() {
         # The screen does not go blank (-s 0 -dpms): a long installation would look like a crash (B358).
         exec {ready_fd}< <(exec Xorg :0 vt7 -nolisten tcp -noreset -keeptty -s 0 -dpms -verbose 3 -displayfd 3 3>&1 1>&2)
         X_PID=$!
-        if IFS= read -r -t 15 -u "$ready_fd" display_number && [ "$display_number" = 0 ]; then
+        # The end of a server that fails comes through the pipe at once, so the limit is for one that hangs. A slow one is no failure: with
+        # a disk of 120 requests a second Xorg took 16 s, and with a limit of 15 the installation ended there, at a text login.
+        if IFS= read -r -t "${WEX_SETUP_XORG_WAIT:-300}" -u "$ready_fd" display_number && [ "$display_number" = 0 ]; then
             exec {ready_fd}<&-
         else
             exec {ready_fd}<&-
@@ -163,7 +165,8 @@ wex_setup_start_xorg() {
     fi
 
     # An existing server has no displayfd for us; also check that this session can connect.
-    for ((i = 0; i < 30; i++)); do
+    for ((i = 0; i < ${WEX_SETUP_XSET_TRIES:-240}; i++)); do
+        [ -z "$X_PID" ] || kill -0 "$X_PID" 2>/dev/null || break
         if xset q >/dev/null 2>&1; then
             chvt 7 2>/dev/null || true
             xhost +SI:localuser:wexsetup 2>/dev/null || true

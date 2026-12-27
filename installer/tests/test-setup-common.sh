@@ -199,6 +199,8 @@ unset -f sleep
 printf '%s\n' '#!/bin/bash' \
     '[ "$*" = ":0 vt7 -nolisten tcp -noreset -keeptty -s 0 -dpms -verbose 3 -displayfd 3" ] || exit 2' \
     '[ "$XORG_EVENT" != eof ] || exit 1' \
+    '[ "$XORG_EVENT" != hang ] || exec sleep 60' \
+    '[ "$XORG_EVENT" != slow ] || { sleep 17; XORG_EVENT=0; }' \
     'printf "%s\n" "$XORG_EVENT" >&3' 'exec sleep 60' > "$scratch/bin/Xorg"
 chmod +x "$scratch/bin/Xorg"
 pidof() { return 1; }
@@ -213,6 +215,14 @@ for XORG_EVENT in 1 eof; do
     if wex_setup_start_xorg 2> "$scratch/error"; then fail "bad Xorg readiness accepted: $XORG_EVENT"; fi
     [ -z "$X_PID" ] || fail "failed Xorg not cleaned up"
 done
+# A server that hangs is given up; one that is slow is not (a hard disk: 16 s, when the limit was 15)
+XORG_EVENT=hang
+if WEX_SETUP_XORG_WAIT=1 wex_setup_start_xorg 2> "$scratch/error"; then fail "a hanging Xorg was accepted"; fi
+[ -z "$X_PID" ] || fail "a hanging Xorg not cleaned up"
+XORG_EVENT=slow
+wex_setup_start_xorg 2> "$scratch/error" || fail "a slow Xorg ended the installation: $(cat "$scratch/error")"
+kill "$X_PID"; wait "$X_PID" 2>/dev/null || true
+X_PID=""
 export PATH=$old_path
 
 # Publishing owner/workgroup staged by setup.exe (root only: it changes ownership). A link or a file with a second
