@@ -397,6 +397,11 @@ def take_pending(status):
 
 
 PLYMOUTH_TIMEOUT = 2   # seconds for one `plymouth` request
+# free_console: what brings a graphical screen, and the seconds it gets from its start until its X server shows
+SCREEN_UNITS = ("display-manager.service", "wex-setup.service", "wex-oobe.service")
+CONSOLE_WAIT = 120
+ACTIVE_VT = os.environ.get("WEX_ACTIVE_VT", "/sys/class/tty/tty0/active")
+CONSOLE = os.environ.get("WEX_CONSOLE", "/dev/tty1")
 
 
 def plymouthd_running(run=subprocess.run):
@@ -406,7 +411,7 @@ def plymouthd_running(run=subprocess.run):
         return False
 
 
-def end_plymouth(run=subprocess.run, sleep=time.sleep, tries=40, grace=6):
+def end_plymouth(run=subprocess.run, sleep=time.sleep, tries=40, grace=6, retain=False):
     """End Plymouth's splash. plymouthd from the initramfs keeps the screen in graphics mode and reads tty1 until it
     quits (its quit units are masked), so a menu drawn under it is not seen and its keys are split.
     wex-plymouth-quit.service runs this (`--quit-plymouth`) before the menu's and the failure screen's units take
@@ -417,14 +422,17 @@ def end_plymouth(run=subprocess.run, sleep=time.sleep, tries=40, grace=6):
     - Ask until `plymouth --ping` says plymouthd is gone, at most `tries` times a quarter second apart.
     - Each request gets PLYMOUTH_TIMEOUT seconds; one that runs out counts as no answer.
     - Then wait for the process itself, `grace` quarter seconds; end it (TERM) if it is still there, and kill it
-      after as long again."""
+      after as long again.
+    With `retain` the console stays in graphics mode, so that no text shows until Xorg does (lightdm.service). The
+    picture itself stays on a plain framebuffer only; with a DRM driver it goes with plymouthd, and the screen is black."""
+    quit_command = [PLYMOUTH, "quit"] + (["--retain-splash"] if retain else [])
     for asked in range(tries):
         try:
             if run([PLYMOUTH, "--ping"], check=False, timeout=PLYMOUTH_TIMEOUT).returncode != 0:
                 if asked > 1:
                     print(f"wex-advanced-options: plymouthd quit after {asked} requests", file=sys.stderr)
                 break
-            run([PLYMOUTH, "quit"], check=False, timeout=PLYMOUTH_TIMEOUT)
+            run(quit_command, check=False, timeout=PLYMOUTH_TIMEOUT)
         except OSError:      # no Plymouth installed
             break
         except subprocess.TimeoutExpired as expired:
@@ -456,6 +464,59 @@ def quit_plymouth(run=subprocess.run, sleep=time.sleep, console=None, tries=40, 
         fcntl.ioctl(sys.stdin.fileno() if console is None else console, KDSETMODE, KD_TEXT)
     except (OSError, ValueError, AttributeError):   # not a virtual console (tests, a serial line), or no stdin
         pass
+
+
+def screen_owner_comes(run=subprocess.run):
+    """True while the logon manager or Setup runs or is being started (again): a graphical screen can still come."""
+    try:
+        states = run(["systemctl", "is-active", *SCREEN_UNITS], check=False, capture_output=True, text=True,
+                     timeout=10).stdout.split()
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return any(state in ("active", "activating", "reloading") for state in states)
+
+
+def free_console(run=subprocess.run, sleep=time.sleep, wait=CONSOLE_WAIT):
+    """wex-splash-end.service, before tty1's login prompt: wait until an X server has the screen, that is, tty1 is not
+    the console that shows. When none will come, or none came in `wait` seconds, end the splash. Either way tty1 is in
+    text mode then: end_plymouth's `retain` left it in graphics mode."""
+    for _ in range(wait * 4):
+        try:
+            with open(ACTIVE_VT, encoding="ascii") as f:
+                shown = f.read().strip()
+        except OSError:
+            break
+        if shown != "tty1" or not screen_owner_comes(run):
+            break
+        sleep(0.25)
+    else:
+        print(f"wex-advanced-options: no graphical screen in {wait} seconds; the console is shown", file=sys.stderr)
+    end_plymouth(run, sleep)
+    try:
+        console = os.open(CONSOLE, os.O_WRONLY | os.O_NOCTTY | os.O_CLOEXEC)
+        try:
+            fcntl.ioctl(console, KDSETMODE, KD_TEXT)
+        finally:
+            os.close(console)
+    except OSError:   # no virtual console
+        pass
+
+
+def splash_wanted(run=subprocess.run):
+    """wex-splash-again.service, after the menu or the failure screen: whether the splash comes back for the rest of the
+    start. Not in Safe Mode, not with the options that are there to read what goes wrong (a crash's text would not be
+    seen under it), and not when the logon manager already runs."""
+    for name, without in (("bootmode", SAFE_MODES), ("bootoption", ("norestart", "debug"))):
+        try:
+            with open(os.path.join(STATE_DIR, name), encoding="ascii") as f:
+                if f.read().strip() in without:
+                    return False
+        except OSError:
+            pass
+    try:
+        return run(["systemctl", "--quiet", "is-active", SCREEN_UNITS[0]], check=False, timeout=10).returncode != 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def lastgood_saved(run=subprocess.run):
@@ -885,6 +946,14 @@ def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
     if args == ["--quit-plymouth"]:   # wex-plymouth-quit.service
         end_plymouth()
+        return 0
+    if args == ["--quit-plymouth", "--retain-splash"]:   # lightdm.service, before LightDM
+        end_plymouth(retain=True)
+        return 0
+    if args == ["--splash-wanted"]:   # wex-splash-again.service
+        return 0 if splash_wanted() else 1
+    if args == ["--free-console"]:   # wex-splash-end.service
+        free_console()
         return 0
     if args == ["--ack-failure"]:   # wex-startup-check.sh
         acknowledge_failure()

@@ -1260,6 +1260,82 @@ class TestMenu(TempDirTest):
             raise FileNotFoundError(cmd[0])
         self.menu.quit_plymouth(run=run, sleep=lambda s: None, console=-1)   # neither raises
 
+    def test_plymouth_can_leave_the_console_without_text(self):
+        calls = []
+
+        def run(cmd, check=False, **kwargs):
+            calls.append(cmd[1:])
+            return subprocess.CompletedProcess(cmd, 0 if calls == [["--ping"]] else 1)
+        self.menu.end_plymouth(run=run, sleep=lambda s: None, retain=True)
+        self.assertIn(["quit", "--retain-splash"], calls)
+
+    def free_console(self, vts, states, wait=3):
+        """free_console against a fake machine: VTS is the console shown at each look, STATES the logon manager's state;
+        the last of each stays. Returns how often it slept before it ended the splash (None: it did not end it)."""
+        vts, states, naps, ended = list(vts), list(states), [], []
+        self.menu.ACTIVE_VT, self.menu.CONSOLE = str(self.tmp / "active"), str(self.tmp / "tty1")
+        (self.tmp / "tty1").write_text("")
+        self.menu.end_plymouth = lambda run, sleep: ended.append(len(naps))
+
+        def show():
+            (self.tmp / "active").write_text((vts.pop(0) if len(vts) > 1 else vts[0]) + "\n")
+
+        def run(cmd, check=False, **kwargs):
+            self.assertEqual(cmd[:3], ["systemctl", "is-active", "display-manager.service"])
+            state = states.pop(0) if len(states) > 1 else states[0]
+            return subprocess.CompletedProcess(cmd, 0, stdout=state + "\ninactive\ninactive\n")
+
+        def nap(seconds):
+            naps.append(seconds)
+            show()
+        show()
+        with contextlib.redirect_stderr(io.StringIO()) as notes:
+            self.menu.free_console(run=run, sleep=nap, wait=wait)
+        self.notes = notes.getvalue()
+        return ended[0] if ended else None
+
+    def test_console_waits_until_the_logon_screen_has_the_screen(self):
+        self.assertEqual(self.free_console(["tty1"] * 4 + ["tty7"], ["active"]), 4)
+        self.assertEqual(self.free_console(["tty7"], ["active"]), 0)
+        self.assertEqual(self.notes, "")
+
+    def test_console_does_not_wait_for_a_logon_manager_that_failed(self):
+        self.assertEqual(self.free_console(["tty1"], ["failed"]), 0)
+        self.assertEqual(self.free_console(["tty1"], ["inactive"]), 0)      # skipped: another target, or Setup is over
+        # it is started again a few times, and then given up
+        self.assertEqual(self.free_console(["tty1"], ["active", "activating", "active", "failed"]), 3)
+
+    def test_console_comes_when_the_logon_screen_hangs(self):
+        self.assertEqual(self.free_console(["tty1"], ["active"], wait=3), 12)
+        self.assertIn("no graphical screen in 3 seconds", self.notes)
+
+    def test_splash_comes_back_after_a_menu(self):
+        """Its rest of a slow start would be a black screen for a minute and more."""
+        def wanted(mode, option=None, running=False):
+            for name, value in (("bootmode", mode), ("bootoption", option)):
+                path = Path(self.menu.STATE_DIR) / name
+                path.unlink(missing_ok=True)
+                if value:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(value + "\n")
+            return self.menu.splash_wanted(run=lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0 if running else 3))
+        self.menu.STATE_DIR = str(self.tmp / "splash-state")
+        self.assertTrue(wanted(None))                 # the failure screen, Start Normally
+        self.assertTrue(wanted("normal", "vga"))
+        self.assertFalse(wanted("normal", running=True))
+        for mode in self.menu.SAFE_MODES:
+            self.assertFalse(wanted(mode), mode)
+        for option in ("norestart", "debug"):         # a crash's text must be seen
+            self.assertIn(option, self.menu.OPTIONS)
+            self.assertFalse(wanted("normal", option), option)
+        for name in ("wex-advanced-options.service", "wex-failure-screen.service"):
+            self.assertIn("OnSuccess=wex-splash-again.service", (SYSTEMD / name).read_text(encoding="utf-8").splitlines())
+        again = (SYSTEMD / "wex-splash-again.service").read_text(encoding="utf-8").splitlines()
+        before = next(line for line in again if line.startswith("Before=")).split("=", 1)[1].split()
+        self.assertLessEqual({*self.menu.SCREEN_UNITS, "wex-splash-end.service"}, set(before))
+        self.assertIn("ExecCondition=/usr/local/sbin/wex-advanced-options --splash-wanted", again)
+        self.assertIn("wex-splash-again.service", PACKAGE.read_text(encoding="utf-8"))
+
     def test_os_choices_with_vintner_restarts_into_its_menu(self):
         down, enter = curses.KEY_DOWN, 10
         self.with_vintner(0)
@@ -1695,15 +1771,53 @@ class TestMenu(TempDirTest):
         self.assertNotIn("[Install]", unit)
         self.assertIn(name, PACKAGE.read_text(encoding="utf-8"))
 
+    def test_the_splash_stays_until_the_logon_screen(self):
+        """A slow session 0 keeps LightDM back for minutes: the splash ended right after sysinit.target, and the login
+        prompt of tty1 stood there for all that time (2026-12-26)."""
+        def lines(name):
+            return (SYSTEMD / name).read_text(encoding="utf-8").splitlines()
+
+        def words(name, key):
+            return [word for line in lines(name) if line.startswith(key + "=") for word in line.split("=", 1)[1].split()]
+        # nothing that every start has may ask for the early end: systemd would run it at once
+        wanted = [p.name for p in [*SYSTEMD.glob("*.service"), *SYSTEMD.glob("*.target"), *SYSTEMD.glob("dropins/*.conf")]
+                  if any(line.startswith(("Wants=", "Requires=")) and "wex-plymouth-quit.service" in line
+                         for line in p.read_text(encoding="utf-8").splitlines())]
+        self.assertEqual(sorted(wanted), ["wex-advanced-options.service", "wex-failure-screen.service", "wex-setup-screen@.service"])
+        # LightDM ends the splash itself, when it may start
+        self.assertIn("ExecStartPre=-/usr/local/sbin/wex-advanced-options --quit-plymouth --retain-splash",
+                      lines("dropins/lightdm-wex-plymouth.conf"))
+        # the login prompt comes after that, and a console without a terminal's set-up is freed first
+        for key in ("Wants", "After"):
+            self.assertEqual(words("dropins/getty-wex-plymouth.conf", key), ["wex-splash-end.service"])
+        after = words("wex-splash-end.service", "After")
+        self.assertEqual(after, list(self.menu.SCREEN_UNITS))
+        self.assertIn("ExecStart=/usr/local/sbin/wex-advanced-options --free-console", lines("wex-splash-end.service"))
+        self.assertFalse(any(line.startswith(("StandardInput=", "TTYPath=", "TTYReset="))
+                             for line in lines("wex-splash-end.service")))
+        self.assertLess(len(words("wex-splash-end.service", "Description")), 5)
+        # the other consoles give a login while the splash is up; the early unit must not wait for LightDM (the failure
+        # screen runs before basic.target, and LightDM after it: they would wait for each other)
+        package = PACKAGE.read_text(encoding="utf-8")
+        self.assertIn("/getty@tty1.service.d/wex-plymouth.conf", package)
+        self.assertNotIn("/getty@.service.d/", package)
+        self.assertIn("wex-splash-end.service", package)
+        self.assertNotIn("display-manager.service", words("wex-plymouth-quit.service", "After"))
+
     def test_main_dispatches_the_failure_modes(self):
         seen = []
         self.menu.failure_check = lambda: seen.append("check") or 0
         self.menu.failure_screen = lambda: seen.append("screen") or 0
-        self.menu.end_plymouth = lambda: seen.append("plymouth")
+        self.menu.end_plymouth = lambda retain=False: seen.append("retained" if retain else "plymouth")
+        self.menu.free_console = lambda: seen.append("console")
+        self.menu.splash_wanted = lambda: False
         self.assertEqual(self.menu.main(["--failure-check"]), 0)
         self.assertEqual(self.menu.main(["--failure-screen"]), 0)
         self.assertEqual(self.menu.main(["--quit-plymouth"]), 0)
-        self.assertEqual(seen, ["check", "screen", "plymouth"])
+        self.assertEqual(self.menu.main(["--quit-plymouth", "--retain-splash"]), 0)
+        self.assertEqual(self.menu.main(["--free-console"]), 0)
+        self.assertEqual(self.menu.main(["--splash-wanted"]), 1)
+        self.assertEqual(seen, ["check", "screen", "plymouth", "retained", "console"])
 
     def test_os_choices_when_vintner_cannot_set_the_menu(self):
         down, enter = curses.KEY_DOWN, 10
@@ -3314,7 +3428,8 @@ class TestPackage(TempDirTest):
                       "wex-bootlog.service", "wex-startup-check.sh",
                       "wex-startup-check.service", "wex-startup-record.service", "wex-lastgood.sh",
                       "wex-failure-check.service",
-                      "wex-failure-screen.service", "wex-plymouth-quit.service", "wex-session-choice.sh",
+                      "wex-failure-screen.service", "wex-plymouth-quit.service", "wex-splash-end.service",
+                      "wex-splash-again.service", "wex-session-choice.sh",
                       "wex-session-choice.service"):
             self.assertIn(piece, sources, f"the VM test does not install {piece}")
 

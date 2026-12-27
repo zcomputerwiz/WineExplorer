@@ -445,7 +445,8 @@ cp "$SCRIPT_DIR/systemd/wex-oobe.service" "$STAGE_SESSION/lib/systemd/system/"
 cp "$SCRIPT_DIR/systemd/wex-setup-screen@.service" "$STAGE_SESSION/lib/systemd/system/"
 for unit in wex-advanced-options.target wex-advanced-options.service wex-safemode.target wex-safenet.target \
             wex-bootlog.service wex-startup-check.service wex-startup-record.service wex-bootmode-record.service \
-            wex-failure-check.service wex-failure-screen.service wex-plymouth-quit.service wex-session-choice.service \
+            wex-failure-check.service wex-failure-screen.service wex-plymouth-quit.service wex-splash-end.service \
+            wex-splash-again.service wex-session-choice.service \
             wex-locale-gen.service wex-boot1.service wex-timesync1.service; do
     cp "$SCRIPT_DIR/systemd/$unit" "$STAGE_SESSION/lib/systemd/system/"
 done
@@ -500,7 +501,7 @@ fi
 # the session and everything it starts become candidates for kernel samepage merging (wexksmtuned decides when it runs)
 install -D -m644 "$SCRIPT_DIR/systemd/wex-ksm.conf" "$STAGE_SESSION/lib/systemd/system/lightdm.service.d/wex-ksm.conf"
 install -D -m644 "$SCRIPT_DIR/systemd/dropins/lightdm-wex-plymouth.conf" "$STAGE_SESSION/lib/systemd/system/lightdm.service.d/wex-plymouth.conf"
-install -D -m644 "$SCRIPT_DIR/systemd/dropins/getty-wex-plymouth.conf" "$STAGE_SESSION/lib/systemd/system/getty@.service.d/wex-plymouth.conf"
+install -D -m644 "$SCRIPT_DIR/systemd/dropins/getty-wex-plymouth.conf" "$STAGE_SESSION/lib/systemd/system/getty@tty1.service.d/wex-plymouth.conf"
 
 # PE image cache and prefetch service (docs/PREFETCH_SERVICE.md): socket-activated, runs as the wexcache user
 make -C "$ROOT_DIR/src/wexprefetchd" >/dev/null

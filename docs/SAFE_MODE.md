@@ -730,3 +730,20 @@ screen and `plymouth-quit-wait.service` (which `getty@` would wait for) is maske
 and `lightdm.service` Want and come After `wex-plymouth-quit.service` (`installer/systemd/dropins/`), and the unit has
 `RemainAfterExit=yes`, so every caller shares one run. A test image logs plymouthd's state at each LightDM start to
 `/var/log/wex-test/plymouth-at-lightdm.txt`, and `wex-stuck-dump.py` dumps on its own when Xorg has waited 60 s.
+
+**The login prompt in place of the splash (2026-12-26).** The drop-ins of B268 let every start want
+`wex-plymouth-quit.service`, so systemd ran it at once, right after `sysinit.target`. LightDM waits for session 0,
+which takes a minute or more on a slow disk, and for that time the text console's "login:" stood on the screen. Now
+only the menu and the failure screen want that unit. LightDM ends the splash itself, when it may start
+(`ExecStartPre=`, `wex-advanced-options --quit-plymouth --retain-splash`: no text shows until Xorg does; the screen is
+black for that moment, and until the logon screen has drawn).
+`getty@tty1` waits for `wex-splash-end.service` (`wex-advanced-options --free-console`), which comes after LightDM's
+start, or Setup's, and waits until their X server shows. When LightDM failed, was skipped or is not part of the start,
+or when no X server showed in 2 minutes, it ends the splash and puts the console in text mode, so a failed start ends
+at the login prompt. While the splash is up, Ctrl+Alt+F2 gives a login and Esc shows the start's messages. The early
+unit must not wait for LightDM instead: the failure screen, which needs it, runs before `basic.target`.
+After the menu or the failure screen the splash comes back for the rest of the start (`wex-splash-again.service`, their
+`OnSuccess=`), except in Safe Mode and with "Disable automatic restart on system failure" or Debugging Mode.
+Filmed on a small Debian 13 in QEMU with these units, the splash and LightDM, and stand-ins for session 0 (40 s) and the
+failure screen (the menu is the real one): before, "login:" from second 4 to 43; now the splash. A LightDM or an X server that fails, one that hangs (console after
+2 minutes), `multi-user.target`, Setup's stage, Ctrl+Alt+F2 and the failure screen were run too. Not yet on a WineExplorer image.

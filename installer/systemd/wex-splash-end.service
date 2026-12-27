@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The text console gets the screen only once the logon screen has it, or did not come. A start can wait minutes for
+# session 0 on a slow disk. Until then tty1's login prompt would stand where the splash was, and look like a broken
+# installation; so getty@tty1 waits for this unit (dropins/getty-wex-plymouth.conf), and this unit for the logon
+# manager's start, or for Setup's. Both end the splash themselves. This unit waits until their X server shows. When the
+# logon manager failed, was skipped or is not part of this start, it ends the splash at once, and the console can be
+# read again (wex-advanced-options --free-console). It has no terminal, as wex-plymouth-quit.service, which does the
+# same earlier, for the menu and the failure screen.
+[Unit]
+Description=End Splash For Console
+After=display-manager.service wex-setup.service wex-oobe.service
+Before=getty@tty1.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/wex-advanced-options --free-console
+StandardOutput=journal
+StandardError=journal
