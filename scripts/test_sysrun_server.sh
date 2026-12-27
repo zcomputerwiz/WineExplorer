@@ -11980,7 +11980,8 @@ s0_wine sc query EventLog 2>/dev/null | grep -q RUNNING || fail "s0_userlaunch: 
 # the user's server and its service manager, started afresh so that its output (services.exe's warnings) is kept for
 # a failure
 run_as "$STD" "$BUILD/server/wineserver" -k 2>/dev/null || true   # none running: not a failure
-sleep 1
+run_as "$STD" timeout 30 "$BUILD/server/wineserver" -w 2>/dev/null || true
+user_server_gone "$STD" || fail "s0_userlaunch: $STD's old wineserver did not exit"
 WEX_WINEDEBUG="${WEX_UL_WINEDEBUG:-warn+service}" wine_as "$STD" "$ROOT/probes/wtsprobe64.exe" hold 240 \
     > "$ROOT/ul-session.log" 2>&1 &
 ULHOLD=$!
@@ -12074,7 +12075,7 @@ ok ul_launch_refusal_in_event_log
 # A2: reading removes nothing (a caller holds SeTcb too and must not take its own records away): a restarted EventLog,
 # whose cursor starts again, reads the same records from session 0's ring once more
 s0_wine sc stop EventLog >/dev/null 2>&1 || true
-for i in $(seq 1 60); do s0_wine sc query EventLog 2>/dev/null | grep -q STOPPED && break; sleep 0.5; done
+s0_svc_wait s0_wine EventLog STOPPED || fail "s0_userlaunch: EventLog did not stop before restart"
 (cd / && s0_wine sc start EventLog >/dev/null 2>&1) || true
 for i in $(seq 1 30); do
     ULEV2="$(ul_evcount 9100 | sed -n 's/^events //p')"
