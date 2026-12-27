@@ -3,7 +3,7 @@
 # Copyright 2026 WineExplorer contributors
 #
 # Registers the profiles of local accounts with session 0 (B221): HKLM\Software\Microsoft\Windows NT\CurrentVersion\
-# ProfileList\<sid> gets ProfileImagePath (REG_EXPAND_SZ %SystemDrive%\users\<name>), Flags and State, as Windows has
+# ProfileList\<sid> gets ProfileImagePath (REG_EXPAND_SZ %SystemDrive%\users\<folder>), Flags and State, as Windows has
 # them once an account has a profile. A process that cannot name an account, such as the elevation broker (SYSTEM in
 # session 0) building the environment of a requester's token, finds the profile there (userenv's CreateEnvironmentBlock
 # reads it by SID), and the user's own expand-string TEMP (%USERPROFILE%\AppData\Local\Temp) follows it.
@@ -12,7 +12,9 @@
 #   No NAME: every active local account of the accounts map with a user's uid (1000 and up, not nobody). The map is
 #   read again after each pass until nothing is missing (an account made meanwhile is served by this run).
 #   Root only. The machine registry is changed through session 0 (root's wex-s0-run), as every machine-registry write
-#   is. An account whose entry has the right ProfileImagePath is left alone (a renamed account's is corrected), and no
+#   is. An account that has a folder in C:\users keeps it, also when it is renamed: shell32 and userenv take it from here, so
+#   its files stay where they are (BXSRV-51). The folder of a new one has its name; when another account has that folder, for
+#   example one that had the name before, .COMPUTER is added, or .DOMAIN, and then .000 and on, as on Windows. No
 #   entry is removed at logoff (Windows keeps it). A failure is said and ends with 1; the callers (wex-register-profiles
 #   .service, started by the account sync units; the logon step of PAM) go on without it.
 #   Every account, registered already or not, also gets its temporary folder in the machine root (B304, make_temp below).
@@ -51,16 +53,30 @@ records()
         n == 0 || (tolower(plain($1)) in want) { print plain($1), $3, $1 }'
 }
 
-# the entry, with this ProfileImagePath, is in session 0's saved registry (system.reg, as root reads it) or was
-# registered by this boot with it
-registered()
+# the folder in C:\users that the account of a SID has: as this boot registered it, else from session 0's saved registry
+# (system.reg, as root reads it); nothing for none, or for a path that is not in C:\users
+folder_of()   # SID
 {
-    local name=$1 sid=$2 want="%SystemDrive%\\\\users\\\\$1"
-    grep -qxF "$sid $name" "$STATE" 2>/dev/null && return 0
-    wex_reg_section "$MACHINE_ROOT/system.reg" "$PROFILE_KEY\\$sid" 2>/dev/null | WEX_PATH="$want" awk '
-        BEGIN { want = tolower("\"ProfileImagePath\"=str(2):\"" ENVIRON["WEX_PATH"] "\"") }
-        tolower($0) == want { found = 1 }
-        END { exit found ? 0 : 1 }'
+    local folder
+    folder=$(WEX_SID="$1" awk 'index($0, ENVIRON["WEX_SID"] " ") == 1 { found = substr($0, length(ENVIRON["WEX_SID"]) + 2) } END { print found }' "$STATE" 2>/dev/null)
+    [ -n "$folder" ] || folder=$(wex_reg_section "$MACHINE_ROOT/system.reg" "$PROFILE_KEY\\$1" 2>/dev/null | awk '
+        BEGIN { start = "\"profileimagepath\"=str(2):\"%systemdrive%\\\\users\\\\" }
+        index(tolower($0), start) == 1 { path = substr($0, length(start) + 1); sub(/"[ \t\r]*$/, "", path) }
+        END { if (path !~ /[\\\/"]/) print path }')
+    printf '%s\n' "$folder"
+}
+
+# the folder of an account that has none yet: its name, unless another account of the map has that one
+new_folder()   # NAME, SID, the map's name
+{
+    local others suffix folder=$1 n=0 sid
+    others=$(records | while read -r _ sid _; do [ "$sid" = "$2" ] || folder_of "$sid"; done)
+    case $3 in *\\*) suffix=${3%%\\*} ;; *) suffix=$(uname -n); suffix=${suffix%%.*}; suffix=${suffix^^} ;; esac
+    while grep -qixF -- "$folder" <<< "$others"; do
+        [ "$n" = 0 ] && folder="$1.$suffix" || folder="$1.$suffix.$(printf '%03d' $((n - 1)))"
+        n=$((n + 1))
+    done
+    printf '%s\n' "$folder"
 }
 
 s0_reg()
@@ -84,7 +100,7 @@ s0_reg()
 # That entry must not outlive the account: the next new group may get the number of a deleted one. So every run looks at all folders
 # in users/ (--entries, with all accounts of the map): the entry goes where the folder belongs to no active account and where the
 # group is not the account's own any more, and an account that is there again gets it back. The mask stays as it is.
-make_temp()   # name of the folder, name in the accounts map; or --entries and these two of every account
+make_temp()   # name of the folder, of the account, and the account's in the map; or --entries and these three of every account
 {
     python3 -I - "$MACHINE_ROOT" "$ADMINS" "$@" <<'MAKETEMP'
 import errno, grp, os, pwd, stat, struct, sys
@@ -107,14 +123,15 @@ class Refused(Exception):
     pass
 
 
-def own_group(account, mapped):
-    """the group that only this account is in, or None (a domain account, or one in a shared group)"""
+def own_group(folder, account, mapped):
+    """the group that only this account is in, or None (a domain account, or one in a shared group). A renamed account's still has
+    the first name, as its folder does"""
     try:
         user = pwd.getpwnam(account)
         group = grp.getgrgid(user.pw_gid)
     except KeyError:
         return None
-    if mapped != account or group.gr_name != account or set(group.gr_mem) - {account}:
+    if mapped != account or group.gr_name not in (account, folder) or set(group.gr_mem) - {account}:
         return None
     return None if any(other.pw_gid == user.pw_gid and other.pw_name != account for other in pwd.getpwall()) else user.pw_gid
 
@@ -140,7 +157,7 @@ def close_to_others(fd):
             raise
         entries = {(USER_OBJ, NO_ID): mode >> 6 & 7, (GROUP_OBJ, NO_ID): mode >> 3 & 7}
     entries[OTHER, NO_ID] = 0
-    group = own_group(account, sys.argv[4])
+    group = own_group(account, sys.argv[4], sys.argv[5])
     if group is not None and entries.setdefault((MASK, NO_ID), entries[GROUP_OBJ, NO_ID] | 5) & 5 == 5:
         entries[GROUP, group] = 5
     write_acl(fd, entries)
@@ -187,7 +204,7 @@ def enter(parent, name, path, create, closed=False):
 
 
 def check_entries(users, accounts):
-    """accounts: the name in the map by the folder's name"""
+    """accounts: the account's name and the one in the map, by the folder's name"""
     system = os.fstat(users).st_gid
     for name in sorted(os.listdir(users)):
         if name.lower() == 'public':
@@ -200,7 +217,7 @@ def check_entries(users, accounts):
             entries = read_acl(fd)
             if (MASK, NO_ID) not in entries:
                 continue
-            group = own_group(name, accounts[name]) if name in accounts else None
+            group = own_group(name, *accounts[name]) if name in accounts else None
             # the entry that this script makes: a group beside the system's that may read and enter
             wanted = {(tag, number): rights for (tag, number), rights in entries.items()
                       if tag != GROUP or rights != 5 or number in (system, group)}
@@ -219,8 +236,8 @@ def check_entries(users, accounts):
 
 if account == '--entries':
     accounts = {}
-    for name, mapped in zip(sys.argv[4::2], sys.argv[5::2]):
-        accounts.setdefault(name, mapped)       # the first of two with one folder, as below
+    for folder, name, mapped in zip(sys.argv[4::3], sys.argv[5::3], sys.argv[6::3]):
+        accounts.setdefault(folder, (name, mapped))     # the first of two with one folder, as below
     try:
         fd = enter(None, root, root, False)
         for name in ('drive_c', 'users'):
@@ -248,7 +265,7 @@ except (Refused, OSError) as error:
 MAKETEMP
 }
 
-mapfile -t people < <(wex_accounts_records "$MAP" | awk '{ name = $1; sub(/^.*\\/, "", name); print name; print $1 }')
+mapfile -t people < <(records | while read -r name sid mapped; do folder=$(folder_of "$sid"); printf '%s\n' "${folder:-$name}" "$name" "$mapped"; done)
 said=$(make_temp --entries "${people[@]}" 2>&1)
 [ -z "$said" ] || logger -t wex-register-profiles "$said" 2>/dev/null || true
 
@@ -260,20 +277,22 @@ for pass in 1 2 3 4 5; do
     while read -r name sid mapped; do
         [ -n "$name" ] && [ -n "$sid" ] || continue
         case $name in *[!A-Za-z0-9._\ \$@-]*|-*) echo "wex-register-profiles: skipping the account name $name" >&2; continue ;; esac
-        if [ -z "${temp_done[$name]:-}" ]; then
-            temp_done[$name]=1
-            if ! said=$(make_temp "$name" "$mapped" 2>&1); then
+        folder=$(folder_of "$sid"); known=$folder
+        [ -n "$folder" ] || folder=$(new_folder "$name" "$sid" "$mapped")
+        if [ -z "${temp_done[$folder]:-}" ]; then
+            temp_done[$folder]=1
+            if ! said=$(make_temp "$folder" "$name" "$mapped" 2>&1); then
                 echo "wex-register-profiles: $said" >&2
                 logger -t wex-register-profiles "$said" 2>/dev/null || true
             fi
         fi
-        registered "$name" "$sid" && continue
+        [ -z "$known" ] || continue
         key="HKLM\\$PROFILE_KEY\\$sid"
-        if s0_reg add "$key" /v ProfileImagePath /t REG_EXPAND_SZ /d "%SystemDrive%\\users\\$name" /f &&
+        if s0_reg add "$key" /v ProfileImagePath /t REG_EXPAND_SZ /d "%SystemDrive%\\users\\$folder" /f &&
            s0_reg add "$key" /v Flags /t REG_DWORD /d 0 /f &&
            s0_reg add "$key" /v State /t REG_DWORD /d 0 /f; then
-            echo "$sid $name" >> "$STATE"
-            logger -t wex-register-profiles "registered the profile of $name ($sid)" 2>/dev/null || true
+            echo "$sid $folder" >> "$STATE"
+            logger -t wex-register-profiles "registered the profile of $name ($sid): $folder" 2>/dev/null || true
             did=1
         else
             echo "wex-register-profiles: session 0 did not take the profile of $name ($sid)" >&2
