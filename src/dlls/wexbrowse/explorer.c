@@ -994,7 +994,9 @@ static BOOL handle_copydata(const explorer_info *info, const COPYDATASTRUCT *cds
 
 static BOOL CALLBACK tell_new_colors(HWND child, LPARAM lparam)
 {
-    SendMessageW(child, WM_SYSCOLORCHANGE, 0, 0);
+    DWORD_PTR result;
+
+    SendMessageTimeoutW(child, WM_SYSCOLORCHANGE, 0, 0, SMTO_ABORTIFHUNG, 2000, &result);   /* a namespace's window can hang */
     return TRUE;
 }
 
