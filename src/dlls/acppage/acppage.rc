@@ -24,8 +24,7 @@ BEGIN
     CHECKBOX "Run in 256 colors", IDC_CHKRUNIN256COLORS, 18, 114, 188, 10, BS_AUTOCHECKBOX | WS_TABSTOP | WS_DISABLED
     /* Per-app display mode switching is not implemented. */
     CHECKBOX "Run in 640x480 screen resolution", IDC_CHKRUNIN640480RES, 18, 129, 188, 10, BS_AUTOCHECKBOX | WS_TABSTOP | WS_DISABLED
-    /* Needs Wine's uxtheme (UXTHEME_InitSystem) to check DISABLETHEMES. */
-    CHECKBOX "Disable visual themes", IDC_CHKDISABLEVISUALTHEMES, 18, 144, 188, 10, BS_AUTOCHECKBOX | WS_TABSTOP | WS_DISABLED
+    CHECKBOX "Disable visual themes", IDC_CHKDISABLEVISUALTHEMES, 18, 144, 188, 10, BS_AUTOCHECKBOX | WS_TABSTOP
     GROUPBOX "Privilege level", -1, 7, 169, 210, 30, BS_GROUPBOX
     /* Needs Wine's shell32 (SHELL_ExecuteW) to check RUNASADMIN before launch. */
     CHECKBOX "Run this program as an administrator", IDC_CHKRUNASADMIN, 18, 184, 188, 10, BS_AUTOCHECKBOX | WS_TABSTOP | WS_DISABLED

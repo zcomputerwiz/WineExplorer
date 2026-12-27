@@ -398,6 +398,10 @@ static void init_dialog(HWND hwnd, struct acppage *obj)
     CheckDlgButton(hwnd, IDC_CHKRUNIN640480RES, (obj->enabled_layers & LAYER_640X480) ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwnd, IDC_CHKDISABLEVISUALTHEMES, (obj->enabled_layers & LAYER_DISABLETHEMES) ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwnd, IDC_CHKRUNASADMIN, (obj->enabled_layers & LAYER_RUNASADMIN) ? BST_CHECKED : BST_UNCHECKED);
+
+    /* these layers belong to the program that runs: for a command file that is cmd.exe, for a package msiexec.exe */
+    if (wcsicmp(PathFindExtensionW(obj->path), L".exe"))
+        EnableWindow(GetDlgItem(hwnd, IDC_CHKDISABLEVISUALTHEMES), FALSE);
 }
 
 static void append_layer(WCHAR *buf, int *pos, const WCHAR *layer)

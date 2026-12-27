@@ -13363,3 +13363,13 @@ Jobs that several of our programs did each in their own way, with one owner now.
 - `include/wine/wex_evtlog_write.h` (new, in `include/Makefile.in`): `wex_evtlog_write`, an event written straight to the EventLog service,
   with a wait for a busy one and an error for the caller. `wexmsiserver` and msi's SYSTEM host (`dlls/msi/syshost.c`, `host_audit`) had a
   copy each that gave up when the pipe was busy. Test: `scripts/evtlog-write-check.sh`.
+
+## The choices of the Compatibility page (OS-136, Wine and WineExplorer `claude/gray-choices`)
+
+`include/wine/compat_layer.h` (new, in `include/Makefile.in`): does the account or the computer have this layer set for this program?
+It reads the value that the page (`src/dlls/acppage`) writes through `apphelp`, named with the program's full path. The Windows version
+of a program is read by `dlls/ntdll/version.c`, as before. Not taken over from Windows: the programs that such a program starts do not
+get its layers (`__COMPAT_LAYER`). Test: `scripts/wexbuild-root/x11-compat-layers.sh`, 64 and 32 bit.
+
+- `dlls/uxtheme/system.c` (`UXTHEME_LoadTheme`), "Disable visual themes" (`DISABLETHEMES`): no theme in this process, by the same way as
+  in Safe Mode. The account's theme, its colours and the sizes of the frames stay as they are.
