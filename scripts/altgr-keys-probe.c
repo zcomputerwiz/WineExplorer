@@ -5,12 +5,14 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * altgr-keys-probe.exe OUT.txt [LAYOUT|- [send|wait [raw]]]
+ * altgr-keys-probe.exe OUT.txt - field CLASS
  *
  * A window with the focus writes every key message: name, virtual key, lParam without the repeat count, and the modifiers that
  * are down in it (GetKeyState; c left Ctrl, C right Ctrl, a left Alt, A right Alt, s Shift; behind a * GetAsyncKeyState, when it
  * differs), and what a low-level keyboard hook gets. It says READY first, and ends when it is closed or after 60 seconds.
  *   LAYOUT  a keyboard layout to load and make active, as 00000407
  *   send    the program types the keys itself (SendInput with scan codes) and ends
+ *   field   a text field of the class with the text "wine"; writes the text whenever it changes, and where the selection begins
  *   raw     raw input too; on Windows a program that has it does not get its own low-level hook for these keys
  * Build: x86_64-w64-mingw32-gcc -o altgr-keys-probe.exe altgr-keys-probe.c -luser32
  */
@@ -109,6 +111,48 @@ static void type( const char *what, const char *keys )
     }
 }
 
+static int field( const char *name, const char *class )
+{
+    WCHAR text[100], old[100] = {0};
+    DWORD start, old_start = 0, i;
+    HWND hwnd, edit;
+    UINT begin = GetTickCount();
+    MSG msg;
+
+    LoadLibraryA( "riched20.dll" );
+    LoadLibraryA( "msftedit.dll" );
+    if (!(out = fopen( name, "w" ))) return 1;
+    setvbuf( out, NULL, _IONBF, 0 );
+    hwnd = CreateWindowA( "#32770", "altgr probe", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 50, 50, 300, 200, 0, 0, 0, NULL );
+    edit = CreateWindowA( class, "wine", WS_CHILD | WS_VISIBLE | ES_MULTILINE, 0, 0, 280, 160, hwnd, 0, 0, NULL );
+    SetForegroundWindow( hwnd );
+    SetFocus( edit );
+    SendMessageW( edit, EM_SETSEL, 4, 4 );
+    fprintf( out, "READY\n" );
+    while (IsWindow( edit ) && GetTickCount() - begin < 60000)
+    {
+        while (PeekMessageW( &msg, 0, 0, 0, PM_REMOVE ))
+        {
+            if (msg.message == WM_ACTIVATE || msg.message == WM_LBUTTONDOWN) continue;  /* the caret stays where it is */
+            TranslateMessage( &msg );
+            DispatchMessageW( &msg );
+        }
+        if (GetForegroundWindow() == hwnd && GetFocus() != edit) SetFocus( edit );
+        SendMessageW( edit, EM_GETSEL, (WPARAM)&start, 0 );
+        GetWindowTextW( edit, text, ARRAYSIZE(text) );
+        if (start != old_start || wcscmp( text, old ))
+        {
+            fprintf( out, "TEXT %lu", start );
+            for (i = 0; text[i]; i++) fprintf( out, " %04x", text[i] );
+            fprintf( out, "\n" );
+            old_start = start;
+            wcscpy( old, text );
+        }
+        Sleep( 10 );
+    }
+    return 0;
+}
+
 int main( int argc, char **argv )
 {
     WNDCLASSW wc = { .lpfnWndProc = wndproc, .lpszClassName = L"altgr probe", .hbrBackground = (HBRUSH)(COLOR_WINDOW + 1) };
@@ -116,6 +160,7 @@ int main( int argc, char **argv )
     HWND hwnd;
     MSG msg;
 
+    if (argc > 4 && !strcmp( argv[3], "field" )) return field( argv[1], argv[4] );
     if (argc < 2 || !(out = fopen( argv[1], "w" ))) return 1;
     setvbuf( out, NULL, _IONBF, 0 );
     RegisterClassW( &wc );

@@ -13487,3 +13487,14 @@ Jobs that several of our programs did each in their own way, with one owner now.
 - `server/queue.c`, `user.h`, `winstation.c`: a low-level hook gets scan code 0x21d for that Ctrl key, by which programs tell it from a real one; raw input gets the right Alt key.
   `altgr_control`: the right Alt key straight after it is `WM_KEYDOWN` also while a hook still has the Ctrl key. A Ctrl key that goes up with Alt down is `WM_KEYUP` while the other one is down.
 - Test: `scripts/wexbuild-root/altgr-keys.sh` (`scripts/altgr-keys-probe.c`, Windows' answers in `scripts/altgr-keys-windows11.txt`).
+
+Also for AltGr, since it holds a Ctrl key down now:
+
+- `dlls/riched20/editor.c` (`ME_KeyDown`): Ctrl+A, C, V, X, Y, Z (and Wine's own W and Q) only without Alt, as user32's edit field does; the arrow keys, Backspace and Delete are
+  as before. `dlls/shell32/shlview.c`: the same for Ctrl+A.
+- `X11DRV_ToUnicodeEx`: Ctrl with the left Alt key alone gives only ASCII and the euro sign.
+
+## riched20: letters outside of the font's code page keep their accents in rich text (BINT-144, Wine branch `claude/x11-altgr`, 2026-12-26)
+
+`dlls/riched20/writer.c` (`ME_StreamOutRTFText`): `WC_NO_BEST_FIT_CHARS`, so that such a letter is written as `\u261?` and not as "a". It concerns copy, paste and saving as rich text.
+Not for symbol fonts, whose code page takes no flags. Test: `scripts/wexbuild-root/altgr-keys.sh`, row "text".

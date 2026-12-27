@@ -5,6 +5,9 @@
 # altgr-keys-windows11.txt are pressed one after the other; the key messages, the modifiers in them and the low-level keyboard hook
 # must be those of Windows. The program is altgr-keys-probe.c. Then
 #   raw      raw input has both as the right Alt key
+#   text     a Polish keyboard in an edit field and two kinds of rich edit field: the letters with AltGr on A, C, X and Z come after
+#            the text, and nothing is selected, copied, cut or undone; the shortcuts with Ctrl alone work
+#   shortcut (X11) left Ctrl and left Alt give no character that Windows' layouts do not have there
 #   elsewhere (X11) AltGr goes down in one program and up in another: neither key stays down in the first
 # SESSION: x11 (default, Xvfb) or wayland (COMP: the compositor). W: the Wine build under test. OUT, WINEPREFIX (made new, removed at
 # the end). BITS: "64 32". Under a minute. The last line is PASS or FAIL.
@@ -29,7 +32,7 @@ SRV=
 trap './server/wineserver -k; [ -z "$SRV" ] || kill $SRV; [ $SESSION = x11 ] || rm -rf "${XDG_RUNTIME_DIR:?}"; rm -rf "${WINEPREFIX:?}"' EXIT
 till() { local i; for i in $(seq "$1"); do eval "$2" && return 0; sleep 0.1; done; return 1; }
 code() { # scan code of the rows -> evdev code
-    case $1 in 11d) echo 97 ;; 138) echo 100 ;; *) echo $((0x$1)) ;; esac
+    case $1 in 11d) echo 97 ;; 138) echo 100 ;; 147) echo 102 ;; 14f) echo 107 ;; *) echo $((0x$1)) ;; esac
 }
 if [ $SESSION = x11 ]; then
     need_tools Xvfb setxkbmap xdotool
@@ -86,6 +89,29 @@ for b in ${BITS:-64 32}; do
         done < <(grep "^$l|" "$SELF_DIR/../altgr-keys-windows11.txt" | tr -d '\r')
         ./server/wineserver -k; ./server/wineserver -w
     done
+    layout pl
+    for c in Edit RichEdit20W RICHEDIT50W; do
+        row="text, $c"; start "$OUT/$a-text-$c.txt" - field $c || continue
+        front; steps=
+        # on "wine": Shift+Home, Ctrl+C, End, Ctrl+V, Ctrl+Z, Shift+Home, Ctrl+X, Ctrl+V, Ctrl+A, End; then AltGr with A, C, X, Z;
+        # then the letters copied and pasted (a rich edit field lost their accents, BINT-144)
+        for k in "2a 147 -147 -2a" "1d 2e -2e -1d" "14f -14f" "1d 2f -2f -1d" "1d 2c -2c -1d" "2a 147 -147 -2a" "1d 2d -2d -1d" "1d 2f -2f -1d" \
+                 "1d 1e -1e -1d" "14f -14f" "138 1e -1e -138" "138 2e -2e -138" "138 2d -2d -138" "138 2c -2c -138" \
+                 "2a 147 -147 -2a" "1d 2e -2e -1d" "14f -14f" "1d 2f -2f -1d"; do
+            keys "$k"; sleep 0.3; steps="$steps$(tail -1 "$log" | tr -d '\r' | sed 's/^TEXT //'); "
+        done
+        w="0077 0069 006e 0065"; l4="0105 0107 017a 017c"; all=0; [ $c != Edit ] || all=4    # Wine's edit field has no Ctrl+A
+        want="0 $w; 0 $w; 4 $w; 8 $w $w; 4 $w; 0 $w; 0; 4 $w; $all $w; 4 $w; 5 $w 0105; 6 $w 0105 0107; 7 $w 0105 0107 017a; 8 $w $l4; 0 $w $l4; 0 $w $l4; 8 $w $l4; 16 $w $l4 $w $l4; "
+        if [ "$steps" = "$want" ]; then ok; else bad "caret and text are $steps; expected $want"; fi
+        ./server/wineserver -k; ./server/wineserver -w
+    done
+    if [ $SESSION = x11 ]; then
+        layout de; row=shortcut; start "$OUT/$a-shortcut.txt" && {
+            front; keys "1d 38 21 -21 -38 -1d 1d 38 12 -12 -38 -1d"; sleep 0.2; got=$(sed -n 's/^CHAR \([0-9a-f]*\).*/\1/p' "$log" | tr '\n' ' ')
+            if [ "$got" = "20ac " ]; then ok; else bad "Ctrl+Alt+F and Ctrl+Alt+E type $got, expected 20ac only"; fi
+        }
+        ./server/wineserver -k; ./server/wineserver -w
+    fi
     row=raw; layout de; start "$OUT/$a-raw.txt" - wait raw && {
         front; keys "138 -138"; sleep 0.2
         got=$(tr -d '\r' <"$log" | awk '/^ *raw/ { printf "%s%s/%s/%s", s, $4, $6, $8; s = " " }')
