@@ -179,6 +179,7 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
   - Automatically purges live-boot artifacts (`live-boot`, `live-config`, `/etc/sudoers.d/live`, `/etc/sudoers.d/wineuser`, live `wineuser` home, `/setup`, `/etc/live`, `wex-textsetup.service`).
   - The status line names each part. What the programs write goes to Setup's log, never over the screen (`installer/textsetup/setuplog.c`: only ncurses
     has the terminal): `/run/wineexplorer-setup.log` until the new system is in place, then `/var/log/wineexplorer-setup.log` there, which GUI Setup continues.
+    When removing the live packages fails, Setup goes on, and the log has a line that begins with `Setup: warning:`.
   - Creates a dedicated swap file (`/swapfile`) sized at 1.5× RAM (capped at 8 GB) with `/etc/fstab` entry.
   - Installs the start-up files: Vintner Boot (`installer/textsetup/install-vintner.sh`,
     [VINTNER_BOOT.md](VINTNER_BOOT.md) section 4.2). The disk then starts on BIOS and UEFI alike. If this step

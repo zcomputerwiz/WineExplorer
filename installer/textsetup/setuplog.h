@@ -28,7 +28,10 @@ void setup_log_continue_in(const char *path);
 /* One line, with the time. */
 void setup_log(const char *format, ...) __attribute__((format(printf, 1, 2)));
 
-/* Runs a shell command as the step named what; it reads nothing. An exit status other than 0 is logged and returned. */
+/* What went wrong while Setup goes on begins with this, at the start of its line: people and programs look for it. */
+#define SETUP_WARNING "Setup: warning: "
+
+/* Runs a shell command as the step named what; it reads nothing. An exit status other than 0 is returned, and a warning in the log. */
 int setup_run(const char *what, const char *cmd);
 
 #endif /* WEX_SETUPLOG_H */

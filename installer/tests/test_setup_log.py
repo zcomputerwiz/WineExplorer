@@ -113,7 +113,7 @@ class SetupLogTests(unittest.TestCase):
         status, screen = on_a_terminal([self.build(LOG, "setuplog.c"), str(first), str(second)])
         self.assertEqual((status, screen), (0, "SCREEN"))
         lines = [line[20:] if line[:2] == "20" else line for line in second.read_text().splitlines()]   # without the time
-        self.assertEqual(lines, ["of before", "First step", "first", "wrong", "Second step", "0", "Second step failed (status 7)"])
+        self.assertEqual(lines, ["of before", "First step", "first", "wrong", "Second step", "0", "Setup: warning: Second step failed (status 7)"])
         self.assertTrue(first.read_text().endswith("afterwards\n"))
 
     def test_status_lines_of_the_start_up_step(self):

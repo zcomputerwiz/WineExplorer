@@ -116,6 +116,7 @@ int setup_run(const char *what, const char *cmd)
     status = system(line);
     if (status == 0) return 0;
     if (status != -1 && WIFEXITED(status)) status = WEXITSTATUS(status);
-    setup_log("%s failed (status %d)", what, status);
+    snprintf(line, sizeof(line), SETUP_WARNING "%s failed (status %d)\n", what, status);
+    write_all(STDOUT_FILENO, line, strlen(line));
     return status;
 }
