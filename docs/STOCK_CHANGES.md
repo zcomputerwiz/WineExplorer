@@ -13341,3 +13341,11 @@ Jobs that several of our programs did each in their own way, with one owner now.
 - `include/wine/wex_evtlog_write.h` (new, in `include/Makefile.in`): `wex_evtlog_write`, an event written straight to the EventLog service,
   with a wait for a busy one and an error for the caller. `wexmsiserver` and msi's SYSTEM host (`dlls/msi/syshost.c`, `host_audit`) had a
   copy each that gave up when the pipe was busy. Test: `scripts/evtlog-write-check.sh`.
+
+## winver: WineExplorer's version (Wine branch `claude/winver-release`, 2026-12-27, OS-153)
+
+* `programs/winver/winver.c`: the box has a second line, "WineExplorer 1.0 Preview (Build 1276)", between Wine's version and "Running
+  on", from `WexReleaseGet` of `wexhost.dll` (batch 1276; the same text as in System Properties). It is looked up when winver runs, as
+  `shell32` does for `wexhost`: without WineExplorer, or without a release file, the box is Wine's own. `struct wex_release` is a copy of
+  `WEX_RELEASE` in `src/include/wexhost.h`; both change together.
+* Test: `scripts/winver-check.sh`, 64 and 32 bit.
