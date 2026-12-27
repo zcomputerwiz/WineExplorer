@@ -36,6 +36,7 @@
 #include "wextheme.h"
 #include "shellres.h"
 #include "taskband.h"
+#include "shell_dpi.h"
 #include "taskbar_props.h"
 #include "linux_windows.h"
 #include "module.h"
@@ -45,8 +46,8 @@ extern void tray_shell_hook(WPARAM code, HWND hwnd);   /* systray.c */
 
 #define TASKBAND_CLASS L"MSTaskListWClass"
 
-#define MAX_TASK_BUTTON_WIDTH 160
-#define MIN_TASK_BUTTON_WIDTH  40
+#define MAX_TASK_BUTTON_WIDTH shell_scale(160)
+#define MIN_TASK_BUTTON_WIDTH  shell_scale(40)
 
 #define IDM_TASK_RESTORE  1
 #define IDM_TASK_MOVE     2
@@ -251,9 +252,9 @@ static HICON copy_window_icon(HWND hwnd, BOOL large, BOOL *pending)
     if (!icon && !large && (res = GetClassLongPtrW(hwnd, GCLP_HICONSM))) icon = CopyIcon((HICON)res);
     /* Wine icon handles are process-local. Use the actual window's published
      * pixels before falling back to its executable, which loses folder icons. */
-    if (!icon) icon = linux_windows_copy_icon(hwnd, large ? 32 : 16);
+    if (!icon) icon = linux_windows_copy_icon(hwnd, shell_scale(large ? 32 : 16));
     if (!icon && (res = (DWORD_PTR)get_process_icon(hwnd, large, pending))) icon = CopyIcon((HICON)res);
-    if (!icon && large) icon = shellres_icon(3, 32);   /* the generic program icon */
+    if (!icon && large) icon = shellres_icon(3, shell_scale(32));   /* the generic program icon */
     if (!icon) icon = CopyIcon(LoadIconW(NULL, (const WCHAR *)IDI_APPLICATION));
     return icon;
 }
@@ -401,7 +402,7 @@ void taskband_relayout(void)
     int available_width = g_taskband.max_width;
     int button_width = MAX_TASK_BUTTON_WIDTH;
     BOOL themed = theme_is_visual_styles_active();
-    int first = theme_taskbar_first_row(), pitch = theme_taskbar_row_pitch();
+    int first = shell_scale(theme_taskbar_first_row()), pitch = shell_scale(theme_taskbar_row_pitch());
     int rows = max(1, (g_taskband.button_height - first) / pitch + 1);
     int per_row = max(1, available_width / MAX_TASK_BUTTON_WIDTH), i = 0;
     TASK_ITEM *curr;
@@ -433,10 +434,10 @@ void taskband_relayout(void)
         i++;
 
         curr->rect.left = col * button_width;
-        curr->rect.right = curr->rect.left + button_width - 2;
+        curr->rect.right = curr->rect.left + button_width - shell_scale(2);
         /* the picture of a styled button has its own margins and covers the whole row */
-        curr->rect.top = row * pitch + (themed ? 0 : 3);
-        curr->rect.bottom = curr->rect.top + (themed ? 30 : 22);
+        curr->rect.top = row * pitch + (themed ? 0 : shell_scale(3));
+        curr->rect.bottom = curr->rect.top + shell_scale(themed ? 30 : 22);
     }
 
     if (g_taskband.hwnd)
@@ -664,7 +665,7 @@ static void draw_task_button(HDC hdc, TASK_ITEM *item, HFONT font_normal, HFONT 
 {
     RECT rc = item->rect;
     HFONT old_font;
-    int icon_size = 16;
+    int icon_size = shell_scale(16);
     int icon_y, icon_x;
     RECT text_rc;
     COLORREF text_color = GetSysColor(COLOR_BTNTEXT);
@@ -727,7 +728,7 @@ static void draw_task_button(HDC hdc, TASK_ITEM *item, HFONT font_normal, HFONT 
     }
 
     /* 2. Position icon and text - shifted by (+1, +1) when active (authentic pressed look) */
-    icon_x = item->rect.left + 4 + (active ? 1 : 0);
+    icon_x = item->rect.left + shell_scale(4) + (active ? 1 : 0);
     icon_y = item->rect.top + (item->rect.bottom - item->rect.top - icon_size) / 2 + (active ? 1 : 0);
 
     if (item->icon)
@@ -736,9 +737,9 @@ static void draw_task_button(HDC hdc, TASK_ITEM *item, HFONT font_normal, HFONT 
     }
 
     /* 3. Draw Window Title Text (Bold for active, Normal for inactive) */
-    text_rc.left = icon_x + icon_size + 4;
+    text_rc.left = icon_x + icon_size + shell_scale(4);
     text_rc.top = item->rect.top + (active ? 1 : 0);
-    text_rc.right = item->rect.right - (group ? 16 : 4);
+    text_rc.right = item->rect.right - shell_scale(group ? 16 : 4);
     text_rc.bottom = item->rect.bottom + (active ? 1 : 0);
 
     old_font = SelectObject(hdc, active ? font_bold : font_normal);
@@ -752,8 +753,9 @@ static void draw_task_button(HDC hdc, TASK_ITEM *item, HFONT font_normal, HFONT 
     if (group)
     {
         /* the arrow of the group's window list */
-        int x = item->rect.right - 12 + (active ? 1 : 0), y = (item->rect.top + item->rect.bottom) / 2 - 1 + (active ? 1 : 0);
-        POINT arrow[3] = { { x, y }, { x + 6, y }, { x + 3, y + 3 } };
+        int size = shell_scale(3);
+        int x = item->rect.right - shell_scale(12) + (active ? 1 : 0), y = (item->rect.top + item->rect.bottom) / 2 - 1 + (active ? 1 : 0);
+        POINT arrow[3] = { { x, y }, { x + 2 * size, y }, { x + size, y + size } };
         HBRUSH brush = CreateSolidBrush(text_color), old_brush = SelectObject(hdc, brush);
         HPEN pen = CreatePen(PS_SOLID, 1, text_color), old_pen = SelectObject(hdc, pen);
 
@@ -849,18 +851,19 @@ static void click_task(TASK_ITEM *item)
 /* a menu picture of a window's icon */
 static HBITMAP icon_bitmap(HICON icon)
 {
-    BITMAPINFO info = { { sizeof(BITMAPINFOHEADER), 22, -16, 1, 32, BI_RGB } };   /* margins around the icon */
+    int size = shell_scale(16), width = shell_scale(22);   /* margins around the icon */
+    BITMAPINFO info = { { sizeof(BITMAPINFOHEADER), width, -size, 1, 32, BI_RGB } };
     HDC hdc = CreateCompatibleDC(NULL);
     void *bits;
     HBITMAP bitmap = CreateDIBSection(hdc, &info, DIB_RGB_COLORS, &bits, NULL, 0), old;
 
     if (bitmap)
     {
-        RECT rc = { 0, 0, 22, 16 };
+        RECT rc = { 0, 0, width, size };
 
         old = SelectObject(hdc, bitmap);
         FillRect(hdc, &rc, GetSysColorBrush(COLOR_MENU));   /* menus draw the bitmap without its alpha */
-        DrawIconEx(hdc, 2, 0, icon, 16, 16, 0, NULL, DI_NORMAL);
+        DrawIconEx(hdc, shell_scale(2), 0, icon, size, size, 0, NULL, DI_NORMAL);
         SelectObject(hdc, old);
     }
     DeleteDC(hdc);
@@ -975,7 +978,7 @@ static LRESULT CALLBACK taskband_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM
         DrawThemeParentBackground(hwnd, hdc, NULL);   /* the taskbar under the buttons */
 
         memset(&lf, 0, sizeof(lf));
-        lf.lfHeight = -11;
+        lf.lfHeight = -shell_scale(11);
         lf.lfWeight = FW_NORMAL;
         lstrcpyW(lf.lfFaceName, L"Tahoma");
         font_normal = CreateFontIndirectW(&lf);

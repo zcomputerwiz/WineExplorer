@@ -48,6 +48,7 @@
 #include <wincodec.h>
 #include "desktop_pictures.h"
 #include "desktop_view.h"
+#include "shell_dpi.h"
 #include "linux_windows.h"
 #include "path_job.h"
 #include "shellfolders.h"
@@ -376,6 +377,17 @@ static void update_item_bounds(DESKTOP_ITEM *item, int grid_cx, int grid_cy)
     item->bounds.bottom = item->pos.y + grid_cy;
 }
 
+/* the desktop follows its own monitor where windows can have different scales (waylanddpi), else the system */
+static UINT view_dpi(void)
+{
+    return g_desktop_view.dpi ? g_desktop_view.dpi : shell_dpi();
+}
+
+static int view_scale(int pixels)
+{
+    return MulDiv(pixels, view_dpi(), USER_DEFAULT_SCREEN_DPI);
+}
+
 /* the size of the icons before scaling: 32, or 48 with "Use large icons" (Display Properties) */
 static int shell_icon_size(void)
 {
@@ -391,7 +403,7 @@ static int shell_icon_size(void)
 
 static void measure_grid(void)
 {
-    UINT dpi = g_desktop_view.dpi ? g_desktop_view.dpi : USER_DEFAULT_SCREEN_DPI;
+    UINT dpi = view_dpi();
     int size = shell_icon_size();
 
     g_desktop_view.icon_size = MulDiv(size, dpi, USER_DEFAULT_SCREEN_DPI);
@@ -1249,8 +1261,7 @@ static void refresh_items(DWORD budget)
 
     desktop_load_click_settings();
     desktop_load_settings();
-    if (g_desktop_view.icon_size != MulDiv(shell_icon_size(), g_desktop_view.dpi ? g_desktop_view.dpi : USER_DEFAULT_SCREEN_DPI,
-                                           USER_DEFAULT_SCREEN_DPI))
+    if (g_desktop_view.icon_size != view_scale(shell_icon_size()))
     {
         rescale_grid();
         keep_items_visible();
@@ -1880,11 +1891,11 @@ static void item_layout(HDC hdc, DESKTOP_ITEM *item, HFONT font, BOOL full_text,
 
     GetTextMetricsW(hdc, &tm);
     icon_rc->left = item->pos.x + (cell - size) / 2;
-    icon_rc->top = item->pos.y + 4;
+    icon_rc->top = item->pos.y + view_scale(4);
     icon_rc->right = icon_rc->left + size;
     icon_rc->bottom = icon_rc->top + size;
 
-    SetRect(&avail, item->pos.x + 3, icon_rc->bottom + 4, item->pos.x + cell - 3, 0);
+    SetRect(&avail, item->pos.x + view_scale(3), icon_rc->bottom + view_scale(4), item->pos.x + cell - view_scale(3), 0);
     avail.bottom = avail.top + 1000;
     calc = avail;
     DrawTextW(hdc, item->display_name, -1, &calc, DT_CALCRECT | DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
@@ -1989,7 +2000,7 @@ static void draw_desktop_item(HDC hdc, DESKTOP_ITEM *item, HFONT font, HFONT und
     if (item->selected)
     {
         RECT back = label_rc;
-        InflateRect(&back, 2, 1);
+        InflateRect(&back, view_scale(2), view_scale(1));
         FillRect(hdc, &back, GetSysColorBrush(focus ? COLOR_HIGHLIGHT : COLOR_BTNSHADOW));
         SetTextColor(hdc, GetSysColor(COLOR_HIGHLIGHTTEXT));
         DrawTextW(hdc, item->display_name, -1, &text_rc, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
@@ -2004,7 +2015,7 @@ static void draw_desktop_item(HDC hdc, DESKTOP_ITEM *item, HFONT font, HFONT und
         if (box) FillRect(hdc, &text_rc, GetSysColorBrush(COLOR_DESKTOP));
         if (shadow)
         {
-            OffsetRect(&shadow_rc, 1, 1);
+            OffsetRect(&shadow_rc, view_scale(1), view_scale(1));
             SetTextColor(hdc, RGB(0, 0, 0));
             DrawTextW(hdc, item->display_name, -1, &shadow_rc, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
         }
@@ -2029,8 +2040,8 @@ static BOOL item_hit(HDC hdc, DESKTOP_ITEM *item, HFONT font, POINT pt)
 {
     RECT icon_rc, label_rc;
     item_layout(hdc, item, font, item->selected, &icon_rc, &label_rc);
-    InflateRect(&icon_rc, 2, 2);
-    InflateRect(&label_rc, 2, 1);
+    InflateRect(&icon_rc, view_scale(2), view_scale(2));
+    InflateRect(&label_rc, view_scale(2), view_scale(1));
     return PtInRect(&icon_rc, pt) || PtInRect(&label_rc, pt);
 }
 
@@ -3466,11 +3477,8 @@ HWND desktop_view_create(HWND parent_desktop, int width, int height)
                                           parent_desktop, NULL, wc.hInstance, NULL);
 
     /* waylanddpi: start at the DPI of the view's monitor; WM_DPICHANGED follows changes */
-    if (g_desktop_view.hwnd && wex_dpi_switch())
-    {
-        g_desktop_view.dpi = GetDpiForWindow(g_desktop_view.hwnd);
-        measure_grid();
-    }
+    if (g_desktop_view.hwnd && wex_dpi_switch()) g_desktop_view.dpi = GetDpiForWindow(g_desktop_view.hwnd);
+    measure_grid();
 
     if (g_desktop_view.hwnd)
     {
