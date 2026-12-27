@@ -10,6 +10,7 @@ import hashlib
 import importlib.util
 import os
 from pathlib import Path
+import shutil
 import signal
 import stat
 import struct
@@ -248,6 +249,31 @@ class MachineLinkTests(unittest.TestCase):
                          (pe(0x8664), 0o775, self.machine.stat().st_gid))
         self.assertUntouched(secret)
         self.assertEqual([p.name for p in target.parent.iterdir()], ['msvcp140.dll'])   # no temporary left
+
+    def test_everything_put_below_drive_c_belongs_to_the_account_of_the_tree(self):
+        """A file of root's stops the next installer that updates it: it may not set the file's times (B411)."""
+        target = self.windows / 'system32/vcruntime140.dll'
+        backup = self.root / 'backup.dll'
+        backup.write_bytes(pe(0x8664))
+        for owner, expected in ((65534, 65534), (None, 0)):     # None: a machine without that account
+            with patch.object(c, 'machine_tree_owner', lambda: owner):
+                c.publish_system_files(self.machine, [('system32', target.name, pe(0x8664))])
+                self.assertEqual(target.lstat().st_uid, expected)
+                fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    c.restore_system_entry(fd, 'restored.dll', backup, self.machine.stat().st_gid)
+                    c.machine_symlink(fd, 'link.dll', '/usr/local/lib/wine/x')
+                    os.close(c.machine_open_dir(fd, 'made', self.machine.stat().st_gid, create=True))
+                finally:
+                    os.close(fd)
+                staged = self.root / 'staged'
+                (staged / 'folder').mkdir(parents=True)
+                (staged / 'folder/a.dll').write_bytes(b'x')
+                c.machine_stage_finalize(staged, self.machine.stat().st_gid)
+                for entry in [*target.parent.iterdir(), staged, *staged.rglob('*')]:
+                    self.assertEqual(entry.lstat().st_uid, expected, entry)
+                shutil.rmtree(staged)
+                (target.parent / 'made').rmdir()
 
     def test_publication_into_a_linked_directory_is_refused(self):
         secret = self.outside()

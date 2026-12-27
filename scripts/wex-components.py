@@ -885,7 +885,7 @@ def repair_runtime_artifacts(machine, cache):
 def publish_system_files(machine, staged):
     """Publish (directory, name, bytes) items into windows/system32 or syswow64 of the machine root: every destination
     directory is opened and checked first (by descriptor, never through a link), then each file is written under a
-    temporary name and renamed over its name, root and the machine group, 775 like every library there."""
+    temporary name and renamed over its name, 775 like every library there."""
     gid = machine_admin_gid(machine)
     directories = {}
     try:
@@ -3392,6 +3392,13 @@ def machine_tree_owner():
     return None
 
 
+def machine_file_owner():
+    """The owner of everything this script puts below drive_c: the account of the tree, as for what an elevated installer
+    puts there, else root. A file of root's breaks the next installer that updates it: Wine lets an elevated program set
+    the times of that account's files only, so the installer fails halfway, and its rollback takes the files away."""
+    return machine_tree_owner() or UWP_XAML_OWNER
+
+
 def machine_open_dir(parent_fd, name, admin_gid, create=False):
     """A directory of the machine root as a descriptor, opened from its parent without following a link and checked: root
     or the account of the tree owns it, others cannot write it (or it is sticky: they add to it, and cannot replace what
@@ -3404,7 +3411,7 @@ def machine_open_dir(parent_fd, name, admin_gid, create=False):
         os.mkdir(name, 0o700, dir_fd=parent_fd)
         fd = os.open(name, DIR_OPEN_FLAGS, dir_fd=parent_fd)
         try:
-            os.fchown(fd, UWP_XAML_OWNER, admin_gid)
+            os.fchown(fd, machine_file_owner(), admin_gid)
             os.fchmod(fd, MACHINE_DIR_MODE)
         except BaseException:
             os.close(fd)
@@ -3501,7 +3508,8 @@ def machine_stage_area(machine):
 
 def machine_stage_finalize(tree, admin_gid):
     """Owner, group and modes of a staged tree, which only root can reach: directories 2775, files 664 (775 for .exe and
-    .dll), all root and the machine group. Anything that is not a plain file or directory is refused."""
+    .dll), all machine_file_owner()'s and the machine group's. Anything that is not a plain file or directory is refused."""
+    owner = machine_file_owner()
     entries = [tree]
     for directory, directories, files in os.walk(tree):
         entries.extend(os.path.join(directory, name) for name in directories + files)
@@ -3513,7 +3521,7 @@ def machine_stage_finalize(tree, admin_gid):
             mode = machine_file_mode(Path(entry))
         else:
             raise ValueError(f'Unexpected entry in a staged tree: {entry}')
-        os.lchown(entry, UWP_XAML_OWNER, admin_gid)
+        os.lchown(entry, owner, admin_gid)
         os.chmod(entry, mode)
 
 
@@ -3560,12 +3568,12 @@ def machine_remove(parent_fd, name, area):
 
 def machine_write_file(dir_fd, name, data, admin_gid, mode=0o664, owner=None):
     """A file of a machine root directory, written to a temporary name and renamed over NAME, all by descriptor.
-    OWNER: root's (UWP_XAML_OWNER) unless another account is named."""
+    OWNER: machine_file_owner() unless another account is named."""
     temporary = '.record-' + uuid.uuid4().hex
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dir_fd)
     try:
         with os.fdopen(fd, 'wb', closefd=False) as out:
-            os.fchown(fd, UWP_XAML_OWNER if owner is None else owner, admin_gid)
+            os.fchown(fd, machine_file_owner() if owner is None else owner, admin_gid)
             os.fchmod(fd, mode)
             out.write(data)
             out.flush()
@@ -3586,6 +3594,7 @@ def machine_symlink(dir_fd, name, target):
     temporary = '.link-' + uuid.uuid4().hex
     os.symlink(target, temporary, dir_fd=dir_fd)
     try:
+        os.chown(temporary, machine_file_owner(), -1, dir_fd=dir_fd, follow_symlinks=False)
         os.rename(temporary, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
     except BaseException:
         try:

@@ -438,3 +438,5 @@ in one batch with it.
 - 2026-12-23, after batch 1262 (B313): the template's `ProgramData` was copied with its owner `wexsetup`, the installation's account, which is
   deleted afterwards. It is root's at the copy now; `take_back_setup_files` in `setup-machine-root.sh` repairs systems installed from 1262,
   before the trusted folders of ProgramData are checked: what belongs to a system number without an account, neither private nor open.
+- 2026-12-26 (B411): `wex-components.py` still wrote its DLLs, links, folders and packages below `drive_c` as root's. An elevated installer
+  that updated such a DLL failed at its times, and its rollback removed the set. They belong to `wexadmins` now (`machine_file_owner()`).
