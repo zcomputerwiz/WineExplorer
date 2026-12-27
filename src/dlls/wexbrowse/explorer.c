@@ -427,6 +427,17 @@ static void set_folder_icons(HWND hwnd, const ITEMIDLIST *pidl)
         set_window_icon(hwnd, ICON_BIG, sfi.hIcon);
 }
 
+/* The image list keeps a name without a directory as a file of the current one. While an icon pack stands for shell32 that is not
+ * noticed, but when the theme with the pack is left the icon is not found there and the pack's stays. */
+int shell32_image(int id)
+{
+    WCHAR path[MAX_PATH];
+
+    if (!GetSystemDirectoryW(path, MAX_PATH - 13)) return -1;
+    lstrcatW(path, L"\\shell32.dll");
+    return Shell_GetCachedImageIndexW(path, -id, 0);
+}
+
 /* "Search Results" in the title, the address box and the window icon, like Windows' search folder */
 static void show_search_title(explorer_info *info)
 {
@@ -439,7 +450,7 @@ static void show_search_title(explorer_info *info)
     GetWindowsDirectoryW(srchui, MAX_PATH);
     lstrcatW(srchui, L"\\srchasst\\srchui.dll");
     if (GetFileAttributesW(srchui) != INVALID_FILE_ATTRIBUTES) image = Shell_GetCachedImageIndexW(srchui, -24000, 0);
-    if (image < 0) image = Shell_GetCachedImageIndexW(L"shell32.dll", -23, 0);
+    if (image < 0) image = shell32_image(23);
     SetWindowTextW(info->main_window, L"Search Results");
     item.iItem = -1;
     item.pszText = (WCHAR *)L"Search Results";

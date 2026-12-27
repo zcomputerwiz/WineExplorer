@@ -350,7 +350,7 @@ static void insert_applet(struct applet **list, struct applet *a)
     *list = a;
 }
 
-static void add_link_applet(struct applet **list, int page, const struct cp_link *link, int csidl, const WCHAR *icon_file, int icon)
+static void add_link_applet(struct applet **list, int page, const struct cp_link *link, int csidl, int icon)
 {
     struct applet *a = calloc(1, sizeof(*a));
     ITEMIDLIST *pidl;
@@ -361,7 +361,7 @@ static void add_link_applet(struct applet **list, int page, const struct cp_link
     a->page = page;
     a->link = link;
     a->image = -1;
-    if (icon_file) a->image = Shell_GetCachedImageIndexW(icon_file, icon, 0);
+    if (icon) a->image = shell32_image(icon);
     else if (SUCCEEDED(SHGetSpecialFolderLocation(NULL, csidl, &pidl)))
     {
         if (SHGetFileInfoW((const WCHAR *)pidl, 0, &info, sizeof(info), SHGFI_PIDL | SHGFI_SYSICONINDEX)) a->image = info.iIcon;
@@ -457,10 +457,10 @@ static struct applet *list_applets(explorer_info *info)
     ILFree(folder);
 
     /* what Windows XP has in the folder and we do not (yet) */
-    add_link_applet(&list, PRINTERS, &printers_folder, CSIDL_PRINTERS, NULL, 0);
-    if (!wex_shell_restricted(L"NoSetTaskbar")) add_link_applet(&list, APPEARANCE, &taskbar_properties, 0, L"shell32.dll", -40);
-    if (have_folder(CSIDL_COMMON_ADMINTOOLS)) add_link_applet(&list, PERFORMANCE, &common_tools, CSIDL_COMMON_ADMINTOOLS, NULL, 0);
-    else if (have_folder(CSIDL_ADMINTOOLS)) add_link_applet(&list, PERFORMANCE, &user_tools, CSIDL_ADMINTOOLS, NULL, 0);
+    add_link_applet(&list, PRINTERS, &printers_folder, CSIDL_PRINTERS, 0);
+    if (!wex_shell_restricted(L"NoSetTaskbar")) add_link_applet(&list, APPEARANCE, &taskbar_properties, 0, 40);
+    if (have_folder(CSIDL_COMMON_ADMINTOOLS)) add_link_applet(&list, PERFORMANCE, &common_tools, CSIDL_COMMON_ADMINTOOLS, 0);
+    else if (have_folder(CSIDL_ADMINTOOLS)) add_link_applet(&list, PERFORMANCE, &user_tools, CSIDL_ADMINTOOLS, 0);
     return list;
 }
 
@@ -470,7 +470,7 @@ static int category_image(struct categories *cp, int page)
 
     for (a = cp->applets; a; a = a->next)
         if (page == PRINTERS ? a->link == &printers_folder : !lstrcmpiW(a->file, categories[page].picture)) return a->image;
-    return Shell_GetCachedImageIndexW(L"shell32.dll", -22, 0);   /* the Control Panel's own */
+    return shell32_image(22);   /* the Control Panel's own */
 }
 
 static BOOL have_other(struct categories *cp)
