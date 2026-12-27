@@ -6165,7 +6165,7 @@ if section sd_policy; then set +e; ( section_enter
 set_val "$POLSEC" ConsentPromptBehaviorAdmin none
 el_up "$ADM"
 sd_request 1223            # no value: Windows' default 5
-input_secure || fail "default policy: the prompt is not on the secure desktop"
+wait_input_secure || fail "default policy: the prompt is not on the secure desktop"
 pkill -u "$ADM" -f "wexelevate_probe64.exe run" 2>/dev/null || true
 wait "$CSP" 2>/dev/null || true; wait_no_consent; wait_input_default || fail "default policy: the input did not return"
 ok sd_default_policy_is_click_consent_on_the_secure_desktop
@@ -6174,7 +6174,7 @@ for v in 4 7; do
     set_val "$POLSEC" ConsentPromptBehaviorAdmin "$v"
     el_up "$ADM"
     sd_request 1223
-    input_secure || fail "policy $v: the prompt is not on the secure desktop"
+    wait_input_secure || fail "policy $v: the prompt is not on the secure desktop"
     pkill -u "$ADM" -f "wexelevate_probe64.exe run" 2>/dev/null || true
     wait "$CSP" 2>/dev/null || true; wait_no_consent; wait_input_default || fail "policy $v: the input did not return"
     ok "sd_policy_${v}_is_click_consent"
@@ -6199,6 +6199,8 @@ el_up "$ADM"
 sd_request 1223
 [ "$(input_now)" = Default ] || fail "PromptOnSecureDesktop=0: the input left Default"
 x11_free || fail "PromptOnSecureDesktop=0: the display is grabbed"
+consent_window_up() { XD search --onlyvisible --name 'User Account Control' >/dev/null 2>&1; }
+until_true 30 consent_window_up || fail "PromptOnSecureDesktop=0: consent window did not appear"
 XD key Escape
 sd_done "PromptOnSecureDesktop 0"
 ok sd_prompt_on_secure_desktop_0_stays_on_default
@@ -6206,7 +6208,7 @@ el_down "$ADM"
 set_val "$POLSEC" ConsentPromptBehaviorAdmin 2
 el_up "$ADM"
 sd_request 1223
-input_secure || fail "policy 2 with PromptOnSecureDesktop 0: the prompt is not on the secure desktop"
+wait_input_secure || fail "policy 2 with PromptOnSecureDesktop 0: the prompt is not on the secure desktop"
 pkill -u "$ADM" -f "wexelevate_probe64.exe run" 2>/dev/null || true
 wait "$CSP" 2>/dev/null || true; wait_no_consent; wait_input_default || fail "policy 2: the input did not return"
 ok sd_policy_2_uses_the_secure_desktop_whatever_prompt_on_secure_desktop
