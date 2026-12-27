@@ -478,6 +478,7 @@ static void test_main_cpl(void)
     HWND sheet, page, dlg;
     WCHAR val[2048];
     int i, commas = 0;
+    BOOL on;
 
     write_sz(L"Control Panel\\Cursors", L"Arrow", arrow);
     proc = launch_cpl(L"main.cpl");
@@ -525,7 +526,13 @@ static void test_main_cpl(void)
 
     select_page(sheet, 2); /* Pointer Options */
     page = get_current_page(sheet);
-    check_ctrl_disabled(page, MOUSE_VANISH, "main.cpl motion: Hide pointer while typing disabled");
+    on = user_pref(2, 0x01);   /* the setting that programs ask for with SPI_GETMOUSEVANISH */
+    report((IsDlgButtonChecked(page, MOUSE_VANISH) == BST_CHECKED) == on, "main.cpl motion: Hide pointer while typing shows the setting");
+    CheckDlgButton(page, MOUSE_VANISH, on ? BST_UNCHECKED : BST_CHECKED);
+    click_btn_send(page, MOUSE_VANISH);
+    apply_sheet(sheet);
+    report(user_pref(2, 0x01) == !on, "main.cpl motion: Apply writes Hide pointer while typing");
+    report(IsWindowEnabled(GetDlgItem(page, MOUSE_VANISH)), "main.cpl motion: Hide pointer while typing can be clicked");
     check_ctrl_disabled(page, MOUSE_SONAR, "main.cpl motion: Show location with CTRL disabled");
     close_sheet(sheet, proc);
 }

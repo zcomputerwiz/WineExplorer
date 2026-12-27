@@ -14,7 +14,7 @@ SELF_DIR=$(cd "$(dirname "$0")" && pwd)
 . "$SELF_DIR/lib-lab-tools.sh"
 own_x11_dir "$@"
 need_tools Xvfb xwininfo import x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc
-mkdir -p "$OUT"; rm -f "$OUT/display" "$OUT"/*.png
+mkdir -p "$OUT"; rm -f "${OUT:?}/display" "${OUT:?}"/*.png
 for b in 64:x86_64 32:i686; do
     cc="${b#*:}-w64-mingw32-gcc -municode -Wall"
     { $cc -o "$OUT/probe${b%:*}.exe" "$SELF_DIR/../compat-layer-probe.c" -lshell32 -luxtheme &&

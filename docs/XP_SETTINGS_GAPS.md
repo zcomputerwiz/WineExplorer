@@ -111,7 +111,8 @@ No class B items: every gap could be done.
 | Pointers: Browse, Use Default | change an in-memory icon, nothing written to `HKCU\Control Panel\Cursors` | D (the user32 loader already reads that key) |
 | Pointers: Apply | `SPI_SETCURSORS` returns TRUE without doing anything (`wine/dlls/win32u/sysparams.c:6797`) | D/C |
 | Pointer Options: speed, precision, snap-to, trails | stored | A (host effect unverified) |
-| Pointer Options: hide while typing, show location on Ctrl | private values, nothing renders them | D |
+| Pointer Options: hide while typing | stored; user32's and common controls' edit controls do it | A |
+| Pointer Options: show location on Ctrl | private value, nothing renders it | D |
 | Wheel | works; always shown (XP shows it only with a wheel) | A |
 | Keyboard Speed: delay, rate, blink | stored, not pushed to the host repeat rate; "None" blink maps to 1200 ms | A (stored) |
 | Hardware: device list | reads `/proc/bus/input/devices`; status hard-coded "Working"; no Troubleshoot | A/D/C |

@@ -26,6 +26,7 @@ typedef struct _MOTION_STATE
     BOOL enhance_precision;
     BOOL snap_to_def;
     UINT mouse_trails;      /* 0 (disabled), 2 to 8 */
+    BOOL vanish;            /* hide the pointer while typing */
 } MOTION_STATE;
 
 static MOTION_STATE g_state;
@@ -38,6 +39,7 @@ static void read_motion_settings(MOTION_STATE *st)
     st->enhance_precision = TRUE;
     st->snap_to_def = FALSE;
     st->mouse_trails = 0;
+    st->vanish = FALSE;
 
     SystemParametersInfoW(SPI_GETMOUSESPEED, 0, &st->mouse_speed, 0);
     SystemParametersInfoW(SPI_GETMOUSE, 0, accel, 0);
@@ -45,6 +47,7 @@ static void read_motion_settings(MOTION_STATE *st)
 
     SystemParametersInfoW(SPI_GETSNAPTODEFBUTTON, 0, &st->snap_to_def, 0);
     SystemParametersInfoW(SPI_GETMOUSETRAILS, 0, &st->mouse_trails, 0);
+    SystemParametersInfoW(SPI_GETMOUSEVANISH, 0, &st->vanish, 0);
 }
 
 INT_PTR CALLBACK motion_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
@@ -71,8 +74,9 @@ INT_PTR CALLBACK motion_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
         CheckDlgButton(hwnd, MOUSE_TRAILS, g_state.mouse_trails > 0 ? BST_CHECKED : BST_UNCHECKED);
         EnableWindow(hTrails, g_state.mouse_trails > 0);
 
-        /* MOUSE_VANISH and MOUSE_SONAR are disabled in the resource (need a display-server hook) */
-        CheckDlgButton(hwnd, MOUSE_VANISH, BST_UNCHECKED);
+        CheckDlgButton(hwnd, MOUSE_VANISH, g_state.vanish ? BST_CHECKED : BST_UNCHECKED);
+
+        /* MOUSE_SONAR is disabled in the resource (needs a display-server hook) */
         CheckDlgButton(hwnd, MOUSE_SONAR, BST_UNCHECKED);
 
         return TRUE;
@@ -105,6 +109,11 @@ INT_PTR CALLBACK motion_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
 
         case MOUSE_SNAPDEF:
             g_state.snap_to_def = (IsDlgButtonChecked(hwnd, MOUSE_SNAPDEF) == BST_CHECKED);
+            SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
+            break;
+
+        case MOUSE_VANISH:
+            g_state.vanish = (IsDlgButtonChecked(hwnd, MOUSE_VANISH) == BST_CHECKED);
             SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
             break;
 
@@ -143,6 +152,8 @@ INT_PTR CALLBACK motion_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
             SystemParametersInfoW(SPI_SETSNAPTODEFBUTTON, g_state.snap_to_def, 0,
                                   SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
             SystemParametersInfoW(SPI_SETMOUSETRAILS, g_state.mouse_trails, 0,
+                                  SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+            SystemParametersInfoW(SPI_SETMOUSEVANISH, 0, (void *)(ULONG_PTR)g_state.vanish,
                                   SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
             return TRUE;
         }

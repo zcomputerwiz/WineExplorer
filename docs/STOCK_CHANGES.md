@@ -13379,3 +13379,12 @@ get its layers (`__COMPAT_LAYER`). Test: `scripts/wexbuild-root/x11-compat-layer
 - `dlls/user32/user_main.c` (`set_compat_display_mode`), "Run in 640x480 screen resolution" (`640X480`): `ChangeDisplaySettings` with
   `CDS_FULLSCREEN` when user32 is loaded, so before the program looks at the size of the screen. Explorer puts the old mode back when
   the process ends, and other programs' windows stay as they are, as for a game (BINT-84). Without such a mode the program runs as usual.
+
+## Mouse Properties > Pointer Options (OS-136, Wine and WineExplorer `claude/gray-choices`)
+
+- `dlls/user32/edit.c`, `dlls/comctl32_v6/edit.c` (`EDIT_HidePointer`): "Hide pointer while typing". A letter that is put into an edit
+  control takes the pointer away when `SPI_GETMOUSEVANISH` is set and the pointer is over a window of that program; its next move sets the
+  cursor again. Off by default, as before. RichEdit hides it always, as before.
+- `dlls/win32u/sysparams.c` (`invalidate_font_smoothing`): a program that runs already sees the new value of this flag and of
+  `SPI_GETMOUSESONAR` after `WM_SETTINGCHANGE`; the flags were read once.
+- Test: `scripts/wexbuild-root/x11-mouse-options.sh`, 64 and 32 bit; `scripts/applets-check.sh` for the page.
