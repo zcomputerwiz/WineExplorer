@@ -10,7 +10,10 @@ Environment:
   FAKE_NO_RESOLVED=1   do not own org.freedesktop.resolve1
   FAKE_WIFI_KEY=...    accepted WPA2 passphrase (default: correctpass)
   FAKE_DROP_FILE=...   if this file exists when ActivateConnection/Update2 runs, return UnknownConnection
+  FAKE_SETUP=ready|none|firmware|off|switch   (setup-wifi-check.sh) a laptop at the first start: no cable, no saved wireless network;
+                       its wireless adapter works, is not there, has no firmware, is turned off, or off by a key
 Control files alongside LOGFILE:
+  LOGFILE.hang_wifi    a new wireless connection never comes to an end
   LOGFILE.deny         refuse Update2 with PermissionDenied
   LOGFILE.bad          refuse Update2 with InvalidProperty error message
   LOGFILE.no_reapply   fail Device.Reapply so client falls back to ActivateConnection
@@ -48,6 +51,8 @@ RES_IFACE = 'org.freedesktop.resolve1.Manager'
 address, logfile = sys.argv[1], sys.argv[2]
 accepted_key = os.environ.get('FAKE_WIFI_KEY', 'correctpass')
 no_resolved = os.environ.get('FAKE_NO_RESOLVED', '') == '1'
+setup = os.environ.get('FAKE_SETUP', '')
+access_points = []
 
 DBusGMainLoop(set_as_default=True)
 bus = dbus.bus.BusConnection(address)
@@ -560,7 +565,12 @@ class NetworkManager(dbus.service.Object):
         settings_obj.NewConnection(dbus.ObjectPath(cpath))
         # Never log the passphrase value.
         log(op='AddAndActivateConnection', ssid=ssid, has_psk=has_psk, psk_len=len(psk),
-            key_mgmt=sec.get('key-mgmt', ''), wifi_profiles=wifi_profile_count(ssid))
+            key_mgmt=sec.get('key-mgmt', ''), wifi_profiles=wifi_profile_count(ssid),
+            permissions=plain.get('connection', {}).get('permissions', []), psk_flags=sec.get('psk-flags', 0),
+            hidden=plain.get('802-11-wireless', {}).get('hidden', False))
+        in_range = [a for a in access_points if bytes(a.props['Ssid']).decode('utf-8') == ssid]
+        # a hidden network is only found by a profile that says so
+        found = not setup or in_range or plain.get('802-11-wireless', {}).get('hidden', False)
 
         aid = next_active_id[0]
         next_active_id[0] += 1
@@ -568,8 +578,10 @@ class NetworkManager(dbus.service.Object):
         ac = ActiveConnection(apath, uuid, cpath, [str(dev_path)], state=1)
         active_connections[apath] = ac
 
-        ok = (not has_psk) or (psk == accepted_key)
+        ok = found and ((not has_psk) or (psk == accepted_key))
         dev = devices.get(str(dev_path))
+        if flag_file('.hang_wifi'):
+            return dbus.ObjectPath(cpath), dbus.ObjectPath(apath)
 
         def finish():
             if ok:
@@ -577,10 +589,12 @@ class NetworkManager(dbus.service.Object):
                 if dev:
                     dev.dev_props['State'] = dbus.UInt32(100)
                     dev.dev_props['ActiveConnection'] = dbus.ObjectPath(apath)
+                    if setup and in_range:
+                        dev.wifi_props['ActiveAccessPoint'] = dbus.ObjectPath(in_range[0].path)
                 ac.StateChanged(2, 0)
             else:
                 if dev:
-                    dev.StateChanged(120, 60, 7)
+                    dev.StateChanged(120, 60, 7 if found else 53)
                 ac.props['State'] = dbus.UInt32(4)
                 ac.StateChanged(4, 9)
             return False
@@ -706,8 +720,30 @@ devices['/org/freedesktop/NetworkManager/Devices/2'] = Device(
     carrier=False, speed=300, active='/',
     aps=[ap1.path, ap2.path, ap3.path, ap4.path, ap5.path, ap6.path, ap7.path], active_ap='/')
 
+access_points += [ap1, ap2, ap3, ap4, ap5, ap6, ap7]
+if setup:
+    for c in list(connections):
+        if c != c_eth.path:
+            del connections[c]
+    active_connections.clear()
+    eth = devices['/org/freedesktop/NetworkManager/Devices/1']
+    eth.dev_props.update({'State': dbus.UInt32(20), 'ActiveConnection': dbus.ObjectPath('/')})
+    eth.wired_props['Carrier'] = dbus.Boolean(False)
+    access_points[:] = [ap1, ap2, ap3,
+                        AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/8', 'B\u00fcro', 30, 1, 0, 0x400),
+                        AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/9', 'OldWep', 10, 1, 0, 0)]
+    wlan = devices['/org/freedesktop/NetworkManager/Devices/2']
+    wlan.aps = [a.path for a in access_points]
+    wlan.dev_props['FirmwareMissing'] = dbus.Boolean(setup == 'firmware')
+    if setup in ('off', 'switch', 'firmware'):
+        wlan.dev_props['State'] = dbus.UInt32(20)
+    if setup == 'none':
+        del devices['/org/freedesktop/NetworkManager/Devices/2']
+
 nm_name = dbus.service.BusName(NM_DEST, bus)
 nm_obj = NetworkManager()
+nm_obj.wireless_enabled = setup not in ('off', 'switch')
+nm_obj.wireless_hw_enabled = setup != 'switch'
 settings_obj = Settings()
 res_name = None
 res_obj = None

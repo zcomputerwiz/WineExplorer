@@ -33,6 +33,7 @@
 #include <stdarg.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <dirent.h>
 #include <unistd.h>
 #include <pthread.h>
 #include <poll.h>
@@ -1968,6 +1969,56 @@ static BOOL nm_first_wifi( char *path, size_t size )
     return FALSE;
 }
 
+/* a wireless card for which the kernel made no interface: no driver, or one that found no firmware. Adapters at USB do not say
+ * what they are. */
+static BOOL idle_wifi_card( void )
+{
+    static const char devices[] = "/sys/bus/pci/devices";
+    char path[sizeof(devices) + 300], class[16];
+    struct dirent *de;
+    BOOL ret = FALSE;
+    DIR *dir = opendir( devices );
+    FILE *f;
+
+    if (!dir) return FALSE;
+    while (!ret && (de = readdir( dir )))
+    {
+        if (de->d_name[0] == '.') continue;
+        snprintf( path, sizeof(path), "%s/%s/class", devices, de->d_name );
+        if (!(f = fopen( path, "r" ))) continue;
+        ret = fgets( class, sizeof(class), f ) && !strncmp( class, "0x0280", 6 );
+        fclose( f );
+        snprintf( path, sizeof(path), "%s/%s/net", devices, de->d_name );
+        if (!access( path, F_OK )) ret = FALSE;
+    }
+    closedir( dir );
+    return ret;
+}
+
+static NTSTATUS net_wifi_state( void *args )
+{
+    struct net_wifi_state_params *params = args;
+    dbus_bool_t hardware = TRUE, enabled = TRUE, no_firmware = FALSE;
+    struct prop props[] = { { "WirelessHardwareEnabled", DBUS_TYPE_BOOLEAN, &hardware, 0 },
+                            { "WirelessEnabled", DBUS_TYPE_BOOLEAN, &enabled, 0 } };
+    struct prop firmware[] = { { "FirmwareMissing", DBUS_TYPE_BOOLEAN, &no_firmware, 0 } };
+    char dev[128];
+
+    params->state = WEX_WIFI_NONE;
+    if (!load_dbus()) { params->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
+    if ((params->err = get_properties( NM_DEST, NM_PATH, NM_IFACE, props, ARRAYSIZE(props) ))) return STATUS_SUCCESS;
+    if (!nm_first_wifi( dev, sizeof(dev) ))
+    {
+        if (idle_wifi_card()) params->state = WEX_WIFI_NO_DRIVER;
+        return STATUS_SUCCESS;
+    }
+    get_properties( NM_DEST, dev, NM_DEV, firmware, 1 );
+    if (no_firmware) params->state = WEX_WIFI_NO_DRIVER;
+    else if (!hardware) params->state = WEX_WIFI_SWITCH;
+    else params->state = enabled ? WEX_WIFI_READY : WEX_WIFI_OFF;
+    return STATUS_SUCCESS;
+}
+
 struct saved_ssid { unsigned char bytes[64]; int len; };
 static void collect_wifi_ssids( struct saved_ssid **list_out, DWORD *count_out );
 static BOOL has_saved_ssid( const struct saved_ssid *list, DWORD count, const char *ssid, size_t slen );
@@ -2066,6 +2117,18 @@ static BOOL append_str_var( DBusMessageIter *dict, const char *key, const char *
     return TRUE;
 }
 
+static void append_bool_var( DBusMessageIter *dict, const char *key, dbus_bool_t value )
+{
+    DBusMessageIter entry, var;
+
+    p_dbus_message_iter_open_container( dict, DBUS_TYPE_DICT_ENTRY, NULL, &entry );
+    p_dbus_message_iter_append_basic( &entry, DBUS_TYPE_STRING, &key );
+    p_dbus_message_iter_open_container( &entry, DBUS_TYPE_VARIANT, "b", &var );
+    p_dbus_message_iter_append_basic( &var, DBUS_TYPE_BOOLEAN, &value );
+    p_dbus_message_iter_close_container( &entry, &var );
+    p_dbus_message_iter_close_container( dict, &entry );
+}
+
 static void append_bytes_var( DBusMessageIter *dict, const char *key, const char *bytes, int len )
 {
     DBusMessageIter entry, var, arr;
@@ -2094,7 +2157,7 @@ static void end_section( DBusMessageIter *conn, DBusMessageIter *sec_entry, DBus
 }
 
 /* The call that makes a profile of a network (with the passphrase when given) and activates it on the Wi-Fi device. */
-static DBusMessage *wifi_message( const char *dev, const char *ssid, const char *passphrase, BOOL sae )
+static DBusMessage *wifi_message( const char *dev, const char *ssid, const char *passphrase, DWORD flags )
 {
     DBusMessage *msg;
     DBusMessageIter it, conn, se, sd;
@@ -2113,12 +2176,13 @@ static DBusMessage *wifi_message( const char *dev, const char *ssid, const char 
 
     begin_section( &conn, &se, &sd, "802-11-wireless" );
     append_bytes_var( &sd, "ssid", ssid, (int)strlen( ssid ) );
+    if (flags & WEX_WIFI_JOIN_HIDDEN) append_bool_var( &sd, "hidden", TRUE );
     end_section( &conn, &se, &sd );
 
     if (passphrase[0])
     {
         begin_section( &conn, &se, &sd, "802-11-wireless-security" );
-        append_str_var( &sd, "key-mgmt", sae ? "sae" : "wpa-psk" );
+        append_str_var( &sd, "key-mgmt", flags & WEX_WIFI_JOIN_SAE ? "sae" : "wpa-psk" );
         append_str_var( &sd, "psk", passphrase );
         end_section( &conn, &se, &sd );
     }
@@ -3859,7 +3923,7 @@ static NTSTATUS net_join_wifi( void *args )
     params->reason = WEX_NET_FAIL_OTHER;
     if (!load_dbus() || !nm_first_wifi( dev, sizeof(dev) )) params->err = ERROR_NOT_SUPPORTED;
     else if (!valid_utf8( params->ssid ) || !valid_utf8( params->passphrase ) ||
-             !valid_wifi_credentials( params->ssid, params->passphrase, params->sae, params->message, sizeof(params->message) ))
+             !valid_wifi_credentials( params->ssid, params->passphrase, params->flags & WEX_WIFI_JOIN_SAE, params->message, sizeof(params->message) ))
         params->err = ERROR_INVALID_PARAMETER;
     else if (find_wifi_profile( params->ssid, saved, sizeof(saved) ))
     {
@@ -3872,7 +3936,7 @@ static NTSTATUS net_join_wifi( void *args )
             {
                 dbus_uint32_t psk_flags = 0;
                 struct nm_change change = { NULL, NULL, NULL, params->passphrase, FALSE,
-                                            params->sae ? "sae" : "wpa-psk", &psk_flags };
+                                            params->flags & WEX_WIFI_JOIN_SAE ? "sae" : "wpa-psk", &psk_flags };
                 params->err = update_profile( saved, &change, params->message, sizeof(params->message) );
                 updated = !params->err;
             }
@@ -3933,7 +3997,7 @@ static NTSTATUS net_join_wifi( void *args )
     }
     else
     {
-        msg = wifi_message( dev, params->ssid, params->passphrase, params->sae );
+        msg = wifi_message( dev, params->ssid, params->passphrase, params->flags );
         if (!msg) params->err = ERROR_NOT_ENOUGH_MEMORY;
         else
         {
@@ -4598,6 +4662,7 @@ STUB( net_set_ip, struct net_set_ip_params )
 STUB( net_action, struct net_action_params )
 STUB( net_rename, struct net_rename_params )
 STUB( net_join_wifi, struct net_join_wifi_params )
+STUB( net_wifi_state, struct net_wifi_state_params )
 STUB( dns_flush, struct dns_flush_params )
 STUB( users_list, struct users_list_params )
 STUB( locale_set, struct locale_set_params )

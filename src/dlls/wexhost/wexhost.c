@@ -743,6 +743,18 @@ DWORD WINAPI WexNetScanWifi( WEX_WIFI_AP *aps, DWORD max, DWORD *count )
     return params.err;
 }
 
+DWORD WINAPI WexNetWifiState( DWORD *state )
+{
+    struct net_wifi_state_params params = {0};
+
+    if (!state) return ERROR_INVALID_PARAMETER;
+    *state = WEX_WIFI_NONE;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( net_wifi_state, &params );
+    *state = params.state;
+    return params.err;
+}
+
 DWORD WINAPI WexNetDisconnect( void )
 {
     struct net_disconnect_params params;
@@ -845,7 +857,7 @@ DWORD WINAPI WexNetRename( HWND owner, const char *key, const char *name, char *
     return params.err;
 }
 
-DWORD WINAPI WexNetJoinWifi( HWND owner, const char *ssid, const char *passphrase, BOOL sae, DWORD *reason,
+DWORD WINAPI WexNetJoinWifi( HWND owner, const char *ssid, const char *passphrase, DWORD flags, DWORD *reason,
                              char *message, DWORD message_size )
 {
     struct net_join_wifi_params params = {0};
@@ -858,7 +870,7 @@ DWORD WINAPI WexNetJoinWifi( HWND owner, const char *ssid, const char *passphras
     if (!unix_ready) return ERROR_NOT_SUPPORTED;
     strcpy( params.ssid, ssid );
     if (passphrase) strcpy( params.passphrase, passphrase );
-    params.sae = sae;
+    params.flags = flags;
     run_pumped( owner, unix_net_join_wifi, &params );
     if (reason) *reason = params.reason;
     if (message && message_size) lstrcpynA( message, params.message, message_size );

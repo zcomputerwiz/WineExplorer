@@ -53,8 +53,30 @@ CAPTION "Checking your Internet connectivity"
 FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT "Checking your Internet connectivity", IDC_STATIC, 15, 7, 287, 14
-    LTEXT "Please wait while Setup checks if your computer is connected to the Internet.", IDC_STATIC, 15, 28, 287, 18
-    LTEXT "Checking network connection status...", IDC_NET_STATUS, 15, 60, 287, 20
+    LTEXT "Please wait while Setup checks if your computer is connected to the Internet.", IDC_NET_STATUS, 15, 20, 287, 25, SS_NOPREFIX
+    CONTROL "", IDC_WIFI_LIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 15, 47, 206, 66
+    PUSHBUTTON "&Connect...", IDC_WIFI_CONNECT, 227, 47, 75, 14, WS_TABSTOP
+    PUSHBUTTON "&Other network...", IDC_WIFI_OTHER, 227, 65, 75, 14, WS_TABSTOP
+    PUSHBUTTON "&Refresh", IDC_WIFI_REFRESH, 227, 83, 75, 14, WS_TABSTOP
+    LTEXT "", IDC_WIFI_NOTE, 15, 116, 287, 25, SS_NOPREFIX
+END
+
+/* the name and the password of one wireless network */
+IDD_OOBE_WIFI DIALOGEX 0, 0, 236, 116
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Wireless Network Connection"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "", IDC_WIFI_INFO, 8, 7, 220, 18
+    LTEXT "&Network name:", IDC_STATIC, 8, 31, 60, 8
+    EDITTEXT IDC_WIFI_NAME, 72, 28, 156, 12, ES_AUTOHSCROLL
+    LTEXT "&Security:", IDC_STATIC, 8, 47, 60, 8
+    COMBOBOX IDC_WIFI_SECURITY, 72, 44, 156, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "&Password:", IDC_STATIC, 8, 64, 60, 8
+    EDITTEXT IDC_WIFI_KEY, 72, 61, 156, 12, ES_PASSWORD | ES_AUTOHSCROLL
+    AUTOCHECKBOX "Show &characters", IDC_WIFI_SHOW, 72, 77, 156, 10, WS_TABSTOP
+    DEFPUSHBUTTON "Connect", IDOK, 122, 95, 50, 14, WS_TABSTOP
+    PUSHBUTTON "Cancel", IDCANCEL, 178, 95, 50, 14, WS_TABSTOP
 END
 
 IDD_OOBE_COMPONENTS DIALOGEX 0, 0, 317, 143

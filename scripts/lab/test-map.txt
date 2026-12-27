@@ -209,7 +209,7 @@ scripts/test_oobe_*.py                  py:scripts/test_oobe_bridge.py,py:script
 
 # User Accounts, Change Password and Windows Security: scripts/user-accounts-check.sh needs a build (the harness runs it in bint)
 src/dlls/nusrmgr.cpl/*                  image
-# Setup and the first start on a slow computer: scripts/setup-slow-check.sh, the same
+# Setup and the first start on a slow computer: scripts/setup-slow-check.sh, the same; its wireless networks: scripts/setup-wifi-check.sh
 scripts/oobe-fake-coordinator.py        image
 src/programs/oobe/*                     image
 src/programs/setup/*                    image

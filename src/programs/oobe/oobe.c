@@ -36,6 +36,7 @@
 #include "oobe_catalog.h"
 #include "wexusername.h"
 #include "oobe_worker.h"
+#include "oobe_wifi.h"
 #include "wexpatience.h"
 
 static OobeContext g_ctx;
@@ -43,7 +44,7 @@ static HINSTANCE g_hInstance = NULL;
 static HWND g_hBackground = NULL;
 static LONG g_worker_generation;
 
-static void LogOobe(const char *msg)
+void LogOobe(const char *msg)
 {
     FILE *f = fopen("Z:\\var\\log\\wineexplorer-oobe.log", "a");
     if (!f) f = fopen("/var/log/wineexplorer-oobe.log", "a");
@@ -367,50 +368,6 @@ static INT_PTR CALLBACK OobeUpdatesProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPA
                 return TRUE;
             } else if (pnmh->code == PSN_WIZNEXT) {
                 g_ctx.automatic_updates = (IsDlgButtonChecked(hwnd, IDC_RADIO_UPDATES_ON) == BST_CHECKED);
-            }
-            break;
-        }
-    }
-    return FALSE;
-}
-
-static void UpdateConnectivityStatus(HWND hwnd)
-{
-    WEX_NET_STATUS status;
-    char text[256];
-    DWORD err;
-
-    memset(&status, 0, sizeof(status));
-    err = WexNetGetStatus(&status);
-    if (err != ERROR_SUCCESS) {
-        SetDlgItemTextA(hwnd, IDC_NET_STATUS, "Network status could not be checked.");
-    } else if (status.connected) {
-        if (status.type == WEX_NET_WIFI && status.ssid[0])
-            snprintf(text, sizeof(text), "Connected to Wi-Fi network \"%s\".", status.ssid);
-        else if (status.type == WEX_NET_ETHERNET && status.ifname[0])
-            snprintf(text, sizeof(text), "Connected via Ethernet (%s).", status.ifname);
-        else
-            snprintf(text, sizeof(text), "Network connection is active.");
-        SetDlgItemTextA(hwnd, IDC_NET_STATUS, text);
-    } else if (status.present) {
-        SetDlgItemTextA(hwnd, IDC_NET_STATUS, "A network adapter is present, but no active connection was detected.");
-    } else {
-        SetDlgItemTextA(hwnd, IDC_NET_STATUS, "No network adapter was detected.");
-    }
-}
-
-static INT_PTR CALLBACK OobeConnectivityProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
-{
-    switch (uMsg) {
-        case WM_INITDIALOG:
-            UpdateConnectivityStatus(hwnd);
-            return TRUE;
-        case WM_NOTIFY: {
-            LPNMHDR pnmh = (LPNMHDR)lParam;
-            if (pnmh->code == PSN_SETACTIVE) {
-                UpdateConnectivityStatus(hwnd);
-                SendMessageA(GetParent(hwnd), PSM_SETWIZBUTTONS, 0, (LPARAM)(PSWIZB_BACK | PSWIZB_NEXT));
-                return TRUE;
             }
             break;
         }
