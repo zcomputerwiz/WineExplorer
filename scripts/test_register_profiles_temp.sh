@@ -220,11 +220,14 @@ python3 -I "$T/pass.py" "$M" "$GROUP" nobody "$ADMINS" > "$T/out" 2>&1 || fail "
 ok "the permission pass still opens setup's own folders"
 
 # the group's entry goes with the account: the next account may get the number of a deleted group
-people() # NAME:active or NAME:tombstone ...: the map
+people() # NAME:active or NAME:tombstone ...: the map; an account has the same SID in every map
 {
-    local p n=1100
+    local p n
     echo 'WEXACCOUNTS 2 3 1030 11 22 33' > "$T/map.people"
-    for p in "$@"; do n=$((n + 1)); echo "${p%:*} $(id -u "${p%:*}" 2>/dev/null || echo 1999) k$n ${p#*:} local 21 11 22 33 $n" >> "$T/map.people"; done
+    for p in "$@"; do
+        case ${p%:*} in "$BOB") n=1101 ;; "$CAROL") n=1102 ;; "$OWN") n=1103 ;; *) n=1104 ;; esac
+        echo "${p%:*} $(id -u "${p%:*}" 2>/dev/null || echo 1999) k$n ${p#*:} local 21 11 22 33 $n" >> "$T/map.people"
+    done
 }
 WEX_ACCOUNTS_MAP="$T/map.people"
 for owner in root "$ADMINS"; do
@@ -266,6 +269,14 @@ for owner in root "$ADMINS"; do
     as_user "$BOB" sh -c "echo x > '$d/x'" && fail "bob, made again, can write"
     as_user "$CAROL" ls "$d" && fail "carol can look into the folder of bob, made again"
     ok "bob, made again under his name, has his entry back, owner $owner"
+
+    # bob gets another name: his group and his folder keep the first one, and he can still look in
+    usermod -l "$BOB"x "$BOB"; sed -i "s/^$BOB /${BOB}x /" "$T/map.people"
+    before=$(state "$M"; getfacl -RcpP "$M/drive_c/users"); run
+    [ "$before" = "$(state "$M"; getfacl -RcpP "$M/drive_c/users")" ] || fail "a rename changed the folders"
+    as_user "$BOB"x cat "$d/AppData/Local/Temp/left" || fail "bob, renamed, cannot look into his folder"
+    usermod -l "$BOB" "$BOB"x; sed -i "s/^${BOB}x /$BOB /" "$T/map.people"; run
+    ok "bob, renamed, keeps his folder, owner $owner"
 
     # the group is no longer the account's own; the mask stays what it is
     chmod g-w "$d"; mask=$(getfacl -cp "$d" | grep '^mask')
