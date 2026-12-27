@@ -15,6 +15,7 @@
 #   x11fx         the X11 composer's corner, shadow and backdrop pixels, compared with a run on BASE (printed, not run):
 #                 scripts/wexbuild-root/x11-effects-compare.sh with SAVE=DIR on the old build, COMPARE=DIR on the new
 #   gpolab        the GPO lab's installed-machine guests on wexgpo: gpo-lab-run.sh machines (printed, not run)
+#   wifivm        the first start's wireless networks in a VM with simulated adapters: scripts/lab/wifi-vm.sh (printed, not run)
 # A Wine module with a tests folder (dlls/X, programs/X, and WineExplorer's own under src/) always gets its own
 # Wine tests, both architectures, without a rule. A path no rule matches gets normalsuite and a note: add a rule.
 
@@ -70,6 +71,7 @@ scripts/lab/wexgpo-*                    none
 scripts/lab/gpolab-*                    none
 scripts/lab/wex-suite-only.sh           none
 scripts/lab/vm-prune.sh                 none
+scripts/lab/old-disk.sh                 none
 installer/systemd/wex-accountsd*        py:scripts/test_accountsd_units.py,gpolab
 installer/systemd/wex-accounts-sync*    py:scripts/test_accountsd_units.py,gpolab
 installer/polkit/49-wexaccounts.rules   py:scripts/test_accountsd_units.py,gpolab
@@ -163,6 +165,7 @@ scripts/dwm-effects-probe.c             x11fx
 scripts/wexbuild-root/x11-effects-compare.*  x11fx
 src/dlls/wexhost/password.c             sh:scripts/test_password_exchange.sh,image
 src/dlls/wexhost/child.*                sh:scripts/test_password_exchange.sh,image
+src/dlls/wexhost/unixlib.c              normalsuite,lab,py:scripts/test_oobe_bridge.py,py:scripts/test_oobe_review.py,wifivm
 src/dlls/wexhost/*                      normalsuite,lab,py:scripts/test_oobe_bridge.py,py:scripts/test_oobe_review.py
 src/programs/wexelevate/*               normalsuite,lab
 src/programs/consent/*                  normalsuite,lab
@@ -178,6 +181,12 @@ installer/tests/test_popup_check.py     py:installer/tests/test_popup_check.py
 installer/tests/test-setup-stages.sh    sh:installer/tests/test-setup-stages.sh
 installer/tests/test-live-account.sh    sh:installer/tests/test-live-account.sh
 installer/textsetup/liveuser.*          sh:installer/tests/test-live-account.sh,image
+installer/tests/test_previous_system.py py:installer/tests/test_previous_system.py
+installer/tests/test_setup_log.py       py:installer/tests/test_setup_log.py
+installer/live-build/config/includes.chroot/etc/initramfs-tools/* sh:installer/tests/check-trim-hook.sh,chain
+installer/tests/check-trim-hook.sh      sh:installer/tests/check-trim-hook.sh
+installer/useradd-post-home             py:installer/tests/test_previous_system.py,image
+scripts/wex-home-handover.py            py:installer/tests/test_previous_system.py,image
 installer/tests/*                       py:scripts/test_safemode.py,py:installer/tests/test_copydirs.py,sh:installer/tests/test-setup-common.sh
 scripts/wex-greeter.sh                  py:scripts/test_safemode.py,chain
 scripts/lib/wex-common.sh               py:scripts/test_safemode.py,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,sh:scripts/test_gpupdate_users.sh,sh:scripts/test_domain_join.sh,sh:installer/tests/test-register-profiles.sh,normalsuite,chain
@@ -219,9 +228,13 @@ scripts/test_oobe_*.py                  py:scripts/test_oobe_bridge.py,py:script
 
 # User Accounts, Change Password and Windows Security: scripts/user-accounts-check.sh needs a build (the harness runs it in bint)
 src/dlls/nusrmgr.cpl/*                  image
-# Setup and the first start on a slow computer: scripts/setup-slow-check.sh, the same
+# Setup and the first start on a slow computer: scripts/setup-slow-check.sh, the same; its wireless networks: scripts/setup-wifi-check.sh
 scripts/oobe-fake-coordinator.py        image
+src/programs/oobe/oobe_wifi.c           image,wifivm
 src/programs/oobe/*                     image
+scripts/setup-wifi-check.sh             none
+scripts/net-fake-bus.py                 none
+scripts/lab/wifi-vm*                    wifivm
 src/programs/setup/*                    image
 src/include/wexpatience.h               image
 src/dlls/msgina/*                       py:scripts/test_safemode.py,image
@@ -251,7 +264,7 @@ src/programs/oobe/*                     sh:installer/tests/test-setup-stages.sh,
 installer/scripts/wex-setup-common.sh   sh:installer/tests/test-setup-common.sh,sh:installer/tests/test-setup-stages.sh,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,image
 installer/scripts/wex-gui-setup.sh      sh:installer/tests/test-setup-common.sh,sh:installer/tests/test-setup-stages.sh,sh:scripts/test_wex_common.sh,sh:scripts/test_put_whole.sh,image
 installer/scripts/wex-oobe.sh           sh:installer/tests/test-setup-common.sh,sh:installer/tests/test-setup-stages.sh,image
-installer/textsetup/*                   py:installer/tests/test_copydirs.py,py:scripts/test_secureboot.py,image
+installer/textsetup/*                   py:installer/tests/test_copydirs.py,py:installer/tests/test_previous_system.py,py:installer/tests/test_setup_log.py,py:scripts/test_secureboot.py,image
 installer/*                             image
 vintner/*                               chain
 scripts/test_machine_root_change.sh     sh:scripts/test_machine_root_change.sh

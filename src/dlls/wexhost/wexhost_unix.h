@@ -89,6 +89,7 @@ struct update_action_params { DWORD value, err; };
 struct user_get_params { WEX_USER info; DWORD err; };
 
 struct net_get_status_params { WEX_NET_STATUS status; DWORD err; };
+struct net_wifi_state_params { DWORD state; DWORD err; };
 struct net_scan_wifi_params { ULONG64 buffer; DWORD max; DWORD count; DWORD err; };
 struct net_disconnect_params { DWORD err; };
 struct net_enable_params { DWORD err; };
@@ -99,7 +100,7 @@ struct net_get_ip_params { char key[64]; WEX_NET_IP ip; DWORD err; };
 struct net_set_ip_params { char key[64]; WEX_NET_IP ip; DWORD which; char message[512]; DWORD err; };
 struct net_action_params { char key[64]; DWORD action; DWORD reason; char message[512]; DWORD err; };
 struct net_rename_params { char key[64]; char name[128]; char message[512]; DWORD err; };
-struct net_join_wifi_params { char ssid[64]; char passphrase[128]; BOOL sae; DWORD reason; char message[512]; DWORD err; };
+struct net_join_wifi_params { char ssid[64]; char passphrase[128]; DWORD flags; DWORD reason; char message[512]; DWORD err; };
 struct dns_flush_params { DWORD err; };
 struct display_get_params { WEX_DISPLAY display; DWORD err; };
 struct display_set_params { WEX_DISPLAY_MODE mode; BOOL persist; DWORD err; };

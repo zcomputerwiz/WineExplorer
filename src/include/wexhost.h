@@ -249,6 +249,13 @@ typedef struct
 
 DWORD WINAPI WexNetGetStatus( WEX_NET_STATUS *status );
 DWORD WINAPI WexNetScanWifi( WEX_WIFI_AP *aps, DWORD max, DWORD *count );
+/* Can this computer use wireless networks? */
+#define WEX_WIFI_NONE      0   /* no wireless adapter was found */
+#define WEX_WIFI_NO_DRIVER 1   /* there is one, without a driver or its firmware */
+#define WEX_WIFI_SWITCH    2   /* off by a switch or a key of the computer */
+#define WEX_WIFI_OFF       3   /* off by NetworkManager; WexNetAction turns it on */
+#define WEX_WIFI_READY     4
+DWORD WINAPI WexNetWifiState( DWORD *state );
 DWORD WINAPI WexNetDisconnect( void );
 DWORD WINAPI WexNetEnable( void );
 
@@ -332,6 +339,7 @@ typedef struct
 #define WEX_NET_FAIL_CABLE          5   /* no cable */
 #define WEX_NET_FAIL_REASON_MASK    0x00ff
 #define WEX_NET_FAIL_RESTORE_FAILED 0x0100   /* flag: the previous Wi-Fi key is not back after a failed join */
+#define WEX_NET_FAIL_UNSURE         0x0200   /* flag, with WEX_NET_FAIL_KEY: it can also be a weak signal */
 
 DWORD WINAPI WexNetList( WEX_NET_CONNECTION *list, DWORD max, DWORD *count );
 DWORD WINAPI WexNetGetDetails( const char *key, WEX_NET_DETAILS *details );
@@ -343,8 +351,10 @@ DWORD WINAPI WexNetAction( HWND owner, const char *key, DWORD action, DWORD *rea
 /* the name of a profile (WEX_NET_VPN, WEX_NET_BRIDGE) */
 DWORD WINAPI WexNetRename( HWND owner, const char *key, const char *name, char *message, DWORD message_size );
 /* Joins a wireless network and waits until it is connected. A saved profile for the SSID is activated (and updated when a
- * key is given); otherwise a new one is made, and a failed new one is not remembered. */
-DWORD WINAPI WexNetJoinWifi( HWND owner, const char *ssid, const char *passphrase, BOOL sae, DWORD *reason,
+ * key is given); otherwise a new one is made, for all users, and a failed new one is not remembered. */
+#define WEX_WIFI_JOIN_SAE    1   /* WPA3 */
+#define WEX_WIFI_JOIN_HIDDEN 2   /* the network does not tell its name */
+DWORD WINAPI WexNetJoinWifi( HWND owner, const char *ssid, const char *passphrase, DWORD flags, DWORD *reason,
                              char *message, DWORD message_size );
 /* Empties the DNS cache of systemd-resolved; ERROR_NOT_SUPPORTED when it does not run, so that there is no cache. */
 DWORD WINAPI WexDnsFlush( void );

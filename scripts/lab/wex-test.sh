@@ -15,7 +15,7 @@
 #      tests, both architectures (make MODULE/tests/check, in a prefix of its own under /var/tmp/wex-test).
 #   4. The static tests the map names (py:FILE, sh:FILE).
 #   5. The suites the map names, each once: t1suite, normalsuite, lab (wex-run.sh on the build of step 2).
-#   6. VM checks (image, chain, gpolab) are printed as the command to run, not run.
+#   6. VM checks (image, chain, gpolab, wifivm) are printed as the command to run, not run.
 # WEX_TEST_PLAN=1 prints the plan (steps 1 and 6) without building or running anything.
 #
 # A targeted run is for iterating; it is never a merge check: before a merge the full suite and the batch run
@@ -180,6 +180,9 @@ print_vm()
     if [ -n "${checks[x11fx]:-}" ]; then
         echo "LAB: the X11 composer pixels: x11-effects-compare.sh from scripts/wexbuild-root in the wexbuild distribution, exclusive (it kills Xvfb and wineserver):" \
              "SAVE=DIR on the build of BASE, then COMPARE=DIR on this one; see the script header"
+    fi
+    if [ -n "${checks[wifivm]:-}" ]; then
+        echo "VM: when the wireless networks changed (oobe_wifi.c, WexNetJoinWifi): scripts/lab/wifi-vm.sh IMAGE OUT BUILD, ten minutes, any image of ours"
     fi
     if [ -n "${checks[gpolab]:-}" ]; then
         echo "VM: the GPO lab's installed-machine guests on wexgpo (docs/GPO_LAB.md): gpo-lab-run.sh machines SOURCE_VM [GUEST...]," \

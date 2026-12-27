@@ -14071,3 +14071,36 @@ Also for AltGr, since it holds a Ctrl key down now:
 
 `dlls/riched20/writer.c` (`ME_StreamOutRTFText`): `WC_NO_BEST_FIT_CHARS`, so that such a letter is written as `\u261?` and not as "a". It concerns copy, paste and saving as rich text.
 Not for symbol fonts, whose code page takes no flags. Test: `scripts/wexbuild-root/altgr-keys.sh`, row "text".
+
+## The choices of the Compatibility page (OS-136, Wine and WineExplorer `claude/gray-choices`)
+
+`include/wine/compat_layer.h` (new, in `include/Makefile.in`): does the account or the computer have this layer set for this program?
+It reads the value that the page (`src/dlls/acppage`) writes through `apphelp`, named with the program's full path. The Windows version
+of a program is read by `dlls/ntdll/version.c`, as before. Not taken over from Windows: the programs that such a program starts do not
+get its layers (`__COMPAT_LAYER`, OS-161). Test: `scripts/wexbuild-root/x11-compat-layers.sh`, 64 and 32 bit; with `PARTS=aero` for
+the frames.
+
+- `dlls/uxtheme/system.c` (`UXTHEME_LoadTheme`), "Disable visual themes" (`DISABLETHEMES`): no theme in this process, by the same way as
+  in Safe Mode. The account's theme, its colours and the sizes of the frames stay as they are.
+- `dlls/kernelbase/process.c` (`is_elevation_required`), "Run this program as an administrator" (`RUNASADMIN`): as if the program's
+  manifest said `requireAdministrator`: error 740 from `CreateProcess`, and `ShellExecute` asks the elevation broker. Only where
+  elevation is enforced, and not in a process that is elevated already. The account is the one of the token that the program gets, and
+  both keys are opened by their full names (`has_runasadmin_layer`): `HKEY_CURRENT_USER` is opened once and kept, so a service that
+  impersonates a client while it starts a program would have the client's from then on.
+- `dlls/dwmapi/dwmapi_main.c` (`dwm_alpha_is_enabled`, `WexDwmpRefreshFrame`): under Aero with the desktop effects a program without
+  themes gets no glass, since it has no style that could draw on it; its windows have the classic frame. The Windows 10/11 and Windows 8
+  frames need no style and stay.
+- `dlls/user32/user_main.c` (`set_compat_display_mode`), "Run in 640x480 screen resolution" (`640X480`): `ChangeDisplaySettings` with
+  `CDS_FULLSCREEN` when user32 is loaded, so before the program looks at the size of the screen. Explorer puts the old mode back when
+  the process ends, and other programs' windows stay as they are, as for a game (BINT-84). Without such a mode the program runs as usual.
+
+## Mouse Properties > Pointer Options (OS-136, Wine and WineExplorer `claude/gray-choices`)
+
+- `dlls/user32/edit.c`, `dlls/comctl32_v6/edit.c` (`EDIT_HidePointer`): "Hide pointer while typing". A letter that is put into an edit
+  control takes the pointer away when `SPI_GETMOUSEVANISH` is set and the pointer is over a window of that program; its next move sets the
+  cursor again. RichEdit hides it always, as before.
+- `dlls/win32u/sysparams.c` (`user_prefs`): that choice is on by default, as in Windows XP and later. The flags share one registry value
+  (`UserPreferencesMask`): a user who changed any of them before (a menu effect, say) has the whole value stored, with this one off.
+- `dlls/win32u/sysparams.c` (`invalidate_font_smoothing`): a program that runs already sees the new value of this flag and of
+  `SPI_GETMOUSESONAR` after `WM_SETTINGCHANGE`; the flags were read once.
+- Test: `scripts/wexbuild-root/x11-mouse-options.sh`, 64 and 32 bit; `scripts/applets-check.sh` for the page.

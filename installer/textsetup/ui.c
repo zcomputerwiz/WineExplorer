@@ -20,24 +20,35 @@
  */
 
 #include "textsetup.h"
+#include "setuplog.h"
 #include <termios.h>
+
+static int keyboard = STDIN_FILENO;   /* the terminal */
 
 void ui_init(void)
 {
-    initscr();
+    FILE *screen, *keys;
+
+    /* The programs that Setup runs write to its log and read nothing: only ncurses has the terminal */
+    setup_log_begin(SETUP_LOG_RUN, &screen, &keys);
+    keyboard = fileno(keys);
+    if (!newterm(NULL, screen, keys)) {
+        fprintf(screen, "Setup cannot use this terminal.\n");
+        exit(1);
+    }
     cbreak();
     noecho();
     keypad(stdscr, TRUE);
     curs_set(0);
     set_escdelay(50);
 
-    /* Enforce non-canonical, no-echo mode on stdin */
+    /* Enforce non-canonical, no-echo mode on the terminal */
     struct termios tio;
-    if (tcgetattr(STDIN_FILENO, &tio) == 0) {
+    if (tcgetattr(keyboard, &tio) == 0) {
         tio.c_lflag &= ~(ICANON | ECHO | ECHOE | ECHOK | ECHONL);
         tio.c_cc[VMIN] = 1;
         tio.c_cc[VTIME] = 0;
-        tcsetattr(STDIN_FILENO, TCSANOW, &tio);
+        tcsetattr(keyboard, TCSANOW, &tio);
     }
 
     if (has_colors()) {
@@ -150,12 +161,12 @@ void ui_draw_centered_progressbar(int percentage, int color_pair)
 int ui_getch(void)
 {
     struct termios tio;
-    if (tcgetattr(STDIN_FILENO, &tio) == 0) {
+    if (tcgetattr(keyboard, &tio) == 0) {
         if ((tio.c_lflag & (ICANON | ECHO)) != 0) {
             tio.c_lflag &= ~(ICANON | ECHO | ECHOE | ECHOK | ECHONL);
             tio.c_cc[VMIN] = 1;
             tio.c_cc[VTIME] = 0;
-            tcsetattr(STDIN_FILENO, TCSANOW, &tio);
+            tcsetattr(keyboard, TCSANOW, &tio);
         }
     }
     return getch();

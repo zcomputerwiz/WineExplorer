@@ -36,6 +36,7 @@
 #include "oobe_catalog.h"
 #include "wexusername.h"
 #include "oobe_worker.h"
+#include "oobe_wifi.h"
 #include "wexpatience.h"
 
 static OobeContext g_ctx;
@@ -43,7 +44,7 @@ static HINSTANCE g_hInstance = NULL;
 static HWND g_hBackground = NULL;
 static LONG g_worker_generation;
 
-static void LogOobe(const char *msg)
+void LogOobe(const char *msg)
 {
     FILE *f = fopen("Z:\\var\\log\\wineexplorer-oobe.log", "a");
     if (!f) f = fopen("/var/log/wineexplorer-oobe.log", "a");
@@ -59,7 +60,8 @@ static void LogOobe(const char *msg)
 
 /* The accounts that this Setup has begun to make, a line "name:" for each, written before the account is made. Nobody has used them
  * yet, so their names are free on the page. When Setup is interrupted, wex-oobe.sh mends them at the next start, and this
- * program completes them. */
+ * program completes them.
+ * "name:kept": the home was there before (an old system's, which Setup leaves). */
 #define BEGUN_FILE "Z:\\etc\\wineexplorer\\setup\\accounts-begun"
 
 /* The accounts that are complete, in the same form: wex-oobe.sh removes one that was begun and is not among them (a name that was changed). */
@@ -73,10 +75,13 @@ static bool AccountBegun(const char *name)
 static bool NoteAccount(const char *file, const char *name)
 {
     FILE *f = fopen(file, "ab");   /* (binary: a shell script reads it) */
-    bool ok;
+    char home[MAX_PATH];
+    bool ok, kept;
 
     if (!f) return false;
-    ok = fprintf(f, "%s:\n", name) > 0 && !fflush(f) && !_commit(_fileno(f));
+    snprintf(home, sizeof(home), "Z:\\home\\%s", name);
+    kept = !strcmp(file, BEGUN_FILE) && (GetFileAttributesA(home) != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND);
+    ok = fprintf(f, "%s:%s\n", name, kept ? "kept" : "") > 0 && !fflush(f) && !_commit(_fileno(f));
     return !fclose(f) && ok;
 }
 
@@ -337,50 +342,6 @@ static INT_PTR CALLBACK OobeUpdatesProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPA
                 return TRUE;
             } else if (pnmh->code == PSN_WIZNEXT) {
                 g_ctx.automatic_updates = (IsDlgButtonChecked(hwnd, IDC_RADIO_UPDATES_ON) == BST_CHECKED);
-            }
-            break;
-        }
-    }
-    return FALSE;
-}
-
-static void UpdateConnectivityStatus(HWND hwnd)
-{
-    WEX_NET_STATUS status;
-    char text[256];
-    DWORD err;
-
-    memset(&status, 0, sizeof(status));
-    err = WexNetGetStatus(&status);
-    if (err != ERROR_SUCCESS) {
-        SetDlgItemTextA(hwnd, IDC_NET_STATUS, "Network status could not be checked.");
-    } else if (status.connected) {
-        if (status.type == WEX_NET_WIFI && status.ssid[0])
-            snprintf(text, sizeof(text), "Connected to Wi-Fi network \"%s\".", status.ssid);
-        else if (status.type == WEX_NET_ETHERNET && status.ifname[0])
-            snprintf(text, sizeof(text), "Connected via Ethernet (%s).", status.ifname);
-        else
-            snprintf(text, sizeof(text), "Network connection is active.");
-        SetDlgItemTextA(hwnd, IDC_NET_STATUS, text);
-    } else if (status.present) {
-        SetDlgItemTextA(hwnd, IDC_NET_STATUS, "A network adapter is present, but no active connection was detected.");
-    } else {
-        SetDlgItemTextA(hwnd, IDC_NET_STATUS, "No network adapter was detected.");
-    }
-}
-
-static INT_PTR CALLBACK OobeConnectivityProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
-{
-    switch (uMsg) {
-        case WM_INITDIALOG:
-            UpdateConnectivityStatus(hwnd);
-            return TRUE;
-        case WM_NOTIFY: {
-            LPNMHDR pnmh = (LPNMHDR)lParam;
-            if (pnmh->code == PSN_SETACTIVE) {
-                UpdateConnectivityStatus(hwnd);
-                SendMessageA(GetParent(hwnd), PSM_SETWIZBUTTONS, 0, (LPARAM)(PSWIZB_BACK | PSWIZB_NEXT));
-                return TRUE;
             }
             break;
         }
@@ -1510,15 +1471,54 @@ static INT_PTR CALLBACK OobePasswordProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
     return FALSE;
 }
 
+/* The folders that text Setup has moved old systems into (installer/textsetup/previous.c), for the summary; 0: there are none. Numbers can
+ * be missing: Setup deletes single ones when the room is short. */
+static int PreviousSystems(char *text, size_t size)
+{
+    int numbers[2] = { 0 }, count = 0;
+    WIN32_FIND_DATAA data;
+    HANDLE find = FindFirstFileA("Z:\\previous-system*", &data);
+
+    if (find == INVALID_HANDLE_VALUE) return 0;
+    do {
+        const char *rest = data.cFileName + 15;
+        int number = 1, i;
+
+        if (strncmp(data.cFileName, "previous-system", 15) || !(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+        if (*rest && (*rest != '.' || !rest[1] || rest[1 + strspn(rest + 1, "0123456789")] || (number = atoi(rest + 1)) < 2)) continue;
+        /* the first two, by their numbers */
+        for (i = 0; i < 2; ++i)
+            if (!numbers[i] || number < numbers[i]) {
+                if (!i) numbers[1] = numbers[0];
+                numbers[i] = number;
+                break;
+            }
+        ++count;
+    } while (FindNextFileA(find, &data));
+    FindClose(find);
+    if (count) {
+        char first[32] = "/previous-system", second[32];
+
+        if (numbers[0] > 1) snprintf(first, sizeof(first), "/previous-system.%d", numbers[0]);
+        snprintf(second, sizeof(second), "/previous-system.%d", numbers[1]);
+        if (count == 1) snprintf(text, size, "The old system is in %s", first);
+        else snprintf(text, size, "The old systems are in %s and %s", first, count == 2 ? second : "the following folders");
+    }
+    return count;
+}
+
 static INT_PTR CALLBACK OobeFinishProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
     switch (uMsg) {
         case WM_INITDIALOG:
+            /* as the logon screen: its list is there when the session is */
+            if (GetFileAttributesA("Z:\\usr\\share\\wayland-sessions\\wine-explorer-wayland.desktop") == INVALID_FILE_ATTRIBUTES)
+                ShowWindow(GetDlgItem(hwnd, IDC_FINISH_WAYLAND), SW_HIDE);
             return TRUE;
         case WM_NOTIFY: {
             LPNMHDR pnmh = (LPNMHDR)lParam;
             if (pnmh->code == PSN_SETACTIVE) {
-                char summary[1536];
+                char summary[1536], previous[128];
                 WCHAR summaryW[1536];
                 int offset = 0, i;
                 offset += snprintf(summary + offset, sizeof(summary) - offset,
@@ -1532,6 +1532,9 @@ static INT_PTR CALLBACK OobeFinishProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
                     offset += snprintf(summary + offset, sizeof(summary) - offset,
                         "  • Failed: %d\r\n", g_ctx.failed_count);
                 }
+                if (PreviousSystems(previous, sizeof(previous)))
+                    offset += snprintf(summary + offset, sizeof(summary) - offset,
+                        "%s, old user settings in .wine.backup folders.\r\n", previous);
                 /* the classic logon window and the profile's folder have this name */
                 for (i = 0; i < g_ctx.user_count; ++i)
                     offset += snprintf(summary + offset, sizeof(summary) - offset, "%s%s (%s)", i ? ", " : "Account names: ",

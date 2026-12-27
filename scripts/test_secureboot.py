@@ -79,7 +79,7 @@ class TestSecureBootSource(unittest.TestCase):
         self.assertIn("execv(VINTNER_STEP, argv)", screens)
         self.assertIn("unlink(active_mok_pw_file)", screens)
         self.assertIn("atexit(cleanup_mok_pw_file)", screens)
-        self.assertIn("wex_last_meaningful_line(", screens)
+        self.assertIn("wex_last_meaningful_lines(", screens)
         self.assertIn("STAGE_SECUREBOOT", screens)
 
     def test_unattend_key(self):
@@ -108,7 +108,7 @@ class TestSecureBootSource(unittest.TestCase):
 
 
 class TestInstallVintnerMock(unittest.TestCase):
-    def _run_step(self, *, esp="/dev/sda2", bios="/dev/sda1", pw_file="", missing_tool=""):
+    def _run_step(self, *, esp="/dev/sda2", bios="/dev/sda1", pw_file="", missing_tool="", said=None):
         with tempfile.TemporaryDirectory(prefix="wex-vintner-mock-") as td:
             root = Path(td)
             target = root / "target"
@@ -142,6 +142,7 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 echo "CMD: $*" >> "{log_calls}"
+[ ! -e /proc/$$/fd/3 ] || echo "STATUS PIPE OPEN" >> "{log_calls}"
 if [ "$1" = "/bin/sh" ] && [ "$2" = "-c" ]; then
     tool="$5"
     if [ -n "{missing_tool}" ] && [ "$tool" = "{missing_tool}" ]; then
@@ -166,7 +167,13 @@ exit 0''',
             elif pw_file:
                 args.append(pw_file)
 
-            res = subprocess.run(["sh", *args], env=env, capture_output=True, text=True)
+            command = ["sh", *args]
+            if said is not None:   # textsetup's pipe, a file here
+                env["WEX_SETUP_STATUS_FD"] = "3"
+                command = ["sh", "-c", 'exec 3>"$0"; exec "$@"', str(root / "said"), *command]
+            res = subprocess.run(command, env=env, capture_output=True, text=True)
+            if said is not None:
+                said += (root / "said").read_text(encoding="utf-8").splitlines()
             vintner_log = (target / "var/log/vintner-install.log").read_text(encoding="utf-8") if (
                 target / "var/log/vintner-install.log"
             ).exists() else ""
@@ -188,6 +195,19 @@ exit 0''',
         self.assertEqual(res.returncode, 0, log)
         self.assertNotIn("--secure-boot", calls)
         self.assertNotIn("--mok-password-file", calls)
+
+    @unittest.skipUnless(shutil.which("sh"), "requires POSIX sh")
+    def test_says_what_it_does(self):
+        """A line for each part, for Setup's status line (80 columns), none of the programs' output, and no program gets the pipe."""
+        said = []
+        res, log, calls, _ = self._run_step(said=said)
+        self.assertEqual(res.returncode, 0, log)
+        self.assertEqual(said, ["Setup is installing the start-up files...", "Setup is making the start-up files for this computer...",
+                                "Setup is installing the boot loader...", "Setup is completing the start-up files..."])
+        self.assertLess(max(map(len, said)), 79)
+        for line in said:
+            self.assertIn(line, log)
+        self.assertNotIn("STATUS PIPE OPEN", calls)
 
     @unittest.skipUnless(shutil.which("sh"), "requires POSIX sh")
     def test_missing_sbsign_fails_clearly(self):

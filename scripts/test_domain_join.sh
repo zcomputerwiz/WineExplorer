@@ -57,6 +57,11 @@ echo "systemctl \$*" >> "$FX/calls.log"
 [ "\$1" = is-active ] && { echo active; exit 0; }
 exit 0
 EOF
+cat > "$FX/bin/wex-home-handover" <<EOF
+#!/bin/sh
+echo "wex-home-handover \$* (\$(stat -c %a "$FX/home/\$2"))" >> "$FX/calls.log"
+exit \$(cat "$FX/clean.rc" 2>/dev/null || echo 0)
+EOF
 cat > "$FX/bin/host" <<EOF
 #!/bin/sh
 echo "host \$*" >> "$FX/calls.log"
@@ -153,6 +158,7 @@ reset_etc()
 join()   # args after "join"; PW is the password ("-" for none)
 {
     printf '%s\n' "${PW-s3cret-pw}" | PATH="$FX/bin:$PATH" WEX_JOIN_NOROOT=1 WEX_JOIN_ETC="$FX/etc" WEX_DOMAIN_STATE="$FX/state" \
+        WEX_JOIN_HOMES="$FX/home" WEX_HOME_HANDOVER="$FX/bin/wex-home-handover" \
         WEX_JOIN_HOSTNAME="${HOSTNAME_FOR_TEST:-wexbox}" bash "$SCRIPT" join "$@" 2>&1
 }
 leave() { printf '%s\n' "${PW-s3cret-pw}" | PATH="$FX/bin:$PATH" WEX_JOIN_NOROOT=1 WEX_JOIN_ETC="$FX/etc" WEX_DOMAIN_STATE="$FX/state" bash "$SCRIPT" leave "$@" 2>&1; }
@@ -194,6 +200,17 @@ grep -q '^wex-pam-update enable winbind mkhomedir' "$FX/calls.log" && grep -q '^
 cc=$(sed 's/^FILE://' "$FX/kinit.cc"); [ ! -e "$cc" ] && [ ! -e "$(dirname "$cc")" ] || fail 'the ticket cache was not removed'
 grep -q '^kdestroy' "$FX/calls.log" || fail 'the ticket was not destroyed'
 echo 'OK: wex-domain-join.sh join (files, calls, the password only on standard input, the cache removed)'
+
+# the folder of the domain's homes: a new one is made, one that Setup has closed loses its setuid programs before it is opened
+[ "$(stat -c %a "$FX/home/AD")" = 755 ] && ! grep -q '^wex-home-handover' "$FX/calls.log" || fail 'a new folder for the homes'
+reset_etc; chmod 700 "$FX/home/AD"
+out=$(join ad.wexlab.example --user Administrator --password-stdin) || { echo "$out"; fail 'the join with a closed folder failed'; }
+grep -qF 'wex-home-handover --clean AD (700)' "$FX/calls.log" && [ "$(stat -c %a "$FX/home/AD")" = 755 ] || { cat "$FX/calls.log"; fail 'a closed folder is cleaned, then opened'; }
+reset_etc; chmod 700 "$FX/home/AD"; echo 1 > "$FX/clean.rc"
+out=$(join ad.wexlab.example --user Administrator --password-stdin) || { echo "$out"; fail 'the join with a folder that cannot be cleaned failed'; }
+[ "$(stat -c %a "$FX/home/AD")" = 700 ] && grep -q 'stays closed' <<<"$out" || { echo "$out"; fail 'what cannot be cleaned stays closed, and that is said'; }
+chmod 755 "$FX/home/AD"
+echo 'OK: the folder of a domain from the system before'
 
 # the controller names the domain's NetBIOS name (a CLDAP ping), the first label is only the fallback
 reset_etc

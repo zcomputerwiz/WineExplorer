@@ -145,7 +145,30 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
 - **Filesystem Formatting**:
   - "Format the partition using the ext4 file system (Quick)"
   - "Format the partition using the ext4 file system"
-  - "Leave the current file system intact" (enabled only when the selected partition is already formatted as ext4; preserves existing files, home folders above all: clearing away the live system's account `wineuser` leaves a folder of that name alone, `installer/textsetup/liveuser.c`).
+  - "Leave the current file system intact" (enabled only when the selected partition is already formatted as ext4). An old system there, an old
+    WineExplorer or any other Linux, stays beside the new one but cannot start anything in it (OS-146, `installer/textsetup/previous.c`):
+    - Before the EFI partition is mounted, everything on the partition except `/home` and `lost+found` moves by single renames into `/previous-system` (`.2`
+      and so on when there is one), which only root can enter. So no program with the setuid bit and no device file of the old system can be reached. Nothing
+      is deleted, except the old `/swapfile`, in whose place Setup makes its own; a file of that name without a swap signature moves like the rest.
+    - The folder is called `/previous-system.part` until all of it is there; an interrupted Setup goes on from there.
+    - The new system is copied into `/new-system.part` (root's, 0700), on a formatted partition, too. When all of it is there and on the disk, each name moves
+      to the top by one rename, `usr` last; then the EFI partition is mounted and the start files are written. Of the new home folders only those move that
+      `/home` does not have. A `/new-system.part` that Setup finds is an interrupted copy: it is deleted without a question, the only thing that is, and
+      its room counts as free. A cut between the renames, or after them, leaves something that the next Setup moves aside like any old system.
+    - Both systems need room: the files of `layout.inf` and 8960 MB. Setup says how much there is and how much it needs, at this screen and once
+      more before it moves anything, and does not begin without it. When there are `/previous-system` folders of earlier installations, it names them with size
+      and date and can delete one at a time, after a question of its own whose default is to keep it. The partition is mounted read-only until then, and the folder is
+      compared with the listed one (inode and date) before anything in it goes. An
+      unattended Setup deletes nothing and ends with the message. Links are not followed and other file systems not entered in anything that Setup deletes.
+    - The new system gives its account numbers anew. So each folder in `/home` becomes root's, 0700 (the folder itself only), and
+      `/home/.previous-owners` keeps the numbers. Files that lie in `/home` itself become root's, 0600; links there go to `/previous-system/home`. `/home/administrator`, which
+      the layout has as well, stays the old one; the end of OOBE hands it over (`--pending`). When an account of the same name is made, by whatever program, `useradd` runs
+      `/etc/shadow-maint/useradd-post.d/50-wineexplorer-home`, and `wex-home-handover` gives it the folder: what had the old owner's number
+      inside gets the new one's, links are not followed, a file that has another name outside of the folder keeps its owner. Setuid and setgid bits and capabilities of files in there
+      go, and device files become root's: the old system's root could have left them. One handover runs at a time (`/run/wex-home-handover.lock`). Homes of
+      domain accounts (`/home/DOMAIN/user`) keep their owners; the join takes the same rights away (`wex-home-handover --clean DOMAIN`) before it opens the
+      folder, and leaves it closed when that fails. A `/home` that is a link is not handled (`ADMIN_GUIDE.md` 1.2). The old `.wine` goes into
+      `.wine.backup-DATE.XXXXXX/prefix`, and the first logon makes a new one from the template.
   - Nothing is written to disk until the user confirms the format screen.
 - **Copy Engine**:
   - Driven by `/run/live/medium/setup/layout.inf` (generated at build time by `installer/tools/mklayout.py`).
@@ -154,10 +177,13 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
   - Error handling: Displays Windows XP retry/skip/cancel modal screen if a file read or write fails.
 - **Target Sanitization & Swap**:
   - Automatically purges live-boot artifacts (`live-boot`, `live-config`, `/etc/sudoers.d/live`, `/etc/sudoers.d/wineuser`, live `wineuser` home, `/setup`, `/etc/live`, `wex-textsetup.service`).
+  - The status line names each part. What the programs write goes to Setup's log, never over the screen (`installer/textsetup/setuplog.c`: only ncurses
+    has the terminal): `/run/wineexplorer-setup.log` until the new system is in place, then `/var/log/wineexplorer-setup.log` there, which GUI Setup continues.
+    When removing the live packages fails, Setup goes on, and the log has a line that begins with `Setup: warning:`.
   - Creates a dedicated swap file (`/swapfile`) sized at 1.5× RAM (capped at 8 GB) with `/etc/fstab` entry.
   - Installs the start-up files: Vintner Boot (`installer/textsetup/install-vintner.sh`,
     [VINTNER_BOOT.md](VINTNER_BOOT.md) section 4.2). The disk then starts on BIOS and UEFI alike. If this step
-    fails, Setup stops with "Setup cannot continue" and names `/var/log/vintner-install.log` on the new
+    fails, Setup stops with "Setup cannot continue", shows the last five lines of the log and names `/var/log/vintner-install.log` on the new
     installation; there is no other loader to fall back to. (Until 2026-11-10 Setup installed GRUB, and an ISO built
     with `--grub` still did until 2026-11-11.)
   - Sets `/etc/wineexplorer/setup/stage` to `gui` and triggers a 15-second red countdown bar before ejecting media and rebooting.
@@ -206,16 +232,30 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
 - **Wizard Sequence**:
   1. *Welcome*: Windows XP Luna Blue background greeting.
   2. *Automatic Updates*: Records the choice; `wex-oobe.sh` applies it to Debian's packages (`20auto-upgrades`). Our own packages follow with the update service (`OPEN_STEPS.md` OS-79).
-  3. *Internet Connectivity*: Checks network interface status via NetworkManager D-Bus.
+  3. *Internet Connectivity*: the state of the network, and the wireless networks with their strength (`oobe_wifi.c`, through wexhost and
+     NetworkManager). Connect asks for the password (with "Show characters", again after a wrong one), "Other network" for the name of a
+     hidden one; the page says so when there is no wireless adapter, when its driver or firmware is missing, and when it is turned off.
+     A network with WPA3 takes about 25 seconds to say that a password is wrong (NetworkManager tries until then), and a weak
+     signal looks the same, so the page names both. A password is put on the disk only when the network has accepted it: an attempt
+     that fails or is cut off leaves nothing, and a saved network keeps the password it had there. (After one that is cut off,
+     NetworkManager itself goes on with the new password until the computer restarts.)
+     "Next" is "Skip" without a connection and always works. The connection belongs to all users, and its password is given to NetworkManager
+     only. polkit lets wexsetup do this while Setup's stage file is there (`49-wexsetup.rules`). Networks that ask for a user name are not
+     joined here (OS-29). Tests: `scripts/setup-wifi-check.sh`, and
+     `scripts/lab/wifi-vm.sh` in a VM.
   4. *User Account Creation*: Five user name fields, individual password entry dialogs.
   5. *Thank You*: Final transition summary.
 - **User Provisioning**:
   - Accounts created via AccountsService `CreateUser` (`WexUserCreate`). The service copies `/etc/skel` before it answers, and a call waits 2 minutes: when the
     answer comes too late, OOBE looks for the account for as long as the service lives (an hour at most) and completes it. The stage goes only when every account
     has its password and its session; otherwise a message offers Retry, or Cancel to change the name or the password. Check: `scripts/setup-slow-check.sh`.
+  - Meanwhile the finish page (in an unattended installation the blue background) says "Setup is creating the accounts. This can take several minutes
+    on a slow computer." and its buttons are gray. After a failure, Cancel leaves Back and Finish usable.
   - Each name is noted in `/etc/wineexplorer/setup/accounts-begun` before its account is made. When OOBE is interrupted (a power cut), OOBE asks
     again, and the same names are completed. `useradd` writes `/etc/passwd` first and the home folder after that, so such an account can be locked, without a home
     or with half a Wine prefix: `wex-oobe.sh` makes what is missing before (`wex_setup_mend_begun`). It removes nothing, since the home folder can be an old system's.
+    A name that was begun and then given up for another one goes after OOBE (`wex_setup_drop_unfinished`); its folder is closed again and waits for an account
+    of that name (`wex-home-handover --take-back`).
   - First user is provisioned with `AccountType=1` (administrator, automatically assigned to `sudo` group).
   - The user name fields refuse Administrator, in any case, because the package makes that account (since 2026-11-09, `docs/SAFE_MODE_WORKORDER.md` C4).
   - Copies template prefix from `/etc/skel/.wine` to `/home/<user>/.wine` with proper user ownership.
@@ -324,7 +364,7 @@ key enrolled once as a Machine Owner Key through MokManager):
   system through `vintner.list.chroot`. `layout.inf` copies it into the target and text-mode Setup does not purge it.
   `install-vintner.sh` verifies both `sbsign` and `sbverify` inside the target chroot and fails with a clear message if
   either is missing. Installs with `--firmware both` (BIOS boot + ESP) remain supported.
-- **Failure screen**: If the start-up step fails for any reason, Setup shows the last meaningful line of the target's
+- **Failure screen**: If the start-up step fails for any reason, Setup shows the last five meaningful lines of the target's
   `/var/log/vintner-install.log` (control characters filtered and cut to the screen width) alongside
   "Setup cannot continue". With Secure Boot on it adds what to do if MokManager appears at the next start (the request may
   already be written, for a password that nobody has seen): "Continue boot".

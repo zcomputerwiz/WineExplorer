@@ -17,6 +17,7 @@
 @ stdcall WexUserGet(ptr)
 @ stdcall WexNetGetStatus(ptr)
 @ stdcall WexNetScanWifi(ptr long ptr)
+@ stdcall WexNetWifiState(ptr)
 @ stdcall WexNetDisconnect()
 @ stdcall WexNetEnable()
 @ stdcall WexDisplayGet(ptr)

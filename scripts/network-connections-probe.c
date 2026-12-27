@@ -310,10 +310,68 @@ static void run_online(void)
     check(err == ERROR_NOT_FOUND, "missing connection returns ERROR_NOT_FOUND");
 }
 
+/* the texts of a dialog of another process: is there room for each label, and for the columns of the list? */
+static BOOL CALLBACK label_fits(HWND hwnd, LPARAM lparam)
+{
+    WCHAR text[512], class[16];
+    HDC dc = (HDC)lparam;
+    RECT rect, need;
+
+    GetClassNameW(hwnd, class, ARRAYSIZE(class));
+    if (wcsicmp(class, L"Static") || !IsWindowVisible(hwnd) || (GetWindowLongW(hwnd, GWL_STYLE) & SS_TYPEMASK) != SS_LEFT) return TRUE;
+    if (!SendMessageW(hwnd, WM_GETTEXT, ARRAYSIZE(text), (LPARAM)text)) return TRUE;
+    GetClientRect(hwnd, &rect);
+    need = rect;
+    DrawTextW(dc, text, -1, &need, DT_CALCRECT | DT_WORDBREAK);
+    if (need.bottom > rect.bottom || need.right > rect.right)
+    {
+        printf("FAIL cut off: \"%ls\" needs %ldx%ld and has %ldx%ld\n", text, need.right, need.bottom, rect.right, rect.bottom);
+        failures++;
+    }
+    return TRUE;
+}
+
+static int check_fits(const char *title)
+{
+    static const WCHAR *const widest[] = { L"Wireless Network", L"Signal", L"WPA2/WPA3-PSK" };
+    HWND dialog = FindWindowA("#32770", title), list;
+    HDC dc = GetDC(NULL);
+    LOGFONTW lf = {0};
+    unsigned int i;
+    int sum = 0;
+    RECT client;
+
+    if (!dialog) { printf("FAIL no window \"%s\"\n", title); return 1; }
+    lf.lfHeight = -MulDiv(8, GetDeviceCaps(dc, LOGPIXELSY), 72);
+    lf.lfCharSet = DEFAULT_CHARSET;
+    wcscpy(lf.lfFaceName, L"MS Shell Dlg");
+    SelectObject(dc, CreateFontIndirectW(&lf));
+    EnumChildWindows(dialog, label_fits, (LPARAM)dc);
+    if ((list = FindWindowExW(dialog, NULL, L"SysListView32", NULL)))
+    {
+        for (i = 0; i < ARRAYSIZE(widest); i++)
+        {
+            int width = SendMessageW(list, 0x1000 + 29 /* LVM_GETCOLUMNWIDTH */, i, 0);
+            SIZE size;
+
+            GetTextExtentPoint32W(dc, widest[i], wcslen(widest[i]), &size);
+            sum += width;
+            if (width >= size.cx + 16) continue;
+            printf("FAIL cut off: column %u needs %ld for \"%ls\" and has %d\n", i, size.cx + 16, widest[i], width);
+            failures++;
+        }
+        GetClientRect(list, &client);
+        if (sum > client.right) { printf("FAIL the columns are %d wide, the list %ld\n", sum, client.right); failures++; }
+    }
+    printf("COMPLETE: %d failures\n", failures);
+    return failures != 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "online";
 
+    if (argc > 2 && !strcmp(mode, "fits")) return check_fits(argv[2]);
     check(load_wexhost(), "wexhost exports available");
     if (!failures)
     {

@@ -406,6 +406,10 @@ cp "$ROOT_DIR/scripts/wex-locale-gen.sh" "$STAGE_SESSION/usr/local/sbin/wex-loca
 # Setup's regional table (single source of truth) and root helper for /etc/default/keyboard and /etc/default/locale
 install -D -m644 "$ROOT_DIR/src/include/wexregional.h" "$STAGE_SESSION/usr/local/share/wineexplorer/wexregional.h"
 install -D -m755 "$ROOT_DIR/scripts/wex-apply-regional.py" "$STAGE_SESSION/usr/local/sbin/wex-apply-regional"
+# A folder in /home that the system before this one left goes to the new account of its name (OS-146)
+install -D -m755 "$ROOT_DIR/scripts/wex-home-handover.py" "$STAGE_SESSION/usr/local/sbin/wex-home-handover"
+install -D -m755 "$SCRIPT_DIR/useradd-post-home" "$STAGE_SESSION/etc/shadow-maint/useradd-post.d/50-wineexplorer-home"
+echo /etc/shadow-maint/useradd-post.d/50-wineexplorer-home >> "$STAGE_SESSION/DEBIAN/conffiles"
 install -D -m755 "$SCRIPT_DIR/systemd/wex-bootmode-generator" "$STAGE_SESSION/usr/lib/systemd/system-generators/wex-bootmode-generator"
 cp "$SCRIPT_DIR/scripts/wex-gui-setup.sh" "$STAGE_SESSION/usr/local/bin/wex-gui-setup.sh"
 cp "$SCRIPT_DIR/scripts/wex-oobe.sh" "$STAGE_SESSION/usr/local/bin/wex-oobe.sh"

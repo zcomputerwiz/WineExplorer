@@ -1,0 +1,27 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+#
+# Puts the module efivarfs into the initramfs of the live system and of the installed one. Debian's mdadm brings a start script
+# (scripts/init-top/00_mount_efivarfs) that mounts the firmware's variables on every UEFI computer, to find Intel RST arrays,
+# but its hook adds the module only when the initramfs is built on a computer that started through UEFI. The ISO's is not, and
+# the script then wrote "mount: /sys/firmware/efi/efivars: unknown filesystem type 'efivarfs'" over the black screen before
+# Setup's first page. With the module there, the kernel loads it for the mount. On a BIOS computer nothing asks for it.
+PREREQ=""
+prereqs()
+{
+	echo "$PREREQ"
+}
+
+case "$1" in
+prereqs)
+	prereqs
+	exit 0
+	;;
+esac
+
+. /usr/share/initramfs-tools/hook-functions
+
+[ ! -e /usr/share/initramfs-tools/scripts/init-top/00_mount_efivarfs ] || manual_add_modules efivarfs
+
+exit 0

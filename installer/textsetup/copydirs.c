@@ -38,6 +38,7 @@ bool copy_layout_directories(FILE *layout, const char *source_root, const char *
             strcmp(path, "/..") == 0 ||
             (strlen(path) >= 3 && strcmp(path + strlen(path) - 3, "/..") == 0))
             return false;
+        if (!path[1]) continue;   /* the top itself: target_root is a folder of the caller's */
         if (snprintf(source, sizeof(source), "%s%s", source_root, path) >= (int)sizeof(source) ||
             snprintf(target, sizeof(target), "%s%s", target_root, path) >= (int)sizeof(target))
             return false;

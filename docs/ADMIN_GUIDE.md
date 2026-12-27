@@ -38,6 +38,23 @@ The pipeline executes through the following stages:
 
 - **Stage 1 (Text-Mode Setup)**:
    The booted live installer launches `textsetup`, presenting an authentic blue-background text console. It handles disk partitioning, partition formatting (ext4 or NTFS), file staging from the live image to the target root, and the boot loader: Vintner Boot (systemd-boot on UEFI, a static GRUB on BIOS, and two recovery images; `docs/VINTNER_BOOT.md`). Since 2026-11-11 there is no other loader.
+- **Setup over an old system**: with "Leave the current file system intact", an old WineExplorer or another Linux on the partition is moved to `/previous-system`
+   (a second one to `/previous-system.2`), which only root can open. When the room is too small, Setup offers to delete the folders of
+   earlier installations, one at a time; look into them before, your own files can be in there. That is everything on the partition except `/home`: `/srv`, `/opt` and folders of your own are in
+   there, too. A partition of its own that the old system had at `/srv`, `/home` or elsewhere is not touched and not mounted by the new system: add it to `/etc/fstab` yourself. Its programs, services, accounts and settings are not taken over: programs have to be installed
+   again, and what is needed from `/previous-system/etc` has to be copied by hand. Do not copy whole folders back: units, cron jobs, sudoers and polkit rules of
+   the old system would act in the new one, and old account numbers may belong to somebody else now. `/home` stays. Each folder there is closed (`root`, 0700) until
+   an account of the same name is made, which then gets it with everything in it; when that went wrong, the folder stays closed
+   and `journalctl -t wex-home-handover` says why (a folder that cannot be read, or a setuid program that `chattr +i` protects: `sudo chattr -i FILE`), and
+   `sudo wex-home-handover NAME` tries again. Only the name counts: make no account called `anna` for another Anna while the old folder is there; rename the folder first.
+   In a folder that is handed over no program runs with another account's rights any more (setuid, setgid, capabilities), and device files are root's.
+   Two cases are left to you. Homes of domain accounts (`/home/DOMAIN/user`) are not handed over: `/home/DOMAIN` is closed, and joining the domain again opens it,
+   after the setuid programs and device files in it have lost their rights. (Do the same with any other folder in `/home` that you open by hand:
+   `sudo wex-home-handover --clean NAME` first, then `chmod`.) Compare
+   the owners with `ls -ln` then, and move the old `.wine` in each aside before its user logs on. And when `/home` itself is a link, the link goes to `/previous-system` and
+   the new system starts with an empty `/home`; when it led to a folder on the same partition, the files are in `/previous-system`, too.
+   What an old home folder starts at logon (`.bashrc`, `~/.config/autostart`, the user's own systemd units) goes on, with that user's rights only. When nothing is missed any more, `sudo rm -r /previous-system` frees the room.
+   **Make a backup before**: so far this has been tested step by step, and not yet with a whole installation over an old one.
 - **Stage 2 (Out-Of-Box Experience / First Boot)**:
    On first boot of the installed system, systemd launches the Out-Of-Box Experience (OOBE) wizard (`wex-gui-setup.sh`), which creates administrator and standard user accounts, configures the computer name and workgroup, initializes the Default User prefix template (`/etc/skel/.wine`), and configures LightDM as the display manager (`scripts/wex-greeter.sh`).
 
@@ -414,6 +431,8 @@ The repository provides comprehensive test suites in `installer/tests/` and `scr
 - `session-run.py`: Automated runner that boots a VM or container session and waits for desktop readiness.
 - `test-program.c`: Minimal Win32 GUI test program used to verify binary execution across WoW64 architectures.
 - `test_copydirs.py`: Tests recursive directory copy logic in installer staging scripts, and that text Setup stops when a partition cannot be mounted (`test_textsetup_mount.c`).
+- `test_setup_log.py`: Tests that nothing a program writes gets on the screen of text Setup (a pseudo terminal), that its log moves to the new system, and the status lines of the start-up step.
+- `test_previous_system.py`: Tests that Setup over an old system moves it aside, cut before each step and run again, on a full disk too, and that the old home folders go to the accounts of the same names, whatever their numbers (as root, with the real `useradd`).
 - `test_cow_cases.c`: Test program covering edge cases of copy-on-write file opens, overwrites, and unlinking.
 - `test_s1.c`: Phase S1 test program validating symlink traversal to Wine library directories.
 - `test_s2_acceptance.sh`: Phase S2 acceptance suite verifying shared machine root folders and read-only user access.

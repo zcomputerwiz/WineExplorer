@@ -23,7 +23,9 @@
 #include "textsetup.h"
 #include "copydirs.h"
 #include "liveuser.h"
+#include "previous.h"
 #include "secureboot.h"
+#include "setuplog.h"
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/mount.h>
@@ -36,6 +38,7 @@
 #include <libgen.h>
 #include <ctype.h>
 #include <errno.h>
+#include <poll.h>
 #include <time.h>
 
 #define MAX_DISKS 8
@@ -49,7 +52,9 @@
 #define GUID_LINUX        "0FC63DAF-8483-4772-8E79-3D69D8477DE4"
 
 /* Setup's start-up step with Vintner Boot; build-iso.sh puts it and the packages on the ISO. */
+#ifndef VINTNER_STEP   /* a test has its own */
 #define VINTNER_STEP "/setup/install-vintner.sh"
+#endif
 
 static bool install_vintner(SetupState *state);
 static SetupStage screen_start_files_failed(SetupState *state);
@@ -1591,7 +1596,7 @@ static void wipe_signatures(const char *dev)
     if (!dev[0]) return;
     wait_for_device(dev);
     char cmd[160];
-    snprintf(cmd, sizeof(cmd), "wipefs -a -q %s >/dev/null 2>&1", dev);
+    snprintf(cmd, sizeof(cmd), "wipefs -a -q %s", dev);
     system(cmd);
 }
 
@@ -1611,11 +1616,146 @@ static void format_fat_partition(const char *dev, bool force, const char *label)
     if (has_vfat && !force) return;
     wipe_signatures(dev);
     char cmd[256];
-    if (label) snprintf(cmd, sizeof(cmd), "mkfs.vfat -F32 -n %s %s >/dev/null 2>&1", label, dev);
-    else snprintf(cmd, sizeof(cmd), "mkfs.vfat -F32 %s >/dev/null 2>&1", dev);
+    if (label) snprintf(cmd, sizeof(cmd), "mkfs.vfat -F32 -n %s %s", label, dev);
+    else snprintf(cmd, sizeof(cmd), "mkfs.vfat -F32 %s", dev);
+    setup_log("Formatting %s (FAT32)", dev);
     if (system(cmd) != 0) {
         sleep(1);
         system(cmd);
+    }
+}
+
+static bool mount_target(const char *dev, const char *dir);
+
+#define EFI_TRY "/run/wex-setup-efi"
+#define COPY_TO "/target/" NEW_SYSTEM_PART   /* until all of it is there: publish_new_system */
+
+static const char *find_layout(void)
+{
+    static const char *const candidates[] = { "/run/live/medium/setup/layout.inf", "/setup/layout.inf", "setupinfs/layout.inf" };
+
+    for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); ++i)
+        if (!access(candidates[i], R_OK)) return candidates[i];
+    return NULL;
+}
+
+/* A message that ends Setup, or (with a way back) one that leads to the list of partitions. */
+static SetupStage screen_cannot(const char *line1, const char *line2, bool back)
+{
+    ui_clear_screen();
+    ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
+    attron(COLOR_PAIR(PAIR_NORMAL));
+    mvprintw(6, 6, "%s", line1);
+    if (line2) mvprintw(7, 6, "%s", line2);
+    mvprintw(9, 6, back ? "To choose another partition or to format this one, press ENTER." : "Setup cannot continue. Press F3 to quit Setup.");
+    attroff(COLOR_PAIR(PAIR_NORMAL));
+    ui_draw_status(back ? "ENTER=Continue  F3=Quit" : "F3=Quit");
+    while (1) {
+        int ch = ui_getch();
+        if (ch == KEY_F(3) || ch == 'q' || ch == 'Q') return STAGE_QUIT;
+        if (back && (ch == 10 || ch == 13 || ch == KEY_ENTER)) return STAGE_PARTITION;
+    }
+}
+
+/* Whether to delete the folder of a system that an earlier Setup has put aside. It can hold somebody's own files, so to keep it is the
+ * default. */
+static bool screen_delete_previous(const PreviousSystem *system, const char *made)
+{
+    ui_clear_screen();
+    ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
+    attron(COLOR_PAIR(PAIR_NORMAL));
+    mvprintw(6, 6, "You asked Setup to delete the folder /%s", system->name);
+    mvprintw(7, 6, "(%lu MB, made on %s).", (unsigned long)system->mb, made);
+    mvprintw(9, 6, "All files in it will be lost for good, also files of your own that");
+    mvprintw(10, 6, "were outside of /home. The files in /home are kept.");
+    mvprintw(12, 8, "- To keep this folder, press ENTER.");
+    mvprintw(14, 8, "- To delete this folder, press L.");
+    attroff(COLOR_PAIR(PAIR_NORMAL));
+    ui_draw_status("ENTER=Keep  L=Delete");
+    while (1) {
+        int ch = ui_getch();
+        if (ch == 'l' || ch == 'L') return true;
+        if (ch == 10 || ch == 13 || ch == KEY_ENTER || ch == 27) return false;
+    }
+}
+
+/* An old system stays on the partition beside the new one: STAGE_COPY when there is room for both, else what there is, and the folders
+ * of earlier systems, which can be deleted one at a time (OS-146). The partition is not mounted before and after. An unattended Setup
+ * deletes nothing: the room is an error then. */
+static SetupStage screen_room_for_two_systems(const SetupState *state)
+{
+    int selection = 0;
+    PreviousSystem systems[8];
+    size_t count = 0;
+
+    while (1) {
+        uint64_t free_mb = 0, need_mb = 0;
+        char line1[128], line2[128], made[8][16];
+        DeleteResult result = DELETE_INCOMPLETE;
+        bool known;
+        int ch = 0;
+
+        /* nothing is written before the choice is made, not even what a cut has left in the journal */
+        mkdir("/target", 0755);
+        system("umount -R /target >/dev/null 2>&1");
+        snprintf(line2, sizeof(line2), "mount -o ro,noload %s /target", state->target_part);
+        if (system(line2) != 0) {
+            snprintf(line1, sizeof(line1), "Setup was unable to mount the target partition: %s", state->target_part);
+            return screen_cannot(line1, NULL, !state->unattended);
+        }
+        /* both can take minutes on a slow disk: this one adds up what an interrupted copy has left */
+        ui_draw_status("Looking at the free space of the partition...");
+        known = room_beside_previous_system("/target", find_layout(), &free_mb, &need_mb);
+        if (known && free_mb < need_mb && !state->unattended) {
+            ui_draw_status("Looking at the folders of earlier systems...");
+            count = list_previous_systems("/target", systems, count, sizeof(systems) / sizeof(systems[0]));
+        }
+        system("umount /target >/dev/null 2>&1");
+        if (!known) return screen_cannot("Setup could not find out how much free space the partition has.", NULL, !state->unattended);
+        if (free_mb >= need_mb) return STAGE_COPY;
+        snprintf(line1, sizeof(line1), "The partition has %lu MB of free space. To keep the old system,", (unsigned long)free_mb);
+        snprintf(line2, sizeof(line2), "Setup needs %lu MB. The old system has not been changed.", (unsigned long)need_mb);
+        if (!count) return screen_cannot(line1, line2, !state->unattended);
+
+        if (selection >= (int)count) selection = 0;
+        for (size_t i = 0; i < count; ++i) {
+            struct tm tm;
+            if (!localtime_r(&systems[i].made, &tm) || !strftime(made[i], sizeof(made[i]), "%Y-%m-%d", &tm)) strcpy(made[i], "?");
+        }
+        ui_clear_screen();
+        ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
+        attron(COLOR_PAIR(PAIR_NORMAL));
+        mvprintw(4, 6, "%s", line1);
+        mvprintw(5, 6, "%s", line2);
+        mvprintw(7, 6, "Systems that an earlier Setup has put aside:");
+        mvprintw(18, 6, "To delete the selected folder, press D.");
+        mvprintw(19, 6, "To choose another partition or to format this one, press ENTER.");
+        attroff(COLOR_PAIR(PAIR_NORMAL));
+        ui_draw_status("D=Delete  ENTER=Continue  F3=Quit");
+        while (ch != 'd' && ch != 'D') {
+            for (int i = 0; i < (int)count; ++i) {
+                attron(COLOR_PAIR(i == selection ? PAIR_HIGHLIGHT : PAIR_NORMAL) | (i == selection ? A_REVERSE : 0));
+                mvprintw(9 + i, 8, " %-22s %8lu MB   %s ", systems[i].name, (unsigned long)systems[i].mb, made[i]);
+                attroff(COLOR_PAIR(i == selection ? PAIR_HIGHLIGHT : PAIR_NORMAL) | (i == selection ? A_REVERSE : 0));
+            }
+            ch = ui_getch();
+            if (ch == KEY_F(3) || ch == 'q' || ch == 'Q') return STAGE_QUIT;
+            if (ch == 10 || ch == 13 || ch == KEY_ENTER) return STAGE_PARTITION;
+            if (ch == KEY_UP && selection > 0) --selection;
+            if (ch == KEY_DOWN && selection + 1 < (int)count) ++selection;
+        }
+        if (!screen_delete_previous(&systems[selection], made[selection])) continue;
+        ui_draw_status("Deleting the folder...");
+        if (mount_target(state->target_part, "/target")) result = delete_previous_system("/target", &systems[selection]);
+        system("umount /target >/dev/null 2>&1");
+        if (result == DELETE_OTHER_FOLDER) {
+            snprintf(line1, sizeof(line1), "The folder /%s is not the one that was listed.", systems[selection].name);
+            return screen_cannot(line1, "Setup has deleted nothing.", true);
+        }
+        if (result != DELETE_DONE) {
+            snprintf(line1, sizeof(line1), "Setup could not delete all files in the folder /%s.", systems[selection].name);
+            return screen_cannot(line1, NULL, true);
+        }
     }
 }
 
@@ -1648,6 +1788,10 @@ SetupStage screen_format(SetupState *state)
     mvprintw(base_y + 8, margin_x, "and then press ENTER.");
     attroff(COLOR_PAIR(PAIR_NORMAL));
 
+    static const char *const kept_text[] = {
+        "The files in /home are kept. The old system is moved to the folder",
+        "previous-system, and its programs have to be installed again.",
+    };
     bool has_ext4 = (strcmp(state->target_fstype, "ext4") == 0);
     const char *options[3];
     int opt_count = 0;
@@ -1655,7 +1799,7 @@ SetupStage screen_format(SetupState *state)
     options[opt_count++] = "Format the partition using the ext4 file system (Quick)";
     options[opt_count++] = "Format the partition using the ext4 file system";
     if (has_ext4) {
-        options[opt_count++] = "Leave the current file system intact (no changes)";
+        options[opt_count++] = "Leave the current file system intact";
     }
 
     int selection = 0;
@@ -1674,6 +1818,12 @@ SetupStage screen_format(SetupState *state)
                 }
             }
 
+            /* what the third choice does (OS-146) */
+            attron(COLOR_PAIR(PAIR_NORMAL));
+            for (size_t i = 0; i < sizeof(kept_text) / sizeof(kept_text[0]); ++i)
+                mvprintw(base_y + 15 + (int)i, margin_x + 2, "%-64s", selection == 2 ? kept_text[i] : "");
+            attroff(COLOR_PAIR(PAIR_NORMAL));
+
             ui_draw_status("ENTER=Continue  ESC=Cancel  F3=Quit");
 
             int ch = ui_getch();
@@ -1682,6 +1832,10 @@ SetupStage screen_format(SetupState *state)
             } else if (ch == KEY_DOWN) {
                 if (selection < opt_count - 1) selection++;
             } else if (ch == 10 || ch == 13 || ch == KEY_ENTER) {
+                if (selection == 2) {
+                    SetupStage stage = screen_room_for_two_systems(state);
+                    if (stage != STAGE_COPY) return stage;
+                }
                 state->format_choice = selection;
                 break;
             } else if (ch == 27) {
@@ -1718,11 +1872,12 @@ SetupStage screen_format(SetupState *state)
         usleep(60000);
     }
 
+    if (state->format_choice != 2) setup_log("Formatting %s (ext4)", state->target_part);
     /* Format according to choice */
     if (state->format_choice == 0) {
         /* Quick ext4 */
         char fmt_root[256];
-        snprintf(fmt_root, sizeof(fmt_root), "mkfs.ext4 -F -q %s >/dev/null 2>&1", state->target_part);
+        snprintf(fmt_root, sizeof(fmt_root), "mkfs.ext4 -F -q %s", state->target_part);
         if (system(fmt_root) != 0) {
             sleep(1);
             system(fmt_root);
@@ -1730,7 +1885,7 @@ SetupStage screen_format(SetupState *state)
     } else if (state->format_choice == 1) {
         /* Full ext4 */
         char fmt_root[256];
-        snprintf(fmt_root, sizeof(fmt_root), "mkfs.ext4 -F %s >/dev/null 2>&1", state->target_part);
+        snprintf(fmt_root, sizeof(fmt_root), "mkfs.ext4 -F -q %s", state->target_part);
         if (system(fmt_root) != 0) {
             sleep(1);
             system(fmt_root);
@@ -1845,7 +2000,7 @@ static bool mount_target(const char *dev, const char *dir)
     char cmd[256];
 
     wait_for_device(dev);
-    snprintf(cmd, sizeof(cmd), "mount %s %s >/dev/null 2>&1", dev, dir);
+    snprintf(cmd, sizeof(cmd), "mount %s %s", dev, dir);
     if (system(cmd) != 0) {
         sleep(1);
         system(cmd);
@@ -1856,17 +2011,10 @@ static bool mount_target(const char *dev, const char *dir)
 
 static SetupStage screen_mount_failed(const char *what, const char *dev)
 {
-    ui_clear_screen();
-    ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
-    attron(COLOR_PAIR(PAIR_NORMAL));
-    mvprintw(6, 6, "Setup was unable to mount the %s: %s", what, dev);
-    mvprintw(8, 6, "Setup cannot continue. Press F3 to quit Setup.");
-    attroff(COLOR_PAIR(PAIR_NORMAL));
-    ui_draw_status("F3=Quit");
-    while (1) {
-        int ch = ui_getch();
-        if (ch == KEY_F(3) || ch == 'q' || ch == 'Q') return STAGE_QUIT;
-    }
+    char line[256];
+
+    snprintf(line, sizeof(line), "Setup was unable to mount the %s: %s", what, dev);
+    return screen_cannot(line, NULL, false);
 }
 
 SetupStage screen_copy(SetupState *state)
@@ -1882,35 +2030,55 @@ SetupStage screen_copy(SetupState *state)
     mvprintw(base_y + 1, margin_x, "This might take several minutes to complete.");
     attroff(COLOR_PAIR(PAIR_NORMAL));
 
+    if (state->format_choice == 2) {
+        SetupStage stage = screen_room_for_two_systems(state);
+        if (stage != STAGE_COPY) return stage;
+    }
     mkdir("/target", 0755);
+    system("umount -R /target >/dev/null 2>&1");   /* of an earlier try: what is mounted in there would move along */
     if (!mount_target(state->target_part, "/target")) return screen_mount_failed("target partition", state->target_part);
 
+    /* The EFI partition is mounted in the new system when that is at its place. Whether it can be is known before anything changes. */
     if (state->is_uefi && state->efi_part[0]) {
-        safe_mkdir_p("/target/boot/efi");
-        /* Without it the start files would go into a folder of the system partition, and the computer would not start. */
-        if (!mount_target(state->efi_part, "/target/boot/efi")) {
+        mkdir(EFI_TRY, 0700);
+        if (!mount_target(state->efi_part, EFI_TRY)) {
             system("umount /target >/dev/null 2>&1");
             return screen_mount_failed("EFI system partition", state->efi_part);
         }
+        system("umount " EFI_TRY " >/dev/null 2>&1");
+    }
+
+    if (state->format_choice == 2) {
+        SetupStage stage = STAGE_COPY;
+        uint64_t free_mb = 0, need_mb = 0;
+
+        /* again: the journal has been read now */
+        if (!room_beside_previous_system("/target", find_layout(), &free_mb, &need_mb) || free_mb < need_mb)
+            stage = screen_cannot("The partition has too little free space to keep the old system.",
+                                  "The old system has not been changed.", !state->unattended);
+        /* their room is counted as free. What cannot be removed goes along with the old system. */
+        if (stage == STAGE_COPY) {
+            remove_old_swapfile("/target");
+            remove_new_system_part("/target");
+        }
+        if (stage == STAGE_COPY && !put_previous_system_aside("/target"))
+            stage = screen_cannot("Setup was unable to move the old system to the folder previous-system.",
+                                  "No file is lost. Setup goes on from here when it is started again.", false);
+        if (stage != STAGE_COPY) {
+            system("umount /target >/dev/null 2>&1");
+            return stage;
+        }
+    }
+    if (!start_new_system("/target")) {
+        system("umount /target >/dev/null 2>&1");
+        return screen_cannot("Setup was unable to write to the target partition.", NULL, false);
     }
 
     ui_draw_centered_progressbar(0, PAIR_PROGRESS);
     ui_draw_status("Reading installation layout...");
 
     /* Read layout.inf */
-    const char *layout_candidates[] = {
-        "/run/live/medium/setup/layout.inf",
-        "/setup/layout.inf",
-        "setupinfs/layout.inf",
-        NULL
-    };
-    const char *layout_path = NULL;
-    for (int i = 0; layout_candidates[i]; ++i) {
-        if (access(layout_candidates[i], R_OK) == 0) {
-            layout_path = layout_candidates[i];
-            break;
-        }
-    }
+    const char *layout_path = find_layout();
 
     uint64_t total_bytes = 0;
     uint64_t copied_bytes = 0;
@@ -1928,7 +2096,7 @@ SetupStage screen_copy(SetupState *state)
     if (layout_path) {
         FILE *lf = fopen(layout_path, "r");
         if (lf) {
-            if (!copy_layout_directories(lf, "", "/target")) {
+            if (!copy_layout_directories(lf, "", COPY_TO)) {
                 fclose(lf);
                 ui_draw_status("Setup could not preserve installation directory ownership and permissions.");
                 sleep(5);
@@ -1983,7 +2151,7 @@ SetupStage screen_copy(SetupState *state)
         for (size_t i = 0; i < file_count; ++i) {
             char src_path[512], dst_path[512];
             snprintf(src_path, sizeof(src_path), "/%s", files[i].rel_path);
-            snprintf(dst_path, sizeof(dst_path), "/target/%s", files[i].rel_path);
+            snprintf(dst_path, sizeof(dst_path), COPY_TO "/%s", files[i].rel_path);
 
             char *tmp_dname = strdup(dst_path);
             if (tmp_dname) {
@@ -2073,7 +2241,7 @@ SetupStage screen_copy(SetupState *state)
                             }
 
                             char dst_link[512];
-                            snprintf(dst_link, sizeof(dst_link), "/target/%s", pk);
+                            snprintf(dst_link, sizeof(dst_link), COPY_TO "/%s", pk);
                             char *tmp_dname = strdup(dst_link);
                             if (tmp_dname) {
                                 safe_mkdir_p(dirname(tmp_dname));
@@ -2097,7 +2265,7 @@ SetupStage screen_copy(SetupState *state)
             int pct = (i * 100) / 10;
             ui_draw_centered_progressbar(pct, PAIR_PROGRESS);
             char cp_cmd[256];
-            snprintf(cp_cmd, sizeof(cp_cmd), "cp -a /%s /target/ 2>/dev/null || true", dirs[i]);
+            snprintf(cp_cmd, sizeof(cp_cmd), "cp -a /%s " COPY_TO "/ 2>/dev/null || true", dirs[i]);
             system(cp_cmd);
         }
     }
@@ -2105,6 +2273,20 @@ SetupStage screen_copy(SetupState *state)
     ui_draw_centered_progressbar(100, PAIR_PROGRESS);
     ui_draw_status("Copying files... (100%)");
     usleep(250000);
+
+    if (!publish_new_system("/target")) {
+        system("umount /target >/dev/null 2>&1");
+        return screen_cannot("Setup was unable to put the new files in their place.",
+                             "The files in /home are kept. Start Setup again to repeat the copy.", false);
+    }
+    if (state->is_uefi && state->efi_part[0]) {
+        safe_mkdir_p("/target/boot/efi");
+        /* Without it the start files would go into a folder of the system partition, and the computer would not start. */
+        if (!mount_target(state->efi_part, "/target/boot/efi")) {
+            system("umount /target >/dev/null 2>&1");
+            return screen_mount_failed("EFI system partition", state->efi_part);
+        }
+    }
 
     return STAGE_INIT;
 }
@@ -2120,6 +2302,7 @@ SetupStage screen_init(SetupState *state)
     attroff(COLOR_PAIR(PAIR_NORMAL));
 
     ui_draw_status("Saving configuration...");
+    setup_log_continue_in(SETUP_LOG_TARGET);
 
     /* Essential dirs */
     mkdir("/target/proc", 0755);
@@ -2263,8 +2446,11 @@ SetupStage screen_init(SetupState *state)
     system("mount --bind /run /target/run 2>/dev/null || true");
 
     /* Purge live packages and live user in chroot */
+    ui_draw_status("Setup is removing the files that only the installation needs...");
     remove_live_account("/target");
-    system("chroot /target /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -c 'dpkg --purge live-boot live-config live-config-systemd live-tools live-boot-doc live-config-doc live-boot-initramfs-tools 2>/dev/null || true'");
+    setup_run("Removing the live system's packages",
+              "chroot /target /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C DEBIAN_FRONTEND=noninteractive "
+              "dpkg --purge live-boot live-config live-config-systemd live-tools live-boot-doc live-config-doc live-boot-initramfs-tools");
 
     /* The install tests (scripts/vmtest.py) mark their QEMU machines with an fw_cfg entry; only then does the
      * installed system get a serial login, which they use to run programs.  Real machines never have it. */
@@ -2286,8 +2472,11 @@ SetupStage screen_init(SetupState *state)
 
     /* 7. Start-up files: Vintner Boot (docs/VINTNER_BOOT.md section 4.2) */
     ui_draw_status("Setup is installing the start-up files...");
+    setup_log("Installing the start-up files (vintner-install.log)");
     if (!install_vintner(state)) {
+        setup_log("The start-up files could not be installed");
         system("umount /target/run /target/sys /target/proc /target/dev/pts /target/dev 2>/dev/null || true");
+        sync();   /* the page names the log, and many will turn the computer off there */
         return screen_start_files_failed(state);
     }
     system("chroot /target /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/systemctl mask plymouth-quit-wait.service 2>/dev/null || true");
@@ -2298,14 +2487,12 @@ SetupStage screen_init(SetupState *state)
     system("umount /target/run /target/sys /target/proc /target/dev/pts /target/dev 2>/dev/null || true");
 
     if (wex_uefi_start_missing("/target/var/log/vintner-install.log")) {
-        FILE *f = fopen("/target/var/log/wineexplorer-setup.log", "a");
-        if (f) {
-            fprintf(f, "Text phase: %s; the reason is in vintner-install.log\n",
-                    state->is_uefi ? "the firmware has no entry for the installed system" : "the installed system starts in BIOS mode only");
-            fclose(f);
-        }
+        setup_log("Text phase: %s; the reason is in vintner-install.log",
+                  state->is_uefi ? "the firmware has no entry for the installed system" : "the installed system starts in BIOS mode only");
         if (!state->unattended) screen_uefi_start_missing(state);
     }
+    ui_draw_status("Saving configuration...");
+    finish_copy("/target");
 
     sleep(1);
     return STAGE_REBOOT;
@@ -2329,6 +2516,37 @@ static void append_vintner_log(const char *msg)
     if (f) {
         fprintf(f, "%s\n", msg);
         fclose(f);
+    }
+}
+
+/* Waits for the start-up step and shows what it says it is doing: a line for each part, through the pipe. */
+static bool wait_for_step(pid_t pid, int from)
+{
+    char line[80];
+    size_t len = 0;
+    int status = 0;
+
+    for (;;) {
+        struct pollfd ready = { .fd = from, .events = POLLIN };   /* -1 after the end: poll only waits */
+
+        if (poll(&ready, 1, 200) > 0) {
+            char buffer[256];
+            ssize_t n = read(from, buffer, sizeof(buffer));
+
+            if (n == 0 || (n < 0 && errno != EINTR)) from = -1;
+            for (ssize_t i = 0; i < n; ++i) {
+                if (buffer[i] == '\n') {
+                    line[len] = '\0';
+                    if (len) ui_draw_status(line);
+                    len = 0;
+                } else if (isprint((unsigned char)buffer[i]) && len + 1 < sizeof(line)) {
+                    line[len++] = buffer[i];
+                }
+            }
+        }
+        pid_t r = waitpid(pid, &status, WNOHANG);
+        if (r == pid) return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+        if (r < 0 && errno != EINTR) return false;
     }
 }
 
@@ -2378,36 +2596,37 @@ static bool install_vintner(SetupState *state)
         NULL
     };
 
+    int said[2];
+    if (pipe2(said, O_CLOEXEC) != 0) said[0] = said[1] = -1;   /* then the status line stays as it is */
     pid_t pid = fork();
     if (pid < 0) {
+        if (said[0] >= 0) { close(said[0]); close(said[1]); }
         cleanup_mok_pw_file();
         append_vintner_log("failed to start install-vintner.sh");
         return false;
     }
     if (pid == 0) {
+        if (said[1] == 3) fcntl(3, F_SETFD, 0);
+        else if (said[1] >= 0) dup2(said[1], 3);
+        if (said[1] >= 0) setenv("WEX_SETUP_STATUS_FD", "3", 1);
         execv(VINTNER_STEP, argv);
         _exit(127);
     }
 
-    int status = 0;
-    pid_t r;
-    while ((r = waitpid(pid, &status, 0)) < 0 && errno == EINTR) {
-    }
+    if (said[1] >= 0) close(said[1]);
+    bool done = wait_for_step(pid, said[0]);
+    if (said[0] >= 0) close(said[0]);
     cleanup_mok_pw_file();
-    return r == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    return done;
 }
 
 /* The start-up files could not be installed (decision D5 in docs/VINTNER_BOOT.md): no fallback to another loader;
  * running Setup again starts over. */
 static SetupStage screen_start_files_failed(SetupState *state)
 {
-    char detail[256] = "";
+    char last[5][WEX_LOG_LINE];
     int cols = (COLS > 0) ? COLS : VGA_COLS;
-    size_t max_w = (cols > 16) ? (size_t)(cols - 12) : 40;
-    if (max_w >= sizeof(detail)) {
-        max_w = sizeof(detail) - 1;
-    }
-    wex_last_meaningful_line("/target/var/log/vintner-install.log", detail, sizeof(detail), max_w);
+    size_t lines = wex_last_meaningful_lines("/target/var/log/vintner-install.log", last, 5, (cols > 16) ? (size_t)(cols - 12) : 40);
 
     ui_clear_screen();
     ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
@@ -2415,19 +2634,19 @@ static SetupStage screen_start_files_failed(SetupState *state)
     mvprintw(6, 6, "Setup could not install the start-up files on %s.", state->target_disk);
     mvprintw(8, 6, "Your computer cannot start from this disk. The details are in");
     mvprintw(9, 6, "/var/log/vintner-install.log on the partition Setup installed to.");
-    if (detail[0]) {
-        mvprintw(11, 6, "Last log message:");
+    int y = 11;
+    if (lines) {
+        mvprintw(y++, 6, "Last log messages:");
         attron(COLOR_PAIR(PAIR_HIGHLIGHT));
-        mvprintw(12, 6, "%s", detail);
+        for (size_t i = 0; i < lines; ++i) mvprintw(y++, 6, "%s", last[i]);
         attron(COLOR_PAIR(PAIR_NORMAL));   /* attroff would leave pair 0 */
-        mvprintw(14, 6, "Setup cannot continue. Press F3 to quit.");
-    } else {
-        mvprintw(11, 6, "Setup cannot continue. Press F3 to quit.");
+        ++y;
     }
+    mvprintw(y, 6, "Setup cannot continue. Press F3 to quit.");
     if (state->secure_boot) {
         /* the request to confirm the key may already be written: MokManager then asks for a password that nobody has seen */
-        mvprintw(16, 6, "If a blue screen (MokManager) appears when the computer starts again,");
-        mvprintw(17, 6, "choose \"Continue boot\".");
+        mvprintw(y + 2, 6, "If a blue screen (MokManager) appears when the computer starts again,");
+        mvprintw(y + 3, 6, "choose \"Continue boot\".");
     }
     attroff(COLOR_PAIR(PAIR_NORMAL));
     ui_draw_status("F3=Quit");
@@ -2592,6 +2811,7 @@ show_password:
         wex_secure_zero(state->mok_password, sizeof(state->mok_password));
     }
 
+    setup_log_continue_in(NULL);   /* the open log would keep the partition busy */
     sync();
     system("umount -R /target 2>/dev/null || true");
     system("eject /dev/cdrom 2>/dev/null || true");

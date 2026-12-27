@@ -33,6 +33,7 @@
 #include <stdarg.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <dirent.h>
 #include <unistd.h>
 #include <pthread.h>
 #include <poll.h>
@@ -1980,6 +1981,56 @@ static BOOL nm_first_wifi( char *path, size_t size )
     return FALSE;
 }
 
+/* a wireless card for which the kernel made no interface: no driver, or one that found no firmware. Adapters at USB do not say
+ * what they are. */
+static BOOL idle_wifi_card( void )
+{
+    static const char devices[] = "/sys/bus/pci/devices";
+    char path[sizeof(devices) + 300], class[16];
+    struct dirent *de;
+    BOOL ret = FALSE;
+    DIR *dir = opendir( devices );
+    FILE *f;
+
+    if (!dir) return FALSE;
+    while (!ret && (de = readdir( dir )))
+    {
+        if (de->d_name[0] == '.') continue;
+        snprintf( path, sizeof(path), "%s/%s/class", devices, de->d_name );
+        if (!(f = fopen( path, "r" ))) continue;
+        ret = fgets( class, sizeof(class), f ) && !strncmp( class, "0x0280", 6 );
+        fclose( f );
+        snprintf( path, sizeof(path), "%s/%s/net", devices, de->d_name );
+        if (!access( path, F_OK )) ret = FALSE;
+    }
+    closedir( dir );
+    return ret;
+}
+
+static NTSTATUS net_wifi_state( void *args )
+{
+    struct net_wifi_state_params *params = args;
+    dbus_bool_t hardware = TRUE, enabled = TRUE, no_firmware = FALSE;
+    struct prop props[] = { { "WirelessHardwareEnabled", DBUS_TYPE_BOOLEAN, &hardware, 0 },
+                            { "WirelessEnabled", DBUS_TYPE_BOOLEAN, &enabled, 0 } };
+    struct prop firmware[] = { { "FirmwareMissing", DBUS_TYPE_BOOLEAN, &no_firmware, 0 } };
+    char dev[128];
+
+    params->state = WEX_WIFI_NONE;
+    if (!load_dbus()) { params->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
+    if ((params->err = get_properties( NM_DEST, NM_PATH, NM_IFACE, props, ARRAYSIZE(props) ))) return STATUS_SUCCESS;
+    if (!nm_first_wifi( dev, sizeof(dev) ))
+    {
+        if (idle_wifi_card()) params->state = WEX_WIFI_NO_DRIVER;
+        return STATUS_SUCCESS;
+    }
+    get_properties( NM_DEST, dev, NM_DEV, firmware, 1 );
+    if (no_firmware) params->state = WEX_WIFI_NO_DRIVER;
+    else if (!hardware) params->state = WEX_WIFI_SWITCH;
+    else params->state = enabled ? WEX_WIFI_READY : WEX_WIFI_OFF;
+    return STATUS_SUCCESS;
+}
+
 struct saved_ssid { unsigned char bytes[64]; int len; };
 static void collect_wifi_ssids( struct saved_ssid **list_out, DWORD *count_out );
 static BOOL has_saved_ssid( const struct saved_ssid *list, DWORD count, const char *ssid, size_t slen );
@@ -2078,6 +2129,18 @@ static BOOL append_str_var( DBusMessageIter *dict, const char *key, const char *
     return TRUE;
 }
 
+static void append_bool_var( DBusMessageIter *dict, const char *key, dbus_bool_t value )
+{
+    DBusMessageIter entry, var;
+
+    p_dbus_message_iter_open_container( dict, DBUS_TYPE_DICT_ENTRY, NULL, &entry );
+    p_dbus_message_iter_append_basic( &entry, DBUS_TYPE_STRING, &key );
+    p_dbus_message_iter_open_container( &entry, DBUS_TYPE_VARIANT, "b", &var );
+    p_dbus_message_iter_append_basic( &var, DBUS_TYPE_BOOLEAN, &value );
+    p_dbus_message_iter_close_container( &entry, &var );
+    p_dbus_message_iter_close_container( dict, &entry );
+}
+
 static void append_bytes_var( DBusMessageIter *dict, const char *key, const char *bytes, int len )
 {
     DBusMessageIter entry, var, arr;
@@ -2105,15 +2168,16 @@ static void end_section( DBusMessageIter *conn, DBusMessageIter *sec_entry, DBus
     p_dbus_message_iter_close_container( conn, sec_entry );
 }
 
-/* The call that makes a profile of a network (with the passphrase when given) and activates it on the Wi-Fi device. */
-static DBusMessage *wifi_message( const char *dev, const char *ssid, const char *passphrase, BOOL sae )
+/* The call that makes a profile of a network (with the passphrase when given) and activates it on the Wi-Fi device. The profile
+ * is not on the disk, and gone when the attempt fails, whoever is still there to see it; save_profile keeps it. */
+static DBusMessage *wifi_message( const char *dev, const char *ssid, const char *passphrase, DWORD flags )
 {
     DBusMessage *msg;
-    DBusMessageIter it, conn, se, sd;
+    DBusMessageIter it, conn, se, sd, options;
     const char *any = "/";
 
     if (!valid_utf8( ssid ) || !valid_utf8( passphrase )) return NULL;
-    msg = p_dbus_message_new_method_call( NM_DEST, NM_PATH, NM_IFACE, "AddAndActivateConnection" );
+    msg = p_dbus_message_new_method_call( NM_DEST, NM_PATH, NM_IFACE, "AddAndActivateConnection2" );
     if (!msg) return NULL;
     p_dbus_message_iter_init_append( msg, &it );
     p_dbus_message_iter_open_container( &it, DBUS_TYPE_ARRAY, "{sa{sv}}", &conn );
@@ -2125,18 +2189,22 @@ static DBusMessage *wifi_message( const char *dev, const char *ssid, const char 
 
     begin_section( &conn, &se, &sd, "802-11-wireless" );
     append_bytes_var( &sd, "ssid", ssid, (int)strlen( ssid ) );
+    if (flags & WEX_WIFI_JOIN_HIDDEN) append_bool_var( &sd, "hidden", TRUE );
     end_section( &conn, &se, &sd );
 
     if (passphrase[0])
     {
         begin_section( &conn, &se, &sd, "802-11-wireless-security" );
-        append_str_var( &sd, "key-mgmt", sae ? "sae" : "wpa-psk" );
+        append_str_var( &sd, "key-mgmt", flags & WEX_WIFI_JOIN_SAE ? "sae" : "wpa-psk" );
         append_str_var( &sd, "psk", passphrase );
         end_section( &conn, &se, &sd );
     }
     p_dbus_message_iter_close_container( &it, &conn );
     p_dbus_message_iter_append_basic( &it, DBUS_TYPE_OBJECT_PATH, &dev );
     p_dbus_message_iter_append_basic( &it, DBUS_TYPE_OBJECT_PATH, &any );
+    p_dbus_message_iter_open_container( &it, DBUS_TYPE_ARRAY, "{sv}", &options );
+    append_str_var( &options, "persist", "volatile" );
+    p_dbus_message_iter_close_container( &it, &options );
     return msg;
 }
 
@@ -2223,6 +2291,7 @@ static NTSTATUS net_enable( void *args )
 #define NM_REASON_USER_REQUESTED 39 /* NMDeviceStateReason */
 #define NM_FLAGS_NOT_A_PERSONS 0xe  /* NMSettingsConnectionFlags: made by NetworkManager, volatile, external */
 #define NM_UPDATE2_TO_DISK 1
+#define NM_UPDATE2_IN_MEMORY 2
 #define NM_WAIT 90000               /* milliseconds a connection may take: DHCP alone has 45 seconds */
 
 /* the reply of a call without arguments, NULL when it fails */
@@ -3284,12 +3353,15 @@ static void append_section( DBusMessageIter *conn, const char *name, DBusMessage
 }
 
 /* Writes a changed profile: NetworkManager wants all of its settings, so the others are given back as they were. GetSettings
- * leaves the passwords out, and Update2 keeps those it has when it gets none. */
+ * leaves the passwords out, and Update2 keeps those it has when it gets none. A changed key is on trial: it is in
+ * NetworkManager's memory only, and the disk keeps the old one until save_profile, also when this program or the computer stops.
+ * NetworkManager itself goes on with it after an attempt that was cut off, until the next restart. The old key that GetSecrets
+ * gives can therefore be one that never worked, or be missing: a failed attempt puts it back in memory, never on the disk. */
 static DWORD update_profile( const char *path, const struct nm_change *change, char *message, size_t size )
 {
     DBusMessage *old = nm_reply( path, NM_CONN, "GetSettings" ), *msg;
     DBusMessageIter it, conn, from, sections, entry, args;
-    dbus_uint32_t flags = NM_UPDATE2_TO_DISK;
+    dbus_uint32_t flags = change->psk || change->clear_psk ? NM_UPDATE2_IN_MEMORY : NM_UPDATE2_TO_DISK;
     BOOL has_ip4 = FALSE, has_ip6 = FALSE, has_sec = FALSE;
     const char *name;
     DWORD err;
@@ -3322,6 +3394,26 @@ static DWORD update_profile( const char *path, const struct nm_change *change, c
     err = call_bus( msg, NULL, message, size );
     p_dbus_message_unref( msg );
     p_dbus_message_unref( old );
+    return err;
+}
+
+/* Puts a profile on the disk as NetworkManager has it in its memory. */
+static DWORD save_profile( const char *path, char *message, size_t size )
+{
+    DBusMessage *msg = p_dbus_message_new_method_call( NM_DEST, path, NM_CONN, "Update2" );
+    dbus_uint32_t flags = NM_UPDATE2_TO_DISK;
+    DBusMessageIter it, none;
+    DWORD err;
+
+    if (!msg) return ERROR_NOT_ENOUGH_MEMORY;
+    p_dbus_message_iter_init_append( msg, &it );
+    p_dbus_message_iter_open_container( &it, DBUS_TYPE_ARRAY, "{sa{sv}}", &none );
+    p_dbus_message_iter_close_container( &it, &none );
+    p_dbus_message_iter_append_basic( &it, DBUS_TYPE_UINT32, &flags );
+    p_dbus_message_iter_open_container( &it, DBUS_TYPE_ARRAY, "{sv}", &none );
+    p_dbus_message_iter_close_container( &it, &none );
+    err = call_bus( msg, NULL, message, size );
+    p_dbus_message_unref( msg );
     return err;
 }
 
@@ -3856,6 +3948,55 @@ static DWORD check_and_backup_wifi_sec( const char *path, struct wifi_sec_backup
     return ERROR_SUCCESS;
 }
 
+/* A network with WPA3 refuses a wrong password before it lets the computer in. NetworkManager (seen with 1.52.1) has no reason
+ * for that: it tries for 25 seconds and says that the network was not found. It was, when a scan has seen it since the first
+ * try (since, in seconds of CLOCK_BOOTTIME); the list alone does not say so, it keeps a network that is gone for minutes.
+ * A weak signal and a network that refuses for another reason (too many computers) look the same: WEX_NET_FAIL_UNSURE. */
+static BOOL wifi_with_sae_seen( const char *dev, const char *wanted, int since )
+{
+    DBusMessage *msg = p_dbus_message_new_method_call( NM_DEST, dev, NM_WIFI, "GetAllAccessPoints" ), *reply;
+    DBusMessageIter it, arr;
+    BOOL found = FALSE;
+    DWORD err;
+
+    if (!msg) return FALSE;
+    err = call_system( msg, &reply );
+    p_dbus_message_unref( msg );
+    if (err) return FALSE;
+    if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_ARRAY)
+        for (p_dbus_message_iter_recurse( &it, &arr ); !found && p_dbus_message_iter_get_arg_type( &arr ) == DBUS_TYPE_OBJECT_PATH;
+             p_dbus_message_iter_next( &arr ))
+        {
+            const char *path;
+            char ssid[64] = "";
+            dbus_uint32_t rsn = 0;
+            int seen = -1;
+            struct prop ap[] = { { "Ssid", DBUS_TYPE_ARRAY, ssid, sizeof(ssid) }, { "RsnFlags", DBUS_TYPE_UINT32, &rsn, 0 },
+                                 { "LastSeen", DBUS_TYPE_INT32, &seen, 0 } };
+
+            p_dbus_message_iter_get_basic( &arr, &path );
+            found = !get_properties( NM_DEST, path, NM_AP, ap, ARRAYSIZE(ap) ) && (rsn & SEC_SAE) && seen >= since &&
+                    !strcmp( ssid, wanted );
+        }
+    p_dbus_message_unref( reply );
+    return found;
+}
+
+/* activate_and_wait for the wireless network ssid; profile is NULL for a saved one, which may have a password */
+static DWORD activate_wifi_and_wait( DBusMessage *msg, const char *dev, char *profile, size_t profile_size,
+                                     struct net_join_wifi_params *params )
+{
+    struct timespec start;
+    DWORD err;
+
+    clock_gettime( CLOCK_BOOTTIME, &start );
+    err = activate_and_wait( msg, dev, profile, profile_size, &params->reason, params->message, sizeof(params->message) );
+    if (err && params->reason == WEX_NET_FAIL_NOT_FOUND && (params->passphrase[0] || !profile) &&
+        wifi_with_sae_seen( dev, params->ssid, start.tv_sec ))
+        params->reason = WEX_NET_FAIL_KEY | WEX_NET_FAIL_UNSURE;
+    return err;
+}
+
 static NTSTATUS net_join_wifi( void *args )
 {
     struct net_join_wifi_params *params = args;
@@ -3871,7 +4012,7 @@ static NTSTATUS net_join_wifi( void *args )
     params->reason = WEX_NET_FAIL_OTHER;
     if (!load_dbus() || !nm_first_wifi( dev, sizeof(dev) )) params->err = ERROR_NOT_SUPPORTED;
     else if (!valid_utf8( params->ssid ) || !valid_utf8( params->passphrase ) ||
-             !valid_wifi_credentials( params->ssid, params->passphrase, params->sae, params->message, sizeof(params->message) ))
+             !valid_wifi_credentials( params->ssid, params->passphrase, params->flags & WEX_WIFI_JOIN_SAE, params->message, sizeof(params->message) ))
         params->err = ERROR_INVALID_PARAMETER;
     else if (find_wifi_profile( params->ssid, saved, sizeof(saved) ))
     {
@@ -3884,7 +4025,7 @@ static NTSTATUS net_join_wifi( void *args )
             {
                 dbus_uint32_t psk_flags = 0;
                 struct nm_change change = { NULL, NULL, NULL, params->passphrase, FALSE,
-                                            params->sae ? "sae" : "wpa-psk", &psk_flags };
+                                            params->flags & WEX_WIFI_JOIN_SAE ? "sae" : "wpa-psk", &psk_flags };
                 params->err = update_profile( saved, &change, params->message, sizeof(params->message) );
                 updated = !params->err;
             }
@@ -3899,9 +4040,10 @@ static NTSTATUS net_join_wifi( void *args )
             {
                 p_dbus_message_append_args( msg, DBUS_TYPE_OBJECT_PATH, &conn, DBUS_TYPE_OBJECT_PATH, &device,
                                             DBUS_TYPE_OBJECT_PATH, &none, DBUS_TYPE_INVALID );
-                params->err = activate_and_wait( msg, dev, NULL, 0, &params->reason, params->message, sizeof(params->message) );
+                params->err = activate_wifi_and_wait( msg, dev, NULL, 0, params );
                 p_dbus_message_unref( msg );
             }
+            if (!params->err && updated) params->err = save_profile( saved, params->message, sizeof(params->message) );
             if (params->err && updated)
             {
                 BOOL restore_psk = backup.has_psk;
@@ -3945,12 +4087,13 @@ static NTSTATUS net_join_wifi( void *args )
     }
     else
     {
-        msg = wifi_message( dev, params->ssid, params->passphrase, params->sae );
+        msg = wifi_message( dev, params->ssid, params->passphrase, params->flags );
         if (!msg) params->err = ERROR_NOT_ENOUGH_MEMORY;
         else
         {
-            params->err = activate_and_wait( msg, dev, profile, sizeof(profile), &params->reason, params->message, sizeof(params->message) );
+            params->err = activate_wifi_and_wait( msg, dev, profile, sizeof(profile), params );
             p_dbus_message_unref( msg );
+            if (!params->err) params->err = save_profile( profile, params->message, sizeof(params->message) );
             /* the profile was made for this attempt: one with a wrong key would be tried again and again */
             if (params->err && profile[0]) nm_call_path( profile, NM_CONN, "Delete" );
         }
@@ -4605,6 +4748,7 @@ STUB( net_set_ip, struct net_set_ip_params )
 STUB( net_action, struct net_action_params )
 STUB( net_rename, struct net_rename_params )
 STUB( net_join_wifi, struct net_join_wifi_params )
+STUB( net_wifi_state, struct net_wifi_state_params )
 STUB( dns_flush, struct dns_flush_params )
 STUB( users_list, struct users_list_params )
 STUB( locale_set, struct locale_set_params )

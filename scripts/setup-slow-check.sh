@@ -7,6 +7,7 @@
 #   change:  the same with Cancel: the wizard, where the same name is still free
 #   taken:   an account that is not Setup's own is left alone
 #   cut:     a useradd that was ended in the middle (a power cut), then what wex-oobe.sh does first: account and home are gone
+#   kept:    the same, where the home was there before the account: it stays
 #   setup:   setup.exe's computer name, Administrator password and time zone: answers that come too late, then a refusal: a message,
 #            Retry for the one, Cancel for the other; and unattended, where it goes on without a question
 #   components: the components' coordinator starts after the page is there, and then loses ten answers during a download
@@ -31,6 +32,9 @@ for bits in 64 32; do
 done
 cp -a /etc "$OUT/etc" && mount --bind "$OUT/etc" /etc && mount --bind "$OUT/home" /home || { echo "FAIL no private /etc and /home"; exit 1; }
 mkdir -p "$OUT/log" && mount --bind "$OUT/log" /var/log
+# a computer with the Wayland session
+mkdir -p "$OUT/share/new/wayland-sessions" "$OUT/share/work"; cp "$SELF_DIR/wine-explorer-wayland.desktop" "$OUT/share/new/wayland-sessions/"
+mount -t overlay overlay -o "lowerdir=/usr/share,upperdir=$OUT/share/new,workdir=$OUT/share/work" /usr/share
 export WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" TZ=UTC LC_ALL=C.UTF-8
 unset WAYLAND_DISPLAY DISPLAY XDG_SESSION_ID XDG_RUNTIME_DIR
 
@@ -83,14 +87,20 @@ for BIT in ${BITS:-64 32}; do
     begin late "$ANSWERS"; echo "${LATE:-4}" >"$LOG.late"; [ -z "$REAL" ] || : >"$LOG.quiet"; serve; oobe; finished $((4 * ${LATE:-4} + 120))
     is "late$BIT: one account is made" '[ "$(grep -c "\"CreateUser\"" "$LOG")" = 1 ]'
 
-    begin refused "$ANSWERS"; echo SetPassword >"$LOG.fail"; serve; oobe
+    begin refused "$ANSWERS"; echo SetPassword >"$LOG.fail"; mkdir -p /home/anna; serve; oobe
     drive "a message" shows:"Setup could not finish the account for Anna"
     is "refused$BIT: Setup is not finished" '[ -f $SETUP/stage ] && [ ! -f $SETUP/stage-oobe-done ] && kill -0 $OOBEPID'
+    is "refused$BIT: a home that was there before is noted" 'grep -qx "anna:kept" $SETUP/accounts-begun'; rm -rf /home/anna
     rm "$LOG.fail"; drive "Retry" box:4="Click Retry to try again"; finished
 
-    begin change "$ANSWERS"; echo SetPassword >"$LOG.fail"; serve; oobe
+    begin change "$ANSWERS"; echo SetPassword >"$LOG.fail"; serve; mkdir /previous-system.2 /previous-system.11 /previous-system.part || exit 1; oobe
     drive "Cancel, and the wizard with the same name" box:2="could not finish" click:12324 click:12324 click:12324 click:12324 value:1031=Anna click:12324 \
-        text:1041=$PASSWORD text:1042=$PASSWORD click:12324 shows:"anna (Anna)" click:12325 box:2="could not finish" shows:"anna (Anna)"
+        text:1041=$PASSWORD text:1042=$PASSWORD click:12324 shows:"anna (Anna)" click:12325 box:2="could not finish" shows:"anna (Anna)" shows:"click Finish"
+    drive "Wayland is named a preview" shows:"session with Wayland, which the logon screen offers in its list, is a preview"; import -window root "$OUT/finish$BIT.png"
+    drive "where the old systems are" shows:"The old systems are in /previous-system.2 and /previous-system.11, old user settings in .wine.backup folders."
+    rmdir /previous-system.2 /previous-system.11 /previous-system.part
+    drive "Back to the name" click:12323 click:12323 value:1031=Anna click:12324 text:1041=$PASSWORD text:1042=$PASSWORD click:12324 shows:"anna (Anna)"
+    is "change$BIT: a new home is no old one" 'grep -qx "anna:" $SETUP/accounts-begun'
     is "change$BIT: Setup is not finished" '[ -f $SETUP/stage ] && [ ! -f $SETUP/stage-oobe-done ] && kill -0 $OOBEPID'
     rm "$LOG.fail"; drive "Finish again" click:12325; finished
     is "change$BIT: the finished account is noted" '[ "$(cat $SETUP/accounts-finished)" = anna: ]'
@@ -151,7 +161,8 @@ is "cut: a missing line in the shadow file too" 'grep -q "^bert:" /etc/shadow'
 is "cut: no other account" 'grep -q "^daemon:" /etc/passwd && grep -q "^nobody:" /etc/passwd && ! grep -q "anna9\|daemon\|nobody" "$OUT/cut.txt"'
 is "cut: the names stay noted, so that OOBE completes the same accounts" 'grep -qx "anna:" $SETUP/accounts-begun'
 # a name that was given up for another one, and one that OOBE has finished
-drop() { ( export WEX_LIB_DIR=$SELF_DIR/lib; . "$SELF_DIR/../installer/scripts/wex-setup-common.sh"; wex_setup_drop_unfinished ); }
+install -m 755 "$SELF_DIR/wex-home-handover.py" "$OUT/handover"
+drop() { ( export WEX_LIB_DIR=$SELF_DIR/lib WEX_HOME_HANDOVER=$OUT/handover; . "$SELF_DIR/../installer/scripts/wex-setup-common.sh"; wex_setup_drop_unfinished ); }
 drop; is "given up: without the list of the finished ones nobody goes" 'grep -q "^bert:" /etc/passwd && grep -q "^anna:" /etc/passwd'
 printf 'nobody-here:\r\n' >$SETUP/accounts-finished; drop 2>/dev/null
 is "given up: a list that names no account that is there takes nobody away" 'grep -q "^bert:" /etc/passwd && grep -q "^anna:" /etc/passwd'
@@ -160,6 +171,7 @@ drop; is "given up: what oobe.exe has finished stays (its own two files)" 'grep 
 cp "$OUT/begun.all" $SETUP/accounts-begun
 printf 'anna:\r\n' >$SETUP/accounts-finished; drop >"$OUT/drop.txt" 2>&1
 is "given up: the account goes, its folder and the others stay" '! grep -q "^bert:" /etc/passwd && [ -d /home/bert/.wine ] && grep -q "^anna:" /etc/passwd && grep -q "^anna9:" /etc/passwd && grep -q "^daemon:" /etc/passwd'
+is "given up: its folder is closed, no other account gets it with the number" '[ "$(stat -c "%u %a" /home/bert)" = "0 700" ]'
 mend >"$OUT/cut2.txt" 2>&1; is "cut: a second time changes nothing" '[ "$(ls -d /home/anna/.wine.backup-* | wc -l)" = 1 ] && [ "$(cat /home/anna/letter.txt)" = "a letter" ]'
 
 if [ $FAIL = 0 ]; then echo "PASS slow Setup"; else echo "FAIL slow Setup ($OUT)"; exit 1; fi

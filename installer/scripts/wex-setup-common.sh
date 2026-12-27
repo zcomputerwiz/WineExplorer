@@ -199,6 +199,8 @@ wex_setup_drop_unfinished() {
         IFS=: read -r _ _ uid _ _ home _ < <(getent passwd "$name") || continue
         [[ "$uid" =~ ^[0-9]+$ ]] && [ "$uid" -ge 1000 ] && [ "$uid" -lt 60000 ] && [ "$home" = "/home/$name" ] || continue
         echo "The account $name was begun and given up for another one: it goes."
+        # (its folder waits closed for an account of that name: the number can be the next account's)
+        ! [ -x "${WEX_HOME_HANDOVER:-/usr/local/sbin/wex-home-handover}" ] || "${WEX_HOME_HANDOVER:-/usr/local/sbin/wex-home-handover}" --take-back "$name" || true
         userdel -f "$name" 2>/dev/null || true
         rm -f -- "/var/lib/AccountsService/users/$name"
     done < "$dir/accounts-begun"

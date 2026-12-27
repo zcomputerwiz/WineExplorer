@@ -191,10 +191,11 @@ mount -o ro "${NBD}p2" "$STATE/check-esp"
 mount -o ro "${NBD}p3" "$STATE/check-bootstorage"
 python3 "$HERE/check-vintner.py" --secure-boot --layout profiles "$ROOT" "$STATE/check-bootstorage" "$STATE/check-esp" \
     || fail "Vintner Boot checks failed"
-cp "$ROOT/var/log/vintner-install.log" "$STATE/" 2>/dev/null || true
-if [ -f "$ROOT/var/log/vintner-install.log" ] && grep -qF -f "$MOK_PW_FILE" "$ROOT/var/log/vintner-install.log"; then
-    fail "MOK password leaked into vintner-install.log"
-fi
+for log in vintner-install.log wineexplorer-setup.log; do
+    [ -f "$ROOT/var/log/$log" ] || fail "no $log on the installed system"
+    cp "$ROOT/var/log/$log" "$STATE/"
+    if grep -qF -f "$MOK_PW_FILE" "$ROOT/var/log/$log"; then fail "MOK password leaked into $log"; fi
+done
 python3 "$HERE/check-lightdm.py" "$ROOT" wineuser || fail "installed display manager checks failed"
 umount "$STATE/check-esp" "$STATE/check-bootstorage" "$STATE/check-root"
 MOUNTED=false
