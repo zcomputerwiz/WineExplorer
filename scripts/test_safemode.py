@@ -879,9 +879,10 @@ class TestLastGood(TempDirTest):
         self.system_reg.write_text(self.REG.format(software=software, control=control, start=start),
                                    encoding="ascii")
 
-    def lastgood(self, command):
+    def lastgood(self, command, **settings):
         env = {"PATH": os.environ["PATH"], "WEX_LASTGOOD_MACHINE": str(self.machine),
                "WEX_LASTGOOD_DIR": str(self.state)}
+        env.update(settings)
         return subprocess.run(["sh", str(LASTGOOD), command], env=env, capture_output=True, text=True, timeout=30)
 
     def test_save_copies_the_control_set_only(self):
@@ -916,6 +917,74 @@ class TestLastGood(TempDirTest):
         # no lock file (no server has used the machine root): no wait
         lock.unlink()
         self.assertEqual(self.lastgood("save").returncode, 0)
+
+    def held_lock(self):
+        """The registry's lock, held by another program until the test ends."""
+        lock = self.machine / ".reg.lock"
+        lock.touch()
+        holder = subprocess.Popen(["flock", "-x", str(lock), "-c", "echo held; exec sleep 60"], stdout=subprocess.PIPE,
+                                  text=True, start_new_session=True)
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.stdout.close)
+        self.addCleanup(os.killpg, holder.pid, 9)
+        self.assertEqual(holder.stdout.readline(), "held\n")
+
+    def without_waiting(self):
+        """A PATH whose flock waits one second at most, whatever it is told: the script's own limits are minutes. It
+        notes the limits it was given."""
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        self.limits = self.tmp / "limits"
+        self.limits.unlink(missing_ok=True)
+        (bin_dir / "flock").write_text(f'#!/bin/sh\necho "$1 $3" >> "{self.limits}"\nexec {shutil.which("flock")} "$1" -w 1 "$4"\n',
+                                       encoding="ascii")
+        (bin_dir / "flock").chmod(0o755)
+        return {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
+
+    def test_a_save_without_the_lock_is_left_out(self):
+        self.write_reg(control="earlier")
+        self.assertEqual(self.lastgood("save").returncode, 0)
+        before = (self.state / "controlset.reg").read_bytes()
+        self.write_reg(control="half written")
+        self.held_lock()
+        result = self.lastgood("save", **self.without_waiting())
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the control set is not saved this time: the machine registry stayed locked", result.stdout)
+        self.assertEqual((self.state / "controlset.reg").read_bytes(), before, "the earlier copy stays")
+        self.assertEqual([p.name for p in self.state.iterdir()], ["controlset.reg"], "no temporary file left")
+
+    def test_a_restore_without_the_lock_is_refused(self):
+        self.write_reg(control="good")
+        self.lastgood("save")
+        self.write_reg(control="bad")
+        before = self.system_reg.read_bytes()
+        self.held_lock()
+        path = self.without_waiting()
+        result = self.lastgood("restore", **path)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the control set is not put back: the machine registry stayed locked", result.stdout)
+        self.assertEqual(self.system_reg.read_bytes(), before)
+        self.assertFalse((self.state / "failed-controlset.reg").exists())
+        # it had waited longer than a save does
+        self.lastgood("save", **path)
+        waits = dict(line.split() for line in self.limits.read_text(encoding="ascii").splitlines())
+        self.assertGreater(int(waits["-x"]), int(waits["-s"]))
+
+    def test_a_lock_that_cannot_be_taken_is_not_a_free_one(self):
+        """flock fails for another reason than the time (no flock, a file system without locks)."""
+        self.write_reg(control="good")
+        self.lastgood("save")
+        self.write_reg(control="bad")
+        (self.machine / ".reg.lock").touch()
+        path = self.without_waiting()
+        (self.tmp / "bin/flock").write_text("#!/bin/sh\nexit 71\n", encoding="ascii")
+        saved, now = (self.state / "controlset.reg").read_bytes(), self.system_reg.read_bytes()
+        for command in ("save", "restore"):
+            result = self.lastgood(command, **path)
+            self.assertNotEqual(result.returncode, 0, command)
+            self.assertIn("could not be locked (flock: status 71)", result.stdout)
+        self.assertEqual((self.state / "controlset.reg").read_bytes(), saved)
+        self.assertEqual(self.system_reg.read_bytes(), now)
 
     def test_restore_puts_the_control_set_back_and_keeps_the_rest(self):
         self.write_reg()

@@ -321,6 +321,9 @@ programs, user settings and files stay as they are. WineExplorer does the same w
   control set's keys, keeps every other key (`Software` included), and keeps the replaced keys as
   `failed-controlset.reg`. The new file is a copy of the old one (owner, mode and ACLs) renamed over it, so the
   prefixes' links to it stay valid. If the restore fails, the menu starts normally.
+- **The lock:** where the machine root has a `.reg.lock` (from before R4c), both take it, and neither goes on without it
+  (since 2026-12-26). A save that does not get it within 2 minutes is left out, with a line in the journal, and the copy
+  of the earlier start stays. A restore waits 10 minutes and then refuses.
 - **The previous good generation.** With Vintner Boot the kernel and initramfs are part of the last known good
   configuration too. Before drawing, the menu reads `vintner status --json` (Vintner Boot 4.5, its
   `docs/status.md`). This boot's generation may be newer than the newest `GOOD` one, which means it has not
