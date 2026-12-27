@@ -114,7 +114,7 @@ BEGIN
     LTEXT "Debian GNU/Linux with WineExplorer is now fully configured.", IDC_STATIC, 15, 32, 287, 10
     LTEXT "", IDC_FINISH_SUMMARY, 15, 46, 287, 50
     LTEXT "You can install or manage optional components anytime from Start Menu -> Administrative Tools -> Windows Components.", IDC_STATIC, 15, 100, 287, 18
-    LTEXT "To finish Setup and begin using your computer, click Finish.", IDC_STATIC, 15, 122, 287, 14
+    LTEXT "To finish Setup and begin using your computer, click Finish.", IDC_FINISH_NOTE, 15, 122, 287, 18
 END
 
 IDD_OOBE_TERMS DIALOGEX 0, 0, 300, 200

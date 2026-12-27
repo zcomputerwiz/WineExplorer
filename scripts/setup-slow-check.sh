@@ -80,7 +80,8 @@ finished() {   # the installation is finished, with the account complete
 PASSWORD=S3cret-word
 ANSWERS="User1=Anna\r\nUser1Password=$PASSWORD\r\n"
 for BIT in ${BITS:-64 32}; do
-    begin late "$ANSWERS"; echo "${LATE:-4}" >"$LOG.late"; [ -z "$REAL" ] || : >"$LOG.quiet"; serve; oobe; finished $((4 * ${LATE:-4} + 120))
+    begin late "$ANSWERS"; echo "${LATE:-4}" >"$LOG.late"; [ -z "$REAL" ] || : >"$LOG.quiet"; serve; oobe
+    till 80 'grep -q "Creating user" /var/log/wineexplorer-oobe.log'; sleep 1; import -window root "$OUT/creating-unattended$BIT.png"; finished $((4 * ${LATE:-4} + 120))
     is "late$BIT: one account is made" '[ "$(grep -c "\"CreateUser\"" "$LOG")" = 1 ]'
 
     begin refused "$ANSWERS"; echo SetPassword >"$LOG.fail"; serve; oobe
@@ -90,9 +91,11 @@ for BIT in ${BITS:-64 32}; do
 
     begin change "$ANSWERS"; echo SetPassword >"$LOG.fail"; serve; oobe
     drive "Cancel, and the wizard with the same name" box:2="could not finish" click:12324 click:12324 click:12324 click:12324 value:1031=Anna click:12324 \
-        text:1041=$PASSWORD text:1042=$PASSWORD click:12324 shows:"anna (Anna)" click:12325 box:2="could not finish" shows:"anna (Anna)"
+        text:1041=$PASSWORD text:1042=$PASSWORD click:12324 shows:"anna (Anna)" click:12325 box:2="could not finish" shows:"anna (Anna)" shows:"click Finish"
+    drive "Back to the name" click:12323 click:12323 value:1031=Anna click:12324 text:1041=$PASSWORD text:1042=$PASSWORD click:12324 shows:"anna (Anna)"
     is "change$BIT: Setup is not finished" '[ -f $SETUP/stage ] && [ ! -f $SETUP/stage-oobe-done ] && kill -0 $OOBEPID'
-    rm "$LOG.fail"; drive "Finish again" click:12325; finished
+    rm "$LOG.fail"; : >"$LOG.slow"; drive "Finish again, and it says what it does" click:12325 shows:"Setup is creating the accounts"
+    import -window root "$OUT/creating$BIT.png"; finished
     is "change$BIT: one account is made" '[ "$(grep -c "\"CreateUser\"" "$LOG")" = 1 ]'
 
     begin taken "$ANSWERS"; echo 'anna:x:50001:50001::/home/anna:/bin/sh' >>/etc/passwd; serve FAKE_EXTRA=anna:50001; oobe; finished

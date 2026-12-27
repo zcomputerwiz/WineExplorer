@@ -197,6 +197,26 @@ static DWORD ProvisionUser(const UserAccount *u, bool autologin)
     return err;
 }
 
+static const char *g_background_note;   /* a line below the background's title */
+
+/* While the accounts are made this thread paints nothing and takes no clicks, for minutes on a slow computer: the last page says so, or
+ * the background in an unattended installation. Without its buttons the page cannot be finished twice. */
+static void ShowCreating(HWND hwnd, bool on)
+{
+    static const char creating[] = "Setup is creating the accounts. This can take several minutes on a slow computer.";
+
+    if (GetDlgItem(hwnd, IDC_FINISH_NOTE)) {
+        SetDlgItemTextA(hwnd, IDC_FINISH_NOTE, on ? creating : "To finish Setup and begin using your computer, click Finish.");
+        /* (off: something could not be done, and Back leads to the names and passwords) */
+        SendMessageA(GetParent(hwnd), PSM_SETWIZBUTTONS, 0, (LPARAM)(on ? 0 : PSWIZB_BACK | PSWIZB_FINISH));
+        hwnd = GetParent(hwnd);
+    }
+    else g_background_note = on ? creating : NULL;
+    RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+    /* Wine puts what was drawn on the screen when the thread waits for messages, and it does not for a while */
+    MsgWaitForMultipleObjects(0, NULL, FALSE, 0, 0);
+}
+
 /* False: an account could not be completed, and the person wants to change something. Setup stays unfinished until all are. */
 static bool ProvisionUsers(HWND hwnd)
 {
@@ -206,6 +226,7 @@ static bool ProvisionUsers(HWND hwnd)
     HCURSOR cursor = SetCursor(LoadCursorA(NULL, (LPCSTR)IDC_WAIT));
 
     LogOobe("Provisioning user accounts via AccountsService...");
+    ShowCreating(hwnd, true);
 
     /* Automatic logon only for a single account without a password (as XP did). AccountsService writes LightDM's setting; the
      * session is WineExplorer for everyone. */
@@ -230,9 +251,11 @@ static bool ProvisionUsers(HWND hwnd)
                      u->real_name[0] ? u->real_name : u->name, err);
             MultiByteToWideChar(CP_UTF8, 0, message, -1, text, ARRAYSIZE(text));
             if (MessageBoxW(hwnd, text, L"Welcome", MB_RETRYCANCEL | MB_ICONERROR) != IDRETRY) {
+                ShowCreating(hwnd, false);
                 SetCursor(cursor);
                 return false;
             }
+            ShowCreating(hwnd, true);   /* (the message covered it) */
             SetCursor(LoadCursorA(NULL, (LPCSTR)IDC_WAIT));
         }
         snprintf(logmsg, sizeof(logmsg), "The account '%s' is complete.", u->name);
@@ -291,6 +314,15 @@ static LRESULT CALLBACK BackgroundWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, L
             TextOutA(hdc, 40, 30, "Welcome to Debian GNU/Linux with WineExplorer", 45);
             SelectObject(hdc, hOld);
             DeleteObject(hFont);
+            if (g_background_note) {
+                hFont = CreateFontA(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                                    DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                    DEFAULT_QUALITY, DEFAULT_PITCH | FF_SWISS, "Tahoma");
+                hOld = SelectObject(hdc, hFont);
+                TextOutA(hdc, 40, 70, g_background_note, strlen(g_background_note));
+                SelectObject(hdc, hOld);
+                DeleteObject(hFont);
+            }
 
             EndPaint(hwnd, &ps);
             return 0;

@@ -67,5 +67,6 @@
 #define IDC_PASS_EDIT2          1042
 
 #define IDC_FINISH_SUMMARY      1070
+#define IDC_FINISH_NOTE         1071
 
 #endif /* WEX_OOBE_RESOURCE_H */

@@ -210,6 +210,8 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
   - Accounts created via AccountsService `CreateUser` (`WexUserCreate`). The service copies `/etc/skel` before it answers, and a call waits 2 minutes: when the
     answer comes too late, OOBE looks for the account for as long as the service lives (an hour at most) and completes it. The stage goes only when every account
     has its password and its session; otherwise a message offers Retry, or Cancel to change the name or the password. Check: `scripts/setup-slow-check.sh`.
+  - Meanwhile the finish page (in an unattended installation the blue background) says "Setup is creating the accounts. This can take several minutes
+    on a slow computer." and its buttons are gray. After a failure, Cancel leaves Back and Finish usable.
   - Each name is noted in `/etc/wineexplorer/setup/accounts-begun` before its account is made. When OOBE is interrupted (a power cut), `wex-oobe.sh` removes these
     accounts with their homes at the next start (`wex_setup_remove_begun`) and OOBE asks again: `useradd` writes `/etc/passwd` first and copies the template after
     that, so such an account is locked and has half a Wine prefix.

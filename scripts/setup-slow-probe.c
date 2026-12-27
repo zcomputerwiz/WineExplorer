@@ -20,12 +20,14 @@
 #include <string.h>
 #include <wchar.h>
 
-struct search { const WCHAR *text; int id; BOOL box; HWND found, top; };
+struct search { const WCHAR *text; int id; BOOL box, quick; HWND found, top; };
 
-static BOOL has_text( HWND hwnd, const WCHAR *wanted )
+/* quick: without a message, which a thread that is busy for long does not answer */
+static BOOL has_text( HWND hwnd, const WCHAR *wanted, BOOL quick )
 {
     WCHAR text[2000] = L"";
 
+    if (quick) return GetWindowTextW( hwnd, text, ARRAYSIZE(text) ) && wcsstr( text, wanted );
     SendMessageTimeoutW( hwnd, WM_GETTEXT, ARRAYSIZE(text), (LPARAM)text, SMTO_ABORTIFHUNG, 2000, NULL );
     return wcsstr( text, wanted ) != NULL;
 }
@@ -35,7 +37,7 @@ static BOOL CALLBACK child_proc( HWND hwnd, LPARAM lparam )
     struct search *s = (struct search *)lparam;
 
     if (!IsWindowVisible( hwnd ) || (s->id && (GetDlgCtrlID( hwnd ) != s->id || !IsWindowEnabled( hwnd )))) return TRUE;
-    if (s->text && !has_text( hwnd, s->text )) return TRUE;
+    if (s->text && !has_text( hwnd, s->text, s->quick )) return TRUE;
     s->found = hwnd;
     return FALSE;
 }
@@ -73,7 +75,10 @@ static BOOL try_step( const WCHAR *verb, int id, const WCHAR *value )
     if (!wcscmp( verb, L"shows" ) || !wcscmp( verb, L"none" ))
     {
         s.text = value;
+        s.quick = TRUE;
         EnumWindows( top_proc, (LPARAM)&s );
+        s.quick = FALSE;
+        if (!s.found) EnumWindows( top_proc, (LPARAM)&s );
         if (!s.found) { s.box = TRUE; EnumWindows( top_proc, (LPARAM)&s ); }
         return (verb[0] == 's') == (s.found != NULL);
     }
