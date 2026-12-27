@@ -216,7 +216,7 @@ server-clock.sh and fake-server-time.c. Native Windows has not been tested.
 FileIconInit and endpoint volume remain fork patches pending smaller, complete
 API implementations. Shell-hook registration currently supports one receiver,
 so it is not ready for upstream. SHFindFiles depends on our Search Results
-handler and ignores its folder/saved-search inputs; it becomes a project hook.
+handler and ignores its saved-search input; it becomes a project hook.
 See `REFACTOR_MAP.md` and `refactor/REVIEWS.json` for exact hunk targets.
 
 ## Reproducing topic validation

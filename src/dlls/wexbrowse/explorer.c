@@ -714,7 +714,8 @@ static void make_explorer_window(parameters_struct *params)
             if (sw) IShellWindows_Release(sw);
             return;
         }
-        /* "Search Results" (SHFindFiles, Start > Search): the Search Companion over the desktop */
+        /* "Search Results" (SHFindFiles, Start > Search): the Search Companion over the desktop. The selection is the
+         * folder to look in, as when Search is opened in its window; without one it looks in Local Hard Drives. */
         params->root[0] = 0;
         search_window = TRUE;
     }
@@ -822,7 +823,7 @@ static void make_explorer_window(parameters_struct *params)
     if (search_window)
     {
         info->search_started = TRUE;
-        info->search = search_ui_create(info->main_window, NULL, TRUE);
+        info->search = search_ui_create(info->main_window, PathIsDirectoryW(params->selection) ? params->selection : NULL, TRUE);
     }
     IExplorerBrowser_BrowseToObject(info->browser, (IUnknown *)folder, SBSP_ABSOLUTE);
     IShellFolder_Release(folder);
