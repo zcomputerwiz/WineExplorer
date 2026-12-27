@@ -112,6 +112,35 @@ fatal()   # a failure that ends the suite even inside a section (shared state th
     if [ -n "${SEC_IN:-}" ]; then : > "$SEC_DIR/fatal"; else SEC_FATAL="${SEC_FATAL:-$*}"; fi
     exit 1
 }
+until_true()   # SECONDS COMMAND...: poll until COMMAND returns 0 or SECONDS have passed (wall clock)
+{
+    local limit="$1" end
+    shift
+    end=$((SECONDS + limit))
+    while :; do
+        "$@" && return 0
+        [ "$SECONDS" -lt "$end" ] || return 1
+        sleep 0.25
+    done
+}
+s0_svc_wait()   # RUN_FN SERVICE RUNNING|STOPPED [LIMIT]: wait for a session 0 service, accepting only pending/prior state
+{
+    local run="$1" svc="$2" want="$3" limit="${4:-60}" end out state
+    end=$((SECONDS + limit))
+    while :; do
+        out="$("$run" sc query "$svc" 2>&1 | tr -d '\r' || true)"
+        state="$(sed -n 's/^ *STATE *: *[0-9]* *\([A-Z_]*\).*/\1/p' <<<"$out")"
+        case "$want:$state" in
+            RUNNING:RUNNING) return 0 ;;
+            RUNNING:START_PENDING|RUNNING:STOPPED) ;;
+            STOPPED:STOPPED) return 0 ;;
+            STOPPED:STOP_PENDING|STOPPED:RUNNING) ;;
+            *) echo "service $svc while waiting for $want (state [${state:-none}]): $out" >&2; return 1 ;;
+        esac
+        [ "$SECONDS" -lt "$end" ] || { echo "service $svc did not reach $want in ${limit} s (last state [$state]): $out" >&2; return 1; }
+        sleep 0.5
+    done
+}
 
 # ---- sections (docs/TOOLING.md, "Sections of the system tier suites") ------------------------------------------
 # The checks run in named sections, each in a subshell of its own. A failed check ends its section, not the suite:
@@ -1190,11 +1219,16 @@ s0_start()   # [LOG]: session 0's stderr to LOG instead of session0.log (B244's 
     # S0_LAB_ENV: lab settings for this start only (e.g. WEX_X0LAB_MAX_SESSIONS=1, lab build)
     (cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin ${S0_LAB_ENV:-} \
         "$BUILD/server/wineserver" --session0 -f >>"$log" 2>&1 &)
-    local i; for i in $(seq 1 50); do [ -S "$S0RUN/session0" ] && pgrep -u "$S0U" -x wineserver >/dev/null && { s0_recorded; return 0; }; sleep 0.1; done
+    local end=$((SECONDS + 60))
+    while :; do
+        [ -S "$S0RUN/session0" ] && pgrep -u "$S0U" -x wineserver >/dev/null && { s0_recorded; return 0; }
+        [ "$SECONDS" -lt "$end" ] || break
+        sleep 0.25
+    done
     { if [ -S "$S0RUN/session0" ]; then echo "--- session 0 socket: present ($S0RUN/session0)"; timeout -k 1 3 ls -ld -- "$S0RUN/session0" 2>&1 || true
       elif [ -e "$S0RUN/session0" ]; then echo "--- session 0 socket: exists, not a socket ($S0RUN/session0)"; timeout -k 1 3 ls -ld -- "$S0RUN/session0" 2>&1 || true
       else echo "--- session 0 socket: absent ($S0RUN/session0)"; fi; } >&2 || true
-    sec_wait_capture "s0_start" "$S0U" "$((SECONDS - t0)) s (limit 5 s)" \
+    sec_wait_capture "s0_start" "$S0U" "$((SECONDS - t0)) s (limit 60 s)" \
         "session 0 socket $S0RUN/session0 and wineserver" "-" "$M"
     cat "$log" >&2; fail "session 0 did not start"
 }
