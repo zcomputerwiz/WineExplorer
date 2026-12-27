@@ -5,7 +5,7 @@
  * (scripts/service-start-order-check.sh). Its services are named WexProbe...; no other service is touched.
  *
  *   service-start-order-probe.exe run       as an administrator: installs its services, runs the cases, prints for each
- *                                           StartService its error and time, and removes the services again (3 minutes)
+ *                                           StartService its error and time, and removes the services again (1 to 6 minutes)
  *   ... clean                               removes what an interrupted "run" left behind
  *   ... install NAME demand|auto|delayed MODE SECONDS [OTHER]      ... start NAME      ... disable NAME      ... remove NAME
  *   ... service MODE SECONDS [OTHER]        the services' program
@@ -16,7 +16,10 @@
  *   nested-dispatcher, nested-main, nested-pending, nested-running      starts the service OTHER at that place, in the
  *                same thread (nested-running: after SERVICE_RUNNING), and writes the result to service-start-order.txt
  *                beside the program
- *   launch       starts a program of its own that starts OTHER, and does not wait for it
+ *   helper-dispatcher, helper-main, helper-pending      the same, but a program of its own starts OTHER, and it waits for that
+ *                program (a minute and a half at most)
+ *   launch       starts "service-start-order-probe.exe OTHER... note" and does not wait for it
+ * For the check in Wine: ... wait SECONDS; ... second (runs a second services.exe and says how long it stayed)
  *
  * Build: x86_64-w64-mingw32-gcc -O2 -o service-start-order-probe.exe service-start-order-probe.c -ladvapi32
  */
@@ -78,6 +81,21 @@ static void at( const char *place )
     DWORD err, ms;
 
     if (!strcmp( mode, place )) Sleep( 1000 * seconds );
+    snprintf( nested, sizeof(nested), "helper-%s", place );
+    if (!strcmp( mode, nested ))
+    {
+        STARTUPINFOA si = { sizeof(si) };
+        PROCESS_INFORMATION pi;
+        char command[2 * MAX_PATH];
+
+        note( "%s: the helper begins", mode );
+        snprintf( command, sizeof(command), "\"%s\" start %s now", program, other );
+        ms = GetTickCount();
+        if (!CreateProcessA( NULL, command, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi )) return;
+        err = WaitForSingleObject( pi.hProcess, 90000 );
+        note( "%s: the service goes on after %lu ms%s", mode, GetTickCount() - ms, err ? ", the helper has not ended" : "" );
+        return;
+    }
     snprintf( nested, sizeof(nested), "nested-%s", place );
     if (strcmp( mode, nested )) return;
     note( "%s: StartService(%s) begins", mode, other );
@@ -113,7 +131,7 @@ static int service_program( void )
         PROCESS_INFORMATION pi;
         char command[2 * MAX_PATH];
 
-        snprintf( command, sizeof(command), "\"%s\" start %s note", program, other );
+        snprintf( command, sizeof(command), "\"%s\" %s %s note", program, strcmp( other, "second" ) ? "start" : "", other );
         CreateProcessA( NULL, command, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi );
     }
     at( "dispatcher" );
@@ -198,20 +216,29 @@ static DWORD WINAPI start_thread( void *name )
     return 0;
 }
 
-static void nested_case( const char *how )
+/* third: WexProbeC is started from here a second later */
+static void nested_case( const char *how, BOOL third )
 {
     SC_HANDLE manager, service;
+    HANDLE thread;
     int i;
 
-    printf( "WexProbeA starts WexProbeB, %s\n", how );
+    printf( "WexProbeA starts WexProbeB, %s%s\n", how, third ? "; WexProbeC is started from here after 1 s" : "" );
     DeleteFileA( results );
-    if (!install( "WexProbeB", "demand", "dispatcher", "0", "" ) && !install( "WexProbeA", "demand", how, "0", "WexProbeB" ))
+    if (!install( "WexProbeB", "demand", "dispatcher", "0", "" ) && !install( "WexProbeA", "demand", how, "0", "WexProbeB" ) &&
+        (!third || !install( "WexProbeC", "demand", "dispatcher", "0", "" )))
     {
-        start_thread( (void *)"WexProbeA" );
+        thread = CreateThread( NULL, 0, start_thread, (void *)"WexProbeA", 0, NULL );
+        if (third)
+        {
+            Sleep( 1000 );
+            start_thread( (void *)"WexProbeC" );
+        }
+        WaitForSingleObject( thread, INFINITE );
         manager = OpenSCManagerA( NULL, NULL, SC_MANAGER_CONNECT );
         service = OpenServiceA( manager, "WexProbeA", SERVICE_QUERY_STATUS );
         for (i = 0; i < 140 && service_state( service ) == SERVICE_START_PENDING; i++) Sleep( 500 );
-        Sleep( 1000 );
+        Sleep( third ? 5000 : 1000 );   /* (a helper whose service has failed goes on by itself) */
         printf( "    WexProbeA is in state %lu (4: running, 1: stopped)\n", service_state( service ) );
         CloseServiceHandle( service );
         service = OpenServiceA( manager, "WexProbeB", SERVICE_QUERY_STATUS );
@@ -222,6 +249,7 @@ static void nested_case( const char *how )
     }
     remove_service( "WexProbeA" );
     remove_service( "WexProbeB" );
+    if (third) remove_service( "WexProbeC" );
 }
 
 static void meanwhile_case( const char *how )
@@ -263,9 +291,24 @@ int main( int argc, char **argv )
         return !!install( argv[2], argv[3], argv[4], argv[5], argc > 6 ? argv[6] : "" );
     if (argc >= 3 && !strcmp( argv[1], "start" ))
     {
+        if (argc > 3 && !strcmp( argv[3], "note" )) Sleep( 2000 );  /* (the next service of the list is being started by then) */
         err = start_service( argv[2], &ms );
         printf( "%s: error %lu after %lu ms\n", argv[2], err, ms );
         if (argc > 3) note( "%s: error %lu after %lu ms", argv[2], err, ms );
+        return 0;
+    }
+    if (argc == 3 && !strcmp( argv[1], "wait" )) { Sleep( 1000 * atoi( argv[2] ) ); return 0; }
+    if (argc >= 2 && !strcmp( argv[1], "second" ))
+    {
+        STARTUPINFOA si = { sizeof(si) };
+        PROCESS_INFORMATION pi;
+        char command[64];
+
+        /* (always the 64-bit one) */
+        sprintf( command, "C:\\windows\\%s\\services.exe", sizeof(void *) == 8 ? "system32" : "sysnative" );
+        if (!CreateProcessA( NULL, command, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi )) return 1;
+        WaitForSingleObject( pi.hProcess, INFINITE );
+        note( "second: error 0 after %lu ms", GetTickCount() - program_start );
         return 0;
     }
     if (argc == 3 && !strcmp( argv[1], "disable" )) return !!disable( argv[2] );
@@ -274,15 +317,19 @@ int main( int argc, char **argv )
     {
         remove_service( "WexProbeA" );
         remove_service( "WexProbeB" );
+        remove_service( "WexProbeC" );
         if (!strcmp( argv[1], "clean" )) return 0;
         /* (not GetVersionEx, which tells a program without a manifest Windows 8) */
         ((LONG (WINAPI *)(OSVERSIONINFOW *))(void *)GetProcAddress( GetModuleHandleA( "ntdll.dll" ), "RtlGetVersion" ))( &version );
         printf( "Windows %lu.%lu.%lu, %u bit\n", version.dwMajorVersion, version.dwMinorVersion, version.dwBuildNumber,
                 (unsigned int)(8 * sizeof(void *)) );
-        nested_case( "nested-dispatcher" );
-        nested_case( "nested-main" );
-        nested_case( "nested-pending" );
-        nested_case( "nested-running" );
+        nested_case( "nested-dispatcher", FALSE );
+        nested_case( "nested-main", FALSE );
+        nested_case( "nested-pending", FALSE );
+        nested_case( "nested-running", FALSE );
+        nested_case( "helper-dispatcher", TRUE );
+        nested_case( "helper-main", TRUE );
+        nested_case( "helper-pending", TRUE );
         meanwhile_case( "dispatcher" );
         meanwhile_case( "main" );
         meanwhile_case( "pending" );
