@@ -78,7 +78,7 @@ nobody looks again. This page is the one list of those later steps. It is for th
 
 | ID | What is missing | What exists | Next step | Size | Who meets it, how often | Belongs to | Rows, branches |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| OS-40 | **Built on `claude/theme-effects`, for review.** Aero and Fluent turn glass, shadows, frames and live previews on, Luna, Classic and high contrast off, also for programs that are open; a box in Display Properties > Appearance > Effects does without them | `theme_engine.c`, test `theme-effects.sh` | A look on an installed image, with a real graphics card (OS-50) | S | everyone who chooses one of them, daily | milestone (11) | |
+| OS-40 | **Built on `claude/theme-effects`, for review.** Aero and Fluent turn glass, shadows, frames and live previews on, Luna, Classic and high contrast off, also for programs that are open; a box in Display Properties > Appearance > Effects does without them. Not in Safe Mode; and they go by themselves, with a line in the session's log, where the computer draws them too slowly or another program composes the screen (X11) | `theme_engine.c`, test `theme-effects.sh` | A look on an installed image, with a real graphics card (OS-50) | S | everyone who chooses one of them, daily | milestone (11) | |
 | OS-41 | With Fluent the taskbar and the Start menu stay as in Windows Classic | The Fluent style for controls, menus and dialogs, light and dark parts | `VISUAL_AUDIT_2026-12-22.md` row 7, `FLUENT_THEME.md` | M to L | everyone with Fluent, daily | milestone (11) | |
 | OS-42 | The desktop itself has no dark look (taskbar, Start menu, folder windows) | Programs that ask for it get dark controls and menus; the box "Use dark colors in programs that support them" writes Windows' value (`claude/theme-effects`, for review) | `FLUENT_THEME.md`, "Dark parts"; with the taskbar of Fluent (OS-41) | S to M | everyone who likes it dark, daily | milestone, proposed (11) | |
 | OS-43 | Nothing moves: windows, menus and tooltips appear at once; buttons do not fade | Windows' times are measured; a window's own fade works with composition | `VISUAL_AUDIT_2026-12-22.md`, package F; `BeginBufferedAnimation` in uxtheme | L | everyone, always; looks only | after | |
@@ -220,6 +220,7 @@ These are finished enough to be tried and are off in a shipped image. For each: 
 
 - **On with the theme** (`claude/theme-effects`, for review): Aero and Fluent turn the switches on; Luna, Classic and high contrast turn them off, so the look of XP stays as it is and has
   no new risk (`DWM_PLAN.md` 4.2). The box "Use desktop effects" in Display Properties turns them off for a slow PC.
+- **Decision:** may the choice of Aero or Fluent turn them on? Accounts that have one of the two already get the effects with the update. **Recommended: yes**, as Windows does it.
 - **Missing:** the taskbar's look (OS-41). Numbers on a real graphics card (OS-50).
 
 ### Live previews in the taskbar and Alt+Tab (`TaskbarThumbnails`, `AltTabThumbnails`, `TaskbarPeek`)

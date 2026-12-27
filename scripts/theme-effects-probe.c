@@ -26,7 +26,9 @@
  *       Mica behind it, as Notepad's; it asks once, at its start
  *   press TITLE ID    clicks a control of a dialog
  *   state TITLE ID    "enabled 1 checked 0"
- *   gone TITLE        waits until the dialog is closed */
+ *   gone TITLE        waits until the dialog is closed
+ *   count WHAT N      N times WHAT, with the thread's number before it: "query" (DwmIsCompositionEnabled), "caption" (a window's
+ *       frame painted) or "none"; the log of "wineserver -d" then has the requests of that thread */
 
 #include <windows.h>
 #include <dwmapi.h>
@@ -83,6 +85,32 @@ static int watch( int argc, WCHAR **argv )
     }
 }
 
+static int count( const WCHAR *what, int n )
+{
+    WNDCLASSW cls = { 0, proc, 0, 0, NULL, NULL, NULL, (HBRUSH)(COLOR_WINDOW + 1), NULL, L"effects probe" };
+    DWORD start;
+    BOOL on;
+    HWND hwnd;
+    MSG msg;
+
+    RegisterClassW( &cls );
+    hwnd = CreateWindowW( cls.lpszClassName, L"effects probe", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 100, 100, 300, 200, 0, 0, 0, NULL );
+    for (start = GetTickCount(); GetTickCount() - start < 3000; Sleep( 10 ))
+        while (PeekMessageW( &msg, 0, 0, 0, PM_REMOVE )) DispatchMessageW( &msg );
+    printf( "%04lx\n", GetCurrentThreadId() );
+    fflush( stdout );
+    SetLastError( 0 );
+    for (start = GetTickCount(); n > 0; n--)
+    {
+        if (!wcscmp( what, L"query" )) DwmIsCompositionEnabled( &on );
+        else if (!wcscmp( what, L"caption" )) RedrawWindow( hwnd, NULL, 0, RDW_FRAME | RDW_INVALIDATE | RDW_NOCHILDREN | RDW_UPDATENOW );
+    }
+    printf( "%lu ms\n", GetTickCount() - start );
+    fflush( stdout );
+    TerminateProcess( GetCurrentProcess(), 0 );
+    return 0;
+}
+
 int wmain( int argc, WCHAR **argv )
 {
     HWND dialog, control = 0;
@@ -90,6 +118,7 @@ int wmain( int argc, WCHAR **argv )
 
     if (argc > 4 && !wcscmp( argv[1], L"watch" )) return watch( argc, argv );
     if (argc < 3) return 2;
+    if (!wcscmp( argv[1], L"count" )) return count( argv[2], argc > 3 ? _wtoi( argv[3] ) : 0 );
     for (i = 0; i < 60; i++, Sleep( 250 ))
     {
         dialog = FindWindowW( (WCHAR *)WC_DIALOG, argv[2] );
