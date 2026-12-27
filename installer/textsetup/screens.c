@@ -24,6 +24,7 @@
 #include "copydirs.h"
 #include "previous.h"
 #include "secureboot.h"
+#include "setuplog.h"
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/mount.h>
@@ -36,6 +37,7 @@
 #include <libgen.h>
 #include <ctype.h>
 #include <errno.h>
+#include <poll.h>
 #include <time.h>
 
 #define MAX_DISKS 8
@@ -49,7 +51,9 @@
 #define GUID_LINUX        "0FC63DAF-8483-4772-8E79-3D69D8477DE4"
 
 /* Setup's start-up step with Vintner Boot; build-iso.sh puts it and the packages on the ISO. */
+#ifndef VINTNER_STEP   /* a test has its own */
 #define VINTNER_STEP "/setup/install-vintner.sh"
+#endif
 
 static bool install_vintner(SetupState *state);
 static SetupStage screen_start_files_failed(SetupState *state);
@@ -2295,6 +2299,7 @@ SetupStage screen_init(SetupState *state)
     attroff(COLOR_PAIR(PAIR_NORMAL));
 
     ui_draw_status("Saving configuration...");
+    setup_log_continue_in(SETUP_LOG_TARGET);
 
     /* Essential dirs */
     mkdir("/target/proc", 0755);
@@ -2442,9 +2447,12 @@ SetupStage screen_init(SetupState *state)
     system("mount --bind /run /target/run 2>/dev/null || true");
 
     /* Purge live packages and live user in chroot */
+    ui_draw_status("Setup is removing the files that only the installation needs...");
     system("chroot /target /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /usr/sbin/userdel -f wineuser 2>/dev/null || true");
     system("chroot /target /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /usr/sbin/groupdel wineuser 2>/dev/null || true");
-    system("chroot /target /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -c 'dpkg --purge live-boot live-config live-config-systemd live-tools live-boot-doc live-config-doc live-boot-initramfs-tools 2>/dev/null || true'");
+    setup_run("Removing the live system's packages",
+              "chroot /target /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C DEBIAN_FRONTEND=noninteractive "
+              "dpkg --purge live-boot live-config live-config-systemd live-tools live-boot-doc live-config-doc live-boot-initramfs-tools");
 
     /* The install tests (scripts/vmtest.py) mark their QEMU machines with an fw_cfg entry; only then does the
      * installed system get a serial login, which they use to run programs.  Real machines never have it. */
@@ -2466,7 +2474,9 @@ SetupStage screen_init(SetupState *state)
 
     /* 7. Start-up files: Vintner Boot (docs/VINTNER_BOOT.md section 4.2) */
     ui_draw_status("Setup is installing the start-up files...");
+    setup_log("Installing the start-up files (vintner-install.log)");
     if (!install_vintner(state)) {
+        setup_log("The start-up files could not be installed");
         system("umount /target/run /target/sys /target/proc /target/dev/pts /target/dev 2>/dev/null || true");
         return screen_start_files_failed(state);
     }
@@ -2478,14 +2488,11 @@ SetupStage screen_init(SetupState *state)
     system("umount /target/run /target/sys /target/proc /target/dev/pts /target/dev 2>/dev/null || true");
 
     if (wex_uefi_start_missing("/target/var/log/vintner-install.log")) {
-        FILE *f = fopen("/target/var/log/wineexplorer-setup.log", "a");
-        if (f) {
-            fprintf(f, "Text phase: %s; the reason is in vintner-install.log\n",
-                    state->is_uefi ? "the firmware has no entry for the installed system" : "the installed system starts in BIOS mode only");
-            fclose(f);
-        }
+        setup_log("Text phase: %s; the reason is in vintner-install.log",
+                  state->is_uefi ? "the firmware has no entry for the installed system" : "the installed system starts in BIOS mode only");
         if (!state->unattended) screen_uefi_start_missing(state);
     }
+    ui_draw_status("Saving configuration...");
     finish_copy("/target");
 
     sleep(1);
@@ -2510,6 +2517,37 @@ static void append_vintner_log(const char *msg)
     if (f) {
         fprintf(f, "%s\n", msg);
         fclose(f);
+    }
+}
+
+/* Waits for the start-up step and shows what it says it is doing: a line for each part, through the pipe. */
+static bool wait_for_step(pid_t pid, int from)
+{
+    char line[80];
+    size_t len = 0;
+    int status = 0;
+
+    for (;;) {
+        struct pollfd ready = { .fd = from, .events = POLLIN };   /* -1 after the end: poll only waits */
+
+        if (poll(&ready, 1, 200) > 0) {
+            char buffer[256];
+            ssize_t n = read(from, buffer, sizeof(buffer));
+
+            if (n == 0 || (n < 0 && errno != EINTR)) from = -1;
+            for (ssize_t i = 0; i < n; ++i) {
+                if (buffer[i] == '\n') {
+                    line[len] = '\0';
+                    if (len) ui_draw_status(line);
+                    len = 0;
+                } else if (isprint((unsigned char)buffer[i]) && len + 1 < sizeof(line)) {
+                    line[len++] = buffer[i];
+                }
+            }
+        }
+        pid_t r = waitpid(pid, &status, WNOHANG);
+        if (r == pid) return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+        if (r < 0 && errno != EINTR) return false;
     }
 }
 
@@ -2559,36 +2597,39 @@ static bool install_vintner(SetupState *state)
         NULL
     };
 
+    int said[2];
+    if (pipe2(said, O_CLOEXEC) != 0) said[0] = said[1] = -1;   /* then the status line stays as it is */
     pid_t pid = fork();
     if (pid < 0) {
+        if (said[0] >= 0) { close(said[0]); close(said[1]); }
         cleanup_mok_pw_file();
         append_vintner_log("failed to start install-vintner.sh");
         return false;
     }
     if (pid == 0) {
+        int nothing = open("/dev/null", O_RDONLY | O_CLOEXEC);
+        if (nothing >= 0) dup2(nothing, STDIN_FILENO);
+        if (said[1] == 3) fcntl(3, F_SETFD, 0);
+        else if (said[1] >= 0) dup2(said[1], 3);
+        if (said[1] >= 0) setenv("WEX_SETUP_STATUS_FD", "3", 1);
         execv(VINTNER_STEP, argv);
         _exit(127);
     }
 
-    int status = 0;
-    pid_t r;
-    while ((r = waitpid(pid, &status, 0)) < 0 && errno == EINTR) {
-    }
+    if (said[1] >= 0) close(said[1]);
+    bool done = wait_for_step(pid, said[0]);
+    if (said[0] >= 0) close(said[0]);
     cleanup_mok_pw_file();
-    return r == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    return done;
 }
 
 /* The start-up files could not be installed (decision D5 in docs/VINTNER_BOOT.md): no fallback to another loader;
  * running Setup again starts over. */
 static SetupStage screen_start_files_failed(SetupState *state)
 {
-    char detail[256] = "";
+    char last[5][WEX_LOG_LINE];
     int cols = (COLS > 0) ? COLS : VGA_COLS;
-    size_t max_w = (cols > 16) ? (size_t)(cols - 12) : 40;
-    if (max_w >= sizeof(detail)) {
-        max_w = sizeof(detail) - 1;
-    }
-    wex_last_meaningful_line("/target/var/log/vintner-install.log", detail, sizeof(detail), max_w);
+    size_t lines = wex_last_meaningful_lines("/target/var/log/vintner-install.log", last, 5, (cols > 16) ? (size_t)(cols - 12) : 40);
 
     ui_clear_screen();
     ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
@@ -2596,19 +2637,19 @@ static SetupStage screen_start_files_failed(SetupState *state)
     mvprintw(6, 6, "Setup could not install the start-up files on %s.", state->target_disk);
     mvprintw(8, 6, "Your computer cannot start from this disk. The details are in");
     mvprintw(9, 6, "/var/log/vintner-install.log on the partition Setup installed to.");
-    if (detail[0]) {
-        mvprintw(11, 6, "Last log message:");
+    int y = 11;
+    if (lines) {
+        mvprintw(y++, 6, "Last log messages:");
         attron(COLOR_PAIR(PAIR_HIGHLIGHT));
-        mvprintw(12, 6, "%s", detail);
+        for (size_t i = 0; i < lines; ++i) mvprintw(y++, 6, "%s", last[i]);
         attron(COLOR_PAIR(PAIR_NORMAL));   /* attroff would leave pair 0 */
-        mvprintw(14, 6, "Setup cannot continue. Press F3 to quit.");
-    } else {
-        mvprintw(11, 6, "Setup cannot continue. Press F3 to quit.");
+        ++y;
     }
+    mvprintw(y, 6, "Setup cannot continue. Press F3 to quit.");
     if (state->secure_boot) {
         /* the request to confirm the key may already be written: MokManager then asks for a password that nobody has seen */
-        mvprintw(16, 6, "If a blue screen (MokManager) appears when the computer starts again,");
-        mvprintw(17, 6, "choose \"Continue boot\".");
+        mvprintw(y + 2, 6, "If a blue screen (MokManager) appears when the computer starts again,");
+        mvprintw(y + 3, 6, "choose \"Continue boot\".");
     }
     attroff(COLOR_PAIR(PAIR_NORMAL));
     ui_draw_status("F3=Quit");
@@ -2773,6 +2814,7 @@ show_password:
         wex_secure_zero(state->mok_password, sizeof(state->mok_password));
     }
 
+    setup_log_continue_in(NULL);   /* the open log would keep the partition busy */
     sync();
     system("umount -R /target 2>/dev/null || true");
     system("eject /dev/cdrom 2>/dev/null || true");

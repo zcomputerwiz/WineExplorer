@@ -55,8 +55,9 @@ bool wex_mok_password_valid(const char *pw);
 /* Create a mode-0600 file in dir containing pw (no trailing newline). */
 bool wex_mok_password_create_temp(const char *dir, char *out_path, size_t out_path_size, const char *pw);
 
-/* Extract the last meaningful sanitized line from a log file, truncated to max_cols. */
-bool wex_last_meaningful_line(const char *path, char *out, size_t out_size, size_t max_cols);
+/* The last meaningful lines of a log file (at most max of them), sanitized and truncated to max_cols; returns how many. */
+#define WEX_LOG_LINE 512
+size_t wex_last_meaningful_lines(const char *path, char out[][WEX_LOG_LINE], size_t max, size_t max_cols);
 
 /* vintner install ends with 0 also when the firmware does not start the installed system in UEFI mode: another system's
  * start file was left alone and no boot entry could be written. Only its log says so, in these words (two constants in its

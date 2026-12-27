@@ -20,11 +20,19 @@
  */
 
 #include "textsetup.h"
+#include "setuplog.h"
 #include <termios.h>
 
 void ui_init(void)
 {
-    initscr();
+    /* The programs that Setup runs write to its log: only ncurses has the terminal */
+    FILE *screen = setup_log_begin(SETUP_LOG_RUN);
+
+    if (!screen) screen = stdout;
+    if (!newterm(NULL, screen, stdin)) {
+        fprintf(screen, "Setup cannot use this terminal.\n");
+        exit(1);
+    }
     cbreak();
     noecho();
     keypad(stdscr, TRUE);

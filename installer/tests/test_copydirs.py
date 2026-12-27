@@ -81,7 +81,7 @@ class MountTests(unittest.TestCase):
         flags = subprocess.run(["pkg-config", "--cflags", "--libs", "ncursesw", "fdisk", "blkid"], capture_output=True, text=True, check=True)
         subprocess.run(["gcc", "-std=gnu11", "-D_GNU_SOURCE", "-I", str(source),
                         str(Path(__file__).resolve().parent / "test_textsetup_mount.c"), str(source / "ui.c"), str(source / "copydirs.c"),
-                        str(source / "previous.c"), str(source / "secureboot.c"), "-o", str(cls.program), *flags.stdout.split()], check=True)
+                        str(source / "previous.c"), str(source / "secureboot.c"), str(source / "setuplog.c"), "-o", str(cls.program), *flags.stdout.split()], check=True)
 
     @classmethod
     def tearDownClass(cls):

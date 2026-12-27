@@ -173,23 +173,23 @@ static void test_password_validation_and_temp(const char *dir)
     assert(pw_path[0] == '\0');
 }
 
-static void test_last_meaningful_line(const char *dir)
+static void test_last_meaningful_lines(const char *dir)
 {
     char path[512];
-    char out[128];
+    char out[3][WEX_LOG_LINE];
 
     snprintf(path, sizeof(path), "%s/missing.log", dir);
-    assert(!wex_last_meaningful_line(path, out, sizeof(out), 60));
+    assert(wex_last_meaningful_lines(path, out, 3, 60) == 0);
 
     snprintf(path, sizeof(path), "%s/empty.log", dir);
     write_bytes(path, (const unsigned char *)"\n   \t\n", 6);
-    assert(!wex_last_meaningful_line(path, out, sizeof(out), 60));
+    assert(wex_last_meaningful_lines(path, out, 3, 60) == 0);
 
     snprintf(path, sizeof(path), "%s/banner_only.log", dir);
     const char *banner = "=== 2026-12-22 Vintner Boot\n=== FAILED (exit 1)\n\n";
     write_bytes(path, (const unsigned char *)banner, strlen(banner));
-    assert(wex_last_meaningful_line(path, out, sizeof(out), 60));
-    assert(strcmp(out, "=== FAILED (exit 1)") == 0);
+    assert(wex_last_meaningful_lines(path, out, 3, 60) == 1);
+    assert(strcmp(out[0], "=== FAILED (exit 1)") == 0);
 
     snprintf(path, sizeof(path), "%s/normal.log", dir);
     const char *log =
@@ -199,11 +199,17 @@ static void test_last_meaningful_line(const char *dir)
         "   \n"
         "=== FAILED (exit 1)\n";
     write_bytes(path, (const unsigned char *)log, strlen(log));
-    assert(wex_last_meaningful_line(path, out, sizeof(out), 60));
-    assert(strcmp(out, "error: sbsign missing") == 0);
+    assert(wex_last_meaningful_lines(path, out, 3, 60) == 2);
+    assert(strcmp(out[0], "--- vintner install --disk /dev/sda") == 0);
+    assert(strcmp(out[1], "error: sbsign missing") == 0);
+    assert(wex_last_meaningful_lines(path, out, 1, 10) == 1);
+    assert(strcmp(out[0], "error: ...") == 0);
 
-    assert(wex_last_meaningful_line(path, out, sizeof(out), 10));
-    assert(strcmp(out, "error: ...") == 0);
+    snprintf(path, sizeof(path), "%s/long.log", dir);
+    log = "one\ntwo\nthree\nfour\nfive\n=== FAILED (exit 1)\n";
+    write_bytes(path, (const unsigned char *)log, strlen(log));
+    assert(wex_last_meaningful_lines(path, out, 3, 60) == 3);
+    assert(!strcmp(out[0], "three") && !strcmp(out[1], "four") && !strcmp(out[2], "five"));
 }
 
 static void test_uefi_start_missing(const char *dir)
@@ -236,7 +242,7 @@ int main(void)
     test_detection(dir);
     test_password_generation(dir);
     test_password_validation_and_temp(dir);
-    test_last_meaningful_line(dir);
+    test_last_meaningful_lines(dir);
     test_uefi_start_missing(dir);
 
     /* Remove temp fixtures. */
