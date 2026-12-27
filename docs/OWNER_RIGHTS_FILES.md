@@ -237,14 +237,18 @@ installed 1274 image as an ordinary user, 2026-12-26).
 What remains: the account owns the file in Linux, and can still `chmod` it or remove the attribute from any native program; the
 descriptor is then missing and the owner's implicit rights come back.
 
-### Less restrictive than Windows: files made by an elevated program (R4)
+### Files made by an elevated program (R4): as on Windows since step 3
 
-On Windows such a file belongs to Administrators (B134), so the same user's limited program is not its owner. Here the Unix owner is the
-user, and the descriptor made from the mode says so. If an elevated program locked the file (full to SYSTEM only, or a deny for the user),
-**the user's limited program gets `READ_CONTROL` and `WRITE_DAC` where Windows refuses them.**
+On Windows such a file belongs to Administrators (B134), so the same user's limited program is not its owner. Until step 3 of stored
+descriptors the Unix owner, the user, was the owner, because the descriptor was made from the mode: if an elevated program locked the
+file (full to SYSTEM only, or a deny for the user), the user's limited program got `READ_CONTROL` and `WRITE_DAC` where Windows refuses
+them. The review accepted that difference, because that account can already `chmod` the file.
 
-Accepted by the review for the same reason as above: that account can already `chmod` the file. A suite row shows the result. In session
-0 the stored owner is used, so it does not apply there.
+**The difference is gone since step 3** (`docs/STORED_FILE_DESCRIPTORS.md`): the user's server keeps the descriptor the elevated program
+gave, whose owner is the elevated token's, Administrators. The limited token has Administrators for deny only, which never makes it the
+owner (`token_access_check`), so it gets nothing, as on Windows. The way out is also Windows' one: the user's elevated program is the
+owner and may read and change the descriptor. The suite row (`s0_owner_rights`) checks both. The Unix owner is still the user, so a native
+program of that account can still `chmod` the file or remove the attribute, as above.
 
 ## Still more restrictive than Windows
 
@@ -279,7 +283,8 @@ only, no enforcement" (2026-12-12).
    OWNER RIGHTS ACE; reopening the handle by an empty name with `MAXIMUM_ALLOWED`.
 9. Requests without a right (R2): rename, hard link and setting a reparse point through a `READ_CONTROL` handle, all refused.
 10. Impersonation (R3): a thread at identification level is refused, one at impersonation level is judged by its own token.
-11. A file that an elevated program locked, opened by the limited program (R4).
+11. A file that an elevated program locked, opened by the limited program (R4): nothing since step 3, as on Windows; the
+    elevated program gets `READ_CONTROL` and `WRITE_DAC`.
 12. A server in a mount namespace without `/proc`: the open gives access denied as today, and the mode is unchanged.
 
 ## The review's answers (2026-12-16)

@@ -10519,20 +10519,27 @@ for b in 64 32; do
     done
 done
 ok bxsrv4_a_folder_created_without_rights_for_its_creator_is_opened_as_on_windows
-# accepted difference (R4 of the note): a file that the administrator's elevated program locked. On Windows it belongs to
-# Administrators and the same user's limited program gets nothing; here its Unix owner is the user
+# R4 of the note: a file that the administrator's elevated program locked belongs to Administrators, as on Windows, and the same
+# user's limited program gets nothing: it has Administrators for deny only, so it is not the owner. Since step 3 the user's server
+# keeps the descriptor the elevated program gave (its owner is the elevated token's, Administrators); before, the one made from
+# the mode named the user, who got READ_CONTROL and WRITE_DAC (the accepted difference, now gone). The way out is Windows' one:
+# the user's elevated program, which is the owner, reads and changes it. Its Unix owner is still the user.
 el_up "$ADM"
 el_cmd b300_elevated_lock "$ADM" "$(winpath "$ROOT/probes/ownerrights64.exe") lock $(winpath "$ORA/elevated.tmp")"
 # SYSTEM's rights are those of the machine's group, which the elevated program has and the user's limited ones do not
 [ "$(stat -c '%U %G %a' "$ORA/elevated.tmp")" = "$ADM $GRP 70" ] && ! id -nG "$ADM" | grep -w "$GRP" >/dev/null || { ls -la "$ORA" >&2; fail "B300: the elevated program did not lock the file"; }
 OUT="$(as_wine "$ADM" "$ROOT/probes/ownerrights64.exe" open "$(winpath "$ORA/elevated.tmp")")" || true
-[ "${WEX_B300_SHOW:-0}" != 1 ] || echo "b300 elevated: $OUT"
-grep -q ' RC=ok(20000) WDAC=ok(40000) RC|WDAC=ok(60000) RC|SYNC=c0000022 ' <<<"$OUT" && grep -q ' READ_DATA=c0000022 WRITE_DATA=c0000022 ' <<<"$OUT" ||
-    { echo "$OUT" >&2; fail "B300: the limited program's rights on a file the elevated one locked"; }
+[ "${WEX_B300_SHOW:-0}" != 1 ] || echo "b300 limited: $OUT"
+! grep -q '=ok' <<<"$OUT" || { echo "$OUT" >&2; fail "B300: the limited program has rights on a file the elevated one locked"; }
 OUT="$(as_wine "$STD" "$ROOT/probes/ownerrights64.exe" open "$(winpath "$ORA/elevated.tmp")")" || true
 ! grep -q '=ok' <<<"$OUT" || { echo "$OUT" >&2; fail "B300: another user opens the file"; }
+el_cmd b300_elevated_opens "$ADM" "$(winpath "$ROOT/probes/ownerrights64.exe") open $(winpath "$ORA/elevated.tmp") > $(winpath "$EL/b300open.txt")"
+OUT="$(tr -d '\r' < "$EL/b300open.txt")"
+[ "${WEX_B300_SHOW:-0}" != 1 ] || echo "b300 elevated: $OUT"
+grep -q ' RC=ok(20000) WDAC=ok(40000) RC|WDAC=ok(60000) ' <<<"$OUT" ||
+    { echo "$OUT" >&2; fail "B300: the elevated program cannot read and change the descriptor of the file it locked"; }
 el_down "$ADM"
-ok b300_a_file_locked_by_the_elevated_program_gives_its_user_the_two_rights_only
+ok b300_a_file_locked_by_the_elevated_program_is_administrators_as_on_windows
 rm -rf "$ORD" "$ORU" "$ORA"
 true; ); section_leave $?; fi
 if section s0_bridge; then set +e; ( section_enter
