@@ -5,6 +5,8 @@
 
   wex-home-handover NAME          hand it over (nothing to do: status 0)
   wex-home-handover --pending     the same for every account whose folder still waits
+  wex-home-handover --clean NAME  only take away what gives rights, in a folder that stays root's: that of a domain's
+                                  accounts, before the join opens it, or one that root opens by hand
   wex-home-handover --take-back NAME   the account is about to go: the folder waits again
 
 Setup, told to leave the file system intact, closes each folder in /home (root's, 0700) and writes the numbers that its owner had to
@@ -105,16 +107,19 @@ def take_rights_away(here, name, st):
         os.chmod(name, 0o600, dir_fd=here)
 
 
+def walk(folder):
+    def unreadable(error):
+        raise error
+    return os.fwalk(".", onerror=unreadable, dir_fd=folder, follow_symlinks=False)
+
+
 def change_inside(folder, uids, gids, uid, gid):
     """The number of files that keep their old owner. Nobody else is in here: the folder is root's, 0700, so a name stays what it is."""
     left = 0
     several = {}   # inode: [names there are, names seen, one of them, uid, gid]
     device = os.fstat(folder).st_dev
 
-    def unreadable(error):
-        raise error
-
-    for path, dirs, files, here in os.fwalk(".", onerror=unreadable, dir_fd=folder, follow_symlinks=False):
+    for path, dirs, files, here in walk(folder):
         for name in dirs + files:
             st = os.stat(name, dir_fd=here, follow_symlinks=False)
             if st.st_dev != device:
@@ -193,6 +198,25 @@ def hand_over(home, name):
         print("%d files keep their old owner: they have another name elsewhere or cannot be changed." % left)
 
 
+def clean(home, name):
+    """The owners stay as they are, and so does the folder. Only in a closed one nobody can put something else at a name meanwhile."""
+    folder = open_folder(home, name)
+    if folder is None:
+        return
+    st = os.fstat(folder)
+    if st.st_uid != 0 or st.st_mode & 0o077:
+        raise OSError(errno.EPERM, "the folder is open; close it first (root's, 0700)")
+    for path, dirs, files, here in walk(folder):
+        for name in dirs + files:
+            entry = os.stat(name, dir_fd=here, follow_symlinks=False)
+            if entry.st_dev != st.st_dev:
+                if name in dirs:
+                    dirs.remove(name)
+                continue
+            take_rights_away(here, name, entry)
+    os.fsync(folder)
+
+
 def take_back(home, name):
     folder = open_folder(home, name)
     if folder is None:
@@ -219,6 +243,8 @@ def main(argv):
     if argv == ["--pending"]:
         accounts = {entry.pw_name for entry in pwd.getpwall()}
         names, action = [name for name in read_owners(home) if name in accounts], hand_over
+    elif len(argv) == 2 and argv[0] == "--clean":
+        names, action = argv[1:], clean
     elif len(argv) == 2 and argv[0] == "--take-back":
         names, action = argv[1:], take_back
     elif len(argv) == 1 and not argv[0].startswith("-"):
