@@ -3342,7 +3342,8 @@ static void append_section( DBusMessageIter *conn, const char *name, DBusMessage
 
 /* Writes a changed profile: NetworkManager wants all of its settings, so the others are given back as they were. GetSettings
  * leaves the passwords out, and Update2 keeps those it has when it gets none. A changed key is on trial: it is in
- * NetworkManager's memory only, and the disk keeps the old one until save_profile, also when this program or the computer stops. */
+ * NetworkManager's memory only, and the disk keeps the old one until save_profile, also when this program or the computer stops.
+ * (After an attempt that is cut off, NetworkManager itself goes on with the new key until the next restart.) */
 static DWORD update_profile( const char *path, const struct nm_change *change, char *message, size_t size )
 {
     DBusMessage *old = nm_reply( path, NM_CONN, "GetSettings" ), *msg;
