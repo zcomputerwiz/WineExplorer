@@ -2986,7 +2986,7 @@ static DWORD default_prep_launch( struct request *req, HANDLE token,
          * if both are existing folders, else the Windows directory's temp; no folder of the block is created). This
          * path creates no folder, so only the fallback is missing. */
         if ((err = elevated_env( token, &block ))) return err;
-        if (req->doc_file || req->msiexec)
+        if (req->doc_file || req->installer)
         {
             /* the frozen package (or none) reaches msiexec as on the administrator path (B63) */
             copy = (char *)env_with_doc( block, req );

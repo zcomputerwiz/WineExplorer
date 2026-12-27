@@ -366,8 +366,8 @@ until that branch is merged together with the E1 work (B8). The shell part is in
 
 **The desktop** (`src/dlls/wexshell`). Explorer paints black instead of the wallpaper, with "Safe Mode" in white in
 the four corners of the work area and "WineExplorer (Wine <version>)" centred on the top row, in the window title
-font, smoothed. It takes Safe Mode from `SM_CLEANBOOT`, or from the session's `WEXMODE` while the Wine branch is not
-merged. Before the taskbar starts it shows a Yes/No message box titled "Desktop", in WineExplorer's own words, with
+font, smoothed. It takes Safe Mode from `SM_CLEANBOOT`, or from the session's `WEXMODE` when the key is
+missing (`src/include/wexsafemode.h`, for wexhost, logonui and User Accounts too). Before the taskbar starts it shows a Yes/No message box titled "Desktop", in WineExplorer's own words, with
 Yes as the default; the desktop icons wait for the answer. Yes goes on; No logs off, until a restore tool can take
 the place of XP's System Restore (owner decision 2). Safe Mode with Command Prompt starts no Explorer, so it shows
 neither.

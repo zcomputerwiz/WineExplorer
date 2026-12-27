@@ -2,7 +2,7 @@
 <!-- Copyright 2026 WineExplorer contributors -->
 # Open steps: what was begun and is not finished
 
-State: 2026-12-26, batch 1275 (`de6e37e39`, Wine `5de7cb4a`).
+State: 2026-12-26, batch 1275 (`208f92052`, Wine `98168a1a`).
 
 **What this is.** Many features were built in steps. The first step shipped, and the later ones were written down in the feature's own document, where
 nobody looks again. This page is the one list of those later steps. It is for the owner, who decides what matters, and for whoever plans the next batch.
@@ -152,6 +152,8 @@ The list of applications to try, with the result of each, is `uwp/APP_SELECTION.
 | OS-140 | A program run as administrator starts in the folder of the program that asked, not in system32 | Folder windows no longer give the file's own folder (B391) | In `wexelevate`: look up a relative `.msi` path by the caller's folder first, and only then start in system32 | S | hardly seen; safer | after | B391 |
 | OS-141 | A program opened from the results of Search does not start in its own folder | Folder windows and the desktop give the folder (B391, B400) | `wexsearch` gives it with its menu and double click, as the folder window does | S | sometimes, with old programs | after | B391 |
 | OS-142 | A local account and a domain account with the same plain name share one folder in the machine's own `C:\users`, and the first of them in the accounts map decides whose group may look in. An account may be called "Default" or "All Users", which mean something in that folder | Every account has its folder there, closed to other accounts (B304); the name "Public" is refused | Give the second account another folder name, as Windows does (`NAME.DOMAIN`), in `ProfileList` and in `wex-register-profiles.sh` alike; refuse the two names, or treat them the same way | S | seldom: only in a domain, and with such a name | after | B304 |
+| OS-143 | The start of an approved program by its file, not its path | The program is held and checked until right before the start | `wexelevate`, at the start | M | nobody sees it | after | |
+| OS-144 | When a shutdown is cancelled, programs that had already agreed to it are not told that it does not come | The question itself, with a way out after 20 seconds | `power_mgmt_execute_action` sends `WM_ENDSESSION` with FALSE to those that said yes | S | seldom: a program that closed its documents on the question | after | |
 | OS-96 | Setup onto a RAID volume; XP's question about the resolution at the first start | One disk | `VINTNER_BOOT.md` D4, `INSTALLER_WORK_ORDER.md` | M; S | seldom | after | |
 
 ## 6. Services and what programs ask of the system
@@ -240,10 +242,10 @@ These are finished enough to be tried and are off in a shipped image. For each: 
 
 - **Missing:** steps 2 to 5 of `E1_PRODUCTION_PLAN.md`: one build switch for the product, the password check as an installed service, an image to try it on, then the
   open points and the review. Two of its limits show to users: one request at a time on the whole computer, and the two stricter prompt policies for administrators are refused (B90).
-- **Decisions:** five, in the plan's section "Decisions that are the owner's".
-- **Recommended:** step 2 needs none and can start. (1) Password check: the plain local password first (`pam_unix`); cards, fingerprints and domains later,
-  because the plan wants a further rule for them. (2) Lockout: the policy that `net accounts` and Group Policy already set, kept over a restart. (4) Administrators: the
-  group `sudo`, as everywhere else in the system. (3) The record of attempts and (5) lifting the gate: open until step 3 and the review; the documents do not settle them.
+- **Decided (owner, 2026-12-26, as recommended; the plan, "The owner's answers"):** the local password first; the same lockout as for logging on, 10 attempts and 10 minutes
+  by default; every attempt in the Security log, never the password; everyone in `sudo`, the built-in Administrator only when it is switched on. It stays off until the
+  final review is done, it has passed on an installed computer and the owner has tried it.
+- **Next:** steps 2 to 4 of the plan; none of them waits for a decision.
 
 ### Signing in with a Microsoft account (the token broker's `Broker`; OS-64)
 

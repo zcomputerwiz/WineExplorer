@@ -33,6 +33,8 @@
 
 #include "wexhost_unix.h"
 #include "waylandhost.h"
+#include "wexhostname.h"
+#include "wexsafemode.h"
 
 static BOOL unix_ready;
 static HINSTANCE wexhost_instance;
@@ -90,15 +92,6 @@ DWORD WINAPI WexDisplayGet(WEX_DISPLAY *display)
     return params.err;
 }
 
-/* Safe Mode: SM_CLEANBOOT once Wine reports it, otherwise the session's WEXMODE (as desktop_view_safe_mode) */
-static BOOL safe_mode(void)
-{
-    WCHAR mode[16];
-    if (GetSystemMetrics(SM_CLEANBOOT)) return TRUE;
-    if (!GetEnvironmentVariableW(L"WEXMODE", mode, ARRAY_SIZE(mode))) return FALSE;
-    return !wcscmp(mode, L"safe") || !wcscmp(mode, L"safenet") || !wcscmp(mode, L"safecmd");
-}
-
 DWORD WINAPI WexDisplaySet(const WEX_DISPLAY_MODE *mode, BOOL persist)
 {
     struct display_set_params params;
@@ -106,7 +99,7 @@ DWORD WINAPI WexDisplaySet(const WEX_DISPLAY_MODE *mode, BOOL persist)
     if(!mode) return ERROR_INVALID_PARAMETER;
     /* Safe Mode runs at 640x480 (docs/SAFE_MODE_WORKORDER.md C3): a mode chosen there lasts for the session, as the
      * basic display driver keeps its own mode on XP, and the user's display profile stays as it was */
-    if (persist && safe_mode()) persist = FALSE;
+    if (persist && wex_safe_mode()) persist = FALSE;
     params.mode=*mode; params.persist=persist;
     WEXHOST_CALL(display_set,&params);
     return params.err;
@@ -116,7 +109,7 @@ DWORD WINAPI WexDisplaySaveLayout(void)
 {
     struct display_save_layout_params params={0};
     if(!unix_ready) return ERROR_NOT_SUPPORTED;
-    if(safe_mode()) return ERROR_SUCCESS; /* lasts for the session, as in WexDisplaySet */
+    if(wex_safe_mode()) return ERROR_SUCCESS; /* lasts for the session, as in WexDisplaySet */
     WEXHOST_CALL(display_save_layout,&params);
     return params.err;
 }
@@ -396,7 +389,8 @@ DWORD WINAPI WexHostnameSet( HWND owner, const char *name, BOOL pretty )
 {
     struct hostname_set_params params;
 
-    if (!unix_ready || !name) return ERROR_NOT_SUPPORTED;
+    if (!name || (!pretty && !wex_valid_computer_name( name ))) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
     memset( &params, 0, sizeof(params) );
     lstrcpynA( params.name, name, sizeof(params.name) );
     params.pretty = pretty;
@@ -966,10 +960,11 @@ DWORD WINAPI WexAgentRespond( const char *cookie, const char *user, const char *
     DWORD ret;
 
     if (!unix_ready || !cookie) return ERROR_NOT_SUPPORTED;
+    if (password && strlen( password ) >= sizeof(params.password)) return ERROR_INVALID_PARAMETER;
     memset( &params, 0, sizeof(params) );
     lstrcpynA( params.cookie, cookie, sizeof(params.cookie) );
     if (user) lstrcpynA( params.user, user, sizeof(params.user) );
-    if (password) lstrcpynA( params.password, password, sizeof(params.password) );
+    if (password) strcpy( params.password, password );
     params.cancel = cancel;
     WEXHOST_CALL( agent_respond, &params );
     ret = params.err;

@@ -5101,6 +5101,7 @@ Project modules: `dlls/wexhost` (`elevate.c`, export `WexElevateRun`, imports `a
 | `dlls/ntdll/unix/system.c` | drop the cached zone info when `/etc/localtime` changes | always (bug fix) |
 | `dlls/kernelbase/locale.c` | preserve a locale selected through Regional and Language Options while the remembered Unix locale remains unchanged; a changed Unix locale becomes the new default | always; upstream suitability requires review in P0 |
 | `dlls/user32` (`cursoricon.c`, `user_private.h`, `sysparams.c`, `defwnd.c`) | load system cursor schemes from `HKCU\Control Panel\Cursors` and cache the file-backed cursors, falling back to built-ins; `reset_scheme_cursors()` flushes cached cursor handles on `SPI_SETCURSORS` and `WM_SETTINGCHANGE` for live scheme updates | system cursor resource loads; cache/refresh semantics require review in P0 |
+| `dlls/user32/cursoricon.c` (`load_png`) | a PNG picture wider or higher than 16384 is refused, so that its sizes fit an `int` | none: Windows' own icons end at 256, large ones in files at about 1024 |
 | `dlls/win32u` (`window.c`, `input.c`, `defwnd.c`), `dlls/user32/misc.c` | `RegisterShellHookWindow`/`DeregisterShellHookWindow` implemented: the desktop's taskman window gets the registered `SHELLHOOK` message for window created/destroyed/activated/redraw/flash | always (no cost without a registered window except one server call per event) |
 | `dlls/mmdevapi` (`audiovolume.c`, `unixlib.h`), `dlls/winepulse.drv` | `IAudioEndpointVolume`: master volume and mute of the default device through the driver (PulseAudio/PipeWire); two new unix calls `get/set_endpoint_volume`; other drivers (alsa, oss, coreaudio) return E_NOTIMPL; the wow64 table of winepulse has stubs, so 32-bit callers get E_NOTIMPL for now | always |
 | `dlls/winex11.drv/window.c` (`sync_window_position`, `restack_below`, `visible_window_before`, `create_whole_window`), `event.c` (`set_input_focus`) | in a virtual desktop, a window that is not the top one is restacked in X directly below the window it follows in the Win32 z-order (stock only ever raises, for the sake of window managers), and focusing a window no longer raises it in X; without it an activated window covers topmost ones such as the taskbar. Since Wine e71d91ab13e (2026-11-24) an X window is also put in its Win32 place as soon as it is created: X puts a new window on top, and a visible window that gets a new X window (a layered one does, for its visual) covered the windows above it, so Edge's first-run page hid its own sign-in window (B107) | only in a virtual desktop, unmanaged windows |
@@ -6807,6 +6808,8 @@ Tests: section `s0_eventlog` and the `own_prefix` check of `scripts/test_sysrun_
   of the link's account. The body is the client's own bytes (the reviewer's A3): a marked instance keeps the client
   message its service last read whole in message mode (`pipe_end.acc_msg`, any other read forgets it), and
   `accounts_forward` names a range of it; each message is forwarded once.
+- `server/sysrun.c`, `server/session0.c` (B404): `sysrun_protect_server()` makes session 0's server non-dumpable; `server/wex_accounts.c` takes
+  a socket whose listener is root (systemd's socket unit) beside one of `helper_user`'s.
 - `server/wex_accounts.c` (new): the call. The helper's request header is built by the server; one SEQPACKET datagram
   on a connection of its own to `/run/wineexplorer/accounts.sock`, whose peer (SO_PEERCRED) must be the uid of
   `helper_user=` in `/etc/wineexplorer/accountsd.conf` (read at each request; a uid, or a name read from `/etc/passwd`
@@ -8170,9 +8173,11 @@ broker). Reviewed by Codex in three rounds; rounds 1 and 2 found the gaps the la
   fails with 1392 and leaves the cached package byte for byte, with no extra file in the Installer directory; with the
   right hash it succeeds and the cache holds the checked copy. A refused first copy of a read-only source leaves no
   file in the Installer directory.
-- The broker's side (`src/programs/wexelevate/main.c`): msiexec is recognised once per request (`classify_msiexec`,
-  `req->msiexec`) by name, trailing dots and spaces dropped, or by the SHA-256 of the machine's system32 or syswow64
-  msiexec.exe; a reference that exists but cannot be hashed fails the request. `doc_of`, the `/y` `/z` refusal and
+- The broker's side (`src/programs/wexelevate/main.c`): msiexec and wexappx are recognised once per request
+  (`classify_installer`, `req->installer`) by the SHA-256 of the machine's system32 or syswow64 one, whatever the file is
+  called; the consent window is told which it is (`/msi`, `/appx`). A copy is not run itself: the machine's own file with
+  the same bytes is frozen and started in its place. Any other program is an ordinary one, described as itself. A reference
+  that exists but cannot be hashed fails the request. `doc_of`, the `/y` `/z` refusal and
   the environment all use it. The standard-user launch (lab only, `WEXELEVATE_E1S18`) sets the same variables
   (`standard.c`, through `env_with_doc`); measured as a compile check only (both ABIs, lab and shipping defines).
 - Not covered: registered patches still open from their `LocalPackage` path (HKLM, administrators only), unchecked as
@@ -13296,6 +13301,9 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
 
 ## wine.inf, shell32: program files have their class (B391, branch `claude/b391-exefile`, 2026-12-26)
 
+- `dlls/shell32/cpanelfolder.c`: `GetDisplayNameOf` returns the name of a folder in the Control Panel, such as Network Connections; it was
+  empty (B406).
+- `loader/wine.inf.in`: `eventvwr.msc` is among the consoles of `[MscFiles]` (B405).
 - `loader/wine.inf.in`: `HKCR\.exe` = `exefile`. The class itself (picture `%1`, `open` and `runas` with `"%1" %*`) was there, and nothing pointed to it. Like its neighbours
   the line does not overwrite: an older prefix gets it with its update, a class that somebody has set stays.
 - What it changes: type "Application" and the program's own picture, for the program and for shortcuts that name none; `AssocQueryString`, `assoc`; `ShellExecuteEx` with the class
@@ -13314,6 +13322,25 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
 - Not taken over from Windows: `Content Type`, `PersistentHandler`, `EditFlags` (our File Types page looks at one bit, which is not set there), `IsolatedCommand`, `runasuser`; the classes
   of `.com`, `.scr`, `.pif` and `.dll`. `AssocQueryString(ASSOCSTR_EXECUTABLE)` still fails for `.exe`; Windows returns `%1`.
 - Test: `dlls/shell32/tests/shlexec.c` (`test_exe_class`, `test_context_menu_directory`; two failures of `test_exes` with the class `.exe` are gone, and one of `shlfileop.c`), `scripts/wexbuild-root/x11-exefile.sh`.
+
+## Shared helpers (Wine and WineExplorer `claude/shared-helpers`)
+
+Jobs that several of our programs did each in their own way, with one owner now. Stock files are not touched.
+
+- `include/wine/wex_pipe.h`: `WEX_PIPE_CLIENT_ACCESS`, what a pipe's descriptor grants its clients (never GW, which holds the right to
+  make instances), and `WEX_PIPE_CLIENT_ACCESS_GENERIC` for a pipe whose clients ask for GENERIC_WRITE, which has FILE_WRITE_EA
+  besides. The two are not the same rights: EventLog, the accounts service and wexelevate grant the first (`0x12018b`),
+  `wexmsiserver` and rpcrt4's endpoints the second (`0x12019b`);
+  `wex_revert_to_self`, which ends the process when an impersonation cannot be ended, for
+  `wexmsiserver`, the token broker, `wexcaller.h` and wexelevate's lab broker.
+- `dlls/wevtsvc/wevtsvc.c` (`identify`, `do_tokenview`) and `programs/services/rpc.c` (`revert_client`, new; also for `forward.c`):
+  the same after `ImpersonateNamedPipeClient` and `RpcImpersonateClient`, whose end was not checked.
+- `include/wine/wex_pipe.h`: `wex_pipe_user_sddl`, the descriptor of a pipe that a program of the user's serves for the user's others
+  (the app-service broker's, the shell's two listeners' and, new, the token broker's). Test: `windows.security.authentication.web.core:web_core`
+  (`test_broker_pipe_rights`, with the test authority of the suite's section c4_wam).
+- `include/wine/wex_evtlog_write.h` (new, in `include/Makefile.in`): `wex_evtlog_write`, an event written straight to the EventLog service,
+  with a wait for a busy one and an error for the caller. `wexmsiserver` and msi's SYSTEM host (`dlls/msi/syshost.c`, `host_audit`) had a
+  copy each that gave up when the pipe was busy. Test: `scripts/evtlog-write-check.sh`.
 
 ## wintrust: the members of a catalog (B70, B74, Wine branch `copilot/known-causes-2`, 2026-12-26)
 

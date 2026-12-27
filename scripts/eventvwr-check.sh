@@ -64,10 +64,9 @@ lab_step reg-x11 ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_
 # a log that only the system reads, and nobody here is it
 EVK='HKLM\System\CurrentControlSet\Services\EventLog'
 lab_step reg-log ./wine reg add "$EVK\\WexDenied" /v CustomSD /t REG_SZ /d 'O:SYG:SYD:(A;;0xf0007;;;SY)' /f
-# the console: from system32 once wine.inf installs it (docs/EVENTLOG_DESIGN.md, "L3 as built"), until then from the sources
+# the consoles are wine.inf's to install: a copy made here hid that eventvwr.msc was missing there (B405)
 SYS="$WINEPREFIX/drive_c/windows/system32"
-[ -f "$SYS/eventvwr.msc" ] || cp "$SELF_DIR/../src/programs/mmc/eventvwr.msc" "$SYS/"
-[ -f "$SYS/compmgmt.msc" ] || cp "$SELF_DIR/../src/programs/mmc/compmgmt.msc" "$SYS/"
+for f in eventvwr.msc compmgmt.msc; do [ -f "$SYS/$f" ] || quit "wine.inf did not install $f"; done
 C="$WINEPREFIX/drive_c"
 
 till 80 'probe count Application | grep -q "count=0"' || quit "the EventLog service does not answer: $(probe count Application)"

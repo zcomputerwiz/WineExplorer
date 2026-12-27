@@ -38,6 +38,7 @@
 
 #include "wexhost.h"
 #include "wexdlgtext.h"
+#include "wexhostname.h"
 #include <wextimezone.h>
 #include <wexregional.h>
 #include "resource.h"
@@ -46,7 +47,7 @@ typedef struct {
     char owner[512];
     char org[512];
     char comp_name[64];
-    char admin_pass[WEX_PASSWORD_MAX];   /* UTF-8, as the logon screen sends it */
+    char admin_pass[WEX_PASSWORD_UTF8_MAX];   /* UTF-8, as the logon screen sends it */
     char timezone[128];
     char workgroup[64];
     char locale[64];
@@ -124,22 +125,6 @@ static void PumpEvents(DWORD ms)
         }
         Sleep(20);
     }
-}
-
-static bool ValidateComputerName(const char *name)
-{
-    size_t len, i;
-    const char *invalid_chars = " \\/?:*\"<>|'`,;=+[]";
-
-    if (!name || !*name) return false;
-    len = strlen(name);
-    if (len > 15) return false;
-
-    for (i = 0; i < len; ++i) {
-        if (strchr(invalid_chars, name[i])) return false;
-        if ((unsigned char)name[i] < 33 || (unsigned char)name[i] > 126) return false;
-    }
-    return true;
 }
 
 static void StageFileText(const char *name, const char *text)
@@ -357,9 +342,12 @@ static void CheckUnattended(void)
         g_ctx.org[sizeof(g_ctx.org) - 1] = '\0';
     }
     if (GetPrivateProfileStringW(L"UserData", L"ComputerName", L"", buf, ARRAY_SIZE(buf), wpath)) {
-        if (!WideCharToMultiByte(CP_UTF8, 0, buf, -1, g_ctx.comp_name, sizeof(g_ctx.comp_name), NULL, NULL))
-            g_ctx.comp_name[0] = '\0';
-        g_ctx.comp_name[sizeof(g_ctx.comp_name) - 1] = '\0';
+        char name[64];
+
+        if (WideCharToMultiByte(CP_UTF8, 0, buf, -1, name, sizeof(name), NULL, NULL) && wex_valid_computer_name(name))
+            snprintf(g_ctx.comp_name, sizeof(g_ctx.comp_name), "%s", name);
+        else
+            LogSetup("ComputerName in the answer file is not a valid name (15 letters, digits and hyphens at most): the computer keeps the default one.");
     }
 
     /* [GuiUnattended] */
@@ -1108,7 +1096,7 @@ static INT_PTR CALLBACK ComputerPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                 SendMessageA(GetParent(hwnd), PSM_SETWIZBUTTONS, 0, (LPARAM)(PSWIZB_BACK | PSWIZB_NEXT));
                 return TRUE;
             } else if (pnmh->code == PSN_WIZNEXT) {
-                char comp[64], pass1[WEX_PASSWORD_MAX], pass2[WEX_PASSWORD_MAX];
+                char comp[64], pass1[WEX_PASSWORD_UTF8_MAX], pass2[WEX_PASSWORD_UTF8_MAX];
                 BOOL fits, same;
                 GetDlgItemTextA(hwnd, IDC_COMP_NAME, comp, sizeof(comp));
                 fits = wex_get_dlg_text(hwnd, IDC_ADMIN_PASS1, pass1, sizeof(pass1));
@@ -1116,7 +1104,7 @@ static INT_PTR CALLBACK ComputerPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
                 same = fits && !strcmp(pass1, pass2);
                 SecureZeroMemory(pass2, sizeof(pass2));
 
-                if (!ValidateComputerName(comp)) {
+                if (!wex_valid_computer_name(comp)) {
                     SecureZeroMemory(pass1, sizeof(pass1));
                     MessageBoxA(hwnd,
                                 "The computer name entered is invalid. Standard names may contain letters, numbers, and hyphens (up to 15 characters), but no spaces or quotes.",

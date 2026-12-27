@@ -43,8 +43,10 @@
 #include <gdiplus.h>
 
 #include "wine/debug.h"
+#include "wexdlgtext.h"
 #include "wexhost.h"
 #include "wexlogon.h"
+#include "wexres.h"
 #include "nusrmgr.h"
 #include "resource.h"
 
@@ -383,9 +385,9 @@ static void build_password( void )
         y += 40;
     }
     add_text( LEFT, y, WIDTH, 1, NULL, IDS_PW_ASK );
-    add_edit( IDC_EDIT_PASSWORD, ES_PASSWORD, PASSWORD_MAX, y + 11 );
+    add_edit( IDC_EDIT_PASSWORD, ES_PASSWORD, WEX_PASSWORD_CHARS, y + 11 );
     add_text( LEFT, y + 30, WIDTH, 1, NULL, IDS_PW_ASK_AGAIN );
-    add_edit( IDC_EDIT_CONFIRM, ES_PASSWORD, PASSWORD_MAX, y + 41 );
+    add_edit( IDC_EDIT_CONFIRM, ES_PASSWORD, WEX_PASSWORD_CHARS, y + 41 );
     add_text( LEFT, y + 60, WIDTH, 2, NULL, IDS_PW_NOTE );
     if (ua.page == PAGE_NEW_PASSWORD) add_buttons( IDS_NEW_BUTTON );
     else add_buttons( account->blank ? IDS_PW_BUTTON_CREATE : IDS_PW_BUTTON );
@@ -554,7 +556,7 @@ static void show_page( enum page page )
         if (current()->own)
         {
             add_text( LEFT, TOP + 56, WIDTH, 1, NULL, IDS_NOPW_ASK );
-            add_edit( IDC_EDIT_OLD, ES_PASSWORD, PASSWORD_MAX, TOP + 67 );
+            add_edit( IDC_EDIT_OLD, ES_PASSWORD, WEX_PASSWORD_CHARS, TOP + 67 );
         }
         else add_text( LEFT, TOP + 56, WIDTH, 4, NULL, IDS_PW_RESET_WARN );
         add_buttons( IDS_NOPW_BUTTON );
@@ -576,7 +578,8 @@ static void show_page( enum page page )
     if (visible)
     {
         SendMessageW( ua.dlg, WM_SETREDRAW, TRUE, 0 );
-        RedrawWindow( ua.dlg, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN );
+        /* the frame as well: under a window manager nothing of the window is left on the screen by now */
+        RedrawWindow( ua.dlg, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN );
     }
     if ((first = GetNextDlgTabItem( ua.dlg, NULL, FALSE ))) SendMessageW( ua.dlg, WM_NEXTDLGCTL, (WPARAM)first, TRUE );
 }
@@ -658,7 +661,7 @@ static void create_account( const WCHAR *password )
 
 static void apply_password( void )
 {
-    WCHAR password[PASSWORD_MAX + 1], confirm[PASSWORD_MAX + 1];
+    WCHAR password[WEX_PASSWORD_CHARS + 1], confirm[WEX_PASSWORD_CHARS + 1];
     BOOL same;
 
     GetDlgItemTextW( ua.dlg, IDC_EDIT_PASSWORD, password, ARRAY_SIZE(password) );
@@ -703,7 +706,7 @@ static void set_busy( BOOL busy )
  * LOCAL_USERS_DESIGN.md, "Removing the own password"). Nothing may wait for the user between that and the change. */
 static void remove_own_password( void )
 {
-    WCHAR password[PASSWORD_MAX + 1];
+    WCHAR password[WEX_PASSWORD_CHARS + 1];
     char utf8[WEX_PASSWORD_UTF8_MAX];
     BOOL prepared;
     DWORD err;
@@ -713,7 +716,7 @@ static void remove_own_password( void )
     SetDlgItemTextW( ua.dlg, IDC_EDIT_OLD, L"" );
     set_busy( TRUE );
     /* passwd checks it and is left before it changes anything */
-    if (password[0] && WideCharToMultiByte( CP_UTF8, WC_ERR_INVALID_CHARS, password, -1, utf8, sizeof(utf8), NULL, NULL ))
+    if (password[0] && wex_password_utf8( password, utf8, sizeof(utf8) ))
         err = WexPasswordChange( ua.dlg, utf8, NULL, NULL, 0 );
     else
         err = ERROR_INVALID_PASSWORD;
@@ -768,7 +771,7 @@ static void browse_picture( void )
     ofn.nMaxFile = ARRAY_SIZE(file);
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
     if (!GetOpenFileNameW( &ofn )) return;
-    if (!(picture = picture_from_file( file, PICTURE_SIZE )))
+    if (!(picture = wexres_account_picture( file, PICTURE_SIZE )))
     {
         message( MB_ICONEXCLAMATION, IDS_MSG_NOT_A_PICTURE, file );
         return;
@@ -792,7 +795,7 @@ static void apply_picture( void )
 
     if (index < 0) return;
     if (index < (LPARAM)picture_default_count()) picture = picture_default( index, SAVED_PICTURE );
-    else picture = picture_from_file( ua.browsed, SAVED_PICTURE );
+    else picture = wexres_account_picture( ua.browsed, SAVED_PICTURE );
     if (!picture) { message( MB_ICONEXCLAMATION, IDS_MSG_NOT_A_PICTURE, ua.browsed ); return; }
     err = picture_set( ua.dlg, current(), picture );
     DeleteObject( picture );
@@ -802,15 +805,13 @@ static void apply_picture( void )
 
 static void apply_new_name( void )
 {
-    WCHAR check[LOGON_NAME_MAX + 1];
     unsigned int i;
 
     get_name( IDC_EDIT_NAME, ua.new_full, ARRAY_SIZE(ua.new_full) );
     get_name( IDC_EDIT_LOGON, ua.new_logon, ARRAY_SIZE(ua.new_logon) );
     if (!ua.new_full[0]) { message( MB_ICONEXCLAMATION, IDS_MSG_NAME_EMPTY ); return; }
     if (name_is_used( ua.new_full, NULL )) { message( MB_ICONEXCLAMATION, IDS_MSG_NAME_USED, ua.new_full ); return; }
-    account_suggest_name( ua.new_logon, check );
-    if (!check[0] || lstrcmpW( check, ua.new_logon )) { message( MB_ICONEXCLAMATION, IDS_MSG_LOGON_EMPTY ); return; }
+    if (!account_name_valid( ua.new_logon )) { message( MB_ICONEXCLAMATION, IDS_MSG_LOGON_EMPTY ); return; }
     for (i = 0; i < ua.count; i++)
         if (!lstrcmpW( ua.accounts[i].name, ua.new_logon )) { message( MB_ICONEXCLAMATION, IDS_MSG_NAME_USED, ua.new_logon ); return; }
     go( PAGE_NEW_TYPE );
@@ -1058,7 +1059,7 @@ static void command( UINT id, UINT code )
             WCHAR full[FULL_NAME_MAX + 1], logon[LOGON_NAME_MAX + 1];
 
             GetDlgItemTextW( ua.dlg, IDC_EDIT_NAME, full, ARRAY_SIZE(full) );
-            account_suggest_name( full, logon );
+            account_suggest_name( full, ua.accounts, ua.count, logon );
             SetDlgItemTextW( ua.dlg, IDC_EDIT_LOGON, logon );
         }
         break;

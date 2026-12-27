@@ -11,7 +11,7 @@
 #include <assert.h>
 
 #include "../src/programs/oobe/oobe_catalog.h"
-#include "../src/programs/oobe/oobe_username.h"
+#include "../src/include/wexusername.h"
 
 static LONG released_blocks;
 static void tracked_free(void *block)
@@ -548,17 +548,17 @@ static int test_username(void)
     size_t i;
 
     for (i = 0; i < ARRAYSIZE(names); i++) {
-        SanitizeUsername(names[i].typed, out, sizeof(out));
+        wex_plain_name(names[i].typed, out, sizeof(out));
         if (strcmp(out, names[i].account)) fprintf(stderr, "name %u gives %s, not %s\n", (unsigned)i, out, names[i].account);
         TEST_ASSERT(!strcmp(out, names[i].account), "Account name");
     }
-    SanitizeUsername("abc\xc3\x9f", small, sizeof(small));
+    wex_plain_name("abc\xc3\x9f", small, sizeof(small));
     TEST_ASSERT(!strcmp(small, "abc"), "Nothing is written past the end");
     return 1;
 }
 
 /* Test 12: the account for a typed name, with "user", "user2", "games", "anna" and one long name taken */
-static bool test_taken(const char *name)
+static bool test_taken(const char *name, void *context)
 {
     static const char *const names[] = {"user", "user2", "games", "anna", "abcdefghijklmnopqrstuvwxyzabcdef"};
     size_t i;
@@ -579,15 +579,15 @@ static int test_account_name(void)
         {"123", "user123"}, {"2", "user22"}, {"___", ""}, {" ", ""}, {"-", ""}, {"", ""}, {"\xff", ""},
         {"Abcdefghijklmnopqrstuvwxyzabcdefghi", "abcdefghijklmnopqrstuvwxyzabcde2"},
     };
-    char out[OOBE_ACCOUNT_CHARS + 1];
+    char out[WEX_ACCOUNT_CHARS + 1];
     size_t i;
 
     for (i = 0; i < ARRAYSIZE(names); i++) {
-        MakeAccountName(names[i].typed, test_taken, out);
+        wex_make_account_name(names[i].typed, test_taken, NULL, out);
         if (strcmp(out, names[i].account)) fprintf(stderr, "name %u gives %s, not %s\n", (unsigned)i, out, names[i].account);
         TEST_ASSERT(!strcmp(out, names[i].account), "Account for a typed name");
     }
-    TEST_ASSERT(OobeSameName("J\xc3\xb6rg", "J\xc3\x96RG") && !OobeSameName("J\xc3\xb6rg", "Jorg"), "Same name in other sizes of letters");
+    TEST_ASSERT(wex_same_name("J\xc3\xb6rg", "J\xc3\x96RG") && !wex_same_name("J\xc3\xb6rg", "Jorg"), "Same name in other sizes of letters");
     return 1;
 }
 

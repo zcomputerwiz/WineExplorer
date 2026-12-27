@@ -3,7 +3,8 @@
  * Copyright 2026 WineExplorer contributors
  *
  * Native libdbus-1 stand-in for org.wineexplorer.Update1 on a private D-Bus.
- * Used by scripts/updates-window-check.sh when python3-dbus is not installed.
+ * Used by scripts/updates-window-check.sh when python3-dbus is not installed, and by scripts/updates-restart-check.sh, for which
+ * it is logind as well: it can power off and restart, and only writes down that it was asked to.
  *
  * Usage: updates-fake-bus BUS_ADDRESS SCENARIO [LOGFILE]
  * Stdin commands while running (one per line):
@@ -25,6 +26,10 @@
 #define BUS_NAME "org.wineexplorer.Update1"
 #define OBJ_PATH "/org/wineexplorer/Update1"
 #define IFACE    "org.wineexplorer.Update1"
+
+#define LOGIN_NAME  "org.freedesktop.login1"
+#define LOGIN_PATH  "/org/freedesktop/login1"
+#define LOGIN_IFACE "org.freedesktop.login1.Manager"
 
 struct update_item
 {
@@ -381,6 +386,27 @@ static void handle_call(DBusConnection *conn, DBusMessage *msg, struct svc_state
     const char *path = dbus_message_get_path(msg);
 
     if (!member || !iface || !path) return;
+    if (!strcmp(path, LOGIN_PATH))
+    {
+        const char *yes = "yes";
+
+        if (strcmp(iface, LOGIN_IFACE)) reply = dbus_message_new_error(msg, DBUS_ERROR_UNKNOWN_METHOD, "unknown interface");
+        else if (!strncmp(member, "Can", 3))
+        {
+            reply = dbus_message_new_method_return(msg);
+            dbus_message_append_args(reply, DBUS_TYPE_STRING, &yes, DBUS_TYPE_INVALID);
+        }
+        else if (!strcmp(member, "Reboot") || !strcmp(member, "PowerOff"))
+        {
+            log_op("login1 %s", member);
+            reply = dbus_message_new_method_return(msg);
+        }
+        else reply = dbus_message_new_error(msg, DBUS_ERROR_UNKNOWN_METHOD, "unknown method");
+        dbus_connection_send(conn, reply, NULL);
+        dbus_message_unref(reply);
+        dbus_connection_flush(conn);
+        return;
+    }
     if (strcmp(path, OBJ_PATH) || strcmp(iface, IFACE)) return;
 
     if (g_hang)
@@ -556,6 +582,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "request_name failed: %s\n", err.message ? err.message : "unknown");
         return 1;
     }
+    if (dbus_bus_request_name(conn, LOGIN_NAME, 0, &err) < 0) dbus_error_free(&err);
     dbus_connection_get_unix_fd(conn, &dbus_fd);
     printf("READY\n");
     fflush(stdout);

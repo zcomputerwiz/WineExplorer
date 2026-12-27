@@ -2,6 +2,7 @@
 # Copyright 2026 WineExplorer contributors
 MODULE    = wupdmgr.exe
 IMPORTS   = comctl32 shell32 user32 gdi32 wexhost ole32
+DELAYIMPORTS = msgina
 
 EXTRADLLFLAGS = -mwindows -municode
 

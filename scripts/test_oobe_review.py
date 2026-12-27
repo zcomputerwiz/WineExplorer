@@ -590,7 +590,9 @@ class StagePeerAndShutdownProtocolTests(CoordinatorReviewTests):
         target = directory / first
         target.write_bytes(tcr.FIXTURES['synfont']['files'][first])
         os.chmod(target, 0o600)
-        self.start_fake_network(on_read=lambda _c: time.sleep(0.5))
+        # The coordinator looks at the stage every two seconds. Four reads are left (two packages), so with half a
+        # second each the review could rightly be finished and published before the shutdown was noticed.
+        self.start_fake_network(on_read=lambda _c: time.sleep(3))
         self.start_coordinator()
         op_id = self.start_review('synfont')
         deadline = time.monotonic() + 15.0

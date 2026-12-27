@@ -53,6 +53,7 @@
 #include "shellfolders.h"
 #include "shellres.h"
 #include "toolbars.h"
+#include "wexsafemode.h"
 #include "wexwlan.h"
 #include "wexres.h"
 
@@ -1763,17 +1764,6 @@ void desktop_view_hold_icons(BOOL hold)
     if (g_desktop_view.hwnd) InvalidateRect(g_desktop_view.hwnd, NULL, TRUE);
 }
 
-/* Safe Mode (docs/SAFE_MODE_WORKORDER.md C1): SM_CLEANBOOT once Wine reports it (B2), otherwise the session's
- * WEXMODE (scripts/wine-explorer-session.sh) */
-BOOL desktop_view_safe_mode(void)
-{
-    WCHAR mode[16];
-
-    if (GetSystemMetrics(SM_CLEANBOOT)) return TRUE;
-    if (!GetEnvironmentVariableW(L"WEXMODE", mode, ARRAY_SIZE(mode))) return FALSE;
-    return !wcscmp(mode, L"safe") || !wcscmp(mode, L"safenet");
-}
-
 /* The Safe Mode desktop, as XP draws it: black, "Safe Mode" flush in the four corners of the work area (the bottom
  * ones just above the taskbar) and the version line centred on the top row, white, in the window caption font
  * smoothed in gray. The icons are drawn over it. The version line is WineExplorer's own. */
@@ -1855,7 +1845,7 @@ static void draw_wallpaper(HDC hdc, const RECT *view)
     RECT screen_rc = *view;
     HBRUSH bg_brush;
 
-    if (desktop_view_safe_mode())
+    if (wex_safe_mode())
     {
         FillRect(hdc, &screen_rc, GetStockObject(BLACK_BRUSH));
         draw_safe_mode(hdc, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
@@ -3422,22 +3412,6 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
     }
 }
 
-/* Programs that read the printers in the registry or win.ini, without a call into winspool, need them listed there. The first call of
- * winspool that wants printers does it otherwise, so nothing waits for CUPS here, and a machine without it is done at once. */
-static DWORD CALLBACK list_printers(void *arg)
-{
-    BOOL (CDECL *sync_printers)(void);
-    HMODULE winspool;
-    int i;
-
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    if (!(winspool = LoadLibraryW(L"winspool.drv"))) return 0;
-    if ((sync_printers = (void *)GetProcAddress(winspool, "__wine_cups_sync_printers")))
-        for (i = 0; !sync_printers() && i < 2; i++) Sleep(31000);   /* winspool asks again after 30 s at the earliest */
-    FreeLibrary(winspool);
-    return 0;
-}
-
 HWND desktop_view_create(HWND parent_desktop, int width, int height)
 {
     USEROBJECTFLAGS uof;
@@ -3521,13 +3495,6 @@ HWND desktop_view_create(HWND parent_desktop, int width, int height)
     /* A cold icon cache may take longer than a refresh. Give the first
      * paint a longer but bounded chance to contain all the local icons. */
     refresh_desktop(1000);
-    if (g_desktop_view.hwnd)
-    {
-        static LONG listed;
-        HANDLE thread;
-
-        if (!InterlockedExchange(&listed, 1) && (thread = CreateThread(NULL, 0, list_printers, NULL, 0, NULL))) CloseHandle(thread);
-    }
     return g_desktop_view.hwnd;
 }
 

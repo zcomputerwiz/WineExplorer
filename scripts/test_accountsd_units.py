@@ -96,7 +96,22 @@ check('useradd --system' in setup and 'wexaccounts' in setup and "usermod -G '' 
 check('gpasswd -M "$S0_ACCOUNT" wexsession0' in setup, "setup: the socket's group has session 0's account as its only member")
 check('session0_user=$S0_ACCOUNT' in setup and 'sync_unit=wex-accounts-sync.service' in setup and 'helper_user=wexaccounts' in setup,
       'setup: writes accountsd.conf (with helper_user, which the server reads too)')
-check('enable --now wex-accountsd.socket' in setup, 'setup: enables the socket')
+check('unit_on wex-accountsd.socket' in setup, 'setup: enables the socket')
+# a reload of systemd costs seconds on a slow machine, and "systemctl enable" makes one unless told not to
+package = read('installer/package-wine.sh')
+postinst = package[package.index("cat > \"$STAGE_SESSION/DEBIAN/postinst\""):package.index("chmod 755 \"$STAGE_SESSION/DEBIAN/postinst\"")]
+# machine_root_dropin has a reload of its own: only when the machine root has changed, and before session 0 starts again
+dropin = re.search(r'^machine_root_dropin\(\).*?^}$', setup, re.M | re.S).group(0)
+check(dropin.count('systemctl daemon-reload') == 1 and dropin.count('|| return 0') == 2,
+      'setup: the machine root\'s drop-ins reload systemd only when one has changed')
+for name, text in (('setup', setup.replace(dropin, '')), ('the package', postinst)):
+    lines = [line.strip() for line in text.splitlines() if not line.strip().startswith('#')]
+    check(sum('systemctl daemon-reload' in line for line in lines) == 1, name + ': one reload of systemd')
+    enables = [line for line in lines if re.search(r'systemctl (--global )?enable', line)]
+    check(enables and all('--no-reload' in line for line in enables), name + ': enabling a unit does not reload systemd')
+    reload = next(i for i, line in enumerate(lines) if 'systemctl daemon-reload' in line)
+    late = [line for line in lines[reload + 1:] if line in enables and not line.startswith('unit_on()')]
+    check(not late, name + ': units are enabled before the reload (systemd warns at each start otherwise)')
 check('libsystemd-dev' in read('scripts/lab/wexgpo-iso.sh'), 'the ISO build machine has libsystemd-dev')
 
 # F3: the shipped binary has none of the lab options that bypass the peer check (they exist only with

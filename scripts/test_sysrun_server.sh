@@ -703,7 +703,7 @@ watch_release() { local sec_u; for sec_u in $WATCH_UNITS; do systemctl start "$s
 # other files there, wineboot for one)
 snap_filedirs() { local sec_u; echo "$M"; for sec_u in "$STD" "$ADM" "$CAR"; do [ ! -d "/home/$sec_u/.wine" ] || echo "/home/$sec_u/.wine"; done; }
 snap_trees() { printf '%s\n' /etc/wineexplorer "$LIBEXEC" "$M/drive_c/windows/system32/GroupPolicy" "$M/drive_c/windows/system32/GroupPolicyUsers"; }
-SNAP_WATCH='winedevice.exe wexelevate.exe wexelevate_test.exe wexelevate_stub.exe consent.exe consent_test.exe leaseprobe.exe wexappx.exe'
+SNAP_WATCH='winedevice.exe wexelevate.exe wexelevate_test.exe wexelevate_stub.exe consent.exe consent_test.exe leaseprobe.exe wexappx.exe msiexec.exe'
 # The servers' save temporaries in a prefix root (POSIX extended regex alternatives, matched against the whole name):
 # written, then renamed over their file within microseconds, so they are no part of a state, and a listing that names
 # one can be stale before cp reaches it (the snapshot, and with it the suite, died: B182, B251). snap_sig, snap_take and
@@ -1113,6 +1113,24 @@ hold_stop() { prefix_server_env "$STD" -k || true; prefix_server_env "$STD" -w; 
 s0_run() { (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all \
     WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' "$@" </dev/null 2>/dev/null) | tr -d '\r'; }
 winpath() { echo "Z:${1//\//\\}"; }
+# The broker knows msiexec.exe and wexappx.exe by the machine's bytes, never by the name. For the cases that let one run, the
+# elevation probe is the machine's: it lies in syswow64 under that name (what is there can be a link into the build, so it
+# is moved aside, not written over). system32 keeps the real one, which consent asks about packages. Wine would run its
+# builtin program for a file of that name in syswow64: $ADM's override says native.
+installer_probe()        # NAME
+{
+    local f="$M/drive_c/windows/syswow64/$1"
+    if [ -e "$f" ] || [ -L "$f" ]; then mv "$f" "$ROOT/$1.machine"; fi
+    install -m 775 -o root -g "$GRP" "$ROOT/probes/wexelevate_probe64.exe" "$f"
+    wine_as "$ADM" reg add 'HKCU\Software\Wine\DllOverrides' /v "$1" /d native /f >/dev/null 2>&1 || fail "the override for $1"
+}
+installer_probe_back()   # NAME
+{
+    local f="$M/drive_c/windows/syswow64/$1"
+    wine_as "$ADM" reg delete 'HKCU\Software\Wine\DllOverrides' /v "$1" /f >/dev/null 2>&1 || true
+    rm -f "$f"
+    if [ -e "$ROOT/$1.machine" ] || [ -L "$ROOT/$1.machine" ]; then mv "$ROOT/$1.machine" "$f"; fi
+}
 # a live services.exe of the running session 0: a section's restore starts session 0's server again and can leave the
 # old server's services.exe behind (an orphan, or a zombie), which no session reaches; it started before the server
 s0_services_live() {
@@ -5117,14 +5135,17 @@ bp c4_existing_writer_on_the_image_is_denied "$ADM" 64 writerfirst "$IMG" "$(win
 true; ); section_leave $?; fi
 
 if section c4_msi_doc; then set +e; ( section_enter
-# the package of an msiexec request is frozen like the image: msiexec.exe here is a copy of the probe (the name makes
-# the broker look for the package after /i), the package any file
+# the package of an msiexec request is frozen like the image: msiexec.exe here is a copy of the probe, which is the machine's
+# msiexec for this section (installer_probe), the package any file
 el_clean; touch "$EL/approve.all"
 run_as "$ADM" mkdir -p "/home/$ADM/wexel/msi"
 run_as "$ADM" cp "$ROOT/probes/wexelevate_probe64.exe" "/home/$ADM/wexel/msi/msiexec.exe"
 run_as "$ADM" bash -c 'head -c 70000 /dev/urandom > "$1"' _ "/home/$ADM/wexel/msi/pkg.msi"
 MSIX="$(winpath /home/$ADM/wexel/msi/msiexec.exe)"; MSIPKG="$(winpath /home/$ADM/wexel/msi/pkg.msi)"
+installer_probe msiexec.exe
 bp c4_msiexec_package_path_and_hash_reach_the_elevated_process "$ADM" 64 docrun "$MSIX" "$MSIPKG" "$(winpath $EL/out.doc)"
+el_fact "$EL/out.doc" image | grep -qix 'C:.windows.syswow64.msiexec.exe' || { cat "$EL/out.doc" >&2; fail "the copy runs, not the machine's own msiexec"; }
+ok c4_a_copy_of_msiexec_runs_as_the_machines_own_file
 bp c4_existing_writer_on_the_package_is_denied "$ADM" 64 docwriter "$MSIX" "$MSIPKG" "$(winpath $EL/out.docw)"
 # B63: a package form the broker does not read runs with WEXELEVATE_DOC_NONE (msi then opens only cached packages);
 # /y and /z (msiexec loads the DLL itself) are refused
@@ -5141,19 +5162,22 @@ wait "$DP" || { cat "$ROOT/docrace.log" >&2; fail "docrace"; }
 grep -q '^docrace=PASS' "$ROOT/docrace.log" || { cat "$ROOT/docrace.log" >&2; fail "docrace: no PASS"; }
 [ ! -e "$EL/out.docrace" ] || fail "the replaced package ran"
 ok c4_package_replaced_while_consent_pending_is_denied_and_starts_nothing
+installer_probe_back msiexec.exe
 true; ); section_leave $?; fi
 
 if section c4_appx_doc; then set +e; ( section_enter
-# the package of "wexappx install --all-users" is frozen the same way (wexappx.exe here is a copy of the probe, which
-# the broker recognises by name): its path and SHA-256 reach the elevated process, and an install that names no file the
+# the package of "wexappx install --all-users" is frozen the same way (wexappx.exe here is a copy of the probe, which is
+# the machine's for this section): its path and SHA-256 reach the elevated process, and an install that names no file the
 # broker can hold is refused (it would run unchecked)
 el_clean; touch "$EL/approve.all"
 run_as "$ADM" mkdir -p "/home/$ADM/wexel/appx"
 run_as "$ADM" cp "$ROOT/probes/wexelevate_probe64.exe" "/home/$ADM/wexel/appx/wexappx.exe"
 run_as "$ADM" bash -c 'head -c 70000 /dev/urandom > "$1"' _ "/home/$ADM/wexel/appx/pkg.appx"
 AXX="$(winpath /home/$ADM/wexel/appx/wexappx.exe)"; AXPKG="$(winpath /home/$ADM/wexel/appx/pkg.appx)"
+installer_probe wexappx.exe
 bp c4_wexappx_package_path_and_hash_reach_the_elevated_process "$ADM" 64 appxdoc "$AXX" "$AXPKG" "$(winpath $EL/out.appxdoc)"
 bp c4_wexappx_install_without_a_package_is_refused "$ADM" 64 appxnone "$AXX" "$(winpath $EL/out.appxnone)"
+installer_probe_back wexappx.exe
 true; ); section_leave $?; fi
 
 if section c4_wam; then set +e; ( section_enter
@@ -5773,9 +5797,9 @@ true; ); section_leave $?; fi
 if section c5_appx; then set +e; ( section_enter
 # the window describes the package of "wexappx install --all-users" by what the real wexappx.exe (next to consent, in
 # system32) reads from the frozen file: the name of the package, and a publisher line that tells signed by a publisher this
-# system does not trust, unsigned and invalid apart. The image the broker runs is the probe renamed wexappx.exe (the
-# broker freezes by that name); consent runs the real one for the description. The account that runs consent has not set
-# UwpCompatibility: the query has to work without it.
+# system does not trust, unsigned and invalid apart. The image the broker runs is the probe, which is the machine's
+# syswow64 wexappx.exe for these cases; consent runs the real one for the description. The account that runs consent has not
+# set UwpCompatibility: the query has to work without it.
 [ -f "$SYS32/wexappx.exe" ] || install -m 775 -o root -g "$GRP" "$BUILD/programs/wexappx/x86_64-windows/wexappx.exe" "$SYS32/wexappx.exe"
 APXF="$ROOT/appxfix"; rm -rf "$APXF"; mkdir -p "$APXF"
 python3 -I "$SRC/tests/uwp/signature/tamper.py" "$SRC/tests/uwp/signature/fixtures/signed.appx" "$APXF" > /dev/null || fail "tamper.py"
@@ -5797,9 +5821,48 @@ consent_appx_case()   # name package expected-publisher
     wait "$CSP" || { cat "$ROOT/cs.log" >&2; fail "$name: the approved request"; }
     ok "$name"
 }
+installer_probe wexappx.exe
 consent_appx_case c5_appx_untrusted_publisher_is_unknown_publisher signed "Unknown publisher"
 consent_appx_case c5_appx_unsigned_is_unknown_publisher unsigned "Unknown publisher"
 consent_appx_case c5_appx_changed_package_is_invalid_signature bad-block "Invalid signature"
+installer_probe_back wexappx.exe
+# an installer under another name (B63: trailing dots, a copy) is still one to the window: it names the package, and the
+# program that runs is the machine's own file. Cancelled: the copies are the real programs
+run_as "$ADM" cp "$SYS32/wexappx.exe" "/home/$ADM/wexel/appx/wexappx.exe"
+run_as "$ADM" cp "$SYS32/wexappx.exe" "/home/$ADM/wexel/appx/setup7.exe"
+run_as "$ADM" cp "$SYS32/msiexec.exe" "/home/$ADM/wexel/appx/msiexec.exe"
+run_as "$ADM" cp "$SYS32/msiexec.exe" "/home/$ADM/wexel/appx/setup8.exe"
+# another program that only has the name of one is described as itself, whatever package its command line names
+run_as "$ADM" mkdir -p "/home/$ADM/wexel/appx/other"
+run_as "$ADM" cp "$ROOT/probes/wexelevate_probe64.exe" "/home/$ADM/wexel/appx/other/wexappx.exe"
+run_as "$ADM" cp "$ROOT/probes/wexelevate_probe64.exe" "/home/$ADM/wexel/appx/other/msiexec.exe"
+consent_named_case()   # name probe-mode image package program [the machine's program that runs]
+{
+    local name="$1" shown
+    el_clean
+    bprobe "$ADM" 64 "$2" "$(winpath "/home/$ADM/wexel/appx/$3")" "$(winpath "/home/$ADM/wexel/appx/$4")" "$(winpath $EL/out.named)" > "$ROOT/cs.log" 2>&1 & CSP=$!
+    shown="$(wait_shown)" || { cat "$ROOT/cs.log" >&2; fail "$name: no consent window"; }
+    grep -qx "program=$5" "$shown" || { cat "$shown" >&2; fail "$name: the window does not say $5"; }
+    if [ -n "${6:-}" ]; then
+        tr -d '\r' < "$shown" | grep -qix "Program location: C:.windows.system32.$6" || { cat "$shown" >&2; fail "$name: not the machine's $6"; }
+    else
+        grep -qx "publisher=Unknown publisher" "$shown" || { cat "$shown" >&2; fail "$name: the publisher line"; }
+        tr -d '\r' < "$shown" | grep -qF "Program location: $(winpath "/home/$ADM/wexel/appx/$3")" || { cat "$shown" >&2; fail "$name: not the program itself"; }
+    fi
+    touch "${shown%.shown}.cancel"
+    wait "$CSP" || true   # 1223, which the probe does not expect here
+    ok "$name"
+}
+consent_named_case c5_appx_installer_with_a_trailing_dot appxdoc wexappx.exe. signed.appx "Signature test" wexappx.exe
+consent_named_case c5_appx_copy_of_the_installer appxdoc setup7.exe signed.appx "Signature test" wexappx.exe
+consent_named_case c5_appx_another_program_named_wexappx appxdoc other/wexappx.exe signed.appx wexappx.exe
+if command -v msibuild >/dev/null; then
+    msibuild "$ROOT/named.msi" -s "Named package" "WineExplorer" ";1033" "{8D2F0A35-1F2B-4C3C-9C67-2D0D6A0F5B11}" || fail "msibuild"
+    run_as "$ADM" cp "$ROOT/named.msi" "/home/$ADM/wexel/appx/named.msi"
+    consent_named_case c5_msi_msiexec_with_a_trailing_dot docrun msiexec.exe. named.msi "Named package" msiexec.exe
+    consent_named_case c5_msi_copy_of_msiexec docrun setup8.exe named.msi "Named package" msiexec.exe
+    consent_named_case c5_msi_another_program_named_msiexec docrun other/msiexec.exe named.msi msiexec.exe
+fi
 true; ); section_leave $?; fi
 
 if section c5_concurrent; then set +e; ( section_enter
@@ -6529,6 +6592,16 @@ out="$(wine_as "$ADM" "$ROOT/probes/msisys_probe64.exe" silent 2>&1 | tr -d '\r'
 ms="$(sed -n 's/^silent=dropped:\([0-9]*\)$/\1/p' <<<"$out")"
 [ -n "$ms" ] && [ "$ms" -ge 3000 ] && [ "$ms" -le 20000 ] || { echo "$out" >&2; fail "a silent client was not dropped after the deadline"; }
 ok c7_msi_silent_client_is_dropped_after_the_deadline
+# another service of session 0, not of SYSTEM or an administrator, cannot make an instance of the pipe and take its clients
+rm -f /tmp/msisquat.txt
+msi_s0 sc create WexMsiSquat binPath= "$(winpath "$ROOT/probes/msisys_probe64.exe") squat Z:\\tmp\\msisquat.txt" \
+    obj= "NT AUTHORITY\\LocalService" >/dev/null || fail "cannot create the test service WexMsiSquat"
+msi_s0 sc start WexMsiSquat >/dev/null || true   # not a real service: it writes its result and exits
+for i in $(seq 1 100); do grep -q '^squat=' /tmp/msisquat.txt 2>/dev/null && break; sleep 0.2; done
+msi_s0 sc delete WexMsiSquat >/dev/null || true
+out="$(tr -d '\r' < /tmp/msisquat.txt 2>/dev/null || true)"; rm -f /tmp/msisquat.txt
+[ "$out" = squat=5 ] || fail "a LocalService service made an instance of the pipe of wexmsiserver: [$out]"
+ok c7_msi_another_service_makes_no_instance_of_the_pipe
 msi_case c7_msi_per_machine_cancel_is_user_exit machine cancel 1602
 ok c7_msi_per_machine_cancel_returns_error_install_userexit
 # a per-user install does not elevate and asks nothing. It does not complete either while elevation is enforced: opening the
@@ -6899,8 +6972,12 @@ el_up "$ADM"
 wam7_elevated c7_wam_shell "/home/$ADM/wexel/wam7-5.log"
 wam7_result "no broker, the user's shell, elevated program" "/home/$ADM/wexel/wam7-5.log" ||
     { tail -20 "$ROOT/wam7-shell.log" >&2; wam7_fail "wam: an elevated program for which the shell starts the broker"; }
-grep -q '^broker: ' "$WAM_HOMES" || wam7_fail "wam: no broker was seen"
-! grep '^broker: ' "$WAM_HOMES" | grep -q "WINEPREFIX=$M" || wam7_fail "wam: the broker has the machine root's prefix"
+# the broker that stays is the one that served; the tests start one themselves as well, elevated and with a low integrity token, which
+# has the machine root's prefix and ends at once (web_core.c, broker_impostor), and the watcher sees it or not
+WAM_LEFT="$(wam7_brokers)"; [ -n "$WAM_LEFT" ] || wam7_fail "wam: no broker stays"
+for q in $WAM_LEFT; do
+    ! tr '\0' '\n' 2>/dev/null < "/proc/$q/environ" | grep -qx "WINEPREFIX=$M" || wam7_fail "wam: the broker has the machine root's prefix"
+done
 ok c7_wam_the_users_shell_starts_the_broker_for_an_elevated_program
 pkill -9 -u "$ADM" -f 'C:.windows.system32.explorer.exe /desktop=Default' 2>/dev/null || true
 wine_as "$ADM" reg delete 'HKCU\Software\Wine\Explorer\Desktops\Default' /f >/dev/null 2>&1 || true
@@ -7406,6 +7483,10 @@ gpttmpl() { { printf '\xff\xfe'; printf '%s\r\n' "$@" | iconv -f UTF-8 -t UTF-16
 if section s0_base; then set +e; ( section_enter
 [ "$(stat -c '%U %a' "$S0RUN/session0")" = "$S0U 666" ] || fail "session 0 socket: $(stat -c '%U %a' "$S0RUN/session0")"
 ok st_session0_runs_as_its_own_account
+# B404: the server protects itself (its files in /proc are root's), or the accounts helper refuses it on an installed machine; the
+# sections of the accounts leave that check of the helper out
+[ "$(stat -c %U "/proc/$(S0PID)/stat")" = root ] || fail "session 0's server is dumpable: its programs may read its memory"
+ok st_session0s_server_is_not_dumpable
 # T4-0: with session 0 each user's logon token has the user's own SID from the accounts map
 "$LIBEXEC/wex-accounts" --directory /etc/wineexplorer sync >/dev/null || fail "accounts sync"
 x86_64-w64-mingw32-gcc -O2 -Wall -municode -o "$ROOT/probes/tierprobe64.exe" "$SRC/scripts/system-tier-probe.c" -ladvapi32 -lntdll
@@ -11862,12 +11943,13 @@ done
     fail "ul_launch_audit_kept_after_reading: ${ULEV:-0} entries 9100 before the restart, ${ULEV2:-0} after"
 ok ul_launch_audit_kept_after_reading
 # N3: SYSTEM's own token with its TokenSessionId set to the user's session (the classic Windows pattern) is not a
-# launch: the process is created in session 0's server (its prefix the machine root) and is a process of session 0
-# (the process's session comes from its server, not from the token's field); only WTSQueryUserToken's token crosses
+# launch: the process is created in session 0's server and is a process of session 0 (the process's session comes from its
+# server, not from the token's field); only WTSQueryUserToken's token crosses. Z:\proc\self is the server's own, which opens
+# the file: session 0's programs cannot read it, since that server is not dumpable (B404)
 ULN3=/tmp/wts-ul-n3.txt; rm -f "$ULN3"; touch "$ULN3"; chmod 666 "$ULN3"
 s0_wine "$ROOT/probes/wtsprobe64.exe" sessid "$(ul_img 64)" "$ULSTD" "$(winpath "$ULN3")" | tr -d '\r' |
     grep -q '^sessid=PASS' || fail ul_sessionid_copy_runs_in_session0
-grep -qx "session 0" "$ULN3" && grep -qx "user S-1-5-18" "$ULN3" && grep -q '^unix WINEPREFIX .*machine' "$ULN3" ||
+grep -qx "session 0" "$ULN3" && grep -qx "user S-1-5-18" "$ULN3" && grep -qx 'unix WINEPREFIX -' "$ULN3" ||
     { cat "$ULN3" >&2; fail ul_sessionid_copy_runs_in_session0; }
 ok ul_sessionid_copy_runs_in_session0
 rm -f "$ULN3"
@@ -13490,8 +13572,17 @@ for b in 1; do
     NDOUT="$(printf 'p w\n' | (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all \
         WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' netdom join /domain:d.example /userd:admin '/passwordd:*' 2>/dev/null) | tr -d '\r')"
     grep -qxF 'password=p w' "$JREQ" && grep -q 'Type the password' <<<"$NDOUT" || { echo "$NDOUT" >&2; cat "$JREQ" >&2; fail 'netdom join: the password asked for'; }
+    # ... in UTF-8, as a Linux program or a file writes it
+    : > "$JREQ"
+    printf 'p\303\244\342\202\254w\r\n' | (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all \
+        WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' netdom join /domain:d.example /userd:admin '/passwordd:*' >/dev/null 2>&1) || true
+    grep -qxF "$(printf 'password=p\303\244\342\202\254w')" "$JREQ" || { cat "$JREQ" >&2; fail 'netdom join: a password in UTF-8 from standard input'; }
     # refused before the engine
     n=$(reqs)
+    nd join /domain:d.example /userd:a "/passwordd:$(printf '%0300d' 0)"; [ "$NDRC" = 87 ] && grep -q 'password is too long' <<<"$NDOUT" || { echo "$NDOUT" >&2; fail 'netdom join: a password that does not fit is cut'; }
+    for name in ABCDEFGHIJKLMNOP my_pc 123; do   # 1210 modulo 256
+        nd renamecomputer /newname:$name /userd:a /passwordd:x /force; [ "$NDRC" = 186 ] || { echo "$NDOUT (rc $NDRC)" >&2; fail "netdom renamecomputer to $name"; }
+    done
     nd join; [ "$NDRC" = 87 ] && grep -q '/Domain option is required' <<<"$NDOUT" || { echo "$NDOUT" >&2; fail 'netdom join without a domain'; }
     nd join /domain:d.example /passwordd:x; [ "$NDRC" = 87 ] && grep -q '/UserD option is required' <<<"$NDOUT" || { echo "$NDOUT" >&2; fail 'netdom join without a user'; }
     nd join OTHERPC /domain:d.example /userd:a /passwordd:x; [ "$NDRC" = 50 ] && grep -q 'another computer is not supported' <<<"${NDOUT,,}" || { echo "$NDOUT" >&2; fail 'netdom join of another computer'; }
@@ -13525,12 +13616,13 @@ done
 # nltest.exe: the questions of Windows' NLTEST on the same API; the domain is the one in the join state
 s0_wine reg add 'HKLM\Software\WineExplorer\Domain' /v FlatName /d WEXLAB /f >/dev/null || fail "nltest: writing the join state"
 s0_wine reg add 'HKLM\Software\WineExplorer\Domain' /v Name /d ad.wexlab.example /f >/dev/null || fail "nltest: writing the join state"
+NTEXE=nltest
 nt()   # ARGS...: nltest as session 0's account; standard output and error in $NTOUT, the status in $NTRC
 {
     NTRC=0
     # (s0_wine drops standard error, which is where nltest's failures go: the same call with it kept)
     (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all \
-        WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' nltest "$@" </dev/null >/tmp/nltest.out 2>&1) || NTRC=$?
+        WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' "$NTEXE" "$@" </dev/null >/tmp/nltest.out 2>&1) || NTRC=$?
     NTOUT="$(tr -d '\r' </tmp/nltest.out)"
 }
 {
@@ -13550,6 +13642,9 @@ nt()   # ARGS...: nltest as session 0's account; standard output and error in $N
     : > "$JREQ"
     nt /sc_reset:WEXLAB; [ "$NTRC" = 0 ] && grep -qx 'op=reset' "$JREQ" || { echo "$NTOUT" >&2; fail 'nltest /sc_reset'; }
     nt /query; [ "$NTRC" = 0 ] && grep -qx 'Connection Status = 0 0x0 NERR_Success' <<<"$NTOUT" || { echo "$NTOUT" >&2; fail 'nltest /query'; }
+    # the 32-bit one finds the domain, too: the join state is in the 64-bit view of the registry
+    NTEXE='C:\windows\syswow64\nltest.exe' nt /sc_query:WEXLAB
+    [ "$NTRC" = 0 ] && grep -qx 'Trusted DC Connection Status Status = 0 0x0 NERR_Success' <<<"$NTOUT" || { echo "$NTOUT (rc $NTRC)" >&2; fail 'the 32-bit nltest does not find the domain'; }
     nt /server:OTHERPC /query; [ "$NTRC" = 1 ] && grep -q 'ERROR_NOT_SUPPORTED' <<<"$NTOUT" || { echo "$NTOUT" >&2; fail 'nltest /server of another computer'; }
     nt /whowill:x y; [ "$NTRC" = 1 ] || fail 'nltest: an option that is not supported'
     nt; [ "$NTRC" = 1 ] && grep -q 'Usage: nltest' <<<"$NTOUT" || fail 'nltest without options'
