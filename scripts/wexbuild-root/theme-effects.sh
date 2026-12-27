@@ -7,9 +7,10 @@
 # Then the two boxes in Display Properties > Appearance > Effects, and what the start of the shell does for a theme that was chosen
 # before themes had effects.
 # PART guards: no effects in Safe Mode, and all of them at the next normal start; and in the X11 session none where they cannot be shown:
-# another program composes, or the computer is too slow, at the start or later. The frames are plain ones then, never black.
-# PART: themes, guards or one of safe, taken, slow (default: themes guards). BITS: 32 for a 32-bit shell. SESSION: x11 (default, Xvfb) or wayland (COMP: the compositor). W: the Wine build under test. LUNA: a folder "Luna" with Luna.msstyles
-# (optional). OUT, WINEPREFIX (made new, removed at the end). About five minutes, and four for the guards. The last line is PASS or FAIL.
+# another program composes, or the computer is too slow, at the start or later. The frames are plain ones then, never black. A computer
+# that is only busy keeps them: all processors in use while the shell starts, and pictures that take long.
+# PART: themes, guards or one of safe, taken, slow, busy (default: themes guards). BITS: 32 for a 32-bit shell. SESSION: x11 (default, Xvfb) or wayland (COMP: the compositor). W: the Wine build under test. LUNA: a folder "Luna" with Luna.msstyles
+# (optional). OUT, WINEPREFIX (made new, removed at the end). About five minutes, and nine for the guards. The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 SESSION=${SESSION:-x11} PART=${PART:-themes guards} BITS=${BITS:-64}
 OUT=${OUT:-/root/theme-effects-out}
@@ -126,7 +127,7 @@ plain_look() {
         check "$label: the DWM's frame, glass, a shadow ($n bit)" "$(field $n frame) $(field glass$n alpha) $(shadow "$label" $([ $n = 64 ] && echo 200 304 || echo 700 304))" "$on $on $on"
     done
 }
-said() { till ${2:-20} 'grep -q "'"$1"'" "$OUT/shell.log"'; check "the log says: $1" $? 0; : >"$OUT/shell.log"; }
+said() { till ${2:-20} 'grep -q "'"$1"'" "$OUT/shell.log"'; check "the log says: $1" $? 0; [ -n "$3" ] || : >"$OUT/shell.log"; }
 brokers() { timeout 60 ./wine tasklist 2>/dev/null | tr -d '\r' | grep -ci '^dwm\.exe'; }
 
 guards() {
@@ -152,8 +153,12 @@ x.XSetSelectionOwner(d, ctypes.c_ulong(x.XInternAtom(d, b"_NET_WM_CM_S0", 0)), w
     kill $other; sleep 1; theme AeroOpen; plain_look chosen-again 1 "8 8"
     esac
     case $PART in *guards*|*slow*)
-    restart reg_add "$key" CompositionSlowMs REG_DWORD 1; windows
-    said "too slowly"; plain_look slow-start 0 "0 0"
+    # hopeless from the start: the server runs 2 of each 14 ms
+    python3 -c '
+import os, signal, sys, time
+while True: os.kill(int(sys.argv[1]), signal.SIGSTOP); time.sleep(.012); os.kill(int(sys.argv[1]), signal.SIGCONT); time.sleep(.002)' $SRV & other=$!
+    restart reg_add "$key" CompositionSlowMs REG_DWORD 1; said "too slowly" 800; kill $other; kill -CONT $SRV; sleep 6; windows
+    plain_look slow-start 0 "0 0"
     restart reg_add "$key" CompositionSlowMs REG_DWORD 40; windows
     plain_look fast-again 1 "8 8"; : >"$OUT/shell.log"
     # the server runs 1 of each 60 ms, so that a frame waits more than once, and a window paints its frame all the time; looked at from 30 s after the start
@@ -164,11 +169,29 @@ while True: os.kill(int(sys.argv[1]), signal.SIGSTOP); time.sleep(.06); os.kill(
     said "too slowly" 400; kill $other; kill -CONT $SRV; timeout 60 ./wine taskkill /f /im effects-x86_64.exe >/dev/null 2>&1; sleep 6
     watch x86_64 64 100 100; watch x86_64 glass64 100 400 glass; sleep 2; plain_look slow-later 0 "0 0"
     esac
+    case $PART in *guards*|*busy*)
+    local quiet=$DEBUG took i; DEBUG="$DEBUG,trace+wexhost"
+    : >"$OUT/shell.log"; restart busy; windows; plain_look busy-start 1 "8 8"
+    took=$(sed -n "s/.*a large change takes \([0-9]*\) us.*/\1/p" "$OUT/shell.log" | head -1); echo "a large change took ${took:-0} us with all processors in use"
+    : >"$OUT/shell.log"; restart true; took=$(sed -n "s/.*a large change takes \([0-9]*\) us.*/\1/p" "$OUT/shell.log" | head -1); echo "and ${took:-0} us without"
+    # pictures that take longer than the limit, on a computer that is faster than the limit
+    : >"$OUT/shell.log"; restart reg_add "$key" CompositionSlowMs REG_DWORD $((${took:-0} * 3 / 2000 + 1)); windows; sleep 8
+    timeout 100 ./wine "$OUT/effects-x86_64.exe" heavy 40 >/dev/null 2>&1
+    till 40 '! xwininfo -root -tree | grep -q "1100x600"'; sleep 3
+    said "of [0-9]* frames were slow" 1 keep; said "not slow, only busy" 1; plain_look heavy 1 "8 8"
+    # a little too slow: the start does not decide, two more measurements do
+    : >"$OUT/shell.log"; restart reg_add "$key" CompositionSlowMs REG_DWORD $((${took:-0} / 2000 + (${took:-0} < 2000))); windows; plain_look doubtful 1 "8 8"
+    (timeout 200 ./wine "$OUT/effects-x86_64.exe" count caption 1000000 >/dev/null 2>&1 &)
+    said "too slowly" 400; timeout 60 ./wine taskkill /f /im effects-x86_64.exe >/dev/null 2>&1; sleep 6
+    windows; plain_look doubtful-later 0 "0 0"; DEBUG=$quiet
+    esac
 }
+# all processors in use for ten seconds while the shell starts
+busy() { local i; for i in $(seq $(($(nproc) * 2))); do timeout 12 sh -c "while :; do :; done" & done; sleep 1; }
 finish() { if [ $RC = 0 ]; then echo "PASS theme-effects $SESSION"; else echo "FAIL theme-effects $SESSION (pictures in $OUT)"; fi; exit $RC; }
 
 reg_add 'HKCU\Control Panel\Desktop' Wallpaper REG_SZ ""; reg_add 'HKCU\Control Panel\Colors' Background REG_SZ "170 180 190"
-case $PART in *guards*|*safe*|*taken*|*slow*) guards; ./server/wineserver -k; ./server/wineserver -w; gone; reg_add "$key" CompositionSlowMs REG_DWORD 40 ;; esac
+case $PART in *guards*|*safe*|*taken*|*slow*|*busy*) guards; ./server/wineserver -k; ./server/wineserver -w; gone; reg_add "$key" CompositionSlowMs REG_DWORD 40 ;; esac
 case $PART in *themes*) ;; *) finish ;; esac
 c64=0 c32=0
 shell; sleep 12; theme Classic; windows; c64=$(field 64 changed) c32=$(field 32 changed)

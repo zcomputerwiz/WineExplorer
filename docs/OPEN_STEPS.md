@@ -220,7 +220,8 @@ These are finished enough to be tried and are off in a shipped image. For each: 
 
 - **On with the theme** (`claude/theme-effects`, for review): Aero and Fluent turn the switches on; Luna, Classic and high contrast turn them off, so the look of XP stays as it is and has
   no new risk (`DWM_PLAN.md` 4.2). The box "Use desktop effects" in Display Properties turns them off for a slow PC.
-- **Decision:** may the choice of Aero or Fluent turn them on? Accounts that have one of the two already get the effects with the update. **Recommended: yes**, as Windows does it.
+- **Decided: yes**, the theme turns them on, as on Windows. Accounts that have one of the two already get the effects with the update.
+- **Not caught:** a render node that draws in software makes a Wayland session slow; the check for a slow computer is in the X11 compositor only.
 - **Missing:** the taskbar's look (OS-41). Numbers on a real graphics card (OS-50).
 
 ### Live previews in the taskbar and Alt+Tab (`TaskbarThumbnails`, `AltTabThumbnails`, `TaskbarPeek`)

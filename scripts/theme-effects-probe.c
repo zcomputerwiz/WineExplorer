@@ -27,6 +27,7 @@
  *   press TITLE ID    clicks a control of a dialog
  *   state TITLE ID    "enabled 1 checked 0"
  *   gone TITLE        waits until the dialog is closed
+ *   heavy SECONDS     six large sheets of blurred glass one above the other; the uppermost moves
  *   count WHAT N      N times WHAT, with the thread's number before it: "query" (DwmIsCompositionEnabled), "caption" (a window's
  *       frame painted) or "none"; the log of "wineserver -d" then has the requests of that thread */
 
@@ -111,6 +112,32 @@ static int count( const WCHAR *what, int n )
     return 0;
 }
 
+static int heavy( int seconds )
+{
+    WNDCLASSW cls = { 0, proc, 0, 0, NULL, NULL, NULL, GetStockObject( BLACK_BRUSH ), NULL, L"effects probe" };
+    DWORD start, acrylic = 3;   /* DWMSBT_TRANSIENTWINDOW */
+    MARGINS margins = { -1, -1, -1, -1 };
+    HWND hwnd = 0;
+    MSG msg;
+    int i;
+
+    RegisterClassW( &cls );
+    for (i = 0; i < 6; i++)
+    {
+        hwnd = CreateWindowW( cls.lpszClassName, L"effects probe", WS_OVERLAPPEDWINDOW, 40 + 10 * i, 40 + 10 * i, 1100, 600, 0, 0, 0, NULL );
+        DwmExtendFrameIntoClientArea( hwnd, &margins );
+        DwmSetWindowAttribute( hwnd, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &acrylic, sizeof(acrylic) );
+        ShowWindow( hwnd, SW_SHOWNOACTIVATE );
+    }
+    for (start = GetTickCount(), i = 0; GetTickCount() - start < seconds * 1000; Sleep( 10 ), i++)
+    {
+        if (PeekMessageW( &msg, 0, 0, 0, PM_REMOVE )) DispatchMessageW( &msg );
+        SetWindowPos( hwnd, 0, 60 + i % 60, 100, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );
+    }
+    TerminateProcess( GetCurrentProcess(), 0 );
+    return 0;
+}
+
 int wmain( int argc, WCHAR **argv )
 {
     HWND dialog, control = 0;
@@ -118,6 +145,7 @@ int wmain( int argc, WCHAR **argv )
 
     if (argc > 4 && !wcscmp( argv[1], L"watch" )) return watch( argc, argv );
     if (argc < 3) return 2;
+    if (!wcscmp( argv[1], L"heavy" )) return heavy( _wtoi( argv[2] ) );
     if (!wcscmp( argv[1], L"count" )) return count( argv[2], argc > 3 ? _wtoi( argv[3] ) : 0 );
     for (i = 0; i < 60; i++, Sleep( 250 ))
     {
