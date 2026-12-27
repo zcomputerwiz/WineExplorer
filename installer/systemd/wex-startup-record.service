@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+#
+# What only records a successful start (docs/SAFE_MODE.md): the acknowledged fall-back and the last known good
+# configuration. wex-startup-check starts it when a start counts; nothing else does. It waits for Vintner Boot to mark
+# the start good: on a slow disk both steps take a while, and a restart before the mark costs the generation a try.
+# (vintner also cannot mark while the acknowledgement's `vintner status` has boot storage mounted, B212.)
+[Unit]
+Description=Record the good start
+After=boot-complete.target vintner-bless.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/wex-startup-check --record
+TimeoutStartSec=20min

@@ -57,7 +57,7 @@ lab_up()
 {
     command -v nmcli >/dev/null 2>&1 && nmcli device set "$LAB_IF" managed no >/dev/null 2>&1
     ip link set "$LAB_IF" up
-    ip addr show dev "$LAB_IF" | grep -q "$ADDR/" || ip addr add "$ADDR/24" dev "$LAB_IF" 2>/dev/null
+    ip addr show dev "$LAB_IF" | grep "$ADDR/" >/dev/null || ip addr add "$ADDR/24" dev "$LAB_IF" 2>/dev/null
 }
 lab_up
 rm -f /etc/resolv.conf
@@ -67,7 +67,7 @@ getent hosts "dc1.$DOM" >/dev/null 2>&1 && ok lab_network || { notok lab_network
 # install what is missing (an overlay of the lab's base disk has it all: base-guest.sh)
 ensure_pkgs() {
     local p m=()
-    for p; do dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'ok installed' || m+=("$p"); done
+    for p; do dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep 'ok installed' >/dev/null || m+=("$p"); done
     [ ${#m[@]} = 0 ] || { apt-get update && apt-get install -y "${m[@]}"; }
 }
 ensure_pkgs samba winbind libnss-winbind libpam-winbind krb5-user dnsutils ldap-utils libsasl2-modules-gssapi-mit > /root/ad-apt.log 2>&1
@@ -121,14 +121,14 @@ else
         if [ "$rc" -eq 0 ]; then relogon_ok=1
         elif [ "$rc" -eq 3 ]; then
             for i in $(seq 1 60); do
-                if loginctl list-sessions --no-legend | awk '{ print $3 }' | grep -qixF "$INSTALLED_USER" &&
+                if loginctl list-sessions --no-legend | awk '{ print $3 }' | grep -ixF "$INSTALLED_USER" >/dev/null &&
                    pgrep -u "$INSTALLED_USER" -x wineserver >/dev/null 2>&1; then relogon_ok=1; break; fi
                 sleep 2
             done
         fi
     else
         for i in $(seq 1 60); do
-            if loginctl list-sessions --no-legend | awk '{ print $3 }' | grep -qixF "$INSTALLED_USER" &&
+            if loginctl list-sessions --no-legend | awk '{ print $3 }' | grep -ixF "$INSTALLED_USER" >/dev/null &&
                pgrep -u "$INSTALLED_USER" -x wineserver >/dev/null 2>&1; then relogon_ok=1; break; fi
             sleep 2
         done
@@ -217,8 +217,8 @@ sleep 5
 
 # 5. the journal: a line per request, never the password
 journalctl --no-pager -b 0 -t wex-domain-join 2>/dev/null | sed 's/^/note journal: /' | cut -c1-200
-if journalctl --no-pager -b 0 -t wex-domain-join 2>/dev/null | grep -q 'op=join'; then ok journal_has_request_lines; else notok journal_has_request_lines "none"; fi
-if journalctl --no-pager -b 0 2>/dev/null | grep -qF -- "$PW"; then notok journal_has_no_password "the password is in the journal"
+if journalctl --no-pager -b 0 -t wex-domain-join 2>/dev/null | grep 'op=join' >/dev/null; then ok journal_has_request_lines; else notok journal_has_request_lines "none"; fi
+if journalctl --no-pager -b 0 2>/dev/null | grep -F -- "$PW" >/dev/null; then notok journal_has_no_password "the password is in the journal"
 else ok journal_has_no_password; fi
 if grep -rqF -- "$PW" /etc/samba /etc/krb5.conf /var/log/samba 2>/dev/null; then notok no_password_in_config "found in /etc/samba, krb5.conf or /var/log/samba"; else ok no_password_in_config; fi
 
@@ -291,7 +291,7 @@ BAT
     su - "$INSTALLED_USER" -c "cd /tmp; DISPLAY=:0 WINEDEBUG=-all timeout 400 wine $PROBE runas cmd.exe '/c Z:\\tmp\\join-el3.bat'" > /tmp/join-runas3.out 2>&1 &
     if host_step consent; then
         for i in $(seq 1 120); do grep -q '^=== done' "$EL3" && break; sleep 3; done
-        if tr -d '\r' < "$EL3" | grep -qx 'rc=0 *'; then ok wizard_join_removed; else notok wizard_join_removed "$(tr -d '\r' < "$EL3" | tr '\n' '|')"; fi
+        if tr -d '\r' < "$EL3" | grep -x 'rc=0 *' >/dev/null; then ok wizard_join_removed; else notok wizard_join_removed "$(tr -d '\r' < "$EL3" | tr '\n' '|')"; fi
     else notok consent3 "$HOST_ANSWER"; fi
 else
     echo "note wizard: skipped (no xdotool in the guest)"
@@ -330,7 +330,7 @@ BAT
     su - "$INSTALLED_USER" -c "cd /tmp; DISPLAY=:0 WINEDEBUG=-all timeout 400 wine $PROBE runas cmd.exe '/c Z:\tmp\join-el4.bat'" > /tmp/join-runas4.out 2>&1 &
     if host_step consent; then
         for i in $(seq 1 120); do grep -q '^=== done' "$EL4" && break; sleep 3; done
-        if tr -d '\r' < "$EL4" | grep -qx 'rc=0 *'; then ok dialog_join_removed; else notok dialog_join_removed "$(tr -d '\r' < "$EL4" | tr '\n' '|')"; fi
+        if tr -d '\r' < "$EL4" | grep -x 'rc=0 *' >/dev/null; then ok dialog_join_removed; else notok dialog_join_removed "$(tr -d '\r' < "$EL4" | tr '\n' '|')"; fi
     else notok consent4 "$HOST_ANSWER"; fi
 fi
 
@@ -358,7 +358,7 @@ netdom join /Domain:ad.wexlab.example /UserD:Administrator /PasswordD:* < Z:\tmp
 echo rc=%ERRORLEVEL% >> %O%
 echo === done >> %O%
 BAT
-    if elevated_bat join-r1 && tr -d '\r' < /tmp/join-r1.out | grep -qx 'rc=0 *'; then ok rename_prejoin; else notok rename_prejoin "$(tr -d '\r' < /tmp/join-r1.out | tr '\n' '|')"; fi
+    if elevated_bat join-r1 && tr -d '\r' < /tmp/join-r1.out | grep -x 'rc=0 *' >/dev/null; then ok rename_prejoin; else notok rename_prejoin "$(tr -d '\r' < /tmp/join-r1.out | tr '\n' '|')"; fi
     # the Change dialog
     printf '%s' "$PW" > /root/join-pw.src
     install -m 0600 -o "$INSTALLED_USER" /root/join-pw.src /tmp/join-pw-raw.txt; rm -f /root/join-pw.src
@@ -375,7 +375,7 @@ BAT
         if [ "$(hostname -s)" = renlab1 ] && [ -n "$(comp_dn RENLAB1)" ] && [ -z "$(comp_dn "$ORIG")" ]; then ok dialog_rename_account
         else notok dialog_rename_account "host [$(hostname -s)] new [$(comp_dn RENLAB1)] old [$(comp_dn "$ORIG")] $(journalctl --no-pager -b 0 -t wex-domain-join 2>/dev/null | tail -6 | sed 's/.*request //; s/ domain=[^ ]*//; s/ user=[^ :]*//' | tr '\n' '|')"; fi
         net ads testjoin >/dev/null 2>&1 && ok dialog_rename_testjoin || notok dialog_rename_testjoin "$(net ads testjoin 2>&1)"
-        klist -k /etc/krb5.keytab 2>/dev/null | grep -qi 'host/RENLAB1@' && ok dialog_rename_keytab || notok dialog_rename_keytab "$(klist -k /etc/krb5.keytab 2>&1 | head -4 | tr '\n' '|')"
+        klist -k /etc/krb5.keytab 2>/dev/null | grep -i 'host/RENLAB1@' >/dev/null && ok dialog_rename_keytab || notok dialog_rename_keytab "$(klist -k /etc/krb5.keytab 2>&1 | head -4 | tr '\n' '|')"
         grep -qi '^[[:space:]]*netbios name[[:space:]]*=[[:space:]]*RENLAB1' /etc/samba/smb.conf && ok dialog_rename_smbconf || notok dialog_rename_smbconf "$(grep -i netbios /etc/samba/smb.conf)"
         wbinfo -t >/dev/null 2>&1 && ok dialog_rename_winbind || notok dialog_rename_winbind "$(wbinfo -t 2>&1)"
         xd key Escape
@@ -392,7 +392,7 @@ echo rc=%ERRORLEVEL% >> %O%
 echo === done >> %O%
 BAT
     if elevated_bat join-r2; then
-        tr -d '\r' < /tmp/join-r2.out | grep -c '^rc=0 *' | grep -qx 2 && ok netdom_rename_and_remove || notok netdom_rename_and_remove "$(tr -d '\r' < /tmp/join-r2.out | tr '\n' '|')"
+        tr -d '\r' < /tmp/join-r2.out | grep -c '^rc=0 *' | grep -x 2 >/dev/null && ok netdom_rename_and_remove || notok netdom_rename_and_remove "$(tr -d '\r' < /tmp/join-r2.out | tr '\n' '|')"
     else notok netdom_rename_consent "$HOST_ANSWER"; fi
 fi
 

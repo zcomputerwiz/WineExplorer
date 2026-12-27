@@ -12,7 +12,8 @@ Before=boot-complete.target
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/local/sbin/wex-startup-check
-TimeoutStartSec=20min
+# the script decides when a slow start has failed (WEX_STARTUP_HARD_LIMIT, two hours at most): this must be longer
+TimeoutStartSec=150min
 
 [Install]
 WantedBy=multi-user.target

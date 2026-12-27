@@ -542,7 +542,7 @@ d2_sync()
 d2_gen() { awk 'NR == 1 {print $3}' "$D2MAP"; }
 
 d2_sync --initialize --legacy-user bob
-head -c 13 "$D2MAP" | grep -qx 'WEXACCOUNTS 1' || fail 'd2: a fresh map is not version 1'
+head -c 13 "$D2MAP" | grep -x 'WEXACCOUNTS 1' >/dev/null || fail 'd2: a fresh map is not version 1'
 # admit takes nothing from its arguments and needs PAM's session or account step
 if env -i PAM_TYPE=open_session "${D2TOOL[@]}" admit 'WEXLAB\wexuser1' > /dev/null 2>&1; then fail 'admit took a name argument'; fi
 if env -i PAM_USER='WEXLAB\wexuser1' "${D2TOOL[@]}" admit > /dev/null 2>&1; then fail 'admit without PAM_TYPE'; fi
@@ -553,7 +553,7 @@ admit_ok bob
 cmp -s "$D2MAP" "$FIXTURE/d2.v1" || fail 'admit of a local user changed the map'
 # the first domain user: the map becomes version 2 with the domain in its header
 admit_ok 'WEXLAB\wexuser1'
-head -1 "$D2MAP" | grep -q '^WEXACCOUNTS 2 .* 111 222 333 WEXLAB$' || { head -1 "$D2MAP"; fail 'd2: version 2 header'; }
+head -1 "$D2MAP" | grep '^WEXACCOUNTS 2 .* 111 222 333 WEXLAB$' >/dev/null || { head -1 "$D2MAP"; fail 'd2: version 2 header'; }
 grep -q '^WEXLAB\\wexuser1 21104 [0-9a-f]\{32\} active domain 21 111 222 333 1104$' "$D2MAP" || { cat "$D2MAP"; fail 'd2: domain record'; }
 grep -q '^bob 1001 [0-9a-f]\{32\} active local 21 0 0 0 1000$' "$D2MAP" || fail 'd2: the legacy record in version 2'
 d2_lookup 0 'WEXLAB\wexuser1'
@@ -568,7 +568,7 @@ admit_ok 'WEXLAB\wexuser1'
 GRPFILE="$D2/domain-groups"
 KEY1="$(awk '$1 == "WEXLAB\\wexuser1" && $4 == "active" { print $3 }' "$D2MAP")"
 [ "$(stat -c '%u:%g:%a' "$GRPFILE")" = '0:19999:640' ] || fail 'd2: domain-groups metadata'
-head -1 "$GRPFILE" | grep -qx 'WEXGROUPS 1' || fail 'd2: domain-groups header'
+head -1 "$GRPFILE" | grep -x 'WEXGROUPS 1' >/dev/null || fail 'd2: domain-groups header'
 grep -qx "$KEY1 513 1300" "$GRPFILE" || { cat "$GRPFILE"; fail 'd2: recorded groups (another domain filtered out)'; }
 d2_lookup 0 'WEXLAB\wexuser1'
 grep -q 'admin=0' "$FIXTURE/d2.lookup" || fail 'd2: a domain user outside Domain Admins is an administrator'
@@ -776,7 +776,7 @@ cp -p "$D2MAP" "$FIXTURE/d2.good"
 echo NEWDOM > "$WB/own-domain"
 echo 'S-1-5-21-444-555-666' > "$WB/domain-sid"
 d2_sync
-head -1 "$D2MAP" | grep -q ' 444 555 666 NEWDOM$' || { head -1 "$D2MAP"; fail 'd2: header after a new domain'; }
+head -1 "$D2MAP" | grep ' 444 555 666 NEWDOM$' >/dev/null || { head -1 "$D2MAP"; fail 'd2: header after a new domain'; }
 ! grep -q ' active domain ' "$D2MAP" || fail 'd2: an old domain record stayed active'
 d2_lookup 2 'WEXLAB\wexuser3'
 d2_lookup 0 alice
@@ -786,7 +786,7 @@ echo WEXLAB > "$WB/own-domain"; echo 'S-1-5-21-111-222-333' > "$WB/domain-sid"
 awk 'NR > 1 && $5 == "domain" { $4 = "tombstone" } { print }' "$FIXTURE/d2.good" > "$D2MAP"
 echo NEWDOM > "$WB/own-domain"; echo 'S-1-5-21-444-555-666' > "$WB/domain-sid"
 d2_sync
-head -1 "$D2MAP" | grep -q ' 444 555 666 NEWDOM$' || { head -1 "$D2MAP"; fail 'd2: a new domain is not taken when the old one has no active record'; }
+head -1 "$D2MAP" | grep ' 444 555 666 NEWDOM$' >/dev/null || { head -1 "$D2MAP"; fail 'd2: a new domain is not taken when the old one has no active record'; }
 admit_ok 'NEWDOM\nu'
 G="$(d2_gen)"; d2_sync; [ "$(d2_gen)" = "$G" ] || fail 'd2: the sync after a new domain changed the map again'
 echo WEXLAB > "$WB/own-domain"; echo 'S-1-5-21-111-222-333' > "$WB/domain-sid"
@@ -914,18 +914,18 @@ grep -qxF -- '--logon WEXLAB\wexuser1 leak= path=/usr/sbin:/usr/bin:/sbin:/bin' 
 grep -qxE -- '-t wex-domain-admit -- policy step for WEXLAB.wexuser1: applied in [0-9]+ s' "$FIXTURE/logger.log" || { cat "$FIXTURE/logger.log"; fail 'pam step: no "applied" line in the journal'; }
 echo 'wex-gpupdate: --logon alice: no policy to apply' > "$FIXTURE/gp.msg"
 pam_step alice || fail 'pam step: a logon with nothing to apply failed'
-last_logger | grep -qE -- '^-t wex-domain-admit -- policy step for alice: nothing to apply in [0-9]+ s$' || fail "pam step: the journal line for nothing to apply: $(last_logger)"
+last_logger | grep -E -- '^-t wex-domain-admit -- policy step for alice: nothing to apply in [0-9]+ s$' >/dev/null || fail "pam step: the journal line for nothing to apply: $(last_logger)"
 rm -f "$FIXTURE/gp.msg"
 # a failing step does not fail the logon
 echo 7 > "$FIXTURE/gp.rc"
 pam_step alice || fail 'pam step: a failing policy step failed the logon'
-last_logger | grep -qE -- '^-t wex-domain-admit -- policy step for alice: failed \(status 7\) in [0-9]+ s$' || fail "pam step: the journal line for a failure: $(last_logger)"
+last_logger | grep -E -- '^-t wex-domain-admit -- policy step for alice: failed \(status 7\) in [0-9]+ s$' >/dev/null || fail "pam step: the journal line for a failure: $(last_logger)"
 # a step that does not end in time is stopped, and the logon goes on (the wait here is 2 seconds)
 rm -f "$FIXTURE/gp.rc"; : > "$FIXTURE/gp.slow"
 start=$(date +%s)
 pam_step alice || fail 'pam step: a slow policy step failed the logon'
 [ $(( $(date +%s) - start )) -lt 15 ] || fail 'pam step: a slow policy step was not stopped'
-last_logger | grep -qE -- 'policy step for alice: timed out in [0-9]+ s$' || fail "pam step: the journal line for a timeout: $(last_logger)"
+last_logger | grep -E -- 'policy step for alice: timed out in [0-9]+ s$' >/dev/null || fail "pam step: the journal line for a timeout: $(last_logger)"
 rm -f "$FIXTURE/gp.slow"
 # a refused admission runs no policy step
 : > "$FIXTURE/gp.log"; echo 9 > "$FIXTURE/fake.rc"

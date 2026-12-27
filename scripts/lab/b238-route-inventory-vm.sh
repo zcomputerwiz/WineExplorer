@@ -76,7 +76,7 @@ trap cleanup EXIT
 rm -rf -- "$STATE"
 mkdir -p "$OUT"
 qemu-img create -q -f qcow2 -b "$SRC_DISK" -F qcow2 "$STATE/disk.qcow2"
-head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16 > "$PWFILE"
+head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16 > "$PWFILE"   # pipefail: 88 bytes, written at once
 chmod 600 "$PWFILE"
 modprobe nbd max_part=16
 NBD=

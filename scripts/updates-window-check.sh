@@ -813,7 +813,7 @@ if grep -Fq "sent.denied.check=Administrator permission is required to check for
    grep -Fq "sent.denied.download=Administrator permission is required to download updates." "$OUT/run-r3/sentences.txt" && \
    grep -Fq "sent.denied.install=Administrator permission is required to install updates." "$OUT/run-r3/sentences.txt" && \
    grep -Fq "sent.denied.cancel=Administrator permission is required to cancel this update operation." "$OUT/run-r3/sentences.txt" && \
-   ! grep -E '^sent\.(denied|invalid)\.(check|download|install|cancel)=' "$OUT/run-r3/sentences.txt" | grep -iq "setting"; then
+   ! grep -E '^sent\.(denied|invalid)\.(check|download|install|cancel)=' "$OUT/run-r3/sentences.txt" | grep -i "setting" >/dev/null; then
     record PASS "action-sentences" "Check/Download/Install/Cancel errors do not mention settings"
 else
     record FAIL "action-sentences" "unexpected action error sentences"

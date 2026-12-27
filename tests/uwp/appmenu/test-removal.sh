@@ -26,7 +26,7 @@ check() { if [ "$1" = 0 ]; then note "PASS $2"; else note "FAIL $2"; overall=1; 
 trap '"$WINESERVER" -k; "$WINESERVER" -w' EXIT
 # the processes of this prefix with that program
 count() { local n=0 f; for f in /proc/[0-9]*; do
-  { tr '\0' ' ' < "$f/cmdline" | grep -qiF "\\$1" && tr '\0' '\n' < "$f/environ" | grep -qxF "WINEPREFIX=$WINEPREFIX" && n=$((n+1)); } 2>/dev/null; done; echo $n; }
+  { tr '\0' ' ' < "$f/cmdline" | grep -iF "\\$1" >/dev/null && tr '\0' '\n' < "$f/environ" | grep -xF "WINEPREFIX=$WINEPREFIX" >/dev/null && n=$((n+1)); } 2>/dev/null; done; echo $n; }
 
 w "$run/wineboot.log" wineboot -i || { note "FAIL wineboot"; exit 1; }
 cp "$build/programs/wexappx/x86_64-windows/wexappx.exe" "$WINEPREFIX/drive_c/windows/system32/" || exit 1

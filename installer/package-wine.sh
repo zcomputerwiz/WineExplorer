@@ -57,6 +57,26 @@ compute_package_versions()
 }
 
 compute_package_versions
+
+# /usr/lib/wineexplorer/release: which WineExplorer is installed, in the style of os-release. src/dlls/wexhost/release.c reads it
+# (WexReleaseGet) for whoever shows the version. RELEASE_STAGE becomes empty with the first release; only the owner decides that.
+# WEX_BUILD_NUMBER is the batch's number, set where the images are made; without it the file has no BUILD.
+RELEASE_STAGE="Preview"
+WEX_BUILD_NUMBER="${WEX_BUILD_NUMBER:-}"
+if [ -n "$WEX_BUILD_NUMBER" ] && [[ ! "$WEX_BUILD_NUMBER" =~ ^[0-9]{1,8}$ ]]; then
+    echo "ERROR: Invalid WEX_BUILD_NUMBER (digits only, at most 8): $WEX_BUILD_NUMBER" >&2
+    exit 1
+fi
+print_release()
+{
+    printf 'NAME="WineExplorer"\nVERSION="%s"\nSTAGE="%s"\n' "$SESSION_VERSION_BASE" "$RELEASE_STAGE"
+    [ -z "$WEX_BUILD_NUMBER" ] || printf 'BUILD="%s"\n' "$WEX_BUILD_NUMBER"
+    printf 'PACKAGE_VERSION="%s"\n' "$SESSION_VERSION"
+}
+if [ "${1:-}" = "--print-release" ]; then
+    print_release
+    exit 0
+fi
 if [ "${1:-}" = "--print-versions" ]; then
     printf 'wineexplorer=%s\nwineexplorer-session=%s\n' "$WINE_VERSION" "$SESSION_VERSION"
     exit 0
@@ -317,6 +337,10 @@ mkdir -p "$STAGE_SESSION/etc/X11/xorg.conf.d"
 mkdir -p "$STAGE_SESSION/lib/systemd/system"
 mkdir -p "$STAGE_SESSION/etc/polkit-1/rules.d"
 
+mkdir -p "$STAGE_SESSION/usr/lib/wineexplorer"
+print_release > "$STAGE_SESSION/usr/lib/wineexplorer/release"
+chmod 644 "$STAGE_SESSION/usr/lib/wineexplorer/release"
+
 # Session launcher and setup runners
 cp "$ROOT_DIR/scripts/wine-explorer-session.sh" "$STAGE_SESSION/usr/local/bin/wine-explorer-session.sh"
 cp "$ROOT_DIR/scripts/wine-explorer-session-common.sh" "$STAGE_SESSION/usr/local/bin/"
@@ -350,6 +374,8 @@ install -D -m644 "$SCRIPT_DIR/polkit/org.wineexplorer.timesync1.policy" "$STAGE_
 cp "$ROOT_DIR/scripts/wex-bootlog.sh" "$STAGE_SESSION/usr/local/sbin/wex-bootlog"
 cp "$ROOT_DIR/scripts/wex-startup-check.sh" "$STAGE_SESSION/usr/local/sbin/wex-startup-check"
 cp "$ROOT_DIR/scripts/wex-lastgood.sh" "$STAGE_SESSION/usr/local/sbin/wex-lastgood"
+# runs a step of a unit for as long as it works (wex-session0-services.service, wex-locale-gen.service)
+cp "$ROOT_DIR/scripts/wex-while-working.sh" "$STAGE_SESSION/usr/local/sbin/wex-while-working"
 # The system locale is generated where Setup sets it (localed generates nothing)
 cp "$ROOT_DIR/scripts/wex-locale-gen.sh" "$STAGE_SESSION/usr/local/sbin/wex-locale-gen"
 # Setup's regional table (single source of truth) and root helper for /etc/default/keyboard and /etc/default/locale
@@ -417,7 +443,7 @@ cp "$SCRIPT_DIR/systemd/wex-setup.service" "$STAGE_SESSION/lib/systemd/system/"
 cp "$SCRIPT_DIR/systemd/wex-oobe.service" "$STAGE_SESSION/lib/systemd/system/"
 cp "$SCRIPT_DIR/systemd/wex-setup-screen@.service" "$STAGE_SESSION/lib/systemd/system/"
 for unit in wex-advanced-options.target wex-advanced-options.service wex-safemode.target wex-safenet.target \
-            wex-bootlog.service wex-startup-check.service wex-bootmode-record.service \
+            wex-bootlog.service wex-startup-check.service wex-startup-record.service wex-bootmode-record.service \
             wex-failure-check.service wex-failure-screen.service wex-plymouth-quit.service wex-session-choice.service \
             wex-locale-gen.service wex-boot1.service wex-timesync1.service; do
     cp "$SCRIPT_DIR/systemd/$unit" "$STAGE_SESSION/lib/systemd/system/"

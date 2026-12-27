@@ -42,7 +42,7 @@ lab_up()
     # the installed system's network service would try DHCP on the card and take the address away again
     command -v nmcli >/dev/null 2>&1 && nmcli device set "$LAB_IF" managed no >/dev/null 2>&1
     ip link set "$LAB_IF" up
-    ip addr show dev "$LAB_IF" | grep -q "$ADDR/" || ip addr add "$ADDR/24" dev "$LAB_IF" 2>/dev/null
+    ip addr show dev "$LAB_IF" | grep "$ADDR/" >/dev/null || ip addr add "$ADDR/24" dev "$LAB_IF" 2>/dev/null
 }
 lab_up
 rm -f /etc/resolv.conf
@@ -58,7 +58,7 @@ if [ -n "$found" ]; then ok lab_network; else notok lab_network "the controller'
 # install what is missing (an overlay of the lab's base disk has it all: base-guest.sh)
 ensure_pkgs() {
     local p m=()
-    for p; do dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'ok installed' || m+=("$p"); done
+    for p; do dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep 'ok installed' >/dev/null || m+=("$p"); done
     [ ${#m[@]} = 0 ] || { apt-get update && apt-get install -y "${m[@]}"; }
 }
 ensure_pkgs samba winbind krb5-user > /root/ad-apt.log 2>&1
@@ -201,7 +201,7 @@ host_step()   # NAME [ARGS]: asks the host and waits for its answer (HOST_ANSWER
     HOST_ANSWER=$(cat "/root/host-done-$name" 2>/dev/null)
     [ "$HOST_ANSWER" = ok ]
 }
-user_session() { loginctl list-sessions --no-legend | awk '{ print $3 }' | grep -qixF "$DUSER"; }
+user_session() { loginctl list-sessions --no-legend | awk '{ print $3 }' | grep -ixF "$DUSER" >/dev/null; }
 user_reg() { wine_cmd "$DUSER" "wine reg query \"HKCU\\Software\\Policies\\WexLab\" /v UserLimit" | tr -d '\r' | awk '$1 == "UserLimit" { print $NF }'; }
 user_record() { awk -v n="$DUSER" 'NR > 1 && tolower($1) == tolower(n)' /etc/wineexplorer/accounts.map; }
 cached_users() { busctl --system call org.freedesktop.Accounts /org/freedesktop/Accounts org.freedesktop.Accounts ListCachedUsers 2>/dev/null; }
@@ -221,7 +221,7 @@ if [ -s /root/wexuser1pw ] && [ -x /usr/local/sbin/wex-domain-admit-pam.sh ]; th
     if grep -q 'wex-domain-admit-pam.sh' /etc/pam.d/lightdm; then ok admission_step_installed
     else notok admission_step_installed "$(grep pam_exec /etc/pam.d/lightdm)"; fi
     # AccountsService caches a user when the user first logs on: before that, no tile
-    if cached_users | grep -q "/User$duid\b"; then echo "note tile_before_first_logon: cached already"
+    if cached_users | grep "/User$duid\b" >/dev/null; then echo "note tile_before_first_logon: cached already"
     else echo "note tile_before_first_logon: not cached (the greeter has no tile; the first logon is typed)"; fi
     # the Welcome screen: no automatic logon of the installed user, LightDM restarted (that user's session ends)
     # (the setting is in /etc/lightdm/lightdm.conf and in a conf.d file of the image)
@@ -290,7 +290,7 @@ if [ -s /root/wexuser1pw ] && [ -x /usr/local/sbin/wex-domain-admit-pam.sh ]; th
     # AccountsService has the user now and the greeter lists them (the tile shows the real name)
     loginctl terminate-user "$duid"
     sleep 5
-    if cached_users | grep -q "/User$duid\b"; then ok domain_user_cached_by_accountsservice
+    if cached_users | grep "/User$duid\b" >/dev/null; then ok domain_user_cached_by_accountsservice
     else notok domain_user_cached_by_accountsservice "$(cached_users | cut -c1-300)"; fi
     if host_step tile 'Wex User'; then ok domain_user_tile_after_first_logon
     else notok domain_user_tile_after_first_logon "$HOST_ANSWER"; fi
@@ -367,7 +367,7 @@ if [ -s /root/wexuser1pw ] && [ -x /usr/local/sbin/wex-domain-admit-pam.sh ]; th
         loginctl terminate-user "$duid" 2>/dev/null || true
         sleep 5
         if host_step logon "$AUSER"; then
-            if loginctl list-sessions --no-legend | awk '{ print $3 }' | grep -qixF "$AUSER"; then ok domain_admin_logon
+            if loginctl list-sessions --no-legend | awk '{ print $3 }' | grep -ixF "$AUSER" >/dev/null; then ok domain_admin_logon
             else notok domain_admin_logon "no session after the logon"; fi
             arec=$(awk -v n="$AUSER" 'NR > 1 && tolower($1) == tolower(n)' /etc/wineexplorer/accounts.map)
             akey=$(awk '{ print $3 }' <<<"$arec")

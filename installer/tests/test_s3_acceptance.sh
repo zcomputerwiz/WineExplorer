@@ -106,7 +106,7 @@ usermod -a -G sudo carol
 
 # Phase A: no desktop user is in the system group, and none can write system.reg directly.
 for u in alice carol bob; do
-    if id -nG "$u" | tr ' ' '\n' | grep -qx "$SYS_GRP"; then
+    if id -nG "$u" | tr ' ' '\n' | grep -x "$SYS_GRP" >/dev/null; then
         echo "FAIL: $u is a member of $SYS_GRP; desktop users must not be!"
         exit 1
     fi
@@ -184,9 +184,9 @@ BOB_CASE1_OUT=$(su - bob -c '
 ')
 echo "$BOB_CASE1_OUT"
 
-if echo "$BOB_CASE1_OUT" | grep -q "C:\\\\Program Files\\\\AliceApp\\\\app64.exe" && \
-   echo "$BOB_CASE1_OUT" | grep -q "Alice Application 1.0" && \
-   echo "$BOB_CASE1_OUT" | grep -q "Process running: 64-bit"; then
+if grep -q "C:\\\\Program Files\\\\AliceApp\\\\app64.exe" <<<"$BOB_CASE1_OUT" && \
+   grep -q "Alice Application 1.0" <<<"$BOB_CASE1_OUT" && \
+   grep -q "Process running: 64-bit" <<<"$BOB_CASE1_OUT"; then
     echo "PASS [Case 1]: Bob saw COM registration, Uninstall entry, and executed Alice's app!"
 else
     echo "FAIL [Case 1]: Bob failed to see entries or execute Alice's app!"
@@ -211,7 +211,7 @@ BOB_CASE2_OUT=$(su - bob -c '
 ')
 echo "$BOB_CASE2_OUT"
 
-if echo "$BOB_CASE2_OUT" | grep -q "Hacked" && echo "$BOB_CASE2_OUT" | grep -q "1"; then
+if grep -q "Hacked" <<<"$BOB_CASE2_OUT" && grep -q "1" <<<"$BOB_CASE2_OUT"; then
     echo "PASS [Case 2]: Bob's in-memory HKLM write succeeded during session."
 else
     echo "FAIL [Case 2]: Bob's in-memory HKLM write failed during session!"
@@ -234,7 +234,7 @@ BOB_CASE2_QUERY2=$(su - bob -c '
 ')
 echo "$BOB_CASE2_QUERY2"
 
-if echo "$BOB_CASE2_QUERY2" | grep -qi "Unable to find"; then
+if grep -qi "Unable to find" <<<"$BOB_CASE2_QUERY2"; then
     echo "PASS [Case 2]: Bob's write was gone after logoff!"
 else
     echo "FAIL [Case 2]: Bob's write unexpectedly persisted across sessions!"

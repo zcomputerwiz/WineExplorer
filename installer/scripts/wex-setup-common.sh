@@ -91,7 +91,7 @@ wex_setup_failed() {
     echo "Setup could not complete the installation: $line (log: $WEX_SETUP_LOG)" >&2
     [ ! -e "$port" ] || timeout 2 sh -c 'printf "\r\n%s\r\n" "$1" > "$2"' sh "Setup could not complete the installation: $line" "$port" 2>/dev/null
     printf '%s\n' "$line" "$WEX_SETUP_LOG" > /run/wex-setup-failure
-    systemctl stop wex-setup-screen@working.service 2>/dev/null
+    systemctl stop wex-setup-screen@starting.service wex-setup-screen@working.service 2>/dev/null
     systemctl --no-block start wex-setup-screen@failed.service
 }
 
@@ -150,7 +150,9 @@ wex_setup_start_xorg() {
         # The screen does not go blank (-s 0 -dpms): a long installation would look like a crash (B358).
         exec {ready_fd}< <(exec Xorg :0 vt7 -nolisten tcp -noreset -keeptty -s 0 -dpms -verbose 3 -displayfd 3 3>&1 1>&2)
         X_PID=$!
-        if IFS= read -r -t 15 -u "$ready_fd" display_number && [ "$display_number" = 0 ]; then
+        # The end of a server that fails comes through the pipe at once, so the limit is for one that hangs. A slow one is no failure: with
+        # a disk of 120 requests a second Xorg took 16 s, and with a limit of 15 the installation ended there, at a text login.
+        if IFS= read -r -t "${WEX_SETUP_XORG_WAIT:-300}" -u "$ready_fd" display_number && [ "$display_number" = 0 ]; then
             exec {ready_fd}<&-
         else
             exec {ready_fd}<&-
@@ -163,7 +165,8 @@ wex_setup_start_xorg() {
     fi
 
     # An existing server has no displayfd for us; also check that this session can connect.
-    for ((i = 0; i < 30; i++)); do
+    for ((i = 0; i < ${WEX_SETUP_XSET_TRIES:-240}; i++)); do
+        [ -z "$X_PID" ] || kill -0 "$X_PID" 2>/dev/null || break
         if xset q >/dev/null 2>&1; then
             chvt 7 2>/dev/null || true
             xhost +SI:localuser:wexsetup 2>/dev/null || true
@@ -269,6 +272,18 @@ data = '\r\n'.join(lines).encode('utf-16-le')
 with open(out_reg, 'wb') as out:
     out.write(b'\xff\xfe' + data)
 OWNERREG
+}
+
+# Wine's first start makes the template prefix, which takes minutes on a slow disk, and nothing would be on the screen: Setup's text screen
+# ("starting", which the runner has started) comes back in front of the empty Xorg until it is made. A failure is none of this function's:
+# setup.exe's start says it.
+wex_setup_first_start() {
+    chvt 1 2>/dev/null || true
+    WINEDLLOVERRIDES="$(wex_wine_overrides addons)" su -s /bin/bash wexsetup -c '
+        export DISPLAY=:0 WINEPREFIX=${WEX_SETUP_PREFIX:-/etc/skel/.wine} WINEDLLOVERRIDES WINEDEBUG=-all
+        /usr/local/bin/wine wineboot -i' || true
+    systemctl stop wex-setup-screen@starting.service 2>/dev/null || true
+    chvt 7 2>/dev/null || true
 }
 
 # Arguments: diagnostic label, desktop name, done file, resolution, executable and its arguments.

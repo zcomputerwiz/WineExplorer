@@ -62,6 +62,12 @@ experimental entry below names its feature.
 * Tests: `test_CheckTokenMembership` in `dlls/advapi32/tests/security.c`, which passes on Windows. In Wine six of its checks fail without the change and none with it, in both
   widths. Eight sections of the suite about tokens, services and installers pass with it (wexgpo2, 2026-12-26).
 
+## services: a service has 30 seconds to answer (Wine branch `claude/slow-starts`, 2026-12-26)
+
+* `programs/services/services.c`: `service_pipe_timeout` is 30 seconds, as on Windows (stock Wine: 10), and `ServicesPipeTimeout` in
+  `HKLM\System\CurrentControlSet\Control` is read as the REG_DWORD that it is on Windows; stock Wine's REG_SZ still counts. On a cold hard disk a service
+  that worked took longer than 10 seconds and counted as failed (error 1053). Test: `scripts/service-slow-check.sh`, 64 and 32 bit.
+
 ## server: a described token keeps its user for denial only (BXSRV-45, Wine branch `claude/token-description-flags`, 2026-12-25)
 
 * `server/token.c`: `token_describe()` ends with a word of `WEX_TOKEN_DESC_*` flags when one is set, so far only for a user that counts for denial only (B201);
@@ -12895,6 +12901,34 @@ prefix has, has the parts of menus too. The places of the parts in a menu: see "
 - `dlls/win32u/defwnd.c`, `has_wide_captions()`: true in high contrast too, as with the modern frames.
 - Test: `user32` sysparams, `test_SPI_SETHIGHCONTRAST`; `scripts/wexbuild-root/x11-high-contrast.sh`.
 
+## winewayland: the visible frame of a window, for wexcomp (package C on Wayland) (2026-12-24)
+
+- `dlls/winewayland.drv/wayland_wex.c` (`update_frame()`), `wayland.c`, `waylanddrv.h`, `wex-window-v1.xml`: a window with a composed frame has an
+  invisible band for resizing around the frame that is seen. The driver sends its insets to the compositor (`wex_window_v1.set_frame`, version
+  22), with the kind of frame, dark mode, the border's colour and whether the window is maximized or full screen, as `winex11.drv` does with
+  `_WEX_DWM_MARGINS`. With an older compositor, or without `DwmFrameEffects`, nothing is sent and nothing changes.
+- Test: `scripts/wexbuild-root/wayland-dwm-frame.sh`.
+
+## winewayland: the screen and the input for the administrator's consent prompt (BINT-103) (2026-12-25)
+
+- `dlls/winewayland.drv/wayland_exclusive.c` (new), `wayland_surface.c` (one call), `waylanddrv.h`, `Makefile.in`, `wex-window-v1.xml` (version 23): a
+  process on the desktop `WinSta0\Winlogon`, except the desktop's own `explorer.exe`, asks the compositor before its first window for the screen and the
+  input alone (`wex_exclusive_v1`), as `winex11.drv/secure.c` takes them on X11. The compositor dims the rest and gives it no input, and
+  ends that when the process ends.
+- The compositor grants it only to a process whose effective group is the one that `/etc/wineexplorer/sysrun.conf` names; the kernel tells
+  it the group.
+- Without the protection (an older compositor, another one, refused) the window is shown as before, and a line on stderr says so, whatever
+  `WINEDEBUG` is. The elevation broker's log goes to the same place.
+- With `PromptOnSecureDesktop` 0 the prompt is on the ordinary desktop and nothing of this happens, as on X11.
+- Limits: programs that run with the system group may take the screen too (on Windows only SYSTEM gets that desktop). A program of the same user can
+  still attack the compositor's process, or draw a window that looks like the prompt. The on-screen keyboard and remote control have no
+  effect on the prompt. The compositor sets no limit in time: the broker ends the prompt, and Ctrl+Alt+F1 to F12 keep working.
+- `window.c`, `wayland_keyboard.c`, `wayland_pointer.c`: a window that loses the keyboard while another desktop has the input stays the
+  active one, as on Windows. Before, the driver took this for a native program in front and deactivated it, and after the prompt the
+  user's program had no keyboard until it was clicked. Without the protection it still needs the click, and if a Linux program is
+  clicked instead, the Windows program's caption and task button look active until it is clicked itself.
+- Test: wexcomp `tests/wex/run-consent.sh` (the compositor), `scripts/wexbuild-root/wayland-consent.sh` (with Wine's driver).
+
 ## jsproxy, winhttp: what comes from the network is not trusted (B346, B347, batch 1269, 2026-12-24)
 
 - `dlls/jsproxy/main.c`, `restrict_engine`: the JScript engine that runs a proxy script gets `INTERFACESAFE_FOR_UNTRUSTED_DATA` and
@@ -13252,6 +13286,50 @@ measured has one (60 classes looked at by activation, 27 more objects from stati
   with `SW_MAXIMIZE`.
 - `dlls/user32/tests/win.c` (`test_window_placement_monitors`): such a window on each monitor.
 - Test: `scripts/wexbuild-root/x11-two-monitors.sh` (`PARTS=place`), `scripts/check-placement-monitors.py`.
+
+## winewayland.drv: a window that starts maximized (BINT-115, Wine branch `claude/wayland-start-maximized`, 2026-12-25)
+
+- `dlls/winewayland.drv/wayland_zones.c` (new `wayland_zone_choose_output`), called by `window.c` before `xdg_toplevel.set_maximized`, which has no
+  output: if the window is not known to be on the monitor that Win32 maximizes it on, the driver first asks for a place on that monitor. A window
+  without a picture asks always, one larger than the monitor is centred on it: the compositor goes by the window's middle.
+- New `request_position`, used by it and by `wayland_zone_place`: asks for a place and keeps it, so that the compositor's answer is not taken for a
+  move. Without that a window that was normal again before the answer came jumped to the other monitor and back.
+- `item_position`: the place that the compositor reports for a maximized, full-screen or minimized window does not count as the place of the restored
+  one, which is therefore always asked for. A minimized window's reported place is not taken over.
+- `waylanddrv.h` (`struct wayland_surface`): `zone_output_id`, the output of the last request.
+- Needs wexcomp's part (`claude/start-maximized`): a window that was not shown yet may ask for its output and place, and is not centred when it
+  first gets its own size. With an older wexcomp such a window goes to the middle as before.
+- Test: `scripts/wexbuild-root/wayland-start-maximized.sh`, `scripts/start-maximized-probe.c`.
+
+## win32u, winewayland.drv: a maximized window and another monitor (BINT-118, Wine branch `claude/wayland-maximized-moves`, 2026-12-25)
+
+- `dlls/win32u/window.c` (`set_window_placement`): a maximized window that covers its work area stays where it is, whatever maximized position the
+  placement has, as on Windows. It was moved to that position, 0,0 for programs that leave it empty.
+- `dlls/winewayland.drv/window.c` (`wayland_surface_update_state_toplevel`): when a maximized window is on another monitor for Win32, the driver asks
+  for a place there (`wayland_zone_choose_output`), as it asks for the output of a full-screen window.
+- Needs wexcomp's part (`claude/maximized-moves`): a place request for a maximized window maximizes it on the output of that place.
+- Tests: `scripts/wexbuild-root/wayland-start-maximized.sh`; `dlls/user32/tests/win.c` (`test_window_placement_monitors`).
+
+## winewayland.drv: a maximized window with a size of its own (BINT-119, Wine branch `claude/wayland-own-maximized-size`, 2026-12-25)
+
+- `dlls/winewayland.drv/window.c` (`misses_work_area`, `WAYLAND_WindowPosChanged`, `wayland_win_data_get_config`): a maximized window that does not
+  cover its monitor's work area, because of its WM_GETMINMAXINFO or because the program sized it, is not maximized for the compositor, which
+  would stretch or not show it. The rule is win32u's (`update_maximized_pos`), in the window's own pixels. It is looked at when the window
+  changes, not when the work area does, and the rectangle that comes from the compositor's own maximized size counts as covering
+  (`maximized_config_rect`): so a taskbar that hides or a new scale brings no restore and maximize.
+- `WAYLAND_SysCommand`: a maximized window is not moved or sized by the compositor, as in winex11; win32u refuses it then.
+- `wayland_configure_window`: an answer that differs in "maximized" from what was asked for last belongs to an earlier request and is left out; the
+  answer to the last one follows. It took the size or WS_MAXIMIZE from a program that had changed its mind before it read its messages.
+  Only with wexcomp, which answers every request.
+- Test: `scripts/wexbuild-root/wayland-start-maximized.sh`, `scripts/start-maximized-probe.c`.
+
+## winewayland.drv: the place of a host whose program draws its own frame (BINT-123, Wine branch `claude/own-frame-fullscreen`, 2026-12-26)
+
+- `dlls/winewayland.drv/wayland_zones.c` (`item_position`, ours): a place that the compositor reports for a host of a Linux program was ignored, for the shell places those.
+  Now only for hosts with the Windows frame (`WEX_WAYLAND_RESIZE_ENABLE_PROP`, which the shell sets for as long as the host lives). The compositor drags the others itself.
+- `dlls/winewayland.drv/window.c` (`wayland_win_data_get_config`): a maximized window without a caption that covers its monitor counts as full screen. Not for a host
+  (`WEX_WAYLAND_HOST_PROP`) which the shell has not marked as full screen (`WEX_WAYLAND_FULLSCREEN_HOST_PROP`, new in `include/wexwayland.h`): it is maximized (BINT-128).
+- Test: `scripts/wexbuild-root/wayland-own-frame.sh`.
 
 ## twinapi.appcore: the SuspendingOperation has an identity of its own (BXAML-128, Wine branch `claude/suspending-operation`, 2026-12-25)
 
@@ -13710,7 +13788,6 @@ without UWP compatibility, is `ERROR_FILE_NOT_FOUND` with `SE_ERR_FNF`, as Windo
 elevation and say it had worked); no process handle is given back. The folder itself has no listing, and
 `SHParseDisplayName` does not know it. Test: `dlls/shell32/tests/shlexec.c` (`test_apps_folder`).
 
-
 ## win32u: bitmaps in menus that the visual style draws, and the DPI of such menus (B402, branch `claude/b402-themed-menu`, 2026-12-26)
 
 Measured on Windows 11 at 96 DPI with `scripts/menu-bitmap-probe.c` (80 menus of its own; the same numbers in each run).
@@ -13774,3 +13851,35 @@ which the thread serves messages, is in `load_display_driver` now and never runs
 
 `dlls/wintypes/main.c`: `Windows.ApplicationModel.FullTrustAppContract` is in the list of `ApiInformation.IsApiContractPresent`, with version 1, the one of the methods `FullTrustProcessLauncher` has here.
 Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
+
+## sppc, slc: license files are accepted and discarded (B217, Wine branch `claude/b217-licence-files`, 2026-12-26)
+
+- `dlls/sppc/sppc.c`, `sppc.spec`: `SLInstallLicense` was a stub without code, and Office 2024's setup ended there. It checks its arguments, returns a new file id and
+  discards the file: nothing is parsed, stored or logged but the size. The owner decided so on 2026-12-26; it is the one exception to "no licensing back end in Wine" (B56).
+- `SLGetSLIDList`, `SLConsumeRight`, `SLSetAuthenticationData` and `SLLoadApplicationPolicies` check their arguments and return E_NOTIMPL. Setup calls the first, Word and
+  Excel the others at every start, and a call to a stub without code ends the program. `SLUninstallLicense` returns SL_E_LICENSE_FILE_NOT_INSTALLED and `SLUnloadApplicationPolicies` SL_E_APPLICATION_POLICIES_NOT_LOADED: there is never anything to remove.
+- What a user sees: Office installs, shows "Unlicensed Product" and only lets one view files (seen with Office LTSC 2024 32-bit on an installed
+  machine of batch 1272 with these DLLs, 2026-12-26; the run is in row B217).
+- No function reports a license, a right, a policy or a key. `SLGetLicensingStatusInformation` answers SL_E_RIGHT_NOT_CONSUMED as before.
+- `dlls/slc/slc.spec`: `SLInstallLicense`, `SLUninstallLicense`, `SLGetSLIDList` and `SLConsumeRight` are forwarded to `sppc`. The documentation names `slc.dll` for the
+  other three too, but Windows 11 exports them from `sppc.dll` only (measured on 26300, 64-bit), and so does Wine. `include/slpublic.h`, `slerror.h`: their declarations.
+- Everything is from Microsoft's public documentation, the names of the calls that Office was seen to make, and the answers it was seen to start with. Test: `test_license_files` in `dlls/slc/tests/slc.c`, on Wine
+  only: on Windows the calls would change the machine's license store.
+
+## gdi32: a page for a printer that was only just added (batch 1276, 2026-12-26)
+
+- `dlls/gdi32/dc.c` (`CreateDCW`, `find_new_printer`): the driver's name comes from `[devices]`, which winspool writes when it reads the list of
+  printers. It did so while it was loaded, which held up the shell (list_printers, batch 1275); since then it does at the first call. A program that
+  prints on a new printer without looking at the list before got no device context (error 126). When the name is not found and the device is no
+  display, the printer is opened once, which makes winspool read the list, and the name is looked up again.
+- Test: `scripts/printers-check.sh`, "a page for it", with a printer that another program has added.
+
+## wine.inf, user32: Media Player and WordPad are found by name, no junk handles from ExtractIconEx (BINT-141, branch `claude/looks-1275`, 2026-12-26)
+
+- `loader/wine.inf.in`: section `[AppPaths]`, `wmplayer.exe` and `wordpad.exe` under `HKLM\...\App Paths`. It is
+  not in `[BaseWow64Install]`: both registry views share that key, and the 32-bit pass, which comes second, would enter the 32-bit programs.
+  A difference from Windows, on purpose: a 64-bit Windows 11 (26300) registers the 32-bit Media Player (`%ProgramFiles(x86)%`), and no
+  WordPad, which it no longer has. Here the 64-bit programs start.
+- `dlls/user32/exticon.c` (`PrivateExtractIconExW`): with one large and one small icon asked for, the two handles start as NULL. For a file or an
+  icon that is not there the caller got two uninitialized values.
+- Test: `scripts/wexbuild-root/x11-start-looks.sh`.

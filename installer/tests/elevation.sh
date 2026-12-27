@@ -76,7 +76,7 @@ guest() { "${V[@]}" sh "$TEST" root "$PWFILE" "$1" --timeout "${2:-120}" 2>/dev/
 [ -f "$SRC_DISK" ] || fail "no disk $SRC_DISK"
 if running "$SRC_DISK"; then fail "$SOURCE is running; stop it first"; fi
 if [ -e "$STATE/disk.qcow2" ]; then
-    qemu-img info "$STATE/disk.qcow2" 2>/dev/null | grep -qx "backing file: $SRC_DISK" ||
+    qemu-img info "$STATE/disk.qcow2" 2>/dev/null | grep -x "backing file: $SRC_DISK" >/dev/null ||
         fail "$STATE/disk.qcow2 exists and is not an overlay of $SOURCE; choose another TEST_VM"
     "${V[@]}" stop "$TEST" >/dev/null 2>&1 || true
     for _ in $(seq 1 30); do running "$STATE/disk.qcow2" || break; sleep 1; done
@@ -84,7 +84,7 @@ fi
 rm -rf -- "$STATE"
 mkdir -p "$OUT"
 qemu-img create -q -f qcow2 -b "$SRC_DISK" -F qcow2 "$STATE/disk.qcow2" || fail "cannot create the overlay"
-head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16 > "$PWFILE"
+head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16 > "$PWFILE"   # pipefail: 88 bytes, written at once
 chmod 600 "$PWFILE"
 # the probe as a caller only: without its test flag it has no code for the broker's test hooks
 x86_64-w64-mingw32-gcc -O2 -Wall -I"$REPO/src/include" -o "$STATE/elprobe.exe" \
@@ -150,7 +150,7 @@ if ask denied key:ret; then
 else RESULT+=$'\n'"not ok consent_dialog_shown: no User Account Control dialog for the first request, or it did not end"; fi
 echo "$RESULT" | tail -1
 # the first dialog is gone before the second request
-for _ in $(seq 1 15); do "${V[@]}" text "$TEST" 2>/dev/null | grep -q 'Account Control' || break; sleep 2; done
+for _ in $(seq 1 15); do "${V[@]}" text "$TEST" 2>/dev/null | grep 'Account Control' >/dev/null || break; sleep 2; done
 
 if ask granted Continue; then
     if [ "$(guest "bash /root/el-guest.sh value granted")" = 1 ] && [ -n "$(guest "grep -c 'shexec=PASS' /root/el-granted.log | grep -x 1")" ]; then

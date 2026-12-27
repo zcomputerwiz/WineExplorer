@@ -178,8 +178,8 @@ wex_wine_overrides() {
 # Set 640x480 resolution for Safe Mode or VGA mode via xrandr.
 wex_low_resolution() {
     local output
-    output=$(xrandr --current 2>/dev/null | awk '$2 == "connected" && / primary / { print $1; exit }')
-    [ -n "$output" ] || output=$(xrandr --current 2>/dev/null | awk '$2 == "connected" { print $1; exit }')
+    output=$(xrandr --current 2>/dev/null | awk '$2 == "connected" && / primary / && !n++ { print $1 }')
+    [ -n "$output" ] || output=$(xrandr --current 2>/dev/null | awk '$2 == "connected" && !n++ { print $1 }')
     [ -n "$output" ] || return 0
     xrandr --output "$output" --mode 640x480 2>/dev/null || echo "$output offers no 640x480 mode"
 }

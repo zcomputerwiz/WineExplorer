@@ -116,7 +116,7 @@ if grep -q '^wex_put_output()' "$S/lib/wex-common.sh"; then
     mkdir "$D/stage"
     WEX_PUT_STAGE="$D/stage" wex_put_output "$D/file" 0644 sh -c 'ls -A "$1"' sh "$D/stage" && grep -q '^\.wex-new\.' "$D/file" && [ -z "$(ls -A "$D/stage")" ] &&
         pass "wex_put_output: made in WEX_PUT_STAGE" || fail "wex_put_output: WEX_PUT_STAGE: $(cat "$D/file")"
-    ! ls -A "$D" | grep -q '^\.wex-new' && pass "wex_put_output: no rest" || fail "wex_put_output: a rest: $(ls -A "$D")"
+    ! ls -A "$D" | grep '^\.wex-new' >/dev/null && pass "wex_put_output: no rest" || fail "wex_put_output: a rest: $(ls -A "$D")"
     # wex-lastgood has a copy on purpose: the two are the same
     body() { sed -n "/^$1()/,/^}/p" "$2" | sed '1d;$d;s/^ *//'; }
     [ -n "$(body wex_put_ready "$S/lib/wex-common.sh")" ] && [ "$(body wex_put_ready "$S/lib/wex-common.sh")" = "$(body put_ready "$S/wex-lastgood.sh")" ] &&

@@ -156,6 +156,7 @@ The list of applications to try, with the result of each, is `uwp/APP_SELECTION.
 | OS-144 | When a shutdown is cancelled, programs that had already agreed to it are not told that it does not come | The question itself, with a way out after 20 seconds | `power_mgmt_execute_action` sends `WM_ENDSESSION` with FALSE to those that said yes | S | seldom: a program that closed its documents on the question | after | |
 | OS-145 | An installation for all users that needs session 0's services in the few seconds in which an update starts them again fails and is undone | The service manager waits up to 15 s for them in the same case | The same short wait in `dlls/msi/syshost.c` before the action fails | S | seldom | after | |
 | OS-146 | "Leave the current file system intact" over an old WineExplorer keeps the old machine root and the template that is linked to it: Setup takes the template for done and runs in it | The choice is there whenever the partition is ext4 (`installer/textsetup/screens.c`); home folders stay, one named `wineuser` too | The text mode puts `/var/lib/wineexplorer/machine` and `/etc/skel/.wine` aside in a folder that only root can open, or does not offer the choice over an old WineExplorer. Not simply removed: the machine root has the shared documents (`users/Public`) and the programs of all users | S | who installs over an old WineExplorer without formatting | milestone, proposed | |
+| OS-157 | An update on a very slow computer can run out of time: its step for the machine's files has 15 minutes in all, and it starts session 0's services, which alone may take up to an hour while they work | The services' own start is ended only when it hangs (`scripts/wex-while-working.sh`) | The same rule for the update's step, or a start of the services that it does not wait for | S | very slow computers, at an update | milestone, proposed (10) | |
 | OS-96 | Setup onto a RAID volume; XP's question about the resolution at the first start | One disk | `VINTNER_BOOT.md` D4, `INSTALLER_WORK_ORDER.md` | M; S | seldom | after | |
 
 ## 6. Services and what programs ask of the system
@@ -248,7 +249,10 @@ These are finished enough to be tried and are off in a shipped image. For each: 
 - **Decided (owner, 2026-12-26, as recommended; the plan, "The owner's answers"):** the local password first; the same lockout as for logging on, 10 attempts and 10 minutes
   by default; every attempt in the Security log, never the password; everyone in `sudo`, the built-in Administrator only when it is switched on. It stays off until the
   final review is done, it has passed on an installed computer and the owner has tried it.
-- **Next:** steps 2 to 4 of the plan; none of them waits for a decision.
+- **Next:** steps 2 to 4 of the plan; none of them waits for a decision. Then, before the final review, the password dialog in the Wayland session under
+  BINT-103's hold, from a lab build (`scripts/lab/r8-lab-build.sh`), with a GTK window in front before it: typing and Tab in its fields, a wrong password and a
+  second try, Cancel, its 120 seconds ending by themselves, the keyboard after each of these, windows started meanwhile, pictures of the screen; with it BINT-117
+  (on-screen keyboards cannot type there).
 
 ### Signing in with a Microsoft account (the token broker's `Broker`; OS-64)
 

@@ -150,6 +150,7 @@ shell32:progman_dde           0    0   serial
 shell32:shellpath                0    0   core
 shell32:shlfileop                1    1
 shell32:shlfolder                 0     0
+slc:slc                          0    0
 twinapi.appcore:activities       0    0
 twinapi.appcore:capabilities     0    0
 twinapi.appcore:datatransfer     0    0

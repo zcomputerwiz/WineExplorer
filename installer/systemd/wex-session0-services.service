@@ -42,16 +42,28 @@ ExecStartPre=/bin/test -S /run/wineexplorer-session0/session0
 # BXSRV-18 (1): when session 0 came back with another elevation switch than the one applied last, the sessions that
 # ran under the old one end (root's step: session 0 cannot signal other accounts' processes). Session 0 recorded its
 # value before it was ready; the step ends with 0 whatever it finds, so wineboot runs all the same. It is capped at
-# 60 s (each loginctl call in it at 5 s), well inside the unit's TimeoutStartSec, which it shares with wineboot.
+# 60 s (each loginctl call in it at 5 s); every step has the unit's TimeoutStartSec for itself.
 ExecStartPre=-/usr/bin/timeout 60 /usr/local/sbin/wex-session0-switch
 # Everything that session 0 starts later has these overrides too. mscoree stays on: the loader takes it for every plain .NET library, so
 # without it no .NET program runs as SYSTEM (B311). appwiz.cpl is off instead: it is what offers to install Mono, in a window
 # that nobody would see here.
-ExecStart=/usr/local/sbin/wex-s0-run WINEDEBUG=${WINEDEBUG} "WINEDLLOVERRIDES=appwiz.cpl,mshtml=;winemenubuilder.exe=d" wineboot.exe --init
+# wineboot, and session 0's server for it, may take as long as they work: a cold hard disk, a prefix update after a Wine update.
+# When neither has done anything for 5 minutes the step hangs, and is ended (wex-while-working, which says so in this unit's
+# log, session0.log, not in the journal). Not sooner: wineboot waits for all auto-start services, one after the other,
+# and each one that hangs is 30 seconds without any work.
+ExecStart=/usr/local/sbin/wex-while-working -u wex-session0.service 300 3600 /usr/local/sbin/wex-s0-run WINEDEBUG=${WINEDEBUG} "WINEDLLOVERRIDES=appwiz.cpl,mshtml=;winemenubuilder.exe=d" wineboot.exe --init
 # the host's domain join, for Windows programs (docs/GROUP_POLICY.md, step 2); a failure does not fail the unit
-# (a Unix script that calls wine several times: --unix gives its tree the capability; the overrides are those of wex_wine_overrides quiet)
-ExecStartPost=-/usr/local/sbin/wex-s0-run --unix WINEDEBUG=-all "WINEDLLOVERRIDES=mscoree,mshtml=;winemenubuilder.exe=d" /usr/local/bin/wex-domain-state.sh
-TimeoutStartSec=180
+# (a Unix script that calls wine several times: --unix gives its tree the capability; the overrides are those of wex_wine_overrides quiet).
+# 3 minutes in all: session 0's services are in this unit too, and count as its work
+ExecStartPost=-/usr/local/sbin/wex-while-working 60 180 /usr/local/sbin/wex-s0-run --unix WINEDEBUG=-all "WINEDLLOVERRIDES=mscoree,mshtml=;winemenubuilder.exe=d" /usr/local/bin/wex-domain-state.sh
+# (behind wex-while-working's hard end of an hour)
+TimeoutStartSec=65min
+# A failed start does not keep the logon screen away, but no service of session 0 runs then. It is tried again, after 10
+# seconds and then less and less often, and the sessions find the services once they are there.
+Restart=on-failure
+RestartSec=10
+RestartSteps=5
+RestartMaxDelaySec=30min
 # wineboot returns; services.exe and its services stay while the unit is active (RemainAfterExit). When the
 # unit stops, which it does before the server stops or restarts, systemd ends them (the default kill mode):
 # they do not end by themselves when their server goes, and a restarted server would get a second set.
