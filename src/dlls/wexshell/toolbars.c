@@ -50,7 +50,7 @@ static BOOL tb_locked(void);
 static int gripper_w(void)
 {
     if (tb_locked()) return shell_scale(1);         /* a locked taskbar has no grippers: the bands start right after each other */
-    return shell_scale(theme_is_visual_styles_active() ? 9 : 12);   /* the classic gripper is a 3 pixel raised bar with room around it */
+    return TASKBAR_SIZE(gripper);
 }
 #define GRIPPER_W       gripper_w()
 #define BUTTON_W        shell_scale(23)    /* 16 pixel icon with 3 pixels either side, like a Luna toolbar button */
@@ -493,7 +493,7 @@ static int preferred_width(TOOLBAR *tb)
     font = CreateFontIndirectW(&ncm.lfMessageFont);
     old = SelectObject(hdc, font);
     for (i = 0, width = GRIPPER_W + title_width(tb); i < tb->count; i++) width += item_width(hdc, &tb->items[i], tb->show_text);
-    if (!theme_is_visual_styles_active()) width += shell_scale(2);
+    width += TASKBAR_SIZE(band_end);
     SelectObject(hdc, old);
     DeleteObject(font);
     ReleaseDC(NULL, hdc);
@@ -535,8 +535,8 @@ static RECT item_rect(const TOOLBAR *tb, int i)
     GetClientRect(tb->hwnd, &rc);
     rc.left = tb->items[i].x;
     rc.right = rc.left + tb->items[i].w;
-    rc.top += shell_scale(3);
-    rc.bottom = min(rc.bottom, shell_scale(theme_taskbar_first_row())) - shell_scale(3);   /* a taller taskbar keeps the buttons in the first row */
+    rc.top += TASKBAR_SIZE(band_margin);
+    rc.bottom = min(rc.bottom, TASKBAR_SIZE(first_row)) - TASKBAR_SIZE(band_margin);   /* a taller taskbar keeps the buttons in the first row */
     return rc;
 }
 
@@ -545,8 +545,8 @@ static RECT chevron_rect(const TOOLBAR *tb)
     RECT rc;
     GetClientRect(tb->hwnd, &rc);
     rc.left = rc.right - CHEVRON_W;
-    rc.top += shell_scale(3);
-    rc.bottom = min(rc.bottom, shell_scale(theme_taskbar_first_row())) - shell_scale(3);
+    rc.top += TASKBAR_SIZE(band_margin);
+    rc.bottom = min(rc.bottom, TASKBAR_SIZE(first_row)) - TASKBAR_SIZE(band_margin);
     return rc;
 }
 
@@ -619,7 +619,7 @@ static void paint_toolbar(TOOLBAR *tb, HDC hdc)
     {
         RECT box;
         GetClientRect(tb->hwnd, &box);
-        DrawIconEx(hdc, GRIPPER_W + shell_scale(1), (min(box.bottom, shell_scale(theme_taskbar_first_row())) - shell_scale(16)) / 2, tb->search_icon, shell_scale(16), shell_scale(16), 0, NULL, DI_NORMAL);
+        DrawIconEx(hdc, GRIPPER_W + shell_scale(1), (min(box.bottom, TASKBAR_SIZE(first_row)) - shell_scale(16)) / 2, tb->search_icon, shell_scale(16), shell_scale(16), 0, NULL, DI_NORMAL);
     }
     if (tb->kind != TOOLBAR_QUICKLAUNCH && tb->kind != TOOLBAR_SEARCH)
     {
@@ -892,7 +892,7 @@ static void position_search(TOOLBAR *tb)
 
     if (!tb->edit) return;
     GetClientRect(tb->hwnd, &rc);
-    top = (min(rc.bottom, shell_scale(theme_taskbar_first_row())) - h) / 2;
+    top = (min(rc.bottom, TASKBAR_SIZE(first_row)) - h) / 2;
     SetWindowPos(tb->edit, NULL, GRIPPER_W + SEARCH_ICON_W, top, max(shell_scale(20), rc.right - GRIPPER_W - SEARCH_ICON_W - shell_scale(4)), h,
                  SWP_NOZORDER | SWP_NOACTIVATE);
 }
@@ -1597,7 +1597,7 @@ static int band_width(TOOLBAR *tb)
 void toolbars_layout(HWND tray, int x, int tray_left, int top, int height, int *task_x, int *task_w)
 {
     int i, total = 0, avail, widths[TOOLBAR_COUNT + 1] = { 0 }, min_task = shell_scale(120), cursor;
-    int gap = theme_is_visual_styles_active() ? shell_scale(2) : 0;
+    int gap = TASKBAR_SIZE(band_gap);
 
     load_bands();
     g_task_top = top;
