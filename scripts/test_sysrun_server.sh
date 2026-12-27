@@ -9223,7 +9223,7 @@ mv "$M/drive_c/windows/system32/winedevice.exe" "$M/drive_c/windows/system32/win
 install -m 775 -o root -g "$GRP" "$ROOT/probes/evh64.exe" "$M/drive_c/windows/system32/winedevice.exe"
 sysrole_of() { local u="$1"; shift; run_as "$u" "$ROOT/bin/asgroup.sg" "$BUILD/wine" "$M/drive_c/windows/system32/winedevice.exe" "$@" 2>&1 | tr -d '\r' || true; }
 s0_wine sc start EventLog >/dev/null || true
-for i in $(seq 1 60); do s0_wine sc query EventLog | grep -q RUNNING && break; sleep 0.5; done
+s0_svc_wait s0_wine EventLog RUNNING || fail "hardening: EventLog did not reach RUNNING"
 # the service's test operation is on only while this value is set (removed at the end of the section)
 EVKEY='HKLM\System\CurrentControlSet\Services\EventLog'
 [ "$(sysrole_of "$STD" tokenview | v tokenview)" = 1 ] ||
