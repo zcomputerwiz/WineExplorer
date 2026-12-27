@@ -6,11 +6,13 @@
  *   themes                  what a program can ask uxtheme: is a theme active, is this program themed, has a button a theme
  *   start FILE [ARGUMENT]   CreateProcess, and waits for the end: prints its exit code, or the error
  *   shell FILE              the same with ShellExecuteEx
+ *   frame                   what dwmapi made of a window with a caption, and of one that extends its frame; they stay for 6 seconds
  *   screen [SECONDS]        the size of the screen for a program at its start, and at the end */
 #include <windows.h>
 #include <shlobj.h>
 #include <commctrl.h>
 #include <uxtheme.h>
+#include <dwmapi.h>
 #include <stdio.h>
 #include <wchar.h>
 #include "../src/dlls/acppage/resource.h"
@@ -116,6 +118,35 @@ static int do_shell( const WCHAR *file )
     return 0;
 }
 
+static int do_frame(void)
+{
+    static const MARGINS margins = { 0, 0, 40, 0 };
+    HWND hwnd[2];
+    DWORD end = GetTickCount() + 2000;
+    MSG msg;
+    int i;
+
+    for (i = 0; i < 2; i++)
+    {
+        hwnd[i] = CreateWindowExW( WS_EX_TOPMOST, L"Static", i ? L"extended" : L"plain", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                                   200 + 420 * i, 200, 380, 200, NULL, NULL, NULL, NULL );
+        if (i) DwmExtendFrameIntoClientArea( hwnd[i], &margins );
+    }
+    for (i = 0; i < 2; i++, end += 4000)
+    {
+        while ((int)(end - GetTickCount()) > 0)
+        {
+            while (PeekMessageW( &msg, NULL, 0, 0, PM_REMOVE )) DispatchMessageW( &msg );
+            Sleep( 50 );
+        }
+        if (!i) printf( "plain %d,%d extended %d,%d\n", (int)(INT_PTR)GetPropW( hwnd[0], L"__wine_dwm_frame" ),
+                        GetPropW( hwnd[0], L"__wine_dwm_alpha" ) != NULL, (int)(INT_PTR)GetPropW( hwnd[1], L"__wine_dwm_frame" ),
+                        GetPropW( hwnd[1], L"__wine_dwm_alpha" ) != NULL );
+        fflush( stdout );
+    }
+    return 0;
+}
+
 static int do_screen( int seconds )
 {
     MSG msg;
@@ -139,6 +170,7 @@ int wmain( int argc, WCHAR **argv )
     if (argc > 1 && !wcscmp( argv[1], L"themes" )) return do_themes();
     if (argc > 2 && !wcscmp( argv[1], L"start" )) return do_start( argv[2], argc > 3 ? argv[3] : L"" );
     if (argc > 2 && !wcscmp( argv[1], L"shell" )) return do_shell( argv[2] );
+    if (argc > 1 && !wcscmp( argv[1], L"frame" )) return do_frame();
     if (argc > 1 && !wcscmp( argv[1], L"screen" )) return do_screen( argc > 2 ? _wtoi( argv[2] ) : 0 );
     if (argc > 1 && !wcscmp( argv[1], L"exit" )) return 7;
     return 2;

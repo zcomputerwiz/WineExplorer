@@ -114,10 +114,11 @@ static LRESULT CALLBACK rings_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
     return DefWindowProcW( hwnd, msg, wparam, lparam );
 }
 
-static void show_rings(void)
+static void CALLBACK show_rings( HWND hwnd, UINT msg, UINT_PTR id, DWORD time )
 {
     static ATOM atom;
 
+    KillTimer( NULL, id );
     if (!atom)
     {
         WNDCLASSW class = { 0 };
@@ -160,7 +161,8 @@ void pointer_rings_key( DWORD vk, BOOL down )
     if (!down)
     {
         if (ctrl_down && alone && !button_used() &&
-            SystemParametersInfoW( SPI_GETMOUSESONAR, 0, &show, 0 ) && show) show_rings();
+            SystemParametersInfoW( SPI_GETMOUSESONAR, 0, &show, 0 ) && show)
+            SetTimer( NULL, 0, USER_TIMER_MINIMUM, show_rings );   /* after the hook: every key waits for that */
         ctrl_down = FALSE;
     }
     else if (!ctrl_down)

@@ -13369,13 +13369,19 @@ Jobs that several of our programs did each in their own way, with one owner now.
 `include/wine/compat_layer.h` (new, in `include/Makefile.in`): does the account or the computer have this layer set for this program?
 It reads the value that the page (`src/dlls/acppage`) writes through `apphelp`, named with the program's full path. The Windows version
 of a program is read by `dlls/ntdll/version.c`, as before. Not taken over from Windows: the programs that such a program starts do not
-get its layers (`__COMPAT_LAYER`). Test: `scripts/wexbuild-root/x11-compat-layers.sh`, 64 and 32 bit.
+get its layers (`__COMPAT_LAYER`, OS-161). Test: `scripts/wexbuild-root/x11-compat-layers.sh`, 64 and 32 bit; with `PARTS=aero` for
+the frames.
 
 - `dlls/uxtheme/system.c` (`UXTHEME_LoadTheme`), "Disable visual themes" (`DISABLETHEMES`): no theme in this process, by the same way as
   in Safe Mode. The account's theme, its colours and the sizes of the frames stay as they are.
 - `dlls/kernelbase/process.c` (`is_elevation_required`), "Run this program as an administrator" (`RUNASADMIN`): as if the program's
   manifest said `requireAdministrator`: error 740 from `CreateProcess`, and `ShellExecute` asks the elevation broker. Only where
-  elevation is enforced, and not in a process that is elevated already.
+  elevation is enforced, and not in a process that is elevated already. The account is the one of the token that the program gets, and
+  both keys are opened by their full names (`has_runasadmin_layer`): `HKEY_CURRENT_USER` is opened once and kept, so a service that
+  impersonates a client while it starts a program would have the client's from then on.
+- `dlls/dwmapi/dwmapi_main.c` (`dwm_alpha_is_enabled`, `WexDwmpRefreshFrame`): under Aero with the desktop effects a program without
+  themes gets no glass, since it has no style that could draw on it; its windows have the classic frame. The Windows 10/11 and Windows 8
+  frames need no style and stay.
 - `dlls/user32/user_main.c` (`set_compat_display_mode`), "Run in 640x480 screen resolution" (`640X480`): `ChangeDisplaySettings` with
   `CDS_FULLSCREEN` when user32 is loaded, so before the program looks at the size of the screen. Explorer puts the old mode back when
   the process ends, and other programs' windows stay as they are, as for a game (BINT-84). Without such a mode the program runs as usual.
