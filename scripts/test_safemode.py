@@ -1311,18 +1311,20 @@ class TestMenu(TempDirTest):
 
     def test_splash_comes_back_after_a_menu(self):
         """Its rest of a slow start would be a black screen for a minute and more."""
-        def wanted(mode, option=None, running=False):
+        def wanted(mode, option=None, state="inactive"):
             for name, value in (("bootmode", mode), ("bootoption", option)):
                 path = Path(self.menu.STATE_DIR) / name
                 path.unlink(missing_ok=True)
                 if value:
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text(value + "\n")
-            return self.menu.splash_wanted(run=lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0 if running else 3))
+            return self.menu.splash_wanted(run=lambda cmd, **kwargs: subprocess.CompletedProcess(
+                cmd, 0 if state == "active" else 3, stdout=state + "\n"))
         self.menu.STATE_DIR = str(self.tmp / "splash-state")
         self.assertTrue(wanted(None))                 # the failure screen, Start Normally
         self.assertTrue(wanted("normal", "vga"))
-        self.assertFalse(wanted("normal", running=True))
+        for state in ("active", "activating"):
+            self.assertFalse(wanted("normal", state=state), state)
         for mode in self.menu.SAFE_MODES:
             self.assertFalse(wanted(mode), mode)
         for option in ("norestart", "debug"):         # a crash's text must be seen
