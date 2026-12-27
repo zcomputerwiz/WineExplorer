@@ -1,0 +1,49 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ *
+ * wexhost's polkit agent, for scripts/polkit-agent-check.sh: polkit-agent-probe.exe wait SECONDS | stop
+ *   wait   starts the agent, says how long that took, waits for a password request and cancels it
+ *   stop   starts the agent and stops it at once, while it may still be registering
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <windows.h>
+#include "wexhost.h"
+
+static HANDLE got;
+static WEX_AGENT_EVENT request;
+
+static void CALLBACK on_event( const WEX_AGENT_EVENT *event, void *context )
+{
+    if (event->type != WEX_EVENT_BEGIN) return;
+    request = *event;
+    SetEvent( got );
+}
+
+int main( int argc, char **argv )
+{
+    DWORD start = GetTickCount(), err;
+
+    if (argc < 2) return 2;
+    got = CreateEventW( NULL, FALSE, FALSE, NULL );
+    err = WexAgentStart( on_event, NULL );
+    printf( "start: error %lu after %lu ms\n", err, GetTickCount() - start );
+    fflush( stdout );
+    if (!strcmp( argv[1], "wait" ))
+    {
+        if (WaitForSingleObject( got, 1000 * atoi( argv[2] ) )) printf( "request: none\n" );
+        else
+        {
+            printf( "request: %s for %s after %lu ms\n", request.action_id, request.identities[0], GetTickCount() - start );
+            start = GetTickCount();
+            err = WexAgentRespond( request.cookie, "", "", TRUE );
+            printf( "answer: error %lu after %lu ms\n", err, GetTickCount() - start );
+        }
+        fflush( stdout );
+    }
+    start = GetTickCount();
+    WexAgentStop();
+    printf( "stop: after %lu ms\n", GetTickCount() - start );
+    return 0;
+}
