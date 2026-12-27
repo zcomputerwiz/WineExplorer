@@ -6,7 +6,7 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
-## qmgr: a job never loses the user's file (B424, B425, Wine branch `claude/bits-step0`, 2026-12-27)
+## qmgr: a job never loses the user's file (B424, B425, B428, Wine branch `claude/bits-step0`, 2026-12-27)
 
 * `dlls/qmgr/job.c`: `Cancel` deletes the job's temporary files only, no longer the files with the local names. Files keep the order in which they were added.
   `Complete` leaves the state of a job alone that is cancelled or completed already.
@@ -19,6 +19,8 @@ experimental entry below names its feature.
   that nobody tried again. The result of the transfer decides whether a file has arrived, not the state alone.
 * `JobError` of the client's callback is called. It and `JobTransferred` are called only after the change of the state, not for a cancelled job, not
   with `BG_NOTIFY_DISABLE`, without a lock and with a reference to the callback.
+* `dlls/qmgr/file.c`: what belongs to an HTTP request (`struct request`) is freed when WinHTTP says that its handle is closed. The callback knows
+  neither the job nor the file. Before, the service could crash when a job was cancelled while its content was arriving.
 * `include/bitsmsg.h`: `BG_E_INVALID_SERVER_RESPONSE` and `BG_E_CONNECTION_CLOSED`.
 * Tests: `dlls/qmgr/tests/http.c` (new, with a web server of its own on 127.0.0.1) and `job.c`. Run on Windows 11 and in a plain prefix, 64 and 32 bit.
 
