@@ -13842,7 +13842,9 @@ from the mode; what changes for them is the read-back (users' servers now store 
   `DeregisterEventSource`, `ClearEventLogW/A`, `BackupEventLogW/A`, and `GetEventLogInformation`
   (including `WEX_EVTLOG_INFORMATION_LEVEL`) over `\\.\pipe\WexSession0\eventlog` using `include/wine/wex_eventlog.h`
   and the shared pipe helpers in `include/wine/wex_pipe.h` (`wex_pipe_connect`, `wex_pipe_io`).
-  Keeps the old stub behaviour (success without effect / 0 records / EOF) when the service pipe is not present.
+  Keeps the old stub behaviour (success without effect / 0 records / EOF) in a plain prefix only
+  (`wex_machine_has_session0()`, `include/wine/wex_session0_use.h`); on a machine with a session 0 `OpenEventLogW`
+  fails with `RPC_S_SERVER_UNAVAILABLE` while the service is not there (B426, 2026-12-27).
   `RegisterEventSourceW` connects lazily and `ReportEventW` returns `TRUE` (tracing to the `eventlog` channel)
   when the service is temporarily unreachable. Enforces `WEX_EVTLOG_MAX_*` limits on strings, SIDs, data and reads.
   Client writes `WXEVLOG1` backup files from `WEX_EVTLOG_STREAM` with CRC32 trailers and handles `ERROR_RETRY`

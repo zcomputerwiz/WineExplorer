@@ -9439,10 +9439,22 @@ s0_wine reg add "$EVK\\WexL1Stale" /f >/dev/null && s0_wine reg add "$EVK\\WexL1
 [ "$(evs fill WexL1TornSrc 5 40 | v n)" = 5 ] && [ "$(evs fill WexL1StaleSrc 5 40 | v n)" = 5 ] || evfail "eventlog: fill the test logs"
 s0_wine sc stop EventLog >/dev/null || true
 for i in $(seq 1 60); do s0_wine sc query EventLog | grep STOPPED >/dev/null && break; sleep 0.5; done
+# B426: while the service is not there advapi32 says so (1722), as Windows does; it must not hand out a handle on which a backup
+# "succeeds" and writes nothing
+for who in ev ev32; do
+    OUT="$($who "$STD" classic WexL1Torn 'C:\windows\temp\wexb426.evt')"
+    [ "$(v classic <<<"$OUT")" = 1722 ] && [ "$(v file <<<"$OUT")" = 0 ] || evfail "eventlog: OpenEventLog without the service ($who): $OUT"
+done
+OUT="$(evs classic WexL1Torn 'C:\windows\temp\wexb426.evt')"
+[ "$(v classic <<<"$OUT")" = 1722 ] || evfail "eventlog: OpenEventLog in session 0 without the service: $OUT"
+ok ev_open_without_the_service_is_an_error
 python3 -I "$SRC/scripts/eventlog-corrupt.py" torn "$EVDIR/WexL1Torn.evt" | grep '^corrupt=torn records=5' >/dev/null || evfail "eventlog: tear a record"
 python3 -I "$SRC/scripts/eventlog-corrupt.py" stale "$EVDIR/WexL1Stale.evt" | grep '^corrupt=stale records=5' >/dev/null || evfail "eventlog: append a stale record"
 s0_wine sc start EventLog >/dev/null || true
 ev_up || evfail "eventlog: the service after the damaged files"
+OUT="$(ev "$ADM" classic Application 'C:\windows\temp\wexb426.evt')"
+[ "$(v classic <<<"$OUT")" = 0 ] && [ "$(v backup <<<"$OUT")" = 1 ] && [ "$(v file <<<"$OUT")" = 1 ] ||
+    evfail "eventlog: OpenEventLog and BackupEventLog with the service: $OUT"
 [ "$(evs count WexL1Torn | v value)" = 2 ] || evfail "eventlog: the torn log keeps $(evs count WexL1Torn | v value) records, not 2"
 [ "$(evs count WexL1Stale | v value)" = 5 ] || evfail "eventlog: the stale log keeps $(evs count WexL1Stale | v value) records, not 5"
 [ "$(evs read WexL1Stale | grep -c '^rec=' || true)" = 5 ] || evfail "eventlog: the stale record is read"
