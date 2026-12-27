@@ -69,8 +69,10 @@ away() { xdotool mousemove 1000 300; sleep 0.3; }
 close_menus() { xdotool key Escape; sleep 0.3; xdotool key Escape; sleep 0.3; xdotool key Escape; sleep 0.5; away; }
 # look MENU KIND SIZE: the picture of the menu that has just come, looked at column by column
 look() {
-    local place
-    sleep 1.5; place=$(new_window "$before")
+    local place i
+    # on a busy computer it comes later than one thinks (batch 1277: open in the picture, and not yet there 1.5 s after the click)
+    for i in $(seq 40); do place=$(new_window "$before"); [ -z "$place" ] || break; sleep 0.25; done
+    sleep 1.5; place=$(new_window "$before")   # (it is drawn, and has its last size)
     [ -n "$place" ] || { bad "$name: $1 did not open"; import -window root "$OUT/$name-$1.png"; return; }
     import -window root -crop "$place" +repage "$OUT/$name-$1.png"
     python3 - "$OUT/$name-$1.png" "$name: $1" "$2" "$3" "$dpi" <<'PY' || RC=1
