@@ -214,6 +214,7 @@ s0_hive          s0_base            nl  s0
 s0_hku           s0_base,c4_build   n   s0
 s0_virt          s0_base            n   s0
 s0_regview       s0_base,c5_build   n   s0
+s0_oneview       s0_base            n   s0
 s0_link          s0_base            n   s0
 s0_link2         s0_base            n   s0
 s0_programs      s0_base            n   s0
@@ -8534,6 +8535,47 @@ el_down "$ADM"
 [ "$(s0_wine "$ROOT/probes/rvprobe64.exe" clean hklm "$RVB" | tr -d '\r')" = 'clean=-' ] || fail "B415: the machine's keys are left"
 rm -f "$M/drive_c/windows/wexb415.txt" "$ROOT"/rv.*
 ok st_an_elevated_installer_removes_keys_below_a_handle_of_the_64_bit_view
+true; ); section_leave $?; fi
+if section s0_oneview; then set +e; ( section_enter
+# BXSRV-56: only HKLM\Software and its Classes have a 32-bit view. A key named Wow6432Node anywhere else is a key like any
+# other, as on Windows: a user who makes one beside the policy tree, or in a machine key where users may add keys, does not
+# lead 32-bit programs from the keys there to its own.
+OVSID="$(as_wine "$STD" "$ROOT/probes/tierprobe64.exe" whoami | sed -n 's/^user=//p')"
+[[ "$OVSID" == S-1-5-21-* ]] || fail "BXSRV-56: no SID of $STD: [$OVSID]"
+el_up "$STD"
+ov_reg() { as_wine "$STD" "C:\\windows\\$1\\reg.exe" "${@:2}"; }
+OVBAD=
+for t in 'Software\Policies' 'Software\Microsoft\Windows\CurrentVersion\Policies'; do
+    s0_wine reg add "HKU\\$OVSID\\$t\\WexOneView" /v v /d policy /f >/dev/null || fail "BXSRV-56: writing a user policy"
+    ov_reg system32 add "HKCU\\$t\\WexOneView" /v v /d user /f >/dev/null && fail "BXSRV-56: a user writes the policy tree itself ($t)"
+    ov_reg system32 add "HKCU\\${t%\\*}\\Wow6432Node\\Policies\\WexOneView" /v v /d user /f >/dev/null || fail "BXSRV-56: the user's own Wow6432Node ($t)"
+    for d in system32 syswow64; do
+        for v in '' /reg:32 /reg:64; do
+            got="$(ov_reg $d query "HKCU\\$t\\WexOneView" /v v $v | val v)"
+            [ "$got" = policy ] || OVBAD="$OVBAD $d:$t:${v:-none}=[$got]"
+        done
+    done
+    # a 32-bit program does not write past the policy either, nor hide it by a delete
+    ov_reg syswow64 add "HKCU\\$t\\WexOneView" /v v2 /d user /f >/dev/null && OVBAD="$OVBAD 32-bit-write:$t"
+    [ "$(ov_reg syswow64 query "HKCU\\${t%\\*}\\Wow6432Node\\Policies\\WexOneView" /v v | val v)" = user ] ||
+        OVBAD="$OVBAD own-key-not-readable-by-its-name:$t"
+    ov_reg system32 delete "HKCU\\${t%\\*}\\Wow6432Node" /f >/dev/null || true
+    s0_wine reg delete "HKU\\$OVSID\\$t\\WexOneView" /f >/dev/null || true
+done
+# a machine key where every user may add keys (the machine key sets, BXSRV-17)
+OVK='HKLM\Software\Wine\Crypto\RSA2'
+s0_wine reg add "$OVK\\WexOneView" /v v /d machine /f >/dev/null || fail "BXSRV-56: a key of session 0's below $OVK"
+if ov_reg system32 add "$OVK\\Wow6432Node" /f >/dev/null; then
+    ov_reg system32 add "$OVK\\Wow6432Node\\WexOneView" /v v /d user /f >/dev/null || echo "BXSRV-56 record: the user's node in $OVK takes no key"
+    got="$(s0_wine 'C:\windows\syswow64\reg.exe' query "$OVK\\WexOneView" /v v /reg:64 | tr -d '\r' | val v)"
+    echo "BXSRV-56 record: session 0's 32-bit program, /reg:64: [$got]"
+    [ "$got" = machine ] || OVBAD="$OVBAD machine-key-set=[$got]"
+    s0_wine reg delete "$OVK\\Wow6432Node" /f >/dev/null || true
+else echo "BXSRV-56 record: a user cannot make a Wow6432Node in $OVK"; fi
+s0_wine reg delete "$OVK\\WexOneView" /f >/dev/null || true
+[ -z "$OVBAD" ] || fail "BXSRV-56: a user's Wow6432Node leads programs away:$OVBAD"
+el_down "$STD"
+ok st_a_wow6432node_that_a_user_makes_leads_no_program_away
 true; ); section_leave $?; fi
 if section s0_link; then set +e; ( section_enter
 # A link in the user's own user.reg does not carry session 0's load of the hive into the machine registry: the
