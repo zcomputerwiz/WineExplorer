@@ -1422,10 +1422,16 @@ void composition_follow_theme(void)
 {
     static BOOL started;
     DWORD value = 0, size = sizeof(value), err = ERROR_SUCCESS;
-    BOOL on, was = composition_running;
+    BOOL on, was = composition_running, enabled;
 
     RegGetValueW( HKEY_CURRENT_USER, L"Software\\WineExplorer\\Shell", L"Composition", RRF_RT_REG_DWORD, NULL, &value, &size );
     on = value == 1 && !wex_safe_mode();
+    /* It ended by itself and could not be put away then (WM_COMPOSITION_ENDED). It has to start again, or nobody would draw the glass. */
+    if (on && was && !WexCompositionGetEnabled( &enabled ) && !enabled)
+    {
+        if (!composition_stop( FALSE )) { composition_failed( ERROR_BUSY ); return; }
+        was = FALSE;
+    }
     if (on == was) { started = TRUE; return; }
     if (!on) composition_stop( TRUE );
     else if (shell_desktop) SendMessageW( shell_desktop, WM_THEMECHANGED, 0, 0 );  /* the desktop starts the broker (dwm.exe) */

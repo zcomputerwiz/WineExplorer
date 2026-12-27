@@ -202,8 +202,10 @@ static uint32_t present_eid, present_serial;
 static BOOL present_pending, present_again;
 static UINT64 present_sent_us;
 /* live thumbnails, replaced as a whole by compose_thumbnails under x_mutex */
-static UINT64 slow_us, started_us;   /* a frame that takes longer is slow, 0: none is; since when composition is on */
-static struct { unsigned int skip, samples, slow; UINT64 start; } watch;   /* watch_frame */
+#define WATCH_AFTER_US 30000000
+static UINT64 slow_us;   /* a frame that takes longer is slow, 0: none is */
+static struct { unsigned int skip, samples, slow; UINT64 start, after; } watch;   /* watch_frame; none before "after" */
+static struct { unsigned int slow; UINT64 next; } doubt;   /* too_slow: slow measurements so far, when to take the next; 0: none */
 
 static struct compose_thumb thumbs[WEX_THUMB_MAX];
 static unsigned int thumb_count;
@@ -2250,13 +2252,15 @@ DWORD compose_ended(void)
 }
 
 /* What a large change costs on this computer, in the server and without the screen: a picture of its size painted, half of it
- * blurred, a window over it, and the copy to the output. The best of five tries, since much else runs at a logon; one good
- * try is enough. */
+ * blurred, a window over it, and the copy to the output. The best of five tries, since other programs run too; one good try
+ * is enough, and after half a second there is no other. */
+#define MEASURE_US 500000
+
 static UINT64 measure_frame( unsigned int w, unsigned int h, UINT64 limit )
 {
     static const XRenderColor back = { 0x4000, 0x6000, 0x8000, 0xffff }, over = { 0x2000, 0x2000, 0x2000, 0x8000 };
     XRenderPictFormat *format = pXRenderFindStandardFormat( dpy, PictStandardRGB24 );
-    UINT64 best = ~(UINT64)0, begin, took;
+    UINT64 best = ~(UINT64)0, begin, took, first;
     Pixmap pixmap[2];
     Picture picture[2];
     int i;
@@ -2268,7 +2272,8 @@ static UINT64 measure_frame( unsigned int w, unsigned int h, UINT64 limit )
         picture[i] = pXRenderCreatePicture( dpy, pixmap[i], format, 0, NULL );
     }
     pXSync( dpy, False );
-    for (i = 0; i < 5 && best > limit; i++)
+    first = now_us();
+    for (i = 0; i < 5 && best > limit && now_us() - first < MEASURE_US; i++)
     {
         begin = now_us();
         pXRenderFillRectangle( dpy, PictOpSrc, picture[0], &back, 0, 0, w, h );
@@ -2295,6 +2300,7 @@ DWORD compose_set( void *display, unsigned long root_window, unsigned long deskt
     int event, err, major, minor;
     char name[40];
     DWORD result;
+    BOOL doubtful = FALSE;
     if (enable == enabled) return ERROR_SUCCESS;
     if (!enable)
     {
@@ -2342,10 +2348,14 @@ DWORD compose_set( void *display, unsigned long root_window, unsigned long deskt
         UINT64 took = pXGetWindowAttributes( dpy, root, &screen ) ? measure_frame( screen.width, screen.height, slow_us ) : 0;
 
         TRACE( "a large change takes %u us, %u ms are slow\n", (unsigned int)took, (unsigned int)slow_ms );
-        if (took > slow_us) return ERROR_WEX_COMPOSITION_SLOW;
+        /* A logon is the busiest moment there is. Only what is hopeless ends here, the rest is measured again (too_slow). */
+        if (took > slow_us * 4) return ERROR_WEX_COMPOSITION_SLOW;
+        doubtful = took > slow_us;
     }
     memset( &watch, 0, sizeof(watch) );
-    started_us = now_us();
+    watch.after = now_us() + WATCH_AFTER_US;
+    doubt.slow = doubtful;
+    doubt.next = doubtful ? watch.after : 0;
     snprintf( name, sizeof(name), "_NET_WM_CM_S%d", DefaultScreen( dpy ) );
     selection = pXInternAtom( dpy, name, False );
     opacity_atom = pXInternAtom( dpy, "_NET_WM_WINDOW_OPACITY", False );
@@ -2543,11 +2553,11 @@ static void frame_stats( UINT64 end, UINT64 took, BOOL full )
 
 /* A computer that is too slow for composition gives it up (compose_set looks at its start; this sees what the user has open).
  * Every 16th frame waits for the server and is timed, after a slow one the next too, until 20 frames over at least 5 s are
- * known: three quarters of them slow is too slow. Not in the first 30 s, when the programs of the logon start. */
+known: three quarters of them slow may be too slow. Not in the first 30 s, when the programs of the logon start. */
 #define WATCH_EVERY    16
 #define WATCH_SAMPLES  20
 #define WATCH_US       5000000
-#define WATCH_AFTER_US 30000000
+#define WATCH_PAUSE_US 60000000
 
 static BOOL watch_frame( UINT64 end, UINT64 took )
 {
@@ -2564,6 +2574,32 @@ static BOOL watch_frame( UINT64 end, UINT64 took )
     return slow;
 }
 
+static UINT64 measure_screen(void)
+{
+    UINT64 took = measure_frame( width, height, slow_us );
+
+    TRACE( "a large change takes %u us, %u us are slow\n", (unsigned int)took, (unsigned int)slow_us );
+    return took;
+}
+
+/* Load makes frames slow too: programs that start, a compiler, a client that floods the server. So slow frames only ask for a
+ * measurement, which has five tries, and a slow measurement at the start for two more, half a minute apart. */
+static BOOL too_slow( BOOL watched, UINT64 end, UINT64 took )
+{
+    if (doubt.next && end >= doubt.next)
+    {
+        if (measure_screen() <= slow_us) memset( &doubt, 0, sizeof(doubt) );
+        else if (++doubt.slow >= 3) return TRUE;
+        else doubt.next = now_us() + WATCH_AFTER_US;
+        return FALSE;
+    }
+    if (!watched || !watch_frame( end, took )) return FALSE;
+    if (measure_screen() > slow_us) return TRUE;
+    TRACE( "the computer is not slow, only busy\n" );
+    watch.after = now_us() + WATCH_PAUSE_US;
+    return FALSE;
+}
+
 void compose_paint(void)
 {
     XWindowAttributes attr;
@@ -2574,9 +2610,10 @@ void compose_paint(void)
     UINT64 begin = 0, end;
     BOOL full, watched = FALSE;
     if (!enabled || !dirty) return;
-    if (slow_us && now_us() - started_us > WATCH_AFTER_US)
+    if (slow_us && now_us() > watch.after)
     {
-        if (watch.skip) watch.skip--;
+        if (doubt.next) watched = TRUE;
+        else if (watch.skip) watch.skip--;
         else watched = TRUE;
     }
     if (watched || TRACE_ON(wexhost)) begin = now_us();
@@ -2651,7 +2688,7 @@ void compose_paint(void)
     pXSync( dpy, False );
     end = now_us();
     if (TRACE_ON(wexhost)) frame_stats( end, end - begin, full );
-    if (watched && watch_frame( end, end - begin )) compose_end( ERROR_WEX_COMPOSITION_SLOW );
+    if (too_slow( watched, end, end - begin )) compose_end( ERROR_WEX_COMPOSITION_SLOW );
 }
 
 #else
