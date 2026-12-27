@@ -7499,7 +7499,8 @@ if section c7_sched; then set +e; ( section_enter
 # administrators only, a user's limited process cannot put a job file into the shared folder, and an administrator's
 # job runs once, as SYSTEM in session 0, not also in the user's session. (AT jobs themselves do not run on Wine: its
 # AT interface ignores the time; the run is measured with a job of the Task Scheduler 1.0 API.)
-TK="$M/drive_c/windows/Tasks"; SD="/tmp/wexsched-$$"; rm -rf "$SD"; install -d -m 1777 "$SD"
+TK="$M/drive_c/windows/tasks"; SD="/tmp/wexsched-$$"; rm -rf "$SD"; install -d -m 1777 "$SD"
+[ -d "$TK" ] && [ -d "$M/drive_c/windows/system32/tasks" ] || { ls -la "$M/drive_c/windows" >&2 || true; fail "sched: the machine has no windows/tasks or system32/tasks (wine.inf makes both, in lower case)"; }
 SP="$ROOT/probes/schedprobe64.exe"
 sched_s0() { (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all "$@" </dev/null 2>/dev/null); }
 rm -f "$TK"/wexsched*.job
@@ -7512,7 +7513,7 @@ el_up "$ADM"
 # the administrator's job, due in a minute: its process starts this session's instance too
 el_cmd c7_sched_admin_job "$ADM" "$(winpath "$SP") job wexsched 1 $(winpath "$SD")"
 el_down "$ADM"
-ls "$TK"/wexsched*.job >/dev/null 2>&1 || { ls -la "$TK" >&2; fail "sched: the administrator's job was not stored"; }
+ls "$TK"/wexsched*.job >/dev/null 2>&1 || { ls -la "$TK" >&2 || true; fail "sched: the administrator's job was not stored"; }
 ok c7_sched_administrator_stores_a_job
 # a limited process: the AT interface refuses (ERROR_ACCESS_DENIED) and stores nothing; nor can it copy a job file in
 before="$(ls "$TK" | sort)"
@@ -7520,7 +7521,7 @@ OUT="$(run_as "$ADM" env WINEDLLOVERRIDES=winedbg.exe=d "$BUILD/wine" "$ROOT/pro
 [ "$OUT" = "ver=0" ] || [ "$OUT" = "ver=0x0" ] || fail "sched: no scheduler answers in the limited administrator's session [$OUT]"
 OUT="$(run_as "$ADM" env WINEDLLOVERRIDES=winedbg.exe=d "$BUILD/wine" "$SP" at 600 'C:\windows\system32\whoami.exe' 2>/dev/null | tr -d '\r')"
 [ "$OUT" = "at=5" ] || { echo "$OUT" >&2; fail "sched: a limited AT request was not refused with 5"; }
-[ "$(ls "$TK" | sort)" = "$before" ] || { ls -la "$TK" >&2; fail "sched: a refused AT request stored a file"; }
+[ "$(ls "$TK" | sort)" = "$before" ] || { ls -la "$TK" >&2 || true; fail "sched: a refused AT request stored a file"; }
 ok c7_sched_limited_at_request_refused
 cp "$(ls "$TK"/wexsched*.job | head -1)" "$SD/copy.job"; chmod 644 "$SD/copy.job"
 run_as "$ADM" cp "$SD/copy.job" "$TK/wexsched-limited.job" 2>/dev/null && { rm -f "$TK/wexsched-limited.job"; fail "sched: a limited user copied a job file into the shared folder"; }
@@ -7542,12 +7543,12 @@ ok c7_sched_administrator_job_runs_once_in_session0
 # administrator cannot register a task, update or delete an administrator's task, or make a folder; the folder on the
 # disk stays as it was. Checked for the administrator's limited half and for a standard user, each with the
 # scheduler answering in that session first (else the refusal would be another one: 1753, B420).
-SR="$ROOT/probes/schedrpc64.exe"; ST="$M/drive_c/windows/system32/Tasks"
+SR="$ROOT/probes/schedrpc64.exe"; ST="$M/drive_c/windows/system32/tasks"
 rm -rf "$ST/WexSchedAdmin" "$ST/WexSchedUser" "$ST/WexSchedFolder"
 el_up "$ADM"
 el_cmd c7_sched_admin_task "$ADM" "$(winpath "$SR") reg WexSchedAdmin"
 el_down "$ADM"
-[ -f "$ST/WexSchedAdmin" ] || { ls -la "$ST" >&2; fail "sched: the elevated administrator's task was not registered"; }
+[ -f "$ST/WexSchedAdmin" ] || { ls -la "$ST" >&2 || true; fail "sched: the elevated administrator's task was not registered"; }
 ok c7_sched_administrator_registers_a_task
 tlist() { (cd "$ST" && find . -printf '%M %u %s %p\n' | sort && sha256sum WexSchedAdmin); }
 rpc_refused()   # user who: the scheduler answers in the user's session, and each changing call is refused
@@ -7560,7 +7561,7 @@ rpc_refused()   # user who: the scheduler answers in the user's session, and eac
         out="$(run_as "$u" env WINEDLLOVERRIDES=winedbg.exe=d "$BUILD/wine" "$SR" $c 2>/dev/null | tr -d '\r')"
         [ "$out" = "${c%% *}=0x80070005" ] || fail "sched: the $who's ${c%% *} was not refused with E_ACCESSDENIED [$out]"
     done
-    [ "$(tlist)" = "$before" ] || { tlist >&2; fail "sched: the $who's refused calls changed the task folder"; }
+    [ "$(tlist)" = "$before" ] || { tlist >&2 || true; fail "sched: the $who's refused calls changed the task folder"; }
 }
 rpc_refused "$ADM" "limited administrator"
 ok c7_sched_limited_task_interface_refused
@@ -7582,7 +7583,7 @@ rpc_refused "$STD" "standard user"
 before="$(ls "$TK" | sort)"
 OUT="$(run_as "$STD" env WINEDLLOVERRIDES=winedbg.exe=d "$BUILD/wine" "$SP" at 600 'C:\windows\system32\whoami.exe' 2>/dev/null | tr -d '\r')"
 [ "$OUT" = "at=5" ] || fail "sched: the standard user's AT request was not refused with 5 [$OUT]"
-[ "$(ls "$TK" | sort)" = "$before" ] || { ls -la "$TK" >&2; fail "sched: the standard user's refused AT request stored a file"; }
+[ "$(ls "$TK" | sort)" = "$before" ] || { ls -la "$TK" >&2 || true; fail "sched: the standard user's refused AT request stored a file"; }
 rm -rf "$ST/WexSchedAdmin"
 ok c7_sched_standard_user_refused
 true; ); section_leave $?; fi
