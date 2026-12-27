@@ -213,6 +213,8 @@ s0_token         s0_base,c5_build   nl  s0
 s0_hive          s0_base            nl  s0
 s0_hku           s0_base,c4_build   n   s0
 s0_virt          s0_base            n   s0
+s0_regview       s0_base,c5_build   n   s0
+s0_oneview       s0_base            n   s0
 s0_link          s0_base            n   s0
 s0_link2         s0_base            n   s0
 s0_programs      s0_base            n   s0
@@ -8370,6 +8372,241 @@ el_down "$STD"
 sleep 6   # session 0's lazy flush
 ! grep -q '^"v"="store"\|^"mine"="user"' "$M/system.reg" || fail "T2b: a virtualized write is in the machine hive"
 ok st_virtual_store_for_32_bit_programs_of_a_standard_user
+true; ); section_leave $?; fi
+if section s0_regview; then set +e; ( section_enter
+# B415: a name relative to a key, for each view the parent was opened in and each view flag of the name, through session 0
+# as in a plain prefix and as measured on Windows 11 (scripts/registry-view-probe.c, HKCU\Software\Classes\CLSID): the
+# parent's view decides, and only KEY_WOW64_32KEY leads from the 64-bit view to the 32-bit one. A 32-bit program without a
+# flag went to the 32-bit twin: a 32-bit installer could not remove its own keys below a handle of the 64-bit view.
+# (the user's Classes have two views in Wine only while there is a Wow6432Node in them, B417: the section makes one)
+RVB='Software\WexB415'; RVC='Software\Classes\WexB415'; RVN='HKCU\Software\Classes\Wow6432Node'
+for a in x86_64:64 i686:32; do
+    "${a%:*}-w64-mingw32-gcc" -O2 -Wall -municode -o "$ROOT/probes/rvprobe${a#*:}.exe" "$SRC/scripts/registry-view-probe.c" -ladvapi32 -lntdll ||
+        fail "B415: cannot build the probe (${a%:*})"
+done
+chmod 755 "$ROOT"/probes/rvprobe*.exe
+# rv_want KIND WIDTH: the table (KIND: table, read or write)
+rv_want()
+{
+    local p f v r other line
+    for p in none 32 64; do for f in none 32 64; do
+        v=$p; [ "$p" != none ] || v=$2
+        # (p=none in a 64-bit program is the 64-bit view, in a 32-bit one the 32-bit view)
+        [ "$f" != 32 ] || v=32
+        r=plain; [ "$v" = 64 ] || r=wow
+        line="p=$p f=$f open=$v real=$r deep=$v dup=$v dupa=$v push=$v pull=$v enum=Deep"
+        if [ "$1" != write ]; then if [ "$v" = 64 ]; then line="$line o64=64 o32=e2"; else line="$line o64=e2 o32=32"; fi; fi
+        [ "$1" != table ] || line="$line create=$v delete=$v"
+        [ "$1$f" != tablenone ] || line="$line tree=$v"
+        echo "$line"
+    done; done
+}
+# rv_denied WIDTH: a key only an administrator may write, whose key Closed only an administrator may read in the 64-bit view
+rv_denied()
+{
+    local p f v t
+    for p in none 32 64; do for f in none 32 64; do
+        v=$p; [ "$p" != none ] || v=$1
+        [ "$f" != 32 ] || v=32
+        t=; [ $f != none ] || t=" tree=e5"
+        echo "p=$p f=$f write=e5 create=e5 set=e5 below=e5 delete=e5 closed=$([ "$v" = 64 ] && echo e5 || echo 32)$t"
+    done; done
+}
+# rv_store WIDTH: new keys in HKLM\Software, as Windows 11 keeps them for a program without elevation (measured outside any
+# package): those of a 32-bit program in the user's store of the view they were made in, those of a 64-bit one refused
+rv_store()
+{
+    local p f v
+    for p in none 32 64; do for f in none 32 64; do
+        v=$p; [ "$p" != none ] || v=$1
+        [ "$f" != 32 ] || v=32
+        if [ "$1" = 64 ]; then echo "p=$p f=$f create=e5 store=-"
+        elif [ "$v" = 64 ]; then echo "p=$p f=$f create=ok set=e0 real=plain store=plain again=store by32=e6 by64=store left=-"
+        else echo "p=$p f=$f create=ok set=e0 real=wow store=wow again=store by32=store by64=e6 left=-"; fi
+    done; done
+}
+rv_check()   # NAME KIND WIDTH FILE
+{
+    tr -d '\r' < "$4" | grep '^p=' > "$ROOT/rv.got" || true
+    case "$2" in
+        denied) rv_denied "$3" ;;
+        store) rv_store "$3" ;;
+        *) rv_want "$2" "$3" ;;
+    esac | diff - "$ROOT/rv.got" >&2 || fail "B415: $1, $3-bit: not as in a plain prefix and on Windows (< wanted, > got)"
+}
+# the user's own hive, which session 0 holds: every part, without elevation
+el_up "$STD"
+RVMADE=0; as_wine "$STD" reg query "$RVN" >/dev/null || { RVMADE=1; as_wine "$STD" reg add "$RVN" /f >/dev/null || fail "B415: the user's Wow6432Node"; }
+for w in 32 64; do
+    [ "$(as_wine "$STD" "$ROOT/probes/rvprobe$w.exe" setup hkcu "$RVC")" = 'setup=0 views=both' ] || fail "B415: the user's keys, $w-bit"
+    as_wine "$STD" "$ROOT/probes/rvprobe$w.exe" table hkcu "$RVC" > "$ROOT/rv.out" || true
+    rv_check "the user's hive" table $w "$ROOT/rv.out"
+    [ "$(as_wine "$STD" "$ROOT/probes/rvprobe$w.exe" clean hkcu "$RVC")" = 'clean=-' ] || fail "B415: the user's keys are left, $w-bit"
+done
+ok st_names_relative_to_a_key_keep_its_view_in_the_users_hive
+# the machine's keys, read by a program without elevation, and with keys it opens for writing: those of a 32-bit program are
+# virtual keys, whose real key is the one the program asked for, also for names below it and for copies in other processes
+[ "$(s0_wine "$ROOT/probes/rvprobe64.exe" setup hklm "$RVB" | tr -d '\r')" = 'setup=0 views=both' ] || fail "B415: the machine's keys"
+for w in 32 64; do
+    as_wine "$STD" "$ROOT/probes/rvprobe$w.exe" read hklm "$RVB" > "$ROOT/rv.out" || true
+    rv_check "the machine's keys, read without elevation" read $w "$ROOT/rv.out"
+done
+as_wine "$STD" "$ROOT/probes/rvprobe32.exe" write hklm "$RVB" > "$ROOT/rv.out" || true
+rv_check "virtual keys" write 32 "$ROOT/rv.out"
+for w in 32 64; do
+    as_wine "$STD" "$ROOT/probes/rvprobe$w.exe" store hklm Software > "$ROOT/rv.out" || true
+    rv_check "new virtual keys" store $w "$ROOT/rv.out"
+done
+ok st_names_relative_to_a_key_keep_its_view_without_elevation_and_in_the_virtual_store
+# what only an administrator may write stays refused in every combination, where nothing is virtualized (Microsoft\Windows),
+# and so does reading a key that is closed in the view the name leads to
+RVD='Software\Microsoft\Windows\WexB415'
+[ "$(s0_wine "$ROOT/probes/rvprobe64.exe" setup hklm "$RVD" | tr -d '\r')" = 'setup=0 views=both' ] || fail "B415: the keys to refuse"
+OUT="$(s0_wine "$ROOT/probes/tierprobe64.exe" setdacl "$RVD\\Closed" 'D:P(A;;KA;;;BA)(A;;KA;;;SY)' | tr -d '\r')"
+grep -qx 'setdacl=0' <<<"$OUT" || { echo "$OUT" >&2; fail "B415: closing a key"; }
+for w in 32 64; do
+    as_wine "$STD" "$ROOT/probes/rvprobe$w.exe" refused hklm "$RVD" > "$ROOT/rv.out" || true
+    rv_check "keys only an administrator may write" denied $w "$ROOT/rv.out"
+    as_wine "$STD" "$ROOT/probes/rvprobe$w.exe" read hklm "$RVD" > "$ROOT/rv.out" || true
+    rv_check "the same keys afterwards" read $w "$ROOT/rv.out"
+done
+! s0_wine reg query 'HKLM\Software\Microsoft\Windows\WexB415' /s | grep -i '\\New$' >&2 || fail "B415: a refused key was made (64-bit view)"
+! s0_wine reg query 'HKLM\Software\Wow6432Node\Microsoft\Windows\WexB415' /s | grep -i '\\New$' >&2 || fail "B415: a refused key was made (32-bit view)"
+[ "$(s0_wine "$ROOT/probes/rvprobe64.exe" clean hklm "$RVD" | tr -d '\r')" = 'clean=-' ] || fail "B415: the keys to refuse are left"
+ok st_what_a_program_without_elevation_may_not_write_or_read_stays_refused_in_every_view
+# a new session 0: the keys a program holds are opened again, each in the view it was in
+for w in 32 64; do
+    rm -f "$ROOT/rv.mark"; : > "$ROOT/rv.hold"
+    # (not as_wine: its tr writes nothing before the program ends)
+    wine_as "$STD" "$ROOT/probes/rvprobe$w.exe" hold hklm "$RVB" "$(winpath "$ROOT/rv.mark")" > "$ROOT/rv.hold" 2>/dev/null & RVP=$!
+    for i in $(seq 1 600); do ! grep '^held' "$ROOT/rv.hold" >/dev/null || break; sleep 0.1; done
+    grep '^held' "$ROOT/rv.hold" >/dev/null || fail "B415: the holding program did not get its keys, $w-bit"
+    s0_stop; s0_start; : > "$ROOT/rv.mark"; chmod 644 "$ROOT/rv.mark"; wait "$RVP" || true
+    sed -i 's/\r$//' "$ROOT/rv.hold"
+    [ "$(grep -c '^again ' "$ROOT/rv.hold")" = 9 ] &&
+        diff <(sed -n 's/^first //p' "$ROOT/rv.hold") <(sed -n 's/^again //p' "$ROOT/rv.hold") >&2 || fail "B415: another key after session 0's restart, $w-bit"
+    diff <(rv_want read $w | sed 's/ real=.* deep=/ deep=/; s/ dup=.*//') <(sed -n 's/^again //p' "$ROOT/rv.hold") >&2 ||
+        fail "B415: the keys after session 0's restart, $w-bit"
+done
+ok st_a_held_key_keeps_its_view_after_session0s_restart
+# keys of the user's hive that a program opened before session 0 had it are its own server's; names below them are session
+# 0's afterwards, and stay in the view of the key. (Session 0 does not get the hive while it cannot be saved: user.reg is a
+# link into a directory that does not exist, as in s0_hive.)
+RVUREG="/home/$STD/.wine/user.reg"
+RVSID="$(as_wine "$STD" "$ROOT/probes/tierprobe64.exe" whoami | sed -n 's/^user=//p')"
+for w in 32 64; do
+    el_down "$STD"; cp -p "$RVUREG" "$ROOT/rv.user.reg"
+    rm "$RVUREG"; ln -s "/home/$STD/no-such-directory/user.reg" "$RVUREG"
+    el_up "$STD"
+    as_wine "$STD" reg add "$RVN" /f >/dev/null || fail "B415: the user's Wow6432Node, late hive"
+    [ "$(as_wine "$STD" "$ROOT/probes/rvprobe$w.exe" setup hkcu "$RVC")" = 'setup=0 views=both' ] || fail "B415: the user's keys, late hive, $w-bit"
+    rm -f "$ROOT/rv.mark"; : > "$ROOT/rv.hold"
+    wine_as "$STD" "$ROOT/probes/rvprobe$w.exe" hold hkcu "$RVC" "$(winpath "$ROOT/rv.mark")" > "$ROOT/rv.hold" 2>/dev/null & RVP=$!
+    for i in $(seq 1 600); do ! grep '^held' "$ROOT/rv.hold" >/dev/null || break; sleep 0.1; done
+    grep '^held' "$ROOT/rv.hold" >/dev/null || fail "B415: the holding program did not get its keys, late hive, $w-bit"
+    ! s0_wine reg query "HKU\\$RVSID\\$RVC" >/dev/null || fail "B415: session 0 has the hive already: the case tests nothing, $w-bit"
+    rm "$RVUREG"
+    for i in $(seq 1 50); do
+        as_wine "$STD" reg query "HKCU\\$RVC" >/dev/null || true
+        s0_wine reg query "HKU\\$RVSID\\$RVC" >/dev/null && break; sleep 0.5
+    done
+    s0_wine reg query "HKU\\$RVSID\\$RVC" >/dev/null || fail "B415: session 0 did not get the hive of $STD, $w-bit"
+    : > "$ROOT/rv.mark"; chmod 644 "$ROOT/rv.mark"; wait "$RVP" || true
+    sed -i 's/\r$//' "$ROOT/rv.hold"
+    diff <(rv_want read $w | sed 's/ real=.* deep=/ deep=/; s/ dup=.*//') <(sed -n 's/^again //p' "$ROOT/rv.hold") >&2 ||
+        fail "B415: names below keys that were opened before session 0 had the hive, $w-bit"
+    el_down "$STD"; rm -f "$RVUREG"; cp -p "$ROOT/rv.user.reg" "$RVUREG"
+    el_up "$STD"
+done
+ok st_names_below_keys_opened_before_session0_had_the_hive_keep_their_view
+[ "$RVMADE" = 0 ] || as_wine "$STD" reg delete "$RVN" /f >/dev/null || true
+for k in 'Wow6432Node\WexB415' WexB415; do as_wine "$STD" reg delete "HKCU\\Software\\Classes\\VirtualStore\\Machine\\Software\\$k" /f >/dev/null || true; done
+el_down "$STD"
+# the machine's keys, by an elevated program: every part, which is what an installer does
+el_up "$ADM"
+for w in 32 64; do
+    rm -f "$M/drive_c/windows/wexb415.txt"
+    el_cmd b415_elevated_$w "$ADM" "$(winpath "$ROOT/probes/rvprobe$w.exe") table hklm $RVB > C:\\windows\\wexb415.txt"
+    for i in $(seq 1 600); do [ "$(grep -c 'create=' "$M/drive_c/windows/wexb415.txt" 2>/dev/null)" != 9 ] || break; sleep 0.1; done
+    sleep 0.5; cp "$M/drive_c/windows/wexb415.txt" "$ROOT/rv.out"
+    rv_check "the machine's keys, elevated" table $w "$ROOT/rv.out"
+done
+el_down "$ADM"
+[ "$(s0_wine "$ROOT/probes/rvprobe64.exe" clean hklm "$RVB" | tr -d '\r')" = 'clean=-' ] || fail "B415: the machine's keys are left"
+rm -f "$M/drive_c/windows/wexb415.txt" "$ROOT"/rv.*
+ok st_an_elevated_installer_removes_keys_below_a_handle_of_the_64_bit_view
+true; ); section_leave $?; fi
+if section s0_oneview; then set +e; ( section_enter
+# BXSRV-56: only HKLM\Software and its Classes have a 32-bit view. A key named Wow6432Node anywhere else is a key like any
+# other, as on Windows: a user who makes one beside the policy tree, or in a machine key where users may add keys, does not
+# lead 32-bit programs from the keys there to its own.
+OVSID="$(as_wine "$STD" "$ROOT/probes/tierprobe64.exe" whoami | sed -n 's/^user=//p')"
+[[ "$OVSID" == S-1-5-21-* ]] || fail "BXSRV-56: no SID of $STD: [$OVSID]"
+el_up "$STD"
+ov_reg() { as_wine "$STD" "C:\\windows\\$1\\reg.exe" "${@:2}"; }
+OVBAD=
+for t in 'Software\Policies' 'Software\Microsoft\Windows\CurrentVersion\Policies'; do
+    s0_wine reg add "HKU\\$OVSID\\$t\\WexOneView" /v v /d policy /f >/dev/null || fail "BXSRV-56: writing a user policy"
+    ov_reg system32 add "HKCU\\$t\\WexOneView" /v v /d user /f >/dev/null && fail "BXSRV-56: a user writes the policy tree itself ($t)"
+    ov_reg system32 add "HKCU\\${t%\\*}\\Wow6432Node\\Policies\\WexOneView" /v v /d user /f >/dev/null || fail "BXSRV-56: the user's own Wow6432Node ($t)"
+    for d in system32 syswow64; do
+        for v in '' /reg:32 /reg:64; do
+            got="$(ov_reg $d query "HKCU\\$t\\WexOneView" /v v $v | val v)"
+            [ "$got" = policy ] || OVBAD="$OVBAD $d:$t:${v:-none}=[$got]"
+        done
+    done
+    # a 32-bit program does not write past the policy either, nor hide it by a delete
+    ov_reg syswow64 add "HKCU\\$t\\WexOneView" /v v2 /d user /f >/dev/null && OVBAD="$OVBAD 32-bit-write:$t"
+    [ "$(ov_reg syswow64 query "HKCU\\${t%\\*}\\Wow6432Node\\Policies\\WexOneView" /v v | val v)" = user ] ||
+        OVBAD="$OVBAD own-key-not-readable-by-its-name:$t"
+    ov_reg system32 delete "HKCU\\${t%\\*}\\Wow6432Node" /f >/dev/null || true
+    s0_wine reg delete "HKU\\$OVSID\\$t\\WexOneView" /f >/dev/null || true
+done
+# a machine key where every user may add keys (the machine key sets, BXSRV-17), in the view of 32-bit programs: another's
+# key is not hidden from a 32-bit program by one that a user puts beside it
+OVK='HKLM\Software\Wow6432Node\Wine\Crypto\RSA2'
+s0_wine reg add "$OVK\\WexOneView" /v v /d machine /f >/dev/null || fail "BXSRV-56: a key of session 0's below $OVK"
+# (in two steps: one step asks for more rights on the key above than a user has)
+ov_reg system32 add "$OVK\\Wow6432Node" /f >/dev/null && ov_reg system32 add "$OVK\\Wow6432Node\\WexOneView" /v v /d user /f >/dev/null ||
+    fail "BXSRV-56: a user cannot make a key in $OVK: the case tests nothing"
+got="$(s0_wine 'C:\windows\syswow64\reg.exe' query 'HKLM\Software\Wine\Crypto\RSA2\WexOneView' /v v | tr -d '\r' | val v)"
+[ "$got" = machine ] || OVBAD="$OVBAD machine-key-set=[$got]"
+s0_wine reg delete "$OVK\\Wow6432Node" /f >/dev/null || true
+s0_wine reg delete "$OVK\\WexOneView" /f >/dev/null || true
+# the two places that have a view keep it
+s0_wine reg add 'HKLM\Software\WexOneView' /v v /d 64 /reg:64 /f >/dev/null; s0_wine reg add 'HKLM\Software\WexOneView' /v v /d 32 /reg:32 /f >/dev/null
+for d in system32:64 syswow64:32; do
+    [ "$(ov_reg ${d%:*} query 'HKLM\Software\WexOneView' /v v | val v)" = ${d#*:} ] || OVBAD="$OVBAD machine-view:$d"
+done
+[ "$(ov_reg system32 query 'HKLM\Software\Wow6432Node\WexOneView' /v v | val v)" = 32 ] || OVBAD="$OVBAD machine-view:node"
+s0_wine reg delete 'HKLM\Software\WexOneView' /reg:64 /f >/dev/null || true; s0_wine reg delete 'HKLM\Software\WexOneView' /reg:32 /f >/dev/null || true
+[ -z "$OVBAD" ] || fail "BXSRV-56: a user's Wow6432Node leads programs away:$OVBAD"
+ok st_a_wow6432node_that_a_user_makes_leads_no_program_away
+# the same when the key comes from the user's file: made before, and in user.reg when session 0 loads the hive
+OVT='Software\Policies'
+ov_reg system32 add 'HKCU\Software\Wow6432Node\Policies\WexOneView' /v v /d user /f >/dev/null || fail "BXSRV-56: the user's key for the file"
+el_down "$STD"
+grep '^\[Software\\\\Wow6432Node\\\\Policies\\\\WexOneView\]' "/home/$STD/.wine/user.reg" >/dev/null || fail "BXSRV-56: the user's key is not in user.reg: the case tests nothing"
+el_up "$STD"
+s0_wine reg add "HKU\\$OVSID\\$OVT\\WexOneView" /v v /d policy /f >/dev/null || fail "BXSRV-56: writing a user policy after the load"
+for d in system32 syswow64; do
+    for v in '' /reg:32 /reg:64; do
+        got="$(ov_reg $d query "HKCU\\$OVT\\WexOneView" /v v $v | val v)"
+        [ "$got" = policy ] || fail "BXSRV-56: a Wow6432Node in user.reg leads a program away: $d ${v:-none} [$got]"
+    done
+done
+[ "$(ov_reg syswow64 query 'HKCU\Software\Wow6432Node\Policies\WexOneView' /v v | val v)" = user ] || fail "BXSRV-56: the user's key from user.reg is not readable by its name"
+ov_reg system32 delete 'HKCU\Software\Wow6432Node' /f >/dev/null || true
+s0_wine reg delete "HKU\\$OVSID\\$OVT\\WexOneView" /f >/dev/null || true
+ok st_a_wow6432node_from_user_reg_leads_no_program_away
+# BXSRV-57: a 32-bit program's write is not virtualized while its thread impersonates, as on Windows
+i686-w64-mingw32-gcc -O2 -Wall -municode -o "$ROOT/probes/rvprobe32.exe" "$SRC/scripts/registry-view-probe.c" -ladvapi32 -lntdll || fail "BXSRV-57: cannot build the probe"
+chmod 755 "$ROOT/probes/rvprobe32.exe"
+OUT="$(as_wine "$STD" "$ROOT/probes/rvprobe32.exe" impersonate hklm Software)"
+[ "$OUT" = "$(printf '%s\n' 'impersonating create=e5 open=e2 store=-' 'itself create=ok open=ok store=wow' 'impersonating create=e5 open=e2 store=wow' 'left=-')" ] ||
+    { echo "$OUT" >&2; fail "BXSRV-57: virtual keys while a thread impersonates"; }
+el_down "$STD"
+ok st_no_virtual_key_while_a_thread_impersonates
 true; ); section_leave $?; fi
 if section s0_link; then set +e; ( section_enter
 # A link in the user's own user.reg does not carry session 0's load of the hive into the machine registry: the

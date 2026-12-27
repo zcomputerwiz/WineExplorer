@@ -6,6 +6,33 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## server, kernelbase, ntdll: only the known places have a 32-bit registry view (BXSRV-56, BXSRV-57, Wine branch `claude/one-view-wine`, 2026-12-27)
+
+* `server/registry.c`: `key_has_wow_view()`, new. `key_link_name` makes a `Wow6432Node` the 32-bit view of its parent only when the parent is `HKLM\Software`, `HKLM\Software\Classes` or a
+  user's `Software\Classes`. Before, every parent. A renamed key gets or loses the view with its new place. A user's `Classes` keep what they had, since installers write
+  `HKCU\Software\Classes\Wow6432Node` by name for 32-bit programs (B417).
+* `dlls/kernelbase/registry.c`: `has_wow6432node_view()`, the same places, for `open_wow6432node()`, by which a 64-bit program with `KEY_WOW64_32KEY` walks. `is_classes_wow6432node()` compares the whole name; it took any key
+  below `Classes` whose name ends so.
+* `dlls/ntdll/unix/wex_regkey.c`: `virt_qualifies()` says no while the thread impersonates.
+* Tests: `test_other_wow6432node` in `dlls/advapi32/tests/registry.c`; section `s0_oneview` of `scripts/test_sysrun_server.sh`.
+
+## ntdll: the registry view of names relative to a session 0 key (B415, Wine branch `claude/b415-wow64-parent-wine`, 2026-12-27)
+
+Only our own client for session 0's registry changes (`dlls/ntdll/unix/wex_regkey.c`, `registry.c`, `unix_private.h`); the server and the protocol are as they were.
+
+* A 32-bit program's request that names no view was sent with `KEY_WOW64_32KEY`. The server tells the two apart: without a flag it leaves the parent as it was opened, with it it goes
+  to the parent's `Wow6432Node` twin. `wexkey_target_access()` adds the program's view only to absolute names now, and always for 64-bit programs, which the server cannot tell from
+  32-bit ones on this connection.
+* A key is opened again by its path and view: on a new channel, and by another process that gets a duplicate. For a key whose view is not its parent's no such pair is right.
+  `wexkey_add_target()` asks session 0 for the real name then, on the same channel, one request more for these keys only. `\Registry\Machine` and a user's key have no view, so
+  `KEY_WOW64_64KEY` below `HKEY_LOCAL_MACHINE` costs nothing.
+* `NtOpenKeyEx` and the virtual store open a session 0 key with one function, `wexkey_open_target()`. The store opened the real key by its path and could get the other view's.
+* The virtual store has a place for each view, as on Windows 11: `VirtualStore\Machine\Software\<rest>` for a key of the 64-bit view, and below `Wow6432Node` for the 32-bit view. All
+  went to the second. What a 32-bit program wrote to the 64-bit view before stays there and is read by the 32-bit view only.
+* A key of the user's `Software\Classes` that a program opened before session 0 had the hive is a key of its own server's (`s0_local_parent`). Names below it are opened by the
+  absolute path, in the 64-bit view, which is what the server's name of such a key means, unless the program asks for the 32-bit view (Wine branch `claude/b415-late-hive-wine`).
+* Tests: `scripts/registry-view-probe.c` (runs on Windows, too) and section `s0_regview` of `scripts/test_sysrun_server.sh`.
+
 ## server: what an AppContainer token opens (BXSRV-47, Wine branch `claude/lowbox-sids`, 2026-12-26)
 
 * `server/token.c`: `create_lowbox_token` takes only a package SID (S-1-15-2-...) as the package and only capability SIDs (S-1-15-3-...) as capabilities, and answers
