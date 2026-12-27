@@ -179,6 +179,7 @@ The list of applications to try, with the result of each, is `uwp/APP_SELECTION.
 | OS-114 | Hardening of accounts, services and sessions, and protected processes | The parts in `STOCK_CHANGES.md` | The session that owns the system tier keeps the list | M each | not seen by a user | after, before the first public release where it matters | B238 |
 | OS-115 | COM: strings that come back from a function described only by a type library | Strings that go in | `TYPELIB_LPWSTR_OUT_PLAN.md` | M | no program known | on need | |
 | OS-116 | Some thirty functions answer "not implemented" and nobody has asked for them yet: among them the console's session number for services, calendars other than the Gregorian, picture codec details, 3D parts of D3D11, private graphics interfaces for 32-bit programs | | `STOCK_CHANGES.md`, at each module | S each | hardly ever | on need | BNPAD-40 |
+| OS-173 | COM: a service cannot ask who calls it: `CoImpersonateClient`, `CoGetCallContext` and `CoQueryClientBlanket` fail inside a call, because our `combase` makes no server security object for one | `RpcImpersonateClient(NULL)` works in a method of the multithreaded apartment; the BITS service will use it (`BITS.md`, step 1) | The object, made for each incoming call | M | not seen by a user; a service of another maker that checks its callers | on need | |
 
 ## 7. The Wayland session (a preview)
 

@@ -2,7 +2,8 @@
 <!-- Copyright 2026 WineExplorer contributors -->
 # BITS: jobs that belong to their caller and survive a restart (design, 2026-12-27)
 
-Status: design, for review. No code yet. Module: Wine's `dlls/qmgr` (the BITS service), Wine base 98168a1a until batch 1276 is out.
+Status: design, reviewed on 2026-12-27. Step 0 is done (Wine branch `claude/bits-step0`, `STOCK_CHANGES.md`). Steps 1 and 2 may be written; step 3 after its
+changed section has been read. Module: Wine's `dlls/qmgr` (the BITS service), Wine base 98168a1a until batch 1276 is out.
 
 **Sources.** Microsoft's public documentation of BITS, and measurements from outside: one test program of ours that uses only the
 documented interfaces, run as an ordinary user on Windows 11 (its BITS calls itself 7.8) and in a plain prefix of our Wine, with a small
@@ -12,14 +13,16 @@ the published research on those was not used. "Documented" and "measured" below 
 **Not part of this.** How a service sees the drive C: of a user's session when each session has its own server (the two-servers design)
 is another row and another owner. This document is about identity and place as stock Wine has them, and is tested in a plain prefix.
 
-## What is wrong today
+## What was wrong before step 0
 
-Two of these lose a user's data and should not wait for the rest:
+These lose a user's data and did not wait for the rest (B424):
 
 * **Cancel deletes the target.** `Cancel` deletes the local name of every file, also a file that was there before the job. Measured: a
   job that never ran, cancelled, takes the user's old file with it. On Windows the old file stays.
 * **An error page is a success.** A status that `hresult_from_http_response` does not know counts as S_OK. Measured with 500: the job is
   TRANSFERRED, and `Complete` puts an empty file in the place of the target.
+* **A part of a file is a success.** When the connection ends in the middle, the part that has arrived is the file. Measured with 1000000 of 3000000
+  bytes. The same holds for a 206 that names a part, though no range was asked for.
 
 The others:
 
@@ -33,10 +36,12 @@ The others:
 
 D: documented. M: measured. The steps are below.
 
-| Subject | Windows | Ours today | Step |
+| Subject | Windows | Ours before step 0 | Step |
 |---|---|---|---|
 | Cancel, a target that existed | stays (M) | deleted (M) | 0 |
 | Status codes other than 200 and the nine known ones | error or retry, see "HTTP" (M) | success (M) | 0 |
+| A connection that ends before the size | see "HTTP" (M) | success (M) | 0 |
+| 206, though no range was asked for | good when `Content-Range` is the whole file; else 0x8020001b, without one 0x80200013 (M) | success (M) | 0 |
 | Order of the files in a job | as added (D, M) | reversed (M) | 0 |
 | A state after `Cancel`, then `Complete` | stays CANCELLED (M) | becomes ACKNOWLEDGED (M) | 0 |
 | `GetOwner` | the owner's SID as text (D, M) | E_NOTIMPL | 1 |
@@ -63,10 +68,11 @@ D: documented. M: measured. The steps are below.
 | Default retry delay, no-progress timeout | 600 s, 1209600 s (D, M) | says 30 s, 900 s | 4 |
 | Notify command line, proxy, times, error count, error text | yes (D, M) | stubs | 4 |
 
-## Step 0: the two losses of data
+## Step 0: the losses of data (done)
 
-Small, apart from the rest, and possible at once: `Cancel` deletes only temporary files; an unknown status is an error; files run in the
-order in which they were added; `Complete` changes the state only of a job that may still be completed. Each with a test that fails today.
+`Cancel` deletes only temporary files; every status that is not the file is an error, and so is a transfer that ends before the size; files run in
+the order in which they were added; `Complete` changes the state only of a job that may still be completed. Each has a test that failed before and
+passes on Windows 11. What Windows tries again by itself (TRANSIENT_ERROR) ends in ERROR until step 3; the tests mark that as to do.
 
 ## Step 1: the job belongs to its caller
 
@@ -76,15 +82,15 @@ that runs the call is the one that received it, since the service is in the mult
 integrity level, not the service's: a caller of low integrity is seen as such. So qmgr uses that, and combase stays as it is. A server
 security object in combase would help other services too, but it is a change of its own.
 
-**What is kept.** At `CreateJob` the caller's token is duplicated, and the job keeps it with three values read from it: the SID, the
-integrity level and whether it is elevated. If any of this fails, `CreateJob` fails. A job never exists without an owner, and nothing falls
+**What is kept.** At `CreateJob` the caller's token is duplicated, and the job keeps it with the values read from it: the SID, the
+integrity level and whether it is elevated; and a fourth, the SID of the AppContainer, when there is one. If any of this fails, `CreateJob` fails. A job never exists without an owner, and nothing falls
 back to the service's identity.
 
 On Windows a caller that allows identification only is enough (documented, measured). Our COM sends no quality of service, so the service
-always gets an impersonation token. If that changes one day, `CreateJob` must fail rather than keep a token that cannot open files.
+always gets an impersonation token. `CreateJob` checks the token's level all the same, and fails with a token that cannot open files.
 
-**Using it.** One pair of functions, `job_begin_as_owner` and `job_end_as_owner`, sets and removes the thread's token. All these run
-between them: making, writing, renaming and deleting the temporary file, reading a local source, the check of the folder at `AddFile`, and
+**Using it.** One small function in a file of its own, `owner.c`, does something as the job's owner: it sets the thread's token, calls what it was
+given, and removes the token. All these go through it: making, writing, renaming and deleting the temporary file, reading a local source, the check of the folder at `AddFile`, and
 the calls of the client's callback. If the token cannot be set, the operation fails with that error.
 
 A caller whose token has restricting SIDs cannot create jobs (documented), so `CreateJob` refuses it with E_ACCESSDENIED. Which code Windows
@@ -110,13 +116,15 @@ permissions of the one Unix user decide. Measured with five kinds of restricted 
 
 * A job whose target the Unix user may not write fails, with E_ACCESSDENIED, and the test for that is worth having. It does not prove
   the impersonation, because the service would fail in the same way.
-* The proof is a source that is a named pipe of the test: its server sees who opens it. Today that is the service at high integrity, even
-  for a job of a low-integrity program. After this step it must be the job's owner.
-* The callback is the second proof: the client asks who calls it. On Windows that is the owner (measured).
+* The function in `owner.c` is proved by itself: the test builds that file and calls it with a pipe of its own, whose server sees who opens it.
+* In the running service the callback shows it: the client asks who calls. On Windows that is the owner (measured); today it is the service at high
+  integrity, also for a job of a low-integrity program.
+* The proof with the rights of files comes later, in the test with two users.
 
-**Open question 1.** Windows refuses `\\.\pipe\...` as a remote name with E_INVALIDARG, and takes `\\localhost\pipe\...`, which our Wine
-does not reach. If we refuse the first form too, the proof above is gone. Proposal: accept it, with a comment that says why. After this
-step it gives nobody anything: the caller could open the same pipe itself.
+**Decided:** `\\.\pipe\...` as a remote name is refused with E_INVALIDARG, as on Windows (measured).
+
+**The folder.** `AddFile` keeps the identity of the target's folder (volume and file id). `Complete` opens the folder, refuses when it is another one, and
+renames below that open handle, not by the path a second time. Whether our `NtSetInformationFile` renames below a handle is to be checked before the code.
 
 ## Step 2: the temporary file beside the target
 
@@ -129,14 +137,24 @@ done are marked, so that a second `Complete` goes on with the others.
 
 One consequence to know: a program that adds files and never calls `Cancel` or `Complete` leaves hidden files in the user's folder. So it is
 on Windows. With step 3 the job is still there to be cancelled; until then, the service deletes the temporary files of its jobs when it stops.
-Therefore step 2 should not ship long before step 3.
+Therefore steps 2 and 3 ship together. Another reason is a crash: only with the store are the temporary files known afterwards. An empty hidden file that
+stays after a crash in the middle of `AddFile` is accepted.
 
 ## Step 3: jobs that survive
 
-**The store.** A folder of our own, `%ALLUSERSPROFILE%\Microsoft\Network\Downloader\wine-jobs`, with one file for each job, `{job id}.job`.
-One file for each job, because then a damaged one costs one job, and a change of one job does not write all of them.
+**One store for one instance of the service**, never one folder for several. One function names the folder:
 
-* The folder's descriptor names SYSTEM and the user that the service runs as. Both are needed: with SYSTEM alone the folder gets no Unix
+* in a plain prefix `%ALLUSERSPROFILE%\Microsoft\Network\Downloader\wine-jobs`;
+* in a user's session a folder below that user's own profile.
+
+A lock file is held while the service runs, so that a second instance never loads the store.
+
+**Whose jobs a session's store keeps.** Only those of an owner who is not elevated, at medium integrity or below. A file that claims more is set aside at
+loading. Jobs of elevated owners and of SYSTEM are lost at a restart, as today, until they live in the machine's own instance.
+
+**The files.** One for each job, `{job id}.job`. One file for each job, because then a damaged one costs one job, and a change of one job does not write all of them.
+
+* In a plain prefix the folder's descriptor names SYSTEM and the user that the service runs as. Both are needed: with SYSTEM alone the folder gets no Unix
   permissions at all in a plain prefix, and the service itself is locked out (measured).
 * Our format: a mark, a version, a length, a checksum, then records of a type, a length and data. A reader skips types that it does not
   know. Every length is checked against the rest of the file, and names against the limits of the interface.
@@ -144,34 +162,49 @@ One file for each job, because then a damaged one costs one job, and a change of
 * A file that cannot be read is set aside with a message, and the other jobs load.
 
 **What is in it.** Name, description, type, id, times, state, priority, flags, delays, proxy, command line, the last error and the error
-count. The owner's SID, integrity level and elevation. For each file: remote name, local name, temporary file, size, Last-Modified, and how many bytes are
+count. The owner's four values. For each file: the identity of the target's folder, remote name, local name, temporary file, size, Last-Modified, and how many bytes are
 safely on the disk. Not in it: the callback (documented: Windows does not keep it either) and the token, which cannot be kept.
 
 Headers and credentials are kept too, encrypted with `CryptProtectData` (`DPAPI_SECRETS.md`) as the service's user. Windows encrypts headers
 on the disk (documented). The folder's permissions keep other users out; the encryption is for copies of the file, such as a backup.
 
 **When it is written.** At each change of a property or of the state. During a transfer every 10 seconds: first the data is flushed, then
-the count is written. The count on the disk is thus never larger than what is there, and a crash costs at most 10 seconds of transfer.
+the count is written. The count on the disk is thus never larger than what is there, and a crash costs at most 10 seconds of transfer. The data is
+flushed before TRANSFERRED is written, too.
+
+Only the count tells how much of a temporary file is good, not the size of the file, which is the whole size from the start. The reader of the store says so, too.
+
+**`Complete` and `Cancel` in the store.**
+
+* Before its first rename `Complete` writes "completing", with the identity (file id and size) of each temporary file. After a crash each file is judged
+  by itself: the temporary file is there: it is renamed; it is gone and the target has that identity: done; anything else: an error for that file.
+* `Cancel` writes the state first, then deletes the temporary files, then the job's file. A job that is loaded as cancelled goes on being removed.
 
 **After a start.** The jobs load as they were; CONNECTING and TRANSFERRING become QUEUED. A job runs only with a token of its owner:
 
-1. When the owner's three values are the service's own, its own token is used. In a plain prefix this is the usual case
+1. When the owner's four values are the service's own, its own token is used. In a plain prefix this is the usual case
    (measured: the same user and the same integrity level).
-2. Otherwise the job waits in QUEUED until a caller with the same three values calls any method of the service, whose token it then takes.
+2. Otherwise the job waits in QUEUED until a caller with the same four values calls any method of the service, whose token it then takes.
    This is Windows' rule for an owner who is not logged on (documented), only that we notice the owner later.
 3. `WTSQueryUserToken` could give it at the logon already. In this Wine that belongs to the two-servers design, so it is left as a named
    place in the code.
 
-A job must never run with a token that has more rights than the one it was made with. That is why the integrity level and the elevation
-are compared too, and not the SID alone.
+A job must never run with a token that has more rights than the one it was made with. That is why all four values are compared, and not the SID alone.
+
+* The owner is logged off: the job waits.
+* The owner has lost rights since: the job runs with the new token, so with today's rights.
+* The owner is gone: the job is cancelled after a time without activity, 90 days as on Windows (documented), with the same policy to change it.
 
 **The start type.** With jobs in the store the service is set to start with the system, without jobs on demand (documented for Windows).
-**Open question 2:** this costs one more process at the start of a machine with an unfinished job, and nothing otherwise. Is that wanted?
+**Decided:** in a plain prefix as on Windows, back to demand when the last job is gone.
+
+**A later step:** in a user's session the start type is not one value for everybody. There the start of the session looks into that session's store.
 
 **HTTP.** As measured, for each job:
 
 1. HEAD for every file, which gives the sizes. Then GET, file by file, with `If-Unmodified-Since` set to the Last-Modified that HEAD gave.
-2. After an interruption the same GET with `Range: bytes=N-LAST`. The answer must be 206 with a `Content-Range` that starts at N and names the
+2. After an interruption the same GET with `Range: bytes=N-LAST`. When N is the size already, the file is finished and nothing is asked for: such a range
+   would be answered with 416. A file whose server gave no Last-Modified has nothing to check a continuation with, and starts again. The answer must be 206 with a `Content-Range` that starts at N and names the
    same total; everything else starts the file again.
 3. A server that answers a range with 200: Windows drops the answer and gets the whole file (measured). Ours takes the 200 as the new
    start of the file, which saves one request.
@@ -189,8 +222,8 @@ are compared too, and not the SID alone.
 
 A server that refuses HEAD with 405 is an ERROR on Windows, although GET would work.
 
-**Open question 3.** Today our service downloads from servers without Content-Length or without HEAD, and Windows does not. Parity says to
-fail in the same way. A program written for Windows cannot depend on the difference, so the proposal is parity.
+**Decided:** today our service downloads from servers without Content-Length or without HEAD. It will fail as Windows does, with the same codes, since
+programs react to them and get the file in another way. **A later step:** `BITS_JOB_PROPERTY_DYNAMIC_CONTENT` of Windows 10, for a program that wants such a file.
 
 TRANSIENT_ERROR needs the retry delay, so that property comes with this step and not with the next.
 
@@ -219,9 +252,10 @@ In `dlls/qmgr/tests`, 64 and 32 bit, valid on Windows too wherever Windows can s
 * `job.c`: the old target after `Cancel`; the order of the files; the owner; the table of errors of `AddFile`; `Complete` with the target in use, then again.
 * `http.c`, new: a web server in the test itself, a thread on 127.0.0.1. All status codes of the table, an interruption with and without ranges,
   a changed file, no length, the order of the requests.
-* `identity.c`, new: the test starts itself with a low-integrity token. The pipe, the callback, the changes of another's job.
+* `identity.c`, new: the test starts itself with a low-integrity token. `owner.c` with a pipe, the callback, the changes of another's job.
 * Restart: the test stops and starts the service in the middle of a transfer and compares the file and the ranges that the server saw. Only where the
   test may do that; on Windows it is skipped without administrator rights.
+* A crash in `Complete` and in `Cancel`: the reader gets a store and files in each of the states between, made by the test.
 * The store: damaged, cut and empty files, one of an unknown version, and one with a length that is too large. Those run against the
   reading function with files that the test makes.
 
@@ -230,5 +264,5 @@ users, elevated jobs, HTTPS, authentication and proxies. Where a step depends on
 
 ## Size and order
 
-Each step is a commit series of its own with its tests, and each can ship alone, except that 2 and 3 belong close together. Changes are in
+Each step is a commit series of its own with its tests, and each can ship alone, except that 2 and 3 ship together. Changes are in
 `dlls/qmgr` only: the service sets its start type itself. Each step gets its entry in `STOCK_CHANGES.md`.
