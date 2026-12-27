@@ -3286,14 +3286,25 @@ def ensure_installer_regedit(machine, libraries=WINE_LIBRARIES):
 # UWP XAML support (execution policy uwp-xaml-extract-register-v1). Nothing third-party runs: the pinned archive is
 # downloaded and verified, its members are checked and unpacked into the machine root's Program Files (published by
 # rename), and one reg import names the directory to Wine's windows.ui.xaml.dll (HKLM\Software\Wine\Xaml
-# ComponentPath) and registers the component's Windows.UI.Xaml classes to that library. The receipt lists every
-# installed file with its digest and every registered class; uninstall removes exactly those.
+# ComponentPath) and registers the component's Windows.UI.Xaml classes, and seven named ones of
+# Windows.UI.Composition, to that library. The receipt lists every installed file with its digest and every
+# registered class; uninstall removes exactly those.
 # ---------------------------------------------------------------------------
 UWP_XAML_POLICY = 'uwp-xaml-extract-register-v1'
 UWP_XAML_ROOT = 'drive_c/Program Files/WineExplorer/Xaml'
 UWP_XAML_WINDOWS_ROOT = 'C:\\Program Files\\WineExplorer\\Xaml'
 UWP_XAML_DLL = 'C:\\windows\\system32\\windows.ui.xaml.dll'
-UWP_XAML_CLASS = re.compile(r'^Windows\.UI\.Xaml(\.[A-Za-z_][A-Za-z0-9_]*)+$')
+UWP_XAML_CLASS = re.compile(r'Windows\.UI\.Xaml(\.[A-Za-z_][A-Za-z0-9_]*)+')
+# what the component serves outside Windows.UI.Xaml: by name, never by a pattern, because Wine has (or gets) classes of
+# its own in these namespaces and the component must not take them over, nor its uninstall remove them
+UWP_XAML_OTHER_CLASSES = frozenset((
+    'Windows.UI.Composition.CompositionPath',
+    'Windows.UI.Composition.Interactions.CompositionConditionalValue',
+    'Windows.UI.Composition.Interactions.InteractionTracker',
+    'Windows.UI.Composition.Interactions.InteractionTrackerInertiaMotion',
+    'Windows.UI.Composition.Interactions.InteractionTrackerInertiaNaturalMotion',
+    'Windows.UI.Composition.Interactions.InteractionTrackerInertiaRestingValue',
+    'Windows.UI.Composition.Interactions.VisualInteractionSource'))
 UWP_XAML_MEMBER = re.compile(r'^[A-Za-z0-9._+-]+(/[A-Za-z0-9._+-]+)*$')
 UWP_XAML_REQUIRED = ('XamlShim.exe', 'XamlShim.dll', 'hostfxr.dll', 'classes.txt', 'LICENSE.txt', 'NOTICE.txt')
 UWP_XAML_REDIRECTS = ('https://github.com/zcomputerwiz/uno-uwp/releases/download/',
@@ -3307,6 +3318,13 @@ UWP_XAML_OWNER = 0   # owner of the directories it publishes into (tests run unp
 # the registry view of each architecture's component: 32-bit Wine reads HKLM\Software through Wow6432Node, so the x86
 # component (32-bit applications) has its own ComponentPath and class keys there
 UWP_XAML_VIEWS = {'x64': 'Software', 'x86': 'Software\\Wow6432Node'}
+
+
+def uwp_xaml_classes_valid(classes):
+    """Whether CLASSES is a list of names the component may register: the one check of an archive's list and of a
+    receipt's (an upgrade, a verification and an uninstall read it)."""
+    return isinstance(classes, list) and all(
+        isinstance(name, str) and (UWP_XAML_CLASS.fullmatch(name) or name in UWP_XAML_OTHER_CLASSES) for name in classes)
 
 
 def uwp_xaml_payloads(verb):
@@ -3801,7 +3819,7 @@ def uwp_xaml_unpack(archive, machine, arch):
             if required not in files:
                 raise ValueError('UWP XAML archive lacks ' + required)
         classes = (tree / 'classes.txt').read_text(encoding='utf-8').split()
-        if not classes or len(classes) > UWP_XAML_MAX_CLASSES or any(not UWP_XAML_CLASS.match(c) for c in classes):
+        if not classes or len(classes) > UWP_XAML_MAX_CLASSES or not uwp_xaml_classes_valid(classes):
             raise ValueError('UWP XAML archive has an invalid class list')
         machine_stage_finalize(tree, gid)
         directory = machine_open_path(machine, ('drive_c', 'Program Files'), gid, ('WineExplorer', 'Xaml'))
@@ -3881,7 +3899,7 @@ def verify_uwp_xaml(machine, data, full=False):
     """Files of the receipt present with their sizes (digests too when full) and the hive entries present, for each
     architecture."""
     by_arch, classes = uwp_xaml_receipt_files(data), data.get('classes')
-    if not isinstance(classes, list):
+    if not uwp_xaml_classes_valid(classes):
         raise ValueError('Malformed UWP XAML receipt')
     for arch, files in by_arch.items():
         try:
@@ -3907,6 +3925,27 @@ def verify_uwp_xaml(machine, data, full=False):
             raise ValueError('UWP XAML registration missing: ' + arch)
 
 
+def uwp_xaml_import(wine, text):
+    """One reg import of TEXT."""
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', newline='', prefix='uwp-xaml-', suffix='.reg',
+                                     delete=False) as out:
+        registry = Path(out.name)
+        out.write(text)
+    try:
+        wine.import_file(registry)
+    finally:
+        registry.unlink(missing_ok=True)
+
+
+def uwp_xaml_unregister_text(views, classes):
+    """The .reg text that deletes the class keys of CLASSES in VIEWS; a key that is missing is fine for reg import."""
+    lines = ['Windows Registry Editor Version 5.00', '']
+    for view in views:
+        for name in classes:
+            lines += ['[-HKEY_LOCAL_MACHINE\\' + view + '\\Microsoft\\WindowsRuntime\\ActivatableClassId\\' + name + ']', '']
+    return '\r\n'.join(lines) + '\r\n'
+
+
 def uwp_xaml_unregister(wine, classes):
     """Delete the class keys and ComponentPath (and the Xaml key when nothing else is in it) in both registry views;
     missing keys are fine."""
@@ -3917,8 +3956,7 @@ def uwp_xaml_unregister(wine, classes):
 
 def uwp_xaml_unregister_view(wine, view, classes):
     """In one registry view: delete the class keys and ComponentPath (and the Xaml key when nothing else is in it)."""
-    for name in classes:
-        wine.reg('delete', 'HKLM\\' + view + '\\Microsoft\\WindowsRuntime\\ActivatableClassId\\' + name, '/f')
+    uwp_xaml_unregister_classes(wine, classes, (view,))
     key = 'HKLM\\' + view + '\\Wine\\Xaml'
     wine.reg('delete', key, '/v', 'ComponentPath', '/f')
     query = wine.reg('query', key)
@@ -3945,16 +3983,14 @@ def uwp_xaml_previous_classes(receipt_dir, verb):
         classes = json.loads(receipt.read_text(encoding='utf-8')).get('classes')
     except (OSError, ValueError, AttributeError):
         return []
-    if not isinstance(classes, list) or any(not isinstance(c, str) or not UWP_XAML_CLASS.match(c) for c in classes):
-        return []
-    return classes
+    return classes if uwp_xaml_classes_valid(classes) else []
 
 
-def uwp_xaml_unregister_classes(wine, classes):
-    """Delete only these class keys (ComponentPath stays), in both registry views; missing keys are fine."""
-    for view in UWP_XAML_VIEWS.values():
-        for name in classes:
-            wine.reg('delete', 'HKLM\\' + view + '\\Microsoft\\WindowsRuntime\\ActivatableClassId\\' + name, '/f')
+def uwp_xaml_unregister_classes(wine, classes, views=None):
+    """Delete only these class keys (ComponentPath stays), in both registry views unless VIEWS says which; missing keys
+    are fine. One import for all: a reg.exe for each of the 677 classes in two views took nearly two hours."""
+    if classes:
+        uwp_xaml_import(wine, uwp_xaml_unregister_text(views or UWP_XAML_VIEWS.values(), classes))
 
 
 def uwp_xaml_drop_receipt(receipt_dir, verb):
@@ -4069,14 +4105,7 @@ def install_uwp_xaml(verb, accepted_digest):
                 if arch not in arches:
                     uwp_xaml_unregister_view(wine, UWP_XAML_VIEWS[arch], sorted(set(classes) | set(previous)))
                     uwp_xaml_remove_directory(MACHINE, arch)
-            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', newline='', dir=CACHE, prefix='.uwp-xaml-',
-                                             suffix='.reg', delete=False) as out:
-                registry = Path(out.name)
-                out.write(uwp_xaml_registry_text(arches, classes))
-            try:
-                wine.import_file(registry)
-            finally:
-                registry.unlink(missing_ok=True)
+            uwp_xaml_import(wine, uwp_xaml_registry_text(arches, classes))
             wine.wait_idle()
             verify_uwp_xaml(MACHINE, data, full=True)
         except BaseException:
@@ -4833,7 +4862,7 @@ def uninstall(verb):
             raise ValueError(f'{verb} is not installed')
         data = json.loads(receipt.read_text(encoding='utf-8'))
         arches, classes = list(uwp_xaml_receipt_files(data)), data.get('classes')
-        if not isinstance(classes, list) or any(not isinstance(c, str) or not UWP_XAML_CLASS.match(c) for c in classes):
+        if not uwp_xaml_classes_valid(classes):
             raise ValueError('Malformed UWP XAML receipt')
         uwp_xaml_unregister(wine, classes)
         for arch in arches:
