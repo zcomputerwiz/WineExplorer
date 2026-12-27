@@ -205,7 +205,12 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
   4. *User Account Creation*: Five user name fields, individual password entry dialogs.
   5. *Thank You*: Final transition summary.
 - **User Provisioning**:
-  - Accounts created via AccountsService `CreateUser` (`WexUserCreate`).
+  - Accounts created via AccountsService `CreateUser` (`WexUserCreate`). The service copies `/etc/skel` before it answers, and a call waits 2 minutes: when the
+    answer comes too late, OOBE looks for the account for as long as the service lives (an hour at most) and completes it. The stage goes only when every account
+    has its password and its session; otherwise a message offers Retry, or Cancel to change the name or the password. Check: `scripts/setup-slow-check.sh`.
+  - Each name is noted in `/etc/wineexplorer/setup/accounts-begun` before its account is made. When OOBE is interrupted (a power cut), `wex-oobe.sh` removes these
+    accounts with their homes at the next start (`wex_setup_remove_begun`) and OOBE asks again: `useradd` writes `/etc/passwd` first and copies the template after
+    that, so such an account is locked and has half a Wine prefix.
   - First user is provisioned with `AccountType=1` (administrator, automatically assigned to `sudo` group).
   - The user name fields refuse Administrator, in any case, because the package makes that account (since 2026-11-09, `docs/SAFE_MODE_WORKORDER.md` C4).
   - Copies template prefix from `/etc/skel/.wine` to `/home/<user>/.wine` with proper user ownership.

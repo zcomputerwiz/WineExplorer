@@ -692,7 +692,7 @@ DWORD WINAPI WexRootPasswordSet( const char *password )
     return params.err;
 }
 
-DWORD WINAPI WexUserCreate( const char *name, const char *real_name, int account_type, const char *password )
+DWORD WINAPI WexUserCreate( const char *name, const char *real_name, int account_type, const char *password, BOOL begun )
 {
     struct user_create_params params = {0};
     if (!unix_ready) return ERROR_NOT_SUPPORTED;
@@ -701,6 +701,7 @@ DWORD WINAPI WexUserCreate( const char *name, const char *real_name, int account
     strcpy( params.name, name );
     if (real_name) lstrcpynA( params.real_name, real_name, sizeof(params.real_name) );
     params.account_type = account_type;
+    params.begun = begun;
     if (password) strcpy( params.password, password );
     WEXHOST_CALL( user_create, &params );
     SecureZeroMemory( params.password, sizeof(params.password) );

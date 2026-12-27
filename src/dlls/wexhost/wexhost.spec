@@ -61,7 +61,7 @@
 @ stdcall WexLocaleSet(str str)
 @ stdcall WexKeyboardSetNow(str str str str)
 @ stdcall WexRootPasswordSet(str)
-@ stdcall WexUserCreate(str str long str)
+@ stdcall WexUserCreate(str str long str long)
 @ stdcall WexUserSetSession(str str long)
 @ stdcall WexTrayStart(ptr ptr)
 @ stdcall WexTrayStop()

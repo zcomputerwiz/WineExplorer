@@ -1508,28 +1508,32 @@ static BOOL hash_password( const char *password, char *out, size_t size )
 }
 
 /* the AccountsService object of a user name */
-static BOOL find_user_path( const char *name, char *path, size_t size )
+/* ERROR_NO_SUCH_USER only when the accounts service says so; one that does not answer is another error */
+static DWORD find_user( const char *name, char *path, size_t size )
 {
     DBusMessage *msg, *reply;
     DBusMessageIter it;
     const char *s;
-    BOOL ok = FALSE;
+    DWORD err;
 
-    if (!valid_utf8( name )) return FALSE;
+    if (!valid_utf8( name )) return ERROR_INVALID_PARAMETER;
     msg = p_dbus_message_new_method_call( ACC_DEST, ACC_PATH, "org.freedesktop.Accounts", "FindUserByName" );
-    if (!msg) return FALSE;
+    if (!msg) return ERROR_NOT_SUPPORTED;
     p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &name, DBUS_TYPE_INVALID );
-    if (!call_system( msg, &reply ))
+    err = call_system( msg, &reply );
+    if (err == ERROR_GEN_FAILURE) err = ERROR_NO_SUCH_USER;   /* org.freedesktop.Accounts.Error.Failed */
+    if (!err)
     {
+        err = ERROR_NO_SUCH_USER;
         if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_OBJECT_PATH)
         {
             p_dbus_message_iter_get_basic( &it, &s );
-            ok = snprintf( path, size, "%s", s ) < size;
+            if (snprintf( path, size, "%s", s ) < size) err = ERROR_SUCCESS;
         }
         p_dbus_message_unref( reply );
     }
     p_dbus_message_unref( msg );
-    return ok;
+    return err;
 }
 
 static DWORD call_user( const char *path, const char *method, int type, const void *value )
@@ -1614,8 +1618,7 @@ static NTSTATUS root_pass_set( void *args )
     params->password[sizeof(params->password) - 1] = 0;
     if (!params->password[0]) params->err = ERROR_SUCCESS;
     else if (!load_dbus()) params->err = ERROR_NOT_SUPPORTED;
-    else if (!find_user_path( "root", path, sizeof(path) )) params->err = ERROR_NO_SUCH_USER;
-    else params->err = set_password( path, params->password );
+    else if (!(params->err = find_user( "root", path, sizeof(path) ))) params->err = set_password( path, params->password );
     explicit_bzero( params->password, sizeof(params->password) );
     return STATUS_SUCCESS;
 }
@@ -1636,16 +1639,27 @@ static NTSTATUS user_create( void *args )
     else if (!name[0] || !valid_utf8( name ) || !valid_utf8( real )) params->err = ERROR_INVALID_PARAMETER;
     else
     {
-        msg = p_dbus_message_new_method_call( ACC_DEST, ACC_PATH, "org.freedesktop.Accounts", "CreateUser" );
-        if (msg) p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &name, DBUS_TYPE_STRING, &real,
-                                             DBUS_TYPE_INT32, &type, DBUS_TYPE_INVALID );
-        params->err = call_system( msg, NULL );
-        if (msg) p_dbus_message_unref( msg );
-        if (!params->err && !find_user_path( name, path, sizeof(path) )) params->err = ERROR_NO_SUCH_USER;
+        params->err = find_user( name, path, sizeof(path) );
+        if (!params->err && !params->begun) params->err = ERROR_USER_EXISTS;
+        else if (!params->err)
+        {
+            /* an earlier call began it, and its reply came too late: what CreateUser had to do */
+            params->err = call_user( path, "SetRealName", DBUS_TYPE_STRING, &real );
+            if (!params->err) params->err = call_user( path, "SetAccountType", DBUS_TYPE_INT32, &type );
+        }
+        else if (params->err == ERROR_NO_SUCH_USER)
+        {
+            msg = p_dbus_message_new_method_call( ACC_DEST, ACC_PATH, "org.freedesktop.Accounts", "CreateUser" );
+            if (msg) p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &name, DBUS_TYPE_STRING, &real,
+                                                 DBUS_TYPE_INT32, &type, DBUS_TYPE_INVALID );
+            params->err = call_system( msg, NULL );
+            if (msg) p_dbus_message_unref( msg );
+            if (!params->err) params->err = find_user( name, path, sizeof(path) );
+        }
+        if (!params->err) params->err = call_user( path, "SetXSession", DBUS_TYPE_STRING, &session );
         if (!params->err)
         {
-            call_user( path, "SetXSession", DBUS_TYPE_STRING, &session );
-            call_user( path, "SetSession", DBUS_TYPE_STRING, &session );
+            call_user( path, "SetSession", DBUS_TYPE_STRING, &session );   /* (not every version has it) */
             if (params->password[0]) params->err = set_password( path, params->password );
             else
             {
@@ -1670,8 +1684,7 @@ static NTSTATUS user_set_session( void *args )
     params->name[sizeof(params->name) - 1] = params->session[sizeof(params->session) - 1] = 0;
     if (!load_dbus()) params->err = ERROR_NOT_SUPPORTED;
     else if (!valid_utf8( params->name ) || !valid_utf8( session )) params->err = ERROR_INVALID_PARAMETER;
-    else if (!find_user_path( params->name, path, sizeof(path) )) params->err = ERROR_NO_SUCH_USER;
-    else
+    else if (!(params->err = find_user( params->name, path, sizeof(path) )))
     {
         params->err = session[0] ? call_user( path, "SetXSession", DBUS_TYPE_STRING, &session ) : ERROR_SUCCESS;
         if (!params->err) params->err = call_user( path, "SetAutomaticLogin", DBUS_TYPE_BOOLEAN, &autologin );
@@ -1698,7 +1711,7 @@ static DWORD account_path( const char *name, char *path, size_t size )
     if (!load_dbus()) return ERROR_NOT_SUPPORTED;
     if (!name[0]) return own_user_path( path, size );
     if (!valid_account_query( name )) return ERROR_INVALID_PARAMETER;
-    return find_user_path( name, path, size ) ? ERROR_SUCCESS : ERROR_NO_SUCH_USER;
+    return find_user( name, path, size );
 }
 
 /* A user is in the group nopasswdlogin if and only if the password is empty (docs/BLANK_PASSWORDS.md); the shadow file
