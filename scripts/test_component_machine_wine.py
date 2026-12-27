@@ -99,6 +99,8 @@ class SysrunValueTests(Fixture):
         self.assertEqual(wine.command(['/usr/bin/xvfb-run', '-a', 'x'], timeout=1800, isolate=True),
                          ['/usr/bin/unshare', '--net', '/usr/bin/timeout', '--signal=TERM', '--kill-after=10s', '1800s',
                           '/usr/bin/xvfb-run', '-a', 'x'])
+        self.assertEqual(wine.command(['x'], timeout=7200, quiet=300),
+                         ['/usr/local/sbin/wex-while-working', '-w', '300', '7200', '/usr/bin/timeout', '--signal=TERM', '--kill-after=5s', '7230s', 'x'])
         self.assertEqual(wine.environment()['WINESERVER'], '/usr/local/bin/wineserver')
         self.assertEqual(wine.environment()['HOME'], '/root')
 
@@ -120,6 +122,10 @@ class Session0Tests(Fixture):
             self.assertEqual(inner[inner.index('--prefix') + 1], str(self.machine))
             timeout_at = inner.index('/usr/bin/timeout')
             self.assertEqual(inner[timeout_at:timeout_at + 4], ['/usr/bin/timeout', '--signal=TERM', '--kill-after=10s', '90s'])
+            # an installer: ended when neither it nor session 0 works any more
+            quiet = wine.command(['x'], timeout=7200, quiet=300)
+            self.assertIn('RuntimeMaxSec=7260', quiet)
+            self.assertEqual(quiet[-11:-5], [c.WHILE_WORKING, '-w', '-u', 'wex-session0.service', '300', '7200'])
             settings = dict(arg.split('=', 1) for arg in inner[:timeout_at] if '=' in arg and not arg.startswith('-'))
             self.assertEqual(settings['WINEPREFIX'], str(self.machine))
             self.assertEqual(settings['WINESERVER'], c.MAINTENANCE_WINESERVER)

@@ -2568,6 +2568,12 @@ def wait_for_newer(directory, name, since_ns, timeout):
         os.close(fd)
 
 
+WHILE_WORKING = '/usr/local/sbin/wex-while-working'
+INSTALLER_QUIET = 300       # seconds without any work: the installer hangs (it may wait for an answer that nobody can give)
+INSTALLER_TIMEOUT = 7200    # and in all
+REG_TIMEOUT = 600           # reg.exe: the first program of a slow computer starts for minutes
+
+
 class MachineWine:
     """Wine on the machine root for component maintenance (docs/KNOWN_BUGS.md B11 and B34).
 
@@ -2697,11 +2703,18 @@ class MachineWine:
                     WINESERVER=MAINTENANCE_WINESERVER, W_CACHE=str(self.w_cache or self.run_dir / 'home'),
                     XDG_CACHE_HOME=home + '/.cache')
 
-    def command(self, argv, *, timeout, isolate=False):
-        """ARGV bounded by TIMEOUT seconds; ISOLATE: without a network. With session 0 inside a transient unit (a
-        deadline of systemd's too, past the inner one), started by root's wex-s0-run --unix as the account with the
-        environment below, so that the program's wine calls reach session 0 (B241)."""
+    def command(self, argv, *, timeout, isolate=False, quiet=None):
+        """ARGV bounded by TIMEOUT seconds, and ended after QUIET seconds in which it and session 0 did nothing (status
+        124); ISOLATE: without a network. With session 0 inside a transient unit (a deadline of systemd's too, past
+        the inner one), started by root's wex-s0-run --unix as the account with the environment below, so that the
+        program's wine calls reach session 0 (B241)."""
         bounded = ['/usr/bin/timeout', '--signal=TERM', '--kill-after=10s', f'{timeout}s', *argv]
+        if quiet:
+            # the rule that session 0's services have (wex-while-working: an installer works when it writes, too). It ends
+            # timeout(1), which passes that on to all programs of its process group
+            bounded[2:4] = ['--kill-after=5s', f'{timeout + 30}s']
+            unit = ['-u', 'wex-session0.service'] if self.session0 else []
+            bounded = [WHILE_WORKING, '-w', *unit, str(quiet), str(timeout), *bounded]
         if not self.session0:
             return ['/usr/bin/unshare', '--net', *bounded] if isolate else bounded
         home = str(self.run_dir / 'home')
@@ -2717,7 +2730,7 @@ class MachineWine:
         launcher += [f'{key}={value}' for key, value in sorted(env.items())]
         return command + ['--', *launcher, *bounded]
 
-    def run(self, argv, *, timeout, isolate=False, **kwargs):
+    def run(self, argv, *, timeout, isolate=False, quiet=None, **kwargs):
         """Run ARGV (see command()). Without session 0 root's environment is the program's; with it systemd-run gets
         a bare one and passes the program its own."""
         self.started_ns = self.started_ns or time.time_ns()
@@ -2729,9 +2742,9 @@ class MachineWine:
                     self._server('-w', timeout=60)
                 except subprocess.TimeoutExpired:
                     self.stop()
-            return subprocess.run(self.command(argv, timeout=timeout, isolate=isolate), env=self.environment(), **kwargs)
+            return subprocess.run(self.command(argv, timeout=timeout, isolate=isolate, quiet=quiet), env=self.environment(), **kwargs)
         try:
-            return subprocess.run(self.command(argv, timeout=timeout, isolate=isolate),
+            return subprocess.run(self.command(argv, timeout=timeout, isolate=isolate, quiet=quiet),
                                   env={'PATH': self.PATH, 'LANG': 'C.UTF-8'}, timeout=timeout + 90, **kwargs)
         finally:
             # what this program changed is in session 0's server now: a save of system.reg after this moment holds
@@ -2742,8 +2755,8 @@ class MachineWine:
         argv = [self.WINE, 'reg.exe', *args]
         if not self.session0:
             self.started_ns = self.started_ns or time.time_ns()
-            return subprocess.run(argv, env=self.environment(), capture_output=True, timeout=90, check=check)
-        return self.run(argv, timeout=90, capture_output=True, check=check)
+            return subprocess.run(argv, env=self.environment(), capture_output=True, timeout=REG_TIMEOUT, check=check)
+        return self.run(argv, timeout=REG_TIMEOUT, capture_output=True, check=check)
 
     def _server(self, *args, timeout, check=True):
         return subprocess.run([self.WINESERVER, *args], env=self.environment(), timeout=timeout, check=check)
@@ -4948,7 +4961,8 @@ def install(verb, accepted_digest):
             if recovery is not None:
                 recovery['safe_to_restore'] = False
             # Without a network; the lock and builtin snapshots stay until Wine has also stopped.
-            result = wine.run(argv, timeout=1800, isolate=isolate)
+            # A slow computer needs its time: ended when it hangs. One that downloads may do little for long.
+            result = wine.run(argv, timeout=INSTALLER_TIMEOUT, isolate=isolate, quiet=INSTALLER_QUIET if isolate else None)
             try:
                 # Microsoft's installer leaves its update service running: stop what is
                 # left once the installer succeeded, and after a deadline.

@@ -2394,7 +2394,7 @@ class TestWhileWorking(TempDirTest):
 
     SCRIPT = SCRIPTS / "wex-while-working.sh"
 
-    def run_step(self, command, quiet=60, limit=600, work="", unit_work=""):
+    def run_step(self, command, quiet=60, limit=600, work="", unit_work="", options=()):
         """work, unit_work: shell code that each look at the time runs first, to write the figures of the unit's own control
         group ($OWN) and of the server's ($UNIT); $N counts the looks. Returns (exit status, stderr)."""
         cgroups, bin_dir = self.tmp / "cgroup", self.tmp / "bin"
@@ -2416,7 +2416,7 @@ class TestWhileWorking(TempDirTest):
             (bin_dir / name).chmod(0o755)
         env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "T": str(self.tmp), "OWN": str(own), "UNIT": str(unit),
                "WEX_WORKING_CGROUPS": str(cgroups), "WEX_WORKING_PROC": str(self.tmp / "proc"), "WEX_WORKING_INTERVAL": "0.05"}
-        result = subprocess.run(["sh", str(self.SCRIPT), "-u", "server.service", str(quiet), str(limit), *command], env=env,
+        result = subprocess.run(["sh", str(self.SCRIPT), *options, "-u", "server.service", str(quiet), str(limit), *command], env=env,
                                 capture_output=True, text=True, timeout=60)
         return result.returncode, result.stderr
 
@@ -2445,6 +2445,13 @@ class TestWhileWorking(TempDirTest):
         reads = ('echo 77 > "$OWN/cgroup.procs"; mkdir -p "$T/proc/77"; '
                  'echo "read_bytes: $((N * 300000))" > "$T/proc/77/io"')
         self.assertEqual(self.run_step(["sleep", "2"], limit=100000, work=reads), (0, ""))
+
+    def test_a_step_that_writes_only_with_the_option(self):
+        """An installer on a slow disk (wex-components)."""
+        writes = ('echo 77 > "$OWN/cgroup.procs"; mkdir -p "$T/proc/77"; '
+                  'printf "read_bytes: 4096\\nwrite_bytes: %d\\n" "$((N * 300000))" > "$T/proc/77/io"')
+        self.assertEqual(self.run_step(["sleep", "2"], limit=100000, work=writes, options=["-w"]), (0, ""))
+        self.assertEqual(self.run_step(["sleep", "50"], work=writes)[0], 124)
 
     def test_a_step_that_only_wakes_up_now_and_then_hangs(self):
         """5 % of a processor: an idle system as a whole uses up to 4.4. And the looking itself is no work: no program for
