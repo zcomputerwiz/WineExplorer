@@ -12,10 +12,11 @@
  *   up-key         the arrow up from the start of the page, then Enter: the last link
  *   click X Y      a click into the page
  *   pane TEXT      a click on the line of the left pane with this text
- *   back forward up refresh backspace appback
+ *   back forward up refresh folderoptions backspace appback
  *   size W H       the window's size
  *   policy         tells the windows that a policy changed
  *   opened         the window that the step before opened: title, page of a property sheet; closes it, and a second one is an error
+ *   choose ID      in the dialog that the step before opened: a click on the control ID (of a property sheet's page), then OK
  *   scrolls        does the page scroll?
  *   bits           is the window's program a 64-bit or a 32-bit one?
  */
@@ -223,11 +224,31 @@ static void opened(void)
     }
 }
 
+static void choose(int id)
+{
+    HWND hwnd = NULL, page, control = NULL;
+    int i;
+
+    for (i = 0; i < 100 && !control; i++)
+    {
+        Sleep(150);
+        hwnd = NULL;
+        EnumWindows(new_window, (LPARAM)&hwnd);
+        if (hwnd && (page = (HWND)SendMessageW(hwnd, PSM_GETCURRENTPAGEHWND, 0, 0))) control = GetDlgItem(page, id);
+    }
+    if (!control) { printf("ERROR no control %d\n", id); return; }
+    SendMessageW(control, BM_CLICK, 0, 0);
+    PostMessageW(GetDlgItem(hwnd, IDOK), BM_CLICK, 0, 0);
+    for (i = 0; i < 50 && IsWindow(hwnd); i++) Sleep(100);
+    if (IsWindow(hwnd)) printf("ERROR the dialog stays\n");
+    Sleep(500);
+}
+
 int main(int argc, char **argv)
 {
     /* the numbers of browser.h: BACK_BUTTON and IDM_VIEW_REFRESH */
     static const struct { const char *name; UINT id; } commands[] =
-        { { "back", 100 }, { "forward", 101 }, { "up", 102 }, { "refresh", 219 } };
+        { { "back", 100 }, { "forward", 101 }, { "up", 102 }, { "refresh", 219 }, { "folderoptions", 223 } };
     WCHAR wanted[200];
     int i, j;
 
@@ -242,9 +263,10 @@ int main(int argc, char **argv)
         const char *a = argv[i];
         HWND page = child(L"ControlPanelCategories");
 
-        if (strcmp(a, "opened") && strcmp(a, "show")) before();
+        if (strcmp(a, "opened") && strcmp(a, "choose") && strcmp(a, "show")) before();
         if (!strcmp(a, "show")) show();
         else if (!strcmp(a, "opened")) opened();
+        else if (!strcmp(a, "choose") && i + 1 < argc) choose(atoi(argv[++i]));
         else if (!strcmp(a, "open") && i + 1 < argc)
         {
             MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, wanted, 200);
@@ -300,9 +322,10 @@ int main(int argc, char **argv)
         }
         else
         {
-            for (j = 0; j < 4 && strcmp(a, commands[j].name); j++) ;
-            if (j == 4) { printf("ERROR unknown step %s\n", a); return 2; }
-            SendMessageTimeoutW(frame, WM_COMMAND, commands[j].id, 0, SMTO_ABORTIFHUNG, 20000, NULL);
+            for (j = 0; j < 5 && strcmp(a, commands[j].name); j++) ;
+            if (j == 5) { printf("ERROR unknown step %s\n", a); return 2; }
+            if (j == 4) PostMessageW(frame, WM_COMMAND, commands[j].id, 0);   /* a dialog: it returns when that closes */
+            else SendMessageTimeoutW(frame, WM_COMMAND, commands[j].id, 0, SMTO_ABORTIFHUNG, 20000, NULL);
         }
         settle();
     }

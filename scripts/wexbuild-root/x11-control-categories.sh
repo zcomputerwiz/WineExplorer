@@ -3,11 +3,11 @@
 # Copyright 2026 WineExplorer contributors
 # x11-control-categories.sh: the Control Panel by category (docs/CONTROL_PANEL.md, "Category View"), without a VM: the home page,
 # every category's links and left pane, the window and tab that each link opens (and that it opens once), Back, Forward, Up,
-# keyboard and mouse, the switch to the classic view and back, the policy, an applet that no category knows, a narrow window,
-# 144 DPI. scripts/control-categories-probe.c works the window from outside.
+# keyboard and mouse, the switch to the classic view and back, the policy, Folder Options, an applet that no category knows, a narrow window,
+# the left pane in high contrast, 144 DPI. scripts/control-categories-probe.c works the window from outside.
 # The names of the windows are those of the applets, which for some are still Wine's or ReactOS' and not XP's (OPEN_STEPS.md, OS-24).
 # W: the Wine build under test. BITS=32: the 32-bit Explorer. OUT, WINEPREFIX (made new, removed at the end).
-# The last line is PASS or FAIL. About three minutes.
+# The last line is PASS or FAIL. About four minutes.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11controlcategories-out} BITS=${BITS:-64}
 export WINEPREFIX=${WINEPREFIX:-/root/x11controlcategories-pfx}
@@ -15,7 +15,7 @@ SELF_DIR=$(cd "$(dirname "$0")" && pwd)
 [ ! -e "$WINEPREFIX" ] || { echo "refusing to run: $WINEPREFIX exists (it is made new and removed)"; exit 2; }
 . "$SELF_DIR/lib-lab-tools.sh"
 own_x11_dir "$@"
-need_tools Xvfb xwininfo import x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc x86_64-w64-mingw32-windres i686-w64-mingw32-windres
+need_tools Xvfb xwininfo import convert x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc x86_64-w64-mingw32-windres i686-w64-mingw32-windres
 CC=x86_64-w64-mingw32-gcc RC_TOOL=x86_64-w64-mingw32-windres EXPLORER='C:\windows\explorer.exe'
 [ "$BITS" = 64 ] || { CC=i686-w64-mingw32-gcc RC_TOOL=i686-w64-mingw32-windres EXPLORER='C:\windows\syswow64\explorer.exe'; }
 mkdir -p "$OUT"; rm -f "${OUT:?}"/*.png "${OUT:?}/display" "${OUT:?}/shell.log" "${OUT:?}/steps.log"
@@ -184,6 +184,10 @@ policy HKLM 0; steps policy show; have "the computer's policy goes first: catego
 for r in HKCU HKLM; do ./wine reg delete "$r\\$POLICY" /v ForceClassicControlPanel /f >/dev/null 2>&1; done
 steps policy show; have "no policy: the link is back" "pane: Switch to Classic View"
 
+# Folder Options, "Use Windows classic folders" (14102) and "Show common tasks in folders" (14101): without a left pane, the icons
+steps open 'Appearance and Themes' open 'Folder Options' choose 14102 show; have "classic folders: the icons" "icons: shown"; have "no page" "no page"
+steps folderoptions choose 14101 up show; have "common tasks: the categories again" "icons: hidden"; have "with the link" "pane: Switch to Classic View"
+
 # an applet of a program
 have_not "no other options" "pane: Other Control Panel Options"
 ./wine reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Control Panel\Cpls' /v unknown /d "$(./wine winepath -w "$OUT/unknown.cpl" 2>/dev/null | tr -d '\r')" /f >/dev/null 2>&1
@@ -191,6 +195,21 @@ steps refresh show; have "an unknown applet: Other Control Panel Options" "pane:
 steps pane 'Other Control Panel Options' show
 have "it is there" "page: Unknown Applet"; page "on a page of its own" "Other Control Panel Options"
 steps open 'Unknown Applet' opened; expect "and opens" "$(opened 'The unknown applet')"
+
+# high contrast: the left pane's links can be read. In the pane's part of the picture there is the theme's link colour and not
+# the blue for light windows (RGB 33, 93, 198); here, and in My Computer, which has a group of each kind and plain text
+colors() { import -window root -crop 212x420+8+128 +repage "$OUT/$1.png"; convert "$OUT/$1.png" -depth 8 txt:- | grep -oiE '#[0-9a-f]{6}' | sort | uniq -c >"$OUT/$1.txt"; }
+readable() {
+    colors "$2"
+    grep -qi '#75E9FC' "$OUT/$2.txt" && ! grep -qi '#215DC6' "$OUT/$2.txt" && ok "$1" || bad "$1 ($OUT/$2.png)"
+}
+dir=$WINEPREFIX/drive_c/windows/Resources/Themes; [ -d "$dir" ] || dir=$WINEPREFIX/drive_c/windows/resources/themes; mkdir -p "$dir"
+cp "$SELF_DIR/../../src/resources/themes/HighContrastBlack.theme" "$SELF_DIR/../../src/resources/themes/Classic.theme" "$dir/"
+theme() { (timeout 60 ./wine explorer.exe "/theme:C:\\windows\\Resources\\Themes\\$1.theme" >/dev/null 2>&1 &); sleep 8; }
+theme HighContrastBlack
+steps size 900 640 up show; readable "high contrast: the left pane of the Control Panel" contrast
+steps up show; page "Up from the Control Panel" "My Computer"; readable "high contrast: the left pane of My Computer" contrast-computer
+theme Classic
 
 # 144 DPI: at the height where 96 DPI has the third category stands the second
 ./wine reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d 144 /f >/dev/null 2>&1
