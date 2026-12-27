@@ -23,6 +23,34 @@
 
 #define IDS_CPL_NAME             1
 #define IDS_CPL_INFO             2
+#define IDS_SND_NONE             10
+#define IDS_SND_DEFAULT_SCHEME   11
+#define IDS_SND_NO_SOUNDS        12
+#define IDS_SND_SCHEME_EMPTY     13
+#define IDS_SND_SCHEME_BUILTIN   14
+#define IDS_SND_SAVE_FAIL        15
+
+#define IDS_EVENT_ASTERISK       30
+#define IDS_EVENT_CLOSE          31
+#define IDS_EVENT_HAND           32
+#define IDS_EVENT_DEFAULT        33
+#define IDS_EVENT_CONNECT        34
+#define IDS_EVENT_DISCONNECT     35
+#define IDS_EVENT_EXCLAMATION    36
+#define IDS_EVENT_EXIT           37
+#define IDS_EVENT_MAXIMIZE       38
+#define IDS_EVENT_MENUCOMMAND    39
+#define IDS_EVENT_MENUPOPUP      40
+#define IDS_EVENT_MINIMIZE       41
+#define IDS_EVENT_MAIL           42
+#define IDS_EVENT_OPEN           43
+#define IDS_EVENT_GPFAULT        44
+#define IDS_EVENT_QUESTION       45
+#define IDS_EVENT_RESTOREDOWN    46
+#define IDS_EVENT_RESTOREUP      47
+#define IDS_EVENT_START          48
+#define IDS_EVENT_LOGOFF         49
+#define IDS_EVENT_LOGON          50
 
 #define IDI_CPL_MMSYS            100
 #define IDI_SYSSOUND             101
@@ -35,6 +63,7 @@
 #define IDD_PAGE_VOLUME          301
 #define IDD_PAGE_SOUNDS          302
 #define IDD_PAGE_AUDIO           303
+#define IDD_SND_SAVESCHEME       304
 
 /* Volume Page Controls */
 #define IDC_VOL_DEVICENAME       1001
@@ -55,6 +84,7 @@
 #define IDC_SND_BROWSE           1106
 #define IDC_SND_PLAY             1107
 #define IDC_SND_STOP             1108
+#define IDC_SND_SCHEMENAME       1109
 
 /* Audio Page Controls */
 #define IDC_AUD_PLAYBACK         1201

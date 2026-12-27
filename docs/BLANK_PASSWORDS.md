@@ -3,7 +3,8 @@
 Status: implemented on branch `claude/gpo-blankpw` (2026-11-25), design reviewed the same day (points G1 to G5). Tested: the
 helper (`scripts/test_accountsd.py`, fake AccountsService), the root side on a real Debian 13 (`scripts/test_blank_password.sh
 --real`: reconcile, PAM diversion, the stacks themselves through `scripts/pamauth.c`), the chain through netapi32
-(`s0_accounts_chain`). **Not yet run on the real AccountsService of an installed machine** (`accountsd-guest.sh`, section 5;
+(`s0_accounts_chain`). On the real AccountsService of an installed machine:
+by hand on 2026-12-26 (B404: removed in User Accounts, then a logon without it); the guest script is still owed (`accountsd-guest.sh`, section 5;
 KNOWN_BUGS B117 lists what it must show). Until the netapi32 of a build carries this, `NetUserAdd` and `NetUserSetInfo` 1003 with
 an empty password gave `NERR_PasswordTooShort` (parameter 3).
 

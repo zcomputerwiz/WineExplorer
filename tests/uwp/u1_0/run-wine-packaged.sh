@@ -10,6 +10,11 @@
 # FIXTURE_DIR holds this directory's scripts and x64/ and x86/ with probe.exe, component.dll and launcher.exe.
 # RESULTS_DIR must not exist. Each architecture gets its own fresh prefix under it; only that prefix's
 # wineserver is stopped.
+# A screen of its own, never the one of the shell that starts this: all WSL distributions see each other's X servers, and a
+# window of this test in the middle of another test's screen makes that one fail.
+if [ -z "${WEX_OWN_DISPLAY:-}" ]; then
+  exec env -u WAYLAND_DISPLAY WEX_OWN_DISPLAY=1 xvfb-run -a -s '-screen 0 1280x800x24' bash "$0" "$@"
+fi
 set -euo pipefail
 build=$(readlink -f "$1")
 fixture=$(readlink -f "$2")

@@ -39,6 +39,7 @@
 #include "resource.h"
 #include "restrictions.h"
 #include "shellfolders.h"
+#include "wexsafemode.h"
 
 #include "module.h"
 
@@ -1370,7 +1371,7 @@ BOOL WINAPI WexShellStart(DWORD version, HWND hwnd, UINT width, UINT height,
                                                            WINEVENT_OUTOFCONTEXT );
             shellfolder_link_media_folders();
 
-    if (desktop_view_safe_mode()) safe_mode_message();
+    if (wex_safe_mode()) safe_mode_message();
     initialize_systray(FALSE, TRUE, show_systray, no_tray_items);
     set_shell_window(hwnd);
     return TRUE;

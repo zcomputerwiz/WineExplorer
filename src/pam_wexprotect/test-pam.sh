@@ -5,6 +5,7 @@
 # pam_wexprotect through PAM (docs/DPAPI_SECRETS.md 4.10.6). Root, on a lab machine only; needs pamtester.
 # It makes a throwaway account and deletes it with its home. The PAM files are changed in a mount namespace of the test's
 # own, so the machine's logons never see the module. The passwords are random, and are never printed.
+# WEXPT_WINE=DIR: with a Wine build, a program of the account also makes wexhost's call for it (WexPasswordProtectBlank).
 set -u
 [ "$(id -u)" = 0 ] || { echo "root only"; exit 2; }
 command -v pamtester >/dev/null || { echo "SKIP: no pamtester"; exit 77; }
@@ -15,7 +16,7 @@ chmod 755 "$W"
 pw() { head -c 18 /dev/urandom | base64; }
 pass() { N=$((N+1)); echo "$1=PASS"; }
 bad() { N=$((N+1)); F=$((F+1)); echo "$1=FAIL ${2:-}"; }
-clean() { pkill -9 -u "$U" 2>/dev/null; userdel -r "$U" >/dev/null 2>&1; rm -rf "$W"; }
+clean() { [ -z "${ETC:-}" ] || umount -l /etc; pkill -9 -u "$U" 2>/dev/null; userdel -r "$U" >/dev/null 2>&1; rm -rf "$W"; }
 trap clean EXIT
 clean 2>/dev/null; mkdir -p "$W"; chmod 755 "$W"
 
@@ -227,6 +228,58 @@ own "$C"; logon login "$C"; drop; logon login "$C"; drop; want own_nobody_undid_
 own "$C"; passwd -d "$U" >/dev/null; blank; setpw "$C"; logon login "$C"; drop; logon login "$C"; drop; want own_the_same_password_again $'records=1\nrecord=0 open=no password'
 own "$C" "../$SID" 2>/dev/null; [ $? = 3 ] && pass own_no_other_arguments || bad own_no_other_arguments
 rm -rf "$H/.local"; setpw "$A"
+
+# the same through wexhost, by a Wine program of the account (what then opens real data: the suite's s0_dpapi_logon): the helper at its real place, a stand-in for AccountsService (the account's name)
+if [ -n "${WEXPT_WINE:-}" ]; then
+    LSID="$SID"; LFILE="$FILE"; cp accounts.map "$W/map"; SID=S-1-5-21-0-0-0-1000; FILE="$(dirname "$LFILE")/$SID"   # what Wine calls the user of a plain prefix
+    printf 'WEXACCOUNTS 1 0 0 0 1000 9999\n%s %s 0123456789abcdef active 21 0 0 0 1000\n' "$U" "$ID" > accounts.map
+    [ -d /usr/local/libexec ] && L=/usr/local/libexec || L=/usr/local
+    mount -t tmpfs -o mode=755 tmpfs $L && mkdir -p /usr/local/libexec/wineexplorer && cp "$W/wex-protect-blank" /usr/local/libexec/wineexplorer/ && mkdir -m 777 "$W/wine" || exit 2
+    x86_64-w64-mingw32-gcc -O2 -Wall -o "$W/wine/call.exe" "$HERE/test-blank-call.c" && chmod 755 "$W/wine/call.exe" || exit 2
+    cp "$HERE/../../scripts/accountsd-fake-bus.py" "$W/wine/" && chmod 755 "$W/wine/accountsd-fake-bus.py"
+    as() { runuser -u "$U" -- env -i HOME="$H" USER="$U" PATH=/usr/bin:/bin LANG=C.UTF-8 WINEPREFIX="$H/pfx" WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' DBUS_SYSTEM_BUS_ADDRESS="${BUS:-}" "$@"; }
+    as dbus-daemon --session --nofork --print-address=1 > "$W/wine/address" 2>/dev/null &
+    for i in $(seq 50); do [ -s "$W/wine/address" ] && break; sleep 0.1; done; BUS="$(head -1 "$W/wine/address")"
+    as env FAKE_EXTRA="$U:$ID:admin" FAKE_ONLY="$U" FAKE_GROUPFILE=/etc/group python3 "$W/wine/accountsd-fake-bus.py" "$BUS" "$W/wine/fake.log" > "$W/wine/ready" 2>"$W/wine/fake.err" &
+    for i in $(seq 100); do grep -q READY "$W/wine/ready" 2>/dev/null && break; sleep 0.1; done
+    grep -q READY "$W/wine/ready" || bad wine_accounts_stand_in "$(tail -1 "$W/wine/fake.err")"
+    as timeout 300 "$WEXPT_WINE/wine" wineboot -i > /dev/null 2>&1
+    call() { local out; out="$(printf '%s\n' "$1" | as timeout 60 "$WEXPT_WINE/wine" "$W/wine/call.exe" ${2:-} 2>/dev/null | tr -d '\r')"; echo "$out"; }
+    is() { local out; out="$(call "$2" "${4:-}")"; [ "$out" = "err=$3" ] && pass "$1" || bad "$1" "[$out]"; }
+    is wine_nothing_protected_yet "$A" 0
+    logon login "$A"; drop; logon login "$A"; drop; want wine_bound $'records=1\nrecord=0 open=no password'
+    is wine_a_wrong_password "$B" 86; want wine_and_nothing_changed $'records=1\nrecord=0 open=no password'
+    is wine_prepared "$A" 0; is wine_taken_back "$A" 0 undo; logon login "$A"; drop; want wine_bound_again $'records=1\nrecord=0 open=no password'
+    is wine_prepared_again "$A" 0; passwd -d "$U" >/dev/null; blank; want wine_the_data_stays_open $'records=1\nrecord=0 open=no password(pending) file'
+    # not taken back although the password is still there: it goes back to the password by itself
+    setpw "$A"; logon login "$A"; drop; logon login "$A"; drop; is wine_prepared_and_left "$A" 0
+    logon login "$A"; drop; logon login "$A"; drop; want wine_left_and_bound_by_itself $'records=1\nrecord=0 open=no password'
+    # what the order prevents: an undo although the empty password is there
+    is wine_prepared_once_more "$A" 0; passwd -d "$U" >/dev/null; is wine_a_wrong_undo "$A" 0 undo; blank
+    want wine_a_wrong_undo_does_harm $'records=2\nrecord=0 open=no file\nrecord=1 open=no password'   # the older data is closed, as after an administrator's reset
+    # the account's real SID and an accounts map for the server, in a copy of /etc (no password is changed while it is there): the program has
+    # the token of another account, as one that another administrator elevated, and its own token names a third one (a plain prefix' user)
+    server_off() { as "$WEXPT_WINE/server/wineserver" -k; as "$WEXPT_WINE/server/wineserver" -w; }
+    server_off; cat "$W/map" > accounts.map; SID="$LSID"; FILE="$LFILE"; rm -rf "$H/.local"; setpw "$A"
+    logon login "$A"; drop; logon login "$A"; drop; bound=$'records=1\nrecord=0 open=no password'; open=$'records=1\nrecord=0 open=no password(pending) file'
+    kept=$'records=1\nrecord=0 open=no password file(kept)'; want wine_bound_for_its_real_sid "$bound"
+    cp -a /etc "$W/etc" && rm -rf "$W/etc/wineexplorer" && mkdir -m 755 "$W/etc/wineexplorer" && mount --bind "$W/etc" /etc && ETC=1 || exit 2
+    printf 'admin_group=sudo\ngroup=users\n' > /etc/wineexplorer/sysrun.conf
+    printf 'WEXACCOUNTS 1 1 99999 1 2 3\n%s %s 0123456789abcdef0123456789abcdef active 21 1 2 3 %s\nwexpt2 59999 0123456789abcdef0123456789abcde0 active 21 1 2 3 59999\n' "$U" "$ID" "$ID" > /etc/wineexplorer/accounts.map
+    chgrp users /etc/wineexplorer/accounts.map; chmod 644 /etc/wineexplorer/*; OTHER=S-1-5-21-1-2-3-59999
+    is wine_plain_token "$A" 0; want wine_plain_token_prepared "$open"; is wine_plain_token_undo "$A" 0 undo; want wine_plain_token_taken_back "$kept"
+    logon login "$A"; drop; want wine_plain_token_bound_again "$bound"
+    is wine_other_token "$A" 0 "as $OTHER"; want wine_other_token_prepared "$open"; is wine_other_token_undo "$A" 0 "as $OTHER undo"; want wine_other_token_taken_back "$kept"
+    logon login "$A"; drop; want wine_other_token_bound_again "$bound"
+    is wine_other_token_wrong_password "$B" 86 "as $OTHER"
+    # the server cannot read the map: nobody says whose the data is, so the call fails, and never says "nothing is protected"
+    server_off; chmod 600 /etc/wineexplorer/accounts.map
+    is wine_no_map "$A" 1317; is wine_no_map_other_token "$A" 1317 "as $OTHER"; want wine_no_map_and_nothing_changed "$bound"
+    server_off; chmod 644 /etc/wineexplorer/accounts.map; rm -rf "$W/kept"; mv "$H/.local" "$W/kept"
+    is wine_other_token_nothing_protected "$A" 0 "as $OTHER"; mv "$W/kept" "$H/.local"
+    server_off; umount /etc; ETC=
+    pkill -u "$U" dbus-daemon; pkill -u "$U" python3; umount $L; drop; rm -rf "$H/.local" "$H/pfx"; setpw "$A"
+fi
 
 # our line missing in the password stack (4.9.11, P1): the own change is not seen, and nothing is lost by it
 cp pam.d/common-password "$W/cp"; rm -rf "$H/.local"; setpw "$A"

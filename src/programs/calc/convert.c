@@ -141,7 +141,7 @@ static const conv_t conv_AREA[] = {
 //    DECLARE_CONV_UNIT(AREA, SQUARE_LAR,             "$", "$")
     DECLARE_CONV_UNIT(AREA, SQUARE_METER,           "$",                 "$")
     DECLARE_CONV_UNIT(AREA, SQUARE_MILES,           "$*2589988.110336",  "$/2589988.110336")
-    DECLARE_CONV_UNIT(AREA, SQUARE_MILLIMETERS,     "$*1000000",         "$/1000000")
+    DECLARE_CONV_UNIT(AREA, SQUARE_MILLIMETERS,     "$/1000000",         "$*1000000")
     DECLARE_CONV_UNIT(AREA, SQUARE_SHAKU,           "$*100/1089",        "$/1089*100")
 //    DECLARE_CONV_UNIT(AREA, SQUARE_TSUEN,           "$", "$")
     DECLARE_CONV_UNIT(AREA, SQUARE_VA,              "$*4",               "$/4")

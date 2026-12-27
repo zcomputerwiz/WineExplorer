@@ -36,6 +36,7 @@
 #include <wexjoin.h>
 
 #include "sysdm.h"
+#include "wexhostname.h"
 
 #define TITLE                L"Computer Name Changes"
 
@@ -346,7 +347,7 @@ static INT_PTR CALLBACK change_name_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
 
         MultiByteToWideChar(CP_UTF8, 0, g_host.static_name, -1, name, ARRAY_SIZE(name));
         SetDlgItemTextW(hwnd, IDC_COMPCHG_NAME, name);
-        SendDlgItemMessageW(hwnd, IDC_COMPCHG_NAME, EM_LIMITTEXT, 63, 0);
+        SendDlgItemMessageW(hwnd, IDC_COMPCHG_NAME, EM_LIMITTEXT, WEX_COMPUTER_NAME_CHARS, 0);
         SetDlgItemTextW(hwnd, IDC_COMPCHG_DOMAIN, g_joined ? g_member : L"");
         SetDlgItemTextW(hwnd, IDC_COMPCHG_WG, g_joined ? L"WORKGROUP" : g_member);
         /* the workgroup's name is not changed here (leaving a domain goes to WORKGROUP) */
@@ -384,6 +385,11 @@ static INT_PTR CALLBACK change_name_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
             GetDlgItemTextW(hwnd, IDC_COMPCHG_DOMAIN, domain, ARRAY_SIZE(domain));
             if (!wname[0]) return TRUE;
             WideCharToMultiByte(CP_UTF8, 0, wname, -1, name, sizeof(name), NULL, NULL);
+            if (strcmp(name, g_host.static_name) && !wex_valid_computer_name(name))   /* before a domain is left or asked */
+            {
+                MessageBoxW(hwnd, L"The computer name is not valid. It may have 15 letters, digits and hyphens.", TITLE, MB_OK | MB_ICONWARNING);
+                return TRUE;
+            }
             if (strcmp(name, g_host.static_name) && g_joined && domain_on)
             {
                 /* the machine account is named for the computer: it is renamed in the domain with the host name */
@@ -411,8 +417,7 @@ static INT_PTR CALLBACK change_name_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
                 if (err)
                 {
                     if (err != ERROR_CANCELLED)
-                        MessageBoxW(hwnd, err == ERROR_INVALID_PARAMETER ? L"The computer name is not valid." :
-                                    L"You do not have permission to rename this computer.", TITLE, MB_OK | MB_ICONWARNING);
+                        MessageBoxW(hwnd, L"You do not have permission to rename this computer.", TITLE, MB_OK | MB_ICONWARNING);
                     return TRUE;
                 }
                 lstrcpynA(g_host.static_name, name, sizeof(g_host.static_name));

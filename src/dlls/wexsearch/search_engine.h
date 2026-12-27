@@ -43,10 +43,10 @@ typedef struct
 
 typedef struct
 {
-    WCHAR path[MAX_PATH];
     DWORD attributes;
     ULONGLONG size;
     FILETIME modified;
+    WCHAR path[];
 } SEARCH_RESULT;
 
 /* Messages posted to the window that started the search.  wparam is the search id; stale ids are to be ignored

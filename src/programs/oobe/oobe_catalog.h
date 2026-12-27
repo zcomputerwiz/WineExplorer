@@ -12,8 +12,8 @@
 #include <string.h>
 #include <stdlib.h>
 
-#ifndef WEX_PASSWORD_MAX   /* wexhost.h; scripts/test_oobe_native.c has this file alone */
-#define WEX_PASSWORD_MAX 256
+#ifndef WEX_PASSWORD_UTF8_MAX   /* wexhost.h; scripts/test_oobe_native.c has this file alone */
+#define WEX_PASSWORD_UTF8_MAX 512
 #endif
 
 /* Largest review payload the catalog grammar will accept (16 GiB). */
@@ -36,12 +36,13 @@ typedef struct {
     bool accepted;
     char sha256[65];
     char accepted_sha256[65];
+    char needs[128];     /* verbs of the components it needs, with a comma between them */
 } OobeComponentItem;
 
 typedef struct {
     char name[64];
     char real_name[128];
-    char password[WEX_PASSWORD_MAX];   /* UTF-8, as the logon screen sends it */
+    char password[WEX_PASSWORD_UTF8_MAX];   /* UTF-8, as the logon screen sends it */
     bool is_admin;
 } UserAccount;
 
@@ -99,14 +100,15 @@ static inline void ParseCatalogBuffer(const char *buf, OobeContext *ctx)
                 line[copy_len - 1] = '\0';
             }
             if (line[0] != '\0') {
-                char *cols[10];
+                char *cols[11];
                 int col_count = 0;
                 char *cursor = line;
                 cols[col_count++] = cursor;
-                while (*cursor && col_count < 10) {
+                /* a later backend's further columns end the last known one, too */
+                while (*cursor) {
                     if (*cursor == '\t') {
                         *cursor = '\0';
-                        cols[col_count++] = cursor + 1;
+                        if (col_count < 11) cols[col_count++] = cursor + 1;
                     }
                     cursor++;
                 }
@@ -153,6 +155,8 @@ static inline void ParseCatalogBuffer(const char *buf, OobeContext *ctx)
                             item->review_cached = (digits[1] == '1');
                         }
                     }
+                    if (col_count >= 11 && strncmp(cols[10], "N:", 2) == 0)
+                        Utf8ToAnsi(cols[10] + 2, item->needs, sizeof(item->needs));
                     item->checked = false;
                     item->accepted = false;
                     ctx->component_count++;
@@ -162,6 +166,66 @@ static inline void ParseCatalogBuffer(const char *buf, OobeContext *ctx)
         if (!line_end) break;
         p = line_end + 1;
     }
+}
+
+/* The component at idx needs the one at other. A verb that the catalog does not have counts as no need: the backend refuses
+ * the install then, with its reason. */
+static inline bool OobeNeeds(const OobeContext *ctx, int idx, int other)
+{
+    const char *p = ctx->components[idx].needs;
+    size_t len = strlen(ctx->components[other].verb);
+
+    while (*p) {
+        size_t n = strcspn(p, ",");
+        if (n == len && !memcmp(p, ctx->components[other].verb, n)) return true;
+        p += n;
+        if (*p) p++;
+    }
+    return false;
+}
+
+/* A component that the one at idx needs and that is neither installed nor selected; -1 when there is none. */
+static inline int OobeOpenNeed(const OobeContext *ctx, int idx)
+{
+    int i;
+    for (i = 0; i < ctx->component_count; ++i)
+        if (i != idx && !ctx->components[i].installed && !ctx->components[i].checked && OobeNeeds(ctx, idx, i)) return i;
+    return -1;
+}
+
+/* A selected component, not installed yet, that needs the one at idx; -1 when there is none. */
+static inline int OobeSelectedDependent(const OobeContext *ctx, int idx)
+{
+    int i;
+    for (i = 0; i < ctx->component_count; ++i)
+        if (i != idx && ctx->components[i].checked && !ctx->components[i].installed && OobeNeeds(ctx, i, idx)) return i;
+    return -1;
+}
+
+/* The size line: the component's own size, and what it comes to with the components it needs that are not installed. */
+static inline void OobeSizeText(const OobeContext *ctx, int idx, char *out, size_t out_size)
+{
+    const OobeComponentItem *comp = &ctx->components[idx];
+    int i, n = 0, size, total = 0, end = 0;
+
+    snprintf(out, out_size, "Size: %s", comp->size);
+    if (sscanf(comp->size, "~%d MiB%n", &total, &end) != 1 || !end) return;
+    for (i = 0; i < ctx->component_count; ++i) {
+        if (i == idx || ctx->components[i].installed || !OobeNeeds(ctx, idx, i)) continue;
+        end = 0;
+        if (sscanf(ctx->components[i].size, "~%d MiB%n", &size, &end) != 1 || !end) return;
+        total += size;
+        n++;
+    }
+    if (n) snprintf(out, out_size, "Size: %s\nWith what it needs: ~%d MiB", comp->size, total);
+}
+
+/* The text of an install error. *retry is false for one that the backend marks as beyond a retry. */
+static inline const char *OobeInstallError(const char *text, bool *retry)
+{
+    *retry = strncmp(text, "NORETRY ", 8) != 0;
+    if (!*retry) text += 8;
+    return *text ? text : "Installation error";
 }
 
 #endif /* OOBE_CATALOG_H */

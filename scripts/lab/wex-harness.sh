@@ -210,6 +210,13 @@ if want static; then
             fail "server/protocol.def changed and SERVER_PROTOCOL_VERSION did not rise (scripts/lab/protocol-check.py)"
         ( cd "$P" && python3 check.py link old-wex_session0.h new-wex_session0.h ) ||
             fail "include/wine/wex_session0.h changed and WEX_SESSION0_VERSION did not rise (scripts/lab/protocol-check.py)"
+        # the compositor's protocol is one file in three places (scripts/check-wex-protocol-xml.sh wants them checked out)
+        wcomp=$("${SGIT[@]}" rev-parse "$REV:wexcomp")
+        "${G[@]}" --git-dir="$SHARED/modules/wexcomp" show "$wcomp:protocols/wex-window-v1.xml" | tr -d '\r' > "$P/xml-wexcomp"
+        "${SGIT[@]}" show "$REV:src/dlls/wexhost/wex-window-v1.xml" | tr -d '\r' > "$P/xml-wexhost"
+        "${G[@]}" --git-dir="$SHARED/modules/wine" show "$wnew:dlls/winewayland.drv/wex-window-v1.xml" | tr -d '\r' > "$P/xml-winewayland"
+        [ -s "$P/xml-wexcomp" ] || fail "no protocols/wex-window-v1.xml in the wexcomp of $REV"
+        for f in wexhost winewayland; do cmp -s "$P/xml-wexcomp" "$P/xml-$f" || fail "wex-window-v1.xml of $f differs from wexcomp's"; done
     fi
     # the vendors' licence texts as reviewed: a component whose text has gone or changed cannot be installed any more, and no
     # other check installs uwp-frameworks or vcrun2022 (BXAML-88). Reads only; no answer from the network is no failure.
@@ -222,10 +229,11 @@ if want static; then
     # test_accountsd and test_accountsd_units are not unittest files (scripts/lab/test-map.txt runs them);
     # test_oobe_review_layout fails on master (its probe string is gone from oobe.c); the test_g4_*, test_graphics_*,
     # test_gate_e_* and test_webview2_* files belong to the graphics lab.
-    STATIC_ROOT="test_safemode test_font_tables test_runtime_repairs test_component_uwp_frameworks test_oobe_bridge test_oobe_review test_harness_watchdog test_harness_wait_capture"
-    STATIC_USER="test_assembly_registration test_component_machine_wine test_component_powershell test_component_terms test_component_uwp_xaml test_oobe_capture_audit test_timesync1 test_wexcommon test_wexrootsvc test_kbcheck test_protocol_check test_conflict_markers test_package_versions test_secureboot"
-    # shell tests, as root (bash FILE): setup's permission pass and rollback, with accounts and folders of its own in /tmp
-    STATIC_SH="test_b3_machine_root"
+    STATIC_ROOT="test_safemode test_font_tables test_runtime_repairs test_component_newer test_component_uwp_frameworks test_oobe_bridge test_oobe_review test_harness_watchdog test_harness_wait_capture"
+    STATIC_USER="test_assembly_registration test_component_machine_wine test_component_powershell test_component_terms test_component_uwp_xaml test_oobe_capture_audit test_regional test_timesync1 test_wexcommon test_wexrootsvc test_kbcheck test_protocol_check test_conflict_markers test_package_versions test_secureboot"
+    # shell tests, as root (bash FILE): setup's permission pass and rollback, with accounts and folders of its own in /tmp; the files that a
+    # power cut must not leave half written
+    STATIC_SH="test_b3_machine_root test_put_whole"
     # from a copy with git's file modes (the D: worktree shows every file executable), where wextest can read it. The
     # whole tree at REV (about 50 MB, no submodules): the tests read installer/, assets/, src/ and tools/ next to
     # scripts/ (batch 1245 copied scripts/ alone and four of them failed).
@@ -248,7 +256,7 @@ if want static; then
     for t in $STATIC_USER; do static wextest "$t"; done
     for t in $STATIC_SH; do
         rc=0; out=$(cd "$ST/scripts" && timeout 600 bash "$t.sh" 2>&1) || rc=$?
-        echo "$t: $(grep -c '=PASS$' <<<"$out") passed, status $rc"
+        echo "$t: $(grep -c '=PASS$\|^PASS: ' <<<"$out") passed, status $rc"
         [ $rc = 0 ] || { grep '^FAIL' <<<"$out" | head -4; echo "$out" > "$H/static-$t.log"; keep "$H/static-$t.log"; fail "static $t (status $rc)"; }
     done
     rm -rf "$ST"
@@ -504,7 +512,14 @@ if want bint; then
     x11case dlgtext ../dlgtext-check.sh "PASS dlgtext-check"
     # which keyboard layout is active while a password is typed, and back to the first for the next user (B344)
     x11case logonlay ../logon-layout-check.sh "PASS logon-layout-check"
+    x11case accounts ../user-accounts-check.sh "PASS user-accounts-check"
+    x11case trayicon ../tray-icon-check.sh "PASS tray-icon-check"
+    x11case evtwrite ../evtlog-write-check.sh "PASS evtlog-write-check"
+    x11case accpicture ../account-picture-check.sh "PASS account-picture-check"
+    x11case updrestart ../updates-restart-check.sh "PASS updates-restart-check"
     x11case deskclick x11-desktop-click.sh "PASS x11 desktop click"
+    # the icons' places when a folder of the desktop answers after the shell has started
+    x11case late x11-desktop-late.sh "PASS x11 desktop-late"
     # the window in front keeps the keyboard when Wine makes its X window again (BINT-76)
     x11case remade x11-remade-focus.sh "PASS x11 remade-focus"
     # and does not go below the desktop then; the mouse goes through the holes of windows (BINT-77)
