@@ -46,6 +46,7 @@ mkdir -p /etc/wineexplorer/setup /var/lib/wexsetup /var/log
 touch /var/log/wineexplorer-oobe.log
 
 wex_setup_prepare_user
+wex_setup_mend_begun
 chown wexsetup:adm /var/log/wineexplorer-oobe.log
 chmod 660 /var/log/wineexplorer-oobe.log
 

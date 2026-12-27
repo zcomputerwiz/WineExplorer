@@ -121,21 +121,53 @@ wex_setup_prepare_user() {
 # The user does all of it, not root: something of the old system's can run already (a crontab's @reboot) and put a link in the place of a
 # file or folder between two steps. Root only opens the template's file.
 wex_setup_renew_homes() {
-    local name uid home file own backup skel=${WEX_SKEL:-/etc/skel}
+    local name uid home
     while IFS=: read -r name _ uid _ _ home _; do
         [ "$uid" -ge 1000 ] && [ "$uid" -lt 60000 ] && [ -d "$home/.wine" ] && [ ! -L "$home/.wine" ] && [ ! -L "$home" ] || continue
-        for file in "$skel"/.[!.]*; do
-            own=$home/${file##*/}
-            if [ -f "$file" ] && [ -s "$file" ] && [ -f "$own" ] && [ ! -L "$own" ] && [ ! -s "$own" ]; then
-                runuser -u "$name" -- sh -c 'cat > "$1"' sh "$own" < "$file" || echo "warning: $own is empty, and could not be filled" >&2
-            fi
-        done
-        if backup=$(runuser -u "$name" -- bash -c "$(declare -f wex_prefix_aside)"'; wex_prefix_aside "$1"' bash "$home/.wine" < /dev/null); then
-            echo "The files of $name may be incomplete (a power failure?): the first logon makes the prefix again; this one is in $backup"
-        else
-            echo "warning: the prefix of $name may be incomplete, and could not be put aside: it is still $home/.wine" >&2
-        fi
+        wex_setup_renew_home "$name" "$home"
     done < <(getent passwd)
+}
+
+# NAME HOME: the template's files where they are empty or missing, and the prefix aside
+wex_setup_renew_home() {
+    local name=$1 home=$2 file own backup skel=${WEX_SKEL:-/etc/skel}
+    for file in "$skel"/.[!.]*; do
+        own=$home/${file##*/}
+        if [ -f "$file" ] && [ -s "$file" ] && [ ! -L "$own" ] && [ ! -s "$own" ]; then
+            runuser -u "$name" -- sh -c 'cat > "$1"' sh "$own" < "$file" || echo "warning: $own is empty, and could not be filled" >&2
+        fi
+    done
+    [ -d "$home/.wine" ] && [ ! -L "$home/.wine" ] || return 0
+    if backup=$(runuser -u "$name" -- bash -c "$(declare -f wex_prefix_aside)"'; wex_prefix_aside "$1"' bash "$home/.wine" < /dev/null); then
+        echo "The files of $name may be incomplete (a power failure?): the first logon makes the prefix again; this one is in $backup"
+    else
+        echo "warning: the prefix of $name may be incomplete, and could not be put aside: it is still $home/.wine" >&2
+    fi
+}
+
+# OOBE was interrupted while it made the accounts. oobe.exe notes each name before it has the account made (setup/accounts-begun): useradd
+# writes /etc/passwd first and the home folder after that, so such an account can be locked, without a home, or with half a Wine prefix.
+# What is missing is made here, and oobe.exe, which asks for the accounts again, completes the same account (its names, its kind, its
+# password). Nothing is removed: when the text mode left the file system intact, the home folder can be the one of the old system, with
+# the files of a person who takes the same name again.
+wex_setup_mend_begun() {
+    local list=${WEX_SETUP_ETC:-/etc/wineexplorer}/setup/accounts-begun name uid gid home
+    [ -f "$list" ] && [ ! -L "$list" ] || return 0
+    pwconv 2>/dev/null || true      # (an account without its line in the shadow file)
+    while IFS=: read -r name _; do
+        [[ "$name" =~ ^[a-z0-9_][a-z0-9_-]*$ ]] || continue
+        IFS=: read -r _ _ uid gid _ home _ < <(getent passwd "$name") || continue
+        # (the list is wexsetup's: never an account of the system, or one with another home)
+        [[ "$uid" =~ ^[0-9]+$ ]] && [ "$uid" -ge 1000 ] && [ "$uid" -lt 60000 ] && [ "$home" = "/home/$name" ] && [ ! -L "$home" ] || continue
+        echo "OOBE was interrupted while it made the account $name: it is completed now."
+        getent group "$gid" >/dev/null || groupadd -g "$gid" "$name" || true
+        if [ ! -e "$home" ]; then
+            mkhomedir_helper "$name" 0077 "${WEX_SKEL:-/etc/skel}" || echo "warning: $home could not be made" >&2
+        elif [ -d "$home" ]; then
+            chown -hR --from=0:0 "$uid:$gid" "$home" || true       # (what useradd had not handed over yet; never through a link)
+            wex_setup_renew_home "$name" "$home"
+        fi
+    done < "$list"
 }
 
 wex_setup_start_xorg() {

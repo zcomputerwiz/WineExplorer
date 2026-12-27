@@ -58,8 +58,9 @@ the runner had cleaned up).
 `setup-machine-root.sh` moves the template's `windows` folder into the machine root last, after the registry: without the folder everything before it is
 done again, with it everything before it is there. What it copies is on the disk (`sync -f`) before the source goes. In the second start session 0 can be
 starting beside the runner: `wex-setup.service` comes after it, and setup waits until it runs or does not run before it touches the registry (B81). `oobe` without the file `stage-oobe` is from an older `setup.exe` and means `machine`; any other content
-means `machine` when the template belongs to the machine root already, else `gui` (`wex_setup_stage`). Not covered: a cut while `oobe.exe` makes the
-accounts. An answer file's user whose account is there already gets a second one with a number. Not covered either: the file of a new account in
+means `machine` when the template belongs to the machine root already, else `gui` (`wex_setup_stage`). A cut while `oobe.exe` makes the
+accounts: it has noted each name before (`setup/accounts-begun`), `wex-oobe.sh` makes what is missing (home folder, group, template's files; a half prefix
+is put aside), and `oobe.exe` completes the same accounts. Nothing is removed. Not covered: the file of a new account in
 `/var/lib/AccountsService/users` (session and picture) can stay empty after a cut in the two seconds after `oobe.exe` was done; the logon works, with
 the defaults.
 

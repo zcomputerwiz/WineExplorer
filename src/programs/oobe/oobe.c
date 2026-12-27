@@ -36,6 +36,7 @@
 #include "oobe_catalog.h"
 #include "wexusername.h"
 #include "oobe_worker.h"
+#include "wexpatience.h"
 
 static OobeContext g_ctx;
 static HINSTANCE g_hInstance = NULL;
@@ -56,6 +57,26 @@ static void LogOobe(const char *msg)
     }
 }
 
+/* The accounts that this Setup has begun to make, a line "name:" for each, written before the account is made. Nobody has used them
+ * yet, so their names are free on the page. When Setup is interrupted, wex-oobe.sh mends them at the next start, and this
+ * program completes them. */
+#define BEGUN_FILE "Z:\\etc\\wineexplorer\\setup\\accounts-begun"
+
+static bool AccountBegun(const char *name)
+{
+    return wex_file_has_entry(BEGUN_FILE, name);
+}
+
+static bool NoteAccountBegun(const char *name)
+{
+    FILE *f = fopen(BEGUN_FILE, "a");
+    bool ok;
+
+    if (!f) return false;
+    ok = fprintf(f, "%s:\n", name) > 0 && !fflush(f) && !_commit(_fileno(f));
+    return !fclose(f) && ok;
+}
+
 /* The account's name is one of those already on the page, or of the system's. */
 static bool AccountNameTaken(const char *name, void *context)
 {
@@ -63,7 +84,7 @@ static bool AccountNameTaken(const char *name, void *context)
 
     for (i = 0; i < g_ctx.user_count; ++i)
         if (!strcmp(g_ctx.users[i].name, name)) return true;
-    return wex_system_name_taken(name);
+    return wex_system_name_taken(name) && !AccountBegun(name);
 }
 
 static void CheckUnattended(void)
@@ -157,11 +178,33 @@ static void CheckUnattended(void)
     LogOobe("Parsed unattended OOBE accounts.");
 }
 
-static void ProvisionUsers(void)
+/* One account, complete. The accounts service copies /etc/skel, with the template Wine prefix, before it answers, which can take
+ * longer than a call waits. */
+static DWORD ProvisionUser(const UserAccount *u, bool autologin)
+{
+    WexPatience patience = {0};
+    bool begun = AccountBegun(u->name);
+    DWORD err;
+
+    if (!begun && wex_system_name_taken(u->name)) return ERROR_USER_EXISTS;   /* somebody else's, made since the page */
+    if (!begun && !NoteAccountBegun(u->name)) return ERROR_WRITE_FAULT;
+    do {
+        err = WexUserCreate(u->name, u->real_name[0] ? u->real_name : u->name, u->is_admin ? 1 : 0, u->password, begun);
+        begun = true;
+    } while (wex_try_again(&patience, err));
+    if (err) return err;
+    memset(&patience, 0, sizeof(patience));
+    do err = WexUserSetSession(u->name, "wine-explorer", autologin); while (wex_try_again(&patience, err));
+    return err;
+}
+
+/* False: an account could not be completed, and the person wants to change something. Setup stays unfinished until all are. */
+static bool ProvisionUsers(HWND hwnd)
 {
     int i;
     bool autologin;
     char logmsg[256];
+    HCURSOR cursor = SetCursor(LoadCursorA(NULL, (LPCSTR)IDC_WAIT));
 
     LogOobe("Provisioning user accounts via AccountsService...");
 
@@ -177,6 +220,11 @@ static void ProvisionUsers(void)
         }
     }
 
+    /* Automatic logon only for a single account without a password (as XP did). AccountsService writes LightDM's setting; the
+     * session is WineExplorer for everyone. */
+    autologin = (g_ctx.user_count == 1 && g_ctx.users[0].password[0] == '\0');
+    LogOobe(autologin ? "Single account without a password: automatic logon." : "Automatic logon off.");
+
     for (i = 0; i < g_ctx.user_count; ++i) {
         UserAccount *u = &g_ctx.users[i];
         DWORD err;
@@ -184,24 +232,33 @@ static void ProvisionUsers(void)
         snprintf(logmsg, sizeof(logmsg), "Creating user '%s' (admin=%d)", u->name, u->is_admin);
         LogOobe(logmsg);
 
-        /* 1. CreateUser via AccountsService */
-        err = WexUserCreate(u->name, u->real_name[0] ? u->real_name : u->name, u->is_admin ? 1 : 0, u->password);
-        snprintf(logmsg, sizeof(logmsg), "WexUserCreate('%s') result: %lu", u->name, err);
+        while ((err = ProvisionUser(u, autologin))) {
+            WCHAR text[512];
+            char message[512];
+
+            snprintf(logmsg, sizeof(logmsg), "The account '%s' is not complete: error %lu", u->name, err);
+            LogOobe(logmsg);
+            snprintf(message, sizeof(message), "Setup could not finish the account for %s (error %lu).\n\n"
+                     "Click Retry to try again. Click Cancel to go back and change the name or the password.",
+                     u->real_name[0] ? u->real_name : u->name, err);
+            MultiByteToWideChar(CP_UTF8, 0, message, -1, text, ARRAYSIZE(text));
+            if (MessageBoxW(hwnd, text, L"Welcome", MB_RETRYCANCEL | MB_ICONERROR) != IDRETRY) {
+                SetCursor(cursor);
+                return false;
+            }
+            SetCursor(LoadCursorA(NULL, (LPCSTR)IDC_WAIT));
+        }
+        snprintf(logmsg, sizeof(logmsg), "The account '%s' is complete.", u->name);
         LogOobe(logmsg);
-
     }
-
-    /* 2. Automatic logon only for a single account without a password (as XP did).
-     * AccountsService writes LightDM's setting; the session is WineExplorer for everyone. /etc/skel (with the template Wine
-     * prefix) was copied into each home by CreateUser. */
-    autologin = (g_ctx.user_count == 1 && g_ctx.users[0].password[0] == '\0');
-    LogOobe(autologin ? "Single account without a password: automatic logon." : "Automatic logon off.");
     for (i = 0; i < g_ctx.user_count; ++i)
-        WexUserSetSession(g_ctx.users[i].name, "wine-explorer", autologin);
+        SecureZeroMemory(g_ctx.users[i].password, sizeof(g_ctx.users[i].password));
+    SetCursor(cursor);
 
     /* The files and rights of the installation, the stage file last, go with the runner (wex-oobe.sh). */
     g_ctx.provisioned = true;
     LogOobe("OOBE user provisioning completed.");
+    return true;
 }
 
 /* Background Window Procedure: Classic Windows XP Luna Blue */
@@ -1460,7 +1517,10 @@ static INT_PTR CALLBACK OobeFinishProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
                 SendMessageA(GetParent(hwnd), PSM_SETWIZBUTTONS, 0, (LPARAM)PSWIZB_FINISH);
                 return TRUE;
             } else if (pnmh->code == PSN_WIZFINISH) {
-                ProvisionUsers();
+                if (!ProvisionUsers(hwnd)) {   /* the wizard stays */
+                    SetWindowLongPtrA(hwnd, DWLP_MSGRESULT, TRUE);
+                    return TRUE;
+                }
             }
             break;
         }
@@ -1499,8 +1559,9 @@ static void ShowOobeWizard(HWND hParent)
 
     if (g_ctx.unattended && g_ctx.user_count > 0) {
         LogOobe("Unattended installation: provisioning configured users directly.");
-        ProvisionUsers();
-        return;
+        if (ProvisionUsers(hParent)) return;
+        LogOobe("The answer file's accounts could not be made: they have to be entered by hand.");
+        g_ctx.unattended = false;
     }
 
     memset(psp, 0, sizeof(psp));
