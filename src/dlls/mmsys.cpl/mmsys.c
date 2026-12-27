@@ -32,6 +32,7 @@
 #include <shellapi.h>
 #include <mmsystem.h>
 
+#include "wexhost.h"
 #include "resource.h"
 
 static HINSTANCE g_hInstance = NULL;
@@ -41,151 +42,21 @@ static HINSTANCE g_hInstance = NULL;
 #define STSERVICE_ALL    0x00000007
 #define SYSTRAY_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Applets\\SysTray"
 
-/* Helper to execute host command asynchronously */
-static void run_cmd_async(const char *cmd)
+#define WM_AUDIO_CHANGED (WM_APP + 1)   /* from wexhost: a device, a volume or the default device changed */
+#define MAX_DEVICES 32
+
+/* the devices that there are, at most MAX_DEVICES */
+static DWORD list_devices(DWORD kind, WEX_AUDIO_ITEM *items)
 {
-    STARTUPINFOA si = {0};
-    PROCESS_INFORMATION pi = {0};
-    char cmd_line[512];
+    DWORD count = 0, err = WexAudioList(kind, items, MAX_DEVICES, &count);
 
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
-
-    snprintf(cmd_line, sizeof(cmd_line), "sh -c \"%s\" 2>/dev/null", cmd);
-    if (CreateProcessA(NULL, cmd_line, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi))
-    {
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-    }
+    return err && err != ERROR_MORE_DATA ? 0 : min(count, MAX_DEVICES);
 }
 
-/* Helper to execute host command and capture output */
-static BOOL run_cmd_capture(const char *cmd, char *out_buf, DWORD max_len)
+static void device_name(const WEX_AUDIO_ITEM *item, WCHAR *buffer, int size)
 {
-    HANDLE hReadPipe, hWritePipe;
-    SECURITY_ATTRIBUTES sa;
-    STARTUPINFOA si;
-    PROCESS_INFORMATION pi;
-    char cmd_line[512];
-    DWORD bytes_read = 0;
-    BOOL success = FALSE;
-
-    if (!out_buf || max_len == 0) return FALSE;
-    out_buf[0] = '\0';
-
-    sa.nLength = sizeof(SECURITY_ATTRIBUTES);
-    sa.bInheritHandle = TRUE;
-    sa.lpSecurityDescriptor = NULL;
-
-    if (!CreatePipe(&hReadPipe, &hWritePipe, &sa, 0)) return FALSE;
-    SetHandleInformation(hReadPipe, HANDLE_FLAG_INHERIT, 0);
-
-    memset(&si, 0, sizeof(si));
-    si.cb = sizeof(si);
-    si.hStdError = hWritePipe;
-    si.hStdOutput = hWritePipe;
-    si.dwFlags |= STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
-
-    memset(&pi, 0, sizeof(pi));
-    snprintf(cmd_line, sizeof(cmd_line), "sh -c \"%s\"", cmd);
-
-    if (CreateProcessA(NULL, cmd_line, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi))
-    {
-        CloseHandle(hWritePipe);
-        hWritePipe = NULL;
-
-        if (WaitForSingleObject(pi.hProcess, 800) == WAIT_OBJECT_0)
-        {
-            ReadFile(hReadPipe, out_buf, max_len - 1, &bytes_read, NULL);
-            if (bytes_read > 0)
-            {
-                out_buf[bytes_read] = '\0';
-                success = TRUE;
-            }
-        }
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-    }
-
-    if (hWritePipe) CloseHandle(hWritePipe);
-    CloseHandle(hReadPipe);
-    return success;
-}
-
-static int get_audio_volume(BOOL *out_muted)
-{
-    char buf[256];
-    int vol = 75;
-    BOOL muted = FALSE;
-
-    /* Check PipeWire */
-    if (run_cmd_capture("wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null", buf, sizeof(buf)))
-    {
-        char *p = strstr(buf, "Volume:");
-        if (p)
-        {
-            float val = 0.0f;
-            if (sscanf(p + 7, "%f", &val) == 1)
-                vol = (int)(val * 100.0f + 0.5f);
-        }
-        muted = (strstr(buf, "[MUTED]") != NULL);
-    }
-    else if (run_cmd_capture("pactl get-sink-volume @DEFAULT_SINK@ 2>/dev/null", buf, sizeof(buf)))
-    {
-        char *pct = strchr(buf, '%');
-        if (pct)
-        {
-            char *p = pct - 1;
-            while (p > buf && (*p >= '0' && *p <= '9')) p--;
-            vol = atoi(p + 1);
-        }
-        if (run_cmd_capture("pactl get-sink-mute @DEFAULT_SINK@ 2>/dev/null", buf, sizeof(buf)))
-            muted = (strstr(buf, "yes") != NULL);
-    }
-    else
-    {
-        DWORD dwVol = 0;
-        if (waveOutGetVolume(0, &dwVol) == MMSYSERR_NOERROR)
-            vol = (int)((LOWORD(dwVol) * 100) / 0xFFFF);
-    }
-
-    if (vol < 0) vol = 0;
-    if (vol > 100) vol = 100;
-    if (out_muted) *out_muted = muted;
-    return vol;
-}
-
-static void set_audio_volume(int vol)
-{
-    char cmd[256];
-    if (vol < 0) vol = 0;
-    if (vol > 100) vol = 100;
-
-    snprintf(cmd, sizeof(cmd), "wpctl set-volume @DEFAULT_AUDIO_SINK@ %.2f 2>/dev/null || "
-                               "pactl set-sink-volume @DEFAULT_SINK@ %d%% 2>/dev/null || "
-                               "amixer sset Master %d%% 2>/dev/null",
-             (float)vol / 100.0f, vol, vol);
-    run_cmd_async(cmd);
-
-    {
-        DWORD raw = (vol * 0xFFFF) / 100;
-        waveOutSetVolume(0, MAKELONG(raw, raw));
-    }
-}
-
-static void set_audio_mute(BOOL mute)
-{
-    char cmd[256];
-    snprintf(cmd, sizeof(cmd), "wpctl set-mute @DEFAULT_AUDIO_SINK@ %d 2>/dev/null || "
-                               "pactl set-sink-mute @DEFAULT_SINK@ %d 2>/dev/null || "
-                               "amixer sset Master %s 2>/dev/null",
-             mute ? 1 : 0, mute ? 1 : 0, mute ? "mute" : "unmute");
-    run_cmd_async(cmd);
-
-    if (mute)
-        waveOutSetVolume(0, 0);
+    if (!MultiByteToWideChar(CP_UTF8, 0, item->description[0] ? item->description : item->name, -1, buffer, size))
+        buffer[size - 1] = 0;
 }
 
 static DWORD read_tray_services(void)
@@ -197,15 +68,34 @@ static DWORD read_tray_services(void)
     return services;
 }
 
-/* Page 1: Volume */
+/* Page 1: Volume, of the default playback device */
+static void show_volume(HWND hwnd)
+{
+    static const UINT controls[] = { IDC_VOL_SLIDER, IDC_VOL_MUTE, IDC_VOL_SYSTRAY, IDC_VOL_SPKR_VOL, IDC_VOL_SPKR_ADV };
+    static WEX_AUDIO_ITEM devices[MAX_DEVICES];
+    HWND slider = GetDlgItem(hwnd, IDC_VOL_SLIDER);
+    WCHAR name[256], old[256];
+    DWORD count = list_devices(WEX_AUDIO_PLAYBACK, devices), i;
+
+    for (i = 0; i < ARRAYSIZE(controls); i++) EnableWindow(GetDlgItem(hwnd, controls[i]), count != 0);
+    for (i = 0; i < count && !devices[i].is_default; i++) /* nothing */;
+    if (i == count) i = 0;
+    if (count) device_name(&devices[i], name, ARRAYSIZE(name));
+    else LoadStringW(g_hInstance, IDS_NO_AUDIO_DEVICE, name, ARRAYSIZE(name));
+    GetDlgItemTextW(hwnd, IDC_VOL_DEVICENAME, old, ARRAYSIZE(old));
+    if (wcscmp(old, name)) SetDlgItemTextW(hwnd, IDC_VOL_DEVICENAME, name);
+    if (GetCapture() == slider) return;   /* the user is moving it */
+    SendMessageW(slider, TBM_SETPOS, TRUE, count ? devices[i].volume : 0);
+    CheckDlgButton(hwnd, IDC_VOL_MUTE, count && devices[i].mute ? BST_CHECKED : BST_UNCHECKED);
+}
+
 static INT_PTR CALLBACK VolumePageProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     switch (msg)
     {
     case WM_INITDIALOG:
     {
-        BOOL muted = FALSE;
-        int vol = get_audio_volume(&muted);
+        HWND hName = GetDlgItem(hwnd, IDC_VOL_DEVICENAME);
         HWND hSlider = GetDlgItem(hwnd, IDC_VOL_SLIDER);
         HWND hSetup = GetDlgItem(hwnd, IDC_VOL_SPKR_SETUP);
 
@@ -213,10 +103,11 @@ static INT_PTR CALLBACK VolumePageProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
         {
             SendMessageW(hSlider, TBM_SETRANGE, TRUE, MAKELPARAM(0, 100));
             SendMessageW(hSlider, TBM_SETPAGESIZE, 0, 10);
-            SendMessageW(hSlider, TBM_SETPOS, TRUE, vol);
         }
-
-        CheckDlgButton(hwnd, IDC_VOL_MUTE, muted ? BST_CHECKED : BST_UNCHECKED);
+        /* a device may have an & in its name */
+        SetWindowLongW(hName, GWL_STYLE, GetWindowLongW(hName, GWL_STYLE) | SS_NOPREFIX);
+        WexHostSubscribe(hwnd, WM_AUDIO_CHANGED, WEX_HOST_CHANGE_AUDIO);
+        show_volume(hwnd);
 
         CheckDlgButton(hwnd, IDC_VOL_SYSTRAY, (read_tray_services() & STSERVICE_VOLUME) ? BST_CHECKED : BST_UNCHECKED);
 
@@ -234,13 +125,21 @@ static INT_PTR CALLBACK VolumePageProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
         return TRUE;
     }
 
+    case WM_AUDIO_CHANGED:
+        show_volume(hwnd);
+        return TRUE;
+
+    case WM_DESTROY:
+        WexHostUnsubscribe(hwnd);
+        break;
+
     case WM_HSCROLL:
     {
         HWND hSlider = GetDlgItem(hwnd, IDC_VOL_SLIDER);
         if (hSlider && (HWND)lparam == hSlider)
         {
-            int vol = (int)SendMessageW(hSlider, TBM_GETPOS, 0, 0);
-            set_audio_volume(vol);
+            WexAudioSetVolume(WEX_AUDIO_PLAYBACK, WEX_AUDIO_DEFAULT, (int)SendMessageW(hSlider, TBM_GETPOS, 0, 0),
+                              WEX_AUDIO_KEEP_BALANCE);
         }
         return TRUE;
     }
@@ -250,10 +149,7 @@ static INT_PTR CALLBACK VolumePageProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
         {
         case IDC_VOL_MUTE:
             if (HIWORD(wparam) == BN_CLICKED)
-            {
-                BOOL mute = (IsDlgButtonChecked(hwnd, IDC_VOL_MUTE) == BST_CHECKED);
-                set_audio_mute(mute);
-            }
+                WexAudioSetMute(WEX_AUDIO_PLAYBACK, WEX_AUDIO_DEFAULT, IsDlgButtonChecked(hwnd, IDC_VOL_MUTE) == BST_CHECKED);
             return TRUE;
 
         case IDC_VOL_SYSTRAY:
@@ -936,34 +832,104 @@ static INT_PTR CALLBACK SoundsPageProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
     return FALSE;
 }
 
-/* Page 3: Audio */
+/* Page 3: Audio. The default devices are the sound server's, which keeps them for the next session. */
+struct device_combo
+{
+    DWORD kind;
+    UINT id, volume_id;
+    WEX_AUDIO_ITEM items[MAX_DEVICES];
+    DWORD count;
+    char chosen[256];   /* the server's name of a device that the user chose and has not applied; empty: none */
+};
+static struct device_combo g_combos[] = { { WEX_AUDIO_PLAYBACK, IDC_AUD_PLAYBACK, IDC_AUD_VOL_PLAY },
+                                          { WEX_AUDIO_RECORDING, IDC_AUD_RECORD, IDC_AUD_VOL_REC } };
+
+/* the default devices as they are now, but for a choice that is not applied yet; the others may come and go meanwhile */
+static void show_devices(HWND hwnd, struct device_combo *combo)
+{
+    static WEX_AUDIO_ITEM items[MAX_DEVICES];
+    HWND box = GetDlgItem(hwnd, combo->id);
+    DWORD count = list_devices(combo->kind, items), i, j, same;
+    int sel = -1, chosen = -1;
+    WCHAR name[256], text[270];
+
+    for (i = 0; i < count && count == combo->count; i++)
+        if (strcmp(items[i].name, combo->items[i].name) || strcmp(items[i].description, combo->items[i].description)) break;
+    if (i < count || count != combo->count)
+    {
+        SendMessageW(box, CB_SHOWDROPDOWN, FALSE, 0);
+        SendMessageW(box, CB_RESETCONTENT, 0, 0);
+        for (i = 0; i < count; i++)
+        {
+            device_name(&items[i], name, ARRAYSIZE(name));
+            for (j = 0, same = 1; j < i; j++) same += !strcmp(items[j].description, items[i].description);
+            if (same > 1) swprintf(text, ARRAYSIZE(text), L"%u- %s", same, name);   /* two of a kind, as Windows tells them apart */
+            else lstrcpynW(text, name, ARRAYSIZE(text));
+            SendMessageW(box, CB_ADDSTRING, 0, (LPARAM)text);
+        }
+        EnableWindow(box, count != 0);
+        EnableWindow(GetDlgItem(hwnd, combo->volume_id), count != 0);
+    }
+    memcpy(combo->items, items, count * sizeof(*items));
+    combo->count = count;
+    for (i = 0; i < count; i++)
+    {
+        if (items[i].is_default) sel = i;
+        if (combo->chosen[0] && !strcmp(items[i].name, combo->chosen)) chosen = i;
+    }
+    if (chosen < 0) combo->chosen[0] = 0;   /* it has gone */
+    else sel = chosen;
+    if (!SendMessageW(box, CB_GETDROPPEDSTATE, 0, 0) && SendMessageW(box, CB_GETCURSEL, 0, 0) != sel)
+        SendMessageW(box, CB_SETCURSEL, sel, 0);
+}
+
+static void devices_changed(HWND hwnd)
+{
+    BOOL changed = g_combos[0].chosen[0] || g_combos[1].chosen[0];
+
+    SendMessageW(GetParent(hwnd), changed ? PSM_CHANGED : PSM_UNCHANGED, (WPARAM)hwnd, 0);
+}
+
+static void choose_device(HWND hwnd, struct device_combo *combo)
+{
+    int sel = SendDlgItemMessageW(hwnd, combo->id, CB_GETCURSEL, 0, 0);
+
+    if (sel < 0 || sel >= combo->count) return;
+    lstrcpynA(combo->chosen, combo->items[sel].is_default ? "" : combo->items[sel].name, ARRAYSIZE(combo->chosen));
+    devices_changed(hwnd);
+}
+
+static void apply_device(HWND hwnd, struct device_combo *combo)
+{
+    DWORD err = ERROR_NOT_FOUND, i;
+
+    if (!combo->chosen[0]) return;
+    for (i = 0; i < combo->count; i++)
+        if (!strcmp(combo->items[i].name, combo->chosen)) err = WexAudioSetDefault(combo->kind, combo->items[i].index);
+    combo->chosen[0] = 0;
+    if (err) show_devices(hwnd, combo);   /* otherwise the server tells of the change */
+}
+
 static INT_PTR CALLBACK AudioPageProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     switch (msg)
     {
     case WM_INITDIALOG:
     {
-        HWND hPlay = GetDlgItem(hwnd, IDC_AUD_PLAYBACK);
-        HWND hRec = GetDlgItem(hwnd, IDC_AUD_RECORD);
         HWND hMidi = GetDlgItem(hwnd, IDC_AUD_MIDI);
 
         UINT i, n;
 
-        /* Real devices as reported by winmm; an empty list means the host has none */
-        n = waveOutGetNumDevs();
-        for (i = 0; hPlay && i < n; i++)
+        for (i = 0; i < ARRAYSIZE(g_combos); i++)
         {
-            WAVEOUTCAPSW caps;
-            if (waveOutGetDevCapsW(i, &caps, sizeof(caps)) == MMSYSERR_NOERROR)
-                SendMessageW(hPlay, CB_ADDSTRING, 0, (LPARAM)caps.szPname);
+            /* gray until there is a device */
+            EnableWindow(GetDlgItem(hwnd, g_combos[i].id), FALSE);
+            EnableWindow(GetDlgItem(hwnd, g_combos[i].volume_id), FALSE);
+            g_combos[i].count = 0;
+            g_combos[i].chosen[0] = 0;
+            show_devices(hwnd, &g_combos[i]);
         }
-        n = waveInGetNumDevs();
-        for (i = 0; hRec && i < n; i++)
-        {
-            WAVEINCAPSW caps;
-            if (waveInGetDevCapsW(i, &caps, sizeof(caps)) == MMSYSERR_NOERROR)
-                SendMessageW(hRec, CB_ADDSTRING, 0, (LPARAM)caps.szPname);
-        }
+        WexHostSubscribe(hwnd, WM_AUDIO_CHANGED, WEX_HOST_CHANGE_AUDIO);
         n = midiOutGetNumDevs();
         for (i = 0; hMidi && i < n; i++)
         {
@@ -971,19 +937,46 @@ static INT_PTR CALLBACK AudioPageProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM
             if (midiOutGetDevCapsW(i, &caps, sizeof(caps)) == MMSYSERR_NOERROR)
                 SendMessageW(hMidi, CB_ADDSTRING, 0, (LPARAM)caps.szPname);
         }
-        if (hPlay) SendMessageW(hPlay, CB_SETCURSEL, 0, 0);
-        if (hRec) SendMessageW(hRec, CB_SETCURSEL, 0, 0);
         if (hMidi) SendMessageW(hMidi, CB_SETCURSEL, 0, 0);
         return TRUE;
     }
 
+    case WM_AUDIO_CHANGED:
+    {
+        BOOL chosen = g_combos[0].chosen[0] || g_combos[1].chosen[0];
+
+        show_devices(hwnd, &g_combos[0]);
+        show_devices(hwnd, &g_combos[1]);
+        if (chosen) devices_changed(hwnd);
+        return TRUE;
+    }
+
+    case WM_DESTROY:
+        WexHostUnsubscribe(hwnd);
+        break;
+
     case WM_COMMAND:
-        if (LOWORD(wparam) == IDC_AUD_VOL_PLAY || LOWORD(wparam) == IDC_AUD_VOL_REC)
+        switch (LOWORD(wparam))
         {
-            ShellExecuteW(NULL, L"open", L"sndvol32.exe", NULL, NULL, SW_SHOWNORMAL);
+        case IDC_AUD_PLAYBACK:
+        case IDC_AUD_RECORD:
+            /* the end of the list too: Esc takes back what the arrow keys chose in it */
+            if (HIWORD(wparam) == CBN_SELCHANGE || HIWORD(wparam) == CBN_CLOSEUP)
+                choose_device(hwnd, &g_combos[LOWORD(wparam) == IDC_AUD_RECORD]);
+            return TRUE;
+        case IDC_AUD_VOL_PLAY:
+        case IDC_AUD_VOL_REC:
+            ShellExecuteW(NULL, L"open", L"sndvol32.exe", LOWORD(wparam) == IDC_AUD_VOL_REC ? L"/r" : NULL, NULL, SW_SHOWNORMAL);
             return TRUE;
         }
         break;
+
+    case WM_NOTIFY:
+        if (((NMHDR *)lparam)->code != PSN_APPLY) break;
+        apply_device(hwnd, &g_combos[0]);
+        apply_device(hwnd, &g_combos[1]);
+        SetWindowLongPtrW(hwnd, DWLP_MSGRESULT, PSNRET_NOERROR);
+        return TRUE;
     }
     return FALSE;
 }
