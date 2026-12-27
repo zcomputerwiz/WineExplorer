@@ -8542,7 +8542,8 @@ except OSError:
     pass
 PY
 FAKEPID=$!
-for i in $(seq 1 50); do [ -S "$FAKE/session0" ] && break; sleep 0.1; done
+until_true 30 test -S "$FAKE/session0" ||
+    { touch "$FAKE/stop"; wait "$FAKEPID" 2>/dev/null || true; fail "T6.2: the fake session 0 socket did not appear ($FAKE/session0)"; }
 sed -i "s|^session0_socket=.*|session0_socket=$FAKE/session0|" "$CONF"
 run_as "$ADM" timeout 60 "$BUILD/wine" "$ROOT/probes/tierprobe64.exe" whoami >/dev/null 2>&1 || true  # may not start
 kill_servers
