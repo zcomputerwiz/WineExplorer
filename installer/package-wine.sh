@@ -60,17 +60,17 @@ compute_package_versions
 
 # /usr/lib/wineexplorer/release: which WineExplorer is installed, in the style of os-release. src/dlls/wexhost/release.c reads it
 # (WexReleaseGet) for whoever shows the version. RELEASE_STAGE becomes empty with the first release; only the owner decides that.
-# WEX_BUILD is the batch's number, set where the images are made; without it the file has no BUILD.
+# WEX_BUILD_NUMBER is the batch's number, set where the images are made; without it the file has no BUILD.
 RELEASE_STAGE="Preview"
-WEX_BUILD="${WEX_BUILD:-}"
-if [ -n "$WEX_BUILD" ] && [[ ! "$WEX_BUILD" =~ ^[0-9]{1,8}$ ]]; then
-    echo "ERROR: Invalid WEX_BUILD (digits only, at most 8): $WEX_BUILD" >&2
+WEX_BUILD_NUMBER="${WEX_BUILD_NUMBER:-}"
+if [ -n "$WEX_BUILD_NUMBER" ] && [[ ! "$WEX_BUILD_NUMBER" =~ ^[0-9]{1,8}$ ]]; then
+    echo "ERROR: Invalid WEX_BUILD_NUMBER (digits only, at most 8): $WEX_BUILD_NUMBER" >&2
     exit 1
 fi
 print_release()
 {
     printf 'NAME="WineExplorer"\nVERSION="%s"\nSTAGE="%s"\n' "$SESSION_VERSION_BASE" "$RELEASE_STAGE"
-    [ -z "$WEX_BUILD" ] || printf 'BUILD="%s"\n' "$WEX_BUILD"
+    [ -z "$WEX_BUILD_NUMBER" ] || printf 'BUILD="%s"\n' "$WEX_BUILD_NUMBER"
     printf 'PACKAGE_VERSION="%s"\n' "$SESSION_VERSION"
 }
 if [ "${1:-}" = "--print-release" ]; then

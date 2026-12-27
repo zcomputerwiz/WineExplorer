@@ -133,7 +133,7 @@ printf '%s\n' systemd-boot-efi systemd-ukify sbsigntool > "$WORK_DIR/config/pack
 # 2. Package Wine and session
 echo "=== Step 2: Packaging Wine and session ==="
 OUT_DIR="$WORK_DIR/config/packages.chroot" \
-    WEX_PACKAGE_VERSION_SUFFIX="${WEX_PACKAGE_VERSION_SUFFIX:-}" WEX_BUILD="${WEX_BUILD:-}" \
+    WEX_PACKAGE_VERSION_SUFFIX="${WEX_PACKAGE_VERSION_SUFFIX:-}" WEX_BUILD_NUMBER="${WEX_BUILD_NUMBER:-}" \
     "$SCRIPT_DIR/package-wine.sh"
 OUT_DIR="$WORK_DIR/config/packages.chroot" bash "$SCRIPT_DIR/package-wexcomp.sh"
 
