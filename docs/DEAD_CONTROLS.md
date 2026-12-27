@@ -10,7 +10,7 @@ shows a message or changes nothing. LOST: the value is saved and nobody reads it
 
 | Package | Findings | Branch | State |
 | --- | --- | --- | --- |
-| P1 shell: desktop menu, taskbar menu, Start menu | 1-20, 24-28 | `claude/dead-controls-shell` | done, batch 1275: wired or gray. Finding 27 is still kept and not used (`OPEN_STEPS.md` OS-136) |
+| P1 shell: desktop menu, taskbar menu, Start menu | 1-20, 24-28 | `claude/dead-controls-shell` | done, batch 1275: wired or gray. Finding 27 (new programs in the Start menu) works since `claude/highlight-new-programs` |
 | P2 Display, Mouse, Sounds, System | 54-87, 110-114 | `claude/dead-controls-applets` | done, batch 1275: wired or gray. 81 and 82 (default sound devices) are gray although the function exists (OS-135) |
 | P3 Volume Control, power and its tray menu | 29-53, 88-103 (81-82: the functions) | `claude/audio-power` | done, batch 1275; test `scripts/audio-power-check.sh` |
 | P4 network: connection properties (with item 2 of the milestone) | 104-109 | `claude/network-connections` | done, batch 1275 |

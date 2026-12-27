@@ -281,6 +281,7 @@ static struct
     HBITMAP bitmap;
     HICON icon;
     int x, y, size;
+    BOOL is_new;     /* of a newly installed program, or of a folder that has one */
 } g_menu_bitmaps[MAX_MENU_BITMAPS];
 static UINT g_menu_bitmap_count = 0;
 
@@ -308,8 +309,62 @@ static HBITMAP retain_menu_icon(HBITMAP bitmap, HICON icon, int x, int y, int si
     g_menu_bitmaps[g_menu_bitmap_count].icon = icon;
     g_menu_bitmaps[g_menu_bitmap_count].x = x;
     g_menu_bitmaps[g_menu_bitmap_count].y = y;
+    g_menu_bitmaps[g_menu_bitmap_count].is_new = FALSE;
     g_menu_bitmaps[g_menu_bitmap_count++].size = size;
     return bitmap;
+}
+
+/* ---- "Highlight newly installed programs" ---- */
+
+static START_SETTINGS g_start;
+static BOOL g_program_new[MAX_PROGRAM_ENTRIES];
+static int new_program_shown = -1;     /* any_new_program's answer, -1: not known */
+
+static void mark_menu_bitmap_new(ULONG_PTR bitmap)
+{
+    UINT i;
+    for (i = 0; bitmap && i < g_menu_bitmap_count; i++)
+        if ((ULONG_PTR)g_menu_bitmaps[i].bitmap == bitmap) g_menu_bitmaps[i].is_new = TRUE;
+}
+
+static BYTE mix_new_program(BYTE back, BYTE color)
+{
+    return (back * (100 - NEW_PROGRAM_PERCENT) + color * NEW_PROGRAM_PERCENT) / 100;
+}
+
+/* pale, over the color that is there, so that the text keeps its contrast on a dark menu too */
+static void fill_new_program(HDC hdc, const RECT *rc)
+{
+    HIGHCONTRASTW contrast = { sizeof(contrast) };
+    COLORREF back = GetPixel(hdc, rc->left + 1, (rc->top + rc->bottom) / 2);
+    HBRUSH brush;
+
+    if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) && (contrast.dwFlags & HCF_HIGHCONTRASTON))
+    {
+        FrameRect(hdc, rc, GetSysColorBrush(COLOR_WINDOWTEXT));
+        return;
+    }
+    if (back == CLR_INVALID) back = GetSysColor(COLOR_MENU);
+    brush = CreateSolidBrush(RGB(mix_new_program(GetRValue(back), GetRValue(NEW_PROGRAM_COLOR)),
+                                 mix_new_program(GetGValue(back), GetGValue(NEW_PROGRAM_COLOR)),
+                                 mix_new_program(GetBValue(back), GetBValue(NEW_PROGRAM_COLOR))));
+    FillRect(hdc, rc, brush);
+    DeleteObject(brush);
+}
+
+/* The menu asks for the picture after the background and before the text, with the origin at the row's corner. */
+static void fill_new_menu_row(const DRAWITEMSTRUCT *draw)
+{
+    HMENU menu = (HMENU)draw->hwndItem;
+    int i, count = GetMenuItemCount(menu);
+    MENUITEMINFOW item = { sizeof(item), MIIM_DATA };
+    RECT rc;
+
+    for (i = 0; i < count; i++)
+        if (GetMenuItemInfoW(menu, i, TRUE, &item) && item.dwItemData == draw->itemData) break;
+    if (i == count || !GetMenuItemRect(NULL, menu, i, &rc)) return;
+    OffsetRect(&rc, -rc.left, -rc.top);
+    fill_new_program(draw->hDC, &rc);
 }
 
 /* A normal menu bitmap uses Wine's legacy NOTSRCCOPY highlight. Draw just the
@@ -347,6 +402,7 @@ BOOL startmenu_view_menu_icon(UINT msg, LPARAM lp)
     {
         DRAWITEMSTRUCT *draw = (DRAWITEMSTRUCT *)lp;
         int top = draw->rcItem.top + (draw->rcItem.bottom - draw->rcItem.top - bitmap.bmHeight) / 2;
+        if (g_menu_bitmaps[i].is_new && !(draw->itemState & ODS_SELECTED)) fill_new_menu_row(draw);
         if (g_menu_bitmaps[i].icon)
             DrawIconEx(draw->hDC, draw->rcItem.left + g_menu_bitmaps[i].x, top + g_menu_bitmaps[i].y,
                        g_menu_bitmaps[i].icon, g_menu_bitmaps[i].size, g_menu_bitmaps[i].size, 0, NULL, DI_NORMAL);
@@ -1032,6 +1088,7 @@ struct file_menu_entry
     FILETIME time;
     size_t next;
     BOOL directory;
+    BOOL is_new;       /* a newly installed program */
 };
 
 struct file_menu_listing
@@ -1040,6 +1097,7 @@ struct file_menu_listing
     struct file_menu_entry *entries;
     size_t count, capacity;
     BOOL recent, seed, complete;
+    BOOL partial;      /* a folder in it could not be read */
 };
 
 static struct file_menu_slot
@@ -1062,6 +1120,7 @@ static void clear_file_menu_slot(struct file_menu_slot *slot)
     path_job_release(slot->job);
     free_file_menu_listing(slot->visible);
     memset(slot, 0, sizeof(*slot));
+    new_program_shown = -1;
 }
 
 static void queue_program_icons(void);
@@ -1139,7 +1198,8 @@ static BOOL scan_file_menu(struct file_menu_listing *listing, const WCHAR *path)
             lstrcpyW(listing->entries[i].path, full);
             listing->entries[i].time = fd.ftLastWriteTime;
             listing->entries[i].directory = directory;
-            if (directory) scan_file_menu(listing, full);
+            listing->entries[i].is_new = FALSE;
+            if (directory && !scan_file_menu(listing, full)) listing->partial = TRUE;
             listing->entries[i].next = listing->count;
         } while ((!listing->recent || listing->count < 64) && FindNextFileW(hFind, &fd));
         FindClose(hFind);
@@ -1150,6 +1210,22 @@ static BOOL scan_file_menu(struct file_menu_listing *listing, const WCHAR *path)
 static int compare_recent(const void *a, const void *b)
 {
     return CompareFileTime(&((const struct file_menu_entry *)b)->time, &((const struct file_menu_entry *)a)->time);
+}
+
+static void find_new_programs(struct file_menu_listing *listing)
+{
+    const WCHAR **paths = malloc(listing->count * sizeof(*paths));
+    BOOL *is_new = malloc(listing->count * sizeof(*is_new));
+    size_t i, count = 0;
+
+    if (paths && is_new)
+    {
+        for (i = 0; i < listing->count; i++) if (!listing->entries[i].directory) paths[count++] = listing->entries[i].path;
+        startprograms_find_new(listing->path, paths, count, !listing->partial, is_new);
+        for (i = count = 0; i < listing->count; i++) if (!listing->entries[i].directory) listing->entries[i].is_new = is_new[count++];
+    }
+    free(paths);
+    free(is_new);
 }
 
 static void read_file_menu(void *arg)
@@ -1165,6 +1241,7 @@ static void read_file_menu(void *arg)
             ensure_default_shortcuts(listing->path);
     }
     listing->complete = scan_file_menu(listing, listing->path);
+    if (listing->complete && !listing->recent) find_new_programs(listing);
     if (listing->recent && listing->count > 1)
         qsort(listing->entries, listing->count, sizeof(*listing->entries), compare_recent);
 }
@@ -1203,13 +1280,73 @@ static const struct file_menu_listing *collect_file_menu(struct file_menu_slot *
             free_file_menu_listing(slot->visible);
             slot->visible = slot->pending;
             path_job_take_context(slot->job);
-            if (!slot->visible->recent) prefetch_programs_again = TRUE;
+            if (!slot->visible->recent)
+            {
+                prefetch_programs_again = TRUE;
+                new_program_shown = -1;
+                if (g_startmenu_wnd) InvalidateRect(g_startmenu_wnd, NULL, FALSE);   /* "All Programs" may have something new */
+            }
         }
         path_job_release(slot->job);
         slot->job = NULL;
         slot->pending = NULL;
     }
     return slot->visible;
+}
+
+/* Does the menu show a newly installed program? As append_programs does it: the first MAX_PROGRAM_ENTRIES programs, and of two with
+ * the same place and name the first (a folder counts, too). Asked with every painting, so the answer is kept until something changes. */
+static BOOL any_new_program(void)
+{
+    struct { const WCHAR *text; size_t len; } *names;
+    size_t i, j, k, count = 0, programs = 0;
+
+    if (!g_start.notify_new_apps) return FALSE;
+    if (new_program_shown != -1) return new_program_shown;
+    new_program_shown = FALSE;
+    for (i = 0; i < ARRAY_SIZE(programs_slots); i++) if (programs_slots[i].visible) count += programs_slots[i].visible->count;
+    if (!count || !(names = malloc(count * sizeof(*names)))) return FALSE;
+    for (i = count = 0; i < ARRAY_SIZE(programs_slots); i++)
+        for (j = 0; programs_slots[i].visible && j < programs_slots[i].visible->count && programs < MAX_PROGRAM_ENTRIES; j++)
+        {
+            const struct file_menu_entry *entry = &programs_slots[i].visible->entries[j];
+            const WCHAR *name = entry->path + wcslen(programs_slots[i].visible->path);
+            size_t len = entry->directory ? wcslen(name) : PathFindExtensionW(name) - name;
+
+            for (k = 0; k < count; k++) if (names[k].len == len && !wcsnicmp(names[k].text, name, len)) break;
+            if (k < count) continue;
+            names[count].text = name;
+            names[count++].len = len;
+            if (!entry->directory) programs++;
+            if (entry->is_new) new_program_shown = TRUE;
+        }
+    free(names);
+    return new_program_shown;
+}
+
+/* The program is started: it is not new any more, nor is one with the same place and name in the other folder, which the menu
+ * does not show. */
+static void program_started(const WCHAR *path)
+{
+    unsigned int i;
+    size_t j, len;
+
+    for (i = 0; i < ARRAY_SIZE(programs_slots); i++)
+    {
+        len = wcslen(programs_slots[i].path);
+        if (len && !wcsnicmp(path, programs_slots[i].path, len) && path[len] == '\\') break;
+    }
+    if (i == ARRAY_SIZE(programs_slots)) return;
+    path += len;
+    for (i = 0; i < ARRAY_SIZE(programs_slots); i++)
+        for (j = 0; programs_slots[i].visible && j < programs_slots[i].visible->count; j++)
+        {
+            struct file_menu_entry *entry = &programs_slots[i].visible->entries[j];
+            if (!entry->is_new || wcsicmp(entry->path + wcslen(programs_slots[i].path), path)) continue;
+            entry->is_new = FALSE;
+            new_program_shown = -1;
+            startprograms_not_new(entry->path);
+        }
 }
 
 static int program_icon_size(void)
@@ -1293,6 +1430,7 @@ static void set_program_menu_icons(ULONGLONG until)
         g_program_bitmaps[i] = icon ? icon_to_menu_bitmap(icon, g_program_icon_size)
                                     : get_shell32_icon_bitmap(0, g_program_icon_size);
         if (!g_program_bitmaps[i]) continue;
+        if (g_program_new[i]) mark_menu_bitmap_new((ULONG_PTR)g_program_bitmaps[i]);
         item.hbmpItem = HBMMENU_CALLBACK;
         item.dwItemData = (ULONG_PTR)g_program_bitmaps[i];
         SetMenuItemInfoW(g_program_menus[i], 2000 + i, FALSE, &item);
@@ -1302,8 +1440,11 @@ static void set_program_menu_icons(ULONGLONG until)
     queue_program_icons();
 }
 
-static void append_programs(HMENU menu, const struct file_menu_entry *entries, size_t i, size_t end)
+/* returns whether the menu has a newly installed program */
+static BOOL append_programs(HMENU menu, const struct file_menu_entry *entries, size_t i, size_t end)
 {
+    BOOL is_new = FALSE;
+
     for (; i < end; i = entries[i].next)
     {
         const WCHAR *filename = PathFindFileNameW(entries[i].path);
@@ -1316,7 +1457,15 @@ static void append_programs(HMENU menu, const struct file_menu_entry *entries, s
                 if (!(sub = create_picture_menu())) continue;
                 append_menu_item_icon(menu, MF_POPUP, (UINT_PTR)sub, filename, get_shell32_icon_bitmap(20, g_program_icon_size));
             }
-            append_programs(sub, entries, i + 1, entries[i].next);
+            if (append_programs(sub, entries, i + 1, entries[i].next))
+            {
+                MENUITEMINFOW item = { sizeof(item), MIIM_DATA };
+                int pos = GetMenuItemCount(menu);
+
+                while (pos-- && GetSubMenu(menu, pos) != sub) ;
+                if (pos >= 0 && GetMenuItemInfoW(menu, pos, TRUE, &item)) mark_menu_bitmap_new(item.dwItemData);
+                is_new = TRUE;
+            }
         }
         else if (g_program_count < MAX_PROGRAM_ENTRIES)
         {
@@ -1327,10 +1476,13 @@ static void append_programs(HMENU menu, const struct file_menu_entry *entries, s
             lstrcpyW(g_program_paths[g_program_count], entries[i].path);
             g_program_times[g_program_count] = entries[i].time;
             g_program_menus[g_program_count] = menu;
+            g_program_new[g_program_count] = g_start.notify_new_apps && entries[i].is_new;
+            is_new |= g_program_new[g_program_count];
             find_program_icon(entries[i].path, entries[i].time, g_program_icon_size, TRUE);
             append_menu_item_icon(menu, MF_STRING, 2000 + g_program_count++, title, NULL);
         }
     }
+    return is_new;
 }
 
 static void start_programs_listing(void)
@@ -1814,7 +1966,6 @@ static void close_start_menu(void)
 }
 
 static BOOL g_classic_menu_tracking;
-static START_SETTINGS g_start;
 
 static HHOOK g_menu_hook;
 static BOOL g_menu_mouse_move;   /* the menu is handling a movement of the mouse */
@@ -1968,6 +2119,7 @@ static void show_classic_start_menu(HWND tray_hwnd, const RECT *btn_rect)
     if (GetMenuItemCount(hMenu) > 0) AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
 
     /* Cascading and Single Standard Items */
+    if (any_new_program()) mark_menu_bitmap_new((ULONG_PTR)bm_prog);
     append_menu_item_icon(hMenu, MF_POPUP, (UINT_PTR)hPrograms, L"&Programs", bm_prog);
     append_cascade(hMenu, hDocuments, L"&Documents", bm_doc);
     append_cascade(hMenu, hSettings, L"&Settings", bm_set);
@@ -2028,7 +2180,10 @@ static void show_classic_start_menu(HWND tray_hwnd, const RECT *btn_rect)
     free_menu_bitmaps();
 
     if (cmd >= 2000 && (cmd - 2000) < g_program_count)
+    {
+        program_started(g_program_paths[cmd - 2000]);
         ShellExecuteW(NULL, L"open", g_program_paths[cmd - 2000], NULL, NULL, SW_SHOWNORMAL);
+    }
     else if (cmd && !launch_linux_program(cmd, tray_hwnd))
         run_start_command(cmd, tray_hwnd);
 }
@@ -2774,6 +2929,7 @@ static void panel_paint(HDC hdc)
         {
             SIZE sz = {0};
             RECT arrow;
+            if (!hot && any_new_program()) fill_new_program(hdc, &rc);
             tr = rc; tr.left += 4;
             panel_text(hdc, tr, item->title, bold, text);
             if (!skin && theme && SUCCEEDED(GetThemePartSize(theme, hdc, SPP_MOREPROGRAMSARROW, hot ? SPS_HOT : SPS_NORMAL, NULL, TS_TRUE, &sz)))
@@ -2864,6 +3020,7 @@ static void show_programs_popup_menu(HWND parent, int x, int y)
 
         shortcut_target(g_program_paths[cmd - 2000], target);
         startprograms_count_launch(target[0] ? target : g_program_paths[cmd - 2000]);
+        program_started(g_program_paths[cmd - 2000]);
         ShellExecuteW(NULL, L"open", g_program_paths[cmd - 2000], NULL, NULL, SW_SHOWNORMAL);
         startmenu_view_hide();
     }
@@ -2951,6 +3108,7 @@ static void execute_startmenu_command(UINT cmd)
 
         shortcut_target(path, target);
         startprograms_count_launch(target[0] ? target : path);
+        program_started(path);
         ShellExecuteW(NULL, L"open", path, NULL, NULL, SW_SHOWNORMAL);
         return;
     }
