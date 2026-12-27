@@ -1,12 +1,15 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
-# setup-slow-check.sh: the first start (oobe.exe) on a slow computer, without a VM.
+# setup-slow-check.sh: GUI-mode Setup (setup.exe) and the first start (oobe.exe) on a slow computer, without a VM.
 #   late:    the accounts service answers CreateUser too late, and nothing until the account is made: the account is complete in the end
 #   refused: a password that cannot be set: a message, the installation is not finished; Retry finishes it
 #   change:  the same with Cancel: the wizard, where the same name is still free
 #   taken:   an account that is not Setup's own is left alone
 #   cut:     a useradd that was ended in the middle (a power cut), then what wex-oobe.sh does first: account and home are gone
+#   setup:   setup.exe's computer name, Administrator password and time zone: answers that come too late, then a refusal: a message,
+#            Retry for the one, Cancel for the other; and unattended, where it goes on without a question
+#   components: the components' coordinator starts after the page is there, and then loses ten answers during a download
 # In a mount namespace of its own (needs root) with copies of /etc and /home; accountsd-fake-bus.py stands in for AccountsService.
 # The passwords never appear in a log. Not covered: the real AccountsService and the restart itself (a whole installation).
 # W: the Wine build under test. OUT. BITS: "64 32" (default). LATE: seconds for "late" (default 4). A call really waits 120 s: with
@@ -50,7 +53,7 @@ begin() {   # begin CASE [ANSWERS]: a new stand-in, and the stage that text Setu
     CASE=$1; LOG=$OUT/$CASE.log
     kill $FAKEPID $BUSPID 2>/dev/null
     grep -v '^anna' "$OUT/etc/passwd" >"$OUT/p" && cat "$OUT/p" >/etc/passwd
-    rm -rf /etc/wineexplorer "$OUT/address" "$OUT/ready" "$LOG" /var/log/wineexplorer-oobe.log; mkdir -p $SETUP; echo oobe >$SETUP/stage
+    rm -rf /etc/wineexplorer "$OUT/address" "$OUT/ready" "$LOG" /var/log/wineexplorer-*.log; mkdir -p $SETUP; echo oobe >$SETUP/stage
     [ -z "$2" ] || printf '[WexOobe]\r\n%b' "$2" >$SETUP/unattend.sif
     dbus-daemon --session --nofork --print-address=1 >"$OUT/address" 2>/dev/null & BUSPID=$!
     till 40 '[ -s "$OUT/address" ]' || { echo "FAIL no bus"; exit 1; }
@@ -62,6 +65,7 @@ serve() {   # serve VARIABLE=VALUE...
 }
 oobe() { if [ "$BIT" = 64 ]; then OOBE='C:\windows\system32\oobe.exe'; else OOBE='C:\windows\syswow64\oobe.exe'; fi
          ./wine "$OOBE" >/dev/null 2>&1 & OOBEPID=$!; }
+setup_exe() { local dir=system32; [ "$BIT" = 64 ] || dir=syswow64; ./wine "C:\\windows\\$dir\\setup.exe" -newsetup >/dev/null 2>&1 & OOBEPID=$!; }
 drive() {   # drive WHAT STEP...
     local what=$1 got; shift
     got=$(timeout 300 ./wine "Z:$OUT/probe$BIT.exe" "${STEP_SECONDS:-20}" "$@" 2>/dev/null | tr -d '\r'); [ -z "$got" ] && pass "$CASE$BIT: $what" || bad "$CASE$BIT: $what: $got"
@@ -93,6 +97,29 @@ for BIT in ${BITS:-64 32}; do
 
     begin taken "$ANSWERS"; echo 'anna:x:50001:50001::/home/anna:/bin/sh' >>/etc/passwd; serve FAKE_EXTRA=anna:50001; oobe; finished
     is "taken$BIT: the other account is left alone" 'logged CreateUser "\"anna2\"" && ! grep -qF "\"user\": \"anna\"" "$LOG"'
+
+    begin components; serve; export WEX_OOBE_SOCKET=$OUT/coordinator.sock; oobe
+    drive "the page" click:12324 click:12324 click:12324 shows:"Review terms"; sleep 3
+    python3 "$SELF_DIR/oobe-fake-coordinator.py" "$WEX_OOBE_SOCKET" 10 & COORDPID=$!
+    drive "the list comes late" shows:"Fonts for the check"
+    drive "answers are lost during a download" click:1053 click:1083 shows:"Downloading packages: 50%"
+    kill $OOBEPID $COORDPID 2>/dev/null; ./server/wineserver -k; unset WEX_OOBE_SOCKET
+
+    begin setup; echo gui >$SETUP/stage
+    echo SetStaticHostname SetPassword SetTimezone >"$LOG.lost"; echo SetPassword SetTimezone >"$LOG.fail"; serve FAKE_EXTRA=root:0:admin
+    setup_exe
+    drive "the pages" click:12324 text:1010=Anna click:12324 text:1020=SLOWPC text:1021=$PASSWORD text:1022=$PASSWORD click:12324 click:12324 click:12324 click:12325 \
+        shows:"Setup could not set the Administrator password"
+    is "setup$BIT: Setup waits" '[ "$(cat $SETUP/stage)" = gui ] && [ ! -f $SETUP/stage-gui-done ]'
+    echo SetTimezone >"$LOG.fail"; drive "Retry, and Cancel for the time zone" box:4="the Administrator password" box:2="the time zone"
+    ended; is "setup$BIT: Setup is finished" '[ -f $SETUP/stage-gui-done ] && grep -q "^oobe" $SETUP/stage'
+    is "setup$BIT: the answers that were late" '[ "$(grep -c "\"lost\"" "$LOG")" = 3 ] && logged SetStaticHostname SLOWPC'
+    is "setup$BIT: the password is set, as a hash" 'logged SetPassword "\$6\$" && ! grep -rqF "$PASSWORD" "$LOG" /var/log /etc/wineexplorer'
+    is "setup$BIT: the log has the error" 'grep -q "the time zone could not be set" /var/log/wineexplorer-setup.log'
+
+    begin setup-unattended; echo gui >$SETUP/stage; echo SetTimezone >"$LOG.fail"; serve FAKE_EXTRA=root:0:admin
+    printf '[GuiUnattended]\r\nAdminPassword=%s\r\nTimeZone=Europe/Berlin\r\n' $PASSWORD >$SETUP/unattend.sif
+    setup_exe; ended; is "setup-unattended$BIT: Setup goes on" '[ -f $SETUP/stage-gui-done ] && logged SetPassword "\$6\$"'
 done
 
 # a real useradd in the private /etc and /home

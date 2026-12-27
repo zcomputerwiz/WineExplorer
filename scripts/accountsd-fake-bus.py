@@ -68,7 +68,19 @@ for n in filter(None, os.environ.get('FAKE_BLANK', '').split(',')):
 
 
 def injected(method):
-    """LOGFILE.fail lists the methods that fail now (F2); LOGFILE.slow makes SetRealName take 12 s (F6)"""
+    """LOGFILE.fail lists the methods that fail now (F2); LOGFILE.slow makes SetRealName take 12 s (F6). LOGFILE.lost lists methods
+    whose next call is not answered in time, once each."""
+    try:
+        with open(logfile + '.lost') as f:
+            lost = f.read().split()
+    except OSError:
+        lost = []
+    if method in lost:
+        lost.remove(method)
+        with open(logfile + '.lost', 'w') as f:
+            f.write(' '.join(lost))
+        log(op='lost', method=method)
+        raise dbus.exceptions.DBusException('too late', name='org.freedesktop.DBus.Error.NoReply')
     try:
         with open(logfile + '.fail') as f:
             if method in f.read().split():
@@ -333,8 +345,32 @@ class Systemd(dbus.service.Object):
         return dbus.ObjectPath('/org/freedesktop/systemd1/job/1')
 
 
+class Timedate(dbus.service.Object):
+    def __init__(self):
+        dbus.service.Object.__init__(self, bus, '/org/freedesktop/timedate1')
+
+    @dbus.service.method('org.freedesktop.timedate1', in_signature='sb')
+    def SetTimezone(self, zone, interactive):
+        injected('SetTimezone')
+        log(op='SetTimezone', value=str(zone))
+
+
+class Hostname(dbus.service.Object):
+    def __init__(self):
+        dbus.service.Object.__init__(self, bus, '/org/freedesktop/hostname1')
+
+    @dbus.service.method('org.freedesktop.hostname1', in_signature='sb')
+    def SetStaticHostname(self, name, interactive):
+        injected('SetStaticHostname')
+        log(op='SetStaticHostname', value=str(name))
+
+
+# (the last two for setup.exe, scripts/setup-slow-check.sh)
 names = [dbus.service.BusName(n, bus) for n in
-         ('org.freedesktop.Accounts', 'org.freedesktop.login1', 'org.freedesktop.systemd1')]
+         ('org.freedesktop.Accounts', 'org.freedesktop.login1', 'org.freedesktop.systemd1', 'org.freedesktop.timedate1',
+          'org.freedesktop.hostname1')]
+Timedate()
+Hostname()
 Accounts()
 Login()
 Session()
