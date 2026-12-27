@@ -11445,10 +11445,19 @@ for b in 64 32; do
         fail "s0_xsection: cannot build the probe ($b)"
 done
 X5P="$ROOT/probes/x5probe64.exe"
+X5HN=0
 x5_s0_hold()   # mode args...: a program in session 0 in the background (creates and holds)
 {
-    s0_wine "$X5P" "$@" >/dev/null 2>&1 &
-    sleep 4
+    local out pid
+    X5HN=$((X5HN + 1))
+    out="$ROOT/x5-hold-$X5HN.out"
+    rm -f "$out"
+    s0_wine "$X5P" "$@" >"$out" 2>&1 &
+    pid=$!
+    x5_hold_ready() { grep '^created=' "$out" >/dev/null 2>&1 || ! kill -0 "$pid" 2>/dev/null; }
+    until_true 30 x5_hold_ready || true
+    grep '^created=' "$out" >/dev/null 2>&1 ||
+        { cat "$out" >&2; kill "$pid" 2>/dev/null || true; fail "x5_s0_hold ($*): holder did not create its object"; }
 }
 x5_std()   # name mode args...: the standard user's program (64-bit unless X5B=32), PASS expected
 {
@@ -11600,13 +11609,19 @@ x5_elev x5_size_near_2_64_is_refused huge WexX5H
 # the creating uid's cap (256 sections, 1 GiB; the administrator holds none here): the 257th and an oversized one
 # give ERROR_NO_SYSTEM_RESOURCES, a closed one frees its place
 x5_elev x5_creators_cap_holds cap WexX5Q 256
-bprobe "$ADM" 64 runcmd "$X5CMD" "/c $(winpath "$EL/x5probe.exe") create WexX5E 65536 D:(A;;GA;;;SY)(A;;GA;;;BA) adminpat 20" \
-    0 >/dev/null 2>&1 &
+rm -f "$EL/x5-WexX5E.out"
+bprobe "$ADM" 64 runcmd "$X5CMD" "/c $(winpath "$EL/x5probe.exe") create WexX5E 65536 D:(A;;GA;;;SY)(A;;GA;;;BA) adminpat 60 > $(winpath "$EL/x5-WexX5E.out")" \
+    0 >"$ROOT/x5-WexX5E.bp" 2>&1 &
 X5EP=$!
-sleep 8
+x5_e_ready() { grep '^created=WexX5E' "$EL/x5-WexX5E.out" >/dev/null 2>&1 || ! kill -0 "$X5EP" 2>/dev/null; }
+until_true 30 x5_e_ready || true
+grep '^created=WexX5E' "$EL/x5-WexX5E.out" >/dev/null 2>&1 ||
+    { cat "$ROOT/x5-WexX5E.bp" "$EL/x5-WexX5E.out" >&2 2>/dev/null || true; fail "x5: WexX5E holder did not create its section"; }
 x5_s0 x5_session0_opens_the_admins_section open WexX5E read adminpat
-# only this probe: a bare wait also waited for el_up's WinSta0 holder, which sleeps 600 s until el_down ends it
+# end the holder now that the read is done (only this probe: a bare wait also waited for el_up's WinSta0 holder)
+pkill -f 'x5probe\.exe create WexX5E' 2>/dev/null || true
 wait "$X5EP" || true
+pkill -u "$S0U" -f 'x5probe64\.exe' 2>/dev/null || true
 el_clean
 el_down "$ADM"
 if [ -n "$X5IMGLINE" ]; then s0_wine reg add "$X5SVC" /v ImagePath /t "$X5IMGTYPE" /d "$X5IMG" /f >/dev/null
