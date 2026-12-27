@@ -210,7 +210,7 @@ if [[ " $PARTS " = *" card "* ]]; then
     cat >"$FAKE_CARD/switch" <<'EOC'
 #!/bin/bash
 # the devices of the card with another profile: those of the old one go, the new ones come
-old=$(cat "$FAKE_CARD/outport"); sleep 0.3
+echo "$1" >>"$FAKE_CARD/turned"; old=$(cat "$FAKE_CARD/outport"); sleep 0.3
 for i in $(LC_ALL=C pactl list short modules | awk '/name=card_/ { print $1 }'); do pactl unload-module $i; done
 sink=card_analog; [[ $1 != *hdmi* ]] || sink=card_hdmi
 pactl load-module module-null-sink sink_name=$sink sink_properties=device.description=$sink
@@ -227,7 +227,7 @@ EOC
     for CPL_RUNDLL in ${RUNDLLS:-'C:\windows\system32\rundll32.exe' 'C:\windows\syswow64\rundll32.exe'}; do
         case $CPL_RUNDLL in *syswow64*) BITS=32 ;; *) BITS=64 ;; esac; echo "-- card, $BITS bit"
         P=output:analog-stereo+input:analog-stereo; echo $P >"$FAKE_CARD/profile"; echo analog-output-speaker >"$FAKE_CARD/outport"
-        echo analog-input-mic >"$FAKE_CARD/inport"; : >"$FAKE_CARD/unplugged"; rm -f "$FAKE_CARD/screen"
+        echo analog-input-mic >"$FAKE_CARD/inport"; : >"$FAKE_CARD/unplugged"; rm -f "$FAKE_CARD"/{screen,stubborn,secret}
         "$FAKE_CARD/switch" $P >/dev/null; pactl set-default-sink card_analog; pactl set-default-source card_input
         (LD_PRELOAD="$OUT/fake-sound-card.so" ./wine "$CPL_RUNDLL" shell32.dll,Control_RunDLL mmsys.cpl >/dev/null 2>&1 &)
         till 80 '[ "$(hand window "$S")" = 1 ]' || quit "Sounds and Audio Devices does not open"
@@ -246,6 +246,12 @@ EOC
         items_are 1201 "Speakers|Headphones|HDMI / DisplayPort $A|Speakers $A|Headphones $A" "the speakers are still offered"
         plug analog-output-headphones; items_are 1201 "Speakers|Headphones|HDMI / DisplayPort $A|Speakers $A" "headphones pulled out: not in the list"
         plug ""; items_are 1201 "Speakers|Headphones|HDMI / DisplayPort $A|Speakers $A|Headphones $A" "and in again"
+        # the headphones do not come: after an error the card is what it was, and what plays is heard
+        : >"$FAKE_CARD/turned"; echo 1 >"$FAKE_CARD/stubborn"; hand choose "$S" 1201 "Headphones $A"; hand click "$S" 12321
+        till 40 '[ "$(wc -l <"$FAKE_CARD/turned")" = 2 ]'; same "a socket that does not come: tried, and turned back" "$(paste -sd " " "$FAKE_CARD/turned")" "$P output:hdmi-stereo+input:analog-stereo"
+        use_is sink profile "card_hdmi output:hdmi-stereo+input:analog-stereo" "the old device is the default one again"
+        till 24 '[ "$(player_sink)" = card_hdmi ]'; same "the program is heard again" "$(player_sink)" card_hdmi
+        chosen_is 1201 "HDMI / DisplayPort $A" "the list shows what is in use"; rm "$FAKE_CARD/stubborn"
         # both at once: the other profile makes the input anew as well
         hand choose "$S" 1201 "Headphones $A"; hand choose "$S" 1203 "Line In $A"; hand click "$S" 12321
         use_is sink profile "card_analog $P" "another profile and another input at once"; use_is sink outport "card_analog analog-output-headphones" "the headphones"
@@ -257,7 +263,9 @@ EOC
         echo "WEX 2412" >"$FAKE_CARD/screen"; plug ""; items_are 1201 "Speakers|Headphones|Speakers $A|Headphones $A|WEX 2412 $A" "a screen has its own name"
         # a choice that waits goes with its plug
         hand choose "$S" 1201 "WEX 2412 $A"; plug hdmi-output-0; chosen_is 1201 "Speakers $A" "a screen that is pulled out takes the choice along"
-        hand page "$S" 0; chosen_is 1001 "Speakers $A" "the Volume page"; hand click "$S" 2; till 24 '[ "$(hand window "$S")" = 0 ]'
+        hand page "$S" 0; chosen_is 1001 "Speakers $A" "the Volume page"
+        echo 1 >"$FAKE_CARD/secret"; plug hdmi-output-0; chosen_is 1001 card_analog "nothing is known of the card: the device is still there"
+        hand click "$S" 2; till 24 '[ "$(hand window "$S")" = 0 ]'
     done
     for i in $(pactl list short modules | awk '/name=card_/ { print $1 }'); do pactl unload-module $i; done; unset FAKE_CARD
     pactl set-default-sink speakers; pactl set-default-source tape; pactl set-sink-volume speakers 50%; pactl set-sink-volume headphones 30%

@@ -7,7 +7,8 @@
  *
  * Preloaded into Wine (LD_PRELOAD). libpulse gets a card "alsa_card.fake" more: speakers and headphones in one profile, HDMI in
  * another, a microphone and a line input in both. FAKE_CARD is a folder: "profile", "outport", "inport" have what is in use, "unplugged"
- * the ports with nothing in them. The devices themselves are real ones of the test's server: null sinks "card_analog", "card_hdmi" and
+ * the ports with nothing in them; while there is a file "stubborn" the card takes no other port; while there is "secret" the server tells
+ * nothing of the card. The devices themselves are real ones of the test's server: null sinks "card_analog", "card_hdmi" and
  * the source "card_input", which "$FAKE_CARD/switch PROFILE" makes and removes, as the server does with a real card. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -142,7 +143,11 @@ static void cards_cb( pa_context *c, const pa_server_info *unused, void *user )
     free( call );
 }
 
-static pa_operation *cards( pa_context *c, pa_card_info_cb_t cb, void *user ) { return real_server( c, cards_cb, new_call( cb, user ) ); }
+static pa_operation *cards( pa_context *c, pa_card_info_cb_t cb, void *user )
+{
+    char value[8];
+    return setting( "secret", value, sizeof(value) )[0] ? NULL : real_server( c, cards_cb, new_call( cb, user ) );
+}
 
 static void done_cb( pa_context *c, const pa_server_info *unused, void *user )
 {
@@ -164,7 +169,9 @@ static pa_operation *set_profile( pa_context *c, uint32_t index, const char *pro
 
 static pa_operation *set_sink_port( pa_context *c, uint32_t index, const char *port, pa_context_success_cb_t cb, void *user )
 {
-    set( "outport", port );
+    char value[64];
+
+    if (!setting( "stubborn", value, sizeof(value) )[0]) set( "outport", port );
     return real_server( c, done_cb, new_call( cb, user ) );
 }
 

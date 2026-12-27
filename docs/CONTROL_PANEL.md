@@ -71,7 +71,9 @@ names; Apply makes the chosen one the default, which the server keeps, and the p
 the same name get a number as on Windows ("2- Speakers"). A sound card has one profile at a time, and the server a device only for what that one has. The page also lists the
 card's other sockets where something is plugged in (`WEX_AUDIO_OTHER_PORTS`), named as on Windows 10 ("Headphones (Built-in Audio)"); choosing one turns the
 card to a profile that has it and keeps the microphone, and then to the socket. WirePlumber puts back the socket it remembers a moment after a change of
-the profile, so `audio.c` waits until the chosen one stays (about half a second). Why libpulse:
+the profile, so `audio.c` waits until the chosen one stays (about half a second); if it does not within three seconds, the card gets its old profile back. A
+Bluetooth headset is such a card too: choosing its microphone turns it to the telephone profile, and what it plays then sounds
+like a telephone (by the code; no headset was tried). Windows does much the same. Why libpulse:
 
 - PipeWire (`pipewire-pulse`) and PulseAudio both speak it, and `winepulse.drv` needs the library anyway, so there is no
   new dependency; the PipeWire library would leave PulseAudio out, and there is no D-Bus interface;
