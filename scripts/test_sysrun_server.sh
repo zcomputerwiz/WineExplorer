@@ -3549,8 +3549,14 @@ alpc_pair()   # name level mode(limited|elevated): runs the server as the limite
     el_clean; touch "$EL/approve.all"
     run_as "$ADM" cp "$ROOT/probes/alpcpair64.exe" "/home/$ADM/wexel/alpcpair.exe"
     : > "$out"
-    wine_as "$ADM" "$ROOT/probes/alpcpair64.exe" server "$name" 60 > "$out" 2>&1 & sp=$!
-    sleep 3
+    wine_as "$ADM" "$ROOT/probes/alpcpair64.exe" server "$name" 120 > "$out" 2>&1 & sp=$!
+    alpc_ready() { grep '^ready' "$out" >/dev/null 2>&1 || ! kill -0 "$sp" 2>/dev/null; }
+    until_true 30 alpc_ready || true
+    if ! grep '^ready' "$out" >/dev/null 2>&1; then
+        kill "$sp" 2>/dev/null || true; wait "$sp" 2>/dev/null || true
+        { echo "server not ready: "; tr -d '\r' < "$out" 2>/dev/null; } | tr '\n' ' ' > "$ROOT/alpc-skip"
+        return 1
+    fi
     if [ "$mode" = elevated ]; then
         bprobe "$ADM" 64 runcmd "$(winpath /home/$ADM/wexel/alpcpair.exe)" "client $name $level" 0 > "$cl" 2>&1 || rc=$?
         grep -q '^runcmd=PASS' "$cl" || rc=1
