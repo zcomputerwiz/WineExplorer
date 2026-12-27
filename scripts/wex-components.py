@@ -2784,8 +2784,13 @@ class MachineWine:
         """End what is left of an install. Without session 0 root's whole server; with it nothing is left to end:
         systemd ended the unit's programs with the unit."""
         if not self.session0:
-            self._server('-k', timeout=15, check=check)
-            self._server('-w', timeout=30, check=check)
+            # SIGINT: the server ends the programs and saves the registry. "-k" alone would kill it after 10 seconds
+            self._server('-k2', timeout=15, check=check)
+            try:
+                self._server('-w', timeout=300, check=check)
+            except subprocess.TimeoutExpired:
+                self._server('-k', timeout=30, check=False)
+                self._server('-w', timeout=30, check=check)
 
 
 WINE_LIBRARIES = Path('/usr/local/lib/wine')

@@ -2815,21 +2815,24 @@ class TestGreeter(TempDirTest):
         (bin_dir / "logger").write_text('#!/bin/sh\necho "logger $*" >> "$LOG"\n', encoding="ascii")
         (bin_dir / "logger").chmod(0o755)
         server = self.tmp / "wineserver"
-        # -w never ends until -k ran
+        # -w never ends until SERVER_ENDS ran
         server.write_text('#!/bin/sh\necho "wineserver $*" >> "$LOG"\n'
-                          'case "$1" in\n    -k) touch "$LOG.killed" ;;\n'
+                          'case "$1" in\n    $SERVER_ENDS) touch "$LOG.killed" ;;\n'
                           '    -w) while [ ! -e "$LOG.killed" ]; do sleep 0.2; done ;;\nesac\n', encoding="ascii")
         server.chmod(0o755)
         home = self.tmp / "lightdm"
         (home / ".wine").mkdir(parents=True)   # no user.reg: the prefix is updated (wineboot -u), then waited for
-        (self.tmp / "calls.log.killed").unlink(missing_ok=True)
-        status, calls = self.run_greeter("normal", home=home, extra_env={
-            "WEX_GREETER_SERVER_WAIT": "1", "PATH": f"{bin_dir}:{os.environ['PATH']}"})
-        self.assertTrue(calls[0].startswith("wine wineboot.exe -u"), calls)
-        self.assertEqual(calls[1], "wineserver -w", calls)
-        self.assertTrue(calls[2].startswith("logger -t wex-greeter") and "did not end within 1 s" in calls[2], calls)
-        self.assertEqual(calls[3:], ["wineserver -k", "wineserver -w",
-                                     "wine explorer.exe /desktop=Logon,1024x768 logonui.exe"], calls)
+        # it gets time to save the registry first (-k2 is SIGINT); wineserver -k, which kills after 10 s, only when that does not help
+        for ends, then in (("-k2", ["wineserver -k2", "wineserver -w"]),
+                           ("-k", ["wineserver -k2", "wineserver -w", "wineserver -k", "wineserver -w"])):
+            (self.tmp / "calls.log.killed").unlink(missing_ok=True)
+            (self.tmp / "calls.log").unlink(missing_ok=True)
+            status, calls = self.run_greeter("normal", home=home, extra_env={
+                "WEX_GREETER_SERVER_WAIT": "1", "SERVER_ENDS": ends, "PATH": f"{bin_dir}:{os.environ['PATH']}"})
+            self.assertTrue(calls[0].startswith("wine wineboot.exe -u"), calls)
+            self.assertEqual(calls[1], "wineserver -w", calls)
+            self.assertTrue(calls[2].startswith("logger -t wex-greeter") and "did not end within 1 s" in calls[2], calls)
+            self.assertEqual(calls[3:], then + ["wine explorer.exe /desktop=Logon,1024x768 logonui.exe"], calls)
 
     def test_the_logon_prefix_gets_luna_copied_in(self):
         """The logon prefix's C:\\windows is its own, without the themes the machine root has (seen on the VM,

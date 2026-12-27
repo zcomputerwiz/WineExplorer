@@ -339,6 +339,14 @@ wex_sysrun_conf_cut_off() {
         }'
 }
 
+# wex_end_wineserver SERVER [SECONDS]: ends the Wine of WINEPREFIX and waits until its server has saved the registry and is gone. Not with
+# "wineserver -k": that kills a server that is still there after 10.5 seconds, saved or not, and on a slow disk a save has taken 30.
+# Status 1: it is still there after SECONDS (5 minutes).
+wex_end_wineserver() {
+    "$1" -k2 2>/dev/null || true   # SIGINT; there may be no server
+    timeout -k 2 "${2:-300}" "$1" -w
+}
+
 # wex_sysrun_conf_decide READER FILE: what setup does with the old sysrun.conf. "rebuild": it was cut off, also at the end of a line, where
 # the rest is a valid file for READER (wex-is-admin), which then answers "sudo" for a line that is gone. "keep GROUP": it is whole.
 # Status 1: refused.
