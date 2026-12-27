@@ -203,6 +203,10 @@ int main(void)
             q.dashCap = k; q.dashOffset = j ? 3 : 0; ID2D1Factory_CreateStrokeStyle(factory, &q, d31, 2, &c);
             sprintf(name, "closed 3-1 o%d %s end", j ? 3 : 0, caps[k]); show(name, G(p), 2, c, NULL, corner, 6);
         }
+        /* one dash exactly as long as the closed figure (40 with a width of 2), and one a little longer */
+        { static const float exact[] = {20, 1}, longer[] = {20.5f, 1}; q.dashOffset = 0;
+          for (k = 0; k < 2; k++) { q.dashCap = k; ID2D1Factory_CreateStrokeStyle(factory, &q, exact, 2, &c); sprintf(name, "whole exactly %s", caps[k]); show(name, G(p), 2, c, NULL, corner, 6);
+            ID2D1Factory_CreateStrokeStyle(factory, &q, longer, 2, &c); sprintf(name, "whole and longer %s", caps[k]); show(name, G(p), 2, c, NULL, corner, 6); } }
     }
     ID2D1Factory_CreatePathGeometry(factory, &p); show("path not closed", G(p), 2, NULL, NULL, NULL, 0);
     return 0;

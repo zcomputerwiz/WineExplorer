@@ -135,4 +135,8 @@ closed 3-1 o0 round end    hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 ope
 closed 3-1 o3 round end    hr 00000000 close 00000000 mode 1 fig 7 (hollow 0 open 7) lines 28 bez 24 flags 0 | -1.00 -1.00 11.00 11.00 | area 75.61 | in 011101 | from 0.00,1.00
 closed 3-1 o0 triangle end hr 00000000 close 00000000 mode 1 fig 6 (hollow 0 open 6) lines 46 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 70.00 | in 011011 | from 0.00,1.00
 closed 3-1 o3 triangle end hr 00000000 close 00000000 mode 1 fig 7 (hollow 0 open 7) lines 52 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 70.00 | in 011101 | from 0.00,1.00
+whole exactly flat         hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 24 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 79.00 | in 001111 | from 0.00,1.00
+whole and longer flat      hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 26 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 80.00 | in 111111 | from 0.00,1.00
+whole exactly square       hr 00000000 close 00000000 mode 1 fig 2 (hollow 0 open 2) lines 30 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 80.00 | in 111111 | from 0.00,1.00
+whole and longer square    hr 00000000 close 00000000 mode 1 fig 1 (hollow 0 open 1) lines 26 bez 0 flags 0 | -1.00 -1.00 11.00 11.00 | area 80.00 | in 111111 | from 0.00,1.00
 path not closed            hr 88990001 close 00000000 mode 0 fig 0 (hollow 0 open 0) lines 0 bez 0 flags 0 | inf inf 340282346638528859811704183484516925440.00 340282346638528859811704183484516925440.00 | area 0.00
