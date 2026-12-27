@@ -256,6 +256,23 @@ class UwpXamlTests(unittest.TestCase):
         self.assertTrue(calls and calls[0][0] == 'import')
         self.assertEqual(list((self.machine / c.UWP_XAML_ROOT).iterdir()), [])
 
+    def test_rollback_goes_on_with_the_second_view(self):
+        self.unpack(archive(self.root / 'a.zip'))
+        calls = []
+        Wine = self.fake_wine(calls)
+        real_import = Wine.import_file
+
+        def import_file(wine, path):
+            if 'Wow6432Node' not in Path(path).read_text(encoding='utf-8'):
+                raise c.subprocess.CalledProcessError(1, 'reg.exe')
+            real_import(wine, path)
+        Wine.import_file = import_file
+        c.uwp_xaml_rollback(self.machine, 'x64', CLASSES, Wine())
+        deleted, paths = self.deleted_keys(calls)
+        self.assertEqual(sorted(deleted), sorted(('Wow6432Node', n) for n in CLASSES))
+        self.assertEqual(paths, ['Wow6432Node'])
+        self.assertEqual(list((self.machine / c.UWP_XAML_ROOT).iterdir()), [])
+
     def test_previous_classes_from_receipt(self):
         receipts = self.root / 'receipts'
         receipts.mkdir()
