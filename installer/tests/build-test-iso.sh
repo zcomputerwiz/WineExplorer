@@ -10,11 +10,14 @@
 # the working tree's edits and its own `wine` checkout are never used:
 #   1. git archive of REV, synced into the build clone /root/WineExplorer (WEX_BUILD_CLONE);
 #   2. the clone's wine at REV's gitlink (fetched from the checkout's .git/modules/wine), assembled
-#      (scripts/assemble.sh), configured with the build's own options and built (WoW64, build/wow64), unless the
+#      (scripts/assemble.sh), configured with installer/configure-wine.sh and built (WoW64, build/wow64), unless the
 #      last build was of the same Wine commit and the same assembled sources (src/, scripts/assemble.*): then the
-#      build is kept as it is, which saves about 17 minutes (WEX_FORCE_WINE_BUILD=1 builds anyway);
+#      build is kept as it is, which saves about 17 minutes (WEX_FORCE_WINE_BUILD=1 builds anyway). A build that another
+#      configure-wine.sh configured, or none, is deleted first: make does not compile again for other flags.
+#      WEX_FORCE_WINE_BUILD=clean builds from nothing, for an image whose packages others can check (OS-154: a DLL that
+#      make finds up to date keeps the time of the older commit);
 #   3. wexcomp and vintner at REV's gitlinks; installer/build-iso.sh --clean.
-# The clone must have been set up once (build/wow64 configured: docs/TOOLING.md, wexbuild). The last line is
+# The clone must have been set up once (a git clone in its wine folder: docs/TOOLING.md, wexbuild). The last line is
 # "ISO DONE" when the ISO is in place.
 set -uo pipefail
 export DEBIAN_FRONTEND=noninteractive
@@ -30,7 +33,7 @@ STAMP=$DST/build/wow64/.wex-test-iso-stamp
 G=(git -c safe.directory='*')
 W=(git -c safe.directory='*' -C "$DST/wine")
 
-[ -d "$DST/build/wow64" ] || { echo "no $DST/build/wow64: set up the build clone first (docs/TOOLING.md)"; exit 1; }
+[ -e "$DST/wine/.git" ] || { echo "no Wine repository in $DST/wine: set up the build clone first (docs/TOOLING.md)"; exit 1; }
 rev_of() { "${G[@]}" -C "$REPO" rev-parse "$REV:$1"; }
 WEX_REV=$("${G[@]}" -C "$REPO" rev-parse "$REV^{commit}") || { echo "cannot resolve $REV"; exit 1; }
 WEX_COMMIT_TIME=$(TZ=UTC "${G[@]}" -C "$REPO" log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S "$WEX_REV") || { echo "cannot read commit time of $REV"; exit 1; }
@@ -49,7 +52,15 @@ rsync -rlpgoD --checksum --delete --exclude=/.git --exclude=/wine --exclude=/bui
     --exclude=/installer/live-build/config/packages.chroot --exclude='*.iso' --exclude='*.vdi' "$EXPORT/" "$DST/" || exit 1
 
 echo "=== $(date +%T) wine"
-if [ "${WEX_FORCE_WINE_BUILD:-0}" != 1 ] && [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$INPUTS" ] \
+# a commit from before configure-wine.sh is configured with this checkout's
+[ -f "$DST/installer/configure-wine.sh" ] || cp "$REPO/installer/configure-wine.sh" "$DST/installer/" || exit 1
+CONFIGURED=$DST/build/wow64/.wex-configured
+SETUP=$(sha256sum < "$DST/installer/configure-wine.sh") || exit 1
+if [ -e "$DST/build/wow64" ] && { [ "${WEX_FORCE_WINE_BUILD:-0}" = clean ] || [ "$(cat "$CONFIGURED" 2>/dev/null)" != "$SETUP" ]; }; then
+    echo "wine: from nothing (WEX_FORCE_WINE_BUILD=clean, or not configured by this configure-wine.sh)"
+    rm -rf "${DST:?}/build/wow64"
+fi
+if [ "${WEX_FORCE_WINE_BUILD:-0}" = 0 ] && [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$INPUTS" ] \
         && [ "$("${W[@]}" rev-parse HEAD)" = "$WREV" ]; then
     echo "wine: the build of $WREV with these sources is current; not rebuilt"
 else
@@ -66,9 +77,10 @@ else
     rm -rf "$DST/build/assembly-stock"
     bash "$DST/scripts/assemble.sh" "$DST/wine" > /root/assemble-test-iso.log 2>&1 \
         || { tail -n 30 /root/assemble-test-iso.log; exit 1; }
-    cd "$DST/build/wow64" || exit 1
-    { ./config.status --recheck && ./config.status; } > /root/configure-test-iso.log 2>&1 \
+    bash "$DST/installer/configure-wine.sh" > /root/configure-test-iso.log 2>&1 \
         || { tail -n 30 /root/configure-test-iso.log; exit 1; }
+    echo "$SETUP" > "$CONFIGURED"
+    cd "$DST/build/wow64" || exit 1
     start=$(date +%s)
     bash "$REPO/scripts/lab/wex-make.sh" -j"$(nproc)" > /root/make-test-iso.log 2>&1 \
         || { grep -E 'error:|Error [0-9]' /root/make-test-iso.log | head -n 30; exit 1; }

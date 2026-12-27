@@ -25,6 +25,12 @@ build=$(pwd -P)
 source=$(realpath --relative-to="$build" "$ROOT/wine")      # as the compilers see it
 case "$build$ROOT" in *[[:space:]=]*) echo "a folder with a space or = cannot be mapped: $build" >&2; exit 1 ;; esac
 
+# make does not compile again for other flags: what is there would stay as it is
+if [ -f Makefile ] && ! grep '^i386_CFLAGS = ' Makefile | grep -qF -- "-ffile-prefix-map=$build=/usr/src/"; then
+    echo "$build is configured otherwise, or was moved: delete it first" >&2
+    exit 1
+fi
+
 map="-ffile-prefix-map=$build=/usr/src/wineexplorer/build/wow64 -ffile-prefix-map=$source=/usr/src/wineexplorer/wine"
 export CFLAGS="${CFLAGS:--g -O2} $map" CXXFLAGS="${CXXFLAGS:--g -O2} $map" CROSSCFLAGS="${CROSSCFLAGS:--g -O2} $map"
 # (not with exec, which makes the name absolute, and the sources' folder with it)

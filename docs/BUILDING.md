@@ -43,7 +43,8 @@ under ignored build/vm-sync. Private resource routing uses the local-only
 WineExplorer-local repository; public builds never apply that overlay.
 
 A build for the packages is configured with `installer/configure-wine.sh`, so that it is the same in every folder: the same
-commit then gives the same packages, and anybody can compare ours with their own. From the project root:
+commit then gives the same packages, and anybody can compare ours with their own. `package-wine.sh` takes no other build
+(`WEX_ANY_CONFIGURE=1` for packages that only you use). `configure` as above is for development. From the project root:
 
 ```bash
 bash installer/configure-wine.sh

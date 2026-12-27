@@ -82,7 +82,8 @@ scripts/accountsd-fake-bus.py           py:scripts/test_accountsd.py
 # protected data and the password (docs/DPAPI_SECRETS.md 4.9.11); its lab tests (test-pam.sh, test-recover.sh, wex-bkrp's) are run by hand
 # (packages that are the same when built twice: installer/tests/test-packages-twice.sh, by hand, with a Wine build;
 # Wine itself: installer/tests/test-wine-twice.sh, by hand, 45 minutes)
-installer/package-*.sh                  py:scripts/test_package_versions.py,py:scripts/test_safemode.py,sh:scripts/test_protect_package.sh,chain
+installer/package-*.sh                  py:scripts/test_package_versions.py,py:scripts/test_safemode.py,sh:scripts/test_protect_package.sh,chain,sh:scripts/refactor/check-package-source.sh
+scripts/refactor/check-package-source.sh sh:scripts/refactor/check-package-source.sh
 installer/configure-wine.sh             py:scripts/test_package_versions.py
 scripts/test_package_versions.py        py:scripts/test_package_versions.py
 installer/stage-protect.sh              sh:scripts/test_protect_package.sh

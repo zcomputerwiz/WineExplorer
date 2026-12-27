@@ -278,6 +278,11 @@ class TestPackageVersions(unittest.TestCase):
                         f"-ffile-prefix-map={source}=/usr/src/wineexplorer/wine")
                 self.assertEqual(flags, [f"-g -O2 {maps}", f"-O1 {maps}", f"-g -O2 {maps}"])
             self.assertNotEqual(run(str(root / "a folder")).returncode, 0)      # a space would end the flag
+            makefile = root / "build" / "wow64" / "Makefile"
+            build = run().stdout.splitlines()[0]
+            for flags, status in (("-g -O2", 1), (f"-g -O2 -ffile-prefix-map={build}=/usr/src/wineexplorer/build/wow64", 0)):
+                makefile.write_bytes(f"i386_CFLAGS = {flags}\n".encode())      # make would keep what is compiled with other flags
+                self.assertEqual(run().returncode, status, flags)
 
     def test_git_worktree_dot_git_file(self):
         with tempfile.TemporaryDirectory() as tmp:
