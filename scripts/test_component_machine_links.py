@@ -6,15 +6,18 @@ against a machine group that swaps names while root works: planted links, links 
 or font file, FIFOs in the place of a verified file. Nothing outside the machine root may be read into it, changed or
 waited on. Synthetic fixtures under /run (the installed Wine's directories must be root's up to /); no Wine, no
 network. Run as root."""
+import grp
 import hashlib
 import importlib.util
 import os
 from pathlib import Path
+import pwd
 import shutil
 import signal
 import stat
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -262,7 +265,6 @@ class MachineLinkTests(unittest.TestCase):
                 fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
                 try:
                     c.restore_system_entry(fd, 'restored.dll', backup, self.machine.stat().st_gid)
-                    c.machine_symlink(fd, 'link.dll', '/usr/local/lib/wine/x')
                     os.close(c.machine_open_dir(fd, 'made', self.machine.stat().st_gid, create=True))
                 finally:
                     os.close(fd)
@@ -274,6 +276,47 @@ class MachineLinkTests(unittest.TestCase):
                     self.assertEqual(entry.lstat().st_uid, expected, entry)
                 shutil.rmtree(staged)
                 (target.parent / 'made').rmdir()
+
+    def test_builtin_that_the_installer_wrote_in_place_gets_the_owner_of_the_tree(self):
+        good = self.libraries / 'x86_64-windows/good.dll'
+        good.write_bytes(pe(0x8664))
+        link = self.windows / 'system32/good.dll'
+        link.symlink_to(good)
+        wine = FakeWine()
+        wine.file_owner = 65533
+        with patch.object(c, 'machine_tree_owner', lambda: 65534), c.protect_builtins(self.machine, wine, self.libraries):
+            self.assertEqual(link.lstat().st_uid, 65533)
+            with link.open('r+b') as file:
+                file.write(pe(0x8664, 512))
+        self.assertEqual((link.is_symlink(), link.lstat().st_uid, link.read_bytes()), (False, 65534, pe(0x8664, 512)))
+
+    def test_staged_tree_has_the_access_lists_of_setups_pass(self):
+        """What setup-machine-root.sh's own pass makes of a folder of root's, beside a published one (B411)."""
+        setup = Path(__file__).with_name('setup-machine-root.sh').read_text(encoding='utf-8')
+        start = setup.index("<<'FIXPERMS'")
+        script = setup[setup.index('\n', start) + 1:setup.index('\nFIXPERMS\n', start) + 1]
+        group, admins = grp.getgrnam('daemon'), pwd.getpwnam('nobody')
+        os.chown(self.machine, 0, group.gr_gid)
+        for parent in (self.windows / 'by-setup', self.root / 'staged'):
+            (parent / 'folder').mkdir(parents=True)
+            for name in ('a.dll', 'a.txt'):
+                (parent / 'folder' / name).write_bytes(b'x')
+        result = subprocess.run([sys.executable, '-I', '-', str(self.machine), 'daemon', 'nobody', 'nobody'], input=script,
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with patch.object(c, 'machine_tree_owner', lambda: admins.pw_uid):
+            c.machine_stage_finalize(self.root / 'staged', group.gr_gid)
+        os.rename(self.root / 'staged', self.windows / 'published')
+
+        def layout(path):
+            info = path.lstat()
+            acls = {name: os.getxattr(path, name) for name in os.listxattr(path) if name.startswith('system.posix_acl')}
+            return info.st_uid, info.st_gid, oct(info.st_mode), acls
+
+        for name in ('.', 'folder', 'folder/a.dll', 'folder/a.txt'):
+            expected = layout(self.windows / 'by-setup' / name)
+            self.assertIn('system.posix_acl_access', expected[3])
+            self.assertEqual(layout(self.windows / 'published' / name), expected, name)
 
     def test_publication_into_a_linked_directory_is_refused(self):
         secret = self.outside()

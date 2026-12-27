@@ -2955,9 +2955,13 @@ def protect_builtins(machine, wine, libraries=WINE_LIBRARIES):
                     except ValueError:
                         continue
                     try:
-                        current = machine_fd_sha256(copy)
-                    except ValueError:
-                        current = None
+                        try:
+                            current = machine_fd_sha256(copy)
+                        except ValueError:
+                            current = None
+                        if current != digest and os.fstat(copy).st_nlink == 1:
+                            # written in place: still the installing account's, and the next installer could not update it
+                            os.fchown(copy, machine_file_owner(), gid)
                     finally:
                         os.close(copy)
                     if current == digest:
@@ -3349,9 +3353,10 @@ def file_sha256(path):
     return digest.hexdigest()
 
 
-# The machine root's layout (setup-machine-root.sh): root:<machine group> (wexsys, or WEX_MACHINE_GROUP), directories
-# 2775 with a default ACL g:<group>:rwX, files 664 (775 for .exe and .dll). No desktop user is in that group; machine
-# writes go through session 0 / wex-sysrun. What the components add there follows the same layout.
+# The machine root's layout below drive_c (setup-machine-root.sh): the account of the tree (machine_file_owner()) and the
+# machine group (wexsys, or WEX_MACHINE_GROUP), directories 2775 with a default ACL g:<group>:rwX, files 664 (775 for .exe
+# and .dll). No desktop user is in that group; machine writes go through session 0 / wex-sysrun. What the components add
+# there follows the same layout.
 MACHINE_DIR_MODE = 0o2775
 
 
@@ -3506,9 +3511,19 @@ def machine_stage_area(machine):
     return area
 
 
+def machine_acl(mode, gid, named):
+    """A POSIX ACL as setup-machine-root.sh sets it: MODE's owner, group and others, and NAMED for the group GID (its
+    access_acl(); a test compares the two)."""
+    entries = ((0x01, mode >> 6 & 7, 0xffffffff), (0x04, mode >> 3 & 7, 0xffffffff), (0x08, named, gid),
+               (0x10, mode >> 3 & 7 | named, 0xffffffff), (0x20, mode & 7, 0xffffffff))
+    return struct.pack('<I', 2) + b''.join(struct.pack('<HHI', *entry) for entry in entries)
+
+
 def machine_stage_finalize(tree, admin_gid):
     """Owner, group and modes of a staged tree, which only root can reach: directories 2775, files 664 (775 for .exe and
-    .dll), all machine_file_owner()'s and the machine group's. Anything that is not a plain file or directory is refused."""
+    .dll), all machine_file_owner()'s and the machine group's. Anything that is not a plain file or directory is refused.
+    The ACLs too: the tree is made outside the machine root, inherits none there, and no later setup pass adds them to
+    what belongs to that account. Without them, what is made in such a folder later is not writable for the group."""
     owner = machine_file_owner()
     entries = [tree]
     for directory, directories, files in os.walk(tree):
@@ -3523,6 +3538,13 @@ def machine_stage_finalize(tree, admin_gid):
             raise ValueError(f'Unexpected entry in a staged tree: {entry}')
         os.lchown(entry, owner, admin_gid)
         os.chmod(entry, mode)
+        try:
+            os.setxattr(entry, 'system.posix_acl_access', machine_acl(mode, admin_gid, 7 if mode & 0o111 else 6))
+            if stat.S_ISDIR(info.st_mode):
+                os.setxattr(entry, 'system.posix_acl_default', machine_acl(0o775, admin_gid, 7))
+        except OSError as error:
+            if error.errno != errno.EOPNOTSUPP:     # a file system without ACLs: setup warns about it
+                raise
 
 
 def remove_staged(path):
@@ -3590,11 +3612,11 @@ def machine_write_file(dir_fd, name, data, admin_gid, mode=0o664, owner=None):
 
 
 def machine_symlink(dir_fd, name, target):
-    """A link of a machine root directory, made under a temporary name and renamed over NAME, all by descriptor."""
+    """A link of a machine root directory, made under a temporary name and renamed over NAME, all by descriptor. It stays
+    root's, as setup's own links."""
     temporary = '.link-' + uuid.uuid4().hex
     os.symlink(target, temporary, dir_fd=dir_fd)
     try:
-        os.chown(temporary, machine_file_owner(), -1, dir_fd=dir_fd, follow_symlinks=False)
         os.rename(temporary, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
     except BaseException:
         try:
