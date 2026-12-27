@@ -93,7 +93,12 @@ Control Panel items, and folders and files of your own folders (found as you typ
 selected item described on the right ("Open", "Open file location"); the last row opens the Search Companion.
 
 **Phase 2: an index**, the counterpart of XP's "Use Indexing Service". See section 6. Not started (`OPEN_STEPS.md` OS-12); left of phase 1: `SHFindFiles`
-ignores the folder it is given (OS-16).
+ignores the saved search it is given.
+
+`SHFindFiles` opens `explorer.exe ::{E17D4FC0-...},"folder"`: Search on the page for all files, with that folder under "Look in". "Search..." on a
+folder of the Start menu and in the Start button's menu (the user's Start Menu folder) use it. A folder without a path (My Computer) and one that is
+gone are left out, and Search opens as from the Start menu. A folder's own menu in a folder window has no "Search..." yet. Check:
+`scripts/wexbuild-root/x11-search-folder.sh`.
 
 **Phase 3, only if programs need it**: the Vista+ APIs (`ISearchFolderItemFactory`, `search-ms:`, structured query,
 the Windows Search OLE DB provider). Wine has none of them; this is a large separate project.

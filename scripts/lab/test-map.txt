@@ -42,6 +42,9 @@ scripts/accounts-probe.c                normalsuite
 scripts/polkit-agent-*                  none
 scripts/service-slow-*                  none
 scripts/service-start-order-*           none
+# (Search on a folder, 75 s: W=BUILD bash scripts/wexbuild-root/x11-search-folder.sh)
+scripts/search-folder-probe.c           none
+scripts/wexbuild-root/x11-search-folder.sh none
 scripts/accounts-fake-helper.py         normalsuite
 scripts/test_e1s6_transport.sh          lab
 scripts/e1s10_issue_probe.c             lab
