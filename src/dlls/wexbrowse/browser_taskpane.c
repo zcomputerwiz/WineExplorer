@@ -644,8 +644,6 @@ static void scroll_to(HWND hwnd, int pos)
 static void paint(HWND hwnd, HDC hdc)
 {
     HTHEME theme = theme_open(hwnd, L"ExplorerBar");
-    HIGHCONTRASTW contrast = { sizeof(contrast) };
-    BOOL high_contrast = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) && (contrast.dwFlags & HCF_HIGHCONTRASTON);
     RECT rc;
     HFONT font, bold;
     int g, i;
@@ -668,7 +666,7 @@ static void paint(HWND hwnd, HDC hdc)
         int arrow_part = grp->collapsed ? (grp->special ? EBP_SPECIALGROUPEXPAND : EBP_NORMALGROUPEXPAND)
                                         : (grp->special ? EBP_SPECIALGROUPCOLLAPSE : EBP_NORMALGROUPCOLLAPSE);
         COLORREF head_color = grp->special ? RGB(255, 255, 255) : RGB(33, 93, 198), link_color = RGB(33, 93, 198);
-        COLORREF hot_color = RGB(66, 142, 255), text_color = RGB(0, 0, 0), name_color = RGB(0, 0, 0);
+        COLORREF hot_color = RGB(66, 142, 255), text_color = RGB(0, 0, 0);
         RECT body = grp->head, text;
 
         if (theme)
@@ -676,12 +674,13 @@ static void paint(HWND hwnd, HDC hdc)
             GetThemeColor(theme, head_part, 0, TMT_TEXTCOLOR, &head_color);
             GetThemeColor(theme, body_part, 0, TMT_TEXTCOLOR, &link_color);
         }
-        else if (high_contrast)
+        else
         {
-            /* the colours that belong to those of head and body below */
+            /* the style has no pictures for the pane, or there is none (Windows Classic, high contrast): the text colors that go
+             * with the system colors used below */
             head_color = GetSysColor(COLOR_CAPTIONTEXT);
             link_color = hot_color = GetSysColor(COLOR_HOTLIGHT);
-            text_color = name_color = GetSysColor(COLOR_WINDOWTEXT);
+            text_color = GetSysColor(COLOR_WINDOWTEXT);
         }
 
         if (!grp->collapsed && grp->count)
@@ -786,7 +785,7 @@ static void paint(HWND hwnd, HDC hdc)
             }
             SelectObject(hdc, l->detail_head ? bold : font);
             SetTextColor(hdc, l->disabled ? GetSysColor(COLOR_GRAYTEXT) :
-                         l->plain ? (l->detail_head ? name_color : text_color) : (hot ? hot_color : link_color));
+                         l->plain ? text_color : (hot ? hot_color : link_color));
             {
                 RECT t = l->rc;
                 DrawTextW(hdc, l->text, -1, &t, DT_WORDBREAK | DT_NOPREFIX | DT_LEFT);
