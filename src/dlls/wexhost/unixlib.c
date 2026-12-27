@@ -100,6 +100,7 @@ static int change_stop = -1, change_route = -1;
     DO_FUNC( dbus_message_get_destination ); \
     DO_FUNC( dbus_message_get_member ); \
     DO_FUNC( dbus_message_get_path ); \
+    DO_FUNC( dbus_message_get_sender ); \
     DO_FUNC( dbus_message_get_type ); \
     DO_FUNC( dbus_message_iter_append_basic ); \
     DO_FUNC( dbus_message_iter_close_container ); \
@@ -3960,6 +3961,8 @@ static NTSTATUS dns_flush( void *args )
 static DBusConnection *agent_conn;
 static pthread_t agent_thread;
 static BOOL agent_running;
+static BOOL agent_lost;           /* the registration is gone, with the bus or with the polkit that had it */
+static char agent_polkit[256];    /* the bus name of the polkit that has it */
 static pthread_mutex_t agent_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t agent_cond = PTHREAD_COND_INITIALIZER;
 static WEX_AGENT_EVENT event_queue[EVENT_QUEUE];
@@ -4109,12 +4112,50 @@ static void handle_cancel( DBusMessage *msg )
     p_dbus_message_unref( r );
 }
 
+/* A polkit that was restarted knows nothing of its agents. (One that only went away is started by the next request.) */
+static BOOL is_new_polkit( DBusMessage *msg )
+{
+    DBusMessageIter it;
+    const char *name[3];   /* the name, its old and its new owner */
+    int i;
+
+    if (!p_dbus_message_iter_init( msg, &it )) return FALSE;
+    for (i = 0; i < 3; i++, p_dbus_message_iter_next( &it ))
+    {
+        if (p_dbus_message_iter_get_arg_type( &it ) != DBUS_TYPE_STRING) return FALSE;
+        p_dbus_message_iter_get_basic( &it, &name[i] );
+    }
+    return !strcmp( name[0], PK_DEST ) && name[2][0] && strcmp( name[2], agent_polkit );
+}
+
+/* The windows that are open close, and agent_next_event says WEX_EVENT_STOP: the caller stops the agent and registers anew */
+static void agent_is_lost(void)
+{
+    WEX_AGENT_EVENT ev;
+    int i;
+
+    pthread_mutex_lock( &agent_mutex );
+    for (i = 0; i < MAX_PENDING; i++)
+    {
+        if (!pending[i].msg) continue;
+        memset( &ev, 0, sizeof(ev) );
+        ev.type = WEX_EVENT_CANCEL;
+        memcpy( ev.cookie, pending[i].cookie, sizeof(ev.cookie) );
+        push_event( &ev );
+    }
+    agent_lost = TRUE;
+    pthread_cond_broadcast( &agent_cond );
+    pthread_mutex_unlock( &agent_mutex );
+}
+
 static void *agent_loop( void *arg )
 {
-    while (agent_running)
+    BOOL lost = FALSE;
+
+    while (agent_running && !lost)
     {
         DBusMessage *msg;
-        p_dbus_connection_read_write( agent_conn, 200 );
+        lost = !p_dbus_connection_read_write( agent_conn, 200 );   /* the bus is gone */
         while ((msg = p_dbus_connection_pop_message( agent_conn )))
         {
             if (p_dbus_message_get_type( msg ) == DBUS_MESSAGE_TYPE_METHOD_CALL)
@@ -4126,9 +4167,16 @@ static void *agent_loop( void *arg )
                     else if (!strcmp( member, "CancelAuthentication" )) handle_cancel( msg );
                 }
             }
+            else if (p_dbus_message_get_type( msg ) == DBUS_MESSAGE_TYPE_SIGNAL)
+            {
+                const char *iface = p_dbus_message_get_interface( msg ), *member = p_dbus_message_get_member( msg );
+                if (iface && member && !strcmp( iface, DBUS_INTERFACE_DBUS ) && !strcmp( member, "NameOwnerChanged" ) &&
+                    is_new_polkit( msg )) lost = TRUE;
+            }
             p_dbus_message_unref( msg );
         }
     }
+    if (lost) agent_is_lost();
     return NULL;
 }
 
@@ -4207,6 +4255,7 @@ static NTSTATUS agent_start( void *args )
     DBusMessageIter it, st, arr, dict, var;
     char session[64];
     const char *kind = "unix-session", *key = "session-id", *locale = "en_US.UTF-8", *objpath = AGENT_PATH, *sid = session;
+    const char *sender;
 
     params->err = ERROR_SUCCESS;
     if (agent_running) return STATUS_SUCCESS;
@@ -4224,6 +4273,16 @@ static NTSTATUS agent_start( void *args )
     if ((params->err = get_session_id( agent_conn, session, sizeof(session) )))
     {
         WARN( "no login session found (%u), cannot register as polkit agent\n", (unsigned int)params->err );
+        goto fail;
+    }
+
+    /* before the registration, so that no restart of polkit is missed */
+    p_dbus_bus_add_match( agent_conn, "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',"
+                          "member='NameOwnerChanged',arg0='" PK_DEST "'", &err );
+    if (p_dbus_error_is_set( &err ))
+    {
+        params->err = map_error( &err );
+        p_dbus_error_free( &err );
         goto fail;
     }
 
@@ -4252,12 +4311,20 @@ static NTSTATUS agent_start( void *args )
         p_dbus_error_free( &err );
         goto fail;
     }
+    snprintf( agent_polkit, sizeof(agent_polkit), "%s", (sender = p_dbus_message_get_sender( reply )) ? sender : "" );
     p_dbus_message_unref( reply );
 
     pthread_mutex_lock( &agent_mutex );
-    agent_running = TRUE;
-    pthread_create( &agent_thread, NULL, agent_loop, NULL );
+    ev_count = 0;
+    agent_lost = FALSE;
+    agent_running = TRUE;   /* before the thread, which ends when it is not set */
+    if (pthread_create( &agent_thread, NULL, agent_loop, NULL ))
+    {
+        agent_running = FALSE;
+        params->err = ERROR_NO_SYSTEM_RESOURCES;
+    }
     pthread_mutex_unlock( &agent_mutex );
+    if (params->err) goto fail;
     TRACE( "polkit agent registered for session %s\n", session );
     return STATUS_SUCCESS;
 
@@ -4273,7 +4340,7 @@ static NTSTATUS agent_next_event( void *args )
     struct agent_next_event_params *params = args;
 
     pthread_mutex_lock( &agent_mutex );
-    while (!ev_count && agent_running) pthread_cond_wait( &agent_cond, &agent_mutex );
+    while (!ev_count && agent_running && !agent_lost) pthread_cond_wait( &agent_cond, &agent_mutex );
     if (ev_count)
     {
         params->event = event_queue[ev_head];
@@ -4336,13 +4403,15 @@ static NTSTATUS agent_stop( void *args )
 
     params->err = ERROR_SUCCESS;
     pthread_mutex_lock( &agent_mutex );
-    running = agent_running;   /* (one of two callers ends it: WexAgentStop, and the agent's thread that it was too early for) */
+    running = agent_running;   /* (one of two callers ends it: WexAgentStop, and the agent's own thread) */
     agent_running = FALSE;
     pthread_cond_broadcast( &agent_cond );
     pthread_mutex_unlock( &agent_mutex );
     if (!running) return STATUS_SUCCESS;
     pthread_join( agent_thread, NULL );
+    pthread_mutex_lock( &agent_mutex );   /* (a password window can still answer) */
     for (i = 0; i < MAX_PENDING; i++) if (pending[i].msg) finish_pending( i, "org.freedesktop.PolicyKit1.Error.Cancelled" );
+    pthread_mutex_unlock( &agent_mutex );
     p_dbus_connection_flush( agent_conn );   /* (the loop has ended) */
     p_dbus_connection_close( agent_conn );
     p_dbus_connection_unref( agent_conn );
