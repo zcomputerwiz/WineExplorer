@@ -873,11 +873,62 @@ static DWORD WINAPI display_settings_restorer_thread( void *param )
 }
 
 static WNDPROC desktop_orig_wndproc;
+static UINT lock_workstation_msg;
+static LONG can_lock_state = -1;
+
+static void update_can_lock( HWND hwnd )
+{
+    DWORD can = WEX_POWER_NO;
+    BOOL ok = !WexPowerCan( WEX_POWER_LOCK, &can ) && can != WEX_POWER_NO;
+
+    if (!hwnd || !IsWindow( hwnd )) return;
+    if (InterlockedExchange( &can_lock_state, ok ? 1 : 0 ) != (ok ? 1 : 0))
+    {
+        if (ok) SetPropW( hwnd, L"WineExplorer.CanLock", (HANDLE)1 );
+        else RemovePropW( hwnd, L"WineExplorer.CanLock" );
+    }
+}
+
+static DWORD WINAPI can_lock_watch_thread( void *param )
+{
+    HWND hwnd = param;
+    while (IsWindow( hwnd ))
+    {
+        update_can_lock( hwnd );
+        Sleep( 5000 );
+    }
+    return 0;
+}
 
 /* window procedure for the desktop window */
 static LRESULT WINAPI desktop_wnd_proc( HWND hwnd, UINT message, WPARAM wp, LPARAM lp )
 {
+    static BOOL lock_in_flight;
+    static ULONGLONG last_lock_tick;
+
     TRACE( "got msg %04x wp %Ix lp %Ix\n", message, wp, lp );
+
+    if (lock_workstation_msg && message == lock_workstation_msg)
+    {
+        ULONGLONG now = GetTickCount64();
+        if (shell_mode && wp == 0 && lp == 0 && !lock_in_flight &&
+            (!last_lock_tick || now - last_lock_tick >= 2000))
+        {
+            DWORD err;
+            lock_in_flight = TRUE;
+            err = WexPowerDo( hwnd, WEX_POWER_LOCK );
+            lock_in_flight = FALSE;
+            if (err == ERROR_SUCCESS)
+                last_lock_tick = GetTickCount64();
+            else
+            {
+                /* Never show a message box for the programs' message (C5). */
+                WARN( "LockWorkStation failed: %lu\n", err );
+                update_can_lock( hwnd );
+            }
+        }
+        return 0;
+    }
 
     switch(message)
     {
@@ -1313,9 +1364,13 @@ static void set_shell_window( HWND hwnd )
     SetShellWindow( hwnd );
     if (shell_mode)
     {
+        HANDLE watch;
         /* what Windows does for the shell window: Ctrl+Esc, and the Windows key pressed and released alone */
         RegisterHotKey( hwnd, IDHK_TASKLIST, MOD_CONTROL, VK_ESCAPE );
         shell_hwnd = hwnd;
+        lock_workstation_msg = RegisterWindowMessageW( L"WineExplorer.LockWorkStation" );
+        update_can_lock( hwnd );
+        if ((watch = CreateThread( NULL, 0, can_lock_watch_thread, hwnd, 0, NULL ))) CloseHandle( watch );
         SetWindowsHookExW( WH_KEYBOARD_LL, winkey_hook, explorer_hInstance, 0 );
     }
 }

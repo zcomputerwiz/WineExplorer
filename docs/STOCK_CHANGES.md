@@ -6,6 +6,23 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## user32, wexshell, wexhost: LockWorkStation (Wine branch `copilot/lock-workstation`, 2026-12-26)
+
+* `dlls/user32/user_main.c`: implemented `LockWorkStation()`. Returns `FALSE` with `ERROR_ACCESS_DENIED` in session 0
+  (`ProcessIdToSessionId`) or when the process window station is not visible (`NtUserGetProcessWindowStation` +
+  `NtUserGetObjectInformation(UOI_FLAGS)`). Checks `GetShellWindow()` and its `WineExplorer.CanLock` property (returns
+  `FALSE` with `ERROR_NOT_SUPPORTED` if absent), then asynchronously posts the registered message
+  `WineExplorer.LockWorkStation` with zero `wParam`/`lParam`.
+* `src/dlls/wexshell/desktop.c`: sets `WineExplorer.CanLock` on the shell window only when `WexPowerCan(WEX_POWER_LOCK)`
+  reports yes and updates it from a background thread when availability changes (C5). Registers
+  `WineExplorer.LockWorkStation` and calls `WexPowerDo(hwnd, WEX_POWER_LOCK)` directly when `wp == 0 && lp == 0` (never
+  shows a message box; logs `WARN` on failure), starting the 2000 ms burst cooldown only after a lock that succeeded (S4).
+* `src/dlls/wexhost/unixlib.c`: removed the 2 s cooldown and silent-success guard from `session_do(WEX_POWER_LOCK)` (C4).
+  A second concurrent caller waits up to 5 s (`pthread_cond_timedwait`) for the in-flight call and returns its real
+  result (or `ERROR_TIMEOUT` if still hung), never a fabricated `ERROR_SUCCESS`.
+* Test: `scripts/lock-workstation-probe.c` (64-bit, 32-bit, non-interactive station, 50-call burst, no display manager,
+  hung display manager with Windows+L path). Always on.
+
 ## server: a described token keeps its user for denial only (BXSRV-45, Wine branch `claude/token-description-flags`, 2026-12-25)
 
 * `server/token.c`: `token_describe()` ends with a word of `WEX_TOKEN_DESC_*` flags when one is set, so far only for a user that counts for denial only (B201);
