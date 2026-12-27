@@ -8566,7 +8566,9 @@ done
 # key is not hidden from a 32-bit program by one that a user puts beside it
 OVK='HKLM\Software\Wow6432Node\Wine\Crypto\RSA2'
 s0_wine reg add "$OVK\\WexOneView" /v v /d machine /f >/dev/null || fail "BXSRV-56: a key of session 0's below $OVK"
-ov_reg system32 add "$OVK\\Wow6432Node\\WexOneView" /v v /d user /f >/dev/null || fail "BXSRV-56: a user cannot make a key in $OVK: the case tests nothing"
+# (in two steps: one step asks for more rights on the key above than a user has)
+ov_reg system32 add "$OVK\\Wow6432Node" /f >/dev/null && ov_reg system32 add "$OVK\\Wow6432Node\\WexOneView" /v v /d user /f >/dev/null ||
+    fail "BXSRV-56: a user cannot make a key in $OVK: the case tests nothing"
 got="$(s0_wine 'C:\windows\syswow64\reg.exe' query 'HKLM\Software\Wine\Crypto\RSA2\WexOneView' /v v | tr -d '\r' | val v)"
 [ "$got" = machine ] || OVBAD="$OVBAD machine-key-set=[$got]"
 s0_wine reg delete "$OVK\\Wow6432Node" /f >/dev/null || true
