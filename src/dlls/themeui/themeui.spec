@@ -2,7 +2,6 @@
 # Copyright 2026 WineExplorer contributors
 @ cdecl theme_init(ptr)
 @ cdecl theme_reload()
-@ cdecl theme_sync_colors()
 @ cdecl theme_cleanup()
 @ cdecl theme_load_file(wstr ptr)
 @ cdecl theme_apply(ptr)
