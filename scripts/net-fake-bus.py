@@ -349,6 +349,9 @@ class AccessPoint(dbus.service.Object):
 
     @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='s', out_signature='a{sv}')
     def GetAll(self, iface):
+        # each scan sees the network; not the one called Gone, which was there an hour ago
+        gone = bytes(self.props['Ssid']) == b'Gone'
+        self.props['LastSeen'] = dbus.Int32(int(time.clock_gettime(time.CLOCK_BOOTTIME)) - (3600 if gone else 0))
         return dbus.Dictionary(self.props, signature='sv')
 
 
@@ -569,8 +572,8 @@ class NetworkManager(dbus.service.Object):
             permissions=plain.get('connection', {}).get('permissions', []), psk_flags=sec.get('psk-flags', 0),
             hidden=plain.get('802-11-wireless', {}).get('hidden', False))
         in_range = [a for a in access_points if bytes(a.props['Ssid']).decode('utf-8') == ssid]
-        # a hidden network is only found by a profile that says so
-        found = not setup or in_range or plain.get('802-11-wireless', {}).get('hidden', False)
+        # a hidden network is only found by a profile that says so, and there is none called Nowhere
+        found = not setup or in_range or (plain.get('802-11-wireless', {}).get('hidden', False) and ssid != 'Nowhere')
 
         aid = next_active_id[0]
         next_active_id[0] += 1
@@ -594,7 +597,9 @@ class NetworkManager(dbus.service.Object):
                 ac.StateChanged(2, 0)
             else:
                 if dev:
-                    dev.StateChanged(120, 60, 7 if found else 53)
+                    # a wrong WPA3 password is "not found", too (NetworkManager 1.52.1)
+                    sae = any(a.props['RsnFlags'] & 0x400 for a in in_range)
+                    dev.StateChanged(120, 60, 7 if found and not sae else 53)
                 ac.props['State'] = dbus.UInt32(4)
                 ac.StateChanged(4, 9)
             return False
@@ -731,7 +736,9 @@ if setup:
     eth.wired_props['Carrier'] = dbus.Boolean(False)
     access_points[:] = [ap1, ap2, ap3,
                         AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/8', 'B\u00fcro', 30, 1, 0, 0x400),
-                        AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/9', 'OldWep', 10, 1, 0, 0)]
+                        AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/9', 'OldWep', 10, 1, 0, 0),
+                        AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/10', 'Mixed', 20, 1, 0, 0x500),
+                        AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/11', 'Gone', 20, 1, 0, 0x400)]
     wlan = devices['/org/freedesktop/NetworkManager/Devices/2']
     wlan.aps = [a.path for a in access_points]
     wlan.dev_props['FirmwareMissing'] = dbus.Boolean(setup == 'firmware')

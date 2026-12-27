@@ -98,6 +98,9 @@ for BIT in ${BITS:-64 32}; do
     drive "by its name" click:1023 shows:"Type the name of the network" text:1091=Quiet text:1093=$KEY click:1 shows:'is connected to "Quiet"' value:"$NEXT"; shot hidden
     is "hidden$BIT: NetworkManager looks for it" 'right "len(joins) == 1 and joins[0][\"hidden\"] and joins[0][\"key_mgmt\"] == \"wpa-psk\""'
     drive "WPA3, any length" row:1021=Büro click:1022 text:1093=abc click:1 shows:"did not accept the password. Check it" click:2 shows:'Could not connect to "Büro"'
+    drive "WPA2 and WPA3, a wrong password" row:1021=Mixed click:1022 text:1093=S3cret-wrong click:1 shows:"did not accept the password. Check it" click:2 shows:'Could not connect to "Mixed"'
+    drive "WPA3, and the network is gone" row:1021=Gone click:1022 text:1093=S3cret-wrong click:1 shows:'Could not connect to "Gone"' shows:"The network was not found"
+    drive "a name that is not there" click:1023 text:1091=Nowhere text:1093=S3cret-wrong click:1 shows:'Could not connect to "Nowhere"'
     is "hidden$BIT: WPA3" 'right "joins[1][\"key_mgmt\"] == \"sae\" and rows[-1][\"op\"] != \"AddAndActivateConnection\""'
 
     begin skip ready hang_wifi

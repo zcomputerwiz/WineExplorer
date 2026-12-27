@@ -3908,6 +3908,53 @@ static DWORD check_and_backup_wifi_sec( const char *path, struct wifi_sec_backup
     return ERROR_SUCCESS;
 }
 
+/* A network with WPA3 refuses a wrong password before it lets the computer in. NetworkManager (seen with 1.52.1) has no reason
+ * for that: it tries for 25 seconds and says that the network was not found. It was, when a scan has seen it since the first
+ * try (since, in seconds of CLOCK_BOOTTIME); the list alone does not say so, it keeps a network that is gone for minutes. */
+static BOOL wifi_with_sae_seen( const char *dev, const char *wanted, int since )
+{
+    DBusMessage *msg = p_dbus_message_new_method_call( NM_DEST, dev, NM_WIFI, "GetAllAccessPoints" ), *reply;
+    DBusMessageIter it, arr;
+    BOOL found = FALSE;
+    DWORD err;
+
+    if (!msg) return FALSE;
+    err = call_system( msg, &reply );
+    p_dbus_message_unref( msg );
+    if (err) return FALSE;
+    if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_ARRAY)
+        for (p_dbus_message_iter_recurse( &it, &arr ); !found && p_dbus_message_iter_get_arg_type( &arr ) == DBUS_TYPE_OBJECT_PATH;
+             p_dbus_message_iter_next( &arr ))
+        {
+            const char *path;
+            char ssid[64] = "";
+            dbus_uint32_t rsn = 0;
+            int seen = -1;
+            struct prop ap[] = { { "Ssid", DBUS_TYPE_ARRAY, ssid, sizeof(ssid) }, { "RsnFlags", DBUS_TYPE_UINT32, &rsn, 0 },
+                                 { "LastSeen", DBUS_TYPE_INT32, &seen, 0 } };
+
+            p_dbus_message_iter_get_basic( &arr, &path );
+            found = !get_properties( NM_DEST, path, NM_AP, ap, ARRAYSIZE(ap) ) && (rsn & SEC_SAE) && seen >= since &&
+                    !strcmp( ssid, wanted );
+        }
+    p_dbus_message_unref( reply );
+    return found;
+}
+
+/* activate_and_wait for the wireless network ssid */
+static DWORD activate_wifi_and_wait( DBusMessage *msg, const char *dev, char *profile, size_t profile_size,
+                                     struct net_join_wifi_params *params )
+{
+    struct timespec start;
+    DWORD err;
+
+    clock_gettime( CLOCK_BOOTTIME, &start );
+    err = activate_and_wait( msg, dev, profile, profile_size, &params->reason, params->message, sizeof(params->message) );
+    if (err && params->reason == WEX_NET_FAIL_NOT_FOUND && wifi_with_sae_seen( dev, params->ssid, start.tv_sec ))
+        params->reason = WEX_NET_FAIL_KEY;
+    return err;
+}
+
 static NTSTATUS net_join_wifi( void *args )
 {
     struct net_join_wifi_params *params = args;
@@ -3951,7 +3998,7 @@ static NTSTATUS net_join_wifi( void *args )
             {
                 p_dbus_message_append_args( msg, DBUS_TYPE_OBJECT_PATH, &conn, DBUS_TYPE_OBJECT_PATH, &device,
                                             DBUS_TYPE_OBJECT_PATH, &none, DBUS_TYPE_INVALID );
-                params->err = activate_and_wait( msg, dev, NULL, 0, &params->reason, params->message, sizeof(params->message) );
+                params->err = activate_wifi_and_wait( msg, dev, NULL, 0, params );
                 p_dbus_message_unref( msg );
             }
             if (params->err && updated)
@@ -4001,7 +4048,7 @@ static NTSTATUS net_join_wifi( void *args )
         if (!msg) params->err = ERROR_NOT_ENOUGH_MEMORY;
         else
         {
-            params->err = activate_and_wait( msg, dev, profile, sizeof(profile), &params->reason, params->message, sizeof(params->message) );
+            params->err = activate_wifi_and_wait( msg, dev, profile, sizeof(profile), params );
             p_dbus_message_unref( msg );
             /* the profile was made for this attempt: one with a wrong key would be tried again and again */
             if (params->err && profile[0]) nm_call_path( profile, NM_CONN, "Delete" );
