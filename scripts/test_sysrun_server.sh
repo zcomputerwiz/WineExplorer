@@ -6611,11 +6611,14 @@ msi_s0 sc create WexNames binPath= "$(winpath "$ROOT/probes/msisys_probe64.exe")
 msi_s0 sc create WexPlain binPath= "$(winpath "$ROOT/probes/msisys_probe64.exe") svcplain Z:\\tmp\\svcplain.txt" >/dev/null || fail "cannot create the test service WexPlain"
 msi_s0 sc start WexNames >/dev/null || fail "the test service WexNames does not start"
 for i in $(seq 1 100); do grep -q '^made=' /tmp/svcnames.txt 2>/dev/null && break; sleep 0.2; done
-[ "$(tr -d '\r' < /tmp/svcnames.txt 2>/dev/null)" = made=3 ] || fail "WexNames did not make the names: $(cat /tmp/svcnames.txt 2>&1)"
+first="$(tr -d '\r' < /tmp/svcnames.txt 2>/dev/null | sed -n 's/^made=3 first=\([0-9]*\)$/\1/p')"
+[ -n "$first" ] || fail "WexNames did not make the names: $(cat /tmp/svcnames.txt 2>&1)"
 msi_s0 sc start WexPlain >/dev/null || true
-for i in $(seq 1 50); do grep -q '^plain=' /tmp/svcplain.txt 2>/dev/null && break; sleep 0.2; done
+for i in $(seq 1 50); do grep -q '^plain=' /tmp/svcplain.txt 2>/dev/null && break; grep -q '^client=S' /tmp/svcnames.txt && break; sleep 0.2; done
 out="$(tr -d '\r' < /tmp/svcplain.txt 2>/dev/null || true)"
-[ "$out" = plain=running ] || fail "a service does not start when its pipe's name is taken: [$out], $(tr '\r\n' '  ' < /tmp/svcnames.txt)"
+case "$out" in "plain=running current="*) ;; *) fail "a service does not start when its pipe's name is taken: [$out], $(tr '\r\n' '  ' < /tmp/svcnames.txt)" ;; esac
+# (the three names were in the way, and the service has one after them: else the case has shown nothing)
+[ "${out##*=}" -ge $((first + 3)) ] || fail "the names that WexNames made were not in the way: first $first, [$out]"
 for i in $(seq 1 100); do grep -q '^client=' /tmp/svcnames.txt 2>/dev/null && break; sleep 0.2; done
 out="$(tr -d '\r' < /tmp/svcnames.txt | grep '^client=' || true)"
 [ "$out" = client=none ] || fail "a service of LocalSystem was the client of a LocalService service: [$out]"

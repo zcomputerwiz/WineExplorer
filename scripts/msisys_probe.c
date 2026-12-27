@@ -312,7 +312,8 @@ static int tamper( const char *path, const char *spare )
 }
 
 /* Two real services for the names of the service manager's control pipes. "svcnames OUT", in a low account, makes the names that the next
- * services would get and waits for a client: "client=none", or the client's SID and what the maker may do as it. "svcplain OUT" only runs. */
+ * services would get and waits for a client: "client=none", or the client's SID and what the maker may do as it. "svcplain OUT" runs and
+ * says which name it was given. */
 static const char *svc_out;
 static BOOL svc_names;
 static SERVICE_STATUS_HANDLE svc_handle;
@@ -340,16 +341,23 @@ static void WINAPI svc_control( DWORD control )
 {
 }
 
+static DWORD svc_current_name(void)
+{
+    DWORD value = 0, len = sizeof(value);
+
+    RegGetValueA( HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Control\\ServiceCurrent", NULL, RRF_RT_REG_DWORD, NULL, &value, &len );
+    return value;
+}
+
 static void svc_make_names(void)
 {
     SECURITY_ATTRIBUTES sa = { sizeof(sa) };
     HANDLE pipes[3], events[3];
     OVERLAPPED ov[3] = {{0}};
-    DWORD value = 0, len = sizeof(value), i, made = 0, got;
+    DWORD value = svc_current_name(), len, i, made = 0, got;
     char name[64], *str;
     BYTE buf[256];
 
-    RegGetValueA( HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Control\\ServiceCurrent", NULL, RRF_RT_REG_DWORD, NULL, &value, &len );
     ConvertStringSecurityDescriptorToSecurityDescriptorA( "D:(A;;GA;;;SY)(A;;GA;;;LS)", SDDL_REVISION_1, &sa.lpSecurityDescriptor, NULL );
     for (i = 0; i < 3; i++)
     {
@@ -359,7 +367,7 @@ static void svc_make_names(void)
         events[i] = ov[i].hEvent = CreateEventW( NULL, TRUE, FALSE, NULL );
         if (!ConnectNamedPipe( pipes[i], &ov[i] ) && GetLastError() == ERROR_PIPE_CONNECTED) SetEvent( events[i] );
     }
-    svc_line( "made=%lu\n", made );
+    svc_line( "made=%lu first=%lu\n", made, value + 1 );
     got = WaitForMultipleObjects( 3, events, FALSE, 15000 );
     if (got >= 3) svc_line( "client=none\n" );
     else
@@ -367,8 +375,7 @@ static void svc_make_names(void)
         SECURITY_IMPERSONATION_LEVEL level = 0;
         HANDLE token = NULL;
 
-        ReadFile( pipes[got], buf, 0, &len, NULL );
-        strcpy( name, "?" );
+        strcpy( name, "?" );   /* (no read before: a service that has connected waits for its start message and writes nothing) */
         if (ImpersonateNamedPipeClient( pipes[got] ) && OpenThreadToken( GetCurrentThread(), TOKEN_QUERY, TRUE, &token ))
         {
             if (GetTokenInformation( token, TokenUser, buf, sizeof(buf), &len ) && ConvertSidToStringSidA( ((TOKEN_USER *)buf)->User.Sid, &str ))
@@ -385,7 +392,7 @@ static void WINAPI svc_main( DWORD argc, char **argv )
     svc_handle = RegisterServiceCtrlHandlerA( "", svc_control );
     svc_state( SERVICE_RUNNING );
     if (svc_names) svc_make_names();
-    else svc_line( "plain=running\n" );
+    else svc_line( "plain=running current=%lu\n", svc_current_name() );
     svc_state( SERVICE_STOPPED );
 }
 
