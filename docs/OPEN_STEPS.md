@@ -248,7 +248,10 @@ These are finished enough to be tried and are off in a shipped image. For each: 
 - **Decided (owner, 2026-12-26, as recommended; the plan, "The owner's answers"):** the local password first; the same lockout as for logging on, 10 attempts and 10 minutes
   by default; every attempt in the Security log, never the password; everyone in `sudo`, the built-in Administrator only when it is switched on. It stays off until the
   final review is done, it has passed on an installed computer and the owner has tried it.
-- **Next:** steps 2 to 4 of the plan; none of them waits for a decision.
+- **Next:** steps 2 to 4 of the plan; none of them waits for a decision. Then, before the final review, the password dialog in the Wayland session under
+  BINT-103's hold, from a lab build (`scripts/lab/r8-lab-build.sh`), with a GTK window in front before it: typing and Tab in its fields, a wrong password and a
+  second try, Cancel, its 120 seconds ending by themselves, the keyboard after each of these, windows started meanwhile, pictures of the screen; with it BINT-117
+  (on-screen keyboards cannot type there).
 
 ### Signing in with a Microsoft account (the token broker's `Broker`; OS-64)
 

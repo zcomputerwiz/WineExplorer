@@ -29,6 +29,8 @@
 #endif
 
 #include "sysdm.h"
+#include "winternl.h"
+#include "wexhost.h"
 
 static BOOL query_hardware_cpuid_brand(WCHAR *out_str, size_t max_chars)
 {
@@ -87,6 +89,36 @@ static void draw_product_picture(HWND hwnd, const DRAWITEMSTRUCT *item)
     DeleteDC(src);
 }
 
+/* The lines under "System", as many as there is room for: the product, its version, its service pack as a line of its own as
+ * on Windows XP, this WineExplorer, and the Wine it runs on, which gives way to a service pack.  What there is not takes no line. */
+static void set_system_lines(HWND hwnd, const WCHAR *product)
+{
+    static const int ids[] = { IDC_GEN_OS_LABEL, IDC_GEN_SYSTEM2_LABEL, IDC_GEN_SYSTEM3_LABEL, IDC_GEN_SYSTEM4_LABEL };
+    const char *(CDECL *pwine_get_version)(void) = (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version");
+    RTL_OSVERSIONINFOEXW info = { sizeof(info) };
+    WEX_RELEASE release;
+    WCHAR line[160];
+    int count = 0;
+
+    if (product[0]) SetDlgItemTextW(hwnd, ids[count++], product);
+    if (!RtlGetVersion(&info))
+    {
+        swprintf(line, ARRAY_SIZE(line), L"Version %lu.%lu (Build %lu)", info.dwMajorVersion, info.dwMinorVersion, info.dwBuildNumber);
+        SetDlgItemTextW(hwnd, ids[count++], line);
+        if (info.szCSDVersion[0]) SetDlgItemTextW(hwnd, ids[count++], info.szCSDVersion);
+    }
+    if (!WexReleaseGet(&release))
+    {
+        swprintf(line, ARRAY_SIZE(line), L"%hs", release.text);
+        SetDlgItemTextW(hwnd, ids[count++], line);
+    }
+    if (pwine_get_version && count < ARRAY_SIZE(ids))
+    {
+        swprintf(line, ARRAY_SIZE(line), L"Wine %hs", pwine_get_version());
+        SetDlgItemTextW(hwnd, ids[count], line);
+    }
+}
+
 INT_PTR CALLBACK general_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     switch (msg)
@@ -94,39 +126,23 @@ INT_PTR CALLBACK general_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
     case WM_INITDIALOG:
     {
         HKEY hKey;
-        WCHAR buf[256];
+        WCHAR buf[256], product[128] = L"";
         DWORD size, mhz = 0;
         MEMORYSTATUSEX mem;
         SYSTEM_INFO si;
         BOOL got_reg_owner = FALSE;
-        BOOL got_reg_org = FALSE;
-        BOOL got_reg_pid = FALSE;
         BOOL got_cpu = FALSE;
 
         /* Keep the product picture's premultiplied alpha; SS_BITMAP v6 would multiply it again. */
         SetWindowLongPtrW(hwnd, DWLP_USER, (LONG_PTR)LoadImageW(g_hInstance, MAKEINTRESOURCEW(IDB_WINLOGO),
                                                              IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION));
 
-        /* Platform line: the Wine this shell is running on */
-        {
-            const char *(CDECL *pwine_get_version)(void) = (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version");
-            WCHAR ver[64] = L"";
-            if (pwine_get_version) MultiByteToWideChar(CP_ACP, 0, pwine_get_version(), -1, ver, ARRAY_SIZE(ver));
-            if (ver[0])
-            {
-                WCHAR line[96];
-                swprintf(line, ARRAY_SIZE(line), L"Wine %s", ver);
-                SetDlgItemTextW(hwnd, IDC_GEN_DE_LABEL, line);
-            }
-        }
-
         /* 1. OS Version and Registered Info from Registry Hive */
         if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",
-                          0, KEY_READ, &hKey) == ERROR_SUCCESS)
+                          0, KEY_READ | KEY_WOW64_64KEY, &hKey) == ERROR_SUCCESS)
         {
-            size = sizeof(buf);
-            if (RegQueryValueExW(hKey, L"ProductName", NULL, NULL, (BYTE*)buf, &size) == ERROR_SUCCESS && size > 2)
-                SetDlgItemTextW(hwnd, IDC_GEN_OS_LABEL, buf);
+            size = sizeof(product);
+            if (RegGetValueW(hKey, NULL, L"ProductName", RRF_RT_REG_SZ, NULL, product, &size)) product[0] = 0;
 
             size = sizeof(buf);
             if (RegQueryValueExW(hKey, L"RegisteredOwner", NULL, NULL, (BYTE*)buf, &size) == ERROR_SUCCESS && size > 2)
@@ -137,29 +153,22 @@ INT_PTR CALLBACK general_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
 
             size = sizeof(buf);
             if (RegQueryValueExW(hKey, L"RegisteredOrganization", NULL, NULL, (BYTE*)buf, &size) == ERROR_SUCCESS && size > 2)
-            {
                 SetDlgItemTextW(hwnd, IDC_GEN_REG_ORG, buf);
-                got_reg_org = TRUE;
-            }
 
             size = sizeof(buf);
             if (RegQueryValueExW(hKey, L"ProductId", NULL, NULL, (BYTE*)buf, &size) == ERROR_SUCCESS && size > 2)
-            {
                 SetDlgItemTextW(hwnd, IDC_GEN_REG_PID, buf);
-                got_reg_pid = TRUE;
-            }
 
             RegCloseKey(hKey);
         }
+        set_system_lines(hwnd, product);
 
-        /* Fallbacks matching Windows hive defaults if keys are missing */
+        /* without a registered owner: the user */
         if (!got_reg_owner)
         {
             size = ARRAY_SIZE(buf);
             if (GetUserNameW(buf, &size) && size > 1)
                 SetDlgItemTextW(hwnd, IDC_GEN_REG_USER, buf);
-            else
-                SetDlgItemTextW(hwnd, IDC_GEN_REG_USER, L"Administrator");
         }
 
         /* organization and product id are shown blank unless the registry has them */
@@ -205,6 +214,12 @@ INT_PTR CALLBACK general_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
                 SetDlgItemTextW(hwnd, IDC_GEN_CPU_LABEL, buf);
             }
         }
+
+        /* the speed, on a line of its own below the name as on Windows XP */
+        if (mhz >= 1000) swprintf(buf, ARRAY_SIZE(buf), L"%.2f GHz", mhz / 1000.0);
+        else if (mhz) swprintf(buf, ARRAY_SIZE(buf), L"%lu MHz", mhz);
+        else buf[0] = 0;
+        SetDlgItemTextW(hwnd, IDC_GEN_SPEED_LABEL, buf);
 
         /* 3. Host Physical Memory (RAM) via GlobalMemoryStatusEx */
         memset(&mem, 0, sizeof(mem));

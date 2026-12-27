@@ -91,7 +91,7 @@ run() { local i; tag=$1; LOG=$OUT/$tag.txt; n=0; (WAYLAND_DEBUG=client timeout 4
     for i in $(seq ${3:-${TRIPS:-4}}); do drag 2 $((1380 + i * 20)) $((60 + i * 10)); drag 1 $((100 + i * 30)) $((80 + i * 12)); done
     [ "$4" ] || end_probe; }
 end_probe() { ./wine taskkill /f /im mouse-resize-probe.exe >/dev/null 2>&1; sleep 1; }
-run plain plain; run slow slow; run old "plain unaware" 2; run old-slow "slow unaware" 2; run hop hop 2; run aware aware 2; run snap snap 2; run refuse refuse 1
+run plain plain; run slow heavy; run old "plain unaware" 2; run old-slow "heavy unaware" 2; run hop hop 2; run aware aware 2; run snap snap 2; run refuse refuse 1
 # the window lies where the compositor has put it, and its monitor gets another scale
 # (the shell resizes a framed window for it; a window without a frame keeps its size and must be placed all the same)
 for k in plain bare; do run scale-$k $k 1 stay || continue; drag 2 1400 70

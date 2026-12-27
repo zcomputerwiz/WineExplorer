@@ -123,3 +123,4 @@
 @ stdcall WexUpdateDownload()
 @ stdcall WexUpdateInstallAtRestart(long)
 @ stdcall WexUpdateCancel()
+@ stdcall WexReleaseGet(ptr)
