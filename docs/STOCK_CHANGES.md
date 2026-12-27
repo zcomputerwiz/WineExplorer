@@ -13413,3 +13413,16 @@ Jobs that several of our programs did each in their own way, with one owner now.
 - `include/wine/wex_evtlog_write.h` (new, in `include/Makefile.in`): `wex_evtlog_write`, an event written straight to the EventLog service,
   with a wait for a busy one and an error for the caller. `wexmsiserver` and msi's SYSTEM host (`dlls/msi/syshost.c`, `host_audit`) had a
   copy each that gave up when the pipe was busy. Test: `scripts/evtlog-write-check.sh`.
+
+## dwmapi, uxtheme, user32, win32u, explorer: desktop effects that come and go with the theme (OS-40, Wine branch `claude/theme-effects`, 2026-12-26)
+
+The theme turns the switches of composition on and off while programs run (`theme_engine.c`). Until then they were read once per process.
+
+- `dlls/dwmapi/dwmapi_main.c`, `dwm_client.c`: the switches are read each time. `set_glass` makes no glass without `DwmAlpha`; `WexDwmpRefreshFrame` also takes a program's own glass away
+  and puts the flat colour of Mica in its place. What a program asked for while the effects were off goes to the broker with its next call (`broker_missed`).
+- `dlls/uxtheme/window.c` (`UXTHEME_NonClientFrameDraw`): a window with glass and no frame is refreshed after a change of the theme as well.
+- `dlls/user32/user_main.c` (`load_uxtheme_frames`, before: `load_high_contrast_frames`): a program that started with Windows Classic has let go of uxtheme. It is loaded with the next frame
+  that is drawn when a visual style or frames of the DWM have come; such a program kept Classic's frames in the colours of the new theme until it was started again.
+- `dlls/win32u/dce.c`, `defwnd.c`: whether composition is on is read again after `WM_THEMECHANGED` and `WM_SETTINGCHANGE`.
+- `programs/explorer/desktop.c`, `dwmhost.c`: the desktop window starts the broker (`dwm.exe`) also with `WM_THEMECHANGED`, which the shell sends it. It stays when the effects go.
+- Test: `scripts/wexbuild-root/theme-effects.sh`, both sessions, a program of 64 and one of 32 bit that stay open.

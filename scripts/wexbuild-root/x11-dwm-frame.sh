@@ -107,18 +107,19 @@ for a in "20 dark mode" "34 border colour" "35 caption colour" "36 text colour";
     same "the same $* again" "$(sed -n "s/^$n again: //p" "$OUT/colors.txt")" "0 0 0"
 done
 same "a program that sets its colour while its frame is painted comes to rest" "$(sed -n 's/^at rest: //p' "$OUT/colors.txt")" 0
-# windows that live while the themes change: modern, own frames, modern; and own frames, modern. The first with glass keeps it
+# windows that live while the themes change: modern, own frames, modern; and own frames, modern. A theme with
+# its own frames turns the effects off (OS-40), glass too; the program's margins come back with the next theme that has them
 watch() { # NAME MODE SECONDS
     (timeout 120 ./wine "$OUT/dwm-frame-probe.exe" watch $3 $2 "Z:$OUT/watch-$1.txt" >/dev/null 2>&1 &); }
 now() { tail -1 "$OUT/watch-$1.txt" | tr -d '\r'; }
 modern=(glass "frame 1 asked 0 alpha 1 top 40 deep no" zero "frame 1 asked 0 alpha 1 top 0 deep no"
     plain "frame 1 asked 1 alpha 1 top 0 deep no" deaf "frame 1 asked 1 alpha 1 top 0 deep no")
-own=(glass "frame 0 asked 0 alpha 1 top 40 deep no" zero "frame 0 asked 0 alpha 0 top -1 deep no"
+own=(glass "frame 0 asked 0 alpha 0 top -1 deep no" zero "frame 0 asked 0 alpha 0 top -1 deep no"
     plain "frame 0 asked 0 alpha 0 top -1 deep no" deaf "frame 0 asked 0 alpha 0 top -1 deep no")
-# after its margins of 0 are gone, uxtheme asks for the frame of "zero" as for any
-back=("${modern[@]}"); back[3]=${modern[5]}
+# then uxtheme asks for the frames of "glass" and "zero" as for any
+back=("${modern[@]}"); back[1]="frame 1 asked 1 alpha 1 top 40 deep no"; back[3]=${modern[5]}
 # the Windows 8 frame is opaque: no glass, but the program's margins come back after it
-flat=(glass "frame 3 asked 0 alpha 0 top -1 deep no" zero "frame 3 asked 1 alpha 0 top -1 deep no"
+flat=(glass "frame 3 asked 1 alpha 0 top -1 deep no" zero "frame 3 asked 1 alpha 0 top -1 deep no"
     plain "frame 3 asked 1 alpha 0 top -1 deep no" deaf "frame 3 asked 1 alpha 0 top -1 deep no")
 states() { # WHEN SUFFIX KIND
     local i; local -n want=$3
