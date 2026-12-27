@@ -11,7 +11,7 @@
  *                  Copyright 2007 Eric Kohl
  */
 
-#include "access.h"
+#include "access_private.h"
 
 #define SPEEDTICKS 9
 #define ACCELTICKS 9
