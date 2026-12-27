@@ -6031,7 +6031,8 @@ echo "--- secure desktop (step 5)"
 XP() { DISPLAY=":$DNUM" "$ROOT/bin/x11probe" "$@"; }
 XD() { DISPLAY=":$DNUM" xdotool "$@"; }
 real_consent() { consent_alive 'system32.consent[.]exe'; }
-wait_real_consent() { local i; for i in $(seq 1 60); do real_consent && { sleep 3; return 0; }; sleep 1; done; return 1; }
+wait_real_consent() { until_true 60 real_consent; }
+wait_input_secure() { until_true 30 input_secure; }
 wait_no_consent() { local i; for i in $(seq 1 30); do real_consent || return 0; sleep 1; done; return 1; }
 consent_unix_pid() { local p; for p in $(pgrep -f 'system32.consent[.]exe'); do grep -q '^State:.*Z' "/proc/$p/status" 2>/dev/null || { echo "$p"; return; }; done; }
 x11_free() { local o; o="$(XP grab)"; grep -q '^keyboard=GrabSuccess' <<<"$o" && grep -q '^pointer=GrabSuccess' <<<"$o"; }   # nothing holds the display
@@ -6071,6 +6072,18 @@ for variant in "64 full" "64 limited" "32 full32"; do
     read -r arch tag <<<"$variant"
     XP paint & PAINT=$!; sleep 1     # a white screen: the snapshot that the secure desktop takes of it must come out dimmed
     sd_request 1223
+    sd_overlay_ready()
+    {
+        local o r g b
+        input_secure || return 1
+        o="$(XP grab)"
+        grep '^keyboard=AlreadyGrabbed' <<<"$o" >/dev/null &&
+            grep '^pointer=AlreadyGrabbed' <<<"$o" >/dev/null || return 1
+        XP windows | grep '^1024x768 override-redirect=1 mapped=1' >/dev/null || return 1
+        read -r r g b <<<"$(XP pixel 4 4)" || return 1
+        [ -n "${r:-}" ] && [ "$r" -ge 100 ] && [ "$r" -le 150 ]
+    }
+    until_true 30 sd_overlay_ready || true
     input_secure || fail "$tag: the input desktop is not the secure desktop"
     # presentation (phase 3): the display is held, covered by a full-screen override-redirect window with a dimmed snapshot
     o="$(XP grab)"
@@ -6110,6 +6123,14 @@ ok sd_host_keyboard_reaches_the_secure_dialog_and_the_display_is_exclusive
 
 # -- the host pointer: a real click on Continue approves
 sd_request 0
+sd_continue_ready()
+{
+    input_secure || return 1
+    sdp 64 rect "$(winpath $EL)" 0 click >/dev/null || return 1
+    read -r hw tid bt L T Rr Bm < <(tr -d '\r' < "$EL/scan.click.info") || return 1
+    [ -n "${Bm:-}" ]
+}
+until_true 30 sd_continue_ready || true
 sdp 64 rect "$(winpath $EL)" 0 click >/dev/null
 read -r hw tid bt L T Rr Bm < <(tr -d '\r' < "$EL/scan.click.info") || fail "no scan.click.info"
 [ -n "$Bm" ] || { cat "$EL/scan.click.info" >&2; fail "the Continue button was not found"; }
