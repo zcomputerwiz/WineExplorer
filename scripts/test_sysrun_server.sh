@@ -13479,7 +13479,7 @@ gpsetuser()
     tr -d '\r' < "$out" | grep '^gpset=' || echo "no result: $(tr -d '\r' < "$out" | tr '\n' ' ') spool: $(ls -A "$LGP/Spool" | tr '\n' ' ')"
 }
 s0_wine sc start gpsvc >/dev/null 2>&1 || true
-for i in $(seq 1 20); do pgrep -u "$S0U" -f wexpolicy >/dev/null && break; sleep 0.5; done
+s0_svc_wait s0_wine gpsvc RUNNING || fail "gpedit users: the service gpsvc does not run in session 0"
 OUT="$(gpsetuser Non-Administrators user:NoRun 1 wait)"
 [ "$OUT" = gpset=0 ] || fail "gpedit users: the Non-Administrators object was not saved ($OUT)"
 OUT="$(gpsetuser "$STD_SID" user:NoFind 1 wait)"
