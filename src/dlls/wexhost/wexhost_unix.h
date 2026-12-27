@@ -66,6 +66,8 @@ struct power_do_params { DWORD action; DWORD err; };
 struct battery_get_params { WEX_BATTERY info; DWORD err; };
 struct hostname_get_params { WEX_HOSTNAME info; DWORD err; };
 struct release_get_params { WEX_RELEASE info; DWORD err; };
+C_ASSERT( sizeof(WEX_RELEASE) == 368 && FIELD_OFFSET(WEX_RELEASE, version) == 32 && FIELD_OFFSET(WEX_RELEASE, stage) == 64 &&
+          FIELD_OFFSET(WEX_RELEASE, build) == 96 && FIELD_OFFSET(WEX_RELEASE, package) == 112 && FIELD_OFFSET(WEX_RELEASE, text) == 208 );
 extern NTSTATUS release_get( void *args );
 /* B216: which of the linked sessions (their servers' pids and accounts' uids) is seat0's active logind session (its
  * index, or ~0) */
