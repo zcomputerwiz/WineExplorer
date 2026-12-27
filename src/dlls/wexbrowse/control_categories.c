@@ -58,6 +58,7 @@ int WINAPI Shell_GetCachedImageIndexW(const WCHAR *path, int index, UINT flags);
 #define WHITE_CONTRAST  3.0
 
 #define PAGE_CLASS L"ControlPanelCategories"
+#define WM_PAGE_READ (WM_APP + 1)   /* the folder's view has read its items: take them over */
 
 enum { HOME, APPEARANCE, NETWORK, PROGRAMS, SOUNDS, PERFORMANCE, PRINTERS, ACCOUNTS, REGIONAL, ACCESSIBILITY, OTHER, PAGE_COUNT };
 
@@ -65,6 +66,7 @@ enum link_kind
 {
     LINK_GRAY,       /* Windows XP's words, nothing of ours behind them */
     LINK_PROGRAM,    /* file, parameters */
+    LINK_FILE_TYPES, /* the same, a page of Folder Options */
     LINK_FOLDER,     /* number: the CSIDL of a folder, shown in this window */
     LINK_PAGE,       /* number: one of the pages */
     LINK_TASKBAR,    /* the properties of the taskbar, which the shell shows */
@@ -153,7 +155,7 @@ static const struct category
             GRAY( "Rearrange items on your hard disk to make programs run faster" ),
         },
         {
-            PROGRAM( "File Types", "rundll32.exe", "shell32.dll,Options_RunDLL 7" ),
+            { L"File Types", LINK_FILE_TYPES, L"rundll32.exe", L"shell32.dll,Options_RunDLL 7" },
             GRAY( "System Restore" ),
         },
     },
@@ -202,7 +204,7 @@ static const int home_columns[2][5] =
     { PRINTERS, ACCOUNTS, REGIONAL, ACCESSIBILITY, HOME /* none */ },
 };
 
-/* The applets that a category has, by the file that the folder gives as their icon's: names are translated. name: XP's, for
+/* The applets that a category has, by their file in the system's directory: names are translated. name: XP's, for
  * those that Wine calls otherwise (docs/OPEN_STEPS.md, OS-24). */
 static const struct { const WCHAR *file; int page; const WCHAR *name; } applets[] =
 {
@@ -215,10 +217,8 @@ static const struct { const WCHAR *file; int page; const WCHAR *name; } applets[
     { L"main.cpl",     PRINTERS },      /* Mouse and Keyboard */
     { L"mmsys.cpl",    SOUNDS },
     { L"ncpa.cpl",     NETWORK },
-    { L"netshell.dll", NETWORK },
     { L"nusrmgr.cpl",  ACCOUNTS },
     { L"powercfg.cpl", PERFORMANCE },
-    { L"shell32.dll",  APPEARANCE },    /* Folder Options */
     { L"sysdm.cpl",    PERFORMANCE },
     { L"timedate.cpl", REGIONAL },
     { L"wuaucpl.cpl",  PERFORMANCE },
@@ -226,7 +226,7 @@ static const struct { const WCHAR *file; int page; const WCHAR *name; } applets[
 
 struct applet
 {
-    WCHAR name[MAX_PATH], file[MAX_PATH];
+    WCHAR name[MAX_PATH], file[MAX_PATH];   /* file: of those that a category knows */
     int page, image;                 /* image: index in the system's image lists */
     ITEMIDLIST *pidl;                /* NULL: link opens it */
     const struct cp_link *link;
@@ -255,6 +255,7 @@ struct categories
     HWND page_window;
     BOOL shown;                      /* the window shows the Control Panel by category */
     BOOL returning;                  /* Back or Forward leads into the folder: its page stays */
+    BOOL reading, dead;              /* read_applets is at work; the window went meanwhile, and read_applets frees this */
     int history[MAX_HISTORY], position, last;
     struct applet *applets;
     struct item items[MAX_ITEMS];
@@ -312,41 +313,44 @@ static BOOL classic_view(void)
     return !RegGetValueW(HKEY_CURRENT_USER, choice_key, L"StartupPage", RRF_RT_REG_DWORD, NULL, &value, &size) && value == 1;
 }
 
+/* an item of a class, on the desktop (0x1f) or in a folder (0x2e): a type, an unused byte and the CLSID; NULL: of any class */
+static BOOL is_class_item(const ITEMIDLIST *pidl, const GUID *clsid)
+{
+    const ITEMIDLIST *last = pidl ? ILFindLastID(pidl) : NULL;
+
+    return last && last->mkid.cb >= 4 + sizeof(*clsid) && (last->mkid.abID[0] == 0x1f || last->mkid.abID[0] == 0x2e) &&
+           (!clsid || !memcmp((const BYTE *)last + 4, clsid, sizeof(*clsid)));
+}
+
 BOOL is_control_panel(const ITEMIDLIST *pidl)
 {
     static const GUID clsid = { 0x21ec2020, 0x3aea, 0x1069, { 0xa2, 0xdd, 0x08, 0x00, 0x2b, 0x30, 0x30, 0x9d } };
-    const ITEMIDLIST *last = pidl ? ILFindLastID(pidl) : NULL;
-
-    /* an item of a class, on the desktop or in My Computer: a type, an unused byte and the CLSID */
-    return last && last->mkid.cb >= 4 + sizeof(clsid) && (last->mkid.abID[0] == 0x1f || last->mkid.abID[0] == 0x2e) &&
-           !memcmp((const BYTE *)last + 4, &clsid, sizeof(clsid));
+    return is_class_item(pidl, &clsid);
 }
 
 /* ---- what the folder has ---- */
 
-static void free_applets(struct categories *cp)
+static void free_applets(struct applet *list)
 {
     struct applet *a;
 
-    while ((a = cp->applets))
+    while ((a = list))
     {
-        cp->applets = a->next;
+        list = a->next;
         ILFree(a->pidl);
         free(a);
     }
 }
 
 /* in the order of their names, as Windows shows them */
-static void insert_applet(struct categories *cp, struct applet *a)
+static void insert_applet(struct applet **list, struct applet *a)
 {
-    struct applet **place = &cp->applets;
-
-    while (*place && lstrcmpiW((*place)->name, a->name) <= 0) place = &(*place)->next;
-    a->next = *place;
-    *place = a;
+    while (*list && lstrcmpiW((*list)->name, a->name) <= 0) list = &(*list)->next;
+    a->next = *list;
+    *list = a;
 }
 
-static void add_link_applet(struct categories *cp, int page, const struct cp_link *link, int csidl, const WCHAR *icon_file, int icon)
+static void add_link_applet(struct applet **list, int page, const struct cp_link *link, int csidl, const WCHAR *icon_file, int icon)
 {
     struct applet *a = calloc(1, sizeof(*a));
     ITEMIDLIST *pidl;
@@ -363,7 +367,7 @@ static void add_link_applet(struct categories *cp, int page, const struct cp_lin
         if (SHGetFileInfoW((const WCHAR *)pidl, 0, &info, sizeof(info), SHGFI_PIDL | SHGFI_SYSICONINDEX)) a->image = info.iIcon;
         ILFree(pidl);
     }
-    insert_applet(cp, a);
+    insert_applet(list, a);
 }
 
 static BOOL have_folder(int csidl)
@@ -372,55 +376,92 @@ static BOOL have_folder(int csidl)
     return SHGetFolderPathW(NULL, csidl, NULL, SHGFP_TYPE_CURRENT, path) == S_OK && PathIsDirectoryW(path);
 }
 
-static void read_applets(struct categories *cp)
+/* Which category an item of the folder belongs to. A class is known by its CLSID, an applet by its file, which has to be the
+ * one in the system's directory: a program's own can have any name and any icon. */
+static void sort_applet(struct applet *a)
 {
-    IShellFolder *folder;
-    IEnumIDList *list;
-    ITEMIDLIST *item;
+    static const GUID options = { 0x6dfd7c5c, 0x2451, 0x11d3, { 0xa2, 0x99, 0x00, 0xc0, 0x4f, 0x8e, 0xf6, 0xaf } };
+    WCHAR directory[MAX_PATH], system[MAX_PATH];
+    SHFILEINFOW where = {0};
+    const WCHAR *file;
     unsigned int i;
 
-    free_applets(cp);
-    if (FAILED(SHBindToObject(NULL, cp->info->pidl, NULL, &IID_IShellFolder, (void **)&folder))) return;
-    if (IShellFolder_EnumObjects(folder, NULL, SHCONTF_FOLDERS | SHCONTF_NONFOLDERS, &list) == S_OK)
+    a->page = OTHER;
+    if (is_network_connections(a->pidl))
     {
-        while (IEnumIDList_Next(list, 1, &item, NULL) == S_OK)
-        {
-            ITEMIDLIST *full = ILCombine(cp->info->pidl, item);
-            SHFILEINFOW where = {0}, shown = {0};
-            struct applet *a = NULL;
-
-            if (full && SHGetFileInfoW((const WCHAR *)full, 0, &shown, sizeof(shown), SHGFI_PIDL | SHGFI_SYSICONINDEX | SHGFI_DISPLAYNAME))
-                a = calloc(1, sizeof(*a));
-            if (a)
-            {
-                SHGetFileInfoW((const WCHAR *)full, 0, &where, sizeof(where), SHGFI_PIDL | SHGFI_ICONLOCATION);
-                lstrcpynW(a->file, PathFindFileNameW(where.szDisplayName), ARRAY_SIZE(a->file));
-                lstrcpynW(a->name, shown.szDisplayName, ARRAY_SIZE(a->name));
-                a->image = shown.iIcon;
-                a->pidl = full;
-                a->page = OTHER;
-                full = NULL;
-                for (i = 0; i < ARRAY_SIZE(applets); i++)
-                {
-                    if (lstrcmpiW(applets[i].file, a->file)) continue;
-                    a->page = applets[i].page;
-                    if (applets[i].name) lstrcpynW(a->name, applets[i].name, ARRAY_SIZE(a->name));
-                    if (!lstrcmpiW(a->file, L"shell32.dll")) a->link = &folder_options;
-                }
-                insert_applet(cp, a);
-            }
-            ILFree(full);
-            ILFree(item);
-        }
-        IEnumIDList_Release(list);
+        a->page = NETWORK;
+        lstrcpyW(a->file, L"netshell.dll");
+        return;
     }
-    IShellFolder_Release(folder);
+    if (is_class_item(a->pidl, &options))
+    {
+        a->page = APPEARANCE;
+        a->link = &folder_options;
+        return;
+    }
+    if (is_class_item(a->pidl, NULL) || !SHGetFileInfoW((const WCHAR *)a->pidl, 0, &where, sizeof(where), SHGFI_PIDL | SHGFI_ICONLOCATION)) return;
+    file = PathFindFileNameW(where.szDisplayName);
+    if (file != where.szDisplayName)
+    {
+        lstrcpynW(directory, where.szDisplayName, ARRAY_SIZE(directory));
+        PathRemoveFileSpecW(directory);
+        GetSystemDirectoryW(system, ARRAY_SIZE(system));
+        if (lstrcmpiW(directory, system)) return;
+    }
+    for (i = 0; i < ARRAY_SIZE(applets); i++)
+    {
+        if (lstrcmpiW(applets[i].file, file)) continue;
+        a->page = applets[i].page;
+        lstrcpynW(a->file, file, ARRAY_SIZE(a->file));
+        if (applets[i].name) lstrcpynW(a->name, applets[i].name, ARRAY_SIZE(a->name));
+    }
+}
+
+/* The items that the folder's own view has read, behind the pages: to list the folder again would load every applet a second
+ * time. NULL when there is no view. */
+static struct applet *list_applets(explorer_info *info)
+{
+    ITEMIDLIST *folder = ILClone(info->pidl), *item;
+    struct applet *list = NULL, *a;
+    IFolderView *view;
+    int count = 0, i;
+
+    if (!folder || FAILED(IExplorerBrowser_GetCurrentView(info->browser, &IID_IFolderView, (void **)&view)))
+    {
+        ILFree(folder);
+        return NULL;
+    }
+    /* from here on without INFO: the names and icons of somebody else's class can be its own code */
+    IFolderView_ItemCount(view, SVGIO_ALLVIEW, &count);
+    for (i = 0; i < count; i++)
+    {
+        SHFILEINFOW shown = {0};
+
+        if (IFolderView_Item(view, i, &item) != S_OK) continue;
+        if ((a = calloc(1, sizeof(*a))) && (a->pidl = ILCombine(folder, item)) &&
+            SHGetFileInfoW((const WCHAR *)a->pidl, 0, &shown, sizeof(shown), SHGFI_PIDL | SHGFI_SYSICONINDEX | SHGFI_DISPLAYNAME))
+        {
+            lstrcpynW(a->name, shown.szDisplayName, ARRAY_SIZE(a->name));
+            a->image = shown.iIcon;
+            sort_applet(a);
+            insert_applet(&list, a);
+        }
+        else if (a)
+        {
+            ILFree(a->pidl);
+            free(a);
+        }
+        ILFree(item);
+    }
+    IFolderView_Release(view);
+    ILFree(folder);
 
     /* what Windows XP has in the folder and we do not (yet) */
-    add_link_applet(cp, PRINTERS, &printers_folder, CSIDL_PRINTERS, NULL, 0);
-    if (!wex_shell_restricted(L"NoSetTaskbar")) add_link_applet(cp, APPEARANCE, &taskbar_properties, 0, L"shell32.dll", -40);
-    if (have_folder(CSIDL_COMMON_ADMINTOOLS)) add_link_applet(cp, PERFORMANCE, &common_tools, CSIDL_COMMON_ADMINTOOLS, NULL, 0);
-    else if (have_folder(CSIDL_ADMINTOOLS)) add_link_applet(cp, PERFORMANCE, &user_tools, CSIDL_ADMINTOOLS, NULL, 0);
+    add_link_applet(&list, PRINTERS, &printers_folder, CSIDL_PRINTERS, NULL, 0);
+    if (!wex_shell_restricted(L"NoSetTaskbar")) add_link_applet(&list, APPEARANCE, &taskbar_properties, 0, L"shell32.dll", -40);
+    if (have_folder(CSIDL_COMMON_ADMINTOOLS)) add_link_applet(&list, PERFORMANCE, &common_tools, CSIDL_COMMON_ADMINTOOLS, NULL, 0);
+    else if (have_folder(CSIDL_ADMINTOOLS)) add_link_applet(&list, PERFORMANCE, &user_tools, CSIDL_ADMINTOOLS, NULL, 0);
+    return list;
 }
 
 static int category_image(struct categories *cp, int page)
@@ -562,7 +603,7 @@ static void fill_page(struct categories *cp)
                 item = add_item(cp, ITEM_CATEGORY, categories[home_columns[column][row]].name);
                 item->page = home_columns[column][row];
                 item->picture = CATEGORY_PICTURE;
-                item->image = category_image(cp, item->page);
+                if (cp->applets) item->image = category_image(cp, item->page);
             }
         return;
     }
@@ -570,7 +611,7 @@ static void fill_page(struct categories *cp)
     if (page != OTHER)
     {
         item->picture = CATEGORY_PICTURE;
-        item->image = category_image(cp, page);
+        if (cp->applets) item->image = category_image(cp, page);
         add_item(cp, ITEM_SECTION, L"Pick a task...");
         for (i = 0; i < ARRAY_SIZE(category->tasks) && category->tasks[i].text; i++)
         {
@@ -617,7 +658,7 @@ static int layout_page(struct categories *cp, int width, int dpi)
     {
         struct item *item = &cp->items[i];
         BOOL grid = item->kind == ITEM_CATEGORY || item->kind == ITEM_APPLET;
-        int picture = item->image >= 0 ? S(item->picture) : item->kind == ITEM_TASK ? S(12) : 0;
+        int picture = item->kind == ITEM_TASK ? S(12) : S(item->picture);
         int left = picture ? picture + S(PICTURE_GAP) : 0, rows, k, height;
 
         for (j = i + 1; grid && j < cp->count && cp->items[j].kind == item->kind; j++) ;
@@ -700,7 +741,12 @@ static void go_to(struct categories *cp, int page)
 {
     if (categories[page].applet) { run(cp, L"control.exe", categories[page].applet); return; }
     if (page == current_page(cp)) return;
-    if (cp->position == MAX_HISTORY - 1) memmove(cp->history, cp->history + 1, --cp->position * sizeof(cp->history[0]));
+    if (cp->position == MAX_HISTORY - 1)
+    {
+        /* full: the oldest goes */
+        memmove(cp->history, cp->history + 1, (MAX_HISTORY - 1) * sizeof(cp->history[0]));
+        cp->position--;
+    }
     cp->history[++cp->position] = page;
     cp->last = cp->position;
     show_page(cp);
@@ -717,7 +763,8 @@ void categories_open_link(explorer_info *info, const struct cp_link *link)
     switch (link->kind)
     {
     case LINK_GRAY: break;
-    case LINK_PROGRAM: run(cp, link->file, link->parameters); break;
+    case LINK_PROGRAM:
+    case LINK_FILE_TYPES: run(cp, link->file, link->parameters); break;
     case LINK_FOLDER:
         if (FAILED(SHGetSpecialFolderLocation(NULL, link->number, &pidl))) break;
         IExplorerBrowser_BrowseToIDList(info->browser, pidl, SBSP_ABSOLUTE);
@@ -894,14 +941,59 @@ static void set_page_text(struct categories *cp)
     free(text);
 }
 
+/* the page that the history stands at */
+static void show_page(struct categories *cp)
+{
+    fill_page(cp);
+    set_page_text(cp);
+    update_layout(cp);
+    browser_page_changed(cp->info);
+}
+
+/* Only from WM_PAGE_READ, so that nobody who called holds on to the window. An item's own code (a class that a program has
+ * registered) can handle messages: the user can go to another folder meanwhile, or close the window. */
+static void read_applets(struct categories *cp)
+{
+    struct applet *list, *old;
+
+    if (cp->reading || !cp->shown) return;
+    cp->reading = TRUE;
+    list = list_applets(cp->info);
+    cp->reading = FALSE;
+    if (cp->dead)
+    {
+        free_applets(list);
+        free_applets(cp->applets);
+        free(cp);
+        return;
+    }
+    if (!cp->shown || !is_control_panel(cp->info->pidl))
+    {
+        free_applets(list);
+        return;
+    }
+    old = cp->applets;
+    cp->applets = list;
+    if (current_page(cp) == OTHER && !have_other(cp)) cp->history[cp->position] = HOME;
+    show_page(cp);        /* now no item points into the old list any more */
+    free_applets(old);
+}
+
 static LRESULT CALLBACK page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     struct categories *cp = (struct categories *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
 
-    if (msg == WM_NCCREATE) SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)((CREATESTRUCTW *)lparam)->lpCreateParams);
+    if (msg == WM_NCCREATE)
+    {
+        struct categories *made = ((CREATESTRUCTW *)lparam)->lpCreateParams;
+
+        made->page_window = hwnd;   /* the first WM_SIZE comes before CreateWindow is back */
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)made);
+    }
     if (!cp) return DefWindowProcW(hwnd, msg, wparam, lparam);
     switch (msg)
     {
+    case WM_PAGE_READ: read_applets(cp); return 0;   /* CP may be gone now */
     case WM_PAINT:
     {
         PAINTSTRUCT ps;
@@ -1016,15 +1108,6 @@ static LRESULT CALLBACK page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
     return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
 
-/* the page that the history stands at */
-static void show_page(struct categories *cp)
-{
-    fill_page(cp);
-    set_page_text(cp);
-    update_layout(cp);
-    browser_page_changed(cp->info);
-}
-
 static BOOL create_page(explorer_info *info)
 {
     struct categories *cp;
@@ -1037,9 +1120,8 @@ static BOOL create_page(explorer_info *info)
     wc.lpszClassName = PAGE_CLASS;
     RegisterClassW(&wc);
     cp->info = info;
-    cp->page_window = CreateWindowExW(0, PAGE_CLASS, NULL, WS_CHILD | WS_CLIPSIBLINGS | WS_VSCROLL | WS_TABSTOP, 0, 0, 0, 0,
-                                      info->main_window, NULL, wexbrowse_module(), cp);
-    if (!cp->page_window) { free(cp); return FALSE; }
+    if (!CreateWindowExW(0, PAGE_CLASS, NULL, WS_CHILD | WS_CLIPSIBLINGS | WS_VSCROLL | WS_TABSTOP, 0, 0, 0, 0,
+                         info->main_window, NULL, wexbrowse_module(), cp)) { free(cp); return FALSE; }
     info->categories = cp;
     return TRUE;
 }
@@ -1054,7 +1136,9 @@ void categories_destroy(explorer_info *info)
     info->categories = NULL;
     SetWindowLongPtrW(cp->page_window, GWLP_USERDATA, 0);
     DestroyWindow(cp->page_window);
-    free_applets(cp);
+    cp->dead = TRUE;
+    if (cp->reading) return;
+    free_applets(cp->applets);
     free(cp);
 }
 
@@ -1072,30 +1156,46 @@ void categories_update(explorer_info *info, BOOL navigated)
     /* also for the classic view: the task pane's link needs it */
     if (panel && !create_page(info)) return;
     if (!(cp = info->categories)) return;
-    if (navigated && panel)
+    if (navigated)
     {
-        if (!cp->returning) cp->history[0] = cp->position = cp->last = 0;
+        if (panel && !cp->returning) cp->history[0] = cp->position = cp->last = 0;
         cp->returning = FALSE;
     }
     if (show && (navigated || !cp->shown))
     {
-        cp->shown = TRUE;
-        read_applets(cp);
+        /* with the applets of the last time, if there was one, until the message is there */
         choose_colors(cp);
         fill_page(cp);
         set_page_text(cp);
+        PostMessageW(cp->page_window, WM_PAGE_READ, 0, 0);
     }
     cp->shown = show;
-    if (!show) ShowWindow(cp->page_window, SW_HIDE);
+    if (!show)
+    {
+        BOOL focus = GetFocus() == cp->page_window;
+        IShellView *view;
+        HWND icons;
+
+        ShowWindow(cp->page_window, SW_HIDE);
+        /* the keys go to the icons now */
+        if (focus && SUCCEEDED(IExplorerBrowser_GetCurrentView(info->browser, &IID_IShellView, (void **)&view)))
+        {
+            if (SUCCEEDED(IShellView_GetWindow(view, &icons))) SetFocus(icons);
+            IShellView_Release(view);
+        }
+    }
 }
 
-void categories_refresh(explorer_info *info)
+/* The page's window, which takes the applets over when it gets WM_PAGE_READ. For a caller that lets the view read the folder
+ * first: applets are loaded and called then, and one that shows a message box lets the user close the folder window. */
+HWND categories_window(explorer_info *info)
 {
-    struct categories *cp = info->categories;
+    return categories_visible(info) ? info->categories->page_window : NULL;
+}
 
-    read_applets(cp);
-    if (current_page(cp) == OTHER && !have_other(cp)) cp->history[cp->position] = HOME;
-    show_page(cp);
+void categories_refresh(HWND page)
+{
+    if (page) PostMessageW(page, WM_PAGE_READ, 0, 0);
 }
 
 /* Places the page into RECT; FALSE when the folder's own view is to be there */
@@ -1173,6 +1273,7 @@ int categories_state(explorer_info *info)
     if (!cp || !is_control_panel(info->pidl)) return -1;
     state = cp->shown ? current_page(cp) + (have_other(cp) ? 100 : 0) : 1000;
     if (policy_choice() < 0 && !classic_folders()) state += 10000;   /* with the link to the other view */
+    if (wex_shell_restricted(L"NoFolderOptions")) state += 20000;
     return state;
 }
 
@@ -1196,7 +1297,11 @@ int categories_pane_links(explorer_info *info, BOOL see_also, const struct cp_li
         if (cp->shown && have_other(cp)) links[count++] = &other_options;
     }
     for (i = 0; i < ARRAY_SIZE(categories[page].see_also) && categories[page].see_also[i].text && count < size; i++)
+    {
+        /* File Types is a page of Folder Options */
+        if (categories[page].see_also[i].kind == LINK_FILE_TYPES && wex_shell_restricted(L"NoFolderOptions")) continue;
         links[count++] = &categories[page].see_also[i];
+    }
     return count;
 }
 

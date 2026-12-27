@@ -57,9 +57,12 @@ A task opens the page of the applet that it is about, not only its first one. Fo
 the applet (`mmsys.cpl,,1`), which the other applets of ours have.
 
 ### Where the icons come from
-The folder itself (`cpanelfolder.c`) lists the applets. An applet is known by the file its icon comes from
-(`SHGFI_ICONLOCATION`: `main.cpl` is Mouse or Keyboard), never by its name, which is translated. So a category shows only what is there, and policies that hide an applet
-from the folder hide it here too. Not in the folder, and added by the page: Printers and Faxes, Taskbar and Start Menu, Administrative
+The folder itself (`cpanelfolder.c`) lists the applets, and the page takes the list of the folder's view behind it, so no applet is loaded
+twice. An applet is known by its file in the system's directory, Folder Options and Network Connections by their class, never by the name,
+which is translated. So a category shows only what is there. Everything else, also a `desk.cpl` in a program's own folder, is under Other
+Control Panel Options. `NoFolderOptions` takes Folder Options and File Types away. `DisallowCpl` and `RestrictCpl` do nothing in Wine's
+folder, and so nothing here (`OPEN_STEPS.md`, OS-167).
+Not in the folder, and added by the page: Printers and Faxes, Taskbar and Start Menu, Administrative
 Tools (the Start menu's folder, OS-24). Display, Internet Options, Regional and Language Options and Add or Remove Programs have XP's name
 here, although Wine's applets call themselves otherwise until OS-24. A category's picture is the icon of one of its applets, from the icon pack in use: no new art.
 

@@ -1070,8 +1070,6 @@ LONG WINAPI CPlApplet(HWND hwnd, UINT uMsg, LPARAM lParam1, LPARAM lParam2)
         ShowAudioPropertySheet(hwnd, lParam2 ? _wtoi((const WCHAR *)lParam2) : 0);
         return TRUE;   /* else CPL_DBLCLK follows, and the sheet opens a second time */
 
-        return 0;
-
     case CPL_STOP:
     case CPL_EXIT:
         return 0;

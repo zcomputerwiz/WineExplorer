@@ -1230,8 +1230,10 @@ void browser_command(explorer_info *info, UINT id)
     case IDM_VIEW_REFRESH:
     {
         IShellView *sv = current_view(info);
+        HWND page = categories_window(info);
+
         if (sv) { IShellView_Refresh(sv); IShellView_Release(sv); }
-        if (categories_visible(info)) categories_refresh(info);
+        categories_refresh(page);   /* not INFO: the window can be gone */
         break;
     }
     case IDM_TOOLS_FOLDEROPTIONS:

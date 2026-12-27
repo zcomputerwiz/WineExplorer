@@ -105,7 +105,8 @@ void browser_view_choice_changed(explorer_info *info);   /* classic view or cate
 
 /* control_categories.c: the Control Panel by category */
 void categories_update(explorer_info *info, BOOL navigated);
-void categories_refresh(explorer_info *info);
+HWND categories_window(explorer_info *info);
+void categories_refresh(HWND page);
 void categories_destroy(explorer_info *info);
 BOOL categories_visible(explorer_info *info);
 BOOL categories_layout(explorer_info *info, const RECT *rect);

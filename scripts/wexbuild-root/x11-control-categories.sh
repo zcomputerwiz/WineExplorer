@@ -7,7 +7,7 @@
 # the left pane in high contrast, 144 DPI. scripts/control-categories-probe.c works the window from outside.
 # The names of the windows are those of the applets, which for some are still Wine's or ReactOS' and not XP's (OPEN_STEPS.md, OS-24).
 # W: the Wine build under test. BITS=32: the 32-bit Explorer. OUT, WINEPREFIX (made new, removed at the end).
-# The last line is PASS or FAIL. About four minutes.
+# The last line is PASS or FAIL. About four and a half minutes.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11controlcategories-out} BITS=${BITS:-64}
 export WINEPREFIX=${WINEPREFIX:-/root/x11controlcategories-pfx}
@@ -20,13 +20,15 @@ CC=x86_64-w64-mingw32-gcc RC_TOOL=x86_64-w64-mingw32-windres EXPLORER='C:\window
 [ "$BITS" = 64 ] || { CC=i686-w64-mingw32-gcc RC_TOOL=i686-w64-mingw32-windres EXPLORER='C:\windows\syswow64\explorer.exe'; }
 mkdir -p "$OUT"; rm -f "${OUT:?}"/*.png "${OUT:?}/display" "${OUT:?}/shell.log" "${OUT:?}/steps.log"
 $CC -O2 -Wall -o "$OUT/probe.exe" "$SELF_DIR/../control-categories-probe.c" -lgdi32 -lcomctl32 >"$OUT/build.log" 2>&1 || tool_failed probe "$OUT/build.log"
-# an applet as a program would install it
+# an applet as a program would install it, with a name that Windows' own has. It asks when it is loaded, as long as there is $OUT/ask
+mkdir -p "$OUT/program"; rm -f "${OUT:?}/ask" "${OUT:?}/exit"
 cat >"$OUT/unknown.c" <<'CEOF'
 #include <windows.h>
 #include <cpl.h>
 __declspec(dllexport) LONG CALLBACK CPlApplet(HWND parent, UINT msg, LPARAM a, LPARAM b)
 {
     CPLINFO *info = (CPLINFO *)b;
+    if (msg == CPL_INIT && GetFileAttributesW(L"Z:" ASK) != INVALID_FILE_ATTRIBUTES) MessageBoxW(NULL, L"x", L"An applet asks", MB_OK);
     if (msg == CPL_INIT || msg == CPL_GETCOUNT) return 1;
     if (msg == CPL_INQUIRE) { info->idIcon = 1; info->idName = 1; info->idInfo = 2; info->lData = 0; }
     if (msg == CPL_DBLCLK) MessageBoxW(parent, L"x", L"The unknown applet", MB_OK);
@@ -34,8 +36,8 @@ __declspec(dllexport) LONG CALLBACK CPlApplet(HWND parent, UINT msg, LPARAM a, L
 }
 CEOF
 printf '%s\n' 'STRINGTABLE { 1 "Unknown Applet" 2 "No category names it" }' >"$OUT/unknown.rc"
-{ $RC_TOOL "$OUT/unknown.rc" "$OUT/unknown.o" && $CC -shared -Wl,--kill-at -o "$OUT/unknown.cpl" "$OUT/unknown.c" "$OUT/unknown.o" -luser32; } >"$OUT/build.log" 2>&1 ||
-    tool_failed unknown.cpl "$OUT/build.log"
+{ $RC_TOOL "$OUT/unknown.rc" "$OUT/unknown.o" && $CC -shared -Wl,--kill-at -DASK="L\"$OUT/ask\"" -o "$OUT/program/desk.cpl" "$OUT/unknown.c" "$OUT/unknown.o" -luser32; } >"$OUT/build.log" 2>&1 ||
+    tool_failed "the applet" "$OUT/build.log"
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="winedbg.exe=d;mscoree,mshtml=;winemenubuilder.exe=d" WINE_X11_RETAIN_DESKTOP=1
 unset WAYLAND_DISPLAY DISPLAY
 cd "$W" || exit 2
@@ -58,7 +60,8 @@ start_shell() {
     sleep 2
 }
 stop_shell() { ./server/wineserver -k; timeout 30 ./server/wineserver -w; sleep 1; }
-open_panel() { (timeout 900 ./wine "$EXPLORER" "$PANEL" >>"$OUT/shell.log" 2>&1 &); }
+# with warn+heap, freed memory is filled: a program that still uses it does not get away with it
+open_panel() { (WINEDEBUG=-all,warn+heap timeout 900 ./wine "$EXPLORER" "$PANEL" >"$OUT/panel.log" 2>&1; echo "exit: $?" >"$OUT/exit") & }
 # steps STEP...: what the probe says, to LAST
 steps() { LAST=$(timeout 150 ./wine "$OUT/probe.exe" "$@" 2>/dev/null | tr -d '\r'); printf '== %s\n%s\n' "$*" "$LAST" >>"$OUT/steps.log"; }
 # expect NAME TEXT: LAST is TEXT
@@ -109,6 +112,10 @@ steps forward show; page "Forward: the category" "$C"
 steps up show; page "Up: the home page" "Control Panel"
 steps backspace show; page "Backspace: the category" "$C"
 steps appback show; page "the mouse's Back button: the home page" "Control Panel"
+
+go=(); for i in $(seq 18); do go+=(open "$C" up); done
+steps "${go[@]}" open "$C" back show; page "Back after more pages than are remembered" "Control Panel"
+steps open "$C" up back show; page "and one page later" "$C"; steps up
 
 C='Network and Internet Connections'
 steps open "$C" show
@@ -170,7 +177,8 @@ steps size 440 400 scrolls; have "a small one does" "scrolls: yes"
 steps size 900 640
 
 # the classic view
-steps pane 'Switch to Classic View' show; shot classic
+steps pane 'Switch to Classic View' show focus; shot classic
+have "Switch to Classic View: the icons have the keyboard" "focus: SysListView32"
 have "Switch to Classic View: the icons" "icons: shown"; have "without a page" "no page"; have "and the way back" "pane: Switch to Category View"
 ./wine reg query "$CHOICE" /v StartupPage 2>/dev/null | grep -q 'StartupPage.*0x1' && ok "the choice is kept" || bad "the choice is not in the registry"
 stop_shell; start_shell; open_panel
@@ -184,17 +192,43 @@ policy HKLM 0; steps policy show; have "the computer's policy goes first: catego
 for r in HKCU HKLM; do ./wine reg delete "$r\\$POLICY" /v ForceClassicControlPanel /f >/dev/null 2>&1; done
 steps policy show; have "no policy: the link is back" "pane: Switch to Classic View"
 
+./wine reg add "HKCU\\$POLICY" /v NoFolderOptions /t REG_DWORD /d 1 /f >/dev/null 2>&1
+steps refresh policy open 'Performance and Maintenance' show; have_not "NoFolderOptions: no File Types" "pane: File Types"
+steps up open 'Appearance and Themes' show; have_not "and no Folder Options" "page: Folder Options"
+./wine reg delete "HKCU\\$POLICY" /v NoFolderOptions /f >/dev/null 2>&1
+steps refresh policy show; have "without it they are back" "page: Folder Options"; steps up
+
 # Folder Options, "Use Windows classic folders" (14102) and "Show common tasks in folders" (14101): without a left pane, the icons
 steps open 'Appearance and Themes' open 'Folder Options' choose 14102 show; have "classic folders: the icons" "icons: shown"; have "no page" "no page"
 steps folderoptions choose 14101 up show; have "common tasks: the categories again" "icons: hidden"; have "with the link" "pane: Switch to Classic View"
 
-# an applet of a program
+# an applet of a program, and its folder with an icon of shell32.dll, as Folder Options has it (each Explorer has its registry)
+FOLDER='{5C1A9D0E-7B42-4C6B-9B1E-2D6F0A3C8E11}'
+./wine reg add "HKCR\\CLSID\\$FOLDER" /ve /d 'Unknown Folder' /f /reg:$BITS >/dev/null 2>&1
+./wine reg add "HKCR\\CLSID\\$FOLDER\\DefaultIcon" /ve /d 'C:\windows\system32\shell32.dll,-210' /f /reg:$BITS >/dev/null 2>&1
+./wine reg add "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\ControlPanel\\NameSpace\\$FOLDER" /f /reg:$BITS >/dev/null 2>&1
 have_not "no other options" "pane: Other Control Panel Options"
-./wine reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Control Panel\Cpls' /v unknown /d "$(./wine winepath -w "$OUT/unknown.cpl" 2>/dev/null | tr -d '\r')" /f >/dev/null 2>&1
+./wine reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Control Panel\Cpls' /v unknown /d "$(./wine winepath -w "$OUT/program/desk.cpl" 2>/dev/null | tr -d '\r')" /f >/dev/null 2>&1
 steps refresh show; have "an unknown applet: Other Control Panel Options" "pane: Other Control Panel Options"
 steps pane 'Other Control Panel Options' show
-have "it is there" "page: Unknown Applet"; page "on a page of its own" "Other Control Panel Options"
+have "it is there, although its file is a desk.cpl" "page: Unknown Applet"; have "the folder, too" "page: Unknown Folder"
+page "on a page of its own" "Other Control Panel Options"
 steps open 'Unknown Applet' opened; expect "and opens" "$(opened 'The unknown applet')"
+steps up open 'Appearance and Themes' show; have_not "not among Windows' own" "page: Unknown Applet"
+[ "$(grep -c '^page: Folder Options$\|^page: Display$' <<<"$LAST")" = 2 ] && ok "which are there" || bad "Display and Folder Options are not there once each"
+
+# it asks while the folder is read again: the window works on, and can go to another folder, and can be closed
+box='An applet asks'
+steps up; : >"$OUT/ask"
+steps start-refresh wait "$box" open 'Appearance and Themes' show; page "an applet that asks: the window works on" "Appearance and Themes"; shot asks
+steps up up show; page "and goes to another folder" "My Computer"
+rm "$OUT/ask"; steps dismiss "$box" size 880 640 show; page "where it stays after the answer" "My Computer"; have "without a page" "no page"; have "with the icons" "icons: shown"
+steps back show; page "and back" "Control Panel"; have "with the pages" "icons: hidden"
+steps pane 'Other Control Panel Options' show; have "and the applet" "page: Unknown Applet"
+: >"$OUT/ask"; steps up start-refresh wait "$box" close; have "closed while it asks" "closed: yes"
+rm "$OUT/ask"; steps dismiss "$box"
+till 30 '[ -s "$OUT/exit" ]'; [ "$(cat "$OUT/exit" 2>/dev/null)" = "exit: 0" ] && ok "Explorer ends in good order" || bad "Explorer: $(cat "$OUT/exit" 2>/dev/null) ($OUT/panel.log)"
+rm -f "${OUT:?}/exit"; open_panel; steps size 900 640 show; page "and opens again" "Control Panel"
 
 # high contrast: the left pane's links can be read. In the pane's part of the picture there is the theme's link colour and not
 # the blue for light windows (RGB 33, 93, 198); here, and in My Computer, which has a group of each kind and plain text
@@ -207,7 +241,7 @@ dir=$WINEPREFIX/drive_c/windows/Resources/Themes; [ -d "$dir" ] || dir=$WINEPREF
 cp "$SELF_DIR/../../src/resources/themes/HighContrastBlack.theme" "$SELF_DIR/../../src/resources/themes/Classic.theme" "$dir/"
 theme() { (timeout 60 ./wine explorer.exe "/theme:C:\\windows\\Resources\\Themes\\$1.theme" >/dev/null 2>&1 &); sleep 8; }
 theme HighContrastBlack
-steps size 900 640 up show; readable "high contrast: the left pane of the Control Panel" contrast
+steps size 900 640 show; readable "high contrast: the left pane of the Control Panel" contrast
 steps up show; page "Up from the Control Panel" "My Computer"; readable "high contrast: the left pane of My Computer" contrast-computer
 theme Classic
 

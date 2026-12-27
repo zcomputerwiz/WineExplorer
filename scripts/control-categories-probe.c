@@ -17,6 +17,11 @@
  *   policy         tells the windows that a policy changed
  *   opened         the window that the step before opened: title, page of a property sheet; closes it, and a second one is an error
  *   choose ID      in the dialog that the step before opened: a click on the control ID (of a property sheet's page), then OK
+ *   start-refresh  Refresh, without waiting for its end
+ *   wait TITLE, dismiss TITLE   until that window is there; OK in it
+ *                  (dismiss alone needs no folder window)
+ *   close          closes the folder window: is it gone?
+ *   focus          the class of the control that has the focus
  *   scrolls        does the page scroll?
  *   bits           is the window's program a 64-bit or a 32-bit one?
  */
@@ -244,6 +249,25 @@ static void choose(int id)
     Sleep(500);
 }
 
+static void dismiss(const WCHAR *title)
+{
+    HWND box = FindWindowW(NULL, title);
+
+    if (!box) return;   /* a box ends when the program does */
+    PostMessageW(box, WM_COMMAND, IDOK, 0);
+    PostMessageW(box, WM_CLOSE, 0, 0);
+}
+
+static void print_focus(void)
+{
+    GUITHREADINFO gui = { sizeof(gui) };
+    WCHAR name[80] = {0};
+
+    GetGUIThreadInfo(GetWindowThreadProcessId(frame, NULL), &gui);
+    if (gui.hwndFocus) GetClassNameW(gui.hwndFocus, name, 80);
+    printf("focus: %ls\n", name);
+}
+
 int main(int argc, char **argv)
 {
     /* the numbers of browser.h: BACK_BUTTON and IDM_VIEW_REFRESH */
@@ -254,6 +278,13 @@ int main(int argc, char **argv)
 
     setvbuf(stdout, NULL, _IONBF, 0);
     SetProcessDPIAware();
+    /* the only step that needs no folder window */
+    if (argc == 3 && !strcmp(argv[1], "dismiss"))
+    {
+        MultiByteToWideChar(CP_UTF8, 0, argv[2], -1, wanted, 200);
+        dismiss(wanted);
+        return 0;
+    }
     for (i = 0; i < 200 && !(frame = FindWindowW(L"CabinetWClass", NULL)); i++) Sleep(150);
     if (!frame) { printf("ERROR no folder window\n"); return 1; }
     for (i = 0; i < 100 && !child(L"SysListView32"); i++) Sleep(100);
@@ -266,6 +297,21 @@ int main(int argc, char **argv)
         if (strcmp(a, "opened") && strcmp(a, "choose") && strcmp(a, "show")) before();
         if (!strcmp(a, "show")) show();
         else if (!strcmp(a, "opened")) opened();
+        else if (!strcmp(a, "start-refresh")) PostMessageW(frame, WM_COMMAND, 219, 0);
+        else if (!strcmp(a, "focus")) print_focus();
+        else if ((!strcmp(a, "wait") || !strcmp(a, "dismiss")) && i + 1 < argc)
+        {
+            MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, wanted, 200);
+            if (*a == 'd') dismiss(wanted);
+            else for (j = 0; j < 100 && !FindWindowW(NULL, wanted); j++) Sleep(150);
+            if (*a == 'w' && j == 100) printf("ERROR no window \"%ls\"\n", wanted);
+        }
+        else if (!strcmp(a, "close"))
+        {
+            PostMessageW(frame, WM_CLOSE, 0, 0);
+            for (j = 0; j < 50 && IsWindow(frame); j++) Sleep(100);
+            printf("closed: %s\n", IsWindow(frame) ? "no" : "yes");
+        }
         else if (!strcmp(a, "choose") && i + 1 < argc) choose(atoi(argv[++i]));
         else if (!strcmp(a, "open") && i + 1 < argc)
         {
