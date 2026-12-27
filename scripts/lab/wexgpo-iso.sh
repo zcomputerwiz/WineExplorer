@@ -73,7 +73,7 @@ done
 timeout 900 bash scripts/assemble.sh > $L-assemble.log 2>&1 || { echo "ASSEMBLE FAILED"; tail -5 $L-assemble.log; exit 1; }
 mkdir -p "$B" && cd "$B" || exit 1
 if [ ! -f "$B/Makefile" ]; then
-    timeout 1800 ../../wine/configure --enable-archs=i386,x86_64 --prefix="$B/install" > $L-configure.log 2>&1 ||
+    timeout 1800 bash "$R/installer/configure-wine.sh" "$B" > $L-configure.log 2>&1 ||
         { echo "CONFIGURE FAILED"; tail -5 $L-configure.log; exit 1; }
 fi
 timeout 5400 bash "$WEX_MAKE" -j16 > $L-make.log 2>&1 || { echo "MAKE FAILED"; grep -m8 'error:' $L-make.log; exit 1; }

@@ -42,9 +42,12 @@ an older VM source tree before switching it. Stamps are per destination
 under ignored build/vm-sync. Private resource routing uses the local-only
 WineExplorer-local repository; public builds never apply that overlay.
 
-From the project root, package the configured build with:
+A build for the packages is configured with `installer/configure-wine.sh`, so that it is the same in every folder: the same
+commit then gives the same packages, and anybody can compare ours with their own. From the project root:
 
 ```bash
+bash installer/configure-wine.sh
+bash scripts/lab/wex-make.sh -C build/wow64 -j8
 BUILD_DIR="$PWD/build/wow64" bash installer/package-wine.sh
 sudo env BUILD_DIR="$PWD/build/wow64" \
   WORK_DIR=/srv/protonexplorer/wineexplorer-iso-work \

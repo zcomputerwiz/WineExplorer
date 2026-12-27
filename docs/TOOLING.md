@@ -189,10 +189,17 @@ See [WEXDEV.md](WEXDEV.md) for exact commands, overrides, dependencies and accep
     is built with its own commit's time (`scripts/lab/wex-make.sh`): the linkers write that into each DLL. In a tree that is built again, the
     DLLs that did not change keep the time of the older commit. So a build that is to be compared starts from nothing.
     A tree with changes gets the commit's time as well, so the DLLs of two states can differ in nothing but their contents.
-    `WINE_SRC=... bash installer/tests/test-wine-twice.sh` builds Wine twice like that and says which files differ and in which
-    section (45 minutes, by hand, holds the build lock; `FIRST=`, `ELSEWHERE=1`). 2026-12-27: in the same folder all 4426
-    installed files are the same. In another folder 1799 differ, only in debug information and what is computed from it (build ID,
-    checksum): gcc writes the build's path there. So packages that are to be compared are built at the same path.
+  - A checkout in any folder gives the same packages when Wine is configured with `installer/configure-wine.sh [BUILD_DIR]` (OS-154):
+    the compilers and the assembler write `/usr/src/wineexplorer/wine/...` for the sources, whatever the folder is, and the prefix is
+    `/usr/local`. `package-wine.sh` says so when a build is configured otherwise. Backtraces name function, file and line as before.
+    Leave BUILD_DIR at `build/wow64`: Wine's tools write the relative path to the sources into 389 headers and into winegcc.
+    To see the source lines: gdb `set substitute-path /usr/src/wineexplorer CHECKOUT`; winedbg `dir "Z:\\CHECKOUT\\wine\\dlls\\ntdll"`,
+    the folder of the file itself, then `list`; or a checkout (or a link to one) at `/usr/src/wineexplorer`.
+    The checks, by hand, which hold the build lock: `WINE_SRC=... bash installer/tests/test-wine-twice.sh` (45 minutes) builds Wine
+    twice from nothing, in two folders, and says which files differ and in which section;
+    `WINE_TOO=1 BUILD_DIR=... bash installer/tests/test-packages-twice.sh` (30 minutes; 7 with `SECOND=DIR`, a
+    second checkout whose Wine is built) makes a second checkout in another folder, builds Wine there and compares all three packages.
+    Both need the same commit and the same versions of the compilers. 2026-12-27: no file differs.
   - The ISO is built there as well, as root, from the clone:
     `WORK_DIR=/root/iso-build OUT_ISO=/root/out/NAME.iso bash installer/build-iso.sh --clean [--vintner=DIR]`.
     It needs live-build, debootstrap, squashfs-tools, xorriso, mtools, msitools, zstd, unzip, the textsetup libraries

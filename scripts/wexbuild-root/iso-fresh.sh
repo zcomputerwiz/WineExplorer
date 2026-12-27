@@ -10,7 +10,7 @@ git clone -q --recurse-submodules https://github.com/zcomputerwiz/WineExplorer.g
 cd "$R"; git log --oneline -1
 echo "=== assemble $(date)"; bash scripts/assemble.sh
 mkdir -p build/wow64 && cd build/wow64
-echo "=== configure $(date)"; ../../wine/configure --enable-archs=i386,x86_64 --prefix="$PWD/install" >/dev/null
+echo "=== configure $(date)"; bash "$R/installer/configure-wine.sh" >/dev/null
 echo "=== make $(date)"; make -j16 >/root/iso-fresh-make.log 2>&1
 cd "$R"
 echo "=== package $(date)"; BUILD_DIR="$R/build/wow64" bash installer/package-wine.sh

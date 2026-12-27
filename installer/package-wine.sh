@@ -104,6 +104,9 @@ if [ "$(realpath "$build_source")" != "$(realpath "$ROOT_DIR/wine")" ]; then
     exit 1
 fi
 
+grep -q -- '-ffile-prefix-map=' "$BUILD_DIR/Makefile" ||
+    echo "NOTE: not configured with installer/configure-wine.sh: the packages have this folder's name in them."
+
 stage_license_documents()
 {
     local doc_dir="$1/usr/share/doc/$2"
