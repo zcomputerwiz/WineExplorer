@@ -13840,3 +13840,17 @@ which the thread serves messages, is in `load_display_driver` now and never runs
 
 `dlls/wintypes/main.c`: `Windows.ApplicationModel.FullTrustAppContract` is in the list of `ApiInformation.IsApiContractPresent`, with version 1, the one of the methods `FullTrustProcessLauncher` has here.
 Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
+
+## sppc, slc: license files are accepted and discarded (B217, Wine branch `claude/b217-licence-files`, 2026-12-26)
+
+- `dlls/sppc/sppc.c`, `sppc.spec`: `SLInstallLicense` was a stub without code, and Office 2024's setup ended there. It checks its arguments, returns a new file id and
+  discards the file: nothing is parsed, stored or logged but the size. The owner decided so on 2026-12-26; it is the one exception to "no licensing back end in Wine" (B56).
+- `SLGetSLIDList`, `SLConsumeRight`, `SLSetAuthenticationData` and `SLLoadApplicationPolicies` check their arguments and return E_NOTIMPL. Setup calls the first, Word and
+  Excel the others at every start, and a call to a stub without code ends the program. `SLUninstallLicense` returns SL_E_LICENSE_FILE_NOT_INSTALLED and `SLUnloadApplicationPolicies` SL_E_APPLICATION_POLICIES_NOT_LOADED: there is never anything to remove.
+- What a user sees: Office installs, shows "Unlicensed Product" and only lets one view files (seen with Office LTSC 2024 32-bit on an installed
+  machine of batch 1272 with these DLLs, 2026-12-26; the run is in row B217).
+- No function reports a license, a right, a policy or a key. `SLGetLicensingStatusInformation` answers SL_E_RIGHT_NOT_CONSUMED as before.
+- `dlls/slc/slc.spec`: `SLInstallLicense`, `SLUninstallLicense`, `SLGetSLIDList` and `SLConsumeRight` are forwarded to `sppc`. The documentation names `slc.dll` for the
+  other three too, but Windows 11 exports them from `sppc.dll` only (measured on 26300, 64-bit), and so does Wine. `include/slpublic.h`, `slerror.h`: their declarations.
+- Everything is from Microsoft's public documentation, the names of the calls that Office was seen to make, and the answers it was seen to start with. Test: `test_license_files` in `dlls/slc/tests/slc.c`, on Wine
+  only: on Windows the calls would change the machine's license store.
