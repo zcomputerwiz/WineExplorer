@@ -14213,3 +14213,25 @@ the frames.
   in its session ended with 0x6d9 (`EPT_S_NOT_REGISTERED`). Windows returns an error from these calls.
 - Test: by hand in a plain prefix with no scheduler started (before: the program ended; after: `NetScheduleJobAdd` returned 1753). No test file: whether a scheduler runs
   depends on the machine.
+
+## services, server: a session's own services have the user's access to files (B416, Wine branch `claude/session-service-group-wine`, 2026-12-27)
+
+A user's session runs some services of its own as SYSTEM (`default_session_service`, `WexSessionService`=1). Their processes had the system group and so
+raised access to the machine root's files. That access belongs to the process: a service that impersonates its caller still has it. So a service that
+takes a path from its caller could be talked into writing where the caller may not.
+
+- `programs/services/services.c` (`session_service_keeps_group`): the short list of those that keep the group, with a reason for each: `Schedule` (it keeps the
+  machine's tasks and checks its callers itself) and `wexelevate` (elevated programs get the group from it). `get_service_token` tells the server.
+- `include/wine/wex_caller.h`: `WEX_SERVICE_TOKEN_KEEPS_GROUP`, and the group S-1-87-2 next to the marker group S-1-87-1. No change of the protocol.
+- `server/token.c` (`token_keeps_system_group`): a token with the marker group keeps the system group only with S-1-87-2, enabled. Without it the server gives
+  the process no raised access, and ntdll starts it without the group and closed to the user's other processes, as LocalService's always were.
+- Not on the list, so without the group: also a service that an administrator marks `WexSessionService`=1. Services of session 0 are not affected.
+- Measured (14 of the 15 built-in services, in a standard user's and an administrator's session, with 26 of Wine's test files at both widths and every raised file
+  operation logged; FontCache3.0.0.0 has no program and never starts; msi's and the scheduler's own suite sections run apart from this): with the group
+  only Schedule (`system32\tasks`, `windows\tasks`) and BITS (temporary files, finished downloads) changed something in the machine root. Without it no
+  service changed anything there, the 14 still started, and nothing was written to the user's own folders instead. A refused write is an error: the copy that
+  ntdll makes of a linked file is made next to the link, never in another folder, and the registry's virtual store does not take SYSTEM's writes.
+- What it costs: a BITS download fails with an error (B422). An administrator's elevated program cannot have BITS write to a machine folder either.
+- **The limits.** The rule stops a service from being talked into a write that its caller may not do. It does not contain a service that has been taken over: that one
+  is still SYSTEM in its session and may ask services.exe for another service. The services on the list have no protection from it; they must check their callers.
+- Suite: `s0_svcgroup` (new), `c3_std` (the session's LocalSystem service cannot write the machine root), `c7_sched`.
