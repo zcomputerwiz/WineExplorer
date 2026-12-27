@@ -141,7 +141,7 @@ wex_compositor_work()
 # that is busy and never gets there.
 wex_start_compositor()
 {
-    local i work last= quiet=0 limit=${WEX_COMPOSITOR_LIMIT:-900}
+    local i work last="" quiet=0 limit=${WEX_COMPOSITOR_LIMIT:-900}
     "$1" -C "$compositor_config" > "$state/compositor.log" 2>&1 &
     compositor=$!
     for ((i=0;i<limit*10;i++)); do
