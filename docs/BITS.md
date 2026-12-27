@@ -2,8 +2,8 @@
 <!-- Copyright 2026 WineExplorer contributors -->
 # BITS: jobs that belong to their caller and survive a restart (design, 2026-12-27)
 
-Status: design, reviewed on 2026-12-27. Step 0 is done (Wine branch `claude/bits-step0`, `STOCK_CHANGES.md`). Steps 1 and 2 may be written; step 3 after its
-changed section has been read. Module: Wine's `dlls/qmgr` (the BITS service), Wine base 98168a1a until batch 1276 is out.
+Status: design, reviewed on 2026-12-27. Step 0 is done (Wine branch `claude/bits-step0`, `STOCK_CHANGES.md`). The reviewer has agreed to steps 1 to 3, within
+"What comes from X0's note". Module: Wine's `dlls/qmgr` (the BITS service), Wine base 98168a1a until batch 1276 is out.
 
 **Sources.** Microsoft's public documentation of BITS, and measurements from outside: one test program of ours that uses only the
 documented interfaces, run as an ordinary user on Windows 11 (its BITS calls itself 7.8) and in a plain prefix of our Wine, with a small
@@ -12,6 +12,21 @@ the published research on those was not used. "Documented" and "measured" below 
 
 **Not part of this.** How a service sees the drive C: of a user's session when each session has its own server (the two-servers design)
 is another row and another owner. This document is about identity and place as stock Wine has them, and is tested in a plain prefix.
+
+## What comes from X0's note
+
+X0 writes one design for how the programs of a user's session reach the services of session 0 (Schedule, BITS, MSIServer), and with whose rights. This
+document has no mechanism of its own for the following three; where it needs one, it says "from X0's note". What stands here about them is what BITS needs and
+what was measured, not a decision.
+
+| Needed | For | Where |
+|---|---|---|
+| Who the caller is, and a way to do something with that caller's rights, now and after a restart | the job's owner; who may change a job; every file operation in a user's folder; the callback | step 1; step 2, "as the owner"; step 3, "After a start" |
+| How a program of a session reaches the service | nothing in the code of `qmgr`; it decides whose calls arrive | step 1 |
+| Whether the service runs once for the machine or once for each session | which store it has, whose jobs are in it, when the service starts | step 3, "One store" and "The start type" |
+
+What does not wait: the temporary file beside the target, the folder's identity, the store's files and their reader, the transfer with ranges and retries, and
+the callbacks. Their file operations go through one function, which does them as the service until X0's note says how to do them as the owner.
 
 ## What was wrong before step 0
 
@@ -63,7 +78,9 @@ D: documented. M: measured. The steps are below.
 | An interrupted transfer | TRANSIENT_ERROR, then on from the same byte (M) | ERROR, from the start | 3 |
 | Restart of the service or the computer | the jobs go on when the owner is logged on (D) | the jobs are lost | 3 |
 | Start type of the service | delayed automatic with jobs, on demand without (D) | on demand | 3 |
-| `JobError`, `JobModification`, `FileTransferred` | called (D, M) | only `JobTransferred` | 4 |
+| `JobError` | called (D, M) | never | 0 |
+| `BG_NOTIFY_DISABLE` | no call at all (D, M) | ignored | 0 |
+| `JobModification`, `FileTransferred` | called (D, M) | never | 4 |
 | Priority; several foreground jobs at once | yes (D) | accepted and ignored | 4 |
 | Default retry delay, no-progress timeout | 600 s, 1209600 s (D, M) | says 30 s, 900 s | 4 |
 | Notify command line, proxy, times, error count, error text | yes (D, M) | stubs | 4 |
@@ -71,10 +88,11 @@ D: documented. M: measured. The steps are below.
 ## Step 0: the losses of data (done)
 
 `Cancel` deletes only temporary files; every status that is not the file is an error, and so is a transfer that ends before the size; files run in
-the order in which they were added; `Complete` changes the state only of a job that may still be completed. Each has a test that failed before and
+the order in which they were added; `Complete` changes the state only of a job that may still be completed; every failure has its error, and `JobError`
+tells the client. Each has a test that failed before and
 passes on Windows 11. What Windows tries again by itself (TRANSIENT_ERROR) ends in ERROR until step 3; the tests mark that as to do.
 
-## Step 1: the job belongs to its caller
+## Step 1: the job belongs to its caller (the mechanism: from X0's note)
 
 **Getting the identity.** `CoImpersonateClient` is the documented way, and it does not work for this: it fails with RPC_E_CALL_COMPLETE
 (measured), because Wine's combase makes no server security object for a call. `RpcImpersonateClient(NULL)` works (measured): the thread
@@ -147,7 +165,9 @@ stays after a crash in the middle of `AddFile` is accepted.
 * in a plain prefix `%ALLUSERSPROFILE%\Microsoft\Network\Downloader\wine-jobs`;
 * in a user's session a folder below that user's own profile.
 
-A lock file is held while the service runs, so that a second instance never loads the store.
+A lock file is held while the service runs, so that a second instance never loads the store. An instance that finds the lock taken runs without a store and
+says so in the log: its jobs work, and are lost when it ends. The lock guards the files of the store only; whether there is a second instance at all
+is from X0's note.
 
 **Whose jobs a session's store keeps.** Only those of an owner who is not elevated, at medium integrity or below. A file that claims more is set aside at
 loading. Jobs of elevated owners and of SYSTEM are lost at a restart, as today, until they live in the machine's own instance.
@@ -180,7 +200,8 @@ Only the count tells how much of a temporary file is good, not the size of the f
   by itself: the temporary file is there: it is renamed; it is gone and the target has that identity: done; anything else: an error for that file.
 * `Cancel` writes the state first, then deletes the temporary files, then the job's file. A job that is loaded as cancelled goes on being removed.
 
-**After a start.** The jobs load as they were; CONNECTING and TRANSFERRING become QUEUED. A job runs only with a token of its owner:
+**After a start.** The jobs load as they were; CONNECTING and TRANSFERRING become QUEUED. A job runs only with a token of its owner (from
+X0's note; this is what BITS needs of it):
 
 1. When the owner's four values are the service's own, its own token is used. In a plain prefix this is the usual case
    (measured: the same user and the same integrity level).
@@ -217,8 +238,9 @@ A job must never run with a token that has more rights than the one it was made 
 | 416 | ERROR, 0x8020001b |
 | 201, 204, 304, 408, 409, 500, 501, 502, 503, 504, 599 | TRANSIENT_ERROR, code 0x80190000 + status |
 | 412, six times in a row | TRANSIENT_ERROR, 0x80200024, error context: local file |
-| connection ended too early | TRANSIENT_ERROR, 0x8020002e |
+| connection ended too early, or fewer chunks than the Content-Length says | TRANSIENT_ERROR, 0x8020002e |
 | host not found; connection refused | TRANSIENT_ERROR, 0x80072ee7; 0x80072efd |
+| a local source that is not there | TRANSIENT_ERROR, 0x80070002, error context: local file |
 
 A server that refuses HEAD with 405 is an ERROR on Windows, although GET would work.
 
@@ -231,7 +253,7 @@ TRANSIENT_ERROR needs the retry delay, so that property comes with this step and
 
 In the order in which programs need them:
 
-1. `JobError`, `JobModification`, `FileTransferred`, and a callback that is set after the event (measured: it is called at once).
+1. `JobModification`, `FileTransferred`, and a callback that is set after the event (measured: it is called at once).
 2. Priority with checks (above 3: E_NOTIMPL). Foreground jobs run beside each other, up to four of ours at a time, and one background job.
 3. The no-progress timeout, the error count (measured: it also counts retries and is not reset) and `GetTimes`.
 4. The command line, run as the user who set it, with a zero exit code as success and otherwise again after the retry delay (documented). Not for
