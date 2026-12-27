@@ -2569,7 +2569,7 @@ run_missing() {   # nothing by that name: the error (its text by OCR), and Run s
     wait_window '^Run$' 20 "Type the name" || fail "Win+R did not open Run (before the missing program)"
     "${V[@]}" type "$TEST" "wexnosuchprogram /x"
     "${V[@]}" key "$TEST" ret >/dev/null
-    wait_text "not found" 30 || { shot no-error; fail "Run did not report a program that does not exist"; }
+    wait_text "cannot find" 30 || { shot no-error; fail "Run did not report a program that does not exist"; }
     shot error
     "${V[@]}" key "$TEST" ret >/dev/null
     wait_window '^Run$' 15 "Type the name" || { shot run-closed; fail "Run closed after the error"; }

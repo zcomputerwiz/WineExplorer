@@ -2237,7 +2237,7 @@ class TestSessionAndGreeter(unittest.TestCase):
                        # a folder: no "DDE failure." once explorer.exe "%1" has opened it (shlexec.c)
                        "run_command 'C:\\Program Files\\Common Files' 'Common Files' folder",
                        '! wait_text "DDE failure" 10 ||',
-                       'wait_text "not found" 30', 'fail "Run closed after the error"'):
+                       'wait_text "cannot find" 30', 'fail "Run closed after the error"'):
             self.assertIn(needle, phase)
         # each variant a named subresult; its window closed with a bounded wait, no fixed sleep (review 2026-11-23)
         for name in ("parameters", "cpl", "environment", "wordpad-quoted", "wordpad-spaces", "spaces", "folder",
