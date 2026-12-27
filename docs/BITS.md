@@ -172,6 +172,12 @@ A folder that the Unix user may not write is refused at `AddFile`; this was trie
 * A full disk is found by the free space, because the size alone takes no room on a Unix disk.
 * Until the store is there, a stop of the service cancels all jobs. It ends the transfer at once and does not wait for the file.
 * `%20` in a `file:` address stays as it is, as on Windows (measured).
+* `Complete` finds the folder by its identity, but our server renames by the name that it kept of the open folder. A folder that a Linux program
+  moves in that very moment is not covered. Accepted.
+* The temporary file is known by its file id, too. Windows goes by the name alone: a file of somebody else that has the name now is written to, given out
+  as the target and deleted (measured). There we do not follow: that file stays as it is. Before the transfer a new temporary file is made;
+  after it `Complete` answers 0x80070002.
+* `Cancel` and `Complete` at the same moment: one of them finishes the job, the other one gets BG_E_INVALID_STATE.
 * Our `SetFileTime` takes away the attributes of a file (B429), so qmgr sets both together. That goes when B429 is cured.
 
 ## Step 3: jobs that survive
@@ -184,6 +190,9 @@ A folder that the Unix user may not write is refused at `AddFile`; this was trie
 * After a cancel WinHTTP's thread stays in its read until content comes, the server closes, or its own limit ends it. Many cancelled jobs on
   slow servers hold as many threads. The same would hold for `Suspend`.
 * The stop must then keep the jobs, and no longer cancel them.
+* A job and its files hold references to each other, so a finished job is never freed. That is stock Wine's; with jobs that outlive the service it counts.
+* A server without ranges: Windows refuses a file of 3 GB with BG_E_INSUFFICIENT_RANGE_SUPPORT and takes one of 1 GB (measured; the limit between
+  them is not).
 * How the jobs are divided between two instances of the service, if there are two, is not decided: by the owner alone is not enough, the
   folder of the target counts too (the reviewer). From X0's note; the store must not rule it out.
 
@@ -306,7 +315,8 @@ In `dlls/qmgr/tests`, 64 and 32 bit, valid on Windows too wherever Windows can s
 * `identity.c`, new: the test starts itself with a low-integrity token. `owner.c` with a pipe, the callback, the changes of another's job.
 * Restart: the test stops and starts the service in the middle of a transfer and compares the file and the ranges that the server saw. Only where the
   test may do that; on Windows it is skipped without administrator rights.
-* A crash in `Complete` and in `Cancel`: the reader gets a store and files in each of the states between, made by the test.
+* A crash in `Complete` and in `Cancel`: the reader gets a store and files in each of the states between, made by the test. And once for real: the
+  service is killed between two renames.
 * The store: damaged, cut and empty files, one of an unknown version, and one with a length that is too large. Those run against the
   reading function with files that the test makes.
 
