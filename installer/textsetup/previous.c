@@ -5,17 +5,19 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/openat2.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #define PART "previous-system.part"
 #define OWNERS ".previous-owners"      /* lines "UID:GID[,UID:GID...] NAME"; wex-home-handover.py reads and writes it, too */
-#define UNFINISHED ".wineexplorer-setup-copying"   /* one file at the top: it is there or not, whenever the power goes */
+#define NEW NEW_SYSTEM_PART
 #define ROOM_MB 8960                   /* what Setup leaves free beside its swap file, too (screen_init) */
 
 void (*previous_system_step)(const char *what);
@@ -43,6 +45,12 @@ static bool add_name(Names *names, const char *name)
     if (!more) return false;
     names->names = more;
     return (more[names->count] = strdup(name)) && ++names->count;
+}
+
+static bool exists_at(int dir, const char *name)
+{
+    struct stat st;
+    return !fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW);
 }
 
 static bool is_folder(int dir, const char *name)
@@ -83,6 +91,86 @@ static bool list_names(int dir, bool (*wanted)(int dir, const char *name), Names
     if (errno) ok = false;
     closedir(listing);
     return ok;
+}
+
+static bool any_name(int dir, const char *name)
+{
+    (void)dir; (void)name;
+    return true;
+}
+
+/* A folder on the same file system as dir, and no link. A bind mount of the same file system is no such folder either: with st_dev alone
+ * it would look like one. */
+static int open_inside(int dir, const char *name)
+{
+    struct open_how how = { .flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC,
+                            .resolve = RESOLVE_BENEATH | RESOLVE_NO_XDEV | RESOLVE_NO_SYMLINKS };
+
+    return syscall(SYS_openat2, dir, name, &how, sizeof(how));
+}
+
+#define DEEP 64   /* a folder further down is brought up to the top first: each open one takes a descriptor */
+
+static bool remove_names(int dir, int top, int depth, unsigned *deep)
+{
+    Names names = { 0 };
+    bool ok = list_names(dir, any_name, &names);
+
+    for (size_t i = 0; i < names.count; ++i) {
+        const char *name = names.names[i];
+        char up[32];
+        int fd;
+
+        if (!unlinkat(dir, name, 0) || errno == ENOENT) continue;
+        if (errno != EISDIR) ok = false;
+        else if (depth >= DEEP) {
+            do snprintf(up, sizeof(up), "deep-%u", ++*deep);
+            while (renameat2(dir, name, top, up, RENAME_NOREPLACE) && errno == EEXIST);
+            if (exists_at(dir, name)) ok = false;
+        } else if ((fd = open_inside(dir, name)) < 0) ok = false;
+        else {
+            if (!remove_names(fd, top, depth + 1, deep)) ok = false;
+            close(fd);
+            if (unlinkat(dir, name, AT_REMOVEDIR)) ok = false;
+        }
+    }
+    free_names(&names);
+    return ok;
+}
+
+/* name and all that is in it: links are removed and not followed, another file system stays, and then the folder does, too (false) */
+static bool remove_tree(int dir, const char *name)
+{
+    unsigned deep = 0, before;
+    bool ok;
+    int fd;
+
+    if (!unlinkat(dir, name, 0) || errno == ENOENT) return true;
+    if (errno != EISDIR || (fd = open_inside(dir, name)) < 0) return false;
+    do {
+        before = deep;
+        ok = remove_names(fd, fd, 0, &deep);
+    } while (ok && deep != before);
+    close(fd);
+    return ok && !unlinkat(dir, name, AT_REMOVEDIR);
+}
+
+/* the room that a folder's removal gives back, in bytes; what has another name elsewhere gives none */
+static uint64_t tree_size(int dir, const char *name, int depth)
+{
+    Names names = { 0 };
+    uint64_t size = 0;
+    struct stat st;
+    int fd;
+
+    if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW)) return 0;
+    if (S_ISDIR(st.st_mode) || st.st_nlink == 1) size = (uint64_t)st.st_blocks * 512;
+    if (!S_ISDIR(st.st_mode) || depth > DEEP || (fd = open_inside(dir, name)) < 0) return size;
+    if (list_names(fd, any_name, &names))
+        for (size_t i = 0; i < names.count; ++i) size += tree_size(fd, names.names[i], depth + 1);
+    free_names(&names);
+    close(fd);
+    return size;
 }
 
 /* /home stays, but not as a link: it can lead into the old system, and the new one's files would go where it leads. */
@@ -228,12 +316,6 @@ static bool write_owners(int home, const Owner *owners, size_t count)
     return ok && !renameat(home, OWNERS ".new", home, OWNERS) && !fsync(home);
 }
 
-static bool any_name(int dir, const char *name)
-{
-    (void)dir; (void)name;
-    return true;
-}
-
 /* What lies in /home becomes root's: the folders 0700, and files, which belong to nobody's home, 0600. The numbers of the folders'
  * owners are written down. Links are move_system's. */
 static bool close_homes(int root)
@@ -283,10 +365,10 @@ static bool close_homes(int root)
     return ok;
 }
 
-static bool copy_is_unfinished(int root)
+/* the top of the partition is root's: whoever may write there could change what lies there */
+static bool own_top(int root)
 {
-    struct stat st;
-    return !fstatat(root, UNFINISHED, &st, AT_SYMLINK_NOFOLLOW) && S_ISREG(st.st_mode);
+    return (!fchown(root, 0, 0) || geteuid()) && !fchmod(root, 0755);
 }
 
 bool put_previous_system_aside(const char *root)
@@ -295,32 +377,119 @@ bool put_previous_system_aside(const char *root)
     bool ok;
 
     if (fd < 0) return false;
-    /* The homes first: without the old system nobody could tell any more whose they were. With an unfinished copy all of this is done,
-     * and a folder in /home that is not root's is the new system's. */
-    ok = copy_is_unfinished(fd) || (close_homes(fd) && close_previous(fd) && move_system(fd));
+    /* the homes first: without the old system nobody could tell any more whose they were */
+    ok = own_top(fd) && close_homes(fd) && close_previous(fd) && move_system(fd);
     close(fd);
     return ok;
 }
 
-bool mark_unfinished_copy(const char *root)
+bool remove_new_system_part(const char *root)
 {
-    int dir = open(root, O_RDONLY | O_DIRECTORY), fd;
-    bool ok;
+    int fd = open(root, O_RDONLY | O_DIRECTORY);
+    bool ok = fd >= 0 && remove_tree(fd, NEW);
 
-    if (dir < 0) return false;
-    fd = openat(dir, UNFINISHED, O_WRONLY | O_CREAT | O_NOFOLLOW, 0600);
-    ok = fd >= 0 && !syncfs(fd);
     if (fd >= 0) close(fd);
-    close(dir);
+    return ok;
+}
+
+bool start_new_system(const char *root)
+{
+    int fd = open(root, O_RDONLY | O_DIRECTORY);
+    bool ok = fd >= 0 && !mkdirat(fd, NEW, 0700) && close_folder(fd, NEW);
+
+    if (fd >= 0) close(fd);
+    return ok;
+}
+
+static bool before_home(int dir, const char *name)
+{
+    (void)dir;
+    return strcmp(name, "home") && strcmp(name, "usr") && strcmp(name, "lost+found");
+}
+
+bool publish_new_system(const char *root)
+{
+    int fd = open(root, O_RDONLY | O_DIRECTORY), part = -1, from = -1, to = -1;
+    Names names = { 0 }, homes = { 0 };
+    bool ok = fd >= 0 && (part = openat(fd, NEW, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)) >= 0 && !syncfs(part) &&
+              list_names(part, before_home, &names) && move_names(part, &names, fd);
+
+    /* a home that is there already is an old one: its account gets it (wex-home-handover), and the new one goes with the folder */
+    if (ok && is_folder(part, "home")) {
+        step("home");
+        if (renameat2(part, "home", fd, "home", RENAME_NOREPLACE)) {
+            ok = errno == EEXIST && (from = openat(part, "home", O_RDONLY | O_DIRECTORY | O_NOFOLLOW)) >= 0 &&
+                 (to = openat(fd, "home", O_RDONLY | O_DIRECTORY | O_NOFOLLOW)) >= 0 && list_names(from, any_name, &homes);
+            for (size_t i = 0; ok && i < homes.count; ++i) {
+                step(homes.names[i]);
+                ok = !renameat2(from, homes.names[i], to, homes.names[i], RENAME_NOREPLACE) || errno == EEXIST;
+            }
+        }
+    }
+    /* last: without it nothing of the new system starts */
+    if (ok) {
+        step("usr");
+        ok = !renameat2(part, "usr", fd, "usr", RENAME_NOREPLACE) && own_top(fd) && !syncfs(fd);
+    }
+    if (from >= 0) close(from);
+    if (to >= 0) close(to);
+    if (part >= 0) close(part);
+    if (ok) {
+        step("the rest");
+        ok = remove_tree(fd, NEW) && !syncfs(fd);
+    }
+    if (fd >= 0) close(fd);
+    free_names(&names);
+    free_names(&homes);
     return ok;
 }
 
 bool finish_copy(const char *root)
 {
     int fd = open(root, O_RDONLY | O_DIRECTORY);
-    bool ok = fd >= 0 && !syncfs(fd) && (!unlinkat(fd, UNFINISHED, 0) || errno == ENOENT);
+    bool ok = fd >= 0 && !syncfs(fd);
 
     if (fd >= 0) close(fd);
+    return ok;
+}
+
+/* when the folder was made; its other times change with what is done to it */
+static time_t made_at(int dir, const char *name)
+{
+    struct statx st;
+
+    if (statx(dir, name, AT_SYMLINK_NOFOLLOW, STATX_BTIME | STATX_MTIME, &st)) return 0;
+    return st.stx_mask & STATX_BTIME ? st.stx_btime.tv_sec : st.stx_mtime.tv_sec;
+}
+
+size_t list_previous_systems(const char *root, PreviousSystem *systems, size_t max)
+{
+    int fd = open(root, O_RDONLY | O_DIRECTORY);
+    size_t count = 0;
+
+    for (int n = 1; fd >= 0 && n <= 1000 && count < max; ++n) {
+        PreviousSystem *system = &systems[count];
+
+        if (n == 1) strcpy(system->name, "previous-system");
+        else snprintf(system->name, sizeof(system->name), "previous-system.%d", n);
+        if (!is_folder(fd, system->name)) continue;
+        system->mb = tree_size(fd, system->name, 0) >> 20;
+        system->made = made_at(fd, system->name);
+        ++count;
+    }
+    if (fd >= 0) close(fd);
+    return count;
+}
+
+bool delete_previous_system(const char *root, const char *name)
+{
+    int fd = open(root, O_RDONLY | O_DIRECTORY);
+    bool ok = fd >= 0 && is_previous(name) && is_folder(fd, name) && remove_tree(fd, name);
+
+    if (fd >= 0) {
+        syncfs(fd);
+        close(fd);
+    }
     return ok;
 }
 
@@ -355,7 +524,7 @@ bool room_beside_previous_system(const char *root, const char *layout_path, uint
 {
     FILE *layout = layout_path ? fopen(layout_path, "r") : NULL;
     int dir = open(root, O_RDONLY | O_DIRECTORY), fd;
-    bool files = false, unfinished, ok;
+    bool files = false, ok;
     uint64_t need = 0, room = 0;
     struct statvfs sv;
     struct stat st;
@@ -368,21 +537,15 @@ bool room_beside_previous_system(const char *root, const char *layout_path, uint
             room += (uint64_t)st.st_blocks * 512;
             close(fd);
         }
-        unfinished = copy_is_unfinished(dir);
+        room += tree_size(dir, NEW, 0);
         while (fgets(line, sizeof(line), layout)) {
-            char path[512], *p = line;
+            char *p = line;
             unsigned long long size;
 
             while (isspace((unsigned char)*p)) ++p;
             if (*p == '[') files = !strncasecmp(p, "[SourceDisksFiles]", 18);
-            else if (files && sscanf(p, "%511[^=]= %*d,,%llu", path, &size) == 2) {
-                size_t len = strlen(path);
-
-                while (len && isspace((unsigned char)path[len - 1])) path[--len] = 0;
+            else if (files && sscanf(p, "%*[^=]= %*d,,%llu", &size) == 1) {
                 size = (size + 4095) & ~4095ull;
-                /* what an interrupted copy has there already needs no new room */
-                if (unfinished && !fstatat(dir, path, &st, AT_SYMLINK_NOFOLLOW) && S_ISREG(st.st_mode))
-                    size -= size < (uint64_t)st.st_blocks * 512 ? size : (uint64_t)st.st_blocks * 512;
                 need += size;
             }
         }

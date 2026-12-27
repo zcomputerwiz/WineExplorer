@@ -91,57 +91,90 @@ class MountTests(unittest.TestCase):
         result = subprocess.run([str(self.program)], capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def stage(self, root, choice):
+        script = 'mount --bind /usr "$0/usr" && chroot "$0" /copy-test copy "$1"'
+        result = subprocess.run(["unshare", "--mount", "--propagation", "private", "sh", "-c", script, str(root), str(choice)],
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     @unittest.skipUnless(hasattr(os, "geteuid") and os.geteuid() == 0 and shutil.which("unshare"), "requires root and unshare")
-    def test_files_and_links_below_an_old_home(self):
-        """The whole copy stage in a root of its own: what the layout has below an old home is not copied, all the rest is."""
+    def test_the_whole_copy_stage(self):
+        """In a root of its own: onto an empty partition, over an old system, and again after a cut in the copy. The new system is the same
+        each time, and nothing of the layout comes into an old home."""
         with tempfile.TemporaryDirectory(prefix="wex-copystage-") as directory:
             root = Path(directory)
+            target = root / "target"
 
             def write(path, text, uid=0):
                 (root / path).parent.mkdir(parents=True, exist_ok=True)
                 (root / path).write_text(text)
                 os.chown(root / path, uid, uid)
 
-            for name in ("administrator", "fresh"):   # the live system, which is copied
+            def tree(folder):
+                found = {}
+                for path in sorted(folder.rglob("*")):
+                    st = path.lstat()
+                    found[str(path.relative_to(folder))] = (st.st_uid, st.st_gid, st.st_mode, os.readlink(path) if path.is_symlink() else
+                                                            path.read_text() if path.is_file() else "")
+                return found
+
+            homes = ("administrator", "fresh")   # the live system, which is copied
+            for name in homes:
                 write(f"home/{name}/.bashrc", "new", 1000)
                 write(f"home/{name}/Templates/letter", "new", 1000)
                 for folder in (root / "home" / name, root / "home" / name / "Templates"):
                     os.chown(folder, 1000, 1000)
                     folder.chmod(0o700)
             write("etc/issue", "new")
-            write("target/etc/issue", "old")          # the old one
-            write("target/home/administrator/.bashrc", "changed", 1003)
-            (root / "target/home/administrator/link").symlink_to("old")
-            os.chown(root / "target/home/administrator", 1003, 1003)
-            write("setup/layout.inf", '[WinntDirectories]\n1 = "/etc"\n2 = "/home"\n'
-                  '3 = "/home/administrator"\n4 = "/home/administrator/Templates"\n5 = "/home/fresh"\n6 = "/home/fresh/Templates"\n'
-                  "[SourceDisksFiles]\netc/issue = 1,,3,,,,,1,,1,issue\n" +
-                  "".join(f"home/{name}/{file} = 1,,3,,,,,2,,1,x\n" for name in ("administrator", "fresh")
-                          for file in (".bashrc", "Templates/letter")) +
-                  '[Links]\nbin = "usr/bin"\nhome/administrator/link = "new"\nhome/administrator/more/link = "new"\nhome/fresh/link = "new"\n')
+            write("etc/tool", "new")
+            (root / "etc/tool").chmod(0o4755)
+            write("var/spool/empty/file", "x")
+            write("setup/layout.inf", '[WinntDirectories]\n1 = "/"\n2 = "/etc"\n3 = "/home"\n4 = "/usr"\n5 = "/var/spool/empty"\n' +
+                  "".join(f'{n}0 = "/home/{name}"\n{n}1 = "/home/{name}/Templates"\n' for n, name in enumerate(homes, 1)) +
+                  "[SourceDisksFiles]\netc/issue = 1,,3,,,,,1,,1,issue\netc/tool = 1,,3,,,,,1,,1,tool\n" +
+                  "".join(f"home/{name}/{file} = 1,,3,,,,,2,,1,x\n" for name in homes for file in (".bashrc", "Templates/letter")) +
+                  '[Links]\nbin = "usr/bin"\nvar/lib/absolute = "/etc/issue"\n' +
+                  "".join(f'home/{name}/link = "new"\nhome/{name}/more/link = "new"\n' for name in homes))
             shutil.copy(self.program, root / "copy-test")
             for name in ("bin", "sbin", "lib", "lib64"):
                 (root / name).symlink_to("usr/" + name)
             (root / "usr").mkdir()
-            script = 'mount --bind /usr "$0/usr" && chroot "$0" /copy-test copy'
-            target = root / "target"
-            for run in ("the first", "after a cut"):   # nothing has taken the mark away: the second one goes on with the copy
-                result = subprocess.run(["unshare", "--mount", "--propagation", "private", "sh", "-c", script, str(root)],
-                                        capture_output=True, text=True, timeout=60)
-                self.assertEqual(result.returncode, 0, run + result.stdout + result.stderr)
-                old = target / "home/administrator"
-                self.assertEqual((old.stat().st_uid, stat.S_IMODE(old.stat().st_mode)), (0, 0o700), run)
-                self.assertEqual(sorted(p.name for p in old.iterdir()), [".bashrc", "link"], run)
-                self.assertEqual((old / ".bashrc").read_text(), "changed", run)
-                self.assertEqual(os.readlink(old / "link"), "old", run)
-                fresh = target / "home/fresh"
-                self.assertEqual((fresh.stat().st_uid, (fresh / ".bashrc").stat().st_uid), (1000, 1000), run)
-                self.assertEqual((fresh / "Templates/letter").read_text(), "new", run)
-                self.assertEqual(os.readlink(fresh / "link"), "new", run)
-                self.assertEqual(os.readlink(target / "bin"), "usr/bin", run)
-                self.assertEqual((target / "etc/issue").read_text(), "new", run)
-                self.assertEqual((target / "previous-system/etc/issue").read_text(), "old", run)
-                self.assertFalse((target / "previous-system.2").exists(), run)
+            (root / "run").mkdir()
+
+            target.mkdir()
+            self.stage(root, 0)
+            fresh = tree(target)
+            self.assertEqual(sorted(os.listdir(target)), ["bin", "boot", "etc", "home", "usr", "var"])
+            self.assertEqual(fresh["etc/tool"], (0, 0, stat.S_IFREG | 0o4755, "new"))
+            self.assertEqual(fresh["home/administrator/Templates/letter"][0], 1000)
+            self.assertEqual(fresh["var/lib/absolute"][3], "/etc/issue")
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o755)
+            self.assertFalse([name for name, entry in fresh.items() if "new-system" in name + entry[3]])
+            shutil.rmtree(target)
+
+            write("target/etc/issue", "old")
+            write("target/etc/cron.d/old", "old")
+            write("target/home/administrator/.bashrc", "changed", 1003)
+            (target / "home/administrator/link").symlink_to("old")
+            os.chown(target / "home/administrator", 1003, 1003)
+            write("target/new-system.part/etc/half", "half")   # a copy before this one was cut
+            (target / "new-system.part/home").symlink_to("../home")
+            self.stage(root, 2)
+            now = tree(target)
+            old_home = {name: entry for name, entry in now.items() if name.startswith("home/administrator")}
+            self.assertEqual(old_home["home/administrator"][:3], (0, 0, stat.S_IFDIR | 0o700))
+            self.assertEqual(old_home["home/administrator/.bashrc"], (1003, 1003, stat.S_IFREG | 0o644, "changed"))
+            self.assertEqual(old_home["home/administrator/link"][3], "old")
+            self.assertEqual(len(old_home), 3)
+            self.assertEqual((target / "previous-system/etc/issue").read_text(), "old")
+            self.assertEqual(sorted(os.listdir(target / "previous-system")), ["etc"])
+            self.assertFalse((target / "previous-system.2").exists())
+            self.assertEqual((target / "home/.previous-owners").read_text(), "1003:1003 administrator\n")
+
+            def new(entries):
+                return {name: entry for name, entry in entries.items()
+                        if not name.startswith(("home/administrator", "home/.previous-owners", "previous-system"))}
+            self.assertEqual(new(now), new(fresh))
 
 
 if __name__ == "__main__":

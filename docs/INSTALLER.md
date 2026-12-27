@@ -150,17 +150,23 @@ The installation medium is a bootable hybrid ISO image produced using Debian's `
     - Before the EFI partition is mounted, everything on the partition except `/home` and `lost+found` moves by single renames into `/previous-system` (`.2`
       and so on when there is one), which only root can enter. So no program with the setuid bit and no device file of the old system can be reached. Nothing
       is deleted, except the old `/swapfile`, in whose place Setup makes its own; a file of that name without a swap signature moves like the rest.
-    - The folder is called `/previous-system.part` until all of it is there; an interrupted Setup goes on from there. An interrupted *copy* is no old
-      system: the file `/.wineexplorer-setup-copying` exists from before the first file until the end of the text part.
+    - The folder is called `/previous-system.part` until all of it is there; an interrupted Setup goes on from there.
+    - The new system is copied into `/new-system.part` (root's, 0700), on a formatted partition, too. When all of it is there and on the disk, each name moves
+      to the top by one rename, `usr` last; then the EFI partition is mounted and the start files are written. Of the new home folders only those move that
+      `/home` does not have. A `/new-system.part` that Setup finds is an interrupted copy: it is deleted without a question, the only thing that is, and
+      its room counts as free. A cut between the renames, or after them, leaves something that the next Setup moves aside like any old system.
     - Both systems need room: the files of `layout.inf` and 8960 MB. Setup says how much there is and how much it needs, at this screen and once
-      more before it moves anything, and does not begin without it.
+      more before it moves anything, and does not begin without it. When there are `/previous-system` folders of earlier installations, it names them with size
+      and date and can delete one at a time, after a question of its own whose default is to keep it. The partition is mounted read-only until then. An
+      unattended Setup deletes nothing and ends with the message. Links are not followed and other file systems not entered in anything that Setup deletes.
     - The new system gives its account numbers anew. So each folder in `/home` becomes root's, 0700 (the folder itself only), and
-      `/home/.previous-owners` keeps the numbers. Files that lie in `/home` itself become root's, 0600; links there go to `/previous-system/home`. What the
-      layout has below such a folder (`/home/administrator`) is not copied over it (`is_old_home`); the end of OOBE hands it over (`--pending`). When an account of the same name is made, by whatever program, `useradd` runs
+      `/home/.previous-owners` keeps the numbers. Files that lie in `/home` itself become root's, 0600; links there go to `/previous-system/home`. `/home/administrator`, which
+      the layout has as well, stays the old one; the end of OOBE hands it over (`--pending`). When an account of the same name is made, by whatever program, `useradd` runs
       `/etc/shadow-maint/useradd-post.d/50-wineexplorer-home`, and `wex-home-handover` gives it the folder: what had the old owner's number
       inside gets the new one's, links are not followed, a file that has another name outside of the folder keeps its owner. Setuid and setgid bits and capabilities of files in there
       go, and device files become root's: the old system's root could have left them. One handover runs at a time (`/run/wex-home-handover.lock`). Homes of
-      domain accounts (`/home/DOMAIN/user`) and a `/home` that is a link are not handled (`ADMIN_GUIDE.md` 1.2). The old `.wine` goes into
+      domain accounts (`/home/DOMAIN/user`) keep their owners; the join takes the same rights away (`wex-home-handover --clean DOMAIN`) before it opens the
+      folder, and leaves it closed when that fails. A `/home` that is a link is not handled (`ADMIN_GUIDE.md` 1.2). The old `.wine` goes into
       `.wine.backup-DATE.XXXXXX/prefix`, and the first logon makes a new one from the template.
   - Nothing is written to disk until the user confirms the format screen.
 - **Copy Engine**:

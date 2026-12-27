@@ -18,18 +18,6 @@ static bool make_parents(char *path)
     return mkdir(path, 0755) == 0 || errno == EEXIST;
 }
 
-bool is_old_home(const char *target_root, const char *path)
-{
-    char home[512];
-    struct stat st;
-
-    while (*path == '/') ++path;
-    if (strncmp(path, "home/", 5) || !path[5]) return false;
-    if (snprintf(home, sizeof(home), "%s/home/%.*s", target_root, (int)strcspn(path + 5, "/"), path + 5) >= (int)sizeof(home)) return true;
-    if (lstat(home, &st)) return false;
-    return !S_ISDIR(st.st_mode) || (st.st_uid == 0 && (st.st_mode & 07777) == 0700);
-}
-
 bool copy_layout_directories(FILE *layout, const char *source_root, const char *target_root)
 {
     char line[1024], section[64], path[256], source[512], target[512];
@@ -50,7 +38,7 @@ bool copy_layout_directories(FILE *layout, const char *source_root, const char *
             strcmp(path, "/..") == 0 ||
             (strlen(path) >= 3 && strcmp(path + strlen(path) - 3, "/..") == 0))
             return false;
-        if (is_old_home(target_root, path)) continue;
+        if (!path[1]) continue;   /* the top itself: target_root is a folder of the caller's */
         if (snprintf(source, sizeof(source), "%s%s", source_root, path) >= (int)sizeof(source) ||
             snprintf(target, sizeof(target), "%s%s", target_root, path) >= (int)sizeof(target))
             return false;

@@ -5,7 +5,9 @@
 #define WEX_PREVIOUS_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 
 /* All of the partition goes, as it is, into the folder previous-system (previous-system.2, ...), which only root can enter: nothing of
  * it can start in the new system or be reached there, and nothing is deleted. Only /home and lost+found stay where they are.
@@ -19,13 +21,32 @@
  * (remove_old_swapfile), or it moves, too. */
 bool put_previous_system_aside(const char *root);
 
-/* From before the first file is copied until the installation of the files is complete: what is there then is an unfinished copy of
- * the new system and no old one. */
-bool mark_unfinished_copy(const char *root);
+/* The new system is copied into this folder, which is root's, 0700, and moves to the top when all of it is there and on the disk: one
+ * rename for each name, usr last. Of its home folders only those move that /home does not have; the rest of the folder is removed.
+ * So an interrupted copy is never taken for a system, nor its half home for somebody's. */
+#define NEW_SYSTEM_PART "new-system.part"
+bool start_new_system(const char *root);
+bool publish_new_system(const char *root);
+/* What an interrupted copy has left, whatever is in it: the only thing that Setup deletes without a question. Links are not followed and
+ * no other file system is entered; when one is mounted in there, the folder stays (false). */
+bool remove_new_system_part(const char *root);
+
+/* everything is on the disk */
 bool finish_copy(const char *root);
 
+/* the folders of systems that earlier runs have put aside, and the removal of one, for which Setup asks: they can
+ * hold somebody's own files (/srv, folders of their own). previous-system.part, an old system on its way, is none of them. */
+typedef struct {
+    char name[32];
+    uint64_t mb;
+    time_t made;
+} PreviousSystem;
+size_t list_previous_systems(const char *root, PreviousSystem *systems, size_t max);
+bool delete_previous_system(const char *root, const char *name);
+
 /* Free room on the partition, and how much Setup needs beside the old system: the files of the layout, and what a new system fills in
- * its first days. A swap file of the old system counts as free, since Setup makes its own in its place. False: it cannot be read. */
+ * its first days. Counted as free: a swap file of the old system, since Setup makes its own in its place, and what an interrupted copy
+ * has left. False: it cannot be read. */
 bool room_beside_previous_system(const char *root, const char *layout_path, uint64_t *free_mb, uint64_t *need_mb);
 
 /* a swap file by its own mark, and no other file of that name */

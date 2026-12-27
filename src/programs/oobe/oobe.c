@@ -1501,17 +1501,40 @@ static INT_PTR CALLBACK OobePasswordProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
     return FALSE;
 }
 
-/* The folder that text Setup has moved an old system into (installer/textsetup/previous.c), the newest one; false: there is none. */
-static bool PreviousSystem(char *name, size_t size)
+/* The folders that text Setup has moved old systems into (installer/textsetup/previous.c), for the summary; 0: there are none. Numbers can
+ * be missing: Setup deletes single ones when the room is short. */
+static int PreviousSystems(char *text, size_t size)
 {
-    char path[64] = "Z:\\previous-system";
-    int n = 1;
+    int numbers[2] = { 0 }, count = 0;
+    WIN32_FIND_DATAA data;
+    HANDLE find = FindFirstFileA("Z:\\previous-system*", &data);
 
-    while (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) {
-        snprintf(name, size, "%s", path + 3);
-        snprintf(path, sizeof(path), "Z:\\previous-system.%d", ++n);
+    if (find == INVALID_HANDLE_VALUE) return 0;
+    do {
+        const char *rest = data.cFileName + 15;
+        int number = 1, i;
+
+        if (strncmp(data.cFileName, "previous-system", 15) || !(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+        if (*rest && (*rest != '.' || !rest[1] || rest[1 + strspn(rest + 1, "0123456789")] || (number = atoi(rest + 1)) < 2)) continue;
+        /* the first two, by their numbers */
+        for (i = 0; i < 2; ++i)
+            if (!numbers[i] || number < numbers[i]) {
+                if (!i) numbers[1] = numbers[0];
+                numbers[i] = number;
+                break;
+            }
+        ++count;
+    } while (FindNextFileA(find, &data));
+    FindClose(find);
+    if (count) {
+        char first[32] = "/previous-system", second[32];
+
+        if (numbers[0] > 1) snprintf(first, sizeof(first), "/previous-system.%d", numbers[0]);
+        snprintf(second, sizeof(second), "/previous-system.%d", numbers[1]);
+        if (count == 1) snprintf(text, size, "The old system is in %s", first);
+        else snprintf(text, size, "The old systems are in %s and %s", first, count == 2 ? second : "the following folders");
     }
-    return n > 1;
+    return count;
 }
 
 static INT_PTR CALLBACK OobeFinishProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
@@ -1525,7 +1548,7 @@ static INT_PTR CALLBACK OobeFinishProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
         case WM_NOTIFY: {
             LPNMHDR pnmh = (LPNMHDR)lParam;
             if (pnmh->code == PSN_SETACTIVE) {
-                char summary[1536], previous[32];
+                char summary[1536], previous[128];
                 WCHAR summaryW[1536];
                 int offset = 0, i;
                 offset += snprintf(summary + offset, sizeof(summary) - offset,
@@ -1539,9 +1562,9 @@ static INT_PTR CALLBACK OobeFinishProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
                     offset += snprintf(summary + offset, sizeof(summary) - offset,
                         "  • Failed: %d\r\n", g_ctx.failed_count);
                 }
-                if (PreviousSystem(previous, sizeof(previous)))
+                if (PreviousSystems(previous, sizeof(previous)))
                     offset += snprintf(summary + offset, sizeof(summary) - offset,
-                        "The old system is in /%s, old user settings in .wine.backup folders.\r\n", previous);
+                        "%s, old user settings in .wine.backup folders.\r\n", previous);
                 /* the classic logon window and the profile's folder have this name */
                 for (i = 0; i < g_ctx.user_count; ++i)
                     offset += snprintf(summary + offset, sizeof(summary) - offset, "%s%s (%s)", i ? ", " : "Account names: ",

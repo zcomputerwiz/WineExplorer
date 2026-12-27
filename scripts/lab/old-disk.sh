@@ -8,7 +8,8 @@
 #   old-disk.sh check IMAGE    after an installation over it (shut down): PASS or FAIL for each point, the last line for all
 #
 # For make: SIZE=40 (GB). FREE_MB=N leaves so much room (Setup says how much it needs: try a little less than that). DIRTY=1: the power
-# went while the old system wrote, its journal is not replayed. PLAIN_SWAPFILE=1: /swapfile is a file of somebody's, no swap file.
+# went while the old system wrote, its journal is not replayed. OLDER_MB=N: there is a /previous-system of N MB from an installation before,
+# which Setup offers to delete when the room is short. PLAIN_SWAPFILE=1: /swapfile is a file of somebody's, no swap file.
 # The old system does not start; it is there to be put aside. Its accounts are anna (1002), bob (1001) and administrator (1005): make anna
 # first and then bob in the first start, and the new numbers are exchanged. Make only one of them to see the other's folder stay closed.
 # What must not work in the new system is called old-trap-*. Needs root and loop devices; about 5 seconds.
@@ -41,6 +42,8 @@ plant() {
         chown -hR "$uid:$uid" "$h"; chmod 755 "$h"
         cp /bin/true "$h/old-trap-setuid"; chmod 4755 "$h/old-trap-setuid"
     done
+    mkdir -p "$d/home/OLDCORP/carl"; chown 20001:20001 "$d/home/OLDCORP/carl"   # a domain's accounts
+    cp /bin/true "$d/home/OLDCORP/carl/old-trap-setuid"; chmod 4755 "$d/home/OLDCORP/carl/old-trap-setuid"
     mkdir -p "$d/home/old-shared"; echo "root's" >"$d/home/old-shared/file"
     cp /bin/true "$d/home/old-trap-setuid"; chmod 4755 "$d/home/old-trap-setuid"; ln -sfn ../data "$d/home/old-link"
 }
@@ -80,6 +83,10 @@ END
     plant "$M"
     if [ "$PLAIN_SWAPFILE" ]; then echo "somebody's file" >"$M/swapfile"
     else fallocate -l 256M "$M/swapfile"; chmod 600 "$M/swapfile"; mkswap "$M/swapfile" >/dev/null; fi
+    if [ "$OLDER_MB" ]; then
+        mkdir -m 700 -p "$M/previous-system/srv"; echo "the older letter" >"$M/previous-system/srv/letter"; fallocate -l "${OLDER_MB}M" "$M/previous-system/srv/film"
+        ln -s ../home "$M/previous-system/home"
+    fi
     if [ "$FREE_MB" ]; then
         free=$(($(stat -f -c '%a * %S / 1048576' "$M")))
         [ "$free" -gt "$FREE_MB" ] || die "the disk has only $free MB of room"
@@ -105,7 +112,7 @@ check_disk() {
     read -r start size < <(sfdisk -d "$1" | sed -n 's/.*start= *\([0-9]*\), size= *\([0-9]*\), type=0FC63DAF.*/\1 \2/p' | tail -1)
     [ "$start" ] || die "$1 has no Linux partition"
     mounted "$1" "$start" "$size" ext4 ro,noload; D=$M
-    old=$(ls -d "$D"/previous-system* 2>/dev/null | sort -V | tail -1)
+    old=; for h in "$D"/previous-system*; do [ ! -e "$h/etc/cron.d/old-trap-cron" ] || old=$h; done   # (another one: what a cut installation left)
     is "the old system is in previous-system" '[ "$old" ] && [ ! -e "$D/previous-system.part" ] && [ -e "$old/etc/cron.d/old-trap-cron" ]'
     is "only root enters it" '[ "$(stat -c "%u %a" "$old")" = "0 700" ]'
     is "a new system is there" '[ -s "$D/etc/os-release" ] && ! grep -q "The old system" "$D/etc/os-release"'
@@ -115,8 +122,9 @@ check_disk() {
                 h=${f#"$D/home/"}; [ "$(stat -c "%u %a" "$D/home/${h%%/*}")" = "0 700" ] || echo "$f"; done)
     is "nothing in an open home gives rights${found:+: $found}" '[ -z "$found" ]'
     is "nothing old has run" '[ ! -e "$D/var/tmp/old-ran" ]'
-    is "Setup's mark is gone" '[ ! -e "$D/.wineexplorer-setup-copying" ]'
+    is "nothing is left of the copy" '[ ! -e "$D/new-system.part" ]'
     is "/home is root's" '[ "$(stat -c "%u %a" "$D/home")" = "0 755" ]'
+    is "the domain's homes are closed" '[ "$(stat -c "%u %a" "$D/home/OLDCORP")" = "0 700" ]'
     is "what was root's in /home is closed" '[ "$(stat -c "%u %a" "$D/home/old-shared")" = "0 700" ] && [ ! -L "$D/home/old-link" ]'
     for name in anna bob administrator; do
         h=$D/home/$name; uid=$(grep "^$name:" "$D/etc/passwd" | cut -d: -f3)
@@ -126,6 +134,7 @@ check_disk() {
             is "$name: the old .wine is aside" 'ls "$h"/.wine.backup-*/prefix/user.reg >/dev/null 2>&1'
         else is "$name: no account, so the folder waits" '[ "$(stat -c "%u %a" "$h")" = "0 700" ] && grep -q " $name\$" "$D/home/.previous-owners"'; fi
     done
+    for h in "$D"/previous-system*; do [ ! -e "$h/srv/letter" ] || echo "INFO the older system is still there: ${h#"$D"}"; done
     [ ! -e "$D/home/anna/last1" ] || is "what the journal had is there" 'grep -q "written last" "$D/home/anna/last3"'
     if [ -e "$old/swapfile" ]; then is "somebody's /swapfile is kept" 'grep -q "somebody" "$old/swapfile"'; fi
     if [ -e "$D/swapfile" ]; then is "/swapfile is a swap file" 'dd if="$D/swapfile" bs=1 skip=4086 count=10 status=none | grep -q SWAPSPACE2'; fi

@@ -11,6 +11,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import time
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -18,7 +19,6 @@ TEXTSETUP = HERE.parent / "textsetup"
 ROOT = HERE.parents[1]
 DRIVER = r"""
 #include "previous.h"
-#include "copydirs.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,11 +33,22 @@ int main(int argc, char **argv)
         if (argc > 3) { until = atoi(argv[3]); previous_system_step = cut; }
         return !put_previous_system_aside(argv[2]);
     }
-    if (!strcmp(argv[1], "mark")) return !mark_unfinished_copy(argv[2]);
+    if (!strcmp(argv[1], "unpart")) return !remove_new_system_part(argv[2]);
+    if (!strcmp(argv[1], "start")) return !start_new_system(argv[2]);
+    if (!strcmp(argv[1], "publish")) {
+        if (argc > 3) { until = atoi(argv[3]); previous_system_step = cut; }
+        return !publish_new_system(argv[2]);
+    }
+    if (!strcmp(argv[1], "list")) {
+        PreviousSystem systems[8];
+        size_t count = list_previous_systems(argv[2], systems, 8);
+        for (size_t i = 0; i < count; ++i)
+            printf("%s %llu %lld\n", systems[i].name, (unsigned long long)systems[i].mb, (long long)systems[i].made);
+        return 0;
+    }
+    if (!strcmp(argv[1], "delete")) return !delete_previous_system(argv[2], argv[3]);
     if (!strcmp(argv[1], "finish")) return !finish_copy(argv[2]);
     if (!strcmp(argv[1], "swap")) return !remove_old_swapfile(argv[2]);
-    if (!strcmp(argv[1], "oldhome")) return !is_old_home(argv[2], argv[3]);
-    if (!strcmp(argv[1], "folders")) return !copy_layout_directories(fopen(argv[3], "r"), argv[4], argv[2]);
     if (strcmp(argv[1], "room") || !room_beside_previous_system(argv[2], argv[3], &have, &need)) return 1;
     printf("%llu %llu\n", (unsigned long long)have, (unsigned long long)need);
     return 0;
@@ -70,7 +81,7 @@ class PreviousSystemTests(unittest.TestCase):
         source = Path(cls.build.name) / "driver.c"
         source.write_text(DRIVER)
         subprocess.run(["gcc", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-D_GNU_SOURCE", "-I", str(TEXTSETUP), str(source),
-                        str(TEXTSETUP / "previous.c"), str(TEXTSETUP / "copydirs.c"), "-o", str(cls.program)], check=True)
+                        str(TEXTSETUP / "previous.c"), "-o", str(cls.program)], check=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -179,20 +190,10 @@ class PreviousSystemTests(unittest.TestCase):
         self.assertEqual(sorted(steps[6:-2]), sorted("bin boot data etc lib lib64 root sbin srv usr var vmlinuz".split()))
         self.assertEqual(steps[-2:], ["elsewhere", "previous-system"])
 
-    def test_a_copy_that_was_interrupted_is_no_old_system(self):
+    def test_a_second_old_system(self):
         self.old_system()
         self.homes()
         self.assertEqual(self.run_driver("aside").returncode, 0)
-        self.assertEqual(self.run_driver("mark").returncode, 0)
-        write(self.root / "usr/bin/new", "half")
-        self.assertEqual(self.run_driver("aside").returncode, 0)
-        self.assertTrue((self.root / "usr/bin/new").exists())
-        self.assertFalse((self.root / "previous-system.2").exists())
-        self.assertEqual((self.root / "previous-system/usr/bin/tool").read_text(), "old")
-        self.check_homes()
-        # the finished one is an old system for the next Setup
-        self.assertEqual(self.run_driver("finish").returncode, 0)
-        shutil.rmtree(self.root / "usr")
         self.old_system("second")
         os.chown(self.root / "home/bob", 1005, 1005)   # a new account has had it
         (self.root / "previous-system").chmod(0o755)
@@ -202,50 +203,170 @@ class PreviousSystemTests(unittest.TestCase):
         self.assertEqual((self.root / "previous-system/usr/bin/tool").read_text(), "old")
         self.assertEqual(sorted((self.root / "home/.previous-owners").read_text().splitlines()), ["1001:1001 anna", "1005:1005 bob"])
 
+    # the copy of the new system: what screen_copy does around these functions is in test_copydirs.py
+
+    NEW = {"etc/passwd": "new", "usr/bin/tool": "new", "var/lib/x": "new", "home/administrator/.bashrc": "new", "home/fresh/.bashrc": "new"}
+
+    def copy_new(self):
+        self.assertEqual(self.run_driver("start").returncode, 0)
+        part = self.root / "new-system.part"
+        self.assertEqual((part.stat().st_uid, stat.S_IMODE(part.stat().st_mode)), (0, 0o700))
+        for path, text in self.NEW.items():
+            write(part / path, text, 1000 if path.startswith("home") else 0)
+        for name in ("administrator", "fresh"):
+            os.chown(part / "home" / name, 1000, 1000)
+        for name in ("bin", "lib"):
+            (part / name).symlink_to("usr/" + name)
+
+    def setup_again(self):
+        for step in ("unpart", "aside"):
+            self.assertEqual(self.run_driver(step).returncode, 0, step)
+        self.copy_new()
+        self.assertEqual(self.run_driver("publish").returncode, 0)
+
+    def check_new(self, folders):
+        """the new system is there, the old homes are as they were, and there are at most so many folders of old systems"""
+        self.assertEqual({name for name in os.listdir(self.root) if not name.startswith("previous-system")},
+                         {"etc", "usr", "var", "home", "bin", "lib"})
+        for path in ("etc/passwd", "usr/bin/tool", "var/lib/x", "home/fresh/.bashrc"):
+            self.assertEqual((self.root / path).read_text(), "new")
+        home = self.root / "home"
+        for name, uid in (("anna", 1001), ("bob", 1000), ("administrator", 1003)):
+            self.assertEqual(os.listdir(home / name), ["letter.txt"])
+            self.assertEqual((home / name / "letter.txt").read_text(), name)
+            self.assertEqual(((home / name).stat().st_uid, (home / name / "letter.txt").stat().st_uid), (0, uid))
+        owners = (home / ".previous-owners").read_text().splitlines()
+        self.assertLessEqual({"1000:1000 bob", "1001:1001 anna", "1003:1003 administrator"}, set(owners))
+        previous = sorted(name for name in os.listdir(self.root) if name.startswith("previous-system"))
+        self.assertIn(previous, [["previous-system"], ["previous-system", "previous-system.2"]][:folders])
+        self.assertEqual((self.root / "previous-system/usr/bin/tool").read_text(), "old")
+        self.assertFalse([name for name in tree(self.root) if "new-system.part" in name])
+
+    def old_with_homes(self):
+        for path in self.root.iterdir():
+            shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink()
+        self.old_system()
+        self.homes()
+        write(self.root / "home/administrator/letter.txt", "administrator", 1003)   # the image has this one, too
+        os.chown(self.root / "home/administrator", 1003, 1003)
+
+    def test_a_cut_before_each_rename_of_the_new_system(self):
+        steps = []
+        for number in range(100):
+            self.old_with_homes()
+            self.assertEqual(self.run_driver("aside").returncode, 0)
+            self.copy_new()
+            result = self.run_driver("publish", number)
+            if result.returncode == 0:
+                break
+            self.assertEqual(result.returncode, 9, result.stderr)
+            steps.append(result.stdout.strip())
+            self.setup_again()
+            self.check_new(2)
+        self.check_new(1)
+        self.assertEqual((self.root / "home/fresh").stat().st_uid, 1000)
+        self.assertEqual(sorted(steps[:4]), ["bin", "etc", "lib", "var"])
+        self.assertEqual((steps[4], sorted(steps[5:7]), steps[7:]), ("home", ["administrator", "fresh"], ["usr", "the rest"]))
+
+    def test_a_cut_in_the_copy(self):
+        for half in (0, 1, 3):
+            self.old_with_homes()
+            self.assertEqual(self.run_driver("aside").returncode, 0)
+            self.copy_new()
+            for path in list(self.NEW)[half:]:
+                (self.root / "new-system.part" / path).unlink()
+            self.setup_again()
+            self.check_new(1)   # it has left nothing
+
+    def test_the_new_system_goes_over_nothing(self):
+        self.copy_new()
+        write(self.root / "etc/passwd", "old")
+        self.assertEqual(self.run_driver("publish").returncode, 1)
+        self.assertEqual((self.root / "etc/passwd").read_text(), "old")
+
+    def traps(self, folder):
+        """links to the homes and other file systems in a folder that is to be removed: a shell line that mounts them, and what must stay"""
+        stays = self.root / "elsewhere"
+        for name in ("tmpfs", "bound", "file"):
+            write(folder / name / "x", "x")
+        write(stays / "precious", "precious\n")
+        (folder / "home").symlink_to("../home")
+        (folder / "letter").symlink_to("../home/anna/letter.txt")
+        os.link(self.root / "home/anna/letter.txt", folder / "second-name")
+        os.mkfifo(folder / "fifo")
+        return (f'set -e; mount --bind "{stays}" "{folder}/bound"; mount --bind "{stays}/precious" "{folder}/file/x"; '
+                f'mount -t tmpfs tmpfs "{folder}/tmpfs"; echo precious >"{folder}/tmpfs/precious"; set +e; ')
+
+    def in_a_namespace(self, script):
+        return subprocess.run(["unshare", "--mount", "--propagation", "private", "bash", "-c", script, str(self.program), str(self.root)],
+                              capture_output=True, text=True)
+
+    @unittest.skipUnless(shutil.which("unshare"), "requires unshare")
+    def test_what_a_removal_does_not_enter(self):
+        for folder, remove in (("new-system.part", '"$0" unpart "$1"'), ("previous-system.2", '"$0" delete "$1" previous-system.2')):
+            self.old_with_homes()
+            before = tree(self.root / "home")
+            mounts = self.traps(self.root / folder)
+            result = self.in_a_namespace(f'{mounts} {remove}; echo $?; cat "$1/{folder}/tmpfs/precious" "$1/{folder}/file/x"; ls "$1/{folder}"')
+            self.assertEqual(result.stdout.split(), ["1", "precious", "precious", "bound", "file", "tmpfs"], result.stderr)
+            self.assertEqual((self.root / "elsewhere/precious").read_text(), "precious\n")
+            self.assertEqual(tree(self.root / "home"), before)
+            if folder == "new-system.part":   # Setup goes on: it moves with the old system
+                self.assertEqual(self.in_a_namespace(mounts.replace("set +e; ", "") + '"$0" aside "$1"').returncode, 0)
+                self.assertTrue((self.root / "previous-system" / folder).is_dir())
+            else:   # nothing is mounted there now
+                self.assertEqual(self.run_driver("delete", folder).returncode, 0)
+                self.assertFalse((self.root / folder).exists())
+            self.assertEqual({name for name in tree(self.root / "home") if "letter" in name}, {name for name in before if "letter" in name})
+
+    def test_a_removal_of_a_link_a_file_and_a_deep_folder(self):
+        write(self.root / "home/anna/letter.txt", "anna", 1001)
+        part = self.root / "new-system.part"
+        part.symlink_to("home")
+        self.assertEqual(self.run_driver("unpart").returncode, 0)
+        self.assertFalse(os.path.lexists(part))
+        self.assertEqual((self.root / "home/anna/letter.txt").read_text(), "anna")
+        part.write_text("x")
+        self.assertEqual(self.run_driver("unpart").returncode, 0)
+        self.assertEqual(self.run_driver("unpart").returncode, 0)   # there is none
+        write(part / "deep-1/x", "x")
+        fd = os.open(part, os.O_RDONLY)
+        for _ in range(3000):   # longer than a path can be, and more than a process may open
+            os.mkdir("folder", dir_fd=fd)
+            below = os.open("folder", os.O_RDONLY, dir_fd=fd)
+            os.close(fd)
+            fd = below
+        os.close(fd)
+        self.assertEqual(self.run_driver("unpart").returncode, 0)
+        self.assertEqual(os.listdir(self.root), ["home"])
+
+    def test_the_folders_that_can_be_deleted(self):
+        before = int(time.time())
+        for name in ("previous-system", "previous-system.3", "previous-system.12", "previous-system.part", "previous-systems", "new-system.part"):
+            write(self.root / name / "srv/film", "x" * (3 << 20))
+        write(self.root / "previous-system.2", "no folder")
+        (self.root / "previous-system.4").symlink_to("previous-system")
+        write(self.root / "home/anna/letter.txt", "anna", 1001)
+        (self.root / "previous-system/srv/twice").write_text("y" * (2 << 20))
+        os.link(self.root / "previous-system/srv/twice", self.root / "twice")   # its removal gives no room
+        os.sync()
+        lines = [line.split() for line in self.run_driver("list").stdout.splitlines()]
+        self.assertEqual([line[:2] for line in lines], [["previous-system", "3"], ["previous-system.3", "3"], ["previous-system.12", "3"]])
+        self.assertTrue(all(before - 2 <= int(line[2]) <= time.time() for line in lines), lines)
+        for name in ("previous-system.part", "previous-system.2", "previous-system.4", "previous-system.", "previous-systems", "home", "..",
+                     "previous-system/srv", "previous-system.99"):
+            self.assertEqual(self.run_driver("delete", name).returncode, 1, name)
+        self.assertEqual(self.run_driver("delete", "previous-system.3").returncode, 0)
+        self.assertEqual(sorted(os.listdir(self.root)), sorted(["previous-system", "previous-system.12", "previous-system.part", "previous-systems",
+                         "new-system.part", "previous-system.2", "previous-system.4", "home", "twice"]))
+        self.assertEqual((self.root / "previous-system/srv/film").stat().st_size, 3 << 20)
+
     def test_nothing_there(self):
         for name in ("lost+found", "home"):
             (self.root / name).mkdir()
         self.assertEqual(self.run_driver("aside").returncode, 0)
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["home", "lost+found"])
         self.assertEqual(list((self.root / "home").iterdir()), [])
-
-    def test_a_cut_right_after_the_mark(self):
-        self.old_system()
-        self.assertEqual(self.run_driver("aside").returncode, 0)
-        self.assertEqual(self.run_driver("mark").returncode, 0)
-        self.assertEqual(self.run_driver("aside").returncode, 0)
-        self.assertEqual(sorted(p.name for p in self.root.iterdir()), [".wineexplorer-setup-copying", "previous-system"])
-        self.assertEqual(self.run_driver("finish").returncode, 0)
-        self.assertEqual([p.name for p in self.root.iterdir()], ["previous-system"])
-
-    def test_the_layout_has_a_home_that_is_there(self):
-        """the image brings /home/administrator, and so did the old system"""
-        self.old_system()
-        for name, uid in (("administrator", 1003), ("root-owned", 0)):
-            write(self.root / "home" / name / ".bashrc", "changed", uid)
-            os.chown(self.root / "home" / name, uid, uid)
-        self.assertEqual(self.run_driver("aside").returncode, 0)
-        self.run_driver("mark")
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory)
-            for name in ("administrator", "administrator/Templates", "fresh"):
-                (source / "home" / name).mkdir(parents=True)
-                os.chown(source / "home" / name, 1000, 1000)
-                (source / "home" / name).chmod(0o700)
-            layout = source / "layout.inf"
-            layout.write_text('[WinntDirectories]\n1 = "/home"\n2 = "/home/administrator"\n3 = "/home/administrator/Templates"\n'
-                              '4 = "/home/fresh"\n')
-            for _ in range(2):   # the second time after a cut: Setup's own folder is no old one
-                self.assertEqual(self.run_driver("folders", layout, source).returncode, 0)
-                self.assertEqual(self.run_driver("aside").returncode, 0)
-        home = self.root / "home"
-        self.assertEqual((home / "administrator").stat().st_uid, 0)
-        self.assertEqual([p.name for p in (home / "administrator").iterdir()], [".bashrc"])
-        self.assertEqual((home / "fresh").stat().st_uid, 1000)
-        self.assertEqual((home / ".previous-owners").read_text(), "1003:1003 administrator\n")
-        for path, old in (("home/administrator/.bashrc", True), ("/home/administrator", True), ("home/root-owned/x", True),
-                          ("home/fresh/.bashrc", False), ("home/new/.bashrc", False), ("home", False), ("usr/bin/tool", False)):
-            self.assertEqual(self.run_driver("oldhome", path).returncode == 0, old, path)
 
     def test_links_are_not_followed(self):
         self.old_system()
@@ -319,10 +440,11 @@ class PreviousSystemTests(unittest.TestCase):
         self.assertAlmostEqual(have, sv.f_bavail * sv.f_frsize >> 20, delta=200)
         self.assertEqual(need, 8960 + 2)
         # what an interrupted copy wrote already
-        self.run_driver("mark")
-        write(self.root / "usr/bin/a", "a" * 3000000)
+        write(self.root / "new-system.part/usr/bin/a", "a" * (400 << 20))
         os.sync()
-        self.assertEqual(self.run_driver("room", layout).stdout.split()[1], "8960")
+        have_then, need = map(int, self.run_driver("room", layout).stdout.split())
+        self.assertAlmostEqual(have_then, have, delta=200)
+        self.assertEqual(need, 8960 + 2)
         self.assertEqual(self.run_driver("room", self.root / "none").returncode, 1)
 
     def test_a_swap_file_goes_and_nothing_else(self):
@@ -405,6 +527,18 @@ class HandoverTests(PreviousSystemTests):
         """)
         self.assertEqual(out.splitlines()[-5:], ["50007 /home/anna", "50007 /home/anna/Documents", "50007 /home/anna/Documents/letter",
                                                  "0 /home/anna", "50007:50007 anna"])
+
+    def test_the_folder_of_a_domain(self):
+        out = self.shell(r"""
+            mkdir -p /home/CORP/anna /home/CORP/.x; cd /home/CORP; cp /bin/true anna/rootshell; chmod 6755 anna/rootshell; cp /bin/true .x/capable
+            setcap cap_setuid+ep .x/capable; mknod anna/disk b 7 99; chown 20001:20001 anna anna/disk; chmod 666 anna/disk; ln -s /bin/true anna/link
+            echo x >anna/letter; chown 20001:20001 anna/letter; chmod 755 .; before=$(stat -c %a /bin/true); cd /
+            "$H" --clean CORP 2>/dev/null && echo "an open folder was taken"; stat -c '%a' /home/CORP/anna/rootshell
+            aside; [ -e /home/.previous-owners ] && echo "it is in the list"
+            "$H" --clean CORP; "$H" --clean none; cd /home/CORP
+            stat -c '%u %a %n' . anna anna/rootshell anna/disk anna/letter; getcap .x/capable; [ "$(stat -c %a /bin/true)" = "$before" ]
+        """)
+        self.assertEqual(out.splitlines(), ["6755", "0 700 .", "20001 755 anna", "0 755 anna/rootshell", "0 600 anna/disk", "20001 644 anna/letter"])
 
     # What somebody could try with the old files, a name or the moment (the numbers: 50001 the old anna, 50002 the new one)
 

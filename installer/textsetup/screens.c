@@ -1619,6 +1619,11 @@ static void format_fat_partition(const char *dev, bool force, const char *label)
     }
 }
 
+static bool mount_target(const char *dev, const char *dir);
+
+#define EFI_TRY "/run/wex-setup-efi"
+#define COPY_TO "/target/" NEW_SYSTEM_PART   /* until all of it is there: publish_new_system */
+
 static const char *find_layout(void)
 {
     static const char *const candidates[] = { "/run/live/medium/setup/layout.inf", "/setup/layout.inf", "setupinfs/layout.inf" };
@@ -1646,32 +1651,97 @@ static SetupStage screen_cannot(const char *line1, const char *line2, bool back)
     }
 }
 
-/* An old system stays on the partition beside the new one: STAGE_COPY when there is room for both, else a message (OS-146). With
- * mount, the partition is not mounted yet. */
-static SetupStage screen_room_for_two_systems(const SetupState *state, bool mount)
+/* Whether to delete the folder of a system that an earlier Setup has put aside. It can hold somebody's own files, so to keep it is the
+ * default. */
+static bool screen_delete_previous(const PreviousSystem *system, const char *made)
 {
-    uint64_t free_mb = 0, need_mb = 0;
-    char line1[128], line2[128];
-    bool known;
+    ui_clear_screen();
+    ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
+    attron(COLOR_PAIR(PAIR_NORMAL));
+    mvprintw(6, 6, "You asked Setup to delete the folder /%s", system->name);
+    mvprintw(7, 6, "(%lu MB, made on %s).", (unsigned long)system->mb, made);
+    mvprintw(9, 6, "All files in it will be lost for good, also files of your own that");
+    mvprintw(10, 6, "were outside of /home. The files in /home are kept.");
+    mvprintw(12, 8, "- To keep this folder, press ENTER.");
+    mvprintw(14, 8, "- To delete this folder, press L.");
+    attroff(COLOR_PAIR(PAIR_NORMAL));
+    ui_draw_status("ENTER=Keep  L=Delete");
+    while (1) {
+        int ch = ui_getch();
+        if (ch == 'l' || ch == 'L') return true;
+        if (ch == 10 || ch == 13 || ch == KEY_ENTER || ch == 27) return false;
+    }
+}
 
-    if (mount) {
-        char cmd[256];
+/* An old system stays on the partition beside the new one: STAGE_COPY when there is room for both, else what there is, and the folders
+ * of earlier systems, which can be deleted one at a time (OS-146). The partition is not mounted before and after. An unattended Setup
+ * deletes nothing: the room is an error then. */
+static SetupStage screen_room_for_two_systems(const SetupState *state)
+{
+    int selection = 0;
+
+    while (1) {
+        uint64_t free_mb = 0, need_mb = 0;
+        PreviousSystem systems[8];
+        char line1[128], line2[128], made[8][16];
+        size_t count = 0;
+        bool known;
+        int ch = 0;
 
         /* nothing is written before the choice is made, not even what a cut has left in the journal */
         mkdir("/target", 0755);
-        snprintf(cmd, sizeof(cmd), "mount -o ro,noload %s /target >/dev/null 2>&1", state->target_part);
-        if (system(cmd) != 0) {
+        system("umount -R /target >/dev/null 2>&1");
+        snprintf(line2, sizeof(line2), "mount -o ro,noload %s /target >/dev/null 2>&1", state->target_part);
+        if (system(line2) != 0) {
             snprintf(line1, sizeof(line1), "Setup was unable to mount the target partition: %s", state->target_part);
+            return screen_cannot(line1, NULL, !state->unattended);
+        }
+        known = room_beside_previous_system("/target", find_layout(), &free_mb, &need_mb);
+        if (known && free_mb < need_mb && !state->unattended)
+            count = list_previous_systems("/target", systems, sizeof(systems) / sizeof(systems[0]));
+        system("umount /target >/dev/null 2>&1");
+        if (!known) return screen_cannot("Setup could not find out how much free space the partition has.", NULL, !state->unattended);
+        if (free_mb >= need_mb) return STAGE_COPY;
+        snprintf(line1, sizeof(line1), "The partition has %lu MB of free space. To keep the old system,", (unsigned long)free_mb);
+        snprintf(line2, sizeof(line2), "Setup needs %lu MB. The old system has not been changed.", (unsigned long)need_mb);
+        if (!count) return screen_cannot(line1, line2, !state->unattended);
+
+        if (selection >= (int)count) selection = 0;
+        for (size_t i = 0; i < count; ++i) {
+            struct tm tm;
+            if (!localtime_r(&systems[i].made, &tm) || !strftime(made[i], sizeof(made[i]), "%Y-%m-%d", &tm)) strcpy(made[i], "?");
+        }
+        ui_clear_screen();
+        ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
+        attron(COLOR_PAIR(PAIR_NORMAL));
+        mvprintw(4, 6, "%s", line1);
+        mvprintw(5, 6, "%s", line2);
+        mvprintw(7, 6, "Systems that an earlier Setup has put aside:");
+        mvprintw(18, 6, "To delete the selected folder, press D.");
+        mvprintw(19, 6, "To choose another partition or to format this one, press ENTER.");
+        attroff(COLOR_PAIR(PAIR_NORMAL));
+        ui_draw_status("D=Delete  ENTER=Continue  F3=Quit");
+        while (ch != 'd' && ch != 'D') {
+            for (int i = 0; i < (int)count; ++i) {
+                attron(COLOR_PAIR(i == selection ? PAIR_HIGHLIGHT : PAIR_NORMAL) | (i == selection ? A_REVERSE : 0));
+                mvprintw(9 + i, 8, " %-22s %8lu MB   %s ", systems[i].name, (unsigned long)systems[i].mb, made[i]);
+                attroff(COLOR_PAIR(i == selection ? PAIR_HIGHLIGHT : PAIR_NORMAL) | (i == selection ? A_REVERSE : 0));
+            }
+            ch = ui_getch();
+            if (ch == KEY_F(3) || ch == 'q' || ch == 'Q') return STAGE_QUIT;
+            if (ch == 10 || ch == 13 || ch == KEY_ENTER) return STAGE_PARTITION;
+            if (ch == KEY_UP && selection > 0) --selection;
+            if (ch == KEY_DOWN && selection + 1 < (int)count) ++selection;
+        }
+        if (!screen_delete_previous(&systems[selection], made[selection])) continue;
+        ui_draw_status("Deleting the folder...");
+        known = mount_target(state->target_part, "/target") && delete_previous_system("/target", systems[selection].name);
+        system("umount /target >/dev/null 2>&1");
+        if (!known) {
+            snprintf(line1, sizeof(line1), "Setup could not delete all files in the folder /%s.", systems[selection].name);
             return screen_cannot(line1, NULL, true);
         }
     }
-    known = room_beside_previous_system("/target", find_layout(), &free_mb, &need_mb);
-    if (mount) system("umount /target >/dev/null 2>&1");
-    if (!known) return screen_cannot("Setup could not find out how much free space the partition has.", NULL, true);
-    if (free_mb >= need_mb) return STAGE_COPY;
-    snprintf(line1, sizeof(line1), "The partition has %lu MB of free space. To keep the old system,", (unsigned long)free_mb);
-    snprintf(line2, sizeof(line2), "Setup needs %lu MB. Nothing on the partition has been changed.", (unsigned long)need_mb);
-    return screen_cannot(line1, line2, true);
 }
 
 SetupStage screen_format(SetupState *state)
@@ -1748,7 +1818,7 @@ SetupStage screen_format(SetupState *state)
                 if (selection < opt_count - 1) selection++;
             } else if (ch == 10 || ch == 13 || ch == KEY_ENTER) {
                 if (selection == 2) {
-                    SetupStage stage = screen_room_for_two_systems(state, true);
+                    SetupStage stage = screen_room_for_two_systems(state);
                     if (stage != STAGE_COPY) return stage;
                 }
                 state->format_choice = selection;
@@ -1944,14 +2014,37 @@ SetupStage screen_copy(SetupState *state)
     mvprintw(base_y + 1, margin_x, "This might take several minutes to complete.");
     attroff(COLOR_PAIR(PAIR_NORMAL));
 
+    if (state->format_choice == 2) {
+        SetupStage stage = screen_room_for_two_systems(state);
+        if (stage != STAGE_COPY) return stage;
+    }
     mkdir("/target", 0755);
+    system("umount -R /target >/dev/null 2>&1");   /* of an earlier try: what is mounted in there would move along */
     if (!mount_target(state->target_part, "/target")) return screen_mount_failed("target partition", state->target_part);
 
-    /* Before the EFI partition is there: it would move along with /boot. */
-    if (state->format_choice == 2) {
-        SetupStage stage = screen_room_for_two_systems(state, false);
+    /* The EFI partition is mounted in the new system when that is at its place. Whether it can be is known before anything changes. */
+    if (state->is_uefi && state->efi_part[0]) {
+        mkdir(EFI_TRY, 0700);
+        if (!mount_target(state->efi_part, EFI_TRY)) {
+            system("umount /target >/dev/null 2>&1");
+            return screen_mount_failed("EFI system partition", state->efi_part);
+        }
+        system("umount " EFI_TRY " >/dev/null 2>&1");
+    }
 
-        if (stage == STAGE_COPY) remove_old_swapfile("/target");   /* its room is counted as free; Setup makes its own */
+    if (state->format_choice == 2) {
+        SetupStage stage = STAGE_COPY;
+        uint64_t free_mb = 0, need_mb = 0;
+
+        /* again: the journal has been read now */
+        if (!room_beside_previous_system("/target", find_layout(), &free_mb, &need_mb) || free_mb < need_mb)
+            stage = screen_cannot("The partition has too little free space to keep the old system.",
+                                  "The old system has not been changed.", !state->unattended);
+        /* their room is counted as free. What cannot be removed goes along with the old system. */
+        if (stage == STAGE_COPY) {
+            remove_old_swapfile("/target");
+            remove_new_system_part("/target");
+        }
         if (stage == STAGE_COPY && !put_previous_system_aside("/target"))
             stage = screen_cannot("Setup was unable to move the old system to the folder previous-system.",
                                   "No file is lost. Setup goes on from here when it is started again.", false);
@@ -1960,18 +2053,9 @@ SetupStage screen_copy(SetupState *state)
             return stage;
         }
     }
-    if (!mark_unfinished_copy("/target")) {
+    if (!start_new_system("/target")) {
         system("umount /target >/dev/null 2>&1");
         return screen_cannot("Setup was unable to write to the target partition.", NULL, false);
-    }
-
-    if (state->is_uefi && state->efi_part[0]) {
-        safe_mkdir_p("/target/boot/efi");
-        /* Without it the start files would go into a folder of the system partition, and the computer would not start. */
-        if (!mount_target(state->efi_part, "/target/boot/efi")) {
-            system("umount /target >/dev/null 2>&1");
-            return screen_mount_failed("EFI system partition", state->efi_part);
-        }
     }
 
     ui_draw_centered_progressbar(0, PAIR_PROGRESS);
@@ -1996,7 +2080,7 @@ SetupStage screen_copy(SetupState *state)
     if (layout_path) {
         FILE *lf = fopen(layout_path, "r");
         if (lf) {
-            if (!copy_layout_directories(lf, "", "/target")) {
+            if (!copy_layout_directories(lf, "", COPY_TO)) {
                 fclose(lf);
                 ui_draw_status("Setup could not preserve installation directory ownership and permissions.");
                 sleep(5);
@@ -2024,7 +2108,6 @@ SetupStage screen_copy(SetupState *state)
                         char *pk_end = pk + strlen(pk) - 1;
                         while (pk_end > pk && isspace((unsigned char)*pk_end)) *pk_end-- = '\0';
 
-                        if (is_old_home("/target", pk)) continue;
                         uint64_t fsz = 0;
                         sscanf(val, "%*d,,%lu", &fsz);
 
@@ -2052,7 +2135,7 @@ SetupStage screen_copy(SetupState *state)
         for (size_t i = 0; i < file_count; ++i) {
             char src_path[512], dst_path[512];
             snprintf(src_path, sizeof(src_path), "/%s", files[i].rel_path);
-            snprintf(dst_path, sizeof(dst_path), "/target/%s", files[i].rel_path);
+            snprintf(dst_path, sizeof(dst_path), COPY_TO "/%s", files[i].rel_path);
 
             char *tmp_dname = strdup(dst_path);
             if (tmp_dname) {
@@ -2132,7 +2215,6 @@ SetupStage screen_copy(SetupState *state)
                             char *pk_end = pk + strlen(pk) - 1;
                             while (pk_end > pk && isspace((unsigned char)*pk_end)) *pk_end-- = '\0';
 
-                            if (is_old_home("/target", pk)) continue;
                             char *pt = target;
                             while (*pt && isspace((unsigned char)*pt)) pt++;
                             char *pt_end = pt + strlen(pt) - 1;
@@ -2143,7 +2225,7 @@ SetupStage screen_copy(SetupState *state)
                             }
 
                             char dst_link[512];
-                            snprintf(dst_link, sizeof(dst_link), "/target/%s", pk);
+                            snprintf(dst_link, sizeof(dst_link), COPY_TO "/%s", pk);
                             char *tmp_dname = strdup(dst_link);
                             if (tmp_dname) {
                                 safe_mkdir_p(dirname(tmp_dname));
@@ -2167,7 +2249,7 @@ SetupStage screen_copy(SetupState *state)
             int pct = (i * 100) / 10;
             ui_draw_centered_progressbar(pct, PAIR_PROGRESS);
             char cp_cmd[256];
-            snprintf(cp_cmd, sizeof(cp_cmd), "cp -a /%s /target/ 2>/dev/null || true", dirs[i]);
+            snprintf(cp_cmd, sizeof(cp_cmd), "cp -a /%s " COPY_TO "/ 2>/dev/null || true", dirs[i]);
             system(cp_cmd);
         }
     }
@@ -2175,6 +2257,20 @@ SetupStage screen_copy(SetupState *state)
     ui_draw_centered_progressbar(100, PAIR_PROGRESS);
     ui_draw_status("Copying files... (100%)");
     usleep(250000);
+
+    if (!publish_new_system("/target")) {
+        system("umount /target >/dev/null 2>&1");
+        return screen_cannot("Setup was unable to put the new files in their place.",
+                             "The files in /home are kept. Start Setup again to repeat the copy.", false);
+    }
+    if (state->is_uefi && state->efi_part[0]) {
+        safe_mkdir_p("/target/boot/efi");
+        /* Without it the start files would go into a folder of the system partition, and the computer would not start. */
+        if (!mount_target(state->efi_part, "/target/boot/efi")) {
+            system("umount /target >/dev/null 2>&1");
+            return screen_mount_failed("EFI system partition", state->efi_part);
+        }
+    }
 
     return STAGE_INIT;
 }

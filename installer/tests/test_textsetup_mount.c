@@ -4,6 +4,7 @@
  * it calls. test_copydirs.py builds and runs it. With the argument "copy" the stage really copies, to /target of a root of its own, over
  * what lies there; only the mounts and the screen are stand-ins then. */
 #include "textsetup.h"
+#include "previous.h"
 #include <setjmp.h>
 #include <stdarg.h>
 #include <sys/stat.h>
@@ -12,7 +13,9 @@ static const char *refused;   /* the folder at which nothing can be mounted, */
 static int refusals;          /* and how many times */
 static bool mounted;          /* the folder of the last mount */
 static bool efi_first;        /* the EFI partition was mounted */
-static char message[512];
+static char message[8192];
+static bool read_only;        /* the last mount of /target */
+static bool wrong_mount;      /* a look at a partition that is mounted for writing, or the other way round */
 static jmp_buf copying;
 
 static bool really;           /* "copy" */
@@ -26,6 +29,12 @@ static int fake_system(const char *cmd)
     if (!strncmp(cmd, "mount ", 6)) {
         size_t len = strlen(refused);
         const char *dir = strstr(cmd, " /target");
+
+        if (!dir) dir = strstr(cmd, " /run/");
+        if (dir && !strncmp(dir, " /target ", 9)) read_only = strstr(cmd, "-o ro,") != NULL;
+        /* the renames are over, and nothing of the EFI partition was in their way */
+        if (really && dir && !strncmp(dir, " /target/boot/efi ", 18) && access("/target/usr", F_OK)) wrong_mount = true;
+        if (really && dir && !strncmp(dir, " /target/boot/efi ", 18) && !access("/target/" NEW_SYSTEM_PART, F_OK)) wrong_mount = true;
 
         if (dir && !strncmp(dir, " /target/boot/efi ", 18)) efi_first = true;
         mounted = !(dir && !strncmp(dir + 1, refused, len) && dir[1 + len] == ' ' && refusals > 0 && refusals--);
@@ -51,18 +60,46 @@ static void fake_status(const char *text)
     if (really) return;
     if (!strncmp(text, "Reading installation layout", 27) || strstr(text, "installing the start-up files")) longjmp(copying, 1);
 }
-static int fake_getch(void) { return KEY_F(3); }
+static const int *keys;      /* what is pressed, 0 at the end, and then F3 */
+static int fake_getch(void) { return keys && *keys ? *keys++ : KEY_F(3); }
 
 /* the old system on a partition that was not formatted (previous.c, with a test of its own) */
-#include "previous.h"
 static bool room, movable, moved_before_efi;
-static bool fake_room(uint64_t *free_mb, uint64_t *need_mb) { *free_mb = room ? 20000 : 7000; *need_mb = 15000; return true; }
+static PreviousSystem folders[3];      /* the folders of earlier systems */
+static size_t folder_count, room_after;   /* there is room when so few are left */
+static int listed;
+static bool fake_room(uint64_t *free_mb, uint64_t *need_mb)
+{
+    if (!mounted) wrong_mount = true;
+    *free_mb = room || (folder_count && folder_count <= room_after) ? 20000 : 7000;
+    *need_mb = 15000;
+    return true;
+}
 static bool fake_aside(void) { moved_before_efi = !efi_first; return really ? put_previous_system_aside("/target") : movable; }
-static bool fake_mark(void) { return !really || mark_unfinished_copy("/target"); }
+static size_t fake_list(PreviousSystem *systems)
+{
+    ++listed;
+    if (!read_only) wrong_mount = true;
+    memcpy(systems, folders, folder_count * sizeof(*folders));
+    return folder_count;
+}
+static bool fake_delete(const char *name)
+{
+    if (read_only || !mounted) wrong_mount = true;
+    for (size_t i = 0; i < folder_count; ++i)
+        if (!strcmp(folders[i].name, name)) {
+            memmove(folders + i, folders + i + 1, (--folder_count - i) * sizeof(*folders));
+            return true;
+        }
+    return false;
+}
 #define room_beside_previous_system(root, layout, have, need) fake_room(have, need)
 #define put_previous_system_aside(root) fake_aside()
-#define mark_unfinished_copy(root) fake_mark()
 #define remove_old_swapfile(root) ((void)0)
+#define list_previous_systems(root, systems, max) fake_list(systems)
+#define delete_previous_system(root, name) fake_delete(name)
+#define remove_new_system_part(root) (!really || remove_new_system_part(root))
+#define start_new_system(root) (!really || start_new_system(root))
 
 #define system fake_system
 #define mkdir fake_mkdir
@@ -148,27 +185,72 @@ static int check_deleted(const char *name, int format_choice, bool deleted)
     return !ok;
 }
 
-static int copy(void)
+/* too little room beside two folders of earlier systems: the keys, the stage that follows, and which folders are left */
+static int check_folders(const char *name, const int *pressed, bool unattended, size_t enough, SetupStage next, const char *left, const char *what)
 {
     static SetupState state;
+    char names[128] = "";
+    SetupStage stage;
+    bool ok;
+
+    memset(&state, 0, sizeof(state));
+    strcpy(state.target_part, "/dev/null");
+    state.unattended = unattended;
+    message[0] = 0;
+    refused = "/none";
+    room = wrong_mount = false;
+    listed = 0;
+    folder_count = 2;
+    room_after = enough;
+    folders[0] = (PreviousSystem){ "previous-system", 1234, 1767268800 };      /* 2026-01-01, noon */
+    folders[1] = (PreviousSystem){ "previous-system.3", 777, 1798804800 };     /* 2027-01-01 */
+    keys = pressed;
+    stage = screen_room_for_two_systems(&state);
+    keys = NULL;
+    for (size_t i = 0; i < folder_count; ++i) strcat(strcat(names, folders[i].name), " ");
+    folder_count = 0;
+    ok = stage == next && !strcmp(names, left) && strstr(message, what) && !wrong_mount && !(unattended && listed);
+    printf("%s %s\n", ok ? "PASS" : "FAIL", name);
+    return !ok;
+}
+
+static int copy(int format_choice)
+{
+    static SetupState state;
+    SetupStage stage;
 
     strcpy(state.target_part, "/dev/null");
-    state.format_choice = 2;
+    strcpy(state.efi_part, "/dev/zero");
+    state.is_uefi = true;
+    state.format_choice = format_choice;
     refused = "/none";
     really = room = true;
-    return screen_copy(&state) != STAGE_INIT;
+    stage = screen_copy(&state);
+    if (wrong_mount) puts("a wrong mount");
+    return stage != STAGE_INIT || wrong_mount;
 }
 
 int main(int argc, char **argv)
 {
+    static const int keep[] = { 'd', 10, 0 }, escape[] = { 'd', 27, 0 }, second[] = { KEY_DOWN, 'd', 'l', 0 }, first[] = { 'd', 'l', 0 },
+                     back[] = { 10, 0 }, other[] = { 'l', KEY_UP, 'x', 0 };
     int failed = 0;
 
-    if (argc > 1 && !strcmp(argv[1], "copy")) return copy();
+    if (argc > 1 && !strcmp(argv[1], "copy")) return copy(argc > 2 ? atoi(argv[2]) : 2);
 
+    failed |= check_folders("two folders are offered, and nothing happens by itself", other, false, 0, STAGE_QUIT, "previous-system previous-system.3 ",
+                            "777 MB   2027-01-01");
+    failed |= check_folders("ENTER keeps the folder", keep, false, 1, STAGE_QUIT, "previous-system previous-system.3 ", "lost for good");
+    failed |= check_folders("ESC keeps it, too", escape, false, 1, STAGE_QUIT, "previous-system previous-system.3 ", "1234 MB, made on 2026-01-01");
+    failed |= check_folders("the second one, and the room is still too small", second, false, 0, STAGE_QUIT, "previous-system ",
+                            "delete the folder /previous-system.3");
+    failed |= check_folders("the first one, and there is room", first, false, 1, STAGE_COPY, "previous-system.3 ", "lost for good");
+    failed |= check_folders("ENTER leads to the partitions", back, false, 0, STAGE_PARTITION, "previous-system previous-system.3 ", "7000 MB");
+    failed |= check_folders("an unattended Setup ends", back, true, 1, STAGE_QUIT, "previous-system previous-system.3 ", "Setup cannot continue");
     failed |= check("both are mounted", true, "/none", 0, NULL);
-    failed |= check("BIOS, no EFI partition", false, "/target/boot/efi", 9, NULL);
-    failed |= check("the second try", true, "/target/boot/efi", 1, NULL);
-    failed |= check("the EFI partition cannot be mounted", true, "/target/boot/efi", 9, "EFI system partition: /dev/zero");
+    failed |= check("BIOS, no EFI partition", false, EFI_TRY, 9, NULL);
+    failed |= check("the second try", true, EFI_TRY, 1, NULL);
+    failed |= check("the EFI partition cannot be mounted", true, EFI_TRY, 9, "EFI system partition: /dev/zero");
     failed |= check("the target cannot be mounted", true, "/target", 9, "target partition: /dev/null");
     failed |= check_old("an old system goes before the EFI partition is mounted", true, true, STAGE_COPY, true, NULL);
     failed |= check_old("no room for two: said, and nothing is moved", false, true, STAGE_QUIT, false, "has 7000 MB of free space");
