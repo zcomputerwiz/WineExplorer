@@ -743,6 +743,9 @@ static void update_menu(HWND hWnd)
         }
     }
     CheckMenuItem(hMenu, IDM_VIEW_GROUP, MF_BYCOMMAND|(calc.usesep ? MF_CHECKED : MF_UNCHECKED));
+#ifdef DISABLE_HTMLHELP_SUPPORT
+    EnableMenuItem(GetMenu(hWnd), IDM_HELP_HELP, MF_BYCOMMAND | MF_GRAYED);
+#endif
 }
 
 typedef struct {
@@ -1196,7 +1199,11 @@ static void handle_context_menu(HWND hWnd, WPARAM wp, LPARAM lp)
     BOOL idm;
 
     LoadString(calc.hInstance, IDS_QUICKHELP, text, SIZEOF(text));
+#ifdef DISABLE_HTMLHELP_SUPPORT
+    AppendMenu(hMenu, MF_STRING | MF_GRAYED, IDM_HELP_HELP, text);
+#else
     AppendMenu(hMenu, MF_STRING | MF_ENABLED, IDM_HELP_HELP, text);
+#endif
     idm = TrackPopupMenu( hMenu,
                           TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
                           LOWORD(lp),
@@ -1948,7 +1955,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
     load_config();
     start_rpn_engine();
 
+#ifndef DISABLE_HTMLHELP_SUPPORT
     HtmlHelp_Start(hInstance);
+#endif
 
     Theme_Start(hInstance);
 
@@ -1999,7 +2008,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
     stop_rpn_engine();
 
     Theme_Stop();
+#ifndef DISABLE_HTMLHELP_SUPPORT
     HtmlHelp_Stop();
+#endif
 
     return 0;
 }

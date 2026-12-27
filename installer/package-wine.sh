@@ -270,7 +270,13 @@ set -e
 if [ "$1" = "configure" ] && command -v fc-cache >/dev/null 2>&1; then
     fc-cache -f /usr/local/share/fonts
 fi
-if [ "$1" = "configure" ] && [ -d /var/lib/wineexplorer/machine/drive_c/windows/system32 ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
+# the machine root of the last setup; the library is the session package's, which is not there yet at the first installation
+machine_root=/var/lib/wineexplorer/machine
+if [ -r /usr/local/lib/wineexplorer/wex-common.sh ]; then
+    . /usr/local/lib/wineexplorer/wex-common.sh
+    if command -v wex_machine_root >/dev/null 2>&1; then machine_root=$(wex_machine_root); fi
+fi
+if [ "$1" = "configure" ] && [ -d "$machine_root/drive_c/windows/system32" ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
     /usr/local/bin/wex-setup-machine.sh --update
 fi
 exit 0
@@ -584,14 +590,14 @@ account_lines lightdm "account requisite pam_exec.so quiet stdout /usr/local/sbi
 account_lines lightdm-autologin "account requisite pam_exec.so quiet /usr/local/sbin/wex-safemode-pam-check.sh autologin" \
     "account requisite pam_exec.so quiet /usr/local/sbin/wex-domain-admit-pam.sh"
 # The start-up check: a start counts once the logon screen is up (Vintner Boot's boot-complete.target waits for it).
-systemctl enable wex-startup-check.service || true
+systemctl enable --no-reload wex-startup-check.service || true
 # Every boot records its mode in /run/wineexplorer/bootmode, where Wine reads it (SafeBoot\Option, SM_CLEANBOOT).
-systemctl enable wex-bootmode-record.service || true
+systemctl enable --no-reload wex-bootmode-record.service || true
 # An ordinary start after failed ones shows "did not start successfully" (a condition skips it on a machine that
 # Vintner Boot did not start).
-systemctl enable wex-failure-check.service || true
+systemctl enable --no-reload wex-failure-check.service || true
 # A Safe Mode logon does not change the account's X11 or Wayland choice (a snapshot before LightDM starts).
-systemctl enable wex-session-choice.service || true
+systemctl enable --no-reload wex-session-choice.service || true
 # The built-in Administrator account (docs/SAFE_MODE_WORKORDER.md C4): created locked, in the administrators' group
 # (E1's admin_group= in sysrun.conf, default sudo). Setup gives it the Administrator password (wex-gui-setup.sh copies
 # root's); until then it cannot log on, and the Welcome screen leaves it out. The AccountsService file makes it a
@@ -621,7 +627,6 @@ if getent passwd administrator >/dev/null 2>&1 && [ ! -e /var/lib/AccountsServic
     rm -f "$new"
 fi
 
-systemctl daemon-reload || true
 # The module that binds an account's protected data to its password, in the common PAM files. When an administrator has changed those by hand
 # pam-auth-update leaves them alone: logons work, and the data stays unbound (docs/DPAPI_SECRETS.md 4.9.11)
 /usr/local/libexec/wineexplorer/wex-pam-update.sh package || true
@@ -631,22 +636,23 @@ for pam in common-auth common-session common-password; do
 done
 # A computer that joined its domain before these units were there: what the join does now
 if [ "$(/usr/local/bin/wex-domain-state.sh --kind 2>/dev/null)" = winbind ]; then
-    systemctl enable wex-bkrp-key.timer || true
-    systemctl --global enable wex-protect-recover.path wex-protect-recover.timer || true
+    systemctl enable --no-reload wex-bkrp-key.timer || true
+    systemctl --global enable --no-reload wex-protect-recover.path wex-protect-recover.timer || true
 fi
 # The system locale (wex-locale-gen): en_US.UTF-8, Setup's default, is generated here, so the image is built with it,
 # and so is the machine's own when it differs. The unit generates a locale chosen in Setup at the next start.
 /usr/local/sbin/wex-locale-gen en_US.UTF-8 || true
 /usr/local/sbin/wex-locale-gen || true
-systemctl enable wex-locale-gen.service || true
-systemctl enable wex-textsetup.service wex-setup.service wex-oobe.service || true
-systemctl enable wexprefetchd.socket || true
+systemctl enable --no-reload wex-locale-gen.service || true
+systemctl enable --no-reload wex-textsetup.service wex-setup.service wex-oobe.service || true
+systemctl enable --no-reload wexprefetchd.socket wex-journal-bridge.socket wexksmtuned.service || true
+# The only reload here (each costs seconds on a slow machine), after the last unit is enabled: systemd warns at each start otherwise
+systemctl daemon-reload || true
 systemctl start wexprefetchd.socket || true
-systemctl enable wex-journal-bridge.socket || true
 systemctl start wex-journal-bridge.socket || true
-systemctl enable wexksmtuned.service || true
 systemctl start wexksmtuned.service || true
-if [ "$1" = "configure" ] && [ -d /var/lib/wineexplorer/machine/drive_c/windows/system32 ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
+# (the machine root of the last setup)
+if [ "$1" = "configure" ] && [ -d "$(wex_machine_root)/drive_c/windows/system32" ] && [ -x /usr/local/bin/wex-setup-machine.sh ]; then
     /usr/local/bin/wex-setup-machine.sh --update
 fi
 exit 0
@@ -676,7 +682,7 @@ Section: x11
 Priority: optional
 Architecture: all
 Maintainer: WineExplorer Team <wineexplorer@local>
-Recommends: systemd-zram-generator, console-setup, kbd
+Recommends: systemd-zram-generator, console-setup, kbd, pipewire, pipewire-pulse, pipewire-alsa, wireplumber, rtkit, alsa-utils, alsa-ucm-conf, cups, cups-client, avahi-daemon, libnss-mdns, ipp-usb
 Depends: wineexplorer, wexcomp, acl, logrotate, libcap2-bin, libpam0g, libpam-runtime, libsodium23, locales, lightdm, lightdm-gtk-greeter, accountsservice, xterm, xorg, xserver-xorg-video-all, xserver-xorg-input-all, x11-xserver-utils, x11-utils, xdotool, libfdisk1, libblkid1, ncurses-bin, desktop-base, python3, python3-dbus, python3-gi, vulkan-tools, winetricks, cabextract, zenity, pkexec, xvfb, xauth
 Replaces: wineexplorer (<< 11.19-wineexplorer2)
 Description: WineExplorer session scripts and desktop configuration

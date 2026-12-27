@@ -36,10 +36,6 @@ INT_PTR CALLBACK advanced_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
         case IDC_ADV_PERF_BTN:
             show_performance_dialog(hwnd);
             return TRUE;
-        case IDC_ADV_PROFILE_BTN:
-            MessageBoxW(hwnd, L"User Profiles are configured automatically in your Wine desktop session.",
-                        L"User Profiles", MB_OK | MB_ICONINFORMATION);
-            return TRUE;
         case IDC_ADV_STARTUP_BTN:
             show_startrec_dialog(hwnd);
             return TRUE;

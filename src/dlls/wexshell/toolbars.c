@@ -39,6 +39,7 @@
 #include "shellres.h"
 #include "search_dispatch.h"
 #include "module.h"
+#include "desktop_pictures.h"
 #include "path_job.h"
 
 
@@ -175,6 +176,11 @@ BOOL toolbars_desktop_shown(void)
     return g_all_minimized;
 }
 
+void toolbars_clear_desktop_shown(void)
+{
+    g_all_minimized = FALSE;
+}
+
 void show_desktop_toggle(void)
 {
     MINIMIZE_ENUM_DATA data = {0};
@@ -237,6 +243,7 @@ static void read_toolbar_listing(void *arg)
             !wcsicmp(fd.cFileName, L"desktop.ini") || !wcsicmp(fd.cFileName, L"Show Desktop.scf"))
             continue;
         if (swprintf(path, MAX_PATH, L"%s\\%s", listing->path, fd.cFileName) < 0) continue;
+        desktop_picture_wait_for_target(path);
         SHGetFileInfoW(path, fd.dwFileAttributes, &info, sizeof(info), SHGFI_ICON | SHGFI_SMALLICON | SHGFI_DISPLAYNAME);
         item = &listing->items[listing->count++];
         lstrcpyW(item->path, path);

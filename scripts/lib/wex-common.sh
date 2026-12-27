@@ -12,7 +12,7 @@
 # 1. $WEX_MACHINE_ROOT if set.
 # 2. The value of exactly one machine_root= line in /etc/wineexplorer/sysrun.conf
 #    (or $WEX_SYSRUN_CONF if set) if the file is a regular, root-owned file
-#    not writable by group/others (stat -c), refusing a repeated key.
+#    not writable by group/others (stat -c), refusing a repeated key and a line without its end (a file that was cut off).
 # 3. /var/lib/wineexplorer/machine.
 wex_machine_root() {
     if [ -n "${WEX_MACHINE_ROOT:-}" ]; then
@@ -42,12 +42,13 @@ wex_machine_root() {
             return 0
         fi
 
-        # Exactly one machine_root= line, refusing repeated keys
-        local count
-        count=$(grep -c '^machine_root=' "$conf" 2>/dev/null) || count=0
+        # Exactly one machine_root= line, refusing repeated keys (read gives no line without its end)
+        local line count=0 val=
+        while IFS= read -r line; do
+            case "$line" in machine_root=*) count=$((count + 1)); val=${line#machine_root=} ;; esac
+        done < "$conf" 2>/dev/null
         if [ "$count" -eq 1 ]; then
-            local val
-            val=$(sed -n 's/^machine_root=//p' "$conf" 2>/dev/null | tr -d '\r')
+            val=$(printf '%s' "$val" | tr -d '\r')
             case "$val" in
                 /*)
                     printf '%s\n' "$val"
@@ -61,10 +62,33 @@ wex_machine_root() {
     return 0
 }
 
+# wex_sysrun_value KEY [FILE [READER]]: prints KEY's value in sysrun.conf (or FILE), read by the reader that the server's rules are in
+# (wex-is-admin; tools/wex-is-admin), so that no script takes a file for good that the server refuses: one with a key twice, or that
+# others can write. Status 3: no such file or key; anything else but 0: refused, and nothing may be made of it. (The machine root alone
+# has wex_machine_root, which the users' scripts call too, and which has a default.)
+wex_sysrun_value() {
+    "${3:-/usr/local/libexec/wineexplorer/wex-is-admin}" --print-value "$1" "${2:-/etc/wineexplorer/sysrun.conf}"
+}
+
+# wex_accounts_records MAP: the people in the accounts map (docs/E1_S4_ACCOUNTS_MAP.md), one line each: NAME KIND SID. These are the active
+# records with a user's number (1000 and more, not nobody's). NAME is the Winbind name DOMAIN\user for a domain account
+# (docs/DOMAIN_LOGON.md); KIND is local or domain, or unknown in a map of version 1, which does not say it; SID is made of the record's
+# last parts: 21 and four numbers, one column further on in version 2, which has KIND in column 5.
+wex_accounts_records() {
+    awk 'NR == 1 { v = $2; next }
+         $4 == "active" && $2 >= 1000 && $2 != 65534 {
+             o = (v == 2) ? 1 : 0
+             print $1, (v == 2 ? $5 : "unknown"), "S-1-5-21-" $(6 + o) "-" $(7 + o) "-" $(8 + o) "-" $(9 + o)
+         }' "$1"
+}
+
 # Prints the value lines of one key of a Wine .reg hive, from the line after
 # [KEY] (case-insensitive match on the bracketed name, ignoring the timestamp after ])
-# up to the next line that starts with [.
-# Takes the hive's .reg.lock with flock -s if present (shared lock, short timeout).
+# up to the next line that starts with [. A key can be there more than once: text appended to a hive, which Wine merges when it loads the
+# file (the later value wins) and writes as one key at its next save.
+# Takes the hive's .reg.lock with flock -s if present (shared lock, short timeout). That is for wex-lastgood, which holds it while it puts
+# the control set back, and for a server from before R4c (2026-11-23), which wrote the file in place under it; since then session 0 alone
+# writes a machine hive, into a new file that it renames, so a reader sees the old hive or the new one.
 wex_reg_section() {
     local file="${1:-}"
     local key="${2:-}"
@@ -91,7 +115,7 @@ wex_reg_section() {
                 gsub(/\/+/, "/", target)
             }
             /^\[/ {
-                if (in_key) exit
+                in_key = 0
                 line = $0
                 sub(/^\[/, "", line)
                 sub(/\].*/, "", line)
@@ -108,6 +132,49 @@ wex_reg_section() {
             }
         ' < "$file"
     )
+}
+
+# wex_reg_dword FILE KEY VALUE: prints the number of a DWORD of a key (wex_reg_section), decimal; nothing, and status 1, when it is not
+# there. VALUE is matched in any case, as in the registry. (awk reads to the end: a pipe that is closed early is a failure for pipefail.)
+wex_reg_dword() {
+    local hex
+    hex=$(wex_reg_section "$1" "$2" | WEX_REG_NAME="$3" awk '
+        BEGIN { name = "\"" tolower(ENVIRON["WEX_REG_NAME"]) "\"=dword:" }
+        { line = tolower($0) }
+        index(line, name) == 1 { hex = substr(line, length(name) + 1); sub(/[^0-9a-f].*/, "", hex) }
+        END { print hex }') || hex=
+    [ -n "$hex" ] && printf '%d\n' "0x$hex"
+}
+
+# wex_wine_overrides KIND: prints WINEDLLOVERRIDES for a step of the machine. A step that finds neither Wine Mono (.NET) nor its installer
+# asks in a window whether to download it, and so does one that uses mshtml without Wine Gecko: nobody answers that in a step of setup, of a
+# package or of a service. Two kinds:
+#   quiet    neither of them: the step needs no .NET and no HTML (wineboot of a prefix whose machine part is made already, reg)
+#   addons   the step installs them from the files that the package ships (the template prefix, whose Mono the machine root gets, and
+#            Gecko in setup): each is on as long as its files are there, and off, so without a question, when they are not
+# No step makes menu entries for Linux (winemenubuilder). Written out where this library is not at hand: the logon screen (wex-greeter.sh,
+# quiet) and session 0's services (wex-session0-services.service, which says why it leaves mscoree on and appwiz.cpl off instead). A
+# desktop session leaves both on, for the user's programs. scripts/test_wex_common.sh knows these places.
+wex_wine_overrides() {
+    local dir mono= gecko= off
+    case "${1:-}" in
+        quiet) ;;
+        addons)
+            # (where appwiz.cpl looks for them)
+            for dir in ${WEX_WINE_DATA:-/usr/local/share/wine /usr/share/wine /opt/wine}; do
+                set -- "$dir"/mono/wine-mono-*-x86.msi
+                [ ! -f "$1" ] || mono=1
+                set -- "$dir"/gecko/wine-gecko-*-x86.msi
+                [ ! -f "$1" ] || { set -- "$dir"/gecko/wine-gecko-*-x86_64.msi; [ ! -f "$1" ] || gecko=1; }
+            done ;;
+        *) echo "wex_wine_overrides: quiet or addons" >&2; return 2 ;;
+    esac
+    case "$mono$gecko" in
+        11) off= ;;
+        "") off="mscoree,mshtml=;" ;;
+        *) if [ -n "$mono" ]; then off="mshtml=;"; else off="mscoree=;"; fi ;;
+    esac
+    printf '%s\n' "${off}winemenubuilder.exe=d"
 }
 
 # Set 640x480 resolution for Safe Mode or VGA mode via xrandr.
@@ -175,6 +242,32 @@ wex_put_file() {
         return 0
     fi
     rm -f -- "$new"
+    return 1
+}
+
+# wex_new_file DEST [MODE]: prints the name of a new, empty file, to be filled and then given to wex_put_ready with DEST. It has the owner,
+# the mode and the ACL of DEST when that is a plain file; else MODE (0644) and the caller's owner. It is made beside DEST, or in
+# WEX_PUT_STAGE (above) when that is on the same file system.
+wex_new_file() {
+    local new beside
+    beside=$(dirname -- "$1")
+    if [ -n "${WEX_PUT_STAGE:-}" ] && [ "$(stat -c %d -- "$WEX_PUT_STAGE" 2>/dev/null)" = "$(stat -c %d -- "$beside")" ]; then
+        beside=$WEX_PUT_STAGE
+    fi
+    new=$(mktemp "$beside/.wex-new.XXXXXXXXXX") || return 1
+    if [ -f "$1" ] && [ ! -L "$1" ]; then cp -a --attributes-only -- "$1" "$new"; else chmod -- "${2:-0644}" "$new"; fi ||
+        { rm -f -- "$new"; return 1; }
+    printf '%s\n' "$new"
+}
+
+# wex_put_output DEST MODE COMMAND [ARGUMENTS]: what COMMAND (a program or a function) prints becomes DEST, whole, with the rights that
+# wex_new_file gives it. When COMMAND fails DEST stays as it is, so COMMAND is not a pipe whose first part can fail unseen.
+wex_put_output() {
+    local wex_put_dest="$1" wex_put_new
+    wex_put_new=$(wex_new_file "$1" "$2") || return 1
+    shift 2
+    if "$@" > "$wex_put_new" && wex_put_ready "$wex_put_new" "$wex_put_dest"; then return 0; fi
+    rm -f -- "$wex_put_new"
     return 1
 }
 

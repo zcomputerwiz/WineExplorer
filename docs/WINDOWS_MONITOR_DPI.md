@@ -125,3 +125,23 @@ rectangle read from unaware, system-aware and per-monitor v2 threads.
 
 Wine scaled every monitor around (0,0), which put a 150% monitor right of a 100% primary over the primary for an unaware program
 (win32u `monitor_virt_shift`, 2026-12-04, follows rule 11).
+
+## Fourth series: a window's placement on several monitors (Windows 11, measured 2026-12-25)
+
+`scripts/placement-monitors-probe.c` in a VirtualBox VM (Windows 11 Pro, VBoxVGA, 96 dpi on both monitors, one CPU): a primary monitor of 1400x1050
+at (0,0) and a second one of 1024x768 at its right (1400,0) or left (-1024,100), then with a larger second one. The program registers bars
+(`SHAppBarMessage`) 50 pixels wide at the left or 40 high at the top of either monitor, or none. Twelve runs, one of them as a 32-bit program;
+`scripts/check-placement-monitors.py` finds the rules below in each (48 to 50 checks a run, all pass).
+
+12. **`rcNormalPosition` is in screen coordinates less `rcWork - rcMonitor` of the monitor that the normal rectangle is on**: the monitor's own
+    place stays in it. A window at (1600,150) on the second monitor has (1600,150) without bars, (1550,150) with a bar of 50 at that monitor's left,
+    (1600,110) with one of 40 at its top; a bar on the primary monitor changes nothing for it. The same for a normal, maximized and minimized
+    window, and for one minimized from maximized.
+13. **`ptMinPosition` of a minimized window is (-32000,-32000) less the same**, so (-32050,-32000) with the bar at the left. `ptMaxPosition` is
+    (-1,-1) for a window maximized as usual.
+14. **A tool window (`WS_EX_TOOLWINDOW`) has plain screen coordinates**, bars or not.
+15. **`SetWindowPlacement` adds the offset of the monitor that the rectangle, as it is given, is on.** So a window given another one's answer comes to
+    the same place, also when it starts maximized or minimized and is restored. The exception is an answer that lies mostly on another monitor
+    before the offset is added: a window at (1220,60)-(1620,360), mostly on the second monitor with a bar at its left, has (1170,60)-(1570,360),
+    mostly on the first. The second window then comes to (1170,60), and is maximized on the first monitor.
+16. **A rectangle that no monitor shows is moved to the nearest one's work area** (`rcNormalPosition` (300,4050) becomes (300,702)).

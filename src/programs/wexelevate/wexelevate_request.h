@@ -73,6 +73,9 @@ typedef struct _BY_HANDLE_FILE_INFORMATION {
 #define SECURITY_MAX_SID_SIZE 68
 #endif
 
+/* the programs that install a package file, which the broker freezes and the consent window describes */
+enum installer { INSTALLER_NONE, INSTALLER_MSIEXEC, INSTALLER_WEXAPPX };
+
 struct request
 {
     ULONGLONG id;
@@ -92,13 +95,13 @@ struct request
     HANDLE lease_event;   /* set when the lease broke */
     BY_HANDLE_FILE_INFORMATION info;
     BYTE hash[32];
-    WCHAR *doc;           /* the package of an msiexec request, frozen like the image (NULL: none) */
+    WCHAR *doc;           /* the package of an installer's request, frozen like the image (NULL: none) */
     HANDLE doc_file;      /* NULL when there is none */
     UINT64 doc_lease;
     HANDLE doc_event;
     BY_HANDLE_FILE_INFORMATION doc_info;
     BYTE doc_hash[32];
-    BOOL msiexec;         /* the image is msiexec, by name or by its bytes (B63); set at the freeze */
+    enum installer installer;   /* the image is one of these, by its bytes (B63); set at the freeze */
     int live;            /* in the table: the id can be used once */
     DWORD admitted_pid;   /* R12 per-caller admission, client PID of the pipe at accept */
 #ifdef WEXELEVATE_E1S18

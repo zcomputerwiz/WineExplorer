@@ -27,6 +27,79 @@
 #define IDS_NETCON_NAME 1001
 #define IDS_NETCON_INFO 1002
 
+/* Network Connections: the dialogs' own ids, above those of the shell below */
+#define IDD_NET_DETAILS          120
+#define IDD_REPAIR               121
+#define IDD_TCP_GENERAL          122
+#define IDD_TCP_ADV_IP           123
+#define IDD_TCP_ADV_DNS          124
+#define IDD_TCP_ADV_WINS         125
+#define IDD_TCP_ADV_OPTIONS      126
+#define IDD_TCP6_GENERAL         127
+#define IDD_ASK_ADDRESS          128
+#define IDD_ASK_GATEWAY          129
+#define IDD_ASK_SERVER           130
+#define IDD_ASK_SUFFIX           131
+
+#define IDC_BTN_SM_WIRELESS      1443
+#define IDC_NETPROP_LBL_USING    1620
+#define IDC_NETPROP_LBL_ITEMS    1621
+
+#define IDC_DETAILS_LIST         1701
+#define IDC_REPAIR_ICON          1702
+#define IDC_REPAIR_STEP1         1703
+#define IDC_REPAIR_RESULT1       1704
+#define IDC_REPAIR_STEP2         1705
+#define IDC_REPAIR_RESULT2       1706
+#define IDC_REPAIR_TEXT          1707
+
+#define IDC_TCP_AUTO             1711
+#define IDC_TCP_MANUAL           1712
+#define IDC_TCP_ADDRESS          1713
+#define IDC_TCP_MASK             1714
+#define IDC_TCP_GATEWAY          1715
+#define IDC_TCP_DNS_AUTO         1716
+#define IDC_TCP_DNS_MANUAL       1717
+#define IDC_TCP_DNS1             1718
+#define IDC_TCP_DNS2             1719
+#define IDC_TCP_ADVANCED         1720
+#define IDC_TCP_LBL_ADDRESS      1721
+#define IDC_TCP_LBL_MASK         1722
+#define IDC_TCP_LBL_GATEWAY      1723
+#define IDC_TCP_LBL_DNS1         1724
+#define IDC_TCP_LBL_DNS2         1725
+
+#define IDC_ADV_ADDRESSES        1731
+#define IDC_ADV_ADDRESS_ADD      1732
+#define IDC_ADV_ADDRESS_EDIT     1733
+#define IDC_ADV_ADDRESS_REMOVE   1734
+#define IDC_ADV_GATEWAYS         1735
+#define IDC_ADV_GATEWAY_ADD      1736
+#define IDC_ADV_GATEWAY_EDIT     1737
+#define IDC_ADV_GATEWAY_REMOVE   1738
+#define IDC_ADV_AUTOMETRIC       1739
+#define IDC_ADV_DNS              1741
+#define IDC_ADV_DNS_ADD          1742
+#define IDC_ADV_DNS_EDIT         1743
+#define IDC_ADV_DNS_REMOVE       1744
+#define IDC_ADV_DNS_UP           1745
+#define IDC_ADV_DNS_DOWN         1746
+#define IDC_ADV_SUFFIX_PRIMARY   1747
+#define IDC_ADV_SUFFIX_THESE     1748
+#define IDC_ADV_SUFFIXES         1751
+#define IDC_ADV_SUFFIX_ADD       1752
+#define IDC_ADV_SUFFIX_EDIT      1753
+#define IDC_ADV_SUFFIX_REMOVE    1754
+#define IDC_ADV_SUFFIX_UP        1755
+#define IDC_ADV_SUFFIX_DOWN      1756
+
+#define IDC_ASK_ADDRESS          1761
+#define IDC_ASK_MASK             1762
+#define IDC_ASK_AUTOMETRIC       1763
+#define IDC_ASK_METRIC           1764
+#define IDC_ASK_LBL_METRIC       1765
+#define IDC_ASK_TEXT             1766
+
 
 /* Network dialog ids retained from the shell. */
 /*

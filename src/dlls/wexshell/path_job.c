@@ -6,7 +6,8 @@
 #include "path_job.h"
 #include <objbase.h>
 
-#define MAX_ORDINARY_JOBS (MAX_PROGRAM_ICON_JOBS + MAX_RECENT_ICON_JOBS + MAX_TASK_ICON_JOBS + 4)
+#define MAX_ORDINARY_JOBS (MAX_PROGRAM_ICON_JOBS + MAX_RECENT_ICON_JOBS + MAX_TASK_ICON_JOBS + \
+                           MAX_DESKTOP_ICON_JOBS + 4)
 #define MAX_PATH_JOBS (MAX_ORDINARY_JOBS + MAX_DESKTOP_ACTION_JOBS)
 
 struct path_job
@@ -62,7 +63,8 @@ static struct path_job *start_job(const WCHAR *key, void *context, void (*run)(v
                                   void (*destroy)(void *), enum path_job_kind kind)
 {
     static const unsigned int limits[PATH_JOB_KINDS] =
-        { MAX_ORDINARY_JOBS, MAX_PROGRAM_ICON_JOBS, MAX_RECENT_ICON_JOBS, MAX_TASK_ICON_JOBS, MAX_DESKTOP_ACTION_JOBS };
+        { MAX_ORDINARY_JOBS, MAX_PROGRAM_ICON_JOBS, MAX_RECENT_ICON_JOBS, MAX_TASK_ICON_JOBS, MAX_DESKTOP_ICON_JOBS,
+          MAX_DESKTOP_ACTION_JOBS };
     struct path_job *job;
     HANDLE thread;
     unsigned int i, same = 0, slot = MAX_PATH_JOBS;

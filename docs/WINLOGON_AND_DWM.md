@@ -139,12 +139,19 @@ today the logon prefix has a private hive and sees none of the machine's `HKLM`.
   file. The owner asked for the hidden-account list to come from the registry, which points that way.
 - Classic logon accepts hidden accounts by name, the Administrator account included (C4 and C7 of the Safe Mode
   work order).
+- Done 2026-12-23: with `LogonType` 0 (User Accounts, "Change the way users log on or off") `logonui.exe` shows the Log
+  On to Windows dialog at once and never the Welcome screen; Cancel brings the dialog again. The values come from the
+  machine's `HKLM\...\Winlogon` (`src/include/wexlogon.h`). Open: "Press Ctrl+Alt+Delete to begin", Computer Locked and
+  Unlock Computer (a locked session shows the same dialog, with the last user's name), `DontDisplayLastUserName`, the
+  legal notice.
 
 ### W5: inside the session
 - Ctrl+Alt+Delete in the session: Task Manager with the Welcome screen on, the Windows Security dialog (Lock, Log Off,
   Shut Down, Change Password, Task Manager) with classic logon, as XP does.
 - `LockWorkStation` (stock stub in user32) asks the shell to lock (small stock change).
 - Change Password through PAM (`chauthtok`) in wexhost.
+- Done 2026-12-23 but for `LockWorkStation`: `src/dlls/msgina/security.c`, `src/dlls/wexhost/password.c`
+  (`docs/CONTROL_PANEL.md`, "User Accounts, Change Password, Windows Security").
 
 ### W6: accounts and profiles
 - User Accounts (`nusrmgr.cpl`) through AccountsService: create, delete, account type (administrator = `sudo` group),
@@ -152,6 +159,9 @@ today the logon prefix has a private hive and sees none of the machine's `HKLM`.
   is to be checked on the XP VM (`docs/SAFE_MODE_WORKORDER.md` C7). It sets the Administrator account's password on
   existing installs, where the package creates that account locked (C4).
 - "Use the Welcome screen" and "Use Fast User Switching" options write the system settings through a polkit action.
+- Both done 2026-12-23 (`src/dlls/nusrmgr.cpl`): changes go through netapi32 and the accounts service of session 0, the
+  options are Winlogon's registry values. Hidden accounts are left out, as measured on XP. Open: the built-in
+  Administrator's password on existing installs.
 - Automatic logon (`AutoAdminLogon`, `DefaultUserName`) maps to LightDM `autologin-user`.
 - A Default User prefix template, so a new user's first logon shows XP's "Applying your personal settings" instead of
   a long `wineboot`.

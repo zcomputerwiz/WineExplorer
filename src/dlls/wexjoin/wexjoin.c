@@ -69,14 +69,14 @@ struct request
     BOOL bad;
 };
 
-/* a field: the value in UTF-8, without a control character, at most 512 bytes (the engine's limit) */
+/* a field: the value in UTF-8 (one that is not valid Unicode is refused), without a control character, at most 512 bytes (the engine's limit) */
 static void add_field( struct request *r, const char *key, const WCHAR *value )
 {
     char utf8[1024];
     int n, i;
 
     if (!value) return;
-    n = WideCharToMultiByte( CP_UTF8, 0, value, -1, utf8, sizeof(utf8), NULL, NULL );
+    n = WideCharToMultiByte( CP_UTF8, WC_ERR_INVALID_CHARS, value, -1, utf8, sizeof(utf8), NULL, NULL );
     if (!n || n - 1 > 512) r->bad = TRUE;
     for (i = 0; !r->bad && i < n - 1; i++) if ((unsigned char)utf8[i] < 0x20 || utf8[i] == 0x7f) r->bad = TRUE;
     if (!r->bad && r->length + strlen( key ) + n + 2 >= sizeof(r->text)) r->bad = TRUE;
@@ -124,17 +124,6 @@ static DWORD ask( struct request *r, BOOL query )
     return status;
 }
 
-/* the server of a call: none, or this computer (by name, with or without the leading backslashes) */
-static BOOL is_local( const WCHAR *server )
-{
-    WCHAR name[MAX_COMPUTERNAME_LENGTH + 1];
-    DWORD size = ARRAY_SIZE(name);
-
-    if (!server || !server[0]) return TRUE;
-    while (*server == '\\') server++;
-    return GetComputerNameW( name, &size ) && !wcsicmp( server, name );
-}
-
 /* an account as "DOMAIN\user" or a user principal name: the engine takes the user and the user's own domain (it checks
  * that domain against the realm, and refuses one whose realm it cannot know), or the principal; the password too */
 static void add_account( struct request *r, const WCHAR *account, const WCHAR *password )
@@ -166,7 +155,7 @@ DWORD WINAPI NetJoinDomain( const WCHAR *server, const WCHAR *domain, const WCHA
     WCHAR name[260], *slash;
     char text[16];
 
-    if (!is_local( server )) return ERROR_NOT_SUPPORTED;
+    if (!wex_is_this_computer( server )) return ERROR_NOT_SUPPORTED;
     if (!domain || !domain[0]) return ERROR_INVALID_PARAMETER;
     if ((flags & ~WEX_NETSETUP_IGNORE_UNSUPPORTED_FLAGS & ~SUPPORTED_JOIN) && !(flags & WEX_NETSETUP_IGNORE_UNSUPPORTED_FLAGS))
         return ERROR_NOT_SUPPORTED;
@@ -190,7 +179,7 @@ DWORD WINAPI NetUnjoinDomain( const WCHAR *server, const WCHAR *account, const W
     struct request r = {0};
     char text[16];
 
-    if (!is_local( server )) return ERROR_NOT_SUPPORTED;
+    if (!wex_is_this_computer( server )) return ERROR_NOT_SUPPORTED;
     if ((flags & ~(WEX_NETSETUP_ACCT_DELETE | WEX_NETSETUP_IGNORE_UNSUPPORTED_FLAGS)) && !(flags & WEX_NETSETUP_IGNORE_UNSUPPORTED_FLAGS))
         return ERROR_INVALID_FLAGS;
     add_text( &r, "op", "leave" );
@@ -212,7 +201,7 @@ DWORD WINAPI NetValidateName( const WCHAR *server, const WCHAR *name, const WCHA
     static const char * const types[] = { NULL, "machine", "workgroup", "domain", "nonexistentdomain", "dnsmachine" };
     struct request r = {0};
 
-    if (!is_local( server )) return ERROR_NOT_SUPPORTED;
+    if (!wex_is_this_computer( server )) return ERROR_NOT_SUPPORTED;
     if (!name || !name[0] || type == WEX_NETSETUP_NAME_UNKNOWN || type >= ARRAY_SIZE(types)) return ERROR_INVALID_PARAMETER;
     add_text( &r, "op", "validate" );
     add_text( &r, "nametype", types[type] );
@@ -240,7 +229,7 @@ DWORD WINAPI NetRenameMachineInDomain( const WCHAR *server, const WCHAR *new_nam
 {
     struct request r = {0};
 
-    if (!is_local( server )) return ERROR_NOT_SUPPORTED;
+    if (!wex_is_this_computer( server )) return ERROR_NOT_SUPPORTED;
     if ((flags & ~(WEX_NETSETUP_ACCT_CREATE | WEX_NETSETUP_IGNORE_UNSUPPORTED_FLAGS)) && !(flags & WEX_NETSETUP_IGNORE_UNSUPPORTED_FLAGS))
         return ERROR_INVALID_FLAGS;
     if (!new_name || !new_name[0]) return ERROR_INVALID_PARAMETER;

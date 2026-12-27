@@ -33,7 +33,7 @@ static void show_system_properties(HWND hwndParent, UINT start_page)
         .dwSize = sizeof(INITCOMMONCONTROLSEX),
         .dwICC = ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES | ICC_UPDOWN_CLASS
     };
-    PROPSHEETPAGEW pages[4];
+    PROPSHEETPAGEW pages[5];
     PROPSHEETHEADERW psh;
     ACTCTXW context_desc = {
         .cbSize = sizeof(ACTCTXW),
@@ -81,6 +81,13 @@ static void show_system_properties(HWND hwndParent, UINT start_page)
     pages[3].hInstance = g_hInstance;
     pages[3].pszTemplate = MAKEINTRESOURCEW(IDD_ADVANCED);
     pages[3].pfnDlgProc = advanced_page_proc;
+
+    /* Page 4: Automatic Updates */
+    pages[4].dwSize = sizeof(PROPSHEETPAGEW);
+    pages[4].dwFlags = PSP_DEFAULT;
+    pages[4].hInstance = g_hInstance;
+    pages[4].pszTemplate = MAKEINTRESOURCEW(IDD_AUTOUPDATE);
+    pages[4].pfnDlgProc = autoupdate_page_proc;
 
     memset(&psh, 0, sizeof(psh));
     psh.dwSize = sizeof(PROPSHEETHEADERW);

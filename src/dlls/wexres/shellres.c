@@ -378,7 +378,7 @@ HWND shellres_go_button(HWND parent, UINT id)
         DeleteObject(bmp);
         SendMessageW(go, i ? TB_SETHOTIMAGELIST : TB_SETIMAGELIST, 0, (LPARAM)list);
     }
-    button.iString = SendMessageW(go, TB_ADDSTRINGW, 0, (LPARAM)L"Go ");
+    button.iString = SendMessageW(go, TB_ADDSTRINGW, 0, (LPARAM)L"Go\0");
     SendMessageW(go, TB_ADDBUTTONSW, 1, (LPARAM)&button);
     SendMessageW(go, TB_AUTOSIZE, 0, 0);
     return go;
@@ -451,4 +451,18 @@ HMODULE WINAPI WexResIconModule(void)
     pack = pack_module(L"wexres");
     LeaveCriticalSection(&packs_cs);
     return pack ? pack : resources_instance;
+}
+
+/* The file of WexResIconModule, for the shell's icon cache: a pack is loaded as data, so its handle does not tell. */
+BOOL WINAPI WexResIconPath(WCHAR *path, DWORD count)
+{
+    BOOL found = FALSE;
+    int i;
+
+    EnterCriticalSection(&packs_cs);
+    if (pack_module(L"wexres"))
+        for (i = 0; i < MAX_PACKS && !found; i++)
+            if ((found = !wcsicmp(packs[i].name, L"wexres"))) lstrcpynW(path, packs[i].path, count);
+    LeaveCriticalSection(&packs_cs);
+    return found || GetModuleFileNameW(resources_instance, path, count) != 0;
 }
