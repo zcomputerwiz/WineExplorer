@@ -2,7 +2,7 @@
 # Copyright 2026 WineExplorer contributors
 """Original illustrations for the open picture generator."""
 
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageDraw
 
 INK = "#28364b"
 WHITE = "#f5faf8"
@@ -18,74 +18,6 @@ WINE = "#9e3f62"
 IR = "#c74d57"
 MAGENTA = (255, 0, 255)
 WZC_KEY = (0, 128, 128)
-
-
-def product_picture():
-    """A textless monitor and glass with premultiplied alpha for GdiAlphaBlend."""
-    size = (118, 113)
-    scale = 3
-    im = Image.new("RGBA", (size[0] * scale, size[1] * scale))
-    d = ImageDraw.Draw(im)
-
-    def px(coords):
-        return tuple(v * scale for v in coords)
-
-    def rounded(box, radius, color, edge=None, width=1):
-        d.rounded_rectangle(px(box), radius * scale, color, outline=edge, width=width * scale)
-
-    def polygon(points, color):
-        d.polygon([px(p) for p in points], fill=color)
-
-    def line(points, color, width=1):
-        d.line([px(p) for p in points], fill=color, width=width * scale, joint="curve")
-
-    shadow = Image.new("RGBA", im.size)
-    mask = Image.new("L", im.size)
-    ImageDraw.Draw(mask).ellipse(px((14, 93, 107, 104)), fill=36)
-    shadow.putalpha(mask.filter(ImageFilter.GaussianBlur(scale)))
-    polygon([(49, 75), (72, 75), (73, 89), (83, 94), (83, 98), (36, 98),
-             (36, 94), (47, 89)], INK)
-    polygon([(51, 80), (69, 80), (70, 91), (78, 94), (41, 94), (50, 91)], STEEL)
-    polygon([(52, 81), (57, 81), (55, 90), (50, 92), (44, 93), (51, 89)], WHITE)
-    line([(40, 96), (79, 96)], SHADE)
-
-    # The shaded right edge is the monitor housing, not a drop shadow.
-    rounded((14, 14, 106, 83), 11, SHADE, INK, 2)
-    rounded((10, 12, 101, 81), 10, STEEL, INK, 2)
-    rounded((13, 15, 97, 76), 7, "#cbd9e1")
-    line([(16, 22), (16, 19), (20, 17), (87, 17)], WHITE, 2)
-    line([(17, 75), (89, 75)], SHADE)
-    rounded((18, 21, 93, 70), 6, INK)
-
-    screen = ImageOps.colorize(Image.linear_gradient("L"), "#76c6da", "#19466f")
-    screen = screen.resize(im.size)
-    mask = Image.new("L", im.size)
-    ImageDraw.Draw(mask).rounded_rectangle(px((20, 23, 91, 68)), 4 * scale, fill=255)
-    im.paste(screen, mask=mask)
-    reflection = Image.new("L", im.size)
-    ImageDraw.Draw(reflection).polygon(
-        [px(p) for p in ((22, 27), (25, 24), (64, 24), (39, 50), (21, 58), (21, 29))], fill=65
-    )
-    im.paste("#c6f0f2", mask=reflection)
-    line([(24, 66), (86, 66), (89, 63)], "#2d6387")
-    d.ellipse(px((89, 73, 94, 78)), fill=INK)
-    d.ellipse(px((90, 74, 92, 76)), fill="#96dbc0")
-
-    # Glass rim, bowl, stem and foot, in front of the screen reflection.
-    rounded((45, 59, 66, 64), 2, WHITE, INK)
-    rounded((53, 50, 58, 61), 1, WHITE, INK)
-    polygon([(42, 30), (69, 30), (68, 40), (65, 49), (61, 53),
-             (56, 55), (50, 53), (45, 49), (43, 42)], INK)
-    polygon([(44, 32), (67, 32), (66, 40), (63, 48), (59, 51),
-             (56, 52), (51, 51), (47, 47), (45, 41)], SKY)
-    polygon([(45, 42), (51, 43), (60, 41), (66, 41), (63, 48),
-             (59, 51), (56, 52), (51, 51), (47, 47)], WINE)
-    line([(49, 44), (53, 45), (61, 43)], "#c06b81")
-    line([(46, 35), (47, 41), (49, 45)], WHITE, 2)
-    line([(44, 32), (66, 32)], WHITE)
-    im = Image.alpha_composite(shadow, im).resize(size, Image.Resampling.LANCZOS)
-    # BMP's RGBA writer stores the channels verbatim; keep the premultiplied values.
-    return Image.merge("RGBA", im.convert("RGBa").split())
 
 
 def search_owl():
@@ -297,7 +229,7 @@ def wireless_48():
     return im
 
 
-BITMAPS = {"product_picture": product_picture, "search_owl": search_owl}
+BITMAPS = {"search_owl": search_owl}
 # Pillow uses the first frame as the maximum size when encoding an ICO.
 ICONS = {
     "firewire": (firewire_32, firewire_16),
