@@ -6814,7 +6814,7 @@ cp "$MS/user1.msi" "$MS/usertrap.msi"
 msibuild "$MS/usertrap.msi" -q "CREATE TABLE \`CustomAction\` (\`Action\` CHAR(72) NOT NULL, \`Type\` INT NOT NULL, \`Source\` CHAR(72), \`Target\` CHAR(255) PRIMARY KEY \`Action\`)" 2>/dev/null || true
 msibuild "$MS/usertrap.msi" -q "INSERT INTO \`CustomAction\` (\`Action\`, \`Type\`, \`Source\`, \`Target\`) VALUES ('Trap', 98, 'TARGETDIR', 'C:\\windows\\system32\\cmd.exe /c echo ran>>$(winpath "$PUX/trap.txt")')" \
     -q "INSERT INTO \`InstallExecuteSequence\` (\`Action\`, \`Sequence\`) VALUES ('Trap', 1010)" || fail "B407: cannot make the trap"
-INSTALLED_BEFORE="$(ls "$M/drive_c/windows/Installer" 2>/dev/null | sort)"
+INSTALLED_BEFORE="$(ls "$M/drive_c/windows/Installer" 2>/dev/null | sort || true)"   # the folder may not be there yet
 msi_case c7_msi_per_user_install_does_not_elevate peruser none 0
 [ -z "$(ls "$EL"/consent.*.shown 2>/dev/null)" ] || fail "the per-user MSI asked for consent"
 ok c7_msi_per_user_install_does_not_elevate_and_asks_nothing
