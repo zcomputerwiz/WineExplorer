@@ -269,7 +269,8 @@ A job must never run with a token that has more rights than the one it was made 
 3. A server that answers a range with 200: Windows drops the answer and gets the whole file (measured). Ours takes the 200 as the new
    start of the file, which saves one request.
 4. 412, the file has changed: the file starts again from the beginning.
-5. No Content-Length: Windows tries five times and ends in ERROR, 0x80200013 (measured, and documented as a requirement).
+5. No Content-Length in the answer to HEAD: Windows asks with GET and `Range: bytes=0-2147483646` and takes the size from that answer. When that one doesn't
+   tell it either (chunked, or no length at all), it asks five times and ends in ERROR, 0x80200011 (measured again on 2026-12-28; an earlier version of this line had another code).
 
 | Answer | Windows' state (measured; error context: remote file) |
 |---|---|
@@ -368,8 +369,18 @@ it is revoked, and say what happens with redirects.
 * Flags that an earlier version stored without looking at them are dropped when a job is loaded, and headers and credentials can be changed while the job connects.
 * Flags that Windows does not know are refused with E_NOTIMPL, and a finished job with BG_E_INVALID_STATE.
 
-**Open:** a server that does not tell the size in its answer to HEAD (seen with example.com). Windows asks for the file all the same and takes the size from that answer; here
-the job ends with 0x80200013.
+**A server that does not tell the size in its answer to HEAD** (B436, seen with example.com; measured on Windows 11, then written). The job asks for the file all the same, with
+`Range: bytes=0-2147483646`, and with `If-Unmodified-Since` when HEAD gave a time:
+
+| Answer to GET | The job |
+| --- | --- |
+| 200 with a Content-Length, or 206 with the size in its `Content-Range` | has its file |
+| 206 with an unknown size (`*`), or with less than was asked for | ERROR, 0x8020001b |
+| chunked, no length at all, or 416 | ERROR, 0x80200011 |
+| another status, such as 404 | the error of that status |
+
+A file of 2 GiB or more is asked for again when its size is known. Windows asks four or five times before one of these errors, we ask once. A status other than 200 for HEAD itself
+is still the job's error, on Windows and here.
 
 ### On an installed machine
 

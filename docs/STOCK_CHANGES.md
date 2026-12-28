@@ -12,6 +12,8 @@ experimental entry below names its feature.
   redirects. `RemoteName` follows a redirect when the job asks for it. The rules and one meant difference are in `BITS.md`.
 * `dlls/winhttp/net.c`: when the program asks whether the certificate is revoked and its issuer is missing, the reason is "not known", also when the program ignores an unknown issuer.
 * `include/bits2_5.idl`: the names of the flags.
+* `dlls/qmgr/file.c`, `job.c`, `qmgr.h`: a server that doesn't tell the size of a file in its answer to HEAD is asked for the file with a range, and that answer has to tell it
+  (B436; the table is in `BITS.md`). Rows in `dlls/qmgr/tests/http.c`, run on Windows 11 and here, 64 and 32 bit.
 * Tests: `dlls/qmgr/tests/https.c` (new, with its own server) and `dlls/winhttp/tests/certificate.c`. Run on Windows 11 and here, 64 and 32 bit.
 
 ## qmgr: jobs survive the service; rpcss forgets dead servers (Wine branch `claude/bits-step3`, step 3 of `BITS.md`)
