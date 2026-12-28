@@ -13928,3 +13928,18 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
   folder they start in the documents (two results of `SHGetFolderPath` were tested the wrong way round).
 - `dlls/windows.storage/pickers.c`: the pickers use this memory by a client GUID made of the package's family (or the program's file) and the `SettingsIdentifier`; the one of their own (`HKCU\Software\Wine\Windows.Storage\Pickers`) is gone.
 - Tests: `comdlg32:itemdlg` (`test_last_folder`, new), `windows.storage:storage` (the pickers).
+
+## twinapi.appcore: a view has its Properties (Wine `claude/core-view-properties`, `claude/core-view-properties-note`)
+
+- `dlls/twinapi.appcore/core_view.c`: `ICoreApplicationView5` (`Properties`), a property set for each view, made when it is first asked for. WinUI 2 keeps an object of its own in it and calls the interface
+  without a check, so a list on its `ItemsRepeater` that code had made ended the program.
+- `dlls/twinapi.appcore/core_application.c`, `private.h`: the application's own `Properties` use the same code.
+- Test: `dlls/twinapi.appcore/tests/titlebar.c`. The set and the view may hold each other: harmless while there is one view for the life of the program, a step of its own before there are more (OS-208).
+
+## xmllite: references (Wine `claude/xmllite-references`, `claude/xmllite-text-references`)
+
+`dlls/xmllite/reader.c` (`reader_parse_reference`): the number was kept in 16 bits. It is a surrogate pair now; a number above 0x10FFFF, a surrogate and U+FFFE/U+FFFF are `WC_E_XMLCHARACTER`, as measured
+on Windows 11 26100 in attribute values and in text (BXAML-136). Test: `dlls/xmllite/tests/reader.c` (`attributes_tests`, `test_read_charref`).
+
+`reader_parse_chardata`: a bad reference in text is an error, no longer text; the text in front of an entity that is not known (`&foo;`) is returned first, unless it is only white space, as measured on Windows 11.
+5,265 XML files of applications, frameworks, our sources and the lab's system read the same before and after. Test: `text_tests`, `test_read_charref`.
