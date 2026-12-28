@@ -112,6 +112,14 @@ fatal()   # a failure that ends the suite even inside a section (shared state th
     if [ -n "${SEC_IN:-}" ]; then : > "$SEC_DIR/fatal"; else SEC_FATAL="${SEC_FATAL:-$*}"; fi
     exit 1
 }
+# A command that does not exist fails its section (section_dump): behind "|| true", in a condition or in $(...) it would go unseen, and what
+# was to be checked is not. Found so: a helper that only another section had, in two checks that then always passed.
+command_not_found_handle()
+{
+    echo "command not found: $1 (section ${SEC_CUR:-none})" >&2
+    [ -z "${SEC_DIR:-}" ] || echo "$1" >> "$SEC_DIR/notfound"
+    return 127
+}
 until_true()   # SECONDS COMMAND...: poll until COMMAND returns 0 or SECONDS have passed (wall clock)
 {
     local limit="$1" end
@@ -624,6 +632,7 @@ section()   # NAME: 0 when the section runs now (its body follows in a subshell)
     snap_take || fatal "the snapshot before section $sec_n failed"
     compgen -v > "$SEC_DIR/vars.before"
     declare -f > "$SEC_DIR/funcs.before"
+    rm -f "$SEC_DIR/notfound"
     SEC_CUR="$sec_n"; SEC_T0=$SECONDS; SEC_PASS0=$PASS
 }
 section_enter() { set -e; SEC_IN=1; SEC_PID=$BASHPID; trap section_dump EXIT; }
@@ -640,6 +649,10 @@ section_dump()   # the section's EXIT trap: hands its functions and variables to
     case "$sec_rc:$sec_cmd" in 0:*|*:exit*) ;; *) echo "FAIL: section $SEC_CUR ended at a failing command: $sec_cmd" >&2 ;; esac
     if [ "$sec_rc" = 0 ] && [ "$(sec_forced)" = end ] && [ ! -s "$SEC_DIR/skip" ]; then
         echo "FAIL: forced after the body of section $SEC_CUR (WEX_SECTION_FORCE_FAIL, a test of the restore)" >&2; sec_rc=1
+    fi
+    if [ -s "$SEC_DIR/notfound" ]; then
+        echo "FAIL: section $SEC_CUR called what does not exist: $(sort -u "$SEC_DIR/notfound" | tr '\n' ' ')" >&2
+        sec_rc=1
     fi
     # the functions are handed on to every later section, so a section may add its own helpers but must not change
     # one that was defined before it (X3's two-argument val broke the gp sections' val that way): a new name instead
@@ -1128,6 +1141,13 @@ run_as() { local u="$1"; shift; (cd /tmp && runuser -u "$u" -- env -i HOME="/hom
     DISPLAY=":$DNUM" WINEDEBUG="${WEX_WINEDEBUG:--all}" WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' "$@"); }
 wine_as() { local u="$1"; shift; run_as "$u" "$BUILD/wine" "$@"; }
 probe() { local u="$1" arch="$2" mode="$3"; shift 3; wine_as "$u" "$ROOT/probes/probe$arch.exe" "$mode" "$WINM" "$@" 2>&1; }
+as_wine()   # user args: a Wine program of a user's own (limited) session, output to stdout
+{
+    local u="$1"; shift
+    wine_as "$u" "$@" 2>/dev/null | tr -d '\r'
+}
+S0PID() { pgrep -o -u "$S0U" -x wineserver; }   # session 0's server
+user_server_gone() { local i; for i in $(seq 1 200); do [ -z "$(server_pid "$1")" ] && return 0; sleep 0.1; done; return 1; }   # (a zombie counts as gone)
 server_pid()   # a live wineserver of the user (a killed one can stay a zombie in a container without init)
 {
     local p
@@ -1913,7 +1933,6 @@ if section reg_elev_switch; then set +e; ( section_enter
 echo "--- the elevation switch is fixed when session 0 starts (B84, B115)"
 pol() { probe "$1" "$2" elevation-policy | tr -d '\r'; }
 s0_pol() { s0_run "$ROOT/probes/probe64.exe" elevation-policy "$WINM"; }
-user_server_gone() { local i; for i in $(seq 1 200); do pgrep -u "$1" -x wineserver >/dev/null || return 0; sleep 0.1; done; return 1; }
 for u in "$STD" "$ADM"; do prefix_server_env "$u" -k || true; prefix_server_env "$u" -w; done
 OUT="$(pol "$STD" 64)"
 grep -q '^elevation_enforced=1$' <<<"$OUT" && grep -q '^helper_value=set$' <<<"$OUT" ||
@@ -2140,7 +2159,6 @@ trap 'src=$? scmd="$BASH_COMMAND"; set +e
       [ -z "$HOLD" ] || { kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; }
       pkill -u "$STD" -x wineserver 2>/dev/null; rm -f "$SWITCH_APPLIED"
       (exit "$src"); section_dump' EXIT
-S0PID() { pgrep -o -u "$S0U" -x wineserver; }
 switch_step() {
     WEX_MACHINE_ROOT="$M" WEX_SWITCH_APPLIED="$SWITCH_APPLIED" WEX_SWITCH_NO_LOGIND=1 WEX_SESSION0_PID="$(S0PID)" \
         bash "$SRC/scripts/wex-session0-switch.sh" 2>&1
@@ -6949,12 +6967,6 @@ el_cmd()   # name user arguments-of-cmd.exe: run "cmd.exe /c <arguments>" elevat
     wait "$ECP" || { cat "$ROOT/ec.log.raw" >&2; fail "$name"; }
     grep -q '^shexec=PASS' "$ROOT/ec.log" || { cat "$ROOT/ec.log" >&2; fail "$name: no PASS"; }
 }
-as_wine()   # user args: a Wine program of a user's own (limited) session, output to stdout
-{
-    local u="$1"; shift
-    wine_as "$u" "$@" 2>/dev/null | tr -d '\r'
-}
-
 # hold_swap USER LINK DIR REPLACE: while linksprobe.exe's "hold" has LINK open, USER puts a file of the same name there (REPLACE=1), or
 # moves LINK's folder away and puts a link to another folder in its place (REPLACE=/that/folder), or removes the link and makes a new one, which
 # has the old one's inode number at once when nobody keeps that open (REPLACE=relink)
