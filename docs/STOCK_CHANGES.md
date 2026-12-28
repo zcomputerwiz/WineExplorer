@@ -286,6 +286,8 @@ dispatcher, and for nothing else. Stock Wine starts one service at a time and gi
   read-only; nobody else gains anything.
 * `server/file.c`, `set_owned_file_info`: the same for elevated programs, and attributes 0 leave the mode and the extended attribute alone. `NtCreateFile` uses
   it for their new files that are read-only and hidden or system.
+* `dlls/ntdll/unix/file.c`, `NtCreateFile`: a read-only file that is overwritten gets the attributes of that call, as a new one would. Only who does not need
+  the write bit comes that far (root, an elevated program in the machine root); on Windows the open fails for everybody. Seen in `msi:install`.
 
 ## rpcss: the class object of a server that has ended is dropped (B431, Wine branch `claude/rpcss-dead-server`)
 
