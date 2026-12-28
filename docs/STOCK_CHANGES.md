@@ -249,6 +249,13 @@ dispatcher, and for nothing else. Stock Wine starts one service at a time and gi
 * `server/file.c`, `set_owned_file_info`: the same for elevated programs, and attributes 0 leave the mode and the extended attribute alone. `NtCreateFile` uses
   it for their new files that are read-only and hidden or system.
 
+## rpcss: the class object of a server that has ended is dropped (B431, Wine branch `claude/rpcss-dead-server`)
+
+* `programs/rpcss/rpcss_main.c`: a registered class object has a handle of the process that registered it, when RPC names that process. An entry whose process has
+  ended is dropped when a client asks for its class, so that the client starts the server again, and all such entries are dropped when any server registers.
+  A process that rpcss may not open is treated as before.
+* Tests: `test_dead_server` and `test_dead_server_handles` in `dlls/ole32/tests/compobj.c`, also right on Windows 11.
+
 ## server: a described token keeps its user for denial only (BXSRV-45, Wine branch `claude/token-description-flags`, 2026-12-25)
 
 * `server/token.c`: `token_describe()` ends with a word of `WEX_TOKEN_DESC_*` flags when one is set, so far only for a user that counts for denial only (B201);
