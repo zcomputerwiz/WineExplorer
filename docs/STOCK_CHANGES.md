@@ -13,7 +13,13 @@ experimental entry below names its feature.
   With elevation enforced, `check_object_access` refuses every thread token below impersonation level, so a thread impersonating at
   Identification level could no longer read or write a pipe, wait for a file lock or a completion port on handles it already held. Windows
   lets all of these go (measured on Windows 11); the caller opens nothing there.
-* Tests: `test_identification_io` in `dlls/kernel32/tests/pipe.c`; `test_impersonate_level_rules` case 2 passes again with enforcement.
+* The same for the other wait handles of objects the server makes and nobody opens: a waiting thread's system APC (`select`; refused, it was
+  marked as executed unrun, so a pipe read that had to wait lost its data, and another process's `VirtualAllocEx` on a waiting thread was
+  lost), `queue_apc`'s handle on the caller's side, the wait for a thread's context (`server/thread.c`), a debug event's wait
+  (`server/debugger.c`), the thread's own message queue and its process's idle event (`server/queue.c`), the keyed-mutex and sync waits
+  (`server/d3dkmt.c`) and a pipe's accounts call (`server/named_pipe.c`). None has a descriptor, so the level was all that refused.
+* Tests: `test_identification_io` in `dlls/kernel32/tests/pipe.c` (also a read that waits, blocking and overlapped);
+  `test_impersonate_level_rules` case 2 passes again with enforcement.
 
 ## server, kernelbase, ntdll: only the known places have a 32-bit registry view (BXSRV-56, BXSRV-57, Wine branch `claude/one-view-wine`, 2026-12-27)
 
