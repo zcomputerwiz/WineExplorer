@@ -41,6 +41,27 @@ say() {
     if [ "${WEX_SETUP_STATUS_FD:-}" = 3 ]; then echo "$1" >&3 || true; fi
 }
 
+# Setup over an old WineExplorer keeps the boot storage partition, and vintner install refuses one that holds an installed system. Its
+# manifest names that system's root partition: when Setup installs to that very partition, or when it is gone from this computer, nothing
+# can start from these files any more, and they are removed. Another installation's stay, and vintner install says so. The manifests go
+# last: after a power cut Setup finds them again and removes the rest. Only names that Vintner Boot makes.
+clear_old_installation() {   # BOOT_STORAGE_DIR ROOT_PARTUUID
+    old=
+    for f in "$1/vintner/state/manifest-a" "$1/vintner/state/manifest-b"; do
+        [ -n "$old" ] || [ ! -f "$f" ] || old=$(sed -n 's/^.*"root":{"partuuid":"\([0-9A-Fa-f-]*\)".*$/\1/p' "$f" | tr 'A-F' 'a-f')
+    done
+    [ -n "$old" ] || return 0
+    if [ "$old" != "$(echo "$2" | tr 'A-F' 'a-f')" ] && [ -n "$(blkid -t "PARTUUID=$old" -o device)" ]; then
+        echo "--- the boot storage belongs to an installation on another partition, PARTUUID $old: left as it is"
+        return 0
+    fi
+    echo "--- the boot storage has the start-up files of the old system, root PARTUUID $old: removed"
+    rm -rf "$1/EFI/vintner" "$1"/EFI/Linux/vintner-* "$1"/loader/entries/vintner* "$1/grub" "$1/vintner/bios"
+    sync -f "$1"
+    rm -rf "$1/vintner"
+    sync -f "$1"
+}
+
 ESP_MOUNTED=false
 EFIVARS_MOUNTED=false
 cleanup() {
@@ -117,6 +138,7 @@ in_target update-initramfs -u -k all
 #    bind of /sys does not carry the live system's efivarfs mount).
 mkdir -p "$TARGET$BS_DIR"
 mount -t vfat "$BS_PART" "$TARGET$BS_DIR"
+clear_old_installation "$TARGET$BS_DIR" "$ROOT_PARTUUID"
 if [ -n "$ESP_PART" ] && ! mountpoint -q "$TARGET/boot/efi"; then
     mkdir -p "$TARGET/boot/efi"
     mount -t vfat "$ESP_PART" "$TARGET/boot/efi"
