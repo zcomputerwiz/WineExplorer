@@ -1,0 +1,80 @@
+windows 6.2.9200.0, screen 1366x768, scale 100 %, work area 0,0 1366x728
+menu 0,88 648x640 (to 2 pixels)
+window Window Windows.UI.Core.CoreWindow "Start" 0,0 1366x728, focus ListItem Button "Toggle Start navigation menu items" 0,92 48x48
+  left edge from -45,472: ------x45 E4E4E4x15 
+  right edge from 633,472: E4E4E4x15 C900C9 D200D2 DB00DB E400E4 EA00EA F000F0 F500F5 F800F8 FA00FA FB00FB FC00FC FD00FD FF00FFx33 
+  upper edge from 324,43: FF00FFx33 FD00FD FC00FC FB00FB FA00FA F800F8 F600F6 F300F3 F100F1 EE00EE EB00EB E600E6 E100E1 E4E4E4x15 
+  lower edge from 324,714: E4E4E4x14 0078D7x2 FFFFFFx24 
+  corner, row 0 from -3,85: ------x3 F300F3x12 F200F2 
+  corner, row 1 from -3,86: ------x3 F100F1x6 F000F0x7 
+  corner, row 2 from -3,87: ------x3 EE00EEx6 ED00EDx7 
+  corner, row 3 from -3,88: ------x3 E4E4E4x13 
+  corner, row 4 from -3,89: ------x3 E4E4E4x13 
+  corner, row 5 from -3,90: ------x3 E4E4E4x13 
+  corner, row 6 from -3,91: ------x3 E4E4E4x13 
+  corner, row 7 from -3,92: ------x3 000000x13 
+  corner, row 8 from -3,93: ------x3 000000x13 
+  corner, row 9 from -3,94: ------x3 000000x2 F4F4F4x11 
+  corner, row 10 from -3,95: ------x3 000000x2 F4F4F4 E4E4E4x10 
+  corner, row 11 from -3,96: ------x3 000000x2 F4F4F4 E4E4E4x10 
+  down, 24 from the left from 24,88: E4E4E4x4 000000x2 F4F4F4 E4E4E4x17 000000 E4E4E4x3 000000 E4E4E4x3 000000 E4E4E4x16 F4F4F4 000000x2 E4E4E4x362 D8D8D8 E6E6E6x4 5C5C5C E6E6E6x4 979797 9B9B9B E6E6E6x7 D8D8D8 E4E4E4x30 000000 E4E4E4x14 000000 E4E4E4x34 000000 E4E4E4x4 BABABA 1F1F1F BABABA E4E4E4x3 000000 E4E4E4x35 959595 0F0F0F E4E4E4x2 1F1F1F D3D3D3 E4E4E4x2 D3D3D3 1F1F1F E4E4E4x2 0F0F0F 959595 E4E4E4x33 7A7A7Ax8 E4E4E4x7 000000 E4E4E4x16 
+  across, 24 from the bottom from 0,704: E4E4E4x18 000000 E4E4E4x12 000000 E4E4E4x616 
+  Window Windows.UI.Core.CoreWindow "Start" 0,0 1366x728
+   Window  "" -13,88 661x640
+    Window SplitViewPane "" -13,88 61x640
+     List  "Start" -13,88 61x640
+      ListItem Button "Toggle Start navigation " 0,92 48x48
+       Text TextBlock "" 17,108 16x16
+      ListItem Button "User account for lab" 0,488 48x48
+      ListItem ListViewItem "Documents" 0,536 48x48
+       Text TextBlock "" 17,552 16x16
+      ListItem ListViewItem "Pictures" 0,584 48x48
+       Text TextBlock "" 17,600 16x16
+      ListItem ListViewItem "Settings" 0,632 48x48
+       Text TextBlock "" 17,648 16x16
+      ListItem Button "Power" 0,680 48x48
+       Text TextBlock "" 1,696 47x16
+      Image Image "" -13,88 61x640
+    ? SemanticZoom "All apps" 60,88 260x640
+     List ListView "All apps" 60,88 260x640
+      Group ListViewItem "Recently added" 60,95 246x36
+       ListItem ListViewItem "XamlProbe, New" 60,131 246x36
+      Group ListViewItem "#" 60,167 246x36
+       ListItem ListViewItem "3D Viewer" 60,203 246x36
+      Group ListViewItem "C" 60,239 246x36
+       ListItem ListViewItem "Calculator" 60,275 246x36
+       ListItem ListViewItem "Calendar" 60,311 246x36
+       ListItem ListViewItem "Camera" 60,347 246x36
+       ListItem ListViewItem "Clock" 60,383 246x36
+       ListItem ListViewItem "Copilot" 60,419 246x36
+       ListItem ListViewItem "Cortana" 60,455 246x36
+      Group ListViewItem "F" 60,491 246x36
+       ListItem ListViewItem "Feedback Hub" 60,527 246x36
+      Group ListViewItem "G" 60,563 246x36
+       ListItem ListViewItem "Game Bar, System" 60,599 246x36
+       ListItem ListViewItem "Get Help, System" 60,635 246x36
+      Group ListViewItem "M" 60,671 246x36
+       ListItem ListViewItem "Mail" 60,707 246x21
+    List TileListView "Pinned tiles" 320,88 328x640
+     Group TileListViewItem "Productivity group heade" 320,101 316x32
+      ListItem TileListViewItem "Copilot" 324,137 100x100
+      ListItem TileListViewItem "OneDrive's folder" 428,137 100x100
+      ListItem TileListViewItem "Outlook" 532,137 100x100
+      ListItem TileListViewItem "Microsoft Edge" 324,241 100x100
+      ListItem TileListViewItem "Photos" 428,241 100x100
+      ListItem TileListViewItem "LinkedIn" 532,241 100x100
+     Group TileListViewItem "Explore group header" 320,345 316x32
+      ListItem TileListViewItem "Microsoft Store" 324,381 100x100
+      ListItem TileListViewItem "Calculator" 428,381 100x100
+      ListItem TileListViewItem "Microsoft To Do: Lists, " 532,381 100x100
+      ListItem TileListViewItem "Movies & TV" 324,485 100x100
+      ListItem TileListViewItem "Solitaire & Casual Games" 428,485 100x100
+      ListItem TileListViewItem "Play folder" 532,485 100x100
+   Image Image "" -13,75 674x666
+   Text ResizeThumb "Vertical size grip" 0,84 644x8
+    Thumb Thumb "" 0,84 644x8
+   Text ResizeThumb "Diagonal size grip" 644,84 8x12
+    Thumb Thumb "" 644,84 8x12
+   Text ResizeThumb "Horizontal size grip" 644,96 8x632
+    Thumb Thumb "" 644,96 8x632
+DONE

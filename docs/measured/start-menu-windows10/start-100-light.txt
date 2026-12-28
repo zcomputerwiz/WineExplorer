@@ -1,0 +1,256 @@
+windows 6.2.9200.0, screen 1920x1080, scale 100 %, work area 0,0 1920x1040
+menu 0,400 648x640 (to 2 pixels)
+window Window Windows.UI.Core.CoreWindow "Start" 0,0 1920x1040, focus ListItem Button "Toggle Start navigation menu items" 0,404 48x48
+  left edge from -45,784: ------x45 E4E4E4x15 
+  right edge from 633,784: E4E4E4x15 C900C9 D200D2 DB00DB E400E4 EA00EA F000F0 F500F5 F800F8 FA00FA FB00FB FC00FC FD00FD FF00FFx33 
+  upper edge from 324,355: FF00FFx33 FD00FD FC00FC FB00FB FA00FA F800F8 F600F6 F300F3 F100F1 EE00EE EB00EB E600E6 E100E1 E4E4E4x15 
+  lower edge from 324,1026: E4E4E4x14 0078D7x2 FFFFFFx24 
+  corner, row 0 from -3,397: ------x3 F300F3x12 F200F2 
+  corner, row 1 from -3,398: ------x3 F100F1x6 F000F0x7 
+  corner, row 2 from -3,399: ------x3 EE00EEx6 ED00EDx7 
+  corner, row 3 from -3,400: ------x3 E4E4E4x13 
+  corner, row 4 from -3,401: ------x3 E4E4E4x13 
+  corner, row 5 from -3,402: ------x3 E4E4E4x13 
+  corner, row 6 from -3,403: ------x3 E4E4E4x13 
+  corner, row 7 from -3,404: ------x3 000000x13 
+  corner, row 8 from -3,405: ------x3 000000x13 
+  corner, row 9 from -3,406: ------x3 000000x2 F4F4F4x11 
+  corner, row 10 from -3,407: ------x3 000000x2 F4F4F4 E4E4E4x10 
+  corner, row 11 from -3,408: ------x3 000000x2 F4F4F4 E4E4E4x10 
+  down, 24 from the left from 24,400: E4E4E4x4 000000x2 F4F4F4 E4E4E4x17 000000 E4E4E4x3 000000 E4E4E4x3 000000 E4E4E4x16 F4F4F4 000000x2 E4E4E4x362 D8D8D8 E6E6E6x4 5C5C5C E6E6E6x4 979797 9B9B9B E6E6E6x7 D8D8D8 E4E4E4x30 000000 E4E4E4x14 000000 E4E4E4x34 000000 E4E4E4x4 BABABA 1F1F1F BABABA E4E4E4x3 000000 E4E4E4x35 959595 0F0F0F E4E4E4x2 1F1F1F D3D3D3 E4E4E4x2 D3D3D3 1F1F1F E4E4E4x2 0F0F0F 959595 E4E4E4x33 7A7A7Ax8 E4E4E4x7 000000 E4E4E4x16 
+  across, 24 from the bottom from 0,1016: E4E4E4x18 000000 E4E4E4x12 000000 E4E4E4x616 
+  Window Windows.UI.Core.CoreWindow "Start" 0,0 1920x1040
+   Window  "" -13,400 661x640
+    Window SplitViewPane "" -13,400 61x640
+     List  "Start" -13,400 61x640
+      ListItem Button "Toggle Start navigation " 0,404 48x48
+       Text TextBlock "" 17,420 16x16
+      ListItem Button "User account for lab" 0,800 48x48
+      ListItem ListViewItem "Documents" 0,848 48x48
+       Text TextBlock "" 17,864 16x16
+      ListItem ListViewItem "Pictures" 0,896 48x48
+       Text TextBlock "" 17,912 16x16
+      ListItem ListViewItem "Settings" 0,944 48x48
+       Text TextBlock "" 17,960 16x16
+      ListItem Button "Power" 0,992 48x48
+       Text TextBlock "" 1,1008 47x16
+      Image Image "" -13,400 61x640
+    ? SemanticZoom "All apps" 60,400 260x640
+     List ListView "All apps" 60,400 260x640
+      Group ListViewItem "Recently added" 60,407 246x36
+       ListItem ListViewItem "XamlProbe, New" 60,443 246x36
+      Group ListViewItem "#" 60,479 246x36
+       ListItem ListViewItem "3D Viewer" 60,515 246x36
+      Group ListViewItem "C" 60,551 246x36
+       ListItem ListViewItem "Calculator" 60,587 246x36
+       ListItem ListViewItem "Calendar" 60,623 246x36
+       ListItem ListViewItem "Camera" 60,659 246x36
+       ListItem ListViewItem "Clock" 60,695 246x36
+       ListItem ListViewItem "Copilot" 60,731 246x36
+       ListItem ListViewItem "Cortana" 60,767 246x36
+      Group ListViewItem "F" 60,803 246x36
+       ListItem ListViewItem "Feedback Hub" 60,839 246x36
+      Group ListViewItem "G" 60,875 246x36
+       ListItem ListViewItem "Game Bar, System" 60,911 246x36
+       ListItem ListViewItem "Get Help, System" 60,947 246x36
+      Group ListViewItem "M" 60,983 246x36
+       ListItem ListViewItem "Mail" 60,1019 246x21
+    List TileListView "Pinned tiles" 320,400 328x640
+     Group TileListViewItem "Productivity group heade" 320,413 316x32
+      ListItem TileListViewItem "Copilot" 324,449 100x100
+      ListItem TileListViewItem "OneDrive's folder" 428,449 100x100
+      ListItem TileListViewItem "Outlook" 532,449 100x100
+      ListItem TileListViewItem "Microsoft Edge" 324,553 100x100
+      ListItem TileListViewItem "Photos" 428,553 100x100
+      ListItem TileListViewItem "LinkedIn" 532,553 100x100
+     Group TileListViewItem "Explore group header" 320,657 316x32
+      ListItem TileListViewItem "Microsoft Store" 324,693 100x100
+      ListItem TileListViewItem "Calculator" 428,693 100x100
+      ListItem TileListViewItem "Microsoft To Do: Lists, " 532,693 100x100
+      ListItem TileListViewItem "Movies & TV" 324,797 100x100
+      ListItem TileListViewItem "Solitaire & Casual Games" 428,797 100x100
+      ListItem TileListViewItem "Play folder" 532,797 100x100
+   Image Image "" -13,387 674x666
+   Text ResizeThumb "Vertical size grip" 0,396 644x8
+    Thumb Thumb "" 0,396 644x8
+   Text ResizeThumb "Diagonal size grip" 644,396 8x12
+    Thumb Thumb "" 644,396 8x12
+   Text ResizeThumb "Horizontal size grip" 644,408 8x632
+    Thumb Thumb "" 644,408 8x632
+tab 0: ListItem Button "Toggle Start navigation menu items" 0,404 48x48
+  left side from -8,428: ------x8 000000x2 F4F4F4 E4E4E4x13 
+  upper side from 24,396: F400F4 F200F2 EF00EF EC00EC E4E4E4x4 000000x2 F4F4F4 E4E4E4x13 
+  right side from 40,428: E4E4E4x5 F4F4F4 000000x2 E4E4E4x8 
+  lower side from 24,444: E4E4E4x5 F4F4F4 000000x2 E4E4E4x8 
+tab 1: Group ListViewItem "Recently added" 60,407 246x36
+  left side from 52,425: E4E4E4x8 000000x2 F4F4F4 E4E4E4x2 000000 E4E4E4x3 1F1F1F E4E4E4x6 
+  upper side from 183,399: E300E3 E4E4E4x7 000000x2 F4F4F4 E4E4E4x13 
+  right side from 298,425: E4E4E4x5 F4F4F4 000000x2 E4E4E4x8 
+  lower side from 183,435: E4E4E4x5 F4F4F4 000000x2 E4E4E4x8 
+tab 2: Group TileListViewItem "Productivity group header" 320,411 316x32
+  left side from 312,427: E4E4E4x10 000000x2 F4F4F4 E4E4E4x8 1F1F1F C6C6C6 E4E4E4 
+  upper side from 478,403: E4E4E4x8 000000x2 F4F4F4 E4E4E4x13 
+  right side from 628,427: E4E4E4x3 F4F4F4 000000x2 E4E4E4x10 
+  lower side from 478,435: E4E4E4x9 F4F4F4 000000x2 E4E4E4x2 EFEFEFx2 
+tab 3: Edit RichEditBox "Search box" 48,1040 344x40
+  left side from 40,1060: F3D5F3x8 0078D7x2 FFFFFFx14 
+  upper side from 220,1032: E4E4E4x8 0078D7x2 FFFFFFx14 
+  right side from 384,1060: FFFFFFx6 0078D7x2 F0CBF0x8 
+  lower side from 220,1072: FFFFFFx6 0078D7x2 ------x8 
+tab 4: ListItem Button "Toggle Start navigation menu items" 0,404 48x48
+  left side from -8,428: ------x8 000000x2 F4F4F4 E4E4E4x13 
+  upper side from 24,396: F400F4 F200F2 EF00EF EC00EC E4E4E4x4 000000x2 F4F4F4 E4E4E4x13 
+  right side from 40,428: E4E4E4x5 F4F4F4 000000x2 E4E4E4x8 
+  lower side from 24,444: E4E4E4x5 F4F4F4 000000x2 E4E4E4x8 
+tab 5: Group ListViewItem "Recently added" 60,407 246x36
+  left side from 52,425: E4E4E4x8 000000x2 F4F4F4 E4E4E4x2 000000 E4E4E4x3 1F1F1F E4E4E4x6 
+  upper side from 183,399: E300E3 E4E4E4x7 000000x2 F4F4F4 E4E4E4x13 
+  right side from 298,425: E4E4E4x5 F4F4F4 000000x2 E4E4E4x8 
+  lower side from 183,435: E4E4E4x5 F4F4F4 000000x2 E4E4E4x8 
+tab 6: Group TileListViewItem "Productivity group header" 320,411 316x32
+  left side from 312,427: E4E4E4x10 000000x2 F4F4F4 E4E4E4x8 1F1F1F C6C6C6 E4E4E4 
+  upper side from 478,403: E4E4E4x8 000000x2 F4F4F4 E4E4E4x13 
+  right side from 628,427: E4E4E4x3 F4F4F4 000000x2 E4E4E4x10 
+  lower side from 478,435: E4E4E4x9 F4F4F4 000000x2 E4E4E4x2 EFEFEFx2 
+key 40: Group ListViewItem "Recently added" 60,407 246x36
+key 40: ListItem ListViewItem "XamlProbe, New" 60,443 246x36
+key 39: ListItem ListViewItem "XamlProbe, New" 60,443 246x36
+key 38: Group ListViewItem "Recently added" 60,407 246x36
+key 35: ListItem ListViewItem "Xbox Console Companion" 0,0 0x0
+key 36: Group ListViewItem "Recently added" 60,400 246x36
+animation open, 46 looks: 71ms 1040 closed; 166ms 429 EF8AEF; 212ms 410 E5DDE5; 243ms 402 E4E4E4; 290ms 399 E4E4E4; 337ms 396 E4E4E4; 399ms 394 E4E4E4; 431ms 393 E4E4E4; 540ms 392 E4E4E4; 
+animation close, 59 looks: 64ms 418 E8C4E8; 113ms 472 FA27FA; 157ms 1040 closed; 
+animation open, 45 looks: 91ms 1040 closed; 173ms 429 EF88EF; 220ms 410 E5DDE5; 282ms 402 E4E4E4; 329ms 397 E4E4E4; 376ms 395 E4E4E4; 425ms 393 E4E4E4; 516ms 392 E4E4E4; 
+animation close, 58 looks: 96ms 451 F07EF0; 142ms 1040 closed; 
+animation open, 48 looks: 64ms 1040 closed; 204ms 428 EF8BEF; 251ms 410 E5DCE5; 298ms 402 E4E4E4; 345ms 398 E4E4E4; 392ms 395 E4E4E4; 454ms 394 E4E4E4; 501ms 393 E4E4E4; 532ms 392 E4E4E4; 
+animation close, 58 looks: 64ms 392 E4E4E4; 160ms 468 F838F8; 206ms 1040 closed; 
+menu 0,400 648x640 (to 2 pixels)
+window Window Windows.UI.Core.CoreWindow "Start" 0,0 1920x1040, focus ListItem Button "Toggle Start navigation menu items" 0,404 48x48
+no a pinned program
+mouse over a program in the list "Documents" 0,848 256x48
+  left side from -8,872: ------x8 EDEDED F6F6F6x15 
+  upper side from 128,840: E9E9E9x8 EDEDED F6F6F6x15 
+  right side from 248,872: F6F6F6x7 EDEDED B6B6B6 BDBDBD C5C5C5 CDCDCD D2D2D2 D7D7D7 DBDBDB DEDEDE 
+  lower side from 128,888: F6F6F6x7 EDEDED E9E9E9x8 
+no a letter
+mouse over the user "User account for lab" 0,800 256x48
+  left side from -8,824: ------x8 EDEDED F6F6F6x14 D8D8D8 
+  upper side from 128,792: E9E9E9x8 EDEDED F6F6F6x15 
+  right side from 248,824: F6F6F6x7 EDEDED B5B5B5 BCBCBC C4C4C4 CCCCCC D1D1D1 D7D7D7 DBDBDB DEDEDE 
+  lower side from 128,840: F6F6F6x7 EDEDED E9E9E9x8 
+mouse over the power button "Power" 0,992 256x48
+  left side from -8,1016: ------x8 EDEDED F6F6F6x15 
+  upper side from 128,984: E9E9E9x8 EDEDED F6F6F6x15 
+  right side from 248,1016: F6F6F6x7 EDEDED BCBCBC C2C2C2 CACACA D0D0D0 D6D6D6 DADADA DEDEDE E0E0E0 
+  lower side from 128,1032: F6F6F6x7 EDEDED 0078D7x2 FFFFFFx6 
+  scroll bar from 624,720: EFEFEFx8 E4E4E4x16 
+menu 0,400 648x640 (to 2 pixels)
+window Window Windows.UI.Core.CoreWindow "Start" 0,0 1920x1040, focus ListItem Button "Toggle Start navigation menu items" 0,404 48x48
+menu of the user "User account for lab" 0,800 48x48
+  Pane Flyout "" 0,662 358x134
+   Pane ScrollViewer "" 1,663 356x132
+    Text TextBlock "Microsoft" 42,681 227x19
+    Button Button "Sign out" 277,671 72x38
+     Text TextBlock "Sign out" 287,680 52x19
+    Image Image "User profile" 17,718 58x58
+    Text TextBlock "lab" 87,717 262x24
+    Text TextBlock "Local account" 87,741 262x16
+    Hyperlink Hyperlink "Manage my account" 87,757 108x20
+     Text TextBlock "Manage my account" 87,759 108x16
+  item, left side from 263,690: E4E4E4x26 
+  item, upwards from 313,653: E4E4E4x16 E2E2E2 E3E3E3 E4E4E4x8 
+menu 0,400 648x640 (to 2 pixels)
+window Window Windows.UI.Core.CoreWindow "Start" 0,0 1920x1040, focus ListItem Button "Toggle Start navigation menu items" 0,404 48x48
+menu of the power button "Power" 0,992 48x48
+   Menu MenuFlyout "Power options" 0,880 258x108
+    MenuItem MenuFlyoutItem "Lock" 2,886 254x32
+     Text TextBlock "" 15,894 16x16
+     Text TextBlock "Lock" 43,894 200x16
+    MenuItem MenuFlyoutItem "Shut down" 2,918 254x32
+     Text TextBlock "" 15,926 16x16
+     Text TextBlock "Shut down" 43,926 200x16
+    MenuItem MenuFlyoutItem "Restart" 2,950 254x32
+     Text TextBlock "" 15,958 16x16
+     Text TextBlock "Restart" 43,958 200x16
+  item, left side from -12,902: ------x12 C5C5C5 E4E4E4x13 
+  item, upwards from 129,868: E4E4E4x12 C5C5C5 E4E4E4x13 
+menu 0,400 648x640 (to 2 pixels)
+window Window Windows.UI.Core.CoreWindow "Start" 0,0 1920x1040, focus ListItem Button "Toggle Start navigation menu items" 0,404 48x48
+all programs
+  Window Windows.UI.Core.CoreWindow "Start" 0,0 1920x1040
+   Window  "" -13,400 661x640
+    Window SplitViewPane "" -13,400 61x640
+     List  "Start" -13,400 61x640
+      ListItem Button "Toggle Start navigation " 0,404 48x48
+       Text TextBlock "" 17,420 16x16
+      ListItem Button "User account for lab" 0,800 48x48
+      ListItem ListViewItem "Documents" 0,848 48x48
+       Text TextBlock "" 17,864 16x16
+      ListItem ListViewItem "Pictures" 0,896 48x48
+       Text TextBlock "" 17,912 16x16
+      ListItem ListViewItem "Settings" 0,944 48x48
+       Text TextBlock "" 17,960 16x16
+      ListItem Button "Power" 0,992 48x48
+       Text TextBlock "" 1,1008 47x16
+      Image Image "" -13,400 61x640
+    ? SemanticZoom "All apps" 60,400 260x640
+     List ListView "All apps" 60,400 260x640
+      Group ListViewItem "Recently added" 60,407 246x36
+       ListItem ListViewItem "XamlProbe, New" 60,443 246x36
+      Group ListViewItem "#" 60,479 246x36
+      Group ListViewItem "C" 60,551 246x36
+       ListItem ListViewItem "Calculator" 60,587 246x36
+       ListItem ListViewItem "Calendar" 60,623 246x36
+       ListItem ListViewItem "Camera" 60,659 246x36
+       ListItem ListViewItem "Clock" 60,695 246x36
+       ListItem ListViewItem "Copilot" 60,731 246x36
+       ListItem ListViewItem "Cortana" 60,767 246x36
+      Group ListViewItem "F" 60,803 246x36
+       ListItem ListViewItem "Feedback Hub" 60,839 246x36
+      Group ListViewItem "G" 60,875 246x36
+       ListItem ListViewItem "Game Bar, System" 60,911 246x36
+       ListItem ListViewItem "Get Help, System" 60,947 246x36
+      Group ListViewItem "M" 60,983 246x36
+       ListItem ListViewItem "Mail" 60,1019 246x21
+    List TileListView "Pinned tiles" 320,400 328x640
+     Group TileListViewItem "Productivity group heade" 320,413 316x32
+      ListItem TileListViewItem "Copilot" 324,449 100x100
+      ListItem TileListViewItem "OneDrive's folder" 428,449 100x100
+      ListItem TileListViewItem "Outlook" 532,449 100x100
+      ListItem TileListViewItem "Microsoft Edge" 324,553 100x100
+      ListItem TileListViewItem "Photos" 428,553 100x100
+      ListItem TileListViewItem "LinkedIn" 532,553 100x100
+     Group TileListViewItem "Explore group header" 320,657 316x32
+      ListItem TileListViewItem "Microsoft Store" 324,693 100x100
+      ListItem TileListViewItem "Calculator" 428,693 100x100
+      ListItem TileListViewItem "Microsoft To Do: Lists, " 532,693 100x100
+      ListItem TileListViewItem "Movies & TV" 324,797 100x100
+      ListItem TileListViewItem "Solitaire & Casual Games" 428,797 100x100
+      ListItem TileListViewItem "Play folder" 532,797 100x100
+   Image Image "" -13,387 674x666
+   Text ResizeThumb "Vertical size grip" 0,396 644x8
+    Thumb Thumb "" 0,396 644x8
+   Text ResizeThumb "Diagonal size grip" 644,396 8x12
+    Thumb Thumb "" 644,396 8x12
+   Text ResizeThumb "Horizontal size grip" 644,408 8x632
+    Thumb Thumb "" 644,408 8x632
+no a pinned program
+mouse over a program in the list "Documents" 0,848 256x48
+  left side from -8,872: ------x8 EDEDED F6F6F6x15 
+  upper side from 128,840: E9E9E9x8 EDEDED F6F6F6x15 
+  right side from 248,872: F6F6F6x7 EDEDED B6B6B6 BDBDBD C5C5C5 CDCDCD D2D2D2 D7D7D7 DBDBDB DEDEDE 
+  lower side from 128,888: F6F6F6x7 EDEDED E9E9E9x8 
+no a letter
+mouse over the user "User account for lab" 0,800 256x48
+  left side from -8,824: ------x8 EDEDED F6F6F6x14 D8D8D8 
+  upper side from 128,792: E9E9E9x8 EDEDED F6F6F6x15 
+  right side from 248,824: F6F6F6x7 EDEDED B5B5B5 BCBCBC C4C4C4 CCCCCC D1D1D1 D7D7D7 DBDBDB DEDEDE 
+  lower side from 128,840: F6F6F6x7 EDEDED E9E9E9x8 
+mouse over the power button "Power" 0,992 256x48
+  left side from -8,1016: ------x8 EDEDED F6F6F6x15 
+  upper side from 128,984: E9E9E9x8 EDEDED F6F6F6x15 
+  right side from 248,1016: F6F6F6x7 EDEDED BCBCBC C2C2C2 CACACA D0D0D0 D6D6D6 DADADA DEDEDE E0E0E0 
+  lower side from 128,1032: F6F6F6x7 EDEDED 0078D7x2 FFFFFFx6 
+  scroll bar from 624,720: EFEFEFx8 E4E4E4x16 
+no letter
+DONE
