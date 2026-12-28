@@ -11,8 +11,11 @@ Prints which way it passed, or what is wrong; exit 0 when it passes, 1 when not,
 Two branches that each raised the same number merge without a conflict, and an old server would then run with new clients
 unnoticed (batches 1262 to 1264), so a changed file needs a higher number. A raised number has a price: after an update the
 sessions of the logged on users end. So the number may stay when everything that existed is as it was and the rest is new:
- - server: the old protocol.def is the beginning of the new one, byte for byte, and the old list of requests the beginning
+ - server: without comments, the old protocol.def is the beginning of the new one, and the old list of requests the beginning
    of the new list. An older server answers a request that it does not know with STATUS_NOT_IMPLEMENTED.
+   One thing may be new in what existed: a last field of a reply in the place of its padding. The size stays, an older
+   program ignores the field, and an older server sends 0 there, since every reply starts as zeros. So 0 has to mean "as
+   before"; the check names the field, and whoever adds it has to see to that.
  - link: without comments, every old define, structure and declaration is still there, unchanged and in its order, except
    WEX_X_LAST_TYPE, which rises; the only new define that passes is a WEX_X_ call above the old last one and not above the
    new. An older server answers an unknown call with STATUS_NOT_SUPPORTED. Every other new define (a flag, a state, a kind)
@@ -24,7 +27,8 @@ The comparison is with the batch's BASE. Two branches that both append and have 
 one is compared with the first one merged; the place of a request or call is final once it has shipped.
 
 Not seen, neither here nor by a comparison of the files: a change of what crosses the link but is declared elsewhere, such as
-the description of a token.
+the description of a token; and a new value with a new meaning in a field that exists, unless a comment tells it. A changed
+comment is therefore named, and it is for the reader to say whether an older side takes the new value as it should.
 """
 import re
 import sys
@@ -73,10 +77,53 @@ def define(unit):
     return (m.group(1), m.group(2) or '') if m else (None, None)
 
 
+def definitions(text):
+    """protocol.def without comments and empty lines"""
+    text = re.sub(r'/\*.*?\*/', ' ', text, flags=re.S)
+    text = re.sub(r'//[^\n]*', ' ', text)
+    return [line for line in (' '.join(l.split()) for l in text.split('\n')) if line]
+
+
+def structure(header, name):
+    """the fields of a generated structure, or None"""
+    m = re.search(r'^struct %s\n\{\n(.*?)^\};' % re.escape(name), header, re.M | re.S)
+    return [' '.join(l.split()) for l in m.group(1).split('\n') if l.strip()] if m else None
+
+
+def fills_the_padding(request, old_header, new_header):
+    """the last 4 bytes of the reply were padding, and are the new field now; nothing else is different"""
+    old, new = (structure(h, request + '_reply') for h in (old_header, new_header))
+    return bool(old and new and len(old) == len(new) and old[:-1] == new[:-1] and re.fullmatch(r'char __pad_\d+\[4\];', old[-1])
+                and re.fullmatch(r'(int|unsigned int|obj_handle_t|data_size_t|user_handle_t|mod_handle_t|process_id_t|thread_id_t) \w+;', new[-1]))
+
+
 def server_added_only(old_def, new_def, old_header, new_header):
     """what is wrong with keeping the number, or None"""
-    if not new_def.startswith(old_def):
-        return 'something that existed was changed, moved or removed, or a request was added before the end'
+    old, new = definitions(old_def), definitions(new_def)
+    i, request, part, filled = 0, '', '', []
+    for line in new:
+        if i == len(old):
+            break
+        if line == old[i]:
+            i += 1
+            m = re.match(r'@REQ\((\w+)\)', line)
+            if m:
+                request, part = m.group(1), 'request'
+            elif line.startswith('@'):
+                part = {'@REPLY': 'reply'}.get(line, '')
+        elif part == 'reply' and old[i] == '@END' and request not in filled and fills_the_padding(request, old_header, new_header):
+            filled.append(request)
+            print('NOTE the reply of %s has a new last field where padding was: %s An older server sends 0 there: 0 has to mean "as before"'
+                  % (request, line))
+        else:
+            break
+    if i < len(old):
+        return 'something that existed was changed, moved or removed, or a request was added before the end: ' + old[i][:100]
+    comments = [[' '.join(c.split()) for c in re.findall(r'/\*.*?\*/', text, re.S)] for text in (old_def, new_def)]
+    for comment in comments[0]:
+        if comment not in comments[1]:
+            print('NOTE a comment changed: if a field has a new value with a new meaning, look at what an older side does with it: '
+                  + comment[:100])
     old, new = requests(old_header), requests(new_header)
     if new[:len(old)] != old:
         return 'the numbers of existing requests changed (the generated list)'

@@ -109,6 +109,38 @@ class ProtocolCheck(unittest.TestCase):
                 ok, out = self.server(self.change(old, new, DEF) + more, names, 7)
                 self.assertFalse(ok, (old, out))
 
+    def test_server_comments(self):
+        ok, out = self.server(self.change('/* a field */', '/* a field: 1 one, 2 the other */', DEF) + MORE, ['first', 'second', 'third'], 7)
+        self.assertTrue(ok, out)
+        self.assertIn('NOTE a comment changed', out)
+        self.assertNotIn('NOTE', self.server(DEF + MORE, ['first', 'second', 'third'], 7)[1])
+
+    def padded(self, new_def, reply, old_reply='    obj_handle_t   b;\n    char __pad_12[4];\n', more=''):
+        """the reply of "first" is 4 bytes, so that padding follows"""
+        generated = 'struct first_reply\n{\n    struct reply_header __header;\n%s};\n'
+        return self.run_check('server', DEF, new_def, header(['first', 'second'], 7) + generated % old_reply,
+                              header(['first', 'second'], 7) + generated % reply + more)
+
+    def test_server_field_in_the_padding(self):
+        new = self.change('    obj_handle_t   b;\n', '    obj_handle_t   b;\n    int            x;   /* new */\n', DEF)
+        reply = '    obj_handle_t   b;\n    int            x;\n'
+        ok, out = self.padded(new, reply)
+        self.assertTrue(ok, out)
+        self.assertIn('NOTE the reply of first has a new last field', out)
+        self.assertNotIn('comment', out)
+        ok, out = self.padded(self.change('/* a field */', '/* a field, or 0 */', new), reply)
+        self.assertTrue(ok, out)
+        self.assertIn('NOTE a comment changed', out)
+        # no padding was there; the field is too large; it is not the last one; something else changed as well; two fields
+        self.assertFalse(self.padded(new, reply, '    obj_handle_t   b;\n')[0])
+        self.assertFalse(self.padded(new.replace('int            x', 'mem_size_t     x'), reply.replace('int            x', 'mem_size_t     x'))[0])
+        self.assertFalse(self.padded(self.change('    obj_handle_t   b;\n', '    int            x;\n    obj_handle_t   b;\n', DEF),
+                                     '    int            x;\n    obj_handle_t   b;\n')[0])
+        self.assertFalse(self.padded(new.replace('obj_handle_t   b', 'unsigned int   b'), reply.replace('obj_handle_t   b', 'unsigned int   b'))[0])
+        self.assertFalse(self.padded(new.replace('@END', '    int            y;\n@END', 1), reply + '    int            y;\n')[0])
+        # a field of a request is none of a reply: an older server would not see what the program asks for
+        self.assertFalse(self.padded(self.change('    int            c;\n', '    int            c;\n    int            x;\n', DEF), reply)[0])
+
     def test_server_generated_list(self):
         """protocol.def looks right, the generated header is of something else"""
         self.assertFalse(self.server(DEF + MORE, ['first', 'third', 'second'], 7)[0])
