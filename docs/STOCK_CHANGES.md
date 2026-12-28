@@ -14301,3 +14301,10 @@ takes a path from its caller could be talked into writing where the caller may n
 - `misses_work_area` asks for the primary monitor when a window is on none, as `update_maximized_pos` in win32u does. No result changes: such a window
   covers no monitor's work area.
 - Test: `scripts/wexbuild-root/wayland-menu-glass.sh`, `x11-menu-glass.sh`.
+
+## msdelta: applying a delta fails instead of ending the caller's thread (B439, Wine branch `claude/msdelta-error`, 2026-12-28)
+
+- `dlls/msdelta` (`main.c` new, `msdelta.spec`, `Makefile.in`): `ApplyDeltaA/B/W`, `ApplyDeltaProvidedB`, `GetDeltaInfoA/B/W` and `DeltaFree` exist. All but
+  `DeltaFree` fail with ERROR_INVALID_DATA, which is what Windows 11 returns for data that is not a delta. They were stubs that end the calling thread. Applying a
+  delta is not implemented (OS-205).
+- `dlls/msdelta/tests` (new), `configure.ac`, `configure`: 78 checks in each size, no failure on Wine and on Windows 11.
