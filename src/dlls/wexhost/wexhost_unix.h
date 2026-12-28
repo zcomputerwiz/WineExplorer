@@ -412,8 +412,13 @@ struct monitor_timeout_params { DWORD seconds, err; };
 struct power_info_get_params { WEX_POWER_INFO info; DWORD err; };
 struct power_profile_set_params { char profile[32]; DWORD err; };
 struct sleep_delay_params { BOOL hold, pending; DWORD err; };
+struct power_hold_params { BOOL hold; DWORD err; };   /* idle_inhibit, monitor_hold; idle_reset (without hold) */
+struct execution_state_params { BOOL open_event; DWORD state, display_count, system_count, event, err; };
 extern NTSTATUS idle_get(void *args);
+extern NTSTATUS idle_reset(void *args);
 extern NTSTATUS monitor_timeout_set(void *args);
+extern NTSTATUS monitor_hold(void *args);
+extern NTSTATUS execution_state_get(void *args);
 /* polkit's authentication agent (unixlib.c): the helper that checks a password (password.c) */
 extern int polkit_authorize( const char *user, const char *cookie, const char *password );
 

@@ -46,9 +46,11 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 #define WM_POWERTRAY_NOTIFY  (WM_APP + 220)
 #define WM_POWERTRAY_CHANGED (WM_APP + 221)
 /* WM_APP + 222 is WEX_WM_POWER_APPLY (wexpowercfg.h) */
+#define WM_POWERTRAY_REQUESTS (WM_APP + 223)
 #define IDT_POWERTRAY_TIMER  103
 #define IDT_POWERPOLICY      104
 #define IDT_POWERTRAY_RETRY  105
+#define IDT_POWERREQUESTS    106
 
 static HWND g_hwnd_powertray = NULL;
 static struct wex_tray_icon g_pwr_tray;
@@ -161,13 +163,17 @@ static LRESULT CALLBACK PowerTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPA
         wex_tray_init(&g_pwr_tray, hwnd, 1003, WM_POWERTRAY_NOTIFY, IDT_POWERTRAY_RETRY);
         g_power_watch = !WexHostSubscribe(hwnd, WM_POWERTRAY_CHANGED, WEX_HOST_CHANGE_POWER | WEX_HOST_CHANGE_SLEEP);
         update_pwr_tray_icon_and_tooltip(hwnd);
-        powerpolicy_start(hwnd, IDT_POWERPOLICY);
+        powerpolicy_start(hwnd, IDT_POWERPOLICY, IDT_POWERREQUESTS, WM_POWERTRAY_REQUESTS);
         return 0;
 
     case WM_POWERTRAY_CHANGED:
         /* the sleep first: the computer waits only a few seconds for the lock */
         powerpolicy_sleep_changed();
         update_pwr_tray_icon_and_tooltip(hwnd);
+        return 0;
+
+    case WM_POWERTRAY_REQUESTS:
+        powerpolicy_requests_changed();
         return 0;
 
     case WEX_WM_POWER_APPLY:   /* powercfg.cpl changed something */
@@ -177,7 +183,7 @@ static LRESULT CALLBACK PowerTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPA
 
     case WM_TIMER:
         if (wparam == IDT_POWERTRAY_TIMER) update_pwr_tray_icon_and_tooltip(hwnd);
-        else if (wparam == IDT_POWERPOLICY) powerpolicy_timer();
+        else if (wparam == IDT_POWERPOLICY || wparam == IDT_POWERREQUESTS) powerpolicy_timer(wparam);
         return 0;
 
     case WM_POWERTRAY_NOTIFY:

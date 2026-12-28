@@ -875,6 +875,24 @@ DWORD WINAPI WexPowerProfileSet( const char *profile );
  * session can be locked first. *pending (may be NULL): TRUE from WEX_HOST_CHANGE_SLEEP before the sleep to the one after. */
 DWORD WINAPI WexSleepDelay( BOOL hold, BOOL *pending );
 
+/* What Windows programs asked for with SetThreadExecutionState and PowerSetRequest, for the caller's session */
+typedef struct
+{
+    DWORD state;           /* ES_SYSTEM_REQUIRED, ES_DISPLAY_REQUIRED, ES_AWAYMODE_REQUIRED: held now */
+    DWORD display_count;   /* these count the calls that only start the idle time again */
+    DWORD system_count;
+} WEX_EXECUTION_STATE;
+
+/* *event (event may be NULL) is set after a change, an auto-reset event; one waiter per session. The caller closes it. */
+DWORD WINAPI WexExecutionStateGet( WEX_EXECUTION_STATE *state, HANDLE *event );
+/* While held the computer does not go to sleep by itself, whoever's session is on the screen (logind's "idle" lock); Stand by
+ * and the lid work as before. The end of the process gives it back. */
+DWORD WINAPI WexIdleInhibit( BOOL hold );
+/* The idle time starts again, as if somebody had used the mouse. X11 only. */
+DWORD WINAPI WexIdleReset( void );
+/* While held the monitor stays on; afterwards it has its full time again. X11 only. */
+DWORD WINAPI WexMonitorHold( BOOL hold );
+
 #ifdef __cplusplus
 }
 #endif

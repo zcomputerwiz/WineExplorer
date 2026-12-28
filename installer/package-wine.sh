@@ -360,7 +360,7 @@ Priority: optional
 Architecture: amd64
 Maintainer: WineExplorer Team <wineexplorer@local>
 Depends: $WINE_DEPS
-Recommends: gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-libav, gstreamer1.0-plugins-ugly
+Recommends: gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-libav, gstreamer1.0-plugins-ugly, libxss1
 Description: Wine customized and configured with Windows XP / Server 2003 shell
  This package provides Wine customized as a full desktop environment
  matching the Windows XP and Windows Server 2003 shell experience.

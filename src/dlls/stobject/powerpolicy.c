@@ -19,7 +19,10 @@
  */
 
 /* The monitor is the X server's work (DPMS), which only gets the time. For standby and hibernation the shell looks at the
- * server's idle time every half minute and asks logind. The settings are powercfg.cpl's (wexpowercfg.h). */
+ * server's idle time every half minute and asks logind. The settings are powercfg.cpl's (wexpowercfg.h).
+ * Windows programs that keep the monitor or the computer awake (SetThreadExecutionState, PowerSetRequest) are the
+ * wineserver's knowledge, which sets an event at every change. The services of an installed computer run under another
+ * wineserver: src/programs/wexpower holds logind's lock for them, as this file does for the programs of the session. */
 
 #include <stdlib.h>
 #include <windows.h>
@@ -33,9 +36,14 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 
 #define LOOK_INTERVAL 30000   /* ms */
 #define START_DELAY    3000   /* the logon does not wait for the services asked here */
+#define REQUESTS_PAUSE 1000   /* some programs ask again with every picture that they draw */
 
 static HWND timer_window;
-static UINT_PTR timer;
+static UINT_PTR timer, requests_timer;
+static UINT requests_message;
+static HANDLE requests_event, requests_wait;
+static WEX_EXECUTION_STATE requests;
+static BOOL idle_held;        /* logind keeps the computer awake for us */
 static BOOL started;          /* applied for the first time */
 static BOOL on_battery;
 static DWORD monitor_time;    /* seconds, 0: never */
@@ -66,15 +74,6 @@ static BOOL can_do(DWORD action)
     return !WexPowerCan(action, &can) && can == WEX_POWER_YES;
 }
 
-/* ES_DISPLAY_REQUIRED and ES_SYSTEM_REQUIRED when a Windows program asked for them (SetThreadExecutionState) */
-static ULONG execution_state(void)
-{
-    ULONG state = 0;
-
-    if (CallNtPowerInformation(SystemExecutionState, NULL, 0, &state, sizeof(state))) return 0;
-    return state;
-}
-
 static BOOL sound_plays(void)
 {
     static WEX_AUDIO_ITEM streams[32];   /* one thread */
@@ -102,15 +101,27 @@ static BOOL program_full_screen(void)
            rect.right >= info.rcMonitor.right && rect.bottom >= info.rcMonitor.bottom;
 }
 
-/* Linux programs that play a film suspend the X server's screen saver and DPMS themselves. Windows programs call
- * SetThreadExecutionState, which Wine does not carry out; a full-screen program with sound stands for it. */
+/* Linux programs that play a film suspend the X server's screen saver and DPMS themselves. Windows programs ask for the
+ * monitor; a full-screen program with sound counts too, since not every old one asks. */
 static void hold_monitor(void)
 {
-    BOOL hold = (execution_state() & ES_DISPLAY_REQUIRED) || (program_full_screen() && sound_plays());
+    BOOL hold = (requests.state & ES_DISPLAY_REQUIRED) || (program_full_screen() && sound_plays());
 
     if (hold == monitor_held) return;
-    monitor_held = hold;
-    WexMonitorTimeoutSet(hold ? 0 : monitor_time);
+    if (!WexMonitorHold(hold)) monitor_held = hold;
+}
+
+static void read_requests(void)
+{
+    WEX_EXECUTION_STATE now;
+    BOOL hold;
+
+    if (WexExecutionStateGet(&now, NULL)) return;
+    if (now.display_count != requests.display_count) WexIdleReset();
+    if (now.system_count != requests.system_count) awake_since = now_ms();
+    requests = now;
+    hold = !!(now.state & (ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED | ES_AWAYMODE_REQUIRED));
+    if (hold != idle_held && !WexIdleInhibit(hold)) idle_held = hold;
 }
 
 static void look_for_sleep(void)
@@ -122,14 +133,22 @@ static void look_for_sleep(void)
     /* the computer slept in between (the X server does not count that time), or the clock was set */
     if (last_look && (now < last_look || now - last_look > 4 * LOOK_INTERVAL)) awake_since = now;
     last_look = now;
-    if (!sleep_time || WexIdleGet(&idle, NULL) || idle < limit || now - awake_since < limit) return;
+    if (!sleep_time || WexIdleGet(&idle, NULL) || idle < LOOK_INTERVAL) return;
 
-    /* From here the time starts again whatever the answer: as on Windows a program that kept the computer awake leaves
-     * it the full time afterwards, and a sleep that fails is not tried every half minute. */
+    /* A program that kept the computer awake leaves it the full time afterwards. So logind is asked at every look while nobody
+     * uses the computer, not only at the end of the time: a service may have asked once in the middle (wexpower). */
+    if ((requests.state & (ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED | ES_AWAYMODE_REQUIRED)) ||
+        WexPowerInfoGet(&info) || info.sleep_blocked)
+    {
+        awake_since = now;
+        return;
+    }
+    if (idle < limit || now - awake_since < limit) return;
+
+    /* From here the time starts again whatever the answer: a sleep that fails is not tried every half minute. */
     awake_since = now;
-    if ((execution_state() & (ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)) || sound_plays()) return;
     /* another user's session is on the screen (Switch User): that one decides */
-    if (WexPowerInfoGet(&info) || !info.session_active || info.sleep_blocked) return;
+    if (sound_plays() || !info.session_active) return;
     if (!can_do(sleep_action)) return;
     if ((err = WexPowerDo(NULL, sleep_action))) WARN("no standby, error %lu\n", err);
 }
@@ -166,7 +185,6 @@ void powerpolicy_apply(void)
     sleep_action = hibernate && (!standby || hibernate < standby) ? WEX_POWER_HIBERNATE : WEX_POWER_SUSPEND;
     sleep_time = sleep_action == WEX_POWER_HIBERNATE ? hibernate : standby;
     awake_since = now_ms();
-    monitor_held = FALSE;
     WexMonitorTimeoutSet(monitor_time);
     WexPowerProfileSet(profile_name(on_battery ? scheme->policy.ThrottlePolicyDc : scheme->policy.ThrottlePolicyAc));
 
@@ -176,8 +194,7 @@ void powerpolicy_apply(void)
 
     TRACE("scheme %s: monitor %lu s, %s %lu s, lock %d\n", debugstr_w(scheme->name), monitor_time,
           sleep_action == WEX_POWER_HIBERNATE ? "hibernate" : "standby", sleep_time, lock_on_sleep);
-    if (monitor_time || sleep_time) SetTimer(timer_window, timer, LOOK_INTERVAL, NULL);
-    else KillTimer(timer_window, timer);
+    SetTimer(timer_window, timer, LOOK_INTERVAL, NULL);   /* without a time too: a lock that logind refused is tried again */
 }
 
 void powerpolicy_set_source(BOOL battery)
@@ -211,31 +228,74 @@ void powerpolicy_sleep_changed(void)
     busy = FALSE;
 }
 
-void powerpolicy_timer(void)
+static void CALLBACK requests_callback(void *arg, BOOLEAN timeout)
+{
+    PostMessageW(timer_window, requests_message, 0, 0);
+}
+
+static void wait_for_requests(void)
+{
+    if (requests_wait) UnregisterWait(requests_wait);
+    requests_wait = NULL;
+    if (requests_event &&
+        !RegisterWaitForSingleObject(&requests_wait, requests_event, requests_callback, NULL, INFINITE, WT_EXECUTEONLYONCE))
+        requests_wait = NULL;
+}
+
+/* The event stays set for changes in the pause, so nothing is lost. */
+void powerpolicy_requests_changed(void)
+{
+    if (!started) return;
+    read_requests();
+    hold_monitor();
+    SetTimer(timer_window, requests_timer, REQUESTS_PAUSE, NULL);
+}
+
+void powerpolicy_timer(UINT_PTR id)
 {
     static BOOL busy;
 
+    if (id == requests_timer)
+    {
+        KillTimer(timer_window, requests_timer);
+        wait_for_requests();
+        return;
+    }
     if (busy) return;   /* WexPowerDo handles messages */
     busy = TRUE;
-    if (!started) powerpolicy_apply();
+    if (!started)
+    {
+        powerpolicy_apply();
+        if (!WexExecutionStateGet(&requests, &requests_event)) powerpolicy_requests_changed();
+    }
     else
     {
-        if (monitor_time) hold_monitor();
+        read_requests();
+        hold_monitor();
         look_for_sleep();
     }
     busy = FALSE;
 }
 
-void powerpolicy_start(HWND hwnd, UINT_PTR timer_id)
+void powerpolicy_start(HWND hwnd, UINT_PTR timer_id, UINT_PTR requests_timer_id, UINT requests_msg)
 {
     timer_window = hwnd;
     timer = timer_id;
+    requests_timer = requests_timer_id;
+    requests_message = requests_msg;
     SetTimer(hwnd, timer_id, START_DELAY, NULL);
 }
 
 void powerpolicy_stop(void)
 {
     KillTimer(timer_window, timer);
+    KillTimer(timer_window, requests_timer);
+    if (requests_wait) UnregisterWaitEx(requests_wait, INVALID_HANDLE_VALUE);
+    if (requests_event) CloseHandle(requests_event);
+    requests_wait = requests_event = NULL;
+    if (monitor_held) WexMonitorHold(FALSE);
+    if (idle_held) WexIdleInhibit(FALSE);
+    monitor_held = idle_held = FALSE;
     if (started) WexSleepDelay(FALSE, NULL);
     started = FALSE;
     last_look = 0;

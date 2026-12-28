@@ -869,44 +869,64 @@ static NTSTATUS power_profile_set( void *args )
     return STATUS_SUCCESS;
 }
 
-/* logind's "delay" inhibitor: a file descriptor, and the lock lasts until it is closed */
-static NTSTATUS sleep_delay( void *args )
+/* logind's inhibitors: a file descriptor, and the lock lasts until it is closed, by us or by the end of the process.
+ * what: the kind, who, why and the mode */
+static DWORD hold_inhibitor( int *lock_fd, const char *const what[4], BOOL hold )
 {
     static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
-    static int lock_fd = -1;
-    static const char *const what[] = { "sleep", "WineExplorer", "The session is locked first", "delay" };
-    struct sleep_delay_params *params = args;
     DBusMessage *msg, *reply;
     DBusMessageIter it;
     unsigned int i;
+    DWORD err = ERROR_SUCCESS;
 
-    params->err = ERROR_SUCCESS;
-    params->pending = __atomic_load_n( &sleep_pending, __ATOMIC_ACQUIRE );
     pthread_mutex_lock( &mutex );
-    if (!params->hold)
+    if (!hold)
     {
-        if (lock_fd >= 0) close( lock_fd );
-        lock_fd = -1;
+        if (*lock_fd >= 0) close( *lock_fd );
+        *lock_fd = -1;
     }
-    else if (lock_fd < 0)
+    else if (*lock_fd < 0)
     {
         msg = load_dbus() ? p_dbus_message_new_method_call( LOGIN_DEST, LOGIN_PATH, LOGIN_IFACE, "Inhibit" ) : NULL;
         if (msg)
         {
             p_dbus_message_iter_init_append( msg, &it );
-            for (i = 0; i < ARRAYSIZE(what); i++) p_dbus_message_iter_append_basic( &it, DBUS_TYPE_STRING, &what[i] );
+            for (i = 0; i < 4; i++) p_dbus_message_iter_append_basic( &it, DBUS_TYPE_STRING, &what[i] );
         }
-        params->err = call_system( msg, &reply );
+        err = call_system( msg, &reply );
         if (msg) p_dbus_message_unref( msg );
-        if (!params->err)
+        if (!err)
         {
             if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_UNIX_FD)
-                p_dbus_message_iter_get_basic( &it, &lock_fd );   /* a duplicate, ours to close; close on exec */
-            else params->err = ERROR_GEN_FAILURE;
+                p_dbus_message_iter_get_basic( &it, lock_fd );   /* a duplicate, ours to close; close on exec */
+            else err = ERROR_GEN_FAILURE;
             p_dbus_message_unref( reply );
         }
     }
     pthread_mutex_unlock( &mutex );
+    return err;
+}
+
+static NTSTATUS sleep_delay( void *args )
+{
+    static const char *const what[] = { "sleep", "WineExplorer", "The session is locked first", "delay" };
+    static int lock_fd = -1;
+    struct sleep_delay_params *params = args;
+
+    params->pending = __atomic_load_n( &sleep_pending, __ATOMIC_ACQUIRE );
+    params->err = hold_inhibitor( &lock_fd, what, params->hold );
+    return STATUS_SUCCESS;
+}
+
+/* "idle" and not "sleep": the computer does not go to sleep by itself, but the user can still send it to sleep. logind
+ * gives this lock to every account, also when nobody is logged on. */
+static NTSTATUS idle_inhibit( void *args )
+{
+    static const char *const what[] = { "idle", "WineExplorer", "A Windows program keeps the computer awake", "block" };
+    static int lock_fd = -1;
+    struct power_hold_params *params = args;
+
+    params->err = hold_inhibitor( &lock_fd, what, params->hold );
     return STATUS_SUCCESS;
 }
 
@@ -4762,6 +4782,7 @@ STUB( console_session, struct console_session_params )
 STUB( power_info_get, struct power_info_get_params )
 STUB( power_profile_set, struct power_profile_set_params )
 STUB( sleep_delay, struct sleep_delay_params )
+STUB( idle_inhibit, struct power_hold_params )
 STUB( account_get, struct account_get_params )
 STUB( account_set_picture, struct account_set_picture_params )
 STUB( update_status, struct update_status_params )

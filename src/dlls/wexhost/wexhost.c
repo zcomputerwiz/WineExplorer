@@ -2121,6 +2121,50 @@ DWORD WINAPI WexSleepDelay( BOOL hold, BOOL *pending )
     return params.err;
 }
 
+DWORD WINAPI WexIdleInhibit( BOOL hold )
+{
+    struct power_hold_params params = { hold };
+
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( idle_inhibit, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexIdleReset( void )
+{
+    struct power_hold_params params = {0};
+
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( idle_reset, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexMonitorHold( BOOL hold )
+{
+    struct power_hold_params params = { hold };
+
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( monitor_hold, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexExecutionStateGet( WEX_EXECUTION_STATE *state, HANDLE *event )
+{
+    struct execution_state_params params = { event != NULL };
+
+    if (event) *event = NULL;
+    if (!state) return ERROR_INVALID_PARAMETER;
+    memset( state, 0, sizeof(*state) );
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( execution_state_get, &params );
+    if (params.err) return params.err;
+    state->state = params.state;
+    state->display_count = params.display_count;
+    state->system_count = params.system_count;
+    if (event) *event = ULongToHandle( params.event );
+    return ERROR_SUCCESS;
+}
+
 /* ---- updates (unixlib.c) ---- */
 
 DWORD WINAPI WexUpdateStatus( WEX_UPDATE_STATUS *status )
