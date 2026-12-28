@@ -14427,7 +14427,7 @@ takes a path from its caller could be talked into writing where the caller may n
   service changed anything there, the 14 still started, and nothing was written to the user's own folders instead. A refused write is an error: the copy that
   ntdll makes of a linked file is made next to the link, never in another folder, and the registry's virtual store does not take SYSTEM's writes.
 - What it costs: a BITS download fails with an error (B422). An administrator's elevated program cannot have BITS write to a machine folder either.
-- **The limits.** The rule stops a service from being talked into a write that its caller may not do. It does not contain a service that has been taken over: that one
+- **The limits.** It works with elevation enforced, as Setup sets it (`HKLM\Software\Wine\Elevation`). The rule stops a service from being talked into a write that its caller may not do. It does not contain a service that has been taken over: that one
   is still SYSTEM in its session and may ask services.exe for another service, and it can take its effective group back from the saved one, as it had it before this
   change; the server's raised access does not come back. The services on the list have no protection from it; they must check their callers.
 - Suite: `s0_svcgroup` (new: the group, the saved group, root's /proc entries), `c3_std` (the session's LocalSystem service cannot write the machine root and
