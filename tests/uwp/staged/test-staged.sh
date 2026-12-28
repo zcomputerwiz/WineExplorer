@@ -9,6 +9,7 @@
 #
 # WEXAPPX_STOP_EXE is wexappx built with WEXAPPX_TEST_STOP, which ends at the step that the variable WEXAPPX_STOP names, or waits at the
 # one that WEXAPPX_WAIT names. RUN_DIR must not exist; its fresh prefix is the only one touched. Needs the MinGW compilers.
+# STAGED_ARCH=x86: the application is a 32-bit one (default x64).
 # STAGED_OLD_SERVER=1: the Wine server does not know the rule for two registered packages; what needs it is left out.
 if [ -z "${WEX_OWN_DISPLAY:-}" ]; then
   exec env -u WAYLAND_DISPLAY WEX_OWN_DISPLAY=1 xvfb-run -a -s '-screen 0 1280x800x24' bash "$0" "$@"
@@ -28,13 +29,14 @@ wine() { timeout --kill-after=10s 120s "$build/wine" "$@" 2>> "$run/errors.log" 
 # is WANT what the command says?
 want() { local what=$1 want=$2 got; shift 2; got=$("$@"); if [ "$got" = "$want" ]; then note "PASS $what"; else note "FAIL $what: want [$want], got [$got]"; overall=1; fi; }
 
-x86_64-w64-mingw32-gcc -O2 -mwindows -o "$run/app.exe" "$here/staged-app.c" -lkernel32 2> "$run/cc.log" || { cat "$run/cc.log"; exit 1; }
+arch=${STAGED_ARCH:-x64}; case $arch in x64) cc=x86_64-w64-mingw32-gcc;; x86) cc=i686-w64-mingw32-gcc;; *) exit 1;; esac
+"$cc" -O2 -mwindows -o "$run/app.exe" "$here/staged-app.c" -lkernel32 2> "$run/cc.log" || { cat "$run/cc.log"; exit 1; }
 for m in x86_64:64 i686:32; do
   "${m%:*}-w64-mingw32-gcc" -O2 -municode -o "$run/probe${m#*:}.exe" "$here/staged-probe.c" -lole32 -luuid -lkernel32 2>> "$run/cc.log" || { cat "$run/cc.log"; exit 1; }
 done
-python3 - "$run" <<'EOF'
+python3 - "$run" "$arch" <<'EOF'
 import sys, zipfile
-run = sys.argv[1]
+run, arch = sys.argv[1:]
 types = '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>'
 def make(file, name, version, extra='', app=True, framework=False):
     apps = ('<Applications><Application Id="App" Executable="app.exe" EntryPoint="Windows.FullTrustApplication"><uap:VisualElements DisplayName="Staged" '
@@ -43,7 +45,7 @@ def make(file, name, version, extra='', app=True, framework=False):
     manifest = f'''<?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap rescap">
-<Identity Name="{name}" Publisher="CN=WexStaged" Version="{version}" ProcessorArchitecture="x64"/>
+<Identity Name="{name}" Publisher="CN=WexStaged" Version="{version}" ProcessorArchitecture="{arch}"/>
 <Properties><DisplayName>Staged</DisplayName><PublisherDisplayName>WineExplorer contributors</PublisherDisplayName><Logo>logo.png</Logo>{'<Framework>true</Framework>' if framework else ''}</Properties>
 <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.19045.0"/>{extra}</Dependencies>
 <Resources><Resource Language="en-us"/></Resources>{apps}</Package>'''
@@ -75,10 +77,10 @@ versions() { local r s; r=$(ls "$catalog" | sed -n 's/^Wex\.Staged_\([0-9]\)\..*
   echo "$r${s:+(${s% })}" | sed 's/ $//'; }
 folders() { ls "$store" 2>/dev/null | sed -n 's/^Wex\.Staged_\([0-9]\)\..*/\1/p' | sort | tr '\n' ' ' | sed 's/ $//'; }
 listed() { wine wexappx list | sed -n 's/^Wex\.Staged_\([0-9]\)\..*/\1/p' | tr '\n' ' ' | sed 's/ $//'; }
-family() { wine "Z:$run/probe$1.exe" family "$fam" | sed 's/Wex\.Staged_\([0-9]\)\.0\.0\.0_x64__[0-9a-z]*/\1/g' | paste -sd'|'; }
+family() { wine "Z:$run/probe$1.exe" family "$fam" | sed 's/Wex\.Staged_\([0-9]\)\.0\.0\.0_x[0-9]*__[0-9a-z]*/\1/g' | paste -sd'|'; }
 package() { wine "Z:$run/probe$1.exe" package "$2"; }
 # into a file: a program that stays has the output open, and a pipe would wait for its end
-start() { timeout --kill-after=10s 120s "$build/wine" "Z:$run/probe64.exe" start "$fam!App" > "$run/start.txt" 2>> "$run/errors.log" < /dev/null; tr -d '\r' < "$run/start.txt" | sed 's/Wex\.Staged_\([0-9]\)\.0\.0\.0_x64__[0-9a-z]*/\1/'; }
+start() { timeout --kill-after=10s 120s "$build/wine" "Z:$run/probe64.exe" start "$fam!App" > "$run/start.txt" 2>> "$run/errors.log" < /dev/null; tr -d '\r' < "$run/start.txt" | sed 's/Wex\.Staged_\([0-9]\)\.0\.0\.0_x[0-9]*__[0-9a-z]*/\1/'; }
 running() { grep -alZ 'app\.exe' /proc/[0-9]*/cmdline 2>/dev/null | while read -r -d '' f; do { tr '\0' '\n' < "${f%cmdline}environ"; } 2>/dev/null | grep -qxF "WINEPREFIX=$WINEPREFIX" && echo x; done | wc -l; }
 let_go() { rm -f "$hold"; for _ in $(seq 40); do [ "$(running)" = 0 ] && break; sleep 0.25; done; }
 fresh() { let_go; for f in "$catalog"/Wex.Staged_*; do [ -e "$f" ] && { f=$(basename "$f"); drop "${f%.wex*}" > /dev/null; }; done; rm -f "$catalog"/Wex.Staged_*; rm -rf "$store"/Wex.Staged_*; }
@@ -280,7 +282,7 @@ if [ -z "${STAGED_OLD_SERVER:-}" ]; then
   lay "$two" "$one"; want 'two that name each other: none starts' 'start 0xd0000035' start; want 'and both are listed' 'get 0: 1 2|find 0: 1 2' family 64
   menu; want 'and neither is taken away' '1 2' versions
   lay "$two" ''; want 'the older one takes the place of the newer one' 'start 1' start
-  lay '' "Other.Package_1.0.0.0_x64__${one##*_}"; want 'a line about another family: the record is corrupt and says nothing' 'start 0xd0000035' start
+  lay '' "Other.Package_1.0.0.0_${arch}__${one##*_}"; want 'a line about another family: the record is corrupt and says nothing' 'start 0xd0000035' start
   lay '' "$one"; for i in 3 4 5 6 7 8 9; do cp "$catalog/$one.wexappx" "$catalog/${one/_1.0.0.0_/_$i.0.0.0_}.wexappx"; done
   want 'more versions than are looked at' 'start 0xd0000035' start
 fi

@@ -138,6 +138,7 @@ if [ -n "${S:-}" ] && [ -n "${SIGNED:-}" ]; then
     mv "$run/gone/away" "$run/gone/a2.appx"; call add 0x40000 a1 00000000 "1 x64;" "version 1 again, for this user"
     w "$run/api.log" "$api" stage 0 "file:///Z:$run/gone/a2.appx"
     w "$run/api.log" "$api" provision 0 "$family2"; is "$(tr -d '\r' < "$run/api.log") $(all) $(staged)" "00000000 2; " "$a: provisioned: every user has it, and it is no longer staged"
+    w "$run/api.log" "$api" provision 0 "$family2\" --end-programs"; is "$(tr -d '\r' < "$run/api.log")" "80070057" "$a: a name that would be more than a name"
     w "$run/uninstall.log" wexappx uninstall --all-users "$full2"; call add 0 a2 00000000 "2 x64;" "version 2 for this user"
     w "$run/uninstall.log" wexappx uninstall "$(tr -d '\r' < "$run/list.log" | grep '^WineExplorer\.UpdApp_')"; check $? "$a: removal"
   done

@@ -1166,6 +1166,13 @@ static DWORD run_elevated( DWORD *code )
     return err;
 }
 
+/* Is this the elevated copy that the broker started after a consent? A program that is elevated itself runs wexappx directly. */
+static BOOL started_by_broker(void)
+{
+    return GetEnvironmentVariableW( L"WEXELEVATE_DOC_NONE", NULL, 0 ) || GetEnvironmentVariableW( L"WEXELEVATE_DOC_PATH", NULL, 0 ) ||
+           GetEnvironmentVariableW( L"WEXELEVATE_DOC_SHA256", NULL, 0 );
+}
+
 /* The elevated copy that the broker started for a frozen file installs that file only: the path in WEXELEVATE_DOC_PATH
  * has to be this package, and the bytes held here (the ones that are checked and installed) have to have the SHA-256
  * the broker computed when the user consented. TRUE without a broker's consent (a direct run by an elevated token). */
@@ -3139,7 +3146,8 @@ int __cdecl wmain( int argc, WCHAR **argv )
         if (!machine) lock_installations( INFINITE );
         ret = install( argv[argc - 1], flags );
         CoUninitialize();
-        if (!ret && machine && !elevation_enforced()) remove_provisioned();   /* no elevated copy: this is the user's run */
+        /* a direct run, of an installer that is elevated itself: the staged package is of the same account */
+        if (!ret && machine && !started_by_broker()) remove_provisioned();
         if (!ret && !machine && refresh_menu()) fputws( L"wexappx: the Start menu could not be brought up to date\n", stderr );
         return ret;
     }
