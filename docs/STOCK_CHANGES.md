@@ -14520,3 +14520,11 @@ takes a path from its caller could be talked into writing where the caller may n
 - `dlls/crypt32/oid.c`: RSASSA-PSS as a kind of key and of signature, `sha1ECDSA`, `sha512ECDSA`. `decode.c`: `PKCS_RSA_SSA_PSS_PARAMETERS` (75) and `szOID_RSA_SSA_PSS`; not encoded.
   `CERT_SIGN_HASH_CNG_ALG_PROP_ID` names all of them. `include/wincrypt.h`: the constants and structures.
 - Test: `dlls/crypt32/tests/cert.c` (`test_cng_signatures`, `test_pss_parameters`, new; pass on Windows 11 in 64 and 32 bit).
+
+## comctl32: version 6 draws with the current system colours (BINT-158, Wine branch `claude/control-colors`, 2026-12-28)
+
+- `dlls/comctl32/comctl32.h`, `commctrl.c` (`COMCTL32_GetSysColors`, `COMCTL32_DrawStatusText`): in version 6 each use of `comctl32_color` reads the
+  colours anew. Before, both versions had a copy that was renewed when a control got `WM_SYSCOLORCHANGE` or `WM_THEMECHANGED`, and few programs pass the
+  first one on. Version 5 keeps the copy, as on Windows 11. One use costs 1 us, 2.6 us in a 32-bit program.
+- Not changed: the list view of version 5 has the new colour of the text on Windows without being told, here it has not (`todo_wine`).
+- Test: `dlls/comctl32/tests/misc.c` (`test_system_colors`, both versions; passes on Windows 11).
