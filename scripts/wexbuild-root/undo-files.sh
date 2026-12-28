@@ -59,6 +59,10 @@ folder over folder, cancelled | s/x/a=1 s/x/b=2 s/x/c=3 d/x/b=old d/x/z=old | co
 = undo:yn/ | d/ d/x/ d/x/b=old d/x/z=old s/ s/x/ s/x/a=1 s/x/b=2 s/x/c=3 | a=1
 files, cancelled | s/a=1 s/b=2 s/c=3 d/b=old | copy | s/a s/b s/c | d | c | | y
 = undo:yn/ | d/ d/b=old s/ s/a=1 s/b=2 s/c=3 | a=1
+folder over folder, No to one, a file added | s/x/a=1 s/x/b=2 s/x/in/c=3 d/x/b=old | copy | s/x | d | yn | d/x/in/mine=m | y
+= undo:yn/ | d/ d/x/ d/x/b=old d/x/in/ d/x/in/mine=m s/ s/x/ s/x/a=1 s/x/b=2 s/x/in/ s/x/in/c=3 | a=1 c=3
+move, folder over folder, No to one | s/x/a=1 s/x/b=2 s/x/in/c=3 d/x/b=old | move | s/x | d | yn | |
+= undo: | d/ d/x/ d/x/b=old s/ s/x/ s/x/a=1 s/x/b=2 s/x/in/ s/x/in/c=3 |
 move, one file | s/a=1 d/ | move | s/a | d | | |
 = | d/ s/ s/a=1 |
 move, new folder | s/x/a=1 s/x/in/c=3 s/x/none/ d/ | move | s/x | d | | |

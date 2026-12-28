@@ -80,7 +80,7 @@ lab_step places ./wine reg import "Z:$OUT/places.reg"
 # a folder on another drive that cannot be written
 cp "$TOOLS/drag.exe" "$D/prog.exe"; mkdir -p "$OUT/far" "$OUT/ro"; ln -sfn "$OUT/ro" "$D/closed"; mount -t tmpfs -o ro none "$OUT/ro"
 timeout 30 ./server/wineserver -w
-session_shell $WIDTH $HEIGHT
+session_shell $WIDTH $HEIGHT; sleep 4      # alone: two programs at once on a new server can leave one without the shared data (BINT-185)
 till 120 'probe alive >/dev/null; [ "$(probe alive | grep -c " answers")" = 2 ]' || { bad "no desktop"; exit 1; }
 sleep 5; (timeout 900 ./wine explorer.exe 'C:\drag' >"$OUT/folder.log" 2>&1 &); sleep 6
 import -window root "$OUT/start.png"

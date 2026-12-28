@@ -13922,3 +13922,12 @@ Windows 11 has version 2. Test: `dlls/wintypes/tests/wintypes.c`.
 - The list costs two paths for each file, for ten operations, as long as the program runs (some hundred thousand files are about 100 MB). There is no limit yet.
 - Test: `scripts/wexbuild-root/undo-files.sh`.
 
+## shell32: "No" to "replace it?" leaves out one file (BINT-177, Wine branch `claude/copy-skip`, 2026-12-28)
+
+- `dlls/shell32/shlfileop.c`: "No" ended the whole copy or move with the error 0x75, like "Cancel". Now that one file or folder is left out, the rest is done and `SHFileOperation`
+  returns 0 without `fAnyOperationsAborted`. "Cancel" and the window's close button return `ERROR_CANCELLED` (0x4c7) with `fAnyOperationsAborted`. Measured on Windows 11 ("Skip this file", Esc);
+  XP goes on after "No" as well.
+- The question for one folder, or for a name with `*`, has "Yes to All" and "Cancel" as for several files, because each file in it can be asked about.
+- Test: `scripts/wexbuild-root/copy-skip.sh`.
+
+
