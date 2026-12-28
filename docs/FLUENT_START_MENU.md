@@ -131,7 +131,7 @@ gap. BINT-143 scales it with the screen.
 | A limit for the height, scrolling | None. The height comes from the parts, whatever the screen; an entry that has no room in the left column is left out without a sign, **pinned programs too** | **Missing** |
 | Names, kinds and focus for programs that read the screen (MSAA, UI Automation) | None: one window without a title, no `WM_GETOBJECT`, no event | **Missing** |
 | Room for entries | 48 (`PANEL_MAX_ITEMS`); `panel_add()` gives the last one again when all are used. That cannot happen today, because the column ends before. `g_dyn` holds 48 pinned and most used programs together | **Missing**: as many as are needed, as soon as the column can grow |
-| Stored pinned programs | Lists of 32 in `startsettings.c`. `startprograms_pin()` reads 31, adds the new one and writes all anew: with 32 pinned, pinning one more **loses the last one**; unpinning one of more than 32 loses the rest (by the code) | **Missing**: no limit but the 100 that are read; goes with step 1 |
+| Stored pinned programs | Up to 100, none is lost by pinning or unpinning another (BINT-154, `claude/pinned-programs`). `g_dyn` still takes 48 of them | **Missing**: the menu shows as many as are stored; with step 1 |
 | The menu key and Shift+F10 on an item, Home, End, a first letter | None | **Missing** |
 | Pinning a program from "All Programs" | Not possible: the cascade has no menu for the right button | **Missing** |
 | Dark, motion, shadow of our own | None | **Missing** |
@@ -159,7 +159,7 @@ What a limit is worth: at 150 % the menu is 660 tall. A screen of 1024x768 leave
 
 - The user moves from the upper to the lower part, because both Windows 10 and 11 have account and power together at the bottom, and it gives the programs 64 more pixels on small screens. A click does what it does today.
 - "Log Off" and "Turn Off Computer" keep their words, as decided for the taskbar's design. A small menu with a picture alone would hide them and saves no room here.
-- No search box in the menu. As today, typing goes to the search box in the taskbar if there is one; otherwise it selects the entry with that letter (step 1).
+- No search box in the menu. As today, typing goes to the search box in the taskbar if there is one; otherwise it goes to the entry with that letter (step 1).
 - "All Programs" changes the left column into the list, and its row into "Back". The right column stays, so nothing moves under the mouse. Luna, Classic and the skins keep the cascade.
 
 ### Sizes
@@ -210,7 +210,15 @@ On Windows 11 the whole middle moves together, but it has one column. Ours will 
 | 800x600 | 490 | 426 of the 502 in the middle, scrolls |
 | 683x512 (1024x768 at 150 %) | 402 | 338 of 502, scrolls |
 
-In Luna and Classic the rule only shows where something is cut off or left out today. What Windows XP itself does then has to be looked at in the VM before step 1; if it does something else, that is what these styles get.
+In Luna and Classic the rule only shows where something is cut off or left out today. Windows XP does this (Professional, Luna, 2026-12-28):
+
+- The menu grows upwards with each pinned program, up to the top of the screen, and the right column with it, empty below. When there is no more room, the most used programs give way, one after the other, then their separator. Six pinned
+  programs beside Internet and E-mail left two of five on 800x600.
+- When the pinned ones do not fit either, the last ones are left out: 8 of 30 are shown on 800x600, 12 on 1024x768; at 144 DPI 4 and 8. Nothing scrolls. A balloon at "All Programs" says so: the first time that something had to go, and again after
+  another size of the screen or a new logon, not at each opening.
+- At 144 DPI on 800x600 the right column is cut off below without a word: Help and Support, Search and Run are missing.
+
+So the order is the same as above, and these styles get it. Where XP leaves something out, ours scrolls, which takes nothing away. Because everything can be reached then, no balloon is needed.
 
 ### Who draws what
 
@@ -233,6 +241,8 @@ They are part of every step, not a step of their own.
   (`oleacc` in Wine has what it takes), and sends `EVENT_SYSTEM_MENUPOPUPSTART`, `EVENT_OBJECT_FOCUS` and `EVENT_SYSTEM_MENUPOPUPEND`.
 - **What UI Automation makes of it in Wine:** name, kind, place, enabled, focus and "off screen", and the event for the focus. The only pattern is `LegacyIAccessible`, and "has a submenu" is only there; no `Invoke`, no `ExpandCollapse`. The two
   popup events reach MSAA programs only. MSAA has no kind for headings, so a letter is a group with the letter as its name. A provider of our own could give more later.
+- **Letters:** as on Windows XP, a letter with which one entry begins starts it at once. If there are several, the next one is marked and not started. In the right column, "All Programs", "Log Off" and "Turn Off Computer" the underlined letter
+  counts, which is shown from the start.
 - **What stays silent:** the menus that Wine draws. `oleacc` has nothing for the contents of a popup menu, and `win32u` sends no popup events: the cascade of "All Programs", the submenus, the menus of the right button, the classic menu. Step 3
   takes "All Programs" out of that list for Fluent. The rest is work on Wine (with OS-180).
 - **Rules for the object:** it answers `IOleWindow`, which `WindowFromAccessibleObject()` asks for first. The number of an entry stays the same while the menu is open, also when it is scrolled out; then it says "off screen". The default action
@@ -258,8 +268,8 @@ The sizes are estimates of changed lines, without tests.
 | 5. Motion and depth | It comes up from the taskbar and goes down again, fast (about 150 and 100 ms). A shadow; with composition a see-through surface, once that is measured | Shell 150 | Switched off with "animations", and in high contrast | Step 2 |
 
 - Steps 1 and 2 are the ones that matter for a first Fluent. 3 helps most with many programs. 4 goes with the taskbar's step 4, or one of them would be light beside a dark one. 5 can be left out.
-- Step 1 does not wait for the taskbar at all and is worth having for Luna. Its commits: focus and mouse apart, with nothing to see (120); names and events (300); height, scrolling and the keys (230). The tests of the third ask for entries by the
-  names of the second.
+- Step 1 does not wait for the taskbar at all and is worth having for Luna. Its commits: focus and mouse apart, with nothing to see (120); names and events (300; `claude/start-menu-names`); height, scrolling and the keys (230). The tests of the
+  third ask for entries by the names of the second.
 - No change to stock Wine is expected. If `oleacc` or `uiautomationcore` lacks something, it goes to `STOCK_CHANGES.md`.
 - `copilot/linux-start-menu` sorts "Linux Applications" into groups inside the cascade; the list shows them as folders and takes its data, not its menus.
 
@@ -292,7 +302,7 @@ The sizes are estimates of changed lines, without tests.
 ## 6. Open
 
 1. The width of 576 is ours. It is checked in step 2 with the longest names and with larger text.
-2. Windows XP, one look at the VM before step 1: does its menu grow with pinned programs; what does it do when it does not fit, and does it say anything then; what do letters do in it?
+2. Windows XP: answered on 2026-12-28, see "Height and scrolling" and "Letters" in section 3.
 3. Windows 10: the numbers of section 7, before step 3.
 4. The see-through surface and the shadow on a machine with 3D graphics, before step 5.
 
