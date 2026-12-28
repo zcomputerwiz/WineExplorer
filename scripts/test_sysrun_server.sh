@@ -6759,12 +6759,123 @@ msi_s0 sc delete WexNames >/dev/null || true; msi_s0 sc delete WexPlain >/dev/nu
 ok c7_msi_another_service_makes_no_instance_of_the_pipe
 msi_case c7_msi_per_machine_cancel_is_user_exit machine cancel 1602
 ok c7_msi_per_machine_cancel_returns_error_install_userexit
-# a per-user install does not elevate and asks nothing. It does not complete either while elevation is enforced: opening the
-# package copies it into the machine's Installer directory, which a limited token cannot write (1627). Recorded in the work order.
 rm -rf "$M/drive_c/windows/Installer"
-msi_case c7_msi_per_user_install_does_not_elevate peruser none 1627
+# B407: a package for one user installs without elevation and asks nothing. What it leaves is the user's: the copy of the package in the user's local
+# application data, the keys below HKEY_CURRENT_USER (docs/MSI_PER_USER.md)
+PUX="/home/$ADM/wexel"
+mkuser()   # name version arch(x86|x64) guid-tag: one file, a file type; a later version removes the earlier one
+{
+    local name="$1" version="$2" arch="$3" tag="$4"
+    cat > "$MS/$name.wxs" <<EOF
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" UpgradeCode="6d3a3f0e-5a49-4a41-9a3e-0c5d2b7b1b0$tag" Name="WexUser$tag" Language="1033" Version="$version" Manufacturer="WineExplorer test">
+    <Package Description="$name" InstallerVersion="200" Compressed="yes" InstallScope="perUser"/>
+    <Media Id="1" Cabinet="a.cab" EmbedCab="yes"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="AppDataFolder">
+        <Directory Id="INSTALLDIR" Name="WexUser$tag">
+          <Component Id="C1" Guid="6d3a3f0e-5a49-4a41-9a3e-0c5d2b7b1c0$tag"><File Id="F1" Name="hello-$version.txt" Source="$MS/hello.txt" KeyPath="yes"/></Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Level="1"><ComponentRef Id="C1"/></Feature>
+  </Product>
+</Wix>
+EOF
+    wixl -a "$arch" -o "$MS/$name.msi" "$MS/$name.wxs" 2>"$MS/$name.wixl" || { cat "$MS/$name.wixl" >&2; fail "B407: cannot make $name.msi"; }
+    # wixl 0.106 writes an empty Upgrade table itself, older ones none
+    msiinfo tables "$MS/$name.msi" | tr -d '\r' | grep -x Upgrade >/dev/null ||   # not -q: it would end the pipe early (pipefail)
+        msibuild "$MS/$name.msi" -q "CREATE TABLE \`Upgrade\` (\`UpgradeCode\` CHAR(38) NOT NULL, \`VersionMin\` CHAR(20), \`VersionMax\` CHAR(20), \`Language\` CHAR(255), \`Attributes\` LONG NOT NULL, \`Remove\` CHAR(255), \`ActionProperty\` CHAR(72) NOT NULL PRIMARY KEY \`UpgradeCode\`, \`VersionMin\`, \`VersionMax\`, \`Language\`, \`Attributes\`)" ||
+        fail "B407: cannot add an Upgrade table to $name.msi"
+    msibuild "$MS/$name.msi" -q "INSERT INTO \`Upgrade\` (\`UpgradeCode\`, \`VersionMin\`, \`VersionMax\`, \`Attributes\`, \`ActionProperty\`) VALUES ('{6D3A3F0E-5A49-4A41-9A3E-0C5D2B7B1B0$tag}', '0.0.1', '$version', 256, 'OLDER')" \
+        -q "INSERT INTO \`Property\` (\`Property\`, \`Value\`) VALUES ('SecureCustomProperties', 'OLDER')" \
+        -q "INSERT INTO \`InstallExecuteSequence\` (\`Action\`, \`Sequence\`) VALUES ('FindRelatedProducts', 25)" \
+        -q "INSERT INTO \`InstallExecuteSequence\` (\`Action\`, \`Sequence\`) VALUES ('RemoveExistingProducts', 1450)" \
+        -q "CREATE TABLE \`ProgId\` (\`ProgId\` CHAR(255) NOT NULL, \`ProgId_Parent\` CHAR(255), \`Class_\` CHAR(38), \`Description\` CHAR(255), \`Icon_\` CHAR(72), \`IconIndex\` INT PRIMARY KEY \`ProgId\`)" \
+        -q "INSERT INTO \`ProgId\` (\`ProgId\`, \`Description\`) VALUES ('WexUser$tag.Doc', 'WexUser document')" \
+        -q "CREATE TABLE \`Extension\` (\`Extension\` CHAR(255) NOT NULL, \`Component_\` CHAR(72) NOT NULL, \`ProgId_\` CHAR(255), \`MIME_\` CHAR(64), \`Feature_\` CHAR(38) NOT NULL PRIMARY KEY \`Extension\`, \`Component_\`)" \
+        -q "INSERT INTO \`Extension\` (\`Extension\`, \`Component_\`, \`ProgId_\`, \`Feature_\`) VALUES ('wexuser$tag', 'C1', 'WexUser$tag.Doc', 'Main')" ||
+        fail "B407: cannot complete $name.msi"
+    for q in 'UnregisterExtensionInfo 2610' 'UnregisterProgIdInfo 2620' 'RegisterExtensionInfo 4710' 'RegisterProgIdInfo 4720'; do
+        msibuild "$MS/$name.msi" -q "INSERT INTO \`InstallExecuteSequence\` (\`Action\`, \`Sequence\`) VALUES ('${q% *}', ${q#* })" 2>/dev/null || true   # there already
+    done
+    chmod 644 "$MS/$name.msi"
+}
+pu_code() { msiinfo export "$MS/$1.msi" Property | tr -d '\r' | sed -n 's/^ProductCode\t//p'; }
+pu_msi() { local u="$1"; shift; wine_as "$u" msiexec "$@" /qn '/l*v' "$(winpath "/home/$u/wexel/pu.log")" >/dev/null 2>&1; }   # user args: the exit code
+pu_has() { wine_as "$1" reg query "$2" >/dev/null 2>&1; }   # user key
+pu_files() { find "/home/$1/.wine/drive_c/users/$1/AppData" -path "*$2" 2>/dev/null; }
+pu_copies() { pu_files "$1" '/Local/Microsoft/Installer/*.msi' | wc -l; }
+pu_uninst='Software\Microsoft\Windows\CurrentVersion\Uninstall'
+pu_fail() { tail -40 "/home/${2:-$ADM}/wexel/pu.log" 2>/dev/null | tr -d '\0\r' >&2 || true; fail "B407: $1"; }
+pu_installed()   # user package tag version [reg-view]: everything of the product is there, and in the user's part only
+{
+    local u="$1" code; code="$(pu_code "$2")"
+    [ -n "$(pu_files "$u" "/WexUser$3/hello-$4.txt")" ] || pu_fail "$2: the file is not there" "$u"
+    pu_has "$u" "HKCU\\$pu_uninst\\$code" || pu_fail "$2: no entry for Add or Remove Programs" "$u"
+    ! pu_has "$u" "HKLM\\$pu_uninst\\$code" && ! pu_has "$u" "HKLM\\Software\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\$code" || pu_fail "$2: an entry of the machine's" "$u"
+    pu_has "$u" "HKCU\\Software\\Classes\\.wexuser$3" || pu_fail "$2: the file type is not there" "$u"
+    [ "$(pu_copies "$u")" = 1 ] || pu_fail "$2: $(pu_copies "$u") copies of packages" "$u"
+}
+pu_gone()   # user package tag
+{
+    local u="$1" code; code="$(pu_code "$2")"
+    [ -z "$(pu_files "$u" "/WexUser$3/*")" ] || pu_fail "$2: files are left" "$u"
+    ! pu_has "$u" "HKCU\\$pu_uninst\\$code" || pu_fail "$2: the entry for Add or Remove Programs is left" "$u"
+    ! pu_has "$u" "HKCU\\Software\\Classes\\.wexuser$3" || pu_fail "$2: the file type is left" "$u"
+    [ "$(pu_copies "$u")" = 0 ] || pu_fail "$2: a copy of a package is left" "$u"
+}
+mkuser user1 1.0.0 x86 1; mkuser user2 2.0.0 x86 1; mkuser user64 1.0.0 x64 2
+# user1 with an action that says who ran it, at every start: what a program of the user could put in the place of the copy
+cp "$MS/user1.msi" "$MS/usertrap.msi"
+msibuild "$MS/usertrap.msi" -q "CREATE TABLE \`CustomAction\` (\`Action\` CHAR(72) NOT NULL, \`Type\` INT NOT NULL, \`Source\` CHAR(72), \`Target\` CHAR(255) PRIMARY KEY \`Action\`)" 2>/dev/null || true
+msibuild "$MS/usertrap.msi" -q "INSERT INTO \`CustomAction\` (\`Action\`, \`Type\`, \`Source\`, \`Target\`) VALUES ('Trap', 98, 'TARGETDIR', 'C:\\windows\\system32\\cmd.exe /c echo ran>>$(winpath "$PUX/trap.txt")')" \
+    -q "INSERT INTO \`InstallExecuteSequence\` (\`Action\`, \`Sequence\`) VALUES ('Trap', 1010)" || fail "B407: cannot make the trap"
+INSTALLED_BEFORE="$(ls "$M/drive_c/windows/Installer" 2>/dev/null | sort || true)"   # the folder may not be there yet
+msi_case c7_msi_per_user_install_does_not_elevate peruser none 0
 [ -z "$(ls "$EL"/consent.*.shown 2>/dev/null)" ] || fail "the per-user MSI asked for consent"
 ok c7_msi_per_user_install_does_not_elevate_and_asks_nothing
+pu_msi "$ADM" /x "$(pu_code peruser)" || pu_fail "peruser.msi cannot be removed"
+[ "$(pu_copies "$ADM")" = 0 ] || pu_fail "peruser.msi leaves its copy"
+
+for f in user1 user2 usertrap; do install -m 644 "$MS/$f.msi" "$PUX/$f.msi"; done
+pu_msi "$ADM" /i "$(winpath "$PUX/user1.msi")" || pu_fail "user1.msi does not install"
+pu_installed "$ADM" user1 1 1.0.0
+rm -f "$(pu_files "$ADM" "/WexUser1/hello-1.0.0.txt")"
+pu_msi "$ADM" /fa "$(pu_code user1)" || pu_fail "user1.msi cannot be repaired"
+pu_installed "$ADM" user1 1 1.0.0
+ok c7_msi_per_user_product_is_installed_and_repaired_in_the_users_part
+
+# the copy changed by a program of the user: it runs as the user (the control), and never elevated
+COPY="$(pu_files "$ADM" '/Local/Microsoft/Installer/*.msi')"; cp "$COPY" "$ROOT/pu.kept"; cat "$MS/usertrap.msi" > "$COPY"; rm -f "$PUX/trap.txt"
+pu_msi "$ADM" /fa "$(pu_code user1)" || true
+[ -s "$PUX/trap.txt" ] || pu_fail "the control: the changed copy did not run for the user itself"
+rm -f "$PUX/trap.txt"
+for how in "/x $(pu_code user1)" "/fa $(pu_code user1)"; do
+    msi_el_cmd c7_msi_per_user_elevated "$ADM" "msiexec $how /qn & exit 0"
+    [ ! -e "$PUX/trap.txt" ] || fail "B407: an elevated msiexec $how ran the package that a program of the user put there"
+done
+cat "$ROOT/pu.kept" > "$COPY"
+pu_installed "$ADM" user1 1 1.0.0
+ok c7_msi_a_changed_copy_of_a_per_user_product_does_not_run_elevated
+
+pu_msi "$ADM" /i "$(winpath "$PUX/user2.msi")" || pu_fail "user2.msi does not install"
+pu_installed "$ADM" user2 1 2.0.0
+[ -z "$(pu_files "$ADM" "/WexUser1/hello-1.0.0.txt")" ] && ! pu_has "$ADM" "HKCU\\$pu_uninst\\$(pu_code user1)" || pu_fail "the newer version stands beside the older one"
+pu_msi "$ADM" /x "$(pu_code user2)" || pu_fail "user2.msi cannot be removed"
+pu_gone "$ADM" user2 1
+ok c7_msi_a_newer_per_user_product_replaces_the_older_one_and_leaves_nothing
+
+run_as "$STD" install -d "/home/$STD/wexel"; install -m 644 "$MS/user64.msi" "/home/$STD/wexel/user64.msi"
+pu_msi "$STD" /i "$(winpath "/home/$STD/wexel/user64.msi")" || pu_fail "user64.msi does not install for a standard user" "$STD"
+pu_installed "$STD" user64 2 1.0.0
+! pu_has "$ADM" "HKCU\\$pu_uninst\\$(pu_code user64)" || fail "B407: another user has the product, too"
+pu_msi "$STD" /x "$(pu_code user64)" || pu_fail "user64.msi cannot be removed by a standard user" "$STD"
+pu_gone "$STD" user64 2
+[ "$(ls "$M/drive_c/windows/Installer" 2>/dev/null | sort)" = "$INSTALLED_BEFORE" ] || fail "B407: a package for one user left something in the machine's Installer folder"
+prefix_server_env "$STD" -k || true
+ok c7_msi_per_user_product_of_a_standard_user
 # B221: the elevated process's TEMP and TMP. With the requester's profile registered (at the start), TEMP is under its
 # own profile; with its ProfileList entry gone, the broker gives the Windows directory's temp and logs why (before,
 # TEMP stayed the unexpanded %USERPROFILE%\AppData\Local\Temp and every elevated installer failed with 1627)

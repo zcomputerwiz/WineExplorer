@@ -6,6 +6,13 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## msi: a product of one user in the user's part (B407, Wine branch `claude/b407-per-user-msi-wine`, 2026-12-26)
+
+* With elevation enforced, a program that is not elevated could not install a package for its user (1627): msi copies it to `C:\windows\Installer` and registers it below `HKLM`.
+* `dlls/msi/registry.c`: `msi_has_user_part()`, `in_user_part()`, `open_data_key()`, `delete_data_key()`. Such a product's keys are below `HKCU` with the same paths. An elevated program
+  does not look there. `package.c`: the copy is in `%LOCALAPPDATA%\Microsoft\Installer`. `classes.c`: `HKCU\Software\Classes`. `upgrade.c`, `MsiEnumRelatedProducts`: both parts.
+* Without enforced elevation nothing changes. Tests: suite section `c7_msi`; design: `docs/MSI_PER_USER.md`.
+
 ## server: no access check for the server's own wait handles (B430, Wine branch `claude/b430-wait-handles-wine`, 2026-12-27)
 
 * `server/async.c` (`create_request_async()`, the cancel wait in `cancel_process_async()`), `server/completion.c` (`create_completion_wait()`) and
